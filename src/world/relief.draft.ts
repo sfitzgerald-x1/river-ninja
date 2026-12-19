@@ -281,11 +281,11 @@ export const LEG3_ROAD: { id: string; name: string; width: number; stairs?: bool
   { id: 'thousand-gates', name: 'the thousand gates', width: 2.6, points: [[-11, 30, 246], [-6, 32, 261], [5, 35, 274], [22, 38, 286], [26, 40, 297], [27, 41.5, 304], [27, 41.5, 318], [28, 41.7, 328]] },
   { id: 'stream-bridge', name: 'the plank bridge', width: 3, points: [[28, 41.7, 328], [31, 42, 336], [35, 42, 344], [40, 42.4, 352]] },
   { id: 'waystation-road', name: 'the waystation', width: 3.6, points: [[40, 42.4, 352], [46, 43.5, 364], [49, 43.5, 372], [54, 43.5, 382], [58, 43.5, 392]] },
-  { id: 'switchback-1', name: 'the first switchback', width: 3.6, points: [[58, 43.5, 392], [60, 44, 400], [36, 44.8, 401], [14, 45.5, 402]] },
-  { id: 'hairpin-1', name: 'the west hairpin', width: 3.6, points: [[14, 45.5, 402], [7, 46, 404.5], [5, 46.5, 408], [8, 47, 411.5], [14, 47.3, 413]] },
-  { id: 'switchback-2', name: 'the second switchback', width: 3.6, points: [[14, 47.3, 413], [36, 47.75, 414], [60, 48.5, 415]] },
-  { id: 'hairpin-2', name: 'the east hairpin', width: 3.6, points: [[60, 48.5, 415], [67, 49, 417.5], [69, 49.5, 421], [66, 50, 424.5], [60, 50.3, 426]] },
-  { id: 'switchback-3', name: 'the third switchback', width: 3.6, points: [[60, 50.3, 426], [36, 50.8, 427], [18, 51, 428]] },
+  { id: 'switchback-1', name: 'the first switchback', width: 3.6, points: [[58, 43.5, 392], [60, 44, 400], [36, 44.2, 401], [14, 44.4, 402]] },
+  { id: 'hairpin-1', name: 'the west hairpin', width: 3.6, points: [[14, 44.4, 402], [7, 45.2, 404.5], [5, 46, 408], [8, 46.8, 411.5], [14, 47.6, 413]] },
+  { id: 'switchback-2', name: 'the second switchback', width: 3.6, points: [[14, 47.6, 413], [36, 47.8, 414], [60, 48, 415]] },
+  { id: 'hairpin-2', name: 'the east hairpin', width: 3.6, points: [[60, 48, 415], [67, 48.8, 417.5], [69, 49.6, 421], [66, 50.4, 424.5], [60, 51, 426]] },
+  { id: 'switchback-3', name: 'the third switchback', width: 3.6, points: [[60, 51, 426], [36, 51, 427], [18, 51, 428]] },
   { id: 'ravine', name: 'the ravine', width: 2.6, points: [[18, 51, 428], [14, 51, 431], [14, 51, 446]] },
   { id: 'bowl-walk', name: 'the bowl walk', width: 3, points: [[14, 54.5, 450], [18, 54.5, 460], [28, 54.5, 470], [36, 54.5, 476]] },
   { id: 'shrine-stairs', name: 'the shrine stairs', width: 3, stairs: true, points: [[41, 54.5, 484], [41, 52, 489]] },
@@ -297,7 +297,7 @@ export const LEG3_STOPS = [
   { id: 'gates-clearing', name: 'the gate clearing', kind: 'path', centre: [27, 311] as [number, number], y: 41.5, pad: { x0: 20, z0: 304, x1: 34, z1: 318 } },
   { id: 'crossing', name: 'the stream crossing', kind: 'path', centre: [35, 344] as [number, number], y: 42 },
   { id: 'waystation', name: 'the waystation', kind: 'path', centre: [48, 379] as [number, number], y: 43.5, pad: { x0: 34, z0: 366, x1: 62, z1: 392 } },
-  { id: 'switchback-landing', name: 'the switchback landing', kind: 'path', centre: [36, 414] as [number, number], y: 47.75, pad: { x0: 32, z0: 410, x1: 40, z1: 418 } },
+  { id: 'switchback-landing', name: 'the switchback landing', kind: 'path', centre: [36, 414] as [number, number], y: 47.8, pad: { x0: 32, z0: 410, x1: 40, z1: 418 } },
   { id: 'ravine-floor', name: 'the ravine floor', kind: 'path', centre: [14, 438] as [number, number], y: 51, pad: { x0: 12, z0: 430, x1: 16, z1: 446 } },
   { id: 'ravine-ledge', name: 'the ravine ledge', kind: 'path', centre: [14.5, 449.5] as [number, number], y: 54.5, pad: { x0: 12, z0: 447, x1: 17, z1: 452 }, noLevel: true },
   { id: 'terrace', name: 'the shrine terrace', kind: 'path', centre: [46, 478] as [number, number], y: 54.5, pad: { x0: 30, z0: 472, x1: 62, z1: 484 }, noLevel: true },
@@ -308,11 +308,11 @@ export const LEG3_STOPS = [
 export const LEG3_RIVER: P3[] = [
   [86, 50, 470],
   [86, 50, 445],
-  [84, 50, 434], // the switchbacks' fall: lip
-  [84.4, 45, 432.5], // foot (5 m)
-  [81, 45, 416],
-  [80, 45, 400], // the waystation's fall: lip
-  [79, 41, 397], // foot (4 m)
+  [84, 50, 425],
+  [81, 50, 410],
+  [80, 50, 402], // the switchbacks' fall: lip (9 m, in view of the waystation and the switchbacks)
+  [80.4, 41, 400.5], // foot
+  [79.5, 41, 396],
   [79, 41, 384],
   [72, 40.9, 368],
   [68, 40.7, 354],
@@ -400,10 +400,9 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
     const pts3 = [...up, ...LEG3_RIVER.map((v) => [...v] as P3), ...rp3.slice(a2l)];
     const removed = a2l - a3 - 1;
     const idx3 = (i: number) => (i <= a3 ? i : i - removed + LEG3_RIVER.length);
-    const lip5 = a3 + 1 + LEG3_RIVER.findIndex((v) => v[0] === 84 && v[2] === 434);
-    const lip4 = a3 + 1 + LEG3_RIVER.findIndex((v) => v[0] === 80 && v[2] === 400);
+    const lip9 = a3 + 1 + LEG3_RIVER.findIndex((v) => v[0] === 80 && v[2] === 402);
     const keep = L.river.falls.filter((f) => f.at <= a3 || f.at >= a2l).map((f) => ({ ...f, at: idx3(f.at) }));
-    L.river = { ...L.river, points: pts3, falls: [...keep, { at: lip5, drop: 5 }, { at: lip4, drop: 4 }].sort((p, q) => p.at - q.at) };
+    L.river = { ...L.river, points: pts3, falls: [...keep, { at: lip9, drop: 9 }].sort((p, q) => p.at - q.at) };
   }
   for (const st of LEG3_STOPS) L.stops.push({ ...st, centre: [...st.centre] as [number, number], pad: 'pad' in st ? { ...st.pad } : undefined } as (typeof L.stops)[number]);
   L.stops.sort((p, q) => (p.pad ? (p.pad.z0 + p.pad.z1) / 2 : p.centre[1]) - (q.pad ? (q.pad.z0 + q.pad.z1) / 2 : q.centre[1]));

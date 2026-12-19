@@ -21,6 +21,7 @@ import {
   sheerFaces,
   shelfEscapes,
   sightClearance,
+  SWITCHBACKS,
   terrainRibs,
 } from './relief';
 import { ascentJourneyDraft, LEG2_ROAD } from './relief.draft';
@@ -79,6 +80,52 @@ describe('the journey: leg 2', () => {
         expect(c.margin, `${c.arena} line (${c.lineAt}) over ${c.lowKind} (${c.lowAt})`).toBeGreaterThanOrEqual(CONTAIN.rule);
         if (c.air) expect(c.air.hSlack, `${c.arena} air pair ${c.air.S} → ${c.air.T}`).toBeLessThanOrEqual(-AIR_MARGIN);
         if (c.lip) expect(c.lip.slack, `${c.arena} lip pair ${c.lip.S} → ${c.lip.T}`).toBeGreaterThan(0);
+      }
+      // LEG 3's SWITCHBACKS: no walker gets from one stretch to the next shorter than by its hairpin (a vertex flood on the
+      // final ground, steps ≤ tan 50° × 2 m, from the middle stretch with both hairpins closed: the lower and the upper
+      // stretch are ≥ 60 m of walking away — the road by either hairpin is ≈ 61–65 m — or out of reach)
+      {
+        const t = lv.terrain;
+        const C = t.cols;
+        const cs = t.cellSize;
+        const lim = Math.tan((50 * Math.PI) / 180) * cs;
+        const vi = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
+        const S = SWITCHBACKS.stretches.map((id) => L.paths.find((q) => q.id === id)!);
+        const zAt = (k: number, x: number) => {
+          const pts = S[k].points;
+          let best = pts[0][2];
+          let bd = Infinity;
+          for (const q of pts) if (Math.abs(q[0] - x) < bd) (bd = Math.abs(q[0] - x)), (best = q[2]);
+          return best;
+        };
+        const closed = (x: number, z: number) =>
+          (x < SWITCHBACKS.westHairpinX && z > zAt(0, x) + 1 && z < zAt(1, x) - 1) || (x > SWITCHBACKS.eastHairpinX && z > zAt(1, x) + 1 && z < zAt(2, x) - 1);
+        const seen = new Uint8Array(t.heights.length);
+        const dist = new Float32Array(t.heights.length).fill(Infinity);
+        const start = vi(36, 414);
+        const q = [start];
+        seen[start] = 1;
+        dist[start] = 0;
+        while (q.length) {
+          const i = q.shift()!;
+          const c = i % C;
+          for (const j of [i - 1, i + 1, i - C, i + C]) {
+            if (j < 0 || j >= seen.length || seen[j] || Math.abs((j % C) - c) > 1) continue;
+            const x = t.originX + (j % C) * cs;
+            const z = t.originZ + Math.floor(j / C) * cs;
+            if (z < 380 || z > 460 || closed(x, z)) continue;
+            if (Math.abs(t.heights[j] - t.heights[i]) > lim) continue;
+            seen[j] = 1;
+            dist[j] = dist[i] + cs;
+            q.push(j);
+          }
+        }
+        expect(dist[vi(36, 401)], 'the middle switchback walks down to the first shorter than by its hairpin').toBeGreaterThanOrEqual(60);
+        expect(dist[vi(36, 427)], 'the middle switchback walks up to the third shorter than by its hairpin').toBeGreaterThanOrEqual(60);
+        // the bands' climb offered: a runnable slab on each band, its face ≥ 2.5 m over its foot (a ground entry's face)
+        const slabs = lv.solids.filter((q) => q.tag === 'runnable' && q.box.min.x >= 20 && q.box.max.x <= 50 && q.box.min.z >= 400 && q.box.max.z <= 425);
+        expect(slabs.length, 'the switchbacks\' runnable slabs').toBe(2);
+        for (const q of slabs) expect(q.box.max.y - hf.height((q.box.min.x + q.box.max.x) / 2, q.box.min.z - 0.1)).toBeGreaterThanOrEqual(2.5);
       }
       const a2 = L.stops.find((s) => s.id === 'A2')!;
       const a2c = containmentReport(lv, L, p.info).find((c) => c.arena === 'A2')!;

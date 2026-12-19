@@ -1560,11 +1560,98 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     grid: { originX: tc.originX, originZ: tc.originZ, cellSize: tc.cellSize, cols: tc.cols, rows: tc.rows },
   };
   RELIEF.set(tc, info);
+  switchbackBands(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('relief-pre-rims', tc);
   containmentRims(tc, info);
   return info;
 }
 
+
+/** The switchbacks' stretches (leg 3, the journey), south → north; null when the layout has none. */
+export const SWITCHBACKS = { stretches: ['switchback-1', 'switchback-2', 'switchback-3'], westHairpinX: 15.5, eastHairpinX: 58.5, terraceEastX: 72, riverShelf: { y: 50.5, z0: 403, z1: 445 } } as const;
+
+/** A stretch's (z, y) at x along its east–west segments (|dx| > |dz|), clamped at its ends. */
+function stretchAt(p: AscentLayout['paths'][number], x: number): { z: number; y: number } {
+  const pts = p.points.filter((_, k, a) => {
+    const n = a[k + 1] ?? a[k - 1];
+    return Math.abs(n[0] - a[k][0]) > Math.abs(n[2] - a[k][2]);
+  });
+  const ew = pts.length >= 2 ? pts : p.points;
+  const xs = ew.map((q) => q[0]);
+  const lo = Math.min(...xs);
+  const hi = Math.max(...xs);
+  const cx = clamp(x, lo, hi);
+  for (let k = 0; k + 1 < ew.length; k++) {
+    const [ax, ay, az] = ew[k];
+    const [bx, by, bz] = ew[k + 1];
+    if (cx >= Math.min(ax, bx) - 1e-6 && cx <= Math.max(ax, bx) + 1e-6 && Math.abs(bx - ax) > 1e-6) {
+      const t = (cx - ax) / (bx - ax);
+      return { z: az + (bz - az) * t, y: ay + (by - ay) * t };
+    }
+  }
+  const e = ew[xs.indexOf(cx === lo ? lo : hi)];
+  return { z: e[2], y: e[1] };
+}
+
+/**
+ * LEG 3's SWITCHBACKS (the lead's approved plan, and the rule "no two stretches of the main road within 20 m unless an
+ * unwalkable slope separates them"): each stretch's bench is level across the valley floor at the stretch's own height
+ * at that x, and between two stretches the ground steps up by their difference — ≈ 3 m — in ONE grid cell (≥ 56°: no
+ * walker; a climber's offered shortcut). The hairpins keep their ramps (west of `westHairpinX` between stretches 1 and
+ * 2, east of `eastHairpinX` between 2 and 3); band 2 runs on west past the floor's edge into the side; east of
+ * `terraceEastX` the river runs on its own shelf (`riverShelf`) above the lower stretches, risen to over two cells.
+ * Returns the vertices set.
+ */
+export function switchbackBands(tc: TerrainComposer, info: ReliefInfo): number {
+  const L = info.layout;
+  const S = SWITCHBACKS.stretches.map((id) => L.paths.find((p) => p.id === id));
+  if (S.some((p) => !p)) return 0;
+  const [s1, s2, s3] = S as AscentLayout['paths'][number][];
+  const H = tc.heights;
+  const W = SWITCHBACKS.westHairpinX;
+  const E = SWITCHBACKS.eastHairpinX;
+  const XE = SWITCHBACKS.terraceEastX;
+  const RS = SWITCHBACKS.riverShelf;
+  const zs = [s1, s2, s3].flatMap((p) => p.points.map((q) => q[2]));
+  const z0 = Math.min(...zs) - 2;
+  const z1 = Math.max(...zs) + 20;
+  let n = 0;
+  tc.forEachIn(rectXZ(-60, z0, XE + 16, z1), (i, x, z) => {
+    const a = stretchAt(s1, x);
+    const b = stretchAt(s2, x);
+    const c = stretchAt(s3, x);
+    const zb1 = (a.z + b.z) / 2;
+    const zb2 = (b.z + c.z) / 2;
+    const [fxl] = info.floorEdges(z);
+    let to: number | null = null;
+    if (x > XE && z >= RS.z0 && z <= RS.z1) {
+      // the river's shelf, risen to from the terrace beside it over two cells
+      const yT = z < zb1 ? a.y : z < zb2 ? b.y : c.y;
+      to = x <= XE + tc.cellSize + 1e-6 ? Math.max(H[i], (yT + RS.y) / 2) : Math.max(H[i], RS.y);
+    } else if (z < a.z + 2.5 || x > XE) to = null;
+    else if (z < zb1) to = x >= W ? a.y : null;
+    else if (z < zb2) {
+      if (x < W && z < b.z - 2.5) to = null; // the west hairpin
+      else if (x > E && z > b.z - 2) to = null; // the east hairpin (it leaves the stretch's east end northward)
+      else if (x < fxl - 2) to = null;
+      else to = b.y;
+    } else if (z <= c.z + 3) {
+      if (x > E) to = null; // the east hairpin (its top too: the stretch begins at its west end)
+      else if (x < fxl - 2) to = null;
+      else to = c.y;
+    }
+    // (band 2 runs on into the valley's west side: there the ground just north of its line steps up by the band's
+    // height, fading back to the side's own over 4–12 m — the side's toe is no way round the band)
+    if (to === null && x < fxl - 2 && z >= zb2 && z <= zb2 + 12) {
+      const d = Math.max(0, c.y - b.y) * (1 - smoothstep(4, 12, z - zb2));
+      if (d > 0) to = H[i] + d;
+    }
+    if (to === null || Math.abs(H[i] - to) < 1e-6) return;
+    H[i] = to;
+    n++;
+  });
+  return n;
+}
 
 /**
  * Containment RIMS: every upper-side cell on a containment line (off the path floor — the seal closes that — and off
@@ -3667,6 +3754,38 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     }
   }
   info.openers = openers;
+  // LEG 3's SWITCHBACK SLABS (the lead: the bands' climb offered as a shortcut): on each band a 20 m runnable rock slab
+  // set into it — its south face the band's own (straight, vertical: a wall-run's face), its body buried in the upper
+  // bench, its top flush with the upper stretch's bench
+  {
+    const st = SWITCHBACKS.stretches.map((id) => info.layout.paths.find((p) => p.id === id));
+    if (st.every(Boolean)) {
+      const g = info.grid;
+      for (const [k, x0, x1] of [[0, 24, 44], [1, 26, 46]] as const) {
+        const lo = st[k]!;
+        const hi = st[k + 1]!;
+        let zb = 0;
+        let nb = 0;
+        let yTop = -Infinity;
+        let yLo = Infinity;
+        for (let x = x0; x <= x1; x += 2) {
+          const a = stretchAt(lo, x);
+          const c = stretchAt(hi, x);
+          zb += (a.z + c.z) / 2;
+          nb++;
+          yTop = Math.max(yTop, c.y);
+          yLo = Math.min(yLo, a.y);
+        }
+        zb /= nb;
+        // (the step lies between the grid rows either side of the band line: the face 0.3 m past the lower row: ≥ 2.5 m of face over its foot)
+        const zr = g.originZ + Math.floor((zb - g.originZ) / g.cellSize) * g.cellSize;
+        const slab = box3(x0, yLo - 0.5, zr + 0.3, x1, yTop, zr + g.cellSize + 0.4);
+        if (buriedShare(b.hf, slab) < ROCK_FACE_BURIED) continue;
+        b.solid(slab, 'rock', { tag: 'runnable' });
+        keep.push({ x0: slab.min.x, z0: slab.min.z, x1: slab.max.x, z1: slab.max.z });
+      }
+    }
+  }
   // FALL ROCK WORK at the falls that close no arena (≥ 16 m from every containment line): boulder steps on the bank
   // beside the drop (1.4 → 1.6 m risers, tops ≤ 1.7 m apart: jumps), the last a climbable rock up to the upper bank —
   // a climb beside the cascade (a flank: the step is no seal); plunge-pool rim boulders at the foot
