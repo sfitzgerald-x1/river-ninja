@@ -2252,7 +2252,9 @@ export class HeavyActor implements EnemyActor {
   // ---------------------------------------------------------------- HEAVY-GUARD: his front
   /** What his front does to a hit right now (the view's `guard`): see HeavyGuardLevel. */
   guardLevel(): HeavyGuardLevel {
-    if (this.dead || this.retired || this.inert) return 'open';
+    // (a dead heavy is open; an inert duplicate or a retired heavy is not in the encounter and its receiver refuses
+    // everything — its VIEW stays exactly as it was: the duplicate-id rule is that it never changes, inside or out)
+    if (this.dead) return 'open';
     switch (this.action) {
       case 'none':
         return 'deflect';
