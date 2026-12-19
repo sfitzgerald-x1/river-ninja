@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PhysicsWorld } from '../core/physics';
 import { buildAscentPreview } from './relief';
 import { ascent1ADraft, ascentJourneyDraft } from './relief.draft';
-import { curtainFrame, curtainProblems, withFalls } from './water';
+import { curtainFrame, curtainProblems, lipProblems, ribbonProblems, withFalls } from './water';
 
 vi.setConfig({ testTimeout: 600_000 });
 const SEEDS = [1, 2, 3, 7, 42];
@@ -23,6 +23,13 @@ describe('nothing through a curtain', () => {
         for (const h of r.hanging) console.log(`CURTAIN ${name} seed ${seed} hanging: ${h}`);
         expect(r.through).toEqual([]);
         expect(r.hanging).toEqual([]);
+        // NO RIBBON OVER AIR (the user's "floating river"; the lead's rule): every record's edges and end caps on their
+        // ground (≤ 1.0 m under the surface), the falls' own ground waived by name; and every curtain on its rock
+        const rb = ribbonProblems(p.level, falls);
+        console.log(`RIBBON ${name} seed ${seed}: ${rb.problems.length} problems; waived ${rb.waived.join(', ')}`);
+        expect(rb.problems).toEqual([]);
+        // (the lips on the grid are the journey's: the lead's ruling (a) — today's layout and 1A keep main's lips)
+        if (name === 'journey') for (const lp of lipProblems(p.level, falls)) expect(lp.problems, lp.fall).toEqual([]);
       });
 
   it('the rule catches a vertex raised 1 m in a footprint (mutation)', () => {
