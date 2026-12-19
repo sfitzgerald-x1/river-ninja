@@ -6,6 +6,7 @@ import { distXZ, forwardFromYaw } from '../../core/math';
 import { HEAVY } from '../shared/tuning';
 import { HEAVY_V2, sweepBearingAt, sweepReachAt, THRUST_MAX, thrustDepthAt, type HeavyActor } from './heavy';
 import { at, flatLevel, setup, spawn } from './testkit';
+import { deliverHit, makeHit } from '../shared/damage';
 
 type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const DT = FIXED_DT;
@@ -255,16 +256,86 @@ describe('HEAVY v2: the ESCORT\'s attack set — beside an engaged boss: sweep a
     (h as unknown as Any).escortBoss = { id: 999 };
     expect(h.attackSet()).toBe(HEAVY_V2.escortAttacks);
   });
-  it('an escort squared up at 2 m in front, 60 choices: never a cleave', () => {
+  it('an escort squared up at 2 m in front, 60 choices: never a cleave against a normal player; the cleave available against one he SEES in Berserk', () => {
+    const picksAgainst = (berserk: boolean) => {
+      const { w, h } = rig(0, 2.0);
+      const v0 = w.player.view.bind(w.player);
+      (w.player as unknown as Any).view = () => ({ ...v0(), berserk });
+      (h as unknown as Any).escortBoss = { id: 999 }; // (set after any step: his update re-reads his boss)
+      (h as unknown as Any).seen = true;
+      const picks = new Set<string>();
+      for (let i = 0; i < 60; i++) {
+        (h as unknown as Any).history = [];
+        const c = (h as unknown as Any).choose(w.ctx(), w.player, 2.0, 0);
+        if (c) picks.add(c);
+      }
+      return { picks, set: h.attackSet(w.player) };
+    };
+    const normal = picksAgainst(false);
+    expect(normal.picks.has('cleave')).toBe(false);
+    expect(normal.picks.has('sweep')).toBe(true);
+    expect(normal.set).toBe(HEAVY_V2.escortAttacks);
+    const rage = picksAgainst(true);
+    expect(rage.set).toBe(HEAVY_V2.escortVsBerserk);
+    expect(rage.picks.has('cleave')).toBe(true);
+  });
+  it('an escort that does NOT see the Berserk player this tick keeps the escort set (no cleave)', () => {
     const { w, h } = rig(0, 2.0);
     (h as unknown as Any).escortBoss = { id: 999 };
-    const picks = new Set<string>();
-    for (let i = 0; i < 60; i++) {
-      (h as unknown as Any).history = [];
-      const c = (h as unknown as Any).choose(w.ctx(), w.player, 2.0, 0);
-      if (c) picks.add(c);
+    const v0 = w.player.view.bind(w.player);
+    (w.player as unknown as Any).view = () => ({ ...v0(), berserk: true });
+    (h as unknown as Any).seen = false;
+    expect(h.attackSet(w.player)).toBe(HEAVY_V2.escortAttacks);
+  });
+});
+
+describe('HEAVY v2: from his CLOSED FRONT a Berserk hit builds no poise (read live on the tick it connects)', () => {
+  const heavyHit = (w: ReturnType<typeof rig>['w'], h: HeavyActor) =>
+    deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'swipe', damage: 16, knockback: 1, heavy: true, poiseDamage: 16 }));
+  const setBerserk = (w: ReturnType<typeof rig>['w'], on: boolean) => {
+    const proto = Object.getPrototypeOf(w.player) as { view(): object };
+    (w.player as unknown as Any).view = () => ({ ...proto.view.call(w.player), berserk: on });
+  };
+  it('front, neutral, Berserk: the combo\'s heavy third hit lands its damage and builds 0 poise; the tick Berserk ends, it builds poise again', () => {
+    const { w, h } = rig(0, 1.6);
+    const poise = () => (h as unknown as Any).poise as number;
+    setBerserk(w, true);
+    const p0 = poise();
+    const hp0 = h.hp();
+    heavyHit(w, h);
+    expect(h.hp()).toBeLessThan(hp0);
+    expect(poise()).toBe(p0);
+    w.step();
+    setBerserk(w, false); // ended on this tick
+    heavyHit(w, h);
+    expect(poise()).toBeLessThan(p0);
+  });
+  it('from his FLANK or BACK, Berserk hits build poise exactly as without it', () => {
+    for (const b of [90, 180]) {
+      const run = (on: boolean) => {
+        const { w, h } = rig(b, 1.6);
+        setBerserk(w, on);
+        const p0 = (h as unknown as Any).poise as number;
+        heavyHit(w, h);
+        return p0 - ((h as unknown as Any).poise as number);
+      };
+      expect(run(true), `bearing ${b}°`).toBe(run(false));
+      expect(run(true), `bearing ${b}°`).toBeGreaterThan(0);
     }
-    expect(picks.has('cleave')).toBe(false);
-    expect(picks.has('sweep')).toBe(true);
+  });
+  it('in his RECOVERY (front), Berserk hits build poise as before', () => {
+    const run = (on: boolean) => {
+      const { w, h } = rig(0, 6);
+      expect(h.debugStartAttack('sweep', w.ctx())).toBe(true);
+      while (h.debug().action !== 'recover') w.step();
+      w.player.pos.x = h.pos.x;
+      w.player.pos.z = h.pos.z + 1.6;
+      setBerserk(w, on);
+      const p0 = (h as unknown as Any).poise as number;
+      heavyHit(w, h);
+      return p0 - ((h as unknown as Any).poise as number);
+    };
+    expect(run(true)).toBe(run(false));
+    expect(run(true)).toBeGreaterThan(0);
   });
 });
