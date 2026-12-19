@@ -87,6 +87,8 @@ export interface JourneyChecks {
   farSide?: { pad: { x0: number; z0: number; x1: number; z1: number }; floor: number; above: number }[];
   /** A slot gorge: its two runnable faces' boxes, the entry and far decks and the pit. */
   /** the fallen bridge's first spans at a slot gorge's lips (slab + its abutment; the lead's ruling: decks flat to the lip) */
+  /** leg 4's assassin forest: canes placed and ambushes built (for the tests and the report) */
+  forest?: { canes: number; ambushes: number };
   spans?: { slab: Box3; pieces: Box3[]; abutment: Box3 }[];
   gorge?: {
     east: Box3;
