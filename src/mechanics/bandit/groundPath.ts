@@ -81,8 +81,8 @@ class Store {
   sampled = 0;
   /** Bumped whenever a dynamic solid's state changed (a gate or seal opening or closing): its cells were re-opened. */
   gen = 0;
-  /** The dynamic solids this grid was last checked against: the physics' list object, and each solid's id and box. */
-  dynRef: readonly Solid[] | null = null;
+  /** The dynamic solids this grid was last checked against: the physics' dynamicVersion(), and each solid's id and box. */
+  dynVersion = -1;
   dynSig = new Map<string, Box3>();
   constructor(phys: PhysicsWorld) {
     const T = phys.terrain.data;
@@ -152,17 +152,18 @@ export class GroundPlanner {
     this.store = st;
   }
   /**
-   * Keep the grid valid for the solids it stands on: when the physics' DYNAMIC solids change (core's gate controller
-   * replaces the list as a gate or seal opens or closes — keyed on each solid's id and box), the cells and passages
-   * within the changed boxes (plus the body's radius and a cell) are sampled afresh, every open search is dropped, and
-   * the generation is bumped (callers drop their reach verdicts and routes). Cheap per step: the list object is compared
-   * first.
+   * Keep the grid valid for the solids it stands on: when the physics' DYNAMIC solids change (core bumps
+   * dynamicVersion() on every setDynamicSolids — a gate or seal opening or closing, a ward), the boxes that changed (by
+   * each solid's id and box in dynamicSolids()) are found; the cells and passages within them (plus the body's radius
+   * and a cell) are sampled afresh, every open search is dropped, and the generation is bumped (callers drop their reach
+   * verdicts and routes). Cheap per step: one number compared.
    */
   sync(): number {
     const S = this.store;
-    const list = (this.phys as unknown as { dynamic?: readonly Solid[] }).dynamic ?? [];
-    if (list !== S.dynRef) {
-      S.dynRef = list;
+    const v = this.phys.dynamicVersion();
+    if (v !== S.dynVersion) {
+      S.dynVersion = v;
+      const list: readonly Solid[] = this.phys.dynamicSolids();
       const now = new Map<string, Box3>();
       for (const sd of list) now.set(`${sd.id}:${sd.box.min.x},${sd.box.min.y},${sd.box.min.z},${sd.box.max.x},${sd.box.max.y},${sd.box.max.z}`, sd.box);
       const changed: Box3[] = [];
