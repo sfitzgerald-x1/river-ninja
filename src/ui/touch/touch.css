@@ -12,6 +12,28 @@
   color: var(--ink);
 }
 .rn-touch [hidden], .rn-touch[hidden] { display: none; }
+/* Below the clock, death count and streak. On short screens sit beside them, clear of throw hints. */
+.rn-touch-pause {
+  position: fixed;
+  z-index: 5;
+  top: clamp(90px, min(21vw, 15.5vh), 138px);
+  right: calc(9px + env(safe-area-inset-right, 0px));
+  width: 48px;
+  height: 48px;
+  background: none;
+  border: 0;
+  padding: 5px;
+  border-radius: 50%;
+  color: #161c24;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.rn-touch-pause svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+.rn-touch-pause:not(.resume) .play, .rn-touch-pause.resume .bars { display: none; }
+.rn-touch-pause.resume { color: #922415; top: calc(6px + env(safe-area-inset-top, 0px)); }
+@media (max-height: 440px) and (min-width: 530px) {
+  .rn-touch-pause:not(.resume) { top: 4px; right: calc(166px + env(safe-area-inset-right, 0px)); }
+}
 .rn-touch .cluster {
   position: absolute;
   bottom: calc(env(safe-area-inset-bottom, 0px) + 4vmin);

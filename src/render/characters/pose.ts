@@ -142,6 +142,22 @@ const gait: Record<string, number> = {
   WallRun_R_Loop: 9.24,
 };
 const up = new T.Vector3(0, 1, 0);
+const stepKeys = [
+  'anim',
+  'animTime',
+  'animProgress',
+  'yaw',
+  'telegraph',
+  'attackPhase',
+  'comboIndex',
+  'footwork',
+  'footworkT',
+  'armourCracked',
+  'stance',
+  'lookYaw',
+  'grounded',
+  'castT',
+] as const;
 
 /** One independent mixer per cloned UAL skeleton. Bones live in actor space;
  * the root scene transform is applied only once, by the renderer. */
@@ -937,12 +953,28 @@ export class Rig {
   swipe(e: GameEvents['swipe']) {
     if (this.variant === 'shogun') this.swipeCue = e;
   }
+  // The game rebuilds views even while paused. Keep the last fitted pose
+  // intact: restoring the mixer alone would discard the landing, pivot and
+  // grip constraints. Compare values (POCs can also mutate a view in place).
+  private stepSample?: CharacterView[(typeof stepKeys)[number]][];
+  private heldStep(v: CharacterView, dt: number) {
+    const sample = (this.stepSample ??= []);
+    let held = dt === 0 && !this.swipeCue;
+    for (let i = 0; i < stepKeys.length; i++) {
+      const value = v[stepKeys[i]];
+      if (held && sample[i] !== value) held = false;
+      sample[i] = value;
+    }
+    return held;
+  }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     const v = this.abilities?.base(view) ?? view;
+    if ((this.variant === 'shogun' || this.king) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
     // weapon overlay and contact offsets. Reuse the mixer's fade buffers.
+    if (v.armourCracked) this.templeCuts?.catchTransfer(v, this, this.nodes.spine_01, this.nodes.Head);
     if (this.fall && v.anim === 'dead' && !this.fall.active && this.active) {
       this.fall.capture(this, v.animTime);
       for (const { bone, from, pos } of this.blend) {
@@ -1006,7 +1038,7 @@ export class Rig {
     if (this.ground || this.guard) this.scene.quaternion.identity();
     // Scale armour, IK and hurt envelope, not the length of the sword.
     if (this.variant === 'shogun') this.scale = 0.975 * masterScale(v);
-    this.guard?.update(v, dt, this.scale);
+    this.guard?.update(v, dt, this.scale, time);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
     const swept = a === 'knockdown' || a === 'getUp' || a === 'launched';
@@ -1026,7 +1058,8 @@ export class Rig {
       a !== 'assassinated' &&
       !(a === 'windup' && v.telegraph === 'throw' && !this.king);
     const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack';
-    if ((this.boss && a === 'alerted') || a === 'berserk') this.roar(v.animProgress);
+    // The cracked master's roar stays over its planted, two-handed guard.
+    if ((this.boss && a === 'alerted' && !v.armourCracked) || a === 'berserk') this.roar(v.animProgress);
     // The displayed swing carries through the first recoil sample via
     // UpperBlend. Catch the blade over the shoulder, then lower it again.
     const kick = a === 'recoil' ? 1 - smoothstep(0.4, 1, v.animProgress) : 0;
