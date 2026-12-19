@@ -16,7 +16,7 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { type TreeKind } from './forest';
-import { buriedShare, createLandforms, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
+import { buriedShare, createLandforms, deferRockDrop, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
@@ -3161,6 +3161,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   fillPits(tc, [river]);
   // the Ronin's entrance gate swings clear of the ground (the journey only; the structures coder's 7fd5883)
   gateSweepFlat(tc, layout);
+  roninExitRim(tc, layout);
   // (the journey's leg 2: every fall's plunge reach starts clear of the sheet — the base layout's falls keep the pools
   // the real-motor falls test proved)
   const jBand = journeyBand(layout);
@@ -3384,6 +3385,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     });
   }
   paintSlopes(tc);
+  frozenLake(tc, layout);
   // (no face limiter any more: `carveSteps` fills every face outside the declared features — lowering cascaded off the
   // gorges' rims into the floor)
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('end', tc);
@@ -4137,8 +4139,11 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
   // (and leg 4's gorge: its pit, decks, bay and ramp are level floors)
   const G4 = LEG4_JOURNEY.gorge;
   const gorge4 = info.layout.paths.some((p) => p.id === 'gorge-far') ? { x0: G4.faces.west.x0 - 3, z0: G4.stair.z0 - 2, x1: G4.bay.x1 + 3, z1: G4.far.z1 + 2 } : null;
+  // (and leg 4's frozen lake: its ice is a level floor and its island a mound — no landform on them)
+  const lake = gorge4 ? { x0: Math.min(...LEG4_LAKE.outline.map((q) => q[0])) - 4, z0: Math.min(...LEG4_LAKE.outline.map((q) => q[1])) - 4, x1: Math.max(...LEG4_LAKE.outline.map((q) => q[0])) + 4, z1: Math.max(...LEG4_LAKE.outline.map((q) => q[1])) + 4 } : null;
   return (x, z) => {
     if (falls.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return true;
+    if (lake && x >= lake.x0 && x <= lake.x1 && z >= lake.z0 && z <= lake.z1) return true;
     if (gorge4 && x >= gorge4.x0 && x <= gorge4.x1 && z >= gorge4.z0 && z <= gorge4.z1) return true;
     if (cutRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) return true;
     if (gorge && x >= gorge.x0 && x <= gorge.x1 && z >= gorge.z0 && z <= gorge.z1) return true;
@@ -4795,6 +4800,7 @@ export function pathGrades(level: Level, layout: AscentLayout): PathGrade[] {
 /** Largest |terrain − y| over each stop's pad (m). */
 export function padErrors(level: Level, layout: AscentLayout, info?: ReliefInfo): { id: string; err: number }[] {
   const hf = new Heightfield(level.terrain);
+  const lakeOn = layout.paths.some((p) => p.id === 'gorge-far');
   return layout.stops
     .filter((s) => s.pad)
     .map((s) => {
@@ -4807,6 +4813,8 @@ export function padErrors(level: Level, layout: AscentLayout, info?: ReliefInfo)
           const i = r * t.cols + c;
           // a path at another height crossing the pad (the layout's own: e.g. the toll road climbing out of the camp)
           if (info && info.pathD[i] <= PATH_SHOULDER && Math.abs(info.pathY[i] - s.y) > 0.2) continue;
+          // (leg 4's frozen lake in the garden: its basin and island are their own floor — asserted on their own)
+          if (lakeOn && lakeDistance(t.originX + c * t.cellSize, t.originZ + r * t.cellSize) >= -2) continue;
           err = Math.max(err, Math.abs(t.heights[i] - s.y));
         }
       void hf;
@@ -5373,6 +5381,96 @@ export function gateSweepFlat(tc: TerrainComposer, layout: AscentLayout): number
       tc.heights[i] = cap;
       n++;
     }
+  });
+  return n;
+}
+
+/**
+ * THE RONIN's EXIT RIM ON THE JOURNEY (the movement coder's real-motor proof at seal 3, HEAD 1 b8e3a27: 0 of 60 per seed
+ * got past, but the cheek beside the seal's west post — about (33, 540.5) — stood only 7 m over the pocket in front of
+ * the seal (53), against the kit's 6.5 m: 0.5 m of slack; the lead: at least 1.5 m). Mirrors the structures coder's
+ * seal 3 (posts x 33.7 … 41.5, z 538 … 544, the great stair's foot; `rimExit` asserts it against `sealBoxes`): the
+ * vertices west of the seal's west post within its depth come UP to A3's floor + 15 (67), so the cheek beside the post
+ * stands ≥ 61 at 0.7 m from it — the pocket (53) + 8.0. Journey only (`far-deck`); raise only; nothing under the seal,
+ * in the fort's bounds or the gate's forecourt moves. Returns the vertices raised.
+ */
+export const A3_EXIT_SEAL = { x0: 33.7, x1: 41.5, z0: 538, z1: 544, pocketY: 53 } as const;
+export function roninExitRim(tc: TerrainComposer, layout: AscentLayout): number {
+  if (!layout.paths.some((p) => p.id === 'far-deck')) return 0;
+  const a3 = layout.stops.find((q) => q.id === 'A3');
+  if (!a3?.pad) return 0;
+  const S = A3_EXIT_SEAL;
+  const T = a3.y + 15;
+  let n = 0;
+  tc.forEachIn(rectXZ(S.x0 - 3.7, S.z0, S.x0 - 0.5, S.z1), (i) => {
+    if (tc.heights[i] < T) {
+      tc.heights[i] = T;
+      n++;
+    }
+  });
+  return n;
+}
+
+/**
+ * LEG 4's FROZEN LAKE (the user: "a frozen lake here near the pagoda with a snow covered sakura on an island in the
+ * middle"; the lead's ruling: about half the garden's open snow, the island in its middle, 1.2–1.5 m high). Mirrors the
+ * journey structures coder's `LEG4.lake` (rn/journey 5daf275 — its outline and island are the authority; this copy is
+ * asserted against the numbers it sent). The ice is GROUND, not water: no river record, no `waterAt`.
+ */
+export const LEG4_LAKE = {
+  outline: [
+    [-20, 762], [-16, 758.5], [-7.5, 758], [-5.5, 752], [0, 748.5], [7, 748], [12, 751], [14, 757], [12.5, 764], [9, 768.5],
+    [4, 771.5], [4, 777], [9.5, 781], [12, 787], [9, 793], [1, 797], [-8, 797.5], [-15, 795], [-19.5, 789], [-20, 778],
+  ] as readonly (readonly [number, number])[],
+  /** the ice under the garden's floor (68 → 67.7) */
+  under: 0.3,
+  /** the island: centre, radius, its top over the ice (69.0), flat over `flat` m; one gentle side facing −z (south) */
+  island: { x: -3, z: 773, r: 3.5, top: 1.3, flat: 1.5 },
+  /** World Art's ice signal: `TerrainData.paint[i] = 5` on the ice's vertices only */
+  paint: 5,
+} as const;
+/** Signed distance to the lake's outline: positive inside. */
+export function lakeDistance(x: number, z: number): number {
+  const P = LEG4_LAKE.outline;
+  let inside = false;
+  let d = Infinity;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, zi] = P[i];
+    const [xj, zj] = P[j];
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+    const ex = xj - xi;
+    const ez = zj - zi;
+    const t = clamp(((x - xi) * ex + (z - zi) * ez) / (ex * ex + ez * ez || 1), 0, 1);
+    d = Math.min(d, Math.hypot(x - (xi + ex * t), z - (zi + ez * t)));
+  }
+  return inside ? d : -d;
+}
+/**
+ * The lake's basin (journey only, `gorge-far`): every vertex inside the outline or within 1.9 m outside it (so the ice
+ * is flat from 1 m inside: no cell there touches the garden's floor) stands at the garden − 0.3 (the shore: 0.3 m over
+ * one 2 m cell, 8.5°); the island's vertices within 3.2 m of its centre stand at the ice + 1.3 (flat over 1.5 m on the
+ * 2 m grid), its south side's next ring (≤ 5.6 m, ≤ 2.5 m off its axis) at the ice + 0.4 — a walk up from the ice at
+ * ≤ 27°, the rest a steep bank. Paint 5 on the ice's vertices ≥ 1 m inside, outside the island + 1 m, not raised.
+ * Returns the vertices set.
+ */
+export function frozenLake(tc: TerrainComposer, layout: AscentLayout): number {
+  if (!layout.paths.some((p) => p.id === 'gorge-far')) return 0;
+  const L = LEG4_LAKE;
+  const iceY = LEG4_JOURNEY.garden.y - L.under;
+  const I = L.island;
+  const xs = L.outline.map((q) => q[0]);
+  const zs = L.outline.map((q) => q[1]);
+  let n = 0;
+  tc.forEachIn(rectXZ(Math.min(...xs) - 3, Math.min(...zs) - 3, Math.max(...xs) + 3, Math.max(...zs) + 3), (i, x, z) => {
+    const sd = lakeDistance(x, z);
+    if (sd < -1.9) return;
+    const r = Math.hypot(x - I.x, z - I.z);
+    let y = iceY;
+    if (r <= 3.2) y = iceY + I.top;
+    else if (z < I.z && Math.abs(x - I.x) <= 2.5 && r <= 5.6) y = iceY + 0.4;
+    tc.heights[i] = y;
+    n++;
+    if (sd >= 1 && r >= I.r + 1 && y === iceY) tc.paint[i] = L.paint;
   });
   return n;
 }
@@ -7268,7 +7366,9 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (and the rock BEHIND the spawn's closed gate and the level's edge: beyond the playable edge, out of every view)
   const inFall = (x: number, z: number) => list.some((f) => f.name.startsWith('fall at') || f.name.startsWith("the pond's waterfall") || f.name.startsWith('the rock behind the spawn gate') || f.name === 'the level edge' ? x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1 : false);
   // (the slot gorge's rim corners stand over two low sides at once — the bench and the pit — as a line's corners do)
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)/.test(f.name));
+  // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
+  if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the Ronin's exit rim/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }
@@ -9040,7 +9140,9 @@ export function dropReachRocks(b: LevelBuilder, info: ReliefInfo): number {
         if (B.max.y - gh <= lp + LINE_TOP_MARGIN_MIRROR) hit = true;
       }
     if (hit) {
-      b.solids.splice(i, 1);
+      // (recorded, not removed: `roundRocks` takes it out after it splits it, so its pieces take their ids as on main —
+      // the lead's rule: on today's layout no solid that exists on main changes its id)
+      deferRockDrop(b, so);
       n++;
     }
   }
