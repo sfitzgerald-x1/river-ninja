@@ -22,6 +22,7 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
+import { debugAllowed, gatedParams } from './debugGate';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -36,8 +37,9 @@ input.camera = cam;
 
 // Debug starts (user: "test the other sections without having to play linearly while debugging locally"): ?at=<section>
 // moves the player spawn, skips the bosses behind it and opens their seals. Must run before the player / enemies exist.
-const params = new URLSearchParams(location.search);
-const DEBUG_UI = import.meta.env.DEV || params.has('debug');
+// The deployed site ignores every debug parameter and never mounts the menu (debugGate.ts).
+const params = gatedParams(location.search);
+const DEBUG_UI = debugAllowed() && (import.meta.env.DEV || params.has('debug'));
 const debugStart = resolveDebugStart(params, level, sim.physics);
 if (debugStart) applyDebugStart(level, debugStart);
 
@@ -605,7 +607,7 @@ const loop = new Loop({
   },
 });
 loop.start();
-if (debugStart || DEBUG_UI) mountDebugMenu();
+if (debugAllowed() && (debugStart || DEBUG_UI)) mountDebugMenu();
 // step out of the ink swipe once the character models and the streamed forest are in (VFX is attached above) and every
 // shader program + GPU pipeline is warm (perf: first-sight compiles stalled up to 267 ms mid-run in the ascent; the
 // warm-up costs ≈ 90 ms of load). Hold input until then.

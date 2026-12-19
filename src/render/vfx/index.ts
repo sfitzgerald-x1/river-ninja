@@ -48,6 +48,8 @@ function committed(a: CharacterView) {
   return a.telegraphCommitted ?? a.animProgress >= commitFrac;
 }
 
+/** A Shogun bolt's landing mark is recomputed when its heading turns past this (cos 3°) or its speed changes by 10 %. */
+const REAIM_COS = Math.cos(3 * Math.PI / 180);
 const tau = 2 * Math.PI;
 const unit = (x: number) => clamp(x, 0, 1);
 const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
@@ -293,6 +295,7 @@ export class InkVfx implements VfxSystem {
   })();
   private frameDt = 0;
   private clear() {
+    for (const b of this.boltMarks) b.id = -1;
     this.offscreen.clear();
     this.encounters?.clear();
     this.wards?.clear(); this.masterSwipe?.clear();
@@ -935,7 +938,7 @@ export class InkVfx implements VfxSystem {
       bus.on('groundTell', e => {
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
-        slot.start(e, this.sample);
+        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId));
       }),
       bus.on('fireZone', e => {
         this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample);
@@ -1927,6 +1930,73 @@ export class InkVfx implements VfxSystem {
     return b && b.id === id && Math.abs(b.time - (this.previousTime ?? b.time)) < 0.1 ? b : null;
   }
   private fanDir = new T.Vector3();
+  private bladeAt = new T.Vector3();
+  /** The 3-pip finisher's own tell (`heavyCut`, the cut that ends a vanish string in which an echo swung): a held glint
+   *  that runs his katana from hilt to tip, gold under paper, pulsing slowly, so the heavier blow reads before it lands.
+   *  On the published blade (Characters' `masterBlade`), else above his sword hand. */
+  private heavyGlint(a: CharacterView, time: number) {
+    const blade = this.masterBlade(a.id), pulse = 0.85 + 0.15 * Math.sin(time * 11);
+    if (blade) {
+      for (let i = 0; i < 3; i++) {
+        const k = 0.3 + 0.25 * i;
+        this.bladeAt.set(blade.grip.x + (blade.tip.x - blade.grip.x) * k, blade.grip.y + (blade.tip.y - blade.grip.y) * k, blade.grip.z + (blade.tip.z - blade.grip.z) * k);
+        this.billboard(this.bladeAt, Stamp.Star, 0.36 * pulse, 0.36 * pulse, k * 2, paper, 0.95);
+      }
+      this.bladeAt.set(blade.tip.x, blade.tip.y, blade.tip.z);
+    } else this.bladeAt.set(a.pos.x - Math.cos(a.yaw) * 0.45, a.pos.y + a.height * 0.82, a.pos.z + Math.sin(a.yaw) * 0.45);
+    this.billboard(this.bladeAt, Stamp.Star, 1.35 * pulse, 1.35 * pulse, time * 0.6, masterGold, 1);
+    this.billboard(this.bladeAt, Stamp.Star, 0.7 * pulse, 0.7 * pulse, -time * 0.6, paper, 1);
+  }
+  /** The master's bolts in flight: where each one's straight path meets the floor or a solid (found once, at first
+   *  sight; bodies ignored, like his cast reach), and how long it flies there. */
+  private boltMarks = Array.from({ length: 8 }, () => ({ id: -1, seen: false, flight: 0, p: new T.Vector3(), n: new T.Vector3(), dir: new T.Vector3(), speed: 0 }));
+  private boltFrom = new T.Vector3(); private boltU = new T.Vector3(); private boltW = new T.Vector3();
+  /** His bolt's landing tell: a closing ink ring with a gold hairline on the surface it will strike, its ember heart
+   *  swelling as the bolt arrives; gone when it lands. An aim point, not an area. */
+  private boltLanding(shot: ProjectileView) {
+    const speed = Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z);
+    let slot: (typeof this.boltMarks)[number] | undefined;
+    for (const b of this.boltMarks) if (b.id === shot.id) { slot = b; break; }
+    const heading = this.boltFrom.set(shot.vel.x, shot.vel.y, shot.vel.z).divideScalar(Math.max(speed, 1e-6));
+    // Re-aimed under the same id (a deflection, a redirect): its old mark is wrong; mark it again from here.
+    const turned = !!slot && (slot.dir.dot(heading) < REAIM_COS || Math.abs(speed - slot.speed) > 0.1 * slot.speed);
+    if (!slot || turned) {
+      const physics = this.physics ?? this.levelPhysics();
+      if (!physics) return;
+      if (!slot) { for (const b of this.boltMarks) if (b.id < 0) { slot = b; break; } }
+      if (!slot) return;
+      slot.id = shot.id; slot.flight = 0; slot.dir.copy(heading); slot.speed = speed;
+      // Only as far as it flies before it expires (`lifeLeft`); a bolt whose life isn't published, or that runs out
+      // first, marks nothing.
+      const left = shot.lifeLeft !== undefined && Number.isFinite(shot.lifeLeft) ? Math.min(3, shot.lifeLeft) : 0;
+      const hit = left > 0 && speed >= 1 ? physics.raycast(shot.pos, { x: shot.pos.x + shot.vel.x * left, y: shot.pos.y + shot.vel.y * left, z: shot.pos.z + shot.vel.z * left }) : null;
+      if (hit) { slot.p.set(hit.point.x, hit.point.y, hit.point.z); slot.n.set(hit.normal.x, hit.normal.y, hit.normal.z).normalize(); slot.flight = hit.t * left; }
+    }
+    slot.seen = true;
+    if (!(slot.flight > 0) || speed < 1) return;
+    // Past its mark (it went through, or was deflected): nothing left to warn of.
+    if ((slot.p.x - shot.pos.x) * shot.vel.x + (slot.p.y - shot.pos.y) * shot.vel.y + (slot.p.z - shot.pos.z) * shot.vel.z <= 0) return;
+    const eta = this.boltFrom.set(shot.pos.x, shot.pos.y, shot.pos.z).distanceTo(slot.p) / speed, k = unit(1 - eta / slot.flight);
+    // Every frame, not only when marked: a bolt that can no longer get there before it expires (slowed, or its life
+    // not published) shows no ring.
+    if (!(shot.lifeLeft !== undefined && Number.isFinite(shot.lifeLeft) && eta <= shot.lifeLeft)) return;
+    const n = slot.n;
+    this.boltU.set(n.y, -n.x, 0); if (this.boltU.lengthSq() < 0.01) this.boltU.set(0, n.z, -n.y);
+    this.boltU.normalize(); this.boltW.crossVectors(n, this.boltU);
+    const r = 1.05 - 0.5 * k, pieces = 12;
+    for (let i = 0; i < pieces; i++) {
+      const t = (i + 0.5) / pieces * tau, c = Math.cos(t), sn = Math.sin(t);
+      this.p.copy(slot.p).addScaledVector(n, 0.05).addScaledVector(this.boltU, c * r).addScaledVector(this.boltW, sn * r);
+      this.fanDir.copy(this.boltU).multiplyScalar(-sn).addScaledVector(this.boltW, c); this.tangent.crossVectors(n, this.fanDir);
+      this.m.makeBasis(this.fanDir, this.tangent, n).scale(this.scale.set(r * 0.56, 0.24, 1)).setPosition(this.p);
+      this.decals!.add(this.m, ink, 0.75 + 0.25 * k, Stamp.Brush);
+      this.m.makeBasis(this.fanDir, this.tangent, n).scale(this.scale.set(r * 0.5, 0.07, 1)).setPosition(this.p);
+      this.decals!.add(this.m, masterGold, 0.8 + 0.2 * k, Stamp.Brush);
+    }
+    this.p.copy(slot.p).addScaledVector(n, 0.06);
+    this.m.makeBasis(this.boltU, this.boltW, n).scale(this.scale.set(0.2 + 0.35 * k, 0.2 + 0.35 * k, 1)).setPosition(this.p);
+    this.decals!.add(this.m, ember, 0.5 + 0.5 * k, Stamp.Bead);
+  }
   /** His five-bolt fan (the Empress's power) while he charges it: five brushed rays across the floor, 60° wide around
    *  the line the volley will be fired along (`castAim`, else his facing), each out to where its bolt meets the floor
    *  (`castReach`; without it a short 2 m direction tell only), laid piece by piece on the sampled floor so it follows
@@ -2050,6 +2120,7 @@ export class InkVfx implements VfxSystem {
       if (!raging && this.masterRaging) this.rageBurst(a); // rage spent: the stagger burst
       this.masterRaging = raging;
       if (a.castPattern === 'fan' && a.castPhase === 'charge') this.fanTell(a);
+      if (a.heavyCut && a.hp > 0 && !a.hidden && a.presence !== 0) this.heavyGlint(a, time);
     }
     if (a.exposed) {
       const opening = this.exposedAt === undefined;
@@ -2166,6 +2237,7 @@ export class InkVfx implements VfxSystem {
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
     this.encounters!.hazards(simDt, fireZones, this.sample);
+    for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
       if (shot.kind === 'fireBolt') {
@@ -2173,11 +2245,12 @@ export class InkVfx implements VfxSystem {
         let fire = this.fireBolts.get(shot.id);
         if (!fire) this.rememberFire(shot.id, fire = shot.owner === 'player' ? 'player' : 'enemy');
         if (fire === 'empress') this.encounters!.dragonBolt(shot.pos, shot.vel);
-        else if (fire === 'master') this.encounters!.masterBolt(shot.pos, shot.vel);
+        else if (fire === 'master') { this.encounters!.masterBolt(shot.pos, shot.vel); this.boltLanding(shot); }
         else if (fire === 'player') this.encounters!.playerBolt(shot.pos, shot.vel);
         else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
+    for (const b of this.boltMarks) if (b.id >= 0 && !b.seen) b.id = -1; // landed, cut or gone
     this.enemySwipes!.begin(time, player);
     this.burstFillAll(simDt);
     for (let i = 0; i < this.strokes.length; i++) {

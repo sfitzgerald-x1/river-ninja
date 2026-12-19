@@ -186,3 +186,21 @@
   content: ''; position: absolute; top: 14%; right: 16%; width: 9px; height: 9px; border-radius: 50%;
   background: #d11a14; box-shadow: 0 0 0 2px #1a1714; pointer-events: none;
 }
+
+/* A refused press (abilityDenied): a short "no" on the button: a shake, its ink washed grey, a red strike. Not the
+   padlock (locked buttons never get it). Re-adding the class restarts it. */
+.rn-touch .ability.denied { animation: rn-denied .32s ease-out; }
+.rn-touch .ability.denied svg { animation: rn-denied-ink .32s ease-out; }
+.rn-touch .ability.denied::before {
+  content: ''; position: absolute; left: 16%; right: 16%; top: 50%; height: 4px; margin-top: -2px; pointer-events: none;
+  background: #c8231c; box-shadow: 0 0 0 1.5px #151515; border-radius: 2px; transform: rotate(45deg) scaleX(0);
+  animation: rn-denied-strike .32s ease-out forwards;
+}
+@keyframes rn-denied {
+  0% { translate: 0 0; } 15% { translate: -4px 0; } 35% { translate: 4px 0; } 55% { translate: -3px 0; } 75% { translate: 2px 0; } 100% { translate: 0 0; }
+}
+@keyframes rn-denied-ink { 0%, 45% { filter: grayscale(1) brightness(1.2); opacity: .55; } 100% { filter: none; opacity: 1; } }
+@keyframes rn-denied-strike {
+  0% { opacity: 1; transform: rotate(45deg) scaleX(0); } 25% { opacity: 1; transform: rotate(45deg) scaleX(1); }
+  55% { opacity: 1; transform: rotate(45deg) scaleX(1); } 100% { opacity: 0; transform: rotate(45deg) scaleX(1); }
+}

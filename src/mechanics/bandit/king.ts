@@ -37,6 +37,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
 import { BANDIT_AI, BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
 import { GroundPlanner, isPartial, PENDING } from './groundPath';
+import { fireField } from '../shared/fire';
 import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear, waterAtNear } from './common';
 
 const K = BANDIT_KING;
@@ -62,6 +63,8 @@ export const KING_AI = {
   reachQueryWithin: 40, // m: OPEN CAMP ruling 4 — the reach check's route query is only made this close (beyond: keep closing)
   unreachableAfter: 1.0, // s of failed reach checks before he counts the player unreachable (hysteresis)
   stallGain: 2, // m he must gain on the player over stallTime s of pursuit, or he stands and throws a while
+  stallLegNear: 2, // m: the route legs this close to him when a stall's turn begins are the ones excluded
+  legExcludeFor: 10, // s: a route leg that stalled him stays out of his replanning (a dynamic solid's change, a reset: at once)
   stallTime: 4, // s
   deadSpotMemory: 10, // s a spot PROVEN out of his reach is remembered: thrown weapons from it are cut at once
   deadSpotRadius: 1.5, // m (horizontal) round a remembered spot; within perchDy of its height
@@ -235,6 +238,15 @@ function segmentCrossesXZ(a: Vec3, b: Vec3, c: Box3): boolean {
 }
 /** The physics' ground skin: a grounded body's feet rest this far above its support (core physics EPS). */
 const GROUND_SKIN = 0.001;
+
+/** Scratch point for the stall walk's fire probe (read synchronously: reused, no allocation). */
+const FIRE_P: Vec3 = { x: 0, y: 0, z: 0 };
+const setV = (v: Vec3, x: number, y: number, z: number): Vec3 => {
+  v.x = x;
+  v.y = y;
+  v.z = z;
+  return v;
+};
 
 export class BanditKing implements BossActor {
   readonly id: number;
@@ -715,6 +727,7 @@ export class BanditKing implements BossActor {
     this.waveQueue = [];
     this.nextWaveAt = -Infinity;
     this.cutCleavers(); // nothing of the abandoned fight may land (B2)
+    this.planner?.clearExcluded(); // a reset fight starts with every route leg open
     this.throwReadyAt = 0;
     this.perchThrows = 0;
     this.perchLeapOwed = false;
@@ -1052,7 +1065,7 @@ export class BanditKing implements BossActor {
     if (!this.campTarget) {
       // a far goal: by the ground planner's route (round the river, a ridge, his camp's wall); near, or no route in the
       // budget: the straight line (his camp's wall rounded by its open entrances)
-      const wp = distXZ(this.pos, goal) > 6 ? this.planWaypoint(ctx, goal) : null;
+      const wp = distXZ(this.pos, goal) > 6 && !this.stallTurn ? this.planWaypoint(ctx, goal) : null;
       if (wp) return this.walkOpen(ctx, wp, 0.5, speed);
       const cw = this.campWaypoint(ctx, this.pos, goal);
       return this.walkOpen(ctx, cw, cw === goal ? arrive : 0.5, speed); // a waypoint is walked to, not stopped short of
@@ -1264,6 +1277,15 @@ export class BanditKing implements BossActor {
       const z = this.pos.z + d.z * s;
       if (!supportedAt(ctx.physics, this.pos, x, z, KING_R, KING_H, K.walkMaxDrop) || this.waterDepth(ctx, x, z, this.pos.y) > K.pursuit.wadeDepth) return false;
     }
+    // a STALL's fallback walk (a new mode, never less careful than his footing probe): no step into the player's live
+    // fire — he goes round it or holds. (His ordinary pursuit, charge and leap ignore the player's fire by design: it is
+    // the player's damage tool, and his answer to it is his own.)
+    if (this.stallTurn) {
+      const fire = fireField(ctx.physics);
+      // as far ahead as he needs to stop from his speed, and his body's reach beyond that
+      const reach = Math.hypot(this.vel.x, this.vel.z) ** 2 / (2 * 30) + KING_R + 0.6;
+      for (let s = 0.4; s <= reach + 1e-6; s += 0.4) if (fire.burns(ctx, setV(FIRE_P, this.pos.x + d.x * s, this.pos.y, this.pos.z + d.z * s), 'enemy')) return false;
+    }
     const x = this.pos.x + d.x * 0.6;
     const z = this.pos.z + d.z * 0.6;
     return ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + MOVE.stepHeight + 0.02, z }, radius: KING_R * 0.9, height: KING_H - MOVE.stepHeight - 0.05 }));
@@ -1290,7 +1312,7 @@ export class BanditKing implements BossActor {
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
-      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
+      const r = this.planner.path(this.pos, goal, Infinity, ctx.time, true);
       // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
       if (r === PENDING) {
         if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
@@ -1301,7 +1323,11 @@ export class BanditKing implements BossActor {
     }
     const path = this.plan?.path;
     if (!path || !path.length) return null;
-    while (path.length > 1 && distXZ(this.pos, path[0]) < 1.2) path.shift();
+    while (path.length > 1 && distXZ(this.pos, path[0]) < 1.2) {
+      // (the route points he passed, the last two: a stalled leg may lie between them — a point "passed" in plan from
+      // below a riser he cannot climb)
+      this.passed = [this.passed[1] ?? null, path.shift()!].filter((q): q is Vec3 => !!q).slice(-2);
+    }
     // the farthest route point within ~5 m that his body reaches in a STRAIGHT line (never a cut corner through a post)
     let k = 0;
     let acc = distXZ(this.pos, path[0]);
@@ -1310,8 +1336,26 @@ export class BanditKing implements BossActor {
       k++;
     }
     for (; k > 0; k--) if (this.straightClear(ctx, path[k])) break;
+    // progress ALONG the route: what he covered since the last step toward the waypoint he was walking to then (a body
+    // sliding along an edge it cannot cross, or standing at it, covers nothing toward its waypoint)
+    if (this.wpFrom) {
+      const dx = this.pos.x - this.wpFrom.x;
+      const dz = this.pos.z - this.wpFrom.z;
+      const ux = this.wpTo!.x - this.wpFrom.x;
+      const uz = this.wpTo!.z - this.wpFrom.z;
+      const l = Math.hypot(ux, uz);
+      if (l > 1e-6) this.routeAdvance += Math.max(0, (dx * ux + dz * uz) / l);
+    }
+    this.wpFrom = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
+    this.wpTo = path[k];
     return path[k];
   }
+  /** The last two route points he passed (the stalled leg's search). */
+  private passed: Vec3[] = [];
+  /** Ground covered toward his route's waypoints (m, cumulative), and where he stood / was heading at the last step. */
+  private routeAdvance = 0;
+  private wpFrom: Vec3 | null = null;
+  private wpTo: Vec3 | null = null;
   /** His body walks straight from here to `q`: room for it every 0.5 m and footing all the way. */
   private straightClear(ctx: SimContext, q: Vec3): boolean {
     const d = distXZ(this.pos, q);
@@ -1394,6 +1438,7 @@ export class BanditKing implements BossActor {
     this.plan = null;
     this.planFull = false;
     this.pursuitProg = null;
+    this.stallTurn = false;
   }
   private deadSpots: (Vec3 & { at: number })[] = [];
   private nearSpot(q: Vec3, p: Vec3): boolean {
@@ -1421,26 +1466,73 @@ export class BanditKing implements BossActor {
     // only a PROVEN none is a failure: a limit (the cap, a clipped window) keeps him pursuing
     return r === PENDING ? null : r !== null;
   }
-  /** The pursuit's progress: his best distance to the player and when he last gained KING_AI.stallGain on it. */
-  private pursuitProg: { d: number; t: number } | null = null;
-  /** Open camp: no KING_AI.stallGain m gained over KING_AI.stallTime s of pursuit — stalled for the next stallTime s
-   *  (then he pursues again: a route the search found in the meantime is taken). */
+  /** The pursuit's progress: his best distance to the player (no full route) or where he stood (a full route), and when
+   *  he last gained KING_AI.stallGain on it. */
+  private pursuitProg: { d: number; adv: number; t: number; full: boolean } | null = null;
+  /** The last step pursuitStalled ran (it runs only while he pursues: an attack in between restarts the count). */
+  private pursuitSeen = -Infinity;
+  /** In a stall's turn: his walking ignores the route that stalled him (the straight line, his camp's entrances). */
+  private stallTurn = false;
+  /**
+   * Open camp: no real progress over KING_AI.stallTime s of pursuit — stalled for the next stallTime s (then he pursues
+   * again: a route the search found in the meantime is taken). Progress is measured by what he is doing: with no full
+   * route, KING_AI.stallGain m gained on the player; FOLLOWING A FULL ROUTE, stallGain m covered TOWARD ITS WAYPOINTS (a
+   * detour first leads away from the player, so his distance to the player says nothing — but a body standing at, or
+   * sliding along, the edge of a leg it cannot walk covers nothing toward its waypoint). Only time spent pursuing counts.
+   */
+  /** A stall's turn has just begun: the leg of his route he could not walk — from his cell to the route's next point —
+   *  is excluded from his replanning for KING_AI.legExcludeFor s (the planner would otherwise send him straight back). */
+  private excludeStalledLeg(ctx: SimContext): void {
+    const path = this.plan?.path;
+    if (!this.planner || !this.planFull || !path || !path.length) return;
+    // the route's legs (consecutive points, the two he last passed included) that pass within KING_AI.stallLegNear m of
+    // where he stands: the one he could not walk is among them (at most three)
+    const pts = [...this.passed, ...path.slice(0, 3)];
+    let n = 0;
+    for (let i = 0; i + 1 < pts.length && n < 3; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const ex = b.x - a.x;
+      const ez = b.z - a.z;
+      const l2 = ex * ex + ez * ez || 1;
+      const t = clamp(((this.pos.x - a.x) * ex + (this.pos.z - a.z) * ez) / l2, 0, 1);
+      if (Math.hypot(this.pos.x - (a.x + ex * t), this.pos.z - (a.z + ez * t)) > KING_AI.stallLegNear) continue;
+      if (this.planner.excludeLeg(a, b, ctx.time + KING_AI.legExcludeFor)) n++;
+    }
+    if (n) {
+      this.plan = null; // replan with the legs excluded when the turn is over
+      this.planFull = false;
+      this.passed = [];
+    }
+  }
   private pursuitStalled(ctx: SimContext, d: number): boolean {
-    // (a full route is progress whatever the straight distance does: a detour first leads away from the player)
-    if (this.campTarget || KING_TEST.legacyCamp || (this.planFull && this.plan?.path)) {
+    if (this.campTarget || KING_TEST.legacyCamp) {
       this.pursuitProg = null;
+      this.stallTurn = false;
       return false;
     }
-    if (!this.pursuitProg || d < this.pursuitProg.d - KING_AI.stallGain) {
-      this.pursuitProg = { d, t: ctx.time };
+    const full = !!(this.planFull && this.plan?.path);
+    const resumed = ctx.time - this.pursuitSeen > 2.5 * ctx.dt; // back from an attack, a stun, a leap: a fresh count
+    this.pursuitSeen = ctx.time;
+    const pr = this.pursuitProg;
+    // a stall's turn runs its stallTime whatever he covers in it (his walking in the turn is not the route's progress)
+    if (pr && this.stallTurn && !resumed && ctx.time - pr.t < 2 * KING_AI.stallTime) return true;
+    const gained = !pr || resumed || pr.full !== full || (full ? this.routeAdvance - pr.adv >= KING_AI.stallGain : d < pr.d - KING_AI.stallGain);
+    if (gained) {
+      this.pursuitProg = { d, adv: this.routeAdvance, t: ctx.time, full };
+      this.stallTurn = false;
       return false;
     }
-    const since = ctx.time - this.pursuitProg.t;
+    const since = ctx.time - pr.t;
     if (since >= 2 * KING_AI.stallTime) {
-      this.pursuitProg = { d, t: ctx.time }; // a stall's turn is over: pursue again
+      this.pursuitProg = { d, adv: this.routeAdvance, t: ctx.time, full }; // a stall's turn is over: pursue again
+      this.stallTurn = false;
       return false;
     }
-    return since >= KING_AI.stallTime;
+    const was = this.stallTurn;
+    this.stallTurn = since >= KING_AI.stallTime;
+    if (this.stallTurn && !was && full) this.excludeStalledLeg(ctx);
+    return this.stallTurn;
   }
   /** A cleaver lane from where he stands at a target within throwing range: face it and throw on his cadence. */
   private throwFromHere(ctx: SimContext, at: Vec3, d: number): boolean {

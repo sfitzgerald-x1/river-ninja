@@ -315,7 +315,11 @@ export class Shuriken implements Cuttable {
       : POINTED.has(this.kind)
         ? { x: this.stuckDir.x * STUCK_DIR_SPEED, y: this.stuckDir.y * STUCK_DIR_SPEED, z: this.stuckDir.z * STUCK_DIR_SPEED }
         : { x: 0, y: 0, z: 0 };
-    return { id: this.id, kind: this.kind, owner: this.spec.faction, pos: { ...this.pos }, vel, spin: this.spin, stuck: this.stuck, ...(this.level !== undefined ? { level: this.level } : {}) } as ProjectileView;
+    const v = { id: this.id, kind: this.kind, owner: this.spec.faction, pos: { ...this.pos }, vel, spin: this.spin, stuck: this.stuck, ...(this.level !== undefined ? { level: this.level } : {}) } as ProjectileView;
+    // ProjectileView.lifeLeft: the seconds until it expires if it hits nothing (its launch's own life minus the time it has
+    // flown; 0 at expiry) — renderers limit landing tells to speed × lifeLeft. Absent once it is stuck.
+    if (!this.stuck) v.lifeLeft = Math.max(0, this.life - this.age);
+    return v;
   }
 }
 
