@@ -322,7 +322,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
       P.out.zones.push({ kind: 'grass', box: box3(r.x0, g.min - 0.05, r.z0, r.x1, g.max + 1.2, r.z1), tag: 'snow-reeds' });
       for (let z = r.z0 + 0.8; z < r.z1; z += 1.6) P.decor('reeds', (r.x0 + r.x1) / 2, z, { scale: 1.3, tag: 'snow' });
     }
-    for (const [x, z] of [[3, 650], [24, 668], [40, 662]] as XZ[]) P.decor('lantern', x, z, { y: th(x, z) + 2.68, scale: 1.1, tag: 'village-lamp' });
+    for (const [x, z] of [[3, 650], [24, 668], [40, 662]] as XZ[]) P.decor('stoneLantern', x, z, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
     // the watchtower archer: alone, on the tower's top, facing north-west over the village road and the climb
     const top = P.ridge(P.out.checks.buildings.find((b) => b.name === 'watchtower')!);
     P.out.squads.push({ key: 'tower', members: [{ kind: 'ninja', class: 'archer', pos: { x: top.x, y: top.y, z: top.z }, yaw: yawOf({ x: 26 - top.x, y: 0, z: 685 - top.z }), watch: [feet(th, 26, 675), feet(th, 24, 694)] }] });
