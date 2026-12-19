@@ -2182,8 +2182,10 @@ export class HeavyActor implements EnemyActor {
       telegraphCommitted: !this.dead && this.action === 'windup',
       // H-FINISH (CharacterView.finishable / wounded: contract additions pending, typed through a cast until they land)
       ...({ finishable: this.finishable(), wounded: this.wounded() } as Partial<CharacterView>),
-      // HEAVY-GUARD (contract additions pending, typed through a cast): his front's level, its half-angle, a broken guard
-      ...({ guard: this.guardLevel(), guardArcDeg: HEAVY_GUARD.arcDeg, guardBroken: this.guardBroken() } as Partial<CharacterView>),
+      // HEAVY-GUARD (contract #241): his front's level, its half-angle, a broken guard
+      guard: this.guardLevel(),
+      guardArcDeg: HEAVY_GUARD.arcDeg,
+      guardBroken: this.guardBroken(),
     };
   }
 

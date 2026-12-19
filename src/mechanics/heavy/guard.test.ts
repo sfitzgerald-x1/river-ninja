@@ -9,7 +9,7 @@ import { HEAVY_GUARD, type HeavyActor, type HeavyGuardLevel } from './heavy';
 import { at, flatLevel, setupReal, spawn } from './testkit';
 
 type GuardView = { guard?: HeavyGuardLevel; guardArcDeg?: number; guardBroken?: boolean };
-const gv = (h: HeavyActor) => h.view() as ReturnType<HeavyActor['view']> & GuardView;
+const gv = (h: HeavyActor): GuardView => h.view();
 
 describe('HEAVY-GUARD: the view surface', () => {
   it("his front's level follows what he is doing: neutral 'deflect', wind-up / swing 'heavy', recovery 'light', a broken guard 'open' + guardBroken", () => {
