@@ -767,7 +767,18 @@ export const REWARD = {
   // staggered, knocked down or launched; a HEAVY after a guard break at or below heavyHpFrac; never a boss, never
   // anything that does not count as a kill). It kills outright. (An assassination heals by its own row: `stealth`.)
   finisher: {
-    range: 2.2, // m, the soft-target cone in front
+    range: 2.2, // m, the soft-target cone in front (the execution's own strike distance)
+    // A finisher is EARNED BY A DELIBERATE OPENER: the prompt and the press need a live record made when one of these
+    // hits landed on the target (ticks at 60 Hz = the finishable window that opener leaves on a blade; the record ends
+    // early when the target leaves its finishable state). A light hit never opens one, the light combo's third
+    // included: measured (A10, 40 seeds) with it counted, press-buffered, a masher cleared 19 of 40 and spam 25
+    // (limit 13); with openers only, 6 and 8.
+    openers: { launcher: 65, legSweep: 66, heavy: 35 },
+    // The press LUNGES to the target: valid within lungeRange (centre to centre, clear line), closing to `range` in at
+    // most lungeTime, protected from the lunge's first tick. Measured on the real blade: the launcher leaves its target
+    // 2.39 m away for the whole window, outside `range`, so without the lunge no launcher ever showed the prompt.
+    lungeRange: 3.6,
+    lungeTime: 0.12,
     duration: 0.6, // s: the execution (anim 'finisher')
     protect: 0.45, // s of protection from its start; the last 0.15 s are exposed
     protectGap: 1.5, // s that must separate two PROTECTED finishers: one inside the gap still kills, without protection
@@ -848,6 +859,7 @@ export const BANDIT = {
   maxWindups: 2, // per squad at once = the squad's melee tokens (NINJA.meleeTokens); their sloppiness is the long tell, wide swing and flinching, not a third attacker. Spaced by the squad's slash spacing (0.25 s)
   noShuriken: true,
   sitStandUp: 0.8,
+  pursuitRunSpeed: 10.5, // the King's henchmen while HE is engaged and the player is beyond BANDIT_KING.pursuit.runBeyond: under the player's sprint (12.5), so a runner opens a gap at 2 m/s but cannot rest
 } as const;
 
 /** THE BANDIT KING (boss 1; src/mechanics/bandit). Rash: short tells for his size, punishable recklessness. */
@@ -874,7 +886,26 @@ export const BANDIT_KING = {
   henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4, holdInOpenings: true }, // holdInOpenings: while the King is in a stun, teeter, poise break or recovery no henchman STARTS a wind-up (one already winding up finishes): a punish window is a duel. Measured on the bench standard (plan §11.17), decent on 40 seeds: without 28 wins / 12 deaths, with 34 / 5 at 95 s; henchman pips in his openings 39 → 7; spam with henchmen still 0 of 20. Earlier note: // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
   enrageBelow: 0.33, // tells × enrageTellMul, two charges in a row
   enrageTellMul: 1.0, // enrage = two charges in a row at FULL-length tells. Measured on 40 fights per cohort (flurry gap 0.42 + this): spam 0, panic 0, decent 31, skilled 38 (≈ 75 s, 1–2 pips); at 0.85 / gap 0.35 decent won 10 of 20
-  leash: 26,
+  leash: 26, // REMOVED from his fight by the open-arena ruling (the pick that reads `pursuit` stops reading it; the key goes once that is on main)
+  /**
+   * USER RULING (arena 1): "the camp stays open, but if you leave, the King and his henchmen chase you (no reset); you
+   * can't shake the fight". Once engaged he stays engaged until he is defeated or the player dies. Pursuit is on foot,
+   * never by teleport; while engaged the group always knows where the player is (an invisible player: his last position).
+   */
+  pursuit: {
+    runBeyond: 15, // m: within this his fight speeds; beyond it he and his henchmen run
+    runSpeed: 9, // m/s (player sprint 12.5): a 40 m gap closes in ≈ 4.4 s once the player stops
+    wadeDepth: 0.9, // m of water he walks through (deeper = he cannot follow: `unreachable`)
+    wadeMul: 0.6, // speed in water; a charge that meets water ends in its ordinary recovery, not a stun
+    wallFace: 1.5, // m: a charge ending in a static solid or a terrain face at least this tall is his wall stun, anywhere
+    teeterDrop: 2, // m: a charge ending at a drop at least this deep is his teeter, anywhere
+    reachCheckEvery: 0.5, // s between route queries for "can he walk to the player"
+  },
+  /** While no walkable route reaches the player and he is beyond the leap: no cheese from where the King cannot go. */
+  unreachable: {
+    rangedImmune: true, // he takes no damage from the player's thrown weapons or Fire (cut / shrugged, with the deflect event)
+    holdRange: 9, // m: he and his henchmen hold the nearest walkable ground within the cleaver's range and he throws on his normal cadence
+  },
 } as const;
 
 /** THE DRAGON EMPRESS (boss 2; src/mechanics/empress). Mobility and area denial; two HEAVY guards. */

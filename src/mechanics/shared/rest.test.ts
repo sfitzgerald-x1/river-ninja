@@ -41,6 +41,27 @@ describe('memberAtRest (the group check of every canSleep)', () => {
     expect(mate.alive()).toBe(false);
     expect(memberAtRest(mate)).toBe(true);
   });
+  it('bodyNearby: neighbours at rest count while their bodies still overlap, by the pair\'s real radii (two wide bodies beyond SLEEP_OVERLAP)', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    // kind 'shogun' is the widest body in BODY_SIZE (radius 0.85): the pair overlaps out to 1.7 m centre to centre
+    const a = new TrainingDummy({ id: 76, kind: 'shogun', pos: AT(10, 40), awareness: 'unaware' });
+    const b = new TrainingDummy({ id: 77, kind: 'shogun', pos: AT(10, 41.6), awareness: 'unaware' });
+    for (const x of [p, a, b]) sim.add(x);
+    expect(memberAtRest(b)).toBe(true);
+    expect(bodyNearby(ctx(), a)).toBe(true); // 1.6 m apart, radii 0.85 + 0.85: separation is still moving them
+    expect(bodyNearby(ctx(), b)).toBe(true);
+    b.pos.z = 40 + 1.7 + 0.1; // clear of each other: two bodies at rest
+    expect(bodyNearby(ctx(), a)).toBe(false);
+    // two ordinary bodies (0.35 + 0.35) 0.9 m apart do not overlap: the SLEEP_OVERLAP floor (0.8) is all that applies
+    const c = new TrainingDummy({ id: 78, pos: AT(30, 40), awareness: 'unaware' });
+    const d = new TrainingDummy({ id: 79, pos: AT(30, 40.9), awareness: 'unaware' });
+    sim.add(c);
+    sim.add(d);
+    expect(bodyNearby(ctx(), c)).toBe(false);
+    d.pos.z = 40.78;
+    expect(bodyNearby(ctx(), c)).toBe(true);
+  });
   it('bodyNearby: any other living body within the clearance (any group, any faction) keeps a sleeper awake; the dead and the far do not', () => {
     const { sim, ctx } = world();
     const p = new StubPlayer({ spawn: AT(-15, 0) });
