@@ -144,13 +144,12 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[],terr
         vec3 bristle=texture2D(field,vec2(run*.043,x*1.87)).rgb;
         float comb=texture2D(field,vec2(x*.67,.036*h+.015*bristle.r)).r;
         // Broad hanging washes, with finer, faster white threads inside
-        // them. Keep the margin connected to the crest and the foam: a
-        // threshold discard left detached vertical streaks on the rock.
+        // them. Break the side margins into jets without perforating the lip.
         float edge=smoothstep(.55,1.,abs(x));
         float veil=smoothstep(.03,.18,h);
         float strand=sin(24.*x+.55*sin(x*15.+flow.z*.42))+.52*sin(49.*x+1.7);
         float jet=comb+.37*bristle.r+.29*bristle.b+.113*strand;
-        jet-=.19*edge*veil;
+        ${squared ? 'jet-=.19*edge*veil;' : 'if(jet<.33+.62*edge*veil && abs(x)>.69 && h>.055) discard;'}
         float white=smoothstep(.4,1.19,jet-.21*edge);
         float froth=smoothstep(.69,1.,h+.15*(bristle.r-.5)+.06*strand)+1.-smoothstep(.01,.14,h);
         vec3 color=mix(vec3(.079,.17,.24),vec3(.77,.9,.9),white);
