@@ -600,7 +600,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
     let painted = 0;
     const T = level.terrain;
     for (let x = Math.floor(Math.min(...xs)); x <= Math.max(...xs); x += 1) for (let z = Math.floor(Math.min(...zs)); z <= Math.max(...zs); z += 1) {
-      if (sd(x, z) > -2 || Math.hypot(x - I.x, z - I.z) < I.r + 2) continue;
+      // (the island's foot: its bank and its gentle ramp reach ≤ r + 3.5 out — the ramp's 1.3 m at ≤ 24°)
+      if (sd(x, z) > -2 || Math.hypot(x - I.x, z - I.z) < I.r + 3.5) continue;
       if (!wetAt && wet(x, z)) wetAt = `(${x}, ${z})`;
       const h = hf.height(x, z);
       hi = Math.max(hi, h);
@@ -610,6 +611,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       const x = T.originX + i * T.cellSize;
       const z = T.originZ + j * T.cellSize;
       if (sd(x, z) > -1 || Math.hypot(x - I.x, z - I.z) < I.r + 1) continue;
+      // (a vertex the island's foot raises is not ice: the terrain coder paints only the vertices at the ice's height)
+      if (T.heights[j * T.cols + i] > Lk.iceY + 0.02) continue;
       iceCells++;
       if (T.paint?.[j * T.cols + i] === 5) painted++;
     }
