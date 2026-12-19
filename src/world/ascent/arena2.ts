@@ -4,7 +4,7 @@
 // What stands round it is not hers: the south torii (build.ts `arenaApproach`), the channel (relief: `channelOf(stop)`),
 // her guards' posts (build.ts, offset by the frame), the seal (`frame.seal`, absolute).
 
-import { box3 } from '../../core/math';
+import { box3, type Box3 } from '../../core/math';
 import type { LevelBuilder } from '../builder';
 
 import { rectXZ } from '../terrain';
@@ -130,6 +130,10 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     const backWing = rearWing(seal, strip.x1, Z(A2.pavilion.v0), Z(A2.stripWall.v1), y);
     if (backWing) b.grounded(backWing, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
   }
+  // A PALACE, NOT A FORT (the user: "make it more of a palace like fort, since she is an empress"): structure only where it
+  // costs nothing in the fight — outside her fight floor and its walls' ward line, every top out of reach (World Art dresses
+  // them: red lacquer, gold, tiled tiers, lanterns; its roofs and eaves above the tops are drawing only)
+  if (journey) palace(b, frame, gate, seal, y, g); // (JOURNEY ONLY, the lead's ruling: today's is the fallback level)
   const fort: FortWithLeaves = fortRecord(b, 2, "The Dragon Empress's lantern court", court, y, [gate, north], boss.id, gate, [extra], seal ? [seal] : [], { x: X(A2.bell.u), z: Z(A2.bell.v) });
   // HER WARD (fire; `Fort.wards`): four slabs 0.4 m outside the fort's bounds, the floor − 3 to the floor + 14,
   // butt-jointed, over the open east side (z 18 … 30, where the channel runs out of her court toward the thousand gates)
@@ -170,4 +174,48 @@ export function rearWing(seal: { min: { x: number; z: number }; max: { x: number
   if (!(x1 > pavX1 + 1) || seal.min.z < pavZ0 - 1e-6 || seal.min.z > pavZ1 + 1e-6) return null;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   return rectXZ(pavX1, r3(seal.min.z), r3(x1), r3(seal.min.z + 1));
+}
+
+/** The palace's structure (A2P, pad-relative; World Art's agreed box list). Every top is out of reach: the crowns stand on
+ *  the gatehouse (floor + 12) and the back gate's lintel up to floor + 16; the corner towers rise sheer to floor + 14 and
+ *  are 3.6 m wide (under the 3.73 m a wall run needs); the forecourt's courses step up from the approach to the floor's
+ *  level. Each stands ≥ 0.1 m apart from her walls, their posts and her ward's slabs (no coplanar faces, nothing in a ward). */
+export const A2P = {
+  /** The front crown: on the gatehouse's posts and lintel, inside the ward's plane (pad v ≥ 0). */
+  crownFront: { v0: 0, v1: 1, h0: 12, h1: 16 },
+  /** The back crown: on the back gate's (seal 2's) posts and lintel, the same footprint, floor + 12 … 16. */
+  crownBack: { h0: 12, h1: 16 },
+  /** Corner towers outside the south corners (u/v of their near corner's outside; 3.6 m square), top floor + 14. */
+  tower: { size: 3.6, gap: 0.5, h: 14 },
+  /** The forecourt before the front gate: two courses, the upper at the floor's level, the lower 0.35 m below it. */
+  /** The forecourt before the front gate: two courses either side of the gate's approach lane (pad u 4.4 … 9.6: the
+   *  journey's road), the upper at the floor's level, the lower 0.35 m below it. */
+  terrace: { wings: [{ u0: 1, u1: 4.4 }, { u0: 9.6, u1: 13 }], upper: { v0: -2.15, v1: -0.5 }, lower: { v0: -3.15, v1: -2.15, drop: 0.35 } },
+} as const;
+
+function palace(b: LevelBuilder, frame: ArenaFrame, gate: Box3, seal: Box3 | null, y: number, g: number): number {
+  const P = frame.stop.pad!;
+  const X = (u: number) => P.x0 + u;
+  const Z = (v: number) => P.z0 + v;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const n0 = b.solids.length;
+  const P2 = GATEHOUSE_POST;
+  // the front crown: the gatehouse's span (posts and lintel), from its top (floor + 12) to floor + 16
+  b.solid(box3(gate.min.x - P2, r3(y + A2P.crownFront.h0), Z(A2P.crownFront.v0), gate.max.x + P2, r3(y + A2P.crownFront.h1), Z(A2P.crownFront.v1)), 'stone', { tag: 'palace-crown', group: g });
+  // the back crown: on seal 2's posts (1 m outside the seal box) and lintel — the seal, posts and lintel untouched
+  if (seal && seal.max.y <= y + A2P.crownBack.h0 + 1e-6)
+    b.solid(box3(r3(seal.min.x - 1), r3(y + A2P.crownBack.h0), r3(seal.min.z), r3(seal.max.x + 1), r3(y + A2P.crownBack.h1), r3(seal.max.z)), 'wood', { tag: 'palace-crown', group: g });
+  // the corner towers, outside the south corners: clear of the walls' end posts and the ward's slabs (0.4 m outside)
+  const T = A2P.tower;
+  const zs = r3(P.z0 - 0.4 - 0.1); // (south of the south ward slab, 0.1 m apart)
+  b.grounded(rectXZ(r3(P.x0 - 0.4 - 0.1 - T.size), r3(zs - T.size), r3(P.x0 - 0.4 - 0.1), zs), r3(y + T.h), 'stone', { tag: 'palace-tower', group: g });
+  b.grounded(rectXZ(r3(P.x1 + 0.4 + 0.1), r3(zs - T.size), r3(P.x1 + 0.4 + 0.1 + T.size), zs), r3(y + T.h), 'stone', { tag: 'palace-tower', group: g });
+  // the forecourt: two courses either side of the gate's approach lane (the road arrives at the floor's level in the lane;
+  // each course's step ≤ the 0.4 m step-up from the approach's ground)
+  const t = A2P.terrace;
+  for (const w of t.wings) {
+    b.grounded(rectXZ(X(w.u0), Z(t.upper.v0), X(w.u1), Z(t.upper.v1)), r3(y), 'stone', { tag: 'palace-terrace', group: g });
+    b.grounded(rectXZ(X(w.u0), Z(t.lower.v0), X(w.u1), Z(t.lower.v1)), r3(y - t.lower.drop), 'stone', { tag: 'palace-terrace', group: g });
+  }
+  return b.solids.length - n0;
 }

@@ -351,3 +351,44 @@ describe('ARENA 2 — the back gate is the only way on', () => {
       console.log(`ARENA2 back gate seed ${seed}: wing x ${wing.box.min.x.toFixed(2)}…${wing.box.max.x.toFixed(2)} z ${wing.box.min.z.toFixed(2)}…${wing.box.max.z.toFixed(2)} top ${wing.box.max.y.toFixed(1)}; ${res.join('; ')}`);
     });
 });
+
+// A PALACE, NOT A FORT (the user: "make it more of a palace like fort, since she is an empress"): World Art's agreed box
+// list — crowns on both gates, two corner towers outside the south corners, a two-course forecourt before the front gate.
+// Every top out of reach, nothing on her fight floor or in a ward, the road arriving at the floor's level.
+describe('ARENA 2 — the palace', () => {
+  const T3 = { timeout: 600_000 };
+  it('the journey: 8 palace solids, every top out of reach, none on her fight floor; the forecourt walks up to the floor at her gate', T3, () => {
+    const level = buildJourney(1, { arenas: ['A2'] });
+    const fort = level.forts.find((f) => f.id === 2)!;
+    const y = fort.courtyard.min.y + 0.5;
+    const crowns = level.solids.filter((s) => s.tag === 'palace-crown');
+    const towers = level.solids.filter((s) => s.tag === 'palace-tower');
+    const terrace = level.solids.filter((s) => s.tag === 'palace-terrace');
+    expect([crowns.length, towers.length, terrace.length]).toEqual([2, 2, 4]);
+    const C = fort.courtyard;
+    const onFloor = (b: Box3) => b.min.x < C.max.x && b.max.x > C.min.x && b.min.z < C.max.z && b.max.z > C.min.z && b.min.y < y + 8;
+    for (const s of [...crowns, ...towers, ...terrace]) expect(onFloor(s.box), `${s.tag} ${s.id} on her fight floor`).toBe(false);
+    for (const s of crowns) expect(s.box.min.y).toBeGreaterThanOrEqual(y + 12 - 1e-6);
+    for (const s of towers) {
+      expect(s.box.max.y).toBeGreaterThanOrEqual(y + 14 - 1e-6);
+      expect(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z)).toBeLessThan(3.73); // (no wall run)
+      expect(Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z)).toBeLessThan(3.73);
+    }
+    const top = Math.max(...terrace.map((s) => s.box.max.y));
+    expect(top).toBeCloseTo(y, 6);
+    // the road: from the spur bridge's end up the forecourt to her gate (shut-free: the gate opens until she engages)
+    const sim = new Sim(structuredClone(level));
+    const from = { x: -21, z: 209.5 };
+    const p = createPlayer({ spawn: { x: from.x, y: sim.physics.groundHeight(from.x, from.z, 60).y, z: from.z }, yaw: 0 });
+    sim.add(p);
+    const yaw = Math.atan2(-30 - from.x, 215.2 - from.z);
+    let maxZ = -Infinity;
+    for (let k = 0; k < 240 && p.pos.z < 215; k++) {
+      sim.step(inp({ down: ['forward'], yaw }), FIXED_DT);
+      maxZ = Math.max(maxZ, p.pos.z);
+    }
+    console.log(`ARENA2 palace: crowns ${crowns.map((s) => `[${s.box.min.x.toFixed(1)}…${s.box.max.x.toFixed(1)} × ${s.box.min.z.toFixed(1)}…${s.box.max.z.toFixed(1)}, ${s.box.min.y.toFixed(1)}…${s.box.max.y.toFixed(1)}]`).join(' ')}; towers ${towers.map((s) => `[${s.box.min.x.toFixed(1)}…${s.box.max.x.toFixed(1)} × ${s.box.min.z.toFixed(1)}…${s.box.max.z.toFixed(1)}, top ${s.box.max.y.toFixed(1)}]`).join(' ')}; terrace ${terrace.map((s) => `[${s.box.min.x.toFixed(1)}…${s.box.max.x.toFixed(1)} × ${s.box.min.z.toFixed(1)}…${s.box.max.z.toFixed(1)}, top ${s.box.max.y.toFixed(2)}]`).join(' ')}; the walk up the forecourt: (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)})`);
+    expect(maxZ).toBeGreaterThanOrEqual(215);
+    expect(Math.abs(p.pos.y - y)).toBeLessThan(0.15); // (at her gate, at the floor's level)
+  });
+});
