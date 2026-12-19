@@ -4138,7 +4138,9 @@ describe('3D character renderer', () => {
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
     const { handL, handR, footL, footR, sword, offhand } = r.parts;
     r.pose(v, FIXED_DT);
-    expect(handR.matrixWorld.elements[13] - handL.matrixWorld.elements[13]).toBeGreaterThan(0.38);
+    // At rest both cleavers hang low. Only the tell raises an edge.
+    for (const hand of [handR, handL]) expect(hand.matrixWorld.elements[13]).toBeLessThan(1.1);
+    for (const blade of [sword, offhand]) expect(blade.matrixWorld.elements[9]).toBeLessThan(-0.35);
     expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.86);
     const anchor = new T.Vector3().setFromMatrixPosition(footL.matrixWorld);
     for (let i = 0; i < 3; i++) {
@@ -4274,6 +4276,86 @@ describe('3D character renderer', () => {
     play('stagger', 96);
     r.dispose();
     g.dispose();
+  });
+  it.each([30, 60, 144])('paces the King by distance and turns into a crossing pursuit at %i Hz', (hz) => {
+    const up = new T.Vector3(0, 1, 0);
+    for (const [anim, speed, expected] of [
+      ['walk', 1.2, 1.58],
+      ['walk', 3.4, 2.71], // the live motor still publishes walk at full approach
+      ['run', 6, 3.26],
+      ['sprint', 9, 3.58],
+      ['rush', 17, 5],
+    ] as const) {
+      const r = new Rig(library, 'shogun', 'banditKing');
+      const crossing = anim !== 'rush';
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'shogun',
+        boss: 'banditKing',
+        height: 2.6,
+        yaw: 0,
+        grounded: true,
+        anim,
+        pos: { x: 0, y: 0, z: 0 },
+        vel: { x: crossing ? speed : 0, y: 0, z: crossing ? 0 : speed },
+      };
+      const { handR, handL, footL, footR, sword, offhand } = r.parts;
+      const prior = [new T.Vector3(), new T.Vector3()];
+      let min = Infinity,
+        max = -Infinity,
+        inside = Infinity,
+        contacts = 0,
+        slide = 0,
+        steps = 0,
+        high = -Infinity;
+      r.pose({ ...v, anim: 'idle', vel: { x: 0, y: 0, z: 0 } }, 1 / hz);
+      for (let i = 0; i < 4 * hz; i++) {
+        v.pos.x = (v.vel.x * i) / hz;
+        v.pos.z = (v.vel.z * i) / hz;
+        v.animTime = i / hz;
+        r.pose(v, 1 / hz);
+        if (i < hz) continue;
+        for (const [j, toe] of [footL, footR].entries()) {
+          const p = new T.Vector3().setFromMatrixPosition(toe.matrixWorld).applyAxisAngle(up, r.yaw).add(v.pos);
+          if (p.y > 0.25) inside = Math.min(inside, (j ? -1 : 1) * toe.matrixWorld.elements[12]);
+          if (i > hz && p.y < 0.03) {
+            if (prior[j].y < 0.03) {
+              // Measure ground-plane drift, not the first millimetres of toe lift.
+              slide = Math.max(slide, Math.hypot(p.x - prior[j].x, p.z - prior[j].z));
+              contacts++;
+            } else steps++;
+          }
+          prior[j].copy(p);
+        }
+        const pump = handR.matrixWorld.elements[14] - handL.matrixWorld.elements[14];
+        min = Math.min(min, pump);
+        max = Math.max(max, pump);
+        high = Math.max(high, sword.matrixWorld.elements[9], offhand.matrixWorld.elements[9]);
+      }
+      expect(Math.sin(r.yaw)).toBeCloseTo(crossing ? 1 : 0);
+      expect(Math.abs(steps - expected * 3), `${anim} ${speed} m/s`).toBeLessThanOrEqual(1.1);
+      // The charge has a flight phase; at 30 Hz each of its 15 steps
+      // has just two planted samples, i.e. one consecutive contact pair.
+      expect(contacts).toBeGreaterThanOrEqual(crossing ? hz : steps);
+      expect(slide).toBeLessThan(0.001);
+      if (crossing) {
+        expect(high).toBeLessThan(0);
+        expect(max - min).toBeGreaterThan(speed > 3 ? 1.5 : 0.48);
+        if (speed > 3) expect(inside).toBeLessThan(0); // swing boot crosses the travel centreline
+        v.anim = 'windup';
+        v.telegraph = 'slam';
+        v.vel.x = 0;
+        for (let tick = 0; tick <= hz; tick++) {
+          v.animProgress = tick / hz;
+          r.pose(v, 1 / hz);
+        }
+        expect(r.yaw).toBeCloseTo(v.yaw);
+        for (const toe of [footL, footR]) expect(toe.matrixWorld.elements[13]).toBeCloseTo(0.023, 3);
+        expect(sword.matrixWorld.elements[9]).toBeGreaterThan(0.8);
+        expect(offhand.matrixWorld.elements[9]).toBeGreaterThan(0.8);
+      }
+      r.dispose();
+    }
   });
   it('holds the Bandit King’s moving contacts around a curved 17 m/s charge', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
