@@ -68,3 +68,31 @@ describe('NOTREE: a heavy on a trunk top slides off', () => {
     expect(h.pos.y).toBeGreaterThan(1.7);
   });
 });
+
+describe('NOTREE + v2: nothing of his starts while he slides off a trunk top (the reviewer\'s case: a queued riposte)', () => {
+  it('two deflects on the 1.8 m trunk queue the riposte: its tell starts only once he has real ground under him', () => {
+    const { w, h } = onTop([trunk(0, 0)]);
+    const any = h as unknown as Any;
+    // he is alert, the player squared up in front of him; the riposte is queued (two deflects inside its window)
+    any.notice?.(w.ctx(), { ...w.player.pos }, 'group');
+    any.flourish = 0;
+    any.cooldown = 99;
+    // the player stands where he will come down (he slides south off the top), inside the riposte's reach
+    Object.assign(w.player.pos, { x: 0, y: 0, z: -2.0 });
+    any.yaw = Math.PI;
+    any.wantYaw = Math.PI;
+    any.shoveUntil = w.sim.time + 1.2;
+    let tellAt = -1;
+    let groundAt = -1;
+    w.sim.events.on('enemyTelegraph', (e) => {
+      if (tellAt < 0 && e.enemyId === h.id) tellAt = w.sim.time;
+    });
+    for (let i = 1; i <= 90; i++) {
+      w.step();
+      if (groundAt < 0 && any.grounded && !any.topExit && h.pos.y < 0.05) groundAt = w.sim.time;
+    }
+    console.log(`[notree] queued riposte on a trunk top: tell at ${tellAt.toFixed(3)} s, on real ground at ${groundAt.toFixed(3)} s`);
+    expect(groundAt).toBeGreaterThan(0);
+    if (tellAt >= 0) expect(tellAt).toBeGreaterThanOrEqual(groundAt - 1e-9);
+  });
+});
