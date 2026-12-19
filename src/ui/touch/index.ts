@@ -42,6 +42,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const hints = new CombatHints(keys.throw);
   const whyTimers = new Map<HTMLElement, number>();
   const tellLocked = (button: HTMLElement) => {
+    // The note sits to the button's left: wrap it within the room there, so it never runs off the screen.
+    button.style.setProperty('--room', `${Math.max(96, Math.min(240, button.getBoundingClientRect().left - 14))}px`);
     button.classList.add('why-on');
     clearTimeout(whyTimers.get(button));
     whyTimers.set(button, window.setTimeout(() => button.classList.remove('why-on'), 1500));

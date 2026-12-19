@@ -127,14 +127,21 @@ function lock(c: Ctx) {
   c.fillStyle = P.paper; c.fillRect(-1, -1, 2, 4);
   c.restore();
 }
-/** `locked(i)`: row i belongs to a power not yet won (greyed, padlocked, and says how to earn it). */
-function column(c: Ctx, title: string, rows: Label[], x: number, y: number, locked?: (row: number) => boolean) {
+/** True when row i of the movement column is a power the player hasn't won yet (per the live ability view). */
+function lockedPower(abilities: readonly AbilityView[] | undefined, row: number): boolean {
+  const index = row - powerRows;
+  if (index < 0 || !abilities) return false;
+  for (const a of abilities) if (a.id === ABILITY_ORDER[index]) return !a.unlocked;
+  return false;
+}
+/** With `abilities`, rows of powers not yet won are greyed, padlocked, and say how to earn them. */
+function column(c: Ctx, title: string, rows: Label[], x: number, y: number, abilities?: readonly AbilityView[]) {
   c.save(); c.translate(x, y); c.textAlign = 'left';
   c.font = `italic bold 27px ${serif}`; c.fillStyle = P.enemyRedDark; c.fillText(title, 0, 0);
   c.translate(-10, 10); streak(c, 392, 3.4, P.ink, 188); c.translate(10, 24);
   const spacing = 462 / rows.length;
   for (let i = 0; i < rows.length; i++) {
-    const shut = locked?.(i) ?? false, [key, verb] = shut ? lockedRows[i - powerRows] : rows[i];
+    const shut = lockedPower(abilities, i), [key, verb] = shut ? lockedRows[i - powerRows] : rows[i];
     c.save(); if (shut) c.globalAlpha *= 0.38;
     c.save(); c.scale(Math.min(0.83, 121 / keyWidth(key)), 0.83); keycap(c, key); c.restore();
     c.restore();
@@ -143,13 +150,6 @@ function column(c: Ctx, title: string, rows: Label[], x: number, y: number, lock
     c.fillText(verb, shut ? 160 : 137, 6, shut ? 270 : 293); c.translate(0, spacing);
   }
   c.restore();
-}
-/** True when row i of the movement column is a power the player hasn't won yet (per the live ability view). */
-function lockedPower(abilities: readonly AbilityView[] | undefined, row: number): boolean {
-  const index = row - powerRows;
-  if (index < 0 || !abilities) return false;
-  for (const a of abilities) if (a.id === ABILITY_ORDER[index]) return !a.unlocked;
-  return false;
 }
 export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abilities?: readonly AbilityView[]) {
   c.save(); c.globalAlpha = 0.94; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
@@ -160,7 +160,7 @@ export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abiliti
   c.save(); c.translate(0, top); c.globalAlpha = 0.18; crescent(c, 59, -1, 6.2, 20, P.scarfRed, 18); c.restore();
   c.globalAlpha = 1; c.fillStyle = P.ink; c.textAlign = 'center'; c.font = `italic bold 56px ${serif}`;
   c.fillText('Paused', 0, top + 16);
-  column(c, 'Movement & powers', movement, tall ? -211 : -445, top + 65, row => lockedPower(abilities, row));
+  column(c, 'Movement & powers', movement, tall ? -211 : -445, top + 65, abilities);
   column(c, 'Sword & camera', combat, tall ? -211 : 18, top + (tall ? 649 : 65));
   c.translate(0, -top + 20); c.font = `italic bold 19px ${serif}`;
   c.fillStyle = P.enemyRedDark; c.fillText(reset ? 'Lessons reset' : 'Z  ·  Reset lessons', -109, 0);
