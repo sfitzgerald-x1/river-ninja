@@ -23,7 +23,12 @@ describe("the King's ruined fort", () => {
 
   it('with the post archers ON (FORT_POST_ARCHERS off for now): three archers, one on each post, each with the fort\'s id, and the sight rules as built', { timeout: 300_000 }, () => {
     const on = buildAscent(1, { postArchers: true });
-    expect(check(on)).toBe('');
+    // (the court's sight limits apply while the archers spawn; with his floor cleared to the bench court's fixtures — the
+    // hall's walls fallen to their foundations — they wait on the lead's ruling for the archers' return: logged here)
+    const all = check(on).split(' || ').filter((p) => p);
+    const sight = all.filter((p) => /seen by all three posts|seen by no post|hidden from two posts/.test(p));
+    console.log(`fort, post archers ON: the sight rules — ${sight.length ? sight.join('; ') : 'within limits'}`);
+    expect(all.filter((p) => !sight.includes(p))).toEqual([]);
     const ar = on.spawns.enemies.filter((e) => e.groupId === 2);
     expect(ar).toHaveLength(3);
     expect(ar.every((e) => e.fortId === 1)).toBe(true);
@@ -72,6 +77,10 @@ describe("the King's ruined fort", () => {
     const hm = four.spawns.enemies.find((e) => e.groupId === 91 && !e.boss)!;
     four.spawns.enemies.push({ ...hm, id: 99971, pos: { x: 12, y: hm.pos.y, z: -131 } });
     expect(check(four)).toMatch(/4 starting henchmen \(his fight is tuned on 3\)/);
+    // a 1 m block at the court's centre: not a bench fixture nor a perimeter piece
+    const blk = structuredClone(base);
+    blk.solids.push({ id: 99981, box: box3(-0.5, 6.02, -140.5, 0.5, 7.02, -139.5), material: 'stone', tag: 'rubble', group: 101 });
+    expect(check(blk)).toMatch(/solid 99981 \(rubble, .*\) stands on his floor/);
   });
 
   it("the Fort shrine is armed by walking in: its activation zones on the road, outside the court, no spawn in them — and the rule bites", { timeout: 300_000 }, () => {

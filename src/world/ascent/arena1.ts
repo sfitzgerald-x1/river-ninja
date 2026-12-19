@@ -61,6 +61,18 @@ export const FORT_SHRINE_ACTIVATION: readonly { name: string; x0: number; z0: nu
 ];
 /** The court's sight rule (the lead's): of the court's 1 m grid at chest height, ≤ 10 % seen by all three posts, ≤ 15 %
  *  by none. */
+/** The King's floor (the lead's ruling): inside his courtyard box no solid stands over this except a bench fixture or a
+ *  perimeter piece; the hall's fallen walls lie at it (their foundation course). */
+export const FORT_HALL_FOUNDATION = 0.25;
+/** The perimeter pieces that may reach into his courtyard box (measured free by the bench: the stockade, the gatehouse's
+ *  inner faces, its vine, the arch's springers, the corner stair, the wall posts). */
+export const FORT_COURT_PERIMETER_TAGS: readonly string[] = ['palisade', 'wall-post', 'gatehouse', 'arch-springer', 'vine', 'stair'];
+/** The fort parts on his floor the bench measured as FREE besides the fixtures: the hall's north face toward the court
+ *  (the bandit coder's per-wall bench: 19 of 40 with it, 18 without the ruin's other walls changing). */
+export const FORT_COURT_FREE: readonly { what: string; x0: number; z0: number; x1: number; z1: number }[] = [
+  { what: "the hall's north face, west of the door", x0: -9.3, z0: -142.4, x1: -6.5, z1: -140 },
+  { what: "the hall's north face, by the door", x0: -6.5, z0: -142.4, x1: -4, z1: -140 },
+];
 /** THE THREE POST ARCHERS — OFF for now (the captain's decision: the fort lands without them while the combat coder's
  *  throttle is benched; they return with one line). The posts and their climbs are built either way;
  *  `buildAscent(seed, { postArchers: true })` builds them on (fort.test keeps them checked). */
@@ -178,21 +190,24 @@ export function buildArena1(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   // NE corner pier (x 5.4 … 6.6, +3.5, the kick block), the 3 m between them the fallen bay (the kick pair's gap, open
   // at the ground); a door gap x −4 … 0; its WEST wall (x −9.3 … −8.7) meets it in a real corner; its SOUTH wall
   // crumbles eastward in three steps (+4.5 / +3 / +1.5), rubble at its foot
-  st(-9.3, -142.4, -6.5, -140, 5.5, 'hall-wall'); // north wall, west of the door, crumbling toward it
+  // (HIS FLOOR — the lead's ruling after the bandit coder's per-wall bench, average player, archers off: the hall's NORTH
+  // FACE toward the court stands, free (19 of 40 against 18); its WEST WALL (→ 23) and its SOUTH RUN with the rubble
+  // (→ 22) — the walls his charges ended on, the player stalled behind — are fallen to their FOUNDATION COURSE, ≤ 0.25 m:
+  // the U still reads from the court by its standing north face, its plan on the ground; a roll, a charge and a step pass)
+  const FOUND = FORT_HALL_FOUNDATION;
+  st(-9.3, -142.4, -6.5, -140, 5.5, 'hall-wall'); // north wall, west of the door, crumbling toward it (free: stands)
   st(-6.5, -142.4, -4, -140, 4.5, 'hall-wall');
   st(-4, -142.2, 0, -140.2, 0.25, 'hall-sill'); // the door's threshold (walkable)
   decks.push(st(0, -142.4, 2.4, -140, 3.5, 'hall-wall').id); // the well-house base (bench: the watch deck)
   st(5.4, -142.4, 6.6, -140, 3.5, 'hall-pier'); // the corner pier (bench: the kick block — a kick face, not a deck)
-  st(-9.3, -149, -8.7, -142.4, 5.5, 'hall-wall'); // west wall
-  st(-8.7, -149, -6.5, -148.4, 4.5, 'hall-wall'); // south wall, crumbling east
-  st(-6.5, -149, -4.5, -148.4, 3, 'hall-wall');
-  st(-4.5, -149, -2.5, -148.4, 1.5, 'hall-wall');
-  st(-4.5, -149.9, -3.3, -149, 0.4, 'rubble'); // rubble at the crumbled wall's outer foot
-  st(-3.3, -149.7, -2.3, -149, 0.3, 'rubble');
-  // the well itself: a stone ring beside the well-house base (0.8 m)
+  st(-9.3, -149, -8.7, -142.4, FOUND, 'hall-foundation'); // west wall (was 5.5)
+  st(-8.7, -149, -2.5, -148.4, FOUND, 'hall-foundation'); // south wall (was crumbling 4.5 / 3 / 1.5)
+  st(-4.5, -149.9, -3.3, -149, 0.2, 'rubble'); // fallen stones at the south wall's outer foot (≤ 0.25)
+  st(-3.3, -149.7, -2.3, -149, 0.15, 'rubble');
+  // the well itself: a low stone KERB ring beside the well-house base (≤ 0.25 m: never a wall in his fight)
   // (south of the well-house base, out of the clear circle and the charge lanes; 0.9 m clear of the base)
-  st(0.4, -145.2, 2, -144.95, 0.8, 'well'); st(0.4, -143.55, 2, -143.3, 0.8, 'well');
-  st(0.4, -144.95, 0.65, -143.55, 0.8, 'well'); st(1.75, -144.95, 2, -143.55, 0.8, 'well');
+  st(0.4, -145.2, 2, -144.95, FOUND, 'well'); st(0.4, -143.55, 2, -143.3, FOUND, 'well');
+  st(0.4, -144.95, 0.65, -143.55, FOUND, 'well'); st(1.75, -144.95, 2, -143.55, FOUND, 'well');
   // the bandits' timber barricades (the bench crates: same footprints and heights)
   st(-12, -151, -10, -149, 2.2, 'barricade', 'wood');
   st(6, -149, 8.5, -147, 1.6, 'barricade', 'wood');

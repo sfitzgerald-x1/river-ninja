@@ -8,7 +8,7 @@ import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
-import { arenasOf, classOfSpawn, FORT_BENCH, FORT_COVER, FORT_OPENINGS, FORT_ROUTES, KING_HENCHMEN_START, KING_REACH, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
+import { arenasOf, classOfSpawn, FORT_BENCH, FORT_COVER, FORT_OPENINGS, FORT_COURT_FREE, FORT_COURT_PERIMETER_TAGS, FORT_HALL_FOUNDATION, FORT_ROUTES, KING_HENCHMEN_START, KING_REACH, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
 import { ascentShrineApproaches, GROVES, RELIEF_OF, wetRock } from './build';
 import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop, type AscentLayout } from './layout';
 
@@ -75,6 +75,19 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
         if (b.max.z <= c.min.z + 0.05 && b.max.z >= c.min.z - 1.5 && b.max.x > c.min.x && b.min.x < c.max.x) faces.push(['south', b.max.z, c.min.z]);
         if (b.min.z >= c.max.z - 0.05 && b.min.z <= c.max.z + 1.5 && b.max.x > c.min.x && b.min.x < c.max.x) faces.push(['north', b.min.z, c.max.z]);
         for (const [side, face, edge] of faces) if (Math.abs(face - edge) > 0.05) out.push(`${at}: the courtyard's ${side} edge stops ${Math.abs(face - edge).toFixed(2)} m short of stockade ${s.id}'s face (≤ 0.05: his charge must reach the wall)`);
+      }
+    }
+    // (1b') HIS FLOOR holds only the bench court's fixtures: inside the courtyard box every solid over the floor + 0.25 m
+    // is a bench fixture (FORT_BENCH, at its footprint and height) or a perimeter piece (FORT_COURT_PERIMETER_TAGS)
+    {
+      const c = f.courtyard;
+      for (const s of level.solids) {
+        const b = s.box;
+        if (b.max.x <= c.min.x + 1e-6 || b.min.x >= c.max.x - 1e-6 || b.max.z <= c.min.z + 1e-6 || b.min.z >= c.max.z - 1e-6) continue;
+        if (b.max.y - y <= FORT_HALL_FOUNDATION + 1e-6 || b.min.y - y > 3.2) continue; // (low enough to roll over; or overhead)
+        if (FORT_COURT_PERIMETER_TAGS.includes(s.tag ?? '')) continue;
+        if ([...FORT_BENCH, ...FORT_COURT_FREE].some((q) => Math.abs(b.min.x - q.x0) < 0.02 && Math.abs(b.max.x - q.x1) < 0.02 && Math.abs(b.min.z - q.z0) < 0.02 && Math.abs(b.max.z - q.z1) < 0.02)) continue;
+        out.push(`${at}: solid ${s.id} (${s.tag}, x ${b.min.x}…${b.max.x}, z ${b.min.z}…${b.max.z}, ${(b.max.y - y).toFixed(2)} m) stands on his floor — not a bench fixture, a free piece nor a perimeter piece (≤ ${FORT_HALL_FOUNDATION} m)`);
       }
     }
     // (1c) his starting henchmen: his tuned number (KING_HENCHMEN_START)
@@ -196,15 +209,15 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
           n[posts.filter((e) => phys.lineOfSight({ x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z }, { x, y: y + 1.2, z })).length]++;
         }
       const pct = (k: number) => (100 * k) / Math.max(1, total);
-      if (pct(n[3]) > FORT_COVER.allMax + 1e-9) out.push(`${at}: ${pct(n[3]).toFixed(1)} % of the court is seen by all three posts (≤ ${FORT_COVER.allMax})`);
-      if (pct(n[0]) > FORT_COVER.noneMax + 1e-9) out.push(`${at}: ${pct(n[0]).toFixed(1)} % of the court is seen by no post (≤ ${FORT_COVER.noneMax})`);
+      if (archers.length && pct(n[3]) > FORT_COVER.allMax + 1e-9) out.push(`${at}: ${pct(n[3]).toFixed(1)} % of the court is seen by all three posts (≤ ${FORT_COVER.allMax})`);
+      if (archers.length && pct(n[0]) > FORT_COVER.noneMax + 1e-9) out.push(`${at}: ${pct(n[0]).toFixed(1)} % of the court is seen by no post (≤ ${FORT_COVER.noneMax})`);
       // the hide rule (the lead's form a): from every point, a spot within 6 m hidden from at least two of the posts
       const grid: { x: number; z: number; seen: number }[] = [];
       for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
         for (let z = c.min.z + 0.5; z <= c.max.z - 0.5; z += 1)
           if (phys.isFree(box3(x - 0.05, y + 0.3, z - 0.05, x + 0.05, y + 1.3, z + 0.05))) grid.push({ x, z, seen: posts.filter((e) => phys.lineOfSight({ x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z }, { x, y: y + 1.2, z })).length });
       const bad = grid.filter((q) => !grid.some((r) => r.seen <= 1 && Math.hypot(r.x - q.x, r.z - q.z) <= 6)).length;
-      if (pct(bad) > FORT_COVER.hideMax + 1e-9) out.push(`${at}: ${pct(bad).toFixed(1)} % of the court has no spot within 6 m hidden from two posts (≤ ${FORT_COVER.hideMax})`);
+      if (archers.length && pct(bad) > FORT_COVER.hideMax + 1e-9) out.push(`${at}: ${pct(bad).toFixed(1)} % of the court has no spot within 6 m hidden from two posts (≤ ${FORT_COVER.hideMax})`);
     }
   }
   return out;
