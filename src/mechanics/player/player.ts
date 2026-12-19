@@ -79,6 +79,12 @@ export class Player implements PlayerActor {
   /** (v4.1) the last pose during a still Phase that overlapped no living body; steps left for separation to clear. */
   private lastClear: Vec3 | null = null;
   private unwedgeT = 0;
+  /** REVEAL: how many times a reveal pushed him out of a body (tests). */
+  revealPushes = 0;
+  /** REVEAL: the length (m) of the last reveal push (tests). */
+  revealLast = 0;
+  /** REVEAL: a Phase was cleared outside his update (clearCombatState) — his next step counts as a Phase reveal. */
+  private revealDue = false;
   private warnedUnsafeSpawn = false;
   /** v5.0: ticks until a failed boundary-water return search is retried (he swims meanwhile). */
   private waterRetryT = 0;
@@ -289,6 +295,9 @@ export class Player implements PlayerActor {
 
   /** Drop everything combat asked for and every stealth output (hurt / death / respawn / dodge start). */
   private clearCombatState(): void {
+    // (REVEAL: a Phase cleared here — a hit during another actor's update, a hazard, a respawn — is still a Phase reveal:
+    //  resolved at the start of his next step)
+    if (this.phased || this.vanish) this.revealDue = true;
     this.directive = FREE;
     this.berserk = false;
     this.vanish = false;
@@ -456,6 +465,12 @@ export class Player implements PlayerActor {
       this.settleSpawn(ctx);
     }
     if (this.spawning && this.alive()) return this.spawnStep(ctx);
+    // REVEAL: was he hidden by PHASE coming into this step (the still Phase, or the Phase step's blink)? — compared below,
+    // once this step's flags are final. (Dodge / air-dash i-frames are NOT a reveal: a roll through a body keeps the
+    // ordinary separation exactly.) A hit that ended the Phase during ANOTHER actor's update is caught here, on his next
+    // step: this.phased still reads the last step's directive until then.
+    const phaseBefore = this.alive() && (this.phased || this.vanish || this.revealDue);
+    this.revealDue = false;
     // 1. timers: health, respawn, regen, checkpoints
     this.health.tick(dt);
     this.revealT = Math.max(0, this.revealT - dt);
@@ -502,8 +517,12 @@ export class Player implements PlayerActor {
     this.berserk = !!d.berserk;
     this.phased = !!d.phased;
     this.vanish = !!(d as { vanish?: boolean }).vanish;
+    // REVEAL (abilities review): on the step he turns SOLID to bodies again — whatever ended it — his overlap with every
+    // living body is resolved NOW, before his view is published and before any later actor tests a hit on him
+    if (phaseBefore && this.alive() && !this.phased && !this.vanish && !passesThroughBodies(this)) this.revealOut(ctx);
     // (v4.1) a still Phase that ends wedged inside another body: separation gets 3 steps to clear it, else the player
-    // returns to the last pose he stood in while phased that overlapped no living body
+    // returns to the last pose he stood in while phased that overlapped no living body (now only when the reveal found
+    // no valid pose)
     if (wasPhased && !this.phased && this.lastClear && this.wedged(ctx)) this.unwedgeT = 3;
     if (res.dodgeStarted) {
       // the dodge cancels the combat action: its anim / invulnerability / noise must not linger (abilities do)
@@ -656,6 +675,38 @@ export class Player implements PlayerActor {
         m.reset(pos, ctx.physics, m.yaw);
         return;
       }
+  }
+
+  /**
+   * REVEAL (a PHASE reveal only): push the PLAYER (never the other body) out of every living, solid body he overlaps —
+   * Motor.revealPose: outward along the line from its centre by exactly the overlap + a skin, else the two
+   * perpendiculars, else the nearest valid pose on HIS OWN SIDE of the body within his radius + the body's + the skin —
+   * never through its centre; never into a solid, a hazard, across a wall / ward / seal face, off a deeper drop or onto a
+   * trunk / ward top. His velocity and motor mode are untouched (no hurt, no fall state). No overlap: nothing changes. No
+   * valid pose: the ordinary separation and the v4.1 unwedge timer, as before.
+   */
+  private revealOut(ctx: SimContext): void {
+    const m = this.body;
+    const me = m.bounds();
+    const near: { x: number; z: number; r: number }[] = [];
+    let over = false;
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || passesThroughBodies(a)) continue;
+      const b = a.bounds();
+      if (b.max.y <= me.min.y || b.min.y >= me.max.y) continue;
+      const r = this.radiusOf(a);
+      const d = Math.hypot(a.pos.x - m.pos.x, a.pos.z - m.pos.z);
+      if (d < BODY_SIZE.player.radius + r + 2) near.push({ x: a.pos.x, z: a.pos.z, r });
+      if (d < BODY_SIZE.player.radius + r) over = true;
+    }
+    if (!over) return;
+    const t = m.revealPose(near);
+    if (!t) return; // (no valid pose: the v4.1 unwedge timer and separation take it from here)
+    this.revealLast = Math.hypot(t.x - m.pos.x, t.z - m.pos.z);
+    m.pos.x = t.x;
+    m.pos.y = t.y;
+    m.pos.z = t.z;
+    this.revealPushes++;
   }
 
   /** The body overlaps another living body (horizontal circles, vertical extents). */
