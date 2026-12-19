@@ -499,8 +499,9 @@ export class InkVfx implements VfxSystem {
     } else if (thrown === 'fire') {
       // The bolt splashes off the plate: its flame thrown back and up in a short fan.
       this.v.copy(back); this.v.y += 0.6;
-      this.scatter(at, this.v, 20, 5.5, 0.13, ember, Stamp.Brush, true);
-      this.scatter(at, this.v, 12, 4.2, 0.1, red, Stamp.Brush, true);
+      // 22 flecks: with the clang's 84, six Fire deflects in one frame fit the 640-fleck pool (636).
+      this.scatter(at, this.v, 14, 5.5, 0.14, ember, Stamp.Brush, true);
+      this.scatter(at, this.v, 8, 4.2, 0.11, red, Stamp.Brush, true);
     }
     this.shake(0.34);
   }
