@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { OffscreenTells } from './offscreen';
 import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
@@ -327,7 +328,15 @@ export class InkVfx implements VfxSystem {
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.snow = this.pollen = undefined; this.scene = undefined;
   }
+  /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
+  readonly offscreen = (() => {
+    const o = new OffscreenTells();
+    o.hidden = id => this.portals.multiple(id);
+    return o;
+  })();
+  private frameDt = 0;
   private clear() {
+    this.offscreen.clear();
     this.encounters?.clear();
     this.wards?.clear();
     this.launched.clear();
@@ -936,6 +945,7 @@ export class InkVfx implements VfxSystem {
     for (const unsub of this.off) unsub();
     this.clear();
     this.off = [
+      ...this.offscreen.attach(bus),
       bus.on('runStart', () => { this.clear(); this.ended = false; }),
       bus.on('runEnd', () => { this.clear(); this.ended = true; }),
       // The boss ward rises over the gate's swing and is released when the gate opens again.
@@ -2119,6 +2129,7 @@ export class InkVfx implements VfxSystem {
     this.views = views; this.projectiles = projectiles;
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
+    this.offscreen.update(simDt, views); this.frameDt = dt;
     this.trauma = unit(this.trauma - dt * 2.63);
     // Handle the break before submitting any warning stamps or sampling this frame's camera kick.
     const boss = this.bossActor >= 0 ? this.actor(this.bossActor) : undefined;
@@ -2297,6 +2308,11 @@ export class InkVfx implements VfxSystem {
       this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
     }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
+    if (this.camera) {
+      let player: CharacterView | undefined;
+      for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }
+      this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt);
+    }
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
