@@ -59,6 +59,16 @@ export class Portrait {
     });
   }
 
+  /** Spreads the GPU's first-use cost over the frames after a claim, before any card shows: once the model is in, one
+   *  frame compiles the shaders, the next renders a first frame. True once warm. */
+  warmed = false;
+  private warmStage = 0;
+  warmUp(): boolean {
+    if (this.warmed || !this.ready) return this.warmed;
+    if (this.warmStage === 0) { this.renderer.compile(this.scene, this.camera); this.warmStage = 1; return false; }
+    this.renderer.render(this.scene, this.camera); this.warmed = true;
+    return true;
+  }
   /** Start (or restart) a power's loop. */
   play(id: AbilityId) { this.id = id; this.t = 0; this.fired = -1; this.edges = 0; this.bolts = this.noBolts; }
 
@@ -90,8 +100,16 @@ export class Portrait {
   flying(on: boolean) { this.bolts = on ? this.inFlight : this.noBolts; }
   private inFlight: ProjectileView[] = [this.bolt];
 
+  /** Everything it holds goes: the cast, the ink, the renderer and its WebGL context (released, not left to the GC). */
   dispose() {
+    this.ready = false;
     this.cast.dispose(); this.vfx.dispose(); this.renderer.dispose();
+    // Losing the context can block for a while on software GL (2.2 s on SwiftShader): do it when the page is idle,
+    // never in the frame that closes the card.
+    const renderer = this.renderer;
+    const lose = () => renderer.forceContextLoss();
+    const idle = (globalThis as { requestIdleCallback?: (fn: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+    if (idle) idle(lose, { timeout: 2000 }); else setTimeout(lose, 0);
   }
 }
 

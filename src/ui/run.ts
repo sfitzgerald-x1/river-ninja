@@ -208,6 +208,8 @@ export class RunInk {
     this.age = 0; this.index = index; this.boss = name; this.introActor = actor;
   }
   dismissIntro(actor: number) { if (this.introActor === actor) this.clear(); }
+  /** A boss's name or a NEW ABILITY announcement is still on screen. */
+  get announcing() { return this.age < 3.7; }
   unlock(index: number) {
     this.age = 0; this.index = index; this.boss = ''; this.introActor = undefined;
   }

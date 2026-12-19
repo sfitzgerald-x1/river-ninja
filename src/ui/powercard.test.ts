@@ -86,3 +86,35 @@ it('switches a showing card to touch wording on the first touch, without restart
   expect(text).toContain('Move + tap: phase jump.'); expect(text).toContain('tap');
   expect(card.index).toBe(2); expect(card.age).toBeGreaterThan(age);
 });
+
+it('waits for the NEW ABILITY announcement, and steps aside when combat resumes, coming back once calm', () => {
+  const { card, view, bus } = setup(false, false, false);
+  const run = (seconds: number, busy = false) => { for (let t = 0; t < seconds; t += 0.05) card.update(0.05, view, busy); };
+  run(0.2); view.abilities = skills(true, false, false);
+  run(6, true); expect(card.index).toBe(-1); // the banner is up
+  run(CARD_CALM + 0.2); expect(card.index).toBe(0);
+  run(0.5);
+  bus.emit('bossEngaged', { enemyId: 9, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+  run(0.5); expect(card.index).toBe(-1); // faded out
+  run(CARD_CALM + 0.2); expect(card.index).toBe(0); // back, it had little time on screen
+});
+
+it('warms its portrait before showing it, and releases it on close, reset and disposal', () => {
+  const { card, view, run, bus } = setup(false, false, false);
+  const made: { warmed: boolean; warmUp: () => boolean; play: () => void; frame: () => boolean; dispose: () => void; disposed: number; canvas: object }[] = [];
+  card.makePortrait = () => {
+    const p = { warmed: false, steps: 0, disposed: 0, canvas: {},
+      warmUp() { this.steps++; if (this.steps >= 3) this.warmed = true; return this.warmed; },
+      play() {}, frame() { return true; }, dispose() { this.disposed++; } };
+    made.push(p); return p as never;
+  };
+  run(0.2); view.abilities = skills(true, false, false);
+  run(0.05); expect(made.length).toBe(1); // built on the claim
+  run(CARD_CALM + 0.3); expect(card.index).toBe(0); expect(made[0].warmed).toBe(true);
+  run(CARD_LIFE + 1); expect(card.index).toBe(-1); expect(made[0].disposed).toBe(1); // closed: released
+  view.abilities = skills(true, false, false).map((a, i) => i === 1 ? { ...a, unlocked: false } : a); run(0.1);
+  view.abilities = skills(true, true, false); run(0.1); expect(made.length).toBe(2);
+  bus.emit('runEnd', {} as never); expect(made[1].disposed).toBe(1); // reset: released
+  card.force('phase'); expect(made.length).toBe(3);
+  card.dispose(); expect(made[2].disposed).toBe(1); // the HUD going: released
+});

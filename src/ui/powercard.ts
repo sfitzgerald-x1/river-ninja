@@ -70,7 +70,7 @@ export class PowerCard {
     const mine = (id: number) => this.player >= 0 && id === this.player;
     // The player's own action dismisses it (never consumed: the action still happens).
     const act = (owner: number) => { if (mine(owner)) this.dismiss(); };
-    const threat = () => { this.calm = 0; };
+    const threat = () => { this.calm = 0; this.threatened = true; };
     return [
       bus.on('swipe', e => mine(e.ownerId) ? act(e.ownerId) : threat()),
       bus.on('throw', e => mine(e.ownerId) ? act(e.ownerId) : threat()),
@@ -83,17 +83,22 @@ export class PowerCard {
   }
 
   reset() {
-    if (!this.pinned) { this.index = -1; this.out = -1; } // the review card outlives the run's own start
-    this.queue.length = 0; this.calm = 0;
+    if (!this.pinned) { this.index = -1; this.out = -1; this.release(); } // the review card outlives the run's own start
+    this.queue.length = 0; this.calm = 0; this.threatened = false;
     this.seenLocked.fill(false); this.wasUnlocked.fill(false);
   }
+  /** The HUD is going: release the portrait and its WebGL context. */
+  dispose() { this.index = -1; this.out = -1; this.queue.length = 0; this.release(); }
+  private release() { this.portrait?.dispose(); this.portrait = undefined; this.drawn = false; }
+  private threatened = false;
 
   dismiss() {
     if (this.index < 0 || this.out >= 0 || this.age < CARD_GRACE) return;
     this.out = 0;
   }
 
-  update(dt: number, v: HudView) {
+  /** `busy`: the HUD is still announcing something (the power's own NEW ABILITY banner): the card waits for it. */
+  update(dt: number, v: HudView, busy = false) {
     dt = Math.max(0, dt); // the game's first HUD frame can hand in a negative step
     this.player = v.player?.id ?? -1;
     this.views = v.abilities;
@@ -113,9 +118,17 @@ export class PowerCard {
       else if (this.seenLocked[i] && !this.wasUnlocked[i] && !this.queue.includes(i)) { this.queue.push(i); this.warm(); }
       this.wasUnlocked[i] = a.unlocked;
     }
-    const quiet = !v.boss && !v.dead && !v.paused && (!v.run || v.run.state === 'running');
+    const quiet = !busy && !v.boss && !v.dead && !v.paused && (!v.run || v.run.state === 'running');
     this.calm = quiet ? this.calm + dt : 0;
-    if (this.index < 0 && this.queue.length && this.calm >= CARD_CALM) this.show(this.queue.shift()!, false);
+    // Combat resumes while a card is up: it steps aside (fading), and if it had little time on screen it comes back
+    // once things are calm again.
+    if (this.index >= 0 && !this.pinned && this.out < 0 && (this.threatened || v.boss)) {
+      if (this.age < CARD_LIFE * 0.5 && !this.queue.includes(this.index)) this.queue.unshift(this.index);
+      this.out = 0;
+    }
+    this.threatened = false;
+    if (this.portrait && !this.portrait.warmed) this.portrait.warmUp();
+    if (this.index < 0 && this.queue.length && this.calm >= CARD_CALM && (!this.portrait || this.portrait.warmed)) this.show(this.queue.shift()!, false);
     if (this.index < 0 || v.paused) return;
     this.age += dt;
     if (this.out >= 0) { this.out += dt; if (this.out >= CARD_OUT) this.close(); }
@@ -126,7 +139,7 @@ export class PowerCard {
   /** The card is gone: its portrait is released (a later claim builds a new one, ahead of its card). */
   private close() {
     this.index = -1; this.drawn = false;
-    if (!this.queue.length) { this.portrait?.dispose(); this.portrait = undefined; }
+    if (!this.queue.length) this.release();
   }
 
   private show(i: number, pinned: boolean) {

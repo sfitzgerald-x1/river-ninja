@@ -205,6 +205,7 @@ export class InkHud implements Hud {
     for (const unsubscribe of this.off) unsubscribe();
     this.off = [];
     this.portals.clear(); this.lockTarget = null;
+    this.card.dispose();
   }
 
   attach(bus: EventBus<GameEvents>) {
@@ -274,7 +275,7 @@ export class InkHud implements Hud {
     this.rewards.update(dt, hud);
     this.cues.update(dt, hud);
     if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
-    this.card.update(dt, hud);
+    this.card.update(dt, hud, this.run.announcing);
   }
 
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
