@@ -15,6 +15,7 @@ import { inp } from '../../mechanics/player/testkit';
 import { LevelBuilder } from '../builder';
 import { buildAscentPreview } from '../relief';
 import { buildAscent } from './build';
+import { buildJourney } from './journey';
 import { buildArenas } from './arenas';
 import { ascentJourneyDraft } from '../relief.draft';
 import { TerrainComposer } from '../terrain';
@@ -100,12 +101,10 @@ describe("ARENA 2 — the Empress's court, relative to her pad", () => {
 });
 
 // HER GUARDS' POSTS (the world coder's POSTS[11], offset by her frame in build.ts): identical relative to her pad on the
-// assembled level of both layouts. TODAY's half is pinned now (two blades at pad-relative (13, 25.5) and (21, 25.5));
-// the JOURNEY's half is PENDING until the world coder's assembly builds the journey layout whole (today
-// `buildAscent(seed, { layout: ascentJourneyDraft(), arenas: ['A2'] })` stops in generic code — "stairs forest-flight-1
-// leg 1: not axis-aligned" — before any arena is built): it is written and skipped until then.
-const guardsOn = (layout: AscentLayout) => {
-  const lv = buildAscent(1, { layout, arenas: ['A2'] });
+// assembled level of both layouts: today's (`buildAscent`) and the journey's (`buildJourney(seed, { arenas: ['A2'] })`,
+// the world coder's entry point) — two heavies at pad-relative (13, 25.5) and (21, 25.5).
+const guardsOn = (layout: AscentLayout, journey = false) => {
+  const lv = journey ? buildJourney(1, { arenas: ['A2'] }) : buildAscent(1, { layout, arenas: ['A2'] });
   const st = layout.stops.find((q) => q.id === 'A2')!;
   const o = { x: st.pad!.x0, y: st.y, z: st.pad!.z0 };
   return lv.spawns.enemies.filter((e) => e.groupId === 92 && !e.boss).map((e) => [e.class, Math.round((e.pos.x - o.x) * 1e3) / 1e3, Math.round((e.pos.z - o.z) * 1e3) / 1e3, Math.round(e.yaw * 1e3) / 1e3].join(' ')).sort();
@@ -117,8 +116,13 @@ describe("ARENA 2 — her guards' posts in the pin (the assembled level)", () =>
     console.log(`[A2 guards] today ${today.join(' | ')}`);
     expect(today.map((g) => g.split(' ').slice(1, 3).join(','))).toEqual(['13,25.5', '21,25.5']);
   });
-  it.skip('PENDING (the journey assembly): the journey: her guards stand at the same points relative to her pad as today', T, () => {
-    expect(guardsOn(ascentJourneyDraft())).toEqual(guardsOn(ASCENT));
+  // SKIPPED until the world coder's fix: on rn/world-arenas b7894a7 `buildJourney(1, { arenas: ['A2'] })` places her two
+  // guards at TODAY's absolute posts (−24, 25.5) and (−16, 25.5) — not moved by her frame (dz 216): 190 m south of her
+  // journey court (z 218 … 246), on the terrain there. Un-skip when POSTS[11] is offset on the journey build.
+  it.skip('the journey (buildJourney with A2): her guards stand at the same points relative to her pad as today', T, () => {
+    const journey = guardsOn(ascentJourneyDraft(), true);
+    console.log(`[A2 guards] journey ${journey.join(' | ')}`);
+    expect(journey).toEqual(guardsOn(ASCENT));
   });
 });
 
