@@ -4435,6 +4435,7 @@ export function buildAscentPreview(
   dropWetRocks(b, [...water.reaches, water.pond], water.falls);
 
   dropLipRocks(b, info);
+  dropRocksOffWays(b, info);
   const biome = ascentBiome(b.terrain, info);
   let slopeForest: Record<string, number> = {};
   // PER-LEG PLANTING: each leg's planting is its own pass, seeded by (seed, leg, pass) — a leg rebuilt alone plants
@@ -7557,6 +7558,35 @@ export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
  * (within 14 m of its foot: a run ends at a fall) — whose footprint reaches over water with its top above the surface
  * is removed. The rule `waterRunProblems` asserts.
  */
+/**
+ * THE REQUIRED WAYS CLEAR OF LANDFORM ROCKS (the journey coder, seed 1: an outcrop on the slot gorge's way back stalled
+ * its faller at the ramp's top): no landform rock (anything but the parkour faces, seals, stepping stones, grabs and
+ * bridges) stands on the slot's entry deck, in its pit, its bay, on its way-back ramp or its far deck (1 m margin).
+ * Returns the rocks dropped.
+ */
+export function dropRocksOffWays(b: LevelBuilder, info: ReliefInfo): number {
+  if (!info.layout.paths.some((p) => p.id === 'far-deck')) return 0;
+  const S = LEG3_SLOT;
+  const hw = S.width / 2;
+  const clear = [
+    { x0: S.x - hw - 2, x1: S.x + hw + 2, z0: S.deck.z0 - 4, z1: S.far.z1 },
+    { x0: S.bay.x0, x1: S.bay.x1, z0: S.bay.z0, z1: S.bay.z1 },
+    { x0: S.ramp.x0, x1: S.ramp.x1, z0: S.ramp.zTop, z1: S.ramp.zFoot },
+  ];
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'bridge']);
+  let dropped = 0;
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const so = b.solids[i];
+    if (so.material !== 'rock' || keep.has(so.tag ?? '')) continue;
+    const B = so.box;
+    if (clear.some((r) => B.max.x > r.x0 - 1 && B.min.x < r.x1 + 1 && B.max.z > r.z0 - 1 && B.min.z < r.z1 + 1)) {
+      b.solids.splice(i, 1);
+      dropped++;
+    }
+  }
+  return dropped;
+}
+
 export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: readonly Fall[]): number {
   const idx = water.map((w) => new RiverIndex(w, 6));
   const surf = (x: number, z: number): number | null => {
