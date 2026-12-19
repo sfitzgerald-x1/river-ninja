@@ -81,6 +81,7 @@ export class TempleCuts {
   private offset = 0;
   private scaledTick = 0;
   private twist = new T.Quaternion();
+  private qBearing = new T.Quaternion();
   private caught?: {
     root: T.Vector3;
     waist: T.Quaternion;
@@ -98,7 +99,8 @@ export class TempleCuts {
     if (v.height <= 2) return;
     const kneel = v.armourCracked && v.anim === 'stagger' && !this.breaking && rig.guard!.kneelProgress < 1;
     const drawing = this.clasping && (v.anim === 'windup' || v.footwork === 'dashTell' || v.anim === 'shadowStep');
-    const returning = this.active && !this.clasping && v.anim === 'recover';
+    const returning = this.active && !this.clasping && (v.anim === 'recover' ||
+      (this.dashing && !v.footwork && (v.anim === 'idle' || v.anim === 'walk')));
     const reset = this.tail && this.priorCombo === 2 && v.anim === 'attack' && v.comboIndex === 0;
     if (!kneel && !drawing && !returning && !reset) return;
     this.inverse.copy(rig.scene.matrixWorld).invert();
@@ -190,6 +192,11 @@ export class TempleCuts {
     const advance = v.animTime - this.priorTime;
     if (this.prior !== a || this.priorCombo !== v.comboIndex || advance < 0) {
       this.scaledTick = this.offset = 0;
+    } else if (advance > 0 && Math.abs(advance - dt) < 1e-7) {
+      // A continuous feed already supplies the render-time sample.
+      // Don't add a half-tick of lag that snaps back at attack entry.
+      this.scaledTick = Math.min(FIXED_DT, advance);
+      this.offset = 0;
     } else if (advance > 0) {
       this.scaledTick = Math.min(FIXED_DT, advance);
       // Spread the first step out of hit-stop over high-refresh frames;
@@ -228,8 +235,13 @@ export class TempleCuts {
         this.tail = true;
         this.kesa(cross, p / 0.84);
       } else if (v.comboIndex === 1) {
-        if (p < 0.25) this.cut(upCut, lifted, p / 0.25);
-        else if (p < 0.66) {
+        if (p < 0.25) {
+          this.cut(upCut, lifted, p / 0.25);
+          // Fold the arms as the advancing root catches up with the
+          // fixed hit disk. Otherwise the radius fit yanks the point
+          // sideways on the third tick of the rising follow-through.
+          this.key[2] -= 0.12 * smoothstep(0, 0.09, p) * (1 - smoothstep(0.09, 0.25, p));
+        } else if (p < 0.66) {
           // Roll *through* edge-down at the apex, then lower into the
           // load. The other half-turn drops the spine onto the target.
           const load = smoothstep(0.35, 0.61, p);
@@ -364,9 +376,12 @@ export class TempleCuts {
       // slerp out of the high rising cut can take the point behind him.
       this.direction.copy(forward).applyQuaternion(this.fromQ);
       this.pole.copy(forward).applyQuaternion(this.q);
-      this.twist.setFromUnitVectors(this.direction, this.pole).multiply(this.fromQ);
-      this.twist.slerp(this.q, this.blend);
-      this.direction.lerp(this.pole, this.blend).normalize();
+      // Normalized vector lerp whips through the midpoint on a long
+      // transfer (notably a dash truncated directly into its landing).
+      // Distribute the bearing change over the arc, not the chord.
+      this.twist.setFromUnitVectors(this.direction, this.pole);
+      this.direction.applyQuaternion(this.qBearing.identity().slerp(this.twist, this.blend));
+      this.twist.multiply(this.fromQ).slerp(this.q, this.blend);
       this.q.setFromUnitVectors(this.pole, this.direction).multiply(this.twist);
       this.point.lerp(this.from, 1 - this.blend);
     }
