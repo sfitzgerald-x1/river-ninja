@@ -7,6 +7,7 @@ import type { Rig } from './pose';
 // costume shader uses actor-local matrices; the root hasn't rendered yet.
 export class WeaponTip {
   time = 0;
+  weapon = 0; // Per-actor trail key: 0 main hand, 1 offhand.
   readonly grip = new T.Vector3();
   readonly tip = new T.Vector3();
 
@@ -19,6 +20,7 @@ export class WeaponTip {
       // the striking wrist and knuckle, never the bow limb or nocked arrow.
       if (v.anim !== 'attack' && v.anim !== 'recover' && !(v.anim === 'windup' && v.telegraph === 'slash'))
         return false;
+      this.weapon = 0;
       grip.setFromMatrixPosition(handR.matrixWorld);
       tip.setFromMatrixPosition(rig.body.skeleton.getBoneByName('middle_02_r')!.matrixWorld);
     } else {
@@ -37,6 +39,7 @@ export class WeaponTip {
       // Thrown and sheathed blades are collapsed by their pose. The
       // Ronin's hilt stays in the arrow slot while his steel retracts.
       if (grip.setFromMatrixColumn(blade.matrixWorld, 2).lengthSq() === 0) return false;
+      this.weapon = blade === offhand ? 1 : 0;
       grip.setFromMatrixPosition((v.boss === 'hollowRonin' ? arrow : blade).matrixWorld);
       tip.applyMatrix4(blade.matrixWorld);
     }

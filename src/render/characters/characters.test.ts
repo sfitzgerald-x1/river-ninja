@@ -5044,8 +5044,9 @@ describe('3D character renderer', () => {
       const sockets = (root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.sockets.value;
       const expected = (key: Joint, y = 0, z = 0) =>
         root.localToWorld(new T.Vector3(0, y, z).applyMatrix4(sockets[joints.indexOf(key)]));
-      const { grip, tip, time } = tips.get(v.id);
+      const { grip, tip, time, weapon } = tips.get(v.id);
       expect(time).toBe(8);
+      expect(weapon).toBe(joint === 'offhand' ? 1 : 0);
       expect(grip.distanceTo(expected(view.boss === 'hollowRonin' ? 'arrow' : joint))).toBeLessThan(1e-6);
       expect(tip.distanceTo(expected(joint, y, z))).toBeLessThan(1e-6);
     };
@@ -5058,6 +5059,7 @@ describe('3D character renderer', () => {
     check({ ...boss, boss: 'hollowRonin', anim: 'thrust' }, 'sword', 0.122, 1.059);
     check({ ...boss, boss: 'banditKing' }, 'sword', 0.259, 1.035);
     check({ ...boss, boss: 'banditKing', comboIndex: 1 }, 'offhand', 0.259, 1.035);
+    check({ ...boss, boss: 'banditKing', comboIndex: 2 }, 'sword', 0.259, 1.035);
     const empress = { ...boss, boss: 'dragonEmpress' } as const;
     check({ ...empress, anim: 'windup' }, 'sword', 0.049, 0.208);
     // The first impact already advertises the next telegraph. The second
@@ -5081,7 +5083,9 @@ describe('3D character renderer', () => {
         0.208,
       );
     }
+    check({ ...empress, anim: 'windup' }, 'sword', 0.049, 0.208);
     renderer.sync([{ ...v, ninjaClass: 'archer' }], FIXED_DT, 9);
+    expect(tips.get(v.id).weapon).toBe(0);
     const archer = scene.getObjectByName('ninja')!;
     const skin = archer.getObjectByProperty('isSkinnedMesh', true) as T.SkinnedMesh;
     const bone = (name: string) =>
