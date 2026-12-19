@@ -66,9 +66,10 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   const decks: number[] = [];
   // court walls 3 m (the thousand gates' rim stands 11 m over the court: a 3 m wall top keeps it out of reach)
   const w = (r: { x0: number; z0: number; x1: number; z1: number }) => softWall(b, r, y, 3, 'stone', 'temple-wall', g, line);
-  // court walls: the entrance gap (south)
-  w(rectXZ(P.x0, P.z0, X(A2.gate.u0), P.z0 + 0.5));
-  w(rectXZ(X(A2.gate.u1), P.z0, P.x1, P.z0 + 0.5));
+  // court walls: the entrance gap (south) in its GATEHOUSE — the walls stop at the posts' outer faces (posts pad x +3 … +5
+  // and +9 … +11: no wall face is coplanar with a post's or the lintel's; the posts own the door's edges)
+  w(rectXZ(P.x0, P.z0, X(A2.gate.u0) - GATEHOUSE_POST, P.z0 + 0.5));
+  w(rectXZ(X(A2.gate.u1) + GATEHOUSE_POST, P.z0, P.x1, P.z0 + 0.5));
   w(rectXZ(P.x0, P.z0 + 0.5, P.x0 + 0.5, P.z1));
   w(rectXZ(P.x1 - 0.5, P.z0 + 0.5, P.x1, Z(A2.eastWallTo)));
   // the vermilion pavilion closes the north-west: its body runs 12.6 m up (the drawn roof sits on it; nothing reaches it)
