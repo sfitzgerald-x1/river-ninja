@@ -178,7 +178,15 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     for (let x = r.x0 + 0.7; x < r.x1; x += 1.4) for (let z = r.z0 + 0.7; z < r.z1; z += 1.4) P.decor('grass', x, z, { scale: 1.4, tag: 'tall' });
     fence(P, 35, 365.6, 41, 365.77, 0.9);
   }
-  for (const [x, z] of [[42.9, 373.5], [42.9, 380.5], [51.4, 367.2]] as XZ[]) P.decor('stoneLantern', x, z, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
+  // (the two by the tea house stand on the ground just east of its porch — not on its boards (the captain's review: their
+  // feet were buried 0.28 m in the walkway and the player walked through them) — each with a stone column the size drawn,
+  // ≥ 0.85 m off the well and ≥ 0.7 m short of K2's fight square)
+  for (const [x, z] of [[44.4, 374.0], [44.4, 379.0]] as XZ[]) {
+    const gy = th(x, z);
+    P.decor('stoneLantern', x, z, { y: gy, tag: 'village-lamp' });
+    P.solid(box3(x - 0.37, gy - 0.3, z - 0.37, x + 0.37, gy + 2.2, z + 0.37), 'stone', { tag: 'lantern', shape: 'cylinder' });
+  }
+  P.decor('stoneLantern', 51.4, 367.2, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
   P.decor('campfire', 42.8, 395.2, { scale: 0.9 });
   shrine(P, th, LEG3.shrines.village);
   // K2: the archer on the storehouse ridge (the roof line's payoff), a patrol at the shelf's north end, one resting by a

@@ -170,3 +170,27 @@ describe('the journey, leg 3: the real player', () => {
     expect(reached).toBe(0);
   });
 });
+
+describe("the journey, leg 3: the tea house's lanterns stand beside its porch (the captain's review)", () => {
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: on the ground off the porch, each with a stone column the real player stops at`, () => {
+      const C = composeLeg3(seed);
+      const porch = C.level.solids.find((so) => so.tag === 'porch' && so.leg === 3 && so.box.min.x > 41 && so.box.max.x < 44 && so.box.min.z < 372 && so.box.max.z > 382)!;
+      const lamps = C.level.decor.filter((d) => d.kind === 'stoneLantern' && d.leg === 3 && Math.abs(d.pos.x - 44.4) < 0.01);
+      expect(lamps.length).toBe(2);
+      const out: string[] = [];
+      for (const d of lamps) {
+        expect(d.pos.x - 0.37, 'clear of the porch').toBeGreaterThan(porch.box.max.x);
+        const col = C.level.solids.find((so) => so.tag === 'lantern' && Math.hypot((so.box.min.x + so.box.max.x) / 2 - d.pos.x, (so.box.min.z + so.box.max.z) / 2 - d.pos.z) < 0.01)!;
+        expect(col, 'its column').toBeTruthy();
+        const sim = new Sim(structuredClone(C.level));
+        const p = createPlayer({ spawn: { x: d.pos.x + 4, y: sim.physics.groundHeight(d.pos.x + 4, d.pos.z).y, z: d.pos.z }, yaw: 0 });
+        sim.add(p);
+        for (let k = 0; k < 40; k++) sim.step(emptyInput(), FIXED_DT);
+        driveRoute(sim, p, [{ x: p.pos.x, z: p.pos.z }, { x: d.pos.x - 3, z: d.pos.z }], { legTimeout: 4 });
+        out.push(`(${d.pos.x}, ${d.pos.y.toFixed(2)}, ${d.pos.z}): stopped at x ${p.pos.x.toFixed(2)} (column east face ${col.box.max.x.toFixed(2)})`);
+        expect(p.pos.x, 'stopped at the column').toBeGreaterThan(col.box.max.x + 0.2);
+      }
+      console.log(`JOURNEY leg 3 lanterns seed ${seed}: ${out.join('; ')}`);
+    }, 120_000);
+});
