@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { Occluder } from '../ink/sight';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
-import { Rng, type Box3 } from '../../core/math';
+import { boxesOverlap, Rng, type Box3 } from '../../core/math';
 import { boulder, cutRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { boards, TollKit } from './toll';
@@ -72,6 +72,17 @@ export const naturalRock=(s:Solid)=>s.material==='rock' && s.shape==='cylinder' 
  * Never move the physical boxes, the wall plane or a slot's highest lip. */
 export function rockJoints(walls:readonly Solid[]) {
   const fit=new Map<Solid,Solid>();
+  // A court pier can also meet a perpendicular return on a different
+  // grade. Keep its authored foot unless it would share a bottom face;
+  // sink only those flush joints (including legacy walls) below the sill.
+  const courts=walls.filter(s=>s.tag==='temple-wall'||s.tag==='shrine-wall');
+  for(const post of walls) if(post.tag==='wall-post' && post.material==='stone') {
+    const {min,max}=post.box;
+    const sills=courts.filter(w=>boxesOverlap(post.box,w.box));
+    let y=min.y;
+    while(sills.some(w=>Math.abs(w.box.min.y-y)<.006)) y-=.018;
+    if(y<min.y) fit.set(post,{...post,box:{min:{...min,y},max}});
+  }
   const cuts=walls.filter(cutWall);
   for(const s of cuts) {
     const {min,max}=s.box;
@@ -241,7 +252,7 @@ export class Forms extends TollKit {
     }
   }
 
-  private dwelling(y: number, w: number, h: number, d: number) {
+  private dwelling(y: number, w: number, h: number, d: number, railDepth=.18) {
     this.box(ivory, 0, y + h / 2, 0, w, h, d);
     const yaw = this.yaw;
     // Recessed paper screens with ink rails; the shorter ends have a split
@@ -267,7 +278,7 @@ export class Forms extends TollKit {
           this.add(stone, ivory, cx, top - .306 * storey, z + .083, .28, .28, .026);
         }
       }
-      if (h > 5) for (const f of [.18, .45, .49]) this.box(ink, 0, y + h * f, z, span-.08, .19, .18);
+      if (h > 5) for (const f of [.18, .45, .49]) this.box(ink, 0, y + h * f, z, span-.08, .19, railDepth);
     }
     this.yaw = yaw;
   }
@@ -338,8 +349,9 @@ export class Forms extends TollKit {
     // The camp has thinner plank ends with 16 mm recessed backing.
     const reveal = pier ? .03 : s.tag==='wall-post' ? .022 : 0;
     const lift = s.tag==='wall-post' ? .018 : 0;
-    const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+2*lift;
-    this.origin.set((a.x+b.x)/2,a.y-lift,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
+    const foot=s.material==='stone' ? 0 : lift; // stone foot fitted in rockJoints
+    const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+lift+foot;
+    this.origin.set((a.x+b.x)/2,a.y-foot,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
@@ -385,6 +397,9 @@ export class Forms extends TollKit {
       } else this.stem(0, 0, w / 2, d / 2, h, false, r.int(0, 255));
       return; // No projecting cliff grips on narrow trunks.
     } else if (s.material === 'roof') this.landing(0, w, h, d, s.tag!=='village-roof');
+    // The shrine's end piers stand 6 cm proud plus 3 cm of stone relief.
+    // Recess the black rails behind that face instead of drawing 9 cm of trim.
+    else if (s.tag === 'shrine-wall') this.dwelling(0, w, h, d, .12);
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
     else if (s.material==='rock' && s.shape!=='cylinder' && (s.tag==='runnable' || s.tag==='grab')) {
       if(cutWall(s)) {

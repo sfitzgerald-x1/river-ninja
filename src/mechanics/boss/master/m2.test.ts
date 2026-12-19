@@ -168,16 +168,30 @@ describe('M2 motion', () => {
     expect(best).toBeGreaterThanOrEqual(8);
   });
 
-  it('NOT ROBOTIC (60 s vs the decent bot, seed 0): floors on yaw-rate / speed variety, few frames at exactly 0 / max speed, direction changes, and a less predictable path than before', () => {
-    const r = motionStats(0, 60);
-    console.log(`[m2] motion: ${JSON.stringify(r)}`);
-    // before M2 (same seed): yawRateStd 2.02, speedStd 3.16, fracZero 0.31, fracMax 0.35, dirChanges 18, pred median 1.27 / p90 3.31
-    // after M2 (seeds 0 / 1 / 2): fracZero ≈ 0.01, fracMax ≈ 0, dirChanges 83–106, pred median ≈ 2.0 m
-    expect(r.fracZero + r.fracMax).toBeLessThan(0.1);
-    expect(r.dirChanges).toBeGreaterThanOrEqual(30);
+  it('NOT ROBOTIC (vs the decent bot, seeds 0–5, 60 s each): the MEDIAN over six seeds of direction changes per 60 s of fight time, frames at exactly 0 / max speed, speed variety and path predictability', () => {
+    // (the Lead's ruling, after the vault fix) the dash-in now carries much of his movement: a dash that ends in his chain
+    // replaces the circling and walking-in that made most of the direction changes before (at the vault fix's defective
+    // 3.3 m hand-over, completed dashes handed back and walked in again: 51–68 / 60 s; with the 4.2 m rule: 24–49). The
+    // count is normalised by the fight's REAL length (a fight that ends early is not a low count) and taken as the median
+    // of seeds 0–5, not one seed. Before M2 (seed 0): yawRateStd 2.02, speedStd 3.16, fracZero 0.31, fracMax 0.35,
+    // dirChanges 18, pred median 1.27.
+    const rows = [0, 1, 2, 3, 4, 5].map((s) => motionStats(s, 60));
+    const med = (xs: number[]) => {
+      const a = [...xs].sort((x, y) => x - y);
+      return (a[2] + a[3]) / 2;
+    };
+    const r = {
+      dirChangesPerMin: med(rows.map((x) => x.dirChangesPerMin)),
+      zeroOrMax: med(rows.map((x) => x.fracZero + x.fracMax)),
+      speedStd: med(rows.map((x) => x.speedStd)),
+      predErrMedian: med(rows.map((x) => x.predErrMedian)),
+    };
+    console.log(`[m2] motion, seeds 0–5: dir changes / 60 s ${rows.map((x) => x.dirChangesPerMin.toFixed(1)).join(' / ')} (fights ${rows.map((x) => x.fightSeconds.toFixed(0)).join(' / ')} s) · 0/max ${rows.map((x) => (x.fracZero + x.fracMax).toFixed(3)).join(' / ')} · speedStd ${rows.map((x) => x.speedStd.toFixed(2)).join(' / ')} · pred ${rows.map((x) => x.predErrMedian.toFixed(2)).join(' / ')} → medians ${JSON.stringify(r)}`);
+    expect(r.dirChangesPerMin).toBeGreaterThanOrEqual(20);
+    expect(r.zeroOrMax).toBeLessThan(0.1);
     expect(r.speedStd).toBeGreaterThan(1.0);
     expect(r.predErrMedian).toBeGreaterThan(1.6);
-  }, 300_000);
+  }, 600_000);
 });
 
 describe('Sol review of 1592658', () => {

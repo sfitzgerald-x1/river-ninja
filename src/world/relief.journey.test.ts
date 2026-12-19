@@ -21,6 +21,8 @@ import {
   sheerFaces,
   shelfEscapes,
   sightClearance,
+  LEG3_SLOT,
+  slotPitFloor,
   SWITCHBACKS,
   terrainRibs,
 } from './relief';
@@ -80,6 +82,72 @@ describe('the journey: leg 2', () => {
         expect(c.margin, `${c.arena} line (${c.lineAt}) over ${c.lowKind} (${c.lowAt})`).toBeGreaterThanOrEqual(CONTAIN.rule);
         if (c.air) expect(c.air.hSlack, `${c.arena} air pair ${c.air.S} → ${c.air.T}`).toBeLessThanOrEqual(-AIR_MARGIN);
         if (c.lip) expect(c.lip.slack, `${c.arena} lip pair ${c.lip.S} → ${c.lip.T}`).toBeGreaterThan(0);
+      }
+      // LEG 3's SLOT GORGE (the lead's ruling 09:28): the faces straight, down to the pit's floor, tops ≥ the entry deck + 8;
+      // the rim beside and round them ≥ the deck + 8.2; the pit dry, its floor never within the lip reach of the far deck;
+      // the way back walkable to the entry deck; the slot's far end as a launch (4.5 m over the deck) reaches nothing
+      // beyond A3's line (≥ 30 m) and no rim top (the movement coder's grab limit: the airtime's ground + 6.65 m)
+      {
+        const S = LEG3_SLOT;
+        const faces = lv.solids.filter((q) => q.tag === 'runnable' && q.material === 'stone' && q.box.min.x > S.x - 4 && q.box.max.x < S.x + 4 && q.box.min.z >= S.deck.z0 - 0.1);
+        expect(faces.length, 'the slot gorge\'s two faces').toBe(2);
+        for (const f of faces) {
+          expect(f.box.max.y).toBeGreaterThanOrEqual(S.deck.y + 8);
+          expect(f.box.min.y).toBeLessThanOrEqual(S.pit.deepY);
+          expect(f.box.max.z).toBeLessThanOrEqual(S.far.lip + 1.01);
+        }
+        const grab = S.deck.y + 6.65 + 0.8;
+        for (let z = S.deck.lip + 2; z <= S.far.lip; z += 2) {
+          const pz = slotPitFloor(z);
+          expect(hf.height(S.x, z), `the pit's floor at z ${z}`).toBeCloseTo(pz, 1);
+          expect(W.waterAt(S.x, z), `the pit dry at z ${z}`).toBeNull();
+          // (the west side from the west face on: before it the floor opens into the way back's bay)
+          for (const sx of [...(z >= S.faces.west.z0 + 2 ? [S.x - S.width / 2 - S.faces.thick - 1] : []), S.x + S.width / 2 + S.faces.thick + 1]) expect(hf.height(sx, z), `the rim beside the slot at (${sx}, ${z})`).toBeGreaterThanOrEqual(grab);
+          // (the far deck's lip, out of reach from the floor: the motor's lip table, launch → distance)
+          const d = S.far.lip - z;
+          const lipTab = [[0, 6.39], [2, 6.7], [5, 6.7], [10, 5.89], [15, 5.81], [20, 3.93], [25, -0.65]];
+          let reach = -1;
+          for (let k = 0; k + 1 < lipTab.length; k++) if (d >= lipTab[k][0] && d <= lipTab[k + 1][0]) reach = Math.max(lipTab[k][1], lipTab[k + 1][1]);
+          if (d > 25) reach = -1;
+          expect(S.far.y - pz, `the far deck's lip from the pit floor at z ${z} (${d} m)`).toBeGreaterThan(reach);
+        }
+        // the way back: a walkable vertex flood from the deep pit reaches the entry deck and never the far deck
+        const t = lv.terrain;
+        const C = t.cols;
+        const cs = t.cellSize;
+        const lim = Math.tan((50 * Math.PI) / 180) * cs;
+        const vi = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
+        const seen = new Uint8Array(t.heights.length);
+        const q0 = [vi(S.x, S.far.lip - 2)];
+        seen[q0[0]] = 1;
+        while (q0.length) {
+          const i = q0.pop()!;
+          const c = i % C;
+          for (const j of [i - 1, i + 1, i - C, i + C]) {
+            if (j < 0 || j >= seen.length || seen[j] || Math.abs((j % C) - c) > 1) continue;
+            if (t.heights[j] - t.heights[i] > lim) continue;
+            const z = t.originZ + Math.floor(j / C) * cs;
+            if (z < 400 || z > 500) continue;
+            seen[j] = 1;
+            q0.push(j);
+          }
+        }
+        expect(seen[vi(S.x, S.deck.z0 + 2)], 'the pit\'s way back to the entry deck').toBe(1);
+        expect(seen[vi(S.x, S.far.lip + 4)], 'the pit walks up to the far deck').toBe(0);
+        // the far end as a launch: nothing beyond A3's line within 30 m
+        const a3 = L.stops.find((s0) => s0.boss && s0.pad && s0.id === 'A3')!;
+        const ga3 = p.info.shelfIndex((a3.pad!.x0 + a3.pad!.x1) / 2, (a3.pad!.z0 + a3.pad!.z1) / 2);
+        let nearBeyond = Infinity;
+        for (let x = S.x - 40; x <= S.x + 40; x += 2) for (let z = S.far.lip - 40; z <= S.far.lip + 40; z += 2) if (p.info.shelfIndex(x, z) > ga3) nearBeyond = Math.min(nearBeyond, Math.hypot(x - S.x, z - S.far.lip));
+        expect(nearBeyond, "the slot's far end to anything beyond A3's line").toBeGreaterThan(30);
+        expect(containmentReport(lv, L, p.info).map((c) => c.arena)).toContain('slot');
+        // the lesson slot's dip (the journey coder's): its floor three rows wide at 49, its walk-out to the bench, the rim
+        // held back over it and still ≥ its faces' 54.9 tops + 8
+        const Ls = S.lesson;
+        for (let x = Ls.x0; x <= Ls.x1; x += 2) for (let z = Ls.z0; z <= Ls.z1; z += 2) expect(hf.height(x, z), `the lesson dip at (${x}, ${z})`).toBeCloseTo(Ls.floor, 1);
+        expect(hf.height(Ls.ramp.x1, (Ls.z0 + Ls.z1) / 2), 'the lesson dip\'s walk-out').toBeCloseTo(Ls.bench.y, 1);
+        expect(hf.slopeDeg((Ls.ramp.x0 + Ls.ramp.x1) / 2, (Ls.z0 + Ls.z1) / 2), 'the walk-out\'s slope').toBeLessThanOrEqual(35);
+        for (let x = Ls.bench.x0 + 1; x < Ls.bench.x1; x += 2) expect(hf.height(x, Ls.rimZ0 + 0.5), `the rim behind the lesson at x ${x}`).toBeGreaterThanOrEqual(54.9 + 8);
       }
       // THE FORD: wherever its road line is wet, the paved bed lies ≤ 0.3 m under the surface (declared 0.25)
       {

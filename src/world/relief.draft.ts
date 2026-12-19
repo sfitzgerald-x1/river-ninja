@@ -215,7 +215,7 @@ export const LEG2_ROAD: { id: string; name: string; width: number; stairs?: bool
   { id: 'cliff-road', name: 'the washed-out cliff road', width: 3.6, points: [[-27.5, 24.4, 152.5], [-31, 24.4, 159.5], [-33, 24.4, 166], [-33, 24.4, 172.5], [-30.5, 24.4, 175]] },
   { id: 'spur', name: 'the spur', width: 3.6, stairs: true, points: [[-30.5, 24.4, 175], [-30.5, 29.5, 184]] },
   { id: 'spur-top', name: 'the spur top', width: 3.6, points: [[-30.5, 29.5, 184], [-24, 29.5, 192], [-21, 29.5, 199]] },
-  { id: 'court-approach', name: "the Empress's approach", width: 3.6, points: [[-21, 29.5, 199], [-25, 29.7, 207], [-30, 30, 215]] },
+  { id: 'court-approach', name: "the Empress's approach", width: 3.6, points: [[-21, 29.5, 199], [-21, 29.6, 210], [-30, 30, 215]] },
   { id: 'A2-floor', name: 'the lantern court', width: 3, points: [[-30, 30, 215], [-18, 30, 225], [-15, 30, 235], [-11, 30, 245]] },
 ];
 
@@ -285,9 +285,10 @@ export const LEG3_ROAD: { id: string; name: string; width: number; stairs?: bool
   { id: 'hairpin-1', name: 'the west hairpin', width: 3.6, points: [[14, 44.4, 402], [7, 45.2, 404.5], [5, 46, 408], [8, 46.8, 411.5], [14, 47.6, 413]] },
   { id: 'switchback-2', name: 'the second switchback', width: 3.6, points: [[14, 47.6, 413], [36, 47.8, 414], [60, 48, 415]] },
   { id: 'hairpin-2', name: 'the east hairpin', width: 3.6, points: [[60, 48, 415], [67, 48.8, 417.5], [69, 49.6, 421], [66, 50.4, 424.5], [60, 51, 426]] },
-  { id: 'switchback-3', name: 'the third switchback', width: 3.6, points: [[60, 51, 426], [36, 51, 427], [18, 51, 428]] },
-  { id: 'ravine', name: 'the ravine', width: 2.6, points: [[18, 51, 428], [14, 51, 431], [14, 51, 446]] },
-  { id: 'bowl-walk', name: 'the bowl walk', width: 3, points: [[14, 54.5, 450], [18, 54.5, 460], [28, 54.5, 470], [36, 54.5, 476]] },
+  { id: 'switchback-3', name: 'the third switchback', width: 3.6, points: [[60, 51, 426], [36, 51, 427], [18, 51, 427.2]] },
+  { id: 'ravine', name: "the slot's entry deck", width: 3.2, points: [[18, 51, 427.2], [14, 51, 427.2], [14, 51, 434]] },
+  { id: 'far-deck', name: "the slot's far deck", width: 3.2, points: [[14, 51.5, 472], [14, 51.5, 474], [20, 51.5, 476]] },
+  { id: 'terrace-stairs', name: 'the stairs to the terrace', width: 3, stairs: true, points: [[20, 51.5, 476], [30, 54.5, 477]] },
   { id: 'shrine-stairs', name: 'the shrine stairs', width: 3, stairs: true, points: [[41, 54.5, 484], [41, 52, 489]] },
 ];
 
@@ -296,10 +297,11 @@ export const LEG3_ROAD: { id: string; name: string; width: number; stairs?: bool
 export const LEG3_STOPS = [
   { id: 'gates-clearing', name: 'the gate clearing', kind: 'path', centre: [27, 311] as [number, number], y: 41.5, pad: { x0: 20, z0: 304, x1: 34, z1: 318 } },
   { id: 'crossing', name: 'the stream crossing', kind: 'path', centre: [35, 344] as [number, number], y: 42 },
+  { id: 'village-shrine', name: "the waystation's shrine", kind: 'path', centre: [43.5, 361] as [number, number], y: 43, pad: { x0: 41.5, z0: 359, x1: 45.5, z1: 363 } },
   { id: 'waystation', name: 'the waystation', kind: 'path', centre: [48, 379] as [number, number], y: 43.5, pad: { x0: 34, z0: 366, x1: 62, z1: 392 } },
   { id: 'switchback-landing', name: 'the switchback landing', kind: 'path', centre: [36, 414] as [number, number], y: 47.8, pad: { x0: 32, z0: 410, x1: 40, z1: 418 } },
-  { id: 'ravine-floor', name: 'the ravine floor', kind: 'path', centre: [14, 438] as [number, number], y: 51, pad: { x0: 12, z0: 430, x1: 16, z1: 446 } },
-  { id: 'ravine-ledge', name: 'the ravine ledge', kind: 'path', centre: [14.5, 449.5] as [number, number], y: 54.5, pad: { x0: 12, z0: 447, x1: 17, z1: 452 }, noLevel: true },
+  { id: 'entry-deck', name: "the slot's entry deck", kind: 'path', centre: [14, 431] as [number, number], y: 51, pad: { x0: 12, z0: 428, x1: 16, z1: 434 } },
+  { id: 'far-deck', name: "the slot's far deck", kind: 'path', centre: [15, 477] as [number, number], y: 51.5, pad: { x0: 12, z0: 472, x1: 18, z1: 482 } },
   { id: 'terrace', name: 'the shrine terrace', kind: 'path', centre: [46, 478] as [number, number], y: 54.5, pad: { x0: 30, z0: 472, x1: 62, z1: 484 }, noLevel: true },
 ] as const;
 
@@ -410,11 +412,6 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
     const ai = L.paths.findIndex((p) => p.id === 'A3-floor');
     L.paths.splice(ai < 0 ? L.paths.length : ai, 0, ...LEG3_ROAD.map((p) => ({ ...p, points: p.points.map((v) => [...v] as P3) })));
   }
-  // the ravine's lanes: the kick-run opener (3 m) and the slot (2.6 m), walls to the floor + 9 (the line's 8.2 over it)
-  L.closeQuarters.push(
-    { name: 'the ravine kick run', stop: 'ravine-floor', lane: { x0: 12.5, z0: 431, x1: 15.5, z1: 437 }, axis: 'z', wallHeight: 9 },
-    { name: 'the slot', stop: 'ravine-floor', lane: { x0: 12.7, z0: 437, x1: 15.3, z1: 447 }, axis: 'z', wallHeight: 9 },
-  );
   // the squads by the old ravine move to the waystation (the enemy plan comes later, with the structures coder)
   L.groups = L.groups.map((g) => (g.stop === 'gates' && g.at[1] > 300 ? { ...g, stop: 'waystation', at: [52, 380] as [number, number] } : g));
   return Object.assign(L, { journey: { ...LEG2_FEATURES, brooks: [LEG3_STREAM] } });
