@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { Group, Object3D, Vector3 } from 'three';
+import { Group, Object3D, Quaternion, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
 import { deliverHit, makeHit } from '../../mechanics/shared/damage';
@@ -357,6 +357,49 @@ it('drives the three chain planes through contact at peak angular speed', () => 
   rig.dispose();
 });
 
+function checkRelease(rig: Rig) {
+  const hands = [rig.parts.handR, rig.parts.handL];
+  const rotations = hands.map((h) => {
+    const q = new Quaternion();
+    h.matrixWorld.decompose(new Vector3(), q, new Vector3());
+    return q.normalize();
+  });
+  return (first: boolean) => {
+    hands.forEach((hand, i) => {
+      // Read the displayed, fitted matrix, without asking Three to refresh it.
+      const q = new Quaternion(),
+        pos = new Vector3();
+      hand.matrixWorld.decompose(pos, q, new Vector3());
+      expect(pos.distanceTo(hand.position.clone().applyMatrix4(hand.parent!.matrixWorld))).toBeLessThan(0.0001);
+      if (first) expect(q.normalize().angleTo(rotations[i])).toBeLessThan(0.01);
+    });
+  };
+}
+
+it.each(['chain', 'step', 'rush'] as const)(
+  'carries both gauntlets from the last %s sample into recovery',
+  (attack) => {
+    const w = setupReal(at(0, 0, -20));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    w.sim.events.on('swipe', (e) => rig.swipe(e));
+    let check: ReturnType<typeof checkRelease> | undefined,
+      frames = 0;
+    for (let tick = -60; tick < 180 && frames < 16; tick++) {
+      if (!tick) {
+        w.player.pos.z = attack === 'chain' ? 2.5 : attack === 'step' ? -3 : 0;
+        expect(w.master.debugStartAttack(attack, w.ctx())).toBe(true);
+      }
+      w.step();
+      const v = w.master.view();
+      if (!check && v.anim === 'recover') check = checkRelease(rig);
+      rig.pose(v, FIXED_DT);
+      if (check) check(frames++ === 0);
+    }
+    expect(frames).toBe(16);
+    rig.dispose();
+  },
+);
+
 it.each([30, 60, 144])('returns a blocked dash to guard without a swipe at %i Hz', (hz) => {
   for (const anim of ['walk', 'idle'] as const) {
     const w = setupReal(at(0, 0, -20));
@@ -369,11 +412,14 @@ it.each([30, 60, 144])('returns a blocked dash to guard without a swipe at %i Hz
       for (let i = 0; i < frames; i++) rig.pose({ ...v, footwork, footworkT: i / frames }, 1 / hz);
     }
     const before = point();
+    const check = checkRelease(rig);
     rig.pose(v, 1 / hz);
+    check(true);
     expect(point().distanceTo(before)).toBeLessThan(0.001);
     for (let i = 0; i < hz * 0.2; i++) {
       const prev = point();
       rig.pose(v, 1 / hz);
+      check(false);
       expect(point().distanceTo(prev) * hz).toBeLessThan(15);
     }
     rig.dispose();
