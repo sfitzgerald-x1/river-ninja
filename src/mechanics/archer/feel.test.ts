@@ -6,6 +6,7 @@ import { FIXED_DT, type Action } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { box3, distXZ, Rng, yawOf } from '../../core/math';
 import { ARCHER } from '../shared/tuning';
+import { ARCHER_AI } from './archer';
 import { arena, archerSpawn, at, flatLevel, solid, type Arena } from './testkit';
 
 // heavy measurement loops: generous timeout under the full parallel suite (no wall-clock assertions)
@@ -56,7 +57,7 @@ function crossing(d: number, mode: Mode, seed: number, lead: 'proposed' | 'spec'
 }
 
 describe('hit rates by player behaviour and range (first arrow, crossing the line of fire)', () => {
-  it('stand ≡ every shot; walk ≥ 80 %; run-strafe 30–70 % overall (MEASURE=1); sprint missed ≥ 90 % (20 seeds per cell with MEASURE=1, else 4)', () => {
+  it('stand ≡ every shot; walk ≥ 80 %; run-strafe 30–70 % overall (MEASURE=1); sprint hit 10–70 % (20 seeds per cell with MEASURE=1, else 4)', () => {
     const rows: string[] = [];
     const total: Record<Mode, [number, number]> = { stand: [0, 0], walk: [0, 0], run: [0, 0], sprint: [0, 0] };
     for (const mode of ['stand', 'walk', 'run', 'sprint'] as Mode[]) {
@@ -76,7 +77,7 @@ describe('hit rates by player behaviour and range (first arrow, crossing the lin
       }
       rows.push(`${mode.padEnd(6)} (${SPEED[mode]} m/s): ${cells.join(' · ')}`);
     }
-    console.log(`ARCHER HIT RATES (lead: cap ${ARCHER.leadSpeedCap} m/s, ±${ARCHER.leadJitter * 100} % jitter, over aimLock + flight)\n${rows.join('\n')}`);
+    console.log(`ARCHER HIT RATES (lead: cap ${ARCHER_AI.leadSpeedCap} m/s, ±${ARCHER.leadJitter * 100} % jitter, over aimLock + flight)\n${rows.join('\n')}`);
     const rate = (m: Mode) => total[m][0] / total[m][1];
     expect(total.stand[0]).toBe(total.stand[1]);
     expect(rate('walk')).toBeGreaterThanOrEqual(0.8);
@@ -84,7 +85,10 @@ describe('hit rates by player behaviour and range (first arrow, crossing the lin
       expect(rate('run')).toBeGreaterThanOrEqual(0.3);
       expect(rate('run')).toBeLessThanOrEqual(0.7);
     }
-    expect(1 - rate('sprint')).toBeGreaterThanOrEqual(0.9);
+    // a sprint is led in full since the lead's aim ruling (ARCHER_AI.leadSpeedCap 13 m/s: a sprinter crossing an alert
+    // archer's line is hit about one arrow in three — it was never hit under the 9 m/s cap); never most of the time
+    expect(rate('sprint')).toBeGreaterThanOrEqual(0.1);
+    expect(rate('sprint')).toBeLessThanOrEqual(0.7);
   });
 
   it.skipIf(!MEASURE)('reference (MEASURE=1): the brief’s literal lead (velocity × flight × 0.5) — printed for the tuning proposal', () => {
