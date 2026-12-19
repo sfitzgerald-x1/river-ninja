@@ -104,7 +104,8 @@ export class Village {
       const size=new T.Vector3().subVectors(b,a);
       if(Math.abs(Math.sin(yaw))>.5) [size.x,size.z]=[size.z,size.x];
       const m=new T.Matrix4().makeRotationY(yaw).scale(size).setPosition(center(s));
-      if(homes.includes(key)) facade(key,m,s.leg,true);
+      if(key==='porch'&&!home&&size.y>.7) facade('abutment',m,s.leg,true);
+      else if(homes.includes(key)) facade(key,m,s.leg,true);
       else if(key==='waterwheel') {
         // Turn inside a fixed axle frame; its cross-beam carries the landing.
         add('mill-frame',m);

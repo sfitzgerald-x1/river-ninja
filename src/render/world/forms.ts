@@ -38,10 +38,10 @@ const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#51627
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
 // World's CUT_WALL_GROUP: the slot and free cuts, not built run walls.
-const cut = '#978977', bankStone='#c5cbd0';
+const cut = '#978977', bankStone='#c5cbd0', weatheredBank='#c3c8c8';
 const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material==='rock';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -377,11 +377,31 @@ export class Forms extends TollKit {
     }
     this.plasterRun=false;
     if (built) return;
-    // The grove crossing has a shallow exposed shoulder. Pond and range
-    // cylinders use the exact, vertical roundBoulder contact profile below.
-    if(s.tag==='stepping-stone' && s.shape==='cylinder' && s.group===1320) {
+    // Only shallow river treads have room for a flared, submerged apron.
+    // Deep landings and narrow slots keep the vertical contact profile.
+    const ford=s.leg===2 && w<=1.25 && d<=1.25 && h>.38 && h<1.7;
+    if(s.tag==='stepping-stone' && s.shape==='cylinder' && (s.group===1320||ford)) {
       const g=steppingStone(Math.min(w,d)/2,h,s.id);
       this.add(g,basalt,0,0,0,1,1,1);g.dispose();
+      return;
+    }
+    if(s.leg===2 && s.tag==='bridge' && s.material==='wood') {
+      // Warm replacement timbers on the brook and court crossings. Sink
+      // the pitch bed, but leave each board flush with the walking plane.
+      if(w>d) this.yaw=Math.PI/2;
+      const span=Math.max(w,d),width=Math.min(w,d),n=Math.ceil(span/.35),step=span/n;
+      const bed=h-.012;
+      this.box(ink,0,bed/2,0,width-.026,bed,span-.018);
+      for(let i=0;i<n;i++) {
+        const z=step*(i+.5)-span/2;
+        this.box(r.pick(boards),0,h-.041,z,width,.082,step-.015);
+        for(const side of [-1,1]) {
+          const pin=side*(width*.5-.153+r.range(-.016,.016));
+          this.add(log,ink,pin,h-.005,z,.032,.023,.032);
+        }
+      }
+      for(const side of [-1,1]) this.box(timber,side*(width*.5-.071),h*.38,0,.145,h*.71,span-.062);
+      this.yaw=0;
       return;
     }
     if(s.tag==='ford-paving') {
@@ -410,8 +430,8 @@ export class Forms extends TollKit {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
-        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius);
-        this.add(g,bankStone,0,0,0,1,1,1);g.dispose();
+        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,s.leg===2);
+        this.add(g,s.leg===2?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
         return;
       }
       // Stepping stones and parkour landings retain their full contact plane.
@@ -608,6 +628,40 @@ export class Forms extends TollKit {
     this.yaw=0;
   }
 
+  /** Broken, overgrown skyline on the runnable escarpment. Keep all soft
+   * growth on the crown or in the top fifth, well clear of the chalk. */
+  runCrest(s:Solid) {
+    const {min,max}=s.box, w=max.x-min.x, d=max.z-min.z;
+    const half=Math.min(w,d)*.5, span=Math.max(w,d), h=max.y-min.y;
+    const r=new Rng(s.id+481),growth=new Strokes(false,r);
+    this.origin.set((min.x+max.x)/2,max.y,(min.z+max.z)/2);
+    this.scale=1;this.yaw=w>d?0:Math.PI/2;
+    for(const side of [-1,1]) {
+      for(let t=.18;t<span;t+=r.range(1.72,4.1)) {
+        const x=span*.5-t, z=side*(half-.08), length=r.range(.48,1.27);
+        const root=new T.Vector3(x,-.024,z);
+        for(let j=0;j<6;j++) {
+          const at=root.clone();at.x-=length*j/6;
+          const mass=(1-j*.12)*r.range(.22,.46);
+          growth.pad(at,mass,mass*.68,mass*.94,moss,6);
+          if(j%2===0) {
+            const tip=at.clone().add(new T.Vector3(r.range(-.38,.29),r.range(.24,.61),r.range(-.34,.2)));
+            growth.blade(at,tip,j,.054,moss);
+          }
+        }
+        const drop=Math.min(.19*h,r.range(.39,1.91));
+        for(let j=1;j<=6;j++) {
+          const width=.27*(1-j*.12);
+          const tip=new T.Vector3(x+.17*Math.sin(j*1.41),-drop*j/6,side*(half+.065));
+          growth.ivy(root,tip,.41*j,width,moss);
+          root.copy(tip);
+        }
+      }
+    }
+    const g=growth.finish();this.add(g,moss,0,0,0,1,1,1);g.dispose();
+    this.yaw=0;
+  }
+
   /** Choose the wet lip and two exposed ends, not a collar per solid. */
   outcropDetail(patch:readonly Solid[],field:Heightfield,pass:'bank'|'chips'|'all'='all') {
     const selected=new Set<Solid>();
@@ -635,6 +689,28 @@ export class Forms extends TollKit {
     const f=new Strokes(false,r);
     this.origin.set(0,0,0);this.yaw=0;this.scale=1;
     const phase=r.range(0,6.28);
+    if(s.leg===2 && naturalRock(s) && radius>.72) {
+      // Uneven mats spilling off two shoulders, not a concentric ring.
+      // The common radial clamp below also clips the hanging leaf tips.
+      const at=(angle:number,distance:number,y:number)=>new T.Vector3(cx+distance*Math.sin(angle),y,cz+distance*Math.cos(angle));
+      for(const side of [phase,phase+2.64]) {
+        for(let i=-2;i<=2;i++) {
+          const size=1-.33*Math.abs(i),a=side+i*.27/radius;
+          const drop=Math.min((max.y-min.y)*.62,r.range(1.14,2.62))*size;
+          const root=at(a,radius-.21,max.y-.028);
+          f.pad(root,.35*size,.21*size,.35*size,moss,7);
+          const blade=at(a+r.range(-.2,.2),radius-.09,max.y+r.range(.22,.54)*size);
+          f.blade(root,blade,a,.069,moss);
+          for(let j=0;j<=6;j++) {
+            const t=j/6,angle=a+.28*Math.sin(j*.64)/radius,width=.24*(1-t*.62)*size;
+            const tip=at(angle,radius-.015,max.y-.077-drop*t);
+            f.ivy(root,tip,angle,width,moss);
+            if(j<5) f.pad(tip,width,width*1.34,width,moss,5);
+            root.copy(tip);
+          }
+        }
+      }
+    }
     // Two thin colonies on the stone, not a raised ring. pad() varies its
     // radial tips by up to 1.2x. Reserve that whole footprint plus a rim.
     for(const offset of [0,r.range(1.7,3.9)]) {

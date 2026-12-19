@@ -159,6 +159,7 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'bank'));
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'chips'),true);
     }
+    for(const s of walls) if(s.tag==='run-rock') batch(s.box.min,f=>f.runCrest(s));
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const fitted=rockJoints(walls);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)) {

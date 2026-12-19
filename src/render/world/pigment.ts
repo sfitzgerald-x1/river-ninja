@@ -166,7 +166,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #endif
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
-          if(finish>31.5) finish=-1.; // bank stone: mineral wash, dry nib, no roof rim
+          if(finish>31.5) finish=finish>32.5?-2.:-1.; // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
           finish=damp;
         #else
@@ -443,6 +443,19 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             paperInk+=vec3(.13,.123,.097)*plate*broken;
             paperInk*=1.-.9*fissure*broken;
             paperInk*=1.-.83*split*smoothstep(-.22,.18,pool+grain);
+            if(finish< -1.5) {
+              // Weathered banks: a sloping split severs the pale rim and
+              // continues through both cheeks. Keep the walking disc whole.
+              float shear=.63*p.x+.83*p.z-.36*p.y+.27*patina.b+.19*abs(joint-.46);
+              float cut=fract(shear),aw=min(.1,fwidth(shear));
+              float crack=smoothstep(.002,.029+aw,abs(cut-.49));
+              float face=fract(.71*floor(shear+.51)+.43*floor(ledge+.54));
+              float ledgeLight=.24+.71*face+.34*smoothstep(.48,.8,joint);
+              float undercut=smoothstep(.29,.54,joint)*smoothstep(.26,.7,patina.r);
+              paperInk*= (.33+.67*crack)*(.28+.72*joint+.57*ledgeLight);
+              paperInk=mix(paperInk,vec3(.051,.087,.031)*(.6+.6*face),undercut*.67);
+              paperInk+=vec3(.26,.236,.197)*plate*ledgeLight*(1.-smoothstep(.54,.68,joint));
+            }
             nib=mix(.89,.06+.38*split,smoothstep(.12,.4,wash+.36*(patina.g-.5)));
           } else if(finish>.5 && finish<1.5) {
             // Lime plaster: tea stains and thin runnels, not the mineral wash.
@@ -496,11 +509,25 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float runnel=texture2D(field,vec2(across*.24,p.y*.071)).b;
               paperInk=wall*(.68+.42*level+.3*grain-.5*runnel+.43*pool);
               if(rock) {
-                vec2 bed=vec2(across*.3,p.y*.64-across*.15)+grain*.21;
-                vec3 stain=texture2D(field,bed*.4).rgb;
-                float seam=abs(fract(bed.y+.38*stain.g)-.5);
-                paperInk*=.47+.63*stain.r+.28*smoothstep(.016,.062,seam);
-                paperInk=mix(paperInk,vec3(.115,.166,.063),.61*smoothstep(.46,.71,stain.g+pool));
+                // Oblique shale beds, undercut shelves and a second family
+                // of vertical breaks. The fractures continue over the top;
+                // only the paint breaks, never the wall-run contact plane.
+                vec2 bed=vec2(.33*across+.14*p.y,.69*p.y-.23*across);
+                vec3 stain=texture2D(field,bed*.27).rgb;
+                float dip=bed.y+.42*stain.g+.38*abs(fract(bed.x)-.5)+.09*grain;
+                float seam=fract(dip), blur=min(.13,fwidth(dip));
+                float lip=smoothstep(.43,.49+blur,seam)*(1.-smoothstep(.5,.73,seam));
+                float joint=smoothstep(.003,.036+blur,abs(seam-.44));
+                float strike=bed.x+.24*abs(fract(bed.y*.76)-.5)+.37*stain.r+.04*grain;
+                float crack=smoothstep(.003,.029+min(.1,fwidth(strike)),abs(fract(strike)-.55));
+                float flake=fract(floor(strike+.45)*.627+floor(dip+.56)*.393);
+                float crest=(tint.b-.42)*3.23+.54*(stain.g-.5)+.36*(flake-.5);
+                float shelf=smoothstep(.1,.65,crest)+.45*lip;
+                vec3 slate=mix(vec3(.025,.032,.038),vec3(.31,.32,.30),.21+.43*flake+.26*seam+.27*shelf);
+                float moss=smoothstep(.51,.77,stain.g+.27*pool+.31*grain+.26*lip+.16*shelf);
+                paperInk=mix(slate,vec3(.078,.117,.036),moss*.87)*(.46+.61*level+.36*grain+.39*pool-.31*runnel);
+                paperInk+=vec3(.17,.157,.12)*lip*(.36+.85*stain.r);
+                paperInk*= (.19+.81*joint)*(.3+.7*crack)*(.55+.53*smoothstep(-.21,.12,crest));
               }
               // Load the brush at the heel; lift it to a split, dry point.
               // Coordinates follow either long face regardless of rotation.
