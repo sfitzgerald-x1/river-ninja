@@ -362,6 +362,7 @@ export const FEEL = {
   spin: { scale: 0.05, duration: 0.09, trauma: 0.35 },
   shuriken: { scale: 1, duration: 0, trauma: 0.05 },
   assassination: { scale: 0.15, duration: 0.18, trauma: 0.3 },
+  finisher: { scale: 0.12, duration: 0.2, trauma: 0.4 }, // the ink execution on a finishable enemy (HitKind 'finisher' once the contract has it)
   enemySlash: { scale: 0.1, duration: 0.1, trauma: 0.35 },
   enemyShuriken: { scale: 0.3, duration: 0.06, trauma: 0.25 },
   enemyArrow: { scale: 0.3, duration: 0.07, trauma: 0.3 }, // an archer's arrow (HitKind 'enemyArrow' once the contract has it)
@@ -682,7 +683,8 @@ export const ABILITY = {
   berserk: {
     duration: 5, // s INVINCIBLE: no damage, no hitstun, no knockback, no stagger, no burn ticks; hits on him "deflect"
     cooldown: 30, // s, counted from the PRESS (ruled: up 5 s in every 30; AbilityView.active shows the 5 s, cooldown the rest)
-    damageMul: 1, // no damage boost: invincibility is the whole ability
+    damageMul: 1, // no damage boost per hit
+    attackRate: 2, // user: "Berserk should also up your rate of attack by double" · scope answered 17:27: "Also throws and Fire" — while Berserk is active every timed part of an ATTACK runs at this rate: melee swings (start-up, active, recovery, the heavy's charge time), the shuriken throw's wind-up and recovery, the Fire cast's start-up and cooldown between casts, and Fire's hold-to-charge times (level 2 at 0.5 s, level 3 at 0.875 s). Damage per hit unchanged; the input buffer stays in real seconds; shuriken and Fire charge REFILL rates, dodges and movement are not sped up
     hazardReturn: true, // deep water / kill plane still return him to safe ground — without costing a pip
   },
   fire: {
@@ -703,25 +705,44 @@ export const ABILITY = {
     lift: 0.25,
     selfSafe: true, // never hurts or pushes the player
     burn: 0, // s of burning ground left behind: none (area denial is the Empress's and the Shogun's)
+    // HOLD TO CHARGE (user: "if you hold down the key, after a second it charges up - you can use up to 3 charges to
+    // get a larger area of effect and damage"). Released before levelTimes[0] = a tap (level 1, the numbers above).
+    // Held: level 2 at levelTimes[0], level 3 at levelTimes[1], never past the charges he owns; charges are spent on
+    // RELEASE; a dodge, a stagger or death cancels the cast and spends nothing. While holding: upper body only,
+    // movement capped at holdSpeedMul × run speed, no sprint. One bolt leaves on release (or `startup` after the
+    // press, whichever is later).
+    levelTimes: [1.0, 1.75], // s held → level 2, level 3
+    holdSpeedMul: 0.55,
+    levels: [
+      { charges: 1, burstRadius: 3.5, damage: 18, splashDamage: 18, poise: 25, splashPoise: 25, castBreakWeight: 2, knockback: 10 },
+      { charges: 2, burstRadius: 5.0, damage: 32, splashDamage: 26, poise: 45, splashPoise: 35, castBreakWeight: 3, knockback: 12 },
+      { charges: 3, burstRadius: 6.5, damage: 48, splashDamage: 36, poise: 70, splashPoise: 50, castBreakWeight: 4, knockback: 14 }, // per charge less than three taps on one target (48 vs 54): it buys area, one big hit and poise; breaks a boss's cast alone
+    ],
   },
   phase: {
-    // ONE charge, spent in halves (user: "phasing in a direction to teleport only uses half a charge"; standing still
-    // "makes you invisible and undetectable for up to 5 seconds until you attack again. This uses your phase charge fully").
-    recharge: 10, // s after the last use (a teleport, or the END of an invisibility) the charge is full again
+    // USER (17:08 / 17:09): "you get unlimited phase forward and you can even use it mid air to move forward. If used
+    // while stationairy, it makes you disappear for 15 seconds and you become undetectable. You break it if you
+    // attack/assassinate from the invisible mode" · "the invisible mode from phase will be the only part that has
+    // charge now" · (17:28) "lets limit to two phases in the air for each jump". So: the directional step is FREE — unlimited
+    // on the ground, `airSteps` per airborne period; ONE charge, spent only by the invisibility (which ends on an
+    // attack or on taking damage: "Attacking or taking damage ends it").
+    recharge: 10, // s after the END of an invisibility the charge is full again (one cycle: up to 15 + 10 s)
     stickDeadzone: 0.3, // stick beyond this → directional phase; inside it → still phase
-    // --- directional: an instant ink-swipe teleport, 0.5 charge ---
-    stepCost: 0.5,
+    // --- directional: an instant ink-swipe teleport, FREE ---
+    stepCost: 0,
+    stepLockout: 0.5, // s between two steps (my lever, not a user number): 6 m per 0.5 s = 12 m/s, just under sprint (12.5), so stepping is a dodge and a gap-crosser, not a faster way to run
+    airSteps: 2, // user (17:28): "lets limit to two phases in the air for each jump" — at most this many steps per AIRBORNE PERIOD (not per jump press: a double jump adds none); refilled by whatever restores the air dash (dry ground, a finished mantle, a wall run / cling, a ledge grab, starting a swim). On the ground steps stay unlimited (the lockout applies). An air step carries him `distance` forward and KEEPS his vertical speed: it never adds height, never cancels a fall, never restores the double jump or the air dash
     distance: 6, // m in the stick direction (camera-relative)
     minDistance: 1.5, // shortened below this by geometry → refused (no charge spent)
     vanish: 0.1, // s gone (`presence` 0; `teleport` vanish / appear events)
     iframes: 0.2, // s invulnerable from the press: EXACTLY 12 ticks at 60 Hz
-    iframeGap: 0.15, // s that must separate two protected windows (a step's, a dodge's) in either order: a step inside the gap moves without i-frames; a dodge waits it out
-    safeDrop: 4, // m: standable, hazard-free ground within this below the end point (air phases allowed)
+    iframeGap: 0.8, // s that must separate two protected windows (a step's, a dodge's) in either order: a step inside the gap moves WITHOUT i-frames; a dodge waits it out. Was 0.15 when a step cost half a charge; with free steps 0.15 would be 40 % invulnerability for a masher (my lever; the benches decide its final value)
+    safeDrop: Infinity, // was 4 m of standable ground required below an end point: gone — an air step is free air movement (never into a solid, a body or a kill volume; the fire-safe end rule applies to the end and the landing column below it)
     keepSpeed: true,
     // never through solids or closed gates (clear chest line), never into a body, deep water or a kill volume
     // --- still: invisible and undetectable, the whole charge ---
     stillCost: 1,
-    invisible: 5, // s at most; ends on ANY attack (swipe, charge release, throw, fire, drop, sprint / slide attack,
+    invisible: 15, // s at most; ends on ANY attack (swipe, charge release, throw, fire, drop, sprint / slide attack,
     // assassination), on taking damage (area attacks and fire can still hit him) or on a hazard. Moving, jumping,
     // parkour, dodging and Berserk do NOT end it. While invisible: never seen, noise 0, untargetable, passes
     // through bodies; `presence` 0.25 (a ghost to the player's own eyes).
@@ -732,6 +753,72 @@ export const ABILITY = {
     // BOSSES: a phased player is LOST, not GONE — the boss stays engaged (no reset, gate shut, no regen), strikes
     // its last known position once with an area attack, then holds the arena centre until he reappears.
   },
+} as const;
+
+/**
+ * KILL REWARDS (user: "Ink spill + finishers (heal, faster ability recharge, streak)" · "partial pips sound confusing …
+ * We should make this healing more worth the risk" · "I really like the kill streak idea" · regen: "Yes, no regen
+ * during fights" + "we need something in boss fights to give health back" → "Add the bleeding-boss rule (2 heals per
+ * fight)" · score: "streak kills count 1.5/2/3×, best streak shown" · the streak "Ends only when hit": "if I want to
+ * bring a streak into a boss fight, this is a good reason to handle the fodder before the boss"). Whole pips only.
+ */
+export const REWARD = {
+  // FINISHER: the attack button on a FINISHABLE enemy in front (isFinishable: fodder — blade, bandit, archer — while
+  // staggered, knocked down or launched; a HEAVY after a guard break at or below heavyHpFrac; never a boss, never
+  // anything that does not count as a kill). It kills outright. (An assassination heals by its own row: `stealth`.)
+  finisher: {
+    range: 2.2, // m, the soft-target cone in front
+    duration: 0.6, // s: the execution (anim 'finisher')
+    protect: 0.45, // s of protection from its start; the last 0.15 s are exposed
+    protectGap: 1.5, // s that must separate two PROTECTED finishers: one inside the gap still kills, without protection
+    cancelsRecovery: true, // the attack press on a finishable enemy in range cancels the RECOVERY of a move of his that hit (never its start-up or active frames): the sweep, the launcher or the heavy that opened the window flows into the execution
+    heavyHpFrac: 0.5,
+  },
+  // INK SPILL: every kill by the player adds recharge to his abilities (seconds; × finisherMul for a finisher, × the
+  // streak's spillMul). Berserk: never while it is active, and at most berserkCap seconds off any one cooldown (it
+  // doubles attack rate: uncapped, kills made in Berserk would buy the next Berserk).
+  // berserkFromTier: an ORDINARY kill speeds Berserk only at this streak tier or above (a finisher always does) —
+  // measured (A10, 40 seeds): with every kill feeding it, a masher bought a second Berserk inside one gauntlet (1.55 per
+  // run) and cleared 22–24 of 40; a masher spends no time at tier 2.
+  // phaseOrdinary: what an ORDINARY kill adds to the Phase invisibility's recharge — nothing. `phase` is paid only by a
+  // kill that took an opening: a finisher (× finisherMul) or an assassination. Measured (A10 on the real receivers, 40
+  // seeds): with every kill feeding the invisibility a masher cleared 16 of 40 three-fight gauntlets against 5 with the
+  // reward off; the ablation without Phase spill gave 11.
+  spill: { fire: 2, phase: 2, phaseOrdinary: 0, berserk: 1.5, berserkCap: 12, berserkFromTier: 2, finisherMul: 2 },
+  // STREAK: consecutive kills without TAKING DAMAGE (a hit turned away by Berserk is not damage). It ends only when he
+  // is hit or dies — no timeout: it carries across a leg and into a boss fight. Index = tier 0…3.
+  streak: {
+    tiers: [3, 6, 10], // kills in hand for tier 1 / 2 / 3
+    weight: [1, 1.5, 2, 3], // a kill's score weight, by the tier BEFORE that kill (GameEvents.playerKill.weight)
+    spillMul: [1, 1.5, 2, 3],
+    finisherHeal: [1, 1, 2, 2], // pips a finisher heals
+    tier3FinishHpFrac: 0.5, // tier 3: any fodder at or below this health is finishable, staggered or not ("if testing shows mashers can't reach it")
+  },
+  // THE BLEEDING BOSS: each time a boss drops below a threshold he holds one more ink bead (CharacterView.inkBeads,
+  // at most thresholds.length, kept until taken). A sword hit by the player inside a BREAK THE PLAYER CAUSED (a broken
+  // cast, a poise break, a wall stun / teeter from a baited charge, a forced evade's exposed window) takes one: `heal`
+  // pips. Hits in ordinary recoveries never do.
+  boss: { thresholds: [2 / 3, 1 / 3], heal: 1 },
+  // STEALTH KILLS HEAL (user, 19:45: "healing over time should be very slow, as to encourage killing stealthily for
+  // health"). An ASSASSINATION THAT KILLS (from behind, a plunge from above, or out of the Phase invisibility) heals
+  // whole pips and counts as a kill for the streak and the spill (an ordinary kill's spill, not a finisher's):
+  //  - victim UNAWARE at the strike (awareness 'unaware'): `heal` by streak tier — one tier ahead of a finisher's row;
+  //  - victim aware in any way (suspicious, searching, alert — only possible out of the invisibility): the FINISHER's
+  //    row (streak.finisherHeal): a kill out of the shadows in a fight is worth a finisher, not more.
+  // Never from a hit that does not kill (an ambush opener on a major heals nothing); majors stay immune to
+  // assassination (isMajorEnemy). Once per spawn id per run (a re-spawned group never heals twice). No overheal.
+  // A sneak-damage shuriken kill is an ordinary kill: no heal.
+  stealth: { heal: [1, 2, 2, 2] },
+  // REGENERATION runs only while NO enemy is engaged with the player: none suspicious, searching, alert or fighting,
+  // and no boss fight active (a boss that has LOST an invisible player is still engaged) — and it is VERY SLOW:
+  // `regen.delay` s unhurt AND unengaged, then one pip per `regen.interval` s (was PLAYER.regenDelay 8 / regenInterval 4,
+  // which the motor stops reading when the reward lands). From 1 pip to full: 15 + 4 × 60 = 255 s — health comes from
+  // killing well, not from waiting.
+  regenOnlyUnengaged: true,
+  regen: { delay: 15, interval: 60, engageRadius: 60 }, // engageRadius (m, in plan): an ordinary hostile that has noticed something counts as engaged only within this distance of the player — a squad alerted by a body 300 m away is not his fight (measured: it delayed his next pip by 75 s). Bosses count by their own fight state at any distance.
+  // PLAIN CHECKPOINTS NEVER HEAL (they healed to full within PLAYER.checkpointRadius on every tick): they stay the
+  // hazard-return fallback and debug anchors. Full restores: a shrine bell after a boss, and a resume after a death.
+  checkpointHeals: false,
 } as const;
 
 /** Burning ground (shared/fire.ts). Fire never exists on water and never burns a body standing in water. */
