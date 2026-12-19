@@ -2,6 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
+import { trunkBaseRadius } from '../../world/trunks';
 import { pack, type Sight } from '../ink/sight';
 import { plantRice, RiceCover } from './paddies';
 import { forestReach, Range, surveyView, ViewPlanes } from './range';
@@ -302,11 +303,11 @@ export class Grove {
         }
       }
       if (rigid) {
-        if(kind==='cedar') rigid.bark=3;
+        if(kind==='cedar') { rigid.bark=3; rigid.grow(seed,p.y,yaw,scale); }
         this.crowns.add({ kind, stem: rigid, matrix },p.x,p.z);
       }
       if (kind === 'pine' || maple(kind) || kind === 'blossom') {
-        const radius = .344 * scale;
+        const radius = trunkBaseRadius(kind==='summer' ? 'maple' : kind,scale,seed)!;
         // The test range also has non-colliding trees. Their render-only stems
         // are activated with the kit, not during the procedural fallback.
         const stem = rigid || new Stem({ id: seed, tag: 'trunk', material: 'wood', box: {
@@ -314,6 +315,7 @@ export class Grove {
         } });
         stem.bark=maple(kind)?1:kind==='blossom'?2:0;
         if(maple(kind)||(kind==='blossom' && scale<1.65)) stem.fork(yaw);
+        stem.grow(seed,p.y,yaw,scale);
         if (!rigid) {
           stem.active = false; this.stems.push(stem);
           // Journey also has scenery-only stands across the switchback.

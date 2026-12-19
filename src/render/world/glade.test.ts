@@ -34,7 +34,9 @@ describe('ascent sakura clearing',()=>{
     mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();texture.dispose();
   });
 
-  it('seats the four unequal sprays at the decoded cut inside the physical bole',()=>{
+  it('seats the four unequal sprays at the decoded cut inside the visible bole',()=>{
+    stem.bark=2;
+    stem.grow(tree.seed,tree.pos.y,tree.yaw,tree.scale);
     const matrix=new T.Matrix4().makeRotationY(tree.yaw).scale(new T.Vector3().setScalar(tree.scale)).setPosition(tree.pos.x,tree.pos.y,tree.pos.z);
     const seed=tree.seed, key=cultivar('blossom',seed,tree.scale*8.6);
     // The decoded bark begins partway up the asset; the cut varies by cultivar.
@@ -49,7 +51,9 @@ describe('ascent sakura clearing',()=>{
     for(let i=0;i<batch.count;i++) {
       batch.getMatrixAt(i,pose);
       const base=new T.Vector3(0,.42,0).applyMatrix4(pose);
-      expect(stem.box.containsPoint(base)).toBe(true);
+      const local=base.clone().applyMatrix4(stem.transform.clone().invert());
+      expect(Math.hypot(local.x,local.z)).toBeLessThan(.001);
+      expect(base.y).toBeCloseTo(stem.top-.39,4);
       expect(base.y-tree.pos.y).toBeGreaterThan(2.24);
       tips.push(new T.Vector3(0,1,0).applyMatrix4(pose));
     }

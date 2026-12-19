@@ -198,7 +198,7 @@ function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, kind: Plan
 // to the pine's wide, twisting pads. Crown-only when paired with a bole.
 function cedar(g:Strokes,r:Rng) {
   const inks=['#284842','#315646','#51774a','#193938'];
-  g.stem(new V(0,2.9,0),new V(0,10.24,0),.14,.015,'#422722');
+  g.stem(new V(0,2.9,0),new V(0,10.24,0),.082,.015,'#422722');
   for(let i=0;i<37;i++) {
     const t=i/37, a=2.4*i+r.range(-.2,.2), y=3.8+6.25*t;
     const size=(1-t)**.68, span=(.17+1.88*size)*r.range(.81,1.22);
