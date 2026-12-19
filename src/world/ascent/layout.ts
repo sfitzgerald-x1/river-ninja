@@ -472,7 +472,7 @@ export const ASCENT: AscentLayout = {
     { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit', 'bandit'], arena: true },
     // THE TEACHING HEAVY (the user: "there should be one along the path before fighting her to familiarize the player"):
     // one blue heavy ALONE at the gate-stairs foot, the first thing past the King's bell (replaces the stair-foot bandits)
-    { id: 13, stop: 'stairs', name: 'the teaching heavy', at: [-28, -119.5], members: ['heavy'] },
+    { id: 13, stop: 'stairs', name: 'the teaching heavy', at: [-31, -119.5], members: ['heavy'] },
     { id: 3, stop: 'stairs', name: 'the shrine alley', at: [-38, -85], members: ['bandit', 'bandit', 'bandit'] },
     { id: 4, stop: 'stairs', name: 'the terrace archers', at: [-28, -100], members: ['archer', 'archer'] },
     { id: 11, stop: 'A2', name: "the Empress's guard", at: [-20, 22], members: ['heavy', 'heavy'], arena: true },
