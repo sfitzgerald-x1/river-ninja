@@ -5386,9 +5386,11 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     const b = s.box;
     if (b.max.y - b.min.y < 0.3) continue;
     if (s.tag === 'trunk' && !s.climbable) continue; // a trunk you cannot climb is an obstacle, not a launch point
-    // a thin stem (a torii post, a lantern pole: both sides < 0.6 m) is no landing — a top 0.6 m wide is (a body stands
-    // on a 0.6 m parapet: the structures coder measured it)
+    // a thin stem (a torii post, a lantern pole: both sides < 0.6 m) is neither a landing nor a wall; a top narrower than
+    // 0.6 m on one side (a 0.5 m wall's crest, a seal slab) is still a WALL — it stands in the grid, blocks steps and
+    // flights — but no landing: a top 0.6 m wide is (a body stands on a 0.6 m parapet: the structures coder measured it)
     if (!s.climbable && b.max.x - b.min.x < 0.6 && b.max.z - b.min.z < 0.6) continue;
+    const thin = !s.climbable && Math.min(b.max.x - b.min.x, b.max.z - b.min.z) < 0.6;
     const cx = (b.min.x + b.max.x) / 2;
     const cz = (b.min.z + b.max.z) / 2;
     const hx = Math.max((b.max.x - b.min.x) / 2, cs / 2 + 0.01);
@@ -5403,7 +5405,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         if (b.max.y <= g[i] - 0.05 && !Number.isNaN(water[i]) === false) continue;
         if (b.max.y > g[i]) {
           g[i] = b.max.y;
-          stand[i] = 1;
+          stand[i] = thin ? 0 : 1;
           climb[i] = s.climbable ? 1 : 0;
           kind[i] = s.tag === 'trunk' ? 2 : s.tag === 'seal' ? 3 : 1;
           water[i] = NaN;
@@ -5746,7 +5748,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     // the falls from their pools)
     const feet = fallFeet.filter((f) => info.shelfIndex(f.x, f.z) <= ga);
     // (pool cells only: under the foot's surface, never the face or the lip above it)
-    const start = (x: number, z: number, i: number) => (x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1) || feet.some((f) => Math.hypot(x - f.x, z - f.z) <= 4 && g[i] <= f.y);
+    // (the start is the pad's FLOOR: a pad cell under a solid's top — a pavilion's roof, a hall's — is no start; the flood
+    // reaches it, or not, from the floor)
+    const start = (x: number, z: number, i: number) => (x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1 && g[i] <= A.y + 0.5) || feet.some((f) => Math.hypot(x - f.x, z - f.z) <= 4 && g[i] <= f.y);
     setKit(opts.kitFor?.(A.id) ?? arenaKit(layout, A));
     out.push(floodFrom(A.id, start, (i) => info.shelfIndex(vx(i), vz(i)) > ga && (g[i] >= info.shelf(vx(i), vz(i)) - 2 || !!info.graded?.[i]), ga));
   }
@@ -5827,7 +5831,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     }
     const pads = pads0;
     setKit(opts.kitFor?.(W.arena) ?? arenaKit(layout, st));
-    const res = floodFrom(`${W.arena}-ward`, (x, z, i) => stand[i] === 1 && pads.some((p0) => x >= p0.x0 && x <= p0.x1 && z >= p0.z0 && z <= p0.z1), (i) => {
+    const res = floodFrom(`${W.arena}-ward`, (x, z, i) => stand[i] === 1 && g[i] <= st.y + 0.5 && pads.some((p0) => x >= p0.x0 && x <= p0.x1 && z >= p0.z0 && z <= p0.z1), (i) => {
       const x = vx(i);
       const z = vz(i);
       return x < bx0 - 1 || x > bx1 + 1 || z < bz0 - 1 || z > bz1 + 1;
