@@ -9,18 +9,20 @@ describe('touch ability rings', () => {
     for (const a of [base, { ...base, id: 'phase' as const, charges: 0 }]) {
       expect(ringOffset({ ...a, active: 5 })).toBe(0);
       expect(ringOffset({ ...a, active: 1.25 })).toBe(75);
-      expect(unavailable({ ...a, cooldown: 0, active: 1 })).toBe(true);
+      expect(unavailable({ ...a, cooldown: 0, active: 1 })).toBe(a.id === 'berserk');
     }
     expect(ringOffset({ ...base, active: 0 })).toBe(50);
     expect(unavailable(base)).toBe(true);
     expect(unavailable({ ...base, cooldown: 0 })).toBe(false);
   });
-  it('keeps a half Phase usable regardless of refill time', () => {
+  it('keeps Phase jumps free after throwing ends vanish at zero charge, without filling the ring', () => {
     const phase: AbilityView = { ...base, id: 'phase', chargesMax: 1, cooldown: 7, cooldownMax: 10 };
     for (const charges of [0, 0.5, 1]) {
       expect(ringOffset({ ...phase, charges })).toBe(100 - charges * 100);
-      expect(unavailable({ ...phase, charges })).toBe(charges === 0);
+      expect(unavailable({ ...phase, charges, active: 0 })).toBe(false);
     }
+    expect(unavailable(phase)).toBe(false); // cooldown-only HUD
+    expect(unavailable({ ...phase, unlocked: false })).toBe(true);
   });
   it('only blocks Fire at zero charges, not while refilling a spent pip', () => {
     for (const charges of [0, 1, 2, 3]) {
