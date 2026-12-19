@@ -301,7 +301,7 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
-  it('shares a brief sim-timed impact across enemy layers, including held poses, without flashing the hull white', async () => {
+  it('shares a brief sim-timed impact across player and enemy layers, including held poses, without flashing the hull white', async () => {
     const renderer = new InkCharacterRenderer();
     renderer.init(new T.Scene());
     await renderer.ready;
@@ -315,23 +315,23 @@ describe('3D character renderer', () => {
     const views = [me, ...enemies];
     try {
       renderer.sync(views, FIXED_DT, 0);
-      const layers = enemies.map(({ id }) => {
+      const layers = views.map(({ id }) => {
         const actor = renderer['actors'].get(id)!;
         return [...actor['coats'], actor.scarf.mesh.material];
       });
-      expect(layers[5].some((mat) => mat.defines.PELT)).toBe(true);
+      expect(layers[6].some((mat) => mat.defines.PELT)).toBe(true);
       let time = 0;
       function sample(tick: number, elapsed: number, expected: number) {
-        for (const v of enemies) v.hitFlash = Math.max(0, 1 - (tick * FIXED_DT) / 0.18);
+        for (const v of views) v.hitFlash = Math.max(0, 1 - (tick * FIXED_DT) / 0.18);
         renderer.sync(views, elapsed, (time += elapsed));
-        for (const [i, v] of enemies.entries()) {
+        for (const [i, v] of views.entries()) {
           const actor = renderer['actors'].get(v.id)!;
           const impact = layers[i][0].uniforms.impact;
           expect(impact.value).toBeCloseTo(expected, 3);
           for (const [j, mat] of layers[i].entries()) {
             expect(actor['coats'][j] ?? actor.scarf.mesh.material).toBe(mat);
             expect(mat.uniforms.impact).toBe(impact);
-            expect(mat.uniforms.flash.value).toBe(0);
+            expect(mat.uniforms.flash).toBeUndefined();
           }
         }
       }
@@ -373,9 +373,11 @@ describe('3D character renderer', () => {
       events.emit('hit', hit);
       stepEnd += 3 * FIXED_DT;
       events.emit('hit', hit);
+      events.emit('hit', { ...hit, attackerId: enemy.id, targetId: me.id, kind: 'enemySlash' });
       stepEnd += 2 * FIXED_DT;
       renderer.sync(views, 5 * FIXED_DT, stepEnd);
       expect(impact.value).toBeCloseTo(0.9376, 3);
+      expect(renderer['actors'].get(me.id)!['coats'][0].uniforms.impact.value).toBe(impact.value);
       const pose = vi.spyOn(actor.rig, 'pose');
       stepEnd += FIXED_DT;
       events.emit('hit', hit);
@@ -406,7 +408,7 @@ describe('3D character renderer', () => {
       expect(positions).toEqual(before);
       const coat = (scene.getObjectByName('player')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>)
         .material;
-      expect(coat.uniforms.flash.value).toBe(0.75);
+      expect(coat.uniforms.impact.value).toBeCloseTo(0.823, 2);
       renderer.sync([me], FIXED_DT, 0.1 + FIXED_DT);
       const deltas = spy.mock.calls.map((call) => call[3]);
       expect(deltas.slice(0, 3)).toEqual([0.067, 0, 0]);
@@ -3023,6 +3025,145 @@ describe('3D character renderer', () => {
       r.pose(v, 1 / 60);
     }
     r.dispose();
+  });
+  it('caches a front-only cuirass separately from the legacy heavy on reused IDs', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05 };
+    function shape(guard: CharacterView['guard']) {
+      v.guard = guard;
+      renderer.sync([v], FIXED_DT, 1);
+      return (scene.getObjectByName('ninja')!.children[0] as T.Mesh).geometry;
+    }
+    const legacy = shape(undefined),
+      bib = shape('deflect');
+    expect(bib).not.toBe(legacy);
+    for (const level of ['heavy', 'light', 'open', 'deflect'] as const) expect(shape(level)).toBe(bib);
+    expect(shape(undefined)).toBe(legacy);
+    const { position, swatch } = bib.attributes;
+    let rims = 0,
+      cloth = 0;
+    for (let i = 0; i < position.count; ++i) {
+      if (joints[swatch.getX(i)] !== 'chest' || Math.abs(position.getX(i)) > 0.14) continue;
+      const dye = swatch.getY(i);
+      if (position.getZ(i) > 0.18 && (dye === 2 || dye === 5)) ++rims;
+      if (position.getZ(i) < -0.16) {
+        expect([0, 3, 8]).toContain(dye);
+        ++cloth;
+      }
+    }
+    expect(rims).toBeGreaterThan(10);
+    expect(cloth).toBeGreaterThan(10);
+    renderer.dispose();
+  });
+  it.each([30, 60, 144])('keeps a two-hand guard, then leads with the pommel at %i Hz', (hz) => {
+    const rig = new Rig(library, 'ninja', 'heavy');
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'ninja',
+      ninjaClass: 'heavy',
+      height: 2.05,
+      guard: 'deflect',
+      guardArcDeg: 55,
+    };
+    const { sword, handL, handR, offhand } = rig.parts;
+    const point = (z: number, y = 0) => new T.Vector3(0, y, z).applyMatrix4(sword.matrixWorld);
+    const pose = (a: CharacterView['anim'], p: number) => {
+      v.anim = a;
+      v.animProgress = p;
+      v.animTime += 1 / hz;
+      rig.pose(v, 1 / hz);
+      expect(new T.Vector3(0, 0.074, 0).applyMatrix4(handR.matrixWorld).distanceTo(point(0.045))).toBeLessThan(0.008);
+      const left = new T.Vector3(0, 0.074, 0).applyMatrix4(handL.matrixWorld);
+      expect(left.distanceTo(new T.Vector3().setFromMatrixPosition(offhand.matrixWorld))).toBeLessThan(0.001);
+      if (!v.guardBroken) expect(left.distanceTo(point(-0.098))).toBeLessThan(0.008);
+      return point(1.059, 0.122);
+    };
+    for (let i = 0; i < hz; i++) {
+      v.yaw = (2 * i) / hz;
+      v.vel.x = 1.8;
+      const tip = pose('walk', 0);
+      expect(tip.z).toBeGreaterThan(1.7);
+      expect(tip.y).toBeGreaterThan(1.75);
+    }
+    v.vel.x = 0;
+    v.guard = 'heavy';
+    v.telegraph = 'slash';
+    for (let i = 0; i < hz * 0.3; i++) {
+      const p = i / (hz * 0.3);
+      const tip = pose('windup', p);
+      if (p >= 0.52 && p < 0.7) expect(tip.y).toBeGreaterThan(2.25);
+    }
+    v.telegraph = undefined;
+    const strike = pose('shove', 0);
+    const butt = point(-0.266);
+    expect(butt.y).toBeGreaterThan(1.4);
+    expect(butt.z).toBeGreaterThan(1.05);
+    expect(strike.z).toBeLessThan(0);
+    v.guard = 'light';
+    expect(pose('recover', 0).distanceTo(strike)).toBeLessThan(0.02);
+    expect(pose('recover', 0.5).y).toBeLessThan(0.55);
+    expect(pose('recover', 1).y).toBeGreaterThan(1.75);
+    v.guard = 'open';
+    const buckle = pose('stagger', 0.35);
+    const buckleHips = rig.parts.hips.matrixWorld.elements[13];
+    v.guard = 'deflect';
+    pose('idle', 0);
+    const rear = rig['nodes'].foot_r.matrixWorld.elements;
+    const lead = rig['nodes'].foot_l.matrixWorld.elements;
+    const startZ = rear[14],
+      ground = rear[13],
+      plantedZ = lead[14],
+      headZ = rig.parts.hood.matrixWorld.elements[14];
+    v.guard = 'open';
+    v.guardBroken = true;
+    pose('stagger', 0.085);
+    expect(rear[13] - ground).toBeGreaterThan(0.13);
+    const broken = pose('stagger', 0.35);
+    expect(headZ - rig.parts.hood.matrixWorld.elements[14]).toBeGreaterThan(0.55);
+    expect(startZ - rear[14]).toBeGreaterThan(0.35);
+    expect(rear[13]).toBeCloseTo(ground, 3);
+    expect(lead[14]).toBeCloseTo(plantedZ, 3);
+    expect(broken.z).toBeLessThan(buckle.z - 1);
+    expect(broken.y).toBeLessThan(0.25);
+    expect(rig.parts.hips.matrixWorld.elements[13]).toBeGreaterThan(buckleHips + 0.12);
+    expect(new T.Vector3().setFromMatrixPosition(offhand.matrixWorld).distanceTo(point(-0.098))).toBeGreaterThan(0.9);
+    rig.dispose();
+  });
+  it.each([30, 60, 144])('rebounds the player blade during the 250 ms recoil at %i Hz', (hz) => {
+    const rig = new Rig(library, 'player');
+    const v = hero();
+    const blade = rig.parts.sword.matrixWorld;
+    const tip = () => new T.Vector3(0, 0.122, 1.059).applyMatrix4(blade);
+    for (let i = 0; i <= 6; i++) {
+      v.anim = 'swipe';
+      v.animTime = i / 60;
+      v.animProgress = i / 23;
+      v.attackPhase = i < 5 ? 'startup' : 'active';
+      rig.pose(v, FIXED_DT);
+    }
+    const contact = tip();
+    v.anim = 'recoil';
+    v.attackPhase = undefined;
+    let rise = 0,
+      retreat = 0;
+    for (let i = 0; i < hz / 4; i++) {
+      v.animTime = i / hz;
+      v.animProgress = 4 * v.animTime;
+      rig.pose(v, 1 / hz);
+      const p = tip();
+      if (!i) expect(contact.distanceTo(p)).toBeLessThan(0.02);
+      rise = Math.max(rise, p.y - contact.y);
+      retreat = Math.max(retreat, contact.z - p.z);
+      expect(blade.determinant()).toBeGreaterThan(0.01);
+      rig.pose(v, 0);
+      expect(tip().distanceTo(p)).toBe(0);
+    }
+    expect(rise).toBeGreaterThan(0.45);
+    expect(retreat).toBeGreaterThan(0.5);
+    rig.dispose();
   });
   it.each(['slam', 'sweep', 'thrust', 'slash'] as const)(
     'locks both fists to the heavy %s, holds the tell, then recoils',

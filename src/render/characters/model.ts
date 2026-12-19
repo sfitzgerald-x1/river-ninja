@@ -481,8 +481,8 @@ function archer(b: Brush) {
 }
 
 // Gate guard. Keep the lacquer broad and leave a dark stroke between courses;
-// the three snow-capped peaks repeat on the forehead and back of the cuirass.
-function sentry(b: Brush) {
+// the three snow-capped peaks repeat on the forehead and chest.
+function sentry(b: Brush, armoured: boolean) {
   const blue = 10;
   function course(x: number, y: number, z: number, w: number, h: number, d: number) {
     b.plate(black, x, y - 0.009, z, w + 0.003, 0.018, d + 0.003, 1, 0.003);
@@ -552,11 +552,43 @@ function sentry(b: Brush) {
   }
   b.joint = 'chest';
   b.oval(ink, 0, 0.186, 0, 0.247, 0.261, 0.175);
-  for (let i = 0; i < 3; i++) course(0, -0.076 + i * 0.066, 0, 0.225 + i * 0.008, 0.074, 0.171 + i * 0.004);
-  b.plate(blue, 0, 0.126, 0, 0.239, 0.229, 0.175, 1.15);
+  if (armoured) {
+    // A bib, not a barrel. Bright rolled edges stop at the armpits. The
+    // same three peaks are bound to the front, never printed on the back.
+    for (let i = 0; i < 4; i++) {
+      const y = -0.096 + 0.108 * i,
+        width = 0.218 + i * 0.022;
+      b.plate(black, 0, y, 0.122, width, 0.123, 0.084, 0.94, 0.005);
+      b.plate(blue, 0, y + 0.009, 0.131, width, 0.112, 0.09, 0.98, 0.004);
+      b.plate(i === 3 ? gold : silver, 0, y + 0.013, 0.134, width, 0.019, 0.094, 0.99, 0);
+      for (const s of [-1, 1]) b.oval(gold, s * width * 0.66, y + 0.065, 0.201, 0.015, 0.015, 0.013, 0, 6);
+    }
+    b.oval(ink, 0, 0.253, 0.224, 0.096, 0.095, 0.019, 0.002);
+    peaks(0.218, 0.245, 0.62);
+    // Indigo folds gathered into a dark sash across the unplated back.
+    b.oval(ink, 0, 0.141, -0.058, 0.258, 0.285, 0.147);
+    for (let i = -2; i <= 2; i++) {
+      b.loft(
+        i % 2 ? shadow : black,
+        [
+          [i * 0.113, 0.377 - Math.abs(i) * 0.04, -0.119, 0.002],
+          [i * 0.094, 0.235, -0.179 + i * i * 0.013, 0.056, 0.027],
+          [i * 0.074, 0.07, -0.202 + i * i * 0.009, 0.034, 0.018],
+          [i * 0.065, -0.074, -0.166, 0.004],
+        ],
+        7,
+        0.002,
+      );
+    }
+  } else {
+    for (let i = 0; i < 3; i++) course(0, -0.076 + i * 0.066, 0, 0.225 + i * 0.008, 0.074, 0.171 + i * 0.004);
+    b.plate(blue, 0, 0.126, 0, 0.239, 0.229, 0.175, 1.15);
+  }
   for (const s of [-1, 1]) {
-    b.oval(ink, 0, 0.249, s * 0.192, 0.091, 0.091, 0.014, 0.002);
-    peaks(0.22, s * 0.208, 0.54);
+    if (!armoured) {
+      b.oval(ink, 0, 0.249, s * 0.192, 0.091, 0.091, 0.014, 0.002);
+      peaks(0.22, s * 0.208, 0.54);
+    }
     // Sode hang from the shoulder yoke rather than spinning with the elbows.
     for (let i = 0; i < 4; i++) {
       const x = s * (0.32 - 0.021 * i),
@@ -585,19 +617,26 @@ function sentry(b: Brush) {
   }
   sword(b, false);
   // Clenched kote on the tsuka, separated by one open hand-width.
-  for (const z of [gripR, gripL]) {
+  if (armoured) {
+    b.oval(gold, 0, 0, -0.237, 0.055, 0.055, 0.028, 0.005);
+    b.oval(ivory, 0, 0, -0.261, 0.034, 0.034, 0.009, 0);
+  }
+  for (const pin of [gripR, gripL]) {
+    const free = armoured && pin === gripL;
+    if (free) b.joint = 'offhand';
+    const z = free ? 0 : pin;
     b.oval(black, 0, 0, z, 0.069, 0.064, 0.047, 0.006);
     for (let i = -1; i <= 1; i++) b.oval(ink, 0, -0.027, z + i * 0.024, 0.062, 0.041, 0.013, 0.002, 7);
   }
 }
 
-export function model(kind: CharacterKind, variant: Costume = 'blade') {
+export function model(kind: CharacterKind, variant: Costume = 'blade', armoured = false) {
   const b = new Brush(),
     boss = kind === 'shogun',
     c = kind === 'ninja' ? red : ink,
     scarf = kind === 'player' ? red : ink;
   if (variant === 'heavy') {
-    sentry(b);
+    sentry(b, armoured);
     return b.geometry();
   }
   if (variant === 'banditKing' || variant === 'bandit') {
