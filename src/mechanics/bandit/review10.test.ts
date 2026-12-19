@@ -2,7 +2,7 @@
 // discovery is decided for the whole group before anyone springs (B2); the King keeps the pressure on a target down the
 // bank or beyond an open side (B3); the bank teeters at oblique angles (S1); a fort whose only entrance is its closed
 // gate keeps a wave queued (S2).
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import type { EnemySpawn, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ, forwardFromYaw } from '../../core/math';
@@ -11,7 +11,7 @@ import { BANDIT_KING } from '../shared/tuning';
 import type { StealthProfile } from '../shared/perception';
 import { CAMP, kingSpawn } from './arena';
 import { ASCENT, ascentCampLevel } from './ascent';
-import { KING_AI } from './king';
+import { KING_AI, KING_TEST } from './king';
 import { at, setup, type World } from './kingkit';
 import { ROAD, roadAmbushers, roadLevel } from './road';
 
@@ -109,6 +109,9 @@ describe('K8a.2 B2: discovery is decided for the whole group before any member s
 });
 
 describe('K8a.2 B3: the King keeps the pressure on a target he cannot walk to', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   const pressure = (spot: { x: number; y: number; z: number }) => {
     const w = setup([kingSpawn()], at(4, 0, 4), ascentCampLevel(), 0, { henchmen: false });
     w.run(1.0); // engaged
@@ -218,6 +221,9 @@ describe('K8a.2 S2: a fort whose only authored entrance is its closed gate', () 
 });
 
 describe('K8a.3: the rise and stale information', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('SHOULD: in a visible three-bandit trigger every member ends its rise on the SAME tick, 0.600 s after the ambush event (none one tick early)', () => {
     const w = setup(roadAmbushers(3), at(0, 0, -12), roadLevel(), 0);
     w.run(0.5);
