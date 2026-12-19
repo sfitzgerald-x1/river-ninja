@@ -512,3 +512,44 @@ describe('HEAVY v2 fix pass 4: the detour obeys his 14 m bound and owns its veto
     expect(peak).toBeLessThanOrEqual(14);
   });
 });
+
+describe('HEAVY v2 fix pass 5: a standing state he enters by choice does not carry him into fire', () => {
+  // each rooted state of his will, entered while he walks (3.2 m/s) or closes at his engaged pace (3.6 m/s) with a
+  // patch's edge 0.3 m ahead: his velocity is zeroed on entry, and no tick of it is in fire
+  const states = ['flourish', 'sweep', 'cleave', 'thrust', 'shove', 'recover', 'stagger'] as const;
+  for (const speed of [HEAVY.walkSpeed, HEAVY_V2.walkSpeed])
+    for (const st of states)
+      it(`${st} entered at ${speed} m/s, 0.3 m short of a patch: velocity zeroed on entry, 0 ticks in fire`, async () => {
+        const { fireField } = await import('../shared/fire');
+        const w = setup([spawn(301, at(0, 0, 0), 0)], at(0, 0, 9), flatLevel());
+        w.step();
+        const h = w.heavies[0] as unknown as Any;
+        if (st !== 'flourish') {
+          h.notice(w.ctx(), { ...w.player.pos }, 'group');
+          h.flourish = 0;
+        }
+        h.cooldown = 99;
+        const ff = fireField(w.sim.physics);
+        ff.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: at(0, 0, h.pos.z + 0.3 + 0.9), radius: 0.9, duration: 30, hitKind: 'enemyFire', tick: { damage: 1, interval: 1 } } as never);
+        Object.assign(h.vel, { x: 0, y: 0, z: speed });
+        if (st === 'flourish') h.notice(w.ctx(), { ...w.player.pos }, 'group');
+        else if (st === 'recover') {
+          h.debugStartAttack('sweep', w.ctx());
+          h.action = 'active';
+          h.toRecover(h.attack);
+        } else if (st === 'stagger') {
+          h.poise = 1;
+          deliverHit(w.ctx(), h as never, makeHit(w.player, h as never, { kind: 'swipe', damage: 1, knockback: 0, heavy: true, poiseDamage: 20, pos: at(0, 0, -1) } as never));
+        } else expect(h.debugStartAttack(st, w.ctx())).toBe(true);
+        expect(Math.hypot(h.vel.x, h.vel.z), `${st}: velocity on entry`).toBe(0);
+        let burned = 0;
+        for (let i = 0; i < 120; i++) {
+          w.step();
+          // (the thrust's committed LUNGE keeps its own rule — it stops at fire only for an escort — so for the thrust the
+          // tell is what this pins: nothing of his walk carries him in while he winds up)
+          if (st === 'thrust' && h.action !== 'windup') break;
+          if (ff.burns(w.ctx(), h.pos, 'player')) burned++;
+        }
+        expect(burned, st).toBe(0);
+      });
+});

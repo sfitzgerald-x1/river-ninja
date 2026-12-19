@@ -81,3 +81,94 @@ describe('HEAVY v2: the detour on an escort\'s band edge', () => {
     expect(r.burned).toBe(0);
   });
 });
+
+describe('HEAVY v2 fix pass 5: every switch of mode clears the detour; an escort never detours (explicit guard)', () => {
+  function makeBoss(): Any {
+    const pos = at(-9, 0, 12);
+    let engaged = true;
+    return { ...boss(900, pos), bossInfo: () => ({ name: 'stand-in', fortId: 1, engaged, phase: 1, boss: 'dragonEmpress' }), setEngaged: (v: boolean) => (engaged = v) };
+  }
+  it('disengaged at 3 s he detours as an ordinary heavy; re-engaged mid-detour the detour is gone ON THAT STEP (no hold, no side), and over the next 300 ticks no escort tick carries a detour and none is in fire', () => {
+    const w = setup([spawn(301, at(0, 0, 9), Math.PI)], at(0, 0, 0), flatLevel());
+    const b = makeBoss();
+    w.sim.add(b as never);
+    w.run(0.05);
+    const h = w.heavies[0] as unknown as Any;
+    h.notice(w.ctx(), w.player.pos, 'group');
+    const sq = squadFor(w.sim.physics, 1);
+    sq.join(b as never);
+    sq.requestMelee(900);
+    sq.requestMelee(9999);
+    const ff = fireField(w.sim.physics);
+    for (const x of [-4, -2.4, -0.8, 0.8, 2.4, 4]) ff.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: at(x, 0, 7.3), radius: 0.9, duration: 60, hitKind: 'enemyFire', tick: { damage: 1, interval: 1 } } as never);
+    let reengagedAt = -1;
+    let stale = 0;
+    let burned = 0;
+    for (let i = 0; i < 900 && reengagedAt < 0; i++) {
+      if (i === 180) {
+        b.setEngaged(false);
+        w.sim.events.emit('bossDisengaged', { enemyId: 900, fortId: 1 } as never);
+      }
+      if (i > 180 && h.detourPatch) {
+        b.setEngaged(true);
+        h.notice(w.ctx(), w.player.pos, 'group');
+        w.sim.events.emit('bossEngaged', { enemyId: 900, fortId: 1 } as never);
+        reengagedAt = i;
+      }
+      w.step();
+      ff.update(w.ctx());
+      if (ff.burns(w.ctx(), h.pos, 'player')) burned++;
+    }
+    expect(reengagedAt).toBeGreaterThan(0);
+    // on that step: an escort again, and nothing of the detour left
+    expect(!!h.escortBoss).toBe(true);
+    expect(h.detourPatch).toBeNull();
+    expect(h.heldAt).toBeNull();
+    expect(h.detourSide).toBe(0);
+    for (let i = 0; i < 300; i++) {
+      w.step();
+      ff.update(w.ctx());
+      if (h.detourPatch && h.escortBoss) stale++;
+      if (ff.burns(w.ctx(), h.pos, 'player')) burned++;
+    }
+    console.log(`[escort detour] re-engaged at tick ${reengagedAt}: escort ticks with a detour after it ${stale}, ticks in fire ${burned}`);
+    expect(stale).toBe(0);
+    expect(burned).toBe(0);
+  });
+});
+
+describe('HEAVY v2 fix pass 5: the detour is keyed to ITS patch (the fire field\'s id)', () => {
+  it('a larger patch lit over the smaller one he is going round: he goes round the larger one\'s edge, 0 ticks in fire, home', () => {
+    const w = setup([spawn(301, at(0, 0, 0), 0)], at(55, 0, -55), flatLevel());
+    w.step();
+    const h = w.heavies[0] as unknown as Any;
+    Object.assign(h.pos, at(0, 0.001, 7));
+    const ff = fireField(w.sim.physics);
+    ff.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: at(0, 0, 3.6), radius: 0.9, duration: 30, hitKind: 'enemyFire', tick: { damage: 1, interval: 1 } } as never);
+    let second = false;
+    let burned = 0;
+    let home = -1;
+    let rLarger = 0;
+    for (let i = 1; i <= 900 && home < 0; i++) {
+      if (!second && h.detourPatch && Math.hypot(h.vel.x, h.vel.z) > 0.5) {
+        // a LARGER patch overlapping the first, lit ahead of him on his way round it (not on him): centred 1.2 m from the
+        // first's centre along his travel, radius 1.25 (it covers most of the first and the edge ahead of him)
+        const v = Math.hypot(h.vel.x, h.vel.z);
+        const c = { x: 0 + (h.vel.x / v) * 1.2, z: 3.6 + (h.vel.z / v) * 1.2 };
+        expect(Math.hypot(h.pos.x - c.x, h.pos.z - c.z)).toBeGreaterThan(1.25); // (not lit on him)
+        ff.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: at(c.x, 0, c.z), radius: 1.25, duration: 30, hitKind: 'enemyFire', tick: { damage: 1, interval: 1 } } as never);
+        second = true;
+      }
+      w.step();
+      ff.update(w.ctx());
+      if (second && h.detourPatch) rLarger = Math.max(rLarger, h.detourPatch.r);
+      if (ff.burns(w.ctx(), h.pos, 'player')) burned++;
+      if (Math.hypot(h.pos.x, h.pos.z) < 0.6) home = i / 60;
+    }
+    console.log(`[heavy v2] larger patch lit mid-detour: lit ${second}, went round radius ${rLarger}, ticks in fire ${burned}, home at ${home.toFixed(2)} s`);
+    expect(second).toBe(true);
+    expect(burned).toBe(0);
+    expect(rLarger).toBeCloseTo(1.25, 6);
+    expect(home).toBeGreaterThan(0);
+  });
+});

@@ -455,6 +455,7 @@ export class HeavyActor implements EnemyActor {
     if (this.aware === 'alert') return;
     this.alertReason = reason;
     this.flourish = this.action === 'none' ? HEAVY_AI.alertFlourish : 0;
+    if (this.flourish > 0) this.plant();
     if (at) this.wantYaw = yawToward(this.pos, at);
     this.leashOut = 0;
     this.setAwareness(ctx, 'alert', reason);
@@ -584,6 +585,8 @@ export class HeavyActor implements EnemyActor {
       this.poise = 0;
       this.abortAttack();
       this.action = 'stagger';
+    this.plant();
+      this.plant();
       this.actionT = 0;
       this.buckled = false;
       this.lightHits = [];
@@ -596,6 +599,8 @@ export class HeavyActor implements EnemyActor {
     if (hit.kind === 'legSweep' && !committedNow && this.action !== 'stagger' && ctx.time >= this.buckleImmuneUntil) {
       this.abortAttack();
       this.action = 'stagger';
+    this.plant();
+      this.plant();
       this.actionT = 0;
       this.buckled = true;
       this.buckleImmuneUntil = ctx.time + KNOCKDOWN.heavyBuckle + KNOCKDOWN.heavyImmunity;
@@ -614,6 +619,9 @@ export class HeavyActor implements EnemyActor {
         this.poise = 0;
         this.abortAttack();
         this.action = 'stagger';
+    this.plant();
+        this.plant();
+      this.plant();
         this.actionT = 0;
         this.lightHits = [];
         this.clearRiposte();
@@ -665,6 +673,7 @@ export class HeavyActor implements EnemyActor {
   private staggerNow(buckle: boolean): void {
     this.abortAttack();
     this.action = 'stagger';
+    this.plant();
     this.actionT = 0;
     this.buckled = buckle;
     this.lightHits = [];
@@ -692,7 +701,8 @@ export class HeavyActor implements EnemyActor {
     if (want <= 1e-6 || d < 1e-6) return;
     const f = { x: dx / d, z: dz / d };
     const next = { x: this.pos.x + f.x * want, y: this.pos.y, z: this.pos.z + f.z * want };
-    if (!this.lungeOk(ctx, this.pos, next)) {
+    if (!this.lungeOk(ctx, this.pos, next) || this.fireInto(ctx, this.pos, next)) {
+      // (fix pass 5: the riposte's step-in is a step of his will: never into fire, as every step)
       this.riposteStepped = R2.stepIn;
       return;
     }
@@ -799,6 +809,20 @@ export class HeavyActor implements EnemyActor {
     const to = { x: next.x, y: from.y, z: next.z };
     if (!this.burnsPlayerSide(ctx, to)) return false;
     return !this.burnsPlayerSide(ctx, from) || this.fireDepth(ctx, to) >= this.fireDepth(ctx, from) - 1e-6;
+  }
+  /** The player-burning patch `q` stands deepest in (id, centre, radius), or null. */
+  private patchAt(ctx: SimContext, q: Vec3): { id: number; x: number; z: number; r: number } | null {
+    let best: { id: number; x: number; z: number; r: number } | null = null;
+    let deep = 0;
+    for (const z of fireField(ctx.physics).views())
+      if (z.faction !== 'player') {
+        const d = z.radius - distXZ(q, z.pos);
+        if (d > deep) {
+          deep = d;
+          best = { id: z.id, x: z.pos.x, z: z.pos.z, r: z.radius };
+        }
+      }
+    return best;
   }
   /** How deep `q` stands inside the player-burning fire: the largest (radius − distance) over the patches covering it. */
   private fireDepth(ctx: SimContext, q: Vec3): number {
@@ -1071,6 +1095,7 @@ export class HeavyActor implements EnemyActor {
       // stood down: weapon lowered, it walks back to its post and waits there (no perception, no attack). Held at a
       // fire's edge for more than 3 s, it tries a fire-safe waypoint 1.5 m to either side before retrying (job 3.3)
       this.escortBoss = null;
+      this.modeSwitch(ctx);
       this.walkHomeFireAware(ctx);
       this.integrate(ctx);
       this.updateAnim(dt);
@@ -1118,6 +1143,7 @@ export class HeavyActor implements EnemyActor {
     this.fwHalt = false;
     this.perceive(ctx);
     this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
+    this.modeSwitch(ctx);
     if (ctx.player && !ctx.player.alive()) {
       this.shoutIn = null; // (B-RESUME.3) a shout queued before the death is dropped
       // (H-RETIRE) THE DEATH STAND-DOWN, once per death (as every class): nothing is finished on the body — a wind-up
@@ -2086,6 +2112,7 @@ export class HeavyActor implements EnemyActor {
     }
     this.attack = def;
     this.action = 'windup';
+    this.plant();
     this.actionT = 0;
     this.hitOnce = new HitOnce();
     this.wantYaw = yawToward(this.pos, p.pos);
@@ -2165,6 +2192,7 @@ export class HeavyActor implements EnemyActor {
   /** The strike is over: recovery starts, the token is released, nothing of the lunge survives. */
   private toRecover(a: AttackDef): void {
     this.action = 'recover';
+    this.plant();
     this.actionT = 0;
     this.history = [a.id, ...this.history].slice(0, 2);
     this.releaseMelee();
@@ -2508,7 +2536,7 @@ export class HeavyActor implements EnemyActor {
    */
   private detour(ctx: SimContext, wx: number, wz: number): { x: number; z: number; stop?: boolean } {
     const dp = this.detourPatch!;
-    const same = (a: { x: number; z: number } | null, b: { x: number; z: number } | null) => !!a && !!b && Math.hypot(a.x - b.x, a.z - b.z) < 1e-6;
+    const same = (a: { id: number } | null, b: { id: number } | null) => !!a && !!b && a.id === b.id; // (by the fire field's patch id)
     const sp = Math.hypot(wx, wz);
     // his WAY: toward the goal his walking is headed for this step (not the steering's momentary deflection), else his wish
     const g = this.moveGoal && this.moveGoal.t >= ctx.time - 1e-9 ? this.moveGoal : null;
@@ -2548,6 +2576,17 @@ export class HeavyActor implements EnemyActor {
       // the way round must be open: the step's veto, his leash, footing — and room for his body a short way ahead (a
       // wall there means this side is closed)
       const ahead = { x: this.pos.x + dx * 0.3, y: this.pos.y + MOVE.stepHeight + 0.01, z: this.pos.z + dz * 0.3 };
+      // another patch across this way (a second, larger one lit over his): it becomes the obstacle he goes round,
+      // judged on its own radius, from the next step
+      if (this.fireInto(ctx, this.pos, next)) {
+        const other = this.patchAt(ctx, next);
+        if (other && other.id !== dp.id && other.r > dp.r) {
+          this.detourPatch = other;
+          this.detoured = other;
+          this.detourSide = 0;
+          return { x: 0, z: 0, stop: true };
+        }
+      }
       const open =
         this.boundOk(ctx, this.pos, next) &&
         !this.fireInto(ctx, this.pos, next) &&
@@ -2564,6 +2603,19 @@ export class HeavyActor implements EnemyActor {
     }
   }
   private detourFlipped = false;
+  /** HEAVY v2 fix pass 5: his mode last step (stood down | awareness | escorting | walking home | target alive). */
+  private lastMode = '';
+  /**
+   * HEAVY v2 fix pass 5 — EVERY SWITCH OF MODE clears everything a wait / detour set: into escort, out of escort, stood
+   * down / back up, to his walk home, a change of awareness, his target's death. Called each step on every path (the
+   * stood-down walk home included), right after his escort is known: no stale detour outlives the mode it was taken in.
+   */
+  private modeSwitch(ctx: SimContext): void {
+    const mode = `${this.stoodDown ? 1 : 0}|${this.aware}|${this.escortBoss ? 1 : 0}|${this.leashOut >= HEAVY_AI.leashHold ? 1 : 0}|${ctx.player && ctx.player.alive() ? 1 : 0}`;
+    if (mode === this.lastMode) return;
+    if (this.lastMode !== '' && (this.detourPatch || this.heldAt || this.detoured || this.noWayRound || this.fireWait > 0)) this.endFireDetour(true);
+    this.lastMode = mode;
+  }
   /**
    * THE WAIT / DETOUR IS OVER (the patch burned out, or he is clear of it): EVERY piece of state it set is cleared on
    * this step — the patch he went round, the side and its flip, the hold, the "gone round once" / "no way round" marks
@@ -2586,12 +2638,21 @@ export class HeavyActor implements EnemyActor {
   private moveGoal: { x: number; z: number; t: number } | null = null;
   private detourSide: 0 | 1 | -1 = 0;
   /** The patch he has gone round once, and one he found no way round (he waits at it); cleared when it burns out. */
-  private detoured: { x: number; z: number; r: number } | null = null;
-  private noWayRound: { x: number; z: number; r: number } | null = null;
+  private detoured: { id: number; x: number; z: number; r: number } | null = null;
+  private noWayRound: { id: number; x: number; z: number; r: number } | null = null;
+  /**
+   * HEAVY v2 fix pass 5 — A STANDING STATE HE ENTERS BY CHOICE DOES NOT CARRY HIM: on entering the alert flourish, a
+   * tell, a recovery or a stagger his walking velocity is zeroed (the fire veto in integrate also applies in every state
+   * as the safety net).
+   */
+  private plant(): void {
+    this.vel.x = 0;
+    this.vel.z = 0;
+  }
   /** HEAVY v2 fix pass 3: seconds held at a fire's edge; the patch he is held at; the patch he is going round. */
   private fireWait = 0;
-  private heldAt: { x: number; z: number; r: number } | null = null;
-  private detourPatch: { x: number; z: number; r: number } | null = null;
+  private heldAt: { id: number; x: number; z: number; r: number } | null = null;
+  private detourPatch: { id: number; x: number; z: number; r: number } | null = null;
   /** NOTREE: sliding off an un-standable (trunk / ward) top since offTrunkTop last acted; cleared on real ground. */
   private topExit = false;
   private integrate(ctx: SimContext): void {
@@ -2606,7 +2667,7 @@ export class HeavyActor implements EnemyActor {
     const rooted = this.dead || this.flourish > 0 || this.action !== 'none';
     let wx = rooted ? 0 : this.wish.x;
     let wz = rooted ? 0 : this.wish.z;
-    if (!rooted && this.detourPatch && (wx !== 0 || wz !== 0)) {
+    if (!rooted && this.detourPatch && !this.escortBoss && (wx !== 0 || wz !== 0)) {
       const d = this.detour(ctx, wx, wz);
       wx = d.x;
       wz = d.z;
@@ -2652,7 +2713,7 @@ export class HeavyActor implements EnemyActor {
         // the detour's FINAL movement (after acceleration) obeys his bound too
         this.vel.x = 0;
         this.vel.z = 0;
-      } else if ((this.escortBoss || this.stoodDown || this.groupBossId !== null || !rooted) && this.fireInto(ctx, this.pos, { x: nx, y: this.pos.y, z: nz })) {
+      } else if (this.fireInto(ctx, this.pos, { x: nx, y: this.pos.y, z: nz })) {
         // HEAVY v2 fix pass — THE FIRE VETO EVERY MOVE OF HIS OWN WILL PASSES (his approach, his walk home, a guard's
         // escort footwork; the footwork and swing steps check it too, in footOk): never into fire he is not in, and from
         // inside it only a way out. A knock or a launch (he is rooted then) is not his will and is exempt; a boss's guard
@@ -2663,17 +2724,17 @@ export class HeavyActor implements EnemyActor {
         this.fireBlocked = true;
         // the patch he is held at (the deepest one at the refused step): after fireDetourAfter he goes round it
         if (!this.detourPatch) {
-          let best: { x: number; z: number; r: number } | null = null;
+          let best: { id: number; x: number; z: number; r: number } | null = null;
           let deep = -Infinity;
           for (const z of fireField(ctx.physics).views())
             if (z.faction !== 'player') {
               const d = z.radius - Math.hypot(nx - z.pos.x, nz - z.pos.z);
               if (d > deep) {
                 deep = d;
-                best = { x: z.pos.x, z: z.pos.z, r: z.radius };
+                best = { id: z.id, x: z.pos.x, z: z.pos.z, r: z.radius };
               }
             }
-          if (best && deep > 0) this.heldAt = best;
+          if (best && deep > 0 && !this.escortBoss) this.heldAt = best; // (an escort never detours: no hold is kept)
         }
       }
     }
@@ -2681,8 +2742,10 @@ export class HeavyActor implements EnemyActor {
     // by his existing wall-follow (the patch is fed to his steering as a wall); the detour obeys the fire veto above and
     // his leash / band; with no way round (a doorway on fire) the wall-follow gives up and he waits, as before
     this.fireWait = this.fireBlocked ? this.fireWait + dt : 0;
-    const same = (a: { x: number; z: number } | null, b: { x: number; z: number } | null) => !!a && !!b && Math.hypot(a.x - b.x, a.z - b.z) < 1e-6;
-    if (this.fireBlocked && this.fireWait >= HEAVY_V2.fireDetourAfter - 1e-9 && this.heldAt && !this.detourPatch) {
+    const same = (a: { id: number } | null, b: { id: number } | null) => !!a && !!b && a.id === b.id; // (by the fire field's patch id)
+    // (an ESCORT never detours — the lead's ruling: it holds beside her fire; an explicit guard, not only a consequence of
+    // its band planner re-planning first)
+    if (this.fireBlocked && this.fireWait >= HEAVY_V2.fireDetourAfter - 1e-9 && this.heldAt && !this.detourPatch && !this.escortBoss) {
       // one way round per patch: held at a patch he has already gone round once means there is no way round it (his
       // detour came back to it, e.g. a doorway on fire) — he waits at its edge until it burns out
       if (same(this.heldAt, this.detoured)) {
@@ -2696,12 +2759,13 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.detourPatch) {
       const dp = this.detourPatch;
-      const live = fireField(ctx.physics).burns(ctx, { x: dp.x, y: this.pos.y, z: dp.z }, 'player');
+      // keyed to THE PATCH (its id), not to any fire at its old centre: when it ends the detour ends and re-evaluates
+      const live = fireField(ctx.physics).views().some((z) => z.id === dp.id);
       if (!live || Math.hypot(this.pos.x - dp.x, this.pos.z - dp.z) > dp.r + R + 1.0) this.endFireDetour(!live);
     }
     for (const k of ['detoured', 'noWayRound'] as const) {
       const q = this[k];
-      if (q && !fireField(ctx.physics).burns(ctx, { x: q.x, y: this.pos.y, z: q.z }, 'player')) {
+      if (q && !fireField(ctx.physics).views().some((z) => z.id === q.id)) {
         this[k] = null;
         if (!this.detourPatch) this.endFireDetour(true);
       }
