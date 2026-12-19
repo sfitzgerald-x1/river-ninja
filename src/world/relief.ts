@@ -3083,11 +3083,15 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     // the west gorge wall's vertex one cell out, at 21, made its triangles climb through the spill's west edge)
     tc.forEachIn(rectXZ(f.lip.x - R - 2, f.lip.z - R - 2, f.lip.x + R + 2, f.lip.z + R + 2), (i, x, z) => {
       if (!c.inFoot(x, z, tc.cellSize)) return;
-      const wet = plungeIdx.some((ix) => {
+      // (the pool's depth in its middle; within 2 m of its water line the shallow margin a runner starts a water run
+      // from — ≤ 0.3 m deep — as `dryEdges` keeps it: the wider cut had made the margin 1.2 m deep to 0.3 m off the edge,
+      // and a crossing below the A2 fall lost its start)
+      let t = f.foot.y + 0.05;
+      for (const ix of plungeIdx) {
         const k = ix.sample(x, z);
-        return !!k && k.dist <= k.halfWidth - 0.3 && Math.abs(k.surfaceY - f.foot.y) <= 0.5;
-      });
-      const t = wet ? f.foot.y - 1.2 : f.foot.y + 0.05;
+        if (!k || k.dist > k.halfWidth - 0.3 || Math.abs(k.surfaceY - f.foot.y) > 0.5) continue;
+        t = Math.min(t, k.dist > k.halfWidth - 2 ? k.surfaceY - 0.3 : f.foot.y - 1.2);
+      }
       if (H[i] > t) H[i] = t;
     });
   }
@@ -7496,7 +7500,8 @@ export function dryEdges(tc: TerrainComposer, water: readonly River[], falls: re
       // (inside the water line, within 2 m of it (≤ 40 % of the half-width): the bed no deeper than 0.3 m — a shallow margin, so the ground between
       // the last wet vertex and the first dry one never dips under the surface on the 2 m grid)
       if (h.dist <= h.halfWidth) {
-        if (h.dist > h.halfWidth - Math.min(2, h.halfWidth * 0.4) && H[i] < h.surfaceY - 0.3 && !faceOf(x, z) && !deepKeep(x, z)) {
+        // (at least 1 m: a 3 m brook kept 0.55 m of water 0.76 m inside its edge)
+        if (h.dist > h.halfWidth - Math.min(2, Math.max(1, h.halfWidth * 0.4)) && H[i] < h.surfaceY - 0.3 && !faceOf(x, z) && !deepKeep(x, z)) {
           H[i] = h.surfaceY - 0.3;
           n++;
         }
