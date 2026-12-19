@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { BANDIT_KING } from '../shared/tuning';
 import { isBandit } from './bandit';
 import { fight } from './bots';
-import { isKing } from './king';
+import { isKing, KING_TEST } from './king';
 import REFERENCE from './xplatform.darwin-arm64.json';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -65,6 +65,7 @@ function run(captureTick = -1, keepActors = false): Trace {
     };
   }
   H.holdInOpenings = false;
+  KING_TEST.legacyCamp = true; // review21's fight: the camp before the open-arena ruling
   try {
     fight('decent', 2, {
       camp: 'ascent',
@@ -86,6 +87,7 @@ function run(captureTick = -1, keepActors = false): Trace {
     });
   } finally {
     H.holdInOpenings = true;
+    KING_TEST.legacyCamp = false;
     for (const f of FNS) M[f] = orig.get(f)!;
   }
   return out;
