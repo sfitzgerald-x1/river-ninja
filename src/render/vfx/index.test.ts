@@ -2919,6 +2919,23 @@ describe('the two-stage Shogun’s tells', () => {
       expect(onWall.length > 10).toBe(marked);
     }
   });
+  it('drops a cached ring when the bolt can no longer reach it in time (Sol: slowed 8 %, 0.749 s away with 0.719 s left)', () => {
+    const wallAt = 8;
+    const { bus, vfx, him, decals } = boltWorld(wallAt);
+    const onWall = () => positions(decals()).filter(p => Math.abs(p.z - (-5 + wallAt)) < 0.2 && Math.hypot(p.x, p.y - 1.6) < 1.3).length;
+    const shot = { id: 81, kind: 'fireBolt' as const, owner: 'enemy' as const, pos: v3(0, 1.6, -5), vel: v3(0, 0, 17), spin: 0, stuck: false, lifeLeft: 1 };
+    bus.emit('throw', { ownerId: 2, projectileId: 81, pos: shot.pos, vel: shot.vel, kind: 'fireBolt' });
+    vfx.update(1 / 60, [him], 1 / 60, [shot]); expect(onWall()).toBeGreaterThan(10);
+    // Slowed by 8 % (under the re-aim threshold: no new raycast) with less life than it now needs.
+    const remaining = 0.749 * 17 * 0.92;
+    const slowed = { ...shot, pos: v3(0, 1.6, -5 + wallAt - remaining), vel: v3(0, 0, 17 * 0.92), lifeLeft: 0.719 };
+    vfx.update(1 / 60, [him], 2 / 60, [slowed]); expect(onWall()).toBe(0);
+    // Its life published again with room to spare: the ring is back (same cached mark).
+    vfx.update(1 / 60, [him], 3 / 60, [{ ...slowed, lifeLeft: 0.9 }]); expect(onWall()).toBeGreaterThan(10);
+    // Its life no longer published: no ring.
+    const { lifeLeft: _, ...unknown } = slowed;
+    vfx.update(1 / 60, [him], 4 / 60, [unknown]); expect(onWall()).toBe(0);
+  });
   it('moves its mark when a live bolt is re-aimed under the same id', () => {
     const { bus, vfx, him, decals } = boltWorld(30);
     const shot = { id: 71, kind: 'fireBolt' as const, owner: 'enemy' as const, pos: v3(0, 3, -5), vel: v3(0, -8.5, 14.7), spin: 0, stuck: false, lifeLeft: 1.5 };

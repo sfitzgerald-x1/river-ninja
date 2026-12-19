@@ -1977,6 +1977,9 @@ export class InkVfx implements VfxSystem {
     // Past its mark (it went through, or was deflected): nothing left to warn of.
     if ((slot.p.x - shot.pos.x) * shot.vel.x + (slot.p.y - shot.pos.y) * shot.vel.y + (slot.p.z - shot.pos.z) * shot.vel.z <= 0) return;
     const eta = this.boltFrom.set(shot.pos.x, shot.pos.y, shot.pos.z).distanceTo(slot.p) / speed, k = unit(1 - eta / slot.flight);
+    // Every frame, not only when marked: a bolt that can no longer get there before it expires (slowed, or its life
+    // not published) shows no ring.
+    if (!(shot.lifeLeft !== undefined && Number.isFinite(shot.lifeLeft) && eta <= shot.lifeLeft)) return;
     const n = slot.n;
     this.boltU.set(n.y, -n.x, 0); if (this.boltU.lengthSq() < 0.01) this.boltU.set(0, n.z, -n.y);
     this.boltU.normalize(); this.boltW.crossVectors(n, this.boltU);
