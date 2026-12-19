@@ -1,6 +1,10 @@
 import * as T from 'three';
 import { Forms } from './forms';
 import { cutRock } from './boulder';
+import { boards } from './toll';
+
+// Mix weathered grey with the exposed heartwood at the splices.
+const cypress=[boards[1],'#a65a35','#84452b',boards[2],'#925031'];
 
 const ink='#23232b', beam='#4e3832', wood='#83604a', red='#823e28', plaster='#f4eadd',
   shoji='#dfc9aa', stone='#757970', slate='#414e5e', bronze='#395950';
@@ -289,6 +293,57 @@ export class Hamlet extends Forms {
       this.box(ink,x,-.342,-.47,.232,.188,.063);
     }
     return this.geometry();
+  }
+
+  /** Intact planks point along Z, including the narrow strips either side
+   * of the far stump. Tile the contact plane with wood and flush pitch:
+   * neither the seams nor the staggered splice ends make holes or steps. */
+  firstSpan({x:w,y:h,z:d}:T.Vector3) {
+    const n=Math.max(1,Math.round(w/.28)),pitch=w/n;
+    const top=h-.07,base=h-.14;
+    this.box(beam,0,(base+.05)/2,0,w-.016,base-.05,d-.06);
+    for(const z of [-1,1]) this.box(wood,0,(base-.015)/2,z*(d/2-.117),w-.034,base-.015,.216);
+    for(let i=0;i<n;i++) {
+      const x=(i+.5)*pitch-w/2,grain=(i*7+Math.floor(i/3))%cypress.length;
+      const joint=d>3?Math.sin(2.43*i)*d*.23:d/2;
+      const board=(lo:number,hi:number,tint:string)=>{
+        this.box(tint,x,top,(lo+hi)/2,pitch-.014,.14,hi-lo);
+      };
+      board(-d/2,joint,cypress[grain]);
+      if(joint<d/2) {
+        board(joint,joint+.014,ink);
+        board(joint+.014,d/2,cypress[(grain+1)%cypress.length]);
+      }
+      if(i) this.box(ink,x-pitch/2,h-.05,0,.014,.1,d);
+    }
+    for(const sign of [-1,1]) {
+      this.box(ink,sign*(w/2-.0035),h-.05,0,.007,.1,d);
+    }
+    const g=this.geometry(),c=g.attributes.color;
+    // Finish 8 keeps trampled snow off the pitch seams as well as the timber.
+    for(let i=0;i<c.count;i++) c.setW(i,8/255);
+    return g.scale(1/w,1/h,1/d);
+  }
+
+  /** Interrupted bond over a recessed mortar core. The coping carries the
+   * joists; keep the wet stones and their snow rims inside the pit face. */
+  gorgePier({x:w,y:h,z:d}:T.Vector3,snow:boolean) {
+    const rows=Math.max(2,Math.round(h/.57)),cols=Math.max(2,Math.round(w/.87));
+    const rise=h/rows,pitch=w/cols;
+    this.box('#393d41',0,h/2,0,w-.026,h-.06,d-.024);
+    for(let j=0;j<rows;j++) {
+      const offset=j%2*.5;
+      for(let i=0;i<cols+offset;i++) {
+        const x0=Math.max(0,i-offset)*pitch,x1=Math.min(cols,i+1-offset)*pitch;
+        const wear=Math.sin(5.31*i+2.72*j);
+        const color=j<2?'#414947':wear<-.35?'#656c66':wear>.4?'#939285':'#7c8078';
+        const y0=j*rise+(j?.015:0),y1=(j+1)*rise-(j===rows-1?0:.012);
+        const x=(x0+x1-w)/2,y=(y0+y1)/2,width=x1-x0-.016,depth=d-.008*(1+wear);
+        if(snow) this.capBox(color,x,y,0,width,y1-y0,depth);
+        else this.box(color,x,y,0,width,y1-y0,depth);
+      }
+    }
+    return this.geometry().scale(1/w,1/h,1/d);
   }
 
   private brokenSpan() {
