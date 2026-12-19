@@ -246,7 +246,7 @@ export const LEG2_FEATURES = {
     { rect: { x0: -24, z0: 90, x1: -16, z1: 116 }, surfaceY: 21.2 },
   ],
   /** The washed-out cliff road: the gap along the road (from → to), the slab's side (−x), the sprint lane before it. */
-  gap: { from: [-32, 160] as [number, number], to: [-33, 172] as [number, number], road: 24.4, lane: [[-27.5, 152.5], [-31, 159.5]] as [number, number][] },
+  gap: { from: [-32, 160] as [number, number], to: [-33, 172] as [number, number], road: 24.4, lane: [[-27.5, 152.5], [-31, 159.5]] as [number, number][], way: [[-38, 151.5], [-29.5, 152.5]] as [number, number][] },
   /** Deeper water: the gap's pool (≥ 1.4 m). */
   depths: [{ x: -33, z: 165, depth: 1.8 }, { x: -38, z: 170, depth: 1.6 }, { x: -37, z: 160, depth: 1.6 }],
   /** Wider water at the pool (so a miss anywhere along the gap lands in it). */
@@ -265,7 +265,9 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
   a2.centre = [a2.centre[0], a2.centre[1] + D.dz];
   a2.y += D.dy;
   a2.pad = { ...a2.pad!, z0: a2.pad!.z0 + D.dz, z1: a2.pad!.z1 + D.dz };
-  a2.annex = (a2.annex ?? []).map((r) => ({ ...r, z0: r.z0 + D.dz, z1: r.z1 + D.dz }));
+  // (the annex stops 6 m short of the thousand gates' cut: the cut's west wall comes down to it as hillside in two
+  // benches — at x1 −15 the wall stood one vertex thick between the cut and the annex, the slab in the lead's a2 frame)
+  a2.annex = (a2.annex ?? []).map((r) => ({ ...r, z0: r.z0 + D.dz, z1: r.z1 + D.dz, x1: Math.min(r.x1, -21) }));
   for (const g of L.groups) if (g.stop === 'A2') g.at = [g.at[0], g.at[1] + D.dz];
   for (const b of L.bells) if (b.stop === 'A2') b.at = [b.at[0], b.at[1] + D.dz];
   for (const c of L.closeQuarters) if (c.stop === 'A2') c.lane = { ...c.lane, z0: c.lane.z0 + D.dz, z1: c.lane.z1 + D.dz };

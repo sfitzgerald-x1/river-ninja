@@ -1819,14 +1819,17 @@ export function gatePostRims(tc: TerrainComposer, info: ReliefInfo): number {
     tc.forEachIn(rectXZ(Math.min(b.min.x, b.max.x) - 16, Math.min(b.min.z, b.max.z) - 16, Math.max(b.min.x, b.max.x) + 16, Math.max(b.min.z, b.max.z) + 16), (i, x, z) => {
       const t = alongX ? x : z;
       if (t > lo - 0.5 && t < hi + 0.5) return;
-      if (t < lo - 6 || t > hi + 6) return;
+      if (t < lo - 14 || t > hi + 14) return;
       const ahead = (x - sb.at.x) * sb.at.dx + (z - sb.at.z) * sb.at.dz;
       const d = -ahead - 1;
       if (d < 0 || d > 10) return;
       if (info.pathD[i] <= PATH_SHOULDER + 0.5 || pads.some((p) => x >= p.x0 - 0.5 && x <= p.x1 + 0.5 && z >= p.z0 - 0.5 && z <= p.z1 + 0.5)) return;
-      // (fading out sideways past 4 m beyond the posts)
+      // (fading out sideways past 4 m beyond the posts at 52° — hillside coming down to the gate, not a wedge with 71° sides
+      // (the lead's a2-line frame); still steeper than the walk limit: no foothold up to the lintel)
       const side = t < lo ? lo - t : t - hi;
-      const tgt = top - prof(d) - Math.max(0, side - 4) * 3;
+      // (past the first 4 m only ground that is wall already — ≥ 3 m over the seal's foot: raised floor walled a pocket in)
+      if (side > 4 && H[i] < b.min.y + 3) return;
+      const tgt = top - prof(d) - Math.max(0, side - 4) * 1.3;
       if (tgt > H[i]) {
         H[i] = tgt;
         raised++;
@@ -2827,6 +2830,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('rims4', tc);
   // THE RIMS BESIDE THE GATE POSTS: the cut walls round each seal come up to its lintel's top beside the posts
   gatePostRims(tc, info);
+  // (and the rims once more: the posts' hillside raised ground on the arenas' side, under the lines' margins)
+  containmentRims(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('posts', tc);
   // THE TEACHING HEAVY'S YARD (lead 88a18baa: a lone heavy at the gate stairs' foot, met one-on-one): level ground
   heavyYard(tc, layout);
@@ -2841,7 +2846,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // a cut wall's skyline wanders and rolls (raise only, above every reach)
   cutWallRoll(tc, info);
   // no knife on a cut wall's top (the gate posts' rims, the stair cuts): its outer side fills to 57°
-  deblade(tc, info, reliefFeatures(info).ribExempt);
+  deblade(tc, info, reliefFeatures(info).ribExempt, [river]);
   lastFaceFill(tc, info, reliefFeatures(info).inFeature);
   // (the journey's leg 2: every fall's plunge reach starts clear of the sheet — the base layout's falls keep the pools
   // the real-motor falls test proved)
@@ -3052,8 +3057,10 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       // ROCK CHEEKS (the lead: "the sheet stands free of the notch's walls by a visible gap"): beside a wide sheet
       // (≥ 12 m), from 2 m above the lip to just past the foot, the ground stands at the lip's height + 0.5 within 4 m of
       // the sheet's edges, falling away outside at 70°
+      // (the cheek's top rolls ± 0.8 m and its width 2–4.5 m along the face: broken rock, not a slab)
       if (f.halfWidth >= 6 && a > -2 && a < L + 1.5 && lat > f.halfWidth + 0.4) {
-        const top = f.lip.y + 0.5 - Math.max(0, lat - (f.halfWidth + 4)) * Math.tan((70 * Math.PI) / 180);
+        const wv = 2 + 2.5 * (valueNoise(a / 3, lat / 3, 8803) * 0.5 + 0.5);
+        const top = f.lip.y + 0.5 + 0.8 * valueNoise(a / 2.5, lat / 2.5, 8807) - Math.max(0, lat - (f.halfWidth + wv)) * Math.tan((70 * Math.PI) / 180);
         if (top > H[i]) H[i] = top;
       }
     });
@@ -7001,7 +7008,8 @@ export interface JourneyFeatures {
   sideStream: { width: number; points: readonly (readonly [number, number, number])[]; fallAt: number };
   millBrook: { width: number; points: readonly (readonly [number, number, number])[]; fallAt: number };
   paddies: readonly { rect: Rect; surfaceY: number }[];
-  gap: { from: readonly [number, number]; to: readonly [number, number]; road: number; lane: readonly (readonly [number, number])[] };
+  /** `way`: the way back up from the pool (its shore end → the bench), when given. */
+  gap: { from: readonly [number, number]; to: readonly [number, number]; road: number; lane: readonly (readonly [number, number])[]; way?: readonly (readonly [number, number])[] };
   depths: readonly { x: number; z: number; depth: number }[];
   widths: readonly { x: number; z: number; width: number }[];
   ford: { x: number; z: number; halfLen: number; depth: number };
@@ -7168,6 +7176,19 @@ export function journeyAfterBench(tc: TerrainComposer, info: ReliefInfo, J: Jour
     const sY = surf(x, z);
     if (sY !== null) H[i] = Math.min(H[i], sY - 1.6);
   });
+  // (the SPRINT LANE is a full-width bench to the gap's edge, not a one-vertex causeway: on its open side the ground
+  // rises to it as a 31° shoulder within 3.5 m — the "tent" in the lead's gap frame was the lane's ridge seen end-on)
+  {
+    const [a0x, a0z] = J.gap.lane[0];
+    const [fx2, fz2] = J.gap.from;
+    tc.forEachIn(rectXZ(Math.min(a0x, fx2) - 6, Math.min(a0z, fz2) - 6, Math.max(a0x, fx2) + 6, Math.max(a0z, fz2) + 6), (i, x, z) => {
+      const sn = segNear(a0x, a0z, fx2, fz2, x, z);
+      if (sn.d > 3.5 || sn.t <= 0 || sn.t >= 1) return;
+      if (surf(x, z) !== null) return;
+      const tgt = J.gap.road - Math.max(0, sn.d - 1.8) * 0.6;
+      if (tgt > H[i]) H[i] = tgt;
+    });
+  }
   // (the bench's end at the gap: no pointed peak — the lead's gap frame: local peaks come down to their neighbours)
   for (let round = 0; round < 4; round++)
     tc.forEachIn(rectXZ(fx - 6, fz - 6, fx + 6, fz + 6), (i) => {
@@ -7177,6 +7198,23 @@ export function journeyAfterBench(tc: TerrainComposer, info: ReliefInfo, J: Jour
       const mean = nb.reduce((a, v) => a + v, 0) / 4;
       if (H[i] > mx && H[i] - mean > 0.8) H[i] = Math.max(mx, mean + 0.3);
     });
+  // the way back up: given (`gap.way`) — from the pool's south shore to the lane's start, a ≤ 24° ramp, well clear of the
+  // lane's end (a ramp beside the lane's end left the lane a one-vertex ridge: the "tent" in the lead's gap frame)
+  if (J.gap.way) {
+    const [wa, wb] = J.gap.way;
+    const sW = surf(wa[0], wa[1]) ?? surf(wa[0] - 2, wa[1]);
+    const yA = (sW ?? H[Math.round((wa[1] - tc.originZ) / tc.cellSize) * tc.cols + Math.round((wa[0] - tc.originX) / tc.cellSize)]) + 0.25;
+    const yB = J.gap.road;
+    tc.forEachIn(rectXZ(Math.min(wa[0], wb[0]) - 4, Math.min(wa[1], wb[1]) - 4, Math.max(wa[0], wb[0]) + 4, Math.max(wa[1], wb[1]) + 4), (i, x, z) => {
+      const sn = segNear(wa[0], wa[1], wb[0], wb[1], x, z);
+      if (sn.d > 3) return;
+      if (surf(x, z) !== null && sn.t < 0.1) return;
+      const y = yA + (yB - yA) * sn.t;
+      const w = 1 - smoothstep(1.6, 3, sn.d);
+      H[i] += (y - H[i]) * w;
+    });
+    return;
+  }
   // the way back up: from the pool's near shore (beside the lane's end, on its open side) to the road behind the lane
   const [l0x, l0z] = J.gap.lane[0];
   const [l1x, l1z] = J.gap.lane[1];
@@ -7277,8 +7315,16 @@ export function clearFallCone(b: LevelBuilder, layout: AscentLayout): number {
  * becomes a shoulder falling away into the hillside. The cut's own side (the path, a pad, water) is never touched.
  * Iterates outward (≤ 40 rounds). Returns the vertices raised.
  */
-export function deblade(tc: TerrainComposer, info: ReliefInfo, exempt: (x: number, z: number) => boolean): number {
+export function deblade(tc: TerrainComposer, info: ReliefInfo, exempt: (x: number, z: number) => boolean, rivers: readonly River[] = []): number {
   const H = tc.heights;
+  // (the benches never walk into a river's bed or its bank: a bench raised a bank's foot into a lip the water rules read
+  // as ambiguous)
+  const wIx = rivers.map((rv) => new RiverIndex(rv));
+  const nearWater = (j: number) => {
+    const x = tc.originX + (j % tc.cols) * tc.cellSize;
+    const z = tc.originZ + Math.floor(j / tc.cols) * tc.cellSize;
+    return wIx.some((ix) => { const k = ix.sample(x, z); return !!k && k.dist <= k.halfWidth + 3; });
+  };
   const C = tc.cols;
   const R = tc.rows;
   const cs = tc.cellSize;
@@ -7304,11 +7350,30 @@ export function deblade(tc: TerrainComposer, info: ReliefInfo, exempt: (x: numbe
           const fb = fixed(b);
           if (fa && fb) continue;
           const o = fa ? b : fb ? a : info.pathD[a] >= info.pathD[b] ? a : b;
-          const to = H[i] - fill * k;
-          if (H[o] < to) {
-            H[o] = to;
+          // (the outer side comes down from the blade's top as HILLSIDE in two benches — 57°, a 51° setback, 57°; every
+          // part steeper than the walk limit — walked out along the same direction until it meets the ground: the lead's
+          // "step it back in two benches so it reads as the hillside coming down to the gate")
+          const dirC = (o % C) - c;
+          const dirR = Math.floor(o / C) - r;
+          const top = H[i];
+          // (57° → a 51° setback → 57°: under the blade check's 58° — a 64° first step left a 3.7–3.9 m crest with steep
+          // faces both sides — and over the 50° walk limit everywhere: no foothold on a hard line)
+          const prof = (d: number) => (d < 2.4 ? d * 1.54 : d < 4.4 ? 3.7 + (d - 2.4) * 1.24 : 6.18 + (d - 4.4) * 1.54);
+          for (let st = 1; st <= 10; st++) {
+            const cc = c + dirC * st;
+            const rr = r + dirR * st;
+            if (cc < 0 || rr < 0 || cc >= C || rr >= R) break;
+            const j = rr * C + cc;
+            if (fixed(j)) break;
+            // (near a containment line — within the rims' reach — only the first cell, as the fill always did: this pass
+            // runs after the last rims, and a bench walked out onto the low side raised ground under a line's margin)
+            if (st > 1 && (info.containD[j] < CONTAIN.reachH + 2 || nearWater(j))) break;
+            const to = top - prof(st * cs * k);
+            if (H[j] >= to) break;
+            H[j] = to;
             n++;
           }
+          void fill;
         }
       }
     raised += n;
