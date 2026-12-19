@@ -12,7 +12,7 @@
 //   null ─attack (buffered)→ swipe[i] ─buffered press from the chain point→ swipe[i+1]           ammo regen
 //   swipe ─finished while the press is still held ≥ chargeHold→ windup ─release→ spin → null
 //   any ─interrupt(hurt | dead | dodge | parkour | respawn)→ null (charge lost)
-import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, HitInfo, HitKind, InputState, ProjectileLike, SimContext, Solid } from '../../core/contract';
+import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, GameEvents, HitInfo, HitKind, InputState, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
@@ -42,7 +42,7 @@ export const SPRINT_HIT: HitKind = 'sprintSlash';
 export const SLIDE_HIT: HitKind = 'legSweep';
 export const CUE_SPRINT = 'sprintAttack' as ControlCue;
 /** DENIED PRESSES (GameEvents.abilityDenied): why an UNLOCKED power's press was refused. */
-type DenyReason = 'geometry' | 'state' | 'cooldown';
+type DenyReason = GameEvents['abilityDenied']['reason'];
 /** LOCKED POWERS: the press fields of X / R / F and the power each one belongs to (GameEvents.abilityLocked). */
 const LOCKED_KEYS: ReadonlyArray<readonly [string, AbilityId]> = [
   ['ability1', 'berserk'],
@@ -2899,7 +2899,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * 'state', 'lockout' / 'airSteps' 'cooldown'; hurt / dead 'state'.
    */
   private deny(ctx: SimContext, ability: AbilityId, reason: DenyReason): void {
-    ctx.events.emit('abilityDenied' as never, { ability, reason } as never);
+    ctx.events.emit('abilityDenied', { ability, reason });
   }
   /** Presses on a step where the body cannot act (hurt, staggered, dead): every UNLOCKED power pressed is denied 'state';
    *  a press buffered from before is dropped silently (it was denied or will be, once). */

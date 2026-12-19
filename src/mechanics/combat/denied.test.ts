@@ -23,7 +23,7 @@ const arena = (grant: AbilityId[] = IDS, level?: Parameters<typeof makeArena>[4]
   w.clear();
   return w;
 };
-const DENIED = 'abilityDenied' as keyof GameEvents;
+const DENIED = 'abilityDenied' satisfies keyof GameEvents;
 const denied = (w: Arena) => w.events(DENIED).map((e) => `${(e as { ability: string }).ability}:${(e as { reason: string }).reason}`);
 const used = (w: Arena, id: AbilityId) => w.events('abilityUsed').filter((e) => (e as { id: string }).id === id).length;
 const press = (w: Arena, id: AbilityId, down: Action[] = [], after = 20) => {
