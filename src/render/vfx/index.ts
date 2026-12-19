@@ -60,6 +60,17 @@ const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
 const roninInk = new T.Color('#4a5a70');
 /** The Shogun's gold leaf: marks his cuts, portals and bolts, and edges them. */
 const masterGold = new T.Color('#e2b24c');
+/** The Shogun's black lacquer plates. */
+const lacquer = new T.Color('#0e0b0a');
+/** Seconds into the Shogun's kneel when his cracked plates come off (Characters' detach frame). */
+const SHATTER_DELAY = 0.2;
+/** Where his cracked plates leave him at that frame, metres from his feet facing +Z (+X his left), with the way
+ *  each flies: chest plate forward, right and left sode out to the sides, the snapped crescent out and forward. */
+const PLATES: readonly (readonly [number, number, number, number, number, number])[] = [
+  [0.01, 0.96, 0.37, 0, 0.5, 1], [-0.56, 1.32, 0.21, -1, 0.45, 0], [0.58, 1.32, 0.19, 1, 0.45, 0], [0.37, 1.98, 0.53, 1, 0.35, 0.4],
+];
+/** His mask at that frame: the impact flash and the ink burst centre there. */
+const MASK = [0, 1.34, 0.34] as const;
 /** Berserk's activation: its peak (the Characters' brace frame) and the whole beat, in sim seconds. */
 const ragePeak = 0.15, rageStartLife = 0.65;
 /** Taller than main's 2.0 m master: the scaled finale Shogun, whose swipe ink is bounded by its published reach. */
@@ -119,7 +130,7 @@ const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
-type Type = 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
@@ -322,6 +333,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     for (const warning of this.warnings) warning.remaining = 0;
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
+    this.cracked = this.roarPending = false; this.shatterAt = undefined;
     this.leaps.clear(); this.scuff = 0; this.rage = 0;
     this.fireBolts.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
@@ -1805,6 +1817,29 @@ export class InkVfx implements VfxSystem {
           this.billboard(s.pos, Stamp.Brush, 1.62 - fade, 0.08 * fade, 0.78, paper, fade);
         }
         this.glint(s.pos, s.radius * fade, s.color); break;
+      case 'shatter': {
+        // The ground shockwave of the armour break: a wet ink ring with a gold hairline, racing out and gone.
+        const r = s.radius * (1 - fade ** 3);
+        if (t < 0.4) {
+          // The impact: an ink burst and a gold-leaf flare off his chest.
+          const k = t / 0.4, size = 1.3 + 2.8 * k;
+          this.p.copy(s.pos).addScaledVector(up, MASK[1]);
+          this.billboard(this.p, Stamp.Spill, size, size * 0.82, s.arc, ink, (1 - k) * 0.85);
+          this.billboard(this.p, Stamp.Star, size * 0.8, size * 0.8, s.arc + 1, masterGold, 1 - k);
+        }
+        this.arc(s, r, s.arc, tau, 0.05 + 0.3 * fade, 0.06, fade, ink, 0.03, s.normal, s.dir, true);
+        this.arc(s, r * 1.04, s.arc + 1.3, tau, 0.06, 0.05, fade, masterGold, 0.035);
+        break;
+      }
+      case 'roar': {
+        // His roar: three rings of ink pushed out from his head, facing the camera, one after another.
+        for (let j = 0; j < 3; j++) {
+          const k = unit(t * 1.5 - j * 0.2);
+          if (k <= 0 || k >= 1) continue;
+          this.arc(s, 0.35 + 2.2 * k, s.arc + j * 2.1, tau * 0.78, 0.04 + 0.16 * (1 - k), 0, (1 - k) * 0.9, j === 1 ? masterGold : ink, 0, this.towardEye, this.horizontal);
+        }
+        break;
+      }
       case 'wave': {
         this.arc(s, s.radius * (1 - fade ** 3), s.arc, tau, 0.23, 0.055, fade * 0.78, s.color);
         if (s.power) {
@@ -1860,16 +1895,60 @@ export class InkVfx implements VfxSystem {
     if (id !== this.bossActor) return;
     this.cancel('rush', id); this.cancel('appear', id); this.cancel('vanish', id); this.cancel('tell', id);
     this.boss = undefined; this.bossActor = -1; this.exposedAt = undefined;
+    this.cracked = this.roarPending = false; this.shatterAt = undefined;
+    this.cancel('shatter', id); this.cancel('roar', id);
     if (this.enraged === id) this.enraged = -1;
     // The fight's own marks go with it: his slam, charge scuffs, wall flash and tagged debris.
     this.cancel('slam', id); this.cancel('skid', id); this.cancel('flash', id); this.cancel('flourish', id); this.leaps.delete(id);
     for (const f of this.flecks) if (f.owner === id) f.life = 0;
   }
   private resetCast() { this.cast.peak = 0; this.cast.side = 0; }
-  private bossPaint(time: number, simDt: number) {
+  /** The Shogun's armour break (`armourCracked` flips true): lacquer and gold plate shards and an ink burst off him,
+   *  a heavy flash and a ground shockwave; then, as he rises from the 2.5 s kneel, his roar. Nothing of his can land
+   *  in that kneel, so none of it is a tell: it is all on him or along the floor, and gone in under a second. */
+  private shatter(a: CharacterView) {
+    const cy = Math.cos(a.yaw), sy = Math.sin(a.yaw);
+    const local = (x: number, y: number, z: number, out: T.Vector3) => out.set(x * cy + z * sy, y, -x * sy + z * cy);
+    const chest = local(MASK[0], MASK[1], MASK[2], this.w).add(a.pos);
+    this.tagOwner = a.id;
+    const ring = this.stroke('shatter', a.pos, 0.75, a.id); this.ground(ring, 0.04); ring.radius = 3.4; ring.arc = this.rand.next() * tau;
+    ring.power = a.height;
+    const flash = this.stroke('flash', chest, 0.3, a.id); flash.radius = 3.4; flash.color = masterGold; flash.power = 1;
+    // Debris off each plate as it detaches, along its own outward direction (Characters' measured kneel pose).
+    for (const [x, y, z, dx, dy, dz] of PLATES) {
+      local(x, y, z, this.p).add(a.pos); local(dx, dy, dz, this.v);
+      this.scatter(this.p, this.v, 8, 9, 0.62, lacquer, Stamp.Shard);
+      this.scatter(this.p, this.v, 4, 8, 0.46, masterGold, Stamp.Shard);
+      this.scatter(this.p, this.v, 9, 6, 0.6, ink, Stamp.Bead);
+    }
+    this.tagOwner = -1;
+    this.shake(0.75);
+  }
+  private cracked = false;
+  private shatterAt?: number;
+  private roarPending = false;
+  private armourBreak(a: CharacterView, time: number) {
+    if (!a.armourCracked || a.hp <= 0) {
+      this.cracked = this.roarPending = false; this.shatterAt = undefined;
+      return;
+    }
+    if (!this.cracked) {
+      this.cracked = this.roarPending = true;
+      this.clearWarnings(a.id); this.cancel('tell', a.id);
+      this.shatterAt = time + SHATTER_DELAY;
+    }
+    // His first 'alerted' after the break is the roar and push. A paused or extended kneel never cues it early.
+    if (this.roarPending && a.anim === 'alerted') {
+      this.roarPending = false; this.shatterAt = undefined;
+      const head = this.w.set(a.pos.x, a.pos.y + a.height * 0.86, a.pos.z);
+      this.stroke('roar', head, 0.9, a.id); this.shake(0.4);
+    } else if (this.shatterAt !== undefined && time >= this.shatterAt) {
+      this.shatterAt = undefined; this.shatter(a);
+    }
+  }
+  private bossPaint(time: number, simDt: number, a: CharacterView | undefined) {
     const fx = this.encounters!;
     if (this.bossActor < 0) return;
-    const a = this.actor(this.bossActor);
     this.feintOpen = this.portals.multiple(this.bossActor);
     if (this.feintOpen || !a || a.hp <= 0 || !a.exposed) this.exposedAt = undefined;
     if (this.feintOpen) return;
@@ -1954,6 +2033,9 @@ export class InkVfx implements VfxSystem {
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
     this.trauma = unit(this.trauma - dt * 2.63);
+    // Handle the break before submitting any warning stamps or sampling this frame's camera kick.
+    const boss = this.bossActor >= 0 ? this.actor(this.bossActor) : undefined;
+    if (boss && (boss.armourCracked || this.cracked)) this.armourBreak(boss, time);
     this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.trauma ** 2);
     this.perfect = unit(this.perfect - dt * 2.6); this.damage = unit(this.damage - dt * 3.5); this.finish = unit(this.finish - dt * 2.58);
     this.rage = 0; this.rageKick = 0; // set again by a live activation stroke, on its own sim-time age
@@ -2009,7 +2091,7 @@ export class InkVfx implements VfxSystem {
       this.stroke('stepIn', player.pos, 0.27, player.id).dir.setScalar(0);
     }
     this.veiled = player?.phased ? player.id : -1;
-    this.bossPaint(time, simDt);
+    this.bossPaint(time, simDt, boss);
     this.encounters!.hazards(simDt, fireZones, this.sample);
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;

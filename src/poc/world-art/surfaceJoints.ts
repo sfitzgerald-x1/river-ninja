@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { Level, Solid } from '../../core/contract';
-import { box3 } from '../../core/math';
+import { box3, boxesOverlap } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { Forms, naturalRock, rockJoints } from '../../render/world/forms';
 import { SwingGate } from '../../render/world/gate';
@@ -25,7 +25,7 @@ export function jointConflicts(level:Level) {
   const ground=new Heightfield(level.terrain),forms=new Forms(!!level.backdrop.snow);
   const material=new T.ShaderMaterial();
   const fort=level.forts.find(f=>f.id===1)!;
-  forms.gateOpenings.push(fort.gate!);
+  for(const f of level.forts) if(f.gate) forms.gateOpenings.push(f.gate);
   forms.tollJambs(fort.gate!);
   add('jambs',forms.geometry());
   const gate=new SwingGate(fort.gate!,fort,material);
@@ -44,10 +44,19 @@ export function jointConflicts(level:Level) {
   // plank lengths depend on seeded solid IDs. Keep the entire A1 camp
   // (101) and toll crossing (2001) for contacts across separate meshes.
   const fitted=rockJoints(level.solids);
+  // A post can clear the solid and still coincide with a drawn rail or
+  // the underside of a plaster base. Include both owners, not just the
+  // camp's timber posts. Check that each kind still has a real joint.
+  const posts=level.solids.filter(s=>s.tag==='wall-post');
+  for(const tag of ['shrine-wall','temple-wall']) {
+    if(!level.solids.some(w=>w.tag===tag && posts.some(p=>p.group===w.group && boxesOverlap(w.box,p.box))))
+      throw Error(`Missing ${tag} post joint`);
+  }
   if(!level.solids.some(naturalRock)) throw Error('Missing bank rocks');
   for(const s of level.solids) {
     if(!naturalRock(s)&&s.tag!=='cliff'&&s.tag!=='bridge'&&s.group!==101&&s.group!==2001&&
-      s.tag!=='gatehouse-roof'&&s.tag!=='gatehouse') continue;
+      s.tag!=='gatehouse-roof'&&s.tag!=='gatehouse'&&s.tag!=='wall-post'&&
+      s.tag!=='shrine-wall'&&s.tag!=='temple-wall') continue;
     forms.solid(fitted.get(s)??s,ground);
     add(`${s.tag}#${s.id}`,forms.geometry());
   }
