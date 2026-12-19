@@ -2,6 +2,7 @@
 // waystation's setting; from the road's eye (52, 368) and the shelf's east edge (62, 386) the 25 rays to its sheet stay
 // clear of every solid and decor of ours (≤ 20 % hidden in all, the terrain's share included).
 import { expect, it } from 'vitest';
+import { withFalls } from '../water';
 import { Heightfield } from '../../core/terrain';
 import { composeLeg3 } from './compose';
 it("the waystation's two views of the river fall: none of our structures in either corridor; ≤ 20 % hidden in all (seeds 1–3)", () => {
@@ -14,7 +15,9 @@ it("the waystation's two views of the river fall: none of our structures in eith
     const keyOf = (d: { kind: string; pos: { x: number; z: number } }) => `${d.kind}:${d.pos.x.toFixed(2)}:${d.pos.z.toFixed(2)}`;
     const mineKeys = new Set(C.structures.decor.map((d) => keyOf(d as never)));
     const myDecor = L.decor.filter((d) => mineKeys.has(keyOf(d)));
-    const fall = { lip: { x: 80, y: 50, z: 402 }, foot: { x: 80.4, y: 41, z: 400.5 }, dir: { x: 0.26, z: -0.97 }, halfWidth: 5 };
+    // the waystation's fall AS THE LEVEL HAS IT (the terrain coder's: straightened by its falls fix 2067f113 — read, not copied)
+    const fall = withFalls(L).falls!.find((f) => Math.hypot(f.lip.x - 80, f.lip.z - 402) < 4)!;
+    expect(fall, 'the waystation fall at (80, 402)').toBeTruthy();
     for (const [name, ex, ez] of [['view 1', 52, 368], ['view 2', 62, 386]] as [string, number, number][]) {
       const eye = [ex, hf.height(ex, ez) + 1.7, ez];
       let hidden = 0, byTerrain = 0, total = 0;
