@@ -25,6 +25,7 @@ import {
   courtSideReach,
   sheetHidden,
   A3_GATE,
+  A3_EXIT_SEAL,
   sheerFaces,
   shelfEscapes,
   sightClearance,
@@ -102,6 +103,19 @@ describe('the journey: leg 2', () => {
               worst = Math.max(worst, hfG.height(x, z) - a3.y);
             }
         expect(worst, 'the ground over A3\'s floor under its gate leaves').toBeLessThanOrEqual(0.005);
+      }
+      // THE RONIN's EXIT RIM (the lead, after the movement coder's proof at seal 3): the cheek west of the seal's west post,
+      // 0.7 m off it (a body's radius + 0.35), stands ≥ the pocket in front of the seal + 6.5 (the kit) + 1.5 m, along the
+      // seal's whole depth; and the seal stands where the rim assumes
+      {
+        const S = A3_EXIT_SEAL;
+        const sb = sealBoxes(L, p.info, lv.terrain).find((q) => q.arena === 'A3')!;
+        expect(Math.abs(sb.box.min.z - S.z0) < 1.5 && Math.abs(sb.box.max.z - S.z1) < 1.5 && sb.box.min.x <= S.x0 + 1 && sb.box.max.x >= S.x1 - 1, `seal 3 at x ${sb.box.min.x.toFixed(1)}…${sb.box.max.x.toFixed(1)} z ${sb.box.min.z.toFixed(1)}…${sb.box.max.z.toFixed(1)}`).toBe(true);
+        const hfR = new Heightfield(lv.terrain);
+        let low = Infinity;
+        for (let z = S.z0; z <= S.z1 + 1e-6; z += 0.25) low = Math.min(low, hfR.height(S.x0 - 0.7, z));
+        console.log(`JOURNEY seed ${seed} the Ronin's exit rim: ${low.toFixed(2)} (slack ${(low - S.pocketY - 6.5).toFixed(2)} m)`);
+        expect(low - S.pocketY - 6.5, "the Ronin's exit rim's slack over the pocket").toBeGreaterThanOrEqual(1.5);
       }
       for (const c of containmentReport(lv, L, p.info)) {
         console.log(`JOURNEY seed ${seed} ${c.arena}: margin ${c.margin.toFixed(2)} · air ${c.air ? c.air.hSlack : '—'} · lip ${c.lip ? c.lip.slack : '—'}`);
