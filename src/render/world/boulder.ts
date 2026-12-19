@@ -4,13 +4,13 @@ import { Rng } from '../../core/math';
 /** Natural basalt only. Broad fault planes alternate with short chip faces.
  * Limit chord loss per edge, leaving the remaining radial allowance for
  * chipping. One continuous shell, no coplanar topping discs or lips. */
-export function fracturedRock(radius:number,h:number,seed:number) {
+export function fracturedRock(radius:number,h:number,seed:number,extent=radius) {
   const rng=new Rng(seed),phase=rng.range(0,Math.PI*2);
   const n=Math.max(10,2*Math.ceil(Math.PI*.63/Math.acos(1-Math.min(.028/radius,.4))));
   const chord=radius*(1-Math.cos(1.26*Math.PI/n));
-  const chipLimit=.098-chord, gouge=.063-chord;
+  const chipLimit=.098-chord;
   const points:number[]=[],patina:number[]=[],index:number[]=[];
-  const rows=8, peak=rows*n, relief=Math.min(.028,h*.09);
+  const rows=5, peak=rows*n, relief=Math.min(.028,h*.09);
   const profile=seed%3; // cross-bedded slab, stepped fault, slumped dome
   const angle=(i:number)=>phase+2*Math.PI*(i+(i%2)*.26)/n;
   // Paint the curve of the shoulder into the wash, not the vertex shader.
@@ -28,19 +28,24 @@ export function fracturedRock(radius:number,h:number,seed:number) {
     // last 10 cm of chamfer separate from the walkable, chipped crest.
     const roll=Math.min(1.28*radius,h*.68)*(.52+.39*drop+.09*fault);
     const shoulder=h-Math.max(roll,1.2*relief);
+    // Offset the foot and the high face in opposite directions. A battered
+    // knee runs diagonally into the recessed shoulder; the steep upper face
+    // flares back into the standing rim. Never extrapolate beyond the solid.
     const knee=shoulder*(.47+.21*shear+.16*fault);
-    const levels=[0,Math.min(.055,h*.045),knee*.86,knee,shoulder,
-      shoulder+(h+relief*edge-shoulder)*(.27+.36*ramp),h+relief*edge,
-      h+relief*(.81*edge+.17*cheek)];
-    const cuts=[0,-.002,-gouge*(.55+.45*cheek),0,-gouge*drop,-chip*(1-drop)*.7,-chip];
-    const values=[.04,.06,.095,.18,.38+.19*shear,.56+.34*drop,.87+.10*cheek,.99];
+    const levels=[0,knee,shoulder,h+relief*edge,h+relief*(.81*edge+.17*cheek)];
+    const depth=Math.min(radius*.4,h*.21,.119-chord);
+    const lean=T.MathUtils.smoothstep(Math.cos(a-phase)+.26*cheek,-.81,.55);
+    const foot=depth*lean;
+    const notch=depth*T.MathUtils.smoothstep(lean+.25*shear+.2*fault,.21,.87);
+    const cuts=[-foot,-depth*(.5+.5*cheek),-notch,-chip];
+    const values=[.04,.23+.14*shear,.47+.29*cheek,.87+.10*cheek,.99];
     for(let row=0;row<levels.length;row++) {
       const top=row===rows-1;
-      const d=top ? .55*(radius-chip) : radius+Math.max(-.25*radius,cuts[row]);
+      const d=top ? .55*(radius-chip) : radius+Math.min(0,cuts[row]);
       points.push(d*x,levels[row],d*z);
       paint(values[row]*(.76+.24*fault+.19*tilt));
       const j=i*levels.length+row,k=((i+1)%n)*levels.length+row;
-      if(row && row!==6) index.push(j-1,j,k-1,k-1,j,k);
+      if(row && row!==rows-2) index.push(j-1,j,k-1,k-1,j,k);
       if(top) index.push(j,peak,k);
       if(!row) index.push(j,k,peak+1);
     }
@@ -53,16 +58,18 @@ export function fracturedRock(radius:number,h:number,seed:number) {
   // planes out to that contact instead of ending them at the chipped ridge.
   // A drop 1 mm inside one fragment can graze the higher neighbour by
   // under 0.1 mm. Refine only this edge, not the whole side wall.
-  const first=peak+2, span=2*Math.acos(1-.00006/radius);
+  // At large world coordinates reserve extra room for float32 rounding.
+  const error=extent>128 ? .000018 : .000032;
+  const first=peak+2, span=2*Math.acos(1-error/radius);
   for(let i=0;i<n;i++) {
-    const j=i*rows+6,k=((i+1)%n)*rows+6;
+    const j=i*rows+rows-2,k=((i+1)%n)*rows+rows-2;
     const a=angle(i), arc=angle(i+1)-a, steps=Math.ceil(arc/span);
     for(let s=0;s<steps;s++) {
       const t=s/steps,x=Math.cos(a+arc*t),z=Math.sin(a+arc*t);
       const at=points.length/3, next=i===n-1 && s===steps-1 ? first : at+1;
       // Do not trace a continuous level outline. Let a few downward
       // cleaves cut through the highlighted planes along the perimeter.
-      const cut=Math.max(0,Math.cos(5*(a+arc*t)-phase))**4;
+      const cut=Math.max(0,Math.cos(4*(a+arc*t)-phase))**2;
       const y=T.MathUtils.lerp(points[3*j+1],points[3*k+1],t)*(1-cut)+cut*(h-relief);
       points.push(radius*x,y,radius*z);
       paint(.59+.26*Math.cos(arc*t+a+phase)-.14*cut);

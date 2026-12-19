@@ -292,7 +292,7 @@ export class Forms extends TollKit {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
-        const g=fracturedRock(radius,b.y-this.origin.y,s.id);
+        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius);
         this.add(g,bankStone,0,0,0,1,1,1);g.dispose();
         return;
       }
@@ -478,6 +478,8 @@ export class Forms extends TollKit {
   /** Choose the wet lip and two exposed ends, not a collar per solid. */
   outcropDetail(patch:readonly Solid[],field:Heightfield) {
     const selected=new Set<Solid>();
+    let ceiling=Infinity;
+    for(const s of patch) ceiling=Math.min(ceiling,s.box.max.y-.09);
     for(const angle of [-.9,1.3,3.55]) {
       const x=Math.cos(angle),z=Math.sin(angle);
       let best=-Infinity,rock=patch[0];
@@ -489,7 +491,7 @@ export class Forms extends TollKit {
       if(selected.has(rock)) continue;
       selected.add(rock);
       this.moss(rock,field);
-      this.scree(rock,field);
+      this.scree(rock,field,ceiling);
     }
   }
 
@@ -510,7 +512,15 @@ export class Forms extends TollKit {
         const d=radius-1.2*q-r.range(.101,.119);
         f.pad(new T.Vector3(cx+d*Math.sin(a),max.y-.008,cz+d*Math.cos(a)),q,r.range(.017,.036),q,moss,7);
       }
-      if(naturalRock(s)) continue; // Keep the chipped cheeks bare.
+      if(naturalRock(s)) {
+        // Thin pendant mats in the recess, always inside the standing rim.
+        for(let j=0;j<3;j++) {
+          const a=phase+offset+j*.105, size=width*(1.05-.18*j);
+          const y=max.y-.111-j*.066;
+          f.pad(new T.Vector3(cx+radius*Math.sin(a),y,cz+radius*Math.cos(a)),size,.126,size,moss,5);
+        }
+        continue;
+      }
       // A strand overhanging a neighbour can stand above its landing.
       // Pin the leaves to the same collision disc, including their tips.
       for(let i=0;i<6;i++) {
@@ -524,7 +534,7 @@ export class Forms extends TollKit {
     const g=f.finish(),p=g.attributes.position;
     for(let i=0;i<p.count;i++) {
       const x=p.getX(i)-cx,z=p.getZ(i)-cz;
-      const scale=Math.min(1,(radius-.002)/Math.hypot(x,z));
+      const scale=Math.min(1,(radius-(p.getY(i)>max.y-.06 ? .012 : .002))/Math.hypot(x,z));
       p.setXYZ(i,cx+x*scale,p.getY(i),cz+z*scale);
     }
     this.add(g,moss,0,0,0,1,1,1);g.dispose();
@@ -622,7 +632,7 @@ export class Forms extends TollKit {
 
   /** A low fan of broken slate in the ground wash. Every shard intersects
    * terrain, even on steep banks; no false steps above ankle height. */
-  scree(s: Solid, field: Heightfield) {
+  scree(s: Solid, field: Heightfield, landing=Infinity) {
     const { min, max } = s.box, r = new Rng(s.id);
     const w = max.x-min.x, d = max.z-min.z;
     this.yaw = 0; this.scale = 1; this.origin.set(0, 0, 0);
@@ -644,9 +654,11 @@ export class Forms extends TollKit {
           const y=field.height(x,z);
           if(y<min.y-.1 || y>max.y-.24) continue;
           const size=r.range(.08,.45), first=this.points.length;
-          this.add(stone,shale,x,y,z,size,size*.24,size*.72,r.range(-.29,.29));
-          // Even a flake rooted uphill must stay clear of the landing.
-          drape(first,y,.036,max.y-.09);
+          const bank=naturalRock(s) && range-radius<.52;
+          const scale=bank ? .9-.78*(range-radius)+.84*size : size;
+          this.add(stone,shale,x,y,z,scale,scale*(bank ? .81 : .24),scale*.83,r.range(-.67,.67));
+          // Walk-through skirts bank against the foot, not a second step.
+          drape(first,y,bank ? .44 : .036,Math.min(max.y-.14,landing));
         }
       }
       return;

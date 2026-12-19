@@ -154,7 +154,7 @@ it('supports both ninjas on one static pond bank and every crown and rim on its 
     const r=Math.min(max.x-min.x,max.z-min.z)/2;
     let worst=0;
     // Crown, shoulder, rim and a corner overlapping by just 1 mm.
-    const samples=[[0,0],[.5*r,0],[r-.25,0],[r,0],[r-.001,foot]];
+    const samples=[[0,0],[.5*r,0],[r-.25,0],[r,0],[r-.001,foot],[r-.000036,foot]];
     for(let i=0;i<64;i++) {
       const a=i*Math.PI/32,dx=Math.cos(a),dz=Math.sin(a);
       for(const [d,offset] of samples) {
@@ -185,10 +185,30 @@ it('starts the low shoulder at least a third of a metre below the high cheek on 
   for(const seed of [84,85,86]) {
     const g=fracturedRock(1,2,seed),p=g.attributes.position;
     const roll=[];
-    for(let i=4;i<p.count && p.getY(i-4)===0;i+=8) roll.push(p.getY(i));
+    for(let i=2;i<p.count && p.getY(i-2)===0;i+=5) roll.push(p.getY(i));
     expect(Math.max(...roll)-Math.min(...roll)).toBeGreaterThan(.33);
     g.dispose();
   }
+});
+
+it('cuts a deep asymmetric flank into the actual silhouette, not just the mineral wash',()=>{
+  const mat=new T.MeshBasicMaterial({side:T.DoubleSide}), ray=new T.Raycaster();
+  for(const seed of [901,902,917,919,920]) {
+    const mesh=new T.Mesh(fracturedRock(1,2,seed),mat);
+    for(const y of [.35,1.2]) {
+      const radii=[];
+      for(let i=0;i<64;i++) {
+        const a=i*Math.PI/32;
+        ray.ray.direction.set(-Math.cos(a),0,-Math.sin(a));
+        ray.ray.origin.copy(ray.ray.direction).multiplyScalar(-2).setY(y);
+        radii.push(2-ray.intersectObject(mesh)[0].distance);
+      }
+      expect(Math.max(...radii)-Math.min(...radii),`${seed} at ${y}`).toBeGreaterThan(.065);
+      expect(Math.max(...radii)).toBeLessThanOrEqual(1.00001);
+    }
+    mesh.geometry.dispose();
+  }
+  mat.dispose();
 });
 
 it('keeps every exposed study flank and all trailing moss inside the cylinder',()=>{

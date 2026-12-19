@@ -392,10 +392,23 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float split=1.-smoothstep(.006,.032+aa,abs(seam-.44));
             float tone=(.13+.64*cheek+.23*crown)*(.48+.42*level+.3*grain+.23*seam);
             vec3 stone=mix(vec3(.043,.058,.067),vec3(.57,.595,.58),crown)*tone;
-            paperInk=mix(paperInk,stone,.66);
-            paperInk+=vec3(.17,.156,.124)*lip*smoothstep(.1,.73,wash);
-            paperInk*=1.-.74*split*smoothstep(-.22,.18,pool+grain);
-            nib=.22+.59*(1.-crown)*smoothstep(-.22,.31,pool+.28*grain);
+            vec2 strata=vec2(.52*p.x+.38*p.z-.19*p.y,bed*.64);
+            vec3 patina=texture2D(field,strata*.36).rgb;
+            float moss=smoothstep(.53,.79,patina.g+.41*grain+.12*cheek);
+            paperInk=mix(stone,vec3(.14,.18,.081),.69*moss)*(.55+.69*patina.r+.58*grain);
+            paperInk+=vec3(.19,.177,.132)*lip*smoothstep(.1,.73,wash);
+            // Interlocking, dipping slabs. The same fracture crosses the
+            // sloping cheek and the standing surface without a UV seam.
+            float ledge=.74*p.y-.31*p.x+.42*p.z+.36*abs(fract(strata.x*.8)-.5)+.38*patina.g+.08*grain;
+            float joint=fract(ledge), blur=min(.1,fwidth(ledge));
+            float fissure=1.-smoothstep(.003,.023+blur,abs(joint-.46));
+            float plate=smoothstep(.46,.52+blur,joint)*(1.-smoothstep(.51,.91,joint));
+            float broken=smoothstep(.34,.67,patina.r+.54*grain+.13);
+            paperInk*=.66+.48*joint+.38*plate;
+            paperInk+=vec3(.13,.123,.097)*plate*broken;
+            paperInk*=1.-.9*fissure*broken;
+            paperInk*=1.-.83*split*smoothstep(-.22,.18,pool+grain);
+            nib=mix(.89,.06+.38*split,smoothstep(.12,.4,wash+.36*(patina.g-.5)));
           } else if(finish>.5 && finish<1.5) {
             // Lime plaster: tea stains and thin runnels, not the mineral wash.
             float stain=smoothstep(.49,.76,streak+.5*pool+.21*grain);
