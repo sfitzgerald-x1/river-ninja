@@ -25,6 +25,9 @@ export const JOURNEY_PARTS = new WeakMap<Level, { ctx: JourneyCtx; legs: LegStru
 
 /** The arenas the journey builds by default (HEAD 1: the Bandit King and the Empress live); the first arena not built
  *  stands CLOSED (walled, its gate shut), and nothing spawns beyond it. */
+/** Her palace's two crowns on the journey: OFF for launch (the lead's ruling; they return with a collider that fits their
+ *  roof). Off, `buildJourney` filters the `palace-crown` solids. */
+export const PALACE_CROWNS = false;
 export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2'];
 
 /**
@@ -113,7 +116,7 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // HER PALACE's TWO CROWNS DROPPED FOR LAUNCH (the lead's ruling: a box cannot carry the pitched roof drawn under its top —
   // a body stood 1.7 m over the roof — and the rear one was reached from behind; they come back with a collider that fits
   // their roof): the `palace-crown` solids are filtered out; the towers, terrace, strip wall and rear wing stay
-  level.solids = level.solids.filter((q) => q.tag !== 'palace-crown');
+  if (!PALACE_CROWNS) level.solids = level.solids.filter((q) => q.tag !== 'palace-crown');
   (level as Level & { preview?: boolean }).preview = true;
   if (parts) JOURNEY_PARTS.set(level, parts);
   return level;
