@@ -128,3 +128,19 @@ describe('deaths', () => {
     expect(two[1]).toBe(1); expect(two[2]).not.toBe(none[2]);
   });
 });
+
+it('shows a locked-power cue under its dial for 1.5 s, at most once per 1.2 s per power', () => {
+  const ink = new RunInk();
+  expect(ink.lockedCue).toBeUndefined();
+  ink.locked('fire');
+  expect(ink.lockedCue).toBe('Locked · defeat the Dragon Empress');
+  ink.update(0.5); ink.locked('fire'); // repeat within the gap: ignored, the cue keeps counting
+  ink.update(1.05);
+  expect(ink.lockedCue).toBeUndefined();
+  ink.locked('fire');
+  expect(ink.lockedCue).toBe('Locked · defeat the Dragon Empress');
+  ink.locked('phase'); // another power answers at once
+  expect(ink.lockedCue).toBe('Locked · defeat the Hollow Ronin');
+  ink.clear();
+  expect(ink.lockedCue).toBeUndefined();
+});

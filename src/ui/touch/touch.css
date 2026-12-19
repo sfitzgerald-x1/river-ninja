@@ -115,6 +115,21 @@
 .rn-touch .ability .progress { stroke: #efc477; }
 .rn-touch .ability[aria-disabled="true"]:not(.active) .mark { opacity: .4; }
 .rn-touch .ability.active { color: var(--seal); }
+/* A power not won yet: greyed seal with a small ink padlock; a tap brushes in how to earn it. */
+.rn-touch .ability.locked svg { opacity: .35; filter: grayscale(1); }
+.rn-touch .ability.locked::before, .rn-touch .ability.locked::after { content: ''; position: absolute; left: 50%; pointer-events: none; }
+.rn-touch .ability.locked::before {
+  width: 9px; height: 8px; top: calc(50% - 11px); margin-left: -6.5px;
+  border: 2.5px solid #7d1410; border-bottom: none; border-radius: 6px 6px 0 0;
+}
+.rn-touch .ability.locked::after { width: 17px; height: 12px; top: calc(50% - 2px); margin-left: -8.5px; background: #7d1410; border-radius: 2px; }
+.rn-touch .ability .why {
+  position: absolute; right: calc(100% + 8px); top: 50%; transform: translate(6px, -50%);
+  white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 160ms, transform 160ms;
+  font: italic bold 14px "Iowan Old Style", Georgia, serif; color: #7d1410;
+  background: rgb(246 240 226 / 92%); padding: 3px 9px; border-radius: 3px;
+}
+.rn-touch .ability.why-on .why { opacity: 1; transform: translate(0, -50%); }
 .rn-touch .ability.active .progress { stroke: #fff9e8; stroke-width: 6; }
 .rn-touch .ability .pip { fill: var(--ink); stroke: #efc477; stroke-width: 1.5; }
 .rn-touch .ability .pip.filled { fill: #ffe2a0; stroke: var(--ink); }
