@@ -399,6 +399,8 @@ export class ShogunMaster implements BossActor {
   private approachSide = 1;
   private noise = [0, 0, 0];
   private clock = 0;
+  private vaultFrom: Vec3 | null = null; // (vault) where his last steering vault took off
+  private vaultBlockUntil = -Infinity; // (vault) no steering vault before this (one just failed to carry him over)
   private boltNotices: { pos: Vec3; vel: Vec3 }[] = [];
   private unreachableT = 0;
   private unreachable = false;
@@ -1098,7 +1100,15 @@ export class ShogunMaster implements BossActor {
             return;
           }
           if (f.kind === 'dashIn') {
-            this.startChain(ctx); // the chain's own, unchanged tell
+            // the chain's own, unchanged tell — only from where the dash brought him into range: a dash cut short by a solid
+            // (a brazier between them) hands back to his approach, which walks round it (vault fix, on the footwork)
+            const tc = this.target(ctx);
+            if (tc && distXZ(this.pos, tc.pos) > MASTER_AI.commitRange + 0.3 && this.solidBetween(ctx, tc.pos)) {
+              this.vaultBlockUntil = this.clock + 2; // (a solid stopped the dash: he walks round it, he does not hop at it)
+              this.endAction(0.1);
+              return;
+            }
+            this.startChain(ctx);
             return;
           }
           if (f.kind === 'hop') {
@@ -1399,6 +1409,20 @@ export class ShogunMaster implements BossActor {
     void ctx;
     return true;
   }
+  /** (vault fix, on the footwork) a SOLID stands between him and `p` at knee height (a brazier, a low wall): a dash it
+   *  cuts short hands back to the approach, which walks round it — rather than a chain swung at it from out of range. */
+  private solidBetween(ctx: SimContext, p: Vec3): boolean {
+    // swept at his body's width (three parallel rays: −MR, 0, +MR) — a brazier beside the centre line still stops HIM
+    const d = distXZ(this.pos, p) || 1;
+    const nx = -(p.z - this.pos.z) / d;
+    const nz = (p.x - this.pos.x) / d;
+    for (const o of [-MR, 0, MR]) {
+      const a = { x: this.pos.x + nx * o, y: this.pos.y + 0.5, z: this.pos.z + nz * o };
+      const b = { x: p.x + nx * o, y: p.y + 0.5, z: p.z + nz * o };
+      if (!ctx.physics.lineOfSight(a, b)) return true;
+    }
+    return false;
+  }
   /** The dash itself: straight at the player, ending at his chain range (never through the player, never a push). */
   private startDashIn(ctx: SimContext): void {
     const tg = this.target(ctx);
@@ -1411,7 +1435,14 @@ export class ShogunMaster implements BossActor {
     const ux = (tg.pos.x - this.pos.x) / (d || 1);
     const uz = (tg.pos.z - this.pos.z) / (d || 1);
     let to = { x: this.pos.x + ux * travel, y: this.pos.y, z: this.pos.z + uz * travel };
-    if (!this.glideOk(ctx, to)) to = { ...this.pos }; // (no clear line: he starts the chain from here)
+    if (travel > 1e-6 && !this.glideOk(ctx, to)) {
+      if (this.solidBetween(ctx, tg.pos)) {
+        this.vaultBlockUntil = this.clock + 2; // (a solid between them: no dash, no chain from out of range — and no hop at
+        this.endAction(0.1); //                  the solid either: his approach walks round it)
+        return;
+      }
+      to = { ...this.pos }; // (no clear glide but nothing solid between: he starts the chain from here, as before)
+    }
     this.foot = { kind: 'dashIn', from: { ...this.pos }, to, dur: MASTER_AI.foot.dash.time, floorY: this.pos.y };
     this.setState('foot');
   }
@@ -2484,9 +2515,20 @@ export class ShogunMaster implements BossActor {
           }
         }
       }
-      if (free && this.steer.jump && this.grounded) {
+      // he VAULTS a low solid only on the move: wishing to travel and already moving (> 1 m/s) — a steering jump while he
+      // holds his ground (wish ≈ 0, e.g. pinned at a brazier's corner with the player beyond it) hopped him in place, over
+      // and over, and an airborne master never commits (the abilities v2 tree, decent seed 0, 54–60 s)
+      // (on the footwork) a vault that did NOT carry him over — he landed within 0.6 m of his take-off (a 1 m brazier
+      // under the hall's beams: his 2.5 m body stalls in the air) — is not tried again for 2 s: the blocked-progress
+      // detour walks him round instead of hopping at it over and over
+      if (this.vaultFrom && this.grounded) {
+        if (distXZ(this.pos, this.vaultFrom) < 0.6) this.vaultBlockUntil = this.clock + 2;
+        this.vaultFrom = null;
+      }
+      if (free && this.steer.jump && this.grounded && this.clock >= this.vaultBlockUntil && Math.hypot(wx, wz) > 1 && Math.hypot(this.vel.x, this.vel.z) > 1) {
         this.vel.y = NINJA.jumpSpeed; // vaults low solids
         this.grounded = false;
+        this.vaultFrom = { ...this.pos };
       }
       if (this.state !== 'counterStep' && this.state !== 'dodge' && this.state !== 'foot') {
         // B2 (job 3.2): a body pressing into him may move him only within his YIELD budget and only onto safe footing
