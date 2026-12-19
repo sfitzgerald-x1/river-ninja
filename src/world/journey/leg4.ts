@@ -55,7 +55,13 @@ export const LEG4 = {
     sakura: { scale: 1.35, seed: 11, tag: 'snow-sakura' },
   },
   /** the pagoda (the valley's landmark): ≥ 50 m from the court, the annex and the far deck (the lead), with a collider */
-  pagoda: { x: LEG4_JOURNEY.garden.x0 + 10, z: LEG4_JOURNEY.garden.z0 + 8, w: 6, h: 16 },
+  // (the captain's review: its collision is the VISIBLE building — World Art's five storeys at scale 1.6, axis-aligned
+  // (yaw 0): storey i's walls 11.84 − 1.488 i × 9.709 − 1.22 i m from its base (5.12 i) to + 4.272; its eave skirt
+  // 16.52 − 1.488 i × 13.6 − 1.22 i m, + 4.272 … + 4.765 (a ledge: Phase reaches the first eave from the ground, so every
+  // eave is solid — the pagoda is climbable, its top ≈ ground + 27 m, ≥ 50 m from the court, the annex and the far deck,
+  // beyond the furthest Phase jump, 37.91 m); a cap over the top storey. Moved to (−17, 748.5) so its eaves keep ≥ 2 m off the
+  // lake's shore)
+  pagoda: { x: LEG4_JOURNEY.garden.x0 + 5, z: LEG4_JOURNEY.garden.z0 + 4.5, storeys: 5, tier: 5.12, wall: [11.84, 9.709], eave: [16.52, 13.6], shrink: [1.488, 1.22], wallTop: 4.272, eaveTop: 4.765, cap: 2 },
   /** the gorge's kick cues, alternating from the ENTRY face (the west face: it runs from the entry deck's start) */
   // (the lead's ruling: at every kick of the THREE-kick line from the short start — 2 m before the lip — so the cue says "keep
   // kicking": west 779, east 793, west 807; measured by gorgeStarts.test)
@@ -400,9 +406,20 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     const Gd = J.garden;
     for (const [fx, fz] of [[0.25, 0.1], [0.767, 0.233], [0.55, 0.43], [0.7, 0.6], [0.82, 0.1], [0.3, 0.958]] as XZ[]) P.decor('stoneLantern', Gd.x0 + (Gd.x1 - Gd.x0) * fx, Gd.z0 + (Gd.z1 - Gd.z0) * fz, { tag: 'garden' });
     const Pg = LEG4.pagoda;
-    const g = P.range(Pg.x - Pg.w / 2, Pg.z - Pg.w / 2, Pg.x + Pg.w / 2, Pg.z + Pg.w / 2);
-    P.decor('pagoda', Pg.x, Pg.z, { yaw: Math.PI / 4, scale: 1.6, tag: 'landmark' });
-    P.solid(box3(Pg.x - Pg.w / 2, g.min - 0.6, Pg.z - Pg.w / 2, Pg.x + Pg.w / 2, g.max + Pg.h, Pg.z + Pg.w / 2), 'wood', { tag: 'pagoda', key: 'pagoda' });
+    const g = P.range(Pg.x - Pg.wall[0] / 2, Pg.z - Pg.wall[1] / 2, Pg.x + Pg.wall[0] / 2, Pg.z + Pg.wall[1] / 2);
+    const gy = th(Pg.x, Pg.z);
+    P.decor('pagoda', Pg.x, Pg.z, { y: gy, yaw: 0, scale: 1.6, tag: 'landmark' });
+    for (let i = 0; i < Pg.storeys; i++) {
+      const base = gy + Pg.tier * i;
+      const wx = (Pg.wall[0] - Pg.shrink[0] * i) / 2;
+      const wz = (Pg.wall[1] - Pg.shrink[1] * i) / 2;
+      const ex = (Pg.eave[0] - Pg.shrink[0] * i) / 2;
+      const ez = (Pg.eave[1] - Pg.shrink[1] * i) / 2;
+      // the storey's walls (from the eave below's top, so no gap under them), then its eave ledge
+      P.solid(box3(Pg.x - wx, i === 0 ? g.min - 0.6 : base - (Pg.tier - Pg.eaveTop), Pg.z - wz, Pg.x + wx, base + Pg.wallTop, Pg.z + wz), 'wood', { tag: 'pagoda', key: `pagoda-storey-${i}` });
+      P.solid(box3(Pg.x - ex, base + Pg.wallTop, Pg.z - ez, Pg.x + ex, base + Pg.eaveTop, Pg.z + ez), 'roof', { tag: 'pagoda', key: `pagoda-eave-${i}` });
+      if (i === Pg.storeys - 1) P.solid(box3(Pg.x - wx * 0.6, base + Pg.eaveTop, Pg.z - wz * 0.6, Pg.x + wx * 0.6, base + Pg.eaveTop + Pg.cap, Pg.z + wz * 0.6), 'roof', { tag: 'pagoda', key: 'pagoda-cap' });
+    }
     // THE FROZEN LAKE: its outline and island for the terrain coder's basin and ice paint; the ground's undergrowth and trees
     // cleared off the ice (scanlines, 1 m); the island's sakura — decor + its trunk column, as the finished level's every tree
     const L = LEG4.lake;
