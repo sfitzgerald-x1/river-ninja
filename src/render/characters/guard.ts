@@ -63,9 +63,17 @@ export class Guard {
   private settle = 0;
   private saluting = true;
   private draw = 0;
-  get salute() {
-    return 1 - smoothstep(0, 1, this.draw);
+  // The temple faces the doorway even before a centred approach. Give the
+  // waiting master a three-quarter profile, then turn eyes before shoulders.
+  engage = -1;
+  private lowering = false;
+  get drawFreedom() {
+    return this.lowering ? 1 - smoothstep(0, 1, this.transfer) : 0;
   }
+  private eyes = 0;
+  private shoulders = 0;
+  private wind = 0;
+  salute = 1;
   get planting() {
     return this.active || this.braced || this.exiting || this.recovery > 0;
   }
@@ -140,7 +148,16 @@ export class Guard {
     this.agile ||= master && (v.height !== 2 || v.footwork !== undefined);
     const speedXZ = Math.sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
     const move = this.agile ? (v.footwork ?? (v.anim === 'dodge' ? 'sidestep' : undefined)) : undefined;
-    const flight = move === 'dashTell' ? undefined : move;
+    const flight = move === 'dashTell' || move === 'engage' ? undefined : move;
+    const wasDrawing = this.engage >= 0;
+    if (move === 'engage' && master && v.height > 2) {
+      // Interpolate inside the last tick only. A slow render or an actor
+      // materialising halfway through the beat must use the published phase.
+      const p = v.footworkT ?? 0;
+      this.engage = clamp(Math.max(0, this.engage) + dt / 1.2, Math.max(0, p - FIXED_DT / 1.2), p);
+      this.saluting = false;
+      this.draw = smoothstep(0.25, 0.84, this.engage);
+    } else this.engage = -1;
     const stance =
       !!move ||
       (this.agile && v.grounded && v.anim === 'stagger') ||
@@ -160,7 +177,19 @@ export class Guard {
     if ((v.anim !== 'idle' && !placing) || v.stance) this.saluting = false;
     // The two-metre master hands fast strides to the clip but keeps the guard.
     const guarding = stance || (master && v.grounded && v.anim === 'run');
-    if (!this.saluting) this.draw = this.prior ? Math.min(1, this.draw + dt / 0.39) : 1;
+    if (!this.saluting && this.engage < 0) this.draw = this.prior ? Math.min(1, this.draw + dt / 0.39) : 1;
+    this.salute = 1 - smoothstep(0, 1, this.draw);
+    if (master && v.height > 2) {
+      if (this.saluting || this.engage >= 0) {
+        this.eyes = 1 - smoothstep(0.02, 0.31, this.engage);
+        this.shoulders = 1 - smoothstep(0.17, 0.56, this.engage);
+        this.wind = smoothstep(0.16, 0.48, this.engage) * (1 - smoothstep(0.52, 0.94, this.engage));
+      } else {
+        this.eyes = damp(this.eyes, 0, 14, dt);
+        this.shoulders = damp(this.shoulders, 0, 12, dt);
+        this.wind = damp(this.wind, 0, 16, dt);
+      }
+    }
     const windup = v.anim === 'windup' && v.telegraph !== 'rush' && v.telegraph !== 'throw';
     const entering = v.anim !== this.prior;
     // A cast can start straight from the two-handed salute. Keep both
@@ -177,7 +206,8 @@ export class Guard {
     this.switching =
       this.valid &&
       !this.saluting &&
-      ((guarding && !this.guarding) ||
+      ((wasDrawing && this.engage < 0) ||
+        (guarding && !this.guarding) ||
         (this.agile && this.guarding && !guarding && v.anim === 'attack') ||
         (entering &&
           (v.anim === 'windup' ||
@@ -186,10 +216,20 @@ export class Guard {
             v.anim === 'shadowStep' ||
             v.anim === 'slam' ||
             v.anim === 'sweep')));
-    if (this.switching) this.transfer = 0;
-    else if (this.transfer < 1) {
+    if (this.switching) {
+      this.lowering = wasDrawing || this.drawFreedom > 0.1;
+      this.transfer = 0;
+    } else if (this.transfer < 1) {
       const short = active && !(this.agile && v.anim === 'attack');
-      const seconds = short ? 0.21 : v.anim === 'recover' ? 0.32 : v.anim === 'dodge' ? 0.31 : 0.235;
+      const seconds = this.lowering
+        ? 0.36
+        : short
+          ? 0.21
+          : v.anim === 'recover'
+            ? 0.32
+            : v.anim === 'dodge'
+              ? 0.31
+              : 0.235;
       this.transfer = Math.min(1, this.transfer + dt / seconds);
     }
     const reset = !this.active || this.last.distanceToSquared(v.pos) > 2.25;
@@ -308,7 +348,7 @@ export class Guard {
       az = this.vz - this.driftZ;
     this.lean = clamp((ax * sin + az * cos) * 0.045, -0.105, 0.105);
     this.load = clamp(Math.hypot(ax, az) * 0.019, 0, 0.05);
-    this.cloth = damp(this.cloth, -this.turn * 0.86 + (ax * cos - az * sin) * 0.077, 8, dt);
+    this.cloth = damp(this.cloth, -this.turn * 0.86 + (ax * cos - az * sin) * 0.077 + 0.39 * this.wind, 8, dt);
     if (this.agile) {
       this.side = damp(this.side, this.lateral, 10, dt);
       this.drive = damp(this.drive, this.forward, 10, dt);
@@ -368,17 +408,18 @@ export class Guard {
       // Slip the trailing boot through the *other* lane on a sidestep;
       // keep the two soles staggered in depth so the shins pass clear.
       const cross = Math.abs(this.side);
+      const spread = this.engage >= 0 ? 1 : this.salute;
       const lateral =
         side *
         (0.151 +
-          0.237 * this.salute -
+          0.237 * spread -
           0.035 * Math.abs(this.lateral) +
           this.ready * (0.076 - 0.06 * this.glide - 0.088 * cross));
       const depth =
         0.116 +
         side *
-          ((0.101 - 0.068 * Math.min(1, speed / 1.55)) * (1 - this.salute) +
-            this.ready * (0.086 * cross + 0.059 * (1 - this.glide)));
+          ((0.101 - 0.068 * Math.min(1, speed / 1.55)) * (1 - spread) +
+            (this.engage >= 0 ? 0 : this.ready * (0.086 * cross + 0.059 * (1 - this.glide))));
       b.goal.set(
         v.pos.x + scale * (cos * lateral + sin * depth),
         v.pos.y,
@@ -684,6 +725,7 @@ export class Guard {
         0.017 * Math.abs(this.swing) -
         this.load);
     scene.rotation.y = -this.turn * 0.81 + 0.057 * this.weight + ready * (0.31 * this.side + 0.12 * this.weight);
+    if (this.shoulders || this.wind) scene.rotation.y += 0.04 * this.shoulders + 0.16 * this.wind;
     scene.updateMatrixWorld(true);
     this.lead(
       nodes.spine_01,
@@ -691,6 +733,8 @@ export class Guard {
         0.093 * this.weight +
         0.021 * sway +
         0.23 * pivot +
+        0.05 * this.shoulders +
+        0.29 * this.wind +
         ready * (0.23 - 0.39 * this.side - 0.205 * this.weight),
     );
     // Incline slightly over the lower pommel without lowering his pelvis.
@@ -708,9 +752,12 @@ export class Guard {
         0.038 * this.weight -
         0.014 * sway +
         0.62 * pivot -
+        0.09 * this.shoulders -
+        0.45 * this.wind +
+        0.8 * this.eyes -
         ready * (0.23 - 0.08 * this.side - 0.085 * this.weight),
     );
-    if (this.agile) nodes.Head.rotateX(-0.079 - 0.89 * pitch - 0.023 * this.breath);
+    if (this.agile) nodes.Head.rotateX(-0.079 - 0.89 * pitch - 0.023 * this.breath + 0.11 * this.eyes);
     nodes.Head.updateMatrixWorld(true);
   }
   private lead(joint: T.Object3D, angle: number) {
