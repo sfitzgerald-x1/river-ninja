@@ -7,9 +7,10 @@ import { describe, expect, it } from 'vitest';
 import { a2SeamControls, a2Trials, MOTOR_FAILURES, waterTrial } from '../../mechanics/player/waterRuns';
 import { buildAscent } from '../../world/ascent';
 
-/** The `noEntry` crossings per seed today (seam head): seed 1 none; seeds 2, 3, 7, 42 five each (+1 / +3 m from both
- *  banks, +5 m from the west), all just below A2's falls where the bank edge stands 0.5–0.7 m deep. */
-const NO_ENTRY_MAX: Record<number, number> = { 1: 0, 2: 5, 3: 5, 7: 5, 42: 5 };
+/** The `noEntry` crossings per seed: 5 each on seeds 2, 3, 7, 42 at the seam head; 0 with the terrain coder's dry edges
+ *  (9df9d1a); ONE since its curtain rounds (276cd1f / 4c143e8): "falls +3 m, from the west bank" — the widened plunge
+ *  cut put the trial's start 0.54 m deep (0.49 on seed 1, which still runs). Back to 0 with its west-bank fix. */
+const NO_ENTRY_MAX: Record<number, number> = { 1: 0, 2: 1, 3: 1, 7: 1, 42: 1 };
 
 describe('water runs on the assembled ascent (a ratchet on the motor\u2019s open item)', () => {
   for (const seed of [1, 2, 3, 7, 42])
