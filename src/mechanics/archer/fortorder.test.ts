@@ -10,7 +10,7 @@ import { ARCHER_AI } from './archer';
 import { box3,type Vec3 } from '../../core/math';
 import { makeBanditKing,type KingState } from '../bandit';
 import { deliverHit,makeHit } from '../shared/damage';
-import { arena,archerSpawn,at,flatLevel,solid } from './testkit';
+import { arena,archerSpawn,at,flatLevel,solid,factory } from './testkit';
 const F=15, watch=[at(0,1.2,0)], defaults=[at(13.5,10,-12.5),at(-19.5,6,0),at(11.5,7.5,12.5)];
 type King=ReturnType<typeof makeBanditKing>;
 type KingCtl={decideIn:number;setState(s:KingState,n:number):void;disengage(ctx:SimContext):void};
@@ -171,5 +171,98 @@ describe('(3) the engagement alert is the fort\'s and lasts the fight', () => {
     for (let i = 0; i < 720 && a.awareness() !== 'unaware'; i++) step(at(0, 0, -19), ['sneak']);
     console.log(`[stealth] during the fight: searching, not assassinable; after it: ${a.awareness()}`);
     expect(a.awareness()).toBe('unaware');
+  });
+});
+
+describe('the review\'s fourth read', () => {
+  it.each([1, 10, 60])('(1) a post culled MID-DRAW and returned %s ticks later: one release only, the other post\'s', (k) => {
+    const { w, step } = prep();
+    w.alertAll();
+    runTo(() => drawers(w).length === 1, () => step());
+    const [id] = drawers(w);
+    const off = w.archers.find((a) => a.id === id)!;
+    const i0 = w.sim.actors.indexOf(off);
+    w.sim.actors.splice(i0, 1);
+    const n0 = w.releases().length;
+    let i = 0;
+    for (let j = 0; j < k; j++) step(waver(i++));
+    w.sim.actors.splice(i0, 0, off);
+    for (let j = 0; j < 180; j++) step(waver(i++)); // 3 s: less than a gap plus a draw
+    const rel = w.releases().slice(n0).map((e) => e.p.ownerId);
+    console.log(`[cull-draw] back after ${k} ticks: releases ${rel.join(',')}; ${id}'s volley aborts ${off.aborts.volley}`);
+    expect(rel).toHaveLength(1);
+    expect(rel[0]).not.toBe(id);
+  });
+  it.each(['first', 'last'] as const)('(2) a hold the King takes in his update on the expiry tick (he updates %s): no draw starts on the held step', (order) => {
+    const { w, king, step, ctl } = prep({ posts: rangePosts, narrowThird: true });
+    w.alertAll();
+    let i = 0;
+    const tick = () => step(waver(i++));
+    untilExpiry(w, tick);
+    w.sim.actors.splice(w.sim.actors.indexOf(king), 1);
+    if (order === 'first') w.sim.actors.splice(1, 0, king);
+    else w.sim.add(king);
+    const old = king.update.bind(king);
+    king.update = (c) => {
+      old(c);
+      ctl.setState('stun', 6);
+    };
+    tick();
+    expect(king.holdsAllies()).toBe(true);
+    expect(drawers(w)).toHaveLength(0);
+  });
+  it('(3a) a post added after the engagement, blind, takes the engagement\'s SNAPSHOT (not where he is now)', () => {
+    const { w, engage, step } = prep({ extra: ring(), engaged: false });
+    const order = w.sim.actors.indexOf(w.archers[1]);
+    const a = factory(archerSpawn(700, at(-19.5, 6, 0), Math.PI / 2, { fortId: F, groupId: 700, watch: [...watch] }), w.sim.level, { shuriken: w.kit.shuriken });
+    engage();
+    const snap = { ...w.player.pos };
+    step(undefined, ['sneak']);
+    for (let i = 0; i < 40; i++) step(at(1.3, 0, 0.6), ['sneak']);
+    w.sim.actors.splice(order, 0, a);
+    step(undefined, ['sneak']);
+    const st = a as unknown as ArcherCtl;
+    expect(st.seen).toBe(false);
+    expect(a.awareness()).toBe('alert');
+    expect(st.lastKnown?.x).toBeCloseTo(snap.x, 3);
+    expect(st.lastKnown?.z).toBeCloseTo(snap.z, 3);
+  });
+  it('(3b) the whole roster culled across a disengage and a re-engagement: back, they take the NEW engagement\'s snapshot', () => {
+    const { w, king, engage, step, ctl } = prep({ engaged: false, extra: ring() });
+    engage();
+    step();
+    const a = w.archers[0];
+    expect(a.awareness()).toBe('alert');
+    for (const m of w.archers) w.sim.actors.splice(w.sim.actors.indexOf(m), 1);
+    ctl.disengage(w.ctx());
+    step(at(1.3, 0, 0.6), ['sneak']);
+    expect(king.engaged).toBe(false);
+    engage(); // the player is at (1.3, 0.6) now
+    step(undefined, ['sneak']);
+    for (const m of w.archers) w.sim.add(m);
+    step(undefined, ['sneak']);
+    expect(priv(a).seen).toBe(false);
+    expect(priv(a).lastKnown?.x).toBeCloseTo(1.3, 3);
+    expect(priv(a).lastKnown?.z).toBeCloseTo(0.6, 3);
+  });
+  // (3c) DELIBERATE (the lead's ruling): the fort alert changes nothing about the Phase vanish — a vanished player may
+  // assassinate an alert post during the fight exactly as he may any alert light enemy on main (it costs him the charge
+  // and takes him out of the duel). Without the vanish an alert or searching post cannot be assassinated in the fight.
+  it('(3c) during the fight: no assassination of an alert post — unless the player has vanished (the Phase rule, as on main)', () => {
+    const { w, king, engage, step } = prep({ posts: [at(0, 0, 0)], bossAt: at(0, 0, 38), start: at(0, 0, -1.25), face: [0], noWatch: true, engaged: false });
+    const [a] = w.archers;
+    const p = w.player;
+    (p as unknown as { grantAbility(id: 'phase'): void }).grantAbility('phase');
+    engage();
+    step();
+    expect(a.awareness()).toBe('alert');
+    expect(a.canBeAssassinatedBy(p)).toBe(false); // alert, no vanish: no
+    step(undefined, ['ability3'], ['ability3']);
+    expect(p.view().phased).toBe(true);
+    expect(a.canBeAssassinatedBy(p)).toBe(true); // vanished: the Phase rule
+    step(undefined, ['attack'], ['attack']);
+    for (let i = 0; i < 50; i++) step();
+    expect(king.engaged).toBe(true);
+    expect(a.alive()).toBe(false);
   });
 });
