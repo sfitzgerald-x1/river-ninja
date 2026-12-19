@@ -263,6 +263,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     forms.dressForest(walls,level.paths);
+    forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
     // The instanced village bypasses Forms. Its roof courses already reach
     // over the porches; include the tile lip but not the exposed deck.
     for (const s of walls) if (s.tag==='village-roof' || (s.tag==='well' && villageSolid(s))) {

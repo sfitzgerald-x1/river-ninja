@@ -2,6 +2,7 @@
 // Each entry points at the real module once its branch is merged into main; until then a stub.
 // Swapping a stub for the real thing is a small change here.
 import { gatedSearch } from './debugGate';
+import { levelOf } from './runSave';
 import type { BossId, CharacterRenderer, EnemySpawn, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
 import { InkCharacterRenderer } from '../render/characters';
@@ -35,16 +36,15 @@ const landed: Record<string, boolean> = {
   boss: true,
 };
 
-/** Which level the game loads, from the page's query string: the ascent (user, 2026-12-18: "lets make sure we land
- *  ascent and remove the river valley concept"). `?seed=N` picks another seed; `?test` the greybox test range;
- *  `?level=journey` THE JOURNEY (`buildJourney`, a preview: the user's "more forest and villages between the boss
- *  battles" — forest → village → platforming → boss; legs 2 and 3 on the journey layout). Any other stale `?level=…`
- *  from an old link is ignored: the ascent, unchanged. */
+/** Which level the game loads, from the page's query string: THE JOURNEY (`buildJourney`; launch day, the user: "Launch
+ *  the journey as far as it is ready" — the user's "more forest and villages between the boss battles"; arenas not yet
+ *  live stand closed and end the run as a chapter at their door). `?level=ascent` the previous ascent (`buildAscent`);
+ *  `?seed=N` another seed; `?test` the greybox test range. Any other `?level=…` loads the journey. */
 export function chooseLevel(q: URLSearchParams): Level {
   if (q.has('test')) return makeTestLevel();
   const seed = Math.floor(Number(q.get('seed') ?? 1));
   const s = Number.isFinite(seed) && seed > 0 ? seed : 1;
-  return q.get('level') === 'journey' ? buildJourney(s) : buildAscent(s);
+  return levelOf(q) === 'journey' ? buildJourney(s) : buildAscent(s);
 }
 
 /** Test builds: `?bosshp=N` (N ≥ 1) starts every boss with N hit points, so a tester can finish a fight in one blow and
