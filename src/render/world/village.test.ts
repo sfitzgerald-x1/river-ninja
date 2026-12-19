@@ -5,6 +5,7 @@ import { Heightfield } from '../../core/terrain';
 import { journeyStudy } from '../../poc/world-art/journey';
 import { campfires } from './campfire';
 import { homes } from './hamlet';
+import { Forms } from './forms';
 import { Grove } from './grove';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Village } from './village';
@@ -48,6 +49,17 @@ it.each([false,true])('grounds every house, keeps clear eaves and carries each w
       }
     }
     if(!['village-roof','porch','village-fence','broken-bridge','broken-stair','well','waterwheel','run-rock','run-plaster'].includes(s.tag!)) continue;
+    if(s.tag==='porch'&&b.y-a.y>.7) {
+      const piers=kit.meshes.filter(m=>m.name.startsWith('village-facades-'));
+      for(let i=0;i<=8;i++) for(let j=0;j<=8;j++) {
+        ray.ray.origin.set(T.MathUtils.lerp(a.x+.001,b.x-.001,i/8),b.y+.01,T.MathUtils.lerp(a.z+.001,b.z-.001,j/8));
+        ray.ray.direction.set(0,-1,0);
+        const hit=ray.intersectObjects(piers,false)[0];
+        if(!hit) throw new Error(`unsupported abutment at ${ray.ray.origin.toArray()}`);
+        error=Math.max(error,Math.abs(hit.point.y-b.y));tops++;
+      }
+      continue;
+    }
     const key=s.tag==='village-roof' ? level.solids.some(t=>t.group===s.group&&t.tag==='farm-thatch')?'straw':'tiles':s.tag==='waterwheel'?'mill-frame':s.tag;
     const mesh=kit.meshes.find(g=>g.name===`village-${key}`)!;
     const target=new T.Mesh(mesh.geometry,material);target.name=mesh.name;
@@ -83,6 +95,26 @@ it.each([false,true])('grounds every house, keeps clear eaves and carries each w
   }
   expect(error).toBeLessThan(.00001);
   expect(planes).toBe(648);expect(tops).toBeGreaterThan(3800);
+});
+
+it('carries the brook and court crossings on flush boards, with only shallow seams and pegs',()=>{
+  const material=new T.MeshBasicMaterial({side:T.DoubleSide});
+  const ray=new T.Raycaster();ray.ray.direction.set(0,-1,0);
+  for(const [w,d] of [[3.6,6.23],[7.26,13.024],[13.024,4]]) {
+    const f=new Forms();
+    f.solid({id:201,material:'wood',leg:2,tag:'bridge',box:box3(0,0,0,w,.32,d)});
+    const g=f.geometry(),mesh=new T.Mesh(g,material);
+    let error=0;
+    for(let i=0;i<=34;i++) for(let j=0;j<=40;j++) {
+      ray.ray.origin.set(.02+(w-.04)*i/34,1,.02+(d-.04)*j/40);
+      const hit=ray.intersectObject(mesh,false)[0];
+      if(!hit) throw new Error(`unsupported crossing at ${ray.ray.origin.toArray()}`);
+      error=Math.max(error,Math.abs(hit.point.y-.32));
+    }
+    expect(error).toBeLessThan(.013);
+    g.dispose();
+  }
+  material.dispose();
 });
 
 it('keeps the whole kit within 16 draws and 300k triangles including shadows, water and smoke before culling',()=>{

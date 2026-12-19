@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Forms } from './forms';
+import { cutRock } from './boulder';
 
 const ink='#23232b', beam='#4e3832', wood='#83604a', red='#823e28', plaster='#f4eadd',
   shoji='#dfc9aa', stone='#757970', slate='#414e5e', bronze='#395950';
@@ -176,12 +177,56 @@ export class Hamlet extends Forms {
   }
 
   private traverse(rock:boolean) {
-    // One flush face: pressure is painted into its wash, not on a decal.
-    this.box(rock?'#718390':plaster,0,.535,0,1,.79,1);
-    this.box(rock?'#596474':stone,0,.07,0,1,.14,1);
+    if(rock) {
+      // A single cleft shell, including the ends and top. Preserve the fault
+      // lines in B; R/G below carry the continuous local brush coordinates.
+      const face=cutRock(17,9,1.4,61);
+      this.add(face,'#718390',0,0,0,1/17,1/9,1/1.4);
+      face.dispose();
+      return;
+    }
+    this.box(plaster,0,.535,0,1,.79,1);
+    this.box(stone,0,.07,0,1,.14,1);
     this.box(ink,0,.95,0,1,.04,1);
     // Coping joints are flush, not extra colliders or a lip in the run line.
-    for(let j=0;j<36;j++) this.capBox(rock?stone:j%3?slate:'#516276',(j-17.5)/36,.985,0,1/36,.03,1);
+    for(let j=0;j<36;j++) this.capBox(j%3?slate:'#516276',(j-17.5)/36,.985,0,1/36,.03,1);
+  }
+
+  /** The deep ungrouped porch under a washed-out span is a pier, not a
+   * house deck stretched vertically. Keep its cap exactly under the stub. */
+  private abutment() {
+    this.box(ink,0,.389,0,.972,.778,.91);
+    for(let j=0;j<6;j++) {
+      const n=j%2?4:3;
+      for(let i=0;i<n;i++) {
+        const wear=Math.sin(i*5.4+j*2.6);
+        this.box(j<2?'#454c4c':wear<0?'#696e68':'#898577',
+          (i+.5)/n-.5,.13*j+.065,0,1/n-.006,.124,.972+.025*wear);
+      }
+    }
+    this.box(beam,0,.887,0,.93,.226,.78);
+    for(const x of [-.41,-.22,.2,.405]) {
+      this.box(wood,x,.84,0,.087,.27,.93);
+      this.box(ink,x,.891,0,.094,.033,.99);
+    }
+    this.box(beam,0,.963,0,1,.074,1);
+  }
+
+  private brokenSpan() {
+    for(const x of [-.39,0,.39]) this.box(beam,x,.27,0,.13,.54,1);
+    // Planks and pitch seams tile one contact plane. The joists splinter
+    // downwards; nothing intrudes into the leap or kick corridor.
+    this.box(ink,0,.61,0,.989,.14,.998);
+    for(let i=0;i<16;i++) {
+      const z=(i-7.5)/16;
+      this.box([wood,'#806955',beam,'#8c735e','#776153'][i%5],0,.837,z-.001,1,.326,.0605);
+      this.box(ink,0,.97,z+.03025,1,.06,.002);
+      for(const x of [-.392,.392]) this.add(shaft,ink,x,.998,z,.018,.013,.01);
+    }
+    for(const sign of [-1,1]) for(let i=0;i<13;i++) {
+      const x=.07*i-.42,h=.23+.20*Math.sin(3.8*i+.41);
+      this.box(i%2?wood:beam,x,.557-h*.5,sign*.431,.045,h,.117,-.113+.012*i);
+    }
   }
 
   pattern(key:string) {
@@ -190,6 +235,8 @@ export class Hamlet extends Forms {
     else if(homes.includes(key)) { this.homestead(key);w=8;h=4;d=6; }
     else if(key==='straw'||key==='tiles') { this.course(key==='straw');w=9;h=.36;d=7; }
     else if(key==='waterwheel') { this.wheel();w=h=3;d=.8; }
+    else if(key==='abutment') this.abutment();
+    else if(key==='broken-bridge') this.brokenSpan();
     else if(key==='mill-frame') {
       this.box(beam,0,.974,0,1,.052,1);
       for(const s of [-1,1]) {
@@ -221,10 +268,6 @@ export class Hamlet extends Forms {
     } else {
       for(const x of [-.39,.39]) this.box(beam,x,.29,0,.15,.58,1);
       for(let i=0;i<12;i++) this.box(i%3?wood:beam,0,.79,(i-5.5)/12,1,.42,1/12);
-      if(key==='broken-bridge') for(let i=0;i<13;i++) {
-        const x=.07*i-.42,h=.27+.21*Math.sin(3.8*i+.41);
-        for(const sign of [-1,1]) this.box(i%2?wood:beam,x,.59-h*.5,sign*.431,.045,h,.117,-.113+.012*i);
-      }
     }
     const g=this.geometry().scale(1/w,1/h,1/d);
     const {position:p,color:c}=g.attributes;
@@ -237,10 +280,12 @@ export class Hamlet extends Forms {
       g.scale(1,1/g.boundingBox!.max.y,1);
       for(let i=0;i<p.count;i++) c.setXYZW(i,c.getX(i),Math.min(1,p.getY(i)),0,15/255);
     } else if(key==='run-rock'||key==='run-plaster') {
-      // Only the broad face has the shale/plaster finish, never its cap.
-      const face=key==='run-rock'?9:1;
-      for(let i=0;i<p.count;i++) if(Math.round(c.getW(i)*255)===face)
-        c.setXYZW(i,p.getX(i)+.5,p.getY(i),face===9?.5:1,15/255);
+      // Blue .26–.74 encodes the rock's crest and splits; white is plaster.
+      const rock=key==='run-rock';
+      for(let i=0;i<p.count;i++) if(rock||Math.round(c.getW(i)*255)===1) {
+        const crest=c.getZ(i)-.48*c.getY(i);
+        c.setXYZW(i,p.getX(i)+.5,p.getY(i),rock?.42+.31*crest:1,15/255);
+      }
     }
     return g;
   }

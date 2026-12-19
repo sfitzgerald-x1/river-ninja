@@ -10,7 +10,7 @@ import { vines, vineRoutes } from '../../render/world/vines';
 import { Grove } from '../../render/world/grove';
 import { StemBatches } from '../../render/world/stems';
 import { tollCrossing } from '../../render/world/toll';
-import { Village } from '../../render/world/village';
+import { Village, villageDecor, villageSolid } from '../../render/world/village';
 import { bellMarker, FortRites } from '../../render/world/shrine';
 import { SwingGate } from '../../render/world/gate';
 import { isPortalPost } from '../../render/world/portal';
@@ -51,18 +51,24 @@ export function surfaces(level,winter) {
   }
   for(const patch of outcrops(walls)) {
     f.outcropDetail(patch,ground,'bank');add(`scree#${patch[0].id}`,f.geometry());
+    if(patch.some(s=>s.leg===2)) {
+      f.outcropDetail(patch,ground,'chips');add(`chips#${patch[0].id}`,f.geometry());
+    }
   }
   for(const [i,z] of level.zones.entries()) if(z.kind==='climb'&&z.tag!=='vine') {
     f.ladder(z);add(`ladder#${i}`,f.geometry());
   }
+  for(const s of walls) if(s.tag==='run-rock') {
+    f.runCrest(s);add(`run-crest#${s.id}`,f.geometry());
+  }
   const fitted=rockJoints(walls);
-  for(const s of walls) if(s.tag!=='trunk') {
+  for(const s of walls) if(s.tag!=='trunk'&&!villageSolid(s)) {
     f.solid(fitted.get(s)??s,ground);
     if(!add(`${s.tag}#${s.id}`,f.geometry())) throw Error(`missing solid ${s.id}`);
   }
   for(const s of hanging) add(`vine#${s.id}`,vines([s],walls));
   for(const d of level.decor) {
-    if(bellMarker(d)||['grass','reeds','mist','maple','pine','bamboo'].includes(d.kind)) continue;
+    if(villageDecor(d)||bellMarker(d)||['grass','reeds','mist','maple','pine','bamboo'].includes(d.kind)) continue;
     if(d.kind==='blossom') {
       if(d.scale<1.65) continue;
       const trunk=walls.find(s=>s.tag==='trunk'&&Math.abs(s.box.min.x+s.box.max.x-2*d.pos.x)<.004&&Math.abs(s.box.min.z+s.box.max.z-2*d.pos.z)<.004);
@@ -88,10 +94,14 @@ export function surfaces(level,winter) {
     const g=near[slots.indexOf(s.batch)].geometry;
     add(`${s.collidable?'trunk':'stem'}#${i}`,g.clone().applyMatrix4(s.transform));
   }
-  // The fixed ascent doesn't stamp houses. Include both seasonal village
-  // fixtures, using actual packed facades, mill, porches and roof instances.
-  const kit=new Village(journeyStudy(winter),mat,[]),eye=new T.PerspectiveCamera(100,1,.01,500);
-  eye.position.set(0,55,90);eye.lookAt(0,35,0);kit.update(eye,0);
+  // Audit the same stamps the player sees, not a second Forms box at each
+  // house. Retain the seasonal fixture on levels without a hamlet.
+  const village=walls.some(villageSolid)?level:journeyStudy(winter);
+  const kit=new Village(village,mat,[]),eye=new T.PerspectiveCamera(120,1,.01,500);
+  const bounds=new T.Box3();
+  for(const s of village.solids.filter(villageSolid)) bounds.union(s.box);
+  bounds.getCenter(eye.position);eye.position.y=bounds.max.y+100;
+  eye.rotation.x=-Math.PI/2;kit.update(eye,0);
   for(const m of kit.meshes) if(m.name!=='village-shadow') {
     if(m.count!==m.instanceMatrix.count) throw Error(`village fixture culled ${m.name}`);
     for(let i=0;i<m.count;i++) {
