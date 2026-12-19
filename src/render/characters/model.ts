@@ -4,6 +4,7 @@ import type { CharacterKind, NinjaClass } from '../../core/contract';
 import { bandit, empress, ronin } from './regalia';
 import { warlord } from './brute';
 import { masterSwordScale } from './dimensions';
+import { lining, scored } from './fracture';
 import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
 
 export type Costume = NinjaClass | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
@@ -875,7 +876,8 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     const axis: Point = [0, 1, 0];
     if (temple) {
       templeStroke(b);
-      return b.geometry();
+      lining(b);
+      return scored(b.geometry(), joints);
     }
     b.loft(
       ink,
