@@ -493,6 +493,17 @@ describe('the journey: leg 2', () => {
       expect(validateWater(lv, falls)).toEqual([]);
       // THE CURTAIN ON THE ROCK (the user's levitating waterfall): every fall's face on its lip line, no air under the
       // stream's last metres
+      // THE USER's FALL SEEN FROM THE SPUR SHRINE's STEPS (his frame; World Art's three eye points, FOV 37): at least 80 %
+      // of its sheet in view from each (terrain only) — the plunge cut keeps the bank out of the line
+      {
+        const fu = falls.find((q) => Math.hypot(q.lip.x + 44, q.lip.z - 182) < 3)!;
+        expect(fu, "the user's fall at (−44, 28, 182)").toBeTruthy();
+        for (const eye of [[-28.9, 28.58, 177.5], [-29.1, 28.71, 177.7], [-31.2, 29.5, 175.1]] as [number, number, number][]) {
+          const sh = sheetHidden(lv, eye, fu);
+          console.log(`JOURNEY seed ${seed} the user's fall from the steps (${eye.join(', ')}): ${sh.hidden} of ${sh.total} rays hidden`);
+          expect(sh.hidden / sh.total, `the user's fall hidden from (${eye})`).toBeLessThanOrEqual(0.2);
+        }
+      }
       for (const r of lipProblems(lv, falls)) {
         console.log(`JOURNEY seed ${seed} ${r.fall}: face ≤ ${r.face.worst} m (tol ${r.face.tol}) · air ${r.air} m`);
         expect(r.problems).toEqual([]);
