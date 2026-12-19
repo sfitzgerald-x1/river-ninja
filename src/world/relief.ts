@@ -4848,7 +4848,7 @@ export function bypassAnalysis(level: Level, layout: AscentLayout, info: ReliefI
   for (let i = 0; i < n; i++) {
     const x = vx(i);
     const z = vz(i);
-    if (hf.slopeDeg(x, z) <= 50) stand[i] = 1;
+    if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG) stand[i] = 1;
     for (const ri of rivers) {
       const s = ri.surfaceAt(x, z);
       if (s !== null && s - g[i] > 0.8) water[i] = s;
@@ -5373,7 +5373,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   for (let i = 0; i < n; i++) {
     const x = vx(i);
     const z = vz(i);
-    if (hf.slopeDeg(x, z) <= 50) stand[i] = 1;
+    // (STANDABLE = within the motor's walkable limit — core's MAX_WALK_SLOPE_DEG, the slope physics grounds a body on;
+    // steeper terrain is a FACE: slid down, one way, to a lower cell, never stood on or launched from)
+    if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG) stand[i] = 1;
     for (const ri of rivers) {
       const s = ri.surfaceAt(x, z);
       if (s !== null && s - g[i] > 0.8) water[i] = s;
@@ -5384,8 +5386,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     const b = s.box;
     if (b.max.y - b.min.y < 0.3) continue;
     if (s.tag === 'trunk' && !s.climbable) continue; // a trunk you cannot climb is an obstacle, not a launch point
-    // a thin stem (a torii post, a lantern pole: both sides < 1.2 m) is no run-up face and no landing the motor grabs
-    if (!s.climbable && b.max.x - b.min.x < 1.2 && b.max.z - b.min.z < 1.2) continue;
+    // a thin stem (a torii post, a lantern pole: both sides < 0.6 m) is no landing — a top 0.6 m wide is (a body stands
+    // on a 0.6 m parapet: the structures coder measured it)
+    if (!s.climbable && b.max.x - b.min.x < 0.6 && b.max.z - b.min.z < 0.6) continue;
     const cx = (b.min.x + b.max.x) / 2;
     const cz = (b.min.z + b.max.z) / 2;
     const hx = Math.max((b.max.x - b.min.x) / 2, cs / 2 + 0.01);
@@ -5587,7 +5590,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     let trail = '';
     for (let h = 0; h < q.length; h++) {
       const i = q[h];
-      if (!crossAt && beyond(i) && !pathFloor(i)) {
+      // (a crossing is a STAND beyond the line — a standable cell or the water; a face slid onto is no stand: the slide
+      // goes on down, one way, and the cell it ends on is judged)
+      if (!crossAt && beyond(i) && !pathFloor(i) && (stand[i] === 1 || !Number.isNaN(water[i]))) {
         crossAt = [vx(i), vz(i)];
         const tr: string[] = [];
         for (let u = i, m = 0; u >= 0 && m < 16; u = parent[u], m++) tr.push(`(${vx(u)},${vz(u)} ${g[u].toFixed(1)}${['', ' rock', ' perch', ' seal'][kind[u]]}${Number.isNaN(water[u]) ? '' : ' w'})`);
