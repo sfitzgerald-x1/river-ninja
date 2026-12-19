@@ -129,3 +129,23 @@ describe('a skipped fort loses its whole garrison (design walk)', () => {
     expect(level.spawns.enemies.map((e) => e.id)).toEqual(before);
   });
 });
+
+describe('a closed (seal-only) fort', () => {
+  it('offers bossN outside its shut door and no arenaN', () => {
+    const level = buildRiverValley();
+    const f0 = level.forts[0];
+    const door = f0.gate ?? f0.entrances[0];
+    if (!door) return;
+    // stand the first fort in for a journey's closed arena: no gate, no entrances, its shut door is seal[0]
+    level.forts[0] = { ...f0, gate: undefined, entrances: [], seal: [door, ...(f0.seal ?? [])], bossSpawnId: -1 };
+    const phys = new PhysicsWorld(level);
+    const secs = debugSections(level, phys);
+    const boss = secs.find((s) => s.id === 'boss1');
+    expect(boss).toBeDefined();
+    expect(secs.some((s) => s.id === 'arena1')).toBe(false);
+    const c = { x: (door.min.x + door.max.x) / 2, z: (door.min.z + door.max.z) / 2 };
+    const d = Math.hypot(boss!.pos.x - c.x, boss!.pos.z - c.z);
+    expect(d).toBeGreaterThan(6);
+    expect(d).toBeLessThan(10);
+  });
+});

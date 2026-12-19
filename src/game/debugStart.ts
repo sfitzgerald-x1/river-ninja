@@ -50,7 +50,12 @@ export function debugSections(level: Level, probe: GroundProbe): DebugSection[] 
   }
   level.forts.forEach((f, i) => {
     const court = center(f.courtyard);
-    const door = f.gate ? center(f.gate) : f.entrances[0] ? center(f.entrances[0]) : null;
+    // A closed ("seal-only") fort has no gate and no entrances: its shut door is its first seal. It gets only `bossN`,
+    // standing outside that door (where the chapter end triggers); no `arenaN`, which would drop the player inside an
+    // empty, sealed court.
+    const closed = !f.gate && !f.entrances[0];
+    const doorBox = f.gate ?? f.entrances[0] ?? f.seal?.[0];
+    const door = doorBox ? center(doorBox) : null;
     if (!door) return;
     let ox = door.x - court.x;
     let oz = door.z - court.z;
@@ -61,6 +66,7 @@ export function debugSections(level: Level, probe: GroundProbe): DebugSection[] 
     const inside = groundAt(probe, door.x - ox * 6, door.z - oz * 6, f.courtyard.min.y);
     const facing = (p: Vec3) => yawOf({ x: court.x - p.x, y: 0, z: court.z - p.z });
     out.push({ id: `boss${i + 1}`, name: `${f.name}: outside the gate`, pos: outside, yaw: facing(outside), fortsBefore: i });
+    if (closed) return;
     out.push({ id: `arena${i + 1}`, name: `${f.name}: inside the arena`, pos: inside, yaw: facing(inside), fortsBefore: i });
   });
   for (const c of level.checkpoints) {
