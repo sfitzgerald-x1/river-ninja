@@ -98,6 +98,8 @@ export class Squad {
   private get actorsRef(): readonly unknown[] | null {
     return this.ctxRef ? this.ctxRef.actors : null;
   }
+  /** Projectiles still in flight from members that DIED (their own listeners are gone): cut at the next stand-down. */
+  readonly orphans: { alive(): boolean; cut?: () => void; isStuck?: () => boolean }[] = [];
   /** The step the mixed-squad read is cached for (NaN: none). */
   private readAt = NaN;
   private othersRest = true;
@@ -143,6 +145,8 @@ export class Squad {
    * survivors can lie in wait again). Tokens are released by each member as it stands down.
    */
   standDown(): void {
+    for (const p of this.orphans) if (p.alive() && !p.isStuck?.()) p.cut?.();
+    this.orphans.length = 0;
     this.center = null;
     this.centerTime = -Infinity;
     this.centerRank = -1;
