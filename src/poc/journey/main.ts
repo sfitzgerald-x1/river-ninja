@@ -1,0 +1,131 @@
+// POC: THE JOURNEY — leg 2's structures (DRAFT for the lead's rulings) on the terrain coder's leg 2 ground: the forest gate,
+// the pond camp, the ford's stepping stones and its ambush, the hamlet (six houses, the barn, the mill, the well, the brook
+// bridge, the shrine at its gate), the road north, the washed-out cliff road (placeholder gap), the spur stair, its shrine
+// and the court bridge. Drawn by the real ink renderer (World Art's journey kit draws the hamlet's tags).
+// ?view=hamlet-eye | hamlet-above | ford | cliff | pond | spur  ·  ?seed=N  ·  ?grey=1  ·  ?face=1 (the gap's placeholder face)
+// Keys: 1–6 the views · WASD + mouse fly (Shift fast, Space / C up / down) · G greybox · H hide this panel.
+import * as THREE from 'three';
+import { FlyCamera } from '../../core/camera';
+import { pocOverlay } from '../../core/canvas';
+import type { CharacterView } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
+import { emptyInput, Input } from '../../core/input';
+import { Sim } from '../../core/sim';
+import { createStage } from '../../core/three';
+import { createNinja } from '../../mechanics/enemies';
+import { createCombatKit } from '../../mechanics/combat';
+import { spawnEnemies } from '../../mechanics/shared/enemy';
+import { InkCharacterRenderer } from '../../render/characters';
+import { InkPost } from '../../render/ink';
+import { InkWorldRenderer } from '../../render/world';
+import { composeLeg2 } from '../../world/journey';
+
+const params = new URLSearchParams(location.search);
+const seed = Number(params.get('seed') ?? 1) || 1;
+const stage = createStage();
+const t0 = performance.now();
+const C = composeLeg2(seed, { gap: { length: 14, face: params.get('face') === '1' } });
+const buildMs = performance.now() - t0;
+const level = C.level;
+
+/** The frames for the captain (camera position → look-at point). */
+const VIEWS: Record<string, { name: string; from: [number, number, number]; at: [number, number, number] }> = {
+  'hamlet-eye': { name: 'the hamlet from the road, eye height (the shrine at the gate)', from: [15.2, 25.1, 82.5], at: [30, 25.0, 106] },
+  'hamlet-above': { name: 'the hamlet from above (yard, paddies, mill brook)', from: [-14, 62, 62], at: [26, 23.5, 104] },
+  ford: { name: 'the ford, its stepping stones and the ambush stretch', from: [-1, 31, 29], at: [-15, 20.5, 44] },
+  cliff: { name: 'the washed-out cliff road (placeholder gap), the spur beyond', from: [-27.6, 26.1, 153.5], at: [-32.2, 24.2, 172] },
+  pond: { name: 'the pond camp by the falls', from: [-48, 26, -36], at: [-68, 22, -52] },
+  spur: { name: 'the spur stair, its shrine and the court bridge', from: [-40, 35, 170], at: [-24, 29.5, 196] },
+};
+const viewKeys = Object.keys(VIEWS);
+let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : 'hamlet-eye';
+
+const sim = new Sim(level);
+const kit = createCombatKit();
+spawnEnemies({ ...level, spawns: { ...level.spawns, enemies: level.spawns.enemies.filter((e) => e.leg === 2 && e.id >= 2000) } }, { ninja: createNinja }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+sim.player = null;
+for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
+
+const ink = stage.scene;
+const grey = new THREE.Scene();
+const inkWorld = new InkWorldRenderer();
+inkWorld.init(level, ink, stage.renderer);
+const greyWorld = new GreyboxWorld();
+greyWorld.init(level, grey, stage.renderer);
+const inkChars = new InkCharacterRenderer();
+inkChars.init(ink);
+const greyChars = new GreyboxCharacters();
+greyChars.init(grey);
+const post = new InkPost();
+stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
+let greybox = params.get('grey') === '1';
+
+const fly = new FlyCamera();
+function setView(k: string): void {
+  view = k;
+  const v = VIEWS[k];
+  const [x, y, z] = v.from;
+  const dx = v.at[0] - x;
+  const dy = v.at[1] - y;
+  const dz = v.at[2] - z;
+  fly.position = { x, y, z };
+  fly.yaw = Math.atan2(dx, dz);
+  fly.pitch = Math.atan2(dy, Math.hypot(dx, dz));
+  fly.fly({ x: 0, y: 0 }, 0, 0);
+}
+setView(view);
+
+const { before, after } = C.counts;
+const panel = pocOverlay('River Ninja · The journey, leg 2 (draft)', [
+  `seed ${seed} · built in ${buildMs.toFixed(0)} ms (relief + water + planting + structures)`,
+  `leg 2: solids ${before.solids} → ${after.solids} (+${C.structures.solids.length} structures, −${C.applied.removed.trunks} trunks) · zones ${before.zones} → ${after.zones} · decor ${before.decor} → ${after.decor}`,
+  `squads: ${C.structures.squads.map((s) => `${s.key} ${s.members.map((m) => m.class ?? 'blade').join('+')}`).join(' · ')}`,
+  `shrines: ${C.structures.checks.shrines.map((s) => s.name).join(', ')}`,
+  `<b>1–6</b> views: ${viewKeys.map((k, i) => `${i + 1} ${k}`).join(' · ')}`,
+  '<b>WASD</b> + mouse: fly (Shift fast, Space / C up / down) · <b>G</b> greybox',
+  `<span id="jv">${VIEWS[view].name}</span>`,
+]);
+const label = panel.querySelector('#jv') as HTMLElement;
+
+const input = new Input(stage.canvas);
+window.addEventListener('keydown', (e) => {
+  const n = Number(e.key);
+  if (n >= 1 && n <= viewKeys.length) {
+    setView(viewKeys[n - 1]);
+    label.textContent = VIEWS[view].name;
+  }
+  if (e.code === 'KeyG') greybox = !greybox;
+});
+
+let last = performance.now();
+let acc = 0;
+const frame = (now: number) => {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  acc += dt;
+  while (acc >= FIXED_DT) {
+    sim.step(emptyInput(), FIXED_DT);
+    acc -= FIXED_DT;
+  }
+  const i = input.sample(dt);
+  const look = input.takeLook(dt);
+  fly.look(look.x, look.y);
+  const up = (i.down.jump ? 1 : 0) - (i.down.sneak ? 1 : 0);
+  fly.fly(i.move, up, dt, i.down.dodge || i.down.sprint);
+  stage.applyCamera(fly);
+  const views: CharacterView[] = sim.actors.map((a) => a.view());
+  const t = sim.time;
+  if (greybox) {
+    greyChars.sync(views);
+    greyWorld.update();
+    stage.renderer.render(grey, stage.camera);
+  } else {
+    inkChars.sync(views, dt, t);
+    inkWorld.update(stage.camera, t, dt);
+    post.render(stage.renderer, ink, stage.camera, t);
+  }
+  stage.beginOverlay();
+  requestAnimationFrame(frame);
+};
+requestAnimationFrame(frame);
