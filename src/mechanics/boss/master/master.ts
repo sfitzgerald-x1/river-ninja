@@ -207,6 +207,16 @@ export const MASTER_AI = {
   roarRadius: 4.5,
   leashTime: 6,
   giveGround: 7, // m he keeps from a berserk player
+  /** (M1, the Lead's ruling on Berserk at double rate) inside giveGround of a Berserk player he breaks off at this fraction
+   *  of his run speed (was 0.55: a sprinting player stayed on him and the doubled rate traded freely into his neutral) */
+  giveGroundSpeed: 1,
+  /** the directions he tries, off straight away from the player (radians): the first that INCREASES his distance on
+   *  valid footing (no solid, drop or fire — his own included) inside his court; none → cornered */
+  giveGroundFan: [0, 0.5, -0.5, 1.0, -1.0, 1.4, -1.4] as readonly number[],
+  /** (M1 review) CORNERED: he takes ONE clear tangent (the side with more room) and holds it ≥ cornerHold s, re-picking
+   *  only after cornerBlock s blocked — no jitter between circling sides */
+  cornerHold: 0.5,
+  cornerBlock: 0.2,
   minHitSpacing: 0.25, // s: no two damaging hits on the player closer than this (any source)
   shadowStrikeWindow: 0.35, // s after the player stops being phased during which a hit is "the shadow strike"
 } as const;
@@ -255,6 +265,8 @@ export interface MasterDebug {
   counterHits: number;
   counterArmed: boolean;
   berserkAnswer: boolean;
+  /** (M1) giving ground from a Berserk player and no direction increases his distance */
+  cornered: boolean;
   lostPlayer: boolean;
   fireCoverage: number;
   firePatches: number;
@@ -266,6 +278,16 @@ export interface MasterDebug {
   cooldowns: { fire: number; rush: number; step: number };
   rushLine: { a: Vec3; b: Vec3 } | null;
   chainCut: number;
+}
+
+/** Berserk as it is AT A HIT'S IMPACT: combat's own ability state (`hud().abilities`, Berserk's `active` seconds), not
+ *  `view().berserk` — the player publishes the view only after combat's update, so for a sword hit resolved inside that
+ *  update the view is one tick stale (false on the tick Berserk starts, true on the tick it ends). Falls back to the
+ *  view for a player without a HUD. */
+function berserkLive(p: Actor): boolean {
+  const h = (p as unknown as { hud?(): { abilities?: { id: string; active?: number }[] } }).hud?.();
+  if (h?.abilities) return (h.abilities.find((a) => a.id === 'berserk')?.active ?? 0) > 0;
+  return (p.view() as { berserk?: boolean }).berserk === true;
 }
 
 export class ShogunMaster implements BossActor {
@@ -337,6 +359,12 @@ export class ShogunMaster implements BossActor {
   private launched: ProjectileLike[] = [];
   private phasedUntil = -Infinity; // a hit before this is the shadow strike (no poise)
   private berserk = false;
+  private cornered = false;
+  private cornerDir: number | null = null;
+  private cornerHoldUntil = 0;
+  private cornerBlocked = 0;
+  /** (test hook) M1 switched off — main's give-ground (0.55 × run speed, straight away) and no wind-up abandon */
+  static m1Off = false;
   private lastPlayerDamage = -Infinity;
 
   // attacks
@@ -514,6 +542,7 @@ export class ShogunMaster implements BossActor {
       counterHits: this.counterHits.length,
       counterArmed: this.counterAllowed(),
       berserkAnswer: this.berserk && this.engaged,
+      cornered: this.cornered,
       lostPlayer: this.lost,
       fireCoverage: fire && this.lastCtx ? fire.coverage(this.arenaRect(), 'enemy') : 0,
       firePatches: this.firePatches.length,
@@ -763,8 +792,10 @@ export class ShogunMaster implements BossActor {
     if (light && !staggered) {
       this.counterHits = this.counterHits.filter((t) => ctx.time - t <= M.counter.within + 1e-9);
       this.counterHits.push(ctx.time);
-      const berserkNow = ctx.player?.view().berserk === true; // the LIVE flag (it may have started this very step)
-      if (this.counterHits.length >= M.counter.lightHits && this.counterAllowed() && !this.berserk && !berserkNow) {
+      const berserkNow = !!ctx.player && berserkLive(ctx.player); // the LIVE state at impact (it may have started this very tick)
+      // (no counter into a Berserk: decided by the live state at impact alone — his perceived flag is a tick behind on the
+      // tick it ends)
+      if (this.counterHits.length >= M.counter.lightHits && this.counterAllowed() && !berserkNow) {
         this.counterHits = [];
         this.startCounter(ctx);
       }
@@ -980,6 +1011,17 @@ export class ShogunMaster implements BossActor {
     this.frame++;
     if (this.frame % 6 === 0 && this.presence >= 1 && this.grounded && (this.state === 'idle' || this.state === 'recover' || this.state === 'return' || this.state === 'waiting') && this.spotOk(ctx, this.pos, ctx.player ?? undefined)) this.lastValid = { ...this.pos };
     this.perceive(ctx);
+    if (!this.berserk) {
+      this.cornered = false;
+      this.cornerDir = null;
+    }
+    // (M1) a Berserk player within giveGround: a melee WIND-UP he had started is abandoned (it could not hurt him: hits
+    // on a Berserk player deflect) and he breaks off; an attack in its active frames runs out, and his fire cast — his
+    // answer from range — goes on
+    if (!ShogunMaster.m1Off && this.berserk && !this.lost && this.engaged && ctx.player && distXZ(this.pos, ctx.player.pos) < MASTER_AI.giveGround && (this.state === 'chainWindup' || this.state === 'counterWindup' || this.state === 'rushWindup' || this.state === 'antiAirWindup')) {
+      this.cancelAttack(ctx);
+      this.setState('idle');
+    }
     // bolt notices of this step (or the player's update just before it), with the current context
     if (this.boltNotices.length) {
       const ns = this.boltNotices;
@@ -1021,6 +1063,9 @@ export class ShogunMaster implements BossActor {
     const st = stealthOf(p);
     const wasLost = this.lost;
     this.lost = this.engaged && !!st.phased;
+    // (M1 review) he cannot see the rage of a player he has LOST: while lost the Berserk rule does nothing at all — no
+    // retreat, no wind-up cancel (nothing of it reads the hidden player's position)
+    if (this.lost) this.berserk = false;
     if (this.lost) this.phasedUntil = ctx.time + MASTER_AI.shadowStrikeWindow;
     if (wasLost && !this.lost) this.lostRushDone = false;
     if (st.untargetable || st.phased) return;
@@ -1697,7 +1742,7 @@ export class ShogunMaster implements BossActor {
     }
     // BERSERK: he gives ground and circles; from phase 2 he casts — he feeds no hits into invincibility
     if (this.berserk) {
-      if (d < MASTER_AI.giveGround) this.moveAway(ctx, tp, M.runSpeed * 0.55);
+      if (d < MASTER_AI.giveGround) this.giveGround(ctx, tp);
       else this.circle(ctx, tp);
       if (this.phase >= 2 && this.fireCd <= 0 && this.cooldown <= 0 && this.grounded && this.seen) this.startFire(ctx);
       return;
@@ -1825,7 +1870,9 @@ export class ShogunMaster implements BossActor {
     // B (iii) DASH-IN: from his dash band a crouch tell and a dash that ends at his chain range — instead of walking in.
     // Like a walked-in commit, a dash-in commit OPENS with a feint at the same seeded roll (MASTER_AI.tempoFeint, 25 %):
     // a half-step in with no tell, the real chain queued after it (startFeint) — the dash then waits for the next commit
-    if (ready && this.dashCd <= 0 && d >= MASTER_AI.foot.dash.from[0] && d <= MASTER_AI.foot.dash.from[1]) {
+    // (M1 on the footwork) no NEW dash-in at a player he sees Berserk: he breaks off instead; a committed dash, step or
+    // recovery is not cut short (only wind-ups are abandoned)
+    if (ready && !this.berserk && this.dashCd <= 0 && d >= MASTER_AI.foot.dash.from[0] && d <= MASTER_AI.foot.dash.from[1]) {
       if (ctx.time >= this.feintUntil && this.feintFollowAt < 0 && this.feintAdmissible(ctx, p) && this.rng.chance(MASTER_AI.tempoFeint)) {
         this.startFeint(ctx);
         return;
@@ -1881,6 +1928,77 @@ export class ShogunMaster implements BossActor {
     if (this.phase >= 2 && this.fireCd <= 0 && this.rng.chance(0.02)) this.startFire(ctx);
   }
 
+  /** (M1) He breaks off from a Berserk player at full run speed: straight away, else the nearest direction of the fan
+   *  that increases his distance on valid footing inside his court (never through fire, his own included). With none he is
+   *  CORNERED: he takes one clear tangent (the side with more room) and holds it ≥ cornerHold s, re-picking only after
+   *  cornerBlock s blocked; with no clear tangent either he circles. */
+  private giveGround(ctx: SimContext, from: Vec3): void {
+    if (ShogunMaster.m1Off) {
+      this.moveAway(ctx, from, M.runSpeed * 0.55);
+      return;
+    }
+    const run = M.runSpeed * MASTER_AI.giveGroundSpeed;
+    const along = (a: number, len = 2) => ({ x: this.pos.x + Math.sin(a) * len, y: this.pos.y, z: this.pos.z + Math.cos(a) * len });
+    const clear = (g: Vec3) => this.inArena(g) && this.footOk(ctx, g);
+    const d0 = distXZ(this.pos, from);
+    const away = Math.atan2(this.pos.x - from.x, this.pos.z - from.z);
+    let escape: Vec3 | null = null;
+    for (const off of MASTER_AI.giveGroundFan) {
+      const g = along(away + off);
+      if (distXZ(g, from) > d0 + 0.05 && clear(g)) {
+        escape = g;
+        break;
+      }
+    }
+    if (this.cornerDir !== null) {
+      // holding a tangent: keep it until the hold is out AND an escape exists; re-pick only when blocked cornerBlock s
+      const g = along(this.cornerDir);
+      if (clear(g)) {
+        this.cornerBlocked = 0;
+        if (this.clock < this.cornerHoldUntil || !escape) {
+          this.cornered = true;
+          this.moveTo(ctx, g, run, 0.3);
+          return;
+        }
+        this.cornerDir = null;
+      } else {
+        this.cornerBlocked += ctx.dt;
+        if (this.cornerBlocked < MASTER_AI.cornerBlock) {
+          this.cornered = true;
+          this.wish = { x: 0, z: 0 };
+          return;
+        }
+        this.cornerDir = null;
+      }
+    }
+    if (escape) {
+      this.cornered = false;
+      this.moveTo(ctx, escape, run, 0.3);
+      return;
+    }
+    // cornered: on each side the most tangential clear heading (90°, 112°, 135°, 157° off straight away — in a true
+    // corner the way out runs ALONG a wall), and of the two the one with more room (probed at 2 and 4 m)
+    this.cornered = true;
+    const room = (a: number) => (clear(along(a)) ? 1 + (clear(along(a, 4)) ? 1 : 0) : 0);
+    const side = (sgn: number): number | null => {
+      for (const k of [0, 1, 2, 3]) {
+        const a = away + sgn * (Math.PI / 2 + (k * Math.PI) / 8);
+        if (room(a) > 0) return a;
+      }
+      return null;
+    };
+    const l = side(1);
+    const r = side(-1);
+    const pick = l === null ? r : r === null ? l : room(l) >= room(r) ? l : r;
+    if (pick === null) {
+      this.circle(ctx, from);
+      return;
+    }
+    this.cornerDir = pick;
+    this.cornerHoldUntil = this.clock + MASTER_AI.cornerHold;
+    this.cornerBlocked = 0;
+    this.moveTo(ctx, along(pick), run, 0.3);
+  }
   private moveAway(ctx: SimContext, from: Vec3, speed: number): void {
     const d = distXZ(this.pos, from) || 1;
     const goal = { x: this.pos.x + ((this.pos.x - from.x) / d) * 2, y: this.pos.y, z: this.pos.z + ((this.pos.z - from.z) / d) * 2 };
