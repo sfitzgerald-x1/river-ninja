@@ -12,6 +12,7 @@ import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import { horizonCrown, plantGeometry, type Plant } from './trees';
+import { GroundCover } from './groundCover';
 import { fanBrush } from './foliage';
 import { screenPlant } from './thicket';
 import { frost, snowBand } from './snow';
@@ -71,6 +72,7 @@ function drape(template: T.BufferGeometry, transforms: T.Matrix4[], center: T.Ve
       p.y = support + (p.y - m.elements[13]);
       p.sub(center);
       pos.setXYZ(i * local.count + j, p.x, p.y, p.z);
+      g.attributes.bladeHeight.setX(i*local.count+j,local.getY(j)*m.elements[5]);
     }
   }
   g.computeVertexNormals();
@@ -109,6 +111,11 @@ class Stand {
         // share the material; the UV gutter still selects the bark brush.
         const wash=this.kind==='blossom'?1:this.kind==='maple'?2:0;
         g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(g.attributes.position.count).fill(wash),1));
+        if(small(this.kind)) {
+          const p=g.attributes.position, height=new Float32Array(p.count);
+          for(let j=0;j<p.count;j++) height[j]=p.getY(j);
+          g.setAttribute('bladeHeight',new T.BufferAttribute(height,1));
+        }
         templates.set(name,g);
       }
       const template = templates.get(name)!;
@@ -124,7 +131,7 @@ class Stand {
       return mesh;
     };
     this.near = make(true); this.far = make(false);
-    if(small(this.kind)||this.kind==='bamboo'||this.kind==='thicket') sight?.instances(this.near,this.transforms.filter(m=>!this.backed.has(m)));
+    if(this.kind==='bamboo'||this.kind==='thicket') sight?.instances(this.near,this.transforms.filter(m=>!this.backed.has(m)));
     return [this.near, this.far];
   }
 
@@ -168,7 +175,7 @@ class Stand {
     }
     const sphere=mesh.boundingSphere!;
     sphere.center.set(x0,y0,z0);
-    sphere.radius=radius;
+    sphere.radius=radius+(small(this.kind) ? .82 : 0);
     mesh.instanceMatrix.needsUpdate = true;
   }
 }
@@ -204,6 +211,7 @@ export class Grove {
   readonly canes: CaneSpring[] = [];
   private readonly bambooStands=new StandRange(190);
   private readonly undergrowth=new StandRange(64);
+  private cover?:GroundCover;
   private readonly springs=new Range<CaneSpring>(130);
   private readonly visibleStems=new Range<Stem>(forestReach);
   private readonly crowns=new Range<Crown>(forestReach);
@@ -364,7 +372,8 @@ export class Grove {
     // in a snow level. One owner per stamp; the whole grove retires together.
     const winter=!!snowBand(level.backdrop);
     const surface=(kind:Plant)=>kind==='bamboo' ? 'bamboo' :
-      winter && (kind==='pine'||kind==='cedar'||kind==='sasa') ? 'needles' :
+      small(kind) ? winter&&kind==='sasa' ? 'frostedCover' : 'cover' :
+      winter && (kind==='pine'||kind==='cedar') ? 'needles' :
       kind==='blossom'||maple(kind) ? 'blossom' : 'green';
     const materials = new Map<ReturnType<typeof surface>, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     let green:T.Texture|undefined;
@@ -373,7 +382,14 @@ export class Grove {
       if (!materials.has(key)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
         if(key==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
-        if(key==='bamboo'||key==='needles') frost(material,level.backdrop);
+        if(key==='cover'||key==='frostedCover') {
+          if(!this.cover) {
+            const cover=this.cover=new GroundCover(terrain);
+            material.addEventListener('dispose',()=>cover.pressure.dispose());
+          }
+          this.cover.bind(material);
+        }
+        if(key==='bamboo'||key==='needles'||key==='frostedCover') frost(material,level.backdrop);
         if(key!=='blossom' && green) material.map=green;
         else {
           const stamp=fanBrush(key==='blossom');
@@ -432,6 +448,7 @@ export class Grove {
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
     const horizonDistance=this.horizonDistance;
     let bending = false;
+    this.cover?.update(eye,dt,actors);
     this.springs.pick(eye);
     if (dt > 0) for (let i=0; i<this.springs.count; i++) {
       if (this.springs.nearby[i].update(actors,dt,simDt)) bending = true;

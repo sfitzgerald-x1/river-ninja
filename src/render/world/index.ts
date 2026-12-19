@@ -145,7 +145,10 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
     for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
-      batch(patch,f=>f.markProp(()=>f.litter(patch.leaves,true)),true);
+      batch(patch,f=>{
+        if(patch.tall) f.markProp(()=>f.litter(patch.leaves,true));
+        else f.litter(patch.leaves,true);
+      },true);
     for(const patch of outcrops(walls)) {
       // The skirt is part of the rock silhouette even beyond detail range.
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'bank'));
