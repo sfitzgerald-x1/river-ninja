@@ -206,10 +206,15 @@ describe('B-RESUME.2 C: the master\u2019s retire', () => {
     v.master.notice(v.ctx(), { ...v.player.pos }, 'boss');
     v.run(1.5);
     const pre = handlers(v.sim);
-    for (let k = 0; k < 40 && v.master.alive(); k++) {
+    // (the stages: two pools, the kneel's cap, ×0.5 outside an opening — and his stage-2 counter would kill a player who
+    // stands and lands light hits: the player is immune for the kill only)
+    const realHit = (v.player as unknown as { receiveHit: unknown }).receiveHit;
+    (v.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false });
+    for (let k = 0; k < 160 && v.master.alive(); k++) {
       hurt(v, v.master, 60);
       v.run(0.3);
     }
+    (v.player as unknown as { receiveHit: unknown }).receiveHit = realHit;
     expect(v.master.alive()).toBe(false);
     expect(pre - handlers(v.sim)).toBe(own2); // his death path dropped every handler of his
     n = v.log.length;

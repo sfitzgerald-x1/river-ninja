@@ -91,7 +91,7 @@ describe('B-RESUME: the Shogun master when the player dies and resumes 150 m awa
     const d = m.debug();
     console.log(`[resume] master before death hp ${before.hp} bolts ${before.bolts} fire ${before.fire} · after: hp ${m.hp()} state ${d.state} phase ${d.phase} lost ${d.lostPlayer} fire ${hisFire(w)} bolts ${hisBolts(w)} gate closed ${w.gates.isClosed(7)} · disengaged ${w.count('bossDisengaged', diedAt)} hits on player after resume ${w.log.filter((e) => e.type === 'playerDamaged' && e.t > resumedAt).length}`);
     expect(w.count('bossDisengaged', diedAt)).toBe(1);
-    expect(m.hp()).toBe(M.hp);
+    expect(m.hp()).toBe(m.maxHp()); // (the stages: full = stage 1's pool)
     expect(d.phase).toBe(1);
     expect(d.lostPlayer).toBe(false);
     expect((m as unknown as { latched: boolean }).latched).toBe(false);
@@ -115,10 +115,15 @@ describe('B-RESUME: the Shogun master when the player dies and resumes 150 m awa
     const m = w.master;
     w.master.notice(w.ctx(), { ...w.player.pos }, 'boss');
     w.run(1.5);
-    for (let k = 0; k < 40 && m.alive(); k++) {
+    // (the stages: two pools, the kneel's cap, ×0.5 outside an opening in stage 2 — and his counter, live in stage 2, would
+    // kill a player who stands and lands light hits: the player is immune for the kill only)
+    const real = (w.player as unknown as { receiveHit: unknown }).receiveHit;
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false });
+    for (let k = 0; k < 160 && m.alive(); k++) {
       hurtHim(w, 60);
       w.run(0.3);
     }
+    (w.player as unknown as { receiveHit: unknown }).receiveHit = real;
     expect(m.alive()).toBe(false);
     expect(w.count('bossDefeated')).toBe(1);
     kill(w);

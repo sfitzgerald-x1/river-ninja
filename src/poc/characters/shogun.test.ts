@@ -1148,13 +1148,13 @@ it.skipIf(!('stages' in MASTER_AI)).each([30, 60, 144])(
     w.master.debugSetPhase(w.ctx(), 3);
     const hilt = () => new Vector3().setFromMatrixPosition(rig.parts.sword.matrixWorld);
     let tick = 0,
+      told = false,
       rushed = false;
-    for (let frame = 0; frame < 5 * hz; frame++) {
+    for (let frame = 0; frame < 6 * hz; frame++) {
       while (tick < Math.floor((frame * 60) / hz)) {
-        if (tick === 240) {
-          w.player.pos.z = 0;
-          expect(w.master.debugStartAttack('rush', w.ctx())).toBe(true);
-        }
+        // Close to the six-metre rush lane during the post-roar truce.
+        // Let the live AI choose its first attack when the lock expires.
+        if (tick === 240) w.player.pos.z = w.master.pos.z - 6;
         w.step();
         tick++;
       }
@@ -1162,12 +1162,16 @@ it.skipIf(!('stages' in MASTER_AI)).each([30, 60, 144])(
         t = frame / hz;
       const previous = hilt();
       rig.pose(v, dt, dt, 1 + t);
-      // On the flip tick the old animation can still be visible. VFX
-      // schedules its burst from that tick, not the following stagger.
+      // Time the plates from the break itself, including frame zero.
       expect(v.armourCracked).toBe(true);
       expect(rig.guard!.fractureTime).toBeCloseTo(Math.min(t, 2.5), 6);
-      if (tick > 240 && v.anim === 'windup' && v.telegraph === 'rush') {
+      if (!told && v.anim === 'windup' && v.telegraph === 'rush') {
+        expect(t).toBeGreaterThanOrEqual(4.7); // 2.5 s kneel + 1.2 s roar + 1 s truce
         expect(hilt().distanceTo(previous)).toBeLessThan(0.02);
+        told = true;
+      }
+      if (v.anim === 'rush') {
+        expect(told).toBe(true);
         rushed = true;
         break;
       }
