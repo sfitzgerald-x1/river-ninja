@@ -73,11 +73,10 @@ it('follows the attacker live, ends with its death, and falls back to the event 
   a.pos = v3(0, 0, -6); tells.update(0.05, [player, a]); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(0); // teleported into view
   a.pos = v3(0, 0, 22); bus.emit('hit', { attackerId: 1, targetId: 5, killed: true } as never);
   tells.update(0.05, [player, a]); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(0);
-  const old = setup();
-  const b = { id: 7, kind: 'shogun', pos: v3(0, 0, 22), hp: 30 } as CharacterView; // the legacy shogun never shows `telegraph`
-  old.tell(7, b.pos, 'slam', 0.6);
-  old.tells.update(0.5, [player, b]); old.tells.layout(W, H, chase(), player); expect(old.tells.marks[0].alpha).toBe(1);
-  old.tells.update(0.1 + EXPIRE_FADE, [player, b]); old.tells.layout(W, H, chase(), player); expect(old.tells.shown).toBe(0);
+  const lost = setup(); // an attacker with no view at all: the event's own duration
+  lost.tell(7, v3(0, 0, 22), 'slam', 0.6);
+  lost.tells.update(0.5, [player]); lost.tells.layout(W, H, chase(), player); expect(lost.tells.marks[0].alpha).toBe(1);
+  lost.tells.update(0.1 + EXPIRE_FADE, [player]); lost.tells.layout(W, H, chase(), player); expect(lost.tells.shown).toBe(0);
 });
 
 it('never raises a mark for a wind-up a hit cancelled between updates (Sol: it rose after the hit)', () => {
@@ -89,6 +88,18 @@ it('never raises a mark for a wind-up a hit cancelled between updates (Sol: it r
   // A mark is never drawn between the event and its first update either.
   const b = setup(); const e = enemy(6, v3(0, 0, 22), 'shoot');
   b.tell(6, e.pos); b.tells.layout(W, H, chase(), player); expect(b.tells.shown).toBe(0);
+});
+
+it('trusts the legacy Shogun’s live tell too: a poise break that cancels his sweep before the first update raises nothing (Sol)', () => {
+  const { tells, tell } = setup();
+  const shogun = { id: 9, kind: 'shogun', pos: v3(0, 0, 22), hp: 300, telegraph: 'sweep' } as CharacterView; // no `boss` tag
+  tell(9, shogun.pos, 'sweep', 0.9);
+  shogun.telegraph = undefined; // a nonlethal poise break cancels the sweep before VFX updates
+  for (let i = 0; i < 30; i++) { tells.update(1 / 60, [player, shogun]); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(0); }
+  // And a sweep he does show is live until he drops it.
+  const b = setup(); const s2 = { ...shogun, telegraph: 'sweep' } as CharacterView;
+  b.tell(9, s2.pos, 'sweep', 0.9); b.tells.update(0.3, [player, s2]); b.tells.layout(W, H, chase(), player); expect(b.tells.marks[0].alpha).toBe(1);
+  s2.telegraph = undefined; b.tells.update(0.05, [player, s2]); b.tells.update(END_FADE, [player, s2]); b.tells.layout(W, H, chase(), player); expect(b.tells.shown).toBe(0);
 });
 
 it('merges marks from the same direction and caps how many show', () => {

@@ -5,8 +5,8 @@
 // tell ends. Nothing is drawn while the source is on screen.
 //
 // - Live: the tell lasts while the attacker's view still shows it (`telegraph`), so an attack a hit cancels clears at
-//   once, and a committed one (mechanics keep `telegraph` set) stays to its blow. Views that never publish `telegraph`
-//   fall back to the event's duration. The source is the attacker's live position (it follows a teleport).
+//   once (even between updates: no mark is ever raised), and a committed one (mechanics keep `telegraph` set) stays to
+//   its blow. Only an attacker with no view at all falls back to the event's duration. The source is the attacker's live position (it follows a teleport).
 // - Bearing: on the ground, relative to the camera's heading, so pitching the camera never turns "behind" into
 //   "above". Behind is the bottom edge, ahead the top, left and right the sides.
 // - Feints: no mark for an attacker with several exits open (it would single out the real one), like its tell.
@@ -52,9 +52,9 @@ export function markReach(s: number, count = 2) {
   }
   return Math.max(r, (DROP + STEP * (n - 1) + DROP_R + DROP_GROW) * s);
 }
-/** Which views publish their wind-up (`telegraph`): every ninja class and every run boss; the legacy shogun (no
- *  `boss`) does not, so its tells run on the event's duration. */
-const publishes = (a: CharacterView) => a.kind === 'ninja' || (a.kind === 'shogun' && a.boss !== undefined);
+/** Which views publish their wind-up (`telegraph`): every enemy view type (every ninja class, every boss, the legacy
+ *  shogun included). Only a tell whose actor has no view at all runs on the event's duration. */
+const publishes = (a: CharacterView) => a.kind === 'ninja' || a.kind === 'shogun';
 
 /** The ellipse the marks sit on: inside the screen's edge by the mark's own painted reach, clear of the HUD's top
  *  corners (health, dials, timer) and the boss bar at the foot. */
