@@ -436,6 +436,7 @@ export const ASCENT: AscentLayout = {
       [-11.4, 8, -57.4], // fall 12
       [0, 7, -78],
       [19, 6, -105],
+      [19.22, 3.4, -106.48], // the A1 cascade (2.6 m, declared: the terrain coder's — the riffle's curved course made kerbs)
       // (the terrain coder's wading reach, 590bc8b: after the A1 riffle the river runs 0.35 m deep along the camp pad's
       // east edge — surface 3.4 under the floor at 6: a 2.6 m bank, no deep water — then down the bamboo valley)
       [21.5, 3.4, -122], [21.5, 3.4, -140], [19, 3.4, -152], [20, 3.39, -158], // (the A1 wading reach; the bridge at z −145)
@@ -446,7 +447,7 @@ export const ASCENT: AscentLayout = {
       [53.35, 2.7, -277.8], // (ii) the stepping stones
       [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [46, 2.1, -340], [48, 2.0, -352], [52, 1.85, -361.5], // (1A-2b, the terrain coder's course: it crosses the road square, west → east)
       [58.23, 1.75, -363.56], // (i) the plank bridge (deck 3.0)
-      [64, 1.65, -365.5], [68, 1.5, -373], [68.5, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
+      [64, 1.65, -365.5], [68, 1.5, -373], [68.5, 1.4, -385], [71.5, 1.2, -400], [72, 0.9, -418],
       [69.5, 0.6, -434], // the gate's grated water arch (x 68…71)
       [69.5, 0.4, -447], [69.5, 0.3, -460], // a closed culvert to the level's edge
     ],
@@ -456,6 +457,7 @@ export const ASCENT: AscentLayout = {
       { at: 6, drop: 9 },
       { at: 10, drop: 10.5 },
       { at: 16, drop: 12 },
+      { at: 19, drop: 2.6 }, // the A1 cascade
     ],
   },
   pond: { centre: [-30, -38], rx: 30, rz: 22, surfaceY: 20, depth: 2, island: { centre: [-30, -38], r: 9, topY: 22 }, spill: 16 },
