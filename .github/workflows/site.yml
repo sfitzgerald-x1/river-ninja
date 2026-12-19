@@ -1,0 +1,99 @@
+name: Site
+# Makes the public page of the game, https://play.scottfitzgerald.ai/river-ninja/, follow this repository.
+#
+# The page serves the head of the branch `green`: the newest commit of main whose CI passed. This file moves
+# `green` (forward only) and asks the site to rebuild, at most once in MINUTES_BETWEEN_BUILDS and never when
+# the page already serves green's head. Three ways in:
+#   - after CI passes for a push to main: green moves up to that commit; the site is asked at once if the page
+#     was up to date until this commit and was built MINUTES_BETWEEN_BUILDS ago or more (a merge after a quiet
+#     spell goes live at once);
+#   - every hour: the site is asked if the page is behind green and was built that long ago, or gives no
+#     version that can be read (in a busy hour this picks up the newest tested commit);
+#   - by hand (Actions > Site > Run workflow), where "now" skips the wait.
+# The site's own build then takes green's head, builds it and checks it; if that build fails the page stays at
+# the last commit that built, and the hourly run asks again.
+#
+# To switch it off: Actions > Site > "Disable workflow" (green stops moving, nothing is asked), or remove the
+# secret SITE_DEPLOY_HOOK (green still moves; the site is not asked). It touches no file of the game and runs
+# none of its code. No run waits or holds a runner: each takes a few seconds.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      now:
+        description: Ask the site now, even if the page was built less than an hour ago
+        type: boolean
+        default: false
+env:
+  MINUTES_BETWEEN_BUILDS: 60
+  PAGE: https://play.scottfitzgerald.ai/river-ninja/
+  BRANCH: green
+permissions: {}
+jobs:
+  site:
+    # A CI run that did not pass, or was not for a push to main, has nothing to do here.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write   # to move the branch green, and for nothing else
+    steps:
+      - name: Move green forward to the commit that passed
+        id: mark
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PASSED: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          was=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha 2>/dev/null || true)
+          if [ -n "$was" ]; then
+            # not forced: GitHub refuses a commit that is not ahead of green, so green never goes back, and two
+            # runs at once cannot leave it at the older commit
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" -f sha="$PASSED" -F force=false >/dev/null \
+              || echo "::notice::green is already past $PASSED: left where it is"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$PASSED" >/dev/null
+          fi
+          echo "was=$was" >> "$GITHUB_OUTPUT"
+      - name: Ask the site to rebuild, if the page is behind green and old enough
+        env:
+          HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
+          WAY: ${{ github.event_name }}
+          NOW: ${{ inputs.now }}
+          WAS: ${{ steps.mark.outputs.was }}
+        run: |
+          head=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH" | cut -f1)
+          if [ -z "$head" ]; then echo "there is no branch $BRANCH yet (no CI pass since this file arrived): nothing asked"; exit 0; fi
+          # The page says which commit it serves and when it was built, in a public file.
+          page=$(curl -fsS --max-time 20 "${PAGE}version.json" 2>/dev/null || true)
+          live=$(printf '%s' "$page" | jq -r '.commit // empty' 2>/dev/null || true)
+          built=$(printf '%s' "$page" | jq -r '.built // empty | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' 2>/dev/null || true)
+          if [ -n "$live" ] && [ "$head" = "$live" ]; then echo "the page already serves $head: nothing asked"; exit 0; fi
+          if [ -z "$live" ] || [ -z "$built" ]; then
+            # No page yet, no answer, or an answer that cannot be read: the hourly run and a run by hand ask
+            # (the site's build decides). A run after CI does not: a page that stays unreadable would
+            # otherwise be asked for at every merge.
+            if [ "$WAY" = "workflow_run" ]; then echo "the page gives no version that can be read: left for the hourly run ($BRANCH is at $head)"; exit 0; fi
+            why="the page gives no version that can be read"
+          else
+            age=$(( ( $(date -u +%s) - built ) / 60 ))
+            if [ "$NOW" = "true" ]; then why="asked by hand, now"
+            elif [ "$age" -lt "$MINUTES_BETWEEN_BUILDS" ]; then
+              echo "the page serves $live, built $age minutes ago; $BRANCH is at $head: left for a later run (one build in $MINUTES_BETWEEN_BUILDS minutes)"; exit 0
+            elif [ "$WAY" = "workflow_run" ] && [ "$WAS" != "$live" ]; then
+              # the page was already behind before this commit: a build may be failing. The hourly run asks,
+              # so a build that keeps failing is tried once an hour, not once a merge.
+              echo "the page serves $live and was already behind $BRANCH before this commit: left for the hourly run"; exit 0
+            else why="the page serves $live, built $age minutes ago"
+            fi
+          fi
+          if [ -z "$HOOK" ]; then echo "::notice::no SITE_DEPLOY_HOOK secret is set: nothing asked ($why; $BRANCH is at $head)"; exit 0; fi
+          curl --fail --silent --show-error --max-time 30 --retry 2 -X POST "$HOOK" --output /dev/null
+          echo "asked: $why; $BRANCH is at $head"
