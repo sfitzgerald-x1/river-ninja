@@ -666,6 +666,10 @@ export interface CharacterView {
    *  plays more fast and aggressive", and "give him an updated model when the armor break happens"): true from the
    *  armour-break beat on (stage 2). Renderers draw the cracked-armour model and the shatter. Absent = intact. */
   armourCracked?: boolean;
+  /** The Shogun master's heavy finisher: true during the tell of the cut that ends a vanish string in which at least one
+   *  echo actually swung, the one cut that costs 3 pips. It is final from the tell's first tick. Renderers draw a distinct
+   *  held tell (e.g. a blade glint) so the extra damage reads before it lands. Absent = an ordinary cut. */
+  heavyCut?: boolean;
   /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
    *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
    *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
@@ -768,6 +772,9 @@ export interface ProjectileView {
   stuck: boolean;
   /** A charged Ink Fire bolt's level (1 tap, 2 / 3 held); absent on every other projectile. */
   level?: 1 | 2 | 3;
+  /** Seconds until it expires if it hits nothing (from the launch's own life, counting down). Renderers limit landing
+   *  tells to its reach: speed × lifeLeft. Absent = unknown. */
+  lifeLeft?: number;
 }
 
 /** Everything the HUD needs. */
@@ -1072,6 +1079,11 @@ export interface GameEvents {
   streak: { count: number; tier: 0 | 1 | 2 | 3 };
   /** The kill streak ended: hit (damage taken) or death. */
   streakEnd: { count: number; reason: 'hit' | 'death' };
+  /** The player pressed an ability that could not start (Phase's path blocked at the start, a state that forbids it, no
+   *  charge or cooldown left). No cost is paid. HUD flicks the ability's icon as "denied" with a soft tick; nothing is drawn
+   *  in the world. `reason`: 'geometry' = the step/cast was blocked by the level, 'state' = the player's state forbids it
+   *  (stunned, mid-hit, …), 'cooldown' = nothing to spend. Fired once per refused press. */
+  abilityDenied: { ability: AbilityId; reason: 'geometry' | 'state' | 'cooldown' };
   /** The player killed an enemy (each actor id once per run): its score weight (1 / 1.5 / 2 / 3 by the tier BEFORE the
    *  kill), the tier and streak count after it, and how. */
   playerKill: { targetId: number; weight: number; tier: 0 | 1 | 2 | 3; streak: number; how: 'hit' | 'finisher' | 'assassination' | 'thrown' | 'fire' };

@@ -12,7 +12,11 @@
 //   skilled — the same, frame-perfect, and it chases the exposed window (runs in, swipes) and punishes every recovery
 //   second  — skilled + the "second hit": when he is POISED and in range it throws a shuriken to force an evade, then a
 //             second shuriken at his arrival point (it lands inside the exposed window)
-import type { AbilityId, AbilityView, Action, Actor, HitInfo, InputState, Level } from '../../core/contract';
+import type { AbilityId, AbilityView, Action, Actor, EnemySpawn, HitInfo, InputState, Level } from '../../core/contract';
+import { GateController } from '../../core/gates';
+import { PhysicsWorld } from '../../core/physics';
+import type { Vec3 } from '../../core/math';
+import { buildAscent } from '../../world/ascent';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { distXZ, norm3, Rng, sub3 } from '../../core/math';
@@ -54,6 +58,11 @@ export interface RoninFight {
   disengages: number;
   /** Anticipated / reacted punishes started: source, moment, and the opening's predicted start. */
   punishStarts: { src: string; t: number; P: number }[];
+  /** Pips the player lost by source: his 'drawCut' (the iai dash), 'counter' (an iai dash inside the counter window after
+   *  an evade), 'teleportCut' (the step-strike / feint), 'phantom0'..'phantom2' (by the level's order), 'other'. */
+  pipsBy: Record<string, number>;
+  /** The source of the hit that killed the player (undefined if it lived). */
+  deathBy?: string;
 }
 
 export function roninFight(
@@ -70,6 +79,11 @@ export function roninFight(
     phantomFortId?: number;
     onSetup?: (w: ReturnType<typeof setupReal>) => void;
     onStep?: (w: ReturnType<typeof setupReal>) => void;
+    /** (a real arena) his and his phantoms' spawns as the level places them; the player's start (drawing the same two
+     *  seeded numbers as the bench's start); the level's gate controller run every step */
+    spawns?: (level: Level) => EnemySpawn[];
+    start?: (level: Level, rng: Rng) => Vec3;
+    gates?: boolean;
   } = {},
 ): RoninFight {
   const rng = new Rng(0x40417 + seed * 7919);
@@ -77,8 +91,9 @@ export function roninFight(
   // the perch camper: a 1.2 m pillar 3.1 m high (no footprint for him on it; too high for his rising cut)
   const percher = kind === 'percher' || kind === 'percherFire';
   if (percher) level.solids.push(solid(box3(-0.6, 0, -6.6, 0.6, 3.1, -5.4), 'stone', 'perch'));
-  const spawns = roninSpawns(opts.phantoms ?? 0).map((s) => (s.class === 'phantom' && opts.phantomFortId !== undefined ? { ...s, fortId: opts.phantomFortId } : s));
-  const w = setupReal(spawns, percher ? at(0, 3.12, -6) : at(rng.range(-3, 3), 0, rng.range(-8, -5)), level, 0);
+  const spawns = opts.spawns ? opts.spawns(level) : roninSpawns(opts.phantoms ?? 0).map((s) => (s.class === 'phantom' && opts.phantomFortId !== undefined ? { ...s, fortId: opts.phantomFortId } : s));
+  const w = setupReal(spawns, percher ? at(0, 3.12, -6) : opts.start ? opts.start(level, rng) : at(rng.range(-3, 3), 0, rng.range(-8, -5)), level, 0);
+  const gates = opts.gates ? new GateController(w.sim) : null;
   opts.onSetup?.(w);
   const p = w.player as unknown as Player;
   const r = w.ronin;
@@ -185,7 +200,45 @@ export function roninFight(
   w.sim.events.on('playerDamaged', (e) => {
     pips += e.amount;
     if (e.amount > 0) hitTimes.push(w.sim.time);
+    // (its source: the 'hit' that caused it, emitted in the same delivery — before or after this event)
+    if (hitSrc !== null) book(hitSrc, e.amount, e.hp <= 0);
+    else {
+      pendAmt += e.amount;
+      pendDeath ||= e.hp <= 0;
+    }
   });
+  // pips by the source of the damaging hit on the player; damage with no hit (a hazard) books as 'other' at step end
+  const pipsBy: Record<string, number> = {};
+  let deathBy: string | undefined;
+  let hitSrc: string | null = null;
+  let pendAmt = 0;
+  let pendDeath = false;
+  let dashIsCounter = false;
+  const book = (src: string, amt: number, died: boolean) => {
+    pipsBy[src] = (pipsBy[src] ?? 0) + amt;
+    if (died && deathBy === undefined) deathBy = src;
+    hitSrc = null;
+  };
+  w.sim.events.on('hit', (e) => {
+    if (e.targetId !== p.id || !(e.damage > 0)) return;
+    let src: string;
+    if (e.attackerId === r.id) src = r.debug().attack === 'dash' ? (dashIsCounter ? 'counter' : 'drawCut') : 'teleportCut';
+    else {
+      const k = w.phantoms.findIndex((ph) => ph.id === e.attackerId);
+      src = k >= 0 ? `phantom${k}` : 'other';
+    }
+    if (pendAmt > 0) {
+      book(src, pendAmt, pendDeath);
+      pendAmt = 0;
+      pendDeath = false;
+    } else hitSrc = src;
+  });
+  const flushSrc = () => {
+    if (pendAmt > 0) book('other', pendAmt, pendDeath);
+    pendAmt = 0;
+    pendDeath = false;
+    hitSrc = null;
+  };
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
   let n = 0;
   let lastAtk = -99;
@@ -358,7 +411,13 @@ export function roninFight(
   for (let k = 0; k < Math.round(maxT / DT) && r.alive() && p.alive(); k++) {
     const pin = policy();
     if (pin.pressed.dodge) rollAt = w.sim.time;
+    // (measurement only) is a dash that starts this step his counter (inside the window after an evade)?
+    const counterOpen = (r as unknown as { counterUntil: number }).counterUntil > w.sim.time;
+    const stateBefore = r.debug().state;
     w.step(pin);
+    if (r.debug().state === 'dashWindup' && stateBefore !== 'dashWindup') dashIsCounter = counterOpen;
+    flushSrc();
+    gates?.step();
     opts.onStep?.(w);
     t += DT;
     if (opts.trace && k % 120 === 0) {
@@ -370,5 +429,36 @@ export function roninFight(
   let close = 0;
   for (let i = 1; i < hitTimes.length; i++) if (hitTimes[i] - hitTimes[i - 1] < 0.25 - 1e-6) close++;
   void RONIN_ID;
-  return { won: !r.alive(), died: !p.alive(), t, pipsLost: pips, evades: r.debug().evades, closeHits: close, hitLog, hpLeft: r.hp(), fire, uses, disengages, punishStarts };
+  return { won: !r.alive(), died: !p.alive(), t, pipsLost: pips, evades: r.debug().evades, closeHits: close, hitLog, hpLeft: r.hp(), fire, uses, disengages, punishStarts, pipsBy, deathBy };
+}
+
+/**
+ * THE REAL ARENA: the Hollow Ronin's sunken shrine in `buildAscent(levelSeed)` — his spawn and his phantoms as the level
+ * places them (his group), the real gate controller, and the player's start just inside the shrine's gate (its fort
+ * record), on the shrine floor: `{ ...shrineArena(seed), abilities, maxTime }` → roninFight.
+ */
+export function shrineArena(levelSeed: number): { level: () => Level; spawns: (l: Level) => EnemySpawn[]; start: (l: Level, rng: Rng) => Vec3; gates: true } {
+  const fortOf = (l: Level) => {
+    const boss = l.spawns.enemies.find((e) => e.boss === 'hollowRonin');
+    const fort = boss ? (l.forts ?? []).find((f) => f.id === boss.fortId) : undefined;
+    if (!boss || !fort || !fort.gate) throw new Error('shrineArena: no Hollow Ronin fort with a gate');
+    return { boss, fort, gate: fort.gate };
+  };
+  return {
+    level: () => buildAscent(levelSeed),
+    spawns: (l) => {
+      const { boss } = fortOf(l);
+      return l.spawns.enemies.filter((e) => e === boss || (e.class === 'phantom' && e.groupId === boss.groupId));
+    },
+    start: (l, rng) => {
+      const { gate } = fortOf(l);
+      // the bench's two draws: ±3 m across → ±1.5 m across the gate's 4 m mouth; −8…−5 → 2–5 m inside it
+      const dx = rng.range(-3, 3) * 0.5;
+      const dz = rng.range(-8, -5) + 10;
+      const x = (gate.min.x + gate.max.x) / 2 + dx;
+      const z = gate.max.z + dz;
+      return { x, y: new PhysicsWorld(l).groundHeight(x, z, gate.min.y + 1).y + 0.02, z };
+    },
+    gates: true,
+  };
 }

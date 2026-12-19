@@ -34,22 +34,25 @@ describe('the thin journey (preview)', () => {
       const phys = new PhysicsWorld(l);
       expect(l.name).toBe(JOURNEY_NAME);
       expect((l as Level & { preview?: boolean }).preview).toBe(true);
-      expect(l.forts.map((f) => f.id)).toEqual([1, 2]);
+      expect(l.forts.map((f) => f.id)).toEqual([1, 2, 3]);
+      // the Ronin's court: a SEAL-ONLY FORT (no boss, no gate, its door = seal[0]: the captain's chapter end)
+      const f3 = l.forts.find((f) => f.id === 3)!;
+      expect(f3.bossSpawnId).toBe(-1);
+      expect(f3.gate).toBeUndefined();
       expect(fortProblems(l, phys)).toEqual([]);
       expect(teachingHeavyProblems(l, phys)).toEqual([]);
-      // the order check (seals 1 and 2: the King's fort's and the Empress's back gate): nothing past one without passing it
+      // the order check (seals 1, 2 and 3: the King's fort's, the Empress's back gate, the Ronin's shell's exit): nothing past one without passing it
       const o = ascentOrder(l);
       expect(o.problems).toEqual([]);
-      expect(o.stages.map((q) => q.reached)).toEqual([null, null]);
+      expect(o.stages.every((q) => q.reached === null)).toBe(true);
       const P = JOURNEY_PARTS.get(l)!;
       expect(journeyProblems(l, P.legs[0], P.ctx)).toEqual([]);
       // leg 3 stands built, its squads held back past the closed court (by design): only those findings
       const leg3 = journeyProblems(l, P.legs[1], P.ctx).filter((p) => !/^squad \w+: 0 of its \d+ members on the level$/.test(p) && !/no archer on/.test(p));
       expect(leg3).toEqual([]);
       // the Ronin's closed court: its gate shut under a gatehouse, nothing alive beyond it; the King and the Empress the only bosses
-      const gate = l.solids.find((s) => s.tag === 'gate-shut')!;
-      expect(gate).toBeTruthy();
-      expect(l.solids.some((s) => s.tag === 'gatehouse-lintel' && s.box.min.z <= gate.box.max.z && s.box.max.z >= gate.box.min.z)).toBe(true);
+      const gate = { box: f3.seal![0] };
+      expect(l.solids.some((s) => s.tag === 'gatehouse-lintel' && s.box.min.z <= gate.box.max.z + 0.5 && s.box.max.z >= gate.box.min.z - 0.5)).toBe(true);
       expect(l.spawns.enemies.filter((e) => e.pos.z > gate.box.min.z)).toEqual([]);
       expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing', 'dragonEmpress']);
       // the checkpoints in route order: ids 1 … n, mine first (south of the cut)

@@ -18,7 +18,7 @@ import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { vinedBlock } from '../structures';
 import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
-import { platform, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
+import { platform, RONIN_COLUMNS, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
@@ -65,6 +65,11 @@ export interface AscentOptions {
   /** Arenas not built that stand as a CLOSED COURT (walled, the gate shut): stop id → its gate box on TODAY's layout
    *  (moved by the arena's frame). */
   closed?: Record<string, Box3>;
+  /** Arenas built as SEAL-ONLY FORTS (the lead's ruling for a closed arena): the arena's own walls, hall and exit seal in its
+   *  frame, no boss and nothing of its garrison spawned, no `gate`, `entrances: []`, `bossSpawnId: -1`, and `seal` =
+   *  [its shut entrance (seal[0]: the captain's chapter end keys on it), its exit seal]: solid from the level's start
+   *  through the GateController, both removed by a debug skip that covers the fort. Listed in `arenas` or not. */
+  sealed?: readonly string[];
   /** Called on the built level after the planting, before the finished-level passes (the journey's `applyLeg`). */
   extend?: (level: Level, ctx: { info: ReliefInfo; layout: AscentLayout; seed: number }) => void;
   /** The level's name (default 'The Ascent'). */
@@ -1505,13 +1510,37 @@ function arenaApproach(b: LevelBuilder, f: ArenaFrame, when: 'before' | 'after')
   }
 }
 
+/** A closed arena as a SEAL-ONLY FORT (see AscentOptions.sealed): its record loses its boss and its doors, its shut
+ *  entrance becomes seal[0] before its exit seal, and nothing of it is spawned (its boss, its group 90 + id, its posts,
+ *  anything inside its bounds). */
+function sealOnly(level: Level, sealed: readonly string[]): void {
+  for (const id of sealed) {
+    const f = level.forts.find((q) => `A${q.id}` === id);
+    if (!f) continue;
+    const entry = f.gate ?? f.entrances[0];
+    const bossId = f.bossSpawnId;
+    const B = f.bounds;
+    level.spawns.enemies = level.spawns.enemies.filter((e) => e.id !== bossId && e.fortId !== f.id && e.groupId !== 90 + f.id && !(e.pos.x >= B.min.x && e.pos.x <= B.max.x && e.pos.z >= B.min.z && e.pos.z <= B.max.z));
+    // (then its own WARD RING, the lead's ruling: an arena whose sides only its wards close — the Ronin's slot, 13–14 m side
+    // gaps, walls a player mantles — stays closed all round from the level's start; seal[0] stays the door)
+    f.seal = [...(entry ? [entry] : []), ...(f.seal ?? []), ...((f as { wards?: Box3[] }).wards ?? [])];
+    delete f.gate;
+    delete f.gateLeaves;
+    delete f.gateCloseTime;
+    delete (f as { wards?: unknown }).wards;
+    delete f.shrine;
+    f.entrances = [];
+    f.bossSpawnId = -1;
+  }
+}
+
 export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   POST_ARCHERS = opts.postArchers ?? FORT_POST_ARCHERS;
   const prev = [LY, OWN, CUT, ARENAS_ON] as const;
   LY = opts.layout ?? ASCENT;
   CUT = opts.cut ?? Infinity;
-  ARENAS_ON = opts.arenas ?? ['A1', 'A2', 'A3', 'A4'];
+  ARENAS_ON = [...new Set([...(opts.arenas ?? ['A1', 'A2', 'A3', 'A4']), ...(opts.sealed ?? [])])];
   OWN = trimmedLayout(LY, CUT, ARENAS_ON);
   // (a module still in today's absolute coordinates refuses another layout itself: `todayOnly`; my own authored
   // content south of the cut is leg 1 + the pond's half of leg 2, which the journey layout keeps exactly)
@@ -1575,6 +1604,7 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   mark('reliefSolids');
   // --- the path: stairs, torii, the alley, the ravine, the pond crossing
   TORII_PLACED.length = 0;
+  RONIN_COLUMNS.on = LY !== ASCENT; // (the sunken stair's torii as base columns: on the journey only)
   for (const p of OWN.paths) stairs(b, p, 1100);
   shrineAlley(b, info);
   pondCrossing(b);
@@ -1837,6 +1867,7 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   const mineSections = ascentSections(level).filter((q) => own(q.pos.z) || (LY !== ASCENT && /^A\d-entry$/.test(q.id) && ARENAS_ON.includes(q.id.slice(0, 2))));
   level.sections = [...mineSections, ...extSections.filter((q) => !mineSections.some((m) => m.id === q.id))];
   ascentShrines(level);
+  sealOnly(level, opts.sealed ?? []);
   keepArenas(level, ARENAS.map((a) => ({ ...a })));
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
   mark('finish');
