@@ -3,7 +3,7 @@
 // stun (a wall or a teeter), a poise break or a recovery, no henchman STARTS a wind-up; one already winding up finishes;
 // they keep moving. The hold is asked LIVE of the King: it ends the tick his state leaves the opening (that same tick for
 // henchmen that update after him, the next for any before him). Real player + real kit.
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { distXZ } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -12,7 +12,7 @@ import { ascentCampLevel, ASCENT } from './ascent';
 import { CAMP, campLevel, kingSpawn } from './arena';
 import { isBandit, type BanditActor } from './bandit';
 import { fight } from './bots';
-import { BanditKing, isKing } from './king';
+import { isKing, KING_TEST, BanditKing } from './king';
 import { at, setupReal, spawn } from './kingkit';
 
 // CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
@@ -45,6 +45,9 @@ const poiseBreak = (w: W, k: BanditKing) => {
 };
 
 describe('K9: no henchman starts a wind-up while the King is in an opening', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it("each opening — a wall stun, a teeter, a poise break, the throw's release and the recovery of each attack (flurry, charge, chop, throw): a henchman is refused (and only by the hold); a bandit of ANOTHER group is not; the hold ends on the tick his state leaves it", () => {
     const seen: string[] = [];
     // [name, the world, how to open him, the opening it must be]
