@@ -23,6 +23,8 @@ import { rightFromYaw } from '../../core/math';
 import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
 import { model, joints, shellInk, shellGold, type Joint } from './model';
+import { masterPointZ } from './dimensions';
+import { steel, stroke, iron, laced } from './shogun';
 import { Scarf } from './scarf';
 import { Pelt } from './pelt';
 import { Traces } from './traces';
@@ -532,21 +534,67 @@ describe('3D character renderer', () => {
       }
     },
   );
-  it('batches the temple regalia without changing the steel, swipe or boot vertices', () => {
+  it('tapers a single katana into a matching ink ring and leaves space for knees and elbows', () => {
+    const g = model('shogun', 'shogun', true);
+    const { position: p, swatch: s, uv } = g.attributes;
+    const end = [],
+      start = [];
+    let shoulder = 0,
+      skirt = 0,
+      width = 0,
+      bow = 0;
+    for (let i = 0; i < p.count; i++) {
+      const joint = joints[s.getX(i)],
+        dye = s.getY(i),
+        t = uv.getY(i);
+      if (dye === steel) {
+        if (t === 0) width = Math.max(width, Math.abs(p.getY(i)));
+        if (t === 0.5 && (uv.getX(i) === 0 || uv.getX(i) === 0.5)) bow += 0.5 * p.getY(i);
+        if (t === 1) {
+          expect(p.getZ(i)).toBeCloseTo(masterPointZ, 6);
+          end.push([uv.getX(i), p.getX(i), p.getY(i)]);
+        }
+      } else if (dye === stroke && t === 0) {
+        expect(p.getZ(i)).toBe(0);
+        start.push([uv.getX(i), p.getX(i), p.getY(i)]);
+      } else if (dye === iron || dye === laced) {
+        if (joint === 'chest') shoulder = Math.max(shoulder, Math.abs(p.getX(i)));
+        if (joint === 'hips' && Math.abs(p.getX(i)) > 1) skirt = Math.max(skirt, -p.getY(i));
+      }
+    }
+    expect(end.length).toBeGreaterThan(4);
+    expect(end).toEqual(start);
+    expect(width).toBeLessThan(0.07);
+    expect(bow).toBeGreaterThan(0.035);
+    expect(bow).toBeLessThan(0.05);
+    expect(shoulder).toBeLessThan(1.8);
+    expect(skirt).toBeLessThan(0.82);
+    g.dispose();
+  });
+  it('batches the temple regalia without moving the hilt, blade endpoints or boots', () => {
     const base = model('shogun', 'shogun'),
       regalia = model('shogun', 'shogun', true);
     const samples = (g: T.BufferGeometry) => {
       const { position: p, swatch: s } = g.attributes;
       const points: number[] = [];
+      let tip = 0,
+        extension = 0;
       for (let i = 0; i < p.count; i++) {
         const joint = joints[s.getX(i)];
-        if (joint === 'sword' || joint === 'offhand' || joint === 'bootR' || joint === 'bootL')
+        if (joint === 'sword') tip = Math.max(tip, p.getZ(i));
+        if (joint === 'offhand') extension = Math.max(extension, p.getZ(i));
+        if ((joint === 'sword' && p.getZ(i) < 0.27) || joint === 'bootR' || joint === 'bootL')
           points.push(s.getX(i), p.getX(i), p.getY(i), p.getZ(i));
       }
-      return points;
+      return { points, tip, extension };
     };
-    expect(samples(regalia)).toEqual(samples(base));
-    expect(regalia.index!.count / 3).toBeLessThan(20000);
+    const temple = samples(regalia);
+    expect(temple.points).toEqual(samples(base).points);
+    // The old bevels overhung both sockets by a few microns. Test the
+    // actual contract points, not the maxima of that roughened surface.
+    expect(temple.tip).toBe(Math.fround(masterPointZ));
+    expect(temple.extension).toBe(1);
+    expect(regalia.index!.count / 3).toBeLessThan(18500);
     expect(regalia.groups).toHaveLength(0);
     expect(regalia.attributes.normal.array.every(Number.isFinite)).toBe(true);
     base.dispose();
