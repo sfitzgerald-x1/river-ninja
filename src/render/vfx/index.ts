@@ -9,11 +9,13 @@ import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
 import { FireTell } from './fireTell';
+import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
 import { Wards } from './ward';
 import { snowAt } from '../../core/snow';
 import { PhysicsWorld, riverSampleInto } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
+import { EnemySwipes, enemyCutLife } from './enemySwipes';
 
 const scuffStride = 1.1;
 
@@ -73,64 +75,12 @@ const PLATES: readonly (readonly [number, number, number, number, number, number
 const MASK = [0, 1.34, 0.34] as const;
 /** Berserk's activation: its peak (the Characters' brace frame) and the whole beat, in sim seconds. */
 const ragePeak = 0.15, rageStartLife = 0.65;
-/** Taller than main's 2.0 m master: the scaled finale Shogun, whose swipe ink is bounded by its published reach. */
-const scaledMaster = 2.2;
-/** The ribbon shader's outward swell per unit width (ink.ts: load·width·wave·0.038, wave ≤ 1.44). */
-const ribbonSwell = 1.44 * 0.038;
-/**
- * The outermost a swipe's ribbons reach, as a multiple of its stroke radius: the crescent grows to 1.03×, and its
- * widest-reaching stroke (the base, the heavy accent at 1.04×, the edge at 1.02× or the paper hair at 1.01×) swells by
- * its width. Mirrors drawStroke's 'swipe' case.
- */
-/**
- * The farthest any vertex of a ribbon reaches from the stroke centre, in 3D: the shader's own placement (ink.ts
- * ribbon vertex: the width's inward pull and wave swell in the plane, the sweep tube's depth, the wet curl and the
- * wave lift along the normal) over the sweep geometry's 73 × 11 vertices (GPU edges interpolate between them).
- * `radius` and `lift` are the instance's scale, `y` its offset along the normal.
- */
-function ribbonReach3d(radius: number, width: number, lift: number, y: number, wet: boolean) {
-  let far = 0;
-  for (let i = 0; i <= 72; i++) {
-    const u = i / 72, pressure = Math.pow(Math.sin(Math.PI * u), 0.61), load = Math.sin(u * Math.PI);
-    const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
-    const curl = wet ? load * (load * 0.33 - 0.13) : 0;
-    for (let j = 0; j <= 10; j++) {
-      const theta = j / 10 * tau, yv = 0.5 * Math.cos(theta);
-      const py = pressure * yv, pz = pressure * (0.24 * Math.sin(theta) - 0.61 * yv);
-      const r = (1 - (0.5 - py) * width + load * width * wave * 0.038) * radius;
-      const n = y + lift * (pz + curl + load * wave * 0.029);
-      far = Math.max(far, Math.hypot(r, n));
-    }
-  }
-  return far;
-}
-/** A swipe's farthest ribbon vertex at full reach, in 3D: every stroke drawStroke's 'swipe' case lays. */
-function swipeReach3d(s: Stroke) {
-  const heavy = s.cut === 'heavy', low = s.cut === 'slide', timed = s.color === gold, mastered = s.color === masterGold;
-  const radius = s.radius * 1.03, lift = low ? 0.16 : 0.8 * s.power;
-  let far = ribbonReach3d(radius, 0.4 * s.power, lift, 0, true);
-  if (heavy) {
-    far = Math.max(far, ribbonReach3d(radius * 0.84, 0.59, 0.82, 0.024, true), ribbonReach3d(radius * 1.04, 0.095, 0.16, 0, false));
-  }
-  far = Math.max(far, ribbonReach3d(radius * (timed ? 1.09 : 1.02), timed ? 0.11 : mastered ? 0.03 : 0.058, 0.11, -0.08, false));
-  if (timed) far = Math.max(far, ribbonReach3d(radius * 1.045, 0.055, 0.1, 0.18, false));
-  far = Math.max(far, ribbonReach3d(radius * 1.01, 0.058, 0.09, -0.14, false), ribbonReach3d(radius * 0.86, 0.34, lift * 1.29, 0.07, false));
-  return far;
-}
-function swipeOuter(s: Stroke) {
-  const heavy = s.cut === 'heavy', timed = s.color === gold, mastered = s.color === masterGold;
-  let outer = Math.max(1 + 0.4 * s.power * ribbonSwell, 1.02 * (1 + (timed ? 0.11 : mastered ? 0.03 : 0.058) * ribbonSwell),
-    1.01 * (1 + 0.058 * ribbonSwell));
-  if (heavy) outer = Math.max(outer, 1.04 * (1 + 0.095 * ribbonSwell));
-  if (timed) outer = Math.max(1.09 * (1 + 0.11 * ribbonSwell), outer);
-  return 1.03 * outer;
-}
 /** Slack at the peak: a sim clock summed tick by tick lands at 0.14999999999999947 on the brace tick, not 0.15. */
 const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
-type Type = 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
@@ -138,6 +88,7 @@ class Stroke {
   slot = 0;
   /** The sim time of the event that started it, when the host stamps events (NaN = age by frame time instead). */
   born = NaN;
+  swipeTime = NaN;
   cut?: 'sprint' | 'slide' | 'ordinary' | GameEvents['swipe']['style'];
   slash?: 'pending' | 'hit' | 'observed';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
@@ -162,6 +113,7 @@ class Fleck {
 /** Four bounded instance streams; solid pigment and translucent edges have separate passes. */
 export class InkVfx implements VfxSystem {
   private encounters?: Encounters;
+  private masterSwipe?: MasterSwipe;
   private warnings = Array.from({ length: 4 }, () => new FireTell());
   private launched = new Set<number>();
   private boss?: BossId;
@@ -247,6 +199,7 @@ export class InkVfx implements VfxSystem {
   private projectiles?: readonly ProjectileView[];
   private off: (() => void)[] = [];
   private strokes = Array.from({length: 80}, () => new Stroke());
+  private enemySwipes?: EnemySwipes;
   private flecks = Array.from({length: 640}, () => new Fleck());
   private head = 0; private next = 0;
   private rand = new Rng(8421);
@@ -300,8 +253,10 @@ export class InkVfx implements VfxSystem {
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
+    this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.wards?.dispose(); this.wards = new Wards(scene);
+    this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? []);
     this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
@@ -323,14 +278,17 @@ export class InkVfx implements VfxSystem {
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
+    this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
+    this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     this.snow = this.pollen = undefined; this.scene = undefined;
   }
   private clear() {
     this.encounters?.clear();
-    this.wards?.clear();
+    this.wards?.clear(); this.masterSwipe?.clear();
     this.launched.clear();
+    this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
@@ -430,6 +388,7 @@ export class InkVfx implements VfxSystem {
     const actor = this.actor(e.targetId);
     if (e.killed) {
       this.clearWarnings(e.targetId);
+      this.clearMasterSwipe(e.targetId);
       this.cancel('mark', e.targetId); this.cancel('tell', e.targetId); this.cancel('charge', e.targetId);
       this.cancel('appear', e.targetId); this.cancel('vanish', e.targetId);
       this.cancel('window', e.targetId); this.cancel('dive', e.targetId);
@@ -740,6 +699,9 @@ export class InkVfx implements VfxSystem {
     this.cancel('window', e.ownerId);
     const life = e.style === 'heavy' ? 0.46 : e.air || e.comboIndex === 2 ? 0.39 : 0.33;
     const s = this.stroke('swipe', e.pos, life, e.ownerId);
+    s.swipeTime = this.eventTime?.() ?? NaN;
+    const owner = this.actor(e.ownerId);
+    if (owner && owner.kind !== 'player' && !this.master(e.ownerId)) s.type = 'enemySwipe';
     s.from.copy(e.pos);
     s.cut = e.style ?? (e.kind === 'slide' || e.kind === 'sprint' ? e.kind : undefined);
     s.normal.copy(e.planeNormal).normalize();
@@ -750,7 +712,10 @@ export class InkVfx implements VfxSystem {
     s.power = e.air ? 1.23 : e.comboIndex === 2 ? 1.16 : 1;
     if (e.timed) { s.color = gold; s.power *= 1.16; }
     else if (this.spirit(e.ownerId)) s.color = frost; // the Hollow Ronin's and his phantoms' cold katana
-    else if (this.master(e.ownerId)) s.color = masterGold; // the Shogun's black stroke with a gold-leaf edge
+    else if (this.master(e.ownerId)) {
+      s.color = masterGold; s.life = cutLife; s.born = this.eventTime?.() ?? NaN;
+      return;
+    }
     if (s.cut === 'wide') s.power = 0.61;
     if (s.cut === 'heavy' || s.cut === 'launcher') {
       const rising = s.cut === 'launcher';
@@ -761,17 +726,18 @@ export class InkVfx implements VfxSystem {
       const vertical = this.tangent.crossVectors(s.normal, s.dir).y;
       if ((vertical * s.arc > 0) !== rising) s.arc *= -1;
     }
-    // The scaled master (the bigger finale Shogun) keeps main's attack volumes, so his ink must stay inside the
-    // reach his cut publishes: the brush's flourish (its growth, outer accents and the shader's wave swell) would
-    // otherwise paint up to ~5 % past it. Every other cut, the 2 m master's included, keeps its look unchanged.
-    if (s.color === masterGold && (this.actor(e.ownerId)?.height ?? 0) > scaledMaster) {
-      s.radius = e.radius / swipeOuter(s);
-      // In 3D too: the ribbons' offsets along the attack plane's normal and the shader's lift add a hair at the edge.
-      for (let i = 0; i < 8; i++) {
-        const far = swipeReach3d(s);
-        if (far <= e.radius) break;
-        s.radius *= e.radius / far * (1 - 1e-7);
-      }
+  }
+  private drawMasterSwipe(s: Stroke, t: number) {
+    if (this.masterSwipe?.draw(s.id, this.camera!, s.pos, s.radius, s.age, !s.count)) { s.count = 1; return; }
+    if (s.count) { s.life = 0; return; } // lost the rig mid-cut: never substitute a different trajectory
+    // Greybox / event-only hosts: a thin, translucent tail on the emitted plane. Allow 1% for
+    // the ribbon shader's wave swell (≤ .038 × 1.44 × .044) and the small out-of-plane lift.
+    const head = s.arc * 0.5 * unit(s.age / 0.11), span = s.arc * 0.42 * (1 - t);
+    this.arc(s, s.radius * 0.985, head - span, span, 0.044, 0.076, 0.34 * (1 - t), ink);
+    this.arc(s, s.radius * 0.99, head - span, span, 0.012, 0.028, 0.42 * (1 - t), masterGold);
+    if (s.age < 0.075) {
+      this.p.copy(s.pos).addScaledVector(s.dir, s.radius - 0.16);
+      this.billboard(this.p, Stamp.Star, 0.22, 0.22, 0, masterGold, 1 - s.age / 0.075);
     }
   }
   /**
@@ -1621,6 +1587,7 @@ export class InkVfx implements VfxSystem {
       }
       case 'slam': this.encounters!.shock(s.pos, s.normal, s.dir, s.radius, t, s.arc, this.slamCover); break;
       case 'swipe': {
+        if (s.color === masterGold) { this.drawMasterSwipe(s, t); break; }
         if (s.cut === 'thrust') { this.straightCut(s, t); break; }
         if (s.cut === 'back') this.straightCut(s, t);
         const owner = this.actor(s.id);
@@ -1657,15 +1624,15 @@ export class InkVfx implements VfxSystem {
         const radius = s.radius * (0.9 + 0.13 * reach);
         const a = unit(2.12 * fade), lift = low ? 0.16 : 0.8 * s.power;
         // A spirit cut (the Hollow Ronin's) is cold blue-grey ink with a frost edge, not the player's black.
-        const cold = s.color === frost, mastered = s.color === masterGold, body = cold ? coldInk : ink;
+        const cold = s.color === frost, body = cold ? coldInk : ink;
         // One saturated crescent, a split dry tail, and a hair of paper against dark foliage.
         this.arc(s, radius, start, span, 0.4 * s.power, lift, a, body, 0, s.normal, s.dir, true);
         if (heavy) {
           this.arc(s, radius * 0.84, start, span, 0.59, 0.82, a, body, 0.024, s.normal, s.dir, true);
-          this.arc(s, radius * 1.04, start + span * 0.06, span * 0.93, 0.095, 0.16, a, cold ? spectral : mastered ? masterGold : red, 0, s.normal, s.dir, true);
+          this.arc(s, radius * 1.04, start + span * 0.06, span * 0.93, 0.095, 0.16, a, cold ? spectral : red, 0, s.normal, s.dir, true);
         }
         const timed = s.color === gold;
-        this.arc(s, radius * (timed ? 1.09 : 1.02), start - span * 0.06, span * 0.97, timed ? 0.11 : mastered ? 0.03 : 0.058, 0.11, a, low ? red : s.color, -0.08);
+        this.arc(s, radius * (timed ? 1.09 : 1.02), start - span * 0.06, span * 0.97, timed ? 0.11 : 0.058, 0.11, a, low ? red : s.color, -0.08);
         if (timed) this.arc(s, radius * 1.045, start + span * 0.16, span * 0.95, 0.055, 0.1, a, gold, 0.18);
         this.arc(s, radius * 1.01, start + span * 0.07, span * 0.9, 0.058, 0.09, a, paper, -0.14);
         this.arc(s, radius * 0.86, start - span * 0.12, span, 0.34, lift * 1.29, fade * 0.57, body, 0.07);
@@ -1896,9 +1863,15 @@ export class InkVfx implements VfxSystem {
   private clearWarnings(id: number) {
     for (const w of this.warnings) if (w.owner === id) w.remaining = 0;
   }
+  private clearMasterSwipe(id: number) {
+    if (!this.master(id)) return;
+    this.cancel('swipe', id); this.masterSwipe?.clear();
+  }
   private endEncounter(id: number) {
+    this.cancel('enemySwipe', id);
     this.clearWarnings(id);
     this.portals.end(id);
+    this.clearMasterSwipe(id);
     if (id !== this.bossActor) return;
     this.cancel('rush', id); this.cancel('appear', id); this.cancel('vanish', id); this.cancel('tell', id);
     this.boss = undefined; this.bossActor = -1; this.exposedAt = undefined;
@@ -2142,6 +2115,8 @@ export class InkVfx implements VfxSystem {
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     this.wards?.update(time, this.player?.pos ?? null, views);
+    if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
+    this.masterSwipe?.sample(time);
     this.encounters!.begin(time);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
@@ -2192,12 +2167,30 @@ export class InkVfx implements VfxSystem {
         else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
+    this.enemySwipes!.begin(time, player);
     this.burstFillAll(simDt);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i];
       if (!s.life) continue;
+      // The event can precede the first posed frame. Resolve its owner against the current roster.
+      if (s.type === 'swipe' || s.type === 'enemySwipe') {
+        const owner = this.actor(s.id);
+        if (owner && owner.kind !== 'player' && !this.master(s.id)) {
+          s.type = 'enemySwipe'; s.life = enemyCutLife;
+          s.age = Number.isNaN(s.swipeTime) ? s.age + simDt : Math.max(0, time - s.swipeTime);
+          if (owner.hp <= 0 || owner.hidden || owner.presence === 0 || s.age >= s.life) s.life = 0;
+          else this.enemySwipes!.draw(s, owner, this.spirit(s.id));
+          continue;
+        }
+        if (s.type === 'enemySwipe') { s.life = 0; continue; }
+      }
       const portal = s.type === 'appear' || s.type === 'vanish';
-      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || s.type === 'flourish' || s.type === 'cast' || s.type === 'rageStart' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
+      // A first swipe may arrive before the first character snapshot identifies its owner.
+      if (s.type === 'swipe' && !s.count && s.color !== masterGold && this.master(s.id)) {
+        s.color = masterGold; s.life = cutLife;
+      }
+      const masterCut = s.type === 'swipe' && s.color === masterGold;
+      const timed = masterCut || s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || s.type === 'flourish' || s.type === 'cast' || s.type === 'rageStart' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
         || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'fallDust';
       const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
       // A render can span several sim ticks including the start event. Don't end the tell
@@ -2247,6 +2240,7 @@ export class InkVfx implements VfxSystem {
       }
       this.drawStroke(s, time, dt, actor);
     }
+    this.enemySwipes!.end();
     if (this.rageKick > this.trauma) {
       // Berserk's kick, from its activation's own age: it holds through hit-stop with the rest of the eruption.
       this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.rageKick ** 2);

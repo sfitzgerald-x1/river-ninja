@@ -3,7 +3,7 @@
 //           landing the vault is called off (the bandit leaves; the King owes the arrival again)
 //   S1 the contact gate covers cleavers    S2 wave timers reset with the fight    S3 a gone bandit is fully inert
 //   S4 the arena perimeter is a SOFT line (plan §11.2a): leaving disengages and resets him; the perch stands mid-yard
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import type { Action, InputState, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -15,7 +15,7 @@ import { BANDIT_KING } from '../shared/tuning';
 import { CAMP, campLevel, kingSpawn, PLATFORM } from './arena';
 import type { BanditActor } from './bandit';
 import { contactAllowed, noteContact } from './common';
-import { KING_AI } from './king';
+import { KING_AI, KING_TEST } from './king';
 import { at, flatLevel, setup, setupReal, spawn, zone, type World } from './kingkit';
 
 // CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
@@ -138,6 +138,9 @@ describe('K3 S1: the contact gate covers CLEAVERS', () => {
 });
 
 describe('K3 S2: wave timers reset with the fight', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it(`a wave owed by a double crossing (the second ${KING_AI.waveGap} s after the first) is dropped by a disengage: in the next fight a crossing brings its wave at once, no stale gap`, () => {
     const w = setup([kingSpawn()], at(-4, 0, 2), campLevel(), 0); // clear of the mid-yard platform
     w.run(0.5);
@@ -205,6 +208,9 @@ describe('K3 S3 / K5: a gone bandit leaves the simulation; a killed one stays a 
 });
 
 describe('K3 S4 (plan §11.2a): the arena perimeter is a SOFT line — leaving it disengages and resets the King', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   const outside = (p: Vec3) => Math.abs(p.x) > CAMP.inner + 0.05 || Math.abs(p.z) > CAMP.inner + 0.05;
   /** Run `input` from the deck until the body first stands on the YARD floor (a launch from the deck is over) or `max` s. */
   function fromDeck(start: Vec3, input: (i: number) => InputState, max = 4): { escaped: boolean; topY: number } {
