@@ -1218,18 +1218,13 @@ describe('3D character renderer', () => {
       r.dispose();
     }
   });
-  it.each([30, 60, 144])('keeps the trailing arms taut and releases the wall palm into the stride at %i Hz', (hz) => {
+  it.each([30, 60, 144])('keeps the trailing arms taut through the stride at %i Hz', (hz) => {
     const rig = new Rig(library, 'player');
     const v = hero();
     const dt = 1 / hz;
-    const wrist = new T.Vector3(),
-      previous = new T.Vector3();
-    for (const anim of ['run', 'sprint', 'waterSkim', 'wallRun', 'run'] as const) {
-      const leaving = v.anim === 'wallRun';
+    for (const anim of ['run', 'sprint', 'waterSkim'] as const) {
       v.anim = anim;
-      v.grounded = anim !== 'wallRun';
-      v.wallNormal = v.grounded ? null : { x: -1, y: 0, z: 0 };
-      v.vel.z = anim === 'run' ? 8.5 : anim === 'wallRun' ? 10.5 : 12.5;
+      v.vel.z = anim === 'run' ? 8.5 : 12.5;
       let min = Infinity,
         max = -Infinity;
       for (let i = 0; i < hz * 2; i++) {
@@ -1237,15 +1232,11 @@ describe('3D character renderer', () => {
         v.animTime = i * dt;
         rig.pose(v, dt);
         const hand = rig.parts.handR;
-        wrist.setFromMatrixPosition(hand.matrixWorld);
-        if (leaving && !i) expect(wrist.distanceTo(previous)).toBeLessThan(0.26);
-        previous.copy(wrist);
         if (i < hz / 2) continue;
-        const y = wrist.y - hand.parent!.parent!.matrixWorld.elements[13];
+        const y = hand.matrixWorld.elements[13] - hand.parent!.parent!.matrixWorld.elements[13];
         min = Math.min(min, y);
         max = Math.max(max, y);
       }
-      if (anim === 'wallRun') continue;
       expect(max - min).toBeLessThan(anim === 'run' ? 0.15 : 0.29);
       expect(max - min).toBeGreaterThan(anim === 'run' ? 0.1 : 0.22);
     }

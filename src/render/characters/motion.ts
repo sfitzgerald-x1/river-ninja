@@ -2,7 +2,6 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import { clamp, damp, smoothstep } from '../../core/math';
 import { align } from './align';
-import type { Contacts } from './contacts';
 
 const xAxis = new T.Vector3(1, 0, 0);
 const zAxis = new T.Vector3(0, 0, 1);
@@ -215,23 +214,6 @@ export class Motion {
         item.bone.quaternion.slerp(this.rot, weight);
       }
     }
-  }
-  // Wall contact is applied after the mixer. Carry the displayed wrists,
-  // not the uncorrected clip, into the first free strides off the wall.
-  private release = 1;
-  private readonly palms = [new T.Vector3(), new T.Vector3()];
-  leaveWall(a: CharacterView['anim'], dt: number, ik: Contacts) {
-    if (a === 'wallRun') {
-      this.release = 0;
-      for (let i = 0; i < 2; i++) this.palms[i].setFromMatrixPosition(this.limbs[i].hand.matrixWorld);
-    } else if (this.release < 1 && (a === 'run' || a === 'sprint' || a === 'waterSkim')) {
-      for (let i = 0; i < 2; i++) {
-        const hand = this.limbs[i].hand;
-        this.dir.setFromMatrixPosition(hand.matrixWorld).lerp(this.palms[i], 1 - smoothstep(0, 1, this.release));
-        ik.solve(hand, this.dir);
-      }
-      this.release = Math.min(1, this.release + dt / 0.115);
-    } else this.release = 1;
   }
   private style(v: CharacterView, phase: number, right: boolean, fade: number) {
     const a = this.lastState,
