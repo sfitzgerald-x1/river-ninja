@@ -1213,6 +1213,13 @@ export interface FightResult {
   windows?: WindowStats;
   /** A10: the player's pips at the start of fights 2, 3, … of a gauntlet. */
   hpAtFight?: number[];
+  /** A10: 'Finish' prompts shown (rising edges), the player's opener hits that landed, and pips lost in the exposed
+   *  tail of an execution. */
+  promptsShown?: number;
+  openerHits?: { heavy: number; legSweep: number; launcher: number };
+  pipsLostExposed?: number;
+  /** A10 OPEN-ISOLATED bot: its openers. */
+  openIsolated?: OpenStats;
   /** A10 LAST-ONE bot: its launcher attempts on the squad's last enemy. */
   lastOne?: LastOneStats;
   /** A10: pips each heal source asked for and got. */
@@ -1272,7 +1279,7 @@ export function fight(o: FightOpts): FightResult {
   let waveNo = 0;
   let gapLeft = -1;
   const bot = o.bot(rng);
-  const botStats = (bot as { stats?: LastOneStats }).stats;
+  const botStats = (bot as { stats?: LastOneStats | OpenStats }).stats;
   const maxSteps = Math.round(((o.maxTime ?? 60) * waves + (o.vary ? 10 : (o.waveGap ?? 0)) * (waves - 1)) / FIXED_DT);
   let clear = -1;
   let died = false;
@@ -1282,6 +1289,8 @@ export function fight(o: FightOpts): FightResult {
   const lastKind = new Map<number, string>();
   let winSeen = 0;
   const hpAtFight: number[] = [];
+  let promptsShown = 0;
+  let promptWas = false;
   let seen = log.length;
   for (let i = 0; i < maxSteps; i++) {
     // A10: FINISHER WINDOWS — a target turning finishable (attributed to the player's last hit kind on it) and whether
@@ -1307,6 +1316,11 @@ export function fight(o: FightOpts): FightResult {
         if (ow.near) ow.inRange = true;
         if (ow.near && lastApplied?.pressed.attack) ow.pressed = true;
       }
+    }
+    {
+      const pr = player.hud().prompt === 'Finish';
+      if (pr && !promptWas) promptsShown++;
+      promptWas = pr;
     }
     const living = wave.filter((e) => e.alive());
     if (!living.length) {
@@ -1398,7 +1412,18 @@ export function fight(o: FightOpts): FightResult {
     damage: damageBySource(log, pid),
     reward: rewardStats(log, pid, sim.time),
     hpEnd: player.alive() ? player.hp() : 0,
-    ...(botStats ? { lastOne: botStats } : {}),
+    promptsShown,
+    openerHits: {
+      heavy: log.filter((e) => e.type === 'hit' && e.p.attackerId === pid && e.p.kind === 'heavy').length,
+      legSweep: log.filter((e) => e.type === 'hit' && e.p.attackerId === pid && e.p.kind === 'legSweep').length,
+      launcher: log.filter((e) => e.type === 'hit' && e.p.attackerId === pid && e.p.kind === 'launcher').length,
+    },
+    pipsLostExposed: (() => {
+      const fins = log.filter((e) => (e.type as string) === 'finisher' && e.p.attackerId === pid).map((e) => e.time);
+      return log.filter((e) => e.type === 'playerDamaged' && fins.some((t) => e.time >= t + REWARD.finisher.protect - 1e-9 && e.time <= t + REWARD.finisher.duration + 1e-9)).reduce((a, e) => a + (e.p.amount as number), 0);
+    })(),
+    ...(botStats && 'landed' in botStats && !('heavy' in (botStats as object)) ? { lastOne: botStats as LastOneStats } : {}),
+    ...(botStats && 'heavy' in (botStats as object) ? { openIsolated: botStats as unknown as OpenStats } : {}),
     windows: (() => {
       for (const w of openWin.values()) {
         if (w.inRange) windows.inRange++;
@@ -1962,4 +1987,115 @@ export const lastOneRow = (name: string, g: GauntletSummary): string => {
     return JSON.stringify(out);
   };
   return `${name.padEnd(36)} launchers attempted ${sum((x) => x.attempts)} · landed ${sum((x) => x.landed)} · finishers executed out of them ${sum((x) => x.executed)} · pips lost DURING an attempt ${sum((x) => x.pipsLostDuring)} · hurt by (the last enemy's anim) ${merge((x) => x.hurtBy)} · missed on (his anim) ${merge((x) => x.missedOn)}`;
+};
+
+/** A10 OPEN-ISOLATED: its openers per fight. */
+export interface OpenStats {
+  heavy: { attempted: number; landed: number };
+  legSweep: { attempted: number; landed: number };
+  executed: number;
+  /** Pips lost while an opener of its own was in progress (its wind-up, until it landed or fell apart). */
+  pipsLostDuringOpener: number;
+}
+
+/**
+ * A10 "OPEN THE ISOLATED ONE" (bench rule 5): when the bot is below full health (decent) — always (skilled) — and a
+ * living enemy stands within 4 m with NO OTHER enemy within 6 m of the bot winding up or attacking, it OPENS on him with
+ * the cheapest opener it has instead of starting a light string: the HEAVY STROKE if he is not winding up himself (one
+ * press), or the SLIDE's leg sweep when it is approaching him from 6 m or more (a sprint); then presses on the prompt
+ * (its own opener: decent within 0.08 s, skilled at once; the fight's 0–3 frame delay applies). If he is winding up:
+ * the plain bot (its dodge). Never the three-press launcher as a plan.
+ */
+export const openIsolated =
+  (inner: BotMaker, cfg: { decent: boolean }): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    const stats: OpenStats = { heavy: { attempted: 0, landed: 0 }, legSweep: { attempted: 0, landed: 0 }, executed: 0, pipsLostDuringOpener: 0 };
+    let phase: 'idle' | 'heavy' | 'run' | 'slide' | 'cut' | 'wait' = 'idle';
+    let at = -Infinity;
+    let target: number | null = null;
+    let pressAt = Infinity;
+    const f = (s: BotSense): InputState => {
+      const near = nearest(s);
+      for (const e of s.events) {
+        if (e.type === 'hit' && e.p.attackerId === s.me.id && e.p.targetId === target && (e.p.kind === 'heavy' || e.p.kind === 'legSweep') && (phase === 'heavy' || phase === 'cut')) {
+          stats[e.p.kind as 'heavy' | 'legSweep'].landed++;
+          phase = 'wait';
+          at = s.t;
+          pressAt = s.t + (cfg.decent ? rng.next() * 0.08 : 0);
+        }
+        if ((e.type as string) === 'finisher' && e.p.attackerId === s.me.id) {
+          stats.executed++;
+          phase = 'idle';
+        }
+        if (e.type === 'playerDamaged' && (phase === 'heavy' || phase === 'run' || phase === 'slide' || phase === 'cut')) stats.pipsLostDuringOpener += e.p.amount as number;
+      }
+      if (!near) {
+        phase = 'idle';
+        return bot(s);
+      }
+      // the window its own opener opened: press on the prompt
+      if (phase === 'wait') {
+        if (s.prompt === 'Finish' && s.t >= pressAt - 1e-9) {
+          phase = 'idle';
+          return s.aim(s.chest(near), [], ['attack']);
+        }
+        if (s.t - at > 1.2) phase = 'idle';
+        return phase === 'wait' ? s.aim(s.chest(near)) : bot(s);
+      }
+      if (phase === 'heavy' || phase === 'cut') {
+        if (s.t - at > 0.9 || s.me.anim === 'hurt') phase = 'idle';
+        else return s.aim(s.chest(near));
+      }
+      const others = s.enemies.some((e) => e !== near && s.dist(e) < 6 && THREAT.has(e.anim));
+      const may = (!cfg.decent || s.hp < PLAYER.maxHp) && !others && s.me.anim !== 'hurt';
+      const d = s.dist(near);
+      if (phase === 'run') {
+        if (!may || s.t - at > 2.5) phase = 'idle';
+        else if (d <= 5.5) {
+          phase = 'slide';
+          at = s.t;
+          return s.aim(s.chest(near), ['forward', 'sprint', 'sneak'], ['sneak']);
+        } else return s.aim(s.chest(near), ['forward', 'sprint']);
+      }
+      if (phase === 'slide') {
+        if (s.t - at >= COMBAT.slideAttack.minSlideTime + 0.03) {
+          phase = 'cut';
+          at = s.t;
+          stats.legSweep.attempted++;
+          return s.aim(s.chest(near), ['forward', 'sneak'], ['attack']);
+        }
+        return s.aim(s.chest(near), ['forward', 'sneak']);
+      }
+      const idle = s.me.anim === 'idle' || s.me.anim === 'run' || s.me.anim === 'walk' || s.me.anim === 'sprint';
+      if (phase === 'idle' && may && idle) {
+        if (d < 4 && !THREAT.has(near.anim)) {
+          phase = 'heavy';
+          at = s.t;
+          target = near.id;
+          stats.heavy.attempted++;
+          return s.aim(s.chest(near), [], ['heavy']);
+        }
+        if (d >= 6 && d <= 9 && !THREAT.has(near.anim)) {
+          phase = 'run';
+          at = s.t;
+          target = near.id;
+          return s.aim(s.chest(near), ['forward', 'sprint']);
+        }
+      }
+      return bot(s);
+    };
+    return Object.assign(f, { stats });
+  };
+
+/** A10: the opener / prompt / execution totals of a row (any bot), and OPEN-ISOLATED's own counters. */
+export const openRow = (name: string, g: GauntletSummary): string => {
+  const rs = g.results;
+  const sum = (f: (r: FightResult) => number) => rs.reduce((a, r) => a + f(r), 0);
+  const os = rs.map((r) => r.openIsolated).filter((x): x is OpenStats => !!x);
+  const osum = (f: (x: OpenStats) => number) => os.reduce((a, x) => a + f(x), 0);
+  const own = os.length
+    ? ` · OWN openers attempted / landed: heavy ${osum((x) => x.heavy.attempted)} / ${osum((x) => x.heavy.landed)}, sweep ${osum((x) => x.legSweep.attempted)} / ${osum((x) => x.legSweep.landed)} · pips lost during an opener ${osum((x) => x.pipsLostDuringOpener)}`
+    : '';
+  return `${name.padEnd(36)} opener hits landed heavy / sweep / launcher ${sum((r) => r.openerHits?.heavy ?? 0)} / ${sum((r) => r.openerHits?.legSweep ?? 0)} / ${sum((r) => r.openerHits?.launcher ?? 0)} · prompts shown ${sum((r) => r.promptsShown ?? 0)} · finishers executed ${sum((r) => r.windows?.executed ?? 0)} · pips lost in an execution's exposed tail ${sum((r) => r.pipsLostExposed ?? 0)}${own}`;
 };

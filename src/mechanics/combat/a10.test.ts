@@ -12,7 +12,7 @@ import { ABILITY, REWARD } from '../shared/tuning';
 import { CUE_FINISH, FINISHER_OPENERS } from './playerCombat';
 import { finishable } from './reward';
 import { TrainingDummy } from '../shared/testing/stubs';
-import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
+import { AT, dummy, makeArena, stepAt, useDepth, wall } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
 type Arena = ReturnType<typeof makeArena>;
@@ -305,20 +305,79 @@ describe('A10 rulings: recovery-cancel finishers, Berserk spill from tier 2, lau
     finish(w);
     expect((ev(w, 'inkSpill')[1] as { berserk: number }).berserk).toBeGreaterThan(0);
   });
-  it('a LAUNCHED target is finishable while its feet are ≤ 2.5 m above the player\'s (horizontal range 2.2 m)', () => {
+  it('IN PLAN with a height tolerance: a target is finishable while its feet are ≤ 2.2 m above and ≤ 1.0 m below the player\'s', () => {
     class Hover extends TrainingDummy {
       override update(): void {}
     }
     for (const [h, want] of [
-      [2.0, 'Finish'],
-      [3.0, null],
+      [2.1, 'Finish'],
+      [2.4, null],
+      [-0.9, 'Finish'],
+      [-1.2, null],
     ] as const) {
       const w = arena();
       const d = new Hover(dummy(70, { x: w.p.pos.x, y: w.p.pos.y + h, z: w.p.pos.z + 1.6 }, ALERT));
       w.sim.add(d);
       markFinishable(d, w);
       w.step(view(w), 2);
-      expect(hud(w).prompt, `${h} m up`).toBe(want);
+      expect(hud(w).prompt, `${h} m`).toBe(want);
     }
+  });
+  it(`THE LUNGE: an opened target up to lungeRange (${(REWARD.finisher as { lungeRange?: number }).lungeRange} m in plan) away shows the prompt; the press glides the player to range (${REWARD.finisher.range} m) within lungeTime, protected from its first tick`, () => {
+    class Still extends TrainingDummy {
+      override update(): void {}
+    }
+    const F = REWARD.finisher as typeof REWARD.finisher & { lungeRange: number; lungeTime: number };
+    const w = arena();
+    const z0 = w.p.pos.z;
+    const d = new Still(dummy(70, { x: w.p.pos.x, y: w.p.pos.y, z: z0 + 3.4 }, { hp: 50, ...ALERT }));
+    validateFinishers(d);
+    w.sim.add(d);
+    markFinishable(d, w, 'launcher');
+    w.step(view(w), 2);
+    expect(hud(w).prompt).toBe('Finish');
+    w.clear();
+    w.step(view(w, ['attack']));
+    expect(ev(w, 'finisher')).toHaveLength(1);
+    expect(w.directives.at(-1)!.invulnerable).toBe(true); // (protected from the lunge's first tick)
+    w.step(view(w), Math.ceil(F.lungeTime / FIXED_DT) + 2);
+    expect(Math.hypot(d.pos.x - w.p.pos.x, d.pos.z - w.p.pos.z)).toBeLessThan(F.range + 0.15);
+    // beyond lungeRange: no prompt
+    const v = arena();
+    const e = new Still(dummy(71, { x: v.p.pos.x, y: v.p.pos.y, z: v.p.pos.z + F.lungeRange + 0.4 }, ALERT));
+    v.sim.add(e);
+    markFinishable(e, v, 'launcher');
+    v.step(view(v), 2);
+    expect(hud(v).prompt).toBeNull();
+  });
+  it('THE LUNGE refuses a blocked path (another body on the line → no prompt; a wall across the glide → the press is an ordinary attack)', () => {
+    class Still extends TrainingDummy {
+      override update(): void {}
+    }
+    const w = arena();
+    const z0 = w.p.pos.z;
+    const d = new Still(dummy(70, { x: w.p.pos.x, y: w.p.pos.y, z: z0 + 3.4 }, { hp: 50, ...ALERT }));
+    const between = new Still(dummy(72, { x: w.p.pos.x, y: w.p.pos.y, z: z0 + 2.0 }, { hp: 999, ...ALERT }));
+    w.sim.add(d);
+    w.sim.add(between);
+    markFinishable(d, w, 'launcher');
+    w.step(view(w), 2);
+    expect(hud(w).prompt).toBeNull();
+    // a knee-high block across the glide (the chest line clears it): the prompt shows, the press is an ordinary attack
+    const v = arena();
+    const vz = v.p.pos.z;
+    const e = new Still(dummy(73, { x: v.p.pos.x, y: v.p.pos.y, z: vz + 3.4 }, { hp: 50, ...ALERT }));
+    validateFinishers(e);
+    v.sim.add(e);
+    v.sim.physics.setDynamicSolids([wall(9950, v.p.pos.x - 1.5, 0, vz + 1.0, v.p.pos.x + 1.5, 0.6, vz + 1.2) as never]);
+    markFinishable(e, v, 'launcher');
+    v.step(view(v), 2);
+    expect(hud(v).prompt).toBe('Finish');
+    v.clear();
+    v.step(view(v, ['attack']));
+    v.step(view(v), 20);
+    expect(ev(v, 'finisher')).toHaveLength(0);
+    expect(ev(v, 'swipe').length).toBeGreaterThanOrEqual(1);
+    expect(e.alive()).toBe(true);
   });
 });

@@ -17,6 +17,7 @@ import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../cor
 import type { Box3, Vec3 } from '../../core/math';
 import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
+import { fireField } from '../shared/fire';
 import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { assassinationSnap, findAssassinationTarget, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
@@ -80,14 +81,18 @@ export const TIER3_PERK = { on: false };
 export const FINISHER = { on: true };
 /**
  * A10 THE OPENERS (lead's ruling): a finisher — its prompt and cue — is available only on a target whose CURRENT
- * finishable state one of the player's deliberate OPENERS opened: hit kind → its window in ticks (measured on the real
- * blade; proposed for shared REWARD.finisher.openers). Never a light hit, incl. the light combo's third.
+ * finishable state one of the player's deliberate OPENERS opened: hit kind → its window in ticks (shared
+ * REWARD.finisher.openers). Never a light hit, incl. the light combo's third.
  */
-export const FINISHER_OPENERS: Record<string, number> = { launcher: 65, legSweep: 66, heavy: 35 };
+export const FINISHER_OPENERS = REWARD.finisher.openers as Readonly<Record<string, number>>;
 /** A10 STEALTH HEAL switch (bench: decent / skilled with the heal on vs off). */
 export const STEALTH_HEAL = { on: true };
 /** A10: a launched target is finishable while its feet are at most this far above the player's (m). */
-const LAUNCHED_FINISH_RISE = 2.5;
+// A10 (lead's ruling): the finisher's reach and the lunge are measured IN PLAN, with a height tolerance — the target's
+// feet at most 2.2 m above and 1.0 m below the player's (a launched blade is executed as he comes down: the lunge stays
+// on the ground and the strike is drawn upward)
+const LAUNCHED_FINISH_RISE = 2.2;
+const FINISH_BELOW = 1.0;
 /** Sword hits (the bleeding boss's beads are taken by the sword only). */
 const SWORD_KINDS = new Set(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop']);
 export const CUE_LAUNCHER: ControlCue = 'launcher';
@@ -246,6 +251,9 @@ interface AssassinAction {
   /** A10: the action's length when it is not the full execution (a finisher the receiver did not accept as lethal is
    *  cut to an ordinary light's recovery). */
   dur?: number;
+  /** A10: the finisher's LUNGE — a glide along `f` at `v` m/s for its first `T` s (the execution and its protection
+   *  started on its first tick). */
+  lunge?: { f: Vec3; v: number; T: number };
 }
 /**
  * T1.5.1: would the HUD projector draw a mark at `p`? The camera frame from the view (aim, horizontal heading), in front
@@ -1518,9 +1526,8 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     // A10: the FINISHER replaces the swing when its prompt shows (also out of a hitting move's recovery)
     if ((!a || this.recoveryCancelsToFinisher()) && this.finishTarget && input.pressed.attack) {
-      this.action = null;
-      this.startFinisher(ctx, self, motor, this.finishTarget);
-      return;
+      // (the LUNGE's path refused — blocked, a drop, hostile fire, deep water: the press is an ordinary attack)
+      if (this.startFinisher(ctx, self, motor, this.finishTarget)) return;
     }
     // the DROP ATTACK: attack pressed in the air with height below (rule 1 b) — before the air swipe (c); the plunge
     // prompt (a) is handled above
@@ -2978,6 +2985,27 @@ export class PlayerCombat implements PlayerCombatModule {
     return (a.connected || !!a.hitEnemy) && a.t >= a.spec.startup + a.spec.active - EPS;
   }
 
+  /** A10: another living body stands on the line from `o` to `c` (the lunge's clear line). */
+  private bodyBetween(ctx: SimContext, self: Actor, target: Actor, o: Vec3, c: Vec3): boolean {
+    const lx = c.x - o.x;
+    const lz = c.z - o.z;
+    const l2 = lx * lx + lz * lz;
+    if (l2 < 1e-9) return false;
+    for (const b of ctx.actors) {
+      if (b === self || b === target || !b.alive() || cheapBodyless(b)) continue;
+      const bb = b.bounds();
+      const bx = (bb.min.x + bb.max.x) / 2;
+      const bz = (bb.min.z + bb.max.z) / 2;
+      const t = ((bx - o.x) * lx + (bz - o.z) * lz) / l2;
+      if (t <= 0 || t >= 1) continue;
+      const px = o.x + lx * t - bx;
+      const pz = o.z + lz * t - bz;
+      const rad = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) / 2 + BODY_SIZE.player.radius;
+      if (px * px + pz * pz < rad * rad) return true;
+    }
+    return false;
+  }
+
   /** A10 OPENERS: is `a`'s current finishable state one HIS opener opened (its record live: inside the opener's window,
    *  and the target still finishable once the hit's own tick has passed)? Prunes a dead record. */
   private openerLive(a: Actor): boolean {
@@ -2997,18 +3025,18 @@ export class PlayerCombat implements PlayerCombatModule {
     const tier3 = TIER3_PERK.on && this.streak.tier >= 3;
     const lt = this.lockLive(ctx);
     let best: Actor | null = null;
-    let bestD: number = REWARD.finisher.range;
+    let bestD: number = (REWARD.finisher as { lungeRange?: number }).lungeRange ?? REWARD.finisher.range;
     for (const a of ctx.actors) {
       if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a)) continue;
       const c = chestOf(a);
       const dist = Math.hypot(c.x - o.x, c.z - o.z); // (horizontal: a LAUNCHED target is executed out of the air …)
       if (dist > bestD + EPS) continue;
-      if (a.pos.y - motor.pos.y > LAUNCHED_FINISH_RISE + EPS) continue; // (… while its feet are ≤ 2.5 m above his)
+      if (a.pos.y - motor.pos.y > LAUNCHED_FINISH_RISE + EPS || motor.pos.y - a.pos.y > FINISH_BELOW + EPS) continue; // (… while its feet are ≤ 2.2 m above / ≤ 1 m below his)
       if (a !== lt) {
         const off = Math.abs(Math.atan2(Math.sin(yawToward(o, c) - ctx.input.cameraYaw), Math.cos(yawToward(o, c) - ctx.input.cameraYaw)));
         if (off > COMBAT.softHalfAngle + EPS) continue;
       }
-      if (!this.openerLive(a) || !finishable(a, tier3) || !ctx.physics.lineOfSight(o, c)) continue;
+      if (!this.openerLive(a) || !finishable(a, tier3) || !ctx.physics.lineOfSight(o, c) || this.bodyBetween(ctx, self, a, o, c)) continue;
       best = a;
       bestD = dist;
     }
@@ -3022,7 +3050,23 @@ export class PlayerCombat implements PlayerCombatModule {
    * ago AND the last protected finisher began at least protectGap ago; otherwise it still kills, exposed. After its
    * protection the dodge waits out the same gap (one rule for all three).
    */
-  private startFinisher(ctx: SimContext, self: PlayerActor, motor: MotorView, target: Actor): void {
+  private startFinisher(ctx: SimContext, self: PlayerActor, motor: MotorView, target: Actor): boolean {
+    // THE LUNGE (lead's ruling): beyond REWARD.finisher.range the player closes to it in at most lungeTime — a straight
+    // glide along the ground through the motor's collision; a path that is blocked, crosses a drop deeper than 1 m,
+    // hostile fire or deep water / a kill volume refuses the finisher (the press is an ordinary attack)
+    const F0 = REWARD.finisher as typeof REWARD.finisher & { lungeRange?: number; lungeTime?: number };
+    const dx = target.pos.x - motor.pos.x;
+    const dz = target.pos.z - motor.pos.z;
+    const d = Math.hypot(dx, dz);
+    let lunge: { f: Vec3; v: number; T: number } | null = null;
+    if (d > F0.range + EPS) {
+      const f = { x: dx / d, y: 0, z: dz / d };
+      const L = d - F0.range;
+      if (!this.lungePathClear(ctx, self, motor, f, L)) return false;
+      const T = F0.lungeTime ?? 0.12;
+      lunge = { f, v: L / T, T };
+    }
+    this.action = null;
     this.buffer = 0;
     this.chargeArmed = false;
     this.finishTarget = null;
@@ -3049,12 +3093,33 @@ export class PlayerCombat implements PlayerCombatModule {
         this.dodgeBlockUntil = this.stepIframesUntil + ABILITY.phase.iframeGap;
       }
       ctx.events.emit('finisher' as never, { attackerId: self.id, targetId: target.id, pos: boxCenter(target.bounds()) } as never);
-      this.action = { kind: 'assassinate', t: 0, first: true, yaw, snapTo: null, lead: 0, finisher: true };
+      this.action = { kind: 'assassinate', t: 0, first: true, yaw, snapTo: null, lead: 0, finisher: true, ...(lunge ? { lunge } : {}) };
     } else {
       // not executed (the window closed this tick, or a receiver that does not take finishers): an ordinary light's
       // recovery, no protection, no event, no finisher reward
       this.action = { kind: 'assassinate', t: 0, first: true, yaw, snapTo: null, lead: 0, finisher: true, dur: L.recovery };
     }
+    return true;
+  }
+
+  /** The finisher's LUNGE path (`dist` m along `f` from the feet): the body fits every 0.15 m (solids), the ground never
+   *  drops more than 1 m below the feet nor rises past a step, no deep water / kill volume, no fire that burns him. */
+  private lungePathClear(ctx: SimContext, self: PlayerActor, motor: MotorView, f: Vec3, dist: number): boolean {
+    if (this.hazardFree(ctx, motor, f, dist) < dist - 1e-6) return false;
+    const r = BODY_SIZE.player.radius;
+    const h = BODY_SIZE.player.height;
+    const fire = fireField(ctx.physics as Parameters<typeof fireField>[0]);
+    const n = Math.max(1, Math.ceil(dist / 0.15));
+    for (let k = 1; k <= n; k++) {
+      const s = (dist * k) / n;
+      const x = motor.pos.x + f.x * s;
+      const z = motor.pos.z + f.z * s;
+      const g = ctx.physics.groundHeight(x, z, motor.pos.y + 0.5).y;
+      if (motor.pos.y - g > 1 + EPS || g - motor.pos.y > MOVE.stepHeight + EPS) return false;
+      if (!ctx.physics.isFree({ min: { x: x - r, y: Math.max(g, motor.pos.y) + 0.05, z: z - r }, max: { x: x + r, y: Math.max(g, motor.pos.y) + h, z: z + r } })) return false;
+      if (fire.burns(ctx, { x, y: g, z }, self.faction)) return false;
+    }
+    return true;
   }
 
   /** A10, once per combat look (update / tickClocks): damage taken ends the streak; then the player's hits since the
@@ -3400,6 +3465,7 @@ export class PlayerCombat implements PlayerCombatModule {
           d.invulnerable = this.clock < this.stepIframesUntil - EPS;
           d.quiet = false;
           d.anim = { anim: 'finisher' as AnimState, time: a.t, progress: clamp(a.t / REWARD.finisher.duration, 0, 1) };
+          if (a.lunge) d.setVelXZ = a.t < a.lunge.T - EPS ? { x: a.lunge.f.x * a.lunge.v, z: a.lunge.f.z * a.lunge.v } : { x: 0, z: 0 };
         }
         if (a.first) {
           d.snapYaw = a.yaw;
