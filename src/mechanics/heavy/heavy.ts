@@ -2076,6 +2076,8 @@ export class HeavyActor implements EnemyActor {
       telegraphCommitted: !this.dead && this.action === 'windup',
       // H-FINISH (CharacterView.finishable / wounded: contract additions pending, typed through a cast until they land)
       ...({ finishable: this.finishable(), wounded: this.wounded() } as Partial<CharacterView>),
+      // HEAVY-GUARD (contract additions pending, typed through a cast): his front's level, its half-angle, a broken guard
+      ...({ guard: this.guardLevel(), guardArcDeg: HEAVY_GUARD.arcDeg, guardBroken: this.guardBroken() } as Partial<CharacterView>),
     };
   }
 
@@ -2096,6 +2098,30 @@ export class HeavyActor implements EnemyActor {
 
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
+  }
+
+  // ---------------------------------------------------------------- HEAVY-GUARD: his front
+  /** What his front does to a hit right now (the view's `guard`): see HeavyGuardLevel. */
+  guardLevel(): HeavyGuardLevel {
+    if (this.dead || this.retired || this.inert) return 'open';
+    switch (this.action) {
+      case 'none':
+        return 'deflect';
+      case 'windup':
+      case 'active':
+        return 'heavy';
+      case 'recover':
+        return 'light';
+      default:
+        return 'open';
+    }
+  }
+  /** Is `p` inside his front arc (± HEAVY_GUARD.arcDeg about his facing, in plan)? */
+  inFront(p: Vec3): boolean {
+    const dx = p.x - this.pos.x;
+    const dz = p.z - this.pos.z;
+    if (dx * dx + dz * dz < 1e-9) return true;
+    return Math.abs(angleDiff(this.yaw, Math.atan2(dx, dz))) <= (HEAVY_GUARD.arcDeg * Math.PI) / 180 + 1e-9;
   }
 
   // ---------------------------------------------------------------- H-FINISH (REWARD.finisher)
@@ -2161,6 +2187,36 @@ export class HeavyActor implements EnemyActor {
     if (bodyNearby(ctx, this)) return false;
     return heavyGroupAtRest(this, this.squad, ctx);
   }
+}
+
+/**
+ * HEAVY-GUARD (user: "its combat mechanics suck, its really easy to just sit in front of and attack without much
+ * risk"; the lead's design, approved by the captain): HIS FRONT IS ARMOUR, HIS BACK IS NOT. Within ± arcDeg of his facing
+ * the player's sword and shurikens meet his guard, by what he is doing:
+ *  - neutral (idle, approach, circling, turning): light hits and shurikens are DEFLECTED (0 HP, deflectPoise poise);
+ *  - in a wind-up or an active swing: × windupMul of the armoured damage, 0 poise, no flinch;
+ *  - in his recovery: × recoverMul;
+ * outside the arc (flanks, back) any state but stagger takes the armoured damage (× 1) with its poise; staggered (poise or
+ * guard broken) × HEAVY.staggeredTaken from any side. The second deflect inside riposteWindow s starts the RIPOSTE (a
+ * pommel strike). (Local until the lead moves these into the shared HEAVY table.)
+ */
+export const HEAVY_GUARD = {
+  arcDeg: 55,
+  deflectPoise: 4,
+  windupMul: 0.25,
+  recoverMul: 0.6,
+  riposteWindow: 1.2,
+  riposte: { telegraph: 0.3, active: 0.1, recover: 0.6, radius: 2.0, arcDeg: 150, damage: 1, knockback: 10 },
+  turnRate: 2.8, // rad/s in neutral (HEAVY.turnRate 3.5 today): a run around him at 2 m radius clearly beats it
+} as const;
+/** What his FRONT does to a hit right now (CharacterView.guard): 'deflect' — closed (neutral); 'heavy' — × windupMul (a
+ *  wind-up or an active swing); 'light' — × recoverMul (his recovery); 'open' — staggered, dead or retired. */
+export type HeavyGuardLevel = 'deflect' | 'heavy' | 'light' | 'open';
+/** HitResultEx additions (contract / shared additions pending): a FULL deflect by his guard (`deflected`: the swing
+ *  bounces — combat's recoil), or the armour level a REDUCED hit met (`armoured`). */
+export interface HeavyHitResult extends HitResultEx {
+  deflected?: true;
+  armoured?: 'heavy' | 'light';
 }
 
 /** H-FINISH: the finisher HitKind and the victim's 'finished' pose (contract additions pending: typed casts). */
