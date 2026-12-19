@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { nibTargets, withNib } from '../ink/nib';
 import type { Fall, River } from '../../core/contract';
 
 // The approach and pool are capped at their own radii, not the sheet's.
@@ -25,7 +26,8 @@ export function capContact(r:River,upper:boolean,span:number,u:number,fall?:Fall
   // Land farther inside a round receiving cap: the back arc runs through
   // the cliff toe, leaving a triangular dry hole in the middle of the fall.
   const along=atFoot ? 0 : Math.sqrt(Math.max(0,safe**2-cross**2))*(upper?.95:.56);
-  return {x:a.x+(dx*along-dz*cross)/len,z:a.y+(dz*along+dx*cross)/len,y:r.surfaceY[i],width};
+  return {x:a.x+(dx*along-dz*cross)/len,z:a.y+(dz*along+dx*cross)/len,y:r.surfaceY[i],width,
+    tangentX:dx/len,tangentZ:dz/len,radius:safe,along};
 }
 
 // Use the same world-space ink as the upper reach across its round cap.
@@ -89,7 +91,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
   g.setAttribute('uv',new T.Float32BufferAttribute(coords,2));
   g.setIndex(indices);
   const uniforms={...T.UniformsUtils.clone(T.UniformsLib.fog),field:{value:field},time:{value:0},
-    lip:{value:new T.Vector4(lip.x,lip.z,dir.x,dir.z)}};
+    poolY:{value:lower?.surfaceY[0]??foot.y},lip:{value:new T.Vector4(lip.x,lip.z,dir.x,dir.z)}};
   const curtain=new T.Mesh(g,new T.ShaderMaterial({
     uniforms,side:T.DoubleSide,fog:true,
     vertexShader:`#include <fog_pars_vertex>
@@ -107,6 +109,8 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
       uniform float time;
       uniform sampler2D field;
       uniform vec4 lip;
+      uniform bool inkPass;
+      uniform float poolY;
       ${crestWash}
       void main(){
         float x=flow.x,h=flow.y;
@@ -129,13 +133,14 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
         vec3 crest=texture2D(field,vec2(h*3.6-time*.31,x*.78)).rgb;
         vec3 blue=crestWash(world,lip,time,field);
         color=mix(blue,color,smoothstep(.035,.11,h+.04*(crest.g-.51)*smoothstep(.035,.065,h)));
-        // Opaque alpha is the post-process nib, not transparency. Never
-        // stroke the hidden seam where a ribbon rides over the wet cap.
-        gl_FragColor=vec4(color,.21*veil*(1.-smoothstep(.76,.98,h)));
+        // Match the receiving waterline even on short or offset drops.
+        float nib=.21*veil*(1.-smoothstep(.76,.98,h))*smoothstep(.28,.72,flow.z-poolY);
+        gl_FragColor=vec4(color,inkPass?nib:1.);
         #include <fog_fragment>
         #include <colorspace_fragment>
       }`,
   }));
+  withNib(curtain.material);
   curtain.name='waterfall-ribbon';
   // A handful of soft ink blooms lift and dissolve into paper. No CPU
   // particles or per-frame geometry edits. Expand the cull bound for drift.
@@ -177,6 +182,15 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
         #include <colorspace_fragment>
       }`,
   }));
+  // Spray must blend its colour without painting opacity back into the
+  // lifted nib. Keep normal alpha for canvas and chase foreground replay.
+  mist.material.blendSrcAlpha=T.ZeroFactor;
+  mist.material.blendDstAlpha=T.OneFactor;
+  mist.onBeforeRender=renderer=>{
+    const target=renderer.getRenderTarget();
+    mist.material.blending=target && nibTargets.has(target) ? T.CustomBlending : T.NormalBlending;
+  };
+  mist.onAfterRender=()=>{mist.material.blending=T.NormalBlending;};
   mist.name='waterfall-spray';
   return [curtain,mist];
 }

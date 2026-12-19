@@ -7,6 +7,7 @@ import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
 import { snowBand, snowGLSL } from './snow';
 import { inkUniforms, inkWash } from '../ink/material';
+import { withNib } from '../ink/nib';
 import type { Backdrop, Fall, River, Solid } from '../../core/contract';
 import { riverSample } from '../../core/physics';
 import { Rng } from '../../core/math';
@@ -885,7 +886,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   const end=r.points.at(-1)!;
   const upper=falls.find(drop=>feeds(r,drop));
   const lip=upper ? new T.Vector4(upper.lip.x,upper.lip.z,upper.dir.x,upper.dir.z) : null;
-  return [new T.Mesh(geo, new T.ShaderMaterial({
+  const water=new T.Mesh(geo, new T.ShaderMaterial({
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
@@ -893,6 +894,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     uniforms: { ...mouth?.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
       ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
+      contact:{value:hit ? new T.Vector4(hit.tangentX,hit.tangentZ,hit.radius,hit.along) : null},
       pool:{value:pool}, span:{value:hit?.width??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
       cap:{value:new T.Vector3(end.x,end.y,r.widths.at(-1)!*.5)} },
     fog: true, lights: true, side: T.DoubleSide,
@@ -916,6 +918,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       ${shadowFragment}
       uniform sampler2D field;
       uniform float time, flow;
+      uniform bool inkPass;
       ${crestWash}
       ${mouthWash}
       #ifdef TOLL
@@ -937,7 +940,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
         uniform vec4 lip;
       #endif
       #ifdef PLUNGE
-      uniform vec4 pool;
+      uniform vec4 pool, contact;
       uniform float span;
       #endif
       // A broad translucent wash, a loaded edge and one stray bristle. Travel
@@ -1050,9 +1053,21 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
         #ifdef MOUTH
           col=confluence(col,p.xz,false,nib);
         #endif
-        gl_FragColor=vec4(max(col,vec3(.02)),nib);
+        #ifdef PLUNGE
+          // Retrace capContact in the receiving reach's frame, not the jet's.
+          // At a straight foot contact.w is zero. Keep the bank beyond the
+          // last strand and the downstream foam free to take the normal nib.
+          float across=abs(dot(delta,vec2(-contact.y,contact.x)));
+          float u=min(across,span)/contact.z;
+          float sag=contact.w*(1.-sqrt(max(0.,1.-u*u)));
+          float reach=abs(dot(delta,contact.xy)+sag);
+          nib*=smoothstep(.42,1.15,max(reach,across-span));
+        #endif
+        gl_FragColor=vec4(max(col,vec3(.02)),inkPass?nib:1.);
         #include <fog_fragment>
         #include <colorspace_fragment>
       }`,
-  }))];
+  }));
+  withNib(water.material);
+  return [water];
 }

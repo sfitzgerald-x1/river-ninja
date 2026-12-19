@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { crestWash } from './falls';
+import { withNib } from '../ink/nib';
 import type { Fall, River } from '../../core/contract';
 import type { Grove } from './grove';
 import { riverGeometry } from './river';
@@ -49,6 +50,7 @@ export class Pond {
         }`,
       fragmentShader:`#include <fog_pars_fragment>
         uniform sampler2D pool,field;
+        uniform bool inkPass;
         uniform float time;
         ${crestWash}
         ${mouthWash}
@@ -76,11 +78,12 @@ export class Pond {
           #ifdef MOUTH
             tint=confluence(tint,p.xz,true,nib);
           #endif
-          gl_FragColor=vec4(tint,nib);
+          gl_FragColor=vec4(tint,inkPass?nib:1.);
           #include <fog_fragment>
           #include <colorspace_fragment>
         }`,
     }));
+    withNib(this.mesh.material);
   }
 
   private wash(tint:T.Color, map:T.Texture|null=null) {
