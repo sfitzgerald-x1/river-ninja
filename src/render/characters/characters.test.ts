@@ -72,6 +72,52 @@ function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joi
 }
 
 describe('3D character renderer', () => {
+  it('shares one UAL load across independent gameplay and power-card lifetimes', async () => {
+    const loader = vi.mocked(GLTFLoader.prototype.loadAsync);
+    const initial = loader.mock.calls.length;
+    const game = new InkCharacterRenderer(),
+      card = new InkCharacterRenderer(),
+      stale = new InkCharacterRenderer();
+    const main = new T.Scene(),
+      preview = new T.Scene();
+    game.init(main);
+    stale.init(new T.Scene());
+    stale.dispose();
+    card.init(preview);
+    await Promise.all([game.ready, stale.ready, card.ready]);
+    expect(loader.mock.calls.length - initial).toBe(2); // one body, one moves file
+    const view = hero();
+    game.sync([view], FIXED_DT, 0);
+    card.sync([{ ...view, anim: 'jump', grounded: false }], FIXED_DT, 0);
+    const skin = (scene: T.Scene) => scene.getObjectByProperty('isSkinnedMesh', true) as T.SkinnedMesh;
+    const a = skin(main),
+      b = skin(preview);
+    expect(a.skeleton.bones[0]).not.toBe(b.skeleton.bones[0]);
+    expect(a.geometry.attributes.position).toBe(b.geometry.attributes.position);
+    expect(a.geometry).not.toBe(b.geometry);
+    const mainDisposed = vi.fn(),
+      previewDisposed = vi.fn();
+    a.geometry.addEventListener('dispose', mainDisposed);
+    b.geometry.addEventListener('dispose', previewDisposed);
+    card.dispose();
+    expect(previewDisposed).toHaveBeenCalledOnce();
+    expect(mainDisposed).not.toHaveBeenCalled();
+    const reopened = new InkCharacterRenderer();
+    reopened.init(preview);
+    await reopened.ready;
+    expect(loader.mock.calls.length - initial).toBe(2);
+    game.dispose();
+    expect(mainDisposed).toHaveBeenCalledOnce();
+    reopened.sync([view], FIXED_DT, FIXED_DT);
+    expect(skin(preview).geometry.attributes.position).toBe(a.geometry.attributes.position);
+    reopened.dispose();
+    const restart = new InkCharacterRenderer();
+    restart.init(main);
+    await restart.ready;
+    expect(loader.mock.calls.length - initial).toBe(4);
+    restart.dispose();
+  });
+
   it('staggers character LOD, carries only unposed time and draws attached scarves between poses', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
