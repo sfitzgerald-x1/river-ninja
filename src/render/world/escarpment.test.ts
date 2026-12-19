@@ -24,6 +24,18 @@ function shelf(rise=12) {
 
 const build=(l:ReturnType<typeof shelf>)=>escarpments(l,new WalkingPaths(l.paths));
 
+it('washes both banks at the alpine slot without adding a scarp or changing the climb',()=>{
+  const l=shelf(9);
+  l.terrain.arenaEdges=[];l.falls=[];
+  const before=l.terrain.heights.slice();
+  expect(build(l).mask).toBeUndefined();
+  l.solids=[{id:1,tag:'run-rock',leg:4,material:'rock',box:box3(1,4,-5,2,21,8)}];
+  const {mask,faces}=build(l);
+  expect(faces).toEqual([]);
+  for(let row=2;row<9;row++) expect(mask![row*97+42]).toBe(row===4||row===5?255:0);
+  expect(l.terrain.heights).toEqual(before);
+});
+
 describe('waterfall escarpments',()=>{
   const ascent=buildAscent(1);
   // Support the integration fixture before the generator emits the new

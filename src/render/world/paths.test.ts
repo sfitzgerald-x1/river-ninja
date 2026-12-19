@@ -16,6 +16,15 @@ const p=(x:number,z:number)=>({x,y:x*.17+z*.12,z});
 const earth:LevelPath={id:'road',width:4,points:[p(-5,-8),p(-5,4),p(3,12),p(3,16)],surface:'earth',main:true};
 const stone:LevelPath={id:'court',width:8,points:[p(3,16),p(3,23)],surface:'stone',main:true};
 
+it('paints only the snow village approach to a threshold without editing the authored road',()=>{
+  const road:LevelPath={id:'village-road',leg:4,width:4,main:true,surface:'earth',points:[p(-5,-8),p(-5,4)]};
+  const porch:Solid={id:1,leg:4,material:'wood',tag:'porch',box:box3(4,0,3,6,1,5)};
+  expect(new WalkingPaths([road],[porch]).overlaps(1,4,0)).toBe(true);
+  expect(new WalkingPaths([{...road,leg:2}],[porch]).overlaps(1,4,0)).toBe(false);
+  expect(new WalkingPaths([road],[{...porch,leg:2}]).overlaps(1,4,0)).toBe(false);
+  expect(road.points).toEqual([p(-5,-8),p(-5,4)]);
+});
+
 it('samples the authored bends at half-metre spacing and settles the edging on the same verge',()=>{
   const points=trail(earth), field=new Heightfield(terrain), paths=new WalkingPaths([earth]);
   for(const a of earth.points) expect(points.some(b=>a.x===b.x && a.z===b.z)).toBe(true);

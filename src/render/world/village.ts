@@ -11,9 +11,9 @@ import { plantRice } from './paddies';
 
 const pieces=new Set([...homes,'porch','village-roof','well','waterwheel','village-fence',
   'run-plaster','run-rock','broken-bridge','broken-bridge-post','broken-stair']);
-// On the autumn pass, Terrain owns the slabs and Journey may also stamp
-// the same box as a signed route. Only one shell can own the contact plane.
-const passRock=(s:Solid)=>s.leg===3 && (s.tag==='run-rock'||
+// Both passes can have a terrain slab and a signed route at the same plane.
+// Keep the grouped practice cuts and built fort walls in their own batches.
+const passRock=(s:Solid)=>(s.leg===3||s.leg===4) && (s.tag==='run-rock'||
   (s.tag==='runnable' && (s.material==='rock'||s.material==='stone') && s.group===undefined));
 // The four low walls of the A1 well are stone courses, not four copies
 // of the roofed village well. Let the fort batch own them.
@@ -33,9 +33,9 @@ export function runFaces(solids:Solid[]) {
 
 // The chalk is a trail marker, not a fraction of the cliff's total height.
 // Use the first authored banner on the broad side (not one across the gap).
-function strokeHeight({box:{min:a,max:b}}:Solid,markers:Decor[]) {
+function strokeHeight({leg,box:{min:a,max:b}}:Solid,markers:Decor[]) {
   const alongX=b.x-a.x>=b.z-a.z;
-  const banner=markers.find(({pos:{x,y,z}})=>y>a.y&&y<b.y&&(alongX?
+  const banner=markers.find(({leg:route,pos:{x,y,z}})=>route===leg&&y>a.y&&y<b.y&&(alongX?
     x>=a.x&&x<=b.x&&Math.min(Math.abs(z-a.z),Math.abs(z-b.z))<.12:
     z>=a.z&&z<=b.z&&Math.min(Math.abs(x-a.x),Math.abs(x-b.x))<.12));
   return banner?banner.pos.y-a.y:0;
@@ -75,7 +75,7 @@ export class Village {
 
   constructor(level:Level,material:T.ShaderMaterial,rice=plantRice(level).stamps,sight?:Sight) {
     const solids=level.solids.filter(s=>villageSolid(s)&&!passRock(s)), markers=level.decor.filter(d=>d.tag==='village-front');
-    const banners=level.decor.filter(d=>d.kind==='routeMarker'&&d.tag==='banner'&&d.leg===3);
+    const banners=level.decor.filter(d=>d.kind==='routeMarker'&&d.tag==='banner');
     for(const face of runFaces(level.solids)) if(passRock(face)) solids.push(face);
     const houses=new Map<string,{yaw:number;straw:boolean}>();
     const houseKey=(s:Solid)=>`${s.leg??0}:${s.group}`;
@@ -131,7 +131,12 @@ export class Village {
         (horizontal(s)!==(s.tag==='broken-bridge')?0:Math.PI/2);
       // These short stumps extend along Z, regardless of whether the
       // remaining planks are longer or shorter than the gap is wide.
-      if(key==='broken-bridge'&&s.leg===3) yaw=0;
+      if(key==='broken-bridge'&&(s.leg===3||s.leg===4)) {
+        yaw=0;
+        if(s.leg===4 && b.z-a.z<b.x-a.x) {
+          facade(kit.bridgeSill(b.x-a.x),new T.Matrix4().makeTranslation((a.x+b.x)/2,b.y,a.z),s.leg);
+        }
+      }
       if(key==='broken-bridge-post') {
         const stub=solids.find(p=>p.tag==='broken-bridge'&&p.leg===s.leg&&
           p.box.min.x<=a.x&&p.box.max.x>=b.x&&Math.max(p.box.min.z-b.z,a.z-p.box.max.z)<1);
@@ -150,7 +155,11 @@ export class Village {
       const m=new T.Matrix4().makeRotationY(yaw).scale(size).setPosition(center(s));
       if(passRock(s)) add('run-rock',m,true,strokeHeight(s,banners));
       else if(key==='porch'&&!home&&size.y>.7) facade('abutment',m,s.leg,true);
-      else if(homes.includes(key)) facade(key,m,s.leg,true);
+      else if(homes.includes(key)) {
+        const snow=s.leg===4;
+        const pattern=snow&&key==='bell-tower'?'watchtower':snow&&key==='storehouse'?'snow-store':key;
+        facade(pattern,m,s.leg,true);
+      }
       else if(key==='waterwheel') {
         // Turn inside a fixed axle frame; its cross-beam carries the landing.
         add('mill-frame',m);
@@ -160,7 +169,7 @@ export class Village {
     for(const d of level.decor) if(d.tag==='laundry'||d.tag==='village-lamp') {
       const {x,y,z}=d.pos;
       const transform=new T.Matrix4().makeRotationY(d.yaw).scale(new T.Vector3().setScalar(d.scale)).setPosition(x,y,z);
-      facade(d.tag,transform,d.leg,false,d);
+      facade(d.leg===4&&d.tag==='village-lamp'?'snow-lamp':d.tag,transform,d.leg,false,d);
       if(d.tag==='village-lamp') this.lamps.add(d.pos,d.pos.x,d.pos.z);
     }
     for(const m of rice) add('rice',m);

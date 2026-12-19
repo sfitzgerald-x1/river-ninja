@@ -298,6 +298,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         float light=dot(N,sun)+grain*.34;
         float facing=abs(dot(N,normalize(cameraPosition-p)));
         vec3 col=tint;
+        #ifdef FROST
+          float powderShelf=0.;
+        #endif
         #ifdef TERRAIN
           // Authored paths replace the old guessed track through each torii.
           #ifdef WALKING_PATHS
@@ -466,6 +469,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               paperInk*= (.33+.67*crack)*(.28+.72*joint+.57*ledgeLight);
               paperInk=mix(paperInk,vec3(.051,.087,.031)*(.6+.6*face),undercut*.67);
               paperInk+=vec3(.26,.236,.197)*plate*ledgeLight*(1.-smoothstep(.54,.68,joint));
+              #ifdef FROST
+                // Carry a broken snow bed down the tilted cheek, not a white
+                // cylinder lid. The packed crown value rolls off at the rim.
+                powderShelf=smoothstep(.23,.68,wash+.21*face+.27*plate-.13)*(.42+.54*crack);
+              #endif
             }
             nib=mix(.89,.06+.38*split,smoothstep(.12,.4,wash+.36*(patina.g-.5)));
           } else if(finish>.5 && finish<1.5) {
@@ -549,6 +557,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                   float damp=1.-smoothstep(-.15,1.4,tint.g+.49*vein.g);
                   paperInk=mix(paperInk,vec3(.032,.072,.079),damp*.68);
                   paperInk*=.74+.48*vein.g;
+                  #ifdef FROST
+                    // Wind banks ice on upturned lips. Reserve the warm,
+                    // uninterrupted paper white for the kick strokes below.
+                    float ice=smoothstep(.3,.74,lip+.36*shelf+.32*grain-.36*broken);
+                    float chill=snowAt(p.y);
+                    paperInk=mix(paperInk,paperInk*vec3(.76,.92,1.21),chill);
+                    paperInk=mix(paperInk,vec3(.49,.61,.73),ice*chill*crack*.76);
+                  #endif
                 }
               }
               // Load the brush at the heel; lift it to a split, dry point.
@@ -833,6 +849,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             float toe=4.*surfaceMix.b*(1.-surfaceMix.b);
             plate+=toe*vec3(.35,.245,.134)*smoothstep(.48,.69,grain+.74*fine.g+.18*seam);
             paperInk=mix(paperInk,plate,mineralSlope*(1.-.53*cliff));
+            #ifdef FROST
+              float crust=smoothstep(.49,.76,fine.g+.46*grain+.26*vein.r);
+              powderShelf=cliff*gap*crust*smoothstep(.61,.94,ledge+.23*broken+.19*grain);
+              paperInk=mix(paperInk,paperInk.bgr*vec3(.86,.94,1.1),snowAt(p.y)*cliff*.72);
+            #endif
           #else
             // Broken, dipping laminations instead of stacked block courses.
             float layer=p.y*1.27+.18*p.x-.15*p.z+.26*cleft.r+.08*grain;
@@ -886,12 +907,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             float lip=smoothstep(.43,.72,rimHeight+.35*fleck-.23*(1.-snow));
             // The lantern's top ring also borders a downward-facing bevel.
             depth=max(depth,.97*snow*lip*step(0.,N.y));
+            if(finish< -1.5) depth*=.13+.87*powderShelf;
             if(finish>8.5) depth*=.78+.16*drift;
             depth*=1.-.46*plank; // foot-worn planks
           #endif
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
-          paperInk=mix(paperInk,powder,depth);
+          paperInk=mix(paperInk,powder,max(depth,snow*powderShelf*.81));
         #endif
         #ifdef GORGE
           // Grazing depth jumps in the plunge gorge draw two long, rigid

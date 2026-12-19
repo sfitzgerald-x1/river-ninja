@@ -60,6 +60,21 @@ describe('collidable ink architecture', () => {
     expect(bank[1].box.max.y).toBe(65.97);
   });
 
+  it('does not stamp a second sanmon shaft over the downhill post on the snow stair',()=>{
+    const gate={id:7,kind:'pagoda' as const,tag:'temple-gate',pos:{x:28,y:68,z:719.2},scale:1,yaw:0,seed:7};
+    const post:Solid={id:8,material:'wood',leg:4,shape:'cylinder',tag:'temple-gate-post',
+      box:box3(24.125,67.067,717.775,24.975,72.794,718.625)};
+    const build=(posts:Solid[])=>{
+      const forms=new Forms();forms.decor(gate,undefined,posts);
+      const g=forms.geometry(),p=g.attributes.position;
+      let shaft=0;
+      for(let i=0;i<p.count;i++) if(p.getY(i)<69&&Math.hypot(p.getX(i)-24.55,p.getZ(i)-718.2)<.5) shaft++;
+      g.dispose();return shaft;
+    };
+    expect(build([])).toBeGreaterThan(0);
+    expect(build([post])).toBe(0);
+  });
+
   it('keeps the opening gatepost cap inside its palisade joints',()=>{
     const mesh=meshFor({id:501,tag:'gatepost',group:1300,material:'wood',box:box3(56,7.616,-435.3,57.2,22.1,-432.7)});
     const p=mesh.geometry.attributes.position;

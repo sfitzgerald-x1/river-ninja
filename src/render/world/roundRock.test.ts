@@ -365,6 +365,42 @@ it('keeps natural crowns chipped within 10 cm, irregular flanks within 12 cm and
   mat.dispose();
 });
 
+it('keeps snow talus in the parent rock tile at large world coordinates',()=>{
+  const field=new Heightfield(terrainFromFn(10,670,2,15,15,()=>64));
+  const forms=new Forms(true);
+  forms.scree({id:31,leg:4,tag:'rock',material:'rock',shape:'cylinder',box:box3(23,63,684,25,67,686)},field,Infinity,'bank');
+  const g=forms.geometry(),p=g.attributes.position;
+  expect(p.count).toBeGreaterThan(0);
+  for(let i=0;i<p.count;i++) {
+    expect(Math.hypot(p.getX(i)-24,p.getZ(i)-685)).toBeLessThan(3);
+    expect(p.getY(i)).toBeLessThanOrEqual(64.44);
+  }
+  g.dispose();
+});
+
+it('leans the snow-field stone below its standing rim without moving a foothold',()=>{
+  const ray=new T.Raycaster(),material=new T.MeshBasicMaterial({side:T.DoubleSide});
+  for(const radius of [.41,1.21,1.94]) {
+    const forms=new Forms(true);
+    forms.solid({id:31,leg:4,tag:'rock',material:'rock',shape:'cylinder',box:box3(-radius,-.5,-radius,radius,4,radius)});
+    const mesh=forms.mesh(material),p=mesh.geometry.attributes.position;
+    let bulge=0,worst=0;
+    for(let i=0;i<p.count;i++) bulge=Math.max(bulge,Math.hypot(p.getX(i),p.getZ(i))-radius);
+    expect(bulge).toBeGreaterThan(.035);expect(bulge).toBeLessThan(.12);
+    for(let j=0;j<64;j++) {
+      const a=j*Math.PI/32,x=Math.cos(a),z=Math.sin(a);
+      for(const y of [.08,1,2,3,3.93]) {
+        ray.ray.origin.set(x*(radius+.25),y,z*(radius+.25));ray.ray.direction.set(-x,0,-z);
+        worst=Math.max(worst,Math.abs(ray.intersectObject(mesh)[0].distance-.25));
+      }
+      ray.ray.origin.set(x*(radius-.001),5,z*(radius-.001));ray.ray.direction.set(0,-1,0);
+      expect(Math.abs(ray.intersectObject(mesh)[0].distance-1)).toBeLessThan(.03);
+    }
+    expect(worst).toBeLessThan(.12);mesh.geometry.dispose();
+  }
+  material.dispose();
+});
+
 it('retains exact stepping-stone contacts including the narrow axis and top rim',()=>{
   const level=makeTestLevel();
   level.terrain=terrainFromFn(-5,-5,1,11,11,()=>0);
