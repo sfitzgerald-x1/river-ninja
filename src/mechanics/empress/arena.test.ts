@@ -40,7 +40,9 @@ function line(tag: string, rs: FightResult[]): string {
 }
 
 describe('the Empress in her REAL arena (the lantern court of the ascent)', () => {
-  it('fixture: her and her two guards are the level\'s own spawns (actual ids), the bot starts inside the gate and fights', () => {
+  // (an explicit timeout: it builds the whole ascent and runs a 30 s fight — 10–17 s locally, past the default 30 s on a
+  // slow CI shard twice; 120 s gives a slow runner headroom. What it asserts is unchanged.)
+  it('fixture: her and her two guards are the level\'s own spawns (actual ids), the bot starts inside the gate and fights', { timeout: 120_000 }, () => {
     const L = lanternCourtLevel();
     const ids = L.spawns.enemies.map((s) => `${s.id}:${s.kind}/${s.class ?? s.boss}`);
     expect(L.spawns.enemies.length, ids.join(' ')).toBe(3);
