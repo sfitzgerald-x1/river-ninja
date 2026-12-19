@@ -1,7 +1,7 @@
 // Shared helpers of the bandit module (grunt + Bandit King): contract seams not on main yet (one typed place each),
 // footing / hazard rules for bodies of any size, squad slash reservations for multi-strike attacks, adding actors.
 import type { Actor, AnimState, HitInfo, ProjectileLike, SimContext, ZoneKind } from '../../core/contract';
-import type { Box3, Vec3 } from '../../core/math';
+import type { Box3, Rng, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import type { Squad } from '../enemies';
 import { steepDescentBottom } from '../enemies/steer';
@@ -142,7 +142,33 @@ export function addActor(ctx: SimContext, a: Actor): void {
  * registers his squad here; a henchman asks him LIVE, so the hold ends the moment his state leaves the opening: on the
  * same tick for henchmen that update after him, on the next tick for any that update before him.
  */
-export const KING_OF_SQUAD = new WeakMap<object, { readonly id: number; alive(): boolean; inOpening(): boolean }>();
+export const KING_OF_SQUAD = new WeakMap<object, SquadKing>();
+/** What a henchman asks its group's King (king.ts implements it). */
+export interface SquadKing {
+  readonly id: number;
+  alive(): boolean;
+  inOpening(): boolean;
+  /** Engaged in the open camp: the group tracks the player wherever he goes (no leash, no reset while he lives). */
+  pursuing(): boolean;
+  /** The next point toward `to` from `from` through his camp's wall (an open ground-level entrance), else `to`. */
+  campWaypoint(ctx: SimContext, from: Vec3, to: Vec3): Vec3;
+}
+
+/**
+ * A spot to search round `lk` (a lost player's last known position): a standable point (body `r` / `h`, within a step
+ * of `y`… or of lk's floor) at most 6 m from it, drawn from `rng` — null when none of a few draws stands.
+ */
+export function searchSpot(ctx: SimContext, rng: Rng, lk: Vec3, y: number, r: number, h: number): Vec3 | null {
+  for (let k = 0; k < 6; k++) {
+    const a = rng.next() * Math.PI * 2;
+    const d = 1.5 + rng.next() * 4.5;
+    const x = lk.x + Math.sin(a) * d;
+    const z = lk.z + Math.cos(a) * d;
+    const spot = standable(ctx.physics, x, z, Math.max(y, lk.y), r, h);
+    if (spot && !hazardFor(ctx.physics, spot, r, h)) return spot;
+  }
+  return null;
+}
 
 /**
  * K9.3 — SAME IDS ACROSS A RE-SPAWN (the game's run resume removes an unbeaten boss's group and adds fresh actors WITH
