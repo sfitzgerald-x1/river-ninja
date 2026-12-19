@@ -149,7 +149,11 @@ export class InkWorldRenderer implements WorldRenderer {
         if(patch.tall) f.markProp(()=>f.litter(patch.leaves,true));
         else f.litter(patch.leaves,true);
       },true);
-    for(const patch of outcrops(walls)) batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain),true);
+    for(const patch of outcrops(walls)) {
+      // The skirt is part of the rock silhouette even beyond detail range.
+      batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'bank'));
+      batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'chips'),true);
+    }
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)) {
       batch(s.box.min, f => f.solid(s,terrain));
