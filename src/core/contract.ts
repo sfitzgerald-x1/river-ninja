@@ -1076,6 +1076,11 @@ export interface GameEvents {
   streak: { count: number; tier: 0 | 1 | 2 | 3 };
   /** The kill streak ended: hit (damage taken) or death. */
   streakEnd: { count: number; reason: 'hit' | 'death' };
+  /** The player pressed an ability that could not start (Phase's path blocked at the start, a state that forbids it, no
+   *  charge or cooldown left). No cost is paid. HUD flicks the ability's icon as "denied" with a soft tick; nothing is drawn
+   *  in the world. `reason`: 'geometry' = the step/cast was blocked by the level, 'state' = the player's state forbids it
+   *  (stunned, mid-hit, …), 'cooldown' = nothing to spend. Fired once per refused press. */
+  abilityDenied: { ability: AbilityId; reason: 'geometry' | 'state' | 'cooldown' };
   /** The player killed an enemy (each actor id once per run): its score weight (1 / 1.5 / 2 / 3 by the tier BEFORE the
    *  kill), the tier and streak count after it, and how. */
   playerKill: { targetId: number; weight: number; tier: 0 | 1 | 2 | 3; streak: number; how: 'hit' | 'finisher' | 'assassination' | 'thrown' | 'fire' };
