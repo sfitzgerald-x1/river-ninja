@@ -98,7 +98,8 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for(const pond of this.ponds) this.root.add(pond.mesh);
     const camp = sakuraCamp(level.decor);
-    const wash = washMaterial(field, b, true);
+    const spill=this.ponds.find(pond=>pond.mouth?.spill)?.mouth?.spill;
+    const wash = washMaterial(field, b, true, spill);
     if (camp) {
       const tree=camp.tree.pos, fire=camp.fire.pos;
       wash.defines.GLADE=1;
