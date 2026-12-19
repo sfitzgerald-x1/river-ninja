@@ -37,7 +37,7 @@ describe('the water data rule', () => {
     expect(validateWater(overlap.level, overlap.falls).some((m) => /overlap/.test(m))).toBe(true);
     // a fall without its record, and a record with no reach ending at it
     const missing = twoReaches();
-    expect(validateWater(missing.level, []).some((m) => /neither a fall's lip nor the level's edge/.test(m))).toBe(true);
+    expect(validateWater(missing.level, []).some((m) => /neither a fall's lip, a join nor the level's edge/.test(m))).toBe(true);
     const stray = twoReaches();
     expect(validateWater(stray.level, [...stray.falls, { lip: { x: 30, y: 5, z: 30 }, foot: { x: 30, y: 1, z: 31 }, dir: { x: 0, z: 1 }, halfWidth: 2, drop: 4 }]).some((m) => /no reach ends at its lip/.test(m))).toBe(true);
     // a slanted "fall" (lip → foot 6 m across) and a wrong foot height

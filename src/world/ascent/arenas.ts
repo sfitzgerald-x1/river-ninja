@@ -396,6 +396,9 @@ export function sunkenShrine(b: LevelBuilder): Fort {
   return fortRecord(b, 3, "The Hollow Ronin's sunken shrine", court, y, [gate, box3(31, y, 148.4, 61, y + 3, 149)], boss.id, gate, [box3(30, y - 1, 117, 62, y + DECK_H + 1, 149)], seal ? [seal] : [], { x: 46.5, z: 144.5 });
 }
 
+/** The temple cliff's group: a sheer DRESSED-STONE face with its one vine strand — a built face, not a boulder (material
+ *  'stone': the round-rock pass would split it into cylinders and nudge its skin off the vine). */
+export const TEMPLE_CLIFF_GROUP = 1206;
 export function hilltopTemple(b: LevelBuilder): Fort {
   const S = stop('A4');
   const y = S.y;
@@ -403,7 +406,7 @@ export function hilltopTemple(b: LevelBuilder): Fort {
   // --- the temple gate (sanmon) on the plaza, the great stair's head
   templeGate(b, 40, 212, 0, 1);
   // --- the cliff between the plaza and the court's cliff-top annex: sheer rock with ONE vine strand on its plaza face
-  vinedBlock(b, rectXZ(30, 216, 34, 226), y, 'rock', { tag: 'cliff' }, [{ side: '+x', a0: 220.8, a1: 221.2 }]);
+  vinedBlock(b, rectXZ(30, 216, 34, 226), y, 'stone', { tag: 'cliff', group: TEMPLE_CLIFF_GROUP }, [{ side: '+x', a0: 220.8, a1: 221.2 }]);
   // --- the court: tile-capped walls (3 m), the stair arrives through the east side at z 227.5 … 232.5
   const C = { x0: -22, z0: 216, x1: 22, z1: 244 };
   wall(b, rectXZ(C.x0, C.z0, C.x1, C.z0 + 0.6), 3, 'stone', { tag: 'temple-wall', group: g });

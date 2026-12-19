@@ -229,6 +229,8 @@ export class InkHud implements Hud {
       bus.on('bossDefeated', e => this.endFight(e.enemyId)),
       bus.on('bossDisengaged', e => this.endFight(e.enemyId)),
       bus.on('abilityUnlocked', e => this.run.unlock(ABILITY_ORDER.indexOf(e.id))),
+      // A press of a power not won yet: say how to earn it, under its dial.
+      bus.on('abilityLocked', e => this.run.locked(e.id)),
       bus.on('runStart', () => {
         this.portals.clear(); this.lockTarget = null;
         this.bossActor = -1; this.phaseTime = 0;
@@ -271,7 +273,7 @@ export class InkHud implements Hud {
     // In a run, death plays out in the world (the game's death beat) before runEnd; the
     // respawn sheet is only for builds without a run.
     if (v.dead && !v.run) return defeated(c, width, height);
-    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown);
+    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities);
     c.save();
     this.danger.draw(c, width, height);
     if (this.conceal > 0.01) {

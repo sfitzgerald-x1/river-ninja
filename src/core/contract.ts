@@ -347,8 +347,9 @@ export interface Fort {
    *  exactly while the gate is solid (the gate controller adds them with the gate on `gate { closed: true }` and removes
    *  them on every later `gate { closed: false }`: boss defeated, disengaged, player death / resume). They are the
    *  boss's visible WARD (the Empress's wall of fire, the Ronin's ink veil), never an invisible wall: renderers draw
-   *  them rising from the `gate` event with `closeIn` and gone on `closed: false`. Level validators must keep them
-   *  clear of every spawn and standing spot (a ward never turns solid on a body). Absent = none. */
+   *  them rising from the `gate` event with `closeIn` and gone on `closed: false`. The gate controller never
+   *  shuts the gate (so never raises the wards) while any body is inside a ward box. Level validators must keep them
+   *  clear of every spawn and standing spot, and butt-join them at corners rather than overlapping. Absent = none. */
   wards?: Box3[];
 }
 
@@ -360,6 +361,10 @@ export interface Checkpoint {
    *  4 m, alive, on the ground, not in a boss fight), a death or a page reload resumes the run here, with the timer still
    *  running and deaths counted. Plain checkpoints (absent / false) are hazard-return and debug anchors only. */
   shrine?: boolean;
+  /** Shrines only: extra boxes that also count as reaching it (the player's feet inside any box, alive, grounded, not in
+   *  a boss fight), besides the 4 m radius. For a shrine that cannot stand on the main route, e.g. the Fort shrine in the
+   *  barracks: its zones cover the gate passage and the breach mouth, so walking into the fort arms it. */
+  activateZones?: Box3[];
   /** Facing on resume (radians). Absent = toward the next point of the main path. */
   yaw?: number;
   /** Shown when it is reached and on resume, e.g. 'Hamlet shrine'. */
@@ -636,6 +641,23 @@ export interface CharacterView {
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
   exposedLeft?: number;
+  /** A boss's rage (the Shogun master's phase-3 rage — the Bandit King's power taken by the final boss; the Bandit
+   *  King's own): seconds of rage left. Renderers draw the rage look and aura (red ink streaming off him) while
+   *  present. Absent = not enraged. */
+  enragedT?: number;
+  /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
+   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. */
+  castPattern?: 'bolts' | 'line' | 'fan';
+  castPhase?: 'rise' | 'charge' | 'release' | 'land';
+  /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
+  castT?: number;
+  /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
+   *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
+  summonedBy?: number;
+  /** The Shogun master's two-stage fight (user: "if you clear the first half of the health … you crack his armor and he
+   *  plays more fast and aggressive", and "give him an updated model when the armor break happens"): true from the
+   *  armour-break beat on (stage 2). Renderers draw the cracked-armour model and the shatter. Absent = intact. */
+  armourCracked?: boolean;
   /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
    *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
    *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
@@ -747,7 +769,17 @@ export interface HudView {
   /** Charge 0..1 while charging the spin attack. */
   charge: number;
   /** Boss bar when engaged with a shogun, else null. */
-  boss: { name: string; hp: number; maxHp: number; /** which boss (title card, bar styling); absent on legacy shoguns */ id?: BossId } | null;
+  boss: {
+    name: string;
+    /** With `stage`: the CURRENT stage's pool (the Shogun's armour, then his cracked stage). */
+    hp: number;
+    maxHp: number;
+    /** which boss (title card, bar styling); absent on legacy shoguns */
+    id?: BossId;
+    /** Two-stage bosses (the Shogun master): 1 = armoured, 2 = armour cracked. The HUD draws one bar per stage. Absent =
+     *  a single-stage boss. */
+    stage?: 1 | 2;
+  } | null;
   hidden: boolean;
   /** Context prompt e.g. 'Assassinate' when available. */
   prompt: string | null;
@@ -1001,6 +1033,10 @@ export interface GameEvents {
    *  after this event. One event = one cover patch. */
   ambush: { groupId: number; pos: Vec3; duration: number };
   playerRespawn: { pos: Vec3 };
+  /** The player pressed a power's key before winning it (user: the controls must show powers not yet obtained "so
+   *  someone doesnt try them and get confused"). No effect in play; the HUD says how to earn it. Emitted by the player's
+   *  mechanics wherever an ability press is refused because the ability is not unlocked (not for cooldown/charges). */
+  abilityLocked: { id: AbilityId };
   checkpoint: { id: number; pos: Vec3 };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */

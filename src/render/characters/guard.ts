@@ -26,6 +26,7 @@ class Plant {
   angle = 0;
   start = 0;
   duration = 0;
+  landed = false;
   coarse = false;
   takeoff = 0;
   landing = new T.Vector3();
@@ -63,9 +64,30 @@ export class Guard {
   private settle = 0;
   private saluting = true;
   private draw = 0;
-  get salute() {
-    return 1 - smoothstep(0, 1, this.draw);
+  // With no target hint at rest, bow the helmet rather than guessing
+  // which shoulder the player will appear over.
+  engage = -1;
+  private lowering = false;
+  get plantedSword() {
+    // The torso can still be unwinding the salute after an interrupted draw.
+    // The blade has already left the ground and must follow the carried grip.
+    return this.guarding && this.salute > 0 && !this.lowering;
   }
+  get drawFreedom() {
+    return this.lowering ? 1 - smoothstep(0, 1, this.transfer) : 0;
+  }
+  private eyes = 0;
+  private sight = 0;
+  private pivotYaw = 0;
+  private pivotSign = 0;
+  private elbow = new T.Vector3();
+  private elbowGoal = new T.Vector3();
+  get pullStart() {
+    return this.pivotSign ? 0.38 : 0.32;
+  }
+  private shoulders = 0;
+  private wind = 0;
+  salute = 1;
   get planting() {
     return this.active || this.braced || this.exiting || this.recovery > 0;
   }
@@ -85,6 +107,29 @@ export class Guard {
   private step = 0;
   private prior?: CharacterView['anim'];
   private transfer = 1;
+  private cutRelease = false;
+  private releaseWrist = new T.Vector3();
+  private returning = false;
+  private releaseRight = new T.Quaternion();
+  private releaseLeft = new T.Quaternion();
+  private compression = new T.Vector3();
+  private waist = new T.Quaternion();
+  private shoulderFrom = new T.Quaternion();
+  private gazeFrom = new T.Quaternion();
+  releaseShoulders(scene: T.Object3D, nodes: Record<string, T.Object3D>) {
+    // A rush can be interrupted at full compression. Carry its shoulder
+    // height too: the bend plane alone cannot compensate for a 20 cm rise.
+    if (!this.cutRelease || this.transfer >= 1) return;
+    const hold = 1 - smoothstep(0, 1, this.transfer);
+    scene.position.lerp(this.compression, hold);
+    scene.quaternion.slerp(this.waist, hold);
+    nodes.spine_01.quaternion.slerp(this.shoulderFrom, hold);
+    nodes.Head.quaternion.slerp(this.gazeFrom, hold);
+    scene.updateMatrixWorld(true);
+  }
+  private elbowR = new T.Vector3();
+  private elbowL = new T.Vector3();
+  private pitchPoint = new T.Vector3();
   private lastSword = new T.Matrix4();
   private lastWrist = new T.Vector3();
   private lastLeft = new T.Vector3();
@@ -95,6 +140,7 @@ export class Guard {
   private fireTime = 1;
   private fireEntry = false;
   private switching = false;
+  private dashGrip = false;
   private valid = false;
   private grip = new T.Vector3();
   private advance = 0;
@@ -107,6 +153,7 @@ export class Guard {
   private flight?: Footwork;
   private flightT = 0;
   broken = 0;
+  private rage = 0;
   private heading = 0;
   private pursuit = 0;
   private rushFoot = 0;
@@ -140,7 +187,16 @@ export class Guard {
     this.agile ||= master && (v.height !== 2 || v.footwork !== undefined);
     const speedXZ = Math.sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
     const move = this.agile ? (v.footwork ?? (v.anim === 'dodge' ? 'sidestep' : undefined)) : undefined;
-    const flight = move === 'dashTell' ? undefined : move;
+    const flight = move === 'dashTell' || move === 'engage' ? undefined : move;
+    const wasDrawing = this.engage >= 0;
+    if (move === 'engage' && master && v.height > 2) {
+      // Interpolate inside the last tick only. A slow render or an actor
+      // materialising halfway through the beat must use the published phase.
+      const p = v.footworkT ?? 0;
+      this.engage = clamp(Math.max(0, this.engage) + dt / 1.2, Math.max(0, p - FIXED_DT / 1.2), p);
+      this.saluting = false;
+      this.draw = smoothstep(0.25, 0.84, this.engage);
+    } else this.engage = -1;
     const stance =
       !!move ||
       (this.agile && v.grounded && v.anim === 'stagger') ||
@@ -157,16 +213,30 @@ export class Guard {
     // A dormant spawn reports idle → fall → idle before first contact.
     // Don't spend the one-shot salute on that placement tick.
     const placing = !v.grounded && v.awareness === 'unaware' && v.anim === 'fall';
-    if ((v.anim !== 'idle' && !placing) || v.stance) this.saluting = false;
+    const dashGrip = master && v.height > 2 && (move === 'dashTell' || move === 'dashIn');
+    if ((v.anim !== 'idle' && !placing) || v.stance || dashGrip) this.saluting = false;
     // The two-metre master hands fast strides to the clip but keeps the guard.
     const guarding = stance || (master && v.grounded && v.anim === 'run');
-    if (!this.saluting) this.draw = this.prior ? Math.min(1, this.draw + dt / 0.39) : 1;
+    if (!this.saluting && this.engage < 0) this.draw = this.prior ? Math.min(1, this.draw + dt / 0.39) : 1;
+    this.salute = 1 - smoothstep(0, 1, this.draw);
+    if (master && v.height > 2) {
+      if (this.saluting || this.engage >= 0) {
+        this.eyes = 1 - smoothstep(0.02, 0.31, this.engage);
+        this.shoulders = 1 - smoothstep(0.17, 0.56, this.engage);
+        this.wind = smoothstep(0.16, 0.48, this.engage) * (1 - smoothstep(0.52, 0.94, this.engage));
+      } else {
+        this.eyes = damp(this.eyes, 0, 14, dt);
+        this.shoulders = damp(this.shoulders, 0, 12, dt);
+        this.wind = damp(this.wind, 0, 16, dt);
+      }
+    }
     const windup = v.anim === 'windup' && v.telegraph !== 'rush' && v.telegraph !== 'throw';
     const entering = v.anim !== this.prior;
     // A cast can start straight from the two-handed salute. Keep both
     // wrists attached as the sword vanishes and as it returns on landing.
     const fire = v.anim === 'levitate' && v.telegraph === 'fire';
-    if (entering && ((fire && this.valid) || (v.anim === 'recover' && this.prior === 'levitate'))) {
+    const landing = (v.anim === 'recover' || v.anim === 'fall') && (this.prior === 'levitate' || this.prior === 'cast');
+    if (entering && ((fire && this.valid) || landing)) {
       this.fireEntry = fire;
       this.fireTime = 0;
       this.fireRight.copy(this.lastWrist);
@@ -177,8 +247,11 @@ export class Guard {
     this.switching =
       this.valid &&
       !this.saluting &&
-      ((guarding && !this.guarding) ||
+      ((wasDrawing && this.engage < 0) ||
+        (guarding && !this.guarding) ||
         (this.agile && this.guarding && !guarding && v.anim === 'attack') ||
+        // A blocked dash can stay in guard without a slash or recovery.
+        (this.dashGrip && guarding && !move) ||
         (entering &&
           (v.anim === 'windup' ||
             v.anim === 'recover' ||
@@ -186,10 +259,20 @@ export class Guard {
             v.anim === 'shadowStep' ||
             v.anim === 'slam' ||
             v.anim === 'sweep')));
-    if (this.switching) this.transfer = 0;
-    else if (this.transfer < 1) {
+    if (this.switching) {
+      this.lowering = wasDrawing || this.drawFreedom > 0.1;
+      this.transfer = 0;
+    } else if (this.transfer < 1) {
       const short = active && !(this.agile && v.anim === 'attack');
-      const seconds = short ? 0.21 : v.anim === 'recover' ? 0.32 : v.anim === 'dodge' ? 0.31 : 0.235;
+      const seconds = this.lowering
+        ? 0.36
+        : short
+          ? 0.21
+          : v.anim === 'recover'
+            ? 0.32
+            : v.anim === 'dodge'
+              ? 0.31
+              : 0.235;
       this.transfer = Math.min(1, this.transfer + dt / seconds);
     }
     const reset = !this.active || this.last.distanceToSquared(v.pos) > 2.25;
@@ -244,6 +327,7 @@ export class Guard {
     // hips while the motor is still stationary, not after it starts walking.
     const gathered = this.recovery >= 0.92;
     this.recovery = !active && v.anim === 'recover' && v.grounded && v.animProgress > 0.24 ? v.animProgress : 0;
+    this.dashGrip = dashGrip;
     this.prior = v.anim;
     this.active = active;
     this.guarding = guarding;
@@ -256,6 +340,10 @@ export class Guard {
       // support rather than standing the master up into Hit_Knockback.
       const recoil = v.anim === 'stagger' ? 1 - smoothstep(0.71, 1, v.animProgress) : 0;
       this.broken = damp(this.broken, recoil, 12, dt);
+      // Lean over the fixed guard, not the strike. Never steer the hands,
+      // feet or a combat tell with the rage timer.
+      const fierce = master && v.height > 2 && (v.enragedT ?? 0) > 0 && guarding && !move && !recoil;
+      this.rage = fierce ? damp(this.rage, 1, 14, dt) : 0;
       this.dip = damp(this.dip, move === 'dashTell' ? 1 : 0, 14, dt);
       this.intent = damp(this.intent, v.feint ? 1 : 0, 20, dt);
       this.gaze = damp(this.gaze, clamp(angleDiff(v.yaw, v.lookYaw ?? v.yaw), -0.9, 0.9), 25, dt);
@@ -308,7 +396,7 @@ export class Guard {
       az = this.vz - this.driftZ;
     this.lean = clamp((ax * sin + az * cos) * 0.045, -0.105, 0.105);
     this.load = clamp(Math.hypot(ax, az) * 0.019, 0, 0.05);
-    this.cloth = damp(this.cloth, -this.turn * 0.86 + (ax * cos - az * sin) * 0.077, 8, dt);
+    this.cloth = damp(this.cloth, -this.turn * 0.86 + (ax * cos - az * sin) * 0.077 + 0.39 * this.wind, 8, dt);
     if (this.agile) {
       this.side = damp(this.side, this.lateral, 10, dt);
       this.drive = damp(this.drive, this.forward, 10, dt);
@@ -343,6 +431,19 @@ export class Guard {
       return;
     }
     this.launch = damp(this.launch, 0, 23, dt);
+    if (this.engage >= 0) {
+      if (!wasDrawing) {
+        this.pivotYaw = reset ? yaw : yaw - delta;
+        this.pivotSign = 0;
+      }
+      // lookYaw already leads the motor. Remove the ordinary stride's
+      // delayed head turn so the helmet cannot overtake a stopped target.
+      const target = v.lookYaw ?? yaw;
+      this.sight = clamp(angleDiff(yaw, target), -1.2, 1.2) - 0.77 * this.turn;
+      this.pivot(v, scale, target, reset || !wasDrawing);
+      return;
+    }
+    if (this.sight) this.sight = damp(this.sight, 0, 18, dt);
     this.step += Math.hypot(dx, dz) / scale + Math.abs(delta) * (this.agile && v.turnDir ? 0.36 : 0.22);
     const stride = clamp((speed / scale) * 0.216, 0.265, 0.465 + 0.115 * this.glide);
     const moving = speed > 0.14 || Math.abs(this.rate) > 0.22;
@@ -472,6 +573,56 @@ export class Guard {
     this.weight = damp(this.weight, this.swing, 17, dt);
   }
 
+  // A turn in place is two low arcs, not a walking cycle. Open the
+  // outside foot, transfer weight, then collect the other. Never move
+  // both toes together or chase a changing aim after the steel comes out.
+  private pivot(v: CharacterView, scale: number, target: number, entering: boolean) {
+    const p = this.engage;
+    const arc = angleDiff(this.pivotYaw, target);
+    if (!this.pivotSign && p < 0.18 && Math.abs(arc) > 0.03) this.pivotSign = Math.sign(arc);
+    this.step = this.swing = this.weight = 0;
+    for (let i = 0; i < 2; i++) {
+      const b = this.boots[i],
+        side = i ? -1 : 1;
+      if (entering) {
+        if (!this.recorded) {
+          b.toe
+            .set(side * 0.388, 0, 0.116)
+            .multiplyScalar(scale)
+            .applyAxisAngle(up, v.yaw)
+            .add(v.pos);
+          b.angle = v.yaw + side * 0.5;
+        }
+        b.from.copy(b.toe);
+        b.start = b.angle;
+        b.landed = false;
+        b.phase = 1;
+        b.returning = false;
+      }
+      if (!this.pivotSign) continue;
+      const opens = side === this.pivotSign;
+      const h = opens ? smoothstep(0, 0.17, p) : smoothstep(0.2, 0.37, p);
+      if (!h || b.landed) continue;
+      const width = 0.388 - 0.19 * smoothstep(0, 1.9, Math.abs(arc));
+      b.goal
+        .set(side * width, 0, 0.116)
+        .multiplyScalar(scale)
+        .applyAxisAngle(up, target)
+        .add(v.pos);
+      const lift = Math.sin(Math.PI * h);
+      const sweep = 0.17 * scale * smoothstep(0.4, 2.8, Math.abs(arc)) * lift * (opens ? -1 : 1);
+      b.toe.lerpVectors(b.from, b.goal, h);
+      b.toe.x += sweep * Math.sin(this.pivotYaw);
+      b.toe.z += sweep * Math.cos(this.pivotYaw);
+      b.toe.y = v.pos.y + 0.027 * scale * lift;
+      // Unwrap around the motor so a 180° turn never flips the heel.
+      const sweepYaw = angleDiff(this.pivotYaw, v.yaw) + angleDiff(v.yaw, target);
+      b.angle = b.start + h * (sweepYaw - side * 0.31);
+      this.weight -= side * lift * 0.45;
+      b.landed = h === 1;
+    }
+  }
+
   // Above stalking speed the swing phases overlap: one long passing stride
   // rather than a dozen tiny steps per second. Each touchdown is a world
   // point. On braking, finish the transfer before handing back to guard.
@@ -577,7 +728,10 @@ export class Guard {
 
   // The clip mixer cannot see a procedurally aimed weapon. Transfer the
   // last displayed grip and its blade offset together, never the tip alone.
-  carry(hand: T.Object3D, sword: T.Object3D, contacts: Contacts, solved: boolean, lifting: boolean) {
+  carry(hand: T.Object3D, sword: T.Object3D, contacts: Contacts, solved: boolean, lifting: boolean, twoHanded = false) {
+    if (twoHanded) return;
+    if (this.transfer >= 1) this.cutRelease = false;
+    if (!this.guarding && this.prior !== 'recover' && !this.cutRelease) this.returning = false;
     const blade = sword.matrixWorld;
     if (this.switching && this.valid) {
       this.grip.copy(this.lastWrist);
@@ -596,8 +750,14 @@ export class Guard {
       this.rotation.normalize().slerp(this.edge, 1 - t);
       this.pole.lerp(this.size, 1 - t);
       wrist.lerp(this.grip, 1 - t);
+      if (this.cutRelease) this.releaseWrist.copy(wrist);
       // Guard has already saved the arm on the contact restore stack.
-      if (solved) contacts.reachJoint(hand, wrist);
+      if (solved && this.lowering) {
+        const lower = hand.parent!;
+        this.unscale.copy(lower.parent!.parent!.matrixWorld).invert();
+        this.elbowGoal.setFromMatrixPosition(lower.matrixWorld).lerp(this.elbow, 1 - t);
+        contacts.reachLocal(hand, wrist.applyMatrix4(this.unscale), this.elbowGoal.applyMatrix4(this.unscale));
+      } else if (solved) contacts.reachJoint(hand, wrist);
       else contacts.solve(hand, wrist);
       this.temp.add(wrist.setFromMatrixPosition(hand.matrixWorld));
       blade.compose(this.temp, this.rotation, this.pole);
@@ -638,19 +798,97 @@ export class Guard {
     // overwrite it with the incoming clip before carry has consumed it.
     if (!this.valid || t < 1) this.lastWrist.setFromMatrixPosition(right.matrixWorld);
   }
+  // Don't stamp the ceremonial planted point over a returning dash.
+  get bladeSalute() {
+    return this.cutRelease ? this.salute * smoothstep(0, 1, this.transfer) : this.salute;
+  }
+  // The temple cut transfers the whole hilt, not two independent arms.
+  startCut(point: T.Vector3, rotation: T.Quaternion, right: T.Vector3, left: T.Vector3) {
+    if (!this.valid) return false;
+    this.lastSword.decompose(point, rotation, this.temp);
+    rotation.normalize();
+    right.copy(this.lastWrist);
+    left.copy(this.lastLeft);
+    return true;
+  }
+  endCutFrame(right: T.Object3D, sword: T.Matrix4) {
+    this.valid = true;
+    this.transfer = 1;
+    this.cutRelease = this.returning = true;
+    this.lastSword.copy(sword);
+    this.lastWrist.setFromMatrixPosition(right.matrixWorld);
+  }
   sheathe() {
     this.valid = false;
     this.transfer = 1;
   }
+  // fitReach compresses each joint independently. On the way back from a
+  // two-handed cut, fit the actual arm to the blended target instead. Work
+  // above the nonuniform scale of the armour, just as for the cut itself.
+  private releaseHand(
+    hand: T.Object3D,
+    goal: T.Vector3,
+    from: T.Quaternion,
+    elbow: T.Vector3,
+    t: number,
+    contacts: Contacts,
+  ) {
+    const lower = hand.parent!,
+      upper = lower.parent!;
+    this.basis.copy(upper.parent!.matrixWorld).invert();
+    this.ankle
+      .setFromMatrixPosition(hand.matrixWorld)
+      .lerp(goal, 1 - t)
+      .applyMatrix4(this.basis);
+    // The new wrist alone does not determine the bend plane. Blend the
+    // displayed elbow into the incoming pole in the same shoulder space.
+    this.pole
+      .copy(lower.position)
+      .applyMatrix4(upper.matrix)
+      .lerp(this.pitchPoint.copy(elbow).applyMatrix4(this.basis), 1 - t);
+    contacts.reachLocal(hand, this.ankle, this.pole);
+    // Interpolate in the avatar frame, not between unrelated forearm-local
+    // rotations. The elbow is free to bend without rolling the gauntlet.
+    this.basis.multiplyMatrices(this.unscale, lower.matrixWorld);
+    this.rotation.setFromRotationMatrix(this.basis).normalize();
+    this.pitch
+      .multiplyQuaternions(this.rotation, hand.quaternion)
+      .normalize()
+      .slerp(from, 1 - t);
+    hand.quaternion.multiplyQuaternions(this.rotation.invert(), this.pitch);
+    hand.updateMatrixWorld(true);
+  }
+  releaseHands(scene: T.Object3D, right: T.Object3D, left: T.Object3D, sword: T.Object3D, contacts: Contacts) {
+    if (!this.returning) return;
+    const t = this.cutRelease ? smoothstep(0, 1, this.transfer) : 1;
+    this.unscale.copy(scene.matrixWorld).invert().premultiply(this.basis.makeRotationFromQuaternion(scene.quaternion));
+    this.lastSword.copy(sword.matrixWorld);
+    this.temp
+      .setFromMatrixPosition(right.matrixWorld)
+      .sub(this.releaseWrist)
+      .multiplyScalar(1 - t);
+    this.releaseHand(right, this.releaseWrist, this.releaseRight, this.elbowR, t, contacts);
+    this.releaseHand(left, this.lastLeft, this.releaseLeft, this.elbowL, t, contacts);
+    // Arm updates refresh the sword child. Preserve the carried blade.
+    sword.matrixWorld.copy(this.lastSword).setPosition(this.ankle.setFromMatrixPosition(this.lastSword).sub(this.temp));
+  }
   rememberSword(hand: T.Object3D, sword: T.Object3D) {
+    if (this.engage >= 0) this.elbow.setFromMatrixPosition(hand.parent!.matrixWorld);
     // A blade still fully stowed has no rotation to decompose.
     this.valid =
       sword.matrixWorld.elements[0] !== 0 || sword.matrixWorld.elements[1] !== 0 || sword.matrixWorld.elements[2] !== 0;
     this.lastSword.copy(sword.matrixWorld);
     this.lastWrist.setFromMatrixPosition(hand.matrixWorld);
+    if (this.returning) {
+      if (this.switching && this.size.x) {
+        sword.matrixWorld.compose(this.temp.copy(this.grip).add(this.offset), this.edge, this.size);
+        this.lastSword.copy(sword.matrixWorld);
+      }
+      return;
+    }
     // At the boundary keep the exact post-fit grip and blade, even when
     // the new clip's shoulder can't reach the outgoing wrist in one tick.
-    if (this.switching && this.size.x) {
+    if (this.switching && !this.lowering && this.size.x) {
       hand.matrixWorld.setPosition(this.grip);
       sword.matrixWorld.compose(this.temp.copy(this.grip).add(this.offset), this.edge, this.size);
       this.lastSword.copy(sword.matrixWorld);
@@ -662,7 +900,9 @@ export class Guard {
   body(scene: T.Object3D, nodes: Record<string, T.Object3D>, scale: number) {
     const sway = Math.sin(1.52 * this.time + 0.42);
     const ready = this.ready;
-    const pivot = this.gaze;
+    // Keep the chest behind the eyes on entry. Once fighting, let it
+    // share the ordinary damped look direction with the helmet again.
+    const pivot = this.engage >= 0 ? 0 : this.gaze;
     const brace = this.coil + this.intent + 2.6 * this.dip;
     // Loose pelvis, level eyes. Load the outside knee into the turn;
     // the rib cage counter-rotates so the blade still threatens centre.
@@ -684,6 +924,7 @@ export class Guard {
         0.017 * Math.abs(this.swing) -
         this.load);
     scene.rotation.y = -this.turn * 0.81 + 0.057 * this.weight + ready * (0.31 * this.side + 0.12 * this.weight);
+    if (this.shoulders || this.wind) scene.rotation.y += 0.04 * this.shoulders + 0.16 * this.wind;
     scene.updateMatrixWorld(true);
     this.lead(
       nodes.spine_01,
@@ -691,12 +932,16 @@ export class Guard {
         0.093 * this.weight +
         0.021 * sway +
         0.23 * pivot +
+        0.05 * this.shoulders +
+        0.29 * this.wind +
         ready * (0.23 - 0.39 * this.side - 0.205 * this.weight),
     );
     // Incline slightly over the lower pommel without lowering his pelvis.
     const bow = this.agile ? (this.salute * (scale - 0.975)) / 3 : 0;
     const pitch =
-      ready * (0.137 + 0.17 * this.reach + 0.113 * this.intent + 0.22 * this.dip + 0.32 * this.launch) + bow;
+      ready *
+        (0.137 + 0.17 * this.reach + 0.113 * this.intent + 0.22 * this.dip + 0.32 * this.launch + 0.19 * this.rage) +
+      bow;
     nodes.spine_01.rotateX(
       0.05 * this.forward + this.lean + (this.agile ? 0.033 : 0.019) * this.breath + pitch + 0.52 * this.broken,
     );
@@ -708,9 +953,12 @@ export class Guard {
         0.038 * this.weight -
         0.014 * sway +
         0.62 * pivot -
+        0.052 * this.shoulders -
+        0.45 * this.wind +
+        this.sight -
         ready * (0.23 - 0.08 * this.side - 0.085 * this.weight),
     );
-    if (this.agile) nodes.Head.rotateX(-0.079 - 0.89 * pitch - 0.023 * this.breath);
+    if (this.agile) nodes.Head.rotateX(-0.079 - 0.89 * pitch - 0.023 * this.breath + 0.18 * this.eyes);
     nodes.Head.updateMatrixWorld(true);
   }
   private lead(joint: T.Object3D, angle: number) {
@@ -731,7 +979,27 @@ export class Guard {
       // position was already fitted: release that second compression as
       // the elbow comes back into reach, then store the displayed wrist.
       const left = nodes.hand_l.matrixWorld;
-      if ((v.anim === 'recover' || (this.agile && (v.anim === 'attack' || this.guarding))) && this.transfer < 1) {
+      if (this.cutRelease && this.transfer === 1) {
+        this.compression.copy(scene.position);
+        this.waist.copy(scene.quaternion);
+        this.shoulderFrom.copy(nodes.spine_01.quaternion);
+        this.gazeFrom.copy(nodes.Head.quaternion);
+        this.elbowR.setFromMatrixPosition(nodes.lowerarm_r.matrixWorld);
+        this.elbowL.setFromMatrixPosition(nodes.lowerarm_l.matrixWorld);
+        this.unscale
+          .copy(scene.matrixWorld)
+          .invert()
+          .premultiply(this.basis.makeRotationFromQuaternion(scene.quaternion));
+        this.releaseRight
+          .setFromRotationMatrix(this.basis.multiplyMatrices(this.unscale, nodes.hand_r.matrixWorld))
+          .normalize();
+        this.releaseLeft.setFromRotationMatrix(this.basis.multiplyMatrices(this.unscale, left)).normalize();
+      }
+      if (
+        !this.returning &&
+        (v.anim === 'recover' || (this.agile && (v.anim === 'attack' || this.guarding))) &&
+        this.transfer < 1
+      ) {
         this.lastLeft.lerp(this.temp.setFromMatrixPosition(left), smoothstep(0, 1, this.transfer));
         left.setPosition(this.lastLeft);
       } else this.lastLeft.setFromMatrixPosition(left);
