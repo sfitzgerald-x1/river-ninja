@@ -5,7 +5,8 @@
 // brake took him under skimMinSpeed in two ticks and he swam). Airborne landings, swimmers and waders are unchanged.
 declare const process: { env: Record<string, string | undefined> };
 import { describe, expect, it } from 'vitest';
-import type { Level, River, Solid } from '../../core/contract';
+import type { Actor, Level, River, Solid } from '../../core/contract';
+import { TrainingDummy } from '../shared/testing/stubs';
 import { terrainFromFn } from '../../core/terrain';
 import { box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
@@ -272,4 +273,156 @@ describe('W-ENTRY condition 2: a staircase of pools is no height source', () => 
     expect(jumpOld.endZ).toBeGreaterThan(12 * POOLS);
     expect(jumpOld.maxY).toBeGreaterThanOrEqual(withEntry.maxY - 1e-6);
   });
+});
+
+// W-ENTRY.1 (review of a76a493, B1): the rise has ONE target — the entry surface — and every later change of the
+// surface is validated against the run's level with the ordinary per-run join budget (0.15 m) and grade rule. The
+// reviewer's b1.cjs: ground at y 0 everywhere, water z 0…0.25 at y d, then contiguous 0.2 m bands each +0.15 m higher
+// out to z 14.25, a dry wall from z 14.5 (the pick climbed to 8.881 m and stood on an 8.2 m wall).
+const flatBands = (rivers: River[], wallH = 8.2) => (l: Level) => {
+  l.terrain = terrainFromFn(-40, -40, 0.25, 321, 401, () => 0);
+  l.rivers = rivers;
+  l.zones = [];
+  l.solids = [{ id: 42, material: 'stone', box: box3(-5, -1, 14.5, 5, wallH, 28) } as Solid];
+  l.checkpoints = [];
+  l.spawns.enemies = [];
+  l.forts = [];
+  l.decor = [];
+};
+const stairBands = (d: number, step: number, first = 0.25, n = 70) => [band(0, first, d), ...Array.from({ length: n }, (_, i) => band(first + i * 0.2, first + (i + 1) * 0.2, d + step * (i + 1)))];
+function bandRun(level: (l: Level) => void, o: { jumpAt?: number; ticks?: number; hz?: number } = {}) {
+  const r = rig({ x: 0, y: 0, z: -6 }, { yaw: 0, level });
+  const hz = o.hz ?? 60;
+  let peak = -Infinity;
+  let skims = 0;
+  let wallTop = false;
+  let skimEnd = -1;
+  for (let t = 0; t < ((o.ticks ?? 150) * hz) / 60; t++) {
+    const jump = o.jumpAt === t;
+    r.sim.step(inp({ yaw: 0, down: jump ? ['forward', 'sprint', 'jump'] : ['forward', 'sprint'], pressed: jump ? ['jump'] : [] }), 1 / hz);
+    if (r.p.body.skimming) {
+      skims++;
+      peak = Math.max(peak, r.p.pos.y);
+    } else if (skims > 0 && skimEnd < 0) skimEnd = t;
+    if (r.p.pos.z > 14.5 && r.p.body.grounded && r.p.pos.y > 1) wallTop = true;
+  }
+  return { peak, skims, wallTop, z: r.p.pos.z };
+}
+describe('W-ENTRY.1: the rise is bound to the entry surface + the run\u2019s join budget', () => {
+  for (const hz of [60, 30])
+    it(`the reviewer\u2019s 0.15 m band staircase, entry at 0.7 m (rising), ${hz} Hz: peak ≤ entry + 0.15 m, the run breaks, no wall top`, () => {
+      const s = bandRun(flatBands(stairBands(0.7, 0.15)), { hz });
+      if (hz === 60) expect(s.skims).toBeGreaterThan(0); // (at 30 Hz the first water he touches can already be the next band)
+      expect(s.peak).toBeLessThanOrEqual(0.7 + 0.15 + 1e-6);
+      expect(s.wallTop).toBe(false);
+    });
+  for (const hz of [60, 30])
+    it(`a steep continuous river (surface 0.7 → 10.7 m over 14 m), ${hz} Hz: no lift beyond the grade rule, no wall top`, () => {
+      const slope: River = { points: [{ x: 0, y: 0 }, { x: 0, y: 14 }], widths: [8, 8], surfaceY: [0.7, 10.7], flow: 0 };
+      const s = bandRun(flatBands([slope]), { hz });
+      expect(s.peak).toBeLessThan(0.7 + 0.5);
+      expect(s.wallTop).toBe(false);
+    });
+  it('the same staircase entered at 0.25 m (no rise): as the parent — skims to 0.40 m and breaks', () => {
+    const s = bandRun(flatBands(stairBands(0.25, 0.15)));
+    expect(s.peak).toBeLessThanOrEqual(0.4 + 1e-6);
+    expect(s.wallTop).toBe(false);
+  });
+  for (const d of [0.25, 0.7])
+    it(`a single step ${d} → 9 m: no lift (the run ends at the step)`, () => {
+      const s = bandRun(flatBands([band(0, 0.25, d), band(0.25, 14.25, 9)]));
+      expect(s.peak).toBeLessThanOrEqual(d + 1e-6);
+      expect(s.wallTop).toBe(false);
+    });
+  it('bands met AFTER the rise (2 m of entry water first): at most one join of the budget, then the run ends', () => {
+    const s = bandRun(flatBands(stairBands(0.7, 0.15, 2)));
+    expect(s.peak).toBeLessThanOrEqual(0.7 + 0.15 + 1e-6);
+    expect(s.wallTop).toBe(false);
+  });
+  it('a band of +0.10 then +0.10 during the rise: the first is taken from the budget, the second ends the run', () => {
+    const s = bandRun(flatBands(stairBands(0.7, 0.1, 0.25, 2)));
+    expect(s.peak).toBeLessThanOrEqual(0.7 + 0.1 + 1e-6);
+  });
+  it('a downward chain (each band 0.1 m lower, from 0.7 m): free — the run carries on across all of them', () => {
+    const s = bandRun(flatBands([...stairBands(0.7, -0.1, 0.25, 5), band(1.25, 14.25, 0.2)], 0.1), { ticks: 90 });
+    expect(s.skims).toBeGreaterThan(30);
+    expect(s.peak).toBeLessThanOrEqual(0.7 + 1e-6);
+  });
+  it('budget: the band staircase (0.15 m steps, entries 0.25 / 0.5 / 0.7 m) under a jump at every tick 0–60 — no 7.5 m / 8.2 m wall topped', () => {
+    for (const H of [7.5, 8.2])
+      for (const d of [0.25, 0.5, 0.7])
+        for (let j = -1; j <= 60; j += 3) {
+          const s = bandRun(flatBands(stairBands(d, 0.15), H), { jumpAt: j < 0 ? undefined : j, ticks: 180 });
+          expect(s.wallTop, `H ${H} d ${d} jump ${j}`).toBe(false);
+        }
+  });
+});
+
+// W-ENTRY.1 (B2): the deep entry needs the IMMEDIATELY preceding tick grounded and dry — an airborne landing on the bed
+// keeps skimSurfaceTol (the reviewer's variants.cjs: a jump at tick 35 / 17 lands on the bed under 0.7 m: the pick ran
+// from the bed on the next tick; the parent waded). (B3): a blocked rise never manufactures ground; a living body in
+// the rise column refuses the deep entry (support.cjs).
+function rateRun(level: (l: Level) => void, hz: number, o: { z?: number; y?: number; jumpAt?: number; ticks?: number; each?: (r: ReturnType<typeof rig>, t: number) => void } = {}) {
+  const r = rig({ x: 0, y: o.y ?? 0, z: o.z ?? -6 }, { yaw: 0, level });
+  let skimmed = false;
+  let fakeGround = 0;
+  for (let t = 0; t < ((o.ticks ?? 120) * hz) / 60; t++) {
+    o.each?.(r, t);
+    const held = o.jumpAt !== undefined && t >= o.jumpAt;
+    r.sim.step(inp({ yaw: 0, down: held ? ['forward', 'sprint', 'jump'] : ['forward', 'sprint'], pressed: o.jumpAt === t ? ['jump'] : [] }), 1 / hz);
+    skimmed ||= r.p.body.skimming;
+    const g = r.sim.physics.groundHeight(r.p.pos.x, r.p.pos.z, r.p.pos.y + 0.01).y;
+    if (r.p.body.grounded && !r.p.body.skimming && r.p.pos.y > g + 0.1) fakeGround++;
+  }
+  return { skimmed, fakeGround, r };
+}
+describe('W-ENTRY.1 B2: no deep entry after airtime', () => {
+  for (const hz of [60, 30])
+    it(`a sprint jump (tick ${hz === 60 ? 35 : 17}) landing on the bed under 0.7 m: he wades (no run from the bed), ${hz} Hz`, () => {
+      const s = rateRun(lvl(() => 0, [band(0, 50, 0.7)]), hz, { z: -15, jumpAt: hz === 60 ? 35 : 17, ticks: 150 });
+      expect(s.skimmed).toBe(false);
+    });
+  for (const hz of [60, 30])
+    it(`a drop off a 0.8 m ledge without a jump, landing in 0.7 m of water: he wades, ${hz} Hz`, () => {
+      // (the reviewer's grid: 0.5 m — he falls below the surface over the dry strip and lands on the bed in the water)
+      const drop = (l: Level) => {
+        lvl(() => 0, [band(0, 50, 0.7)])(l);
+        l.terrain = terrainFromFn(-40, -40, 0.5, 161, 241, (_x, z) => (z < -1 ? 0.8 : 0));
+      };
+      const s = rateRun(drop, hz, { y: 0.8, ticks: 120 });
+      expect(s.skimmed).toBe(false);
+    });
+  for (const hz of [60, 30])
+    it(`the control: the same 0.7 m water from a level dry bank still runs, ${hz} Hz`, () => {
+      expect(rateRun(standing(0.7), hz, { y: -0.7 }).skimmed).toBe(true);
+    });
+});
+describe('W-ENTRY.1 B3: a blocked rise never manufactures ground; a body in the column refuses the entry', () => {
+  for (const hz of [60, 30])
+    it(`a deck (underside 2.34 m) from z 1.25 over 0.7 m water on a −2 m bed: never grounded above the ground, ${hz} Hz`, () => {
+      const deck = { id: 42, material: 'stone', box: box3(-3, 2.34, 1.25, 3, 2.47, 18) } as Solid;
+      const level = (l: Level) => {
+        lvl((_x, z) => (z < 0.5 ? 0 : -2), [band(0, 40, 0.7)])(l);
+        l.solids = [deck];
+      };
+      const s = rateRun(level, hz, { ticks: 100 });
+      expect(s.fakeGround).toBe(0);
+      expect(s.r.sim.physics.isFree(s.r.p.bounds())).toBe(true);
+    });
+  for (const [name, y] of [['standing in the water ahead', 0], ['overhead, in the rise column', 2.11]] as const)
+    for (const hz of [60, 30])
+      it(`a living body ${name}: no deep entry (he wades), ${hz} Hz`, () => {
+        let dummy: TrainingDummy | null = null;
+        const s = rateRun(lvl((_x, z) => (z < 0.5 ? 0 : -2), [band(0, 40, 0.7)]), hz, {
+          ticks: 100,
+          each: (r, t) => {
+            if (t === 0) r.sim.add((dummy = new TrainingDummy({ id: 620, pos: { x: 0, y, z: 1.2 } })) as unknown as Actor);
+            if (dummy) {
+              dummy.pos.y = y;
+              dummy.vel.y = 0;
+            }
+          },
+        });
+        expect(s.skimmed).toBe(false);
+      });
 });

@@ -444,6 +444,11 @@ export class Motor implements MotorView {
   private dryPrev = false;
   /** W-ENTRY: a run started from the bed is still rising to the surface (≤ LOCAL.skimRisePerTick per tick). */
   private skimRising = false;
+  /**
+   * W-ENTRY.1: the water level a rising run is bound to — the entry surface, then only what the ordinary per-run join
+   * budget / grade rule allow (the rise chased the CURRENT surface: a staircase of 0.15 m bands lifted him 8.9 m).
+   */
+  private skimLevel = 0;
   /** A water run sank / was dashed out of: no new one until speed is really below skim speed, or dry ground. */
   private skimSpent = false;
   /** A water run is under way since the last dry support: skimT counts its ONE budget (skimming + airtime). */
@@ -720,6 +725,7 @@ export class Motor implements MotorView {
     this.skimT = 0;
     this.dryPrev = false;
     this.skimRising = false;
+    this.skimLevel = 0;
     this.wading = false;
     this.strokeT = 0;
     this.mode = 'air';
@@ -1036,6 +1042,11 @@ export class Motor implements MotorView {
       }
     }
 
+    // W-ENTRY.1 (B2): the deep entry needs ACTUAL, immediately preceding dry grounded support — any tick that ends off
+    // the ground clears it (an airborne landing on the bed keeps skimSurfaceTol: the stale flag let a jump into 0.7 m of
+    // water start a run from the bed)
+    if (!this.grounded) this.dryPrev = false;
+
     // stealth state from the FINAL mode of the step: really sneaking on the ground (never on the first airborne step),
     // and only once braked to sneak speed (a slide's tail with C held is a loud crouch-brake, not a silent sneak)
     this.sneaking = live && input.down.sneak && this.mode === 'ground' && this.grounded && this.crouched && this.speedXZ() <= MOVE.sneakSpeed + 0.5;
@@ -1242,6 +1253,15 @@ export class Motor implements MotorView {
     if (this.pos.y < surfaceY - tol) return false;
     const lo = Math.min(this.pos.y, surfaceY);
     const hi = Math.max(this.pos.y, surfaceY) + STAND_HEIGHT;
+    // W-ENTRY.1: a deep entry (a rise from the bed) is refused when a living body stands in the rise column — here or
+    // anywhere along the ground he covers while rising (he wades)
+    if (surfaceY - this.pos.y > MOVE.skimSurfaceTol) {
+      const sp = this.speedXZ();
+      const ux = sp > 1e-6 ? this.vel.x / sp : 0;
+      const uz = sp > 1e-6 ? this.vel.z / sp : 0;
+      const reach = Math.ceil((surfaceY - this.pos.y) / LOCAL.skimRisePerTick) * sp * this.ctx.dt;
+      for (let d = 0; d <= reach + 1e-9; d += 0.2) if (this.occupied({ x: this.pos.x + ux * d, y: lo, z: this.pos.z + uz * d }, hi - lo)) return false;
+    }
     const b = this.bounds(STAND_HEIGHT, { x: this.pos.x, y: lo, z: this.pos.z });
     b.max.y = hi;
     return this.ctx.physics.isFree(b);
@@ -1257,6 +1277,7 @@ export class Motor implements MotorView {
     this.wading = false;
     // W-ENTRY: from the bed the body RISES to the surface at a bounded rate (the run counts from this tick: no wading cap)
     this.skimRising = rise && surfaceY - this.pos.y > LOCAL.skimRisePerTick;
+    this.skimLevel = surfaceY;
     this.pos.y = this.skimRising ? this.pos.y + LOCAL.skimRisePerTick : surfaceY;
     this.vel.y = 0;
     this.grounded = true;
@@ -1326,18 +1347,46 @@ export class Motor implements MotorView {
       return;
     }
     if (this.skimRising) {
-      // W-ENTRY: still rising from the bed to the surface — ≤ LOCAL.skimRisePerTick per tick, into a free column only
-      const up = w.surfaceY - this.pos.y;
-      if (up > 0) {
-        const col = this.bounds(STAND_HEIGHT, { x: this.pos.x, y: this.pos.y, z: this.pos.z });
-        col.max.y = w.surfaceY + STAND_HEIGHT;
-        if (!ph.isFree(col)) {
-          // something over the water (a deck, a body): the run ends here, on the bed — he wades on
+      // W-ENTRY: still rising from the bed to the run's water level — ≤ LOCAL.skimRisePerTick per tick, into a free
+      // column only. W-ENTRY.1: the rise has ONE target, fixed at the entry: the entry surface. A change of the sampled
+      // surface while rising is validated against that level exactly as a run at the surface would validate it (the
+      // grade rule; at a join the ONE per-run upward budget, skimJoinUp): a rise the budget does not cover ENDS the run
+      // at the height reached — the unsatisfied part of the entry offset is not a budget. Downward changes are free.
+      const dyL = w.surfaceY - this.skimLevel;
+      if (Math.abs(dyL) > 1e-9) {
+        const runL = Math.hypot(this.pos.x - from.x, this.pos.z - from.z);
+        const joinL = ph.waterAt(from.x, from.z)?.river !== w.river;
+        const gradeL = MOVE.skimFollowSlope * runL;
+        const allowL = dyL > 0 ? LOCAL.waterRunStep - this.skimJoinUp : LOCAL.waterRunStep;
+        if (dyL > Math.max(gradeL, joinL ? allowL : 0) + 1e-4) {
           this.skimming = false;
           this.skimRising = false;
           this.skimSpent = true;
-          this.grounded = true;
+          this.grounded = c.grounded;
           this.canCoyote = false;
+          if (!c.grounded) this.setMode('air');
+          return;
+        }
+        if (joinL && dyL > gradeL + 1e-4) this.skimJoinUp += dyL;
+        this.skimLevel = w.surfaceY;
+      }
+      const up = this.skimLevel - this.pos.y;
+      if (up > 0) {
+        const col = this.bounds(STAND_HEIGHT, { x: this.pos.x, y: this.pos.y, z: this.pos.z });
+        col.max.y = this.skimLevel + STAND_HEIGHT;
+        if (!ph.isFree(col) || this.occupied({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, this.skimLevel + STAND_HEIGHT - this.pos.y)) {
+          // something over the water (a deck, a body that moved in): the run ends here. W-ENTRY.1 (B3): his state comes from ACTUAL support —
+          // grounded only on real ground under him; else swimming in deep water, or falling to the bed (never ground
+          // manufactured over the water)
+          this.skimming = false;
+          this.skimRising = false;
+          this.skimSpent = true;
+          this.canCoyote = false;
+          this.grounded = c.grounded;
+          if (!c.grounded) {
+            if (w.depth >= MOVE.shallowDepth && this.pos.y <= w.surfaceY - MOVE.swimEnterDepth) this.enterSwim();
+            else this.setMode('air');
+          }
           return;
         }
         const step = Math.min(LOCAL.skimRisePerTick, up);
