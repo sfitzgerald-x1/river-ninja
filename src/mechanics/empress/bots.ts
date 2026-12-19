@@ -77,6 +77,15 @@ export interface FightResult {
   closestGap: number;
   /** Guard strikes STARTED (heavy tells) in the fight. */
   guardStrikes: number;
+  /** ABILITIES BENCH: Fire casts (bolts released), still Phases (invisibilities started). */
+  fires: number;
+  phases: number;
+  /** EMP-BEAD: beads she gained, beads the player took (each heals REWARD.boss.heal), seconds she was inside a
+   *  player-caused break holding a bead (takeable), and seconds inside any player-caused break. NaN without beads. */
+  beadsEarned: number;
+  beadsTaken: number;
+  beadWindow: number;
+  breakWindow: number;
 }
 
 export interface FightOptions {
@@ -90,6 +99,16 @@ export interface FightOptions {
   guardPlay?: 'hunt' | 'escort';
   /** MEASUREMENT ONLY: a guard's strike costs 1 pip instead of 2 (the hit's damage is halved on its way into the player). */
   guardPip1?: boolean;
+  /** ABILITIES BENCH: Fire (R / ability2) — 'tap': tapped at her NOTICED levitation (a direct hit counts
+   *  castBreakWeight toward the break), like the shurikens; 'charged': held from 3 charges and released at level 3 on her
+   *  noticed levitation (falls back to a tap with fewer charges). */
+  fire?: 'tap' | 'charged';
+  /** ABILITIES BENCH: the INVISIBLE-STANDER — a still Phase (F, no stick) whenever its charge is ready and nothing
+   *  threatens him; then the ordinary policy (his first attack ends it). */
+  phase?: boolean;
+  /** ABILITIES BENCH: the BERSERK RUSH — Berserk pressed at once on engage (and whenever ready), and while it lasts he
+   *  runs at her and swings, ignoring every threat. Needs `berserk`. */
+  rush?: boolean;
   /** MEASUREMENT ONLY (R5): ESCORT guard stats — hp 120 (a fresh Health), poise 45 at the start (the heavy refills to its
    *  own HEAVY.poise after a stagger: the module has no per-spawn override yet). */
   escort?: boolean;
@@ -148,6 +167,39 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       return r;
     };
   }
+  // ---- ABILITIES BENCH: Fire and Phase (production kit), and the bead meters
+  let fires = 0;
+  let phases = 0;
+  const abView = (id: string) => ((p.hud() as { abilities?: { id: string; unlocked: boolean; cooldown: number; charges?: number; active?: number }[] }).abilities ?? []).find((a) => a.id === id);
+  if (o.fire) w.kit.combat.grantAbility!('fire' as never);
+  if (o.phase || kind === 'spam') w.kit.combat.grantAbility!('phase' as never);
+  if (kind === 'spam' && !o.fire) w.kit.combat.grantAbility!('fire' as never);
+  w.sim.events.on('abilityUsed', (e) => {
+    if (e.ownerId !== p.id) return;
+    if (e.id === 'fire') fires++;
+    if (e.id === 'phase' && !('to' in (e as object))) phases++; // the still Phase (a directional step carries `to`)
+  });
+  const Eb = E as unknown as { takeInkBead?: () => boolean; inkBeads?: () => number; inPlayerBreak?: () => boolean; beadAccess?: () => boolean };
+  let beadsTaken = 0;
+  let beadsEarned = 0;
+  let beadWindow = 0;
+  let breakWindow = 0;
+  let lastBeads = 0;
+  const hasBeads = typeof Eb.takeInkBead === 'function';
+  if (hasBeads) {
+    const orig = Eb.takeInkBead!.bind(E);
+    Eb.takeInkBead = () => {
+      const r = orig();
+      if (r) beadsTaken++;
+      return r;
+    };
+  }
+  let fireHold = false;
+  let lastFirePress = -99;
+  let lastFireLaunch = -99;
+  w.sim.events.on('throw', (e) => {
+    if (e.ownerId === p.id && e.kind === 'fireBolt') lastFireLaunch = w.sim.time;
+  });
   // ---- what the bot perceives: tells (with reaction delay / misses for the decent bot)
   type Tell = { t: number; kind: string; dur: number; enemy: number; miss: boolean; react: number };
   const tells: Tell[] = [];
@@ -408,7 +460,15 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     const t = E.alive() ? E : living().sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
     if (!t) return scriptedInput([]);
     const go: Action[] = distXZ(p.pos, t.pos) > 2.0 ? ['forward'] : [];
-    return n % 7 === 0 ? at(t.pos, go, ['attack']) : at(t.pos, go);
+    // (the abilities bench: spam presses each owned ability as soon as it is ready)
+    const extra: Action[] = [];
+    if (n % 7 === 3) {
+      const bv0 = abView('berserk');
+      if (bv0?.unlocked && bv0.cooldown <= 0 && !bv0.active) extra.push('ability1');
+      const fv0 = abView('fire');
+      if (fv0?.unlocked && (fv0.charges ?? 0) >= 1) extra.push('ability2');
+    }
+    return n % 7 === 0 ? at(t.pos, go, ['attack']) : at(t.pos, go, extra);
   };
 
   const policy = (): InputState => {
@@ -422,6 +482,34 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     if (dodgeHold > 0) {
       dodgeHold--;
       return at(E.pos, dodgeDir);
+    }
+    // ABILITIES BENCH — the BERSERK RUSH: Berserk at once when ready; while it lasts, run at her and swing
+    if (o.rush && o.berserk) {
+      const rv = berserkView();
+      if (rv && rv.unlocked && rv.cooldown <= 0 && !rv.active) {
+        branch = 'rushPress';
+        return at(E.pos, ['forward', 'sprint'], ['ability1']);
+      }
+      if ((rv?.active ?? 0) > 0 && E.alive()) {
+        branch = 'rush';
+        if (distXZ(p.pos, E.pos) > 1.9) return at(E.pos, ['forward', 'sprint']);
+        if (n - lastAtk >= 5) {
+          lastAtk = n;
+          return at(E.pos, [], ['attack']);
+        }
+        return at(E.pos, []);
+      }
+    }
+    // ABILITIES BENCH — the INVISIBLE-STANDER: a still Phase whenever ready and nothing is drawn, flying or telling
+    if (o.phase) {
+      const pv = abView('phase');
+      const calm = E.effects.length === 0 && E.boltIds().length === 0 && !tells.some((t) => now - t.t < t.dur + 0.3);
+      if (pv && pv.unlocked && (pv.charges ?? 1) >= 1 && !pv.active && calm && p.motor.grounded && p.motor.mode !== 'dodge') {
+        branch = 'phaseStill';
+        const i = at(E.pos, [], ['ability3']);
+        i.move = { x: 0, y: 0 };
+        return i;
+      }
     }
     // Berserk (production): pressed once the bot has NOTICED her opening (the punish window), when it is ready
     const bv = berserkView();
@@ -533,6 +621,23 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     // 2. OFFENCE
     const dE = distXZ(p.pos, E.pos);
     const cooled = now - lastThrow >= COMBAT.throwCooldown + 0.02;
+    // 2a-FIRE (abilities bench): Fire at her NOTICED levitation — a tap (or a level-3 release when charged and held)
+    if (o.fire && (d.act === 'rise' || d.act === 'charge') && sees('levitate') && dE <= 22) {
+      const fv = abView('fire');
+      if (fireHold) {
+        fireHold = false;
+        branch = 'levitateFire';
+        return aimedAt(p, E.pos, herChest(), [], [], ['ability2']);
+      }
+      // ONE press per cast: not while a press is waiting for its bolt, nor inside the kit's cooldown between casts after
+      // the last bolt left (the AbilityView's cooldown is the charge refill there) — otherwise fall through to the shurikens
+      const fireFree = now - lastFirePress > ABILITY.fire.startup + 0.1 && now - lastFireLaunch >= ABILITY.fire.cooldown / (berserkView()?.active ? ((ABILITY.berserk as { attackRate?: number }).attackRate ?? 1) : 1) + 2 * DT;
+      if (fv && fv.unlocked && (fv.charges ?? 0) >= 1 && fireFree && (fv as { charging?: number }).charging === undefined) {
+        lastFirePress = now;
+        branch = 'levitateFire';
+        return aimedAt(p, E.pos, herChest(), [], ['ability2']);
+      }
+    }
     // 2a. break a levitation with shurikens (lock-on first so the auto-target does not pick a heavy) — once NOTICED
     if ((d.act === 'rise' || d.act === 'charge') && sees('levitate') && p.hud().shuriken >= EMPRESS.levitate.breakShurikens - levHits && dE <= 19 && cooled) {
       const lockOnHer = (p.hud() as { lockOn?: Vec3 | null }).lockOn;
@@ -647,6 +752,16 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   const guarded = (i: InputState): InputState => {
     if (pressBerserk) i.pressed.ability1 = true;
     pressBerserk = false;
+    // ABILITIES BENCH — the CHARGED Fire: with 3 charges and nothing pressing, start a hold and keep it (upper body only:
+    // he moves, dodges and runs while it charges); the levitation branch releases it
+    if (o.fire === 'charged' && kind !== 'spam') {
+      const fv = abView('fire');
+      if (!fireHold && fv && (fv.charges ?? 0) >= 3 - 1e-6 && !i.pressed.attack && !i.pressed.throw && !i.pressed.ability2 && !i.released.ability2) {
+        fireHold = true;
+        i.pressed.ability2 = true;
+      }
+      if (fireHold && !i.released.ability2) i.down.ability2 = true;
+    }
     lastWhy = Object.keys(i.down).filter((k) => i.down[k as Action]).join('+') + '|' + Object.keys(i.pressed).filter((k) => i.pressed[k as Action]).join('+');
     if (kind === 'spam' || i.pressed.dodge || p.motor.mode === 'dodge' || burningAt(p.pos)) return i;
     const d = moveDirWorld(i);
@@ -676,6 +791,15 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     w.step(input);
     o.onStep?.(w);
     t += DT;
+    if (hasBeads && E.alive()) {
+      const b = Eb.inkBeads!();
+      if (b > lastBeads) beadsEarned += b - lastBeads;
+      lastBeads = b;
+      if (Eb.beadAccess ? Eb.beadAccess.call(E) : Eb.inPlayerBreak!.call(E)) {
+        breakWindow += DT;
+        if (b > 0) beadWindow += DT;
+      }
+    }
     if (E.alive()) {
       distSum += distXZ(E.pos, p.pos);
       distN++;
@@ -712,6 +836,12 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     punished,
     heavyTellsInFire,
     guardStrikes,
+    fires,
+    phases,
+    beadsEarned: hasBeads ? beadsEarned : NaN,
+    beadsTaken: hasBeads ? beadsTaken : NaN,
+    beadWindow: hasBeads ? beadWindow : NaN,
+    breakWindow: hasBeads ? breakWindow : NaN,
     closestGap: (() => {
       let g = Infinity;
       for (let i = 0; i < dmgHits.length; i++) for (let j = i + 1; j < dmgHits.length; j++) if (dmgHits[i].by !== dmgHits[j].by) g = Math.min(g, Math.abs(dmgHits[i].t - dmgHits[j].t));
