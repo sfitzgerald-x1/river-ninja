@@ -2,10 +2,10 @@
 // thrust from 3.1 m; the closing step; the pivot; a roll breaks his read.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
-import { distXZ, forwardFromYaw } from '../../core/math';
+import { box3, distXZ, forwardFromYaw } from '../../core/math';
 import { HEAVY } from '../shared/tuning';
 import { HEAVY_V2, sweepBearingAt, sweepReachAt, THRUST_MAX, thrustDepthAt, type HeavyActor } from './heavy';
-import { at, flatLevel, setup, spawn } from './testkit';
+import { at, flatLevel, setup, solid, spawn } from './testkit';
 import { deliverHit, makeHit } from '../shared/damage';
 
 type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -415,5 +415,31 @@ describe('HEAVY v2 fix pass: the fire veto on every move of his own will (a lone
     console.log(`[heavy v2] walk home through a patch lit on his path: lit ${lit}, ticks in fire ${burned}, home at ${home.toFixed(2)} s, ended at (${h.pos.x.toFixed(2)}, ${h.pos.z.toFixed(2)})`);
     expect(lit).toBe(true);
     expect(burned).toBe(0);
+    // room to pass: after his fireDetourAfter wait at the edge he goes ROUND it by his wall-follow and gets home
+    expect(home).toBeGreaterThan(0);
+  });
+  it(`a patch filling a doorway on his way home: no way round inside his leash — he waits at its edge (no tick in fire, no oscillation, no creep)`, async () => {
+    const { fireField } = await import('../shared/fire');
+    // a wall across z = 3.5 with a 1.6 m doorway at x −0.8 … 0.8; the post on the far side
+    const wallA = solid(box3(-50, 0, 3.3, -0.8, 3, 3.7)); // (far longer than his 14 m leash: no way round)
+    const wallB = solid(box3(0.8, 0, 3.3, 50, 3, 3.7));
+    const w = setup([spawn(301, at(0, 0, 0), 0)], at(55, 0, -55), flatLevel([wallA, wallB]));
+    w.step();
+    const h = w.heavies[0] as unknown as Any;
+    Object.assign(h.pos, { x: 0, y: 0.001, z: 7 });
+    const ff = fireField(w.sim.physics);
+    ff.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: at(0, 0, 3.5), radius: 1.3, duration: 60, hitKind: 'enemyFire', tick: { damage: 1, interval: 1 } } as never);
+    let burned = 0;
+    const late: { x: number; z: number }[] = [];
+    for (let i = 1; i <= 600; i++) {
+      w.step();
+      if (ff.burns(w.ctx(), h.pos, 'player')) burned++;
+      if (i > 420) late.push({ x: h.pos.x, z: h.pos.z });
+    }
+    const spread = Math.max(...late.map((q) => Math.hypot(q.x - late[0].x, q.z - late[0].z)));
+    console.log(`[heavy v2] doorway on fire: ticks in fire ${burned}, at (${h.pos.x.toFixed(2)}, ${h.pos.z.toFixed(2)}), movement over the last 3 s ${spread.toFixed(3)} m`);
+    expect(burned).toBe(0);
+    expect(h.pos.z).toBeGreaterThan(3.7); // still on his side of the wall
+    expect(spread).toBeLessThan(0.05); // waiting: no oscillation, no creep
   });
 });
