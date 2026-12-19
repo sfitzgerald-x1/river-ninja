@@ -1125,7 +1125,7 @@ export class HeavyActor implements EnemyActor {
     if (this.dead) {
       this.deadTime += dt;
       // H-FINISH: a finished heavy holds its pose where it was struck for REWARD.finisher.duration, then drops
-      if (!this.finished || this.deadTime >= REWARD.finisher.duration) this.integrate(ctx);
+      if (!this.finished || this.deadTime >= REWARD.finisher.duration) this.integrate(ctx); // (dead: checked at the top; nothing changes after)
       this.updateAnim(dt);
       return;
     }
@@ -1139,6 +1139,7 @@ export class HeavyActor implements EnemyActor {
       this.escortBoss = null;
       this.modeCheck(ctx);
       this.walkHomeFireAware(ctx);
+      this.modeCheck(ctx); // (fix pass 7: THE INVARIANT — checked as the last thing before he moves, on every path)
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
@@ -1162,6 +1163,7 @@ export class HeavyActor implements EnemyActor {
       } else {
         this.modeCheck(ctx); // (perception may have changed his awareness)
         this.walkHomeFireAware(ctx);
+        this.modeCheck(ctx); // (fix pass 7: THE INVARIANT — checked as the last thing before he moves, on every path)
         this.integrate(ctx);
         this.updateAnim(dt);
         return;
@@ -1231,6 +1233,7 @@ export class HeavyActor implements EnemyActor {
           break;
       }
     }
+    this.modeCheck(ctx); // (fix pass 7: THE INVARIANT — checked as the last thing before he moves, on every path)
     this.integrate(ctx);
     this.updateAnim(dt);
   }
