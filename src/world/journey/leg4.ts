@@ -49,8 +49,6 @@ export const LEG4 = {
     outline: [[2, 18], [6, 14.5], [14.5, 14], [16.5, 8], [22, 4.5], [29, 4], [34, 7], [36, 13], [34.5, 20], [31, 24.5], [26, 27.5], [26, 33], [31.5, 37], [34, 43], [31, 49], [23, 53], [14, 53.5], [7, 51], [2.5, 45], [2, 34]] as XZ[],
     iceDrop: 0.3,
     island: { dx: 19, dz: 29, r: 3.5, rise: 1.3, top: 1.5, gentle: -Math.PI / 2 },
-    /** dark rocks at the island's waterline (collider-less decor: World Art draws them; the captain's study) */
-    rocks: [[0, 0.55], [0.8, 0.6], [1.6, 0.5], [2.4, 0.65], [3.2, 0.5], [3.9, 0.6], [5.8, 0.55]] as XZ[],
     sakura: { scale: 1.35, seed: 11, tag: 'snow-sakura' },
   },
   /** the pagoda (the valley's landmark): ≥ 50 m from the court, the annex and the far deck (the lead), with a collider */
@@ -411,7 +409,6 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     const ty = th(isle.x, isle.z);
     P.decor('blossom', isle.x, isle.z, { y: ty, scale: sk.scale, seed: sk.seed, yaw: 0.6, tag: sk.tag });
     P.solid(box3(isle.x - rT, ty - 0.6, isle.z - rT, isle.x + rT, ty + TRUNK_COLUMN_HEIGHT, isle.z + rT), 'wood', { tag: 'trunk', shape: 'cylinder' });
-    for (const [a, sc] of L.rocks) P.decor('rock', isle.x + Math.cos(a) * (L.island.r - 0.3), isle.z + Math.sin(a) * (L.island.r - 0.3), { scale: sc, yaw: a, tag: 'island-rock' });
     P.out.checks.lake = {
       outline,
       island: { x: isle.x, z: isle.z, r: L.island.r, top: L.island.top, gentle: L.island.gentle },
