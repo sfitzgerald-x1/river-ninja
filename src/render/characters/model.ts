@@ -4,6 +4,7 @@ import type { CharacterKind, NinjaClass } from '../../core/contract';
 import { bandit, empress, ronin } from './regalia';
 import { warlord } from './brute';
 import { masterSwordScale } from './dimensions';
+import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
 
 export type Costume = NinjaClass | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
 
@@ -102,6 +103,21 @@ export class Brush {
         this.swatch.push(joints.indexOf(this.joint), color, color === shellGold ? 0 : 0.006);
         const k = first + j;
         if (i && j) this.idx.push(k - count - 2, k - count - 1, k, k, k - 1, k - count - 2);
+      }
+    }
+  }
+  // An open arc with a rolled lower lip. Keep the face on a rectangular
+  // UV grid so the binding and stitches bend with each individual lame.
+  lame(color: number, steps: number, point: (u: number, v: number, lip: number) => Point) {
+    const stride = steps + 1;
+    for (const [row, v] of [0, 0, 0.48, 1].entries()) {
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps,
+          k = this.pos.length / 3;
+        this.pos.push(...point(u, v, row === 0 ? 0.07 : 0));
+        this.uv.push(u, v);
+        this.swatch.push(joints.indexOf(this.joint), color, 0.007);
+        if (row && j) this.idx.push(k - stride - 1, k - stride, k, k, k - 1, k - stride - 1);
       }
     }
   }
@@ -362,7 +378,7 @@ function armor(b: Brush) {
   kabuto(b);
 }
 
-function sword(b: Brush, boss: boolean, spirit = false) {
+function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
   // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
   b.joint = spirit ? 'arrow' : 'sword';
   const k = boss ? masterSwordScale : 1;
@@ -383,6 +399,7 @@ function sword(b: Brush, boss: boolean, spirit = false) {
     b.oval(spirit ? 12 : gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
   }
   b.joint = 'sword';
+  if (temple) return templeBlade(b);
   const edge: Ring[] = [],
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {
@@ -656,7 +673,9 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     b.oval(25, 0, 0, -0.033, 0.287, 0.151, 0.313);
     return b.geometry();
   }
-  if (boss) armor(b);
+  const temple = variant === 'shogun' && armoured;
+  if (temple) templeArmour(b);
+  else if (boss) armor(b);
   else {
     hood(b, variant === 'phantom' ? ink : c);
     if (variant === 'phantom') {
@@ -818,10 +837,11 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
       b.plate(black, 0, 0.014, 0, 0.121, 0.395, 0.125, 0.688);
       b.oval(40, 0, 0.189, -0.061, 0.093, 0.186, 0.054, 0.005);
       b.plate(41, 0, 0.033, 0, 0.125, 0.026, 0.128, 0.966, 0);
+      if (temple) templeGreaves(b, side);
     }
   }
   if (variant === 'archer') archer(b);
-  else sword(b, boss);
+  else sword(b, boss, false, temple);
   if (variant === 'shogun') {
     if (armoured) {
       // Lacquered saya. The existing sash socket is unused by the master;
@@ -853,6 +873,10 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     }
     b.joint = 'offhand';
     const axis: Point = [0, 1, 0];
+    if (temple) {
+      templeStroke(b);
+      return b.geometry();
+    }
     b.loft(
       ink,
       [
