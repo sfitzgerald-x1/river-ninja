@@ -22,15 +22,16 @@ import { InkWorldRenderer } from '../../render/world';
 import { buildRiverValley, validateLevel, valleySites } from '../../world';
 import { LANDFORM_INFO, LANDFORM_TABLE, siteField, SLOPE_BANDS, terrainMetrics, valleyLandforms, type LandformFeature } from '../../world/landforms';
 import { terrainMax as terrainMaxAt, walkerSpot } from '../world/placement';
-import { ascent1ADraft } from '../../world/relief.draft';
+import { ascent1ADraft, ascentJourneyDraft } from '../../world/relief.draft';
 // DRAFT: the structures coder's cut-1A points until layout v0.7 lands (then back to `ASCENT`)
-const ASCENT = ascent1ADraft();
+// (?level=journey: the journey's draft — leg 2's pilot, legs 3–4 moved north 216 m and up 6 m)
+const ASCENT = new URLSearchParams(location.search).get('level') === 'journey' ? ascentJourneyDraft() : ascent1ADraft();
 import { buildAscentPreview, bypassAnalysis, layoutSites, sealBoxes, type AscentPreview, type BiomeKind } from '../../world/relief';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 1) || 1;
 const stage = createStage();
-const ascentMode = params.get('level') === 'ascent';
+const ascentMode = params.get('level') === 'ascent' || params.get('level') === 'journey';
 const sites = ascentMode ? layoutSites(ASCENT) : valleySites();
 
 // ------------------------------------------------------------------------------------------- the two valleys

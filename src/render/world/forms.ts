@@ -432,7 +432,10 @@ export class Forms extends TollKit {
         }
       }
       // A continuous head stone stands proud of the wall's 8 cm drip edge.
-      this.capBox(tile, 0, h - cap / 2, 0, width + (pier ? .13 : 2*end.cap), cap, depth + (pier ? .13 : 2*broad.cap));
+      // The narrow stone strips flanking the vine abut the cliff block.
+      // End their coping flush so its rim doesn't overlap the block's rim.
+      const flushEnd=s.tag==='cliff' && depth<.2;
+      this.capBox(tile, 0, h - cap / 2, 0, width + (flushEnd ? 0 : pier ? .13 : 2*end.cap), cap, depth + (pier ? .13 : 2*broad.cap));
       this.box(ink, 0, h - cap, 0, width + (pier ? .14 : 2*end.trim), 2*halfTrim, depth + (pier ? .14 : 2*broad.trim));
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
@@ -472,7 +475,8 @@ export class Forms extends TollKit {
         if (alongX) this.yaw = Math.PI / 2;
         const len = alongX?w:d, wide = alongX?d:w;
         const planks = Math.ceil(len / .32), spacing = len / planks;
-        for (let i = 0; i < planks; i++) this.box(r.pick(planking), 0, h, (i + .5) * spacing - len / 2, wide + r.range(.03, .15), .06, spacing * .93);
+        // Keep the random ends at least 1 cm inside the 7 cm edge strip.
+        for (let i = 0; i < planks; i++) this.box(r.pick(planking), 0, h, (i + .5) * spacing - len / 2, wide + r.range(.03, .12), .06, spacing * .93);
         for (const side of [-1, 1]) this.box(ink, side * wide / 2, h - .08, 0, .14, .15, len-.024);
       } else {
         const inset=Math.min(.024,h*.2);

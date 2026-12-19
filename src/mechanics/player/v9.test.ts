@@ -3,7 +3,7 @@
 // bottom keeps sliding (S2), the slide flag clears on dash / hit / attach (S3). Runs on main's physics as is.
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
-import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { buildAscent } from '../../world/ascent';
@@ -367,6 +367,13 @@ function bankStarts(valley: Level): { x: number; y: number; z: number; yaw: numb
       const w = ph.waterAt(sx, sz);
       if (w && w.surfaceY > t.height(sx, sz)) continue;
       if (ph.groundHeight(sx, sz).solid) continue;
+      // a start must itself be a valid standing pose: the body free of solids (the seam head's start (22.00, 0.213,
+      // −89.50) stood 0.25 m inside two rock slabs — a pose no walk reaches: walking at that face stops at contact,
+      // z −89.751). The box is tested from stepHeight above the ground point up: on a slope its uphill corners sit
+      // below the terrain until the motor's footprint placement lifts it, so only the solids are judged here.
+      const R = BODY_SIZE.player.radius;
+      const y0 = t.height(sx, sz) + 0.001;
+      if (!ph.isFree(box3(sx - R, y0 + MOVE.stepHeight, sz - R, sx + R, y0 + BODY_SIZE.player.height, sz + R))) continue;
       starts.push({ x: sx, y: t.height(sx, sz), z: sz, yaw: Math.atan2(-n.x, -n.z) });
     }
   const stride = Math.max(1, Math.floor(starts.length / 80));
