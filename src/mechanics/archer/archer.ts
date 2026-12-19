@@ -70,6 +70,11 @@ export const ARCHER_AI = {
    *  last release, and the post that loosed last yields to another post that sees the player. Before he engages and
    *  after he falls or disengages: no limit (the squad's own rules only). */
   fortVolleyGap: 4.0,
+  /** (f) MEASURE switch: while engaged only the fort archer with the LONGEST sight line to the player may draw. */
+  fortLongestOnly: false,
+  /** (g) MEASURE switch: while engaged no fort archer draws at a player within this distance (m, in plan) of the boss
+   *  (0 = off): the duel is the King's. */
+  fortDuelRadius: 0,
   alertFlourish: 0.4, // s 'alerted' before acting (as the phantom)
   patrolPause: 1.5,
   suspiciousPause: 0.6,
@@ -1924,6 +1929,15 @@ export class ArcherActor implements EnemyActor {
   private fortVolleyBlocks(ctx: SimContext): boolean {
     if (this.fortId === undefined || !this.fortBossEngaged(ctx)) return false;
     const v = volleyOf(ctx.physics, this.fortId);
+    const pl = ctx.player;
+    if (ARCHER_AI.fortDuelRadius > 0 && pl) {
+      for (const a of ctx.actors)
+        if (isBossActor(a) && a.alive() && a.bossInfo().fortId === this.fortId && Math.hypot(a.pos.x - pl.pos.x, a.pos.z - pl.pos.z) < ARCHER_AI.fortDuelRadius) return true;
+    }
+    if (ARCHER_AI.fortLongestOnly && pl) {
+      const mine = dist3(this.pos, pl.pos);
+      for (const m of v.members) if (m !== this && m.alive() && m.seen && m.react === 'none' && dist3(m.pos, pl.pos) > mine) return true;
+    }
     if (ctx.time - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return true;
     for (const m of v.members) if (m !== this && m.alive() && m.shot === 'draw') return true;
     // (b) THE TURN ROTATES: another post that sees him, is free to draw and has waited longer goes first — unless the fort
