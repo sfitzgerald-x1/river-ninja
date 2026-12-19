@@ -4487,6 +4487,8 @@ export function buildAscentPreview(
     }
     // (leg 4's first view of the temple hill open before the thickets are drawn over the canes)
     clearHillView(b, layout);
+    // (and the gorges' play space bare: before the thickets are drawn over the canes)
+    clearGorgeDecor(b, layout);
     const cells = new Map<number, { x: number; z: number }>();
     const caneN = new Map<number, number>(); // canes per cell (a zone keeps ≥ one cane per 4 × 4 m: validate's support)
     for (const d of b.decor) {
@@ -7739,15 +7741,47 @@ export function templeGorgeFaces(): { side: 'east' | 'west'; box: Box3 }[] {
 /** No thicket (zone or its canes) farther than this from any path, m (the lead's ruling, 11:08 UTC 2026-12-19). */
 export const THICKET_REACH = 30;
 
+/**
+ * THE GORGES' PLAY SPACE (the lead: "a faller and a wall-runner must see bare stone and floor"): leg 3's and leg 4's
+ * slot gorges — each pit, deck, bay, way-back ramp (and leg 4's stair), and 1.5 m round each face (its running side,
+ * its outer side, its far end). No decor and no landform rock in these rects. [] on a layout without them.
+ */
+export function gorgePlaySpace(layout: AscentLayout): { name: string; x0: number; x1: number; z0: number; z1: number }[] {
+  const out: { name: string; x0: number; x1: number; z0: number; z1: number }[] = [];
+  const m = 1.5;
+  if (layout.paths.some((p) => p.id === 'far-deck')) {
+    const S = LEG3_SLOT;
+    const hw = S.width / 2;
+    out.push({ name: "leg 3's slot (decks, pit)", x0: S.x - hw - 2, x1: S.x + hw + 2, z0: S.deck.z0 - 4, z1: S.far.z1 });
+    out.push({ name: "leg 3's bay", x0: S.bay.x0, x1: S.bay.x1, z0: S.bay.z0, z1: S.bay.z1 });
+    out.push({ name: "leg 3's ramp", x0: S.ramp.x0, x1: S.ramp.x1, z0: S.ramp.zTop, z1: S.ramp.zFoot });
+    for (const f of slotFaces()) out.push({ name: `leg 3's ${f.side} face`, x0: f.box.min.x - m, x1: f.box.max.x + m, z0: f.box.min.z - m, z1: f.box.max.z + m });
+  }
+  if (layout.paths.some((p) => p.id === 'gorge-far')) {
+    const G = LEG4_JOURNEY.gorge;
+    for (const [nm, r] of [['stair', G.stair], ['entry deck', G.entry], ['pit', G.pit], ['far deck', G.far], ['bay', G.bay]] as const) out.push({ name: `leg 4's ${nm}`, x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 });
+    out.push({ name: "leg 4's ramp", x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop });
+    for (const f of templeGorgeFaces()) out.push({ name: `leg 4's ${f.side} face`, x0: f.box.min.x - m, x1: f.box.max.x + m, z0: f.box.min.z - m, z1: f.box.max.z + m });
+  }
+  return out;
+}
+/** Every decor item (fern, cane, bamboo, shrub, grass, rock) in a gorge's play space goes. Returns the items dropped. */
+export function clearGorgeDecor(b: LevelBuilder, layout: AscentLayout): number {
+  const rs = gorgePlaySpace(layout);
+  if (!rs.length) return 0;
+  let n = 0;
+  for (let i = b.decor.length - 1; i >= 0; i--) {
+    const d = b.decor[i];
+    if (rs.some((r) => d.pos.x >= r.x0 && d.pos.x <= r.x1 && d.pos.z >= r.z0 && d.pos.z <= r.z1)) {
+      b.decor.splice(i, 1);
+      n++;
+    }
+  }
+  return n;
+}
 export function dropRocksOffWays(b: LevelBuilder, info: ReliefInfo): number {
-  if (!info.layout.paths.some((p) => p.id === 'far-deck')) return 0;
-  const S = LEG3_SLOT;
-  const hw = S.width / 2;
-  const clear = [
-    { x0: S.x - hw - 2, x1: S.x + hw + 2, z0: S.deck.z0 - 4, z1: S.far.z1 },
-    { x0: S.bay.x0, x1: S.bay.x1, z0: S.bay.z0, z1: S.bay.z1 },
-    { x0: S.ramp.x0, x1: S.ramp.x1, z0: S.ramp.zTop, z1: S.ramp.zFoot },
-  ];
+  const clear = gorgePlaySpace(info.layout);
+  if (!clear.length) return 0;
   const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'bridge']);
   let dropped = 0;
   for (let i = b.solids.length - 1; i >= 0; i--) {
