@@ -84,6 +84,29 @@ const EXIT_WALLED = 500; // a wall within the body's width: no way off this way
 const EXIT_WATER = 1000; // into deep water (a class that avoids it)
 const EXIT_KILL = 2000; // into a kill volume
 
+/** A hazard in the column the body's footprint occupies at (x, z), from 0.5 m under the ground there (`gy`) up to its
+ *  head: EXIT_KILL in a kill volume, EXIT_WATER in deep water (a zone, or a river deeper than the limit) for a class that
+ *  avoids it, else EXIT_SAFE. */
+function exitHazardAt(phys: PhysicsWorld, x: number, z: number, r: number, gy: number, headY: number, avoidWater: boolean): number {
+  EXIT_BOX.min.x = x - r;
+  EXIT_BOX.min.y = gy - 0.5;
+  EXIT_BOX.min.z = z - r;
+  EXIT_BOX.max.x = x + r;
+  EXIT_BOX.max.y = headY;
+  EXIT_BOX.max.z = z + r;
+  let water = false;
+  for (const zn of phys.zonesAt(EXIT_BOX, undefined, EXIT_ZONES)) {
+    if (zn.kind === 'killVolume') return EXIT_KILL;
+    if (zn.kind === 'deepWater') water = true;
+  }
+  if (avoidWater) {
+    if (water) return EXIT_WATER;
+    const w = phys.waterAt(x, z);
+    if (w && w.depth > UNSTANDABLE_EXIT_WATER_DEPTH && w.surfaceY > gy) return EXIT_WATER;
+  }
+  return EXIT_SAFE;
+}
+
 function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean): number {
   // where the body stands once off the top: from where it is, along (dx, dz), past the solid's whole footprint by its
   // own radius (it is somewhere on the top, so this always clears it)
@@ -107,24 +130,16 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
     EXIT_BOX.max.y = y0 + body.height - 0.04;
     EXIT_BOX.max.z = z + r;
     if (!phys.isFree(EXIT_BOX)) return EXIT_WALLED;
+    // SAFE ALONG THE WAY, not only where it ends (review: a 0.12 m kill strip before the end point was crossed): the
+    // samples are a third of the reach apart and the footprint is wider than that, so the swept corridor has no hole.
+    // A wall met earlier on this bearing has already returned — a hazard behind it is not on the way.
+    const hz = exitHazardAt(phys, x, z, r, Math.min(gy, body.pos.y), body.pos.y + body.height, avoidWater);
+    if (hz !== EXIT_SAFE) return hz;
   }
   // SAFE FOOTING below the exit point
   const g = phys.groundHeight(ex, ez, body.pos.y, EXIT_GROUND);
-  EXIT_BOX.min.x = ex - r;
-  EXIT_BOX.min.y = g.y - 0.5;
-  EXIT_BOX.min.z = ez - r;
-  EXIT_BOX.max.x = ex + r;
-  EXIT_BOX.max.y = body.pos.y + body.height;
-  EXIT_BOX.max.z = ez + r;
-  let water = false;
-  for (const zn of phys.zonesAt(EXIT_BOX, undefined, EXIT_ZONES)) {
-    if (zn.kind === 'killVolume') return EXIT_KILL;
-    if (zn.kind === 'deepWater') water = true;
-  }
-  if (avoidWater) {
-    const w = phys.waterAt(ex, ez);
-    if (water || (w && w.depth > UNSTANDABLE_EXIT_WATER_DEPTH && w.surfaceY > g.y)) return EXIT_WATER;
-  }
+  const hz = exitHazardAt(phys, ex, ez, r, g.y, body.pos.y + body.height, avoidWater);
+  if (hz !== EXIT_SAFE) return hz;
   const drop = body.pos.y - g.y;
   if (drop > maxDrop) return EXIT_TOO_DEEP + drop;
   if (isUnstandableTop(g.solid)) return EXIT_ON_UNSTANDABLE;

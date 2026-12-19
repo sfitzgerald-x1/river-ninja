@@ -124,6 +124,18 @@ describe('offTrunkTop: a trunk or ward top is never a standing place', () => {
       expect(r.grounded).toBe(true);
       expect(r.body.pos.z).toBeLessThan(0.1);
     });
+  for (const kind of ['killVolume', 'deepWater'] as ZoneKind[])
+    it(`a NARROW ${kind} STRIP on the way (0.12 m wide, before the exit's end point; review): never crossed while the sides are open`, () => {
+      // the strip lies across the northward exit between the top and where that exit would end
+      for (const z0 of [0.45, 0.6, 0.8, 1.0]) {
+        const r = drop(level([stem('trunk')], [zone(kind, box3(-3, -1, z0, 3, 1.25, z0 + 0.12))]), true, { vel: { x: 0, y: 0, z: 1 } });
+        expect(r.inZone, `strip at z ${z0}`).toBe(0);
+        expect(r.groundedOnTop).toBe(0);
+        expect(r.restingOnTop, `strip at z ${z0}`).toBeLessThanOrEqual(30);
+        expect(r.grounded).toBe(true);
+        expect(r.body.pos.z).toBeLessThan(z0);
+      }
+    });
   it('a DROP AHEAD beyond what the class may take (a trunk 0.75 m from a 10 m cliff edge, facing it): it slides off on the plateau', () => {
     const cliff = (_x: number, z: number): number => (z <= 0.75 ? 10 : 0);
     for (const opts of [{ maxDrop: 6, yaw: 0 }, { yaw: 0 }]) {
