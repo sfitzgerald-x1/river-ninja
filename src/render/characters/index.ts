@@ -17,16 +17,20 @@ import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
 import { brushTexture, paint, washes } from './paint';
 import { Rig } from './pose';
-import { loadLibrary, type Library } from './library';
+import { masterPointZ } from './dimensions';
+import { acquireLibrary, releaseLibrary, type Library } from './library';
 import { Scarf } from './scarf';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
+import { WeaponTip } from './weaponTip';
 
 type WarmVariant = { name: string; apply(): void; restore(): void };
 
 class ActorInk {
   root = new T.Group();
   rig: Rig;
+  readonly weapon?: WeaponTip;
+  empressCut?: number;
   scarf: Scarf;
   private traces: Traces;
   private toes?: ToeInk;
@@ -118,6 +122,7 @@ class ActorInk {
     readonly kind: CharacterKind,
     readonly variant: Costume | undefined,
     lib: Library,
+    bindMesh: T.BufferGeometry,
     g: T.BufferGeometry,
     brush: T.Texture,
     scene: T.Scene,
@@ -127,6 +132,7 @@ class ActorInk {
     this.wash = washes(brush);
     this.coats = [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
+    if (kind !== 'player') this.weapon = new WeaponTip();
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
     if (variant === 'banditKing') {
@@ -139,6 +145,7 @@ class ActorInk {
       this.root.add(new T.Mesh(this.pelt.geometry, fur));
     }
     const skin = this.rig.body;
+    skin.geometry = bindMesh;
     // A hull shared with the rigid costume flips Three's skinning program
     // key on every draw. Keep the uniforms shared but the materials separate.
     const outline = paint(this.wash, this.rig.matrices, true);
@@ -367,6 +374,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   }
   private brush = brushTexture();
   private actors = new Map<number, ActorInk>();
+  private readonly weaponTips = new Map<number, WeaponTip>();
   private shapes = new Map<string, T.BufferGeometry>();
   private stars = new Map<number, T.Group>();
   // Avoid rebuilding a Set (and destructuring a Map entry per enemy)
@@ -376,6 +384,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     if (actor.seen === this.stamp) return;
     actor.dispose();
     this.actors.delete(id);
+    this.weaponTips.delete(id);
   };
   private projectileIDs = new Set<number>();
   private star = throwingStar();
@@ -417,6 +426,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private axis = new T.Vector3(0, 0, 1);
   private dir = new T.Vector3();
   private library?: Library;
+  private bindMesh = new T.BufferGeometry();
   private generation = 0;
   ready?: Promise<void>;
   // World lamps are attached before character init. Keep references, not a
@@ -444,14 +454,21 @@ export class InkCharacterRenderer implements CharacterRenderer {
   }
   init(scene: T.Scene) {
     this.scene = scene;
+    scene.userData.weaponTips = this.weaponTips;
     this.hearths.length = this.lamps.length = 0;
     scene.traverse((o) => {
       if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
     });
     const generation = ++this.generation;
-    this.ready = loadLibrary().then((lib) => {
-      if (this.generation === generation) this.library = lib;
-      else lib.dispose();
+    this.ready = acquireLibrary().then((lib) => {
+      if (this.generation !== generation) return releaseLibrary(lib);
+      if (this.library) releaseLibrary(this.library);
+      this.library = lib;
+      // Share the immutable CPU attributes, not Three's geometry disposal
+      // listeners. Closing a portrait must release its own GL buffers now,
+      // even if the gameplay renderer remains alive for the whole session.
+      this.bindMesh.setIndex(lib.skin.index);
+      for (const key in lib.skin.attributes) this.bindMesh.setAttribute(key, lib.skin.attributes[key]);
     });
   }
   private lastSync = 0;
@@ -470,7 +487,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
       const actor = this.actors.get(e.targetId);
       if (actor) actor.hitAt = eventTime?.() ?? this.lastSync + FIXED_DT;
     });
-    this.offSwipe = events.on('swipe', (e) => this.actors.get(e.ownerId)?.rig.swipe(e));
+    this.offSwipe = events.on('swipe', (e) => {
+      const actor = this.actors.get(e.ownerId);
+      if (actor?.variant === 'dragonEmpress') actor.empressCut = e.comboIndex;
+      actor?.rig.swipe(e);
+    });
     this.offFire = events.on('abilityUsed', (e) =>
       this.actors.get(e.ownerId)?.rig.abilities?.use(e, eventTime?.() ?? this.lastSync + FIXED_DT),
     );
@@ -478,9 +499,22 @@ export class InkCharacterRenderer implements CharacterRenderer {
       if (e.phase === 'vanish') this.actors.get(e.actorId)?.rig.abilities?.vanish(e);
     });
   }
+  // Borrowed by swipe VFX for this sync only. Rig matrices are actor-local
+  // even after IK; the scene graph won't update the root until render.
+  private readonly masterBlade = {
+    id: 0,
+    time: 0,
+    grip: new T.Vector3(),
+    tip: new T.Vector3(),
+    inkTip: new T.Vector3(),
+  };
+  private clearBlade() {
+    if (this.scene?.userData.masterBlade === this.masterBlade) this.scene.userData.masterBlade = undefined;
+  }
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
+    this.clearBlade();
     if (!this.library) return;
     this.stamp++;
     if (dt > 0) this.lodFrame++;
@@ -502,7 +536,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         const key = temple ? 'templeMaster' : armoured ? 'armouredHeavy' : (variant ?? v.kind);
         const shape = this.shapes.get(key) ?? model(v.kind, variant, armoured);
         this.shapes.set(key, shape);
-        actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene, armoured);
+        actor = new ActorInk(v.kind, variant, this.library, this.bindMesh, shape, this.brush, this.scene, armoured);
         if (v.kind === 'player') {
           // The load-time exposure pass draws hidden children. Use the real
           // cleaver geometry and iron program, never a projectile-pool entry.
@@ -530,6 +564,19 @@ export class InkCharacterRenderer implements CharacterRenderer {
       actor.rig.heavy?.watch(v, player);
       const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
+      if (v.boss === 'shogun' && actor.root.visible) {
+        const { quaternion, position } = actor.root;
+        const { sword, offhand } = actor.rig.parts;
+        const blade = this.masterBlade;
+        blade.id = v.id;
+        blade.time = time;
+        blade.grip.setFromMatrixPosition(sword.matrixWorld).applyQuaternion(quaternion).add(position);
+        blade.tip.set(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld).applyQuaternion(quaternion).add(position);
+        if (blade.inkTip.setFromMatrixColumn(offhand.matrixWorld, 2).lengthSq() > 0)
+          blade.inkTip.set(0, 0, 1).applyMatrix4(offhand.matrixWorld).applyQuaternion(quaternion).add(position);
+        else blade.inkTip.copy(blade.tip);
+        this.scene.userData.masterBlade = blade;
+      }
       if (v.boss === 'banditKing' && v.telegraph === 'throw' && v.animProgress > 0.85) {
         this.releaseTime = time;
         this.releaseCenter
@@ -541,6 +588,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
           .setFromRotationMatrix(this.releaseBasis.extractRotation(actor.rig.parts.sword.matrixWorld))
           .premultiply(actor.root.quaternion);
       }
+      // The first swipe can still be labelled windup for one tick when the
+      // fixed clock falls just short of 0.5 s. Only reset on a fresh tell.
+      if (v.anim !== 'attack' && v.anim !== 'recover' && !(v.anim === 'windup' && v.comboIndex === 1))
+        actor.empressCut = undefined;
+      if (actor.weapon?.sample(v, actor.rig, actor.root, time, actor.empressCut))
+        this.weaponTips.set(v.id, actor.weapon);
+      else this.weaponTips.delete(v.id);
     }
     if (this.actors.size > views.length) this.actors.forEach(this.retire);
   }
@@ -603,15 +657,19 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
   }
   dispose() {
+    this.clearBlade();
     this.offFire?.();
     this.offStep?.();
     this.offHit?.();
     this.offSwipe?.();
+    this.weaponTips.clear();
+    if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
+    this.bindMesh.dispose();
     this.hearths.length = this.lamps.length = 0;
     this.generation++;
-    this.library?.dispose();
+    if (this.library) releaseLibrary(this.library);
     this.library = undefined;
     this.stars.forEach((g) => g.removeFromParent());
     this.stars.clear();

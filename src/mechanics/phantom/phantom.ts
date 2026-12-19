@@ -39,6 +39,7 @@ import { BoundsMemo } from '../boss/shared/boundsmemo';
 const FORCED_DROP_MAX = 1.5;
 
 export const PHANTOM_AI = {
+  wardClear: 1.0, // m: an appear spot keeps this far from its fort's boss-ward boxes (the Lead's rule for the ward check)
   tryGap: 0.4, // s between appear-point searches (PHANTOM.maxTries of them)
   fallbackRetry: 1.0, // s between searches once the tries ran out (fighting from the ring meanwhile)
   alertFlourish: 0.4,
@@ -1135,7 +1136,13 @@ export class PhantomActor implements EnemyActor {
   /** Appear / restore points: inside the leash, and never across its fort's CLOSED gate from `from` (where it vanished). */
   private appearFilter(from: Vec3 = this.pos): AppearFilter {
     const side = this.fort && this.gateClosed ? this.insideFort(from) : null;
-    return (q) => distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6 && (side === null || this.insideFort(q) === side);
+    return (q) => distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6 && (side === null || this.insideFort(q) === side) && this.wardClear(q);
+  }
+  /** (the boss ward) never an appear spot within PHANTOM_AI.wardClear m of — or inside — one of its fort's ward boxes */
+  private wardClear(q: Vec3): boolean {
+    const wards = this.fort?.wards;
+    if (!wards?.length) return true;
+    return wards.every((w) => Math.hypot(Math.max(w.min.x - q.x, 0, q.x - w.max.x), Math.max(w.min.z - q.z, 0, q.z - w.max.z)) >= PHANTOM_AI.wardClear);
   }
 
   /**

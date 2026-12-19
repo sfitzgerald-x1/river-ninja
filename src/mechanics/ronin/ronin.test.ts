@@ -15,7 +15,7 @@ import { fireField } from '../shared/fire';
 import { AMBUSH, MOVE, RONIN } from '../shared/tuning';
 import { aimedAt } from './bots';
 import { H, R, RONIN_AI, RONIN_HP, type HollowRonin } from './ronin';
-import { at, engage, graveyard, GROUP, RONIN_ID, roninSpawns, setup, setupReal, solid, type World } from './testkit';
+import { at, engage, exposeByStrike, graveyard, GROUP, RONIN_ID, roninSpawns, setup, setupReal, solid, type World } from './testkit';
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
 const DT = FIXED_DT;
@@ -42,7 +42,7 @@ function until(w: World, pred: () => boolean, max = 6): boolean {
 }
 
 describe('POISED: any hit that would land → an evade (EVADED), to a valid point', () => {
-  it('a swipe on a poised Ronin: EVADED, no damage, a 0.3 s teleport (vanish + appear) 4.5–8 m away, then EXPOSED', () => {
+  it('a swipe on a poised Ronin: EVADED, no damage, a 0.3 s teleport (vanish + appear) 4.5–8 m away, then POISED again (the rework: an evade opens nothing)', () => {
     const w = engaged();
     const r = w.ronin;
     w.run(0.3);
@@ -64,8 +64,9 @@ describe('POISED: any hit that would land → an evade (EVADED), to a valid poin
     const d = distXZ(from, r.pos);
     expect(d).toBeGreaterThanOrEqual(RONIN.evade.distanceMin - 1e-6);
     expect(d).toBeLessThanOrEqual(RONIN.evade.distanceMax + 1e-6);
-    expect(r.debug().exposed).toBe(true);
-    expect(r.view().exposed).toBe(true);
+    expect(r.debug().exposed).toBe(false);
+    expect(r.view().exposed).toBe(false);
+    expect(r.debug().exposedT).toBe(0);
   });
 
   it('shurikens, spins, drop attacks, a rush, a fireball burst: all evaded; burning-ground ticks land', () => {
@@ -124,30 +125,67 @@ describe('POISED: any hit that would land → an evade (EVADED), to a valid poin
   });
 });
 
-describe('EXPOSED: exactly RONIN.exposed after any teleport of his own, and during recoveries', () => {
-  it(`the window after an evade is ${steps(RONIN.exposed)} frames; a second hit inside it lands × ${RONIN.exposedDamageMul}; after it he evades again`, () => {
+describe("EXPOSED: during his recoveries — an evade opens nothing; the cut's opening is worth what the answer earned (the rework)", () => {
+  it('an evade opens NOTHING: a second hit right after his arrival is evaded again (no window, no damage)', () => {
     const w = engaged();
     const r = w.ronin;
     w.run(0.3);
     hitRonin(w, r, { damage: 10 });
     until(w, () => r.debug().state !== 'evade');
-    let frames = 0; // the post-teleport window itself (a counter dash's recovery may extend his exposure beyond it)
-    while (r.debug().exposedT > 0 && frames < 200) {
-      w.step();
-      frames++;
-    }
-    expect(Math.abs(frames - steps(RONIN.exposed))).toBeLessThanOrEqual(1);
-    // the second-hit rule, inside the window
-    const w2 = engaged();
-    const r2 = w2.ronin;
-    w2.run(0.3);
-    hitRonin(w2, r2, { damage: 10 });
-    until(w2, () => r2.debug().state !== 'evade');
-    w2.run(0.4);
-    const second = hitRonin(w2, r2, { damage: 10 });
-    expect(second.applied).toBe(true);
-    expect(second.damage).toBeCloseTo(10 * RONIN.exposedDamageMul, 9);
+    expect(r.debug().exposedT).toBe(0);
+    expect(r.exposed()).toBe(false);
+    w.step();
+    // (his counter may already be an iai's tell: then the hit is deflected — either way nothing lands)
+    const second = hitRonin(w, r, { damage: 10 });
+    expect(second.applied).toBe(false);
+    expect((second as { evaded?: boolean }).evaded === true || (second as { deflected?: boolean }).deflected === true).toBe(true);
+    expect(r.hp()).toBe(RONIN_HP);
   });
+  // the answer as the player's hit result reports it (`evadedBy`, the player's refusal reason); 'hit' = the cut lands
+  const ANSWERS = [
+    { answer: 'hit', result: null, mul: RONIN.exposedDamageMul },
+    { answer: 'roll', result: 'roll', mul: RONIN_AI.cutOpening.throughMul },
+    { answer: 'air dash', result: 'airDash', mul: RONIN_AI.cutOpening.throughMul },
+    { answer: 'Phase step', result: 'phase', mul: RONIN_AI.cutOpening.throughMul },
+    { answer: 'post-hit mercy', result: 'mercy', mul: RONIN.exposedDamageMul },
+    { answer: 'hazard-return grace', result: 'grace', mul: RONIN.exposedDamageMul },
+    { answer: "a finisher's protection", result: 'finisher', mul: RONIN.exposedDamageMul },
+    { answer: 'an evade with no reason', result: '', mul: RONIN.exposedDamageMul },
+    { answer: 'out of reach (rolled away / waited)', result: 'away', mul: RONIN_AI.cutOpening.waitedMul },
+  ] as const;
+  for (const { answer, result, mul } of ANSWERS) {
+    it(`the cut's opening: ${answer} → × ${mul} in its ${RONIN.stepStrike.recover} s recovery; his next (iai) recovery is the ordinary × ${RONIN.exposedDamageMul}`, () => {
+      const w = engaged();
+      const r = w.ronin;
+      const ph = (w.player as unknown as { health: { hp: number; max: number } }).health;
+      ph.max = ph.hp = 99; // (room for the cut and the iai that follow: a dead player ends the fight)
+      if (result !== null && result !== 'away') (w.player as unknown as { receiveHit: (h: HitInfo) => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false, evaded: true, ...(result ? { evadedBy: result } : {}) });
+      expect(r.debugStartAttack('step', w.ctx())).toBe(true);
+      until(w, () => r.debug().state === 'stepTell');
+      if (result === 'away') Object.assign(w.player.pos, { x: r.pos.x + 7, z: r.pos.z + 7 }); // far beyond the cut's reach
+      until(w, () => r.debug().state === 'recover');
+      expect(r.exposed()).toBe(true);
+      expect(r.debug().exposedT).toBe(0); // the recovery alone is the window
+      const res = hitRonin(w, r, { damage: 10, poise: 0 });
+      expect(res.applied).toBe(true);
+      expect(res.damage).toBeCloseTo(10 * mul, 9);
+      let frames = 0;
+      while (r.debug().state === 'recover' && frames < 200) {
+        w.step();
+        frames++;
+      }
+      expect(Math.abs(frames - steps(RONIN.stepStrike.recover))).toBeLessThanOrEqual(2);
+      // the multiplier is the cut's alone: his next recovery (an iai dash from 6 m) is the ordinary one
+      until(w, () => r.debug().state === 'idle', 2);
+      Object.assign(w.player.pos, { x: r.pos.x, z: r.pos.z - 6 });
+      expect(r.debugStartAttack('dash', w.ctx())).toBe(true);
+      until(w, () => r.debug().state === 'recover', 4);
+      expect(r.debug().attack).toBe('dash');
+      const next = hitRonin(w, r, { damage: 10, poise: 0 });
+      expect(next.applied).toBe(true);
+      expect(next.damage).toBeCloseTo(10 * RONIN.exposedDamageMul, 9);
+    });
+  }
 
   it('during a recovery (step-strike and dash) he is exposed and cannot evade', () => {
     for (const kind of ['step', 'dash'] as const) {
@@ -337,8 +375,7 @@ describe('AMBUSH, leg sweep, sprint slash, a burst, BERSERK', () => {
       const w = engaged();
       const r = w.ronin;
       w.run(0.3);
-      hitRonin(w, r, { damage: 1 });
-      until(w, () => r.debug().state !== 'evade');
+      exposeByStrike(w);
       const at0 = { ...r.pos };
       const res = hitRonin(w, r, { kind, damage: 8, poise: 10 });
       expect(res.applied).toBe(true);
@@ -357,6 +394,7 @@ describe('AMBUSH, leg sweep, sprint slash, a burst, BERSERK', () => {
     expect(deliverHit(w.ctx(), r, h).applied).toBe(false);
     expect(distXZ(r.debug().evadeTo!, burst)).toBeGreaterThanOrEqual(3.5 + R);
     until(w, () => r.debug().state !== 'evade');
+    exposeByStrike(w); // (the rework: the evade opened nothing; his own cut's recovery is the window)
     const h2 = makeHit(w.player, r, { kind: 'fire', damage: 18, poiseDamage: 25, knockback: 0 });
     expect(deliverHit(w.ctx(), r, h2).applied).toBe(true);
   });
