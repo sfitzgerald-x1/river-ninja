@@ -50,7 +50,9 @@ export function touchDisplay(canvas: HTMLCanvasElement, layer: HTMLElement, sign
   }
   // Touch activation is granted on release, not touchstart. Our canvas suppresses synthetic clicks.
   if (!current()) canvas.addEventListener('touchend', enter, { signal, once: true, passive: true });
-  button.addEventListener('click', async () => {
+  // A coarse-primary device can still have a mouse. Only a touch release consumes automatic entry.
+  button.addEventListener('pointerup', async e => {
+    if (e.pointerType !== 'touch') return;
     canvas.removeEventListener('touchend', enter);
     if (!current()) return enter();
     try {
@@ -72,6 +74,7 @@ export function touchDisplay(canvas: HTMLCanvasElement, layer: HTMLElement, sign
 }
 
 const seen = 'rn.homeScreenHint';
+const alertedEnemy = (v: CharacterView) => v.kind !== 'player' && v.hp > 0 && v.awareness === 'alert';
 
 /** iPadOS can report a desktop Mac user agent. Only offer installation in an actual browser tab. */
 function homeScreenHint(canvas: HTMLCanvasElement, layer: HTMLElement, signal: AbortSignal): DisplayUpdate | undefined {
@@ -90,7 +93,7 @@ function homeScreenHint(canvas: HTMLCanvasElement, layer: HTMLElement, signal: A
   return (hud, views) => {
     if (!pending && !hint) return;
     if (layer.hidden || hud.player?.hitFlash || hud.affordances?.includes('cutArrow') || encounter(hud, views, false) ||
-        views?.some(v => v.kind !== 'player' && v.hp > 0 && v.awareness === 'alert')) {
+        views?.some(alertedEnemy)) {
       if (hint) dismiss();
       return;
     }

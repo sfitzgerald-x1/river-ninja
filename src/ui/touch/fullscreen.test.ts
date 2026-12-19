@@ -30,7 +30,10 @@ function fixture(mode: 'standard' | 'webkit' | 'ios' = 'standard') {
   const events = new AbortController();
   const mount = () => touchDisplay(canvas, layer as unknown as HTMLElement, events.signal);
   const tap = () => canvas.dispatchEvent(new Event('touchend'));
-  const click = () => button.dispatchEvent(new Event('click'));
+  const click = (pointerType = 'touch') => {
+    button.dispatchEvent(Object.assign(new Event('pointerup'), { pointerType }));
+    button.dispatchEvent(Object.assign(new Event('click'), { pointerType }));
+  };
   return { mount, tap, click, button, canvas, layer, doc, root, events, request, exit, resize, lock, storage };
 }
 
@@ -55,6 +58,18 @@ it('requests on the first canvas release only and honors browser back until a ma
   f.events.abort(); f.click(); f.tap();
   expect(f.request).toHaveBeenCalledTimes(2);
   expect(f.button.remove).toHaveBeenCalledOnce();
+});
+
+it('ignores mouse clicks on the toggle without consuming the first canvas touch', () => {
+  const f = fixture(); f.mount();
+  f.click('mouse');
+  expect(f.request).not.toHaveBeenCalled();
+  f.tap(); f.tap();
+  expect(f.request).toHaveBeenCalledExactlyOnceWith({ navigationUI: 'hide' });
+  f.doc.fullscreenElement = f.root;
+  f.click('mouse');
+  expect(f.exit).not.toHaveBeenCalled();
+  f.click(); expect(f.exit).toHaveBeenCalledOnce();
 });
 
 it('does not spam requests after denial; a button press can retry', () => {
