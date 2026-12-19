@@ -59,6 +59,17 @@ export class Guard {
   private support = 0;
   private recovery = 0;
   private rushLanding = -1;
+  private thrustTakeoff = -1;
+  private pushOff = [new T.Vector3(), new T.Vector3()];
+  private pushPitch = [new T.Quaternion(), new T.Quaternion()];
+  // Blend in actor space: the first rush tick already advances 67 cm.
+  takeoff(side: number, ankle: T.Vector3, pitch: T.Quaternion) {
+    if (this.thrustTakeoff < 0) return;
+    const i = side < 0 ? 1 : 0;
+    const hold = 1 - smoothstep(0, 0.095, this.thrustTakeoff);
+    ankle.lerp(this.pushOff[i], hold);
+    pitch.slerp(this.pushPitch[i], hold);
+  }
   private braced = false;
   private closing = false;
   private stepIn = 0;
@@ -190,7 +201,10 @@ export class Guard {
   forward = 0;
   cloth = 0;
 
+  // Render delta, also used to bridge repeated 60 Hz sword samples.
+  frameDt = 0;
   update(v: CharacterView, dt: number, scale: number, time?: number) {
+    this.frameDt = dt;
     const master = v.boss === 'shogun';
     // VFX counts from the displayed flag flip, not from the ordinary
     // stagger clip. The hit tick can still carry the outgoing animation
@@ -229,6 +243,11 @@ export class Guard {
       const carried = this.closing && this.prior === 'windup';
       const slash = v.telegraph === 'slash' && (speedXZ > 0.4 || carried);
       this.closing = master && (slash || !!this.flight || (this.agile && carried));
+    } else if (master && v.height > 2 && v.anim === 'shadowStep') {
+      // The portal changes the root in one tick, not the stance. Keep
+      // the feet planted on both sides; the distance reset below re-seeds
+      // the anchors on arrival instead of dragging them across the court.
+      this.closing = true;
     } else if (v.anim === 'attack' || v.anim === 'recover') this.closing ||= !!this.flight;
     else this.closing = false;
     const active = stance || (this.closing && v.grounded);
@@ -317,6 +336,10 @@ export class Guard {
     if (!braking) this.rushLanding = -1;
     else if (touchdown) this.rushLanding = 0;
     else if (this.rushLanding >= 0) this.rushLanding += dt;
+    const push = master && v.height > 2 && v.anim === 'rush' && this.prior === 'windup' && this.recorded;
+    if (push) this.thrustTakeoff = 0;
+    else if (v.anim !== 'rush' || this.thrustTakeoff >= 0.095) this.thrustTakeoff = -1;
+    else if (this.thrustTakeoff >= 0) this.thrustTakeoff += dt;
     if (leaving || returning || touchdown) {
       // With both boots gathered, plant the slam's left heel first. The
       // right knee rises in the clip and cannot support the second step.
@@ -1046,6 +1069,10 @@ export class Guard {
       const b = this.boots[i],
         ball = i ? nodes.ball_r : nodes.ball_l;
       b.displayed.setFromMatrixPosition(ball.matrixWorld).applyAxisAngle(up, yaw).add(v.pos);
+      if (v.telegraph === 'rush' && v.anim === 'windup') {
+        this.pushOff[i].setFromMatrixPosition(ball.parent!.matrixWorld);
+        ball.parent!.getWorldQuaternion(this.pushPitch[i]);
+      }
       if (v.anim === 'rush' && v.height > 2) {
         // Reconstruct the airborne toe before fitReach: both the ankle and
         // toe get their own radius constraint again after the landing solve.

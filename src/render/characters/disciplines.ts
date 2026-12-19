@@ -757,13 +757,9 @@ export class Disciplines {
               s < 0 ? 0.045 + 0.246 * stride : -0.07 - 0.331 * stride,
             )
             .multiplyScalar(k);
-          contacts.solve(
-            ankle,
-            this.point,
-            false,
-            this.pole.set(s * 0.2, 0, 1),
-            this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.106 + (s < 0 ? -0.32 : 0.7) * stride),
-          );
+          this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.106 + (s < 0 ? -0.32 : 0.7) * stride);
+          if (twoHanded) rig.guard?.takeoff(s, this.point, this.rotation);
+          contacts.solve(ankle, this.point, false, this.pole.set(s * 0.2, 0, 1), this.rotation);
         }
         if (twoHanded) return;
         arc = 0.15;

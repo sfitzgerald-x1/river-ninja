@@ -100,3 +100,12 @@ export type World = ReturnType<typeof setup> | ReturnType<typeof setupReal>;
 export function engage(w: World): void {
   w.ronin.notice(w.ctx(), { ...w.player.pos }, 'boss');
 }
+
+/** (the rework: an evade opens nothing) An EXPOSED Ronin for a hit spec: his own step-strike, stepped into its recovery
+ *  (the window every opening now comes from). The cut lands on a standing player (its opening × RONIN.exposedDamageMul). */
+export function exposeByStrike(w: World, maxSeconds = 4): void {
+  const r = w.ronin;
+  if (!r.debugStartAttack('step', w.ctx())) throw new Error('exposeByStrike: no step-strike');
+  for (let i = 0; i < Math.round(maxSeconds / FIXED_DT) && r.debug().state !== 'recover'; i++) w.step();
+  if (!r.exposed()) throw new Error('exposeByStrike: not exposed');
+}
