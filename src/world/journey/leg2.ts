@@ -28,7 +28,7 @@ export const LEG2 = {
   ford: { from: [-18, 31] as XZ, to: [-10, 50] as XZ, upstream: 3 },
   /** J1: the bait on the road past the ford, the trigger on the far bank's fight ground, the two hides ahead of it. */
   J1: { ground: [1, 63] as XZ, bait: [-5.5, 55.5] as XZ, at: [-1.5, 57] as XZ, radius: 3.5, hides: [[6.5, 64], [-5, 66.5]] as XZ[] },
-  fights: { J2: [29.4, 103.4], J3: [-8, 145], F0: [-63, -52] } as Record<string, XZ>,
+  fights: { J2: [29.4, 103.4], J3: [-8, 145], F0: [-66.6, -53.5] } as Record<string, XZ>,
   /** The court's entrance gate and keep-out (the world coder, A2 in pad terms: gate x +5…+9 on the south edge; wards
    *  0.4 m outside the fort box; ≥ 1.5 m outside the ward line). */
   court: { gateX: [5, 9] as XZ, keepOut: 1.9 },
@@ -57,14 +57,15 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
 
   // ------------------------------------------------------------------------------------------------ the forest
   torii(P, -29.8, -11.5, yawOf({ x: 1, y: 0, z: 13.5 }), toriiScale(3.6));
-  // the pond camp by the falls: a fisherman's hut at the pad's east edge, a fire, two blades resting (F0: a stealth lesson)
-  P.house('pond-hut', 'storehouse', -69, -52, 6, 4.5, 3.6, '+x');
-  P.decor('campfire', -63.5, -52, { scale: 1 });
+  // the pond camp by the falls (the terrain coder's 16 × 14 m pad, x −76…−60, z −60…−46): a fisherman's hut at the pad's
+  // west end (3.3 m deep, x −76…−72.7: the pad's level area ends a 2 m cell inside its rect), a fire, two blades resting (F0: a stealth lesson) on the 12 × 12 m square beside it
+  P.house('pond-hut', 'storehouse', -74.35, -52.5, 6, 3.3, 3.6, '+x');
+  P.decor('campfire', -66.5, -52.5, { scale: 1 });
   P.out.squads.push({
     key: 'F0',
     members: [
-      { kind: 'ninja', class: 'blade', pos: feet(th, -62.3, -50.8), yaw: yawOf({ x: -1.2, y: 0, z: -1.2 }), rest: 'sit' },
-      { kind: 'ninja', class: 'blade', pos: feet(th, -62.3, -53.2), yaw: yawOf({ x: -1.2, y: 0, z: 1.2 }), rest: 'sit' },
+      { kind: 'ninja', class: 'blade', pos: feet(th, -65.3, -51.3), yaw: yawOf({ x: -1.2, y: 0, z: -1.2 }), rest: 'sit' },
+      { kind: 'ninja', class: 'blade', pos: feet(th, -65.3, -53.7), yaw: yawOf({ x: -1.2, y: 0, z: 1.2 }), rest: 'sit' },
     ],
   });
   fightGround(P, 'F0', LEG2.fights.F0, false, true);
@@ -238,6 +239,9 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
     crossingDeck(P, phys, 'court-bridge', pts('court-approach'), 4, pad.z0 - LEG2.court.keepOut - 0.6);
   } else crossingDeck(P, phys, 'court-bridge', pts('court-approach'), 4);
 
+  // NO TREE AGAINST ANYTHING WE BUILT: trunks within 2 m of any of our solids go (a trunk's edge then stands ≥ 1 m off)
+  for (const q of P.out.solids) if (q.tag !== 'torii-post') P.clear(q.box.min.x - 2, q.box.min.z - 2, q.box.max.x + 2, q.box.max.z + 2, { trees: true, undergrowth: false, zones: false });
+
   // ------------------------------------------------------------------------------- checkpoints and debug starts
   for (const [x, z, name] of [[-29.5, -10, 'forest gate'], [-18.5, 30.5, 'ford'], [-27.5, 153, 'cliff road']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
   for (const [id, name, x, z, yaw] of [
@@ -290,7 +294,10 @@ function crossingDeck(P: Parts, phys: PhysicsWorld, name: string, path: Vec3[], 
   let i1 = i0;
   while (i1 + 1 < s.length && s.slice(i1 + 1, i1 + 9).some((p) => p.wet)) i1++;
   const wet = s.slice(i0, i1 + 1);
-  const cx = wet.reduce((m, p) => m + p.x, 0) / wet.length;
+  // (a road crossing on the diagonal: the deck along z, wide enough for the wet stretch's x-span + 1.2 m each side)
+  const xs = wet.map((p) => p.x);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  width = Math.max(width, Math.max(...xs) - Math.min(...xs) + 2.4);
   const z0 = Math.min(s[i0].z, s[i1].z) - 1.75;
   const z1 = Math.min(zMax, Math.max(s[i0].z, s[i1].z) + 1.75);
   const top = Math.round((Math.max(P.hf.height(cx, z0), P.hf.height(cx, z1)) + 0.05) * 1000) / 1000;

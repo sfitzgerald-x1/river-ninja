@@ -14,12 +14,8 @@ describe('the journey, leg 2: journeyProblems', () => {
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: clean`, T, () => {
       const C = seed === 1 ? base : composeLeg2(seed);
-      const all = journeyProblems(C.level, C.structures, C.ctx);
-      // PENDING (the terrain coder's pad): F0's 12 × 12 m fight ground at the pond camp needs the pad grown to ≥ 16 × 14 m
-      // (asked 2026-12-19); until it lands its ground problems are reported, not failed — nothing else is
-      const pending = (q: string) => /^squad F0: (its fight ground|water on its fight ground)/.test(q);
-      const p = all.filter((q) => !pending(q));
-      console.log(`JOURNEY seed ${seed}: ${p.length} problems${p.length ? '\n  ' + p.join('\n  ') : ''}; pending the pond camp's pad: ${all.filter(pending).length}${all.some(pending) ? '\n  ' + all.filter(pending).join('\n  ') : ''}`);
+      const p = journeyProblems(C.level, C.structures, C.ctx);
+      console.log(`JOURNEY seed ${seed}: ${p.length} problems${p.length ? '\n  ' + p.join('\n  ') : ''}`);
       expect(p).toEqual([]);
     });
 
