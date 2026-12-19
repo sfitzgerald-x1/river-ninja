@@ -155,7 +155,7 @@ describe('P2 the Empress\'s fire', () => {
     expect(spread).toBeLessThan(EMPRESS.fan.spreadDeg + 3);
   });
 
-  it(`HER break rule: ${EMPRESS.levitate.breakShurikens} thrown hits break any cast → a fall, ${EMPRESS.levitate.breakStun} s stunned, then ${EMPRESS.levitate.landRecover} s of landing recovery, exposed`, () => {
+  it(`a broken cast — by HER rule (${M.fire.breakShurikens} thrown hits) — pays HIS own stun: a fall, ${M.fire.breakStun} s stunned (the Lead's ruling on V10)`, () => {
     const w = phase2();
     priv(w).fireCd = 0;
     expect(priv(w).debugStartAttack('fire', w.ctx())).toBe(true);
@@ -164,12 +164,10 @@ describe('P2 the Empress\'s fire', () => {
     expect(cv(w).castPhase).toBeUndefined();
     until(w, () => priv(w).state === 'stun', 2);
     const stun = until(w, () => priv(w).state !== 'stun', 3);
-    expect(priv(w).state).toBe('recover');
-    expect(w.master.view().exposed).toBe(true);
-    const rec = until(w, () => priv(w).state !== 'recover', 3);
-    console.log(`[p2] broken cast: stun ${stun.toFixed(2)} s, landing recovery ${rec.toFixed(2)} s (exposed)`);
-    expect(stun).toBeGreaterThanOrEqual(EMPRESS.levitate.breakStun - 2 * FIXED_DT);
-    expect(rec).toBeGreaterThanOrEqual(EMPRESS.levitate.landRecover - 2 * FIXED_DT);
+    console.log(`[p2] broken cast: stun ${stun.toFixed(2)} s, then ${priv(w).state}`);
+    expect(stun).toBeGreaterThanOrEqual(M.fire.breakStun - 2 * FIXED_DT);
+    expect(stun).toBeLessThanOrEqual(M.fire.breakStun + 2 * FIXED_DT);
+    expect(priv(w).state).not.toBe('recover'); // (no landing recovery of hers)
   });
 
   it(`stage 2: his fire is rare — the fan or the line only, one cast per ${MASTER_AI.cast.stage2Cooldown} s at most`, () => {

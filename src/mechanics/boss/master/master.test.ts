@@ -10,7 +10,7 @@ import { box3, distXZ, Rng } from '../../../core/math';
 import { bodyBox } from '../../../core/physics';
 import { deliverHit, makeHit } from '../../shared/damage';
 import { fireField } from '../../shared/fire';
-import { ABILITY, AMBUSH, SHOGUN_MASTER as M, EMPRESS } from '../../shared/tuning';
+import { ABILITY, AMBUSH, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { MASTER_AI, MH, MR, type ShogunMaster } from './master';
 import { at, engage, pastEngageBeat, HALL, MASTER_ID, masterSpawn, PILLARS, setup, setupReal, solid, templeHall, type World } from './testkit';
 
@@ -243,7 +243,7 @@ describe('fire (phase 2+)', () => {
     expect(w2.master.debug().levitation).toBeLessThan(3.5 - MH);
     expect(inGeometry(w2, w2.master)).toBe(false);
   });
-  it(`breaks: ${M.fire.breakShurikens} thrown hits (a shuriken 1, a DIRECT Fire ${ABILITY.fire.castBreakWeight}; a splash or a burn tick 0) or a drop attack → he falls, stunned ${EMPRESS.levitate.breakStun} s (P2: the Empress's break rule); one short does not`, () => {
+  it(`breaks: ${M.fire.breakShurikens} thrown hits (a shuriken 1, a DIRECT Fire ${ABILITY.fire.castBreakWeight}; a splash or a burn tick 0) or a drop attack → he falls, stunned ${M.fire.breakStun} s (his own stun: the Lead's ruling on V10); one short does not`, () => {
     // the adopted rule (the Empress's): 4 shurikens · Fire + 2 shurikens · 2 Fires · a drop attack at once; never a splash /
     // a burn tick. (The Fire hits here deal little damage so no phase threshold ends the cast.)
     type H = 'sh' | 'fire' | 'splash' | 'burn' | 'drop';
@@ -302,7 +302,7 @@ describe('fire (phase 2+)', () => {
         w.step();
         n++;
       }
-      expect(Math.abs(n * DT - EMPRESS.levitate.breakStun), label).toBeLessThanOrEqual(2 * DT);
+      expect(Math.abs(n * DT - M.fire.breakStun), label).toBeLessThanOrEqual(2 * DT);
     }
     expect(checkedStunDamage).toBe(true);
     expect(M.fire.breakStun).toBe(1.0); // the master's stun (measured; the Empress keeps 1.5 s)
@@ -325,16 +325,34 @@ describe('fire (phase 2+)', () => {
 });
 
 describe('the shadow step (phase 3)', () => {
-  it(`vanish ${MASTER_AI.stepVanish} s → a portal → tell ${M.step.tell} s ('leap') → a 2-pip cut → EXPOSED ${M.step.exposed} s (× 1.25, no counter)`, () => {
+  it(`vanish ${MASTER_AI.stepVanish} s → a portal → tell ${M.step.tell} s ('leap') → a 2-pip cut → EXPOSED ${M.step.exposed} s (× 1.25, no counter) — in stage 2 only after a cut that did not land`, () => {
     const w = engaged(at(0, 0, -2));
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
-    until(w, () => m.debug().state === 'idle', 4);
+    until(w, () => m.debug().state === 'idle', 6);
+    (m as unknown as { echoesOn: boolean }).echoesOn = false; // (the plain step; P3's echoes: shogun2.test)
+    // a cut that does not cost the player health (refused: a roll's i-frames) opens his window; one that lands does not
+    const real = (w.player as unknown as { receiveHit: unknown }).receiveHit;
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false });
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
     expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && p.kind === 'leap').at(-1)!.p.duration).toBe(M.step.tell);
+    expect(m.exposed()).toBe(true); // (refused: his window opens)
+    (w.player as unknown as { receiveHit: unknown }).receiveHit = real;
+    // a cut that LANDS (2 pips): no window in stage 2 (a short recovery)
+    until(w, () => m.debug().state === 'idle', 4);
+    Object.assign(w.player.pos, { x: 0, y: 0, z: -2 });
+    expect(m.debugStartAttack('step', w.ctx())).toBe(true);
+    w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
     expect(masterHits(w).at(-1)?.p.damage).toBe(2);
+    expect(m.exposed()).toBe(false);
+    // (the exposed window after the refused cut, measured on a third step)
+    until(w, () => m.debug().state === 'idle', 4);
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false });
+    expect(m.debugStartAttack('step', w.ctx())).toBe(true);
+    w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
     expect(m.exposed()).toBe(true);
+    (w.player as unknown as { receiveHit: unknown }).receiveHit = real;
     const r = hit(w, { damage: 10, poise: 1 });
     expect(r.damage).toBeCloseTo(12.5, 6);
     hit(w, { damage: 1 });

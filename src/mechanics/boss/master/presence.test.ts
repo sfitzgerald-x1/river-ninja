@@ -42,6 +42,7 @@ function start(sc: Scenario): { w: W; P: { x: number; z: number }; t0: number } 
   w.run(0.05);
   engage(w);
   if (sc.phase) (w.master as unknown as Priv).debugSetPhase?.(w.ctx(), sc.phase);
+  (w.master as unknown as { echoesOn: boolean }).echoesOn = false; // (the plain shadow step: its geometry, not P3's echoes)
   const P = { x: w.player.pos.x, z: w.player.pos.z };
   const t0 = w.sim.time;
   expect((w.master as unknown as Priv).debugStartAttack(sc.attack, w.ctx())).not.toBe(false);

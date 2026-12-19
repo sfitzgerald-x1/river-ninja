@@ -118,7 +118,7 @@ describe('the two-stage Shogun', () => {
     expect(hits.length).toBe(0);
   });
 
-  it(`stage 2: poise ${S.poise2}; a poise break staggers him ${R.breakStagger} s and he stays cracked and raging; light hits build no counter`, () => {
+  it(`stage 2: poise ${S.poise2}; a poise break staggers him ${R.breakStagger} s and he stays cracked and raging; two light hits still draw his counter (V14)`, () => {
     const w = fight(at(0, 0, 4.2));
     breakWith(w, 1, 10);
     until(w, () => priv(w).state === 'idle', 6);
@@ -127,7 +127,8 @@ describe('the two-stage Shogun', () => {
     hit(w, { damage: 1 });
     w.step();
     hit(w, { damage: 1 });
-    expect(until(w, () => priv(w).state === 'counterStep' || priv(w).state === 'counterWindup', 0.3)).toBe(Infinity);
+    expect(until(w, () => priv(w).state === 'counterStep' || priv(w).state === 'counterWindup', 0.3)).toBeLessThan(0.3);
+    until(w, () => priv(w).state === 'idle' || priv(w).state === 'recover', 3);
     hit(w, { damage: 1, poise: S.poise2 + 5, heavy: true });
     expect(priv(w).state).toBe('stagger');
     const len = until(w, () => priv(w).state !== 'stagger', 4);

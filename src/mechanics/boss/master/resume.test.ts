@@ -115,10 +115,15 @@ describe('B-RESUME: the Shogun master when the player dies and resumes 150 m awa
     const m = w.master;
     w.master.notice(w.ctx(), { ...w.player.pos }, 'boss');
     w.run(1.5);
-    for (let k = 0; k < 40 && m.alive(); k++) {
+    // (the stages: two pools, the kneel's cap, ×0.5 outside an opening in stage 2 — and his counter, live in stage 2, would
+    // kill a player who stands and lands light hits: the player is immune for the kill only)
+    const real = (w.player as unknown as { receiveHit: unknown }).receiveHit;
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false });
+    for (let k = 0; k < 160 && m.alive(); k++) {
       hurtHim(w, 60);
       w.run(0.3);
     }
+    (w.player as unknown as { receiveHit: unknown }).receiveHit = real;
     expect(m.alive()).toBe(false);
     expect(w.count('bossDefeated')).toBe(1);
     kill(w);
