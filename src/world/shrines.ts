@@ -19,6 +19,73 @@ import { box3, boxesOverlap, type Box3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
 import { FEET_LIFT } from './metrics';
 
+/** A dormant boss's sight (MIRRORED from the boss modules — the world never imports mechanics): range (m, eye to the
+ *  body's centre), half-angle of his view cone (°), eye height over his feet. Only bosses whose fort carries a shrine
+ *  with activation zones need one. */
+export const DORMANT_SIGHT: Record<string, { range: number; halfAngleDeg: number; eye: number }> = {
+  banditKing: { range: 22, halfAngleDeg: 70, eye: 2.4 }, // (src/mechanics/bandit/king.ts KING_AI.dormantRange / dormantHalfAngleDeg / eyeHeight)
+};
+/** How far before the boss's engage ground a walker must already be in the zone (m, plan). */
+export const ACTIVATION_MARGIN = 4;
+
+/** The ground (0.5 m cells outside the fort's box) the dormant boss of the fort holding `c` sees: a body's centre (feet +
+ *  0.9) within his range, in his view cone, one of its sight points (feet + 0.3 / 0.9 / 1.5 / 1.75) in line of sight. */
+export function bossSeenGround(level: Level, phys: PhysicsWorld, c: Checkpoint): { x: number; z: number }[] {
+  const f = level.forts.find((q) => c.pos.x >= q.bounds.min.x && c.pos.x <= q.bounds.max.x && c.pos.z >= q.bounds.min.z && c.pos.z <= q.bounds.max.z);
+  const boss = f && level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
+  const V = boss?.boss ? DORMANT_SIGHT[boss.boss] : undefined;
+  if (!f || !boss || !V) return [];
+  const eye = { x: boss.pos.x, y: boss.pos.y + V.eye, z: boss.pos.z };
+  const out: { x: number; z: number }[] = [];
+  const cos = Math.cos((V.halfAngleDeg * Math.PI) / 180);
+  for (let x = Math.floor(boss.pos.x - V.range); x <= boss.pos.x + V.range; x += 0.5)
+    for (let z = Math.floor(boss.pos.z - V.range); z <= boss.pos.z + V.range; z += 0.5) {
+      if (x >= f.bounds.min.x && x <= f.bounds.max.x && z >= f.bounds.min.z && z <= f.bounds.max.z) continue;
+      const dx = x - boss.pos.x, dz = z - boss.pos.z;
+      const flat = Math.hypot(dx, dz);
+      if (flat > 0.3 && (dx * Math.sin(boss.yaw) + dz * Math.cos(boss.yaw)) / flat < cos) continue;
+      const gy = phys.groundHeight(x, z, eye.y + 30).y;
+      if (Math.hypot(dx, gy + 0.9 - eye.y, dz) > V.range) continue;
+      if (!phys.isFree(box3(x - 0.3, gy + 0.3, z - 0.3, x + 0.3, gy + 1.6, z + 0.3))) continue;
+      if ([0.3, 0.9, 1.5, 1.75].some((h) => phys.lineOfSight(eye, { x, y: gy + h, z }))) out.push({ x, z });
+    }
+  return out;
+}
+/** The activation zones' sight rule (see `bossSeenGround`): the walkable cells outside the fort's box within
+ *  ACTIVATION_MARGIN of the seen ground near a zone (within 12 m of it) that the zone does not hold. */
+export function activationSightProblems(level: Level, phys: PhysicsWorld, c: Checkpoint): string[] {
+  if (!c.activateZones?.length) return [];
+  const seen = bossSeenGround(level, phys, c);
+  if (!seen.length) return [];
+  const f = level.forts.find((q) => c.pos.x >= q.bounds.min.x && c.pos.x <= q.bounds.max.x && c.pos.z >= q.bounds.min.z && c.pos.z <= q.bounds.max.z)!;
+  const out: string[] = [];
+  const near = (z: Box3, x: number, zz: number, d: number) => Math.hypot(Math.max(z.min.x - x, 0, x - z.max.x), Math.max(z.min.z - zz, 0, zz - z.max.z)) <= d;
+  for (const [k, z] of c.activateZones.entries()) {
+    const mine = seen.filter((q) => near(z, q.x, q.z, 12));
+    if (!mine.length) continue;
+    let miss = 0;
+    let worst: { x: number; z: number } | null = null;
+    const done = new Set<string>();
+    for (const q of mine)
+      for (let dx = -ACTIVATION_MARGIN; dx <= ACTIVATION_MARGIN; dx += 0.5)
+        for (let dz = -ACTIVATION_MARGIN; dz <= ACTIVATION_MARGIN; dz += 0.5) {
+          if (Math.hypot(dx, dz) > ACTIVATION_MARGIN) continue;
+          const x = q.x + dx, zz = q.z + dz;
+          const key = `${x},${zz}`;
+          if (done.has(key)) continue;
+          done.add(key);
+          if (x >= f.bounds.min.x && x <= f.bounds.max.x && zz >= f.bounds.min.z && zz <= f.bounds.max.z) continue;
+          if (near(z, x, zz, 0)) continue;
+          const gy = phys.groundHeight(x, zz, 80).y;
+          if (!phys.isFree(box3(x - 0.3, gy + 0.3, zz - 0.3, x + 0.3, gy + 1.6, zz + 0.3))) continue;
+          miss++;
+          worst ??= { x, z: zz };
+        }
+    if (miss) out.push(`activation zone ${k}: ${miss} walkable cells within ${ACTIVATION_MARGIN} m of the ground the dormant boss sees lie outside it (e.g. (${worst!.x}, ${worst!.z})) — a walker is seen before it arms`);
+  }
+  return out;
+}
+
 export const SHRINE = { fortClear: 15, waterClear: 3, zoneClear: 3, pathMax: 4, sight: 30, reachPlus: 4, ambushPlus: 4, eye: 1.55, chest: 1.2, markerTag: 'resume-shrine' } as const;
 /** Unaware vision range (m) by class (mirrored: NINJA 16, HEAVY 14, BANDIT 18, ARCHER = NINJA's; a seated bandit × 0.6). */
 export const VISION = { ninja: 16, heavy: 14, bandit: 18, archer: 16, phantom: 16, seatedMul: 0.6, boss: 18 } as const;
@@ -403,6 +470,10 @@ export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], 
       const sp = level.spawns.enemies.find((e) => inside(e.pos.x, e.pos.z) && e.pos.y >= z.min.y - 2 && e.pos.y <= z.max.y + 2);
       if (sp) out.push(`${at}: activation zone ${k} holds enemy ${sp.id}'s spawn`);
     }
+    // … and it ARMS BEFORE THE BOSS CAN SEE HIM (the captain's Sol read of #289): every walkable cell outside the fort's
+    // box within ACTIVATION_MARGIN (plan) of the ground the dormant boss sees, beside a zone, lies in that zone — so a
+    // player walking in crosses ≥ 4 m of zone before he is seen
+    for (const miss of activationSightProblems(level, phys, c)) out.push(`${at}: ${miss}`);
     for (const p of level.checkpoints.filter((q) => !q.shrine)) {
       const d = Math.hypot(p.pos.x - c.pos.x, p.pos.z - c.pos.z);
       if (d < PLAIN_CLEAR) out.push(`${at}: plain checkpoint ${p.id} ${d.toFixed(1)} m away (≥ ${PLAIN_CLEAR}: it would heal through the shrine)`);
