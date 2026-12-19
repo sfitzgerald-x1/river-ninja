@@ -944,6 +944,8 @@ export class Rig {
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
     // weapon overlay and contact offsets. Reuse the mixer's fade buffers.
+    if (v.armourCracked && v.anim === 'stagger' && !this.guard?.cracked)
+      this.templeCuts?.catchBreak(this, this.nodes.spine_01, this.nodes.Head);
     if (this.fall && v.anim === 'dead' && !this.fall.active && this.active) {
       this.fall.capture(this, v.animTime);
       for (const { bone, from, pos } of this.blend) {
@@ -1027,7 +1029,8 @@ export class Rig {
       a !== 'assassinated' &&
       !(a === 'windup' && v.telegraph === 'throw' && !this.king);
     const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack';
-    if ((this.boss && a === 'alerted') || a === 'berserk') this.roar(v.animProgress);
+    // The cracked master's roar stays over its planted, two-handed guard.
+    if ((this.boss && a === 'alerted' && !v.armourCracked) || a === 'berserk') this.roar(v.animProgress);
     // The displayed swing carries through the first recoil sample via
     // UpperBlend. Catch the blade over the shoulder, then lower it again.
     const kick = a === 'recoil' ? 1 - smoothstep(0.4, 1, v.animProgress) : 0;

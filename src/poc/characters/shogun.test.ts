@@ -779,7 +779,12 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
   r.dispose();
 });
 
-it.each([30, 60, 144])('keeps the 2.5 m master’s steel and ink inside the 2.6 m wedge at %i Hz', (hz) => {
+it.each([
+  [30, false],
+  [60, false],
+  [144, false],
+  [60, true],
+] as const)('2.5 m master: steel and ink stay in the 2.6 m wedge at %i Hz (cracked %s)', (hz, armourCracked) => {
   for (const kind of ['chain', 'counter', 'step'] as const) {
     // At 30 Hz cut two lands between renders. Sample near the end of
     // the following tick, after the advancing root has moved under it.
@@ -807,6 +812,7 @@ it.each([30, 60, 144])('keeps the 2.5 m master’s steel and ink inside the 2.6 
       const v = w.master.view();
       if (v.height === 2) v.height = 2.5; // simulate size only on the old producer
       v.pos = new Vector3().copy(previous.pos).lerp(v.pos, t - tick);
+      v.armourCracked = armourCracked;
       rig.pose(v, 1 / hz);
       const steel = rig.parts.sword.matrixWorld;
       const tip = new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(steel);
