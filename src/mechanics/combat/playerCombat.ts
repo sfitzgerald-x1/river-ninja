@@ -2785,7 +2785,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const pr = ctx.input.pressed as Record<string, boolean>;
     for (let i = 0; i < LOCKED_KEYS.length; i++) {
       const [key, id] = LOCKED_KEYS[i];
-      if (pr[key] && !this.ab.unlocked(id)) ctx.events.emit('abilityLocked' as never, { id } as never);
+      if (pr[key] && !this.ab.unlocked(id)) ctx.events.emit('abilityLocked', { id });
     }
   }
   private lockedTime = NaN;

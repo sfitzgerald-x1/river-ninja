@@ -23,7 +23,7 @@ const arena = (grant: AbilityId[] = []) => {
   w.clear();
   return w;
 };
-const locked = (w: Arena) => w.events('abilityLocked' as never).map((e) => (e as { id: AbilityId }).id);
+const locked = (w: Arena) => w.events('abilityLocked').map((e) => (e as { id: AbilityId }).id);
 const hurt = (w: Arena, damage: number) =>
   deliverHit(w.sim.context(emptyInput(), FIXED_DT), w.p, makeHit({ id: 999, pos: AT(-20, 1) }, w.p, { kind: 'swipe', damage, knockback: 4, heavy: true, poiseDamage: 50 }));
 
