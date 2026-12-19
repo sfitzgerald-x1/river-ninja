@@ -1230,7 +1230,7 @@ export class Rig {
       this.fitReach(v);
       // The intro is a planted sword, not a low cut. Keep the actual point
       // fixed while the shoulders breathe and the wrists settle on its cap.
-      if (this.guard.guarding && this.guard.salute) {
+      if (this.guard.plantedSword) {
         const blade = this.parts.sword.matrixWorld;
         this.point.setFromMatrixPosition(blade);
         this.diff.set(0, masterBlade, 0.346).multiplyScalar(this.variant === 'shogun' ? 0.975 : this.scale);

@@ -68,6 +68,11 @@ export class Guard {
   // which shoulder the player will appear over.
   engage = -1;
   private lowering = false;
+  get plantedSword() {
+    // The torso can still be unwinding the salute after an interrupted draw.
+    // The blade has already left the ground and must follow the carried grip.
+    return this.guarding && this.salute > 0 && !this.lowering;
+  }
   get drawFreedom() {
     return this.lowering ? 1 - smoothstep(0, 1, this.transfer) : 0;
   }
