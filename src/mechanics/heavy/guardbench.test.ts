@@ -26,11 +26,14 @@ import { at, flatLevel, setupReal, spawn } from './testkit';
 
 const DT = FIXED_DT;
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
-type Bot = 'masher' | 'trader' | 'decent' | 'skilled' | 'masher+berserk' | 'decent+berserk+fire' | 'punisher' | 'flanker' | 'flanker-skilled';
+type Bot = 'masher' | 'trader' | 'decent' | 'skilled' | 'masher+berserk' | 'decent+berserk+fire' | 'punisher' | 'flanker' | 'flanker-skilled' | 'waiter' | 'walker';
 const ALL: Bot[] = ['masher', 'trader', 'masher+berserk', 'punisher', 'flanker', 'flanker-skilled'];
 type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 interface Result {
+  /** His attack starts (tells) and seconds he stood idle (no action, not moving). */
+  starts: number;
+  still: number;
   won: boolean;
   died: boolean;
   t: number;
@@ -143,6 +146,18 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
   const basePolicy = (): InputState => {
     n++;
     const now = w.sim.time;
+    // HEAVY v2 rows: the WAITER stands still where he starts (4–6 m in front) and never dodges or attacks; the WALKER
+    // walks round him at 1.6 m (walking pace, never dodging) and swings whenever it is off his front
+    if (kind === 'waiter') return aimed(p, h, []);
+    if (kind === 'walker') {
+      const r = distXZ(p.pos, h.pos);
+      const dx = p.pos.x - h.pos.x;
+      const dz = p.pos.z - h.pos.z;
+      const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dx, dz) - h.yaw), Math.cos(Math.atan2(dx, dz) - h.yaw))) * (180 / Math.PI);
+      const i = aimed(p, h, [], off > 56 && r < 1.9 && n % 9 === 0 ? ['attack'] : []);
+      i.move = { x: 0.45, y: r > 1.8 ? 0.3 : r < 1.4 ? -0.3 : 0 };
+      return i;
+    }
     if (kind === 'masher' || kind === 'masher+berserk') {
       const i = mashIn();
       const b = withB ? abil('berserk') : undefined;
@@ -329,10 +344,12 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
   };
   let t = 0;
   let prev = 'none';
+  let still = 0;
   for (let k = 0; k < Math.round(maxT / DT) && h.alive() && p.alive(); k++) {
     preAction = h.debug().action;
     w.step(policy());
     t += DT;
+    if (h.debug().action === 'none' && Math.hypot(h.view().vel.x, h.view().vel.z) < 0.05) still += DT;
     const a = h.debug().action;
     if (a === 'stagger' && prev !== 'stagger') {
       if ((h as unknown as Any).buckled) buckles++;
@@ -346,7 +363,8 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
   }
   if (hpAfterBerserk === null && berserkAt >= 0) hpAfterBerserk = h.hp();
   const shoves = w.events('enemyTelegraph', (e) => e.kind === 'slash' && e.enemyId === h.id).length;
-  return { won: !h.alive(), died: !p.alive(), t, pips, hisHits, dealt, poiseBreaks, buckles, shoves, heavyHp: h.hp(), hpAfterBerserk, berserks, fires, breaks };
+  const starts = w.events('enemyTelegraph', (e) => e.enemyId === h.id).length;
+  return { won: !h.alive(), died: !p.alive(), t, pips, hisHits, dealt, poiseBreaks, buckles, shoves, heavyHp: h.hp(), hpAfterBerserk, berserks, fires, breaks, starts, still };
 }
 
 const med = (a: number[]) => {
@@ -384,7 +402,8 @@ describe.runIf(MEASURE)('HEAVY-GUARD bench (one heavy alone, real player + kit, 
           ` · his hits a fight ${JSON.stringify(per(sum(rs.map((r) => r.hisHits)), n))} · shove tells ${(rs.reduce((s, r) => s + r.shoves, 0) / n).toFixed(1)}` +
           ` · damage dealt a fight by side/state ${JSON.stringify(per(sum(rs.map((r) => r.dealt)), n))} · poise breaks ${(rs.reduce((s, r) => s + r.poiseBreaks, 0) / n).toFixed(2)}, buckles ${(rs.reduce((s, r) => s + r.buckles, 0) / n).toFixed(2)}` +
           ` · ripostes taken ${(rs.reduce((s, r) => s + (r.hisHits.shove ?? 0), 0) / n).toFixed(2)} · guard breaks by cause (a fight) ${JSON.stringify(per(sum(rs.map((r) => r.breaks)), n))}` +
-          ` · his HP after the first Berserk window (median) ${rs.some((r) => r.hpAfterBerserk !== null) ? med(rs.filter((r) => r.hpAfterBerserk !== null).map((r) => r.hpAfterBerserk as number)).toFixed(0) : '–'} · berserks ${(rs.reduce((s, r) => s + r.berserks, 0) / n).toFixed(1)}, fires ${(rs.reduce((s, r) => s + r.fires, 0) / n).toFixed(1)} a fight`,
+          ` · his HP after the first Berserk window (median) ${rs.some((r) => r.hpAfterBerserk !== null) ? med(rs.filter((r) => r.hpAfterBerserk !== null).map((r) => r.hpAfterBerserk as number)).toFixed(0) : '–'} · berserks ${(rs.reduce((s, r) => s + r.berserks, 0) / n).toFixed(1)}, fires ${(rs.reduce((s, r) => s + r.fires, 0) / n).toFixed(1)} a fight` +
+          ` · his attack starts a minute ${((rs.reduce((s, r) => s + r.starts, 0) / rs.reduce((s, r) => s + r.t, 0)) * 60).toFixed(1)} · he stood idle ${((rs.reduce((s, r) => s + r.still, 0) / rs.reduce((s, r) => s + r.t, 0)) * 100).toFixed(0)} % of the fight`,
       );
       console.log(`GUARD${Number.isFinite(ALT) ? ` [recoverMul ${ALT}]` : ''} ${rows[rows.length - 1]}`);
     }
