@@ -1,6 +1,6 @@
 import * as T from 'three';
-import type { CharacterView } from '../../core/contract';
-import { smoothstep } from '../../core/math';
+import { FIXED_DT, type CharacterView } from '../../core/contract';
+import { clamp, smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 import type { Rig } from './pose';
 import { masterPointZ } from './dimensions';
@@ -20,10 +20,13 @@ const low = [0.47, 1.02, 0.72, 1.32, -0.75, 0.79, 0.12, 0];
 const reverse = [0.47, 1.02, 0.72, 1.32, -0.64, 0.78, 0.12, Math.PI];
 const upCut = [0.025, 1.37, 1.01, 0.28, -0.64, -0.14, 0.08, Math.PI];
 const lifted = [-0.49, 1.92, 0.68, -1.44, -0.64, -0.73, -0.11, Math.PI];
-const sweep = [-0.47, 1.4, 0.71, -1.48, -0.035, -0.89, -0.04, 0];
-const flat = [0.06, 1.32, 1.01, 0.4, -0.035, 0.19, 0.08, 0];
-const across = [0.51, 1.29, 0.75, 1.37, -0.035, 0.91, 0.09, 0];
-const step = [0.04, 1.33, 0.77, 0.42, -0.035, 0.17, 0.12, 0];
+// Coil with bent elbows. Sweep the hands across the ribs, then pull the
+// pommel down to the far hip instead of punching the grip straight out.
+const crossPlane = -0.3;
+const sweep = [-0.36, 1.61, 0.395, -1.35, crossPlane, -0.88, 0.02, 0];
+const flat = [0.17, 1.24, 0.9, 0.56, crossPlane, 0.54, 0.16, 0];
+const across = [0.63, 0.91, 0.46, 1.51, crossPlane, 1.08, 0.3, 0];
+const step = [0.15, 1.24, 0.78, 0.56, crossPlane, 0.5, 0.17, 0];
 const jodan = [0, 2.115, 0.51, -1.51, -vertical, -0.24, -0.18, 0];
 const shomen = [0, 1.55, 0.92, 0.215, -vertical, 0.12, 0.24, 0];
 const finish = [0, 1.06, 0.7, 1.03, -vertical, 0.37, 0.32, 0];
@@ -31,9 +34,12 @@ const dash = [-0.36, 1.69, 0.48, -1.22, -0.66, -0.6, 0.04, 0];
 const brace = [-0.265, 1.16, 0.37, 0.3, -0.12, -0.53, 0.03, -1.45];
 // The moving capsule only has 70 cm lead plus its 1 m end cap.
 const drive = [0, 1.24, 1.7 - length, 0, -0.12, 0.4, 0.38, -1.45];
-const gather = [-0.29, 0.98, 0.5, -0.86, 1.27, -0.57, 0.2, 0];
-const lift = [0, 2.6 - length * Math.sin(1.02) * Math.sin(1.27), 0.53, 1.02, 1.27, 0.25, -0.05, 0];
-const overhead = [0.14, 2.02, 0.53, 1.53, 1.27, 0.46, -0.15, 0];
+// Fan the rising stroke past the jumper's flank. Keep the steel at the
+// 2.6 m centre height on the sphere tick, not at the apex of the arc.
+const airPlane = Math.PI - 0.91;
+const gather = [0.29, 0.98, 0.5, -0.86, airPlane, 0.57, 0.2, 0];
+const lift = [-0.49, 2.6 - length * Math.sin(1.02) * Math.sin(airPlane), 0.35, 1.02, airPlane, -0.24, 0.12, 0];
+const overhead = [-0.58, 2.03, 0.34, 1.53, airPlane, -0.36, 0.08, 0];
 const clasp = [-0.09, 1.19, 0.53, -0.47, -0.72, -0.1, 0, -0.85];
 const kneeling = [-0.18, 0.46, 0.69, -1.31, 0.27, 0, 0, -1.84];
 const roar = [-0.11, 1.47, 0.64, -1.47, -0.52, 0, 0, -1.05];
@@ -68,6 +74,7 @@ export class TempleCuts {
   private priorCombo = -1;
   private priorTime = -1;
   private offset = 0;
+  private scaledTick = 0;
   private twist = new T.Quaternion();
   private caught?: {
     root: T.Vector3;
@@ -155,10 +162,22 @@ export class TempleCuts {
       this.slashP = -1;
       if (a !== 'attack') this.counter = false;
     }
-    // At >60 Hz carry the swing forward within the current simulation
-    // tick. Never interpolate across a swipe or a combo-index reset.
-    const repeated = this.prior === a && this.priorCombo === v.comboIndex && this.priorTime === v.animTime;
-    this.offset = repeated ? Math.min(1 / 60, this.offset + dt) : 0;
+    // animTime advances by the *scaled* step. Don't predict beyond a
+    // contact until the first post-hit tick tells us its duration. Spend
+    // at most that much on repeated draws; carry any excess forward if
+    // slow motion starts partway through an existing animation.
+    const advance = v.animTime - this.priorTime;
+    if (this.prior !== a || this.priorCombo !== v.comboIndex || advance < 0) {
+      this.scaledTick = this.offset = 0;
+    } else if (advance > 0) {
+      this.scaledTick = Math.min(FIXED_DT, advance);
+      // Spread the first step out of hit-stop over high-refresh frames;
+      // never fall more than half a tick behind the authoritative pose.
+      const residual = this.offset - advance;
+      this.offset = Math.max(residual, clamp(residual + dt * this.scaledTick / FIXED_DT, -0.5 * this.scaledTick, 0));
+    } else if (this.offset < this.scaledTick) {
+      this.offset = Math.min(this.scaledTick, this.offset + dt * this.scaledTick / FIXED_DT);
+    }
     this.prior = a;
     this.priorTime = v.animTime;
     this.priorCombo = v.comboIndex;
@@ -188,9 +207,13 @@ export class TempleCuts {
         this.tail = true;
         this.cut(flat, across, p);
       } else if (v.comboIndex === 1) {
-        if (p < 0.28) this.cut(upCut, lifted, p / 0.28);
-        else if (p < 0.66) this.mix(lifted, sweep, smoothstep(0.28, 0.64, p));
-        else this.cut(flat, sweep, (p - 1) / 0.34);
+        if (p < 0.25) this.cut(upCut, lifted, p / 0.25);
+        else if (p < 0.66) {
+          // Roll *through* edge-down at the apex, then lower into the
+          // load. The other half-turn drops the spine onto the target.
+          this.mix(lifted, sweep, smoothstep(0.35, 0.61, p));
+          this.key[7] = Math.PI * (1 + 0.5 * (smoothstep(0.25, 0.39, p) + smoothstep(0.53, 0.66, p)));
+        } else this.cut(flat, sweep, (p - 1) / 0.34);
       } else if (v.telegraph === 'slash') {
         if (p < 0.3) this.cut(down, low, p / 0.3);
         else if (p < 0.57) this.mix(low, reverse, travel((p - 0.3) / 0.27));
