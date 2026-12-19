@@ -3878,7 +3878,7 @@ export class ShogunMaster implements BossActor {
       ...(this.raging && this.alive() ? { enragedT: MASTER_AI.stage2.rageShown } : {}), // (the rage shown: a standing state)
       // (the string's 3-pip cut) true on every tick of his tell when an echo of this vanish SWUNG — final from the tell's
       // first tick (every echo cut precedes it); a plain step and a string whose echoes all dissolved stay false
-      ...(this.state === 'stepTell' && this.stringCut ? ({ heavyCut: true } as unknown as Partial<CharacterView>) : {}),
+      ...(this.state === 'stepTell' && this.stringCut ? { heavyCut: true } : {}), // (contract #320 `CharacterView.heavyCut`)
       ...(this.castView() ?? {}), // (P2; contract #258 `castPattern` / `castPhase` / `castT`)
       // (P2; #284) where the fan / line WILL go: the aim the code uses and its reach per bolt
       ...(this.castAimYaw !== null && this.castView() && this.castPattern !== 'bolts' ? { castAim: this.castAimYaw, castReach: [...this.castReachM] } : {}),
