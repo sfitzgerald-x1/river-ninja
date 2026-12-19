@@ -1568,6 +1568,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   templeHill(tc, info);
   templeGorge(tc, info);
   gorgeRidge(tc, info);
+  templeSummit(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('relief-pre-rims', tc);
   containmentRims(tc, info);
   return info;
@@ -6406,6 +6407,10 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       const z = vz(i);
       return tops.some((t) => x >= t.x0 && x <= t.x1 && z >= t.z0 && z <= t.z1) && g[i] >= J.Y - 0.5;
     }, null));
+    // THE MOUNTAIN BEHIND THE HALL (the lead b505901c): from the court, its annex, the far deck and its walk and the strips
+    // behind them, with Phase, nothing reaches the summit — a player up the mountain is out of the level
+    if (TEMPLE_SUMMIT_ON.on)
+      out.push(floodFrom('summit', (x, z, i) => (tops.some((t) => x >= t.x0 && x <= t.x1 && z >= t.z0 && z <= t.z1) || inSummitStrip(x, z)) && g[i] <= J.Y + 0.5, (i) => inTempleSummit(vx(i), vz(i)) && g[i] >= J.Y + 1, null));
     setKit(KIT_BASE);
   }
   const tv = info.tight;
@@ -6539,7 +6544,7 @@ export function lineReport(level: Level, layout: AscentLayout, info: ReliefInfo,
   const legs = ascentLegs(layout);
   const legOfLine = (id: string): number => {
     if (id === 'slot') return legOfZ(legs, LEG3_SLOT.deck.z0);
-    if (id === 'slot4') return legOfZ(legs, LEG4_JOURNEY.gorge.entry.z0);
+    if (id === 'slot4' || id === 'summit') return legOfZ(legs, LEG4_JOURNEY.gorge.entry.z0);
     if (id === 'valley') return 1;
     const st = layout.stops.find((q) => q.id === id.replace(/-ward$/, ''));
     return st?.pad ? legOfZ(legs, (st.pad.z0 + st.pad.z1) / 2) : 0;
@@ -7612,7 +7617,11 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
   // (the Empress's rims: sheer behind her court — the journey only)
   if (journeyOf(L)) for (const r of EMPRESS_RIMS.rects) list.push({ kind: 'cliff', name: "the Empress's rim (sheer)", rect: { x0: r.x0 - 2, z0: r.z0 - 2, x1: r.x1 + 2, z1: r.z1 + 2 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the Ronin's exit rim|^the Empress's rim/.test(f.name));
+  if (TEMPLE_SUMMIT_ON.on && info.layout.paths.some((p0) => p0.id === 'gorge-far')) {
+    const T = TEMPLE_SUMMIT.summit;
+    list.push({ kind: 'cliff', name: "the temple's summit (sheer flanks)", rect: { x0: T.x0 - 4, z0: T.z0, x1: T.x1 + 4, z1: T.z1 + 2 } });
+  }
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Ronin's exit rim|^the Empress's rim/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }
@@ -7801,6 +7810,10 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
   const lim = Math.tan((CARVE_FILL_DEG * Math.PI) / 180) * cs;
   const idx = water.map((w) => new RiverIndex(w, 8));
   const pads = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  // (the temple's summit on the journey stands sheer to the level's north edge: its foot is no pocket — the edge's foot
+  // fill leaves its ring alone)
+  const summitJ = TEMPLE_SUMMIT_ON.on && info.layout.paths.some((p0) => p0.id === 'gorge-far');
+  const inSummitRing = (x: number, z: number) => { const T = TEMPLE_SUMMIT.summit; return x >= T.x0 - 4 && x <= T.x1 + 4 && z >= T.z0 - 4 && z <= T.z1 + 4; };
   const fixed = new Uint8Array(C * R);
   for (let r = 0; r < R; r++)
     for (let c = 0; c < C; c++) {
@@ -7810,7 +7823,7 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
       // (the level edge is a feature for the face rule only: its foot fills like any other — a pocket would stay there)
       const B = info.layout.bounds;
       const nearEdge = Math.min(x - B.x0, B.x1 - x, z - B.z0, B.z1 - z) < 22 && z > (info.tight ? info.tight.gateZ + 8 : -Infinity);
-      if (!tc.inClip(i) || info.pathD[i] < 3 || (!nearEdge && feats.inFeature(x, z)) || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) fixed[i] = 1;
+      if (!tc.inClip(i) || info.pathD[i] < 3 || (!nearEdge && feats.inFeature(x, z)) || (summitJ && inSummitRing(x, z)) || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) fixed[i] = 1;
       else if (idx.some((w) => {
         const h = w.sample(x, z);
         return !!h && h.dist <= h.halfWidth + 3;
@@ -8391,6 +8404,7 @@ export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
   tc.forEachIn(rectXZ(p.x0 - 80, sg > 0 ? back : te.drop.z0 - 2 * cs, p.x1 + 80, sg > 0 ? te.drop.z1 + 2 * cs : back), (i, x, z) => {
     const d = (z - back) * sg;
     if (d < 1) return;
+    if (inTempleSummit(x, z) || inSummitStrip(x, z)) return; // (the journey: the mountain behind the court)
     let cap: number;
     if (d <= lipD) cap = a4.y - 1.2 * Math.min(4, Math.floor((d - 1) / 5) + 1);
     else cap = a4.y - 1.2 * 4 - (d - lipD) * Math.tan((72 * Math.PI) / 180);
@@ -8600,6 +8614,52 @@ export function gorgeRidge(tc: TerrainComposer, info: ReliefInfo): number {
  * not a ridge's own solids at its crest, not a trunk) — and, where it stands lower, beyond Phase's air reach. Leg 4's
  * kit. Returns the worst problems (slack < 0), at most 12.
  */
+/**
+ * LEG 4's TEMPLE UNDER A MOUNTAIN, its smallest version (the lead b505901c: "the summit alone is the part the eye needs";
+ * the pagoda stays in the garden — no footing): behind the hall a summit rises sheer, crest 105 … 110, over x −44 … 62
+ * to the level's north edge. Behind the court (x −22 … 22) a strip at the court's 78 runs one cell past its north edge
+ * (z 864) and the face starts at z 866 — 3.7 m off the hall's back wall at its roof's height (87.2; the movement coder's
+ * 2.7 m); behind the hilltop block (x 22 … 62) the same strip at z 854, the face from z 856. Nobody reaches it (the
+ * `summit` line: from the court, annex, far deck, walk and strips, with Phase). Journey only (`gorge-far`).
+ */
+export const TEMPLE_SUMMIT = {
+  summit: { x0: -44, x1: 62, z0: 854, z1: 890, crest: 105, rise: 5 },
+  /** the strips at the court's level behind the court and the hilltop block, one vertex row each */
+  strips: [{ x0: -22, x1: 22, z: 864 }, { x0: 22.5, x1: 62, z: 854 }],
+} as const;
+/** For the tests' build-both comparison: the summit off. */
+export const TEMPLE_SUMMIT_ON = { on: true };
+/** Is (x, z) the summit's ground (court-side, nobody's)? */
+export function inTempleSummit(x: number, z: number): boolean {
+  const T = TEMPLE_SUMMIT.summit;
+  if (x < T.x0 || x > T.x1 || z > T.z1 + 2) return false;
+  return z >= (x <= 22 ? 866 : 856) - 1e-6;
+}
+/** The strips behind the court and the hilltop block, at the court's level. */
+export function inSummitStrip(x: number, z: number): boolean {
+  return TEMPLE_SUMMIT.strips.some((s0) => x >= s0.x0 - 1e-6 && x <= s0.x1 + 1e-6 && Math.abs(z - s0.z) < 1.01);
+}
+export function templeSummit(tc: TerrainComposer, info: ReliefInfo): number {
+  if (!TEMPLE_SUMMIT_ON.on || !info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
+  const T = TEMPLE_SUMMIT.summit;
+  const H = tc.heights;
+  let n = 0;
+  tc.forEachIn(rectXZ(T.x0, 852, T.x1, T.z1 + 2), (i, x, z) => {
+    if (inSummitStrip(x, z) && Math.abs(z - Math.round(z)) < 1e-6) {
+      H[i] = LEG4_JOURNEY.Y;
+      n++;
+      return;
+    }
+    if (!inTempleSummit(x, z)) return;
+    const c = T.crest + T.rise * (valueNoise(x / 9, z / 8, 9401) * 0.5 + 0.5);
+    if (H[i] < c) {
+      H[i] = c;
+      n++;
+    }
+  });
+  return n;
+}
+
 export function courtSideReach(level: Level, layout: AscentLayout, opts: { extraCourt?: (x: number, z: number) => boolean } = {}): { court: [number, number, number]; from: string; d: number; slack: number }[] {
   if (!layout.paths.some((p) => p.id === 'gorge-far')) return [];
   const J = LEG4_JOURNEY;
@@ -8612,7 +8672,8 @@ export function courtSideReach(level: Level, layout: AscentLayout, opts: { extra
   const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt, { x0: J.a4.pad.x1, x1: G.farExt.x1, z0: G.far.z0, z1: G.farExt.z1 }];
   const gz = [G.stair, G.entry, G.pit, G.bay, { x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop }];
   const inR = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
-  const court = (x: number, z: number) => tops.some((r) => inR(r, x, z)) || inGorgeRidge(x, z) || !!opts.extraCourt?.(x, z);
+  // (and the temple's summit and its strips: court-side ground, judged by the `summit` line)
+  const court = (x: number, z: number) => tops.some((r) => inR(r, x, z)) || inGorgeRidge(x, z) || (TEMPLE_SUMMIT_ON.on && (inTempleSummit(x, z) || inSummitStrip(x, z))) || !!opts.extraCourt?.(x, z);
   const C: [number, number, number][] = [];
   const S: { x: number; z: number; y: number; what: string }[] = [];
   const x0 = -90;
@@ -8733,6 +8794,13 @@ export function clearGorgeDecor(b: LevelBuilder, layout: AscentLayout): number {
   const rs = gorgePlaySpace(layout);
   if (!rs.length) return 0;
   let n = 0;
+  // (and nothing on the temple's summit: the map's decor is at its cap — the summit adds none; the lead b505901c)
+  if (TEMPLE_SUMMIT_ON.on)
+    for (let i = b.decor.length - 1; i >= 0; i--)
+      if (inTempleSummit(b.decor[i].pos.x, b.decor[i].pos.z)) {
+        b.decor.splice(i, 1);
+        n++;
+      }
   // (leg 4's faces: beyond their bare 1.5 m the planting thins in, not a wall of canes — an item 1.5…6 m off a face
   // stays with a chance rising 0 → 1, by a hash of its place; the lead cd7d6861)
   const faces4 = layout.paths.some((p) => p.id === 'gorge-far') ? templeGorgeFaces().map((f) => f.box) : [];

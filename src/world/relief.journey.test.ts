@@ -15,6 +15,10 @@ import {
   fallView,
   gorgePlaySpace,
   hillView,
+  TEMPLE_SUMMIT,
+  TEMPLE_SUMMIT_ON,
+  inTempleSummit,
+  inSummitStrip,
   journeyOf,
   legBudgetProblems,
   padErrors,
@@ -154,6 +158,64 @@ describe('the journey: leg 2', () => {
           expect(f.box.max.y).toBeGreaterThanOrEqual(S.deck.y + 8);
           expect(f.box.min.y).toBeLessThanOrEqual(S.pit.deepY);
           expect(f.box.max.z).toBeLessThanOrEqual(S.far.lip + 1.01);
+        }
+        // THE TEMPLE UNDER A MOUNTAIN (the lead b505901c, the smallest version): the summit behind the hall built, and
+        // (1) NOT ONE CELL changed south of it — the hall's pad, the forecourt, the gorge, the far deck and its walk, the
+        // garden, its road, the lake, the lantern row, the Temple shrine: every vertex with z ≤ 852, and the court's pad —
+        // against the same build with the summit off (build both); (2) nobody reaches it (the `summit` line, with Phase);
+        // (3) it reads over the hall's roof (87.2, x −19 … 19, z 835 … 861) from the village's middle terrace and the lake's
+        // camera in the garden: ≤ 20 % of 7 rays to its front hidden by ground or roof; (4) no decor added
+        {
+          const T = TEMPLE_SUMMIT.summit;
+          TEMPLE_SUMMIT_ON.on = false;
+          let off;
+          try {
+            off = buildAscentPreview(L, seed).level;
+          } finally {
+            TEMPLE_SUMMIT_ON.on = true;
+          }
+          const t = lv.terrain;
+          let changed = 0;
+          let at = '';
+          for (let r = 0; r < t.rows; r++)
+            for (let c = 0; c < t.cols; c++) {
+              const x = t.originX + c * t.cellSize;
+              const z = t.originZ + r * t.cellSize;
+              const P4 = LEG4_JOURNEY.a4.pad;
+              const pad = x >= P4.x0 && x <= P4.x1 && z >= P4.z0 && z <= P4.z1;
+              if ((z <= 852 || pad) && Math.abs(t.heights[r * t.cols + c] - off.terrain.heights[r * t.cols + c]) > 1e-9) {
+                changed++;
+                if (!at) at = `(${x}, ${z}) ${off.terrain.heights[r * t.cols + c].toFixed(2)} → ${t.heights[r * t.cols + c].toFixed(2)}`;
+              }
+            }
+          console.log(`JOURNEY seed ${seed} the summit: ${changed} cells changed south of it (first ${at || '—'}); decor ${off.decor.length} → ${lv.decor.length}`);
+          expect(changed, `cells changed south of the summit, first at ${at}`).toBe(0);
+          expect(lv.decor.length, 'no decor added').toBeLessThanOrEqual(off.decor.length);
+          const sm = containmentReport(lv, L, p.info).find((c) => c.arena === 'summit')!;
+          expect(sm, 'the summit line').toBeTruthy();
+          expect(sm.crossed, `the summit reached: ${sm.trail}`).toBe(false);
+          for (const [nm, eye] of [["the village's middle terrace", [hillView(L)!.eye.x, hillView(L)!.eye.y, hillView(L)!.eye.z]], ["the lake's camera", [5, 70.4, 735]]] as [string, number[]][]) {
+            let hid = 0;
+            for (let k = 0; k < 7; k++) {
+              const tx = -30 + (60 * (k + 0.5)) / 7;
+              const ty = T.crest - 1;
+              const tz = 866;
+              const d = Math.hypot(tx - eye[0], tz - eye[2]);
+              for (let s2 = 1; s2 < d - 1.5; s2 += 0.5) {
+                const u = s2 / d;
+                const x = eye[0] + (tx - eye[0]) * u;
+                const z = eye[2] + (tz - eye[2]) * u;
+                const y = eye[1] + (ty - eye[1]) * u;
+                if (z >= 864) break; // (at the summit's front face: what stands there is the summit itself)
+                if (hf.height(x, z) > y || (Math.abs(x) <= 19 && z >= 835 && z <= 861 && y <= 87.2)) {
+                  hid++;
+                  break;
+                }
+              }
+            }
+            console.log(`JOURNEY seed ${seed} the summit from ${nm}: ${hid} / 7 hidden`);
+            expect(hid / 7, `the summit hidden from ${nm}`).toBeLessThanOrEqual(0.2);
+          }
         }
         // LEG 4's FROZEN LAKE (the journey structures coder's `LEG4.lake`, the lead's ruling): the ice flat at the garden −
         // 0.3 (± 0.05) from 1 m inside its outline (outside the island + 1.5 m), dry ground (no water); the shore walked
@@ -323,6 +385,9 @@ describe('the journey: leg 2', () => {
             for (let z = G.stair.z0 - 40; z <= J.boundsZ1 - 2; z += 2) {
               if ([...tops, joined].some((t) => inR(t, x, z, 2.1)) || gz.some((g) => inR(g, x, z, 2.1)) || [0, 2.1, -2.1].some((dx) => [0, 2.1, -2.1].some((dz) => inGorgeRidge(x + dx, z + dz)))) continue;
               if (Math.min(...tops.map((t) => dist(t, x, z))) > 38.7) continue;
+              // (the summit behind the hall and its strips, and the vertex row beside them, are court-side: the `summit`
+              // line judges them)
+              if ([0, 2.1, -2.1].some((dx) => [0, 2.1, -2.1].some((dz) => inTempleSummit(x + dx, z + dz) || inSummitStrip(x + dx, z + dz)))) continue;
               worst = Math.max(worst, hf.height(x, z));
             }
           expect(worst, 'the ground round the temple hill').toBeLessThan(70.5);
