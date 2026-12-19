@@ -936,7 +936,7 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
     const y = A.floorY;
     const near = { x0: pad.x0 - 18, z0: pad.z0 - 18, x1: pad.x1 + 18, z1: pad.z1 + 18 };
     const onPad = (n: CNode) => n.x >= pad.x0 && n.x <= pad.x1 && n.z >= pad.z0 && n.z <= pad.z1;
-    const onPerim = (s: Solid) => A.perimeter.some((r) => Math.abs(s.box.min.x - r.x0) < 1e-3 && Math.abs(s.box.max.x - r.x1) < 1e-3 && Math.abs(s.box.min.z - r.z0) < 1e-3 && Math.abs(s.box.max.z - r.z1) < 1e-3);
+    const onPerim = (s: Solid) => A.perimeter.some((r) => Math.abs(s.box.min.x - r.x0) < 0.07 && Math.abs(s.box.max.x - r.x1) < 0.07 && Math.abs(s.box.min.z - r.z0) < 0.07 && Math.abs(s.box.max.z - r.z1) < 0.07); // (± POST_PROUD: a wall stops 6 cm short under its end post at an entrance)
     // a perimeter wall's end post (flush with the wall, inside its footprint) is part of that wall
     const isPerim = (s: Solid) => onPerim(s) || (s.tag === 'wall-post' && A.perimeter.some((r) => s.box.min.x >= r.x0 - 0.1 && s.box.max.x <= r.x1 + 0.1 && s.box.min.z >= r.z0 - 0.1 && s.box.max.z <= r.z1 + 0.1));
     let highestOnPad = 0;
@@ -1271,7 +1271,9 @@ export function roofProblems(level: Level): string[] {
     const hi = Math.max(...hs);
     const lo = Math.min(...hs);
     if (b.max.y - hi < 2.2) out.push(`solid ${s.id} ('${s.tag}', drawn with a roof): its eave stands ${(b.max.y - hi).toFixed(2)} m over the highest ground under it (≥ 2.2 — a roof on the ground)`);
-    if (b.min.y > lo + 0.1) out.push(`solid ${s.id} ('${s.tag}'): its base floats ${(b.min.y - lo).toFixed(2)} m over the ground`);
+    // its base on the ground — or on the solid that carries it (a hall's roof block on its body)
+    const carried = level.solids.some((o) => o.id !== s.id && Math.abs(o.box.max.y - b.min.y) <= 0.1 && o.box.min.x <= b.max.x && o.box.max.x >= b.min.x && o.box.min.z <= b.max.z && o.box.max.z >= b.min.z);
+    if (b.min.y > lo + 0.1 && !carried) out.push(`solid ${s.id} ('${s.tag}'): its base floats ${(b.min.y - lo).toFixed(2)} m over the ground`);
   }
   return out;
 }
