@@ -1015,6 +1015,10 @@ export interface GameEvents {
    *  after this event. One event = one cover patch. */
   ambush: { groupId: number; pos: Vec3; duration: number };
   playerRespawn: { pos: Vec3 };
+  /** The player pressed a power's key before winning it (user: the controls must show powers not yet obtained "so
+   *  someone doesnt try them and get confused"). No effect in play; the HUD says how to earn it. Emitted by the player's
+   *  mechanics wherever an ability press is refused because the ability is not unlocked (not for cooldown/charges). */
+  abilityLocked: { id: AbilityId };
   checkpoint: { id: number; pos: Vec3 };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
