@@ -691,6 +691,69 @@ describe('four-boss signals', () => {
     vfx.update(0.02, [], 1, [fire, axe]); expect(stamps.count).toBeGreaterThan(12); expect(ribbons.count).toBe(5); // the blade + 3 tumbling ghosts
     axe.stuck = true; vfx.update(0.02, [], 1, [axe]); expect(stamps.count + ribbons.count).toBe(0);
   });
+  it('cancels only the breaking Shogun’s warnings before drawing the first cracked frame', () => {
+    const { vfx, stamps, bus } = harness();
+    const master = windup('shogun');
+    bus.emit('bossEngaged', { enemyId: master.id, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+    const line = (ownerId: number) => bus.emit('groundTell', {
+      ownerId, kind: 'fireLine', a: v3(0, 0, -6), b: v3(8, 0, -6), halfWidth: 1, duration: 1.6,
+    });
+    line(master.id); vfx.update(0, [master], 1);
+    expect(stamps.count).toBeGreaterThan(0);
+    master.armourCracked = true; master.anim = 'stagger';
+    vfx.update(0.016, [master], 1.016);
+    expect(stamps.count).toBe(0);
+    // A later stage-two tell is not suppressed. Another caster's lane survives the next break.
+    line(master.id); vfx.update(0.016, [master], 1.032);
+    expect(stamps.count).toBeGreaterThan(0);
+    master.armourCracked = false; vfx.update(0.016, [master], 1.048);
+    line(99); master.armourCracked = true; vfx.update(0.016, [master], 1.064);
+    expect(stamps.count).toBeGreaterThan(0);
+    bus.emit('bossDisengaged', { enemyId: 99, fortId: 1 }); vfx.update(0, [master], 1.064);
+    expect(stamps.count).toBe(0);
+  });
+  it('disengaging mid-shatter clears the shockwave, flash, shards and pending roar', () => {
+    const { vfx, bus, ribbons, stamps, drops } = harness();
+    const master = { ...windup('shogun'), armourCracked: true, anim: 'stagger', yaw: 0 } as CharacterView;
+    bus.emit('bossEngaged', { enemyId: master.id, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+    vfx.update(0, [master], 1); vfx.update(0.016, [master], 1.22);
+    expect(ribbons.count).toBeGreaterThan(0);
+    bus.emit('bossDisengaged', { enemyId: master.id, fortId: 4 });
+    master.armourCracked = false; master.anim = 'idle'; vfx.update(0.016, [master], 1.24);
+    expect(ribbons.count + stamps.count + drops.count).toBe(0);
+    bus.emit('bossEngaged', { enemyId: master.id, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+    master.anim = 'alerted'; vfx.update(0.016, [master], 3.5);
+    expect(ribbons.count).toBe(0);
+  });
+  it('shatters the Shogun’s armour once when it cracks: shards, an ink burst, a flash and a ground ring, then his roar', () => {
+    const { vfx, bus } = harness();
+    const live = () => (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(s => s.life).map(s => s.type);
+    const flecks = () => (vfx as unknown as { flecks: { life: number; age: number; color: T.Color }[] }).flecks.filter(f => f.life > f.age);
+    const master = { ...windup('shogun'), id: 4, boss: 'shogun', anim: 'idle', pos: v3(0, 0, -6), height: 2.5 } as CharacterView;
+    bus.emit('bossEngaged', { enemyId: 4, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+    vfx.update(1 / 60, [master], 10);
+    expect(live()).not.toContain('shatter');
+    master.armourCracked = true; master.anim = 'stagger';
+    vfx.update(1 / 60, [master], 10.02);
+    expect(live()).not.toContain('shatter'); // the plates come off 0.2 s into the kneel
+    vfx.update(0.2, [master], 10.22);
+    expect(live()).toContain('shatter'); expect(live()).toContain('flash');
+    expect(flecks().length).toBeGreaterThan(60);
+    expect(flecks().some(f => f.color.getHexString() === 'e2b24c')).toBe(true); // gold-leaf plates
+    for (let t = 10.27; t < 12.52; t += 0.05) {
+      vfx.update(0.05, [master], t);
+      expect(live()).not.toContain('roar');
+      if (t > 12) expect(vfx.shakeOffset().length()).toBe(0);
+    }
+    master.anim = 'alerted'; vfx.update(0.016, [master], 12.52);
+    expect(live()).toContain('roar'); expect(vfx.shakeOffset().length()).toBeGreaterThan(0);
+    // Still roaring: no repeat. A stage-2 death restarts at stage 1; the next break shatters again.
+    for (let t = 12.57; t < 14; t += 0.05) vfx.update(0.05, [master], t);
+    expect(live()).not.toContain('shatter'); expect(live()).not.toContain('roar');
+    master.anim = 'idle'; master.armourCracked = false; vfx.update(0.05, [master], 14.1);
+    master.armourCracked = true; vfx.update(0.05, [master], 14.2); vfx.update(0.2, [master], 14.4);
+    expect(live()).toContain('shatter');
+  });
   describe('Bandit King', () => {
     const king = (anim: CharacterView['anim'], z: number) => ({ ...windup('shogun'), boss: 'banditKing', anim, pos: v3(0, 0, z) } as CharacterView);
     const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'banditKing', name: 'The Bandit King', fortId: 1 });
