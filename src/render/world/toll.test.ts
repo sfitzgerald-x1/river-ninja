@@ -62,12 +62,24 @@ it.runIf(!fort.gate)('keeps a supporting tread across the whole ruined fort, inc
       // World supplies one collision cap per run, including embrasures.
       // Every player footprint must still have at least one tooth under it.
       const along=max.x-min.x>max.z-min.z?'x':'z';
+      // Guard the weathered cap at the actual walk height. A single
+      // ivory slab used to fill the southeast camera's foreground.
+      const {position,color}=mesh.geometry.attributes;
+      const shades=new Set<number>();
+      let peak=0;
+      for(let i=0;i<position.count;i++) if(Math.abs(position.getY(i)-max.y)<.001) {
+        const luma=.213*color.getX(i)+.715*color.getY(i)+.072*color.getZ(i);
+        peak=Math.max(peak,luma);shades.add(Math.round(luma*255));
+      }
+      expect(shades.size).toBeGreaterThan(3);
+      expect(peak).toBeLessThan(.32); // linear RGB, before sunlight
       let gap=0,teeth=0,air=false;
       const radius=BODY_SIZE.player.radius;
       for(let k=min[along];k<=max[along];k+=.025) {
         ray.ray.origin.set((min.x+max.x)/2,max.y+1,(min.z+max.z)/2)[along]=k;
         const top=ray.intersectObject(mesh)[0]?.point.y;
-        if(Math.abs(top-max.y)<.001) {
+        // The sampled centreline now crosses recessed slate joints too.
+        if(Math.abs(top-max.y)<.04) {
           if(air) teeth++;
           gap=0;air=false;
         } else {
