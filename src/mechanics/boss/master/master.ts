@@ -136,6 +136,11 @@ export const MASTER_AI = {
   cutStepTime: 0.12,
   cutKnockback: 5,
   reaimDeg: 60, // max re-aim between cuts
+  // (the real hall; the Mechanics Lead's B1) in STAGE 1 his chain's SECOND cut keeps the first cut's heading: a player who
+  // stepped aside on cut 1 stays out of cut 2 (in the real hall's open centre cut 2 killed 22 of 46 average stage-1 deaths
+  // and 23 of 24 skilled); its timing, tell, reach and damage unchanged. Stage 2 keeps the full reaimDeg — THE
+  // ESCALATION: a player who learned stage 1's sidestep is caught by cut 2 in stage 2.
+  stage1Cut2ReaimDeg: 0,
   windupTurnRate: 3.0, // rad/s while a tell tracks the player (M2: he pivots, never snaps)
   turnRate: 7.0, // rad/s walking / circling
   lookRateMul: 2.2, // head / shoulders turn this much faster than the feet (they lead the turn by ≈ 0.15 s)…
@@ -159,7 +164,8 @@ export const MASTER_AI = {
   // attack, bolt and patch of his ends; a kneel (`stagger`, exposed) of breakKneel s in which hits land on stage 2's pool,
   // capped at kneelCapFrac of it; then his roar (untouchable); his first attack ≥ firstAttack s after it. STAGE 2
   // (cracked): pools[1] HP, poise poise2, the Bandit King's RAGE as his baseline (`rage`).
-  stages: { pools: [340, 440] as readonly number[], fireAt: 0.6, breakKneel: 2.5, kneelCapFrac: 0.15, firstAttack: 1.0, poise2: 90 },
+  // (the real hall) stage 1's pool 340 → 320: with B1 it moves deaths out of stage 1 (reach the break 79 → 87 of 120)
+  stages: { pools: [320, 440] as readonly number[], fireAt: 0.6, breakKneel: 2.5, kneelCapFrac: 0.15, firstAttack: 1.0, poise2: 90 },
   // STAGE 2, CRACKED (the bench's V14, the Mechanics Lead's pick): hits outside an OPENING (a recovery, a stagger / stun /
   // broken cast, an exposed window, the kneel) deal `outsideOpening` × (the armour is cracked, not gone); his tempo commits
   // the chain from as far as its first cut reaches (DASH_CHAIN_MAX) with a gap floor of `gapFloor` s after a recovery;
@@ -1549,7 +1555,8 @@ export class ShogunMaster implements BossActor {
           if (tgt) {
             // re-aim between cuts by at most reaimDeg from the last cut's heading
             const want = yawToward(this.pos, tgt.pos);
-            const lim = (MASTER_AI.reaimDeg * Math.PI) / 180;
+            const capDeg = this.stage === 1 && this.cutIndex === 0 ? MASTER_AI.stage1Cut2ReaimDeg : MASTER_AI.reaimDeg;
+            const lim = (capDeg * Math.PI) / 180;
             this.wantYaw = wrapAngle(this.cutYaw + clamp(angleDiff(this.cutYaw, want), -lim, lim));
           }
           if (t >= next - 1e-9) {
