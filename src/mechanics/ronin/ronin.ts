@@ -89,7 +89,22 @@ export const RONIN_AI = {
   feintSpreadDeg: 80, // …and at least this far apart around him
   priorityMax: 0.5, // s a pending priority claim on the teleport lock may block his phantoms
   priorityBackoff: 1.0, // s before he claims priority again after one expired // m: a portal may open this far below a perched player; the cut then rises to reach him
+  /** MARKED TELEPORT STRINGS (the user: "marked teleport strings + a visible half-health change"; the Lead's approved
+   *  design). In his second half a step-strike is a STRING of cuts (two; three in his last third): every cut's spot is
+   *  MARKED on the ground (groundTell 'cutWedge') for `mark` s before it lands, its facing locked at the mark; cut to
+   *  cut = `gap` bodyless + `mark`. Each next spot is a valid portal ≥ `turnDeg` round the player from the last (never
+   *  on a 'ronin-rock' top); none → the cut just landed was the last. Only the LAST cut opens him (today's recovery).
+   *  Cuts deal `damage[i]` (a player who stands through a string of three loses 4 of 5). */
+  strings: { gap: 0.3, mark: 0.6, damage: [2, 1, 1] as readonly number[], turnDeg: 60, lastThird: 1 / 3 },
+  /** THE HALF-HEALTH BEAT: the hit that takes him to half is clamped at exactly half; for `time` s he is untouchable:
+   *  he fades (0 … `vanish`), the court centre's portal is open and marked (`vanish` … `form`), he forms (`form` …
+   *  `time`) in his second-half look. No attack starts for `breath` s after it. Replaces the unannounced 60 % switch:
+   *  its two effects (feints, `bossPhase` 2) move to it. */
+  beat: { at: 0.5, time: 1.0, vanish: 0.3, form: 0.9, breath: 1.0 },
 } as const;
+
+/** BENCH SWITCHES (test builds only: the rows compare with / without). Shipped: both on. */
+export const RONIN_REWORK2 = { strings: true, beat: true };
 
 type State =
   | 'dormant'
@@ -104,6 +119,7 @@ type State =
   | 'return'
   | 'waiting'
   | 'limbo' // a teleport that went bad: unseen, untouchable, looking for a safe point (≤ unseenLimit, then a reset)
+  | 'beat' // the half-health change: untouchable, fades, re-forms at the court centre (RONIN_AI.beat)
   | 'dead';
 type Attack = 'step' | 'feint' | 'dash';
 
@@ -114,7 +130,10 @@ export interface RoninDebug {
   exposedT: number;
   poised: boolean;
   poise: number;
-  phase: 1 | 2;
+  phase: 1 | 2 | 3;
+  /** The cut in progress' place in its string (1 = first; 0 = not a string). */
+  stringIndex: number;
+  secondHalf: boolean;
   attack: Attack | null;
   portal: Vec3 | null;
   fakePortals: Vec3[];
@@ -184,7 +203,17 @@ export class HollowRonin implements BossActor {
   private state: State = 'dormant';
   private stateT = 0;
   private engaged = false;
-  private phase: 1 | 2 = 1;
+  private phase: 1 | 2 | 3 = 1;
+  /** STRINGS: the cut in progress' place (1-based; 0 = a single cut), the string's planned length, the bearing (from the
+   *  player) of the last cut's spot, the cut's locked facing (the mark's), and the second half's look. */
+  private stringIdx = 0;
+  private stringMax = 0;
+  /** The spot the string's last cut was made from (the next is ≥ turnDeg round the player from it, seen from where the
+   *  player is when the next spot is chosen). */
+  private stringPrevSpot: Vec3 | null = null;
+  private markedYaw: number | null = null;
+  private secondHalf = false;
+  private beatFrom: Vec3 | null = null;
   private presence = 1;
   private exposedT = 0;
   private poiseIdle = Infinity;
@@ -320,6 +349,8 @@ export class HollowRonin implements BossActor {
       poised: this.poised(),
       poise: this.poise,
       phase: this.phase,
+      stringIndex: this.stringIdx,
+      secondHalf: this.secondHalf,
       attack: this.attack,
       portal: this.portal ? { ...this.portal } : null,
       fakePortals: this.fakePortals.map((p) => ({ ...p })),
@@ -423,7 +454,7 @@ export class HollowRonin implements BossActor {
     return this.alive() && this.bodyless();
   }
   private bodyless(): boolean {
-    return this.state === 'evade' || this.state === 'stepVanish' || this.state === 'limbo' || (this.state === 'stepTell' && this.presence < 0.5);
+    return this.state === 'evade' || this.state === 'stepVanish' || this.state === 'limbo' || this.state === 'beat' || (this.state === 'stepTell' && this.presence < 0.5);
   }
   /** A projectile's thrower out of his reach (above him with no portal / rising cut reaching him)? */
   private attackerUnreachable(ctx: SimContext, hit: HitInfo): boolean {
@@ -527,6 +558,10 @@ export class HollowRonin implements BossActor {
     this.engaged = false;
     this.health.hp = this.health.max;
     this.phase = 1;
+    this.secondHalf = false;
+    this.stringIdx = 0;
+    this.stringMax = 0;
+    this.markedYaw = null;
     this.poise = RONIN.poise;
     this.poiseIdle = Infinity;
     this.exposedT = 0;
@@ -603,7 +638,10 @@ export class HollowRonin implements BossActor {
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
     const poiseHit = asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit);
     const mul = (this.state === 'recover' && this.cutMul !== null ? this.cutMul : this.exposed() ? RONIN.exposedDamageMul : 1) * (ambush ? AMBUSH.damageMul : 1);
-    const r = this.health.damage(raw * mul);
+    // THE BEAT CANNOT BE SKIPPED: in his first half a hit takes him at most to exactly half (the rest is lost)
+    const half = RONIN_AI.beat.at * this.health.max;
+    const toHalf = RONIN_REWORK2.beat && this.phase === 1 && this.health.hp > half ? this.health.hp - half : Infinity;
+    const r = this.health.damage(Math.min(raw * mul, toHalf));
     if (!this.engaged) {
       this.lastKnown = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
       this.engage(ctx);
@@ -613,7 +651,7 @@ export class HollowRonin implements BossActor {
       return { applied: true, damage: r.damage, killed: true };
     }
     this.poiseIdle = 0;
-    this.updatePhase(ctx);
+    if (this.updatePhase(ctx)) return { applied: true, damage: r.damage, killed: false };
     // leg sweeps and sprint slashes: poise only (no knockdown, no push); every other hit: poise too
     let staggered = false;
     if (this.state !== 'stagger') {
@@ -645,10 +683,72 @@ export class HollowRonin implements BossActor {
     this.unlisten = [];
   }
 
-  private updatePhase(ctx: SimContext): void {
-    if (this.phase === 1 && this.health.hp <= RONIN.feint.belowHpFrac * this.health.max) {
+  /** His phase from his health; true when the half-health BEAT started (the hit's reaction is the beat). */
+  private updatePhase(ctx: SimContext): boolean {
+    const beatOn = RONIN_REWORK2.beat;
+    if (this.phase === 1 && this.health.hp <= (beatOn ? RONIN_AI.beat.at : RONIN.feint.belowHpFrac) * this.health.max + 1e-9) {
       this.phase = 2;
+      if (beatOn) {
+        this.startBeat(ctx);
+        return true;
+      }
       emitBossPhase(ctx, { enemyId: this.id, fortId: this.fortId(), phase: 2, boss: 'hollowRonin' });
+    }
+    if (RONIN_REWORK2.strings && this.phase === 2 && this.state !== 'beat' && this.health.hp <= RONIN_AI.strings.lastThird * this.health.max + 1e-9) {
+      this.phase = 3;
+      emitBossPhase(ctx, { enemyId: this.id, fortId: this.fortId(), phase: 3, boss: 'hollowRonin' });
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------- the half-health beat
+  /** The beat's first tick: whatever he was doing is cancelled (its portals and marks close), he holds the squad's
+   *  teleport lock (no phantom starts a teleport attack meanwhile), turns untouchable and starts to fade. */
+  private startBeat(ctx: SimContext): void {
+    this.cancelAttack(ctx, 'phase');
+    this.stringIdx = 0;
+    this.stringMax = 0;
+    this.markedYaw = null;
+    this.exposedT = 0;
+    this.feint = null;
+    const sq = this.squad;
+    if (sq && teleportLockFree(sq, this.id, true)) {
+      claimTeleportLock(sq, this.id);
+      this.holdsLock = true;
+    }
+    this.secondHalf = true;
+    this.beatFrom = { ...this.pos };
+    this.vel = { x: 0, y: this.vel.y, z: 0 };
+    this.setState('beat');
+    emitBossPhase(ctx, { enemyId: this.id, fortId: this.fortId(), phase: 2, boss: 'hollowRonin', beat: RONIN_AI.beat.time });
+    const c = this.arenaCentre();
+    ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...c }, duration: RONIN_AI.beat.vanish });
+  }
+  private runBeat(ctx: SimContext): void {
+    const B = RONIN_AI.beat;
+    const t = this.stateT;
+    if (t < B.vanish - 1e-9) {
+      this.presence = clamp(1 - t / B.vanish, 0, 1);
+      return;
+    }
+    if (this.beatFrom) {
+      // the centre's portal opens: where he will form (the centre, else the nearest valid point; never on the player)
+      const at = this.safePoint(ctx, this.arenaCentre()) ?? this.safePoint(ctx) ?? { ...this.beatFrom };
+      ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.beatFrom }, to: { ...at }, duration: B.time - B.vanish });
+      this.pos = at;
+      this.beatFrom = null;
+      const p = ctx.player;
+      if (p) this.yaw = this.wantYaw = yawToward(this.pos, p.pos);
+    }
+    this.presence = t < B.form - 1e-9 ? 0 : clamp((t - B.form) / (B.time - B.form), 0, 1);
+    if (t >= B.time - 1e-9) {
+      this.presence = 1;
+      this.releaseLock();
+      this.poise = RONIN.poise;
+      this.poiseIdle = Infinity;
+      this.cooldown = Math.max(this.cooldown, B.breath); // a breath after the change: nothing starts for 1.0 s
+      this.setState('idle');
+      this.updatePhase(ctx); // (a last-third crossing during the beat is announced now)
     }
   }
 
@@ -806,6 +906,9 @@ export class HollowRonin implements BossActor {
         }
         return;
       }
+      case 'beat':
+        this.runBeat(ctx);
+        return;
       case 'evade': {
         const half = RONIN_AI.evadeHalf;
         if (this.stateT < half) this.presence = clamp(1 - this.stateT / half, 0, 1);
@@ -898,7 +1001,8 @@ export class HollowRonin implements BossActor {
         }
         this.presence = next;
         const tgt = this.target(ctx);
-        if (!this.feint?.pending) {
+        if (this.markedYaw !== null && !this.feint?.pending) this.yaw = this.wantYaw = this.markedYaw; // the marked facing
+        else if (!this.feint?.pending) {
           if (tgt) this.wantYaw = yawToward(this.pos, tgt.pos);
           else if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
         }
@@ -1026,7 +1130,7 @@ export class HollowRonin implements BossActor {
       this.withdrawPriority(sq);
       return;
     }
-    const kind: Attack = this.phase === 2 && this.rng.chance(RONIN_AI.feintChance) ? 'feint' : 'step';
+    const kind: Attack = this.phase >= 2 && this.rng.chance(RONIN_AI.feintChance) ? 'feint' : 'step';
     const plan = this.planPortal(ctx, tp, kind, true);
     if (!plan) {
       // no portal right now: no priority claimed (his phantoms keep fighting); the reachability clock decides the rest
@@ -1076,7 +1180,9 @@ export class HollowRonin implements BossActor {
     }
     if (!portal) portal = this.findPortal(ctx, target, preferHidden);
     if (!portal) return null;
-    const tell = kind === 'feint' ? RONIN.feint.tell : RONIN.stepStrike.tell;
+    // a MARKED cut (his second half) never opens on a 'ronin-rock' top
+    if (this.marked() && this.onRock(ctx, portal)) return null;
+    const tell = kind === 'feint' ? RONIN.feint.tell : this.marked() ? RONIN_AI.strings.mark : RONIN.stepStrike.tell;
     const landAt = ctx.time + RONIN.evade.time + tell;
     if (!sq.canSlash(this.id, landAt)) return null;
     return { kind, portal, fakes, tell, landAt, target: { ...target } };
@@ -1115,6 +1221,11 @@ export class HollowRonin implements BossActor {
     this.feintCentre = plan.target;
     this.feint = plan.kind === 'feint' ? this.pendingFeint : null;
     this.pendingFeint = null;
+    // a STRING (his second half; a feint stays a single cut): its first cut, its planned length
+    this.stringIdx = plan.kind === 'step' && this.marked() ? 1 : 0;
+    this.stringMax = this.phase >= 3 ? 3 : 2;
+    this.stringPrevSpot = null;
+    this.markedYaw = null;
     this.vanishFrom = { ...this.pos };
     this.hitOnce = new HitOnce();
     this.stepCooldown = RONIN.stepStrike.cooldown;
@@ -1122,6 +1233,45 @@ export class HollowRonin implements BossActor {
     // a feint's vanish names the PLAYER's position (nothing points at the real exit); a step-strike names its portal
     const to = plan.kind === 'feint' ? { ...plan.target } : { ...plan.portal };
     emitPortal(ctx, 'teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to, duration: RONIN.evade.time }, plan.kind === 'feint' ? undefined : 0);
+  }
+  /** His second half's MARKED portal attacks (RONIN_AI.strings). */
+  private marked(): boolean {
+    return RONIN_REWORK2.strings && this.phase >= 2;
+  }
+  /** A spot on a 2.4 m rock's top ('ronin-rock'): never a marked cut's. */
+  private onRock(ctx: SimContext, q: Vec3): boolean {
+    return ctx.physics.groundHeight(q.x, q.z, q.y + 0.05).solid?.tag === 'ronin-rock';
+  }
+  /** A string's next spot: a valid portal (his portal passes, in order) at least turnDeg round the player from the last
+   *  cut's, never on a rock top — the one nearest 120° round. Null = none (the string ends). */
+  private findStringSpot(ctx: SimContext): { pos: Vec3; angle: number } | null {
+    const p = ctx.player;
+    if (!p) return null;
+    const turn = deg(RONIN_AI.strings.turnDeg);
+    const gap = this.handoffGap(ctx);
+    const prev = this.stringPrevSpot ?? this.pos;
+    const prevAngle = Math.atan2(prev.x - p.pos.x, prev.z - p.pos.z);
+    for (const pass of HollowRonin.PASSES) {
+      let best: { pos: Vec3; angle: number } | null = null;
+      let score = Infinity;
+      for (const c of portalCandidates(ctx, this.blinker(), p.pos, pass, gap)) {
+        const a = Math.atan2(c.pos.x - p.pos.x, c.pos.z - p.pos.z);
+        const sep = Math.abs(angleDiff(a, prevAngle));
+        if (sep < turn - 1e-9 || this.onRock(ctx, c.pos)) continue;
+        // nearest 120° round, at the player's own level first (a metre of height counts as ~57°)
+        const sc = Math.abs(sep - deg(120)) + Math.abs(c.pos.y - p.pos.y);
+        if (sc < score) {
+          score = sc;
+          best = { pos: c.pos, angle: a };
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+  /** The ground MARK of a cut he will make from `at` facing `yaw` (contract: groundTell 'cutWedge'). */
+  private emitMark(ctx: SimContext, at: Vec3, yaw: number, duration: number, portalId: number, index: number): void {
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'cutWedge', a: { ...at }, radius: RONIN.stepStrike.range, duration, startTime: ctx.time, yaw, halfAngleDeg: RONIN.stepStrike.arcDeg / 2, portalId, ...(index > 0 ? { index } : {}) });
   }
   /** Tests / POC: plan + commit in one (returns whether it started). */
   private tryPortalAttack(ctx: SimContext, target: Vec3, kind: Attack, preferHidden: boolean): boolean {
@@ -1133,6 +1283,12 @@ export class HollowRonin implements BossActor {
   }
 
   private openPortal(ctx: SimContext): void {
+    // a string's NEXT cut: its spot is chosen now, against where the player is (≥ turnDeg round him from the last cut's);
+    // none now → the one found at the last cut (revalidated below like any portal)
+    if (this.stringIdx >= 2) {
+      const next = this.findStringSpot(ctx);
+      if (next) this.portal = next.pos;
+    }
     const portal = this.portal!;
     const side = this.vanishFrom ?? this.pos;
     // revalidate EVERY portal before relocating: something may have moved into one, a gate closed, fire was lit
@@ -1159,6 +1315,15 @@ export class HollowRonin implements BossActor {
       if (tgt) this.yaw = this.wantYaw = yawToward(this.pos, tgt.pos);
       emitPortal(ctx, 'teleport', { actorId: this.id, phase: 'appear', from: { ...this.vanishFrom! }, to: { ...portal }, duration: tell }, 0);
     }
+    // MARKED (his second half): every portal he may cut from shows its wedge on the ground for the whole tell, its facing
+    // locked now (the cut lands exactly where it is marked); a feint marks all three
+    if (this.marked() && tgt) {
+      const yawFrom = (q: Vec3) => yawToward(q, tgt.pos);
+      if (this.feint) this.feint.portals.forEach((q, k) => this.emitMark(ctx, q, yawFrom(q), tell, k, 0));
+      else this.emitMark(ctx, portal, yawFrom(portal), tell, 0, this.stringIdx);
+      this.markedYaw = yawFrom(this.feint ? this.feint.portals[this.feint.realId] : portal);
+      if (!this.feint) this.yaw = this.wantYaw = this.markedYaw;
+    }
     // a feint's telegraph names the PLAYER's position (the centre of the three): nothing gives the real one away
     const telePos = this.attack === 'feint' ? { ...(this.feintCentre ?? portal) } : { ...portal };
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: telePos, kind: 'leap', duration: tell });
@@ -1182,13 +1347,40 @@ export class HollowRonin implements BossActor {
     let answer: 'waited' | 'connected' | 'through' = 'waited';
     for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
       if (!this.hitOnce.first(t.id)) continue;
-      const res = this.deliverSpaced(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: RONIN.stepStrike.damage, knockback: 7 }));
+      const dmg = this.stringIdx > 0 ? RONIN_AI.strings.damage[this.stringIdx - 1] : RONIN.stepStrike.damage;
+      const res = this.deliverSpaced(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: dmg, knockback: 7 }));
       // THROUGH only for a DELIBERATE dodge: the refusal's reason, as the player reports it on the result
       if (ctx.player && t.id === ctx.player.id) answer = res?.evadedBy !== undefined && DELIBERATE_EVADES.includes(res.evadedBy) ? 'through' : 'connected';
     }
     if (this.feint) this.feint.portals.forEach((f, k) => k !== this.feint!.realId && emitPortal(ctx, 'teleportCancelled', { actorId: this.id, pos: { ...f }, reason: 'feint' }, k));
     this.feint = null;
     this.fakePortals = [];
+    this.markedYaw = null;
+    // THE STRING GOES ON (not its last cut): he is bodyless at once (no window), the next portal opens after `gap` with
+    // its mark; its landing is reserved with the squad now. No valid next spot / the squad refuses that moment → this
+    // cut WAS the last: today's recovery (the opening) below.
+    if (this.stringIdx > 0 && this.stringIdx < this.stringMax && ctx.player && ctx.player.alive()) {
+      this.stringPrevSpot = { ...this.pos };
+      const next = this.findStringSpot(ctx);
+      const landAt = ctx.time + RONIN.evade.time + RONIN_AI.strings.mark;
+      const sq = this.squad!;
+      if (next && sq.canSlash(this.id, landAt)) {
+        sq.cancelSlash(this.id);
+        sq.reserveSlash(this.id, landAt);
+        this.reserved = true;
+        this.stringIdx++;
+        this.portal = next.pos;
+        this.tellLen = RONIN_AI.strings.mark;
+        this.cutTargetY = ctx.player.pos.y;
+        this.vanishFrom = { ...this.pos };
+        this.hitOnce = new HitOnce();
+        this.exposedT = 0;
+        this.setState('stepVanish');
+        emitPortal(ctx, 'teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...next.pos }, duration: RONIN.evade.time }, 0);
+        return;
+      }
+    }
+    this.stringIdx = 0;
     this.reserved = false;
     this.exposedT = 0; // (rework) the opening is the recovery alone, worth what the answer earned
     this.recoverFor = RONIN.stepStrike.recover;
@@ -1323,6 +1515,8 @@ export class HollowRonin implements BossActor {
     this.portal = null;
     this.fakePortals = [];
     this.feint = null;
+    this.stringIdx = 0;
+    this.markedYaw = null;
     this.dashLeft = 0;
     if (this.state !== 'evade') this.presence = 1;
   }
@@ -1432,6 +1626,7 @@ export class HollowRonin implements BossActor {
       case 'evade':
       case 'stepVanish':
       case 'stepTell':
+      case 'beat':
         return 'portal';
       case 'dashWindup':
         return 'windup';
@@ -1456,7 +1651,7 @@ export class HollowRonin implements BossActor {
 
   view(): CharacterView {
     const windup = this.state === 'stepTell' || this.state === 'dashWindup';
-    return {
+    const v: CharacterView = {
       id: this.id,
       kind: 'shogun',
       boss: 'hollowRonin',
@@ -1489,6 +1684,8 @@ export class HollowRonin implements BossActor {
       // iai 1.1 s), whichever is longer
       ...(this.exposed() && this.exposedLeft() > 0 ? { exposedLeft: this.exposedLeft() } : {}),
     };
+    if (this.secondHalf) v.secondHalf = true; // his second-half look
+    return v;
   }
 
   corpseExpired(): boolean {
@@ -1507,11 +1704,19 @@ export class HollowRonin implements BossActor {
     if (kind === 'dash') return this.startDash(ctx, p);
     return this.tryPortalAttack(ctx, p.pos, kind, true);
   }
-  /** Tests / POC: force a phase. */
-  debugSetPhase(ctx: SimContext, phase: 1 | 2): void {
-    if (phase === 2 && this.phase === 1) {
-      this.health.hp = Math.min(this.health.hp, RONIN.feint.belowHpFrac * this.health.max);
-      this.updatePhase(ctx);
+  /** Tests / POC: force a phase — his health at its threshold, his second-half look on, WITHOUT the beat (use a hit for
+   *  the beat). */
+  debugSetPhase(ctx: SimContext, phase: 1 | 2 | 3): void {
+    if (phase >= 2 && this.phase === 1) {
+      this.health.hp = Math.min(this.health.hp, (RONIN_REWORK2.beat ? RONIN_AI.beat.at : RONIN.feint.belowHpFrac) * this.health.max);
+      this.phase = 2;
+      this.secondHalf = RONIN_REWORK2.beat;
+      emitBossPhase(ctx, { enemyId: this.id, fortId: this.fortId(), phase: 2, boss: 'hollowRonin' });
+    }
+    if (phase === 3 && this.phase === 2) {
+      this.health.hp = Math.min(this.health.hp, RONIN_AI.strings.lastThird * this.health.max);
+      this.phase = 3;
+      emitBossPhase(ctx, { enemyId: this.id, fortId: this.fortId(), phase: 3, boss: 'hollowRonin' });
     }
   }
 }

@@ -87,6 +87,8 @@ describe('the Hollow Ronin: exposedLeft', () => {
   it('a FEINT: the real portal\'s fill and its cut\'s recovery', () => {
     const { w, r } = ronin();
     (r as unknown as { phase: number }).phase = 2;
+    const ph = (w.player as unknown as { health: { hp: number; max: number } }).health;
+    ph.max = ph.hp = 999; // (the marked string after the feint would otherwise kill the stub: his leash reset ends the window)
     expect(r.debugStartAttack('feint', w.ctx())).toBe(true);
     const t = check(stepper(w), () => r.view() as V, 300, () => FIXED_DT);
     expect(t.windows).toBeGreaterThanOrEqual(1);
