@@ -25,10 +25,7 @@ describe("the King's ruined fort", () => {
     const on = buildAscent(1, { postArchers: true });
     // (the court's sight limits apply while the archers spawn; with his floor cleared to the bench court's fixtures — the
     // hall's walls fallen to their foundations — they wait on the lead's ruling for the archers' return: logged here)
-    const all = check(on).split(' || ').filter((p) => p);
-    const sight = all.filter((p) => /seen by all three posts|seen by no post|hidden from two posts/.test(p));
-    console.log(`fort, post archers ON: the sight rules — ${sight.length ? sight.join('; ') : 'within limits'}`);
-    expect(all.filter((p) => !sight.includes(p))).toEqual([]);
+    expect(check(on)).toBe('');
     const ar = on.spawns.enemies.filter((e) => e.groupId === 2);
     expect(ar).toHaveLength(3);
     expect(ar.every((e) => e.fortId === 1)).toBe(true);

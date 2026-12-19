@@ -209,7 +209,7 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
           n[posts.filter((e) => phys.lineOfSight({ x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z }, { x, y: y + 1.2, z })).length]++;
         }
       const pct = (k: number) => (100 * k) / Math.max(1, total);
-      if (archers.length && pct(n[3]) > FORT_COVER.allMax + 1e-9) out.push(`${at}: ${pct(n[3]).toFixed(1)} % of the court is seen by all three posts (≤ ${FORT_COVER.allMax})`);
+      if (archers.length && pct(n[3]) > FORT_COVER.allMax + 1e-9) out.push(`${at}: ${pct(n[3]).toFixed(1)} % of the court is seen by all three posts (≤ ${FORT_COVER.allMax}: one post draws at a time — the archers pick)`);
       if (archers.length && pct(n[0]) > FORT_COVER.noneMax + 1e-9) out.push(`${at}: ${pct(n[0]).toFixed(1)} % of the court is seen by no post (≤ ${FORT_COVER.noneMax})`);
       // the hide rule (the lead's form a): from every point, a spot within 6 m hidden from at least two of the posts
       const grid: { x: number; z: number; seen: number }[] = [];

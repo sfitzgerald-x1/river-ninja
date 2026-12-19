@@ -79,7 +79,10 @@ export const FORT_COURT_FREE: readonly { what: string; x0: number; z0: number; x
 export const FORT_POST_ARCHERS = false;
 /** The King's starting henchmen (MIRRORED from the bandit module's `henchmen.start`: his fight is tuned on three). */
 export const KING_HENCHMEN_START = 3;
-export const FORT_COVER = { allMax: 10, noneMax: 15, hideMax: 10 } as const;
+// (the lead, after the hall follow-up: "seen by all three posts" reads ≤ 15 % on this floor — under the archers pick only
+// ONE post draws at a time per fort, and none at a player within 8 m of the engaged King, so triple coverage no longer
+// multiplies arrows; the archers-on bench row decides whether it is revisited)
+export const FORT_COVER = { allMax: 15, noneMax: 15, hideMax: 10 } as const;
 /** The Bandit King's reach (the bandit coder's rules): his chop-leap lands on a flat top his 1.6 m footprint fits, at most
  *  3.5 m above his feet (`KING_AI.leapMaxRise`), within about 12 m; he walks only ≤ 0.4 m steps. */
 export const KING_REACH = { foot: 1.6, rise: 3.5, leap: 12 } as const;
