@@ -141,7 +141,7 @@ export class GroundPlanner {
   }
   /**
    * Nothing solid stands on the straight line between two cells' points (a cell's point may sit anywhere inside it, so a
-   * wall thinner than a cell can stand between two cells that both hold the body): a thin box sampled every 0.3 m along it,
+   * wall thinner than a cell can stand between two cells that both hold the body): a thin box sampled every 0.3 m along it (solids only: never below the terrain there),
    * its floor at the higher end (a lower end's step is the step rule's). Cached per cell pair; `ak` null = an uncached
    * start point.
    */
@@ -161,7 +161,9 @@ export class GroundPlanner {
     for (let s = 1; s < n && ok; s++) {
       const x = a.x + ((b.x - a.x) * s) / n;
       const z = a.z + ((b.z - a.z) * s) / n;
-      ok = this.phys.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 }));
+      // solids only: the terrain between the points (a bank, a bump) is the cells' and the step rule's business
+      const fy = Math.max(y, this.phys.terrainHeight(x, z));
+      ok = this.phys.isFree(bodyBox({ pos: { x, y: fy + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 }));
     }
     if (ek) this.edges.set(ek, ok);
     return ok;
@@ -229,7 +231,10 @@ export class GroundPlanner {
         found = k;
         break;
       }
-      const here = k === start ? { x: from.x, z: from.z, y: from.y, ok: true } : this.cell(i, j);
+      // the start stands on its own cell's floor when it is that floor give or take a step (a body a little above its
+      // floor — wading, settling — must not probe its first steps from up there, into a bridge deck it stands under)
+      const sc = k === start ? this.cell(si, sj) : null;
+      const here = sc ? { x: from.x, z: from.z, y: sc.ok && Math.abs(sc.y - from.y) <= MOVE.stepHeight ? sc.y : from.y, ok: true } : this.cell(i, j);
       for (let di = -1; di <= 1; di++)
         for (let dj = -1; dj <= 1; dj++) {
           if (!di && !dj) continue;
