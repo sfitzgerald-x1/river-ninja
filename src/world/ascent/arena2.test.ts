@@ -146,6 +146,7 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
       const house = b.solids.filter((q) => q.tag === 'gatehouse' || q.tag === 'gatehouse-lintel');
       expect(house).toHaveLength(3);
       const pav = b.solids.find((q) => q.tag === 'crimson-pavilion')!;
+      const walls = b.solids.filter((q) => q.tag === 'palace-wall'); // (the strip wall beside the pavilion closes its span)
       const B = fort.bounds;
       const y = fort.courtyard.min.y + 0.5;
       const open: string[] = [];
@@ -158,7 +159,7 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
         ] as [number, number][]) {
           const at = (q: Box3) => x >= q.min.x - 1e-6 && x <= q.max.x + 1e-6 && y + h >= q.min.y && y + h <= q.max.y && z >= q.min.z - 1e-6 && z <= q.max.z + 1e-6;
           // (the door itself is the gate: shut while the ward stands; the pavilion's body closes the north-west)
-          if (!W.some(at) && !house.some((q) => at(q.box)) && !at(pav.box) && !(fort.gate && at({ min: { ...fort.gate.min, z: fort.gate.min.z - 0.5 }, max: { ...fort.gate.max, z: fort.gate.max.z } }))) open.push(`(${x.toFixed(1)}, +${h}, ${z.toFixed(1)})`);
+          if (!W.some(at) && !house.some((q) => at(q.box)) && !at(pav.box) && !walls.some((q) => at(q.box)) && !(fort.gate && at({ min: { ...fort.gate.min, z: fort.gate.min.z - 0.5 }, max: { ...fort.gate.max, z: fort.gate.max.z } }))) open.push(`(${x.toFixed(1)}, +${h}, ${z.toFixed(1)})`);
         }
       expect(open.slice(0, 8), `${open.length} open points`).toEqual([]);
       for (const s of W) {
@@ -169,11 +170,15 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
         expect(b.decor.filter((d) => inS(d.pos)).map((d) => d.kind)).toEqual([]);
         // the cap over the gatehouse (its lintel's top to the ward's) rests on the lintel; every other slab stands
         // under the lowest ground along it (0.5 m) and never above the floor − 3
+        // (and the cap over the strip wall beside the pavilion rests on its top)
         const lintel = house.find((q) => q.tag === 'gatehouse-lintel')!;
         if (s.min.y >= lintel.box.max.y - 1e-6) {
           expect(s.min.y).toBeCloseTo(lintel.box.max.y, 6);
-          expect(s.min.x).toBeLessThanOrEqual(lintel.box.min.x + 1e-6);
-          expect(s.max.x).toBeGreaterThanOrEqual(lintel.box.max.x - 1e-6);
+          const on = [lintel, ...walls].find((q) => s.min.x >= q.box.min.x - 1e-6 && s.max.x <= q.box.max.x + 1e-6) ?? lintel;
+          if (on === lintel) {
+            expect(s.min.x).toBeLessThanOrEqual(lintel.box.min.x + 1e-6);
+            expect(s.max.x).toBeGreaterThanOrEqual(lintel.box.max.x - 1e-6);
+          } else expect(on.box.max.y).toBeCloseTo(s.min.y, 6);
           continue;
         }
         let low = Infinity;
@@ -278,5 +283,70 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
       console.log(`ARENA2 ward proof (journey seed ${seed}${warded ? '' : ', NO WARD'}): ${n} tries (${sides.length} sides × 30 + ${decks.length} decks × 6 + 30 from the channel, ${swims} swims), ${out.length} left the bounds${out.length ? ': ' + out.slice(0, 6).join('; ') : ''}`);
       if (warded) expect(out).toEqual([]);
       else expect(out.length).toBeGreaterThan(0);
+    });
+});
+
+// HER BACK GATE (the user: "a back gate that continues the journey, right now I can just run around it"): seal 2 is the
+// back gate in her north wall line — pavilion, the rear west wing, the seal's gatehouse, the rim. Real motor, the whole
+// journey level (buildJourney with A2), seeds 1–3, the seal shut and open: from behind the pavilion (the way round her
+// west wall) nobody walks or jumps into the passage to the seal; through her court's north opening the open seal leads on
+// (and the shut one does not). (With the full court the walk round is already stopped by the rim's neck at z ≈ 256.4
+// behind the pavilion; the wing closes the pocket between the pavilion and the seal's west post as the north wall.)
+describe('ARENA 2 — the back gate is the only way on', () => {
+  const T2 = { timeout: 600_000 };
+  const walk = (level: ReturnType<typeof buildJourney>, from: { x: number; z: number }, yaw: number, sec: number, jump = false) => {
+    const sim = new Sim(structuredClone(level));
+    const g = sim.physics.groundHeight(from.x, from.z, 80).y;
+    const p = createPlayer({ spawn: { x: from.x, y: g, z: from.z }, yaw });
+    sim.add(p);
+    const n = Math.round(sec / FIXED_DT);
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let k = 0; k < n; k++) {
+      const pressed: Action[] = jump && k % 24 === 0 ? ['jump'] : [];
+      sim.step(inp({ down: ['forward', 'sprint', ...pressed], pressed, yaw }), FIXED_DT);
+      minZ = Math.min(minZ, p.pos.z);
+      maxZ = Math.max(maxZ, p.pos.z);
+    }
+    return { pos: { ...p.pos }, minZ, maxZ };
+  };
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: from behind the pavilion nobody walks or jumps into the passage to the seal; through her north opening, the OPEN seal leads onto leg 3's road`, T2, () => {
+      const level = buildJourney(seed, { arenas: ['A2'] });
+      const fort = level.forts.find((f) => f.id === 2)!;
+      const seal = fort.seal![0];
+      const walls = level.solids.filter((s) => s.tag === 'palace-wall');
+      const stripW = walls.find((s) => s.box.max.z - s.box.min.z > 5)!;
+      const wing = walls.find((s) => s !== stripW)!;
+      expect(wing, 'the rear west wing').toBeTruthy();
+      const pav = level.solids.find((s) => s.tag === 'crimson-pavilion')!;
+      expect(stripW.box.min.x).toBeCloseTo(pav.box.max.x, 6); // the strip wall butts the pavilion's east face
+      expect(stripW.box.min.z).toBeLessThanOrEqual(fort.courtyard.max.z + 1e-6); // from her pad's north edge
+      expect(stripW.box.max.z).toBeGreaterThan(pav.box.max.z); // to beyond the pavilion's north face
+      expect(stripW.box.max.y).toBeGreaterThanOrEqual(seal.max.y);
+      expect(wing.box.min.x).toBeCloseTo(stripW.box.max.x, 6); // the wing runs on from it
+      expect(wing.box.max.x).toBeCloseTo(seal.min.x - 1, 3); // and the seal's west post
+      expect(wing.box.max.y).toBeGreaterThanOrEqual(seal.max.y);
+      const shut = structuredClone(level);
+      let id = shut.solids.reduce((m, q) => Math.max(m, q.id), 0) + 1;
+      shut.solids.push({ id: id++, box: seal, material: 'wood', tag: 'seal' });
+      const behind = { x: pav.box.max.x + 0.65, z: pav.box.max.z + 2.1 }; // (the movement coder's walk: (−14.35, 259.6))
+      const res: string[] = [];
+      for (const [name, lv] of [['seal shut', shut], ['seal open', level]] as const)
+        for (const [dx, jump] of [[0, false], [0.3, true], [0.8, true]] as const) {
+          const r = walk(lv, { x: behind.x + dx, z: behind.z }, Math.PI, 5, jump);
+          res.push(`${name} dx ${dx}${jump ? ' jumping' : ''}: min z ${r.minZ.toFixed(1)}`);
+          expect(r.minZ, `${name}: from behind the pavilion, dx ${dx}`).toBeGreaterThan(wing.box.max.z - 0.01);
+        }
+      // the way on: from her court's north opening, north through the OPEN seal onto the road beyond it
+      const opening = { x: seal.min.x + 1, z: fort.courtyard.max.z - 2 }; // (the passage's floor runs along the seal's west half)
+      // (the road: through the seal and up the thousand gates' hillside toward (−2, 261) — the walker hops the shelf step)
+      const toRoad = Math.atan2(-2 - opening.x, 261 - opening.z);
+      const on = walk(level, opening, toRoad, 5, true);
+      res.push(`through the open seal: max z ${on.maxZ.toFixed(1)} (seal z ${seal.min.z.toFixed(1)}…${seal.max.z.toFixed(1)})`);
+      expect(on.maxZ).toBeGreaterThan(seal.max.z + 1);
+      const blocked = walk(shut, opening, toRoad, 5, true);
+      expect(blocked.maxZ).toBeLessThan(seal.min.z + 0.01);
+      console.log(`ARENA2 back gate seed ${seed}: wing x ${wing.box.min.x.toFixed(2)}…${wing.box.max.x.toFixed(2)} z ${wing.box.min.z.toFixed(2)}…${wing.box.max.z.toFixed(2)} top ${wing.box.max.y.toFixed(1)}; ${res.join('; ')}`);
     });
 });

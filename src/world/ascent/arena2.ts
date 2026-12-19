@@ -18,6 +18,10 @@ export const A2 = {
   gate: { u0: 5, u1: 9 },
   /** The east wall runs from the south wall to this z offset; north of it the east side is open (the channel's way out). */
   eastWallTo: 18,
+  /** The strip wall: the 1.5 m of floor-level ground between the pavilion's east face and the rock spine's foot, walled from
+   *  her pad's north edge to beyond the pavilion's north face (the lead's ruling: nothing walks round her court), top
+   *  floor + 12 (nothing stands on it). */
+  stripWall: { u0: 22, v0: 30, u1: 23.5, v1: 42.5 },
   /** The vermilion pavilion (in the annex): a 15.1 m cap. */
   pavilion: { u0: 0, v0: 30, u1: 22, v1: 41.5, h: 15.1 },
   /** The lantern plinths: two kick pairs of 4.2 m decks. */
@@ -110,6 +114,16 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   // the floor + 12 — the shut door has no top to stand on
   const court3 = box3(court.x0, y, court.z0, court.x1, y + 8, court.z1);
   entranceGatehouse(b, gate, y, y + A2.gatehouseTop, g, court3);
+  // HER BACK GATE (the user: "a back gate that continues the journey, right now I can just run around it"): seal 2 is the
+  // palace's back gate (the assembly's posts, lintel and leaves, untouched — the hard line). A 1.5 m strip of floor-level
+  // ground ran beside her pavilion's east face (x −15) under the rock spine, from behind the pavilion to her north
+  // opening: the STRIP WALL closes it from her pad's north edge to beyond the pavilion's north face, and the REAR WEST WING
+  // runs on from it to the seal's west post along the seal's south face — both sheer, their tops at the seal's lintel top
+  // (floor + 12: nothing reaches them), so the only way to the seal is through her court's north opening.
+  const strip = R(A2.stripWall);
+  b.grounded(strip, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
+  const backWing = rearWing(seal, strip.x1, Z(A2.pavilion.v0), Z(A2.stripWall.v1), y);
+  if (backWing) b.grounded(backWing, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
   const fort: FortWithLeaves = fortRecord(b, 2, "The Dragon Empress's lantern court", court, y, [gate, north], boss.id, gate, [extra], seal ? [seal] : [], { x: X(A2.bell.u), z: Z(A2.bell.v) });
   // HER WARD (fire; `Fort.wards`): four slabs 0.4 m outside the fort's bounds, the floor − 3 to the floor + 14,
   // butt-jointed, over the open east side (z 18 … 30, where the channel runs out of her court toward the thousand gates)
@@ -123,14 +137,31 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   // OVER THE GATEHOUSE: the slab the split left open between the gatehouse's top (floor + 12) and the ward's (+ 14)
   const south = slabs.find((q) => q.max.z <= fort.bounds.min.z + 1e-6 && q.max.x <= house.min.x + 1e-6);
   if (south) slabs.push(box3(house.min.x, house.max.y, south.min.z, house.max.x, south.max.y, south.max.z));
-  fort.wards = slabs.flatMap((s) => {
-    // the pavilion closes the slab's span through it (a slab inside a solid would be a box in a box)
-    const through = s.min.z < pavilion.max.z - 1e-6 && s.max.z > pavilion.min.z + 1e-6 && s.min.x < pavilion.max.x - 1e-6 && s.max.x > pavilion.min.x + 1e-6;
-    if (!through) return [s];
-    const out: typeof s[] = [];
-    if (s.min.x < pavilion.min.x - 1e-6) out.push(box3(s.min.x, s.min.y, s.min.z, pavilion.min.x, s.max.y, s.max.z));
-    if (s.max.x > pavilion.max.x + 1e-6) out.push(box3(pavilion.max.x, s.min.y, s.min.z, s.max.x, s.max.y, s.max.z));
-    return out;
-  });
+  // the pavilion and the strip wall close the slab's span through them (a slab inside a solid would be a box in a box)
+  const closers = [pavilion, box3(strip.x0, y, strip.z0, strip.x1, y + A2.gatehouseTop, strip.z1)];
+  let ws = slabs;
+  for (const c of closers)
+    ws = ws.flatMap((s) => {
+      const through = s.min.z < c.max.z - 1e-6 && s.max.z > c.min.z + 1e-6 && s.min.x < c.max.x - 1e-6 && s.max.x > c.min.x + 1e-6;
+      if (!through) return [s];
+      const out: typeof s[] = [];
+      if (s.min.x < c.min.x - 1e-6) out.push(box3(s.min.x, s.min.y, s.min.z, c.min.x, s.max.y, s.max.z));
+      if (s.max.x > c.max.x + 1e-6) out.push(box3(c.max.x, s.min.y, s.min.z, s.max.x, s.max.y, s.max.z));
+      return out;
+    });
+  // OVER THE STRIP WALL: the slab the split left open between its top (floor + 12) and the ward's (+ 14)
+  const northSlab = slabs.find((q) => q.min.z >= fort.bounds.max.z - 1e-6 && q.min.x < strip.x1 - 1e-6 && q.max.x > strip.x0 + 1e-6);
+  if (northSlab) ws.push(box3(strip.x0, y + A2.gatehouseTop, northSlab.min.z, Math.min(strip.x1, northSlab.max.x), northSlab.max.y, northSlab.max.z));
+  fort.wards = ws;
   return fort;
+}
+
+/** The rear west wing: from the strip wall's east face to the seal's west post (1 m outside the seal box), along the seal's
+ *  south face, 1 m deep — when the seal stands in the band beside the strip wall (the journey's layout); else none. */
+export function rearWing(seal: { min: { x: number; z: number }; max: { x: number; z: number } } | null, pavX1: number, pavZ0: number, pavZ1: number, _y: number) {
+  if (!seal) return null;
+  const x1 = seal.min.x - 1; // (the seal's west post's outer face: the assembly's posts are 1 m wide)
+  if (!(x1 > pavX1 + 1) || seal.min.z < pavZ0 - 1e-6 || seal.min.z > pavZ1 + 1e-6) return null;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  return rectXZ(pavX1, r3(seal.min.z), r3(x1), r3(seal.min.z + 1));
 }
