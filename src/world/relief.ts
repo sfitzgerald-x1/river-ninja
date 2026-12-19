@@ -3273,7 +3273,9 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     const ravine = !!cq0 && cq0.wallHeight >= 7;
     const kick = ravine && (cut.axis === 'z' ? L.x1 - L.x0 : L.z1 - L.z0) <= 2.8;
     for (let u = along[0]; u < along[1] - 0.01; u += 4) {
-      const u1 = Math.min(along[1], u + 4.05);
+      // (pieces ABUT exactly — the 5 cm overlap they had made coplanar faces that z-fight in the renderer: the structures
+      // coder's coplanar-faces rule)
+      const u1 = Math.min(along[1], u + 4);
       for (const side of [-1, 1]) {
         const W0 = cut.wall;
         const off = ravine && !kick ? 0.45 + 1.05 * clamp(valueNoise((u + 2) / 9, side * 17, 5501) * 1.4, -1, 1) : 0;
@@ -7395,4 +7397,3 @@ export function dryEdges(tc: TerrainComposer, water: readonly River[], falls: re
   });
   return n;
 }
-
