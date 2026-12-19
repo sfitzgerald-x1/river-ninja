@@ -106,49 +106,62 @@ const fireFragment = /* glsl */ `
   }`;
 
 const veilFragment = /* glsl */ `
-  uniform float uTime, uRise, uFall;
+  uniform float uTime, uRise, uFall, uBase, uTop;
   varying float vU; varying float vV; varying float vH; varying vec3 vWorld;
   ${noise}
   ${clearView}
+  // A short pale stroke of a ghostly glyph in a cell (p in -.5..5), at a hashed angle; 0 where the cell has none.
+  float glyph(vec2 p, float seed) {
+    float h = h1(vec2(seed, 3.7));
+    if (h < .5) return 0.;
+    float a = h * 6.283, along = dot(p, vec2(cos(a), sin(a))), across = dot(p, vec2(-sin(a), cos(a)));
+    return (1. - smoothstep(.03, .06, abs(across))) * (1. - smoothstep(.2, .27, abs(along)));
+  }
   void main() {
-    // The veil is drawn up like a curtain: its top edge stands at vH * rise and its pattern travels up with it.
-    float top = vH * uRise, y = vV * vH, yy = y + vH - top;
-    if (y > top + .25) discard;
-    float u = vU;
+    // Heights in world metres: each box's foot is the ground (in a gap) or a wall top; the curtain's edge rises from
+    // the lowest foot of the whole ward to its top, and its pattern travels up with it.
+    float yl = vV * vH, yw = vWorld.y, foot = yw - yl, span = max(uTop - uBase, .01);
+    float top = uBase + span * uRise;
+    if (yw > top + .25) discard;
+    float yy = yw - top + span, u = vU;
     // Released: it tears apart into drifting ink, the tear growing from noisy holes, and sinks.
-    float tear = fbm(vec2(u * .55 + uTime * .3, y * .3 + uTime * .2));
+    float tear = fbm(vec2(u * .55 + uTime * .3, yw * .3 + uTime * .2));
     if (uFall > 0. && tear < uFall * 1.15) discard;
     float view = clearView();
-    // 1. The hard, wet ink rim along its foot: a solid band with a ragged top, and a wet bloom bleeding up from it.
-    float rimTop = .55 + .2 * fbm(vec2(u * 1.7, 3.1));
-    float rim = 1. - smoothstep(rimTop - .04, rimTop + .03, y);
-    float bloom = (1. - smoothstep(rimTop, rimTop + .5 + .3 * fbm(vec2(u * 2.3, 7.)), y)) * (1. - rim);
-    // 2. Broad brush pulls rising from the rim (one every ~0.8 m), dragged upward and drying out as they climb;
-    //    each stops at its own height, a dry streaked tail rather than a point.
-    float cell = floor(u / .7), fx = fract(u / .7) - .5;
-    float reach = top * (.55 + .45 * h1(vec2(cell, 11.)));
+    // 1. The hard, wet ink rim where it meets the ground or the wall top, and a wet bloom bleeding up from it.
+    float rimTop = .6 + .25 * fbm(vec2(u * 1.7, 3.1));
+    float rim = 1. - smoothstep(rimTop - .04, rimTop + .03, yl);
+    float bloom = (1. - smoothstep(rimTop, rimTop + .7 + .4 * fbm(vec2(u * 2.3, 7.)), yl)) * (1. - rim);
+    // 2. Broad brush pulls rising from the rim (one every ~0.9 m), dragged upward and drying out as they climb;
+    //    each stops at its own height in a dry streaked tail.
+    float cell = floor(u / .9), fx = fract(u / .9) - .5;
+    float reach = max(top - foot, 0.) * (.45 + .5 * h1(vec2(cell, 11.)));
     float drift = .06 * sin(yy * .5 - uTime * .8 + cell * 1.7);
-    float stroke = 1. - smoothstep(.22, .3, abs(fx + drift));
+    float stroke = 1. - smoothstep(.24, .34, abs(fx + drift));
     float streak = smoothstep(.3, .65, fbm(vec2(u * 7., yy * .25 - uTime * .15)));
-    float climb = 1. - smoothstep(reach * .55, reach, y);
-    float pull = stroke * climb * mix(.55, 1., streak);
+    float climb = 1. - smoothstep(reach * .6, reach, yl);
+    float pull = stroke * climb * mix(.5, 1., streak);
     // 3. Ink drifting within: slow clouds of wash rolling sideways and up through the whole sheet.
-    float wash = smoothstep(.38, .75, fbm(vec2(u * .3 + uTime * .11, yy * .16 - uTime * .08)));
-    // 4. A defined top edge: a ragged dry-brush line across the crown.
-    float lip = top - .12 - .18 * fbm(vec2(u * .9, 5.));
-    float crown = smoothstep(lip - .3, lip - .12, y) * (1. - smoothstep(lip + .04, lip + .14, y));
-    float dry = smoothstep(.3, .62, fbm(vec2(u * 6., y * .4)));
-    crown *= mix(.6, 1., dry);
-    // The sheet itself is a mid ink wash (blended in linear light, so it needs real weight to read dark), so the
-    // barrier reads as one dark curtain; the arena behind stays in sight through it.
-    float a = max(max(rim, crown * .98), max(bloom * .95, max(pull * .97, .4 + wash * .3)));
-    a *= 1. - smoothstep(lip + .04, lip + .18, y);
+    float wash = smoothstep(.35, .75, fbm(vec2(u * .3 + uTime * .11, yy * .16 - uTime * .08)));
+    // 4. His mark: pale, ghostly glyph strokes drifting slowly up through the wash.
+    vec2 g = vec2(u / 2.4, (yy + uTime * .25) / 2.8), gc = floor(g), gp = fract(g) - .5;
+    float ghost = max(glyph(gp, gc.x * 17. + gc.y * 3.1), glyph(gp + vec2(.08, -.1), gc.x * 5.3 + gc.y * 11.7 + 2.));
+    ghost *= .65 + .35 * sin(uTime * 1.3 + gc.x * 2.1 + gc.y);
+    // 5. A defined top edge: a ragged dry-brush line across the crown.
+    float lip = top - .15 - .25 * fbm(vec2(u * .9, 5.));
+    float crown = smoothstep(lip - .35, lip - .14, yw) * (1. - smoothstep(lip + .04, lip + .14, yw));
+    crown *= mix(.6, 1., smoothstep(.3, .62, fbm(vec2(u * 6., yw * .4))));
+    // A wall, not dusk: the sheet is a heavy blue-grey wash (the hillside reads only faintly through it); rim,
+    // pulls and crown are near-black ink on it, the glyphs pale.
+    float ink = max(max(rim, crown), max(pull, bloom * .85));
+    float a = max(ink, .88 + wash * .08);
+    a *= 1. - smoothstep(lip + .04, lip + .18, yw);
     a *= view * (1. - uFall * uFall);
     if (a < .02) discard;
-    // Linear light (the frame is encoded to sRGB on output): sumi near black, slate a dark blue-grey wash.
-    vec3 sumi = vec3(.004, .005, .011), slate = vec3(.03, .036, .06);
-    float solid = max(rim, max(crown, max(pull, bloom)));
-    vec3 col = mix(sumi, slate, (1. - solid) * (.35 + .5 * wash));
+    // Linear light (the frame is encoded to sRGB on output).
+    vec3 sumi = vec3(.002, .003, .007), slate = vec3(.036, .048, .078), pale = vec3(.3, .38, .48);
+    vec3 col = mix(mix(slate, slate * .55, wash), sumi, ink);
+    col = mix(col, pale, ghost * (1. - ink) * .7);
     gl_FragColor = vec4(col, a);
   }`;
 
@@ -203,6 +216,7 @@ export class Wards {
         transparent: true, depthWrite: false, side: T.DoubleSide,
         uniforms: {
           uTime: { value: 0 }, uRise: { value: 0 }, uFall: { value: 0 },
+          uBase: { value: Math.min(...boxes.map(b => b.min.y)) }, uTop: { value: Math.max(...boxes.map(b => b.max.y)) },
           uFocus: { value: [new T.Vector3(), new T.Vector3()] }, uFocusOn: { value: [0, 0] },
         },
       });
