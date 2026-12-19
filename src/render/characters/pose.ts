@@ -1092,7 +1092,7 @@ export class Rig {
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
     // weapon overlay and contact offsets. Reuse the mixer's fade buffers.
-    if (v.armourCracked) this.templeCuts?.catchTransfer(v, this, this.nodes.spine_01, this.nodes.Head);
+    this.templeCuts?.catchTransfer(v, this, this.nodes.spine_01, this.nodes.Head);
     const opening = v.anim === 'finished' && !this.executed;
     if (opening) {
       this.opener = this.active && v.animTime < 0.18 ? v.animTime : -1;
@@ -1294,6 +1294,7 @@ export class Rig {
         this.nodes.Head.rotateX(-0.27 * lunge);
         this.scene.updateMatrixWorld(true);
       }
+      this.templeCuts.transferShoulders(this, this.nodes.spine_01, this.nodes.Head);
     }
     if (this.templeCuts && !this.templeCuts.active) this.guard!.releaseShoulders(this.scene, this.nodes);
     if (this.guard?.planting) this.guard.plant(v, this.scene, this.nodes, this.scale, this.contacts);

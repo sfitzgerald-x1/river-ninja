@@ -393,7 +393,8 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
   );
   if (boss) {
     for (let i = 0; i < 6; i++) b.oval(41, 0, 0, k * (-0.135 + i * 0.047), 0.047 * k, 0.047 * k, 0.015 * k, 0, 10);
-    b.oval(41, 0, 0, 0.132 * k, 0.144 * k, 0.141 * k, 0.031 * k, 0.004, 20);
+    if (temple) b.oval(41, 0, 0, 0.14 * k, 0.06 * k, 0.059 * k, 0.019 * k, 0.004, 20);
+    else b.oval(41, 0, 0, 0.132 * k, 0.144 * k, 0.141 * k, 0.031 * k, 0.004, 20);
   } else {
     for (let i = 0; i < 5; i++)
       b.oval(spirit ? 12 : gold, 0, 0, k * (-0.224 + i * 0.066), 0.039 * k, 0.039 * k, 0.009 * k, 0, 7);

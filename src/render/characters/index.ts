@@ -17,6 +17,7 @@ import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
 import { brushTexture, paint, washes } from './paint';
 import { Rig } from './pose';
+import { masterPointZ } from './dimensions';
 import { loadLibrary, type Library } from './library';
 import { Scarf } from './scarf';
 import { Traces } from './traces';
@@ -489,9 +490,22 @@ export class InkCharacterRenderer implements CharacterRenderer {
       if (e.phase === 'vanish') this.actors.get(e.actorId)?.rig.abilities?.vanish(e);
     });
   }
+  // Borrowed by swipe VFX for this sync only. Rig matrices are actor-local
+  // even after IK; the scene graph won't update the root until render.
+  private readonly masterBlade = {
+    id: 0,
+    time: 0,
+    grip: new T.Vector3(),
+    tip: new T.Vector3(),
+    inkTip: new T.Vector3(),
+  };
+  private clearBlade() {
+    if (this.scene?.userData.masterBlade === this.masterBlade) this.scene.userData.masterBlade = undefined;
+  }
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
+    this.clearBlade();
     if (!this.library) return;
     this.stamp++;
     if (dt > 0) this.lodFrame++;
@@ -541,6 +555,19 @@ export class InkCharacterRenderer implements CharacterRenderer {
       actor.rig.heavy?.watch(v, player);
       const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
+      if (v.boss === 'shogun' && actor.root.visible) {
+        const { quaternion, position } = actor.root;
+        const { sword, offhand } = actor.rig.parts;
+        const blade = this.masterBlade;
+        blade.id = v.id;
+        blade.time = time;
+        blade.grip.setFromMatrixPosition(sword.matrixWorld).applyQuaternion(quaternion).add(position);
+        blade.tip.set(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld).applyQuaternion(quaternion).add(position);
+        if (blade.inkTip.setFromMatrixColumn(offhand.matrixWorld, 2).lengthSq() > 0)
+          blade.inkTip.set(0, 0, 1).applyMatrix4(offhand.matrixWorld).applyQuaternion(quaternion).add(position);
+        else blade.inkTip.copy(blade.tip);
+        this.scene.userData.masterBlade = blade;
+      }
       if (v.boss === 'banditKing' && v.telegraph === 'throw' && v.animProgress > 0.85) {
         this.releaseTime = time;
         this.releaseCenter
@@ -621,6 +648,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
   }
   dispose() {
+    this.clearBlade();
     this.offFire?.();
     this.offStep?.();
     this.offHit?.();
