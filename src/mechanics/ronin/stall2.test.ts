@@ -144,3 +144,66 @@ describe('STALL 2: an engaged player unseen for 2 s — he walks home and holds,
     expect(RONIN_AI.unseenReturn).toBe(2);
   });
 });
+
+describe('STALL 2 review: the slide never pins him; a player inside his ring never resets him', () => {
+  // the reviewer's staged pockets: a 2 m beam, a wall behind at `rear`; with a notch, a tangent target whose line is clear
+  // for a POINT but not for his body (a corner post by the beam's east end, a close block on the west)
+  for (const rear of [9.85, 10.05, 10.25, 10.5, 11]) {
+    const notch = rear !== 9.85;
+    it(`a pocket (wall at z ${rear}${notch ? ', body-blocked notch' : ''}): out of the beam's shadow within 8 s, never still in a slide > 0.5 s, inside his leash`, () => {
+      const lvl: Level = graveyard();
+      lvl.solids.push(solid(box3(-2, 0, 8, 2, 2, 8.8), 'stone', 'beam'), solid(box3(-6, 0, rear, 6, 3, rear + 0.7), 'stone', 'wall'));
+      if (notch) lvl.solids.push(solid(box3(1.56, 0, 8.8, 1.98, 3, 9.16), 'stone', 'tangent-corner'), solid(box3(-6, 0, 8.75, -0.19, 3, 9.65), 'stone', 'close-left'));
+      const w = setup(roninSpawns(0, POST), at(0.6, 0, 0.5), lvl, 0);
+      sturdy(w);
+      w.run(0.05);
+      engage(w);
+      Object.assign(w.ronin.pos, { x: 0.6, y: 0, z: 9.35 });
+      const ri = w.ronin as unknown as { homeSlide: unknown; vel: { x: number; z: number } };
+      let out = -1;
+      let stillSliding = 0;
+      let worst = 0;
+      let maxLeash = 0;
+      for (let i = 0; i < Math.round(8 / DT) && out < 0; i++) {
+        w.step();
+        const r = w.ronin;
+        if (r.pos.z < 8 || Math.abs(r.pos.x) > 2.45) out = w.sim.time;
+        stillSliding = ri.homeSlide && Math.hypot(ri.vel.x, ri.vel.z) < 0.1 ? stillSliding + DT : 0;
+        worst = Math.max(worst, stillSliding);
+        maxLeash = Math.max(maxLeash, distXZ(r.pos, POST));
+      }
+      expect(out).toBeGreaterThan(0);
+      expect(worst).toBeLessThanOrEqual(0.5 + 1e-9);
+      expect(maxLeash).toBeLessThanOrEqual(RONIN_T.leash);
+    });
+  }
+  it('a player UNREACHABLE and unseen INSIDE his ring (a high blind perch behind a wall): no reset, no heal, over 21 s', () => {
+    const lvl: Level = graveyard();
+    lvl.solids.push(solid(box3(-0.53, 0, -8.53, 0.53, 8, -7.47), 'stone', 'high-perch'), solid(box3(-5, 0, -6, 5, 11, -5.6), 'stone', 'blind-wall'));
+    const w = setup(roninSpawns(0, POST), at(0, 8, -8), lvl, 0);
+    sturdy(w);
+    w.run(0.05);
+    engage(w);
+    const rh = (w.ronin as unknown as { health: { hp: number } }).health;
+    rh.hp = 206.67;
+    let unreach = false;
+    for (let i = 0; i < Math.round(21 / DT); i++) {
+      w.step();
+      if (w.ronin.debug().unreachable) unreach = true;
+    }
+    expect(unreach).toBe(true); // (the perch is really out of his reach: the old reset would have fired)
+    expect(w.events('bossDisengaged')).toHaveLength(0);
+    expect(w.ronin.hp()).toBeCloseTo(206.67, 2);
+  });
+  it('a player OUTSIDE his ring who is unreachable still resets him as before (the leash rule is unchanged)', () => {
+    const lvl: Level = graveyard();
+    lvl.solids.push(solid(box3(-0.53, 0, -8.53, 0.53, 8, -7.47), 'stone', 'high-perch'));
+    const w = setup(roninSpawns(0, POST), at(0, 8, -8), lvl, 0);
+    sturdy(w);
+    w.run(0.05);
+    engage(w);
+    (w.ronin as unknown as { inRing: (p: unknown) => boolean }).inRing = () => false; // (staged: the perch beyond his ring)
+    for (let i = 0; i < Math.round(21 / DT) && w.events('bossDisengaged').length === 0; i++) w.step();
+    expect(w.events('bossDisengaged').length).toBeGreaterThan(0);
+  });
+});

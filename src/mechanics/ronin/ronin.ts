@@ -220,6 +220,10 @@ export class HollowRonin implements BossActor {
   /** (stall2) the walk home: progress watch (where he stood ½ s ago) and the side he slides along a blocking face. */
   private homeCheck: { at: number; pos: Vec3 } | null = null;
   private homeSlide: Vec3 | null = null;
+  private homeSlideSide = 0;
+  /** tangent sides already tried and abandoned since his last real progress home; both → a short step back off the face */
+  private homeTried = 0;
+  private homeBack: Vec3 | null = null;
   /** s the current portal attack's vanish lasts: RONIN.evade.time for an attack's first, the string's gap after a cut. */
   private vanishLen: number = RONIN.evade.time;
   private secondHalf = false;
@@ -1126,7 +1130,10 @@ export class HollowRonin implements BossActor {
     if (!this.reachCache) {
       this.unreachableT += dt;
       if (!this.unreachable && this.unreachableT >= RONIN_AI.unreachableAfter) this.unreachable = true;
-      if (this.unreachableT >= RONIN_AI.unreachableReset) {
+      // (stall2 review) INSIDE HIS ARENA HE NEVER RESETS BECAUSE OF WHERE THE PLAYER STANDS: the give-up-and-heal reset
+      // is for a player OUTSIDE his ring (the fort's bounds the gate shuts on engagement); inside it he holds and answers
+      // the moment he can
+      if (this.unreachableT >= RONIN_AI.unreachableReset && !this.inRing(tp)) {
         this.disengage(ctx);
         return;
       }
@@ -1155,6 +1162,8 @@ export class HollowRonin implements BossActor {
     }
     this.homeCheck = null;
     this.homeSlide = null;
+    this.homeBack = null;
+    this.homeTried = 0;
     // keep his distance while poised
     if (d > RONIN_AI.hold + 0.8) this.moveTo(ctx, tp, RONIN.walkSpeed, RONIN_AI.hold);
     else if (d < RONIN_AI.hold - 1.0) {
@@ -1204,50 +1213,143 @@ export class HollowRonin implements BossActor {
   }
 
   /** (stall2) Walk to his spawn and hold there facing the last place he saw the player. A blocked walk (under 0.1 m of
-   *  progress toward the goal in 0.5 s) slides along the blocking face to its NEARER end: of the two tangent directions,
-   *  the one with the shortest step (0.5–4 m, inside his arena) from which the straight line to the goal is clear. */
+   *  progress in 0.5 s) slides along the blocking face to its NEARER end: of the tangent directions not yet tried, the
+   *  shortest step (0.5–4 m, inside his arena) that his BODY can walk (the lines to it and from it on toward his spawn clear
+   *  at his radius on both sides). A slide that itself makes under 0.1 m of progress in 0.5 s is abandoned and the other
+   *  side tried; both tried → a short step straight back off the face, then a fresh plan. He is never "sliding" and still
+   *  for more than 0.5 s. */
   private walkHome(ctx: SimContext): void {
     const goal = this.post;
     const face = this.lastKnown ?? goal;
     if (distXZ(this.pos, goal) <= 0.6) {
       this.homeCheck = null;
       this.homeSlide = null;
+      this.homeBack = null;
+      this.homeTried = 0;
       this.wantYaw = yawToward(this.pos, face);
       return;
     }
-    if (this.homeSlide && distXZ(this.pos, this.homeSlide) > 0.3) {
-      this.moveTo(ctx, this.homeSlide, RONIN.walkSpeed, 0.2);
-      return;
+    const target = this.homeBack ?? this.homeSlide;
+    const near = this.homeBack ? 0.04 : 0.3; // (a step back is short: it is reached only when he is ON it)
+    if (target) {
+      if (distXZ(this.pos, target) <= near) {
+        // reached: a slide end → progress (both sides free again); a step back → re-plan from here AT ONCE (walking on
+        // toward his spawn would only press him back against the face he stepped off)
+        const wasBack = !!this.homeBack;
+        if (this.homeSlide) this.homeTried = 0;
+        this.homeSlide = this.homeBack = null;
+        this.homeCheck = null;
+        if (wasBack) {
+          this.planHomeDetour(ctx, goal);
+          const t2 = this.homeSlide;
+          this.homeBack = null; // (no second step back in a row: a fresh slide, or the walk home)
+          if (t2) {
+            this.homeStep(ctx, t2);
+            return;
+          }
+        }
+      } else {
+        if (!this.homeCheck) this.homeCheck = { at: ctx.time, pos: { ...this.pos } };
+        else if (ctx.time - this.homeCheck.at >= 0.5) {
+          const before = distXZ(this.homeCheck.pos, target);
+          const gained = before - distXZ(this.pos, target);
+          this.homeCheck = { at: ctx.time, pos: { ...this.pos } };
+          if (gained < Math.min(0.1, before * 0.5)) {
+            // stuck on the way: abandon it (a slide marks its side tried) and plan again at once
+            if (this.homeSlide) this.homeTried |= this.homeSlideSide > 0 ? 1 : 2;
+            this.homeSlide = this.homeBack = null;
+            this.homeCheck = null;
+            this.planHomeDetour(ctx, goal);
+            const t2 = this.homeBack ?? this.homeSlide;
+            if (t2) this.homeStep(ctx, t2);
+            return;
+          }
+        }
+        this.homeStep(ctx, target);
+        return;
+      }
     }
-    this.homeSlide = null;
     if (!this.homeCheck) this.homeCheck = { at: ctx.time, pos: { ...this.pos } };
     else if (ctx.time - this.homeCheck.at >= 0.5) {
       const gained = distXZ(this.homeCheck.pos, goal) - distXZ(this.pos, goal);
       this.homeCheck = { at: ctx.time, pos: { ...this.pos } };
       if (gained < 0.1) {
-        const dx = goal.x - this.pos.x;
-        const dz = goal.z - this.pos.z;
-        const l = Math.hypot(dx, dz) || 1;
-        const eye = this.pos.y + RONIN_AI.vision.eyeHeight * 0.5;
-        let best: { q: Vec3; d: number } | null = null;
-        for (const side of [1, -1])
-          for (let k = 0.5; k <= 4 + 1e-9; k += 0.5) {
-            const q = { x: this.pos.x + (side * dz * k) / l, y: this.pos.y, z: this.pos.z - (side * dx * k) / l };
-            if (!this.inArena(q)) break;
-            if (!ctx.physics.lineOfSight({ x: this.pos.x, y: eye, z: this.pos.z }, { x: q.x, y: eye, z: q.z })) break;
-            if (ctx.physics.lineOfSight({ x: q.x, y: eye, z: q.z }, { x: goal.x, y: eye, z: goal.z })) {
-              if (!best || k < best.d) best = { q, d: k };
-              break;
-            }
-          }
-        if (best) {
-          this.homeSlide = best.q;
-          this.moveTo(ctx, best.q, RONIN.walkSpeed, 0.2);
+        this.planHomeDetour(ctx, goal);
+        const t2 = this.homeBack ?? this.homeSlide;
+        if (t2) {
+          this.homeStep(ctx, t2);
           return;
+        }
+      } else this.homeTried = 0;
+    }
+    this.moveTo(ctx, goal, RONIN.walkSpeed, 0.5);
+  }
+  /** One step of a detour: a slide by his steering; a step BACK straight (steering's look-ahead refuses a step toward the
+   *  face behind him that his body fits — the plan already proved it does), slowly, facing where he was going. */
+  private homeStep(ctx: SimContext, t: Vec3): void {
+    if (!this.homeBack) {
+      this.moveTo(ctx, t, RONIN.walkSpeed, 0.2);
+      return;
+    }
+    const dx = t.x - this.pos.x;
+    const dz = t.z - this.pos.z;
+    const l = Math.hypot(dx, dz) || 1;
+    const v = Math.min(1.0, l / ctx.dt);
+    this.wish = { x: (dx / l) * v, z: (dz / l) * v };
+  }
+  /** His body's straight walk from a to b is clear and his body FITS at b: the centre line (carried on past b by his
+   *  radius) and the two lines offset by his radius, at knee and chest height. */
+  private bodyLine(ctx: SimContext, a: Vec3, b: Vec3): boolean {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const l = Math.hypot(dx, dz) || 1;
+    const r = R + 0.01;
+    const ox = (-dz / l) * r;
+    const oz = (dx / l) * r;
+    const ex = b.x + (dx / l) * r;
+    const ez = b.z + (dz / l) * r;
+    for (const h of [0.5, 1.2])
+      for (const k of [-1, 0, 1]) {
+        const y = a.y + h;
+        // (the side lines end level with b; the centre line runs on by his radius: a capsule, not a box)
+        const tx = k === 0 ? ex : b.x + ox * k;
+        const tz = k === 0 ? ez : b.z + oz * k;
+        if (!ctx.physics.lineOfSight({ x: a.x + ox * k, y, z: a.z + oz * k }, { x: tx, y: b.y + h, z: tz })) return false;
+      }
+    return true;
+  }
+  /** A detour round what blocks his walk home: the nearer free tangent side his body can walk, else (both sides tried or
+   *  none clear) the longest step of 0.05–1.2 m straight back that his body fits, away from his spawn, off the face. */
+  private planHomeDetour(ctx: SimContext, goal: Vec3): void {
+    const dx = goal.x - this.pos.x;
+    const dz = goal.z - this.pos.z;
+    const l = Math.hypot(dx, dz) || 1;
+    let best: { q: Vec3; d: number; side: number } | null = null;
+    for (const side of [1, -1]) {
+      if (this.homeTried & (side > 0 ? 1 : 2)) continue;
+      for (let k = 0.5; k <= 4 + 1e-9; k += 0.5) {
+        const q = { x: this.pos.x + (side * dz * k) / l, y: this.pos.y, z: this.pos.z - (side * dx * k) / l };
+        if (!this.inArena(q) || !this.bodyLine(ctx, this.pos, q)) break;
+        if (this.bodyLine(ctx, q, goal)) {
+          if (!best || k < best.d) best = { q, d: k, side };
+          break;
         }
       }
     }
-    this.moveTo(ctx, goal, RONIN.walkSpeed, 0.5);
+    if (best) {
+      this.homeSlide = best.q;
+      this.homeSlideSide = best.side;
+      return;
+    }
+    // nothing on either side (or both tried): back off the face, then a fresh plan with both sides free
+    this.homeTried = 0;
+    for (let k = 1.2; k >= 0.05 - 1e-9; k -= 0.05) {
+      const q = { x: this.pos.x - (dx * k) / l, y: this.pos.y, z: this.pos.z - (dz * k) / l };
+      if (this.inArena(q) && this.bodyLine(ctx, this.pos, q)) {
+        this.homeBack = q;
+        return;
+      }
+    }
   }
 
   /** Withdraw a pending priority claim on the squad's teleport lock (failed retry, dash start, exit, reset). */
