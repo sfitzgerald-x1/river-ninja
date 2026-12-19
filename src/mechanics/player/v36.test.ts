@@ -153,7 +153,13 @@ describe('v4.2 (f): a wedged still Phase re-validates its stored clear pose', ()
         expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
       }
       expect(r.p.hud().hp).toBe(hp);
-      if (changed === 'no change') expect(Math.abs(r.p.pos.z - last.z)).toBeLessThan(0.01);
+      // (REVEAL: the step the Phase ends wedged, he is pushed straight out of the body by the overlap + a 2 cm skin — no
+      //  longer a 3-step wait and a rollback to the stored pose: clear of the body, beside where he last stood clear)
+      if (changed === 'no change') {
+        const occupied = r.sim.actors.some((a) => a !== r.p && a.alive() && Math.hypot(a.pos.x - r.p.pos.x, a.pos.z - r.p.pos.z) < 0.68);
+        expect(occupied).toBe(false);
+        expect(Math.abs(r.p.pos.z - last.z)).toBeLessThan(0.1);
+      }
       if (changed === 'new occupant') {
         const occupied = r.sim.actors.some((a) => a !== r.p && a.alive() && Math.hypot(a.pos.x - r.p.pos.x, a.pos.z - r.p.pos.z) < 0.68);
         expect(occupied).toBe(false);

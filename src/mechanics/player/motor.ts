@@ -317,6 +317,9 @@ function steerXZ(vel: Vec3, tx: number, tz: number, step: number): void {
   }
 }
 
+/** REVEAL: the clearance (m) a reveal push leaves beyond touching (the overlap is resolved by exactly overlap + skin). */
+const REVEAL_SKIN = 0.02;
+
 /** Static solids of a level (moving / runtime-dynamic solids are never "safe ground"). */
 const staticSolids = new WeakMap<Level, Set<Solid>>();
 function isStatic(level: Level, s: Solid): boolean {
@@ -4134,6 +4137,87 @@ export class Motor implements MotorView {
    * re-validated NOW (free, supported within snapDown, out of hazards and deep water, no living body), else the nearest
    * such pose within 1.5 m; each reached by a swept straight line from where he is. Null: stay (separation works).
    */
+  /**
+   * REVEAL (abilities review): the pose that takes him out of every given body's circle on the step he turns SOLID to
+   * bodies again, or null when none is valid. Each overlapping body in turn (deepest first): out along the line from its
+   * centre to his by exactly the overlap + REVEAL_SKIN; that blocked → the opposite side, then the two perpendiculars;
+   * none of the four → the nearest valid pose within 1.5 m (rings of 0.1 m). A pose is valid when the standing body is
+   * free there, the WHOLE path to it is swept clear (never across a wall, a ward or a seal face — he stays on his side),
+   * it is in no hazard, overlaps no other listed body, and — grounded — it has ground within stepHeight below or above
+   * the feet (never off a deeper drop) that is not a trunk or ward top. Velocity and mode are the caller's (untouched).
+   */
+  revealPose(bodies: { x: number; z: number; r: number }[]): Vec3 | null {
+    const ph = this.ctx.physics;
+    const grounded = this.grounded;
+    const h = this.height;
+    const clearOf = (p: Vec3, except?: { x: number; z: number; r: number }) =>
+      bodies.every((b) => b === except || Math.hypot(p.x - b.x, p.z - b.z) >= BODY_R + b.r + REVEAL_SKIN * 0.5);
+    const valid = (from: Vec3, x: number, z: number): Vec3 | null => {
+      let y = from.y;
+      if (grounded) {
+        const g = ph.groundHeight(x, z, from.y + MOVE.stepHeight);
+        if (!Number.isFinite(g.y) || Math.abs(from.y - LOCAL.restEps - g.y) > MOVE.stepHeight + 1e-6) return null;
+        if (g.solid && (g.solid.tag === 'trunk' || g.solid.tag === 'ward')) return null;
+        y = g.y + LOCAL.restEps;
+      }
+      const t = { x, y, z };
+      if (!ph.isFree(this.bounds(h, t)) || this.inHazard(this.bounds(h, t))) return null;
+      if (!this.sweepClear(from.x, from.z, x, z, Math.max(from.y, y), h)) return null;
+      return t;
+    };
+    let p: Vec3 = { ...this.pos };
+    const order = bodies
+      .map((b) => ({ b, over: BODY_R + b.r - Math.hypot(p.x - b.x, p.z - b.z) }))
+      .filter((o) => o.over > 0)
+      .sort((a, b) => b.over - a.over);
+    for (const { b } of order) {
+      const dx = p.x - b.x;
+      const dz = p.z - b.z;
+      const d = Math.hypot(dx, dz);
+      const need = BODY_R + b.r + REVEAL_SKIN;
+      if (d >= need - REVEAL_SKIN) continue; // (cleared by an earlier push)
+      let n = d > 1e-6 ? { x: dx / d, z: dz / d } : (() => {
+        const f = forwardFromYaw(this.yaw);
+        return { x: -f.x, z: -f.z }; // (dead centre: straight back)
+      })();
+      const dd = d > 1e-6 ? d : 0;
+      const perp = Math.sqrt(Math.max(0, need * need - dd * dd));
+      const tries = [
+        { x: p.x + n.x * (need - dd), z: p.z + n.z * (need - dd) },
+        { x: p.x - n.x * (dd + need), z: p.z - n.z * (dd + need) },
+        { x: p.x - n.z * perp, z: p.z + n.x * perp },
+        { x: p.x + n.z * perp, z: p.z - n.x * perp },
+      ];
+      let got: Vec3 | null = null;
+      for (const t of tries) {
+        const v = valid(p, t.x, t.z);
+        if (v && clearOf(v, b) && Math.hypot(v.x - b.x, v.z - b.z) >= need - 1e-6) {
+          got = v;
+          break;
+        }
+      }
+      if (!got) {
+        p = { ...this.pos };
+        got = null;
+        break;
+      }
+      p = got;
+      n = { x: 0, z: 0 };
+    }
+    if (clearOf(p) && (p.x !== this.pos.x || p.z !== this.pos.z || order.length === 0)) return p;
+    // the nearest valid pose clear of every body within 1.5 m, swept from where he is
+    const o = this.pos;
+    for (let r = 0.1; r <= 1.5 + 1e-9; r += 0.1) {
+      const k = Math.max(8, Math.round((2 * Math.PI * r) / 0.1));
+      for (let i = 0; i < k; i++) {
+        const a = (i / k) * Math.PI * 2;
+        const v = valid(o, o.x + Math.cos(a) * r, o.z + Math.sin(a) * r);
+        if (v && clearOf(v)) return v;
+      }
+    }
+    return null;
+  }
+
   unwedgeTarget(stored: Vec3 | null): Vec3 | null {
     const ph = this.ctx.physics;
     const clear = (at: Vec3): Vec3 | null => {
