@@ -1561,6 +1561,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   };
   RELIEF.set(tc, info);
   switchbackBands(tc, info);
+  slotGorge(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('relief-pre-rims', tc);
   containmentRims(tc, info);
   return info;
@@ -1649,6 +1650,162 @@ export function switchbackBands(tc: TerrainComposer, info: ReliefInfo): number {
     if (to === null || Math.abs(H[i] - to) < 1e-6) return;
     H[i] = to;
     n++;
+  });
+  return n;
+}
+
+/**
+ * LEG 3's SLOT GORGE (the lead's ruling 09:28; the movement coder's `slotReach`: a slot canyon over a long pit is
+ * wall-run-only — WALL_RUN_DESIGN.required.slotGorge): two parallel faces 3.2 m apart along x = 14, the floor gone for
+ * 36 m. The faces are the structures coders' box solids (the preview stands in for them); the relief gives the decks, the
+ * pit, the way back and the rim. Journey coordinates.
+ */
+export const LEG3_SLOT = {
+  x: 14,
+  width: 3.2,
+  deck: { y: 51, z0: 428, lip: 434 },
+  /** the pit's floor: 46 (5 m under the entry deck) to `deepZ0`, then down to `deepY` by `deepZ1` and on to the far
+   *  deck's face — from the 46 floor the far deck's lip (5.5 m up) is ≥ 22 m off, beyond the lip reach (3.93 m at 20–25 m,
+   *  5.81 at 15); from the deep floor it is 8 m up, beyond every mantle (the lead: the pit floor must not top the far deck) */
+  pit: { y: 46, z0: 434, z1: 470, deepZ0: 448, deepZ1: 454, deepY: 43.5 },
+  /** the far deck (5.5 m over the deep pit's end, 8 m over its 43.5 floor) and, on its north part, the resume shrine's
+   *  6 × 6 m (x 12…18, z 476…482: 26 m from A3's gate, clear of the stairs to the terrace) */
+  far: { y: 51.5, lip: 470, z1: 482 },
+  /** the entry face (east) runs the whole slot; the west face starts past the way back's opening */
+  faces: { east: { z0: 428, z1: 471 }, west: { z0: 442, z1: 471 }, top: 63, thick: 1.2 },
+  /** the way back: the pit's floor opens west into a bay, a ramp climbs south to the entry deck's side */
+  bay: { x0: 4, x1: 12, z0: 436, z1: 442 },
+  ramp: { x0: 4, x1: 10, zTop: 426, zFoot: 438 },
+  /** THE LESSON SLOT (the journey coder's, before the gorge): a dry dip on the top switchback's north side between its
+   *  two short faces (their boxes: z 430.5…431.7 and 434.9…436.1, x 21…32, tops 54.9 — 8.1 m under the rim); the
+   *  floor three grid rows wide, a walk-out ramp east up to the bench; the rim's south cliff held back over it */
+  lesson: { x0: 22, x1: 30, z0: 432, z1: 436, floor: 49, ramp: { x0: 30, x1: 34 }, bench: { x0: 21, x1: 35, z0: 431, z1: 437, y: 51 }, rimZ0: 438 },
+  /** the rim: west of the slot, the block between the slot and the river (`y`: ≥ the entry deck + 8.2 from the low side
+   *  AND ≥ the terrace + 8.2 from the bowl — its top is no one's ground, or it would be a walk from the court round
+   *  A3's line), the bowl's river side (`riverY`: ≥ the court's 56.7 m fixtures + 8.2, the ward down) */
+  rim: { y: 63, riverY: 65.5, spur: 8.5, spurAir: 4.5, crest: 80, west: { x0: -24, x1: 10 }, block: { x0: 18, x1: 76, z0: 433, z1: 470 }, river: { x0: 65.5, x1: 77, z0: 470, z1: 538 } },
+} as const;
+
+/** The slot gorge's BOWL (the far side of its line): the far deck, the terrace and the court — for the floods and the
+ *  structures coder's closure. */
+export function slotBowl(): Rect {
+  const S = LEG3_SLOT;
+  return { x0: S.bay.x0 + 6, z0: S.far.lip + 1.5, x1: S.rim.river.x0 - 1.5, z1: S.rim.river.z1 - 0.7 };
+}
+
+/** The slot gorge's two faces as boxes (east: the entry face, the whole slot; west: from past the way back's opening),
+ *  down to the pit's deepest floor − 0.5 m, up to `faces.top`. */
+export function slotFaces(): { side: 'east' | 'west'; box: Box3 }[] {
+  const S = LEG3_SLOT;
+  const yLo = S.pit.deepY - 0.5;
+  const w = S.width / 2;
+  return [
+    { side: 'east', box: box3(S.x + w, yLo, S.faces.east.z0, S.x + w + S.faces.thick, S.faces.top, S.faces.east.z1) },
+    { side: 'west', box: box3(S.x - w - S.faces.thick, yLo, S.faces.west.z0, S.x - w, S.faces.top, S.faces.west.z1) },
+  ];
+}
+
+/** The pit's floor height at z (LEG3_SLOT's profile). */
+export function slotPitFloor(z: number): number {
+  const P = LEG3_SLOT.pit;
+  if (z <= P.deepZ0) return P.y;
+  if (z >= P.deepZ1) return P.deepY;
+  return P.y + ((P.deepY - P.y) * (z - P.deepZ0)) / (P.deepZ1 - P.deepZ0);
+}
+
+/** The crown on leg 3's rims (raise only, m at full fade): the block's top, the river wall's, the spur's. */
+export const CROWN = { block: 5, river: 2, spur: 6, fade: 10 } as const;
+
+/**
+ * LEG 3's SLOT GORGE (the journey; `LEG3_SLOT`): the pit between the faces (x ± 2 of the slot's line — the faces stand
+ * in it, down to its floor) and its bay to the west; the way back (a ramp from the bay south up to the entry deck's
+ * side); the rim at `rim.y` (≥ the entry deck + 8.2) west of the slot, on the block between the slot and the river, and
+ * along the bowl's river side. Raise only for the rim, set for the pit, bay and ramp. Returns the vertices set.
+ */
+export function slotGorge(tc: TerrainComposer, info: ReliefInfo): number {
+  if (!info.layout.paths.some((p) => p.id === 'far-deck')) return 0;
+  const S = LEG3_SLOT;
+  const H = tc.heights;
+  let n = 0;
+  const set = (i: number, v: number) => {
+    if (Math.abs(H[i] - v) > 1e-6) {
+      H[i] = v;
+      n++;
+    }
+  };
+  const R = S.rim;
+  // THE SPUR's height per column: 8.5 m over the highest ground on either flank (within 14 m of its edges in z, ± 14 m
+  // in x), never under the rim — measured before anything is set
+  const C = tc.cols;
+  const cs = tc.cellSize;
+  const ri = (z: number) => clamp(Math.round((z - tc.originZ) / cs), 0, tc.rows - 1);
+  const spurZ0 = (x: number) => (x < S.ramp.x0 - 1.9 ? S.deck.z0 - 4 : S.bay.z1 + 1.9);
+  const spurZ1 = S.far.z1 + 2;
+  // (two reaches: a jump-mantle tops 7.5 m within 14 m; the air kit lands ≤ 4 m higher within ≈ 28 m — the spur stands
+  // 8.5 m over the first and 4.5 m over the second)
+  const flankMax = (c: number, reach: number): number => {
+    const x = tc.vx(c);
+    let m = -Infinity;
+    for (let cc = Math.max(0, c - Math.round(reach / cs)); cc <= Math.min(C - 1, c + Math.round(reach / cs)); cc++) {
+      const x2 = tc.vx(cc);
+      if (x2 > R.west.x1 + reach) continue;
+      const z0 = spurZ0(x);
+      for (let r = ri(z0 - reach); r < ri(z0); r++) m = Math.max(m, H[r * C + cc]);
+      for (let r = ri(spurZ1) + 1; r <= ri(spurZ1 + reach); r++) m = Math.max(m, H[r * C + cc]);
+    }
+    return m;
+  };
+  const colMax = new Float64Array(C).fill(-Infinity);
+  for (let c = 0; c < C; c++) if (tc.vx(c) <= R.west.x1) colMax[c] = Math.max(flankMax(c, 14), flankMax(c, 30) + R.spurAir - R.spur);
+  tc.forEachIn(rectXZ(tc.originX, S.deck.z0 - 4, R.block.x1 + 2, R.river.z1), (i, x, z) => {
+    const inSlot = Math.abs(x - S.x) <= 2.01;
+    // the pit (the faces stand in it), the bay and the way back
+    if (inSlot && z > S.pit.z0 + 0.01 && z < S.pit.z1 + 0.01) return set(i, slotPitFloor(z));
+    if (x >= S.bay.x0 - 0.01 && x <= S.bay.x1 + 0.01 && z >= S.bay.z0 - 0.01 && z <= S.bay.z1 + 0.01) return set(i, S.pit.y);
+    if (x >= S.ramp.x0 - 0.01 && x <= S.ramp.x1 + 0.01 && z >= S.ramp.zTop - 0.01 && z < S.bay.z0) {
+      const t = clamp((z - S.ramp.zTop) / (S.ramp.zFoot - S.ramp.zTop), 0, 1);
+      return set(i, S.deck.y + (S.pit.y - S.deck.y) * t);
+    }
+    // the rim (raise only)
+    // (the west rim runs on up the valley's west side to the level's edge as a SPUR: the side's own ground + `spur` — no
+    // walker on the side south of it (the low side) or north of it (the bowl's) reaches its top, as a line's shelf step
+    // runs up the side; the rims beyond are no one's ground then)
+    const westRim = x <= R.west.x1 && z >= spurZ0(x) && z <= spurZ1;
+    // the lesson slot: its dip, its ramp and the bench round it (the rim's south cliff held back over it)
+    const Ls = S.lesson;
+    if (x >= Ls.bench.x0 && x <= Ls.bench.x1 && z >= Ls.bench.z0 && z <= Ls.bench.z1) {
+      if (x >= Ls.x0 - 0.01 && x <= Ls.x1 + 0.01 && z >= Ls.z0 - 0.01 && z <= Ls.z1 + 0.01) return set(i, Ls.floor);
+      if (x > Ls.ramp.x0 && x <= Ls.ramp.x1 + 0.01 && z >= Ls.z0 - 0.01 && z <= Ls.z1 + 0.01) return set(i, Ls.floor + ((Ls.bench.y - Ls.floor) * (x - Ls.ramp.x0)) / (Ls.ramp.x1 - Ls.ramp.x0));
+      return set(i, Ls.bench.y);
+    }
+    const block = x >= R.block.x0 && x <= R.block.x1 && z >= (x >= Ls.bench.x0 && x <= Ls.bench.x1 ? Ls.rimZ0 : R.block.z0) && z <= R.block.z1;
+    const river = x >= R.river.x0 && x <= R.river.x1 && z >= R.river.z0 && z <= R.river.z1;
+    // (ground already crest country — over `crest` — is above the side's slide band, out of every walk: it stays)
+    if (westRim) return H[i] > R.crest ? undefined : set(i, Math.max(H[i], R.y, colMax[i % C] + R.spur));
+    const to = river && !block ? R.riverY : R.y;
+    if ((block || river) && H[i] < to) set(i, to);
+  });
+  // THE CROWN (World Art's "mesa" / "one plane" frames): the rims' tops roll — raise only (their edges keep their
+  // heights, every line only rises), faded in from each rim's edge over CROWN.fade m, by a low ridge noise
+  const Ls2 = S.lesson;
+  tc.forEachIn(rectXZ(tc.originX, S.deck.z0 - 4, R.block.x1 + 2, R.river.z1), (i, x, z) => {
+    const bz0 = x >= Ls2.bench.x0 && x <= Ls2.bench.x1 ? Ls2.rimZ0 : R.block.z0;
+    const block = x >= R.block.x0 && x <= R.block.x1 && z >= bz0 && z <= R.block.z1;
+    const river = !block && x >= R.river.x0 && x <= R.river.x1 && z >= R.river.z0 && z <= R.river.z1;
+    const westRim = x <= R.west.x1 && z >= spurZ0(x) && z <= spurZ1 && H[i] <= R.crest + CROWN.spur;
+    if (!block && !river && !westRim) return;
+    const inward = block
+      ? Math.min(x - R.block.x0, R.block.x1 - x, z - bz0, R.block.z1 - z)
+      : river
+        ? Math.min(x - R.river.x0, R.river.x1 - x, z - R.river.z0, R.river.z1 - z)
+        : Math.min(R.west.x1 - x, z - spurZ0(x), spurZ1 - z);
+    const fade = smoothstep(1.5, CROWN.fade, inward);
+    if (fade <= 0) return;
+    const amp = block ? CROWN.block : river ? CROWN.river : CROWN.spur;
+    const ridge = 1 - Math.abs(fbm(x, z, 3301, 22, 3)); // (a broken ridge line, 0…1)
+    const roll = 0.5 + 0.5 * fbm(x + 41, z - 17, 3302, 9, 2);
+    const up = amp * fade * clamp(0.6 * ridge + 0.4 * roll, 0, 1);
+    if (up > 0.05) set(i, H[i] + up);
   });
   return n;
 }
@@ -2002,6 +2159,11 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
     return H[i] <= info.shelf(tc.vx(c), tc.vz(r)) + 4 && cellStandable(H, cols, tc.rows, cs, i);
   };
   const lowStand = new Uint8Array(H.length);
+  // (a line judged WITH Phase — its arena in a leg the player has Phase in — also stands over the walkable low ground
+  // out to the Phase lip reach, by that table; none in legs 1–3)
+  const phaseGa = phaseGroups(info);
+  const lowStandP = new Uint8Array(phaseGa.length ? H.length : 0);
+  const NRP = Math.ceil(KIT_PHASE.lipMax / cs);
   // reachable low ground only: the standable ground a walker reaches from the paths and pads (steps ≤ 2.5 m — a jump
   // up); the crest country above a slide band is standable too, but nobody reaches it from below — rims raised over it
   // stood in the high country as 7–20 m crest steps (the structures coder's 20-seed sweep: (−65, 156…162) on 11 seeds)
@@ -2028,6 +2190,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
     }
     // (and on its own shelf's ground: a vertex labelled low but standing > 4 m over its shelf is the upper shelf's — a
     // cut wall's top vertex carrying the arena's label raised a line 8 m over the upper shelf itself: a 12 m tower)
+    if (phaseGa.length) for (let i = 0; i < N; i++) if (walk[i] && containD[i] <= KIT_PHASE.lipMax + cs) lowStandP[i] = 1;
     for (let i = 0; i < N; i++) {
       if (!walk[i] || containD[i] > CONTAIN.reachH + cs) continue;
       if (H[i] > info.shelf(tc.vx(i % cols), tc.vz(Math.floor(i / cols))) + 4) {
@@ -2087,6 +2250,19 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
           if ((globalThis as any).__RIMDBG && H[j] + CONTAIN.rule + 0.2 > need && Math.abs(x - 2) < 5 && Math.abs(z - 250) < 5) console.log('RIMSRC', x, z, tc.vx(cc), tc.vz(rr), H[j].toFixed(2), label[j], info.shelf(tc.vx(cc), tc.vz(rr)).toFixed(1));
           need = Math.max(need, H[j] + CONTAIN.rule + 0.2);
         }
+      if (sY === null && phaseGa.some((ga) => gi > ga && [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols].some((j) => j >= 0 && j < N && label[j] <= ga)))
+        for (let dr = -NRP; dr <= NRP; dr++)
+          for (let dc = -NRP; dc <= NRP; dc++) {
+            const rr = r + dr;
+            const cc = c + dc;
+            const dist = Math.hypot(dr, dc) * cs;
+            if (rr < 0 || rr >= tc.rows || cc < 0 || cc >= cols || dist <= CONTAIN.reachH || dist > KIT_PHASE.lipMax + cs) continue;
+            const j = rr * cols + cc;
+            if (!lowStandP[j] || !phaseGa.some((ga) => label[j] <= ga && gi > ga)) continue;
+            const lp = KIT_PHASE.lip(Math.max(0, dist - cs));
+            if (lp === -Infinity) continue;
+            need = Math.max(need, H[j] + lp + LINE_TOP_MARGIN_MIRROR + 0.2);
+          }
       if (sY === null && need > H[i]) raise.push([i, need]);
     }
   // IN FRONT OF A SEAL: where a seal stands up its path past the step crossing, the cut floor between them is the
@@ -2959,6 +3135,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('spill', tc);
   // a cut wall's skyline wanders and rolls (raise only, above every reach)
   cutWallRoll(tc, info);
+  // an arena's annex flat at its floor, edges included (the Empress's annex, pad-relative everywhere)
+  flatAnnexes(tc, info);
   // no knife on a cut wall's top (the gate posts' rims, the stair cuts): its outer side fills to 57°
   deblade(tc, info, reliefFeatures(info).ribExempt, [river]);
   lastFaceFill(tc, info, reliefFeatures(info).inFeature);
@@ -3787,6 +3965,14 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
       }
     }
   }
+  // LEG 3's SLOT GORGE: the two faces (the structures coders' boxes — these stand in for them in the preview): straight,
+  // vertical, down to the pit's floor for their whole length (nothing passes under), their tops at the rim's height
+  if (info.layout.paths.some((p) => p.id === 'far-deck')) {
+    for (const f of slotFaces()) {
+      b.solid(f.box, 'stone', { tag: 'runnable' });
+      keep.push({ x0: f.box.min.x, z0: f.box.min.z, x1: f.box.max.x, z1: f.box.max.z });
+    }
+  }
   // FALL ROCK WORK at the falls that close no arena (≥ 16 m from every containment line): boulder steps on the bank
   // beside the drop (1.4 → 1.6 m risers, tops ≤ 1.7 m apart: jumps), the last a climbable rock up to the upper bank —
   // a climb beside the cascade (a flank: the step is no seal); plunge-pool rim boulders at the foot
@@ -3916,9 +4102,14 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
     const L = c.lane;
     return c.axis === 'z' ? { x0: w0 - 3, z0: L.z0 - 13, x1: w3 + 3, z1: L.z1 + 13 } : { x0: L.x0 - 13, z0: w0 - 3, x1: L.x1 + 13, z1: w3 + 3 };
   });
+  // and the slot gorge (its pit is a trench too: the filler raised it to 50.7)
+  const S = LEG3_SLOT;
+  const gorge = info.layout.paths.some((p) => p.id === 'far-deck') ? { x0: S.bay.x0 - 3, z0: S.ramp.zTop - 4, x1: S.x + 6, z1: S.far.z1 + 6 } : null;
   return (x, z) => {
     if (falls.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return true;
     if (cutRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) return true;
+    if (gorge && x >= gorge.x0 && x <= gorge.x1 && z >= gorge.z0 && z <= gorge.z1) return true;
+    if (gorge && x >= S.lesson.bench.x0 - 2 && x <= S.lesson.bench.x1 + 2 && z >= S.lesson.bench.z0 - 2 && z <= S.lesson.rimZ0) return true;
     if (info.boundaryDistance(x, z) < SEAL_KEEP) return true;
     if (viewNear(x, z).d < VIEW_LANE + 4) return true; // the spawn's view axis: nothing taller than 0.5 m within 4 m
     if (info.tight?.inStretch(x, z)) return true; // the tight valley: no landform on its floor or walls
@@ -4244,6 +4435,7 @@ export function buildAscentPreview(
   dropWetRocks(b, [...water.reaches, water.pond], water.falls);
 
   dropLipRocks(b, info);
+  dropRocksOffWays(b, info);
   const biome = ascentBiome(b.terrain, info);
   let slopeForest: Record<string, number> = {};
   // PER-LEG PLANTING: each leg's planting is its own pass, seeded by (seed, leg, pass) — a leg rebuilt alone plants
@@ -4938,6 +5130,8 @@ export const CONTAIN = { cap: 7.5, reachH: 14, rule: 8, near: 12, levelH: 18, le
 // 0…+2 m), or lower within dropH m (19.9 m at −2 m))
 
 export interface ContainmentResult {
+  /** the reach kit the line was judged with ('phase' where the player has Phase) */
+  kit?: 'base' | 'phase';
   arena: string;
   /** The flood reached ground beyond the arena's containment line (a bypass). */
   crossed: boolean;
@@ -5040,7 +5234,103 @@ export function airReachAny(rise: number, onto: 'solid' | 'terrain'): number {
   return Math.max(...AIR_MIRROR.runUp.map((ru) => airReachMax(ru, rise, onto)));
 }
 
-export function containmentReport(level: Level, layout: AscentLayout, info: ReliefInfo): ContainmentResult[] {
+// ---------------------------------------------------------------------------------- the reach kits, per leg (Phase)
+/** MIRROR of MOTOR_REACH.airPhase (src/mechanics/shared/motorReach.ts on main @ 2f60e24, movement a5df12c): the
+ *  largest edge-to-edge gap (m) crossed with the Phase ability's two air steps, full-sprint run-up, by rise. */
+export const AIR_PHASE_MIRROR = {
+  rise: [-4, -2, -1, 0, 1, 2, 3, 3.5, 4],
+  maxSolid: [37.91, 36.45, 35.82, 34.99, 34.78, 33.95, 32.9, 32.28, 31.06],
+  maxTerrain: [36.84, 35.8, 34.95, 34.14, 33.19, 31.45, 26.38, 25.77, 0],
+} as const;
+export const AIR_REACH_PHASE_MAX_MIRROR = 37.91;
+/** MIRROR of MOTOR_REACH.lipPhase's launch-0 row (the same file): the highest solid top grabbed WITH Phase, m over the
+ *  launch, by the distance to the face; none at 40 m. (The rows for launches above the foot are this row + the launch
+ *  — height comes from the launch; the rows below the foot add the climb to the foot's own ground, which the flood
+ *  reaches as its own launch cell.) */
+export const LIP_PHASE_MIRROR = { dist: [0, 5, 10, 15, 20, 25, 30, 35], rise: [5.24, 6.69, 6.69, 6.11, 6.57, 5.05, 5.24, 5.24] } as const;
+/** The first leg the player has Phase in (the Hollow Ronin's bell, A3, grants it; A3's court belongs to leg 3, so its
+ *  seal is judged without). */
+export const PHASE_LEG: LegId = 4;
+/** airReachPhase(rise, onto, 'max'): the next LOWER rise, and never less than any harder entry; rise above 4 → 0;
+ *  below −4 the first segment's slope extrapolated. */
+export function airReachPhaseMax(rise: number, onto: 'solid' | 'terrain'): number {
+  const A = AIR_PHASE_MIRROR;
+  const t = onto === 'solid' ? A.maxSolid : A.maxTerrain;
+  const R = A.rise;
+  if (rise > R[R.length - 1] + 1e-9) return 0;
+  if (rise < R[0] - 1e-9) return t[0] + ((t[0] - t[1]) / (R[1] - R[0])) * (R[0] - rise);
+  let j = 0;
+  for (let k = 0; k < R.length; k++) if (R[k] <= rise + 1e-9) j = k;
+  let v: number = t[j];
+  for (let k = j; k < t.length; k++) v = Math.max(v, t[k]);
+  return v;
+}
+/** The highest solid top grabbed WITH Phase at `dist` m (an upper bound: the largest at this distance or beyond). */
+export function lipReachPhaseMirror(dist: number): number {
+  if (dist >= 40) return -Infinity;
+  const L = LIP_PHASE_MIRROR;
+  let m = -Infinity;
+  for (let k = L.dist.length - 1; k >= 0; k--) {
+    m = Math.max(m, L.rise[k]);
+    if (L.dist[k] <= dist) break;
+  }
+  return m;
+}
+/** safeRise with Phase: the least rise no jump — with or without the air steps — makes over `gap`, with AIR_MARGIN. */
+export function safeRisePhase(gap: number, onto: 'solid' | 'terrain' = 'terrain'): number {
+  const A = AIR_MIRROR;
+  const tbl = onto === 'solid' ? A.maxSolid : A.maxTerrain;
+  const row = A.rise.map((h, k) => Math.max(...tbl.map((rw) => rw[k]), airReachPhaseMax(h, onto)));
+  let rho = 4.2;
+  for (let k = A.rise.length - 1; k >= 0; k--) {
+    if (row[k] * AIR_SAFETY + AIR_MARGIN <= gap) rho = A.rise[k];
+    else break;
+  }
+  return rho;
+}
+/** The player's reach for one hard line: the motor's air and lip tables, with Phase or without. Every containment pass
+ *  (the reach flood, the air caps, the rims) judges a line with the kit of the leg its arena belongs to. */
+export interface ReachKit {
+  name: 'base' | 'phase';
+  /** the largest air gap (m), the search radius */
+  airMax: number;
+  /** the farthest a lip is grabbed (m) */
+  lipMax: number;
+  airAny(rise: number, onto: 'solid' | 'terrain'): number;
+  lip(dist: number): number;
+  safeRise(gap: number, onto?: 'solid' | 'terrain'): number;
+}
+export const KIT_BASE: ReachKit = { name: 'base', airMax: AIR_REACH_MAX_MIRROR, lipMax: 30, airAny: airReachAny, lip: lipReachMirror, safeRise };
+export const KIT_PHASE: ReachKit = {
+  name: 'phase',
+  airMax: Math.max(AIR_REACH_MAX_MIRROR, AIR_REACH_PHASE_MAX_MIRROR),
+  lipMax: 40,
+  airAny: (rise, onto) => Math.max(airReachAny(rise, onto), airReachPhaseMax(rise, onto)),
+  lip: (d) => Math.max(lipReachMirror(d), lipReachPhaseMirror(d)),
+  safeRise: safeRisePhase,
+};
+export function kitForLeg(leg: LegId): ReachKit {
+  return leg >= PHASE_LEG ? KIT_PHASE : KIT_BASE;
+}
+/** The kit a boss arena's line is judged with: its pad's leg. */
+export function arenaKit(layout: AscentLayout, stop: { pad?: Rect | null }): ReachKit {
+  const p = stop.pad;
+  if (!p) return KIT_BASE;
+  return kitForLeg(legOfZ(ascentLegs(layout), (p.z0 + p.z1) / 2));
+}
+/** The arena groups (shelf indexes) whose lines are judged with Phase. */
+export function phaseGroups(info: ReliefInfo): number[] {
+  const L = info.layout;
+  const out: number[] = [];
+  for (const st of L.stops)
+    if (st.boss && st.pad && arenaKit(L, st) === KIT_PHASE) {
+      const ga = info.shelfIndex((st.pad.x0 + st.pad.x1) / 2, (st.pad.z0 + st.pad.z1) / 2);
+      if (info.arenaGroups.includes(ga)) out.push(ga);
+    }
+  return out;
+}
+
+export function containmentReport(level: Level, layout: AscentLayout, info: ReliefInfo, opts: { kitFor?: (arenaId: string) => ReachKit | undefined } = {}): ContainmentResult[] {
   const t = level.terrain;
   const C = t.cols;
   const R = t.rows;
@@ -5115,10 +5405,17 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   // every landing T beyond the line (standable terrain, or a solid's top) within that radius: is the gap inside the
   // motor's air reach for S's run-up (straight level walkable ground behind S, away from T, ≤ 14 m) and the rise?
   // (one cell further than the reach: the gap is measured as the distance less a cell)
-  const AIR_RAD = AIR_REACH_MAX_MIRROR + 2 + cs * Math.SQRT2;
-  const AR = Math.ceil(AIR_RAD / cs);
-  const airDisk: [number, number, number][] = [];
-  for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= AIR_RAD) airDisk.push([dr, dc, Math.hypot(dr, dc) * cs]);
+  // (the kit — with Phase or without — is the line's: set before each flood)
+  let K: ReachKit = KIT_BASE;
+  let airDisk: [number, number, number][] = [];
+  const setKit = (k: ReachKit) => {
+    K = k;
+    const AIR_RAD = K.airMax + 2 + cs * Math.SQRT2;
+    const AR = Math.ceil(AIR_RAD / cs);
+    airDisk = [];
+    for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= AIR_RAD) airDisk.push([dr, dc, Math.hypot(dr, dc) * cs]);
+  };
+  setKit(KIT_BASE);
   const runUpAt = (i: number, ux: number, uz: number): number => {
     const x0 = vx(i);
     const z0 = vz(i);
@@ -5154,11 +5451,11 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         const ddx = Math.max(R0.x0 - x, 0, x - R0.x1);
         const ddz = Math.max(R0.z0 - z, 0, z - R0.z1);
         const dd = Math.hypot(ddx, ddz);
-        if (dd > AIR_REACH_MAX_MIRROR + 4 || dd === 0) continue;
+        if (dd > K.airMax + 4 || dd === 0) continue;
         const gap = Math.max(0, dd - (cs / 2) * ((ddx + ddz) / dd));
         const rise = so.top - g[i];
         if (rise > 4 + 1e-9) continue;
-        const reach = airReachAny(rise, 'solid') * AIR_SAFETY;
+        const reach = K.airAny(rise, 'solid') * AIR_SAFETY;
         if (reach <= 0) continue;
         const hSlack = reach - gap;
         if (!bestS || hSlack > bestS.hSlack) {
@@ -5182,7 +5479,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       }
     let best: AirPair | null = null;
     for (let i = 0; i < n; i++) {
-      if (!reached[i] || far[i] || !stand[i] || hazard[i] || !Number.isNaN(water[i]) || dFar[i] > AIR_REACH_MAX_MIRROR + 2) continue;
+      if (!reached[i] || far[i] || !stand[i] || hazard[i] || !Number.isNaN(water[i]) || dFar[i] > K.airMax + 2) continue;
       const c = i % C;
       const r = (i - c) / C;
       for (const [dr, dc, d] of airDisk) {
@@ -5197,7 +5494,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         // (RUN-UP IS DIRECTION-FREE: the motor keeps sprint speed through a 90° turn — every launch gets the largest
         // reach over the table's run-up rows; `runUp` reports the straight run-up toward T for the record)
         const ru = runUpAt(i, (dc * cs) / d, (dr * cs) / d);
-        const reach = airReachAny(rise, onto) * AIR_SAFETY;
+        const reach = K.airAny(rise, onto) * AIR_SAFETY;
         if (reach <= 0) continue;
         const gap = edgeGap(dr, dc, cs);
         const hSlack = reach - gap;
@@ -5218,7 +5515,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     return bestS && (!best || bestS.hSlack > best.hSlack) ? bestS : best;
   };
   // THE LIP RULE: every reached standable S on the low side within 30 m of a solid top T beyond the line (or of any
-  // seal's top): T.y − S.y > lipReachMirror(gap) + LINE_TOP_MARGIN_MIRROR
+  // seal's top): T.y − S.y > K.lip(gap) + LINE_TOP_MARGIN_MIRROR
   // (its own seal only: a seal behind the player — an earlier line's, seen from above — closes nothing here)
   const sealOf = new Map<string, Box3>();
   for (const sb of sealBoxes(layout, info)) sealOf.set(sb.arena, sb.box);
@@ -5228,7 +5525,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     const inSeal = (i: number) => !!seal && vx(i) >= seal.min.x - cs && vx(i) <= seal.max.x + cs && vz(i) >= seal.min.z - cs && vz(i) <= seal.max.z + cs;
     for (let i = 0; i < n; i++) if ((kind[i] === 3 && inSeal(i)) || (kind[i] !== 0 && kind[i] !== 3 && beyond(i))) tops.push(i);
     if (!tops.length) return null;
-    const LR = Math.ceil(30 / cs);
+    const LR = Math.ceil(K.lipMax / cs);
     const isTop = new Uint8Array(n);
     for (const j of tops) isTop[j] = 1;
     for (let i = 0; i < n; i++) {
@@ -5243,7 +5540,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
           const j = rr * C + cc;
           if (!isTop[j]) continue;
           const gap = edgeGap(dr, dc, cs);
-          const need = lipReachMirror(gap);
+          const need = K.lip(gap);
           if (need === -Infinity) continue;
           const slack = g[j] - g[i] - (need + LINE_TOP_MARGIN_MIRROR);
           if (!best || slack < best.slack) best = { S: [vx(i), +g[i].toFixed(2), vz(i)], T: [vx(j), +g[j].toFixed(2), vz(j)], gap: +gap.toFixed(2), slack: +slack.toFixed(2), seal: kind[j] === 3 };
@@ -5346,7 +5643,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         q.push(j);
       }
       // AIR EDGES (the motor's long jumps, chained: a landing that only launches the next jump counts) — from every
-      // reached standable dry cell, any landing within airReachAny(rise, onto) × 1.05 (gap = distance less a cell),
+      // reached standable dry cell, any landing within K.airAny(rise, onto) × 1.05 (gap = distance less a cell),
       // ≤ 4 m up, whose straight flight clears everything between by the higher end + 3.5 m; a deep-water hazard is
       // no landing (the player is returned)
       if (hazard[i]) continue;
@@ -5361,7 +5658,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         const hj = wj ? water[j] : g[j];
         const rise = hj - g[i];
         if (rise > 4) continue;
-        const reach = airReachAny(rise, kind[j] === 0 || wj ? 'terrain' : 'solid') * AIR_SAFETY;
+        const reach = K.airAny(rise, kind[j] === 0 || wj ? 'terrain' : 'solid') * AIR_SAFETY;
         if (edgeGap(dr, dc, cs) > reach) continue;
         const ftop = Math.max(g[i], hj) + 3.5;
         let fclear = true;
@@ -5409,7 +5706,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       }
     }
     }
-    return { arena: id, crossed: !!crossAt, crossAt, trail, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen, air: airPair(seen, beyond, id), lip: lipPair(seen, beyond, sealOf.get(id) ?? null) };
+    return { arena: id, kit: K.name, crossed: !!crossAt, crossAt, trail, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen, air: airPair(seen, beyond, id), lip: lipPair(seen, beyond, sealOf.get(id) ?? null) };
     };
   for (const A of arenas.slice(0, -1)) {
     const p = A.pad!;
@@ -5420,9 +5717,22 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     const feet = fallFeet.filter((f) => info.shelfIndex(f.x, f.z) <= ga);
     // (pool cells only: under the foot's surface, never the face or the lip above it)
     const start = (x: number, z: number, i: number) => (x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1) || feet.some((f) => Math.hypot(x - f.x, z - f.z) <= 4 && g[i] <= f.y);
+    setKit(opts.kitFor?.(A.id) ?? arenaKit(layout, A));
     out.push(floodFrom(A.id, start, (i) => info.shelfIndex(vx(i), vz(i)) > ga && (g[i] >= info.shelf(vx(i), vz(i)) - 2 || !!info.graded?.[i]), ga));
   }
   // THE TIGHT VALLEY (1A): from the spawn, nothing behind the gate and nothing up on the walls is reached
+  // LEG 3's SLOT GORGE (the required route — the lead: the ravine the only way on): from the low side (the top switchback's
+  // bench and the slot's entry deck) nothing reaches the bowl (the far deck, the terrace, the court); the far deck is the
+  // seal's far side (the slot's wall-run chain is its only crossing)
+  setKit(KIT_BASE);
+  if (layout.paths.some((p0) => p0.id === 'far-deck')) {
+    const B0 = slotBowl();
+    out.push(floodFrom('slot', (x, z, i) => x >= 12 && x <= 60 && z >= 424 && z <= 431 && g[i] <= LEG3_SLOT.deck.y + 0.5, (i) => {
+      const x = vx(i);
+      const z = vz(i);
+      return x >= B0.x0 && x <= B0.x1 && z >= B0.z0 && z <= B0.z1;
+    }, null));
+  }
   const tv = info.tight;
   if (tv) {
     const sp = layout.stops.find((s0) => s0.kind === 'spawn')!.pad!;
@@ -6385,6 +6695,17 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
     const [gx, gz] = J.gap.to;
     list.push({ kind: 'gorge', name: 'the washed-out gap (the bench ends over the pool)', rect: { x0: Math.min(fx, gx) - 6, z0: Math.min(fz, gz) - 6, x1: Math.max(fx, gx) + 6, z1: Math.max(fz, gz) + 6 } });
   }
+  // LEG 3's SLOT GORGE (the journey): the slot, its decks, bay and ramp; the rim's cliffs over the switchbacks and round
+  // the bowl
+  if (L.paths.some((p) => p.id === 'far-deck')) {
+    const S = LEG3_SLOT;
+    const R = S.rim;
+    list.push({ kind: 'gorge', name: 'the slot gorge (its pit, decks and way back)', rect: { x0: S.bay.x0 - 2, z0: S.ramp.zTop - 4, x1: S.x + 4, z1: S.far.z1 + 3 } });
+    list.push({ kind: 'cliff', name: "the slot's rim block (over the switchbacks and the bowl)", rect: { x0: R.block.x0 - 2, z0: R.block.z0 - 4, x1: R.block.x1 + 2, z1: R.block.z1 + 4 } });
+    list.push({ kind: 'cliff', name: "the slot's west rim (its spur up the valley side)", rect: { x0: -60, z0: S.deck.z0 - 8, x1: R.west.x1 + 2, z1: S.far.z1 + 4 } });
+    list.push({ kind: 'cliff', name: "the slot's west rim (its spur against the crest)", rect: { x0: B.x0, z0: S.deck.z0 - 16, x1: -60, z1: S.far.z1 + 4 } });
+    list.push({ kind: 'cliff', name: "the bowl's river wall", rect: { x0: R.river.x0 - 2, z0: R.river.z0 - 4, x1: R.river.x1 + 3, z1: R.river.z1 + 3 } });
+  }
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 20, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 20, z0: B.z0, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 20, x1: B.x1, z1: B.z1 } });
@@ -6443,7 +6764,10 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // is still a knife in the player's eye: the lead, the gap's bench end)
   // (and the rock BEHIND the spawn's closed gate and the level's edge: beyond the playable edge, out of every view)
   const inFall = (x: number, z: number) => list.some((f) => f.name.startsWith('fall at') || f.name.startsWith("the pond's waterfall") || f.name.startsWith('the rock behind the spawn gate') || f.name === 'the level edge' ? x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1 : false);
-  return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) };
+  // (the slot gorge's rim corners stand over two low sides at once — the bench and the pit — as a line's corners do)
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall/.test(f.name));
+  const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
+  return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }
 
 /** The road bench's numbers: the bench reaches 0.6 m beyond the path's edge each side; the uphill cut bank rises at 60°,
@@ -6973,12 +7297,21 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
   };
   // (the gap is measured as the distance less a cell: the disk reaches one cell further, so every pair within the air
   // reach by that measure is seen)
-  const RAD = AIR_REACH_MAX_MIRROR + 2 + cs * Math.SQRT2;
-  const AR = Math.ceil(RAD / cs);
   // each disk offset with its safe rise precomputed (safeRise(edgeGap) is a pure function of the offset; computing it
-  // per launch cell × offset rebuilt the air table's rows every call — most of this pass's time)
-  const disk: [number, number, number][] = [];
-  for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= RAD) disk.push([dr, dc, safeRise(edgeGap(dr, dc, cs))]);
+  // per launch cell × offset rebuilt the air table's rows every call — most of this pass's time); one disk per kit
+  const geomOf = new Map<string, { RAD: number; AR: number; disk: [number, number, number][] }>();
+  const geom = (K: ReachKit) => {
+    let g0 = geomOf.get(K.name);
+    if (!g0) {
+      const RAD = K.airMax + 2 + cs * Math.SQRT2;
+      const AR = Math.ceil(RAD / cs);
+      const disk: [number, number, number][] = [];
+      for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= RAD) disk.push([dr, dc, K.safeRise(edgeGap(dr, dc, cs))]);
+      g0 = { RAD, AR, disk };
+      geomOf.set(K.name, g0);
+    }
+    return g0;
+  };
   // a coarse index of the far side's cells (BLK × BLK vertex blocks): a launch cell whose disk touches no block holding
   // a far cell has no pair, so its disk scan is skipped (the same caps: only empty scans are skipped)
   const BLK = 8;
@@ -6993,6 +7326,9 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
     return { ...so, ga: info.shelfIndex((st.pad!.x0 + st.pad!.x1) / 2, (st.pad!.z0 + st.pad!.z1) / 2) };
   });
   for (const ga of groups) {
+    const stK = arenaStops.find((q) => info.shelfIndex((q.pad!.x0 + q.pad!.x1) / 2, (q.pad!.z0 + q.pad!.z1) / 2) === ga);
+    const K = stK ? arenaKit(L, stK) : KIT_BASE;
+    const { RAD, AR, disk } = geom(K);
     const solidsHere = solidsBy.filter((so) => so.ga === ga);
     // the far side's standable dry ground at its shelf's height, within RAD of the line
     const far = new Uint8Array(N);
@@ -7075,7 +7411,7 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
         const dd = Math.hypot(ddx, ddz);
         if (dd > RAD) continue;
         const gap = Math.max(0, dd - (dd > 0 ? (cs / 2) * ((Math.abs(ddx) + Math.abs(ddz)) / dd) : 0));
-        cap = Math.min(cap, so.top - safeRise(gap, 'solid'));
+        cap = Math.min(cap, so.top - K.safeRise(gap, 'solid'));
       }
       if (cap < H[i]) {
         H[i] = cap;
@@ -7222,6 +7558,35 @@ export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
  * (within 14 m of its foot: a run ends at a fall) — whose footprint reaches over water with its top above the surface
  * is removed. The rule `waterRunProblems` asserts.
  */
+/**
+ * THE REQUIRED WAYS CLEAR OF LANDFORM ROCKS (the journey coder, seed 1: an outcrop on the slot gorge's way back stalled
+ * its faller at the ramp's top): no landform rock (anything but the parkour faces, seals, stepping stones, grabs and
+ * bridges) stands on the slot's entry deck, in its pit, its bay, on its way-back ramp or its far deck (1 m margin).
+ * Returns the rocks dropped.
+ */
+export function dropRocksOffWays(b: LevelBuilder, info: ReliefInfo): number {
+  if (!info.layout.paths.some((p) => p.id === 'far-deck')) return 0;
+  const S = LEG3_SLOT;
+  const hw = S.width / 2;
+  const clear = [
+    { x0: S.x - hw - 2, x1: S.x + hw + 2, z0: S.deck.z0 - 4, z1: S.far.z1 },
+    { x0: S.bay.x0, x1: S.bay.x1, z0: S.bay.z0, z1: S.bay.z1 },
+    { x0: S.ramp.x0, x1: S.ramp.x1, z0: S.ramp.zTop, z1: S.ramp.zFoot },
+  ];
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'bridge']);
+  let dropped = 0;
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const so = b.solids[i];
+    if (so.material !== 'rock' || keep.has(so.tag ?? '')) continue;
+    const B = so.box;
+    if (clear.some((r) => B.max.x > r.x0 - 1 && B.min.x < r.x1 + 1 && B.max.z > r.z0 - 1 && B.min.z < r.z1 + 1)) {
+      b.solids.splice(i, 1);
+      dropped++;
+    }
+  }
+  return dropped;
+}
+
 export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: readonly Fall[]): number {
   const idx = water.map((w) => new RiverIndex(w, 6));
   const surf = (x: number, z: number): number | null => {
@@ -7598,6 +7963,32 @@ export function clearFallCone(b: LevelBuilder, layout: AscentLayout): number {
  * becomes a shoulder falling away into the hillside. The cut's own side (the path, a pad, water) is never touched.
  * Iterates outward (≤ 40 rounds). Returns the vertices raised.
  */
+/**
+ * AN ARENA'S ANNEX FLAT AT ITS FLOOR, edges included, like its pad (the combat coder's pad-relative Empress court, a
+ * ruling: her annex is x −37…−15 by her pad on every layout and her pavilion stands on it to its corners — a later rim
+ * lifted its north-east edge vertex to the escarpment's 42). Lower only. Returns the vertices lowered.
+ */
+export function flatAnnexes(tc: TerrainComposer, info: ReliefInfo): number {
+  // (THE JOURNEY ONLY — the structures coder's cell-by-cell check: on today's layout this pulled her annex's north-east
+  // edge vertex (−16, 42), which the rims lift to the escarpment's 36, down to 24: a 2 m notch 12 m deep beside seal 2.
+  // Today's layout keeps main's ground; on the journey her pavilion needs the annex flat to its corners — the corner there
+  // is court-side floor under the escarpment, 7.4 m west of seal 2's post, and lowers no line)
+  if (!journeyOf(info.layout)) return 0;
+  const H = tc.heights;
+  let n = 0;
+  for (const st of info.layout.stops) {
+    if (!st.boss || !st.annex?.length) continue;
+    for (const R of st.annex)
+      tc.forEachIn(rectXZ(R.x0, R.z0, R.x1, R.z1), (i) => {
+        if (H[i] > st.y + 0.05) {
+          H[i] = st.y;
+          n++;
+        }
+      });
+  }
+  return n;
+}
+
 export function deblade(tc: TerrainComposer, info: ReliefInfo, exempt: (x: number, z: number) => boolean, rivers: readonly River[] = []): number {
   const H = tc.heights;
   // (the benches never walk into a river's bed or its bank: a bench raised a bank's foot into a lip the water rules read

@@ -50,6 +50,16 @@ describe('collidable ink architecture', () => {
     }
   });
 
+  it.each([3,undefined] as const)('clears shared bank feet and crowns without lowering colliders (leg %s)',leg=>{
+    const bank:Solid[]=[448.81,452.1,455.39].map((z,id)=>({id,leg,tag:'rock',material:'rock',shape:'cylinder',
+      box:box3(59.219,62.387,z,63.019,65.97,z+3.8)}));
+    const fit=rockJoints(bank);
+    expect(fit.size).toBe(1);
+    expect(fit.get(bank[1])!.box.min.y).toBeCloseTo(62.381,4);
+    expect(fit.get(bank[1])!.box.max.y).toBeCloseTo(65.964,4);
+    expect(bank[1].box.max.y).toBe(65.97);
+  });
+
   it('keeps the opening gatepost cap inside its palisade joints',()=>{
     const mesh=meshFor({id:501,tag:'gatepost',group:1300,material:'wood',box:box3(56,7.616,-435.3,57.2,22.1,-432.7)});
     const p=mesh.geometry.attributes.position;

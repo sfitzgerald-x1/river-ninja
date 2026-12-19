@@ -460,9 +460,12 @@ export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], 
     for (let j = 0; j < i; j++) if (Math.abs(arcs[i] - arcs[j]) < SHRINE_GAP) out.push(`${at}: ${Math.abs(arcs[i] - arcs[j]).toFixed(1)} m of road from ${nm(j)} (≥ ${SHRINE_GAP})`);
     // its ACTIVATION ZONES (Checkpoint.activateZones): each holds a point of the main line (the player walks through it),
     // stands ≥ 2 m outside every boss's courtyard (it arms the shrine BEFORE a fight can start) and holds no spawn
+    // (the lead's wording: at least ONE zone holds a point of the main line; every zone stands ≥ 2 m outside every
+    // courtyard, holds no spawn and passes the sight rule)
+    const offLine: number[] = [];
     for (const [k, z] of (c.activateZones ?? []).entries()) {
       const inside = (x: number, zz: number) => x >= z.min.x && x <= z.max.x && zz >= z.min.z && zz <= z.max.z;
-      if (!ch.some((q) => inside(q.x, q.z)) && !ch.some((q, i) => i > 0 && segHits(ch[i - 1], q, z))) out.push(`${at}: activation zone ${k} holds no point of the main line`);
+      if (!ch.some((q) => inside(q.x, q.z)) && !ch.some((q, i) => i > 0 && segHits(ch[i - 1], q, z))) offLine.push(k);
       for (const f of level.forts) {
         const g = Math.max(f.courtyard.min.x - z.max.x, z.min.x - f.courtyard.max.x, f.courtyard.min.z - z.max.z, z.min.z - f.courtyard.max.z);
         if (g < 2 - 1e-6) out.push(`${at}: activation zone ${k} is ${g.toFixed(1)} m outside fort ${f.id}'s courtyard (≥ 2: it must arm before the fight)`);
@@ -470,6 +473,7 @@ export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], 
       const sp = level.spawns.enemies.find((e) => inside(e.pos.x, e.pos.z) && e.pos.y >= z.min.y - 2 && e.pos.y <= z.max.y + 2);
       if (sp) out.push(`${at}: activation zone ${k} holds enemy ${sp.id}'s spawn`);
     }
+    if (c.activateZones?.length && offLine.length === c.activateZones.length) out.push(`${at}: activation zone ${offLine.join(', ')} holds no point of the main line (at least one must)`);
     // … and it ARMS BEFORE THE BOSS CAN SEE HIM (the captain's Sol read of #289): every walkable cell outside the fort's
     // box within ACTIVATION_MARGIN (plan) of the ground the dormant boss sees, beside a zone, lies in that zone — so a
     // player walking in crosses ≥ 4 m of zone before he is seen

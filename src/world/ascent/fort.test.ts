@@ -21,13 +21,14 @@ describe("the King's ruined fort", () => {
       expect(check(buildAscent(seed))).toBe('');
     });
 
-  it('with the post archers ON (FORT_POST_ARCHERS off for now): three archers, one on each post, each with the fort\'s id, and the sight rules as built', { timeout: 300_000 }, () => {
-    const on = buildAscent(1, { postArchers: true });
+  it('the post archers ON (the default since #316): three archers, one on each post, each with the fort\'s id, and the sight rules as built; OFF builds none', { timeout: 300_000 }, () => {
+    const on = buildAscent(1);
     expect(check(on)).toBe('');
     const ar = on.spawns.enemies.filter((e) => e.groupId === 2);
     expect(ar).toHaveLength(3);
     expect(ar.every((e) => e.fortId === 1)).toBe(true);
-    expect(buildAscent(1).spawns.enemies.filter((e) => e.groupId === 2)).toHaveLength(FORT_POST_ARCHERS ? 3 : 0);
+    expect(FORT_POST_ARCHERS).toBe(true);
+    expect(buildAscent(1, { postArchers: false }).spawns.enemies.filter((e) => e.groupId === 2)).toHaveLength(0);
   });
   it('the rules bite: the kick block moved, the north breach narrowed, a stair step gone, the vine bare, an archer without its fortId, the court short of the stockade, a fourth henchman', { timeout: 300_000 }, () => {
     const base = buildAscent(1, { postArchers: true });
@@ -47,6 +48,14 @@ describe("the King's ruined fort", () => {
     const vine = structuredClone(base);
     for (const s of vine.solids) if (s.tag === 'vine' && s.group === 101) s.climbable = false;
     expect(check(vine)).toMatch(/the vine on the gatehouse's south stub, leg 2 climbs with no climbable face/);
+    // a 2 × 2 m crate 2.6 m tall beside the west walk's landing: floor → crate → the archer's landing within his leap
+    const kr = structuredClone(base);
+    kr.solids.push({ id: 99961, box: box3(-19.5, 5.4, -135, -17.5, 8.6, -133), material: 'wood', tag: 'barricade', group: 101 });
+    expect(check(kr)).toMatch(/the King reaches an archer post .* by leaps of ≤ 3\.5 m/);
+    // the hall's walls knocked down: the court's open half loses its cover (the hide rule)
+    const h = structuredClone(base);
+    h.solids = h.solids.filter((s) => s.tag !== 'hall-wall');
+    expect(check(h)).toMatch(/of the court has no spot within 6 m hidden from two posts/);
     const fid = structuredClone(base);
     const a = fid.spawns.enemies.find((e) => e.groupId === 2)!;
     delete a.fortId;
@@ -61,8 +70,8 @@ describe("the King's ruined fort", () => {
     expect(check(short)).toMatch(/the courtyard's west edge stops 0\.40 m short of stockade \d+'s face/);
     // a fourth henchman (9dbd90d's standing one at (12, −131))
     const four = structuredClone(base);
-    const h = four.spawns.enemies.find((e) => e.groupId === 91 && !e.boss)!;
-    four.spawns.enemies.push({ ...h, id: 99971, pos: { x: 12, y: h.pos.y, z: -131 } });
+    const hm = four.spawns.enemies.find((e) => e.groupId === 91 && !e.boss)!;
+    four.spawns.enemies.push({ ...hm, id: 99971, pos: { x: 12, y: hm.pos.y, z: -131 } });
     expect(check(four)).toMatch(/4 starting henchmen \(his fight is tuned on 3\)/);
   });
 
@@ -81,9 +90,9 @@ describe("the King's ruined fort", () => {
     sp.spawns.enemies[0].pos = { x: (z1.min.x + z1.max.x) / 2, y: z1.min.y + 1, z: (z1.min.z + z1.max.z) / 2 };
     expect(shr(sp)).toMatch(/activation zone 1 holds enemy \d+'s spawn/);
     const off = structuredClone(base);
-    const z2 = off.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![0];
-    for (const v of [z2.min, z2.max]) v.z -= 30;
-    expect(shr(off)).toMatch(/activation zone 0 holds no point of the main line/);
+    // (every zone off the road: at least one must hold the main line)
+    for (const z2 of off.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones!) for (const v of [z2.min, z2.max]) v.x -= 200;
+    expect(shr(off)).toMatch(/activation zone 0, 1 holds no point of the main line \(at least one must\)/);
     // 9dbd90d's breach zone (its mouth only, x −6 … 2, z −123.2 … −114.8): the King sees a walker before he reaches it
     const old = structuredClone(base);
     const z3 = old.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![1];

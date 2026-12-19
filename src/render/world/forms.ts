@@ -38,10 +38,10 @@ const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#51627
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
 // World's CUT_WALL_GROUP: the slot and free cuts, not built run walls.
-const cut = '#978977', bankStone='#c5cbd0';
+const cut = '#978977', bankStone='#c5cbd0', weatheredBank='#c3c8c8';
 const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material==='rock';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -76,6 +76,17 @@ export function rockJoints(walls:readonly Solid[]) {
   // grade. Keep its authored foot unless it would share a bottom face;
   // sink only those flush joints (including legacy walls) below the sill.
   const courts=walls.filter(s=>s.tag==='temple-wall'||s.tag==='shrine-wall');
+  // The Empress perimeter still ends at the opening when the new gate
+  // stands over it. Recess the plaster end inside the stone cheek only.
+  for(const post of walls) if(post.tag==='gatehouse' && post.material==='stone') {
+    for(const wall of courts) if(wall.group===post.group && boxesOverlap(wall.box,post.box)) {
+      const {min,max}=fit.get(wall)?.box??wall.box;
+      if(min.x===post.box.min.x && max.x>post.box.max.x)
+        fit.set(wall,{...wall,box:{min:{...min,x:post.box.max.x-.18},max}});
+      else if(max.x===post.box.max.x && min.x<post.box.min.x)
+        fit.set(wall,{...wall,box:{min,max:{...max,x:post.box.min.x+.18}}});
+    }
+  }
   for(const post of walls) if(post.tag==='wall-post' && post.material==='stone') {
     const {min,max}=post.box;
     const sills=courts.filter(w=>boxesOverlap(post.box,w.box));
@@ -101,8 +112,10 @@ export function rockJoints(walls:readonly Solid[]) {
   }
   // A row of touching cylinders can have overlapping horizontal caps.
   // Seat alternate stones 6 mm lower, preserving each complete footprint.
+  // Terrain's banks need the same fit as Journey's stamped rocks. The
+  // production assembly need not assign a leg to a terrain cylinder.
   const settled:Solid[]=[];
-  for(const s of walls) if(s.tag==='cliff'&&s.shape==='cylinder') {
+  for(const s of walls) if((s.tag==='cliff'&&s.shape==='cylinder') || naturalRock(s)) {
     const {min:a,max:b}=s.box;
     const diameter=Math.min(b.x-a.x,b.z-a.z);
     const neighbors=settled.filter(({box:{min:c,max:d}})=>
@@ -377,11 +390,31 @@ export class Forms extends TollKit {
     }
     this.plasterRun=false;
     if (built) return;
-    // The grove crossing has a shallow exposed shoulder. Pond and range
-    // cylinders use the exact, vertical roundBoulder contact profile below.
-    if(s.tag==='stepping-stone' && s.shape==='cylinder' && s.group===1320) {
+    // Only shallow river treads have room for a flared, submerged apron.
+    // Deep landings and narrow slots keep the vertical contact profile.
+    const ford=s.leg===2 && w<=1.25 && d<=1.25 && h>.38 && h<1.7;
+    if(s.tag==='stepping-stone' && s.shape==='cylinder' && (s.group===1320||ford)) {
       const g=steppingStone(Math.min(w,d)/2,h,s.id);
       this.add(g,basalt,0,0,0,1,1,1);g.dispose();
+      return;
+    }
+    if(s.leg===2 && s.tag==='bridge' && s.material==='wood') {
+      // Warm replacement timbers on the brook and court crossings. Sink
+      // the pitch bed, but leave each board flush with the walking plane.
+      if(w>d) this.yaw=Math.PI/2;
+      const span=Math.max(w,d),width=Math.min(w,d),n=Math.ceil(span/.35),step=span/n;
+      const bed=h-.012;
+      this.box(ink,0,bed/2,0,width-.026,bed,span-.018);
+      for(let i=0;i<n;i++) {
+        const z=step*(i+.5)-span/2;
+        this.box(r.pick(boards),0,h-.041,z,width,.082,step-.015);
+        for(const side of [-1,1]) {
+          const pin=side*(width*.5-.153+r.range(-.016,.016));
+          this.add(log,ink,pin,h-.005,z,.032,.023,.032);
+        }
+      }
+      for(const side of [-1,1]) this.box(timber,side*(width*.5-.071),h*.38,0,.145,h*.71,span-.062);
+      this.yaw=0;
       return;
     }
     if(s.tag==='ford-paving') {
@@ -410,8 +443,8 @@ export class Forms extends TollKit {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
-        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius);
-        this.add(g,bankStone,0,0,0,1,1,1);g.dispose();
+        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,s.leg===2);
+        this.add(g,s.leg===2?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
         return;
       }
       // Stepping stones and parkour landings retain their full contact plane.
@@ -608,6 +641,73 @@ export class Forms extends TollKit {
     this.yaw=0;
   }
 
+  /** Broken, overgrown skyline on the runnable escarpment. Keep all soft
+   * growth on the crown or in the top fifth, well clear of the chalk. */
+  runCrest(s:Solid) {
+    const {min,max}=s.box, w=max.x-min.x, d=max.z-min.z;
+    const half=Math.min(w,d)*.5, span=Math.max(w,d), h=max.y-min.y;
+    const r=new Rng(s.id+481),growth=new Strokes(false,r);
+    this.origin.set((min.x+max.x)/2,max.y,(min.z+max.z)/2);
+    this.scale=1;this.yaw=w>d?0:Math.PI/2;
+    for(const side of [-1,1]) {
+      for(let t=.18;t<span;t+=r.range(1.72,4.1)) {
+        const x=span*.5-t, z=side*(half-.08), length=r.range(.48,1.27);
+        const root=new T.Vector3(x,-.024,z);
+        for(let j=0;j<6;j++) {
+          const at=root.clone();at.x-=length*j/6;
+          const mass=(1-j*.12)*r.range(.22,.46);
+          growth.pad(at,mass,mass*.68,mass*.94,moss,6);
+          if(j%2===0) {
+            const tip=at.clone().add(new T.Vector3(r.range(-.38,.29),r.range(.24,.61),r.range(-.34,.2)));
+            growth.blade(at,tip,j,.054,moss);
+          }
+        }
+        const drop=Math.min(.19*h,r.range(.39,1.91));
+        for(let j=1;j<=6;j++) {
+          const width=.27*(1-j*.12);
+          const tip=new T.Vector3(x+.17*Math.sin(j*1.41),-drop*j/6,side*(half+.065));
+          growth.ivy(root,tip,.41*j,width,moss);
+          root.copy(tip);
+        }
+      }
+    }
+    if(s.leg===3&&h>12) {
+      // The exposed end of the slot needs the same broken skyline as its
+      // cheeks. Rootlets follow the short end, never the long kick plane.
+      for(const end of [-1,1]) for(let i=0;i<5;i++) {
+        const x=span*.5*end,z=(i-2)*.39*half,drop=h*r.range(.23,.92);
+        let root=new T.Vector3(x-end*.04,-.03,z);
+        for(let j=1;j<=14;j++) {
+          const tip=new T.Vector3(x+end*r.range(.044,.09),-drop*j/14,z+.085*Math.sin(j*.9+i));
+          // Contiguous ribbons, not faceted stems with overlapping collars.
+          growth.ivy(root,tip,r.range(-.58,.58),.068-.003*j,'#524438');
+          if(r.chance(.68)) growth.ivy(root,tip,r.range(.86,1.94),.26-.011*j,moss);
+          root=tip;
+        }
+      }
+      // Isolated autumn sprays catch the light near the rim. They are
+      // welded with the crest, rather than streamed in with near detail.
+      for(const side of [-1,1]) for(let t=.4;t<span;t+=r.range(5,10)) {
+        const x=span*.5-t,y=-r.range(1.4,6.4);
+        const hue=r.pick(['#a84e1d','#9c3621','#bd752c']);
+        const branch=new T.Vector3(x,y,side*(half-.09));
+        for(let i=0;i<3;i++) {
+          const tip=branch.clone().add(new T.Vector3(r.range(-1.9,1.6),r.range(-.48,.98),side*r.range(.33,.94)));
+          growth.stem(branch,tip,.064,.015,'#382a22',5);
+          growth.pad(tip,.46,.23,.36,hue,7);
+          for(let j=0;j<5;j++) {
+            const tuft=tip.clone().add(new T.Vector3(.44*Math.sin(j*2.4),r.range(-.14,.18),.32*Math.cos(j*2.4)));
+            growth.pad(tuft,r.range(.17,.34),.12,.21,hue,5);
+          }
+        }
+      }
+    }
+    const g=growth.finish();
+    if(s.leg===3) g.setAttribute('patina',g.attributes.color);
+    this.add(g,moss,0,0,0,1,1,1);g.dispose();
+    this.yaw=0;
+  }
+
   /** Choose the wet lip and two exposed ends, not a collar per solid. */
   outcropDetail(patch:readonly Solid[],field:Heightfield,pass:'bank'|'chips'|'all'='all') {
     const selected=new Set<Solid>();
@@ -635,6 +735,28 @@ export class Forms extends TollKit {
     const f=new Strokes(false,r);
     this.origin.set(0,0,0);this.yaw=0;this.scale=1;
     const phase=r.range(0,6.28);
+    if(s.leg===2 && naturalRock(s) && radius>.72) {
+      // Uneven mats spilling off two shoulders, not a concentric ring.
+      // The common radial clamp below also clips the hanging leaf tips.
+      const at=(angle:number,distance:number,y:number)=>new T.Vector3(cx+distance*Math.sin(angle),y,cz+distance*Math.cos(angle));
+      for(const side of [phase,phase+2.64]) {
+        for(let i=-2;i<=2;i++) {
+          const size=1-.33*Math.abs(i),a=side+i*.27/radius;
+          const drop=Math.min((max.y-min.y)*.62,r.range(1.14,2.62))*size;
+          const root=at(a,radius-.21,max.y-.028);
+          f.pad(root,.35*size,.21*size,.35*size,moss,7);
+          const blade=at(a+r.range(-.2,.2),radius-.09,max.y+r.range(.22,.54)*size);
+          f.blade(root,blade,a,.069,moss);
+          for(let j=0;j<=6;j++) {
+            const t=j/6,angle=a+.28*Math.sin(j*.64)/radius,width=.24*(1-t*.62)*size;
+            const tip=at(angle,radius-.015,max.y-.077-drop*t);
+            f.ivy(root,tip,angle,width,moss);
+            if(j<5) f.pad(tip,width,width*1.34,width,moss,5);
+            root.copy(tip);
+          }
+        }
+      }
+    }
     // Two thin colonies on the stone, not a raised ring. pad() varies its
     // radial tips by up to 1.2x. Reserve that whole footprint plus a rim.
     for(const offset of [0,r.range(1.7,3.9)]) {
