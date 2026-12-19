@@ -42,6 +42,8 @@ interface FortVolley {
   members: Set<ArcherActor>;
   lastAt: number;
   lastBy: number | null;
+  /** Whether the fort's boss was engaged when this record last looked (the reconcile / clear transitions). */
+  engaged: boolean;
   /** Each member's last release while the boss was engaged (the rotation: the longest-waiting post goes first). */
   turn: Map<number, number>;
 }
@@ -50,7 +52,7 @@ function volleyOf(phys: object, fortId: number): FortVolley {
   let m = VOLLEYS.get(phys);
   if (!m) VOLLEYS.set(phys, (m = new Map()));
   let v = m.get(fortId);
-  if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, turn: new Map() }));
+  if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, engaged: false, turn: new Map() }));
   return v;
 }
 
@@ -385,7 +387,9 @@ export class ArcherActor implements EnemyActor {
   /** Shots loosed (tests). */
   shotsFired = 0;
   /** Draws aborted, by reason (tests / debug). */
-  readonly aborts: Record<'sight' | 'hit' | 'friendly' | 'blocked' | 'spacing' | 'lost' | 'hold' | 'duel', number> = { sight: 0, hit: 0, friendly: 0, blocked: 0, spacing: 0, lost: 0, hold: 0, duel: 0 };
+  readonly aborts: Record<'sight' | 'hit' | 'friendly' | 'blocked' | 'spacing' | 'lost' | 'hold' | 'duel' | 'volley', number> = { sight: 0, hit: 0, friendly: 0, blocked: 0, spacing: 0, lost: 0, hold: 0, duel: 0, volley: 0 };
+  /** FORT VOLLEY: when this archer's current (or last) draw started (sim s). */
+  private drawAt = -Infinity;
 
   // reactions / death
   private react: React = 'none';
@@ -974,7 +978,10 @@ export class ArcherActor implements EnemyActor {
       this.supportY = this.pos.y;
       this.phys = ctx.physics;
     }
-    if (this.fortId !== undefined) volleyOf(ctx.physics, this.fortId).members.add(this);
+    if (this.fortId !== undefined) {
+      volleyOf(ctx.physics, this.fortId).members.add(this);
+      this.reconcileVolley(ctx);
+    }
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
       this.book = shotBookFor(this.squad);
@@ -1636,6 +1643,7 @@ export class ArcherActor implements EnemyActor {
     book.reserve(this.id, win.from, win.to);
     this.land('draw', win.from, win.to);
     this.shot = 'draw';
+    this.drawAt = ctx.time;
     this.shotT = 0;
     this.unseenInDraw = 0;
     this.locked = null;
@@ -1937,8 +1945,7 @@ export class ArcherActor implements EnemyActor {
   /**
    * FORT VOLLEY — while the fort's boss is engaged: (a) one draw at a time per fort — none while another archer of the
    * fort is drawing, nor within ARCHER_AI.fortVolleyGap of the fort's last release; (b) the turn rotates — an archer
-   * waits while another living archer of the fort that sees the player and is free to draw has waited longer since its
-   * own last release (for at most two gaps of fort silence). Not engaged (the approach, after
+   * waits while another archer of the fort that CAN START A DRAW NOW has waited longer since its own last release. Not engaged (the approach, after
    * his fall): no limit. No fortId: never.
    */
   private fortVolleyBlocks(ctx: SimContext): boolean {
@@ -1947,14 +1954,47 @@ export class ArcherActor implements EnemyActor {
     if (this.inBossDuel(ctx)) return true;
     if (ctx.time - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return true;
     for (const m of v.members) if (m !== this && m.alive() && m.shot === 'draw') return true;
-    // (b) THE TURN ROTATES: another post that sees him, is free to draw and has waited longer goes first — unless the fort
-    // has been silent for two gaps (a post that sees him but cannot shoot never stalls the others)
-    if (ctx.time - v.lastAt < 2 * ARCHER_AI.fortVolleyGap) {
-      const mine = v.turn.get(this.id) ?? -Infinity;
-      for (const m of v.members)
-        if (m !== this && m.alive() && m.seen && m.react === 'none' && m.shot === 'none' && m.cooldown <= 0 && (v.turn.get(m.id) ?? -Infinity) < mine) return true;
-    }
+    // (b) THE TURN ROTATES among the posts that CAN START A DRAW NOW: one of them that has waited longer goes first; a
+    // post that cannot start (out of range, held, in the duel radius, jabbing or backing off, its own arrow up) never
+    // holds or consumes the turn
+    const mine = v.turn.get(this.id) ?? -Infinity;
+    for (const m of v.members) if (m !== this && (v.turn.get(m.id) ?? -Infinity) < mine && m.canStartDrawNow(ctx)) return true;
     return false;
+  }
+
+  /** FORT VOLLEY: could this archer start a draw at the player on this step (the volley's own limits aside)? Alive and
+   *  alert, sees him, within maxRange of the bow, not held, the player outside the duel radius, free (no reaction, no
+   *  shot, no cooldown, no arrow of its own up, not backing off), on its feet. */
+  private canStartDrawNow(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p || !p.alive() || !this.alive() || this.aware !== 'alert' || !this.seen) return false;
+    if (this.react !== 'none' || this.shot !== 'none' || this.cooldown > 0 || this.landing || this.fleeing || !this.grounded) return false;
+    const c = chestOf(p);
+    if (dist3(this.bowAt(this.pos, yawToward(this.pos, p.pos)), c) > ARCHER.maxRange) return false;
+    return !this.bossHolds(ctx) && !this.inBossDuel(ctx);
+  }
+
+  /**
+   * FORT VOLLEY — the engagement's edges, once per step per fort (whichever of its archers updates first): on the step
+   * its boss ENGAGES at most one draw under way survives (the earliest started; the others are dropped, abort
+   * 'volley'); on the step he dies, disengages or resets the fort's record is cleared, so the next engagement starts
+   * clean (no wait on the old fight's last release).
+   */
+  private reconcileVolley(ctx: SimContext): void {
+    if (this.fortId === undefined) return;
+    const v = volleyOf(ctx.physics, this.fortId);
+    const engaged = this.fortBossEngaged(ctx);
+    if (engaged === v.engaged) return;
+    v.engaged = engaged;
+    if (engaged) {
+      let keep: ArcherActor | null = null;
+      for (const m of v.members) if (m.alive() && m.shot === 'draw' && (!keep || m.drawAt < keep.drawAt)) keep = m;
+      for (const m of v.members) if (m !== keep && m.alive() && m.shot === 'draw') m.abortShot('volley');
+    } else {
+      v.lastAt = -Infinity;
+      v.lastBy = null;
+      v.turn.clear();
+    }
   }
 
   private abortShot(reason: keyof ArcherActor['aborts']): void {
