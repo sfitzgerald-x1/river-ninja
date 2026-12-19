@@ -8,6 +8,7 @@ import { ascent1ADraft } from './relief.draft';
 const ASCENT = ascent1ADraft();
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
+import { wedgeCells } from './relief';
 import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
   sheerFaces,
   terrainRibs, AIR_MARGIN, ascentBiome, plantUndergrowth, templeEdge, GRADE, GRADE_WALKS } from './relief';
@@ -39,6 +40,23 @@ describe('the ascent relief', () => {
       const p = buildAscentPreview(ASCENT, seed);
       const lv = p.level;
       const hf = new Heightfield(lv.terrain);
+      // THE BANDIT KING'S CAMP (lead 88a18baa): his pad dead flat, and the east bank he teeters on a 2.5–3 m drop to the
+      // wading reach all along it (z −156 … −126)
+      {
+        const a1 = ASCENT.stops.find((s) => s.boss === 'banditKing')!;
+        const P = a1.pad!;
+        let dev = 0;
+        for (let z = P.z0; z <= P.z1; z += 1) for (let x = P.x0; x <= P.x1; x += 1) dev = Math.max(dev, Math.abs(hf.height(x, z) - a1.y));
+        expect(dev, 'the camp pad is flat').toBeLessThan(0.05);
+        for (let z = -156; z <= -126; z += 2) {
+          const d = hf.height(16, z) - hf.height(18, z);
+          expect(d, `the camp's east bank at z ${z}`).toBeGreaterThanOrEqual(2.5);
+          expect(d, `the camp's east bank at z ${z}`).toBeLessThanOrEqual(3.05);
+        }
+        // the wedge report (a body that slid there can neither slide on nor walk away; the real motor judges each)
+        const w = wedgeCells(lv);
+        console.log(`WEDGES seed ${seed}: ${w.length}${w.length ? ' — ' + w.map((q) => `(${q.x}, ${q.z}) ${q.y.toFixed(1)} m ${q.slope.toFixed(0)}°`).join(' | ') : ''}`);
+      }
       // the level is valid
       // (SET ASIDE until the shared TREE metrics follow the user's direction C — "climbing them is not important": the
       // world's trunk rules still want climbable trunks up to the crown; the preview's trunks are plain 2.5–3.5 m

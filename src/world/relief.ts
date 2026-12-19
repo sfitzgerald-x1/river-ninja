@@ -9,6 +9,7 @@
 // to the lower end of a close-quarters lane there: the lane becomes a cut) and to where the river crosses it (a fall).
 // Only the path corridors cut through the bands: off the path the terrain between two arena shelves cannot be climbed.
 import type { LegId, Level, River, Solid, TerrainData } from '../core/contract';
+import { MAX_WALK_SLOPE_DEG } from '../core/contract';
 import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
@@ -7439,3 +7440,57 @@ export function dryEdges(tc: TerrainComposer, water: readonly River[], falls: re
   });
   return n;
 }
+
+/**
+ * WEDGES (lead 88a18baa — a chasing henchman and a test player stuck at a steep toe): grid cells where a body that slid
+ * there can neither slide on nor walk away — steeper than the walk limit (either triangle), a sink (no neighbour's lowest
+ * corner lower by > 5 cm), walled by ≥ 2 steeper side neighbours rising from it, with no walkable cell among its eight
+ * neighbours, and not in water (water is its own way out). A report: the real motor is the judge of any it lists.
+ */
+export function wedgeCells(level: Level, walkDeg = MAX_WALK_SLOPE_DEG): { x: number; z: number; y: number; slope: number }[] {
+  const t = level.terrain;
+  const C = t.cols;
+  const R = t.rows;
+  const cs = t.cellSize;
+  const H = t.heights;
+  const v = (c: number, r: number) => H[r * C + c];
+  const slope = new Float32Array((C - 1) * (R - 1));
+  const lo = new Float32Array((C - 1) * (R - 1));
+  for (let r = 0; r < R - 1; r++)
+    for (let c = 0; c < C - 1; c++) {
+      const a = v(c, r);
+      const b = v(c + 1, r);
+      const d = v(c, r + 1);
+      const e = v(c + 1, r + 1);
+      const g1 = Math.hypot((b - a) / cs, (d - a) / cs);
+      const g2 = Math.hypot((e - d) / cs, (e - b) / cs);
+      slope[r * (C - 1) + c] = (Math.atan(Math.max(g1, g2)) * 180) / Math.PI;
+      lo[r * (C - 1) + c] = Math.min(a, b, d, e);
+    }
+  const water = level.rivers.map((rv) => new RiverIndex(rv));
+  const wet = (x: number, z: number) => water.some((ix) => { const k = ix.sample(x, z); return !!k && k.dist <= k.halfWidth; });
+  const out: { x: number; z: number; y: number; slope: number }[] = [];
+  for (let r = 1; r < R - 2; r++)
+    for (let c = 1; c < C - 2; c++) {
+      const k = r * (C - 1) + c;
+      if (slope[k] <= walkDeg) continue;
+      let walkN = false;
+      let sink = true;
+      let walls = 0;
+      for (let dr = -1; dr <= 1; dr++)
+        for (let dc = -1; dc <= 1; dc++) {
+          if (!dr && !dc) continue;
+          const kk = (r + dr) * (C - 1) + (c + dc);
+          if (slope[kk] <= walkDeg) walkN = true;
+          if (lo[kk] < lo[k] - 0.05) sink = false;
+          if ((!dr || !dc) && slope[kk] > walkDeg && lo[kk] > lo[k]) walls++;
+        }
+      if (walkN || !sink || walls < 2) continue;
+      const x = t.originX + (c + 0.5) * cs;
+      const z = t.originZ + (r + 0.5) * cs;
+      if (wet(x, z)) continue;
+      out.push({ x, z, y: lo[k], slope: slope[k] });
+    }
+  return out;
+}
+
