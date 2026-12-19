@@ -12,7 +12,7 @@ import { SHOGUN_MASTER as M } from '../../shared/tuning';
 import { fireLeavesPath } from '../../shared/firepath';
 import { MASTER_AI, type ShogunMaster } from './master';
 import { motionStats } from './motion';
-import { at, engage, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone, type World } from './testkit';
+import { at, engage, pastEngageBeat, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone, type World } from './testkit';
 
 const steps = (s: number) => Math.round(s / FIXED_DT);
 const until = (w: World, pred: () => boolean, max = 6) => {
@@ -116,7 +116,9 @@ describe('M2 motion', () => {
   });
   it('S-b: two light hits at the start of a feint → the counter ENDS the feint (no frame with feint and a tell together)', () => {
     const w = engaged(at(0, 0, 3.2));
-    const m = w.master as unknown as { feintStart: number; feintUntil: number; feintNext: number };
+    pastEngageBeat(w); // (SHOGUN-PRESENCE B: after the engage beat)
+    const m = w.master as unknown as { feintStart: number; feintUntil: number; feintNext: number; cooldown: number };
+    m.cooldown = 1; // (between attacks: the old fixture ran inside the engage cooldown, which the beat replaces)
     w.step();
     m.feintStart = w.sim.time;
     m.feintUntil = w.sim.time + MASTER_AI.feintTime;
@@ -329,7 +331,9 @@ describe('Sol review of 1592658', () => {
 describe('M2.1 view hints', () => {
   // contract: turnDir is ACTOR-RELATIVE (-1 = toward his own left, +1 = toward his own right). He spawns at (0, 0, 6) facing
   // −Z (yaw π): his right is +X (rightFromYaw), his left −X.
-  for (const [side, x, want] of [['left', -2.6, -1], ['right', 2.6, 1]] as const) {
+  // (SHOGUN-PRESENCE B: the player stands in the middle of his stalk band, 4.2 m to his side, so he PIVOTS there; at
+  // 2.6 m he backs away while turning — the complement below pins that no pivot hint is published on the move)
+  for (const [side, x, want] of [['left', -4.2, -1], ['right', 4.2, 1]] as const) {
     it(`turning toward his own ${side} reports turnDir ${want}`, () => {
       const w = engaged(at(x, 0, 6));
       let first = 0;
@@ -340,6 +344,28 @@ describe('M2.1 view hints', () => {
       expect(first).toBe(want);
     });
   }
+  it('turning while he BACKS AWAY (the player 2.6 m to his side, inside his stalk band) publishes NO pivot hint while he moves', () => {
+    for (const side of [-1, 1]) {
+      // after the engage beat (he pivots in place to face the player there), the player steps 2.6 m to his side
+      const w = engaged(at(0, 0, 6 - 3.5));
+      for (let i = 0; i < steps(MASTER_AI.engageBeat + 0.05); i++) w.step();
+      const v0 = w.master.view();
+      const r = { x: Math.cos(v0.yaw), z: -Math.sin(v0.yaw) }; // his right (rightFromYaw)
+      w.player.pos.x = v0.pos.x + r.x * 2.6 * side;
+      w.player.pos.z = v0.pos.z + r.z * 2.6 * side;
+      let pivots = 0;
+      let moved = 0;
+      for (let i = 0; i < steps(0.6); i++) {
+        w.step();
+        const v = w.master.view();
+        const moving = Math.hypot(v.vel.x, v.vel.z) >= 0.4;
+        if (moving) moved++;
+        if (moving && v.turnDir) pivots++; // (a tick or two of pivot before he picks up speed is a real pivot)
+      }
+      expect(moved).toBeGreaterThan(0); // he is on the move…
+      expect(pivots).toBe(0); // …and while he moves the pivot-in-place hint stays silent (Characters turns him from his displacement)
+    }
+  });
 });
 
 describe('M2.1 pressure', () => {
