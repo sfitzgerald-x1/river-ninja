@@ -1,0 +1,250 @@
+// Off-screen attack warnings. An enemy's wind-up is drawn in the world (the tell stroke), so one that starts behind the
+// camera or past the screen's edge is invisible: the Shogun's echoes and his shadow-step cut, the Ronin's teleport cut
+// and phantoms, an archer behind you. While an `enemyTelegraph` is live and its source is off screen, a small brush
+// chevron sits on an ellipse inside the screen's edge, pointing toward it in the attack's colour, and fades as the
+// tell ends. Nothing is drawn while the source is on screen.
+//
+// - Live: the tell lasts while the attacker's view still shows it (`telegraph`), so an attack a hit cancels clears at
+//   once (even between updates: no mark is ever raised), and a committed one (mechanics keep `telegraph` set) stays to
+//   its blow. Only an attacker with no view at all falls back to the event's duration. The source is the attacker's live position (it follows a teleport).
+// - Bearing: on the ground, relative to the camera's heading, so pitching the camera never turns "behind" into
+//   "above". Behind is the bottom edge, ahead the top, left and right the sides.
+// - Feints: no mark for an attacker with several exits open (it would single out the real one), like its tell.
+// - Clutter: marks within MERGE_ANGLE merge (a doubled chevron); at most MAX_MARKS show (the most urgent).
+// - Clearance: each mark's PAINTED extent (its halo) keeps clear of the HUD's corners and the boss bar (the ellipse),
+//   of the touch buttons (their live DOM rectangles, re-read twice a second) and of the player's own silhouette;
+//   a mark that would touch one slides along the ellipse to the nearest free spot.
+// No audio system exists yet, so there is no positional sound.
+import * as T from 'three';
+import type { CharacterView, GameEvents } from '../../core/contract';
+import type { EventBus } from '../../core/events';
+import { clamp } from '../../core/math';
+import { PALETTE as P } from '../../core/palette';
+
+type Ctx = CanvasRenderingContext2D;
+type Kind = GameEvents['enemyTelegraph']['kind'];
+
+const TELLS = 8;
+export const MAX_MARKS = 4;
+export const MERGE_ANGLE = 0.42;
+const FADE_IN = 0.08;
+/** Fade after the attacker's view drops the tell (the blow, or a cancel), and after a timed tell runs out. */
+export const END_FADE = 0.16;
+export const EXPIRE_FADE = 0.3;
+const CHEST = 1.2;
+const RECTS = 24;
+
+interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean }
+
+/** The mark's chevron size (px) for a screen. */
+export const markSize = (w: number, h: number) => clamp(Math.min(w, h) * 0.036, 13, 22);
+// The painter's geometry, in units of the size: the chevron's back corners and tip, how much it grows with urgency,
+// the halo's width, the second chevron's step for a merged mark, and the ink drop behind.
+const BACK = 0.62, HALF = 0.72, TIP = 0.42, GROW = 0.25, HALO = 0.86, STEP = 0.62, DROP = 0.95, DROP_R = 0.16, DROP_GROW = 0.14;
+/** The farthest any painted pixel of a mark reaches from its centre (px): at full urgency, for one or a doubled
+ *  chevron. Computed from the painter's own geometry, so clearance tests the real halo. */
+export function markReach(s: number, count = 2) {
+  const g = 1 + GROW, n = Math.min(Math.max(count, 1), 2), halo = (HALO / 2) * s;
+  let r = 0;
+  for (let j = 0; j < n; j++) {
+    const o = -j * STEP;
+    r = Math.max(r, Math.hypot(o - BACK * g, HALF * g) * s + halo, Math.abs(o + TIP * g) * s + halo);
+  }
+  return Math.max(r, (DROP + STEP * (n - 1) + DROP_R + DROP_GROW) * s);
+}
+/** Which views publish their wind-up (`telegraph`): every enemy view type (every ninja class, every boss, the legacy
+ *  shogun included). Only a tell whose actor has no view at all runs on the event's duration. */
+const publishes = (a: CharacterView) => a.kind === 'ninja' || a.kind === 'shogun';
+
+/** The ellipse the marks sit on: inside the screen's edge by the mark's own painted reach, clear of the HUD's top
+ *  corners (health, dials, timer) and the boss bar at the foot. */
+export function markEllipse(w: number, h: number) {
+  const r = markReach(markSize(w, h), 2);
+  const side = Math.max(14, w * 0.03) + r, top = Math.max(92, h * 0.15) + r * 0.5, bottom = Math.max(70, h * 0.13) + r;
+  return { cx: w / 2, cy: (top + (h - bottom)) / 2, rx: Math.max(30, w / 2 - side), ry: Math.max(30, (h - bottom - top) / 2) };
+}
+
+const colour = (k: Kind) => (k === 'sweep' || k === 'slam' || k === 'thrust' ? P.gold : k === 'fire' ? '#e8481c' : P.enemyRed);
+
+export class OffscreenTells {
+  private tells: Tell[] = Array.from({ length: TELLS }, () => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash' as Kind, age: 0, duration: 0, seen: false, ended: -1, checked: false }));
+  /** This frame's marks; read by tests. */
+  readonly marks = Array.from({ length: MAX_MARKS }, () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string }));
+  shown = 0;
+  /** Rectangles the marks keep clear of (x0, y0, x1, y1): the touch buttons (DOM), then the player's silhouette. */
+  private rects = new Float32Array(RECTS * 4);
+  private domRects = 0;
+  private domAge = Infinity;
+  /** Reads the touch buttons' rectangles; replaceable in tests. Returns how many it wrote. */
+  readButtons: (out: Float32Array, max: number) => number = readTouchButtons;
+  /** An attacker whose mark must not show: mid-feint (several exits open), a mark would single out the real one. */
+  hidden: (id: number) => boolean = () => false;
+  private v = new T.Vector3();
+  private fwd = new T.Vector3();
+
+  attach(bus: EventBus<GameEvents>) {
+    const drop = (id: number) => { for (const t of this.tells) if (t.live && t.id === id) t.live = false; };
+    return [
+      bus.on('enemyTelegraph', e => {
+        let slot = this.tells.find(t => t.live && t.id === e.enemyId);
+        if (!slot) slot = this.tells.find(t => !t.live);
+        if (!slot) { slot = this.tells[0]; for (const t of this.tells) if (t.age > slot.age) slot = t; }
+        slot.live = true; slot.id = e.enemyId; slot.kind = e.kind; slot.age = 0; slot.duration = Math.max(0.05, e.duration);
+        slot.seen = false; slot.ended = -1; slot.checked = false;
+        slot.x = e.pos.x; slot.y = e.pos.y; slot.z = e.pos.z;
+      }),
+      bus.on('hit', e => { if (e.killed) drop(e.targetId); }),
+      bus.on('assassinate', e => drop(e.targetId)),
+      bus.on('playerDied', () => this.clear()),
+      bus.on('playerRespawn', () => this.clear()),
+      bus.on('runStart', () => this.clear()),
+      bus.on('runEnd', () => this.clear()),
+    ];
+  }
+
+  clear() { for (const t of this.tells) t.live = false; this.shown = 0; }
+
+  /** Advance on sim time with this frame's views (the attacker's live tell state and position). */
+  update(simDt: number, views: readonly CharacterView[]) {
+    for (const t of this.tells) {
+      if (!t.live) continue;
+      let a: CharacterView | undefined;
+      for (let i = 0; i < views.length; i++) if (views[i].id === t.id) { a = views[i]; break; }
+      if (a) {
+        if (a.hp <= 0) { t.live = false; continue; }
+        t.x = a.pos.x; t.y = a.pos.y; t.z = a.pos.z;
+      }
+      if (t.ended >= 0) {
+        if ((t.ended += simDt) > (t.seen ? END_FADE : EXPIRE_FADE)) t.live = false;
+        continue;
+      }
+      t.age += simDt;
+      if (a && publishes(a)) {
+        if (a.telegraph) t.seen = true;
+        // Cancelled before any frame showed it (a hit between updates): it never gets a mark.
+        else if (!t.seen) { t.live = false; continue; }
+        // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`.
+        else t.ended = simDt;
+      } else if (t.age >= t.duration) {
+        // A view that never publishes its wind-up (or no view): the event's own duration, fading from when it ran out.
+        t.ended = t.age - t.duration;
+      }
+      t.checked = true;
+    }
+  }
+
+  /** Decide this frame's marks (no drawing). */
+  layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined) {
+    this.shown = 0;
+    if (!player || player.hp <= 0) return;
+    const v = this.v;
+    // Camera heading on the ground (pitch-free): forward, and its right.
+    camera.getWorldDirection(this.fwd); this.fwd.y = 0;
+    if (this.fwd.lengthSq() < 1e-8) this.fwd.set(0, 0, -1);
+    this.fwd.normalize();
+    const fx = this.fwd.x, fz = this.fwd.z, rx = -fz, rz = fx;
+    const { cx, cy, rx: ex, ry: ey } = markEllipse(w, h);
+    for (const t of this.tells) {
+      if (!t.live || !t.checked || this.hidden(t.id)) continue;
+      v.set(t.x, t.y + CHEST, t.z).project(camera);
+      if (v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1) continue; // on screen: its own tell shows it
+      const dx = t.x - player.pos.x, dz = t.z - player.pos.z;
+      const side = dx * rx + dz * rz, ahead = dx * fx + dz * fz;
+      const angle = side * side + ahead * ahead < 1e-6 ? Math.PI / 2 : Math.atan2(-ahead, side);
+      const fadeIn = clamp(t.age / FADE_IN, 0, 1);
+      const fadeOut = t.ended < 0 ? 1 : 1 - clamp(t.ended / (t.seen ? END_FADE : EXPIRE_FADE), 0, 1);
+      const alpha = fadeIn * fadeOut, urgency = clamp(t.age / t.duration, 0, 1);
+      if (alpha <= 0) continue;
+      let m = -1;
+      for (let i = 0; i < this.shown; i++) {
+        let d = Math.abs(this.marks[i].angle - angle); if (d > Math.PI) d = 2 * Math.PI - d;
+        if (d < MERGE_ANGLE) { m = i; break; }
+      }
+      if (m >= 0) {
+        const k = this.marks[m];
+        k.count++; k.alpha = Math.max(k.alpha, alpha);
+        if (urgency > k.urgency) { k.urgency = urgency; k.color = colour(t.kind); }
+        continue;
+      }
+      if (this.shown < MAX_MARKS) m = this.shown++;
+      else {
+        m = 0;
+        for (let i = 1; i < MAX_MARKS; i++) if (this.marks[i].urgency < this.marks[m].urgency) m = i;
+        if (this.marks[m].urgency >= urgency) continue;
+      }
+      const k = this.marks[m];
+      k.angle = angle; k.alpha = alpha; k.urgency = urgency; k.count = 1; k.color = colour(t.kind);
+    }
+    if (!this.shown) return;
+    // What to keep clear of: the touch buttons (re-read twice a second) and the player's silhouette on screen.
+    let n = this.domRects;
+    const rects = this.rects;
+    v.set(player.pos.x, player.pos.y, player.pos.z).project(camera);
+    const fx0 = (v.x + 1) / 2 * w, fy0 = (1 - v.y) / 2 * h, front = v.z < 1;
+    v.set(player.pos.x, player.pos.y + (player.height ?? 1.75), player.pos.z).project(camera);
+    if (front && v.z < 1 && n < RECTS) {
+      const hx = (v.x + 1) / 2 * w, hy = (1 - v.y) / 2 * h, half = Math.max(18, Math.abs(fy0 - hy) * 0.32);
+      rects[n * 4] = Math.min(fx0, hx) - half; rects[n * 4 + 1] = Math.min(fy0, hy) - 6;
+      rects[n * 4 + 2] = Math.max(fx0, hx) + half; rects[n * 4 + 3] = Math.max(fy0, hy) + 6; n++;
+    }
+    for (let i = 0; i < this.shown; i++) {
+      const k = this.marks[i];
+      const reach = markReach(markSize(w, h), k.count);
+      // The nearest free spot along the ellipse (the mark's own bearing first, then either side of it).
+      let best = k.angle;
+      for (let step = 0; step <= 126; step++) {
+        const a = k.angle + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.05;
+        if (!blocked(cx + Math.cos(a) * ex, cy + Math.sin(a) * ey, reach, rects, n)) { best = a; break; }
+      }
+      k.x = cx + Math.cos(best) * ex; k.y = cy + Math.sin(best) * ey;
+    }
+  }
+
+  draw(c: Ctx, w: number, h: number, time: number, camera: T.Camera, player: CharacterView | undefined, dt: number) {
+    if ((this.domAge += dt) >= 0.5) { this.domAge = 0; this.domRects = this.readButtons(this.rects, RECTS - 1); }
+    this.layout(w, h, camera, player);
+    if (!this.shown) return;
+    const s = markSize(w, h);
+    c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
+    for (let i = 0; i < this.shown; i++) {
+      const k = this.marks[i];
+      const pulse = 0.78 + 0.22 * Math.sin(time * (7 + 11 * k.urgency));
+      c.save(); c.translate(k.x, k.y); c.rotate(k.angle);
+      const n = Math.min(k.count, 2), g = 1 + k.urgency * GROW;
+      for (let j = 0; j < n; j++) {
+        // A merged mark's second chevron sits inward of the first.
+        const o = -j * s * STEP;
+        c.beginPath(); c.moveTo(o - s * BACK * g, -s * HALF * g); c.lineTo(o + s * TIP * g, 0); c.lineTo(o - s * BACK * g, s * HALF * g);
+        c.globalAlpha = k.alpha * pulse * 0.75; c.strokeStyle = P.paper; c.lineWidth = s * HALO; c.stroke();
+        c.globalAlpha = k.alpha * pulse; c.strokeStyle = P.ink; c.lineWidth = s * 0.5; c.stroke();
+        c.strokeStyle = k.color; c.lineWidth = s * 0.24; c.stroke();
+      }
+      c.beginPath(); c.arc(-s * (DROP + STEP * (n - 1)), 0, s * (DROP_R + DROP_GROW * k.urgency), 0, Math.PI * 2);
+      c.fillStyle = P.ink; c.fill();
+      c.restore();
+    }
+    c.restore();
+  }
+}
+
+function blocked(x: number, y: number, r: number, rects: Float32Array, n: number) {
+  for (let i = 0; i < n; i++) {
+    const x0 = rects[i * 4], y0 = rects[i * 4 + 1], x1 = rects[i * 4 + 2], y1 = rects[i * 4 + 3];
+    const qx = Math.max(x0, Math.min(x, x1)), qy = Math.max(y0, Math.min(y, y1));
+    if ((x - qx) ** 2 + (y - qy) ** 2 < r * r) return true;
+  }
+  return false;
+}
+
+/** The touch layer's buttons and hint, as rectangles in CSS px (zero-size ones, hidden, are skipped). */
+function readTouchButtons(out: Float32Array, max: number) {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return 0;
+  let n = 0;
+  const nodes = document.querySelectorAll('.rn-touch button, .rn-touch .touch-hint, .rn-touch-pause');
+  for (let i = 0; i < nodes.length && n < max; i++) {
+    const b = nodes[i].getBoundingClientRect();
+    if (b.width < 1 || b.height < 1) continue;
+    out[n * 4] = b.left - 4; out[n * 4 + 1] = b.top - 4; out[n * 4 + 2] = b.right + 4; out[n * 4 + 3] = b.bottom + 4; n++;
+  }
+  return n;
+}

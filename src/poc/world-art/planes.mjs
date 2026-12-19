@@ -72,7 +72,9 @@ function scan({name,geo},bins,bad) {
       // plane constant: tilted planes can straddle quantization boundaries.
       const axis=normal.map(Math.abs).indexOf(Math.max(...normal.map(Math.abs)));
       const u=(axis+1)%3,v=(axis+2)%3;
-      for(let x=Math.floor(lo[u]/4);x<=Math.floor(hi[u]/4);x++) for(let y=Math.floor(lo[v]/4);y<=Math.floor(hi[v]/4);y++) {
+      // One-metre cells keep the many sub-metre masonry facets and their
+      // neighbours local without changing the plane or area tolerances.
+      for(let x=Math.floor(lo[u]);x<=Math.floor(hi[u]);x++) for(let y=Math.floor(lo[v]);y<=Math.floor(hi[v]);y++) {
         const key=`${axis}:${x}:${y}`;
         if(!bins.has(key)) bins.set(key,[]);
         const bin=bins.get(key);

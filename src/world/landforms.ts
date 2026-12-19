@@ -1105,7 +1105,7 @@ function placeRocks(b: LevelBuilder, ctx: LandformCtx, opts: LandformOptions = {
 
   prof('r:risers', t0);
   // --- river: stepping-stone crossings and rapids rocks
-  if (!opts.noStones) riverRocks(P, st, ctx.river, rng, features, lines);
+  if (!opts.noStones) riverRocks(P, st, ctx.river, rng, features, lines, !!opts.noRapids);
 
   prof('r:river', t0);
   // --- boulder fields laid out as flow lines (vault, jump, climb)
@@ -1446,7 +1446,7 @@ function clearTrees(b: LevelBuilder, boxes: Box3[], gap: number): void {
 /** Trunk ids the last placeRocks took out (diagnostics). */
 const CLEARED: number[] = [];
 
-function riverRocks(P: RockPlacer, st: State, river: River, rng: Rng, features: LandformFeature[], lines: FlowLine[]): void {
+function riverRocks(P: RockPlacer, st: State, river: River, rng: Rng, features: LandformFeature[], lines: FlowLine[], noRapids = false): void {
   const crossings_ = P.sites.filter((s) => s.kind === 'crossing');
   const idx = new RiverIndex(river);
   const hf = P.hf;
@@ -1507,7 +1507,7 @@ function riverRocks(P: RockPlacer, st: State, river: River, rng: Rng, features: 
   // rapids rocks in the riffles
   let rapids = 0;
   let shown = 0;
-  for (let k = 0; k + 1 < p.length && P.count < ROCK_BUDGET - 60; k++) {
+  for (let k = 0; k + 1 < p.length && P.count < ROCK_BUDGET - 60 && !noRapids; k++) {
     if (!calm(k)) continue;
     const segLen = cum[k + 1] - cum[k];
     for (let s = 2; s < segLen; s += 3.5) {
@@ -1636,6 +1636,9 @@ export interface LandformOptions {
   dense?: boolean;
   /** Skip the river stones (stepping stones, rapids rocks). */
   noStones?: boolean;
+  /** Skip only the rapids rocks (rocks standing up in the riffles: a water-runner mantles onto them — the ascent's water
+   *  is runnable everywhere; the stepping stones stay). */
+  noRapids?: boolean;
   /** Skip the flat breakers (lone boulders dropped into flat meadows: they read as concrete blocks — the ascent breaks
    *  its flats with foliage instead). */
   noFlatBreakers?: boolean;
@@ -2085,7 +2088,7 @@ export const ROCK_FACE_BURIED = 0.5;
  * a row of overlapping round pieces (diameter its short side, tops equal: walkable as one) along its long axis. Boxes
  * ≤ 0.5 m across, parkour faces (`runnable` / `grab`), seals and non-rock solids are left alone. Returns the counts.
  */
-export function roundRocks(b: LevelBuilder): { cylinders: number; split: number; pieces: number } {
+export function roundRocks(b: LevelBuilder): { cylinders: number; split: number; pieces: number; clustered: number; lowered: number; joined: number } {
   let cylinders = 0;
   let split = 0;
   let pieces = 0;
@@ -2120,7 +2123,53 @@ export function roundRocks(b: LevelBuilder): { cylinders: number; split: number;
     pieces += n;
   }
   const lone = clusterRocks(b);
-  return { cylinders, split, pieces, ...lone };
+  // (until no gap is left: closing one pair can open another next to it)
+  let joined = 0;
+  for (let k = 0; k < 6; k++) {
+    const n = closeRockGaps(b);
+    joined += n;
+    if (!n) break;
+  }
+  return { cylinders, split, pieces, ...lone, joined };
+}
+
+/**
+ * NO WEDGE GAPS between rocks (the structures coder's validator: a body wedges in a gap under 0.8 m): two rock solids
+ * whose footprints stand 0–0.8 m apart (and overlap in height) are joined — the smaller one's facing side stretches
+ * across the gap + 0.15 m along the axis that separates them, so they touch as one cluster. Stepping stones, seals and parkour
+ * faces never move. Returns the rocks moved.
+ */
+export function closeRockGaps(b: LevelBuilder): number {
+  const fixed = (s: { tag?: string }) => PARKOUR_FACE_TAGS.has(s.tag ?? '') || s.tag === 'seal' || s.tag === 'stepping-stone';
+  const rocks = b.solids.filter((s) => s.material === 'rock');
+  let moved = 0;
+  for (let a = 0; a < rocks.length; a++)
+    for (let c = a + 1; c < rocks.length; c++) {
+      const A = rocks[a].box;
+      const B = rocks[c].box;
+      if (A.max.y < B.min.y || B.max.y < A.min.y) continue;
+      const gx = Math.max(A.min.x - B.max.x, B.min.x - A.max.x);
+      const gz = Math.max(A.min.z - B.max.z, B.min.z - A.max.z);
+      const gap = Math.max(gx, gz);
+      if (!(gap > 0 && gap < 0.8)) continue;
+      const areaA = (A.max.x - A.min.x) * (A.max.z - A.min.z);
+      const areaB = (B.max.x - B.min.x) * (B.max.z - B.min.z);
+      let [mv, st] = areaA <= areaB ? [rocks[a], rocks[c]] : [rocks[c], rocks[a]];
+      if (fixed(mv)) [mv, st] = [st, mv];
+      if (fixed(mv)) continue;
+      const m = mv.box;
+      const t = st.box;
+      const step = gap + 0.15;
+      // (the facing side STRETCHES across the gap — never a move: moving a rock to close one gap opened another against
+      // a third, and the rounds cycled — the structures coder's fort layout kept rocks 31 / 32 0.26 m apart)
+      if (gx >= gz) {
+        if ((t.min.x + t.max.x) / 2 > (m.min.x + m.max.x) / 2) mv.box = box3(m.min.x, m.min.y, m.min.z, m.max.x + step, m.max.y, m.max.z);
+        else mv.box = box3(m.min.x - step, m.min.y, m.min.z, m.max.x, m.max.y, m.max.z);
+      } else if ((t.min.z + t.max.z) / 2 > (m.min.z + m.max.z) / 2) mv.box = box3(m.min.x, m.min.y, m.min.z, m.max.x, m.max.y, m.max.z + step);
+      else mv.box = box3(m.min.x, m.min.y, m.min.z - step, m.max.x, m.max.y, m.max.z);
+      moved++;
+    }
+  return moved;
 }
 
 /** The tallest a round rock may stand ALONE (m over the ground at its centre): taller ones belong to a cluster. */

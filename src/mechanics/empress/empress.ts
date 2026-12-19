@@ -28,11 +28,11 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResu
 import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField, type FireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { dropNumbers, DROP_HIT_KIND } from '../combat/drop';
 import { canSee, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { ABILITY, AMBUSH, DROP, EMPRESS, FIRE, MOVE, NINJA } from '../shared/tuning';
+import { ABILITY, AMBUSH, DROP, EMPRESS, FIRE, MOVE, NINJA, REWARD } from '../shared/tuning';
 
 export const R = EMPRESS.radius;
 export const H = EMPRESS.height;
@@ -317,6 +317,12 @@ export class EmpressActor implements BossActor {
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    // TEST BUILDS ONLY (`?bosshp=N`, a practice run): EnemySpawn.debugHp is her starting AND max health; everything that
+    // is a share of her health (phase two at half, the bead thresholds, a reset's refill) follows the max
+    if (typeof spawn.debugHp === 'number' && spawn.debugHp > 0) {
+      this.health.max = spawn.debugHp;
+      this.health.hp = spawn.debugHp;
+    }
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
@@ -346,6 +352,42 @@ export class EmpressActor implements BossActor {
   private boundsMemo: { x: number; y: number; z: number; box: Box3 } | null = null;
   alive(): boolean {
     return !this.dead && !this.retired;
+  }
+  /** EMP-BEAD: a boss is never finishable (combat's finisher prompt reads this). */
+  finishable(): boolean {
+    return false;
+  }
+  /**
+   * EMP-BEAD — THE BLEEDING BOSS (REWARD.boss, the Bandit King's contract): each time her health first falls below a
+   * threshold (2/3, 1/3) she holds one more ink bead, kept until taken; a reset fight (or a fresh group) starts with none.
+   */
+  private beadsEarned = 0;
+  private beadsTaken = 0;
+  private syncBeads(): void {
+    const frac = this.health.max > 0 ? this.health.hp / this.health.max : 1;
+    let n = 0;
+    for (const t of REWARD.boss.thresholds) if (frac < t - 1e-9) n++;
+    this.beadsEarned = Math.max(this.beadsEarned, n);
+  }
+  /** Ink beads she holds now (CharacterView.inkBeads). */
+  inkBeads(): number {
+    return Math.max(0, this.beadsEarned - this.beadsTaken);
+  }
+  /** Is she inside a BREAK THE PLAYER CAUSED? Her broken cast — act 'drop': the fall, the stun on the ground and the air
+   *  stun it owes — and her poise-break stagger (act 'stagger') — both reached only through his hits. Never a plain recovery (landing, two-cut), a
+   *  flinch, nor any levitation, dash or cast of her own. */
+  private inPlayerBreak(): boolean {
+    return this.act === 'drop' || this.act === 'stagger';
+  }
+  /**
+   * The player's sword hit landed: take one bead? True ONLY while she is alive, holds a bead and is inside a break the
+   * player caused (inPlayerBreak). Consumes one bead on the spot and emits nothing (combat heals REWARD.boss.heal pips
+   * and emits the heal).
+   */
+  takeInkBead(): boolean {
+    if (!this.alive() || this.inkBeads() <= 0 || !this.inPlayerBreak()) return false;
+    this.beadsTaken++;
+    return true;
   }
   hp(): number {
     return this.health.hp;
@@ -444,6 +486,8 @@ export class EmpressActor implements BossActor {
     this.clearAll(ctx);
     this.clearContact(ctx);
     this.health.reset();
+    this.beadsEarned = 0; // EMP-BEAD: a reset fight bleeds afresh
+    this.beadsTaken = 0;
     this.poise = EMPRESS.poise;
     this.castQueue = [];
     this.pendingRelease = null;
@@ -682,6 +726,7 @@ export class EmpressActor implements BossActor {
     const open = this.act === 'stagger' || this.act === 'drop' ? TUNE.openMul : 1; // a poise break or a broken cast opens her up
     const legSweep = (hit.kind as string) === 'legSweep';
     const r = this.health.damage(hit.damage * TUNE.damageTakenMul * mul * open);
+    this.syncBeads();
     if (p && hit.attackerId === p.id) this.lastKnown = { ...p.pos };
     if (!this.engaged) this.engage(ctx);
     if (r.killed) {
@@ -2918,6 +2963,8 @@ export class EmpressActor implements BossActor {
   }
 
   // ---------------------------------------------------------------- body
+  /** NOTREE: sliding off an un-standable (trunk / ward) top since offTrunkTop last acted; cleared on real ground. */
+  private topExit = false;
   private integrate(ctx: SimContext, kinematic: boolean): void {
     const dt = ctx.dt;
     if (!this.dead && this.act !== 'flinch' && this.act !== 'stagger' && this.act !== 'drop') this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, 8, dt));
@@ -2928,7 +2975,11 @@ export class EmpressActor implements BossActor {
     const dx = want.x - this.vel.x;
     const dz = want.z - this.vel.z;
     const l = Math.hypot(dx, dz);
-    if (l <= rate) {
+    // NOTREE: sliding off a trunk / ward top (offTrunkTop set the exit's velocity): her own will and her ledge guard
+    // wait until she has real ground under her again
+    if (this.topExit) {
+      // (nothing: the exit's velocity carries her off)
+    } else if (l <= rate) {
       this.vel.x = want.x;
       this.vel.z = want.z;
     } else {
@@ -2936,7 +2987,7 @@ export class EmpressActor implements BossActor {
       this.vel.z += (dz / l) * rate;
     }
     // ledge-safe and fire-safe on foot too: a step that would drop > 0.6 m (off a pillar) or into a hazard is refused
-    if (!this.dead && (this.vel.x || this.vel.z)) {
+    if (!this.dead && !this.topExit && (this.vel.x || this.vel.z)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       const g = ctx.physics.groundHeight(nx, nz, this.supportY + MOVE.stepHeight + 0.05).y;
@@ -2951,6 +3002,13 @@ export class EmpressActor implements BossActor {
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
+    // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body (the shared rule): if she comes to rest on
+    // one — a knock, a fall from her hover — she is not grounded there and slides off by a clear exit with safe footing
+    // (no wall, hazard or deep drop); her own pillars are ordinary ground. (Options built only on such a top.)
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+      this.grounded = false;
+      this.topExit = true;
+    } else if (this.grounded) this.topExit = false;
     if (this.grounded) {
       this.supportY = this.pos.y;
       this.onPillar = this.pos.y > ctx.physics.terrainHeight(this.pos.x, this.pos.z) + 1;
@@ -3048,6 +3106,10 @@ export class EmpressActor implements BossActor {
   }
 
   view(): CharacterView {
+    // EMP-BEAD (CharacterView.inkBeads / finishable: contract additions pending, typed through a cast until they land)
+    return Object.assign(this.baseView(), { inkBeads: this.inkBeads(), finishable: false });
+  }
+  private baseView(): CharacterView {
     const cutT = this.act === 'cutTell' ? (this.cutsLeft === 2 ? this.actT : this.actT - EMPRESS.twoCut.telegraph) : 0;
     const cutDur = this.cutsLeft === 2 ? EMPRESS.twoCut.telegraph : this.cutGap();
     const telegraph = this.act === 'rise' || this.act === 'charge' ? ('fire' as const) : this.act === 'cutTell' && cutT < cutDur ? ('slash' as const) : undefined;

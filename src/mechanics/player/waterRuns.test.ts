@@ -7,6 +7,8 @@ import type { Level, River, Solid, Zone } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { buildAscent } from '../../world/ascent';
+import { thawLevel } from '../shared/testing/frozenLevel';
+import { ASCENT_POND_SEAM } from './fixtures/ascentPondSeam';
 import { LOCAL } from './motor';
 import { rig } from './testkit';
 import { a2SeamControls, a2Trials, MOTOR_FAILURES, waterTrial, type WaterTrialResult } from './waterRuns';
@@ -27,6 +29,15 @@ function level(seed: number) {
   L.spawns.enemies = [];
   return L;
 }
+/** The seam controls' level: a FROZEN crop of main's ascent (seed 1) around the A2 pond ↔ raised-river seam, with the
+ *  user's +0.140 / +0.109 m upward joins (W-TESTS: a pinned behaviour never stands on the live level — the seam head
+ *  makes the river meet the pond flush, leaving no upward join for the controls). Water bit-identical to the live
+ *  level along both controls' lines (1 cm) and over the crop (18,972 samples). */
+function seamLevel() {
+  const L = thawLevel(ASCENT_POND_SEAM);
+  L.spawns.enemies = [];
+  return L;
+}
 function check(seed: number) {
   const L = level(seed);
   const res = [...a2Trials(), ...(seed === 1 ? a2SeamControls() : [])].map((t) => waterTrial(L, t));
@@ -39,13 +50,15 @@ describe('M-WATER on the ascent (A2): no footing loss / stop the motor causes', 
   for (const seed of [2, 3, 7, 42]) it.skipIf(!MEASURE)(`seed ${seed} (MEASURE)`, () => check(seed), 120_000);
 });
 
-describe('the seam positive controls (seed 1): a real upward join, run through without a break', () => {
+describe('the seam positive controls (seed 1, frozen crop): a real upward join, run through without a break', () => {
   // (the game steps at a fixed 60 Hz; at 30 Hz the first water a control touches can already be the raised river)
   for (const hz of [60])
     it(`at ${hz} Hz: each control crosses pond → raised river with a skim on both sides of the join`, () => {
-      const L = level(1);
+      const L = seamLevel();
+      const all: WaterTrialResult[] = [];
       for (const t of a2SeamControls()) {
         const r = waterTrial(L, t, { hz });
+        all.push(r);
         const up = r.joins.find((j) => j.dy > 0.05);
         expect(up, `${t.name}: ${r.end} ${r.detail} joins ${JSON.stringify(r.joins)}`).toBeDefined();
         expect(up!.dy).toBeLessThanOrEqual(0.15);
@@ -53,12 +66,13 @@ describe('the seam positive controls (seed 1): a real upward join, run through w
         expect(r.airAtJoin, t.name).toBe(0);
         expect(MOTOR_FAILURES.includes(r.end), `${t.name}: ${r.end} ${r.detail}`).toBe(false);
       }
+      show(1, all);
     }, 60_000);
 });
 
 describe('NEGATIVE control: the harness can fail', () => {
-  it('with the join allowance forced to 0 (test-only), the seam controls are reported as motor failures', () => {
-    const L = level(1);
+  it('with the join allowance forced to 0 (test-only), the seam controls (frozen crop) are reported as motor failures', () => {
+    const L = seamLevel();
     const keep = LOCAL.waterRunStep;
     try {
       (LOCAL as { waterRunStep: number }).waterRunStep = 0;
@@ -102,8 +116,8 @@ function fixture(o: { pool: River[]; h: (x: number, z: number) => number; solids
 const failed = (r: WaterTrialResult) => MOTOR_FAILURES.includes(r.end) || r.airAtJoin > 0;
 
 describe('the harness records an airborne loss at a join the moment it happens (review: it must not be erased later)', () => {
-  it('the seam controls with their targets extended to z −50 and the join allowance at 0: both reported (2 / 2)', () => {
-    const L = level(1);
+  it('the seam controls (frozen crop) with their targets extended to z −50 and the join allowance at 0: both reported (2 / 2)', () => {
+    const L = seamLevel();
     const res = withJoinStep(0, () => a2SeamControls().map((t) => waterTrial(L, { ...t, to: { ...t.to, z: -50 } })));
     show(1, res);
     expect(res.filter(failed).length).toBe(2);

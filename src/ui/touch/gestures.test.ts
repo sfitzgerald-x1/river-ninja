@@ -11,6 +11,22 @@ function setup() {
 
 afterEach(() => vi.useRealTimers());
 
+it('pulses only pause and lets the HUD reset any held stick before resume', () => {
+  const { g, input } = setup();
+  const pulses: boolean[] = [];
+  input.setVirtual.mockImplementation(down => {
+    expect(down.attack).toBeFalsy();
+    pulses.push(!!down.pause);
+  });
+  g.start(1, 50, 50, 'stick'); g.drag(1, 80, 50, 0);
+  g.pause();
+  expect(pulses.slice(-2)).toEqual([true, false]);
+  expect(g.move.x).toBeGreaterThan(0);
+  g.reset(); g.pause();
+  expect(g.move).toEqual({ x: 0, y: 0 });
+  expect(pulses.slice(-3)).toEqual([false, true, false]);
+});
+
 describe('floating stick', () => {
   it('starts at the contact, filters jitter and scales travel continuously', () => {
     const { g } = setup();

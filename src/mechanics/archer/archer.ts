@@ -32,7 +32,7 @@ import { applyGravity, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
-import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, STEALTH } from '../shared/tuning';
+import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
 
@@ -240,6 +240,9 @@ interface FrozenScan {
 
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
 type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'launched';
+/** A-FINISH: the finisher HitKind and the victim's 'finished' pose (contract additions pending: typed casts). */
+const FINISHER_KIND = 'finisher';
+const FINISHED_ANIM = 'finished' as AnimState;
 
 export type ArcherRole = 'guard' | 'sit' | 'patrol' | 'return' | 'investigate' | 'search' | 'hold' | 'reposition' | 'retreat' | 'cornered' | 'perch' | 'seek' | 'shoot';
 
@@ -825,6 +828,29 @@ export class ArcherActor implements EnemyActor {
     return Math.abs(wrapAngle(this.yaw - this.wantYaw)) <= 1e-9;
   }
 
+  /** Killed by a finisher: the corpse opens with the 'finished' pose (REWARD.finisher.duration). */
+  private finished = false;
+  /**
+   * A-FINISH: may the player's FINISHER execute it now? Fodder while it is open: STAGGERED (a heavy hit), KNOCKED DOWN
+   * (down and getting up: the slide's leg cut, a heavy landing) or LAUNCHED (in the air and its landing get-up). Never
+   * dead, retired or an inert duplicate.
+   */
+  finishable(): boolean {
+    if (this.dead || this.retired || this.admission === 'inert') return false;
+    return this.react === 'stagger' || this.react === 'down' || this.react === 'getUp' || this.react === 'launched';
+  }
+  /** A-FINISH: at or below REWARD.streak.tier3FinishHpFrac of its health (finishable at streak tier 3, staggered or not). */
+  wounded(): boolean {
+    return !this.dead && !this.retired && this.admission !== 'inert' && this.health.hp <= this.health.max * REWARD.streak.tier3FinishHpFrac;
+  }
+  /** A-FINISH: is a 'finisher' hit lethal here (the rule every class shares)? */
+  private finisherLethal(hit: HitInfo, ctx: SimContext): boolean {
+    const pl = ctx.player;
+    if (!pl || !pl.alive() || hit.attackerId === undefined || hit.attackerId !== pl.id) return false;
+    if (this.finishable()) return true;
+    return (hit as { finisherTier3?: boolean }).finisherTier3 === true && this.wounded();
+  }
+
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
   }
@@ -980,6 +1006,24 @@ export class ArcherActor implements EnemyActor {
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.dead || this.retired || !this.admit(ctx)) return NO_HIT;
+    // A-FINISH: a FINISHER is lethal — ONLY from the LIVING PLAYER, only while this archer is finishable ON THIS TICK by
+    // its own published flag (staggered, knocked down / getting up, launched), or with the streak's tier-3 marker on a
+    // wounded archer. Any other finisher lands as an ORDINARY non-heavy swipe with its own stated damage (no executed).
+    if ((hit.kind as string) === FINISHER_KIND && !this.finisherLethal(hit, ctx)) hit = { ...hit, kind: 'swipe', heavy: false };
+    if ((hit.kind as string) === FINISHER_KIND) {
+      const r = this.health.damage(Math.max(hit.damage, this.health.hp));
+      this.abortShot('hit');
+      // A-FINISH.1: an EXECUTED archer's arrow in flight is cut on the hit (before die() lets go of it) — the
+      // execution's reward must not be a pip lost to its victim's last arrow (an ORDINARY death keeps its arrow flying)
+      this.cutArrow();
+      this.die(ctx, false);
+      this.finished = true;
+      const by = ctx.actors.find((a) => a.id === hit.attackerId);
+      if (by) this.yaw = this.wantYaw = yawToward(this.pos, by.pos);
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.updateAnim(0); // the 'finished' pose from this very tick
+      return { applied: true, damage: r.damage, killed: true, executed: true };
+    }
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     this.abortShot('hit'); // any hit breaks a draw / a jab
@@ -1100,7 +1144,8 @@ export class ArcherActor implements EnemyActor {
     }
     if (this.dead) {
       this.deadTime += dt;
-      this.integrate(ctx);
+      // a finished archer holds its pose where it was struck (no fall, no drift) for REWARD.finisher.duration, then drops
+      if (!this.finished || this.deadTime >= REWARD.finisher.duration) this.integrate(ctx);
       this.updateAnim(dt);
       return;
     }
@@ -2467,7 +2512,7 @@ export class ArcherActor implements EnemyActor {
   }
 
   private currentAnim(): AnimState {
-    if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
+    if (this.dead) return this.finished && this.deadTime < REWARD.finisher.duration ? FINISHED_ANIM : this.assassinated ? 'assassinated' : 'dead';
     if (this.react === 'hurt') return 'hurt';
     if (this.react === 'stagger') return 'stagger';
     if (this.react === 'launched') return 'launched';
@@ -2508,7 +2553,7 @@ export class ArcherActor implements EnemyActor {
 
   view(): CharacterView {
     const bowing = this.shot === 'draw' || this.shot === 'release';
-    return {
+    const v: CharacterView = {
       id: this.id,
       kind: 'ninja',
       ninjaClass: 'archer',
@@ -2535,6 +2580,11 @@ export class ArcherActor implements EnemyActor {
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       ...(this.shot === 'draw' ? { telegraph: 'shoot' as const } : this.shot === 'jab' ? { telegraph: 'slash' as const } : {}),
     };
+    // A-FINISH (CharacterView.finishable / wounded, contract addition pending): typed through a cast until it lands
+    const fv = v as CharacterView & { finishable?: boolean; wounded?: boolean };
+    fv.finishable = this.finishable();
+    fv.wounded = this.wounded();
+    return v;
   }
 }
 

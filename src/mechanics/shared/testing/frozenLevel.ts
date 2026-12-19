@@ -54,13 +54,30 @@ function cropTerrain(t: TerrainData, b: PlanBox): TerrainData {
   return out;
 }
 
+/** Whether any segment of the river's ribbon (its centre line widened by half its width) can meet the plan box: a conservative bounds test — it may keep a reach that only passes near a corner, never drops one whose water is inside. */
+function riverMeets(r: { points: { x: number; y: number }[]; widths: number[] }, box: { min: { x: number; z: number }; max: { x: number; z: number } }): boolean {
+  const n = r.points.length;
+  for (let i = 0; i < n; i++) {
+    const a = r.points[i];
+    const b = r.points[Math.min(i + 1, n - 1)];
+    const hw = Math.max(r.widths[i] ?? 0, r.widths[Math.min(i + 1, n - 1)] ?? 0) / 2;
+    const x0 = Math.min(a.x, b.x) - hw;
+    const x1 = Math.max(a.x, b.x) + hw;
+    const z0 = Math.min(a.y, b.y) - hw;
+    const z1 = Math.max(a.y, b.y) + hw;
+    if (x1 >= box.min.x && x0 <= box.max.x && z1 >= box.min.z && z0 <= box.max.z) return true;
+  }
+  return false;
+}
+
 /**
  * The piece of `level` inside the plan box `box`, as a new self-contained Level (deep-copied: mutating it never
  * touches the source):
  *  - terrain: the same grid (origin, cell size, dimensions), flattened outside the box's cells — heights and every
  *    physics lookup inside the box are bit-identical to the source; only the window is stored when frozen;
  *  - solids, zones, forts: every one whose box MEETS the plan box, kept whole (never clipped);
- *  - rivers: every record with a point inside the box, kept whole; falls with their lip or foot inside;
+ *  - rivers: every record whose RIBBON meets the box (any segment's plan bounds, widened by its half width), kept
+ *    whole — a reach whose points all lie outside but whose water reaches in is kept; falls with their lip or foot inside;
  *  - enemy spawns, checkpoints, pickups, sections: those positioned inside; paths with a point inside;
  *  - the player spawn: kept if inside, else the box's centre on the terrain;
  *  - decor: dropped (pass `keepDecor` to keep what stands inside); routes: dropped; bounds: the box, with the
@@ -85,7 +102,7 @@ export function cropLevel(level: Level, box: PlanBox, opts: { name?: string; kee
     terrain,
     solids: src.solids.filter((s) => boxMeets(s.box, box)),
     zones: src.zones.filter((z) => boxMeets(z.box, box)),
-    rivers: src.rivers.filter((r) => r.points.some((p) => p.x >= box.min.x && p.x <= box.max.x && p.y >= box.min.z && p.y <= box.max.z)),
+    rivers: src.rivers.filter((r) => riverMeets(r, box)),
     decor: opts.keepDecor ? src.decor.filter((d) => inPlan((d as unknown as { pos: Vec3 }).pos, box)) : [],
     spawns: {
       player: inPlan(src.spawns.player, box) ? src.spawns.player : centre,

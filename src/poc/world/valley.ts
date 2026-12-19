@@ -13,11 +13,19 @@ import { emptyInput, Input } from '../../core/input';
 import { dirFromYawPitch, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createStage } from '../../core/three';
-import { createShogun } from '../../mechanics/boss';
+import { createShogun, createShogunMaster } from '../../mechanics/boss';
+import { createBanditKing } from '../../mechanics/bandit';
+import { createHollowRonin } from '../../mechanics/ronin';
+import { createDragonEmpress } from '../../mechanics/empress';
+import { byBoss } from '../../game/registry';
 import { createCombatKit } from '../../mechanics/combat';
 import { createNinja } from '../../mechanics/enemies';
 import { createPlayer } from '../../mechanics/player';
-import { buildHudView, spawnEnemies } from '../../mechanics/shared/enemy';
+import { buildHudView, byClass, spawnEnemies } from '../../mechanics/shared/enemy';
+import { createHeavy } from '../../mechanics/heavy';
+import { createArcher } from '../../mechanics/archer';
+import { createPhantom } from '../../mechanics/phantom';
+import { createBandit } from '../../mechanics/bandit';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkPost } from '../../render/ink';
 import { InkVfx } from '../../render/vfx';
@@ -59,7 +67,11 @@ const regions: { id: number; name: string; focus: { x: number; z: number } }[] =
 const sim = new Sim(level);
 const kit = createCombatKit();
 const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
-spawnEnemies(level, { ninja: createNinja, shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+// every boss by its own module, exactly as the game routes them (the Bandit King drawn as the King, not the Shogun)
+const shogun = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
+// every class through its own module, exactly as the game routes them (src/game/registry: byClass)
+const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
+spawnEnemies(level, { ninja, shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
 const gates = new GateController(sim);
 let playing = false;
 /** &ghost=1: in play mode nobody targets the player (frames with no fight in progress). */

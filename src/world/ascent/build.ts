@@ -3,8 +3,8 @@
 // great tree, the Dragon Empress's lantern court, the thousand gates and the slot ravine, the Hollow Ronin's sunken
 // shrine, the great stair to the temple gate, and the Shogun's hilltop temple. Seeds vary the relief noise and the
 // dressing (forest, understory, bamboo); the path, the arenas and every post are the same on every seed.
-import type { Backdrop, EnemySpawn, Fort, Level, LevelPath, PathSurface } from '../../core/contract';
-import { addShrines, chainArc, chainOf, entryArc, shrineOrder, type ChainPt, type ShrineApproach } from '../shrines';
+import type { Backdrop, EnemySpawn, Fort, Level, LevelPath, PathSurface, Solid } from '../../core/contract';
+import { addShrines, arenaStartOf, chainArc, quietStartProblem, type ArenaStart, chainOf, entryArc, shrineOrder, type ChainPt, type ShrineApproach } from '../shrines';
 import { pathChain } from './closure';
 import { box3, clamp, Rng } from '../../core/math';
 import type { Vec3 } from '../../core/math';
@@ -12,13 +12,15 @@ import { PhysicsWorld } from '../../core/physics';
 import { LevelBuilder } from '../builder';
 import { bambooGrove, densestWindow, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
 import { BAMBOO, DECOR_ROCK_MAX_H, DECOR_SIZE, FEET_LIFT, plainTrunk } from '../metrics';
+import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
-import { roundRocks } from '../landforms';
+import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
-import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
+import { ARENAS, BOSS_IDS, buildArenas, FORT_POST_ARCHERS, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
+import { curtainFrame, trimAtLips, withFalls } from '../water';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo } from '../relief';
@@ -29,7 +31,10 @@ export interface AscentOptions {
   /** The landform hook (rocks, terrain character) run on the terrain coder's relief; default the terrain coder's
    *  `ascentLandforms(info)`; null: none (the bare relief). */
   landforms?: LandformHook | null;
+  /** The fort's three post archers (default `FORT_POST_ARCHERS`). */
+  postArchers?: boolean;
 }
+let POST_ARCHERS = FORT_POST_ARCHERS;
 
 /** The great trees: the sakura at the camp and the great tree on the pond's island (decor tag 'great-tree'). */
 export const GREAT_TREES = {
@@ -220,7 +225,8 @@ function pondCrossing(b: LevelBuilder): void {
   for (const [sx, sy, sz] of pts) if (Math.abs(sy - (water + 0.35)) < 1e-6) b.grounded(rectXZ(sx - STONE_SIZE / 2, sz - STONE_SIZE / 2, sx + STONE_SIZE / 2, sz + STONE_SIZE / 2), water + 0.35, 'rock', { tag: 'stepping-stone', group: 2003, shape: 'cylinder' });
   // the north shore's stone landing (the last hop lands on it; the court stairs climb from it)
   const shore = pts[pts.length - 1];
-  b.grounded(rectXZ(shore[0] - 2.5, shore[2] - 2.75, shore[0] + 2.5, shore[2] + 0.4), shore[1], 'stone', { tag: 'temple-step', group: 2003 });
+  // (2.6 m either side: 10 cm wider than the court stairs' first tread, never flush with its ends — `coplanarFaces`)
+  b.grounded(rectXZ(shore[0] - 2.6, shore[2] - 2.75, shore[0] + 2.6, shore[2] + 0.4), shore[1], 'stone', { tag: 'temple-step', group: 2003 });
   // stone lanterns at both bridge ends, reeds round the shore
   b.decorAt('stoneLantern', x - 2.2, z0 - 1, {});
   b.decorAt('stoneLantern', x + 2.2, z0 - 1, {});
@@ -236,11 +242,13 @@ function greatTree(b: LevelBuilder, x: number, z: number, scale: number): void {
 }
 
 // ------------------------------------------------------------------------------------------------ wall ends
+/** How far an end post stands proud of its wall's faces and top (m). */
+export const POST_PROUD = 0.06;
 const WALL_RUN_TAGS = new Set(['wall', 'palisade', 'temple-wall', 'shrine-wall', 'fence']);
 /** Every wall run ends complete: where a wall's end stands free (no solid beyond it, no rising ground), an end post
- *  stands over its last 0.7 m (flush with the wall's faces and top: a gatepost at an opening, a pier at an alley's
+ *  stands over its last 0.7 m (6 cm proud of the wall's faces and top, never flush: a gatepost at an opening, a pier at an alley's
  *  mouth). Ruins (the sunken shrine, group 103) keep their broken ends. */
-function wallEndPosts(b: LevelBuilder): number {
+function wallEndPosts(b: LevelBuilder, forts: Fort[]): number {
   let n = 0;
   const walls = b.solids.filter((sd) => WALL_RUN_TAGS.has(sd.tag ?? '') && sd.group !== 103);
   for (const sd of walls) {
@@ -251,9 +259,18 @@ function wallEndPosts(b: LevelBuilder): number {
       const q = alongX ? { x: end ? bx.max.x + 0.3 : bx.min.x - 0.3, z: (bx.min.z + bx.max.z) / 2 } : { x: (bx.min.x + bx.max.x) / 2, z: end ? bx.max.z + 0.3 : bx.min.z - 0.3 };
       const blocked = b.solids.some((o) => o.id !== sd.id && q.x >= o.box.min.x - 0.05 && q.x <= o.box.max.x + 0.05 && q.z >= o.box.min.z - 0.05 && q.z <= o.box.max.z + 0.05 && o.box.max.y >= y && o.box.min.y <= y);
       if (blocked || b.th(q.x, q.z) >= y) continue;
-      const box = alongX
-        ? box3(end ? bx.max.x - 0.7 : bx.min.x, bx.min.y, bx.min.z, end ? bx.max.x : bx.min.x + 0.7, bx.max.y, bx.max.z)
-        : box3(bx.min.x, bx.min.y, end ? bx.max.z - 0.7 : bx.min.z, bx.max.x, bx.max.y, end ? bx.max.z : bx.min.z + 0.7);
+      // the post stands PROUD of its wall by POST_PROUD on every face but its inner one (inside the wall): no face of it is
+      // coplanar with the wall's (the shimmering corners — `coplanarFaces`)
+      const P = POST_PROUD;
+      const mk = (e: number) =>
+        alongX
+          ? box3(end ? bx.max.x - 0.7 : bx.min.x - e, bx.min.y - P, bx.min.z - P, end ? bx.max.x + e : bx.min.x + 0.7, bx.max.y + P, bx.max.z + P)
+          : box3(bx.min.x - P, bx.min.y - P, end ? bx.max.z - 0.7 : bx.min.z - e, bx.max.x + P, bx.max.y + P, end ? bx.max.z + e : bx.min.z + 0.7);
+      let box = mk(P);
+      const pokes = forts.some((f) => [...f.entrances, ...(f.gate ? [f.gate] : [])].some((e) => box.min.x < e.max.x && box.max.x > e.min.x && box.min.y < e.max.y && box.max.y > e.min.y && box.min.z < e.max.z && box.max.z > e.min.z));
+      // (at a doorway the WALL stays the jamb, its end exactly on the opening — World Art draws the jambs from it — and the
+      // post's own end face stands P back from the doorway instead: still no shared plane, nothing in the opening)
+      if (pokes) box = mk(-P);
       b.solid(box, sd.material === 'plaster' || sd.material === 'stone' ? 'stone' : 'wood', { tag: 'wall-post', group: sd.group });
       n++;
     }
@@ -270,16 +287,20 @@ function spawnGate(b: LevelBuilder): void {
   const g = b.th((G.x0 + G.x1) / 2, (G.z0 + G.z1) / 2);
   const top = r3(g + G.top);
   const grp = 1300;
-  b.grounded(rectXZ(G.x0, G.z0 - 0.3, G.x0 + 1.2, G.z1 + 0.3), top, 'wood', { tag: 'gatepost', group: grp });
-  b.grounded(rectXZ(G.x1 - 1.2, G.z0 - 0.3, G.x1, G.z1 + 0.3), top, 'wood', { tag: 'gatepost', group: grp });
+  // (the posts stop 6 cm under the roof and inside its ends: no face of a post is coplanar with the roof's — `coplanarFaces`)
+  // (the posts' tops stand 0.3 m up inside the 0.6 m roof; the roof stops 6 cm inside the posts' outer faces: no face of a
+  // post shares a plane with the roof's, and nothing leaves a gap a body wedges in)
+  const postTop = r3(top - 0.3);
+  b.grounded(rectXZ(G.x0, G.z0 - 0.3, G.x0 + 1.2, G.z1 + 0.3), postTop, 'wood', { tag: 'gatepost', group: grp });
+  b.grounded(rectXZ(G.x1 - 1.2, G.z0 - 0.3, G.x1 + 0.06, G.z1 + 0.3), postTop, 'wood', { tag: 'gatepost', group: grp }); // (6 cm into the arch's bay: not flush with the roof's end)
   b.grounded(rectXZ(G.x0 + 1.2, G.z0 + 0.4, G.x1 - 1.2, G.z1 - 0.4), r3(g + 6.5), 'wood', { tag: 'gate-door', group: grp });
   b.solid(box3(G.x0 + 1.2, r3(g + 6.5), G.z0, G.x1 - 1.2, r3(top - 0.6), G.z1), 'wood', { tag: 'gatehouse', group: grp });
-  b.solid(box3(G.x0, r3(top - 0.6), G.z0 - 0.5, G.x1, top, G.z1 + 0.5), 'roof', { tag: 'gatehouse-roof', group: grp });
+  b.solid(box3(G.x0 + 0.06, r3(top - 0.6), G.z0 - 0.5, G.x1, top, G.z1 + 0.5), 'roof', { tag: 'gatehouse-roof', group: grp });
   // the river's grated water arch beside it (x 68…71): the gatehouse's east bay, an iron grate from the river bed up
   const A = G.arch;
   b.grounded(rectXZ(A.x0, G.z0 + 0.8, A.x1, G.z1 - 0.8), r3(top - 0.6), 'wood', { tag: 'grate', group: grp });
-  b.solid(box3(A.x0, r3(top - 0.6), G.z0 - 0.5, A.x1 + 1.2, top, G.z1 + 0.5), 'roof', { tag: 'gatehouse-roof', group: grp });
-  b.grounded(rectXZ(A.x1, G.z0 - 0.3, A.x1 + 1.2, G.z1 + 0.3), top, 'wood', { tag: 'gatepost', group: grp });
+  b.solid(box3(A.x0, r3(top - 0.6), G.z0 - 0.5, A.x1 + 1.14, top, G.z1 + 0.5), 'roof', { tag: 'gatehouse-roof', group: grp });
+  b.grounded(rectXZ(A.x1, G.z0 - 0.3, A.x1 + 1.2, G.z1 + 0.3), postTop, 'wood', { tag: 'gatepost', group: grp });
   // the WING WALLS: timber palisades from the posts into the hillsides on both sides, as high as the gatehouse — the
   // gate spans the valley's throat (west: the toe and the slide band to x 46; east: past the river's gorge, over the
   // low ground at x 74–80, into the east hillside to x 86); nothing standable comes within reach of their tops
@@ -361,14 +382,15 @@ function riverCrossings(b: LevelBuilder): void {
     // next, a little off the line; the same on every seed (the run)
     const sr = new Rng(7331);
     let zc = za;
+    const stones: { x: number; z: number; rr: number; y: number }[] = [];
     while (zc < zb - 0.3) {
       const rr = r3(sr.range(0.45, 0.8));
       const z = Math.min(zc + rr, zb - rr * 0.5);
       const x = r3(xAtZ(z) + sr.range(-0.15, 0.15));
-      const y = r3(top + sr.range(-0.1, 0.1));
-      b.grounded(rectXZ(r3(x - rr), r3(z - rr), r3(x + rr), r3(z + rr)), y, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
+      stones.push({ x, z, rr, y: r3(top + sr.range(-0.1, 0.1)) });
       zc = z + rr - sr.range(0.03, 0.08); // (neighbours overlap a few cm: no gap a foot — or the river bed — shows in)
     }
+    for (const t of stones) b.grounded(rectXZ(r3(t.x - t.rr), r3(t.z - t.rr), r3(t.x + t.rr), r3(t.z + t.rr)), t.y, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
   }
   // (iii) the ford: pavers across the road's width where it crosses the water
   {
@@ -387,7 +409,7 @@ export function pathSurface(p: AscentPath): PathSurface {
   if (p.stairs) return 'stairs';
   return EARTH_PATHS.has(p.id) ? 'earth' : 'stone';
 }
-const EARTH_PATHS = new Set(['grove', 'toll-road', 'A1-floor']);
+const EARTH_PATHS = new Set(['grove', 'toll-road', 'A1-floor', 'fort-shrine', 'A1-court']);
 /** `Level.paths`: the layout's paths in walking order (all of them are the critical path). */
 function levelPaths(): LevelPath[] {
   return ASCENT.paths.map((p) => ({ id: p.id, points: p.points.map(([x, y, z]) => ({ x, y, z })), width: p.width, surface: pathSurface(p), main: true }));
@@ -430,7 +452,7 @@ function pathEdgeRocks(b: LevelBuilder, rng: Rng): number {
     }
     return false;
   };
-  for (const p of ASCENT.paths.filter((q) => pathSurface(q) === 'earth' && q.id !== 'A1-floor')) {
+  for (const p of ASCENT.paths.filter((q) => pathSurface(q) === 'earth' && q.id !== 'A1-floor' && q.id !== 'fort-shrine' && q.id !== 'A1-court')) {
     const pts = p.points;
     for (const side of [-1, 1]) {
       let carry = rng.range(0, 1.5);
@@ -670,20 +692,25 @@ const POSTS: Record<number, Post[]> = {
   // round the fire in a ring (r 2.1 m), each on a sitting log, facing it; the ring is open toward the road (east) and
   // toward the spawn's line of sight (south-south-east)
   1: CAMP_SEATS.map(([x, z]) => ({ x, z, yaw: yawTo(CAMP_FIRE.x - x, CAMP_FIRE.z - z), sit: true })),
+  // the keeper faces back down the road, toward the player coming from the ford (the road 20 m back: (54.6, −190.8))
+  18: [{ x: 45.1, z: -173.7, yaw: yawTo(9.5, -17.1) }],
+  // the fort's three archer posts (the user: "more archer positions … because that adds more challenge"): the NE tower's
+  // top (+10), the west wall-walk (+6), the gatehouse's south stub (+7.5) — each looks into the court from its own side
   2: [
-    { x: 37.9, z: -152.3, yaw: Math.PI },
-    { x: 38.6, z: -158.5, yaw: Math.PI, patrol: [[38.6, -158.5], [43.5, -159.5]] },
-    { x: -2.3, z: -142.3, yaw: yawTo(24, -3), onTop: true, watch: [[16.5, -145, 1.2], [20, -145, 1.2], [24, -145, 1.2]] },
+    { x: 13.5, z: -120.5, yaw: yawTo(-13.5, -19.5), onTop: true, watch: [[-9, -119.3, 1.2], [-12, -119.3, 1.2], [-16, -119.3, 1.2]] }, // 3.5 m in from the tower top's edges (its own edge hides the near court): the north wall-walk, the way to the west walk
+    { x: -22, z: -134, yaw: yawTo(22, -6), onTop: true, watch: [[-4, -134, 1.2], [-5, -128, 1.2], [-3, -138, 1.2]] }, // on the wall-walk's landing: the court's west half
+    { x: 15, z: -148.4, yaw: yawTo(-15, 8.4), onTop: true, watch: [[8, -141, 1.2], [5, -137, 1.2], [10, -135, 1.2]] }, // the court's east half inside the gate
   ],
+  // the King's henchmen: three SITTING round the cook fire at the bench fixture's seats (src/mechanics/bandit/ascent.ts:
+  // 1.9 m out, at k·120° + 0.5 rad) — his tuned starting three (the bench: a fourth standing by the gate cost the average
+  // player 3–4 wins of 40)
   10: [
-    { x: -7, z: -147.5, yaw: Math.PI / 2 },
-    { x: 7.5, z: -147, yaw: -Math.PI / 2 },
-    { x: -18, z: -140.5, yaw: Math.PI / 2 },
-    { x: -0.5, z: -158.5, yaw: 0 },
+    ...[0, 1, 2].map((k) => { const a = (k / 3) * Math.PI * 2 + 0.5; return { x: r3(-2 + Math.sin(a) * 1.9), z: r3(-146 + Math.cos(a) * 1.9), yaw: a + Math.PI, sit: true }; }),
   ],
+  // the stair-foot watch, on the north ditch's berm by the gate-stairs path (the fort's north curtain stands where it was)
   13: [
-    { x: -22, z: -116.5, yaw: yawTo(22, -7.5) },
-    { x: -26.5, z: -120, yaw: yawTo(26.5, -4), patrol: [[-26.5, -120], [-14, -121]] },
+    { x: -22, z: -110.3, yaw: yawTo(-16, 0) },
+    { x: -28, z: -110, yaw: Math.PI / 2, patrol: [[-28, -110], [-12, -110]] },
   ],
   3: [
     { x: -38, z: -88.5, yaw: Math.PI },
@@ -741,6 +768,7 @@ function groundSpots(): [number, number][] {
 
 function placeEnemies(b: LevelBuilder): void {
   for (const g of ASCENT.groups) {
+    if (g.fort !== undefined && !POST_ARCHERS) continue; // (the fort's post archers, switched off)
     const posts = POSTS[g.id];
     if (!posts || posts.length !== g.members.length) throw new Error(`ascent group ${g.id}: ${posts?.length ?? 0} posts for ${g.members.length} members`);
     const spawns = b.squad(
@@ -757,6 +785,7 @@ function placeEnemies(b: LevelBuilder): void {
       if (p.watch) e.watch = p.watch.map(([wx, wz, h]) => ({ x: wx, y: r3(b.groundAt(wx, wz) + h), z: wz }));
       // an arena's squad is the boss's own group (the bosses' escort logic keys on it): group 90 + the arena's fort id
       if (g.arena) e.groupId = 90 + Number(g.stop.slice(1));
+      if (g.fort) e.fortId = g.fort;
     });
   }
 }
@@ -787,7 +816,7 @@ function ambushScreens(b: LevelBuilder): number {
 export const ASCENT_CHECKPOINTS: [number, number][] = [
   // CP1 on the toll road where the bamboo ends (the reveal), ≈ 4 m past its start
   ((p) => [p[0], p[2]] as [number, number])(ASCENT.paths.find((q) => q.id === 'toll-road')!.points[2]),
-  [-22, -117.6],
+  [-20, -110], // (the gate stairs' foot, on the north ditch's berm beside the fort)
   [-34, -62],
   [-4.9, 46.3],
   [35, 80.95],
@@ -965,6 +994,134 @@ function farBankBeforeReveal(b: LevelBuilder, x: number, z: number): boolean {
 }
 
 /** Trees placed before the rocks: any trunk now within 1.2 m of a rock (box to box, x/z) is removed with its decor. */
+/** THE OPENING'S STEPPING STONES MEET THEIR BANKS (on the finished ground: later relief passes raise the banks): a stone
+ *  a body would stand on the bank from (the highest ground under its footprint at or over the stone's top) is dropped — the row ends before it; then where
+ *  a bank stands more than 0.25 m over the end stone beside it, that stone rises to 0.2 m under the bank and the one
+ *  before it to half way (every step a walk, ≤ 0.34 m), and a raised stone just TOUCHES its neighbour (no overlap: a
+ *  body on the lower one never catches the higher rim; no gap: no wedge). */
+function fitStonesToBanks(level: Level, group: number): void {
+  const H = level.terrain;
+  const hf = new PhysicsWorld({ ...level, solids: [] }).terrain;
+  void H;
+  const row = level.solids.filter((s) => s.tag === 'stepping-stone' && s.group === group);
+  if (row.length < 3) return;
+  const along = (s: Level['solids'][number]) => (s.box.min.z + s.box.max.z) / 2;
+  row.sort((a, b) => along(a) - along(b));
+  const c = (s: Level['solids'][number]) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: along(s), r: (s.box.max.z - s.box.min.z) / 2 });
+  // (the ground a body standing at its centre would meet: the highest terrain under the body's footprint)
+  const buried = (s: Level['solids'][number]) => Math.max(...[[0, 0], [-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]].map(([dx, dz]) => hf.height(c(s).x + dx, c(s).z + dz))) >= s.box.max.y - 0.02;
+  const drop = new Set<Level['solids'][number]>();
+  while (row.length > 2 && buried(row[row.length - 1])) drop.add(row.pop()!);
+  while (row.length > 2 && buried(row[0])) drop.add(row.shift()!);
+  // the row reaches DRY ground at both ends on the finished relief (a later water-edge pass may move the line): while the
+  // ground just past an end stone is still wet, another stone in line (r 0.55, 5 cm overlap, level with its neighbour)
+  const water = new PhysicsWorld({ ...level, solids: [] });
+  let nextId = Math.max(...level.solids.map((s) => s.id)) + 1;
+  for (const dir of [1, -1] as const)
+    for (let k = 0; k < 3; k++) {
+      const e = dir > 0 ? row[row.length - 1] : row[0];
+      const n = dir > 0 ? row[row.length - 2] : row[1];
+      const ce = c(e), cn = c(n);
+      const w = water.waterAt(ce.x + (ce.x - cn.x) / Math.max(1e-6, Math.abs(ce.z - cn.z)) * (ce.r + 0.45), ce.z + dir * (ce.r + 0.45));
+      if (!w || w.depth < 0.05) break;
+      const r = 0.55;
+      const nz = ce.z + dir * (ce.r + r - 0.05);
+      const nx = ce.x + ((ce.x - cn.x) / Math.max(1e-6, Math.abs(ce.z - cn.z))) * (ce.r + r - 0.05);
+      const t = hf.height(nx, nz);
+      const add: Level['solids'][number] = { id: nextId++, box: box3(Math.round((nx - r) * 1000) / 1000, Math.round((t - 0.5) * 1000) / 1000, Math.round((nz - r) * 1000) / 1000, Math.round((nx + r) * 1000) / 1000, e.box.max.y, Math.round((nz + r) * 1000) / 1000), material: e.material, tag: 'stepping-stone', shape: e.shape, group };
+      level.solids.push(add);
+      if (dir > 0) row.push(add);
+      else row.unshift(add);
+    }
+  for (const [e, n, dir] of [[row[row.length - 1], row[row.length - 2], 1], [row[0], row[1], -1]] as const) {
+    const ce = c(e);
+    const bank = hf.height(ce.x, ce.z + dir * (ce.r + 0.3));
+    if (bank - e.box.max.y <= 0.25) continue;
+    const ey = Math.round((bank - 0.2) * 1000) / 1000;
+    const cn = c(n);
+    const nz = Math.round((cn.z + dir * (cn.r + ce.r)) * 1000) / 1000;
+    e.box = box3(e.box.min.x, e.box.min.y, nz - ce.r, e.box.max.x, ey, nz + ce.r);
+    if (ey - n.box.max.y > 0.2) n.box = box3(n.box.min.x, n.box.min.y, n.box.min.z, n.box.max.x, Math.round(((n.box.max.y + ey) / 2) * 1000) / 1000, n.box.max.z);
+  }
+  if (drop.size) level.solids = level.solids.filter((s) => !drop.has(s));
+}
+
+/** NO LOOSE ROCK IN RUNNABLE WATER (the water-run rule: a run ends on it; "a fall is a wall": no staircase of rocks up a
+ *  fall): a rock solid — not a stepping stone, a seal, a parkour face — whose footprint, or the metre round it, meets
+ *  water it stands up out of. Beside a fall (within 14 m of its foot) only LOW plunge-pool rock work is spared: its top
+ *  ≤ the fall's foot + 1 m. */
+export function wetRock(level: Level, phys: PhysicsWorld, s: Level['solids'][number]): boolean {
+  if (s.material !== 'rock' || WET_ROCK_KEEP.has(s.tag ?? '')) return false;
+  const cx = (s.box.min.x + s.box.max.x) / 2;
+  const cz = (s.box.min.z + s.box.max.z) / 2;
+  if ((level.falls ?? []).some((f) => Math.hypot(f.foot.x - cx, f.foot.z - cz) < 14 && s.box.max.y <= f.foot.y + 1)) return false;
+  for (let x = s.box.min.x - 1; x <= s.box.max.x + 1 + 1e-6; x += 0.5)
+    for (let z = s.box.min.z - 1; z <= s.box.max.z + 1 + 1e-6; z += 0.5) {
+      const w = phys.waterAt(x, z);
+      if (w && s.box.max.y > w.surfaceY + 0.02) return true;
+    }
+  return false;
+}
+const WET_ROCK_KEEP = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+
+/** NOTHING THROUGH A CURTAIN (the captain's blocker): a loose rock — a landform outcrop or boulder, not a stepping stone,
+ *  seal or parkour face — standing > 0.1 m over a plunge pool inside a fall's drawn curtain footprint is dropped. */
+/** TREES ARE SCENERY YOU COLLIDE WITH AT THE BASE (the user: "Drop tree climbing"): on the finished level, every tree's
+ *  trunk solid — mine, the great trees, the terrain coder's slope forest — becomes World Art's short collision column:
+ *  a cylinder centred on its decor, radius `trunkBaseRadius` (by drawn variant; 0.30 × scale for a great tree),
+ *  `TRUNK_COLUMN_HEIGHT` (1.8 m) above the ground, never climbable. Bamboo is untouched. */
+function fitTrunks(level: Level): number {
+  const hf = new PhysicsWorld({ ...level, solids: [] }).terrain;
+  const byCell = new Map<string, Solid[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
+  for (const s of level.solids) if (s.tag === 'trunk' && s.material === 'wood') {
+    const k = key((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2);
+    byCell.set(k, [...(byCell.get(k) ?? []), s]);
+  }
+  let n = 0;
+  for (const d of level.decor) {
+    if (d.kind === 'bamboo') continue;
+    const scale = d.scale ?? 1;
+    const r = trunkBaseRadius(d.kind, scale, d.seed, d.tag);
+    if (r === null) continue;
+    const s = (byCell.get(key(d.pos.x, d.pos.z)) ?? []).find((q) => Math.hypot((q.box.min.x + q.box.max.x) / 2 - d.pos.x, (q.box.min.z + q.box.max.z) / 2 - d.pos.z) <= 0.01);
+    if (!s) continue;
+    const top = Math.round((hf.height(d.pos.x, d.pos.z) + TRUNK_COLUMN_HEIGHT) * 1000) / 1000;
+    s.box = box3(d.pos.x - r, s.box.min.y, d.pos.z - r, d.pos.x + r, top, d.pos.z + r);
+    s.shape = 'cylinder';
+    s.climbable = false;
+    n++;
+  }
+  return n;
+}
+function dropCurtainRocks(level: Level): number {
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+  const frames = (withFalls(level).falls ?? []).map((f) => ({ f, c: curtainFrame(f, level.rivers) }));
+  const n0 = level.solids.length;
+  level.solids = level.solids.filter((s) => {
+    if (s.material !== 'rock' || keep.has(s.tag ?? '')) return true;
+    const B = s.box;
+    const pts: [number, number][] = [];
+    for (const u of [0, 0.5, 1]) for (const v of [0, 0.5, 1]) pts.push([B.min.x + (B.max.x - B.min.x) * u, B.min.z + (B.max.z - B.min.z) * v]);
+    return !frames.some(({ f, c }) => B.max.y > f.foot.y + 0.1 && pts.some(([x, z]) => c.inFoot(x, z)));
+  });
+  return n0 - level.solids.length;
+}
+
+function dropWetRocks(level: Level): number {
+  const phys = new PhysicsWorld(level);
+  const n0 = level.solids.length;
+  level.solids = level.solids.filter((s) => !wetRock(level, phys, s));
+  // a tall rock whose cluster partners went with them stands alone now: it goes too (the rock rule: > 1.2 m in a cluster)
+  if (level.solids.length < n0)
+    for (;;) {
+      const lone = new Set(loneTallRocks(level.solids, (x, z) => phys.terrain.height(x, z)).map((s) => s.id));
+      if (!lone.size) break;
+      level.solids = level.solids.filter((s) => !lone.has(s.id));
+    }
+  return n0 - level.solids.length;
+}
+
 function dropCrowdedTrees(b: LevelBuilder): void {
   const rocks = b.solids.filter((s) => s.tag === 'rock' || s.material === 'rock');
   if (!rocks.length) return;
@@ -1077,25 +1234,22 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
       for (let pc = 0; pc < nPieces && xb - xa >= 1; pc++) {
         const pa = xa + ((xb - xa) * pc) / nPieces;
         const pb = xa + ((xb - xa) * (pc + 1)) / nPieces;
-        let r = rectXZ(r3(pa), za, r3(pb), zb);
-        let tr = b.terrainRange(r);
-        // where the floor rises to a wall's foot, give up the outer metres (the side away from the road) until the
-        // patch follows the ground (≤ 3 m of relief under it)
-        // (… or from the inner side where the low ground is there: a bank dropping to the river)
-        while (tr.max - tr.min > 3 && r.x1 - r.x0 > 2) {
-          const a = rectXZ(r.x0 + 1, r.z0, r.x1, r.z1);
-          const c = rectXZ(r.x0, r.z0, r.x1 - 1, r.z1);
-          const ta = b.terrainRange(a);
-          const tc = b.terrainRange(c);
-          const ra = ta.max - ta.min;
-          const rc = tc.max - tc.min;
-          // the outer side by preference (ties), the other when it lowers the relief more
-          const takeA = outer < 0 ? ra <= rc : ra < rc;
-          r = takeA ? a : c;
-          tr = takeA ? ta : tc;
-        }
-        const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
-        if (n >= 2 && tr.max - tr.min <= 3) pieces.push({ r, outer });
+        // a patch follows its ground (≤ 3 m of relief under it): where the floor rises to a wall's foot or drops to the
+        // river's bank, the piece splits in halves until each half does — both halves keep their canes' cover (trimming
+        // one side away left the floor beside the road bare where the bank fell to the water)
+        const fit = (r: ReturnType<typeof rectXZ>): void => {
+          const tr = b.terrainRange(r);
+          if (tr.max - tr.min > 3) {
+            if (r.x1 - r.x0 < 2) return;
+            const m = r3((r.x0 + r.x1) / 2);
+            fit(rectXZ(r.x0, r.z0, m, r.z1));
+            fit(rectXZ(m, r.z0, r.x1, r.z1));
+            return;
+          }
+          const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
+          if (n >= 2) pieces.push({ r, outer });
+        };
+        fit(rectXZ(r3(pa), za, r3(pb), zb));
       }
       x = Math.max(x, bb);
     }
@@ -1266,6 +1420,7 @@ export function groveThickets(b: LevelBuilder, g: BambooGrove): void {
 /** Milliseconds per phase of the last `buildAscent` (profiling). */
 export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
+  POST_ARCHERS = opts.postArchers ?? FORT_POST_ARCHERS;
   // (build phases timed into BUILD_PROFILE: ms per phase of the last build)
   let tMark = performance.now();
   for (const k of Object.keys(BUILD_PROFILE)) delete BUILD_PROFILE[k];
@@ -1308,7 +1463,8 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   const b = new LevelBuilder(ASCENT_NAME, tc.toData());
   mark('composer');
   // the river split at every fall (no surface crosses a fall: a fall is a wall), the pond, the court's channel
-  for (const r of [...water.reaches, water.pond, channel]) b.river(r);
+  // (the pond's ring ends at the spill's lip: World Art's pond surface must not run past the lip over the sheet's top)
+  for (const r of [...water.reaches, trimAtLips(water.pond, water.falls), channel]) b.river(r);
   // the relief's own solids: the rock walls lining the cuts (kick faces), rocks at the falls' lips and on the shore
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), ascentSites());
   // the hilltop's edge behind the temple court: a kill volume under the drop (the terrain coder's templeEdge; tag
@@ -1382,7 +1538,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // the temple gate archer's platform on the plaza's east side, facing the vine across the plaza (deck 3.2 m: a jump
   // and a ledge grab from behind reaches him)
   platform(b, 50.8, 213, 1.1, 3.2, 1104);
-  wallEndPosts(b);
+  wallEndPosts(b, forts);
   // --- the platforming LINES (lessons, openers, flanks, shortcuts, caches, entries) before the foliage keeps off them
   buildLines(b);
   mark('structures+lines');
@@ -1466,6 +1622,27 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // a tree whose trunk the rocks now crowd (< 1.2 m: a body always passes between) goes, trunk and decor
   dropCrowdedTrees(b);
   mark('landformRocks+round');
+  // THE KEEPER'S YARD dressed (the lead: the terrain coder's levelled square reads as a bare lawn): outside his 8.5 m
+  // fighting circle, low cover on a jittered 1.3 m grid and verge stones along the road's edges; two blossoms at the
+  // square's off-road corners. Nothing within his circle; nothing on the road; nothing in the water.
+  {
+    const K = { x: 45.1, z: -173.7 };
+    const rng = new Rng(seed * 7919 + 18);
+    const road = path('toll-road');
+    const roadD = (x: number, z: number) => Math.min(...road.points.map((q) => Math.hypot(q[0] - x, q[2] - z)));
+    for (let x = 36.9; x <= 53.4; x += 1.3)
+      for (let z = -181.9; z <= -165.5; z += 1.3) {
+        const px = r3(x + rng.range(-0.45, 0.45)), pz = r3(z + rng.range(-0.45, 0.45));
+        if (Math.hypot(px - K.x, pz - K.z) < 8.5) continue;
+        const d = roadD(px, pz);
+        if (d < road.width / 2 + 0.4 || onAnyPath(px, pz, 0.4)) continue;
+        if (b.th(px, pz) < 4.2) continue; // (the river's bank: the margin below the yard)
+        if (d < road.width / 2 + 1.2 && rng.next() < 0.5) b.decorAt('rock', px, pz, { scale: r3(rng.range(0.25, 0.45)), yaw: r3(rng.range(0, Math.PI * 2)), tag: 'path-edge', y: r3(b.th(px, pz)) });
+        else { const r = rng.next(); b.decorAt('grass', px, pz, { scale: r3(rng.range(0.45, 0.85)), yaw: r3(rng.range(0, Math.PI * 2)), ...(r < 0.4 ? { tag: 'fern' } : r < 0.7 ? { tag: 'shrub' } : {}) }); }
+      }
+    for (const [x, z] of [[52.2, -166.6], [38.1, -180.9]] as const)
+      if (roadD(x, z) > road.width / 2 + 2 && !onAnyPath(x, z, 2) && !b.zones.some((q) => x > q.box.min.x - 1 && x < q.box.max.x + 1 && z > q.box.min.z - 1 && z < q.box.max.z + 1)) tree(b, 'blossom', x, z, 0.9, r3(rng.range(0, Math.PI * 2)));
+  }
   // the undergrowth (the terrain coder's coverage rule, T-ART 1), after every solid: in every walkable cell not
   // designated open, within FOLIAGE_REACH of a path; by season — SASA above the snow line on leg 4 (bamboo and snow
   // only), autumn maple scrub in leg 3's maple country
@@ -1518,9 +1695,18 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   mark('undergrowth');
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
   // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
-  for (const box of mergedDeepWater(water.reaches, [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
-  // the falls' hazards (the terrain coder's single source: lips, the pools under each face, the plunge pools)
-  for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
+  // WATER NEVER HURTS THE PLAYER (the user's ruling): deep water is swum, shallow water waded — no 'deepWater' zone on the
+  // river, the pond, a mouth, a crossing, a wading reach or a fall's lip and pool (every fall drops downstream: no swimmer
+  // climbs one, and going down one never skips the run's order, which climbs). The only deep-water zones left are
+  // BOUNDARIES: the culvert behind the spawn gate where the river leaves the level ('boundary:edge'). The whole-map order
+  // check proves the rest swimmable without a way round a seal (the closure walks calm water).
+  {
+    // (the culvert's stacked boxes as ONE boundary: from the gate line south to the level's edge)
+    const gorge = ascentWaterHazards(water, b.hf, bounds).filter((hz) => hz.tag === 'closed-gorge').map((hz) => hz.box);
+    if (gorge.length) b.zone('deepWater', box3(Math.min(...gorge.map((g) => g.min.x)), Math.min(...gorge.map((g) => g.min.y)), Math.min(...gorge.map((g) => g.min.z)), Math.max(...gorge.map((g) => g.max.x)), Math.max(...gorge.map((g) => g.max.y)), Math.max(...gorge.map((g) => g.max.z))), 'boundary:edge');
+  }
+  void mergedDeepWater;
+  void channel;
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
   mark('zones');
@@ -1530,6 +1716,10 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)
   level.falls = water.falls;
+  dropWetRocks(level);
+  dropCurtainRocks(level);
+  fitStonesToBanks(level, 1320);
+  fitTrunks(level);
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
@@ -1557,7 +1747,8 @@ export function ascentShrineApproaches(level: Level): ShrineApproach[] {
   const glade = chainArc(ch, GLADE.x, GLADE.z).s + GLADE.r;
   const ford = chainArc(ch, CROSSINGS.ford.x, CROSSINGS.ford.z).s - 12; // (the ford ambush's trigger: radius 8 + 4)
   const out: ShrineApproach[] = [{ name: SHRINE_NAMES[0], s0: glade, s1: ford }];
-  forts.forEach((e, i) => out.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, fort: e.f.id, s0: i === 0 ? ford : sealArc(forts[i - 1].f), s1: e.s }));
+  // (an OPEN fort's approach runs on through it to its seal: its shrine stands inside the gate — the lead's ruling ii)
+  forts.forEach((e, i) => out.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, fort: e.f.id, s0: i === 0 ? ford : sealArc(forts[i - 1].f), s1: OPEN_FORTS.includes(e.f.id) && e.f.seal?.length ? sealArc(e.f) : e.s }));
   return out;
 }
 /** RESUME SHRINES (the lead, 18:15 / 18:43; the captain's review): one on each approach — the Sakura shrine at the first
@@ -1571,8 +1762,16 @@ function ascentShrines(level: Level): void {
   const plan = ascentShrineApproaches(level).map((a) => ({
     name: a.name,
     order: (a.fort === undefined ? shrineOrder(a.s0 + 2, a.s0 + 40, a.s0) : shrineOrder(a.s1 - 30, a.s1 - 20, a.s0)).filter((s) => s >= a.s0 && s <= a.s1),
+    spots: a.fort !== undefined && OPEN_FORTS.includes(a.fort) ? OPEN_FORT_SHRINE_SPOTS[a.fort] : undefined,
   }));
-  SHRINE_MISSES.push(...addShrines(level, phys, ch, plan));
+  SHRINE_MISSES.push(...addShrines(level, phys, ch, plan, OPEN_FORTS));
+  // the open fort's shrine is ARMED by walking in (Checkpoint.activateZones, #269): through the gatehouse's passage or
+  // the north breach's mouth — it stands off the road in the barracks (the lead's ruling A + the captain's zones)
+  for (const f of level.forts.filter((q) => OPEN_FORTS.includes(q.id))) {
+    const cp = level.checkpoints.find((c) => c.shrine && c.pos.x >= f.bounds.min.x && c.pos.x <= f.bounds.max.x && c.pos.z >= f.bounds.min.z && c.pos.z <= f.bounds.max.z);
+    const y = f.courtyard.min.y;
+    if (cp) cp.activateZones = FORT_SHRINE_ACTIVATION.map((r) => box3(r.x0, y - 1, r.z0, r.x1, y + 4, r.z1));
+  }
 }
 /** The shrines the last build could not place (and why) — for the tests' messages. */
 export const SHRINE_MISSES: string[] = [];
@@ -1623,6 +1822,23 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
     const t = (want - (seg[k - 2] ?? 0)) / ((seg[k - 1] - (seg[k - 2] ?? 0)) || 1);
     return [ax + (bx - ax) * t, az + (bz - az) * t, yawTo(bx - ax, bz - az)];
   };
+  /** `s` metres along a leg's paths laid end to end (past one path's end, on into the next). */
+  const alongLeg = (ids: string[], s: number): [number, number, number] | null => {
+    for (const id of ids) {
+      const pts = path(id).points;
+      let len = 0;
+      for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2]);
+      if (s <= len) return along(id, s);
+      s -= len;
+    }
+    return null;
+  };
+  /** `off` metres back from a path's start, along the path that ends there (the way in). */
+  const roadBack = (id: string, off: number): [number, number, number] | null => {
+    const st = path(id).points[0];
+    const prev = (level.paths ?? []).find((p) => p.id !== id && Math.hypot(p.points[p.points.length - 1].x - st[0], p.points[p.points.length - 1].z - st[2]) < 1.5);
+    return prev ? along(prev.id, -off) : null;
+  };
   /** The grove road's point nearest (x, z), a few metres before it (the way on ahead). */
   const roadBefore = (x: number, z: number, back: number) => {
     const pts = path('grove').points;
@@ -1632,6 +1848,22 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
     for (let k = 1; k <= best; k++) s += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2]);
     return along('grove', s - back);
   };
+  /** THE DEBUG START RULE (`quietStartProblem`, the lead's ruling): from the authored spot `at(0)`, the NEAREST quiet spot
+   *  along its stretch (offsets 0, +2, −2, +4 … m, + = back down the way); `at` may return null where there is no road.
+   *  The name says where it moved. Falls back to the authored spot (the validator then reports it). */
+  const quietOf = (at: (off: number) => [number, number, number] | null, name: string, arena?: ArenaStart, reach = 60): [number, number, number, string] => {
+    for (let k = 0; k <= 2 * Math.ceil(reach / 2); k++) {
+      const off = k === 0 ? 0 : (k % 2 ? 1 : -1) * 2 * Math.ceil(k / 2);
+      const c = at(off);
+      if (!c) continue;
+      const foot = phys.groundHeight(c[0], c[1], phys.terrainHeight(c[0], c[1]) + 6).y;
+      // a return pose: on bare, level ground (no tread, stone or deck under any footprint sample; within 4 cm)
+      const samples = [[0, 0], [-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]].map(([dx, dz]) => ({ g: phys.groundHeight(c[0] + dx, c[1] + dz, phys.terrainHeight(c[0] + dx, c[1] + dz) + 6).y, t: phys.terrainHeight(c[0] + dx, c[1] + dz) }));
+      const bare = samples.every((q) => q.g - q.t <= 0.02) && Math.max(...samples.map((q) => q.g)) - samples[0].g <= 0.04 && !phys.waterAt(c[0], c[1]);
+      if (bare && !quietStartProblem(level, phys, c[0], foot, c[1], arena)) return [...c, off === 0 ? name : `${name} — ${Math.abs(off)} m ${off > 0 ? 'back' : 'on'} (the nearest quiet spot)`];
+    }
+    return [...at(0)!, name];
+  };
   const sp = level.spawns.player;
   add('spawn', 'the spawn gate', sp.x, sp.z, level.spawns.playerYaw, 0);
   for (const e of level.spawns.enemies) {
@@ -1639,8 +1871,8 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
     if (!amb) continue;
     const id = `ambush-${e.groupId}`;
     if (out.some((q) => q.id === id)) continue;
-    const [x, z, yaw] = roadBefore(amb.at.x, amb.at.z, 14);
-    add(id, `before the ambush (group ${e.groupId})`, x, z, yaw);
+    const [x, z, yaw, nm] = quietOf((o) => roadBefore(amb.at.x, amb.at.z, 14 + o), `before the ambush (group ${e.groupId})`);
+    add(id, nm, x, z, yaw);
   }
   for (const [id, name, c] of [
     ['bridge', 'the plank bridge', CROSSINGS.bridge],
@@ -1648,14 +1880,14 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
     ['ford', 'the ford', CROSSINGS.ford],
   ] as const) {
     // (the plank bridge's start stands on its deck's south end: flat boards, the river ahead)
-    const [x, z, yaw] = roadBefore(c.x, c.z, id === 'bridge' ? 5 : 12);
-    add(id, name, x, z, yaw);
+    const [x, z, yaw, nm] = quietOf((o) => roadBefore(c.x, c.z, (id === 'bridge' ? 5 : 12) + o), name);
+    add(id, nm, x, z, yaw);
   }
   {
-    const [x, z, yaw] = roadBefore(CAMP_FIRE.x, CAMP_FIRE.z, 22);
-    add('glade', 'arriving at the sakura glade', x, z, yaw);
-    const [rx, rz, ryaw] = along('grove', -2);
-    add('reveal', 'the reveal: the river and the first fort', rx, rz, ryaw);
+    const [x, z, yaw, nm] = quietOf((o) => roadBefore(CAMP_FIRE.x, CAMP_FIRE.z, 22 + o), 'arriving at the sakura glade');
+    add('glade', nm, x, z, yaw);
+    const [rx, rz, ryaw, rnm] = quietOf((o) => (o >= 0 ? along('grove', -2 - o) : null), 'the reveal: the river and the first fort');
+    add('reveal', rnm, rx, rz, ryaw);
   }
   // arenas: entry (the floor path's start), legs: the first path of each later leg
   for (const [id, name, pathId] of [
@@ -1664,15 +1896,16 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
     ['A3-entry', "the Hollow Ronin's shrine, at its gate", 'A3-floor'],
     ['A4-entry', "the Shogun's temple court, at its gate", 'A4-floor'],
   ] as const) {
-    const [x, z, yaw] = along(pathId, 1.5);
-    add(id, name, x, z, yaw);
+    const [x, z, yaw, nm] = quietOf((o) => (o <= 0 && o >= -14 ? along(pathId, 1.5 - o) : o > 0 ? along(pathId, 1.5) && roadBack(pathId, o) : null), name, arenaStartOf(level, Number(id[1]) - 1));
+    add(id, nm, x, z, yaw);
   }
-  // a later leg starts on the previous arena's floor by its exit, that boss skipped (a flat, free floor)
+  // a later leg starts on its own first path, just past the previous arena's (open) exit seal, that boss skipped — NOT on
+  // the previous arena's floor: a debug start skips the boss but its guards still spawn there (the quiet rule)
   for (const leg of LEGS.slice(1)) {
     const prev = LEGS[LEGS.indexOf(leg) - 1];
     const floor = prev.paths.find((id) => id.endsWith('-floor'))!;
-    const [x, z, yaw] = along(floor, -3);
-    add(`leg-${LEGS.indexOf(leg) + 1}`, `${leg.id} — its start (past the ${floor.replace('-floor', '')} boss)`, x, z, yaw, LEGS.indexOf(leg));
+    const [x, z, yaw, legName] = quietOf((o) => (o <= 0 ? alongLeg(leg.paths, 2 - o) : null), `${leg.id} — its start (past the ${floor.replace('-floor', '')} boss)`, undefined, 600);
+    add(`leg-${LEGS.indexOf(leg) + 1}`, legName, x, z, yaw, LEGS.indexOf(leg));
   }
   for (const r of level.routes ?? []) add(`line-${r.id}`, `line start: ${r.id} (${r.kind})`, r.start.x, r.start.z, yawTo(r.end.x - r.start.x, r.end.z - r.start.z));
   for (const pk of level.pickups ?? []) add(`cache-${pk.id}`, `ink cache ${pk.id}`, pk.pos.x, pk.pos.z, 0);

@@ -107,6 +107,20 @@ describe('shrine reach', () => {
     expect(r.step(at(0), false)).toBeNull(); // no repeat toast after a reload
   });
 
+  it('activateZones: feet inside a zone reach a far shrine (same alive/grounded/fight rules); others unchanged', () => {
+    const fort: Checkpoint = { id: 3, pos: { x: 100, y: 0, z: 0 }, shrine: true, name: 'Fort shrine', activateZones: [box3(20, -1, -2, 24, 3, 2)] };
+    const t = new ShrineTracker([...shrines, fort]);
+    const at = (x: number, y = 0, extra: Partial<{ alive: boolean; grounded: boolean }> = {}) => ({ pos: { x, y, z: 0 }, alive: true, grounded: true, ...extra });
+    expect(t.step(at(19.9), false)).toBeNull(); // just outside the zone, far from every shrine
+    expect(t.step(at(22, 5), false)).toBeNull(); // above the zone
+    expect(t.step(at(22, 0, { grounded: false }), false)).toBeNull();
+    expect(t.step(at(22), true)).toBeNull(); // in a boss fight
+    expect(t.step(at(22), false)?.id).toBe(3);
+    expect(t.last).toBe(3);
+    expect(t.step(at(22), false)).toBeNull(); // once
+    expect(t.step(at(98), false)).toBeNull(); // the 4 m rule at the shrine itself: already seen
+  });
+
   it('boss fight: an engaged boss, or standing in the courtyard of a living boss', () => {
     const f = new BossFights();
     const forts = [{ id: 1, courtyard: box3(0, 0, 0, 10, 5, 10) }];

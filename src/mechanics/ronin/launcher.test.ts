@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { HitInfo } from '../../core/contract';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
 import { LAUNCH, STROKES } from '../shared/tuning';
-import { at, engage, graveyard, roninSpawns, setup } from './testkit';
+import { at, engage, exposeByStrike, graveyard, roninSpawns, setup } from './testkit';
 
 type R = { pos: { y: number }; vel: { y: number }; poise: number; hp(): number; debug(): { state: string; exposedT: number }; view(): { anim: string } };
 const strike = (w: ReturnType<typeof setup>, r: unknown, spec: { damage: number; poise: number; heavy: boolean; launch?: number; pierce?: boolean }) =>
@@ -17,10 +17,8 @@ describe('the Ronin and the production launcher / heavy stroke', () => {
       w.run(0.3);
       engage(w);
       const r = w.ronin as unknown as R;
-      // the first hit forces an evade; he is EXPOSED on arrival
-      expect(strike(w, r, { damage: 10, poise: 8, heavy: false }).evaded).toBe(true);
-      for (let i = 0; i < 120 && !(r.debug().exposedT > 0 && r.view().anim !== 'portal'); i++) w.step();
-      expect(r.debug().exposedT).toBeGreaterThan(0);
+      // (the rework: an evade opens nothing) his own step-strike's recovery is the window
+      exposeByStrike(w);
       const hp0 = r.hp();
       const poise0 = r.poise;
       const y0 = r.pos.y;

@@ -455,7 +455,7 @@ if (!hud) pocOverlay('River Ninja — integrated build', [
   'Move: W A S D · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
   'Climb: jump onto a wall or tree (W/S/A/D on the wall) — running into one just stops you · run into plain walls to wall-run (never on trees)',
   'Water: sprint onto the river to run on it · swim in deep water (Space jumps out)',
-  'Sword: left click (hold to charge spin; strike from behind, unseen, to assassinate) · Shuriken: E (auto-aims) · Abilities: X Berserk · R Fire · F Phase',
+  'Sword: left click (hold to charge spin; strike from behind, unseen, to assassinate) · Shuriken: E (auto-aims) · Abilities: X Berserk · R Dragon’s Breath · F Phase',
   'Lock-on: Q · Pause: Tab or P · Mouse wheel: camera distance',
   'Add ?test=1 to the URL for the greybox test range instead of the river valley.',
 ]);
@@ -560,6 +560,16 @@ const loop = new Loop({
     if (runEnded) endClock.tick(frameDt);
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
+    if (showNewRun) {
+      // Touch: keep the button on one line (left:50% would halve its shrink-to-fit width) and between the pause sheet's
+      // two lists on tall layouts (matching its stacked threshold), so it covers no instruction. Desktop unchanged.
+      if (touch.active && !newRunBtn.style.width) {
+        newRunBtn.style.width = 'max-content';
+        newRunBtn.style.maxWidth = '95vw';
+      }
+      const bottom = !touch.active ? '14%' : stage.width < 0.97 * stage.height ? 'calc(50% - 16px)' : '10%';
+      if (newRunBtn.style.bottom !== bottom) newRunBtn.style.bottom = bottom;
+    }
     if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
       if (endClock.shareVisible) shareLink.hidden = false;

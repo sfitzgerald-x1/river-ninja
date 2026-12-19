@@ -24,7 +24,8 @@ try {
   assert.equal(await button('interact').count(), 0);
   assert.equal(await hint.isVisible(), false);
   const sizes = await page.locator('.rn-touch button:visible').evaluateAll(bs => bs.map(b => Math.min(b.offsetWidth, b.offsetHeight)));
-  assert.equal(sizes.length, 6);
+  assert.equal(sizes.length, 9);
+  assert.equal(await page.locator('.ability.locked:visible').count(), 3);
   assert.ok(sizes.every(size => size >= 48));
   await shot('portrait');
   await page.touchscreen.tap(298, 412);
@@ -173,11 +174,11 @@ try {
   await expectText('#last', 'ability3');
   assert.equal(await page.locator('.ability.active').count(), 2);
   await shot('abilities');
-  await page.touchscreen.tap(298, 412);
-  await expectText('#last', 'attack');
+  await button('throw').tap();
+  await expectText('#last', 'throw');
   assert.equal(await page.locator('[data-action="ability3"].active').count(), 0);
-
-  await page.goto(url + '?abilities', { waitUntil: 'networkidle' });
+  const arc = name => button(name).locator('.progress').getAttribute('stroke-dashoffset');
+  assert.equal(await arc('ability3'), '100'); // vanish spent, jump still free
   const phase = await button('ability3').boundingBox();
   const phaseTap = { id: 2, x: phase.x + 24, y: phase.y + 24 };
   const stickStart = { id: 1, x: 75, y: 700 };
@@ -186,9 +187,8 @@ try {
   await send('touchMove', pushed);
   await send('touchStart', pushed, phaseTap);
   await expectText('#last', 'ability3');
-  const arc = name => button(name).locator('.progress').getAttribute('stroke-dashoffset');
-  assert.equal(await arc('ability3'), '50');
-  await shot('half-phase');
+  assert.equal(await arc('ability3'), '100');
+  await shot('free-phase');
   await send('touchEnd');
 
   // Exercise deterministic HUD transitions and the game's actual Input edges without a second sim.
@@ -223,7 +223,7 @@ try {
   assert.equal(await hint.isVisible(), false);
   await page.evaluate(() => window.hud('running', 0, 0, 1, true));
   assert.equal(await hint.isVisible(), true);
-  assert.equal(await hint.textContent(), 'Tap to throw (auto-aims)');
+  assert.equal(await hint.textContent(), 'Tap to throw (auto‑aims)');
   await button('throw').tap();
   const thrown = await page.evaluate(() => window.sample());
   assert.ok(thrown.pressed.throw && !thrown.pressed.attack);
@@ -261,7 +261,7 @@ try {
   assert.equal(await hint.isVisible(), false);
   for (let n = 0; n <= 3; n++) {
     await page.evaluate(n => window.hud('running', n, 4), n);
-    assert.equal(await page.locator('.ability:visible').count(), n);
+    assert.equal(await page.locator('.ability:visible:not(.locked)').count(), n);
   }
   assert.equal(await arc('ability1'), '50');
   const berserk = await button('ability1').boundingBox();
@@ -272,10 +272,11 @@ try {
   assert.equal(await arc('ability1'), '60');
   assert.equal(await arc('ability3'), '60');
   assert.equal(await pips.count(), 0);
-  assert.equal(await page.locator('.ability[aria-disabled="true"]').count(), 3);
-  await page.evaluate(() => window.hud('running', 3, 7, 5, false, 1, 0.5));
+  assert.equal(await page.locator('.ability[aria-disabled="true"]').count(), 2);
+  await page.evaluate(() => window.hud('running', 3, 7, 5, false, 1, 0));
   assert.equal(await pips.count(), 1);
-  assert.equal(await arc('ability3'), '50');
+  assert.equal(await arc('ability3'), '100');
+  assert.notEqual(await button('ability3').getAttribute('aria-disabled'), 'true');
   await button('ability2').tap();
   const blast = await page.evaluate(() => window.sample());
   assert.ok(blast.pressed.ability2 && !blast.pressed.throw && !blast.pressed.attack);
@@ -310,7 +311,7 @@ try {
     await page.touchscreen.tap(state === 'dead' ? 100 : 700, 220);
     assert.equal(await page.evaluate(() => window.sample().pressed.attack), true);
     await page.evaluate(() => window.hud('running', 0, 0));
-    assert.equal(await page.locator('.ability:visible').count(), 0);
+    assert.equal(await page.locator('.ability:visible:not(.locked)').count(), 0);
     assert.equal(await page.evaluate(() => window.sample().released.attack), true);
   }
   // Fresh player, same guard throughout. Heavy stays up until tapped, then yields to throw.
@@ -324,7 +325,7 @@ try {
   await button('heavy').tap();
   await page.evaluate(() => window.hud('running', 3, 0, 5, 'heavy'));
   assert.equal(await hint.isVisible(), true);
-  assert.equal(await hint.textContent(), 'Tap to throw (auto-aims)');
+  assert.equal(await hint.textContent(), 'Tap to throw (auto‑aims)');
   await button('throw').tap();
   await page.evaluate(() => window.hud('running', 3, 0, 5, 'heavy'));
   assert.equal(await hint.isVisible(), false);
@@ -352,7 +353,7 @@ try {
   });
   assert.equal(await desktop.locator('.stick.live').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS: 6 base / 9 unlocked thumb targets, Heavy lesson + light-light-heavy inputs, move + look + jump, tap, hold, lost ends + reused IDs, zoom guards, rotation reset + reacquisition, shuriken count + hint, tap assassination, Berserk, Fire pips, half Phase + invisibility, cooldowns, restart, desktop, no page errors.');
+  console.log('PASS: 6 base + 3 lockable thumb targets, Heavy lesson + light-light-heavy inputs, move + look + jump, tap, hold, lost ends + reused IDs, zoom guards, rotation reset + reacquisition, shuriken count + hint, tap assassination, Berserk, Dragon’s Breath pips, vanish + throw + zero-charge Phase jump, cooldowns, restart, desktop, no page errors.');
 } finally {
   await browser.close();
   await server.close();

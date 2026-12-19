@@ -88,7 +88,11 @@ export class Scarf {
             float spread=smoothstep(0.,.24,uv.x)*(1.-.78*smoothstep(.58,1.,uv.x));
             // Vertical sections keep the two hems ordered even in tight
             // bends; a rotating ribbon normal folds the gold seam over itself.
-            mvPosition.xyz+=viewMatrix[1].xyz*(uv.y*(.22+.345*spread)-.207-.16*spread)*presence*(width/.148);
+            #ifdef TEMPLE
+              mvPosition.xyz+=viewMatrix[1].xyz*(uv.y*(.15+.23*spread)-.079)*presence*(width/.148);
+            #else
+              mvPosition.xyz+=viewMatrix[1].xyz*(uv.y*(.22+.345*spread)-.207-.16*spread)*presence*(width/.148);
+            #endif
           #else
             mvPosition.xyz+=normal*uv.y*width*taper;
           #endif
@@ -100,6 +104,9 @@ export class Scarf {
         common +
         `
         uniform float red,unfurl;
+        #ifdef TEMPLE
+          uniform vec3 omen;
+        #endif
         void main(){
           if(unfurl<1.){
             float bristles=texture2D(brush,vec2(st.x*.5,st.y*.4)).a;
@@ -120,7 +127,17 @@ export class Scarf {
             float shade=.51+.41*sin(9.*w+3.*st.x)+.79*(wet-.61)+.74*(grain-.4);
             vec3 silk=vec3(.029,.019,.026)+vec3(.126,.123,.135)*shade;
             vec3 gilt=mix(vec3(.81,.447,.07),vec3(1.,.828,.269),shade+.15)+charge*vec3(.24,.21,.25);
-            silk=mix(gilt,silk,smoothstep(.145-aa,.145+aa,trim));
+            #ifdef TEMPLE
+              // One simulated spine, two torn streamers. Keep a black edge
+              // around the scraped leaf, even during the ember cast.
+              float split=abs(w+.42+.14*sin(8.*st.x)+.028*(grain-.5));
+              if(split<.14*smoothstep(.28,.75,st.x)) discard;
+              float dye=abs(w-.43)+.06*(grain-.37);
+              silk=mix(silk,gilt,(1.-smoothstep(.035,.064+aa,dye))*smoothstep(.30,.65,wet));
+              silk+=vec3(.78,.026,.008)*omen.z*smoothstep(.14,.58,st.x)*smoothstep(.18,.53,grain);
+            #else
+              silk=mix(gilt,silk,smoothstep(.145-aa,.145+aa,trim));
+            #endif
             finishInk(silk);
           #else
           float edge=abs(st.y)+.31*grain+.123*sin(15.*st.x+3.*v)-.06+.22*st.x*wet;
@@ -134,6 +151,12 @@ export class Scarf {
           float pool=smoothstep(.29,.78,1.-wet+.22*v+.11*sin(st.x*21.));
           vermilion=mix(vermilion,vec3(.238,.012,.026),pool*.82);
           vec3 silk=mix(ink,vermilion,red);
+          if(echo>0.) {
+            // A broken line of old gold feathers out along a black trail.
+            float drift=smoothstep(.18,.95,st.x);
+            if(grain+.58*wet<drift*(.39+.26*abs(st.y))) discard;
+            silk+=vec3(.64,.53,.31)*smoothstep(.39,.81,edge)*smoothstep(.13,.49,wet);
+          }
           silk=mix(silk,vec3(.17,.36,.51)+vec3(.54,.71,.82)*fold,spectral);
           finishInk(silk+.082*step(.87,st.y)+.088*(tooth-.5));
           #endif

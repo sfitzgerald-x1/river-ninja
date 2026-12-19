@@ -73,6 +73,9 @@ describe('the Hollow Ronin: exposedLeft', () => {
   });
   it(`the IAI DASH: its ${RONIN.iaiDash.recover} s recovery`, () => {
     const w = setup(roninSpawns(0), at(0, 0, -6), graveyard(), 0);
+    // (the rework: his iai deals 3 pips) a stub with room for the dash and what follows — a dead player ends the fight
+    const ph = (w.player as unknown as { health: { hp: number; max: number } }).health;
+    ph.max = ph.hp = 99;
     w.run(0.05);
     engage(w);
     const r = w.ronin as HollowRonin;

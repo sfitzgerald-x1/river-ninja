@@ -1,6 +1,7 @@
 // THE AMBUSH IS HIDDEN (cut 1A-2b): from the road's centre line, at the player's eye height, no ambusher is visible
 // until the player is inside his group's trigger — rays to his chest and head are blocked by terrain / solids or by the
-// drawn decor (the shrub screen in front of him; bamboo stems are see-through below their crowns). Seeds 1–3.
+// drawn decor (the shrub screen in front of him; bamboo stems are see-through below their crowns). Seeds 1, 2, 3, 7, 42
+// (the shrine clearings cut canes beside the road: the lead asked for this re-run on five seeds).
 import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
 import { buildAscent } from '../../world/ascent/build';
@@ -13,7 +14,7 @@ const EYE = 1.6;
 const CAM = 4.7;
 
 describe('the road ambushes (concealment)', () => {
-  for (const seed of [1, 2, 3]) {
+  for (const seed of [1, 2, 3, 7, 42]) {
     it(`seed ${seed}: no ambusher is visible from the road's centre line (the player's eye, the game camera's height) until the player is inside the trigger`, { timeout: 120_000 }, () => {
       const level = buildAscent(seed);
       const phys = new PhysicsWorld(level);

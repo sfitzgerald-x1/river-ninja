@@ -26,7 +26,7 @@ import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type Stee
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
@@ -39,6 +39,7 @@ import { BoundsMemo } from '../boss/shared/boundsmemo';
 const FORCED_DROP_MAX = 1.5;
 
 export const PHANTOM_AI = {
+  wardClear: 1.0, // m: an appear spot keeps this far from its fort's boss-ward boxes (the Lead's rule for the ward check)
   tryGap: 0.4, // s between appear-point searches (PHANTOM.maxTries of them)
   fallbackRetry: 1.0, // s between searches once the tries ran out (fighting from the ring meanwhile)
   alertFlourish: 0.4,
@@ -233,6 +234,14 @@ export function teleportLockHolder(sq: Squad): number | null {
 }
 
 const deg = (d: number) => (d * Math.PI) / 180;
+
+/** THE boss-ward clearance for a phantom-sized spot (the phantoms' appear spots and the Shogun master's phantom echoes):
+ *  `q` keeps ≥ PHANTOM_AI.wardClear m from — and is never inside — every ward box of `fort` (no fort, no wards: clear). */
+export function wardClearOf(fort: { wards?: readonly { min: Vec3; max: Vec3 }[] } | null | undefined, q: Vec3): boolean {
+  const wards = fort?.wards;
+  if (!wards?.length) return true;
+  return wards.every((w) => Math.hypot(Math.max(w.min.x - q.x, 0, q.x - w.max.x), Math.max(w.min.z - q.z, 0, q.z - w.max.z)) >= PHANTOM_AI.wardClear);
+}
 
 export class PhantomActor implements EnemyActor {
   readonly id: number;
@@ -1135,7 +1144,11 @@ export class PhantomActor implements EnemyActor {
   /** Appear / restore points: inside the leash, and never across its fort's CLOSED gate from `from` (where it vanished). */
   private appearFilter(from: Vec3 = this.pos): AppearFilter {
     const side = this.fort && this.gateClosed ? this.insideFort(from) : null;
-    return (q) => distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6 && (side === null || this.insideFort(q) === side);
+    return (q) => distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6 && (side === null || this.insideFort(q) === side) && this.wardClear(q);
+  }
+  /** (the boss ward) never an appear spot within PHANTOM_AI.wardClear m of — or inside — one of its fort's ward boxes */
+  private wardClear(q: Vec3): boolean {
+    return wardClearOf(this.fort, q);
   }
 
   /**
@@ -1623,6 +1636,8 @@ export class PhantomActor implements EnemyActor {
         this.vel.y = 0;
       }
     }
+    // a tree trunk's or a boss ward's top is never a standing place: off it at once (shared rule)
+    if (c.grounded && isUnstandableTop(c.groundSolid)) offTrunkTop(c, body, ctx, { yaw: this.yaw });
     this.grounded = c.grounded;
     // a rejected step is a WALL to steering (a blocking contact facing the move): it deflects, follows the edge, gives up
     // on an unreachable waypoint — instead of pushing at the drop forever
@@ -1637,9 +1652,11 @@ export class PhantomActor implements EnemyActor {
   /** Is the resolved position after a horizontal move acceptable (see the forced-displacement guard in integrate)? */
   private displacementOk(ctx: SimContext, pre: Vec3): boolean {
     const phys = ctx.physics;
-    const sPre = phys.groundHeight(pre.x, pre.z, pre.y + 0.2).y;
+    const gPre = phys.groundHeight(pre.x, pre.z, pre.y + 0.2);
+    const sPre = gPre.y;
     const sNow = phys.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.2).y;
-    if (Number.isFinite(sPre) && (!Number.isFinite(sNow) || sPre - sNow > FORCED_DROP_MAX)) return false;
+    // (off an un-standable top — a trunk, a ward — the drop is the way down, not a ledge to guard)
+    if (Number.isFinite(sPre) && !isUnstandableTop(gPre.solid) && (!Number.isFinite(sNow) || sPre - sNow > FORCED_DROP_MAX)) return false;
     const preBad = hazardAt(phys, { x: pre.x, y: sPre, z: pre.z }) || this.bodyInDanger(phys, pre);
     if (preBad) return true; // already in it: never trap it there
     if (Number.isFinite(sNow) && hazardAt(phys, { x: this.pos.x, y: sNow, z: this.pos.z })) return false;

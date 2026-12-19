@@ -26,11 +26,11 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResu
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
+import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { isAmbushHit } from './ambush';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
@@ -414,6 +414,21 @@ export class HeavyActor implements EnemyActor {
     // (job 3.6) a filter its boss installed is asked FIRST: true = refuse — not applied (the shared delivery emits one
     // `deflect`), no damage, no poise, no alert, no awareness change, no reaction
     if (this.hitFilter && this.hitFilter(hit, ctx)) return NO_HIT;
+    // H-FINISH: a FINISHER is lethal ONLY from the LIVING PLAYER on a heavy finishable ON THIS TICK (its guard broken at
+    // or below REWARD.finisher.heavyHpFrac — finishable()) → executed; any other finisher (incl. the streak's tier-3
+    // marker: a heavy is not fodder) lands as an ORDINARY non-heavy swipe with its stated damage (armour as a swipe)
+    if ((hit.kind as string) === FINISHER_KIND && !this.finisherLethal(hit, ctx)) hit = { ...hit, kind: 'swipe', heavy: false };
+    if ((hit.kind as string) === FINISHER_KIND) {
+      const r = this.health.damage(Math.max(hit.damage, this.health.hp));
+      this.die(false);
+      this.finished = true;
+      const by = ctx.actors.find((a) => a.id === hit.attackerId);
+      if (by) this.yaw = this.wantYaw = yawToward(this.pos, by.pos);
+      this.vel.x = 0;
+      this.vel.z = 0;
+      this.updateAnim(0); // the 'finished' pose from this very tick
+      return { applied: true, damage: r.damage, killed: true, executed: true };
+    }
     // never assassinated: an 'assassination' hit that still arrives counts as a sword finisher (damage and poise)
     if (hit.kind === 'assassination') {
       const f = COMBAT.swipes[2];
@@ -726,7 +741,8 @@ export class HeavyActor implements EnemyActor {
     this.wish = { x: 0, z: 0 };
     if (this.dead) {
       this.deadTime += dt;
-      this.integrate(ctx);
+      // H-FINISH: a finished heavy holds its pose where it was struck for REWARD.finisher.duration, then drops
+      if (!this.finished || this.deadTime >= REWARD.finisher.duration) this.integrate(ctx);
       this.updateAnim(dt);
       return;
     }
@@ -2069,6 +2085,8 @@ export class HeavyActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- body
+  /** NOTREE: sliding off an un-standable (trunk / ward) top since offTrunkTop last acted; cleared on real ground. */
+  private topExit = false;
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
     const thrusting = !this.dead && this.action === 'active' && this.attack?.id === 'thrust';
@@ -2081,7 +2099,9 @@ export class HeavyActor implements EnemyActor {
     const rooted = this.dead || this.flourish > 0 || this.action !== 'none';
     const wx = rooted ? 0 : this.wish.x;
     const wz = rooted ? 0 : this.wish.z;
-    if (!thrusting) {
+    // NOTREE: sliding off a trunk / ward top (offTrunkTop set the exit's velocity): its own will, friction and edge
+    // guards wait until it has real ground under it again
+    if (!thrusting && !this.topExit) {
       const rate = (this.grounded ? NINJA.accel : NINJA.accel * 0.5) * (this.dead ? 0.35 : 1) * dt;
       const dx = wx - this.vel.x;
       const dz = wz - this.vel.z;
@@ -2105,7 +2125,7 @@ export class HeavyActor implements EnemyActor {
     }
     // never a voluntary step into a hazard / off a drop (the same centre-support rule as the lunge)
     this.fireBlocked = false;
-    if (!this.dead && (this.vel.x !== 0 || this.vel.z !== 0)) {
+    if (!this.dead && !this.topExit && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
@@ -2132,7 +2152,14 @@ export class HeavyActor implements EnemyActor {
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
-    if (!this.dead && this.groupBossId !== null && (this.pos.x !== beforeMove.x || this.pos.z !== beforeMove.z) && this.newlyUnsafe(ctx, beforeMove, this.pos)) {
+    // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body (the shared rule; the blade and the player
+    // have it): a heavy that comes to rest on one — a knock, a launch, a fall — is not grounded there and slides off by a
+    // clear exit with safe footing (no wall, hazard or deep drop). (Options built only on such a top.)
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+      this.grounded = false;
+      this.topExit = true;
+    } else if (this.grounded) this.topExit = false; // (on real ground: its own guards apply again)
+    if (!this.dead && !this.topExit && this.groupBossId !== null && (this.pos.x !== beforeMove.x || this.pos.z !== beforeMove.z) && this.newlyUnsafe(ctx, beforeMove, this.pos)) {
       // (job 3.8) ordinary movement too: a resolved pose newly in fire / outside its court / unsupported is put back
       if (snap.grounded) this.grounded = restoreStep(this.pos, this.vel, snap);
       else {
@@ -2181,7 +2208,7 @@ export class HeavyActor implements EnemyActor {
   }
 
   private currentAnim(): AnimState {
-    if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
+    if (this.dead) return this.finished && this.deadTime < REWARD.finisher.duration ? FINISHED_ANIM : this.assassinated ? 'assassinated' : 'dead';
     switch (this.action) {
       case 'windup':
         return 'windup';
@@ -2244,6 +2271,8 @@ export class HeavyActor implements EnemyActor {
       guard: this.guardLevel(),
       guardArcDeg: HEAVY_GUARD.arcDeg,
       guardBroken: this.guardBroken(),
+      // H-FINISH (CharacterView.finishable / wounded: contract additions pending, typed through a cast until they land)
+      ...({ finishable: this.finishable(), wounded: this.wounded() } as Partial<CharacterView>),
     };
   }
 
@@ -2266,6 +2295,9 @@ export class HeavyActor implements EnemyActor {
     return this.dead && this.deadTime >= NINJA.corpseTime;
   }
 
+  // ---------------------------------------------------------------- H-FINISH (REWARD.finisher)
+  /** Killed by a finisher: the corpse opens with the 'finished' pose (REWARD.finisher.duration). */
+  private finished = false;
   // ---------------------------------------------------------------- HEAVY-GUARD: his front
   /** What his front does to a hit right now (the view's `guard`): see HeavyGuardLevel. */
   guardLevel(): HeavyGuardLevel {
@@ -2300,6 +2332,21 @@ export class HeavyActor implements EnemyActor {
    */
   guardBroken(): boolean {
     return !this.dead && this.action === 'stagger' && !this.buckled;
+  }
+  /** H-FINISH: may the player's FINISHER execute it now? Only with his guard broken at or below REWARD.finisher.heavyHpFrac. */
+  finishable(): boolean {
+    if (this.dead || this.retired || this.inert) return false;
+    return this.guardBroken() && this.health.hp <= this.health.max * REWARD.finisher.heavyHpFrac;
+  }
+  /** At or below REWARD.finisher.heavyHpFrac (CharacterView.wounded: one guard break away from an execution). */
+  wounded(): boolean {
+    return !this.dead && !this.retired && !this.inert && this.health.hp <= this.health.max * REWARD.finisher.heavyHpFrac;
+  }
+  /** H-FINISH: is a 'finisher' hit lethal here? The living player's, on a heavy finishable THIS tick (no tier 3). */
+  private finisherLethal(hit: HitInfo, ctx: SimContext): boolean {
+    const pl = ctx.player;
+    if (!pl || !pl.alive() || hit.attackerId === undefined || hit.attackerId !== pl.id) return false;
+    return this.finishable();
   }
 
   // ---------------------------------------------------------------- H-SLEEP (Actor.canSleep; shared/rest)
@@ -2344,6 +2391,9 @@ export class HeavyActor implements EnemyActor {
 /** HEAVY-GUARD: the riposte starts when the player is within reach AFTER its step-in (pommel + step-in + his radius):
  *  a masher at sword range is never riposte-proof. */
 const RIPOSTE_START = HEAVY_GUARD.riposte.radius + HEAVY_GUARD.riposte.stepIn + BODY_SIZE.player.radius;
+/** H-FINISH: the finisher HitKind and the victim's 'finished' pose (contract additions pending: typed casts). */
+const FINISHER_KIND = 'finisher';
+const FINISHED_ANIM = 'finished' as AnimState;
 
 /** H-SLEEP: the group read's cache, keyed by the step's context OBJECT plus its actors array (identity, length) and time. */
 const GROUP_READ = new WeakMap<object, { actors: readonly unknown[]; len: number; time: number; groups: Map<number, boolean> }>();
