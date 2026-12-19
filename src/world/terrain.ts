@@ -90,11 +90,43 @@ export class TerrainComposer {
 
   /** Visit vertices inside an x/z rectangle (clamped to the grid). */
   forEachIn(rect: RectXZ, fn: (i: number, x: number, z: number) => void): void {
-    const c0 = Math.max(0, Math.ceil((rect.x0 - this.originX) / this.cellSize - 1e-9));
-    const c1 = Math.min(this.cols - 1, Math.floor((rect.x1 - this.originX) / this.cellSize + 1e-9));
-    const r0 = Math.max(0, Math.ceil((rect.z0 - this.originZ) / this.cellSize - 1e-9));
-    const r1 = Math.min(this.rows - 1, Math.floor((rect.z1 - this.originZ) / this.cellSize + 1e-9));
+    const k = this.clip;
+    const x0 = k ? Math.max(rect.x0, k.x0) : rect.x0;
+    const x1 = k ? Math.min(rect.x1, k.x1) : rect.x1;
+    const z0 = k ? Math.max(rect.z0, k.z0) : rect.z0;
+    const z1 = k ? Math.min(rect.z1, k.z1) : rect.z1;
+    const c0 = Math.max(0, Math.ceil((x0 - this.originX) / this.cellSize - 1e-9));
+    const c1 = Math.min(this.cols - 1, Math.floor((x1 - this.originX) / this.cellSize + 1e-9));
+    const r0 = Math.max(0, Math.ceil((z0 - this.originZ) / this.cellSize - 1e-9));
+    const r1 = Math.min(this.rows - 1, Math.floor((z1 - this.originZ) / this.cellSize + 1e-9));
     for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) fn(r * this.cols + c, this.vx(c), this.vz(r));
+  }
+
+  /**
+   * THE CLIP of a per-leg pass (a leg's bounds + margin; `null` = the whole map): while set, `forEachIn` (and so
+   * `pad`, `ramp`, …) and every pass that checks `inClip` write only inside it — the pass reads anything.
+   */
+  clip: RectXZ | null = null;
+
+  /** Whether vertex `i` lies inside the clip (always, with no clip). */
+  inClip(i: number): boolean {
+    const k = this.clip;
+    if (!k) return true;
+    const c = i % this.cols;
+    const x = this.vx(c);
+    const z = this.vz((i - c) / this.cols);
+    return x >= k.x0 && x <= k.x1 && z >= k.z0 && z <= k.z1;
+  }
+
+  /** Run `fn` with the clip set to `rect` (restored after, also on a throw). */
+  clipped<T>(rect: RectXZ | null, fn: () => T): T {
+    const prev = this.clip;
+    this.clip = rect;
+    try {
+      return fn();
+    } finally {
+      this.clip = prev;
+    }
   }
 
   /**
