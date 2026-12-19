@@ -70,7 +70,11 @@ export function counter(c: Ctx, w: number, scale: number, time: string, kills: n
   c.restore();
 }
 /** The run's best kill streak, on the end screens (none below a streak of 3, the first tier). */
-const bestLabel = (best: number) => best >= 3 ? `   ·   best streak ${best}` : '';
+let bestFor = -1, bestText = '';
+const bestLabel = (best: number) => {
+  if (best !== bestFor) { bestFor = best; bestText = best >= 3 ? `   ·   best streak ${best}` : ''; }
+  return bestText;
+};
 /** "N deaths", the same words on the running HUD and the end screens. */
 export const deathsLabel = (n: number) => `${n} ${n === 1 ? 'death' : 'deaths'}`;
 
@@ -124,7 +128,8 @@ function slot(c: Ctx, index: number, skill: AbilityView) {
  * scarf red at level 3) and pulses while R is held. Drawn round the dial only, clear of the shuriken row above.
  */
 function charging(c: Ctx, f: NonNullable<HudView['fireCharge']>, time: number) {
-  const r = 24.5, top = -Math.PI / 2, gap = 0.16, arc = (Math.PI * 2) / 3;
+  // Over the top of the dial only (from lower left round to lower right), leaving its charge pips below clear.
+  const r = 24.5, top = Math.PI * 5 / 6, gap = 0.16, arc = Math.PI * 4 / 9;
   const hot = f.level >= 3 ? P.scarfRed : '#ff8121', pulse = f.holding ? 0.78 + 0.22 * Math.sin(time * 9) : 1;
   c.save(); c.lineCap = 'round';
   for (let j = 0; j < 3; j++) {
@@ -143,12 +148,14 @@ function charging(c: Ctx, f: NonNullable<HudView['fireCharge']>, time: number) {
   }
   c.restore();
 }
-/** A kill's ink reaching this ability: a red ink tick sweeping its dial and the seconds it gained, rising away. */
+/** A kill's ink reaching this ability: a pale ink drop sweeping INSIDE its dial (its cooldown arcs run outside), and
+ *  the seconds it gained under the key. */
 function spillTick(c: Ctx, index: number, k: number, label: string) {
-  const top = -Math.PI / 2, sweep = Math.PI * 0.9 * Math.min(1, k * 2.2), fade = 1 - k * k;
+  const top = -Math.PI / 2, sweep = Math.PI * 1.4 * Math.min(1, k * 2.2), fade = 1 - k * k;
   c.save(); c.lineCap = 'round'; c.globalAlpha *= fade;
-  c.strokeStyle = P.ink; c.lineWidth = 6; c.beginPath(); c.arc(0, 0, 21, top, top + sweep); c.stroke();
-  c.strokeStyle = dye[index]; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, 21, top, top + sweep); c.stroke();
+  c.strokeStyle = P.ink; c.lineWidth = 5.5; c.beginPath(); c.arc(0, 0, 12.5, top, top + sweep); c.stroke();
+  c.strokeStyle = P.eyeWhite; c.lineWidth = 2.6; c.beginPath(); c.arc(0, 0, 12.5, top, top + sweep); c.stroke();
+  c.fillStyle = P.eyeWhite; c.beginPath(); c.arc(Math.cos(top + sweep) * 12.5, Math.sin(top + sweep) * 12.5, 2.6, 0, 7); c.fill();
   c.textAlign = 'center'; c.font = `bold 12px ${type}`; c.lineWidth = 3; c.strokeStyle = P.paper;
   c.strokeText(label, 0, 64 + 6 * k); c.fillStyle = P.ink; c.fillText(label, 0, 64 + 6 * k);
   c.restore();

@@ -9,6 +9,7 @@ import { Sim } from '../../core/sim';
 import { FIXED_DT, type Actor } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
 import { InkVfx } from './index';
+import { BurstMask } from './cover';
 import { Stamp } from './ink';
 
 const pos = v3(3, 2, 1);
@@ -2282,5 +2283,70 @@ describe('abilities v2', () => {
     const { bus, vfx } = harness(); vfx.update(0, [runner('idle', 0)], 0);
     bus.emit('finisher', { attackerId: 1, targetId: 5, pos: v3(0, 1, -8) });
     expect((vfx as unknown as { finish: number }).finish).toBe(1);
+  });
+});
+
+describe('abilities v2 review fixes', () => {
+  const fire = (o: Partial<GameEvents['projectileImpact']>, views: CharacterView[] = [runner('idle', 0)]) => {
+    const { bus, vfx, ribbons, stamps } = harness();
+    vfx.update(0, views, 0);
+    bus.emit('throw', { ownerId: 1, projectileId: 77, pos: v3(0, 1, -6), vel: v3(0, 0, -20), kind: 'fireBolt' });
+    bus.emit('projectileImpact', { projectileId: 77, pos: v3(0, 0.5, -10), normal: v3(0, 1, 0), onEntity: false, ...o });
+    return { vfx, ribbons, stamps, views };
+  };
+  const live = (vfx: InkVfx) => (vfx as unknown as { flecks: { life: number }[] }).flecks.filter(f => f.life).length;
+  it('keeps a charged burst inside its footprint: no free spray, every mark within the published reach', () => {
+    // The bolt's own launch flecks (at the throw, 4 m away) are not the burst's: count only what the impact adds.
+    const bare = fire({}).vfx, launch = live(bare) - 29; // a plain impact adds its legacy 23 + 6 flecks
+    const { vfx, ribbons, stamps, views } = fire({ level: 3, radius: 5, reach: Array(32).fill(0.5) });
+    expect(live(vfx)).toBe(launch);
+    const m = new T.Matrix4(), col = new T.Vector3();
+    for (let f = 1; f <= 30; f++) {
+      vfx.update(1 / 60, views, f / 60);
+      for (let i = 0; i < ribbons.count; i++) { ribbons.getMatrixAt(i, m); expect(col.setFromMatrixColumn(m, 0).length()).toBeLessThanOrEqual(0.5); }
+      for (let i = 0; i < stamps.count; i++) {
+        stamps.getMatrixAt(i, m);
+        if (m.elements[14] > -8) continue; // the bolt's launch puffs at the throw
+        expect(Math.hypot(m.elements[12], m.elements[14] + 10)).toBeLessThanOrEqual(0.5);
+      }
+    }
+  });
+  it('carries the published radius through the fallback when no reach comes with it', () => {
+    const { vfx, ribbons, views } = fire({ level: 2, radius: 5 });
+    const m = new T.Matrix4(), col = new T.Vector3();
+    let far = 0;
+    for (let f = 1; f <= 30; f++) {
+      vfx.update(1 / 60, views, f / 60);
+      for (let i = 0; i < ribbons.count; i++) { ribbons.getMatrixAt(i, m); far = Math.max(far, col.setFromMatrixColumn(m, 0).length()); }
+    }
+    expect(far).toBeGreaterThan(4); expect(far).toBeLessThanOrEqual(5);
+  });
+  it('draws a sector to the farther of its rays where they differ by more than a metre, else the nearer', () => {
+    const mask = new BurstMask();
+    const reach = Array(32).fill(5); reach[0] = 0.5; reach[8] = 4.4; // ray 0 thin cover; ray 8 within a metre
+    mask.fromReach(v3(0, 0, 0), 5, reach);
+    // Plane sector k spans world angles −(k+1)·w..−k·w; world angle +a (toward +Z) is plane sector at −a.
+    const sectorAt = (deg: number) => Math.floor(((-deg * Math.PI / 180) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) / mask.width);
+    expect(mask.clear(sectorAt(5), 0, 4.9)).toBe(true);   // between rays 0 (0.5) and 1 (5): the farther
+    expect(mask.clear(sectorAt(85), 0, 4.5)).toBe(false);  // between rays 7 (5) and 8 (4.4): the nearer
+    expect(mask.clear(sectorAt(85), 0, 4.2)).toBe(true);  // whole cells (5/28 m) within 4.4
+  });
+  it('fades a level-3 flame where it would cover a live enemy tell behind the burst', () => {
+    const foe = { kind: 'ninja', id: 5, pos: v3(0, 0, -15.5), anim: 'windup', vel: v3(0, 0, 0), height: 1.7, hp: 3, grounded: true,
+      telegraph: 'slash', telegraphCommitted: true } as CharacterView;
+    const views = [runner('idle', 0), foe];
+    const { vfx, stamps } = fire({ level: 3, radius: 5, reach: Array(32).fill(5) }, views);
+    vfx.update(8 / 60, views, 8 / 60);
+    const cam = (vfx as unknown as { camera: T.PerspectiveCamera }).camera, m = new T.Matrix4(), params = stamps.geometry.getAttribute('params');
+    const tell = v3(0, 0.6 * 1.7, -15.5) as unknown as T.Vector3, t = new T.Vector3(tell.x, tell.y, tell.z).project(cam);
+    let covering = 0;
+    for (let i = 0; i < stamps.count; i++) {
+      stamps.getMatrixAt(i, m);
+      const p = new T.Vector3(m.elements[12], m.elements[13], m.elements[14]);
+      if (Math.hypot(p.x, p.z + 10) > 5.2 || p.z < -14.5) continue; // the burst's own marks, in front of the foe
+      const s = p.clone().project(cam);
+      if (Math.hypot(s.x - t.x, s.y - t.y) < 0.08 && s.z < t.z) { covering++; expect(params.getX(i)).toBeLessThanOrEqual(0.3); }
+    }
+    expect(covering).toBeGreaterThan(0); // the case does arise: and every such flame is faded
   });
 });

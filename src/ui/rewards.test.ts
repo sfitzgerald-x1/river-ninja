@@ -111,3 +111,64 @@ describe('prompts', () => {
     for (let i = 0; i < 5; i++) expect(said(view({ affordances: ['attack', 'finish'] }))).toContain('Finish');
   });
 });
+
+describe('review fixes', () => {
+  it('shows Finish only from the finish cue: not from a prompt that says Finish, nor without the cue', () => {
+    const { frame } = setup();
+    const said = (v: HudView) => frame(v).texts.map(t => t.s);
+    expect(said(view({ prompt: 'Left click — Finish', affordances: ['attack'] }))).not.toContain('Finish');
+    expect(said(view({ prompt: 'Left click — Finish' }))).not.toContain('Finish');
+    expect(said(view({ affordances: ['attack'] }))).not.toContain('Finish');
+    expect(said(view({ prompt: 'Left click — Finish', affordances: ['attack', 'finish'] }))).toContain('Finish');
+  });
+  it('stops a heal’s brush at the pips still filled: a hit right after it empties them', () => {
+    const { bus, frame } = setup();
+    frame(view({ hp: 3, maxHp: 5 }));
+    bus.emit('heal', { amount: 1, source: 'boss' });
+    const glow = (r: { fill: string; alpha: number }) => r.fill === P.gold && r.alpha > 0 && r.alpha < 0.99;
+    expect(frame(view({ hp: 4, maxHp: 5 }), 0.1).rects.some(glow)).toBe(true);
+    expect(frame(view({ hp: 3, maxHp: 5 }), 0.05).rects.some(glow)).toBe(false);
+  });
+  it('clears a streak kill’s weight when the streak ends and on an unweighted kill', () => {
+    const { bus, frame } = setup();
+    bus.emit('streak', { count: 10, tier: 3 });
+    bus.emit('playerKill', { targetId: 4, weight: 3, tier: 3, streak: 10, how: 'hit' });
+    expect(frame(view({ streak: { count: 10, tier: 3, best: 10 } })).texts.some(t => t.s === '×3')).toBe(true);
+    bus.emit('streakEnd', { count: 10, reason: 'hit' });
+    bus.emit('playerKill', { targetId: 5, weight: 1, tier: 0, streak: 1, how: 'hit' });
+    bus.emit('streak', { count: 1, tier: 0 });
+    expect(frame(view({ streak: { count: 1, tier: 0, best: 10 } })).texts.some(t => t.s.startsWith('×'))).toBe(false);
+    // An unweighted kill alone also clears it.
+    bus.emit('streak', { count: 6, tier: 2 });
+    bus.emit('playerKill', { targetId: 6, weight: 2, tier: 2, streak: 6, how: 'hit' });
+    bus.emit('playerKill', { targetId: 7, weight: 1, tier: 2, streak: 7, how: 'thrown' });
+    expect(frame(view({ streak: { count: 7, tier: 2, best: 10 } })).texts.some(t => t.s.startsWith('×'))).toBe(false);
+  });
+  it('keeps the Fire charge ring off its own charge pips, and draws the spill tick inside the dial', () => {
+    const arcs: { r: number; a0: number; a1: number; stroke: string }[] = [];
+    const state: Record<string, unknown> = { globalAlpha: 1, strokeStyle: '' };
+    let last: { r: number; a0: number; a1: number } | undefined;
+    const c = new Proxy(state, {
+      get(t, k) {
+        if (k === 'arc') return (_x: number, _y: number, r: number, a0: number, a1: number) => { last = { r, a0, a1 }; };
+        if (k === 'stroke') return () => { if (last) arcs.push({ ...last, stroke: String(t.strokeStyle) }); };
+        if (k === 'measureText') return () => ({ width: 100 });
+        if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop() {} });
+        return Reflect.get(t, k) ?? (() => {});
+      },
+      set(t, k, v) { t[k as string] = v; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const hud = new InkHud('test.ring'), bus = new EventBus<GameEvents>(); hud.attach(bus);
+    const abilities = [{ id: 'fire', unlocked: true, cooldown: 1, cooldownMax: 6, charges: 2, chargesMax: 3 }] as HudView['abilities'];
+    bus.emit('inkSpill', { pos: { x: 0, y: 0, z: 0 }, tier: 1, fire: 1.5, phase: 0, berserk: 0 });
+    hud.update(0.1, view({ abilities, fireCharge: { level: 3, progress: 1, holding: true } }));
+    hud.draw(c, 1280, 720, 0, () => ({ visible: false, x: 0, y: 0 }));
+    const ring = arcs.filter(a => Math.abs(a.r - 24.5) < 1e-6);
+    expect(ring.length).toBeGreaterThan(0);
+    // The pips sit straight below the dial (angles π/6..5π/6 in canvas space): no ring arc enters that sector.
+    const below = (a: number) => { const w = ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI); return w > Math.PI / 6 + 1e-6 && w < Math.PI * 5 / 6 - 1e-6; };
+    for (const a of ring) for (let k = 0; k <= 20; k++) expect(below(a.a0 + (a.a1 - a.a0) * k / 20)).toBe(false);
+    // The spill tick: a pale arc inside the dial (radius 12.5), apart from the cooldown arcs outside it.
+    expect(arcs.some(a => Math.abs(a.r - 12.5) < 1e-6 && a.stroke === P.eyeWhite)).toBe(true);
+  });
+});

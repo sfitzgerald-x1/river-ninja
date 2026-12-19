@@ -283,7 +283,7 @@ export class InkHud implements Hud {
     emblem(c, v.charge);
     vitality(c, ratio(v.hp, v.maxHp), this.flash, this.pair);
     // A heal: its whole pips brushed in, in the bar's own transform.
-    c.save(); c.translate(53, 15); c.transform(1, -0.017, -0.31, 1, 0, 0); this.rewards.drawHeal(c); c.restore();
+    c.save(); c.translate(53, 15); c.transform(1, -0.017, -0.31, 1, 0, 0); this.rewards.drawHeal(c, ratio(v.hp, v.maxHp) * 5); c.restore();
     c.fillStyle = P.ink;
     const step = Math.min(21, 118 / Math.max(1, v.shurikenMax));
     for (let i = 0; i < v.shurikenMax; i++) {

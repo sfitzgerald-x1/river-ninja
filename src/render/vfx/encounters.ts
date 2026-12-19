@@ -46,6 +46,29 @@ export class Encounters {
   private eye = new T.Vector3(); private right = new T.Vector3(); private up = new T.Vector3();
   private axis = new T.Vector3(); private side = new T.Vector3(); private cross = new T.Vector3();
   private p = new T.Vector3(); private center = new T.Vector3(); private w = new T.Vector3();
+  /** Live enemy tells this frame (their bodies' centres and half-heights): area flames fade where they would cover one. */
+  readonly tells = Array.from({ length: 8 }, () => new T.Vector3());
+  readonly tellSize = new Float32Array(8);
+  tellCount = 0;
+  private ndc = new T.Vector3(); private ndcTell = new T.Vector3(); private edge = new T.Vector3();
+  /** How much of a camera-facing puff at `p` (`size` across) may show: dimmed where it stands in front of a live enemy
+   *  tell on screen, so a big burst never hides an attack about to land. */
+  private clearOfTells(p: T.Vector3, size: number) {
+    if (!this.tellCount) return 1;
+    const a = this.ndc.copy(p).project(this.camera), ra = this.radiusOnScreen(p, size * 0.5, a);
+    for (let i = 0; i < this.tellCount; i++) {
+      const tell = this.tells[i], b = this.ndcTell.copy(tell).project(this.camera);
+      if (a.z >= b.z) continue; // behind the tell
+      const rb = this.radiusOnScreen(tell, this.tellSize[i], b);
+      if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (ra + rb) ** 2) return 0.15;
+    }
+    return 1;
+  }
+  /** A world radius at `p` in NDC units (vertical), given p's NDC `at`. */
+  private radiusOnScreen(p: T.Vector3, r: number, at: T.Vector3) {
+    const e = this.edge.copy(p).addScaledVector(this.up, r).project(this.camera);
+    return Math.abs(e.y - at.y);
+  }
   private scale = new T.Vector3(); private m = new T.Matrix4(); private t = 0;
   private q = new T.Quaternion(); private rot = new T.Quaternion();
   private spine = Array.from({ length: 16 }, () => new T.Vector3());
@@ -864,12 +887,14 @@ export class Encounters {
     let heart = 1.6 * size * (0.85 + 0.15 * level);
     while (heart > 0.15 && !mask.clearSpan(0, Math.PI, 0, heart * 1.38)) heart -= mask.dr / 1.38;
     if (heart > 0.15) {
-      this.brush(p, Stamp.Mist, heart * 2, heart * 1.9, t, smoke, alpha * 0.8);
-      this.brush(p, Stamp.Star, heart * 1.6, heart * 1.2, t, ember, unit(1.35 - 3 * t));
+      const clear = level >= 2 ? this.clearOfTells(p, heart * 2) : 1;
+      this.brush(p, Stamp.Mist, heart * 2, heart * 1.9, t, smoke, alpha * 0.8 * clear);
+      this.brush(p, Stamp.Star, heart * 1.6, heart * 1.2, t, ember, unit(1.35 - 3 * t) * clear);
     }
     for (let i = 0, flames = 21 + 9 * (level - 1); i < flames; i++) {
       const angle = i * 2.39996, d = front * (0.62 + Math.cos(i * 11) * 0.23);
-      let h = ((1 - t) * (1.28 + Math.cos(6 + i * 7) * 0.51) + 0.32) * Math.sqrt(size) * (0.85 + 0.15 * level);
+      // Charged flames run wider, not much taller (a level-3 burst must not wall off the fight behind it).
+      let h = ((1 - t) * (1.28 + Math.cos(6 + i * 7) * 0.51) + 0.32) * Math.min(1.1, Math.sqrt(size)) * (0.95 + 0.05 * level);
       this.p.copy(p); this.p.x += d * Math.cos(angle); this.p.z -= d * Math.sin(angle);
       this.p.y += 0.24 * h + t * Math.cos(i * 3);
       // A flame is a camera-facing puff about h across: it shrinks to fit inside hittable cells, or is left out.
@@ -877,9 +902,10 @@ export class Encounters {
       const rho = h * 0.75, fit = mask.fit(theta, rc, rho) / rho;
       if (fit < 0.3) continue;
       h *= fit;
-      this.brush(this.p, Stamp.Mist, h, h, angle, smoke, alpha);
-      this.brush(this.p, Stamp.Rise, h * 0.8, h, -0.9 * Math.sin(angle), i % 3 ? scarlet : ink, alpha);
-      this.brush(this.p, Stamp.Rise, h * 0.4, h * 0.55, -0.9 * Math.sin(angle), ember, alpha);
+      const clear = level >= 2 ? this.clearOfTells(this.p, h) : 1, a = alpha * clear;
+      this.brush(this.p, Stamp.Mist, h, h, angle, smoke, a);
+      this.brush(this.p, Stamp.Rise, h * 0.8, h, -0.9 * Math.sin(angle), i % 3 ? scarlet : ink, a);
+      this.brush(this.p, Stamp.Rise, h * 0.4, h * 0.55, -0.9 * Math.sin(angle), ember, a);
     }
   }
   /** A flat ring (basis X, up × X) at radius `r`, drawn only over sectors whose cells cover its whole rendered

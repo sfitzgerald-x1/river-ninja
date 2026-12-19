@@ -41,12 +41,13 @@ export class Rewards {
     this.count = e.count; this.tier = e.tier; this.live = true; this.ending = 0;
   }
   end() {
+    this.weightAge = 9; // the weight belonged to the streak that just ended
     if (!this.live) return;
     this.live = false; this.ending = 1;
   }
   kill(e: GameEvents['playerKill']) {
     const label = weights[String(e.weight)];
-    if (label) { this.weight = label; this.weightAge = 0; }
+    if (label) { this.weight = label; this.weightAge = 0; } else this.weightAge = 9; // an unweighted kill clears it
   }
   /** `hp` / `maxHp` AFTER the heal (the view that follows it). */
   heal(e: GameEvents['heal'], view: HudView | null) {
@@ -107,12 +108,13 @@ export class Rewards {
     }
     c.restore();
   }
-  /** Inside the health bar's transform (vitality's): the healed pips brushed in, source-tinted, over 0.8 s. */
-  drawHeal(c: Ctx) {
+  /** Inside the health bar's transform (vitality's): the healed pips brushed in, source-tinted, over 0.8 s — only those
+   *  still filled now (`filled` slots of five): a hit right after the heal empties them and the brush stops there. */
+  drawHeal(c: Ctx, filled: number) {
     if (this.healAge >= 0.8) return;
     const k = this.healAge / 0.8, fill = Math.min(1, k * 3), glow = 1 - k;
     c.save();
-    for (let i = this.healFrom; i <= this.healTo; i++) {
+    for (let i = this.healFrom; i <= Math.min(this.healTo, Math.ceil(filled) - 1); i++) {
       const delay = (i - this.healFrom) * 0.12, f = clamp((fill - delay) * 1.4, 0, 1);
       if (f <= 0) continue;
       c.globalAlpha = glow; c.fillStyle = this.healTint;

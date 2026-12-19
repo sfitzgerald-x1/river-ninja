@@ -236,9 +236,9 @@ export class BurstMask {
   get dr() { return this.radius / this.steps; }
   /**
    * Centre it on a burst of `radius` whose cover combat already resolved: `reach[i]` is the clear distance along ray i
-   * (at angle i·2π/N from +X toward +Z, as `groundTell.reach`), and a point between rays i and i+1 is live only within
-   * min(reach[i], reach[i+1]). A cell is set only when every ray its sector spans reaches past its outer edge. Complete
-   * at once (no judging to fill).
+   * (along (cos 2πi/N, 0, sin 2πi/N), +X turning toward +Z, as combat casts it), and a sector is drawn to the nearer of
+   * the rays it spans, or to the farther where they differ by more than a metre (thin cover: combat judges each target
+   * by line of sight, so the drawing errs toward the flame that can hit). Complete at once (no judging to fill).
    */
   fromReach(centre: Vec3, radius: number, reach: readonly number[]) {
     this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius;
@@ -247,8 +247,11 @@ export class BurstMask {
       // Plane sector k spans plane angles [k·w, (k+1)·w] (v = −dz), so world angles from +X toward +Z [−(k+1)·w, −k·w].
       const a0 = -(k + 1) * w, a1 = -k * w;
       const i0 = Math.floor(a0 / rays + 1e-9), i1 = Math.ceil(a1 / rays - 1e-9);
-      let limit = Infinity;
-      for (let i = i0; i <= i1; i++) limit = Math.min(limit, reach[((i % n) + n) % n]);
+      // Within a metre of each other: the nearer ray (conservative at a pillar's edge). Further apart (thin cover beside
+      // open ground), the farther one: combat decides each target by line of sight, so the flame that can hit shows.
+      let lo = Infinity, hi = 0;
+      for (let i = i0; i <= i1; i++) { const r = reach[((i % n) + n) % n]; lo = Math.min(lo, r); hi = Math.max(hi, r); }
+      const limit = Math.min(radius, hi - lo > 1 ? hi : lo);
       let row = 0;
       for (let j = 0; j < this.steps; j++) if ((j + 1) * dr <= limit + 1e-9) row |= 1 << j;
       this.bits[k] = row;

@@ -690,9 +690,9 @@ export class InkVfx implements VfxSystem {
    * every sector edge ray and centre ray; a cell is set only when all three of its rays hit at both its ends. No
    * early stop, so a gap (nothing near, a terrace further out) stays a gap. Once per burst, no allocation.
    */
-  private burstReach(mask: BurstMask, at: Vec3) {
-    if (!(this.physics ?? this.levelPhysics())) { mask.open(at, 3.5); return; }
-    mask.start(at); // filled outward as the front needs it (burstFill), a few radial samples per frame
+  private burstReach(mask: BurstMask, at: Vec3, radius = 3.5) {
+    if (!(this.physics ?? this.levelPhysics())) { mask.open(at, radius); return; }
+    mask.start(at, radius); // filled outward as the front needs it (burstFill), a few radial samples per frame
   }
   /**
    * Judge every live burst's mask outward within the frame's shared budget, ROUND-ROBIN by radial step: each turn
@@ -725,11 +725,11 @@ export class InkVfx implements VfxSystem {
     this.losFrom.x = at.x; this.losFrom.y = at.y; this.losFrom.z = at.z;
     const n2 = 2 * mask.sectors, half = mask.width / 2, j = mask.next, r = j * mask.dr;
     if (j === 0) {
-      if (this.bodyHit(physics, at, at.x, at.z)) for (let q = 0; q < n2; q++) mask.rays[q] |= 1;
+      if (this.bodyHit(physics, at, at.x, at.z, mask.radius)) for (let q = 0; q < n2; q++) mask.rays[q] |= 1;
     } else {
       for (let q = 0; q < n2; q++) {
         const a = q * half;
-        if (this.bodyHit(physics, at, at.x + Math.cos(a) * r, at.z - Math.sin(a) * r)) mask.rays[q] |= 1 << j;
+        if (this.bodyHit(physics, at, at.x + Math.cos(a) * r, at.z - Math.sin(a) * r, mask.radius)) mask.rays[q] |= 1 << j;
       }
     }
     mask.next = j + 1;
@@ -741,15 +741,15 @@ export class InkVfx implements VfxSystem {
    * 1.7 m body fits under the one above it), and the spot is lit only if ALL of them are hittable: the ring is one
    * plane and cannot show which layer it means, so it never claims a layer combat would miss.
    */
-  private bodyHit(physics: PhysicsWorld, at: Vec3, x: number, z: number) {
-    let fromY = at.y + 3.5, ceiling = Infinity, any = false;
+  private bodyHit(physics: PhysicsWorld, at: Vec3, x: number, z: number, R = 3.5) {
+    let fromY = at.y + R, ceiling = Infinity, any = false;
     for (let layer = 0; layer < 4; layer++) {
       const support = physics.groundHeight(x, z, fromY, this.groundOut), g = support.y, solid = support.solid;
-      const below = g + 1.7 < at.y - 3.5; // this layer and everything under it is out of the sphere's reach
+      const below = g + 1.7 < at.y - R; // this layer and everything under it is out of the sphere's reach
       if (below) return any;
       if (ceiling - g >= 1.7) {
         const qx = clamp(at.x, x - 0.3, x + 0.3), qy = clamp(at.y, g, g + 1.7), qz = clamp(at.z, z - 0.3, z + 0.3);
-        if (Math.hypot(qx - at.x, qy - at.y, qz - at.z) <= 3.5) {
+        if (Math.hypot(qx - at.x, qy - at.y, qz - at.z) <= R) {
           any = true;
           if (!this.layerHit(physics, at, x, z, g)) return false;
         }
@@ -1037,9 +1037,12 @@ export class InkVfx implements VfxSystem {
             const burst = this.stroke('burst', e.pos, 0.42 + 0.08 * (level - 1)); burst.radius = radius; burst.power = level;
             burst.slot = this.burstSlot; this.burstSlot = (this.burstSlot + 1) % this.burstCovers.length;
             const mask = this.burstCovers[burst.slot];
+            const charged = e.level !== undefined || e.radius !== undefined || e.reach !== undefined;
             if (e.reach && e.reach.length >= 4) mask.fromReach(e.pos, radius, e.reach);
-            else this.burstReach(mask, e.pos);
-            if (level >= 3) { this.shake(0.5); this.scatter(e.pos, e.normal, 18, 5.2, 0.16, ink, Stamp.Brush, true, true); }
+            else this.burstReach(mask, e.pos, radius);
+            if (level >= 3) this.shake(0.5);
+            // A published burst draws nothing outside its footprint: no free spray (its ink is the masked flame).
+            if (charged) return;
           }
           this.scatter(e.pos, e.normal, 23, 3.7, 0.12, fire === 'player' ? red : ember, Stamp.Brush, true, true);
           this.scatter(e.pos, e.normal, 6, 1.1, 0.8, ink, Stamp.Mist, true, true);
@@ -1867,6 +1870,13 @@ export class InkVfx implements VfxSystem {
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     this.encounters!.begin(time);
+    // Live enemy tells: area flames fade where they would cover one.
+    const enc = this.encounters!; enc.tellCount = 0;
+    for (const v of this.views) {
+      if (enc.tellCount >= enc.tells.length) break;
+      if (v.kind === 'player' || v.hp <= 0 || !v.telegraph) continue;
+      enc.tells[enc.tellCount].set(v.pos.x, v.pos.y + v.height * 0.6, v.pos.z); enc.tellSize[enc.tellCount++] = v.height * 0.6;
+    }
     for (const w of this.warnings) {
       if (!w.remaining) continue;
       const caster = this.actor(w.owner);
