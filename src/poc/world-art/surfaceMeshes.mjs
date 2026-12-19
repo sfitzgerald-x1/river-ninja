@@ -10,7 +10,7 @@ import { vines, vineRoutes } from '../../render/world/vines';
 import { Grove } from '../../render/world/grove';
 import { StemBatches } from '../../render/world/stems';
 import { tollCrossing } from '../../render/world/toll';
-import { Village, villageDecor, villageSolid } from '../../render/world/village';
+import { Village, runFaces, villageDecor, villageSolid } from '../../render/world/village';
 import { bellMarker, FortRites } from '../../render/world/shrine';
 import { SwingGate } from '../../render/world/gate';
 import { isPortalPost } from '../../render/world/portal';
@@ -59,7 +59,7 @@ export function surfaces(level,winter) {
   for(const [i,z] of level.zones.entries()) if(z.kind==='climb'&&z.tag!=='vine') {
     f.ladder(z);add(`ladder#${i}`,f.geometry());
   }
-  for(const s of walls) if(s.tag==='run-rock') {
+  for(const s of runFaces(walls)) {
     f.runCrest(s);add(`run-crest#${s.id}`,f.geometry());
   }
   const fitted=rockJoints(walls);
@@ -98,16 +98,22 @@ export function surfaces(level,winter) {
   // Audit the same stamps the player sees, not a second Forms box at each
   // house. Retain the seasonal fixture on levels without a hamlet.
   const village=walls.some(villageSolid)?level:journeyStudy(winter);
-  const kit=new Village(village,mat,[]),eye=new T.PerspectiveCamera(120,1,.01,500);
-  const bounds=new T.Box3();
-  for(const s of village.solids.filter(villageSolid)) bounds.union(s.box);
-  bounds.getCenter(eye.position);eye.position.y=bounds.max.y+100;
-  eye.rotation.x=-Math.PI/2;kit.update(eye,0);
-  for(const m of kit.meshes) if(m.name!=='village-shadow') {
-    if(m.count!==m.instanceMatrix.count) throw Error(`village fixture culled ${m.name}`);
-    for(let i=0;i<m.count;i++) {
-      const matrix=new T.Matrix4();m.getMatrixAt(i,matrix);
-      add(`${m.name}#${i}`,m.geometry.clone().applyMatrix4(matrix));
+  // A complete journey exceeds the kit's 250 m camera range. Pack each
+  // leg separately but check all of them in the same world-space sweep.
+  const legs=new Set(village.solids.filter(villageSolid).map(s=>s.leg));
+  for(const leg of legs) {
+    const solids=village.solids.filter(s=>s.leg===leg),decor=village.decor.filter(d=>d.leg===leg);
+    const kit=new Village({...village,solids,decor},mat,[]),eye=new T.PerspectiveCamera(120,1,.01,500);
+    const bounds=new T.Box3();
+    for(const s of solids.filter(villageSolid)) bounds.union(s.box);
+    bounds.getCenter(eye.position);eye.position.y=bounds.max.y+100;
+    eye.rotation.x=-Math.PI/2;kit.update(eye,0);
+    for(const m of kit.meshes) if(m.name!=='village-shadow') {
+      if(m.count!==m.instanceMatrix.count) throw Error(`village fixture culled ${m.name} on leg ${leg}`);
+      for(let i=0;i<m.count;i++) {
+        const matrix=new T.Matrix4();m.getMatrixAt(i,matrix);
+        add(`${m.name}#${leg??0}.${i}`,m.geometry.clone().applyMatrix4(matrix));
+      }
     }
   }
   if(new Set(pieces.map(p=>p.name)).size!==pieces.length) throw Error('non-unique surface identity');

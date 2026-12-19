@@ -151,6 +151,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               }
               if(instanceColor.r>=1. && instanceColor.r<3.) tint.b=.99*position.y;
               tint.b+=instanceColor.r;
+              // Blue on marked run faces is the banner's height above the
+              // base in metres. The chalk keeps its size even on 20m cliffs.
+              if(instanceColor.b>0. && abs(color.a*255.-15.)<.5 && color.b>.25) {
+                float span=length(instanceMatrix[0].xz);
+                float along=instanceMatrix[0].z<0. ? .5-position.x : position.x+.5;
+                tint.r=along*max(1.,floor(span/3.6+.5))*.2;
+                tint.g=.58+(position.y*instanceMatrix[1].y-instanceColor.b)/5.5;
+              }
             #endif
           #endif
           local=instanceMatrix*local;
@@ -166,6 +174,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #endif
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
+          #ifdef USE_INSTANCING_COLOR
+            if(abs(finish-15.)<.5 && instanceColor.b>0. && color.b>.25) finish=15.25;
+          #endif
           if(finish>31.5) finish=finish>32.5?-2.:-1.; // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
           finish=damp;
@@ -513,6 +524,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                 // of vertical breaks. The fractures continue over the top;
                 // only the paint breaks, never the wall-run contact plane.
                 vec2 bed=vec2(.33*across+.14*p.y,.69*p.y-.23*across);
+                // Fault bands break and rejoin across the slot, rather than
+                // running in a grid of equally sized, fully outlined blocks.
+                float slot=step(15.125,finish);
+                vec3 vein=texture2D(field,vec2(across*.052,p.y*.091)).rgb;
+                bed+=slot*vec2(.83*vein.r+.25*vein.b,.91*vein.g-.46*vein.r);
                 vec3 stain=texture2D(field,bed*.27).rgb;
                 float dip=bed.y+.42*stain.g+.38*abs(fract(bed.x)-.5)+.09*grain;
                 float seam=fract(dip), blur=min(.13,fwidth(dip));
@@ -527,7 +543,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                 float moss=smoothstep(.51,.77,stain.g+.27*pool+.31*grain+.26*lip+.16*shelf);
                 paperInk=mix(slate,vec3(.078,.117,.036),moss*.87)*(.46+.61*level+.36*grain+.39*pool-.31*runnel);
                 paperInk+=vec3(.17,.157,.12)*lip*(.36+.85*stain.r);
-                paperInk*= (.19+.81*joint)*(.3+.7*crack)*(.55+.53*smoothstep(-.21,.12,crest));
+                float broken=slot*smoothstep(.3,.61,vein.b+.29*stain.r);
+                paperInk*=mix(.19+.81*joint,1.,broken*.86)*mix(.3+.7*crack,1.,slot-broken)*(.55+.53*smoothstep(-.21,.12,crest));
+                if(slot>.5) {
+                  float damp=1.-smoothstep(-.15,1.4,tint.g+.49*vein.g);
+                  paperInk=mix(paperInk,vec3(.032,.072,.079),damp*.68);
+                  paperInk*=.74+.48*vein.g;
+                }
               }
               // Load the brush at the heel; lift it to a split, dry point.
               // Coordinates follow either long face regardless of rotation.

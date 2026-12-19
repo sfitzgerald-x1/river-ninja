@@ -10,10 +10,36 @@ import { SHADOW_LAYER } from './stems';
 import { plantRice } from './paddies';
 
 const pieces=new Set([...homes,'porch','village-roof','well','waterwheel','village-fence',
-  'run-plaster','run-rock','broken-bridge','broken-stair']);
+  'run-plaster','run-rock','broken-bridge','broken-bridge-post','broken-stair']);
+// On the autumn pass, Terrain owns the slabs and Journey may also stamp
+// the same box as a signed route. Only one shell can own the contact plane.
+const passRock=(s:Solid)=>s.leg===3 && (s.tag==='run-rock'||
+  (s.tag==='runnable' && (s.material==='rock'||s.material==='stone') && s.group===undefined));
 // The four low walls of the A1 well are stone courses, not four copies
 // of the roofed village well. Let the fort batch own them.
-export const villageSolid=(s:Solid)=>!!s.tag&&pieces.has(s.tag)&&!(s.tag==='well' && s.group===101);
+export const villageSolid=(s:Solid)=>passRock(s)||!!s.tag&&pieces.has(s.tag)&&!(s.tag==='well' && s.group===101);
+export function runFaces(solids:Solid[]) {
+  const faces:Solid[]=[];
+  for(const s of solids) {
+    if(passRock(s)) {
+      const {min:a,max:b}=s.box;
+      if(faces.some(({leg,box:{min:p,max:q}})=>leg===s.leg&&a.x===p.x&&a.y===p.y&&a.z===p.z&&
+        b.x===q.x&&b.y===q.y&&b.z===q.z)) continue;
+    } else if(s.tag!=='run-rock') continue;
+    faces.push(s);
+  }
+  return faces;
+}
+
+// The chalk is a trail marker, not a fraction of the cliff's total height.
+// Use the first authored banner on the broad side (not one across the gap).
+function strokeHeight({box:{min:a,max:b}}:Solid,markers:Decor[]) {
+  const alongX=b.x-a.x>=b.z-a.z;
+  const banner=markers.find(({pos:{x,y,z}})=>y>a.y&&y<b.y&&(alongX?
+    x>=a.x&&x<=b.x&&Math.min(Math.abs(z-a.z),Math.abs(z-b.z))<.12:
+    z>=a.z&&z<=b.z&&Math.min(Math.abs(x-a.x),Math.abs(x-b.x))<.12));
+  return banner?banner.pos.y-a.y:0;
+}
 export const villageDecor=(d:Decor)=>d.tag==='village-front'||d.tag==='village-lamp'||d.tag==='laundry'||d.tag==='paddy';
 
 const center=({box:{min:a,max:b}}:Solid)=>new T.Vector3((a.x+b.x)/2,a.y,(a.z+b.z)/2);
@@ -27,7 +53,7 @@ function front(body:Solid,porch:Solid|undefined,markers:Decor[]) {
   return Math.abs(delta.x)>Math.abs(delta.z)?Math.sign(delta.x)*Math.PI/2:delta.z>0?0:Math.PI;
 }
 
-interface Stamp { transform:T.Matrix4; key:string; caster:boolean; bound:T.Sphere }
+interface Stamp { transform:T.Matrix4; key:string; caster:boolean; bound:T.Sphere; chalk?:number }
 
 /** Kit, controls and volume come from the same solids. No new colliders,
  * per-building materials, or per-tile draw lists. One cheap shadow volume
@@ -48,7 +74,9 @@ export class Village {
   private turning:T.Matrix4[]=[];
 
   constructor(level:Level,material:T.ShaderMaterial,rice=plantRice(level).stamps,sight?:Sight) {
-    const solids=level.solids.filter(villageSolid), markers=level.decor.filter(d=>d.tag==='village-front');
+    const solids=level.solids.filter(s=>villageSolid(s)&&!passRock(s)), markers=level.decor.filter(d=>d.tag==='village-front');
+    const banners=level.decor.filter(d=>d.kind==='routeMarker'&&d.tag==='banner'&&d.leg===3);
+    for(const face of runFaces(level.solids)) if(passRock(face)) solids.push(face);
     const houses=new Map<string,{yaw:number;straw:boolean}>();
     const houseKey=(s:Solid)=>`${s.leg??0}:${s.group}`;
     const kit=new Hamlet(!!material.defines.FROST);
@@ -59,8 +87,8 @@ export class Village {
     let proxies=0;
     // Bake the fixed facades and furnishings of each hamlet together. Keep
     // repeated courses, rice and the moving wheel independently instanced.
-    const facade=(key:string,m:T.Matrix4,leg=0,caster=false,decor?:Decor)=>{
-      const piece=kit.pattern(key).applyMatrix4(m);
+    const facade=(shape:string|T.BufferGeometry,m:T.Matrix4,leg=0,caster=false,decor?:Decor)=>{
+      const piece=(typeof shape==='string'?kit.pattern(shape):shape).applyMatrix4(m);
       if(decor) {
         piece.computeBoundingBox();
         if(ghostProp(decor,level.solids,piece.boundingBox!)) furnishings.add(piece);
@@ -75,10 +103,10 @@ export class Village {
         proxies++;
       }
     };
-    const add=(key:string,m:T.Matrix4,caster=false)=>{
+    const add=(key:string,m:T.Matrix4,caster=false,chalk=0)=>{
       let list=groups.get(key);
       if(!list) groups.set(key,list=[]);
-      list.push({transform:m,key,caster,bound:new T.Sphere()});
+      list.push({transform:m,key,caster,chalk,bound:new T.Sphere()});
     };
     for(const s of solids) if(homes.includes(s.tag!)) {
       const porch=solids.find(p=>p.group===s.group&&p.leg===s.leg&&p.tag==='porch');
@@ -99,12 +127,29 @@ export class Village {
     for(const s of solids) {
       const {min:a,max:b}=s.box,home=s.group===undefined?undefined:houses.get(houseKey(s));
       const key=s.tag==='village-roof'?(home?.straw?'straw':'tiles'):s.tag==='farm-tile'?'farm-thatch':s.tag!;
-      const yaw=(home&&(homes.includes(s.tag!)||s.tag==='village-roof'||s.tag==='porch'))?home.yaw:
+      let yaw=(home&&(homes.includes(s.tag!)||s.tag==='village-roof'||s.tag==='porch'))?home.yaw:
         (horizontal(s)!==(s.tag==='broken-bridge')?0:Math.PI/2);
+      // These short stumps extend along Z, regardless of whether the
+      // remaining planks are longer or shorter than the gap is wide.
+      if(key==='broken-bridge'&&s.leg===3) yaw=0;
+      if(key==='broken-bridge-post') {
+        const stub=solids.find(p=>p.tag==='broken-bridge'&&p.leg===s.leg&&
+          p.box.min.x<=a.x&&p.box.max.x>=b.x&&Math.max(p.box.min.z-b.z,a.z-p.box.max.z)<1);
+        const p=center(s),reverse=stub&&stub.box.max.z<=a.z;
+        const lip=stub?Math.abs(p.z-(reverse?stub.box.min.z:stub.box.max.z)):1.6;
+        const post=kit.brokenPost(b.y-a.y,lip,stub&&a.x===stub.box.min.x?1:-1);
+        // Keep the unit shadow proxy on the timber itself, not a 1 m
+        // cube around the dangling end of the rope.
+        const size=new T.Vector3().subVectors(b,a);
+        const pose=new T.Matrix4().makeRotationY(reverse?Math.PI:0).scale(size).setPosition(p);
+        facade(post,pose,s.leg,true);
+        continue;
+      }
       const size=new T.Vector3().subVectors(b,a);
       if(Math.abs(Math.sin(yaw))>.5) [size.x,size.z]=[size.z,size.x];
       const m=new T.Matrix4().makeRotationY(yaw).scale(size).setPosition(center(s));
-      if(key==='porch'&&!home&&size.y>.7) facade('abutment',m,s.leg,true);
+      if(passRock(s)) add('run-rock',m,true,strokeHeight(s,banners));
+      else if(key==='porch'&&!home&&size.y>.7) facade('abutment',m,s.leg,true);
       else if(homes.includes(key)) facade(key,m,s.leg,true);
       else if(key==='waterwheel') {
         // Turn inside a fixed axle frame; its cross-beam carries the landing.
@@ -142,6 +187,8 @@ export class Village {
       geo.computeBoundingSphere();
       const mesh=new T.InstancedMesh(geo,material,rows.length);
       mesh.name='village-'+key;mesh.renderOrder=-1;mesh.receiveShadow=true;
+      if(rows.some(row=>row.chalk)) mesh.instanceColor=
+        new T.InstancedBufferAttribute(new Float32Array(rows.length*3),3).setUsage(T.DynamicDrawUsage);
       if(key==='rice') sight?.instances(mesh,rows.map(row=>row.transform));
       if(props.has(key)) sight?.staticBatch(mesh,props.get(key)!);
       this.batches.set(key,mesh);this.meshes.push(mesh);
@@ -186,11 +233,13 @@ export class Village {
         if(!key||d2>(250+r)**2||!this.frustum.intersectsSphere(bound)) continue;
         const m=this.batches.get(key)!;
         if(key==='waterwheel') this.turning[m.count]=transform;
+        if(key==='run-rock') m.instanceColor?.setZ(m.count,rows[i].chalk??0);
         pack(m,transform);
       }
       for(let i=0;i<this.meshes.length;i++) {
         const m=this.meshes[i];m.visible=m.count>0;
         if(m.visible) m.instanceMatrix.needsUpdate=true;
+        if(m.visible&&m.name==='village-run-rock'&&m.instanceColor) m.instanceColor.needsUpdate=true;
       }
       this.lamps.pick(p);
       let best=Infinity,second=Infinity,a=0,b=0;

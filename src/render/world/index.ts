@@ -19,7 +19,7 @@ import { SwingGate } from './gate';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
-import { Village, villageDecor, villageSolid } from './village';
+import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
 import { trunkBaseRadius } from '../../world/trunks';
@@ -159,7 +159,7 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'bank'));
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'chips'),true);
     }
-    for(const s of walls) if(s.tag==='run-rock') batch(s.box.min,f=>f.runCrest(s));
+    for(const s of runFaces(walls)) batch(s.box.min,f=>f.runCrest(s));
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const fitted=rockJoints(walls);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)) {
