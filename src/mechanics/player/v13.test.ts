@@ -83,7 +83,7 @@ describe('spawn-in (GameEvents.playerSpawn)', () => {
     spawn(r);
     r.step({});
     const res = deliverHit(r.sim.context(inp({}), DT), r.p, makeHit({ id: 77, pos: { x: 0, y: 0, z: 1 } }, r.p, { kind: 'enemySlash', damage: 1, knockback: 4 }));
-    expect(res).toBe(EVADED);
+    expect(res).toEqual({ ...EVADED, evadedBy: 'spawn' }); // (refused hits carry their reason: evadedBy)
     expect(r.p.hp()).toBe(r.p.maxHp());
     expect(r.p.stealth()).toEqual({ sneaking: false, hidden: true, noiseRadius: 0, untargetable: true });
     const vision = { range: 22, halfAngleDeg: 60, upDeg: 45, downDeg: 45, eyeHeight: 1.6 };

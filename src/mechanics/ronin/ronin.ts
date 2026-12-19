@@ -237,6 +237,12 @@ export class HollowRonin implements BossActor {
     this.fort = fortOf(level, spawn);
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x6a09) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
+    // TEST BUILDS ONLY (`?bosshp=N`, a practice run): EnemySpawn.debugHp is his starting AND max health; his phase-2
+    // threshold (a share of his health) follows the max and his resets restore it. Absent / not positive: nothing changes.
+    if (typeof spawn.debugHp === 'number' && spawn.debugHp > 0) {
+      this.health.max = spawn.debugHp;
+      this.health.hp = spawn.debugHp;
+    }
     void this.deps;
   }
 

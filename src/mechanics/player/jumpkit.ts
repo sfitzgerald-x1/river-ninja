@@ -15,8 +15,23 @@ import type { Action } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { Rng } from '../../core/math';
 import type { Sim } from '../../core/sim';
+import { createCombatKit } from '../combat/kit';
+import type { PlayerCombatModule } from '../shared/player';
 import type { Player } from './player';
 import { inp } from './testkit';
+
+/** PHASE in the drivers: the REAL combat kit with Phase granted (the Ronin's bell) — pass it as the player's combat
+ *  (`createPlayer({ …, combat: phaseKit() })`). The drivers press F (`ability3`) with the stick held: every rule of the
+ *  step stays the game's own (combat's press rules, the motor's 0.5 s lockout, two air steps per airborne period,
+ *  refused while attached). A player without Phase simply never steps. */
+export function phaseKit(): PlayerCombatModule {
+  const kit = createCombatKit();
+  kit.combat.ab.grant('phase');
+  return kit.combat;
+}
+/** The measured best Phase timings (slotPhase.ts, every-tick refinement): a long jump with two air steps (ticks after
+ *  take-off), and one wall + the kit + two steps (ticks after leaving the wall). */
+export const PHASE_BEST = { jump: { dj: 40, dash: 79, steps: [32, 78] }, wall: { dj: 13, dash: 37, steps: [25, 59] } } as const;
 
 const DT = 1 / 60;
 /** Rises of the measured grid and, per rise, the best (double jump, dash) tick offsets after take-off — from a run-up
@@ -63,6 +78,9 @@ export interface LongJumpOpts {
   onto?: 'solid' | 'terrain';
   /** True: he stands AT the edge — a standing jump at once (run-up 0). Default false: he sprints until the edge. */
   standing?: boolean;
+  /** Air Phase steps (needs `phaseKit()`): ticks after take-off for each press, forward along the heading; `true`: the
+   *  measured best (PHASE_BEST.jump, its double jump and dash too). */
+  phase?: true | readonly number[];
   jitter?: Jitter;
   /** Give up after this many steps (default 600). */
   maxTicks?: number;
@@ -81,7 +99,8 @@ export function longJump(sim: Sim, p: Player, o: LongJumpOpts): JumpResult {
   const J = jit(o.jitter);
   const rise = o.rise ?? 0;
   const k = RISES.reduce((b, r, i) => (Math.abs(r - rise) < Math.abs(RISES[b] - rise) ? i : b), 0);
-  const [dj0, dash0] = BEST[o.standing ? 'stand' : 'run'][o.onto ?? 'solid'][k];
+  const [dj0, dash0] = o.phase === true ? [PHASE_BEST.jump.dj, PHASE_BEST.jump.dash] : BEST[o.standing ? 'stand' : 'run'][o.onto ?? 'solid'][k];
+  const steps = (o.phase === true ? PHASE_BEST.jump.steps : o.phase ?? []).map((q) => Math.max(1, q + J.tick()));
   const dj = dj0 === null ? null : Math.max(1, dj0 + J.tick());
   const dash = dash0 === null ? null : Math.max(1, dash0 + J.tick());
   const coyote = Math.max(0, Math.min(COYOTE_TICK, COYOTE_TICK + J.tick()));
@@ -103,6 +122,7 @@ export function longJump(sim: Sim, p: Player, o: LongJumpOpts): JumpResult {
     } else {
       if (dj !== null && i === jt + dj) pressed.push('jump');
       if (dash !== null && i === jt + dash) pressed.push('dodge');
+      if (steps.includes(i - jt)) pressed.push('ability3');
     }
     const rising = !p.motor.grounded && p.vel.y > 0;
     const down: Action[] = [...run, ...(pressed.includes('jump') || rising ? (['jump'] as Action[]) : []), ...(pressed.includes('dodge') ? (['dodge'] as Action[]) : [])];
@@ -179,6 +199,9 @@ export interface WallRunOpts {
   dash?: boolean;
   djTick?: number;
   dashTick?: number;
+  /** Air Phase steps after the exit (needs `phaseKit()`): ticks after leaving the wall, toward `target`; `true`: the
+   *  measured best (PHASE_BEST.wall, its double jump and dash too unless djTick / dashTick are given). */
+  phase?: true | readonly number[];
   /** The aim point on the face for the approach, metres from `from` along it (default 2.5). */
   aimAlong?: number;
   jitter?: Jitter;
@@ -226,8 +249,10 @@ export function wallRun(sim: Sim, p: Player, o: WallRunOpts): WallRunResult {
   const sprint = entry !== 'run';
   const kickTick = Math.max(1, Math.round((o.kickAfter ?? 0.45) / DT) + J.tick());
   const timing = o.exit === 'kick' || o.exit === 'toWall' ? WALL_EXIT_TIMING.kick : WALL_EXIT_TIMING.jumpOff;
-  const dj = o.double === false ? null : Math.max(1, (o.djTick ?? timing.dj) + J.tick());
-  const dash = o.dash === false ? null : Math.max(1, (o.dashTick ?? timing.dash) + J.tick());
+  const ph = o.phase === true;
+  const dj = o.double === false ? null : Math.max(1, (o.djTick ?? (ph ? PHASE_BEST.wall.dj : timing.dj)) + J.tick());
+  const dash = o.dash === false ? null : Math.max(1, (o.dashTick ?? (ph ? PHASE_BEST.wall.dash : timing.dash)) + J.tick());
+  const wallSteps = (o.phase === true ? PHASE_BEST.wall.steps : o.phase ?? []).map((q) => Math.max(1, q + J.tick()));
   const jumpAt = J.tick() * 0.05;
   let jumped = entry === 'onWall';
   let runStart = -1;
@@ -271,6 +296,7 @@ export function wallRun(sim: Sim, p: Player, o: WallRunOpts): WallRunResult {
     if (left >= 0 && o.exit !== 'toWall' && o.exit !== 'none') {
       if (dj !== null && i === left + dj) pressed.push('jump');
       if (dash !== null && i === left + dash) pressed.push('dodge');
+      if (wallSteps.includes(i - left)) pressed.push('ability3');
     }
     // ('toWall' without a target: 45° across the slot, forward along the wall)
     const across = Math.atan2(u.x - n.x, u.z - n.z);
@@ -309,14 +335,21 @@ export function wallRun(sim: Sim, p: Player, o: WallRunOpts): WallRunResult {
 export interface SlotChainOpts {
   /** The FIRST face on the ground plane: he runs from `from` toward `to` on the side he approaches from. */
   wall: { from: { x: number; z: number }; to: { x: number; z: number } };
-  /** Exchanges (kicks across): runs = exchanges + 1. A further run (he touched a face again) is reported as extraRun. */
+  /** Exchanges (across to the other face): runs = exchanges + 1. A further run (he touched a face again) is reported as
+   *  extraRun. */
   exchanges: number;
+  /** How he crosses to the other face: 'kick' (default; a wall kick late in each run) or 'phase' (needs `phaseKit()`:
+   *  he rides each run out, then Phase-steps toward the other face `stepAt` ticks after leaving it, at `across`). */
+  exchange?: 'kick' | 'phase';
+  /** 'phase': ticks after leaving a run before the step across (default 3; at 35° the window is 1–6). */
+  stepAt?: number;
   /** 'sprint': a ground entry (he sprints into the face at ≈ 30°); 'jump': a sprint jump ≈ 1.2 m before it. Default 'sprint'. */
   entry?: 'sprint' | 'jump';
   /** Seconds into each run before the kick across (default 0.95 — late in the 1.1 s run: the measured best; a ± 3–7 /
    *  + 8 tick window still chains). */
   kickAfter?: number;
-  /** Heading after a kick, radians off the run line toward the other face (default 30°). */
+  /** Heading across, radians off the run line toward the other face (default 30° for a kick, 35° for a Phase step: on
+   *  the real kit, 35° crosses a 4.0 m slot 10 / 10 jittered for a step 1–6 ticks after the run; 25° only 4–6 / 10). */
   across?: number;
   /** After the last run: the double jump / air dash this many ticks after leaving it (default none). */
   djTick?: number;
@@ -356,8 +389,11 @@ export function slotChain(sim: Sim, p: Player, o: SlotChainOpts): SlotChainResul
   const approachYaw = yawTo(p, aim) + J.yaw;
   const a = Math.abs(Math.asin(Math.max(-1, Math.min(1, Math.sin(approachYaw) * n.x + Math.cos(approachYaw) * n.z))));
   const entry = o.entry ?? 'sprint';
-  const across = (o.across ?? Math.PI / 6) + (o.jitter?.yaw ? J.yaw : 0);
+  const viaPhase = o.exchange === 'phase';
+  const across = (o.across ?? (viaPhase ? (35 * Math.PI) / 180 : Math.PI / 6)) + (o.jitter?.yaw ? J.yaw : 0);
   const kickT = Array.from({ length: o.exchanges }, () => Math.max(1, Math.round((o.kickAfter ?? 0.95) / DT) + J.tick()));
+  const stepT = Array.from({ length: o.exchanges }, () => Math.max(1, (o.stepAt ?? 3) + J.tick()));
+  let stepDue = -1;
   const dj = o.djTick === undefined ? null : Math.max(1, o.djTick + J.tick());
   const dash = o.dashTick === undefined ? null : Math.max(1, o.dashTick + J.tick());
   const jumpAt = J.tick() * 0.05;
@@ -395,7 +431,8 @@ export function slotChain(sim: Sim, p: Player, o: SlotChainOpts): SlotChainResul
       kicked = false;
     }
     if (onRun && cur) cur.yMax = Math.max(cur.yMax, p.pos.y);
-    if (onRun && wall && !kicked && idx < o.exchanges && i - start >= kickT[idx]) {
+    if (i === stepDue) pressed.push('ability3');
+    if (!viaPhase && onRun && wall && !kicked && idx < o.exchanges && i - start >= kickT[idx]) {
       pressed.push('jump');
       kicked = true;
     }
@@ -408,6 +445,7 @@ export function slotChain(sim: Sim, p: Player, o: SlotChainOpts): SlotChainResul
         cur = null;
       }
       if (idx >= o.exchanges) left = i;
+      else if (viaPhase) stepDue = i + stepT[idx];
     }
     if (left >= 0) {
       if (dj !== null && i === left + dj) pressed.push('jump');

@@ -2,6 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
+import { trunkBaseRadius } from '../../world/trunks';
 import { pack, type Sight } from '../ink/sight';
 import { plantRice, RiceCover } from './paddies';
 import { forestReach, Range, surveyView, ViewPlanes } from './range';
@@ -11,7 +12,7 @@ import { Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
-import { horizonCrown, plantGeometry, type Plant } from './trees';
+import { horizonCrown, plantGeometry, scaffoldHeight, type Plant } from './trees';
 import { GroundCover } from './groundCover';
 import { fanBrush } from './foliage';
 import { screenPlant } from './thicket';
@@ -302,11 +303,11 @@ export class Grove {
         }
       }
       if (rigid) {
-        if(kind==='cedar') rigid.bark=3;
+        if(kind==='cedar') { rigid.bark=3; rigid.grow(seed,p.y,yaw,scale); }
         this.crowns.add({ kind, stem: rigid, matrix },p.x,p.z);
       }
       if (kind === 'pine' || maple(kind) || kind === 'blossom') {
-        const radius = .344 * scale;
+        const radius = trunkBaseRadius(kind==='summer' ? 'maple' : kind,scale,seed)!;
         // The test range also has non-colliding trees. Their render-only stems
         // are activated with the kit, not during the procedural fallback.
         const stem = rigid || new Stem({ id: seed, tag: 'trunk', material: 'wood', box: {
@@ -314,6 +315,7 @@ export class Grove {
         } });
         stem.bark=maple(kind)?1:kind==='blossom'?2:0;
         if(maple(kind)||(kind==='blossom' && scale<1.65)) stem.fork(yaw);
+        stem.grow(seed,p.y,yaw,scale);
         if (!rigid) {
           stem.active = false; this.stems.push(stem);
           // Journey also has scenery-only stands across the switchback.
@@ -323,7 +325,15 @@ export class Grove {
             this.crowns.add({kind,stem,matrix},p.x,p.z);
           }
         }
-        this.trees.push({ kind, seed, stem, matrix, scenery: !rigid, glade: p===gladeTree });
+        // Stand and the horizon fans share the fallback matrix. Seat their
+        // lowest joint inside the bent tip. Forest applies the same elbow to
+        // a ground anchor itself; don't translate the streamed graft twice.
+        let anchor=matrix;
+        if (rigid && stem.profile && (stem.forked || kind==='blossom')) {
+          anchor=matrix.clone();
+          matrix.setPosition(p.x+stem.elbow.x,stem.top-.08-scaffoldHeight*scale,p.z+stem.elbow.z);
+        }
+        this.trees.push({ kind, seed, stem, matrix:anchor, scenery: !rigid, glade: p===gladeTree });
       }
     };
     const coverZones = level.zones.filter(z => z.kind === 'grass');

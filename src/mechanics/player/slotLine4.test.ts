@@ -224,6 +224,50 @@ function chain(start: { x: number; z: number }, entry: 'sprint' | 'jump', mode: 
   return { runs, crossings, first, on: first ? supportTag(first) : 'none', crossed: onFar(first), maxY };
 }
 
+// ---------------------------------------------------------------------------------------------------- (3b) the far wall
+// THE FAR WALL FROM THE PIT (a95d9db): the bridge's far abutment rises 8 m out of the pit under the far strips and stub.
+// A run at it from the pit floor: jump at a distance, hold into it, kick off it, double jump, a Phase step, mantle any
+// grab — he must never stand on the far side.
+const FAR_ABUT = L.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > FAR_Z - 2)!.box;
+const FAR_TOP = Math.max(...L.solids.filter((s) => (s.tag === 'bridge-span' || s.tag === 'broken-bridge') && s.box.max.z > FAR_Z - 2).map((s) => s.box.max.y));
+interface WallTry {
+  top: boolean;
+  maxY: number;
+  modes: string[];
+  end: Vec3;
+  endOn: string;
+}
+function farWall(x: number, yaw: number, jumpDist: number, kick: number | null, dj: number | null, step: number | null): WallTry {
+  place({ x, z: FAR_ABUT.min.z - 6 }, yaw);
+  let jt = -1;
+  let wallT = -1;
+  let maxY = p.pos.y;
+  let top = false;
+  const modes = new Set<string>();
+  for (let k = 0; k < 300; k++) {
+    const pressed: Action[] = [];
+    if (jt < 0 && FAR_ABUT.min.z - p.pos.z <= jumpDist) {
+      jt = k;
+      pressed.push('jump');
+    }
+    if (wallT < 0 && (p.motor.mode === 'wallRun' || p.motor.mode === 'wallSlide' || p.motor.mode === 'climb')) wallT = k;
+    if (kick !== null && wallT >= 0 && k === wallT + kick) pressed.push('jump');
+    if (dj !== null && jt >= 0 && k === jt + dj && !pressed.includes('jump')) pressed.push('jump');
+    if (step !== null && jt >= 0 && k === jt + step) pressed.push('ability3');
+    const held = jt >= 0 && k < jt + 14;
+    sim.step(inp({ yaw, down: ['forward', 'sprint', ...(held || pressed.includes('jump') ? (['jump'] as Action[]) : [])], pressed }), DT);
+    if (p.motor.mode === 'ledgeHang') {
+      modes.add('ledgeHang');
+      sim.step(inp({ yaw, down: ['forward'], pressed: ['jump'] }), DT);
+    }
+    modes.add(p.motor.mode);
+    maxY = Math.max(maxY, p.pos.y);
+    if (p.motor.grounded && onFar(p.pos)) top = true;
+    if (jt >= 0 && k > jt + 30 && p.motor.grounded && p.motor.mode === 'ground') break;
+  }
+  return { top, maxY, modes: [...modes], end: { ...p.pos }, endOn: supportTag(p.pos) };
+}
+
 // ---------------------------------------------------------------------------------------------------- tests
 describe('LEG 4 SLOT GORGE (with Phase): the pinned cases (default run)', () => {
   it('the gorge stands where the measurement assumes; the chain crosses; the jump kit + two steps from the deck does not', () => {
@@ -234,6 +278,11 @@ describe('LEG 4 SLOT GORGE (with Phase): the pinned cases (default run)', () => 
     expect(c.crossed, JSON.stringify(c)).toBe(true);
     const f = fly({ from: { x: CX, z: LIP - 6 }, runYaw: 0, airYaw: 0, runUp: 6, dj: 40, dash: 79, steps: [32, 78] });
     expect(f.crossed).toBe(false);
+  });
+  it('(3b) a run up the far abutment from the pit (straight on, a kick, a double jump, a step) does not stand on the far side', () => {
+    const w = farWall((FAR_ABUT.min.x + FAR_ABUT.max.x) / 2, 0, 1.2, 12, 24, 30);
+    expect(w.top, JSON.stringify(w)).toBe(false);
+    expect(w.maxY).toBeLessThan(FAR_TOP - 0.3);
   });
 });
 
@@ -328,6 +377,31 @@ describe.skipIf(!MEASURE)('LEG 4 SLOT GORGE (with Phase): the searches (MEASURE=
     }
     console.log(`SL4-3 TOTAL ${tally.flights} flights, ${tally.crossed} crossed, ${tally.wallTouch} touched a wall run, highest feet ${tally.maxY.toFixed(2)} (the far deck 78)`);
     expect(tally.crossed).toBe(0);
+  });
+
+  it('(3b) the far wall from the pit: runs at the far abutment — every heading, jump distance, kick, double jump and step', { timeout: 7_200_000 }, () => {
+    let n = 0;
+    let tops = 0;
+    let best: { maxY: number; desc: string } = { maxY: -Infinity, desc: '' };
+    const seen = new Set<string>();
+    const xs = [FAR_ABUT.min.x + 0.5, (FAR_ABUT.min.x + FAR_ABUT.max.x) / 2, FAR_ABUT.max.x - 0.5];
+    for (const x of xs)
+      for (let a = -50; a <= 50; a += 10)
+        for (const jd of [0.4, 0.8, 1.2, 2.0, 3.0])
+          for (const kick of [null, 6, 14, 26])
+            for (const dj of [null, 12, 26])
+              for (const step of [null, 8, 22]) {
+                const w = farWall(x, (a * Math.PI) / 180, jd, kick, dj, step);
+                n++;
+                if (w.top) {
+                  tops++;
+                  console.log(`SL4-3B TOP x ${x.toFixed(2)} heading ${a} jump at ${jd} kick ${kick} dj ${dj} step ${step}: ended (${w.end.x.toFixed(2)}, ${w.end.y.toFixed(2)}, ${w.end.z.toFixed(2)}) on ${w.endOn}; modes ${w.modes.join(',')}`);
+                }
+                for (const m of w.modes) seen.add(m);
+                if (w.maxY > best.maxY) best = { maxY: w.maxY, desc: `x ${x.toFixed(2)} heading ${a} jump at ${jd} kick ${kick} dj ${dj} step ${step}, modes ${w.modes.join(',')}, ended on ${w.endOn}` };
+              }
+    console.log(`SL4-3B ${n} runs at the far abutment (face z ${FAR_ABUT.min.z}, top ${FAR_ABUT.max.y.toFixed(2)} under the strips / stub at ${FAR_TOP.toFixed(2)}): ${tops} stood on the far side; highest feet ${best.maxY.toFixed(2)} (${(FAR_TOP - best.maxY).toFixed(2)} m under the far top) — ${best.desc}; modes seen ${[...seen].join(',')}`);
+    expect(tops).toBe(0);
   });
 
   it('(4) the chain as a player makes it: three starts × sprint / jump × kicks / Phase steps, 30 jittered each', { timeout: 7_200_000 }, () => {

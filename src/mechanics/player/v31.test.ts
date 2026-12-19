@@ -120,8 +120,8 @@ describe('R7: decks, perches, roofs', () => {
     expect(r.p.pos.y).toBeGreaterThan(1.9);
     expect(r.p.body.wallHistory.standTicks).toBeGreaterThanOrEqual(2);
   });
-  it('a round trunk perch (0.7 m, 5 m tall): standing on its top', () => {
-    const r = rig({ x: 0, y: 5, z: 0 }, { yaw: 0, level: flatLevel([P(12_201, -0.35, -1, -0.35, 0.35, 5, 0.35, { shape: 'cylinder', climbable: true, tag: 'trunk', material: 'wood' as Solid['material'] })]) });
+  it('a round pillar perch (0.7 m, 5 m tall; NOTREE: a tree top is not a standing place): standing on its top', () => {
+    const r = rig({ x: 0, y: 5, z: 0 }, { yaw: 0, level: flatLevel([P(12_201, -0.35, -1, -0.35, 0.35, 5, 0.35, { shape: 'cylinder', climbable: true, tag: 'pillar', material: 'wood' as Solid['material'] })]) });
     r.run(10, {});
     expect(r.p.pos.y).toBeGreaterThan(4.9);
     expect(r.p.body.wallHistory.standTicks).toBeGreaterThanOrEqual(2);

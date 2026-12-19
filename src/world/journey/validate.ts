@@ -472,7 +472,7 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   // surface's top − KIT_PHASE.lip(d), and the Phase air reach from it (rise = the surface's top − its top) falls short of d
   // (walkways, stair treads, decks and the gorge's own faces excepted: the road and the gorge's rules)
   if (C.protected?.length) {
-    const WALK = new Set(['bridge', 'broken-bridge', 'broken-bridge-post', 'stepping-stone', 'temple-step', 'porch', 'kerb']);
+    const WALK = new Set(['bridge', 'broken-bridge', 'broken-bridge-post', 'bridge-span', 'bridge-abutment', 'stepping-stone', 'temple-step', 'porch', 'kerb']);
     for (const q of ours) {
       if (WALK.has(q.tag ?? '') || (q.tag === 'run-rock' && C.gorge && (q.box === C.gorge.east || q.box === C.gorge.west || (q.box.min.x === C.gorge.east.min.x && q.box.max.x === C.gorge.east.max.x) || (q.box.min.x === C.gorge.west.min.x && q.box.max.x === C.gorge.west.max.x)))) continue;
       for (const pr of C.protected) {
@@ -497,7 +497,7 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
 
   // 10. NO PERCH OVER A COURT OR AN ARCHER POST
   // (a perch: a top over the ground beside it, not a walking surface — decks, stubs, stones and stair treads are the road)
-  const WALKS = new Set(['bridge', 'broken-bridge', 'stepping-stone', 'temple-step', 'porch']);
+  const WALKS = new Set(['bridge', 'broken-bridge', 'bridge-span', 'bridge-abutment', 'stepping-stone', 'temple-step', 'porch']);
   const standable = ours.filter((q) => !WALKS.has(q.tag ?? '') && q.shape !== 'cylinder' && q.box.max.y > Math.min(...[[q.box.min.x, q.box.min.z], [q.box.max.x, q.box.max.z], [q.box.min.x, q.box.max.z], [q.box.max.x, q.box.min.z]].map(([x, z]) => hf.height(x, z))) + 0.6);
   if (C.court) {
     const wardLine: Box3 = { min: { x: C.court.box.min.x - 0.4, y: -1e4, z: C.court.box.min.z - 0.4 }, max: { x: C.court.box.max.x + 0.4, y: 1e4, z: C.court.box.max.z + 0.4 } };

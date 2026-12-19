@@ -94,3 +94,26 @@ export async function loadLibrary() {
   );
   return new Library(body, moves);
 }
+
+// Main view and power-card portrait share the parsed bind mesh and clip
+// tracks, including an in-flight load. Each rig still clones its skeleton;
+// the renderer owns its own materials, uniforms, event bus and animation.
+let shared: Promise<Library> | undefined;
+let users = 0;
+
+export function acquireLibrary() {
+  users++;
+  return (shared ??= loadLibrary().catch((error) => {
+    // Every waiting init fails together; the next init should retry.
+    shared = undefined;
+    users = 0;
+    throw error;
+  }));
+}
+
+export function releaseLibrary(lib: Library) {
+  if (--users === 0) {
+    shared = undefined;
+    lib.dispose();
+  }
+}
