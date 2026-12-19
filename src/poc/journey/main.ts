@@ -19,14 +19,14 @@ import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkPost } from '../../render/ink';
 import { InkWorldRenderer } from '../../render/world';
-import { composeLeg2, composeLeg3 } from '../../world/journey';
+import { composeLeg2, composeLeg3, composeLeg4 } from '../../world/journey';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 1) || 1;
 const stage = createStage();
 const t0 = performance.now();
-const leg = params.get('leg') === '3' ? 3 : 2;
-const C = leg === 3 ? composeLeg3(seed) : composeLeg2(seed, params.get('face') === '0' ? { gap: { length: 13.5, face: false } } : {});
+const leg = params.get('leg') === '4' ? 4 : params.get('leg') === '3' ? 3 : 2;
+const C = leg === 4 ? composeLeg4(seed) : leg === 3 ? composeLeg3(seed) : composeLeg2(seed, params.get('face') === '0' ? { gap: { length: 13.5, face: false } } : {});
 const buildMs = performance.now() - t0;
 const level = C.level;
 
@@ -47,10 +47,19 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   // (the game's chase camera: 6.5 m behind the player's head (feet + 1.4), pitched −0.35 to look down the slot)
   gorge: { name: 'leg 3: the slot gorge from the entry deck at chase-camera height, the pit below', from: [14, 54.6, 425.9], at: [14, 42.1, 460.2] },
   'gorge-above': { name: 'leg 3: the slot gorge from above the far deck, down the slot (the pit\'s depth)', from: [14, 72, 489], at: [14, 44, 452] },
+  // leg 4 (?leg=4)
+  'snow-road': { name: 'leg 4: the snow road from the great stair', from: [20, 70.2, 566], at: [4, 67.5, 600] },
+  'village-road': { name: 'leg 4: the village from the road past the torii (the watchtower beyond)', from: [2, 65.8, 646], at: [40, 66, 664] },
+  'village-above': { name: 'leg 4: the village from above, the watchtower on the lower terrace', from: [-14, 94, 622], at: [32, 63, 662] },
+  landing: { name: "leg 4: the climb's landing looking up at the forecourt and the temple hill", from: [24, 66.8, 696], at: [36, 76, 760] },
+  sanmon: { name: 'leg 4: the sanmon and the forecourt', from: [25, 68.2, 709], at: [36, 71, 735] },
+  gorge4: { name: 'leg 4: the slot gorge from the entry deck (chase-camera height)', from: [55, 81.6, 759.9], at: [55, 71.7, 794] },
+  'gorge4-above': { name: 'leg 4: the slot gorge from above the far deck', from: [55, 104, 838], at: [55, 70, 792] },
+  'far-walk': { name: "leg 4: the far deck's road west to the Shogun's doorway (arena 4 is the world coder's: not in this preview)", from: [57, 79.8, 820.5], at: [26, 79, 820] },
   'far-deck': { name: 'leg 3: the far deck, its shrine and the slot\'s exit, from the terrace', from: [30, 57.5, 487], at: [14, 51.5, 473] },
 };
 const viewKeys = Object.keys(VIEWS);
-let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : leg === 3 ? 'gates' : 'hamlet-eye';
+let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : leg === 4 ? 'snow-road' : leg === 3 ? 'gates' : 'hamlet-eye';
 
 const sim = new Sim(level);
 const kit = createCombatKit();

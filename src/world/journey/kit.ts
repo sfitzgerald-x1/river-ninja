@@ -118,3 +118,33 @@ export class Parts {
     return s;
   }
 }
+
+/** THE FALLEN BRIDGE's FIRST SPAN at a slot gorge's lip (the lead's ruling 2026-12-19: "the entry deck is flat to its lip,
+ *  at both gorges" — the terrain's 2 m grid curves the lip down ≈ 1 m before it, and a sprint into the lip's last 1.5 m left
+ *  the ground early and met the face in the air at ≈ 54°: a wall slide, not a run). A plank deck slab (`bridge-span`: World Art keeps `broken-bridge` for the snapped stubs alone — it drives their ends,
+ *  post lookup and rope direction) over `z0…z1` between the two
+ *  faces' runnable sides (inset 0.05 m: no plane shared with a face), its top `lift` over the deck: at the ENTRY the whole
+ *  deck at + 0.01 (a run begun on the deck starts on the slab and crosses no edge — an edge under a run, 3 cm or 1 cm, ended runs that met it
+ *  in gorgeStarts' face-start cells — and 1 cm
+ *  keeps it off the terrain's plane: the deck's ground is level in places right to the lip); at the FAR lip + 0.03, the kit's
+ *  offset (the far deck is level from its lip on leg 4). The gorge tests assert the terrain never reaches a piece's top.
+ *  `around`: an existing stub's x-range to leave out (the slab becomes two strips beside it). Under it a STONE ABUTMENT closes
+ *  the underside down into the pit's floor (inset 0.05–0.1 on every side, its top 0.04 into the slab: no shared plane) — no
+ *  hollow and no new ledge over the pit (the overhang stays the broken stub's). */
+export function fallenSpan(
+  P: { solid: (b: Box3, m: SolidMaterial, o?: { tag?: string; key?: string }) => unknown },
+  o: { x0: number; x1: number; z0: number; z1: number; y: number; floor: number; key: string; around?: { x0: number; x1: number }; lift?: number; abut?: { z0: number; z1: number } },
+): { slab: Box3; pieces: Box3[]; abutment: Box3 } {
+  const top = o.y + (o.lift ?? 0);
+  const x0 = o.x0 + 0.05;
+  const x1 = o.x1 - 0.05;
+  const slab = box3(x0, top - 0.47, o.z0, x1, top, o.z1);
+  const pieces = o.around
+    ? [box3(x0, top - 0.47, o.z0, o.around.x0, top, o.z1), box3(o.around.x1, top - 0.47, o.z0, x1, top, o.z1)].filter((b) => b.max.x - b.min.x > 0.05)
+    : [slab];
+  pieces.forEach((b, i) => P.solid(b, 'wood', { tag: 'bridge-span', key: `gorge-span-${o.key}${pieces.length > 1 ? `-${i}` : ''}` }));
+  const az = o.abut ?? { z0: o.z0, z1: o.z1 };
+  const abutment = box3(o.x0 + 0.1, o.floor - 0.5, az.z0 + 0.05, o.x1 - 0.1, top - 0.43, az.z1 - 0.05);
+  P.solid(abutment, 'stone', { tag: 'bridge-abutment', key: `gorge-abutment-${o.key}` });
+  return { slab, pieces, abutment };
+}
