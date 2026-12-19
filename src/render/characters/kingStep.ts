@@ -75,12 +75,21 @@ export class KingStep {
     // ground velocity. A flurry step or pivot creep isn't a running stride.
     const rush = a === 'rush';
     const speed = Math.hypot(v.vel.x, v.vel.z);
-    const turning = !reset && v.grounded && a === 'idle' && speed < 0.5 && dt > 0;
-    const pivot = turning
-      ? clamp(v.lookYaw == null ? angleDiff(this.heading, v.yaw) / (dt * 12) : angleDiff(v.yaw, v.lookYaw), -1, 1)
-      : 0;
+    // A 0.45 m/s creep and the brake between charges both publish walk.
+    // Lead a signalled turn with the shoulders, never with a root offset.
+    const walking = a === 'walk';
+    const idle = a === 'idle' && speed < 0.5;
+    if (!v.grounded || (!idle && !walking)) this.pivot = 0;
+    else if (dt > 0) {
+      const pivot =
+        v.lookYaw != null
+          ? angleDiff(v.yaw, v.lookYaw)
+          : idle && !reset
+            ? angleDiff(this.heading, v.yaw) / (dt * 12)
+            : 0;
+      this.pivot += clamp(clamp(pivot, -1, 1) - this.pivot, -dt * 18, dt * 18);
+    }
     this.heading = v.yaw;
-    this.pivot = turning ? this.pivot + clamp(pivot - this.pivot, -dt * 18, dt * 18) : 0;
     const moving = v.grounded && (a === 'walk' || a === 'run' || a === 'sprint') && speed >= 0.5;
     const stride = moving || rush;
     const run = rush ? 1 : smoothstep(1.35, 3.15, speed);
