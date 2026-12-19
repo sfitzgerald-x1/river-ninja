@@ -2,7 +2,7 @@ import * as T from 'three';
 import { expect, it, vi } from 'vitest';
 import { box3 } from '../../core/math';
 import { SwingGate } from './gate';
-import { Forms } from './forms';
+import { Forms, rockJoints } from './forms';
 import { buildAscent } from '../../world';
 import { jointConflicts } from '../../poc/world-art/surfaceJoints';
 
@@ -99,21 +99,51 @@ it('keeps the actual rendered volumes inside disjoint half-spans, including ever
       const jambs=level.solids.filter(({box,tag})=>(tag==='temple-wall'||tag==='gatehouse')&&
         box.min[normal]<max[normal]&&box.max[normal]>min[normal]&&box.min.y<max.y&&box.max.y>min.y&&
         (box.max[span]===min[span]||box.min[span]===max[span]));
-      expect(jambs,`A${fort.id}`).toHaveLength(2);
-      expect(jambs.filter(s=>s.box.max[span]===min[span])).toHaveLength(1);
+      // A2 can retain both perimeter walls underneath the two uprights.
+      // Each present pair must meet the opening. Probe every wall below.
+      expect(jambs.length,`A${fort.id}`).toBeGreaterThan(0);
+      for(const tag of new Set(jambs.map(s=>s.tag))) {
+        const pair=jambs.filter(s=>s.tag===tag);
+        expect(pair,`A${fort.id} ${tag}`).toHaveLength(2);
+        expect(pair.filter(s=>s.box.max[span]===min[span])).toHaveLength(1);
+      }
       if(jambs.some(s=>s.tag==='gatehouse')) {
-        const lintel=level.solids.find(s=>s.group===jambs[0].group&&s.tag==='gatehouse-lintel');
+        const group=jambs.find(s=>s.tag==='gatehouse')!.group;
+        const lintel=level.solids.find(s=>s.group===group&&s.tag==='gatehouse-lintel');
         expect(lintel).toBeDefined();
         forms.solid(lintel!);
         const arch=forms.geometry();arch.computeBoundingBox();
-        expect(arch.boundingBox!.min.y).toBeCloseTo(max.y,5);
-        expect(arch.boundingBox!.min[span]).toBeCloseTo(min[span],5);
-        expect(arch.boundingBox!.max[span]).toBeCloseTo(max[span],5);
+        // The eaves span the jambs; pendants stay beside the opening.
+        // Check whole triangles, not just vertices or the loose roof box.
+        const p=arch.attributes.position,index=arch.index!,tri=new T.Box3(),v=new T.Vector3();
+        const intrusions:number[]=[];
+        for(let i=0;i<index.count;i+=3) {
+          tri.makeEmpty();
+          for(let k=i;k<i+3;k++) tri.expandByPoint(v.fromBufferAttribute(p,index.getX(k)));
+          if(tri.min.y>=max.y||tri.max[span]<=min[span]||tri.min[span]>=max[span]) continue;
+          if(tri.max.y<=min.y+.013 && tri.max[normal]<=min[normal]) continue; // outer sill
+          intrusions.push(i/3);
+        }
+        expect(intrusions).toEqual([]);
+        expect(arch.boundingBox!.min[span]).toBeLessThan(min[span]-2);
+        expect(arch.boundingBox!.max[span]).toBeGreaterThan(max[span]+2);
+        const eye=new T.Vector3().addVectors(min,max).multiplyScalar(.5);
+        const ray=new T.Raycaster(eye,new T.Vector3(0,1,0));
+        expect(ray.intersectObject(new T.Mesh(arch,material))[0].point.y).toBeCloseTo(max.y,5);
       }
+      const fit=rockJoints(jambs);
       for(const wall of jambs) {
-        forms.solid(wall);
+        const fitted=fit.get(wall);
+        forms.solid(fitted??wall);
         const g=forms.geometry();g.computeBoundingBox();
-        if(wall.box.max[span]===min[span]) expect(g.boundingBox!.max[span]).toBeCloseTo(min[span],5);
+        if(fitted) {
+          // An older perimeter that runs behind the cheek must stop inside it.
+          const left=wall.box.max[span]===min[span];
+          const cheek=jambs.find(s=>s.tag==='gatehouse'&&(s.box.max[span]===min[span])===left)!;
+          const edge=left?g.boundingBox!.max[span]:g.boundingBox!.min[span];
+          expect(edge).toBeGreaterThan(cheek.box.min[span]);
+          expect(edge).toBeLessThan(cheek.box.max[span]);
+        } else if(wall.box.max[span]===min[span]) expect(g.boundingBox!.max[span]).toBeCloseTo(min[span],5);
         else expect(g.boundingBox!.min[span]).toBeCloseTo(max[span],5);
       }
     }

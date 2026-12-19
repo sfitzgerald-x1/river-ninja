@@ -76,6 +76,17 @@ export function rockJoints(walls:readonly Solid[]) {
   // grade. Keep its authored foot unless it would share a bottom face;
   // sink only those flush joints (including legacy walls) below the sill.
   const courts=walls.filter(s=>s.tag==='temple-wall'||s.tag==='shrine-wall');
+  // The Empress perimeter still ends at the opening when the new gate
+  // stands over it. Recess the plaster end inside the stone cheek only.
+  for(const post of walls) if(post.tag==='gatehouse' && post.material==='stone') {
+    for(const wall of courts) if(wall.group===post.group && boxesOverlap(wall.box,post.box)) {
+      const {min,max}=fit.get(wall)?.box??wall.box;
+      if(min.x===post.box.min.x && max.x>post.box.max.x)
+        fit.set(wall,{...wall,box:{min:{...min,x:post.box.max.x-.18},max}});
+      else if(max.x===post.box.max.x && min.x<post.box.min.x)
+        fit.set(wall,{...wall,box:{min,max:{...max,x:post.box.min.x+.18}}});
+    }
+  }
   for(const post of walls) if(post.tag==='wall-post' && post.material==='stone') {
     const {min,max}=post.box;
     const sills=courts.filter(w=>boxesOverlap(post.box,w.box));
