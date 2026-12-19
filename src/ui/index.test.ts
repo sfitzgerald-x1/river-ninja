@@ -252,3 +252,36 @@ it('hides the shuriken mark just outside the viewport too (inside the projectorâ
   expect(pips(-4.03, 300)).toBe(0); expect(pips(1124, 300)).toBe(0); expect(pips(500, -2)).toBe(0); expect(pips(500, 633)).toBe(0);
   expect(pips(4, 300)).toBe(1); expect(pips(1116, 626)).toBe(1);
 });
+
+it('draws two bars for a two-stage boss: the armour drains, then cracks as the second brushes in; others keep one', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 0, shurikenMax: 0, charge: 0,
+    boss: { name: 'The Shogun', hp: 120, maxHp: 340, id: 'shogun', stage: 1 },
+    hidden: false, prompt: null, paused: false, dead: false, lockOn: null };
+  const fillRect = vi.fn(), stroke = vi.fn();
+  const c = new Proxy({ fillRect, stroke, globalAlpha: 1 }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const span = 560, seg = (span - 14) / 2;
+  const draw = (dt: number) => { fillRect.mockClear(); stroke.mockClear(); hud.update(dt, view); hud.draw(c, 1280, 720, 0, vi.fn()); };
+  draw(0.1);
+  // Two ink troughs, the armour filled to its pool, the stage to come shown full but held back.
+  expect(fillRect).toHaveBeenCalledWith(0, -6, seg, 13); expect(fillRect).toHaveBeenCalledWith(seg + 14, -6, seg, 13);
+  expect(fillRect).toHaveBeenCalledWith(0, -4, seg * 120 / 340, 9);
+  expect(fillRect).toHaveBeenCalledWith(seg + 14, -4, seg, 9);
+  // The break: stage 2 at full; the armour bar cracks (fracture strokes) and the new bar brushes in, then drains.
+  view.boss = { ...view.boss!, hp: 340, stage: 2 };
+  draw(0.016);
+  expect(fillRect).not.toHaveBeenCalledWith(0, -4, expect.any(Number), 9);
+  const growing = fillRect.mock.calls.filter(([x, y, , h]) => x === seg + 14 && y === -4 && h === 9).map(a => a[2] as number);
+  expect(growing[0]).toBeLessThan(seg * 0.2);
+  draw(1.5);
+  expect(stroke.mock.calls.length).toBeGreaterThanOrEqual(11);
+  expect(fillRect).toHaveBeenCalledWith(seg + 14, -4, seg, 9);
+  view.boss = { ...view.boss!, hp: 170 }; draw(0.016);
+  expect(fillRect).toHaveBeenCalledWith(seg + 14, -4, seg / 2, 9);
+  // A single-stage boss keeps its one bar.
+  view.boss = { name: 'The Bandit King', hp: 50, maxHp: 100, id: 'banditKing' }; draw(0.016);
+  expect(fillRect).toHaveBeenCalledWith(0, -6, span, 13);
+  expect(fillRect).not.toHaveBeenCalledWith(seg + 14, -6, seg, 13);
+});

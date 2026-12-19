@@ -691,6 +691,32 @@ describe('four-boss signals', () => {
     vfx.update(0.02, [], 1, [fire, axe]); expect(stamps.count).toBeGreaterThan(12); expect(ribbons.count).toBe(5); // the blade + 3 tumbling ghosts
     axe.stuck = true; vfx.update(0.02, [], 1, [axe]); expect(stamps.count + ribbons.count).toBe(0);
   });
+  it('shatters the Shogun’s armour once when it cracks: shards, an ink burst, a flash and a ground ring, then his roar', () => {
+    const { vfx, bus } = harness();
+    const live = () => (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(s => s.life).map(s => s.type);
+    const flecks = () => (vfx as unknown as { flecks: { life: number; age: number; color: T.Color }[] }).flecks.filter(f => f.life > f.age);
+    const master = { ...windup('shogun'), id: 4, boss: 'shogun', anim: 'idle', pos: v3(0, 0, -6), height: 2.5 } as CharacterView;
+    bus.emit('bossEngaged', { enemyId: 4, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+    vfx.update(1 / 60, [master], 10);
+    expect(live()).not.toContain('shatter');
+    master.armourCracked = true;
+    vfx.update(1 / 60, [master], 10.02);
+    expect(live()).not.toContain('shatter'); // the plates come off 0.2 s into the kneel
+    vfx.update(0.2, [master], 10.22);
+    expect(live()).toContain('shatter'); expect(live()).toContain('flash');
+    expect(flecks().length).toBeGreaterThan(60);
+    expect(flecks().some(f => f.color.getHexString() === 'e2b24c')).toBe(true); // gold-leaf plates
+    for (let t = 10.04; t < 12.1; t += 0.05) vfx.update(0.05, [master], t);
+    expect(live()).not.toContain('roar');
+    vfx.update(0.05, [master], 12.2);
+    expect(live()).toContain('roar');
+    // Still cracked: no second shatter. A stage-2 death restarts at stage 1; the next break shatters again.
+    for (let t = 12.25; t < 14; t += 0.05) vfx.update(0.05, [master], t);
+    expect(live()).not.toContain('shatter');
+    master.armourCracked = false; vfx.update(0.05, [master], 14.1);
+    master.armourCracked = true; vfx.update(0.05, [master], 14.2); vfx.update(0.2, [master], 14.4);
+    expect(live()).toContain('shatter');
+  });
   describe('Bandit King', () => {
     const king = (anim: CharacterView['anim'], z: number) => ({ ...windup('shogun'), boss: 'banditKing', anim, pos: v3(0, 0, z) } as CharacterView);
     const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'banditKing', name: 'The Bandit King', fortId: 1 });
