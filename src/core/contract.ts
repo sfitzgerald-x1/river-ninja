@@ -692,6 +692,23 @@ export interface CharacterView {
   guardArcDeg?: number;
   /** True while a guard break has him staggered (`anim: 'stagger'`; finishable at or below half health). */
   guardBroken?: boolean;
+  /** ENEMIES. True while a finisher from the living player would EXECUTE this enemy on this tick (a blade or archer
+   *  launched, swept or staggered; a bandit staggered or down; a heavy whose guard is broken at or below half health).
+   *  It says an execution would succeed, not that the player has earned one: the 'Finish' prompt is combat's
+   *  (ControlCue 'finish'), shown only after the player's own opener. Bosses publish false. */
+  finishable?: boolean;
+  /** ENEMIES. At or below the health fraction at which a finisher becomes possible for this class (a heavy: half
+   *  health, one guard break away from an execution). For a "wounded" read on the model. */
+  wounded?: boolean;
+  /** BOSSES. Ink beads still to bleed this fight (each heals the player one pip when his sword lands in an opening
+   *  while he is below full health). Draw whatever count is published; absent on bosses that have none yet. */
+  inkBeads?: number;
+  /** THE PLAYER. Seconds until the next Phase step is allowed (0.5 s after each step); 0 or absent = ready. */
+  phaseLock?: number;
+  /** THE PLAYER. Air Phase steps left in this airborne period (2 after leaving the ground); present only while airborne. */
+  airPhaseLeft?: number;
+  /** THE PLAYER. Attack-rate multiplier in effect (2 while Berserk is active); absent = 1. */
+  attackRate?: number;
 }
 
 export interface ProjectileView {

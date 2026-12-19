@@ -68,6 +68,41 @@ const ribbonSwell = 1.44 * 0.038;
  * widest-reaching stroke (the base, the heavy accent at 1.04×, the edge at 1.02× or the paper hair at 1.01×) swells by
  * its width. Mirrors drawStroke's 'swipe' case.
  */
+/**
+ * The farthest any vertex of a ribbon reaches from the stroke centre, in 3D: the shader's own placement (ink.ts
+ * ribbon vertex: the width's inward pull and wave swell in the plane, the sweep tube's depth, the wet curl and the
+ * wave lift along the normal) over the sweep geometry's 73 × 11 vertices (GPU edges interpolate between them).
+ * `radius` and `lift` are the instance's scale, `y` its offset along the normal.
+ */
+function ribbonReach3d(radius: number, width: number, lift: number, y: number, wet: boolean) {
+  let far = 0;
+  for (let i = 0; i <= 72; i++) {
+    const u = i / 72, pressure = Math.pow(Math.sin(Math.PI * u), 0.61), load = Math.sin(u * Math.PI);
+    const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
+    const curl = wet ? load * (load * 0.33 - 0.13) : 0;
+    for (let j = 0; j <= 10; j++) {
+      const theta = j / 10 * tau, yv = 0.5 * Math.cos(theta);
+      const py = pressure * yv, pz = pressure * (0.24 * Math.sin(theta) - 0.61 * yv);
+      const r = (1 - (0.5 - py) * width + load * width * wave * 0.038) * radius;
+      const n = y + lift * (pz + curl + load * wave * 0.029);
+      far = Math.max(far, Math.hypot(r, n));
+    }
+  }
+  return far;
+}
+/** A swipe's farthest ribbon vertex at full reach, in 3D: every stroke drawStroke's 'swipe' case lays. */
+function swipeReach3d(s: Stroke) {
+  const heavy = s.cut === 'heavy', low = s.cut === 'slide', timed = s.color === gold, mastered = s.color === masterGold;
+  const radius = s.radius * 1.03, lift = low ? 0.16 : 0.8 * s.power;
+  let far = ribbonReach3d(radius, 0.4 * s.power, lift, 0, true);
+  if (heavy) {
+    far = Math.max(far, ribbonReach3d(radius * 0.84, 0.59, 0.82, 0.024, true), ribbonReach3d(radius * 1.04, 0.095, 0.16, 0, false));
+  }
+  far = Math.max(far, ribbonReach3d(radius * (timed ? 1.09 : 1.02), timed ? 0.11 : mastered ? 0.03 : 0.058, 0.11, -0.08, false));
+  if (timed) far = Math.max(far, ribbonReach3d(radius * 1.045, 0.055, 0.1, 0.18, false));
+  far = Math.max(far, ribbonReach3d(radius * 1.01, 0.058, 0.09, -0.14, false), ribbonReach3d(radius * 0.86, 0.34, lift * 1.29, 0.07, false));
+  return far;
+}
 function swipeOuter(s: Stroke) {
   const heavy = s.cut === 'heavy', timed = s.color === gold, mastered = s.color === masterGold;
   let outer = Math.max(1 + 0.4 * s.power * ribbonSwell, 1.02 * (1 + (timed ? 0.11 : mastered ? 0.03 : 0.058) * ribbonSwell),
@@ -637,7 +672,15 @@ export class InkVfx implements VfxSystem {
     // The scaled master (the bigger finale Shogun) keeps main's attack volumes, so his ink must stay inside the
     // reach his cut publishes: the brush's flourish (its growth, outer accents and the shader's wave swell) would
     // otherwise paint up to ~5 % past it. Every other cut, the 2 m master's included, keeps its look unchanged.
-    if (s.color === masterGold && (this.actor(e.ownerId)?.height ?? 0) > scaledMaster) s.radius = e.radius / swipeOuter(s);
+    if (s.color === masterGold && (this.actor(e.ownerId)?.height ?? 0) > scaledMaster) {
+      s.radius = e.radius / swipeOuter(s);
+      // In 3D too: the ribbons' offsets along the attack plane's normal and the shader's lift add a hair at the edge.
+      for (let i = 0; i < 8; i++) {
+        const far = swipeReach3d(s);
+        if (far <= e.radius) break;
+        s.radius *= e.radius / far * (1 - 1e-7);
+      }
+    }
   }
   /**
    * Where the Ink Fire burst at `at` (the damage origin, as reported) can hurt, cell by cell (sector × radial step).
