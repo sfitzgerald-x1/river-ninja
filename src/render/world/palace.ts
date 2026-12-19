@@ -135,7 +135,7 @@ export function palaceEaves(w:number,d:number,rise:number,reach:number) {
     m.face=f;
     const x=(f%2?d:w)/2,z=(f%2?w:d)/2, n=Math.ceil((x+reach)*6);
     const edge=(u:number,v:number,dy=0)=>{
-      const r=reach*(1-v),y=rise*(v*(.26+.74*v)+.31*u**4*(1-v)**2);
+      const r=reach*(1-v),y=rise*(v*(.26+.74*v)+.53*u**4*(1-v)**2);
       return m.point(u*(x+r),y+dy,z+r);
     };
     for(let i=0;i<n;i++) {
@@ -151,7 +151,7 @@ export function palaceEaves(w:number,d:number,rise:number,reach:number) {
         m.quad('#64788c',edge(t-k,v),edge(t,v,.063*(1-v)),edge(t,u,.063*(1-u)),edge(t-k,u));
         m.quad('#1b2836',edge(t,v,.063*(1-v)),edge(t+k,v),edge(t+k,u),edge(t,u,.063*(1-u)));
       }
-      for(const [c,low,high] of [[ink,-.19,-.085],[brass,-.085,-.046],[tile,-.046,0]] as const)
+      for(const [c,low,high] of [['#131622',-.19,-.075],[brass,-.075,-.041],[tile,-.041,0]] as const)
         m.quad(c,edge(a,0,low),edge(b,0,low),edge(b,0,high),edge(a,0,high));
     }
   }

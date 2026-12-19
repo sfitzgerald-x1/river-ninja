@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Fort, Solid } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import { makeTestLevel } from '../../core/testLevel';
+import { PhysicsWorld } from '../../core/physics';
+import { palaceDrops } from '../../poc/world-art/palaceDrops';
 import { Forms } from './forms';
 import { FortRites } from './shrine';
 
@@ -51,6 +53,27 @@ describe('Journey palace and sealed shrine',()=>{
     const mesh=draw({id:327,group:102,material:'stone',tag,box});
     coverage(mesh,box,overhang);
     mesh.geometry.dispose();
+  });
+
+  it.each([1,42])('supports every reachable eave drop on Journey seed %i',seed=>{
+    // HEAD 1: same bounds on both seeds, different solid IDs (art RNG).
+    const solids:Solid[]=[
+      box3(-34,42,216,-26,46,217),box3(-8.573,42,251.399,-.794,46,254.498),
+      box3(-41.1,28.655,211.9,-37.5,44,215.5),box3(-2.5,27.921,211.9,1.1,44,215.5),
+    ].map((box,i)=>({box,id:(seed===1?325:326)+i,material:i===1?'wood':'stone',
+      group:102,tag:i<2?'palace-crown':'palace-tower'}));
+    const physics=new PhysicsWorld({...makeTestLevel(),solids});
+    for(const s of solids) {
+      const {rings,reachableTrim}=palaceDrops(s,physics);
+      expect(rings).toHaveLength(s.tag==='palace-tower'?2:1);
+      for(const r of rings) {
+        expect(r.drops).toBeGreaterThan(50);
+        expect(r.misses,`${s.tag} #${s.id} at ${r.lowest}`).toBe(0);
+        // Even tiers above the movement ceiling currently need no exemption.
+        expect(r.landed).toBe(r.drops);
+      }
+      expect(reachableTrim).toBeLessThan(.30);
+    }
   });
 
   it('only lights the Journey palace kick plinths',()=>{

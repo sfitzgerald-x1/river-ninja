@@ -449,18 +449,21 @@ export abstract class Architecture {
       this.box(ink,0,foot-.61,0,w+.19,.23,d+.19);
       this.box('#a49c89',0,foot-.49,0,w+.174,.074,d+.174);
     }
-    const rise=tower?1.65:1.76, eave=h-rise, yaw=this.yaw;
+    const rise=tower?1.37:1.76, eave=h-rise, yaw=this.yaw;
+    // The player has a 35 cm half-width. Keep every drip edge and all the
+    // brackets under it inside that support margin, including the hip corners.
+    const lip=.27;
     const base=tower?foot+3.82:foot;
     // Keep the entire extent opaque, including the top corners behind the hips.
     this.box('#f4eadd',0,(foot+eave)/2,0,w,eave-foot,d);
     this.box(slate,0,eave+rise/2,0,w,rise,d);
     if(tower) {
       const roofStart=this.indices.length;
-      this.panel(palaceEaves(w,d,1.1,1.02),base-1.04);
+      this.panel(palaceEaves(w,d,1.1,.19),base-1.04);
       this.recordRoof(roofStart);
     }
     const start=this.indices.length;
-    this.panel(palaceEaves(w,d,rise,tower?1.57:2.21),eave);
+    this.panel(palaceEaves(w,d,rise,lip),eave);
     this.recordRoof(start);
     for(let f=0;f<4;f++) {
       this.yaw=yaw+Math.PI/2*f;
@@ -477,10 +480,10 @@ export abstract class Architecture {
           this.box(ink,x,mid,z+.011,.227,height-.013,.148);
           this.box(cinnabar,x,mid,z+.087,.142,height-.016,.038);
           this.box(gold,x,ceiling-.31,z+.103,.161,.075,.022);
-          // Bracket arms live under the high eaves only.
-          this.box(lacquer,x,ceiling-.32,z+.43,.22,.224,1.01);
-          this.box(cinnabar,x,ceiling-.119,z+.67,.33,.183,1.36);
-          this.box(gold,x,ceiling-.317,z+.94,.145,.116,.019);
+          const arm=ceiling===eave ? .23 : .17;
+          this.box(lacquer,x,ceiling-.32,z+.077,.22,.224,.128);
+          this.box(cinnabar,x,ceiling-.119,z+arm/2,.33,.183,arm);
+          this.box(gold,x,ceiling-.317,z+.149,.145,.116,.019);
         }
         if(pitch<1.4) continue;
         for(let i=0;i<bays;i++) {
@@ -493,16 +496,16 @@ export abstract class Architecture {
       }
       if(f%2===0) for(const side of [-1,1]) {
         const x=side*(span*.5-.41);
-        this.pendant(x,eave-.12,z+1.1,.83);
+        this.pendant(x,eave-.12,z+.075,.66);
       }
     }
     this.yaw=yaw;
     // Onigawara sit against the ends of the ridge, not on top of the cap.
     for(const side of [-1,1]) {
-      const x=side*(w/2+.18);
-      this.add(bead,ink,x,h-.48,0,.94,.94,1.22);
-      this.add(bead,gold,x+side*.36,h-.44,0,.36,.47,.62);
-      for(const v of [-1,1]) this.add(point,slate,x+side*.2,h-.37,v*.39,.39,.64,.37,-side*.48);
+      const x=side*w/2;
+      this.add(bead,ink,x,h-.48,0,.4,.94,1.22);
+      this.add(bead,gold,x+side*.156,h-.44,0,.24,.47,.62);
+      for(const v of [-1,1]) this.add(point,slate,x+side*.108,h-.37,v*.39,.245,.64,.37,-side*.33);
     }
   }
 
