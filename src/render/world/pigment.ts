@@ -143,6 +143,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
+          if(finish>31.5) finish=-1.; // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
           finish=damp;
         #else
@@ -387,7 +388,36 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float streak=texture2D(field,p.xy*vec2(.64,.069)+p.zy*vec2(.6,.012)).g;
           paperInk*=1.-.89*smoothstep(.06,.25,.5-streak+.34*pool)*slope;
           float across=p.x+p.z;
-          if(finish>.5 && finish<1.5) {
+          if(finish<-.5) {
+            // Tilted mineral bands across the bank, not vertical streaks
+            // around each cylinder. Lift the dry nib at the pale crown.
+            float wash=tint.g+.22*pool+.27*grain;
+            float crown=smoothstep(.27,.64,wash+.12*facing);
+            float cheek=smoothstep(.18,.77,max(facing,N.y)+.32*pool+.21*grain);
+            float bed=.84*p.y+.37*p.x-.41*p.z+.29*abs(fract(.8*across)-.5)+.32*pool+.07*grain;
+            float seam=fract(bed),aa=min(.15,fwidth(bed));
+            float lip=smoothstep(.43,.49+aa,seam)*(1.-smoothstep(.51,.67+aa,seam));
+            float split=1.-smoothstep(.006,.032+aa,abs(seam-.44));
+            float tone=(.13+.64*cheek+.23*crown)*(.48+.42*level+.3*grain+.23*seam);
+            vec3 stone=mix(vec3(.043,.058,.067),vec3(.57,.595,.58),crown)*tone;
+            vec2 strata=vec2(.52*p.x+.38*p.z-.19*p.y,bed*.64);
+            vec3 patina=texture2D(field,strata*.36).rgb;
+            float moss=smoothstep(.53,.79,patina.g+.41*grain+.12*cheek);
+            paperInk=mix(stone,vec3(.14,.18,.081),.69*moss)*(.55+.69*patina.r+.58*grain);
+            paperInk+=vec3(.19,.177,.132)*lip*smoothstep(.1,.73,wash);
+            // Interlocking, dipping slabs. The same fracture crosses the
+            // sloping cheek and the standing surface without a UV seam.
+            float ledge=.74*p.y-.31*p.x+.42*p.z+.36*abs(fract(strata.x*.8)-.5)+.38*patina.g+.08*grain;
+            float joint=fract(ledge), blur=min(.1,fwidth(ledge));
+            float fissure=1.-smoothstep(.003,.023+blur,abs(joint-.46));
+            float plate=smoothstep(.46,.52+blur,joint)*(1.-smoothstep(.51,.91,joint));
+            float broken=smoothstep(.34,.67,patina.r+.54*grain+.13);
+            paperInk*=.66+.48*joint+.38*plate;
+            paperInk+=vec3(.13,.123,.097)*plate*broken;
+            paperInk*=1.-.9*fissure*broken;
+            paperInk*=1.-.83*split*smoothstep(-.22,.18,pool+grain);
+            nib=mix(.89,.06+.38*split,smoothstep(.12,.4,wash+.36*(patina.g-.5)));
+          } else if(finish>.5 && finish<1.5) {
             // Lime plaster: tea stains and thin runnels, not the mineral wash.
             float stain=smoothstep(.49,.76,streak+.5*pool+.21*grain);
             if(tint.r<.12) {
