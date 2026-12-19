@@ -42,8 +42,9 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const hints = new CombatHints(keys.throw);
   const whyTimers = new Map<HTMLElement, number>();
   const tellLocked = (button: HTMLElement) => {
-    // The note sits to the button's left: wrap it within the room there, so it never runs off the screen.
-    button.style.setProperty('--room', `${Math.max(96, Math.min(240, button.getBoundingClientRect().left - 14))}px`);
+    // The note sits to the button's left: its whole panel (padding included) wraps within the room there, keeping a
+    // gutter from the screen's edge.
+    button.style.setProperty('--room', `${Math.max(96, Math.min(240, button.getBoundingClientRect().left - 8 - 10))}px`); // 8 px gap, 10 px gutter
     button.classList.add('why-on');
     clearTimeout(whyTimers.get(button));
     whyTimers.set(button, window.setTimeout(() => button.classList.remove('why-on'), 1500));

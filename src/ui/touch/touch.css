@@ -65,7 +65,11 @@
   right: 0;
   bottom: 104%;
   pointer-events: none;
-  white-space: nowrap;
+  /* Within the cluster's own width (wrapping if it must), so it never runs over the power column to its left. */
+  width: max-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  text-align: right;
   color: #fff9e8;
   padding: 7px 13px;
   font: 14px/1.25 Georgia, serif;
@@ -127,7 +131,7 @@
 .rn-touch .ability.locked::after { width: 17px; height: 12px; top: calc(50% - 2px); margin-left: -8.5px; background: #7d1410; border-radius: 2px; }
 .rn-touch .ability .why {
   position: absolute; right: calc(100% + 8px); top: 50%; transform: translate(6px, -50%);
-  width: max-content; max-width: var(--room, 240px); white-space: normal; text-align: right; line-height: 1.25;
+  width: max-content; max-width: var(--room, 240px); box-sizing: border-box; white-space: normal; text-align: right; line-height: 1.25;
   pointer-events: none; opacity: 0; transition: opacity 160ms, transform 160ms;
   font: italic bold 14px "Iowan Old Style", Georgia, serif; color: #7d1410;
   background: rgb(246 240 226 / 92%); padding: 3px 9px; border-radius: 3px;

@@ -1,4 +1,4 @@
-import type { AbilityId, GameEvents, Hud, HudView, ScreenProjector } from '../core/contract';
+import type { GameEvents, Hud, HudView, ScreenProjector } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
@@ -211,8 +211,8 @@ export class InkHud implements Hud {
       bus.on('bossDefeated', e => this.endFight(e.enemyId)),
       bus.on('bossDisengaged', e => this.endFight(e.enemyId)),
       bus.on('abilityUnlocked', e => this.run.unlock(ABILITY_ORDER.indexOf(e.id))),
-      // A press of a power not won yet (requested contract event; read untyped until it lands, harmless before).
-      (bus as unknown as EventBus<{ abilityLocked: { id: AbilityId } }>).on('abilityLocked', e => this.run.locked(e.id)),
+      // A press of a power not won yet: say how to earn it, under its dial.
+      bus.on('abilityLocked', e => this.run.locked(e.id)),
       bus.on('runStart', () => {
         this.portals.clear(); this.lockTarget = null;
         this.bossActor = -1; this.phaseTime = 0;
