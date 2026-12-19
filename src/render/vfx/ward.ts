@@ -195,18 +195,65 @@ function riseAt(w: Ward, time: number) {
   return 1 - (1 - k) ** 3;
 }
 
+/** How far inside a ring slab (centre to centre, m) a parallel box may stand and still be one of its caps. */
+const CAP_INSET = 1;
+const EPS = 1e-3;
+
+/** Is `c` a cap of ring slab `p`: parallel to it, within its span, and standing just beside it (a fight-time box over a
+ *  low wall's top, say)? Such a box is drawn as part of `p`'s sheet, never as a veil of its own. */
+function capOf(c: Box3, p: Box3) {
+  if (c === p) return false;
+  const horizontal = alongX(p);
+  if (alongX(c) !== horizontal) return false;
+  const axis = horizontal ? 'x' : 'z', cross = horizontal ? 'z' : 'x';
+  if (c.min[axis] < p.min[axis] - EPS || c.max[axis] > p.max[axis] + EPS) return false;
+  const pl = p.max[axis] - p.min[axis], cl = c.max[axis] - c.min[axis];
+  if (cl > pl + EPS || (Math.abs(cl - pl) <= EPS && c.min.y < p.min.y)) return false; // the longer (or lower) one is the slab
+  return Math.abs((c.min[cross] + c.max[cross]) / 2 - (p.min[cross] + p.max[cross]) / 2) <= CAP_INSET;
+}
+
+/** One stretch of a ward's sheet: a quad from `a` to `b`, `y0`..`y1`, starting `u` metres along its run. */
+export interface WardPanel { a: { x: number; z: number }; b: { x: number; z: number }; y0: number; y1: number; u: number }
+
+/** The ward's sheets as continuous runs: one per ring slab (joined at the corners with the other ring slabs only),
+ *  each covering the caps that stand beside it; where a cap stands taller than its slab, that stretch of the run
+ *  rises to the cap's top. A ward without caps gives exactly one panel per box, as before. */
+export function wardPanels(boxes: readonly Box3[]): WardPanel[] {
+  const ring = boxes.filter(c => !boxes.some(p => capOf(c, p)));
+  const panels: WardPanel[] = [];
+  let along = 0;
+  for (const p of ring) {
+    const s = wardSheet(p, ring), horizontal = alongX(p), axis = horizontal ? 'x' : 'z';
+    const lo = Math.min(s.a[axis], s.b[axis]), hi = Math.max(s.a[axis], s.b[axis]), reversed = s.a[axis] > s.b[axis];
+    // Break the run where a taller cap starts or ends; each stretch takes the tallest top standing over it.
+    const caps = boxes.filter(c => capOf(c, p) && c.max.y > p.max.y + EPS);
+    const cuts = [lo, hi];
+    for (const c of caps) for (const t of [c.min[axis], c.max[axis]]) if (t > lo + EPS && t < hi - EPS) cuts.push(t);
+    cuts.sort((x, y) => x - y);
+    const at = (t: number) => (axis === 'x' ? { x: t, z: s.a.z } : { x: s.a.x, z: t });
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const t0 = cuts[i], t1 = cuts[i + 1];
+      if (t1 - t0 <= EPS) continue;
+      let top = s.y1;
+      for (const c of caps) if (c.min[axis] <= t0 + EPS && c.max[axis] >= t1 - EPS) top = Math.max(top, c.max.y);
+      const [from, to] = reversed ? [t1, t0] : [t0, t1];
+      panels.push({ a: at(from), b: at(to), y0: s.y0, y1: top, u: along + (reversed ? hi - t1 : t0 - lo) });
+    }
+    along += s.length + 0.37; // runs do not share tongues exactly at their seams
+  }
+  return panels;
+}
+
 function buildSheet(boxes: readonly Box3[]): T.BufferGeometry {
   const pos: number[] = [], u: number[] = [], v: number[] = [], hgt: number[] = [], index: number[] = [];
-  let along = 0;
-  for (const b of boxes) {
-    const s = wardSheet(b, boxes), h = s.y1 - s.y0, base = pos.length / 3;
-    // Two triangles per box (the fragment shader paints everything): along-the-ward metres in aU, 0..1 up in aV.
+  for (const s of wardPanels(boxes)) {
+    const h = s.y1 - s.y0, base = pos.length / 3, length = Math.hypot(s.b.x - s.a.x, s.b.z - s.a.z);
+    // Two triangles per panel (the fragment shader paints everything): along-the-ward metres in aU, 0..1 up in aV.
     pos.push(s.a.x, s.y0, s.a.z, s.b.x, s.y0, s.b.z, s.b.x, s.y1, s.b.z, s.a.x, s.y1, s.a.z);
-    u.push(along, along + s.length, along + s.length, along);
+    u.push(s.u, s.u + length, s.u + length, s.u);
     v.push(0, 0, 1, 1);
     hgt.push(h, h, h, h);
     index.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    along += s.length + 0.37; // boxes do not share tongues exactly at their seams
   }
   const g = new T.BufferGeometry();
   g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));

@@ -4,7 +4,9 @@ import type { CharacterView, EnemySpawn, Fort, GameEvents } from '../../core/con
 import { EventBus } from '../../core/events';
 import { v3, type Box3 } from '../../core/math';
 import { InkVfx } from './index';
-import { WARD_FALL, Wards, fortWards, wardSheet } from './ward';
+import { buildAscent } from '../../world/ascent/build';
+import { buildJourney } from '../../world/ascent/journey';
+import { WARD_FALL, Wards, fortWards, wardPanels, wardSheet } from './ward';
 
 const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Box3 => ({ min: v3(x0, y0, z0), max: v3(x1, y1, z1) });
 /** Four perimeter boxes round a courtyard, like the arena wards. */
@@ -72,6 +74,62 @@ describe('boss wards', () => {
     const gap = box(0.1, 0, 0, 0.7, 6, 5), above = box(0, 6, 0, 0.6, 9, 5);
     expect(wardSheet(boxes[0], [gap, above])).toEqual(wardSheet(boxes[0]));
   });
+
+  it('HEAD 2: draws the Ronin’s ring as its five continuous sheets, its seven wall caps inside them, with closed corners', () => {
+    // The ring slabs (centre lines x 29.8 / 62.2, z 488.8 / 521.6; the east one up to 70) and the seven fight-time caps
+    // over the low court walls' tops 0.3 m inside it (World Art's preflight of the world coder's HEAD 2 follow-up).
+    const F = 49, ring = [
+      box(29.6, F, 488.6, 30.0, 66, 521.8), box(62.0, F, 488.6, 62.4, 70, 521.8),
+      box(29.6, F, 488.6, 37, 66, 489.0), box(45, F, 488.6, 62.4, 66, 489.0), box(29.6, F, 521.4, 62.4, 66, 521.8)];
+    const caps = [
+      box(30.1, 55, 489.0, 37, 66, 489.2), box(45, 55, 489.0, 54, 66, 489.2), box(56.5, 54.2, 489.0, 61.9, 70, 489.2),
+      box(30.0, 55, 489.1, 30.2, 66, 500), box(30.0, 54.4, 503, 30.2, 66, 507),
+      box(61.8, 55, 489.1, 62.0, 70, 498), box(61.8, 55, 501, 62.0, 70, 508)];
+    const panels = wardPanels([...ring, ...caps]);
+    // Only the ring's own lines: no veil of a cap's own, none inset.
+    for (const p of panels) {
+      const onX = (v: number) => Math.abs(p.a.x - v) < 1e-6 && Math.abs(p.b.x - v) < 1e-6;
+      const onZ = (v: number) => Math.abs(p.a.z - v) < 1e-6 && Math.abs(p.b.z - v) < 1e-6;
+      expect(onX(29.8) || onX(62.2) || onZ(488.8) || onZ(521.6)).toBe(true);
+    }
+    // Each ring slab is one continuous run (its panels tile it end to end); the south-east one steps up to the 70 cap.
+    const run = (line: (p: (typeof panels)[number]) => boolean) => panels.filter(line);
+    const south = run(p => Math.abs(p.a.z - 488.8) < 1e-6 && Math.abs(p.b.z - 488.8) < 1e-6 && p.a.x > 40);
+    expect(south.map(p => [Math.min(p.a.x, p.b.x), Math.max(p.a.x, p.b.x), p.y1])).toEqual([[45, 56.5, 66], [56.5, 61.9, 70], [61.9, 62.2, 66]]);
+    expect(panels.length).toBe(7); // five runs, one split twice by the taller cap
+    // The corners close: each ring corner is a vertex of both runs that meet there, floor and crown alike.
+    const ends = panels.flatMap(p => [p.a, p.b]);
+    for (const [x, z] of [[29.8, 488.8], [62.2, 488.8], [29.8, 521.6], [62.2, 521.6]]) {
+      expect(ends.filter(e => Math.abs(e.x - x) < 1e-6 && Math.abs(e.z - z) < 1e-6).length).toBe(2);
+    }
+    // The side runs reach the corner (488.80), not the caps' line (489.10).
+    for (const x of [29.8, 62.2]) {
+      const side = run(p => Math.abs(p.a.x - x) < 1e-6 && Math.abs(p.b.x - x) < 1e-6);
+      expect(Math.min(...side.flatMap(p => [p.a.z, p.b.z]))).toBeCloseTo(488.8, 6);
+      expect(Math.max(...side.flatMap(p => [p.a.z, p.b.z]))).toBeCloseTo(521.6, 6);
+    }
+    // aU runs on unbroken across the split stretches of one run (one tongue pattern along the whole sheet).
+    for (let i = 0; i + 1 < south.length; i++) expect(south[i + 1].u).toBeCloseTo(south[i].u + (south[i].b.x - south[i].a.x), 6);
+    // And the mesh is those panels: two triangles each.
+    const wards = new Wards(new T.Scene());
+    wards.setLevel([fort(3, 30, [...ring, ...caps])], enemies);
+    expect(wards.ward(3)!.mesh.geometry.index!.count).toBe(6 * 7);
+  });
+
+  it('leaves every ward on the real builds as it was: one sheet per box, nothing taken for a cap', () => {
+    for (const level of [buildAscent(1), buildJourney(1)]) {
+      for (const f of level.forts) {
+        const boxes = fortWards(f);
+        if (!boxes.length) continue;
+        const panels = wardPanels(boxes);
+        expect(panels.length, `fort ${f.id}`).toBe(boxes.length);
+        panels.forEach((p, i) => {
+          const s = wardSheet(boxes[i], boxes);
+          expect({ a: p.a, b: p.b, y0: p.y0, y1: p.y1 }).toEqual({ a: s.a, b: s.b, y0: s.y0, y1: s.y1 });
+        });
+      }
+    }
+  }, 60_000);
 
   it('keeps each active ward focused on its own spawn regardless of roster order or other living bosses', () => {
     const wards = new Wards(new T.Scene());
