@@ -31,7 +31,7 @@ import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { armourMul, deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo, isThrownHit } from '../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type EnemyFactory, type ShurikenFactory } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
@@ -263,6 +263,8 @@ export class BanditKing implements BossActor {
   private squad: Squad | null = null;
   private placed = false;
   private grounded = false;
+  /** Sliding off an un-standable top (a trunk / ward): the shared helper chose the exit; his footing guard stands aside. */
+  private topExit = false;
   private wantYaw: number;
   private wish = { x: 0, z: 0 };
 
@@ -2732,7 +2734,8 @@ export class BanditKing implements BossActor {
         // follows the ground under his whole footprint (a slope included), exactly as a walking step places him
         const body: Body = { pos: this.pos, vel: { x: 0, y: -0.5, z: 0 }, radius: KING_R, height: KING_H };
         const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
-        this.grounded = c.grounded;
+        // (a trunk / ward top is no support: planted on one he is not grounded — his own moves never put him there)
+        this.grounded = c.grounded && !isUnstandableTop(c.groundSolid);
         this.vel.y = 0;
       } else this.grounded = false;
       if (this.state !== 'charge') this.turn(dt);
@@ -2758,7 +2761,9 @@ export class BanditKing implements BossActor {
     const dx = wx - this.vel.x;
     const dz = wz - this.vel.z;
     const l = Math.hypot(dx, dz);
-    if (l <= rate) {
+    if (this.topExit) {
+      // sliding off a trunk / ward top: the shove carries him (his wish takes over on real ground)
+    } else if (l <= rate) {
       this.vel.x = wx;
       this.vel.z = wz;
     } else {
@@ -2772,7 +2777,7 @@ export class BanditKing implements BossActor {
       const inside = !this.campTarget || this.footprintInside(nx, nz) || !this.footprintInside(this.pos.x, this.pos.z);
       // OPEN CAMP: never into water deeper than pursuit.wadeDepth; in shallower water he wades (pursuit.wadeMul)
       const deep = !this.campTarget && this.waterDepth(ctx, nx, nz, this.pos.y) > K.pursuit.wadeDepth;
-      if (!inside || deep || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, K.walkMaxDrop)) {
+      if (!this.topExit && (!inside || deep || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, K.walkMaxDrop))) {
         this.vel.x = 0;
         this.vel.z = 0;
       }
@@ -2781,6 +2786,10 @@ export class BanditKing implements BossActor {
     this.vel.y = applyGravity(this.vel.y, dt);
     const body: Body = { pos: this.pos, vel: this.vel, radius: KING_R, height: KING_H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    // NOTREE (the shared rule): a trunk's / ward's TOP is no support — on one he slides off by the shared helper's clear,
+    // safe exit, his own footing guard standing aside until he is on real ground (topExit)
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
+    else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     this.steer.observeWalls(c.walls);
   }
