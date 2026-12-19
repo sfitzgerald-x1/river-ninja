@@ -13,7 +13,7 @@ const med = (a: number[]) => {
   const s = [...a].sort((x, y) => x - y);
   return s.length ? s[Math.floor(s.length / 2)] : NaN;
 };
-const runs = (k: BotKind, heavies = 1, blades = 0, n: number = SEEDS) => Array.from({ length: n }, (_, s) => fight(k, s + 1, { heavies, blades, maxTime: 90 }));
+const runs = (k: BotKind, heavies = 1, blades = 0, n: number = SEEDS, phantoms = 0) => Array.from({ length: n }, (_, s) => fight(k, s + 1, { heavies, blades, phantoms, maxTime: 90 }));
 function summary(name: string, rs: FightResult[]): string {
   const wins = rs.filter((r) => r.won);
   return `${name}: wins ${wins.length}/${rs.length}, died ${rs.filter((r) => r.died).length}, median win ${wins.length ? med(wins.map((r) => r.t)).toFixed(1) : '–'} s, median pips lost ${med(rs.map((r) => r.pipsLost))}, median poise breaks ${med(rs.map((r) => r.staggers))}`;
@@ -47,12 +47,15 @@ describe(`heavy vs bots (real player + kit, ${SEEDS} seeded starts, HEAVY.hp ${H
   }, 240000);
 
   it.runIf(MEASURE)('MEASURE: the gate matrix', () => {
-    const groups: [string, number, number][] = [
-      ['1 heavy', 1, 0],
-      ['2 heavies', 2, 0],
-      ['2 heavies + 2 blades', 2, 2],
-      ['3 heavies + 2 blades', 3, 2],
+    // the rows that matter for the journey: '1 heavy' (the toll-road keeper) and '1 heavy + 1 blade + 1 phantom' (leg
+    // 4's climb landing); the larger groups are bench-only compositions
+    const groups: [string, number, number, number][] = [
+      ['1 heavy', 1, 0, 0],
+      ['1 heavy + 1 blade + 1 phantom', 1, 1, 1],
+      ['2 heavies', 2, 0, 0],
+      ['2 heavies + 2 blades', 2, 2, 0],
+      ['3 heavies + 2 blades', 3, 2, 0],
     ];
-    for (const k of ['spam', 'panic', 'decent', 'skilled'] as BotKind[]) for (const [name, h, b] of groups) console.log(`[heavy-matrix] ${k} vs ${name}: ` + summary('', runs(k, h, b)).slice(2));
+    for (const k of ['spam', 'panic', 'decent', 'skilled'] as BotKind[]) for (const [name, h, b, f] of groups) console.log(`[heavy-matrix] ${k} vs ${name}: ` + summary('', runs(k, h, b, SEEDS, f)).slice(2));
   }, 3_600_000);
 });

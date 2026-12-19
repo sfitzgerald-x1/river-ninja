@@ -6,6 +6,9 @@
 //   skilled — frame-perfect answers (cleave: sidestep; sweep / shove / blade slash: roll through; thrust / throw: roll
 //             sideways), punishes open enemies (charge spin into a heavy's long recovery, else the combo)
 //   decent  — skilled with a 0.25 s ± 0.04 reaction and 20 % of the tells missed
+// HEAVY-GUARD (the flanker rules, as the lone-heavy guard bench): skilled / decent never swing at a heavy's closed FRONT —
+// they answer each heavy swing toward his flank (roll THROUGH the sweep, sidestep the cleave, roll off the thrust) and
+// punish his RECOVERY from BEHIND (he does not turn in it; his front takes × 0.6); a stagger is punished from anywhere
 import type { Action, Actor, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -49,7 +52,7 @@ export type BotKind = 'spam' | 'panic' | 'skilled' | 'decent';
  * the start (and the decent bot's reactions / misses, the panic bot's roll directions). Ends when the player or every
  * enemy is down, or at maxTime.
  */
-export function fight(kind: BotKind, seed: number, opts: { heavies?: number; blades?: number; maxTime?: number } = {}): FightResult {
+export function fight(kind: BotKind, seed: number, opts: { heavies?: number; blades?: number; phantoms?: number; maxTime?: number } = {}): FightResult {
   const rng = new Rng(0x7e57 + seed * 977);
   const bearing = rng.range(-0.6, 0.6);
   const dist = rng.range(4, 6);
@@ -58,6 +61,8 @@ export function fight(kind: BotKind, seed: number, opts: { heavies?: number; bla
   const spawns = [];
   for (let k = 0; k < nh; k++) spawns.push(spawn(301 + k, at(c.x + (k - (nh - 1) / 2) * 2.2, 0, c.z + (k % 2) * 1.2), bearing + Math.PI));
   for (let b = 0; b < (opts.blades ?? 0); b++) spawns.push(spawn(401 + b, at((b ? 3.5 : -3.5) + c.x, 0, c.z + 1.5), Math.PI, 'blade'));
+  // (the journey's leg-4 group: a heavy with a blade and a PHANTOM)
+  for (let f = 0; f < (opts.phantoms ?? 0); f++) spawns.push(spawn(501 + f, at((f ? -3.5 : 3.5) + c.x, 0, c.z + 2.5), Math.PI, 'phantom'));
   const w = setupReal(spawns, at(0, 0, 0), flatLevel(), bearing);
   const p = w.player as unknown as Player;
   w.step();
@@ -148,6 +153,27 @@ export function fight(kind: BotKind, seed: number, opts: { heavies?: number; bla
       .sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
     if (open) {
       const dist = distXZ(p.pos, open.pos);
+      // HEAVY-GUARD: a heavy's recovery from BEHIND — go round to his back (sprinting) when standing in his front arc
+      if (isHeavy(open) && (open as HeavyActor).debug().action === 'recover' && (open as HeavyActor).inFront(p.pos)) {
+        const h = open as HeavyActor;
+        const rel = Math.atan2(p.pos.x - h.pos.x, p.pos.z - h.pos.z) - h.yaw;
+        const side = Math.sin(rel) >= 0 ? 1 : -1;
+        const back = { x: h.pos.x + Math.sin(h.yaw + side * 2.4) * 1.4, y: p.pos.y, z: h.pos.z + Math.cos(h.yaw + side * 2.4) * 1.4 };
+        const yaw = yawToward(p.pos, back);
+        const i = aimed(p, open, ['sprint']);
+        // move keys toward `back` relative to the camera yaw that faces him
+        const cy = yawToward(p.pos, open.pos);
+        const rx = Math.sin(yaw - cy);
+        const fz = Math.cos(yaw - cy);
+        const keys: Action[] = [];
+        if (fz > 0.3) keys.push('forward');
+        else if (fz < -0.3) keys.push('back');
+        if (rx > 0.3) keys.push('right');
+        else if (rx < -0.3) keys.push('left');
+        for (const k of keys) i.down[k] = true;
+        i.move = { x: (i.down.right ? 1 : 0) - (i.down.left ? 1 : 0), y: (i.down.forward ? 1 : 0) - (i.down.back ? 1 : 0) };
+        return i;
+      }
       if (dist > 1.9) return aimed(p, open, ['forward']);
       if (isHeavy(open)) {
         const d = (open as HeavyActor).debug();
