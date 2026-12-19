@@ -386,7 +386,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
     if (rl.archerOn) {
       const ridge = tops.find((t) => t.n === rl.archerOn)?.ridge?.box;
       const archer = legEnemies.find((e) => e.class === 'archer' && ridge && e.pos.x >= ridge.min.x && e.pos.x <= ridge.max.x && e.pos.z >= ridge.min.z && e.pos.z <= ridge.max.z && Math.abs(e.pos.y - ridge.max.y) < 0.05);
-      if (!archer) out.push(`${rl.name}: no archer on ${rl.archerOn}'s ridge`);
+      // (held: the skeleton head spawns none of the leg's enemies — a roof line's archer is held with them, not missing)
+      if (!archer && !(opts.held && legEnemies.length === 0)) out.push(`${rl.name}: no archer on ${rl.archerOn}'s ridge`);
     }
   }
 
