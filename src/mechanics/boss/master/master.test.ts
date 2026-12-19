@@ -12,7 +12,7 @@ import { deliverHit, makeHit } from '../../shared/damage';
 import { fireField } from '../../shared/fire';
 import { ABILITY, AMBUSH, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { MASTER_AI, MH, MR, type ShogunMaster } from './master';
-import { at, engage, pastEngageBeat, HALL, MASTER_ID, masterSpawn, PILLARS, setup, setupReal, solid, templeHall, type World } from './testkit';
+import { at, engage, pastEngageBeat, HALL, MASTER_ID, masterSpawn, PILLARS, setup, setupReal, solid, templeHall, type World, pastPostRoar } from './testkit';
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
 const DT = FIXED_DT;
@@ -330,6 +330,7 @@ describe('the shadow step (phase 3)', () => {
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 6);
+    pastPostRoar(w);
     (m as unknown as { echoesOn: boolean }).echoesOn = false; // (the plain step; P3's echoes: shogun2.test)
     // a cut the player DODGED (a roll's i-frames: evadedBy 'roll') opens his window; one that lands, or one refused by
     // mercy, does not (the Lead's rule B)
@@ -380,6 +381,7 @@ describe('the shadow step (phase 3)', () => {
       engage(w);
       w.master.debugSetPhase(w.ctx(), 3);
       until(w, () => w.master.debug().state === 'idle', 4);
+      pastPostRoar(w);
       if (!w.master.debugStartAttack('step', w.ctx())) continue;
       steps_++;
       const portal = w.master.debug().portal!;
@@ -402,6 +404,7 @@ describe('the shared blink rules (inherited from the Ronin): no body while stepp
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
+    pastPostRoar(w);
     const from = { ...m.pos };
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     expect(m.noBodyContact).toBe(true);
@@ -416,6 +419,7 @@ describe('the shared blink rules (inherited from the Ronin): no body while stepp
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
+    pastPostRoar(w);
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     const hp = m.hp();
     for (let f = 0; f < steps(MASTER_AI.stepVanish) - 1; f++) {
@@ -429,6 +433,7 @@ describe('the shared blink rules (inherited from the Ronin): no body while stepp
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
+    pastPostRoar(w);
     const from = { ...m.pos };
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     const portal = m.debug().portal!;

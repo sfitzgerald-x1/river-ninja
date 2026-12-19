@@ -18,7 +18,7 @@ import { SHOGUN_MASTER as M } from '../../shared/tuning';
 import { masterFight } from './bots';
 import { ECHO } from './echo';
 import { MASTER_AI } from './master';
-import { at, engage, masterSpawn, MASTER_ID, pastEngageBeat, setup, setupReal, templeHall, type World } from './testkit';
+import { at, engage, masterSpawn, MASTER_ID, pastEngageBeat, setup, setupReal, templeHall, type World, pastPostRoar } from './testkit';
 
 const steps = (s: number) => Math.round(s / FIXED_DT);
 type Priv = {
@@ -89,6 +89,7 @@ describe('stage 2 (V14): the cracked Shogun', () => {
     pastEngageBeat(w);
     priv(w).debugSetPhase(w.ctx(), 3);
     until(w, () => priv(w).state === 'idle' && !priv(w).breaking, 6);
+    pastPostRoar(w);
     w.player.pos.x = 0;
     w.player.pos.z = w.master.pos.z - 4;
     for (let i = 0; i < 30 && (w.player.view() as { berserk?: boolean }).berserk !== true; i++) w.step(aimedAt(w.player, w.master, [], ['ability1']) as InputState);
@@ -273,6 +274,7 @@ describe('stage 2: the step\'s window is earned by a DELIBERATE DODGE or a MISS 
     pastEngageBeat(w);
     priv(w).debugSetPhase(w.ctx(), 3);
     for (let i = 0; i < steps(6) && !(priv(w).state === 'idle' && !priv(w).breaking); i++) w.step(emptyInput());
+    pastPostRoar(w);
     return w;
   }
   /** A forced shadow step; `act` gives the player's input each tick (with the master's state). Returns at his strike. */

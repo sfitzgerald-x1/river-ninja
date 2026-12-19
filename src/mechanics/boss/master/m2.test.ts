@@ -12,7 +12,7 @@ import { SHOGUN_MASTER as M } from '../../shared/tuning';
 import { fireLeavesPath } from '../../shared/firepath';
 import { MASTER_AI, type ShogunMaster } from './master';
 import { motionStats } from './motion';
-import { at, engage, pastEngageBeat, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone, type World } from './testkit';
+import { at, engage, pastEngageBeat, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone, type World, pastPostRoar } from './testkit';
 
 const steps = (s: number) => Math.round(s / FIXED_DT);
 const until = (w: World, pred: () => boolean, max = 6) => {
@@ -147,6 +147,7 @@ describe('M2 motion', () => {
       const m = w.master;
       m.debugSetPhase(w.ctx(), 3);
       until(w, () => m.debug().state === 'idle', 4);
+      pastPostRoar(w);
       if (!m.debugStartAttack('step', w.ctx())) continue;
       let cutAt = -1;
       let i = 0;
@@ -203,6 +204,8 @@ describe('Sol review of 1592658', () => {
       const m = w.master;
       m.debugSetPhase(w.ctx(), ending === 'defeat' ? 3 : 2); // (the stages: a defeat is in stage 2, after the armour break)
       until(w, () => m.debug().state === 'idle', 6);
+      pastPostRoar(w);
+      (m as unknown as { casts: number }).casts = 0; // (a cast that throws bolts: stage 1's bolts, stage 2's fan)
       expect(m.debugStartAttack('fire', w.ctx())).toBe(true);
       until(w, () => bolts(w).length > 0, 2);
       expect(bolts(w).length).toBeGreaterThan(0);
@@ -268,6 +271,7 @@ describe('Sol review of 1592658', () => {
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
+    pastPostRoar(w);
     m.debugStartAttack('step', w.ctx());
     until(w, () => m.debug().state === 'recover' && m.exposed(), 2);
     (w.player as unknown as { health: { hp: number } }).health.hp = 0;
@@ -282,6 +286,7 @@ describe('Sol review of 1592658', () => {
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
+    pastPostRoar(w);
     m.debugStartAttack('step', w.ctx());
     const n0 = w.log.length;
     const r = hit(w, { kind: 'shuriken', damage: 6 }) as { applied: boolean; evaded?: boolean };

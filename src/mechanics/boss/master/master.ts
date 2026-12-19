@@ -340,6 +340,9 @@ function berserkLive(p: Actor): boolean {
   return (p.view() as { berserk?: boolean }).berserk === true;
 }
 
+/** Every state that STARTS something of his (an attack, a reaction, a movement): none is entered in the post-roar second.
+ *  (Being hit — stagger, stun, fall, death — and the leash / limbo states are not starts.) */
+export const LOCKED_STARTS: ReadonlySet<string> = new Set(['chainWindup', 'rushWindup', 'antiAirWindup', 'levitate', 'stepVanish', 'counterStep', 'counterWindup', 'dodge', 'foot']);
 export class ShogunMaster implements BossActor {
   readonly id: number;
   readonly kind = 'shogun' as const;
@@ -494,6 +497,8 @@ export class ShogunMaster implements BossActor {
   private echoSeq = 0;
   /** (review of bc60809) nothing of his STARTS before this time — set to the roar's end + MASTER_AI.stages.firstAttack */
   private noStartUntil = -Infinity;
+  /** (test seam) start states refused by the post-roar guard in setState — a starter that forgot to ask lands here */
+  refusedStarts = 0;
   /** a vanish's echoes still wait on his own strike (any other way out of the step removes them) */
   private echoesPending = false;
   /** (test hook) false: his stage-2 shadow step is a plain step (no echoes) — the tests that measure the step itself */
@@ -632,6 +637,12 @@ export class ShogunMaster implements BossActor {
     return this.fort?.id ?? -1;
   }
   private setState(s: State): void {
+    // (review of 54ddfd62) THE ONE GUARD every start of his passes: in the post-roar second no start state is entered,
+    // whatever path asks for it (the starters below also ask `startsLocked()` first, so nothing is half-begun)
+    if (s !== this.state && LOCKED_STARTS.has(s) && this.startsLocked()) {
+      this.refusedStarts++;
+      return;
+    }
     if (s !== this.state) {
       // (B4u) an OPENING begins: a recovery, a break; a break the player caused — or the recovery after an attack of his
       // that cost the player no health — EARNS a bead (banked when MASTER_BEADS.bank > 0)
@@ -1807,6 +1818,7 @@ export class ShogunMaster implements BossActor {
   }
   /** B (iii): the dash's crouch tell (he stands; `footwork` 'dashTell'), then `startDashIn`. */
   private startDashTell(ctx: SimContext, tp: Vec3): boolean {
+    if (this.startsLocked()) return false;
     void tp;
     if (!this.grounded) return false;
     this.foot = { kind: 'dashTell', from: { ...this.pos }, to: { ...this.pos }, dur: MASTER_AI.foot.dash.tell, floorY: this.pos.y };
@@ -1965,6 +1977,7 @@ export class ShogunMaster implements BossActor {
   }
   /** B (iv): a reposition hop to a new angle round the player (after a FULL opening). False: no valid landing. */
   private startHop(ctx: SimContext): boolean {
+    if (this.startsLocked()) return false;
     const tg = this.target(ctx);
     if (!tg || !this.grounded) return false;
     const H = MASTER_AI.foot.hop;
@@ -2443,6 +2456,7 @@ export class ShogunMaster implements BossActor {
 
   // ---------------------------------------------------------------- the chain
   private startChain(ctx: SimContext, spin = false): void {
+    if (this.startsLocked()) return;
     this.spinCut = spin;
     this.yieldUsed = 0; // a new chain: a fresh yield budget
     this.feintUntil = -Infinity;
@@ -2527,6 +2541,7 @@ export class ShogunMaster implements BossActor {
 
   // ---------------------------------------------------------------- the counter
   private startCounter(ctx: SimContext): void {
+    if (this.startsLocked()) return;
     const p = this.seenPlayer(ctx);
     if (!p) return;
     this.cancelAttack(ctx);
@@ -2568,7 +2583,7 @@ export class ShogunMaster implements BossActor {
   }
   /** He sidesteps a visible bolt of the player's Fire when he is free (at most once per boltDodgeCooldown). */
   private onPlayerBolt(ctx: SimContext, pos: Vec3, vel: Vec3): void {
-    if (!this.engaged || this.state !== 'idle' || ctx.time < this.boltDodgeReady) return;
+    if (!this.engaged || this.state !== 'idle' || ctx.time < this.boltDodgeReady || this.startsLocked()) return; // (in the post-roar second a bolt simply lands)
     const v = Math.hypot(vel.x, vel.z);
     if (v < 1e-3) return;
     // is it coming at him? the closest approach of the bolt's line to him
@@ -2619,6 +2634,7 @@ export class ShogunMaster implements BossActor {
     return this.inArena(next) || !this.inArena(from);
   }
   private startRush(ctx: SimContext, goal: Vec3, second = false): void {
+    if (this.startsLocked()) return;
     this.rushPair = second ? 2 : this.stage === 2 ? 1 : 0; // (stage 2) a rush opens a pair
     this.approachSide = this.rng.chance(0.5) ? 1 : -1;
     this.attack = 'rush';
@@ -2812,6 +2828,7 @@ export class ShogunMaster implements BossActor {
     this.huntWalk = { to, heading: yawToward(to, c) };
   }
   private startFire(ctx: SimContext): void {
+    if (this.startsLocked()) return;
     // the levitation height: up to fire.levitate, under the ceiling
     let lift = M.fire.levitate;
     while (lift > 0.4 && !ctx.physics.isFree(bodyBox({ pos: { x: this.pos.x, y: this.pos.y + lift, z: this.pos.z }, radius: MR, height: MH }))) lift -= 0.1;
@@ -2963,6 +2980,7 @@ export class ShogunMaster implements BossActor {
       radius,
       duration: M.fire.burn,
       hitKind: 'enemyFire',
+      wallBlocks: true, // (review of 54ddfd62) his fire never hurts through a wall — pulse or patch
       admit: (cx, victim) => {
         if (victim !== cx.player) return true;
         if (!this.gateOpen(cx)) return false;
@@ -3057,9 +3075,15 @@ export class ShogunMaster implements BossActor {
       const clear = inside && ctx.physics.lineOfSight({ x: q.x, y: ln.a.y + 0.5, z: q.z }, { x: p.pos.x, y: p.pos.y + 0.5, z: p.pos.z });
       if (inside && clear && onGround) this.deal(ctx, p, L.damage, 'enemyFire', 0);
     }
+    // (review of 54ddfd62) every patch's centre on the drawn segment, at least its radius back from its (clipped) end
     const len = Math.sqrt(len2);
-    const n = Math.max(1, Math.ceil(len / (L.halfWidth * 1.8)));
-    for (let i = 0; i <= n; i++) this.ignite(ctx, { x: ln.a.x + (abx * i) / n, y: ln.a.y + 0.1, z: ln.a.z + (abz * i) / n }, L.halfWidth);
+    const r = Math.min(L.halfWidth, len);
+    const span = Math.max(0, len - r);
+    const n = Math.max(1, Math.ceil(span / (L.halfWidth * 1.8)));
+    for (let i = 0; i <= n; i++) {
+      const u = (span * i) / n / len;
+      this.ignite(ctx, { x: ln.a.x + abx * u, y: ln.a.y + 0.1, z: ln.a.z + abz * u }, r);
+    }
   }
   /** (castAim / castReach) while a fan or line is charging: what its release would use NOW (the fan: from his chest at the
    *  player he sees, its reach where the bolts meet the floor; the line: along his facing, clipped to the first wall) */
@@ -3125,6 +3149,7 @@ export class ShogunMaster implements BossActor {
 
   // ---------------------------------------------------------------- the shadow step
   private startStep(ctx: SimContext, target: Vec3): boolean {
+    if (this.startsLocked()) return false;
     // (the PORTAL selection is not a damage query: it judges his own scaled body / chest — SIZE.1 leaves it so; the
     // strike from the portal is a BLADE_H / BLADE_CHEST wedge)
     const portal = findPortal(ctx, this.blinker(), target, true, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }, this.stepRejects, this.destBody(ctx));
@@ -3174,20 +3199,27 @@ export class ShogunMaster implements BossActor {
       if (wards.some((w) => Math.hypot(Math.max(w.min.x - at.x, 0, at.x - w.max.x), Math.max(w.min.z - at.z, 0, at.z - w.max.z)) < 1)) return null;
       return at;
     };
-    const pick = (centre: number, degs: readonly number[]): Vec3[] | null => {
-      const got: { at: Vec3; th: number }[] = [];
-      for (const d of degs) {
-        const th = centre + (d * Math.PI) / 180;
-        if (got.some((g) => Math.abs(wrapAngle(g.th - th)) < (45 * Math.PI) / 180)) continue;
-        const at = ok({ x: target.x + Math.sin(th) * r, y: target.y, z: target.z + Math.cos(th) * r });
-        if (at) got.push({ at, th });
-        if (got.length === 2) return got.map((g) => g.at);
-      }
-      return null;
-    };
+    // (review of 54ddfd62) the camera only ORDERS, never decides: every valid spot within ±100° of the line, then every
+    // valid PAIR (≥ 45° apart); if any exists, echoes rise — the pair closest to the line (the sum of both angles off
+    // it), then the camera (the sum of both angles off its forward), then the candidate order
     const cam = ctx.input.cameraYaw;
-    const nearCam = (d: number) => Math.abs(wrapAngle(th0 + (d * Math.PI) / 180 - cam));
-    const spots = pick(th0, [...ECHO.frontDegs].sort((a, b) => nearCam(a) - nearCam(b)));
+    const valid: { d: number; at: Vec3; k: number }[] = [];
+    ECHO.frontDegs.forEach((d, k) => {
+      const th = th0 + (d * Math.PI) / 180;
+      const at = ok({ x: target.x + Math.sin(th) * r, y: target.y, z: target.z + Math.cos(th) * r });
+      if (at) valid.push({ d, at, k });
+    });
+    const offCam = (d: number) => Math.abs(wrapAngle(th0 + (d * Math.PI) / 180 - cam));
+    let best: { a: (typeof valid)[number]; b: (typeof valid)[number]; line: number; cam: number; idx: number } | null = null;
+    for (let x = 0; x < valid.length; x++)
+      for (let y = x + 1; y < valid.length; y++) {
+        const a = valid[x];
+        const b = valid[y];
+        if (Math.abs(a.d - b.d) < 45) continue;
+        const c = { a, b, line: Math.abs(a.d) + Math.abs(b.d), cam: offCam(a.d) + offCam(b.d), idx: a.k * 100 + b.k };
+        if (!best || c.line < best.line - 1e-9 || (Math.abs(c.line - best.line) <= 1e-9 && (c.cam < best.cam - 1e-9 || (Math.abs(c.cam - best.cam) <= 1e-9 && c.idx < best.idx)))) best = c;
+      }
+    const spots = best ? [best.a.at, best.b.at] : null;
     if (!spots) return;
     spots.forEach((at, k) => {
       const e = new MasterEcho(9_000_000 + this.id * 1000 + (this.echoSeq++ % 1000), this, at, target, k * ECHO.stagger, pl.id);
@@ -3236,6 +3268,7 @@ export class ShogunMaster implements BossActor {
 
   // ---------------------------------------------------------------- anti-air, roar
   private startAntiAir(ctx: SimContext): void {
+    if (this.startsLocked()) return;
     this.attack = 'antiAir';
     this.setState('antiAirWindup');
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: MASTER_AI.antiAir.telegraph });

@@ -8,7 +8,7 @@ import { FIXED_DT } from '../../../core/contract';
 import { deliverHit, makeHit } from '../../shared/damage';
 import { SHOGUN_MASTER as M } from '../../shared/tuning';
 import { MASTER_AI } from './master';
-import { at, engage, masterSpawn, MASTER_ID, pastEngageBeat, setup, templeHall, type World } from './testkit';
+import { at, engage, masterSpawn, MASTER_ID, pastEngageBeat, setup, templeHall, type World, pastPostRoar } from './testkit';
 
 const steps = (s: number) => Math.round(s / FIXED_DT);
 const S = MASTER_AI.stages;
@@ -143,6 +143,7 @@ describe('the two-stage Shogun', () => {
     const w = fight(at(0, 0, -6));
     breakWith(w, 1, 10);
     until(w, () => priv(w).state === 'idle', 6);
+    pastPostRoar(w);
     expect(priv(w).debugStartAttack('rush', w.ctx())).toBe(true);
     const windups: { start: number; len: number }[] = [];
     let rushEnd = -1;
