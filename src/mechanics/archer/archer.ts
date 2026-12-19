@@ -193,7 +193,11 @@ export const ARCHER_AI = {
   lookSweep: 1.1,
   lookSweepDeg: 70,
   hitRevealRange: 4, // a melee attacker this close is located by the hit
-  respawnJump: 6, // the player moving this far in one step = a respawn / teleport: target lost
+  /** FALLBACK ONLY (a player that publishes no respawn / hazard-return signal): moving this far in one step reads as a
+   *  respawn / teleport and the target is lost. The real player's respawn is its `playerRespawn` event and a hazard
+   *  return its `hazardReturns` count (perceive): a Phase step (≈ 6.2 m in a tick), an air dash, a wall kick or a knock
+   *  never reads as a respawn. */
+  respawnJump: 6,
   standUp: 0.7, // s from 'sit' to standing (rest: 'sit')
   sitEyeHeight: 1.0,
   sitSenseMul: 0.6, // seated: vision range and hearing radius × this (enemies v3 rule)…
@@ -419,6 +423,8 @@ export class ArcherActor implements EnemyActor {
   private shoutIn: number | null = null;
   private alertReason: AlertReason = 'sight';
   private prevPlayerPos: Vec3 | null = null;
+  /** The player's hazard-return count at the last perception (null: not published, or not seen yet). */
+  private prevHazardReturns: number | null = null;
   private respawned = false;
   private unlisten: (() => void)[] | null = null;
   /** Player projectiles in flight (distraction: their impacts on solids). */
@@ -1275,9 +1281,15 @@ export class ArcherActor implements EnemyActor {
       if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
       return;
     }
-    const jumped = !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > ARCHER_AI.respawnJump;
+    // A RESPAWN IS KNOWN FROM WHAT HAPPENED, not from how far he moved: his respawn (the `playerRespawn` event: this
+    // .respawned) or a hazard return (his `hazardReturns` count went up); the distance test only for a player that
+    // publishes neither (a test stub)
+    const hr = (p as { hazardReturns?: number }).hazardReturns;
+    const returned = hr !== undefined && this.prevHazardReturns !== null && hr !== this.prevHazardReturns;
+    const jumped = hr === undefined && !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > ARCHER_AI.respawnJump;
+    this.prevHazardReturns = hr ?? null;
     this.prevPlayerPos = { ...p.pos };
-    if (this.respawned || jumped) {
+    if (this.respawned || returned || jumped) {
       this.respawned = false;
       if (this.aware === 'alert') this.becomeSearching(ctx);
       else this.abortShot('lost');
