@@ -216,7 +216,10 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       for (const s of cellSolids[k]) {
         if (s === u.solid || s === v.solid) continue;
         if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
-        if (s.box.max.y > ceil && s.box.min.y < ceil + 2) return false;
+        // (a solid whose underside clears the body capped at `ceil` — the same 1.7 m as the ceiling rule above — is passed
+        // UNDER, not over: a doorway's lintel; it was 2 m here, so a body that fit under a lintel by the ceiling rule was
+        // still stopped by it — the Shogun's open doors were never walked through, only climbed over the roof)
+        if (s.box.max.y > ceil && s.box.min.y < ceil + 1.7 - 1e-3) return false;
       }
     }
     return true;

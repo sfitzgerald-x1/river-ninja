@@ -97,6 +97,19 @@ export function riverGeometry(r: River, plunge?:Fall, outlet?:Fall) {
       const s=upper?length:0, radius=upper?end:start;
       if(!f || !shelf(f)) return fan(s,radius,upper?-Math.PI/2:Math.PI/2,Math.PI);
       const {lip,dir,halfWidth}=f;
+      // A pool that runs across the foot already covers the downstream
+      // half of the curtain. Bridge only the upstream side of its diameter;
+      // joining both banks back to the cliff would fold the cap over itself.
+      if(!upper && Math.abs(t.x*dir.x+t.y*dir.z)<.25) {
+        const side=(p:Section)=>(a.y-lip.z+p.s*t.y+p.u*t.x)*dir.x-(a.x-lip.x+p.s*t.x-p.u*t.y)*dir.z;
+        const extent=halfWidth+Math.abs(side({s:0,u:0}))+radius;
+        let cap=[{s:0,u:-radius},{s:0,u:radius},{s:-extent,u:radius},{s:-extent,u:-radius}];
+        for(const sign of [-1,1]) cap=clip(cap,p=>halfWidth-sign*side(p));
+        const base=positions.length/3;
+        for(const p of cap) vertex(p.s,p.u,0);
+        for(let k=2;k<cap.length;k++) indices.push(base,base+k-1,base+k);
+        return;
+      }
       const base=positions.length/3;
       const row=(distance:number)=>{
         for(const side of [-1,0,1]) {

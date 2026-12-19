@@ -97,6 +97,7 @@ it('launches the valley gorge across 4 m to the real pool, not the cap under the
   const [sheet,mist]=meshes;wet(sheet,head,pool);
   const p=sheet.geometry.attributes.position,n=p.count/45,k=22*n;
   expect(n).toBeGreaterThan(8);
+  expect(sheet.material.fragmentShader).toContain('h>.055) discard');
   expect(pool.material.uniforms.pool.value.y).toBeCloseTo(216);
   expect(p.getZ(k+n-1)).toBeCloseTo(216);
   const mid=k+1+(n-2)/2;
@@ -140,6 +141,18 @@ it.each([2,5])('draws the full %i m half-span with foam and wash on unequal reac
   for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();} field.dispose();
 });
 
+it.each([-1,1])('draws just one pool surface when the receiving reach crosses the plunge (%i)',sign=>{
+  const f:Fall={lip:{x:0,y:6,z:0},foot:{x:0,y:3.4,z:-1.5},dir:{x:0,z:-1},drop:2.6,halfWidth:5};
+  const lower=course([[0,3.4,-5.6],[sign*5.09,3.4,-6.44],[sign*6.8,3.4,-18]]);
+  const pool=new T.Mesh(riverGeometry(lower,f),new T.MeshBasicMaterial({side:T.DoubleSide}));
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  for(const d of [2.05,2.7,3.6,4.8]) for(let x=-4.97;x<5;x+=.19) {
+    ray.ray.origin.set(x,8,-d);
+    expect(ray.intersectObject(pool),`x=${x}, d=${d}`).toHaveLength(1);
+  }
+  pool.geometry.dispose();pool.material.dispose();
+});
+
 it('turns at the full straight lip and tracks a sloping face even when both reaches bend',()=>{
   const f:Fall={lip:{x:0,y:28,z:0},foot:{x:0,y:21.35,z:-1.97},dir:{x:0,z:-1},drop:6.65,halfWidth:5};
   const hf=new Heightfield(terrainFromFn(-6,-2,2,7,2,(x,z)=>z===0?27.65:20+x*.15));
@@ -149,6 +162,7 @@ it('turns at the full straight lip and tracks a sloping face even when both reac
   const [sheet,mist]=waterfall(f,field,[upper,lower],hf);
   wet(sheet,head,pool);
   expect(head.geometry.boundingBox!.min.z).toBe(0);
+  expect(sheet.material.fragmentShader).not.toContain('discard');
   const p=sheet.geometry.attributes.position;
   for(let i=0;i<p.count;i+=4) {
     const x=p.getX(i);
