@@ -11,7 +11,7 @@ import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from 
 import { bodyNearby } from '../shared/rest';
 import { hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type CorpseActor, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
@@ -3578,6 +3578,10 @@ export class NinjaActor implements EnemyActor {
         }
       }
     }
+    // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body — the shared rule (the player's motor has the
+    // same): a blade that comes to rest on one — a launch, a knock, a fall — is not grounded there and slides off by a
+    // clear exit with safe footing (no wall, hazard or drop deeper than its steering takes)
+    if (offTrunkTop(c, body, ctx, { maxDrop: STEER.maxDrop, yaw: this.yaw })) this.grounded = false;
     // a refused forced step is a blocking contact for steering (nothing freezes at an edge waiting for it)
     if (this.refusedDir) {
       this.steer.observeWalls([...c.walls, { normal: { x: -this.refusedDir.x, y: 0, z: -this.refusedDir.z }, solid: null }]);
