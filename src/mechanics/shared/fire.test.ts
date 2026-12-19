@@ -13,8 +13,8 @@ import { COMBAT, FIRE, PLAYER } from './tuning';
 
 const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
 
-function world() {
-  const sim = new Sim(makeTestLevel());
+function world(level = makeTestLevel()) {
+  const sim = new Sim(level);
   const log: [keyof GameEvents, unknown][] = [];
   sim.events.onAny((t, p) => log.push([t, p]));
   const ctx = (): SimContext => sim.context(emptyInput(), FIXED_DT);
@@ -31,6 +31,30 @@ function world() {
 }
 
 describe('fire field (shared/fire.ts)', () => {
+  it('wallBlocks (optional, default off): a patch never burns THROUGH a wall; off, it burns as before; a body on its own side burns either way', () => {
+    const lvl = makeTestLevel();
+    lvl.solids.push({ box: { min: AT(-16.3, 3, 0), max: AT(-16.1, 7, 3) }, material: 'stone', tag: 'test wall' } as (typeof lvl.solids)[number]);
+    const rows: string[] = [];
+    for (const [wallBlocks, side] of [[false, 'far'], [true, 'far'], [true, 'near']] as const) {
+      const w = world(lvl);
+      const p = new StubPlayer({ spawn: side === 'far' ? AT(-16.9, 5) : AT(-15.6, 5) });
+      w.sim.add(p);
+      w.run(0.3);
+      w.fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: AT(-15, 5), radius: 2.2, duration: 6, hitKind: 'enemyFire', ...(wallBlocks ? { wallBlocks } : {}) });
+      const burnsNow = w.fire.burns(w.ctx(), { ...p.pos }, 'player');
+      w.run(3);
+      rows.push(`${wallBlocks ? 'wallBlocks' : 'default'} / ${side} side: burns() ${burnsNow}, hp ${p.hp()}`);
+      if (wallBlocks && side === 'far') {
+        expect(burnsNow).toBe(false);
+        expect(p.hp()).toBe(PLAYER.maxHp);
+      } else {
+        expect(burnsNow).toBe(true);
+        expect(p.hp()).toBeLessThan(PLAYER.maxHp);
+      }
+    }
+    console.log(`[fire] ${rows.join(' · ')}`);
+  });
+
   it('one registry per Sim; a patch lives exactly its duration and brackets it with fireZone / fireZoneEnd', () => {
     const w = world();
     expect(fireField(w.sim.physics)).toBe(w.fire);
