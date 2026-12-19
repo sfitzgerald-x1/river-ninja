@@ -6032,6 +6032,49 @@ describe('3D character renderer', () => {
     expect(costume(heavy)).toBe(iron);
     renderer.dispose();
   });
+  it('re-dyes the same Ronin under the portal, never on the outgoing half-health flash', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'hollowRonin', height: 1.85 };
+    renderer.sync([v], FIXED_DT, 0);
+    const root = scene.getObjectByName('shogun')!;
+    const mesh = root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+    const { geometry, material } = mesh;
+    const { secondHalf, spectral } = material.uniforms;
+    const hull = root.children[1] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+    expect(hull.material.uniforms.secondHalf).toBe(secondHalf);
+    expect(secondHalf.value).toBe(0);
+    v.anim = 'portal';
+    v.secondHalf = true;
+    for (let i = 0; i <= 60; i++) {
+      v.presence = Math.max(0, 1 - i / 18, (i - 54) / 6);
+      renderer.sync([v], FIXED_DT, (i + 1) * FIXED_DT);
+      expect(root.visible).toBe(v.presence > 0);
+      expect(secondHalf.value).toBe(i < 18 ? 0 : 1);
+    }
+    v.anim = 'attack';
+    v.exposed = true;
+    renderer.sync([v], FIXED_DT, 1.1);
+    expect(secondHalf.value).toBe(1);
+    expect(spectral.value).toBe(0);
+    expect(scene.getObjectByName('shogun')).toBe(root);
+    expect(mesh.geometry).toBe(geometry);
+    expect(mesh.material).toBe(material);
+    v.secondHalf = undefined;
+    renderer.sync([v], FIXED_DT, 1.2);
+    expect(secondHalf.value).toBe(0);
+    // At low cadence the first rising sample can follow a fading one.
+    v.secondHalf = true;
+    v.presence = 0.18;
+    renderer.sync([v], FIXED_DT, 1.3);
+    expect(secondHalf.value).toBe(0);
+    v.presence = 0.4;
+    renderer.sync([v], FIXED_DT, 2);
+    expect(secondHalf.value).toBe(1);
+    renderer.dispose();
+  });
   it('changes boss on recycled IDs, turns the exposed Ronin solid and restores the portal', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
