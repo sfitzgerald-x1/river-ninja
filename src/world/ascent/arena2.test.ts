@@ -333,12 +333,19 @@ describe('ARENA 2 — the back gate is the only way on', () => {
       shut.solids.push({ id: id++, box: seal, material: 'wood', tag: 'seal' });
       const behind = { x: pav.box.max.x + 0.65, z: pav.box.max.z + 2.1 }; // (the movement coder's walk: (−14.35, 259.6))
       const res: string[] = [];
-      for (const [name, lv] of [['seal shut', shut], ['seal open', level]] as const)
-        for (const [dx, jump] of [[0, false], [0.3, true], [0.8, true]] as const) {
-          const r = walk(lv, { x: behind.x + dx, z: behind.z }, Math.PI, 5, jump);
-          res.push(`${name} dx ${dx}${jump ? ' jumping' : ''}: min z ${r.minZ.toFixed(1)}`);
-          expect(r.minZ, `${name}: from behind the pavilion, dx ${dx}`).toBeGreaterThan(wing.box.max.z - 0.01);
-        }
+      // With the terrain coder's west rims (rock over the ground behind the pavilion and the strip's north end) there is no
+      // standable floor-level ground there at all: the way round is closed before the strip wall — say so. Without them
+      // (this branch's relief), the walk and the jumps from the movement coder's start stop at the strip wall's north end.
+      const flat = (p: { x: number; z: number }) => new Sim(structuredClone(level)).physics.groundHeight(p.x, p.z, 80).y - (fort.courtyard.min.y + 0.5);
+      const rimmed = [0, 0.3, 0.8].every((dx) => flat({ x: behind.x + dx, z: behind.z }) > 3);
+      if (rimmed) res.push(`behind the pavilion: rock (${flat(behind).toFixed(1)} m over her floor) — no way round to walk`);
+      else
+        for (const [name, lv] of [['seal shut', shut], ['seal open', level]] as const)
+          for (const [dx, jump] of [[0, false], [0.3, true], [0.8, true]] as const) {
+            const r = walk(lv, { x: behind.x + dx, z: behind.z }, Math.PI, 5, jump);
+            res.push(`${name} dx ${dx}${jump ? ' jumping' : ''}: min z ${r.minZ.toFixed(1)}`);
+            expect(r.minZ, `${name}: from behind the pavilion, dx ${dx}`).toBeGreaterThan(wing.box.max.z - 0.01);
+          }
       // the way on: from her court's north opening, north through the OPEN seal onto the road beyond it
       const opening = { x: seal.min.x + 1, z: fort.courtyard.max.z - 2 }; // (the passage's floor runs along the seal's west half)
       // (the road: through the seal and up the thousand gates' hillside toward (−2, 261) — the walker hops the shelf step)
