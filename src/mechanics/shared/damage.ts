@@ -80,6 +80,17 @@ export interface HitResultEx extends HitResult {
    * `killed`; deliverHit reports a non-executed finisher as kind 'swipe'.
    */
   executed?: true;
+  /**
+   * GUARDS (the heavy samurai's front): the hit met a closed guard and dealt nothing (`applied: false`). deliverHit
+   * emits `deflect` with `guard: true`; the player's combat reads it to bounce the swing (a short recoil recovery, no
+   * combo advance) and a thrown weapon to ricochet.
+   */
+  deflected?: true;
+  /**
+   * The hit landed through armour at a reduced multiplier: 'heavy' (× 0.25: his wind-up and active swing from the
+   * front) or 'light' (× 0.6: his recovery from the front). Absent on a full hit. Copied into the `hit` event.
+   */
+  armoured?: 'heavy' | 'light';
 }
 
 export const NO_HIT: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false });
@@ -203,12 +214,21 @@ export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo
       dir: dir.x === 0 && dir.y === 0 && dir.z === 0 ? { x: 0, y: 1, z: 0 } : dir,
       killed: res.killed,
       heavy: kind !== hit.kind ? false : hit.heavy, // a degraded finisher is an ordinary, non-heavy swipe
+      ...(res.armoured ? { armoured: res.armoured } : null),
     });
     const feel = FEEL[kind];
     if (feel.duration > 0) ctx.events.emit('timeScale', { scale: feel.scale, duration: feel.duration });
     if (feel.trauma > 0) ctx.events.emit('shake', { trauma: res.killed ? Math.min(1, feel.trauma * 1.4) : feel.trauma });
   } else if (!res.evaded && target.alive()) {
-    ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos });
+    const d = norm3(hit.knockback);
+    ctx.events.emit('deflect', {
+      attackerId: hit.attackerId,
+      targetId: target.id,
+      pos: hit.pos,
+      // the blow's direction (as in `hit`), and whether it met a GUARD rather than invulnerability: optional contract
+      // fields, absent on main until the captain lands them (extra properties are harmless to today's listeners)
+      ...({ dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, ...(res.deflected ? { guard: true } : null) } as object),
+    });
   }
   return res;
 }
