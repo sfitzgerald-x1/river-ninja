@@ -151,6 +151,10 @@ describe('K8a.4: chip damage from cover', () => {
 });
 
 describe('K8a.5: the chip-timeout reset is LATCHED through the return to camp', () => {
+  // the chip-timeout reset and its latch exist only in the camp before the open-arena ruling (ruling 4 removed them):
+  // KING_TEST.legacyCamp
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('the reviewer repro: engaged near the north opening, the player throws from (0, 0, 21) until the deflect arms, then stands still — ONE bossDisengaged, no bossEngaged while he stays (shurikens still cut), three seated unaware henchmen, 420 HP; then he walks into the camp → the fight starts (one bossEngaged)', () => {
     const w = setup([...ascentSpawnsK()], at(0, 0, 10), ascentCampLevel(), Math.PI);
     const k = w.king();
@@ -234,6 +238,10 @@ function latchedReset(): { w: World; spot: Vec3 } {
 }
 
 describe('K8a.6: the latch protects the returning camp, and every exit ends it', () => {
+  // the chip-timeout reset and its latch exist only in the camp before the open-arena ruling (ruling 4 removed them):
+  // KING_TEST.legacyCamp
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('(a) the reviewer repro: from (0, 0, 21) a shuriken every 6 s at a RETURNING guard — each is cut (no damage, no alert); at 45 s all three sit unaware', () => {
     const { w, spot } = latchedReset();
     const hench = w.bandits().filter((b) => b.alive());
@@ -335,6 +343,10 @@ describe('K8b.2 addendum: the player\'s FIRE is a projectile (isThrownHit)', () 
 });
 
 describe('K8b.3: a burn tick never breaks the reset latch', () => {
+  // the chip-timeout reset and its latch exist only in the camp before the open-arena ruling (ruling 4 removed them):
+  // KING_TEST.legacyCamp
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('after the chip reset from (0, 0, 21), a player-owned fire patch under the returning King: it burns him, but no bossEngaged and the latch holds', () => {
     const { w, spot } = latchedReset();
     const k = w.king();
