@@ -80,6 +80,7 @@ export function undergrowth(level:Level,ground:Heightfield,paths:WalkingPaths,sc
     const snow=r.next()<snowAt(level,y);
     const hues=snow ? ['#728479','#b3bfaa','#657055'] : season.red>.35 ? ['#ac471f','#ba7024','#7d411e','#788045'] : ['#516432','#8c9b43','#647a35','#485938'];
     const wide=r.range(.73,1.23), height=wide*(lip?1.45:.8);
+    let tall=false;
     for(let j=0;j<3;j++) {
       const side=r.range(-.53,.53)*wide;
       const u=x+nz*side,v=z-nx*side,h=ground.height(u,v);
@@ -88,6 +89,9 @@ export function undergrowth(level:Level,ground:Heightfield,paths:WalkingPaths,sc
       for(let k=0;k<8;k++) {
         const a=r.range(-1.55,1.55)+Math.atan2(nz,nx),d=wide*r.range(.18,.64);
         const tip=new T.Vector3(u+Math.cos(a)*d,h+height*r.range(.27,.91)-.16*d,v+Math.sin(a)*d);
+        // Measure each upright frond from the terrain at its own stem.
+        // Neither the buried 25 mm nor a rise across the fan blocks sight.
+        if(lip && tip.y-h>1.05) tall=true;
         ink.ivy(root,tip,a,d*r.range(.105,.28),r.pick(hues));
       }
       if(lip) {
@@ -116,7 +120,7 @@ export function undergrowth(level:Level,ground:Heightfield,paths:WalkingPaths,sc
     // the root or the slope between two stems is not extra plant height.
     if(leaves.index!.count) {
       leaves.computeBoundingBox();
-      patches.push({x,y,z,leaves,tall:lip && leaves.boundingBox!.max.y-y>1.05});
+      patches.push({x,y,z,leaves,tall});
     }
   }
   for(const s of level.solids) {
