@@ -210,7 +210,7 @@ describe('A2 · 3–4: Fire — the target at the press, led at the bolt speed; 
     // spend the three charges: neither verb ready → no mark
     for (let k = 0; k < 3; k++) {
       w.step(view(w, 0, [], [R]));
-      w.step(view(w, 0), stepAt(ABILITY.fire.cooldown) + 1);
+      w.step(view(w, 0), stepAt(ABILITY.fire.startup + ABILITY.fire.cooldown) + 1); // (A9: spent and cooled from the release)
     }
     expect(views(w)[1].charges).toBe(0);
     w.step(view(w, 0), 2);

@@ -286,11 +286,11 @@ export const LEGS: Leg[] = [
  *  before the temple forecourt (world heights, m). */
 export const SNOW = { line: 47, full: 61 } as const; // (the terrain coder's heights: the shrine at 46, the gate plaza at 62)
 /** The leg a point belongs to: the leg of the nearest layout path. */
-export function legAt(x: number, z: number): Leg | null {
+export function legAt(x: number, z: number, layout: AscentLayout = ASCENT): Leg | null {
   let best: { d: number; leg: Leg | null } = { d: Infinity, leg: null };
   for (const leg of LEGS)
     for (const id of leg.paths) {
-      const p = ASCENT.paths.find((q) => q.id === id);
+      const p = layout.paths.find((q) => q.id === id);
       if (!p) continue;
       for (let k = 1; k < p.points.length; k++) {
         const [ax, , az] = p.points[k - 1];
@@ -484,7 +484,7 @@ export const ASCENT: AscentLayout = {
     // (KEEPER_YARD_RECT), 51 m of road before the camp's gate — the bridge and the fort over his shoulder
     { id: 18, stop: 'A1', name: 'the toll-road keeper', at: [45.1, -173.7], members: ['heavy'] },
     { id: 2, stop: 'A1', name: 'the fort archers', at: [0, -140], members: ['archer', 'archer', 'archer'], fort: 1 },
-    { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit', 'bandit'], arena: true },
+    { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit'], arena: true },
     { id: 13, stop: 'stairs', name: 'the stair-foot watch', at: [-22, -110], members: ['bandit', 'bandit'] },
     { id: 3, stop: 'stairs', name: 'the shrine alley', at: [-38, -85], members: ['bandit', 'bandit', 'bandit'] },
     { id: 4, stop: 'stairs', name: 'the terrace archers', at: [-28, -100], members: ['archer', 'archer'] },
@@ -510,8 +510,8 @@ export const ASCENT: AscentLayout = {
 };
 
 /** A stop by id (throws when missing). */
-export function stop(id: string): AscentStop {
-  const s = ASCENT.stops.find((st) => st.id === id);
+export function stop(id: string, layout: AscentLayout = ASCENT): AscentStop {
+  const s = layout.stops.find((st) => st.id === id);
   if (!s) throw new Error(`no ascent stop ${id}`);
   return s;
 }

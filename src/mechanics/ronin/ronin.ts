@@ -113,14 +113,36 @@ export interface RoninDebug {
 
 const deg = (d: number) => (d * Math.PI) / 180;
 
+/** (R2) Berserk as it is AT THE HIT'S IMPACT: combat's own ability state (`hud().abilities`, Berserk's `active` seconds),
+ *  not the view — the player publishes `view().berserk` only after combat's update, so for a sword hit resolved inside
+ *  that update the view is one tick stale (a swipe landing on the tick Berserk starts read false; on the tick it ends,
+ *  true). Falls back to the view for a player without a HUD. */
+export function berserkLive(p: Actor): boolean {
+  const h = (p as unknown as { hud?(): { abilities?: { id: string; active?: number }[] } }).hud?.();
+  if (h?.abilities) return (h.abilities.find((a) => a.id === 'berserk')?.active ?? 0) > 0;
+  return (p.view() as { berserk?: boolean }).berserk === true;
+}
+
+/** (the Lead's ruling on Berserk at double rate) HIS HEALTH: RONIN.hp × 1.4. Measured on the abilities tree with R2 (no
+ *  poise from Berserk hits), alone, decent 40 / skilled 20 / Berserk rush 20 seeds:
+ *    × 1.0  decent 36/40 at 38.4 s · skilled 20/20 at 35.5 s · Berserk rush 0/20
+ *    × 1.25 decent 36/40 at 44.9 s · skilled 20/20 at 39.3 s · Berserk rush 0/20
+ *    × 1.4  decent 36/40 at 50.0 s · skilled 20/20 at 40.7 s · Berserk rush 0/20
+ *  Health buys LENGTH, not difficulty (his difficulty is a follow-up on his openings). */
+export const RONIN_HP_MUL = 1.4;
+export const RONIN_HP = Math.round(RONIN.hp * RONIN_HP_MUL); // 504
+
 export class HollowRonin implements BossActor {
+  /** (test hooks) his health multiplier (RONIN_HP_MUL) and R2 switched off — main's Ronin with both at 1 / true */
+  static hpMul = RONIN_HP_MUL;
+  static r2Off = false;
   readonly id: number;
   readonly kind = 'shogun' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
   readonly major = true;
   readonly bodyWeight = 3;
-  readonly health = new Health(RONIN.hp);
+  readonly health = new Health(Math.round(RONIN.hp * HollowRonin.hpMul));
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -215,6 +237,12 @@ export class HollowRonin implements BossActor {
     this.fort = fortOf(level, spawn);
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x6a09) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
+    // TEST BUILDS ONLY (`?bosshp=N`, a practice run): EnemySpawn.debugHp is his starting AND max health; his phase-2
+    // threshold (a share of his health) follows the max and his resets restore it. Absent / not positive: nothing changes.
+    if (typeof spawn.debugHp === 'number' && spawn.debugHp > 0) {
+      this.health.max = spawn.debugHp;
+      this.health.hp = spawn.debugHp;
+    }
     void this.deps;
   }
 
@@ -560,7 +588,10 @@ export class HollowRonin implements BossActor {
     // leg sweeps and sprint slashes: poise only (no knockdown, no push); every other hit: poise too
     let staggered = false;
     if (this.state !== 'stagger') {
-      this.poise -= poiseHit * (ambush ? AMBUSH.bossPoiseMul : 1);
+      // (R2, the Lead's ruling on Berserk at double rate) a hit the player lands during his BERSERK builds no poise: the
+      // doubled rate bought a stagger a fight and a third to a half of the Berserk damage landed inside it
+      const berserkHit = !HollowRonin.r2Off && !!ctx.player && hit.attackerId === ctx.player.id && berserkLive(ctx.player);
+      this.poise -= (berserkHit ? 0 : poiseHit) * (ambush ? AMBUSH.bossPoiseMul : 1);
       if (this.poise <= 0) {
         this.poise = 0;
         this.cancelAttack(ctx, 'hit');

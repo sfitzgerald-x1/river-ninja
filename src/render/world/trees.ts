@@ -134,6 +134,10 @@ export class Strokes {
   }
 }
 
+// The first paired scaffold is also the foot of the crown-only leader.
+const firstScaffold=3, jointRise=.83;
+export const scaffoldHeight=firstScaffold*jointRise;
+
 function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, kind: Plant) {
   const fine = g.detail, direction = rng.range(0, 6.28), lean = rng.range(.6, 2.1);
   const greens = ['#32393c', '#566365', '#616c72', '#414747'];
@@ -165,20 +169,23 @@ function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, kind: Plan
     if (!rigid && g.near) g.stem(new V(0, .42, 0), foot, .19, .019);
   }
   for (let i = 1; i <= 8; i++) {
-    const joint = radial(direction + rng.range(-.16, .16), rigid ? 0 : lean * i / 8 + .28 * Math.sin(i * 1.76), i * .83);
+    const joint = radial(direction + rng.range(-.16, .16), rigid ? 0 : lean * i / 8 + .28 * Math.sin(i * 1.76), i * jointRise);
     const width = rigid ? .315 - i * .013 : .288 - i * .029;
     if (!rigid && blossom) joint.add(radial(direction + i * 1.19, .29, 0));
     // The solid already supplies paired trunks. Only a slender leader joins
     // the crown forks above short stumps; it stays inside the bark below.
     if (!rigid) g.stem(last, joint, width + .055, width, bark, g.near ? 9 : 5);
-    else if (i >= 4) g.stem(last, joint, .072, .055);
+    else if (i > firstScaffold) g.stem(last, joint, .072, .055);
     last = joint;
-    if (i < 3) continue;
+    if (i < firstScaffold) continue;
     const count = i === 8 ? 1 : 2;
     for (let j = 0; j < count; j++) {
       const a = direction + i * 2.38 + j * 2.79 + rng.range(-.31, .31);
       const span = (4.6 - .45 * i) * rng.range(.71, 1.21);
       const elbow = joint.clone().add(radial(a, span * .54, rng.range(-.14, .55)));
+      // Lift the paired scaffold like the streamed side grafts rather than
+      // making a horizontal crossbar across the new tip.
+      if (rigid && blossom && i===firstScaffold) elbow.y+=.66;
       const tip = elbow.clone().add(radial(a + rng.range(-.47, .47), span * .46, rng.range(.34, .79)));
       const radius = width * (blossom ? .65 : 1);
       if (g.near) {
@@ -198,7 +205,7 @@ function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, kind: Plan
 // to the pine's wide, twisting pads. Crown-only when paired with a bole.
 function cedar(g:Strokes,r:Rng) {
   const inks=['#284842','#315646','#51774a','#193938'];
-  g.stem(new V(0,2.9,0),new V(0,10.24,0),.14,.015,'#422722');
+  g.stem(new V(0,2.9,0),new V(0,10.24,0),.082,.015,'#422722');
   for(let i=0;i<37;i++) {
     const t=i/37, a=2.4*i+r.range(-.2,.2), y=3.8+6.25*t;
     const size=(1-t)**.68, span=(.17+1.88*size)*r.range(.81,1.22);

@@ -11,12 +11,12 @@ import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from 
 import { bodyNearby } from '../shared/rest';
 import { hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type CorpseActor, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, STEALTH } from '../shared/tuning';
+import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
@@ -182,6 +182,10 @@ function isProductionBuild(): boolean {
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
   return env?.PROD === true || proc?.env?.NODE_ENV === 'production';
 }
+/** The finisher HitKind (contract addition pending). */
+const FINISHER_KIND = 'finisher';
+/** The victim's 'finished' anim (contract addition pending). */
+const FINISHED_ANIM = 'finished' as AnimState;
 
 export const SLEEP = {
   /** m: an ambusher sleeps only if its whole trigger lies within this of it — then whenever the player can fire the
@@ -380,6 +384,9 @@ export class NinjaActor implements EnemyActor {
   /** How long a launch's descent has been held above a hazard, and whether the guard was released (it falls). */
   private launchHeld = 0;
   private launchGuardOff = false;
+  /** NOTREE: the shared offTrunkTop forced this body off an un-standable top and it has not yet stood on real ground:
+   *  its exit was swept and judged there, so the blade's own footing guards do not veto that forced slide. */
+  private topExit = false;
   /** Air hits taken during the current launch (LAUNCH.juggleMax of them still lift it). */
   private juggles = 0;
   private push: { dir: Vec3; from: Vec3; len: number; t: number; support: number; stuck: number } | null = null;
@@ -761,6 +768,29 @@ export class NinjaActor implements EnemyActor {
     if (!this.admit(ctx)) return NO_HIT; // a retired instance or an inert duplicate takes nothing and emits nothing
     if (this.dead) return NO_HIT;
     this.settleSlept(ctx);
+    // E-FINISH: a FINISHER is lethal whatever its health — no evade, no knockback, no launch; the blade dies on this
+    // hit (the same death path, events and kill credit) and holds the 'finished' pose facing its executioner first.
+    // E-FINISH.1 — ONLY from the LIVING PLAYER, and only while this blade is finishable ON THIS TICK by its own
+    // published flag, or with the streak's tier-3 marker on a wounded blade that is not lying in wait, rising or dead.
+    // Any other finisher lands as an ORDINARY light hit with its own stated damage, through the normal path below.
+    // (the contract has no 'light' HitKind: the ordinary light hit is a non-heavy 'swipe')
+    if ((hit.kind as string) === FINISHER_KIND && !this.finisherLethal(hit, ctx)) hit = { ...hit, kind: 'swipe', heavy: false };
+    if ((hit.kind as string) === FINISHER_KIND) {
+      const wasLurking = this.lurking;
+      const r = this.health.damage(Math.max(hit.damage, this.health.hp));
+      const by = ctx.actors.find((a) => a.id === hit.attackerId);
+      if (ctx.player && hit.attackerId === ctx.player.id && r.damage > 0) this.squad?.noteHurt(ctx.time);
+      this.die({ ...hit, knockback: { x: 0, y: 0, z: 0 } }, false, ctx.time);
+      this.squad?.release(this.id); // its tokens and ring slot, on this very tick
+      this.finished = true;
+      if (by) this.yaw = this.wantYaw = yawToward(this.pos, by.pos);
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.updateAnim(0); // the 'finished' pose from this very tick
+      if (wasLurking) this.springGroup(ctx, this);
+      // E-FINISH.2: an EXECUTION (shared HitResultEx.executed) — set here and nowhere else (a degraded finisher's own
+      // swipe damage may kill too, but it is not executed)
+      return { applied: true, damage: r.damage, killed: true, executed: true };
+    }
     const silent = hit.kind === 'assassination';
     // LAUNCHABLE is decided BEFORE anything about this hit changes its state (the same predicate the cue reads)
     const canLaunch = launchOf(hit) > 0 && this.launchable();
@@ -895,6 +925,9 @@ export class NinjaActor implements EnemyActor {
     this.dead = true;
     this.diedAt = time;
     this.stopListening();
+    // its shurikens still in flight are cut at the squad's next stand-down (it no longer hears the player's death)
+    for (const p of this.thrown) if (p.alive()) this.squad?.orphans.push(p as ProjectileLike & { cut?: () => void; isStuck?: () => boolean });
+    this.thrown.length = 0;
     this.assassinated = silent;
     this.shoutIn = null;
     this.deadTime = 0;
@@ -994,7 +1027,8 @@ export class NinjaActor implements EnemyActor {
 
     if (this.dead) {
       this.deadTime += dt;
-      this.integrate(ctx);
+      // E-FINISH.1: a finished corpse HOLDS its pose where it was struck (airborne too: no drift, no fall), then drops
+      if (!this.finished || this.deadTime >= REWARD.finisher.duration) this.integrate(ctx);
       this.updateAnim(dt);
       return;
     }
@@ -1305,6 +1339,8 @@ export class NinjaActor implements EnemyActor {
     return true;
   }
   private neverSleeps = false;
+  /** Killed by a finisher: the corpse opens with the 'finished' pose (REWARD.finisher.duration). */
+  private finished = false;
   /** It keeps its squad's stirred set itself (Squad.atRest reads other classes' awareness() instead). */
   readonly reportsStirred = true;
   /** Retired by the game (Actor.retire): nothing of this instance runs any more. */
@@ -3479,7 +3515,8 @@ export class NinjaActor implements EnemyActor {
     // final check on every VOLUNTARY move: never step into a hazard or off a deep drop (knockback is involuntary);
     // a DEFENSIVE move (ring, throw band, hold, a pincer heading for its flank) never steps off the surface (S35 / S37)
     // knockback (hurt, stagger: a drop attack's shockwave, a finisher) never carries the body into a hazard either
-    if (!this.dead && reacting && (this.vel.x !== 0 || this.vel.z !== 0)) {
+    // (neither guard vetoes the slide off an un-standable top that the shared helper forced and judged: topExit)
+    if (!this.dead && !this.topExit && reacting && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       if (hazardAt(ctx.physics, { x: nx, y: this.pos.y, z: nz }) && !hazardAt(ctx.physics, this.pos)) {
@@ -3487,7 +3524,7 @@ export class NinjaActor implements EnemyActor {
         this.vel.z = 0;
       }
     }
-    if (!this.dead && !reacting && (this.vel.x !== 0 || this.vel.z !== 0)) {
+    if (!this.dead && !this.topExit && !reacting && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       const defensive = this.grounded && (this.role === 'ring' || this.role === 'throw' || this.role === 'hold' || this.pincerSpot);
@@ -3507,7 +3544,7 @@ export class NinjaActor implements EnemyActor {
     // FORCED displacements (a hop-back, a lunge, knockback) are validated as RESOLVED before they are committed (v4.1 B1):
     // the axis that would carry the body into a hazard / over its drop limit is dropped; the post-gravity vel.y is
     // kept (an airborne body still falls); a refused direction is reported to steering as a blocking contact
-    if (!this.dead && (this.forceVel !== null || reacting || this.action === 'launched') && (this.vel.x !== 0 || this.vel.z !== 0)) {
+    if (!this.dead && !this.topExit && (this.forceVel !== null || reacting || this.action === 'launched') && (this.vel.x !== 0 || this.vel.z !== 0)) {
       // drop limits relative to the support the move BEGAN on: the hop-back defensiveMaxDrop; heavy knockback (stagger /
       // hurt) Infinity — off any ledge onto ground, never into a hazard. The LUNGE's 1.5 m limit is enforced below,
       // after the engine has resolved the step (no sampling here: Infinity, hazards still per zone)
@@ -3578,6 +3615,14 @@ export class NinjaActor implements EnemyActor {
         }
       }
     }
+    // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body — the shared rule (the player's motor has the
+    // same): a blade that comes to rest on one — a launch, a knock, a fall — is not grounded there and slides off by a
+    // clear exit with safe footing (no wall, hazard or drop deeper than its steering takes)
+    // (the options object is built only on such a top: a blade on ordinary ground allocates nothing here)
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { maxDrop: STEER.maxDrop, yaw: this.yaw })) {
+      this.grounded = false;
+      this.topExit = true;
+    } else if (this.grounded) this.topExit = false; // (stood on real ground: its own guards apply again)
     // a refused forced step is a blocking contact for steering (nothing freezes at an edge waiting for it)
     if (this.refusedDir) {
       this.steer.observeWalls([...c.walls, { normal: { x: -this.refusedDir.x, y: 0, z: -this.refusedDir.z }, solid: null }]);
@@ -3650,7 +3695,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private currentAnim(): AnimState {
-    if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
+    if (this.dead) return this.finished && this.deadTime < REWARD.finisher.duration ? FINISHED_ANIM : this.assassinated ? 'assassinated' : 'dead';
     if (this.lurking) return 'crouch';
     if (this.riseFrames > 0) return 'standUp';
     switch (this.action) {
@@ -3741,8 +3786,33 @@ export class NinjaActor implements EnemyActor {
     // COMMIT CUE (`CharacterView.telegraphCommitted`): true exactly while a light hit would no longer interrupt the
     // slash wind-up (renderers key the "now unstoppable" flash on it)
     v.telegraphCommitted = this.commitCue();
+    // E-FINISH (CharacterView.finishable / wounded, contract addition pending): typed through a cast until it lands
+    const fv = v as CharacterView & { finishable?: boolean; wounded?: boolean };
+    fv.finishable = this.finishable();
+    fv.wounded = this.wounded();
     return v;
   }
+  /**
+   * E-FINISH: may the player's FINISHER execute it now? Fodder, while it is open: STAGGERED (a heavy hit, a landing
+   * after a knock-off), KNOCKED DOWN (down and getting up) or LAUNCHED (in the air and its landing get-up). Escorts too.
+   * Never dead, never while lying in wait or rising from an ambush.
+   */
+  finishable(): boolean {
+    if (this.dead || this.inAmbush()) return false;
+    return this.action === 'stagger' || this.action === 'down' || this.action === 'getUp' || this.action === 'launched';
+  }
+  /** E-FINISH.1: is a 'finisher' hit lethal here (the rule every class shares)? */
+  private finisherLethal(hit: HitInfo, ctx: SimContext): boolean {
+    const pl = ctx.player;
+    if (!pl || !pl.alive() || hit.attackerId === undefined || hit.attackerId !== pl.id) return false;
+    if (this.finishable()) return true;
+    return (hit as { finisherTier3?: boolean }).finisherTier3 === true && this.wounded();
+  }
+  /** E-FINISH: at or below REWARD.streak.tier3FinishHpFrac of its health (finishable at streak tier 3, staggered or not). */
+  wounded(): boolean {
+    return !this.dead && !this.inAmbush() && this.health.hp <= this.health.max * REWARD.streak.tier3FinishHpFrac;
+  }
+
   /** The commit cue: a slash wind-up that a light hit will not interrupt (past commitFrac, or inside flinch immunity). */
   commitCue(): boolean {
     // S48: "a light hit will NOT interrupt this attack", whatever the reason — committed strike or flinch immunity

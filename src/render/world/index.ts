@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
+import { gorgeBanks } from '../ink/nib';
 import { reedBeds } from './confluence';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -21,6 +22,7 @@ import { terrainTiles } from './tiles';
 import { Village, villageDecor, villageSolid } from './village';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
+import { trunkBaseRadius } from '../../world/trunks';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mapleLeaves } from './leaves';
@@ -66,6 +68,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
     const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
     this.restore = () => {
+      gorgeBanks.delete(scene);
       scene.fog = prevFog; scene.background = prevBackground;
       shadows.enabled = enabled; shadows.type = type;
     };
@@ -98,7 +101,9 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for(const pond of this.ponds) this.root.add(pond.mesh);
     const camp = sakuraCamp(level.decor);
-    const wash = washMaterial(field, b, true);
+    const spill=this.ponds.find(pond=>pond.mouth?.spill)?.mouth?.spill;
+    const wash = washMaterial(field, b, true, spill);
+    if(spill) gorgeBanks.set(scene,spill);
     if (camp) {
       const tree=camp.tree.pos, fire=camp.fire.pos;
       wash.defines.GLADE=1;
@@ -177,7 +182,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if (d.kind==='blossom' && d.scale>=1.65) {
         const stem=walls.find(s=>upright(s) && Math.abs((s.box.min.x+s.box.max.x)/2-d.pos.x)<.002 &&
           Math.abs((s.box.min.z+s.box.max.z)/2-d.pos.z)<.002);
-        const radius=stem ? Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z)*.5 : .344*d.scale;
+        const radius=stem ? Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z)*.5 : trunkBaseRadius(d.kind,d.scale,d.seed)!;
         batch(d.pos,f=>f.cherry(d,radius,terrain,d===camp?.tree),true);
       }
       if (d.kind==='routeMarker') {
@@ -211,10 +216,13 @@ export class InkWorldRenderer implements WorldRenderer {
     // Share the exact placement pass between the rice mesh and fallback grass.
     const crop=plantRice(level,plots);
     this.grove = new Grove(level, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
-    for(const {stem,seed} of this.grove.trees) if(stem.forked && stem.collidable) {
+    // All planted trunks have root paint. The two ancient cherries already
+    // have longer strokes from Forms.cherry; don't double-paint their soil.
+    for(const stem of this.grove.stems) if(stem.collidable && !stem.bamboo &&
+        (stem.forked || (stem.profile && stem.bark!==2))) {
       const {min,max}=stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
       const center=stem.box.getCenter(new T.Vector3());
-      batch(center,f=>f.roots(center.x,center.z,radius,seed,terrain),true);
+      batch(center,f=>f.roots(center.x,center.z,radius,stem.seed,terrain),true);
     }
     if (events && this.grove.canes.length) {
       this.rustle=ambushRustle(events,this.grove.canes);

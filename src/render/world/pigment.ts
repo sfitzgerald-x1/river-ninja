@@ -5,6 +5,7 @@ import { mouthWash, type confluence } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
+import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
 import { inkUniforms, inkWash } from '../ink/material';
 import { withNib } from '../ink/nib';
@@ -98,7 +99,7 @@ const shadowFragment = `
 
 /** Vertex pigment is the base wash. Up-facing surfaces catch paper; the steepest surfaces
  * receive a second, much drier pass. All samples are world-anchored, even on merged props. */
-export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
+export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spill?: Fall) {
   const material = new T.ShaderMaterial({
     uniforms: uniforms(field, b), vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
     vertexShader: `
@@ -121,6 +122,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       #endif
       #ifdef USE_INSTANCING
         ${caneCurve}
+        #if defined(USE_INSTANCING_COLOR) && defined(USE_COLOR_ALPHA)
+          attribute vec3 straight;
+          attribute vec4 forks;
+        #endif
       #endif
       void main(){
         vec4 local=vec4(position,1.);
@@ -135,6 +140,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             if (color.a*255.>6.5 && color.a*255.<7.5) local.xyz = caneCurve();
             if (color.a*255.>5.5 && color.a*255.<7.5) tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
             #ifdef USE_INSTANCING_COLOR
+              if(color.a*255.>5.5 && color.a*255.<6.5 && instanceColor.g!=0.) {
+                float shape=instanceColor.g;
+                vec2 stroke=shape<1.5 ? straight.xy : shape<2.5 ? forks.xy : forks.zw;
+                local.xz=stroke;
+                if(position.y>0. && position.y<=1.) {
+                  float soil=instanceColor.b, height=instanceMatrix[1].y;
+                  local.y=straight.z>=0. ? soil+straight.z/height : mix(soil+${TRUNK_COLUMN_HEIGHT.toFixed(3)}/height,1.,-straight.z);
+                }
+              }
               if(instanceColor.r>=1. && instanceColor.r<3.) tint.b=.99*position.y;
               tint.b+=instanceColor.r;
             #endif
@@ -192,6 +206,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         varying vec4 surfaceMix;
         varying vec4 grove;
         uniform sampler2D contactMap;
+        #ifdef GORGE
+          uniform bool inkPass;
+          uniform vec3 gorge;
+        #endif
         #ifdef TOLL
           uniform vec2 toll;
         #endif
@@ -693,7 +711,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
                 paperInk=mix(paperInk,vec3(.09,.146,.052)*fluting,smoothstep(.53,.82,scar.g+.21*grain));
               } else if(tint.b>=1.) {
                 // Follow the twist of the hardwood with long, split strokes.
-                float flute=split+.19*sin(2.63*p.y+phase)+.064*scar.g;
+                float flute=split+.095*sin(2.13*p.y+.28*phase)+.092*scar.g;
                 vec2 fibre=texture2D(inkMap,vec2(.092*p.y,flute*1.79)).rg;
                 vec3 bark=tint.b>=2. ? vec3(.135,.071,.057) : vec3(.114,.078,.042);
                 paperInk=mix(paperInk,bark,.44)*(.24+1.25*smoothstep(.31,.7,fibre.g));
@@ -826,6 +844,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
         #endif
+        #ifdef GORGE
+          // Grazing depth jumps in the plunge gorge draw two long, rigid
+          // arcs. Break the stroke with the existing world-space rock grain.
+          if(inkPass) {
+            float bank=1.-smoothstep(gorge.z,gorge.z+5.,distance(p.xz,gorge.xy));
+            float dry=smoothstep(.42,.66,fine.g+grain*.64);
+            nib*=1.-bank*slope*(1.-.31*dry);
+          }
+        #endif
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
         #ifndef TERRAIN
@@ -845,6 +872,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #include <colorspace_fragment>
       }`,
   });
+  if(terrain && spill) {
+    material.defines.GORGE=1;
+    material.uniforms.gorge={value:new T.Vector3(spill.foot.x,spill.foot.z,spill.halfWidth+6)};
+    withNib(material);
+  }
   const band=snowBand(b);
   if(band) {
     material.defines.FROST=1;

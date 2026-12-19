@@ -8,9 +8,12 @@ import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
-import { arenasOf, classOfSpawn, FORT_BENCH, FORT_COVER, FORT_OPENINGS, FORT_ROUTES, KING_REACH, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
+import { arenasOf, classOfSpawn, FORT_BENCH, FORT_COVER, FORT_OPENINGS, FORT_ROUTES, KING_HENCHMEN_START, KING_REACH, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
 import { ascentShrineApproaches, GROVES, RELIEF_OF, wetRock } from './build';
-import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop } from './layout';
+import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop, type AscentLayout } from './layout';
+
+/** THE LAYOUT BEING VALIDATED (step S): set by `validateAscent` for one call (synchronous, never nested). */
+let VL: AscentLayout = ASCENT;
 import { inCorridor } from './relief';
 import { legBudgetProblems, reliefFeatures, sheerFaces } from '../relief';
 import { LINE_TOP_MARGIN, lipReach } from '../airReach';
@@ -60,6 +63,26 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
       const hit = level.solids.some((s) => Math.abs(s.box.min.x - b.x0) < 0.02 && Math.abs(s.box.max.x - b.x1) < 0.02 && Math.abs(s.box.min.z - b.z0) < 0.02 && Math.abs(s.box.max.z - b.z1) < 0.02 && Math.abs(s.box.max.y - (y + b.h)) < 0.02);
       if (!hit) out.push(`${at}: the bench's ${b.what} (x ${b.x0}…${b.x1}, z ${b.z0}…${b.z1}, ${b.h} m) is not where his fight was tuned`);
     }
+    // (1b) his courtyard reaches every stockade face of his floor (within 0.05 m): his charge ends IN the wall it is meant
+    // to hit — the stun — not short of it in a plain recovery (the bandit coder's bench: ±14 against the fixture's ±14.4)
+    {
+      const c = f.courtyard;
+      for (const s of level.solids.filter((q) => q.tag === 'palisade')) {
+        const b = s.box;
+        const faces: [string, number, number][] = [];
+        if (b.max.x <= c.min.x + 0.05 && b.max.x >= c.min.x - 1.5 && b.max.z > c.min.z && b.min.z < c.max.z) faces.push(['west', b.max.x, c.min.x]);
+        if (b.min.x >= c.max.x - 0.05 && b.min.x <= c.max.x + 1.5 && b.max.z > c.min.z && b.min.z < c.max.z) faces.push(['east', b.min.x, c.max.x]);
+        if (b.max.z <= c.min.z + 0.05 && b.max.z >= c.min.z - 1.5 && b.max.x > c.min.x && b.min.x < c.max.x) faces.push(['south', b.max.z, c.min.z]);
+        if (b.min.z >= c.max.z - 0.05 && b.min.z <= c.max.z + 1.5 && b.max.x > c.min.x && b.min.x < c.max.x) faces.push(['north', b.min.z, c.max.z]);
+        for (const [side, face, edge] of faces) if (Math.abs(face - edge) > 0.05) out.push(`${at}: the courtyard's ${side} edge stops ${Math.abs(face - edge).toFixed(2)} m short of stockade ${s.id}'s face (≤ 0.05: his charge must reach the wall)`);
+      }
+    }
+    // (1c) his starting henchmen: his tuned number (KING_HENCHMEN_START)
+    {
+      const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
+      const hench = level.spawns.enemies.filter((e) => e.id !== boss?.id && e.groupId === boss?.groupId);
+      if (hench.length !== KING_HENCHMEN_START) out.push(`${at}: ${hench.length} starting henchmen (his fight is tuned on ${KING_HENCHMEN_START})`);
+    }
     // (2) the ways in: the widest run of lanes a body walks through
     for (const o of FORT_OPENINGS) {
       const across = o.axis === 'x' ? [o.z0, o.z1] : [o.x0, o.x1];
@@ -105,22 +128,49 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
     {
       const K = KING_REACH;
       // (a top counts where a free 1.6 m square fits on it: a wall-walk beside its parapet is 1.4 m — he never lands there)
+      // (across adjoining solids: a square overlapping this top, flat at its height under its corners and centre — a
+      // landing beside a walk is one surface — with nothing over it)
+      // the 1.6 m squares he fits on at a top's height (their min corners), 0.4 m apart
+      const squaresOf = (s: Solid): { x: number; z: number }[] => {
+        const top = s.box.max.y;
+        const out: { x: number; z: number }[] = [];
+        for (let x = s.box.min.x - K.foot + 0.2; x <= s.box.max.x - 0.2 + 1e-6; x += 0.4)
+          for (let z = s.box.min.z - K.foot + 0.2; z <= s.box.max.z - 0.2 + 1e-6; z += 0.4) {
+            if (!phys.isFree(box3(x + 0.01, top + 0.05, z + 0.01, x + K.foot - 0.01, top + 2.5, z + K.foot - 0.01))) continue;
+            const pts = [[0.05, 0.05], [K.foot - 0.05, 0.05], [0.05, K.foot - 0.05], [K.foot - 0.05, K.foot - 0.05], [K.foot / 2, K.foot / 2]];
+            if (pts.every(([u, v]) => Math.abs(phys.groundHeight(x + u, z + v, top + 0.3).y - top) < 0.05)) out.push({ x, z });
+          }
+        return out;
+      };
+      const SQ = new Map<number, Box3[]>();
       const fits = (s: Solid) => {
-        for (let x = s.box.min.x; x + K.foot <= s.box.max.x + 1e-6; x += 0.2)
-          for (let z = s.box.min.z; z + K.foot <= s.box.max.z + 1e-6; z += 0.2)
-            if (phys.isFree(box3(x + 0.01, s.box.max.y + 0.05, z + 0.01, x + K.foot - 0.01, s.box.max.y + 2.5, z + K.foot - 0.01))) return true;
-        return false;
+        const sq = squaresOf(s).map((p) => box3(p.x, s.box.max.y, p.z, p.x + K.foot, s.box.max.y, p.z + K.foot));
+        SQ.set(s.id, sq);
+        return sq.length > 0;
       };
       const tops = level.solids.filter((s) => s.box.max.y > y + 0.3 && s.box.max.x - s.box.min.x >= K.foot - 1e-6 && s.box.max.z - s.box.min.z >= K.foot - 1e-6 && s.box.max.x > f.bounds.min.x - 12 && s.box.min.x < f.bounds.max.x + 12 && s.box.max.z > f.bounds.min.z - 12 && s.box.min.z < f.bounds.max.z + 12 && fits(s));
       const gap = (a: Box3, b: Box3) => Math.hypot(Math.max(a.min.x - b.max.x, 0, b.min.x - a.max.x), Math.max(a.min.z - b.max.z, 0, b.min.z - a.max.z));
+      // (a leap needs a clear arc: from 1.2 m over the launch top's point nearest the landing to 1.2 m over the landing's
+      // point nearest the launch, and over the higher of the two tops + 1.2 m — never through a wall)
+      const clearArc = (a: Box3, t: Box3) => {
+        const cl = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+        const ac = { x: (a.min.x + a.max.x) / 2, z: (a.min.z + a.max.z) / 2 };
+        const tp = { x: cl(ac.x, t.min.x + 0.3, t.max.x - 0.3), z: cl(ac.z, t.min.z + 0.3, t.max.z - 0.3) };
+        const ap = { x: cl(tp.x, a.min.x + 0.3, a.max.x - 0.3), z: cl(tp.z, a.min.z + 0.3, a.max.z - 0.3) };
+        const hy = Math.max(a.max.y, t.max.y) + 1.2;
+        return phys.lineOfSight({ x: ap.x, y: a.max.y + 1.2, z: ap.z }, { x: ap.x, y: hy, z: ap.z }) && phys.lineOfSight({ x: ap.x, y: hy, z: ap.z }, { x: tp.x, y: hy, z: tp.z }) && phys.lineOfSight({ x: tp.x, y: hy, z: tp.z }, { x: tp.x, y: t.max.y + 1.2, z: tp.z });
+      };
       const reached = new Map<number, number | null>(); // top id → the top it came from (null: the floor)
       const q: Solid[] = [];
-      for (const s of tops) if (s.box.max.y - y <= K.rise + 1e-6 && gap(s.box, f.courtyard) <= K.leap) (reached.set(s.id, null), q.push(s));
+      const floor = box3(f.courtyard.min.x, y - 0.1, f.courtyard.min.z, f.courtyard.max.x, y, f.courtyard.max.z);
+      for (const s of tops) if (s.box.max.y - y <= K.rise + 1e-6 && SQ.get(s.id)!.some((v) => gap(v, f.courtyard) <= K.leap && clearArc(floor, v))) (reached.set(s.id, null), q.push(s));
       while (q.length) {
         const a = q.shift()!;
-        for (const s of tops) if (!reached.has(s.id) && s.box.max.y - a.box.max.y <= K.rise + 1e-6 && gap(a.box, s.box) <= K.leap) (reached.set(s.id, a.id), q.push(s));
+        for (const s of tops)
+          if (!reached.has(s.id) && s.box.max.y - a.box.max.y <= K.rise + 1e-6 && SQ.get(a.id)!.some((u) => SQ.get(s.id)!.some((v) => gap(u, v) <= K.leap && clearArc(u, v)))) (reached.set(s.id, a.id), q.push(s));
       }
-      const archerTops = new Set(level.spawns.enemies.filter((e) => classOfSpawn(e) === 'archer' && e.fortId === f.id).map((e) => phys.groundHeight(e.pos.x, e.pos.z, e.pos.y + 0.3)).map((g) => g.solid?.id).filter((v): v is number => v !== undefined));
+      // (the posts by their stands — whether or not their archers spawn: FORT_POST_ARCHERS)
+      const archerTops = new Set(FORT_ROUTES.map((R) => phys.groundHeight(R.post.x, R.post.z, y + R.post.top + 0.3).solid?.id).filter((v): v is number => v !== undefined));
       for (const s of tops)
         if (reached.has(s.id) && (archerTops.has(s.id) || (s.tag === 'fort-wall' && s.box.max.y - y >= 6 - 1e-6))) {
           const chain: string[] = [];
@@ -128,8 +178,12 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
           out.push(`${at}: the King reaches ${archerTops.has(s.id) ? 'an archer post' : 'a wall-walk'} (solid ${s.id}, ${s.tag}) by leaps of ≤ ${K.rise} m: floor → ${chain.reverse().join(' → ')}`);
         }
     }
-    // (4) the court's sight lines from the posts (the archers standing on them)
-    const posts = level.spawns.enemies.filter((e) => classOfSpawn(e) === 'archer' && e.pos.x >= f.bounds.min.x && e.pos.x <= f.bounds.max.x && e.pos.z >= f.bounds.min.z && e.pos.z <= f.bounds.max.z);
+    // (4) the court's sight lines from the posts (an archer standing on each: the posts are judged whether or not their
+    // archers spawn — FORT_POST_ARCHERS — and the archers, if any, are three, one on each post)
+    const archers = level.spawns.enemies.filter((e) => classOfSpawn(e) === 'archer' && e.pos.x >= f.bounds.min.x && e.pos.x <= f.bounds.max.x && e.pos.z >= f.bounds.min.z && e.pos.z <= f.bounds.max.z);
+    const stands = FORT_ROUTES.map((R) => R.post).filter((p, i, all) => all.findIndex((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.5) === i);
+    if (archers.length !== 0 && (archers.length !== stands.length || !stands.every((p) => archers.some((e) => Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < 0.5)))) out.push(`${at}: ${archers.length} archers inside — none, or one on each of the ${stands.length} posts`);
+    const posts = stands.map((p) => ({ pos: { x: p.x, y: y + p.top, z: p.z } }));
     if (posts.length !== 3) out.push(`${at}: ${posts.length} archer posts (3)`);
     else {
       const c = f.courtyard;
@@ -169,9 +223,12 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
     const at = `arena ${A.stop} (${f.name})`;
     // --- the largest clear circle on the floor (1 m grid of centres; nothing body-high within the radius, inside the floor)
     const blockers = solidsIn(phys, c.min.x, c.min.z, c.max.x, c.max.z, y + 0.1, y + 1.9);
+    // (centres on a 0.25 m WORLD lattice: a 1 m grid stepped from the box's corner measured a different floor whenever the
+    // box moved — 6.6 m on the fort's ±14.4 court whose true largest clear circle is 7.1 m)
     let best = 0;
-    for (let x = c.min.x; x <= c.max.x; x += 1)
-      for (let z = c.min.z; z <= c.max.z; z += 1) {
+    const q = 0.25;
+    for (let x = Math.ceil(c.min.x / q) * q; x <= c.max.x + 1e-9; x += q)
+      for (let z = Math.ceil(c.min.z / q) * q; z <= c.max.z + 1e-9; z += q) {
         let r = Math.min(x - c.min.x, c.max.x - x, z - c.min.z, c.max.z - z);
         for (const s of blockers) r = Math.min(r, Math.hypot(Math.max(s.box.min.x - x, 0, x - s.box.max.x), Math.max(s.box.min.z - z, 0, z - s.box.max.z)));
         best = Math.max(best, r);
@@ -607,7 +664,7 @@ export function waterZoneProblems(level: Level, phys: PhysicsWorld): string[] {
   for (const p of level.paths ?? []) for (const q of p.points) pts.push({ x: q.x, z: q.z, what: `path '${p.id}'` });
   for (const s of level.solids) if (s.tag === 'bridge' || s.tag === 'stepping-stone' || s.tag === 'ford-paving') pts.push({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, what: `crossing ${s.tag} ${s.id}` });
   for (const c of level.checkpoints) pts.push({ x: c.pos.x, z: c.pos.z, what: `checkpoint ${c.id}` });
-  const P = ASCENT.pond;
+  const P = VL.pond;
   for (const r of level.rivers) {
     // a river's mouth: its end point nearest the pond's shore, when it lies within 2 m of the shore
     for (const e of [r.points[0], r.points[r.points.length - 1]]) {
@@ -616,7 +673,7 @@ export function waterZoneProblems(level: Level, phys: PhysicsWorld): string[] {
     }
   }
   const falls = withFalls(level).falls ?? [];
-  const S = ASCENT.stops.find((st) => st.kind === 'spawn');
+  const S = VL.stops.find((st) => st.kind === 'spawn');
   for (const z of deep) {
     const at = `deepWater zone ${z.id} '${z.tag ?? ''}'`;
     // (a)
@@ -731,7 +788,7 @@ export function boundaryZoneProblems(level: Level, phys: PhysicsWorld): string[]
 /** A river reaches the pond AT its shore: no point of any other water record lies inside the pond's outline by more than
  *  0.5 m (the user's seam: the last reach drawn as a sheet across the pond). */
 export function pondMouthProblems(level: Level): string[] {
-  const P = ASCENT.pond;
+  const P = VL.pond;
   const inside = (x: number, z: number) => (1 - Math.hypot((x - P.centre[0]) / P.rx, (z - P.centre[1]) / P.rz)) * Math.min(P.rx, P.rz);
   const out: string[] = [];
   level.rivers.forEach((r, i) => {
@@ -912,7 +969,7 @@ export function legProblems(level: Level): { problems: string[]; table: Record<s
   let bad = 0;
   // (the slope forest is planted by the terrain coder's leg rule — the legs end at each boss arena's north edge — so it
   // is checked by that rule)
-  const legEnds = ASCENT.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q);
+  const legEnds = VL.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q);
   const legByZ = (z: number) => LEGS[Math.min(LEGS.length - 1, legEnds.filter((e) => z > e).length)];
   for (const d of level.decor) {
     if (!TREES.has(d.kind)) continue;
@@ -1003,7 +1060,7 @@ function spawnProblems(level: Level, phys: PhysicsWorld): string[] {
   for (const d of level.decor) if (d.kind === 'campfire' && d.tag !== 'brazier' && phys.waterAt(d.pos.x, d.pos.z)) out.push(`decor ${d.id} (campfire) at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}): a fire on water`);
   // no hazard zone on or within 3 m of the main path
   const hz = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
-  for (const path of ASCENT.paths)
+  for (const path of VL.paths)
     for (let k = 1; k < path.points.length; k++) {
       const [ax, ay, az] = path.points[k - 1];
       const [bx, by, bz] = path.points[k];
@@ -1043,7 +1100,7 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
     if (!f || A.roofed || !f.seal?.length) continue;
     const seal = f.seal[f.seal.length - 1];
     const at = `arena ${A.stop}`;
-    const pad = stop(A.stop).pad!;
+    const pad = stop(A.stop, VL).pad!;
     const probes = beyondSeal(seal);
     const xs = [pad.x0, pad.x1, seal.min.x, seal.max.x, ...probes.map((p) => p.x)];
     const zs = [pad.z0, pad.z1, seal.min.z, seal.max.z, ...probes.map((p) => p.z)];
@@ -1173,7 +1230,7 @@ export function ascentOrder(level: Level): { problems: string[]; stages: OrderSt
   if (hit) return hit;
   const sealed = level.forts.filter((f) => f.seal?.length);
   const seals = sealed.flatMap((f) => f.seal!);
-  const B = ASCENT.bounds;
+  const B = VL.bounds;
   const dom = { x0: B.x0, z0: B.z0, x1: B.x1, z1: B.z1 };
   const problems: string[] = [];
   const stages: OrderStage[] = [];
@@ -1442,14 +1499,24 @@ export function roofProblems(level: Level): string[] {
 
 /** `order: false` skips the whole-map order check (seconds per level: the mutation tests of other rules skip it; its own
  *  always-on test and the clean-validation test run it). */
-export function validateAscent(level: Level, options: ValidateOptions & { order?: boolean } = {}): string[] {
-  const { order = true, ...opts } = options;
+export function validateAscent(level: Level, options: ValidateOptions & { order?: boolean; layout?: AscentLayout } = {}): string[] {
+  const prev = VL;
+  VL = options.layout ?? ASCENT;
+  try {
+    return validateOn(level, options);
+  } finally {
+    VL = prev;
+  }
+}
+function validateOn(level: Level, options: ValidateOptions & { order?: boolean; layout?: AscentLayout }): string[] {
+  const { order = true, layout: _layout, ...opts } = options;
+  void _layout;
   // (squadMin 1: a lone scout is his own encounter — one group per encounter, so alerting him wakes no ambush)
   const out = validateLevel(level, { squadMin: 1, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
+  out.push(...lineProblems(level, phys, VL), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain(VL)), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
@@ -1501,7 +1568,7 @@ export function grovePathProblems(level: Level): string[] {
 export function floodWalk(level: Level, extra: Box3[], start: { x: number; z: number }): (x: number, z: number) => boolean {
   const phys = new PhysicsWorld({ ...level, solids: [...level.solids, ...extra.map((b, i) => ({ id: 90000 + i, box: b, material: 'wood' as const }))] });
   const hazards = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
-  const B = ASCENT.bounds;
+  const B = VL.bounds;
   const W = B.x1 - B.x0 + 1;
   const key = (x: number, z: number) => (z - B.z0) * W + (x - B.x0);
   const seen = new Map<number, number>(); // key → support y
@@ -1545,7 +1612,7 @@ export function ascentSealProblems(level: Level): string[] {
   const out: string[] = [];
   const next: Record<number, string> = { 1: 'stairs', 2: 'gates', 3: 'gate' };
   const nextAt = (id: string): { x: number; z: number } => {
-    const s = stop(id);
+    const s = stop(id, VL);
     return { x: s.centre[0], z: s.centre[1] };
   };
   for (const f of level.forts) {

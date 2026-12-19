@@ -46,6 +46,29 @@ export class Encounters {
   private eye = new T.Vector3(); private right = new T.Vector3(); private up = new T.Vector3();
   private axis = new T.Vector3(); private side = new T.Vector3(); private cross = new T.Vector3();
   private p = new T.Vector3(); private center = new T.Vector3(); private w = new T.Vector3();
+  /** Live enemy tells this frame (their bodies' centres and half-heights): area flames fade where they would cover one. */
+  readonly tells = Array.from({ length: 8 }, () => new T.Vector3());
+  readonly tellSize = new Float32Array(8);
+  tellCount = 0;
+  private ndc = new T.Vector3(); private ndcTell = new T.Vector3(); private edge = new T.Vector3();
+  /** How much of a camera-facing puff at `p` (`size` across) may show: dimmed where it stands in front of a live enemy
+   *  tell on screen, so a big burst never hides an attack about to land. */
+  private clearOfTells(p: T.Vector3, size: number) {
+    if (!this.tellCount) return 1;
+    const a = this.ndc.copy(p).project(this.camera), ra = this.radiusOnScreen(p, size * 0.5, a);
+    for (let i = 0; i < this.tellCount; i++) {
+      const tell = this.tells[i], b = this.ndcTell.copy(tell).project(this.camera);
+      if (a.z >= b.z) continue; // behind the tell
+      const rb = this.radiusOnScreen(tell, this.tellSize[i], b);
+      if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (ra + rb) ** 2) return 0.15;
+    }
+    return 1;
+  }
+  /** A world radius at `p` in NDC units (vertical), given p's NDC `at`. */
+  private radiusOnScreen(p: T.Vector3, r: number, at: T.Vector3) {
+    const e = this.edge.copy(p).addScaledVector(this.up, r).project(this.camera);
+    return Math.abs(e.y - at.y);
+  }
   private scale = new T.Vector3(); private m = new T.Matrix4(); private t = 0;
   private q = new T.Quaternion(); private rot = new T.Quaternion();
   private spine = Array.from({ length: 16 }, () => new T.Vector3());
@@ -768,7 +791,19 @@ export class Encounters {
   /** The enraged King: broad vermilion bristles flaring up and out from beyond his shoulders, behind
    * him, each over a darker ink underlay so it reads against bright ground and sky. A few big strokes,
    * not mist, and none over his head or face, so his red eyes and his tells stay clear. */
-  rage(pos: Vec3, height: number) {
+  /** Whether a rage stroke at `at` (centre) and `reach` (half its length) would cross a weapon: within reach + 0.35 m
+   *  of the blade segment when one is given, or on the weapon side (`clear`, a world direction) during a windup. */
+  private onWeapon(at: T.Vector3, reach: number, center: T.Vector3, blade?: { grip: Vec3; tip: Vec3 } | null, clear?: T.Vector3 | null) {
+    if (clear && (at.x - center.x) * clear.x + (at.z - center.z) * clear.z > 0) return true;
+    if (!blade) return false;
+    const ax = blade.tip.x - blade.grip.x, ay = blade.tip.y - blade.grip.y, az = blade.tip.z - blade.grip.z;
+    const len2 = ax * ax + ay * ay + az * az || 1;
+    const k = unit(((at.x - blade.grip.x) * ax + (at.y - blade.grip.y) * ay + (at.z - blade.grip.z) * az) / len2);
+    const dx = at.x - blade.grip.x - ax * k, dy = at.y - blade.grip.y - ay * k, dz = at.z - blade.grip.z - az * k;
+    return dx * dx + dy * dy + dz * dz < (reach + 0.35) ** 2;
+  }
+  /** `blade` / `clear`: keep every stroke off his sword (the Shogun's borrowed rage); the Bandit King passes neither. */
+  rage(pos: Vec3, height: number, blade?: { grip: Vec3; tip: Vec3 } | null, clear?: T.Vector3 | null) {
     const p = this.center.copy(pos).addScaledVector(this.eye, -0.45);
     p.y += height * 0.6;
     if (this.depth(p) < 0.85) return;
@@ -784,8 +819,26 @@ export class Encounters {
       const out = height * (0.36 + 0.05 * rank) + length * 0.5 * Math.abs(Math.cos(lean));
       this.p.copy(p).addScaledVector(this.right, side * out);
       this.p.y += height * (-0.14 + 0.24 * rank) + length * 0.5 * Math.sin(lean) + 0.03 * height * Math.sin(t * 9 + i);
+      if ((blade || clear) && this.onWeapon(this.p, length * 0.5, p, blade, clear)) continue;
       this.brush(this.p, Stamp.Brush, length * 1.08, width * 1.35, lean, ink, 0.55 * flare);
       this.brush(this.p, Stamp.Brush, length, width, lean, vermilion, 0.95 * flare);
+    }
+  }
+  /** The Shogun's borrowed rage streaming off him: red ink strokes rising from his body and thinning out above his head,
+   *  each on its own cycle, all set behind his silhouette (the body in front hides them) and kept off his sword. */
+  rageStream(pos: Vec3, height: number, blade?: { grip: Vec3; tip: Vec3 } | null, clear?: T.Vector3 | null) {
+    const c = this.center.copy(pos).addScaledVector(this.eye, -0.5);
+    if (this.depth(c) < 0.85) return;
+    const t = this.t;
+    for (let i = 0; i < 10; i++) {
+      const u = (t * (0.7 + 0.13 * ((i * 5) % 4)) + i * 0.317) % 1; // its own climb, 0 at the waist … 1 gone above him
+      const side = ((i * 7) % 10) / 10 * 2 - 1; // spread across his width
+      const length = height * (0.16 + 0.12 * (1 - u)), width = height * 0.05 * (1 - 0.6 * u);
+      this.p.copy(c).addScaledVector(this.right, side * height * 0.24);
+      this.p.y += height * (0.35 + 0.95 * u) + 0.04 * height * Math.sin(t * 5 + i);
+      if (this.onWeapon(this.p, length * 0.5, c, blade, clear)) continue;
+      const fade = unit(5 * u) * (1 - u);
+      this.brush(this.p, Stamp.Brush, length, width, Math.PI / 2 + 0.12 * side, vermilion, 0.9 * fade);
     }
   }
   /** The Empress's release: a short flame-ink flick from her palm to where her bolts actually start, drawn out
@@ -845,27 +898,33 @@ export class Encounters {
     }
   }
   /** An airborne pressure front and radially thrown flames, not a fire patch. */
-  burst(pos: Vec3, r: number, t: number, mask: BurstMask) {
+  /** `level` 1–3: a charged bolt's burst is heavier — bolder, darker rings and more, taller flames (level 3 adds an
+   *  outer ink ring); every mark still only over hittable cells. */
+  burst(pos: Vec3, r: number, t: number, mask: BurstMask, level = 1) {
     // The player's Ink Fire burst, in his own colours (ink, his scarf's red, an ember hairline), and honest: every
     // ring arc, flame and the central flash is drawn only over cells of `mask` (sector × radius) where the burst
     // can hit a body, filled once at the burst from combat's own rule; gaps stay gaps.
     const spread = 1 - (1 - t) ** 4, alpha = unit(1.65 * (1 - t));
     const p = this.center.copy(pos); p.y += 0.09;
     const front = Math.max(0.15, (r - 0.06) * spread) / swell(0.18);
-    this.maskRing(p, front, t * 2, -0.18, ink, alpha, 0.19, mask);
-    this.maskRing(p, front * 0.98, t, 0.11, scarlet, alpha, 0.24, mask);
-    this.maskRing(p, front, t, 0.04, ember, alpha, 0.26, mask);
+    const heavy = 1 + 0.35 * (level - 1), size = r / 3.5;
+    this.maskRing(p, front, t * 2, -0.18 * heavy, ink, alpha, 0.19 * heavy, mask);
+    this.maskRing(p, front * 0.98, t, 0.11 * heavy, scarlet, alpha, 0.24 * heavy, mask);
+    this.maskRing(p, front, t, 0.04 * heavy, ember, alpha, 0.26 * heavy, mask);
+    if (level >= 3) this.maskRing(p, front * 0.86, t * 3, -0.24, ink, alpha * 0.9, 0.42, mask);
     // The flash at its heart: only if the cells all round the centre are hittable out to its quad's corners
     // (half-diagonal 1.38 × `heart`).
-    let heart = 1.6;
+    let heart = 1.6 * size * (0.85 + 0.15 * level);
     while (heart > 0.15 && !mask.clearSpan(0, Math.PI, 0, heart * 1.38)) heart -= mask.dr / 1.38;
     if (heart > 0.15) {
-      this.brush(p, Stamp.Mist, heart * 2, heart * 1.9, t, smoke, alpha * 0.8);
-      this.brush(p, Stamp.Star, heart * 1.6, heart * 1.2, t, ember, unit(1.35 - 3 * t));
+      const clear = level >= 2 ? this.clearOfTells(p, heart * 2) : 1;
+      this.brush(p, Stamp.Mist, heart * 2, heart * 1.9, t, smoke, alpha * 0.8 * clear);
+      this.brush(p, Stamp.Star, heart * 1.6, heart * 1.2, t, ember, unit(1.35 - 3 * t) * clear);
     }
-    for (let i = 0; i < 21; i++) {
+    for (let i = 0, flames = 21 + 9 * (level - 1); i < flames; i++) {
       const angle = i * 2.39996, d = front * (0.62 + Math.cos(i * 11) * 0.23);
-      let h = (1 - t) * (1.28 + Math.cos(6 + i * 7) * 0.51) + 0.32;
+      // Charged flames run wider, not much taller (a level-3 burst must not wall off the fight behind it).
+      let h = ((1 - t) * (1.28 + Math.cos(6 + i * 7) * 0.51) + 0.32) * Math.min(1.1, Math.sqrt(size)) * (0.95 + 0.05 * level);
       this.p.copy(p); this.p.x += d * Math.cos(angle); this.p.z -= d * Math.sin(angle);
       this.p.y += 0.24 * h + t * Math.cos(i * 3);
       // A flame is a camera-facing puff about h across: it shrinks to fit inside hittable cells, or is left out.
@@ -873,9 +932,10 @@ export class Encounters {
       const rho = h * 0.75, fit = mask.fit(theta, rc, rho) / rho;
       if (fit < 0.3) continue;
       h *= fit;
-      this.brush(this.p, Stamp.Mist, h, h, angle, smoke, alpha);
-      this.brush(this.p, Stamp.Rise, h * 0.8, h, -0.9 * Math.sin(angle), i % 3 ? scarlet : ink, alpha);
-      this.brush(this.p, Stamp.Rise, h * 0.4, h * 0.55, -0.9 * Math.sin(angle), ember, alpha);
+      const clear = level >= 2 ? this.clearOfTells(this.p, h) : 1, a = alpha * clear;
+      this.brush(this.p, Stamp.Mist, h, h, angle, smoke, a);
+      this.brush(this.p, Stamp.Rise, h * 0.8, h, -0.9 * Math.sin(angle), i % 3 ? scarlet : ink, a);
+      this.brush(this.p, Stamp.Rise, h * 0.4, h * 0.55, -0.9 * Math.sin(angle), ember, a);
     }
   }
   /** A flat ring (basis X, up × X) at radius `r`, drawn only over sectors whose cells cover its whole rendered

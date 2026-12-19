@@ -151,7 +151,7 @@ it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hyb
   expect(draw(view)).not.toMatch(/click|assassinate|locked|\bR\b/i);
   view.prompt = null; view.affordances = ['attack', 'charge', 'throw', 'fire'];
   bus.emit('abilityUnlocked', { id: 'fire', pos: v3() });
-  expect(draw(view)).toContain('Fire    ·    Tap');
+  expect(draw(view)).toContain('Dragon’s Breath    ·    Tap');
   expect(draw(view)).not.toMatch(/click|hold to charge|\b[ER]\b/i);
   view.paused = true;
   expect(draw(view)).toContain('Phase · defeat the Hollow Ronin');
@@ -288,4 +288,65 @@ it('hides the shuriken mark just outside the viewport too (inside the projector�
   };
   expect(pips(-4.03, 300)).toBe(0); expect(pips(1124, 300)).toBe(0); expect(pips(500, -2)).toBe(0); expect(pips(500, 633)).toBe(0);
   expect(pips(4, 300)).toBe(1); expect(pips(1116, 626)).toBe(1);
+});
+
+it('keeps both Shogun stages left of the portrait touch buttons and announces the break, not Phase III', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 0, shurikenMax: 0, charge: 0,
+    boss: { name: 'The Shogun', hp: 120, maxHp: 340, id: 'shogun', stage: 1 },
+    hidden: false, prompt: null, paused: false, dead: false, lockOn: null };
+  const translate = vi.fn(), fillText = vi.fn(), fillRect = vi.fn();
+  const c = new Proxy({ translate, fillText, fillRect, globalAlpha: 1 }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  function portrait() {
+    fillText.mockClear(); translate.mockClear(); fillRect.mockClear();
+    hud.update(0.016, view); hud.draw(c, 390, 844, 0, vi.fn());
+    const [center] = translate.mock.calls.find(([, y]) => y === 844 - 39)!;
+    const bars = fillRect.mock.calls.filter(([, y, , h]) => y === -6 && h === 13);
+    expect(bars).toHaveLength(2);
+    const half = (bars[1][0] + bars[1][2]) / 2;
+    expect(center - half - 10).toBeGreaterThan(0);
+    expect(center + half + 10).toBeLessThan(250); // left edge of Lock On at 390×844
+    return fillText.mock.calls.map(([text]) => text);
+  }
+  bus.emit('bossEngaged', { enemyId: 4, name: 'The Shogun', fortId: 4, boss: 'shogun' });
+  portrait();
+  bus.emit('bossPhase', { enemyId: 4, boss: 'shogun', phase: 3, fortId: 4 });
+  view.boss = { ...view.boss!, stage: 2, hp: 340 };
+  const labels = portrait();
+  expect(labels).toContain('Armour Broken'); expect(labels).not.toContain('Phase III');
+});
+
+it('draws two bars for a two-stage boss: the armour drains, then cracks as the second brushes in; others keep one', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 0, shurikenMax: 0, charge: 0,
+    boss: { name: 'The Shogun', hp: 120, maxHp: 340, id: 'shogun', stage: 1 },
+    hidden: false, prompt: null, paused: false, dead: false, lockOn: null };
+  const fillRect = vi.fn(), stroke = vi.fn();
+  const c = new Proxy({ fillRect, stroke, globalAlpha: 1 }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const span = 560, seg = (span - 14) / 2;
+  const draw = (dt: number) => { fillRect.mockClear(); stroke.mockClear(); hud.update(dt, view); hud.draw(c, 1280, 720, 0, vi.fn()); };
+  draw(0.1);
+  // Two ink troughs, the armour filled to its pool, the stage to come shown full but held back.
+  expect(fillRect).toHaveBeenCalledWith(0, -6, seg, 13); expect(fillRect).toHaveBeenCalledWith(seg + 14, -6, seg, 13);
+  expect(fillRect).toHaveBeenCalledWith(0, -4, seg * 120 / 340, 9);
+  expect(fillRect).toHaveBeenCalledWith(seg + 14, -4, seg, 9);
+  // The break: stage 2 at full; the armour bar cracks (fracture strokes) and the new bar brushes in, then drains.
+  view.boss = { ...view.boss!, hp: 340, stage: 2 };
+  draw(0.016);
+  expect(fillRect).not.toHaveBeenCalledWith(0, -4, expect.any(Number), 9);
+  const growing = fillRect.mock.calls.filter(([x, y, , h]) => x === seg + 14 && y === -4 && h === 9).map(a => a[2] as number);
+  expect(growing[0]).toBeLessThan(seg * 0.2);
+  draw(1.5);
+  expect(stroke.mock.calls.length).toBeGreaterThanOrEqual(11);
+  expect(fillRect).toHaveBeenCalledWith(seg + 14, -4, seg, 9);
+  view.boss = { ...view.boss!, hp: 170 }; draw(0.016);
+  expect(fillRect).toHaveBeenCalledWith(seg + 14, -4, seg / 2, 9);
+  // A single-stage boss keeps its one bar.
+  view.boss = { name: 'The Bandit King', hp: 50, maxHp: 100, id: 'banditKing' }; draw(0.016);
+  expect(fillRect).toHaveBeenCalledWith(0, -6, span, 13);
+  expect(fillRect).not.toHaveBeenCalledWith(seg + 14, -6, seg, 13);
 });
