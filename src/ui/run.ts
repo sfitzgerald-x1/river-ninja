@@ -11,6 +11,13 @@ const roman = ['I', 'II', 'III', 'IV'];
 export const powers = {
   berserk: ['X', 'Berserk'], fire: ['R', 'Fire'], phase: ['F', 'Phase'],
 } as const satisfies Record<AbilityId, readonly [string, string]>;
+/** How each power is won (the bell after its boss). */
+export const earnedFrom = {
+  berserk: 'defeat the Bandit King', fire: 'defeat the Dragon Empress', phase: 'defeat the Hollow Ronin',
+} as const satisfies Record<AbilityId, string>;
+const lockedCue = ABILITY_ORDER.map(id => `Locked · ${earnedFrom[id]}`);
+/** Seconds the locked cue shows, and the least gap between two for the same power. */
+export const LOCKED_CUE = 1.5, LOCKED_GAP = 1.2;
 const instructions = ['Invincible for 5 seconds · 30 s cooldown', 'Blast foes back · 3 charges', 'Move to teleport (½) · Stand still to vanish for 5 s (full)'];
 const pad = (v: number) => String(v).padStart(2, '0');
 export function clock(seconds: number, precise = false) {
@@ -126,7 +133,17 @@ export class RunInk {
   private tick = -1;
   private label = '';
   private deaths?: number; private deathLabel?: string;
-  clear() { this.age = Infinity; this.introActor = undefined; }
+  clear() { this.age = Infinity; this.introActor = undefined; this.lockAge = Infinity; }
+  /** Locked-power cue: shown under that power's dial; a repeat press of the same key within LOCKED_GAP is ignored. */
+  private lockAge = Infinity; private lockIndex = 0; private now = 0;
+  private lockAt = [-Infinity, -Infinity, -Infinity];
+  locked(id: AbilityId) {
+    const i = ABILITY_ORDER.indexOf(id);
+    if (i < 0 || this.now - this.lockAt[i] < LOCKED_GAP) return;
+    this.lockAt[i] = this.now; this.lockIndex = i; this.lockAge = 0;
+  }
+  /** Study/test: the locked cue showing now, if any. */
+  get lockedCue() { return this.lockAge < LOCKED_CUE ? lockedCue[this.lockIndex] : undefined; }
   introduce(index: number, name: string, actor: number) {
     this.age = 0; this.index = index; this.boss = name; this.introActor = actor;
   }
@@ -134,7 +151,7 @@ export class RunInk {
   unlock(index: number) {
     this.age = 0; this.index = index; this.boss = ''; this.introActor = undefined;
   }
-  update(dt: number) { this.age += dt; }
+  update(dt: number) { this.age += dt; this.lockAge += dt; this.now += dt; }
   draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, abilities?: readonly AbilityView[], hidden = false, deaths?: number) {
     if (elapsed !== undefined) {
       const tick = Math.floor(elapsed);
@@ -148,6 +165,15 @@ export class RunInk {
       for (const skill of abilities) {
         const i = ABILITY_ORDER.indexOf(skill.id);
         c.save(); c.translate(54 * i, 0); slot(c, i, skill); c.restore();
+      }
+      if (this.lockAge < LOCKED_CUE) {
+        // Brushed in under the pressed power's dial, fading out over its last third.
+        const k = this.lockAge, alpha = Math.min(1, k / 0.12) * (1 - clamp((k - LOCKED_CUE * 0.66) / (LOCKED_CUE * 0.34), 0, 1));
+        c.save(); c.globalAlpha *= alpha; c.translate(54 * this.lockIndex - 20, 38);
+        c.save(); c.translate(-8, -6); streak(c, 252, 9, P.paper, 92 + this.lockIndex); c.restore();
+        c.font = `italic bold 15px ${type}`; c.textAlign = 'left'; c.fillStyle = P.enemyRedDark;
+        c.fillText(lockedCue[this.lockIndex], 0, 0, 240);
+        c.restore();
       }
       c.restore();
     }

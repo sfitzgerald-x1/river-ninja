@@ -36,7 +36,7 @@ export function aimedAt(from: Actor, target: Actor, down: Action[] = [], pressed
   return i;
 }
 
-export type RoninBot = 'spam' | 'aimed' | 'decent' | 'skilled' | 'second' | 'kiter' | 'kiterNoDodge' | 'percher' | 'percherFire';
+export type RoninBot = 'spam' | 'aimed' | 'decent' | 'skilled' | 'second' | 'kiter' | 'kiterNoDodge' | 'percher' | 'percherFire' | 'berserkRush' | 'invisStander';
 export interface RoninFight {
   won: boolean;
   died: boolean;
@@ -66,17 +66,18 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
   const p = w.player as unknown as Player;
   const r = w.ronin;
   // the abilities a real run has at his fight: Berserk and Fire (granted the way the shrine bells do)
-  const withAbilities = !!opts.abilities || kind === 'percherFire';
+  const withAbilities = !!opts.abilities || kind === 'percherFire' || kind === 'berserkRush' || kind === 'invisStander';
   if (withAbilities) {
     const combat = (p as unknown as { combat: { grantAbility?(id: AbilityId): void } }).combat;
     if (kind !== 'percherFire') combat.grantAbility?.('berserk');
     combat.grantAbility?.('fire');
+    if (kind === 'invisStander') combat.grantAbility?.('phase'); // (abilities v2: the still Phase it stands in)
   }
   w.step();
   engage(w);
   for (const ph of w.phantoms) ph.notice(w.ctx(), { ...p.pos }, 'group');
   const delay = (seed % 4) * DT; // the seeded 0–3 frames
-  const decentBot = kind === 'decent';
+  const decentBot = kind === 'decent' || kind === 'invisStander';
   const tells: { t: number; kind: string; dur: number; enemy: number; miss: boolean; react: number }[] = [];
   type Plan = { src: string; P: number; W: number; err: number; missed: boolean; commit?: boolean; started?: number };
   const plans: Plan[] = [];
@@ -178,6 +179,24 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
     n++;
     const now = w.sim.time;
     if (kind === 'percher') return r.alive() && n % 30 === 0 ? aimedAt(p, r, [], ['throw']) : aimedAt(p, r, []);
+    if (kind === 'berserkRush' && r.alive()) {
+      // (abilities v2) opens every Berserk window — doubled attack rate — with mashing at him, backs off otherwise
+      const d = distXZ(p.pos, r.pos);
+      const go: Action[] = d > 1.8 ? ['forward', 'sprint'] : [];
+      if ((p.hud().abilities?.find((a) => a.id === 'berserk')?.active ?? 0) > 0) return n % 7 === 0 ? aimedAt(p, r, go, ['attack']) : aimedAt(p, r, go);
+      if (ab('berserk') && d < 5) return aimedAt(p, r, [], ['ability1']);
+      if (ab('berserk')) return aimedAt(p, r, ['forward', 'sprint']);
+      return aimedAt(p, r, d < 8 ? ['back'] : []);
+    }
+    if (kind === 'invisStander' && r.alive()) {
+      // (abilities v2) the decent reader, but whenever the still Phase is ready and he is not attacking it goes invisible where
+      // it stands, holds still, and attacks OUT of it the moment he is within its sword's reach outside a tell or a strike
+      const d = distXZ(p.pos, r.pos);
+      const still = (p.hud().abilities?.find((a) => a.id === 'phase')?.active ?? 0) > 0;
+      const s0 = r.debug().state;
+      if (still) return d <= COMBAT.swipes[0].radius + RONIN.radius && (s0 === 'idle' || s0 === 'recover' || s0 === 'stagger' || s0 === 'return') ? aimedAt(p, r, [], ['attack']) : aimedAt(p, r, []);
+      if ((ab('phase')?.charges ?? 0) >= 1 && (s0 === 'idle' || s0 === 'recover') && d > 3 && d < 10) return aimedAt(p, r, [], ['ability3']);
+    }
     if (kind === 'percherFire') {
       // the perch camper with FIRE: every charge (and a shuriken every 0.5 s) from the pillar he cannot reach
       if (r.alive() && ab('fire') && now - lastFire > ABILITY.fire.cooldown + 0.05) {

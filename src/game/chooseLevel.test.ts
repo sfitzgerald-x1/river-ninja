@@ -15,3 +15,17 @@ describe('chooseLevel', () => {
     expect(t.spawns.player).not.toEqual(a.spawns.player);
   }, 60_000);
 });
+
+import { debugBossHp } from './registry';
+import { isPractice } from './runSave';
+
+describe('?bosshp test flag', () => {
+  it('parses a positive whole number, ignores anything else, and marks the run as practice', () => {
+    expect(debugBossHp('?bosshp=1')).toBe(1);
+    expect(debugBossHp('?at=arena1&bosshp=12.7')).toBe(12);
+    expect(debugBossHp('')).toBeUndefined();
+    expect(debugBossHp('?bosshp=0')).toBeUndefined();
+    expect(debugBossHp('?bosshp=abc')).toBeUndefined();
+    expect(isPractice(new URLSearchParams('?bosshp=1'))).toBe(true);
+  });
+});
