@@ -182,6 +182,8 @@ export const LOCAL = {
   /** Thin round stems (bamboo) deflect: radius (m) up to which a cylinder is a stem, the dead-centre band (m) that
    *  may still stop the body, and the share of speed kept sliding around it. */
   thinStemRadius: 0.3,
+  /** NOTREE: the outward speed (m/s) that slides a body off a tree trunk's top (it is not a standing place). */
+  treeTopShove: 3,
   stemDeadCentre: 0.08,
   stemKeep: 0.97,
   /** …a dead-centre hit slips past at this share of speed (a bump, not a stop). */
@@ -247,6 +249,11 @@ const isSlideAttack = (d: MotorDirective): boolean => d.anim?.anim === 'slideAtt
 const HEAD_ON_COS = Math.cos(LOCAL.climbHeadOnDeg * (Math.PI / 180)) - 1e-9;
 
 type JumpKind = GameEvents['jump']['kind'];
+
+/** NOTREE (user: "Drop tree climbing: trees are scenery you collide with at the base"): a solid tagged 'trunk' is
+ *  collision only — no climb, ledge grab, mantle, vault, wall run, cling or wall jump; it deflects like a stem; its
+ *  top is not a standing place. */
+const isTree = (s: Solid | null | undefined): boolean => s?.tag === 'trunk';
 
 export interface Ledge {
   top: number;
@@ -3079,8 +3086,10 @@ export class Motor implements MotorView {
     return f.hi - f.lo < 2 * BODY_R + 0.1;
   }
 
-  /** A THIN round stem (bamboo canes, posts): a cylinder of radius ≤ thinStemRadius that is not climbable. */
+  /** A THIN round stem (bamboo canes, posts): a cylinder of radius ≤ thinStemRadius that is not climbable — and ANY
+   *  tree trunk (NOTREE, user: "trees are scenery you collide with at the base"): collision only, it deflects. */
   private thinStem(s: Solid | null): boolean {
+    if (isTree(s)) return true;
     if (!s || s.shape !== 'cylinder' || s.climbable) return false;
     return Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2 <= LOCAL.thinStemRadius + 1e-9;
   }
@@ -3157,10 +3166,11 @@ export class Motor implements MotorView {
 
   /** A climbable solid right in front of the body's centre line (± 0.1 m along the face). */
   private climbableAtCentre(n: Vec3): boolean {
+    // (NOTREE: a tree trunk is never climbed — see climbableFace)
     const cx = this.pos.x - n.x * (BODY_R + 0.05);
     const cz = this.pos.z - n.z * (BODY_R + 0.05);
     const probe: Box3 = { min: { x: cx - 0.1, y: this.pos.y + 0.3, z: cz - 0.1 }, max: { x: cx + 0.1, y: this.pos.y + this.height - 0.2, z: cz + 0.1 } };
-    return this.ctx.physics.querySolids(probe).some((o) => o.climbable);
+    return this.ctx.physics.querySolids(probe).some((o) => o.climbable && !isTree(o));
   }
 
   /** A vine strand the body's front overlaps at all (no sideways inset), facing −n. */
@@ -3413,6 +3423,7 @@ export class Motor implements MotorView {
     const top = this.faceTop(n);
     const solidsAhead = ph.querySolids(this.aheadBox(n, 0.05, this.pos.y + 0.05, top - 0.01));
     if (!solidsAhead.length) return false;
+    if (solidsAhead.some(isTree)) return false; // (NOTREE: a trunk is never a vault obstacle)
     const ax = Math.abs(fwd.x) > 0.5 ? 'x' : 'z';
     const s = ax === 'x' ? fwd.x : fwd.z;
     const face = this.pos[ax] + s * BODY_R;
@@ -3508,8 +3519,8 @@ export class Motor implements MotorView {
     const b = this.bounds();
     const y0 = b.min.y + 0.2;
     const y1 = b.max.y - 0.1;
-    if (solid?.climbable && boxesOverlap(this.aheadBox(n, 0.08, y0, y1, false), solid.box)) return true;
-    return this.ctx.physics.querySolids(this.aheadBox(n, 0.08, y0, y1)).some((o) => o.climbable);
+    if (solid?.climbable && !isTree(solid) && boxesOverlap(this.aheadBox(n, 0.08, y0, y1, false), solid.box)) return true;
+    return this.ctx.physics.querySolids(this.aheadBox(n, 0.08, y0, y1)).some((o) => o.climbable && !isTree(o));
   }
 
   private inClimbZone(): boolean {
@@ -4657,6 +4668,28 @@ export class Motor implements MotorView {
         this.steepN = { ...c.groundNormal };
       } else c.grounded = true;
     }
+    if (c.grounded && isTree(c.groundSolid)) {
+      // NOTREE: a tree trunk's TOP is not a standing place (never a launch 1.8 m up beside every tree): he is not grounded
+      // on it and slides off it, outward from its axis
+      const b = c.groundSolid!.box;
+      let dx = this.pos.x - (b.min.x + b.max.x) / 2;
+      let dz = this.pos.z - (b.min.z + b.max.z) / 2;
+      let d = Math.hypot(dx, dz);
+      if (d < 1e-3) {
+        const f = forwardFromYaw(this.yaw);
+        dx = f.x;
+        dz = f.z;
+        d = 1;
+      }
+      const out = (this.vel.x * dx + this.vel.z * dz) / d;
+      if (out < LOCAL.treeTopShove) {
+        this.vel.x += (dx / d) * (LOCAL.treeTopShove - out);
+        this.vel.z += (dz / d) * (LOCAL.treeTopShove - out);
+      }
+      c.grounded = false;
+      c.groundSolid = null;
+      this.canCoyote = false;
+    }
     this.grounded = c.grounded;
     this.groundSolid = c.grounded ? c.groundSolid : null;
     this.walls = c.walls;
@@ -4817,7 +4850,7 @@ export class Motor implements MotorView {
         max: { x: Math.max(this.pos.x, this.pos.x + fwd.x * reach) + 0.2, y: this.pos.y + 1.5, z: Math.max(this.pos.z, this.pos.z + fwd.z * reach) + 0.2 },
       };
       const moving = air ? sp > 0.5 : true;
-      const face = ph.querySolids(ahead).some((o) => o.climbable && (o.tag !== 'trunk' || o.box.max.y - this.pos.y >= 6) && (o.box.max.y - this.pos.y >= 1.5));
+      const face = ph.querySolids(ahead).some((o) => o.climbable && !isTree(o) && o.box.max.y - this.pos.y >= 1.5);
       if (face && moving) out.push('climb');
     }
     // wallRun: at speed (sprinting on the ground, or airborne) alongside a runnable plain wall within ≈ 1 m
