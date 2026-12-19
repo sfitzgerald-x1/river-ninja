@@ -126,13 +126,12 @@ describe('v4.2 (e): walkable ground with the footprint; the exact drop limit', (
         expect(o.to.y - y0, `${deg}° air ${air}`).toBeLessThan(0.11);
       }
     });
-  for (const [drop, ok] of [[4.0, true], [4.01, false]] as const)
-    it(`from a deck ${drop} m up: ${ok ? 'the full step (an exact safeDrop is allowed)' : 'shortened onto the deck'}`, () => {
+  for (const drop of [4.0, 4.01, 12])
+    it(`from a deck ${drop} m up (v5.1: safeDrop gone): the full step out over the drop`, () => {
       const c = seam();
       const r = rig({ x: 0, y: drop, z: 0 }, { combat: c, level: flatLevel([P(1, -4, -1, -6, 4, drop, 3)]) });
       const o = phase(r, c);
-      if (ok) expect(o.to.z).toBeCloseTo(ABILITY.phase.distance, 2);
-      else expect(o.to.z).toBeLessThan(3.4);
+      expect(o.to.z).toBeCloseTo(ABILITY.phase.distance, 2);
     });
 });
 
