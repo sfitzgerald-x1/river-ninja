@@ -10,7 +10,7 @@ import type { LevelBuilder } from '../builder';
 import { rectXZ } from '../terrain';
 import { platform } from './kit';
 import { channelOf } from './relief';
-import { bossSpawn, deck, DECK_H, DOOR_H, fortRecord, registerArena, softWall, type ArenaFrame, type ArenaInfo, type FortWithLeaves } from './arenaKit';
+import { bossSpawn, deck, DECK_H, DOOR_H, entranceGatehouse, fortRecord, GATEHOUSE_POST, registerArena, softWall, wardsOf, type ArenaFrame, type ArenaInfo, type FortWithLeaves } from './arenaKit';
 
 /** Her court's points as offsets from the pad's (x0, z0) corner (today: the pad is x −37 … −3, z 0 … 30). */
 export const A2 = {
@@ -50,6 +50,8 @@ export const A2 = {
   bell: { u: 25.5, v: 26.6 },
   /** The fort's bounds reach (floor − 1 … decks + 1). */
   extra: { u0: 0, v0: 0, u1: 34, v1: 30 },
+  /** The entrance gatehouse's top over the floor (posts and a lintel over the south gate: the shut door has no top). */
+  gatehouseTop: 12,
 } as const;
 
 export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves {
@@ -103,5 +105,27 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   });
   const north = box3(X(A2.north.u0), y, Z(A2.north.v0), X(A2.north.u1), y + A2.north.h, Z(A2.north.v1));
   const extra = box3(X(A2.extra.u0), y - 1, Z(A2.extra.v0), X(A2.extra.u1), y + DECK_H + 1, Z(A2.extra.v1));
-  return fortRecord(b, 2, "The Dragon Empress's lantern court", court, y, [gate, north], boss.id, gate, [extra], seal ? [seal] : [], { x: X(A2.bell.u), z: Z(A2.bell.v) });
+  // THE ENTRANCE GATEHOUSE (the user: you cannot leave a boss fight): posts either side of the south gate and a lintel to
+  // the floor + 12 — the shut door has no top to stand on
+  const court3 = box3(court.x0, y, court.z0, court.x1, y + 8, court.z1);
+  entranceGatehouse(b, gate, y, y + A2.gatehouseTop, g, court3);
+  const fort: FortWithLeaves = fortRecord(b, 2, "The Dragon Empress's lantern court", court, y, [gate, north], boss.id, gate, [extra], seal ? [seal] : [], { x: X(A2.bell.u), z: Z(A2.bell.v) });
+  // HER WARD (fire; `Fort.wards`): four slabs 0.4 m outside the fort's bounds, the floor − 3 to the floor + 14,
+  // butt-jointed, over the open east side (z 18 … 30, where the channel runs out of her court toward the thousand gates)
+  // and the north exit to leg 3; split round the gatehouse, which closes the door's span to the floor + 12, and round the
+  // vermilion pavilion, whose 15.1 m body closes the north-west itself (no slab runs through it). Each slab reaches 0.5 m
+  // under the lowest ground or water bed along it (`floorAt`: nothing swims or dives under a ward).
+  const house = box3(gate.min.x - GATEHOUSE_POST, y - 1, gate.min.z - 0.4, gate.max.x + GATEHOUSE_POST, y + A2.gatehouseTop, gate.max.z);
+  const pav = R(A2.pavilion);
+  const pavilion = box3(pav.x0, y, pav.z0, pav.x1, y + A2.pavilion.h, pav.z1);
+  fort.wards = wardsOf(fort.bounds, y, [house], (x, z) => b.th(x, z)).flatMap((s) => {
+    // the pavilion closes the slab's span through it (a slab inside a solid would be a box in a box)
+    const through = s.min.z < pavilion.max.z - 1e-6 && s.max.z > pavilion.min.z + 1e-6 && s.min.x < pavilion.max.x - 1e-6 && s.max.x > pavilion.min.x + 1e-6;
+    if (!through) return [s];
+    const out: typeof s[] = [];
+    if (s.min.x < pavilion.min.x - 1e-6) out.push(box3(s.min.x, s.min.y, s.min.z, pavilion.min.x, s.max.y, s.max.z));
+    if (s.max.x > pavilion.max.x + 1e-6) out.push(box3(pavilion.max.x, s.min.y, s.min.z, s.max.x, s.max.y, s.max.z));
+    return out;
+  });
+  return fort;
 }
