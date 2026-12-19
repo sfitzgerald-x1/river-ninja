@@ -651,6 +651,13 @@ export interface CharacterView {
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
   castT?: number;
+  /** With castPattern 'fan' (and 'line'): the yaw (radians, same convention as `yaw`) the volley's centre line will be
+   *  fired along, as it would be if released now (it tracks the target through the charge, fixed at release).
+   *  Absent = renderers use `yaw`. */
+  castAim?: number;
+  /** With castPattern 'fan': horizontal metres from his position to where each bolt meets the floor (or its range if it
+   *  never does). Absent = renderers draw a short direction tell only. */
+  castReach?: number;
   /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
    *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
   summonedBy?: number;
