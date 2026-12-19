@@ -12,7 +12,7 @@ import { arenasOf, classOfSpawn, type ArenaInfo, type FortWithLeaves } from './a
 import { ascentShrineApproaches, GROVES, RELIEF_OF, wetRock } from './build';
 import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop } from './layout';
 import { inCorridor } from './relief';
-import { CUT_WALL_GROUP, reliefFeatures, sheerFaces } from '../relief';
+import { reliefFeatures, sheerFaces } from '../relief';
 import { LINE_TOP_MARGIN, lipReach } from '../airReach';
 import { AIR_REACH_MAX, beyondSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
 import { arenaStartOf, chainOf, quietStartProblem, shrineProblems } from '../shrines';
@@ -1169,14 +1169,8 @@ export function coplanarFaces(level: Level): { a: number; b: number; axis: 'x' |
     }
   return out;
 }
-/** Coplanar pairs that are the terrain coder's (relief.ts's cut-wall slabs, CUT_WALL_GROUP): reported to it, pinned by a
- *  ratchet test (they may only go down), not a validator failure of this level's structures. */
-export const isTerrainCoplanar = (level: Level, q: { a: number; b: number }): boolean =>
-  [q.a, q.b].every((id) => level.solids.find((s) => s.id === id)?.group === CUT_WALL_GROUP);
 export function coplanarProblems(level: Level): string[] {
-  return coplanarFaces(level)
-    .filter((q) => !isTerrainCoplanar(level, q))
-    .map((q) => `solids ${q.a} and ${q.b} (${q.site}): coplanar ${q.axis}${q.side} faces at ${q.at.toFixed(3)} overlapping ${q.area.toFixed(2)} m² (z-fight; ≥ 5 cm proud)`);
+  return coplanarFaces(level).map((q) => `solids ${q.a} and ${q.b} (${q.site}): coplanar ${q.axis}${q.side} faces at ${q.at.toFixed(3)} overlapping ${q.area.toFixed(2)} m² (z-fight; ≥ 5 cm proud)`);
 }
 
 /** Solid tags the renderer draws as a BUILDING WITH A ROOF, its eave at the solid's top (src/render/world/architecture.ts
