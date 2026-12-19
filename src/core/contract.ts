@@ -675,6 +675,15 @@ export interface CharacterView {
   aim: Vec3 | null;
   /** Lock-on target actor id (player), or the actor this enemy is targeting, else null. */
   targetId: number | null;
+  /** Enemies that guard (the heavy samurai). What a hit on the FRONT arc meets right now:
+   *  'deflect' = stopped (neutral: idle, approach, circle, turn); 'heavy' = lands at × 0.25 (his wind-up and active swing);
+   *  'light' = lands at × 0.6 (his recovery); 'open' = no guard (staggered, dead). Flanks and back are always open.
+   *  Absent = the actor does not guard. Characters draw the guard pose from 'deflect' (no new `anim` state). */
+  guard?: 'deflect' | 'heavy' | 'light' | 'open';
+  /** Half-angle of the guarded front arc about `yaw`, degrees (the heavy: 55). */
+  guardArcDeg?: number;
+  /** True while a guard break has him staggered (`anim: 'stagger'`; finishable at or below half health). */
+  guardBroken?: boolean;
 }
 
 export interface ProjectileView {
@@ -864,9 +873,15 @@ export interface GameEvents {
     style?: 'thrust' | 'back' | 'wide' | 'heavy' | 'launcher' };
   chargeStart: { ownerId: number; pos: Vec3 };
   chargeRelease: { ownerId: number; pos: Vec3; radius: number; charge: number };
-  hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean };
-  /** A hit that dealt no damage (i-frames, armour). */
-  deflect: { attackerId: number; targetId: number; pos: Vec3 };
+  hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean;
+    /** The hit landed through armour at a reduced multiplier: 'heavy' × 0.25, 'light' × 0.6. Absent on a full hit. */
+    armoured?: 'heavy' | 'light' };
+  /** A hit that dealt no damage (i-frames, armour, a guard). */
+  deflect: { attackerId: number; targetId: number; pos: Vec3;
+    /** The blow's direction, as in `hit`. */
+    dir?: Vec3;
+    /** True when it met a GUARD (a sword swing bounces), not i-frames or invulnerability. */
+    guard?: boolean };
   dodge: { id: number; pos: Vec3; dir: Vec3; air: boolean };
   /** A dodge that avoided an attack inside its i-frames — VFX flourish + slow-mo hook. */
   perfectDodge: { id: number; pos: Vec3 };
