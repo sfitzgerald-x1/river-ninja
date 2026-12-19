@@ -426,3 +426,52 @@ describe('W-ENTRY.1 B3: a blocked rise never manufactures ground; a body in the 
         expect(s.skimmed).toBe(false);
       });
 });
+
+// W-ENTRY.2 (the last review of 13a9d9c; the reviewer's check.cjs): (1) ONE dry grounded tick on a lip authorises the
+// next deep entry (a run that ended on the lip came through skimStep → groundTick, which never set it); a jump over the
+// lip still wades. (2) The exact limit: a 0.800 m gap runs, 0.801 m does not.
+describe('W-ENTRY.2: a one-tick dry lip between two waters; the exact entry depth', () => {
+  for (const hz of [60, 30]) {
+    // a run on 0.7 m water ends on a terrain lip (rising to 0.72 m) one tick wide; deep water (surface 1.42) beyond it
+    const end = hz === 60 ? 4.44 : 4.56;
+    const next = hz === 60 ? 4.64 : 4.965;
+    const lip = lvl((_x, z) => Math.max(0, Math.min(0.72, 0.4 * (z - 3))), [band(0, end, 0.7), band(next, 40, 1.42)]);
+    it(`a run ends on a one-tick dry lip and re-enters 0.7 m deeper water on the very next tick: it runs, ${hz} Hz`, () => {
+      const r = rig({ x: 0, y: 0, z: -6 }, { yaw: 0, level: lip });
+      let second = false;
+      let left = false;
+      for (let t = 0; t < Math.round(1.8 * hz); t++) {
+        r.sim.step(inp({ yaw: 0, down: ['forward', 'sprint'] }), 1 / hz);
+        if (r.p.pos.z > end && !r.p.body.skimming) left = true;
+        if (left && r.p.pos.z > next && r.p.body.skimming) second = true;
+      }
+      expect(second).toBe(true);
+    });
+    it(`the same, with a jump over the lip into the deep water: he wades (B2 holds), ${hz} Hz`, () => {
+      const r = rig({ x: 0, y: 0, z: -6 }, { yaw: 0, level: lip });
+      let jumped = -1;
+      let deepRun = false;
+      for (let t = 0; t < Math.round(1.8 * hz); t++) {
+        const press = jumped < 0 && r.p.pos.z > end - 0.3 && r.p.body.grounded;
+        if (press) jumped = t;
+        const held = jumped >= 0;
+        r.sim.step(inp({ yaw: 0, down: held ? ['forward', 'sprint', 'jump'] : ['forward', 'sprint'], pressed: press ? ['jump'] : [] }), 1 / hz);
+        // (a landing ON the surface within skimSurfaceTol may run — that is the airborne rule; a run started from the bed may not)
+        const w = r.sim.physics.waterAt(r.p.pos.x, r.p.pos.z);
+        if (jumped >= 0 && r.p.pos.z > next && r.p.body.skimming && w && r.p.pos.y < w.surfaceY - MOVE.skimSurfaceTol - 1e-6) deepRun = true;
+      }
+      expect(jumped).toBeGreaterThan(0);
+      expect(deepRun).toBe(false);
+    });
+    for (const [gap, runs] of [[0.8, true], [0.801, false]] as const)
+      it(`the exact limit: feet 0.001, a ${gap.toFixed(3)} m gap to the surface — ${runs ? 'runs' : 'refused (swims)'}, ${hz} Hz`, () => {
+        const r = rig({ x: 0, y: 0, z: -6 }, { yaw: 0, level: lvl(() => 0, [band(0, 40, 0.001 + gap)]) });
+        let skim = false;
+        for (let t = 0; t < hz; t++) {
+          r.sim.step(inp({ yaw: 0, down: ['forward', 'sprint'] }), 1 / hz);
+          skim ||= r.p.body.skimming;
+        }
+        expect(skim).toBe(runs);
+      });
+  }
+});

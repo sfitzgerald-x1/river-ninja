@@ -1046,6 +1046,9 @@ export class Motor implements MotorView {
     // the ground clears it (an airborne landing on the bed keeps skimSurfaceTol: the stale flag let a jump into 0.7 m of
     // water start a run from the bed)
     if (!this.grounded) this.dryPrev = false;
+    // W-ENTRY.2: …and ANY tick that ends standing on dry ground authorises it (a run that ended on a one-tick dry lip
+    // came through skimStep → groundTick, which never set it: the next deep entry was refused)
+    else if (!this.skimming && (this.mode === 'ground' || this.mode === 'slide') && !this.ctx.physics.waterAt(this.pos.x, this.pos.z)) this.dryPrev = true;
 
     // stealth state from the FINAL mode of the step: really sneaking on the ground (never on the first airborne step),
     // and only once braked to sneak speed (a slide's tail with C held is a loud crouch-brake, not a silent sneak)
@@ -1250,7 +1253,7 @@ export class Motor implements MotorView {
     if (this.driven) return false;
     if (this.speedXZ() < MOVE.skimMinSpeed || this.skimSpent) return false;
     if (this.skimRun && this.skimT >= MOVE.skimTime - EPS) return false;
-    if (this.pos.y < surfaceY - tol) return false;
+    if (this.pos.y < surfaceY - tol - 1e-9) return false; // (W-ENTRY.2: the exact limit counts — 0.800 m runs, 0.801 m does not)
     const lo = Math.min(this.pos.y, surfaceY);
     const hi = Math.max(this.pos.y, surfaceY) + STAND_HEIGHT;
     // W-ENTRY.1: a deep entry (a rise from the bed) is refused when a living body stands in the rise column — here or
