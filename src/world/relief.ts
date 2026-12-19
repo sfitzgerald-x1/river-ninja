@@ -3155,6 +3155,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     const [gx, gz] = J.gap.to;
     return segNear(fx, fz, gx, gz, x, z).d < 6.5;
   });
+  if (J) journeyFord(tc, info, J, [...reaches, pondRec]);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('dry', tc);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('pondShore', tc);
   // THE JOURNEY'S FALLS' FACES (the lead's first-sight frame: a pale wedge of ground standing in front of the sheet):
@@ -7410,6 +7411,30 @@ export function journeyWater(tc: TerrainComposer, J: JourneyFeatures): { reaches
  * strip comes down to the pool's bed, 1.6 m under the water) and THE WAY BACK UP (a ≤ 24° ramp from the pool's near
  * shore to the road behind the sprint lane: a miss costs a swim and a short climb).
  */
+/** THE FORD's paved bed: the road's corridor across the river (its half-width + 1.5 m: the ground under the road line
+ *  never blends with the channel's) `ford.depth` under the surface — laid again after the last water pass (the bars'
+ *  pass took it for a bar: 0.39 m on the road line, the journey structures coder measured). */
+export function journeyFord(tc: TerrainComposer, info: ReliefInfo, J: JourneyFeatures, water: readonly River[]): number {
+  const H = tc.heights;
+  const ford = info.layout.paths.find((p) => p.id === 'ford');
+  if (!ford) return 0;
+  const idx = water.map((w) => new RiverIndex(w, 8));
+  let n = 0;
+  tc.forEachIn(rectXZ(J.ford.x - J.ford.halfLen - 4, J.ford.z - J.ford.halfLen - 4, J.ford.x + J.ford.halfLen + 4, J.ford.z + J.ford.halfLen + 4), (i, x, z) => {
+    const q = polyNear(ford.points, x, z);
+    if (q.d > ford.width / 2 + 1.5) return;
+    for (const w of idx) {
+      const h = w.sample(x, z);
+      if (h && h.dist <= h.halfWidth) {
+        H[i] = h.surfaceY - J.ford.depth;
+        n++;
+        return;
+      }
+    }
+  });
+  return n;
+}
+
 export function journeyAfterBench(tc: TerrainComposer, info: ReliefInfo, J: JourneyFeatures, water: readonly River[]): void {
   const H = tc.heights;
   const idx = water.map((w) => new RiverIndex(w, 8));
@@ -7420,17 +7445,7 @@ export function journeyAfterBench(tc: TerrainComposer, info: ReliefInfo, J: Jour
     }
     return null;
   };
-  // the ford
-  const ford = info.layout.paths.find((p) => p.id === 'ford');
-  if (ford) {
-    const pts = ford.points;
-    tc.forEachIn(rectXZ(J.ford.x - J.ford.halfLen - 4, J.ford.z - J.ford.halfLen - 4, J.ford.x + J.ford.halfLen + 4, J.ford.z + J.ford.halfLen + 4), (i, x, z) => {
-      const q = polyNear(pts, x, z);
-      if (q.d > ford.width / 2 + 0.6) return;
-      const sY = surf(x, z);
-      if (sY !== null) H[i] = sY - J.ford.depth;
-    });
-  }
+  journeyFord(tc, info, J, water);
   // the gap
   const [fx, fz] = J.gap.from;
   const [gx, gz] = J.gap.to;

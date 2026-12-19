@@ -212,11 +212,11 @@ export const LEG2_ROAD: { id: string; name: string; width: number; stairs?: bool
   { id: 'forest-flight-2', name: 'the second flight', width: 3.6, stairs: true, points: [[10, 22, 72], [13, 23.5, 78]] },
   { id: 'village-road', name: 'the hamlet lane', width: 3.6, points: [[13, 23.5, 78], [18, 23.5, 86], [24, 23.5, 96], [30, 23.5, 106], [35, 23.5, 116], [36, 23.5, 124]] },
   { id: 'north-road', name: 'the road north', width: 3.6, points: [[36, 23.5, 124], [30, 23.6, 132], [18, 23.8, 138], [4, 24, 142], [-10, 24.2, 145], [-20, 24.4, 148.5], [-27.5, 24.4, 152.5]] },
-  { id: 'cliff-road', name: 'the washed-out cliff road', width: 3.6, points: [[-27.5, 24.4, 152.5], [-31, 24.4, 159.5], [-33, 24.4, 166], [-33, 24.4, 172.5], [-32, 24.4, 175]] },
-  { id: 'spur', name: 'the spur', width: 3.6, stairs: true, points: [[-32, 24.4, 175], [-29, 29.5, 184]] },
-  { id: 'spur-top', name: 'the spur top', width: 3.6, points: [[-29, 29.5, 184], [-24, 29.5, 192], [-21, 29.5, 199]] },
-  { id: 'court-approach', name: "the Empress's approach", width: 3.6, points: [[-21, 29.5, 199], [-21, 29.7, 205], [-20, 30, 215]] },
-  { id: 'A2-floor', name: 'the lantern court', width: 3, points: [[-20, 30, 215], [-18, 30, 225], [-15, 30, 235], [-11, 30, 245]] },
+  { id: 'cliff-road', name: 'the washed-out cliff road', width: 3.6, points: [[-27.5, 24.4, 152.5], [-31, 24.4, 159.5], [-33, 24.4, 166], [-33, 24.4, 172.5], [-30.5, 24.4, 175]] },
+  { id: 'spur', name: 'the spur', width: 3.6, stairs: true, points: [[-30.5, 24.4, 175], [-30.5, 29.5, 184]] },
+  { id: 'spur-top', name: 'the spur top', width: 3.6, points: [[-30.5, 29.5, 184], [-24, 29.5, 192], [-21, 29.5, 199]] },
+  { id: 'court-approach', name: "the Empress's approach", width: 3.6, points: [[-21, 29.5, 199], [-25, 29.7, 207], [-30, 30, 215]] },
+  { id: 'A2-floor', name: 'the lantern court', width: 3, points: [[-30, 30, 215], [-18, 30, 225], [-15, 30, 235], [-11, 30, 245]] },
 ];
 
 /** Leg 2's river, downstream (north → south): from legs 3's shifted water at (46, 29, 261) to the pond. */
@@ -344,7 +344,7 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
   for (const c of L.closeQuarters) if (c.stop === 'A2') c.lane = { ...c.lane, z0: c.lane.z0 + D.dz, z1: c.lane.z1 + D.dz };
   // the new stops: the pond camp, the hamlet's yard, the cliff road, the spur's top stand
   L.stops.push(
-    { id: 'pond-camp', name: 'the camp by the falls', kind: 'path', centre: [-66, -52], y: 21.5, pad: { x0: -71, z0: -56, x1: -61, z1: -48 } },
+    { id: 'pond-camp', name: 'the camp by the falls', kind: 'path', centre: [-68, -53], y: 21.5, pad: { x0: -76, z0: -60, x1: -60, z1: -46 } },
     { id: 'village', name: 'the hamlet', kind: 'path', centre: [28, 102], y: 23.5, pad: { x0: 8, z0: 88, x1: 48, z1: 116 } },
     { id: 'cliff-road', name: 'the cliff road', kind: 'path', centre: [-28, 153.5], y: 24.4, pad: { x0: -30, z0: 151, x1: -26, z1: 156 } },
     { id: 'spur-top', name: 'the spur top', kind: 'path', centre: [-24, 190.5], y: 29.5, pad: { x0: -32, z0: 184, x1: -16, z1: 197 } },
