@@ -1912,12 +1912,16 @@ export class InkVfx implements VfxSystem {
    *  (`castReach`; without it a short 2 m direction tell only), laid piece by piece on the sampled floor so it follows
    *  slopes. Growing with the charge; a tell on the floor only. */
   private fanTell(a: CharacterView) {
-    const k = unit(a.castT ?? 0), aim = a.castAim ?? a.yaw;
-    const reach = a.castReach !== undefined && Number.isFinite(a.castReach) ? Math.max(1, a.castReach) : 2;
-    const pieces = Math.max(2, Math.min(12, Math.ceil(reach / 1.1)));
-    const drawn = reach * (0.35 + 0.65 * k), step = drawn / pieces;
+    const k = unit(a.castT ?? 0), aim = a.castAim ?? a.yaw, reaches = a.castReach;
     for (let i = 0; i < 5; i++) {
-      const yaw = aim + (i - 2) * (Math.PI / 12), dx = Math.sin(yaw), dz = Math.cos(yaw);
+      // Bolt i from his left to his right (yaw grows toward his left), each to its own reach: a ray that a pillar blocks
+      // stops at the pillar (the player's cover).
+      const yaw = aim + (2 - i) * (Math.PI / 12), dx = Math.sin(yaw), dz = Math.cos(yaw);
+      const r = reaches?.[i];
+      const reach = r !== undefined && Number.isFinite(r) ? Math.max(0, r) : 2;
+      if (reach < 0.7) continue;
+      const pieces = Math.max(1, Math.min(12, Math.ceil((reach - 0.6) / 1.1)));
+      const step = (reach - 0.6) * (0.35 + 0.65 * k) / pieces;
       for (let j = 0; j < pieces; j++) {
         const d = 0.6 + step * (j + 0.5), x = a.pos.x + dx * d, z = a.pos.z + dz * d;
         // Copy the sample at once (a sampler may reuse its result). From well above him: he floats, the floor climbs.

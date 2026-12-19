@@ -730,7 +730,7 @@ describe('four-boss signals', () => {
       m.pos = v3(0, 2.5, 0);
       bus.emit('bossEngaged', { enemyId: 4, boss: 'shogun', name: 'The Shogun', fortId: 4 });
       vfx.update(1 / 60, [m], 1); const base = decals.count;
-      m.castPattern = 'fan'; m.castPhase = 'charge'; m.castT = 1; m.castAim = Math.PI / 2; m.castReach = 11.3; // aimed along +X (uphill)
+      m.castPattern = 'fan'; m.castPhase = 'charge'; m.castT = 1; m.castAim = Math.PI / 2; m.castReach = [11.3, 11.3, 11.3, 11.3, 11.3]; // aimed along +X (uphill)
       vfx.update(1 / 60, [m], 1.02);
       const m4 = new T.Matrix4(), at = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion();
       let far = 0;
@@ -741,6 +741,14 @@ describe('four-boss signals', () => {
         far = Math.max(far, Math.hypot(at.x, at.z) + sc.x / 2);
       }
       expect(far).toBeGreaterThan(11); expect(far).toBeLessThan(12.6);
+      // A pillar blocks the middle bolt at 4 m: that ray stops there; the others still reach.
+      m.castReach = [11.3, 11.3, 4, 11.3, 11.3]; vfx.update(1 / 60, [m], 1.03);
+      let middle = 0;
+      for (let i = base; i < decals.count; i++) {
+        decals.getMatrixAt(i, m4); m4.decompose(at, q, sc);
+        if (Math.abs(at.z) < 0.25) middle = Math.max(middle, Math.hypot(at.x, at.z) + sc.x / 2);
+      }
+      expect(middle).toBeGreaterThan(3.5); expect(middle).toBeLessThan(4.3);
       // Without a published reach: only a short direction tell.
       m.castReach = undefined; vfx.update(1 / 60, [m], 1.04);
       for (let i = base; i < decals.count; i++) { decals.getMatrixAt(i, m4); m4.decompose(at, q, sc); expect(Math.hypot(at.x, at.z)).toBeLessThan(3); }
