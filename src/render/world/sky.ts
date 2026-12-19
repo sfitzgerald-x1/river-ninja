@@ -50,12 +50,22 @@ export function skydome(b: Backdrop) {
   return sky;
 }
 
+// Keep other valleys and the flanking peaks intact. The lip's fall volume
+// gives the centre, width and direction of the pass even without a fort.
+function hilltop(level:Level) {
+  const edge=level.zones.find(z=>z.kind==='killVolume' && z.tag==='hilltop edge');
+  if(!edge) return;
+  const {min,max}=edge.box;
+  const side=max.z-level.bounds.max.z > level.bounds.min.z-min.z ? 1 : -1;
+  return {x:(min.x+max.x)*.5,y:max.y,z:side>0?max.z:min.z,side,width:max.x-min.x};
+}
+
 /** Steep folded foothills outside the playable heightfield. Each belt has its own
  * saddles, depth, and fog so the silhouettes shift against one another in flight. */
 export function mountains(level: Level) {
   const { terrain: t, backdrop: b } = level;
   const w = (t.cols - 1) * t.cellSize / 2, d = (t.rows - 1) * t.cellSize / 2;
-  const seed = new Rng(b.seed), bands = [];
+  const seed = new Rng(b.seed), bands = [], pass=hilltop(level);
   for (let layer = 0; layer < 3; layer++) {
     const slices = 420, steps = 16, g = new T.PlaneGeometry(1, 1, slices, steps);
     const p = g.attributes.position, phase = seed.range(0, 6.28);
@@ -70,8 +80,17 @@ export function mountains(level: Level) {
         const a = theta + phase + f * .15;
         const relief = .55 + .29 * Math.sin(7 * a) + .19 * Math.sin(13 * a + phase) + .084 * Math.cos(31 * a) + .033 * Math.sin(89 * a);
         const radius = edge + layer * 100 + range * (-2 + 115 * f + 4 * Math.sin(27 * a) * Math.sin(f * Math.PI));
-        const height = range * ((46 + layer * 21) * relief * (1 - Math.abs(.5 - f) * 2) - 9 - 60 * Math.abs(.5 - f) ** 4);
-        p.setXYZ(id, t.originX + w + x * radius, height, t.originZ + d + z * radius);
+        let height = range * ((46 + layer * 21) * relief * (1 - Math.abs(.5 - f) * 2) - 9 - 60 * Math.abs(.5 - f) ** 4);
+        const px=t.originX+w+x*radius, pz=t.originZ+d+z*radius;
+        if(pass) {
+          const behind=(pz-pass.z)*pass.side;
+          // Open a shallow saddle behind the last terrace, leaving pale
+          // receding ridges on either side of a broad reserve of paper.
+          const angle=Math.abs(px-pass.x)/Math.max(1,behind+.25*pass.width);
+          const recess=T.MathUtils.smoothstep(behind,0,55)*(1-T.MathUtils.smoothstep(angle,.08,.94));
+          height-=recess*Math.max(0,height-pass.y)*.66;
+        }
+        p.setXYZ(id, px, height, pz);
         const mist = Math.exp(-Math.max(0, height) / 17) * .65;
         tint.copy(rock).lerp(mistColor, mist).toArray(colors, id * 3);
       }
@@ -81,7 +100,10 @@ export function mountains(level: Level) {
     const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide, fog: false });
     material.onBeforeCompile = shader => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
-        float haze = 1.0-exp(-length(vViewPosition)*.00355);
+        // At higher eye levels let distant summits dissolve into the
+        // same pale air as the valley; keep the lower ridges readable.
+        float height=smoothstep(16.,75.,cameraPosition.y);
+        float haze = 1.0-exp(-length(vViewPosition)*(.00355+.00185*height));
         outgoingLight=mix(outgoingLight,vec3(.9,.9,.88),haze);
         #include <opaque_fragment>`);
     };
@@ -94,6 +116,15 @@ export function mountains(level: Level) {
 
 export function mist(level: Level, field: T.Texture, toll?:Crossing) {
   const clouds: { pos: { x: number; y: number; z: number }; scale: number; tag?:string }[] = level.decor.filter(d => d.kind === 'mist');
+  const pass=hilltop(level);
+  if(pass) {
+    // Long torn washes below the peaks. The first sheet floats just
+    // beyond the drop; none of them overlaps a playable landing.
+    for(let j=-3;j<=3;j++) clouds.push({
+      pos:{x:pass.x+j*pass.width*.31,y:pass.y+5+3*Math.sin(j*2.37),z:pass.z+pass.side*(71+16*Math.cos(j*3))},
+      scale:3.4+.48*Math.sin(j*4.1),tag:'river-veil',
+    });
+  }
   if(toll) {
     // Low reed haze, then lighter bands behind the stockade. The far
     // reach borrows the actual plunge and shelf heights, not the gate.
@@ -104,6 +135,13 @@ export function mist(level: Level, field: T.Texture, toll?:Crossing) {
     veil(bank.x-44,y+4.1,z+22,1.26);
     for(const {foot,halfWidth} of level.falls??[]) if(Math.hypot(foot.x-toll.x,foot.z-z)<120)
       veil(foot.x,foot.y+2,foot.z-halfWidth*1.7,1.33);
+  }
+  // Trace the course of the river down from the upper courts. Keep
+  // spray below the lip, not across the walk or the gate silhouettes.
+  for(const {foot,halfWidth} of level.falls??[]) {
+    if(toll && Math.hypot(foot.x-toll.x,foot.z-toll.z)<120) continue;
+    for(const side of [-1,1]) clouds.push({pos:{x:foot.x+side*halfWidth*1.7,y:foot.y+2,z:foot.z},
+      scale:1.21, tag:'river-veil'});
   }
   // Low billows of spray at the transition from a steep drop to a pool.
   for (const { points, surfaceY, widths } of level.rivers) {

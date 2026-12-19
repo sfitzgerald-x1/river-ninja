@@ -5,14 +5,14 @@ import { PhysicsWorld } from '../../core/physics';
 import { BENCH } from '../bench';
 import { checkRoute } from '../route';
 import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn } from './arenas';
-import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES } from './build';
+import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES, RELIEF_OF } from './build';
 import { ascentOf } from './memo';
-import { ASCENT, PATH_BASE, pathLength, SNOW, stop } from './layout';
+import { ASCENT, legAt, PATH_BASE, pathLength, SNOW, stop } from './layout';
 import { CHANNEL } from './relief';
 import { ASCENT_ROUTE, checkAscentRoute } from './route';
-import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, pathWaterProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
+import { ascentClosure, ascentOrder, ascentSealProblems, bridgeDecks, bridgeProblems, crossingProblems, deckEnds, legProblems, pathShapeProblems, pathWaterProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
 
-const T = { timeout: 120_000 };
+const T = { timeout: 900_000 };
 const level = ascentOf(1);
 const ofClass = (l: Level, c: string) => l.spawns.enemies.filter((e) => e.kind === 'ninja' && classOfSpawn(e) === c);
 
@@ -55,7 +55,7 @@ describe('the ascent (buildAscent)', () => {
     expect(by).toEqual({ bandit: 23, blade: 8, archer: 5, phantom: 4, heavy: 4 });
     // never more than two heavies in one fight: per group, and no two heavy groups within 40 m
     for (const g of new Set(n.map((e) => e.groupId))) expect(n.filter((e) => e.groupId === g && classOfSpawn(e) === 'heavy').length).toBeLessThanOrEqual(2);
-    expect(level.checkpoints.length).toBe(ASCENT_CHECKPOINTS.length);
+    expect(level.checkpoints.filter((c) => !c.shrine).length).toBe(ASCENT_CHECKPOINTS.length); // (+ the resume shrines: src/poc/world/shrines.test.ts)
     expect(level.solids.length).toBeLessThanOrEqual(2500);
     expect(level.decor.length).toBeGreaterThanOrEqual(3000);
     expect(level.spawns.enemies.filter((e) => e.rest === 'sit').length).toBe(4);
@@ -79,7 +79,7 @@ describe('the ascent (buildAscent)', () => {
     const mut = (fn: (l: Level) => void) => {
       const l = structuredClone(level);
       fn(l);
-      return validateAscent(l);
+      return validateAscent(l, { order: false });
     };
     const A1 = ARENAS.find((a) => a.stop === 'A1')!;
     const lane = A1.chargeLanes[0].rect;
@@ -106,7 +106,7 @@ describe('the ascent (buildAscent)', () => {
     const mut = (fn: (l: Level) => void) => {
       const l = structuredClone(level);
       fn(l);
-      return validateAscent(l);
+      return validateAscent(l, { order: false });
     };
     const has = (p: string[], re: RegExp) => expect(p.some((q) => re.test(q)), `${re} in:\n${p.join('\n')}`).toBe(true);
     // an 8 m timber screen 4 m from A1's central platform: a reachable top far above every deck
@@ -142,7 +142,7 @@ describe('the ascent (buildAscent)', () => {
     const mut = (fn: (l: Level) => void) => {
       const l = structuredClone(level);
       fn(l);
-      return validateAscent(l);
+      return validateAscent(l, { order: false });
     };
     const has = (p: string[], re: RegExp) => expect(p.some((q) => re.test(q)), `${re} in:\n${p.join('\n')}`).toBe(true);
     const fire = level.decor.find((d) => d.kind === 'campfire' && d.tag !== 'brazier')!;
@@ -165,7 +165,7 @@ describe('the ascent (buildAscent)', () => {
     const mut = (fn: (l: Level) => void) => {
       const l = structuredClone(level);
       fn(l);
-      return validateAscent(l);
+      return validateAscent(l, { order: false });
     };
     const has = (p: string[], re: RegExp) => expect(p.some((q) => re.test(q)), `${re} in:\n${p.join('\n')}`).toBe(true);
     const ronin = level.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
@@ -182,16 +182,155 @@ describe('the ascent (buildAscent)', () => {
   });
 
   it('the validator reads the arenas of the level it is given (build seed 1, build seed 2, validate the seed-1 level)', T, () => {
-    const before = validateAscent(level);
+    const before = validateAscent(level, { order: false });
     const l2 = ascentOf(2);
     expect(arenasOf(l2)).not.toBe(arenasOf(level));
-    expect(validateAscent(level)).toEqual(before);
+    expect(validateAscent(level, { order: false })).toEqual(before);
   });
 
   it('THE HARD LINE (reach closure, MOTOR_REACH.air): from each arena\'s floor and approach, seals closed, nothing past the seal is reached; every reachable top on the pad is cover, a deck or a soft wall', T, () => {
     const { problems, table } = ascentClosure(level);
     console.log(`reach closure: ${table.map((r) => `${r.arena}: highest reachable top on the pad ${r.highestOnPad.toFixed(1)} m, ${r.reached} surfaces; the line's top ${r.line ? `${r.line.solid} ${r.line.top.toFixed(2)} over ${r.line.surface} by ${r.line.rise.toFixed(2)} at ${r.line.dist.toFixed(1)} m (slack ${r.line.slack.toFixed(2)})` : 'no landing'}; the far side ${r.slack ? `${r.slack.from} → ${r.slack.to}: ${r.slack.h.toFixed(2)} m across, ${r.slack.rise.toFixed(2)} m of rise` : '—'}`).join(' | ')}`);
     expect(problems).toEqual([]);
+  });
+
+  it('arenaEdges (renderer-only): every pair is a cardinal grid edge across an arena-exit escarpment, lip strictly above foot (seeds 1–3, 7, 42)', T, () => {
+    for (const seed of [1, 2, 3, 7, 42]) {
+      const l = ascentOf(seed);
+      const t = l.terrain;
+      const e = t.arenaEdges ?? [];
+      const info = RELIEF_OF.get(l)!;
+      expect(e.length % 2).toBe(0);
+      expect(e.length, `seed ${seed}: some faces tagged`).toBeGreaterThan(0);
+      const by = new Map<number, number>();
+      for (let k = 0; k < e.length; k += 2) {
+        const [i, j] = [e[k], e[k + 1]];
+        const [ci, ri, cj, rj] = [i % t.cols, Math.floor(i / t.cols), j % t.cols, Math.floor(j / t.cols)];
+        expect(Math.abs(ci - cj) + Math.abs(ri - rj), `seed ${seed}: pair ${i}, ${j} is a cardinal edge`).toBe(1);
+        expect(t.heights[i] > t.heights[j], `seed ${seed}: lip ${i} above foot ${j}`).toBe(true);
+        const at = (v: number) => [t.originX + (v % t.cols) * t.cellSize, t.originZ + Math.floor(v / t.cols) * t.cellSize] as const;
+        const si = info.shelfIndex(...at(i));
+        const sj = info.shelfIndex(...at(j));
+        const g = info.arenaGroups.find((gg) => si > gg && sj <= gg);
+        expect(g, `seed ${seed}: pair ${i}, ${j} crosses an arena's step`).not.toBeUndefined();
+        by.set(g!, (by.get(g!) ?? 0) + 1);
+      }
+      console.log(`arenaEdges (seed ${seed}): ${e.length / 2} pairs — ${[...by].map(([g, n], k) => `A${k + 1} (shelf group ${g}) ${n}`).join(', ')}`);
+    }
+  });
+
+  it('THE WHOLE-MAP ORDER (containment re-review): the closure over the whole level, every seal closed, from the spawn / past seal 1 / past seal 2 reaches nothing past the next seal (seeds 1, 2, 3, 7, 42)', { timeout: 900_000 }, () => {
+    for (const seed of [1, 2, 3, 7, 42]) {
+      const r = ascentOrder(ascentOf(seed));
+      console.log(`order (seed ${seed}): ${r.stages.map((st) => `from ${st.from} → past seal ${st.past}: ${st.reached ? `REACHED ${st.reached}` : 'not reached'} (${st.surfaces} surfaces, ${st.seconds.toFixed(1)} s)`).join(' | ')}`);
+      expect(r.problems, `seed ${seed}`).toEqual([]);
+    }
+  });
+
+  it('EVERY BRIDGE SPANS THE WATER (the user: \"the very first bridge over the river doesnt fully cross the river\"): each deck end bears ≥ 0.75 m on dry bank + 0.5 m clear, the bank within a step; the stones and the ford meet dry ground (seeds 1, 2, 3, 7, 42)', T, () => {
+    for (const seed of [1, 2, 3, 7, 42]) {
+      const L = ascentOf(seed);
+      const ph = new PhysicsWorld(L);
+      const rows = bridgeDecks(L).map((d) => `g${d.group} ${deckEnds(L, ph, d).map((e) => `${e.bearing.toFixed(2)} m dry, step ${(e.topY - e.bankY).toFixed(2)}`).join(' / ')}`);
+      console.log(`bridges (seed ${seed}): ${rows.join(' | ')}`);
+      expect(bridgeDecks(L).length, `seed ${seed}`).toBeGreaterThanOrEqual(3);
+      expect([...bridgeProblems(L, ph), ...crossingProblems(L, ph)], `seed ${seed}`).toEqual([]);
+    }
+  });
+
+  it('bridge mutations: the pond bridge shortened 1.5 m at its south end; the river under the toll bridge widened 2 m; the last opening stone removed — each caught; the plank bridge keeps its margin against both', T, () => {
+    const L = ascentOf(1);
+    // the pond bridge (group 2002) shortened by 1.5 m at its south end
+    {
+      const m = structuredClone(L);
+      const first = m.solids.filter((s) => s.tag === 'bridge' && s.group === 2002).sort((a, b) => a.box.min.z - b.box.min.z);
+      let cut = 1.5;
+      for (const s of first) {
+        const len = s.box.max.z - s.box.min.z;
+        if (cut >= len - 1e-6) {
+          m.solids = m.solids.filter((q) => q !== s);
+          cut -= len;
+        } else {
+          s.box = { min: { ...s.box.min, z: s.box.min.z + cut }, max: s.box.max };
+          break;
+        }
+      }
+      expect(bridgeProblems(m, new PhysicsWorld(m)).join(' '), 'pond bridge shortened').toMatch(/group 2002.*dry deck before the water/);
+    }
+    // the river under the toll bridge (its reach through (21.5, −145)) widened by 2 m — a wider CHANNEL: the band 2 m
+    // wider and its bed carved 0.4 m under the surface across the new strip (a wider band over banks 2.6 m above the
+    // water draws and holds no water: the ribbon and the physics both stop where the ground stands above the surface)
+    {
+      const m = structuredClone(L);
+      const r = m.rivers.find((rv) => rv.points.some((p) => Math.hypot(p.x - 21.5, p.y + 140) < 1))!;
+      r.widths = r.widths.map((w) => w + 2);
+      const t = m.terrain;
+      for (let j = 0; j < t.rows; j++)
+        for (let i = 0; i < t.cols; i++) {
+          const x = t.originX + i * t.cellSize;
+          const z = t.originZ + j * t.cellSize;
+          for (let k = 1; k < r.points.length; k++) {
+            const a = r.points[k - 1];
+            const b = r.points[k];
+            const dx = b.x - a.x;
+            const dz = b.y - a.y;
+            const u = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.y) * dz) / (dx * dx + dz * dz || 1)));
+            const half = (r.widths[k - 1] + (r.widths[k] - r.widths[k - 1]) * u) / 2;
+            if (Math.hypot(a.x + dx * u - x, a.y + dz * u - z) <= half) {
+              const sy = r.surfaceY[k - 1] + (r.surfaceY[k] - r.surfaceY[k - 1]) * u;
+              t.heights[j * t.cols + i] = Math.min(t.heights[j * t.cols + i], sy - 0.4);
+              break;
+            }
+          }
+        }
+      expect(bridgeProblems(m, new PhysicsWorld(m)).join(' '), 'river widened').toMatch(/group 2001.*dry deck before the water/);
+    }
+    // the plank bridge (the user's first bridge) has the margin for both
+    {
+      const ph = new PhysicsWorld(L);
+      const plank = bridgeDecks(L).find((d) => d.group === 1320)!;
+      for (const e of deckEnds(L, ph, plank)) expect(e.bearing, 'the plank bridge').toBeGreaterThanOrEqual(1.25 + 2);
+    }
+    // the opening's last stone removed: the crossing no longer meets dry ground
+    {
+      const m = structuredClone(L);
+      const st = m.solids.filter((s) => s.tag === 'stepping-stone' && s.group === 1320).sort((a, b) => a.box.min.z - b.box.min.z);
+      m.solids = m.solids.filter((s) => s !== st[st.length - 1] && s !== st[st.length - 2]);
+      expect(crossingProblems(m, new PhysicsWorld(m)).join(' '), 'stones removed').toMatch(/stepping stones \(group 1320\)/);
+    }
+  });
+
+  it('each seal is a tall gate: when it opens (bossDefeated) only the leaves (Fort.seal) go — posts and lintel stay, the opening ≥ 2 m wide with ≥ 2.2 m of headroom, and the route walks through it (the real player: ascentDrive)', T, () => {
+    for (const f of level.forts) {
+      const seal = f.seal?.[0];
+      if (!seal) continue;
+      const wide = seal.max.x - seal.min.x >= seal.max.z - seal.min.z;
+      const touch = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => Math.max(seal.min.x - b.max.x, 0, b.min.x - seal.max.x) <= 0.01 && Math.max(seal.min.z - b.max.z, 0, b.min.z - seal.max.z) <= 0.01;
+      const posts = level.solids.filter((s) => s.tag === 'seal-post' && touch(s.box));
+      const lintel = level.solids.filter((s) => s.tag === 'seal-lintel' && touch(s.box));
+      expect(posts.length, `fort ${f.id}: two posts`).toBe(2);
+      expect(lintel.length, `fort ${f.id}: one lintel`).toBe(1);
+      // nothing but the leaves in the opening: no other solid overlaps the leaves' box
+      const inOpening = level.solids.filter((s) => s.box.min.x < seal.max.x - 0.01 && s.box.max.x > seal.min.x + 0.01 && s.box.min.z < seal.max.z - 0.01 && s.box.max.z > seal.min.z + 0.01 && s.box.min.y < seal.max.y - 0.01 && s.box.max.y > seal.min.y + 0.3 && s.tag !== 'temple-step');
+      expect(inOpening.map((s) => `${s.tag} ${s.id}`), `fort ${f.id}: the opening is clear once the leaves go`).toEqual([]);
+      const width = wide ? seal.max.x - seal.min.x : seal.max.z - seal.min.z;
+      const head = lintel[0].box.min.y - seal.min.y;
+      expect(width).toBeGreaterThanOrEqual(2);
+      expect(head).toBeGreaterThanOrEqual(2.2);
+      // a walk leg of the run crosses the seal's plane within the opening
+      const mid = wide ? (seal.min.z + seal.max.z) / 2 : (seal.min.x + seal.max.x) / 2;
+      const crossed = ASCENT_ROUTE.some((p, i) => {
+        if (i === 0 || p.move !== 'walk') return false;
+        const q = ASCENT_ROUTE[i - 1];
+        const [a, c] = wide ? [q.z - mid, p.z - mid] : [q.x - mid, p.x - mid];
+        if (a * c > 0) return false;
+        const t = a / (a - c || 1);
+        const u = wide ? q.x + (p.x - q.x) * t : q.z + (p.z - q.z) * t;
+        return wide ? u > seal.min.x && u < seal.max.x : u > seal.min.z && u < seal.max.z;
+      });
+      console.log(`gate of fort ${f.id}: opening ${width.toFixed(2)} m × ${head.toFixed(2)} m under the lintel (top ${lintel[0].box.max.y.toFixed(2)}); a walk leg crosses it: ${crossed}`);
+      expect(crossed, `fort ${f.id}: the route walks through`).toBe(true);
+    }
   });
 
   it('THE HARD LINE\'s solids (the measured lip reach): A3\'s gate cut back to the old seal (top 54.88, no lintel) is caught — the standing wall pair 4.2 m over the floor lands on it', T, () => {
@@ -277,6 +416,19 @@ describe('the ascent (buildAscent)', () => {
 });
 
 describe('the ascent: seasons, trees and rounded paths (cut 1A-2)', () => {
+  it('the undergrowth follows the season: leg 4 above the snow line has sasa grass, leg 3 maple scrub (seeds 1–3)', { timeout: 300_000 }, () => {
+    for (const seed of [1, 2, 3]) {
+      const L = ascentOf(seed);
+      const sasa = L.decor.filter((d) => d.kind === 'grass' && d.tag === 'sasa' && legAt(d.pos.x, d.pos.z)?.season === 'winter' && d.pos.y >= SNOW.line - 0.5).length;
+      const scrub = L.decor.filter((d) => d.kind === 'maple' && d.tag === 'shrub' && legAt(d.pos.x, d.pos.z)?.season === 'autumn').length;
+      // (the terrain coder's rule is per 2 m cell, each plant jittered ≤ 0.9 m: on a slope one stands ≤ 2 m under the line)
+      const lowSasa = L.decor.filter((d) => d.tag === 'sasa' && d.pos.y < SNOW.line - 2).length;
+      console.log(`undergrowth (seed ${seed}): sasa on leg 4 above the snow line ${sasa}, maple scrub on leg 3 ${scrub}; sasa more than 2 m under the snow line ${lowSasa}`);
+      expect(sasa, `seed ${seed}`).toBeGreaterThan(0);
+      expect(scrub, `seed ${seed}`).toBeGreaterThan(0);
+      expect(lowSasa).toBe(0);
+    }
+  });
   it('every tree is one its leg allows; trunks are plain and never climbable — a maple on leg 1, a pine on leg 4 and a climbable trunk are caught', T, () => {
     const { problems, table } = legProblems(level);
     console.log('trees by leg:', JSON.stringify(table));
@@ -324,20 +476,20 @@ describe('the ascent: debug starts (Level.sections)', () => {
     expect(p).toMatch(/section 'glade': missing/);
     expect(p).toMatch(/section 'A3-entry' .* skip 1/);
     c.sections.push({ id: 'floating', name: 'in the air', pos: { x: 0, y: 40, z: -140 }, yaw: 0 });
-    expect(validateAscent(c).join('\n')).toMatch(/section 'floating' .*not resting on the ground/);
+    expect(validateAscent(c, { order: false }).join('\n')).toMatch(/section 'floating' .*not resting on the ground/);
   });
 });
 
 describe('the ascent: return poses (the motor falls back on the checkpoint, then the spawn)', () => {
   it('the spawn, every checkpoint and every section is a valid return pose — a spawn against a 10 m shelf, a checkpoint in a kill volume and a section on a 55° slope are caught', () => {
-    const poseProblems = (l: Level) => validateAscent(l).filter((p) => /return pose|hazard zone/.test(p));
+    const poseProblems = (l: Level) => validateAscent(l, { order: false }).filter((p) => /return pose|hazard zone/.test(p));
     expect(poseProblems(level)).toEqual([]);
     const phys = new PhysicsWorld(level);
     // a spawn 0.3 m from a 10 m shelf's face, its footprint reaching under the shelf's foot
     const a = structuredClone(level);
     const sp = a.spawns.player;
     a.solids.push({ id: 99400, box: box3(sp.x + 0.05, sp.y - 2, sp.z - 3, sp.x + 6, sp.y + 10, sp.z + 3), material: 'rock', tag: 'cliff' });
-    expect(poseProblems(a).concat(validateAscent(a)).join('\n')).toMatch(/player start .*(not a return pose — a footprint sample|no 1\.9 m clearance)/);
+    expect(poseProblems(a).concat(validateAscent(a, { order: false })).join('\n')).toMatch(/player start .*(not a return pose — a footprint sample|no 1\.9 m clearance)/);
     // a checkpoint inside a kill volume
     const b = structuredClone(level);
     const cp = b.checkpoints[0].pos;
@@ -353,7 +505,7 @@ describe('the ascent: return poses (the motor falls back on the checkpoint, then
     // the motor's numbers (RETURN_POSE): the kill cutoff at the floor — bounds.min.y 1 m under the spawn
     const d = structuredClone(level);
     d.bounds.min.y = d.spawns.player.y - 1;
-    const pd = validateAscent(d).join('\n');
+    const pd = validateAscent(d, { order: false }).join('\n');
     expect(pd).toMatch(/player start .*at or below the kill cutoff/);
     expect(pd).toMatch(/bounds: min\.y .* within 3 m of the lowest ground/);
     // an opening between two kill volumes round the spawn: 1.30 m is rejected (the centre must be ≥ 0.85 m from a

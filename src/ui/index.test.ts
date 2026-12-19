@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { InkHud } from './index';
-import type { GameEvents, HudView } from '../core/contract';
+import type { AbilityView, GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
 
@@ -50,7 +50,7 @@ it('owns the run-end screen even when the legacy death flag is set, then resets 
   // Brushed in first, then the score and the restart hint, all within FALLEN_IN of runEnd.
   expect(draw(0.3)).toEqual(['Fallen']);
   expect(draw(0.7)).toEqual(['Fallen', '01:13.750', '17 kills   ·   2/4 bosses defeated', expect.stringContaining('New run')]);
-  const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123 };
+  const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123, deaths: 0 };
   view.run = { ...result, result, rank: null, state: 'won' };
   expect(draw()).toEqual(['Victory', '01:39.000', '28 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
   bus.emit('runStart', { at: 0 });
@@ -152,4 +152,103 @@ it('projects a visible target only and adds the assassination binding once', () 
   hud.update(1, view); hud.draw(c, 640, 480, 0, project);
   expect(translate).not.toHaveBeenCalledWith(320, 240);
   expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['Left click', 'Assassinate']);
+});
+
+it('marks the throw auto-target at its projected position, hides it with no target, and lets lock-on win', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const target = v3(3, 1.3, -12);
+  const view = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null,
+    hidden: false, prompt: null, paused: false, dead: false, lockOn: null, throwTarget: target } as HudView & { throwTarget: typeof target | null };
+  const translate = vi.fn(), arc = vi.fn();
+  const c = new Proxy({ translate, arc, globalAlpha: 1 }, {
+    get(t, key) { return Reflect.get(t, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const project = vi.fn((p: { x: number; y: number; z: number }) => ({ visible: true, x: 400 + p.x * 10, y: 300 - p.y * 10 }));
+  const draw = (time: number) => { translate.mockClear(); arc.mockClear(); project.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1280, 720, time, project); };
+  const pip = () => arc.mock.calls.filter(([x, y, r]) => x === 0 && y === 0 && r === 6.5).length;
+  draw(0);
+  expect(project).toHaveBeenCalledWith(target);
+  expect(translate).toHaveBeenCalledWith(430, 287);
+  expect(pip()).toBe(1);
+  // No target: no mark.
+  view.throwTarget = null; draw(0.1);
+  expect(translate).not.toHaveBeenCalledWith(430, 287); expect(pip()).toBe(0);
+  // A lock-on target wins the throw, and shows only as lock-on.
+  view.throwTarget = target; view.lockOn = target; draw(0.2);
+  expect(pip()).toBe(0);
+  // Off screen: nothing drawn.
+  view.lockOn = null; project.mockImplementation(() => ({ visible: false, x: 0, y: 0 })); draw(0.3);
+  expect(pip()).toBe(0);
+});
+
+it('marks Fire’s own target as a second, flame-tinted mark: at its projected position, apart from the throw mark, hidden without one, lock-on wins', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const target = v3(3, 1.3, -12), flame = v3(-2, 1.3, -9);
+  const view = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null,
+    paused: false, dead: false, lockOn: null, throwTarget: target, fireTarget: flame } as HudView & { throwTarget: typeof target | null; fireTarget: typeof flame | null };
+  const translate = vi.fn(), arc = vi.fn(), quadraticCurveTo = vi.fn(), fills: string[] = [];
+  const c = new Proxy({ translate, arc, quadraticCurveTo, globalAlpha: 1, fillStyle: '', fill() { fills.push((c as unknown as { fillStyle: string }).fillStyle); } }, {
+    get(t, key) { return Reflect.get(t, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const project = vi.fn((p: { x: number; y: number; z: number }) => ({ visible: true, x: 400 + p.x * 10, y: 300 - p.y * 10 }));
+  const draw = (time: number) => { translate.mockClear(); arc.mockClear(); quadraticCurveTo.mockClear(); fills.length = 0; project.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1280, 720, time, project); };
+  const throwPip = () => arc.mock.calls.filter(([x, y, r]) => x === 0 && y === 0 && r === 6.5).length;
+  const tongues = () => fills.filter(f => f === '#ffb23d').length; // the ember flame tongue at Fire's foe
+  draw(0);
+  // Both marks, each at its own foe: the throw's round pip at the throw target, Fire's flame tongue at its own.
+  expect(project).toHaveBeenCalledWith(flame);
+  expect(translate).toHaveBeenCalledWith(430, 287); expect(translate).toHaveBeenCalledWith(380, 287);
+  expect(throwPip()).toBe(1); expect(tongues()).toBe(1);
+  // No separate Fire pick: only the throw mark.
+  view.fireTarget = null; draw(0.1);
+  expect(tongues()).toBe(0); expect(throwPip()).toBe(1); expect(translate).not.toHaveBeenCalledWith(380, 287);
+  // Lock-on wins over both.
+  view.fireTarget = flame; view.lockOn = target; draw(0.2);
+  expect(tongues()).toBe(0); expect(throwPip()).toBe(0);
+  // Off screen: nothing.
+  view.lockOn = null; project.mockImplementation(() => ({ visible: false, x: 0, y: 0 })); draw(0.3);
+  expect(tongues()).toBe(0);
+});
+
+it('hides Fire’s mark on the throw mark’s own foe, without a ready charge, and just outside the viewport', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const target = v3(3, 1.3, -12), flame = v3(-2, 1.3, -9);
+  const fire = (o: Partial<AbilityView> = {}): AbilityView => ({ id: 'fire', unlocked: true, cooldown: 0, cooldownMax: 6, charges: 2, chargesMax: 3, ...o });
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null,
+    paused: false, dead: false, lockOn: null, throwTarget: target, fireTarget: flame, abilities: [fire()] };
+  const fills: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillStyle: '', fill() { fills.push((c as unknown as { fillStyle: string }).fillStyle); } }, {
+    get(t, key) { return Reflect.get(t, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  let at = (p: { x: number; y: number }) => ({ visible: true, x: 400 + p.x * 10, y: 300 - p.y * 10 });
+  const project = vi.fn((p: { x: number; y: number; z: number }) => at(p));
+  const flames = () => { fills.length = 0; project.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1280, 720, 0, project); return fills.filter(f => f === '#ffb23d').length; };
+  expect(flames()).toBe(1);
+  // The same foe as the throw mark (combat's coordinates for both): one mark only, and Fire's is never projected.
+  view.fireTarget = v3(3, 1.3, -12); expect(flames()).toBe(0);
+  expect(project.mock.calls.length).toBe(1);
+  view.fireTarget = flame;
+  // Spent: no charge left while it refills: hidden, and not projected.
+  view.abilities = [fire({ charges: 0, cooldown: 2 })]; expect(flames()).toBe(0); expect(project.mock.calls.length).toBe(1);
+  // A refill timer alone does not hide it while a charge remains.
+  view.abilities = [fire({ charges: 1, cooldown: 2 })]; expect(flames()).toBe(1);
+  // Just outside the viewport (inside the projector's overscan): hidden; just inside: drawn.
+  at = p => ({ visible: true, x: p.x === flame.x ? -4 : 430, y: 287 }); expect(flames()).toBe(0);
+  at = p => ({ visible: true, x: p.x === flame.x ? 1284 : 430, y: 287 }); expect(flames()).toBe(0);
+  at = p => ({ visible: true, x: p.x === flame.x ? 4 : 430, y: p.x === flame.x ? 724 : 287 }); expect(flames()).toBe(0);
+  at = p => ({ visible: true, x: p.x === flame.x ? 4 : 430, y: 287 }); expect(flames()).toBe(1);
+});
+
+it('hides the shuriken mark just outside the viewport too (inside the projector’s overscan)', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null,
+    paused: false, dead: false, lockOn: null, throwTarget: v3(3, 1.3, -12) };
+  const arc = vi.fn();
+  const c = new Proxy({ arc, globalAlpha: 1 }, { get(t, key) { return Reflect.get(t, key) ?? (() => {}); } }) as unknown as CanvasRenderingContext2D;
+  const pips = (x: number, y: number) => {
+    arc.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1120, 630, 0, () => ({ visible: true, x, y }));
+    return arc.mock.calls.filter(([px, py, r]) => px === 0 && py === 0 && r === 6.5).length;
+  };
+  expect(pips(-4.03, 300)).toBe(0); expect(pips(1124, 300)).toBe(0); expect(pips(500, -2)).toBe(0); expect(pips(500, 633)).toBe(0);
+  expect(pips(4, 300)).toBe(1); expect(pips(1116, 626)).toBe(1);
 });

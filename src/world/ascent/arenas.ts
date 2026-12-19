@@ -110,12 +110,56 @@ export function setClass(e: EnemySpawn, cls: PlannedClass): void {
 }
 export const classOfSpawn = (e: EnemySpawn): string => e.class ?? 'blade';
 
+/** One door leaf of an arena gate (the captain's #219 contract shape: `Fort.gateLeaves`): its hinge post's centre on the
+ *  gate's plane at the floor, its width (hinge → free edge) and height, and the yaw (0 = +Z) from the hinge to the free
+ *  edge when SHUT (in the plane, toward the opening's middle) and when OPEN (swung 90° INTO the arena). */
+export interface GateLeaf {
+  hinge: { x: number; y: number; z: number };
+  width: number;
+  height: number;
+  openYaw: number;
+  shutYaw: number;
+}
+/** A Fort carrying its gate's leaves (extra properties until the captain's #219 adds the fields). */
+export type FortWithLeaves = Fort & { gateLeaves?: GateLeaf[]; gateCloseTime?: number };
+/** The leaves' closing time (s): the swing, non-solid until it ends. */
+export const GATE_CLOSE_TIME = 0.9;
+/** The two leaves of a gate box (thin across its plane, long across the opening), hinged at the opening's two jambs on
+ *  its arena-side face, each half the opening wide, swinging INTO the arena (the courtyard's side). */
+export function gateLeavesOf(gate: Box3, court: Box3): GateLeaf[] {
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const thinX = gate.max.x - gate.min.x < gate.max.z - gate.min.z;
+  const mid = thinX ? (gate.min.x + gate.max.x) / 2 : (gate.min.z + gate.max.z) / 2;
+  const [a0, a1] = thinX ? [gate.min.z, gate.max.z] : [gate.min.x, gate.max.x];
+  const inward = Math.sign((thinX ? (court.min.x + court.max.x) / 2 : (court.min.z + court.max.z) / 2) - mid) || 1;
+  // the leaves hang on the opening's ARENA-SIDE face (swung open they lie along the jambs' inner ends, clear of the walls)
+  const plane = thinX ? (inward > 0 ? gate.max.x : gate.min.x) : inward > 0 ? gate.max.z : gate.min.z;
+  const w = (a1 - a0) / 2;
+  const yawOf = (dx: number, dz: number) => r3(Math.atan2(dx, dz));
+  const open = thinX ? yawOf(inward, 0) : yawOf(0, inward);
+  return [a0, a1].map((a, k) => {
+    const dir = k === 0 ? 1 : -1; // toward the opening's middle
+    return {
+      hinge: thinX ? { x: r3(plane), y: r3(gate.min.y), z: r3(a) } : { x: r3(a), y: r3(gate.min.y), z: r3(plane) },
+      width: r3(w),
+      height: r3(gate.max.y - gate.min.y),
+      shutYaw: thinX ? yawOf(0, dir) : yawOf(dir, 0),
+      openYaw: open,
+    };
+  });
+}
+
 const fortRecord = (b: LevelBuilder, id: number, name: string, court: { x0: number; z0: number; x1: number; z1: number }, floorY: number, entrances: Box3[], bossId: number, gate: Box3 | undefined, extra: Box3[] = [], seal: Box3[] = [], shrine?: { x: number; z: number }): Fort => {
   const ys = [floorY - 1, floorY + 12];
   let bounds = box3(court.x0 - 1, ys[0], court.z0 - 1, court.x1 + 1, ys[1], court.z1 + 1);
   for (const e of extra) bounds = box3(Math.min(bounds.min.x, e.min.x), Math.min(bounds.min.y, e.min.y), Math.min(bounds.min.z, e.min.z), Math.max(bounds.max.x, e.max.x), Math.max(bounds.max.y, e.max.y), Math.max(bounds.max.z, e.max.z));
   const f: Fort = { id, name, bounds, courtyard: box3(court.x0, floorY - 0.5, court.z0, court.x1, floorY + 8, court.z1), entrances, bossSpawnId: bossId };
-  if (gate) f.gate = gate;
+  if (gate) {
+    f.gate = gate;
+    const g = f as FortWithLeaves;
+    g.gateLeaves = gateLeavesOf(gate, f.courtyard);
+    g.gateCloseTime = GATE_CLOSE_TIME;
+  }
   if (seal.length) f.seal = seal;
   if (shrine) {
     f.shrine = { x: shrine.x, y: Math.round((floorY + 0.02) * 1000) / 1000, z: shrine.z };
@@ -171,8 +215,10 @@ export function tollCamp(b: LevelBuilder): Fort {
   b.decorAt('campfire', 9, -145.5, { scale: 0.9 });
   b.decorAt('banner', 14, -148.5, { yaw: -Math.PI / 2 });
   b.decorAt('banner', 14, -141.5, { yaw: -Math.PI / 2 });
-  // the toll bridge over the river (deck at the road's height), from the bank to the far side
-  bridge(b, { axis: 'x', from: P.x1, to: 35.5, at: -145, width: 3.2, deckY: y + 0.02, group: 2001 });
+  // the toll bridge over the wading reach (deck at the road's height): from the camp's bank (x 16) over the water
+  // (x ≈ 17.5…24.9) onto the far bank where it stands level with the deck (x 28…), ending at x 29 — the river under its
+  // middle, ≈ 4 m of dry deck at the east end, 1.75 m at the west; two pier pairs in the stream (x ≈ 20.3, 24.7)
+  bridge(b, { axis: 'x', from: P.x1, to: 29, at: -145, width: 3.2, deckY: y + 0.02, group: 2001, pillarEvery: 4.3 });
   // the entrance gate: across the bridge's west end (closed while the King is engaged)
   const gate = box3(P.x1 - 0.5, y, -146.6, P.x1, y + DOOR_H, -143.4);
   const court = rectXZ(P.x0 + 2, P.z0 + 2, P.x1 - 2, P.z1 - 2);
@@ -397,7 +443,7 @@ export function hilltopTemple(b: LevelBuilder): Fort {
   ])
     b.decorAt('campfire', fx, fz, { scale: 1, tag: 'brazier', y: y + 0.885 });
   // the pagoda behind the hall: the landmark seen from the valley floor
-  b.decorAt('pagoda', 0, 288, { scale: 1.6, yaw: 0 });
+  b.decorAt('pagoda', 0, 288, { scale: 1.6, yaw: 0, y: Math.round(b.th(0, 288) * 1000) / 1000 }); // (on the terrain: a rock there is rounded later)
   const door = box3(-5, y, hall.z0, 5, y + 6, hall.z0 + 1);
   const court = rectXZ(-18, 246, 18, 270);
   const boss = bossSpawn(b, 'shogun', 4, 0, 263, Math.PI, y);

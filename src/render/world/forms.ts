@@ -1,13 +1,27 @@
 import * as T from 'three';
+import { Occluder } from '../ink/sight';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
-import { Rng } from '../../core/math';
-import { boulder, fracturedRock, roundBoulder, steppingStone } from './boulder';
+import { Rng, type Box3 } from '../../core/math';
+import { boulder, cutRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
+
+// Eligibility is opt-in at the decor placement, never inferred from ink,
+// material, shared batch, or a solid's tag. A backed prop stays physical.
+const propKind=(d:Decor)=>d.kind==='lantern'||d.kind==='stoneLantern'||d.kind==='banner'||d.kind==='fence'||
+  d.tag==='laundry'||d.tag==='village-lamp'||(d.kind==='house'&&d.tag==='bandit-tent');
+export function ghostProp(d:Decor,walls:readonly Solid[],bounds:T.Box3) {
+  if(!propKind(d)) return false;
+  // Test the final scaled, rotated placement, not the anchor. Exclude the
+  // supporting floor at the foot but include offset roof and wall colliders.
+  const {min:a,max:b}=bounds;
+  return !walls.some(({box:{min,max}})=>a.x<=max.x&&b.x>=min.x&&a.z<=max.z&&b.z>=min.z&&
+    max.y>Math.max(a.y,d.pos.y+.12)&&min.y<b.y);
+}
 
 /** Overhangs per side, in metres. The trim straddles the cap's lower seam. */
 export function stoneLedge(height: number, tag: Solid['tag']) {
@@ -23,8 +37,11 @@ const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
+// World's CUT_WALL_GROUP: the slot and free cuts, not built run walls.
+const cut = '#978977', bankStone='#c5cbd0';
+const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material==='rock';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -50,6 +67,44 @@ const stone = indexed(new T.IcosahedronGeometry(.5, 0));
 export const naturalRock=(s:Solid)=>s.material==='rock' && s.shape==='cylinder' &&
   s.group!==2003 && (s.tag==='rock' || s.tag==='outcrop');
 
+/** World deliberately laps collision shapes in the kick slots and cliff
+ * runs. Resolve their visible joints once, BEFORE partitioning the batches.
+ * Never move the physical boxes, the wall plane or a slot's highest lip. */
+export function rockJoints(walls:readonly Solid[]) {
+  const fit=new Map<Solid,Solid>();
+  const cuts=walls.filter(cutWall);
+  for(const s of cuts) {
+    const {min,max}=s.box;
+    const axis=max.x-min.x>max.z-min.z?'x':'z';
+    const across=axis==='x'?'z':'x';
+    for(const t of cuts) {
+      const b=t.box, lap=max[axis]-b.min[axis];
+      if(lap<=0 || lap>.051 || min[across]!==b.min[across] || max[across]!==b.max[across]) continue;
+      // Butt against the taller section instead of exposing two different
+      // sets of strata on the same 50 mm strip. Keep both outside corners.
+      const shorter=max.y>b.max.y?t:s;
+      const box=fit.get(shorter)?.box??shorter.box;
+      const end=shorter===t?'min':'max';
+      fit.set(shorter,{...shorter,box:{...box,[end]:{...box[end],[axis]:shorter===t?max[axis]:b.min[axis]}}});
+    }
+  }
+  // A row of touching cylinders can have overlapping horizontal caps.
+  // Seat alternate stones 6 mm lower, preserving each complete footprint.
+  const settled:Solid[]=[];
+  for(const s of walls) if(s.tag==='cliff'&&s.shape==='cylinder') {
+    const {min:a,max:b}=s.box;
+    const diameter=Math.min(b.x-a.x,b.z-a.z);
+    const neighbors=settled.filter(({box:{min:c,max:d}})=>
+      Math.hypot(a.x+b.x-c.x-d.x,a.z+b.z-c.z-d.z)<diameter+Math.min(d.x-c.x,d.z-c.z)+.012);
+    let drop=0;
+    while(neighbors.some(({box:{min,max}})=>Math.abs(b.y-drop-max.y)<.001 || Math.abs(a.y-drop-min.y)<.001)) drop+=.006;
+    const stone=drop ? {...s,box:{min:{...a,y:a.y-drop},max:{...b,y:b.y-drop}}} : s;
+    if(drop) fit.set(s,stone);
+    settled.push(stone);
+  }
+  return fit;
+}
+
 /** Connected discs share one detail allowance, even across batch seams. */
 export function outcrops(walls:readonly Solid[]) {
   const pending=new Set(walls.filter(naturalRock)), groups:Solid[][]=[];
@@ -68,12 +123,49 @@ export function outcrops(walls:readonly Solid[]) {
   return groups;
 }
 
+/** A vertex-only drape can bridge a hollow. Bound each whole shard by one
+ * tilted plane. Terrain minus plane is bilinear within a grid cell, so its
+ * minimum over the shard's bounding rectangle occurs at a clipped corner. */
+function capShard(points:number[],first:number,field:Heightfield,x:number,z:number,relief:number) {
+  let left=Infinity,right=-Infinity,back=Infinity,front=-Infinity;
+  for(let i=first;i<points.length;i+=3) {
+    const u=Math.fround(points[i]),v=Math.fround(points[i+2]);
+    left=Math.min(left,u);right=Math.max(right,u);
+    back=Math.min(back,v);front=Math.max(front,v);
+  }
+  const {originX,originZ,cellSize}=field.data, n=field.normal(x,z);
+  const rise=(u:number,v:number)=>((x-u)*n.x+(z-v)*n.z)/n.y;
+  let floor=Infinity;
+  for(let j=Math.floor((back-originZ)/cellSize);j<=Math.ceil((front-originZ)/cellSize);j++) {
+    const v=T.MathUtils.clamp(originZ+j*cellSize,back,front);
+    for(let i=Math.floor((left-originX)/cellSize);i<=Math.ceil((right-originX)/cellSize);i++) {
+      const u=T.MathUtils.clamp(originX+i*cellSize,left,right);
+      floor=Math.min(floor,field.height(u,v)-rise(u,v));
+    }
+  }
+  for(let i=first;i<points.length;i+=3) {
+    const cap=floor+rise(Math.fround(points[i]),Math.fround(points[i+2]))+relief;
+    points[i+1]=Math.min(points[i+1],cap-.0001); // Float32 vertex packing
+  }
+}
+
 /** Bake small pieces straight into a spatial batch. Geometry is in metres, no per-frame
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
 export class Forms extends TollKit {
-  private points: number[] = [];
-  private indices: number[] = [];
+  private plasterRun = false;
+  gateOpenings:Box3[]=[];
   private colors: number[] = [];
+
+  // Per-prop bounds and vertex span survive welding into a static cell.
+  props:Occluder[]=[];
+  markProp(draw:()=>void,decor?:Decor,walls:readonly Solid[]=[]) {
+    const start=this.points.length;
+    draw();
+    if(this.points.length===start || (decor&&!propKind(decor))) return;
+    const box=new T.Box3(),p=new T.Vector3();
+    for(let i=start;i<this.points.length;i+=3) box.expandByPoint(p.fromArray(this.points,i));
+    if(!decor||ghostProp(decor,walls,box)) this.props.push(new Occluder(box,start/3,this.points.length/3));
+  }
   protected origin = new T.Vector3();
   protected scale = 1;
 
@@ -84,13 +176,17 @@ export class Forms extends TollKit {
     mat.multiply(new T.Matrix4().makeRotationZ(tilt).scale(new T.Vector3(w, h, d)).setPosition(x, y, z));
     const v = new T.Vector3();
     const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
-    const finish = finishes.get(color) ?? 0;
-    // Shale packs pressure and the two local shoulder coordinates in RGB.
+    // Local height on the wall foot and cap survives rotation and stepped runs.
+    const foot=this.plasterRun && color==='#6e7478', ridge=this.plasterRun && color===tile;
+    const finish = foot || ridge ? 1 : finishes.get(color) ?? 0;
+    // Patina is baked linear RGB, including the wash on natural stone.
     const { patina, rim } = g.attributes;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
       this.points.push(v.x, v.y, v.z);
-      if (patina) this.colors.push(Math.round(patina.getX(i)*255),
+      if (foot || ridge) this.colors.push(foot?0:64,Math.round((a.getY(i)+.5)*255),0,rim?finish+16*rim.getX(i):finish);
+      else if (this.plasterRun && color===ivory) this.colors.push(198,green,blue,finish);
+      else if (patina) this.colors.push(Math.round(T.MathUtils.clamp(patina.getX(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),finish);
       // Low nibble is still the material. Bit 4 marks the upper rim of a cap.
@@ -111,8 +207,10 @@ export class Forms extends TollKit {
 
   // A landing is solid all the way out to its four corners. Inset the lower
   // courses; split the top into flush strips so the tile strokes add no steps.
-  private landing(y: number, w: number, h: number, d: number) {
+  private landing(y: number, w: number, h: number, d: number, measure=true) {
+    const start=this.indices.length;
     this.box(ink, 0, y + .23 * h, 0, w, .46 * h, d);
+    if(measure) this.recordRoof(start);
     this.box('#293746', 0, y + .6 * h, 0, w * .98, .28 * h, d * .98);
     const count = Math.max(1, Math.ceil(w / .38)), pitch = w / count;
     for (let j = 0; j < count; j++) {
@@ -124,14 +222,21 @@ export class Forms extends TollKit {
 
   // Swept, overhanging eaves are only for non-colliding scenery.
   private eaves(y: number, w: number, h: number, d: number) {
+    const start=this.indices.length;
     this.box(ink, 0, y, 0, w, .14, d);
+    this.recordRoof(start);
     for (let j = 0; j < 5; j++) {
       const k = 1 - .124 * Math.sqrt(j * 3);
-      this.box(j === 0 ? '#263445' : tile, 0, y + (j + .5) * h / 5, 0, w * k, h / 5, d * k);
+      const inset=j===0?.032:0;
+      this.box(j === 0 ? '#263445' : tile, 0, y + (j + .5) * h / 5, 0, w * k-inset, h / 5, d * k-inset);
     }
     this.capBox(ink, 0, y + h, 0, w * .64, .14, d * .32);
     for (const side of [-1, 1]) {
+      // Project the turned lip separately. Isolated tile ends between the
+      // lips do not form a continuous roof in front of the pagoda.
+      const lip=this.indices.length;
       this.box(ink, side * w * .45, y + .11, 0, w * .18, .14, d + .075, side * .23);
+      this.recordRoof(lip);
       for (let i = -.45 * w; i < w * .46; i += .34) this.box('#566170', i, y + .10, side * d * .46, .08, .11, .12 * d);
     }
   }
@@ -146,10 +251,10 @@ export class Forms extends TollKit {
       const span = face % 2 ? d : w, z = (face % 2 ? w : d) / 2;
       const bays = span < 7 ? 4 : 6, pitch = span / bays, top = y + h;
       const storey = Math.min(h, 3.55);
-      for (const f of [.07, .24, .64]) this.box(timber, 0, top - f * storey, z, span, .123, .134);
+      for (const f of [.07, .24, .64]) this.box(timber, 0, top - f * storey, z, span-.08, .123, .134);
       for (let i = 0; i <= bays; i++) {
         const x = pitch * (i - bays / 2);
-        this.box(timber, x, y + h / 2, z, .143, h, .148);
+        this.box(timber, x, y + h / 2, z, .143, h-.026, .148);
         if (i === bays) break;
         const door = face % 2 && h < 5 && Math.abs(i + .5 - bays / 2) < 1;
         if (!door && i % 3 === 0) continue;
@@ -157,12 +262,12 @@ export class Forms extends TollKit {
         this.box(ink, cx, top - .437 * storey, z, pitch * .92, .393 * storey, .056);
         this.box(paper, cx, top - .437 * storey, z + .03, pitch * .82, .336 * storey, .024);
         if (door) {
-          this.box(wood, cx, top - .82 * storey, z, pitch * .92, .36 * storey, .07);
+          this.box(wood, cx, top - .82 * storey, z, pitch * .92, .36 * storey-.024, .07);
           this.box('#263442', cx, top - .305 * storey, z + .068, pitch * .95, .21 * storey, .025);
           this.add(stone, ivory, cx, top - .306 * storey, z + .083, .28, .28, .026);
         }
       }
-      if (h > 5) for (const f of [.18, .45, .49]) this.box(ink, 0, y + h * f, z, span, .19, .18);
+      if (h > 5) for (const f of [.18, .45, .49]) this.box(ink, 0, y + h * f, z, span-.08, .19, .18);
     }
     this.yaw = yaw;
   }
@@ -230,8 +335,9 @@ export class Forms extends TollKit {
     // The 3 cm reveal clears the 23 mm pilasters. Don't bias the whole draw,
     // alter the collision box or expand the toll gate's vault clearance.
     const pier = s.tag==='wall-post' && s.group!==101;
-    const reveal = pier ? .03 : 0;
-    const lift = pier ? .018 : 0;
+    // The camp has thinner plank ends with 16 mm recessed backing.
+    const reveal = pier ? .03 : s.tag==='wall-post' ? .022 : 0;
+    const lift = s.tag==='wall-post' ? .018 : 0;
     const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+2*lift;
     this.origin.set((a.x+b.x)/2,a.y-lift,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
     // Draw the complete lantern from the shaft. The rim and cap only
@@ -244,7 +350,21 @@ export class Forms extends TollKit {
       this.lanternFoot(s.id,ground);
       return;
     }
-    if (this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,d)) return;
+    this.plasterRun=s.tag==='temple-wall';
+    const start=this.points.length;
+    const built=this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,d);
+    // The 12 mm lap hides wall-to-wall joints. Stop it flush where the
+    // wall meets a moving leaf instead, preserving every other corner.
+    if(this.plasterRun) for(const {min,max} of this.gateOpenings) {
+      const span=max.x-min.x>=max.z-min.z?'x':'z',normal=span==='x'?'z':'x';
+      if(a.y>=max.y||b.y<=min.y||a[normal]>=max[normal]||b[normal]<=min[normal]) continue;
+      const left=Math.abs(b[span]-min[span])<.001;
+      if(!left&&Math.abs(a[span]-max[span])>=.001) continue;
+      for(let i=start+(span==='x'?0:2);i<this.points.length;i+=3)
+        this.points[i]=left?Math.min(this.points[i],min[span]):Math.max(this.points[i],max[span]);
+    }
+    this.plasterRun=false;
+    if (built) return;
     // The grove crossing has a shallow exposed shoulder. Pond and range
     // cylinders use the exact, vertical roundBoulder contact profile below.
     if(s.tag==='stepping-stone' && s.shape==='cylinder' && s.group===1320) {
@@ -264,18 +384,19 @@ export class Forms extends TollKit {
         this.stem(0, 0, radius, radius, h, true, r.int(0, 255));
       } else this.stem(0, 0, w / 2, d / 2, h, false, r.int(0, 255));
       return; // No projecting cliff grips on narrow trunks.
-    } else if (s.material === 'roof') this.landing(0, w, h, d);
+    } else if (s.material === 'roof') this.landing(0, w, h, d, s.tag!=='village-roof');
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
     else if (s.material==='rock' && s.shape!=='cylinder' && (s.tag==='runnable' || s.tag==='grab')) {
-      // World sinks the back into the slope. Keep flat kick planes, even
-      // at the arrises: bedding and joints continue in world-space ink.
-      this.box(strata,0,h*.5,0,w,h,d);
+      if(cutWall(s)) {
+        const g=cutRock(w,h,d,s.id);
+        this.add(g,cut,0,0,0,1,1,1);g.dispose();
+      } else this.box(strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
-        this.origin.y=this.footing(radius+.11,a.y,ground);
-        const g=fracturedRock(radius,b.y-this.origin.y,s.id);
-        this.add(g,basalt,0,0,0,1,1,1);g.dispose();
+        this.origin.y=this.footing(radius,a.y,ground);
+        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius);
+        this.add(g,bankStone,0,0,0,1,1,1);g.dispose();
         return;
       }
       // Stepping stones and parkour landings retain their full contact plane.
@@ -306,7 +427,7 @@ export class Forms extends TollKit {
       for (let j = .5; j < h - cap; j += .65) {
         this.box('#505a65', 0, j, 0, width + .03, .036, depth + .04);
         for (let i = -width / 2 + r.range(.35, 1.4); i < width / 2; i += r.range(1.2, 2.3)) {
-          const seam = Math.min(.62, j - .01);
+          const seam = Math.min(.62, j - .022);
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }
       }
@@ -315,6 +436,13 @@ export class Forms extends TollKit {
       this.box(ink, 0, h - cap, 0, width + (pier ? .14 : 2*end.trim), 2*halfTrim, depth + (pier ? .14 : 2*broad.trim));
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
+      // Short arched-bridge sections meet at the end plane. No wrapping
+      // corner posts through the next course or through the rail above it.
+      if(s.group===2002 && s.tag==='beam') {
+        this.box(wood,0,h*.41,0,w,h*.82,d);
+        this.box(timber,0,h*.91,0,w+.038,h*.18,d);
+        return;
+      }
       const rail = s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5;
       const cap = s.tag === 'gate' ? Math.min(.41, h * .25) : rail ? .18 * h : 0;
       const body = h - cap;
@@ -338,15 +466,19 @@ export class Forms extends TollKit {
           this.box(ink, x, h * .95, 0, .20, h * .16, thick + .158);
         }
       } else if (s.tag === 'bridge') {
-        if (w > d) this.yaw = Math.PI / 2;
-        const len = Math.max(w, d), wide = Math.min(w, d);
+        // Each short section of the arched bridge spans the whole path.
+        // Run the boards across it, not lengthwise into the next section.
+        const alongX=s.group!==2002 && w>d;
+        if (alongX) this.yaw = Math.PI / 2;
+        const len = alongX?w:d, wide = alongX?d:w;
         const planks = Math.ceil(len / .32), spacing = len / planks;
         for (let i = 0; i < planks; i++) this.box(r.pick(planking), 0, h, (i + .5) * spacing - len / 2, wide + r.range(.03, .15), .06, spacing * .93);
-        for (const side of [-1, 1]) this.box(ink, side * wide / 2, h - .08, 0, .14, .15, len);
+        for (const side of [-1, 1]) this.box(ink, side * wide / 2, h - .08, 0, .14, .15, len-.024);
       } else {
+        const inset=Math.min(.024,h*.2);
         for (const side of [-1, 1]) for (const end of [-1, 1]) {
-          this.box(timber, side * (w / 2 - .07), h / 2, end * (d / 2 - .07), .18, h, .18);
-          this.box(timber, 0, (side + 1) * (h - .16) * .5 + .08, end * d / 2, w, .15, .09);
+          this.box(timber, side * (w / 2 - .07), h / 2, end * (d / 2 - .07), .18, h-inset, .18);
+          this.box(timber, 0, (side + 1) * (h - .16) * .5 + .08, end * d / 2, w-.04, .15, .09);
         }
         if (s.tag === 'crate') for (const side of [-1, 1]) this.box(timber, 0, h / 2, side * d / 2, Math.hypot(w, h) * .9, .18, .1, Math.atan2(h, w));
       }
@@ -366,7 +498,7 @@ export class Forms extends TollKit {
    * leaving the centre, chalked ledges and pond crossings entirely free. */
   moss(s: Solid, field?: Heightfield) {
     const { min, max } = s.box, w=max.x-min.x, d=max.z-min.z;
-    if(s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
+    if(cutWall(s) || s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
     if(s.shape==='cylinder') return this.roundMoss(s);
     const bank=s.tag==='outcrop'||s.tag==='rock';
     if(bank && field) this.bank(s,field);
@@ -458,8 +590,10 @@ export class Forms extends TollKit {
   }
 
   /** Choose the wet lip and two exposed ends, not a collar per solid. */
-  outcropDetail(patch:readonly Solid[],field:Heightfield) {
+  outcropDetail(patch:readonly Solid[],field:Heightfield,pass:'bank'|'chips'|'all'='all') {
     const selected=new Set<Solid>();
+    let ceiling=Infinity;
+    for(const s of patch) ceiling=Math.min(ceiling,s.box.max.y-.09);
     for(const angle of [-.9,1.3,3.55]) {
       const x=Math.cos(angle),z=Math.sin(angle);
       let best=-Infinity,rock=patch[0];
@@ -470,8 +604,8 @@ export class Forms extends TollKit {
       }
       if(selected.has(rock)) continue;
       selected.add(rock);
-      this.moss(rock,field);
-      this.scree(rock,field);
+      if(pass!=='bank') this.moss(rock,field);
+      this.scree(rock,field,ceiling,pass);
     }
   }
 
@@ -492,6 +626,15 @@ export class Forms extends TollKit {
         const d=radius-1.2*q-r.range(.101,.119);
         f.pad(new T.Vector3(cx+d*Math.sin(a),max.y-.008,cz+d*Math.cos(a)),q,r.range(.017,.036),q,moss,7);
       }
+      if(naturalRock(s)) {
+        // Thin pendant mats in the recess, always inside the standing rim.
+        for(let j=0;j<3;j++) {
+          const a=phase+offset+j*.105, size=width*(1.05-.18*j);
+          const y=max.y-.111-j*.066;
+          f.pad(new T.Vector3(cx+radius*Math.sin(a),y,cz+radius*Math.cos(a)),size,.126,size,moss,5);
+        }
+        continue;
+      }
       // A strand overhanging a neighbour can stand above its landing.
       // Pin the leaves to the same collision disc, including their tips.
       for(let i=0;i<6;i++) {
@@ -505,7 +648,7 @@ export class Forms extends TollKit {
     const g=f.finish(),p=g.attributes.position;
     for(let i=0;i<p.count;i++) {
       const x=p.getX(i)-cx,z=p.getZ(i)-cz;
-      const scale=Math.min(1,(radius-.002)/Math.hypot(x,z));
+      const scale=Math.min(1,(radius-(p.getY(i)>max.y-.06 ? .012 : .002))/Math.hypot(x,z));
       p.setXYZ(i,cx+x*scale,p.getY(i),cz+z*scale);
     }
     this.add(g,moss,0,0,0,1,1,1);g.dispose();
@@ -603,7 +746,7 @@ export class Forms extends TollKit {
 
   /** A low fan of broken slate in the ground wash. Every shard intersects
    * terrain, even on steep banks; no false steps above ankle height. */
-  scree(s: Solid, field: Heightfield) {
+  scree(s: Solid, field: Heightfield, landing=Infinity,pass:'bank'|'chips'|'all'='all') {
     const { min, max } = s.box, r = new Rng(s.id);
     const w = max.x-min.x, d = max.z-min.z;
     this.yaw = 0; this.scale = 1; this.origin.set(0, 0, 0);
@@ -624,10 +767,14 @@ export class Forms extends TollKit {
           const x=min.x+w*.5+Math.sin(angle)*range,z=min.z+d*.5+Math.cos(angle)*range;
           const y=field.height(x,z);
           if(y<min.y-.1 || y>max.y-.24) continue;
-          const size=r.range(.08,.45), first=this.points.length;
-          this.add(stone,shale,x,y,z,size,size*.24,size*.72,r.range(-.29,.29));
-          // Even a flake rooted uphill must stay clear of the landing.
-          drape(first,y,.036,max.y-.09);
+          // Consume the same random sequence in both spatial batches.
+          const size=r.range(.08,.45), tilt=r.range(-.67,.67), first=this.points.length;
+          const bank=naturalRock(s) && range-radius<.52;
+          if(pass!=='all' && bank!==(pass==='bank')) continue;
+          const scale=bank ? .9-.78*(range-radius)+.84*size : size, relief=bank ? .44 : .036;
+          this.add(stone,shale,x,y,z,scale,scale*(bank ? .81 : .24),scale*.83,tilt);
+          drape(first,y,relief,Math.min(max.y-.14,landing));
+          capShard(this.points,first,field,x,z,relief);
         }
       }
       return;
@@ -666,6 +813,30 @@ export class Forms extends TollKit {
           const first = this.points.length;
           this.add(stone, shale, x, y, z, size*1.38, size*.54, size, r.range(-.24,.24));
           drape(first,y);
+        }
+      }
+    }
+  }
+
+  /** The bole owns the raised flare inside the collider. Continue it as
+   * tapered strokes of ground paint, not raised wood under a boot. */
+  roots(x:number,z:number,radius:number,seed:number,ground:Heightfield) {
+    const rng=new Rng(seed);
+    for(let i=0;i<6;i++) {
+      const a=i*2.4+rng.range(-.24,.24), length=rng.range(1.31,2.53)*radius;
+      for(let j=0;j<=5;j++) {
+        const t=j/5, angle=a+.21*Math.sin(5*t+i), u=Math.cos(angle), v=Math.sin(angle);
+        const k=this.points.length/3, dist=radius*.74+t*length;
+        for(let side=-1;side<=1;side++) {
+          const w=side*radius*.42*(1-.91*t), px=x+u*dist-v*w,pz=z+v*dist+u*w;
+          const lift=side ? -.001 : .005*(1-t)-.0005*t;
+          this.points.push(px,ground.height(px,pz)+lift,pz);
+          this.colors.push(side?5:16,side?4:10,side?4:8,3);
+        }
+        if(j) {
+          // Bound both rows together so no triangle bridges a terrain dip.
+          capShard(this.points,(k-3)*3,ground,x+u*dist,z+v*dist,.006);
+          for(let n=k;n<k+2;n++) this.indices.push(n-3,n-2,n,n,n-2,n+1);
         }
       }
     }
@@ -712,7 +883,9 @@ export class Forms extends TollKit {
       for (const post of portalPosts(d, ground)) {
         const { min, max } = post.box;
         if (!posts.some(({ box }) => Math.abs(box.min.x + box.max.x - min.x - max.x) < .01 &&
-          Math.abs(box.min.z + box.max.z - min.z - max.z) < .01 && Math.abs(box.max.y - max.y) < .01)) {
+          Math.abs(box.min.z + box.max.z - min.z - max.z) < .01 &&
+          // Raised portal shafts can extend well above the legacy lintel.
+          box.max.y >= max.y - .01 && box.min.y < max.y)) {
           this.solid({ id: d.id, ...post });
         }
       }
@@ -731,13 +904,23 @@ export class Forms extends TollKit {
     switch (d.kind) {
       case 'rock': {
         const r = new Rng(d.seed);
-        // Non-solid stones never create a knee-high obstacle. Fit a low
-        // flake to the slope; reject a footprint that crosses a sharp fold.
         if (!ground) return;
-        // Path-edge scale is the long diameter in metres. Ordinary scatter
+        if(d.tag==='path-edge') {
+          const start=this.points.length,rock=roadRock(d.seed);
+          const height=T.MathUtils.clamp(d.scale*r.range(.46,.61),.15,.39);
+          this.add(rock,ink,0,0,0,1,height/d.scale,1);
+          rock.dispose();
+          // Seat each column after yaw. The dark foot stays buried even
+          // across cell boundaries where a single tangent plane would float.
+          for(let i=start;i<this.points.length;i+=3) {
+            this.points[i+1]+=ground.height(this.points[i],this.points[i+2])-d.pos.y;
+          }
+          break;
+        }
+        // Talus scale gives the parent diameter in metres. Ordinary scatter
         // retains its historical scale and footprint.
-        const edging=d.tag==='path-edge';
-        this.scale=edging ? d.scale/1.48 : Math.min(.4,d.scale*.29);
+        const talus=d.tag==='talus';
+        this.scale=talus ? d.scale/1.48 : Math.min(.4,d.scale*.29);
         const {x,y,z}=d.pos, n=ground.normal(x,z), base=ground.height(x,z);
         const plane=(px:number,pz:number)=>base-((px-x)*n.x+(pz-z)*n.z)/n.y;
         // On each grid cell the difference from a tangent plane is bilinear:
@@ -753,12 +936,19 @@ export class Forms extends TollKit {
         let sink=0;
         for(const px of xs) for(const pz of zs) sink=Math.max(sink,plane(px,pz)-ground.height(px,pz));
         if(sink>.14) return;
-        if(edging && r.chance(.25)) sink+=this.scale*r.range(.06,.14);
         const start=this.points.length;
-        this.add(boulder(1.48,r.range(.67,1.08),edging?r.range(.77,1.13):1.18,d.seed,'loose'),shale,0,-.29,0,1,1,1);
+        const flake=boulder(1.48,r.range(.67,1.08),1.18,d.seed,'loose');
+        this.add(flake,shale,0,-.29,0,1,1,1);
+        flake.dispose();
+        // Only at World's talus sites outside the kick slot. Bed a few
+        // angular splinters beside the parent in the same low footprint.
+        if(talus) for(const side of [-1,1]) for(let i=0;i<3;i++) {
+          const size=r.range(.34,.87);
+          this.add(stone,shale,side*r.range(.61,1.01),0,r.range(-.56,.56),size,size*.77,size*.81,r.range(-.58,.58));
+        }
         for(let i=start;i<this.points.length;i+=3) {
           const surface=plane(this.points[i],this.points[i+2])-sink;
-          this.points[i+1]=surface+Math.min(edging ? .24 : .135,(this.points[i+1]-y)*(edging ? .57 : .38));
+          this.points[i+1]=surface+Math.min(.135,(this.points[i+1]-y)*.38);
         }
         break;
       }
@@ -812,11 +1002,33 @@ export class Forms extends TollKit {
     }
   }
 
+  // The toll gate stands on the open bank, not between wall returns.
+  // Tie the two hinges to timber piles outside the clear span. Bake into
+  // the bridge cell so the open doorway never costs a separate draw.
+  tollJambs({min,max}:Box3) {
+    const alongX=max.x-min.x>=max.z-min.z, h=max.y-min.y;
+    const depth=Math.min(max.x-min.x,max.z-min.z);
+    this.yaw=alongX?0:Math.PI/2;this.scale=1;
+    for(const sign of [-1,1]) {
+      const edge=sign<0?min:max;
+      this.origin.set(alongX?edge.x+sign*.17:(min.x+max.x)/2,min.y,
+        alongX?(min.z+max.z)/2:edge.z+sign*.17);
+      this.box(timber,0,h/2-.12,0,.34,h+.48,depth);
+      this.box(ink,0,h+.14,0,.32,.095,depth+.07);
+      for(const f of [.14,.5,.86]) {
+        this.box(ink,0,h*f,0,.32,.19,depth+.04);
+        this.box('#ca9a65',0,h*f,0,.30,.045,depth+.055);
+      }
+    }
+  }
+
   // One gate leaf in local coordinates; both faces get iron straps and studs.
   door(width: number, height: number, depth: number) {
     this.origin.set(0, 0, 0); this.yaw = 0; this.scale = 1;
     const n = Math.max(3, Math.round(width / .35)), pitch = width / n;
-    this.box(ink, 0, 0, 0, width, height, depth * .88);
+    // Core and iron straps terminate inside the two stiles. Otherwise
+    // tapering the leaf also tapers three coincident layers at its ends.
+    this.box(ink, 0, 0, 0, width*.856, height, depth * .88);
     for (let i = 0; i < n; i++) {
       const x = (i + .5) * pitch - width / 2;
       this.box(i % 2 ? wood : cedar, x, 0, 0, pitch * .948, height * .997, depth * .92);
@@ -825,7 +1037,7 @@ export class Forms extends TollKit {
           pitch * .26, height * .03, depth * .028);
       }
     }
-    for (const j of [-1, 0, 1]) this.box(ink, 0, j * height * .36, 0, width, height * .069, depth * .974);
+    for (const j of [-1, 0, 1]) this.box(ink, 0, j * height * .36, 0, width*.9, height * .069, depth * .974);
     for (const side of [-1, 1]) this.box(timber, side * width * .464, 0, 0, width * .072, height, depth);
   }
 
@@ -853,9 +1065,11 @@ export class Forms extends TollKit {
     }
   }
 
-  litter(g:T.BufferGeometry) {
+  litter(g:T.BufferGeometry, preserveTint=false) {
     this.origin.set(0,0,0);this.yaw=0;this.scale=1;
-    this.add(g,ink,0,0,0,1,1,1);
+    // Strokes carries its own leaf colours; finish 5 preserves those tints.
+    if(preserveTint) g.setAttribute('patina',g.attributes.color);
+    this.add(g,preserveTint?lamp:ink,0,0,0,1,1,1);
     g.dispose();
   }
 

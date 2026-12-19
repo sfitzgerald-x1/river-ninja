@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
 
@@ -44,13 +45,21 @@ export function brushTexture() {
   return map;
 }
 
+// Keep animated scalars on their own numeric shape. Generic { value }
+// uniforms also store textures and vectors and can box each intermediate
+// double as a crowd crosses the taper.
+export class StrokeWeight {
+  value = 1;
+}
+
 export function washes(map: T.Texture) {
   return {
     ...T.UniformsUtils.clone(T.UniformsLib.fog),
     brush: { value: map },
-    flash: { value: 0 },
+    lineWeight: new StrokeWeight(),
     fade: { value: 1 },
     ghost: { value: 0 },
+    impact: new Impact(),
     charge: { value: 0 },
     tension: { value: 0 },
     fury: { value: 0 },
@@ -62,6 +71,18 @@ export function washes(map: T.Texture) {
   };
 }
 export type Washes = ReturnType<typeof washes>;
+
+// A numeric uniform shared by the actor's skin, costume, pelt and silk.
+// Melee can tick health before the frame ends; projectiles hit afterwards.
+// Use the same end-of-step timestamp for both. Views-only galleries use
+// the 180 ms health countdown (18 ms peak, dry ink by 119 ms).
+class Impact {
+  value = 0;
+  sample(age: number, remaining: number) {
+    if (!Number.isFinite(age) || age < 0) age = (1 - remaining) * 0.18;
+    this.value = age < 0.1188 ? 1 - smoothstep(0.018, 0.1188, age) : 0;
+  }
+}
 
 // Collapse narrow, offset strips around the vertical cut. Use the same
 // actor-relative coordinates on the skin, costume, outline and world-space silk.
@@ -89,7 +110,10 @@ export const peel = `
 export const common = `
   #include <fog_pars_fragment>
   uniform sampler2D brush;
-  uniform float flash,fade,charge,presence,phantom,spectral,ghost;
+  uniform float impact,fade,charge,presence,phantom,spectral,ghost;
+  #ifndef SILK
+    varying float grazing;
+  #endif
   varying vec3 strip;
   varying vec2 st;
   #ifdef HEARTH
@@ -112,7 +136,25 @@ export const common = `
     #ifndef SILK
       if (ghost>0.) pigment=mix(pigment,vec3(.12,.31,.39)+.50*pigment,ghost*.84);
     #endif
-    gl_FragColor=sRGBTransferEOTF(vec4(mix(clamp(pigment,0.,1.),vec3(1.,.95,.83),flash),1.));
+    // Keep the outer brushstroke black. Rub vermilion just inside it,
+    // picking up warm paper only on the thinnest edge of the wash.
+    #ifndef HULL
+      if (impact>0.) {
+        #ifdef SILK
+          float rim=smoothstep(.48,.98,abs(st.y));
+        #else
+          float rim=1.-smoothstep(.08,.73,grazing);
+        #endif
+        vec3 stain=mix(vec3(.97,.063,.025),vec3(1.,.71,.35),rim*rim*rim);
+        // Red cloth and red ink share a hue. Lift lit threads toward
+        // warm paper, without bleaching black seams or bright metal.
+        float lit=smoothstep(.13,.60,max(max(pigment.r,pigment.g),pigment.b));
+        pigment=mix(pigment,stain,impact*(.18+.62*rim));
+        vec3 paper=max(vec3(1.,.78,.48)-pigment,vec3(0.));
+        pigment+=min(.50*paper,vec3(.28,.34,.22))*impact*lit*(.85+.15*rim);
+      }
+    #endif
+    gl_FragColor=sRGBTransferEOTF(vec4(clamp(pigment,0.,1.),1.));
     #include <colorspace_fragment>
     #include <fog_fragment>
     // A single ribbon is much thinner than the overlapping costume layers.
@@ -142,7 +184,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       ${peel}
       uniform mat4 sockets[${joints.length}];
       varying vec3 rest;
-      uniform float charge, tension, fury;
+      uniform float charge, tension, fury, lineWeight;
       #ifdef HEARTH
         uniform vec4 hearth;
         varying float warmth;
@@ -233,7 +275,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           float jitter=.92+.28*sin(position.y*137.+position.x*91.)+.2*sin(position.z*201.);
           // Vary pressure by orientation; split bristles only on trailing edges.
           float drag=smoothstep(-.1,.83,-n.y-.64*n.z);
-          p+=norm*(max(0.,swatch.z)*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter;
+          p+=norm*(max(0.,swatch.z)*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter*lineWeight;
         #endif
         vec4 mvPosition=dissolve(modelViewMatrix*vec4(p,1.));
         grazing=abs(dot(normalize(normalMatrix*norm),normalize(mvPosition.xyz)));
@@ -253,7 +295,6 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       uniform float tension, fury;
       varying vec3 rest;
       varying vec3 dye,n;
-      varying float grazing;
       #ifdef PELT
         uniform vec4 bases[8],axes[8];
       #endif

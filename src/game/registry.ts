@@ -1,7 +1,7 @@
 // Component registry for the integrated game. Owned by the captain.
 // Each entry points at the real module once its branch is merged into main; until then a stub.
 // Swapping a stub for the real thing is a small change here.
-import type { Actor, BossId, CharacterRenderer, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
+import type { BossId, CharacterRenderer, EnemySpawn, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
 import { InkCharacterRenderer } from '../render/characters';
 import { createShogun, createShogunMaster } from '../mechanics/boss';
@@ -14,11 +14,12 @@ import { createPhantom } from '../mechanics/phantom';
 import { createHollowRonin } from '../mechanics/ronin';
 import { createDragonEmpress } from '../mechanics/empress';
 import { createPlayer } from '../mechanics/player';
+import type { PlayerActor } from '../mechanics/shared/player';
 import { buildHudView, byClass, spawnEnemies, type EnemyFactory } from '../mechanics/shared/enemy';
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
-import { buildAscent, buildRiverValley } from '../world';
+import { buildAscent } from '../world';
 import { makeTestLevel } from '../core/testLevel';
 import { InkHud } from '../ui';
 
@@ -33,14 +34,22 @@ const landed: Record<string, boolean> = {
   boss: true,
 };
 
-/** Which level the game loads, from the page's query string. Default: the river valley, for now. `?level=ascent` (and
- *  `?seed=N`) opts into the designed ascent; it becomes the default once its hard lines are re-verified against the
- *  measured long-jump reach (Mechanics Lead, MOTOR_REACH.air). */
+/** Which level the game loads, from the page's query string: the ascent (user, 2026-12-18: "lets make sure we land
+ *  ascent and remove the river valley concept"). `?seed=N` picks another ascent seed; `?test` the greybox test range.
+ *  A stale `?level=…` from an old link is ignored. */
 export function chooseLevel(q: URLSearchParams): Level {
   if (q.has('test')) return makeTestLevel();
-  if (q.get('level') !== 'ascent') return buildRiverValley();
   const seed = Math.floor(Number(q.get('seed') ?? 1));
   return buildAscent(Number.isFinite(seed) && seed > 0 ? seed : 1);
+}
+
+/** Test builds: `?bosshp=N` (N ≥ 1) starts every boss with N hit points, so a tester can finish a fight in one blow and
+ *  see what follows (the power card, the shrine bell). Absent or invalid = normal health. The run counts as practice. */
+export function debugBossHp(search: string): number | undefined {
+  const raw = new URLSearchParams(search).get('bosshp');
+  if (raw === null) return undefined;
+  const n = Math.floor(Number(raw));
+  return Number.isFinite(n) && n >= 1 ? n : undefined;
 }
 
 /** Route `kind: 'shogun'` spawns by `EnemySpawn.boss` to each boss's module; unlisted bosses use `fallback`. */
@@ -48,14 +57,24 @@ export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: 
   return (spawn, level, deps) => (spawn.boss ? (bosses[spawn.boss] ?? fallback) : fallback)(spawn, level, deps);
 }
 
+function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
+  // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
+  const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
+  // boss: 'shogun' is the redesigned master swordsman (#98, model #133); spawns without a boss id keep the old Shogun
+  const bosses = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
+  const hp = debugBossHp(typeof location === 'undefined' ? '' : location.search);
+  const shogun: EnemyFactory = hp === undefined ? bosses : (spawn, level, deps) => bosses({ ...spawn, debugHp: hp }, level, deps);
+  return { ninja, shogun };
+}
+
 // One combat kit per Sim: player combat + the shuriken factory share its registry.
 let kit = createCombatKit();
 
 export const components = {
-  // ?level=ascent: the designed climb (bamboo road → four bosses; opt-in until its hard lines are re-verified),
-  // ?seed=N another ascent seed, ?test=1 the greybox test range (handy for checking a single mechanic). Default: valley.
+  // The ascent (bamboo road → four bosses up the mountain); ?seed=N another ascent seed, ?test=1 the greybox test range
+  // (handy for checking a single mechanic).
   buildLevel: (): Level => chooseLevel(new URLSearchParams(location.search)),
-  createPlayer(sim: Sim, level: Level): Actor {
+  createPlayer(sim: Sim, level: Level): PlayerActor {
     kit = createCombatKit();
     // autoRespawn off: the run is one life; a dead player stays down through the death beat (main.ts FALL_BEAT)
     const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat, autoRespawn: false });
@@ -65,11 +84,15 @@ export const components = {
     return p;
   },
   spawnEnemies(sim: Sim, level: Level): void {
-    // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
-    const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
-    // boss: 'shogun' is the redesigned master swordsman (#98, model #133); spawns without a boss id keep the old Shogun
-    const shogun = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
-    spawnEnemies(level, { ninja, shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+    spawnEnemies(level, enemyFactories(), { shuriken: kit.shuriken }, (a) => sim.add(a));
+  },
+  /** Spawn just `spawns` (a fort group coming back fresh on a resume), exactly as at load. */
+  spawnSome(sim: Sim, level: Level, spawns: readonly EnemySpawn[]): void {
+    const f = enemyFactories();
+    for (const s of spawns) {
+      const make = f[s.kind];
+      if (make) sim.add(make(s, level, { shuriken: kit.shuriken }));
+    }
   },
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
   createCharacterRenderer: (): CharacterRenderer => new InkCharacterRenderer(),

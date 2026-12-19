@@ -139,12 +139,17 @@ export abstract class TollKit extends Architecture {
     } else if(d.kind==='house' && d.tag==='bandit-tent') {
       // Cloth only: preserve the existing open A-frame, its ridge, width
       // and entrances. Patch panels and bindings lie along the old slopes.
+      // Project the two halves together: the ridge is not an exposed edge.
+      const start=this.indices.length;
       for(const side of [-1,1]) {
         for(let i=-3;i<=3;i++) {
           const z=i*.67;
           this.box(i===-3 || i===3 ? wine : i%2 ? '#9c7254' : '#a37a5c',side*1.15,1.25,z,3.51,.102,.67,-side*.811);
           this.box(bark,side*1.15,1.25,z+.32,3.53,.138,.044,-side*.811);
         }
+      }
+      this.recordRoof(start);
+      for(const side of [-1,1]) {
         for(const z of [-2.21,2.21]) this.box(ink,side*1.22,1.32,z,3.83,.141,.18,-side*.811);
         for(const u of [.17,.76,.82]) this.box(u===.76 ? straw : wine,side*(2.3*u+.063),2.5*(1-u)+.062,0,.115,.04,4.68,-side*.811);
       }
@@ -169,18 +174,19 @@ export abstract class TollKit extends Architecture {
         // Recess the dark bed beneath warm planks, never stack them on
         // top of the deck. A shallow ink joint keeps the tread flush.
         const n=Math.ceil(w/.39), step=w/n;
-        this.box(bark,0,(h-.009)/2,0,w,h-.009,d);
+        this.box(bark,0,(h-.009)/2,0,w,h-.009,d-.024);
         for(let i=0;i<n;i++) {
           const x=(i+.5)*step-w/2;
           this.box(r.pick(boards),x,h-.032,0,step-.018,.064,d);
           for(const sign of [-1,1]) this.box(ink,x,h-.002,sign*(d/2-.31),.05,.007,.051);
         }
-        for(const sign of [-1,1]) this.box(ink,0,h*.42,sign*(d/2-.034),w,h*.63,.072);
+        for(const sign of [-1,1]) this.box(ink,0,h*.42,sign*(d/2-.026),w-.028,h*.63,.072);
       } else if(s.tag==='beam') {
         const n=Math.ceil(w/2.25), span=w-.16;
-        this.box(bark,0,h*.5,0,w,h,d*.88);
-        for(const f of [.12,.52,.87]) this.box(f===.52?wood:cedar,0,h*f,0,w,.17*h,d);
-        this.box(ink,0,.971*h,0,w,.058*h,d+.024);
+        // Let the end posts own both end faces, the handrail the top.
+        this.box(bark,0,h*.48,0,span,h*.92,d*.88);
+        for(const f of [.12,.52,.87]) this.box(f===.52?wood:cedar,0,h*f,0,span-.024,.17*h,d);
+        this.box(ink,0,.971*h,0,span,.058*h,d+.024);
         for(let j=0;j<=n;j++) {
           const x=span*(j/n-.5);
           this.box(ink,x,h*.5,0,.16,h,d+.05);
@@ -198,7 +204,8 @@ export abstract class TollKit extends Architecture {
       // Back every joint right out to the shoulders, including the short
       // vault runs. Only the last four centimetres break the skyline.
       const crest=h-.04, band=Math.min(.6,h*.18);
-      this.box('#302528',0,crest/2,0,span,crest,.86*depth);
+      const bed=crest-band;
+      this.box('#302528',0,bed/2+.01,0,span,bed-.02,.86*depth);
       this.box(ink,0,crest-band/2,0,span,band,depth);
       for(let i=0;i<count;i++) {
         const x=(i+.5)*pitch-span/2, tip=band*r.range(.55,1);
@@ -207,7 +214,7 @@ export abstract class TollKit extends Architecture {
         if(i%4===1) for(const f of [.36,.72]) for(const k of [-1,0,1])
           this.box(k===0?ink:straw,x,h*f+k*.071,0,.16,.06,depth+.094);
       }
-      for(const f of [.36,.72]) this.box(ink,0,h*f,0,span,.17,depth+.051);
+      for(const f of [.36,.72]) this.box(ink,0,h*f,0,span-.024,.17,depth+.051);
       // Short tied pennants, below the sharpened tips. No pole or extra
       // height on a vault gap, and no decoration across a gate opening.
       for(let x=-span/2+2.7;x<span/2-1;x+=5.5) for(const side of [-1,1]) {
@@ -221,9 +228,12 @@ export abstract class TollKit extends Architecture {
       const span=Math.max(w,d), depth=Math.min(w,d);
       const n=Math.ceil(h/.48), dy=h/n;
       for(let j=0;j<n;j++) this.box(r.pick([wood,bark,'#9d6441']),0,(j+.5)*dy,0,span,dy-.009,depth);
+      // End grain owns the contact plane. The dark board backs only
+      // the joints, 16 mm behind the planks. Wrap the black stiles over
+      // both edges instead of drawing a second skin flush on either side.
       for(const sign of [-1,1]) {
-        this.box(ink,sign*(span/2-.073),h/2,0,.146,h,depth+.038);
-        for(const end of [-1,1]) this.box(ink,end*(span/2-.061),h/2,sign*(depth/2-.073),.15,h,.146);
+        this.box(ink,sign*(span/2-.089),h/2,0,.146,h,depth+.038);
+        for(const end of [-1,1]) this.box(ink,end*(span/2-.061),h/2,sign*(depth/2-.056),.15,h,.146);
       }
       for(const f of [.13,.86]) this.box(cedar,0,h*f,0,span+.065,.12,depth+.065);
     } else return false;

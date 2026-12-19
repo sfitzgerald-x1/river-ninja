@@ -15,3 +15,23 @@ export function ringOffset(a: AbilityView): number {
   else if (a.id === 'phase' && a.charges !== undefined) missing = 1 - a.charges / (a.chargesMax || 1);
   return Math.round(100 * Math.min(1, Math.max(0, missing)));
 }
+
+/**
+ * The red "this will land" pips on the shuriken and Fire buttons: each only while that action can actually go now
+ * (a shuriken in hand; a Fire charge ready) and has someone to hit (the throw auto-target, or a lock-on).
+ */
+export function throwPips(hud: { shuriken: number; lockOn: unknown; throwTarget?: unknown; fireTarget?: unknown;
+  abilities?: readonly AbilityView[]; affordances?: readonly string[] }) {
+  const target = !!hud.throwTarget || !!hud.lockOn;
+  // Fire follows its own pick when combat publishes one (it differs from the throw's), else the shared one.
+  const fireAim = !!(hud.fireTarget ?? hud.throwTarget) || !!hud.lockOn;
+  // Castable NOW: combat's live Fire affordance (it drops during the cast cooldown even with charges left). Without
+  // an affordance list (older builds), the charge count.
+  let fireNow = false;
+  if (hud.affordances) fireNow = hud.affordances.includes('fire');
+  else {
+    const fire = hud.abilities?.find(a => a.id === 'fire');
+    fireNow = !!fire?.unlocked && !unavailable(fire);
+  }
+  return { shuriken: target && hud.shuriken > 0, fire: fireAim && fireNow };
+}

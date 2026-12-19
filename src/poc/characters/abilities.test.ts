@@ -5,10 +5,15 @@ import { FIXED_DT, type Action, type CharacterView, type GameEvents } from '../.
 import { scriptedInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { createCombatKit } from '../../mechanics/combat';
+import { AT, makeArena } from '../../mechanics/combat/testing';
+import { createNinja } from '../../mechanics/enemies';
+import { spawn } from '../../mechanics/enemies/testkit';
 import { createPlayer } from '../../mechanics/player';
 import { graveyard } from '../../mechanics/ronin/testkit';
 import { InkCharacterRenderer } from '../../render/characters';
 import { Rig } from '../../render/characters/pose';
+import { Scarf } from '../../render/characters/scarf';
+import { brushTexture, washes } from '../../render/characters/paint';
 
 const renderer = new InkCharacterRenderer();
 beforeAll(async () => {
@@ -23,6 +28,40 @@ beforeAll(async () => {
 afterAll(() => {
   renderer.dispose();
   vi.restoreAllMocks();
+});
+
+it('starts swipe and shuriken ink on the hit step despite opposite damage timer ordering', () => {
+  function replay(action: 'attack' | 'throw') {
+    const w = makeArena((o) => createPlayer(o), AT(-20, 0), 0);
+    const n = createNinja(spawn(970, AT(-20, action === 'attack' ? 1.6 : 6), 0), w.sim.physics.level, {
+      shuriken: w.kit.shuriken,
+    });
+    w.sim.add(n);
+    w.settle();
+    renderer.sync([], 0, 0);
+    renderer.attach(w.sim.events, () => w.sim.time + FIXED_DT);
+    function draw(dt: number) {
+      renderer.sync([n.view()], dt, w.sim.time);
+      return renderer['actors'].get(n.id)!['coats'][0].uniforms.impact.value as number;
+    }
+    draw(0);
+    for (let i = 0; i < 45 && !w.events('hit').length; i++) {
+      const input = w.input([], i === 0 ? [action] : [], i === 1 ? [action] : []);
+      input.cameraPos = { x: -20, y: 1.4, z: -3 };
+      input.aimDir = { x: 0, y: 0, z: 1 };
+      w.step(input);
+    }
+    expect(w.events('hit')[0]).toMatchObject({ targetId: n.id, kind: action === 'attack' ? 'swipe' : 'shuriken' });
+    const samples = [draw(FIXED_DT), draw(0)]; // contact and hit-stop
+    w.step(w.input([]), 2); // skip the next render
+    samples.push(draw(2 * FIXED_DT), draw(0));
+    w.step(w.input([]), 3);
+    samples.push(draw(3 * FIXED_DT));
+    return samples;
+  }
+  for (const samples of [replay('attack'), replay('throw')]) {
+    [1, 1, 0.9376, 0.9376, 0.2843].forEach((expected, i) => expect(samples[i]).toBeCloseTo(expected, 3));
+  }
 });
 
 function range() {
@@ -380,6 +419,225 @@ it.each([false, true])('limits airborne Fire recovery through fall and touchdown
       hood.copy(pos);
     }
   }
+});
+
+it.each([30, 60, 144])('opens Berserk on the +150 ms eruption without stopping the motor at %i Hz', (hz) => {
+  for (const sprint of [false, true]) {
+    const { sim, player, actor } = range();
+    const control = new Rig(renderer['library']!, 'player');
+    const brush = brushTexture();
+    const normal = new Scarf(washes(brush), true, false);
+    const chest = new Quaternion();
+    const hood = new Vector3();
+    const hand = new Vector3();
+    let frame = 0,
+      hit = false,
+      settled = false,
+      whip = 0;
+    // Tick 33 is intentionally skipped at 30 Hz. Tick 42 is the VFX hit.
+    for (let tick = 0; tick < 72; tick++) {
+      const prev = new Vector3().copy(player.pos);
+      sim.step(scriptedInput(sprint ? ['forward', 'sprint'] : [], tick === 33 ? ['ability1'] : []), FIXED_DT);
+      for (; frame * 60 < (tick + 1) * hz; frame++) {
+        const v = player.view();
+        v.pos = new Vector3().lerpVectors(prev, v.pos, (frame * 60) / hz - tick);
+        renderer.sync([v], 1 / hz, sim.time);
+        const { rig, scarf } = actor();
+        control.pose({ ...v, berserk: false }, 1 / hz, 1 / hz, sim.time);
+        normal.update(v, scarf.points[0], rig.yaw, 1 / hz, sim.time);
+        const point = (key: 'hood' | 'handR' | 'handL' | 'hips' | 'footL' | 'footR', r = rig) =>
+          new Vector3().setFromMatrixPosition(r.parts[key].matrixWorld);
+        const q = rig.parts.chest.getWorldQuaternion(new Quaternion());
+        const h = point('hood'),
+          wrist = point('handR');
+        if (tick >= 33) {
+          const ticks = Math.max(1, 60 / hz);
+          expect(chest.angleTo(q)).toBeLessThan(0.26 * ticks);
+          expect(hood.distanceTo(h)).toBeLessThan(0.15 * ticks);
+          expect(hand.distanceTo(wrist)).toBeLessThan(0.19 * ticks);
+          if (tick <= 58) {
+            for (const key of ['footL', 'footR'] as const)
+              expect(point(key).distanceTo(point(key, control))).toBeLessThan(0.003);
+            if (sprint) expect(point('hips').distanceTo(point('hips', control))).toBeLessThan(0.001);
+            whip = Math.max(whip, scarf.points.at(-1)!.distanceTo(normal.points.at(-1)!));
+          }
+          const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+          if (tick === 42) {
+            expect(rig.abilities!.roarAge).toBeCloseTo(0.15);
+            if (!sprint) expect(point('hips', control).y - point('hips').y).toBeGreaterThan(0.21);
+            expect(point('handL').x - wrist.x).toBeGreaterThan(1.04);
+            expect(h.z).toBeLessThan(point('hood', control).z - 0.18);
+            expect(tip.x).toBeLessThan(wrist.x - 0.55);
+            expect(tip.y).toBeLessThan(wrist.y);
+            hit = true;
+          }
+          if (tick === 68) {
+            expect(point('hips', control).y - point('hips').y).toBeCloseTo(0.105, 2);
+            expect(tip.distanceTo(wrist)).toBeLessThan(0.001);
+            settled = true;
+          }
+        }
+        chest.copy(q);
+        hood.copy(h);
+        hand.copy(wrist);
+      }
+    }
+    expect(hit && settled).toBe(true);
+    expect(whip).toBeGreaterThan(0.75);
+    normal.dispose();
+    brush.dispose();
+    control.dispose();
+  }
+});
+
+const draws = rates.flatMap((hz) => [false, true].map((skip) => ({ hz, skip })));
+it.each(draws)('carries the Berserk torso through attacks at $hz Hz (skip startup: $skip)', ({ hz, skip }) => {
+  for (const rate of [1, 2] as const) {
+    for (const [key, anim] of [
+      ['forward', 'lunge'],
+      ['back', 'backSlash'],
+      ['right', 'wideSlash'],
+      ['sprint', 'sprintAttack'],
+      ['jump', 'airSwipe'],
+      ['attack', 'swipe'],
+      ['heavy', 'heavyAttack'],
+    ] as const) {
+      const { sim, player, actor } = range();
+      const control = new Rig(renderer['library']!, 'player');
+      const chain = ['spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'clavicle_l', 'clavicle_r'].map((name) => ({
+        name,
+        previous: new Quaternion(),
+      }));
+      const tip = new Vector3();
+      const live = rate === 1 && anim === 'swipe';
+      const context = `${anim} at ${live ? 'live speed' : `${rate}×`}, ${hz} Hz, ${skip ? 'missed draw' : 'full startup'}`;
+      let frame = 0,
+        last = -1,
+        entered = false,
+        hit = false;
+      // Trigger on tick 33; interrupt on the +150 ms beat. Replay the combat
+      // clock at double speed without doubling the display or ability clock.
+      // Include the heavy's longer wind-up and the last active frame.
+      for (let tick = 0; tick <= (key === 'heavy' ? 75 : 57); tick++) {
+        const jump = key === 'jump' && tick === 27;
+        const directional = key === 'forward' || key === 'back' || key === 'right';
+        const held: Action[] =
+          key === 'sprint' ? ['forward', 'sprint'] : jump || (directional && tick >= 42) ? [key] : [];
+        // Reproduce the standing swipe through the actual ability binding.
+        // Synthesize only the overlay for the clock-controlled recordings
+        // so combat's own speed multiplier cannot double them again.
+        if (!live && tick === 33)
+          sim.events.emit('abilityUsed', {
+            ownerId: player.id,
+            id: 'berserk',
+            pos: player.pos,
+            dir: player.view().vel,
+          });
+        const strike = key === 'heavy' ? 'heavy' : 'attack';
+        const pressed: Action[] = jump ? ['jump'] : live && tick === 33 ? ['ability1'] : tick === 42 ? [strike] : [];
+        sim.step(scriptedInput(held, pressed), FIXED_DT);
+        if (tick > 42 && rate === 2) sim.step(scriptedInput(held), FIXED_DT);
+        const v = live ? player.view() : { ...player.view(), berserk: tick >= 33, attackRate: rate };
+        if (live && tick === 42) expect(v.berserk).toBe(true);
+        for (; frame * 60 < (tick + 1) * hz; frame++) {
+          if (skip && v.attackPhase === 'startup') continue;
+          const dt = (frame - last) / hz;
+          last = frame;
+          const time = (tick + 1) * FIXED_DT;
+          renderer.sync([v], dt, time);
+          control.pose(v, dt, dt, time);
+          const { rig } = actor();
+          // The pelvis is animated independently: measure in rig space,
+          // including first contact and the frames after the weapon blend.
+          for (const { name, previous } of chain) {
+            const q = rig['nodes'][name].getWorldQuaternion(new Quaternion()).normalize();
+            if (tick >= 42 && v.attackPhase) {
+              const limit = entered ? Math.min(0.25, 15 / hz) : 0.1;
+              expect(previous.angleTo(q), `${context}, ${name} ${v.attackPhase} tick ${tick}`).toBeLessThan(limit);
+            }
+            previous.copy(q);
+          }
+          const next = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+          if (tick >= 42 && !entered) {
+            expect(v.anim, context).toBe(anim);
+            expect(v.attackPhase, context).toBe(skip ? 'active' : 'startup');
+            if (!skip) expect(tip.distanceTo(next), context).toBeLessThan(0.16);
+            entered = true;
+          }
+          // Check the length of each link, not the shoulder-to-hand chord:
+          // a bent elbow could otherwise conceal an overstretched sleeve.
+          for (const name of ['lowerarm_r', 'hand_r']) {
+            const length = rig['nodes'][name].position.length();
+            expect(length, `${context}, ${name} tick ${tick}`).toBeLessThanOrEqual(
+              1.15 * control['nodes'][name].position.length(),
+            );
+          }
+          if (tick >= 42 && v.attackPhase !== 'active') {
+            for (const name of ['clavicle_r', 'lowerarm_r', 'hand_r']) {
+              expect(rig['nodes'][name].position.equals(control['nodes'][name].position), context).toBe(true);
+            }
+          }
+          if (v.attackPhase === 'active') {
+            // A hidden or partially drawn sword can agree with a second
+            // delayed rig and still miss. Check real reach and grip as well.
+            const hand = new Vector3().setFromMatrixPosition(rig.parts.handR.matrixWorld);
+            const shortBlade = anim === 'airSwipe' || anim === 'swipe';
+            expect(next.distanceTo(hand), context).toBeGreaterThan(shortBlade ? 0.7 : 0.9);
+            expect(rig.parts.sword.matrixWorld.elements, context).toEqual(control.parts.sword.matrixWorld.elements);
+            for (const foot of ['footL', 'footR'] as const) {
+              const pos = new Vector3().setFromMatrixPosition(rig.parts[foot].matrixWorld);
+              expect(
+                pos.distanceTo(new Vector3().setFromMatrixPosition(control.parts[foot].matrixWorld)),
+                context,
+              ).toBeLessThan(0.002);
+            }
+            expect(
+              hand.distanceTo(new Vector3().setFromMatrixPosition(control.parts.handR.matrixWorld)),
+              context,
+            ).toBeLessThan(0.002);
+            hit = true;
+          }
+          tip.copy(next);
+        }
+      }
+      expect(entered && hit, context).toBe(true);
+      control.dispose();
+    }
+  }
+});
+
+it('ages a skipped Berserk windup from the event and yields to the first sprint cut', () => {
+  const { sim, player, actor } = range();
+  const control = new Rig(renderer['library']!, 'player');
+  let active = false;
+  for (let tick = -34; tick <= 30; tick++) {
+    sim.step(scriptedInput(['forward', 'sprint'], tick === 0 ? ['ability1'] : tick === 10 ? ['attack'] : []), FIXED_DT);
+    if (tick >= 0 && tick < 9) continue;
+    const v = player.view();
+    const dt = tick === 9 ? 10 * FIXED_DT : FIXED_DT;
+    renderer.sync([v], dt, sim.time);
+    control.pose(v, dt, dt, sim.time); // same buff, without the abilityUsed event
+    const { rig } = actor();
+    if (tick === 9) {
+      expect(rig.parts.handL.matrixWorld.elements[12] - rig.parts.handR.matrixWorld.elements[12]).toBeGreaterThan(1);
+      expect(rig.abilities!.roarAge).toBeCloseTo(0.15);
+    }
+    if (v.attackPhase === 'active') {
+      expect(v.anim).toBe('sprintAttack');
+      // The hood and free arm can still be catching up. The strike and
+      // the foot plants must already match the uninterrupted attack.
+      for (const key of ['sword', 'footL', 'footR'] as const) {
+        expect(rig.parts[key].matrixWorld.elements).toEqual(control.parts[key].matrixWorld.elements);
+      }
+      const wrist = new Vector3().setFromMatrixPosition(rig.parts.handR.matrixWorld);
+      expect(wrist.distanceTo(new Vector3().setFromMatrixPosition(control.parts.handR.matrixWorld))).toBeLessThan(
+        0.002,
+      );
+      active = true;
+    }
+  }
+  expect(active).toBe(true);
+  control.dispose();
 });
 
 it.each(['attack', 'heavy'] as const)(

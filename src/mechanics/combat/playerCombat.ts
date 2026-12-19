@@ -12,16 +12,16 @@
 //   null ─attack (buffered)→ swipe[i] ─buffered press from the chain point→ swipe[i+1]           ammo regen
 //   swipe ─finished while the press is still held ≥ chargeHold→ windup ─release→ spin → null
 //   any ─interrupt(hurt | dead | dodge | parkour | respawn)→ null (charge lost)
-import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, HitInfo, HitKind, ProjectileLike, SimContext } from '../../core/contract';
+import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, HitInfo, HitKind, InputState, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { addScaled3, boxCenter, clamp, closestPointOnBox, distXZ, forwardFromYaw, inflateBox, lerp, segmentBox, yawOf } from '../../core/math';
+import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { assassinationSnap, findAssassinationTarget, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
-import { angleTo, chestOf, leadPoint, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
+import { angleTo, chestOf, isThrowEligible, leadPoint, THROW_SCREEN_NDC, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
 import { ABILITY, ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, STEALTH, STROKES } from '../shared/tuning';
 import { AbilityState } from './abilities';
 import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
@@ -39,6 +39,8 @@ export const SLIDE_ANIM: AnimState = 'slideAttack';
 export const SPRINT_HIT: HitKind = 'sprintSlash';
 export const SLIDE_HIT: HitKind = 'legSweep';
 export const CUE_SPRINT = 'sprintAttack' as ControlCue;
+/** THE SWING BOUNCE: the recoil's length (s; ×2 faster under the abilities' Berserk once its attack rate lands). */
+export const SWING_RECOIL = 0.25;
 export const CUE_SLIDE = 'slideAttack' as ControlCue;
 /** A base special move riding the swipe machinery (wedge, whiff cost, progress, footwork). */
 export type SpecialMove = 'sprint' | 'slide' | 'heavy' | 'launcher' | Directional;
@@ -122,6 +124,8 @@ type SwipeSpec = {
 
 interface SwipeAction {
   kind: 'swipe';
+  /** BOUNCE: at least one target of this swing DEFLECTED it (HitResultEx.deflected). */
+  deflected?: boolean;
   spec: SwipeSpec;
   index: number;
   air: boolean;
@@ -218,6 +222,41 @@ interface AssassinAction {
   /** Seconds the plunge before this strike took (0 for 'behind'); reported in animTime. */
   lead: number;
 }
+/**
+ * T1.5.1: would the HUD projector draw a mark at `p`? The camera frame from the view (aim, horizontal heading), in front
+ * of the camera and inside |NDC x|, |NDC y| ≤ THROW_SCREEN_NDC — the projector's bounds from `fovY` / `aspect` when the
+ * view carries them, else the picker's 16:9 / 60° constants (shared targeting's own on-screen rule).
+ */
+function onScreenMark(view: InputState, p: Vec3): boolean {
+  const a = view.aimDir;
+  const al = Math.hypot(a.x, a.y, a.z) || 1;
+  const ax = a.x / al;
+  const ay = a.y / al;
+  const az = a.z / al;
+  const hl = Math.hypot(ax, az);
+  if (hl < 1e-6) return true;
+  const rx = az / hl;
+  const rz = -ax / hl;
+  const ux = -rz * ay;
+  const uy = rz * ax - rx * az;
+  const uz = rx * ay;
+  const ex = p.x - view.cameraPos.x;
+  const ey = p.y - view.cameraPos.y;
+  const ez = p.z - view.cameraPos.z;
+  const depth = ex * ax + ey * ay + ez * az;
+  if (depth <= 0.1) return false;
+  const proj = view as InputState & { fovY?: number; aspect?: number };
+  let tanX: number;
+  let tanY: number;
+  if (typeof proj.fovY === 'number' && typeof proj.aspect === 'number' && proj.fovY > 0 && proj.aspect > 0) {
+    tanY = Math.tan(proj.fovY / 2) * THROW_SCREEN_NDC;
+    tanX = tanY * proj.aspect;
+  } else {
+    tanX = Math.tan((COMBAT.throwAutoScreenDegX * Math.PI) / 180);
+    tanY = Math.tan((COMBAT.throwAutoScreenDegY * Math.PI) / 180);
+  }
+  return Math.abs(ex * rx + ez * rz) <= depth * tanX && Math.abs(ex * ux + ey * uy + ez * uz) <= depth * tanY;
+}
 /** Every action records whether it started in the cancellable tail of a dodge roll (see canStartAttack). */
 /** The DROP ATTACK (plan §10.4): a short hang (the tell), a committed dive, the landing (hit or miss recovery). */
 interface DropAction {
@@ -241,7 +280,15 @@ interface DropAction {
   /** Combat clock at the impact. */
   impactAt: number;
 }
-type CombatAction = (SwipeAction | WindupAction | SpinAction | PlungeAction | AssassinAction | DropAction) & { inRoll?: boolean };
+/** THE SWING BOUNCE (the heavy samurai's guard): a short RECOIL recovery after a swing every target of which deflected. */
+interface RecoilAction {
+  kind: 'recoil';
+  t: number;
+  first: boolean;
+  /** s (the abilities' Berserk attack rate, when it lands, runs this clock × 2). */
+  dur: number;
+}
+type CombatAction = (SwipeAction | WindupAction | SpinAction | PlungeAction | AssassinAction | DropAction | RecoilAction) & { inRoll?: boolean };
 
 export interface PlayerCombatDeps {
   shuriken: ShurikenFactory;
@@ -340,6 +387,60 @@ export function spinFor(charge: number) {
   };
 }
 
+/** T1.1: the throw preview's reused scratch (no allocation per previewed step). */
+const PREVIEW_BODIES: { a: Actor; box: Box3; vx: number; vz: number }[] = [];
+/** T1.4: the hostile bodies' bounds and velocities, snapshotted ONCE per step for every preview of that step. */
+let PREVIEW_N = 0;
+let PREVIEW_AT = NaN;
+/** (the snapshot is also keyed by the world it was taken in: two sims can share a sim time) */
+let PREVIEW_WORLD: unknown = null;
+/** T1.4: no contact with a body whose centre is behind the launch plane during the first LAUNCH_CLEAR m of travel. */
+export const LAUNCH_CLEAR = 0.6;
+const PV_DIR = { x: 0, y: 0, z: 0 };
+const PV_LEAD = { x: 0, y: 0, z: 0 };
+const PV_P = { x: 0, y: 0, z: 0 };
+const PV_Q = { x: 0, y: 0, z: 0 };
+const PV_D = { x: 0, y: 0, z: 0 };
+const PV_AT = { x: 0, y: 0, z: 0 };
+const PV_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+const PV_REAL: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+const PV_ENTRY = { x: 0, y: 0, z: 0 };
+const PV_CP = { x: 0, y: 0, z: 0 };
+const PV_GROUND: { y: number; solid: Solid | null } = { y: 0, solid: null };
+/** T1.2: segment `o + d·t` (t ∈ [0, 1]) against `b`: the entry t, or −1 on a miss — no allocation (math.ts segmentBox
+ *  returns a result object). */
+function segT(o: Vec3, d: Vec3, b: Box3): number {
+  let tmin = 0;
+  let tmax = 1;
+  for (let k = 0; k < 3; k++) {
+    const od = k === 0 ? d.x : k === 1 ? d.y : d.z;
+    const oo = k === 0 ? o.x : k === 1 ? o.y : o.z;
+    const lo = k === 0 ? b.min.x : k === 1 ? b.min.y : b.min.z;
+    const hi = k === 0 ? b.max.x : k === 1 ? b.max.y : b.max.z;
+    if (Math.abs(od) < 1e-12) {
+      if (oo < lo || oo > hi) return -1;
+      continue;
+    }
+    let t1 = (lo - oo) / od;
+    let t2 = (hi - oo) / od;
+    if (t1 > t2) {
+      const x = t1;
+      t1 = t2;
+      t2 = x;
+    }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return -1;
+  }
+  return tmin;
+}
+/** T1.1: `bodyless` without the allocating view(): the actor's `noBodyContact` flag, and its `presence` FIELD when it
+ *  keeps one (the Hollow Ronin, the phantom and the Bandit King do; an actor without one always has its body). */
+export function cheapBodyless(a: Actor): boolean {
+  const x = a as { noBodyContact?: boolean; presence?: unknown };
+  return x.noBodyContact === true || (typeof x.presence === 'number' && x.presence < PHANTOM.hittablePresence);
+}
+
 export class PlayerCombat implements PlayerCombatModule {
   private action: CombatAction | null = null;
   readonly lock = new LockOn();
@@ -423,7 +524,25 @@ export class PlayerCombat implements PlayerCombatModule {
    *  accepted attack: a sword action, a throw or a cast (never an assassination); used once, on its first strike. */
   private shadow: { action?: CombatAction; throw?: object; cast?: object; at?: number } | null = null;
   /** A4 Fire: the STICKY pick shared by the mark and the press (the marked enemy is the one that gets hit). */
-  private readonly fireAim = new AutoAim();
+  /** T1.5 each weapon's resolved target and mark (per step), the step's shared pick, and the release count. */
+  private readonly wAim: Record<'shuriken' | 'fire', { step: number; T: Actor | null; mark: Actor | null }> = {
+    shuriken: { step: NaN, T: null, mark: null },
+    fire: { step: NaN, T: null, mark: null },
+  };
+  private pickStep = NaN;
+  private pickNow: Actor | null = null;
+  /** Releases whose pressed target could not be met by either vector (rule 3 (c)). */
+  aimBrokenAtRelease = 0;
+  /** The HUD's second mark (proposed HudView.fireTarget): Fire's own mark when it differs from throwTarget. */
+  private fireTargetNow: Vec3 | null = null;
+  /** (tests / bench) each weapon's MARK at its last press (what its own preview promised). */
+  readonly pressPredicted: { shuriken: Actor | null; fire: Actor | null } = { shuriken: null, fire: null };
+  /** This step's motor view (fireTargetAt's callers do not pass it). */
+  private motorNow: MotorView | null = null;
+  /** (one predicate instance: no closure per step; T1.1 — a CHEAP body test with no view() call: an actor's own
+   *  `noBodyContact` flag and its `presence` field when it keeps one (the Hollow Ronin, the phantom, the Bandit King);
+   *  an actor without the field always has its body) */
+  private readonly bodied = (a: Actor): boolean => !cheapBodyless(a);
   /** A2: the sim time of the last ability-clock tick (the Player skips combat.update while hurt: the clocks catch up). */
   private abilityTime = NaN;
   /** B1: the look and stick at the last accepted attack / heavy press (what a buffered press executes with). */
@@ -479,7 +598,7 @@ export class PlayerCombat implements PlayerCombatModule {
   // ------------------------------------------------------------------------------------------ PlayerCombatModule
   /** Chest of who a throw would hit now (lock in sight → auto pick), null when none or no throw is possible. */
   private throwTargetNow: Vec3 | null = null;
-  hud(): CombatHud & { affordances: ControlCue[] } {
+  hud(): CombatHud & { affordances: ControlCue[]; fireTarget?: Vec3 | null } {
     return {
       affordances: this.cues,
       shuriken: this.ammo,
@@ -488,6 +607,7 @@ export class PlayerCombat implements PlayerCombatModule {
       prompt: this.assassin && this.action === null ? 'Assassinate' : null,
       lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
       throwTarget: this.throwTargetNow,
+      ...(this.fireTargetNow ? { fireTarget: this.fireTargetNow } : {}), // (T1.5: HudView.fireTarget, #210 — absent unless Fire is ready and its target differs)
       abilities: this.ab.views(),
     };
   }
@@ -539,7 +659,6 @@ export class PlayerCombat implements PlayerCombatModule {
       this.dodgeBlockUntil = -Infinity;
       this.lockUntil = -Infinity;
       this.autoAim.clear(); // (S2) no sticky pick survives death
-      this.fireAim.clear();
       this.throwPossible = false;
       this.lockOccludedT = 0;
       this.launchY = NaN;
@@ -579,6 +698,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // V3 abilities: clocks — in SIM time since their last tick (the Player skips combat.update while hurt: no clock
     // pauses in hitstun)
     this.advanceClocks(ctx);
+    this.motorNow = motor;
     this.phasePending = null; // (an unanswered step — no afterMotor call — never commits)
     if (motor.dodgeInvulnerable || this.clock < this.stepIframesUntil - EPS) this.lastProtectedAt = this.clock;
     if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) this.launchY = motor.pos.y;
@@ -754,7 +874,12 @@ export class PlayerCombat implements PlayerCombatModule {
     this.throwPossible = this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode) && (!this.throwing || this.throwing.released) && !busy;
     // (A6: a target without a body — a Ronin's evade, a phantom mid-teleport — is never ranked: it cannot shadow a
     // valid alternate)
-    if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), input, (a) => !bodyless(a));
+    // T1.1: ONE pick for both weapons — kept fresh while EITHER could fire now
+    const fireCould = !busy && this.ab.fireReady() && canThrowIn(motor.mode);
+    if ((this.throwPossible || fireCould) && DEPTH.throwAuto) {
+      if (this.throwPossible) this.resolveAim(ctx, self, motor, 'shuriken');
+      if (fireCould) this.resolveAim(ctx, self, motor, 'fire');
+    }
     this.handleThrow(ctx, self, motor);
     this.handleCast(ctx, self, motor);
     // PHASE (still) ends on ANY attack (swipe, release, throw, fire, drop, sprint / slide attack, assassination): that
@@ -868,22 +993,44 @@ export class PlayerCombat implements PlayerCombatModule {
     // who the throw would REALLY hit: the throw lock (in sight — occluded, it would hit the cover: nobody), else the auto
     // pick; with a live lock the free-aim cone never advertises a throw (S3)
     let intended: Actor | null = null;
-    if (throwReady && this.throwPossible) {
-      const tl = this.throwLock(ctx);
-      intended = tl ? (ctx.physics.lineOfSight(motor.center(), chestOf(tl)) ? tl : null) : this.autoAim.target && this.autoAim.target.alive() ? this.autoAim.target : null;
-    }
-    // S1: the mark names the FIRST body the throw would really hit — a swept preview of the aimed (led) path, at the
-    // projectile's radius, against living hostile bodies (aim priority stays with the lock / auto pick)
-    if (intended && DEPTH.throwAuto) intended = this.firstBodyOnThrow(ctx, self, motor, intended);
+    const tl0 = throwReady && this.throwPossible ? this.throwLock(ctx) : null;
+    if (tl0) {
+      // a live LOCK owns the aim: the mark is the first body the throw at it would contact (S1)
+      intended = ctx.physics.lineOfSight(motor.center(), chestOf(tl0)) ? tl0 : null;
+      if (intended && DEPTH.throwAuto) intended = this.firstBodyOnThrow(ctx, self, motor, intended);
+    } else if (throwReady && this.throwPossible && DEPTH.throwAuto) {
+      // T1.5: the shuriken's OWN mark (its resolved target, when its preview contacts it)
+      this.resolveAim(ctx, self, motor, 'shuriken');
+      intended = this.wAim.shuriken.mark;
+    } else if (throwReady && this.throwPossible) intended = this.autoAim.target && this.autoAim.target.alive() ? this.autoAim.target : null;
     // A3: when no shuriken can leave NOW (none in hand, on cooldown, mid-throw) the mark is the FIRE shot — only when a
     // cast could start now (the same gates as the press: idle, a charge ready, a throwing mode), and it names the
     // FIRST body along the bolt's own path (its speed and radius), cover first → no mark
     const fireNow = !a && !this.casting && this.ab.fireReady() && canThrowIn(motor.mode) && !busy;
     if (!(throwReady && this.throwPossible) && fireNow && DEPTH.throwAuto) {
-      const ft = this.fireTargetAt(ctx, self, motor.center(), ctx.input);
-      intended = this.firstBodyOnThrow(ctx, self, motor, ft, true);
+      const lt = this.lockLive(ctx);
+      if (lt && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt))) intended = this.firstBodyOnThrow(ctx, self, motor, lt, true);
+      else {
+        this.resolveAim(ctx, self, motor, 'fire');
+        intended = this.wAim.fire.mark;
+      }
     }
-    this.throwTargetNow = intended && DEPTH.throwAuto ? chestOf(intended) : null;
+    // T1.5.1: no mark the HUD cannot draw (a live lock may sit off screen after the camera turns: the lock is kept, the
+    // mark is not shown)
+    this.throwTargetNow = intended && DEPTH.throwAuto && onScreenMark(ctx.input, chestOf(intended)) ? chestOf(intended) : null;
+    // T1.5: Fire's own mark as a SECOND mark (HudView.fireTarget) when a cast could start and it differs — T1.5.1: under
+    // a live LOCK too (the lock owns both weapons' aim; Fire's first contact at the lock is its mark)
+    this.fireTargetNow = null;
+    if (DEPTH.throwAuto && throwReady && this.throwPossible && fireNow) {
+      const lt = this.lockLive(ctx);
+      let mR: Actor | null;
+      if (lt) mR = !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt)) ? this.firstBodyOnThrow(ctx, self, motor, lt, true) : null;
+      else {
+        this.resolveAim(ctx, self, motor, 'fire');
+        mR = this.wAim.fire.mark;
+      }
+      if (mR && mR !== intended && onScreenMark(ctx.input, chestOf(mR))) this.fireTargetNow = chestOf(mR);
+    }
     if (throwReady && (DEPTH.throwAuto ? !!intended : this.lock.target ? lockThrow : throwable)) out.push('throw');
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
     if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
@@ -1006,6 +1153,19 @@ export class PlayerCombat implements PlayerCombatModule {
       case 'swipe':
         if (!a.activeDone && a.t >= a.spec.startup + a.spec.active - EPS) {
           a.activeDone = true;
+          // THE SWING BOUNCE: decided when the active frames end — some target deflected the swing and NONE was hit (a
+          // cleave through the heavy's guard into another enemy continues): a RECOIL recovery replaces the swing's own
+          // (no combo advance — the string restarts —, the attack buffers cleared, a dodge allowed from its first tick,
+          // neither a finisher opening nor a recovery to cancel)
+          if (a.deflected && !a.hitEnemy) {
+            this.action = { kind: 'recoil', t: 0, first: true, dur: SWING_RECOIL };
+            this.lastIndex = null;
+            this.buffer = 0;
+            this.heavyBuffer = 0;
+            this.pressSnap = null;
+            this.heavySnap = null;
+            return false;
+          }
           const over = a.t - (a.spec.startup + a.spec.active); // sim seconds past the end of the active frames
           if (!a.connected && DEPTH.whiffCost) {
             // A. it hit nothing: a longer recovery, and no dodge / jump for whiffDodgeLock — an ABSOLUTE lock on combat,
@@ -1080,6 +1240,9 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       case 'assassinate':
         if (a.t >= COMBAT.assassinTime - EPS) this.action = null;
+        return false;
+      case 'recoil':
+        if (a.t >= a.dur - EPS) this.action = null;
         return false;
       case 'drop':
         this.advanceDrop(ctx, self, motor, a);
@@ -1454,51 +1617,224 @@ export class PlayerCombat implements PlayerCombatModule {
 
   /** The first living hostile body a throw at `aimed` would meet (straight, at COMBAT.shurikenRadius), or null when
    *  cover comes first. */
+  /** T1.4: snapshot the hostile bodies (bounds, velocity) once per step; every preview of the step reads it. */
+  private snapshotBodies(ctx: SimContext, self: PlayerActor): void {
+    if (PREVIEW_AT === ctx.time && PREVIEW_WORLD === ctx.physics) return;
+    PREVIEW_AT = ctx.time;
+    PREVIEW_WORLD = ctx.physics;
+    let n = 0;
+    for (const a of ctx.actors) {
+      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a)) continue;
+      const b = PREVIEW_BODIES[n] ?? (PREVIEW_BODIES[n] = { a, box: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }, vx: 0, vz: 0 });
+      const bb = a.bounds();
+      b.a = a;
+      b.box.min.x = bb.min.x;
+      b.box.min.y = bb.min.y;
+      b.box.min.z = bb.min.z;
+      b.box.max.x = bb.max.x;
+      b.box.max.y = bb.max.y;
+      b.box.max.z = bb.max.z;
+      const v = (a as { vel?: Vec3 }).vel;
+      b.vx = v?.x ?? 0;
+      b.vz = v?.z ?? 0;
+      n++;
+    }
+    PREVIEW_N = n;
+  }
+
+  /** The mark's preview with the LOCK as the aim (unchanged rule): the first body the ready weapon contacts. */
   private firstBodyOnThrow(ctx: SimContext, self: PlayerActor, motor: MotorView, aimed: Actor | null, bolt = false): Actor | null {
-    // the projectile's own flight (straight for flatTime, then gravity) over its whole life, step by step, against every
-    // hostile body moving at its current velocity (approaching, strafing or retreating); cover first → no mark.
-    // (`bolt`: the Fire bolt — its own speed, radius and range, no gravity)
+    this.snapshotBodies(ctx, self);
+    return this.previewContact(ctx, motor, aimed, bolt ? 'fire' : 'shuriken');
+  }
+
+  /**
+   * T1.4 THE REAL TRAJECTORY PREVIEW: the first BODY a `weapon` released at `aimed` would contact — aimed exactly as the
+   * release will aim it: the bodies where they will be at the release (`throwStartup` / Fire's `startup` from now, then
+   * along the flight, constant velocity), led at the projectile's own speed (shared leadPoint's cap), the shuriken's
+   * drop, each projectile's own radius, cover first (→ null), and no contact with a body behind the launch plane during
+   * the first LAUNCH_CLEAR m. Allocation-light: the step's body snapshot and reused scratch.
+   */
+  private previewContact(ctx: SimContext, motor: MotorView, aimed: Actor | null, weapon: 'shuriken' | 'fire', dirOverride: Vec3 | null = null, atRelease = false): Actor | null {
+    const bolt = weapon === 'fire';
     const o = motor.center();
-    const dir = bolt ? this.boltDir(ctx, o, ctx.input, aimed) : this.throwDir(ctx, self, o, ctx.input, aimed);
     const sp = bolt ? ABILITY.fire.boltSpeed : COMBAT.shurikenSpeed;
     const radius = bolt ? ABILITY.fire.boltRadius : COMBAT.shurikenRadius;
-    const life = bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : COMBAT.shurikenLife;
-    const vel = { x: dir.x * sp, y: dir.y * sp, z: dir.z * sp };
-    const bodies: { a: Actor; box: Box3; v: Vec3 }[] = [];
-    for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || bodyless(a)) continue;
-      bodies.push({ a, box: inflateBox(a.bounds(), radius), v: (a as { vel?: Vec3 }).vel ?? { x: 0, y: 0, z: 0 } });
+    // (one step short of the projectile's life: a contact on its very last step is not promised)
+    const life = (bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : COMBAT.shurikenLife) - FIXED_DT;
+    // the body updates between this step's press and the release: the throw releases when its clock (0 on the press
+    // step, + dt per step after) reaches throwStartup; the cast's clock already counts the press step
+    const rel = bolt ? Math.max(0, Math.ceil(ABILITY.fire.startup / FIXED_DT - 1e-6) - 1) : Math.ceil(COMBAT.throwStartup / FIXED_DT - 1e-6);
+    const delay = rel * FIXED_DT;
+    const delayUsed = atRelease ? 0 : delay;
+    const dir = PV_DIR;
+    let ti = -1;
+    for (let i = 0; i < PREVIEW_N; i++) if (PREVIEW_BODIES[i].a === aimed) ti = i;
+    if (dirOverride) {
+      dir.x = dirOverride.x;
+      dir.y = dirOverride.y;
+      dir.z = dirOverride.z;
+    } else if (aimed && ti >= 0) {
+      // the target's chest at the release, then led over the flight (two iterations, shared leadPoint's speed cap)
+      const b = PREVIEW_BODIES[ti];
+      const cap = Math.hypot(b.vx, b.vz) > COMBAT.throwLeadSpeedCap ? COMBAT.throwLeadSpeedCap / Math.hypot(b.vx, b.vz) : 1;
+      const cx = (b.box.min.x + b.box.max.x) / 2 + b.vx * delayUsed;
+      const cz = (b.box.min.z + b.box.max.z) / 2 + b.vz * delayUsed;
+      const ch = chestOf(aimed);
+      const L = PV_LEAD;
+      L.x = cx;
+      L.y = ch.y;
+      L.z = cz;
+      for (let it = 0; it < 2; it++) {
+        const ft = Math.hypot(L.x - o.x, L.y - o.y, L.z - o.z) / sp;
+        L.x = cx + b.vx * cap * ft;
+        L.z = cz + b.vz * cap * ft;
+      }
+      const l = Math.hypot(L.x - o.x, L.y - o.y, L.z - o.z) || 1;
+      dir.x = (L.x - o.x) / l;
+      dir.y = (L.y - o.y) / l;
+      dir.z = (L.z - o.z) / l;
+    } else {
+      const d0 = throwAim(ctx, o, ctx.input, null, null, sp);
+      dir.x = d0.x;
+      dir.y = d0.y;
+      dir.z = d0.z;
     }
-    let p = { ...o };
+    const vx = dir.x * sp;
+    let vy = dir.y * sp;
+    const vz = dir.z * sp;
+    const p = PV_P;
+    const q = PV_Q;
+    const d = PV_D;
+    const box = PV_BOX;
+    const at = PV_AT;
+    p.x = o.x;
+    p.y = o.y;
+    p.z = o.z;
     const dt = FIXED_DT;
     for (let t = 0; t < life; t += dt) {
-      if (!bolt && t >= COMBAT.shurikenFlatTime - EPS) vel.y -= COMBAT.shurikenGravity * dt;
-      const q = { x: p.x + vel.x * dt, y: p.y + vel.y * dt, z: p.z + vel.z * dt };
-      const d = { x: q.x - p.x, y: q.y - p.y, z: q.z - p.z };
-      const wall = bolt ? ctx.physics.raycast(p, q) : null;
+      if (!bolt && t >= COMBAT.shurikenFlatTime - EPS) vy -= COMBAT.shurikenGravity * dt;
+      q.x = p.x + vx * dt;
+      q.y = p.y + vy * dt;
+      q.z = p.z + vz * dt;
+      d.x = q.x - p.x;
+      d.y = q.y - p.y;
+      d.z = q.z - p.z;
+      const travelled = t * sp;
+      const wall = ctx.physics.raycast(p, q);
       let best: Actor | null = null;
       let bestT = wall?.t ?? Infinity;
-      for (const b of bodies) {
-        const k = t + dt; // the body where it is at the end of this step
-        const box = { min: { x: b.box.min.x + b.v.x * k, y: b.box.min.y, z: b.box.min.z + b.v.z * k }, max: { x: b.box.max.x + b.v.x * k, y: b.box.max.y, z: b.box.max.z + b.v.z * k } };
-        let h = segmentBox(p, d, box);
-        if (bolt && h && h.t < bestT) {
-          const real = inflateBox(box, -radius);
-          const entry = { x: p.x + d.x * h.t, y: p.y + d.y * h.t, z: p.z + d.z * h.t };
-          if (!ctx.physics.lineOfSight(entry, closestPointOnBox(real, entry))) h = segmentBox(p, d, real);
+      for (let i = 0; i < PREVIEW_N; i++) {
+        const b = PREVIEW_BODIES[i];
+        const k = delayUsed + t + dt; // the body where it is at the end of this flight step
+        const ox = b.vx * k;
+        const oz = b.vz * k;
+        if (travelled < LAUNCH_CLEAR) {
+          // (the launch plane: a body hugging the thrower's back is not contacted at the spawn)
+          const cx = (b.box.min.x + b.box.max.x) / 2 + b.vx * delayUsed - o.x;
+          const cy = (b.box.min.y + b.box.max.y) / 2 - o.y;
+          const cz = (b.box.min.z + b.box.max.z) / 2 + b.vz * delayUsed - o.z;
+          if (cx * dir.x + cy * dir.y + cz * dir.z <= 0) continue;
         }
-        if (h && h.t < bestT) {
-          bestT = h.t;
+        box.min.x = b.box.min.x - radius + ox;
+        box.min.y = b.box.min.y - radius;
+        box.min.z = b.box.min.z - radius + oz;
+        box.max.x = b.box.max.x + radius + ox;
+        box.max.y = b.box.max.y + radius;
+        box.max.z = b.box.max.z + radius + oz;
+        let ht = segT(p, d, box);
+        if (ht >= 0 && ht < bestT) {
+          // the projectile's cover rule: the inflated box's entry must see the real body, else the real box decides
+          const real = PV_REAL;
+          real.min.x = b.box.min.x + ox;
+          real.min.y = b.box.min.y;
+          real.min.z = b.box.min.z + oz;
+          real.max.x = b.box.max.x + ox;
+          real.max.y = b.box.max.y;
+          real.max.z = b.box.max.z + oz;
+          const entry = PV_ENTRY;
+          entry.x = p.x + d.x * ht;
+          entry.y = p.y + d.y * ht;
+          entry.z = p.z + d.z * ht;
+          const cp = PV_CP;
+          cp.x = Math.min(Math.max(entry.x, real.min.x), real.max.x);
+          cp.y = Math.min(Math.max(entry.y, real.min.y), real.max.y);
+          cp.z = Math.min(Math.max(entry.z, real.min.z), real.max.z);
+          if (!ctx.physics.lineOfSight(entry, cp)) ht = segT(p, d, real);
+        }
+        if (ht >= 0 && ht < bestT) {
+          bestT = ht;
           best = b.a;
         }
       }
-      const at = best ? { x: p.x + d.x * bestT, y: p.y + d.y * bestT, z: p.z + d.z * bestT } : q;
-      if (!ctx.physics.lineOfSight(p, at)) return null; // cover first
       if (best) return best;
-      if (ctx.physics.groundHeight(q.x, q.z, q.y + 0.5).y > q.y) return null; // into the ground
-      p = q;
+      if (wall) return null; // cover first
+      if (ctx.physics.groundHeight(q.x, q.z, q.y + 0.5, PV_GROUND).y > q.y) return null; // into the ground
+      p.x = q.x;
+      p.y = q.y;
+      p.z = q.z;
+      void at;
     }
     return null;
+  }
+
+  /**
+   * T1.5 FIRST-CONTACT CORRECTION, PER WEAPON (the lead's one-piece design): each weapon resolves ITS OWN target from
+   * the shared pick T (sticky). Its real trajectory preview (as the release will aim it) gives the first contact: T → T
+   * is aimed and MARKED for that weapon; another body that is ELIGIBLE by the shared picker's own candidate rules
+   * (isThrowEligible: alive, hostile, in range, on screen, an oblivious one only near the crosshair) is promoted to T and
+   * checked once more (two passes) — marked only if its own preview then contacts it; an INELIGIBLE first contact is
+   * never steered at (the aim stays, NO mark: no promise); no contact (cover) → aimed, no mark. A null pick: no
+   * correction at all — a free throw along the crosshair, no mark. A live lock owns the aim as before (not here).
+   * Cached per step and weapon.
+   */
+  private resolveAim(ctx: SimContext, self: PlayerActor, motor: MotorView, w: 'shuriken' | 'fire'): Actor | null {
+    const c = this.wAim[w];
+    if (c.step === ctx.time) return c.T;
+    c.step = ctx.time;
+    if (this.pickStep !== ctx.time) {
+      this.pickStep = ctx.time;
+      this.pickNow = DEPTH.throwAuto ? this.autoAim.update(ctx, self, motor.center(), ctx.input, this.bodied) : null;
+    }
+    let T = this.pickNow;
+    let mark: Actor | null = null;
+    if (T && DEPTH.throwAuto) {
+      this.snapshotBodies(ctx, self);
+      const o = motor.center();
+      for (let pass = 0; pass < 2; pass++) {
+        const hit = this.previewContact(ctx, motor, T, w);
+        if (hit === T) {
+          mark = T;
+          break;
+        }
+        if (!hit || pass === 1 || !isThrowEligible(ctx, self, o, ctx.input, hit, COMBAT.throwAutoRange)) break;
+        T = hit;
+      }
+    }
+    c.T = T;
+    c.mark = mark;
+    return T;
+  }
+
+  /**
+   * T1.5 RULE 3 — THE RELEASE: re-sweep with FRESH body state at the pressed target: (a) the re-led vector, if its first
+   * contact is the target; (b) else the vector committed at the press, if ITS first contact is the target; (c) else the
+   * re-led vector anyway — the world changed after the press; what the projectile meets is physical truth (counted in
+   * aimBrokenAtRelease). Never a retarget to another enemy.
+   */
+  private releaseDir(ctx: SimContext, self: PlayerActor, motor: MotorView, w: 'shuriken' | 'fire', target: Actor, releaseLed: Vec3 | null, committed: Vec3): Vec3 {
+    // T1.5.1: the pressed target LOST at the release (vanished, dead, out of the world, or — the weapon's own rule —
+    // out of sight): the shot keeps its fallback direction, and it is counted; it never picks a replacement
+    if (!releaseLed) {
+      this.aimBrokenAtRelease++;
+      return committed;
+    }
+    PREVIEW_AT = NaN; // (fresh body state)
+    this.snapshotBodies(ctx, self);
+    if (this.previewContact(ctx, motor, target, w, releaseLed, true) === target) return releaseLed;
+    if (this.previewContact(ctx, motor, target, w, committed, true) === target) return committed;
+    this.aimBrokenAtRelease++;
+    return releaseLed;
   }
 
   /** The lock target if it is alive and in the world. */
@@ -2170,6 +2506,7 @@ export class PlayerCombat implements PlayerCombatModule {
           a.connected = true;
           a.hitEnemy = true;
         }
+        if ((res as { deflected?: boolean }).deflected) a.deflected = true;
         if (t === a.target) a.struck = true;
       }
       if (this.cutShurikens(ctx, self, w.center, (p, r) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(p, { x: 1, y: 1, z: 1 }, r) }, w))) a.connected = true;
@@ -2286,9 +2623,12 @@ export class PlayerCombat implements PlayerCombatModule {
       if (th.released && th.t >= COMBAT.throwAnimTime - EPS) th = this.throwing = null;
     }
     if (input.pressed.throw && !busy && (!th || th.released) && this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode)) {
+      // (T1.4: aimed BEFORE the shuriken is spent — the correction sees it ready)
+      const aim = DEPTH.throwAuto && !this.throwLock(ctx) ? this.resolveAim(ctx, self, motor, 'shuriken') : this.autoAim.target;
       this.ammo--;
       this.throwCd = COMBAT.throwCooldown;
-      th = this.throwing = { t: 0, dir: this.throwDir(ctx, self, motor.center(), input), released: false, target: this.autoAim.target };
+      th = this.throwing = { t: 0, dir: this.throwDir(ctx, self, motor.center(), input, aim), released: false, target: aim };
+      this.pressPredicted.shuriken = DEPTH.throwAuto && !this.throwLock(ctx) ? this.wAim.shuriken.mark : null;
       this.lastAttackAt = this.clock;
     }
     if (!th || th.released || th.t < COMBAT.throwStartup - EPS) return;
@@ -2306,7 +2646,11 @@ export class PlayerCombat implements PlayerCombatModule {
     const lt = this.lock.target;
     // Only a still-bodied, present auto pick is re-led. The unseen explicit lock keeps its frozen last-seen line.
     const auto = th.target && th.target.alive() && ctx.actors.includes(th.target) && !bodyless(th.target) ? th.target : null;
-    const dir = (lt && (this.lockUnseen || this.throwLock(ctx))) || auto ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
+    const lockOwns = !!lt && (this.lockUnseen || !!this.throwLock(ctx));
+    let dir = lockOwns || auto ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
+    // T1.5 rule 3: an auto target is met by the re-led vector or the committed one, else counted; T1.5.1: a pressed
+    // auto target lost at the release keeps the press's line (as before) and is counted too
+    if (!lockOwns && th.target && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'shuriken', th.target, auto ? dir : null, th.dir);
     th.dir = dir;
     throwShuriken(ctx, this.deps.shuriken, {
       ownerId: self.id,
@@ -2341,9 +2685,10 @@ export class PlayerCombat implements PlayerCombatModule {
     // A2: its target is picked AT THE PRESS with the throw's eligibility rules — the live lock in sight, else a fresh
     // auto pick (never the shuriken's cached one, whatever the shuriken ammo) — and led at the BOLT's speed
     if (pr.ability2 && idle && this.ab.fireReady() && canThrowIn(motor.mode)) {
-      this.ab.spendFire();
       const origin = motor.center();
-      const target = this.fireTargetAt(ctx, self, origin, input);
+      const target = this.fireTargetAt(ctx, self, origin, input); // (T1.4: aimed BEFORE the charge is spent)
+      this.pressPredicted.fire = this.wAim.fire.mark;
+      this.ab.spendFire();
       this.casting = { t: 0, dir: this.boltDir(ctx, origin, input, target), target };
       this.lastAttackAt = this.clock; // an attack: it ends a still Phase
     }
@@ -2401,7 +2746,7 @@ export class PlayerCombat implements PlayerCombatModule {
       if (d) d.invulnerable = true;
     }
     if (d) {
-      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input, (a) => !bodyless(a));
+      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input, this.bodied);
       this.cues = this.affordances(ctx, self, motor, d);
     }
     const to = { ...motor.pos };
@@ -2435,7 +2780,9 @@ export class PlayerCombat implements PlayerCombatModule {
   private fireTargetAt(ctx: SimContext, self: PlayerActor, origin: Vec3, view: SimContext['input']): Actor | null {
     const lt = this.lockLive(ctx);
     if (lt && !bodyless(lt) && ctx.physics.lineOfSight(origin, chestOf(lt))) return lt;
-    return DEPTH.throwAuto ? this.fireAim.update(ctx, self, origin, view, (a) => !bodyless(a)) : null;
+    void origin;
+    void view;
+    return DEPTH.throwAuto ? this.resolveAim(ctx, self, this.motorNow!, 'fire') : null; // (T1.5: Fire's OWN resolved target)
   }
 
   /** The bolt's unit direction: led at ABILITY.fire.boltSpeed onto `target`, else straight along the aim. */
@@ -2465,7 +2812,10 @@ export class PlayerCombat implements PlayerCombatModule {
     const chest = motor.center();
     const t0 = c.target;
     const seen = !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0));
-    const dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : c.dir;
+    let dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : c.dir;
+    // T1.5 rule 3: the pressed target is met by the re-led vector or the committed one, else counted (never the lock's)
+    // (T1.5.1: a pressed target lost at the release — vanished, dead, or out of sight — keeps the press's line, counted)
+    if (t0 && t0 !== this.lockLive(ctx) && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'fire', t0, seen ? dir : null, c.dir);
     const spec = {
       ownerId: self.id,
       faction: self.faction,
@@ -2715,6 +3065,18 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       case 'drop':
         return this.dropDirective(motor, a, lock);
+      case 'recoil':
+        // the bounce: planted, a dodge out of it from its first tick (a recovery, not a stun)
+        return {
+          ...FREE,
+          targetId: lock.targetId,
+          moveScale: 0,
+          allowTurn: false,
+          allowJump: false,
+          allowDodge: true,
+          allowParkour: false,
+          anim: { anim: 'recoil' as AnimState, time: a.t, progress: clamp(a.t / a.dur, 0, 1) },
+        };
       case 'assassinate': {
         const d: MotorDirective = {
           ...ROOTED,

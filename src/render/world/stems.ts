@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { pack, type Sight } from '../ink/sight';
+import { Range, forestReach, surveyView } from './range';
 import type { Solid } from '../../core/contract';
 import { Forms } from './forms';
 import { caneDepth, caneProfile } from './bamboo';
@@ -25,7 +27,7 @@ export class Stem {
     this.transform.multiply(new T.Matrix4().makeRotationY(yaw));
   }
 
-  constructor(s: Solid) {
+  constructor(s: Solid,readonly collidable=false) {
     this.box = new T.Box3(new T.Vector3().copy(s.box.min), new T.Vector3().copy(s.box.max));
     this.bounds = this.box.getBoundingSphere(new T.Sphere());
     this.bamboo = s.material === 'bamboo';
@@ -59,8 +61,9 @@ export function bole(forked=false) {
       const groove = Math.sin(6*a+5*t) * .5 + Math.cos(9*a-11*t) * .5;
       const ridge = .019*groove + .018*Math.sin(a + 9*t);
       // Flute the flare *inside* the cylinder, including on sloping ground.
-      const roots=(1-T.MathUtils.smoothstep(t,.1,.45))*.041*Math.max(0,Math.sin(6*a+2*t))**4;
-      const profile=forked ? T.MathUtils.clamp(.99-.042*t+ridge+roots,.945,1) : Math.min(1,.99-.038*t+ridge);
+      const roots=(1-T.MathUtils.smoothstep(t,.19,.52))*(.034+.048*Math.max(0,Math.sin(6*a+2*t))**4);
+      const bow=.036*Math.sin(a+.49)*Math.sin(7.5*t-.7);
+      const profile=forked ? T.MathUtils.clamp(.963-.02*t+.009*groove+bow+roots,.917,1) : Math.min(1,.99-.038*t+ridge);
       const radius=profile*(1-.98*tip);
       const x=radius*Math.cos(a)+tip*.18;
       const z=radius*Math.sin(a)+tip*tip*.15;
@@ -96,12 +99,14 @@ function caneTemplate(legacyBox: boolean) {
 }
 
 export class StemBatches {
+  private readonly range=new Range<Stem>(forestReach);
   readonly meshes: T.InstancedMesh[] = [];
   private readonly bark: T.InstancedMesh[] = [];
   private readonly proxies: T.InstancedMesh[] = [];
   private readonly direction: T.Vector3;
 
-  constructor(private stems: Stem[], material: T.Material, sun: T.Vector3) {
+  constructor(stems: Stem[], material: T.Material, sun: T.Vector3,sight?:Sight) {
+    for(const stem of stems) this.range.add(stem,stem.transform.elements[12],stem.transform.elements[14]);
     this.direction = sun.clone().normalize();
     for (const slot of [0,1,2,3]) {
       const bamboo=slot===1||slot===2;
@@ -112,6 +117,7 @@ export class StemBatches {
         const mesh = new T.InstancedMesh(geometry, material, capacity);
         mesh.name = `${bamboo ? 'canes' : slot===3 ? 'hardwood' : 'bark'}-${near ? 'near' : 'far'}`;
         if(!bamboo) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
+        if(near&&bamboo) sight?.instances(mesh,stems.filter(s=>s.batch===slot&&!s.collidable).map(s=>s.transform));
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         mesh.renderOrder = -1;
@@ -136,13 +142,17 @@ export class StemBatches {
     }
   }
 
-  update(eye: T.Vector3) {
-    const meshes = this.meshes, stems = this.stems, sun = this.direction;
+  update(eye: T.Vector3, overview?: boolean) {
+    const survey=surveyView(eye,overview);
+    this.range.pick(eye,survey);
+    const meshes = this.meshes, stems = this.range.nearby, sun = this.direction;
     const ex = eye.x, ey = eye.y, ez = eye.z;
     for (let i=0; i<meshes.length; i++) meshes[i].count = 0;
-    for (let i=0; i<stems.length; i++) {
+    for (let i=0; i<this.range.count; i++) {
       const stem = stems[i];
       if (!stem.active) continue;
+      const m=stem.transform.elements;
+      if(!survey && (m[12]-ex)**2+(m[14]-ez)**2>forestReach**2) continue;
       const slot = stem.batch;
       if (stem.visible) {
         // Squared distance to the box, not its centre. Stay scalar here:
@@ -154,7 +164,7 @@ export class StemBatches {
         const near = dx*dx + dy*dy + dz*dz <= 28*28;
         const target = this.bark[slot * 2 + (near ? 0 : 1)];
         target.instanceColor?.setX(target.count,stem.bark);
-        target.setMatrixAt(target.count++, stem.transform);
+        pack(target,stem.transform);
       }
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.
       // Do not use the view frustum for shadows; light can enter from behind.

@@ -1,7 +1,7 @@
 import * as T from 'three';
-import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
+import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
-import { clamp, forwardFromYaw, Rng, type Vec3 } from '../../core/math';
+import { clamp, forwardFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, portalFlick } from './brush';
 import { Batch, Stamp } from './ink';
@@ -51,21 +51,81 @@ const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
+/** Bare armour: the dull grey of a blow that lands through plate. */
+const steel = new T.Color('#8a96a3'); const paleSteel = new T.Color('#c8d0d8');
 /** Spirit ink: the Hollow Ronin's cold blue-grey cuts and his phantoms' blinks. */
 const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
 /** Marks a Hollow Ronin portal stroke (slate spirit ink), as `spectral` marks the Shogun's. */
 const roninInk = new T.Color('#4a5a70');
 /** The Shogun's gold leaf: marks his cuts, portals and bolts, and edges them. */
 const masterGold = new T.Color('#e2b24c');
+/** Berserk's activation: its peak (the Characters' brace frame) and the whole beat, in sim seconds. */
+const ragePeak = 0.15, rageStartLife = 0.65;
+/** Taller than main's 2.0 m master: the scaled finale Shogun, whose swipe ink is bounded by its published reach. */
+const scaledMaster = 2.2;
+/** The ribbon shader's outward swell per unit width (ink.ts: load·width·wave·0.038, wave ≤ 1.44). */
+const ribbonSwell = 1.44 * 0.038;
+/**
+ * The outermost a swipe's ribbons reach, as a multiple of its stroke radius: the crescent grows to 1.03×, and its
+ * widest-reaching stroke (the base, the heavy accent at 1.04×, the edge at 1.02× or the paper hair at 1.01×) swells by
+ * its width. Mirrors drawStroke's 'swipe' case.
+ */
+/**
+ * The farthest any vertex of a ribbon reaches from the stroke centre, in 3D: the shader's own placement (ink.ts
+ * ribbon vertex: the width's inward pull and wave swell in the plane, the sweep tube's depth, the wet curl and the
+ * wave lift along the normal) over the sweep geometry's 73 × 11 vertices (GPU edges interpolate between them).
+ * `radius` and `lift` are the instance's scale, `y` its offset along the normal.
+ */
+function ribbonReach3d(radius: number, width: number, lift: number, y: number, wet: boolean) {
+  let far = 0;
+  for (let i = 0; i <= 72; i++) {
+    const u = i / 72, pressure = Math.pow(Math.sin(Math.PI * u), 0.61), load = Math.sin(u * Math.PI);
+    const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
+    const curl = wet ? load * (load * 0.33 - 0.13) : 0;
+    for (let j = 0; j <= 10; j++) {
+      const theta = j / 10 * tau, yv = 0.5 * Math.cos(theta);
+      const py = pressure * yv, pz = pressure * (0.24 * Math.sin(theta) - 0.61 * yv);
+      const r = (1 - (0.5 - py) * width + load * width * wave * 0.038) * radius;
+      const n = y + lift * (pz + curl + load * wave * 0.029);
+      far = Math.max(far, Math.hypot(r, n));
+    }
+  }
+  return far;
+}
+/** A swipe's farthest ribbon vertex at full reach, in 3D: every stroke drawStroke's 'swipe' case lays. */
+function swipeReach3d(s: Stroke) {
+  const heavy = s.cut === 'heavy', low = s.cut === 'slide', timed = s.color === gold, mastered = s.color === masterGold;
+  const radius = s.radius * 1.03, lift = low ? 0.16 : 0.8 * s.power;
+  let far = ribbonReach3d(radius, 0.4 * s.power, lift, 0, true);
+  if (heavy) {
+    far = Math.max(far, ribbonReach3d(radius * 0.84, 0.59, 0.82, 0.024, true), ribbonReach3d(radius * 1.04, 0.095, 0.16, 0, false));
+  }
+  far = Math.max(far, ribbonReach3d(radius * (timed ? 1.09 : 1.02), timed ? 0.11 : mastered ? 0.03 : 0.058, 0.11, -0.08, false));
+  if (timed) far = Math.max(far, ribbonReach3d(radius * 1.045, 0.055, 0.1, 0.18, false));
+  far = Math.max(far, ribbonReach3d(radius * 1.01, 0.058, 0.09, -0.14, false), ribbonReach3d(radius * 0.86, 0.34, lift * 1.29, 0.07, false));
+  return far;
+}
+function swipeOuter(s: Stroke) {
+  const heavy = s.cut === 'heavy', timed = s.color === gold, mastered = s.color === masterGold;
+  let outer = Math.max(1 + 0.4 * s.power * ribbonSwell, 1.02 * (1 + (timed ? 0.11 : mastered ? 0.03 : 0.058) * ribbonSwell),
+    1.01 * (1 + 0.058 * ribbonSwell));
+  if (heavy) outer = Math.max(outer, 1.04 * (1 + 0.095 * ribbonSwell));
+  if (timed) outer = Math.max(1.09 * (1 + 0.11 * ribbonSwell), outer);
+  return 1.03 * outer;
+}
+/** Slack at the peak: a sim clock summed tick by tick lands at 0.14999999999999947 on the brace tick, not 0.15. */
+const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
-type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'cutHit' | 'inkHit' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
   /** A pooled resource index (an Ink Fire burst's line-of-sight mask). */
   slot = 0;
+  /** The sim time of the event that started it, when the host stamps events (NaN = age by frame time instead). */
+  born = NaN;
   cut?: 'sprint' | 'slide' | 'ordinary' | GameEvents['swipe']['style'];
   slash?: 'pending' | 'hit' | 'observed';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
@@ -96,6 +156,13 @@ export class InkVfx implements VfxSystem {
   private bossActor = -1;
   private exposedAt?: number;
   private exposureProgress = 0;
+  /** Berserk's activation screen accent, 1 at its peak, gone in a quarter second of sim time. */
+  private rage = 0;
+  /** Berserk's activation camera kick (trauma), from the same stroke age. */
+  private rageKick = 0;
+  /** The host's event clock (see `attach`). */
+  private eventTime?: () => number;
+  private foe = new T.Vector3();
   /** The longest the current opening has been seen to have left (s), when the mechanics publish it. */
   private exposedSpan = 0;
   private floorNormal = new T.Vector3(0, 1, 0);
@@ -186,6 +253,9 @@ export class InkVfx implements VfxSystem {
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
+  /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
+  setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
+  private weatherCover: readonly Box3[] = [];
   setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>) {
     this.level = level; this.ownPhysics = undefined;
     this.squads.clear(); this.roninSquads.clear();
@@ -214,7 +284,7 @@ export class InkVfx implements VfxSystem {
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
-    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene;
+    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
@@ -245,7 +315,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     for (const warning of this.warnings) warning.remaining = 0;
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
-    this.leaps.clear(); this.scuff = 0;
+    this.leaps.clear(); this.scuff = 0; this.rage = 0;
     this.fireBolts.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
     this.clearMotion();
@@ -281,7 +351,7 @@ export class InkVfx implements VfxSystem {
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
-    s.slash = s.cut = undefined; s.portalId = 0;
+    s.slash = s.cut = undefined; s.portalId = 0; s.born = NaN;
     s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
     return s;
   }
@@ -351,6 +421,7 @@ export class InkVfx implements VfxSystem {
       }
     }
     const color = actor?.kind === 'shogun' ? gold : actor?.kind === 'player' || e.targetId === 1 ? ink : red;
+    if (e.armoured) { this.armoured(e, color); return; }
     const power = e.killed ? 1.65 : e.heavy ? 1.3 : 1;
     this.v.copy(e.dir).normalize();
     const juggle = this.launched.has(e.targetId) || (e.kind !== 'launcher' && actor?.anim === 'launched');
@@ -400,6 +471,75 @@ export class InkVfx implements VfxSystem {
     }
     this.shake(0.4 * power);
   }
+  /**
+   * A blow stopped by a guard (the heavy's front armour): an unmistakable clang. A big ink burst at the contact with a
+   * steel glint, sparks and shards flung back along the recoil, and a short metallic streak thrown back toward the
+   * attacker. A thrown weapon (its trail just ended) visibly ricochets off: a spinning blade glancing away.
+   */
+  private guard(e: GameEvents['deflect'], thrown?: 'shuriken' | 'fire') {
+    const back = this.v;
+    if (e.dir) back.set(-e.dir.x, -e.dir.y, -e.dir.z); else back.set(0, 0, 0);
+    if (back.lengthSq() < 1e-6) back.copy(up); else back.normalize();
+    // On his armour, not inside him: melee contact is body-centred.
+    const at = this.onArmour(e.targetId, e.pos, back);
+    const s = this.stroke('guard', at, 0.38, e.targetId);
+    s.dir.copy(back); s.power = thrown ? 1 : 0; s.arc = this.rand.next() * tau;
+    // A ring of struck steel standing across the blow, flung out from the plate.
+    const ring = this.stroke('wave', at, 0.3); ring.color = paper; ring.radius = 1.35; ring.power = 0.8;
+    ring.normal.copy(back); ring.dir.copy(Math.abs(back.y) < 0.9 ? up : right).projectOnPlane(back).normalize(); ring.arc = s.arc;
+    this.scatter(at, back, 44, 7.8, 0.1, paper, Stamp.Spark);
+    this.scatter(at, back, 26, 6.2, 0.085, cobalt, Stamp.Spark);
+    this.scatter(at, back, 14, 4, 0.13, ink, Stamp.Shard);
+    if (thrown === 'shuriken') {
+      // The blade glances off: up and away from the plate, tumbling.
+      const blade = this.particle(at, Stamp.Shard, ink, 0.16, 0.62);
+      blade.vel.copy(back).multiplyScalar(4.2); blade.vel.y += 4.5; blade.vel.x += this.rand.range(-1.5, 1.5);
+      blade.gravity = 14; blade.stretch = 2.6;
+      this.scatter(at, back, 10, 7.5, 0.05, paper, Stamp.Spark);
+    } else if (thrown === 'fire') {
+      // The bolt splashes off the plate: its flame thrown back and up in a short fan.
+      this.v.copy(back); this.v.y += 0.6;
+      // 22 flecks: with the clang's 84, six Fire deflects in one frame fit the 640-fleck pool (636).
+      this.scatter(at, this.v, 14, 5.5, 0.14, ember, Stamp.Brush, true);
+      this.scatter(at, this.v, 8, 4.2, 0.11, red, Stamp.Brush, true);
+    }
+    this.shake(0.34);
+  }
+  /**
+   * A blow that lands through armour (`hit.armoured`): a small, dull spark, steel grey not the target's pigment, no
+   * brush mark and no spill, so a front hit on plate reads at once against a clean flank or back hit's full burst.
+   * 'heavy' (× 0.25, his wind-up and swing) is smaller and duller still than 'light' (× 0.6, his recovery).
+   */
+  private armoured(e: GameEvents['hit'], color: T.Color) {
+    const heavy = e.armoured === 'heavy', back = this.v.set(-e.dir.x, -e.dir.y, -e.dir.z);
+    if (back.lengthSq() < 1e-6) back.copy(up); else back.normalize();
+    const at = this.onArmour(e.targetId, e.pos, back);
+    const flash = this.stroke('flash', at, heavy ? 0.18 : 0.22);
+    flash.color = steel; flash.radius = heavy ? 1.1 : 1.45;
+    // A small, dim ring of the same struck plate as the guard's clang: the family reads, the size says "through".
+    const ring = this.stroke('wave', at, heavy ? 0.22 : 0.26); ring.color = heavy ? paleSteel : paper;
+    ring.radius = heavy ? 0.75 : 1.0; ring.power = heavy ? 0.45 : 0.6; // an ink edge, so it reads on blue plate
+    ring.normal.copy(back); ring.dir.copy(Math.abs(back.y) < 0.9 ? up : right).projectOnPlane(back).normalize();
+    ring.arc = this.rand.next() * tau;
+    this.scatter(at, back, heavy ? 12 : 20, heavy ? 3.8 : 4.6, 0.065, steel, Stamp.Spark);
+    if (!heavy) this.scatter(at, back, 8, 4.2, 0.05, paper, Stamp.Spark);
+    // A little of the body's ink still gets through.
+    this.scatter(at, this.v.copy(e.dir).normalize(), heavy ? 5 : 12, heavy ? 1.8 : 2.6, heavy ? 0.05 : 0.07, color);
+    this.shake(heavy ? 0.1 : 0.18);
+  }
+  /** Where a blow at `pos` meets the armour of actor `id`: out from his body axis along `toward` (back at the attacker)
+   *  to his radius, at the blow's height. Unknown actors keep `pos`. Writes and returns `this.armourAt`. */
+  private onArmour(id: number, pos: Vec3, toward: T.Vector3) {
+    const a = this.actor(id), out = this.armourAt.copy(pos as T.Vector3);
+    if (!a) return out;
+    const hx = toward.x, hz = toward.z, h = Math.hypot(hx, hz);
+    const r = (a.radius ?? 0.45) + 0.08;
+    if (h < 1e-4) return out;
+    out.x = a.pos.x + hx / h * r; out.z = a.pos.z + hz / h * r;
+    out.y = clamp(pos.y, a.pos.y + a.height * 0.35, a.pos.y + a.height * 0.85);
+    return out;
+  }
+  private armourAt = new T.Vector3();
   private endTrail(id: number) {
     for (const s of this.strokes) {
       if (s.life && s.type === 'trail' && s.id === id) {
@@ -601,6 +741,18 @@ export class InkVfx implements VfxSystem {
       const vertical = this.tangent.crossVectors(s.normal, s.dir).y;
       if ((vertical * s.arc > 0) !== rising) s.arc *= -1;
     }
+    // The scaled master (the bigger finale Shogun) keeps main's attack volumes, so his ink must stay inside the
+    // reach his cut publishes: the brush's flourish (its growth, outer accents and the shader's wave swell) would
+    // otherwise paint up to ~5 % past it. Every other cut, the 2 m master's included, keeps its look unchanged.
+    if (s.color === masterGold && (this.actor(e.ownerId)?.height ?? 0) > scaledMaster) {
+      s.radius = e.radius / swipeOuter(s);
+      // In 3D too: the ribbons' offsets along the attack plane's normal and the shader's lift add a hair at the edge.
+      for (let i = 0; i < 8; i++) {
+        const far = swipeReach3d(s);
+        if (far <= e.radius) break;
+        s.radius *= e.radius / far * (1 - 1e-7);
+      }
+    }
   }
   /**
    * Where the Ink Fire burst at `at` (the damage origin, as reported) can hurt, cell by cell (sector × radial step).
@@ -697,6 +849,44 @@ export class InkVfx implements VfxSystem {
     if (!level?.terrain || !level.solids) return undefined;
     return (this.ownPhysics ??= new PhysicsWorld(level));
   }
+  /** Berserk's activation stroke: gathering until the +0.15 s peak, then the eruption once, then its rings settle. */
+  private rageStart(s: Stroke) {
+    // One clock: everything here, the spray, the screen accent and the kick, follows the stroke's sim-time age.
+    const who = this.actor(s.id);
+    const at = who?.pos ?? s.pos, height = who?.height ?? 1.7;
+    const foe = this.nearestFoe(who);
+    if (s.age < ragePeak - rageEps) {
+      this.encounters!.rageStart(at, height, s.normal, s.dir, 'gather', s.age / ragePeak, 0, s.arc, foe);
+      return;
+    }
+    const since = Math.max(0, s.age - ragePeak);
+    this.rage = unit(1 - since / 0.25);
+    this.rageKick = 0.5 * unit(1 - since / 0.4);
+    this.encounters!.rageStart(at, height, s.normal, s.dir, 'erupt', unit(since / (rageStartLife - ragePeak)), since, s.arc, foe);
+  }
+  /** The chest of the nearest living foe within 10 m of `who`, or undefined. */
+  private nearestFoe(who: CharacterView | undefined) {
+    if (!who) return undefined;
+    let best: CharacterView | undefined, d2 = 100;
+    for (const v of this.views) {
+      if (v.hp <= 0 || v.kind === 'player' || v.id === who.id) continue;
+      const d = (v.pos.x - who.pos.x) ** 2 + (v.pos.z - who.pos.z) ** 2;
+      if (d < d2) { d2 = d; best = v; }
+    }
+    if (!best) return undefined;
+    this.foe.set(best.pos.x, best.pos.y + best.height * 0.75, best.pos.z);
+    return this.foe;
+  }
+  /** The sustained aura's size during the activation: swelling to 1.3× at the peak, settling to 1× 0.5 s later. */
+  private rageBoost(id: number, time: number, simDt: number) {
+    for (const s of this.strokes) {
+      if (!s.life || s.type !== 'rageStart' || s.id !== id) continue;
+      // This frame's age (the strokes age later in the update): from the event stamp when there is one.
+      const age = Number.isNaN(s.born) ? s.age + simDt : Math.max(0, time - s.born);
+      return age < ragePeak - rageEps ? 0.8 + 0.5 * (age / ragePeak) : 1 + 0.3 * unit(1 - Math.max(0, age - ragePeak) / 0.5);
+    }
+    return 1;
+  }
   /** The Shogun (the run's final master): his cuts, rush, fire and shadow step are black lacquer and gold leaf. */
   private master(id: number) {
     return (this.actor(id)?.boss ?? (id === this.bossActor ? this.boss : undefined)) === 'shogun';
@@ -717,7 +907,12 @@ export class InkVfx implements VfxSystem {
     if (!this.fireBolts.has(id) && this.fireBolts.size >= 64) this.fireBolts.delete(this.fireBolts.keys().next().value!);
     this.fireBolts.set(id, kind);
   }
-  attach(bus: EventBus<GameEvents>) {
+  /**
+   * `eventTime` (optional): the sim time of the event being delivered, the same clock the characters age poses
+   * from. With it, event-started beats such as Berserk's activation age from their own event, not from the frame.
+   */
+  attach(bus: EventBus<GameEvents>, eventTime?: () => number) {
+    this.eventTime = eventTime;
     for (const unsub of this.off) unsub();
     this.clear();
     this.off = [
@@ -759,8 +954,12 @@ export class InkVfx implements VfxSystem {
       bus.on('abilityUsed', e => {
         if (e.ownerId === this.bossActor || this.actor(e.ownerId)?.kind === 'shogun') return;
         if (e.id === 'berserk') {
-          this.scatter(e.pos, up, 34, 3.8, 0.15, red, Stamp.Brush, true);
-          this.scatter(e.pos, up, 46, 4.2, 0.09, ink, Stamp.Bead, true);
+          // The activation: ink gathers in, then erupts at +0.15 s (the Characters' brace / chest-flare frame).
+          this.cancel('rageStart', e.ownerId);
+          const s = this.stroke('rageStart', e.pos, rageStartLife, e.ownerId);
+          const stamp = this.eventTime?.();
+          if (stamp !== undefined && Number.isFinite(stamp)) s.born = stamp;
+          this.ground(s, 0.05); s.arc = this.rand.next() * tau;
         } else if (e.id === 'phase') this.stepper = e.ownerId;
         else if (e.id === 'fire') {
           // The release: a short flick of ink and his red off the casting hand as the bolt leaves it.
@@ -830,6 +1029,14 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('hit', e => this.hit(e)),
       bus.on('deflect', e => {
+        if (e.guard) {
+          // What met the guard is `kind` alone (#246; read optionally until the contract has it): a thrown shuriken or
+          // Fire ricochets, anything else (a sword, or no kind) only clangs. No trail is touched here: the projectile's
+          // own projectileImpact retires its trail.
+          const kind = (e as { kind?: HitKind }).kind;
+          this.guard(e, kind === 'shuriken' || kind === 'fire' ? kind : undefined);
+          return;
+        }
         const arrow = this.endTrail(e.targetId);
         const flash = this.sparks(e.pos, up);
         if (arrow) flash.power = 1;
@@ -1309,6 +1516,7 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'unlock': this.encounters!.unlock(s.pos, s.normal, s.dir, t, s.color); break;
+      case 'rageStart': this.rageStart(s); break;
       case 'cast': this.encounters!.castFlick(s.pos, s.dir, t); break;
       case 'stepIn': case 'stepOut': this.encounters!.step(s.pos, s.dir, t, s.type === 'stepIn'); break;
       case 'dive': this.dive(s, t); break;
@@ -1532,6 +1740,20 @@ export class InkVfx implements VfxSystem {
         if (draw) this.billboard(s.pos, Stamp.Brush, size * (0.5 + t), 0.054, -0.19, paper, 0.92);
         break;
       }
+      case 'guard': {
+        // The clang: an ink burst at the contact, a steel glint, and a metallic streak thrown back to the attacker.
+        const burst = 0.55 + 0.75 * t;
+        this.billboard(s.pos, Stamp.Spill, 1.5 * burst, 1.3 * burst, s.arc, ink, 0.92 * fade);
+        this.glint(s.pos, 3.4 * fade, cobalt);
+        this.glint(s.pos, 1.9 * fade * fade, paper);
+        this.tangent.set(0, 1, 0).applyQuaternion(this.camera!.quaternion);
+        const angle = Math.atan2(s.dir.dot(this.tangent), s.dir.dot(this.horizontal));
+        this.p.copy(s.pos).addScaledVector(s.dir, 0.3 + 0.7 * t);
+        this.billboard(this.p, Stamp.Brush, 1.3 * (1 - 0.35 * t), 0.13 * fade, angle, ink, fade);
+        this.billboard(this.p, Stamp.Brush, 1.15 * (1 - 0.35 * t), 0.06 * fade, angle, cobalt, fade);
+        this.billboard(this.p, Stamp.Brush, 0.9 * (1 - 0.35 * t), 0.022 * fade, angle, paper, fade);
+        break;
+      }
       case 'flash':
         if (s.power) {
           this.billboard(s.pos, Stamp.Brush, 1.84 - fade, 0.26 * fade, 0.91, ink, fade);
@@ -1689,6 +1911,7 @@ export class InkVfx implements VfxSystem {
     this.trauma = unit(this.trauma - dt * 2.63);
     this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.trauma ** 2);
     this.perfect = unit(this.perfect - dt * 2.6); this.damage = unit(this.damage - dt * 3.5); this.finish = unit(this.finish - dt * 2.58);
+    this.rage = 0; this.rageKick = 0; // set again by a live activation stroke, on its own sim-time age
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) return;
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
     // The game may have just moved or turned the camera (applyCamera sets only position and
@@ -1700,7 +1923,9 @@ export class InkVfx implements VfxSystem {
     this.portalZoom = Math.max(projection[0], projection[5]);
     this.motion(simDt);
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
-    this.snow?.update(this.snowIntensity, time, this.camera, this.scene?.fog);
+    // Under a roof (the live physics' solids, else the level's) it never falls.
+    const snow = this.snowIntensity;
+    this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     this.encounters!.begin(time);
     for (const w of this.warnings) {
@@ -1718,7 +1943,7 @@ export class InkVfx implements VfxSystem {
       this.scatter(this.p, up, 27, 6.4, 0.074, red, Stamp.Bead, true);
     }
     const player = this.player;
-    if (player?.berserk && !player.phased) this.encounters!.berserk(player.pos, player.height);
+    if (player?.berserk && !player.phased) this.encounters!.berserk(player.pos, player.height, this.rageBoost(player.id, time, simDt));
     // Berserk's end reads: the aura bursts once and is gone (not on death: the death beat owns that moment).
     if (this.raging && player && !player.berserk && player.hp > 0) this.stroke('rageEnd', player.pos, 0.35, player.id);
     this.raging = !!player?.berserk;
@@ -1750,7 +1975,7 @@ export class InkVfx implements VfxSystem {
       const s = this.strokes[i];
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
-      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || s.type === 'flourish' || s.type === 'cast' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
+      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || s.type === 'flourish' || s.type === 'cast' || s.type === 'rageStart' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
         || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'fallDust';
       const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
       // A render can span several sim ticks including the start event. Don't end the tell
@@ -1767,7 +1992,10 @@ export class InkVfx implements VfxSystem {
           s.life = 0; continue;
         }
         if (s.slash) s.slash = undefined; // allow legacy animation-only tells on subsequent frames
-        s.age += timed ? simDt : dt;
+        // An event-stamped stroke ages from its own event's sim time, not the whole render interval: a Berserk that
+        // fires on the last tick of a catch-up frame starts at age zero there, in step with the Characters' brace.
+        if (!Number.isNaN(s.born)) s.age = Math.max(0, time - s.born);
+        else s.age += timed ? simDt : dt;
       }
       // Resolve live shots against snapshots before applying any event-only timeout:
       // even a throw without a kind can turn out to be a long-flying arrow.
@@ -1796,6 +2024,10 @@ export class InkVfx implements VfxSystem {
         }
       }
       this.drawStroke(s, time, dt, actor);
+    }
+    if (this.rageKick > this.trauma) {
+      // Berserk's kick, from its activation's own age: it holds through hit-stop with the rest of the eruption.
+      this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.rageKick ** 2);
     }
     for (let i = 0; i < this.flecks.length; i++) {
       const f = this.flecks[i]; if (!f.life) continue;
@@ -1835,6 +2067,13 @@ export class InkVfx implements VfxSystem {
   }
 
   drawScreen(c: CanvasRenderingContext2D, w: number, h: number, _time: number, project: ScreenProjector) {
+    if (!this.vignette) {
+      // Made once, on the first screen draw, so the first perfect dodge, hit or Berserk allocates nothing.
+      this.vignette = c.createRadialGradient(0, 0, 0.53, 0, 0, 1.34);
+      this.vignette.addColorStop(0, 'transparent'); this.vignette.addColorStop(1, P.ink);
+      this.redVignette = c.createRadialGradient(0, 0, 0.65, 0, 0, 1.36);
+      this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
+    }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
@@ -1862,16 +2101,24 @@ export class InkVfx implements VfxSystem {
         else this.portalCue(c, w, h, this.p, this.exposureProgress, 'strike');
       }
     }
-    if (!this.perfect && !this.finish && !this.damage) return;
+    if (!this.perfect && !this.finish && !this.damage && !this.rage) return;
     c.save(); c.translate(w / 2, h / 2);
+    if (this.rage) {
+      // Berserk's activation hit: an ink vignette closing on the frame and two brush slashes across its edges,
+      // his red inside them, for a quarter second.
+      c.save(); c.scale(w * 0.5, h * 0.5);
+      c.globalAlpha = 0.85 * this.rage; c.fillStyle = this.vignette!; c.fillRect(-1, -1, 2, 2);
+      c.scale(0.01, 0.01);
+      const grow = 1 - this.rage;
+      crescent(c, 128, 2.4, 1.5 + 0.4 * grow, 30 * this.rage, P.ink, 77);
+      crescent(c, 128, 5.55, 1.5 + 0.4 * grow, 30 * this.rage, P.ink, 91);
+      c.globalAlpha = this.rage;
+      crescent(c, 121, 2.5, 1.3 + 0.4 * grow, 5 * this.rage, P.scarfRed, 13);
+      crescent(c, 121, 5.65, 1.3 + 0.4 * grow, 5 * this.rage, P.scarfRed, 29);
+      c.restore();
+    }
     if (this.perfect || this.damage) {
       c.save(); c.scale(w * 0.5, h * 0.5);
-      if (!this.vignette) {
-        this.vignette = c.createRadialGradient(0, 0, 0.53, 0, 0, 1.34);
-        this.vignette.addColorStop(0, 'transparent'); this.vignette.addColorStop(1, P.ink);
-        this.redVignette = c.createRadialGradient(0, 0, 0.65, 0, 0, 1.36);
-        this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
-      }
       c.globalAlpha = Math.max(this.perfect, this.damage * 0.72);
       c.fillStyle = this.perfect ? this.vignette : this.redVignette!;
       c.fillRect(-1, -1, 2, 2);

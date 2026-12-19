@@ -25,6 +25,7 @@ import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf,
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { bodyNearby, memberAtRest } from '../shared/rest';
 import { classVariance, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -159,6 +160,55 @@ export interface ArcherDebug {
   sinceSeen: number;
 }
 
+// ---------------------------------------------------------------- A-SLEEP: the group read (one per group per step)
+/** The group read's cache: keyed by the step's context OBJECT plus its actors array (identity and length) and time —
+ *  a zero-dt step, a reset to the same time or a replaced / grown actors array is a fresh read. */
+const GROUP_READ = new WeakMap<object, { actors: readonly unknown[]; len: number; time: number; groups: Map<number, boolean> }>();
+/**
+ * Is the archer's group wholly at rest? Every LIVING member of its group in the CURRENT context must be at rest by the
+ * shared rule (shared/rest memberAtRest: its own atRest(), else unaware AND motionless), no boss in it, and no squad
+ * token held by a member still on the roster (an orphaned token of a removed mate is ignored). ONE scan per group per
+ * step, from the step's context (never a saved actors array).
+ */
+function groupAtRest(self: ArcherActor, sq: Squad | null, ctx?: SimContext): boolean {
+  if (!ctx) return false;
+  let c = GROUP_READ.get(ctx);
+  if (!c || c.actors !== ctx.actors || c.len !== ctx.actors.length || c.time !== ctx.time) GROUP_READ.set(ctx, (c = { actors: ctx.actors, len: ctx.actors.length, time: ctx.time, groups: new Map() }));
+  const hit = c.groups.get(self.groupId);
+  if (hit !== undefined) return hit;
+  let rest = true;
+  const live = new Set<number>();
+  for (const a of ctx.actors) {
+    if (!isEnemyActor(a) || a.groupId !== self.groupId || !a.alive()) continue;
+    live.add(a.id);
+    if (a === self) continue;
+    const any = a as unknown as { kind?: string; bossInfo?: () => unknown };
+    if (any.kind === 'shogun' || typeof any.bossInfo === 'function' || !memberAtRest(a)) {
+      rest = false;
+      break;
+    }
+  }
+  if (rest && sq) {
+    const held = (ids: Iterable<number> | undefined) => {
+      if (ids) for (const id of ids) if (live.has(id)) return true;
+      return false;
+    };
+    if (held(sq.melee) || held((sq as unknown as { throwers?: Set<number> }).throwers)) rest = false;
+  }
+  c.groups.set(self.groupId, rest);
+  return rest;
+}
+
+// ---------------------------------------------------------------- ARCH-RETIRE.1: one live archer per spawn id per sim
+/** The archer that holds each spawn id in a simulation (its physics world): the adoption / duplicate rule. */
+const LIVE_ARCHERS = new WeakMap<object, Map<number, ArcherActor>>();
+const loggedDuplicates = new WeakMap<object, Set<number>>();
+function isProductionBuild(): boolean {
+  const env = (import.meta as unknown as { env?: { PROD?: boolean } }).env;
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return env?.PROD === true || proc?.env?.NODE_ENV === 'production';
+}
+
 export class ArcherActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
@@ -264,7 +314,13 @@ export class ArcherActor implements EnemyActor {
   /** The projectile id of this archer's arrow in flight (its landing ends when it resolves). */
   private arrowId: number | null = null;
   /** The arrow itself (liveness: the jab waits on it, not on the estimate). */
-  private arrowProj: { alive(): boolean } | null = null;
+  private arrowProj: { alive(): boolean; cut?(): void } | null = null;
+  /** EMP-RETIRE: removed from the sim by the game (a resume re-spawns a fort's group): nothing of it runs again. */
+  private retired = false;
+  /** ARCH-RETIRE.1: 'pending' until its first touch by the sim; 'inert' = a rejected live duplicate (nothing of it runs). */
+  private admission: 'pending' | 'admitted' | 'inert' = 'pending';
+  /** The latest step's context (the stand-down handlers act through it). */
+  private lastCtx: SimContext | null = null;
   private arrowTo = -Infinity;
   /** Consecutive draws aborted for sight (flickering concealment): two → stop redrawing from this spot. */
   private sightAborts = 0;
@@ -584,7 +640,7 @@ export class ArcherActor implements EnemyActor {
   private boundsBox: Box3 | null = null;
   private readonly boundsKey = { x: 0, y: 0, z: 0 };
   alive(): boolean {
-    return !this.dead;
+    return !this.dead && !this.retired && this.admission !== 'inert';
   }
   hp(): number {
     return this.health.hp;
@@ -603,6 +659,44 @@ export class ArcherActor implements EnemyActor {
     return this.dead;
   }
   /** Corpse has been on the ground for NINJA.corpseTime (the game may stop drawing it). */
+  /**
+   * A-SLEEP (Actor.canSleep; the Sim's `activation`): may the Sim thin or skip this archer's updates? Only while skipping
+   * cannot be noticed: admitted and placed, standing still at rest at its post — unaware with a meter of 0, no shot or
+   * reaction, no arrow in flight or landing held, no cool-down / flourish / stand-up / shout / knock-down immunity running,
+   * not returning or holding away, no distraction to dwell on, settled on its heading, grounded and motionless — and its
+   * GROUP wholly at rest (ONE read per step per group, from the step's CONTEXT: no member stirred, no boss in it, no squad
+   * token held). PATROLS and LOOKOUTS (watch points) NEVER sleep: their heading and dwell schedule run on update time, so
+   * a thinned or frozen one would face elsewhere when the player arrives. A corpse ticks until it has expired. A rejected
+   * duplicate or a retired archer never acts (true: never ticked at full rate).
+   */
+  canSleep(ctx?: SimContext): boolean {
+    if (this.admission === 'inert' || this.retired) return true;
+    if (this.admission !== 'admitted' || !this.placed || !this.squad) return false;
+    if (this.dead) return this.grounded && this.corpseExpired();
+    if (!this.atRest() || !ctx) return false;
+    if (ctx.time < this.distractUntil) return false;
+    // A-SLEEP.1: any other living body close enough to push it by separation keeps it awake (shared/rest)
+    if (bodyNearby(ctx, this)) return false;
+    return groupAtRest(this, this.squad, ctx);
+  }
+  /**
+   * A-SLEEP.1 (shared/rest RestingActor): is this archer doing NOTHING — its own canSleep conditions WITHOUT the group
+   * check (blades, bandits and heavies that share a group with an archer ask it): at its post, unaware with a meter of 0,
+   * no shot / reaction / arrow / landing, no timer running, not returning or holding away, no distraction, settled on its
+   * heading, grounded and motionless; never a patroller or a lookout (they move on update time).
+   */
+  atRest(): boolean {
+    if (this.admission === 'inert' || this.retired) return true;
+    if (this.dead || this.admission !== 'admitted' || !this.placed) return false;
+    if (this.route || this.watch.length) return false;
+    if (this.aware !== 'unaware' || this.meter > 0 || this.shot !== 'none' || this.react !== 'none' || !this.grounded) return false;
+    if (this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
+    if (this.arrowProj !== null || this.landing !== null || this.cooldown > 0 || this.flourish > 0 || this.standT > 0 || this.downImmune > 0) return false;
+    if (this.shoutIn !== null || this.returning || this.holdingAway || this.distraction !== null || this.stim !== null || this.respawned) return false;
+    if ((this.lastCtx?.time ?? -Infinity) < this.distractUntil) return false;
+    return Math.abs(wrapAngle(this.yaw - this.wantYaw)) <= 1e-9;
+  }
+
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
   }
@@ -740,7 +834,7 @@ export class ArcherActor implements EnemyActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
-    if (this.dead) return;
+    if (this.dead || this.retired || !this.admit(ctx)) return;
     if (reason === 'group' || reason === 'hit' || reason === 'boss') {
       this.becomeAlert(ctx, reason, at);
       return;
@@ -757,7 +851,7 @@ export class ArcherActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
-    if (this.dead) return NO_HIT;
+    if (this.dead || this.retired || !this.admit(ctx)) return NO_HIT;
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     this.abortShot('hit'); // any hit breaks a draw / a jab
@@ -827,29 +921,14 @@ export class ArcherActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.retired || !this.admit(ctx)) return;
+    this.lastCtx = ctx;
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
       this.supportY = this.pos.y;
       this.phys = ctx.physics;
-    }
-    if (!this.dead && !this.unlisten) {
-      this.unlisten = [
-        ctx.events.on('playerRespawn', () => (this.respawned = true)),
-        ctx.events.on('throw', (e) => {
-          if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
-        }),
-        ctx.events.on('projectileImpact', (e) => {
-          if (e.projectileId === this.arrowId) {
-            this.unland('arrow'); // its arrow resolved
-            this.book?.cancel(this.id);
-            this.arrowProj = null;
-          }
-          if (!this.playerShots.delete(e.projectileId) || e.onEntity) return;
-          if (dist3(e.pos, this.pos) <= STEALTH.noiseImpact) this.distraction = { ...e.pos };
-        }),
-      ];
     }
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
@@ -1825,6 +1904,135 @@ export class ArcherActor implements EnemyActor {
   }
 
   /** Drop pending attacks and tokens; arrows already loosed keep their landing reservations (they still arrive). */
+  /**
+   * EMP-RETIRE (contract Actor.retire?): called by the game just before it REMOVES this archer (a fort's group re-spawned
+   * on a resume): every subscription dropped, its arrow in flight cut, every claim released (melee token, its slash and
+   * arrow reservations incl. the end-of-interval placeholder, the shot book, its squad slots). Safe twice; a dead archer
+   * only drops what is left (nothing).
+   */
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.retired = true;
+    for (const u of this.unlisten ?? []) u();
+    this.unlisten = null;
+    const reg = LIVE_ARCHERS.get(ctx.physics);
+    if (reg?.get(this.id) === this) reg.delete(this.id);
+    if (this.dead) return;
+    this.cutArrow();
+    this.shoutIn = null;
+    // ARCH-RETIRE.1 (B2): claims are released only while THIS instance holds its id in the squad — a late retire() of a
+    // removed instance strips nothing of a same-id successor (the squad's and shot book's records are keyed by id)
+    if (!this.ownsId()) return;
+    this.releaseSquad();
+    if (this.endMember && this.squad?.members.get(this.endMember.id) === this.endMember) this.squad.cancelSlash(this.endMember.id);
+  }
+  /** Does this instance (not a same-id successor) hold its id in its squad? */
+  private ownsId(): boolean {
+    return !!this.squad && this.squad.members.get(this.id) === this;
+  }
+  /**
+   * ARCH-RETIRE.1: the ONE admission step, at the start of every path by which it can act or be seen to act (update,
+   * receiveHit, notice; its listeners are registered only after it). Idempotent.
+   * - A second LIVE archer with its id (the other still in the CURRENT ctx.actors, not dead, not retired, not inert) is a
+   *   duplicate: the one LATER in ctx.actors order is rejected in every build before it subscribes or touches the squad,
+   *   and is INERT for good. Dev and tests throw; a production build logs once.
+   * - A predecessor no longer in the current sim (removed without retire()) is retired now — its arrow cut, its
+   *   handlers removed, its claims released while it still owns them — before this one registers or acts.
+   * Death frees the id: a corpse never blocks a replacement.
+   */
+  private admit(ctx: SimContext): boolean {
+    if (this.admission !== 'pending') return this.admission === 'admitted';
+    if (this.retired) {
+      this.admission = 'inert';
+      return false;
+    }
+    // ARCH-RETIRE.2: the owner of the id is the EARLIEST eligible same-id archer in the CURRENT ctx.actors (not dead, not
+    // retired, not inert — still-untouched ones included), resolved BEFORE any registry entry, listener or effect
+    const owner = ctx.actors.find((a): a is ArcherActor => a instanceof ArcherActor && a.id === this.id && !a.dead && !a.retired && a.admission !== 'inert');
+    if (owner && owner !== this) {
+      this.rejectAsDuplicate(ctx);
+      return false;
+    }
+    let reg = LIVE_ARCHERS.get(ctx.physics);
+    if (!reg) LIVE_ARCHERS.set(ctx.physics, (reg = new Map()));
+    const prev = reg.get(this.id);
+    if (prev && prev !== this) {
+      // a registered same-id archer still live in the sim comes LATER in its order (this one is the owner): a duplicate;
+      // one no longer in the sim (removed without retire()) is retired now, while it still owns its claims
+      if (ctx.actors.includes(prev) && !prev.dead && !prev.retired && prev.admission !== 'inert') prev.rejectAsDuplicate(ctx);
+      else if (!prev.retired) prev.retire(ctx);
+    }
+    reg.set(this.id, this);
+    this.admission = 'admitted';
+    if (!this.dead) this.listen(ctx); // ARCH-RETIRE.2: installed at admission, whichever entry point admitted it
+    return true;
+  }
+  /** Its listeners (the stand-down on his death / the resume, his shuriken throws, projectile impacts): once, at admission. */
+  private listen(ctx: SimContext): void {
+    if (this.unlisten) return;
+    this.unlisten = [
+      // the run resumes (a shrine, a reload): stand down — aggro dropped, its arrow cut, back to its post and scan
+      ctx.events.on('playerRespawn', () => {
+        this.respawned = true;
+        this.standDownForResume(this.lastCtx ?? ctx);
+      }),
+      ctx.events.on('playerDied', () => this.standDownForResume(this.lastCtx ?? ctx)),
+      ctx.events.on('throw', (e) => {
+        if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
+      }),
+      ctx.events.on('projectileImpact', (e) => {
+        if (e.projectileId === this.arrowId) {
+          this.unland('arrow'); // its arrow resolved
+          this.book?.cancel(this.id);
+          this.arrowProj = null;
+        }
+        if (!this.playerShots.delete(e.projectileId) || e.onEntity) return;
+        if (dist3(e.pos, this.pos) <= STEALTH.noiseImpact) this.distraction = { ...e.pos };
+      }),
+    ];
+  }
+  private rejectAsDuplicate(ctx: SimContext): void {
+    const first = this.admission !== 'inert';
+    this.admission = 'inert';
+    for (const u of this.unlisten ?? []) u();
+    this.unlisten = null;
+    this.cutArrow();
+    if (!first) return;
+    const msg = `[archer] same-id live duplicate rejected: a second archer with id ${this.id} while the original is still live — it is inert (a spawn id must be unique)`;
+    if (isProductionBuild()) {
+      let logged = loggedDuplicates.get(ctx.physics);
+      if (!logged) loggedDuplicates.set(ctx.physics, (logged = new Set()));
+      if (!logged.has(this.id)) {
+        logged.add(this.id);
+        console.error(msg);
+      }
+    } else throw new Error(msg);
+  }
+  /** (tests) has it been retired? */
+  isRetired(): boolean {
+    return this.retired;
+  }
+  private cutArrow(): void {
+    if (this.arrowProj?.alive()) this.arrowProj.cut?.();
+    this.arrowProj = null;
+  }
+  /**
+   * His death / the run resuming: aggro dropped (unaware, the detection meter from zero), its arrow in flight cut (harmless),
+   * every claim released, back to its post and scan. Its own damage stays (a wounded archer stays wounded).
+   */
+  private standDownForResume(ctx: SimContext): void {
+    if (this.dead || this.retired) return;
+    this.cutArrow();
+    this.shoutIn = null;
+    this.distraction = null;
+    this.prevPlayerPos = null;
+    if (this.aware !== 'unaware') this.becomeUnaware(ctx);
+    else {
+      this.releaseSquad();
+      this.meter = 0;
+      this.stim = null;
+    }
+  }
   private releaseSquad(): void {
     this.abortShot('lost');
     this.unland(); // death / reset: every reservation of this archer is cancelled

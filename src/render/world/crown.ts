@@ -16,7 +16,7 @@ function petals(g:T.BufferGeometry, target:T.BufferAttribute) {
     centre.set(0,0,0);
     for(let j=i;j<i+6;j++) centre.add(v.fromBufferAttribute(p,index.getX(j)));
     centre.multiplyScalar(1/6);
-    const key=cell(centre,13);
+    const key=cell(centre,23);
     const cards=clusters.get(key)??[];
     cards.push(i);clusters.set(key,cards);
     for(let j=i;j<i+6;j++) target.setXYZ(index.getX(j),centre.x,centre.y,centre.z);
@@ -36,18 +36,12 @@ function cell(v:T.Vector3,res:number) {
   return Math.round(v.x*res)+256*Math.round(v.y*res)+65536*Math.round(v.z*res);
 }
 
-// Collapse adjacent bark vertices onto an existing knot, not a grid corner.
+// Each tapered stroke has six vertices per ring. Pair neighbours in the
+// same ring, never snap to a different limb or sever a thin twig.
 function twigs(g:T.BufferGeometry,target:T.BufferAttribute) {
-  const p=g.attributes.position,knots=new Map<number,number>(),v=new T.Vector3();
+  const p=g.attributes.position;
   for(let i=0;i<p.count;i++) {
-    v.fromBufferAttribute(p,i);
-    // Pin the 40–41% graft to the leader, including its thin cut ring.
-    if (v.y<.44) {
-      target.setXYZ(i,v.x,v.y,v.z);
-      continue;
-    }
-    const key=cell(v,21);
-    const k=knots.get(key)??i;knots.set(key,k);
+    const k=p.getY(i)<.44 ? i : i-(i%2);
     target.setXYZ(i,p.getX(k),p.getY(k),p.getZ(k));
   }
 }

@@ -32,6 +32,12 @@ const lacquer = new T.Color('#0b0a0c'), leaf = new T.Color('#e2b24c'), paleLeaf 
 /** The hot heart of his fire, and the bright gold of his countdowns. */
 const heart = new T.Color('#ffc23d'), brightLeaf = new T.Color('#ffc94a');
 const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1), x_axis = x;
+/** Berserk's eruption: its spray count, its gravity, and the half-width (radians) of the wedge kept clear toward the foe. */
+export const rageSpray = 64;
+const rageGravity = 14, rageGap = 0.5;
+/** A stable 0..1 hash, so each fleck of a burst follows its own arc on the burst's own clock. */
+function hash(i: number, k: number, seed: number) { const v = Math.sin(i * 12.9898 + k * 78.233 + seed * 3.17) * 43758.5453; return v - Math.floor(v); }
+function wrapAngle(a: number) { return a - tau * Math.round(a / tau); }
 const unit = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Reuse the four VFX streams. A tell never competes with fading cosmetic particles
@@ -356,6 +362,89 @@ export class Encounters {
       this.flame(this.p, 0.46 + 0.5 * power, a - 0.64, 0.87);
     }
   }
+  /**
+   * Berserk's activation, all on one clock: its sim-time age. `phase` 'gather' (`k` 0..1 up to the +0.15 s peak):
+   * ink drawn in, tightening on him. 'erupt' (`k` 0..1 over the 0.5 s after the peak, `since` seconds since it):
+   * heavy ink flung out from his chest, brush-stroke shards torn outward from his feet, a scatter of dry-brush
+   * fragments racing out across the floor, and a red-hot rim flaring round his silhouette. All ink, his scarf's
+   * red only at the rim (the Bandit King's enrage is vermilion). Nothing on the floor joins up into a ring, since
+   * Berserk deals no damage. `enemy` (the nearest foe's chest, if any): no ink is laid over him at chest height,
+   * so the fight stays readable through the burst.
+   */
+  rageStart(pos: Vec3, height: number, normal: Vec3, along: Vec3, phase: 'gather' | 'erupt', k: number, since: number,
+    seed: number, enemy?: Vec3) {
+    const n = normal as T.Vector3, a = along as T.Vector3, side = this.side.crossVectors(n, a);
+    const body = this.w.copy(pos).addScaledVector(this.eye, -0.3); body.y += height * 0.52;
+    // The gap: the foe's direction round him on screen (from camera right toward camera up), kept clear of ink.
+    let gap = NaN;
+    if (enemy) {
+      const dx = enemy.x - body.x, dy = enemy.y - body.y, dz = enemy.z - body.z;
+      gap = Math.atan2(dx * this.up.x + dy * this.up.y + dz * this.up.z, dx * this.right.x + dy * this.right.y + dz * this.right.z);
+    }
+    const open = Number.isNaN(gap) ? 0 : rageGap, from = Number.isNaN(gap) ? seed : gap + open, sweep = tau - 2 * open;
+    if (phase === 'gather') {
+      const r = height * (1.6 - 1.0 * k);
+      this.ring(body, r, this.eye, this.right, from, sweep * 0.8, -0.3, ink, 0.5 + 0.5 * k);
+      this.ring(body, r * 0.9, this.eye, this.right, from + 0.2, sweep * 0.6, 0.06, scarlet, 0.6 * k);
+      return;
+    }
+    const out = 1 - (1 - k) ** 3, fade = unit(1.6 * (1 - k)), shock = (1 - k) ** 2;
+    this.center.copy(pos);
+    // The floor: dry-brush fragments racing out, never closing into a boundary.
+    for (let i = 0; i < 9; i++) {
+      const r = (0.6 + 2.0 * out) * (0.9 + 0.2 * hash(i, 1, seed)), start = seed + i * tau / 9 + 0.25 * hash(i, 2, seed);
+      this.ring(this.center, r, n, a, start, 0.22 + 0.24 * hash(i, 3, seed), -(0.05 + 0.1 * shock), ink, 0.85 * shock, 0.05);
+    }
+    for (let i = 0; i < 5; i++) {
+      const start = seed * 3 + i * tau / 5 + 0.4 * hash(i, 4, seed);
+      this.ring(this.center, (0.45 + 1.6 * out) * (0.92 + 0.12 * hash(i, 5, seed)), n, a, start, 0.3 + 0.25 * hash(i, 6, seed), 0.05, ink, shock * 0.8, 0.06);
+    }
+    // Shards: brush strokes torn outward from his feet along the floor.
+    for (let i = 0; i < 10; i++) {
+      const angle = seed * 5 + i * tau / 10 + 0.2 * Math.sin(i * 9), len = (0.5 + 0.5 * ((i * 7) % 3) / 2) * (0.4 + 1.4 * out);
+      const dir = this.axis.copy(a).multiplyScalar(Math.cos(angle)).addScaledVector(side, Math.sin(angle));
+      const mid = this.p.copy(pos).addScaledVector(dir, 0.3 + len / 2).addScaledVector(n, 0.04);
+      this.cross.crossVectors(n, dir);
+      this.m.makeBasis(dir, this.cross, n).scale(this.scale.set(len, 0.1 + 0.06 * (i % 2), 1)).setPosition(mid);
+      this.decals.add(this.m, ink, fade, Stamp.Brush);
+    }
+    // The spray: heavy ink and a few drops of his red flung out from his chest, each on its own arc of the same clock.
+    for (let i = 0; i < rageSpray; i++) {
+      const life = 0.38 + 0.32 * hash(i, 7, seed); if (since >= life) continue;
+      const heading = i * 2.39996 + 0.4 * (hash(i, 8, seed) - 0.5), speed = 5 + 5.5 * hash(i, 9, seed);
+      const vy = 1.2 + 3 * hash(i, 10, seed), heavy = i % 4 === 0;
+      const vx = Math.cos(heading) * speed, vz = Math.sin(heading) * speed, vyt = vy - rageGravity * since;
+      const p = this.p.set(body.x + vx * since, body.y + vy * since - 0.5 * rageGravity * since * since, body.z + vz * since);
+      if (this.cleared(p, body, gap)) continue;
+      const d = this.depth(p); if (d < 0.65) continue;
+      const fade = 1 - since / life, stretch = 2 + 2.2 * hash(i, 11, seed);
+      const size = Math.min((heavy ? 0.14 + 0.12 * hash(i, 12, seed) : 0.06 + 0.08 * hash(i, 12, seed)) * (0.52 + 0.48 * fade), 0.12 * d / stretch);
+      const screen = Math.atan2(vx * this.up.x + vyt * this.up.y + vz * this.up.z, vx * this.right.x + vyt * this.right.y + vz * this.right.z);
+      this.brush(p, heavy ? Stamp.Spill : Stamp.Brush, size * stretch, size, screen, i % 7 ? ink : scarlet,
+        unit(1.79 * fade) * T.MathUtils.smoothstep(d, 0.65, 3.5));
+    }
+    for (let i = 0; i < 10 && since < 0.5; i++) {
+      const heading = i * tau / 10, p = this.p.set(body.x + Math.cos(heading) * 3.4 * since, body.y + 0.6 * since, body.z + Math.sin(heading) * 3.4 * since);
+      if (this.cleared(p, body, gap)) continue;
+      const size = (0.9 + 0.5 * hash(i, 13, seed)) * (0.72 + since / 0.5);
+      this.brush(p, Stamp.Mist, size * 1.4, size, 0, ink, 0.49 * (1 - since / 0.5));
+    }
+    // The rim: red-hot round his silhouette, flaring at the peak and settling into the aura, open toward the foe.
+    if (k < 0.5) {
+      const flare = unit(2 * (0.5 - k)), r = height * (0.62 + 0.25 * out);
+      this.ring(body, r, this.eye, this.right, from, sweep, -0.22, ink, flare);
+      this.ring(body, r * 0.97, this.eye, this.right, from, sweep, 0.1, scarlet, flare);
+      this.ring(body, r * 0.93, this.eye, this.right, from, sweep, 0.035, ember, flare);
+    }
+  }
+  /** Is `p` in the clear wedge toward the foe round `body` (on screen, out from his chest)? */
+  private cleared(p: T.Vector3, body: T.Vector3, gap: number) {
+    if (Number.isNaN(gap)) return false;
+    const dx = p.x - body.x, dy = p.y - body.y, dz = p.z - body.z;
+    const sx = dx * this.right.x + dy * this.right.y + dz * this.right.z, sy = dx * this.up.x + dy * this.up.y + dz * this.up.z;
+    if (sx * sx + sy * sy < 0.04) return false;
+    return Math.abs(wrapAngle(Math.atan2(sy, sx) - gap)) < rageGap;
+  }
   /** Berserk ending: the aura bursts once outward in ink and red and is gone, so the end of invincibility reads. */
   berserkEnd(pos: Vec3, height: number, t: number) {
     const p = this.center.copy(pos).addScaledVector(this.eye, -0.41); p.y += height * 0.52;
@@ -381,11 +470,12 @@ export class Encounters {
   }
   /** Two broken protective strokes behind the silhouette. Spatter accelerates
    * up and out of the loaded edges; nothing keeps emitting when the flag drops. */
-  berserk(pos: Vec3, height: number) {
+  /** The sustained Berserk aura. `boost` ≥ 1 swells and darkens it (the activation peak settling back to 1). */
+  berserk(pos: Vec3, height: number, boost = 1) {
     const p = this.center.copy(pos).addScaledVector(this.eye, -0.41);
     p.y += height * 0.52;
     if (this.depth(p) < 0.85) return;
-    const t = this.t, r = height * (0.59 + 0.026 * Math.sin(t * 14));
+    const t = this.t, r = height * (0.59 + 0.026 * Math.sin(t * 14)) * boost;
     // His enrage is ink first: a dark wash with his scarf's red only at the edges (the Bandit King's is vermilion).
     this.brush(p, Stamp.Mist, 3.4 * r, 3.2 * r, 0, ink, 0.55);
     for (let side = -1; side <= 1; side += 2) {

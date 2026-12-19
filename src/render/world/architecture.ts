@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Decor, Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
+import { roofStrips, RoofTemplate } from './roofCover';
 
 const ink='#23232b', gold='#e29f42', cinnabar='#c43522', slate='#414e5e';
 const lamp='#ffac52', screen='#dfc9aa', stone='#80888c', lacquer='#562625';
@@ -47,7 +48,14 @@ function hip(width:number,depth:number,rise:number,lower:number,upper:number) {
 /** Local-space kit. Forms bakes these into the same spatial ink batches as
  * ordinary houses; even the individual cusps and pendants cost no draws. */
 export abstract class Architecture {
-  constructor(protected readonly winter=false) {}
+  constructor(protected readonly winter=false, protected readonly cover?: T.Box3[] | RoofTemplate) {}
+  protected points: number[] = [];
+  protected indices: number[] = [];
+  protected recordRoof(start:number) {
+    const {cover,points,indices,yaw}=this,end=indices.length;
+    if(cover instanceof RoofTemplate) cover.parts.push((out,matrix)=>roofStrips(out,points,indices,start,end,yaw,matrix));
+    else if(cover) roofStrips(cover,points,indices,start,end,yaw);
+  }
   protected yaw=0;
   protected abstract capBox(c:string,x:number,y:number,z:number,w:number,h:number,d:number):void;
   protected abstract box(c:string,x:number,y:number,z:number,w:number,h:number,d:number,tilt?:number):void;
@@ -62,19 +70,25 @@ export abstract class Architecture {
   }
 
   protected roof(y:number,w:number,d:number,h:number,trim:string) {
+    const start=this.indices.length;
     const lip=Math.min(.21,h*.125);
     const skin=hip(w,d,h,0,1);
     this.add(skin,slate,0,y,0,1,1,1);
     // Give the upturned corners a dark soffit when seen from the stairs.
     skin.index!.array.reverse();
     this.add(skin,ink,0,y-lip,0,1,1,1); skin.dispose();
+    this.recordRoof(start);
     const yaw=this.yaw;
     for(let face=0;face<4;face++) {
       this.yaw=yaw+face*Math.PI/2;
       const span=face%2?d:w, z=(face%2?w:d)*.5;
       const n=Math.min(24,Math.max(8,Math.ceil(span/.78)));
+      const fascia=this.indices.length;
       this.sweep(ink,y-lip*.5,z,span+.05,lip+.02,.14,h*.23);
-      this.sweep(trim,y-lip*.38,z+.076,span+.05,lip*.21,.025,h*.23);
+      // Butt the gold strip against the fascia's front. Keep the full
+      // rectangular roof footprint without stacking their end faces.
+      this.sweep(trim,y-lip*.38,z+.0825,span+.05,lip*.21,.025,h*.23);
+      this.recordRoof(fascia);
       for(let j=0;j<n;j+=2) {
         const u=(j+.5)*2/n-1, dy=h*.23*u**4;
         const tilt=Math.atan(h*1.84*u**3/span);
@@ -95,6 +109,7 @@ export abstract class Architecture {
   // Shallow tiled cap, including the ridge, entirely within the authored
   // envelope. Unlike the palace these gates meet the cut on both sides.
   protected gateRoof(y:number,w:number,d:number,h:number) {
+    const start=this.indices.length;
     this.box(ink,0,y+h*.092,0,w*.99,h*.184,d*.83);
     const skin=hip(w,d,h*.69,0,1);
     this.add(skin,slate,0,y+h*.16,0,1,1,1);
@@ -104,12 +119,13 @@ export abstract class Architecture {
     const n=Math.max(4,Math.floor(w/.31));
     for(const side of [-1,1]) {
       this.sweep(lacquer,y+h*.091,side*d*.463,w,h*.18,d*.073,h*.159);
-      this.sweep(gold,y+h*.12,side*d*.493,w,h*.045,d*.014,h*.159);
+      this.sweep(gold,y+h*.12,side*d*.493,w-.036,h*.045,d*.014,h*.159);
       for(let i=0;i<n;i++) {
         const u=(i+.5)*2/n-1;
         this.add(bead,'#516276',w*.5*u,y+h*(.215+.159*u**4),side*d*.461,w*.56/n,h*.29,d*.076);
       }
     }
+    this.recordRoof(start);
   }
 
   private barredDoor(w:number,h:number,d:number,r:Rng) {
@@ -165,7 +181,7 @@ export abstract class Architecture {
           for(const side of [-1,1]) this.add(bead,gold,cx+side*.18,y+h*.39,z+.11,.19,.19,.09);
         } else if(face%2===0 && j%2===0) this.pendant(cx,top-.35,z+.66,Math.min(h*.37,1.37),blue?'#93cbed':lamp);
       }
-      for(const f of [.1,.73,.91]) this.box(pillar,0,y+h*f,z+.022,span,.14,.13);
+      for(const f of [.1,.73,.91]) this.box(pillar,0,y+h*f,z+.022,span-.17,.14,.13);
       this.box(blue?'#a1bfd3':gold,0,top-.14,z+.18,span+.33,.066,.38);
     }
     this.yaw=yaw;
@@ -182,12 +198,15 @@ export abstract class Architecture {
         const a=sign*Math.atan(24*(lift((i+1)/12)-lift(i/12))/w);
         const width=w/24/Math.cos(a)+.014;
         this.box(red?'#ae3222':ink,sign*x*w*.5,y+rise*.5,z,w/24+.01,rise+.14,.37);
+        // Measure the inclined tile, not the low beam across the front.
+        const start=this.indices.length;
         this.box(slate,sign*x*w*.5,y+rise+.13,z-.42,width,.24,1.46,a);
+        this.recordRoof(start);
         this.box(gold,sign*x*w*.5,y+rise+.06,z+.335,width,.055,.07,a);
       }
-      this.pendant(sign*w*.38,y,z,1.14);
     }
     this.box(red?cinnabar:lacquer,0,y-.079,z,w+.15,.18,.55);
+    for(const sign of [-1,1]) this.pendant(sign*w*.38,y,z,1.14);
     for(let i=0;i<12;i++) {
       const a=i*Math.PI/6, r=h*.126;
       this.add(bead,gold,r*Math.cos(a),y+h*.33+r*Math.sin(a),z+.21,r*1.43,r*.58,.088,a);
@@ -203,7 +222,7 @@ export abstract class Architecture {
       // define all interior clearance; never fill the fight room with a box.
       this.box(ink,0,h*.5,0,w,h,d);
       for(let x=-w*.5+.43;x<w*.5;x+=1.06) this.box('#744032',x,0,0,.18,.13,d+.35);
-      for(let z=-d*.5+.29;z<d*.5;z+=2.12) this.box('#9a5931',0,-.07,z,w,.16,.22);
+      for(let z=-d*.5+.29;z<d*.5;z+=2.12) this.box('#9a5931',0,-.07,z,w-.046,.16,.22);
       for(const side of [-1,1]) for(let j=-2;j<=2;j++) this.pendant(j*w*.173,-.15,side*(d*.5-1.33),1.24);
     }
     const storey=open?Math.min(9,w*.3):h;
@@ -231,15 +250,15 @@ export abstract class Architecture {
    * straps down from the parapet so they line up across buried footings. */
   private wing(span:number,h:number,depth:number,r:Rng) {
     const n=Math.ceil(span/.37),pitch=span/n;
-    this.box(ink,0,(h-.36)/2,0,span,h-.36,depth*.76);
+    this.box(ink,0,(h-.36)/2,0,span,h-.4,depth*.76);
     for(let i=0;i<n;i++) {
       const x=(i+.5)*pitch-span/2;
       this.box(r.pick(['#83604a','#4e3832','#823e28','#4e3832']),x,(h-.36)/2,0,pitch-.012,h-.36,depth*.9);
     }
     // A capped beam, fitted uprights and bronze dogs; no projecting steps.
     this.capBox(ink,0,h-.18,0,span,.36,depth);
-    this.box(lacquer,0,h-.44,0,span,.15,depth*.97);
-    this.box(lacquer,-span/2+.13,(h-.36)/2,0,.24,h-.36,depth*.96);
+    this.box(lacquer,0,h-.44,0,span-.04,.15,depth*.97);
+    this.box(lacquer,-span/2+.13,(h-.36)/2,0,.24,h-.43,depth*.96);
     for(let y=h-.77;y>.2;y-=2.85) {
       this.box(ink,0,y,0,span,.235,depth);
       for(const side of [-1,1]) for(const x of [-span/2+.13,.17]) {
@@ -248,24 +267,77 @@ export abstract class Architecture {
     }
   }
 
+  // These uprights flank the removable leaves. Recess the wood *into*
+  // the footprint for the iron straps rather than adding climbable steps.
+  private sealPost(w:number,h:number,d:number) {
+    this.box('#773b2f',0,h*.5,0,w-.046,h-.22,d-.046);
+    for(const sign of [-1,1]) {
+      this.box(lacquer,sign*(w/2-.094),h*.5,0,.14,h-.16,d-.037);
+      this.box(lacquer,0,h*.5,sign*(d/2-.094),w-.037,h-.16,.14);
+    }
+    this.box(slate,0,.44,0,w,.88,d);
+    this.box(lacquer,0,h-.46,0,w-.02,.54,d-.02);
+    for(const y of [1,h*.36,h*.68,h-1.05,h-.29]) {
+      this.box(ink,0,y,0,w-.012,.26,d-.012);
+      if(y<h-.5) this.box(ink,0,y+.23,0,w,.068,d);
+      for(let side=0;side<4;side++) {
+        const span=side%2?d:w,depth=side%2?w:d;
+        for(const off of [-1,1]) this.add(bead,gold,off*(span*.5-.16),y,depth/2-.01,.11,.11,.02);
+        this.yaw+=Math.PI/2;
+      }
+    }
+    this.box(gold,0,h-.1,0,w,.05,d);
+    this.capBox(ink,0,h-.035,0,w,.07,d);
+  }
+
+  // The hard-line roof doubles as a landing. Sweep the *underside* of
+  // the tiled course and keep its crown flush across the whole lintel.
+  private sealRoof(w:number,h:number,d:number) {
+    const start=this.indices.length;
+    if(d>w) this.yaw=Math.PI/2;
+    const span=Math.max(w,d),depth=Math.min(w,d);
+    this.box(lacquer,0,h*.48,0,span-.05,h*.96,depth-.16);
+    // Recess the bed; flush rows below run right to both drip edges.
+    this.box(ink,0,h*.90,0,span,.048*h,depth);
+    const n=Math.ceil(span/.32),pitch=span/n;
+    for(let j=0;j<n;j++) {
+      const x=(j+.5)*pitch-span/2, lift=.25*(x*2/span)**4;
+      this.capBox(j%3===0?'#36414a':slate,x,h*.962,0,pitch,.076*h,depth);
+      const tileHeight=(.57-lift)*h;
+      this.box(j%2?'#455362':'#586473',x,.876*h-tileHeight/2,0,pitch-.008,tileHeight,depth-.06);
+      this.box('#283341',x,.876*h-tileHeight/2,0,.08,tileHeight-.022,depth-.012);
+      for(const side of [-1,1]) {
+        this.box(ink,x,.124*h,side*(depth*.5-.08),pitch*.56,.24*h,.12);
+        this.add(bead,j%4===0?gold:slate,x,(.305+lift)*h,side*(depth*.5-.012),.126,.126,.024);
+      }
+    }
+    for(const side of [-1,1]) {
+      this.sweep(ink,.307*h,side*(depth/2-.046),span,.168*h,.077,.25*h);
+      this.sweep('#aa773c',.212*h,side*(depth/2-.036),span-.028,.036*h,.068,.25*h);
+    }
+    this.recordRoof(start);
+  }
+
   protected landmark(s:Solid,w:number,h:number,d:number) {
     const r=new Rng(s.id);
     switch(s.tag) {
+      case 'seal-post': this.sealPost(w,h,d); break;
+      case 'seal-lintel': this.sealRoof(w,h,d); break;
       case 'grate': {
         // River bay: close iron lattice over the stream, panelled lintel above.
         const lintel=Math.min(3.5,h*.47),bars=Math.ceil(w/.25);
-        this.box('#4e3832',0,h-lintel/2,0,w,lintel,d*.93);
+        this.box('#4e3832',0,h-lintel/2,0,w-.026,lintel,d*.93);
         for(let i=0;i<bars;i++) this.box(ink,w*((i+.5)/bars-.5),(h-lintel)/2,0,.092,h-lintel,d*.79);
         for(let y=h-lintel;y>.12;y-=1.54) this.box(ink,0,y,0,w,.215,d);
         for(const sign of [-1,1]) {
           this.box('#823e28',0,h-lintel*.22,sign*d*.477,w,.28,d*.046);
           this.box(lacquer,0,h-lintel*.91,sign*d*.477,w,.23,d*.046);
-          for(let i=-2;i<=2;i++)this.box(ink,i*w*.19,h-lintel*.56,sign*d*.477,.092,lintel*.64,d*.046);
+          for(let i=-2;i<=2;i++)this.box(ink,i*w*.19,h-lintel*.56,sign*d*.468,.092,lintel*.64,d*.046);
         }
         break;
       }
       case 'gatepost':
-        this.box(lacquer,0,h*.5,0,w,h,d*.98);
+        this.box(lacquer,0,h*.51,0,w,h*.98,d*.98);
         this.box(stone,0,h*.047,0,w+.014,h*.094,d);
         for(const f of [.107,.568,.692,.927]) {
           this.box(ink,0,h*f,0,w*.99,h*.026,d*.99);
@@ -284,8 +356,8 @@ export abstract class Architecture {
             this.box(screen,cx,h*.5,0,span*.166,h*.55,depth*.895);
             for(const u of [-1,1]) this.box(lacquer,cx+u*.09*span,h*.52,0,.018*span,h*.94,depth*.949);
           }
-          for(const f of [.11,.86]) this.box('#823e28',0,h*f,0,span,h*.13,depth*.966);
-          for(const f of [.176,.93]) this.box(gold,0,h*f,0,span,h*.015,depth*.98);
+          for(const f of [.11,.86]) this.box('#823e28',0,h*f,0,span-.032,h*.13,depth*.966);
+          for(const f of [.176,.93]) this.box(gold,0,h*f,0,span-.058,h*.015,depth*.98);
           this.box(ink,0,h*.5,0,span*.27,h*.47,depth);
           this.box('#a73621',0,h*.5,0,span*.245,h*.41,depth*1.009);
           for(const face of [-1,1]) {
@@ -391,8 +463,10 @@ export abstract class Architecture {
           }
           for(const f of [.27,.71]) this.box('#352c2b',0,h*f,0,span,.14,depth+.064);
         } else {
-          const count=Math.ceil(span/1.7), pitch=span/count;
-          for(let j=0;j<count;j++) this.box(r.pick(['#a3a49e','#b0ada3','#919899']),(j+.5)*pitch-span/2,h/2,0,pitch-.009,h,depth);
+          // The pond landing runs under the first flight. Set its cheeks
+          // and slab joints back from the exposed stair ends.
+          const count=Math.ceil(span/1.7), pitch=(span-(s.group===2003?.04:0))/count;
+          for(let j=0;j<count;j++) this.box(r.pick(['#a3a49e','#b0ada3','#919899']),(j+.5-count/2)*pitch,h/2,0,pitch-.009,h,depth);
         }
         break;
       }
@@ -463,8 +537,10 @@ export abstract class Architecture {
       this.add(silk,ink,0,-.07,0,1.36,.43,1.36);
       this.add(round,gold,0,.01,0,1.31,.09,1.31);
     } else if(d.kind==='house' && d.tag==='bandit-tent') {
+      const start=this.indices.length;
+      for(const side of [-1,1]) this.box('#705645',side*1.15,1.25,0,3.51,.11,4.7,-side*.811);
+      this.recordRoof(start);
       for(const side of [-1,1]) {
-        this.box('#705645',side*1.15,1.25,0,3.51,.11,4.7,-side*.811);
         for(const z of [-2.21,2.21]) this.box(ink,side*1.22,1.32,z,3.83,.141,.18,-side*.811);
       }
       this.box('#4e3832',0,2.53,0,.14,.16,5.37);
@@ -492,8 +568,10 @@ export abstract class Architecture {
       this.box(red,0,3.74,0,5.63,.24,.26);
       this.box(ink,0,4.16,0,.68,1.02,.46);
       for(const side of [-1,1]) this.add(bead,gold,0,4.17,side*.23,.32,.32,.038);
+      const start=this.indices.length;
       this.sweep(ink,4.97,0,7.24,.22,.69,.48);
       this.sweep(red,4.75,0,7.04,.27,.43,.43);
+      this.recordRoof(start);
       this.sweep('#bd9961',3.31,0,3.88,.05,.067,.363,2);
       for(let j=-6;j<=6;j+=2) {
         const u=j/6;

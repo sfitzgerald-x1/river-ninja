@@ -124,6 +124,11 @@ export interface InputState {
   /** Camera position and unit view direction (for aiming shurikens along the screen centre). */
   cameraPos: Vec3;
   aimDir: Vec3;
+  /** The camera's vertical field of view (radians) and the stage's aspect ratio (width / height), as the HUD projector
+   *  uses them this step. Mechanics use them to tell which actors are on screen (auto-targeting: the mark must be on an
+   *  enemy the HUD can show). Optional: absent in scripted inputs and tests, where a 60° / 16:9 view is assumed. */
+  fovY?: number;
+  aspect?: number;
 }
 
 /** World-space horizontal move direction (length 0..1) from camera-relative input. */
@@ -289,6 +294,10 @@ export interface EnemySpawn {
   patrol?: Vec3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
+  /** TEST BUILDS ONLY, never authored in level data: a boss starts with this many hit points (and uses it as its max),
+   *  so a tester can finish the fight in one blow and check what follows (the power card, the shrine, the next leg).
+   *  The game sets it from `?bosshp=N` (see src/game/registry.ts); boss modules honour it when present. */
+  debugHp?: number;
   /** For ninjas: their class (default 'blade'). */
   class?: NinjaClass;
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
@@ -321,12 +330,27 @@ export interface Fort {
   /** Optional door box in the main gate opening. While the shogun is engaged the game's gate controller
    *  (src/core/gates.ts) adds it as a dynamic solid and emits GameEvents.gate; renderers draw the door from it. */
   gate?: Box3;
+  /** Optional: the gate's leaves for drawing the swing (`Fort.gate` stays the union box of the SHUT leaves). Each leaf
+   *  hinges on a post at `hinge` (ground point), is `width` × `height`, and turns from `openYaw` (swung into the arena)
+   *  to `shutYaw`. Renderers animate the swing over the `closeIn` seconds given by `GameEvents.gate`. */
+  gateLeaves?: { hinge: Vec3; width: number; height: number; openYaw: number; shutYaw: number }[];
+  /** Seconds the leaves take to swing shut (the gate controller's swing phase). Absent = 0.9 s. */
+  gateCloseTime?: number;
   /** Run arenas: where the shrine bell appears when this arena's mini-boss falls (ability unlock + full heal). */
   shrine?: Vec3;
   /** Run arenas: boxes that block the WAY ONWARD from level load until this fort's boss is defeated, then open for good.
    *  The gate controller adds them as dynamic solids at load and removes them on `bossDefeated` (emitting `gate` with
    *  `seal: true`). `gate` keeps its meaning (closes on engage, opens on defeat / disengage); point it at the entrance. */
   seal?: Box3[];
+  /** Boss arenas that the player could otherwise leave mid-fight over low walls (user: shut doors lock you in; "you
+   *  leave only by winning or dying"): boxes along the arena's perimeter, above and between its walls, that are SOLID
+   *  exactly while the gate is solid (the gate controller adds them with the gate on `gate { closed: true }` and removes
+   *  them on every later `gate { closed: false }`: boss defeated, disengaged, player death / resume). They are the
+   *  boss's visible WARD (the Empress's wall of fire, the Ronin's ink veil), never an invisible wall: renderers draw
+   *  them rising from the `gate` event with `closeIn` and gone on `closed: false`. The gate controller never
+   *  shuts the gate (so never raises the wards) while any body is inside a ward box. Level validators must keep them
+   *  clear of every spawn and standing spot, and butt-join them at corners rather than overlapping. Absent = none. */
+  wards?: Box3[];
 }
 
 export interface Checkpoint {
@@ -561,6 +585,9 @@ export type AnimState =
   | 'knockdown' // a light enemy swept off its feet (leg cut): on the ground, cannot act
   | 'getUp' // rising from a knockdown
   | 'berserk' // the player's Berserk activation flourish (the live state is CharacterView.berserk)
+  | 'recoil' // the player's sword swing bounced off a guard (every target of the swing met a guard): a short recovery, no combo advance
+  | 'finisher' // the player's execution of a finishable enemy (0.6 s, opened by a launcher / leg sweep / heavy stroke; may begin with a short lunge)
+  | 'finished' // an enemy being executed by a finisher (the receivers' pose: the body holds it in place, facing the attacker)
   // combat variety (user 2026-12-18): the heavy verb, its launcher, directional light strokes
   | 'heavyAttack' // right-click heavy stroke
   | 'launcher' // light-light-heavy: a rising stroke that throws a light enemy into the air
@@ -610,12 +637,32 @@ export interface CharacterView {
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
   exposedLeft?: number;
+  /** A boss's rage (the Shogun master's phase-3 rage — the Bandit King's power taken by the final boss; the Bandit
+   *  King's own): seconds of rage left. Renderers draw the rage look and aura (red ink streaming off him) while
+   *  present. Absent = not enraged. */
+  enragedT?: number;
+  /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
+   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. */
+  castPattern?: 'bolts' | 'line' | 'fan';
+  castPhase?: 'rise' | 'charge' | 'release' | 'land';
+  /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
+  castT?: number;
+  /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
+   *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
+  summonedBy?: number;
   /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
    *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
    *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
   motorAnim?: AnimState;
   motorAnimTime?: number;
   motorAnimProgress?: number;
+  /** A boss's footwork between attacks (the Shogun master): the move in progress, or absent. None of these is an
+   *  attack: 'dashTell' is the crouch before 'dashIn'; a hit lands during any of them. `footworkT` runs 0..1
+   *  through that move. Direction comes from `vel`; the hop's height is in the published position.
+   *  'engage' is the beat as he engages from dormant: he turns to face the player and draws; no attack. `footworkT`
+   *  runs 0 → 1 over it. */
+  footwork?: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
+  footworkT?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -643,6 +690,11 @@ export interface CharacterView {
   climbDir: Vec2 | null;
   /** Body height currently in use (crouch/slide shrink it). */
   height: number;
+  /**
+   * Body radius currently in use (m), when it differs from `BODY_SIZE[kind].radius` (the 2.5 m Shogun master: 0.5625).
+   * Absent = `BODY_SIZE[kind].radius`. Renderers size contacts, armour, cloth and traces from it.
+   */
+  radius?: number;
   hp: number;
   maxHp: number;
   /** True during i-frames (dodge). Renderer may ghost / afterimage. */
@@ -657,6 +709,32 @@ export interface CharacterView {
   aim: Vec3 | null;
   /** Lock-on target actor id (player), or the actor this enemy is targeting, else null. */
   targetId: number | null;
+  /** Enemies that guard (the heavy samurai). What a hit on the FRONT arc meets right now:
+   *  'deflect' = stopped (neutral: idle, approach, circle, turn); 'heavy' = lands at × 0.25 (his wind-up and active swing);
+   *  'light' = lands at × 0.6 (his recovery); 'open' = no guard (staggered, dead). Flanks and back are always open.
+   *  Absent = the actor does not guard. Characters draw the guard pose from 'deflect' (no new `anim` state). */
+  guard?: 'deflect' | 'heavy' | 'light' | 'open';
+  /** Half-angle of the guarded front arc about `yaw`, degrees (the heavy: 55). */
+  guardArcDeg?: number;
+  /** True while a guard break has him staggered (`anim: 'stagger'`; finishable at or below half health). */
+  guardBroken?: boolean;
+  /** ENEMIES. True while a finisher from the living player would EXECUTE this enemy on this tick (a blade or archer
+   *  launched, swept or staggered; a bandit staggered or down; a heavy whose guard is broken at or below half health).
+   *  It says an execution would succeed, not that the player has earned one: the 'Finish' prompt is combat's
+   *  (ControlCue 'finish'), shown only after the player's own opener. Bosses publish false. */
+  finishable?: boolean;
+  /** ENEMIES. At or below the health fraction at which a finisher becomes possible for this class (a heavy: half
+   *  health, one guard break away from an execution). For a "wounded" read on the model. */
+  wounded?: boolean;
+  /** BOSSES. Ink beads still to bleed this fight (each heals the player one pip when his sword lands in an opening
+   *  while he is below full health). Draw whatever count is published; absent on bosses that have none yet. */
+  inkBeads?: number;
+  /** THE PLAYER. Seconds until the next Phase step is allowed (0.5 s after each step); 0 or absent = ready. */
+  phaseLock?: number;
+  /** THE PLAYER. Air Phase steps left in this airborne period (2 after leaving the ground); present only while airborne. */
+  airPhaseLeft?: number;
+  /** THE PLAYER. Attack-rate multiplier in effect (2 while Berserk is active); absent = 1. */
+  attackRate?: number;
 }
 
 export interface ProjectileView {
@@ -670,6 +748,8 @@ export interface ProjectileView {
   spin: number;
   /** Stuck in a surface (no longer dangerous); renderer draws it embedded. */
   stuck: boolean;
+  /** A charged Ink Fire bolt's level (1 tap, 2 / 3 held); absent on every other projectile. */
+  level?: 1 | 2 | 3;
 }
 
 /** Everything the HUD needs. */
@@ -687,6 +767,14 @@ export interface HudView {
   prompt: string | null;
   /** World position of the lock-on target's chest (HUD draws a reticle), else null. */
   lockOn: Vec3 | null;
+  /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
+   *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
+  throwTarget?: Vec3 | null;
+  /** Fire's own auto-target (chest), published only when Fire is ready and its target differs from `throwTarget` (a fat
+   *  bolt and a dropping shuriken can meet different bodies first; each weapon resolves its own). The HUD draws it as a
+   *  second, flame-tinted mark, distinct from the throw mark and lock-on. Absent/null = Fire's target is the one
+   *  `throwTarget` shows, or Fire has none. */
+  fireTarget?: Vec3 | null;
   paused: boolean;
   dead: boolean;
   /**
@@ -703,6 +791,12 @@ export interface HudView {
   abilities?: AbilityView[];
   /** The current run (the game fills it). Absent = free play (POC pages). */
   run?: RunView;
+  /** The kill streak: kills in hand without taking damage, its tier (0 below 3 kills, 1 at 3, 2 at 6, 3 at 10) and the
+   *  best this run. Absent = no reward system. */
+  streak?: { count: number; tier: 0 | 1 | 2 | 3; best: number };
+  /** Ink Fire held to charge (only while R is held): the level the release would cast, progress 0..1 toward the next
+   *  level (1 at the top level the charges allow), and whether R is still held. */
+  fireCharge?: { level: 1 | 2 | 3; progress: number; holding: boolean };
 }
 
 // ---------------------------------------------------------------------------
@@ -749,7 +843,10 @@ export interface AbilityView {
 export interface RunResult {
   /** Run time in seconds (simulation clock, pauses excluded). */
   time: number;
+  /** Score kills: each enemy (spawn id) counts once; a kill at kill-streak tier 1/2/3 weighs 1.5/2/3 (may be fractional). */
   kills: number;
+  /** Deaths during the run (each resumes at the last shrine reached; user: "track deaths over the run"). */
+  deaths?: number;
   /** Bosses defeated (4 = completed). */
   bosses: number;
   completed: boolean;
@@ -762,6 +859,8 @@ export interface RunView {
   /** Seconds since runStart (simulation clock). */
   time: number;
   kills: number;
+  /** Deaths so far this run. */
+  deaths?: number;
   /** Bosses defeated so far (0..4); the next boss is BOSS_ORDER[bosses]. */
   bosses: number;
   /** On the end screen: this run's result, its rank (1-based) when it placed (completed runs only), and the top entries.
@@ -816,7 +915,14 @@ export type ControlCue =
   | 'plunge'
   | 'dropAttack'
   | 'cutArrow'
-  | 'releaseMouse';
+  | 'releaseMouse'
+  | 'sprintAttack' // attack while sprinting: the rush slash
+  | 'slideAttack' // attack while sliding: the leg sweep
+  | 'finish' // a finishable enemy in reach: attack executes it (the 'Finish' prompt)
+  | 'berserk' // X: Berserk is ready
+  | 'fire' // R: an Ink Fire charge is ready
+  | 'phase' // F: a Phase step (with the stick) or the invisibility (standing still) is available
+  | 'fireCharge'; // hold R: a charged cast is possible (two or more charges), or one is being held
 
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
@@ -833,9 +939,17 @@ export interface GameEvents {
     style?: 'thrust' | 'back' | 'wide' | 'heavy' | 'launcher' };
   chargeStart: { ownerId: number; pos: Vec3 };
   chargeRelease: { ownerId: number; pos: Vec3; radius: number; charge: number };
-  hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean };
-  /** A hit that dealt no damage (i-frames, armour). */
-  deflect: { attackerId: number; targetId: number; pos: Vec3 };
+  hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean;
+    /** The hit landed through armour at a reduced multiplier: 'heavy' × 0.25, 'light' × 0.6. Absent on a full hit. */
+    armoured?: 'heavy' | 'light' };
+  /** A hit that dealt no damage (i-frames, armour, a guard). */
+  deflect: { attackerId: number; targetId: number; pos: Vec3;
+    /** The blow's direction, as in `hit`. */
+    dir?: Vec3;
+    /** True when it met a GUARD (a sword swing bounces), not i-frames or invulnerability. */
+    guard?: boolean;
+    /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
+    kind?: HitKind };
   dodge: { id: number; pos: Vec3; dir: Vec3; air: boolean };
   /** A dodge that avoided an attack inside its i-frames — VFX flourish + slow-mo hook. */
   perfectDodge: { id: number; pos: Vec3 };
@@ -846,7 +960,9 @@ export interface GameEvents {
   splash: { pos: Vec3; size: number };
   /** kind (optional): what was thrown / shot; absent = 'shuriken'. */
   throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3; kind?: ProjectileView['kind'] };
-  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean };
+  /** level / radius / reach: an Ink Fire BURST only — the bolt's level, the burst radius (m) and its reach per sector (m,
+   *  clipped by cover from the burst point; VFX draws the flame to it). */
+  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean; level?: 1 | 2 | 3; radius?: number; reach?: number[] };
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
@@ -884,9 +1000,13 @@ export interface GameEvents {
   dropImpact: { ownerId: number; pos: Vec3; radius: number; height: number; hit: boolean };
   /** A timed-swipe window opens (combat depth: pressing attack inside it chains a stronger "timed" swipe) — VFX glint. */
   swipeWindow: { ownerId: number; duration: number };
-  /** A fort gate closed (shogun engaged) or opened (defeated / disengaged). Emitted by the gate controller. */
-  /** A fort's gate closed / opened; `seal` = the run arena's exit seal opened for good (see Fort.seal). */
-  gate: { fortId: number; closed: boolean; seal?: boolean };
+  /** A fort's gate closing / closed / opened (emitted by the gate controller); `seal` = the run arena's exit seal opened
+   *  for good (see Fort.seal). `closed` is true ONLY while the gate is solid, so listeners that read just `closed`
+   *  (bosses, phantoms) never treat a passable gate as shut. A swing close comes in two events: first
+   *  `{ closed: false, closeIn }` when the leaves START to swing shut (still passable; renderers animate over `closeIn`
+   *  seconds), then `{ closed: true }` when they become solid. `{ closed: false }` with no `closeIn` = open (also an
+   *  aborted swing swinging back open). */
+  gate: { fortId: number; closed: boolean; seal?: boolean; closeIn?: number };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   /** An ambush springs (once per group): the tell. `pos` is the cover anchor where the ambushers hide (the centroid of
@@ -910,6 +1030,19 @@ export interface GameEvents {
    *  (also emits `teleport` vanish/appear from `pos` to `to`); STATIONARY invisibility when `to` is absent (live state in
    *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events. */
   abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3 };
+  /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
+  finisher: { attackerId: number; targetId: number; pos: Vec3 };
+  /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */
+  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' };
+  /** A kill's ink spill: the seconds of recharge actually granted to each ability, at the streak tier before the kill. */
+  inkSpill: { pos: Vec3; tier: 0 | 1 | 2 | 3; fire: number; phase: number; berserk: number };
+  /** The kill streak changed (count 0 / tier 0 after it ended). */
+  streak: { count: number; tier: 0 | 1 | 2 | 3 };
+  /** The kill streak ended: hit (damage taken) or death. */
+  streakEnd: { count: number; reason: 'hit' | 'death' };
+  /** The player killed an enemy (each actor id once per run): its score weight (1 / 1.5 / 2 / 3 by the tier BEFORE the
+   *  kill), the tier and streak count after it, and how. */
+  playerKill: { targetId: number; weight: number; tier: 0 | 1 | 2 | 3; streak: number; how: 'hit' | 'finisher' | 'assassination' | 'thrown' | 'fire' };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number };
   /** A fire zone is removed (expired, quenched by water, arena reset). */
@@ -942,6 +1075,9 @@ export interface HitInfo {
   /** Heavy hit (charge spin, finisher, assassination, shogun strikes). Always staggers ninjas / the player.
    *  Shoguns ignore hit-stagger and only stagger when their poise breaks (mechanics-internal poise damage). */
   heavy: boolean;
+  /** A 'finisher' hit offered by the kill streak's tier-3 perk (a wounded enemy that is not otherwise finishable): the
+   *  receiver executes it only while that enemy is at or below the perk's health fraction. */
+  finisherTier3?: boolean;
 }
 export interface HitResult {
   applied: boolean;
@@ -982,8 +1118,16 @@ export interface Actor {
    *  - nothing it owns is in flight;
    *  - its update in this state is correct for any ctx.dt up to ACTIVATION.thinEvery fixed steps.
    * Actors without the method always update at full rate. Bosses and their guards do not implement it.
+   * `ctx` is this step's context (the same one `update` will get), so an actor can cache per-step group checks.
    */
-  canSleep?(): boolean;
+  canSleep?(ctx?: SimContext): boolean;
+  /**
+   * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
+   * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,
+   * reservations), cut its own projectiles and quench its own fire at once, and if it is an engaged boss emit
+   * `bossDisengaged`, so the gate controller opens. Optional; actors without it are simply removed.
+   */
+  retire?(ctx: SimContext): void;
 }
 
 /** Sim.step update rates for actors whose canSleep() is true, by horizontal distance to the player (perf: far,
@@ -1040,11 +1184,31 @@ export interface WorldRenderer {
   /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
    *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
   update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
-  /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
+  /** Optional: a fort's gate door (Fort.gate) is now solid-shut (`true`) or open (`false`). The game calls it on
+   *  GameEvents.gate without `closeIn`. A renderer without setGateClosing snaps the door here. */
   setGateClosed?(fortId: number, closed: boolean): void;
+  /** Optional: the gate's leaves START swinging shut now and are solid in `seconds` (GameEvents.gate with `closeIn`).
+   *  Animate Fort.gateLeaves from openYaw to shutYaw on the sim clock; setGateClosed(fortId, true) follows when solid,
+   *  or setGateClosed(fortId, false) if the swing is aborted (swing them back open). `at` = the sim time of the tick
+   *  that started the swing (the game passes it), so a renderer that runs behind several catch-up ticks starts the
+   *  swing at the event, not at its previous frame's timestamp. */
+  setGateClosing?(fortId: number, seconds: number, at?: number): void;
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
+  /** Optional: the run has ended (victory or death) and the sim clock is now frozen for good behind the end screen;
+   *  the game calls it once on GameEvents.runEnd. A renderer may finish an animation still in flight (e.g. the final
+   *  gate swinging open on victory) on wall time from here on. Before this call, a zero frame `dt` means an ordinary
+   *  pause: keep sim-driven animations on the sim clock. */
+  endRun?(victory: boolean): void;
+  /** Optional: restore a fort's shrine bell from a saved run, with no events and no effects. The game calls it once
+   *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
+   *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
+  restoreBell?(fortId: number, rung: boolean): void;
+  /** Optional: world-space boxes of everything this renderer DRAWS as overhead cover (roofs and their eaves, canopies,
+   *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
+   *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
+  weatherCover?(): readonly Box3[];
   dispose(): void;
 }
 
@@ -1099,6 +1263,9 @@ export interface VfxSystem {
   /** Optional: the live physics (closed gates and other dynamic solids included), so area effects draw only where
    *  their damage query can reach (line of sight). The game calls it once after `setLevel`. */
   setPhysics?(physics: PhysicsWorld): void;
+  /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
+   *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
+  setWeatherCover?(cover: readonly Box3[]): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

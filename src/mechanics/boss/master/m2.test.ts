@@ -98,7 +98,9 @@ describe('M2 motion', () => {
     let leaked = 0;
     // the player strolls a slow figure (as in the motion strip): he circles, so feints happen
     const stroll = (t: number) => ({ ...emptyInput(), move: { x: Math.sin(t * 0.7) * 0.6, y: Math.cos(t * 0.45) * 0.5 }, cameraYaw: 0 });
-    w.run(40, stroll, () => {
+    // (SHOGUN-PRESENCE: at 1.25× the bodies meet 0.11 m sooner, he circles less on this stroll — 123 idle frames in the feint
+    // band per 40 s against 335 at 1.0× — so the fixture runs 80 s to still exercise feints; the rule is unchanged)
+    w.run(80, stroll, () => {
       const v = m.view() as { feint?: boolean; telegraph?: string; telegraphCommitted?: boolean };
       if (v.feint) {
         if (!inFeint) feints.push(w.sim.time);
@@ -107,7 +109,7 @@ describe('M2 motion', () => {
       }
       inFeint = !!v.feint;
     });
-    console.log(`[m2] feints in 40 s: ${feints.length} at ${feints.map((t) => t.toFixed(1)).join(', ')}; leaked cues ${leaked}`);
+    console.log(`[m2] feints in 80 s: ${feints.length} at ${feints.map((t) => t.toFixed(1)).join(', ')}; leaked cues ${leaked}`);
     expect(feints.length).toBeGreaterThan(0); // the fixture must actually exercise feints
     expect(leaked).toBe(0);
     for (let i = 1; i < feints.length; i++) expect(feints[i] - feints[i - 1]).toBeGreaterThanOrEqual(MASTER_AI.feintEvery - 1e-6);

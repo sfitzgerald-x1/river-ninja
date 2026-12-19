@@ -1,5 +1,7 @@
 // Test-only: a deterministic fingerprint of a no-boss gate fight (two heavies + two blades), to prove the escort
-// footwork leaves heavies without a boss in their squad exactly as they were.
+// footwork leaves heavies without a boss in their squad exactly as they were. Both traces (stub and real player) end
+// before the player's first death (≈ 5.5 s in this fight): they would otherwise pin every class's post-death behaviour.
+import { FIXED_DT } from '../../core/contract';
 import { at, gateLevel, setup, setupReal, spawn } from './testkit';
 
 export function gateFightHash(real: boolean, seconds = 20): string {
@@ -11,9 +13,16 @@ export function gateFightHash(real: boolean, seconds = 20): string {
   const mix = (s: string) => {
     for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
   };
-  w.run(seconds, undefined, () => {
+  // the trace ENDS before the step the player first dies: what every class does after a player's death (B-RESUME /
+  // E-RESUME stand-downs) is not what this fingerprint is for — positions and events up to the last step he was alive
+  const n = Math.round(seconds / FIXED_DT);
+  let cut = w.log.length;
+  for (let i = 0; i < n; i++) {
+    w.step();
+    if (!w.player.alive()) break;
     for (const e of w.heavies) mix(`${e.pos.x.toFixed(4)},${e.pos.z.toFixed(4)},${e.yaw.toFixed(4)};`);
-  });
-  for (const e of w.log) mix(`${e.type}@${e.time.toFixed(4)}`);
+    cut = w.log.length;
+  }
+  for (const e of w.log.slice(0, cut)) mix(`${e.type}@${e.time.toFixed(4)}`);
   return h.toString(16);
 }

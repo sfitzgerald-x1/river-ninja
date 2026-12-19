@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
-import { buildRiverValley } from '../../world';
+import { thawLevel } from '../shared/testing/frozenLevel';
+import { VALLEY_KEEP } from './fixtures/valleyKeep';
 import { FREE, type MotorMode, type PlayerCombatModule } from '../shared/player';
 import { MOVE, PLAYER, STEALTH } from '../shared/tuning';
 import { expectCleanSlide, watch } from './slidekit';
@@ -227,8 +228,8 @@ describe('steep-slope slide: more shapes (main’s physics as is)', () => {
 });
 
 describe.skipIf(!CORE_FIX)(`walking up a steep slope is blocked (${NEEDS})`, () => {
-  it('real valley: east of (20, 207) the walk up the ridge is blocked (never "walks up to y 467"), every pose free, never hovering', () => {
-    const valley = buildRiverValley();
+  it('the valley ridge (frozen crop): east of (20, 207) the walk up the ridge is blocked (never "walks up to y 467"), every pose free, never hovering', () => {
+    const valley = thawLevel(VALLEY_KEEP);
     const r = rig({ x: 20, y: 0, z: 207 }, { yaw: Math.PI / 2, level: (l) => Object.assign(l, valley) });
     const y0 = r.p.pos.y;
     const t = watch(r, () => ({ down: ['forward', 'sprint'], yaw: Math.PI / 2 }), 600); // camera yaw π/2: forward = +X (east)

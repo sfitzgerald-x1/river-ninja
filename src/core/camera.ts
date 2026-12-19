@@ -97,6 +97,19 @@ export class ThirdPersonCamera implements CameraRig {
     this.follow(feet, 1, null);
   }
 
+  /** The rig's unobstructed eye position at its full `distance` (what `follow` raycasts toward from `target` before
+   *  pulling in): `target − lookDir × distance`. Written into `out`. */
+  idealEye(out: Vec3): Vec3 {
+    const cp = Math.cos(this.pitch);
+    const fx = Math.sin(this.yaw) * cp;
+    const fy = Math.sin(this.pitch);
+    const fz = Math.cos(this.yaw) * cp;
+    out.x = this.target.x - fx * this.distance;
+    out.y = this.target.y - fy * this.distance;
+    out.z = this.target.z - fz * this.distance;
+    return out;
+  }
+
   /** Unit view direction. */
   forward(): Vec3 {
     const dx = this.target.x - this.position.x;
