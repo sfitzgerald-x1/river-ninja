@@ -38,12 +38,16 @@ const own = (z: number) => z < CUT;
 /** The layout trimmed to what I author: paths wholly south of the cut, groups posted there (an arena's escort only with
  *  its arena), the bells and close-quarters lanes there. */
 function trimmedLayout(L: AscentLayout, cut: number, on: readonly string[]): AscentLayout {
-  if (cut === Infinity && on.length === 4) return L;
+  if (L === ASCENT && cut === Infinity && on.length === 4) return L;
+  // (on another layout my generic pieces — stairs, torii, the alley — take only the paths that are MINE by id: the
+  // journey's own legs build their own roads and stairs; a built arena's guards and bells stand in its frame past the cut)
+  const mine = L === ASCENT ? null : new Set(ASCENT.paths.map((p) => p.id));
+  const arenaOwn = (stop: string, arena?: boolean) => !!arena && on.includes(stop);
   return {
     ...L,
-    paths: L.paths.filter((p) => p.points.every((q) => q[2] < cut)),
-    groups: L.groups.filter((g) => g.at[1] < cut && !(g.arena && !on.includes(g.stop)) && !(g.fort !== undefined && !on.includes(`A${g.fort}`))),
-    bells: L.bells.filter((q) => q.at[1] < cut && on.includes(q.stop)),
+    paths: L.paths.filter((p) => p.points.every((q) => q[2] < cut) && (!mine || mine.has(p.id))),
+    groups: L.groups.filter((g) => (g.at[1] < cut || arenaOwn(g.stop, g.arena)) && !(g.arena && !on.includes(g.stop)) && !(g.fort !== undefined && !on.includes(`A${g.fort}`))),
+    bells: L.bells.filter((q) => on.includes(q.stop) && (q.at[1] < cut || q.stop !== 'spawn')),
     closeQuarters: L.closeQuarters.filter((c) => c.lane.z1 < cut),
   };
 }
@@ -794,11 +798,31 @@ const POSTS: Record<number, Post[]> = {
   ],
 };
 
+/** A group's posts in the BUILT layout's frame: an arena's own group (its guards, its fort's post archers) moves with its
+ *  arena's frame (today's layout: unchanged). */
+function postsOf(g: { id: number; stop: string; arena?: boolean; fort?: number }): Post[] | undefined {
+  const posts = POSTS[g.id];
+  const id = g.arena ? g.stop : g.fort !== undefined ? `A${g.fort}` : null;
+  if (!posts || !id || LY === ASCENT) return posts;
+  const f = arenaFrames(LY).find((q) => q.stop.id === id);
+  if (!f || (f.dx === 0 && f.dz === 0)) return posts;
+  const m = ([x, z]: [number, number]): [number, number] => [r3(x + f.dx), r3(z + f.dz)];
+  return posts.map((p) => ({
+    ...p,
+    x: r3(p.x + f.dx),
+    z: r3(p.z + f.dz),
+    patrol: p.patrol?.map(m),
+    watch: p.watch?.map(([x, z, h]) => [r3(x + f.dx), r3(z + f.dz), h] as [number, number, number]),
+    ambush: p.ambush && { ...p.ambush, x: r3(p.ambush.x + f.dx), z: r3(p.ambush.z + f.dz) },
+  }));
+}
+
 /** Where bodies stand on the terrain (posts on the ground, patrol ends, checkpoints): flattened in the relief. */
 function groundSpots(): [number, number][] {
   const out: [number, number][] = ASCENT_CHECKPOINTS.filter(([, z]) => own(z));
-  for (const [gid, posts] of Object.entries(POSTS)) {
-    if (!OWN.groups.some((g) => g.id === Number(gid))) continue;
+  for (const g of OWN.groups) {
+    const posts = postsOf(g);
+    if (!posts) continue;
     for (const p of posts) {
       if (p.onTop) continue;
       out.push([p.x, p.z]);
@@ -811,7 +835,7 @@ function groundSpots(): [number, number][] {
 function placeEnemies(b: LevelBuilder): void {
   for (const g of OWN.groups) {
     if (g.fort !== undefined && !POST_ARCHERS) continue; // (the fort's post archers, switched off)
-    const posts = POSTS[g.id];
+    const posts = postsOf(g);
     if (!posts || posts.length !== g.members.length) throw new Error(`ascent group ${g.id}: ${posts?.length ?? 0} posts for ${g.members.length} members`);
     const spawns = b.squad(
       g.id,

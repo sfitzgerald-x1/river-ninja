@@ -1,59 +1,94 @@
-// ARENA 2 (A2) — the world coder. Built from its frame (`ArenaFrame`, arenaKit.ts); step S keeps today's absolute
-// coordinates (`todayOnly`), the parallel step makes them relative to `frame.stop`.
+// ARENA 2 (A2) — the Dragon Empress's lantern court (the combat coder, on loan for the journey). Built from its frame
+// (`ArenaFrame`, arenaKit.ts): every point is RELATIVE TO HER PAD (`frame.stop.pad`, floor `frame.stop.y`) — today's
+// layout gives today's level exactly (identity.test.ts); a layout that moves her court moves all of it with the pad.
+// What stands round it is not hers: the south torii (build.ts `arenaApproach`), the channel (relief: `channelOf(stop)`),
+// her guards' posts (build.ts, offset by the frame), the seal (`frame.seal`, absolute).
 
 import { box3 } from '../../core/math';
 import type { LevelBuilder } from '../builder';
 
 import { rectXZ } from '../terrain';
 import { platform } from './kit';
-import { CHANNEL } from './relief';
-import { bossSpawn, deck, DECK_H, DOOR_H, fortRecord, registerArena, softWall, todayOnly, type ArenaFrame, type ArenaInfo, type FortWithLeaves } from './arenaKit';
+import { channelOf } from './relief';
+import { bossSpawn, deck, DECK_H, DOOR_H, entranceGatehouse, fortRecord, GATEHOUSE_POST, registerArena, softWall, wardsOf, type ArenaFrame, type ArenaInfo, type FortWithLeaves } from './arenaKit';
 
+/** Her court's points as offsets from the pad's (x0, z0) corner (today: the pad is x −37 … −3, z 0 … 30). */
+export const A2 = {
+  /** The south entrance gap (and its gate), x offsets. */
+  gate: { u0: 5, u1: 9 },
+  /** The east wall runs from the south wall to this z offset; north of it the east side is open (the channel's way out). */
+  eastWallTo: 18,
+  /** The vermilion pavilion (in the annex): a 15.1 m cap. */
+  pavilion: { u0: 0, v0: 30, u1: 22, v1: 41.5, h: 15.1 },
+  /** The lantern plinths: two kick pairs of 4.2 m decks. */
+  plinths: [
+    { u0: 1.5, v0: 8, u1: 4, v1: 11.5 },
+    { u0: 7, v0: 8, u1: 9.5, v1: 11.5 },
+    { u0: 22.5, v0: 4.75, u1: 25, v1: 8.75 },
+    { u0: 28, v0: 4.75, u1: 30.5, v1: 8.75 },
+  ],
+  kickLanes: [
+    { u0: 4, v0: 8, u1: 7, v1: 11.5 },
+    { u0: 25, v0: 5, u1: 28, v1: 8.5 },
+  ],
+  lanterns: [
+    [12, 11],
+    [22, 11],
+    [12, 22],
+    [22, 22],
+  ] as const,
+  banners: [
+    [2, 28],
+    [32, 26],
+  ] as const,
+  /** Her spawn (yaw π: facing the south gate). */
+  boss: { u: 17, v: 22 },
+  /** The north opening (the way on), its entrance box (3 m), and the path's exit point. */
+  north: { u0: 22, v0: 29.5, u1: 34, v1: 30.5, h: 3 },
+  exit: { u: 26, v: 30.3 },
+  /** The shrine bell. */
+  bell: { u: 25.5, v: 26.6 },
+  /** The fort's bounds reach (floor − 1 … decks + 1). */
+  extra: { u0: 0, v0: 0, u1: 34, v1: 30 },
+  /** The entrance gatehouse's top over the floor (posts and a lintel over the south gate: the shut door has no top). */
+  gatehouseTop: 12,
+} as const;
 
 export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves {
-  todayOnly(frame, 'A2');
   const S = frame.stop;
   const P = S.pad!;
   const y = S.y;
+  const X = (u: number) => P.x0 + u;
+  const Z = (v: number) => P.z0 + v;
+  const R = (r: { u0: number; v0: number; u1: number; v1: number }) => rectXZ(X(r.u0), Z(r.v0), X(r.u1), Z(r.v1));
   const g = 102;
   const line: ArenaInfo['perimeter'] = [];
   const decks: number[] = [];
   // court walls 3 m (the thousand gates' rim stands 11 m over the court: a 3 m wall top keeps it out of reach)
   const w = (r: { x0: number; z0: number; x1: number; z1: number }) => softWall(b, r, y, 3, 'stone', 'temple-wall', g, line);
-  // court walls: the entrance gap at x −32 … −28 (south)
-  w(rectXZ(P.x0, P.z0, -32, P.z0 + 0.5));
-  w(rectXZ(-28, P.z0, P.x1, P.z0 + 0.5));
+  // court walls: the entrance gap (south) in its GATEHOUSE — the walls stop at the posts' outer faces (posts pad x +3 … +5
+  // and +9 … +11: no wall face is coplanar with a post's or the lintel's; the posts own the door's edges)
+  w(rectXZ(P.x0, P.z0, X(A2.gate.u0) - GATEHOUSE_POST, P.z0 + 0.5));
+  w(rectXZ(X(A2.gate.u1) + GATEHOUSE_POST, P.z0, P.x1, P.z0 + 0.5));
   w(rectXZ(P.x0, P.z0 + 0.5, P.x0 + 0.5, P.z1));
-  w(rectXZ(P.x1 - 0.5, P.z0 + 0.5, P.x1, 18));
+  w(rectXZ(P.x1 - 0.5, P.z0 + 0.5, P.x1, Z(A2.eastWallTo)));
   // the vermilion pavilion closes the north-west: its body runs 12.6 m up (the drawn roof sits on it; nothing reaches it)
   // the pavilion: 15.1 m — a CAP nothing stands on or grabs (the last containment review's tightest line: 0.26 m on seed 3
   // by the air arc, 1.79 m by the lip rule from the plinth decks 19.5 m off; now ≥ 4.29 m by the lip rule)
-  b.grounded(rectXZ(-37, 30, -15, 41.5), y + 15.1, 'wood', { tag: 'crimson-pavilion', group: g });
-  // two kick pairs of lantern plinths (stone decks 4.2 m, 2.5 × 3.5 m tops, 3 m apart)
-  deck(b, rectXZ(-35.5, 8, -33, 11.5), y, 'stone', 'plinth', g, decks);
-  deck(b, rectXZ(-30, 8, -27.5, 11.5), y, 'stone', 'plinth', g, decks);
-  // (faces 4 m long: a wall kick needs MOTOR_REACH.wallRun.minWallLength 3.73 m)
-  deck(b, rectXZ(-14.5, 4.75, -12, 8.75), y, 'stone', 'plinth', g, decks);
-  deck(b, rectXZ(-9, 4.75, -6.5, 8.75), y, 'stone', 'plinth', g, decks);
-  // the lantern dais over the channel (the central zone; deck 3 m on four posts)
-  decks.push(platform(b, -20, 15, 1.2, 3, g).id);
-  for (const [lx, lz] of [
-    [-25, 11],
-    [-15, 11],
-    [-25, 22],
-    [-15, 22],
-  ])
-    b.decorAt('stoneLantern', lx, lz, {});
-  for (const [bx, bz] of [
-    [-35, 28],
-    [-5, 26],
-  ])
-    b.decorAt('banner', bx, bz, { tag: 'dragon' });
+  b.grounded(R(A2.pavilion), y + A2.pavilion.h, 'wood', { tag: 'crimson-pavilion', group: g });
+  // two kick pairs of lantern plinths (stone decks 4.2 m, 2.5 × 3.5 m tops, 3 m apart; faces 4 m long: a wall kick needs
+  // MOTOR_REACH.wallRun.minWallLength 3.73 m)
+  for (const r of A2.plinths) deck(b, R(r), y, 'stone', 'plinth', g, decks);
+  // the lantern dais over the channel (the central zone; deck 3 m on four posts), centred on the channel's run
+  const ch = channelOf(S);
+  decks.push(platform(b, (ch.x0 + ch.x1) / 2, ch.z - 0.75, 1.2, 3, g).id);
+  for (const [lu, lv] of A2.lanterns) b.decorAt('stoneLantern', X(lu), Z(lv), {});
+  for (const [bu, bv] of A2.banners) b.decorAt('banner', X(bu), Z(bv), { tag: 'dragon' });
   // (the south torii on the approach: build.ts `arenaApproach`)
-  const gate = box3(-32, y, P.z0, -28, y + DOOR_H, P.z0 + 0.5);
+  const gate = box3(X(A2.gate.u0), y, P.z0, X(A2.gate.u1), y + DOOR_H, P.z0 + 0.5);
   const court = rectXZ(P.x0 + 2, P.z0 + 2, P.x1 - 2, P.z1);
-  const boss = bossSpawn(b, 'dragonEmpress', 2, -20, 22, Math.PI, y);
-  const seal = frame.seal;
+  const boss = bossSpawn(b, 'dragonEmpress', 2, X(A2.boss.u), Z(A2.boss.v), Math.PI, y);
+  const seal = frame.seal; // (absolute: the relief's, on this layout)
   registerArena({
     stop: 'A2',
     fortId: 2,
@@ -61,18 +96,41 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     floorY: y,
     clearRadius: 8,
     chargeLanes: [],
-    kickPairs: [
-      { lane: { x0: -33, z0: 8, x1: -30, z1: 11.5 }, axis: 'z' },
-      { lane: { x0: -12, z0: 5, x1: -9, z1: 8.5 }, axis: 'z' },
-    ],
-    entry: [-30, P.z0],
-    exit: [-11, 30.3],
+    kickPairs: A2.kickLanes.map((l) => ({ lane: { x0: X(l.u0), z0: Z(l.v0), x1: X(l.u1), z1: Z(l.v1) }, axis: 'z' as const })),
+    entry: [X((A2.gate.u0 + A2.gate.u1) / 2), P.z0],
+    exit: [X(A2.exit.u), Z(A2.exit.v)],
     seal,
     perimeter: line,
     decks,
     roofed: false,
   });
-  void CHANNEL;
-  return fortRecord(b, 2, "The Dragon Empress's lantern court", court, y, [gate, box3(-15, y, 29.5, -3, y + 3, 30.5)], boss.id, gate, [box3(-37, y - 1, 0, -3, y + DECK_H + 1, 30)], seal ? [seal] : [], { x: -11.5, z: 26.6 });
+  const north = box3(X(A2.north.u0), y, Z(A2.north.v0), X(A2.north.u1), y + A2.north.h, Z(A2.north.v1));
+  const extra = box3(X(A2.extra.u0), y - 1, Z(A2.extra.v0), X(A2.extra.u1), y + DECK_H + 1, Z(A2.extra.v1));
+  // THE ENTRANCE GATEHOUSE (the user: you cannot leave a boss fight): posts either side of the south gate and a lintel to
+  // the floor + 12 — the shut door has no top to stand on
+  const court3 = box3(court.x0, y, court.z0, court.x1, y + 8, court.z1);
+  entranceGatehouse(b, gate, y, y + A2.gatehouseTop, g, court3);
+  const fort: FortWithLeaves = fortRecord(b, 2, "The Dragon Empress's lantern court", court, y, [gate, north], boss.id, gate, [extra], seal ? [seal] : [], { x: X(A2.bell.u), z: Z(A2.bell.v) });
+  // HER WARD (fire; `Fort.wards`): four slabs 0.4 m outside the fort's bounds, the floor − 3 to the floor + 14,
+  // butt-jointed, over the open east side (z 18 … 30, where the channel runs out of her court toward the thousand gates)
+  // and the north exit to leg 3; split round the gatehouse, which closes the door's span to the floor + 12, and round the
+  // vermilion pavilion, whose 15.1 m body closes the north-west itself (no slab runs through it). Each slab reaches 0.5 m
+  // under the lowest ground or water bed along it (`floorAt`: nothing swims or dives under a ward).
+  const house = box3(gate.min.x - GATEHOUSE_POST, y - 1, gate.min.z - 0.4, gate.max.x + GATEHOUSE_POST, y + A2.gatehouseTop, gate.max.z);
+  const pav = R(A2.pavilion);
+  const pavilion = box3(pav.x0, y, pav.z0, pav.x1, y + A2.pavilion.h, pav.z1);
+  const slabs = wardsOf(fort.bounds, y, [house], (x, z) => b.th(x, z));
+  // OVER THE GATEHOUSE: the slab the split left open between the gatehouse's top (floor + 12) and the ward's (+ 14)
+  const south = slabs.find((q) => q.max.z <= fort.bounds.min.z + 1e-6 && q.max.x <= house.min.x + 1e-6);
+  if (south) slabs.push(box3(house.min.x, house.max.y, south.min.z, house.max.x, south.max.y, south.max.z));
+  fort.wards = slabs.flatMap((s) => {
+    // the pavilion closes the slab's span through it (a slab inside a solid would be a box in a box)
+    const through = s.min.z < pavilion.max.z - 1e-6 && s.max.z > pavilion.min.z + 1e-6 && s.min.x < pavilion.max.x - 1e-6 && s.max.x > pavilion.min.x + 1e-6;
+    if (!through) return [s];
+    const out: typeof s[] = [];
+    if (s.min.x < pavilion.min.x - 1e-6) out.push(box3(s.min.x, s.min.y, s.min.z, pavilion.min.x, s.max.y, s.max.z));
+    if (s.max.x > pavilion.max.x + 1e-6) out.push(box3(pavilion.max.x, s.min.y, s.min.z, s.max.x, s.max.y, s.max.z));
+    return out;
+  });
+  return fort;
 }
-
