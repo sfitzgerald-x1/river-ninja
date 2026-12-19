@@ -9,7 +9,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { ABILITY, REWARD } from '../shared/tuning';
-import { CUE_FINISH } from './playerCombat';
+import { CUE_FINISH, FINISHER_OPENERS } from './playerCombat';
 import { finishable } from './reward';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
@@ -59,7 +59,13 @@ const view = (w: Arena, pressed: string[] = [], down: string[] = []): InputState
 };
 const ev = (w: Arena, type: string) => w.log.filter((e) => (e[0] as string) === type).map((e) => e[1] as Record<string, unknown>);
 const hud = (w: Arena) => w.kit.combat.hud() as unknown as { prompt: string | null; affordances: string[]; streak: { count: number; tier: number; best: number } };
-const markFinishable = (a: Actor, on = true) => Object.assign(a, { finishable: on });
+/** Mark `a` finishable (its own flag) and — with `w` — record it as OPENED by one of the player's openers (a hit event
+ *  of `kind` from him; the finisher needs both). */
+const markFinishable = (a: Actor, w?: Arena, kind = 'heavy') => {
+  Object.assign(a, { finishable: true });
+  if (w) w.sim.events.emit('hit', { attackerId: w.p.id, targetId: a.id, pos: { ...a.pos }, damage: 0, kind: kind as never, dir: { x: 0, y: 0, z: 1 }, killed: false, heavy: true });
+  return a;
+};
 /** Cost the player `pips` (an enemy slash from 1 m ahead). */
 const hurt = (w: Arena, pips = 1) => {
   const ctx = w.sim.context(emptyInput(), FIXED_DT);
@@ -79,7 +85,7 @@ describe('A10 THE FINISHER', () => {
     const w = arena([dummy(50, AT(-20, 1.6), { hp: 80, ...ALERT })]);
     hurt(w, 2);
     const hp0 = w.p.hp();
-    markFinishable(w.ds[0]);
+    markFinishable(w.ds[0], w);
     w.step(view(w), 2);
     expect(hud(w).prompt).toBe('Finish');
     expect(hud(w).affordances).toContain(CUE_FINISH);
@@ -90,10 +96,34 @@ describe('A10 THE FINISHER', () => {
     expect(w.p.hp()).toBe(hp0 + REWARD.streak.finisherHeal[0]);
     expect(ev(w, 'heal')).toEqual([{ amount: REWARD.streak.finisherHeal[0], source: 'finisher' }]);
   });
+  it('THE OPENER RULE: a finishable target is a finisher only when one of HIS openers opened it (launcher, leg sweep, heavy stroke) — never a light hit, incl. the combo\'s third; the record expires with the opener\'s window', () => {
+    const w = arena([dummy(50, AT(-20, 1.6), { hp: 999, ...ALERT })]);
+    markFinishable(w.ds[0]); // finishable by its own flag, opened by nobody
+    w.step(view(w), 2);
+    expect(hud(w).prompt).toBeNull();
+    markFinishable(w.ds[0], w, 'swipe'); // a LIGHT hit (the combo's third is kind 'swipe'): still no finisher
+    w.step(view(w), 2);
+    expect(hud(w).prompt).toBeNull();
+    for (const [kind, ticks] of Object.entries(FINISHER_OPENERS)) {
+      markFinishable(w.ds[0], w, kind);
+      w.step(view(w), 1);
+      expect(hud(w).prompt, kind).toBe('Finish');
+      w.step(view(w), ticks + 1); // past the opener's window
+      expect(hud(w).prompt, `${kind} after ${ticks} ticks`).toBeNull();
+    }
+    // a record ends when the target LEAVES the finishable state (a new state needs a new opener)
+    markFinishable(w.ds[0], w, 'launcher');
+    w.step(view(w), 1);
+    Object.assign(w.ds[0], { finishable: false });
+    w.step(view(w), 2);
+    Object.assign(w.ds[0], { finishable: true });
+    w.step(view(w), 1);
+    expect(hud(w).prompt).toBeNull();
+  });
   it('no prompt on a non-finishable enemy, beyond range, or outside the soft cone; an ordinary kill heals nothing', () => {
     const w = arena([dummy(50, AT(-20, 1.6), { hp: 1, ...ALERT }), dummy(51, AT(-20, 3.5), ALERT), dummy(52, AT(-18, -0.3), ALERT)]);
-    markFinishable(w.ds[1]);
-    markFinishable(w.ds[2]);
+    markFinishable(w.ds[1], w);
+    markFinishable(w.ds[2], w);
     w.step(view(w), 2);
     expect(hud(w).prompt).toBeNull();
     hurt(w, 1);
@@ -106,7 +136,7 @@ describe('A10 THE FINISHER', () => {
   });
   it(`PROTECTED for ${REWARD.finisher.protect} s then exposed; a second finisher inside protectGap still kills, unprotected`, () => {
     const w = arena([dummy(50, AT(-20, 1.6), ALERT), dummy(51, AT(-20.4, 1.7), ALERT)]);
-    markFinishable(w.ds[0]);
+    markFinishable(w.ds[0], w);
     w.step(view(w), 2);
     w.step(view(w, ['attack']));
     const prot: boolean[] = [];
@@ -116,7 +146,7 @@ describe('A10 THE FINISHER', () => {
     }
     expect(prot.filter(Boolean).length).toBe(stepAt(REWARD.finisher.protect));
     expect(prot.at(-1)).toBe(false);
-    markFinishable(w.ds[1]);
+    markFinishable(w.ds[1], w);
     w.step(view(w), 2);
     w.step(view(w, ['attack']));
     expect(w.directives.at(-1)!.invulnerable).toBeFalsy();
@@ -172,7 +202,7 @@ describe('A10 THE STREAK, THE INK SPILL, THE BLEEDING BOSS', () => {
     const d = new TrainingDummy(dummy(50, { x: w.p.pos.x, y: w.p.pos.y, z: w.p.pos.z + 1.6 }, ALERT));
     validateFinishers(d);
     w.sim.add(d);
-    markFinishable(d);
+    markFinishable(d, w);
     finish(w);
     const sp = ev(w, 'inkSpill')[0] as { fire: number; berserk: number; tier: number };
     const mul = REWARD.spill.finisherMul;
@@ -194,7 +224,7 @@ describe('A10 THE STREAK, THE INK SPILL, THE BLEEDING BOSS', () => {
     const d = new TrainingDummy(dummy(71, { x: w.p.pos.x, y: w.p.pos.y, z: w.p.pos.z + 1.6 }, { hp: 50, ...ALERT }));
     validateFinishers(d);
     w.sim.add(d);
-    markFinishable(d);
+    markFinishable(d, w);
     finish(w);
     expect(d.alive()).toBe(false);
     const sp = ev(w, 'inkSpill').at(-1)! as { phase: number };
@@ -243,7 +273,7 @@ describe('A10 rulings: recovery-cancel finishers, Berserk spill from tier 2, lau
   it('cancelsRecovery: a finisher starts out of the RECOVERY of a swing that hit — never during its start-up or active frames', () => {
     const w = arena([dummy(50, AT(-20, 1.6), { hp: 999, ...ALERT })]);
     w.step(view(w, ['attack']));
-    markFinishable(w.ds[0]);
+    markFinishable(w.ds[0], w);
     // start-up / active: no prompt
     let a = act(w);
     while (a && a.t < a.spec.startup + a.spec.active - 1e-9) {
@@ -259,38 +289,6 @@ describe('A10 rulings: recovery-cancel finishers, Berserk spill from tier 2, lau
     w.step(view(w), stepAt(REWARD.finisher.duration) + 1);
     expect(w.ds[0].alive()).toBe(false);
   });
-  it('THE FINISHER BUFFER: a press in the START-UP / ACTIVE frames of a swing with a finishable target in reach is held and fires as the finisher on the swing\'s first recovery frame (it hit); without a finishable target in reach the press stays the ordinary next swing', () => {
-    const w = arena([dummy(50, AT(-20, 1.6), { hp: 999, ...ALERT })]);
-    w.step(view(w, ['attack']));
-    markFinishable(w.ds[0]);
-    w.step(view(w, ['attack'])); // (start-up: un-cancellable)
-    expect(ev(w, 'finisher')).toHaveLength(0);
-    // the held press fires on the swing's FIRST RECOVERY frame (no new press): never while it is in start-up / active
-    let lastT = act(w)!.t;
-    let end = act(w)!.spec.startup + act(w)!.spec.active;
-    let k = 0;
-    while (!ev(w, 'finisher').length && k++ < 30) {
-      const a = act(w);
-      if (a?.kind === 'swipe') {
-        lastT = a.t;
-        end = a.spec.startup + a.spec.active;
-      }
-      w.step(view(w));
-    }
-    expect(ev(w, 'finisher')).toHaveLength(1);
-    expect(lastT + FIXED_DT).toBeGreaterThanOrEqual(end - 1e-9); // (it fired out of the step that reached the recovery)
-    expect(lastT).toBeLessThan(end + 2 * FIXED_DT); // (… and at once)
-    w.step(view(w), stepAt(REWARD.finisher.duration) + 1);
-    expect(w.ds[0].alive()).toBe(false);
-    expect(ev(w, 'swipe')).toHaveLength(1); // (the held press never became light two)
-    // no finishable target in reach: the press is an ordinary buffered swing (light two)
-    const v = arena([dummy(51, AT(-20, 1.6), { hp: 999, ...ALERT })]);
-    v.step(view(v, ['attack']));
-    v.step(view(v, ['attack']));
-    v.step(view(v), 40);
-    expect(ev(v, 'finisher')).toHaveLength(0);
-    expect(ev(v, 'swipe').length).toBeGreaterThanOrEqual(2);
-  });
   it(`Berserk spill: an ORDINARY kill below tier ${REWARD.spill.berserkFromTier} gives none; a FINISHER always does`, () => {
     const w = arena();
     w.step(view(w, ['ability1' as Action]));
@@ -303,7 +301,7 @@ describe('A10 rulings: recovery-cancel finishers, Berserk spill from tier 2, lau
     const d2 = new TrainingDummy(dummy(62, { x: w.p.pos.x, y: w.p.pos.y, z: w.p.pos.z + 1.6 }, { hp: 50, ...ALERT }));
     validateFinishers(d2);
     w.sim.add(d2);
-    markFinishable(d2);
+    markFinishable(d2, w);
     finish(w);
     expect((ev(w, 'inkSpill')[1] as { berserk: number }).berserk).toBeGreaterThan(0);
   });
@@ -318,7 +316,7 @@ describe('A10 rulings: recovery-cancel finishers, Berserk spill from tier 2, lau
       const w = arena();
       const d = new Hover(dummy(70, { x: w.p.pos.x, y: w.p.pos.y + h, z: w.p.pos.z + 1.6 }, ALERT));
       w.sim.add(d);
-      markFinishable(d);
+      markFinishable(d, w);
       w.step(view(w), 2);
       expect(hud(w).prompt, `${h} m up`).toBe(want);
     }

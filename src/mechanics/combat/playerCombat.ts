@@ -78,6 +78,12 @@ export const CUE_FINISH = 'finish' as ControlCue;
 export const TIER3_PERK = { on: false };
 /** A10: the finisher itself (tests of what a plain swing does to a downed / launched enemy switch it off). */
 export const FINISHER = { on: true };
+/**
+ * A10 THE OPENERS (lead's ruling): a finisher — its prompt and cue — is available only on a target whose CURRENT
+ * finishable state one of the player's deliberate OPENERS opened: hit kind → its window in ticks (measured on the real
+ * blade; proposed for shared REWARD.finisher.openers). Never a light hit, incl. the light combo's third.
+ */
+export const FINISHER_OPENERS: Record<string, number> = { launcher: 65, legSweep: 66, heavy: 35 };
 /** A10 STEALTH HEAL switch (bench: decent / skilled with the heal on vs off). */
 export const STEALTH_HEAL = { on: true };
 /** A10: a launched target is finishable while its feet are at most this far above the player's (m). */
@@ -546,8 +552,8 @@ export class PlayerCombat implements PlayerCombatModule {
   /** Actors already counted as kills, for the whole run (a body that reports `killed` twice, or a group the game
    *  re-spawns under the same ids, scores — and heals — once). */
   private readonly killed = new Set<number>();
-  /** A10: an attack press held for the finisher (s left) — made in an un-cancellable frame with a finishable target in reach. */
-  private finishBuffer = 0;
+  /** A10 OPENERS: targets whose current finishable state one of HIS openers opened (id → when, and its window's end). */
+  private readonly openedBy = new Map<number, { at: number; until: number }>();
   /** When the last PROTECTED finisher began (REWARD.finisher.protectGap). */
   private lastFinisherAt = -Infinity;
   /** A2 Phase: this step's phaseStep direction (one-shot), and the step whose motor result must still be read. */
@@ -715,7 +721,6 @@ export class PlayerCombat implements PlayerCombatModule {
     this.chargeArmed = false;
     this.holding = false;
     this.buffer = 0;
-    this.finishBuffer = 0;
     this.heavyBuffer = 0; // V2.3 B1: no queued heavy survives an interruption either
     this.carryAttack = false;
     this.lastIndex = null;
@@ -768,6 +773,9 @@ export class PlayerCombat implements PlayerCombatModule {
       // bleeding boss take its beads) — the shuriken's and Fire's land in the projectile pass, after this update
       ctx.events.on('hit', (e) => {
         if (e.attackerId === id) this.hitQueue.push({ targetId: e.targetId, kind: e.kind as string, killed: e.killed, pos: { ...e.pos } });
+        // A10 OPENERS: a finisher must be EARNED by a deliberate opener — its hit records the target (and its window)
+        const ticks = e.attackerId === id ? FINISHER_OPENERS[e.kind as string] : undefined;
+        if (ticks !== undefined) this.openedBy.set(e.targetId, { at: this.clock, until: this.clock + ticks * FIXED_DT });
       });
       // hit-stop: the host scales the next steps' dt by `scale` for `duration` real seconds (the rhythm clock undoes it)
       ctx.events.on('timeScale', (e) => {
@@ -811,7 +819,6 @@ export class PlayerCombat implements PlayerCombatModule {
     this.throwCd = Math.max(0, this.throwCd - dt * this.attackRate());
     if (this.carryAttack) this.carryAttack = false;
     else this.buffer = Math.max(0, this.buffer - dt);
-    this.finishBuffer = Math.max(0, this.finishBuffer - dt);
     this.heavyBuffer = input.pressed.heavy ? COMBAT.attackBuffer : Math.max(0, this.heavyBuffer - dt);
     // V2.3 B2: a snapshot never outlives its buffer
     if (this.buffer <= 0 && !input.pressed.attack) this.pressSnap = null;
@@ -917,11 +924,6 @@ export class PlayerCombat implements PlayerCombatModule {
     // (REWARD.finisher.cancelsRecovery: also from the RECOVERY of a ground move of his that hit — never its start-up or
     // active frames — the sweep / launcher / heavy that opened the window flows into the execution)
     this.finishTarget = FINISHER.on && !jumpCancelled && (this.action === null || this.recoveryCancelsToFinisher()) && !this.assassin && !this.casting && motor.grounded && canStartAttack(motor) ? this.findFinishable(ctx, self, motor) : null;
-    // A10 THE FINISHER BUFFER: an attack press made in an UN-CANCELLABLE frame of a ground swing (its start-up or active
-    // frames) while a finishable target is in reach is held for COMBAT.attackBuffer (real time) and fires as the
-    // finisher on the first frame it legally can — the recovery of that move, IF it hit — with the target still
-    // finishable and in reach then; otherwise the press stays the ordinary buffered attack it also is
-    if (FINISHER.on && input.pressed.attack && !jumpCancelled && this.action?.kind === 'swipe' && !this.action.air && !this.finishTarget && motor.grounded && this.findFinishable(ctx, self, motor)) this.finishBuffer = COMBAT.attackBuffer;
     const attackedBefore = this.lastAttackAt;
     if (!jumpCancelled) this.useAbilities(ctx, self, motor);
     const before = this.action;
@@ -1515,10 +1517,8 @@ export class PlayerCombat implements PlayerCombatModule {
       return;
     }
     // A10: the FINISHER replaces the swing when its prompt shows (also out of a hitting move's recovery)
-    if ((!a || this.recoveryCancelsToFinisher()) && this.finishTarget && (input.pressed.attack || this.finishBuffer > 0)) {
+    if ((!a || this.recoveryCancelsToFinisher()) && this.finishTarget && input.pressed.attack) {
       this.action = null;
-      this.buffer = 0;
-      this.finishBuffer = 0;
       this.startFinisher(ctx, self, motor, this.finishTarget);
       return;
     }
@@ -2978,6 +2978,18 @@ export class PlayerCombat implements PlayerCombatModule {
     return (a.connected || !!a.hitEnemy) && a.t >= a.spec.startup + a.spec.active - EPS;
   }
 
+  /** A10 OPENERS: is `a`'s current finishable state one HIS opener opened (its record live: inside the opener's window,
+   *  and the target still finishable once the hit's own tick has passed)? Prunes a dead record. */
+  private openerLive(a: Actor): boolean {
+    const r = this.openedBy.get(a.id);
+    if (!r) return false;
+    if (this.clock > r.until + EPS || (this.clock > r.at + 1.5 * FIXED_DT && !finishable(a))) {
+      this.openedBy.delete(a.id);
+      return false;
+    }
+    return true;
+  }
+
   /** The finishable enemy in front: within REWARD.finisher.range, inside the soft cone around the camera (or the live
    *  lock), in sight — the nearest. */
   private findFinishable(ctx: SimContext, self: PlayerActor, motor: MotorView): Actor | null {
@@ -2996,7 +3008,7 @@ export class PlayerCombat implements PlayerCombatModule {
         const off = Math.abs(Math.atan2(Math.sin(yawToward(o, c) - ctx.input.cameraYaw), Math.cos(yawToward(o, c) - ctx.input.cameraYaw)));
         if (off > COMBAT.softHalfAngle + EPS) continue;
       }
-      if (!finishable(a, tier3) || !ctx.physics.lineOfSight(o, c)) continue;
+      if (!this.openerLive(a) || !finishable(a, tier3) || !ctx.physics.lineOfSight(o, c)) continue;
       best = a;
       bestD = dist;
     }

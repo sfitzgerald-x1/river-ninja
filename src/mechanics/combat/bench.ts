@@ -1213,6 +1213,8 @@ export interface FightResult {
   windows?: WindowStats;
   /** A10: the player's pips at the start of fights 2, 3, … of a gauntlet. */
   hpAtFight?: number[];
+  /** A10 LAST-ONE bot: its launcher attempts on the squad's last enemy. */
+  lastOne?: LastOneStats;
   /** A10: pips each heal source asked for and got. */
   healStats?: Record<'finisher' | 'boss' | 'assassination', { asked: number; got: number }>;
 }
@@ -1270,6 +1272,7 @@ export function fight(o: FightOpts): FightResult {
   let waveNo = 0;
   let gapLeft = -1;
   const bot = o.bot(rng);
+  const botStats = (bot as { stats?: LastOneStats }).stats;
   const maxSteps = Math.round(((o.maxTime ?? 60) * waves + (o.vary ? 10 : (o.waveGap ?? 0)) * (waves - 1)) / FIXED_DT);
   let clear = -1;
   let died = false;
@@ -1395,6 +1398,7 @@ export function fight(o: FightOpts): FightResult {
     damage: damageBySource(log, pid),
     reward: rewardStats(log, pid, sim.time),
     hpEnd: player.alive() ? player.hp() : 0,
+    ...(botStats ? { lastOne: botStats } : {}),
     windows: (() => {
       for (const w of openWin.values()) {
         if (w.inRange) windows.inRange++;
@@ -1555,10 +1559,14 @@ export function runGauntlet(o: GauntletOpts): GauntletSummary {
   let berserks = 0;
   const counted: BotMaker = (rng) => {
     const b = o.bot(rng);
-    return (s) => {
+    const f = (s: BotSense) => {
       for (const e of s.events) if ((e.type as string) === 'abilityUsed' && (e.p as { id?: string }).id === 'berserk') berserks++;
       return b(s);
     };
+    // (a bot's own counters ride along: the fight reads them at its end)
+    const st = (b as { stats?: unknown }).stats;
+    if (st) Object.assign(f, { stats: st });
+    return f;
   };
   const rs = Array.from({ length: n }, (_, k) =>
     fight({ player: o.player, enemy: o.enemy, bot: counted, size: o.size ?? 4, waves, radius: LAYOUTS[k % LAYOUTS.length][0], offset: LAYOUTS[k % LAYOUTS.length][1], seed: (o.seed0 ?? 1001) + k, vary: true, reactMax: o.reactMax ?? REACT_MAX, abilities: [...(o.abilities ?? [])] }),
@@ -1850,3 +1858,108 @@ export const opportunist =
       return i;
     };
   };
+
+/** A10 LAST-ONE: what the policy did per fight. */
+export interface LastOneStats {
+  attempts: number;
+  landed: number;
+  executed: number;
+  pipsLostDuring: number;
+  /** The last enemy's anim when he hurt the bot during an attempt (what interrupted it). */
+  hurtBy: Record<string, number>;
+  /** The target's anim when an attempt ended without its launcher landing. */
+  missedOn: Record<string, number>;
+}
+
+/**
+ * A10 "FINISH THE LAST ONE" (bench rule 5, refined: a bot does not fish where fishing is unsafe — it may where it is
+ * free): when exactly ONE living enemy of the squad remains within 12 m and none is winding up within 6 m, the bot —
+ * DECENT only below full health, SKILLED always — ends its combo on him with the LAUNCHER (light, light, heavy) and
+ * presses on the prompt (its OWN opener: anticipated — decent within 0.08 s, skilled at once; the fight's 0–3 frame
+ * reaction delay applies to both). Everything else is the plain bot.
+ */
+export const lastOne =
+  (inner: BotMaker, cfg: { decent: boolean }): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    const stats: LastOneStats = { attempts: 0, landed: 0, executed: 0, pipsLostDuring: 0, hurtBy: {}, missedOn: {} };
+    let phase: 'idle' | 'l1' | 'l2' | 'launch' = 'idle';
+    let at = -Infinity;
+    let lights = 0;
+    let landed = false;
+    let target: number | null = null;
+    let pressAt = Infinity;
+    const end = (s: BotSense) => {
+      if (phase !== 'idle' && !landed) {
+        const t = s.enemies.find((e) => e.id === target);
+        const k = t ? t.anim : 'gone';
+        stats.missedOn[k] = (stats.missedOn[k] ?? 0) + 1;
+      }
+      phase = 'idle';
+      pressAt = Infinity;
+    };
+    const f = (s: BotSense): InputState => {
+      const near = nearest(s);
+      for (const e of s.events) {
+        if (e.type === 'swipe' && e.p.ownerId === s.me.id && (phase === 'l1' || phase === 'l2')) lights = Math.max(lights, (e.p.comboIndex as number) + 1);
+        if (e.type === 'hit' && e.p.attackerId === s.me.id && e.p.kind === 'launcher' && phase === 'launch') {
+          landed = true;
+          stats.landed++;
+          pressAt = s.t + (cfg.decent ? rng.next() * 0.08 : 0);
+        }
+        if ((e.type as string) === 'finisher' && e.p.attackerId === s.me.id) {
+          stats.executed++;
+          end(s);
+        }
+        if (e.type === 'playerDamaged' && phase !== 'idle') {
+          stats.pipsLostDuring += e.p.amount as number;
+          const k = near ? near.anim : 'none';
+          stats.hurtBy[k] = (stats.hurtBy[k] ?? 0) + 1;
+        }
+      }
+      if (!near) {
+        if (phase !== 'idle') end(s);
+        return bot(s);
+      }
+      const within = s.enemies.filter((e) => s.dist(e) < 12);
+      const danger = s.enemies.some((e) => s.dist(e) < 6 && THREAT.has(e.anim));
+      const wantOpen = within.length === 1 && !danger && (!cfg.decent || s.hp < PLAYER.maxHp);
+      if (phase !== 'idle' && s.prompt === 'Finish' && landed && s.t >= pressAt - 1e-9) return s.aim(s.chest(near), [], ['attack']);
+      if (phase === 'idle' && wantOpen && s.dist(near) < 2.2 && !THREAT.has(near.anim) && s.me.anim !== 'hurt') {
+        phase = 'l1';
+        at = s.t;
+        lights = 0;
+        landed = false;
+        target = near.id;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      if (phase === 'l1' && lights >= 1 && s.t - at >= 0.26) {
+        phase = 'l2';
+        at = s.t;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      if (phase === 'l2' && lights >= 2 && s.t - at >= 0.26) {
+        phase = 'launch';
+        at = s.t;
+        stats.attempts++;
+        return s.aim(s.chest(near), [], ['heavy']);
+      }
+      if (phase !== 'idle' && (s.t - at > 1.4 || s.me.anim === 'hurt')) end(s); // (the string fell apart, or he was hit)
+      if (phase !== 'idle') return s.aim(s.chest(near));
+      return bot(s);
+    };
+    return Object.assign(f, { stats });
+  };
+
+/** A10: the LAST-ONE policy's totals over a gauntlet row. */
+export const lastOneRow = (name: string, g: GauntletSummary): string => {
+  const ls = g.results.map((r) => r.lastOne).filter((x): x is LastOneStats => !!x);
+  if (!ls.length) return `${name.padEnd(36)} (no last-one policy)`;
+  const sum = (f: (x: LastOneStats) => number) => ls.reduce((a, x) => a + f(x), 0);
+  const merge = (f: (x: LastOneStats) => Record<string, number>) => {
+    const out: Record<string, number> = {};
+    for (const x of ls) for (const [k, v] of Object.entries(f(x))) out[k] = (out[k] ?? 0) + v;
+    return JSON.stringify(out);
+  };
+  return `${name.padEnd(36)} launchers attempted ${sum((x) => x.attempts)} · landed ${sum((x) => x.landed)} · finishers executed out of them ${sum((x) => x.executed)} · pips lost DURING an attempt ${sum((x) => x.pipsLostDuring)} · hurt by (the last enemy's anim) ${merge((x) => x.hurtBy)} · missed on (his anim) ${merge((x) => x.missedOn)}`;
+};
