@@ -3014,6 +3014,18 @@ describe('the Hollow Ronin’s marked cuts', () => {
     expect(seen.sort((a, b) => a - b)).toEqual([0, 20, 40]); // one numeral per string mark, at its own mark
     expect(vfx.cutMarks.drawScreen(c, 1.4, () => ({ x: 0, y: 0, visible: false }))).toBe(0); // off screen: nothing
   });
+  it('takes the event exactly as the Ronin emits it (no b, no halfWidth) into a live mark, never into the fire tells', () => {
+    const { vfx, bus, scene } = harness();
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    vfx.update(1 / 60, [], 0.9); const base = decals.count;
+    // ronin.ts emitMark: { ownerId, kind, a, radius, duration, startTime, yaw, halfAngleDeg, portalId, index? }
+    bus.emit('groundTell', { ownerId: 7, kind: 'cutWedge', a: v3(0, 0, 0), radius: 2.6, duration: 0.6, startTime: 1, yaw: 0.4, halfAngleDeg: 60, portalId: 0, index: 2 });
+    expect(vfx.cutMarks.count).toBe(1); // a slot is live at once
+    vfx.update(1 / 60, [], 1.3);
+    expect(decals.count - base).toBeGreaterThan(30); // and the wedge is drawn
+    // The fire-tell slots stay idle (before, a 'cutWedge' went there and was dropped for want of `b` / `halfWidth`).
+    expect((vfx as unknown as { warnings: { remaining: number }[] }).warnings.every(w => !w.remaining)).toBe(true);
+  });
   it('lives from its cast tick until the cut lands, then lifts off', () => {
     const { vfx, bus, scene } = harness();
     const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
