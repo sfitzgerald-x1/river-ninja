@@ -57,6 +57,11 @@ const DEG = Math.PI / 180;
 export const LOCAL = {
   /** m/s pushed into the wall while wall-running / sliding / climbing so the contact never flickers. */
   wallPress: 1,
+  /** LIP-SLIDE (the leg 3 slot line's finding): a wall-attached state (wall slide / cling, a climb held down) that asks
+   *  to move DOWN but is held up — not grounded, on ground he cannot stand on (a steep lip under the footprint) — lets go
+   *  after this long (s), and the air / slope rules take him down. Before it a wall slide could rest at zero velocity
+   *  for as long as forward was held into the face. */
+  unstandableRelease: 0.2,
   /** s of a climb leap (speed decays from climbLeapSpeed to climbUpSpeed: ≈ 1.4 m). */
   climbLeapTime: 0.2,
   /** Body top sits this far below the ledge top while hanging. */
@@ -2101,6 +2106,21 @@ export class Motor implements MotorView {
     return this.airMove(k);
   }
 
+  /** LIP-SLIDE: seconds a wall-attached state has been held up from below while not grounded (LOCAL.unstandableRelease). */
+  private heldUpT = 0;
+  /** After an attached state's move: true once a DOWNWARD move (`want`, m this step) was held up — he moved less than a
+   *  quarter of it — while not grounded, for LOCAL.unstandableRelease; resets whenever he moves down or stands. */
+  private heldUpOnUnstandable(y0: number, want: number): boolean {
+    if (want < -1e-4 && !this.grounded && this.pos.y - y0 > want * 0.25) {
+      this.heldUpT += this.ctx.dt;
+      if (this.heldUpT >= LOCAL.unstandableRelease - 1e-9) {
+        this.heldUpT = 0;
+        return true;
+      }
+    } else this.heldUpT = 0;
+    return false;
+  }
+
   private wallSlideStep(k: Ctl): void {
     const { input, d } = k;
     const n = this.attachN;
@@ -2133,12 +2153,20 @@ export class Motor implements MotorView {
     this.vel.y = Math.max(clinging ? -LOCAL.clingSlide : -MOVE.wallSlideSpeed, applyGravity(this.vel.y, this.ctx.dt, false, d.gravityScale));
     this.vel.x = -n.x * LOCAL.wallPress;
     this.vel.z = -n.z * LOCAL.wallPress;
+    const y0 = this.pos.y;
+    const want = this.vel.y * this.ctx.dt;
     this.move(false);
     this.vel.x = this.vel.z = 0;
     if (this.grounded) {
+      this.heldUpT = 0;
       this.land();
       this.setMode('ground');
       return;
+    }
+    // LIP-SLIDE: held up on ground he cannot stand on → let go (the air / slope rules take him down)
+    if (this.heldUpOnUnstandable(y0, want)) {
+      this.leaveWall(n);
+      return this.airMove(k);
     }
     if (toward || clinging) {
       const L = this.ledgeAhead(n);
@@ -2216,6 +2244,8 @@ export class Motor implements MotorView {
     const before = { ...this.pos };
     const round = this.attachSolid?.shape === 'cylinder' ? this.attachSolid : null;
     this.move(false);
+    // LIP-SLIDE: climbing DOWN onto ground he cannot stand on, held up there → let go
+    if (up < 0 && this.heldUpOnUnstandable(before.y, up * dt)) return this.letGo(n, k);
     this.vel.x = right.x * side;
     this.vel.z = right.z * side;
     if (round) {
