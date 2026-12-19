@@ -57,15 +57,21 @@ function standThrough(low: boolean, plain = false, dissolve = 0) {
   const all = [...b.echoes] as B[];
   const swung = new Set<number>();
   let tellSeen = false;
+  let tellTicks = 0;
+  let heavyTicks = 0;
   for (let i = 0; i < 240; i++) {
     // `dissolve` echoes are cut down the first tick they can be hit, before they swing
     for (const e of all.slice(0, dissolve)) if (e.alive() && (e.view().presence ?? 1) >= 0.5) e.receiveHit(makeHit(p, e, { kind: 'swipe', damage: 10, poiseDamage: 0, heavy: false, knockback: 0 }), w.ctx());
     w.step(emptyInput());
     for (const sw of w.events('swipe')) if (all.some((e) => e.id === sw.p.ownerId)) swung.add(sw.p.ownerId as number);
-    if (b.state === 'stepTell') tellSeen = true;
+    if (b.state === 'stepTell') {
+      tellSeen = true;
+      tellTicks++;
+      if ((b.view() as { heavyCut?: boolean }).heavyCut === true) heavyTicks++;
+    }
     if (tellSeen && b.state !== 'stepTell') break;
   }
-  return { echoes, swung: swung.size, his, taken: hp0 - p.hp(), hits: lost, alive: p.alive(), outcome: b.playerOutcome?.kind as string | undefined, exposed: b.exposed() as boolean };
+  return { echoes, tellTicks, heavyTicks, swung: swung.size, his, taken: hp0 - p.hp(), hits: lost, alive: p.alive(), outcome: b.playerOutcome?.kind as string | undefined, exposed: b.exposed() as boolean };
 }
 
 describe("the string's cut (D2) and its guards", () => {
@@ -88,6 +94,8 @@ describe("the string's cut (D2) and its guards", () => {
     console.log(`[stringcut] plain step, player standing: hits ${r.hits.join(' + ')}, his cut ${r.outcome}`);
     expect(r.echoes).toBe(0);
     expect(r.hits).toEqual([2]);
+    expect(r.tellTicks).toBeGreaterThan(0);
+    expect(r.heavyTicks).toBe(0); // (the view) a plain step's tell is never heavy
   });
 
   it('no hit of his costs more than 3 pips anywhere in a fight (the average bot, three seeded fights)', () => {
@@ -128,7 +136,10 @@ describe("the string's cut (D2) and its guards", () => {
       [false, 0, MASTER_AI.stage2.stringCutDamage],
     ] as const) {
       const r = standThrough(low, false, dissolve);
-      rows.push(`${r.echoes} echoes, ${dissolve} dissolved, ${r.swung} swung → his cut carries ${r.his} (${r.outcome}; taken ${r.taken})`);
+      rows.push(`${r.echoes} echoes, ${dissolve} dissolved, ${r.swung} swung → his cut carries ${r.his} (${r.outcome}; taken ${r.taken}); heavyCut on ${r.heavyTicks}/${r.tellTicks} tell ticks`);
+      // (the view) heavyCut on EVERY tick of the tell exactly when the cut carries the string's 3 pips, else on none
+      expect(r.tellTicks).toBeGreaterThan(0);
+      expect(r.heavyTicks).toBe(want === MASTER_AI.stage2.stringCutDamage ? r.tellTicks : 0);
       expect(r.swung, `${dissolve}`).toBe(r.echoes - dissolve);
       expect(r.his, `${dissolve}`).toBe(want);
       expect(r.taken).toBeLessThanOrEqual(4);
