@@ -206,18 +206,27 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const c4 = slotChain(sim, player, { wall: { from: { x: runX, z: GJ.entry.z0 + 0.5 }, to: { x: runX, z: GJ.faces.west.z1 } }, exchanges: 3 });
     expect(c4.firstGround && c4.firstGround.z >= GJ.far.z0 - 1.3, 'across the temple gorge').toBe(true);
     for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
-    const A4 = L.forts.find((f) => /Shogun|hall/i.test(f.name));
+    const A4 = L.forts.find((f) => /Shogun|hall/i.test(f.name)) ?? L.forts[3];
     const door = road4[road4.length - 1];
-    if (A4) {
+    if (A4 && A4.bossSpawnId >= 0) {
       const g4 = mid(wayIn(A4));
       const r2 = driveRoute(sim, player, [xz(player.pos), ...road4.filter((p) => p.z >= GJ.far.z0).map(xz), { x: door.x - 8, z: door.z }, { x: g4.x, z: g4.z - 4 }, { x: g4.x, z: g4.z + 1 }, xz(mid(A4.courtyard))], { legTimeout: 40 });
       console.log(`WALK leg 4 on to the hall's floor: ${r2.legs} legs, failure ${r2.failure}`);
       expect(r2.failure).toBeNull();
     } else {
-      const shut = L.solids.find((q) => q.tag === 'gate-shut' && q.box.min.z > GJ.far.z0)!;
-      const r2 = driveRoute(sim, player, [xz(player.pos), ...road4.filter((p) => p.z >= GJ.far.z0).map(xz), { x: door.x - 8, z: door.z }, { x: mid(shut.box).x, z: shut.box.min.z - 1.5 }], { legTimeout: 40 });
-      console.log(`WALK leg 4 on to the Shogun's SHUT gate (the skeleton head): ${r2.legs} legs, failure ${r2.failure}`);
+      // the skeleton head: the Shogun's hall is a SEAL-ONLY fort — its shut door is `seal[0]` (the world coder); walk to
+      // the door, then try through it: the walk stops there, outside the hall
+      expect(A4, "the Shogun's fort").toBeTruthy();
+      const shut = A4!.seal![0];
+      const s0 = mid(shut);
+      const g4 = mid(A4!.courtyard);
+      const r2 = driveRoute(sim, player, [xz(player.pos), ...road4.filter((p) => p.z >= GJ.far.z0).map(xz), { x: door.x - 8, z: door.z }, { x: s0.x, z: shut.min.z - 1.5 }], { legTimeout: 40 });
+      console.log(`WALK leg 4 on to the Shogun's SHUT door (seal[0], the skeleton head): ${r2.legs} legs, failure ${r2.failure}, at (${player.pos.x.toFixed(1)}, ${player.pos.z.toFixed(1)})`);
       expect(r2.failure).toBeNull();
+      const r3 = driveRoute(sim, player, [xz(player.pos), xz(g4)], { legTimeout: 15 });
+      console.log(`WALK leg 4 through the shut door: failure ${r3.failure}, at (${player.pos.x.toFixed(1)}, ${player.pos.z.toFixed(1)})`);
+      expect(r3.failure, 'stopped at the shut door').not.toBeNull();
+      expect(player.pos.z, 'outside the hall').toBeLessThan(shut.max.z + 0.5);
     }
   });
 
