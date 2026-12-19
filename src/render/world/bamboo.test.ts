@@ -202,6 +202,42 @@ it.each(['dead','absent','vanished','distant'])('forgets the side immediately wh
   expect(stem.transform.elements[4]).toBeLessThan(-.15);
 });
 
+it('loads only leg-four bamboo without splitting the distance batches', () => {
+  const level = makeTestLevel();
+  level.solids=[]; level.zones=[]; level.paths=[];
+  level.backdrop.snow={line:47,full:61};
+  level.decor=([3,4] as const).map((leg,i)=>({id:i,kind:'bamboo',pos:{x:i+1,y:67,z:1},yaw:0,scale:1,seed:i,tag:'cane',leg}));
+  const grove=new Grove(level);
+  const batches=new StemBatches(grove.stems,new T.MeshBasicMaterial(),new T.Vector3(1,1,0));
+  expect(grove.stems.map(s=>s.frost)).toEqual([false,true]);
+  expect(grove.meshes.map(m=>m.name)).toEqual(['bamboo-3-near','bamboo-3-far','bamboo-horizon']);
+  for(const [i,z] of [2,52].entries()) {
+    const eye=new T.Vector3(0,68,z);
+    grove.update(eye); batches.update(eye);
+    const crown=grove.meshes[i], shaft=batches.meshes[i];
+    for(const mesh of [crown,shaft]) {
+      expect(mesh.count).toBe(2);
+      for(let j=0;j<2;j++) {
+        const x=mesh.instanceMatrix.getComponent(j,12);
+        expect(mesh.instanceColor!.getZ(j)).toBe(x>1.5?1:0);
+      }
+    }
+    const {loadedTip,loadedWash,position,color}=crown.geometry.attributes;
+    expect(loadedTip.count).toBe(position.count);
+    expect(loadedWash.count).toBe(color.count);
+    let bowed=0,white=0;
+    for(let j=0;j<position.count;j++) {
+      if(position.getY(j)>loadedTip.getY(j)+.3) bowed++;
+      if(loadedWash.getZ(j)>.7 && color.getZ(j)<.4) white++;
+    }
+    expect(bowed).toBeGreaterThan(0);
+    expect(white).toBeGreaterThan(0);
+  }
+  for(const mesh of [...batches.meshes,...grove.meshes]) {
+    mesh.dispose(); mesh.geometry.dispose(); (mesh.material as T.Material).dispose(); mesh.customDepthMaterial?.dispose();
+  }
+});
+
 it('updates decor-only shaft, crown and caster on a fixed camera without introducing solids', () => {
   const level = makeTestLevel(); level.solids=[]; level.zones=[];
   level.decor=[{id:2,kind:'bamboo',pos:{x:0,y:0,z:0},yaw:.13,scale:1,seed:425,tag:'cane'}];

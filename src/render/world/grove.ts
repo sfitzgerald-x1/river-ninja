@@ -87,6 +87,7 @@ class Stand {
   private near!: T.InstancedMesh;
   private far!: T.InstancedMesh;
   readonly backed=new Set<T.Matrix4>();
+  snow?: Set<T.Matrix4>;
   constructor(readonly kind: Plant, readonly variant: number, readonly slope?: Zone) {}
 
   place(p: Vec3, scale: number, yaw: number) {
@@ -108,6 +109,12 @@ class Stand {
       const name = `${this.kind}-${this.variant}-${near ? 'near' : 'far'}`;
       if (!templates.has(name)) {
         const g=plantGeometry(this.kind,this.variant,near);
+        if (material.defines?.INK_CANE_DRIFT) {
+          const bent = plantGeometry(this.kind, this.variant, near, true);
+          g.setAttribute('loadedTip', bent.attributes.position);
+          g.setAttribute('loadedWash', bent.attributes.color);
+          bent.dispose();
+        }
         // A byte per template vertex, not per tree. Branches and leaves
         // share the material; the UV gutter still selects the bark brush.
         const wash=this.kind==='blossom'?1:this.kind==='maple'?2:0;
@@ -123,6 +130,9 @@ class Stand {
       const geometry = this.slope ? drape(template, clumps, center, this.slope, terrain) : template;
       const mesh = new T.InstancedMesh(geometry, material, this.transforms.length);
       mesh.name = name;
+      if (material.defines?.INK_CANE_DRIFT) {
+        mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(this.transforms.length * 3), 3).setUsage(T.DynamicDrawUsage);
+      }
       mesh.boundingSphere = new T.Sphere();
       if(!geometry.boundingSphere) geometry.computeBoundingSphere();
       mesh.castShadow = near;
@@ -147,6 +157,9 @@ class Stand {
     const d2 = (e[12] - eye.x) ** 2 + (e[13] - eye.y) ** 2 + (e[14] - eye.z) ** 2;
     if(d2 > far * far) return;
     const mesh = d2 <= near * near ? this.near : this.far;
+    // Sight owns green. Blue follows the compacted crown, including when
+    // cold and warm bamboo are visible in the same distance band.
+    if (this.snow) mesh.instanceColor!.setZ(mesh.count, this.snow.has(m) ? 1 : 0);
     pack(mesh,m);
   }
   finish() { this.refresh(this.near); this.refresh(this.far); }
@@ -178,6 +191,7 @@ class Stand {
     sphere.center.set(x0,y0,z0);
     sphere.radius=radius+(small(this.kind) ? .82 : 0);
     mesh.instanceMatrix.needsUpdate = true;
+    if (this.snow) mesh.instanceColor!.needsUpdate = true;
   }
 }
 
@@ -236,7 +250,8 @@ export class Grove {
     sight?.normalize();
     this.horizonDistance=level.chunks?.length ? 190 : 130;
     const terrain = this.terrain = new Heightfield(level.terrain);
-    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, zone?: Zone, hillside = false) => {
+    const winter=!!snowBand(level.backdrop);
+    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, zone?: Zone, hillside = false, snow = false) => {
       // Include the outer blades, not just the root. Cull after drawing
       // placement randomness so nearby cover keeps its original seed.
       // A dry path through a paddy still grants concealment. Its fallback
@@ -283,6 +298,8 @@ export class Grove {
       const matrix = stand.place(p, scale, yaw);
       if(rigid&&rigid.collidable) stand.backed.add(matrix);
       if (kind === 'bamboo' && rigid) {
+        rigid.frost = snow;
+        if (snow) (stand.snow ??= new Set()).add(matrix);
         // Scale the crown independently of trunk radius.
         const top = rigid.box.max.y-p.y;
         const height = T.MathUtils.clamp(top/.85,6,12);
@@ -358,7 +375,8 @@ export class Grove {
           if(d.tag==='bush'||d.tag==='shrub') plantKind='bush';
           else if(d.tag==='fern'||d.tag==='sasa') plantKind=d.tag;
         }
-        plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'));
+        plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'),
+          winter && kind==='bamboo' && d.leg===4);
       }
     }
     // Thickets describe stealth, not extra stems. Leave walkways exactly
@@ -380,18 +398,21 @@ export class Grove {
     if (!this.stands.size) return;
     // Fallback pines and cedars share a brush with grass, but not its shader
     // in a snow level. One owner per stamp; the whole grove retires together.
-    const winter=!!snowBand(level.backdrop);
     const surface=(kind:Plant)=>kind==='bamboo' ? 'bamboo' :
       small(kind) ? winter&&kind==='sasa' ? 'frostedCover' : 'cover' :
       winter && (kind==='pine'||kind==='cedar') ? 'needles' :
       kind==='blossom'||maple(kind) ? 'blossom' : 'green';
     const materials = new Map<ReturnType<typeof surface>, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
+    const loadedCanes = this.stems.some(stem => stem.frost);
     let green:T.Texture|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
       if (!materials.has(key)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
-        if(key==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
+        if(key==='bamboo') {
+          material.defines={...material.defines,INK_CANE_TIPS:1};
+          if (loadedCanes) material.defines.INK_CANE_DRIFT = 1;
+        }
         if(key==='cover'||key==='frostedCover') {
           if(!this.cover) {
             const cover=this.cover=new GroundCover(terrain);

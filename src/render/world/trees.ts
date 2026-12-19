@@ -225,7 +225,7 @@ function cedar(g:Strokes,r:Rng) {
   }
 }
 
-function cane(g: Strokes, r: Rng, rigid: boolean) {
+function cane(g: Strokes, r: Rng, rigid: boolean, snow: boolean) {
   // One tapering leader. The walkable lower storey has no secondary
   // stalks; sprays alternate around the cane, bending under their weight.
   g.stem(new V(0,rigid ? 4.1 : -.45,0), new V(0,8,0), .064, .014, '#485a43');
@@ -237,12 +237,22 @@ function cane(g: Strokes, r: Rng, rigid: boolean) {
     const span=r.range(.68,1.22)*taper;
     const node=new V(0,y,0),tip=radial(a,span,y+r.range(.16,.48));
     const color=r.pick(['#859958','#5b8063','#98a45e','#517568']);
+    const loaded = snow && j % 3 !== 1;
+    if (loaded) tip.y -= (j % 4 === 0 ? .55 : .20) * taper;
     g.stem(node,tip,.016,.004,'#405745',3);
     for(let k=0;k<(g.near?7:3);k++) {
       const from=node.clone().lerp(tip,1-k*.105);
       const b=a+(k%2?1:-1)*g.detail.range(.21,1.41);
       const reach=g.detail.range(.31,.72)*Math.sqrt(taper);
-      g.blade(from,from.clone().add(radial(b,reach,-reach*g.detail.range(.16,.91))),b,g.near?.041:.064,color);
+      const end=from.clone().add(radial(b,reach,-reach*g.detail.range(.16,.91)));
+      // Fold two existing blades over the spray, retaining the same vertex
+      // order and random stream so mixed stands can use a single draw.
+      if (loaded && k < 2) {
+        const size = Math.sqrt(taper);
+        const start = node.clone().lerp(tip, .07 + k * .43);
+        const drop = tip.clone().add(radial(a + .41 * k, (.12 + k * .28) * size, -.13 * k * size));
+        g.blade(start, drop, a + k * .37, (.35 - k * .09) * size, k ? '#cfdeee' : '#f3f9ff');
+      } else g.blade(from,end,b,g.near?.041:.064,color);
     }
   }
 }
@@ -265,12 +275,12 @@ export function horizonCrown(kind: Plant) {
   return g.finish();
 }
 
-export function plantGeometry(kind: Plant, variant: number, near: boolean) {
+export function plantGeometry(kind: Plant, variant: number, near: boolean, snow = false) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
   if (kind === 'pine' || kind === 'blossom' || kind === 'maple' || kind==='summer') pine(g, r, kind !== 'pine', variant === 3, kind);
   else if(kind==='cedar') cedar(g,r);
   else if (kind === 'bamboo') {
-    cane(g, r, variant === 3);
+    cane(g, r, variant === 3, snow);
   }
   else if (kind === 'sasa') {
     // Short jointed culms; opposite sprays of broad, drooping spear tips.

@@ -297,7 +297,9 @@ export class Hamlet extends Forms {
         if(i%3) this.box('#596474',(i-2.55)/6,.761,.502,.12,.19,.018,.12*i);
       }
     } else {
-      for(const x of [-.39,.39]) this.box(beam,x,.29,0,.15,.58,1);
+      // A neighbouring foundation can share the buried porch footing.
+      // Stop the joists just shy of its underside; leave the tread at 1.
+      for(const x of [-.39,.39]) this.box(beam,x,.30,0,.15,.56,1);
       for(let i=0;i<12;i++) this.box(i%3?wood:beam,0,.79,(i-5.5)/12,1,.42,1/12);
     }
     const g=this.geometry().scale(1/w,1/h,1/d);
