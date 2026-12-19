@@ -156,3 +156,89 @@ describe('THE DUEL RADIUS (the boss engaged)', () => {
     expect(Math.min(...rel.slice(1).map((t, k) => t - rel[k]))).toBeLessThan(ARCHER_AI.fortVolleyGap);
   });
 });
+
+/** Archers of fort FORT on the given posts, alerted to a stub player standing at `at`; the stand-in boss far off. */
+function posted(posts: ReturnType<typeof post>[], at0: Vec3, engaged: boolean) {
+  const spawns = posts.map((p, i) => archerSpawn(110 + i, { ...p.pos }, Math.atan2(at0.x - p.pos.x, at0.z - p.pos.z), { groupId: 2, fortId: FORT, watch: [at(at0.x, 1.2, at0.z)] }));
+  const w = arena(spawns, at0, { level: flatLevel(posts.map((p) => solid(p.box))), player: 'stub' });
+  const boss = new FakeBoss();
+  boss.engaged = engaged;
+  w.sim.add(boss as unknown as Actor);
+  w.step();
+  w.alertAll();
+  return { w, boss };
+}
+const relTimes = (w: ReturnType<typeof posted>['w'], from = 0) => w.releases().filter((e) => e.time >= from).map((e) => ({ t: e.time, by: e.p.ownerId as number }));
+
+describe('THE VOLLEY — the turn goes only to a post that can start a draw now (review)', () => {
+  // two posts 14–16 m from the player, a third 33.1 m off: it SEES him (alert sight 34 m) but cannot shoot (maxRange 30)
+  const NEAR = [post(box3(12, 0, -1.5, 15, 6, 1.5)), post(box3(-15, 0, -1.5, -12, 6, 1.5))];
+  const FAR = post(box3(-1.5, 0, 31.6, 1.5, 6, 34.6));
+  it('a post that sees him but is out of range never holds the turn: the two in range alternate every gap (± one draw)', () => {
+    const { w } = posted([...NEAR, FAR], at(0, 0, 0), true);
+    w.run(60);
+    const rel = relTimes(w, 5);
+    const g = rel.slice(1).map((r, k) => r.t - rel[k].t);
+    const far = w.archers[2];
+    console.log(`[volley-review] far post ${far.pos.z.toFixed(1)} m: releases ${rel.length}, gaps ${g.map((x) => x.toFixed(2)).join(' ')}, by ${rel.map((r) => r.by).join(',')}`);
+    expect(rel.some((r) => r.by === far.id)).toBe(false);
+    expect(Math.max(...g)).toBeLessThanOrEqual(ARCHER_AI.fortVolleyGap + 1.0);
+  });
+  it('a post coming into range takes its place by waiting time: it shoots next', () => {
+    const { w } = posted([...NEAR, FAR], at(0, 0, 0), true);
+    w.run(20);
+    const far = w.archers[2];
+    const n0 = w.releases().length;
+    // the player walks 5 m toward the far post: it is now in range, and it has waited longest (never loosed)
+    w.player.pos.z = 5;
+    w.run(15, undefined, () => w.releases().length > n0);
+    expect(w.releases().at(-1)!.p.ownerId).toBe(far.id);
+  });
+});
+
+describe('THE VOLLEY — the engagement edges (review)', () => {
+  it('on the step the boss engages, at most one draw under way survives (the earliest started)', () => {
+    const { w, boss } = posted(POSTS, at(0, 0, -9), false);
+    // the player circles 9 m round the court (as the chase) until two posts are drawing together (no fort limit yet)
+    for (let i = 0; i < Math.round(90 / FIXED_DT) && drawing(w) < 2; i++) {
+      const ang = (i * FIXED_DT * 6) / 9;
+      const p = w.player.pos as Vec3;
+      p.x = Math.sin(ang) * 9;
+      p.z = -Math.cos(ang) * 9;
+      w.step();
+    }
+    expect(drawing(w)).toBeGreaterThanOrEqual(2);
+    const started = w.archers.filter((a) => (a as unknown as { shot: string }).shot === 'draw').map((a) => ({ id: a.id, at: (a as unknown as { drawAt: number }).drawAt }));
+    const earliest = started.reduce((b, x) => (x.at < b.at ? x : b)).id;
+    boss.engaged = true;
+    w.step();
+    expect(drawing(w)).toBe(1);
+    expect(w.archers.find((a) => (a as unknown as { shot: string }).shot === 'draw')!.id).toBe(earliest);
+    expect(w.archers.reduce((n, a) => n + a.aborts.volley, 0)).toBe(started.length - 1);
+  });
+  it('after he disengages (or dies, or resets) the next engagement starts clean: no wait on the old fight', () => {
+    const { w, boss } = posted(POSTS, at(0, 0, -9), true);
+    w.run(20, undefined, () => w.releases().length > 0);
+    const t0 = w.releases()[0].time;
+    boss.engaged = false;
+    w.step();
+    boss.engaged = true;
+    // a draw starts well before the old fight's gap would have allowed one (its last release + fortVolleyGap)
+    const d0 = w.events('enemyTelegraph', (p) => p.kind === 'shoot').length;
+    w.run(ARCHER_AI.fortVolleyGap, undefined, () => w.events('enemyTelegraph', (p) => p.kind === 'shoot').length > d0);
+    const next = w.events('enemyTelegraph', (p) => p.kind === 'shoot').at(-1)!.time;
+    expect(next).toBeLessThan(t0 + ARCHER_AI.fortVolleyGap);
+  });
+  it('a reset mid-draw: the draw under way runs on as on main (the record is cleared), and the next fight starts clean', () => {
+    const { w, boss } = posted(POSTS, at(0, 0, -9), true);
+    w.run(20, undefined, () => drawing(w) > 0);
+    const n0 = w.releases().length;
+    boss.engaged = false; // his reset
+    w.run(3);
+    expect(w.releases().length).toBeGreaterThan(n0); // the draw under way was loosed
+    boss.engaged = true;
+    const d0 = w.events('enemyTelegraph', (p) => p.kind === 'shoot').length;
+    w.run(ARCHER_AI.fortVolleyGap + 3, undefined, () => w.events('enemyTelegraph', (p) => p.kind === 'shoot').length > d0);
+    expect(w.events('enemyTelegraph', (p) => p.kind === 'shoot').length).toBeGreaterThan(d0);
+  });
+});
