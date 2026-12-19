@@ -5,11 +5,12 @@ import { describe, expect, it } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
+import { deliverHit, makeHit } from '../shared/damage';
 import { FREE, type MotorDirective, type PlayerCombatModule } from '../shared/player';
 import { MOVE } from '../shared/tuning';
 import { alleyWalls, flatLevel, kicksOf, singleWall, sloppyKick } from './kickkit';
 import { LOCAL } from './motor';
-import { rig, type InputSpec, type Rig } from './testkit';
+import { inp, rig, type InputSpec, type Rig } from './testkit';
 
 const MEASURE = !!(globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE;
 const P = (id: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, extra: Partial<Solid> = {}): Solid => ({ id, box: box3(x0, y0, z0, x1, y1, z1), material: 'plaster' as Solid['material'], ...extra });
@@ -48,7 +49,7 @@ describe('B1: the reviewer\u2019s own fixtures (exact ticks)', () => {
 });
 
 // ================================================================================================= the widened search
-type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid; flicker?: Solid; noLanding?: boolean; phase?: boolean; pit?: number };
+type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid; flicker?: Solid; noLanding?: boolean; phase?: boolean; airSteps?: boolean; pit?: number; base?: string; k?: number };
 const GEOS: Geo[] = [
   { name: 'single wall', solids: (h) => [P(5201, -25, -1, 20, 25, h, 23)], never: 7.5 },
   { name: 'inside corner (90°)', solids: (h) => [P(5211, -25, -1, 20, 25, h, 23), P(5212, -4, -1, -10, -2, h, 20)], never: 7.5 },
@@ -75,6 +76,16 @@ const GEOS: Geo[] = [
   // coyote take-off off that edge with the late double jump / dash (the long-jump technique) into the face
   { name: 'deck edge, 4 m pit, single wall', solids: (h) => [P(5351, -25, -4, -30, 25, 0, 16), P(5352, -25, -4, 20, 25, h, 23)], never: 7.5, pit: 3 },
   { name: 'deck edge, 1.5 m pit, 3 m alley', solids: (h) => [P(5361, -6, -4, -30, 6, 0, 18.5), ...alleyWalls(3, h).map((s, k) => ({ ...s, id: 5362 + k, box: { min: { ...s.box.min, y: -4, z: 20 }, max: { ...s.box.max, z: 90 } } }))], never: 7.5, pit: 3 },
+  // v5.1: TWO free Phase steps in the air (ABILITY.phase.airSteps), each in any direction, at random moments of the
+  // airtime (the motor's lockout and per-airtime count apply) — a step never adds height
+  { name: 'single wall with two air steps', solids: (h) => [P(5371, -25, -1, 20, 25, h, 23)], never: 7.5, phase: true, airSteps: true },
+  { name: 'alley 3 m with two air steps', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5372 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, phase: true, airSteps: true },
+  { name: 'inside corner with two air steps', solids: (h) => [P(5375, -25, -1, 20, 25, h, 23), P(5376, -4, -1, -10, -2, h, 20)], never: 7.5, phase: true, airSteps: true },
+  { name: 'deck edge, 4 m pit, single wall, two air steps', solids: (h) => [P(5377, -25, -4, -30, 25, 0, 16), P(5378, -25, -4, 20, 25, h, 23)], never: 7.5, pit: 3, phase: true, airSteps: true },
+  // v5.2 (review B1): EVERY wall / corner / U / shaft / alley fixture with air steps, under five request policies drawn
+  // per trial (random moments; EVERY tick; the tick of every jump press; the tick after every wall kick; the first free-
+  // air tick after leaving a mantle / hang / climb / wall) — the motor refuses all but what its rules allow
+  ...(['inside corner (90°)', 'three walls (3 m U)', 'four-sided shaft (3 × 3 m)', 'alley 2.5 m', 'alley 4 m', 'alley 5 m', 'eaved wall (0.6 m eave)'] as const).map((n, k): Geo => ({ name: `${n} with air steps (v5.2)`, solids: (h: number) => [] as Solid[], never: 7.5, phase: true, airSteps: true, base: n, k }) as Geo),
   { name: 'alley 3 m with a moving facing wall', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5260 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, moving: true },
 ];
 
@@ -85,7 +96,8 @@ const GEOS: Geo[] = [
  */
 function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: number } {
   const rng = new Rng(seed);
-  const solids = g.solids(h);
+  // (v5.2 air-step variants stand on a base geometry's solids, renumbered)
+  const solids = g.base ? GEOS.find((b) => b.name === g.base)!.solids(h).map((s, i) => ({ ...s, id: 5400 + (g.k ?? 0) * 10 + i })) : g.solids(h);
   const moving = g.moving ? solids.pop()! : null;
   let vanish = g.vanish ?? null;
   let flick: 'before' | 'during' | 'after' = 'before';
@@ -124,12 +136,57 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   const coyote = Math.round(rng.range(0, 5));
   // (edge geometries: half the trials run to the edge and take off ONLY by the coyote jump)
   const edgeOnly = g.pit ? rng.next() < 0.5 : false;
+  // (v5.1: the second air step, drawn last so the earlier geometries' trials are unchanged)
+  const phaseAt2 = g.airSteps ? phaseAt + Math.round(rng.range(20, 100)) : -1;
+  const phaseYaw2 = g.airSteps ? rng.range(-Math.PI, Math.PI) : 0;
+  // (v5.2: the request policy — drawn last; the v5.1 air-step geometries keep their trials under 'random')
+  // (v5.3: 'hitMantle' — an enemy slash (knockback 7, a random direction) a random 0–20 ticks into a mantle, then a
+  //  step + Space on the first free-air tick after the hurt)
+  const POLICIES = ['random', 'every', 'withJump', 'afterKick', 'leaveAttached', 'hitMantle'] as const;
+  const policy = g.base ? POLICIES[Math.floor(rng.next() * POLICIES.length)] : 'random';
+  const hitDelay = Math.round(rng.range(0, 20));
+  const hitYaw = rng.range(-Math.PI, Math.PI);
+  let mantleAt = -1;
+  let hitDone = false;
+  let freeAfterHit = false;
+  let hitJump = -1;
+  let kickedAt = -2;
+  let prevMode = '';
   let maxY = 0;
   let contactAt = -1;
   let djDone = false;
   for (let i = 0; i < 420; i++) {
     for (const t of turns) if (t.at === i) yaw = t.yaw;
     if (i === phaseAt) phaseReq = { x: Math.sin(phaseYaw), z: Math.cos(phaseYaw) }; // (v4.1: the motor's phaseStep, every direction)
+    if (i === phaseAt2) phaseReq = { x: Math.sin(phaseYaw2), z: Math.cos(phaseYaw2) };
+    if (g.base && policy !== 'random') {
+      const mm = r.p.motor.mode;
+      const fire =
+        policy === 'every' ? i >= jumpAt :
+        policy === 'afterKick' ? i === kickedAt + 1 :
+        policy === 'leaveAttached' ? mm === 'air' && ['mantle', 'ledgeHang', 'climb', 'wallRun', 'wallSlide'].includes(prevMode) :
+        policy === 'hitMantle' ? hitDone && !freeAfterHit && mm === 'air' && prevMode === 'hurt' :
+        false; // ('withJump' is set below, on the press tick)
+      if (policy === 'hitMantle') {
+        if (mm === 'mantle' && prevMode !== 'mantle') mantleAt = i;
+        if (!hitDone && mm === 'mantle' && mantleAt >= 0 && i - mantleAt === hitDelay) {
+          hitDone = true;
+          HIT_STATS.hits++;
+          const a = { id: 19, pos: { x: r.p.pos.x - Math.sin(hitYaw), y: r.p.pos.y, z: r.p.pos.z - Math.cos(hitYaw) } };
+          deliverHit(r.sim.context(inp({}), 1 / 60), r.p, makeHit(a as never, r.p, { kind: 'enemySlash', knockback: 7, damage: 1 }));
+        }
+        if (fire) {
+          HIT_STATS.freeSteps++;
+          freeAfterHit = true;
+          hitJump = i;
+        }
+      }
+      if (fire) {
+        const a = rng.range(-Math.PI, Math.PI);
+        phaseReq = { x: Math.sin(a), z: Math.cos(a) };
+      }
+      prevMode = mm;
+    }
     if (vanish) {
       if (r.p.motor.mode === 'mantle') vanish = null;
       r.sim.physics.setDynamicSolids(vanish ? [vanish] : []);
@@ -159,6 +216,12 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
     const down: Action[] = [...base];
     const pressed: Action[] = [];
     if (press) pressed.push('jump');
+    if (press && onWall) kickedAt = i;
+    if (hitJump === i) press = true; // (Space with the step)
+    if (press && g.base && policy === 'withJump') {
+      const a = rng.range(-Math.PI, Math.PI);
+      phaseReq = { x: Math.sin(a), z: Math.cos(a) };
+    }
     if (press || (!m.grounded && r.p.vel.y > 0)) down.push('jump');
     if (i === dashAt) {
       pressed.push('dodge');
@@ -173,6 +236,8 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   return { top: false, maxY };
 }
 
+/** (MEASURE) how often the 'hitMantle' policy actually hit a mantle and then stepped from free air. */
+const HIT_STATS = { hits: 0, freeSteps: 0 };
 describe('budget search (widened)', () => {
   it('always-on subset: 20 seeds per geometry at 7.5 m never top', () => {
     for (const g of GEOS) for (let seed = 1; seed <= 20; seed++) expect(trickster(g, g.never, seed * 7907 + g.name.length).top, `${g.name} seed ${seed}`).toBe(false);
@@ -194,7 +259,7 @@ describe('budget search (widened)', () => {
       }
       rows.push(`${g.name}: tallest edge topped ${tallest ? `${tallest} m` : 'none of 6.5 / 7 / 7.5'} · max feet ${maxY.toFixed(2)} m`);
     }
-    console.info(`widened budget search (1,500 per geometry × height):\n  ${rows.join('\n  ')}`);
+    console.info(`widened budget search (1,500 per geometry × height):\n  ${rows.join('\n  ')}\n  hitMantle policy: ${HIT_STATS.hits} hits during a mantle, ${HIT_STATS.freeSteps} free-air steps + Space after the hurt`);
   }, 3_600_000);
 });
 
