@@ -3159,10 +3159,10 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   deblade(tc, info, reliefFeatures(info).ribExempt, [river]);
   lastFaceFill(tc, info, reliefFeatures(info).inFeature);
   fillPits(tc, [river]);
-  // THE EMPRESS's COURT HAS NO WAY ROUND (the lead, from the user: "right now I can just run around it"; the journey only)
-  empressRims(tc, layout);
   // the Ronin's entrance gate swings clear of the ground (the journey only; the structures coder's 7fd5883)
   gateSweepFlat(tc, layout);
+  // THE EMPRESS's COURT HAS NO WAY ROUND (the lead, from the user: "right now I can just run around it"; the journey only)
+  empressRims(tc, layout);
   // (the journey's leg 2: every fall's plunge reach starts clear of the sheet — the base layout's falls keep the pools
   // the real-motor falls test proved)
   const jBand = journeyBand(layout);
@@ -7272,7 +7272,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (the slot gorge's rim corners stand over two low sides at once — the bench and the pit — as a line's corners do)
   // (the Empress's rims: sheer behind her court — the journey only)
   if (journeyOf(L)) for (const r of EMPRESS_RIMS.rects) list.push({ kind: 'cliff', name: "the Empress's rim (sheer)", rect: { x0: r.x0 - 2, z0: r.z0 - 2, x1: r.x1 + 2, z1: r.z1 + 2 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the Empress's rim|^the temple (gorge|hill)/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the Empress's rim/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }

@@ -28,7 +28,7 @@ const T = { timeout: 3_600_000 };
 const ARENAS = ['A2', 'A3', 'A4'] as const;
 /** The legs' sections reach the level with the world coder's HEAD 1 (a555253: an extension's sections appended): flip when
  *  HEAD 1 is merged into this branch — the two tests it gates then run (until then they say TODO, never skipped silently). */
-const SECTIONS_ON_LEVEL = false;
+const SECTIONS_ON_LEVEL = true; // (the world coder's a555253: the assembly appends the legs' sections)
 /** A fort's way in: its gate, its first entrance, or — a SEAL-ONLY fort (the world coder's closed arena: no gate, no
  *  entrances, its shut entrance and exit seal in `Fort.seal`) — its shut entrance, `seal[0]`. */
 const wayIn = (f: { gate?: Box3; entrances: Box3[]; seal?: Box3[] }): Box3 => f.gate ?? f.entrances[0] ?? f.seal![0];
@@ -36,8 +36,8 @@ const mid = (b: Box3): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.ma
 const xz = (p: { x: number; z: number }) => ({ x: p.x, z: p.z });
 
 /** The journey with all four arenas and a debug start applied the game's way (before the player and the gates). */
-function journey(params: string): { L: Level; sim: Sim; player: Player; gates: GameEvents['gate'][]; shrines: number[]; engaged: GameEvents['bossEngaged'][] } {
-  const L = buildJourney(1, { arenas: [...ARENAS] });
+function journey(params: string, arenas: readonly string[] = ARENAS): { L: Level; sim: Sim; player: Player; gates: GameEvents['gate'][]; shrines: number[]; engaged: GameEvents['bossEngaged'][] } {
+  const L = buildJourney(1, { arenas: [...arenas] });
   const probe = new PhysicsWorld(L);
   const sec = resolveDebugStart(new URLSearchParams(params), L, { terrainHeight: (x, z) => probe.terrain.height(x, z), groundHeight: (x, z, y) => probe.groundHeight(x, z, y) });
   expect(sec, params).not.toBeNull();
@@ -189,7 +189,11 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     for (const q of got) expect(q.skip, q.id).toBe(3);
   });
 
-  (SECTIONS_ON_LEVEL ? it : it.todo)("leg 4 from its own debug start (?at=leg4-forest&skip=3): the forest, the village, the climb, the temple gorge, to the Shogun's door (his hall on the full head; its shut gate on the skeleton head)", T, () => {
+  (SECTIONS_ON_LEVEL ? it : it.todo)("leg 4 from its own debug start (?at=leg4-forest&skip=3): the forest, the village, the climb, the temple gorge, to the Shogun's door (his hall on the full head; its shut gate on the skeleton head)", T, (ctx) => {
+    if (!JOURNEY_PARTS.get(buildJourney(1, { arenas: [...ARENAS] }))!.legs[2]) {
+      console.log('WALK leg 4 from leg4-forest: journeyLeg4 is NOT APPLIED on this base (the skeleton head applies it)');
+      return ctx.skip();
+    }
     const J = journey('at=leg4-forest&skip=3');
     const { L, sim, player } = J;
     const P = JOURNEY_PARTS.get(L)!;
@@ -217,8 +221,12 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     }
   });
 
-  (SECTIONS_ON_LEVEL ? it : it.todo)("every leg-4 section resolves as the game's debug start (?at=<id>): leg4-forest, -village, -climb, -forecourt, -gorge, skipping min(3, forts) forts", () => {
+  (SECTIONS_ON_LEVEL ? it : it.todo)("every leg-4 section resolves as the game's debug start (?at=<id>): leg4-forest, -village, -climb, -forecourt, -gorge, skipping min(3, forts) forts", T, (ctx) => {
     const L = buildJourney(1, { arenas: [...ARENAS] });
+    if (!JOURNEY_PARTS.get(L)!.legs[2]) {
+      console.log('WALK leg 4 sections on the level: journeyLeg4 is NOT APPLIED on this base (the skeleton head applies it)');
+      return ctx.skip();
+    }
     const probe = new PhysicsWorld(L);
     for (const id of ['leg4-forest', 'leg4-village', 'leg4-climb', 'leg4-forecourt', 'leg4-gorge']) {
       const sec = resolveDebugStart(new URLSearchParams(`at=${id}`), L, { terrainHeight: (x, z) => probe.terrain.height(x, z), groundHeight: (x, z, y) => probe.groundHeight(x, z, y) });
@@ -239,8 +247,11 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     expect(player.pos.z, 'not past the exit seal').toBeLessThan(seal!.max.z + 0.5);
   });
 
-  it("`skip=2` (at=boss3): the walk stops at the Ronin's SHUT entrance when his court is a closed shell (a seal-only fort)", T, (ctx) => {
-    const J = journey('at=boss3&skip=2');
+  it("`skip=2` (raw coordinates before his gate): the walk stops at the Ronin's SHUT entrance when his court is a closed shell (a seal-only fort)", T, (ctx) => {
+    // (the journey with only A1 and A2 live: the world coder's assembly seals the first arena not built live — A3)
+    // (raw coordinates on the terrace before his gate, skip 2: a seal-only fort has no gate or entrance, so the game's
+    // `boss3` / `arena3` starts do not exist for it — src/game/debugStart.ts derives them from gate ?? entrances[0])
+    const J = journey('at=41,484&skip=2', ['A2']);
     const { L, sim, player } = J;
     const A3 = L.forts[2];
     if (!A3 || A3.bossSpawnId >= 0) {
@@ -270,9 +281,35 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     console.log(`WALK sections' skips: ${P.legs.map((leg) => leg.sections.map((q) => `${q.id}:${q.skip}`).join(' ')).join(' | ')}`);
   });
 
-  it.todo("the legs' debug starts ON THE LEVEL (?at=leg4-climb …): the assembly replaces `level.sections` after the legs (src/world/ascent/build.ts ascentSections) — the world coder's fix (append the legs' sections) is queued");
+  it("the legs' debug starts ON THE LEVEL: every section journeyLeg2/3/4 hands over resolves as the game's debug start (?at=<id>) and skips its forts", T, () => {
+    const L = buildJourney(1, { arenas: [...ARENAS] });
+    const P = JOURNEY_PARTS.get(L)!;
+    const probe = new PhysicsWorld(L);
+    const ids = P.legs.flatMap((leg) => leg.sections.map((q) => ({ id: q.id, skip: q.skip ?? 0 })));
+    expect(ids.length).toBeGreaterThan(0);
+    for (const { id, skip } of ids) {
+      expect(L.sections?.some((q) => q.id === id), `${id} on the level`).toBe(true);
+      const sec = resolveDebugStart(new URLSearchParams(`at=${id}`), L, { terrainHeight: (x, z) => probe.terrain.height(x, z), groundHeight: (x, z, y) => probe.groundHeight(x, z, y) });
+      expect(sec, id).not.toBeNull();
+      expect(sec!.fortsBefore, id).toBe(Math.min(skip, L.forts.length));
+    }
+    console.log(`WALK the legs' sections on the level: ${ids.map((q) => `${q.id}:${q.skip}`).join(' ')}`);
+  });
 
-  it.todo('the same walk WITH the garrisons, `skip=4` dropping each skipped fort\'s whole garrison (#330 — on main, not on this base: needs the world coder\'s merge of main into the head)');
+  it("`skip=4` drops every skipped fort's WHOLE garrison (#330): no enemy of a fort's groups is spawned, the legs' squads stay", T, () => {
+    const L = buildJourney(1, { arenas: [...ARENAS] });
+    const before = L.spawns.enemies.length;
+    const fortGroups = new Set(L.spawns.enemies.filter((e) => L.forts.some((f) => f.bounds.min.x <= e.pos.x && e.pos.x <= f.bounds.max.x && f.bounds.min.z <= e.pos.z && e.pos.z <= f.bounds.max.z)).map((e) => e.groupId));
+    const legsBefore = L.spawns.enemies.filter((e) => e.leg !== undefined && !fortGroups.has(e.groupId)).length;
+    const probe = new PhysicsWorld(L);
+    applyDebugStart(L, resolveDebugStart(new URLSearchParams('at=start&skip=4'), L, { terrainHeight: (x, z) => probe.terrain.height(x, z), groundHeight: (x, z, y) => probe.groundHeight(x, z, y) })!);
+    const left = L.spawns.enemies.filter((e) => fortGroups.has(e.groupId));
+    console.log(`WALK skip=4 garrisons: ${before} enemies → ${L.spawns.enemies.length}; fort groups ${[...fortGroups].join(',')}: ${left.length} left; the legs' squads ${legsBefore} → ${L.spawns.enemies.filter((e) => e.leg !== undefined && !fortGroups.has(e.groupId)).length}`);
+    expect(left).toEqual([]);
+    expect(L.spawns.enemies.filter((e) => e.leg !== undefined && !fortGroups.has(e.groupId)).length).toBe(legsBefore);
+  });
+
+  it.todo("the walk with the legs' squads LIVE (the forest's ambushes, the hamlet, the waystation, the landing): needs a fighting bot — the boss coder's average bot walks them per leg (seeds 1–20), not driveRoute");
 
   it('`skip=2` still seals the Ronin\'s court when he engages (the real GateController)', T, () => {
     const J = journey('at=boss3&skip=2');
