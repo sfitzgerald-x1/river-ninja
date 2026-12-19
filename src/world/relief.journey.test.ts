@@ -13,6 +13,7 @@ import {
   containmentReport,
   fallView,
   journeyOf,
+  legBudgetProblems,
   padErrors,
   pathGrades,
   reliefFeatures,
@@ -52,6 +53,8 @@ describe('the journey: leg 2', () => {
       const hf = new Heightfield(lv.terrain);
       const W = new PhysicsWorld(lv);
       const feats = reliefFeatures(p.info);
+      // the perf worker's per-leg budget (LEG_BUDGET)
+      expect(legBudgetProblems(lv), 'the per-leg budget').toEqual([]);
       expect(sheerFaces(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
       expect(terrainRibs(lv, feats.ribExempt).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
       const isSlope = (d: { tag?: string }) => (d.tag ?? '').split(' ').includes('slope');

@@ -6845,8 +6845,15 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
   // reach by that measure is seen)
   const RAD = AIR_REACH_MAX_MIRROR + 2 + cs * Math.SQRT2;
   const AR = Math.ceil(RAD / cs);
+  // each disk offset with its safe rise precomputed (safeRise(edgeGap) is a pure function of the offset; computing it
+  // per launch cell × offset rebuilt the air table's rows every call — most of this pass's time)
   const disk: [number, number, number][] = [];
-  for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= RAD) disk.push([dr, dc, Math.hypot(dr, dc) * cs]);
+  for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= RAD) disk.push([dr, dc, safeRise(edgeGap(dr, dc, cs))]);
+  // a coarse index of the far side's cells (BLK × BLK vertex blocks): a launch cell whose disk touches no block holding
+  // a far cell has no pair, so its disk scan is skipped (the same caps: only empty scans are skipped)
+  const BLK = 8;
+  const BC = Math.ceil(C / BLK);
+  const BR = Math.ceil(R / BLK);
   let lowered = 0;
   const cut = new Uint8Array(N);
   const declared = reliefFeatures(info).list.filter((f) => f.name !== 'a stair cut' && !f.name.startsWith('the escarpment')).map((f) => f.rect);
@@ -6869,6 +6876,16 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
       any = true;
     }
     if (!any && !solidsHere.length) continue;
+    const farBlock = new Uint8Array(BC * BR);
+    for (let i = 0; i < N; i++) if (far[i]) farBlock[Math.floor(Math.floor(i / C) / BLK) * BC + Math.floor((i % C) / BLK)] = 1;
+    const nearFar = (r: number, c: number): boolean => {
+      const b0 = Math.max(0, Math.floor((r - AR) / BLK));
+      const b1 = Math.min(BR - 1, Math.floor((r + AR) / BLK));
+      const a0 = Math.max(0, Math.floor((c - AR) / BLK));
+      const a1 = Math.min(BC - 1, Math.floor((c + AR) / BLK));
+      for (let br = b0; br <= b1; br++) for (let bc = a0; bc <= a1; bc++) if (farBlock[br * BC + bc]) return true;
+      return false;
+    };
     // (the launch cells: the low side's ground a walker reaches from its paths and pads — never a crest above a slide
     // band, which nobody stands on — the reach flood then judges the rest, jumps included)
     const walk = new Uint8Array(N);
@@ -6911,14 +6928,15 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
       const z = tc.vz(r);
       if (info.pathD[i] <= PATH_SHOULDER + 0.5 || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1) || wet(x, z)) continue;
       let cap = Infinity;
-      for (const [dr, dc] of disk) {
-        const rr = r + dr;
-        const cc = c + dc;
-        if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
-        const j = rr * C + cc;
-        if (!far[j]) continue;
-        cap = Math.min(cap, H[j] - safeRise(edgeGap(dr, dc, cs)));
-      }
+      if (any && nearFar(r, c))
+        for (const [dr, dc, rise] of disk) {
+          const rr = r + dr;
+          const cc = c + dc;
+          if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+          const j = rr * C + cc;
+          if (!far[j]) continue;
+          cap = Math.min(cap, H[j] - rise);
+        }
       // (the solids beyond the line: edge to edge — the launch cell's far edge to the solid's nearest point)
       for (const so of solidsHere) {
         const R0 = so.rect;
@@ -7781,6 +7799,42 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
     const d = info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)];
     return d <= 12 ? 1 : d >= 40 ? 0.25 : 1 - (0.75 * (d - 12)) / 28;
   };
+}
+
+/**
+ * THE PER-LEG BUDGET (the perf worker's measurement on the journey layout, brief c25a3fcf, via the lead): per-frame cost
+ * follows bamboo canes and, less, tree trunks; grass, ferns, shrubs, rocks and reeds are close to free. Per leg and for
+ * the whole map.
+ */
+export const LEG_BUDGET = {
+  leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
+  map: { decor: 22000, canes: 6000, solids: 3500, zones: 500 },
+} as const;
+
+/** The budget's breaches (empty when every leg and the map fit). Trees: maple, pine, blossom (not shrub-tagged scrub). */
+export function legBudgetProblems(level: Level): string[] {
+  const out: string[] = [];
+  const per = new Map<number, { decor: number; canes: number; trees: number; solids: number; zones: number }>();
+  const g = (leg: number | undefined) => {
+    if (leg === undefined) return null;
+    if (!per.has(leg)) per.set(leg, { decor: 0, canes: 0, trees: 0, solids: 0, zones: 0 });
+    return per.get(leg)!;
+  };
+  for (const d of level.decor) {
+    const e = g(d.leg);
+    if (!e) continue;
+    e.decor++;
+    if (d.kind === 'bamboo') e.canes++;
+    else if ((d.kind === 'maple' || d.kind === 'pine' || d.kind === 'blossom') && d.tag !== 'shrub') e.trees++;
+  }
+  for (const s of level.solids) { const e = g(s.leg); if (e) e.solids++; }
+  for (const z of level.zones) { const e = g(z.leg); if (e) e.zones++; }
+  for (const [leg, e] of [...per].sort((a, c) => a[0] - c[0]))
+    for (const k of ['decor', 'canes', 'trees', 'solids', 'zones'] as const)
+      if (e[k] > LEG_BUDGET.leg[k]) out.push(`leg ${leg}: ${e[k]} ${k} (≤ ${LEG_BUDGET.leg[k]})`);
+  const mapN = { decor: level.decor.length, canes: level.decor.filter((d) => d.kind === 'bamboo').length, solids: level.solids.length, zones: level.zones.length };
+  for (const k of ['decor', 'canes', 'solids', 'zones'] as const) if (mapN[k] > LEG_BUDGET.map[k]) out.push(`the map: ${mapN[k]} ${k} (≤ ${LEG_BUDGET.map[k]})`);
+  return out;
 }
 
 /** Shapes the fort's ground (only where the A1 camp is). Returns the vertices changed. */
