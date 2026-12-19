@@ -2370,7 +2370,7 @@ export const CUT_WALL_GROUP = 9101;
 export type AscentFall = Fall & { boundary?: boolean };
 
 /** Split a course record at its falls (see `AscentWater.reaches`). */
-function splitAtFalls(river: River, fallAfter: Set<number>, sheetClear: (lip: { x: number; y: number }) => boolean = () => false): { reaches: River[]; falls: AscentFall[] } {
+function splitAtFalls(river: River, fallAfter: Set<number>, sheetClear: (lip: { x: number; y: number }) => boolean = () => false, grid?: { originX: number; originZ: number; cellSize: number }): { reaches: River[]; falls: AscentFall[] } {
   const reaches: River[] = [];
   const falls: AscentFall[] = [];
   const P = river.points;
@@ -2378,16 +2378,27 @@ function splitAtFalls(river: River, fallAfter: Set<number>, sheetClear: (lip: { 
   const push = (k: number) => {
     cur.pts.push(P[k]);
     cur.w.push(river.widths[k]);
-    cur.s.push(river.surfaceY[k]);
+    cur.s.push(flatNext !== null ? Math.min(flatNext, river.surfaceY[k] + 0) : river.surfaceY[k]);
+    if (flatNext !== null) cur.s[cur.s.length - 1] = flatNext;
+    flatNext = null;
   };
   const close = () => {
     if (cur.pts.length >= 2) reaches.push({ points: cur.pts, widths: cur.w, surfaceY: cur.s, flow: river.flow });
     cur = { pts: [], w: [], s: [] };
   };
-  let startAt: { k: number; pt: { x: number; y: number }; s: number; w: number } | null = null;
+  let startAt: { k: number; pt: { x: number; y: number }; s: number; w: number; pre?: { x: number; y: number } } | null = null;
+  // (a pool reach given a first point below its sheet stays flat to its next course point: the bend at its old start
+  // stood as kerbs on the water a runner meets)
+  let flatNext: number | null = null;
   for (let k = 0; k < P.length; k++) {
     if (startAt && k <= startAt.k) {
       if (k === startAt.k) {
+        if (startAt.pre) {
+          cur.pts.push(startAt.pre);
+          cur.w.push(startAt.w);
+          cur.s.push(startAt.s);
+          flatNext = startAt.s;
+        }
         cur.pts.push(startAt.pt);
         cur.w.push(startAt.w);
         cur.s.push(startAt.s);
@@ -2415,10 +2426,47 @@ function splitAtFalls(river: River, fallAfter: Set<number>, sheetClear: (lip: { 
       cur.w.pop();
       cur.s.pop();
     }
-    cur.pts.push({ x: P[k].x - dx * back, y: P[k].y - dz * back });
-    cur.w.push(river.widths[k]);
-    cur.s.push(river.surfaceY[k]);
-    close();
+    // THE LIP ON THE GRID (the user: "the waterfall sits a bit off of the cliff … the water stream isnt levitating"): the
+    // terrain breaks only between its 2 m vertex rows, so a lip line across the grid's diagonal can never carry a sheer
+    // face under the curtain — the face stood 3 m behind it to 0.9 m in front. The curtain's line is put ON a vertex
+    // row (or column): across the fall's own direction snapped to the nearer grid axis, at the first row at or past the
+    // upper water's round tip; the upper reach ends so its round cap stops 0.1 m short of that line (its centre straight
+    // back along the line's normal from the lip's centre); `lipShelf` then carries the bed out to the line and drops the
+    // face at it
+    let end = { x: P[k].x - dx * back, y: P[k].y - dz * back };
+    let snapped: { lip: { x: number; z: number }; dir: { x: number; z: number } } | null = null;
+    if (grid) {
+      const fx0 = P[k + 1].x - P[k].x;
+      const fz0 = P[k + 1].y - P[k].y;
+      const fl0 = Math.hypot(fx0, fz0);
+      const fdx0 = fl0 >= 1 ? fx0 / fl0 : dx;
+      const fdz0 = fl0 >= 1 ? fz0 / fl0 : dz;
+      const zAxis = Math.abs(fdz0) >= Math.abs(fdx0);
+      const sd = Math.sign(zAxis ? fdz0 : fdx0) || 1;
+      const ax = zAxis ? { x: 0, z: sd } : { x: sd, z: 0 };
+      const o = zAxis ? grid.originZ : grid.originX;
+      const c = zAxis ? P[k].y : P[k].x;
+      let row = o + Math.round((c - o) / grid.cellSize) * grid.cellSize;
+      // (of the two rows at the lip, the one whose plumb foot lies nearer where the plunge reach starts — the structures
+      // coder's validator wants the foot within that reach's half-width + 1 m; a course that turns at its foot)
+      {
+        const tr = Math.min(2.4, Math.max(0.5, fl0));
+        const S = P[k + 1];
+        const footD = (rw: number) => (zAxis ? Math.hypot(P[k].x - S.x, rw + sd * tr - S.y) : Math.hypot(rw + sd * tr - S.x, P[k].y - S.y));
+        const alt = row + sd * grid.cellSize;
+        if (footD(alt) + 1.5 < footD(row) && Math.abs(alt - c) < grid.cellSize + 1e-6) row = alt;
+      }
+      const cosA = dx * ax.x + dz * ax.z;
+      if (cosA > 0.5) {
+        // (the reach stays straight on its course — a bend at its end stood as kerbs on the water a runner meets — and
+        // ends where its round cap stops 0.1 m short of the line; the curtain is centred where that stream meets the
+        // line: the cap's farthest point along the axis lies on the end's own axis line)
+        const endA = (zAxis ? end.y : end.x) * sd;
+        const e = (row * sd - hw - 0.1 - endA) / cosA;
+        end = { x: end.x + dx * e, y: end.y + dz * e };
+        snapped = { lip: zAxis ? { x: end.x, z: row } : { x: row, z: end.y }, dir: ax };
+      }
+    }
     // the next reach starts in the plunge pool ≥ 2 m out from the foot (its round cap reaches back to the face; a centre
     // point at the foot would sit on the face's lowest vertices)
     const fx = P[k + 1].x;
@@ -2439,12 +2487,46 @@ function splitAtFalls(river: River, fallAfter: Set<number>, sheetClear: (lip: { 
       const t = clamp(need / nl, 0, 1);
       startAt = { k: j, pt: { x: P[j].x + nx * t, y: P[j].y + nz * t }, s: river.surfaceY[j] + (river.surfaceY[j + 1] - river.surfaceY[j]) * t, w: river.widths[j] };
     }
+    // (a course that turns at its foot — its plunge reach starting more than its half-width + 0.9 m from the plumb
+    // foot, the structures coder's validator's "foot at a lower reach's start": the plunge reach is given a first point
+    // straight below the sheet, its half-width + 0.6 m past the lip's line (its round cap ends 0.6 m past it, clear of
+    // the upper water), at the pool's own level, then runs on to its course; with no pool reach to start, the fall stays
+    // on the course: the lip shelf still carries its stream over rock, its face the grid's diagonal (reported))
+    if (snapped) {
+      const S = startAt ? startAt.pt : P[k + 1];
+      const sw = (startAt ? startAt.w : river.widths[k + 1]) / 2;
+      const tr = Math.min(2.4, Math.max(0.5, Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y)));
+      if (Math.hypot(snapped.lip.x + snapped.dir.x * tr - S.x, snapped.lip.z + snapped.dir.z * tr - S.y) > sw + 0.9) {
+        if (startAt) {
+          const pre = { x: snapped.lip.x + snapped.dir.x * (sw + 0.6), y: snapped.lip.z + snapped.dir.z * (sw + 0.6) };
+          if (Math.hypot(pre.x - S.x, pre.y - S.y) > 1) startAt.pre = pre;
+        } else {
+          snapped = null;
+          end = { x: P[k].x - dx * back, y: P[k].y - dz * back };
+        }
+      }
+    }
+    cur.pts.push(end);
+    cur.w.push(river.widths[k]);
+    cur.s.push(river.surfaceY[k]);
+    close();
     // (the sheet stands across the DROP — lip → foot — not across the flow into the lip: the spill leaves the pond 50°
     // off its incoming course, and a sheet across that course lay half over the pond's water — its dry edge stood as
     // cones through the curtain)
     const fdx = P[k + 1].x - P[k].x;
     const fdz = P[k + 1].y - P[k].y;
     const fdl = Math.hypot(fdx, fdz);
+    if (snapped) {
+      const travel = Math.min(2.4, Math.max(0.5, fdl));
+      const foot = { x: snapped.lip.x + snapped.dir.x * travel, z: snapped.lip.z + snapped.dir.z * travel };
+      falls.push({
+        lip: { x: snapped.lip.x, y: river.surfaceY[k], z: snapped.lip.z },
+        foot: { x: foot.x, y: river.surfaceY[k + 1], z: foot.z },
+        dir: snapped.dir,
+        halfWidth: hw,
+        drop: river.surfaceY[k] - river.surfaceY[k + 1],
+      });
+    } else
     falls.push({
       lip: { x: P[k].x, y: river.surfaceY[k], z: P[k].y },
       foot: { x: P[k + 1].x, y: river.surfaceY[k + 1], z: P[k + 1].y },
@@ -3144,7 +3226,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // (the journey's leg 2: every fall's plunge reach starts clear of the sheet — the base layout's falls keep the pools
   // the real-motor falls test proved)
   const jBand = journeyBand(layout);
-  const split = splitAtFalls(river, fallAfter, (p) => !!jBand && p.y > jBand.z0 && p.y < jBand.z1);
+  const split = splitAtFalls(river, fallAfter, (p) => !!jBand && p.y > jBand.z0 && p.y < jBand.z1, info.grid);
   const falls = split.falls;
   // (the pond's water ends at any lip on its edge: never over the top of a curtain)
   pondRec = trimAtLips(pondRec, falls);
@@ -3179,7 +3261,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     for (const f of falls) {
       const ql = qOf(f.lip.x, f.lip.z);
       const rl = Math.hypot(f.lip.x - pd.centre[0], f.lip.z - pd.centre[1]);
-      if (Math.abs(rl * (1 - ql) / Math.max(ql, 1e-6)) > 1.5) continue;
+      if (Math.abs(rl * (1 - ql) / Math.max(ql, 1e-6)) > 2.5) continue; // (2.5: a lip put on the grid's row moves ≤ 1 m)
       if (reaches.some((rv) => Math.hypot(rv.points[rv.points.length - 1].x - f.lip.x, rv.points[rv.points.length - 1].y - f.lip.z) <= rv.widths[rv.widths.length - 1] / 2 + 1)) continue;
       // (2 m long, ending half its width + 0.3 m short of the lip as every reach does — its round end stops at the lip,
       // never over the drop nor over the pool's reach — at the pond's own level: no step on the pond)
@@ -3378,7 +3460,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     // (a full cell beyond the footprint's sides and end: every rendered triangle under the sheet stands on low vertices —
     // the west gorge wall's vertex one cell out, at 21, made its triangles climb through the spill's west edge)
     tc.forEachIn(rectXZ(f.lip.x - R - 2, f.lip.z - R - 2, f.lip.x + R + 2, f.lip.z + R + 2), (i, x, z) => {
-      if (!c.inFoot(x, z, tc.cellSize)) return;
+      if (!c.inCut(x, z, tc.cellSize)) return;
       // (the pool's depth in its middle; within 2 m of its water line the shallow margin a runner starts a water run
       // from — ≤ 0.3 m deep — as `dryEdges` keeps it: the wider cut had made the margin 1.2 m deep to 0.3 m off the edge,
       // and a crossing below the A2 fall lost its start)
@@ -3391,7 +3473,103 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       if (H[i] > t) H[i] = t;
     });
   }
+  // THE LIP'S SHELF (the user's levitating waterfall): from 4 m back to the curtain's line, across its width + one cell,
+  // ground not under the upper water comes UP to just under the lip's surface (0.35 m) — the stream's last metres run
+  // over rock to the line, not over air; the row past the line comes DOWN to the pool's level — so the face drops at
+  // the curtain's line itself, its edge columns too
+  lipShelf(tc, falls, [...reaches, pondRec]);
   return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.gateZ - 1.5 : null, pond: pondRec, depths, plunges, rough };
+}
+
+/** The lip's shelf (see the call): raise only, upstream of each curtain's line. */
+export function lipShelf(tc: TerrainComposer, falls: readonly Fall[], water: readonly River[]): number {
+  const H = tc.heights;
+  const idx = water.map((r) => new RiverIndex(r));
+  let n = 0;
+  // (the plunge pool where a turning course's pool reach now starts straight below the sheet: the carve followed the
+  // old course, so within 12 m of the foot every vertex inside the pool's water (1 m in from its edge) is under it —
+  // ≤ the surface − 0.5 — or the water there reads as dry ground and the sheet lands on none)
+  for (const f of falls) {
+    // (round the pool reach's own first point only — where the sheet lands)
+    const recv = water.find((r) => r.flow > 0 && r.points.length >= 2 && Math.hypot(r.points[0].x - f.foot.x, r.points[0].y - f.foot.z) <= r.widths[0] / 2 + 6 && Math.abs(r.surfaceY[0] - f.foot.y) <= 0.5);
+    if (!recv) continue;
+    const s0 = recv.points[0];
+    const rr = recv.widths[0] / 2 + 1;
+    tc.forEachIn(rectXZ(s0.x - rr, s0.y - rr, s0.x + rr, s0.y + rr), (i, x, z) => {
+      if (Math.hypot(x - s0.x, z - s0.y) > rr) return;
+      for (const ix of idx) {
+        const k = ix.sample(x, z);
+        if (!k || k.dist > k.halfWidth - 1 || Math.abs(k.surfaceY - f.foot.y) > 0.5) continue;
+        const t = k.surfaceY - 0.5;
+        if (H[i] > t) {
+          H[i] = t;
+          n++;
+        }
+        return;
+      }
+    });
+  }
+  for (const f of falls) {
+    const ux = f.dir.x;
+    const uz = f.dir.z;
+    const R = f.halfWidth + 6;
+    tc.forEachIn(rectXZ(f.lip.x - R, f.lip.z - R, f.lip.x + R, f.lip.z + R), (i, x, z) => {
+      const a = (x - f.lip.x) * ux + (z - f.lip.z) * uz;
+      const l = Math.abs((x - f.lip.x) * uz - (z - f.lip.z) * ux);
+      if (a > 0.05 && a <= 2.1 && l <= f.halfWidth + 2.2) {
+        // the row past the line: the face's foot (≤ the pool's level; the plunge pass set it deeper under the sheet) —
+        // one cell beyond the curtain's sides too, so its edge columns fall sheer as well
+        const t = f.foot.y + 0.05;
+        if (H[i] > t) {
+          H[i] = t;
+          n++;
+        }
+        return;
+      }
+      if (a > 0.05 || a < -4 || l > f.halfWidth + 2.2) return;
+      // (under the upper water the bed is the carve's — a swimmer's depth to the lip)
+      // (on the line's own row the bed shoals to 0.6 m: the lip is the stream's last rock, not a step down inside it)
+      const wet = idx.some((ix) => {
+        const k = ix.sample(x, z);
+        return !!k && k.dist <= k.halfWidth && Math.abs(k.surfaceY - f.lip.y) < 0.5;
+      });
+      // (behind the line's row, under the stream: no deeper than the water rule — a lip moved a row downstream put the
+      // stream over the old face)
+      if (wet && a < -1.1) {
+        const tw = f.lip.y - WATER_MAX_DEPTH;
+        if (H[i] < tw) {
+          H[i] = tw;
+          n++;
+        }
+        return;
+      }
+      const t = f.lip.y - (wet ? 0.6 : 0.35);
+      // (on the line's own row and the one behind, the shelf IS the lip: a bank the banks rule raised there stood 0.25 m
+      // over the stream — a sill under the curtain's top — and is brought down to it, across the curtain's width only)
+      if (a >= -2.1 && l <= f.halfWidth + 0.6 ? Math.abs(H[i] - t) > 1e-6 : H[i] < t) {
+        H[i] = t;
+        n++;
+      }
+    });
+  }
+  // (a vertex the face's band left standing alone beside it — higher than three of its four neighbours by > 4 m — is a
+  // fin, not rock: it comes down to its neighbours' middle height)
+  const C = tc.cols;
+  for (const f of falls) {
+    const R = f.halfWidth + 8;
+    tc.forEachIn(rectXZ(f.lip.x - R, f.lip.z - R, f.lip.x + R, f.lip.z + R), (i, x, z) => {
+      const a = (x - f.lip.x) * f.dir.x + (z - f.lip.z) * f.dir.z;
+      const l = Math.abs((x - f.lip.x) * f.dir.z - (z - f.lip.z) * f.dir.x);
+      if (a <= 0.05 || a > 4.1 || l > f.halfWidth + 4.3) return;
+      const nb = [H[i - 1], H[i + 1], H[i - C], H[i + C]].filter((v) => v !== undefined).sort((p0, q0) => p0 - q0);
+      if (nb.length < 4) return;
+      if (H[i] - nb[2] > 4) {
+        H[i] = (nb[1] + nb[2]) / 2;
+        n++;
+      }
+    });
+  }
+  return n;
 }
 
 /** What `roughenCliffs` did: vertices raised for the broken skyline, buttress vertices, cliff vertices painted rock. */
@@ -4464,6 +4642,9 @@ export function buildAscentPreview(
     }
     // thicket zones over the canes (bamboo hides you): 4 × 4 m cells holding a cane, merged along x while the ground
     // under the merged box spans ≤ 3 m (a patch follows the ground: top ≤ 5 m over its lowest point)
+    // (every fall's sheet clear: nothing planted or placed stands in its plumb footprint — the reed in the user's
+    // whitewater, a trunk and an outcrop the swung footprint had missed)
+    clearCurtains(b, [...water.reaches, water.pond], water.falls);
     const cells = new Map<number, { x: number; z: number }>();
     const caneN = new Map<number, number>(); // canes per cell (a zone keeps ≥ one cane per 4 × 4 m: validate's support)
     for (const d of b.decor) {
@@ -4551,7 +4732,11 @@ export function buildAscentPreview(
   // ITS LIP'S ROCK RIM (the lead: "its top edge is ruler-straight"): three rocks straddling the lip, 0.3–0.6 m over the
   // water, breaking the sheet's top line (a fall ends a run: its own rock work)
   {
-    const fv = fallView(layout);
+    const fv0 = fallView(layout);
+    // (on the fall as built — its lip on the grid, its direction along an axis — not the layout's course: on the course's
+    // diagonal the crest rocks stood through the plumb sheet)
+    const wf = fv0 && water.falls.find((f) => Math.hypot(f.lip.x - fv0.lip.x, f.lip.z - fv0.lip.z) < 4);
+    const fv = fv0 && wf ? { ...fv0, lip: wf.lip, foot: wf.foot, hw: wf.halfWidth, across: { x: -wf.dir.z, z: wf.dir.x } } : fv0;
     if (fv) {
       const L = Math.hypot(fv.foot.x - fv.lip.x, fv.foot.z - fv.lip.z) || 1;
       const ux = (fv.foot.x - fv.lip.x) / L;
@@ -7587,6 +7772,40 @@ export function dropRocksOffWays(b: LevelBuilder, info: ReliefInfo): number {
   return dropped;
 }
 
+/**
+ * EVERY FALL'S SHEET CLEAR (the user's waterfall; World Art's frame: a reed standing in the whitewater): inside each
+ * curtain's footprint (+ 1 m), no decor at all and no rock, outcrop or trunk solid (sampled every 0.5 m over its plan; a
+ * trunk takes its tree with it). Stepping stones, seals, parkour faces and bridges stay. Returns what it removed.
+ */
+export function clearCurtains(b: LevelBuilder, water: readonly River[], falls: readonly Fall[]): { decor: number; solids: number } {
+  const frames = falls.map((f) => curtainFrame(f, water));
+  const inAny = (x: number, z: number) => frames.some((c) => c.inFoot(x, z, 1));
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'bridge']);
+  let nd = 0;
+  let ns = 0;
+  const gone: { x: number; z: number }[] = [];
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const so = b.solids[i];
+    const t = so.tag ?? '';
+    if (keep.has(t) || !(so.material === 'rock' || t === 'trunk')) continue;
+    const B = so.box;
+    let hit = false;
+    for (let x = B.min.x; x <= B.max.x + 1e-6 && !hit; x += 0.5) for (let z = B.min.z; z <= B.max.z + 1e-6 && !hit; z += 0.5) hit = inAny(Math.min(x, B.max.x), Math.min(z, B.max.z));
+    if (!hit) continue;
+    if (t === 'trunk') gone.push({ x: (B.min.x + B.max.x) / 2, z: (B.min.z + B.max.z) / 2 });
+    b.solids.splice(i, 1);
+    ns++;
+  }
+  for (let i = b.decor.length - 1; i >= 0; i--) {
+    const d = b.decor[i];
+    if (inAny(d.pos.x, d.pos.z) || gone.some((g) => Math.hypot(g.x - d.pos.x, g.z - d.pos.z) < 0.6)) {
+      b.decor.splice(i, 1);
+      nd++;
+    }
+  }
+  return { decor: nd, solids: ns };
+}
+
 export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: readonly Fall[]): number {
   const idx = water.map((w) => new RiverIndex(w, 6));
   const surf = (x: number, z: number): number | null => {
@@ -7607,7 +7826,10 @@ export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: re
     const cz = (B.min.z + B.max.z) / 2;
     // (a fall's own rock work stands within 14 m of it — but never in its curtain's footprint: a landform rock that
     // landed there stands through the sheet — the curtain rule)
-    const pts = [[cx, cz], [B.min.x, B.min.z], [B.max.x, B.min.z], [B.min.x, B.max.z], [B.max.x, B.max.z]];
+    // (every metre of its footprint, not its corners only: a long outcrop spanned a narrow footprint corner to corner)
+    const pts: number[][] = [];
+    for (let x = B.min.x; x <= B.max.x + 1e-6; x += Math.max(0.5, Math.min(1, B.max.x - B.min.x))) for (let z = B.min.z; z <= B.max.z + 1e-6; z += Math.max(0.5, Math.min(1, B.max.z - B.min.z))) pts.push([x, z]);
+    pts.push([cx, cz], [B.max.x, B.max.z]);
     if (pts.some(([x, z]) => inCurtain(falls, x, z, water))) {
       b.solids.splice(i, 1);
       dropped++;
@@ -7753,7 +7975,7 @@ export function journeyWater(tc: TerrainComposer, J: JourneyFeatures): { reaches
       tc.carveRiver(piece, { depths: depths.slice(a, b + 1), bankReach: 3 });
     }
     tc.riverShaper = prev;
-    const sp = splitAtFalls(rec, new Set([s.fallAt]));
+    const sp = splitAtFalls(rec, new Set([s.fallAt]), undefined, { originX: tc.originX, originZ: tc.originZ, cellSize: tc.cellSize });
     reaches.push(...sp.reaches);
     falls.push(...sp.falls);
   }

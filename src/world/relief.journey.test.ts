@@ -28,7 +28,7 @@ import {
 } from './relief';
 import { ascentJourneyDraft, LEG2_ROAD } from './relief.draft';
 import { validateLevel } from './validate';
-import { boundaryZoneProblems, shallowEdgeProblems, validateWater, waterEdgeProblems, waterRunProblems, withFalls } from './water';
+import { boundaryZoneProblems, lipProblems, shallowEdgeProblems, validateWater, waterEdgeProblems, waterRunProblems, withFalls } from './water';
 
 vi.setConfig({ testTimeout: 600_000 });
 const L = ascentJourneyDraft();
@@ -224,6 +224,12 @@ describe('the journey: leg 2', () => {
       // WATER: valid, smooth to run on, no zone on playable water
       const falls = withFalls(lv).falls ?? [];
       expect(validateWater(lv, falls)).toEqual([]);
+      // THE CURTAIN ON THE ROCK (the user's levitating waterfall): every fall's face on its lip line, no air under the
+      // stream's last metres
+      for (const r of lipProblems(lv, falls)) {
+        console.log(`JOURNEY seed ${seed} ${r.fall}: face ≤ ${r.face.worst} m (tol ${r.face.tol}) · air ${r.air} m`);
+        expect(r.problems).toEqual([]);
+      }
       const run = waterRunProblems(lv, (x, z) => W.waterAt(x, z), (x, z) => W.terrain.height(x, z), falls);
       for (const s of run) console.log(`JOURNEY seed ${seed} water: ${s.slice(0, 300)}`);
       expect(run.filter((s) => /kerb|ambiguous|standing up out of/.test(s))).toEqual([]);
