@@ -71,7 +71,7 @@ describe('arena 4: the pin (his fight, relative to his pad)', () => {
     expect(pillars.sort()).toEqual([11.5, 32.5].flatMap((x) => [34, 39, 44, 49].map((z) => [x, z, A4_HALL_H])).sort());
     const slab = r.solids.find((s) => s.tag === 'temple-hall')!;
     expect(slab.box).toEqual([3, A4_HALL_H, 29, 41, A4_HALL_H + 0.6, 55]);
-    expect(r.solids.filter((s) => s.tag === 'temple-beam').map((s) => s.box[1])).toEqual([8.05, 8.05, 8.05]); // (under the ceiling slab: the perch ruling)
+    expect(r.solids.filter((s) => s.tag === 'temple-beam').map((s) => s.box[1])).toEqual([8.15, 8.15, 8.15]); // (set into the ceiling slab: the perch ruling)
     // the four SOLID braziers (the user's ruling, 2026-12-19): 0.8 × 0.8 m, 1.0 m above the floor, the decor on top
     expect(r.decor.filter((d) => d.tag === 'brazier').map((d) => [d.x, d.z]).sort()).toEqual([[37, 32], [37, 50], [7, 32], [7, 50]].sort());
     expect(r.arena.kickPairs).toEqual([{ axis: 'x', lane: [10.9, 34.6, 12.1, 38.4] }]);
@@ -253,7 +253,7 @@ describe('the braziers renumber nothing', () => {
     for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193) >>> 0; b = Math.imul(b ^ c, 0x01000193) >>> 0; }
     return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0') + ':' + ss.length;
   };
-  const MAIN: Record<number, string> = { 1: '27a93f689612faa5:964', 2: '3169f03f4f2a7a94:962', 3: '6bc34423647e5884:961' };
+  const MAIN: Record<number, string> = { 1: '7065bf46bce7d2f7:964', 2: '0196a215c4677006:962', 3: '8268982d5e350446:961' };
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: main's solids with their ids, + 4 braziers after them`, () => {
       const l = buildAscent(seed);

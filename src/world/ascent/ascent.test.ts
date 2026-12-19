@@ -223,12 +223,12 @@ describe('the ascent (buildAscent)', () => {
     // (no torii within 18 m of a seal or of an arena pad: a post top there is a relay — plan §11.2a)
     expect(torii.length).toBeGreaterThanOrEqual(12);
     for (const p of posts) expect(p.shape).toBe('cylinder');
-    // the hall: a ceiling slab (roof) over an open floor with two pillar rows, beams at 4.5–5 m
+    // the hall: a ceiling slab (roof) over an open floor with two pillar rows, beams set into the slab (the perch ruling)
     const hall = level.solids.find((s) => s.tag === 'temple-hall')!;
     expect(hall.material).toBe('roof');
     expect(hall.box.min.y - stop('A4').y).toBeCloseTo(8.6, 3);
     expect(level.solids.filter((s) => s.tag === 'temple-pillar').length).toBe(8);
-    expect(level.solids.filter((s) => s.tag === 'temple-beam').every((s) => s.box.max.y - stop('A4').y >= 4.5 && s.box.max.y - stop('A4').y <= 5)).toBe(true);
+    expect(level.solids.filter((s) => s.tag === 'temple-beam').every((s) => s.box.max.y > hall.box.min.y && s.box.min.y < hall.box.min.y && s.box.min.y - stop('A4').y >= 8)).toBe(true);
     // the Shogun stands on the hall floor, under the ceiling
     const sh = level.spawns.enemies.find((e) => bossOf(e) === 'shogun')!;
     expect(sh.pos.y).toBeLessThan(stop('A4').y + 0.1);

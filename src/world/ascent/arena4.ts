@@ -57,13 +57,14 @@ export function buildArena4(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   // the ceiling slab (the multi-tier roofs rest on it): underside at the floor + 8.6 m
   b.solid(B(hall.x0, y + H, hall.z0, hall.x1, y + H + 0.6, hall.z1), 'roof', { tag: 'temple-hall', group: g });
   // two rows of square pillars (1.2 m: kick faces 3.8 m apart along each row) to the ceiling, and 2 m beams along each row
-  // and across, UNDER THE CEILING SLAB (top 5 cm below its underside, floor + H − 0.05: no standing room on any beam — the
-  // perch ruling, 2026-12-19 — and no face on the pillar tops' plane, which a flush beam z-fought)
+  // and across, SET 5 cm INTO THE CEILING SLAB (top floor + H + 0.05): no standing room on any beam (the perch ruling,
+  // 2026-12-19), no gap under the slab for a body to wedge in, and no face on the pillar tops' plane (floor + H), which a
+  // flush beam z-fought
   for (const xc of [11.5, 32.5]) {
     for (const zc of [34, 39, 44, 49]) b.grounded(R(xc - 0.6, zc - 0.6, xc + 0.6, zc + 0.6), y + H, 'wood', { tag: 'temple-pillar', group: g });
-    b.solid(B(xc - 1, y + H - 0.55, 33.45, xc + 1, y + H - 0.05, 49.55), 'wood', { tag: 'temple-beam', group: g }); // (ends 5 cm inside the end pillars' outer faces: not coplanar)
+    b.solid(B(xc - 1, y + H - 0.45, 33.45, xc + 1, y + H + 0.05, 49.55), 'wood', { tag: 'temple-beam', group: g }); // (ends 5 cm inside the end pillars' outer faces: not coplanar)
   }
-  b.solid(B(12.5, y + H - 0.55, 40.5, 31.5, y + H - 0.05, 42.5), 'wood', { tag: 'temple-beam', group: g });
+  b.solid(B(12.5, y + H - 0.45, 40.5, 31.5, y + H + 0.05, 42.5), 'wood', { tag: 'temple-beam', group: g });
   // FOUR SOLID BRAZIERS (the user's ruling, 2026-12-19): 0.8 × 0.8 m stone, 1.0 m above the floor, in the hall's corners —
   // 3 m from the side walls' inner faces (x 4 / 40), 2 m from the door wall's (z 30), 4 m from the back wall's (z 54): where
   // the Shogun's bench measured them (from his spawn at pad 22 / 47: ±15 m across, −15 m and +3 m along). Clear of the
