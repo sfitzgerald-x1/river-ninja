@@ -973,14 +973,16 @@ export const RETURN_POSE = {
 export const RONIN = {
   radius: 0.4,
   height: 1.85,
-  hp: 360, // measured at 300 (real player + kit, 20 seeds): skilled 51 s alone / 82 s with 3 phantoms, target 90–120 s → 360 (estimate: ≈ 98 s with phantoms; re-measure)
+  hp: 620, // THE FINAL NUMBER (rework pick 1, real fight with three phantoms, 120 fights per value at iai 3 pips: 504 → 81 wins, 560 → 76, 620 → 73 with median wins 84–89 s, 680 → 70 but 102–109 s; health buys length more than difficulty). The Ronin's own ×1.4 multiplier is gone with it (his class reads this as is). History: measured at 300 (real player + kit, 20 seeds): skilled 51 s alone / 82 s with 3 phantoms, target 90–120 s → 360 (estimate: ≈ 98 s with phantoms; re-measure)
   poise: 60,
   staggerTime: 1.4,
   evade: { time: 0.3, distanceMin: 4.5, distanceMax: 8 }, // POISED: any hit that would land → he teleports away untouched
   exposed: 0.9, // s after ANY teleport of his (attack or evade) and during recoveries: cannot evade
   exposedDamageMul: 1.25,
   stepStrike: { tell: 0.5, range: 2.6, arcDeg: 120, damage: 2, recover: 1.0, cooldown: 3.0 },
-  iaiDash: { telegraph: 0.6, distance: 10, time: 0.18, halfWidth: 0.9, damage: 2, recover: 1.1, minRange: 5 },
+  // damage 3 (was 2): his tell now DEFLECTS hits, so it cannot be interrupted and must be read; 3 is the ceiling on a 5-pip bar (4 put the
+  // average row in band but one missed read would leave the player a touch from death). Smooth: each pip moves the average row by 4–5 of 40.
+  iaiDash: { telegraph: 0.6, distance: 10, time: 0.18, halfWidth: 0.9, damage: 3, recover: 1.1, minRange: 5 },
   feint: { portals: 3, tell: 0.6, belowHpFrac: 0.6 }, // three portals, one real
   phantoms: 3,
   walkSpeed: 4.2,
