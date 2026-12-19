@@ -9,7 +9,10 @@ import { sealGaps, sightClearance, sightTargets } from './relief';
 // TODAY's TERRAIN, PINNED (the lead 6ed5a38d: a re-pin hid a 12 m notch for hours): an FNV-1a hash of every vertex to the
 // millimetre, per seed. A commit that changes a height on today's layout changes this pin AND says so in its first line
 // (the cell count, the largest change and where); a commit meant for the journey leaves it as it is.
-const TODAY_TERRAIN: Record<number, string> = { 1: '0xaa6e8833', 2: '0xa821e6e2', 3: '0xf77298b4', 7: '0x643e40b0', 42: '0x1c4ab3c2' };
+// (pinned on main 35ad8635's own assembly with this branch merged: today's terrain equals main's own build cell for cell
+// on seeds 1, 2, 3, 7 — and on 42 but for the two ruled cells of 4b276393, (18, 144) 54.0 → 54.2 and (28, 152) 45.75 →
+// 45.95 — compared by dumping both trees' builds; the old pins were taken on an older world tree)
+const TODAY_TERRAIN: Record<number, string> = { 1: '0x3144d08a', 2: '0x3eed35ef', 3: '0x6bf2de2f', 7: '0x64803a33', 42: '0xa1e104c3' };
 const terrainHash = (h: ArrayLike<number>) => {
   let x = 2166136261 >>> 0;
   for (let i = 0; i < h.length; i++) {

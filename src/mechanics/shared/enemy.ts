@@ -39,11 +39,34 @@ export const hasCorpse = (a: Actor): a is CorpseActor =>
 
 /** Implemented by the shogun. */
 export interface BossActor extends EnemyActor {
-  /** `boss`: which of the run's bosses (HudView.boss.id, bossEngaged.boss); absent on the legacy shogun. */
-  bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3; boss?: BossId };
+  /** `boss`: which of the run's bosses (HudView.boss.id, bossEngaged.boss); absent on the legacy shogun.
+   *  `stage`: a two-stage boss's current stage (the Shogun master: 1 armoured, 2 cracked); `hp()` / `maxHp()` are then
+   *  that stage's pool. `buildHudView` passes it on as `HudView.boss.stage`. Absent = a single-stage boss. */
+  bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3; boss?: BossId; stage?: 1 | 2 };
+  /**
+   * Optional: true while this boss's allies must not START an attack — its punish window is the player's duel (the
+   * Bandit King's hold rule). Allies outside its own squad (archers on a fort's posts) ask through
+   * `bossHoldsAlliesAt`; an attack already released is not recalled. Bosses without the method never hold anyone.
+   */
+  holdsAllies?(): boolean;
 }
 
 export const isBossActor = (a: Actor): a is BossActor => isEnemyActor(a) && typeof (a as Partial<BossActor>).bossInfo === 'function';
+
+/**
+ * True while a living boss that guards fort `fortId` is IN ITS FIGHT (`bossInfo().engaged`) and holds its allies
+ * (`holdsAllies()`): an ally posted at that fort (EnemySpawn.fortId) starts no attack while this is true. The match is
+ * by fort, not by squad: a fort's post archers are their own group. False when the boss is dead, not engaged, at
+ * another fort, or has no hold rule. One pass over ctx.actors, no allocation: call it when about to start an attack.
+ */
+export function bossHoldsAlliesAt(ctx: Pick<SimContext, 'actors'>, fortId: number): boolean {
+  for (const a of ctx.actors) {
+    if (!a.alive() || !isBossActor(a) || typeof a.holdsAllies !== 'function') continue;
+    const info = a.bossInfo();
+    if (info.fortId === fortId && info.engaged && a.holdsAllies()) return true;
+  }
+  return false;
+}
 
 // ---------------------------------------------------------------------------
 // Projectiles: combat owns the shuriken implementation; ninjas receive it as a dependency.
@@ -141,7 +164,7 @@ export function buildHudView(actors: readonly Actor[], player: Actor | null, pau
     if (!isBossActor(a) || !a.alive()) continue;
     const info = a.bossInfo();
     if (info.engaged) {
-      boss = { name: info.name, hp: a.hp(), maxHp: a.maxHp(), ...(info.boss ? { id: info.boss } : {}) };
+      boss = { name: info.name, hp: a.hp(), maxHp: a.maxHp(), ...(info.boss ? { id: info.boss } : {}), ...(info.stage ? { stage: info.stage } : {}) };
       break;
     }
   }

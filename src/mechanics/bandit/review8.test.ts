@@ -1,14 +1,14 @@
 // K8 — the ascent's camp: reinforcements RUN IN at ground-level entrances (vault only over wall tops); a reset restores
 // the camp as first seen (refills sit where the post sits); his group's bandits outside the arena are not his; the
 // river bank (a 2.75 m drop, no wall) stops his charge without a stun and never takes a body over.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { boxContains, distXZ, type Vec3 } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { BANDIT_KING } from '../shared/tuning';
 import { CAMP, kingSpawn } from './arena';
 import { ASCENT, ascentCampLevel, ascentHenchmen, ascentSpawns } from './ascent';
-import { KING_AI, strayGroupOf } from './king';
+import { KING_AI, strayGroupOf, KING_TEST } from './king';
 import { at, setup, spawn, type World } from './kingkit';
 
 // CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
@@ -22,6 +22,9 @@ const godMode = (w: World) => ((w.player as unknown as { health: { invuln: numbe
 afterEach(() => vi.restoreAllMocks());
 
 describe('K8: the ascent camp — adoption and the camp as first seen', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('his three henchmen are the level\'s: three bandits sitting at the fire, adopted (he spawns none); unaware and seated before the fight', () => {
     const w = setup(ascentSpawns(), at(0, 0, -24), ascentCampLevel(), 0);
     w.run(1);
@@ -115,6 +118,9 @@ describe('K8: run-ins at ground-level entrances, vaults over wall tops', () => {
 });
 
 describe('K8: bandits of his group outside the arena are not his', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('a stray in his group outside the palisade: moved to its own squad (one dev warning), never alerted by his fight, untouched by his reset', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const stray = spawn(670, at(-26, 0, -26), Math.PI * 1.25, { groupId: CAMP.groupId }); // outside, facing away

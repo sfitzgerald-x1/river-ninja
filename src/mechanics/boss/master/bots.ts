@@ -16,8 +16,9 @@ import type { Player } from '../../player';
 import { aimedAt } from '../../ronin/bots';
 import { fireField } from '../../shared/fire';
 import { ABILITY, COMBAT, MOVE, SHOGUN_MASTER as M } from '../../shared/tuning';
-import { MASTER_AI, REACH_DELTA } from './master';
-import { at, engage, MASTER_ID, setupReal } from './testkit';
+import { ECHO } from './echo';
+import { CHAIN_RANGE, MASTER_AI, REACH_DELTA } from './master';
+import { at, engage, setupReal } from './testkit';
 
 const DT = FIXED_DT;
 export type MasterBot = 'spam' | 'aimed' | 'baseSkilled' | 'skilled' | 'decent' | 'kiter' | 'berserkRusher' | 'fireCamper' | 'berserkRush' | 'phaseStill' | 'invisStander';
@@ -99,6 +100,9 @@ export interface FightOptions {
    *  heal in this fight; player.ts untouched). */
   noRegen?: boolean;
   onStep?: (m: import('./master').ShogunMaster, p: Player, t: number) => void;
+  /** A REAL level (e.g. `buildAscent(seed)`) and his spawn record on it, in place of the bench fixture (templeHall). The
+   *  player starts at the same seeded offset from him as on the fixture, turned with his spawn yaw. */
+  realLevel?: { level: import('../../../core/contract').Level; spawn: import('../../../core/contract').EnemySpawn };
 }
 
 const ALL: Abilities = { berserk: true, fire: true, phase: true };
@@ -108,9 +112,20 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   const rng = new Rng(0x5a51 + seed * 7919);
   const abil: Abilities =
     opts.abilities ?? (kind === 'baseSkilled' || kind === 'kiter' ? NONE : kind === 'berserkRusher' ? { berserk: true, fire: false, phase: false } : kind === 'fireCamper' ? { berserk: false, fire: true, phase: false } : ALL);
-  const w = setupReal(at(rng.range(-3, 3), 0, rng.range(-8, -5)));
+  const sx = rng.range(-3, 3);
+  const sz = rng.range(-8, -5);
+  const RL = opts.realLevel;
+  // (the fixture: him at (0, 0, 6) facing −z, the player at (sx, 0, sz)) — on a real level the same offset from his spawn
+  const start = (() => {
+    if (!RL) return at(sx, 0, sz);
+    const a = RL.spawn.yaw - Math.PI;
+    const ox = sx, oz = sz - 6;
+    return { x: RL.spawn.pos.x + ox * Math.cos(a) + oz * Math.sin(a), y: RL.spawn.pos.y, z: RL.spawn.pos.z - ox * Math.sin(a) + oz * Math.cos(a) };
+  })();
+  const w = RL ? setupReal(start, RL.spawn, RL.level) : setupReal(start);
   const p = w.player as unknown as Player;
   const m = w.master;
+  const MID = m.id; // his ACTUAL id (the fixture's 980, a real level's spawn id): every tell / hit the bots read keys on it
   // the production abilities: granted the way the shrine bells do
   const combat = (p as unknown as { combat: { grantAbility?(id: AbilityId): void; ab?: { berserkCd: number } } }).combat;
   for (const id of ['berserk', 'fire', 'phase'] as AbilityId[]) if (abil[id === 'berserk' ? 'berserk' : id === 'fire' ? 'fire' : 'phase']) combat.grantAbility?.(id);
@@ -161,15 +176,24 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
 
   // ---- counters
   const trace: string[] = [];
-  const tells: { t: number; kind: string; dur: number; miss: boolean; react: number; third: boolean }[] = [];
+  const tells: { t: number; kind: string; dur: number; miss: boolean; react: number; third: boolean; at?: { x: number; z: number }; r?: number }[] = [];
+  // (B1) AN ECHO'S TELL IS A TELL LIKE ANY OTHER: the same reaction and miss roll; it is answered by a roll away from
+  // that echo that never ends inside another pending tell's reach (the other echo's, his own from the portal)
   w.sim.events.on('enemyTelegraph', (e) => {
-    if (e.enemyId !== MASTER_ID) return;
+    if (e.enemyId !== MID) {
+      const echo = w.sim.actors.find((a) => a.id === e.enemyId && (a.view() as { summonedBy?: number }).summonedBy === MID);
+      if (!echo || kind === 'spam' || kind === 'aimed' || kind === 'berserkRush' || kind === 'fireCamper') return;
+      const decentE = kind === 'decent' || kind === 'invisStander';
+      tells.push({ t: w.sim.time, kind: 'echo', dur: e.duration, miss: decentE && rng.next() < 0.2, react: (decentE ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, third: false, at: { x: echo.pos.x, z: echo.pos.z }, r: ECHO.reach });
+      return;
+    }
     if (e.kind === 'fire') {
       casts++;
       castBolts.push(0);
     }
     const decent = kind === 'decent' || kind === 'invisStander';
     const rec = { t: w.sim.time, kind: e.kind, dur: e.duration, miss: decent && rng.next() < 0.2, react: (decent ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, third: e.kind === 'slash' && Math.abs(e.duration - M.chain.gaps[1]) < 1e-9 };
+    if (e.kind === 'leap') Object.assign(rec, { at: { x: e.pos.x, z: e.pos.z }, r: CHAIN_RANGE });
     tells.push(rec);
     // RULE 2 (anticipation): an attack recognised from its tell has a PREDICTABLE end — its recovery / exposed window
     // starts at a known moment after the tell; the bot may act AT that moment with its timing error (decent ± 0.08 s,
@@ -214,7 +238,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       byAttack[lastOnMe] = (byAttack[lastOnMe] ?? 0) + e.damage;
       if (/fire/i.test(e.kind)) firePips += e.damage;
     }
-    if (e.targetId === MASTER_ID && e.attackerId === p.id) {
+    if (e.targetId === MID && e.attackerId === p.id) {
       myLastHitAt = w.sim.time;
       lastOnHim = `${e.kind}${(e as { splash?: boolean }).splash ? ' splash' : ''}`;
       if (berserkOn()) berserkDamage += e.damage;
@@ -237,19 +261,19 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   w.sim.events.on('throw', (e) => {
     if (e.ownerId === p.id) lastThrownKind = e.kind ?? 'shuriken';
     if (e.ownerId === p.id && e.kind === 'fireBolt' && (m.debug().state === 'levitate' || m.debug().state === 'cast')) castFire.thrown++;
-    if (e.ownerId === MASTER_ID && e.kind === 'fireBolt' && castBolts.length) castBolts[castBolts.length - 1]++;
+    if (e.ownerId === MID && e.kind === 'fireBolt' && castBolts.length) castBolts[castBolts.length - 1]++;
     if (opts.trace && e.ownerId === p.id) trace.push(`${w.sim.time.toFixed(2)} THROW ${e.kind} d ${distXZ(p.pos, m.pos).toFixed(2)} his ${m.debug().state}`);
   });
   if (opts.trace) {
     w.sim.events.on('hit', (e) => {
-      if (e.targetId === MASTER_ID) trace.push(`${w.sim.time.toFixed(2)} HIT-HIM ${e.kind}${(e as { splash?: boolean }).splash ? ' splash' : ''} ${e.damage} his ${m.debug().state}`);
+      if (e.targetId === MID) trace.push(`${w.sim.time.toFixed(2)} HIT-HIM ${e.kind}${(e as { splash?: boolean }).splash ? ' splash' : ''} ${e.damage} his ${m.debug().state}`);
     });
     w.sim.events.on('deflect', (e) => trace.push(`${w.sim.time.toFixed(2)} DEFLECT ${e.attackerId}->${e.targetId} his ${m.debug().state}`));
     w.sim.events.on('teleport', (e) => trace.push(`${w.sim.time.toFixed(2)} TELEPORT ${JSON.stringify(e).slice(0, 80)}`));
   }
   w.sim.events.on('deflect', (e) => {
-    if (e.attackerId === MASTER_ID && e.targetId === p.id && berserkOn()) berserkTurned++;
-    if (e.attackerId === p.id && e.targetId === MASTER_ID) {
+    if (e.attackerId === MID && e.targetId === p.id && berserkOn()) berserkTurned++;
+    if (e.attackerId === p.id && e.targetId === MID) {
       deflects[m.debug().phase - 1]++;
       if (lastThrownKind === 'fireBolt') fireDeflects++;
     }
@@ -327,6 +351,39 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       if (dd > bestD) {
         bestD = dd;
         best = a;
+      }
+    }
+    return best;
+  };
+  // (B1) a roll while an ECHO's tell is pending: away from the tell answered (src), never ending inside another pending
+  // tell's reach (+ the body); of back / left / right / forward and the four diagonals (camera-relative: the camera is
+  // behind the player facing him), the one whose end is farthest outside every pending reach, then most clear of the edge
+  const echoRoll = (src: { x: number; z: number } | undefined, now: number): Action[] => {
+    const pend = tells.filter((t) => t.at && t.r !== undefined && now - t.t < t.dur + 0.15);
+    const ax = p.pos.x - m.pos.x;
+    const az = p.pos.z - m.pos.z;
+    const l = Math.hypot(ax, az) || 1;
+    const bk = { x: ax / l, z: az / l };
+    const lf = { x: -bk.z, z: bk.x };
+    const opts: [Action[], { x: number; z: number }][] = [
+      [['back'], bk], [['left'], lf], [['right'], { x: -lf.x, z: -lf.z }], [['forward'], { x: -bk.x, z: -bk.z }],
+      [['back', 'left'], { x: (bk.x + lf.x) / Math.SQRT2, z: (bk.z + lf.z) / Math.SQRT2 }], [['back', 'right'], { x: (bk.x - lf.x) / Math.SQRT2, z: (bk.z - lf.z) / Math.SQRT2 }],
+      [['forward', 'left'], { x: (-bk.x + lf.x) / Math.SQRT2, z: (-bk.z + lf.z) / Math.SQRT2 }], [['forward', 'right'], { x: (-bk.x - lf.x) / Math.SQRT2, z: (-bk.z - lf.z) / Math.SQRT2 }],
+    ];
+    let best: Action[] = ['back'];
+    let bestS = -Infinity;
+    for (const [acts, v] of opts) {
+      const to = { x: p.pos.x + v.x * 3.4, y: p.pos.y + 0.1, z: p.pos.z + v.z * 3.4 };
+      if (!m.inArena(to) || !w.sim.physics.isFree(bodyBox({ pos: to, radius: 0.4, height: 1.6 }))) continue;
+      let margin = Infinity;
+      for (const t of pend) margin = Math.min(margin, Math.hypot(to.x - t.at!.x, to.z - t.at!.z) - (t.r! + 0.4));
+      if (src) margin = Math.min(margin, Math.hypot(to.x - src.x, to.z - src.z) - (ECHO.reach + 0.4));
+      const r = m.arenaRect();
+      const clear = Math.min(to.x - r.x0, r.x1 - to.x, to.z - r.z0, r.z1 - to.z);
+      const sc = Math.min(margin, 3) * 2 + Math.min(clear, 4) * 0.5;
+      if (sc > bestS) {
+        bestS = sc;
+        best = acts;
       }
     }
     return best;
@@ -471,6 +528,8 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       if (urgent.third && left <= 0.2 && left > 0 && abil.phase && ab('phase')) return aimedAt(p, m, [escape(6)], ['ability3']);
       if (left <= LEAD * DT && left > 0 && p.motor.mode !== 'dodge') {
         if (opts.trace) trace.push(`${now.toFixed(2)} ROLL ${urgent.kind} d ${d.toFixed(2)}`);
+        const echoPending = tells.some((t) => t.kind === 'echo' && now - t.t < t.dur + 0.15);
+        if (urgent.kind === 'echo' || echoPending) return aimedAt(p, m, echoRoll(urgent.at, now), ['dodge']);
         return aimedAt(p, m, [escape(3.4, urgent.kind === 'rush' ? 'left' : urgent.kind === 'leap' ? 'right' : 'back')], ['dodge']);
       }
       if (left > 0) return aimedAt(p, m, []);

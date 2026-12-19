@@ -70,7 +70,24 @@ export interface TopExitOptions {
   avoidWater?: boolean;
   /** Facing (yaw 0 = +Z): the first bearing tried by a body that is neither moving nor off the solid's axis (default 0). */
   yaw?: number;
+  /** EXIT COMMITMENT (optional, caller-held; the player's motor has the same): a chosen exit bearing is KEPT for
+   *  UNSTANDABLE_EXIT_COMMIT s while its swept path (from where the body now is) stays clear and safe, and re-chosen at
+   *  once when it stops being so. With a memo a new choice also tries the top's four axis bearings and prefers a bearing
+   *  that is still clear and safe UNSTANDABLE_EXIT_MARGIN beyond the exit (one that will stay so as the body advances).
+   *  The helper reads and writes it; it needs the context's `time`. Absent (or no `time`): exactly as before. Start it as
+   *  `{ yaw: 0, until: -Infinity }`, one per body. */
+  memo?: TopExitMemo;
 }
+
+/** A body's committed exit off an un-standable top (TopExitOptions.memo): its bearing and the context time it is kept until. */
+export interface TopExitMemo {
+  yaw: number;
+  until: number;
+}
+/** s a chosen exit bearing is kept while it stays clear and safe (TopExitOptions.memo). */
+export const UNSTANDABLE_EXIT_COMMIT = 0.25;
+/** m beyond the exit a committed bearing must also be clear and safe when it is chosen (TopExitOptions.memo). */
+export const UNSTANDABLE_EXIT_MARGIN = 0.5;
 
 // scratch (the probes run only on a top; nothing is allocated per call)
 const EXIT_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
@@ -109,10 +126,10 @@ function exitHazardIn(phys: PhysicsWorld, cx: number, cz: number, yMin: number, 
   return EXIT_SAFE;
 }
 
-function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean): number {
+function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean, extra = 0): number {
   // where the body stands once off the top: from where it is, along (dx, dz), past the solid's whole footprint by its
-  // own radius (it is somewhere on the top, so this always clears it)
-  const reach = Math.max(top.max.x - top.min.x, top.max.z - top.min.z) + body.radius + 0.1;
+  // own radius (it is somewhere on the top, so this always clears it); + `extra` (a committed exit's margin)
+  const reach = Math.max(top.max.x - top.min.x, top.max.z - top.min.z) + body.radius + 0.1 + extra;
   const ex = body.pos.x + dx * reach;
   const ez = body.pos.z + dz * reach;
   const r = body.radius * 0.96;
@@ -172,6 +189,15 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
   return EXIT_SAFE;
 }
 
+/** The ordinary search's i-th candidate bearing (of n: 9 when moving and off-axis, else 8). */
+function exitCandidate(i: number, n: number, base: number, ox: number, oz: number): number {
+  if (i === 0) return base;
+  if (n === 9 && i === 1) return Math.atan2(ox, oz);
+  const k = i - (n === 9 ? 1 : 0); // 1..7
+  const step = Math.ceil(k / 2) * (Math.PI / 4);
+  return base + (k % 2 === 1 ? step : -step);
+}
+
 /**
  * UN-STANDABLE TOPS (user: "trees are scenery you collide with at the base"; the boss wards likewise): call ONCE right
  * after your own `moveAndCollide`, before you read `result.grounded`. If the step resolved onto the top of a solid tagged
@@ -186,7 +212,7 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
 export function offTrunkTop(
   result: { grounded: boolean; groundSolid: Solid | null },
   body: { pos: Vec3; vel: Vec3; radius: number; height: number },
-  ctx: { physics: PhysicsWorld },
+  ctx: { physics: PhysicsWorld; time?: number },
   opts?: TopExitOptions,
 ): boolean {
   const s = result.groundSolid;
@@ -204,6 +230,28 @@ export function offTrunkTop(
   const base = moving ? Math.atan2(body.vel.x, body.vel.z) : off > 1e-3 ? Math.atan2(ox, oz) : (opts?.yaw ?? 0);
   let bestYaw = base;
   let best = Infinity;
+  // A COMMITTED exit (opts.memo) is kept while its way from here is still clear and safe; a new committed choice is
+  // the first candidate (the ordinary list, then the top's four axis bearings) still clear and safe a margin beyond the
+  // exit — one that stays so as the body advances. Without either, the ordinary search below.
+  const memo = opts?.memo;
+  const now = ctx.time;
+  let commit = false;
+  if (memo && now !== undefined) {
+    if (now < memo.until && exitBadness(phys, b, body, Math.sin(memo.yaw), Math.cos(memo.yaw), maxDrop, avoidWater) === EXIT_SAFE) {
+      bestYaw = memo.yaw;
+      best = EXIT_SAFE;
+    } else {
+      const n = moving && off > 1e-3 ? 9 : 8;
+      for (let i = 0; i < n + 4 && best > EXIT_SAFE; i++) {
+        const yaw = i < n ? exitCandidate(i, n, base, ox, oz) : ((i - n) * Math.PI) / 2;
+        if (exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater, UNSTANDABLE_EXIT_MARGIN) === EXIT_SAFE) {
+          bestYaw = yaw;
+          best = EXIT_SAFE;
+          commit = true;
+        }
+      }
+    }
+  }
   // candidates: base, then outward (when moving and off-axis), then base ± 45°, ± 90°, ± 135°, 180°
   const tries = moving && off > 1e-3 ? 9 : 8;
   for (let i = 0; i < tries && best > EXIT_SAFE; i++) {
@@ -220,6 +268,10 @@ export function offTrunkTop(
       best = bad;
       bestYaw = yaw;
     }
+  }
+  if (memo && commit) {
+    memo.yaw = bestYaw;
+    memo.until = now! + UNSTANDABLE_EXIT_COMMIT;
   }
   const dx = Math.sin(bestYaw);
   const dz = Math.cos(bestYaw);

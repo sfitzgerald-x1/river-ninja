@@ -53,6 +53,9 @@ for(const [kind,index,name] of specs) test(`${name}: established original surviv
 for(const [kind,index,name] of specs) test(`${name}: death frees the id while the corpse is still in the sim`,()=>{
   const w=rig(kind,far,false), dead=w.group[index];
   register(w,dead);
+  // (the stages) the Shogun master dies only in stage 2: his armour is cracked first, then the lethal hit
+  const stages=dead as unknown as {stageNow?:()=>number;debugSetPhase?:(c:unknown,p:number)=>void;health:{hp:number}};
+  if(stages.stageNow?.()===1){stages.debugSetPhase!(w.ctx(),3);stages.health.hp=1;}
   const lethal=w.damage(dead,10000,'fire');
   expect(lethal.killed).toBe(true); expect(dead.alive()).toBe(false); expect(w.sim.actors.includes(dead)).toBe(true);
   const fresh=w.make(w.spawns[index]);

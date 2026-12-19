@@ -8,11 +8,11 @@
 // steerer WALL-FOLLOWS: it keeps one side (deflecting up to 170° from the goal direction on that side) until the
 // straight line is clear again. A stall (no movement) of STEER.followTimeout switches to the other side once; a second
 // stall gives up ('blocked') until the goal changes. Callers add their own net-progress timeouts on top.
-import type { ZoneKind } from '../../core/contract';
+import type { Solid, ZoneKind } from '../../core/contract';
 import { BODY_SIZE, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ, forwardFromYaw, yawOf } from '../../core/math';
-import { bodyBox, type PhysicsWorld, type WallContact } from '../../core/physics';
+import type { PhysicsWorld, WallContact } from '../../core/physics';
 import { jumpArc } from '../shared/kinematics';
 import { MOVE, NINJA } from '../shared/tuning';
 
@@ -27,6 +27,9 @@ export const STEER = {
   stallSpeed: 0.3, // m/s: slower than this counts as stalled
   goalMoved: 1, // m: a goal that moves this much starts a fresh steering episode
   deflectDeg: [25, 50, 75, 100, 125, 150, 170] as readonly number[],
+  gapStepDeg: 5, // NOTREE: the gap search round a tree trunk, in steps of this many degrees…
+  gapMaxDeg: 60, // …to this far either side of the goal (beyond it: the ordinary wall-follow)
+  gapReach: 0.75, // m: how far each gap probe looks (row by row through a grove)
 } as const;
 
 /** Highest obstacle a ninja jumps: the fixed-step apex of NINJA.jumpSpeed (≈ 1.97 m) minus a margin (≈ 1.82 m). */
@@ -45,30 +48,98 @@ export interface SteerBody {
   readonly grounded: boolean;
 }
 
+// ALLOCATIONS (perf budget): the hot probes below fill module scratch boxes / ground results that the physics queries
+// read synchronously and keep no reference to; every value a caller can hold is still its own.
+const HAZARD_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+const BODY_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+/** bodyBox({ pos: (x, y, z), radius, height }) into the module scratch BODY_BOX: the same arithmetic, no allocation. */
+function bodyBoxAt(x: number, y: number, z: number, radius: number, height: number): Box3 {
+  BODY_BOX.min.x = x - radius;
+  BODY_BOX.min.y = y;
+  BODY_BOX.min.z = z - radius;
+  BODY_BOX.max.x = x + radius;
+  BODY_BOX.max.y = y + height;
+  BODY_BOX.max.z = z + radius;
+  return BODY_BOX;
+}
+
 /** Is a ninja body standing with its feet at `feet` inside (or with its feet dipping into) a hazard zone? */
 export function hazardAt(phys: PhysicsWorld, feet: Vec3, margin = 0): boolean {
-  const b: Box3 = bodyBox({ pos: { x: feet.x, y: feet.y - 0.5, z: feet.z }, radius: R + margin, height: H + 0.5 });
-  for (const k of HAZARDS) if (phys.inZone(b, k)) return true;
+  return hazardAtXYZ(phys, feet.x, feet.y, feet.z, margin);
+}
+/** hazardAt with the feet as numbers (no point object). */
+export function hazardAtXYZ(phys: PhysicsWorld, x: number, y: number, z: number, margin = 0): boolean {
+  // = bodyBox({ pos: { x, y: y - 0.5, z }, radius: R + margin, height: H + 0.5 }), into a scratch box
+  const r = R + margin;
+  const fy = y - 0.5;
+  HAZARD_BOX.min.x = x - r;
+  HAZARD_BOX.min.y = fy;
+  HAZARD_BOX.min.z = z - r;
+  HAZARD_BOX.max.x = x + r;
+  HAZARD_BOX.max.y = fy + (H + 0.5);
+  HAZARD_BOX.max.z = z + r;
+  for (let i = 0; i < HAZARDS.length; i++) if (phys.inZone(HAZARD_BOX, HAZARDS[i])) return true;
   return false;
 }
 
 /** Footprint sample offsets (x, z pairs): centre + 4 corners. */
 const FOOT: readonly number[] = [0, 0, -R, -R, R, -R, -R, R, R, R];
 
-/** Highest surface under a ninja footprint centred at x/z (centre + 4 corners) at or below `fromY`, and whether a solid made it. */
-export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: number): { y: number; solid: boolean } {
+/** groundTop's result. */
+export interface GroundTop {
+  y: number;
+  solid: boolean;
+  trunk: boolean;
+  yOther: number;
+  otherSolid: boolean;
+}
+const newGroundTop = (): GroundTop => ({ y: 0, solid: false, trunk: false, yOther: 0, otherSolid: false });
+/** The ground sample groundTop reads its physics query into (read before the next query). */
+const GT_SAMPLE: { y: number; solid: Solid | null } = { y: 0, solid: null };
+
+/** Highest surface under a ninja footprint centred at x/z (centre + 4 corners) at or below `fromY`, and whether a solid
+ *  made it. Pass `out` to have it filled and returned instead of a new object (the hot callers below each own one). */
+export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: number, out?: GroundTop): GroundTop {
   let y = -Infinity;
   let solid = false;
+  let trunk = false;
+  // NOTREE: the highest support among the samples that are NOT a tree trunk's top (what a body would stand on or jump
+  // onto: a trunk top is never support) — the ground beside / under a trunk sample is read below the trunk
+  let yOther = -Infinity;
+  let otherSolid = false;
   // indexed over a module constant: no per-call tuple arrays, no array-destructuring iterators (a hot allocator)
   for (let i = 0; i < FOOT.length; i += 2) {
-    const g = phys.groundHeight(x + FOOT[i], z + FOOT[i + 1], fromY);
+    const sx = x + FOOT[i];
+    const sz = z + FOOT[i + 1];
+    const g = phys.groundHeight(sx, sz, fromY, GT_SAMPLE);
     if (g.y > y + 1e-6) {
       y = g.y;
       solid = g.solid !== null;
+      trunk = g.solid !== null && g.solid.tag === 'trunk';
+    }
+    if (g.solid !== null && g.solid.tag === 'trunk') phys.groundHeight(sx, sz, g.solid.box.min.y + 0.01, GT_SAMPLE);
+    if (g.y > yOther + 1e-6) {
+      yOther = g.y;
+      otherSolid = g.solid !== null;
     }
   }
-  return { y, solid };
+  const r = out ?? newGroundTop();
+  r.y = y;
+  r.solid = solid;
+  r.trunk = trunk;
+  r.yOther = yOther;
+  r.otherSolid = otherSolid;
+  return r;
 }
+/** groundTop(...).y, without a result object (its own scratch: the number is the caller's). */
+export function groundTopY(phys: PhysicsWorld, x: number, z: number, fromY: number): number {
+  return groundTop(phys, x, z, fromY, GT_Y).y;
+}
+const GT_Y = newGroundTop();
+/** Scratch results of the hot callers (each its own: no caller's value is overwritten by another's query). */
+const GT_DESCENT = newGroundTop();
+const GT_FOOTING = newGroundTop();
+const GT_PROBE = newGroundTop();
 
 /**
  * Bottom of an unwalkable (steeper than MAX_WALK_SLOPE_DEG) downhill TERRAIN slope that starts at x/z, followed along
@@ -76,13 +147,13 @@ export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: numbe
  * spot returns its own height. Used so a near-vertical terrain drop is measured in full (S16), not step by step.
  */
 export function steepDescentBottom(phys: PhysicsWorld, x: number, z: number, dir: Vec3, fromY: number): number {
-  let g = groundTop(phys, x, z, fromY);
+  let g = groundTop(phys, x, z, fromY, GT_DESCENT);
   if (g.solid || phys.terrain.normal(x, z).y >= WALK_NORMAL_Y) return g.y;
   let y = g.y;
   for (let s = 0.25; s <= 12; s += 0.25) {
     const nx = x + dir.x * s;
     const nz = z + dir.z * s;
-    g = groundTop(phys, nx, nz, y + MOVE.stepHeight);
+    g = groundTop(phys, nx, nz, y + MOVE.stepHeight, GT_DESCENT);
     if (g.solid || g.y > y + 1e-3) break;
     y = g.y;
     if (phys.terrain.normal(nx, nz).y >= WALK_NORMAL_Y) break;
@@ -95,14 +166,14 @@ export function steepDescentBottom(phys: PhysicsWorld, x: number, z: number, dir
  * drop deeper than STEER.maxDrop. Used for lunges and as the final check on every voluntary move.
  */
 export function safeFooting(phys: PhysicsWorld, from: Vec3, x: number, z: number): boolean {
-  const top = groundTop(phys, x, z, from.y + MOVE.stepHeight + 0.05).y;
+  const top = groundTop(phys, x, z, from.y + MOVE.stepHeight + 0.05, GT_FOOTING).y;
   if (from.y - top > STEER.maxDrop) return false;
   const l = Math.hypot(x - from.x, z - from.z);
   if (l > 1e-4 && from.y - top > MOVE.stepHeight * 0.25) {
     const bottom = steepDescentBottom(phys, x, z, { x: (x - from.x) / l, y: 0, z: (z - from.z) / l }, from.y + MOVE.stepHeight + 0.05);
     if (from.y - bottom > STEER.maxDrop) return false;
   }
-  return !hazardAt(phys, { x, y: top, z });
+  return !hazardAtXYZ(phys, x, top, z);
 }
 
 /** Farthest distance (≤ `want`) a ninja can travel from `from` along `dir` without entering a hazard or a deep drop. */
@@ -116,10 +187,25 @@ export function safeTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: numb
 }
 
 interface Probe {
-  ok: boolean;
+  readonly ok: boolean;
   /** A solid obstacle within JUMP_CLEARANCE sits at the near probe: jump now. */
-  jump: boolean;
+  readonly jump: boolean;
+  /** Refused by a tree trunk low enough that it would once have been jumped (NOTREE: find the gap round it). */
+  readonly trunk?: boolean;
 }
+/** Every probe outcome is one of these frozen constants (a probe's answer is a value, never mutated): no allocation. */
+const PROBES: readonly Probe[] = [
+  Object.freeze({ ok: false, jump: false }),
+  Object.freeze({ ok: false, jump: true }),
+  Object.freeze({ ok: true, jump: false }),
+  Object.freeze({ ok: true, jump: true }),
+  Object.freeze({ ok: false, jump: false, trunk: false }),
+  Object.freeze({ ok: false, jump: true, trunk: false }),
+  Object.freeze({ ok: false, jump: false, trunk: true }),
+  Object.freeze({ ok: false, jump: true, trunk: true }),
+];
+const probeResult = (ok: boolean, jump: boolean, trunk?: boolean): Probe =>
+  trunk === undefined ? PROBES[(ok ? 2 : 0) + (jump ? 1 : 0)] : PROBES[4 + (trunk ? 2 : 0) + (jump ? 1 : 0)];
 
 export class Steering {
   /** Wanted horizontal velocity (x/z) for this step. */
@@ -171,27 +257,64 @@ export class Steering {
   private probe(phys: PhysicsWorld, pos: Vec3, dir: Vec3, cap = Infinity): Probe {
     let jump = false;
     let carry = -Infinity; // feet height carried over a jumped obstacle
-    for (const d0 of [STEER.probeClose, STEER.probeNear, STEER.probeFar]) {
+    // (the three probe distances read in order — indexed, so no per-call array or iterator)
+    for (let i = 0; i < 3; i++) {
+      const d0 = i === 0 ? STEER.probeClose : i === 1 ? STEER.probeNear : STEER.probeFar;
       const d = Math.min(d0, cap);
       const x = pos.x + dir.x * d;
       const z = pos.z + dir.z * d;
-      const g = groundTop(phys, x, z, pos.y + JUMP_CLEARANCE);
-      const rise = g.y - pos.y;
-      if (rise < -STEER.maxDrop) return { ok: false, jump };
+      const t = groundTop(phys, x, z, pos.y + JUMP_CLEARANCE, GT_PROBE);
+      // NOTREE: a tree TRUNK's top is never what a blade stands on or jumps onto — the support is the ground / ledge /
+      // rock beside it; the trunk itself is a collision obstacle (the body check below), walked round through the gap
+      // (read into locals now: steepDescentBottom below queries the ground again)
+      const tTrunk = t.trunk;
+      const gy = tTrunk ? t.yOther : t.y;
+      const gSolid = tTrunk ? t.otherSolid : t.solid;
+      const rise = gy - pos.y;
+      if (rise < -STEER.maxDrop) return probeResult(false, jump);
       // a steep downhill terrain slope: measure the WHOLE drop from where the body stands (S16)
-      if (rise < -MOVE.stepHeight * 0.25 && !g.solid && pos.y - steepDescentBottom(phys, x, z, dir, pos.y + JUMP_CLEARANCE) > STEER.maxDrop) return { ok: false, jump };
-      if (hazardAt(phys, { x, y: g.y, z }, STEER.hazardMargin)) return { ok: false, jump };
+      if (rise < -MOVE.stepHeight * 0.25 && !gSolid && pos.y - steepDescentBottom(phys, x, z, dir, pos.y + JUMP_CLEARANCE) > STEER.maxDrop) return probeResult(false, jump);
+      if (hazardAtXYZ(phys, x, gy, z, STEER.hazardMargin)) return probeResult(false, jump);
       const step = rise > MOVE.stepHeight;
-      if (step && !g.solid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return { ok: false, jump }; // steep terrain = wall
-      const obstacle = step && g.solid; // a discontinuous rise: must be jumped
-      const feetY = Math.max(step ? g.y + 0.02 : Math.max(g.y, pos.y) + MOVE.stepHeight + 0.02, carry);
-      if (!phys.isFree(bodyBox({ pos: { x, y: feetY, z }, radius: R * 0.85, height: H - 0.05 }))) return { ok: false, jump };
+      if (step && !gSolid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return probeResult(false, jump); // steep terrain = wall
+      const obstacle = step && gSolid; // a discontinuous rise: must be jumped
+      const feetY = Math.max(step ? gy + 0.02 : Math.max(gy, pos.y) + MOVE.stepHeight + 0.02, carry);
+      if (!phys.isFree(bodyBoxAt(x, feetY, z, R * 0.85, H - 0.05))) return probeResult(false, jump, tTrunk);
       if (obstacle) {
-        carry = g.y + 0.02;
+        carry = gy + 0.02;
         if (d <= STEER.probeNear) jump = true;
       }
     }
-    return { ok: true, jump };
+    return probeResult(true, jump);
+  }
+
+  /** Pressed against a tree TRUNK facing `dir`? */
+  private pressedTrunk(dir: Vec3): boolean {
+    for (const w of this.walls) if (w.solid?.tag === 'trunk' && w.normal.x * dir.x + w.normal.z * dir.z < -0.3) return true;
+    return false;
+  }
+
+  /**
+   * NOTREE — the GAP round a tree trunk: the passable direction closest to the goal's, in fine steps either side
+   * (STEER.gapStepDeg up to 90°), probed over a short reach (a 1.2 m gap between 0.6 m stems is threaded row by row).
+   */
+  private trunkGap(phys: PhysicsWorld, body: SteerBody, goalYaw: number): { dir: Vec3; jump: boolean } | null {
+    // the current side first (no flip-flopping along a sealed row), and only directions that lead THROUGH the row
+    // (≤ STEER.gapMaxDeg off the goal): sideways along a row with no passable gap is the wall-follow's job — exactly
+    // what a tall trunk row gets (a low trunk is never worse for pursuit than a tall one)
+    // while a wall-follow is under way (the gap search found nothing passable earlier) only ITS side is searched: a
+    // sealed row is followed to its end, never flip-flopped along
+    const sides: readonly (1 | -1)[] = this.following ? [this.side] : [this.side, -this.side as 1 | -1];
+    for (const s of sides)
+      for (let deg = STEER.gapStepDeg; deg <= STEER.gapMaxDeg; deg += STEER.gapStepDeg) {
+        const d = forwardFromYaw(goalYaw + s * ((deg * Math.PI) / 180));
+        const pr = this.probe(phys, body.pos, d, STEER.gapReach);
+        if (pr.ok && !(body.grounded && this.pressed(d))) {
+          this.side = s;
+          return { dir: d, jump: pr.jump };
+        }
+      }
+    return null;
   }
 
   /** Is the body pressed against a wall that faces the direction `dir`? */
@@ -230,10 +353,16 @@ export class Steering {
     let dir: Vec3 | null = null;
     let jump = false;
     const direct = this.probe(phys, body.pos, goalDir, capDirect ? dist : Infinity);
+    const trunkGap = (!direct.ok && direct.trunk) || (direct.ok && body.grounded && this.pressedTrunk(goalDir)) ? this.trunkGap(phys, body, goalYaw) : null;
     if (direct.ok && !(body.grounded && this.pressed(goalDir))) {
       this.following = false;
       dir = goalDir;
       jump = direct.jump;
+    } else if (trunkGap) {
+      // NOTREE: a tree trunk in the way (one that would once have been jumped) — through the nearest gap beside it
+      // (a wall-follow under way stays engaged: its side is kept, see trunkGap)
+      dir = trunkGap.dir;
+      jump = trunkGap.jump;
     } else {
       // entering a wall-follow: pick the side whose free direction is closest to the goal; then commit to it
       const sides: (1 | -1)[] = this.following ? [this.side] : [this.side, -this.side as 1 | -1];
@@ -287,16 +416,21 @@ export class Steering {
 /** Highest support under the body's inner half (centre + corners at R/2) at or below fromY: the body may stand here. */
 export function innerSupport(phys: PhysicsWorld, x: number, z: number, fromY: number): number {
   let y = -Infinity;
-  for (const [sx, sz] of [[0, 0], [-R / 2, -R / 2], [R / 2, -R / 2], [-R / 2, R / 2], [R / 2, R / 2]]) y = Math.max(y, phys.groundHeight(x + sx, z + sz, fromY).y);
+  for (let i = 0; i < INNER.length; i += 2) y = Math.max(y, phys.groundHeight(x + INNER[i], z + INNER[i + 1], fromY, GT_SAMPLE).y);
   return y;
 }
+/** innerSupport's sample offsets (x, z pairs), in its order: centre + corners at R/2. */
+const INNER: readonly number[] = [0, 0, -R / 2, -R / 2, R / 2, -R / 2, -R / 2, R / 2, R / 2, R / 2];
+/** surfaceTravel's sampled heights (reused; surfaceTravel is never re-entered). */
+const ST_HEIGHTS: number[] = [];
 
 export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, maxDrop: number, kinematic: boolean, hazards = true): number {
   const probeY = from.y + MOVE.stepHeight + 0.05;
   // support under the body's inner half (centre + corners at R/2): the body may never end hanging over the edge
-  const groundTop = (_p: PhysicsWorld, x: number, z: number, fromY: number) => ({ y: innerSupport(phys, x, z, fromY) });
-  const base = groundTop(phys, from.x, from.z, probeY).y;
-  const hs: number[] = [base];
+  const base = innerSupport(phys, from.x, from.z, probeY);
+  const hs = ST_HEIGHTS;
+  hs.length = 0;
+  hs.push(base);
   let ok = 0;
   // kinematic (a 0.3 s hop): fine 0.05 m samples; steered goals: 0.2 m (an edge still shows as a drop between samples)
   const ds = kinematic ? 0.05 : 0.2;
@@ -304,17 +438,17 @@ export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: n
   for (let s = ds; s <= want + 1e-9; s += ds) {
     const x = from.x + dir.x * s;
     const z = from.z + dir.z * s;
-    const g = groundTop(phys, x, z, Math.max(probeY, hs[hs.length - 1] + MOVE.stepHeight + 0.05));
+    const gy = innerSupport(phys, x, z, Math.max(probeY, hs[hs.length - 1] + MOVE.stepHeight + 0.05));
     const prev = hs[hs.length - 1];
     if (kinematic) {
-      if (base - g.y > maxDrop || g.y - base > MOVE.stepHeight) break;
-      if (!phys.isFree(bodyBox({ pos: { x, y: Math.max(g.y, from.y) + 0.02, z }, radius: R * 0.95, height: H - 0.05 }))) break;
+      if (base - gy > maxDrop || gy - base > MOVE.stepHeight) break;
+      if (!phys.isFree(bodyBoxAt(x, Math.max(gy, from.y) + 0.02, z, R * 0.95, H - 0.05))) break;
     } else {
       const back = hs[Math.max(0, hs.length - win)];
-      if (prev - g.y > maxDrop || back - g.y > Math.min(1, s) + maxDrop) break;
+      if (prev - gy > maxDrop || back - gy > Math.min(1, s) + maxDrop) break;
     }
-    if (hazards && hazardAt(phys, { x, y: g.y, z })) break;
-    hs.push(g.y);
+    if (hazards && hazardAtXYZ(phys, x, gy, z)) break;
+    hs.push(gy);
     ok = s;
   }
   return ok;

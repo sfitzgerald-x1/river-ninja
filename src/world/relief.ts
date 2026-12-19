@@ -3159,6 +3159,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   deblade(tc, info, reliefFeatures(info).ribExempt, [river]);
   lastFaceFill(tc, info, reliefFeatures(info).inFeature);
   fillPits(tc, [river]);
+  // THE EMPRESS's COURT HAS NO WAY ROUND (the lead, from the user: "right now I can just run around it"; the journey only)
+  empressRims(tc, layout);
   // the Ronin's entrance gate swings clear of the ground (the journey only; the structures coder's 7fd5883)
   gateSweepFlat(tc, layout);
   roninExitRim(tc, layout);
@@ -7368,7 +7370,9 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (the slot gorge's rim corners stand over two low sides at once — the bench and the pit — as a line's corners do)
   // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the Ronin's exit rim/.test(f.name));
+  // (the Empress's rims: sheer behind her court — the journey only)
+  if (journeyOf(L)) for (const r of EMPRESS_RIMS.rects) list.push({ kind: 'cliff', name: "the Empress's rim (sheer)", rect: { x0: r.x0 - 2, z0: r.z0 - 2, x1: r.x1 + 2, z1: r.z1 + 2 } });
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the Ronin's exit rim|^the Empress's rim/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }
@@ -8153,6 +8157,37 @@ export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
     cap += Math.max(0, Math.abs(x - cx) - half - 8) * Math.tan((60 * Math.PI) / 180);
     if (H[i] > cap) H[i] = cap;
   });
+}
+
+/**
+ * THE EMPRESS's COURT HAS NO WAY ROUND (the lead's ruling on the movement coder's route, the journey only): her court
+ * (the structures coder's fort, x −37 … −3, z 216 … 247; her pavilion on its annex to z 257.5; seal 2, her back gate,
+ * at x −7.6 … −1.8, z 251.4 … 254.5) stood on a shelf as wide as the valley floor — a walk west of her west wall
+ * (x ≈ −40) and east behind her north side to the gate's outside. Nothing north of her court's line is reached but
+ * through that gate: the ground behind her court — from the valley's west side across the corridor's north end, behind
+ * her pavilion and east of it to the road cut's west wall — stands as rock at `EMPRESS_RIMS.top`, sheer from the
+ * corridor (30) and the court; raise only. Today's layout: not one cell.
+ */
+export const EMPRESS_RIMS = {
+  top: 50,
+  rects: [
+    { x0: -62, x1: -37, z0: 248, z1: 264 },
+    { x0: -37, x1: -10, z0: 258, z1: 264 },
+    { x0: -14, x1: -10, z0: 252, z1: 258 },
+  ],
+} as const;
+export function empressRims(tc: TerrainComposer, layout: AscentLayout): number {
+  if (!journeyOf(layout)) return 0;
+  const H = tc.heights;
+  let n = 0;
+  for (const r of EMPRESS_RIMS.rects)
+    tc.forEachIn(rectXZ(r.x0, r.z0, r.x1, r.z1), (i) => {
+      if (H[i] < EMPRESS_RIMS.top) {
+        H[i] = EMPRESS_RIMS.top;
+        n++;
+      }
+    });
+  return n;
 }
 
 /**

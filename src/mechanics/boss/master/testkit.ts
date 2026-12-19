@@ -122,3 +122,10 @@ export function engage(w: World): void {
 export function pastEngageBeat(w: World): void {
   for (let i = 0; i < 200 && (w.master.view() as { footwork?: string }).footwork === 'engage'; i++) w.step();
 }
+
+/** (review of 54ddfd62) step until his post-roar second is over: in it nothing of his starts (a test that starts an
+ *  attack right after `debugSetPhase(…, 3)` or a break must wait it out, as a player would see) */
+export function pastPostRoar(w: World): void {
+  const m = w.master as unknown as { startsLocked(): boolean };
+  for (let i = 0; i < 180 && m.startsLocked(); i++) w.step();
+}

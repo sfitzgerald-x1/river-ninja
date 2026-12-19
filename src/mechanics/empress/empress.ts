@@ -28,7 +28,7 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResu
 import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField, type FireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround, type TopExitMemo } from '../shared/kinematics';
 import { dropNumbers, DROP_HIT_KIND } from '../combat/drop';
 import { canSee, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
@@ -2963,6 +2963,10 @@ export class EmpressActor implements BossActor {
   }
 
   // ---------------------------------------------------------------- body
+  /** NOTREE: her committed exit off an un-standable top (the shared exit memo, #305): a chosen bearing is kept 0.25 s. */
+  private readonly topMemo: TopExitMemo = { yaw: 0, until: -Infinity };
+  /** NOTREE: sliding off an un-standable (trunk / ward) top since offTrunkTop last acted; cleared on real ground. */
+  private topExit = false;
   private integrate(ctx: SimContext, kinematic: boolean): void {
     const dt = ctx.dt;
     if (!this.dead && this.act !== 'flinch' && this.act !== 'stagger' && this.act !== 'drop') this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, 8, dt));
@@ -2973,7 +2977,11 @@ export class EmpressActor implements BossActor {
     const dx = want.x - this.vel.x;
     const dz = want.z - this.vel.z;
     const l = Math.hypot(dx, dz);
-    if (l <= rate) {
+    // NOTREE: sliding off a trunk / ward top (offTrunkTop set the exit's velocity): her own will and her ledge guard
+    // wait until she has real ground under her again
+    if (this.topExit) {
+      // (nothing: the exit's velocity carries her off)
+    } else if (l <= rate) {
       this.vel.x = want.x;
       this.vel.z = want.z;
     } else {
@@ -2981,7 +2989,7 @@ export class EmpressActor implements BossActor {
       this.vel.z += (dz / l) * rate;
     }
     // ledge-safe and fire-safe on foot too: a step that would drop > 0.6 m (off a pillar) or into a hazard is refused
-    if (!this.dead && (this.vel.x || this.vel.z)) {
+    if (!this.dead && !this.topExit && (this.vel.x || this.vel.z)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       const g = ctx.physics.groundHeight(nx, nz, this.supportY + MOVE.stepHeight + 0.05).y;
@@ -2996,6 +3004,13 @@ export class EmpressActor implements BossActor {
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
+    // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body (the shared rule): if she comes to rest on
+    // one — a knock, a fall from her hover — she is not grounded there and slides off by a clear exit with safe footing
+    // (no wall, hazard or deep drop); her own pillars are ordinary ground. (Options built only on such a top.)
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw, memo: this.topMemo })) {
+      this.grounded = false;
+      this.topExit = true;
+    } else if (this.grounded) this.topExit = false;
     if (this.grounded) {
       this.supportY = this.pos.y;
       this.onPillar = this.pos.y > ctx.physics.terrainHeight(this.pos.x, this.pos.z) + 1;

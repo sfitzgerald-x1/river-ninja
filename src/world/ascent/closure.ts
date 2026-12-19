@@ -11,7 +11,7 @@ import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { AIR_REACH_MAX, airReach } from '../airReach';
 import { WALL_RUN_MEASURED as WR } from '../wallReach';
-import { ASCENT } from './layout';
+import { ASCENT, type AscentLayout } from './layout';
 
 /** The motor's reach (cut 1A-2b, the movement coder's measured air table — src/world/airReach.ts mirrors shared
  *  MOTOR_REACH.air):
@@ -103,6 +103,9 @@ export function gapEdge(S: { x: number; z: number }, T: { x: number; z: number; 
  * The closure over `dom` from the surfaces nearest each start (x, z, y), with `extra` boxes (closed seals / gates) as
  * solids.
  */
+/** Model switches. `trunkTopsStandable`: count tree trunk tops (1.8 m stumps) as standing places — the worst case,
+ *  kept as a regression until the motor's no-stand 'trunk' pick is on main. */
+export const CLOSURE_OPTS = { trunkTopsStandable: false };
 export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: number; y: number }[], extra: Box3[] = []): Closure {
   const solids: Solid[] = [...level.solids, ...extra.map((b, i) => ({ id: 96000 + i, box: b, material: 'wood' as const, tag: 'door' }))];
   const phys = new PhysicsWorld({ ...level, solids });
@@ -151,6 +154,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     }
   // every standable solid top: nodes over the cells it covers and at its centre
   for (const s of phys.querySolids(box3(dom.x0, -1e4, dom.z0, dom.x1, 1e4, dom.z1))) {
+    if (s.tag === 'trunk' && !CLOSURE_OPTS.trunkTopsStandable) continue; // a tree's top is no standing place (the motor's 'trunk' stem)
     const w = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
     if (w < 0.12) continue;
     const y = s.box.max.y;
@@ -543,9 +547,9 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
 }
 
 /** Points along the layout's walked chain (x, y, z) with their arc length. */
-export function pathChain(): { x: number; y: number; z: number; s: number }[] {
+export function pathChain(layout: AscentLayout = ASCENT): { x: number; y: number; z: number; s: number }[] {
   const out: { x: number; y: number; z: number; s: number }[] = [];
-  for (const p of ASCENT.paths)
+  for (const p of layout.paths)
     for (const q of p.points) {
       const last = out[out.length - 1];
       if (last && last.x === q[0] && last.z === q[2]) continue;

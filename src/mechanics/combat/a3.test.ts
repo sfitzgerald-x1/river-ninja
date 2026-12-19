@@ -215,7 +215,7 @@ describe('A3 · 4: the clocks', () => {
     s.step(s.input([], [F]));
     expect(s.directives.at(-1)!.phased).toBe(true);
     s.step(emptyInput(), stepAt(ABILITY.phase.invisible + ABILITY.phase.recharge) - 3);
-    expect(views(s)[2].charges).toBe(0); // (15 s invisible, then 10 s of refill)
+    expect(views(s)[2].charges).toBe(0); // (ABILITY.phase.invisible — 10 s — invisible, then 10 s of refill)
     s.step(emptyInput(), 5);
     expect(views(s)[2].charges).toBe(1);
   });
