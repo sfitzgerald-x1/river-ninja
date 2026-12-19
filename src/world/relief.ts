@@ -5124,15 +5124,25 @@ function advanceSeal(layout: AscentLayout, c: StepCrossing): StepCrossing {
 
 /** The seal per arena (but the last): a gate across the exit path where it first climbs out of the arena's shelf (the
  *  path's floor + 0.5 m into the cut's walls each side, 0.6 m thick, 8 m tall), as the structures coder builds them. */
-export function sealBoxes(layout: AscentLayout, info: ReliefInfo): { arena: string; at: StepCrossing; box: Box3 }[] {
+export function sealBoxes(layout: AscentLayout, info: ReliefInfo, terrain?: Level['terrain']): { arena: string; at: StepCrossing; box: Box3 }[] {
   const xs = stepCrossings(layout, info);
   const out: { arena: string; at: StepCrossing; box: Box3 }[] = [];
   const arenas = layout.stops.filter((s) => s.boss);
+  // (with the terrain: the base reaches 0.2 m under the lowest ground beneath the box — the structures coder's journey
+  // A3: a base at the crossing's height left 1.95 m under it where the stair dips, and a body slid in and was lifted onto
+  // the lintel)
+  const hf = terrain ? new Heightfield(terrain) : null;
   for (const a of arenas.slice(0, -1)) {
     const p = a.pad!;
     const g = info.shelfIndex((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2);
     const e = sealAt(layout, info, xs, a.id, g);
-    if (e) out.push(e);
+    if (!e) continue;
+    if (hf) {
+      let lo = Infinity;
+      for (let x = e.box.min.x; x <= e.box.max.x + 1e-9; x += 0.25) for (let z = e.box.min.z; z <= e.box.max.z + 1e-9; z += 0.25) lo = Math.min(lo, hf.height(x, z));
+      if (lo - 0.2 < e.box.min.y) e.box = box3(e.box.min.x, lo - 0.2, e.box.min.z, e.box.max.x, e.box.max.y, e.box.max.z);
+    }
+    out.push(e);
   }
   return out;
 }
@@ -5172,12 +5182,28 @@ function sealAt(layout: AscentLayout, info: ReliefInfo, xs: StepCrossing[], id: 
  * (1 m past its far face) is a GAP: the shut seal is walked round. Returns the gaps (empty = every seal closes its cut).
  * (My 2 m flood counts any cell a solid touches as blocked — this is the sub-cell check it cannot make.)
  */
-export function sealGaps(level: Level, layout: AscentLayout, info: ReliefInfo): { arena: string; from: [number, number]; to: [number, number] }[] {
+export function sealGaps(level: Level, layout: AscentLayout, info: ReliefInfo): { arena: string; from: [number, number]; to: [number, number]; under?: number }[] {
   const hf = new Heightfield(level.terrain);
-  const out: { arena: string; from: [number, number]; to: [number, number] }[] = [];
+  const out: { arena: string; from: [number, number]; to: [number, number]; under?: number }[] = [];
   const R = 0.35;
   const st = 0.25;
-  for (const sb of sealBoxes(layout, info)) {
+  // THE UNDERSIDE (the structures coder's journey A3): every BUILT seal (`Fort.seal`) reaches its ground — no point of the
+  // ground under it lies more than 0.5 m below its base, or a body slides under its edge
+  for (const f of level.forts)
+    for (const sb of f.seal ?? []) {
+      let worst = 0;
+      let at: [number, number] = [sb.min.x, sb.min.z];
+      for (let x = sb.min.x; x <= sb.max.x + 1e-9; x += 0.25)
+        for (let z = sb.min.z; z <= sb.max.z + 1e-9; z += 0.25) {
+          const gap = sb.min.y - hf.height(x, z);
+          if (gap > worst) {
+            worst = gap;
+            at = [+x.toFixed(2), +z.toFixed(2)];
+          }
+        }
+      if (worst > 0.5) out.push({ arena: f.name, from: at, to: at, under: +worst.toFixed(2) });
+    }
+  for (const sb of sealBoxes(layout, info, level.terrain)) {
     const B = sb.box;
     const dx = sb.at.dx;
     const dz = sb.at.dz;
@@ -5334,6 +5360,32 @@ export function gateSweepFlat(tc: TerrainComposer, layout: AscentLayout): number
     }
   });
   return n;
+}
+
+/** How much of a fall's sheet a viewer sees (terrain only): rays from `eye` to a 5 × 5 grid on the sheet (lip → foot,
+ *  across 0.9 of its width), blocked where the ground stands over the ray before the last 1.5 m. */
+export function sheetHidden(level: Level, eye: [number, number, number], fall: { lip: { x: number; y: number; z: number }; foot: { x: number; y: number; z: number }; dir: { x: number; z: number }; halfWidth: number }): { hidden: number; total: number } {
+  const hf = new Heightfield(level.terrain);
+  let hidden = 0;
+  let total = 0;
+  const ax = -fall.dir.z;
+  const az = fall.dir.x;
+  for (let u = -1; u <= 1 + 1e-9; u += 0.5)
+    for (let v = 0; v <= 1 + 1e-9; v += 0.25) {
+      const x = fall.lip.x + (fall.foot.x - fall.lip.x) * v + ax * fall.halfWidth * u * 0.9;
+      const z = fall.lip.z + (fall.foot.z - fall.lip.z) * v + az * fall.halfWidth * u * 0.9;
+      const y = fall.lip.y + (fall.foot.y - fall.lip.y) * v;
+      total++;
+      const d = Math.hypot(x - eye[0], z - eye[2]);
+      for (let s2 = 1; s2 < d - 1.5; s2 += 0.5) {
+        const t2 = s2 / d;
+        if (hf.height(eye[0] + (x - eye[0]) * t2, eye[2] + (z - eye[2]) * t2) > eye[1] + (y - eye[1]) * t2) {
+          hidden++;
+          break;
+        }
+      }
+    }
+  return { hidden, total };
 }
 
 /** The reference levels' stops used for the bypass test (arenas in order). */

@@ -21,6 +21,7 @@ import {
   reliefFeatures,
   sealBoxes,
   sealGaps,
+  sheetHidden,
   A3_GATE,
   sheerFaces,
   shelfEscapes,
@@ -166,6 +167,14 @@ describe('the journey: leg 2', () => {
                 if (!W.lineOfSight({ x: hv.eye.x, y: hv.eye.y, z: hv.eye.z }, { x, y, z: J.a4.pad.z0 + 0.5 })) hidden++;
               }
             expect(hidden / rays, 'the hill hidden from the village').toBeLessThanOrEqual(0.2);
+            // and the 6.9 m river fall at z 704 beside the village (the approved plan), from the same eye: ≤ 25 % of the
+            // sheet hidden (the lead 515cb539: 20 % is a knife edge — 5 / 25 on seeds 1–2, 6 / 25 on seed 3)
+            {
+              const f704 = (lv.falls ?? []).find((q) => Math.abs(q.lip.z - 704) < 3)!;
+              const sh = sheetHidden(lv, [hv.eye.x, hv.eye.y, hv.eye.z], f704);
+              console.log(`JOURNEY seed ${seed} the fall at z 704 from the village: ${sh.hidden} / ${sh.total} hidden`);
+              expect(sh.hidden / sh.total, 'the z 704 fall hidden from the village').toBeLessThanOrEqual(0.25);
+            }
             const tall = lv.decor.filter((d) => hv.inCone(d.pos.x, d.pos.z) && !['grass', 'reeds'].includes(d.kind) && !(d.kind === 'rock' && d.scale < 0.6) && !/shrub|fern/.test(d.tag ?? ''));
             expect(tall.length, 'tall decor in the hill view').toBe(0);
           }
