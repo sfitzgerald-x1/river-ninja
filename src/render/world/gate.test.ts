@@ -74,7 +74,7 @@ it('has no competing coplanar pigment on A1 decks and representative world joint
   expect(jointConflicts(level).slice(0,5)).toEqual([]);
 });
 
-it('keeps the actual rendered volumes inside disjoint half-spans, including all four arena jambs',()=>{
+it('keeps the actual rendered volumes inside disjoint half-spans, including every surviving arena jamb',()=>{
   let count=0;
   for(const fort of level.forts) {
     if(!fort.gate) continue;
@@ -126,7 +126,8 @@ it('keeps the actual rendered volumes inside disjoint half-spans, including all 
     }
     expect(overlap,`A${fort.id}`).toBeLessThan(.00001);
   }
-  expect(count).toBe(4);
+  const ruined=level.solids.some(s=>s.group===101&&s.tag==='arch-springer');
+  expect(count).toBe(ruined?3:4);
 });
 
 it('starts on the supplied catch-up tick and follows only sim time in both directions',()=>{

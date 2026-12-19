@@ -2135,8 +2135,8 @@ export function roundRocks(b: LevelBuilder): { cylinders: number; split: number;
 
 /**
  * NO WEDGE GAPS between rocks (the structures coder's validator: a body wedges in a gap under 0.8 m): two rock solids
- * whose footprints stand 0–0.8 m apart (and overlap in height) are joined — the smaller one moves toward the other by
- * the gap + 0.15 m along the axis that separates them, so they touch as one cluster. Stepping stones, seals and parkour
+ * whose footprints stand 0–0.8 m apart (and overlap in height) are joined — the smaller one's facing side stretches
+ * across the gap + 0.15 m along the axis that separates them, so they touch as one cluster. Stepping stones, seals and parkour
  * faces never move. Returns the rocks moved.
  */
 export function closeRockGaps(b: LevelBuilder): number {
@@ -2160,11 +2160,13 @@ export function closeRockGaps(b: LevelBuilder): number {
       const m = mv.box;
       const t = st.box;
       const step = gap + 0.15;
-      let dx = 0;
-      let dz = 0;
-      if (gx >= gz) dx = (t.min.x + t.max.x) / 2 > (m.min.x + m.max.x) / 2 ? step : -step;
-      else dz = (t.min.z + t.max.z) / 2 > (m.min.z + m.max.z) / 2 ? step : -step;
-      mv.box = box3(m.min.x + dx, m.min.y, m.min.z + dz, m.max.x + dx, m.max.y, m.max.z + dz);
+      // (the facing side STRETCHES across the gap — never a move: moving a rock to close one gap opened another against
+      // a third, and the rounds cycled — the structures coder's fort layout kept rocks 31 / 32 0.26 m apart)
+      if (gx >= gz) {
+        if ((t.min.x + t.max.x) / 2 > (m.min.x + m.max.x) / 2) mv.box = box3(m.min.x, m.min.y, m.min.z, m.max.x + step, m.max.y, m.max.z);
+        else mv.box = box3(m.min.x - step, m.min.y, m.min.z, m.max.x, m.max.y, m.max.z);
+      } else if ((t.min.z + t.max.z) / 2 > (m.min.z + m.max.z) / 2) mv.box = box3(m.min.x, m.min.y, m.min.z, m.max.x, m.max.y, m.max.z + step);
+      else mv.box = box3(m.min.x, m.min.y, m.min.z - step, m.max.x, m.max.y, m.max.z);
       moved++;
     }
   return moved;

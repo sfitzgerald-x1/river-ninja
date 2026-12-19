@@ -16,7 +16,7 @@ import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
-import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
+import { ARENAS, BOSS_IDS, buildArenas, FORT_POST_ARCHERS, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
@@ -31,7 +31,10 @@ export interface AscentOptions {
   /** The landform hook (rocks, terrain character) run on the terrain coder's relief; default the terrain coder's
    *  `ascentLandforms(info)`; null: none (the bare relief). */
   landforms?: LandformHook | null;
+  /** The fort's three post archers (default `FORT_POST_ARCHERS`). */
+  postArchers?: boolean;
 }
+let POST_ARCHERS = FORT_POST_ARCHERS;
 
 /** The great trees: the sakura at the camp and the great tree on the pond's island (decor tag 'great-tree'). */
 export const GREAT_TREES = {
@@ -406,7 +409,7 @@ export function pathSurface(p: AscentPath): PathSurface {
   if (p.stairs) return 'stairs';
   return EARTH_PATHS.has(p.id) ? 'earth' : 'stone';
 }
-const EARTH_PATHS = new Set(['grove', 'toll-road', 'A1-floor']);
+const EARTH_PATHS = new Set(['grove', 'toll-road', 'A1-floor', 'fort-shrine', 'A1-court']);
 /** `Level.paths`: the layout's paths in walking order (all of them are the critical path). */
 function levelPaths(): LevelPath[] {
   return ASCENT.paths.map((p) => ({ id: p.id, points: p.points.map(([x, y, z]) => ({ x, y, z })), width: p.width, surface: pathSurface(p), main: true }));
@@ -449,7 +452,7 @@ function pathEdgeRocks(b: LevelBuilder, rng: Rng): number {
     }
     return false;
   };
-  for (const p of ASCENT.paths.filter((q) => pathSurface(q) === 'earth' && q.id !== 'A1-floor')) {
+  for (const p of ASCENT.paths.filter((q) => pathSurface(q) === 'earth' && q.id !== 'A1-floor' && q.id !== 'fort-shrine' && q.id !== 'A1-court')) {
     const pts = p.points;
     for (const side of [-1, 1]) {
       let carry = rng.range(0, 1.5);
@@ -689,20 +692,25 @@ const POSTS: Record<number, Post[]> = {
   // round the fire in a ring (r 2.1 m), each on a sitting log, facing it; the ring is open toward the road (east) and
   // toward the spawn's line of sight (south-south-east)
   1: CAMP_SEATS.map(([x, z]) => ({ x, z, yaw: yawTo(CAMP_FIRE.x - x, CAMP_FIRE.z - z), sit: true })),
+  // the keeper faces back down the road, toward the player coming from the ford (the road 20 m back: (54.6, −190.8))
+  18: [{ x: 45.1, z: -173.7, yaw: yawTo(9.5, -17.1) }],
+  // the fort's three archer posts (the user: "more archer positions … because that adds more challenge"): the NE tower's
+  // top (+10), the west wall-walk (+6), the gatehouse's south stub (+7.5) — each looks into the court from its own side
   2: [
-    { x: 37.9, z: -152.3, yaw: Math.PI },
-    { x: 38.6, z: -158.5, yaw: Math.PI, patrol: [[38.6, -158.5], [43.5, -159.5]] },
-    { x: -2.3, z: -142.3, yaw: yawTo(24, -3), onTop: true, watch: [[16.5, -145, 1.2], [20, -145, 1.2], [24, -145, 1.2]] },
+    { x: 13.5, z: -120.5, yaw: yawTo(-13.5, -19.5), onTop: true, watch: [[-9, -119.3, 1.2], [-12, -119.3, 1.2], [-16, -119.3, 1.2]] }, // 3.5 m in from the tower top's edges (its own edge hides the near court): the north wall-walk, the way to the west walk
+    { x: -22, z: -134, yaw: yawTo(22, -6), onTop: true, watch: [[-4, -134, 1.2], [-5, -128, 1.2], [-3, -138, 1.2]] }, // on the wall-walk's landing: the court's west half
+    { x: 15, z: -148.4, yaw: yawTo(-15, 8.4), onTop: true, watch: [[8, -141, 1.2], [5, -137, 1.2], [10, -135, 1.2]] }, // the court's east half inside the gate
   ],
+  // the King's henchmen: three SITTING round the cook fire at the bench fixture's seats (src/mechanics/bandit/ascent.ts:
+  // 1.9 m out, at k·120° + 0.5 rad) — his tuned starting three (the bench: a fourth standing by the gate cost the average
+  // player 3–4 wins of 40)
   10: [
-    { x: -7, z: -147.5, yaw: Math.PI / 2 },
-    { x: 7.5, z: -147, yaw: -Math.PI / 2 },
-    { x: -18, z: -140.5, yaw: Math.PI / 2 },
-    { x: -0.5, z: -158.5, yaw: 0 },
+    ...[0, 1, 2].map((k) => { const a = (k / 3) * Math.PI * 2 + 0.5; return { x: r3(-2 + Math.sin(a) * 1.9), z: r3(-146 + Math.cos(a) * 1.9), yaw: a + Math.PI, sit: true }; }),
   ],
+  // the stair-foot watch, on the north ditch's berm by the gate-stairs path (the fort's north curtain stands where it was)
   13: [
-    { x: -22, z: -116.5, yaw: yawTo(22, -7.5) },
-    { x: -26.5, z: -120, yaw: yawTo(26.5, -4), patrol: [[-26.5, -120], [-14, -121]] },
+    { x: -22, z: -110.3, yaw: yawTo(-16, 0) },
+    { x: -28, z: -110, yaw: Math.PI / 2, patrol: [[-28, -110], [-12, -110]] },
   ],
   3: [
     { x: -38, z: -88.5, yaw: Math.PI },
@@ -760,6 +768,7 @@ function groundSpots(): [number, number][] {
 
 function placeEnemies(b: LevelBuilder): void {
   for (const g of ASCENT.groups) {
+    if (g.fort !== undefined && !POST_ARCHERS) continue; // (the fort's post archers, switched off)
     const posts = POSTS[g.id];
     if (!posts || posts.length !== g.members.length) throw new Error(`ascent group ${g.id}: ${posts?.length ?? 0} posts for ${g.members.length} members`);
     const spawns = b.squad(
@@ -776,6 +785,7 @@ function placeEnemies(b: LevelBuilder): void {
       if (p.watch) e.watch = p.watch.map(([wx, wz, h]) => ({ x: wx, y: r3(b.groundAt(wx, wz) + h), z: wz }));
       // an arena's squad is the boss's own group (the bosses' escort logic keys on it): group 90 + the arena's fort id
       if (g.arena) e.groupId = 90 + Number(g.stop.slice(1));
+      if (g.fort) e.fortId = g.fort;
     });
   }
 }
@@ -806,7 +816,7 @@ function ambushScreens(b: LevelBuilder): number {
 export const ASCENT_CHECKPOINTS: [number, number][] = [
   // CP1 on the toll road where the bamboo ends (the reveal), ≈ 4 m past its start
   ((p) => [p[0], p[2]] as [number, number])(ASCENT.paths.find((q) => q.id === 'toll-road')!.points[2]),
-  [-22, -117.6],
+  [-20, -110], // (the gate stairs' foot, on the north ditch's berm beside the fort)
   [-34, -62],
   [-4.9, 46.3],
   [35, 80.95],
@@ -1410,6 +1420,7 @@ export function groveThickets(b: LevelBuilder, g: BambooGrove): void {
 /** Milliseconds per phase of the last `buildAscent` (profiling). */
 export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
+  POST_ARCHERS = opts.postArchers ?? FORT_POST_ARCHERS;
   // (build phases timed into BUILD_PROFILE: ms per phase of the last build)
   let tMark = performance.now();
   for (const k of Object.keys(BUILD_PROFILE)) delete BUILD_PROFILE[k];
@@ -1611,6 +1622,27 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // a tree whose trunk the rocks now crowd (< 1.2 m: a body always passes between) goes, trunk and decor
   dropCrowdedTrees(b);
   mark('landformRocks+round');
+  // THE KEEPER'S YARD dressed (the lead: the terrain coder's levelled square reads as a bare lawn): outside his 8.5 m
+  // fighting circle, low cover on a jittered 1.3 m grid and verge stones along the road's edges; two blossoms at the
+  // square's off-road corners. Nothing within his circle; nothing on the road; nothing in the water.
+  {
+    const K = { x: 45.1, z: -173.7 };
+    const rng = new Rng(seed * 7919 + 18);
+    const road = path('toll-road');
+    const roadD = (x: number, z: number) => Math.min(...road.points.map((q) => Math.hypot(q[0] - x, q[2] - z)));
+    for (let x = 36.9; x <= 53.4; x += 1.3)
+      for (let z = -181.9; z <= -165.5; z += 1.3) {
+        const px = r3(x + rng.range(-0.45, 0.45)), pz = r3(z + rng.range(-0.45, 0.45));
+        if (Math.hypot(px - K.x, pz - K.z) < 8.5) continue;
+        const d = roadD(px, pz);
+        if (d < road.width / 2 + 0.4 || onAnyPath(px, pz, 0.4)) continue;
+        if (b.th(px, pz) < 4.2) continue; // (the river's bank: the margin below the yard)
+        if (d < road.width / 2 + 1.2 && rng.next() < 0.5) b.decorAt('rock', px, pz, { scale: r3(rng.range(0.25, 0.45)), yaw: r3(rng.range(0, Math.PI * 2)), tag: 'path-edge', y: r3(b.th(px, pz)) });
+        else { const r = rng.next(); b.decorAt('grass', px, pz, { scale: r3(rng.range(0.45, 0.85)), yaw: r3(rng.range(0, Math.PI * 2)), ...(r < 0.4 ? { tag: 'fern' } : r < 0.7 ? { tag: 'shrub' } : {}) }); }
+      }
+    for (const [x, z] of [[52.2, -166.6], [38.1, -180.9]] as const)
+      if (roadD(x, z) > road.width / 2 + 2 && !onAnyPath(x, z, 2) && !b.zones.some((q) => x > q.box.min.x - 1 && x < q.box.max.x + 1 && z > q.box.min.z - 1 && z < q.box.max.z + 1)) tree(b, 'blossom', x, z, 0.9, r3(rng.range(0, Math.PI * 2)));
+  }
   // the undergrowth (the terrain coder's coverage rule, T-ART 1), after every solid: in every walkable cell not
   // designated open, within FOLIAGE_REACH of a path; by season — SASA above the snow line on leg 4 (bamboo and snow
   // only), autumn maple scrub in leg 3's maple country
@@ -1715,7 +1747,8 @@ export function ascentShrineApproaches(level: Level): ShrineApproach[] {
   const glade = chainArc(ch, GLADE.x, GLADE.z).s + GLADE.r;
   const ford = chainArc(ch, CROSSINGS.ford.x, CROSSINGS.ford.z).s - 12; // (the ford ambush's trigger: radius 8 + 4)
   const out: ShrineApproach[] = [{ name: SHRINE_NAMES[0], s0: glade, s1: ford }];
-  forts.forEach((e, i) => out.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, fort: e.f.id, s0: i === 0 ? ford : sealArc(forts[i - 1].f), s1: e.s }));
+  // (an OPEN fort's approach runs on through it to its seal: its shrine stands inside the gate — the lead's ruling ii)
+  forts.forEach((e, i) => out.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, fort: e.f.id, s0: i === 0 ? ford : sealArc(forts[i - 1].f), s1: OPEN_FORTS.includes(e.f.id) && e.f.seal?.length ? sealArc(e.f) : e.s }));
   return out;
 }
 /** RESUME SHRINES (the lead, 18:15 / 18:43; the captain's review): one on each approach — the Sakura shrine at the first
@@ -1729,8 +1762,16 @@ function ascentShrines(level: Level): void {
   const plan = ascentShrineApproaches(level).map((a) => ({
     name: a.name,
     order: (a.fort === undefined ? shrineOrder(a.s0 + 2, a.s0 + 40, a.s0) : shrineOrder(a.s1 - 30, a.s1 - 20, a.s0)).filter((s) => s >= a.s0 && s <= a.s1),
+    spots: a.fort !== undefined && OPEN_FORTS.includes(a.fort) ? OPEN_FORT_SHRINE_SPOTS[a.fort] : undefined,
   }));
-  SHRINE_MISSES.push(...addShrines(level, phys, ch, plan));
+  SHRINE_MISSES.push(...addShrines(level, phys, ch, plan, OPEN_FORTS));
+  // the open fort's shrine is ARMED by walking in (Checkpoint.activateZones, #269): through the gatehouse's passage or
+  // the north breach's mouth — it stands off the road in the barracks (the lead's ruling A + the captain's zones)
+  for (const f of level.forts.filter((q) => OPEN_FORTS.includes(q.id))) {
+    const cp = level.checkpoints.find((c) => c.shrine && c.pos.x >= f.bounds.min.x && c.pos.x <= f.bounds.max.x && c.pos.z >= f.bounds.min.z && c.pos.z <= f.bounds.max.z);
+    const y = f.courtyard.min.y;
+    if (cp) cp.activateZones = FORT_SHRINE_ACTIVATION.map((r) => box3(r.x0, y - 1, r.z0, r.x1, y + 4, r.z1));
+  }
 }
 /** The shrines the last build could not place (and why) — for the tests' messages. */
 export const SHRINE_MISSES: string[] = [];

@@ -6,6 +6,10 @@ The full GPU sweep is opt-in. From the repo root run `node src/poc/world-art/sur
 
 ## Coverage
 
+The guard checks every group 101 solid in the ruined fort, including the springers, the two rubble slopes, the collapsed tower and the kick gap. It also checks the actual tent cloth, cooking tripod, banner and all remaining closed arena gates. The A1 entrance is an open ruin; the legacy toll layout still exercises its own gate. Downward rays check the actual masonry treads within 4 cm of collision, including the two rubble slopes. World gives each merlon run a single collider. The teeth must support a player's footprint even at the centre of each embrasure and both ends of a run.
+
+For matched reference shots on `pages/world.html?level=ascent&clean=1`, append `&cam=` and one of `33,7.7,-145,0,10,-141` (approach), `14,18,-158,-10,8,-129` (court), `11,19,-119.3,3,6,-138` (tower), `18,60,-166,-4,6,-140` (overview). The fly camera raises the approach to 3 m above ground.
+
 The CPU guard includes all shrine and temple walls, the actual gate openings used to trim them, and all end posts. It requires an overlapping wall/post joint of each kind on both seeds. The scan uses the drawn rails and stone feet, including perpendicular returns, not just collision boxes. The seed-42 temple case is an underside contact, so an above-ground camera alone cannot guard it.
 
 - `surfaceMeshes.mjs` rebuilds the ascent's opaque architecture from the renderer's actual templates and packed geometry, including closed gates, exit seals, shrine bells, all solid stems, decorative trunks at least 25 cm wide, bank and cliff faces, road stones and rigid decor. It checks for missing solid geometry and missing village instances. The fixed ascent does not place the village kit; the summer and winter journey fixtures are scanned separately from the ascent.

@@ -26,15 +26,24 @@ import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby, memberAtRest } from '../shared/rest';
-import { classVariance, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { bossHoldsAlliesAt, classVariance, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
+
+/** A 'trunk' solid's top under the body's footprint at x / z (the solid-tag rule of the blades' NO-TREE steering). */
+function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): boolean {
+  for (let i = 0; i < TRUNK_FOOT.length; i += 2) {
+    const g = phys.groundHeight(x + TRUNK_FOOT[i], z + TRUNK_FOOT[i + 1], fromY);
+    if (g.solid !== null && g.solid.tag === 'trunk') return true;
+  }
+  return false;
+}
 
 /** Archer timings / geometry not in the shared tuning table (proposals for ARCHER are marked). */
 export const ARCHER_AI = {
@@ -100,6 +109,8 @@ export const ARCHER_AI = {
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
+/** The footprint trunkUnder samples (x, z pairs): groundTop's own (the centre and the four corners at one body radius). */
+const TRUNK_FOOT = [0, 0, -R, -R, R, -R, -R, R, R, R];
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 const deg = (d: number) => (d * Math.PI) / 180;
 
@@ -217,6 +228,10 @@ export class ArcherActor implements EnemyActor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
+  /** NO-TREE: the shared offTrunkTop forced it off an un-standable top and it has not yet stood on real ground. */
+  private topExit = false;
+  /** FORT: the fort this archer is posted at (its boss's hold applies); undefined = no fort. */
+  readonly fortId: number | undefined;
   readonly health = new Health(ARCHER.hp);
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
@@ -345,7 +360,7 @@ export class ArcherActor implements EnemyActor {
   /** Shots loosed (tests). */
   shotsFired = 0;
   /** Draws aborted, by reason (tests / debug). */
-  readonly aborts: Record<'sight' | 'hit' | 'friendly' | 'blocked' | 'spacing' | 'lost', number> = { sight: 0, hit: 0, friendly: 0, blocked: 0, spacing: 0, lost: 0 };
+  readonly aborts: Record<'sight' | 'hit' | 'friendly' | 'blocked' | 'spacing' | 'lost' | 'hold', number> = { sight: 0, hit: 0, friendly: 0, blocked: 0, spacing: 0, lost: 0, hold: 0 };
 
   // reactions / death
   private react: React = 'none';
@@ -366,6 +381,7 @@ export class ArcherActor implements EnemyActor {
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.fortId = spawn.fortId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
@@ -1036,7 +1052,8 @@ export class ArcherActor implements EnemyActor {
           this.react = 'none';
         }
       }
-    } else if (this.shot !== 'none') this.runShot(ctx);
+    } else if (this.shot === 'draw' && this.bossHolds(ctx)) this.abortShot('hold');
+    else if (this.shot !== 'none') this.runShot(ctx);
     else if (this.standT > 0) {
       // standing up from 'sit': rooted
     } else if (this.flourish > 0) {
@@ -1349,6 +1366,9 @@ export class ArcherActor implements EnemyActor {
       const x = from.x + dir.x * s;
       const z = from.z + dir.z * s;
       const g = groundTop(phys, x, z, prevY + JUMP_CLEARANCE + 0.05);
+      // a tree TRUNK is scenery (user: "Drop tree climbing"): never jumped, never stood on — the walk ends at it, whatever
+      // its height (a 1.8 m trunk column is under the jump clearance and would otherwise count as a hop onto it)
+      if (g.y > prevY + 0.05 && trunkUnder(phys, x, z, prevY + JUMP_CLEARANCE + 0.05)) break;
       const rise = g.y - prevY;
       if (prevY - g.y > ARCHER_AI.stepDown) break;
       if (prevY - innerSupport(phys, x, z, prevY + MOVE.stepHeight + 0.05) > ARCHER_AI.stepDown) break; // never hang over an edge
@@ -1572,7 +1592,7 @@ export class ArcherActor implements EnemyActor {
     const range = dist3(bow, Pc);
     // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
-    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && ctx.physics.lineOfSight(bow, Pc)) {
+    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
       if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
         if (this.tryDraw(ctx, P, bow)) return;
       } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
@@ -1894,6 +1914,16 @@ export class ArcherActor implements EnemyActor {
   }
 
   /** Abort the draw / jab in progress: no arrow, no strike, short cooldown, reservations released. */
+  /**
+   * FORT — THE BOSS'S HOLD: an archer posted at a fort (EnemySpawn.fortId) starts no draw — and drops one under way (no
+   * arrow leaves; an arrow already loosed flies) — while that fort's boss, in its fight, holds its allies (shared
+   * `bossHoldsAlliesAt`: the Bandit King's punish windows, the duel his henchmen already honour). Matched by FORT, not
+   * squad: the post archers are their own group. No fortId: exactly as before.
+   */
+  private bossHolds(ctx: SimContext): boolean {
+    return this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId);
+  }
+
   private abortShot(reason: keyof ArcherActor['aborts']): void {
     if (this.shot === 'draw') {
       this.aborts[reason]++;
@@ -2183,7 +2213,7 @@ export class ArcherActor implements EnemyActor {
       if (this.vel.x !== 0 || this.vel.z !== 0) {
         const nx = this.pos.x + this.vel.x * dt;
         const nz = this.pos.z + this.vel.z * dt;
-        if (!this.footingOk(ctx.physics, nx, nz) && this.footingOk(ctx.physics, this.pos.x, this.pos.z)) {
+        if (!this.topExit && !this.footingOk(ctx.physics, nx, nz) && this.footingOk(ctx.physics, this.pos.x, this.pos.z)) {
           this.vel.x = 0;
           this.vel.z = 0;
         }
@@ -2204,6 +2234,10 @@ export class ArcherActor implements EnemyActor {
     }
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    // NO-TREE: a trunk / ward TOP is no support — the shared exit slides it off (swept and judged there: its own footing
+    // guard does not veto that slide until it stands on real ground again)
+    if (offTrunkTop(c, body, ctx)) this.topExit = true;
+    else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     if (this.grounded) {
       this.supportY = this.pos.y;
