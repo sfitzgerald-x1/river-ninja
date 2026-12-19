@@ -8,6 +8,7 @@ import { distXZ, forwardFromYaw } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { hazardAt } from '../enemies';
 import { playerView } from '../phantom/appear';
+import { isUnstandableTop } from '../shared/kinematics';
 import { fireField } from '../shared/fire';
 import { inPlayerView } from '../shared/perception';
 
@@ -47,13 +48,15 @@ export function groundAt(ctx: SimContext, x: number, z: number, fromY: number): 
 }
 
 /** Can `b` stand at `p` (feet)? `ignore`: a body that may overlap (the target of a portal is checked separately). */
-export function blinkSpotOk(ctx: SimContext, b: Blinker, p: Vec3, ignore?: Actor): boolean {
+export function blinkSpotOk(ctx: SimContext, b: Blinker, p: Vec3, ignore?: Actor, opts?: { ignoreFire?: boolean }): boolean {
   const R = b.radius;
   const lb = ctx.level.bounds;
   if (p.x - R < lb.min.x || p.x + R > lb.max.x || p.z - R < lb.min.z || p.z + R > lb.max.z) return false;
   if (!b.inArena(p)) return false;
   const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
   if (!Number.isFinite(g.y) || p.y - g.y > 0.15 || p.y < g.y - 0.05) return false;
+  // a tree trunk's or a boss ward's TOP is no standing place (shared kinematics): never a portal / evade / appear spot
+  if (isUnstandableTop(g.solid)) return false;
   for (const [sx, sz] of [
     [-R, -R],
     [R, -R],
@@ -66,7 +69,7 @@ export function blinkSpotOk(ctx: SimContext, b: Blinker, p: Vec3, ignore?: Actor
   const box = bodyBox({ pos: { x: p.x, y: p.y + 0.03, z: p.z }, radius: R, height: b.height - 0.05 });
   if (!ctx.physics.isFree(box)) return false;
   if (hazardAt(ctx.physics, p) || ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
-  if (fireField(ctx.physics).burns(ctx, p, 'enemy')) return false;
+  if (!opts?.ignoreFire && fireField(ctx.physics).burns(ctx, p, 'enemy')) return false;
   if (!b.sameSide(p)) return false;
   for (const a of ctx.actors) {
     if (a === b.self || a === ignore || !a.alive()) continue;

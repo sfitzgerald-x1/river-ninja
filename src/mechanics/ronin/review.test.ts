@@ -201,7 +201,7 @@ describe('B5: the feint gives nothing away', () => {
 });
 
 describe('S1 / S2 / S3', () => {
-  it('S1: an accepted evade is atomic — a second hit in the same tick and hits on its first / last frames deal nothing; the window opens at arrival', () => {
+  it('S1: an accepted evade is atomic — a second hit in the same tick and hits on its first / last frames deal nothing; at arrival he is POISED (the rework: an evade opens nothing)', () => {
     const w = engaged();
     const r = w.ronin;
     w.run(0.3);
@@ -214,26 +214,27 @@ describe('S1 / S2 / S3', () => {
     expect(r.hp()).toBe(RONIN_HP);
     expect(r.poise).toBe(RONIN.poise);
     until(w, () => r.debug().state !== 'evade', 1);
-    expect(r.debug().exposedT).toBeCloseTo(RONIN.exposed, 6); // the window opens AT arrival
+    expect(r.debug().exposedT).toBe(0); // (the rework) no window at arrival
+    expect(r.exposed()).toBe(false);
   });
 
   const phase = (w: World, on: boolean) => {
     (w.player as unknown as { stealth: () => object }).stealth = () => (on ? { sneaking: false, hidden: true, untargetable: true, phased: true, noiseRadius: 0 } : { sneaking: false, hidden: false, noiseRadius: 6 });
   };
-  it('S2: phased right after an evade → no vanish inside the punish window; exactly ONE last-known strike; no poise regen while lost', () => {
+  it('S2: phased right after an evade → exactly ONE last-known strike (an evade arrival is not an opening: nothing to vanish out of); no poise regen while lost', () => {
     const w = engaged(0, at(3, 0, -3));
     const r = w.ronin;
     w.run(0.3);
     hit(w, r);
     until(w, () => r.debug().state !== 'evade', 1);
-    const windowEnd = w.sim.time + r.debug().exposedT;
+    expect(r.exposed()).toBe(false); // (the rework) his arrival opens nothing
     r.poise = 25;
     const t0 = w.sim.time;
     phase(w, true);
     w.run(5);
-    const vanishes = w.events('teleport', (p) => p.actorId === RONIN_ID && p.phase === 'vanish').filter((e) => e.time > t0);
+    // (the rework: no window after an evade — his one last-known strike may start on the very next step, stamped at t0)
+    const vanishes = w.events('teleport', (p) => p.actorId === RONIN_ID && p.phase === 'vanish').filter((e) => e.time >= t0 - 1e-9);
     expect(vanishes.length).toBe(1);
-    expect(vanishes[0].time).toBeGreaterThanOrEqual(windowEnd - FIXED_DT - 1e-9); // (events are stamped before the step's time advances)
     expect(r.poise).toBe(25);
   });
 

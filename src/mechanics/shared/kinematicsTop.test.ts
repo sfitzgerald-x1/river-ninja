@@ -6,7 +6,7 @@ import { FIXED_DT } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
-import { applyGravity, isUnstandableTop, offTrunkTop, type TopExitOptions, UNSTANDABLE_SHOVE } from './kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, type TopExitMemo, type TopExitOptions, UNSTANDABLE_SHOVE } from './kinematics';
 import { MOVE } from './tuning';
 
 let nextId = 1;
@@ -194,5 +194,88 @@ describe('offTrunkTop: a trunk or ward top is never a standing place', () => {
     expect(drop(level([stem('trunk')]), false).groundedOnTop).toBeGreaterThan(60);
     expect(drop(level([stem('trunk'), wall(-2, 0.62, 2, 0.82)]), false, { at: { x: 0, y: 0, z: 0 } }).groundedOnTop).toBeGreaterThan(60);
     expect(drop(level([stem(undefined)]), true).groundedOnTop).toBeGreaterThan(60); // (an untagged stem stays standable)
+  });
+});
+
+describe('offTrunkTop EXIT COMMITMENT (TopExitOptions.memo): a chosen exit is kept while it stays clear and safe', () => {
+  /** A body (radius r) dropped on a 0.6 m-wide trunk top with a horizontal velocity; the helper with / without a memo
+   *  (and with / without the context's time); the bearing of every slide step it acted on. */
+  function slide(lvl: Level, o: { r?: number; vel?: Vec3; memo?: boolean; time?: boolean; mid?: (phys: PhysicsWorld, memo: TopExitMemo, i: number) => void } = {}) {
+    const phys = new PhysicsWorld(lvl);
+    const r = o.r ?? 0.5;
+    const body = { pos: { x: 0.05, y: 2.2, z: 0.05 }, vel: { ...(o.vel ?? { x: 0, y: 0, z: 0 }) }, radius: r, height: 1.7 };
+    const memo: TopExitMemo = { yaw: 0, until: -Infinity };
+    let grounded = false;
+    let t = 0;
+    const yaws: number[] = [];
+    let firstAct = -1;
+    let offAt = -1;
+    let inside = 0;
+    const trace: string[] = [];
+    for (let i = 0; i < 120; i++) {
+      body.vel.y = grounded ? 0 : applyGravity(body.vel.y, FIXED_DT);
+      if (grounded) {
+        body.vel.x *= 0.8;
+        body.vel.z *= 0.8;
+      }
+      const c = phys.moveAndCollide(body, FIXED_DT, { wasGrounded: grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+      t += FIXED_DT;
+      const acted = offTrunkTop(c, body, o.time === false ? { physics: phys } : { physics: phys, time: t }, o.memo ? { memo } : undefined);
+      if (acted) {
+        if (firstAct < 0) firstAct = t;
+        yaws.push(Math.atan2(body.vel.x, body.vel.z));
+        o.mid?.(phys, memo, yaws.length);
+      } else if (firstAct >= 0 && offAt < 0) offAt = t;
+      grounded = c.grounded;
+      trace.push(`${body.pos.x.toFixed(5)},${body.pos.y.toFixed(5)},${body.pos.z.toFixed(5)}`);
+      if (phys.zonesAt(box3(body.pos.x - r, body.pos.y, body.pos.z - r, body.pos.x + r, body.pos.y + 1.7, body.pos.z + r)).length) inside++;
+    }
+    let changes = 0;
+    for (let k = 1; k < yaws.length; k++) if (Math.abs(Math.atan2(Math.sin(yaws[k] - yaws[k - 1]), Math.cos(yaws[k] - yaws[k - 1]))) > 0.15) changes++;
+    return { changes, onTop: offAt < 0 ? Infinity : offAt - firstAct, inside, yaws, body, trace };
+  }
+  const trunk = (): Solid => ({ id: nextId++, box: box3(-0.3, 0, -0.3, 0.3, 1.8, 0.3), material: 'wood', shape: 'cylinder', tag: 'trunk' }) as Solid;
+  /** Kill volumes on three sides (N, E, W) `g` m from the trunk; the south open. */
+  const boxed = (g: number): Level =>
+    level(
+      [trunk()],
+      [zone('killVolume', box3(-3, -1, 0.3 + g, 3, 1.2, 4)), zone('killVolume', box3(0.3 + g, -1, -3, 4, 1.2, 0.3 + g)), zone('killVolume', box3(-4, -1, -3, -0.3 - g, 1.2, 0.3 + g))],
+    );
+  it('boxed by kill volumes on three sides (moving into a corner): with a memo off within 0.4 s with ≤ 1 change of bearing, never into a hazard (without one it wanders)', () => {
+    for (const [g, r] of [[0.45, 0.5], [0.6, 0.5], [0.3, 0.35]] as const) {
+      const vel = { x: 0.6, y: 0, z: -0.4 };
+      const m = slide(boxed(g), { r, vel, memo: true });
+      expect(m.onTop, `g ${g} r ${r}`).toBeLessThanOrEqual(0.4);
+      expect(m.changes, `g ${g} r ${r}`).toBeLessThanOrEqual(1);
+      expect(m.inside).toBe(0);
+      const plain = slide(boxed(g), { r, vel });
+      expect(plain.onTop > 0.4 || plain.changes > 1, `g ${g} r ${r}: the fixture wanders without a memo`).toBe(true);
+      expect(plain.inside).toBe(0);
+    }
+  });
+  it('a wall placed across the committed exit mid-slide: the exit is re-chosen on that very step, and he still gets off', () => {
+    let placedAt = -1;
+    const m = slide(level([trunk()]), {
+      vel: { x: 1, y: 0, z: 0 }, // he commits to the way he moves: +X
+      memo: true,
+      mid: (phys, memo, n) => {
+        if (n !== 3) return;
+        expect(Math.abs(memo.yaw - Math.PI / 2)).toBeLessThan(1e-9);
+        // a wall right across that exit (its near face 0.9 m out: inside the exit, clear of the body)
+        phys.addSolid({ id: nextId++, box: box3(0.9, -2, -3, 1.2, 4, 3), material: 'stone' } as Solid);
+        placedAt = n;
+      },
+    });
+    expect(placedAt).toBe(3);
+    const d = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+    expect(d(m.yaws[1], m.yaws[2])).toBeLessThan(1e-9); // kept while it was clear
+    expect(d(m.yaws[2], m.yaws[3])).toBeGreaterThan(0.5); // re-chosen on the step after the wall
+    expect(m.onTop).toBeLessThanOrEqual(0.5);
+  });
+  it('a memo without the context time (or no memo at all) is exactly as before: the same trajectory to the bit', () => {
+    for (const vel of [{ x: 0.6, y: 0, z: -0.4 }, { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: 0 }]) {
+      const a = slide(boxed(0.6), { vel });
+      expect(slide(boxed(0.6), { vel, memo: true, time: false }).trace).toEqual(a.trace);
+    }
   });
 });

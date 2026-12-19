@@ -17,16 +17,17 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
+import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { bodyNearby, memberAtRest } from '../shared/rest';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -153,6 +154,17 @@ const windupsOf = (sq: Squad): Set<number> => {
   return s;
 };
 
+/** Scratch points for the chasing henchman's line-of-sight probe (read synchronously by the physics query: reused, no
+ *  allocation per step). */
+const LOS_A: Vec3 = { x: 0, y: 0, z: 0 };
+const LOS_B: Vec3 = { x: 0, y: 0, z: 0 };
+const setV = (v: Vec3, x: number, y: number, z: number): Vec3 => {
+  v.x = x;
+  v.y = y;
+  v.z = z;
+  return v;
+};
+
 export class BanditActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
@@ -179,6 +191,8 @@ export class BanditActor implements EnemyActor {
   private wish = { x: 0, z: 0 };
   private jumpWish = false;
   private pushing = false;
+  /** Sliding off an un-standable top (a trunk / ward): the shared helper chose a safe exit; its own guards stand aside. */
+  private topExit = false;
 
   // perception
   private aware: Awareness = 'unaware';
@@ -195,6 +209,9 @@ export class BanditActor implements EnemyActor {
   private seatedSusp = 0;
   private arrived = false;
   private searchT = 0;
+  /** OPEN CAMP: the search round a lost player's last known position (its King still engaged). */
+  private searchGoal: Vec3 | null = null;
+  private searchUntil = -Infinity;
   private lookT = 0;
   private lookBase = 0;
   private lookSide: 1 | -1 = 1;
@@ -1163,12 +1180,20 @@ export class BanditActor implements EnemyActor {
       eyeHeight: this.seated ? 1.0 : BANDIT_AI.eyeHeight,
     });
     this.heard = this.hears(p);
+    // OPEN CAMP (arena 1): while its King is engaged a henchman always knows where a DETECTABLE player is — sight lost
+    // never sends it searching or home (a Phased / invisible player: it searches round his last known position)
+    const tracked = !!this.pursuingKing() && !isPhased(p) && !stealthOf(p).untargetable;
+    if (tracked && this.aware !== 'alert' && !this.lurking && this.action !== 'vault') this.becomeAlert(ctx, 'boss', p.pos);
     if (s.seen) {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
       this.sinceSeen = 0;
       this.know(p.pos, ctx.time);
       if (this.aware === 'alert') this.squad?.share(p.pos, ctx.time, 3);
+    } else if (tracked) {
+      this.seen = true;
+      this.sinceSeen = 0;
+      this.know(p.pos, ctx.time);
     } else {
       this.sinceSeen += dt;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
@@ -1183,7 +1208,7 @@ export class BanditActor implements EnemyActor {
         break;
       case 'alert':
         if (!s.seen && this.heard) this.know(p.pos, ctx.time, BANDIT_KNOW.heard);
-        if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && (this.action === 'none' || this.action === 'recover')) this.becomeSearching(ctx);
+        if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && (this.action === 'none' || this.action === 'recover') && !this.pursuingKing()) this.becomeSearching(ctx);
         break;
       case 'searching':
         if (s.seen) this.becomeAlert(ctx, 'sight', p.pos);
@@ -1448,6 +1473,17 @@ export class BanditActor implements EnemyActor {
     const t = this.target(ctx);
     if (!t) {
       this.releaseMelee();
+      const king = this.pursuingKing();
+      if (king && this.lastKnown) {
+        // its King's fight goes on: a slow spread round the player's last known position
+        const lk = this.lastKnown;
+        if (!this.searchGoal || ctx.time >= this.searchUntil || distXZ(this.pos, this.searchGoal) <= 0.8 || distXZ(this.searchGoal, lk) > 6.5) {
+          this.searchGoal = searchSpot(ctx, this.rng, lk, this.pos.y, R, H) ?? { ...lk };
+          this.searchUntil = ctx.time + 4;
+        }
+        this.moveTo(ctx, king.campWaypoint(ctx, this.pos, this.searchGoal), NINJA.investigateSpeed, 0.6);
+        return;
+      }
       if (this.lastKnown) this.moveTo(ctx, this.lastKnown, BANDIT.chaseSpeed, 0.8);
       return;
     }
@@ -1460,7 +1496,10 @@ export class BanditActor implements EnemyActor {
     if (dy > BANDIT_AI.overhead) {
       // out of reach above (a roof / crate stack): it waits below, shouting and facing him (no climbing, no throws)
       this.releaseMelee();
-      if (dxz > 2.5) this.moveTo(ctx, tp, BANDIT.chaseSpeed, 2.5);
+      if (dxz > 2.5) {
+        const wp = this.chaseGoal(ctx, tp);
+        this.moveTo(ctx, wp, this.chaseSpeedTo(dxz), wp === tp ? 2.5 : 0.4);
+      }
       this.wantYaw = want;
       return;
     }
@@ -1475,6 +1514,12 @@ export class BanditActor implements EnemyActor {
     }
     if (!spread && this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.startSwing(ctx, tp)) {
       this.resetStuck();
+      return;
+    }
+    // OPEN CAMP ruling 4: the King cannot get at the player — his henchmen hold their ground within the cleaver's range
+    if (this.pursuingKing()?.cannotReach() && dxz <= BANDIT_KING.unreachable.holdRange) {
+      this.releaseMelee();
+      this.wantYaw = want;
       return;
     }
     const sq = this.squad!;
@@ -1498,12 +1543,82 @@ export class BanditActor implements EnemyActor {
     this.detour = null;
     const goal = flank ?? tp;
     if (flank || dxz > stop + 0.15) {
-      const r = this.moveTo(ctx, goal, dxz > 5 ? BANDIT.chaseSpeed : Math.min(BANDIT.chaseSpeed, 4.5), flank ? 0.4 : stop);
+      // a waypoint on the way (his camp's opening, the planner's route) is walked TO, never stopped short of by the
+      // hold distance (the stuck-at-the-opening bug)
+      const wp = this.chaseGoal(ctx, goal);
+      const r = this.moveTo(ctx, wp, dxz > 5 ? this.chaseSpeedTo(dxz) : Math.min(BANDIT.chaseSpeed, 4.5), wp !== goal ? 0.4 : flank ? 0.4 : stop);
       if (r === 'blocked') this.noProgressT += ctx.dt; // a refused path counts double toward the detour
       this.trackProgress(ctx, flank ?? tp, flank ? distXZ(this.pos, flank) : dxz);
       this.trackStall(ctx);
     } else this.resetStuck();
     this.wantYaw = flank && distXZ(this.pos, flank) > 0.6 ? this.wantYaw : want;
+  }
+
+  /** Its group's King, while he is engaged in the open camp (null otherwise, and for a bandit of no King). */
+  private pursuingKing(): SquadKing | null {
+    const k = this.squad ? KING_OF_SQUAD.get(this.squad) : undefined;
+    return k && k.alive() && k.pursuing() ? k : null;
+  }
+  /**
+   * OPEN CAMP: the way to `goal` while its King pursues — through his camp's wall by an open entrance; and when its
+   * straight steering makes no progress for 1.0 s, or a solid stands on the straight line, by the ground planner's route
+   * (groundPath.ts, sized for its own body: the same cell cache as every bandit's), as the King follows his. Else the
+   * goal itself.
+   */
+  private chaseGoal(ctx: SimContext, goal: Vec3): Vec3 {
+    const k = this.pursuingKing();
+    if (!k) return goal;
+    const d = distXZ(this.pos, goal);
+    if (!this.prog || distXZ(this.prog.goal, goal) > 4 || d < this.prog.best - 0.5) this.prog = { goal: { ...goal }, best: d, t: ctx.time };
+    const stuck = ctx.time - this.prog.t >= 1.0;
+    if (d > 6 && (stuck || this.planUntil > ctx.time || !ctx.physics.lineOfSight(setV(LOS_A, this.pos.x, this.pos.y + 0.5, this.pos.z), setV(LOS_B, goal.x, goal.y + 0.5, goal.z)))) {
+      if (stuck) this.planUntil = ctx.time + 3; // follow the route a while once straight steering stalled
+      const wp = this.routeWaypoint(ctx, goal);
+      if (wp) return wp;
+    }
+    return k.campWaypoint(ctx, this.pos, goal);
+  }
+  private prog: { goal: Vec3; best: number; t: number } | null = null;
+  private planUntil = -Infinity;
+  private planner: GroundPlanner | null = null;
+  private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
+  /** The ground planner's next waypoint toward `goal` (replanned every second or when the goal moved 3 m; no route:
+   *  retried after 2 s), about 4 m ahead; null without a route. */
+  private planGen = 0;
+  private routeWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop);
+    // a gate or seal opened or closed since this route was made: it is void
+    const g = this.planner.sync();
+    if (g !== this.planGen) {
+      this.planGen = g;
+      this.plan = null;
+    }
+    const p0 = this.plan;
+    const wait = p0 && !p0.path ? 2 : 1;
+    if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
+      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
+      // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
+      if (r === PENDING) {
+        if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
+      } else this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+    }
+    const path = this.plan?.path;
+    if (!path || !path.length) return null;
+    while (path.length > 1 && distXZ(this.pos, path[0]) < 1.0) path.shift();
+    let k = 0;
+    let acc = distXZ(this.pos, path[0]);
+    while (k < path.length - 1 && acc + distXZ(path[k], path[k + 1]) <= 4) {
+      acc += distXZ(path[k], path[k + 1]);
+      k++;
+    }
+    // a shortcut never aims at a waypoint lower than he may drop (it would steer him straight off a ledge the route
+    // walks down by its steps, where his drop guard holds him at the edge for good)
+    for (; k > 0; k--) if (path[k].y >= this.pos.y - BANDIT_AI.maxDrop && ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z }, { x: path[k].x, y: path[k].y + 0.5, z: path[k].z })) break;
+    return path[k];
+  }
+  /** Chase speed toward a target `d` m away: beyond pursuit.runBeyond, while its King pursues, it RUNS. */
+  private chaseSpeedTo(d: number): number {
+    return this.pursuingKing() && d > BANDIT_KING.pursuit.runBeyond ? BANDIT.pursuitRunSpeed : BANDIT.chaseSpeed;
   }
 
   /** Bandits of its squad currently winding up or striking (not itself). */
@@ -1808,7 +1923,7 @@ export class BanditActor implements EnemyActor {
         this.vel.z *= ns / sp;
       }
       if (ns <= 0.5) this.pushing = false;
-    } else {
+    } else if (!this.topExit) {
       const wx = rooted ? 0 : this.wish.x;
       const wz = rooted ? 0 : this.wish.z;
       const rate = (this.grounded ? NINJA.accel : NINJA.accel * 0.4) * dt;
@@ -1824,14 +1939,14 @@ export class BanditActor implements EnemyActor {
       }
       if (!rooted && this.jumpWish && this.grounded && this.vel.y <= 0) this.vel.y = NINJA.jumpSpeed;
     }
-    if (!this.dead) {
+    if (!this.dead && !this.topExit) {
       // crowding: the separation push moves the body through physics — its RESOLVED pose must be safe too (B1)
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.safeMove(ctx, before)) this.setPos(before);
     }
     // never a step (voluntary or pushed) into a hazard or off a drop deeper than BANDIT_AI.maxDrop
-    if (this.vel.x !== 0 || this.vel.z !== 0) {
+    if (!this.topExit && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
@@ -1856,7 +1971,7 @@ export class BanditActor implements EnemyActor {
     // B1: validate where collision LEFT the body — and what it would land on there (a wall can clip one axis and slide it
     // over a hazard): unsafe → back, keep only the vertical component (gravity is never cancelled: an airborne body
     // falls). A body already in such a place is never trapped (safeMove).
-    if (!this.dead && !this.safeMove(ctx, before)) {
+    if (!this.dead && !this.topExit && !this.safeMove(ctx, before)) {
       const hx = this.pos.x - before.x;
       const hz = this.pos.z - before.z;
       const hl = Math.hypot(hx, hz);
@@ -1868,6 +1983,11 @@ export class BanditActor implements EnemyActor {
       this.pushing = false;
       c = ctx.physics.moveAndCollide(body, dt, opts);
     }
+    // NOTREE (shared rule, the blade's and the player's too): a tree trunk's (or a ward's) TOP is no support — a grunt
+    // that comes to rest on one (knocked, shoved, fallen) is not grounded there and slides off by the shared helper's
+    // clear, safe exit; its own footing guards stand aside until it is on real ground again (topExit)
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
+    else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     this.walls = c.walls;
     this.steer.observeWalls(this.contacts());

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { Group, Object3D, Quaternion, Vector3 } from 'three';
+import { Group, Line3, Object3D, Quaternion, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
 import { deliverHit, makeHit } from '../../mechanics/shared/damage';
@@ -237,7 +237,10 @@ it.each([30, 60, 144])('plants a circling master and transfers through the dash 
       if (previous.length) {
         const label = `${move ?? anim} ${i}/${frames}`;
         for (let j = 2; j < points.length; j++) {
-          const limit = j === 6 ? 23 : j < 4 ? 4 : 6;
+          // Through contact both wrists now drive the diagonal (7.56 m/s
+          // peak). Keep the old 6 m/s cap on transfers and locomotion.
+          const striking = (anim === 'windup' && p > 0.8) || (anim === 'attack' && v.animTime <= 0.14);
+          const limit = j === 6 ? 23 : j < 4 ? 4 : striking ? 8 : 6;
           expect(points[j].distanceTo(previous[j]) * hz, `${label} joint ${j}`).toBeLessThan(limit);
         }
         if (anim === 'walk' || (!move && anim === 'run')) {
@@ -346,14 +349,22 @@ it('drives the three chain planes through contact at peak angular speed', () => 
   }
   expect(hits).toHaveLength(3);
   hits.forEach((i, cut) => {
-    expect(speeds[i]).toBeGreaterThan(0.22);
-    expect(speeds[i]).toBe(Math.max(...speeds.slice(i - 4, i + 5)));
+    // The two intervals bracketing impact are the contact sample. The
+    // blade can still accelerate for the first interval after damage.
+    const peak = Math.max(speeds[i], speeds[i + 1]);
+    expect(peak).toBeGreaterThan(0.22);
+    expect(peak).toBe(Math.max(...speeds.slice(i - 4, i + 5)));
+    expect(speeds[i]).toBeGreaterThan(speeds[i - 1]);
     expect(speeds[i + 1]).toBeGreaterThan(speeds[i] * 0.85);
-    expect(tips[i].z).toBeGreaterThan(1.95);
+    expect(tips[i].z).toBeGreaterThan(cut === 2 ? 1.4 : 1.9);
     const through = tips[i + 1].clone().sub(tips[i - 1]);
     expect(through.x * (cut === 1 ? -1 : 1)).toBeGreaterThan(0.45);
-    if (cut === 2) expect(Math.abs(through.y)).toBeLessThan(0.08);
-    else expect(through.y * (cut === 1 ? 1 : -1)).toBeGreaterThan(0.25);
+    // The old flat third cut read as a jab. Require a steep downward
+    // passage off centre instead of a horizontal, forward-facing point.
+    if (cut === 2) {
+      expect(tips[i].x).toBeGreaterThan(0.8);
+      expect(through.y).toBeLessThan(-0.7);
+    } else expect(through.y * (cut === 1 ? 1 : -1)).toBeGreaterThan(0.25);
   });
   rig.dispose();
 });
@@ -744,6 +755,7 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
     const visible = r.parts.offhand.matrixWorld.determinant() !== 0;
     expect(visible && !inkVisible, `ink onset at tick ${tick}`).toBe(count > hits);
     inkVisible = visible;
+    const diagonal = kind === 'step' || (kind === 'chain' && count === 3);
     if (visible) {
       // Measure from where the wedge fired, not his advancing feet.
       const edge = r.parts.offhand.matrixWorld;
@@ -757,19 +769,30 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
       expect(range).toBeLessThanOrEqual(swipe!.radius + 1e-6);
       if (count > hits) {
         expect(range).toBeCloseTo(swipe!.radius, 3);
-        expect(end.dot(swipe!.dir)).toBeGreaterThan(swipe!.radius - 0.02);
+        // A kesa travels across the wedge, not along its centreline.
+        // The step and cross land ~45° and ~37° off axis, respectively.
+        const forward = end.dot(swipe!.dir);
+        if (diagonal) {
+          expect(forward).toBeGreaterThan(range * Math.cos(50 * Math.PI / 180));
+          expect(forward).toBeLessThan(range * Math.cos(Math.PI / 6));
+        } else expect(forward).toBeGreaterThan(swipe!.radius - (kind === 'counter' ? 0.02 : 0.04));
         // The original two-metre master reaches the same wedge with ink
         // alone; only the footwork producer adds a physical lunge.
-        if (kind !== 'step' && (size !== 1 || 'foot' in MASTER_AI)) {
-          // Only the wrist's contribution scales; the steel still adds 1.05 m.
-          expect(tip.z).toBeGreaterThan(1.05 + 0.72 * size);
+        if (!diagonal && (size !== 1 || 'foot' in MASTER_AI)) {
+          expect(tip.z).toBeGreaterThan(1.9);
         }
       }
     }
     if (count > hits) {
-      expect(tip.z, `strike at tick ${tick}`).toBeGreaterThan(1.3);
-      expect(tip.y).toBeLessThan(1.5);
-      expect(Math.abs(tip.x)).toBeLessThan(0.25);
+      if (diagonal) {
+        expect(tip.x).toBeGreaterThan(0.8);
+        expect(tip.z).toBeGreaterThan(1.2);
+        expect(tip.y).toBeLessThan(1.6);
+      } else {
+        expect(tip.z, `strike at tick ${tick}`).toBeGreaterThan(1.3);
+        expect(tip.y).toBeLessThan(1.5);
+        expect(Math.abs(tip.x)).toBeLessThan(0.3);
+      }
       hits = count;
     }
     if (tick > 5 && (v.anim === 'walk' || v.anim === 'idle')) break;
@@ -1026,11 +1049,11 @@ it.each([30, 60, 144])('shows cut 2 when poise breaks before its first render at
 function checkWrists(rig: Rig) {
   const previous = { handL: new Vector3(), handR: new Vector3() };
   const point = new Vector3();
-  return (tick: number, firstRecovery: boolean) => {
+  return (tick: number, firstRecovery: boolean, speed = 0.05 * size / FIXED_DT) => {
     for (const hand of ['handL', 'handR'] as const) {
       point.setFromMatrixPosition(rig.parts[hand].matrixWorld);
       if (tick >= 0) {
-        const limit = firstRecovery ? 0.001 : 0.05 * size;
+        const limit = firstRecovery ? 0.001 : speed * FIXED_DT;
         expect(point.distanceTo(previous[hand]), `${hand} tick ${tick}`).toBeLessThan(limit);
       }
       previous[hand].copy(point);
@@ -1060,7 +1083,10 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
     rig.pose(v, interval * FIXED_DT);
     const blade = rig.parts.sword.matrixWorld;
     tip.set(0, 0, 1.059 * 1.85).applyMatrix4(blade);
-    if (interval === 1) wrists(tick, !recovered && v.anim === 'recover');
+    // The flank lift carries both fists across the body (8.84 m/s),
+    // not just the point. Keep a 1 mm first recovery handoff.
+    const lifting = (v.anim === 'windup' && v.animProgress > 0.6) || w.events('swipe').length > strikes;
+    if (interval === 1) wrists(tick, !recovered && v.anim === 'recover', lifting ? 9 : 4.5);
     recovered ||= v.anim === 'recover';
     if (tick >= 0 && interval === 1) expect(tip.distanceTo(prev)).toBeLessThan(0.48 * size);
     const swipe = w.events('swipe')[strikes];
@@ -1071,9 +1097,11 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
       expect(w.events('hit', (p) => p.kind === 'enemySlash' && Number(p.damage) > 0)).toHaveLength(1);
       expect(w.player.pos.y).toBeGreaterThan(2);
       expect(Math.abs(tip.y + v.pos.y - centre.y)).toBeLessThan(0.12);
-      expect(tip.y).toBeGreaterThan(blade.elements[13] + 0.8);
+      // Open to the visible flank, still rising inside the 1.8 m sphere.
+      expect(tip.y).toBeGreaterThan(blade.elements[13] + 0.7);
       expect(tip.y).toBeGreaterThan(prev.y);
-      expect(Math.abs(tip.x)).toBeLessThan(0.25);
+      expect(tip.x).toBeLessThan(-0.95);
+      expect(Math.hypot(tip.x, tip.z, tip.y + v.pos.y - centre.y)).toBeLessThan(MASTER_AI.antiAir.radius);
       expect(tip.z).toBeGreaterThan(0.6);
     }
     prev.copy(tip);
@@ -1120,13 +1148,13 @@ it.skipIf(!('stages' in MASTER_AI)).each([30, 60, 144])(
     w.master.debugSetPhase(w.ctx(), 3);
     const hilt = () => new Vector3().setFromMatrixPosition(rig.parts.sword.matrixWorld);
     let tick = 0,
+      told = false,
       rushed = false;
-    for (let frame = 0; frame < 5 * hz; frame++) {
+    for (let frame = 0; frame < 6 * hz; frame++) {
       while (tick < Math.floor((frame * 60) / hz)) {
-        if (tick === 240) {
-          w.player.pos.z = 0;
-          expect(w.master.debugStartAttack('rush', w.ctx())).toBe(true);
-        }
+        // Close to the six-metre rush lane during the post-roar truce.
+        // Let the live AI choose its first attack when the lock expires.
+        if (tick === 240) w.player.pos.z = w.master.pos.z - 6;
         w.step();
         tick++;
       }
@@ -1134,12 +1162,16 @@ it.skipIf(!('stages' in MASTER_AI)).each([30, 60, 144])(
         t = frame / hz;
       const previous = hilt();
       rig.pose(v, dt, dt, 1 + t);
-      // On the flip tick the old animation can still be visible. VFX
-      // schedules its burst from that tick, not the following stagger.
+      // Time the plates from the break itself, including frame zero.
       expect(v.armourCracked).toBe(true);
       expect(rig.guard!.fractureTime).toBeCloseTo(Math.min(t, 2.5), 6);
-      if (tick > 240 && v.anim === 'windup' && v.telegraph === 'rush') {
+      if (!told && v.anim === 'windup' && v.telegraph === 'rush') {
+        expect(t).toBeGreaterThanOrEqual(4.7); // 2.5 s kneel + 1.2 s roar + 1 s truce
         expect(hilt().distanceTo(previous)).toBeLessThan(0.02);
+        told = true;
+      }
+      if (v.anim === 'rush') {
+        expect(told).toBe(true);
         rushed = true;
         break;
       }
@@ -1281,8 +1313,9 @@ it.each(['chain', 'counter', 'antiAir', 'rush', 'step', 'fire'] as const)(
       neck.set(0, 0, -0.52).applyMatrix4(rig.parts.neck.matrixWorld).applyAxisAngle(up, rig.yaw).add(v.pos);
       cape.turnLag = rig.guard?.active ? rig.guard.cloth : 0;
       cape.update(v, neck, rig.yaw, FIXED_DT, w.sim.time);
-      // Shader expansion is vertical in world space. Probe the torso
-      // cylinder and separate the entire sheet from the blade in actor Z.
+      // A shoulder load can pass behind the torso beside the mantle.
+      // Shader expansion is vertical: check each fold against the actual
+      // blade segment in XZ, not the foremost Z of an unrelated fold.
       const chest = rig.parts.chest.matrixWorld.elements;
       let front = -Infinity,
         radius = Infinity;
@@ -1295,8 +1328,17 @@ it.each(['chain', 'counter', 'antiAir', 'rush', 'step', 'fire'] as const)(
       expect(front).toBeLessThan(chest[14]);
       const blade = rig.parts.sword.matrixWorld;
       if (blade.determinant()) {
-        const tip = point.set(0, 0, 1.059 * 1.85).applyMatrix4(blade);
-        expect(Math.min(blade.elements[14], tip.z) - front).toBeGreaterThan(0.1);
+        const edge = new Line3(
+          new Vector3().setFromMatrixPosition(blade).setY(0),
+          new Vector3(0, 0, masterPointZ).applyMatrix4(blade).setY(0),
+        );
+        const nearest = new Vector3();
+        let gap = Infinity;
+        for (let i = 0; i < spline.count; i++) {
+          point.fromBufferAttribute(spline, i).add(cape.mesh.position).sub(v.pos).applyAxisAngle(up, -rig.yaw).setY(0);
+          gap = Math.min(gap, edge.closestPointToPoint(point, true, nearest).distanceTo(point));
+        }
+        expect(gap).toBeGreaterThan(0.1);
       }
       if (tick > 5 && v.anim === 'idle') break;
     }

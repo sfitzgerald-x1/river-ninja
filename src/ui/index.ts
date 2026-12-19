@@ -1,4 +1,4 @@
-import type { GameEvents, Hud, HudView, ScreenProjector } from '../core/contract';
+import type { AbilityId, GameEvents, Hud, HudView, ScreenProjector } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
@@ -8,11 +8,14 @@ import { PortalWarnings } from '../render/vfx/portals';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
 import { usesTouchControls } from './touch/hints';
+import { flashDenied } from './touch';
 import { Danger } from './danger';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 import { RunInk, results } from './run';
 import { Rewards } from './rewards';
 import { dye } from './crest';
+import { PowerCard } from './powercard';
+import { Portrait } from './portrait';
 
 type Ctx = CanvasRenderingContext2D;
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
@@ -199,6 +202,12 @@ function defeated(c: Ctx, width: number, height: number, touch: boolean) {
   c.restore();
 }
 
+function reviewFlag(): AbilityId | undefined {
+  if (typeof location === 'undefined') return undefined;
+  const id = new URLSearchParams(location.search).get('powercard');
+  return id === 'berserk' || id === 'fire' || id === 'phase' ? id : undefined;
+}
+
 export class InkHud implements Hud {
   readonly drawsRun = true;
   private view: HudView | null = null;
@@ -224,6 +233,15 @@ export class InkHud implements Hud {
   private conceal = 0;
   private wash?: CanvasGradient;
   private danger = new Danger();
+  /** The card shown when a power is claimed (and on `?powercard=` for review). */
+  readonly card = (() => {
+    const card = new PowerCard();
+    // The card's live portrait needs a WebGL canvas (a browser); tests and headless tools run without it.
+    if (typeof document !== 'undefined' && typeof WebGLRenderingContext !== 'undefined') card.makePortrait = () => new Portrait();
+    return card;
+  })();
+  /** `?powercard=berserk|fire|phase` on the game page: show that card at once (for review). */
+  private review = reviewFlag();
   private stage: 1 | 2 | undefined;
   private crack = Infinity;
   private run = new RunInk();
@@ -232,18 +250,22 @@ export class InkHud implements Hud {
   constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
   private off: (() => void)[] = [];
 
-  dispose() {
+  /** The HUD is going: unsubscribe and release the power card's portrait (and its WebGL context). */
+  dispose() { this.detach(); this.card.dispose(); }
+  /** Unsubscribe from the bus; the card keeps its portrait (and the factory that builds it). */
+  private detach() {
     for (const unsubscribe of this.off) unsubscribe();
     this.off = [];
     this.portals.clear(); this.lockTarget = null;
   }
 
   attach(bus: EventBus<GameEvents>) {
-    this.dispose(); this.danger.clear(); this.run.clear(); this.rewards.clear();
+    this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear();
     this.bossActor = -1; this.phaseTime = 0;
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
+      ...this.card.attach(bus),
       bus.on('bossEngaged', e => {
         this.bossActor = e.enemyId; this.phase = 1; this.phaseTime = 0;
         if (e.boss) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name, e.enemyId);
@@ -264,6 +286,7 @@ export class InkHud implements Hud {
       bus.on('abilityUnlocked', e => this.run.unlock(ABILITY_ORDER.indexOf(e.id))),
       // A press of a power not won yet: say how to earn it, under its dial.
       bus.on('abilityLocked', e => this.run.locked(e.id)),
+      bus.on('abilityDenied', e => { this.run.denied(e.ability); flashDenied(ABILITY_ORDER.indexOf(e.ability)); }),
       bus.on('runStart', () => {
         this.portals.clear(); this.lockTarget = null;
         this.bossActor = -1; this.phaseTime = 0;
@@ -309,6 +332,8 @@ export class InkHud implements Hud {
     this.danger.update(dt, hud);
     this.rewards.update(dt, hud);
     this.cues.update(dt, hud);
+    if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
+    this.card.update(dt, hud, this.run.announcing);
   }
 
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
@@ -354,6 +379,7 @@ export class InkHud implements Hud {
     c.restore();
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths, v.fireCharge);
     this.rewards.draw(c, width, Math.min(scale, (width - 34) / 362));
+    this.card.draw(c, width, height);
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {

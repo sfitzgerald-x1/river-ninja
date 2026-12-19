@@ -55,6 +55,9 @@ export interface AscentGroup {
   sit?: boolean;
   /** The arena's boss guard / henchmen (fight alongside the boss). */
   arena?: boolean;
+  /** A group of its own posted inside a fort (the King's fort archers): `EnemySpawn.fortId` — they obey that fort's
+   *  boss's hold (`bossHoldsAlliesAt`) without joining his squad. */
+  fort?: number;
 }
 
 /** A close-quarters space: two facing plain walls 2.5–4 m apart, a high line above (wall kicks → drop-in). */
@@ -274,7 +277,7 @@ export interface Leg {
   trees: LegTree[];
 }
 export const LEGS: Leg[] = [
-  { id: 'leg 1: the bamboo road', season: 'spring', paths: ['grove', 'toll-road', 'A1-floor'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }, { kind: 'bamboo', tag: 'young' }, { kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }] },
+  { id: 'leg 1: the bamboo road', season: 'spring', paths: ['grove', 'toll-road', 'A1-floor', 'fort-shrine', 'A1-court'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }, { kind: 'bamboo', tag: 'young' }, { kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }] },
   { id: 'leg 2: sakura into summer', season: 'spring-summer', paths: ['gate-stairs', 'alley', 'pond-stairs', 'pond-crossing', 'court-stairs', 'A2-floor'], trees: [{ kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }, { kind: 'maple', tag: 'summer' }, { kind: 'pine', tag: 'cedar' }] },
   { id: 'leg 3: the turning maples', season: 'autumn', paths: ['thousand-gates', 'ravine', 'shrine-stairs', 'A3-floor'], trees: [{ kind: 'maple' }, { kind: 'maple', tag: 'shrub' }] },
   { id: 'leg 4: bamboo in the snow', season: 'winter', paths: ['great-stair', 'temple-gate', 'upper-stair', 'A4-floor'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }] },
@@ -283,11 +286,11 @@ export const LEGS: Leg[] = [
  *  before the temple forecourt (world heights, m). */
 export const SNOW = { line: 47, full: 61 } as const; // (the terrain coder's heights: the shrine at 46, the gate plaza at 62)
 /** The leg a point belongs to: the leg of the nearest layout path. */
-export function legAt(x: number, z: number): Leg | null {
+export function legAt(x: number, z: number, layout: AscentLayout = ASCENT): Leg | null {
   let best: { d: number; leg: Leg | null } = { d: Infinity, leg: null };
   for (const leg of LEGS)
     for (const id of leg.paths) {
-      const p = ASCENT.paths.find((q) => q.id === id);
+      const p = layout.paths.find((q) => q.id === id);
       if (!p) continue;
       for (let k = 1; k < p.points.length; k++) {
         const [ax, , az] = p.points[k - 1];
@@ -343,7 +346,12 @@ export const ASCENT: AscentLayout = {
       // (the wander fades out on the bridge deck: x 16 … 34)
       points: meander('toll-road', TOLL_BASE, 8, [[arcAtX(TOLL_BASE, 37), Infinity]]),
     },
-    { id: 'A1-floor', name: 'through the toll camp', width: 3, points: meander('A1-floor', spline([[16, 6, -145], [8, 6, -144], [2.5, 6, -140], [0.3, 6, -134], [0, 6, -124]]), 5) },
+    // through the fort (held: every bend is the court's own): in at the gatehouse and north along the court's east side
+    { id: 'A1-floor', name: "through the King's ruined fort", width: 3, points: meander('A1-floor', spline([[16, 6, -145], [14.32, 6, -144.78], [12.75, 6, -144.13], [11.4, 6, -143.1], [10.37, 6, -141.75], [9.72, 6, -140.18], [9.5, 6, -138.5]]), 5, [[0, 1000]]) },
+    // the spur to the Fort shrine (the lead's ruling, option A): from the court's east side through the stockade's south gap
+    // and the barracks' door to the shrine in its west room — out and back (the player touches the shrine on his way in)
+    { id: 'fort-shrine', name: 'the spur to the Fort shrine', width: 2, points: [[9.5, 6, -138.5], [10, 6, -143], [10.5, 6, -151], [3, 6, -153], [0, 6, -154.6], [0, 6, -157.9], [-4, 6, -158.4], [-9.4, 6, -158.6], [-4, 6, -158.4], [0, 6, -157.9], [0, 6, -154.6], [3, 6, -153], [10.5, 6, -151], [10, 6, -143], [9.5, 6, -138.5]] },
+    { id: 'A1-court', name: "across the King's court to the north breach", width: 3, points: meander('A1-court', spline([[9.5, 6, -138.5], [9.5, 6, -136], [9.5, 6, -133.5], [9.28, 6, -131.82], [8.63, 6, -130.25], [7.6, 6, -128.9], [6.25, 6, -127.87], [4.68, 6, -127.22], [3.0, 6, -127.0], [0.5, 6, -127], [-2, 6, -127]]), 5, [[0, 1000]]) },
     {
       id: 'gate-stairs',
       name: 'the torii-gated stairs',
@@ -351,9 +359,12 @@ export const ASCENT: AscentLayout = {
       stairs: true,
       torii: 6,
       points: [
-        [0, 6, -124],
-        [-20, 6, -118],
-        [-38, 6, -118], // v0.6: ≥ 5 m straight along the stair cut's axis before its foot (the seal stands there)
+        // out through the fort's north breach, along the north ditch's outer berm, round the west ditch onto the stair
+        // cut's axis (the terrain coder's FORT_BLUFF line): ≥ 5.5 m straight on that axis before its foot (the seal)
+        [-2, 6, -127],
+        [-2, 6, -110],
+        [-33, 6, -110],
+        [-38, 6, -119.5],
         [-38, 6, -114],
         [-38, 14, -92],
       ],
@@ -439,8 +450,8 @@ export const ASCENT: AscentLayout = {
       [19.22, 3.4, -106.48], // the A1 cascade (2.6 m, declared: the terrain coder's — the riffle's curved course made kerbs)
       // (the terrain coder's wading reach, 590bc8b: after the A1 riffle the river runs 0.35 m deep along the camp pad's
       // east edge — surface 3.4 under the floor at 6: a 2.6 m bank, no deep water — then down the bamboo valley)
-      [21.5, 3.4, -122], [21.5, 3.4, -140], [19, 3.4, -152], [20, 3.39, -158], // (the A1 wading reach; the bridge at z −145)
-      [32, 3.35, -166], [37, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
+      [21.5, 3.4, -122], [21.5, 3.4, -137.2], [21.5, 3.4, -138.2], [21.5, 3.4, -142.7], [21.5, 3.4, -143.2], [21.5, 3.4, -146.8], [21.5, 3.4, -147.3], [21.5, 3.4, -152], [20, 3.4, -155], [20, 3.39, -158], // (the A1 wading reach; the bridge at z −145)
+      [29, 3.35, -166], [31.5, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
       [62.4, 3.15, -210], // (iii) the ford: the road dips over the paving
       [70, 3.1, -216], [73, 3.05, -228], [72, 3.0, -242], [70, 2.97, -256], [70, 2.94, -266], // +X of the road, outside the glade
       [69, 2.9, -275], [62, 2.8, -282],
@@ -468,9 +479,13 @@ export const ASCENT: AscentLayout = {
     { id: 16, stop: 'spawn', name: 'the road patrol', at: [50, -310], members: ['bandit', 'bandit'] },
     { id: 1, stop: 'camp', name: 'round the fire', at: [52, -262], members: ['bandit', 'bandit', 'bandit', 'bandit'], sit: true },
     { id: 17, stop: 'camp', name: 'the ford ambush', at: [54, -218], members: ['bandit', 'bandit', 'bandit'] },
-    { id: 2, stop: 'A1', name: 'the bridge toll', at: [38, -152], members: ['bandit', 'bandit', 'archer'] },
-    { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit', 'bandit'], arena: true },
-    { id: 13, stop: 'stairs', name: 'the stair-foot watch', at: [-24, -118], members: ['bandit', 'bandit'] },
+    // THE TOLL-ROAD KEEPER (the teaching heavy: the user — "one along the path before fighting her to familiarize the
+    // player"; the lead's ruling iv): one blue heavy ALONE on the reveal's bank clearing, the terrain coder's levelled yard
+    // (KEEPER_YARD_RECT), 51 m of road before the camp's gate — the bridge and the fort over his shoulder
+    { id: 18, stop: 'A1', name: 'the toll-road keeper', at: [45.1, -173.7], members: ['heavy'] },
+    { id: 2, stop: 'A1', name: 'the fort archers', at: [0, -140], members: ['archer', 'archer', 'archer'], fort: 1 },
+    { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit'], arena: true },
+    { id: 13, stop: 'stairs', name: 'the stair-foot watch', at: [-22, -110], members: ['bandit', 'bandit'] },
     { id: 3, stop: 'stairs', name: 'the shrine alley', at: [-38, -85], members: ['bandit', 'bandit', 'bandit'] },
     { id: 4, stop: 'stairs', name: 'the terrace archers', at: [-28, -100], members: ['archer', 'archer'] },
     { id: 11, stop: 'A2', name: "the Empress's guard", at: [-20, 22], members: ['heavy', 'heavy'], arena: true },
@@ -495,8 +510,8 @@ export const ASCENT: AscentLayout = {
 };
 
 /** A stop by id (throws when missing). */
-export function stop(id: string): AscentStop {
-  const s = ASCENT.stops.find((st) => st.id === id);
+export function stop(id: string, layout: AscentLayout = ASCENT): AscentStop {
+  const s = layout.stops.find((st) => st.id === id);
   if (!s) throw new Error(`no ascent stop ${id}`);
   return s;
 }

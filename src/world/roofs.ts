@@ -19,7 +19,7 @@ export const NINJA_LINKS = {
   drop: 10,
 } as const;
 
-const SURFACE_TAGS = new Set(['roof', 'ledge', 'beam', 'fort-wall', 'tower', 'crate', 'gate', 'bridge', 'terrace', 'rock', 'trunk', 'house']);
+const SURFACE_TAGS = new Set(['roof', 'ledge', 'beam', 'fort-wall', 'tower', 'crate', 'gate', 'bridge', 'terrace', 'rock', 'house']  /* (no 'trunk': trees are scenery, their tops no surface) */);
 const BODY_R = 0.35;
 const BODY_H = 1.7;
 

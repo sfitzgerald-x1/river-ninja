@@ -12,7 +12,9 @@ import { MOVE } from '../shared/tuning';
 import { onTop, rig, type InputSpec, type Rig } from './testkit';
 
 const R = BODY_SIZE.player.radius;
-const round = (id: number, x: number, z: number, w: number, h: number, climbable = true, tag = 'trunk'): Solid => ({
+// NOTREE (user: "trees are scenery you collide with at the base"): a 'trunk' is collision only now, so the round-solid
+// climbing mechanic is tested on a climbable round PILLAR (tag 'pillar'); the bamboo clump below stays a 'trunk'.
+const round = (id: number, x: number, z: number, w: number, h: number, climbable = true, tag = 'pillar'): Solid => ({
   id,
   box: box3(x - w / 2, 0, z - w / 2, x + w / 2, h, z + w / 2),
   material: 'wood',

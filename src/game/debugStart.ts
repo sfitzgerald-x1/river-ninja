@@ -5,11 +5,12 @@
 //                                 ?at=cp4 (checkpoint 4), ?at=start, or any authored Level.sections id
 //       ?at=x,z  /  ?at=x,y,z     raw world coordinates (snapped to the ground; y is a hint for stacked floors)
 //       &yaw=<degrees>            optional facing override
-//       &skip=<n>                 skip the first n forts' bosses (default: bossN / arenaN skip the forts before them;
+//       &skip=<n>                 skip the first n forts (boss + garrison) (default: bossN / arenaN skip the forts before them;
 //                                 authored sections use their `skip`; checkpoints and raw coordinates skip nothing)
 // In-game: press ` (backquote) to open the section list (dev server, or any build with ?debug).
-// A debug start skips the bosses before the chosen section (they are not spawned and their exit seals open), and the run
-// is marked as practice: the end screen offers no share link.
+// A debug start skips the forts before the chosen section: each skipped fort's whole garrison (its boss, the boss's group
+// and every enemy inside the fort) is not spawned and its exit seal opens. The run is marked as practice: the end screen
+// offers no share link.
 import type { Level } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { yawOf } from '../core/math';
@@ -110,7 +111,17 @@ export function applyDebugStart(level: Level, sec: DebugSection): void {
   level.spawns.player = { ...sec.pos };
   level.spawns.playerYaw = sec.yaw;
   const skipped = level.forts.slice(0, sec.fortsBefore);
-  const bossIds = new Set(skipped.map((f) => f.bossSpawnId));
-  level.spawns.enemies = level.spawns.enemies.filter((e) => !bossIds.has(e.id));
+  level.spawns.enemies = level.spawns.enemies.filter((e) => !skipped.some((f) => inGarrison(level, f, e)));
   for (const f of skipped) f.seal = undefined;
+}
+
+/** A skipped fort loses its whole garrison, not only its boss (user: "skip the bosses … so I can test the whole level
+ *  design"): the boss, every spawn sharing the boss's group (henchmen, escorts, phantoms) and every spawn standing
+ *  inside the fort's bounds (post archers, gate guards). Enemies on the road outside the fort stay. */
+function inGarrison(level: Level, f: Level['forts'][number], e: Level['spawns']['enemies'][number]): boolean {
+  if (e.id === f.bossSpawnId) return true;
+  const boss = level.spawns.enemies.find((b) => b.id === f.bossSpawnId);
+  if (boss && e.groupId === boss.groupId) return true;
+  const b = f.bounds;
+  return e.pos.x >= b.min.x && e.pos.x <= b.max.x && e.pos.z >= b.min.z && e.pos.z <= b.max.z && e.pos.y >= b.min.y - 1 && e.pos.y <= b.max.y + 1;
 }

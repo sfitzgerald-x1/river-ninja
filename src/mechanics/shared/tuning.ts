@@ -486,7 +486,11 @@ export const ARCHER = {
   drawTelegraph: 0.9, // notch + aim, visible the whole time; enemyTelegraph carries this duration
   aimLock: 0.25, // the aim is frozen this long before release: a sidestep, sprint-carve or dodge inside it avoids the arrow
   lead: 0.5, // fraction of the target's PERCEIVED velocity that is led: standing still is hit, steady strafing at run speed grazes, sprinting or changing direction is missed [REFERENCE ONLY since archer v1: the literal rule hit 0 % of moving targets; the archer uses leadSpeedCap / leadJitter]
-  leadSpeedCap: 9, // m/s: the perceived velocity is led up to this speed over aimLock + flight (a walk is hit, a run is grazed, a sprint outruns the aim); a climber's vertical speed is led too
+  // 9 → 13 m/s (above the player's 12.5 m/s sprint): at 9 a sprinter was never hit (0 % at 15 / 25 / 30 m, the aim 2–3.5 m
+  // behind him). Measured on flat ground, 40 arrows a cell: a straight sprint is now hit 55 / 33 / 30 %, a gentle 25 m curve
+  // 50 / 25 / 23 %; a plain run (8.5 m/s) is unchanged at 68 / 48 / 43 %; a roll on the tell 0–5 %. Still close to immune, and
+  // accepted: a zig-zag every 0.5 s (3 %), an 8 m curve, Phase steps. Jitter and aimLock stay: lowering either gives 78–100 %.
+  leadSpeedCap: 13, // m/s: the perceived velocity is led up to this speed over aimLock + flight (a walk and a run are hit, a straight sprint is hit about one arrow in three); a climber's vertical speed is led too
   leadJitter: 0.15, // ± fraction of the lead distance per shot (seeded)
   // --- lookout: an unaware archer scans the routes its post watches (EnemySpawn.watch) ---
   watchRange: 32, // m: it sees a player on a watched route this far while unaware
@@ -916,7 +920,13 @@ export const BANDIT_KING = {
 export const EMPRESS = {
   radius: 0.4,
   height: 1.8,
-  hp: 300, // measured on 20 seeds with two full guards (tokenRest 2.5, fire tail 1.0; see `fireTail`): 300 → decent 55 %, skilled 85 % in 74 s; 330 → decent 40 %, skilled 85 % in 84 s; 360 → decent ≈ 50 % of 10, skilled ≈ 90 s
+  // 300 → 330 with the heavy v2 guards (an escort no longer cleaves), measured on main 87faf1d over 120 seeded fights per value
+  // (Berserk-only kit): the average player wins 76 of 120 at 300 and 69 at 330 (target 66–72: harder than the Bandit King's
+  // 76 with his hall opened; within noise of the Ronin's 73), skilled 120 of 120, Berserk rush 95 of 120, spam 0 of 20; median average win ≈ 64 s. A screen on
+  // seeds 1–40 gave 24 / 21 / 18 wins at 300 / 330 / 360, about 3 of 40 per 30 health. Her phase and bead thresholds are
+  // fractions of her max, so this is the only number. (Earlier, with main's old guards on 20 seeds: 300 → decent 55 %,
+  // skilled 85 % in 74 s; 330 → decent 40 %.)
+  hp: 330,
   damageTakenMul: 1,
   poise: 70,
   staggerTime: 1.5,
@@ -973,14 +983,16 @@ export const RETURN_POSE = {
 export const RONIN = {
   radius: 0.4,
   height: 1.85,
-  hp: 360, // measured at 300 (real player + kit, 20 seeds): skilled 51 s alone / 82 s with 3 phantoms, target 90–120 s → 360 (estimate: ≈ 98 s with phantoms; re-measure)
+  hp: 620, // THE FINAL NUMBER (rework pick 1, real fight with three phantoms, 120 fights per value at iai 3 pips: 504 → 81 wins, 560 → 76, 620 → 73 with median wins 84–89 s, 680 → 70 but 102–109 s; health buys length more than difficulty). The Ronin's own ×1.4 multiplier is gone with it (his class reads this as is). History: measured at 300 (real player + kit, 20 seeds): skilled 51 s alone / 82 s with 3 phantoms, target 90–120 s → 360 (estimate: ≈ 98 s with phantoms; re-measure)
   poise: 60,
   staggerTime: 1.4,
   evade: { time: 0.3, distanceMin: 4.5, distanceMax: 8 }, // POISED: any hit that would land → he teleports away untouched
   exposed: 0.9, // s after ANY teleport of his (attack or evade) and during recoveries: cannot evade
   exposedDamageMul: 1.25,
   stepStrike: { tell: 0.5, range: 2.6, arcDeg: 120, damage: 2, recover: 1.0, cooldown: 3.0 },
-  iaiDash: { telegraph: 0.6, distance: 10, time: 0.18, halfWidth: 0.9, damage: 2, recover: 1.1, minRange: 5 },
+  // damage 3 (was 2): his tell now DEFLECTS hits, so it cannot be interrupted and must be read; 3 is the ceiling on a 5-pip bar (4 put the
+  // average row in band but one missed read would leave the player a touch from death). Smooth: each pip moves the average row by 4–5 of 40.
+  iaiDash: { telegraph: 0.6, distance: 10, time: 0.18, halfWidth: 0.9, damage: 3, recover: 1.1, minRange: 5 },
   feint: { portals: 3, tell: 0.6, belowHpFrac: 0.6 }, // three portals, one real
   phantoms: 3,
   walkSpeed: 4.2,
