@@ -530,12 +530,13 @@ export class HeavyActor implements EnemyActor {
     const front = !!pl && hit.attackerId === pl.id && !ambush && this.action !== 'stagger' && this.inFront(pl.pos);
     let armoured: 'heavy' | 'light' | undefined;
     let frontMul = 1;
-    // HEAVY v2: FROM HIS CLOSED FRONT (neutral) A BERSERK HIT BUILDS NO POISE — the Ronin's / the Shogun's convention;
-    // read live on the tick the hit connects. His flanks, back and recovery take Berserk poise as before.
+    // HEAVY v2: FROM HIS FRONT, A BERSERK HIT NEVER BUILDS POISE; FROM HIS FLANK OR BACK IT ALWAYS DOES (the Ronin's /
+    // the Shogun's convention) — in neutral and in his recovery alike (his wind-up / swing take none from the front
+    // anyway); read live on the tick the hit connects; damage unchanged. (`front` already excludes his stagger.)
     let berserkFront = false;
     if (front) {
       const level = this.guardLevel();
-      berserkFront = level === 'deflect' && isBerserk(pl!);
+      berserkFront = isBerserk(pl!);
       const m = hit as MechanicsHitInfo;
       const directFire = hit.kind === 'fire' && isThrownHit(hit) && m.splash !== true;
       const fullSpin = hit.kind === 'spin' && poiseOf(hit) >= COMBAT.spin.poiseMax - 1e-6;
