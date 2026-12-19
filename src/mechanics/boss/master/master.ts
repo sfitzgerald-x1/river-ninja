@@ -289,6 +289,23 @@ export interface MasterDebug {
   chainCut: number;
 }
 
+/**
+ * THE BLEEDING SHOGUN — his ink beads: the user's "two ink beads per fight as built" — the Bandit King's contract: two
+ * beads, one at 2/3 and one at 1/3 of his health, taken only in a BREAK THE PLAYER CAUSED, never at full health (the
+ * user ruled the four earned beads out and slow regeneration in, for boss fights). The switches are kept: the four-bead
+ * earned rule (B4u) was measured — decent 30/40, skilled 40/40, spam taking 0.00 beads a fight.
+ *  - count: beads per fight.
+ *  - minGap: s between two beads taken.
+ *  - thresholds: false = all `count` beads available from the fight's start; true = one more each time his health drops
+ *    below k / (count + 1).
+ *  - earned: a bead is on offer in a BREAK THE PLAYER CAUSED (a broken cast's fall and stun, a poise stagger) AND in his
+ *    recovery / exposed window after an attack of his that cost the player NO health (any drop in the player's health
+ *    between that attack's start and the next marks it); false = the breaks only.
+ *  - bank: 0 = on offer only inside that opening; > 0 = the earned bead stays on offer for this many s (one at a time).
+ * Always: at most ONE bead per opening; never at full health (combat only asks while the player is hurt).
+ */
+export const MASTER_BEADS = { count: 2, minGap: 8, thresholds: true, earned: false, bank: 0 } as const;
+
 /** Berserk as it is AT A HIT'S IMPACT: combat's own ability state (`hud().abilities`, Berserk's `active` seconds), not
  *  `view().berserk` — the player publishes the view only after combat's update, so for a sword hit resolved inside that
  *  update the view is one tick stale (false on the tick Berserk starts, true on the tick it ends). Falls back to the
@@ -467,6 +484,15 @@ export class ShogunMaster implements BossActor {
   private approachSide = 1;
   private noise = [0, 0, 0];
   private clock = 0;
+  // (B4u) his ink beads: see MASTER_BEADS
+  private beadsHeld: number = MASTER_BEADS.thresholds ? 0 : MASTER_BEADS.count;
+  private beadsTaken = 0;
+  private openingId = 0;
+  private beadOpening = -1;
+  private lastBeadAt = -Infinity;
+  private bankedAt = -Infinity;
+  private attackKind = '';
+  private attackHitPlayer = false;
   private vaultFrom: Vec3 | null = null; // (vault) where his last steering vault took off
   private vaultBlockUntil = -Infinity; // (vault) no steering vault before this (one just failed to carry him over)
   private boltNotices: { pos: Vec3; vel: Vec3 }[] = [];
@@ -543,6 +569,19 @@ export class ShogunMaster implements BossActor {
     return this.fort?.id ?? -1;
   }
   private setState(s: State): void {
+    if (s !== this.state) {
+      // (B4u) an OPENING begins: a recovery, a break; a break the player caused — or the recovery after an attack of his
+      // that cost the player no health — EARNS a bead (banked when MASTER_BEADS.bank > 0)
+      if (s === 'recover' || s === 'stun' || s === 'stagger') {
+        this.openingId++;
+        if (MASTER_BEADS.bank > 0 && (s === 'stun' || s === 'stagger' || (MASTER_BEADS.earned && this.attackKind !== '' && !this.attackHitPlayer)) && this.clock - this.bankedAt > MASTER_BEADS.bank) this.bankedAt = this.clock;
+      }
+      // an ATTACK starts: its "did it cost the player health" flag resets
+      if (s.endsWith('Windup') || s === 'levitate' || s === 'stepVanish' || s === 'counterStep') {
+        this.attackHitPlayer = false;
+        this.attackKind = s;
+      }
+    }
     if (s !== 'foot') this.foot = null;
     if (s !== 'idle') {
       // a real action (a counter, a chain, a stagger…) ENDS a feint: no frame shows feint and a real tell together
@@ -680,6 +719,7 @@ export class ShogunMaster implements BossActor {
     this.engaged = false;
     this.latched = false; // (job 3.7b) only the UNREACHABLE reset latches him (trackReach sets it after this)
     this.health.hp = this.health.max;
+    this.resetBeads(); // (B4u) a reset fight bleeds afresh
     this.phase = 1;
     this.roarsDue = 0;
     this.poise = M.poise;
@@ -1006,7 +1046,13 @@ export class ShogunMaster implements BossActor {
     if (!this.listening && this.alive()) {
       this.listening = true;
       // (the listeners read the CURRENT clock, never the registering step's context)
-      this.unlisten.push(ctx.events.on('playerDamaged', (e) => e.amount > 0 && (this.lastPlayerDamage = this.clock)));
+      this.unlisten.push(
+        ctx.events.on('playerDamaged', (e) => {
+          if (e.amount <= 0) return;
+          this.lastPlayerDamage = this.clock;
+          this.attackHitPlayer = true; // (B4u) his current attack cost the player health: its recovery offers no bead
+        }),
+      );
       // (footwork) the player's swing as COMBAT publishes it on its first frame: real radius / arc / aim, its stroke
       // (style / kind) and the riposte flag — what the reactive step reads (handled on his own update)
       this.unlisten.push(ctx.events.on('swipe', (e) => e.ownerId === ctx.player?.id && (this.swingSeen = e as SwingSeen)));
@@ -1449,6 +1495,7 @@ export class ShogunMaster implements BossActor {
           const top = Math.max(this.pos.y + BLADE_H, this.stepTargetY + 1.2);
           this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, 120, 2, 0, top);
           this.exposedT = M.step.exposed;
+          this.openingId++; // (B4u) the shadow step's exposed window is an opening
           this.startRecover(M.step.exposed);
         }
         return;
@@ -3142,6 +3189,49 @@ export class ShogunMaster implements BossActor {
     } else this.animTime += dt;
   }
 
+  // ---------------------------------------------------------------- ink beads (B4u)
+  private resetBeads(): void {
+    this.beadsHeld = MASTER_BEADS.thresholds ? 0 : MASTER_BEADS.count;
+    this.beadsTaken = 0;
+    this.beadOpening = -1;
+    this.lastBeadAt = -Infinity;
+    this.bankedAt = -Infinity;
+    this.attackKind = '';
+    this.attackHitPlayer = false;
+  }
+  private syncBeads(): void {
+    if (!MASTER_BEADS.thresholds) return;
+    const n = MASTER_BEADS.count;
+    const frac = this.health.max > 0 ? this.health.hp / this.health.max : 1;
+    let held = 0;
+    for (let k = 1; k <= n; k++) if (frac < k / (n + 1) - 1e-9) held++;
+    this.beadsHeld = Math.max(this.beadsHeld, held);
+  }
+  /** Ink beads still to bleed this fight (the view publishes it). */
+  inkBeads(): number {
+    this.syncBeads();
+    return Math.max(0, this.beadsHeld - this.beadsTaken);
+  }
+  /** Is a bead on offer now — the access rule (a break the player caused; MASTER_BEADS.earned: his recovery / exposed
+   *  window after an attack that cost the player no health), one per opening, MASTER_BEADS.minGap s apart. */
+  private beadOffered(): boolean {
+    if (!this.alive() || this.inkBeads() <= 0 || this.clock - this.lastBeadAt < MASTER_BEADS.minGap - 1e-9) return false;
+    if (MASTER_BEADS.bank > 0) return this.clock - this.bankedAt <= MASTER_BEADS.bank;
+    if (this.openingId === this.beadOpening) return false;
+    if (this.state === 'stun' || this.state === 'stagger') return true;
+    return MASTER_BEADS.earned && (this.state === 'recover' || this.exposedT > 0) && this.attackKind !== '' && !this.attackHitPlayer;
+  }
+  /** The player's sword hit landed on him: take one bead? True when one is on offer (`beadOffered`); combat heals the
+   *  player when it returns true, and asks only while the player is hurt. */
+  takeInkBead(): boolean {
+    if (!this.beadOffered()) return false;
+    this.beadsTaken++;
+    this.beadOpening = this.openingId;
+    this.lastBeadAt = this.clock;
+    this.bankedAt = -Infinity;
+    return true;
+  }
+
   view(): CharacterView {
     const tele: CharacterView['telegraph'] | undefined =
       this.state === 'chainWindup' || this.state === 'counterWindup' || this.state === 'antiAirWindup' || (this.state === 'chain' && this.cutIndex < 2)
@@ -3172,6 +3262,7 @@ export class ShogunMaster implements BossActor {
       footworkT: this.state === 'foot' && this.foot ? clamp(this.stateT / Math.max(this.foot.dur, 1e-6), 0, 1) : undefined,
       height: MH,
       radius: MR, // (#240) his scaled body radius — differs from BODY_SIZE.shogun (the legacy Shogun's)
+      inkBeads: this.inkBeads(), // (B4u) beads still to bleed this fight
       hp: this.health.hp,
       maxHp: this.health.max,
       invulnerable: this.untouchable(),
