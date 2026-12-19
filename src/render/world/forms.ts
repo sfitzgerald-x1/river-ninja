@@ -956,7 +956,10 @@ export class Forms extends TollKit {
     };
     if(s.shape==='cylinder') {
       const radius=Math.min(w,d)*.5;
-      if(pass!=='chips' && this.forestBanks.has(s.id)) {
+      if(this.forestBanks.has(s.id)) {
+        // The verge is walkable right up to the cylinder. Keep the broken
+        // stone in its shell and soften its foot with roots and bracken only.
+        if(pass==='chips') return;
         const foot=new Rng(61*s.id),roots=new Strokes(false,foot);
         for(let j=0;j<6;j++) {
           const a=j*1.047+foot.range(-.2,.2);
@@ -964,21 +967,13 @@ export class Forms extends TollKit {
             const x=min.x+w*.5+Math.sin(theta)*r,z=min.z+d*.5+Math.cos(theta)*r;
             return new T.Vector3(x,Math.min(max.y-.2,field.height(x,z)+rise),z);
           };
-          const base=point(a,radius-.19,.84),bend=point(a+.13,radius+.13,.29);
-          roots.stem(base,bend,.088,.073);roots.stem(bend,point(a-.07,radius+.69,-.06),.074,.025);
-          for(let k=0;k<3;k++) {
-            const size=foot.range(.76,1.54)*(1-.24*k), at=point(a+.36-.15*k,radius+.32+.53*k,0);
-            const first=this.points.length;
-            this.add(stone,k===0?shale:basalt,at.x,.08,at.z,size,size*.67,size*1.24,foot.range(-.62,.66));
-            drape(first,0,.44,Math.min(landing,max.y-.16));
-            capShard(this.points,first,field,at.x,at.z,.44);
-          }
+          const base=point(a,radius-.19,.84),bend=point(a+.13,radius+.08,.09);
+          roots.stem(base,bend,.088,.073);roots.stem(bend,point(a-.07,radius+.45,-.08),.074,.025);
         }
         const growth=roots.finish();this.add(growth,timber,0,0,0,1,1,1);growth.dispose();
         if(radius<=1.3) return;
         // Feather the foot into the verge with two fans of bracken.
-        // Root each spray independently on sloping banks. Only the fronds
-        // can stand tall here; the stone chips below stay ankle high.
+        // Root each spray independently on sloping banks.
         const seed=new Rng(s.id*371),brake=new Strokes(false,seed);
         for(const side of [1.02,3.02]) for(let j=-4;j<=4;j++) {
           const a=side+j*.25,reach=radius+seed.range(.06,.42);
@@ -994,6 +989,7 @@ export class Forms extends TollKit {
         }
         const g=brake.finish();g.setAttribute('patina',g.attributes.color);
         this.add(g,moss,0,0,0,1,1,1);g.dispose();
+        return;
       }
       for(let j=0;j<3;j++) {
         const a=r.range(0,6.28);
