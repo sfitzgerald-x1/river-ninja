@@ -257,8 +257,6 @@ function wallEndPosts(b: LevelBuilder, forts: Fort[]): number {
       if (blocked || b.th(q.x, q.z) >= y) continue;
       // the post stands PROUD of its wall by POST_PROUD on every face but its inner one (inside the wall): no face of it is
       // coplanar with the wall's (the shimmering corners — `coplanarFaces`)
-      // (proud on every face; at a fort's ENTRANCE its end face stays the wall's end — nothing pokes into the doorway — and
-      // the wall itself stops P short under it, so the two end faces never share a plane)
       const P = POST_PROUD;
       const mk = (e: number) =>
         alongX
@@ -266,12 +264,9 @@ function wallEndPosts(b: LevelBuilder, forts: Fort[]): number {
           : box3(bx.min.x - P, bx.min.y - P, end ? bx.max.z - 0.7 : bx.min.z - e, bx.max.x + P, bx.max.y + P, end ? bx.max.z + e : bx.min.z + 0.7);
       let box = mk(P);
       const pokes = forts.some((f) => [...f.entrances, ...(f.gate ? [f.gate] : [])].some((e) => box.min.x < e.max.x && box.max.x > e.min.x && box.min.y < e.max.y && box.max.y > e.min.y && box.min.z < e.max.z && box.max.z > e.min.z));
-      if (pokes) {
-        box = mk(0);
-        sd.box = alongX
-          ? box3(end ? sd.box.min.x : sd.box.min.x + P, sd.box.min.y, sd.box.min.z, end ? sd.box.max.x - P : sd.box.max.x, sd.box.max.y, sd.box.max.z)
-          : box3(sd.box.min.x, sd.box.min.y, end ? sd.box.min.z : sd.box.min.z + P, sd.box.max.x, sd.box.max.y, end ? sd.box.max.z - P : sd.box.max.z);
-      }
+      // (at a doorway the WALL stays the jamb, its end exactly on the opening — World Art draws the jambs from it — and the
+      // post's own end face stands P back from the doorway instead: still no shared plane, nothing in the opening)
+      if (pokes) box = mk(-P);
       b.solid(box, sd.material === 'plaster' || sd.material === 'stone' ? 'stone' : 'wood', { tag: 'wall-post', group: sd.group });
       n++;
     }
