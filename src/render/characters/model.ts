@@ -4,7 +4,7 @@ import type { CharacterKind, NinjaClass } from '../../core/contract';
 import { bandit, empress, ronin } from './regalia';
 import { warlord } from './brute';
 import { masterSwordScale } from './dimensions';
-import { templeArmour, templeGreaves } from './shogun';
+import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
 
 export type Costume = NinjaClass | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
 
@@ -378,7 +378,7 @@ function armor(b: Brush) {
   kabuto(b);
 }
 
-function sword(b: Brush, boss: boolean, spirit = false) {
+function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
   // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
   b.joint = spirit ? 'arrow' : 'sword';
   const k = boss ? masterSwordScale : 1;
@@ -399,6 +399,7 @@ function sword(b: Brush, boss: boolean, spirit = false) {
     b.oval(spirit ? 12 : gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
   }
   b.joint = 'sword';
+  if (temple) return templeBlade(b);
   const edge: Ring[] = [],
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {
@@ -840,10 +841,14 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     }
   }
   if (variant === 'archer') archer(b);
-  else sword(b, boss);
+  else sword(b, boss, false, temple);
   if (variant === 'shogun') {
     b.joint = 'offhand';
     const axis: Point = [0, 1, 0];
+    if (temple) {
+      templeStroke(b);
+      return b.geometry();
+    }
     b.loft(
       ink,
       [

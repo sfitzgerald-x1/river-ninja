@@ -2,7 +2,7 @@ import * as T from 'three';
 import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
-import { templeWash, plume } from './shogun';
+import { templeWash, plume, steel } from './shogun';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
 // the entire cast, including the scarves. Coordinates follow each piece's sweep.
@@ -278,6 +278,14 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           }
           if(swatch.y==9. && swatch.z>0.) point.xy*=1.+tension*(1.-smoothstep(.19,.31,position.z))*3.4;
           vec3 p=(joint*vec4(point,1.)).xyz;
+          #ifdef TEMPLE
+            // The ink socket starts at the physical tip and has zero
+            // scale when idle. Share just its root ring, never its span.
+            if(swatch.y==${steel}. && uv.y==1.) {
+              mat4 edge=sockets[${sockets.indexOf('offhand')}];
+              p=joint[3].xyz+joint[2].xyz*position.z+mat3(edge)*vec3(position.xy,0.);
+            }
+          #endif
           vec3 norm=normalize(mat3(joint)*normal);
         #endif
         n=mat3(modelMatrix)*norm;
