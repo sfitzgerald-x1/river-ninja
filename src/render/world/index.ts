@@ -103,6 +103,9 @@ export class InkWorldRenderer implements WorldRenderer {
     const camp = sakuraCamp(level.decor);
     const spill=this.ponds.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill);
+    // Both layouts have a snow band. Only Journey tags the mountain leg.
+    const mountainLeg = level.solids.some(s => s.leg === 4);
+    if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
     if(spill) gorgeBanks.set(scene,spill);
     if (camp) {
       const tree=camp.tree.pos, fire=camp.fire.pos;
@@ -122,6 +125,17 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const scarps = escarpments(level, paths);
     const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask);
+    const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
+    if(floor.geometry.hasAttribute('ice')) {
+      wash.defines.LAKE_ICE=1;
+      wash.uniforms.winterCherry={value:cherry ? new T.Vector3(cherry.pos.x,cherry.pos.z,cherry.scale) : new T.Vector3()};
+      const {paint,heights}=level.terrain;
+      // Bank vertices may lie on the transition to snow. The lowest painted
+      // point is the level of the ice, regardless of the garden's altitude.
+      let line=Infinity;
+      paint?.forEach((id,i)=>{if(id===5) line=Math.min(line,heights[i]);});
+      wash.uniforms.islandY={value:new T.Vector2(line,Math.max(.1,(cherry?.pos.y??line)-line))};
+    }
     const underpaint=courtWash(level,floor.geometry);
     for (const tile of terrainTiles(floor, 80)) {
       tile.receiveShadow = true;
@@ -236,6 +250,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
     const formMaterial = this.formMaterial = hasVillage || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     if(formMaterial) {
+      if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
       Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
@@ -325,7 +340,7 @@ export class InkWorldRenderer implements WorldRenderer {
     });
     // GLTFLoader may still deliver a decoded kit after the deadline. Never
     // attach it to the fallback scene or to a subsequent level.
-    const installed = readForest(signal,b).then(kit => {
+    const installed = readForest(signal,b,!!cherry).then(kit => {
       if (signal.aborted) { kit.dispose(); throw signal.reason; }
       const meshes = grove.install(kit);
       this.forest = { meshes, dispose: kit.dispose };

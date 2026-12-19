@@ -38,6 +38,15 @@ export class LevelBuilder {
   player: Vec3 = { x: 0, y: 0, z: 0 };
   playerYaw = 0;
   private ids = { solid: 1, zone: 1, decor: 1, ninja: 100, checkpoint: 1 };
+  /** The next solid id this builder would give (ids it has given stay used, even for a solid later removed). */
+  get nextSolidId(): number {
+    return this.ids.solid;
+  }
+  /** Use up one solid id without making a solid: where a rule now SKIPS a solid that today's level (main) made, call this
+   *  in its place so every later solid keeps its id on today's layout (the renderer seeds meshes from solid ids). */
+  reserveSolidId(): number {
+    return this.ids.solid++;
+  }
   private grid = new Map<number, Solid[]>();
 
   constructor(

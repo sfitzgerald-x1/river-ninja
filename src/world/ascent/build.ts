@@ -25,7 +25,7 @@ import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
-import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo } from '../relief';
+import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo, clearCurtains } from '../relief';
 import type { Box3 } from '../../core/math';
 /** THE LAYOUT BEING BUILT (step S): set by `buildAscent` from `opts.layout` for the duration of one build (builds are
  *  synchronous and never nest), read by every builder below instead of the module constant `ASCENT`. */
@@ -1535,6 +1535,10 @@ function sealOnly(level: Level, sealed: readonly string[]): void {
   }
 }
 
+/** The journey's ground cover beyond 6 m of a path, as a share of today's density (the map's decor budget). */
+export const JOURNEY_COVER_KEEP = 0.75;
+/** Leg 4's snow grass (`sasa`) on the journey: this share of what the cover thinning keeps. */
+export const JOURNEY_SASA_KEEP = 0.5;
 export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   POST_ARCHERS = opts.postArchers ?? FORT_POST_ARCHERS;
@@ -1649,9 +1653,14 @@ function buildOn(seed: number, opts: AscentOptions): Level {
     const [c0, c1] = wide ? [bx.min.z, bx.max.z] : [bx.min.x, bx.max.x];
     const box = (u0: number, u1: number, v0: number, v1: number, y0: number, y1: number) => (wide ? box3(r3(u0), r3(y0), r3(v0), r3(u1), r3(y1), r3(v1)) : box3(r3(v0), r3(y0), r3(u0), r3(v1), r3(y1), r3(u1)));
     const grp = SEAL_GROUP + sealList.indexOf(q);
-    for (const [u0, u1] of [[a0, a0 + P], [a1 - P, a1]]) b.solid(box(u0, u1, c0, c1, bx.min.y - 0.5, top - L), 'wood', { tag: 'seal-post', group: grp });
+    // THE SEAL REACHES THE GROUND under its whole footprint (a guard; the terrain coder's sealBoxes does it at the source):
+    // where the ground under it falls more than 0.5 m below its bottom, a body pressed against its face slid under the edge
+    let lo = Infinity;
+    for (let x = bx.min.x; x <= bx.max.x + 1e-6; x += 0.25) for (let z = bx.min.z; z <= bx.max.z + 1e-6; z += 0.25) lo = Math.min(lo, b.th(x, z));
+    const y0 = bx.min.y - lo > 0.5 ? r3(lo - 0.2) : bx.min.y;
+    for (const [u0, u1] of [[a0, a0 + P], [a1 - P, a1]]) b.solid(box(u0, u1, c0, c1, Math.min(bx.min.y, y0) - 0.5, top - L), 'wood', { tag: 'seal-post', group: grp });
     b.solid(box(a0, a1, c0, c1, top - L, top), 'wood', { tag: 'seal-lintel', group: grp });
-    seals[q.arena] = wide ? box3(r3(a0 + P), bx.min.y, bx.min.z, r3(a1 - P), r3(top - L), bx.max.z) : box3(bx.min.x, bx.min.y, r3(a0 + P), bx.max.x, r3(top - L), r3(a1 - P));
+    seals[q.arena] = wide ? box3(r3(a0 + P), y0, bx.min.z, r3(a1 - P), r3(top - L), bx.max.z) : box3(bx.min.x, y0, r3(a0 + P), bx.max.x, r3(top - L), r3(a1 - P));
   }
   const forts = buildArenas(b, seals, LY, ARENAS_ON, arenaApproach);
   for (const f of arenaFrames(LY, seals))
@@ -1822,7 +1831,13 @@ function buildOn(seed: number, opts: AscentOptions): Level {
       let keep = true;
       if (cover(d)) {
         const dist = info.pathD[vtx(d.pos.x, d.pos.z)];
-        const p = dist <= 12 ? 1 : Math.max(0.25, 1 - (0.75 * (dist - 12)) / 28);
+        const p0 = dist <= 12 ? 1 : Math.max(0.25, 1 - (0.75 * (dist - 12)) / 28);
+        // (on any layout but today's — the journey's legs are far longer: the map's decor budget — ground cover beyond 6 m of a
+        // path keeps JOURNEY_COVER_KEEP of its density; the road itself still reads full)
+        const p1 = LY !== ASCENT && dist > 6 ? p0 * JOURNEY_COVER_KEEP : p0;
+        // (leg 4's snow grass, `sasa`, at half its share on the journey: the lead's ruling, leg 4 makes its own room for
+        // the assassin forest under the map's 22,000 — the least visible kind under snow; the canes stay)
+        const p = LY !== ASCENT && d.tag === 'sasa' ? p1 * JOURNEY_SASA_KEEP : p1;
         if (p < 1 && hash(d.pos.x, d.pos.z) >= p) keep = false;
         if (keep && d.kind !== 'rock' && d.kind !== 'bamboo' && thick.some((z) => d.pos.x > z.box.min.x + 4 && d.pos.x < z.box.max.x - 4 && d.pos.z > z.box.min.z + 4 && d.pos.z < z.box.max.z - 4)) keep = false;
       }
@@ -1848,7 +1863,11 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
   mark('zones');
+  // every fall's sheet clear of what was planted or placed in its plumb footprint (the terrain coder's `clearCurtains`, the
+  // user's waterfall: the reed in the whitewater) — on the journey (its ruling: today's layout pinned unchanged)
+  if (LY !== ASCENT) clearCurtains(b, [...water.reaches, water.pond], water.falls);
   const level = b.build(bounds, backdrop);
+  const lateFrom = b.nextSolidId; // (the late solids take ids from here: a removed solid's id stays unused, never reused)
   level.terrain.arenaEdges = arenaEdgesOf(level.terrain, info);
   level.paths = levelPaths();
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
@@ -1874,7 +1893,7 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
   // the arenas' LATE solids last, ids past every other (no existing solid renumbered: the renderer seeds meshes from ids)
   {
-    let id = Math.max(0, ...level.solids.map((q) => q.id)) + 1;
+    let id = Math.max(lateFrom, ...level.solids.map((q) => q.id + 1));
     for (const q of [...LATE_SOLIDS].sort((u, v) => (u.rank ?? 0) - (v.rank ?? 0))) level.solids.push({ id: id++, box: box3(r3(q.box.min.x), r3(q.box.min.y), r3(q.box.min.z), r3(q.box.max.x), r3(q.box.max.y), r3(q.box.max.z)), material: q.material, tag: q.tag, group: q.group });
   }
   mark('finish');

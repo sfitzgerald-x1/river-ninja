@@ -7,6 +7,7 @@ import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
 import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
+import { iceWash } from './ice';
 import { inkUniforms, inkWash } from '../ink/material';
 import { withNib } from '../ink/nib';
 import type { Backdrop, Fall, River, Solid } from '../../core/contract';
@@ -113,6 +114,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         varying float rimHeight,plank;
       #endif
       #ifdef TERRAIN
+        #ifdef LAKE_ICE
+          attribute vec2 ice;
+          varying vec2 freeze;
+        #endif
         attribute vec4 paintMix,canopy;
         varying vec4 grove;
         varying vec4 surfaceMix;
@@ -132,6 +137,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         tint=color.rgb;
         #ifdef TERRAIN
           surfaceMix=paintMix; grove=canopy;
+          #ifdef LAKE_ICE
+            freeze=ice;
+          #endif
         #endif
         #ifdef USE_INSTANCING
           // Only trunks and canes store a random seed in blue. Moving
@@ -176,6 +184,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           finish=color.a*255.;
           #ifdef USE_INSTANCING_COLOR
             if(abs(finish-15.)<.5 && instanceColor.b>0. && color.b>.25) finish=15.25;
+            #ifdef DRIFT_LEDGE
+              if(abs(finish-7.)<.5 && instanceColor.b>.5) finish=7.25;
+            #endif
           #endif
           if(finish>31.5) finish=31.-floor(finish+.5); // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
@@ -217,6 +228,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         varying vec4 surfaceMix;
         varying vec4 grove;
         uniform sampler2D contactMap;
+        ${iceWash}
         #ifdef GORGE
           uniform bool inkPass;
           uniform vec3 gorge;
@@ -758,6 +770,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float lip=1.-smoothstep(.01,.041+aa,abs(line-.058));
               vec3 jade=mix(vec3(.053,.091,.085),vec3(.17,.21,.088),tint.b);
               paperInk=jade*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
+              #if defined(FROST) && defined(DRIFT_LEDGE)
+                if(finish>7.125) {
+                  // Rime catches the raised knuckles and streaks down one side.
+                  float wind=smoothstep(.19,.87,dot(radial.xz,vec2(.58,-.81))+.46*(scar.g-.5));
+                  float rime=lip*(.34+.48*wind)+.61*wind*smoothstep(.32,.77,scar.r+.22*grain);
+                  paperInk=mix(paperInk,vec3(.66,.78,.87),snowAt(p.y)*min(.86,rime));
+                }
+              #endif
             } else {
               float split=dot(radial.xz,vec2(.61,.79))+.09*sin(p.y*1.5+phase+.45*scar.r);
               vec4 hair=texture2D(inkMap,vec2(p.y*.169+phase,split*.42+phase+.05*streak));
@@ -902,9 +922,80 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             depth*=1.-.46*plank; // foot-worn planks
             if(rimHeight>.5 && abs(finish-5.)<.5) depth=0.; // hot brazier grate
           #endif
+          #ifdef DRIFT_LEDGE
+          // Wind packs snow into the upturned edges of broken shale. Carry
+          // the same dipping ledges from the slope onto projecting rock,
+          // without whitening wood, plaster, flagstones or the route stroke.
+          #ifdef TERRAIN
+            float rockFace=slope;
+            #ifdef WALKING_PATHS
+              rockFace*=1.-mask;
+            #endif
+          #else
+            float rockFace=(finish<-.5 || (finish>10.5 && finish<14.5))?slope:0.;
+            if(finish>15.125 && tint.b>.25 && tint.b<.75)
+              rockFace=slope*smoothstep(.12,.37,abs(tint.g-.58));
+          #endif
+          if(snow>0. && rockFace>0. && N.y>-.08) {
+            // A broad stain interrupts the ledges before they turn into
+            // parallel courses on the far valley wall. Fade the fine edge
+            // there, keeping the blue-grey wash on the distant ridge.
+            vec2 wind=texture2D(field,vec2(p.x*.027+p.z*.019,p.y*.025-p.z*.006)).rg;
+            float nearRock=1.-smoothstep(38.,115.,distance(p,cameraPosition));
+            float driftLine=.39*p.y+.093*p.x-.079*p.z+.58*pool+.22*grain+1.84*wind.r;
+            float fault=.31*p.x+.22*p.z-.09*p.y+.42*f.g+.76*wind.g;
+            float seam=fract(driftLine+.34*abs(fract(fault)-.5)+.47*floor(fault));
+            float shelf=smoothstep(.53,.78,seam)*(1.-smoothstep(.84,.99,seam));
+            float catchment=smoothstep(.05,.38,fleck+.19*N.y+.12*shelf+.94*(wind.g-.5));
+            float exposure=snow*rockFace*smoothstep(-.08,.015,N.y);
+            vec3 slate=vec3(.64,.85,1.09)*dot(paperInk,vec3(.27,.63,.10));
+            paperInk=mix(paperInk,slate,.69*exposure);
+            paperInk*=1.-.57*exposure*nearRock*(1.-smoothstep(.01,.095,seam));
+            depth=max(depth,exposure*catchment*(.17+.56*shelf*nearRock+.24*max(0.,N.y)));
+          }
+          #endif
+          #ifdef LAKE_ICE
+            // The garden is cut into the temple terrace. Paint dry stone on
+            // the steep faces around the lake, never over the walking grade.
+            vec2 garden=p.xz-winterCherry.xy;
+            float span=max(abs(garden.x),abs(garden.y));
+            float wall=(1.-smoothstep(.25,.42,plane.y))*(1.-smoothstep(54.,66.,span));
+            if(winterCherry.z>0. && wall>0.) {
+              float along=abs(plane.x)>abs(plane.z)?garden.y:garden.x;
+              // Stagger the courses and break up the joints with chipped corners.
+              float bed=(p.y-islandY.x)*.88+.18*pool+.08*grain;
+              float row=floor(bed);
+              float run=along*(.36+.14*fract(.618*row))+.47*row+.11*grain+.15*fract(bed);
+              vec2 face=fract(vec2(run,bed));
+              float block=fract(17.31*fract(.79*row+.273*floor(run)));
+              vec2 lip=min(face,1.-face)*vec2(1.8,1.);
+              float joint=min(min(lip.x,lip.y),.71*(lip.x+lip.y)-.09+.12*grain);
+              float wash=clamp(.21+.53*block+.62*pool+.21*fine.b,.0,1.);
+              vec3 stone=mix(vec3(.041,.057,.074),vec3(.28,.306,.32),wash);
+              stone*=.28+.72*smoothstep(.005,.083,joint);
+              stone*=.74+.38*face.y+.11*face.x;
+              paperInk=mix(paperInk,stone,wall);
+              float cap=smoothstep(.77,.94,face.y+.14*grain)*smoothstep(.07,.18,lip.x);
+              float dust=cap*smoothstep(.27,.72,fine.g+.4*pool+.32*block);
+              depth=mix(depth,snow*.89*dust,wall);
+            }
+          #endif
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
+          #if defined(DRIFT_LEDGE) && !defined(TERRAIN)
+            if (finish < -3.5) {
+              // Split the white crest too, or a flat disc reads as masonry
+              // from the road below. Blue is height within the outcrop.
+              float fault=.19*(p.x-p.z)-.39*tint.b+.25*abs(tint.b-.66)+.054*pool+.034*grain;
+              float cleft=abs(fract(fault)-.5);
+              float crack=1.-smoothstep(.012,.032+min(.025,fwidth(fault)),cleft);
+              float crest=tint.b+.09*grain+.10*pool+.13*(tint.g-.35)-.22*cleft;
+              float cap=snow*smoothstep(.706,.781,crest);
+              vec3 slate=vec3(.78,.93,1.07)*dot(paperInk,vec3(.3,.6,.1));
+              paperInk=mix(slate,vec3(.89,.96,1.03),cap)*(1.-.97*crack);
+            }
+          #endif
         #endif
         #ifdef GORGE
           // Grazing depth jumps in the plunge gorge draw two long, rigid
@@ -914,6 +1005,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             float dry=smoothstep(.42,.66,fine.g+grain*.64);
             nib*=1.-bank*slope*(1.-.31*dry);
           }
+        #endif
+        #ifdef LAKE_ICE
+          float iceFootprint=length(fwidth(p.xz));
+          if(freeze.x>0. || (winterCherry.z>0. && distance(p.xz,winterCherry.xy)<6.5))
+            paperInk=lake(paperInk,p.xz,p.y,normalize(p-cameraPosition),pool,dry,grain,iceFootprint);
         #endif
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);

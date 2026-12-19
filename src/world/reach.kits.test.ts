@@ -25,14 +25,16 @@ describe('the reach kits', () => {
     expect(KIT_PHASE.safeRise(30)).toBeGreaterThan(safeRise(30)); // 30 m: no long jump without Phase, one with it
   });
 
-  it("every journey line is judged with its leg's kit (none with Phase today); forcing Phase on A3 widens its reach", () => {
+  it("every journey line is judged with its leg's kit (Phase on leg 4's gorge only); forcing Phase on A3 widens its reach", () => {
     const L = ascentJourneyDraft();
     const A3 = L.stops.find((s) => s.id === 'A3')!;
     expect(arenaKit(L, A3)).toBe(KIT_BASE); // A3's court belongs to leg 3
     expect(arenaKit(L, L.stops.find((s) => s.id === 'A4')!)).toBe(KIT_PHASE);
     const p = buildAscentPreview(L, 1);
     const base = containmentReport(p.level, L, p.info);
-    expect(base.map((c) => c.kit)).toEqual(base.map(() => 'base'));
+    // (leg 4's gorge line, `slot4`, with Phase — the player has it on leg 4; every other line without)
+    expect(base.map((c) => c.kit)).toEqual(base.map((c) => (c.arena === 'slot4' ? 'phase' : 'base')));
+    expect(base.some((c) => c.arena === 'slot4')).toBe(true);
     const ph = containmentReport(p.level, L, p.info, { kitFor: (id) => (id === 'A3' ? KIT_PHASE : undefined) });
     const b3 = base.find((c) => c.arena === 'A3')!;
     const p3 = ph.find((c) => c.arena === 'A3')!;

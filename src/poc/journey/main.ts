@@ -14,19 +14,24 @@ import { emptyInput, Input } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { createStage } from '../../core/three';
 import { createNinja } from '../../mechanics/enemies';
+import { createArcher } from '../../mechanics/archer';
+import { createHeavy } from '../../mechanics/heavy';
+import { createPhantom } from '../../mechanics/phantom';
+import { createPlayer } from '../../mechanics/player';
 import { createCombatKit } from '../../mechanics/combat';
-import { spawnEnemies } from '../../mechanics/shared/enemy';
+import { byClass, spawnEnemies } from '../../mechanics/shared/enemy';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkPost } from '../../render/ink';
 import { InkWorldRenderer } from '../../render/world';
-import { composeLeg2, composeLeg3 } from '../../world/journey';
+import { composeLeg2, composeLeg3, composeLeg4 } from '../../world/journey';
+import { chainArc, chainAt, chainOf } from '../../world/shrines';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 1) || 1;
 const stage = createStage();
 const t0 = performance.now();
-const leg = params.get('leg') === '3' ? 3 : 2;
-const C = leg === 3 ? composeLeg3(seed) : composeLeg2(seed, params.get('face') === '0' ? { gap: { length: 13.5, face: false } } : {});
+const leg = params.get('leg') === '4' ? 4 : params.get('leg') === '3' ? 3 : 2;
+const C = leg === 4 ? composeLeg4(seed) : leg === 3 ? composeLeg3(seed) : composeLeg2(seed, params.get('face') === '0' ? { gap: { length: 13.5, face: false } } : {});
 const buildMs = performance.now() - t0;
 const level = C.level;
 
@@ -47,16 +52,55 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   // (the game's chase camera: 6.5 m behind the player's head (feet + 1.4), pitched −0.35 to look down the slot)
   gorge: { name: 'leg 3: the slot gorge from the entry deck at chase-camera height, the pit below', from: [14, 54.6, 425.9], at: [14, 42.1, 460.2] },
   'gorge-above': { name: 'leg 3: the slot gorge from above the far deck, down the slot (the pit\'s depth)', from: [14, 72, 489], at: [14, 44, 452] },
+  // leg 4 (?leg=4)
+  'snow-road': { name: 'leg 4: the snow road from the great stair', from: [20, 70.2, 566], at: [4, 67.5, 600] },
+  // the assassin forest (?leg=4; `&spring=F2`: an ambush mid-spring — a player on F2's trigger, 1.5 s stepped)
+  'forest-start': { name: 'leg 4: the assassin forest from the road at its start (eye height)', from: [20, 69.8, 562.8], at: [-6, 69, 571] },
+  'forest-clearing': { name: 'leg 4: the assassin forest — the clearing', from: [-7, 69.2, 590], at: [6, 67.5, 601] },
+  'forest-ambush': { name: 'leg 4: the assassin forest — an ambush springing (F2)', from: [-3, 69.6, 595], at: [10, 67.8, 605] },
+  'village-road': { name: 'leg 4: the village from the road past the torii (the watchtower beyond)', from: [2, 65.8, 646], at: [40, 66, 664] },
+  'village-above': { name: 'leg 4: the village from above, the watchtower on the lower terrace', from: [-14, 94, 622], at: [32, 63, 662] },
+  landing: { name: "leg 4: the climb's landing looking up at the forecourt and the temple hill", from: [24, 66.8, 696], at: [36, 76, 760] },
+  sanmon: { name: 'leg 4: the sanmon and the forecourt', from: [25, 68.2, 709], at: [36, 71, 735] },
+  gorge4: { name: 'leg 4: the slot gorge from the entry deck (chase-camera height)', from: [55, 81.6, 759.9], at: [55, 71.7, 794] },
+  'gorge4-above': { name: 'leg 4: the slot gorge from above the far deck', from: [55, 104, 838], at: [55, 70, 792] },
+  // the user's own viewpoint (his screenshot: in the garden's open snow, the Shogun's hall on its stone-faced hill to the
+  // left, the pagoda on the right) — now over the frozen lake to the island's snow-covered sakura
+  lake: { name: 'leg 4: the frozen lake in the temple garden — the island sakura, the hall left, the pagoda right', from: [20, 71, 741], at: [-6, 70, 783] },
+  'far-walk': { name: "leg 4: the far deck's road west to the Shogun's doorway (arena 4 is the world coder's: not in this preview)", from: [57, 79.8, 820.5], at: [26, 79, 820] },
   'far-deck': { name: 'leg 3: the far deck, its shrine and the slot\'s exit, from the terrace', from: [30, 57.5, 487], at: [14, 51.5, 473] },
 };
 const viewKeys = Object.keys(VIEWS);
-let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : leg === 3 ? 'gates' : 'hamlet-eye';
+// each forest ambush seen from the player's height on the road 7 m before its trigger, looking at its hides
+// (`view=ambush-F1` …; with `&spring=F1` the same frame as it springs)
+{
+  const ch = chainOf(C.structures.checks.road);
+  for (const q of C.structures.squads.filter((m) => m.members[0]?.ambush)) {
+    const at = q.members[0].ambush!.at;
+    const back = chainAt(ch, Math.max(0, chainArc(ch, at.x, at.z).s - 7));
+    const hx = q.members.reduce((a, m) => a + m.pos.x, 0) / q.members.length;
+    const hz = q.members.reduce((a, m) => a + m.pos.z, 0) / q.members.length;
+    const gy = new Sim(level).physics.groundHeight(back.x, back.z).y;
+    VIEWS[`ambush-${q.key}`] = { name: `leg 4: the assassin forest — ambush ${q.key} (from the road, player height)`, from: [back.x, gy + 1.8, back.z], at: [(at.x + hx) / 2, gy + 1.2, (at.z + hz) / 2] };
+  }
+}
+let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : leg === 4 ? 'snow-road' : leg === 3 ? 'gates' : 'hamlet-eye';
 
 const sim = new Sim(level);
 const kit = createCombatKit();
-spawnEnemies({ ...level, spawns: { ...level.spawns, enemies: level.spawns.enemies.filter((e) => e.leg === leg && e.id >= 2000) } }, { ninja: createNinja }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+// (every class by its own module, as the game's registry: phantoms hide in the forest's thickets until sprung)
+const factory = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom });
+spawnEnemies({ ...level, spawns: { ...level.spawns, enemies: level.spawns.enemies.filter((e) => e.leg === leg && e.id >= 2000) } }, { ninja: factory }, { shuriken: kit.shuriken }, (a) => sim.add(a));
 sim.player = null;
-for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
+// ?spring=F2: a player stands on that ambush's trigger and 1.5 s pass — the frame shows the ambush mid-spring
+const spring = params.get('spring');
+const sq = spring ? C.structures.squads.find((q) => q.key === spring) : undefined;
+if (sq?.members[0]?.ambush) {
+  const at = sq.members[0].ambush.at;
+  const pl = createPlayer({ spawn: { x: at.x, y: sim.physics.groundHeight(at.x, at.z).y, z: at.z }, yaw: Math.PI });
+  sim.add(pl);
+  for (let k = 0; k < Math.round(1.5 / FIXED_DT); k++) sim.step(emptyInput(), FIXED_DT);
+} else for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
 
 const ink = stage.scene;
 const grey = new THREE.Scene();

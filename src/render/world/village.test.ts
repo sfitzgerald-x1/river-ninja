@@ -10,6 +10,31 @@ import { Grove } from './grove';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { runFaces, Village, villageSolid } from './village';
 
+it('seats village stone lamps at grade, with the light in the chamber and snow on the shade',()=>{
+  const level=journeyStudy(true);
+  level.solids=[];
+  level.decor=[{id:1,leg:4,kind:'stoneLantern',tag:'village-lamp',pos:{x:3,y:64,z:650},yaw:.4,scale:1,seed:7}];
+  const material=new T.ShaderMaterial({defines:{FROST:1},side:T.DoubleSide});
+  const village=new Village(level,material,[]),eye=new T.PerspectiveCamera(80,1,.01,250);
+  eye.position.set(3,65.5,646);eye.lookAt(3,65,650);village.update(eye,0);
+  expect(village.meshes.map(m=>m.name)).toEqual(['village-facades-4']);
+  const [mesh]=village.meshes,transform=new T.Matrix4();
+  mesh.getMatrixAt(0,transform);
+  const {position,color}=mesh.geometry.attributes;
+  const floor=new T.Box3(),rim=new T.Box3(),p=new T.Vector3();
+  for(let i=0;i<position.count;i++) {
+    p.fromBufferAttribute(position,i).applyMatrix4(transform);
+    floor.expandByPoint(p);
+    if(color.getW(i)*255>=16) rim.expandByPoint(p);
+  }
+  expect(floor.min.y).toBeCloseTo(64,4);
+  expect(rim.max.y).toBeGreaterThan(66);
+  const post=new T.Raycaster(new T.Vector3(3,64.75,649),new T.Vector3(0,0,1));
+  expect(post.intersectObject(mesh,false)[0].distance).toBeCloseTo(.78,2);
+  expect(village.lights[0].position.y).toBeCloseTo(65.59,4);
+  mesh.geometry.dispose();mesh.dispose();material.dispose();
+});
+
 it('draws one shale shell per pass wall and packs deck-relative chalk with its visible instance',()=>{
   const level=journeyStudy(false),material=new T.ShaderMaterial({side:T.DoubleSide});
   const wall=box3(15.6,43,428,16.8,63,471);
@@ -36,6 +61,26 @@ it('draws one shale shell per pass wall and packs deck-relative chalk with its v
     expect(ray.intersectObject(face,false)[0].point.x).toBeCloseTo(15.6,4);
   }
   for(const mesh of village.meshes) { mesh.geometry.dispose();mesh.dispose(); }
+  material.dispose();
+});
+
+it('keeps both winter gorge strokes at banner height even when the wall bases differ',()=>{
+  const level=journeyStudy(false),material=new T.ShaderMaterial({side:T.DoubleSide});
+  level.solids=[{id:1,leg:4,material:'rock',tag:'run-rock',box:box3(51.8,69.5,764,53,86.5,816)},
+    {id:2,leg:4,material:'rock',tag:'run-rock',box:box3(57,68,776,58.2,86.5,816)}];
+  level.decor=[{id:1,leg:3,kind:'routeMarker',tag:'banner',pos:{x:53.05,y:81,z:779},yaw:1.57,scale:1,seed:1},
+    {id:2,leg:4,kind:'routeMarker',tag:'banner',pos:{x:53.05,y:78.6,z:779},yaw:1.57,scale:1,seed:2},
+    {id:3,leg:4,kind:'routeMarker',tag:'banner',pos:{x:56.95,y:78.6,z:793},yaw:-1.57,scale:1,seed:3}];
+  const village=new Village(level,material,[]),eye=new T.PerspectiveCamera(80,1,.01,250);
+  eye.position.set(55,80,766);eye.lookAt(55,79,790);village.update(eye,0);
+  const face=village.meshes.find(m=>m.name==='village-run-rock')!;
+  expect(face.count).toBe(2);
+  const matrix=new T.Matrix4();
+  for(let i=0;i<face.count;i++) {
+    face.getMatrixAt(i,matrix);
+    expect(matrix.elements[13]+face.instanceColor!.getZ(i)).toBeCloseTo(78.6,4);
+  }
+  for(const m of village.meshes) { m.geometry.dispose();m.dispose(); }
   material.dispose();
 });
 
