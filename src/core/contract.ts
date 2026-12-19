@@ -772,6 +772,9 @@ export interface ProjectileView {
   stuck: boolean;
   /** A charged Ink Fire bolt's level (1 tap, 2 / 3 held); absent on every other projectile. */
   level?: 1 | 2 | 3;
+  /** Seconds until it expires if it hits nothing (from the launch's own life, counting down). Renderers limit landing
+   *  tells to its reach: speed × lifeLeft. Absent = unknown. */
+  lifeLeft?: number;
 }
 
 /** Everything the HUD needs. */
