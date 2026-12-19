@@ -15,13 +15,14 @@
 //   from its post (it holds the edge facing the player, then walks back and re-guards).
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { restoreStep, snapStep } from '../boss/shared/stepguard';
 import { armourMul } from '../shared/damage';
 import { angleDiff, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
-import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
+import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -67,6 +68,38 @@ export const HEAVY_AI = {
 const STEP_DOWN = Math.max(MOVE.stepHeight, MOVE.snapDown) + 0.05;
 
 export type HeavyAttack = 'cleave' | 'sweep' | 'thrust' | 'shove';
+/**
+ * HEAVY-GUARD (user: "its combat mechanics suck, its really easy to just sit in front of and attack without much
+ * risk"; the lead's design, approved by the captain): HIS FRONT IS ARMOUR, HIS BACK IS NOT. Within ± arcDeg of his facing
+ * the player's sword and shurikens meet his guard, by what he is doing:
+ *  - neutral (idle, approach, circling, turning): light hits and shurikens are DEFLECTED (0 HP, deflectPoise poise);
+ *  - in a wind-up or an active swing: × windupMul of the armoured damage, 0 poise, no flinch;
+ *  - in his recovery: × recoverMul;
+ * outside the arc (flanks, back) any state but stagger takes the armoured damage (× 1) with its poise; staggered (poise or
+ * guard broken) × HEAVY.staggeredTaken from any side. The second deflect inside riposteWindow s starts the RIPOSTE (a
+ * pommel strike). (Local until the lead moves these into the shared HEAVY table.)
+ */
+export const HEAVY_GUARD = {
+  arcDeg: 55,
+  deflectPoise: 0, // the lead's ruling: mashing his front must never open him (was 4: a masher wore his guard down)
+  windupMul: 0.25,
+  recoverMul: 0.6,
+  riposteWindow: 1.2,
+  // the POMMEL (the lead's ruling: honest steel): reach 1.37 m from his centre (Characters' measured pommel point: 1.3737 m) (+ the target's radius), a narrow 60° arc, and a
+  // step-in of up to stepIn m during the tell so a player at sword range is still reached
+  riposte: { telegraph: 0.4, active: 0.1, recover: 0.6, radius: 1.37, arcDeg: 60, damage: 1, knockback: 10, stepIn: 1.0 },
+  turnRate: 2.8, // rad/s in neutral (HEAVY.turnRate 3.5 today): a run around him at 2 m radius clearly beats it
+} as const;
+/** What his FRONT does to a hit right now (CharacterView.guard): 'deflect' — closed (neutral); 'heavy' — × windupMul (a
+ *  wind-up or an active swing); 'light' — × recoverMul (his recovery); 'open' — staggered, dead or retired. */
+export type HeavyGuardLevel = 'deflect' | 'heavy' | 'light' | 'open';
+/** HitResultEx additions (contract / shared additions pending): a FULL deflect by his guard (`deflected`: the swing
+ *  bounces — combat's recoil), or the armour level a REDUCED hit met (`armoured`). */
+export interface HeavyHitResult extends HitResultEx {
+  deflected?: true;
+  armoured?: 'heavy' | 'light';
+}
+
 type Action = 'none' | 'windup' | 'active' | 'recover' | 'stagger';
 
 interface AttackDef {
@@ -83,7 +116,8 @@ export const HEAVY_ATTACKS: Readonly<Record<HeavyAttack, AttackDef>> = {
   cleave: { id: 'cleave', telegraphKind: 'slam', anim: 'slam', telegraph: HEAVY.cleave.telegraph, active: HEAVY.cleave.active, recover: HEAVY.cleave.recover, damage: HEAVY.damage, knockback: HEAVY.cleave.knockback },
   sweep: { id: 'sweep', telegraphKind: 'sweep', anim: 'sweep', telegraph: HEAVY.sweep.telegraph, active: HEAVY.sweep.active, recover: HEAVY.sweep.recover, damage: HEAVY.damage, knockback: HEAVY.sweep.knockback },
   thrust: { id: 'thrust', telegraphKind: 'thrust', anim: 'thrust', telegraph: HEAVY.thrust.telegraph, active: HEAVY.thrust.active, recover: HEAVY.thrust.recover, damage: HEAVY.damage, knockback: HEAVY.thrust.knockback },
-  shove: { id: 'shove', telegraphKind: 'slash', anim: 'shove', telegraph: HEAVY.shove.telegraph, active: HEAVY.shove.active, recover: HEAVY.shove.recover, damage: HEAVY.shove.damage, knockback: HEAVY.shove.knockback },
+  // HEAVY-GUARD: the shove is now the RIPOSTE (a pommel strike after the second deflect inside riposteWindow): 1 pip
+  shove: { id: 'shove', telegraphKind: 'slash', anim: 'shove', telegraph: HEAVY_GUARD.riposte.telegraph, active: HEAVY_GUARD.riposte.active, recover: HEAVY_GUARD.riposte.recover, damage: HEAVY_GUARD.riposte.damage, knockback: HEAVY_GUARD.riposte.knockback },
 };
 
 export interface HeavyDebug {
@@ -155,6 +189,8 @@ export class HeavyActor implements EnemyActor {
   private unlistenBoss: (() => void)[] = [];
   /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
   retired = false;
+  /** (H-RETIRE) the player's current death has been answered (the stand-down runs once per death). */
+  private deathSeen = false;
   /** (B-RESUME.3) a second LIVE actor with an id already live in this sim: rejected before it registers anything — inert */
   inert = false;
   private idClaimed = false;
@@ -258,7 +294,8 @@ export class HeavyActor implements EnemyActor {
   }
   private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
-    if (this.inert) return false;
+    // (H-RETIRE) a retired heavy is gone from the encounter: not alive, inert to hits and notices (as every class)
+    if (this.inert || this.retired) return false;
     return !this.dead;
   }
   hp(): number {
@@ -334,7 +371,7 @@ export class HeavyActor implements EnemyActor {
     if (reason !== 'group' && this.shoutIn === null) this.shoutIn = NINJA.shoutDelay;
   }
   private becomeSearching(ctx: SimContext): void {
-    this.shoveUntil = -Infinity;
+    this.clearRiposte();
     this.abortAttack();
     this.meter = 0.5;
     this.searchT = 0;
@@ -342,7 +379,7 @@ export class HeavyActor implements EnemyActor {
     this.setAwareness(ctx, 'searching', this.alertReason);
   }
   private becomeUnaware(ctx: SimContext): void {
-    this.shoveUntil = -Infinity;
+    this.clearRiposte();
     this.ambushUsed = false; // a new unaware period
     this.releaseMelee();
     this.meter = 0;
@@ -351,6 +388,7 @@ export class HeavyActor implements EnemyActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (this.retired) return; // (H-RETIRE) a stale reference's notice reaches nothing
     if (!this.claimId(ctx)) return;
     if (ctx.player && !ctx.player.alive()) return; // (B-RESUME.3) no alarm is taken while the player is dead (the death beat)
     if (this.dead) return;
@@ -370,6 +408,7 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits: armour + poise, never a flinch
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (this.retired) return NO_HIT; // (H-RETIRE) a stale reference's hit lands on nothing
     if (!this.claimId(ctx)) return NO_HIT;
     if (this.dead) return NO_HIT;
     // (job 3.6) a filter its boss installed is asked FIRST: true = refuse — not applied (the shared delivery emits one
@@ -383,11 +422,43 @@ export class HeavyActor implements EnemyActor {
     // AMBUSH: the first player hit (not a shuriken) while unaware, from behind or from above — once per unaware period
     const ambush = !this.ambushUsed && isUnawareForAssassination(this.aware) && isAmbushHit(ctx, this, hit);
     if (ambush) this.ambushUsed = true;
+    // HEAVY-GUARD: his FRONT (± HEAVY_GUARD.arcDeg) against the PLAYER's hits, by what he is doing (see HEAVY_GUARD)
+    const pl = ctx.player;
+    const front = !!pl && hit.attackerId === pl.id && !ambush && this.action !== 'stagger' && this.inFront(pl.pos);
+    let armoured: 'heavy' | 'light' | undefined;
+    let frontMul = 1;
+    if (front) {
+      const level = this.guardLevel();
+      const m = hit as MechanicsHitInfo;
+      const directFire = hit.kind === 'fire' && isThrownHit(hit) && m.splash !== true;
+      const fullSpin = hit.kind === 'spin' && poiseOf(hit) >= COMBAT.spin.poiseMax - 1e-6;
+      const breaker = fullSpin || directFire || (hit.kind === 'drop' && !!hit.heavy) || hit.kind === 'legSweep';
+      const light = !hit.heavy && !breaker && hit.kind !== 'fire';
+      if (level === 'deflect' && breaker) return this.breakGuard(ctx, hit);
+      if (level === 'deflect' && light) return this.deflect(ctx, hit);
+      if (level === 'heavy') {
+        // hyper-armour in front: × windupMul of the armoured damage, 0 poise, no flinch, no interruption
+        const projectileW = hit.kind === 'shuriken';
+        const armourW = projectileW ? HEAVY.shurikenTaken : armourMul(hit, HEAVY.damageTaken);
+        const rw = this.health.damage(hit.damage * armourW * HEAVY_GUARD.windupMul);
+        this.poiseIdle = 0;
+        this.becomeAlert(ctx, 'hit', { ...pl!.pos });
+        if (rw.killed) {
+          this.die(false);
+          return { applied: true, damage: rw.damage, killed: true };
+        }
+        return { applied: true, damage: rw.damage, killed: false, armoured: 'heavy' } as HeavyHitResult;
+      }
+      if (level === 'light') {
+        frontMul = HEAVY_GUARD.recoverMul;
+        armoured = 'light';
+      }
+    }
     // projectile armour keyed explicitly on the thrown kinds; every other hit (swipe, spin, drop, …) takes the melee value
     const projectile = hit.kind === 'shuriken' || hit.kind === 'enemyShuriken' || hit.kind === 'enemyArrow';
     const armour = projectile ? HEAVY.shurikenTaken : armourMul(hit, HEAVY.damageTaken); // the heavy stroke / launcher pierce it
     const open = this.action === 'stagger' && !this.buckled ? HEAVY.staggeredTaken : 1;
-    const r = this.health.damage(hit.damage * armour * open * (ambush ? AMBUSH.damageMul : 1));
+    const r = this.health.damage(hit.damage * armour * open * frontMul * (ambush ? AMBUSH.damageMul : 1));
     this.poiseIdle = 0;
     const p = ctx.player;
     const seenAttacker = !!p && p.alive() && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= HEAVY_AI.hitRevealRange;
@@ -397,6 +468,7 @@ export class HeavyActor implements EnemyActor {
       return { applied: true, damage: r.damage, killed: true };
     }
     let staggered = false;
+    const tag = armoured ? ({ armoured } as Partial<HeavyHitResult>) : {};
     if (ambush && AMBUSH.heavyPoiseBreak && this.action !== 'stagger') {
       // the ambush breaks its poise: its normal stagger
       this.poise = 0;
@@ -405,7 +477,7 @@ export class HeavyActor implements EnemyActor {
       this.actionT = 0;
       this.buckled = false;
       this.lightHits = [];
-      this.shoveUntil = -Infinity;
+      this.clearRiposte();
       return { applied: true, damage: r.damage, killed: false, staggered: true };
     }
     // LEG SWEEP (slide attack): not in a wind-up / strike → it buckles to a knee (KNOCKDOWN.heavyBuckle, anim 'stagger',
@@ -434,19 +506,109 @@ export class HeavyActor implements EnemyActor {
         this.action = 'stagger';
         this.actionT = 0;
         this.lightHits = [];
-        this.shoveUntil = -Infinity;
+        this.clearRiposte();
         staggered = true;
       }
     }
-    // ANTI-SPAM: light sword swipes and a drop attack's (light) shockwave count; spins, drops' direct hits and thrown
-    // kinds never do. Three within the window → a shove, queued for spamWindow.
-    const spam = (hit.kind === 'swipe' || hit.kind === 'drop') && !hit.heavy;
-    if (spam && !staggered && this.action !== 'stagger') {
-      this.lightHits.push(ctx.time);
-      this.lightHits = this.lightHits.filter((t) => ctx.time - t <= HEAVY.spamWindow + 1e-9);
-      if (this.lightHits.length >= HEAVY.spamHits) this.shoveUntil = ctx.time + HEAVY.spamWindow;
+    // (HEAVY-GUARD: the old anti-spam shove — three light hits in 1.6 s — is gone: the riposte answers his deflects)
+    return { applied: true, damage: r.damage, killed: false, staggered, ...tag };
+  }
+
+  /** HEAVY-GUARD: a light hit or shuriken met his closed front — 0 HP, deflectPoise poise; the second deflect inside
+   *  riposteWindow queues the RIPOSTE. The shared delivery emits `deflect` (applied false, not evaded). */
+  private deflect(ctx: SimContext, hit: HitInfo): HeavyHitResult {
+    this.poiseIdle = 0;
+    const p = ctx.player;
+    this.becomeAlert(ctx, 'hit', p ? { ...p.pos } : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+    this.poise -= HEAVY_GUARD.deflectPoise;
+    if (HEAVY_GUARD.deflectPoise > 0 && this.poise <= 0) {
+      // worn down: his guard gives (the same stagger as a guard break)
+      this.poise = 0;
+      this.staggerNow(false);
+      return { applied: false, damage: 0, killed: false, deflected: true, staggered: true };
     }
-    return { applied: true, damage: r.damage, killed: false, staggered };
+    this.deflects = this.deflects.filter((t) => ctx.time - t <= HEAVY_GUARD.riposteWindow + 1e-9);
+    this.deflects.push(ctx.time);
+    if (this.deflects.length >= 2) {
+      this.deflects = [];
+      this.shoveUntil = ctx.time + HEAVY_GUARD.riposteWindow;
+    }
+    return { applied: false, damage: 0, killed: false, deflected: true };
+  }
+  /** HEAVY-GUARD: a GUARD BREAKER (the fully charged spin, a direct Fire, a drop attack, the slide's leg cut) on his
+   *  closed front: the hit's armoured damage, then his guard-broken stagger (HEAVY.staggerTime, × staggeredTaken). */
+  private breakGuard(ctx: SimContext, hit: HitInfo): HeavyHitResult {
+    const projectile = hit.kind === 'shuriken';
+    const armour = projectile ? HEAVY.shurikenTaken : armourMul(hit, HEAVY.damageTaken);
+    const r = this.health.damage(hit.damage * armour);
+    this.poiseIdle = 0;
+    const p = ctx.player;
+    this.becomeAlert(ctx, 'hit', p ? { ...p.pos } : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+    if (r.killed) {
+      this.die(false);
+      return { applied: true, damage: r.damage, killed: true };
+    }
+    this.poise = 0;
+    this.staggerNow(false);
+    return { applied: true, damage: r.damage, killed: false, staggered: true };
+  }
+  private staggerNow(buckle: boolean): void {
+    this.abortAttack();
+    this.action = 'stagger';
+    this.actionT = 0;
+    this.buckled = buckle;
+    this.lightHits = [];
+    this.deflects = [];
+    this.clearRiposte();
+  }
+  /** HEAVY-GUARD: metres stepped toward the target in this riposte's tell. */
+  private riposteStepped = 0;
+  /**
+   * HEAVY-GUARD: the riposte's STEP-IN during its tell — up to HEAVY_GUARD.riposte.stepIn toward the target at an even
+   * pace over the tell, planted before the active frames; stopped by solids, drops / hazards / fire (the lunge's own
+   * checks) and at body contact. Kinematic (his velocity stays rooted); the step's velocity is published (lungeVel).
+   */
+  private riposteStep(ctx: SimContext, p: Actor | null): void {
+    const dt = ctx.dt;
+    const R2 = HEAVY_GUARD.riposte;
+    this.lungeVel = { x: 0, z: 0 };
+    const left = R2.stepIn - this.riposteStepped;
+    if (!p || left <= 1e-6) return;
+    const dx = p.pos.x - this.pos.x;
+    const dz = p.pos.z - this.pos.z;
+    const d = Math.hypot(dx, dz);
+    const contact = R + BODY_SIZE.player.radius + 0.05;
+    const want = Math.min((R2.stepIn / R2.telegraph) * dt, left, Math.max(0, d - contact));
+    if (want <= 1e-6 || d < 1e-6) return;
+    const f = { x: dx / d, z: dz / d };
+    const next = { x: this.pos.x + f.x * want, y: this.pos.y, z: this.pos.z + f.z * want };
+    if (!this.lungeOk(ctx, this.pos, next)) {
+      this.riposteStepped = R2.stepIn;
+      return;
+    }
+    const before = { ...this.pos };
+    const body: Body = { pos: this.pos, vel: { x: (f.x * want) / dt, y: 0, z: (f.z * want) / dt }, radius: R, height: H };
+    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    this.grounded = c.grounded;
+    if (this.enteredHazard(ctx, before)) {
+      this.pos.x = before.x;
+      this.pos.y = before.y;
+      this.pos.z = before.z;
+      this.riposteStepped = R2.stepIn;
+      return;
+    }
+    const moved = distXZ(before, this.pos);
+    this.riposteStepped += moved;
+    if (c.walls.length || moved < want * 0.5) this.riposteStepped = R2.stepIn;
+    this.lungeVel = { x: (this.pos.x - before.x) / dt, z: (this.pos.z - before.z) / dt };
+  }
+  /** HEAVY-GUARD: times of his recent deflects (the riposte's count). */
+  private deflects: number[] = [];
+  /** HEAVY-GUARD fix pass: the riposte's count AND its queue go together — every reset, stand-down, resume, leash,
+   *  walk home, guard break and the riposte's own start clears both (a deflect never carries across them). */
+  private clearRiposte(): void {
+    this.shoveUntil = -Infinity;
+    this.deflects = [];
   }
 
   private die(silent: boolean): void {
@@ -458,7 +620,7 @@ export class HeavyActor implements EnemyActor {
     this.dead = true;
     this.assassinated = silent;
     this.shoutIn = null;
-    this.shoveUntil = -Infinity;
+    this.clearRiposte();
     this.evadeTo = null;
     this.unlisten?.();
     this.unlisten = null;
@@ -584,6 +746,7 @@ export class HeavyActor implements EnemyActor {
     // route — not only one restored away from it (a guard moved or pushed after its restore takes the same way home)
     if (!this.homeAfterReset && this.groupBossId !== null && this.aware === 'unaware' && (distXZ(this.pos, this.post) > 0.4 || this.burnsPlayerSide(ctx, this.pos)) && !this.findEscortBoss(ctx)) {
       this.homeAfterReset = true;
+      this.clearRiposte();
       this.homeRoute = null;
       this.homePlanAt = -Infinity;
     }
@@ -616,7 +779,19 @@ export class HeavyActor implements EnemyActor {
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     this.perceive(ctx);
     this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
-    if (ctx.player && !ctx.player.alive()) this.shoutIn = null; // (B-RESUME.3) a shout queued before the death is dropped
+    if (ctx.player && !ctx.player.alive()) {
+      this.shoutIn = null; // (B-RESUME.3) a shout queued before the death is dropped
+      // (H-RETIRE) THE DEATH STAND-DOWN, once per death (as every class): nothing is finished on the body — a wind-up
+      // and a queued riposte are dropped, the melee token goes back — and it stops pursuing (searching, then home, as its
+      // resume rule does); an escort's boss resets the encounter itself
+      if (!this.deathSeen) {
+        this.deathSeen = true;
+        this.clearRiposte();
+        if (this.action === 'windup') this.abortAttack();
+        this.releaseMelee();
+        if (this.aware === 'alert') this.becomeSearching(ctx);
+      }
+    } else this.deathSeen = false;
     if (this.shoutIn !== null) {
       this.shoutIn -= dt;
       if (this.shoutIn <= 0) this.shout(ctx);
@@ -664,7 +839,7 @@ export class HeavyActor implements EnemyActor {
     const jumped = !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > HEAVY_AI.respawnJump;
     this.prevPlayerPos = { ...p.pos };
     if (this.respawned || jumped) {
-      this.shoveUntil = -Infinity;
+      this.clearRiposte();
       this.respawned = false;
       if (this.aware === 'alert') this.becomeSearching(ctx);
     }
@@ -820,7 +995,7 @@ export class HeavyActor implements EnemyActor {
       this.releaseMelee();
       const edge = this.leashed(tp);
       if (this.leashOut >= HEAVY_AI.leashHold) {
-        this.shoveUntil = -Infinity; // disengaged
+        this.clearRiposte(); // disengaged
         if (this.moveTo(ctx, this.post, 0.3) !== 'moving') this.wantYaw = want;
       } else if (distXZ(this.pos, edge) > 0.5) this.moveTo(ctx, edge, 0.4);
       this.wantYaw = want;
@@ -842,7 +1017,7 @@ export class HeavyActor implements EnemyActor {
     // ESCORT footwork (a boss fights beside it): hold the band without a token, rest after a strike, respect fire
     if (this.escortBoss && this.escort(ctx, p, this.escortBoss, want)) return;
     // the anti-spam shove fires as soon as it is free to act (and the squad admits it)
-    if (this.shoveUntil >= ctx.time && dxz <= HEAVY.shove.radius + 0.6 && this.startAttack(ctx, 'shove', p)) return;
+    if (this.shoveUntil >= ctx.time && dxz <= RIPOSTE_START && this.startAttack(ctx, 'shove', p)) return;
     const pick = this.cooldown <= 0 && this.grounded ? this.choose(ctx, p, dxz, off) : null;
     if (pick && this.startAttack(ctx, pick, p)) return;
     // approach (walk) to engage distance; while the squad's melee slots are taken hold a little further out
@@ -875,7 +1050,7 @@ export class HeavyActor implements EnemyActor {
   }
   private lowerWeapon(): void {
     if (this.dead) return;
-    this.shoveUntil = -Infinity;
+    this.clearRiposte();
     this.abortAttack();
     if (this.action === 'stagger') this.endAction();
     this.escortBoss = null;
@@ -1240,6 +1415,7 @@ export class HeavyActor implements EnemyActor {
   private resetPost(ctx: SimContext): void {
     this.resetDue = false;
     if (this.dead) return;
+    this.clearRiposte();
     this.abortAttack();
     if (this.action === 'stagger') this.endAction();
     this.health.hp = this.health.max;
@@ -1533,8 +1709,9 @@ export class HeavyActor implements EnemyActor {
     this.admissionSince = -1;
     this.endAction();
     if (id === 'shove') {
-      this.shoveUntil = -Infinity;
+      this.clearRiposte();
       this.lightHits = [];
+      this.riposteStepped = 0;
     }
     this.attack = def;
     this.action = 'windup';
@@ -1554,6 +1731,7 @@ export class HeavyActor implements EnemyActor {
       case 'windup': {
         if (!a) return this.endAction();
         if (p) this.wantYaw = yawToward(this.pos, p.pos); // tracks at the wind-up turn rate (integrate)
+        if (a.id === 'shove') this.riposteStep(ctx, p);
         if (this.actionT >= a.telegraph - 1e-9) {
           this.action = 'active';
           this.actionT = 0;
@@ -1578,18 +1756,15 @@ export class HeavyActor implements EnemyActor {
       case 'recover': {
         if (!a) return this.endAction();
         // a spammer during its recovery gets shoved out (that is the shove's point) — once the squad admits it
-        if (this.shoveUntil >= ctx.time && p && distXZ(this.pos, p.pos) <= HEAVY.shove.radius + 0.6 && this.startAttack(ctx, 'shove', p)) return;
+        if (this.shoveUntil >= ctx.time && p && distXZ(this.pos, p.pos) <= RIPOSTE_START && this.startAttack(ctx, 'shove', p)) return;
         if (this.actionT >= a.recover - 1e-9) {
           const wasShove = a.id === 'shove';
           this.endAction();
           this.cooldown = wasShove ? 0 : HEAVY.attackCooldown * this.variance.cooldown;
           // after the shove: follow with a thrust if the range fits (and the squad admits it). Shove → thrust is ONE
           // sequence: an escort's token rest starts after the thrust's recovery, not between the two
-          let followed = false;
-          if (wasShove && p) {
-            const d = distXZ(this.pos, p.pos);
-            if (d >= HEAVY.thrust.minRange && d <= HEAVY.thrust.maxRange && this.thrustReaches(ctx, p)) followed = this.startAttack(ctx, 'thrust', p);
-          }
+          // (HEAVY-GUARD: the riposte's recovery is a recovery like any other — no shove → thrust follow-up any more)
+          const followed = false;
           if (this.escortBoss && !followed) this.escortRestUntil = ctx.time + HEAVY.escort.tokenRest; // back to the band before asking again
         }
         break;
@@ -1657,7 +1832,7 @@ export class HeavyActor implements EnemyActor {
     const yaw = this.action === 'active' ? this.attackYaw : this.yaw;
     if (id === 'shove') {
       const c = this.chest();
-      return { ...facingWedge(c, yaw, HEAVY.shove.radius, HEAVY.shove.arcDeg, 0), yMin: this.pos.y, yMax: this.pos.y + H };
+      return { ...facingWedge(c, yaw, HEAVY_GUARD.riposte.radius, HEAVY_GUARD.riposte.arcDeg, 0), yMin: this.pos.y, yMax: this.pos.y + H };
     }
     const c = { x: this.pos.x, y: this.pos.y + WAIST, z: this.pos.z };
     return { ...facingWedge(c, yaw, HEAVY.sweep.radius, HEAVY.sweep.arcDeg, 0), yMin: c.y - HEAVY.sweep.halfHeight, yMax: c.y + HEAVY.sweep.halfHeight };
@@ -1859,7 +2034,8 @@ export class HeavyActor implements EnemyActor {
     let targets: Actor[] = [];
     if (a.id === 'sweep' || a.id === 'shove') {
       const w = this.wedgeFor(a.id);
-      if (first) ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, a.id === 'sweep' ? 0 : 30), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
+      // (the pommel is no blade: no sword-swipe arc event for it)
+      if (first && a.id !== 'shove') ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, a.id === 'sweep' ? 0 : 30), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
       targets = targetsInWedge(ctx, w, hostile);
     } else {
       if (first && a.id === 'cleave') ctx.events.emit('shake', { trauma: 0.25 });
@@ -1872,7 +2048,8 @@ export class HeavyActor implements EnemyActor {
     }
     for (const t of targets) {
       if (!this.hitOnce.first(t.id)) continue;
-      deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: a.damage, knockback: a.knockback }));
+      // the riposte is a POMMEL: a blunt, non-blade hit (kind 'enemyRush', the contract's body / impact enemy hit), light, no stun
+      deliverHit(ctx, t, makeHit(this, t, { kind: a.id === 'shove' ? 'enemyRush' : 'enemySlash', heavy: a.id !== 'shove', damage: a.damage, knockback: a.knockback }));
     }
   }
 
@@ -1942,8 +2119,10 @@ export class HeavyActor implements EnemyActor {
         this.fireBlocked = true;
       }
     }
-    if (!this.dead && this.action !== 'stagger' && this.action !== 'active') {
-      const rate = this.action === 'windup' ? (this.attack?.id === 'cleave' ? HEAVY.cleaveTurnRate : HEAVY.turnRateWindup) : HEAVY.turnRate;
+    // HEAVY-GUARD: no turning in his recovery either (a step past him ends behind him for the whole recovery), and a
+    // slower neutral turn (HEAVY_GUARD.turnRate): outrunning his turn is a way to his back
+    if (!this.dead && this.action !== 'stagger' && this.action !== 'active' && this.action !== 'recover') {
+      const rate = this.action === 'windup' ? (this.attack?.id === 'cleave' ? HEAVY.cleaveTurnRate : HEAVY.turnRateWindup) : HEAVY_GUARD.turnRate;
       const d = angleDiff(this.yaw, this.wantYaw);
       this.yaw = wrapAngle(this.yaw + clamp(d, -rate * dt, rate * dt));
     }
@@ -2036,7 +2215,10 @@ export class HeavyActor implements EnemyActor {
       kind: 'ninja',
       ninjaClass: 'heavy',
       pos: { ...this.pos },
-      vel: this.action === 'active' && this.attack?.id === 'thrust' ? { x: this.lungeVel.x, y: this.vel.y, z: this.lungeVel.z } : { ...this.vel },
+      vel:
+        (this.action === 'active' && this.attack?.id === 'thrust') || (this.action === 'windup' && this.attack?.id === 'shove')
+          ? { x: this.lungeVel.x, y: this.vel.y, z: this.lungeVel.z }
+          : { ...this.vel },
       yaw: this.yaw,
       anim: this.anim,
       animTime: this.animTime,
@@ -2058,6 +2240,10 @@ export class HeavyActor implements EnemyActor {
       ...(this.action === 'windup' && this.attack ? { telegraph: this.attack.telegraphKind } : {}),
       // commit cue: its wind-ups are never interrupted by light hits
       telegraphCommitted: !this.dead && this.action === 'windup',
+      // HEAVY-GUARD (contract #241): his front's level, its half-angle, a broken guard
+      guard: this.guardLevel(),
+      guardArcDeg: HEAVY_GUARD.arcDeg,
+      guardBroken: this.guardBroken(),
     };
   }
 
@@ -2078,6 +2264,42 @@ export class HeavyActor implements EnemyActor {
 
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
+  }
+
+  // ---------------------------------------------------------------- HEAVY-GUARD: his front
+  /** What his front does to a hit right now (the view's `guard`): see HeavyGuardLevel. */
+  guardLevel(): HeavyGuardLevel {
+    // (a dead heavy is open; an inert duplicate or a retired heavy is not in the encounter and its receiver refuses
+    // everything — its VIEW stays exactly as it was: the duplicate-id rule is that it never changes, inside or out)
+    if (this.dead) return 'open';
+    switch (this.action) {
+      case 'none':
+        return 'deflect';
+      case 'windup':
+      case 'active':
+        return 'heavy';
+      case 'recover':
+        return 'light';
+      default:
+        return 'open';
+    }
+  }
+  /** Is `p` inside his front arc (± HEAVY_GUARD.arcDeg about his facing, in plan)? */
+  inFront(p: Vec3): boolean {
+    const dx = p.x - this.pos.x;
+    const dz = p.z - this.pos.z;
+    if (dx * dx + dz * dz < 1e-9) return true;
+    return Math.abs(angleDiff(this.yaw, Math.atan2(dx, dz))) <= (HEAVY_GUARD.arcDeg * Math.PI) / 180 + 1e-9;
+  }
+
+  // ---------------------------------------------------------------- HEAVY-GUARD: a broken guard
+  /**
+   * Is his GUARD BROKEN right now? His guard-broken stagger — a guard breaker on his closed front, a poise break, or an
+   * ambush's — NOT the leg-sweep buckle from his flank / back (a short knee, not a broken guard). The predicate the
+   * view's guardBroken and (later) the finisher read.
+   */
+  guardBroken(): boolean {
+    return !this.dead && this.action === 'stagger' && !this.buckled;
   }
 
   // ---------------------------------------------------------------- H-SLEEP (Actor.canSleep; shared/rest)
@@ -2117,6 +2339,11 @@ export class HeavyActor implements EnemyActor {
     return heavyGroupAtRest(this, this.squad, ctx);
   }
 }
+
+
+/** HEAVY-GUARD: the riposte starts when the player is within reach AFTER its step-in (pommel + step-in + his radius):
+ *  a masher at sword range is never riposte-proof. */
+const RIPOSTE_START = HEAVY_GUARD.riposte.radius + HEAVY_GUARD.riposte.stepIn + BODY_SIZE.player.radius;
 
 /** H-SLEEP: the group read's cache, keyed by the step's context OBJECT plus its actors array (identity, length) and time. */
 const GROUP_READ = new WeakMap<object, { actors: readonly unknown[]; len: number; time: number; groups: Map<number, boolean> }>();

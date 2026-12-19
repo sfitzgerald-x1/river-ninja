@@ -188,6 +188,8 @@ export const LOCAL = {
   /** Thin round stems (bamboo) deflect: radius (m) up to which a cylinder is a stem, the dead-centre band (m) that
    *  may still stop the body, and the share of speed kept sliding around it. */
   thinStemRadius: 0.3,
+  /** NOTREE: the outward speed (m/s) that slides a body off a tree trunk's top (it is not a standing place). */
+  treeTopShove: 3,
   stemDeadCentre: 0.08,
   stemKeep: 0.97,
   /** …a dead-centre hit slips past at this share of speed (a bump, not a stop). */
@@ -253,6 +255,18 @@ const isSlideAttack = (d: MotorDirective): boolean => d.anim?.anim === 'slideAtt
 const HEAD_ON_COS = Math.cos(LOCAL.climbHeadOnDeg * (Math.PI / 180)) - 1e-9;
 
 type JumpKind = GameEvents['jump']['kind'];
+
+/** NOTREE (user: "Drop tree climbing: trees are scenery you collide with at the base"): a solid tagged 'trunk' is
+ *  collision only — no climb, ledge grab, mantle, vault, wall run, cling or wall jump; it deflects like a stem; its
+ *  top is not a standing place. */
+const isTree = (s: Solid | null | undefined): boolean => s?.tag === 'trunk';
+/** A boss WARD (Fort.wards: a dynamic solid while the boss is engaged): it collides like any solid but is never a
+ *  surface for parkour — no wall run, wall jump / cling, ledge grab, mantle, vault or climb on it, never a height source. */
+const isWard = (s: Solid | null | undefined): boolean => s?.tag === 'ward';
+/** NOTREE + WARD: a tree trunk or a boss ward is collision only for parkour (the lead: "treat 'ward' like 'trunk'"):
+ *  no climb, grab, mantle, vault, wall run, cling or wall jump; never a standing place on top. (A trunk also deflects
+ *  like a stem; a ward is a wall: he stops at it and slides along it.) */
+const noParkour = (s: Solid | null | undefined): boolean => isTree(s) || isWard(s);
 
 export interface Ledge {
   top: number;
@@ -2457,7 +2471,7 @@ export class Motor implements MotorView {
   }
   /** May this wall still grant a wall run this airtime? */
   canRunOn(s: Solid, n: Vec3): boolean {
-    if (s.tag === 'trunk') return false; // never wall-run on a tree (bamboo clumps can be wider than wallRunMinWidth)
+    if (s.tag === 'trunk' || isWard(s)) return false; // never wall-run on a tree (bamboo clumps can be wider than wallRunMinWidth)
     const width = Math.abs(n.x) > Math.abs(n.z) ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
     if (width < MOVE.wallRunMinWidth) return false; // tree trunks / posts: no wall run, sprinting in just stops you
     return !this.sameWall(s, n) || (!this.usedRan && !this.usedJumped);
@@ -2670,13 +2684,14 @@ export class Motor implements MotorView {
   }
 
   // ------------------------------------------------------------------ wall / ledge / vault entries
-  /** Walls touched this step that are solid boxes (steep terrain is neither runnable nor climbable). */
+  /** Walls touched this step that are solid boxes (steep terrain is neither runnable nor climbable). A boss WARD is
+   *  never a parkour surface (it only collides): no wall run, cling, kick or climb from it. */
   private solidWalls(): (WallContact & { solid: Solid })[] {
-    return this.walls.filter((w): w is WallContact & { solid: Solid } => w.solid !== null);
+    return this.walls.filter((w): w is WallContact & { solid: Solid } => w.solid !== null && !isWard(w.solid));
   }
 
   private touching(n: Vec3): boolean {
-    return this.walls.some((w) => w.solid !== null && w.normal.x * n.x + w.normal.z * n.z > 0.9);
+    return this.walls.some((w) => w.solid !== null && !isWard(w.solid) && w.normal.x * n.x + w.normal.z * n.z > 0.9);
   }
 
   /**
@@ -2877,7 +2892,7 @@ export class Motor implements MotorView {
 
   /** A wall the stick rule applies to: a solid face at least wallRunMinWidth wide — never a trunk, a post or a strand. */
   private stickable(s: Solid, n: Vec3): boolean {
-    if (s.tag === 'trunk' || s.shape === 'cylinder' || this.isStrand(s, n)) return false;
+    if (s.tag === 'trunk' || isWard(s) || s.shape === 'cylinder' || this.isStrand(s, n)) return false;
     const width = Math.abs(n.x) > Math.abs(n.z) ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
     return width >= MOVE.wallRunMinWidth;
   }
@@ -3116,8 +3131,10 @@ export class Motor implements MotorView {
     return f.hi - f.lo < 2 * BODY_R + 0.1;
   }
 
-  /** A THIN round stem (bamboo canes, posts): a cylinder of radius ≤ thinStemRadius that is not climbable. */
+  /** A THIN round stem (bamboo canes, posts): a cylinder of radius ≤ thinStemRadius that is not climbable — and ANY
+   *  tree trunk (NOTREE, user: "trees are scenery you collide with at the base"): collision only, it deflects. */
   private thinStem(s: Solid | null): boolean {
+    if (isTree(s)) return true;
     if (!s || s.shape !== 'cylinder' || s.climbable) return false;
     return Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2 <= LOCAL.thinStemRadius + 1e-9;
   }
@@ -3194,10 +3211,11 @@ export class Motor implements MotorView {
 
   /** A climbable solid right in front of the body's centre line (± 0.1 m along the face). */
   private climbableAtCentre(n: Vec3): boolean {
+    // (NOTREE: a tree trunk is never climbed — see climbableFace)
     const cx = this.pos.x - n.x * (BODY_R + 0.05);
     const cz = this.pos.z - n.z * (BODY_R + 0.05);
     const probe: Box3 = { min: { x: cx - 0.1, y: this.pos.y + 0.3, z: cz - 0.1 }, max: { x: cx + 0.1, y: this.pos.y + this.height - 0.2, z: cz + 0.1 } };
-    return this.ctx.physics.querySolids(probe).some((o) => o.climbable);
+    return this.ctx.physics.querySolids(probe).some((o) => o.climbable && !noParkour(o));
   }
 
   /** A vine strand the body's front overlaps at all (no sideways inset), facing −n. */
@@ -3471,6 +3489,7 @@ export class Motor implements MotorView {
     const top = this.faceTop(n);
     const solidsAhead = ph.querySolids(this.aheadBox(n, 0.05, this.pos.y + 0.05, top - 0.01));
     if (!solidsAhead.length) return false;
+    if (solidsAhead.some(noParkour)) return false; // (NOTREE: a trunk is never a vault obstacle)
     const ax = Math.abs(fwd.x) > 0.5 ? 'x' : 'z';
     const s = ax === 'x' ? fwd.x : fwd.z;
     const face = this.pos[ax] + s * BODY_R;
@@ -3566,8 +3585,8 @@ export class Motor implements MotorView {
     const b = this.bounds();
     const y0 = b.min.y + 0.2;
     const y1 = b.max.y - 0.1;
-    if (solid?.climbable && boxesOverlap(this.aheadBox(n, 0.08, y0, y1, false), solid.box)) return true;
-    return this.ctx.physics.querySolids(this.aheadBox(n, 0.08, y0, y1)).some((o) => o.climbable);
+    if (solid?.climbable && !noParkour(solid) && boxesOverlap(this.aheadBox(n, 0.08, y0, y1, false), solid.box)) return true;
+    return this.ctx.physics.querySolids(this.aheadBox(n, 0.08, y0, y1)).some((o) => o.climbable && !noParkour(o));
   }
 
   private inClimbZone(): boolean {
@@ -3593,7 +3612,7 @@ export class Motor implements MotorView {
     const edgeCap = this.kickBaseY + LOCAL.liftCap + STAND_HEIGHT + MOVE.ledgeReachUp + 0.05;
     const cands = ph
       .querySolids(probe)
-      .filter((o) => !this.thinStem(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS && (o.climbable || this.mode === 'climb' || o.box.max.y <= edgeCap));
+      .filter((o) => !this.thinStem(o) && !isWard(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS && (o.climbable || this.mode === 'climb' || o.box.max.y <= edgeCap));
     cands.sort((a, c) => c.box.max.y - a.box.max.y);
     for (const o of cands) {
       const T = o.box.max.y;
@@ -3650,7 +3669,7 @@ export class Motor implements MotorView {
     const climbing = this.mode === 'climb';
     for (const o of ph.querySolids(probe)) {
       const b = o.box;
-      if (this.thinStem(o) || o.shape === 'cylinder') continue;
+      if (this.thinStem(o) || o.shape === 'cylinder' || isWard(o)) continue;
       if (b.min.y < this.pos.y + STAND_HEIGHT * 0.5 || b.min.y > top + 0.6) continue; // a slab above the chest, near the head
       const T = b.max.y;
       if (T < top - MOVE.ledgeReachDown || T > top + MOVE.overhangReach + EPS) continue;
@@ -4724,6 +4743,33 @@ export class Motor implements MotorView {
         this.steepN = { ...c.groundNormal };
       } else c.grounded = true;
     }
+    if (c.grounded && noParkour(c.groundSolid)) {
+      // NOTREE: a tree trunk's TOP is not a standing place (never a launch 1.8 m up beside every tree): he is not grounded
+      // on it and slides off it, outward from its axis — WARD: nor is a boss ward's (never a height source)
+      const b = c.groundSolid!.box;
+      let dx = this.pos.x - (b.min.x + b.max.x) / 2;
+      let dz = this.pos.z - (b.min.z + b.max.z) / 2;
+      // (a long slab — a ward — sheds him across its short side, not along it)
+      const ex = b.max.x - b.min.x;
+      const ez = b.max.z - b.min.z;
+      if (ex > 2 * ez) dx = 0;
+      else if (ez > 2 * ex) dz = 0;
+      let d = Math.hypot(dx, dz);
+      if (d < 1e-3) {
+        const f = forwardFromYaw(this.yaw);
+        dx = f.x;
+        dz = f.z;
+        d = 1;
+      }
+      const out = (this.vel.x * dx + this.vel.z * dz) / d;
+      if (out < LOCAL.treeTopShove) {
+        this.vel.x += (dx / d) * (LOCAL.treeTopShove - out);
+        this.vel.z += (dz / d) * (LOCAL.treeTopShove - out);
+      }
+      c.grounded = false;
+      c.groundSolid = null;
+      this.canCoyote = false;
+    }
     this.grounded = c.grounded;
     this.groundSolid = c.grounded ? c.groundSolid : null;
     this.walls = c.walls;
@@ -4885,7 +4931,7 @@ export class Motor implements MotorView {
         max: { x: Math.max(this.pos.x, this.pos.x + fwd.x * reach) + 0.2, y: this.pos.y + 1.5, z: Math.max(this.pos.z, this.pos.z + fwd.z * reach) + 0.2 },
       };
       const moving = air ? sp > 0.5 : true;
-      const face = ph.querySolids(ahead).some((o) => o.climbable && (o.tag !== 'trunk' || o.box.max.y - this.pos.y >= 6) && (o.box.max.y - this.pos.y >= 1.5));
+      const face = ph.querySolids(ahead).some((o) => o.climbable && !noParkour(o) && o.box.max.y - this.pos.y >= 1.5);
       if (face && moving) out.push('climb');
     }
     // wallRun: at speed (sprinting on the ground, or airborne) alongside a runnable plain wall within ≈ 1 m
