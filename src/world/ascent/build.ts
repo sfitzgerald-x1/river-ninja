@@ -19,7 +19,7 @@ import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
-import { curtainFrame, withFalls } from '../water';
+import { curtainFrame, trimAtLips, withFalls } from '../water';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo } from '../relief';
@@ -1399,7 +1399,8 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   const b = new LevelBuilder(ASCENT_NAME, tc.toData());
   mark('composer');
   // the river split at every fall (no surface crosses a fall: a fall is a wall), the pond, the court's channel
-  for (const r of [...water.reaches, water.pond, channel]) b.river(r);
+  // (the pond's ring ends at the spill's lip: World Art's pond surface must not run past the lip over the sheet's top)
+  for (const r of [...water.reaches, trimAtLips(water.pond, water.falls), channel]) b.river(r);
   // the relief's own solids: the rock walls lining the cuts (kick faces), rocks at the falls' lips and on the shore
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), ascentSites());
   // the hilltop's edge behind the temple court: a kill volume under the drop (the terrain coder's templeEdge; tag
