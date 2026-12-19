@@ -3,6 +3,7 @@ import { Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT } from '../../core/contract';
 import { angleDiff } from '../../core/math';
+import { ascentCampLevel } from '../../mechanics/bandit/ascent';
 import { KING_AI } from '../../mechanics/bandit/king';
 import { at, flatLevel, setup, setupReal } from '../../mechanics/bandit/kingkit';
 import { alertOn, setupReal as setupCamp, spawn } from '../../mechanics/bandit/testkit';
@@ -208,6 +209,55 @@ it.skipIf(!('pivotDeg' in KING_AI)).each(['creep', 'brake'])(
     control.dispose();
   },
 );
+
+it.each([30, 60, 144])('keeps the King on the upper bank through a charge and teeter at %i Hz', (hz) => {
+  const w = setup(
+    [{ id: 900, groupId: 9, kind: 'shogun', boss: 'banditKing', pos: at(5, 0, 6), yaw: Math.PI / 2 }],
+    at(13.6, 0, 6),
+    ascentCampLevel(),
+    -Math.PI / 2,
+    { henchmen: false },
+  );
+  const king = w.king();
+  const rig = new Rig(library, 'shogun', 'banditKing', mesh);
+  rig.groundSampler = (x, z, y) => {
+    const physics = w.sim.physics;
+    const hit = physics.groundHeight(x, z, y + 0.5);
+    return { y: hit.y, normal: hit.solid ? at(0, 1, 0) : physics.terrain.normal(x, z) };
+  };
+  w.run(0.1);
+  expect(king.debugStartAttack('charge', w.ctx())).toBe(true);
+  Object.assign(w.player.pos, at(13.6, 0, 9.5));
+  let tick = 0,
+    teeter = 0;
+  const toe = new Vector3(),
+    up = new Vector3(0, 1, 0);
+  for (let frame = 1; frame <= hz * 3; frame++) {
+    while (tick < Math.floor((frame * 60) / hz)) {
+      w.step();
+      tick++;
+    }
+    const v = king.view();
+    if (teeter && v.anim !== 'stagger') break;
+    rig.pose(v, 1 / hz);
+    if (v.anim === 'stagger') teeter++;
+    if (!teeter && v.anim !== 'rush') continue;
+    expect(rig.parts.hips.matrixWorld.elements[13]).toBeGreaterThan(0.5);
+    let planted = false;
+    for (const foot of [rig.parts.footL, rig.parts.footR]) {
+      toe.setFromMatrixPosition(foot.matrixWorld).applyAxisAngle(up, rig.yaw).add(v.pos);
+      expect(toe.y).toBeGreaterThan(0);
+      if (toe.y < 0.04) {
+        expect(rig.groundSampler(toe.x, toe.z, v.pos.y).y).toBeCloseTo(0);
+        planted = true;
+      }
+    }
+    if (teeter) expect(planted).toBe(true);
+  }
+  expect(king.teeterCount).toBe(1);
+  expect(teeter).toBeGreaterThan(hz / 2);
+  rig.dispose();
+});
 
 it.each([30, 60])('plants a rendered King boot through live flurry → recovery → walk at %i Hz', (hz) => {
   const terrain = (x: number) => 0.3 * x;

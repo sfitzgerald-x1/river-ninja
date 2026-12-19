@@ -8,6 +8,7 @@ const up = new T.Vector3(0, 1, 0),
   roll = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), 2.106);
 class Boot {
   world = new T.Vector3();
+  contact = new T.Vector3();
   from = new T.Vector3();
   goal = new T.Vector3();
   normal = new T.Vector3(0, 1, 0);
@@ -257,12 +258,32 @@ export class KingStep {
         if (b.world.x !== b.sampleX || b.world.z !== b.sampleZ) {
           b.sampleX = b.world.x;
           b.sampleZ = b.world.z;
-          const floor = r.groundSampler(b.sampleX, b.sampleZ, pos.y);
-          b.height = floor.y;
-          b.normal.copy(floor.normal).normalize();
+          // A charge can end with the next toe beyond the bank. Shorten
+          // that contact toward the grounded motor before either leg can
+          // pull the pelvis down to the riverbed. Keep the planned stride
+          // intact so a clipped idle stance doesn't trigger another step.
+          let inside = 0,
+            outside = 1;
+          b.contact.copy(pos);
+          b.height = pos.y;
+          b.normal.copy(up);
+          for (let probe = 0; probe <= 4; probe++) {
+            const t = probe === 0 ? 1 : (inside + outside) / 2;
+            this.target.lerpVectors(pos, b.world, t);
+            const floor = r.groundSampler(this.target.x, this.target.z, pos.y);
+            if (floor.y < pos.y - 0.45 || floor.normal.y < 0.6) {
+              outside = t;
+              continue;
+            }
+            inside = t;
+            b.contact.copy(this.target);
+            b.height = floor.y;
+            b.normal.copy(floor.normal).normalize();
+            if (probe === 0) break;
+          }
         }
         downhill = Math.min(downhill, b.height - pos.y);
-      }
+      } else b.contact.copy(b.world);
     }
     this.normal.addVectors(this.boots[0].normal, this.boots[1].normal).normalize().applyAxisAngle(up, -yaw);
     // On a step-in the motor advances 70 cm before the back foot can
@@ -270,7 +291,7 @@ export class KingStep {
     // Carry the correction in world axes across changes in heading and
     // support. A single walking tick must not erase it, then restore it.
     const settle = 0.86 * (1 - this.weight) ** 2;
-    this.target.lerpVectors(this.boots[0].world, this.boots[1].world, 0.5).sub(pos).applyAxisAngle(up, -yaw);
+    this.target.lerpVectors(this.boots[0].contact, this.boots[1].contact, 0.5).sub(pos).applyAxisAngle(up, -yaw);
     this.target.set(this.target.x * settle, 0, (this.target.z - 0.125) * settle);
     this.target
       .addScaledVector(this.normal, 0.31 * (1 - this.weight))
@@ -293,7 +314,7 @@ export class KingStep {
         this.q.premultiply(this.tilt.setFromUnitVectors(up, this.offset));
       }
       const scale = this.offset.setFromMatrixColumn(foot.matrixWorld, 1).length();
-      this.target.copy(b.world).sub(pos).applyAxisAngle(up, -yaw);
+      this.target.copy(b.contact).sub(pos).applyAxisAngle(up, -yaw);
       this.target.y = 0.023 + b.lift + (r.groundSampler ? b.height - pos.y : 0);
       b.ankle.copy(this.target).sub(this.offset.copy(ball.position).multiplyScalar(scale).applyQuaternion(this.q));
       b.rotation.copy(this.q);
