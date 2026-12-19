@@ -2874,6 +2874,9 @@ describe('the two-stage Shogun’s tells', () => {
     vfx.update(1 / 60, [him], 2 / 60, [near, wall]);
     const later = positions(decals).filter(p => Math.abs(p.y) < 0.2 && p.distanceTo(mark) < 1.3);
     expect(ring(later, mark)).toBeLessThan(early - 0.2);
+    const past = { ...down, pos: v3(0, -0.5, mark.z + 0.5 * 14.7 / 8.5) }; // through its mark (deflected or missed)
+    vfx.update(1 / 60, [him], 2.5 / 60, [past, wall]);
+    expect(positions(decals).filter(p => Math.abs(p.y) < 0.2 && p.distanceTo(mark) < 1.3).length).toBe(0);
     vfx.update(1 / 60, [him], 3 / 60, []); // both landed
     expect(positions(decals).filter(p => p.distanceTo(mark) < 1.3 || Math.abs(p.z - 4) < 0.2).length).toBe(0);
   });

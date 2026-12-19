@@ -1938,12 +1938,12 @@ export class InkVfx implements VfxSystem {
       for (let i = 0; i < 3; i++) {
         const k = 0.3 + 0.25 * i;
         this.bladeAt.set(blade.grip.x + (blade.tip.x - blade.grip.x) * k, blade.grip.y + (blade.tip.y - blade.grip.y) * k, blade.grip.z + (blade.tip.z - blade.grip.z) * k);
-        this.billboard(this.bladeAt, Stamp.Star, 0.26 * pulse, 0.26 * pulse, k * 2, paper, 0.9);
+        this.billboard(this.bladeAt, Stamp.Star, 0.36 * pulse, 0.36 * pulse, k * 2, paper, 0.95);
       }
       this.bladeAt.set(blade.tip.x, blade.tip.y, blade.tip.z);
     } else this.bladeAt.set(a.pos.x - Math.cos(a.yaw) * 0.45, a.pos.y + a.height * 0.82, a.pos.z + Math.sin(a.yaw) * 0.45);
-    this.billboard(this.bladeAt, Stamp.Star, 0.95 * pulse, 0.95 * pulse, time * 0.6, masterGold, 0.95);
-    this.billboard(this.bladeAt, Stamp.Star, 0.5 * pulse, 0.5 * pulse, -time * 0.6, paper, 1);
+    this.billboard(this.bladeAt, Stamp.Star, 1.35 * pulse, 1.35 * pulse, time * 0.6, masterGold, 1);
+    this.billboard(this.bladeAt, Stamp.Star, 0.7 * pulse, 0.7 * pulse, -time * 0.6, paper, 1);
   }
   /** The master's bolts in flight: where each one's straight path meets the floor or a solid (found once, at first
    *  sight; bodies ignored, like his cast reach), and how long it flies there. */
@@ -1966,6 +1966,8 @@ export class InkVfx implements VfxSystem {
     }
     slot.seen = true;
     if (!(slot.flight > 0) || speed < 1) return;
+    // Past its mark (it went through, or was deflected): nothing left to warn of.
+    if ((slot.p.x - shot.pos.x) * shot.vel.x + (slot.p.y - shot.pos.y) * shot.vel.y + (slot.p.z - shot.pos.z) * shot.vel.z <= 0) return;
     const eta = this.boltFrom.set(shot.pos.x, shot.pos.y, shot.pos.z).distanceTo(slot.p) / speed, k = unit(1 - eta / slot.flight);
     const n = slot.n;
     this.boltU.set(n.y, -n.x, 0); if (this.boltU.lengthSq() < 0.01) this.boltU.set(0, n.z, -n.y);
@@ -1975,10 +1977,10 @@ export class InkVfx implements VfxSystem {
       const t = (i + 0.5) / pieces * tau, c = Math.cos(t), sn = Math.sin(t);
       this.p.copy(slot.p).addScaledVector(n, 0.05).addScaledVector(this.boltU, c * r).addScaledVector(this.boltW, sn * r);
       this.fanDir.copy(this.boltU).multiplyScalar(-sn).addScaledVector(this.boltW, c); this.tangent.crossVectors(n, this.fanDir);
-      this.m.makeBasis(this.fanDir, this.tangent, n).scale(this.scale.set(r * 0.5, 0.15, 1)).setPosition(this.p);
-      this.decals!.add(this.m, ink, 0.55 + 0.4 * k, Stamp.Brush);
-      this.m.makeBasis(this.fanDir, this.tangent, n).scale(this.scale.set(r * 0.46, 0.045, 1)).setPosition(this.p);
-      this.decals!.add(this.m, masterGold, 0.6 + 0.4 * k, Stamp.Brush);
+      this.m.makeBasis(this.fanDir, this.tangent, n).scale(this.scale.set(r * 0.56, 0.24, 1)).setPosition(this.p);
+      this.decals!.add(this.m, ink, 0.75 + 0.25 * k, Stamp.Brush);
+      this.m.makeBasis(this.fanDir, this.tangent, n).scale(this.scale.set(r * 0.5, 0.07, 1)).setPosition(this.p);
+      this.decals!.add(this.m, masterGold, 0.8 + 0.2 * k, Stamp.Brush);
     }
     this.p.copy(slot.p).addScaledVector(n, 0.06);
     this.m.makeBasis(this.boltU, this.boltW, n).scale(this.scale.set(0.2 + 0.35 * k, 0.2 + 0.35 * k, 1)).setPosition(this.p);
