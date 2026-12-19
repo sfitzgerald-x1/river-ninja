@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
+import { gorgeBanks } from '../ink/nib';
 import { reedBeds } from './confluence';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -66,6 +67,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
     const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
     this.restore = () => {
+      gorgeBanks.delete(scene);
       scene.fog = prevFog; scene.background = prevBackground;
       shadows.enabled = enabled; shadows.type = type;
     };
@@ -100,6 +102,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const camp = sakuraCamp(level.decor);
     const spill=this.ponds.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill);
+    if(spill) gorgeBanks.set(scene,spill);
     if (camp) {
       const tree=camp.tree.pos, fire=camp.fire.pos;
       wash.defines.GLADE=1;
