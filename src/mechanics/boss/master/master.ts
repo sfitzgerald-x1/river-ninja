@@ -81,6 +81,8 @@ export const CHAIN_RANGE = M.chain.range;
 export type DashStop = 'none' | 'solid' | 'body' | 'hazard' | 'drop';
 /** his footprint's fire samples (as `footOk`): the centre and four points at his radius, as (dx, dz) pairs */
 const FOOT_RING = [0, 0, MR, 0, -MR, 0, 0, MR, 0, -MR];
+/** m: (review of f2933cd) the dash's sample step where its swept footprint meets a solid */
+const SWEEP_STEP = 0.01;
 /** m: the longest step a chain cut takes into the player (the shortest is MASTER_AI.cutStep) */
 const CUT_STEP_MAX = 1.6;
 export const RUSH_HALF = M.rush.halfWidth;
@@ -1460,6 +1462,18 @@ export class ShogunMaster implements BossActor {
     this.dashFootY = g.y;
     return 'none';
   }
+  /** (review of f2933cd) his footprint swept from (x0, z0) to (x1, z1) — its bounding box, from a step above the floor `floorY`
+   *  to his height — touches no solid. Conservative: false may be a near miss (then the substep is sampled finely). */
+  private sweepFree(ctx: SimContext, x0: number, z0: number, x1: number, z1: number, floorY: number): boolean {
+    const b = this.dashBox;
+    b.min.x = Math.min(x0, x1) - MR;
+    b.max.x = Math.max(x0, x1) + MR;
+    b.min.z = Math.min(z0, z1) - MR;
+    b.max.z = Math.max(z0, z1) + MR;
+    b.min.y = floorY + STEP + 0.02;
+    b.max.y = floorY + MH;
+    return ctx.physics.isFree(b);
+  }
   /** (reviews of 72c708c and 24cee69) THE dash's travel from `from` toward `to`, by FIRST contact along it. The player's
    *  body is met at a planar distance solved exactly (his radius + the player's + 0.05 m, the distance `clipAtBody` keeps;
    *  no ground queries); the footprint is walked in ≤ 0.1 m substeps up to that point, the floor CARRIED from each accepted
@@ -1494,27 +1508,35 @@ export class ShogunMaster implements BossActor {
     let floorY = from.y;
     for (let i = 1; i <= n; i++) {
       const u = Math.min(i / n, uBody);
-      let why = this.dashFoot(ctx, from.x + dx * u, from.z + dz * u, floorY);
-      if (why !== 'none') {
-        // the refusal begins somewhere in (last, u]: refine it (the last valid point stays `lo`)
-        let lo = last;
-        let hi = u;
-        let loY = floorY;
-        for (let it = 0; it < 12; it++) {
-          const mid = (lo + hi) / 2;
-          const w = this.dashFoot(ctx, from.x + dx * mid, from.z + dz * mid, floorY);
-          if (w === 'none') {
-            lo = mid;
-            loY = this.dashFootY;
-          } else {
-            hi = mid;
-            why = w;
+      // (review of f2933cd) a solid thinner than a substep can lie wholly BETWEEN its two samples: the footprint is swept
+      // over the substep first (one free test of its bounding box, at the carried floor's band); only where that sweep is
+      // not free is the substep walked in ≤ SWEEP_STEP samples, so a solid is met in order before the body
+      const u0 = last;
+      const m = this.sweepFree(ctx, from.x + dx * u0, from.z + dz * u0, from.x + dx * u, from.z + dz * u, floorY) ? 1 : Math.max(1, Math.ceil(((u - u0) * len) / SWEEP_STEP));
+      for (let k = 1; k <= m; k++) {
+        const v = u0 + ((u - u0) * k) / m;
+        let why = this.dashFoot(ctx, from.x + dx * v, from.z + dz * v, floorY);
+        if (why !== 'none') {
+          // the refusal begins somewhere in (last, v]: refine it (the last valid point stays `lo`)
+          let lo = last;
+          let hi = v;
+          let loY = floorY;
+          for (let it = 0; it < 12; it++) {
+            const mid = (lo + hi) / 2;
+            const w = this.dashFoot(ctx, from.x + dx * mid, from.z + dz * mid, floorY);
+            if (w === 'none') {
+              lo = mid;
+              loY = this.dashFootY;
+            } else {
+              hi = mid;
+              why = w;
+            }
           }
+          return { moved: { x: from.x + dx * lo, y: loY, z: from.z + dz * lo }, stoppedBy: why };
         }
-        return { moved: { x: from.x + dx * lo, y: loY, z: from.z + dz * lo }, stoppedBy: why };
+        floorY = this.dashFootY;
+        last = v;
       }
-      floorY = this.dashFootY;
-      last = u;
       if (u === uBody) return { moved: { x: from.x + dx * u, y: floorY, z: from.z + dz * u }, stoppedBy: 'body' };
     }
     return { moved: { x: to.x, y: floorY, z: to.z }, stoppedBy: 'none' };

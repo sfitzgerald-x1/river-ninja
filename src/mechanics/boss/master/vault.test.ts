@@ -267,6 +267,46 @@ describe('a dash-in hands over by what actually stopped it — one answer, first
       expect(along).toBeGreaterThan(Math.min(entry, 0.075) - 0.01);
     }
   });
+  it('Sol\'s thin post (review of f2933cd): a post the footprint enters at 4.0 cm and LEAVES at 7.0 cm, before a body boundary at 7.5 cm, stops the dash as "solid" — in the resolver and in the live hand-over (vault blocked)', () => {
+    const q = Math.SQRT1_2;
+    const gap = 0.5625 + 0.35 + 0.05;
+    const pl = at((gap + 0.075) * q, 0, (gap + 0.075) * q);
+    const to = at(2.2 * q, 0, 2.2 * q);
+    // the footprint's +x face reaches the post's -x face 4.0 cm along; its -z face... the post is crossed by the corner:
+    // entry when the +x face passes x0 (4.0 cm along), exit when the -z face passes the post's +z face (7.0 cm along)
+    const x0 = 0.5625 + 0.04 * q;
+    const zTop = -0.5625 + 0.07 * q;
+    const post = () => {
+      const l = blank();
+      l.solids.push(solid(box3(x0, 0, zTop - 0.1, x0 + 0.3, 2, zTop), 'stone', 'thin post'));
+      return l;
+    };
+    {
+      const { w, p } = rig(post(), pl);
+      const r = p.dashTravel(w.ctx(), { ...w.master.pos }, to);
+      const along = Math.hypot(r.moved.x, r.moved.z);
+      console.log(`[vault] thin post (4.0 → 7.0 cm), body at 7.5 cm: stopped by ${r.stoppedBy} after ${(along * 100).toFixed(1)} cm`);
+      expect(r.stoppedBy).toBe('solid');
+      expect(along).toBeLessThanOrEqual(0.04 + 1e-3);
+      expect(along).toBeGreaterThan(0.03);
+    }
+    // the LIVE glide and hand-over: his dash-in already gliding along the 45° line (the player at contact 7.5 cm ahead, as a
+    // player who closed in during the crouch): one tick of the real per-tick resolver, then the real hand-over
+    {
+      const { w, p } = rig(post(), pl);
+      const L = p as unknown as { foot: unknown; setState(s: string): void; stateT: number; grounded: boolean };
+      L.grounded = true;
+      L.foot = { kind: 'dashIn', from: { ...w.master.pos }, to, dur: MASTER_AI.foot.dash.time, floorY: w.master.pos.y };
+      L.setState('foot');
+      p.lastDashHandOver = null;
+      for (let i = 0; i < 3 && w.master.debug().state === 'foot'; i++) w.step();
+      const h = p.lastDashHandOver as { stoppedBy: DashStop; d: number } | null;
+      console.log(`[vault] thin post, live glide: ${w.master.debug().state}, hand-over ${h?.stoppedBy}, vault blocked ${p.vaultBlockUntil > w.sim.time}`);
+      expect(h?.stoppedBy).toBe('solid');
+      expect(w.master.debug().state).not.toBe('chainWindup');
+      expect(p.vaultBlockUntil > w.sim.time).toBe(true);
+    }
+  });
   it('Sol\'s stairs (review of 24cee69): two 0.33 m steps down — the preflight and the glide agree: the full 2.20 m, he ends on the floor, and chains', () => {
     const l = blank();
     l.solids.push(solid(box3(-3, 0, -3, 3, 0.66, 0.8), 'stone', 'landing'));
