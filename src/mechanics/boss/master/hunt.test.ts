@@ -1,4 +1,4 @@
-// THE BLIND MASTER (the Lead's ruling on Phase's 15 s of invisibility): after his one rush at the last known point he
+// THE BLIND MASTER (the Lead's ruling on Phase's invisibility — 10 s since 2026-12-19, was 15 s): after his one rush at the last known point he
 // HUNTS round it — fire rings on floor points 5 m round it (rotated 40° a cast, 5 s apart) and blind chains toward the
 // nearest unburnt sector — so a player who STANDS STILL invisible is found, and one who keeps MOVING and reads the floor
 // keeps his invisibility. Always-on, with the real player and combat kit.
@@ -66,9 +66,10 @@ function startSpot(seed: number): V {
   }
 }
 
-// These rows measure the hunt against the 15 s still-Phase invisibility of the abilities v2 kit; with main's 5 s the
-// player is visible again before any of them can tell (the hunt itself is harmless there: master.test pins it).
-describe.runIf(ABILITY.phase.invisible >= 12)('the blind master: Phase invisibility is pressure, not a free rest', () => {
+// These rows measure the hunt against the still-Phase invisibility of the abilities kit — 10 s since the user's ruling of
+// 2026-12-19 (was 15 s). With a much shorter one (below 8 s) the player is visible again before any of them can tell
+// (the hunt itself is harmless there: master.test pins it).
+describe.runIf(ABILITY.phase.invisible >= 8)('the blind master: Phase invisibility is pressure, not a free rest', () => {
   it('STANDING STILL within 7 m of the last known point: hit (and so revealed) within 8 s in ≥ 18 of 20 seeds', () => {
     const found: number[] = [];
     for (let s = 0; s < 20; s++) {
@@ -173,7 +174,10 @@ describe.runIf(ABILITY.phase.invisible >= 12)('the blind master: Phase invisibil
     expect(Math.max(...pips)).toBeLessThanOrEqual(1);
   });
 
-  it('MOVING (walks away from fresh tells and off burning ground): keeps the invisibility ≥ 12 s in ≥ 16 of 20 seeds', () => {
+  // (the user's ruling, 2026-12-19: Phase invisibility 15 → 10 s) the moving row's bound is 80 % of the invisibility's
+  // full duration — 12 s at 15, 8 s at 10 — so it reads what it always did: a reader keeps nearly all of it
+  const KEEP = Math.round(0.8 * ABILITY.phase.invisible);
+  it(`MOVING (walks away from fresh tells and off burning ground): keeps the invisibility ≥ ${KEEP} s (80 %) in ≥ 16 of 20 seeds`, () => {
     const kept: number[] = [];
     for (let s = 0; s < 20; s++) {
       const w = world(startSpot(s));
@@ -181,7 +185,7 @@ describe.runIf(ABILITY.phase.invisible >= 12)('the blind master: Phase invisibil
       const lk = { ...w.player.pos };
       const dir = new Rng(0x77 + s).chance(0.5) ? 1 : -1;
       let t = Infinity;
-      for (let k = 0; k < Math.round(15 / FIXED_DT); k++) {
+      for (let k = 0; k < Math.round((ABILITY.phase.invisible + 1) / FIXED_DT); k++) {
         const p = w.player.pos;
         const m = w.master.pos;
         // the reader: off any patch within 2.6 m, away from him inside 4.5 m, else out to ≈ 9.5 m from the last known
@@ -206,10 +210,10 @@ describe.runIf(ABILITY.phase.invisible >= 12)('the blind master: Phase invisibil
           break;
         }
       }
-      kept.push(t === Infinity ? 15 : t);
+      kept.push(t === Infinity ? ABILITY.phase.invisible : t);
     }
-    const ok = kept.filter((t) => t >= 12).length;
-    console.log(`[hunt] master, moving: invisible ≥ 12 s in ${ok} / 20 — ${kept.map((t) => t.toFixed(1)).join(' ')}`);
+    const ok = kept.filter((t) => t >= KEEP).length;
+    console.log(`[hunt] master, moving: invisible ≥ ${KEEP} s in ${ok} / 20 — ${kept.map((t) => t.toFixed(1)).join(' ')}`);
     expect(ok).toBeGreaterThanOrEqual(16);
   });
 
