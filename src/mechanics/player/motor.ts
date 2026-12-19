@@ -267,6 +267,13 @@ type JumpKind = GameEvents['jump']['kind'];
  *  collision only — no climb, ledge grab, mantle, vault, wall run, cling or wall jump; it deflects like a stem; its
  *  top is not a standing place. */
 const isTree = (s: Solid | null | undefined): boolean => s?.tag === 'trunk';
+/** A boss WARD (Fort.wards: a dynamic solid while the boss is engaged): it collides like any solid but is never a
+ *  surface for parkour — no wall run, wall jump / cling, ledge grab, mantle, vault or climb on it, never a height source. */
+const isWard = (s: Solid | null | undefined): boolean => s?.tag === 'ward';
+/** NOTREE + WARD: a tree trunk or a boss ward is collision only for parkour (the lead: "treat 'ward' like 'trunk'"):
+ *  no climb, grab, mantle, vault, wall run, cling or wall jump; never a standing place on top. (A trunk also deflects
+ *  like a stem; a ward is a wall: he stops at it and slides along it.) */
+const noParkour = (s: Solid | null | undefined): boolean => isTree(s) || isWard(s);
 
 export interface Ledge {
   top: number;
@@ -1510,7 +1517,7 @@ export class Motor implements MotorView {
         if (h.y > g.y) g = h;
       }
       if (g.y <= from.y + EPS || g.y > from.y + MOVE.stepHeight + EPS) continue;
-      if (isTree(g.solid)) continue; // (NOTREE: never stepped up onto a trunk top)
+      if (noParkour(g.solid)) continue; // (NOTREE / WARD: never stepped up onto a trunk or ward top)
       to.y = g.y + LOCAL.restEps;
       const path = this.bounds(STAND_HEIGHT, { x: from.x, y: to.y, z: from.z });
       if (!ph.isFree(path) || !ph.isFree(this.bounds(STAND_HEIGHT, to))) continue;
@@ -2492,7 +2499,7 @@ export class Motor implements MotorView {
   }
   /** May this wall still grant a wall run this airtime? */
   canRunOn(s: Solid, n: Vec3): boolean {
-    if (s.tag === 'trunk') return false; // never wall-run on a tree (bamboo clumps can be wider than wallRunMinWidth)
+    if (s.tag === 'trunk' || isWard(s)) return false; // never wall-run on a tree (bamboo clumps can be wider than wallRunMinWidth)
     const width = Math.abs(n.x) > Math.abs(n.z) ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
     if (width < MOVE.wallRunMinWidth) return false; // tree trunks / posts: no wall run, sprinting in just stops you
     return !this.sameWall(s, n) || (!this.usedRan && !this.usedJumped);
@@ -2547,7 +2554,7 @@ export class Motor implements MotorView {
     for (const s of ph.querySolids(fp)) {
       const b = s.box;
       if (b.max.y < lo - EPS || b.max.y > p.y + 0.01) continue; // (a top above the feet is an obstacle, not support)
-      if (isTree(s)) continue; // (NOTREE: a trunk top is never a floor)
+      if (noParkour(s)) continue; // (NOTREE / WARD: a trunk or ward top is never a floor)
       let bx0 = b.min.x, bx1 = b.max.x, bz0 = b.min.z, bz1 = b.max.z;
       if (Math.min(bx1 - bx0, bz1 - bz0) < W) continue; // a sliver / rail / trim: collision, not a floor
       if (s.shape === 'cylinder') {
@@ -2666,7 +2673,7 @@ export class Motor implements MotorView {
     const r = BODY_R - 0.005;
     for (const [dx, dz] of [[0, 0], [-r, -r], [-r, r], [r, -r], [r, r]]) {
       const g = ph.groundHeight(p.x + dx, p.z + dz, p.y + 0.05);
-      if (isTree(g.solid)) continue; // (NOTREE: a trunk top is never support)
+      if (noParkour(g.solid)) continue; // (NOTREE / WARD: a trunk or ward top is never support)
       if (p.y - g.y <= 0.06 && (best === null || g.y > best)) best = g.y;
     }
     return best;
@@ -2707,13 +2714,14 @@ export class Motor implements MotorView {
   }
 
   // ------------------------------------------------------------------ wall / ledge / vault entries
-  /** Walls touched this step that are solid boxes (steep terrain is neither runnable nor climbable). */
+  /** Walls touched this step that are solid boxes (steep terrain is neither runnable nor climbable). A boss WARD is
+   *  never a parkour surface (it only collides): no wall run, cling, kick or climb from it. */
   private solidWalls(): (WallContact & { solid: Solid })[] {
-    return this.walls.filter((w): w is WallContact & { solid: Solid } => w.solid !== null);
+    return this.walls.filter((w): w is WallContact & { solid: Solid } => w.solid !== null && !isWard(w.solid));
   }
 
   private touching(n: Vec3): boolean {
-    return this.walls.some((w) => w.solid !== null && w.normal.x * n.x + w.normal.z * n.z > 0.9);
+    return this.walls.some((w) => w.solid !== null && !isWard(w.solid) && w.normal.x * n.x + w.normal.z * n.z > 0.9);
   }
 
   /**
@@ -2915,7 +2923,7 @@ export class Motor implements MotorView {
 
   /** A wall the stick rule applies to: a solid face at least wallRunMinWidth wide — never a trunk, a post or a strand. */
   private stickable(s: Solid, n: Vec3): boolean {
-    if (s.tag === 'trunk' || s.shape === 'cylinder' || this.isStrand(s, n)) return false;
+    if (s.tag === 'trunk' || isWard(s) || s.shape === 'cylinder' || this.isStrand(s, n)) return false;
     const width = Math.abs(n.x) > Math.abs(n.z) ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
     return width >= MOVE.wallRunMinWidth;
   }
@@ -3175,7 +3183,7 @@ export class Motor implements MotorView {
     const p = this.pos;
     const fp: Box3 = { min: { x: p.x - R, y: p.y - 0.5, z: p.z - R }, max: { x: p.x + R, y: p.y + 0.05, z: p.z + R } };
     for (const s of this.ctx.physics.querySolids(fp)) {
-      if (!isTree(s)) continue;
+      if (!noParkour(s)) continue;
       const b = s.box;
       if (b.max.y < p.y - 0.5 || b.max.y > p.y + 0.05) continue;
       if (b.max.x <= p.x - R || b.min.x >= p.x + R || b.max.z <= p.z - R || b.min.z >= p.z + R) continue;
@@ -3205,7 +3213,7 @@ export class Motor implements MotorView {
       const r = BODY_R * 0.9;
       for (const [dx, dz] of [[0, 0], [-r, -r], [r, -r], [-r, r], [r, r]]) {
         const g = ph.groundHeight(x + dx, z + dz, y + 0.05);
-        if (isTree(g.solid) && g.y >= y - 0.3) return true;
+        if (noParkour(g.solid) && g.y >= y - 0.3) return true;
       }
       return false;
     };
@@ -3248,9 +3256,20 @@ export class Motor implements MotorView {
     const b = top.box;
     let ox = this.pos.x - (b.min.x + b.max.x) / 2;
     let oz = this.pos.z - (b.min.z + b.max.z) / 2;
+    // (a long slab — a ward — sheds him across its SHORT axis, never along it; exactly centred, his facing's short-axis
+    //  side, else +)
+    const ex = b.max.x - b.min.x;
+    const ez = b.max.z - b.min.z;
+    const f = forwardFromYaw(this.yaw);
+    if (ex > 2 * ez) {
+      ox = 0;
+      if (Math.abs(oz) < 1e-3) oz = f.z < 0 ? -1 : 1;
+    } else if (ez > 2 * ex) {
+      oz = 0;
+      if (Math.abs(ox) < 1e-3) ox = f.x < 0 ? -1 : 1;
+    }
     let od = Math.hypot(ox, oz);
     if (od < 1e-3) {
-      const f = forwardFromYaw(this.yaw);
       ox = f.x;
       oz = f.z;
       od = 1;
@@ -3354,7 +3373,7 @@ export class Motor implements MotorView {
     const cx = this.pos.x - n.x * (BODY_R + 0.05);
     const cz = this.pos.z - n.z * (BODY_R + 0.05);
     const probe: Box3 = { min: { x: cx - 0.1, y: this.pos.y + 0.3, z: cz - 0.1 }, max: { x: cx + 0.1, y: this.pos.y + this.height - 0.2, z: cz + 0.1 } };
-    return this.ctx.physics.querySolids(probe).some((o) => o.climbable && !isTree(o));
+    return this.ctx.physics.querySolids(probe).some((o) => o.climbable && !noParkour(o));
   }
 
   /** A vine strand the body's front overlaps at all (no sideways inset), facing −n. */
@@ -3631,7 +3650,7 @@ export class Motor implements MotorView {
     const top = this.faceTop(n);
     const solidsAhead = ph.querySolids(this.aheadBox(n, 0.05, this.pos.y + 0.05, top - 0.01));
     if (!solidsAhead.length) return false;
-    if (solidsAhead.some(isTree)) return false; // (NOTREE: a trunk is never a vault obstacle)
+    if (solidsAhead.some(noParkour)) return false; // (NOTREE: a trunk is never a vault obstacle)
     const ax = Math.abs(fwd.x) > 0.5 ? 'x' : 'z';
     const s = ax === 'x' ? fwd.x : fwd.z;
     const face = this.pos[ax] + s * BODY_R;
@@ -3727,8 +3746,8 @@ export class Motor implements MotorView {
     const b = this.bounds();
     const y0 = b.min.y + 0.2;
     const y1 = b.max.y - 0.1;
-    if (solid?.climbable && !isTree(solid) && boxesOverlap(this.aheadBox(n, 0.08, y0, y1, false), solid.box)) return true;
-    return this.ctx.physics.querySolids(this.aheadBox(n, 0.08, y0, y1)).some((o) => o.climbable && !isTree(o));
+    if (solid?.climbable && !noParkour(solid) && boxesOverlap(this.aheadBox(n, 0.08, y0, y1, false), solid.box)) return true;
+    return this.ctx.physics.querySolids(this.aheadBox(n, 0.08, y0, y1)).some((o) => o.climbable && !noParkour(o));
   }
 
   private inClimbZone(): boolean {
@@ -3754,7 +3773,7 @@ export class Motor implements MotorView {
     const edgeCap = this.kickBaseY + LOCAL.liftCap + STAND_HEIGHT + MOVE.ledgeReachUp + 0.05;
     const cands = ph
       .querySolids(probe)
-      .filter((o) => !this.thinStem(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS && (o.climbable || this.mode === 'climb' || o.box.max.y <= edgeCap));
+      .filter((o) => !this.thinStem(o) && !isWard(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS && (o.climbable || this.mode === 'climb' || o.box.max.y <= edgeCap));
     cands.sort((a, c) => c.box.max.y - a.box.max.y);
     for (const o of cands) {
       const T = o.box.max.y;
@@ -3811,7 +3830,7 @@ export class Motor implements MotorView {
     const climbing = this.mode === 'climb';
     for (const o of ph.querySolids(probe)) {
       const b = o.box;
-      if (this.thinStem(o) || o.shape === 'cylinder') continue;
+      if (this.thinStem(o) || o.shape === 'cylinder' || isWard(o)) continue;
       if (b.min.y < this.pos.y + STAND_HEIGHT * 0.5 || b.min.y > top + 0.6) continue; // a slab above the chest, near the head
       const T = b.max.y;
       if (T < top - MOVE.ledgeReachDown || T > top + MOVE.overhangReach + EPS) continue;
@@ -4459,7 +4478,7 @@ export class Motor implements MotorView {
     if (!Number.isFinite(top.y) || Math.abs(top.y - pos.y) > 0.3) return null;
     const centre = samples[0];
     if (top.solid) {
-      if (!isStatic(ph.level, top.solid) || isTree(top.solid)) return null; // (NOTREE: never a return pose on a trunk)
+      if (!isStatic(ph.level, top.solid) || noParkour(top.solid)) return null; // (NOTREE / WARD: never a return pose on one)
       if (centre.y < top.y - 0.05) return null; // standing on a box edge with the centre unsupported
       for (const g of samples) if (g.y < top.y - 0.3) return null;
     } else {
@@ -4495,7 +4514,7 @@ export class Motor implements MotorView {
         solid = g.solid;
       }
     }
-    if (isTree(solid) && top >= this.pos.y - 0.05) {
+    if (noParkour(solid) && top >= this.pos.y - 0.05) {
       // NOTREE: a placement (teleport, respawn, resume, a return) onto a trunk top is no support — not grounded, no jumps
       // restored from it; the next step sheds him off
       this.airJumpAvailable = false;
@@ -4963,17 +4982,17 @@ export class Motor implements MotorView {
     this.vPre = { ...this.vel };
     const c = this.ctx.physics.moveAndCollide(body, this.ctx.dt, { wasGrounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     if (debtV && this.vel.y < 0) this.vel.y += debtV; // (the payback is displacement, not a faster fall)
-    if (c.grounded && !isTree(c.groundSolid)) this.topDebt = 0;
+    if (c.grounded && !noParkour(c.groundSolid)) this.topDebt = 0;
     // what a wall cancelled is added back to the pre-collision velocity (impact holds the cancelled components)
     this.vPre.x = this.vel.x + c.impact.x;
     this.vPre.z = this.vel.z + c.impact.z;
     // (NOTREE: the payback is not fall speed — the reported impact is capped at his real fall, as with no trunk)
     this.lastImpactY = c.impact.y < 0 ? Math.max(0, -c.impact.y - debtV) : 0;
-    if (this.touchedTop && c.grounded && !isTree(c.groundSolid) && this.lastImpactY > 0) {
+    if (this.touchedTop && c.grounded && !noParkour(c.groundSolid) && this.lastImpactY > 0) {
       const drop = Math.max(0, this.airTopY - this.pos.y);
       this.lastImpactY = Math.min(MOVE.maxFallSpeed, Math.sqrt(2 * MOVE.gravity * MOVE.fallGravityMul * drop));
     }
-    if (c.grounded && !isTree(c.groundSolid)) {
+    if (c.grounded && !noParkour(c.groundSolid)) {
       this.airTopY = this.pos.y;
       this.touchedTop = false;
     } else this.airTopY = Math.max(this.airTopY, this.pos.y);
@@ -4998,8 +5017,8 @@ export class Motor implements MotorView {
         this.steepN = { ...c.groundNormal };
       } else c.grounded = true;
     }
-    if (c.grounded && isTree(c.groundSolid)) {
-      // NOTREE: a tree trunk's TOP is not a standing place and never a source of height, air time or distance: he is not
+    if (c.grounded && noParkour(c.groundSolid)) {
+      // NOTREE / WARD: a tree trunk's or a boss ward's TOP is not a standing place and never a source of height, air time or distance: he is not
       // grounded on it; the contact does not arrest his fall for free — the fall speed carries through it (gravity keeps
       // accumulating) and the height it held him up is a DEBT paid back in the air after it; and he is shed off along an
       // exit that is actually clear (his own motion, else outward, else the nearest clear of 8 bearings), never faster
@@ -5202,7 +5221,7 @@ export class Motor implements MotorView {
         max: { x: Math.max(this.pos.x, this.pos.x + fwd.x * reach) + 0.2, y: this.pos.y + 1.5, z: Math.max(this.pos.z, this.pos.z + fwd.z * reach) + 0.2 },
       };
       const moving = air ? sp > 0.5 : true;
-      const face = ph.querySolids(ahead).some((o) => o.climbable && !isTree(o) && o.box.max.y - this.pos.y >= 1.5);
+      const face = ph.querySolids(ahead).some((o) => o.climbable && !noParkour(o) && o.box.max.y - this.pos.y >= 1.5);
       if (face && moving) out.push('climb');
     }
     // wallRun: at speed (sprinting on the ground, or airborne) alongside a runnable plain wall within ≈ 1 m
