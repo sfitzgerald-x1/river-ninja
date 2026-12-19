@@ -40,12 +40,16 @@ function charge(level: ReturnType<typeof flatLevel>) {
 }
 
 describe('ARENA 1 (open camp) step 2: the wall face, the drop teeter and wading, anywhere', () => {
-  it('a ROCK (a static solid, 1 m tall) in the lane: the wall stun, with wallContact', () => {
-    const rock: Solid = { id: 5001, box: box3(-3, 0, -33, 3, 1.0, -32), material: 'stone' };
+  it('a ROCK (a static solid, 2 m tall) in the lane: the wall stun, with wallContact; a 1 m rock (lower than pursuit.wallFace): his recovery', () => {
+    const rock: Solid = { id: 5001, box: box3(-3, 0, -33, 3, 2.0, -32), material: 'stone' };
     const r = charge(flatLevel([rock]));
     expect(r.after).toBe('stun');
     expect(r.k.wallStunCount).toBe(1);
     expect(r.walls).toBe(1);
+    const low: Solid = { id: 5002, box: box3(-3, 0, -33, 3, 1.0, -32), material: 'stone' };
+    const q = charge(flatLevel([low]));
+    expect(q.after).toBe('recover');
+    expect(q.k.wallStunCount).toBe(0);
   });
   it('a TERRAIN FACE 2 m tall: the wall stun', () => {
     const r = charge(flatLevel([], [], (_x, z) => (z >= -33 ? 2 : 0)));
