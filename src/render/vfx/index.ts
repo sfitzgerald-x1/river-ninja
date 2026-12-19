@@ -66,10 +66,10 @@ const SHATTER_DELAY = 0.2;
 /** Where his cracked plates leave him at that frame, metres from his feet facing +Z (+X his left), with the way
  *  each flies: chest plate forward, right and left sode out to the sides, the snapped crescent out and forward. */
 const PLATES: readonly (readonly [number, number, number, number, number, number])[] = [
-  [0.01, 0.89, 0.37, 0, 0.5, 1], [-0.56, 1.28, 0.23, -1, 0.45, 0], [0.58, 1.27, 0.22, 1, 0.45, 0], [0.35, 1.87, 0.58, 1, 0.35, 0.4],
+  [0.01, 0.96, 0.37, 0, 0.5, 1], [-0.56, 1.32, 0.21, -1, 0.45, 0], [0.58, 1.32, 0.19, 1, 0.45, 0], [0.37, 1.98, 0.53, 1, 0.35, 0.4],
 ];
 /** His mask at that frame: the impact flash and the ink burst centre there. */
-const MASK = [0, 1.25, 0.33] as const;
+const MASK = [0, 1.34, 0.34] as const;
 /** Berserk's activation: its peak (the Characters' brace frame) and the whole beat, in sim seconds. */
 const ragePeak = 0.15, rageStartLife = 0.65;
 /** Taller than main's 2.0 m master: the scaled finale Shogun, whose swipe ink is bounded by its published reach. */
