@@ -31,8 +31,8 @@ export class TempleDraw {
     const p = rig.guard!.engage;
     const { handL, handR, sword } = rig.parts;
     const raise = smoothstep(0.21, 0.53, p);
-    const pull = smoothstep(0.34, 0.68, p);
-    const clear = smoothstep(0.67, 0.96, p);
+    const pull = smoothstep(rig.guard!.pullStart, 0.66, p);
+    const clear = smoothstep(0.68, 0.98, p);
     const settle = smoothstep(0.89, 1, p);
     // Tilt the seated sword out of the vertical salute. The hands travel
     // in opposite directions until the point is free. Only then roll the
@@ -40,7 +40,7 @@ export class TempleDraw {
     const pitch = -Math.PI / 2 + 1.035 * raise + 1.21 * clear - 0.095 * settle;
     const yaw = Math.PI / 2 - 2.79 * clear;
     const axis = this.axis.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-    const x = -0.047 + 0.16 * raise - 0.7 * pull - 0.039 * clear;
+    const x = -0.047 + 0.16 * raise - 0.78 * pull + 0.041 * clear;
     const y = 1.16 + 0.13 * raise + 0.37 * pull + 0.082 * clear - 0.047 * settle;
     const z = 0.305 + 0.11 * raise - 0.032 * pull - 0.112 * clear;
     ik.reachJoint(handR, this.point.set(x, y, z), false, this.pole.set(-1, -0.64, -0.24));
@@ -62,7 +62,7 @@ export class TempleDraw {
     // The scabbard pivots behind the left hip instead of following the edge
     // across the face. Keep its mouth below the withdrawing left hand.
     if (p >= 0.67) {
-      this.mouth.set(0.38, 1.11, 0.38);
+      this.mouth.set(0.3, 1.11, 0.38);
       axis.set(0.86, -0.51, 0).normalize();
     }
     const lower = smoothstep(0.67, 0.93, p);
