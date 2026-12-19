@@ -4473,6 +4473,8 @@ export function buildAscentPreview(
       const d = b.decor[i];
       if (d.kind === 'bamboo' && !(d.tag ?? '').split(' ').includes('slope') && pathAt(d.pos.x, d.pos.z) > THICKET_REACH) b.decor.splice(i, 1);
     }
+    // (leg 4's first view of the temple hill open before the thickets are drawn over the canes)
+    clearHillView(b, layout);
     const cells = new Map<number, { x: number; z: number }>();
     const caneN = new Map<number, number>(); // canes per cell (a zone keeps ≥ one cane per 4 × 4 m: validate's support)
     for (const d of b.decor) {
@@ -7622,10 +7624,11 @@ export const LEG4_JOURNEY = {
     /** the entry torii (on the road at the upper terrace's south edge) and the well (upper terrace) */
     torii: [0, 64, 641] as [number, number, number],
     well: [4, 64, 664] as [number, number, number],
-    /** THE WATCHTOWER (an archer post in waiting, the lead's ruling 4): its footprint on the lower terrace and its deck's
-     *  top. The deck stands > 7.49 m (Phase's best mantle 6.69 + 0.8) over all ground within 35 m (the landing at 65 is
-     *  the highest) — and over every ROOF within 35 m but the one meant as its way up: `roofMax`. */
-    tower: { x0: 38, x1: 42, z0: 668, z1: 672, top: 76, roofMax: 68.5, reach: 35 },
+    /** THE WATCHTOWER (an archer post in waiting, the lead's ruling 4; placed by the journey coder 11:34 UTC): its
+     *  footprint on the lower terrace, its top a normal tower's (≈ 9 m) — out of reach from ALL ground within `reach`
+     *  by Phase's lip at each distance + 0.8 m (`lipReachPhaseMirror`); its way up is the lower terrace's roofs, within
+     *  10 m and under its lip (the journey coder's). */
+    tower: { x0: 51, x1: 55.5, z0: 651, z1: 655.5, top: 71, reach: 38 },
   },
   landing: { x0: 18, z0: 694, x1: 30, z1: 706, y: 65 },
 };
@@ -8041,6 +8044,50 @@ export function fallView(layout: AscentLayout): { eye: P3o; lip: P3o; foot: P3o;
 }
 
 /** Clear the fall's view cone of solids (trunks, rocks) and decor taller than 1 m. Returns how many went. */
+/**
+ * LEG 4's FIRST VIEW OF THE TEMPLE HILL (the journey): from the village's middle terrace at eye height, the hill's
+ * south face (x −22 … 53, z 806) in view — a wedge from the eye to the face's two ends kept free of trees, canes and
+ * standing rocks (undergrowth stays). `null` on a layout without leg 4's gorge.
+ */
+export function hillView(layout: AscentLayout): { eye: { x: number; y: number; z: number }; a: [number, number]; b: [number, number]; inCone: (x: number, z: number) => boolean } | null {
+  if (!layout.paths.some((p) => p.id === 'gorge-far')) return null;
+  const J = LEG4_JOURNEY;
+  const eye = { x: 23, y: J.village.middle.y + 1.7, z: 662 };
+  const a: [number, number] = [J.a4.pad.x0, J.a4.pad.z0];
+  const b2: [number, number] = [J.gorge.far.x1, J.a4.pad.z0];
+  const side = (p: [number, number], q: [number, number], x: number, z: number) => (q[0] - p[0]) * (z - p[1]) - (q[1] - p[1]) * (x - p[0]);
+  const e: [number, number] = [eye.x, eye.z];
+  const inCone = (x: number, z: number) => {
+    if (Math.hypot(x - eye.x, z - eye.z) < 8 || z > J.a4.pad.z0) return false;
+    const s1 = side(e, a, x, z);
+    const s2 = side(a, b2, x, z);
+    const s3 = side(b2, e, x, z);
+    return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
+  };
+  return { eye, a, b: b2, inCone };
+}
+export function clearHillView(b: LevelBuilder, layout: AscentLayout): number {
+  const hv = hillView(layout);
+  if (!hv) return 0;
+  let n = 0;
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const s = b.solids[i];
+    if (s.tag !== 'trunk' && !(s.material === 'rock' && !['seal', 'stepping-stone', 'runnable', 'grab', 'bridge'].includes(s.tag ?? '') && s.box.max.y - s.box.min.y > 1.5)) continue;
+    if (!hv.inCone((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)) continue;
+    b.solids.splice(i, 1);
+    n++;
+  }
+  for (let i = b.decor.length - 1; i >= 0; i--) {
+    const d = b.decor[i];
+    if (!hv.inCone(d.pos.x, d.pos.z)) continue;
+    if (d.kind === 'grass' || d.kind === 'reeds' || (d.kind === 'rock' && d.scale < 0.6)) continue;
+    if ((d.tag ?? '').includes('shrub') || (d.tag ?? '').includes('fern')) continue;
+    b.decor.splice(i, 1);
+    n++;
+  }
+  return n;
+}
+
 export function clearFallCone(b: LevelBuilder, layout: AscentLayout): number {
   const fv = fallView(layout);
   if (!fv) return 0;

@@ -12,6 +12,7 @@ import {
   CONTAIN,
   containmentReport,
   fallView,
+  hillView,
   journeyOf,
   legBudgetProblems,
   padErrors,
@@ -23,6 +24,7 @@ import {
   sightClearance,
   LEG3_SLOT,
   LEG4_JOURNEY,
+  lipReachPhaseMirror,
   slotPitFloor,
   SWITCHBACKS,
   terrainRibs,
@@ -113,18 +115,39 @@ describe('the journey: leg 2', () => {
           // the watchtower's deck out of every mantle from the ground within its reach (roofs: the journey coder's, ≤ roofMax)
           {
             const T = J.village.tower;
-            let hi = -Infinity;
+            let worst = Infinity;
+            let at = '';
             for (let x = T.x0 - T.reach; x <= T.x1 + T.reach; x += 1)
               for (let z = T.z0 - T.reach; z <= T.z1 + T.reach; z += 1) {
                 if (x >= T.x0 && x <= T.x1 && z >= T.z0 && z <= T.z1) continue;
                 const d = Math.hypot(Math.max(T.x0 - x, 0, x - T.x1), Math.max(T.z0 - z, 0, z - T.z1));
-                if (d <= T.reach) hi = Math.max(hi, hf.height(x, z));
+                if (d > T.reach) continue;
+                const slack = T.top - hf.height(x, z) - (lipReachPhaseMirror(d) + 0.8);
+                if (slack < worst) [worst, at] = [slack, `(${x}, ${z}) ${hf.height(x, z).toFixed(2)} at ${d.toFixed(1)} m`];
               }
-            expect(T.top - hi, 'the watchtower deck over the ground within 35 m').toBeGreaterThan(6.69 + 0.8);
-            expect(T.top - T.roofMax).toBeGreaterThan(6.69 + 0.8 - 1e-9);
+            console.log(`JOURNEY seed ${seed} watchtower: lip slack ${worst.toFixed(2)} m at ${at}`);
+            expect(worst, `the watchtower's top within Phase's lip of ground at ${at}`).toBeGreaterThan(0);
             expect(hf.height((T.x0 + T.x1) / 2, (T.z0 + T.z1) / 2), 'the watchtower on the lower terrace').toBeCloseTo(J.village.east.y, 1);
           }
           for (const r of [J.village.shrine]) for (let x = r.x0 + 0.5; x <= r.x1 - 0.5; x += 1) for (let z = r.z0 + 0.5; z <= r.z1 - 0.5; z += 1) expect(hf.height(x, z), 'the village shrine level').toBeCloseTo(r.y, 1);
+          // the first view of the temple hill from the village's middle terrace: the court's edge and the temple on it in
+          // sight (rays to a 7 × 3 grid against terrain and solids; nothing taller than undergrowth planted in the wedge)
+          {
+            const hv = hillView(L)!;
+            let hidden = 0;
+            let rays = 0;
+            for (let k = 0; k < 7; k++)
+              for (const y of [J.Y + 0.3, J.Y + 4, J.Y + 8]) {
+                // (the court's edge and the temple standing on it: under the edge the forecourt and the garden, 10 m
+                // under the court and 3 m over the eye, hide the face itself — as a hill's foot does)
+                const x = hv.a[0] + ((hv.b[0] - hv.a[0]) * (k + 0.5)) / 7;
+                rays++;
+                if (!W.lineOfSight({ x: hv.eye.x, y: hv.eye.y, z: hv.eye.z }, { x, y, z: J.a4.pad.z0 + 0.5 })) hidden++;
+              }
+            expect(hidden / rays, 'the hill hidden from the village').toBeLessThanOrEqual(0.2);
+            const tall = lv.decor.filter((d) => hv.inCone(d.pos.x, d.pos.z) && !['grass', 'reeds'].includes(d.kind) && !(d.kind === 'rock' && d.scale < 0.6) && !/shrub|fern/.test(d.tag ?? ''));
+            expect(tall.length, 'tall decor in the hill view').toBe(0);
+          }
           const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt];
           for (const t of tops) for (let x = t.x0 + 1; x <= t.x1 - 1; x += 2) for (let z = t.z0 + 1; z <= t.z1 - 1; z += 2) expect(hf.height(x, z), `the hill's top at (${x}, ${z})`).toBeCloseTo(J.Y, 1);
           const gz = [G.stair, G.entry, G.pit, G.bay, { x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop }, G.faces.west, G.faces.east];
