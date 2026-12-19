@@ -1676,6 +1676,10 @@ export const LEG3_SLOT = {
   /** the way back: the pit's floor opens west into a bay, a ramp climbs south to the entry deck's side */
   bay: { x0: 4, x1: 12, z0: 436, z1: 442 },
   ramp: { x0: 4, x1: 10, zTop: 426, zFoot: 438 },
+  /** THE LESSON SLOT (the journey coder's, before the gorge): a dry dip on the top switchback's north side between its
+   *  two short faces (their boxes: z 430.5…431.7 and 434.9…436.1, x 21…32, tops 54.9 — 8.1 m under the rim); the
+   *  floor three grid rows wide, a walk-out ramp east up to the bench; the rim's south cliff held back over it */
+  lesson: { x0: 22, x1: 30, z0: 432, z1: 436, floor: 49, ramp: { x0: 30, x1: 34 }, bench: { x0: 21, x1: 35, z0: 431, z1: 437, y: 51 }, rimZ0: 438 },
   /** the rim: west of the slot, the block between the slot and the river (`y`: ≥ the entry deck + 8.2 from the low side
    *  AND ≥ the terrace + 8.2 from the bowl — its top is no one's ground, or it would be a walk from the court round
    *  A3's line), the bowl's river side (`riverY`: ≥ the court's 56.7 m fixtures + 8.2, the ward down) */
@@ -1764,7 +1768,14 @@ export function slotGorge(tc: TerrainComposer, info: ReliefInfo): number {
     // walker on the side south of it (the low side) or north of it (the bowl's) reaches its top, as a line's shelf step
     // runs up the side; the rims beyond are no one's ground then)
     const westRim = x <= R.west.x1 && z >= spurZ0(x) && z <= spurZ1;
-    const block = x >= R.block.x0 && x <= R.block.x1 && z >= R.block.z0 && z <= R.block.z1;
+    // the lesson slot: its dip, its ramp and the bench round it (the rim's south cliff held back over it)
+    const Ls = S.lesson;
+    if (x >= Ls.bench.x0 && x <= Ls.bench.x1 && z >= Ls.bench.z0 && z <= Ls.bench.z1) {
+      if (x >= Ls.x0 - 0.01 && x <= Ls.x1 + 0.01 && z >= Ls.z0 - 0.01 && z <= Ls.z1 + 0.01) return set(i, Ls.floor);
+      if (x > Ls.ramp.x0 && x <= Ls.ramp.x1 + 0.01 && z >= Ls.z0 - 0.01 && z <= Ls.z1 + 0.01) return set(i, Ls.floor + ((Ls.bench.y - Ls.floor) * (x - Ls.ramp.x0)) / (Ls.ramp.x1 - Ls.ramp.x0));
+      return set(i, Ls.bench.y);
+    }
+    const block = x >= R.block.x0 && x <= R.block.x1 && z >= (x >= Ls.bench.x0 && x <= Ls.bench.x1 ? Ls.rimZ0 : R.block.z0) && z <= R.block.z1;
     const river = x >= R.river.x0 && x <= R.river.x1 && z >= R.river.z0 && z <= R.river.z1;
     // (ground already crest country — over `crest` — is above the side's slide band, out of every walk: it stays)
     if (westRim) return H[i] > R.crest ? undefined : set(i, Math.max(H[i], R.y, colMax[i % C] + R.spur));
@@ -4052,6 +4063,7 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
     if (falls.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return true;
     if (cutRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) return true;
     if (gorge && x >= gorge.x0 && x <= gorge.x1 && z >= gorge.z0 && z <= gorge.z1) return true;
+    if (gorge && x >= S.lesson.bench.x0 - 2 && x <= S.lesson.bench.x1 + 2 && z >= S.lesson.bench.z0 - 2 && z <= S.lesson.rimZ0) return true;
     if (info.boundaryDistance(x, z) < SEAL_KEEP) return true;
     if (viewNear(x, z).d < VIEW_LANE + 4) return true; // the spawn's view axis: nothing taller than 0.5 m within 4 m
     if (info.tight?.inStretch(x, z)) return true; // the tight valley: no landform on its floor or walls

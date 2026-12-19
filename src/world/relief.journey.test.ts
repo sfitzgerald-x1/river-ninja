@@ -141,6 +141,13 @@ describe('the journey: leg 2', () => {
         for (let x = S.x - 40; x <= S.x + 40; x += 2) for (let z = S.far.lip - 40; z <= S.far.lip + 40; z += 2) if (p.info.shelfIndex(x, z) > ga3) nearBeyond = Math.min(nearBeyond, Math.hypot(x - S.x, z - S.far.lip));
         expect(nearBeyond, "the slot's far end to anything beyond A3's line").toBeGreaterThan(30);
         expect(containmentReport(lv, L, p.info).map((c) => c.arena)).toContain('slot');
+        // the lesson slot's dip (the journey coder's): its floor three rows wide at 49, its walk-out to the bench, the rim
+        // held back over it and still ≥ its faces' 54.9 tops + 8
+        const Ls = S.lesson;
+        for (let x = Ls.x0; x <= Ls.x1; x += 2) for (let z = Ls.z0; z <= Ls.z1; z += 2) expect(hf.height(x, z), `the lesson dip at (${x}, ${z})`).toBeCloseTo(Ls.floor, 1);
+        expect(hf.height(Ls.ramp.x1, (Ls.z0 + Ls.z1) / 2), 'the lesson dip\'s walk-out').toBeCloseTo(Ls.bench.y, 1);
+        expect(hf.slopeDeg((Ls.ramp.x0 + Ls.ramp.x1) / 2, (Ls.z0 + Ls.z1) / 2), 'the walk-out\'s slope').toBeLessThanOrEqual(35);
+        for (let x = Ls.bench.x0 + 1; x < Ls.bench.x1; x += 2) expect(hf.height(x, Ls.rimZ0 + 0.5), `the rim behind the lesson at x ${x}`).toBeGreaterThanOrEqual(54.9 + 8);
       }
       // THE FORD: wherever its road line is wet, the paved bed lies ≤ 0.3 m under the surface (declared 0.25)
       {

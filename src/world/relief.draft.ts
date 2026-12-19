@@ -285,8 +285,8 @@ export const LEG3_ROAD: { id: string; name: string; width: number; stairs?: bool
   { id: 'hairpin-1', name: 'the west hairpin', width: 3.6, points: [[14, 44.4, 402], [7, 45.2, 404.5], [5, 46, 408], [8, 46.8, 411.5], [14, 47.6, 413]] },
   { id: 'switchback-2', name: 'the second switchback', width: 3.6, points: [[14, 47.6, 413], [36, 47.8, 414], [60, 48, 415]] },
   { id: 'hairpin-2', name: 'the east hairpin', width: 3.6, points: [[60, 48, 415], [67, 48.8, 417.5], [69, 49.6, 421], [66, 50.4, 424.5], [60, 51, 426]] },
-  { id: 'switchback-3', name: 'the third switchback', width: 3.6, points: [[60, 51, 426], [36, 51, 427], [18, 51, 428]] },
-  { id: 'ravine', name: "the slot's entry deck", width: 3.2, points: [[18, 51, 428], [14, 51, 428.5], [14, 51, 434]] },
+  { id: 'switchback-3', name: 'the third switchback', width: 3.6, points: [[60, 51, 426], [36, 51, 427], [18, 51, 427.2]] },
+  { id: 'ravine', name: "the slot's entry deck", width: 3.2, points: [[18, 51, 427.2], [14, 51, 427.2], [14, 51, 434]] },
   { id: 'far-deck', name: "the slot's far deck", width: 3.2, points: [[14, 51.5, 472], [14, 51.5, 474], [20, 51.5, 476]] },
   { id: 'terrace-stairs', name: 'the stairs to the terrace', width: 3, stairs: true, points: [[20, 51.5, 476], [30, 54.5, 477]] },
   { id: 'shrine-stairs', name: 'the shrine stairs', width: 3, stairs: true, points: [[41, 54.5, 484], [41, 52, 489]] },
@@ -297,6 +297,7 @@ export const LEG3_ROAD: { id: string; name: string; width: number; stairs?: bool
 export const LEG3_STOPS = [
   { id: 'gates-clearing', name: 'the gate clearing', kind: 'path', centre: [27, 311] as [number, number], y: 41.5, pad: { x0: 20, z0: 304, x1: 34, z1: 318 } },
   { id: 'crossing', name: 'the stream crossing', kind: 'path', centre: [35, 344] as [number, number], y: 42 },
+  { id: 'village-shrine', name: "the waystation's shrine", kind: 'path', centre: [43.5, 361] as [number, number], y: 43, pad: { x0: 41.5, z0: 359, x1: 45.5, z1: 363 } },
   { id: 'waystation', name: 'the waystation', kind: 'path', centre: [48, 379] as [number, number], y: 43.5, pad: { x0: 34, z0: 366, x1: 62, z1: 392 } },
   { id: 'switchback-landing', name: 'the switchback landing', kind: 'path', centre: [36, 414] as [number, number], y: 47.8, pad: { x0: 32, z0: 410, x1: 40, z1: 418 } },
   { id: 'entry-deck', name: "the slot's entry deck", kind: 'path', centre: [14, 431] as [number, number], y: 51, pad: { x0: 12, z0: 428, x1: 16, z1: 434 } },
