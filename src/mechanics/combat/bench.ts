@@ -1718,6 +1718,13 @@ export const withFinishPlay =
           promptSince = -1;
           return s.aim(s.chest(near), [], ['attack']);
         }
+        if (want && !danger && pressAt < Infinity) {
+          // it has SEEN the prompt and means to take it: no more swings while it reacts (the inner bot still dodges)
+          const i = bot(s);
+          (i.pressed as Record<string, boolean>).attack = false;
+          (i.pressed as Record<string, boolean>).heavy = false;
+          return i;
+        }
       } else promptSince = -1;
       // THE OPENERS
       const alone = s.enemies.filter((n) => n !== near && Math.hypot(n.pos.x - near.pos.x, n.pos.z - near.pos.z) < 4).length === 0;
