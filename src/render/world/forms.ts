@@ -24,10 +24,10 @@ const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#51627
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
 // World's CUT_WALL_GROUP: the slot and free cuts, not built run walls.
-const cut = '#978977', bankStone='#c5cbd0', bankMoss='#72834a';
+const cut = '#978977', bankStone='#c5cbd0';
 const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material==='rock';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[bankStone, 32], [bankMoss, 42], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -89,7 +89,7 @@ export class Forms extends TollKit {
     // Local height on the wall foot and cap survives rotation and stepped runs.
     const foot=this.plasterRun && color==='#6e7478', ridge=this.plasterRun && color===tile;
     const finish = foot || ridge ? 1 : finishes.get(color) ?? 0;
-    // Shale packs pressure and the two local shoulder coordinates in RGB.
+    // Patina is baked linear RGB, including the wash on natural stone.
     const { patina, rim } = g.attributes;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
@@ -510,7 +510,7 @@ export class Forms extends TollKit {
         const d=radius-1.2*q-r.range(.101,.119);
         f.pad(new T.Vector3(cx+d*Math.sin(a),max.y-.008,cz+d*Math.cos(a)),q,r.range(.017,.036),q,moss,7);
       }
-      if(naturalRock(s)) continue; // Hanging ivy would float off the rolled shoulder.
+      if(naturalRock(s)) continue; // Keep the chipped cheeks bare.
       // A strand overhanging a neighbour can stand above its landing.
       // Pin the leaves to the same collision disc, including their tips.
       for(let i=0;i<6;i++) {
@@ -522,19 +522,12 @@ export class Forms extends TollKit {
       }
     }
     const g=f.finish(),p=g.attributes.position;
-    const bank=naturalRock(s),patina:number[]=[];
     for(let i=0;i<p.count;i++) {
       const x=p.getX(i)-cx,z=p.getZ(i)-cz;
       const scale=Math.min(1,(radius-.002)/Math.hypot(x,z));
       p.setXYZ(i,cx+x*scale,p.getY(i),cz+z*scale);
-      // Draw the two patches in towards the crest with the distant bevel.
-      if(bank) {
-        const k=Math.min(.68,1.29/radius);
-        patina.push(0,(128-96*k*x)/255,(128-96*k*z)/255);
-      }
     }
-    if(bank) g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));
-    this.add(g,bank?bankMoss:moss,0,0,0,1,1,1);g.dispose();
+    this.add(g,moss,0,0,0,1,1,1);g.dispose();
   }
 
   /** Scarp and talus are ink only, never a solid or a second ground. */

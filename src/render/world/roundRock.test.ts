@@ -2,8 +2,7 @@ import * as T from 'three';
 import {it,expect} from 'vitest';
 import {box3} from '../../core/math';
 import {PhysicsWorld} from '../../core/physics';
-import {BODY_SIZE,type CharacterView} from '../../core/contract';
-import {InkWorldRenderer} from './index';
+import {BODY_SIZE} from '../../core/contract';
 import {washMaterial} from './pigment';
 import {ground} from './ground';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
@@ -132,44 +131,47 @@ it('supports the full player footprint even when only its outside corner catches
   material.dispose();
 });
 
-it('holds the landed footprint on pond rock 902 through 6.5 and 12 m chase zooms',()=>{
-  // Seed 1, assembly 3ce30a9c. Stand near the edge, where pulling the
-  // camera back used to roll the entire support out from under the player.
-  const box=box3(16.488,20.895,-40.922,18.943,24.652,-38.466);
-  const forms=new Forms(),world=new InkWorldRenderer(),camera=new T.PerspectiveCamera();
-  forms.solid({id:902,tag:'rock',material:'rock',shape:'cylinder',box});
+it('supports both ninjas on one static pond bank and every crown and rim on its own',()=>{
+  // Seed 1, assembly 3ce30a9c. The two ninjas must share one rendered
+  // surface, even when the player is on the opposite shore.
+  const rocks=[
+    [901,box3(12.167,20.968,-42.123,14.163,22.716,-40.127)],
+    [902,box3(16.488,20.895,-40.922,18.943,24.652,-38.466)],
+    [917,box3(13.8,21.276,-41.916,15.088,22.067,-40.628)],
+    [919,box3(16.994,21.296,-38.977,18.811,23.746,-37.16)],
+    [920,box3(15.768,21.31,-39.384,17.406,23.377,-37.747)],
+  ] as const;
   const texture=new T.Texture(),mat=washMaterial(texture,makeTestLevel().backdrop);
-  world['formMaterial']=mat;
-  const mesh=forms.mesh(mat),{position:p,color:c}=mesh.geometry.attributes,rest=p.clone();
-  const bounds=new T.Box3().setFromObject(mesh),foot=BODY_SIZE.player.radius;
-  const player={kind:'player',pos:{x:box.max.x+.1,y:24.653,z:-39.694}} as CharacterView;
-  const other={kind:'ninja',pos:{x:0,y:0,z:0}} as CharacterView;
-  // Mirror the vertex displacement before clipping triangles, not a raycast
-  // against the undeformed CPU geometry. Pin the shader's distance source.
-  expect(mat.vertexShader).toContain('smoothstep(7.5,15.,distance(rockFocus,p))');
-  const focus:T.Vector3=mat.uniforms.rockFocus.value;
-  const support=()=>{
-    const v=new T.Vector3();
-    for(let i=0;i<p.count;i++) {
-      v.fromBufferAttribute(rest,i);
-      const roll=T.MathUtils.smoothstep(v.distanceTo(focus),7.5,15)/96;
-      const dx=(255*c.getY(i)-128)*roll,dz=(255*c.getZ(i)-128)*roll;
-      p.setXYZ(i,v.x+dx,v.y-.47*(dx*dx+dz*dz),v.z+dz);
+  expect(mat.uniforms).not.toHaveProperty('rockFocus');
+  expect(mat.vertexShader).not.toMatch(/rockFocus|distance\(cameraPosition,p\)/);
+  const bank=new Forms(),foot=BODY_SIZE.ninja.radius;
+  for(const [id,box] of rocks) {
+    const s={id,box,tag:'rock',material:'rock' as const,shape:'cylinder' as const};
+    bank.solid(s);
+    const single=new Forms();single.solid(s);
+    const mesh=single.mesh(mat),support=footprint(mesh,foot,new T.Box3().setFromObject(mesh));
+    const {min,max}=box,cx=(min.x+max.x)/2,cz=(min.z+max.z)/2;
+    const r=Math.min(max.x-min.x,max.z-min.z)/2;
+    let worst=0;
+    // Crown, shoulder, rim and a corner overlapping by just 1 mm.
+    const samples=[[0,0],[.5*r,0],[r-.25,0],[r,0],[r-.001,foot]];
+    for(let i=0;i<64;i++) {
+      const a=i*Math.PI/32,dx=Math.cos(a),dz=Math.sin(a);
+      for(const [d,offset] of samples) {
+        const x=cx+d*dx+(Math.abs(dx)<1e-8?0:Math.sign(dx)*offset);
+        const z=cz+d*dz+(Math.abs(dz)<1e-8?0:Math.sign(dz)*offset);
+        worst=Math.max(worst,Math.abs(support(x,z)-(max.y+.001)));
+      }
     }
-    return footprint(mesh,foot,bounds)(player.pos.x,player.pos.z);
-  };
-  const heights=[6.5,12].map(zoom=>{
-    camera.position.copy(player.pos);camera.position.z+=zoom;
-    world.update(camera,0,0,[other,player]);
-    expect(mat.uniforms.rockFocus.value).toBe(focus);
-    return support();
-  });
-  expect(Math.abs(heights[0]-player.pos.y)).toBeLessThan(.052);
-  expect(heights[1]).toBe(heights[0]);
-  // Without actors, the same 12 m camera is a positive control for the bug.
-  world.update(camera,0,0);
-  expect(support()).toBeLessThan(player.pos.y-.15);
-  mesh.geometry.dispose();world.dispose();texture.dispose();
+    expect(worst,`rock ${id}`).toBeLessThan(.03);
+    mesh.geometry.dispose();
+  }
+  const mesh=bank.mesh(mat),bounds=new T.Box3().setFromObject(mesh);
+  const ninja=footprint(mesh,foot,bounds),player=footprint(mesh,BODY_SIZE.player.radius,bounds);
+  expect(Math.abs(ninja(13.165,-40.027)-22.717)).toBeLessThan(.03);
+  expect(Math.abs(ninja(17.7155,-38.366)-24.653)).toBeLessThan(.03);
+  expect(Math.abs(player(19.043,-39.694)-24.653)).toBeLessThan(.03);
+  mesh.geometry.dispose();mat.dispose();texture.dispose();
 });
 
 it('shares detail transitively across tile seams but not with stepping stones or distant banks',()=>{
@@ -208,36 +210,36 @@ it('keeps every exposed study flank and all trailing moss inside the cylinder',(
         }
       }
       expect(excess,`${s.id} ${stone?'stone':'moss'}`).toBeLessThan(.00001);
-      if(stone) expect(highest-lowest).toBeGreaterThan(.072);
+      if(stone) {
+        expect(highest-lowest).toBeGreaterThan(.04);
+        expect(Math.max(max.y-lowest,highest-max.y)).toBeLessThan(.03);
+      }
       g.dispose();
     }
   }
 });
 
-it('rolls both landform tags into a pale asymmetric crown without moving their blocking footprint',()=>{
+it('bakes pale asymmetric crowns and dark feet inside the blocking footprint for both tags',()=>{
   const field=new Heightfield(terrainFromFn(-5,-5,.5,21,21,(x,z)=>.07*x-.03*z));
   for(const tag of ['rock','outcrop']) for(const [id,r,h] of [[901,1,1.7],[902,1.25,3.8],[917,.65,.8]]) {
     const f=new Forms(),s={id,tag,shape:'cylinder' as const,material:'rock' as const,box:box3(-r,-.2,-r,r,h,r)};
     f.solid(s,field);
     const g=f.geometry(),{position:p,color:c}=g.attributes;
-    let widest=0,crest=0,low=Infinity,high=0,foot=Infinity,light=0,dark=1;
+    let widest=0,low=Infinity,high=-Infinity,foot=Infinity,light=0,dark=1;
     for(let i=0;i<p.count;i++) {
-      // Reconstruct the far endpoint from the actual packed bytes. Every
-      // intermediate shoulder lies on the segment between these endpoints.
-      expect(Math.round(c.getW(i)*255)).toBe(32);
-      const x=p.getX(i),z=p.getZ(i),y=p.getY(i);
-      const d=Math.hypot(x+(c.getY(i)*255-128)/96,z+(c.getZ(i)*255-128)/96);
-      widest=Math.max(widest,d,Math.hypot(x,z));
+      expect(Math.round(c.getW(i)*255)).toBe(32); // dry mineral nib
+      const d=Math.hypot(p.getX(i),p.getZ(i)),y=p.getY(i);
+      widest=Math.max(widest,d);
       if(y<h-.06) {
         if(y<0) {foot=Math.min(foot,y);dark=Math.min(dark,c.getX(i));}
         continue;
       }
-      light=Math.max(light,c.getX(i));crest=Math.max(crest,d);
-      if(Math.hypot(x,z)>r-.001) {low=Math.min(low,d);high=Math.max(high,d);}
+      light=Math.max(light,c.getX(i));
+      if(d>r-.001) {low=Math.min(low,y);high=Math.max(high,y);}
     }
-    expect(foot).toBeLessThan(-.1);expect(light-dark).toBeGreaterThan(.8);
-    expect(widest).toBeCloseTo(r,4);expect(crest).toBeLessThan(.85*r);
-    expect(high-low).toBeGreaterThan(.07*r);
+    expect(foot).toBeLessThan(-.1);expect(light-dark).toBeGreaterThan(.6);
+    expect(widest).toBeCloseTo(r,4);
+    expect(high-low).toBeGreaterThan(.04);
     g.dispose();
   }
 });

@@ -103,7 +103,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       #include <fog_pars_vertex>
       ${shadowVertex}
       varying vec3 p,n,tint;
-      uniform vec3 sun,rockFocus;
+      uniform vec3 sun;
       varying float finish;
       #if defined(FROST) && defined(WELDED)
         varying float rimHeight,plank;
@@ -140,16 +140,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
-          // Preserve the physical landing around the player. Further away
-          // blend out the contact lip into the stone's rounded silhouette.
-          if(finish>31.5) {
-            vec2 roll=(tint.gb*255.-128.)/96.*smoothstep(7.5,15.,distance(rockFocus,p));
-            local.xz+=roll;
-            local.y-=.47*dot(roll,roll);
-            p=(modelMatrix*local).xyz;
-            finish-=32.;
-            tint=finish<.5 ? vec3(.69,.72,.76)*tint.r : vec3(.19,.26,.06);
-          }
+          if(finish>31.5) finish=-1.; // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
           finish=damp;
         #else
@@ -389,7 +380,23 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float streak=texture2D(field,p.xy*vec2(.64,.069)+p.zy*vec2(.6,.012)).g;
           paperInk*=1.-.89*smoothstep(.06,.25,.5-streak+.34*pool)*slope;
           float across=p.x+p.z;
-          if(finish>.5 && finish<1.5) {
+          if(finish<-.5) {
+            // Tilted mineral bands across the bank, not vertical streaks
+            // around each cylinder. Lift the dry nib at the pale crown.
+            float wash=tint.g+.22*pool+.27*grain;
+            float crown=smoothstep(.27,.64,wash+.12*facing);
+            float cheek=smoothstep(.18,.77,max(facing,N.y)+.32*pool+.21*grain);
+            float bed=.84*p.y+.37*p.x-.41*p.z+.29*abs(fract(.8*across)-.5)+.32*pool+.07*grain;
+            float seam=fract(bed),aa=min(.15,fwidth(bed));
+            float lip=smoothstep(.43,.49+aa,seam)*(1.-smoothstep(.51,.67+aa,seam));
+            float split=1.-smoothstep(.006,.032+aa,abs(seam-.44));
+            float tone=(.13+.64*cheek+.23*crown)*(.48+.42*level+.3*grain+.23*seam);
+            vec3 stone=mix(vec3(.043,.058,.067),vec3(.57,.595,.58),crown)*tone;
+            paperInk=mix(paperInk,stone,.66);
+            paperInk+=vec3(.17,.156,.124)*lip*smoothstep(.1,.73,wash);
+            paperInk*=1.-.74*split*smoothstep(-.22,.18,pool+grain);
+            nib=.22+.59*(1.-crown)*smoothstep(-.22,.31,pool+.28*grain);
+          } else if(finish>.5 && finish<1.5) {
             // Lime plaster: tea stains and thin runnels, not the mineral wash.
             float stain=smoothstep(.49,.76,streak+.5*pool+.21*grain);
             if(tint.r<.12) {
@@ -806,7 +813,6 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
     material.defines.FROST=1;
     material.uniforms.snowBand={value:band};
   }
-  if(!terrain) material.uniforms.rockFocus={value:new T.Vector3()};
   Object.assign(material.uniforms, inkUniforms(material, terrain ? .71 : 1.07));
   return material;
 }
