@@ -3,7 +3,7 @@ import { Occluder } from '../ink/sight';
 import type { Decor, Fall, LevelPath, Solid, Zone } from '../../core/contract';
 import { WalkingPaths } from './paths';
 import { boxesOverlap, Rng, type Box3 } from '../../core/math';
-import { boulder, cutRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
+import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
@@ -39,10 +39,10 @@ const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#51627
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
 // World's CUT_WALL_GROUP: the slot and free cuts, not built run walls.
-const cut = '#978977', bankStone='#c5cbd0', weatheredBank='#c3c8c8';
+const cut = '#978977', bankStone='#c5cbd0', weatheredBank='#c3c8c8', forestBank='#c2c8c9';
 const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material==='rock';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[forestBank, 34], [weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -195,7 +195,6 @@ export class Forms extends TollKit {
     }
   }
 
-  private weathered(s:Solid) {return s.leg===2 || this.forestBanks.has(s.id);}
 
   // Per-prop bounds and vertex span survive welding into a static cell.
   props:Occluder[]=[];
@@ -460,10 +459,11 @@ export class Forms extends TollKit {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
-        const weathered=this.weathered(s);
-        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,weathered);
-        this.add(g,weathered?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
-        if(this.forestBanks.has(s.id) && radius>1.3 && b.y-a.y>2.4) this.forestShoulder(s,radius);
+        const forest=this.forestBanks.has(s.id),height=b.y-this.origin.y;
+        const g=forest?forestRock(radius,height,s.id):
+          fracturedRock(radius,height,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,s.leg===2);
+        this.add(g,forest?forestBank:s.leg===2?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
+        if(forest && radius>1.3 && b.y-a.y>2.4) this.forestShoulder(s,radius);
         return;
       }
       // Stepping stones and parkour landings retain their full contact plane.
@@ -956,7 +956,26 @@ export class Forms extends TollKit {
     };
     if(s.shape==='cylinder') {
       const radius=Math.min(w,d)*.5;
-      if(pass!=='chips' && this.forestBanks.has(s.id) && radius>1.3) {
+      if(pass!=='chips' && this.forestBanks.has(s.id)) {
+        const foot=new Rng(61*s.id),roots=new Strokes(false,foot);
+        for(let j=0;j<6;j++) {
+          const a=j*1.047+foot.range(-.2,.2);
+          const point=(theta:number,r:number,rise:number)=>{
+            const x=min.x+w*.5+Math.sin(theta)*r,z=min.z+d*.5+Math.cos(theta)*r;
+            return new T.Vector3(x,Math.min(max.y-.2,field.height(x,z)+rise),z);
+          };
+          const base=point(a,radius-.19,.84),bend=point(a+.13,radius+.13,.29);
+          roots.stem(base,bend,.088,.073);roots.stem(bend,point(a-.07,radius+.69,-.06),.074,.025);
+          for(let k=0;k<3;k++) {
+            const size=foot.range(.76,1.54)*(1-.24*k), at=point(a+.36-.15*k,radius+.32+.53*k,0);
+            const first=this.points.length;
+            this.add(stone,k===0?shale:basalt,at.x,.08,at.z,size,size*.67,size*1.24,foot.range(-.62,.66));
+            drape(first,0,.44,Math.min(landing,max.y-.16));
+            capShard(this.points,first,field,at.x,at.z,.44);
+          }
+        }
+        const growth=roots.finish();this.add(growth,timber,0,0,0,1,1,1);growth.dispose();
+        if(radius<=1.3) return;
         // Feather the foot into the verge with two fans of bracken.
         // Root each spray independently on sloping banks. Only the fronds
         // can stand tall here; the stone chips below stay ankle high.

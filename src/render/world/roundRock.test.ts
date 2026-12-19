@@ -331,26 +331,32 @@ it('leaves a bare dressed rim, with broken moss patches inset from the collision
   mat.dispose();
 });
 
-it('dresses only unassigned outcrops along the Journey forest road, preserving their landing rings',()=>{
+it('tilts only unassigned forest-road outcrops, keeping the entire landing within 12 cm',()=>{
   const stone={id:23,material:'rock' as const,tag:'rock',shape:'cylinder' as const,box:box3(-2,-.3,-2,2,4,2)};
   const sample=(id:string,x:number)=>{
     const f=new Forms();
     f.dressForest([stone],[{leg:2,id,width:3,surface:'earth',points:[{x,y:0,z:-10},{x,y:0,z:10}]}]);
     f.solid(stone);
     const g=f.geometry(),p=g.attributes.position,c=g.attributes.color.array;
-    const rim:number[]=[],finishes=new Set<number>();
+    const rim:number[]=[],flank:number[]=[],finishes=new Set<number>();
     for(let i=0;i<p.count;i++) {
       const finish=c[4*i+3];finishes.add(finish);
-      if(finish>=32 && p.getY(i)>3.95) rim.push(p.getX(i),p.getY(i),p.getZ(i));
+      if(finish<32) continue;
+      const radius=Math.hypot(p.getX(i),p.getZ(i));
+      if(Math.abs(radius-2)<.0001 && p.getY(i)>3.75) rim.push(p.getY(i));
+      if(p.getY(i)>.1 && p.getY(i)<3.75) flank.push(radius);
     }
-    g.dispose();return {rim,finishes};
+    g.dispose();return {rim,flank,finishes};
   };
   const bank=sample('forest-road',9),bare=sample('toll-road',9);
   expect(bare.finishes).toEqual(new Set([32]));
   expect(sample('forest-road',26).finishes).toEqual(bare.finishes);
-  expect(bank.finishes).toEqual(new Set([33,10]));
+  expect(bank.finishes).toEqual(new Set([34,10]));
   expect(bank.rim.length).toBeGreaterThan(100);
-  expect(bank.rim).toEqual(bare.rim);
+  expect(Math.max(...bank.rim)-Math.min(...bank.rim)).toBeGreaterThan(.2);
+  expect(bank.rim.every(y=>Math.abs(y-4)<.12)).toBe(true);
+  expect(Math.max(...bank.flank)-Math.min(...bank.flank)).toBeGreaterThan(.2);
+  expect(bank.flank.every(r=>Math.abs(r-2)<.12)).toBe(true);
 });
 
 it('keeps natural crowns chipped within 10 cm, irregular flanks within 12 cm and the foot below grade',()=>{
