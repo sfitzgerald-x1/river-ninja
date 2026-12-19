@@ -331,13 +331,15 @@ describe('the shadow step (phase 3)', () => {
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 6);
     (m as unknown as { echoesOn: boolean }).echoesOn = false; // (the plain step; P3's echoes: shogun2.test)
-    // a cut that does not cost the player health (refused: a roll's i-frames) opens his window; one that lands does not
+    // a cut the player DODGED (a roll's i-frames: evadedBy 'roll') opens his window; one that lands, or one refused by
+    // mercy, does not (the Lead's rule B)
     const real = (w.player as unknown as { receiveHit: unknown }).receiveHit;
-    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false });
+    const refuse = (by: string) => ((w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false, evaded: true, evadedBy: by }));
+    refuse('roll');
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
     expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && p.kind === 'leap').at(-1)!.p.duration).toBe(M.step.tell);
-    expect(m.exposed()).toBe(true); // (refused: his window opens)
+    expect(m.exposed()).toBe(true); // (dodged: his window opens)
     (w.player as unknown as { receiveHit: unknown }).receiveHit = real;
     // a cut that LANDS (2 pips): no window in stage 2 (a short recovery)
     until(w, () => m.debug().state === 'idle', 4);
@@ -346,9 +348,14 @@ describe('the shadow step (phase 3)', () => {
     w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
     expect(masterHits(w).at(-1)?.p.damage).toBe(2);
     expect(m.exposed()).toBe(false);
-    // (the exposed window after the refused cut, measured on a third step)
+    // a cut refused by MERCY (not a dodge): no window; a dodge again: the window
     until(w, () => m.debug().state === 'idle', 4);
-    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false });
+    refuse('mercy');
+    expect(m.debugStartAttack('step', w.ctx())).toBe(true);
+    w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
+    expect(m.exposed()).toBe(false);
+    until(w, () => m.debug().state === 'idle', 4);
+    refuse('roll');
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
     expect(m.exposed()).toBe(true);

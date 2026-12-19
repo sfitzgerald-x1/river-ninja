@@ -38,7 +38,7 @@ import { hazardAt, Steering } from '../../enemies';
 import { isAmbushHit } from '../../heavy/ambush';
 import { fireLeavesPath } from '../../shared/firepath';
 import { blinkSpotOk, findPortal, gateSideOf, handoffGapFor, handoffPoint, safePointNear, type Blinker } from '../../ronin/blink';
-import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../../shared/damage';
+import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, DELIBERATE_EVADES } from '../../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
 import { fireField, type FireSpec } from '../../shared/fire';
 import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
@@ -493,8 +493,8 @@ export class ShogunMaster implements BossActor {
   private echoSeq = 0;
   /** (test hook) false: his stage-2 shadow step is a plain step (no echoes) — the tests that measure the step itself */
   echoesOn = true;
-  /** the time his own hit last COST the player health (stage 2's earned window reads it) */
-  private costPlayerAt = -Infinity;
+  /** what his last delivery to the player did, and when (stage 2's earned window reads it) */
+  private playerOutcome: { t: number; kind: 'landed' | 'dodged' | 'refused' } | null = null;
   private breakShurikens = 0;
   private portal: Vec3 | null = null;
   private vanishFrom: Vec3 | null = null;
@@ -1632,10 +1632,13 @@ export class ShogunMaster implements BossActor {
           for (const e of this.echoes) e.dissolve(ctx); // (P3) his own strike goes active: the echoes dissolve
           this.vanishHold = 0;
           this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, 120, 2, 0, top);
-          const landed = this.costPlayerAt === ctx.time; // (his cut COST the player health: not dodged, not refused, not a miss)
-          // (stage 2) the step's window is EARNED: none after a cut that landed (a short recovery instead); a cut the
-          // player dodged or that missed opens it
-          if (this.stage === 2 && landed) {
+          // (the Lead's rule B) the window opens on a DELIBERATE DODGE through his cut or on a MISS (it reached nobody);
+          // not when it landed, and not when it was refused otherwise — mercy from an echo's hit just before it, grace,
+          // Berserk, a finisher's or assassination's protection, spawn-in, or his own damage spacing
+          const out = this.playerOutcome && this.playerOutcome.t === ctx.time ? this.playerOutcome.kind : 'miss';
+          const earned = out === 'dodged' || out === 'miss';
+          // (stage 2) the step's window is EARNED (a short recovery instead when it was not)
+          if (this.stage === 2 && !earned) {
             this.startRecover(0.3);
           } else {
             this.exposedT = M.step.exposed;
@@ -2456,7 +2459,10 @@ export class ShogunMaster implements BossActor {
     return ctx.time - this.lastPlayerDamage >= MASTER_AI.minHitSpacing - 1e-9;
   }
   private deal(ctx: SimContext, a: Actor, damage: number, kind: HitInfo['kind'], knock: number): void {
-    if (a === ctx.player && !this.gateOpen(ctx)) return;
+    if (a === ctx.player && !this.gateOpen(ctx)) {
+      this.playerOutcome = { t: ctx.time, kind: 'refused' }; // (held by his own spacing: it reached him — not a miss)
+      return;
+    }
     // the gate counts every damaging DELIVERY that reaches the player — before his mercy decides (a hit his mercy
     // refuses still closes the gate: spacing is enforced before mercy, not by it)
     if (a === ctx.player && damage > 0) {
@@ -2464,8 +2470,14 @@ export class ShogunMaster implements BossActor {
       this.bladeLanded = true; // (B) this exchange's blade reached him (no reposition hop after it)
     }
     const hp0 = a.hp();
-    deliverHit(ctx, a, makeHit(this, a, { kind, heavy: true, damage, knockback: knock }));
-    if (a === ctx.player && a.hp() < hp0) this.costPlayerAt = ctx.time; // (stage 2's earned window) it COST him health
+    const r = deliverHit(ctx, a, makeHit(this, a, { kind, heavy: true, damage, knockback: knock }));
+    if (a === ctx.player) {
+      // (stage 2's earned window) what this delivery did to the player: it COST him health, he DODGED it deliberately
+      // (a roll, an air dash, a Phase step: shared DELIBERATE_EVADES), or it was REFUSED otherwise (mercy, grace, Berserk,
+      // a finisher's or an assassination's protection, spawn-in)
+      const by = r.evadedBy;
+      this.playerOutcome = { t: ctx.time, kind: a.hp() < hp0 ? 'landed' : by !== undefined && DELIBERATE_EVADES.includes(by) ? 'dodged' : 'refused' };
+    }
   }
   /** A live bolt about to reach the player while the gate is shut fizzles (cut: no damage, no fire). */
   private guardBolts(ctx: SimContext): void {

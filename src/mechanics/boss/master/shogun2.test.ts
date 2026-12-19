@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import type { AbilityId, Actor, Fort, HitInfo, InputState } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
 import { box3, distXZ } from '../../../core/math';
+import { emptyInput, scriptedInput } from '../../../core/input';
 import { aimedAt } from '../../ronin/bots';
 import { deliverHit, makeHit } from '../../shared/damage';
 import { SHOGUN_MASTER as M } from '../../shared/tuning';
@@ -253,5 +254,78 @@ describe('P3: the vanish with phantom echoes', () => {
     }
     console.log(`[shogun2] echoes nearest a ward: ${minD.toFixed(2)} m`);
     expect(minD).toBeGreaterThanOrEqual(1 - 1e-6);
+  });
+});
+
+describe('stage 2: the step\'s window is earned by a DELIBERATE DODGE or a MISS only (the Lead\'s rule B, with the real Player)', () => {
+  type Out = { playerOutcome: { t: number; kind: string } | null; exposed(): boolean; echoesOn: boolean };
+  const out = (w: { master: unknown }) => w.master as unknown as Out & Priv;
+  /** The real player at `d` m, stage 2 after the break beat. */
+  function real(d = 4) {
+    const w = setupReal(at(0, 0, 6 - d), masterSpawn(at(0, 0, 6)), templeHall());
+    w.run(0.05);
+    engage(w);
+    pastEngageBeat(w);
+    priv(w).debugSetPhase(w.ctx(), 3);
+    for (let i = 0; i < steps(6) && !(priv(w).state === 'idle' && !priv(w).breaking); i++) w.step(emptyInput());
+    return w;
+  }
+  /** A forced shadow step; `act` gives the player's input each tick (with the master's state). Returns at his strike. */
+  function step(w: ReturnType<typeof real>, act: (state: string, t: number) => InputState) {
+    priv(w).cooldown = 0;
+    expect(priv(w).debugStartAttack('step', w.ctx())).toBe(true);
+    let tellT = -1;
+    for (let i = 0; i < steps(3); i++) {
+      const st = priv(w).state;
+      if (st === 'stepTell' && tellT < 0) tellT = w.sim.time;
+      w.step(act(st, tellT < 0 ? -1 : w.sim.time - tellT));
+      if (tellT >= 0 && priv(w).state !== 'stepTell') return;
+    }
+    throw new Error('no strike');
+  }
+
+  it('an ECHO\'s hit just before his cut, no roll: his cut is refused by mercy — NO window', () => {
+    const w = real(4);
+    const hp0 = w.player.hp();
+    step(w, () => emptyInput());
+    const o = out(w);
+    console.log(`[shogun2] echo hit then his cut: player ${hp0} → ${w.player.hp()} pips, his cut ${o.playerOutcome?.t === w.sim.time - FIXED_DT || o.playerOutcome ? o.playerOutcome!.kind : 'none'}, exposed ${o.exposed()}`);
+    expect(w.player.hp()).toBeLessThan(hp0); // (an echo landed)
+    expect(o.playerOutcome?.kind).toBe('refused');
+    expect(o.exposed()).toBe(false);
+  });
+
+  it('a ROLL through his cut: the window opens', () => {
+    const w = real(4);
+    out(w).echoesOn = false; // (his cut alone)
+    let rolled = false;
+    step(w, (st, t) => {
+      if (st === 'stepTell' && !rolled && t >= M.step.tell - 0.12) {
+        rolled = true;
+        return scriptedInput(['left'], ['dodge']);
+      }
+      return emptyInput();
+    });
+    const o = out(w);
+    console.log(`[shogun2] a roll through his cut: outcome ${o.playerOutcome?.kind}, exposed ${o.exposed()}`);
+    expect(o.playerOutcome?.kind).toBe('dodged');
+    expect(o.exposed()).toBe(true);
+  });
+
+  it('a MISS (his cut reaches nobody): the window opens; a cut that LANDS: none', () => {
+    const w = real(4);
+    out(w).echoesOn = false;
+    step(w, (st) => {
+      if (st === 'stepTell') Object.assign(w.player.pos, { x: 12, y: 0, z: -8 }); // (out of reach as it lands)
+      return emptyInput();
+    });
+    expect(out(w).exposed()).toBe(true);
+    for (let i = 0; i < steps(4) && priv(w).state !== 'idle'; i++) w.step(emptyInput());
+    Object.assign(w.player.pos, { x: 0, y: 0, z: 2 });
+    const hp0 = w.player.hp();
+    step(w, () => emptyInput());
+    console.log(`[shogun2] a cut that lands: ${hp0} → ${w.player.hp()} pips, exposed ${out(w).exposed()}`);
+    expect(w.player.hp()).toBeLessThan(hp0);
+    expect(out(w).exposed()).toBe(false);
   });
 });
