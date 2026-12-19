@@ -151,7 +151,7 @@ it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hyb
   expect(draw(view)).not.toMatch(/click|assassinate|locked|\bR\b/i);
   view.prompt = null; view.affordances = ['attack', 'charge', 'throw', 'fire'];
   bus.emit('abilityUnlocked', { id: 'fire', pos: v3() });
-  expect(draw(view)).toContain('Fire    ·    Tap');
+  expect(draw(view)).toContain('Dragon’s Breath    ·    Tap');
   expect(draw(view)).not.toMatch(/click|hold to charge|\b[ER]\b/i);
   view.paused = true;
   expect(draw(view)).toContain('Phase · defeat the Hollow Ronin');

@@ -173,14 +173,17 @@ describe('level health with real actors', () => {
       expect(bad).toEqual([]);
     }, 120000);
 
-  it('round trunks: a run-and-jump onto every climbable sample trunk attaches to a climb from 16 directions (incl. the old corner diagonals)', () => {
+  // (the user's ruling, "trees are scenery you collide with at the base": a trunk is collision only — movement's NOTREE.
+  //  These two pinned tree CLIMBING; they now pin its absence, on the same samples and the same 16 directions)
+  it('round trunks: a run-and-jump onto every sample trunk from 16 directions (incl. the old corner diagonals) never attaches to a climb, a hang, a wall run or a cling, and never leaves him inside the bark', () => {
     const sim = new Sim(structuredClone(level));
     const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
     sim.add(player);
     settle(sim);
     const bad: string[] = [];
     let tries = 0;
-    for (const t of sampleTrunks(sim).filter((s) => s.climbable)) {
+    const ATTACHED = ['climb', 'ledgeHang', 'wallRun', 'wallSlide', 'mantle'];
+    for (const t of sampleTrunks(sim)) {
       const cx = (t.box.min.x + t.box.max.x) / 2;
       const cz = (t.box.min.z + t.box.max.z) / 2;
       const r = (t.box.max.x - t.box.min.x) / 2;
@@ -193,8 +196,9 @@ describe('level health with real actors', () => {
         player.teleport({ x: sx, y: sim.physics.groundHeight(sx, sz).y + 0.02, z: sz }, sim.context(emptyInput(), FIXED_DT), yaw);
         settle(sim, 5);
         let jumped = false;
-        let climbed = false;
-        for (let k = 0; k < 90 && !climbed; k++) {
+        let attached: string | null = null;
+        let inside = false;
+        for (let k = 0; k < 90; k++) {
           const i = emptyInput();
           i.down.forward = true;
           i.move = { x: 0, y: 1 };
@@ -206,31 +210,40 @@ describe('level health with real actors', () => {
             jumped = true;
           }
           sim.step(i, FIXED_DT);
-          if (player.motor.mode === 'climb') climbed = true;
+          if (!attached && ATTACHED.includes(player.motor.mode)) attached = player.motor.mode;
+          if (!sim.physics.isFree(player.bounds())) inside = true;
         }
-        if (!climbed) {
-          const p = player.motor.pos;
-          bad.push(`trunk ${t.id} at (${cx.toFixed(2)}, ${cz.toFixed(2)}) r ${r.toFixed(2)} from ${d * 22.5}°: no climb (ended at (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) in ${player.motor.mode})`);
-        }
+        const p = player.motor.pos;
+        if (attached) bad.push(`trunk ${t.id} at (${cx.toFixed(2)}, ${cz.toFixed(2)}) r ${r.toFixed(2)} from ${d * 22.5}°: attached (${attached}), ended at (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`);
+        if (inside) bad.push(`trunk ${t.id} from ${d * 22.5}°: body inside the bark`);
       }
     }
-    console.log(`round-trunk jump attach: ${tries - bad.length}/${tries}`);
+    console.log(`round-trunk jump: ${tries - bad.length}/${tries} never attached, never inside`);
+    expect(tries).toBe(24 * 16);
     expect(bad).toEqual([]);
   }, 120000);
 
-  it('round trunks: every climbable sample trunk top is a perch the player stands on', () => {
+  it('round trunks: no sample trunk top is a place he stands — dropped onto each top he is off within 0.5 s and never grounded on it', () => {
     const sim = new Sim(structuredClone(level));
     const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
     sim.add(player);
     settle(sim);
     const bad: string[] = [];
-    for (const t of sampleTrunks(sim).filter((s) => s.climbable)) {
+    for (const t of sampleTrunks(sim)) {
       const cx = (t.box.min.x + t.box.max.x) / 2;
       const cz = (t.box.min.z + t.box.max.z) / 2;
-      player.teleport({ x: cx, y: t.box.max.y + 0.02, z: cz }, sim.context(emptyInput(), FIXED_DT), 0);
-      settle(sim, 60);
-      const p = player.motor.pos;
-      if (Math.abs(p.y - t.box.max.y) > 0.05 || player.motor.mode !== 'ground') bad.push(`trunk ${t.id}: not standing on its ${t.box.max.y.toFixed(2)} m top (at ${p.y.toFixed(2)}, ${player.motor.mode})`);
+      const top = t.box.max.y;
+      player.teleport({ x: cx, y: top + 0.02, z: cz }, sim.context(emptyInput(), FIXED_DT), 0);
+      let grounded = 0;
+      let off = -1;
+      for (let k = 0; k < 60; k++) {
+        sim.step(emptyInput(), FIXED_DT);
+        const p = player.motor.pos;
+        if (player.motor.grounded && Math.abs(p.y - top) < 0.05) grounded++;
+        if (off < 0 && p.y < top - 0.3) off = k;
+      }
+      if (grounded) bad.push(`trunk ${t.id}: grounded on its ${top.toFixed(2)} m top for ${grounded} ticks`);
+      if (off < 0 || off > 30) bad.push(`trunk ${t.id}: still on its ${top.toFixed(2)} m top after ${off < 0 ? '> 1 s' : `${(off / 60).toFixed(2)} s`}`);
     }
     expect(bad).toEqual([]);
   });

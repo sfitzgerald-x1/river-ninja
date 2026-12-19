@@ -94,7 +94,19 @@ export interface HitResultEx extends HitResult {
    * front) or 'light' (× 0.6: his recovery from the front). Absent on a full hit. Copied into the `hit` event.
    */
   armoured?: 'heavy' | 'light';
+  /**
+   * WHY a hit was refused (set by the player's receiveHit on every refused result; absent on an applied hit). Only
+   * 'roll', 'airDash' and 'phase' are DELIBERATE dodges (a roll's, an air dash's or a Phase step's i-frames); 'mercy'
+   * is the post-hit window, 'grace' a kill-volume return's, 'berserk' / 'finisher' / 'assassinate' combat's
+   * protection, 'spawn' the ink swipe-in. An attacker that rewards a dodge (the Ronin's cut) reads this, never timing.
+   */
+  evadedBy?: EvadeReason;
 }
+
+/** Why the player refused a hit (see HitResultEx.evadedBy). */
+export type EvadeReason = 'roll' | 'airDash' | 'phase' | 'mercy' | 'grace' | 'berserk' | 'finisher' | 'assassinate' | 'spawn';
+/** The refusals that count as the player's own, timed dodge. */
+export const DELIBERATE_EVADES: readonly EvadeReason[] = ['roll', 'airDash', 'phase'];
 
 export const NO_HIT: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false });
 export const EVADED: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false, evaded: true });
