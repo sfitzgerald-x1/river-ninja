@@ -1,7 +1,7 @@
 // The Hollow Ronin's marked cuts, for captures: pages/vfx.html?ronin=<string|feint|beat>&after=<seconds>
 //  string: a three-cut teleport string; each cut is marked 36 ticks before it lands, cut to cut 54 ticks
 //  feint:  three portals open, each marked; the two fakes end (teleportCancelled 'feint') at 0.3 s
-//  beat:   his half-health beat (bossPhase beat 1.0): the HUD sting, and the centre portal marked at 18–54 ticks
+//  beat:   his half-health beat (bossPhase beat 1.0): the HUD sting; the centre portal (teleport events, no wedge) at 18–54 ticks
 // Sets <body data-done> once the frame `after` seconds into the script is on screen.
 import * as T from 'three';
 import type { CharacterView, GameEvents, HudView } from '../../core/contract';
@@ -81,8 +81,7 @@ if (mode === 'string') {
   for (let k = 0; k <= 18; k++) at(k * T60, () => { ronin.presence = 1 - k / 18; });
   at(18 * T60, () => {
     bus.emit('teleport', { actorId: 9, phase: 'appear', from: v3(0, 0, 4), to: v3(0, 0, 3), duration: 36 * T60 });
-    ronin.pos = v3(0, 0, 3); ronin.yaw = Math.PI;
-    cut(0, 3, toward(0, 3), {});
+    ronin.pos = v3(0, 0, 3); ronin.yaw = Math.PI; // the re-form is not a cut: no wedge (as the mechanics emit it)
   });
   for (let k = 0; k <= 6; k++) at((54 + k) * T60, () => { ronin.presence = k / 6; });
 }
