@@ -143,7 +143,7 @@ export class AbilityState {
   refuseStep(): void {
     this.stepsRefunded++;
   }
-  /** The still form: the whole charge, invisible for ABILITY.phase.invisible (15 s); no refill while it lasts. */
+  /** The still form: the whole charge, invisible for ABILITY.phase.invisible (10 s); no refill while it lasts. */
   startStill(): void {
     this.phaseCharge = Math.max(0, this.phaseCharge - ABILITY.phase.stillCost);
     this.phaseSince = 0;

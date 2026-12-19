@@ -21,7 +21,7 @@ import { ascentJourneyDraft } from '../relief.draft';
 import { TerrainComposer } from '../terrain';
 import { A2, buildArena2 } from './arena2';
 import { arenaFrames } from './arenas';
-import { ARENAS, type ArenaInfo } from './arenaKit';
+import { ARENAS, flushLate, LATE_SOLIDS, type ArenaInfo } from './arenaKit';
 import { ASCENT, type AscentLayout } from './layout';
 import { channelOf } from './relief';
 
@@ -32,7 +32,9 @@ function buildOn(layout: AscentLayout) {
   tc.fill(() => frame.stop.y);
   const b = new LevelBuilder('A2 pin', tc.toData());
   ARENAS.length = 0;
+  LATE_SOLIDS.length = 0;
   const fort = buildArena2(b, frame);
+  flushLate(b);
   const info = ARENAS[0] as ArenaInfo;
   return { b, fort, info, frame, o: { x: P.x0, y: frame.stop.y, z: P.z0 } };
 }
@@ -134,7 +136,9 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
   const built = (layout: AscentLayout, seed = 1) => {
     const pv = buildAscentPreview(layout, seed, { trees: false });
     const b = new LevelBuilder('a2', pv.level.terrain);
+    LATE_SOLIDS.length = 0;
     const [fort] = buildArenas(b, {}, layout, ['A2']);
+    flushLate(b); // (her gatehouse is a LATE solid in the full build)
     return { pv, b, fort, stop: layout.stops.find((q) => q.id === 'A2')! };
   };
   const strictly = (a: Box3, c: Box3) => a.min.x < c.max.x - 1e-3 && c.min.x < a.max.x - 1e-3 && a.min.y < c.max.y - 1e-3 && c.min.y < a.max.y - 1e-3 && a.min.z < c.max.z - 1e-3 && c.min.z < a.max.z - 1e-3;

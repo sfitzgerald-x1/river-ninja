@@ -114,7 +114,8 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   // THE ENTRANCE GATEHOUSE (the user: you cannot leave a boss fight): posts either side of the south gate and a lintel to
   // the floor + 12 — the shut door has no top to stand on
   const court3 = box3(court.x0, y, court.z0, court.x1, y + 8, court.z1);
-  entranceGatehouse(b, gate, y, y + A2.gatehouseTop, g, court3);
+  // (appended LATE: her gatehouse came after main's level was built; added mid-build it renumbered every later solid)
+  entranceGatehouse(b, gate, y, y + A2.gatehouseTop, g, court3, true);
   // HER BACK GATE (the user: "a back gate that continues the journey, right now I can just run around it"): seal 2 is the
   // palace's back gate (the assembly's posts, lintel and leaves, untouched — the hard line). A 1.5 m strip of floor-level
   // ground ran beside her pavilion's east face (x −15) under the rock spine, from behind the pavilion to her north
