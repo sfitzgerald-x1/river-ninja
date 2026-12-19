@@ -17,6 +17,7 @@ import {
   hillView,
   TEMPLE_SUMMIT,
   TEMPLE_SUMMIT_ON,
+  standableTop,
   inTempleSummit,
   inSummitStrip,
   journeyOf,
@@ -76,11 +77,10 @@ describe('the journey: leg 2', () => {
       const feats = reliefFeatures(p.info);
       // the perf worker's per-leg budget (LEG_BUDGET)
       expect(legBudgetProblems(lv), 'the per-leg budget').toEqual([]);
-      // (the temple's summit is raised last, after the relief's passes — its sheer one-cell faces are the summit's own,
-      // declared here, not blades: within 2.1 m of its ground or strips)
-      const nearSummit = (x: number, z: number) => [0, 2.1, -2.1].some((dx) => [0, 2.1, -2.1].some((dz) => inTempleSummit(x + dx, z + dz) || inSummitStrip(x + dx, z + dz)));
-      expect(sheerFaces(lv, (x, z) => feats.inFeature(x, z) || nearSummit(x, z)).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
-      expect(terrainRibs(lv, (x, z) => feats.ribExempt(x, z) || nearSummit(x, z)).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
+      // (no test-only exemption — the lead's rule: a test may not exempt what the validator would report; the summit's
+      // faces are declared where the validator reads them, `reliefFeatures` once `applyTempleSummit` has run)
+      expect(sheerFaces(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
+      expect(terrainRibs(lv, feats.ribExempt).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
       const isSlope = (d: { tag?: string }) => (d.tag ?? '').split(' ').includes('slope');
       // (the paddies' markers stand ON the water — World Art's convention: the structures coder's validator exempts them)
       expect(
@@ -194,6 +194,46 @@ describe('the journey: leg 2', () => {
           console.log(`JOURNEY seed ${seed} the summit: ${changed} cells changed south of it (first ${at || '—'}); decor ${off.decor.length} → ${lv.decor.length}`);
           expect(changed, `cells changed south of the summit, first at ${at}`).toBe(0);
           expect(lv.decor.length, 'no decor added').toBeLessThanOrEqual(off.decor.length);
+          // (the shoulders: every summit vertex under the crest is FACE — steeper than the walk limit; every walkable one (the
+          // crest) stands ≥ Phase's lip(d) + 1.5 m over every standing place within 30 m: ground off the summit at or under
+          // the walk limit, and every standable solid top)
+          {
+            let leastSlope = Infinity;
+            let atS = '';
+            const stand: [number, number, number][] = [];
+            for (let r = 0; r < t.rows; r++)
+              for (let c = 0; c < t.cols; c++) {
+                const x = t.originX + c * t.cellSize;
+                const z = t.originZ + r * t.cellSize;
+                if (x < T.x0 - 32 || x > T.x1 + 32 || z < 852 - 32) continue;
+                const h = t.heights[r * t.cols + c];
+                if (inTempleSummit(x, z)) {
+                  if (h < T.crest - 0.5) {
+                    const sl = hf.slopeDeg(x, z);
+                    if (sl < leastSlope) [leastSlope, atS] = [sl, `(${x}, ${z}) ${h.toFixed(1)}`];
+                  }
+                } else if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG) stand.push([x, h, z]);
+              }
+            for (const so of lv.solids) if (standableTop(so.box) && so.box.max.x > T.x0 - 32 && so.box.min.x < T.x1 + 32 && so.box.max.z > 852 - 32) stand.push([(so.box.min.x + so.box.max.x) / 2, so.box.max.y, (so.box.min.z + so.box.max.z) / 2]);
+            let leastSlack = Infinity;
+            let atK = '';
+            for (let r = 0; r < t.rows; r++)
+              for (let c = 0; c < t.cols; c++) {
+                const x = t.originX + c * t.cellSize;
+                const z = t.originZ + r * t.cellSize;
+                if (!inTempleSummit(x, z) || hf.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) continue;
+                const h = t.heights[r * t.cols + c];
+                for (const [sx, sy, sz] of stand) {
+                  const d = Math.hypot(sx - x, sz - z);
+                  if (d > 30) continue;
+                  const k = h - sy - (lipReachPhaseMirror(d) + 1.5);
+                  if (k < leastSlack) [leastSlack, atK] = [k, `(${x}, ${h.toFixed(1)}, ${z}) over (${sx.toFixed(1)}, ${sy.toFixed(1)}, ${sz.toFixed(1)}) at ${d.toFixed(1)} m`];
+                }
+              }
+            console.log(`JOURNEY seed ${seed} the summit's shoulders: least slope under the crest ${leastSlope.toFixed(1)}° at ${atS}; least lip slack of its walkable ground ${leastSlack.toFixed(2)} m at ${atK}`);
+            expect(leastSlope, `a walkable summit slope at ${atS}`).toBeGreaterThan(MAX_WALK_SLOPE_DEG);
+            expect(leastSlack, `the summit's walkable ground within reach at ${atK}`).toBeGreaterThanOrEqual(0);
+          }
           const sm = containmentReport(lv, L, p.info).find((c) => c.arena === 'summit')!;
           expect(sm, 'the summit line').toBeTruthy();
           expect(sm.crossed, `the summit reached: ${sm.trail}`).toBe(false);
