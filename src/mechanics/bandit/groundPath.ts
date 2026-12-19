@@ -119,8 +119,9 @@ const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
 /** The shared per-step sampling budget of a PhysicsWorld: [time of the step, units spent]. */
 const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number }>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
-/** m: the numerical tolerance on his step-up limit (MOVE.stepHeight) when the planner judges a riser onto a solid. */
-const STEP_TOL = 0.005;
+/** m: the body-fit box starts this far above his step-up limit (MOVE.stepHeight): the physics' own 1 mm (he climbs
+ *  0.401 m and stops at 0.402 m), so a riser of exactly MOVE.stepHeight is not refused by rounding. No more. */
+const BODY_STEP_EPS = 0.001;
 /** Neighbour directions (di, dj) and the opposite of each. */
 const DIRS: [number, number][] = [
   [1, 0],
@@ -297,7 +298,7 @@ export class GroundPlanner {
         const g = this.phys.groundHeight(x, z, t + (high ? GRID.deckAbove : MOVE.stepHeight + 0.05));
         const y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
         if (high && y <= t + MOVE.stepHeight + 0.05) break; // no deck over this cell
-        const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 });
+        const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
         const w = waterAtNear(this.phys, x, z);
         const wet = w ? Math.max(0, w.surfaceY - y) : 0;
         // a tree trunk's (or a ward's) TOP is no floor (shared isUnstandableTop): no cell stands on one
@@ -310,7 +311,7 @@ export class GroundPlanner {
           // where a route crossing the river runs (it would see the deck's ends as 3 m drops and never cross it)
           const d = this.phys.groundHeight(x, z, t + GRID.deckAbove);
           if (d.solid && Number.isFinite(d.y) && d.y > y + MOVE.stepHeight + 0.05) {
-            const top = bodyBox({ pos: { x, y: d.y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 });
+            const top = bodyBox({ pos: { x, y: d.y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
             if (this.phys.isFree(top) && !hazardFor(this.phys, { x, y: d.y, z }, r, this.height)) {
               c = { x, z, y: d.y, ok: true, top: true };
               off = o;
@@ -366,7 +367,7 @@ export class GroundPlanner {
     // a rise onto a SOLID's top is climbed step by step as his feet do it (each riser no taller than his step: a stair or
     // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
     // to maxRise over a cell
-    if (dy > MOVE.stepHeight + STEP_TOL && (a.top || b.top) && !this.climbs(a, b)) return false;
+    if (dy > MOVE.stepHeight && (a.top || b.top) && !this.climbs(a, b)) return false;
     return dy <= GRID.maxRise && -dy <= this.maxDrop;
   }
   /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
@@ -377,9 +378,9 @@ export class GroundPlanner {
     for (let s = 1; s <= n; s++) {
       const x = a.x + ((b.x - a.x) * s) / n;
       const z = a.z + ((b.z - a.z) * s) / n;
-      // (his body's own step-up limit — the motor's MOVE.stepHeight, as he passes it to moveAndCollide — plus only a
-      // numerical tolerance)
-      const g = this.phys.groundHeight(x, z, y + MOVE.stepHeight + STEP_TOL);
+      // (his body's own step-up limit — the motor's MOVE.stepHeight, as he passes it to moveAndCollide — with NO added
+      // allowance: the planner is never more generous than his body; a refused step costs a detour, an accepted one a stall)
+      const g = this.phys.groundHeight(x, z, y + MOVE.stepHeight);
       if (!Number.isFinite(g.y)) return false;
       y = Math.max(g.y, this.phys.terrainHeight(x, z));
     }
@@ -413,7 +414,7 @@ export class GroundPlanner {
       const z = a.z + ((b.z - a.z) * s) / n;
       // solids only: the terrain between the points (a bank, a bump) is the cells' and the step rule's business
       const fy = Math.max(y, this.phys.terrainHeight(x, z));
-      ok = this.phys.isFree(bodyBox({ pos: { x, y: fy + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 }));
+      ok = this.phys.isFree(bodyBox({ pos: { x, y: fy + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 }));
     }
     if (na >= 0 && ai !== null) {
       const [di, dj] = DIRS[d];

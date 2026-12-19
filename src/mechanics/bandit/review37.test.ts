@@ -201,13 +201,17 @@ describe('the stall fallback: live fire and the retry loop (the reviewer of 0566
 // as he passes it to moveAndCollide) plus only a numerical tolerance — the planner accepts exactly the risers his body
 // climbs, checked by walking him at each; (2) an excluded leg is refused on every edge, the start's first move included.
 describe('the planner and his feet agree (the re-read of 24c5b122)', () => {
-  it('a ladder of risers 0.38 … 0.60 m: the planner accepts exactly those his body climbs, walked', async () => {
+  it('a ladder of risers 0.38 … 0.60 m, and 1 mm steps 0.395 … 0.410 m: wherever the planner routes, his walked body climbs (never more generous than his feet)', async () => {
     const { GroundPlanner: GP } = await import('./groundPath');
     const { PhysicsWorld } = await import('../../core/physics');
     const { KING_H, KING_R } = await import('./king');
     const { MOVE } = await import('../shared/tuning');
     const rows: string[] = [];
-    for (const h of [0.38, 0.4, 0.41, 0.43, 0.45, 0.6]) {
+    let planMax = 0;
+    let climbMax = 0;
+    const ladder = [0.38, 0.43, 0.45, 0.6];
+    for (let mm = 395; mm <= 410; mm++) ladder.push(mm / 1000);
+    for (const h of ladder.sort((x, y) => x - y)) {
       const lv = flatLevel([solid(box3(-39, 0, 6.7, 39, h, 18.5), 'wood')]);
       const phys = new PhysicsWorld(lv);
       const p = new GP(phys, KING_R, KING_H, BANDIT_KING.walkMaxDrop, BANDIT_KING.pursuit.wadeDepth);
@@ -226,14 +230,20 @@ describe('the planner and his feet agree (the re-read of 24c5b122)', () => {
         top = Math.max(top, body.pos.y);
       }
       const climbed = top > h - 0.05;
-      rows.push(`${h.toFixed(2)} m: planner ${planned ? 'route' : 'no route'}, body ${climbed ? 'climbs' : 'stopped'}`);
-      expect(planned, `${h} m`).toBe(climbed);
+      rows.push(`${h.toFixed(3)} m: planner ${planned ? 'route' : 'no route'}, body ${climbed ? 'climbs' : 'stopped'}`);
+      if (planned) planMax = Math.max(planMax, h);
+      if (climbed) climbMax = Math.max(climbMax, h);
+      // the planner is never more generous than the body: a route means he climbs it
+      if (planned) expect(climbed, `${h} m: the planner routes a riser his body cannot climb`).toBe(true);
     }
     console.log(`[review37] risers: ${rows.join('; ')}`);
+    console.log(`[review37] highest riser routed ${planMax.toFixed(3)} m, highest climbed ${climbMax.toFixed(3)} m: the planner refuses ${((climbMax - planMax) * 1000).toFixed(0)} mm the body could climb`);
+    // the reverse may fail by at most 2 mm
+    expect(climbMax - planMax).toBeLessThanOrEqual(0.002 + 1e-9);
   });
 
-  it("the reviewer's deck lowered to 0.45 m (beside the bench court's north exit, the real planner): no retry loop — he reaches fight range", () => {
-    const w = setupReal([{ ...kingSpawn(), pos: at(0, 0, 1), yaw: 0 }], at(0, 0, 57), ascentCampLevel({ extraSolids: [{ ...solid(box3(-28, 0, 20.8, 14, 0.45, 28), 'wood'), id: 42998 }] }), 0, opts);
+  it.each([0.45, 0.406])("the reviewer's deck lowered to %s m (beside the bench court's north exit, the real planner): no retry loop — he reaches fight range", (deckH) => {
+    const w = setupReal([{ ...kingSpawn(), pos: at(0, 0, 1), yaw: 0 }], at(0, 0, 57), ascentCampLevel({ extraSolids: [{ ...solid(box3(-28, 0, 20.8, 14, deckH, 28), 'wood'), id: 42998 }] }), 0, opts);
     const k = w.king();
     w.step();
     k.notice(w.ctx(), w.player.pos, 'hit');
@@ -248,8 +258,9 @@ describe('the planner and his feet agree (the re-read of 24c5b122)', () => {
       was = s;
       if (Math.hypot(k.pos.x - w.player.pos.x, k.pos.z - w.player.pos.z) <= KING_AI.flurryStart + 0.5) reach = (i + 1) * FIXED_DT;
     }
-    console.log(`[review37] the 0.45 m deck: stall turns at ${turns.map((t) => t.toFixed(2)).join(', ') || 'none'}; in fight range after ${reach.toFixed(2)} s`);
+    console.log(`[review37] the ${deckH} m deck: stall turns at ${turns.map((t) => t.toFixed(2)).join(', ') || 'none'}; in fight range after ${reach.toFixed(2)} s`);
     expect(reach).toBeGreaterThan(0);
+    expect(turns).toEqual([]);
   });
 
   it("an excluded leg is refused as the search's FIRST move (the reviewer's corridor, started on the excluded edge's near cell)", async () => {
