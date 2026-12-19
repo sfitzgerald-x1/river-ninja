@@ -50,12 +50,12 @@ export class Hamlet extends Forms {
     for(let face=0;face<4;face++) {
       this.yaw=face*Math.PI/2;
       const end=face%2!==0, z=end?3.89:2.89, span=end?6:8;
-      for(const y of [.49,2.85,3.82]) this.box(tie,0,y,z-.053,span,.15,.135);
-      for(let i=0;i<=span;i+=2) this.box(tie,.98*(i-span/2),.5+1.75,z-.062,.16,3.5,.16);
+      for(const y of [.49,2.85,3.82]) this.box(tie,0,y,z-.053,span-.09,.15,.135);
+      for(let i=0;i<=span;i+=2) this.box(tie,.97*(i-span/2),2.25,z-.062,.16,3.46,.16);
       for(let i=0;i<span;i+=2) {
         const x=i+1-span/2, door=!face&&Math.abs(x)<1.5;
         const panel=tea||inn||(!end&&i===2);
-        this.box(ink,x,1.67,z-.018,1.87,2.2,.064);
+        this.box(ink,x,1.67,z-.018,1.82,2.2,.064);
         if(panel) {
           this.box(shoji,x,1.91,z+.016,1.79,1.59,.022);
           for(const dx of [-.44,0,.44]) this.box(tie,x+dx,1.92,z+.033,.041,1.64,.024);
@@ -105,7 +105,7 @@ export class Hamlet extends Forms {
       this.yaw=side*Math.PI/2;
       for(let k=-6;k<=6;k++) this.box(k%2?wood:beam,k*.265,2.25,1.976,.235,2.63,.048);
       this.box(red,1.8,3.94,1.8,.36,6.12,.36);
-      for(const y of [1.1,3.44,4.12,4.68,6.49,6.91]) this.box(y<4?beam:red,0,y,1.84,3.96,.16,.25);
+      for(const y of [1.1,3.44,4.12,4.68,6.49,6.91]) this.box(y<4?beam:red,0,y,1.84,3.84,.16,.25);
       for(let k=-4;k<=4;k++) this.box(beam,k*.34,4.36,1.84,.086,.49,.094);
       this.box(wood,0,5.87,1.33,.14,1.04,.14);
       this.add(bell,bronze,0,4.65,1.33,1,1,1);
@@ -124,13 +124,13 @@ export class Hamlet extends Forms {
       for(const sign of [-1,1]) {
         if(straw) {
           const h=.14+.055*Math.cos(i*21);
-          this.box(i%3?'#bc924a':'#8a5f2d',x,.2-h*.5,sign*3.49,step*.93,h,.047);
+          this.box(i%3?'#bc924a':'#8a5f2d',x,.2-h*.5,sign*3.49,step*.93,h-.006,.047);
         } else this.add(rondel,slate,x,.213,sign*3.509,.215,.215,1);
       }
     }
     for(const side of [-1,1]) {
       this.box(straw?'#cfaa64':ink,side*4.487,.174,0,.044,.125,6.98);
-      this.box(straw?'#dab773':beam,0,.102,side*3.507,9,.047,.028);
+      this.box(straw?'#dab773':beam,0,.102,side*3.507,8.94,.047,.028);
     }
   }
 
@@ -142,7 +142,7 @@ export class Hamlet extends Forms {
       for(const side of [-1,1]) {
         const z=side*.314;
         this.box(beam,x*1.265,1.5+y*1.265,z,.17,.54,.1,a);
-        if(j%2===0) this.box(wood,x*.685,1.5+y*.685,z,.1+1.23,.124,.108,a);
+        if(j%2===0) this.box(wood,x*.685,1.5+y*.685,z,1.29,.124,.108,a);
         this.add(pin,'#afb0a6',x*1.265,1.5+y*1.265,side*.374,.068,.068,.042);
       }
     }
@@ -153,7 +153,7 @@ export class Hamlet extends Forms {
     for(const y of [.2,.46,.72,.94]) this.add(shaft,'#57585b',0,y,0,2.02,y>.9?.12:.025,2.02);
     this.add(shaft,'#27434c',0,1,0,1.51,.01,1.51);
     for(const sign of [-1,1]) this.box(beam,sign*.807,1.6,0,.143,1.46,.147);
-    this.box(wood,0,2.385,0,2,.23,.23);
+    this.box(wood,0,2.35,0,1.94,.23,.23);
     this.add(shaft,ink,0,1.95,0,.22,1.9,.22,Math.PI/2);
     for(let i=-3;i<=3;i++) this.add(shaft,'#bea472',i*.061,1.95,0,.317,.051,.317,Math.PI/2);
     this.box('#bea472',0,1.43,.15,.034,.88,.032);
@@ -169,7 +169,7 @@ export class Hamlet extends Forms {
       for(let j=-2;j<=2;j++) {
         const z=.062*Math.sin(j*1.45+i);
         this.box(['#496992','#f5eed9','#b24729','#dfc9aa'][i],x+j*.114,1.77-h*.5,z,.117,h+.04*Math.cos(j*4+i),.068);
-        this.box('#332e33',x+j*.114,1.86-h,z+.004,.117,.032,.083);
+        this.box('#332e33',x+j*.114,1.86-h,z+.004,.104,.032,.083);
       }
       for(const k of [-1,1]) this.box(wood,x+k*.18,1.78,.047,.04,.15,.066);
     }
@@ -193,7 +193,7 @@ export class Hamlet extends Forms {
     else if(key==='mill-frame') {
       this.box(beam,0,.974,0,1,.052,1);
       for(const s of [-1,1]) {
-        this.box(wood,s*.458,.494,0,.065,.988,.83);
+        this.box(wood,s*.458,.504,0,.065,.968,.83);
         this.box(ink,s*.458,.17,0,.082,.34,.91);
       }
     }
@@ -216,7 +216,7 @@ export class Hamlet extends Forms {
       this.box(stone,0,.442,0,1,.884,1);
       for(let i=0;i<6;i++) {
         this.box(i%2?'#a69e97':'#c1bbad',(i-2.5)/6,.942,0,1/6,.116,1);
-        if(i%3) this.box('#596474',(i-2.55)/6,.761,.498,.12,.19,.004,.12*i);
+        if(i%3) this.box('#596474',(i-2.55)/6,.761,.502,.12,.19,.018,.12*i);
       }
     } else {
       for(const x of [-.39,.39]) this.box(beam,x,.29,0,.15,.58,1);

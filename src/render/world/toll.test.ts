@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { Heightfield } from '../../core/terrain';
 import { riverSample } from '../../core/physics';
 import { buildAscent } from '../../world';
+import { jointConflicts } from '../../poc/world-art/surfaceJoints';
 import { Forms } from './forms';
 import { SwingGate } from './gate';
 import { InkWorldRenderer } from './index';
@@ -17,6 +18,34 @@ vi.mock('./pigment',async original=>({
 const level=buildAscent(1),site=tollCrossing(level)!;
 const deck=site.bridge.box, walls=level.solids.filter(s=>s.group===101 && s.tag==='palisade');
 const gates=level.forts.find(f=>f.id===1)!.entrances;
+
+it('has no competing coplanar pigment on A1 decks and representative world joints (seed 1)',()=>{
+  expect(jointConflicts(level).slice(0,5)).toEqual([]);
+});
+
+it('keeps one plank surface ahead of its dark backing on all four sides of the kick decks and low crates',()=>{
+  const crates=level.solids.filter(s=>s.group===101&&s.tag==='crate');
+  expect(crates).toHaveLength(4);
+  const material=new T.MeshBasicMaterial(),ray=new T.Raycaster();
+  for(const s of crates) {
+    const {min,max}=s.box, h=max.y-min.y;
+    const f=new Forms();f.solid(s);const mesh=f.mesh(material);
+    const count=Math.ceil(h/.48);
+    for(const axis of ['x','z'] as const) for(const sign of [-1,1]) for(let j=0;j<count;j++) {
+      const y=min.y+(j+.47)*h/count;
+      const origin=ray.ray.origin.set(min.x+.43*(max.x-min.x),y,min.z+.43*(max.z-min.z));
+      origin[axis]=(sign===1?max:min)[axis]+sign;
+      ray.ray.direction.setScalar(0);ray.ray.direction[axis]=-sign;
+      const hits=ray.intersectObject(mesh);
+      expect(hits.filter(hit=>Math.abs(hit.distance-1)<.001)).toHaveLength(1);
+      if(axis==='z'&&max.z-min.z>max.x-min.x) {
+        expect(hits.some(hit=>hit.distance>1.01&&hit.distance<1.03)).toBe(true);
+      }
+    }
+    mesh.geometry.dispose();
+  }
+  material.dispose();
+});
 
 it('keeps sharpened tips at the authored height and the ends clear of both low and raised gate openings',()=>{
   expect(walls.length).toBeGreaterThan(4);

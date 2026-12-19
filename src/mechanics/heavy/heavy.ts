@@ -30,6 +30,7 @@ import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sightin
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
+import { bodyNearby, memberAtRest } from '../shared/rest';
 import { isAmbushHit } from './ambush';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 
@@ -568,6 +569,7 @@ export class HeavyActor implements EnemyActor {
       return;
     }
     if (this.groupBossId === null) this.groupBossId = this.findGroupBossId(ctx);
+    if (this.groupBossId !== null && this.groupBoss?.id !== this.groupBossId) this.groupBoss = ctx.actors.find((a) => a.id === this.groupBossId) ?? null;
     if (this.resetDue) this.resetPost(ctx);
     if (this.stoodDown) {
       // stood down: weapon lowered, it walks back to its post and waits there (no perception, no attack). Held at a
@@ -2077,6 +2079,72 @@ export class HeavyActor implements EnemyActor {
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
   }
+
+  // ---------------------------------------------------------------- H-SLEEP (Actor.canSleep; shared/rest)
+  /** The boss of its own group, once seen (H-SLEEP: a boss's guard is never at rest while the boss lives). */
+  private groupBoss: Actor | null = null;
+  /**
+   * H-SLEEP (RestingActor): is this heavy doing NOTHING — placed at its post (≤ 0.4 m), unaware with an empty meter, no
+   * action / cool-down / flourish / shout / evade / queued drop reaction / leash timer, not stood down, resetting or
+   * walking home, not escorting, settled on its post yaw, grounded and motionless, poise full and no hit timer running,
+   * and NOT a guard of a living boss? (Its own canSleep conditions without the group and body checks: blades, archers and
+   * bandits sharing its group ask it.) The heavy discovers no bodies, so it has no "unseen body" rule.
+   */
+  atRest(): boolean {
+    if (this.inert || this.retired) return true;
+    if (this.dead || !this.placed || !this.idClaimed || !this.squad) return false;
+    if (this.groupBoss && this.groupBoss.alive()) return false;
+    if (this.aware !== 'unaware' || this.meter > 0 || this.stim !== null || this.respawned) return false;
+    if (this.action !== 'none' || this.cooldown > 0 || this.flourish > 0 || this.shoutIn !== null) return false;
+    if (this.evadeTo !== null || this.pendingDrop !== null || this.leashOut > 0) return false;
+    if (this.stoodDown || this.resetDue || this.homeAfterReset || this.homeRoute !== null || this.escortBoss !== null) return false;
+    if (!this.grounded || this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0 || this.wish.x !== 0 || this.wish.z !== 0) return false;
+    if (distXZ(this.pos, this.post) > 0.4 || Math.abs(wrapAngle(this.yaw - this.wantYaw)) > 1e-9) return false;
+    if (this.poise < HEAVY.poise || this.health.invuln > 0 || this.health.flash > 0) return false;
+    return true;
+  }
+  /**
+   * H-SLEEP (Actor.canSleep): only at rest (atRest), no other living body within the shared clearance that is not itself
+   * at rest (bodyNearby), and its GROUP wholly at rest — every living member memberAtRest, no boss (a boss's guard never
+   * sleeps), no squad token held by a member on the current roster. ONE scan per group per step, from the step's
+   * context. A corpse ticks until it has expired. An inert duplicate or a retired heavy: true (it never acts).
+   */
+  canSleep(ctx?: SimContext): boolean {
+    if (this.inert || this.retired) return true;
+    if (this.dead) return this.grounded && this.corpseExpired();
+    if (!ctx || !this.atRest()) return false;
+    if (bodyNearby(ctx, this)) return false;
+    return heavyGroupAtRest(this, this.squad, ctx);
+  }
+}
+
+/** H-SLEEP: the group read's cache, keyed by the step's context OBJECT plus its actors array (identity, length) and time. */
+const GROUP_READ = new WeakMap<object, { actors: readonly unknown[]; len: number; time: number; groups: Map<number, boolean> }>();
+function heavyGroupAtRest(self: HeavyActor, sq: Squad | null, ctx: SimContext): boolean {
+  let c = GROUP_READ.get(ctx);
+  if (!c || c.actors !== ctx.actors || c.len !== ctx.actors.length || c.time !== ctx.time) GROUP_READ.set(ctx, (c = { actors: ctx.actors, len: ctx.actors.length, time: ctx.time, groups: new Map() }));
+  const hit = c.groups.get(self.groupId);
+  if (hit !== undefined) return hit;
+  let rest = true;
+  const live = new Set<number>();
+  for (const a of ctx.actors) {
+    if (!isEnemyActor(a) || a.groupId !== self.groupId || !a.alive()) continue;
+    live.add(a.id);
+    if (a === self) continue;
+    if ((a as { kind?: string }).kind === 'shogun' || isBossActor(a) || !memberAtRest(a)) {
+      rest = false;
+      break;
+    }
+  }
+  if (rest && sq) {
+    const held = (ids: Iterable<number> | undefined) => {
+      if (ids) for (const id of ids) if (live.has(id)) return true;
+      return false;
+    };
+    if (held(sq.melee) || held((sq as unknown as { throwers?: Set<number> }).throwers)) rest = false;
+  }
+  c.groups.set(self.groupId, rest);
+  return rest;
 }
 
 /** EnemyFactory for heavies (wire it as byClass({ …, heavy: createHeavy })). Actor id = spawn.id. */

@@ -299,6 +299,10 @@ export class BanditKing implements BossActor {
    * successor's. He installs no bus handler and wraps nothing on another object, so there is nothing else to remove.
    * His henchmen are retired by the game one by one (each releases its own claims).
    */
+  /** K-SLEEP.1 — RestingActor.atRest (shared rest.ts): the King never sleeps, so he never lets a group sleep. */
+  atRest(): boolean {
+    return false;
+  }
   /** A FALLEN King keeps his id reserved while his body is in the sim (until he is retired or removed). */
   holdsId(): boolean {
     return !this.retired && !this.inert;
