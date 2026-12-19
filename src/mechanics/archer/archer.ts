@@ -46,13 +46,21 @@ interface FortVolley {
   engaged: boolean;
   /** Each member's last release while the boss was engaged (the rotation: the longest-waiting post goes first). */
   turn: Map<number, number>;
+  /** THE TURN (one admission check): this step's BIDS — posts whose own, real draw check admitted a draw this step (its
+   *  sighting, range, line, lane, hold, duel radius, its shot book) — settled once every member that updates has
+   *  updated: the longest-waiting bidder draws on that step. */
+  bids: { a: ArcherActor; P: Vec3; bow: Vec3 }[];
+  /** Each member's last update (sim s); this step's time and the previous step's. */
+  stamp: Map<number, number>;
+  now: number;
+  prevT: number;
 }
 const VOLLEYS = new WeakMap<object, Map<number, FortVolley>>();
 function volleyOf(phys: object, fortId: number): FortVolley {
   let m = VOLLEYS.get(phys);
   if (!m) VOLLEYS.set(phys, (m = new Map()));
   let v = m.get(fortId);
-  if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, engaged: false, turn: new Map() }));
+  if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, engaged: false, turn: new Map(), bids: [], stamp: new Map(), now: -Infinity, prevT: -Infinity }));
   return v;
 }
 
@@ -979,7 +987,15 @@ export class ArcherActor implements EnemyActor {
       this.phys = ctx.physics;
     }
     if (this.fortId !== undefined) {
-      volleyOf(ctx.physics, this.fortId).members.add(this);
+      const v = volleyOf(ctx.physics, this.fortId);
+      v.members.add(this);
+      if (v.now !== ctx.time) {
+        // the fort's first update this step: last step's unsettled bids (none, unless a member skipped its update) lapse
+        v.prevT = v.now;
+        v.now = ctx.time;
+        v.bids = [];
+      }
+      v.stamp.set(this.id, ctx.time);
       this.reconcileVolley(ctx);
     }
     if (!this.squad) {
@@ -1068,6 +1084,7 @@ export class ArcherActor implements EnemyActor {
     }
     this.integrate(ctx);
     this.updateAnim(dt);
+    this.settleVolley(ctx);
   }
 
   private perceive(ctx: SimContext): void {
@@ -1586,7 +1603,16 @@ export class ArcherActor implements EnemyActor {
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
     if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.fortVolleyBlocks(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
       if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
-        if (this.tryDraw(ctx, P, bow)) return;
+        if (this.fortVolleyLive(ctx)) {
+          // THE FORT VOLLEY: this post's own draw check admits a draw — it BIDS for the turn (settleVolley: the
+          // longest-waiting bidder draws on this step) and holds its aim meanwhile
+          if (this.drawAdmits(ctx, bow, Pc)) {
+            volleyOf(ctx.physics, this.fortId!).bids.push({ a: this, P: { ...P }, bow: { ...bow } });
+            this.role = 'hold';
+            this.wantYaw = facing;
+            return;
+          }
+        } else if (this.tryDraw(ctx, P, bow)) return;
       } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
     }
 
@@ -1631,15 +1657,19 @@ export class ArcherActor implements EnemyActor {
     };
   }
 
+  /** The draw's own last checks (pure): no arrow or jab of its own pending, its landing window free in the squad's
+   *  shot book and among its landings. The same function admits a fort-volley bid and a draw (tryDraw). */
+  private drawAdmits(ctx: SimContext, bow: Vec3, chest: Vec3): boolean {
+    if (this.landing) return false; // an arrow of its own is still in flight (or a jab pending)
+    const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
+    return this.book!.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin) && this.mayLand(win.from, win.to);
+  }
+
   private tryDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
     const book = this.book!;
-    const sq = this.squad!;
-    if (this.landing) return false; // an arrow of its own is still in flight (or a jab pending)
     const chest = this.chestAt(P);
+    if (!this.drawAdmits(ctx, bow, chest)) return false;
     const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
-    if (!book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin)) return false;
-    if (!this.mayLand(win.from, win.to)) return false;
-    void sq;
     book.reserve(this.id, win.from, win.to);
     this.land('draw', win.from, win.to);
     this.shot = 'draw';
@@ -1944,34 +1974,42 @@ export class ArcherActor implements EnemyActor {
   }
   /**
    * FORT VOLLEY — while the fort's boss is engaged: (a) one draw at a time per fort — none while another archer of the
-   * fort is drawing, nor within ARCHER_AI.fortVolleyGap of the fort's last release; (b) the turn rotates — an archer
-   * waits while another archer of the fort that CAN START A DRAW NOW has waited longer since its own last release. Not engaged (the approach, after
-   * his fall): no limit. No fortId: never.
+   * fort is drawing, nor within ARCHER_AI.fortVolleyGap of the fort's last release, nor at a player inside the duel
+   * radius; (b) THE TURN: a post whose own draw check admits a draw BIDS, and settleVolley gives the draw to the
+   * longest-waiting bidder on that step — there is no second predicate that can disagree with the real check. Not
+   * engaged (the approach, after his fall): no limit. No fortId: never.
    */
   private fortVolleyBlocks(ctx: SimContext): boolean {
-    if (this.fortId === undefined || !this.fortBossEngaged(ctx)) return false;
-    const v = volleyOf(ctx.physics, this.fortId);
+    if (!this.fortVolleyLive(ctx)) return false;
+    const v = volleyOf(ctx.physics, this.fortId!);
     if (this.inBossDuel(ctx)) return true;
     if (ctx.time - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return true;
     for (const m of v.members) if (m !== this && m.alive() && m.shot === 'draw') return true;
-    // (b) THE TURN ROTATES among the posts that CAN START A DRAW NOW: one of them that has waited longer goes first; a
-    // post that cannot start (out of range, held, in the duel radius, jabbing or backing off, its own arrow up) never
-    // holds or consumes the turn
-    const mine = v.turn.get(this.id) ?? -Infinity;
-    for (const m of v.members) if (m !== this && (v.turn.get(m.id) ?? -Infinity) < mine && m.canStartDrawNow(ctx)) return true;
     return false;
   }
+  /** Does the fort volley govern this archer's draws now (a fortId, its boss engaged)? */
+  private fortVolleyLive(ctx: SimContext): boolean {
+    return this.fortId !== undefined && this.fortBossEngaged(ctx);
+  }
 
-  /** FORT VOLLEY: could this archer start a draw at the player on this step (the volley's own limits aside)? Alive and
-   *  alert, sees him, within maxRange of the bow, not held, the player outside the duel radius, free (no reaction, no
-   *  shot, no cooldown, no arrow of its own up, not backing off), on its feet. */
-  private canStartDrawNow(ctx: SimContext): boolean {
-    const p = ctx.player;
-    if (!p || !p.alive() || !this.alive() || this.aware !== 'alert' || !this.seen) return false;
-    if (this.react !== 'none' || this.shot !== 'none' || this.cooldown > 0 || this.landing || this.fleeing || !this.grounded) return false;
-    const c = chestOf(p);
-    if (dist3(this.bowAt(this.pos, yawToward(this.pos, p.pos)), c) > ARCHER.maxRange) return false;
-    return !this.bossHolds(ctx) && !this.inBossDuel(ctx);
+  /**
+   * FORT VOLLEY — THE TURN: once every member of the fort that updates has updated on this step (the living ones that
+   * also updated on the previous step: a sleeper is not waited for), the bidders are taken in waiting order (the
+   * longest since its own last release first) and the first whose draw still goes through (tryDraw, the same check)
+   * draws, on this step.
+   */
+  private settleVolley(ctx: SimContext): void {
+    if (this.fortId === undefined) return;
+    const v = volleyOf(ctx.physics, this.fortId);
+    if (!v.bids.length) return;
+    for (const m of v.members) {
+      if (!m.alive() || m.retired) continue;
+      const t = v.stamp.get(m.id) ?? -Infinity;
+      if (t !== v.now && t >= v.prevT) return; // it updates every step and has not updated on this one yet
+    }
+    const bids = v.bids.slice().sort((a, b) => (v.turn.get(a.a.id) ?? -Infinity) - (v.turn.get(b.a.id) ?? -Infinity));
+    v.bids = [];
+    for (const b of bids) if (b.a.alive() && b.a.shot === 'none' && b.a.tryDraw(ctx, b.P, b.bow)) break;
   }
 
   /**
