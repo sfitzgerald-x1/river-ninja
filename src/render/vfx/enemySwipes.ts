@@ -8,7 +8,8 @@ interface Cut {
   from: T.Vector3; count: number; age: number; life: number;
 }
 
-const samples = 9, history = 0.12;
+const samples = 16, arcSamples = 9, history = 0.23;
+const maxGap = 0.135; // Includes a 100 ms catch-up frame, plus rounding and a missed pose.
 export const enemyCutLife = 0.17;
 const ink = new T.Color('#0d0e12'), coldInk = new T.Color('#2b3a50'), frost = new T.Color('#b8e6f2');
 const vermilion = new T.Color('#ff5034'), amber = new T.Color('#efa34a'), steel = new T.Color('#89caff');
@@ -17,16 +18,20 @@ const violet = new T.Color('#b694ef'), flame = new T.Color('#ff8121');
 class Path {
   points = Array.from({ length: samples }, () => new T.Vector3());
   times = new Float64Array(samples);
+  grip = new T.Vector3();
   count = 0;
   weapon = 0;
 
   sample(socket: Socket) {
-    const { time, tip } = socket;
-    const dt = time - this.times[0];
-    // Never connect teleports, a recycled actor or a gap in the published poses.
-    if (socket.weapon !== this.weapon || dt < 0 || dt > 0.09 || tip.distanceToSquared(this.points[0]) > 4) this.count = 0;
-    this.weapon = socket.weapon;
-    if (dt || !this.count) {
+    const { time, tip, weapon } = socket;
+    // The King and Empress alternate hands. The new edge starts its own path, even if
+    // the two tips occupy almost the same point. Never sweep between them.
+    if (weapon !== this.weapon || socket.grip.distanceToSquared(this.grip) > 4) this.count = 0;
+    this.weapon = weapon;
+    this.grip.copy(socket.grip);
+    // At high refresh rates replace the live endpoint rather than losing the tail.
+    const keepHead = this.count < 2 || this.times[0] - this.times[1] >= history / samples;
+    if (!this.count || (time > this.times[0] && keepHead)) {
       this.count = Math.min(samples, this.count + 1);
       for (let i = this.count - 1; i > 0; i--) {
         this.points[i].copy(this.points[i - 1]); this.times[i] = this.times[i - 1];
@@ -36,12 +41,20 @@ class Path {
     while (this.count > 1 && time - this.times[this.count - 1] > history) this.count--;
   }
 
+  // A fast return to idle (e.g. the heavy landing a killing blow) can snap the tip
+  // over two metres in one tick. Keep the real tail but don't paint the snap. A
+  // 100 ms catch-up can legitimately cover a much larger part of the same swing.
+  linked(i: number) {
+    return i >= 0 && i + 1 < this.count && (this.times[i] - this.times[i + 1] >= 0.08 ||
+      this.points[i].distanceToSquared(this.points[i + 1]) <= 4);
+  }
+
   /** Hosts without a posed weapon: only the trailing part of the signed damage arc. A bow jab
    * advances along its bearing instead of sweeping sideways. Never forecast a full attack volume. */
   approximate(s: Cut, jab: boolean, time: number) {
-    this.count = samples;
-    for (let i = 0; i < samples; i++) {
-      const u = i / (samples - 1), travel = Math.min(1, s.age / history);
+    this.count = arcSamples;
+    for (let i = 0; i < arcSamples; i++) {
+      const u = i / (arcSamples - 1), travel = Math.min(1, s.age / 0.14);
       const p = this.points[i].copy(s.dir);
       if (jab) p.multiplyScalar(s.radius * (1 - 0.5 * u));
       else p.applyAxisAngle(s.normal, s.arc * (0.45 * travel - 0.46 * u)).multiplyScalar(s.radius * 0.98);
@@ -125,10 +138,11 @@ export class EnemySwipes {
     this.mesh.visible = this.mesh.frustumCulled = false;
   }
 
-  // Map.forEach avoids allocating a pair per actor per frame. Retain history only while
-  // the renderer keeps publishing this weapon (the archer holsters between jabs).
-  private retire = (_: Path, id: number) => {
-    if (this.sockets?.get(id)?.time !== this.time) this.paths.delete(id);
+  // Briefly hold the last real stroke through a missing socket. Don't project an arc
+  // across the screen, or connect stale weapons after holstering / a clock reset.
+  private retire = (path: Path, id: number) => {
+    const gap = this.time - path.times[0];
+    if (gap < 0 || gap > maxGap) this.paths.delete(id);
   };
   private capture = (socket: Socket, id: number) => {
     if (socket.time !== this.time) return;
@@ -153,11 +167,13 @@ export class EnemySwipes {
   }
 
   draw(s: Cut, actor: CharacterView, spirit: boolean) {
-    const socket = this.sockets?.get(s.id);
-    const path = this.paths.get(s.id) ?? this.fallback;
+    const sampled = this.paths.get(s.id);
+    // A dropped pose can extend a bound stroke, but it must not bind a fresh
+    // event to the previous hand. Use the event bearing until its pose arrives.
+    const path = sampled && (sampled.times[0] === this.time || s.count >= 2) ? sampled : this.fallback;
     const jab = actor.ninjaClass === 'archer';
-    if (path === this.fallback || !socket) {
-      if (s.count >= 2) { s.life = 0; return; } // lost a sampled weapon; don't suddenly substitute an arc
+    if (path === this.fallback) {
+      if (s.count >= 2) { s.life = 0; return; } // beyond the hold window
       path.approximate(s, jab, this.time);
       this.grip.copy(s.pos); this.tip.copy(path.points[0]);
       // Without a socket the jab has no long blade to mask. Protect the fist at
@@ -166,11 +182,11 @@ export class EnemySwipes {
     } else {
       // Pooled stroke tag: 0 new, 1 approximate, 2 + weapon once bound to steel.
       if (s.count >= 2 && s.count !== 2 + path.weapon) { s.life = 0; return; }
-      this.grip.copy(socket.grip); this.tip.copy(socket.tip);
+      this.grip.copy(path.grip); this.tip.copy(path.points[0]);
     }
     const camera = this.camera;
     this.grip.applyMatrix4(camera.matrixWorldInverse); this.tip.applyMatrix4(camera.matrixWorldInverse);
-    const first = !s.count;
+    const first = !s.count || (s.count === 1 && path !== this.fallback);
     s.count = path === this.fallback ? 1 : 2 + path.weapon;
     if (this.grip.z >= -0.1 || this.tip.z >= -0.1) { s.life = 0; return; }
     const cleaver = actor.boss === 'banditKing' || actor.ninjaClass === 'bandit';
@@ -197,12 +213,15 @@ export class EnemySwipes {
         this.vertex(s, 3 + x, y, spark, body, edge, guard);
       }
     }
+    const width = jab ? 0.043 : 0.07;
     for (let i = 0; i < path.count - 1; i++) {
+      if (!path.linked(i)) continue;
       for (let j = i; j <= i + 1; j++) {
-        const point = path.points[j], u = (this.time - path.times[j]) / history;
+        const point = path.points[j], u = (path.times[0] - path.times[j]) / history;
         this.eye.subVectors(camera.position, point);
-        this.across.subVectors(path.points[Math.max(0, j - 1)], path.points[Math.min(path.count - 1, j + 1)])
-          .cross(this.eye).setLength((jab ? 0.043 : 0.07) * (1 - u * u) * Math.min(1, 0.22 + u * 3));
+        const prev = path.linked(j - 1) ? j - 1 : j, next = path.linked(j) ? j + 1 : j;
+        const taper = (1 - u * u) * Math.min(1, 0.22 + u * 3);
+        this.across.subVectors(path.points[prev], path.points[next]).cross(this.eye).setLength(width * taper);
         this.p.copy(point).sub(this.across); this.vertex(s, u, -1, strength, body, edge, guard);
         this.p.copy(point).add(this.across); this.vertex(s, u, 1, strength, body, edge, guard);
       }

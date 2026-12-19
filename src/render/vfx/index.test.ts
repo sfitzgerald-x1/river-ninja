@@ -1824,8 +1824,40 @@ describe('enemy weapon trails', () => {
     socket.tip.z = -2.6; socket.time = 1.05;
     vfx.update(0.02, [a, b], 1.05);
     expect(vertex(mesh, 4).distanceTo(centre)).toBeCloseTo(2, 3);
-    vfx.update(0.01, [a, b], 1.06); expect(g.drawRange.count).toBe(54); // stale socket
-    vfx.update(0.01, [a], 1.07); expect(mesh.visible).toBe(false); expect(ribbons.count).toBe(0);
+    vfx.update(0.01, [a, b], 1.06); expect(g.drawRange.count).toBe(18 + 54); // hold the actual path
+    vfx.update(0.01, [a], 1.07); expect(g.drawRange.count).toBe(18); expect(ribbons.count).toBe(0);
+    vfx.update(0.13, [a], 1.20); expect(mesh.visible).toBe(false); // no stale resurrection
+  });
+  it('keeps the last trail across 100 ms, holds one missed socket and resumes', () => {
+    const { bus, vfx, scene } = harness(), actor = enemy(2);
+    const socket = { time: 1, weapon: 0, tip: new T.Vector3(-0.9, 1, -4), grip: centre.clone() };
+    const sockets = new Map([[actor.id, socket]]); scene.userData.weaponTips = sockets;
+    vfx.update(0, [actor], 1);
+    bus.emit('swipe', swipe(actor.id));
+    socket.time = 1.1; socket.tip.x = 0.45;
+    vfx.update(0.1, [actor], 1.1);
+    const mesh = trails(scene), g = mesh.geometry;
+    const data = (g.getAttribute('position') as T.InterleavedBufferAttribute).data;
+    expect(g.drawRange.count).toBe(6); // real segment, no remaining spark
+    expect(vertex(mesh, 2).x).toBeCloseTo(-0.9);
+    data.clearUpdateRanges(); sockets.clear(); socket.grip.x = 0.1;
+    vfx.update(0.016, [actor], 1.116);
+    expect(g.drawRange.count).toBe(6); expect(g.getAttribute('grip').getX(0)).toBe(0);
+    socket.time = 1.132; socket.tip.x = 0.9; sockets.set(actor.id, socket);
+    vfx.update(0.016, [actor], 1.132);
+    expect(g.drawRange.count).toBe(12); expect(vertex(mesh, 0).x).toBeCloseTo(0.9);
+  });
+  it('keeps the real tail but omits a one-tick snap back to guard', () => {
+    const { bus, vfx, scene } = harness(), a = enemy(4, 'heavy');
+    const socket = { time: 1, weapon: 0, tip: new T.Vector3(-0.8, 1, -4), grip: centre.clone() };
+    scene.userData.weaponTips = new Map([[a.id, socket]]);
+    vfx.update(0, [a], 1);
+    socket.time = 1.02; socket.tip.x = -1.4;
+    bus.emit('swipe', swipe(a.id, 3.2)); vfx.update(0.02, [a], 1.02);
+    socket.time = 1.03; socket.tip.x = 1.4; vfx.update(0.01, [a], 1.03);
+    const mesh = trails(scene);
+    expect(mesh.geometry.drawRange.count).toBe(12); // spark and original segment only
+    for (let i = 4; i < 8; i++) expect(vertex(mesh, i).x).toBeLessThan(-0.7);
   });
   it('never draws a bridge between alternating claws or transfers a live stroke to the new hand', () => {
     const { bus, vfx, scene } = harness();
@@ -1841,6 +1873,20 @@ describe('enemy weapon trails', () => {
     socket.time = 1.032; socket.tip.x = 1.1; vfx.update(0.016, [actor], 1.032);
     expect(mesh.geometry.drawRange.count).toBe(12);
     for (let i = 4; i < 8; i++) expect(vertex(mesh, i).x).toBeGreaterThan(0.7);
+  });
+  it('does not bind a fresh offhand cut to a stale main-hand pose if the contact sample is missing', () => {
+    const { bus, vfx, scene } = harness();
+    const a = { ...enemy(2), kind: 'shogun' as const, boss: 'dragonEmpress' as const };
+    const socket = { time: 1, weapon: 0, tip: new T.Vector3(-0.75, 1, -4), grip: centre.clone() };
+    scene.userData.weaponTips = new Map([[a.id, socket]]);
+    vfx.update(0, [a], 1);
+    bus.emit('swipe', { ...swipe(a.id), comboIndex: 1 }); vfx.update(0.016, [a], 1.016);
+    const mesh = trails(scene);
+    expect(mesh.geometry.drawRange.count).toBe(54); // thin event trail, not the old claw
+    socket.weapon = 1; socket.time = 1.032; socket.tip.x = 0.767;
+    vfx.update(0.016, [a], 1.032);
+    expect(mesh.geometry.drawRange.count).toBe(6); // re-anchor the spark on the actual claw
+    expect(vertex(mesh, 0).x).toBeGreaterThan(0);
   });
   it('starts at the event clock on a catch-up frame; resets on defeat, run end and disposal', () => {
     const { bus, vfx, scene } = harness(), a = enemy(4);
