@@ -375,6 +375,43 @@ export class Forms extends TollKit {
       this.lanternFoot(s.id,ground);
       return;
     }
+    if(s.tag==='brazier') {
+      // Iron fire basket. The grate is just below the walkable lip. Fit the
+      // feet and all four corners to the solid, not the animated fire's scale.
+      this.origin.set(0,0,0);
+      const start=this.points.length;
+      this.box('#464149',0,.068,0,.792,.136,.792);
+      this.box(ink,0,.158,0,.747,.079,.747);
+      this.box('#a86e3f',0,.187,0,.761,.026,.761);
+      const hot=this.colors.length;
+      this.box('#251e25',0,.618,0,.69,.138,.69);
+      this.box('#c28145',0,.601,0,.72,.034,.72);
+      this.box('#a23919',0,.802,0,.638,.331,.638);
+      for(let i=0;i<4;i++) {
+        this.yaw=i*Math.PI/2;
+        this.box('#363038',.301,.401,.301,.097,.482,.097,.131);
+        this.box('#ad7546',.322,.235,.316,.105,.057,.108);
+        // Forged corner standard and slotted grate. Trim just short of the
+        // next face so even the hidden returns share no coplanar triangles.
+        this.box(ink,.337,.791,.337,.102,.342,.102);
+        for(let j=-2;j<=2;j++) this.box('#34282a',j*.114,.767,.346,.061,.31,.064);
+        this.box('#654031',0,.889,.353,.687,.067,.082);
+        this.box('#b37d4b',0,.925,.357,.703,.024,.077);
+        this.box(ink,0,.965,.362,i%2 ? .648 : .8,.07,.076);
+        for(const x of [-.276,0,.276]) this.add(stone,'#ecb967',x,.887,.393,.047,.049,.016);
+      }
+      this.yaw=0;
+      for(let i=0;i<25;i++) this.add(stone,r.pick(['#4b2722','#ed722f','#ffbb48','#511a17']),
+        (i%5-2)*.127,.968,(Math.floor(i/5)-2)*.127,.157,r.range(.045,.058),.15,r.range(-.1,.1));
+      // Bit 4 on the lamp finish means hot iron, not a snow-collecting rim.
+      for(let i=hot+3;i<this.colors.length;i+=4) this.colors[i]=21;
+      for(let i=start;i<this.points.length;i+=3) {
+        this.points[i]=(a.x+b.x)/2+this.points[i]*w/.8;
+        this.points[i+1]=a.y+this.points[i+1]*h;
+        this.points[i+2]=(a.z+b.z)/2+this.points[i+2]*d/.8;
+      }
+      return;
+    }
     this.plasterRun=s.tag==='temple-wall';
     const start=this.points.length;
     const built=this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,d);
@@ -1013,6 +1050,11 @@ export class Forms extends TollKit {
       if(this.scale>0) this.lanternFoot(d.seed,ground);
       return;
     }
+    // The solid already supplied the basket. Keep the site for animated
+    // flames and light; legacy decor without a solid still needs a stand.
+    if(d.kind==='campfire' && d.tag==='brazier' && posts.some(({tag,box:{min,max}})=>tag==='brazier' &&
+      Math.abs((min.x+max.x)/2-d.pos.x)<.005 && Math.abs((min.z+max.z)/2-d.pos.z)<.005 &&
+      d.pos.y>=min.y && d.pos.y<=max.y)) return;
     if ((toll && this.tollDecor(d)) || this.ornament(d)) return;
     switch (d.kind) {
       case 'rock': {
