@@ -2159,3 +2159,35 @@ describe('Berserk activation', () => {
     expect(rims).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe('scaled master swipe reach', () => {
+  const swell = 1.44 * 0.038;
+  /** The farthest any ribbon of one swipe reaches over its whole life (instance radius × the shader's width swell). */
+  const reach = (height: number, boss: CharacterView['boss'], e: Partial<GameEvents['swipe']>) => {
+    const { bus, vfx, ribbons } = harness();
+    const master = { kind: 'shogun', id: 9, boss, pos: v3(0, 0, -8), anim: 'attack', vel: v3(0, 0, 0), height, hp: 40, grounded: true } as CharacterView;
+    vfx.update(0, [master], 0);
+    bus.emit('swipe', { ownerId: 9, pos: v3(0, 1.2, -8), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), comboIndex: 0, air: false,
+      arc: 2.2, radius: 2.6, ...e } as GameEvents['swipe']);
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), col = new T.Vector3();
+    let far = 0;
+    for (let t = 1; t <= 40; t++) {
+      vfx.update(1 / 60, [master], t / 60);
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m);
+        far = Math.max(far, col.setFromMatrixColumn(m, 0).length() * (1 + Math.abs(params.getW(i)) * swell));
+      }
+    }
+    return far;
+  };
+  const cuts: Partial<GameEvents['swipe']>[] = [
+    {}, { comboIndex: 1 }, { comboIndex: 2 }, { air: true }, { style: 'wide' }, { style: 'heavy' }, { style: 'launcher' },
+  ];
+  it('keeps the 2.5 m master’s ink inside his published 2.6 m wedge and 1.8 m anti-air sphere, every cut', () => {
+    for (const radius of [2.6, 1.8]) for (const cut of cuts) {
+      const far = reach(2.5, 'shogun', { ...cut, radius });
+      expect(far, `${radius} ${JSON.stringify(cut)}`).toBeLessThanOrEqual(radius + 1e-6);
+      expect(far, `${radius} ${JSON.stringify(cut)}`).toBeGreaterThan(radius * 0.97); // and still reaches it
+    }
+  });
+});
