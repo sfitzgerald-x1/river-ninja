@@ -4,6 +4,7 @@ import type { Decor, Fort, GameEvents, Level } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { Rng, type Box3, type Vec3 } from '../../core/math';
 import { Forms } from './forms';
+import { palacePanel } from './palace';
 
 const ink = '#23232b', red = '#c43522', gold = '#e29f42', straw = '#f5ce80', paper = '#f4eadd';
 const shaft = new T.CylinderGeometry(.5, .5, 1, 16);
@@ -33,6 +34,10 @@ class ShrineForms extends Forms {
       this.box(paper, x + (i % 2 ? .02 : -.02) * k, y - (.066 + .101 * i) * k, z + Math.sign(z) * i * .003 * k,
         .112 * k, .17 * k, .018 * k, i % 2 ? -.58 : .58);
     }
+  }
+
+  shrineWall(w:number,h:number,d:number) {
+    this.panel(palacePanel(w,h,d,'shrine'),0,'#4e3832');
   }
 
   barrier(w: number, height: number, d: number, lacquer:string) {
@@ -145,11 +150,12 @@ export class ExitSeal {
   private age = 0;
   private readonly pose = new T.Object3D();
 
-  constructor({ min, max }: Box3, material: T.Material, lacquer=red) {
+  constructor({ min, max }: Box3, material: T.Material, lacquer=red, wall=false) {
     const w = max.x - min.x, h = max.y - min.y, d = max.z - min.z;
     const span = Math.max(w, d), depth = Math.min(w, d);
     const forms = new ShrineForms();
-    forms.barrier(span, h, depth, lacquer);
+    if(wall) forms.shrineWall(span,h,depth);
+    else forms.barrier(span, h, depth, lacquer);
     this.barrier = forms.mesh(material);
     this.barrier.name = 'bound-exit';
     this.barrier.position.set((min.x+max.x)/2, min.y, (min.z+max.z)/2);
@@ -250,10 +256,12 @@ export class FortRites {
 
   constructor(root: T.Group, level: Pick<Level,'forts'|'decor'>, material: T.Material, events?: EventBus<GameEvents>, charmMaterial = () => material) {
     const markers = level.decor.filter(bellMarker);
-    for (const { id, seal, shrine } of level.forts) {
-      if (seal?.length) this.seals.set(id, seal.map(box => {
-        // Echo the camp palisade, vermilion court and indigo shrine.
-        const exit = new ExitSeal(box, material, id===1?'#823e28':id===3?'#455568':red);
+    for (const { id, seal, shrine, bossSpawnId } of level.forts) {
+      if (seal?.length) this.seals.set(id, seal.map((box,i) => {
+        // The sealed preview shrine has one real entry and a perimeter.
+        // Never replace a live boss's exit or the combat VFX wards.
+        const wall=id===3 && bossSpawnId===-1 && i!==0;
+        const exit = new ExitSeal(box, material, id===1?'#823e28':id===3?'#455568':red,wall);
         exit.charms.material = charmMaterial();
         this.panels.push(exit);
         root.add(exit.barrier, exit.charms); return exit;

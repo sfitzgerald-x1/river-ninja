@@ -333,9 +333,15 @@ export const LEG3_STREAM = { width: 3.5, points: [[6, 41.6, 342.5], [18, 41.3, 3
 const L4 = LEG4_JOURNEY;
 /** Leg 4's road (journey): south → north. */
 export const LEG4_ROAD: { id: string; name: string; width: number; stairs?: boolean; points: P3[] }[] = [
-  // (an avenue that wanders: ±3 m in plan, ±0.25 m in height between its fixed ends and the clearing — the lead
-  // cd7d6861: "a road and not a bench")
-  { id: 'snow-road', name: 'the snow road', width: 4, points: [[22, 68, 562], [14, 68.0, 570], [14.5, 67.2, 579], [6, 67.45, 587], [4.5, 67, 594], [5, 67, 604], [5.5, 66.75, 611], [1, 66.2, 617]] },
+  // THE ASSASSIN FOREST (the user: "a snowy bamboo forrest before you reach the Shogun, full of enemy assassins that are
+  // hiding and ready to attack"; the line agreed with the journey structures coder): ≈ 135 m from the great stair's top
+  // to the brook bridge, winding west through x −18 … 12 with two bends, 4 m wide but for two 2.5 m narrows, through two
+  // fight clearings (today's, and the second at the far bend); ≤ 1:8 along it
+  { id: 'snow-road', name: 'the snow road', width: 4, points: [[22, 68, 562], [10, 67.9, 567]] },
+  { id: 'snow-road-narrows-1', name: 'the snow road (the first narrows)', width: 2.5, points: [[10, 67.9, 567], [-8, 67.8, 571], [-18, 67.6, 578]] },
+  { id: 'snow-road-2', name: 'the snow road (the west bend)', width: 4, points: [[-18, 67.6, 578], [-17, 67.4, 587], [-4, 67.2, 593], [4, 67, 600], [12, 66.9, 606]] },
+  { id: 'snow-road-narrows-2', name: 'the snow road (the second narrows)', width: 2.5, points: [[12, 66.9, 606], [4, 66.8, 611], [-8, 66.6, 610]] },
+  { id: 'snow-road-3', name: 'the snow road (the far bend)', width: 4, points: [[-8, 66.6, 610], [-14, 66.6, 609], [-12, 66.4, 616], [1, 66.2, 617]] },
   { id: 'brook-bridge', name: 'the brook bridge', width: 3, points: [[1, 66.2, 617], [0.5, 66, 624], [0, 65.8, 631]] },
   { id: 'village-road', name: 'the village road', width: 4, points: [[0, 65.8, 631], [0, 64, 641], [8, 64, 650], [20, 63, 660], [26, 63, 670], [26, 63, 680]] },
   { id: 'climb-flight-1', name: 'the first flight', width: 3.6, stairs: true, points: [[26, 63, 680], [24, 65, 694]] },
@@ -350,6 +356,7 @@ export const LEG4_ROAD: { id: string; name: string; width: number; stairs?: bool
 /** Leg 4's stops (journey). */
 export const LEG4_STOPS = [
   { id: 'forest-clearing', name: 'the bamboo clearing', kind: 'path', centre: [4, 600] as [number, number], y: L4.clearing.y, pad: { x0: L4.clearing.x0, z0: L4.clearing.z0, x1: L4.clearing.x1, z1: L4.clearing.z1 } },
+  { id: 'forest-clearing-2', name: 'the far bend clearing', kind: 'path', centre: [-14, 609] as [number, number], y: L4.clearing2.y, pad: { x0: L4.clearing2.x0, z0: L4.clearing2.z0, x1: L4.clearing2.x1, z1: L4.clearing2.z1 } },
   { id: 'brook-crossing', name: 'the brook crossing', kind: 'path', centre: [0.5, 624] as [number, number], y: 66 },
   { id: 'village-west', name: "the village's upper terrace", kind: 'path', centre: [1, 659] as [number, number], y: 64, pad: { x0: -10, z0: 640, x1: 11, z1: 678 } },
   { id: 'village-middle', name: "the village's middle terrace", kind: 'path', centre: [23, 659] as [number, number], y: 63, pad: { x0: 13, z0: 640, x1: 33, z1: 678 } },

@@ -54,9 +54,9 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   // leg 4 (?leg=4)
   'snow-road': { name: 'leg 4: the snow road from the great stair', from: [20, 70.2, 566], at: [4, 67.5, 600] },
   // the assassin forest (?leg=4; `&spring=F2`: an ambush mid-spring — a player on F2's trigger, 1.5 s stepped)
-  'forest-start': { name: 'leg 4: the assassin forest from the road at its start (eye height)', from: [19.5, 69.4, 565.5], at: [12, 68.6, 580] },
-  'forest-clearing': { name: 'leg 4: the assassin forest — the clearing', from: [5.2, 68.7, 588], at: [4, 67.6, 606] },
-  'forest-ambush': { name: 'leg 4: the assassin forest — an ambush springing (F2)', from: [5, 69.6, 588.5], at: [4.5, 67.8, 602] },
+  'forest-start': { name: 'leg 4: the assassin forest from the road at its start (eye height)', from: [20, 69.8, 562.8], at: [-6, 69, 571] },
+  'forest-clearing': { name: 'leg 4: the assassin forest — the clearing', from: [-7, 69.2, 590], at: [6, 67.5, 601] },
+  'forest-ambush': { name: 'leg 4: the assassin forest — an ambush springing (F2)', from: [-3, 69.6, 595], at: [10, 67.8, 605] },
   'village-road': { name: 'leg 4: the village from the road past the torii (the watchtower beyond)', from: [2, 65.8, 646], at: [40, 66, 664] },
   'village-above': { name: 'leg 4: the village from above, the watchtower on the lower terrace', from: [-14, 94, 622], at: [32, 63, 662] },
   landing: { name: "leg 4: the climb's landing looking up at the forecourt and the temple hill", from: [24, 66.8, 696], at: [36, 76, 760] },
