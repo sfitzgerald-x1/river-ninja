@@ -10,7 +10,7 @@
 import type { Actor, HitInfo, HitKind, HitResult, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { boxCenter, clamp, norm3 } from '../../core/math';
-import { FEEL } from './tuning';
+import { ABILITY, FEEL } from './tuning';
 
 /**
  * Mechanics-internal hit: the contract HitInfo plus poise damage. Everything built by makeHit() is one.
@@ -38,12 +38,28 @@ export interface MechanicsHitInfo extends HitInfo {
    * latched reset — test `isThrownHit`, never `kind === 'shuriken'` alone.
    */
   thrown?: boolean;
+  /** The CHARGE LEVEL of the player's Fire bolt that made this hit (direct or splash): 1 a tap, 2 / 3 held
+   *  (ABILITY.fire.levels). Absent = 1. Damage, poise and knockback already arrive as values on the hit; receivers read
+   *  the level only through `castBreakOf`. */
+  level?: 1 | 2 | 3;
 }
 
 /** The armour / guard multiplier a receiver applies to this hit: `mul`, or 1 when the hit pierces a reduction. */
 export const armourMul = (hit: HitInfo, mul: number): number => ((hit as MechanicsHitInfo).pierce && mul < 1 ? 1 : mul);
 /** True for a hit delivered by something thrown: a shuriken, or any hit marked `thrown` (the player's Fire). */
 export const isThrownHit = (hit: HitInfo): boolean => hit.kind === 'shuriken' || (hit as MechanicsHitInfo).thrown === true;
+/**
+ * A hit's weight toward a casting boss's cast-break count (the Dragon Empress, the Shogun master: `breakShurikens`
+ * thrown hits break a cast): a shuriken 1; a DIRECT Fire bolt by its charge level — ABILITY.fire.levels[level − 1]
+ * .castBreakWeight (2 / 3 / 4, so a level-3 bolt breaks a cast alone); a Fire burst's splash and any burn tick 0;
+ * everything else 0 (a drop attack breaks a cast by its own rule).
+ */
+export function castBreakOf(hit: HitInfo): number {
+  if (hit.kind === 'shuriken') return 1;
+  const h = hit as MechanicsHitInfo;
+  if (hit.kind !== 'fire' || h.thrown !== true || h.splash === true) return 0;
+  return ABILITY.fire.levels[Math.min(3, Math.max(1, h.level ?? 1)) - 1].castBreakWeight;
+}
 /** Launch speed carried by a hit (0 = none). */
 export const launchOf = (hit: HitInfo): number => (hit as MechanicsHitInfo).launch ?? 0;
 
@@ -56,6 +72,25 @@ export interface HitResultEx extends HitResult {
   evaded?: boolean;
   /** The target was staggered / poise-broken by this hit. */
   staggered?: boolean;
+  /**
+   * FINISHERS (REWARD.finisher): set ONLY by a receiver that accepted a hit of kind 'finisher' as an EXECUTION — the
+   * attacker is the living player and the target was finishable on that tick (or the hit carried `finisherTier3` and
+   * the target was wounded). Absent when the receiver degraded the finisher to an ordinary swipe, even if that swipe's
+   * damage killed. Combat starts the execution, its protection, the heal and the `finisher` event on this, never on
+   * `killed`; deliverHit reports a non-executed finisher as kind 'swipe'.
+   */
+  executed?: true;
+  /**
+   * GUARDS (the heavy samurai's front): the hit met a closed guard and dealt nothing (`applied: false`). deliverHit
+   * emits `deflect` with `guard: true`; the player's combat reads it to bounce the swing (a short recoil recovery, no
+   * combo advance) and a thrown weapon to ricochet.
+   */
+  deflected?: true;
+  /**
+   * The hit landed through armour at a reduced multiplier: 'heavy' (× 0.25: his wind-up and active swing from the
+   * front) or 'light' (× 0.6: his recovery from the front). Absent on a full hit. Copied into the `hit` event.
+   */
+  armoured?: 'heavy' | 'light';
 }
 
 export const NO_HIT: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false });
@@ -167,22 +202,36 @@ export function makeHit(attacker: Actor | { id: number; pos: Vec3 }, target: Act
 export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo): HitResultEx {
   const res = target.receiveHit(hit, ctx) as HitResultEx;
   if (res.applied) {
+    // a finisher the receiver did not execute landed as an ordinary swipe: the event and the hit-stop say so
+    const kind = (hit.kind as string) === 'finisher' && !res.executed ? ('swipe' as typeof hit.kind) : hit.kind;
     const dir = norm3(hit.knockback);
     ctx.events.emit('hit', {
       attackerId: hit.attackerId,
       targetId: target.id,
       pos: hit.pos,
       damage: res.damage,
-      kind: hit.kind,
+      kind,
       dir: dir.x === 0 && dir.y === 0 && dir.z === 0 ? { x: 0, y: 1, z: 0 } : dir,
       killed: res.killed,
-      heavy: hit.heavy,
+      heavy: kind !== hit.kind ? false : hit.heavy, // a degraded finisher is an ordinary, non-heavy swipe
+      ...(res.armoured ? { armoured: res.armoured } : null),
     });
-    const feel = FEEL[hit.kind];
+    const feel = FEEL[kind];
     if (feel.duration > 0) ctx.events.emit('timeScale', { scale: feel.scale, duration: feel.duration });
     if (feel.trauma > 0) ctx.events.emit('shake', { trauma: res.killed ? Math.min(1, feel.trauma * 1.4) : feel.trauma });
   } else if (!res.evaded && target.alive()) {
-    ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: target.id, pos: hit.pos });
+    const d = norm3(hit.knockback);
+    ctx.events.emit('deflect', {
+      attackerId: hit.attackerId,
+      targetId: target.id,
+      pos: hit.pos,
+      // the blow's direction (as in `hit`), and whether it met a GUARD rather than invulnerability
+      dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d,
+      ...(res.deflected ? { guard: true } : null),
+      // what was deflected (a sword swing bounces, a thrown weapon ricochets): optional contract field, asked of the
+      // captain; an extra property is harmless to today's listeners
+      ...({ kind: hit.kind } as object),
+    });
   }
   return res;
 }
