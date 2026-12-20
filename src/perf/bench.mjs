@@ -111,7 +111,7 @@ for (let run = 1; run <= runs; run++) {
     await new Promise((r) => setTimeout(r, 500));
   }
   if (!shot) await page.screenshot({ path: join(out, `overlay-${tag}.png`) });
-  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, notes: window.__perf.probe.events.filter((e) => e.kind === 'note').map((e) => `${e.t.toFixed(0)} ms #${e.frame}: ${e.detail}`), rekeys: window.__perf.rekeys, census: window.__perf.census, gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
+  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, notes: window.__perf.probe.events.filter((e) => e.kind === 'note').map((e) => `${e.t.toFixed(0)} ms #${e.frame}: ${e.detail}`), rekeys: window.__perf.rekeys, census: window.__perf.census, gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, warnings: window.__perf.warnings, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
   if (trace) await browser.stopTracing();
   let heapTop = null;
   if (cdp && heapOn) {
@@ -176,6 +176,8 @@ for (let run = 1; run <= runs; run++) {
   const bySrc = new Map();
   for (const l of lf) for (const s of l.scripts) bySrc.set(`${s.src} ${s.fn} (${s.invoker})`, (bySrc.get(`${s.src} ${s.fn} (${s.invoker})`) ?? 0) + s.ms);
   for (const [k, v] of [...bySrc].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`  ${fmt(v, 0)} ms  ${k}`);
+  if (res.warnings?.length) for (const w of res.warnings) console.log(`warning: ${w}`);
+  if (lv.far) console.log(`far ground ${lv.far.variant}: ${lv.far.fields} fields, ${lv.far.verts} vertices, ${lv.far.tris} triangles, ${(lv.far.bytes / 2 ** 20).toFixed(2)} MiB of buffers, world.init ${lv.far.buildMs.toFixed(0)} ms (${lv.far.material})`);
   if (res.census) {
     const c = res.census;
     console.log(`census at the frame with the most draw calls (${c.calls} calls in all passes; ${c.at}, camera yaw ${fmt(c.yaw, 2)}): main pass ${c.draws} draws, ${fmt(c.tris / 1e6, 2)} M triangles`);

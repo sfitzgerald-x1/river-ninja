@@ -1,6 +1,7 @@
 // Timing inputs of the perf page's scripted run (?run=1), read from the query and validated up front: a non-finite or
 // out-of-range value (`tail=oops`, `speed=-1`, `deadline=Infinity`) is an error before any window opens, never a NaN
 // that silently disables the run's finish test or its deadline.
+import { FAR_VARIANTS, type FarVariant } from './farField';
 
 export interface RunParams {
   /** m/s along the route (0 = stand still: the deadline ends the run) */
@@ -21,6 +22,10 @@ export interface RunParams {
   lookYaw: number | null;
   /** record the main pass's draws / triangles by owner at the frame with the most draw calls (src/perf/census.ts) */
   census: boolean;
+  /** the level's far ground (`Level.farTerrain`) replaced by a costing variant (src/perf/farField.ts); 'stock' = as the game */
+  far: FarVariant;
+  /** hold mode: stand at x, z (a validated pose on the floor nearest y, else the start's height) instead of the start */
+  stand: { x: number; z: number; y?: number } | null;
   /** scripted key presses (`&keys=KeyR@2/3,KeyX@5`: code @ first sim second [/ repeat every n s]), 0.15 s each */
   keys: KeyPress[];
 }
@@ -109,9 +114,28 @@ export function codeHeldAt(g: { presses: readonly KeyPress[] }, t: number): bool
   return false;
 }
 
+// (an invalid &far or a malformed &stand is IGNORED with a warning — the default extent / pose — never a startup abort)
+function farParam(v: string | null, warnings: string[]): FarVariant {
+  if (v === null) return 'stock';
+  if ((FAR_VARIANTS as readonly string[]).includes(v)) return v as FarVariant;
+  warnings.push(`&far="${v}" ignored (one of ${FAR_VARIANTS.join(', ')}): the stock far ground`);
+  return 'stock';
+}
+function standParam(v: string | null, warnings: string[]): { x: number; z: number; y?: number } | null {
+  if (v === null) return null;
+  const t = v.split(',').map((s) => s.trim());
+  const m = t.map(Number);
+  // every token non-blank (Number('') is 0) and finite; two or three of them
+  if ((t.length === 2 || t.length === 3) && t.every((s) => s !== '') && m.every(Number.isFinite))
+    return t.length === 3 ? { x: m[0], z: m[1], y: m[2] } : { x: m[0], z: m[1] };
+  warnings.push(`&stand="${v}" ignored (x,z or x,z,y — finite numbers): the default pose`);
+  return null;
+}
+
 /** Read and check the run's timing inputs; `errors` lists every bad one (values fall back to the defaults there). */
-export function readRunParams(q: URLSearchParams): { params: RunParams; errors: string[] } {
+export function readRunParams(q: URLSearchParams): { params: RunParams; errors: string[]; warnings: string[] } {
   const errors: string[] = [];
+  const warnings: string[] = []; // inputs ignored (their defaults used); never fatal
   const num = (name: string, fallback: number, min: number, minOpen = false): number => {
     const raw = q.get(name);
     if (raw === null) return fallback;
@@ -133,9 +157,11 @@ export function readRunParams(q: URLSearchParams): { params: RunParams; errors: 
     engage: q.get('engage') === '1',
     lookYaw: q.has('lookYaw') ? num('lookYaw', 0, -1e9) : null,
     census: q.get('census') === '1',
+    far: farParam(q.get('far'), warnings),
+    stand: standParam(q.get('stand'), warnings),
     keys: parseKeys(q.get('keys') ?? '', errors),
   };
-  return { params, errors };
+  return { params, errors, warnings };
 }
 
 /** The longest a scripted run's window may stay open (s). */

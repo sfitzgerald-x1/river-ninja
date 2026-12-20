@@ -16,6 +16,8 @@ import { frames, lastWarm, warmUp, type WarmExtra, type WarmStats } from '../../
 import { describeError, guardRun, invulnerableDuring, measureWindow } from '../../perf/window';
 import { readRunParams, runDeadline } from '../../perf/params';
 import { census, type Census } from '../../perf/census';
+import { applyFarVariant, geometryBytes, standInBounds } from '../../perf/farField';
+import type * as THREE from 'three';
 import { BUILD_PROFILE } from '../../world/ascent/build';
 import { pickArenaBoss, StandPoint } from '../../perf/engage';
 import { KeyScript } from '../../perf/keyscript';
@@ -25,14 +27,16 @@ import { InkCharacterRenderer } from '../../render/characters';
 const q = new URLSearchParams(location.search);
 const scripted = q.has('run');
 // timing inputs, checked up front (a bad one fails the run before its window opens: src/perf/params.ts)
-const { params: runParams, errors: paramErrors } = readRunParams(q);
-const { speed, look, tail, hold, foliage, engage, keys, lookYaw } = runParams;
+const { params: runParams, errors: paramErrors, warnings: paramWarnings } = readRunParams(q);
+const { speed, look, tail, hold, foliage, engage, keys, lookYaw, far, stand: standAt } = runParams;
 // route window: the run starts at the route point nearest the spawn (so ?at=<section> debug starts work), stops on
 // entering a section whose name contains `until`, or — with `hold` seconds — stands at the spawn looking around (a
 // boss arena: the fight comes to the player) instead of running
 const until = q.get('until') ?? '';
 // the game's own choice (src/game/runSave.ts levelOf): ?level=ascent the ascent, anything else the journey
 const levelName = q.get('level') === 'ascent' ? 'ascent' : 'journey';
+/** The shipped far-ground renderer's mesh name (src/render/world/ground.ts farGround). */
+const FAR_MESH = 'Far ridge';
 const warm = q.get('warm') === '1'; // the load-time GPU warm-up (src/perf/warmup.ts) before the player spawns
 
 const probe = new Probe();
@@ -80,7 +84,8 @@ const perf = {
   warm: null as null | WarmStats,
   rekeys: [] as { material: string; objects: string; perFrame: number }[],
   census: null as null | (Census & { calls: number; at: string; yaw: number }),
-  level: {} as { routeNotes?: string[]; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
+  warnings: [...paramWarnings] as string[],
+  level: {} as { far?: { variant: string; fields: number; verts: number; tris: number; bytes: number; buildMs: number; material: string }; routeNotes?: string[]; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
 
@@ -158,6 +163,34 @@ void (async () => {
       perf.level.stress = stressFoliage(level, cap.sim!.physics, route, { density: foliage });
       probe.note(`stress foliage +${perf.level.stress.added} decor in ${(performance.now() - t).toFixed(0)} ms`);
     };
+  // &far=<variant>: the level's far fields REPLACED by the variant before the world renderer is built, so the shipped
+  // far-ground renderer draws exactly that variant with its own material (no second layer); the drawn far meshes are
+  // then counted. 'stock' (the default) leaves the level untouched.
+  if (far !== 'stock') {
+    const before = cap.beforeWorldInit;
+    cap.beforeWorldInit = (level) => {
+      applyFarVariant(level, far);
+      before?.(level);
+    };
+    cap.afterWorldInit = (level, scene) => {
+      let fields = 0;
+      let verts = 0;
+      let tris = 0;
+      let bytes = 0;
+      scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || m.name !== FAR_MESH) return;
+        fields++;
+        verts += m.geometry.attributes.position.count;
+        tris += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3;
+        bytes += geometryBytes(m.geometry as never);
+      });
+      perf.level.far = { variant: far, fields, verts, tris, bytes, buildMs: cap.worldInitMs ?? 0, material: `the shipped far-ground renderer ("${FAR_MESH}")` };
+      if ((level.farTerrain?.length ?? 0) !== fields)
+        perf.warnings.push(`&far=${far}: ${level.farTerrain?.length ?? 0} far fields given, ${fields} "${FAR_MESH}" meshes drawn (no far-ground renderer in this build?)`);
+      probe.note(`far ground ${far}: ${fields} fields drawn, ${tris} triangles, ${(bytes / 2 ** 20).toFixed(2)} MiB`);
+    };
+  }
   // time the level build on the real load path (the registry's buildLevel, called by the game entry)
   const { components } = await import('../../game/registry');
   const buildLevel = components.buildLevel;
@@ -180,7 +213,7 @@ void (async () => {
   const byKind: Record<string, number> = {};
   const stress = perf.level.stress;
   for (const d of sim.level.decor) byKind[d.kind] = (byKind[d.kind] ?? 0) + 1;
-  perf.level = { decor: sim.level.decor.length, solids: sim.level.solids.length, zones: sim.level.zones.length, actors: sim.actors.length, byKind, stress };
+  perf.level = { ...perf.level, decor: sim.level.decor.length, solids: sim.level.solids.length, zones: sim.level.zones.length, actors: sim.actors.length, byKind, stress };
   await new Promise<void>((res) => sim.events.on('playerSpawn', (e) => e.reason === 'start' && res()));
   cap.spawnAt = performance.now();
   perf.load.firstFrameMs = cap.firstFrameAt;
@@ -248,6 +281,13 @@ void (async () => {
   const arenaBoss = engage && hold > 0 ? pickArenaBoss(sim.actors, player) : null;
   if (engage && hold > 0 && !arenaBoss) throw new Error('perf: &engage=1 found no arena boss near the start');
   const stand = new StandPoint(sim.physics, sim.level);
+  // &stand=x,z (hold mode): a fixed viewpoint, validated (hazard-free, on a floor) on the floor nearest the start's height
+  // (outside the level's playable bounds it never reaches physics; out of bounds or with no safe floor there it is
+  // ignored with a warning and the run keeps the default pose)
+  const standOk = !!standAt && hold > 0 && standInBounds(standAt, sim.level.bounds);
+  if (standAt && hold > 0 && !standOk) perf.warnings.push(`&stand=${standAt.x},${standAt.z} ignored: outside the level's bounds — the default pose`);
+  const standPose = standOk ? stand.at(standAt!.x, standAt!.z, standAt!.y ?? player.pos.y) : null;
+  if (standOk && !standPose) perf.warnings.push(`&stand=${standAt!.x},${standAt!.z} ignored: no safe floor there — the default pose`);
   const groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null }; // (reused: the driver allocates nothing per step)
   const fight = { hits: 0, telegraphs: 0, groundTells: 0, abilitiesUsed: 0, fireZones: 0, bossEngaged: 0, standFallbacks: 0 };
   sim.events.on('hit', () => run.active && fight.hits++);
@@ -296,6 +336,10 @@ void (async () => {
         player.pos.x = pose.x;
         player.pos.y = pose.y;
         player.pos.z = pose.z;
+      } else if (standPose) {
+        player.pos.x = standPose.x;
+        player.pos.y = standPose.y;
+        player.pos.z = standPose.z;
       } else {
         player.pos.x = startPos.x;
         player.pos.z = startPos.z;
