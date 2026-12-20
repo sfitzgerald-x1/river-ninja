@@ -9,7 +9,7 @@ import { expect, it } from 'vitest';
 import type { Action, EnemySpawn } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { scriptedInput } from '../../core/input';
-import { Rng } from '../../core/math';
+import { forwardFromYaw, rightFromYaw, Rng } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { setupReal } from './testkit';
 import { IdleMeter, type IdleEvent } from './idlemeter';
@@ -111,7 +111,14 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
     w.sim.events.on('ambush', (e: B) => { met.add(e.groupId); if (!order.includes(e.groupId)) { order.push(e.groupId); gStart.set(e.groupId, w.sim.time); } });
     const grpOf = new Map((w.phantoms as B[]).map((q) => [q.id, q.groupId]));
     w.sim.events.on('hit', (e: B) => {
-      if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) { const g = grpOf.get(e.attackerId)!; gPips.set(g, (gPips.get(g) ?? 0) + e.damage); hitsLanded++; }
+      if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) {
+        const g = grpOf.get(e.attackerId)!; gPips.set(g, (gPips.get(g) ?? 0) + e.damage); hitsLanded++;
+        if (env.P_HITLOG) {
+          const a = (w.phantoms as B[]).find((q) => q.id === e.attackerId);
+          const n = w.ctx().physics.terrain.normal(p.pos.x, p.pos.z);
+          console.log(`HIT t ${w.sim.time.toFixed(2)} grp ${g} #${e.attackerId} dmg ${e.damage} · him (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)}) slope ${(Math.acos(n.y) * 180 / Math.PI).toFixed(0)}° hp left ${p.hp()} anim ${p.view?.().anim} · attacker dy ${a ? (a.pos.y - p.pos.y).toFixed(2) : '?'} d ${a ? Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z).toFixed(1) : '?'} ${a?.ground ? 'ground-leap' : 'portal'} · awake ${(w.phantoms as B[]).filter((q) => !q.dead && q.awareness() !== 'unaware').map((q) => '#' + q.id).join(' ')}`);
+        }
+      }
     });
     w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) strikesAt++; });
     // (the no-idle measure) his landed hit on a pursuing member is an exchange going on, not an idle group
@@ -138,7 +145,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
     let prog = 0, progAt = 0, stuck = false, lastAtk = -9, lastThrow = -9, side = 1, unstickUntil = -1, lastFoe = -9;
     let route: Vec3[] | null = null, routeAt = -9, lastPos = { ...p.pos }, stillFor = 0, fightSince = -1, unreachSince = -1;
     const hp0 = p.hp();
-    let n = 0;
+    let n = 0, airStill = 0, airAt = { ...p.pos }, unsticks = 0, edgeHolds = 0;
     let lastG: number | null = null;
     for (; n < 60 * 240 && p.alive(); n++) {
       const t = w.sim.time;
@@ -171,6 +178,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
         idleEvents.splice(0),
         `seed ${seed} t ${t.toFixed(2)}: ${pur.map((q) => `#${q.id} ${q.seq} d ${Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z).toFixed(1)} role ${q.role}`).join(' | ')}`,
       );
+      if (env.P_LATE && t > Number(env.P_LATE) && Math.round(t * 60) % 60 === 0 && t < Number(env.P_LATE) + 35) console.log(`LATE t ${t.toFixed(1)} unst ${unsticks} airStill ${airStill.toFixed(1)} prog ${prog}/${endI} him (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)}) ${p.view?.().anim} g ${p.view?.().grounded} · ` + awake.map((q: B) => `#${q.id} ${q.seq}/${q.role} ${q.awareness()} d ${Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z).toFixed(1)} dy ${(q.pos.y - p.pos.y).toFixed(1)} purs ${q.pursuingNow}`).join(' | '));
       // a foe it can fight: awake, present, within 12 m, reachable (height within 2 m); one out of reach gets shurikens
       let foe: B = null, fd = Infinity;
       for (const q of awake) {
@@ -228,7 +236,16 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       if (ri >= 0) {
         rolls.splice(ri, 1);
         side = -side;
-        down.push(side > 0 ? 'right' : 'left', 'forward');
+        // (a fighter does not roll off an edge: a side whose ground 3 m out drops more than 1.2 m is refused; both → back)
+        const dropAt = (sd: number) => {
+          const f = forwardFromYaw(yaw), r = rightFromYaw(yaw), fx = f.x, fz = f.z, rx = r.x, rz = r.z;
+          const dx = (fx + sd * rx) / Math.SQRT2, dz = (fz + sd * rz) / Math.SQRT2;
+          const g = w.ctx().physics.groundHeight(p.pos.x + dx * 3, p.pos.z + dz * 3, p.pos.y + 1.5).y;
+          return p.pos.y - g > 1.2;
+        };
+        if (dropAt(side)) side = -side;
+        if (dropAt(side)) down.push('back');
+        else down.push(side > 0 ? 'right' : 'left', 'forward');
         pressed.push('dodge');
       } else if (foe && reach && fd < 2.3) {
         if (t - lastAtk > 0.3) { pressed.push('attack'); lastAtk = t; }
@@ -245,6 +262,26 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
         if (!foe && !route && t - progAt > 1.5 && t > unstickUntil) unstickUntil = t + 0.6;
         if (t < unstickUntil) { down.push(side > 0 ? 'right' : 'left'); if (Math.round(t * 60) % 20 === 0) pressed.push('jump'); }
         if (t >= unstickUntil && unstickUntil > 0 && t - unstickUntil < 0.05) side = -side;
+      }
+      // (a fighter does not charge a foe off an edge: while fighting, no step forward when the ground 1.5 m ahead drops
+      //  more than 1.2 m — it holds and throws instead)
+      if (foe && p.view?.().grounded && down.includes('forward')) {
+        const f = forwardFromYaw(yaw);
+        const g = w.ctx().physics.groundHeight(p.pos.x + f.x * 1.5, p.pos.z + f.z * 1.5, p.pos.y + 1.5).y;
+        if (p.pos.y - g > 1.2) {
+          for (let k = down.length - 1; k >= 0; k--) if (down[k] === 'forward' || down[k] === 'left' || down[k] === 'right') down.splice(k, 1);
+          if (t - lastThrow > 0.6) { pressed.push('throw'); lastThrow = t; }
+          edgeHolds++;
+        }
+      }
+      // (a fighter stuck in the air on a face — the motor's slide / cling at one point — lets go and pushes off: back + jump)
+      if (!p.view?.().grounded && Math.hypot(p.pos.x - airAt.x, p.pos.y - airAt.y, p.pos.z - airAt.z) < 0.6) airStill += 1 / 60;
+      else { airStill = 0; airAt = { ...p.pos }; }
+      if (airStill > 1.5) {
+        down.length = 0; pressed.length = 0;
+        down.push('back');
+        if (Math.round(airStill * 60) % 30 === 0) pressed.push('jump');
+        if (airStill > 3) { airStill = 0; airAt = { ...p.pos }; unsticks++; }
       }
       w.step(scriptedInput(down, pressed, [], yaw));
     }
