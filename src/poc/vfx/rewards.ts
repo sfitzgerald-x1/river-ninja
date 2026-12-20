@@ -5,6 +5,7 @@
 //       · charge (Fire held at level 2) · finish (the Finish prompt) · end (the victory screen with the best streak)
 //       · board1 (a first clear: one entry, New best) · boardmid (placing 4th of 8) · boardout (a full board, unplaced)
 //  World: burst1 / burst3 (a plain and a level-3 Fire burst in the open) · wall (level 3 with a wall 2 m east)
+//         · returned (a safety return: wedged at 3 m off, put back on safe ground — the short ink swipe, ink where he stood)
 //         · siphon (a kill's ink drawn into the player)
 // Sets <body data-done> once the frame `after` seconds past the events is on screen.
 import * as T from 'three';
@@ -36,7 +37,7 @@ const view = (id: number, kind: CharacterView['kind'], x: number, z: number, yaw
 } as CharacterView);
 const player = view(1, 'player', 0, -6, Math.PI);
 const views = [player];
-const world = mode.startsWith('burst') || mode === 'wall' || mode === 'siphon';
+const world = mode.startsWith('burst') || mode === 'wall' || mode === 'siphon' || mode === 'returned';
 if (world) { camera.position.set(0, 7.5, -1); camera.lookAt(0, 0, -10); }
 else { camera.position.set(0, 2.5, 2); camera.lookAt(0, 1, -6); }
 camera.updateMatrixWorld();
@@ -103,6 +104,10 @@ const step = (dt: number) => {
     hv.run = { state: 'won', time: 1385.42, kills: 61, bosses: 4, rank: null, deaths: 0,
       result: { time: 1385.42, kills: 61, bosses: 4, completed: true, at: 0, deaths: 0 } };
     hv.streak = { count: 0, tier: 0, best: 14 };
+  } else if (mode === 'returned') {
+    player.pos = v3(3.5, 0, -11); step(0.3); // wedged where he was
+    player.pos = v3(0, 0, -8);
+    bus.emit('playerReturned', { pos: v3(0, 0, -8), reason: 'unstuck' });
   } else if (mode === 'siphon') {
     views.push(view(5, 'ninja', 3.5, -11, 0));
     bus.emit('inkSpill', { pos: v3(3.5, 0, -11), tier: 2, fire: 1.5, phase: 0.5, berserk: 3 });
