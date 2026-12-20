@@ -192,6 +192,9 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     // a top is not landed on from BELOW it: a launch inside a solid's footprint, under its underside, cannot reach its
     // top (the survey's other false way out: a jump from the hall's beams onto its own roof slab, through the ceiling)
     if (v.solid && u.y + 0.1 < v.solid.box.min.y && u.x > v.solid.box.min.x - 0.3 && u.x < v.solid.box.max.x + 0.3 && u.z > v.solid.box.min.z - 0.3 && u.z < v.solid.box.max.z + 0.3) return false;
+    // nor is a point UNDER the solid stood on reached by dropping through it (its mirror: the arc test skips the take-off
+    // solid, so a jump off a hall's roof slab came down on its floor, through the slab — the HEAD 3 closure's false way in)
+    if (u.solid && v.y + 0.1 < u.solid.box.min.y && v.x > u.solid.box.min.x + 0.3 && v.x < u.solid.box.max.x - 0.3 && v.z > u.solid.box.min.z + 0.3 && v.z < u.solid.box.max.z - 0.3) return false;
     let ceil = u.y + maxUp;
     const d = Math.hypot(v.x - u.x, v.z - u.z);
     const n = Math.max(1, Math.ceil(d / 0.25));

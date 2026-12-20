@@ -29,14 +29,12 @@ describe('the thin journey (preview)', () => {
       expect(declared.filter((id) => !have.has(id))).toEqual([]);
     });
   for (const seed of [1, 2, 3])
-    it(`seed ${seed}: leg 1 valid, legs 2–4 clean, the Empress and the Ronin live, nothing past the Shogun's closed hall, a preview`, T, () => {
+    it(`seed ${seed}: leg 1 valid, legs 2–4 clean, all four bosses live (the Shogun's hall the run's end), a preview`, T, () => {
       const l = buildJourney(seed);
       const phys = new PhysicsWorld(l);
       expect(l.name).toBe(JOURNEY_NAME);
       expect((l as Level & { preview?: boolean }).preview).toBe(true);
       expect(l.forts.map((f) => f.id)).toEqual([1, 2, 3, 4]);
-      // the Shogun's hall: a SEAL-ONLY FORT too (the skeleton: leg 4 and his temple stand to look at, nothing of him spawned)
-      expect(l.forts.find((f) => f.id === 4)!.bossSpawnId).toBe(-1);
       // the Ronin's court LIVE (HEAD 2): his boss, his door (`gate`, shut on engagement) and his barrier (`wards`), his exit seal
       const f3 = l.forts.find((f) => f.id === 3)!;
       expect(l.spawns.enemies.find((e) => e.id === f3.bossSpawnId)?.boss).toBe('hollowRonin');
@@ -52,14 +50,14 @@ describe('the thin journey (preview)', () => {
       expect(o.stages.every((q) => q.reached === null)).toBe(true);
       const P = JOURNEY_PARTS.get(l)!;
       expect(journeyProblems(l, P.legs[0], P.ctx)).toEqual([]);
-      // legs 3 and 4 stand built and LIVE (both short of the first closed arena, the Shogun's hall)
+      // legs 3 and 4 stand built and LIVE
       expect(journeyProblems(l, P.legs[1], P.ctx)).toEqual([]);
       expect(journeyProblems(l, P.legs[2], P.ctx)).toEqual([]);
-      // the Shogun's closed hall: its door shut (seal[0]: the captain's chapter end), nothing alive beyond it; three bosses
-      expect(f4.bossSpawnId).toBe(-1);
-      const gate = { box: f4.seal![0] };
-      expect(l.spawns.enemies.filter((e) => e.pos.z > gate.box.min.z)).toEqual([]);
-      expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin']);
+      // the Shogun's hall LIVE (HEAD 3): his boss, his doors (`gate`, shut on engagement); no seal — he is the last
+      expect(l.spawns.enemies.find((e) => e.id === f4.bossSpawnId)?.boss).toBe('shogun');
+      expect(f4.gate).toBeTruthy();
+      expect(f4.seal ?? []).toEqual([]);
+      expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
       // the checkpoints in route order: ids 1 … n, mine first (south of the cut)
       expect(l.checkpoints.map((c) => c.id)).toEqual(l.checkpoints.map((_, i) => i + 1));
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
