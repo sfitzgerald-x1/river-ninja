@@ -38,6 +38,9 @@ export const R = EMPRESS.radius;
 export const H = EMPRESS.height;
 
 /** Empress timings / geometry not in the shared table. */
+/** R3: the player's poses that are NOT an attack (moving, traversing, a dodge, hurt, down, Berserk's flourish): every other
+ *  pose of his counts as attacking for her window's counter (by family: a new attack pose counts by default). */
+const NOT_ATTACKING: ReadonlySet<string> = new Set(['idle', 'walk', 'run', 'sprint', 'skid', 'jump', 'doubleJump', 'fall', 'land', 'crouch', 'sit', 'standUp', 'sneak', 'slide', 'wallRun', 'wallRunUp', 'wallSlide', 'wallJump', 'wallCling', 'climb', 'ledgeHang', 'mantle', 'shimmy', 'vault', 'waterSkim', 'swim', 'dodge', 'airDash', 'hurt', 'stagger', 'dead', 'knockdown', 'getUp', 'berserk', 'suspicious', 'alerted', 'launched', 'assassinated', 'finished']);
 export const EMPRESS_AI = {
   dashSub: 0.2, // m sub-steps of a dash (each checked)
   hopRange: 9, // m: a pillar top within this horizontal distance can be hopped onto
@@ -94,7 +97,7 @@ export const EMPRESS_AI = {
    *  landed) she is on the ground, still and reachable for TUNE.punishWindow s: no dash, hop, levitation or walking. Her
    *  two-cut may still answer a player standing within its reach in front of her who is NOT attacking, after cutAfter ×
    *  the window. */
-  punish: { cutAfter: 0.5, frontDeg: 70 },
+  punish: { cutAfter: 0.5, frontDeg: 70, attackGrace: 0.25 },
   respawnJump: 6,
   leashTime: 1.0, // s: LEASH-ENGAGE (the lead's L3) — he outside her fight area this long, continuously, and her leash lets go
   firePathCell: 0.5, // m cells of the fire-path admission (validated edges, player-wide: firepath.ts)
@@ -304,6 +307,8 @@ export class EmpressActor implements BossActor {
   /** EMPRESS-FAIR: her tells' ids (unique for the run) and the warnings still live (tellId → the time its danger starts) */
   private tellSeq = 0;
   private readonly liveTells = new Map<number, number>();
+  /** (tests) every settlement, in order */
+  readonly tellLog: { id: number; how: 'lit' | 'cancel' | 'lit twice' }[] = [];
   private nextMeteorAt = -Infinity;
   /** METEOR: the struck footprint while it burns, and each body's time on it. */
   private burningTop: { box: Box3; until: number } | null = null;
@@ -415,7 +420,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { sensedTicks: 0, lostStillMax: 0, idleMax: 0, idleAnswers: 0, senseRings: 0, senseRingHits: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
+  readonly stats = { tellsDelivered: 0, tellsCancelled: 0, tellsDouble: 0, sensedTicks: 0, lostStillMax: 0, idleMax: 0, idleAnswers: 0, senseRings: 0, senseRingHits: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -807,6 +812,7 @@ export class EmpressActor implements BossActor {
     if (!this.dead) reg.set(this.id, this);
   }
   private idleStillT = 0;
+  private lastPlayerAttackT = -Infinity;
   private lastSeenT = -Infinity;
   private adopted = false;
   /**
@@ -1011,6 +1017,7 @@ export class EmpressActor implements BossActor {
     this.silenced = true;
     // EMPRESS-FAIR: his death — every warning of hers still live will not reach its danger
     for (const id of [...this.liveTells.keys()]) this.cancelTell(ctx, id);
+    this.meteor = null; // its mark was cancelled: the strike is called off (no impact, no second settlement)
     this.pendingRelease = null;
     this.castQueue = [];
     this.effects.length = 0;
@@ -2075,9 +2082,20 @@ export class EmpressActor implements BossActor {
   }
 
   /** R3: the player is attacking (a swipe, a charge, a throw): her window's two-cut does not answer him then. */
+  /**
+   * R3: is the player ATTACKING — any of his attack states, by FAMILY, not a list of names: every pose that is not
+   * moving, traversing, defending (a dodge), hurt or down counts (every swing and its recovery, the charge's hold and
+   * release, the heavy, the wide slash, a throw, a cast, a dive, a finisher…), so a new attack counts by default; plus a
+   * grace of attackGrace s after the last such tick (a combo's gap is not him stopping). Her window's counter answers only
+   * a player who has STOPPED attacking.
+   */
   private playerAttacking(ctx: SimContext): boolean {
+    return ctx.time - this.lastPlayerAttackT <= EMPRESS_AI.punish.attackGrace + 1e-9;
+  }
+  /** (every step) note the player's attack state from his view */
+  private notePlayerAttack(ctx: SimContext): void {
     const v = (ctx.player as unknown as { view?: () => { anim?: string } } | null)?.view?.();
-    return !!v && (v.anim === 'swipe' || v.anim === 'chargeWindup' || v.anim === 'chargeSpin' || v.anim === 'throw');
+    if (v?.anim && !NOT_ATTACKING.has(v.anim)) this.lastPlayerAttackT = ctx.time;
   }
 
   /** R3: open the window once the waited-on attack has resolved. */
@@ -2103,6 +2121,7 @@ export class EmpressActor implements BossActor {
   // ---------------------------------------------------------------- the engaged loop
   private lostStillT = 0;
   private behave(ctx: SimContext): void {
+    this.notePlayerAttack(ctx);
     // (a meter: the longest she stands still, engaged, not knowing where he is — the stall the sense rule answers within 6 m)
     if (!this.perceived && Math.hypot(this.vel.x, this.vel.z) < 0.2) {
       this.lostStillT += ctx.dt;
@@ -2348,7 +2367,7 @@ export class EmpressActor implements BossActor {
     const tellId = this.newTell(ctx, METEOR.warn);
     this.meteor = { box, a, impactAt: ctx.time + METEOR.warn, tellId };
     this.stats.meteors++;
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn, dangerStart: METEOR.warn, tellId }); // (EMPRESS-FAIR: its impact is its danger start; the impact itself is full height)
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn, dangerStart: METEOR.warn, hurtHeight: EMPRESS_AI.hurtHeight, tellId }); // (EMPRESS-FAIR: its impact is its danger start and is full height (2 m over the top, its own rule); `hurtHeight` is the BURN's: low fire on the struck top's surface)
   }
   private meteorImpact(ctx: SimContext): void {
     const m = this.meteor!;
@@ -3149,9 +3168,11 @@ export class EmpressActor implements BossActor {
       if (e.kind === 'line') {
         if (!e.lit && ctx.time + 1e-9 >= e.lightAt) {
           e.lit = true;
-          this.litTell(e.tellId);
           drop(e);
-          this.lightLine(ctx, e);
+          // settled by what happened: lit (admitted) → delivered; refused at ignition (a wall closed, saturated fire, no
+          // way out for him) → cancelled on this tick
+          if (this.lightLine(ctx, e)) this.litTell(e.tellId);
+          else this.cancelTell(ctx, e.tellId);
         }
         continue;
       }
@@ -3234,13 +3255,13 @@ export class EmpressActor implements BossActor {
     return last;
   }
 
-  private lightLine(ctx: SimContext, e: LineEffect): void {
+  private lightLine(ctx: SimContext, e: LineEffect): boolean {
     // E7: re-clipped at ignition from where it was cast through, against the solids as they are NOW (a wall that closed
     // after the tell shelters whoever stands behind it: no hit, no patch beyond it)
     if (e.origin) {
       if (!ctx.physics.isFree({ min: { x: e.origin.x - 0.05, y: e.origin.y + 0.25, z: e.origin.z - 0.05 }, max: { x: e.origin.x + 0.05, y: e.origin.y + 1.2, z: e.origin.z + 0.05 } })) {
         this.stats.refusedIgnitions++;
-        return;
+        return false;
       }
       e.a = this.clipFrom(ctx, e.origin, e.a);
       e.b = this.clipFrom(ctx, e.origin, e.b);
@@ -3259,7 +3280,7 @@ export class EmpressActor implements BossActor {
     const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
     if (!discs.length || (P && !this.admitFire(ctx, discs, P, false))) {
       this.stats.refusedIgnitions++;
-      return;
+      return false;
     }
     // 1 pip to anyone on it at this instant (not in water, not jumping over it); E10: a snapshot, and nothing more of it
     // once a delivery silences her (his death)
@@ -3275,9 +3296,10 @@ export class EmpressActor implements BossActor {
       const from = { x: n.x, y: ctx.physics.groundHeight(n.x, n.z, e.a.y + 1).y + 1.0, z: n.z };
       if (!ctx.physics.lineOfSight(from, { x: feet.x, y: feet.y + 1.0, z: feet.z })) continue;
       deliverHit(ctx, a, makeHit({ id: this.id, pos: feet }, a, { kind: 'enemyFire', damage: EMPRESS.line.damage, knockback: 2, from: { x: feet.x + 0.01, y: feet.y, z: feet.z } }));
-      if (this.silenced) return;
+      if (this.silenced) return true; // (lit: a delivery silenced her mid-way)
     }
     for (const d of discs) this.ignite(ctx, d.pos, d.r, 'line');
+    return true;
   }
 
   // ---------------------------------------------------------------- melee: the two-cut
@@ -3500,17 +3522,33 @@ export class EmpressActor implements BossActor {
     this.liveTells.set(id, ctx.time + dangerStart);
     return id;
   }
-  /** The tell reached its danger (it lit): no longer cancellable. */
+  /**
+   * EMPRESS-FAIR: EVERY published tell is SETTLED EXACTLY ONCE, by its state, never by the clock: `litTell` — its danger
+   * was DELIVERED (called from the one place each shape actually lights, AFTER its admission) — or `cancelTell`
+   * (`groundTellCancel`: every other way a tell stops existing — a break, a refusal at release or at ignition, her reset,
+   * death or disengage, his death, a called-off meteor). A cancel on (or after) the ignition tick is legal when nothing
+   * was delivered (the contract, #409). A second settlement of the same tell is a fault, counted (stats.tellsDouble).
+   */
   private litTell(id: number | undefined): void {
-    if (id !== undefined) this.liveTells.delete(id);
+    if (id === undefined) return;
+    if (!this.liveTells.delete(id)) {
+      this.stats.tellsDouble++;
+      this.tellLog.push({ id, how: 'lit twice' });
+      return;
+    }
+    this.stats.tellsDelivered++;
+    this.tellLog.push({ id, how: 'lit' });
   }
-  /** EMPRESS-FAIR: a warning that will not reach its danger — `groundTellCancel`, once, strictly before its danger starts. */
   private cancelTell(ctx: SimContext, id: number | undefined): void {
     if (id === undefined) return;
-    const at = this.liveTells.get(id);
-    if (at === undefined) return;
-    this.liveTells.delete(id);
-    if (ctx.time < at - 1e-9) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: id });
+    if (!this.liveTells.delete(id)) return; // already settled (a clear-all after a cancel): nothing to say twice
+    this.stats.tellsCancelled++;
+    this.tellLog.push({ id, how: 'cancel' });
+    ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: id });
+  }
+  /** (tests / bench) her tells published, delivered, cancelled, still live; settled twice */
+  tellBook(): { published: number; delivered: number; cancelled: number; live: number; double: number } {
+    return { published: this.tellSeq, delivered: this.stats.tellsDelivered, cancelled: this.stats.tellsCancelled, live: this.liveTells.size, double: this.stats.tellsDouble };
   }
 
   // ---------------------------------------------------------------- squad slash spacing (every landing reserved)

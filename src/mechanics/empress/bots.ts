@@ -68,6 +68,8 @@ export interface FightResult {
   safeAsk: { asked: number; found: number };
   /** her longest stretch in her move state while she saw him (started nothing, outside a punish window), s */
   idleMax: number;
+  /** her tells: published / delivered / cancelled / still live at the fight's end / settled twice (null: no book) */
+  tells: { published: number; delivered: number; cancelled: number; live: number; double: number } | null;
   /** burn ticks by the pattern that lit the patch; seconds he stood in fire with no unburnt spot within 4 m (and with her ring lit) */
   burnBy: Record<string, number>;
   noWayOut: number;
@@ -1132,6 +1134,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     fireX,
     safeAsk,
     idleMax: (E.stats as { idleMax?: number }).idleMax ?? 0,
+    tells: (E as unknown as { tellBook?: () => { published: number; delivered: number; cancelled: number; live: number; double: number } }).tellBook?.() ?? null,
     burnBy,
     noWayOut: noWayOut * DT,
     noWayOutRing: noWayOutRing * DT,
