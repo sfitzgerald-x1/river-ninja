@@ -19,18 +19,24 @@ import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { atDoor, chapterEnd } from './chapter';
+import { loadLevel } from './prebuiltLevel';
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
+/** Prebuilt level assets by level id (vite.config.ts prebuiltLevels; absent in the dev server and tests). */
+declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
+const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
-import { debugAllowed, gatedParams } from './debugGate';
+import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
 await bootStage('shaping the valley…', BOOT.level);
-const level = components.buildLevel();
+// the prebuilt default level when the build shipped one (prebuiltLevel.ts), else built here as before
+const { level, source: levelSource } = await loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
+Object.assign(window, { __rnLevelSource: levelSource, __rnLevelAt: performance.now() }); // load diagnostics (perf, tests)
 // the end of this build's route, if a later arena stands closed (chapter.ts); read BEFORE a debug start removes bosses
 const chapter = chapterEnd(level);
 const sim = new Sim(level);
