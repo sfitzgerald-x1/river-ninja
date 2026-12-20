@@ -170,11 +170,12 @@ export class GateController {
       const pl = this.player();
       const playerCaused =
         pl !== null && !this.otherOnLine(pl, this.lineBoxes(f)) && (this.overlapsAny(pl.bounds(), this.lineBoxes(f)) || !this.playerInside(f));
-      if (playerCaused && this.nudged.has(id)) continue;
-      // blocked at the end of the swing: swing back open and keep waiting (never solid on anyone or across the camera).
-      // If the player alone aborted it (back on the line, or rolled back out), the door-line rule engages from now on:
-      // no hold for his next touch of the line, and the next swing holds at its end for him
-      if (playerCaused) this.nudged.add(id);
+      // blocked at the end of the swing only by the player: the door-line rule engages. If he is ON the line, the
+      // leaves hold at the end of their swing (not solid) while he is nudged off, and seal on the first step he is clear.
+      if (playerCaused) this.nudged.add(id); // the door-line rule engages: no hold for his next touch of the line
+      if (playerCaused && pl && this.overlapsAny(pl.bounds(), this.lineBoxes(f))) continue; // ON the line: hold (he is nudged off at once)
+      // he is OUTSIDE (rolled or stepped back out): swing back open — a visually shut door must never be passable
+      // blocked at the end of the swing by anyone else (an enemy, the camera): swing back open and keep waiting
       this.phases.set(id, { kind: 'wait', since: phase.since });
       this.sim.events.emit('gate', { fortId: id, closed: false });
     }
