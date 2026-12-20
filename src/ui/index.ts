@@ -259,6 +259,8 @@ export class InkHud implements Hud {
     this.endFight(id);
   }
   private clearFight() { this.pendingEnd = -1; this.endedId = -1; this.lastBossFor = -1; }
+  /** From the player's death until the shrine resume (or a new run): no boss bar at all, even a live one. */
+  private deathBeat = false;
   /** Death, the shrine resume, a run's start or end: every encounter ends at once, with no hold and no resume. */
   private endAllFights() {
     const pending = this.pendingEnd;
@@ -296,7 +298,8 @@ export class InkHud implements Hud {
     this.portals.clear(); this.lockTarget = null;
   }
 
-  /** `simTime` (optional): the sim clock (the game's `sim.time`), so a boss's held disengage pauses with the game. */
+  /** `simTime` (optional): the game's event clock, the SAME function the VFX gets (`sim.time + stepDt`): a boss's held
+   *  disengage is stamped and measured on it, so it pauses with the game and the bar and the effects end together. */
   attach(bus: EventBus<GameEvents>, simTime?: () => number) {
     this.simTime = simTime;
     this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear();
@@ -306,8 +309,11 @@ export class InkHud implements Hud {
       ...this.cues.attach(bus),
       ...this.card.attach(bus),
       bus.on('bossEngaged', e => {
-        // The same boss again while its disengage is held: the fight never ended.
-        if (this.pendingEnd === e.enemyId) { this.pendingEnd = -1; return; }
+        // A hold that ran out before this event (between renders) has ended first: it is not cancelled.
+        this.settleEnd();
+        // The same boss again while its disengage is held: the fight never ended, but the boss may have started over
+        // without saying so (the Ronin resets to Phase I silently): its phase starts again from 1.
+        if (this.pendingEnd === e.enemyId) { this.pendingEnd = -1; this.phase = 1; this.phaseTime = 0; return; }
         // Another boss while one's disengage is held: that fight ends now (its portals, its card).
         if (this.pendingEnd >= 0) { const old = this.pendingEnd; this.pendingEnd = -1; this.endFight(old); }
         // The same boss again soon after an end resumes the fight: only the intro card is skipped; the phase starts
@@ -337,11 +343,11 @@ export class InkHud implements Hud {
       bus.on('abilityLocked', e => this.run.locked(e.id)),
       bus.on('abilityDenied', e => { this.run.denied(e.ability); flashDenied(ABILITY_ORDER.indexOf(e.ability)); }),
       bus.on('runStart', () => {
-        this.endAllFights(); this.portals.clear(); this.lockTarget = null;
+        this.endAllFights(); this.deathBeat = false; this.portals.clear(); this.lockTarget = null;
         this.run.clear(); this.rewards.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
       bus.on('runEnd', () => { this.endAllFights(); this.portals.clear(); this.lockTarget = null; }),
-      bus.on('playerDied', () => this.endAllFights()),
+      bus.on('playerDied', () => { this.endAllFights(); this.deathBeat = true; }),
       bus.on('playerDamaged', e => {
         this.danger.damaged();
         this.pair = e.amount === 2 && e.hp > 0 ? 1 : 0;
@@ -354,7 +360,7 @@ export class InkHud implements Hud {
       bus.on('heal', e => this.rewards.heal(e, this.view)),
       bus.on('inkSpill', e => this.run.spill(e)),
       bus.on('playerRespawn', () => {
-        this.endAllFights(); this.portals.clear(); this.lockTarget = null;
+        this.endAllFights(); this.deathBeat = false; this.portals.clear(); this.lockTarget = null;
         this.flash = this.pair = this.focus = this.conceal = 0;
       }),
     ];
@@ -474,7 +480,10 @@ export class InkHud implements Hud {
         fireMark(c, p.x, p.y, clamp((time - this.fireSince) / 0.18, 0, 1), height);
       }
     } else this.fireSince = -1;
-    const boss = v.boss ?? (this.pendingEnd >= 0 && this.lastBossFor === this.pendingEnd ? this.lastBoss : null);
+    // No bar through the death beat, even if the game's view still carries the boss (a lethal hit landing after the boss
+    // updated in the same step).
+    const boss = this.deathBeat || v.dead ? null
+      : v.boss ?? (this.pendingEnd >= 0 && this.lastBossFor === this.pendingEnd ? this.lastBoss : null);
     if (boss) bossBar(c, width, height, boss, this.phase, this.phaseTime, this.crack, v.mouseLocked === undefined);
     // Touch has its own contextual prompts. Desktop lessons can still be queued (or inferred from abilities).
     if (!this.run.touch) drawCues(c, width, height, this.cues, v);

@@ -160,3 +160,49 @@ it('hands off to another boss: the held fight ends (its card, its portals), and 
   const held = (hud as unknown as { lastBoss: NonNullable<HudView['boss']> }).lastBoss;
   expect(held.name).toBe(NAME); expect(held.id).toBe('dragonEmpress'); expect(held.stage).toBeUndefined();
 });
+
+it('any re-engage starts the phase over (the Ronin resets to Phase I without announcing it): his next Phase II shows', () => {
+  for (const gap of [0.4, DISENGAGE_HOLD + 0.2]) { // inside the hold, and a resume after it
+    const { bus, play } = rig();
+    bus.emit('bossEngaged', engage); play(4, empress);
+    bus.emit('bossPhase', { ...off, phase: 2 }); expect(play(0.3, empress).phase).toEqual(['Phase II']);
+    play(1.5, empress);
+    bus.emit('bossDisengaged', off); play(gap, null);
+    bus.emit('bossEngaged', engage); // no Phase I event
+    play(0.5, empress);
+    bus.emit('bossPhase', { ...off, phase: 2 });
+    expect(play(0.3, empress).phase).toEqual(['Phase II']);
+  }
+});
+
+it('one deadline: the bar clears at the instant stamped + DISENGAGE_HOLD on the event clock the VFX shares', () => {
+  const step = 1 / 60;
+  let sim = 10;
+  const { bus, play } = rig(() => sim + step);
+  bus.emit('bossEngaged', engage); play(0.3, empress);
+  bus.emit('bossDisengaged', off); // stamped 10 + step
+  sim = 11 - 1e-6; expect(play(0.1, null).bar).toBe(1);
+  sim = 11 + 1e-6; expect(play(0.1, null).bar).toBe(0);
+});
+
+it('a re-engage after the hold ran out (before the next render) does not cancel it: the old fight ends first', () => {
+  let sim = 10;
+  const { hud, bus, intro, play } = rig(() => sim);
+  const ended = vi.spyOn((hud as unknown as { portals: { end: (id: number) => void } }).portals, 'end');
+  bus.emit('bossEngaged', engage); play(0.3, empress);
+  bus.emit('bossDisengaged', off);
+  sim = 10 + DISENGAGE_HOLD + 0.05; // no render between
+  bus.emit('bossEngaged', engage);
+  expect(ended).toHaveBeenCalledWith(7); // the held fight ended…
+  expect(intro).toHaveBeenCalledTimes(1); // …and this one resumed it (inside the window): no new card
+});
+
+it('draws no bar on the death frame, even when the game view still carries the boss; again after the shrine resume', () => {
+  const { bus, play } = rig();
+  bus.emit('bossEngaged', engage); expect(play(0.3, empress).bar).toBe(3);
+  bus.emit('playerDied', { pos: { x: 0, y: 0, z: 0 } });
+  expect(play(0.3, empress).bar).toBe(0); // the lethal hit landed after the boss updated: her view is still there
+  bus.emit('playerRespawn', { pos: { x: 0, y: 0, z: 0 } });
+  bus.emit('bossEngaged', engage);
+  expect(play(0.2, empress).bar).toBe(2);
+});
