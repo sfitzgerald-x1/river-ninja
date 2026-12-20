@@ -322,7 +322,19 @@ export interface EnemySpawn {
    *    it stays passive and assassinable while the player remains within 3 m, and a road trigger does not spring it; it
    *    joins the ambush only if the player attacks something else or moves away.
    *  Absent = a normal spawn. */
-  ambush?: { at: Vec3; radius: number };
+  ambush?: {
+    at: Vec3;
+    radius: number;
+    /** PURSUIT (the white assassins): once sprung the group does not let go at a distance from `at`; it follows the
+     *  player by its own portal sequences until he is inside a fort's seal box or gate box, inside a shrine's clear
+     *  ground, outside `pursuePath`'s corridor for 3 s (cumulative over the last 10 s), or 10 s with no appear point near
+     *  him (deep water), or a kill volume / hazard return; then it goes home and re-arms (health kept). While one
+     *  pursuing group is awake, another group's ROAD trigger is held. Absent / false = today's leashed ambush. */
+    pursue?: boolean;
+    /** The `LevelPath.id` the pursuit follows: its corridor (a fixed width either side of the centre line, the AI's
+     *  number) bounds the chase, and its points place the sprint-ahead opener on the bends. Required when `pursue`. */
+    pursuePath?: string;
+  };
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
