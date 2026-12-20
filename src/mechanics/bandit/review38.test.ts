@@ -9,7 +9,7 @@ import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { buildAscent } from '../../world/ascent';
-import { stealthOf } from '../shared/perception';
+import { IdleMeter } from './bots';
 import { KING_AI } from './king';
 import { at, setupReal } from './kingkit';
 
@@ -30,34 +30,51 @@ const standable = (x: number, z: number) => {
 const IN_U = { x: -7.9, z: -4.14 };
 const U_MID = { x: -6.3, z: -5.4 };
 
-/** He stands inside the U; the player stands still at `spot` (kept alive). Over `secs`: his longest idle stretch (in his
- *  approach / hold, nothing started, < 0.5 m/s, the player alive and visible) and when his first attack started. */
-function standOff(spot: { x: number; z: number }, secs = 15) {
-  const ksp = { ...lv0.spawns.enemies.find((e) => e.id === 900)!, pos: floor(IN_U.x, IN_U.z), yaw: 0 };
-  const w = setupReal([ksp], floor(spot.x, spot.z), buildAscent(1), 0, { autoRespawn: false, check: false, henchmen: false });
+/** He stands at `kAt` (inside the U by default); the player stands still at `spot` (kept alive). Over `secs`: his idle
+ *  (the bench's IdleMeter: no laned strike started and his route distance not closed by 0.5 m/s — with and without a
+ *  detour in progress), when his first attack started, the first laned strike's tell (asked vs held), his wall stuns. */
+function standOff(spot: { x: number; z: number }, secs = 15, kAt = IN_U, world = false) {
+  const pt = (q: { x: number; z: number }) => (world ? at(q.x, phys0.groundHeight(q.x, q.z, fort.courtyard.min.y + 2).y + 0.02, q.z) : floor(q.x, q.z));
+  const ksp = { ...lv0.spawns.enemies.find((e) => e.id === 900)!, pos: pt(kAt), yaw: 0 };
+  const w = setupReal([ksp], pt(spot), buildAscent(1), 0, { autoRespawn: false, check: false, henchmen: false });
   const k = w.king();
   w.step();
   k.notice(w.ctx(), w.player.pos, 'hit');
-  let run = 0;
-  let longest = 0;
+  const meter = new IdleMeter(w, k);
   let first = -1;
+  let laned: { t: number; asked: number; held: number } | null = null;
+  let lanedState = '';
+  let lanedDone = false;
+  let firstLane = -1;
+  w.sim.events.on('enemyTelegraph', (e) => {
+    if (e.enemyId !== k.id || laned) return;
+    const lane = w.sim.physics.lineOfSight({ ...k.pos, y: k.pos.y + 2.3 }, { ...w.player.pos, y: w.player.pos.y + 1.1 });
+    if (lane) laned = { t: w.sim.time, asked: e.duration, held: 0 };
+  });
   for (let i = 0; i < secs * 60; i++) {
     w.player.health.hp = w.player.health.max;
     w.step(scriptedInput([]));
+    meter.update();
     const st = k.currentState();
     if (first < 0 && st !== 'approach' && st !== 'hold' && st !== 'dormant' && st !== 'return') first = (i + 1) * FIXED_DT;
-    const idle = k.bossInfo().engaged && w.player.alive() && !stealthOf(w.player).untargetable && !k.cannotReach() && (st === 'approach' || st === 'hold') && Math.hypot(k.vel.x, k.vel.z) < 0.5;
-    run = idle ? run + 1 : 0;
-    longest = Math.max(longest, run);
+    if (firstLane < 0 && w.sim.physics.lineOfSight({ ...k.pos, y: k.pos.y + 2.3 }, { ...w.player.pos, y: w.player.pos.y + 1.1 })) firstLane = (i + 1) * FIXED_DT;
+    const L = laned as { t: number; asked: number; held: number } | null;
+    if (L && !lanedState) lanedState = st;
+    if (L && !lanedDone) {
+      if (st === lanedState && (st === 'tell' || st === 'retell')) L.held += FIXED_DT;
+      else lanedDone = true;
+    }
   }
-  return { longest: longest * FIXED_DT, first, detours: k.campDetours };
+  meter.close();
+  return { longest: meter.longest, longestDetour: meter.longestDetour, first, firstLane, laned: laned as { t: number; asked: number; held: number } | null, detours: k.campDetours, stuns: k.wallStunCount };
 }
 
 describe('the King never idles at an engaged player in his camp (review38)', () => {
   it("seed 6's spot: he inside the hall's U, the player 7.8 m north of its north face", () => {
     const r = standOff({ x: -6.84, z: 3.56 });
-    console.log(`[review38] seed 6's spot: longest idle ${r.longest.toFixed(2)} s, first attack at ${r.first.toFixed(2)} s, fallbacks ${r.detours}`);
+    console.log(`[review38] seed 6's spot: idle ${r.longest.toFixed(2)} s (in a detour ${r.longestDetour.toFixed(2)} s), first attack at ${r.first.toFixed(2)} s, fallbacks ${r.detours}`);
     expect(r.longest).toBeLessThanOrEqual(3.0);
+    expect(r.longestDetour).toBeLessThanOrEqual(8.0);
     expect(r.first).toBeGreaterThan(0);
   });
 
@@ -90,12 +107,49 @@ describe('the King never idles at an engaged player in his camp (review38)', () 
     let worst = 0;
     for (const [n, q] of spots) {
       const r = standOff(q);
-      rows.push(`${n} (${q.x.toFixed(1)}, ${q.z.toFixed(1)}): idle ${r.longest.toFixed(2)} s, first attack ${r.first.toFixed(2)} s, fallbacks ${r.detours}`);
+      rows.push(`${n} (${q.x.toFixed(1)}, ${q.z.toFixed(1)}): idle ${r.longest.toFixed(2)} s / in a detour ${r.longestDetour.toFixed(2)} s, first attack ${r.first.toFixed(2)} s, fallbacks ${r.detours}, wall stuns ${r.stuns}`);
       worst = Math.max(worst, r.longest);
       expect(r.longest, n).toBeLessThanOrEqual(3.0);
+      expect(r.longestDetour, n).toBeLessThanOrEqual(8.0);
       expect(r.first, n).toBeGreaterThan(0);
     }
     console.log(`[review38] ${spots.length} spots, worst idle ${worst.toFixed(2)} s:\n  ${rows.join('\n  ')}`);
+  });
+
+  // the reviewer's WEST-WALL cases (authored world X / Z): his detour found a 13-waypoint route, but he left it to charge
+  // the wall, stunned himself, and again, for 90 s. Now the detour has priority over a strike with no clear lane.
+  it.each([
+    [-9.85, -145.4],
+    [-11.8, -144.1],
+    [-13.82, -146.6],
+  ])("the west wall: he at (-7.65, -144.65), the player at (%s, %s): a clear lane within 8 s, a laned strike with its full tell, 0 self-stuns", (x, z) => {
+    const r = standOff({ x, z }, 30, { x: -7.65, z: -144.65 }, true);
+    console.log(`[review38] west wall (${x}, ${z}): lane at ${r.firstLane.toFixed(2)} s, first laned strike at ${r.laned ? r.laned.t.toFixed(2) : '-'} s (tell ${r.laned ? r.laned.asked.toFixed(2) : '-'} s asked, ${r.laned ? r.laned.held.toFixed(2) : '-'} s held), wall stuns ${r.stuns}, fallbacks ${r.detours}, idle ${r.longest.toFixed(2)} / ${r.longestDetour.toFixed(2)} s`);
+    expect(r.firstLane).toBeGreaterThan(0);
+    expect(r.firstLane).toBeLessThanOrEqual(8.0);
+    expect(r.laned).not.toBeNull();
+    expect(r.laned!.held).toBeGreaterThanOrEqual(r.laned!.asked - 2 * FIXED_DT);
+    expect(r.stuns).toBe(0);
+    expect(r.longestDetour).toBeLessThanOrEqual(8.0);
+  });
+
+  it('open-court controls: a player standing in the open, and one circling him at 6–8 m — no detour', () => {
+    const stand = standOff({ x: 6, z: 0 }, 20, { x: 0, z: 0 });
+    // circling: the player walks a 7 m circle round the court's centre
+    const ksp = { ...lv0.spawns.enemies.find((e) => e.id === 900)!, pos: floor(0, 0), yaw: 0 };
+    const w = setupReal([ksp], floor(7, 0), buildAscent(1), 0, { autoRespawn: false, check: false, henchmen: false });
+    const k = w.king();
+    w.step();
+    k.notice(w.ctx(), w.player.pos, 'hit');
+    for (let i = 0; i < 20 * 60; i++) {
+      w.player.health.hp = w.player.health.max;
+      const p = w.player.pos;
+      const ang = Math.atan2(p.x - C.x, p.z - C.z) + Math.PI / 2;
+      w.step(scriptedInput(['forward'], [], [], ang));
+    }
+    console.log(`[review38] open court: standing — fallbacks ${stand.detours}, idle ${stand.longest.toFixed(2)} s; circling — fallbacks ${k.campDetours}`);
+    expect(stand.detours).toBe(0);
+    expect(k.campDetours).toBe(0);
   });
 
   it('the fallback waits for its count: campStallTime s with nothing started and < campStallGain m closed', () => {

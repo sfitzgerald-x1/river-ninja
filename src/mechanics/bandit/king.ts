@@ -1186,7 +1186,10 @@ export class BanditKing implements BossActor {
       this.repositionForThrow(ctx, at, d);
       return;
     }
-    if (this.decideIn <= 0 && this.grounded && Math.abs(dy) < 2.5) {
+    // a DETOUR has priority over a strike with no clear lane to the player (the reviewer's west-wall loop: a charge into
+    // the wall from the route, a stun, again): while it runs, nothing starts until the route has brought him to a lane
+    const blind = detour && !this.laneTo(ctx, at);
+    if (this.decideIn <= 0 && this.grounded && Math.abs(dy) < 2.5 && !blind) {
       const pick = this.choose(ctx, at, d);
       if (pick && this.startAttack(ctx, pick, at)) return;
     }
@@ -1219,6 +1222,11 @@ export class BanditKing implements BossActor {
     const resumed = ctx.time - this.campSeen > 2.5 * ctx.dt;
     this.campSeen = ctx.time;
     const pr = this.campProg;
+    // a detour runs until a strike starts from it (a lane it brought him to: the gate below lets a laned strike start
+    // at any time) or its route is done or fails (campDetour) — not merely until he is 0.5 m nearer, nor until a lane
+    // flickers open at a wall's end (seed 31 paced the U's mouth: the lane came, his straight steering took him back
+    // into the U, the detour began again)
+    if (pr && !resumed && this.campDetouring) return true;
     if (!pr || resumed || d < pr.d - KING_AI.campStallGain) {
       this.campProg = { d, t: ctx.time, walked: 0 };
       this.campDetouring = false;
@@ -1227,7 +1235,7 @@ export class BanditKing implements BossActor {
     pr.walked += Math.hypot(this.vel.x, this.vel.z) * ctx.dt;
     // a STALL, not a chase the player keeps the distance of: he has hardly moved (pressing into a wall, turning on the
     // spot), or a wall stands between them (no line from his head to the player's chest)
-    const stuck = () => pr.walked < KING_AI.campStallWalk * (ctx.time - pr.t) || !ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + KING_H * 0.9, z: this.pos.z }, this.targetChest(ctx, ctx.player!.pos));
+    const stuck = () => pr.walked < KING_AI.campStallWalk * (ctx.time - pr.t) || !this.laneTo(ctx, ctx.player!.pos);
     if (!this.campDetouring && ctx.time - pr.t >= KING_AI.campStallTime && stuck()) {
       this.campDetouring = true;
       this.campDetours++;
@@ -1243,7 +1251,21 @@ export class BanditKing implements BossActor {
       this.walkOpen(ctx, wp, 0.5, K.walkSpeed);
       return true;
     }
-    return this.throwFromHere(ctx, at, d);
+    if (this.throwFromHere(ctx, at, d)) return true;
+    // no route: once the search has answered (not still pending), the detour is over — his ordinary steering resumes
+    if (this.plan && this.plan.at > -Infinity && !this.plan.path) {
+      this.campDetouring = false;
+      this.campProg = null;
+    }
+    return false;
+  }
+  /** A clear lane from his head to the player's chest (no wall between them). */
+  private laneTo(ctx: SimContext, at: Vec3): boolean {
+    return ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + KING_H * 0.9, z: this.pos.z }, this.targetChest(ctx, at));
+  }
+  /** His in-camp detour is under way (bench, tests). */
+  detouring(): boolean {
+    return this.campDetouring;
   }
 
   /**
