@@ -46,7 +46,7 @@ function coverage(mesh:T.Mesh,box:Box3,overhang:boolean) {
 describe('Journey palace and sealed shrine',()=>{
   it.each([
     ['palace-tower',3.6,15.345,3.6,true],['palace-crown',8,4,1,true],
-    ['palace-tower',3.6,18.24,3.6,true],['palace-crown',8,4,.5,true],
+    ['palace-crown',8,4,.5,true],
     ['palace-gallery',23.5,16.27,1.28,true],['palace-gallery',2.44,15.9,28.2,true],
     ['palace-gallery',3.5,15.715,1.28,true],
     ['palace-crown',7.779,4,3.099,true],['palace-wall',1.5,12.6,12.5,false],
@@ -61,7 +61,7 @@ describe('Journey palace and sealed shrine',()=>{
 
   it.each([1,42])('supports every reachable eave drop on Journey seed %i',seed=>{
     // Original crown regression plus the narrower front seat, east walk
-    // and rear three-storey tower. Use isolated sites for the drop grid.
+    // and short return. Use isolated sites for the drop grid.
     const level=makeTestLevel();
     // Move the range under the Journey coordinates. Otherwise PhysicsWorld
     // clamps rear-gate drops to its old z=236 boundary before measuring.
@@ -72,7 +72,6 @@ describe('Journey palace and sealed shrine',()=>{
       ['palace-crown',box3(-8.573,42,251.399,-.794,46,254.498),1],
       ['palace-tower',box3(-41.1,28.655,211.9,-37.5,44,215.5),2],
       ['palace-tower',box3(-2.5,27.921,211.9,1.1,44,215.5),2],
-      ['palace-tower',box3(-2.5,29.4,243.7,1.1,47.64,247.3),3],
       ['palace-gallery',box3(-2.47,29.3,215.5,-.03,45,243.7),1],
       ['palace-gallery',box3(-37.5,29.285,214.18,-34,45,215.46),1],
     ] as const) {
@@ -88,6 +87,25 @@ describe('Journey palace and sealed shrine',()=>{
       }
       expect(reachableTrim).toBeLessThan(.30);
     }
+  });
+
+  it.each([[2.44,28.2],[23.5,1.28],[3.5,1.28]])('tiles a single flush gallery top without entering the retired towers (%s × %s)',(w,d)=>{
+    const box=box3(-w,29,243.7-d,0,45,243.7);
+    const mesh=draw({id:1981,group:102,tag:'palace-gallery',material:'stone',box});
+    if(d>w) expect(new T.Box3().setFromObject(mesh).max.z).toBeCloseTo(box.max.z,4);
+    const g=mesh.geometry,p=g.attributes.position,idx=g.index!;
+    const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3();
+    let area=0,sections=0;
+    for(let i=0;i<idx.count;i+=3) {
+      a.fromBufferAttribute(p,idx.getX(i));b.fromBufferAttribute(p,idx.getX(i+1));c.fromBufferAttribute(p,idx.getX(i+2));
+      if(Math.min(a.y,b.y,c.y)<45-.00005) continue;
+      const dy=b.sub(a).cross(c.sub(a)).y;
+      expect(dy).toBeGreaterThan(0);
+      area+=dy/2;sections++;
+    }
+    expect(sections).toBeGreaterThan(50);
+    expect(area).toBeCloseTo(w*d,3);
+    g.dispose();
   });
 
   it('counts same-height gallery corner ties but rejects a raised neighbour',()=>{

@@ -15,7 +15,10 @@ for(const seed of [1,42]) {
   const pieces=tag=>level.solids.filter(s=>s.tag===tag && s.group===102);
   const towers=pieces('palace-tower'),crowns=pieces('palace-crown'),walks=pieces('palace-gallery');
   // Do not silently skip the seat or drop check for a missing piece.
-  assert.equal(towers.length,4);
+  assert.equal(towers.length,2);
+  const north=Math.max(...walks.map(s=>s.box.max.z));
+  assert.ok(towers.every(s=>s.box.max.z<north));
+  if(seed===1) assert.deepEqual(walks.map(s=>s.id),[1981,1982,1983,1984]);
   assert.equal(crowns.length,2);
   assert.equal(walks.length,4);
   const wings=pieces('palace-terrace');

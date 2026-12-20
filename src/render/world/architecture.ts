@@ -457,26 +457,33 @@ export abstract class Architecture {
   }
 
   private palace(s:Solid,w:number,h:number,d:number,r:Rng) {
-    const tower=s.tag==='palace-tower',crown=s.tag==='palace-crown';
+    const crown=s.tag==='palace-crown';
     if(s.tag==='palace-gallery') {
       // The two floors share one cap. Inlay the intermediate timber course
       // rather than suggesting a ledge halfway up an unbroken kick wall.
       const roof=1.12,foot=Math.max(.5,h-10.32),storey=(h-foot-roof)/2;
-      this.panel(castleStone(w,foot,d,r,.061,1.36));
+      // End the side galleries at the north face, including the chamfered
+      // stone plinth. No skirt or trim should remain in the old tower sites.
+      const stone=castleStone(w,foot,d,r,.061,1.36);
+      if(d>w) {
+        const p=stone.attributes.position;
+        for(let i=0;i<p.count;i++) if(p.getZ(i)>d/2) p.setZ(i,d/2);
+      }
+      this.panel(stone);
       for(let i=0;i<2;i++) this.panel(castleBays(w,storey,d),foot+i*storey);
       const start=this.indices.length;
       this.panel(walkableEave(w,d,roof,0),h-roof);
       this.recordRoof(start);
       return;
     }
-    const tiers=tower?(h>17.5?3:2):1;
+    const tiers=crown?1:2;
     const foot=crown?0:Math.max(.5,h-tiers*4.12);
     if(foot) this.panel(castleStone(w,foot,d,r,.135));
     const step=(h-foot)/tiers;
     for(let i=0;i<tiers;i++) {
       const base=foot+step*i, last=i===tiers-1;
       const rise=crown ? 1.35 : last ? .97 : .78;
-      this.panel(castleBays(w,step-rise,d,crown || i===2),base);
+      this.panel(castleBays(w,step-rise,d,crown),base);
       const start=this.indices.length;
       this.panel(walkableEave(w,d,rise,last ? .275 : .19,crown),base+step-rise);
       this.recordRoof(start);

@@ -46,6 +46,41 @@ export function castleBays(w:number,h:number,d:number,scarlet=false) {
   return mesh.geometry();
 }
 
+/** Paint a series of hipped bays directly into the walkable cap. Opposite
+ * fields get different ink values, as on the keep's lit and shaded slopes.
+ * Mitred ends, tile rolls and ridge saddles partition one plane, with no
+ * backing lid, raised lip or overhang. */
+function galleryTiles(mesh:Panels,w:number,d:number,h:number) {
+  const span=Math.max(w,d),half=Math.min(w,d)/2;
+  mesh.face=d>w ? 1 : 0;
+  const bays=Math.max(1,Math.round(span/6)),pitch=span/bays;
+  const hip=half*.84,ridge=half*.125;
+  for(let bay=0;bay<bays;bay++) {
+    const a=bay*pitch-span/2,b=(bay+1)*pitch-span/2;
+    const p=(x:number,z:number)=>mesh.point(x,h,z);
+    for(const side of [-1,1]) {
+      // Rotate the opposite face in the plane to preserve winding.
+      const at=(u:number,v:number)=>p((a+b)/2+side*(u-.5)*(pitch-2*hip*v),side*(half+(ridge-half)*v));
+      const band=(u:number,t:number,v:number,r:number,c:string)=>mesh.quad(c,at(u,v),at(t,v),at(t,r),at(u,r));
+      band(0,1,0,.105,ink);
+      const rolls=Math.ceil(pitch/.37);
+      for(let j=0;j<rolls;j++) {
+        const u=j/rolls,t=(j+.21)/rolls;
+        band(u,t,.105,.91,side>0?'#8193a0':'#586879');
+        band(t,(j+1)/rolls,.105,.91,side>0?'#4e5e75':'#2c384f');
+      }
+      band(0,1,.91,1,ink);
+      // Return across the short hip, sharing the slant of both long fields.
+      const end=(u:number,v:number)=>p((a+b)/2+side*(pitch/2-hip*v),side*(1-2*u)*(half+(ridge-half)*v));
+      for(const [l,r,c] of [[0,.095,ink],[.095,.18,'#9c8b69'],[.18,.88,'#39465a'],[.88,1,ink]] as const)
+        mesh.quad(c,end(l,0),end(r,0),end(r,1),end(l,1));
+    }
+    const left=a+hip,right=b-hip;
+    const strip=(l:number,r:number,c:string)=>mesh.quad(c,p(l,ridge),p(r,ridge),p(r,-ridge),p(l,-ridge));
+    strip(left,left+.19,gold);strip(left+.19,right-.19,'#8593a0');strip(right-.19,right,gold);
+  }
+}
+
 /** The collision box ends in a continuous flat ridge. Curl the soffit and
  * the tile band beneath it, never the landing plane. Carry the same plane
  * over the drip edge: the player's centre can still stand out here while
@@ -81,7 +116,8 @@ export function walkableEave(w:number,d:number,h:number,reach:number,crown=false
       band(a,b,.875,1,ink);
     }
   }
-  mesh.lid('#414e5e',w+2*reach,d+2*reach,h);
+  if(reach===0) galleryTiles(mesh,w,d,h);
+  else mesh.lid('#414e5e',w+2*reach,d+2*reach,h);
   mesh.lid(ink,w,d,0,true);
   return mesh.geometry();
 }
