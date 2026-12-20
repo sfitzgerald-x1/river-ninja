@@ -1,7 +1,10 @@
 // THE THRUST ENDS IN A SLICE (the user: "any rush attacks hold the sword the correct way and end in a slice, rather than
 // just a rush with the point of the sword"; the Lead's ruling, HEAVY_V2.thrust.cut). No blade while he lunges; at his
-// stop he plants 15 ticks and cuts on tick 5 (k from the stop) a wedge of 2.65 m, ± 30°; the hit is that wedge ∩ (the
-// lane he was to run ∪ the wedge at the stop predicted as the lunge starts). Then 0.95 s of recovery.
+// stop he plants 15 ticks and cuts on tick 5 (k from the stop) DOWN THE OLD THRUST's OWN LINE: its capsule at the stop (chest
+// to a 2.65 m reach, radius 0.55, never deeper than main's blade was at that tick), ∩ (the lane ∪ that capsule at the
+// predicted stop) — and only a body main's blade would have landed on during the run (rule B, final form:
+// boss/shared/runledger; the invariant — the slice never hits anyone main would not have hit — is pinned on a matched-input
+// table in slicetable.test.ts). Then 0.95 s of recovery.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -60,29 +63,28 @@ describe('the heavy thrust ends in a slice', () => {
     expect(progressAtContact).toBeCloseTo(C.contactTick / C.ticks, 6);
   });
 
-  it('the hit is the wedge ∩ the lane at an early stop: a blocker is cut (blocking never cancels), a body 1.2 m beside the lane by the blocker is not', () => {
-    // the blocker in the lane at 4 m stops him early; a second body beside the lane, inside his actual wedge but outside
-    // the lane and outside the wedge at the predicted (full-lunge) stop
+  it('an early stop at a blocker: the blocker is cut (blocking never cancels), a body 1.2 m beside the lane by the blocker is not', () => {
+    // the blocker in the lane at 4 m stops him early; a second body beside the lane, outside main's blade
     // (he starts at z 4 and lunges toward the player at z 0: the side body is past the blocker, on his side of it)
     const { w, h, extras } = thrust(4, { extra: [{ x: 1.2, z: -0.9 }] });
     expect(hitsOn(w, h, w.player.id)).toHaveLength(1);
     expect(hitsOn(w, h, extras[0].id)).toHaveLength(0);
   });
 
-  // (a body is a 0.7 m square box: the wedge's ± 30° edge is met by its near corner — from 5 m a 1.05 m sidestep is
-  // 2 cm short, 1.10 m clears)
-  it('from a 5 m start: a 1.10 m sidestep completed by the end of the tell clears it; 0.6 m does not', () => {
+  // A GEOMETRY PROBE, NOT A HUMAN SIDESTEP (the heavy reviewer's note): the body is moved sideways on the tick his heading
+  // locks (the lunge's first tick) and stands there — the static clearance of the cut, which must be main's (0.90 m from
+  // 5 m, 0.85 m from 6.8 m: the cut is the old thrust's own line). A real-input sidestep is the run below.
+  it('static clearance from a 5 m start (the body moved at his heading lock): main’s 0.90 m clears, 0.85 m does not', () => {
     const go = (dx: number) => {
-      // (he tracks through the wind-up and locks his heading as the lunge starts: the sidestep is complete by then)
       let moved = false;
       const { w, h } = thrust(5, { each: (ww, hh) => { if (!moved && hh.action === 'active') { moved = true; (ww.player as B).pos.x = dx; } } });
       return hitsOn(w, h, w.player.id).length;
     };
-    expect(go(1.1)).toBe(0);
-    expect(go(0.6)).toBe(1);
+    expect(go(0.9)).toBe(0);
+    expect(go(0.85)).toBe(1);
   });
 
-  it('from a 6.8 m start: the smallest sidestep (during the tell) that clears it, and a player running sideways from 0.3 s into the tell clears it', () => {
+  it('from a 6.8 m start: the static clearance (the body moved at his heading lock) is main’s 0.85 m; a player who starts RUNNING sideways 0.3 s into the tell clears it', () => {
     const go = (dx: number) => {
       let moved = false;
       const { w, h } = thrust(6.8, { each: (ww, hh) => { if (!moved && hh.action === 'active') { moved = true; (ww.player as B).pos.x = dx; } } });
@@ -90,9 +92,8 @@ describe('the heavy thrust ends in a slice', () => {
     };
     let smallest = -1;
     for (let dx = 0.5; dx <= 2.0001; dx += 0.05) if (go(dx) === 0) { smallest = dx; break; }
-    console.log(`[slice/heavy] from 6.8 m the smallest sidestep that clears: ${smallest.toFixed(2)} m`);
-    expect(smallest).toBeGreaterThan(0);
-    expect(smallest).toBeLessThanOrEqual(1.6 + 1e-9); // (measured: 1.60 m — the 2.65 m reach meets the box's near corner)
+    console.log(`[slice/heavy] from 6.8 m the static clearance: ${smallest.toFixed(2)} m`);
+    expect(smallest).toBeCloseTo(0.85, 6);
     const w = setupReal([spawn(301, at(0, 0, 6.8), Math.PI)], at(0, 0, 0), flatLevel(), 0);
     w.run(0.05);
     const h = w.heavies[0] as B;

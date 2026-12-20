@@ -29,6 +29,7 @@ import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, ta
 import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
+import { planCovers, RunLedger, RUN_LEDGER_STATS, wouldRefuse } from '../boss/shared/runledger';
 import { yawToward } from '../shared/targeting';
 import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { bodyNearby, memberAtRest } from '../shared/rest';
@@ -143,7 +144,10 @@ export const HEAVY_V2 = {
      * beyond the full lunge, radius `HEAVY.thrust.halfWidth` — ∪ the same wedge at the stop predicted when the lunge
      * starts: the first solid along the line, else the full lunge). Then `recover` s.
      */
-    cut: { reach: 2.65, arcDeg: 60, contactTick: 5, ticks: 15, recover: 0.95 }, // reach: the thrust's farthest blade reach (depths' last, 2.649), so a standing player at 7 m is still cut
+    // reach: the thrust's farthest blade reach (depths' last, 2.649), so a standing player at 7 m is still cut. THE HIT is the
+    // old thrust's own capsule at full extension (thrustCutCapsule: the Lead's ruling — never wider than the attack it
+    // replaces); arcDeg is only the swipe event's drawn arc (2·atan(0.55 / 2.10) ≈ 30°: the capsule's width at its tip)
+    cut: { reach: 2.65, arcDeg: 30, contactTick: 5, ticks: 15, recover: 0.95 },
   },
   /**
    * THE ESCORT'S ATTACK SET (the lead's ruling): a heavy escorting an ENGAGED boss fights with the sweep and the thrust
@@ -457,7 +461,7 @@ export class HeavyActor implements EnemyActor {
     let volume: HeavyDebug['volume'] = null;
     if (this.attack && (this.action === 'windup' || this.action === 'active')) {
       if (this.attack.id === 'sweep' || this.attack.id === 'shove') volume = { wedge: this.wedgeFor(this.attack.id) };
-      else if (this.attack.id === 'thrust' && this.thrustCutT >= 0) volume = { wedge: this.thrustCutWedge() };
+      else if (this.attack.id === 'thrust' && this.thrustCutT >= 0) volume = { line: this.thrustCutCapsule() };
       else volume = { line: this.lineFor(this.attack.id) };
     }
     return {
@@ -2208,8 +2212,9 @@ export class HeavyActor implements EnemyActor {
             this.lunged = 0;
             this.lungeStopped = false;
             this.thrustCutT = -1;
-            this.thrustPassed.clear();
+            this.thrustLedger.clear();
             this.thrustPlan = this.planThrust(ctx);
+            this.thrustT0 = ctx.time;
           } else this.strikeFrame(ctx, true);
         }
         break;
@@ -2517,14 +2522,31 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.lunged >= HEAVY_V2.thrust.lunge - 1e-6) this.lungeTime = 0;
     this.lungeVel = { x: (this.pos.x - start.x) / dt, z: (this.pos.z - start.z) / dt };
-    // THE SLICE: no blade while he travels (the cut comes at the stop: thrustCut). (The Lead's ruling B) a body that the
-    // OLD point-first thrust's capsule (this step's start chest → this frame's blade tip) touches WHILE IT ROLLS is spared by
-    // this thrust's finisher — what the old thrust did (its one hit spent on the i-frames)
+    // THE SLICE (rule B, final form: boss/shared/runledger): MAIN's RUN WITH ONLY THE DAMAGE TAKEN OUT — main's blade this
+    // frame (this step's start chest → this displayed frame's tip, the line from his chest), in main's order with main's
+    // one hit per body: a body the receiver would REFUSE gets main's exact delivery and is spared by the finisher; one main
+    // would have LANDED on is withheld for the cut. A body under its plan footprint it never touches (a jump over the
+    // blade) is spared.
     {
       const c = this.chest();
       const reach = this.thrustDepth - HEAVY.thrust.halfWidth;
+      const from = { x: start.x, y: start.y + CHEST, z: start.z };
       const tip = { x: c.x + f.x * reach, y: c.y, z: c.z + f.z * reach };
-      for (const t of targetsInCapsule(ctx, { x: start.x, y: start.y + CHEST, z: start.z }, tip, HEAVY.thrust.halfWidth, hostileTo(this.faction))) if (passesThroughBodies(t)) this.thrustPassed.add(t.id);
+      const hostile = hostileTo(this.faction);
+      const L = this.thrustLedger;
+      for (const t of ctx.actors) if (t !== this && t.alive() && hostile(t) && planCovers(from, tip, HEAVY.thrust.halfWidth, t.bounds())) L.planned.add(t.id);
+      for (const t of targetsInCapsule(ctx, from, tip, HEAVY.thrust.halfWidth, hostile, { origin: c })) {
+        L.touched.add(t.id);
+        if (!this.hitOnce.first(t.id)) continue;
+        if (wouldRefuse(t)) {
+          const a = this.attack!;
+          const hp0 = t.hp();
+          deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: a.damage, knockback: a.knockback }));
+          RUN_LEDGER_STATS.refusedDuringRun++;
+          if (t.hp() < hp0) RUN_LEDGER_STATS.landedDuringRun++;
+          L.refused.add(t.id);
+        } else L.withheld.add(t.id);
+      }
     }
   }
 
@@ -2543,32 +2565,48 @@ export class HeavyActor implements EnemyActor {
     };
   }
   private thrustPlan: { lane: { a: Vec3; b: Vec3 }; stop: Vec3 } | null = null;
-  /** Rolling bodies he lunged THROUGH this thrust: its finisher spares them. */
-  private readonly thrustPassed = new Set<number>();
+  /** THE SLICE's run record (rule B, final form). */
+  private readonly thrustLedger = new RunLedger();
   /** Seconds since the lunge stopped (−1 while lunging; one dt on the first planted tick). */
   private thrustCutT = -1;
   /** k: the finisher's tick from the stop (−1 while lunging; 1 on the first planted tick at normal speed). */
   get thrustCutK(): number {
     return this.thrustCutT < 0 ? -1 : Math.floor(this.thrustCutT / FIXED_DT + 1e-6);
   }
-  /** The finisher's wedge from `at` along his locked heading. */
-  thrustCutWedge(at: Vec3 = this.pos): Wedge {
-    const C = HEAVY_V2.thrust.cut;
+  /** The finisher's region from `at`: THE OLD THRUST's OWN CAPSULE at its full extension (the Lead's ruling) — from his chest
+   *  along his locked heading to the tip (the reach 2.65 m less the radius), radius the thrust's half-width: a tight cut
+   *  down that line, never wider than the attack it replaces. */
+  thrustCutCapsule(at: Vec3 = this.pos, depth: number = HEAVY_V2.thrust.cut.reach): { a: Vec3; b: Vec3; radius: number } {
+    const f = forwardFromYaw(this.attackYaw);
     const c = { x: at.x, y: at.y + CHEST, z: at.z };
-    return { ...facingWedge(c, this.attackYaw, C.reach, C.arcDeg, 0), yMin: at.y, yMax: at.y + H };
+    const tip = depth - HEAVY.thrust.halfWidth;
+    return { a: c, b: { x: c.x + f.x * tip, y: c.y, z: c.z + f.z * tip }, radius: HEAVY.thrust.halfWidth };
   }
   /** THE SLICE's cut: the wedge at his ACTUAL stop ∩ (the lane ∪ the wedge at the predicted stop). */
+  /** Sim time the lunge began (the old blade's frames count from it). */
+  private thrustT0 = 0;
+  /** The old blade's depth at this moment of the thrust (its frames: HEAVY_V2.thrust.depths, then full extension). */
+  private thrustDepthNow(ctx: SimContext): number {
+    const D = HEAVY_V2.thrust.depths;
+    return D[clamp(Math.round((ctx.time - this.thrustT0) / FIXED_DT), 0, D.length - 1)];
+  }
   private thrustCut(ctx: SimContext, a: AttackDef): void {
-    const w = this.thrustCutWedge();
-    ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 30), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
+    // (the invariant: never a hit main would not have made) the cut reaches no farther than main's blade did at this tick —
+    // an early stop's contact falls inside the old blade's extension frames
+    const k = this.thrustCutCapsule(this.pos, this.thrustDepthNow(ctx));
+    const f = forwardFromYaw(this.attackYaw);
+    ctx.events.emit('swipe', { ownerId: this.id, pos: { ...k.a }, dir: { x: f.x, y: 0, z: f.z }, planeNormal: swipePlaneNormal({ x: f.x, y: 0, z: f.z }, 30), radius: HEAVY_V2.thrust.cut.reach, arc: deg(HEAVY_V2.thrust.cut.arcDeg), comboIndex: 0, air: false });
     const plan = this.thrustPlan;
     const hostile = hostileTo(this.faction);
     const lane = new Set(plan ? targetsInCapsule(ctx, plan.lane.a, plan.lane.b, HEAVY.thrust.halfWidth, hostile).map((t) => t.id) : []);
-    const predicted = new Set(plan ? targetsInWedge(ctx, this.thrustCutWedge(plan.stop), hostile).map((t) => t.id) : []);
-    for (const t of targetsInWedge(ctx, w, hostile)) {
+    const pk = plan ? this.thrustCutCapsule(plan.stop) : null;
+    const predicted = new Set(pk ? targetsInCapsule(ctx, pk.a, pk.b, pk.radius, hostile).map((t) => t.id) : []);
+    for (const t of targetsInCapsule(ctx, k.a, k.b, k.radius, hostile, { origin: k.a })) {
       if (!lane.has(t.id) && !predicted.has(t.id)) continue;
-      if (this.thrustPassed.has(t.id)) continue;
-      if (!this.hitOnce.first(t.id)) continue;
+      // ONLY a body main's blade would have LANDED on during the run (withheld) — still in the cut at contact. Anyone else
+      // (refused during the run, passed over / under, or never reached: one who walks in after the stop, when main's
+      // blade was gone) is never cut: the slice never hits anyone main would not have hit
+      if (!this.thrustLedger.withheld.has(t.id) || this.thrustLedger.spared(t.id)) continue;
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: a.damage, knockback: a.knockback }));
     }
   }

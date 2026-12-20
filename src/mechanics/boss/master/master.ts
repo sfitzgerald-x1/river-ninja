@@ -55,6 +55,7 @@ import { DEPTH, swipeTiming, type SwipeEventExtra } from '../../combat/depth';
 /** The player's swing as combat's `swipe` event publishes it (+ depth's extra: the riposte flag; sprint / slide: `kind`). */
 type SwingSeen = GameEvents['swipe'] & Partial<SwipeEventExtra> & { kind?: string };
 import { BoundsMemo } from '../shared/boundsmemo';
+import { planCovers, RunLedger, RUN_LEDGER_STATS, wouldRefuse } from '../shared/runledger';
 
 /** SHOGUN-PRESENCE: ONE number scales everything that is HIM — body (collision, separation, bounds, every body-box check:
  *  walk home, blink, shadow-step landing, safe points), hurtbox, eye / chest (perception, auto-target, bolt spawn), sword
@@ -1623,7 +1624,7 @@ export class ShogunMaster implements BossActor {
           this.rushStopped = false;
           this.hitOnce = new HitOnce();
           this.rushCutT = -1;
-          this.rushPassed.clear();
+          this.rushLedger.clear();
           this.rushPlan = this.planRush(ctx);
           this.setState('rush');
         }
@@ -2768,8 +2769,8 @@ export class ShogunMaster implements BossActor {
     return this.rushCutT < 0 ? -1 : Math.floor(this.rushCutT / FIXED_DT + 1e-6);
   }
   private rushPlan: { lane: { a: Vec3; b: Vec3 }; stop: Vec3 } | null = null;
-  /** Rolling bodies he ran THROUGH during this rush: its finisher spares them. */
-  private readonly rushPassed = new Set<number>();
+  /** THE SLICE's run record (rule B, final form). */
+  private readonly rushLedger = new RunLedger();
   /** THE SLICE's plan, made as the run starts: the lane he is to run and the stop predicted there (the first solid along
    *  the line at blade height, else the full distance). */
   private planRush(ctx: SimContext): { lane: { a: Vec3; b: Vec3 }; stop: Vec3 } {
@@ -2799,8 +2800,10 @@ export class ShogunMaster implements BossActor {
     const predicted = new Set(plan ? targetsInWedge(ctx, this.rushCutWedge(plan.stop), hostile).map((t) => t.id) : []);
     for (const t of targetsInWedge(ctx, w, hostile)) {
       if (!lane.has(t.id) && !predicted.has(t.id)) continue;
-      if (this.rushPassed.has(t.id)) continue;
-      if (!this.hitOnce.first(t.id)) continue;
+      // ONLY a body main's rush would have LANDED on during the run (withheld) — still in the cut at contact. Anyone else
+      // (refused during the run, passed over / under, or never reached: one who walks in after the stop, when main's
+      // blade was gone) is never cut: the slice never hits anyone main would not have hit
+      if (!this.rushLedger.withheld.has(t.id) || this.rushLedger.spared(t.id)) continue;
       this.deal(ctx, t, M.rush.damage, 'enemyRush', 9);
     }
   }
@@ -2839,14 +2842,26 @@ export class ShogunMaster implements BossActor {
       }
     }
     if (this.rushTravelled >= M.rush.distance - 1e-6) this.rushLeft = 0;
-    // THE SLICE: no blade while he runs (the cut comes at the stop: rushCutStrike). (The Lead's ruling B) a body that the
-    // OLD point-first rush's capsule (from where he set off to 0.7 m ahead of him, RUSH_HALF) touches this tick WHILE IT
-    // ROLLS is spared by this rush's finisher — exactly what the old rush did (its one hit spent on the i-frames): a roll
-    // timed for today's rush still beats the whole attack, in the open and cornered
-    const from = this.rushFrom ?? start;
-    const a = { x: from.x, y: from.y + BLADE_CHEST, z: from.z };
+    // THE SLICE (rule B, final form: boss/shared/runledger): MAIN's RUN WITH ONLY THE DAMAGE TAKEN OUT. Main's capsule
+    // this tick (this step's start → 0.7 m ahead of him, RUSH_HALF, at blade height, the line from his chest), in main's
+    // order with main's one hit per body: a body the receiver (or his own hit spacing) would REFUSE gets main's exact
+    // delivery and is spared by the finisher; one main would have LANDED on is withheld for the cut. A body under the
+    // capsule's plan footprint it never touches (a jump over the blade) is spared.
+    const a = { x: start.x, y: start.y + BLADE_CHEST, z: start.z };
     const b = { x: this.pos.x + f.x * 0.7, y: this.pos.y + BLADE_CHEST, z: this.pos.z + f.z * 0.7 };
-    for (const t of targetsInCapsule(ctx, a, b, RUSH_HALF, hostileTo(this.faction))) if (passesThroughBodies(t)) this.rushPassed.add(t.id);
+    const hostile = hostileTo(this.faction);
+    for (const t of ctx.actors) if (t !== this && t.alive() && hostile(t) && planCovers(a, b, RUSH_HALF, t.bounds())) this.rushLedger.planned.add(t.id);
+    for (const t of targetsInCapsule(ctx, a, b, RUSH_HALF, hostile, { origin: { x: this.pos.x, y: this.pos.y + BLADE_CHEST, z: this.pos.z } })) {
+      this.rushLedger.touched.add(t.id);
+      if (!this.hitOnce.first(t.id)) continue;
+      if ((t === ctx.player && !this.gateOpen(ctx)) || wouldRefuse(t)) {
+        const hp0 = t.hp();
+        this.deal(ctx, t, M.rush.damage, 'enemyRush', 9);
+        RUN_LEDGER_STATS.refusedDuringRun++;
+        if (t.hp() < hp0) RUN_LEDGER_STATS.landedDuringRun++;
+        this.rushLedger.refused.add(t.id);
+      } else this.rushLedger.withheld.add(t.id);
+    }
     this.vel.x = 0;
     this.vel.z = 0;
   }
