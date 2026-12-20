@@ -340,21 +340,23 @@ export interface EnemySpawn {
      *       shrine was already reached;
      *   (b) a `playerReturned` with reason 'hazard' or 'water' since the group's last judgment ('unstuck' does not end
      *       it; swimmable water alone does not);
-     *   (c) CORRIDOR: his feet (XZ) have been farther than 25 m from the nearest segment of `pursuePath`'s `points` for
-     *       at least 3 sim seconds within the trailing 10 s of this pursuit; coming back inside does not erase time
-     *       already counted (`LevelPath.width` is not used);
+     *   (c) CORRIDOR: his feet (XZ) have been farther than 25 m from the pursuit's line (`pursuePath`) for at least
+     *       3 sim seconds within the trailing 10 s of this pursuit; coming back inside does not erase time already
+     *       counted (`LevelPath.width` is not used);
      *   (d) NO GROUND: the group keeps one clock. A completed appear-point search by a living member that returns no
      *       point starts it if it is unset; further failures leave it running; a completed search by any living member
-     *       that returns a point clears it, and on a step with both the success wins; skipped or throttled searches do
-     *       neither. The pursuit ends when the clock has run 10 sim seconds. While it is set no new attack starts and its members keep to the point of
-     *       `pursuePath` nearest him;
+     *       that returns a point, or a strike started by any living member, clears it, and on a step with both a failure
+     *       and a clearing the clearing wins; skipped or throttled searches do neither. The pursuit ends when the clock
+     *       has run 10 sim seconds. While it is set no new portal arrival starts and its members keep to the point of
+     *       the pursuit's line nearest him; a member within reach of the player may still strike from where it stands,
+     *       with its full tell;
      *   (e) `playerDied` since the group's last judgment.
      *  ON AN END every pending attack of the group is aborted and nothing of it starts or lands on that step or after:
      *  a portal in its tell or already vanished is closed with `teleportCancelled`; a strike's `enemyTelegraph` is not
      *  withdrawn by an event, its strike simply never comes; a `groundTell` still in its warning is cancelled with
      *  `groundTellCancel` (phantoms publish none). The slot and both clocks are cleared, and the living members go
      *  home hidden and re-armed at their CURRENT health; the dead stay dead; the death of the last member frees the
-     *  slot and re-arms nothing. `playerRespawn` never resumes a pursuit. A re-armed group's road trigger cannot spring
+     *  slot and re-arms nothing. `playerRespawn` never resumes a pursuit. A re-armed pursuing group's road trigger cannot spring
      *  again until the player has been outside the trigger regions of ALL its LIVING members, each padded by 1 m,
      *  whenever he was inside one of those padded regions when it re-armed; the same holds for a player who respawns
      *  inside one. A non-assassination hit by the player on a hidden member still wakes the group (as today). Shrine saves do
@@ -372,12 +374,14 @@ export interface EnemySpawn {
      *  all FOUND can still take the slot on its road trigger (its members stay passive while found).
      *  Absent / false = today's leashed ambush. */
     pursue?: boolean;
-    /** The `LevelPath.id` a pursuit follows: its `points` bound the corridor (c), place a pursuit's arrivals ahead of
-     *  a fast-moving player along the path's bends, and give the members' waiting point while no appear point
-     *  exists (d). VALID only if every ambush-marked spawn of the `groupId` sets `pursue: true` and names the same id,
-     *  and that id resolves to exactly one `Level.paths` entry with at least two points. Pursuit validation reports any violation, and at run
-     *  time a violation makes the WHOLE group a leashed ambush. Ignored when no member of the group sets `pursue`. */
-    pursuePath?: string;
+    /** The `LevelPath.id`, or the ids in walking order, whose `points` joined end to end form the line a pursuit
+     *  follows: it bounds the corridor (c) (distance to the nearest segment of any named path or of the straight joins
+     *  between consecutive paths' ends), places a pursuit's arrivals ahead of a fast-moving player along its bends,
+     *  and gives the members' waiting point while no appear point exists (d). VALID only if every ambush-marked spawn
+     *  of the `groupId` sets `pursue: true` and names the same id or list, and every id resolves to exactly one
+     *  `Level.paths` entry with at least 2 points. Pursuit validation reports any violation, and at run time a
+     *  violation makes the WHOLE group a leashed ambush. Ignored when no member of the group sets `pursue`. */
+    pursuePath?: string | string[];
   };
 }
 
@@ -517,7 +521,7 @@ export interface Level {
    *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
   sections?: { id: string; name: string; pos: Vec3; yaw: number; /** forts behind this start whose bosses are skipped (default 0) */ skip?: number }[];
   /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance:
-   *  physics never reads these. Pursuit AI reads the path named by a valid `ambush.pursuePath`; pursuit validation
+   *  physics never reads these. Pursuit AI reads the path(s) named by a valid `ambush.pursuePath`; pursuit validation
    *  checks the reference and group agreement. Absent = none drawn. */
   paths?: LevelPath[];
 }
