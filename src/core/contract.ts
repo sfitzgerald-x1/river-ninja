@@ -425,6 +425,16 @@ export interface Level {
    *  so a wrong tag can cost frames but never opens a route. Absent = one piece. */
   chunks?: LevelChunk[];
   terrain: TerrainData;
+  /** Optional DRAW-ONLY ground beyond the playable area (a far ridge that hides the level's edge). Each is a heightfield
+   *  in the same shape as `terrain` (its own origin, cell size and paint). Its XZ INTERIOR lies outside both `bounds` and
+   *  `terrain`'s own footprint (which may extend past `bounds`); its edge may touch `terrain`'s mesh edge. Where they touch,
+   *  the two RENDERED surfaces must agree along the whole shared segment (no crack, no step): either the edge vertices
+   *  align one for one, or the producer stitches them (e.g. `terrain`'s edge heights linear between the far tile's
+   *  coarser vertices), verified along the segment, not only at shared samples. The ground renderer draws it like
+   *  `terrain`. Physics, AI,
+   *  scatter, zones, water, chunks, budgets' collider counts and every gameplay validator ignore it: nothing can stand on
+   *  it, and it never moves a solid or a random draw of the level it surrounds. Absent = none. */
+  farTerrain?: TerrainData[];
   solids: Solid[];
   zones: Zone[];
   rivers: River[];
