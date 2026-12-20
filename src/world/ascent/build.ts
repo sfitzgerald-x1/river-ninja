@@ -1968,12 +1968,14 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
   mark('zones');
-  // every fall's sheet clear of what was planted or placed in its plumb footprint (the terrain coder's `clearCurtains`, the
-  // user's waterfall: the reed in the whitewater) — on the journey (its ruling: today's layout pinned unchanged)
   // the terrain coder's late ground edits, AFTER every scatter (the lead: they change nothing outside their own cells)
   runLateTerrain(b);
+  // every fall's sheet clear of what was planted or placed in its plumb footprint (the terrain coder's `clearCurtains`, the
+  // user's waterfall: the reed in the whitewater) — on the journey (its ruling: today's layout pinned unchanged)
   if (LY !== ASCENT) clearCurtains(b, [...water.reaches, water.pond], water.falls);
   const level = b.build(bounds, backdrop);
+  // the render-only far ground beyond the bounds (the terrain coder's far fields; `Level.farTerrain`)
+  if (info.farTerrain) level.farTerrain = info.farTerrain;
   const lateFrom = b.nextSolidId; // (the late solids take ids from here: a removed solid's id stays unused, never reused)
   level.terrain.arenaEdges = arenaEdgesOf(level.terrain, info);
   level.paths = levelPaths();
