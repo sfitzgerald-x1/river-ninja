@@ -10,6 +10,7 @@ import { scriptedInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { buildAscent } from '../../world/ascent';
 import { IdleMeter } from './bots';
+import { alongYaw } from './botkit';
 import { KING_AI } from './king';
 import { at, setupReal } from './kingkit';
 
@@ -155,5 +156,58 @@ describe('the King never idles at an engaged player in his camp (review38)', () 
   it('the fallback waits for its count: campStallTime s with nothing started and < campStallGain m closed', () => {
     expect(KING_AI.campStallTime).toBe(2.0);
     expect(KING_AI.campStallGain).toBe(0.5);
+  });
+
+  // KNOWN LIMIT (the lead's final ruling, stated under the stop on his code): the reviewer's SOUTH-WEST NOOK behind his
+  // hall (authored world X / Z): from (-6.2, -135.6) he finds no lane to a player standing at (-8, -147.85) — a stand-off,
+  // as on main. Pinned so a later change is noticed. (The attack-position build that answers it is parked on
+  // rn/bandit-attackpos: it made him six wins easier.)
+  function nook(secs: number, throwing: boolean) {
+    const pt = (q: { x: number; z: number }) => at(q.x, phys0.groundHeight(q.x, q.z, fort.courtyard.min.y + 2).y + 0.02, q.z);
+    const ksp = { ...lv0.spawns.enemies.find((e) => e.id === 900)!, pos: pt({ x: -6.2, z: -135.6 }), yaw: 0 };
+    const w = setupReal([ksp], pt({ x: -8, z: -147.85 }), buildAscent(1), 0, { autoRespawn: false, check: false, henchmen: false });
+    const k = w.king();
+    w.step();
+    k.notice(w.ctx(), w.player.pos, 'hit');
+    const hp0 = k.hp();
+    let tells = 0;
+    let lastTell = -Infinity;
+    let unwarned = 0;
+    let lost = 0;
+    let throws = 0;
+    w.sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId !== k.id) return;
+      tells++;
+      lastTell = w.sim.time;
+    });
+    for (let i = 0; i < secs * 60; i++) {
+      const before = w.player.health.hp;
+      const yk = Math.atan2(k.pos.x - w.player.pos.x, k.pos.z - w.player.pos.z);
+      const thr = throwing && i % 24 === 0;
+      if (thr) throws++;
+      w.step(thr ? alongYaw(w.player, yk, k, [], ['throw']) : scriptedInput([], [], [], yk));
+      const d = Math.max(0, before - w.player.health.hp);
+      if (d > 0) {
+        lost += d;
+        if (w.sim.time - lastTell > 1.5) unwarned++;
+      }
+      w.player.health.hp = w.player.health.max;
+    }
+    return { kingLost: hp0 - k.hp(), playerLost: lost, tells, unwarned, throws };
+  }
+
+  it('known limit: he finds no lane to the south-west nook (as on main) — 60 s standing there: neither side deals damage, nothing unwarned', () => {
+    const r = nook(60, false);
+    console.log(`[review38] known limit, the nook standing 60 s: the player lost ${r.playerLost} pips, he lost ${r.kingLost.toFixed(1)} HP, his tells ${r.tells}, unwarned hits ${r.unwarned}`);
+    expect(r.playerLost).toBe(0);
+    expect(r.kingLost).toBe(0);
+    expect(r.unwarned).toBe(0);
+  });
+
+  it('known limit: he finds no lane to the south-west nook (as on main) — 60 s THROWING from there: he loses nothing (no free damage)', () => {
+    const r = nook(60, true);
+    console.log(`[review38] known limit, the nook throwing 60 s: ${r.throws} shurikens, he lost ${r.kingLost.toFixed(1)} HP, the player lost ${r.playerLost} pips, unwarned hits ${r.unwarned}`);
+    expect(r.kingLost).toBe(0);
+    expect(r.unwarned).toBe(0);
   });
 });
