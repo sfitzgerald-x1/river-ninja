@@ -683,8 +683,12 @@ describe('four-boss signals', () => {
     boss.exposed = false; vfx.update(0, [boss], 1); draw();
     expect(fill).not.toHaveBeenCalled(); expect(rotate).not.toHaveBeenCalled();
     boss.exposed = true; vfx.update(0, [boss], 1); draw(); expect(fill).toHaveBeenCalledOnce();
-    // A disengage ends his fight once it has held (a flap at a doorway does not), and the marker with it.
-    bus.emit('bossDisengaged', { enemyId: boss.id, fortId: 3 }); boss.exposed = false; vfx.update(0, [boss], 1 + DISENGAGE_HOLD + 0.01); draw();
+    // A disengage ends his fight once it has held (a flap at a doorway does not): while held the marker stays; after
+    // the hold the ENCOUNTER's cleanup removes it, though he is still exposed.
+    bus.emit('bossDisengaged', { enemyId: boss.id, fortId: 3 });
+    vfx.update(0, [boss], 1 + DISENGAGE_HOLD / 2); draw(); expect(fill).toHaveBeenCalledOnce();
+    vfx.update(0, [boss], 1 + DISENGAGE_HOLD + 0.01); draw();
+    expect(boss.exposed).toBe(true);
     expect(fill).not.toHaveBeenCalled(); expect(rotate).not.toHaveBeenCalled();
   });
   it('clamps the full strike label at the viewport edge and treats projector overscan as off-screen', () => {
@@ -3009,5 +3013,34 @@ describe('a boss flapping at a doorway', () => {
     time += 0.1; vfx.update(0.1, [], time); expect(stamps.count).toBeGreaterThan(0);
     bus.emit('bossDefeated', { enemyId: 7, fortId: 2, boss: 'dragonEmpress' });
     time += 0.02; vfx.update(0.02, [], time); expect(stamps.count).toBe(0);
+  });
+  it.each(['playerDied', 'playerRespawn', 'runStart', 'runEnd'] as const)('%s ends her encounter at once, held or not: no ring through the death beat', event => {
+    const payload = event === 'runStart' ? { at: 0 } : event === 'runEnd' ? { result: {}, rank: null } : { pos: v3(0, 0, 0) };
+    for (const held of [false, true]) {
+      const { bus, vfx, stamps } = harness();
+      bus.emit('bossEngaged', engage); vfx.update(1 / 60, [], 0.1);
+      bus.emit('groundTell', { ...ring, startTime: 0.1, duration: 3 });
+      vfx.update(0.1, [], 0.2); expect(stamps.count).toBeGreaterThan(0);
+      if (held) bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+      bus.emit(event, payload as never);
+      vfx.update(0.02, [], 0.22); expect(stamps.count).toBe(0);
+      // Engaging again is a fresh fight; her old ring does not come back.
+      bus.emit('bossEngaged', engage); vfx.update(0.02, [], 0.24); expect(stamps.count).toBe(0);
+    }
+  });
+  it('stamps the disengage on the event (sim) clock, not the last render, and a pause freezes the hold', () => {
+    const { bus, vfx, stamps } = harness();
+    let eventTime = 0;
+    vfx.attach(bus, () => eventTime);
+    bus.emit('bossEngaged', engage); vfx.update(1 / 60, [], 1);
+    bus.emit('groundTell', { ...ring, startTime: 1, duration: 5 });
+    vfx.update(0, [], 1); expect(stamps.count).toBeGreaterThan(0);
+    // The sim steps on to 1.9 between renders; the disengage belongs to that step (the last render was at 1).
+    eventTime = 1.9; bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    vfx.update(1.5, [], 2.5); expect(stamps.count).toBeGreaterThan(0); // 0.6 s held, not 1.5
+    // Paused: frames render, the sim clock does not move.
+    for (let k = 0; k < 30; k++) vfx.update(0, [], 2.5);
+    expect(stamps.count).toBeGreaterThan(0);
+    vfx.update(0.45, [], 2.95); expect(stamps.count).toBe(0); // 1.05 s of sim time held: it ends
   });
 });

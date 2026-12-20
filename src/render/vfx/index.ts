@@ -946,9 +946,17 @@ export class InkVfx implements VfxSystem {
       // first, and his fire ring or portal mid-cast is not cut); a defeat ends them at once.
       bus.on('bossDisengaged', e => {
         if (e.enemyId !== this.bossActor) { this.endEncounter(e.enemyId); return; }
-        if (this.pendingEnd !== e.enemyId) { this.pendingEnd = e.enemyId; this.pendingAt = this.previousTime ?? 0; }
+        // Stamped on the sim clock (the event's own time), the same clock `update` measures the hold on: a pause freezes it.
+        if (this.pendingEnd !== e.enemyId) { this.pendingEnd = e.enemyId; this.pendingAt = this.eventTime?.() ?? this.previousTime ?? 0; }
       }),
       bus.on('bossDefeated', e => { if (this.pendingEnd === e.enemyId) this.pendingEnd = -1; this.endEncounter(e.enemyId); }),
+      // The player's death ends every encounter at once (no hold): no boss tell stays on screen through the death beat.
+      // (The shrine resume, a run's start and its end clear everything: see playerRespawn, runStart, runEnd.)
+      bus.on('playerDied', () => {
+        const pending = this.pendingEnd; this.pendingEnd = -1;
+        if (pending >= 0) this.endEncounter(pending);
+        if (this.bossActor >= 0) this.endEncounter(this.bossActor);
+      }),
       bus.on('groundTell', e => {
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;

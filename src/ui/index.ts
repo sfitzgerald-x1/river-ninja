@@ -238,24 +238,35 @@ export class InkHud implements Hud {
     if (id === this.bossActor) { this.bossActor = -1; this.phaseTime = 0; }
   }
   // A boss that flaps (engaged / disengaged every half second at a doorway) must not flicker the HUD: a disengage of
-  // the current boss only ends the fight once it has HELD for DISENGAGE_HOLD s (a re-engage cancels it), and the same
-  // boss engaging again within RESUME_WINDOW s of an end resumes the fight (no new card, its phase kept). While a
-  // disengage is pending the bar keeps the last boss view it had.
+  // the current boss only ends the fight once it has HELD for DISENGAGE_HOLD s of sim time (a re-engage cancels it), and
+  // the same boss engaging again within RESUME_WINDOW s of an end resumes the fight without a new intro card. The phase
+  // always follows the boss's own `bossPhase` events. While a disengage is pending the bar keeps the last boss view.
+  /** The sim clock (see `attach`); without one, a clock that only runs while the game is not paused. */
+  private simTime?: () => number;
   private clock = 0;
+  private now() { return this.simTime ? this.simTime() : this.clock; }
   private pendingEnd = -1; private pendingAt = 0;
-  private endedId = -1; private endedAt = -Infinity; private endedPhase = 1;
-  private lastBoss = {} as NonNullable<HudView['boss']>; private lastBossFor = -1;
+  private endedId = -1; private endedAt = -Infinity;
+  private lastBoss: NonNullable<HudView['boss']> = { name: '', hp: 0, maxHp: 1 }; private lastBossFor = -1;
   private holdEnd(id: number) {
     if (id !== this.bossActor) { this.endFight(id); return; }
-    if (this.pendingEnd !== id) { this.pendingEnd = id; this.pendingAt = this.clock; }
+    if (this.pendingEnd !== id) { this.pendingEnd = id; this.pendingAt = this.now(); }
   }
   private settleEnd() {
-    if (this.pendingEnd < 0 || this.clock - this.pendingAt < DISENGAGE_HOLD) return;
+    if (this.pendingEnd < 0 || this.now() - this.pendingAt < DISENGAGE_HOLD) return;
     const id = this.pendingEnd;
-    this.pendingEnd = -1; this.endedId = id; this.endedAt = this.clock; this.endedPhase = this.phase;
+    this.pendingEnd = -1; this.endedId = id; this.endedAt = this.now();
     this.endFight(id);
   }
   private clearFight() { this.pendingEnd = -1; this.endedId = -1; this.lastBossFor = -1; }
+  /** Death, the shrine resume, a run's start or end: every encounter ends at once, with no hold and no resume. */
+  private endAllFights() {
+    const pending = this.pendingEnd;
+    this.clearFight();
+    if (pending >= 0) this.endFight(pending);
+    if (this.bossActor >= 0) this.endFight(this.bossActor);
+    this.bossActor = -1; this.phase = 1; this.phaseTime = 0;
+  }
   private conceal = 0;
   private wash?: CanvasGradient;
   private danger = new Danger();
@@ -285,7 +296,9 @@ export class InkHud implements Hud {
     this.portals.clear(); this.lockTarget = null;
   }
 
-  attach(bus: EventBus<GameEvents>) {
+  /** `simTime` (optional): the sim clock (the game's `sim.time`), so a boss's held disengage pauses with the game. */
+  attach(bus: EventBus<GameEvents>, simTime?: () => number) {
+    this.simTime = simTime;
     this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear();
     this.bossActor = -1; this.phaseTime = 0; this.clearFight();
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
@@ -295,16 +308,19 @@ export class InkHud implements Hud {
       bus.on('bossEngaged', e => {
         // The same boss again while its disengage is held: the fight never ended.
         if (this.pendingEnd === e.enemyId) { this.pendingEnd = -1; return; }
-        // The same boss again soon after an end: resume (no new card; its phase kept).
-        if (this.endedId === e.enemyId && this.clock - this.endedAt < RESUME_WINDOW) {
-          this.bossActor = e.enemyId; this.phase = this.endedPhase; this.endedId = -1; return;
-        }
-        this.pendingEnd = -1; this.endedId = -1;
+        // Another boss while one's disengage is held: that fight ends now (its portals, its card).
+        if (this.pendingEnd >= 0) { const old = this.pendingEnd; this.pendingEnd = -1; this.endFight(old); }
+        // The same boss again soon after an end resumes the fight: only the intro card is skipped; the phase starts
+        // over and follows the boss's own events (the Empress re-engages at full health and announces Phase I).
+        const resume = this.endedId === e.enemyId && this.now() - this.endedAt < RESUME_WINDOW;
+        this.endedId = -1;
         this.bossActor = e.enemyId; this.phase = 1; this.phaseTime = 0;
-        if (e.boss) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name, e.enemyId);
+        if (e.boss && !resume) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name, e.enemyId);
       }),
       bus.on('bossPhase', e => {
-        if (this.bossActor !== e.enemyId || e.phase <= this.phase) return;
+        if (this.bossActor !== e.enemyId || e.phase === this.phase) return;
+        // A boss that starts over (re-engaging at full health) lowers its phase: follow it, silently.
+        if (e.phase < this.phase) { this.phase = e.phase; this.phaseTime = 0; return; }
         this.run.dismissIntro(e.enemyId);
         this.phase = e.phase; this.phaseTime = 1.4;
       }),
@@ -321,11 +337,11 @@ export class InkHud implements Hud {
       bus.on('abilityLocked', e => this.run.locked(e.id)),
       bus.on('abilityDenied', e => { this.run.denied(e.ability); flashDenied(ABILITY_ORDER.indexOf(e.ability)); }),
       bus.on('runStart', () => {
-        this.portals.clear(); this.lockTarget = null;
-        this.bossActor = -1; this.phaseTime = 0; this.clearFight();
+        this.endAllFights(); this.portals.clear(); this.lockTarget = null;
         this.run.clear(); this.rewards.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
-      bus.on('runEnd', () => { this.portals.clear(); this.lockTarget = null; }),
+      bus.on('runEnd', () => { this.endAllFights(); this.portals.clear(); this.lockTarget = null; }),
+      bus.on('playerDied', () => this.endAllFights()),
       bus.on('playerDamaged', e => {
         this.danger.damaged();
         this.pair = e.amount === 2 && e.hp > 0 ? 1 : 0;
@@ -338,17 +354,23 @@ export class InkHud implements Hud {
       bus.on('heal', e => this.rewards.heal(e, this.view)),
       bus.on('inkSpill', e => this.run.spill(e)),
       bus.on('playerRespawn', () => {
-        this.portals.clear(); this.lockTarget = null;
+        this.endAllFights(); this.portals.clear(); this.lockTarget = null;
         this.flash = this.pair = this.focus = this.conceal = 0;
       }),
     ];
   }
 
   update(dt: number, hud: HudView) {
-    this.clock += Math.max(0, dt);
+    if (!hud.paused) this.clock += Math.max(0, dt);
     this.settleEnd();
-    // The bar's last view of the current boss (copied into one object, no allocation), drawn while a disengage is held.
-    if (hud.boss && this.bossActor >= 0) { Object.assign(this.lastBoss, hud.boss); this.lastBossFor = this.bossActor; }
+    // The bar's last view of the current boss, drawn while a disengage is held: every field written (a field the new
+    // view omits, like a single-stage boss's `stage`, must not keep the last boss's), into one object, no allocation.
+    const b = hud.boss;
+    if (b && this.bossActor >= 0) {
+      const l = this.lastBoss;
+      l.name = b.name; l.hp = b.hp; l.maxHp = b.maxHp; l.id = b.id; l.stage = b.stage;
+      this.lastBossFor = this.bossActor;
+    }
     // The game disposes touch controls before drawing results. Keep the last live input mode there.
     if (!hud.run || hud.run.state === 'running' || !this.view) this.run.touch = usesTouchControls(hud);
     this.view = hud;
