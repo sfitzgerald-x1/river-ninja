@@ -79,6 +79,10 @@ export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
   constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[]) {
     if (!paths) return;
+    // The fallback palace also has an A2-floor and a matching lintel, but
+    // only Journey has the leg-2 approach. Leave the older bent route alone.
+    const approach=paths.find(p=>p.leg===2 && p.id==='court-approach' && p.points.length>1 &&
+      p.points.every(q=>q.x===p.points[0].x));
     const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
     for(const path of paths) {
       if (!(path.width>0)) continue;
@@ -86,7 +90,7 @@ export class WalkingPaths {
       // The court route turns toward the fight one metre *before* the
       // door. Keep its wash on the approach axis until past both hinges.
       // Match the actual lintel, not the palace's old x or a solid ID.
-      if(path.id==='A2-floor' && points.length>1) {
+      if(approach && path.id==='A2-floor' && points.length>1 && points[0].x===approach.points[0].x) {
         const first=points[0];
         const front=solids.find(({tag,box:{min,max}})=>tag==='gatehouse-lintel' &&
           Math.abs((min.x+max.x)*.5-first.x)<.001 && first.z<=min.z && min.z-first.z<2);
@@ -106,8 +110,7 @@ export class WalkingPaths {
       // Ease the wider spur into the straight approach during the final
       // quarter turn so its inner shoulder doesn't pull the wash off axis.
       const end=points.at(-1);
-      const approach=path.id==='spur-top' && end && paths.find(p=>p.id==='court-approach' &&
-        p.points[0]?.x===end.x && p.points[0].z===end.z && p.points.every(q=>q.x===end.x));
+      const join=path.id==='spur-top' && end && approach && approach.points[0].x===end.x && approach.points[0].z===end.z;
       // The first bend of the thousand gates shares a stone centreline.
       // Suppress dirt shoulder wander and inside cutting at the jambs, then
       // restore the normal worn edge as the road turns away from the gate.
@@ -131,7 +134,7 @@ export class WalkingPaths {
           if(threshold) bend=T.MathUtils.smoothstep(Math.max(threshold.min.z-z,z-threshold.max.z),3,6);
           wander=taper*.15*wave*wave*bend;
         }
-        const width=approach ? T.MathUtils.lerp(approach.width,path.width,T.MathUtils.smoothstep(total-s,1,5)) : path.width;
+        const width=join ? T.MathUtils.lerp(approach.width,path.width,T.MathUtils.smoothstep(total-s,1,5)) : path.width;
         this.strokes.push(new Stroke(clean,i,distance[i-1],total,width*.5*(1+wander),bend));
       }
     }
