@@ -68,6 +68,12 @@ export const NINJA_AI = {
   ambushFound: 2, // m (XZ; within ambushDy vertically): a player this close to a still-hidden ambusher has FOUND it
   ambushKeep: 3, // m: a found ambusher stays passive while the player remains this close
   ambushDy: 3, // m: vertical window of the road trigger and of discovery
+  // m: an ambusher whose feet stand MORE than this above its road trigger's point rises ALERT on where the trigger found
+  // him, even unseen (the Lead's ruling on K3, narrowed to its cause): a SUSPICIOUS ninja posted above the road it guards
+  // does not get down to investigate — it walks to the lip over the point and stands there, out of sight of a player under
+  // it. 1.5 m = TACTICS.pushMaxDrop (the deepest drop a ninja is moved over without choosing it); K3's deck is 3.2 m over its
+  // trigger. Every other ambush rises exactly as before (suspicious on the road point when it has no sight).
+  ambushAlertAbove: 1.5,
   seatedHeight: 1.15, // m: the hit box top while seated and in the first half of the stand-up (S45)
   bodySightRange: 12, // m: a squad-mate's corpse in view this close is discovered
   bodyFoundRange: 2, // m (3D): the body alarm needs real arrival this close, with a clear line to the body
@@ -2863,8 +2869,8 @@ export class NinjaActor implements EnemyActor {
       this.found = true;
     } else if (this.found && !near(this.pos, NINJA_AI.ambushKeep)) this.found = false;
   }
-  /** The rise is over: a seen player is engaged; one the road trigger found is engaged where it found him (the Lead's
-   *  ruling: an ambush that springs knows where he is, whatever its eyes see now); else searched for at the road point. */
+  /** The rise is over: a seen player is engaged; for an ambusher posted ABOVE its road (NINJA_AI.ambushAlertAbove) one the
+   *  road trigger found is engaged where it found him, whatever its eyes see now; else investigated at the road point. */
   private endRise(ctx: SimContext): void {
     if (this.aware === 'alert' || this.aware === 'searching') return; // a struck member already knows where the blow came from
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
@@ -2876,7 +2882,7 @@ export class NinjaActor implements EnemyActor {
       this.becomeAlert(ctx, 'sight', p.pos, p.vel, KNOW.sight);
       return;
     }
-    if (p && know) {
+    if (p && know && this.ambush && this.pos.y - this.ambush.at.y > NINJA_AI.ambushAlertAbove) {
       this.becomeAlert(ctx, 'group', know, null, KNOW.relayed);
       return;
     }
