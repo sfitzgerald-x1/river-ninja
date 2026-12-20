@@ -2,6 +2,7 @@ import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { gorgeBanks } from '../ink/nib';
 import { reedBeds } from './confluence';
+import { tributaries } from './tributary';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
@@ -12,6 +13,7 @@ import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
+import { palaceRim } from './palaceRim';
 import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -175,6 +177,11 @@ export class InkWorldRenderer implements WorldRenderer {
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
+    if(court) {
+      const rim=palaceRim(court,terrain,paths);
+      for(const face of rim.faces) batch(face,f=>f.escarpment(face,terrain));
+      for(const bush of rim.clumps) batch(bush,f=>f.markProp(()=>f.litter(bush.leaves,true)),true);
+    }
     for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
     for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
       batch(patch,f=>{
@@ -341,8 +348,9 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
+    const joins=tributaries(level);
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
-      this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth));
+      this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth, joins.get(r)));
     for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);

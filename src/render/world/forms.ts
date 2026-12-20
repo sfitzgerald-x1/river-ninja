@@ -219,7 +219,6 @@ export class Forms extends TollKit {
     for(let i=start;i<this.points.length;i+=3) box.expandByPoint(p.fromArray(this.points,i));
     if(!decor||ghostProp(decor,walls,box)) this.props.push(new Occluder(box,start/3,this.points.length/3));
   }
-  protected origin = new T.Vector3();
   protected scale = 1;
 
   protected add(g: T.BufferGeometry, color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
