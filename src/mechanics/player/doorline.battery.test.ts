@@ -212,6 +212,11 @@ const FAILS_ON_PAIR: Record<string, string> = {
   'Ronin gate|roll back x20': 'sealed at 3.65 s, 43 nudge ticks (the first swing aborts when he rolls out)',
   // core 4066ee04: the first swing starts only at 4.35 s and aborts at 5.25 s, then seals.
   'Ronin gate|charge attack spam': 'sealed at 5.88 s, 18 nudge ticks (the first swing starts late and aborts)',
+  'Ronin gate|attack spam back': 'sealed at 3.90 s, 0 nudge ticks',
+  'Ronin nook|roll back x20': 'sealed at 4.42 s, 21 nudge ticks (the first swing aborts when he rolls out)',
+  // the wall top is outside his seal box (the leash's case): kicking off the jamb carries him in and out, so neither the
+  // nudge (centre outside) nor the leash (it fills only outside, holds inside with the gate open) ends it
+  'Ronin wall top|jamb kick': 'NOT sealed in 9 s, still engaged, 0 nudge ticks (in and out of the box: neither the rule nor the leash)',
 };
 /** The default form (CI time): the six that failed hardest before the core's fixes — the nook walk-back ("stand"), the roll
  *  across the Shogun's door, charge-attack spam and the roll across at the Ronin's gate, the step-back-on rhythm, her lip
