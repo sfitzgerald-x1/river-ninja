@@ -38,8 +38,21 @@
     <!-- Painted with the HTML, before the module runs: the level build (about 2–3 s for the ascent) and the asset
          warm-up happen behind it. main.ts fades it out as the player steps out of the ink swipe. -->
     <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .6s ease">
-      <div style="text-align:center">River Ninja<div id="boot-stage" style="font:400 15px Georgia,serif;opacity:.6;margin-top:10px;letter-spacing:.04em">grinding ink…</div></div>
+      <div style="text-align:center">River Ninja
+        <!-- Loading progress (user: "We should show a loading screen to help signal progress"): an ink stroke that fills
+             as each boot step starts (main.ts bootStage). It moves by CSS transform transitions, which the compositor
+             runs even while a long step (the level build) blocks the main thread, so it keeps creeping instead of
+             freezing; each step's transition is sized to that step's typical length. -->
+        <div id="boot-bar" style="position:relative;width:240px;height:7px;margin:18px auto 0;border-radius:4px;background:rgba(21,21,21,.12);overflow:hidden">
+          <div id="boot-fill" style="position:absolute;inset:0;border-radius:4px;background:linear-gradient(90deg,#151515 0%,#2b2b2b 70%,#151515 100%);transform-origin:0 50%;transform:scaleX(.06);transition:transform 2.5s cubic-bezier(.2,.7,.3,1)"></div>
+        </div>
+        <div id="boot-stage" style="font:400 15px Georgia,serif;opacity:.6;margin-top:12px;letter-spacing:.04em">loading the scroll…</div>
+      </div>
     </div>
+    <script>
+      // the first stretch (downloading the game's scripts) creeps the stroke before the module runs
+      requestAnimationFrame(function () { var f = document.getElementById('boot-fill'); if (f) f.style.transform = 'scaleX(.16)'; });
+    </script>
     <script>
       // A fatal startup error (no WebGL, a failed entry-module download, an uncaught exception before spawn…) never
       // reaches the spawn that fades the boot veil: turn the veil into a visible error with a Reload link instead of an
