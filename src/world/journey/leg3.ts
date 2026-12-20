@@ -250,7 +250,8 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
       // the kick's banners: on the north face where the run kicks, on the south face where it lands; flags over the dip
       P.decor('routeMarker', Ls.kickX, Ls.north - 0.05, { y: Ls.deck + 0.6, yaw: Math.PI, tag: 'banner' });
       P.decor('routeMarker', Ls.x0 + 2, Ls.south + 0.05, { y: Ls.deck + 0.6, yaw: 0, tag: 'banner' });
-      P.decor('routeMarker', (Ls.dip.x0 + Ls.dip.x1) / 2, mid, { y: Ls.deck + 2.4, yaw: Math.PI / 2, tag: 'flags' });
+      // the flag line strung ACROSS the slot, face to face (was a 1 m line along it, 1.6 m short of either face)
+      P.decor('routeMarker', (Ls.dip.x0 + Ls.dip.x1) / 2, mid, { y: Ls.deck + 2.4, yaw: 0, scale: Ls.north - Ls.south, tag: 'flags' });
       P.out.routes.push({
         kind: 'lesson',
         start: { x: Ls.x1 + 5, y: Ls.deck, z: Ls.south - 1.2 },
