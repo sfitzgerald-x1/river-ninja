@@ -98,6 +98,8 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
     ...(level.routes ?? []),
     ...s.routes.map((r) => ({ ...r, id: rid++, leg: s.leg, moves: r.moves.map(({ solidKey, ...m }) => (solidKey && solidIds.has(solidKey) && m.move !== 'gap' ? { ...m, solidId: solidIds.get(solidKey) } : m)) as typeof r.moves })),
   ];
+  // (structures of another leg carried by this one, applied after it with their own explicit ninja / group base)
+  for (const a of s.also ?? []) applyLeg(level, a.structures, { ...idsAbove(level), ninja: a.ninja, group: a.group });
   return { solidIds, groupIds, removed };
 }
 

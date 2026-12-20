@@ -935,8 +935,11 @@ export interface FireZoneView {
    *  footprint as one; it cannot deal damage. `duration` includes the warning. Omitted: no zone-wide delay (any existing
    *  per-body grace still applies). */
   dangerStart?: number;
-  /** Low fire: metres above the TERRAIN under each point of the footprint up to which the lit zone hurts a body's FEET;
-   *  feet carried higher (a jump) clear it. Draw it no taller. Omitted: the existing vertical damage rules apply. */
+  /** Low fire: metres above the TERRAIN under a body's feet up to which the lit zone hurts it. The height is the feet's
+   *  height over the terrain at that point, never over a box top: feet carried higher clear it (a jump, or a platform
+   *  that raises them above `hurtHeight`; a lower platform does not). A low-fire zone lies on the terrain: fire on a
+   *  solid top (a meteor's burn) is its owner's own rule, not a `hurtHeight` zone. Draw it no taller. Omitted: the
+   *  existing vertical damage rules apply. */
   hurtHeight?: number;
 }
 
@@ -1053,16 +1056,26 @@ export interface GameEvents {
     /** meteor: seconds the struck footprint burns after the impact (the same box: standing on it costs a pip a second
      *  after a 0.5 s grace). The burn covers exactly `box`; no `fireZone` is emitted for it. */
     burnFor?: number;
+    /** An id unique per owner for the run, required on any tell that may be cancelled (`groundTellCancel` names it;
+     *  an owner may publish several tells in one tick, so owner + time is not a key). Absent: the tell is never cancelled. */
+    tellId?: number;
     /** TIMING WHEN SET: from `startTime` (or, if that is absent, from when the tell is first seen) the shape is a WARNING
      *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: its band at the starting radius, the centre
      *  fixed) and CANNOT hurt; it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
      *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
     dangerStart?: number;
-    /** Low fire (fireLine / fireRing): metres above the TERRAIN under each point up to which the lit shape hurts a body's
-     *  FEET; feet carried higher (a jump) clear it. Such a shape lies on the terrain under each point, never at its
+    /** Low fire (fireLine / fireRing): metres above the TERRAIN under a body's feet up to which the lit shape hurts it
+     *  (the feet's height over the terrain there, never over a box top); feet carried higher clear it: a jump, or a
+     *  platform that raises them above `hurtHeight`. Such a shape lies on the terrain under each point, never at its
      *  target's feet; draw it no taller. Omitted: the existing vertical damage rules apply (the meteor's raised-top blast
      *  keeps its own rule above). */
     hurtHeight?: number };
+  /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
+   *  or the attack was refused at its release. Only tells published WITH `dangerStart` and `tellId` are cancellable
+   *  (legacy tells are not). Emitted at most once per tell, and only strictly before its danger starts (never on or
+   *  after the ignition tick: a tell that lit stays lit). VFX fades that warning out as harmless (no flash, nothing lit).
+   *  `tellId` is the cancelled tell's own (unique per owner for the run). */
+  groundTellCancel: { ownerId: number; tellId: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
     /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
@@ -1138,6 +1151,12 @@ export interface GameEvents {
   /** The player killed an enemy (each actor id once per run): its score weight (1 / 1.5 / 2 / 3 by the tier BEFORE the
    *  kill), the tier and streak count after it, and how. */
   playerKill: { targetId: number; weight: number; tier: 0 | 1 | 2 | 3; streak: number; how: 'hit' | 'finisher' | 'assassination' | 'thrown' | 'fire' };
+  /** Kill-earned heart pips. The GAME counts the run's unique kills (one per spawn id) and emits this when a threshold
+   *  is passed (`gained: true`: the player mechanics raise their max to `maxHp` and fill the new pip; the HUD shows the
+   *  new pip and its message), and once after every (re)spawn, resume or restore with the current values
+   *  (`gained: false`: the max is set, nothing is healed, no message). `nextAt`: the kill count of the next pip, null at
+   *  the maximum. */
+  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
     /** As FireZoneView.dangerStart / hurtHeight: seconds after this event before the zone can hurt (warning until then;
