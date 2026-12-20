@@ -451,10 +451,13 @@ describe('combat variety', () => {
     const params = stamps.geometry.getAttribute('params');
     let flames = 0; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Rise) flames++;
     expect(flames).toBeGreaterThan(8); expect(flames).toBeLessThanOrEqual(30);
-    // Ink-wash fire: no stock gold, and the tongues are ink and pigment.
+    // The game's fire palette (the user reverted the colour change): its scarlet wash and gold accent are back.
     const color = stamps.geometry.getAttribute('instanceColor') ?? (stamps as unknown as { instanceColor: T.InstancedBufferAttribute }).instanceColor;
-    const c = new T.Color();
-    for (let i = 0; i < stamps.count; i++) { c.fromBufferAttribute(color as T.BufferAttribute, i); expect(c.g > 0.55 && c.r > 0.9, `stamp ${i} is gold`).toBe(false); }
+    const c = new T.Color(), gold = new T.Color('#ffbd42'), scarlet = new T.Color('#e3310b');
+    const near = (x: T.Color) => Math.abs(c.r - x.r) + Math.abs(c.g - x.g) + Math.abs(c.b - x.b) < 0.02;
+    let golds = 0, scarlets = 0;
+    for (let i = 0; i < stamps.count; i++) { c.fromBufferAttribute(color as T.BufferAttribute, i); if (near(gold)) golds++; if (near(scarlet)) scarlets++; }
+    expect(golds).toBeGreaterThan(20); expect(scarlets).toBeGreaterThan(20);
   });
   it.each([1, 3, 6])('ages only %i ticks of a 100 ms render gap after the ring is released', ticks => {
     const { bus, vfx, stamps } = harness();
