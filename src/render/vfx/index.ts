@@ -1012,8 +1012,9 @@ export class InkVfx implements VfxSystem {
         slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface);
       }),
       bus.on('fireZone', e => {
-        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample);
-        this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
+        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight);
+        // Its burst of embers only when it burns at once (a patch with a grace is drawn catching, not yet burning).
+        if (!(e.dangerStart! > 0)) this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
       }),
       bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
       bus.on('abilityUnlocked', e => {

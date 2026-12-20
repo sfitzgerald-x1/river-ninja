@@ -11,6 +11,9 @@ import { Batch, Stamp } from './ink';
 // SHAPES stay (long strokes, tapered heads and tails, dry splits, leaning flicks).
 const soot = new T.Color('#240f17'), red = new T.Color('#e3310b'), heat = new T.Color('#ffbd42');
 const orange = new T.Color('#ff6721'), steam = new T.Color('#e9e4da'), z = new T.Vector3(0, 0, 1);
+/** "About to burn here": oxblood ink, never orange (orange means it burns). */
+const warnInk = new T.Color('#3a0d0b'), warnRed = new T.Color('#5a1410');
+
 /** Water deeper than this (m) puts the Empress's fire out (`empress.ts`: no fire damage there). */
 const WET_VETO = 0.05;
 /** A slow wobble in 0..1, its own phase and rate per `k` (an edge's raggedness wandering a little). */
@@ -52,6 +55,9 @@ export class FireTell {
   private strokeLen = new Uint8Array(maxEdges);
   private strokeHead = new Uint8Array(maxEdges);
   private flick = new Uint8Array(maxEdges);
+  /** A tell with a warning phase (`dangerStart`): until `warnUntil` (sim time; legacy: `warnLeft` s) it cannot hurt and
+   *  is drawn as a warning; then lit. `hurtHeight`: how high it hurts (low fire is drawn no taller). */
+  private armed = false; private warnFor = 0; private warnUntil = -Infinity; private warnLeft = 0; private hurtHeight = Infinity;
   // The outline's irregularity, fixed per cast (hashed from its place): per edge, how far its ink reaches past the true
   // edge (out, and a ring's in), how wide its scarlet wash runs each side, and whether a blot sits on it.
   private padOut = new Float32Array(maxEdges); private padIn = new Float32Array(maxEdges);
@@ -190,8 +196,13 @@ export class FireTell {
       this.seepFootprints(a, sample, water, flat);
     }
     this.strokes(a.x * 12.9898 + a.z * 78.233);
-    this.owner = e.ownerId; this.remaining = this.duration = e.duration;
+    // Its warning phase (the ruled `dangerStart`): the first part of `duration`, before it can hurt.
+    const ds = Math.min(Math.max(0, e.dangerStart ?? 0), e.duration * 0.98);
+    this.armed = e.dangerStart !== undefined; this.warnFor = ds;
+    this.hurtHeight = e.hurtHeight !== undefined && e.hurtHeight > 0 ? e.hurtHeight : Infinity;
+    this.owner = e.ownerId; this.remaining = this.duration = e.duration - ds;
     this.endTime = e.startTime === undefined ? undefined : e.startTime + e.duration;
+    this.warnUntil = e.startTime === undefined ? -Infinity : e.startTime + ds; this.warnLeft = e.startTime === undefined ? ds : 0;
   }
 
   /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
@@ -269,8 +280,16 @@ export class FireTell {
   draw(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) {
     // Casts can arrive on any tick between renders. Only legacy events need
     // the old render-to-render simulation delta.
-    this.remaining = this.endTime === undefined ? this.remaining - simDt : Math.min(this.duration, this.endTime - time);
+    let warnLeft: number;
+    if (this.endTime === undefined) {
+      warnLeft = this.warnLeft = Math.max(0, this.warnLeft - simDt);
+      if (warnLeft <= 0) this.remaining -= simDt;
+    } else {
+      warnLeft = this.warnUntil - time; this.remaining = Math.min(this.duration, this.endTime - time);
+    }
     if (this.remaining <= 1e-9) { this.remaining = 0; return; }
+    // Before it can hurt: the warning ("about to burn here"), brightening toward the moment it can.
+    const warning = warnLeft > 0, warnK = warning && this.warnFor > 0 ? T.MathUtils.clamp(1 - warnLeft / this.warnFor, 0, 1) : 1;
     // One fraction for both the geometry and the wall cutoff: a ring whose every ray reaches
     // exactly `radius` is live on its first frame (3.2 · 1.6 / 1.6 is not 3.2 in floats).
     const fraction = this.remaining / this.duration, t = 1 - fraction;
@@ -335,7 +354,7 @@ export class FireTell {
         }
         const last = pair ? next : i;
         const order = Math.min(i, this.edges - i - 1) * 2 / this.edges;
-        const lit = this.diameter ? 1 : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
+        const lit = this.diameter ? 1 : this.armed ? (warning ? 0 : 1) : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
         // The damage test is in XZ. Preserve that width on sloping ground.
         const band = this.diameter / Math.max(0.1, Math.hypot(this.across.x, this.across.z)), hb = band / 2;
         // The brush's pressure along its stroke: fuller in the middle, lighter at its head and tail.
@@ -350,6 +369,21 @@ export class FireTell {
         // band's outer edge) and within a wall's reach (roomSag: measured at the ring's own radius, as conservative).
         const half = span * 0.74, outerSag = band ? half * half / (2 * (ringRadius + hb)) : 0;
         const roomSag = band ? half * half / (2 * Math.max(0.3, ringRadius)) : 0;
+        if (warning) {
+          // About to burn here: the exact ground it will hurt in oxblood ink, its true edges as thin lines brightening and
+          // pulsing faster toward the moment it can. No orange, no flames: nothing here burns yet.
+          const pulse = 0.72 + 0.28 * Math.sin(time * (7 + 18 * warnK)), lw = 0.07 + 0.06 * warnK, la = (0.5 + 0.5 * warnK) * pulse;
+          if (band) {
+            this.bandStamp(stamps, span, Math.min(hb + 0.04, room - roomSag), hb + 0.04, warnInk, 0.3 + 0.35 * warnK, 0);
+            const outer = Math.min(hb, room - roomSag) - lw / 2;
+            if (outer > 0) this.lineAt(stamps, span, outer, lw, heat, la);
+            this.lineAt(stamps, span, -(hb - lw / 2), lw, heat, la);
+          } else {
+            this.bandStamp(stamps, span, 0.16, 0.2, warnInk, 0.55 + 0.3 * warnK, 0);
+            this.lineAt(stamps, span, 0, lw, heat, la);
+          }
+          continue;
+        }
         // The ink base covers the whole damage band (the stroke tile's body is 89 % of its height), each side reaching
         // its own distance past the true edge (fixed per cast and wandering a little; never inside it, never more than
         // FIRE_EDGE_SLACK past it): a torn outline, not a circle or a capsule.
@@ -391,7 +425,8 @@ export class FireTell {
         }
         if (lit) {
           // A thin gold accent exactly on the damage band, continuous round the whole boundary.
-          const aw = band ? 0.16 + 0.22 * flash : (0.11 + 0.16 * flash) * lit;
+          // (A ring's reads at a distance: wider and brighter than a lane's.)
+          const aw = band ? 0.24 + 0.2 * flash : (0.11 + 0.16 * flash) * lit;
           this.bandStamp(stamps, span, Math.min(aw / 2, room - roomSag), aw / 2, heat, 1, 0.018);
         }
         const edgeOff = band ? hb : 0; // a ring's outer edge from its line; a lane's boundary IS its true edge
@@ -419,15 +454,20 @@ export class FireTell {
     // Embers only while some of it is live (a ring wholly behind walls is dark).
     let live = false;
     for (let i = 0; i < this.edges && !live; i++) live = this.edgeRuns[i] > 0;
-    if (live) this.embers(t, flash, ringRadius, camera, stamps);
-    if (!this.diameter) this.seep(t, flash, stamps);
+    if (live && !warning) this.embers(t, flash, ringRadius, camera, stamps);
+    // A lane's seep fills it as its warning builds (an armed lane: over its warning phase; lit, it is the fire's).
+    if (!this.diameter) {
+      if (!this.armed) this.seep(t, flash, stamps);
+      else if (warning) this.seep(warnK, Math.max(0, warnK * 5 - 4), stamps);
+    }
     // Flame tongues standing on the rim at uneven spacing and heights (short licks, a few tall ones), ink-edged and
     // leaning along the ring; a lane's only once it is lit (its warning is the bands alone); none over water.
     for (let i = 0; i < this.edges; i++) {
       const tier = this.flick[i];
       if (!tier || !this.edgeRuns[i] || this.submerged[i] || this.quench[i]) continue;
       const order = Math.min(i, this.edges - i - 1) * 2 / this.edges;
-      const lit = this.diameter ? 1 : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
+      if (warning) break; // nothing burns yet
+      const lit = this.diameter ? 1 : this.armed ? 1 : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
       if (lit < 0.95) continue; // once its stretch is lit (the bands show it lighting)
       this.clipStart = this.runA0[i]; this.clipSpan = this.runA1[i];
       const next = (i + 1) % this.edges;
@@ -442,17 +482,20 @@ export class FireTell {
       const base = tier === 3 ? 1.0 : tier === 2 ? 0.55 : 0.28;
       const h = base * (0.8 + 0.4 * hash(i + 7)) * (0.85 + 0.15 * lit) * (1 + 0.3 * flash) * (this.diameter ? 1 : 0.9)
         + 0.05 * Math.sin(13 * i - t * 17);
-      const w = (tier === 3 ? 0.3 : tier === 2 ? 0.22 : 0.14) * (0.8 + 0.4 * hash(i + 11));
-      this.p.y += h * 0.42;
-      this.m.compose(this.p, this.q, this.scale.set(w * 1.4, h * 1.08, 1));
-      this.add(stamps, soot, 0.88, Stamp.Rise, Math.hypot(w * 1.4, h * 1.08) / 2);
+      // Low fire looks low: no tongue stands taller than the fire hurts (a player must believe he can jump it).
+      const hh = Math.min(h, this.hurtHeight * 0.95);
+      // (A capped tongue spreads a little wider: low, broad fire.)
+      const w = (tier === 3 ? 0.3 : tier === 2 ? 0.22 : 0.14) * (0.8 + 0.4 * hash(i + 11)) * (hh < h ? 1 + 0.5 * (1 - hh / h) : 1);
+      this.p.y += hh * 0.42;
+      this.m.compose(this.p, this.q, this.scale.set(w * 1.4, hh * 1.08, 1));
+      this.add(stamps, soot, 0.88, Stamp.Rise, Math.hypot(w * 1.4, hh * 1.08) / 2);
       this.washTint.copy(red).lerp(orange, 0.25 + 0.5 * hash(i + 13));
-      this.m.compose(this.p, this.q, this.scale.set(w, h, 1));
-      this.add(stamps, this.washTint, 0.9, Stamp.Rise, Math.hypot(w, h) / 2);
+      this.m.compose(this.p, this.q, this.scale.set(w, hh, 1));
+      this.add(stamps, this.washTint, 0.9, Stamp.Rise, Math.hypot(w, hh) / 2);
       if (tier === 3) {
-        this.p.y -= h * 0.2;
-        this.m.compose(this.p, this.q, this.scale.set(w * 0.45, h * 0.55, 1));
-        this.add(stamps, heat, 0.85, Stamp.Rise, Math.hypot(w * 0.45, h * 0.55) / 2);
+        this.p.y -= hh * 0.2;
+        this.m.compose(this.p, this.q, this.scale.set(w * 0.45, hh * 0.55, 1));
+        this.add(stamps, heat, 0.85, Stamp.Rise, Math.hypot(w * 0.45, hh * 0.55) / 2);
       }
     }
   }
@@ -502,6 +545,11 @@ export class FireTell {
     }
     const l = Math.hypot(this.out.x, this.out.z);
     if (l > 1e-6) this.out.multiplyScalar(1 / l); else this.out.set(0, 0, 0);
+  }
+  /** A thin line along this segment, `offset` m out from its boundary line (XZ). */
+  private lineAt(stamps: Batch, span: number, offset: number, width: number, color: T.Color, alpha: number) {
+    this.p.copy(this.base).addScaledVector(this.out, offset); this.p.y = this.base.y + 0.012;
+    this.edge(stamps, span, width, color, alpha, Stamp.Stroke);
   }
   /** A band stamp along this segment: from the boundary line (`base`) it reaches `outer` out and `inner` in (XZ). */
   private bandStamp(stamps: Batch, span: number, outer: number, inner: number, color: T.Color, alpha: number, lift: number, shift = 0) {
@@ -578,7 +626,8 @@ export class FireTell {
   }
   private seep(t: number, flash: number, stamps: Batch) {
     const fill = ease(t * 1.05), depth = 0.96 * this.laneHalf * Math.max(0.12, fill);
-    this.tint.copy(red).lerp(orange, fill).lerp(heat, flash * 0.6);
+    // Oxblood ink seeping in (a warning is never orange: orange means it burns), flaring gold just before it lights.
+    this.tint.copy(warnRed).lerp(red, 0.3 * fill).lerp(heat, flash * 0.7);
     const alpha = 0.12 + 0.3 * fill + 0.22 * flash, dx = this.lineDir.x, dz = this.lineDir.z;
     this.clipStart = 0; this.clipSpan = 0;
     const sides = this.seepSides, seg = this.lineLength / sides;

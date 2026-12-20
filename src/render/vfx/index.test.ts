@@ -725,6 +725,35 @@ describe('arena signals', () => {
 });
 
 describe('four-boss signals', () => {
+  it('a patch with a grace is drawn catching (no flames), then burning no taller than it hurts, then a harmless grey scorch', () => {
+    const { bus, vfx, stamps, ribbons, scene } = harness();
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const color = () => stamps.instanceColor!, c = new T.Color(), scarlet = new T.Color('#d21e0a'), ember = new T.Color('#ffce59');
+    const params = () => stamps.geometry.getAttribute('params');
+    // A flame: a Rise stamp standing taller than it is wide (Bead shares its tile: embers are round).
+    const m4 = new T.Matrix4();
+    const isFlame = (i: number) => { if (params().getY(i) !== Stamp.Rise) return false; stamps.getMatrixAt(i, m4); return new T.Vector3().setFromMatrixColumn(m4, 1).length() > 1.5 * new T.Vector3().setFromMatrixColumn(m4, 0).length(); };
+    const flames = () => { let n = 0; for (let i = 0; i < stamps.count; i++) if (isFlame(i)) n++; return n; };
+    const tops = () => { const out: number[] = []; for (let i = 0; i < stamps.count; i++) if (isFlame(i)) { stamps.getMatrixAt(i, m4); out.push(m4.elements[13] + new T.Vector3().setFromMatrixColumn(m4, 1).length() / 2); } return out; };
+    const burning = () => { let n = 0; for (let i = 0; i < stamps.count; i++) { c.fromBufferAttribute(color(), i); if (Math.abs(c.r - scarlet.r) + Math.abs(c.g - scarlet.g) + Math.abs(c.b - scarlet.b) < 0.03) n++; } return n; };
+    const zone = { id: 6, pos: v3(0, 0, -6), duration: 3, radius: 1.5, faction: 'enemy' as const, dangerStart: 0.5, hurtHeight: 0.6 };
+    vfx.update(0, [], 0);
+    bus.emit('fireZone', { ...zone, ownerId: 9 });
+    vfx.update(0.2, [], 0.2);
+    expect(flames()).toBe(0); expect(burning()).toBe(0); // catching: not burning yet
+    expect(ribbons.count).toBeGreaterThan(0); // its rim and deep-red line
+    for (let k = 0; k < 6; k++) vfx.update(0.1, [], 0.4 + 0.1 * k);
+    expect(flames()).toBeGreaterThan(4);
+    for (const top of tops()) expect(top).toBeLessThanOrEqual(0.6 + 0.1); // low fire looks low
+    bus.emit('fireZoneEnd', { id: 6 });
+    vfx.update(0.1, [], 1.1);
+    expect(burning() + flames()).toBe(0); // no fire's colours, no flames: harmless
+    expect(ribbons.count).toBe(0); // no rim
+    expect(decals.count).toBeGreaterThan(0); // its grey scorch
+    for (let k = 0; k < 14; k++) vfx.update(0.1, [], 1.2 + 0.1 * k);
+    expect(decals.count + stamps.count).toBe(0); // gone
+    void ember;
+  });
   it('uses authoritative fire snapshots over events and clears on arena reset', () => {
     const { bus, vfx, ribbons } = harness();
     const zone = { id: 5, pos: v3(1, 0, -5), duration: 4, radius: 2, faction: 'enemy' as const, age: 1 };

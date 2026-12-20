@@ -232,3 +232,52 @@ describe('fire tell: her lane\'s warning builds', () => {
     expect(accent(late)).toBeGreaterThan(accent(mid));
   });
 });
+
+describe('fire tell: warning before it can hurt, then lit (dangerStart); low fire looks low (hurtHeight)', () => {
+  const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
+  const warm = (c: T.Color) => {
+    // On the scarlet → orange line: the colour of fire that burns.
+    const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+    return k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05;
+  };
+  const armedRing = { ...ring(), duration: 2.3, dangerStart: 0.7, hurtHeight: 0.6 };
+  const frame = (tell: object, time: number) => {
+    const t = new FireTell(), { stamps, batch } = recorder();
+    t.start(tell as never, flatGround); t.draw(time, 0, camera, batch);
+    return stamps;
+  };
+  const radii = (s: ReturnType<typeof frame>) => s.filter(x => isGround(x.m) && x.tile === Stamp.Stroke).map(x => Math.hypot(x.m.elements[12], x.m.elements[14]));
+  it('her ring warns at its starting radius (the exact band, oxblood, its edges brightening), with no fire, then burns and closes', () => {
+    for (const time of [0.02, 0.35, 0.68]) {
+      const s = frame(armedRing, time);
+      expect(s.filter(x => x.tile === Stamp.Rise)).toHaveLength(0); // no flames
+      expect(s.filter(x => warm(x.color))).toHaveLength(0); // no fire's orange
+      const r = radii(s);
+      expect(r.length).toBeGreaterThan(40);
+      for (const d of r) expect(Math.abs(d - 8)).toBeLessThan(1.25); // on the band it will burn, at 8 m
+    }
+    const lit = frame(armedRing, 0.75);
+    expect(lit.filter(x => warm(x.color)).length).toBeGreaterThan(20); // lit: it burns
+    const mid = radii(frame(armedRing, 0.7 + 0.8));
+    expect(mid.reduce((a, b) => a + b, 0) / mid.length).toBeCloseTo(4, 0); // closing over the 1.6 s after its warning
+  });
+  it('her lane warns (oxblood seeping in, no fire) until its dangerStart, then is lit', () => {
+    const armed = { ...lane(), duration: 0.9, dangerStart: 0.5, hurtHeight: 0.6 };
+    const warn = frame(armed, 0.3);
+    expect(warn.filter(x => x.tile === Stamp.Rise)).toHaveLength(0);
+    expect(warn.filter(x => warm(x.color))).toHaveLength(0);
+    expect(frame(armed, 0.6).filter(x => warm(x.color)).length).toBeGreaterThan(20);
+  });
+  it('low fire: no flame on her ring or lane stands taller than it hurts (0.6 m)', () => {
+    for (const [tell, times] of [[armedRing, [0.8, 1.2, 1.8, 2.2]], [{ ...lane(), duration: 0.9, dangerStart: 0.5, hurtHeight: 0.6 }, [0.6, 0.8]]] as const) {
+      let flames = 0;
+      for (const time of times) for (const x of frame(tell, time)) {
+        if (x.tile !== Stamp.Rise) continue;
+        flames++;
+        const top = x.m.elements[13] + new T.Vector3().setFromMatrixColumn(x.m, 1).length() / 2;
+        expect(top).toBeLessThanOrEqual(0.6 + 0.1);
+      }
+      expect(flames).toBeGreaterThan(4);
+    }
+  });
+});
