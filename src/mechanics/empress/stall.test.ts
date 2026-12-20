@@ -8,6 +8,7 @@ import { buildJourney } from '../../world/ascent/journey';
 import { EMPRESS_AI } from './empress';
 import { court } from './testkit';
 
+const ENVX: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 let base: Level;
 beforeAll(() => {
   base = buildJourney(1, { arenas: ['A2'] });
@@ -41,6 +42,7 @@ function traced(stallAfter: number): { t: number; act: string; idleMax: number }
     for (let i = 0; i < 60 * 10; i++) {
       w.step(scriptedInput([], [], [], Math.PI / 2));
       const a = E.debug().act;
+      if (ENVX.TRACE === '1' && i % 60 === 0) console.log(`[trace] ${(w.sim.time - t0).toFixed(1)} act ${a} d ${Math.hypot(E.pos.x - w.player.pos.x, E.pos.z - w.player.pos.z).toFixed(2)} seen ${(E as any).seen} her (${E.pos.x.toFixed(2)}, ${E.pos.z.toFixed(2)})`);
       if (a !== 'move' && a !== 'dash' && a !== 'home') return { t: w.sim.time - t0, act: a, idleMax: E.stats.idleMax };
     }
     return { t: Infinity, act: E.debug().act, idleMax: E.stats.idleMax };

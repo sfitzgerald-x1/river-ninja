@@ -74,7 +74,7 @@ export const EMPRESS_AI = {
   senseRingAfter: 1.0,
   /** THE IDLE ANSWER: she has started nothing for `after` s while she sees him within `range` m and no cast, dash or hop
    *  is open to her (cornered, he under her cast minimum) → she goes at him and cuts (her two-cut, its normal tell) */
-  stall: { after: 1.5, range: 6 },
+  stall: { after: 1.5, range: 6, seenGrace: 0.5 },
   wake: { range: 22, halfAngleDeg: 60, upDeg: 40, downDeg: 60, eyeHeight: 1.6 }, // dormant: a sentry's cone
   poiseRegenDelay: 3,
   poiseRegen: 12,
@@ -806,6 +806,8 @@ export class EmpressActor implements BossActor {
     }
     if (!this.dead) reg.set(this.id, this);
   }
+  private idleStillT = 0;
+  private lastSeenT = -Infinity;
   private adopted = false;
   /**
    * EMP-RETIRE.1 (B2), owner-aware since K-RESUME: her OWN contact stamp is cleared (bandit/common clearContact — only if
@@ -2151,8 +2153,31 @@ export class EmpressActor implements BossActor {
     const P = this.perceived;
     const d = distXZ(this.pos, P);
     this.wantYaw = yawToward(this.pos, P);
-    // (a meter) her longest stretch in her move state while she sees him: started nothing (not in a punish window)
-    if (this.seen && this.act === 'move' && this.actT > this.stats.idleMax) this.stats.idleMax = this.actT;
+    // (a meter) her longest stretch STANDING STILL in her move state while she sees him: started nothing (not in a punish window)
+    // seen within the last half second: pinned in a corner her sight of him flickers (a wall's edge between eye and chest)
+    if (this.seen) this.lastSeenT = ctx.time;
+    const seenLately = this.seen || ctx.time - this.lastSeenT < EMPRESS_AI.stall.seenGrace;
+    // (the idle meter: time she stays in her move state with him (lately) seen within stall.range m — the stand-off;
+    // walking her band between casts (8–14 m out) is not idle, and neither speed nor position tells: pinned she jitters)
+    if (seenLately && this.act === 'move' && d <= EMPRESS_AI.stall.range) {
+      this.idleStillT += ctx.dt;
+      if (this.idleStillT > this.stats.idleMax) this.stats.idleMax = this.idleStillT;
+    } else this.idleStillT = 0;
+    // THE IDLE ANSWER: stall.after s in her move state with him (lately) seen within stall.range m — in that time no cast
+    // was open (he is under her minimum), no dash got her out (inside closeDash she tries one every step) and no hop —
+    // she goes at him (her ordinary walk) and cuts at her two-cut's reach, its normal tell; never a cast under her minimum.
+    // (A player she has not seen for seenGrace — behind a plinth — is the sense walk's, below, not this.)
+    if (seenLately && this.act === 'move' && this.actT >= EMPRESS_AI.stall.after && d <= EMPRESS_AI.stall.range && this.grounded && Math.abs(P.y - this.pos.y) < 1.2) {
+      if (d <= EMPRESS.twoCut.range - 0.2) {
+        if (this.cutCd <= 0 && this.startCut(ctx)) {
+          this.stats.idleAnswers++;
+          return;
+        }
+      } else {
+        this.moveTo(ctx, { x: P.x, y: this.pos.y, z: P.z }, EMPRESS.runSpeed * 0.6, EMPRESS.twoCut.range - 0.4, false);
+        return;
+      }
+    }
     // SENSED, NOT SEEN (within senseR behind a solid): she comes round to him — no dash out to a band from which the same
     // solid would hide him again (a dash out, a walk in, a dash out: the loop the sense rule alone produced); once she
     // sees him her ordinary loop takes over
@@ -2230,20 +2255,6 @@ export class EmpressActor implements BossActor {
     }
     if (this.grounded && !this.onPillar && this.dashCd <= 0 && this.sinceHop >= EMPRESS.move.hopEvery && this.tryHop(ctx, P)) return;
     if (this.onPillar) return;
-    // THE IDLE ANSWER: nothing above started (no cast this close, no dash out, no hop) and she has stood in her move state
-    // stall.after s with him seen within stall.range m → she goes at him (her ordinary walk) and cuts at her two-cut's
-    // reach, its normal tell; never a cast under her minimum
-    if (this.seen && this.act === 'move' && this.actT >= EMPRESS_AI.stall.after && d <= EMPRESS_AI.stall.range && this.grounded && Math.abs(P.y - this.pos.y) < 1.2) {
-      if (d <= EMPRESS.twoCut.range - 0.2) {
-        if (this.cutCd <= 0 && this.startCut(ctx)) {
-          this.stats.idleAnswers++;
-          return;
-        }
-      } else {
-        this.moveTo(ctx, { x: P.x, y: this.pos.y, z: P.z }, EMPRESS.runSpeed * 0.6, EMPRESS.twoCut.range - 0.4, false);
-        return;
-      }
-    }
     if (d < EMPRESS.move.keepMin || d > EMPRESS.move.keepMax) {
       const goal = this.bandPoint(ctx, P);
       if (goal) this.moveTo(ctx, goal, EMPRESS.runSpeed, 0.5, false);

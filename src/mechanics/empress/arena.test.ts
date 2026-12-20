@@ -172,7 +172,7 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
     if (idleOver6 && ENV.IDLEFAIL !== '0') throw new Error(`${idleOver6} fight(s) with her idle over 6 s (see IDLE above)`);
   });
   it.runIf(ENV.MEASURE === '1' && !ENV.SET)('rows: real arena against the bench court, seeds 1–40', { timeout: 14_400_000 }, () => {
-    if (ENV.HP) TUNE.hp = Number(ENV.HP); // (her health under test: 330 is the READY pick)
+    if (ENV.HP) TUNE.hp = Number(ENV.HP); // (her health under test; her default is EMPRESS.hp)
     const kinds = (ENV.KINDS ?? 'decent,skilled').split(',') as ('decent' | 'skilled')[];
     const where = (ENV.WHERE ?? 'arena,bench').split(',');
     for (const kind of kinds)
