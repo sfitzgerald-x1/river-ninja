@@ -4,6 +4,7 @@ import { Rng } from '../../core/math';
 import { roofStrips, RoofTemplate } from './roofCover';
 import { castleStone, palacePanel } from './palace';
 import { castleBays, walkableEave } from './castle';
+import { lanternTower } from './empress';
 
 const ink='#23232b', gold='#e29f42', cinnabar='#c43522', slate='#414e5e';
 const lamp='#ffac52', screen='#dfc9aa', stone='#80888c', lacquer='#562625';
@@ -588,7 +589,9 @@ export abstract class Architecture {
       return true;
     }
     if(this.palaceCourt && s.group===102 && s.tag==='plinth') {
-      this.panel(palacePanel(w,h,d,'lantern'),0,'#4e3832');
+      const tower=lanternTower(w,h,d);
+      this.panel(tower.stone,0,lacquer);
+      this.panel(tower.screen,0,lamp);
       return true;
     }
     switch(s.tag) {
