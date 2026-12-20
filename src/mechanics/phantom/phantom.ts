@@ -370,7 +370,7 @@ export class PhantomActor implements EnemyActor {
   private respawned = false;
   private unlisten: (() => void) | null = null;
   /** EnemySpawn.ambush: lies in wait (contract). Null = an ordinary phantom (no change). */
-  readonly ambush: { at: Vec3; radius: number; pursue?: boolean; pursuePath?: string } | null;
+  readonly ambush: { at: Vec3; radius: number; pursue?: boolean; pursuePath?: string | string[] } | null;
   /** (ambush) the player FOUND it while hidden (within ambushFound; kept within ambushKeep): passive and assassinable */
   private found = false;
   /** (ambush) the player hit something else after finding it: it joins the sprung ambush */
@@ -444,7 +444,7 @@ export class PhantomActor implements EnemyActor {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     // (pursuit: the contract's `pursue` / `pursuePath` kept when the spawn carries them)
-    const amb = spawn.ambush as ({ at: Vec3; radius: number; pursue?: boolean; pursuePath?: string } | undefined);
+    const amb = spawn.ambush as ({ at: Vec3; radius: number; pursue?: boolean; pursuePath?: string | string[] } | undefined);
     this.ambush = amb ? { at: { ...amb.at }, radius: amb.radius, ...(amb.pursue !== undefined ? { pursue: amb.pursue } : {}), ...(amb.pursuePath !== undefined ? { pursuePath: amb.pursuePath } : {}) } : null;
     // the snow assassin (the Lead's ruling, PHANTOM.snow): TOUGHER (and, in endSequence, MORE OFTEN); everything else
     // — strikeDamage, appearTell, the leap, recover, firstVanishDelay, the spacing, the leash, the found-first kill — is
@@ -586,7 +586,22 @@ export class PhantomActor implements EnemyActor {
     if (this.aware !== 'unaware' || !this.ambush) return false;
     const sq = this.squad!;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
-    if (!this.unlistenAmbush) {
+    this.ensureAmbushListeners(ctx);
+    if (!p) return sq.ambushAt === null;
+    this.resolveGroup(ctx); // ONCE per step for the whole group, whatever the update order
+    if (sq.ambushAt === null) {
+      this.hitOther = false;
+      return true; // lying in wait
+    }
+    // sprung: a FOUND one stays passive while the player stays close — unless he has hit something else
+    if (this.found && !this.hitOther) return true;
+    this.springNow(ctx);
+    return false;
+  }
+  /** (ambush / pursuit) its event listeners — registered once, whatever its awareness (Sol r4: a member alerted by a
+   *  cold arbitration before its first update still hears the pursuit's end events). */
+  ensureAmbushListeners(ctx: SimContext): void {
+    if (this.unlistenAmbush || !this.ambush) return;
       // (pursuit) (b) / (e): a hazard or water return, or his death, ends the pursuit; a respawn re-arms every hidden
       // group so a trigger he respawned inside must be left first
       const offs = [
@@ -607,17 +622,6 @@ export class PhantomActor implements EnemyActor {
         offHit();
         for (const o of offs) o();
       };
-    }
-    if (!p) return sq.ambushAt === null;
-    this.resolveGroup(ctx); // ONCE per step for the whole group, whatever the update order
-    if (sq.ambushAt === null) {
-      this.hitOther = false;
-      return true; // lying in wait
-    }
-    // sprung: a FOUND one stays passive while the player stays close — unless he has hit something else
-    if (this.found && !this.hitOther) return true;
-    this.springNow(ctx);
-    return false;
   }
   /** The flagged, living members of this phantom's ambush group. */
   private ambushGroup(ctx: SimContext): PhantomActor[] {
@@ -646,7 +650,9 @@ export class PhantomActor implements EnemyActor {
     if (!p || sq.ambushAt !== null) return;
     const within = (pad: number) => group.some((a) => a.ambush && distXZ(p.pos, a.ambush.at) <= a.ambush.radius + pad && Math.abs(p.pos.y - a.ambush.at.y) <= PHANTOM_AI.ambushDy);
     const rearm = AMBUSH_REARM.get(sq);
-    if (rearm === 'check' && within(1)) AMBUSH_REARM.set(sq, 'exit'); // re-armed inside (the padded region): he walks out first
+    // re-armed inside: he walks out first — for a PURSUE group inside the padded region (#406's text), for any other
+    // ambush inside the trigger itself (today's rule, unchanged)
+    if (rearm === 'check' && within(this.pursuitCfg(ctx) ? 1 : 0)) AMBUSH_REARM.set(sq, 'exit');
     if (AMBUSH_REARM.get(sq) === 'exit' && within(1)) return; // (a hit on a member still springs it)
     if (rearm) AMBUSH_REARM.delete(sq);
     const inTrigger = within(0);
@@ -781,19 +787,18 @@ export class PhantomActor implements EnemyActor {
     const sq = this.squad;
     if (!sq || !this.ambush) return null;
     if (PURSUE_CFG.has(sq)) return PURSUE_CFG.get(sq)!;
-    const members = ctx.actors.filter((a): a is PhantomActor => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush);
-    const fld = members.map((a) => a.ambush as { pursue?: boolean; pursuePath?: string });
-    let cfg: Vec3[] | null = null;
-    // the AUTHORED membership (the level's spawns, as pursuitAuthoringErrors): a pursuing group is phantom-only, has no
-    // boss (a boss's group re-seats at full health on the player's death) and no non-phantom ambusher
+    // judged from the level's AUTHORED spawns (as pursuitAuthoringErrors), never only the instantiated actors
     const authored = ctx.level.spawns.enemies.filter((e) => e.groupId === this.groupId);
-    const eligible = !authored.some((e) => !!e.boss) && authored.filter((e) => e.ambush).every((e) => e.class === 'phantom');
+    const amb = authored.filter((e) => e.ambush);
+    const fld = amb.map((e) => e.ambush as { pursue?: boolean; pursuePath?: string | string[] });
+    let cfg: Vec3[] | null = null;
+    // a pursuing group is phantom-only and shares no boss's groupId (the contract's boss: `boss` set, or kind 'shogun')
+    const eligible = !authored.some(isBossSpawn) && amb.every((e) => e.class === 'phantom');
     if (!eligible) cfg = null;
     else if (fld.some((f) => f.pursue)) {
-      const id = fld[0].pursuePath;
-      const ok = !!id && fld.every((f) => f.pursue === true && f.pursuePath === id);
-      const hits = (ctx.level.paths ?? []).filter((q) => q.id === id);
-      cfg = ok && hits.length === 1 ? hits[0].points : null; // exactly ONE path with that id
+      const key = (f: { pursuePath?: string | string[] }) => JSON.stringify(pathIds(f.pursuePath));
+      const ok = fld.every((f) => f.pursue === true && key(f) === key(fld[0])) && pathIds(fld[0].pursuePath).length > 0;
+      cfg = ok ? joinPaths(ctx.level, pathIds(fld[0].pursuePath)) : null;
     } else if (PHANTOM_AI.snowPursuit) cfg = this.pursuitPath(ctx);
     PURSUE_CFG.set(sq, cfg);
     return cfg;
@@ -840,6 +845,7 @@ export class PhantomActor implements EnemyActor {
         AMBUSH_REARM.delete(sq);
       }
       if (!ms.some((a) => distXZ(p.pos, a.ambush!.at) <= a.ambush!.radius && Math.abs(p.pos.y - a.ambush!.at.y) <= PHANTOM_AI.ambushDy)) continue;
+      for (const a of ms) a.ensureAmbushListeners(ctx);
       rep.wakeGroup(ctx, false);
       if (sq.ambushAt !== null) {
         AMBUSH_LEASH_AT.set(sq, ctx.time); // its ends are first judged on the NEXT step (whatever the update order)
@@ -954,7 +960,12 @@ export class PhantomActor implements EnemyActor {
       PURSUE_FOUND_AT.set(sq, ctx.time); // (a success wins on its step: a later failure that step does not set the clock)
     } else if (!PURSUE_NOGROUND.has(sq) && PURSUE_FOUND_AT.get(sq) !== ctx.time) PURSUE_NOGROUND.set(sq, ctx.time);
   }
-  /** (pursuit) no valid appear point exists for the group: nothing is started against him; it keeps to the road. */
+  /** (pursuit) a strike started by a living member clears the no-ground clock (the Lead's (d)). */
+  private noteStrike(): void {
+    if (this.pursuingNow && this.squad) PURSUE_NOGROUND.delete(this.squad);
+  }
+  /** (pursuit) no valid appear point exists for the group: no PORTAL arrival starts; it keeps to the road, and one within
+   *  reach of him still strikes from where it stands. */
   private get pursueHold(): boolean {
     return this.pursuingNow && PURSUE_NOGROUND.has(this.squad!);
   }
@@ -1083,6 +1094,7 @@ export class PhantomActor implements EnemyActor {
     const silent = hit.kind === 'assassination';
     // a hit on a hidden member springs its group AT ONCE with its cue and releases nobody (a hit-sprung group has no
     // distance leash): two groups are awake together only when his own hit woke the second
+    if (this.ambush && !silent && !this.squad) this.squad = squadFor(ctx.physics, this.groupId); // (Sol r4: a hit before its first update)
     if (this.ambush && !silent && this.squad && this.squad.ambushAt === null && ctx.player && hit.attackerId === ctx.player.id) this.wakeGroup(ctx, true);
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // a hit cancels a teleport in progress (vanish / tell; the leap only for a heavy hit): the body is back, fully present,
@@ -1321,6 +1333,7 @@ export class PhantomActor implements EnemyActor {
     if (this.ambush && this.squad.ambushAt !== null) this.leashGroup(ctx);
     this.updatePursuit(ctx);
     // EnemySpawn.ambush: hidden and passive until its group springs (no perception, no behaviour)
+    this.ensureAmbushListeners(ctx);
     if (this.ambush && this.ambushTick(ctx)) {
       this.integrate(ctx);
       this.updateAnim(dt);
@@ -1603,8 +1616,16 @@ export class PhantomActor implements EnemyActor {
       squad.leaveRing(this.id);
       this.releaseMelee();
       this.role = 'chase';
-      if (this.moveTo(ctx, this.holdPoint(ctx, target), speed, 0.8) !== 'moving') this.wantYaw = yawToward(this.pos, target);
+      // within reach of him it closes to strike from where it stands (the ground leap, its full tell); else the road
+      const near = distXZ(this.pos, target) <= PHANTOM_AI.groundLeapMax + 2;
+      if (near) {
+        if (this.moveTo(ctx, target, speed, PHANTOM_AI.groundLeapMax - 1) !== 'moving') this.wantYaw = yawToward(this.pos, target);
+      } else if (this.moveTo(ctx, this.holdPoint(ctx, target), speed, 0.8) !== 'moving') this.wantYaw = yawToward(this.pos, target);
       if (this.untilVanish > 0 || !this.grounded || !this.inReach(target)) return;
+      if (near && distXZ(this.pos, target) <= PHANTOM_AI.groundLeapMax) {
+        this.tryGroundLeap(ctx, target); // (no portal arrival while the clock is set; a strike from where it stands may)
+        if (this.seq !== 'none') return;
+      }
       const ph = ctx.player!;
       if (this.nextTry <= 0 && this.lockFree()) {
         if (!takeSearch(ctx, this.id)) return; // a throttled search neither starts nor resets the clock
@@ -1689,7 +1710,7 @@ export class PhantomActor implements EnemyActor {
       if (this.tries >= PHANTOM.maxTries) this.fallback = true;
       this.nextTry = this.fallback ? PHANTOM_AI.fallbackRetry : PHANTOM_AI.tryGap;
     }
-    if (this.fallback && !this.pursueHold) this.tryGroundLeap(ctx, target);
+    if (this.fallback) this.tryGroundLeap(ctx, target);
   }
 
   /**
@@ -1813,6 +1834,7 @@ export class PhantomActor implements EnemyActor {
     this.commitStrike(landAt);
     sq.leaveRing(this.id);
     this.role = 'sequence';
+    this.noteStrike();
     this.ground = true;
     this.seq = 'tell';
     this.seqT = 0;
@@ -1970,6 +1992,7 @@ export class PhantomActor implements EnemyActor {
   }
 
   private startTell(ctx: SimContext, target: Vec3 | null): void {
+    this.noteStrike();
     // the chosen point must still be PHYSICALLY valid (a body walked into it, a gate closed, …): else search again from
     // here. (A player who turned toward it meanwhile earned the warning: the view is not re-checked.)
     let at = this.appearAt!;
@@ -2466,20 +2489,42 @@ function polyDist(pts: Vec3[], p: Vec3): { d: number; q: Vec3; i: number } {
  */
 export function pursuitAuthoringErrors(level: Level): string[] {
   const out: string[] = [];
-  const ids = new Set((level.paths ?? []).map((q) => q.id));
   const groups = new Map<number, EnemySpawn[]>();
   for (const e of level.spawns.enemies) if (e.ambush) groups.set(e.groupId ?? -1, [...(groups.get(e.groupId ?? -1) ?? []), e]);
   for (const [g, ms] of groups) {
-    const f = ms.map((m) => m.ambush as { pursue?: boolean; pursuePath?: string });
+    const f = ms.map((m) => m.ambush as { pursue?: boolean; pursuePath?: string | string[] });
     if (!f.some((x) => x.pursue)) continue;
-    const names = new Set(f.map((x) => x.pursuePath ?? ''));
     if (f.some((x) => x.pursue !== true)) out.push(`ambush group ${g}: some members set pursue, some do not`);
-    if (names.has('')) out.push(`ambush group ${g}: a pursuing member names no pursuePath`);
-    if (names.size > 1) out.push(`ambush group ${g}: conflicting pursuePath (${[...names].filter(Boolean).join(', ')})`);
-    for (const n of names) if (n && !ids.has(n)) out.push(`ambush group ${g}: unknown pursuePath '${n}'`);
-    for (const n of names) if (n && (level.paths ?? []).filter((q) => q.id === n).length > 1) out.push(`ambush group ${g}: pursuePath '${n}' names more than one path`);
+    const keys = new Set(f.map((x) => JSON.stringify(pathIds(x.pursuePath))));
+    if (f.some((x) => pathIds(x.pursuePath).length === 0)) out.push(`ambush group ${g}: a pursuing member names no pursuePath`);
+    if (keys.size > 1) out.push(`ambush group ${g}: conflicting pursuePath (${[...keys].join(' vs ')})`);
+    for (const id of new Set(f.flatMap((x) => pathIds(x.pursuePath)))) {
+      const hits = (level.paths ?? []).filter((q) => q.id === id);
+      if (hits.length === 0) out.push(`ambush group ${g}: unknown pursuePath '${id}'`);
+      else if (hits.length > 1) out.push(`ambush group ${g}: pursuePath '${id}' names more than one path`);
+      else if (hits[0].points.length < 2) out.push(`ambush group ${g}: pursuePath '${id}' has fewer than two points`);
+    }
     if (ms.some((m) => m.class !== 'phantom')) out.push(`ambush group ${g}: a pursuing group must be phantoms only`);
-    if (level.spawns.enemies.some((e) => e.groupId === g && e.boss)) out.push(`ambush group ${g}: a pursuing group must not share a boss's groupId`);
+    if (level.spawns.enemies.some((e) => e.groupId === g && isBossSpawn(e))) out.push(`ambush group ${g}: a pursuing group must not share a boss's groupId`);
   }
   return out;
+}
+
+/** (pursuit) `pursuePath` as a list of ids in walking order. */
+function pathIds(v: string | string[] | undefined): string[] {
+  return v === undefined ? [] : Array.isArray(v) ? v : [v];
+}
+/** (pursuit) the named paths' points joined end to end (each id must name exactly ONE path with ≥ 2 points), or null. */
+function joinPaths(level: Level, ids: string[]): Vec3[] | null {
+  const out: Vec3[] = [];
+  for (const id of ids) {
+    const hits = (level.paths ?? []).filter((q) => q.id === id);
+    if (hits.length !== 1 || hits[0].points.length < 2) return null;
+    out.push(...hits[0].points);
+  }
+  return out.length >= 2 ? out : null;
+}
+/** The contract's boss: a spawn with `boss` set, or the legacy `kind: 'shogun'`. */
+function isBossSpawn(e: EnemySpawn): boolean {
+  return !!e.boss || e.kind === 'shogun';
 }

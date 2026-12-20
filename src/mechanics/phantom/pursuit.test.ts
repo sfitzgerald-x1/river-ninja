@@ -42,8 +42,10 @@ function hold(w: ReturnType<typeof setup>, s: number, x?: number, z?: number, ea
 const killGroup = (w: ReturnType<typeof setup>, g: number) => {
   for (const ph of w.phantoms as B[]) if (ph.groupId === g && !ph.dead) ph.die(w.ctx(), false);
 };
+/** The level with its AUTHORED spawns (the runtime judges a pursuit from them, as the game's level carries them). */
+const authored = (spawns: EnemySpawn[], lvl: Level): Level => (lvl.spawns.enemies.length ? lvl : { ...lvl, spawns: { ...lvl.spawns, enemies: spawns } });
 const rig = (spawns: EnemySpawn[], lvl = level()) => {
-  const w = setup(spawns, at(0, 0, -56), lvl, 0);
+  const w = setup(spawns, at(0, 0, -56), authored(spawns, lvl), 0);
   w.run(0.3);
   return w;
 };
@@ -52,7 +54,7 @@ const rig = (spawns: EnemySpawn[], lvl = level()) => {
  *  `react` is how he answers each arrival led ahead of him: keep straight, veer 2 m at its mark, roll on its tell, stop at
  *  its mark. Returns the pips he lost, the strikes and the led marks. */
 function sprint(react: 'straight' | 'veer' | 'roll' | 'stop') {
-  const w = setupReal(trio(1, -40), at(0, 0, -44), level(), 0) as B;
+  const w = setupReal(trio(1, -40), at(0, 0, -44), authored(trio(1, -40), level()), 0) as B;
   const p = w.player;
   w.run(0.2);
   const hp0 = p.hp();
@@ -89,12 +91,15 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     const rows = (['straight', 'veer', 'roll', 'stop'] as const).map((r) => ({ r, ...sprint(r) }));
     console.log(`[pursuit] led arrivals at a sprinter: ${rows.map((x) => `${x.r} ${x.pips} pips (${x.led} led marks, ${x.swipes.length} strikes)`).join(' · ')}`);
     for (const x of rows) for (let i = 1; i < x.swipes.length; i++) expect(x.swipes[i] - x.swipes[i - 1]).toBeGreaterThanOrEqual(0.25 - 1e-6);
-    const [straight, , roll] = rows;
-    // pinned: running on into a led arrival is struck; a roll on its tell clears it (a 2 m veer stays inside its cut and a
-    // stop at its mark stays inside its leap's reach: reported, not pinned — the Lead's question)
+    const [straight, veer, roll, stop] = rows;
+    // running on into a led arrival is struck; a roll on its tell clears it. STATED (the Lead: the strike tracks as every
+    // phantom strike does — the answer to a pursuer is the roll, or to fight): a 2 m veer at the mark is still cut, and a
+    // stop at the mark is struck (he stands inside its leap's reach)
     expect(straight.led).toBeGreaterThan(0);
     expect(straight.pips).toBeGreaterThan(0);
     expect(roll.pips).toBe(0);
+    expect(veer.pips).toBeGreaterThan(0);
+    expect(stop.pips).toBeGreaterThan(0);
   });
 
   it('the contract numbers (#406): corridor 25 m, 3 s outside within the trailing 10 s, 10 s with no appear point', () => {
@@ -222,7 +227,7 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
 
   it('(Sol) a COLD first step: the player starts inside two shared triggers (groups 3 then 2 listed) — the lowest groupId takes the slot', () => {
     const share = (g: number) => trio(g, 10).map((sp) => ({ ...sp, ambush: { ...(sp.ambush as B), at: at(0, 0, 10) } }));
-    const w = setup([...share(3), ...share(2)], at(0, 0, 10), level(), 0);
+    const w = setup([...share(3), ...share(2)], at(0, 0, 10), authored([...share(3), ...share(2)], level()), 0);
     w.step();
     hold(w, 0.5, 0, 10);
     expect(springs(w, 2)).toBe(1);
@@ -240,6 +245,72 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     expect(pursuing(w, 1)).toBe(false);
     const withBoss = [...trio(1, -30), { ...spawn(198, at(0, 0, 0), Math.PI, 'phantom', { groupId: 1 }), boss: 'hollowRonin' } as EnemySpawn];
     expect(pursuitAuthoringErrors(lv(withBoss)).join(' ')).toMatch(/must not share a boss/);
+  });
+
+  it('(Sol r4) a ONE-POINT path is invalid (reported; the group stays leashed); a list of paths joins end to end — the corridor runs across the join', () => {
+    const one = { ...ROAD, id: 'stub', points: [at(0, 0, 0)] };
+    const lv1 = level({ paths: [ROAD, one] });
+    const g1 = trio(1, -30, 'stub');
+    expect(pursuitAuthoringErrors({ ...lv1, spawns: { ...lv1.spawns, enemies: g1 } }).join(' ')).toMatch(/fewer than two points/);
+    const a = rig(g1, lv1);
+    hold(a, 1.0, 0, -32);
+    expect(pursuing(a, 1)).toBe(false);
+    // the road split in two pieces, named as a list: a pursuit 50 m up the second piece is still inside its corridor
+    const lv2 = level({ paths: [{ ...ROAD, id: 'south', points: [at(0, 0, -58), at(0, 0, 0)] }, { ...ROAD, id: 'north', points: [at(0, 0, 2), at(0, 0, 58)] }] });
+    const g2 = trio(1, -30).map((sp) => ({ ...sp, ambush: { ...(sp.ambush as B), pursuePath: ['south', 'north'] } }));
+    expect(pursuitAuthoringErrors({ ...lv2, spawns: { ...lv2.spawns, enemies: g2 } })).toEqual([]);
+    const b = rig(g2, lv2);
+    hold(b, 1.0, 0, -32);
+    hold(b, 6, 3, 25);
+    expect(pursuing(b, 1)).toBe(true);
+  });
+
+  it('(Sol r4) the cold-arbitration winner hears a hazard return before any update of its own', () => {
+    const share = (g: number) => trio(g, 10).map((sp) => ({ ...sp, ambush: { ...(sp.ambush as B), at: at(0, 0, 10) } }));
+    const w = setup([...share(3), ...share(2)], at(0, 0, 10), authored([...share(3), ...share(2)], level()), 0);
+    w.step();
+    w.sim.events.emit('playerReturned', { pos: at(0, 0, 10), reason: 'hazard' });
+    hold(w, 0.3, 0, -20);
+    expect(springs(w, 2)).toBe(1);
+    expect(pursuing(w, 2)).toBe(false);
+  });
+
+  it('(Sol r4) judged from the AUTHORED spawns: an authored member (never instantiated) naming another path, or a legacy kind "shogun" in the group, and the group stays leashed', () => {
+    const g = trio(1, -30);
+    const ghost = { ...g[0], id: 199, ambush: { ...(g[0].ambush as B), pursuePath: 'other' } };
+    const w = rig(g, level({ paths: [ROAD, { ...ROAD, id: 'other' }], spawns: { ...flatLevel().spawns, enemies: [...g, ghost] } }));
+    hold(w, 1.0, 0, -32);
+    expect(springs(w, 1)).toBe(1);
+    expect(pursuing(w, 1)).toBe(false);
+    const legacy = { ...spawn(198, at(0, 0, 0), Math.PI, 'phantom', { groupId: 1 }), kind: 'shogun' } as EnemySpawn;
+    const lv = level({ spawns: { ...flatLevel().spawns, enemies: [...g, legacy] } });
+    expect(pursuitAuthoringErrors(lv).join(' ')).toMatch(/must not share a boss/);
+    const v = rig(g, lv);
+    hold(v, 1.0, 0, -32);
+    expect(pursuing(v, 1)).toBe(false);
+  });
+
+  it('(Sol r4) a non-assassination hit by the player on a hidden member BEFORE its first update springs its group', () => {
+    const w = setup(trio(1, -30), at(0, 0, -56), authored(trio(1, -30), level()), 0);
+    const hidden = (w.phantoms as B[])[0];
+    deliverHit(w.ctx(), hidden, makeHit(w.player, hidden, { kind: 'shuriken', damage: 1, poiseDamage: 0, heavy: false, knockback: 0 }));
+    hold(w, 0.3, 0, -56);
+    expect(springs(w, 1)).toBe(1);
+  });
+
+  it('(the Lead’s (d)) with the no-ground clock held set, a member within reach still strikes from where it stands — and its strike clears the clock: no end at 10 s while they fight him', () => {
+    const w = rig(trio(1, -30));
+    hold(w, 1.0, 0, -32);
+    const ms = (w.phantoms as B[]).filter((q) => q.groupId === 1);
+    const sw0 = w.events('swipe').length;
+    hold(w, 14, 0, -26, () => {
+      // every search "fails" (the clock is re-set whenever it is clear) — only a started strike clears it
+      for (const m of ms) if (!m.dead) m.noteSearch(w.ctx(), false);
+    });
+    const swipes = w.events('swipe').length - sw0;
+    console.log(`[pursuit] clock held set 14 s beside him: ${swipes} swipes; pursuing ${pursuing(w, 1)}`);
+    expect(swipes).toBeGreaterThan(0);
+    expect(pursuing(w, 1)).toBe(true);
   });
 
   it('a SECOND group woken by a HIT fights on today’s leash: it does not pursue and does not take the slot', () => {
