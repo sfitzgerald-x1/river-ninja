@@ -380,4 +380,54 @@ describe('door-line nudge (GateController, swing)', () => {
     // different height: never
     expect(sweepHits(b, 3, 3, box3(1.8, 5, 1.8, 2.2, 6, 2.2))).toBe(false);
   });
+
+  it('movement gap 1: walked back onto the line during the swing, the swing holds at its end (no abort) and seals the step he is clear', () => {
+    const { sim, gates, fortId, nudges, run } = setup();
+    const events: { closed: boolean; closeIn?: number }[] = [];
+    sim.events.on('gate', (e) => events.push({ closed: e.closed, closeIn: e.closeIn }));
+    const pl = playerAt(150.4);
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(GATE_NUDGE_HOLD_S + 0.05);
+    pl.box = box3(-0.3, 0, 151.1, 0.3, 1.8, 151.7); // carried clear
+    run(2 / 60); // the swing starts
+    const swings = events.filter((e) => e.closeIn !== undefined).length;
+    pl.box = box3(-0.3, 0, 150.5, 0.3, 1.8, 151.1); // straight back on
+    run(GATE_SWING_S + 0.2); // the swing's end passes with him on the line
+    expect(events.filter((e) => e.closed === false && e.closeIn === undefined)).toEqual([]); // never aborted
+    expect(gates.isClosed(fortId)).toBe(false);
+    expect(nudges.length).toBeGreaterThan(0);
+    pl.box = box3(-0.3, 0, 151.15, 0.3, 1.8, 151.75); // clear again
+    run(1 / 60);
+    expect(gates.isClosed(fortId)).toBe(true);
+    expect(events.filter((e) => e.closeIn !== undefined).length).toBe(swings); // one swing, held, then sealed
+  });
+
+  it('movement gap 2: rolling across the line both ways — the first player-caused abort engages the rule; the next swing holds for him and seals when he is back inside and clear', () => {
+    const { sim, gates, fortId, nudges, run } = setup();
+    const events: { closed: boolean; closeIn?: number }[] = [];
+    sim.events.on('gate', (e) => events.push({ closed: e.closed, closeIn: e.closeIn }));
+    const pl = playerAt(155); // inside, clear: the swing starts at once
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(2 / 60); // nobody near the doorway: the swing starts at once
+    expect(events.at(-1)?.closeIn).toBeDefined();
+    pl.box = box3(-0.3, 0, 148, 0.3, 1.8, 148.6); // he rolled out before the end
+    run(GATE_SWING_S);
+    expect(events.at(-1)).toEqual({ closed: false, closeIn: undefined }); // the first abort (the rule had not engaged)
+    pl.box = box3(-0.3, 0, 150.5, 0.3, 1.8, 151.1); // rolls back across, onto the line: nudged at once (no hold)
+    const n0 = nudges.length;
+    run(1 / 60);
+    expect(nudges.length).toBe(n0 + 1);
+    pl.box = box3(-0.3, 0, 151.2, 0.3, 1.8, 151.8); // carried clear: the swing starts at once
+    run(1 / 60);
+    expect(events.at(-1)?.closeIn).toBeDefined();
+    pl.box = box3(-0.3, 0, 148, 0.3, 1.8, 148.6); // and out again
+    run(GATE_SWING_S + 0.3);
+    expect(events.at(-1)?.closeIn).toBeDefined(); // held at its end, not aborted
+    expect(gates.isClosed(fortId)).toBe(false);
+    pl.box = box3(-0.3, 0, 151.2, 0.3, 1.8, 151.8); // back inside and clear
+    run(1 / 60);
+    expect(gates.isClosed(fortId)).toBe(true);
+  });
 });

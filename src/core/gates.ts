@@ -164,7 +164,17 @@ export class GateController {
         this.makeSolid(f, f.gate);
         continue;
       }
-      // blocked at the end of the swing: swing back open and keep waiting (never solid on anyone or across the camera)
+      // blocked at the end of the swing only by the PLAYER (on the line, or stepped back outside) once the door-line rule
+      // has engaged: hold the leaves at the end of their swing (still not solid) and seal on the first step he is inside
+      // and clear, rather than aborting and swinging again (he could otherwise step back on every swing)
+      const pl = this.player();
+      const playerCaused =
+        pl !== null && !this.otherOnLine(pl, this.lineBoxes(f)) && (this.overlapsAny(pl.bounds(), this.lineBoxes(f)) || !this.playerInside(f));
+      if (playerCaused && this.nudged.has(id)) continue;
+      // blocked at the end of the swing: swing back open and keep waiting (never solid on anyone or across the camera).
+      // If the player alone aborted it (back on the line, or rolled back out), the door-line rule engages from now on:
+      // no hold for his next touch of the line, and the next swing holds at its end for him
+      if (playerCaused) this.nudged.add(id);
       this.phases.set(id, { kind: 'wait', since: phase.since });
       this.sim.events.emit('gate', { fortId: id, closed: false });
     }
