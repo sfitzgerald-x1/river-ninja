@@ -126,6 +126,9 @@ export function withExposure<T>(renderer: WarmRenderer, roots: readonly THREE.Ob
  * @param draw renders one frame exactly as the game does (post.render(…) or renderer.render(scene, camera))
  * @param extra off-scene render paths to warm too (each drawn into its own target with `camera`)
  */
+/** The last warm-up's stats (read by the perf page's load report). */
+export let lastWarm: WarmStats | null = null;
+
 export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[] = [], variants: readonly WarmVariant[] = []): Promise<WarmStats> {
   const t0 = performance.now();
   const p0 = renderer.info.programs?.length ?? 0;
@@ -159,7 +162,8 @@ export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera:
     }
   }
   const p2 = renderer.info.programs?.length ?? 0;
-  return { ms: performance.now() - t0, programs: p2 - p0, drawPrograms: p2 - p1, objects: stats.objects, batches: stats.batches, extras: extra.length, variants: variants.length };
+  lastWarm = { ms: performance.now() - t0, programs: p2 - p0, drawPrograms: p2 - p1, objects: stats.objects, batches: stats.batches, extras: extra.length, variants: variants.length };
+  return lastWarm;
 }
 
 /** Resolve after `n` animation frames (let a renderer build what it creates lazily on its first sync). */
