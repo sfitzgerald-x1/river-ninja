@@ -16,7 +16,7 @@ import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { RELIEF_OF } from './ascent/build';
-import { lipReachMirror, lipReachPhaseMirror, reliefFeatures, sheerFaces, VALLEY_HEAD, VALLEY_HEAD_EDITED } from './relief';
+import { inSummitStrip, inTempleSummit, lipReachMirror, lipReachPhaseMirror, reliefFeatures, sheerFaces, VALLEY_HEAD, VALLEY_HEAD_EDITED } from './relief';
 
 const EYES: [string, number, number, number][] = [
   ['the Temple walk shrine', 56, 79.7, 847],
@@ -218,6 +218,50 @@ describe("the valley's head (journey, variant B)", () => {
           if (s < terraceWorst) [terraceWorst, tAt] = [s, `(${X(k)}, ${t.heights[k].toFixed(2)}, ${Z(k)}) under #${w.id} ${w.tag ?? ''} top ${w.box.max.y.toFixed(2)} at ${d.toFixed(1)} m`];
         }
       }
+      // (4d) THE STRIP WEST OF THE SHOGUN's HALL (the lead 67c200d4): every place a body rests (≤ 50°, dry; sampled every 0.5 m)
+      // within 10 m of the strip's west edge (x −22, z 835 … 861) or of #371's north end (−21.7, 835), on the west side, at or
+      // below 69.8 (the strip's 78 − 8.2); and the pocket north of the terrace (x −30 … −22, z 830 … 864) walks out — a flood
+      // with no jump (steps ≤ 50°) from its floor reaches the terrace's 72.5
+      const ST = V.strip;
+      const stripHigh: string[] = [];
+      const newRock = new Set(edited);
+      for (let x = ST.x - 10; x < ST.x - 0.01; x += 0.5)
+        for (let z = ST.z0 - 10; z <= ST.z1 + 10; z += 0.5) {
+          const d = Math.min(Math.hypot(x - ST.x, z - Math.max(ST.z0, Math.min(ST.z1, z))), Math.hypot(x - ST.wallEnd.x, z - ST.wallEnd.z));
+          if (d > 10) continue;
+          if (hf.slopeDeg(x, z) > 50) continue;
+          const w = W.waterAt(x, z);
+          if (w && w.depth > 0.05) continue;
+          const y = hf.height(x, z);
+          // (the west head's new rock — raised, proven unreached above — is no resting place a body comes to)
+          const cell = Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
+          if (newRock.has(cell)) continue;
+          // (and the summit behind the hall: court-side rock its own `summit` line proves nobody reaches)
+          if (inTempleSummit(x, z) || inSummitStrip(x, z)) continue;
+          if (y > 69.8) stripHigh.push(`(${x}, ${y.toFixed(2)}, ${z}) at ${d.toFixed(1)} m`);
+        }
+      const pk: number[] = [];
+      for (let k = 0; k < N; k++) if (X(k) >= -30 && X(k) <= -24 && Z(k) >= 832 && Z(k) <= 864 && ok[k]) pk.push(k);
+      const pf = new Uint8Array(N);
+      const pq = [...pk];
+      for (const k of pq) pf[k] = 1;
+      let outOfPocket = false;
+      for (let i = 0; i < pq.length && !outOfPocket; i++) {
+        const a = pq[i];
+        if (Math.abs(t.heights[a] - V.terrace.y) < 0.05 && inTerrace(X(a), Z(a))) outOfPocket = true;
+        const c = a % t.cols;
+        const r = Math.floor(a / t.cols);
+        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nc = c + dc;
+          const nr = r + dr;
+          if (nc < 0 || nr < 0 || nc >= t.cols || nr >= t.rows) continue;
+          const b = nr * t.cols + nc;
+          if (pf[b] || !ok[b] || wet[b]) continue;
+          if (Math.abs(t.heights[b] - t.heights[a]) / cs > tan) continue;
+          pf[b] = 1;
+          pq.push(b);
+        }
+      }
       // (4) the curtain's ends
       const ends: string[] = [];
       // (the curtain's ends — its line's two ends and the west wall's north end at (−40, 720) —
@@ -243,12 +287,14 @@ describe("the valley's head (journey, variant B)", () => {
       for (let x = V.east.x0; x <= B.max.x; x += 1) for (let z = V.east.z0 + 2; z <= B.max.z; z += 1) if (W.waterAt(x, z) && !(x >= Sp.x0 && x <= Sp.x1 && z <= Sp.z1)) northWet++;
       const spring = (lv.falls ?? []).find((f) => Math.abs(f.lip.z - Sp.lip.z) < 0.5 && Math.abs(f.lip.x - Sp.lip.x) < 0.5);
       const undeclared = sheerFaces(lv, reliefFeatures(info).inFeature).length;
-      console.log(`VALLEY HEAD seed ${seed}: edge on the skyline at ${edgeAt.length} bearings${edgeAt.length ? ': ' + edgeAt.slice(0, 12).join('; ') : ''}; reachable standable near the bounds ${nearEdge.length}; reached new rock ${reachedNew.length}; least slack of the new rock ${worst.toFixed(2)} m at ${wAt}; the curtain's ends ${ends.length} ${ends.slice(0, 8).join(' ')}; the curtain's top, inside and out: least slack ${curtainWorst.toFixed(2)} m at ${cAt}; outside short: ${curtainBad.length} ${curtainBad.slice(0, 40).join(' ')}; towers ${towers.map((v) => v.toFixed(1)).join(' / ')}°; the terrace under the court's west wall: least slack ${terraceWorst.toFixed(2)} m at ${tAt}; water north of the head ${northWet}; spring ${spring ? `${spring.drop.toFixed(2)} m` : 'MISSING'}; undeclared ${undeclared}; removed ${info.valleyHead!.removed.map((r) => `#${r.id} ${r.tag}`).join(', ')}; decor removed ${JSON.stringify(info.valleyHead!.decorRemoved)}`);
+      console.log(`VALLEY HEAD seed ${seed}: edge on the skyline at ${edgeAt.length} bearings${edgeAt.length ? ': ' + edgeAt.slice(0, 12).join('; ') : ''}; reachable standable near the bounds ${nearEdge.length}; reached new rock ${reachedNew.length}; least slack of the new rock ${worst.toFixed(2)} m at ${wAt}; the curtain's ends ${ends.length} ${ends.slice(0, 8).join(' ')}; the curtain's top, inside and out: least slack ${curtainWorst.toFixed(2)} m at ${cAt}; outside short: ${curtainBad.length} ${curtainBad.slice(0, 40).join(' ')}; towers ${towers.map((v) => v.toFixed(1)).join(' / ')}°; the strip's west side above 69.8: ${stripHigh.length} ${stripHigh.slice(0, 6).join(' ')}; the pocket walks out: ${outOfPocket}; the terrace under the court's west wall: least slack ${terraceWorst.toFixed(2)} m at ${tAt}; water north of the head ${northWet}; spring ${spring ? `${spring.drop.toFixed(2)} m` : 'MISSING'}; undeclared ${undeclared}; removed ${info.valleyHead!.removed.map((r) => `#${r.id} ${r.tag}`).join(', ')}; decor removed ${JSON.stringify(info.valleyHead!.decorRemoved)}`);
       expect(edgeAt, 'the edge on the skyline').toEqual([]);
       expect(nearEdge, 'a walk to the edge').toEqual([]);
       expect(reachedNew, 'new rock a player stands on').toEqual([]);
       expect(worst, `the new rock within reach at ${wAt}`).toBeGreaterThanOrEqual(0);
       expect(ends, "standable ground beside the curtain's ends").toEqual([]);
+      expect(stripHigh, "a resting place within reach of the strip west of the hall").toEqual([]);
+      expect(outOfPocket, 'the pocket walks out to the terrace').toBe(true);
       expect(terraceWorst, `the court's west wall within reach of the terrace at ${tAt}`).toBeGreaterThanOrEqual(0);
       expect(curtainWorst, `the curtain's top within reach from ${cAt}`).toBeGreaterThanOrEqual(0);
       for (const v of towers) expect(v, "a tower's ground").toBeLessThanOrEqual(10);
