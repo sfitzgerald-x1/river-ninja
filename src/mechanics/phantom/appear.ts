@@ -21,7 +21,7 @@
 // within a category a deterministic seeded jitter (actor id + search counter) — no Math.random.
 import { isUnstandableTop } from '../shared/kinematics';
 import type { Actor, SimContext } from '../../core/contract';
-import { BODY_SIZE, MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, forwardFromYaw, Rng } from '../../core/math';
 import type { BodyContact } from '../shared/separation';
@@ -132,13 +132,54 @@ export function bodyFree(ctx: SimContext, feet: Vec3, exclude: readonly Actor[],
 export function leapClear(ctx: SimContext, from: Vec3, to: Vec3, exclude: readonly Actor[]): boolean {
   const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
   if (len / PHANTOM.leapTime > PHANTOM.leapSpeedMax + 1e-6) return false;
-  const n = Math.max(2, Math.ceil(len / APPEAR.sweepStep));
-  for (let i = 1; i <= n; i++) {
-    const s = leapPoint(from, to, i / n);
-    // every sample: the leap's body (solids and bodies UNLIFTED, terrain ridden where walkable), never in a hazard
-    if (!leapBodyFree(ctx, s, exclude) || bodyInHazard(ctx, s)) return false;
+  // the SAME points the real leap's body passes through (its tick schedule and sub-steps: leapSweep), the same body rule
+  for (const s of leapSweep(from, to)) if (!leapBodyFree(ctx, s, exclude) || bodyInHazard(ctx, s)) return false;
+  // and the FULL body where physics will rest it at the landing — against solids and every other body, the target's too
+  return landingOk(ctx, to) && landingPoseFree(ctx, to, exclude.filter((a) => a.kind !== 'player'));
+}
+
+/** The real leap's sub-steps from `from` to this tick's arc point (≤ 0.2 m): PhantomActor's leap step uses this too. */
+export function leapSubsteps(from: Vec3, next: Vec3): Vec3[] {
+  const n = Math.max(1, Math.ceil(Math.hypot(next.x - from.x, next.y - from.y, next.z - from.z) / LEAP_SUBSTEP));
+  const out: Vec3[] = [];
+  for (let i = 1; i <= n; i++) out.push({ x: from.x + ((next.x - from.x) * i) / n, y: from.y + ((next.y - from.y) * i) / n, z: from.z + ((next.z - from.z) * i) / n });
+  return out;
+}
+export const LEAP_SUBSTEP = 0.2;
+
+/** Every point the real leap's body passes through, tick by tick at FIXED_DT, exactly as PhantomActor's leap step moves it
+ *  (its timer advances, then it steps to the arc point at that time through leapSubsteps), to the landing. */
+export function leapSweep(from: Vec3, to: Vec3): Vec3[] {
+  const out: Vec3[] = [];
+  let pos = from, seqT = 0;
+  for (let k = 0; k < 10_000; k++) {
+    seqT += FIXED_DT;
+    const next = leapPoint(from, to, Math.max(0, Math.min(1, seqT / PHANTOM.leapTime)));
+    for (const s of leapSubsteps(pos, next)) out.push(s);
+    pos = next;
+    if (seqT >= PHANTOM.leapTime - 1e-9) break;
   }
-  return landingOk(ctx, to);
+  return out;
+}
+
+/** Physics' own support height for a body with its feet at (x, z): the terrain under its centre and corners at 0.9 of the
+ *  half-width (as PhysicsWorld.isFree / groundUnder), or a solid top under the centre. */
+export function supportAt(ctx: SimContext, p: Vec3): number {
+  const t = ctx.physics.terrain, rx = R * 0.9;
+  let y = Math.max(t.height(p.x, p.z), t.height(p.x + rx, p.z + rx), t.height(p.x + rx, p.z - rx), t.height(p.x - rx, p.z + rx), t.height(p.x - rx, p.z - rx));
+  const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
+  if (g.solid && Number.isFinite(g.y)) y = Math.max(y, g.y);
+  return y;
+}
+
+/** The FULL body (feet to head) standing where physics rests it at the landing `to` — on its support — is clear of every
+ *  solid and every living body but `self` (the target included: a landing never puts it inside the player). */
+export function landingPoseFree(ctx: SimContext, to: Vec3, self: readonly Actor[]): boolean {
+  const y = Math.max(to.y, supportAt(ctx, to));
+  const b = bodyBox({ pos: { x: to.x, y: y + 0.001, z: to.z }, radius: R, height: H });
+  if (ctx.physics.querySolids(b).length) return false;
+  for (const a of ctx.actors) if (a.alive() && !(a as BodyContact).noBodyContact && !self.includes(a) && boxesOverlap(a.bounds(), b)) return false;
+  return true;
 }
 
 /** The most WALKABLE terrain may rise under a body's footprint above its feet (m): the walk slope's rise over the body's
@@ -162,16 +203,15 @@ export function leapBodyFree(ctx: SimContext, feet: Vec3, exclude: readonly Acto
   if (ctx.physics.querySolids(b).length) return false;
   const t = ctx.physics.terrain;
   const rx = R * 0.9; // (physics' own support footprint: centre + corners at 0.9 of the half-width)
-  let support = t.height(feet.x, feet.z);
-  let walkable = true;
-  for (const [ox, oz] of RIDE_CORNERS) {
-    const x = feet.x + ox * rx, z = feet.z + oz * rx;
-    support = Math.max(support, t.height(x, z));
-    if (t.normal(x, z).y < WALK_NORMAL_Y - 1e-9) walkable = false;
-  }
+  const centre = t.height(feet.x, feet.z);
+  let support = centre;
+  for (const [ox, oz] of RIDE_CORNERS) support = Math.max(support, t.height(feet.x + ox * rx, feet.z + oz * rx));
   const under = support - b.min.y;
   if (under > 1e-6) {
-    if (!(walkable && under <= TERRAIN_RIDE + 1e-9)) return false;
+    // RIDDEN only: the feet not below the terrain under the centre (a body standing on the slope, not sunk into it), the
+    // rise within TERRAIN_RIDE, and the terrain walkable under the centre, the edge midpoints and the corners
+    if (feet.y < centre - 0.01 || under > TERRAIN_RIDE + 1e-9) return false;
+    for (const [ox, oz] of WALK_SAMPLES) if (t.normal(feet.x + ox * R, feet.z + oz * R).y < WALK_NORMAL_Y - 1e-9) return false;
     // and where physics will stand it — on its terrain support — no solid either
     const up = { min: { ...b.min, y: b.min.y + under }, max: { ...b.max, y: b.max.y + under } };
     if (ctx.physics.querySolids(up).length) return false;
@@ -182,6 +222,18 @@ export function leapBodyFree(ctx: SimContext, feet: Vec3, exclude: readonly Acto
   for (const a of ctx.actors) if (a.alive() && !(a as BodyContact).noBodyContact && !exclude.includes(a) && boxesOverlap(a.bounds(), grown)) return false;
   return true;
 }
+/** where walkability is sampled (× R): the centre, the four edge midpoints, the four corners */
+const WALK_SAMPLES: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+  [1, 1],
+  [1, -1],
+  [-1, 1],
+  [-1, -1],
+];
 const RIDE_CORNERS: readonly (readonly [number, number])[] = [
   [1, 1],
   [1, -1],
