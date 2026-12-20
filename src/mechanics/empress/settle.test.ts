@@ -131,3 +131,45 @@ describe("the meteor's tell publishes its BURN's low-fire height (the impact kee
     expect(got!.burnFor).toBeGreaterThan(0);
   });
 });
+
+describe('a LETHAL shape is settled once, "delivered", before the damage it causes (a re-entrant silence finds it settled)', () => {
+  for (const kind of ['fireRing', 'fireLine', 'meteor'] as Kind[])
+    it(`${kind}: a 1-pip real player standing where its first damage lands`, { timeout: 120_000 }, () => {
+      const L = level();
+      const at = kind === 'meteor' ? PLINTH : { x: -20, z: 226 };
+      const probe = court({ level: L, gates: 'swing' });
+      const gy = probe.sim.physics.groundHeight(at.x, at.z, 60).y;
+      const w = court({ level: L, gates: 'swing', playerAt: { x: at.x, y: gy, z: at.z }, playerYaw: 0 });
+      const E = w.empress as unknown as Her & { tellBook(): { published: number; delivered: number; cancelled: number; live: number; double: number } };
+      if (kind !== 'meteor') E.force = kind === 'fireRing' ? 'ring' : 'line';
+      const tells: { id: number; kind: string; a: Vec3; b?: Vec3 }[] = [];
+      const cancels: number[] = [];
+      w.sim.events.on('groundTell', (e) => e.ownerId === w.empress.id && e.tellId !== undefined && tells.push({ id: e.tellId, kind: e.kind, a: e.a, b: e.b }));
+      w.sim.events.on('groundTellCancel', (e) => e.ownerId === w.empress.id && cancels.push(e.tellId));
+      const hp = (w.player as unknown as { health: { hp: number; max: number; heal(n: number): void } }).health;
+      w.run(0.05);
+      w.engage();
+      for (let i = 0; i < 20 * 60 && !tells.some((t) => t.kind === kind); i++) {
+        w.step(scriptedInput([], [], [], 0));
+        hp.heal(5);
+      }
+      const t = tells.find((x) => x.kind === kind)!;
+      expect(t, 'its tell').toBeTruthy();
+      // where its first damage lands: on the ring's band (8 m from its centre), in the line's lane, on the marked top
+      const spot = kind === 'fireRing' ? { x: t.a.x + 8, z: t.a.z } : kind === 'fireLine' ? { x: (t.a.x + t.b!.x) / 2, z: (t.a.z + t.b!.z) / 2 } : PLINTH;
+      Object.assign(w.player.pos, { x: spot.x, y: w.sim.physics.groundHeight(spot.x, spot.z, 60).y, z: spot.z });
+      w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+      (w.empress as unknown as { prevPlayerPos: unknown }).prevPlayerPos = { ...w.player.pos };
+      hp.hp = 1;
+      for (let i = 0; i < 60 * 3 && w.player.alive(); i++) w.step(scriptedInput([], [], [], 0));
+      for (let i = 0; i < 60; i++) w.step(scriptedInput([], [], [], 0));
+      const s = E.tellLog.filter((x) => x.id === t.id);
+      const book = E.tellBook();
+      console.log(`[settle] lethal ${kind}: he ${w.player.alive() ? 'lived' : 'died'}; its settlements ${JSON.stringify(s)}; cancels of it ${cancels.filter((c) => c === t.id).length}; book ${JSON.stringify(book)}`);
+      expect(w.player.alive(), 'it killed him').toBe(false);
+      expect(s).toEqual([{ id: t.id, how: 'lit' }]);
+      expect(cancels.filter((c) => c === t.id).length).toBe(0);
+      expect(book.double).toBe(0);
+      expect(book.published).toBe(book.delivered + book.cancelled + book.live);
+    });
+});

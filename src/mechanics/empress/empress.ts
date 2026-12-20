@@ -3180,10 +3180,10 @@ export class EmpressActor implements BossActor {
         if (!e.lit && ctx.time + 1e-9 >= e.lightAt) {
           e.lit = true;
           drop(e);
-          // settled by what happened: lit (admitted) → delivered; refused at ignition (a wall closed, saturated fire, no
-          // way out for him) → cancelled on this tick
-          if (this.lightLine(ctx, e)) this.litTell(e.tellId);
-          else this.cancelTell(ctx, e.tellId);
+          // settled by what happened: admitted → delivered (marked AT ADMISSION inside lightLine, before any damage it
+          // causes: a lethal line's synchronous playerDied → silence finds it settled); refused at ignition (a wall closed,
+          // saturated fire, no way out for him) → cancelled on this tick
+          if (!this.lightLine(ctx, e)) this.cancelTell(ctx, e.tellId);
         }
         continue;
       }
@@ -3293,6 +3293,8 @@ export class EmpressActor implements BossActor {
       this.stats.refusedIgnitions++;
       return false;
     }
+    // ADMITTED: delivered now, before any damage it causes (a re-entrant silence / reset / death finds it settled)
+    this.litTell(e.tellId);
     // 1 pip to anyone on it at this instant (not in water, not jumping over it); E10: a snapshot, and nothing more of it
     // once a delivery silences her (his death)
     for (const a of [...ctx.actors]) {
