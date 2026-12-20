@@ -529,6 +529,80 @@ describe('fire field: the optional per-patch grace and low fire (hurtHeight) —
     expect(at).toBeGreaterThanOrEqual(entered + FIRE.graceFirst - FIXED_DT - 1e-6);
     expect(at).toBeGreaterThanOrEqual(0.5 - 1e-6);
   });
+  describe('Sol, #394 round 3: each `grace` patch keeps its own clock and its own list of who is inside', () => {
+    /** a world with the player settled at `home`; `hits` = seconds after `t0()` of every hit he takes */
+    const setup = () => {
+      const w = world();
+      const p = new StubPlayer({ spawn: AT(-15, 5) });
+      w.sim.add(p);
+      w.run(0.1);
+      const home = { ...p.pos };
+      let t0 = 0;
+      const hits: number[] = [];
+      w.sim.events.on('hit', (e) => {
+        if (e.targetId === p.id) hits.push(w.sim.time - t0);
+      });
+      const light = (grace: number, duration = 5) => {
+        t0 = w.sim.time;
+        return w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: home, radius: 1.5, duration, hitKind: 'enemyFire', grace })!;
+      };
+      /** one step with the player held `away` (6 m off) or at home; the field updated after the step */
+      const step = (away = false) => {
+        Object.assign(p.pos, { x: home.x + (away ? 6 : 0) });
+        w.sim.step(emptyInput(), FIXED_DT);
+        Object.assign(p.pos, { x: home.x + (away ? 6 : 0) });
+        w.fire.update(w.ctx());
+      };
+      return { w, p, home, hits, light, step, t0: () => t0 };
+    };
+    it('a body OUTSIDE at ignition that enters on the next step is not ticked as it lights: FIRE.graceFirst after its entry (grace 0.2 → ≥ 0.35 after entering)', () => {
+      const s = setup();
+      Object.assign(s.p.pos, { x: s.home.x + 6 });
+      s.light(0.2);
+      s.step(true); // still outside on the ignition's first step
+      for (let i = 0; i < 60 && !s.hits.length; i++) s.step();
+      const entered = 2 * FIXED_DT; // the first step he is found inside
+      expect(s.hits[0]).toBeGreaterThanOrEqual(entered + FIRE.graceFirst - 1e-6);
+      expect(s.hits[0]).toBeLessThan(entered + FIRE.graceFirst + FIXED_DT + 1e-6);
+    });
+    it('a body PRESENT at ignition with a one-step warning is ticked on the next step, even when the field had already updated on the ignition step', () => {
+      const s = setup();
+      s.step(); // this step's update has run
+      s.light(FIXED_DT); // lit AFTER it, the body standing in it
+      for (let i = 0; i < 30 && !s.hits.length; i++) s.step();
+      expect(s.hits[0]).toBeGreaterThanOrEqual(FIXED_DT - 1e-6);
+      expect(s.hits[0]).toBeLessThan(2 * FIXED_DT + 1e-6);
+    });
+    it('overlapping warnings of 0.5 s and 0.2 s, the body in both from their ignition: the first hit comes at 0.2 s (one patch\'s warning never delays another\'s)', () => {
+      const s = setup();
+      s.light(0.5);
+      s.light(0.2);
+      for (let i = 0; i < 60 && !s.hits.length; i++) s.step();
+      expect(s.hits[0]).toBeGreaterThanOrEqual(0.2 - 1e-6);
+      expect(s.hits[0]).toBeLessThan(0.2 + FIXED_DT + 1e-6);
+    });
+    it('the view\'s age of a `grace` patch is sim time since ignition (never a step ahead), so the view says "warning" exactly while damage does', () => {
+      const s = setup();
+      s.w.sim.step(emptyInput(), FIXED_DT);
+      const id = s.light(0.19); // lit BEFORE this step's update
+      s.w.fire.update(s.w.ctx());
+      for (let i = 0; i < 20; i++) {
+        const v = s.w.fire.views().find((x) => x.id === id)!;
+        expect(v.age).toBeCloseTo(s.w.sim.time - s.t0(), 9);
+        if (v.age < 0.19 - 1e-9) expect(s.hits.length).toBe(0); // the view says warning: nothing has burned
+        s.step();
+      }
+      expect(s.hits[0]).toBeGreaterThanOrEqual(0.19 - 1e-6);
+    });
+    it('a patch with a 0.2 s warning and ONE step of lit time ticks the body in it once before it expires', () => {
+      const s = setup();
+      s.light(0.2, 0.2 + FIXED_DT);
+      for (let i = 0; i < 40; i++) s.step();
+      expect(s.hits.length).toBe(1);
+      expect(s.hits[0]).toBeGreaterThanOrEqual(0.2 - 1e-6);
+      expect(s.w.fire.views().length).toBe(0);
+    });
+  });
   it('hurtHeight absent: feet 1.0 m over the patch still burn (the FIRE.height slab); hurtHeight 0.6: feet 0.5 m over burn, 1.0 m over do not', () => {
     expect(firstTick({}, 1.0)).toBeGreaterThanOrEqual(0);
     expect(firstTick({ hurtHeight: 0.6 }, 0.5)).toBeGreaterThanOrEqual(0);

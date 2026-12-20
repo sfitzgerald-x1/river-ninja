@@ -44,10 +44,12 @@ export interface FireSpec {
   /**
    * Optional: THIS patch's WARNING, in seconds of SIM TIME from its ignition: before `grace` has passed it burns nobody,
    * whatever a body's own burn timer says (a body already burning in an older patch is not ticked by a fresh one that is
-   * still warning). A body that is in it from its ignition takes its first tick AS IT LIGHTS, however short the warning;
-   * a body that walks in later gets the usual FIRE.graceFirst from its entry, and never a tick before it lights. Absent:
-   * the patch can burn from its first step (FIRE.graceFirst after a body enters), as before. Published on the `fireZone`
-   * event and the view as `dangerStart` when set.
+   * still warning). A body that is inside it WHEN IT IS LIT (checked at ignite) takes its first tick as it lights,
+   * however short the warning; a body that enters later is ticked FIRE.graceFirst after its own entry and never before
+   * it lights. Each patch's warning is its own (an overlapping patch with a longer one does not delay it); the cooldown
+   * between ticks is shared, as before. Such a patch runs on its ignition clock throughout: its view `age`
+   * (= sim time since ignition) and its expiry too. Absent: the patch behaves exactly as before (FIRE.graceFirst after
+   * a body enters fire; `age` accumulated per step). Published on `fireZone` and the view as `dangerStart` when set.
    */
   grace?: number;
   /**
@@ -64,10 +66,14 @@ export interface FireSpec {
 }
 
 interface Patch extends FireSpec {
-  /** sim time of its ignition (its `grace` warning is measured from here, not from accumulated steps) */
+  /** sim time of its ignition. A `grace` patch runs entirely on this clock: its warning, its `age` and its expiry (a
+   *  patch without one keeps the accumulated-step `age` it always had) */
   born: number;
   id: number;
   age: number;
+  /** a `grace` patch only: the bodies inside its footprint → the sim time each entered it (`born` for a body that was
+   *  inside when it was lit, recorded at ignite) */
+  inside?: Map<number, number>;
 }
 
 export interface FireField {
@@ -123,9 +129,16 @@ function createFireField(): FireField {
     if (g < p.pos.y - FIRE.below || g > p.pos.y + FIRE.height) return false;
     return pos.y - g <= h + 1e-6 && pos.y - g >= -FIRE.below;
   };
-  /** a patch with a `grace` is a warning until that much SIM TIME has passed since its ignition; without one it is lit
-   *  from its first step */
-  const lit = (ctx: SimContext, p: Patch): boolean => p.grace === undefined || ctx.time - p.born + 1e-9 >= p.grace;
+  /**
+   * May THIS `grace` patch tick THIS body now? Only once it is lit (its own warning, in sim time from its ignition), and
+   * then: a body that was inside it when it was lit, at once; a body that entered later, FIRE.graceFirst after its own
+   * entry. Each patch's eligibility is its own: another patch's longer warning never delays it.
+   */
+  const able = (ctx: SimContext, p: Patch, id: number): boolean => {
+    const entered = p.inside?.get(id);
+    if (entered === undefined || ctx.time + 1e-9 < p.born + (p.grace as number)) return false;
+    return entered <= p.born + 1e-9 || ctx.time + 1e-9 >= entered + FIRE.graceFirst;
+  };
   /** `covers` (or `lowCovers`), and for a `wallBlocks` patch a clear line from its centre to the point (both + 0.5 m) */
   const reaches = (ctx: SimContext, p: Patch, pos: Vec3): boolean =>
     (p.hurtHeight === undefined ? covers(p, pos) : lowCovers(ctx, p, pos, p.hurtHeight)) &&
@@ -140,7 +153,17 @@ function createFireField(): FireField {
     ignite(ctx, spec) {
       if (spec.radius <= 0 || spec.duration <= 0 || inWater(ctx, spec.pos.x, spec.pos.z)) return null;
       const id = ctx.nextId();
-      patches.push({ ...spec, pos: { ...spec.pos }, id, age: 0, born: ctx.time });
+      const patch: Patch = { ...spec, pos: { ...spec.pos }, id, age: 0, born: ctx.time };
+      if (spec.grace !== undefined) {
+        // who is ACTUALLY inside it as it is lit (not inferred from step timing): they are ticked as it lights
+        patch.inside = new Map();
+        for (const a of ctx.actors) {
+          if (!a.alive() || a.faction === spec.faction) continue;
+          const feet = feetOf(a.bounds());
+          if (reaches(ctx, patch, feet) && !inWater(ctx, feet.x, feet.z)) patch.inside.set(a.id, ctx.time);
+        }
+      }
+      patches.push(patch);
       // (the optional low-fire / grace fields only when the caller set them: every other caller's event is unchanged)
       ctx.events.emit('fireZone', { id, ownerId: spec.ownerId, faction: spec.faction, pos: { ...spec.pos }, radius: spec.radius, duration: spec.duration, ...optional(spec) });
       return id;
@@ -149,46 +172,61 @@ function createFireField(): FireField {
       if (ctx.time === lastTime) return;
       lastTime = ctx.time;
       for (let i = patches.length - 1; i >= 0; i--) {
-        patches[i].age += ctx.dt;
-        if (patches[i].age >= patches[i].duration - 1e-9) end(ctx, i);
+        const p = patches[i];
+        if (p.grace === undefined) p.age += ctx.dt;
+        else p.age = ctx.time - p.born; // a `grace` patch: one clock for the warning, the view's age and the expiry
+        if (p.age >= p.duration - 1e-9) end(ctx, i);
       }
+      const anyGrace = patches.some((p) => p.grace !== undefined);
       const seen = new Set<number>();
+      /** per `grace` patch: the bodies found inside it this step (the others are dropped from its `inside`) */
+      const present = anyGrace ? new Map<Patch, Set<number>>() : null;
       for (const a of ctx.actors) {
         if (!a.alive()) continue;
         const feet = feetOf(a.bounds());
-        // the first patch that covers him and is LIT decides the tick; a patch still in its own warning (`grace`) keeps his
-        // burn timer alive but can never tick him (with no `grace` anywhere this is the first covering patch, as before)
+        const wet = anyGrace && inWater(ctx, feet.x, feet.z);
+        // the first patch (in order) that covers him and may tick him now decides the tick. A patch without `grace` always
+        // may (as before: with no `grace` patch anywhere this is exactly the first covering patch); a `grace` patch only by
+        // its own rule (`able`). A patch that covers him but may not tick him yet still keeps his burn timer alive.
         let patch: Patch | undefined;
-        let warning: Patch | undefined;
+        let covered = false;
+        let plain = false;
         for (const p of patches) {
           if (p.faction === a.faction || !reaches(ctx, p, feet)) continue;
-          if (lit(ctx, p)) {
-            patch = p;
-            break;
+          covered = true;
+          if (p.grace === undefined) {
+            plain = true;
+            patch ??= p;
+            if (!anyGrace) break;
+            continue;
           }
-          warning ??= p;
+          if (wet) continue;
+          const inside = p.inside as Map<number, number>;
+          if (!inside.has(a.id)) inside.set(a.id, ctx.time);
+          let here = present!.get(p);
+          if (!here) present!.set(p, (here = new Set()));
+          here.add(a.id);
+          if (!patch && able(ctx, p, a.id)) patch = p;
         }
-        if ((!patch && !warning) || inWater(ctx, feet.x, feet.z)) continue;
+        if (!covered || inWater(ctx, feet.x, feet.z)) continue;
         seen.add(a.id);
         let st = burning.get(a.id);
-        if (!st) {
-          // his first tick: FIRE.graceFirst after he enters fire (as before). Entering a patch that is still WARNING: in it
-          // from its ignition (its first step), he is ticked as it lights; walking in later, no sooner than graceFirst
-          // after his entry (and never before it lights: only a lit patch ticks)
-          let next = ctx.time + FIRE.graceFirst;
-          if (!patch && warning) {
-            const lights = warning.born + (warning.grace as number);
-            next = ctx.time - warning.born <= ctx.dt + 1e-9 ? lights : Math.max(lights, next);
-          }
-          burning.set(a.id, (st = { since: ctx.time, next }));
-        }
-        if (!patch) continue; // only warnings cover him
+        // the shared timer: FIRE.graceFirst after he enters plain fire (as before), then the cooldown between ticks. A body
+        // that enters only `grace` patches has no shared entry delay: each of those carries its own (see `able`)
+        if (!st) burning.set(a.id, (st = { since: ctx.time, next: plain ? ctx.time + FIRE.graceFirst : ctx.time }));
+        if (!patch) continue; // only patches that may not tick him yet
         const tick = patch.tick ?? (patch.faction === 'player' ? FIRE.playerTick : FIRE.enemyTick);
         if (ctx.time + 1e-9 < st.next) continue;
         if (patch.admit && !patch.admit(ctx, a)) continue; // held back: retried next step
         st.next = ctx.time + tick.interval;
         burn(ctx, a, patch, tick.damage);
       }
+      if (anyGrace)
+        for (const p of patches) {
+          if (!p.inside) continue;
+          const here = present!.get(p);
+          for (const id of [...p.inside.keys()]) if (!here?.has(id)) p.inside.delete(id);
+        }
       for (const id of [...burning.keys()]) if (!seen.has(id)) burning.delete(id);
     },
     views: () => patches.map((p) => ({ id: p.id, pos: p.pos, radius: p.radius, age: p.age, duration: p.duration, faction: p.faction, ...optional(p) })),
