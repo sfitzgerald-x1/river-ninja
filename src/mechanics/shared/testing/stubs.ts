@@ -11,7 +11,7 @@ import { BODY_SIZE, CROUCH_HEIGHT, moveDirWorld } from '../../../core/contract';
 import type { Box3, Vec3 } from '../../../core/math';
 import { approach, dampAngle, forwardFromYaw, inflateBox, lerp, segmentBox, yawOf } from '../../../core/math';
 import { bodyBox, type Body } from '../../../core/physics';
-import { deliverHit, EVADED, Health, NO_HIT, type HitResultEx } from '../damage';
+import { deliverHit, EVADED, Health, NO_HIT, WITHHELD, type HitResultEx, type MechanicsHitInfo } from '../damage';
 import type { AlertReason, EnemyActor, ShurikenFactory } from '../enemy';
 import { applyGravity, placeOnGround } from '../kinematics';
 import { assassinationOpening, concealment, isUnawareForAssassination, type StealthProfile } from '../perception';
@@ -165,6 +165,7 @@ export class StubPlayer implements PlayerActor, MotorView {
       return EVADED;
     }
     if (this.health.invuln > 0 || this.directive.invulnerable) return EVADED;
+    if ((hit as MechanicsHitInfo).conditional) return WITHHELD; // asked, not hit: he would have taken it
     const r = this.health.damage(hit.damage, PLAYER.hurtInvuln);
     ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
     this.vel.x = hit.knockback.x;
