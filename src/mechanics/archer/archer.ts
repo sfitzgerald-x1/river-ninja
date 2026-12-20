@@ -209,6 +209,15 @@ export const ARCHER_AI = {
   // --- the shot ---
   sightLossAbort: 0.3, // s without sight during a draw → abort
   abortCooldown: 0.6, // s before the next draw after an aborted one
+  /** NO-DRAW ZONES (the lead's rules; the level only enforced them before). A target in a zone is not drawn on, and a draw
+   *  under way when he enters one is called off (reason 'zone'): (1) A SHRINE IS A REST: within shrineR m (XZ) of a resume
+   *  shrine's pos and within shrineDy m of its height (a roof over a shrine is still the shrine); its activateZones are not
+   *  part of it. Every archer, fort posts included. (2) AN ARCHER's FIELD ENDS AT ITS OWN GROUP's GROUND: a POSTED archer
+   *  that is not a fort's post does not draw at a target inside ANOTHER group's ambush ground — its trigger `at` ± (radius +
+   *  ambushMargin) XZ, within 3 + ambushMargin m vertically (the trigger's own 3 m rule widened by the margin: its fight is
+   *  fought over the ground round the trigger, not only in the disc). THE ANSWER: a zone-standing player who has damaged
+   *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell. */
+  noDraw: { shrineR: 15, shrineDy: 6, ambushMargin: 13, answerFor: 3 }, // (ambushMargin sized on leg 3's terrace: at 10 m K2's archer 2101 still hit a player fighting K3 13.1–14.0 m from its trigger (33 pips in 20 fights); at 13 m and above, nothing (0 arrows in 20); 13 m covers K3's whole fight square (± 6 m round its 3 m trigger) and stops 5 m short of K2's ground)
   bowHeight: 1.35, // m above the feet: where the arrow leaves
   bowForward: 0.45, // m in front of the body axis
   friendlyClear: 0.6, // m: a living squad-mate this close to the solved path (anywhere before the target) blocks the shot
@@ -506,9 +515,16 @@ export class ArcherActor implements EnemyActor {
   /** Shots loosed (tests). */
   shotsFired = 0;
   /** Draws aborted, by reason (tests / debug). */
-  readonly aborts: Record<'sight' | 'hit' | 'friendly' | 'blocked' | 'spacing' | 'lost' | 'hold' | 'duel' | 'volley', number> = { sight: 0, hit: 0, friendly: 0, blocked: 0, spacing: 0, lost: 0, hold: 0, duel: 0, volley: 0 };
+  readonly aborts: Record<'sight' | 'hit' | 'friendly' | 'blocked' | 'spacing' | 'lost' | 'hold' | 'duel' | 'volley' | 'zone', number> = { sight: 0, hit: 0, friendly: 0, blocked: 0, spacing: 0, lost: 0, hold: 0, duel: 0, volley: 0, zone: 0 };
+  /** NO-DRAW ZONES (meters): draws refused for a target in a zone; answers drawn (a zone-standing player who hit it) */
+  readonly zoneStats = { refused: 0, answers: 0 };
   /** FORT VOLLEY: when this archer's current (or last) draw started (sim s). */
   private drawAt = -Infinity;
+  /** NO-DRAW ZONES: the zones that apply to THIS archer (built once from the level on its first check) and its answer
+   *  credit (hits by the player within answerFor s, each good for one draw at him in a zone) */
+  private zones: { shrines: { x: number; y: number; z: number }[]; ambush: { x: number; y: number; z: number; r: number }[] } | null = null;
+  private answerHits: number[] = [];
+  private drawIsAnswer = false;
   /** FORT VOLLEY: the fort engagement this archer was alerted for (FortVolley.engageId). */
   private engageSeen = 0;
 
@@ -1064,6 +1080,8 @@ export class ArcherActor implements EnemyActor {
     }
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
+    // NO-DRAW ZONES: a hit by the player that damaged it earns one answer (a draw at him even in a zone) for answerFor s
+    if (r.damage > 0 && ctx.player && hit.attackerId === ctx.player.id) this.answerHits.push(ctx.time);
     this.abortShot('hit'); // any hit breaks a draw / a jab
     if (r.killed) {
       this.die(ctx, silent);
@@ -1235,6 +1253,7 @@ export class ArcherActor implements EnemyActor {
       }
     } else if (this.shot === 'draw' && this.fortDrawDisowned(ctx)) this.abortShot('volley'); // (no longer the fort's: before the hold)
     else if (this.shot === 'draw' && this.bossHolds(ctx)) this.abortShot('hold');
+    else if (this.shot === 'draw' && !this.drawIsAnswer && ctx.player && this.inNoDrawZone(ctx, ctx.player.pos)) this.abortShot('zone'); // he stepped into a no-draw zone: called off, never loosed late
     else if (this.shot === 'draw' && this.inBossDuel(ctx)) this.abortShot('duel');
     else if (this.shot !== 'none') this.runShot(ctx);
     else if (this.standT > 0) {
@@ -1852,10 +1871,47 @@ export class ArcherActor implements EnemyActor {
     };
   }
 
+  /** NO-DRAW ZONES: the zones that apply to this archer, from the level (resume shrines; other groups' ambush triggers —
+   *  only for a posted archer that is not a fort's post). */
+  private zonesOf(ctx: SimContext): NonNullable<ArcherActor['zones']> {
+    if (this.zones) return this.zones;
+    const shrines = (ctx.level.checkpoints ?? []).filter((c) => c.shrine).map((c) => ({ ...c.pos }));
+    const ambush: { x: number; y: number; z: number; r: number }[] = [];
+    if (this.fortId === undefined)
+      for (const sp of ctx.level.spawns.enemies) if (sp.ambush && sp.groupId !== this.groupId) ambush.push({ ...sp.ambush.at, r: sp.ambush.radius });
+    return (this.zones = { shrines, ambush });
+  }
+  /** Is a target standing at `feet` inside one of this archer's no-draw zones? */
+  inNoDrawZone(ctx: SimContext, feet: Vec3): boolean {
+    const Z = this.zonesOf(ctx);
+    const N = ARCHER_AI.noDraw;
+    for (const c of Z.shrines) if (Math.hypot(feet.x - c.x, feet.z - c.z) <= N.shrineR && Math.abs(feet.y - c.y) <= N.shrineDy) return true;
+    for (const a of Z.ambush) if (Math.hypot(feet.x - a.x, feet.z - a.z) <= a.r + N.ambushMargin && Math.abs(feet.y - a.y) <= 3 + N.ambushMargin) return true;
+    return false;
+  }
+  /** A draw at the player now: refused while he stands in a zone, unless he damaged this archer within answerFor s (one
+   *  answer per hit, spent when the draw starts). */
+  private zoneAllows(ctx: SimContext, spend: boolean): boolean {
+    const p = ctx.player;
+    if (!p || !this.inNoDrawZone(ctx, p.pos)) return true;
+    this.answerHits = this.answerHits.filter((t) => ctx.time - t <= ARCHER_AI.noDraw.answerFor + 1e-9);
+    if (!this.answerHits.length) return false;
+    if (spend) {
+      this.answerHits.shift();
+      this.drawIsAnswer = true;
+      this.zoneStats.answers++;
+    }
+    return true;
+  }
+
   /** The draw's own last checks (pure): no arrow or jab of its own pending, its landing window free in the squad's
    *  shot book and among its landings. The same function admits a fort-volley bid and a draw (tryDraw). */
   private drawAdmits(ctx: SimContext, bow: Vec3, chest: Vec3): boolean {
     if (this.landing) return false; // an arrow of its own is still in flight (or a jab pending)
+    if (!this.zoneAllows(ctx, false)) {
+      this.zoneStats.refused++;
+      return false;
+    }
     const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
     return this.book!.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin) && this.mayLand(win.from, win.to);
   }
@@ -1864,6 +1920,8 @@ export class ArcherActor implements EnemyActor {
     const book = this.book!;
     const chest = this.chestAt(P);
     if (!this.drawAdmits(ctx, bow, chest)) return false;
+    this.drawIsAnswer = false;
+    this.zoneAllows(ctx, true); // (spends an answer if he stands in a zone)
     const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
     book.reserve(this.id, win.from, win.to);
     this.land('draw', win.from, win.to);
