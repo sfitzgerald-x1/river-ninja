@@ -56,7 +56,10 @@ for(const [kind,index,name] of specs) test(`${name}: death frees the id while th
   // (the stages) the Shogun master dies only in stage 2: his armour is cracked first, then the lethal hit
   const stages=dead as unknown as {stageNow?:()=>number;debugSetPhase?:(c:unknown,p:number)=>void;health:{hp:number}};
   if(stages.stageNow?.()===1){stages.debugSetPhase!(w.ctx(),3);stages.health.hp=1;}
-  const lethal=w.damage(dead,10000,'fire');
+  let lethal=w.damage(dead,10000,'fire');
+  // (the Hollow Ronin's half-health beat: a hit stops at exactly half and he is untouchable through it — step past the
+  // beat and its breath, then the lethal hit again; on a boss with no beat the first hit kills and nothing repeats)
+  for(let i=0;i<5&&!lethal.killed;i++){w.run(130);lethal=w.damage(dead,10000,'fire');}
   expect(lethal.killed).toBe(true); expect(dead.alive()).toBe(false); expect(w.sim.actors.includes(dead)).toBe(true);
   const fresh=w.make(w.spawns[index]);
   w.sim.add(fresh);

@@ -124,6 +124,8 @@ export interface PortalSearch {
   /** Points already taken (feint portals) and the spacing to keep from them. */
   exclude?: Vec3[];
   spacing?: number;
+  /** Optional extra veto on a candidate (its feet point): false = skip it, as a failed spot. */
+  accept?: (q: Vec3) => boolean;
   /** Height bands tried in order, as the lowest allowed (portal feet − target feet): e.g. [-1, -2.6] = the target's level
    *  first, then below a perched target (a rising cut). */
   bands: readonly number[];
@@ -188,6 +190,10 @@ function findPortalBand(ctx: SimContext, b: Blinker, target: Vec3, preferHidden:
         continue;
       }
       if (s.exclude?.some((q) => distXZ(q, g) < (s.spacing ?? 0))) continue;
+      if (s.accept && !s.accept(g)) {
+        if (rejects) rejects.spot++;
+        continue;
+      }
       if (!blinkSpotOk(ctx, b, g, body ?? undefined)) {
         if (rejects) rejects.spot++;
         continue;
