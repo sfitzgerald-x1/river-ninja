@@ -2,13 +2,14 @@
 // GPU benchmark: run pages/perf.html?run=1 in Playwright's own headless Chromium with ANGLE on Metal (the real GPU, not
 // SwiftShader), at 1920×1080, and write the report. Never touches the user's Chrome, never takes focus.
 //
-//   PERF_BASE=http://127.0.0.1:5189/ node src/perf/bench.mjs [--level valley|ascent] [--speed 9] [--out DIR]
+//   PERF_BASE=http://127.0.0.1:5189/ node src/perf/bench.mjs [--level journey|ascent] [--speed 9] [--out DIR]
 //        [--trace] [--shot-at 0.5] [--runs 1] [--unlimited]
 //
 // --trace records a Chrome trace (timeline + V8 CPU samples + GC) into DIR/trace-<level>.json (open it in DevTools'
 //   Performance panel for the flame chart) and prints GC pauses and the hottest functions inside frames over 33 ms.
 //   Tracing costs time: use the untraced run's numbers, the traced run for attribution.
 // --unlimited lifts vsync / the 60 Hz frame cap (frame time = real work, not the display interval).
+import { benchUrl } from './benchUrl.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
@@ -27,7 +28,8 @@ const flag = (name) => {
   args.splice(i, 1);
   return true;
 };
-const level = opt('--level', 'valley');
+// --level journey|ascent (default: what --query says, else the journey); see benchUrl below for the label
+const levelFlag = opt('--level', null);
 const speed = opt('--speed', '9');
 const out = resolve(opt('--out', join(process.env.TMPDIR || '/tmp', 'rn-perf')));
 const shotAt = Number(opt('--shot-at', '25')); // seconds of play before the overlay screenshot
@@ -38,6 +40,15 @@ const trace = flag('--trace');
 const heap = flag('--heap'); // V8 sampling heap profile over the run: who allocates (GC churn), incl. collected objects
 const unlimited = flag('--unlimited');
 const base = process.env.PERF_BASE || 'http://127.0.0.1:5189/';
+// the page URL and the level it REALLY plays (from the merged query): every artifact is labelled with that level
+let page0;
+try {
+  page0 = benchUrl({ base, speed, level: levelFlag, foliage, extra });
+} catch (e) {
+  console.error(`bench: ${e.message}`);
+  process.exit(2);
+}
+const level = page0.level;
 mkdirSync(out, { recursive: true });
 
 const launchArgs = ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-precise-memory-info', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'];
@@ -56,7 +67,7 @@ for (let run = 1; run <= runs; run++) {
   let closing = false;
   browser.on('disconnected', () => closing || console.error('bench: the browser disconnected'));
   page.on('console', (m) => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && errors.push(m.text()));
-  const url = new URL(`pages/perf.html?run=1&speed=${speed}${level === 'ascent' ? '&level=ascent' : ''}${foliage ? '&foliage=' + foliage : ''}${extra ? '&' + extra : ''}`, base).href;
+  const url = page0.url;
   if (trace)
     await browser.startTracing(page, {
       path: join(out, `trace-${level}.json`),
@@ -100,7 +111,7 @@ for (let run = 1; run <= runs; run++) {
     await new Promise((r) => setTimeout(r, 500));
   }
   if (!shot) await page.screenshot({ path: join(out, `overlay-${tag}.png`) });
-  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, notes: window.__perf.probe.events.filter((e) => e.kind === 'note').map((e) => `${e.t.toFixed(0)} ms #${e.frame}: ${e.detail}`), rekeys: window.__perf.rekeys, gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
+  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, notes: window.__perf.probe.events.filter((e) => e.kind === 'note').map((e) => `${e.t.toFixed(0)} ms #${e.frame}: ${e.detail}`), rekeys: window.__perf.rekeys, census: window.__perf.census, gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
   if (trace) await browser.stopTracing();
   let heapTop = null;
   if (cdp && heapOn) {
@@ -130,7 +141,7 @@ for (let run = 1; run <= runs; run++) {
     process.exitCode = 1;
   }
   const r = res.report;
-  writeFileSync(join(out, `report-${tag}.json`), JSON.stringify({ url, gpu: res.gpu, load: res.load, warm: res.warm, rekeys: res.rekeys, level: res.level, unlimited, ...r }, null, 1));
+  writeFileSync(join(out, `report-${tag}.json`), JSON.stringify({ url, gpu: res.gpu, load: res.load, warm: res.warm, rekeys: res.rekeys, census: res.census, level: res.level, unlimited, ...r }, null, 1));
   writeFileSync(join(out, `frames-${tag}.csv`), res.csv);
   const f = r.frames;
   const st = r.steady;
@@ -165,6 +176,11 @@ for (let run = 1; run <= runs; run++) {
   const bySrc = new Map();
   for (const l of lf) for (const s of l.scripts) bySrc.set(`${s.src} ${s.fn} (${s.invoker})`, (bySrc.get(`${s.src} ${s.fn} (${s.invoker})`) ?? 0) + s.ms);
   for (const [k, v] of [...bySrc].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`  ${fmt(v, 0)} ms  ${k}`);
+  if (res.census) {
+    const c = res.census;
+    console.log(`census at the frame with the most draw calls (${c.calls} calls in all passes; ${c.at}, camera yaw ${fmt(c.yaw, 2)}): main pass ${c.draws} draws, ${fmt(c.tris / 1e6, 2)} M triangles`);
+    for (const r of c.rows.slice(0, 14)) console.log(`  ${String(r.draws).padStart(4)} draws ${fmt(r.tris / 1000).padStart(6)}k tris  ${r.owner}  — ${r.top.join(' · ')}`);
+  }
   if (res.rekeys?.length) {
     console.log(`program re-keys per frame (three recomputing a material's program key: state mismatch between objects sharing it):`);
     for (const k of res.rekeys.slice(0, 10)) console.log(`  ${fmt(k.perFrame, 2).padStart(7)}  ${k.material}  ← ${k.objects}`);

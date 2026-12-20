@@ -43,6 +43,8 @@ export interface Captured {
   firstFrameAt: number;
   /** performance.now() when the game module finished evaluating (level, sim, nav, renderers built) */
   bootedAt: number;
+  /** InkWorldRenderer.init wall time (ms; the synchronous part — the forest streams in after) */
+  worldInitMs?: number;
   /** the attack workload: the player's incoming hits LAND (hurt, knockback, the attacker's landed state) but can never
    *  kill (HP lifted for the hit, then set to max); `refill()` also tops HP up after hazards */
   invulnerable: boolean;
@@ -265,7 +267,8 @@ export function instrument(probe: Probe): Captured {
     cap.beforeWorldInit?.(level);
     const t0 = now();
     origInit.call(this, level, scene, renderer, events);
-    probe.note(`world.init ${(now() - t0).toFixed(0)} ms`);
+    cap.worldInitMs = now() - t0;
+    probe.note(`world.init ${cap.worldInitMs.toFixed(0)} ms`);
   };
 
   function instrumentRenderer(renderer: THREE.WebGLRenderer): void {

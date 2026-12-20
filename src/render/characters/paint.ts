@@ -110,6 +110,9 @@ export const peel = `
   }
 `;
 
+// Sample the same screen-space mask on every overlapping layer of ink.
+export const orderedFade = `if (fade<1.0 && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))>fade) discard;`;
+
 // Paint in display values; convert to linear for the shared compositor. Ordered
 // coverage keeps hidden characters translucent without exposing the inside hull.
 export const common = `
@@ -135,7 +138,7 @@ export const common = `
       if(cut>presence) discard;
       pigment=mix(pigment,mix(vec3(.033,.012,.017),vec3(.455,.867,.965),spectral),smoothstep(0.,.36,1.-presence));
     }
-    if (fade<1.0 && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))>fade) discard;
+    ${orderedFade}
     // Phase washes the layered body into cool ink, not the vermilion brush
     // stroke behind it. Keep the red tail distinct from the blue VFX wisp.
     #ifndef SILK

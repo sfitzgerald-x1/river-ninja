@@ -1,0 +1,69 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { census } from './census';
+
+// The census must count what three's main pass submits (WebGLRenderer.projectObject + renderBufferDirect): layers,
+// draw ranges, groups with invisible materials, instance counts.
+function view(): THREE.PerspectiveCamera {
+  const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+  cam.position.set(0, 0, 10);
+  cam.lookAt(0, 0, 0);
+  cam.updateMatrixWorld();
+  return cam;
+}
+const box = () => new THREE.BoxGeometry(1, 1, 1, 2, 2, 2); // 48 triangles (indexed: 144 elements)
+
+describe('census counts what the main pass submits', () => {
+  it("skips objects off the camera's layers (a shadow-only proxy) and honours drawRange", () => {
+    const scene = new THREE.Scene();
+    const proxy = new THREE.Mesh(box(), new THREE.MeshBasicMaterial());
+    proxy.layers.set(1); // not on the camera's layer 0: three never draws it in this pass
+    proxy.name = 'proxy';
+    const ranged = new THREE.Mesh(box(), new THREE.MeshBasicMaterial());
+    ranged.geometry.setDrawRange(0, 3); // one triangle of 48
+    ranged.name = 'ranged';
+    scene.add(proxy, ranged);
+    const c = census(scene, view());
+    expect(c.draws).toBe(1);
+    expect(c.tris).toBe(1);
+    expect(c.rows.map((r) => r.owner)).toEqual(['ranged']);
+  });
+
+  it('an object on the camera layer counts even when its parent is on another layer (layers are not inherited)', () => {
+    const scene = new THREE.Scene();
+    const parent = new THREE.Group();
+    parent.layers.set(2);
+    parent.name = 'p';
+    parent.add(new THREE.Mesh(box(), new THREE.MeshBasicMaterial()));
+    scene.add(parent);
+    expect(census(scene, view())).toMatchObject({ draws: 1, tris: 48 });
+  });
+
+  it('an empty draw range, an invisible material and an InstancedMesh at count 0 submit nothing', () => {
+    const scene = new THREE.Scene();
+    const empty = new THREE.Mesh(box(), new THREE.MeshBasicMaterial());
+    empty.geometry.setDrawRange(144, 30); // starts past the end
+    const hidden = new THREE.Mesh(box(), new THREE.MeshBasicMaterial({ visible: false }));
+    const none = new THREE.InstancedMesh(box(), new THREE.MeshBasicMaterial(), 10);
+    none.count = 0;
+    scene.add(empty, hidden, none);
+    expect(census(scene, view())).toMatchObject({ draws: 0, tris: 0 });
+  });
+
+  it('multi-material: one draw per group with a visible material, each clipped to the draw range; instances multiply', () => {
+    const scene = new THREE.Scene();
+    const g = box(); // BoxGeometry: 6 groups of 24 elements (8 triangles each)
+    g.setDrawRange(0, 60); // groups 0, 1 whole (48), group 2 partly (12 → 4 triangles)
+    const mats = [0, 1, 2, 3, 4, 5].map(() => new THREE.MeshBasicMaterial());
+    mats[1].visible = false; // its group is skipped
+    const multi = new THREE.Mesh(g, mats);
+    const inst = new THREE.InstancedMesh(box(), new THREE.MeshBasicMaterial(), 5);
+    inst.count = 3;
+    inst.frustumCulled = false;
+    scene.add(multi, inst);
+    const c = census(scene, view());
+    // multi: group 0 (8 tris) + group 2 clipped (4 tris) = 2 draws; inst: 1 draw × 48 × 3
+    expect(c.draws).toBe(3);
+    expect(c.tris).toBe(8 + 4 + 48 * 3);
+  });
+});

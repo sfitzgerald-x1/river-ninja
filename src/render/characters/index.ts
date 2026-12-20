@@ -24,6 +24,24 @@ import { Traces } from './traces';
 import { ToeInk } from './toes';
 import { WeaponTip } from './weaponTip';
 
+/** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
+export const CHARACTER_DRAW_DISTANCE = 300;
+const fadeStart = CHARACTER_DRAW_DISTANCE - 30;
+// A tell can precede target acquisition, and the release can outlive the tell.
+const attackPoses = new Set<CharacterView['anim']>([
+  'windup',
+  'chargeWindup',
+  'bowDraw',
+  'bowRelease',
+  'throw',
+  'attack',
+  'leapStrike',
+  'shove',
+]);
+function hasAttackCue(v: CharacterView) {
+  return !!(v.aim || v.telegraph || v.telegraphCommitted || v.attackPhase || v.feint || v.charge);
+}
+
 type WarmVariant = { name: string; apply(): void; restore(): void };
 
 class ActorInk {
@@ -52,10 +70,19 @@ class ActorInk {
   private clothDebt = 0;
   private lastAnim?: CharacterView['anim'];
   private lastYaw = 0;
+  private coverage = 1;
   // Use horizontal player range so a camera orbit or collision pull-in
   // cannot toggle a whole squad. Nested phases stay aligned across bands.
   cadence(v: CharacterView, player: CharacterView | undefined) {
     const d2 = player ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
+    // A searching enemy (including the blind master) can have no target.
+    const canFade =
+      d2 > fadeStart ** 2 &&
+      v.awareness === 'unaware' &&
+      v.targetId == null &&
+      !hasAttackCue(v) &&
+      (this.kind === 'shogun' ? v.anim === 'idle' : !attackPoses.has(v.anim));
+    this.coverage = canFade ? 1 - smoothstep(fadeStart ** 2, CHARACTER_DRAW_DISTANCE ** 2, d2) : 1;
     if (this.kind !== 'ninja') return d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
     // Change the stroke even on a held pose. At the cut both hulls have
     // already contracted onto the unchanged fill, including the weapons.
@@ -79,12 +106,7 @@ class ActorInk {
       v.grounded &&
       v.awareness === 'unaware' &&
       !v.exposed &&
-      !v.aim &&
-      !v.telegraph &&
-      !v.telegraphCommitted &&
-      !v.attackPhase &&
-      !v.feint &&
-      !v.charge &&
+      !hasAttackCue(v) &&
       !v.enragedT &&
       !v.phased;
     // A held pose can translate, but a turn needs the live neck socket
@@ -106,7 +128,7 @@ class ActorInk {
     ) {
       // The scarf is a scene sibling, unlike the pelt. Translate the drawn
       // spline with its knot but retain its simulated world-space history.
-      if (this.scarf.mesh.visible) this.scarf.mesh.position.sub(this.root.position).add(v.pos);
+      if (this.visibility(v, true, 1)) this.scarf.mesh.position.sub(this.root.position).add(v.pos);
       this.root.position.copy(v.pos);
       this.wash.updraft.value.y = time;
       return;
@@ -232,6 +254,24 @@ class ActorInk {
       },
     };
   }
+  // Update coverage even between sparse poses. Keep simulating the cloth
+  // out of sight, so it has the same history when the player returns.
+  private visibility(v: CharacterView, present: boolean, silk: number) {
+    const scarf =
+      silk > 0 &&
+      this.variant !== 'hollowRonin' &&
+      this.variant !== 'dragonEmpress' &&
+      this.variant !== 'heavy' &&
+      this.variant !== 'banditKing' &&
+      this.variant !== 'bandit';
+    this.root.visible = present && this.coverage > 0;
+    this.scarf.mesh.visible = this.root.visible && scarf;
+    // Finisher protection covers the entire cut, not a dodge or a hit flash.
+    const fallen = this.kind === 'player' && v.anim === 'dead';
+    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
+    this.wash.fade.value = this.coverage * (solid + (1 - solid) * this.wash.ghost.value);
+    return scarf;
+  }
   private update(v: CharacterView, dt: number, time: number, clothDt: number) {
     // Held Phase reports 0.25 to gameplay, not a quarter-assembled body.
     const heldPhase = this.kind === 'player' && v.phased;
@@ -260,7 +300,10 @@ class ActorInk {
     this.wash.presence.value = entering ? Math.min(1, presence / 0.8) : presence;
     const silk = entering ? smoothstep(0.62, 1, presence) : 1;
     this.scarf.mesh.material.uniforms.unfurl.value = silk;
-    if (this.ribbons) this.ribbons.visible = !entering && presence > 0 && presence < 1;
+    if (this.ribbons) {
+      this.ribbons.visible = !entering && presence > 0 && presence < 1;
+      this.ribbons.material.uniforms.fade.value = this.coverage;
+    }
     // A held Phase is not a portal: keep the silhouette, cloth and held
     // weapon registered. Only the directional blink peels the rig apart.
     if (this.kind === 'player') {
@@ -282,24 +325,14 @@ class ActorInk {
     this.wash.fury.value =
       this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
     this.wash.portal.value.set(origin.x, origin.y + 1.05, origin.z);
-    this.root.visible = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
-    this.scarf.mesh.visible =
-      this.root.visible &&
-      silk > 0 &&
-      this.variant !== 'hollowRonin' &&
-      !floating &&
-      this.variant !== 'heavy' &&
-      this.variant !== 'banditKing' &&
-      this.variant !== 'bandit';
-    if (!this.root.visible) return;
+    const present = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
+    const scarf = this.visibility(v, present, silk);
+    if (!present) return;
     this.rig.pose(v, dt, clothDt, time);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time, clothDt);
     this.root.position.copy(origin);
     this.root.rotation.y = this.rig.yaw;
-    // Finisher protection covers the entire cut, not a dodge or a hit flash.
-    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
-    this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
     this.wash.charge.value =
       v.anim === 'chargeWindup'
         ? v.charge
@@ -336,13 +369,14 @@ class ActorInk {
       .applyMatrix4(this.rig.parts.neck.matrixWorld)
       .applyQuaternion(this.root.quaternion)
       .add(this.root.position);
-    if (this.scarf.mesh.visible) {
+    if (scarf) {
       this.scarf.turnLag = this.rig.guard?.active ? this.rig.guard.cloth : 0;
       const plane = fallen && v.grounded ? this.rig.fall?.plane : undefined;
       if (plane) this.neck.addScaledVector(plane.normal, Math.max(0, 0.11 - plane.distanceToPoint(this.neck)));
       this.scarf.update(v, this.neck, this.rig.yaw, clothDt, time, plane, ability?.roarAge);
     }
     this.traces.update(v, this.rig, this.root, time, this.wash.lineWeight);
+    if (this.coverage < 1) this.traces.mesh.material.uniforms.strength.value *= this.coverage;
     this.toes?.update(v, this.rig, this.root, time, this.wash.lineWeight);
     if (presence < 1 || this.ghost > 0.5) {
       this.traces.mesh.visible = false;

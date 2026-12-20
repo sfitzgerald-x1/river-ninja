@@ -52,6 +52,12 @@ export type BotKind = 'spam' | 'decent' | 'skilled';
 export interface FightResult {
   won: boolean;
   died: boolean;
+  /** THE REAL ARENA: seconds her wards stood; seconds he spent within 1 m of a ward box while they stood (cornered at the
+   *  ring); seconds he stood OUTSIDE her courtyard (knocked or stepped out); whether he died within 1.5 m of a ward. */
+  wardUp: number;
+  atWard: number;
+  outside: number;
+  diedAtWard: boolean;
   t: number;
   pipsLost: number;
   pipsBy: Record<string, number>;
@@ -100,6 +106,8 @@ export interface FightOptions {
    *  player's start (inside its gate) and the rectangle the bot keeps to come from its fort record; the game's gate
    *  controller runs. Absent = the bench court (`empressCourt`). */
   arena?: Level;
+  /** METEOR: the bot reads her meteor mark (a cue like her ring's) and leaves the top. Off = today's bot (no reaction). */
+  readMeteor?: boolean;
   heavies?: boolean;
   maxTime?: number;
   berserk?: boolean;
@@ -323,7 +331,14 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       live.add(key);
       track(key, true);
     }
-    for (const k of [...cues.keys()]) if ((typeof k === 'object' || (typeof k === 'string' && k.startsWith('bolt'))) && !live.has(k)) track(k, false);
+    // THE METEOR's MARK (a cue like her ring's: the same reaction delay and miss roll); only when o.readMeteor
+    const ms = o.readMeteor ? (E as unknown as { meteorState?: () => { box: { min: Vec3; max: Vec3 }; impactAt: number } | null }).meteorState?.() ?? null : null;
+    if (ms) {
+      const key = `meteor${ms.impactAt}`;
+      live.add(key);
+      track(key, true);
+    }
+    for (const k of [...cues.keys()]) if ((typeof k === 'object' || (typeof k === 'string' && (k.startsWith('bolt') || k.startsWith('meteor')))) && !live.has(k)) track(k, false);
     track('burn', burningAt(p.pos));
     const levNow = d.act === 'rise' || d.act === 'charge';
     if (levNow && !levWas) {
@@ -584,6 +599,22 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
           return at(E.pos, dodgeDir, ['dodge']);
         }
       }
+      // 1a. THE METEOR's MARK on the top he stands on (o.readMeteor): off the top toward her court's centre — a roll
+      // when he can, else a sprint — with the same reaction delay / miss as her ring
+      if (o.readMeteor) {
+        const mk = (E as unknown as { meteorState?: () => { box: { min: Vec3; max: Vec3 }; impactAt: number } | null }).meteorState?.() ?? null;
+        if (mk && sees(`meteor${mk.impactAt}`) && p.pos.x >= mk.box.min.x - 0.4 && p.pos.x <= mk.box.max.x + 0.4 && p.pos.z >= mk.box.min.z - 0.4 && p.pos.z <= mk.box.max.z + 0.4 && p.pos.y > mk.box.min.y - 0.3) {
+          const cx = (E.courtRect.x0 + E.courtRect.x1) / 2;
+          const cz = (E.courtRect.z0 + E.courtRect.z1) / 2;
+          const keys = keysToward(E.pos, { x: cx, y: floorY, z: cz });
+          if (p.motor.mode !== 'dodge' && keys.length) {
+            dodgeDir = keys;
+            dodgeHold = 20;
+            return at(E.pos, keys, ['dodge']);
+          }
+          return at(E.pos, [...(keys.length ? keys : (['forward'] as Action[])), 'sprint']);
+        }
+      }
       // 1b. a fire line's tell under him: step off it (away from the line, on his side)
       for (const e of E.effects) {
         if (e.kind !== 'line' || e.lit || !sees(e)) continue;
@@ -839,6 +870,17 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   };
   let t = 0;
   let distSum = 0;
+  // the real arena's ward meters (from its fort record; the gate controller emits `gate` as the ring rises and falls)
+  const fortRec = o.arena ? o.arena.forts.find((f) => f.bossSpawnId === o.arena!.spawns.enemies.find((s) => s.kind === 'shogun')!.id) ?? null : null;
+  const wardBoxes = fortRec?.wards ?? [];
+  let wardsStanding = false;
+  if (fortRec) w.sim.events.on('gate', (e) => {
+    if (e.fortId === fortRec.id && !(e as { seal?: boolean }).seal) wardsStanding = e.closed;
+  });
+  const nearWard = (m: number) => wardBoxes.some((b) => p.pos.x >= b.min.x - m && p.pos.x <= b.max.x + m && p.pos.z >= b.min.z - m && p.pos.z <= b.max.z + m && p.pos.y + 1 >= b.min.y && p.pos.y <= b.max.y);
+  let wardUp = 0;
+  let atWard = 0;
+  let outside = 0;
   let distN = 0;
   let lastAct = '';
   let started = 0;
@@ -872,6 +914,14 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     }
     if (E.alive()) {
       distSum += distXZ(E.pos, p.pos);
+      if (fortRec) {
+        if (wardsStanding) {
+          wardUp += DT;
+          if (nearWard(1)) atWard += DT;
+        }
+        const c = fortRec.courtyard;
+        if (p.pos.x < c.min.x || p.pos.x > c.max.x || p.pos.z < c.min.z || p.pos.z > c.max.z) outside += DT;
+      }
       distN++;
       const a = E.debug().act;
       if (a === 'recover' && lastAct !== 'recover') punishedThis = false;
@@ -888,6 +938,10 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   return {
     won: !E.alive(),
     died: !p.alive(),
+    wardUp,
+    atWard,
+    outside,
+    diedAtWard: !p.alive() && nearWard(1.5),
     t,
     pipsLost: pips,
     pipsBy,

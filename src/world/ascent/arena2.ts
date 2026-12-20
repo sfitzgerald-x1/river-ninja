@@ -11,7 +11,7 @@ import { rectXZ } from '../terrain';
 import { platform } from './kit';
 import { channelOf } from './relief';
 import { ASCENT } from './layout';
-import { bossSpawn, deck, DECK_H, DOOR_H, entranceGatehouse, fortRecord, GATEHOUSE_POST, registerArena, softWall, wardsOf, type ArenaFrame, type ArenaInfo, type FortWithLeaves } from './arenaKit';
+import { bossSpawn, deck, DECK_H, DOOR_H, entranceGatehouse, fortRecord, GATEHOUSE_POST, LATE_SOLIDS, registerArena, softWall, wardsOf, type ArenaFrame, type ArenaInfo, type FortWithLeaves } from './arenaKit';
 
 /** Her court's points as offsets from the pad's (x0, z0) corner (today: the pad is x −37 … −3, z 0 … 30). */
 export const A2 = {
@@ -86,7 +86,15 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   for (const r of A2.plinths) deck(b, R(r), y, 'stone', 'plinth', g, decks);
   // the lantern dais over the channel (the central zone; deck 3 m on four posts), centred on the channel's run
   const ch = channelOf(S);
-  decks.push(platform(b, (ch.x0 + ch.x1) / 2, ch.z - 0.75, 1.2, 3, g).id);
+  // THE CENTRAL LANTERN DAIS IS GONE (the user: "What is the point of the platform in the middle?" — with her channel gone
+  // it bridged nothing, it stood 7 m in front of her spawn on her line south, and it was the seat a stand-and-throw player
+  // camped on): it is still BUILT, so its five ids (deck and four posts) are taken as before, and then REMOVED — its ids
+  // left unused, nothing after it renumbered; not one of her decks; her floor under it is the same flush paving
+  {
+    const dais = platform(b, (ch.x0 + ch.x1) / 2, ch.z - 0.75, 1.2, 3, g, y - 0.045 + 3);
+    const gone = new Set(b.solids.filter((q) => q.group === g && (q === dais || (q.tag === 'pillar' && q.id > dais.id - 5 && q.id < dais.id))).map((q) => q.id));
+    for (let k = b.solids.length - 1; k >= 0; k--) if (gone.has(b.solids[k].id)) b.solids.splice(k, 1);
+  }
   for (const [lu, lv] of A2.lanterns) b.decorAt('stoneLantern', X(lu), Z(lv), {});
   for (const [bu, bv] of A2.banners) b.decorAt('banner', X(bu), Z(bv), { tag: 'dragon' });
   // (the south torii on the approach: build.ts `arenaApproach`)
@@ -164,6 +172,13 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   const northSlab = slabs.find((q) => q.min.z >= fort.bounds.max.z - 1e-6 && q.min.x < strip.x1 - 1e-6 && q.max.x > strip.x0 + 1e-6);
   if (journey && northSlab) ws.push(box3(strip.x0, y + A2.gatehouseTop, northSlab.min.z, Math.min(strip.x1, northSlab.max.x), northSlab.max.y, northSlab.max.z));
   fort.wards = ws;
+  // WHERE A PLAYER COUNTS AS INSIDE FOR THE SEAL (`Fort.sealInside`, the lead's ruling): her fort's own footprint — her
+  // walls' OUTER faces west, east and south (x −37 … −3, z from 0 today) and on the north, where only her fire wall stands,
+  // her bounds' edge (z 31) — everything inside her fire-wall line. Her 3 m wall tops and her doorway's line are "in": a
+  // player who hops onto a wall top mid-fight stays inside (her coder's engage fix reads this box as her "in" area with a
+  // time leash, and her meteor marks a wall-top camper). It contains her courtyard and overlaps no fire wall (they stand
+  // 0.4 m outside her bounds: each touches it face to face). Her courtyard stays her arena. Both layouts.
+  fort.sealInside = box3(fort.bounds.min.x, fort.courtyard.min.y, fort.bounds.min.z, fort.bounds.max.x, fort.courtyard.max.y, fort.bounds.max.z);
   return fort;
 }
 
@@ -183,7 +198,7 @@ export function rearWing(seal: { min: { x: number; z: number }; max: { x: number
  *  level. Each stands ≥ 0.1 m apart from her walls, their posts and her ward's slabs (no coplanar faces, nothing in a ward). */
 export const A2P = {
   /** The front crown: on the gatehouse's posts and lintel, inside the ward's plane (pad v ≥ 0). */
-  crownFront: { v0: 0, v1: 1, h0: 12, h1: 16 },
+  crownFront: { v0: 0, v1: 0.5, h0: 12, h1: 16 }, // (v1 0.5: it seats fully on the gatehouse's lintel — World Art's façade)
   /** The back crown: on the back gate's (seal 2's) posts and lintel, the same footprint, floor + 12 … 16. */
   crownBack: { h0: 12, h1: 16 },
   /** Corner towers outside the south corners (u/v of their near corner's outside; 3.6 m square), top floor + 14. */
@@ -191,7 +206,11 @@ export const A2P = {
   /** The forecourt before the front gate: two courses, the upper at the floor's level, the lower 0.35 m below it. */
   /** The forecourt before the front gate: two courses either side of the gate's approach lane (pad u 4.4 … 9.6: the
    *  journey's road), the upper at the floor's level, the lower 0.35 m below it. */
-  terrace: { wings: [{ u0: 1, u1: 4.4 }, { u0: 9.6, u1: 13 }], upper: { v0: -2.15, v1: -0.5 }, lower: { v0: -3.15, v1: -2.15, drop: 0.35 } },
+  terrace: { wings: [{ u0: 1, u1: 4.4 }, { u0: 9.6, u1: 13 }], upperWings: [{ u0: 3.1, u1: 4.4 }, { u0: 9.6, u1: 10.9 }], upper: { v0: -2.15, v1: -0.5 }, lower: { v0: -3.15, v1: -2.15, drop: 0.35 } },
+  /** WORLD ART's FAÇADE (the user approved it), grounded stone, pad u/v: the GALLERIES (top floor + 7.8) round her walls'
+   *  outside — west, east, and the south either side of her gatehouse — and two REAR TOWERS (top floor + 17.64). */
+  gallery: { on: true as boolean, h: 15, boxes: [[-2.97, -0.53, -0.5, 27.7], [34.53, 36.97, -0.5, 27.7], [-0.5, 3, -1.82, -0.54], [11, 34.5, -1.82, -0.54]] as const },
+  rearTower: { on: false as boolean, h: 17.64, boxes: [[-4.1, -0.5, 27.7, 31.3], [34.5, 38.1, 27.7, 31.3]] as const },
 } as const;
 
 function palace(b: LevelBuilder, frame: ArenaFrame, gate: Box3, seal: Box3 | null, y: number, g: number): number {
@@ -214,9 +233,23 @@ function palace(b: LevelBuilder, frame: ArenaFrame, gate: Box3, seal: Box3 | nul
   // the forecourt: two courses either side of the gate's approach lane (the road arrives at the floor's level in the lane;
   // each course's step ≤ the 0.4 m step-up from the approach's ground)
   const t = A2P.terrace;
-  for (const w of t.wings) {
-    b.grounded(rectXZ(X(w.u0), Z(t.upper.v0), X(w.u1), Z(t.upper.v1)), r3(y), 'stone', { tag: 'palace-terrace', group: g });
+  t.wings.forEach((w, k) => {
+    const up = t.upperWings[k]; // (the upper course trimmed clear of the south galleries: World Art's façade)
+    b.grounded(rectXZ(X(up.u0), Z(t.upper.v0), X(up.u1), Z(t.upper.v1)), r3(y), 'stone', { tag: 'palace-terrace', group: g });
     b.grounded(rectXZ(X(w.u0), Z(t.lower.v0), X(w.u1), Z(t.lower.v1)), r3(y - t.lower.drop), 'stone', { tag: 'palace-terrace', group: g });
-  }
+  });
+  // THE GALLERIES AND REAR TOWERS: appended LATE (rank 3, after every other solid of the level) — nothing renumbered
+  const late = (u0: number, u1: number, v0: number, v1: number, h: number, tag: string) => {
+    const r = rectXZ(r3(X(u0)), r3(Z(v0)), r3(X(u1)), r3(Z(v1)));
+    const top = r3(y + h);
+    LATE_SOLIDS.push({ box: box3(r.x0, Math.min(b.terrainRange(r).min, top) - 0.6, r.z0, r.x1, top, r.z1), material: 'stone', tag, group: g, rank: 3 });
+  };
+  // (the GALLERIES are held — the lead's ruling: at floor + 7.8 a gallery top stands against her front towers and beside her
+  // gatehouse and opened a way round her before her fight; their height goes to the user: low arcades or tall galleries)
+  if (A2P.gallery.on) for (const [u0, u1, v0, v1] of A2P.gallery.boxes) late(u0, u1, v0, v1, A2P.gallery.h, 'palace-gallery');
+  // (the REAR TOWERS are held — the lead's ruling on the real player: after her defeat the pavilion's west end chains to the
+  // west rear tower and it to the terrain coder's west rim at 50, which main gives no way onto; they come back only as tops
+  // nobody can stand on. They were the last solids appended, so leaving them out renumbers nothing.)
+  if (A2P.rearTower.on) for (const [u0, u1, v0, v1] of A2P.rearTower.boxes) late(u0, u1, v0, v1, A2P.rearTower.h, 'palace-tower');
   return b.solids.length - n0;
 }

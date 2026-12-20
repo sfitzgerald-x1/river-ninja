@@ -254,7 +254,7 @@ export function carveWater(tc: TerrainComposer, L: AscentLayout = ASCENT): Retur
     const h = d <= I.r * 0.4 ? top : top + (edge - top) * smoothstep(I.r * 0.4, I.r, d);
     tc.heights[v] = h;
   });
-  tc.carveRiver(rv.channel, { depths: rv.channel.points.map(() => CHANNEL.depth), bankSlope: 1, bankReach: 0.2 });
+  // (her court's channel: removed — the user's instruction)
   // paint: paths, pads, shores and steep rock
   for (const c of capsules(L, 0.5)) {
     const box = rectXZ(Math.min(c.ax, c.bx) - c.hw, Math.min(c.az, c.bz) - c.hw, Math.max(c.ax, c.bx) + c.hw, Math.max(c.az, c.bz) + c.hw);
