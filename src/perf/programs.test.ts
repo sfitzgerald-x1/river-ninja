@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Probe } from './probe';
+import { buildReport } from './report';
 import { DrawPrograms, ProgramFrames } from './programs';
 
 // Programs stand in for three's WebGLProgram: identity matters, the key is a field.
@@ -67,5 +68,24 @@ describe('draw-time attribution: the key and the object that drew it, recorded t
     let calls = 0;
     for (let i = 0; i < 100; i++) d.afterDraw(A, () => String(++calls));
     expect(calls).toBe(0);
+  });
+});
+
+describe('the window report: created programs and the NET cache change (evictions in any frame counted)', () => {
+  const run = (caches: unknown[][]) => {
+    const p = new Probe(64);
+    for (const programs of caches) p.endFrame(16, { programs, memory: { textures: 0 } });
+    // the window: every frame after the first (the cache just before it is the first frame's)
+    return buildReport(p, 1, caches.length, 'test', () => '');
+  };
+  it("[A,B] → [B] → [B,C]: one creation, net change 0 (the eviction-only frame counts)", () => {
+    expect(run([[A, B], [B], [B, C]]).programs).toEqual({ created: 1, net: 0 });
+  });
+  it('[A,B] → [B,C,D]: two creations, net +1', () => {
+    expect(run([[A, B], [B, C, D]]).programs).toEqual({ created: 2, net: 1 });
+  });
+  it('[A,B] → [B,C]: one creation, net 0; nothing changing: 0 / 0', () => {
+    expect(run([[A, B], [B, C]]).programs).toEqual({ created: 1, net: 0 });
+    expect(run([[A, B], [A, B], [A, B]]).programs).toEqual({ created: 0, net: 0 });
   });
 });

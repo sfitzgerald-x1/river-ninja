@@ -24,6 +24,10 @@ export interface PerfReport {
   steady: FrameStats;
   systems: Record<string, { mean: number; p95: number; p99: number; max: number }>;
   renderer: { callsMean: number; callsMax: number; trisMeanK: number; trisMaxK: number; programs: number; textures: number };
+  /** shader programs in the window: CREATED (new by identity, summed over the frames that created any) and the NET
+   *  change of three's program cache (its size at the window's last frame minus just before the window — evictions in
+   *  any frame included, so it is not a sum over the creating frames only) */
+  programs: { created: number; net: number };
   heap: { startMB: number; endMB: number; allocMBps: number; gcDrops: number };
   hitches: Hitch[];
   events: FrameEvent[];
@@ -78,6 +82,10 @@ export function buildReport(p: Probe, from: number, to: number, label: string, w
     frames: summarize(frame),
     steady: summarize(frame.subarray(warm)),
     systems,
+    programs: {
+      created: events.reduce((n, e) => n + (e.kind === 'program' && e.net !== undefined ? (e.added ?? 0) : 0), 0),
+      net: to > from ? p.value('programs', to - 1) - (from > 0 ? p.value('programs', from - 1) : p.value('programs', from)) : 0,
+    },
     renderer: {
       callsMean: mean(calls),
       callsMax: max(calls),

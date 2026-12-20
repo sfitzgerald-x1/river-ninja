@@ -165,10 +165,11 @@ for (let run = 1; run <= runs; run++) {
   // programs CREATED during the run (new by identity: each is a compile — a first sight or a new variant), and the net
   // cache growth separately (an eviction in the same frame offsets a creation). The frame events count; the render-call
   // attribution events of the same creations (which object drew each) are listed, not counted.
-  const growth = r.events.filter((e) => e.kind === 'program' && (e.added ?? 0) > 0);
-  const added = growth.reduce((n, e) => n + e.added, 0);
-  const net = growth.reduce((n, e) => n + (e.net ?? e.added), 0);
-  console.log(`programs created during the run: +${added} in ${growth.length} frame(s) (net program-cache growth ${net >= 0 ? '+' : ''}${net})`);
+  const growth = r.events.filter((e) => e.kind === 'program' && e.net !== undefined && (e.added ?? 0) > 0);
+  const added = r.programs?.created ?? growth.reduce((n, e) => n + e.added, 0);
+  // net: the cache's size at the window's end minus just before it (eviction-only frames included), from the report
+  const net = r.programs?.net ?? 0;
+  console.log(`programs created during the run: +${added} in ${growth.length} frame(s) (net program-cache change ${net >= 0 ? '+' : ''}${net})`);
   for (const e of r.events.filter((e) => e.kind === 'program').slice(0, 12)) console.log(`  #${e.frame} ${fmt(e.ms ?? 0)} ms frame: ${e.detail.slice(0, 220)}`);
   if (r.fight) console.log(`fight: ${JSON.stringify(r.fight)}`);
   if (r.until) console.log(`until "${r.until.query}": ${r.until.reached ? `REACHED the entry of ${r.until.section} (${fmt(r.until.entryAt, 0)} m) at frame #${r.until.frame}` : `NOT REACHED (${r.until.section}, entry ${fmt(r.until.entryAt, 0)} m)`}`);
