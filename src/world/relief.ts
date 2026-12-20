@@ -9109,13 +9109,24 @@ export const FORTRESS_GROUND = {
   rock: { x0: 66, x1: 72, z0: 740, z1: 778, profile: [80, 89, 82.5, 76] as const },
   t3: { x: 96, z: 672, y: 62.3, r: 4.5, blend: 2.5 },
   w1Mound: { x0: -18, x1: -6, z0: 718, z1: 732, y: 68 },
-  stables: { x0: -21, x1: -7, z0: 699, z1: 713, y: 65.5 },
+  // (THE FLATS BY THEIR VERTICES, inclusive — Sol's review of #426: each is its declared footprint, and nothing outside the
+  // declared footprints changes (`FORTRESS_FOOTPRINT`, asserted by `lateEdits.test`). The stables: the journey coder's rect
+  // x −21 … −7, z 699 … 713 and the vertices under its edges)
+  stables: { x0: -22, x1: -6, z0: 698, z1: 714, y: 65.5 },
   // (the east gate at 64.9, inside the journey coder's ± 0.15: at 65 its mouth's south-east corner came within Phase's lip
   // of the village's old watchtower's top (71) at 37.8 m by 0.04 m — `relief.journey`)
-  sills: [{ x0: 11, x1: 17, z0: 698.5, z1: 701.5, y: 65 }, { x0: 35, x1: 41, z0: 698.5, z1: 701.5, y: 64.9 }],
+  // (the sills: x 11 … 17 and 35 … 41, z 698.5 … 701.5, and the vertices under their edges)
+  sills: [{ x0: 10, x1: 18, z0: 698, z1: 702, y: 65 }, { x0: 34, x1: 42, z0: 698, z1: 702, y: 64.9 }],
   /** W0's side gates' mouths and approaches, flat at the landing's 65 (the lead 5672e9be, its option 2): 4 m either side of
-   *  each wall line (x 14, x 38), z 692 … 708 */
-  gateMouths: [{ x0: 10, x1: 18, z0: 692, z1: 708, y: 65 }, { x0: 34, x1: 42, z0: 692, z1: 708, y: 64.9 }],
+   *  each wall line (x 14, x 38), z 692 … 708, by their vertices; and a BLEND RING `blend` m wide round each, graded from the
+   *  flat back to the ground as it was (Sol's review of #426: an approach with no step — the old flat's unintended extra row
+   *  and column left a 46–51° bank at its edge) — the ring is part of the declared footprint */
+  // (each ring stops 2 m short of the climb's flights — their steps, x ≈ 22 … 30, are built on the ground as it was: the
+  // west ring to x 20, the east from x 32)
+  gateMouths: [
+    { x0: 10, x1: 18, z0: 692, z1: 708, y: 65, blend: 4, ring: { x0: 6, x1: 20, z0: 688, z1: 712 } },
+    { x0: 34, x1: 42, z0: 692, z1: 708, y: 64.9, blend: 4, ring: { x0: 32, x1: 46, z0: 688, z1: 712 } },
+  ],
   /** The shell's OPENINGS (the journey coder's list): every existing natural solid (rock, trunk column) standing in one or
    *  within 1 m of it goes — with its whole rock cluster, so none is left alone — before the walls stand. Ground and decor
    *  there stay; the cells are recorded (`FORTRESS_CLEARED`) as this edit's own. */
@@ -9178,9 +9189,18 @@ export function applyFortressGround(b: LevelBuilder, info: ReliefInfo): number {
   }
   // the stables' footing, the side gates' sills and their mouths: flat (their vertices, and the ones under their edges)
   // (exactly: a floor a gate opens onto is one height, not within the 5 cm the other edits leave alone)
+  // (the mouths' blend rings first, from the ground as it was: weight 1 at the flat's edge falling to 0 one cell past the ring)
+  for (const r of F.gateMouths)
+    for (const x of vx(r.ring.x0, r.ring.x1))
+      for (const z of vx(r.ring.z0, r.ring.z1)) {
+        const d = Math.max(r.x0 - x, 0, x - r.x1, r.z0 - z, z - r.z1);
+        if (d <= 0) continue;
+        const i = idx(x, z);
+        set(i, base[i] + (r.y - base[i]) * (1 - d / (r.blend + cs)));
+      }
   for (const r of [F.stables, ...F.sills, ...F.gateMouths])
-    for (const x of vx(r.x0 - cs + 1e-6, r.x1 + cs - 1e-6))
-      for (const z of vx(r.z0 - cs + 1e-6, r.z1 + cs - 1e-6)) {
+    for (const x of vx(r.x0, r.x1))
+      for (const z of vx(r.z0, r.z1)) {
         const i = idx(x, z);
         if (Math.abs(H[i] - r.y) > 0.005) {
           if (!changed[i]) n++;
@@ -9202,28 +9222,35 @@ export function applyFortressGround(b: LevelBuilder, info: ReliefInfo): number {
         grew = true;
       }
   }
-  const clearedCells = new Set<number>();
-  const mark = (x0: number, x1: number, z0: number, z1: number) => {
-    for (let r = Math.floor((z0 - t.originZ) / cs); r <= Math.ceil((z1 - t.originZ) / cs); r++)
-      for (let c = Math.floor((x0 - t.originX) / cs); c <= Math.ceil((x1 - t.originX) / cs); c++) if (r >= 0 && c >= 0 && r < t.rows && c < t.cols) clearedCells.add(r * t.cols + c);
-  };
-  for (const r of F.openings) mark(r.x0 - 1, r.x1 + 1, r.z0 - 1, r.z1 + 1);
   const openingsRemoved: { id: number; tag: string; at: [number, number, number]; opening: string }[] = [];
   for (let i = b.solids.length - 1; i >= 0; i--) {
     const so = b.solids[i];
     if (!out.has(so)) continue;
-    mark(so.box.min.x, so.box.max.x, so.box.min.z, so.box.max.z);
     const o = F.openings.find((r) => near(so.box, r, 1));
     openingsRemoved.push({ id: so.id, tag: `${so.material}/${so.tag ?? ''}`, at: [(so.box.min.x + so.box.max.x) / 2, so.box.max.y, (so.box.min.z + so.box.max.z) / 2], opening: o ? o.name : 'cluster partner' });
     b.solids.splice(i, 1);
   }
-  FORTRESS_CLEARED.set(t.heights, clearedCells);
   info.fortressGround = { edited: [...changed.keys()].filter((i) => changed[i]), removed: cleared.solids, decor: cleared.decor, structures: cleared.structures, openings: openingsRemoved };
   return n;
 }
-/** The vertices whose cells the fortress's openings cleared (natural solids removed; the ground as it was), by the terrain
- *  they belong to: `lateEdits.test` counts them as this edit's own cells. */
-export const FORTRESS_CLEARED = new WeakMap<ArrayLike<number>, Set<number>>();
+/** THE FORTRESS GROUND's DECLARED FOOTPRINT (Sol's review of #426): every vertex it may change, as inclusive vertex rects —
+ *  the knife ridge, T3's ground and its blend, W1's mound, the stables, the sills, the gate mouths. `lateEdits.test` asserts
+ *  that the edit changes no vertex outside them (the openings' clearing changes no height: its removals are listed in
+ *  `info.fortressGround.openings`, and only those ids are exempt). */
+export function fortressFootprint(): { name: string; x0: number; x1: number; z0: number; z1: number }[] {
+  const F = FORTRESS_GROUND;
+  const R = F.rock;
+  const reach = F.t3.r + F.t3.blend;
+  const even = (v: number, up: boolean) => (up ? Math.ceil(v / 2) * 2 : Math.floor(v / 2) * 2);
+  return [
+    { name: "the east ward's west rock", x0: R.x0, x1: R.x0 + 2 * (R.profile.length - 1), z0: R.z0, z1: R.z1 },
+    { name: "T3's ground", x0: even(F.t3.x - reach + 1e-6, true), x1: even(F.t3.x + reach - 1e-6, false), z0: even(F.t3.z - reach + 1e-6, true), z1: even(F.t3.z + reach - 1e-6, false) },
+    { name: "W1's mound", ...F.w1Mound },
+    { name: "the stables' footing", ...F.stables },
+    ...F.sills.map((r) => ({ name: 'a side gate sill', ...r })),
+    ...F.gateMouths.map((r) => ({ name: 'a side gate mouth and its blend ring', ...r.ring })),
+  ];
+}
 export const VALLEY_HEAD_ON = { on: true };
 /** The vertices the valley head's late pass changed, by the terrain they belong to (the checks that read a built level). */
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
