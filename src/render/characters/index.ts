@@ -23,6 +23,7 @@ import { Scarf } from './scarf';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
 import { WeaponTip } from './weaponTip';
+import { spectralPaint, vapor } from './paperVow';
 
 /** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
 export const CHARACTER_DRAW_DISTANCE = 300;
@@ -35,6 +36,7 @@ const attackPoses = new Set<CharacterView['anim']>([
   'bowRelease',
   'throw',
   'attack',
+  'rush',
   'leapStrike',
   'shove',
 ]);
@@ -49,8 +51,8 @@ class ActorInk {
   rig: Rig;
   readonly weapon?: WeaponTip;
   empressCut?: number;
-  scarf: Scarf;
-  private traces: Traces;
+  readonly scarf?: Scarf;
+  private readonly traces?: Traces;
   private toes?: ToeInk;
   private pelt?: Pelt;
   hearth?: T.Vector4;
@@ -64,7 +66,7 @@ class ActorInk {
   private blinking = false;
   private coats: T.ShaderMaterial[];
   private costumeLine: T.Mesh;
-  private bodyLine: T.SkinnedMesh;
+  private bodyLine?: T.SkinnedMesh;
   seen = 0;
   private pending = 0;
   private clothDebt = 0;
@@ -88,13 +90,31 @@ class ActorInk {
     // already contracted onto the unchanged fill, including the weapons.
     const detail = 1 - smoothstep(30 * 30, 42 * 42, d2);
     this.wash.lineWeight.value = detail;
-    this.costumeLine.visible = this.bodyLine.visible = detail > 0;
+    this.costumeLine.visible = detail > 0;
+    if (this.bodyLine) this.bodyLine.visible = detail > 0;
     return d2 > 45 * 45 ? 4 : d2 > 35 * 35 ? 2 : 1;
   }
   // Only quiet, grounded poses are eligible. Forget eligibility while a
   // cue is active so its last frame can't linger when the cue clears.
   sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
     this.wash.impact.sample(time - this.hitAt, v.hitFlash);
+    const wisp = this.rig.wisp;
+    if (wisp) {
+      // The ground mark stays fixed. Translate the entire spirit, including
+      // its sword and veil, out of it. Death releases the pose upwards.
+      const presence = wisp.presence(v);
+      this.root.visible = presence > 0 && this.coverage > 0;
+      this.wash.fade.value = this.coverage;
+      this.wash.presence.value = presence;
+      this.root.position.copy(v.pos);
+      this.root.position.y += wisp.elevation;
+      this.root.rotation.y = v.yaw;
+      this.rig.pose(v, dt, dt, time);
+      this.wash.charge.value = wisp.charge;
+      this.wash.updraft.value.set(wisp.slip, time);
+      return;
+    }
+    if (!this.scarf) return;
     // Spawn identity, not awareness: keep the same dye through spring,
     // dissolve and recovery. Refresh even on a held pose if an ID is reused.
     if (this.variant === 'phantom') {
@@ -154,14 +174,23 @@ class ActorInk {
     brush: T.Texture,
     scene: T.Scene,
     readonly armoured: boolean,
+    veil?: T.BufferGeometry,
   ) {
     this.rig = new Rig(lib, kind, variant, g);
     this.wash = washes(brush);
-    this.coats = [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
+    this.coats = veil
+      ? (['body', 'line', 'veil'] as const).map((pass) => spectralPaint(this.wash, this.rig.matrices, pass))
+      : [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
     if (kind !== 'player') this.weapon = new WeaponTip();
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
+    if (veil) {
+      // No base skin, boots or red ninja scarf under the spectral shroud.
+      this.root.add(new T.Mesh(veil, this.coats[2]));
+      scene.add(this.root);
+      return;
+    }
     if (variant === 'banditKing') {
       this.pelt = new Pelt();
       const fur = paint(this.wash, this.rig.matrices, false);
@@ -227,7 +256,7 @@ class ActorInk {
     if (variant !== 'hollowRonin') scene.add(this.scarf.mesh);
   }
   private phasePass(translucent: boolean) {
-    if (this.coats[0].transparent === translucent) return;
+    if (!this.scarf || this.coats[0].transparent === translucent) return;
     for (let i = 0; i <= this.coats.length; i++) {
       const m = this.coats[i] ?? this.scarf.mesh.material;
       m.transparent = translucent;
@@ -265,7 +294,7 @@ class ActorInk {
       this.variant !== 'banditKing' &&
       this.variant !== 'bandit';
     this.root.visible = present && this.coverage > 0;
-    this.scarf.mesh.visible = this.root.visible && scarf;
+    if (this.scarf) this.scarf.mesh.visible = this.root.visible && scarf;
     // Finisher protection covers the entire cut, not a dodge or a hit flash.
     const fallen = this.kind === 'player' && v.anim === 'dead';
     const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
@@ -273,6 +302,7 @@ class ActorInk {
     return scarf;
   }
   private update(v: CharacterView, dt: number, time: number, clothDt: number) {
+    if (!this.scarf || !this.traces) return;
     // Held Phase reports 0.25 to gameplay, not a quarter-assembled body.
     const heldPhase = this.kind === 'player' && v.phased;
     const fallen = this.kind === 'player' && v.anim === 'dead';
@@ -387,8 +417,8 @@ class ActorInk {
     this.root.removeFromParent();
     this.rig.dispose();
     this.pelt?.geometry.dispose();
-    this.scarf.dispose();
-    this.traces.dispose();
+    this.scarf?.dispose();
+    this.traces?.dispose();
     this.toes?.dispose();
     this.ribbons?.geometry.dispose();
     this.ribbons?.material.dispose();
@@ -442,9 +472,40 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private releaseBasis = new T.Matrix4();
   private localRotation = new T.Quaternion();
   private iron = new T.MeshBasicMaterial({ vertexColors: true });
+  private readonly wispWarm: T.ShaderMaterial[] = [];
+  private wispVeil() {
+    let veil = this.shapes.get('wisp-veil');
+    if (!veil) {
+      const b = new Brush();
+      vapor(b);
+      veil = b.geometry();
+      this.shapes.set('wisp-veil', veil);
+    }
+    return veil;
+  }
   warmVariants(): WarmVariant[] {
     const variants: WarmVariant[] = [];
-    for (const actor of this.actors.values()) if (actor.kind === 'player') variants.push(actor.phaseVariant());
+    for (const actor of this.actors.values()) {
+      if (actor.kind === 'player') variants.push(actor.phaseVariant());
+      // No Wisp spawns until the Ronin's second half. Expose its three
+      // programs and both buffers at boot, just like the thrown cleaver.
+      if (actor.variant === 'hollowRonin' && !this.wispWarm.length) {
+        const warm = new T.Group();
+        warm.name = 'wisp-warm';
+        warm.visible = false;
+        const shape = this.shapes.get('wisp') ?? model('ninja', 'wisp');
+        this.shapes.set('wisp', shape);
+        const wash = washes(this.brush);
+        const matrices = actor.rig.matrices.map(() => new T.Matrix4());
+        for (const pass of ['body', 'line', 'veil'] as const) {
+          const geometry = pass === 'veil' ? this.wispVeil() : shape;
+          const material = spectralPaint(wash, matrices, pass);
+          this.wispWarm.push(material);
+          warm.add(new T.Mesh(geometry, material));
+        }
+        actor.root.add(warm);
+      }
+    }
     return variants;
   }
   private thrownCleaver() {
@@ -582,7 +643,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
         const key = temple ? 'templeMaster' : armoured ? 'armouredHeavy' : (variant ?? v.kind);
         const shape = this.shapes.get(key) ?? model(v.kind, variant, armoured);
         this.shapes.set(key, shape);
-        actor = new ActorInk(v.kind, variant, this.library, this.bindMesh, shape, this.brush, this.scene, armoured);
+        const veil = variant === 'wisp' ? this.wispVeil() : undefined;
+        actor = new ActorInk(v.kind, variant, this.library, this.bindMesh, shape, this.brush, this.scene, armoured, veil);
         if (v.kind === 'player') {
           // The load-time exposure pass draws hidden children. Use the real
           // cleaver geometry and iron program, never a projectile-pool entry.
@@ -712,6 +774,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
     if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
+    this.wispWarm.forEach((m) => m.dispose());
+    this.wispWarm.length = 0;
     this.bindMesh.dispose();
     this.hearths.length = this.lamps.length = 0;
     this.generation++;

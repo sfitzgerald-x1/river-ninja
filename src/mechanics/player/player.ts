@@ -13,6 +13,7 @@ import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type 
 import { regenSuppressed } from '../shared/engagement';
 import { MOVE, PLAYER, PLAYER_ID, REWARD, STEALTH, STEEP } from '../shared/tuning';
 import { Motor } from './motor';
+import { openHeadings as openHeadingsAt, UNSTUCK_OPEN_MAX } from './enclosure';
 
 /**
  * HEALTH (user: "Yes, no regen during fights" · "healing over time should be very slow, as to encourage killing
@@ -59,7 +60,6 @@ const UNSTUCK_AIR_HELD = 0.5, UNSTUCK_AIR_PRESSES = 5, UNSTUCK_AIR_GROUND = 0.2;
  *  physics' own collision (step-up, slope limit, body clearance); a heading is OPEN when the walk ends ≥ 1.0 m away on
  *  walkable ground. The off-the-ground form returns only when fewer than UNSTUCK_OPEN_MAX are open (a plain wall leaves
  *  most open: a man jumping at a wall he hopes to climb is not returned). */
-const UNSTUCK_WALK = 1.2, UNSTUCK_WALK_OPEN = 1.0, UNSTUCK_OPEN_MAX = 5;
 /** A return to the shore / an anchor's rings (not his trail: ground he walked) is never higher than the stuck height + this. */
 const UNSTUCK_FALLBACK_RISE = 0.4;
 /** The net's return TRAIL (the Lead, 8789395e): a safe pose every UNSTUCK_TRAIL_STEP (m) of grounded travel, the last
@@ -1023,36 +1023,10 @@ export class Player implements PlayerActor {
     return false;
   }
 
-  /** ENCLOSURE PROBE: of 8 headings, how many 1.2 m walks from `start` (physics' moveAndCollide: step-up, snap-down, the
-   *  slope limit, body clearance) end ≥ 1.0 m away on walkable ground. */
+  /** ENCLOSURE PROBE: of 8 headings, how many short walks from `start` leave him ≥ 1.0 m away — the standalone
+   *  `openHeadings` in enclosure.ts (one predicate for the net and the level's measures; the Lead, ad15ff7d). */
   openHeadings(ctx: SimContext, start: Vec3): number {
-    // (the reviewer's notch: a walk along a converging terrain face ends on the slope band at the cliff's foot — not
-    //  walkable, but AWAY. OPEN = the 1.2 m walk, then 0.5 s with no input, leaves him ≥ 1.0 m (plan) from the start, not
-    //  fallen more than 2 m, not in deep water or a kill volume — whatever he stands or rests on; sliding back inside
-    //  1.0 m is closed.)
-    const ph = ctx.physics, r = BODY_SIZE.player.radius, h = BODY_SIZE.player.height, dt = 1 / 60, speed = 3;
-    let open = 0;
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
-      const b = { pos: { ...start, y: start.y + 0.001 }, vel: { x: 0, y: 0, z: 0 }, radius: r, height: h };
-      let grounded = true;
-      let wx = dx * speed, wz = dz * speed; // the walk's wish, slid along every wall it meets (as the motor slides him)
-      const step = (vx: number, vz: number) => {
-        b.vel.x = vx; b.vel.z = vz; b.vel.y = grounded ? -1 : b.vel.y - MOVE.gravity * dt;
-        const c = ph.moveAndCollide(b, dt, { wasGrounded: grounded });
-        grounded = c.grounded;
-        return c.walls;
-      };
-      for (let k = 0; k < Math.ceil(UNSTUCK_WALK / speed / dt) + 30; k++) {
-        for (const w of step(wx, wz)) { const into = wx * w.normal.x + wz * w.normal.z; if (into < 0) { wx -= into * w.normal.x; wz -= into * w.normal.z; } }
-        if (Math.hypot(b.pos.x - start.x, b.pos.z - start.z) >= UNSTUCK_WALK - 1e-9) break;
-      }
-      for (let k = 0; k < 30; k++) step(0, 0); // 0.5 s with no input: does he stay away?
-      const d = Math.hypot(b.pos.x - start.x, b.pos.z - start.z);
-      const bb = { min: { x: b.pos.x - r, y: b.pos.y, z: b.pos.z - r }, max: { x: b.pos.x + r, y: b.pos.y + h, z: b.pos.z + r } };
-      if (d >= UNSTUCK_WALK_OPEN - 1e-9 && b.pos.y >= start.y - 2 && !ph.inZone(bb, 'deepWater') && !ph.inZone(bb, 'killVolume')) open++;
-    }
-    return open;
+    return openHeadingsAt(ctx.physics, start);
   }
 
   /** The net's return (all three tests): the deep-water return's path, no damage; false when no valid pose exists. */

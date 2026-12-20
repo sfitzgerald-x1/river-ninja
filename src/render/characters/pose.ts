@@ -21,6 +21,7 @@ import { TempleCuts } from './templeCuts';
 import { bodyRadius, masterPointZ, masterScale, masterSwordScale } from './dimensions';
 import { Silks } from './silks';
 import { Ronin } from './ronin';
+import { Wisp } from './wisp';
 import { KingStep } from './kingStep';
 import type { Library } from './library';
 import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
@@ -290,6 +291,7 @@ export class Rig {
   private rotation = new T.Quaternion();
   readonly parts = {} as Record<Joint | 'handR' | 'handL' | 'footR' | 'footL', T.Object3D>;
   readonly matrices: T.Matrix4[];
+  readonly wisp?: Wisp;
   yaw = 0;
   drawn = false;
   constructor(
@@ -298,7 +300,8 @@ export class Rig {
     private variant?: Costume,
     geometry?: T.BufferGeometry,
   ) {
-    if (kind === 'ninja' && variant !== 'heavy') this.ground = new GroundFit(variant ?? 'blade', geometry);
+    if (variant === 'wisp') this.wisp = new Wisp();
+    else if (kind === 'ninja' && variant !== 'heavy') this.ground = new GroundFit(variant ?? 'blade', geometry);
     const { body, scene } = lib.instance();
     this.scene = scene;
     this.body = body;
@@ -332,7 +335,7 @@ export class Rig {
       this.heavy = new Heavy(this.nodes);
       this.nodes.upperarm_l.scale.setScalar(1.1);
       this.nodes.upperarm_r.scale.setScalar(1.1);
-    } else if (!this.boss) this.motion = new Motion(this.nodes);
+    } else if (!this.boss && !this.wisp) this.motion = new Motion(this.nodes);
     this.blend = body.skeleton.bones.map((bone) => ({
       bone,
       from: new T.Quaternion(),
@@ -1087,6 +1090,12 @@ export class Rig {
     return held;
   }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
+    if (this.wisp) {
+      this.yaw = view.yaw;
+      this.drawn = true;
+      this.wisp.pose(view, this.parts, time ?? view.animTime);
+      return;
+    }
     const v = this.abilities?.base(view) ?? view;
     if ((this.variant === 'shogun' || this.king) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.

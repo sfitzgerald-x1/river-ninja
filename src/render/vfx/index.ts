@@ -12,6 +12,7 @@ import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
+import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
@@ -186,6 +187,8 @@ export class InkVfx implements VfxSystem {
   private cutDecals?: Batch;
   /** The Hollow Ronin's marked cuts ('cutWedge' ground tells). */
   readonly cutMarks = new CutMarks();
+  /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
+  readonly wispTells = new WispTells();
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
@@ -286,7 +289,7 @@ export class InkVfx implements VfxSystem {
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
-    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
+    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     // The top support surface for ground marks: the game's ground sampler, or a river's surface
@@ -330,7 +333,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.cutMarks.clear(); this.gateNudge.clear();
+    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -1018,6 +1021,7 @@ export class InkVfx implements VfxSystem {
         if (e.kind === 'cutWedge') { this.cutMarks.start(e, this.previousTime ?? 0, this.sample); return; }
         // Only fire takes a fire-tell slot: any other kind (the wisps' 'wispRise' / 'wispStrike', drawn later) is ignored
         // here, so it never takes or resets a live fire warning's slot.
+        if (this.wispTells.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
         if (e.kind !== 'fireLine' && e.kind !== 'fireRing') return;
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
@@ -1056,6 +1060,8 @@ export class InkVfx implements VfxSystem {
           this.scatter(this.p, e.dir, 8, 1.6, 0.05, ink, Stamp.Bead, true);
         }
       }),
+      // A wisp's charge called off before its cut can hurt (a shuriken or a kill in its windup or dash): its warning fades.
+      bus.on('groundTellCancel', e => this.wispTells.cancel(e.ownerId, e.tellId, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('playerSpawn', e => {
         this.cancel('spawn', -1);
         const s = this.stroke('spawn', e.pos, e.duration);
@@ -2344,6 +2350,7 @@ export class InkVfx implements VfxSystem {
       if (age <= METEOR_IMPACT) m.drawImpact(age, this.camera, this.stamps);
     }
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
+    if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
