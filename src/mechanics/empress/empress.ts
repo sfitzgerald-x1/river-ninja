@@ -147,6 +147,8 @@ export interface LineEffect {
 /** A fire RING closing from EMPRESS.ring.outer to its centre over closeTime. */
 export interface RingEffect {
   kind: 'ring';
+  /** (a meter) cast at a player she sensed unseen (the sense latch's ring) */
+  sensed?: boolean;
   centre: Vec3;
   start: number;
   hitIds: Set<number>;
@@ -373,7 +375,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { sensedTicks: 0, lostStillMax: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
+  readonly stats = { sensedTicks: 0, lostStillMax: 0, senseRings: 0, senseRingHits: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -562,6 +564,7 @@ export class EmpressActor implements BossActor {
     if (!this.engaged) return;
     this.engaged = false;
     this.stats.resets++;
+    this.dropSense(); // (the reviewer: teardown does not rely on her next perception pass)
     this.dropTokens();
     this.standDownGuards(ctx, true);
     this.clearAll(ctx);
@@ -708,6 +711,7 @@ export class EmpressActor implements BossActor {
     if (this.retired) return;
     const wasEngaged = this.engaged && !this.dead;
     this.retired = true;
+    this.dropSense();
     this.adopted = true; // a retired instance never adopts (nor registers) later
     for (const u of this.unlisten) u();
     this.unlisten = [];
@@ -877,6 +881,7 @@ export class EmpressActor implements BossActor {
   private die(ctx: SimContext): void {
     this.dead = true;
     this.engaged = false;
+    this.dropSense();
     this.dropTokens();
     // BEFORE the victory event: her guards stop (no strike of theirs lands on or after this frame), her bolts are cut,
     // her pending fire is dropped and her patches quenched
@@ -943,6 +948,7 @@ export class EmpressActor implements BossActor {
   /** EMP-RETIRE (4): his death / a resume: the unreachable latch ends and her guards' filters are cleared (a fresh approach). */
   private standDownLatch(ctx: SimContext): void {
     this.latched = null;
+    this.dropSense();
     this.syncGuardFilters(ctx);
     this.clearContact(ctx); // EMP-RETIRE.1 (B2): nothing of the old encounter spaces his first hit after the resume
   }
@@ -1993,6 +1999,8 @@ export class EmpressActor implements BossActor {
   }
   /** The latched sense and its walk (see senses / behave). */
   private sensing = false;
+  /** (a meter) the cast being started is the sense latch's ring */
+  private sensedCast = false;
   private senseWalk: { side: number; flipped: boolean; from: number; at: number; since: number } | null = null;
   private dropSense(): void {
     this.sensing = false;
@@ -2052,7 +2060,10 @@ export class EmpressActor implements BossActor {
       // a player who keeps a plinth between them (circling it) is not led round unanswered: once she has sensed him unseen
       // for senseRingAfter s, her ring goes on his sensed position whenever her cast is ready (her lost ring's answer, kept
       // up while she knows where he is)
-      if (sw && ctx.time - sw.since >= EMPRESS_AI.senseRingAfter && this.castCd <= 0 && this.grounded && this.startCast(ctx, ['ring'], { x: P.x, y: P.y, z: P.z })) return;
+      if (sw && ctx.time - sw.since >= EMPRESS_AI.senseRingAfter && this.castCd <= 0 && this.grounded && this.startCast(ctx, ['ring'], { x: P.x, y: P.y, z: P.z })) {
+        this.sensedCast = true;
+        return;
+      }
       let goal = { x: P.x, y: this.pos.y, z: P.z };
       if (sw) {
         if (ctx.time - sw.at >= EMPRESS_AI.senseStallT) {
@@ -2666,6 +2677,7 @@ export class EmpressActor implements BossActor {
 
   /** Start a levitation that casts `patterns` (back to back) at `P`. False (and a short hold) if nothing may be cast. */
   private startCast(ctx: SimContext, patterns: Pattern[], P: Vec3): boolean {
+    this.sensedCast = false;
     const first = this.choose(ctx, patterns[0], P);
     if (!first) {
       this.stats.held++;
@@ -2853,7 +2865,8 @@ export class EmpressActor implements BossActor {
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: (a.x + b.x) / 2, y: P.y, z: (a.z + b.z) / 2 }, kind: 'fire', duration: EMPRESS.line.telegraph });
     } else {
       const published = this.ringReach(ctx, P);
-      const ring: RingEffect = { kind: 'ring', centre: { ...P }, start: ctx.time, hitIds: new Set(), done: false, reach: published };
+      const ring: RingEffect = { kind: 'ring', centre: { ...P }, start: ctx.time, hitIds: new Set(), done: false, reach: published, sensed: this.sensedCast };
+      if (this.sensedCast) this.stats.senseRings++;
       this.effects.push(ring);
       // groundTell: startTime + duration = the ignition at its centre; enemyTelegraph: the time until the closing flame
       // reaches a player standing where it was cast (its contact band: thickness / 2 + 0.3 m)
@@ -2954,7 +2967,8 @@ export class EmpressActor implements BossActor {
         const lim = this.reachAt(e, feet) + 1e-6;
         if (Math.abs(d - r) <= EMPRESS.ring.thickness / 2 + 0.3 && r <= lim && d <= lim && clear()) {
           e.hitIds.add(a.id);
-          deliverHit(ctx, a, makeHit({ id: this.id, pos: e.centre }, a, { kind: 'enemyFire', damage: EMPRESS.ring.damage, knockback: 2, from: e.centre }));
+          const rr = deliverHit(ctx, a, makeHit({ id: this.id, pos: e.centre }, a, { kind: 'enemyFire', damage: EMPRESS.ring.damage, knockback: 2, from: e.centre }));
+          if (e.sensed && rr.applied) this.stats.senseRingHits++;
           if (this.silenced) return;
         }
       }

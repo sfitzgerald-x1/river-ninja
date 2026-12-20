@@ -190,3 +190,22 @@ describe('THE SENSE LATCH never carries a sense across a Phase or into hiding', 
         }
       });
 });
+
+describe('THE SENSE LATCH is cleared at teardown on the very step (the reviewer: not by her next perception pass)', () => {
+  for (const how of ['her reset', 'her death', 'his death', 'a resume (his respawn)', 'her retirement'] as const)
+    it(`${how}: sensing and its walk are clear at once`, { timeout: 120_000 }, () => {
+      const r = rig({ x: -3.9, z: 222.75 }, { x: -9.8, z: 222.75 });
+      const h = r.E as unknown as { sensing: boolean; senseWalk: unknown; resetFight(ctx: unknown): void; die(ctx: unknown): void };
+      r.w.step(scriptedInput([], [], [], 0));
+      expect(h.sensing, 'sensing him behind the plinth').toBe(true);
+      expect(h.senseWalk).not.toBeNull();
+      const ctx = r.w.ctx();
+      if (how === 'her reset') h.resetFight(ctx);
+      else if (how === 'her death') h.die(ctx);
+      else if (how === 'his death') r.w.sim.events.emit('playerDied', { playerId: r.w.player.id } as never);
+      else if (how === 'a resume (his respawn)') r.w.sim.events.emit('playerRespawn', { playerId: r.w.player.id } as never);
+      else r.E.retire(ctx);
+      expect(h.sensing, 'sensing cleared').toBe(false);
+      expect(h.senseWalk, 'walk cleared').toBeNull();
+    });
+});
