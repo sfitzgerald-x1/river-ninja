@@ -206,6 +206,20 @@ function input(r: Rig, how: How, k: number, x: number, z: number, inward: number
   }
 }
 const ALL_HOWS: How[] = ['stand', 'hold back', 'hold back + hop', 'double jump back', 'air dash back', 'roll back x20', 'attack spam back', 'charge attack spam', 'shuriken spam', 'jamb kick', 'jamb kick other side', 'slide back onto it', 'phase back onto it', 'sprint back onto it', 'rhythm wait 0', 'rhythm wait 0 sprint', 'rhythm wait 0.25', 'rhythm wait 0.5', 'rhythm wait 1', 'rhythm wait 2'];
+/** Her gatehouse lintel, by tag over her gate, and a free standing place on its top (a body 0.7 m square, 1.8 m tall), if any. */
+const LINTEL = ((): { solid: string; spot: { x: number; y: number; z: number } | null; blockedBy: string } => {
+  const L = buildJourney(1); const P = new PhysicsWorld(L);
+  const gate = L.forts.find((f) => f.id === 2)?.gate;
+  const lin = gate && L.solids.find((s) => s.tag === 'gatehouse-lintel' && s.box.min.x <= gate.min.x + 0.01 && s.box.max.x >= gate.max.x - 0.01 && s.box.max.z >= gate.min.z && s.box.min.z <= gate.max.z);
+  if (!lin) return { solid: 'none found', spot: null, blockedBy: '' };
+  const top = lin.box.max.y, x = (lin.box.min.x + lin.box.max.x) / 2;
+  for (let z = lin.box.max.z - 0.35; z >= lin.box.min.z + 0.35 - 1e-9; z -= 0.05) {
+    const b = { min: { x: x - 0.35, y: top + 0.01, z: z - 0.35 }, max: { x: x + 0.35, y: top + 1.8, z: z + 0.35 } };
+    if (P.isFree(b)) return { solid: `#${lin.id} top ${top}`, spot: { x, y: top + 0.05, z }, blockedBy: '' };
+  }
+  const over = L.solids.filter((s) => s !== lin && s.box.min.y < top + 1.8 && s.box.max.y > top && s.box.max.x > lin.box.min.x && s.box.min.x < lin.box.max.x && s.box.max.z > lin.box.min.z && s.box.min.z < lin.box.max.z);
+  return { solid: `#${lin.id} top ${top} (z ${lin.box.min.z}…${lin.box.max.z})`, spot: null, blockedBy: over.map((s) => `#${s.id} ${s.tag ?? ''} y ${s.box.min.y}…${s.box.max.y} z ${s.box.min.z}…${s.box.max.z}`).join(', ') };
+})();
 const SPOTS: { name: string; start: string; fort: number; boss: RegExp; x: number; z: number; y?: number; inward: number }[] = [
   { name: 'Ronin gate', ...RON, x: 41, z: 489.8, inward: 0 },
   { name: 'Ronin nook', ...RON, x: 30.8, z: 501.5, inward: Math.PI / 2 },
@@ -213,9 +227,10 @@ const SPOTS: { name: string; start: string; fort: number; boss: RegExp; x: numbe
   { name: 'Shogun door', ...SHO, x: 0, z: 836.25, inward: 0 },
   { name: 'Empress lip', ...EMP, x: -30, z: 216.2, inward: 0 },
   { name: 'Empress W wall top (outer half)', ...EMP, x: -36.93, z: 230, y: 33.2, inward: Math.PI / 2 },
-  // (the reviewer's note) a REAL gatehouse whose lintel top lies inside the line: her gatehouse lintel #1969 (top 42) under
-  // the ward strip over her gatehouse (y 42…44); her box is her fort's footprint, so his centre on it is inside
-  { name: 'Empress gatehouse lintel', ...EMP, x: -30, z: 216.3, y: 42.05, inward: 0 },
+  // (the reviewer's note) a REAL gatehouse whose lintel top lies inside the line: her gatehouse lintel (tag
+  // `gatehouse-lintel`, top 42) under the ward strip over her gatehouse; found by TAG and position, and its standing place
+  // searched (main's façade puts the FRONT CROWN on it: then no body fits — asserted in its own row below)
+  ...(LINTEL.spot ? [{ name: 'Empress gatehouse lintel', ...EMP, x: LINTEL.spot.x, z: LINTEL.spot.z, y: LINTEL.spot.y, inward: 0 }] : []),
 ];
 
 /** THE THREE OUTCOMES (the Lead's ruling on core e5f2f5e4; no further core change):
@@ -245,6 +260,10 @@ const OSC_AT = new Set(['Ronin nook', 'Ronin gate', 'Shogun door', 'Empress lip'
 const SHORT = new Set(['Ronin nook|osc 0.6/10', 'Ronin gate|osc 1.5/40', 'Ronin gate|osc 1/6', 'Shogun door|osc 1/10', 'Ronin nook|stand', 'Shogun door|roll back x20', 'Ronin gate|charge attack spam', 'Ronin gate|roll back x20', 'Ronin gate|rhythm wait 0.25', 'Empress lip|stand', 'Empress gatehouse lintel|stand']);
 const herBox = !!journeyLevel(1).forts.find((f) => f.id === 2)?.sealInside;
 describe('the door-line battery, journey seed 1 (outcomes A / B / C / D, measured)', () => {
+  if (!LINTEL.spot) it(`Empress gatehouse lintel — no body fits on it (${LINTEL.solid}; covered by ${LINTEL.blockedBy || 'nothing'}): the reviewer's case does not exist at her gate`, () => {
+    expect(LINTEL.solid, 'her lintel is found by tag over her gate').not.toBe('none found');
+    expect(LINTEL.blockedBy, 'something covers it').not.toBe('');
+  });
   for (const S of SPOTS) {
     if (S.fort === 2 && !herBox) continue; // her rows need her `sealInside` (rn/empress-combined)
     for (const how of [...ALL_HOWS, ...(OSC_AT.has(S.name) ? OSC : [])]) {

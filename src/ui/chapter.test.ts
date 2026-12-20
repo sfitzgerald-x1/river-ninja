@@ -33,7 +33,7 @@ it('titles a finished chapter "To be continued" and names the boss behind the sh
     expect(texts.some(t => t.includes('41 kills') && t.includes('2/4 bosses defeated'))).toBe(true);
     expect(texts.some(t => t.includes('12:34'))).toBe(true);
     expect(texts).toContain('No deaths');
-    expect(texts.some(t => t.includes(touch ? 'Tap for a new run' : 'New run'))).toBe(true);
+    expect(texts.some(t => t.includes(touch ? 'Tap to play again' : 'Play again'))).toBe(true);
   }
   const one = paper(); results(one.c, 1280, 720, won(1, 3)); // after the King: the Empress waits
   expect(one.texts).toContain('The Dragon Empress awaits — the rest of the mountain is coming');
