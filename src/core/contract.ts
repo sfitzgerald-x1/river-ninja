@@ -610,6 +610,9 @@ export interface CharacterView {
   boss?: BossId;
   /** Ninja class (archer / phantom look + animations); absent = 'blade'. */
   ninjaClass?: NinjaClass;
+  /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
+   *  springing, including phase and death. Absent = an ordinary actor. */
+  snowAssassin?: boolean;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls

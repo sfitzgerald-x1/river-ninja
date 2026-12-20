@@ -14,6 +14,8 @@ import { yawOf } from '../core/math';
 import { RETURN_POSE } from '../mechanics/shared/tuning';
 
 export const SHRINE_RADIUS = 4;
+/** A stored resume pose more than this far (m, horizontal) from its shrine's current position is stale and ignored. */
+export const STORED_POSE_DRIFT = 6;
 
 /** The physics a pose check needs (PhysicsWorld satisfies it). */
 export interface PoseProbe {
@@ -130,7 +132,9 @@ export function searchReturnPose(ph: PoseProbe, c: Vec3, radius = 3): Vec3 | nul
  * searched around), else that position as authored (the respawn snaps it to the ground). `source` says which.
  */
 export function resolveResumePose(ph: PoseProbe, point: ResumePoint, stored?: Vec3 | null): { pos: Vec3; source: 'stored' | 'point' | 'authored' } {
-  if (stored) {
+  // A stored pose belongs to its shrine. One farther than STORED_POSE_DRIFT (horizontal) from the shrine's current
+  // position is stale (the shrine has moved since it was saved), so the shrine's own position wins.
+  if (stored && Math.hypot(stored.x - point.pos.x, stored.z - point.pos.z) <= STORED_POSE_DRIFT) {
     const s = validReturnPose(ph, stored);
     if (s) return { pos: s, source: 'stored' };
   }

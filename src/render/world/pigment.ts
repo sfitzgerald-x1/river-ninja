@@ -148,8 +148,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             if (color.a*255.>6.5 && color.a*255.<7.5) local.xyz = caneCurve();
             if (color.a*255.>5.5 && color.a*255.<7.5) tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
             #ifdef USE_INSTANCING_COLOR
-              if(color.a*255.>5.5 && color.a*255.<6.5 && instanceColor.g!=0.) {
-                float shape=instanceColor.g;
+              if(color.a*255.>5.5 && color.a*255.<6.5 && instanceColor.g<0.) {
+                float shape=-instanceColor.g; // positive green is reserved for Sight
                 vec2 stroke=shape<1.5 ? straight.xy : shape<2.5 ? forks.xy : forks.zw;
                 local.xz=stroke;
                 if(position.y>0. && position.y<=1.) {
