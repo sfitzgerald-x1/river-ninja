@@ -192,20 +192,23 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
         const g = P.range(b.min.x, zEnd - 0.3, b.max.x, zEnd + 0.3);
         if (b.min.y - g.min > 0.3) P.solid(box3(b.min.x, g.min - 0.3, zEnd - 0.3, b.max.x, b.min.y, zEnd + 0.3), 'wood', { tag: 'porch', key: 'gap-post' });
       }
-      // THE FLAG LINE over the gap, strung between two SNAPPED STUMPS of the bridge (the player report: a 1 m line hung in
-      // mid-air over the middle of the gap). Sol's review of the first fix (1.6 m posts): a post snagged a short landing at
-      // the north lip and was a perch for a reverse wall kick at the south. So each stump's top stands UNDER THE PLAYER's
-      // STEP HEIGHT (MOVE.stepHeight 0.4: deck + 0.3 — a body steps over it or stands on it as on the deck, never catches
-      // on it or perches above the deck), on its stub's corner AWAY FROM THE FACE (out of the wall run) and 1 m BACK FROM
-      // ITS LIP (out of the landing); the line runs 0.4 m over the stumps' tops (within the support check's 0.5 m).
+      // THE FLAG LINE over the gap: the snapped bridge's HANDLINE, its two ends LYING ON two SNAPPED STUMPS (the player
+      // report: a 1 m line hung in mid-air over the middle of the gap). Sol's reviews:
+      //  - 1.6 m posts snagged a short landing at the north lip and were a perch for a reverse wall kick at the south, so each
+      //    stump's top stands UNDER THE PLAYER's STEP HEIGHT (MOVE.stepHeight 0.4: deck + 0.3), on its stub's corner AWAY
+      //    FROM THE FACE (out of the wall run): a body steps over it or stands on it as on the deck;
+      //  - a cord ending 0.4 m over its stump still floated: each END SITS ON ITS STUMP's TOP (the support check: ≤ 0.1 m),
+      //    and the cord sags low across the gap as a broken bridge's handline does.
+      // The stumps stand AT THE LIPS (their faces 0.05 m back), so the cord's first pennant (0.52 m out, hanging 0.3–0.6 m
+      // under the cord) hangs over the gap, not into the stub's planks.
       const stumpH = 0.3;
       const stumps = [
-        { x: s.box.max.x - 0.2, z: s.box.max.z - 1.0 },
-        { x: n.box.max.x - 0.2, z: n.box.min.z + 1.0 },
+        { x: s.box.max.x - 0.2, z: s.box.max.z - 0.2 },
+        { x: n.box.max.x - 0.2, z: n.box.min.z + 0.2 },
       ];
       for (const q of stumps) P.solid(box3(q.x - 0.15, top - 0.47, q.z - 0.15, q.x + 0.15, top + stumpH, q.z + 0.15), 'wood', { tag: 'broken-bridge-post' });
       const [pa, pb] = stumps;
-      P.decor('routeMarker', (pa.x + pb.x) / 2, (pa.z + pb.z) / 2, { y: top + stumpH + 0.4, yaw: Math.atan2(pb.x - pa.x, pb.z - pa.z), scale: Math.hypot(pb.x - pa.x, pb.z - pa.z), tag: 'flags' });
+      P.decor('routeMarker', (pa.x + pb.x) / 2, (pa.z + pb.z) / 2, { y: top + stumpH, yaw: Math.atan2(pb.x - pa.x, pb.z - pa.z), scale: Math.hypot(pb.x - pa.x, pb.z - pa.z), tag: 'flags' });
       let face: typeof s.box | undefined;
       if (gap.face) {
         // THE RUNNABLE FACE (WALL_RUN_DESIGN.face): a straight `run-rock` box on the gap's east side, parallel to the run,
