@@ -105,6 +105,11 @@ export interface JourneyChecks {
   /** the forest loop's palisade across the old stretch: its box, the highest standable ground within 10 m, its top */
   palisade?: { box: Box3; groundMax: number; wallTops?: number[]; top: number };
   /** F3's hides re-placed on the forest loop (a named move, ids kept): old → new posts */
+  /** a forest ambush OMITTED on this seed (its placement found no place under the rules, either pass): which, and why — the
+   *  builder never throws for a placement; the journey's enemy count is per seed (the lead's rule) */
+  forestOmitted?: { key: string; why: string }[];
+  /** which pass of the two-pass search placed each forest-loop ambush (1: the rules as built; 2: the widened fight-square test) */
+  forestPlaced?: { key: string; pass: number }[];
   f3Moved?: { from: { x: number; z: number }[]; to: { x: number; z: number; yaw: number }[] };
   /** F3's fight square moved south to clear the forest loop's palisade (a named move, 12 × 12 m kept) */
   f3FightMoved?: { from: { x: number; z: number }; to: { x: number; z: number } };

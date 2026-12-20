@@ -74,7 +74,7 @@ const lat = (yaw: number) => ({ x: Math.cos(yaw), z: -Math.sin(yaw) });
  * offset that is walkable, dry, ≥ `hideRoad` from every part of the loop's road, ≥ 6.2 m beyond the trigger's edge, ahead of
  * it, ≥ 2.5 m from the others. Returns the old and new posts (for the statement).
  */
-export function relocateF3(ctx: JourneyCtx, sq: SquadSpec, loopRoad: Vec3[], F: { along: readonly number[]; lateral: readonly number[] }): { from: { x: number; z: number }[]; to: Hide[] } {
+export function relocateF3(ctx: JourneyCtx, sq: SquadSpec, loopRoad: Vec3[], F: { along: readonly number[]; lateral: readonly number[] }): { from: { x: number; z: number }[]; to: Hide[] } | null {
   const P = new Parts(ctx.terrain, 4, 0);
   const th = (x: number, z: number) => P.hf.height(x, z);
   const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
@@ -99,10 +99,15 @@ export function relocateF3(ctx: JourneyCtx, sq: SquadSpec, loopRoad: Vec3[], F: 
         const z = q.z + L.z * side * off;
         if (chainArc(ch, x, z).d < FOREST_LOOP.hideRoad || Math.hypot(x - at.x, z - at.z) - R < 6.2 || chainArc(ch, x, z).s <= t + 0.5) continue;
         if (!flat(x, z) || phys.waterAt(x, z) || to.some((h) => Math.hypot(h.x - x, h.z - z) < 2.5)) continue;
+        // (the no-drop rule, as for F4 / F5 — the seed sweep found three seeds where a re-placed hide stood over a 2.0–2.1 m
+        // drop; on seeds 1–3 the first candidate already passes, so nothing there moves)
+        if (dropWithin(P.hf, x, z, 0, FOREST_LOOP.drop.reach, th(x, z)).drop > FOREST_LOOP.drop.depth - FOREST_LOOP.drop.margin) continue;
         got = { x, z, yaw: yawOf({ x: at.x - x, y: 0, z: at.z - z }) };
       }
     }
-    if (!got) throw new Error(`forest loop: F3's hide ${m} has no place on the loop`);
+    // (no place for this hide under the rules: F3 cannot be re-placed on this seed — the caller omits it and records it;
+    // nothing is mutated here)
+    if (!got) return null;
     to.push(got);
   }
   sq.members.forEach((mb, i) => {
@@ -191,6 +196,17 @@ export function journeyForestLoop(
   // the ground's solids (the ditch's walls, the rocks): no fight square may hold one
   const groundSolids = ctx.ground.solids.filter((q) => q.box.max.y - q.box.min.y > 0.3);
   const solidIn = (x: number, z: number, h: number) => groundSolids.some((q) => q.box.max.x > x - h && q.box.min.x < x + h && q.box.max.z > z - h && q.box.min.z < z + h);
+  // (the WIDENED pass only — a seed where the first finds no place: a solid the fight square's own clear removes (`fightGround`:
+  // trunks centred within 7 m, the terrain's round scenery boulders centred within 8 m) does not block the square — it is gone
+  // once the square is built. No rule relaxed: the ditch's walls, outcrops and every other solid still block.)
+  const clearedBySquare = (q: (typeof groundSolids)[number], x: number, z: number) => {
+    const cx = (q.box.min.x + q.box.max.x) / 2;
+    const cz = (q.box.min.z + q.box.max.z) / 2;
+    if (q.tag === 'trunk') return Math.abs(cx - x) <= 7 && Math.abs(cz - z) <= 7;
+    if (q.tag === 'rock' && q.shape === 'cylinder') return Math.abs(cx - x) <= 8 && Math.abs(cz - z) <= 8;
+    return false;
+  };
+  const solidInWide = (x: number, z: number, h: number) => groundSolids.some((q) => !clearedBySquare(q, x, z) && q.box.max.x > x - h && q.box.min.x < x + h && q.box.max.z > z - h && q.box.min.z < z + h);
   // where the search starts: past F3's hides on the loop
   const f3 = leg4.squads.find((sq) => sq.key === 'F3');
   let s = f3 ? chainArc(ch, f3.members[0].ambush!.at.x, f3.members[0].ambush!.at.z).s : 0;
@@ -225,7 +241,14 @@ export function journeyForestLoop(
   for (const k of [0, 1]) {
     const size = C.sizes[k];
     let placed: { at: Vec3; hides: Hide[]; fight: { x: number; z: number } } | null = null;
+    let pass = 0;
     const why: string[] = [];
+    // TWO PASSES IN A FIXED ORDER (the lead: the builder never throws for a placement it cannot make): the rules as built (seeds
+    // 1–3 place here, byte-identical), then — only where that finds nothing — the widened fight-square test above; still none:
+    // the group is OMITTED on that seed and recorded (`checks.forestOmitted`), never placed in breach of a rule
+    for (const wide of [false, true]) {
+    if (placed) break;
+    pass++;
     for (let t = windows[k][0]; t <= windows[k][1] && !placed; t += 0.5) {
       const a = chainAt(ch, t);
       if (Math.hypot(a.x - S.shrine.x, a.z - S.shrine.z) < C.shrineClear || !dry(a.x, a.z)) { why.push(`${t} shrine/wet`); continue; }
@@ -300,7 +323,7 @@ export function journeyForestLoop(
       for (let u = -2; u <= 8; u += 1) {
         const c = chainAt(ch, t + u);
         // (the lead's rule: the fight ground ≥ `spacing` from every OTHER group's posts; and it holds no ground solid)
-        if (solidIn(c.x, c.z, 6.5) || [...otherPosts, ...placedAll.flatMap((p) => p.hides)].some((p) => Math.hypot(p.x - c.x, p.z - c.z) < S.spacing)) continue;
+        if ((wide ? solidInWide : solidIn)(c.x, c.z, 6.5) || [...otherPosts, ...placedAll.flatMap((p) => p.hides)].some((p) => Math.hypot(p.x - c.x, p.z - c.z) < S.spacing)) continue;
         let g = 0;
         for (let x = c.x - 5; x <= c.x + 5 && g <= S.fightGrade; x += 0.5) for (let z = c.z - 5; z <= c.z + 5; z += 0.5) g = Math.max(g, Math.hypot(th(x + 0.5, z) - th(x, z), th(x, z + 0.5) - th(x, z)) / 0.5);
         if (g <= S.fightGrade && (!fight || g < fight.grade)) fight = { x: c.x, z: c.z, grade: g };
@@ -308,14 +331,18 @@ export function journeyForestLoop(
       if (!fight) { why.push(`${t} fight`); continue; }
       placed = { at: { x: a.x, y: th(a.x, a.z), z: a.z }, hides, fight };
     }
+    }
     if (!placed) {
       const first = windows[k][0];
       const bins = new Map<string, Map<string, number>>();
       for (const w of why) { const [t, r] = [Number(w.split(' ')[0]), w.split(' ').slice(1).join(' ')]; const q = chainAt(ch, t); const key = `${Math.floor(t / 5) * 5} (${q.x.toFixed(0)},${q.z.toFixed(0)})`; const m = bins.get(key) ?? new Map(); m.set(r, (m.get(r) ?? 0) + 1); bins.set(key, m); }
-      throw new Error(`forest loop: ambush F${4 + k} has no place on its stretch of the loop; search ${first.toFixed(1)}…${windows[k][1].toFixed(1)}; placed ${JSON.stringify(placedAll.map((p) => ({ k: p.key, at: [+p.at.x.toFixed(1), +p.at.z.toFixed(1)], h: p.hides.map((h) => [+h.x.toFixed(1), +h.z.toFixed(1)]) })))}; fights ${JSON.stringify(fights.map((f) => [+f.x.toFixed(1), +f.z.toFixed(1)]))}; other fights ${JSON.stringify(otherFights.map((f) => [+f.x.toFixed(1), +f.z.toFixed(1)]))}\n${[...bins].map(([b, m]) => `${b}: ${[...m].map(([r, n]) => `${r}×${n}`).join(' ')}`).join('\n')}`);
+      // (the reasons by stretch, kept for the report — the group is omitted on this seed, never thrown)
+      (P.out.checks.forestOmitted ??= []).push({ key: `F${4 + k}`, why: `no place on its stretch (${first.toFixed(1)}…${windows[k][1].toFixed(1)}) under the rules, either pass; ${[...bins].map(([b, m]) => `${b}: ${[...m].map(([r, n]) => `${r}×${n}`).join(' ')}`).slice(0, 6).join('; ')}` });
+      continue;
     }
     fights.push(placed.fight);
     placedAll.push({ key: `F${4 + k}`, at: placed.at, hides: placed.hides });
+    (P.out.checks.forestPlaced ??= []).push({ key: `F${4 + k}`, pass });
     chosen.push({ k, placed });
   }
   // (applied in road order: F4 first)
