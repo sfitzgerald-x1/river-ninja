@@ -192,7 +192,17 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
         const g = P.range(b.min.x, zEnd - 0.3, b.max.x, zEnd + 0.3);
         if (b.min.y - g.min > 0.3) P.solid(box3(b.min.x, g.min - 0.3, zEnd - 0.3, b.max.x, b.min.y, zEnd + 0.3), 'wood', { tag: 'porch', key: 'gap-post' });
       }
-      P.decor('routeMarker', (lips.south.x + lips.north.x) / 2, (s.box.max.z + n.box.min.z) / 2, { y: top + 2.2, yaw: 0, tag: 'flags' });
+      // THE FLAG LINE over the gap, strung between two snapped bridge posts (the player report: a 1 m line hung in mid-air
+      // over the middle of the gap): a post on each stub's corner away from the face, the north one 0.5 m back from the
+      // landing lip; the line ends inside each post, 0.1 m under its top
+      const postH = 1.6;
+      const posts = [
+        { x: s.box.max.x - 0.15, z: s.box.max.z - 0.15 },
+        { x: n.box.max.x - 0.15, z: n.box.min.z + 0.5 },
+      ];
+      for (const q of posts) P.solid(box3(q.x - 0.12, top - 0.47, q.z - 0.12, q.x + 0.12, top + postH, q.z + 0.12), 'wood', { tag: 'broken-bridge-post' });
+      const [pa, pb] = posts;
+      P.decor('routeMarker', (pa.x + pb.x) / 2, (pa.z + pb.z) / 2, { y: top + postH - 0.1, yaw: Math.atan2(pb.x - pa.x, pb.z - pa.z), scale: Math.hypot(pb.x - pa.x, pb.z - pa.z), tag: 'flags' });
       let face: typeof s.box | undefined;
       if (gap.face) {
         // THE RUNNABLE FACE (WALL_RUN_DESIGN.face): a straight `run-rock` box on the gap's east side, parallel to the run,
