@@ -68,6 +68,11 @@ class ActorInk {
   // cue is active so its last frame can't linger when the cue clears.
   sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
     this.wash.impact.sample(time - this.hitAt, v.hitFlash);
+    // Spawn identity, not awareness: keep the same dye through spring,
+    // dissolve and recovery. Refresh even on a held pose if an ID is reused.
+    if (this.variant === 'phantom') {
+      this.wash.snowAssassin.value = v.snowAssassin && v.summonedBy === undefined ? 1 : 0;
+    }
     this.pending += dt;
     const quiet =
       (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&

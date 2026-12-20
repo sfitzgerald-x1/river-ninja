@@ -1995,6 +1995,13 @@ export class PhantomActor implements EnemyActor {
       id: this.id,
       kind: 'ninja',
       ninjaClass: 'phantom',
+      // the white snow assassin (user 2026-12-19): every phantom SPAWNED WITH `ambush`, for its whole life — hidden,
+      // sprung, phasing, let go and re-armed, after a shrine resume, dead (`ambush` is set once from the spawn and never
+      // cleared). Keyed on `ambush` because the journey's only phantom ambushers are leg 4's nine in the snowy bamboo
+      // forest (legs 2 and 3 ambush with blade ninjas). Ordinary phantoms (the Ronin's escorts, the leg-one squads) and
+      // summoned echoes (not PhantomActors) never publish it.
+      // TODO: move this to a spawn field (e.g. EnemySpawn.variant) if a non-snow phantom ambush is ever placed.
+      ...(this.ambush ? { snowAssassin: true } : {}),
       pos: { ...this.pos },
       vel: { ...this.vel },
       yaw: this.yaw,

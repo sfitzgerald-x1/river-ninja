@@ -250,8 +250,9 @@ export class StemBatches {
         const dz = Math.max(0, min.z-ez, ez-max.z);
         const near = dx*dx + dy*dy + dz*dz <= 28*28;
         const target = this.bark[slot * 2 + (near ? 0 : 1)];
-        // Reuse the bark wash's instance attribute (species, pose, soil).
-        target.instanceColor?.setXYZ(target.count,stem.bark,stem.profile,stem.frost ? 1 : stem.soil);
+        // Green > 0 is a Sight fade. Keep trunk profiles negative so an
+        // unrelated fading cane cannot send solid bark to the ghost pass.
+        target.instanceColor?.setXYZ(target.count,stem.bark,0-stem.profile,stem.frost ? 1 : stem.soil);
         pack(target,stem.transform);
       }
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.
