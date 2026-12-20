@@ -105,6 +105,9 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) { const g = grpOf.get(e.attackerId)!; gPips.set(g, (gPips.get(g) ?? 0) + e.damage); hitsLanded++; }
     });
     w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) strikesAt++; });
+    // (the no-idle measure) his landed hit on a pursuing member is an exchange going on, not an idle group
+    let hitOnThem = -9;
+    w.sim.events.on('hit', (e: B) => { if (e.attackerId === p.id && phIds.has(e.targetId) && e.damage > 0) hitOnThem = w.sim.time; });
     w.sim.events.on('enemyTelegraph', (e: B) => {
       if (!phIds.has(e.enemyId) || rng.next() < 0.2) return; // (it misses one tell in five)
       rolls.push(w.sim.time + Math.max(0.25 + rng.range(-0.04, 0.04), e.duration - 0.3 + rng.range(-0.05, 0.05)));
@@ -140,7 +143,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       // the no-idle measure (pursuit): an awake pursuing group that sees him starts something within 3 s
       const pur = awake.filter((q) => q.pursuingNow);
       if (pur.length) {
-        if (pur.some((q) => q.seq !== 'none')) lastStart = t;
+        if (pur.some((q) => q.seq !== 'none') || t - hitOnThem < 1 / 60 + 1e-9) lastStart = t;
         const seen = pur.some((q) => w.ctx().physics.lineOfSight({ x: q.pos.x, y: q.pos.y + 1.1, z: q.pos.z }, { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z }));
         if (!seen || !p.view?.().grounded) lastStart = t; // (only a STANDING player: hanging / clinging is the stated hiding place)
         if (t - lastStart > maxIdle) {
@@ -248,4 +251,5 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   console.log(`FOREST PRESSURE while a group is awake: ${(strikesAt / Math.max(awakeTime, 1e-9) * 60).toFixed(1)} strike starts / min · ${(hitsLanded / Math.max(strikesAt, 1)).toFixed(2)} hits landed per strike start · awake ${awakeTime.toFixed(0)} s`);
   expect(stuckRuns).toBe(0);
   if (!ON) expect(finished).toBeGreaterThanOrEqual(Math.ceil(N * 0.9));
+  if (ON) expect(maxIdle).toBeLessThanOrEqual(3.0); // (an awake pursuing group starts something within 3 s of a STANDING player in its sight)
 }, 0);
