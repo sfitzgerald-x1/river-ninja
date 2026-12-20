@@ -11,6 +11,7 @@ import { WalkingPaths } from './paths';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
+import { dragonSeal } from './empress';
 import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -106,6 +107,12 @@ export class InkWorldRenderer implements WorldRenderer {
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
+    const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
+    if(court) {
+      wash.defines.DRAGON_COURT=1;
+      wash.uniforms.courtCentre={value:new T.Vector3((court.min.x+court.max.x)/2,court.min.y+1,court.min.z+15)};
+      wash.uniforms.courtSeal={value:dragonSeal()};
+    }
     const rear=rearValley(level);
     if(rear) {
       wash.defines.REAR_VALLEY=1;
@@ -198,7 +205,9 @@ export class InkWorldRenderer implements WorldRenderer {
       }, true);
     }
     if(pathMap) for(const stone of paths.stones(level,terrain)) batch(stone.pos,f=>f.decor(stone,terrain),true);
+    const paved=(p:Vec3)=>court && p.x>court.min.x && p.x<court.max.x && p.z>court.min.z && p.z<court.min.z+30;
     for (const d of level.decor) {
+      if(d.kind==='rock' && !d.tag && paved(d.pos)) continue;
       if (bellMarker(d) || villageDecor(d) || (pathMap && d.kind==='rock' && d.tag==='path-edge')) continue;
       if (d.kind==='blossom' && d.scale>=1.65) {
         const stem=walls.find(s=>upright(s) && Math.abs((s.box.min.x+s.box.max.x)/2-d.pos.x)<.002 &&
@@ -236,7 +245,8 @@ export class InkWorldRenderer implements WorldRenderer {
     },true);
     // Share the exact placement pass between the rice mesh and fallback grass.
     const crop=plantRice(level,plots);
-    this.grove = new Grove(level, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
+    const planted=court?{...level,decor:level.decor.filter(d=>d.kind!=='grass'||d.tag||!paved(d.pos))}:level;
+    this.grove = new Grove(planted, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
     // All planted trunks have root paint. The two ancient cherries already
     // have longer strokes from Forms.cherry; don't double-paint their soil.
     for(const stem of this.grove.stems) if(stem.collidable && !stem.bamboo &&
@@ -286,6 +296,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     forms.dressForest(walls,level.paths);
     forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
+    forms.palaceCrowned=walls.some(s=>s.tag==='palace-crown');
     forms.sunkenCourt=walls.some(s=>s.tag==='ronin-terrace');
     // The instanced village bypasses Forms. Its roof courses already reach
     // over the porches; include the tile lip but not the exposed deck.
