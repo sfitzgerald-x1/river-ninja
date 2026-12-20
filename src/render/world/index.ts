@@ -10,6 +10,7 @@ import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { cemetery, cemeterySolids } from './cemetery';
 import { WalkingPaths } from './paths';
+import { caneBarrier } from './forestLoop';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
@@ -29,6 +30,7 @@ import { Grove, upright } from './grove';
 import { trunkBaseRadius } from '../../world/trunks';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
+import { farGround } from './ground';
 import { mapleLeaves } from './leaves';
 import { tollBanks, tollCrossing } from './toll';
 import { fordShingle, litter, verge } from './verge';
@@ -91,6 +93,7 @@ export class InkWorldRenderer implements WorldRenderer {
     sun.shadow.bias = -.00036; sun.shadow.normalBias = .039;
     const field = inkField(b.seed);
     this.sky = skydome(b);
+    for(const ridge of farGround(level,field)) this.root.add(ridge);
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
     this.renderer=renderer;
     const terrain = new Heightfield(level.terrain);
@@ -209,6 +212,10 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(lamps);
     }
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {
+      if(s.tag==='forest-palisade') {
+        batch(s.box.min,f=>f.litter(caneBarrier(s),true));
+        continue;
+      }
       batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);
