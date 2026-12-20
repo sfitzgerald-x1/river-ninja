@@ -84,7 +84,7 @@ describe('the local leaderboard on the victory screen', () => {
   });
 
   it('a landscape phone (844×390) and other small screens: the board rows never print under 10 px, all above the pills', () => {
-    for (const [w, h] of [[844, 390], [960, 540], [640, 360], [390, 844], [320, 568], [1280, 720]] as const) {
+    for (const [w, h] of [[844, 390], [960, 540], [640, 360], [640, 280], [568, 260], [390, 844], [320, 568], [1280, 720]] as const) {
       for (const [mine, board, rank] of [
         [entry(1950.73, 63, 3, 0), others, null],
         [entry(1420.18, 57, 1, 0), [...others.slice(0, 3), entry(1420.18, 57, 1, 0), ...others.slice(3, 9)], 4],
@@ -92,7 +92,7 @@ describe('the local leaderboard on the victory screen', () => {
         const { c, texts } = paper();
         results(c, w, h, victory(mine, [...board], rank), Infinity, 0, w < 460);
         const rows = texts.filter(t => /^\d+:\d\d\.\d$/.test(t.s));
-        expect(rows.length).toBeGreaterThanOrEqual(5);
+        expect(rows.length).toBeGreaterThanOrEqual(1); // at the least, this run's own line
         for (const t of rows) expect(17 * t.k, `${w}×${h} ${t.s}`).toBeGreaterThanOrEqual(10);
         for (const t of texts) if (!t.s.includes('lay again')) expect(t.y, `${w}×${h} ${t.s}`).toBeLessThan(pillTop(h));
         // This run is always on screen: in its row, or on its own line.
@@ -107,6 +107,23 @@ describe('the local leaderboard on the victory screen', () => {
     results(c, 320, 568, victory(mine, board, 9), Infinity, 0, true);
     const s = texts.map(t => t.s);
     expect(s).toContain(clearTime(mine.time)); expect(s).toContain('9'); expect(s).not.toContain('this run');
+  });
+
+  it('on the smallest screens the compact board drops rows, never the 10 px floor, and always keeps this run', () => {
+    for (const [w, h] of [[640, 280], [568, 260]] as const) {
+      for (const rank of [null, 1, 7] as const) {
+        const mine = entry(rank === 1 ? 1200.5 : rank === 7 ? 1650.0 : 1950.73, 63, 3, 0);
+        const board = rank === null ? others : rank === 1 ? [mine, ...others.slice(0, 9)] : [...others.slice(0, 6), mine, ...others.slice(6, 9)];
+        const { c, texts } = paper();
+        results(c, w, h, victory(mine, board, rank), Infinity, 0, true);
+        const rows = texts.filter(t => /^\d+:\d\d\.\d$/.test(t.s));
+        for (const t of rows) expect(17 * t.k, `${w}×${h} rank ${rank}`).toBeGreaterThanOrEqual(10);
+        expect(texts.some(t => t.s === clearTime(mine.time)), `${w}×${h} rank ${rank}: this run`).toBe(true);
+        const s = texts.map(t => t.s);
+        if (rank === null) expect(s).toContain('this run');
+        if (rank === 1) expect(s).toContain('New best');
+      }
+    }
   });
 
   it('a chapter finish (no board from the game) draws no board', () => {

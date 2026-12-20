@@ -402,7 +402,7 @@ const ROW_FONT = `bold 17px ${type}`, HEAD_FONT = `italic 14px ${type}`, BOARD_T
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** The board's height (design px) for `rows` entries, with this run's own line beneath when `extra`. */
 export function boardHeight(rows: number, extra: boolean) { return 58 + rows * ROW_H + (extra ? 34 : 0); }
-/** Its rows' text is never drawn smaller than this (CSS px); the compact board shows this many rows. */
+/** Its rows' text is never drawn smaller than this (CSS px); the compact board shows at most this many rows. */
 export const MIN_ROW_PX = 10, COMPACT_ROWS = 5;
 const ROW_PX = 17, MIN_CARD = 0.42;
 /** Whether this run needs its own line beneath `rows` shown entries (unranked, or placed below them). */
@@ -414,8 +414,11 @@ export function boardLayout(w: number, room: number, tall: number, cardScale: nu
   const tryRows = (rows: number) => {
     const h = boardHeight(rows, extraLine(run, rows));
     if (side) {
-      const s = Math.min(1.55, (w * 0.36) / BOARD_W, (room - 20) / h);
-      return { rows, h, s, cardScale, ok: s >= minS };
+      // Its column: 36 % of the width, or up to half when that's what keeps the rows readable (the card, centred at 31 %
+      // and at most 60 % wide, still clears it).
+      const tall = (room - 20) / h, s = Math.min(1.55, (w * 0.36) / BOARD_W, tall);
+      return { rows, h, s: s >= minS ? s : Math.min(1.55, (w * 0.5) / BOARD_W, tall), cardScale,
+        ok: Math.min(1.55, (w * 0.5) / BOARD_W, tall) >= minS };
     }
     // Stacked: one scale for both when the rows read at it; else the board keeps readable rows and the card gives way.
     const shared = Math.min(cardScale, room / (tall + 12 + h));
@@ -423,8 +426,12 @@ export function boardLayout(w: number, room: number, tall: number, cardScale: nu
     const s = Math.min(minS, (w - 16) / BOARD_W), card = Math.min(cardScale, (room - s * h) / (tall + 12));
     return { rows, h, s, cardScale: card, ok: card >= MIN_CARD && s >= minS };
   };
-  const all = Math.min(entries, BOARD_ROWS), full = tryRows(all);
-  return full.ok || all <= COMPACT_ROWS ? full : tryRows(COMPACT_ROWS);
+  // All the rows when they read; else the compact board, five rows and fewer until they do — down to this run's own
+  // line alone (with its rank, or "this run").
+  const all = Math.min(entries, BOARD_ROWS);
+  let best = tryRows(all);
+  for (let rows = Math.min(all - 1, COMPACT_ROWS); rows >= 0 && !best.ok; rows--) best = tryRows(rows);
+  return best;
 }
 /** A clear time as m:ss.s. */
 export function clearTime(seconds: number) {
