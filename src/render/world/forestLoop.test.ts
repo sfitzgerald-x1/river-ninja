@@ -2,6 +2,8 @@ import * as T from 'three';
 import { expect, it } from 'vitest';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world';
+import { LEG4_LOOP_SHELF } from '../../world/relief';
+import { Grove } from './grove';
 import { caneBarrier, loopGrove } from './forestLoop';
 import { WalkingPaths, trail } from './paths';
 
@@ -46,15 +48,25 @@ it('packs every forest lip and both faces in bamboo and leaves the new road clea
   expect(Math.min(...route.map(p=>pigment(p.x,p.z)))).toBeGreaterThan(110);
   for(const s of palisade) expect(pigment(s.box.min.x+.5,s.box.min.z+.3)).toBe(0);
   map.dispose();
-  let shelf=0;
   const screens:T.Vector3[]=[];
   loopGrove(level,hf,paths,(kind,p)=>{
-    if(kind==='bamboo') { shelf++; expect(paths.overlaps(p.x,p.z,1)).toBe(false); }
+    if(kind==='bamboo') expect(paths.overlaps(p.x,p.z,1)).toBe(false);
     if(kind==='thicket') screens.push(new T.Vector3().copy(p));
   });
-  expect(shelf).toBeGreaterThan(24);
+  // F4 brings its own canes. Count the resulting grove, not just gap
+  // fillers. Preserve the original 41 stems and check for bare patches.
+  const {x0,x1,z0,z1}=LEG4_LOOP_SHELF;
+  const grove=new Grove(level,paths);
+  const shelf=grove.stems.filter(s=>s.bamboo).map(s=>s.box.getCenter(new T.Vector3()))
+    .filter(p=>p.x>=x0 && p.x<=x1 && p.z>=z0 && p.z<=z1);
+  for(const m of grove.meshes) {m.dispose();m.geometry.dispose();(m.material as T.Material).dispose();}
+  expect(shelf.length).toBeGreaterThanOrEqual(41);
+  for(let x=x0;x<=x1;x++) for(let z=z0;z<=z1;z++) {
+    if(hf.normal(x,z).y<.88 || paths.overlaps(x,z,1.15)) continue;
+    expect(shelf.some(p=>Math.hypot(p.x-x,p.z-z)<3),`bare shelf at ${x},${z}`).toBe(true);
+  }
   const hides=level.spawns.enemies.filter(e=>e.leg===4 && e.ambush && e.ambush.at.x<0 && e.ambush.at.z>607);
   expect(hides.length).toBeGreaterThanOrEqual(9);
   for(const e of hides) expect(screens.some(p=>p.distanceTo(e.pos)<1.2)).toBe(true);
-  console.log({triangles,probes,route:route.length,shelf,screens:screens.length});
+  console.log({triangles,probes,route:route.length,shelf:shelf.length,screens:screens.length});
 },30_000);
