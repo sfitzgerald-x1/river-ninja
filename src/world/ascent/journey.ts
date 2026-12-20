@@ -81,7 +81,10 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
       lv.paths = [
         ...(lv.paths ?? []),
         ...LEG2_ROAD.filter((p) => !p.stairs || p.id !== 'spur').map((p) => ({ id: p.id, leg: 2 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
-        ...LEG3_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 3 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
+        // (a route path a leg already draws ITSELF AS EARTH is not drawn twice — the journey coder's gate-path pick: leg 3
+        // draws its own 'thousand-gates' earth bed, centred on the back gate; the layout's route and its grade are unchanged.
+        // Same id AND surface: leg 3's 'stream-bridge' is the bridge's boards, and the route's earth approaches stay)
+        ...LEG3_ROAD.filter((p) => !p.stairs && !lv.paths?.some((q) => q.id === p.id && q.surface === 'earth')).map((p) => ({ id: p.id, leg: 3 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
         ...LEG4_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 4 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
       ];
       // NOTHING SPAWNS BEYOND the closed court (the lead's condition ii): leg 3's squads wait for the Empress's arena
