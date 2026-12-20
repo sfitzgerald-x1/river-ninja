@@ -101,13 +101,15 @@ export const METEOR = {
   warn: 1.0, // s from the mark to the impact (her cast pose held the same second)
   every: 3.0, // s after an impact before the next while he stays up
   minRise: 0.5, // m above her court's floor: a top
-  half: 2.0, // m: the mark is the top's footprint clipped to a square this far round him (a long wall top is not marked whole)
+  long: 6, // m: a top longer than this along an axis (a wall top) is marked only along a stretch round him, not whole
+  chase: MOVE.sprintSpeed * 1.0 + 0.5, // m each way along a long top: what he covers at a sprint in the warning, plus his body
   blastUp: 2.0, // m above the top the blast reaches
   damage: EMPRESS.fan.damage as number, // pips (her fire bolt's)
   knock: 9, // m/s off the top, toward her court's centre
   lift: 3, // m/s up, so the knock clears the top's edge
   walls: 2.0, // m: a top counts inside her walls this far outside her courtyard (the band to her walls; her wall tops)
-  burn: 3.0, // s the struck top burns (the shared enemy fire tick: a pip a second after FIRE.graceFirst)
+  burn: 3.0, // s the struck footprint burns (exactly the marked box: a pip a second after `burnGrace`)
+  burnGrace: 0.5, // s on the burning footprint before its first tick
 };
 export const resetTune = (): void => void Object.assign(TUNE, TUNE0);
 
@@ -238,6 +240,9 @@ export class EmpressActor implements BossActor {
   /** METEOR: the pending strike (the mark is drawn from its cast to `impactAt`). */
   private meteor: { box: Box3; a: Vec3; impactAt: number } | null = null;
   private nextMeteorAt = -Infinity;
+  /** METEOR: the struck footprint while it burns, and each body's time on it. */
+  private burningTop: { box: Box3; until: number } | null = null;
+  private readonly burnOn = new Map<number, { next: number }>();
 
   private act: Act = 'dormant';
   private actT = 0;
@@ -559,6 +564,8 @@ export class EmpressActor implements BossActor {
     this.meteor = null;
     this.campT = 0;
     this.perchTop = null;
+    this.burningTop = null;
+    this.burnOn.clear();
     for (const k of [...this.lands.keys()]) this.unland(k);
     for (const p of this.boltProj.values()) if (p.alive()) p.cut?.();
     this.boltProj.clear();
@@ -1997,20 +2004,38 @@ export class EmpressActor implements BossActor {
 
   // ---------------------------------------------------------------- the meteor
   /** METEOR: the static top he stands on (grounded on it), ≥ minRise over her floor, inside her walls; else null. */
+  /** METEOR: does `a`'s footprint rest on (overlap) `box` in plan, with its feet at the box's top (± tolerance)? */
+  private standsOn(a: Actor, box: Box3, top: number, below = 0.12, above = 0.12): boolean {
+    const b = a.bounds();
+    if (b.max.x <= box.min.x || b.min.x >= box.max.x || b.max.z <= box.min.z || b.min.z >= box.max.z) return false;
+    return b.min.y >= top - below && b.min.y <= top + above;
+  }
+  /** METEOR: the static top he stands on — any part of his footprint resting on it — ≥ minRise over her floor, inside her
+   *  walls; else null. (The mark, the blast and the burn use the same footprint test.) */
   private playerTop(ctx: SimContext): { box: Box3; top: number } | null {
     const p = ctx.player;
     if (!p || !p.alive() || !this.engaged) return null;
     const floorY = this.court.min.y + 0.5;
-    if (p.pos.y - floorY < METEOR.minRise) return null;
+    const feetY = p.bounds().min.y;
+    if (feetY - floorY < METEOR.minRise) return null;
     // inside her walls: her fort's sealInside if set, else her courtyard, grown by the band to her walls (2 m)
     const fb = this.fortSeal ?? this.court;
     if (p.pos.x < fb.min.x - METEOR.walls || p.pos.x > fb.max.x + METEOR.walls || p.pos.z < fb.min.z - METEOR.walls || p.pos.z > fb.max.z + METEOR.walls) return null;
+    const pb = p.bounds();
+    let best: { box: Box3; top: number } | null = null;
+    let bestArea = 0;
     for (const s of ctx.level.solids) {
       const b = s.box;
-      if (Math.abs(b.max.y - p.pos.y) > 0.12 || p.pos.x < b.min.x || p.pos.x > b.max.x || p.pos.z < b.min.z || p.pos.z > b.max.z) continue;
-      return { box: b, top: b.max.y };
+      if (Math.abs(b.max.y - feetY) > 0.12) continue;
+      const ox = Math.min(b.max.x, pb.max.x) - Math.max(b.min.x, pb.min.x);
+      const oz = Math.min(b.max.z, pb.max.z) - Math.max(b.min.z, pb.min.z);
+      if (ox <= 0 || oz <= 0) continue;
+      if (ox * oz > bestArea) {
+        bestArea = ox * oz;
+        best = { box: b, top: b.max.y };
+      }
     }
-    return null;
+    return best;
   }
   private perchStep(ctx: SimContext): void {
     this.perchTop = this.engaged && !this.dead ? this.playerTop(ctx) : null;
@@ -2019,6 +2044,7 @@ export class EmpressActor implements BossActor {
   }
   private meteorStep(ctx: SimContext): void {
     if (this.meteor && ctx.time >= this.meteor.impactAt - 1e-9) this.meteorImpact(ctx);
+    this.burnStep(ctx);
     const P = ctx.player;
     if (!this.perchTop || this.meteor || !P || !this.engaged || this.dead) return;
     if (this.campT < METEOR.camp - 1e-9 || ctx.time < this.nextMeteorAt - 1e-9) return;
@@ -2026,11 +2052,17 @@ export class EmpressActor implements BossActor {
     // the mark: the top's footprint (clipped to a square round him on a long top) at its surface
     const b = this.perchTop.box;
     const y = this.perchTop.top;
-    const box: Box3 = { min: { x: Math.max(b.min.x, P.pos.x - METEOR.half), y, z: Math.max(b.min.z, P.pos.z - METEOR.half) }, max: { x: Math.min(b.max.x, P.pos.x + METEOR.half), y, z: Math.min(b.max.z, P.pos.z + METEOR.half) } };
+    // the WHOLE top; on a long top (a wall top) a stretch along it he cannot sprint out of in the warning
+    const lx = b.max.x - b.min.x > METEOR.long;
+    const lz = b.max.z - b.min.z > METEOR.long;
+    const box: Box3 = {
+      min: { x: lx ? Math.max(b.min.x, P.pos.x - METEOR.chase) : b.min.x, y, z: lz ? Math.max(b.min.z, P.pos.z - METEOR.chase) : b.min.z },
+      max: { x: lx ? Math.min(b.max.x, P.pos.x + METEOR.chase) : b.max.x, y, z: lz ? Math.min(b.max.z, P.pos.z + METEOR.chase) : b.max.z },
+    };
     const a = { x: (box.min.x + box.max.x) / 2, y, z: (box.min.z + box.max.z) / 2 };
     this.meteor = { box, a, impactAt: ctx.time + METEOR.warn };
     this.stats.meteors++;
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time });
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn });
   }
   private meteorImpact(ctx: SimContext): void {
     const m = this.meteor!;
@@ -2039,10 +2071,9 @@ export class EmpressActor implements BossActor {
     const c = { x: (this.court.min.x + this.court.max.x) / 2, z: (this.court.min.z + this.court.max.z) / 2 };
     for (const a of [...ctx.actors]) {
       if (a.faction === 'enemy' || !a.alive()) continue;
+      if (!this.standsOn(a, m.box, m.a.y, 0.2, METEOR.blastUp)) continue;
       const bb = a.bounds();
       const feet = { x: (bb.min.x + bb.max.x) / 2, y: bb.min.y, z: (bb.min.z + bb.max.z) / 2 };
-      if (feet.x < m.box.min.x || feet.x > m.box.max.x || feet.z < m.box.min.z || feet.z > m.box.max.z) continue;
-      if (feet.y < m.a.y - 0.2 || feet.y > m.a.y + METEOR.blastUp) continue;
       // knocked off toward her court's centre: the blow comes from the far side
       const dx = c.x - feet.x;
       const dz = c.z - feet.z;
@@ -2051,11 +2082,32 @@ export class EmpressActor implements BossActor {
       const r = deliverHit(ctx, a, makeHit(this, a, { kind: 'enemyFire', damage: METEOR.damage, knockback: METEOR.knock, lift: METEOR.lift, from, pos: { ...feet } }));
       if (r.applied) this.stats.meteorHits++;
     }
-    // the struck top burns (its surface: a patch at its height covering the mark; nothing below it)
-    if (this.fire) {
-      const r = Math.hypot(m.box.max.x - m.box.min.x, m.box.max.z - m.box.min.z) / 2;
-      const id = this.fire.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { ...m.a }, radius: Math.max(0.5, r), duration: METEOR.burn, hitKind: 'enemyFire', admit: this.admitBurn });
-      if (id !== null) this.myPatches.add(id);
+    // the struck footprint burns — exactly the marked box at its height, nothing else (not a disc: a disc reached a second
+    // ledge beside it); her own ticks, not a fire-field patch
+    this.burningTop = { box: m.box, until: ctx.time + METEOR.burn };
+    this.burnOn.clear();
+  }
+  private burnStep(ctx: SimContext): void {
+    const bt = this.burningTop;
+    if (!bt) return;
+    if (ctx.time >= bt.until - 1e-9) {
+      this.burningTop = null;
+      this.burnOn.clear();
+      return;
+    }
+    for (const a of [...ctx.actors]) {
+      if (a.faction === 'enemy' || !a.alive()) continue;
+      if (!this.standsOn(a, bt.box, bt.box.max.y)) {
+        this.burnOn.delete(a.id);
+        continue;
+      }
+      let st = this.burnOn.get(a.id);
+      if (!st) this.burnOn.set(a.id, (st = { next: ctx.time + METEOR.burnGrace }));
+      if (ctx.time < st.next - 1e-9) continue;
+      if (!this.admitBurn(ctx, a)) continue; // her one admission rule (no two hits on him within 0.25 s): retried next step
+      st.next = ctx.time + 1.0;
+      const bb = a.bounds();
+      deliverHit(ctx, a, makeHit(this, a, { kind: 'enemyFire', damage: 1, knockback: 0, pos: { x: (bb.min.x + bb.max.x) / 2, y: bb.min.y, z: (bb.min.z + bb.max.z) / 2 } }));
     }
   }
   /** METEOR (tests / bench): the pending mark, the camp timer. */

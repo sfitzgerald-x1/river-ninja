@@ -77,10 +77,9 @@ describe('THE METEOR: her answer to a player camping on a top inside her walls',
       expect(inBox({ min: { x: top.x0, y: 0, z: top.z0 }, max: { x: top.x1, y: 0, z: top.z1 } }, p) && p.y > top.y - 0.3, 'off the top').toBe(false);
       const c = E.courtRect;
       expect(p.x >= c.x0 && p.x <= c.x1 && p.z >= c.z0 && p.z <= c.z1, `on her court's floor (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBe(true);
-      // the top burns — unless water lies under it in plan (her channel runs under the dais today; fire never lights on
-      // water, a plan-only test in the shared fire field; the channel is being removed from her court)
-      const wet = w.sim.physics.waterAt(m.x, m.z);
-      if (!(wet && wet.depth > 0.05)) expect(zones.some((z) => Math.abs(z.pos.y - top.y) < 0.05), 'the top burns').toBe(true);
+      // the struck footprint burns: exactly the marked box (her own burn, not a fire-field disc)
+      void zones;
+      expect(zones.filter((z) => Math.abs(z.pos.y - top.y) < 0.05).length, 'no fire-field patch on the top: the burn is her own box').toBe(0);
     });
 
   it('a walk off the top inside the second takes no damage; a roll off too', { timeout: 120_000 }, () => {
@@ -166,7 +165,7 @@ describe('THE METEOR on her wall tops (0.5 m wide, +3 m)', () => {
     ['her west wall', -36.75, 232],
     ['her south wall', -15, 216.25],
   ] as const)
-    it(`${name}: a player standing on it is marked (the mark clipped to ±${METEOR.half} m round him) and knocked into her court`, { timeout: 120_000 }, () => {
+    it(`${name}: a player standing on it is marked (along it, ±${METEOR.chase.toFixed(1)} m round him: more than a sprint covers in the warning) and knocked into her court`, { timeout: 120_000 }, () => {
       // engaged with him in her court (a wall top lies outside her courtyard, inside her leash's margin), then up on the wall
       const { w, E, tells, hits } = rig(x < -30 ? -33.5 : -15, x < -30 ? 232 : 220);
       w.run(0.2);
@@ -176,12 +175,102 @@ describe('THE METEOR on her wall tops (0.5 m wide, +3 m)', () => {
       const stood = Math.abs(w.player.pos.y - 33.0) < 0.1;
       if (!stood) return; // (he cannot stand on it: nothing to mark — named in the report)
       expect(tells.length).toBe(1);
-      expect(tells[0].box.max.x - tells[0].box.min.x).toBeLessThanOrEqual(2 * METEOR.half + 1e-6);
-      expect(tells[0].box.max.z - tells[0].box.min.z).toBeLessThanOrEqual(2 * METEOR.half + 1e-6);
+      expect(Math.max(tells[0].box.max.x - tells[0].box.min.x, tells[0].box.max.z - tells[0].box.min.z)).toBeLessThanOrEqual(2 * METEOR.chase + 1e-6);
       w.run(METEOR.warn + 1.8);
       expect(hits.filter((h) => h.by === E.id).length).toBeGreaterThanOrEqual(1);
       const c = E.courtRect;
       const p = w.player.pos;
       expect(p.x >= c.x0 - 1.6 && p.x <= c.x1 + 1.6 && p.z >= c.z0 - 1.6 && p.z <= c.z1 + 1.6, `inside her walls (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBe(true);
     });
+});
+
+describe('THE METEOR geometry (the reviewer\'s cases)', () => {
+  it("the reviewer's west plinth case: him at (−34.25, 34.201, 224.15), near one end — the WHOLE plinth is marked (z 224 … 227.5)", { timeout: 120_000 }, () => {
+    const { w, tells } = rig(-34.25, 224.15, 34.201);
+    for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
+    expect(tells.length).toBe(1);
+    expect(tells[0].box.min.z).toBeCloseTo(224, 3);
+    expect(tells[0].box.max.z).toBeCloseTo(227.5, 3);
+    expect(tells[0].box.min.x).toBeCloseTo(-35.5, 3);
+    expect(tells[0].box.max.x).toBeCloseTo(-33, 3);
+  });
+
+  it('a sprint along her wall top from the mark\'s first tick (real input): struck, or off the wall — never clear on the wall', { timeout: 120_000 }, () => {
+    const { w, E, tells, hits } = rig(-33.5, 232);
+    w.run(0.2);
+    Object.assign(w.player.pos, { x: -36.75, y: 33.0, z: 228 });
+    w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+    for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
+    if (Math.abs(w.player.pos.y - 33) > 0.1) return; // (he could not stand on the wall top)
+    expect(tells.length).toBe(1);
+    const t = tells[0];
+    // sprint along the wall (+z) from the first tick of the mark
+    while (w.sim.time < t.startTime + t.duration + 0.05) w.step(scriptedInput(['forward', 'sprint'] as never, [], [], 0));
+    const struck = hits.some((h) => h.by === E.id && Math.abs(h.t - (t.startTime + t.duration)) < 0.05);
+    const onWallClear = Math.abs(w.player.pos.y - 33) < 0.15 && !inBox(t.box, w.player.pos);
+    console.log(`[meteor] wall sprint: struck ${struck}, at (${w.player.pos.x.toFixed(2)}, ${w.player.pos.y.toFixed(2)}, ${w.player.pos.z.toFixed(2)}), mark z ${t.box.min.z.toFixed(2)}…${t.box.max.z.toFixed(2)}`);
+    expect(struck || !onWallClear).toBe(true);
+  });
+
+  it("the reviewer's two-ledge fixture: he moves before impact onto a separate same-height ledge outside the mark — no blast, no burn, ever", { timeout: 120_000 }, () => {
+    const L = level();
+    // a same-height ledge 1 m east of the west plinth (x −32 … −31, z 224 … 227.5, top 34.2)
+    L.solids = [...L.solids, { id: 990_100, box: { min: { x: -32, y: 29.4, z: 224 }, max: { x: -31, y: 34.2, z: 227.5 } }, material: 'stone', tag: 'test-ledge' }];
+    const w = court({ level: L, gates: true, playerAt: { x: -34.25, y: 34.2, z: 225.75 }, playerYaw: 0 });
+    const tells: { box: Box3; startTime: number; duration: number }[] = [];
+    const hits: { t: number; by: number }[] = [];
+    w.sim.events.on('groundTell', (e) => e.kind === 'meteor' && tells.push({ box: e.box!, startTime: e.startTime ?? w.sim.time, duration: e.duration }));
+    w.sim.events.on('hit', (e) => e.targetId === w.player.id && hits.push({ t: w.sim.time, by: e.attackerId }));
+    w.run(0.05);
+    w.empress.notice(w.ctx(), { ...w.player.pos }, 'sight');
+    for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
+    expect(tells.length).toBe(1);
+    Object.assign(w.player.pos, { x: -31.5, y: 34.2, z: 225.75 }); // onto the other ledge before impact
+    w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+    const impact = tells[0].startTime + tells[0].duration;
+    while (w.sim.time < impact + METEOR.burn + 0.5) {
+      w.step(scriptedInput([], [], [], 0));
+      if (tells.length > 1) break; // (a fresh mark on the new ledge is its own fight)
+    }
+    const hersAfter = hits.filter((h) => h.by === w.empress.id && h.t >= impact - 0.02 && (tells.length < 2 || h.t < tells[1].startTime + tells[1].duration - 0.02));
+    expect(hersAfter.length, 'nothing of the struck box on the other ledge').toBe(0);
+  });
+
+  it('stepping onto the burning top AFTER the impact: no tick for 0.5 s, then a pip a second; knocked off, he is not ticked on the way down', { timeout: 120_000 }, () => {
+    const top = TOPS[1];
+    const { w, E, tells, hits } = rig(mid(top).x, mid(top).z, top.y);
+    for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
+    const t = tells[0];
+    const impact = t.startTime + t.duration;
+    while (w.sim.time < impact + 0.02) w.step(scriptedInput([], [], [], 0));
+    // knocked off: the next 1.0 s of his fall and landing — no burn tick (he is off the box)
+    const t1 = w.sim.time;
+    w.run(1.0);
+    expect(hits.filter((h) => h.by === E.id && h.t > t1).length, 'no tick on the way down').toBe(0);
+    // back onto the burning top (placed), and stand
+    Object.assign(w.player.pos, { x: mid(top).x, y: top.y, z: mid(top).z });
+    w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+    (E as unknown as { prevPlayerPos: unknown }).prevPlayerPos = { ...w.player.pos }; // (placed: not a respawn jump)
+    const on = w.sim.time;
+    while (w.sim.time < impact + METEOR.burn - 0.02) w.step(scriptedInput([], [], [], 0));
+    const ticks = hits.filter((h) => h.by === E.id && h.t > on + 1e-6);
+    if (impact + METEOR.burn - on > METEOR.burnGrace + 0.05) {
+      expect(ticks.length, 'ticks after the grace').toBeGreaterThanOrEqual(1);
+      expect(ticks[0].t - on, 'the first tick after the 0.5 s grace').toBeGreaterThanOrEqual(METEOR.burnGrace - 1e-6);
+    }
+  });
+
+  it('a body resting on a plinth by its EDGE (centre off it, footprint on it) is marked and struck — the same footprint test for both', { timeout: 120_000 }, () => {
+    const top = TOPS[1];
+    // centre 0.2 m outside the plinth's east face (x1 −33), his footprint (r ≈ 0.35) over the top
+    const { w, E, tells, hits } = rig(top.x1 + 0.2, mid(top).z, top.y);
+    w.step(scriptedInput([], [], [], 0));
+    const resting = Math.abs(w.player.pos.y - top.y) < 0.05;
+    for (let i = 0; i < 60 * 6 && !tells.length && Math.abs(w.player.pos.y - top.y) < 0.05; i++) w.step(scriptedInput([], [], [], 0));
+    console.log(`[meteor] edge: resting on the edge ${resting && Math.abs(w.player.pos.y - top.y) <= 0.05} at (${w.player.pos.x.toFixed(2)}, ${w.player.pos.y.toFixed(2)})`);
+    if (!resting || Math.abs(w.player.pos.y - top.y) > 0.05) return; // (the motor does not let him rest there: nothing to mark)
+    expect(tells.length, 'marked').toBe(1);
+    w.run(METEOR.warn + 0.05);
+    expect(hits.some((h) => h.by === E.id), 'struck').toBe(true);
+  });
 });
