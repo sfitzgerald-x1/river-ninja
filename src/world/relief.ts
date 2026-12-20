@@ -8732,14 +8732,17 @@ export function applySpawnValley(b: LevelBuilder, info: ReliefInfo): number {
       const wob = valueNoise(x / 11, z / 13, 7713);
       const rise = Math.max(0, d - 7) * (0.62 + 0.35 * u) * (0.8 + 0.45 * spur) + 6 * wob * Math.min(1, Math.max(0, d - 7) / 12);
       let h = R.floor - 2 * u + rise + 26 * u * u * smoothstep(10, 40, d);
-      const nearGate = 1 - smoothstep(0, 8, R.z1 - z + 2);
+      // (full height for the first 8 m behind the gate line, tapering out by 14 m)
+      const nearGate = 1 - smoothstep(8, 14, R.z1 - z);
       // (behind the palisade sections and beyond them the ground stays high near the gate line — only the gatehouse's
-      // own span, x 56 … 72, whose top nobody reaches, opens onto the low floor)
+      // doors and the river's arch, x 58 … 72, whose tops nobody reaches, open onto the low floor)
       // (a spur stepping down to the gate: rising away from its span, uneven — never a level top)
-      const off = x < 56 ? 56 - x : x - 72;
-      if (x < 56 || x > 72) h = Math.max(h, (22.1 + 6 + 1.1 * off + 5 * valueNoise(x / 6, z / 5, 7717)) * nearGate + h * (1 - nearGate));
+      const off = x < 58 ? 58 - x : x - 72;
+      if (x < 58 || x > 72) h = Math.max(h, (22.1 + 6 + 1.1 * off + 5 * (valueNoise(x / 6, z / 5, 7717) * 0.5 + 0.5)) * nearGate + h * (1 - nearGate));
       // (the floor falls to the river's bank: 3 m over its bed at its edge, the slope rising from there)
-      if (dr <= 14) h = Math.min(h, 3 + Math.max(0, dr - R.river.half) * 0.9 + 8 * u);
+      // (… only behind the gatehouse's doors and the river's own arch, x 58 … 72: behind the palisades and the west
+      // gatepost the spur stands)
+      if (dr <= 14 && x >= 58 && x <= 72) h = Math.min(h, 3 + Math.max(0, dr - R.river.half) * 0.9 + 8 * u);
       // blend into the map's own ground far to each side (beyond 70 m off the axis), and never above it there
       const w = 1 - smoothstep(60, 80, d);
       h = old + (Math.min(h, 95) - old) * w;
