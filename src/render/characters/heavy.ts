@@ -24,18 +24,19 @@ const closed: Key = [-0.22, -0.218, 0.465, 1.267, 0.735, -0.117, 0.12, 0, 0.055]
 const broken: Key = [-0.234, -0.384, 0.45, -0.69, -0.375, -0.42, 0.42, -0.092, 0.157];
 const opening: Key = [-0.249, -0.424, 0.395, -1.101, -0.45, -0.26, 0.3, 0.02, 0.107];
 const trailing: Key = [0.295, -0.405, 0.31, 2.22, -0.5, 1.13, 0.395, 0.094, 0.159];
+const slice: Key = [0.31, -0.39, 0.32, 1.65, -0.33, 0.95, 0.22, 0.012, 0.16];
 const collapse: Key = [-0.68, -0.215, -0.11, -1.04, -1.13, -0.43, -0.87, -0.255, 0.182];
 const highSweep: Key = [-0.46, 0.117, 0.195, -2.22, 0.435, -1.37, 0.143, -0.15, 0.067];
 const loaded: Record<Strike, Key> = {
   slam: [0, 0.49, 0.38, 0, 2.16, 0.06, -0.24, -0.088, 0.01],
   sweep: [-0.345, -0.31, 0.33, -2.27, -0.06, -1.01, 0.21, -0.095, 0.139],
-  thrust: [-0.408, -0.087, 0.205, 0.13, -0.038, -0.86, 0.235, -0.302, 0.293],
+  thrust: [-0.41, -0.21, 0.34, -1.79, 0.18, -0.88, 0.235, -0.19, 0.214],
   slash: [-0.3, 0.097, 0.34, -2.28, 0.53, -0.53, -0.049, -0.096, 0.071],
 };
 const finish: Record<Strike, Key> = {
   slam: [0, -0.414, 0.448, 0, -0.68, 0.025, 0.61, 0.187, 0.194],
   sweep: [0.34, -0.32, 0.36, 1.89, -0.15, 1.05, 0.28, 0.104, 0.135],
-  thrust: [-0.018, -0.126, 0.572, 0.005, -0.049, 0.25, 0.51, 0.197, 0.117],
+  thrust: [-0.36, -0.115, 0.355, -1.65, 0.27, -0.8, 0.32, 0.045, 0.134],
   // The tsuka comes first. Steel passes outside the right shoulder.
   slash: [-0.137, -0.021, 0.476, -2.68, -0.226, 0.35, 0.465, 0.379, 0.01],
 };
@@ -103,7 +104,8 @@ export class Heavy {
     const elapsed = animTime - this.rawTime;
     const newTick = entering || elapsed > 0 || animProgress !== this.rawProgress;
     if (entering) {
-      this.tickProgress = anim === 'sweep' || anim === 'slam' || anim === 'thrust' || anim === 'shove'
+      this.tickProgress = anim === 'attack' ? this.tickSeconds / 0.25
+        : anim === 'sweep' || anim === 'slam' || anim === 'thrust' || anim === 'shove'
         ? this.tickSeconds / activeSeconds[anim] : 0;
     } else if (newTick) {
       // Slow motion scales the simulation step, not the display cadence.
@@ -125,7 +127,8 @@ export class Heavy {
       // Capture once, including interrupted lunges and guard breaks. The same
       // key drives both elbow poles, both palm axes and the shoulder frame.
       this.priorRoll = this.roll;
-      for (let i = 0; i < this.frame.length; i++) this.source[i] = this.frame[i];
+      const key = a === 'attack' && this.prior === undefined ? finish.thrust : this.frame;
+      for (let i = 0; i < this.frame.length; i++) this.source[i] = key[i];
     }
     this.launch = this.release = 0;
     const neutral = a === 'idle' || a === 'walk' || a === 'run';
@@ -151,10 +154,32 @@ export class Heavy {
       if (pose === broken && a === 'stagger') this.frame[8] += 0.19 * t;
       return;
     }
+    if (a === 'attack') {
+      // Planted follow-through after a charge. Sweep past the target
+      // five ticks after landing, then let the trailing foot gather.
+      // Contact starts hit-stop. Never extrapolate the next full-speed
+      // tick until the scaled clock has advanced past the impact.
+      const seconds = v.animProgress <= 1 / 3 ? Math.min(5 * FIXED_DT, p * 0.25) : p * 0.25;
+      const t = smoothstep(0, 10 * FIXED_DT, seconds);
+      this.strike = 'sweep';
+      this.roll = -Math.PI / 2;
+      const through = Math.sin(t * Math.PI);
+      // A block can truncate the travelling pose. Turn from the hilt
+      // actually on screen. The hips lead, the fists cross the chest,
+      // and the arc reaches the edge of the 2.65 m wedge at its apex.
+      this.mix(this.source, slice, t);
+      this.frame[1] += 0.124 * through;
+      this.frame[2] += 0.231 * through;
+      this.frame[5] += 0.175 * through;
+      this.frame[6] += 0.24 * through;
+      this.frame[7] += 0.167 * through;
+      this.frame[8] -= 0.03 * through;
+      return;
+    }
     if (a === 'windup') {
       const k = v.telegraph;
       this.strike = k === 'sweep' || k === 'thrust' || k === 'slash' ? k : 'slam';
-    } else if (a === 'shove' || a === 'attack') this.strike = 'slash';
+    } else if (a === 'shove') this.strike = 'slash';
     else if (a === 'slam' || a === 'sweep' || a === 'thrust') this.strike = a;
     else {
       this.roll = 0;
@@ -174,7 +199,7 @@ export class Heavy {
     const tell = a === 'windup';
     // The ivory cutting edge is local +Y. Turn it right for the sweep
     // and down for the cleave, setting the edge during the load.
-    const edge = k === 'sweep' ? -Math.PI / 2 : k === 'slam' ? -Math.PI : 0;
+    const edge = k === 'sweep' || k === 'thrust' ? -Math.PI / 2 : k === 'slam' ? -Math.PI : 0;
     this.roll = tell ? this.priorRoll + (edge - this.priorRoll) * smoothstep(0, 0.52, p) : edge;
     const start = k === 'sweep' ? 0.92 : k === 'slash' ? 0.7 : k === 'thrust' ? 0.762 : 0.815;
     if (tell && p <= start) {
@@ -182,7 +207,7 @@ export class Heavy {
       // Level out before the sweep so that only its horizontal arc hits.
       const t = smoothstep(0, 0.52, p);
       this.mix(this.source, k === 'sweep' ? highSweep : loaded[k], t);
-      if (this.source[3] > 0 && (k === 'slash' || k === 'sweep'))
+      if (this.source[3] > 0 && (k === 'slash' || k === 'sweep' || k === 'thrust'))
         this.frame[4] += 0.94 * Math.sin(Math.PI * t);
       if (k === 'sweep') this.mix(this.frame, loaded[k], smoothstep(0.73, start, p));
       return;
