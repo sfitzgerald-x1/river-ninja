@@ -1063,6 +1063,10 @@ export interface GameEvents {
      *  target's feet; draw it no taller. Omitted: the existing vertical damage rules apply (the meteor's raised-top blast
      *  keeps its own rule above). */
     hurtHeight?: number };
+  /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
+   *  or the attack was refused at its release. Emitted at most once per tell and only before its `dangerStart` has
+   *  passed; VFX fades the warning out as harmless (no flash, nothing lit). `startTime` is that tell's own. */
+  groundTellCancel: { ownerId: number; startTime: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
     /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
