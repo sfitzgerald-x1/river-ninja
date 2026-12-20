@@ -1011,14 +1011,13 @@ export class InkVfx implements VfxSystem {
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
         slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface);
       }),
-      // A cancelled tell (her cast broken or refused in its windup, a called-off meteor): strictly before it can hurt, a
-      // fire warning fades out harmless (no flash, never lit) and a meteor is called off before its blast.
+      // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
+      // further lit rendering, even if it had started to light) and a meteor is called off.
       bus.on('groundTellCancel', e => {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
-        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t);
-        for (const m of this.meteors) {
-          if (m.active && m.owner === e.ownerId && m.tellId === e.tellId && !m.impacted && m.progress(t) < 1) m.active = false;
-        }
+        // Authoritative whenever it arrives (#409): never inferred from the tell's age.
+        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
+        for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
       }),
       bus.on('fireZone', e => {
         this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight);

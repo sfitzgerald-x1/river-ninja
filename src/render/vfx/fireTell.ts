@@ -295,8 +295,11 @@ export class FireTell {
     return this.remaining > 0 && (this.dropAt === this.dropAt || (this.endTime === undefined ? this.warnLeft > 0 : time < this.warnUntil));
   }
   /** Its cast was broken in its windup: it never lights; its warning fades out, harmless (no flash). */
-  drop(time: number) {
-    if (this.dropAt === this.dropAt || !this.warningAt(time)) return;
+  /** `cancelled`: a matching `groundTellCancel`, authoritative whenever it arrives (#409) — even once lit, it fades out
+   *  as a harmless warning with no further lit or flash rendering. Without it (the stagger inference, for a tell with no
+   *  tellId) only a warning is dropped. */
+  drop(time: number, cancelled = false) {
+    if (this.dropAt === this.dropAt || (!cancelled && !this.warningAt(time))) return;
     this.dropAt = time; this.warnUntil = Infinity; this.warnLeft = Infinity;
   }
 
