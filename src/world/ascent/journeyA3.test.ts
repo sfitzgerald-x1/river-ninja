@@ -131,24 +131,36 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
   });
 
   for (const seed of [1, 2, 3])
-    it(`seed ${seed}: NO WALL TOP DURING HIS FIGHT — every low wall of his ring is capped by a ward from its top up (no gap), and with his wards up the closure from his court stands on no wall top`, T, () => {
+    it(`seed ${seed}: NO NOOK AND NO WALL TOP DURING HIS FIGHT — each walled side one sheer ward face along the walls' inner line (the gatehouse excepted), and with his wards up the closure from his court reaches no wall top and no gap`, T, () => {
       const level = buildJourney(seed);
       const f = level.forts.find((q) => q.id === 3)!;
       const wards = (f as { wards?: Box3[] }).wards ?? [];
       const B = f.bounds, C = f.courtyard;
-      const lowWalls = level.solids.filter((s) => s.tag === 'temple-wall' && s.group === 103 && s.box.max.y - C.min.y >= 1.5 && s.box.max.y - C.min.y <= 3.6 && (s.box.min.x <= B.min.x + 1e-3 || s.box.max.x >= B.max.x - 1e-3 || s.box.min.z <= B.min.z + 1e-3 || s.box.max.z >= B.max.z - 1e-3));
-      expect(lowWalls.length).toBeGreaterThanOrEqual(5);
-      for (const s of lowWalls) {
-        const cap = wards.find((w) => Math.abs(w.min.y - s.box.max.y) < 1e-6 && w.min.x <= s.box.min.x + 1e-6 && w.max.x >= s.box.max.x - 1e-6 && w.min.z <= s.box.min.z + 1e-6 && w.max.z >= s.box.max.z - 1e-6);
-        expect(cap, `low wall ${s.id} (top ${s.box.max.y}) capped by a ward from its top`).toBeTruthy();
-        expect(cap!.max.y).toBeGreaterThanOrEqual(s.box.max.y + 10);
+      const y = C.min.y + 0.5; // (the floor)
+      const inBoxes = (bs: Box3[], x: number, yy: number, z: number) => bs.some((w) => x >= w.min.x && x <= w.max.x && yy >= w.min.y && yy <= w.max.y && z >= w.min.z && z <= w.max.z);
+      const inWard = (x: number, yy: number, z: number) => inBoxes(wards, x, yy, z);
+      const lowWalls = level.solids.filter((s) => s.tag === 'temple-wall' && s.group === 103 && s.box.max.y - y >= 1.5 && s.box.max.y - y <= 3.6 && (s.box.min.x <= B.min.x + 1e-3 || s.box.max.x >= B.max.x - 1e-3 || s.box.min.z <= B.min.z + 1e-3 || s.box.max.z >= B.max.z - 1e-3));
+      expect(lowWalls.length).toBeGreaterThanOrEqual(7);
+      // every low wall's top is inside a ward from its top to 10 m over it
+      for (const s of lowWalls) for (const dy of [0.05, 1, 5, 10]) expect(inWard((s.box.min.x + s.box.max.x) / 2, s.box.max.y + dy, (s.box.min.z + s.box.max.z) / 2), `wall ${s.id} top + ${dy}`).toBe(true);
+      // along each walled side, at mid-depth of the walls' line, from the floor to 10 m: a ward or a low wall all the way (no nook)
+      const closed = (x: number, yy: number, z: number) => inWard(x, yy, z) || inBoxes(lowWalls.map((q) => q.box), x, yy, z);
+      const holes: string[] = [];
+      for (let z = B.min.z + 1; z <= B.max.z - 0.5; z += 0.5) for (const x of [B.min.x + 0.3, B.max.x - 0.3]) for (const dy of [0.2, 1, 3, 10]) if (!closed(x, y + dy, z)) holes.push(`(${x}, +${dy}, ${z})`);
+      const gate = f.gate!;
+      for (let x = B.min.x + 0.5; x <= B.max.x - 0.5; x += 0.5) {
+        if (x > gate.min.x - 2.2 && x < gate.max.x + 2.2) continue; // (the gatehouse: its posts and door)
+        for (const dy of [0.2, 1, 3, 10]) if (!closed(x, y + dy, B.min.z + 0.3)) holes.push(`(${x}, +${dy}, ${B.min.z + 0.3})`);
       }
+      expect(holes.slice(0, 6)).toEqual([]);
+      // his courtyard box untouched by every ward
+      expect(wards.some((w) => w.min.x < C.max.x && w.max.x > C.min.x && w.min.z < C.max.z && w.max.z > C.min.z && w.max.y > C.min.y)).toBe(false);
       const starts: { x: number; z: number; y: number }[] = [];
-      for (let x = C.min.x + 1; x < C.max.x; x += 3) for (let z = C.min.z + 1; z < C.max.z; z += 3) starts.push({ x, z, y: C.min.y + 0.5 });
+      for (let x = C.min.x + 1; x < C.max.x; x += 3) for (let z = C.min.z + 1; z < C.max.z; z += 3) starts.push({ x, z, y });
       const cl = reachClosure(level, { x0: B.min.x - 20, z0: B.min.z - 20, x1: B.max.x + 20, z1: B.max.z + 20 }, starts, [f.gate!, ...f.seal!, ...wards]);
-      const onTop = cl.nodes.filter((n, i) => cl.reached[i] && n.solid && lowWalls.includes(n.solid));
-      console.log(`journey A3 wall tops, seed ${seed}: ${lowWalls.length} low walls capped; reached on a wall top with his wards up: ${onTop.length}`);
-      expect(onTop).toEqual([]);
+      const bad = cl.nodes.filter((n, i) => cl.reached[i] && (n.x < B.min.x + 0.6 || n.x > B.max.x - 0.6 || (n.z < B.min.z + 0.6 && !(n.x > gate.min.x - 2.2 && n.x < gate.max.x + 2.2))));
+      console.log(`journey A3 sides, seed ${seed}: ${lowWalls.length} low walls under wards; holes ${holes.length}; reached in a strip ${bad.length}`);
+      expect(bad).toEqual([]);
     });
 
   for (const seed of [1, 2, 3])
