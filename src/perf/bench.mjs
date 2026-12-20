@@ -176,6 +176,7 @@ for (let run = 1; run <= runs; run++) {
   const bySrc = new Map();
   for (const l of lf) for (const s of l.scripts) bySrc.set(`${s.src} ${s.fn} (${s.invoker})`, (bySrc.get(`${s.src} ${s.fn} (${s.invoker})`) ?? 0) + s.ms);
   for (const [k, v] of [...bySrc].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`  ${fmt(v, 0)} ms  ${k}`);
+  if (lv.far) console.log(`far ground ${lv.far.variant}: ${lv.far.fields} fields, ${lv.far.verts} vertices, ${lv.far.tris} triangles, ${(lv.far.bytes / 2 ** 20).toFixed(2)} MiB of buffers, built in ${lv.far.buildMs.toFixed(0)} ms (${lv.far.material})`);
   if (res.census) {
     const c = res.census;
     console.log(`census at the frame with the most draw calls (${c.calls} calls in all passes; ${c.at}, camera yaw ${fmt(c.yaw, 2)}): main pass ${c.draws} draws, ${fmt(c.tris / 1e6, 2)} M triangles`);

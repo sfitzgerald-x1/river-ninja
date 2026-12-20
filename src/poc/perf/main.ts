@@ -16,6 +16,9 @@ import { frames, lastWarm, warmUp, type WarmExtra, type WarmStats } from '../../
 import { describeError, guardRun, invulnerableDuring, measureWindow } from '../../perf/window';
 import { readRunParams, runDeadline } from '../../perf/params';
 import { census, type Census } from '../../perf/census';
+import { farVariant, geometryBytes } from '../../perf/farField';
+import { ground } from '../../render/world/ground';
+import type * as THREE from 'three';
 import { BUILD_PROFILE } from '../../world/ascent/build';
 import { pickArenaBoss, StandPoint } from '../../perf/engage';
 import { KeyScript } from '../../perf/keyscript';
@@ -26,7 +29,7 @@ const q = new URLSearchParams(location.search);
 const scripted = q.has('run');
 // timing inputs, checked up front (a bad one fails the run before its window opens: src/perf/params.ts)
 const { params: runParams, errors: paramErrors } = readRunParams(q);
-const { speed, look, tail, hold, foliage, engage, keys, lookYaw } = runParams;
+const { speed, look, tail, hold, foliage, engage, keys, lookYaw, far, stand: standAt } = runParams;
 // route window: the run starts at the route point nearest the spawn (so ?at=<section> debug starts work), stops on
 // entering a section whose name contains `until`, or — with `hold` seconds — stands at the spawn looking around (a
 // boss arena: the fight comes to the player) instead of running
@@ -80,7 +83,7 @@ const perf = {
   warm: null as null | WarmStats,
   rekeys: [] as { material: string; objects: string; perFrame: number }[],
   census: null as null | (Census & { calls: number; at: string; yaw: number }),
-  level: {} as { routeNotes?: string[]; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
+  level: {} as { far?: { variant: string; fields: number; verts: number; tris: number; bytes: number; buildMs: number; material: string }; routeNotes?: string[]; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
 
@@ -158,6 +161,37 @@ void (async () => {
       perf.level.stress = stressFoliage(level, cap.sim!.physics, route, { density: foliage });
       probe.note(`stress foliage +${perf.level.stress.added} decor in ${(performance.now() - t).toFixed(0)} ms`);
     };
+  // &far=A|B|C|D: draw the level's far ground (Level.farTerrain) as the ground renderer will — one mesh per field through
+  // the ground's own builder and material, next to the level's ground mesh (src/perf/farField.ts)
+  if (far !== 'none')
+    cap.afterWorldInit = (level, scene) => {
+      const t = performance.now();
+      let floor: THREE.Mesh | null = null;
+      scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && m.geometry?.attributes.paintMix && (!floor || m.geometry.attributes.position.count > floor.geometry.attributes.position.count)) floor = m;
+      });
+      const base = floor as THREE.Mesh | null;
+      if (!base?.parent) throw new Error('perf: &far: no ground mesh (paintMix) in the scene');
+      const fields = farVariant(level.farTerrain, level.terrain, far);
+      let verts = 0;
+      let tris = 0;
+      let bytes = 0;
+      for (const f of fields) {
+        const m = ground(f, base.material as THREE.Material);
+        m.name = 'far-ground';
+        m.castShadow = base.castShadow;
+        m.receiveShadow = base.receiveShadow;
+        m.renderOrder = base.renderOrder;
+        m.layers.mask = base.layers.mask;
+        base.parent.add(m);
+        verts += m.geometry.attributes.position.count;
+        tris += (m.geometry.index?.count ?? 0) / 3;
+        bytes += geometryBytes(m.geometry as never);
+      }
+      perf.level.far = { variant: far, fields: fields.length, verts, tris, bytes, buildMs: performance.now() - t, material: "the ground mesh's own material (no far-field material exists yet)" };
+      probe.note(`far ground ${far}: ${fields.length} fields, ${tris} triangles, ${(bytes / 2 ** 20).toFixed(1)} MiB, built in ${(performance.now() - t).toFixed(0)} ms`);
+    };
   // time the level build on the real load path (the registry's buildLevel, called by the game entry)
   const { components } = await import('../../game/registry');
   const buildLevel = components.buildLevel;
@@ -180,7 +214,7 @@ void (async () => {
   const byKind: Record<string, number> = {};
   const stress = perf.level.stress;
   for (const d of sim.level.decor) byKind[d.kind] = (byKind[d.kind] ?? 0) + 1;
-  perf.level = { decor: sim.level.decor.length, solids: sim.level.solids.length, zones: sim.level.zones.length, actors: sim.actors.length, byKind, stress };
+  perf.level = { ...perf.level, decor: sim.level.decor.length, solids: sim.level.solids.length, zones: sim.level.zones.length, actors: sim.actors.length, byKind, stress };
   await new Promise<void>((res) => sim.events.on('playerSpawn', (e) => e.reason === 'start' && res()));
   cap.spawnAt = performance.now();
   perf.load.firstFrameMs = cap.firstFrameAt;
@@ -248,6 +282,9 @@ void (async () => {
   const arenaBoss = engage && hold > 0 ? pickArenaBoss(sim.actors, player) : null;
   if (engage && hold > 0 && !arenaBoss) throw new Error('perf: &engage=1 found no arena boss near the start');
   const stand = new StandPoint(sim.physics, sim.level);
+  // &stand=x,z (hold mode): a fixed viewpoint, validated (hazard-free, on a floor) on the floor nearest the start's height
+  const standPose = standAt && hold > 0 ? stand.at(standAt.x, standAt.z, player.pos.y) : null;
+  if (standAt && hold > 0 && !standPose) throw new Error(`perf: &stand=${standAt.x},${standAt.z}: no safe floor there`);
   const groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null }; // (reused: the driver allocates nothing per step)
   const fight = { hits: 0, telegraphs: 0, groundTells: 0, abilitiesUsed: 0, fireZones: 0, bossEngaged: 0, standFallbacks: 0 };
   sim.events.on('hit', () => run.active && fight.hits++);
@@ -296,6 +333,10 @@ void (async () => {
         player.pos.x = pose.x;
         player.pos.y = pose.y;
         player.pos.z = pose.z;
+      } else if (standPose) {
+        player.pos.x = standPose.x;
+        player.pos.y = standPose.y;
+        player.pos.z = standPose.z;
       } else {
         player.pos.x = startPos.x;
         player.pos.z = startPos.z;

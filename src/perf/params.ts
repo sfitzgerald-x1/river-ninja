@@ -1,6 +1,7 @@
 // Timing inputs of the perf page's scripted run (?run=1), read from the query and validated up front: a non-finite or
 // out-of-range value (`tail=oops`, `speed=-1`, `deadline=Infinity`) is an error before any window opens, never a NaN
 // that silently disables the run's finish test or its deadline.
+import { FAR_VARIANTS, type FarVariant } from './farField';
 
 export interface RunParams {
   /** m/s along the route (0 = stand still: the deadline ends the run) */
@@ -21,6 +22,10 @@ export interface RunParams {
   lookYaw: number | null;
   /** record the main pass's draws / triangles by owner at the frame with the most draw calls (src/perf/census.ts) */
   census: boolean;
+  /** draw the level's far ground (`Level.farTerrain`) in a costing variant (src/perf/farField.ts); 'none' = as the game */
+  far: FarVariant;
+  /** hold mode: stand at this x, z (a validated pose on the floor nearest the start's height) instead of the start */
+  stand: { x: number; z: number } | null;
   /** scripted key presses (`&keys=KeyR@2/3,KeyX@5`: code @ first sim second [/ repeat every n s]), 0.15 s each */
   keys: KeyPress[];
 }
@@ -109,6 +114,20 @@ export function codeHeldAt(g: { presses: readonly KeyPress[] }, t: number): bool
   return false;
 }
 
+function farParam(v: string | null, errors: string[]): FarVariant {
+  if (v === null) return 'none';
+  if ((FAR_VARIANTS as readonly string[]).includes(v)) return v as FarVariant;
+  errors.push(`&far="${v}" must be one of ${FAR_VARIANTS.join(', ')}`);
+  return 'none';
+}
+function standParam(v: string | null, errors: string[]): { x: number; z: number } | null {
+  if (v === null) return null;
+  const m = v.split(',').map(Number);
+  if (m.length === 2 && m.every(Number.isFinite)) return { x: m[0], z: m[1] };
+  errors.push(`&stand="${v}" must be x,z (two finite numbers)`);
+  return null;
+}
+
 /** Read and check the run's timing inputs; `errors` lists every bad one (values fall back to the defaults there). */
 export function readRunParams(q: URLSearchParams): { params: RunParams; errors: string[] } {
   const errors: string[] = [];
@@ -133,6 +152,8 @@ export function readRunParams(q: URLSearchParams): { params: RunParams; errors: 
     engage: q.get('engage') === '1',
     lookYaw: q.has('lookYaw') ? num('lookYaw', 0, -1e9) : null,
     census: q.get('census') === '1',
+    far: farParam(q.get('far'), errors),
+    stand: standParam(q.get('stand'), errors),
     keys: parseKeys(q.get('keys') ?? '', errors),
   };
   return { params, errors };
