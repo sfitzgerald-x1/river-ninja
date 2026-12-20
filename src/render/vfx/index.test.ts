@@ -752,6 +752,40 @@ describe('four-boss signals', () => {
     const dropped = run(true);
     expect(dropped.warm).toBe(0); expect(dropped.count).toBe(0); // broken: faded out, never lit
   });
+  it('groundTellCancel: a cancelled ring (refused, no stagger) fades out harmless; another id or a late cancel changes nothing', () => {
+    type Case = 'none' | 'cancel' | 'other' | 'late' | 'staggerWithId';
+    const run = (mode: Case) => {
+      const { bus, vfx, stamps } = harness();
+      const her = windup('shogun'); her.id = 2; her.boss = 'dragonEmpress'; her.anim = 'levitate'; her.pos = v3(0, 0, -12);
+      const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721'), c = new T.Color();
+      const warm = () => {
+        let n = 0;
+        for (let i = 0; i < stamps.count; i++) {
+          c.fromBufferAttribute(stamps.instanceColor!, i);
+          const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+          if (k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05) n++;
+        }
+        return n;
+      };
+      vfx.update(0, [her], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', a: v3(0, 0, -6), radius: 8, halfWidth: 0.8, duration: 2.3, startTime: 0,
+        dangerStart: 0.7, hurtHeight: 0.6, tellId: 5 });
+      vfx.update(0.4, [her], 0.4);
+      expect(warm()).toBe(0); // its warning
+      if (mode === 'cancel') bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 });
+      if (mode === 'other') bus.emit('groundTellCancel', { ownerId: 2, tellId: 6 });
+      if (mode === 'staggerWithId') her.anim = 'stagger'; // a tell with an id waits for its cancel; a stagger alone is not one
+      vfx.update(0.35, [her], 0.75); // past its dangerStart
+      if (mode === 'late') { bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 }); vfx.update(0.05, [her], 0.8); }
+      return { warm: warm(), count: stamps.count };
+    };
+    expect(run('none').warm).toBeGreaterThan(20);
+    const cancelled = run('cancel');
+    expect(cancelled.warm).toBe(0); expect(cancelled.count).toBe(0); // faded out, never lit
+    expect(run('other').warm).toBeGreaterThan(20);
+    expect(run('late').warm).toBeGreaterThan(20); // strictly before ignition only
+    expect(run('staggerWithId').warm).toBeGreaterThan(20);
+  });
   it('a patch with a grace is drawn catching (no flames), then burning no taller than it hurts, then a harmless grey scorch', () => {
     const { bus, vfx, stamps, ribbons, scene } = harness();
     const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
@@ -3145,6 +3179,21 @@ describe('the Empress\'s meteor', () => {
     from: v3(-4, 6, -16), duration: 1, startTime: 0 };
   const params = (s: T.InstancedMesh) => s.geometry.getAttribute('params');
   const count = (s: T.InstancedMesh, tile: number) => { let n = 0; for (let i = 0; i < s.count; i++) if (params(s).getY(i) === tile) n++; return n; };
+  it('groundTellCancel before the blast calls it off (no flash, no embers); after the blast it changes nothing', () => {
+    const blast = (cancelAt: number | null) => {
+      const { bus, vfx, stamps } = harness();
+      vfx.update(0, [], 0);
+      bus.emit('groundTell', { ...meteor, tellId: 3 });
+      vfx.update(0.5, [], 0.5);
+      if (cancelAt !== null && cancelAt < 1) bus.emit('groundTellCancel', { ownerId: 7, tellId: 3 });
+      vfx.update(0.52, [], 1.02);
+      if (cancelAt !== null && cancelAt >= 1) { bus.emit('groundTellCancel', { ownerId: 7, tellId: 3 }); vfx.update(0.02, [], 1.04); }
+      return count(stamps, Stamp.Star);
+    };
+    expect(blast(null)).toBeGreaterThanOrEqual(1);
+    expect(blast(0.5)).toBe(0);
+    expect(blast(1.02)).toBeGreaterThanOrEqual(1);
+  });
   it('draws its own mark and the dragon\'s dive (not a fire tell), then the blast\'s embers and impact, then nothing', () => {
     const { bus, vfx, stamps } = harness();
     vfx.update(0, [], 0);

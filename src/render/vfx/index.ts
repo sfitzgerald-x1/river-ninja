@@ -1011,6 +1011,15 @@ export class InkVfx implements VfxSystem {
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
         slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface);
       }),
+      // A cancelled tell (her cast broken or refused in its windup, a called-off meteor): strictly before it can hurt, a
+      // fire warning fades out harmless (no flash, never lit) and a meteor is called off before its blast.
+      bus.on('groundTellCancel', e => {
+        const t = this.eventTime?.() ?? this.previousTime ?? 0;
+        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t);
+        for (const m of this.meteors) {
+          if (m.active && m.owner === e.ownerId && m.tellId === e.tellId && !m.impacted && m.progress(t) < 1) m.active = false;
+        }
+      }),
       bus.on('fireZone', e => {
         this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight);
         // Its burst of embers only when it burns at once (a patch with a grace is drawn catching, not yet burning).
@@ -2292,9 +2301,9 @@ export class InkVfx implements VfxSystem {
       if (!w.remaining) continue;
       const caster = this.actor(w.owner);
       if (caster && caster.hp <= 0) { w.remaining = 0; continue; }
-      // A warning whose cast was broken in its windup (she staggers, falls or flinches out of it) never lights: it fades
-      // out, harmless. (A clean release turns her to 'cast'.)
-      if (caster && w.warningAt(time) && (caster.anim === 'stagger' || caster.anim === 'fall' || caster.anim === 'hurt')) w.drop(time);
+      // Fallback for a tell published without a `tellId` (so no `groundTellCancel` can name it): a warning whose cast was
+      // broken in its windup (she staggers, falls or flinches out of it) never lights: it fades out, harmless.
+      if (w.tellId < 0 && caster && w.warningAt(time) && (caster.anim === 'stagger' || caster.anim === 'fall' || caster.anim === 'hurt')) w.drop(time);
       w.draw(time, simDt, this.camera, this.stamps);
     }
     // Her meteors: the mark and the dragon's dive through the warning; at the blast, embers and a shake once, then the

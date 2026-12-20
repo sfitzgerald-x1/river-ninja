@@ -25,6 +25,8 @@ const up = new T.Vector3(0, 1, 0);
 
 export class MeteorTell {
   owner = -1;
+  /** Its tell's id (`groundTellCancel` names it), or -1. */
+  tellId = -1;
   active = false;
   /** The impact has been announced (the caller scatters embers and shakes once). */
   impacted = false;
@@ -45,6 +47,7 @@ export class MeteorTell {
   begin(e: GameEvents['groundTell'], now: number) {
     if (e.kind !== 'meteor' || !e.box || !(e.duration > 0)) return false;
     this.owner = e.ownerId; this.active = true; this.impacted = false;
+    this.tellId = e.tellId ?? -1;
     this.start = e.startTime ?? now; this.duration = e.duration; this.burnFor = Math.max(0, e.burnFor ?? 0);
     this.hurtHeight = e.hurtHeight !== undefined && e.hurtHeight > 0 ? e.hurtHeight : Infinity;
     this.a.set(e.a.x, e.a.y, e.a.z);

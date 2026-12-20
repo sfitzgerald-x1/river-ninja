@@ -61,6 +61,8 @@ export class FireTell {
   private flick = new Uint8Array(maxEdges);
   /** A tell with a warning phase (`dangerStart`): until `warnUntil` (sim time; legacy: `warnLeft` s) it cannot hurt and
    *  is drawn as a warning; then lit. `hurtHeight`: how high it hurts (low fire is drawn no taller). */
+  /** The tell's id when it can be cancelled (`groundTellCancel`: published with `dangerStart` and `tellId`), else -1. */
+  tellId = -1;
   private armed = false; private warnFor = 0; private warnUntil = -Infinity; private warnLeft = 0; private hurtHeight = Infinity;
   /** A warning whose cast was broken (it will never light): it fades out, harmless, over WARN_FADE s from `dropAt`. */
   private dropAt = NaN; private fade = 1;
@@ -213,6 +215,7 @@ export class FireTell {
     this.endTime = e.startTime === undefined ? undefined : e.startTime + e.duration + flare;
     this.warnUntil = e.startTime === undefined ? -Infinity : e.startTime + ds; this.warnLeft = e.startTime === undefined ? ds : 0;
     this.dropAt = NaN;
+    this.tellId = e.dangerStart !== undefined && e.tellId !== undefined ? e.tellId : -1;
   }
 
   /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
