@@ -435,7 +435,12 @@ describe('H-ESCORT: heavies beside a boss', () => {
     // PER PLATFORM (the bandit's cross-platform finding: one Math.acos result differs by a bit between macOS arm64 and
     // Linux x64 in a long sim): darwin-arm64 pinned locally; any other platform checks only that the fight replays
     // identically in-process and logs its values (a one-line pin once CI reports them)
-    const PINS: Record<string, readonly [string, string]> = { 'darwin-arm64': ['9121332a', 'ee0e8e'] }; // HEAVY v2 re-pin (was 99979f3f / ce0b0153)
+    // re-pinned DELIBERATELY for THE SLICE (the user's "rush attacks … end in a slice"; HEAVY_V2.thrust.cut): this gate
+    // fight has one heavy thrust (its tell at 2.12 s, stub and real), which now carries no blade while it lunges and cuts
+    // at the stop (was 9121332a / ee0e8e)
+    // (re-pinned for the heavy's 1.1 s recovery after the finisher — the Lead's ruling: the player's opening after the cut
+    // ≥ main's; this gate fight has one thrust; was 66503902 / 51168402)
+    const PINS: Record<string, readonly [string, string]> = { 'darwin-arm64': ['7f17fb59', 'd374b0fb'] };
     const proc = (globalThis as { process?: { platform?: string; arch?: string } }).process;
     const platform = `${proc?.platform ?? '?'}-${proc?.arch ?? '?'}`;
     const got = [gateFightHash(false), gateFightHash(true)] as const;

@@ -1,6 +1,7 @@
 // Heavy samurai: attacks (telegraphs, volumes, damage, answers, recoveries), armour and poise, the anti-spam shove,
 // assassination, leash / overhead rules, squads at a gate, determinism and cost. StubPlayer unless noted (real kit where
 // the feel matters: poise maths, dodges).
+import { HEAVY_V2 } from './heavy';
 import { describe, expect, it } from 'vitest';
 import type { HitInfo } from '../../core/contract';
 import { FIXED_DT, GRAVITY } from '../../core/contract';
@@ -19,7 +20,9 @@ const steps = (s: number) => Math.round(s / DT);
 const TELL: Record<HeavyAttack, { kind: string; t: number; active: number; recover: number }> = {
   cleave: { kind: 'slam', t: HEAVY.cleave.telegraph, active: HEAVY.cleave.active, recover: HEAVY.cleave.recover },
   sweep: { kind: 'sweep', t: HEAVY.sweep.telegraph, active: HEAVY.sweep.active, recover: HEAVY.sweep.recover },
-  thrust: { kind: 'thrust', t: HEAVY.thrust.telegraph, active: HEAVY.thrust.active, recover: HEAVY.thrust.recover },
+  // THE SLICE (HEAVY_V2.thrust.cut): 'active' is the lunge (a full 4.1 m from a 5 m start) and then the planted finisher's
+  // 15 ticks; the cut lands on its tick 5; then the thrust's own recovery
+  thrust: { kind: 'thrust', t: HEAVY.thrust.telegraph, active: HEAVY.thrust.active + HEAVY_V2.thrust.cut.ticks / 60, recover: HEAVY_V2.thrust.cut.recover },
   shove: { kind: 'slash', t: HEAVY_GUARD.riposte.telegraph, active: HEAVY_GUARD.riposte.active, recover: HEAVY_GUARD.riposte.recover }, // HEAVY-GUARD: the riposte
 };
 const heavyHits = (w: World, h: HeavyActor) => w.events('hit', (p) => p.attackerId === h.id && p.targetId === w.player.id);
