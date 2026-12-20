@@ -201,15 +201,15 @@ describe('the ascent (buildAscent)', () => {
     }
   });
 
-  it('the Empress\'s channel is water the fire cannot burn on: waterAt along its centre line, dry court 1 m beyond its edge', T, () => {
+  it('the Empress\'s court is DRY and its floor FLUSH where her channel was (the user\'s instruction): no water, no step over 2 cm on the old channel\'s footprint', T, () => {
     const ph = new PhysicsWorld(level);
-    for (let x = CHANNEL.x0 + 0.5; x <= CHANNEL.x1 - 0.5; x += 1) {
-      const w = ph.waterAt(x, CHANNEL.z);
-      expect(w, `waterAt (${x}, ${CHANNEL.z})`).not.toBeNull();
-      expect(w!.depth).toBeLessThanOrEqual(0.5);
-      expect(ph.waterAt(x, CHANNEL.z + CHANNEL.width / 2 + 1), `dry at (${x}, ${CHANNEL.z + CHANNEL.width / 2 + 1})`).toBeNull();
-      expect(ph.waterAt(x, CHANNEL.z - CHANNEL.width / 2 - 1)).toBeNull();
-    }
+    const f = level.forts.find((q) => q.id === 2)!;
+    const floor = f.courtyard.min.y + 0.5;
+    for (let x = CHANNEL.x0 - 1; x <= CHANNEL.x1 + 0.5; x += 0.5)
+      for (let z = CHANNEL.z - CHANNEL.width / 2 - 1; z <= CHANNEL.z + CHANNEL.width / 2 + 1; z += 0.5) {
+        expect(ph.waterAt(x, z), `dry at (${x}, ${z})`).toBeNull();
+        expect(Math.abs(ph.terrainHeight(x, z) - floor), `flush at (${x}, ${z})`).toBeLessThanOrEqual(0.02);
+      }
   });
 
   it('the stairs are real treads; torii stand over the paths with round post colliders; the hall is enterable', T, () => {
@@ -223,12 +223,12 @@ describe('the ascent (buildAscent)', () => {
     // (no torii within 18 m of a seal or of an arena pad: a post top there is a relay — plan §11.2a)
     expect(torii.length).toBeGreaterThanOrEqual(12);
     for (const p of posts) expect(p.shape).toBe('cylinder');
-    // the hall: a ceiling slab (roof) over an open floor with two pillar rows, beams at 4.5–5 m
+    // the hall: a ceiling slab (roof) over an open floor with two pillar rows, beams set into the slab (the perch ruling)
     const hall = level.solids.find((s) => s.tag === 'temple-hall')!;
     expect(hall.material).toBe('roof');
     expect(hall.box.min.y - stop('A4').y).toBeCloseTo(8.6, 3);
     expect(level.solids.filter((s) => s.tag === 'temple-pillar').length).toBe(8);
-    expect(level.solids.filter((s) => s.tag === 'temple-beam').every((s) => s.box.max.y - stop('A4').y >= 4.5 && s.box.max.y - stop('A4').y <= 5)).toBe(true);
+    expect(level.solids.filter((s) => s.tag === 'temple-beam').every((s) => s.box.max.y > hall.box.min.y && s.box.min.y < hall.box.min.y && s.box.min.y - stop('A4').y >= 8)).toBe(true);
     // the Shogun stands on the hall floor, under the ceiling
     const sh = level.spawns.enemies.find((e) => bossOf(e) === 'shogun')!;
     expect(sh.pos.y).toBeLessThan(stop('A4').y + 0.1);

@@ -325,6 +325,11 @@ export interface Fort {
   name: string;
   bounds: Box3; // whole structure
   courtyard: Box3; // boss arena (also covered by a 'fortInterior' zone)
+  /** Where the player counts as INSIDE for the gate controller (src/core/gates.ts): the door and wards close behind him
+   *  only once his centre is in this box. Defaults to `courtyard`. A fort whose boss arena (`courtyard`) is inset from its
+   *  walls sets it to the walls' inner faces, so a player fighting in the band between the arena and the walls is sealed
+   *  in too, without growing the boss's arena. */
+  sealInside?: Box3;
   entrances: Box3[]; // gates, wall-tops, roof gaps the player can get in by
   bossSpawnId: number; // EnemySpawn id of the shogun
   /** Optional door box in the main gate opening. While the shogun is engaged the game's gate controller
@@ -610,6 +615,9 @@ export interface CharacterView {
   boss?: BossId;
   /** Ninja class (archer / phantom look + animations); absent = 'blade'. */
   ninjaClass?: NinjaClass;
+  /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
+   *  springing, including phase and death. Absent = an ordinary actor. */
+  snowAssassin?: boolean;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
@@ -666,6 +674,13 @@ export interface CharacterView {
    *  plays more fast and aggressive", and "give him an updated model when the armor break happens"): true from the
    *  armour-break beat on (stage 2). Renderers draw the cracked-armour model and the shatter. Absent = intact. */
   armourCracked?: boolean;
+  /** The Hollow Ronin's second half (user: "a visible half-health change"): true from the first tick of his half-health
+   *  beat on (he re-forms in it). Renderers draw his second-half look. Absent = first half. */
+  secondHalf?: boolean;
+  /** The Shogun master's heavy finisher: true during the tell of the cut that ends a vanish string in which at least one
+   *  echo actually swung, the one cut that costs 3 pips. It is final from the tell's first tick. Renderers draw a distinct
+   *  held tell (e.g. a blade glint) so the extra damage reads before it lands. Absent = an ordinary cut. */
+  heavyCut?: boolean;
   /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
    *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
    *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
@@ -768,6 +783,9 @@ export interface ProjectileView {
   stuck: boolean;
   /** A charged Ink Fire bolt's level (1 tap, 2 / 3 held); absent on every other projectile. */
   level?: 1 | 2 | 3;
+  /** Seconds until it expires if it hits nothing (from the launch's own life, counting down). Renderers limit landing
+   *  tells to its reach: speed × lifeLeft. Absent = unknown. */
+  lifeLeft?: number;
 }
 
 /** Everything the HUD needs. */
@@ -913,6 +931,13 @@ export interface FireZoneView {
   age: number;
   duration: number;
   faction: Faction;
+  /** Seconds since the zone's creation (compare with `age`). While `age < dangerStart` the zone is a WARNING: draw its
+   *  footprint as one; it cannot deal damage. `duration` includes the warning. Omitted: no zone-wide delay (any existing
+   *  per-body grace still applies). */
+  dangerStart?: number;
+  /** Low fire: metres above the TERRAIN under each point of the footprint up to which the lit zone hurts a body's FEET;
+   *  feet carried higher (a jump) clear it. Draw it no taller. Omitted: the existing vertical damage rules apply. */
+  hurtHeight?: number;
 }
 
 /** Player actions the HUD can teach with a contextual key cue (left-hand keys + mouse; see the controls table above). */
@@ -998,8 +1023,18 @@ export interface GameEvents {
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
   /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
-   *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+   *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands (legacy timing). When `dangerStart`
+   *  is set, `duration` instead spans warning + lit (see `dangerStart`). */
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+    /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
+     *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
+     *  `halfAngleDeg` either side. */
+    yaw?: number;
+    halfAngleDeg?: number;
+    /** cutWedge: this cut's place in its string (1 = first). Absent = a single cut (a step-strike or a feint's portal). */
+    index?: number;
+    /** cutWedge: the teleport portal the mark belongs to (`teleport.portalId`; absent = the actor's single portal). */
+    portalId?: number;
     /** Sim-clock time (s, ctx.time) the tell was cast, so renderers age it from the cast tick, not the render frame. Absent = legacy render-to-render aging. */
     startTime?: number;
     /** fireRing only: the clear reach (m) from `a` along each of N rays, sampled once at release with the same
@@ -1008,9 +1043,32 @@ export interface GameEvents {
      *  capped at `radius` (a clear ray carries exactly `radius`). Strictly between rays i and (i + 1) % N, draw the ring
      *  only where r <= min(reach[i], reach[(i + 1) % N]) (conservative at a pillar's edge). Any N >= 4 (96 recommended: 3.75°, so a 0.5 m pillar at 3 m shadows about 2 rays). Absent =
      *  unobstructed. (fireLine needs no field: the emitter clips `b` back to the first wall along a → b.) */
-    reach?: number[] };
+    reach?: number[];
+    /** meteor (the Dragon Empress's answer to a player camping on a raised top): the top's footprint at its surface height
+     *  (box.min.y = box.max.y = the top's surface). The mark covers it from `startTime`; the blast lands at
+     *  `startTime + duration` on that footprint up to 2 m above it, never on the floor. `a` = the top's centre at its surface. */
+    box?: Box3;
+    /** meteor: where the dragon dives from at the cast (above her), so VFX can draw it diving from `from` onto `a`. */
+    from?: Vec3;
+    /** meteor: seconds the struck footprint burns after the impact (the same box: standing on it costs a pip a second
+     *  after a 0.5 s grace). The burn covers exactly `box`; no `fireZone` is emitted for it. */
+    burnFor?: number;
+    /** TIMING WHEN SET: from `startTime` (or, if that is absent, from when the tell is first seen) the shape is a WARNING
+     *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: its band at the starting radius, the centre
+     *  fixed) and CANNOT hurt; it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
+     *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
+    dangerStart?: number;
+    /** Low fire (fireLine / fireRing): metres above the TERRAIN under each point up to which the lit shape hurts a body's
+     *  FEET; feet carried higher (a jump) clear it. Such a shape lies on the terrain under each point, never at its
+     *  target's feet; draw it no taller. Omitted: the existing vertical damage rules apply (the meteor's raised-top blast
+     *  keeps its own rule above). */
+    hurtHeight?: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
-  bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId };
+  bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
+    /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
+     *  untouchable, vanishes and re-forms at the court centre from a marked portal. HUD / audio play the sting on it.
+     *  Absent = a silent phase step. */
+    beat?: number };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
   bossDisengaged: { enemyId: number; fortId: number };
   /** A phantom ninja vanishes (phase 'vanish' at `from`) and re-appears ('appear' at `to`) through an ink-swipe portal.
@@ -1072,11 +1130,20 @@ export interface GameEvents {
   streak: { count: number; tier: 0 | 1 | 2 | 3 };
   /** The kill streak ended: hit (damage taken) or death. */
   streakEnd: { count: number; reason: 'hit' | 'death' };
+  /** The player pressed an ability that could not start (Phase's path blocked at the start, a state that forbids it, no
+   *  charge or cooldown left). No cost is paid. HUD flicks the ability's icon as "denied" with a soft tick; nothing is drawn
+   *  in the world. `reason`: 'geometry' = the step/cast was blocked by the level, 'state' = the player's state forbids it
+   *  (stunned, mid-hit, …), 'cooldown' = nothing to spend. Fired once per refused press. */
+  abilityDenied: { ability: AbilityId; reason: 'geometry' | 'state' | 'cooldown' };
   /** The player killed an enemy (each actor id once per run): its score weight (1 / 1.5 / 2 / 3 by the tier BEFORE the
    *  kill), the tier and streak count after it, and how. */
   playerKill: { targetId: number; weight: number; tier: 0 | 1 | 2 | 3; streak: number; how: 'hit' | 'finisher' | 'assassination' | 'thrown' | 'fire' };
   /** A fire zone is created: stable id, exact lifetime. */
-  fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number };
+  fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
+    /** As FireZoneView.dangerStart / hurtHeight: seconds after this event before the zone can hurt (warning until then;
+     *  `duration` includes it), and low fire's hurt height above the terrain. Omitted: existing behaviour. */
+    dangerStart?: number;
+    hurtHeight?: number };
   /** A fire zone is removed (expired, quenched by water, arena reset). */
   fireZoneEnd: { id: number };
   /** A run starts (game start or restart). */
@@ -1311,7 +1378,9 @@ export interface VfxSystem {
 
 /** HUD (src/ui/**). Drawn on the 2D overlay canvas, CSS pixels. */
 export interface Hud {
-  attach(events: EventBus<GameEvents>): void;
+  /** Optional clocks, for holds that must pause with the game (the boss-disengage hold): `eventTime` stamps events with
+   *  the end of the step they fire in; `renderTime` is the committed simulation time a render measures against. */
+  attach(events: EventBus<GameEvents>, eventTime?: () => number, renderTime?: () => number): void;
   update(dt: number, hud: HudView): void;
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
   /** True once the HUD draws HudView.run itself (timer, end screen, leaderboard); the game then skips its fallback. */

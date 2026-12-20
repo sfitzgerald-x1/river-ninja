@@ -19,7 +19,7 @@ import { SwingGate } from './gate';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
-import { Village, villageDecor, villageSolid } from './village';
+import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
 import { trunkBaseRadius } from '../../world/trunks';
@@ -32,7 +32,7 @@ import { campfires, sakuraCamp } from './campfire';
 import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
-import { mountains, skydome, mist, surveyFog } from './sky';
+import { mountains, rearValley, skydome, mist, surveyFog } from './sky';
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
@@ -103,6 +103,14 @@ export class InkWorldRenderer implements WorldRenderer {
     const camp = sakuraCamp(level.decor);
     const spill=this.ponds.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill);
+    // Both layouts have a snow band. Only Journey tags the mountain leg.
+    const mountainLeg = level.solids.some(s => s.leg === 4);
+    if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
+    const rear=rearValley(level);
+    if(rear) {
+      wash.defines.REAR_VALLEY=1;
+      wash.uniforms.rearValley={value:rear};
+    }
     if(spill) gorgeBanks.set(scene,spill);
     if (camp) {
       const tree=camp.tree.pos, fire=camp.fire.pos;
@@ -121,7 +129,19 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.toll={value:new T.Vector2(toll.x,toll.z)};
     }
     const scarps = escarpments(level, paths);
-    const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask);
+    const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
+    const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask,
+      mountainLeg ? cherry?.pos : undefined);
+    if(floor.geometry.hasAttribute('ice')) {
+      wash.defines.LAKE_ICE=1;
+      wash.uniforms.winterCherry={value:cherry ? new T.Vector3(cherry.pos.x,cherry.pos.z,cherry.scale) : new T.Vector3()};
+      const {paint,heights}=level.terrain;
+      // Bank vertices may lie on the transition to snow. The lowest painted
+      // point is the level of the ice, regardless of the garden's altitude.
+      let line=Infinity;
+      paint?.forEach((id,i)=>{if(id===5) line=Math.min(line,heights[i]);});
+      wash.uniforms.islandY={value:new T.Vector2(line,Math.max(.1,(cherry?.pos.y??line)-line))};
+    }
     const underpaint=courtWash(level,floor.geometry);
     for (const tile of terrainTiles(floor, 80)) {
       tile.receiveShadow = true;
@@ -159,6 +179,7 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'bank'));
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'chips'),true);
     }
+    for(const s of runFaces(walls)) batch(s.box.min,f=>f.runCrest(s));
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const fitted=rockJoints(walls);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)) {
@@ -191,7 +212,7 @@ export class InkWorldRenderer implements WorldRenderer {
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
         const byToll=toll && (d.kind==='torii' ? Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2 : toll.camp(d));
-        batch(d.pos, f => f.markProp(()=>f.decor(d,terrain,d.tag==='toro'?lanterns:portalSolids,byToll),
+        batch(d.pos, f => f.markProp(()=>f.decor(d,terrain,d.tag==='brazier'?walls:d.tag==='toro'?lanterns:portalSolids,byToll),
           d,level.solids), d.kind==='rock');
       }
     }
@@ -235,6 +256,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
     const formMaterial = this.formMaterial = hasVillage || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     if(formMaterial) {
+      if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
       Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
@@ -246,6 +268,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const instanceWash = () => {
       const variant = formMaterial!.clone();
       variant.uniforms = formMaterial!.uniforms;
+      this.grove!.fade.bind(variant);
       Object.assign(variant.defaultAttributeValues,{sightFade:[0]});
       return variant;
     };
@@ -261,6 +284,9 @@ export class InkWorldRenderer implements WorldRenderer {
     if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
+    forms.dressForest(walls,level.paths);
+    forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
+    forms.sunkenCourt=walls.some(s=>s.tag==='ronin-terrace');
     // The instanced village bypasses Forms. Its roof courses already reach
     // over the porches; include the tile lip but not the exposed deck.
     for (const s of walls) if (s.tag==='village-roof' || (s.tag==='well' && villageSolid(s))) {
@@ -306,7 +332,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
       this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth));
-    for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers)), mist(level, field, toll)]) {
+    for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }
@@ -322,7 +348,7 @@ export class InkWorldRenderer implements WorldRenderer {
     });
     // GLTFLoader may still deliver a decoded kit after the deadline. Never
     // attach it to the fallback scene or to a subsequent level.
-    const installed = readForest(signal,b).then(kit => {
+    const installed = readForest(signal,b,!!cherry,grove.fade).then(kit => {
       if (signal.aborted) { kit.dispose(); throw signal.reason; }
       const meshes = grove.install(kit);
       this.forest = { meshes, dispose: kit.dispose };

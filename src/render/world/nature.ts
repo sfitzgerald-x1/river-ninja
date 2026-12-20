@@ -8,6 +8,7 @@ import type { Backdrop } from '../../core/contract';
 import { frost } from './snow';
 import { sprig } from './sprig';
 import { Range, forestReach, surveyView } from './range';
+import { FoliageFade, TREE_NEAR } from './foliageFade';
 import { crownCut, crownEnd, crownWidth, reduceCrown } from './crown';
 import type { Heightfield } from '../../core/terrain';
 
@@ -31,13 +32,13 @@ export function cultivar(kind: Sapling['kind'], seed: number, height: number) {
 }
 
 type Part = { geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry };
-type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; scenery?: boolean; kind:Sapling['kind'] };
+type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; kind:Sapling['kind'] };
 type Batch = { rows: Row[]; near: T.InstancedMesh[]; mid: T.InstancedMesh[]; far?: T.InstancedMesh[] };
 
 /** One file shares the bark and cutout textures across all variants.
  * Quantization inserts an offset and a scale at the parent node. Bake that once,
  * in float space, so all daughter meshes can use one decor transform. */
-export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
+export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, winterBloom=false, fade=new FoliageFade()) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   // Relative production builds share this chunk under dist/assets/ between
   // game.html and pages/*.html. Their document-relative roots differ.
@@ -64,7 +65,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
         const leaf = source.name.startsWith('Leaves'), pink = source.name.includes('Cherry');
         const ink = createInkMaterial({ color: !leaf ? '#484242' : pink ? '#f9b5aa' : '#425255',
           side: T.DoubleSide, scale: 9, strength: 1.24, nature: leaf ? pink ? 'bloom' : 'needle' : 'bark' });
-        if(leaf && !pink && backdrop) frost(ink,backdrop);
+        if(leaf && (!pink || winterBloom) && backdrop) frost(ink,backdrop);
         ink.map = map;
         ink.alphaTest = leaf ? .33 : 0;
         ink.shadowSide = T.DoubleSide;
@@ -133,7 +134,17 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
   // cylinder here makes a black collar where the three leaders diverge.
   const leader=new T.CylinderGeometry(.145,.214,1,8).translate(0,.5,0);
   leader.computeBoundingSphere();
-  variants.set('Leader',[{geometry:leader,material:variants.get('CommonTree_1')![0].material}]);
+  // Leaders stay with the hardwoods to forestReach rather than handing off
+  // to a pine card. Share the bark texture, not the pine distance uniform.
+  const source = variants.get('CommonTree_1')![0].material as T.MeshLambertMaterial;
+  const leaderInk = createInkMaterial({color:source.color,side:T.DoubleSide,scale:9,strength:1.24,nature:'bark'});
+  leaderInk.map=source.map; leaderInk.shadowSide=T.DoubleSide;
+  seasonal.add(leaderInk);
+  variants.set('Leader',[{geometry:leader,material:leaderInk}]);
+  // The unmodified kit (including CommonTree/TwistedTree) is used by pine
+  // placements. Only the grafted seasons and their leaders outlive that LOD.
+  for (const material of surfaces.values()) fade.bind(material, material.defines?.INK_CROWN_END ? forestReach : fade.horizon);
+  for (const material of seasonal) fade.bind(material);
   for (const m of surfaces.keys()) m.dispose();
   return { variants, dispose() {
     for (const [name, parts] of variants) if (!name.startsWith('Summer_')) {
@@ -199,7 +210,7 @@ export class Forest {
     const groups = new Map<string, Row[]>();
     const profiles=new Map<string,ReturnType<typeof canopyProfile>>();
     const leaders:Row[]=[];
-    for (const { kind, matrix, seed, stem, scenery, glade } of trees) {
+    for (const { kind, matrix, seed, stem, glade } of trees) {
       const height = 8.6 * matrix.getMaxScaleOnAxis();
       const key = cultivar(kind, seed, height);
       if (!groups.has(key)) groups.set(key, []);
@@ -237,12 +248,12 @@ export class Forest {
           const world=matrix.clone().multiply(graft);
           world.elements[12]+=stem.elbow.x;world.elements[14]+=stem.elbow.z;
           if(root+pivot>top) join=Math.max(join,root+pivot+.13);
-          groups.get(key)!.push({matrix:world,anchor:matrix,stem,scenery,kind});
+          groups.get(key)!.push({matrix:world,anchor:matrix,stem,kind});
         }
         if(join>top && kit.variants.has('Leader')) {
           const diameter=Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z);
           const leader=new T.Matrix4().makeScale(diameter,join-top+.08,diameter).setPosition(x,top-.08,z);
-          leaders.push({matrix:leader,anchor:matrix,stem,scenery,kind});
+          leaders.push({matrix:leader,anchor:matrix,stem,kind});
         }
         continue;
       }
@@ -273,7 +284,7 @@ export class Forest {
           m.scale(new T.Vector3(width,rise,depth));
           m.elements[4]=dx*scale; m.elements[6]=dz*scale;
           m.setPosition(x-cut*dx*scale,stem.top-.39-cut*rise*scale,z-cut*dz*scale);
-          groups.get(key)!.push({matrix:m,anchor:matrix,stem,scenery,kind});
+          groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
         }
         continue;
       }
@@ -284,7 +295,7 @@ export class Forest {
       const reach = !pine && (stem.top - matrix.elements[13]) / height < .55 ? 1.28 : 1;
       const transform = matrix.clone().scale(new T.Vector3(8.6, 8.6 * reach, 8.6));
       transform.elements[13] -= height * (reach - 1);
-      groups.get(key)!.push({ matrix: transform, anchor: matrix, stem, scenery, kind });
+      groups.get(key)!.push({ matrix: transform, anchor: matrix, stem, kind });
     }
     if(leaders.length) groups.set('Leader',leaders);
     for (const [key, rows] of groups) {
@@ -324,17 +335,12 @@ export class Forest {
     this.entries.pick(eye,survey);
     for (let i=0;i<this.entries.count;i++) {
         const {row,batch:{near,mid,far}}=this.entries.nearby[i];
-        const {matrix,anchor,stem,scenery,kind}=row,e=anchor.elements;
+        const {matrix,anchor,stem,kind}=row,e=anchor.elements;
         if(!survey && (e[12]-eye.x)**2+(e[14]-eye.z)**2>forestReach**2) continue;
         const d = (e[12]-eye.x)**2 + (e[13]-eye.y)**2 + (e[14]-eye.z)**2;
-        if(kind==='pine') {
-          // Journey scenery gets the same silhouette cards and stem as
-          // solid-backed pines. Legacy scenery has no horizon brush.
-          if(scenery) stem.active=horizon>=190||d<=horizon*horizon;
-          if(d>horizon*horizon) continue;
-        }
-        if(!stem.visible && d>42*42) continue;
-        let meshes=d<=42*42 ? near : mid;
+        if(kind==='pine' && d>horizon*horizon) continue;
+        if(!stem.visible && d>TREE_NEAR*TREE_NEAR) continue;
+        let meshes=d<=TREE_NEAR*TREE_NEAR ? near : mid;
         if(far && meshes===mid) {
           // Use the individual graft's origin and scale, as in the shader.
           const a=matrix.elements;

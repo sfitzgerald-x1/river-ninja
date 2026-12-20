@@ -209,8 +209,10 @@ describe('the ascent relief', () => {
         expect(g.max, `${g.id} grade at ${g.at.map((v) => v.toFixed(1))}`).toBeLessThanOrEqual(g.stairs ? 35 : 20);
         expect(g.err, `${g.id} height`).toBeLessThanOrEqual(0.7);
       }
-      // the hilltop is in view from the spawn grove's north edge and the pond's south shore
-      const sights = sightTargets(ASCENT).map((st) => ({ name: st.name, ...sightClearance(lv, st.from, st.to) }));
+      // the hilltop is in view from the spawn grove's north edge (the pond's south shore → the temple: DROPPED, the lead
+      // 515cb539 — the pagoda stands on 67.2 behind the shelf's edge and no part of it shows on today's level; the relief
+      // keeps that line's corridor so today's ground does not move)
+      const sights = sightTargets(ASCENT).filter((st) => st.name !== 'pond south shore').map((st) => ({ name: st.name, ...sightClearance(lv, st.from, st.to) }));
       for (const s of sights) expect(s.min, `${s.name} at (${s.at.map((v) => v.toFixed(1))})`).toBeGreaterThan(0.5);
       // water: the river's surface never rises downstream; the pond is still, ≥ 1.2 m deep in its middle ring, its rim
       // shallow (≤ 0.4 m over the first 2 m), the island dry to ≥ 6.5 m from its centre, the north landing dry

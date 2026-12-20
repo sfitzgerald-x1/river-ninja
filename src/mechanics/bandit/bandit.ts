@@ -1611,7 +1611,9 @@ export class BanditActor implements EnemyActor {
       acc += distXZ(path[k], path[k + 1]);
       k++;
     }
-    for (; k > 0; k--) if (ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z }, { x: path[k].x, y: path[k].y + 0.5, z: path[k].z })) break;
+    // a shortcut never aims at a waypoint lower than he may drop (it would steer him straight off a ledge the route
+    // walks down by its steps, where his drop guard holds him at the edge for good)
+    for (; k > 0; k--) if (path[k].y >= this.pos.y - BANDIT_AI.maxDrop && ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z }, { x: path[k].x, y: path[k].y + 0.5, z: path[k].z })) break;
     return path[k];
   }
   /** Chase speed toward a target `d` m away: beyond pursuit.runBeyond, while its King pursues, it RUNS. */

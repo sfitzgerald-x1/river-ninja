@@ -1,0 +1,124 @@
+// HER REAL ARENA (the lead's measurement): the same bots and kit, in the lantern court of `buildAscent(1)` — her real
+// spawn, her two guards at the level's posts, the real gate and wards (the game's gate controller), the lantern dais,
+// the plinths and the channel — against the bench court (`empressCourt`) on the SAME seeds. MEASURE=1 only; an always-on
+// smoke checks the fixture: her and her guards come from the level's spawns by their actual ids, and the bot reads them.
+import { describe, expect, it } from 'vitest';
+import type { Level } from '../../core/contract';
+import { buildAscent } from '../../world/ascent/build';
+import { buildJourney } from '../../world/ascent/journey';
+import { fight, type FightOptions, type FightResult } from './bots';
+import { TUNE } from './empress';
+
+const ENV: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+
+let cachedJ: Level | null = null;
+/** Her court ON THE JOURNEY (buildJourney(1, { arenas: ['A2'] })), spawns cut to her group. */
+export function journeyCourtLevel(): Level {
+  if (!cachedJ) {
+    const L = buildJourney(Number(ENV.LSEED ?? 1), { arenas: ['A2'] });
+    const her = L.spawns.enemies.find((s) => s.kind === 'shogun' && s.boss === 'dragonEmpress')!;
+    cachedJ = { ...L, spawns: { ...L.spawns, enemies: L.spawns.enemies.filter((s) => s.groupId === her.groupId) } };
+  }
+  return { ...cachedJ, spawns: { ...cachedJ.spawns, enemies: cachedJ.spawns.enemies.map((s) => ({ ...s, pos: { ...s.pos } })) } };
+}
+let cached: Level | null = null;
+/** buildAscent(1) with its enemy spawns cut to her fort's group (her and her two guards); everything else as built. */
+export function lanternCourtLevel(): Level {
+  if (!cached) {
+    const L = buildAscent(Number(ENV.LSEED ?? 1));
+    const her = L.spawns.enemies.find((s) => s.kind === 'shogun' && s.boss === 'dragonEmpress')!;
+    cached = { ...L, spawns: { ...L.spawns, enemies: L.spawns.enemies.filter((s) => s.groupId === her.groupId) } };
+  }
+  return { ...cached, spawns: { ...cached.spawns, enemies: cached.spawns.enemies.map((s) => ({ ...s, pos: { ...s.pos } })) } };
+}
+
+const cause = (k: string): string => {
+  if (!k) return '?';
+  if (k.startsWith('heavy/')) return 'guard ' + (k.slice(6) === 'enemySlash' ? 'cleave' : k.slice(6));
+  const a = k.slice(8);
+  return 'her ' + (a === 'bolt' ? 'fan' : a === 'enemySlash' ? 'two-cut' : a === 'burn' ? 'ground' : a);
+};
+const med = (a: number[]) => {
+  const s = [...a].sort((x, y) => x - y);
+  return s.length ? s[Math.floor(s.length / 2)] : NaN;
+};
+function line(tag: string, rs: FightResult[]): string {
+  const wins = rs.filter((r) => r.won);
+  const by: Record<string, number> = {};
+  for (const r of rs.filter((r) => r.died)) by[cause(r.killedBy)] = (by[cause(r.killedBy)] ?? 0) + 1;
+  const mean = (f: (r: FightResult) => number) => (rs.reduce((s, r) => s + f(r), 0) / rs.length).toFixed(2);
+  return `${tag}: won ${wins.length}/${rs.length} · median win ${med(wins.map((r) => r.t)).toFixed(1)} s · deaths ${JSON.stringify(by)} · regen ${mean((r) => r.regenPips)} · berserks ${mean((r) => r.berserks)} · breaks ${mean((r) => r.breaks)} · casts ${mean((r) => r.casts)} · hops/min ${mean((r) => r.hopsPerMin)} · wards up ${mean((r) => r.wardUp)} s · he within 1 m of a ward ${mean((r) => r.atWard)} s · outside the court ${mean((r) => r.outside)} s · died at a ward ${rs.filter((r) => r.diedAtWard).length}`;
+}
+
+describe('the Empress in her REAL arena (the lantern court of the ascent)', () => {
+  it('fixture: her and her two guards are the level\'s own spawns (actual ids), the bot starts inside the gate and fights', () => {
+    const L = lanternCourtLevel();
+    const ids = L.spawns.enemies.map((s) => `${s.id}:${s.kind}/${s.class ?? s.boss}`);
+    expect(L.spawns.enemies.length, ids.join(' ')).toBe(3);
+    const r = fight('decent', 1, { arena: L, berserk: true, maxTime: 30 });
+    console.log(`[arena smoke] ${ids.join(' ')} · ${JSON.stringify({ t: r.t, won: r.won, died: r.died, casts: r.casts, berserks: r.berserks, shurikens: r.shurikensThrown, hits: r.shurikenHitsOnHer, herHp: r.empressHp, pips: r.pipsLost })}`);
+    expect(r.casts, 'she casts at him in her real court').toBeGreaterThan(0);
+    expect(r.berserks, 'the bot reads its kit in the real court').toBeGreaterThan(0);
+  });
+  it.runIf(ENV.MEASURE === '1' && !!ENV.SET)('set: one bot, one frame, a seed range', { timeout: 14_400_000 }, () => {
+    if (ENV.HP) TUNE.hp = Number(ENV.HP);
+    const [a, b] = ENV.SET!.split('-').map(Number);
+    const bot = ENV.BOT ?? 'decent';
+    const rs: FightResult[] = [];
+    let climbed = 0;
+    let sensedFights = 0;
+    let lostStillOver10 = 0;
+    let lostStillMaxAll = 0;
+    let ringFights = 0;
+    let ringsCast = 0;
+    let ringHits = 0;
+    for (let s = a; s <= b; s++) {
+      const o: FightOptions = { berserk: true, maxTime: 180, arena: ENV.WHERE === 'arena' ? lanternCourtLevel() : journeyCourtLevel() };
+      if (ENV.READ === '1') o.readMeteor = true;
+      if (bot === 'rush') (o as { rush?: boolean }).rush = true;
+      if (bot === 'spam') (o as { kitOnly?: boolean }).kitOnly = true;
+      let mE = 0;
+      let sT = 0;
+      let lS = 0;
+      let rC = 0;
+      let rH = 0;
+      o.onStep = (w) => {
+        const st = (w.empress as unknown as { stats: { meteors: number; sensedTicks?: number; lostStillMax?: number; senseRings?: number; senseRingHits?: number } }).stats;
+        rC = st.senseRings ?? 0;
+        rH = st.senseRingHits ?? 0;
+        mE = st.meteors;
+        sT = st.sensedTicks ?? 0;
+        lS = st.lostStillMax ?? 0;
+      };
+      const r = fight(bot === 'skilled' ? 'skilled' : bot === 'spam' ? 'spam' : 'decent', s, o);
+      if (mE > 0) climbed++;
+      if (sT > 0) sensedFights++;
+      if (lS > 10) lostStillOver10++;
+      lostStillMaxAll = Math.max(lostStillMaxAll, lS);
+      if (rC > 0) ringFights++;
+      ringsCast += rC;
+      ringHits += rH;
+      rs.push(r);
+      if (ENV.PERSEED) console.log(`SEED ${s}: ${r.won ? 'won' : r.died ? 'died' : 'ran out'} at ${r.t.toFixed(3)} s · her hp ${r.empressHp} · pips lost ${r.pipsLost} · killed by ${r.killedBy || '-'}`);
+    }
+    const timeouts = rs.filter((r) => !r.won && !r.died).length;
+    console.log(line(`SET hp ${TUNE.hp} ${ENV.READ === '1' ? 'bot reads the meteor' : "today's bot"} ${ENV.WHERE} lseed ${ENV.LSEED ?? 1} ${bot} seeds ${a}–${b} (timeouts ${timeouts}; fights with a meteor ${climbed}; fights where she sensed him unseen ${sensedFights}; fights where she stood still, lost, > 10 s ${lostStillOver10}, longest ${lostStillMaxAll.toFixed(1)} s; fights with a sensed ring ${ringFights}, sensed rings ${ringsCast}, of them hit ${ringHits})`, rs));
+  });
+  it.runIf(ENV.MEASURE === '1' && !ENV.SET)('rows: real arena against the bench court, seeds 1–40', { timeout: 14_400_000 }, () => {
+    if (ENV.HP) TUNE.hp = Number(ENV.HP); // (her health under test: 330 is the READY pick)
+    const kinds = (ENV.KINDS ?? 'decent,skilled').split(',') as ('decent' | 'skilled')[];
+    const where = (ENV.WHERE ?? 'arena,bench').split(',');
+    for (const kind of kinds)
+      for (const w of where) {
+        const rs: FightResult[] = [];
+        for (let s = 1; s <= 40; s++) {
+          const o: FightOptions = { berserk: true, maxTime: 180 };
+          if (w === 'arena') o.arena = lanternCourtLevel();
+          if (w === 'journey') o.arena = journeyCourtLevel();
+          if (w === 'arenaNoWards') { const L = lanternCourtLevel(); o.arena = { ...L, forts: L.forts.map((f) => ({ ...f, wards: [] })) }; }
+          rs.push(fight(kind, s, o));
+        }
+        console.log(line(`ARENA hp ${TUNE.hp} ${w} ${kind} seeds 1–40`, rs));
+      }
+  });
+});

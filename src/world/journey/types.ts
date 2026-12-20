@@ -1,0 +1,128 @@
+// THE JOURNEY — per-leg structures (forest → village → platforming → boss), built on the terrain coder's ground.
+// The interface the world coder's assembly calls (proposed in PLAN-leg2.md): a pure function per leg returns what the
+// leg adds and what ground items it clears; `applyLeg` stamps ids and `leg` onto a Level.
+import type { Checkpoint, Decor, EnemySpawn, Fall, Level, LegId, LevelPath, ParkourRoute, ParkourStep, River, Solid, TerrainData, Zone } from '../../core/contract';
+import type { Box3 } from '../../core/math';
+import type { AscentLayout } from '../ascent/layout';
+
+/** What a leg builder reads: the layout in the level's frame, the final terrain, the relief's lines, the ground built. */
+export interface JourneyCtx {
+  layout: AscentLayout;
+  terrain: TerrainData;
+  /** The relief's distance field to the containment lines (per terrain vertex, `grid` layout). */
+  info: { containD: Float32Array; grid: { originX: number; originZ: number; cellSize: number; cols: number; rows: number } };
+  /** The seals' boxes (`sealBoxes(layout, info)`). */
+  seals: Box3[];
+  /** What the relief, water, rocks and planting built (read only). */
+  ground: { solids: readonly Solid[]; rivers: readonly River[]; falls: readonly Fall[]; decor: readonly Decor[]; zones: readonly Zone[] };
+  seed: number;
+  /** The cliff road's gap (a placeholder until the lead rules): deck-to-deck length and the optional runnable face. */
+  gap?: GapSpec;
+}
+
+export interface GapSpec {
+  /** Deck to deck along the road (m): the washed-out bridge's stubs overhang the ground gap to make it. */
+  length: number;
+  /** A straight runnable face along the gap's east side. */
+  face?: boolean;
+}
+/** The lead's ruling (2026-12-19): the natural line's gap 13–14 m lip to lip (the stubs' overhang on the ≈ 16.6 m ground
+ *  gap), and the runnable face built in the default too — the wall run is the obvious, offered line. */
+export const GAP_DEFAULT: GapSpec = { length: 13.5, face: true };
+
+export type SolidSpec = Omit<Solid, 'id' | 'leg'> & { key?: string };
+export interface SquadSpec {
+  key: string;
+  members: Omit<EnemySpawn, 'id' | 'groupId' | 'leg'>[];
+}
+
+/** A building the validator checks for completeness (body, courses, porch or marker share one group). */
+export interface BuildingCheck {
+  name: string;
+  group: number;
+  body: Box3;
+}
+
+export interface LegStructures {
+  leg: LegId;
+  solids: SolidSpec[];
+  zones: Omit<Zone, 'id' | 'leg'>[];
+  decor: Omit<Decor, 'id' | 'leg'>[];
+  squads: SquadSpec[];
+  checkpoints: Omit<Checkpoint, 'id' | 'leg'>[];
+  paths: Omit<LevelPath, 'leg'>[];
+  sections: NonNullable<Level['sections']>;
+  /** Authored platforming lines (ParkourRoute without ids; a move's `solidKey` names one of our solids). */
+  routes: (Omit<ParkourRoute, 'id' | 'leg' | 'moves'> & { moves: (ParkourStep & { solidKey?: string })[] })[];
+  /** Ground items to remove before adding: tree trunks + tree decor, undergrowth decor, grass / thicket zones. */
+  /** `rocks`: the terrain's round scenery boulders (`rock` cylinders) whose centre lies in the box go too — fight grounds */
+  clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean; rocks?: boolean; /** also the terrain's 'outcrop' pieces (never a runnable face or rock work) */ outcrops?: boolean }[];
+  checks: JourneyChecks;
+  /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
+  applied?: { solids: [number, number]; groups: Record<string, number> };
+}
+
+/** The validator's inputs: what each rule of `journeyProblems` checks, as the builder declared it. */
+export interface JourneyChecks {
+  buildings: BuildingCheck[];
+  /** Fight grounds (12 × 12 m) by squad key; `ambush`: the squad springs from cover; `stealth`: a deliberate stealth
+   *  set-up off the road (no sight-line rule for either). */
+  fights: { key: string; x: number; z: number; ambush?: boolean; stealth?: boolean }[];
+  /** `zones`: the shrine's `Checkpoint.activateZones` when it cannot stand within 2.5 m of the road (each holds a road point). */
+  shrines: { name: string; x: number; z: number; zones?: Box3[] }[];
+  /** The leg's walked line (south → north), for arcs, road distances and sight lines. */
+  road: { x: number; y: number; z: number }[];
+  roadWidth: number;
+  /** Houses whose roofs chain (by name, in order) and the archer post on the last one. */
+  roofLines: { name: string; houses: string[]; archerOn?: string }[];
+  /** Plank decks: the box and the travel axis. */
+  bridges: { name: string; box: Box3; axis: 'x' | 'z' }[];
+  /** Stepping-stone lines in order. */
+  stones: { name: string; boxes: Box3[] }[];
+  /** The washed-out gap: its stubs, its runnable face (if built), the road height. */
+  gap?: { south: Box3; north: Box3; face?: Box3; road: number; length: number };
+  /** Containment's far-side allowance (pending the terrain coder's and the lead's yes): a 'torii-post' within 30 m of a
+   *  line may stand outside these arenas' pads (+ 2 m) when its top is ≥ the arena's floor + `above` (the motor's 6.65 m
+   *  grab cap + 0.8 m: unreachable from inside). */
+  farSide?: { pad: { x0: number; z0: number; x1: number; z1: number }; floor: number; above: number }[];
+  /** A slot gorge: its two runnable faces' boxes, the entry and far decks and the pit. */
+  /** the fallen bridge's first spans at a slot gorge's lips (slab + its abutment; the lead's ruling: decks flat to the lip) */
+  /** leg 4's assassin forest: canes placed and ambushes built (for the tests and the report) */
+  forest?: { canes: number; ambushes: number };
+  /** a frozen lake: walkable ice (ground), its outline (x, z), the island, the garden's and the ice's heights, the island's
+   *  rise over the ice (min, max), and boxes it keeps `d` m from */
+  lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
+  /** the leg's tree species: every tree decor of ours is `kind` but the named exceptions (by tag, one tree each) */
+  species?: { kind: string; exceptions: string[] };
+  spans?: { slab: Box3; pieces: Box3[]; abutment: Box3 }[];
+  gorge?: {
+    east: Box3;
+    west: Box3;
+    entryFace: 'east' | 'west';
+    entry: { z0: number; z1: number; y: number };
+    far: { z0: number; z1: number; y: number };
+    pit: { z0: number; z1: number; floor: number };
+    /** this leg's sizes over `SLOT_GORGE` (leg 4: a 46 m pit, Phase's lip 6.70 over its decks at 78) */
+    sizes?: { pit?: { min: number; max: number }; width?: { min: number; max: number }; reachTop?: number; lift?: number };
+  };
+  /** The leg's kit is PHASE (leg 4, `kitForLeg`): containment's far distance 40 m (KIT_PHASE.lipMax) and the Phase perch rule. */
+  phase?: boolean;
+  /** Surfaces nothing of ours may give a way onto (the Phase perch rule): every top of ours within 40 m of one stands
+   *  below its top − KIT_PHASE.lip(d) (walkways, stair treads and decks on the road excepted). */
+  protected?: { name: string; box: Box3 }[];
+  /** Enemy keep-outs (the lead: none within 40 m of A4's court walls and the far deck; no fight ground or patrol within
+   *  30 m of the gorge's stair, entry deck or way-back ramp). */
+  enemyKeepOut?: { name: string; box: Box3; d: number }[];
+  /** The boss court this leg ends at: its fort box, its entrance (gate centre) and the boss's and guards' posts. */
+  court?: { box: Box3; gate: { x: number; z: number }; posts: { x: number; y: number; z: number; reach: number }[] };
+}
+
+/** Id bases for `applyLeg` (the world coder's assembly owns the numbering). */
+export interface LegIds {
+  solid: number;
+  zone: number;
+  decor: number;
+  ninja: number;
+  group: number;
+  checkpoint: number;
+}

@@ -77,7 +77,8 @@ interface Arena {
   seal: { x: number; z: number; dx: number; dz: number; half: number };
   spots: { name: string; line: Vec3; low: Vec3 }[];
 }
-const arenas: Arena[] = report.map((r) => {
+// (the arenas' lines; the slot gorge's line (leg 3, the journey) has no arena: the flood and the closure judge it)
+const arenas: Arena[] = report.filter((r) => ASCENT.stops.some((s) => s.id === r.arena)).map((r) => {
   const st = ASCENT.stops.find((s) => s.id === r.arena)!;
   const p = st.pad!;
   const ga = info.shelfIndex((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2);

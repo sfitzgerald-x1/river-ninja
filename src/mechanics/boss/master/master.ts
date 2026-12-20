@@ -159,7 +159,8 @@ export const MASTER_AI = {
   // attack, bolt and patch of his ends; a kneel (`stagger`, exposed) of breakKneel s in which hits land on stage 2's pool,
   // capped at kneelCapFrac of it; then his roar (untouchable); his first attack ≥ firstAttack s after it. STAGE 2
   // (cracked): pools[1] HP, poise poise2, the Bandit King's RAGE as his baseline (`rage`).
-  stages: { pools: [340, 440] as readonly number[], fireAt: 0.6, breakKneel: 2.5, kneelCapFrac: 0.15, firstAttack: 1.0, poise2: 90 },
+  // (the user's ruling, 2026-12-19: four braziers in the hall, stage 1 kept hard, stage 2 "down by 20") pools 340 / 420
+  stages: { pools: [340, 420] as readonly number[], fireAt: 0.6, breakKneel: 2.5, kneelCapFrac: 0.15, firstAttack: 1.0, poise2: 90 },
   // STAGE 2, CRACKED (the bench's V14, the Mechanics Lead's pick): hits outside an OPENING (a recovery, a stagger / stun /
   // broken cast, an exposed window, the kneel) deal `outsideOpening` × (the armour is cracked, not gone); his tempo commits
   // the chain from as far as its first cut reaches (DASH_CHAIN_MAX) with a gap floor of `gapFloor` s after a recovery;
@@ -181,6 +182,11 @@ export const MASTER_AI = {
     // more; a plain step (no echoes) keeps the step's 2. Guards (stringcut.test): no hit of his above 3; a string takes
     // at most 4 (mercy covers the echoes' span, so one echo lands, then this cut); a player at full health survives it.
     stringCutDamage: 3,
+    // (Sol's play of 370c956) the rage SHOWN: `CharacterView.enragedT` is a standing state in stage 2, not a countdown —
+    // every renderer tests only > 0 — published from the first tick of the roar after the armour break, on every tick of
+    // stage 2 while he lives (attacks, staggers, the vanish); never in stage 1 or the kneel. Absent again only at his
+    // death and on a fight reset (VFX's "rage spent" burst)
+    rageShown: 1,
   },
   // STAGE 2's RAGE (the Bandit King's, P1): every tell keeps its full length; the commit tempo shortens (tempoMax, his
   // gap to its floor); light hits build no counter; a rush is followed by a second (its own full tell) after
@@ -222,7 +228,9 @@ export const MASTER_AI = {
   attackGap: 0.25, // (the floor of the seeded gap; see `gap`)
   rushCooldown: 2.5,
   rushRecoverChained: 0.3, // phase 3: a rush that lands near the player flows into the chain
-  /** THE BLIND MASTER (the Lead's ruling on 15 s of Phase invisibility): after his first strike at the last known point
+  /** THE BLIND MASTER (the Lead's ruling on Phase invisibility — 10 s since the user's ruling of 2026-12-19, was 15 s;
+   *  two rings still fit: measured on the moving row at 10 s, his first ring starts 1.1–3.25 s after the player goes
+   *  invisible and his second 4.5–6.7 s after, in 20 of 20 seeds): after his first strike at the last known point
    *  he HUNTS — every `gap` s a target-free action: a FIRE RING (his own cast and tell; one bolt per floor point of
    *  `rings` round the last known point — 3 at 2.0 m and 7 at 5.0 m: one cast burns ≈ 91 % of the 7 m disk round it, two
    *  ≈ 99 % — rotated `ringRotDeg` per cast; `ringCooldown` s; under the cover cap and the safe-path rule like every
@@ -364,7 +372,6 @@ function berserkLive(p: Actor): boolean {
 const STAND_ON_POINT = 0.15;
 /** (review of c1a24fa) the tell re-check: the shown point's support within this of the shown elevation (m) */
 const TELL_SUPPORT_TOL = 0.05;
-const NO_FIRE_PHYSICS = new WeakMap<SimContext['physics'], SimContext['physics']>();
 export const LOCKED_STARTS: ReadonlySet<string> = new Set(['chainWindup', 'rushWindup', 'antiAirWindup', 'levitate', 'stepVanish', 'counterStep', 'counterWindup', 'dodge', 'foot']);
 export class ShogunMaster implements BossActor {
   readonly id: number;
@@ -402,6 +409,8 @@ export class ShogunMaster implements BossActor {
   private roarsDue = 0;
   /** THE TWO STAGES: 1 armoured, 2 cracked (the rage is stage 2's baseline) */
   private stage: 1 | 2 = 1;
+  /** (the rage shown) his roar after the armour break has begun: `enragedT` on every tick of stage 2 from then */
+  private raging = false;
   /** (the stages) the spawn's `debugHp` ÷ the two pools' total (1 = as tuned) */
   private poolScale = 1;
   /** the armour break's kneel is running (hits capped on stage 2's pool), then its roar */
@@ -657,7 +666,8 @@ export class ShogunMaster implements BossActor {
     return false; // a major: AMBUSH instead
   }
   bossInfo() {
-    return { name: BOSS_NAMES.shogun, fortId: this.fort?.id ?? -1, engaged: this.engaged && this.alive(), phase: this.phase, boss: 'shogun' as const };
+    // (stage: the HUD's two bars — 1 from engagement, 2 from the breaking tick; maxHp() is then stage 2's pool)
+    return { name: BOSS_NAMES.shogun, fortId: this.fort?.id ?? -1, engaged: this.engaged && this.alive(), phase: this.phase, boss: 'shogun' as const, stage: this.stage };
   }
   currentState(): State {
     return this.state;
@@ -669,6 +679,7 @@ export class ShogunMaster implements BossActor {
     return this.fort?.id ?? -1;
   }
   private setState(s: State): void {
+    if (s === 'roar' && this.stage === 2) this.raging = true; // (the rage shown) the roar after the break ignites it
     // (review of 54ddfd62) THE ONE GUARD every start of his passes: in the post-roar second no start state is entered,
     // whatever path asks for it (the starters below also ask `startsLocked()` first, so nothing is half-begun)
     if (s !== this.state && LOCKED_STARTS.has(s) && this.startsLocked()) {
@@ -776,10 +787,8 @@ export class ShogunMaster implements BossActor {
   /** (review of e6daea2) his shown point is still a valid spot: the portal filter on geometry alone (no bodies) */
   private tellPointValid(ctx: SimContext, p: Vec3): boolean {
     // (review of c1a24fa) fire is judged when the point is CHOSEN; once shown, fire of either side neither cancels nor
-    // moves him (he burns in the player's): the re-check runs on a proxy of the physics, which has no fire registry
-    let ph = NO_FIRE_PHYSICS.get(ctx.physics);
-    if (!ph) NO_FIRE_PHYSICS.set(ctx.physics, (ph = new Proxy(ctx.physics, {})));
-    if (!blinkSpotOk({ ...ctx, physics: ph, actors: [] } as SimContext, this.blinker(this.vanishFrom ?? this.pos), p)) return false;
+    // moves him (he burns in the player's): the shared spot check with `ignoreFire`
+    if (!blinkSpotOk({ ...ctx, actors: [] } as SimContext, this.blinker(this.vanishFrom ?? this.pos), p, undefined, { ignoreFire: true })) return false;
     // the support under the shown point still at the shown elevation (± TELL_SUPPORT_TOL; blink's 0.15 m is the Ronin's)
     const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2).y;
     return Number.isFinite(g) && Math.abs(g - p.y) <= TELL_SUPPORT_TOL;
@@ -841,6 +850,7 @@ export class ShogunMaster implements BossActor {
     this.engaged = false;
     this.latched = false; // (job 3.7b) only the UNREACHABLE reset latches him (trackReach sets it after this)
     this.stage = 1; // (the stages) a reset fight is a fresh fight: stage 1's pool, his armour whole
+    this.raging = false;
     this.health.max = this.stagePool(1);
     this.health.hp = this.health.max;
     this.resetBeads(); // (B4u) a reset fight bleeds afresh
@@ -3865,6 +3875,10 @@ export class ShogunMaster implements BossActor {
       ...(tele ? { telegraph: tele, telegraphCommitted: true } : {}),
       exposed: this.exposed(),
       ...(this.stage === 2 ? { armourCracked: true } : {}), // (the stages; contract `armourCracked`, #264)
+      ...(this.raging && this.alive() ? { enragedT: MASTER_AI.stage2.rageShown } : {}), // (the rage shown: a standing state)
+      // (the string's 3-pip cut) true on every tick of his tell when an echo of this vanish SWUNG — final from the tell's
+      // first tick (every echo cut precedes it); a plain step and a string whose echoes all dissolved stay false
+      ...(this.state === 'stepTell' && this.stringCut ? { heavyCut: true } : {}), // (contract #320 `CharacterView.heavyCut`)
       ...(this.castView() ?? {}), // (P2; contract #258 `castPattern` / `castPhase` / `castT`)
       // (P2; #284) where the fan / line WILL go: the aim the code uses and its reach per bolt
       ...(this.castAimYaw !== null && this.castView() && this.castPattern !== 'bolts' ? { castAim: this.castAimYaw, castReach: [...this.castReachM] } : {}),

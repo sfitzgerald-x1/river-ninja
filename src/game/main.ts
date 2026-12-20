@@ -11,6 +11,7 @@ import { Input, emptyInput } from '../core/input';
 import { GateController } from '../core/gates';
 import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
+import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav, squadsOf } from '../mechanics/enemies';
@@ -18,15 +19,27 @@ import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
+import { atDoor, chapterEnd } from './chapter';
+import { loadLevel } from './prebuiltLevel';
+import { BOOT, fillTarget, type BootStep } from './bootProgress';
+/** Prebuilt level assets by level id (vite.config.ts prebuiltLevels; absent in the dev server and tests). */
+declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
+const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
+import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
-const level = components.buildLevel();
+await bootStage('shaping the valley…', BOOT.level);
+// the prebuilt default level when the build shipped one (prebuiltLevel.ts), else built here as before
+const { level, source: levelSource } = await loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
+Object.assign(window, { __rnLevelSource: levelSource, __rnLevelAt: performance.now() }); // load diagnostics (perf, tests)
+// the end of this build's route, if a later arena stands closed (chapter.ts); read BEFORE a debug start removes bosses
+const chapter = chapterEnd(level);
 const sim = new Sim(level);
 const cam = new ThirdPersonCamera();
 const input = new Input(stage.canvas);
@@ -36,8 +49,9 @@ input.camera = cam;
 
 // Debug starts (user: "test the other sections without having to play linearly while debugging locally"): ?at=<section>
 // moves the player spawn, skips the bosses behind it and opens their seals. Must run before the player / enemies exist.
-const params = new URLSearchParams(location.search);
-const DEBUG_UI = import.meta.env.DEV || params.has('debug');
+// The deployed site ignores every debug parameter and never mounts the menu (debugGate.ts).
+const params = gatedParams(location.search);
+const DEBUG_UI = debugAllowed() && (import.meta.env.DEV || params.has('debug'));
 const debugStart = resolveDebugStart(params, level, sim.physics);
 if (debugStart) applyDebugStart(level, debugStart);
 
@@ -119,6 +133,7 @@ if (saved) {
 }
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
+await bootStage('planting the forest…', BOOT.scene);
 prepareNav(sim.physics);
 // burning ground (boss fire, the player's Fire ability): one registry per Sim; the game passes its views to the VFX
 const fire = fireField(sim.physics);
@@ -212,9 +227,55 @@ vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire bur
 vfx?.setWeatherCover?.(world.weatherCover?.() ?? []); // drawn roofs and eaves: no snow under them
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
-hud?.attach(sim.events);
+hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
+// PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
+// ≈ 0.5 s of main-thread link waits in three's getUniforms). Start every program the scene has now (world, characters,
+// VFX) with compileAsync: it issues the compiles and, where the browser has KHR_parallel_shader_compile, lets the driver
+// link them on its own threads while the boot goes on; elsewhere it still resolves once they are done. Until it
+// resolves, and only while the veil is up (awaitingStart), the loop skips the scene draw (the sim, world.update and the
+// overlay still run), so no frame blocks on a half-linked program. Bounded: a compile that never resolves stops gating
+// after SCENE_COMPILE_CAP_MS, and any failure just falls back to drawing (today's behaviour).
+// Programs are compiled for the render target bound at the time, and the ink post draws the scene into an off-screen
+// target (linear output, no tone mapping: different programs from the canvas's), so both compiles here (this one and
+// the warm-up's) run with an off-screen target bound whenever the post is on (asPostTarget).
+const SCENE_COMPILE_CAP_MS = 8000;
+const compileTarget = post ? new THREE.WebGLRenderTarget(1, 1) : null;
+function asPostTarget<R>(fn: () => R): R {
+  const prev = stage.renderer.getRenderTarget();
+  stage.renderer.setRenderTarget(compileTarget);
+  try {
+    return fn();
+  } finally {
+    stage.renderer.setRenderTarget(prev);
+  }
+}
+let sceneCompiled = false;
+let sceneCompileTimedOut = false; // the driver never settled the early compile: the warm-up's own compile is then not awaited
+/** `p`, or undefined after `ms` (whichever first): a compile that never settles must never hold the boot */
+const capped = <T,>(p: Promise<T>, ms: number, onTimeout?: () => void): Promise<T | undefined> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((r) => {
+    timer = setTimeout(() => {
+      onTimeout?.(); // only if `p` has not settled first (the timer is cleared when it does)
+      r(undefined);
+    }, ms);
+  });
+  return Promise.race([p, deadline]).finally(() => clearTimeout(timer));
+};
+const sceneCompile: Promise<void> = (() => {
+  try {
+    const p = typeof stage.renderer.compileAsync === 'function' ? asPostTarget(() => stage.renderer.compileAsync(stage.scene, stage.camera)) : null;
+    if (!p) return Promise.resolve();
+    return capped(p, SCENE_COMPILE_CAP_MS, () => (sceneCompileTimedOut = true)).then(() => undefined);
+  } catch (e) {
+    console.warn('parallel shader compile skipped:', e);
+    return Promise.resolve();
+  }
+})()
+  .catch((e) => console.warn('parallel shader compile failed:', e))
+  .finally(() => (sceneCompiled = true));
 
 let slowT = 0;
 let slowScale = 1;
@@ -241,7 +302,34 @@ sim.events.on('playerRespawn', () => (deathDir = undefined));
 // checkpoint respawn the player fades in (CharacterView.presence 0 → 1) while VFX draws the swipe; input is held.
 const SPAWN_DURATION = 0.85;
 let spawnT = 0;
+/**
+ * BOOT PROGRESS on the veil (game.html's #boot-stage line): show what the next long step is, then let the browser paint
+ * it before that step blocks the main thread (two animation frames: the first runs before the paint, the second after
+ * it). A hidden tab gets no frames, so there it waits 50 ms at most; a visible one 1 s at most, so loading never stalls.
+ * The steps: the level build (≈ 3 s), the scene and the enemies' paths (≈ 1.3 s), the character models, the GPU warm-up.
+ * The ink stroke under the title (game.html #boot-fill) fills toward each step's share as the step starts, over its
+ * typical length (bootProgress.ts), and completes when the player steps out of the ink swipe.
+ */
+function bootStage(text: string, step?: BootStep): Promise<void> {
+  const line = document.getElementById('boot-stage');
+  if (line) line.textContent = text;
+  if (step) bootFill(step.to, step.ms);
+  return new Promise((done) => {
+    const t = setTimeout(done, document.visibilityState === 'hidden' ? 50 : 1000);
+    requestAnimationFrame(() => requestAnimationFrame(() => (clearTimeout(t), done())));
+  });
+}
+function bootFill(to: number, ms: number): void {
+  const f = document.getElementById('boot-fill');
+  if (!f) return;
+  const next = fillTarget(Number(f.dataset.to), to); // forward only (game.html's first creep may land after a step)
+  if (next === null) return;
+  f.dataset.to = String(next);
+  f.style.transitionDuration = `${ms}ms`;
+  f.style.transform = `scaleX(${next})`;
+}
 function hideBootVeil(): void {
+  bootFill(1, 250);
   const v = document.getElementById('boot-veil');
   if (!v) return;
   v.style.opacity = '0';
@@ -515,6 +603,8 @@ const loop = new Loop({
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     bells.step(player as BellPlayer, () => sim.context(si, FIXED_DT * scale)); // shrine bells: ability + full restore
     run.step(FIXED_DT * scale);
+    // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
+    if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
     stepShrines(); // village shrines: the resume point
     if (run.takeResume()) resumeAfterDeath(si);
     gates.step();
@@ -575,8 +665,11 @@ const loop = new Loop({
       if (endClock.shareVisible) shareLink.hidden = false;
     }
 
-    if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
-    else stage.renderer.render(stage.scene, stage.camera);
+    // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
+    if (sceneCompiled || !awaitingStart) {
+      if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
+      else stage.renderer.render(stage.scene, stage.camera);
+    }
 
     const ctx = stage.beginOverlay();
     if (!hud && !input.locked() && !paused) {
@@ -605,7 +698,7 @@ const loop = new Loop({
   },
 });
 loop.start();
-if (debugStart || DEBUG_UI) mountDebugMenu();
+if (debugAllowed() && (debugStart || DEBUG_UI)) mountDebugMenu();
 // step out of the ink swipe once the character models and the streamed forest are in (VFX is attached above) and every
 // shader program + GPU pipeline is warm (perf: first-sight compiles stalled up to 267 ms mid-run in the ascent; the
 // warm-up costs ≈ 90 ms of load). Hold input until then.
@@ -615,24 +708,48 @@ const warmDraw = () => (post ? post.render(stage.renderer, stage.scene, stage.ca
 // every wait is bounded: a stalled asset request must never leave the player stuck in the ink swipe (the forest has its
 // own 15 s abort; character GLBs get the same ceiling here). Startup proceeds with whatever has loaded.
 const LOAD_CAP_MS = 15000;
+// warmUp awaits its own compileAsync with no deadline: during its synchronous call (where that compile is issued) the
+// renderer's compileAsync is swapped for a bounded one, so a driver that never settles can't leave the veil up or a
+// deferred warm-up running after spawn. If the early compile already timed out, the warm-up doesn't wait on it at all.
+const WARM_COMPILE_CAP_MS = 4000;
+function withCappedCompile<R>(fn: () => R): R {
+  const r = stage.renderer as THREE.WebGLRenderer & { compileAsync?: THREE.WebGLRenderer['compileAsync'] };
+  const orig = r.compileAsync;
+  if (typeof orig !== 'function') return fn();
+  r.compileAsync = ((s: THREE.Object3D, c: THREE.Camera, t?: THREE.Scene | null) =>
+    capped(orig.call(r, s, c, t), sceneCompileTimedOut ? 0 : WARM_COMPILE_CAP_MS)) as typeof orig;
+  try {
+    return fn();
+  } finally {
+    r.compileAsync = orig;
+  }
+}
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
-void Promise.all([bounded(charsReady), bounded(worldReady)])
+bootStage('waking the ninja…', BOOT.models);
+void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
+  .then(() => bootStage('grinding ink…', BOOT.warm))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
   // material variants a fight switches into later (the cleaver's thrown material, Phase's translucent body): perf found
   // first-use compiles of 67 ms (first cleaver throw) and 22–92 ms (first Phase) mid-run; the renderers that have them
   // offer `warmVariants()` (optional, duck-typed like `warmExtras`)
+  // (warmUp's compile step runs synchronously inside this call, so it compiles for the post's kind of target too)
   .then(() =>
-    warmUp(
-      stage.renderer,
-      stage.scene,
-      stage.camera,
-      warmDraw,
-      (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? [],
-      (chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? [],
+    asPostTarget(() =>
+      withCappedCompile(() =>
+        warmUp(
+          stage.renderer,
+          stage.scene,
+          stage.camera,
+          warmDraw,
+          (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? [],
+          (chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? [],
+        ),
+      ),
     ),
   )
+  .finally(() => compileTarget?.dispose()) // its last use was the warm-up's compile
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
   .then(() => playerSpawn('start'));

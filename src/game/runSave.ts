@@ -58,11 +58,19 @@ export interface RunSave {
   rev?: number;
 }
 
-/** Which level (and seed) a page loads, mirroring chooseLevel (the ascent is the only level; ?test the greybox): the save key. */
+/** Which designed level a page loads. THE JOURNEY is the default (launch day, the user: "Launch the journey as far as
+ *  it is ready"); `?level=ascent` keeps the previous single-valley ascent reachable. Any other `?level=…` (a stale link,
+ *  `?level=journey` from the preview days) loads the journey. */
+export function levelOf(q: URLSearchParams): 'journey' | 'ascent' {
+  return q.get('level') === 'ascent' ? 'ascent' : 'journey';
+}
+
+/** Which level (and seed) a page loads, mirroring chooseLevel (the journey; ?level=ascent the ascent; ?test the
+ *  greybox): the save key — a journey run never resumes into an ascent save, nor the reverse. */
 export function levelKey(q: URLSearchParams): { level: string; seed: number } {
   if (q.has('test')) return { level: 'test', seed: 0 };
   const seed = Math.floor(Number(q.get('seed') ?? 1));
-  return { level: 'ascent', seed: Number.isFinite(seed) && seed > 0 ? seed : 1 };
+  return { level: levelOf(q), seed: Number.isFinite(seed) && seed > 0 ? seed : 1 };
 }
 
 export const saveKey = (k: { level: string; seed: number }): string => `${SAVE_PREFIX}.${k.level}.${k.seed}`;

@@ -2,8 +2,17 @@ import * as T from 'three';
 import type { GameEvents, GroundSampler } from '../../core/contract';
 import { Batch, Stamp } from './ink';
 
+// Fire as brushwork, not sprites (a playtester: "the fire ring sprites look fake / not matching the theme"): one loaded
+// brush dragged round the ring in a few long strokes — irregular lengths, tapered heads and tails, dry splits between
+// them, a scarlet wash bleeding into the floor — over a continuous ink base, with a thin gold accent
+// exactly on the damage band, and a few flame flicks rising off the strokes (ink-edged, leaning along the ring).
+// The game's fire palette (main before #369; the user: "the fire animation color change should get reverted, its not
+// consistent with a lot of the other effects"): scarlet, orange and gold heat over the ink base. The strokes keep their
+// shapes.
 const soot = new T.Color('#240f17'), red = new T.Color('#e3310b'), heat = new T.Color('#ffbd42');
 const orange = new T.Color('#ff6721'), z = new T.Vector3(0, 0, 1);
+/** A fixed hash in [0, 1) (stroke lengths and flick heights; no allocation, no Rng). */
+const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const up = new T.Vector3(0, 1, 0);
 const maxEdges = 48, radialSteps = 4, quarterCap = 5;
 // A straight chord's midpoint sits inside its circle. Centre each brush on the actual damage radius.
@@ -26,6 +35,12 @@ export class FireTell {
   private duration = 0;
   private endTime?: number;
   private edges = 0;
+  // The brush strokes round the boundary, per edge: where in its stroke it lies (0 head … 1 tail), whether a stroke
+  // starts there (its wash bleeds into the floor) and which flick rises off it (0 none, 1 main, 2 small).
+  private strokeU = new Float32Array(maxEdges);
+  private strokeLen = new Uint8Array(maxEdges);
+  private strokeHead = new Uint8Array(maxEdges);
+  private flick = new Uint8Array(maxEdges);
   private points = vectors(maxEdges);
   private normals = vectors(maxEdges);
   private diameter = 0;
@@ -54,10 +69,17 @@ export class FireTell {
   private across = new T.Vector3(); private normal = new T.Vector3(); private centreNormal = new T.Vector3();
   private scale = new T.Vector3(); private m = new T.Matrix4();
   private right = new T.Vector3(); private q = new T.Quaternion(); private roll = new T.Quaternion();
+  // A flat-ended line's two end planes (XZ): its ends, its direction and length. Every stamp that could paint past
+  // one is clipped to it per pixel, so nothing lies beyond either end.
+  private flatEnds = false; private endA = new T.Vector3(); private lineDir = new T.Vector3(); private lineLength = 0;
 
-  start(e: GroundTell, sample?: GroundSampler) {
+  /** `flat`: a line whose damage is the strip between its ends and no further (the Shogun master's, clipped at the
+   *  first wall or pillar): drawn with flat ends, so nothing paints past the clipped point. Without it a line keeps its
+   *  rounded caps (the Empress's lane burns everything within its half-width of the segment, ends included). */
+  start(e: GroundTell, sample?: GroundSampler, flat = false) {
     const { a, b, radius = 0, halfWidth = 0 } = e;
     if (!(e.duration > 0)) return;
+    this.flatEnds = false;
     if (e.kind === 'fireRing') {
       if (!(radius > 0)) return;
       this.edges = maxEdges; this.centre.copy(a); this.radius = radius;
@@ -85,6 +107,7 @@ export class FireTell {
       if (length < 0.001) return;
       this.diameter = 0;
       dir.normalize();
+      this.flatEnds = flat; this.endA.copy(a); this.lineDir.copy(dir); this.lineLength = length;
       const side = this.across.crossVectors(dir, up);
       const n = Math.min(maxEdges / 2 - 2 * quarterCap, Math.max(2, Math.ceil(length / 1.15)));
       const half = n + 2 * quarterCap;
@@ -93,7 +116,7 @@ export class FireTell {
       // and turns another 90°. The return path is its reflection.
       for (let i = 0; i < quarterCap; i++) {
         const angle = i * Math.PI / (2 * quarterCap);
-        const x = halfWidth * Math.cos(angle), z = halfWidth * Math.sin(angle);
+        const x = flat ? 0 : halfWidth * Math.cos(angle), z = halfWidth * Math.sin(angle);
         this.points[i].copy(a).addScaledVector(dir, -x).addScaledVector(side, z);
         this.points[(this.edges - i) % this.edges].copy(a).addScaledVector(dir, -x).addScaledVector(side, -z);
         this.points[half - i].copy(b).addScaledVector(dir, x).addScaledVector(side, z);
@@ -111,6 +134,7 @@ export class FireTell {
       }
       this.clip();
     }
+    this.strokes(a.x * 12.9898 + a.z * 78.233);
     this.owner = e.ownerId; this.remaining = this.duration = e.duration;
     this.endTime = e.startTime === undefined ? undefined : e.startTime + e.duration;
   }
@@ -214,25 +238,62 @@ export class FireTell {
       const lit = this.diameter ? 1 : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
       // The damage test is in XZ. Preserve that width on sloping ground.
       const band = this.diameter / Math.max(0.1, Math.hypot(this.across.x, this.across.z));
+      // The brush's pressure along its stroke: tapered head and tail, full in the middle; a dry split at the tail.
+      const u = this.strokeU[i], press = Math.sin(Math.PI * (0.06 + 0.88 * u)) ** 0.7;
+      const dry = u > 1 - 0.6 / this.strokeLen[i] ? 0.35 : 1;
+      // The ink base: continuous and full width, so where it burns always reads.
       this.edge(stamps, span, band ? band + 0.14 : 0.55 * pressure, soot);
       this.p.y += 0.009;
-      this.edge(stamps, span, band || 0.23 + 0.13 * lit, red);
-      if (lit) {
-        this.p.y += 0.009;
-        this.edge(stamps, span, (band ? band * (0.34 + 0.16 * flash) : (0.11 + 0.1 * flash) * lit), heat);
+      // The scarlet wash: one loaded stroke, its width and load following the pressure.
+      // (A lane in its warning: a light wash; lit, the full load — its ignition reads at a glance.)
+      this.edge(stamps, span, (band || 0.23 + 0.13 * lit) * (0.55 + 0.45 * press), red, (0.5 + 0.5 * press) * dry * (band ? 1 : 0.45 + 0.55 * lit));
+      if (this.strokeHead[i] && (band || lit > 0.3)) {
+        // Where a stroke is laid down, its wash bleeds into the floor.
+        this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(len * 1.4, (band || 0.4) * 1.35, 1)).setPosition(this.p);
+        this.add(stamps, red, 0.42, Stamp.Spill, Math.hypot(len * 1.4, (band || 0.4) * 1.35) / 2);
       }
-      // Dragon-scale flames: one tongue per piece (one per edge when nothing is clipped),
-      // alternately a tall scarlet tongue and a short gold scale, all swept the same way
-      // along the boundary. They stand on the exact live boundary and face the camera.
-      // Same height as before the split: just above the last band drawn.
-      this.p.lerpVectors(a, b, (t0 + t1) / 2); this.p.y += lit ? 0.018 : 0.009;
-      const tall = i % 2 === 0;
-      const h = (0.16 + lit * (0.17 + 0.1 * Math.sin(13 * i - t * 19) + 0.23 * flash)) * (tall ? 1 : 0.62);
-      this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, -0.55 * axis.dot(this.right)));
-      this.p.y += h * 0.36;
-      this.m.compose(this.p, this.q, this.scale.set(tall ? 0.3 : 0.2, h, 1));
-      stamps.addClipped(this.m, tall ? red : lit > 0.3 ? heat : orange, 0.8 + lit * 0.2, Stamp.Rise,
-        this.centre.x, this.centre.z, this.clipStart, this.clipSpan);
+      if (lit) {
+        // A thin gold accent exactly on the damage band, continuous round the whole boundary.
+        this.p.y += 0.009;
+        this.edge(stamps, span, band ? 0.16 + 0.22 * flash : (0.11 + 0.16 * flash) * lit, heat);
+      }
+      // Flame flicks rising off the strokes (one or two per stroke, not a fence): ink-edged, leaning along the ring,
+      // varied in height; a lane's only once it is lit (its warning is the bands alone).
+      const kind = this.flick[i];
+      if (kind && lit > 0.3) {
+        this.p.lerpVectors(a, b, (t0 + t1) / 2); this.p.y += 0.03;
+        const roll = -1.05 * axis.dot(this.right) + 0.12 * (hash(i) - 0.5);
+        this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, roll));
+        if (kind === 1) {
+          const h = (0.5 + 0.4 * hash(i + 7) + 0.1 * Math.sin(13 * i - t * 17)) * (0.75 + 0.25 * lit) * (1 + 0.3 * flash);
+          this.p.y += h * 0.42;
+          this.m.compose(this.p, this.q, this.scale.set(0.34, h * 1.1, 1));
+          this.add(stamps, soot, 0.9, Stamp.Rise, Math.hypot(0.34, h * 1.1) / 2);
+          this.m.compose(this.p, this.q, this.scale.set(0.24, h, 1));
+          this.add(stamps, orange, 0.85, Stamp.Rise, Math.hypot(0.24, h) / 2);
+        } else {
+          const h = (0.26 + 0.18 * hash(i + 3)) * (0.75 + 0.25 * lit);
+          this.p.y += h * 0.42;
+          this.q.multiply(this.roll.setFromAxisAngle(z, 0.25));
+          this.m.compose(this.p, this.q, this.scale.set(0.14, h, 1));
+          this.add(stamps, soot, 0.8, Stamp.Rise, Math.hypot(0.14, h) / 2);
+        }
+      }
+    }
+  }
+
+  /** Lay the boundary's edges into a few long strokes of 3–7 edges each, from a fixed hash of the cast's place. */
+  private strokes(seed: number) {
+    for (let i = 0, k = 0; i < this.edges; k++) {
+      let len = 3 + Math.floor(hash(seed + k) * 5);
+      if (this.edges - (i + len) < 3) len = this.edges - i; // no stub at the end: the last stroke takes it
+      for (let e = 0; e < len; e++) {
+        this.strokeU[i + e] = (e + 0.5) / len; this.strokeLen[i + e] = len;
+        this.strokeHead[i + e] = e === 0 ? 1 : 0; this.flick[i + e] = 0;
+      }
+      this.flick[i + Math.floor(len * 0.35)] = 1;
+      if (len >= 5) this.flick[i + Math.floor(len * 0.78)] = 2;
+      i += len;
     }
   }
 
@@ -248,8 +309,24 @@ export class FireTell {
     return 0.24;
   }
 
-  private edge(stamps: Batch, len: number, width: number, color: T.Color) {
+  private edge(stamps: Batch, len: number, width: number, color: T.Color, alpha = 1) {
     this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(len * 1.48, width, 1)).setPosition(this.p);
-    stamps.addClipped(this.m, color, 1, Stamp.Brush, this.centre.x, this.centre.z, this.clipStart, this.clipSpan);
+    this.add(stamps, color, alpha, Stamp.Brush, Math.hypot(len * 1.48, width) / 2);
+  }
+  /** Add a stamp with this piece's clip: a ring's wall wedge, or — on a flat-ended line — the end plane its painted
+   *  extent (`reach` from its centre) could cross, so no pixel lies past either end. */
+  private add(stamps: Batch, color: T.Color, alpha: number, tile: number, reach: number) {
+    let x = this.centre.x, z = this.centre.z, start = this.clipStart, span = this.clipSpan;
+    if (this.flatEnds) {
+      const u = (this.p.x - this.endA.x) * this.lineDir.x + (this.p.z - this.endA.z) * this.lineDir.z;
+      const overB = u + reach - this.lineLength, overA = reach - u;
+      if (overB > 0 || overA > 0) {
+        // The kept half-plane faces back along the line from the end it would cross (the nearer overshoot wins).
+        const atB = overB >= overA, s = atB ? -1 : 1;
+        x = this.endA.x + (atB ? this.lineDir.x * this.lineLength : 0); z = this.endA.z + (atB ? this.lineDir.z * this.lineLength : 0);
+        start = Math.atan2(s * this.lineDir.z, s * this.lineDir.x) - Math.PI / 2; span = Math.PI;
+      } else span = 0;
+    }
+    stamps.addClipped(this.m, color, alpha, tile, x, z, start, span);
   }
 }

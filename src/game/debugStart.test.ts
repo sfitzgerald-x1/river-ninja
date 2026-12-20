@@ -33,7 +33,7 @@ describe('debug starts', () => {
     applyDebugStart(level, sec!);
     expect(level.spawns.player).toEqual(sec!.pos);
     expect(level.spawns.enemies.some((e) => e.id === first.bossSpawnId)).toBe(false);
-    expect(level.spawns.enemies.length).toBe(before - 1);
+    expect(level.spawns.enemies.length).toBeLessThan(before);
     expect(level.forts[0].seal).toBeUndefined();
     expect(level.spawns.enemies.some((e) => e.id === level.forts[1].bossSpawnId)).toBe(true);
   });
@@ -97,5 +97,55 @@ describe('debug start review regressions (#96)', () => {
     for (const at of [',5', '5,', '1e12,0', '0,-1e12', `0,${level.bounds.max.y + 1000},0`, 'NaN,1']) {
       expect(resolveDebugStart(new URLSearchParams(`at=${at}`), level, phys)).toBeNull();
     }
+  });
+});
+
+describe('a skipped fort loses its whole garrison (design walk)', () => {
+  it('drops the boss, his group and everyone inside the fort; the road and later forts keep theirs', () => {
+    const level = buildRiverValley();
+    if (level.forts.length < 2) return;
+    const phys = new PhysicsWorld(level);
+    const f0 = level.forts[0];
+    const boss0 = level.spawns.enemies.find((e) => e.id === f0.bossSpawnId)!;
+    const inside = (e: (typeof level.spawns.enemies)[number]) => {
+      const b = f0.bounds;
+      return e.pos.x >= b.min.x && e.pos.x <= b.max.x && e.pos.z >= b.min.z && e.pos.z <= b.max.z && e.pos.y >= b.min.y - 1 && e.pos.y <= b.max.y + 1;
+    };
+    const garrison = level.spawns.enemies.filter((e) => e.id === boss0.id || e.groupId === boss0.groupId || inside(e));
+    const rest = level.spawns.enemies.filter((e) => !garrison.includes(e));
+    expect(garrison.length).toBeGreaterThan(1); // the King brings henchmen (and post archers once switched on)
+    applyDebugStart(level, resolveDebugStart(new URLSearchParams('at=start&skip=1'), level, phys)!);
+    const ids = new Set(level.spawns.enemies.map((e) => e.id));
+    for (const e of garrison) expect(ids.has(e.id)).toBe(false);
+    for (const e of rest) expect(ids.has(e.id)).toBe(true);
+    expect(ids.has(level.forts[1].bossSpawnId)).toBe(true);
+  });
+
+  it('skip=0 changes no enemy', () => {
+    const level = buildRiverValley();
+    const phys = new PhysicsWorld(level);
+    const before = level.spawns.enemies.map((e) => e.id);
+    applyDebugStart(level, resolveDebugStart(new URLSearchParams('at=start'), level, phys)!);
+    expect(level.spawns.enemies.map((e) => e.id)).toEqual(before);
+  });
+});
+
+describe('a closed (seal-only) fort', () => {
+  it('offers bossN outside its shut door and no arenaN', () => {
+    const level = buildRiverValley();
+    const f0 = level.forts[0];
+    const door = f0.gate ?? f0.entrances[0];
+    if (!door) return;
+    // stand the first fort in for a journey's closed arena: no gate, no entrances, its shut door is seal[0]
+    level.forts[0] = { ...f0, gate: undefined, entrances: [], seal: [door, ...(f0.seal ?? [])], bossSpawnId: -1 };
+    const phys = new PhysicsWorld(level);
+    const secs = debugSections(level, phys);
+    const boss = secs.find((s) => s.id === 'boss1');
+    expect(boss).toBeDefined();
+    expect(secs.some((s) => s.id === 'arena1')).toBe(false);
+    const c = { x: (door.min.x + door.max.x) / 2, z: (door.min.z + door.max.z) / 2 };
+    const d = Math.hypot(boss!.pos.x - c.x, boss!.pos.z - c.z);
+    expect(d).toBeGreaterThan(6);
+    expect(d).toBeLessThan(10);
   });
 });

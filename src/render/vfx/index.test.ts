@@ -8,10 +8,18 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { FIXED_DT, type Actor } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
-import { InkVfx } from './index';
+import { DISENGAGE_HOLD, InkVfx } from './index';
 import { BurstMask } from './cover';
 import { PALETTE as P } from '../../core/palette';
 import { Stamp } from './ink';
+/** A lit 48-edge fire ring may use no more stamps than main's (three bands and a tongue per edge). */
+const LIT_RING_MAX = 48 * 4;
+/** The brush-tile stamps drawn (the ring's bands, plus none else on a bare harness). */
+const brushBands = (stamps: T.InstancedMesh) => {
+  const params = stamps.geometry.getAttribute('params'); let n = 0;
+  for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Brush) n++;
+  return n;
+};
 
 const pos = v3(3, 2, 1);
 const up = v3(0, 1, 0);
@@ -299,7 +307,7 @@ describe('combat variety', () => {
     const calls = sample.mock.calls.length, m = new T.Matrix4();
     for (const [dt, time, r] of [[0, 0, 8], [0.8, 0.8, 4], [0.16, 0.8, 4], [0.72, 1.52, 0.4]]) {
       vfx.update(dt, [], time); expect(stamps.count).toBeGreaterThan(0);
-      stamps.getMatrixAt(1, m); expect(Math.hypot(m.elements[4], m.elements[6])).toBeCloseTo(1.6);
+      stamps.getMatrixAt(0, m); expect(Math.hypot(m.elements[4], m.elements[6])).toBeCloseTo(1.6 + 0.14); // the ink base spans the band
       for (let i = 0; i < stamps.count; i++) {
         stamps.getMatrixAt(i, m);
         expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(r, 1);
@@ -417,13 +425,14 @@ describe('combat variety', () => {
           expect(clip.getW(i)).toBe(0);
           if (params.getY(i) === Stamp.Rise) { stamps.getMatrixAt(i, m); widths.add(Number(axis.setFromMatrixColumn(m, 0).length().toFixed(4))); }
         }
-        expect([...widths].sort()).toEqual([0.2, 0.3]);
+        // A ring: a small ink flick and a cinnabar flick over its ink edge. A lane still in its warning: bands only.
+        expect([...widths].sort()).toEqual(tell.kind === 'fireRing' ? [0.14, 0.24, 0.34] : []);
       }
     });
     it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {
       const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
       bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0, reach: Array.from({ length: 96 }, () => 3.2) });
-      vfx.update(0.016, [], 0); expect(stamps.count).toBe(48 * 4);
+      vfx.update(0.016, [], 0); expect(brushBands(stamps)).toBe(48 * 3);
     });
     it('lights a blocked arc exactly when the ring reaches it, not a hair before', () => {
       // Radius 8 closing over 1.6 s: 4 m at exactly 0.8 s. Wall at 4 m everywhere.
@@ -432,10 +441,23 @@ describe('combat variety', () => {
       expect(ring(wall, 0.8 - 1e-7).stamps.count).toBe(0); // r = 4.0000005 m: no tolerance band
     });
   });
-  it('keeps a lit ring at four stamps per edge: three bands and one dragon-scale tongue', () => {
+  it('draws a lit ring as a few brush strokes: three bands per edge, one or two flicks per stroke, no more stamps than before', () => {
     const { vfx, stamps, bus } = harness();
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
-    vfx.update(0, [], 0); expect(stamps.count).toBe(48 * 4);
+    vfx.update(0, [], 0);
+    expect(brushBands(stamps)).toBe(48 * 3); // ink base, vermilion wash, cinnabar accent: continuous round the ring
+    expect(stamps.count).toBeLessThanOrEqual(LIT_RING_MAX);
+    // Flicks, not a fence: far fewer flame stamps than edges.
+    const params = stamps.geometry.getAttribute('params');
+    let flames = 0; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Rise) flames++;
+    expect(flames).toBeGreaterThan(8); expect(flames).toBeLessThanOrEqual(30);
+    // The game's fire palette (the user reverted the colour change): its scarlet wash and gold accent are back.
+    const color = stamps.geometry.getAttribute('instanceColor') ?? (stamps as unknown as { instanceColor: T.InstancedBufferAttribute }).instanceColor;
+    const c = new T.Color(), gold = new T.Color('#ffbd42'), scarlet = new T.Color('#e3310b');
+    const near = (x: T.Color) => Math.abs(c.r - x.r) + Math.abs(c.g - x.g) + Math.abs(c.b - x.b) < 0.02;
+    let golds = 0, scarlets = 0;
+    for (let i = 0; i < stamps.count; i++) { c.fromBufferAttribute(color as T.BufferAttribute, i); if (near(gold)) golds++; if (near(scarlet)) scarlets++; }
+    expect(golds).toBeGreaterThan(20); expect(scarlets).toBeGreaterThan(20);
   });
   it.each([1, 3, 6])('ages only %i ticks of a 100 ms render gap after the ring is released', ticks => {
     const { bus, vfx, stamps } = harness();
@@ -533,9 +555,11 @@ describe('arena signals', () => {
     const open = () => bus.emit('teleport', { actorId: 2, portalId: 0, phase: 'appear', from: pos, to: v3(0, 0, -5), duration: 0.6 });
     engage(); bus.emit('teleportCancelled', { actorId: 2, pos, reason: 'feint' }); open();
     vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(0);
+    // (A disengage ends the fight once it has held: let it, before engaging again.)
+    const later = reset === 'runStart' ? 0 : DISENGAGE_HOLD + 0.05;
     if (reset === 'runStart') bus.emit('runStart', { at: 0 });
-    else bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
-    engage(); open(); vfx.update(0.1, [], 0.2); expect(stamps.count).toBe(20);
+    else { bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 }); vfx.update(later, [], 0.1 + later); }
+    engage(); open(); vfx.update(0.1, [], 0.2 + later); expect(stamps.count).toBe(20);
   });
   it('keeps both in-frame warnings above the phase plaque without shifting their bearing', () => {
     const { vfx, bus, ctx, camera } = harness();
@@ -559,8 +583,21 @@ describe('arena signals', () => {
       actorId, portalId, phase: 'appear', from: pos, to: v3(0, 0, -5), duration: 0.6 });
     bus.emit('teleportCancelled', { actorId: 2, pos, reason: 'interrupted' });
     vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(39);
-    bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
-    vfx.update(0, [], 0.1); expect(stamps.count).toBe(19);
+    // A disengage that holds ends his portal (id 1); the other actor's stays. Measured once the hold has passed,
+    // against a control with only the other actor's portal, both long enough to outlast the hold.
+    const long = (h: ReturnType<typeof harness>, ids: [number, number][]) => {
+      h.bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
+      h.vfx.update(0, [other], 0);
+      for (const [actorId, portalId] of ids) h.bus.emit('teleport', { actorId, portalId, phase: 'appear', from: pos, to: v3(0, 0, -5), duration: 3 });
+    };
+    const held = harness(), control = harness();
+    long(held, [[2, 1], [3, 0]]); long(control, [[3, 0]]);
+    held.vfx.update(0.1, [], 0.1); control.vfx.update(0.1, [], 0.1);
+    held.bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
+    held.vfx.update(0.1, [], 0.2); expect(held.stamps.count).toBeGreaterThan(control.stamps.count); // held: still his
+    const at = 0.2 + DISENGAGE_HOLD;
+    held.vfx.update(DISENGAGE_HOLD, [], at); control.vfx.update(DISENGAGE_HOLD + 0.1, [], at);
+    expect(held.stamps.count).toBe(control.stamps.count);
   });
   it('expands the unlock ring at the bell, not the moving player', () => {
     const { vfx, bus, ribbons } = harness(), m = new T.Matrix4();
@@ -668,7 +705,12 @@ describe('four-boss signals', () => {
     boss.exposed = false; vfx.update(0, [boss], 1); draw();
     expect(fill).not.toHaveBeenCalled(); expect(rotate).not.toHaveBeenCalled();
     boss.exposed = true; vfx.update(0, [boss], 1); draw(); expect(fill).toHaveBeenCalledOnce();
-    bus.emit('bossDisengaged', { enemyId: boss.id, fortId: 3 }); draw();
+    // A disengage ends his fight once it has held (a flap at a doorway does not): while held the marker stays; after
+    // the hold the ENCOUNTER's cleanup removes it, though he is still exposed.
+    bus.emit('bossDisengaged', { enemyId: boss.id, fortId: 3 });
+    vfx.update(0, [boss], 1 + DISENGAGE_HOLD / 2); draw(); expect(fill).toHaveBeenCalledOnce();
+    vfx.update(0, [boss], 1 + DISENGAGE_HOLD + 0.01); draw();
+    expect(boss.exposed).toBe(true);
     expect(fill).not.toHaveBeenCalled(); expect(rotate).not.toHaveBeenCalled();
   });
   it('clamps the full strike label at the viewport edge and treats projector overscan as off-screen', () => {
@@ -799,7 +841,8 @@ describe('four-boss signals', () => {
     vfx.update(0, [master], 1); vfx.update(0.016, [master], 1.22);
     expect(ribbons.count).toBeGreaterThan(0);
     bus.emit('bossDisengaged', { enemyId: master.id, fortId: 4 });
-    master.armourCracked = false; master.anim = 'idle'; vfx.update(0.016, [master], 1.24);
+    // (A disengage ends the fight once it has held: a flap at a doorway does not.)
+    master.armourCracked = false; master.anim = 'idle'; vfx.update(0.016, [master], 1.24 + DISENGAGE_HOLD);
     expect(ribbons.count + stamps.count + drops.count).toBe(0);
     bus.emit('bossEngaged', { enemyId: master.id, boss: 'shogun', name: 'The Shogun', fortId: 4 });
     master.anim = 'alerted'; vfx.update(0.016, [master], 3.5);
@@ -1624,7 +1667,7 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(6); // four ink batches, snow and pollen
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(7); // four ink batches, the cut-mark batch, snow and pollen
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
 
@@ -1825,7 +1868,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(6);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(7);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
@@ -2826,5 +2869,469 @@ describe('the heavy’s armour', () => {
     bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(0, 1.2, -8) });
     expect(strokes(vfx, 'guard')).toBe(0); expect(strokes(vfx, 'flash')).toBe(1);
     expect(live(vfx).length).toBe(32); // the old gold and paper sparks
+  });
+});
+
+describe('the two-stage Shogun’s tells', () => {
+  const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+  const master = (extra: Partial<CharacterView> = {}) => ({ ...windup('shogun'), boss: 'shogun', anim: 'idle', pos: v3(0, 0, -5), height: 2.5, ...extra } as CharacterView);
+  const positions = (mesh: T.InstancedMesh) => {
+    const m = new T.Matrix4(), out: T.Vector3[] = [];
+    for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); out.push(new T.Vector3().setFromMatrixPosition(m)); }
+    return out;
+  };
+  it('ends his clipped fire line at its two end planes: no painted pixel of any stamp lies past either end; the Empress keeps her caps', () => {
+    const line = { kind: 'fireLine', a: v3(0, 0, -6), b: v3(8, 0, -6), halfWidth: 1.1, duration: 1 } as const;
+    const his = harness(); engage(his.bus);
+    his.bus.emit('groundTell', { ...line, ownerId: 2 });
+    const clip = his.stamps.geometry.getAttribute('clip') as T.InstancedBufferAttribute;
+    const m = new T.Matrix4(), c = new T.Vector3(), xa = new T.Vector3(), ya = new T.Vector3();
+    let past = 0;
+    for (const [dt, time] of [[0.2, 0.2], [0.4, 0.6], [0.3, 0.9]]) {
+      his.vfx.update(dt, [master()], time);
+      expect(his.stamps.count).toBeGreaterThan(10);
+      for (let i = 0; i < his.stamps.count; i++) {
+        his.stamps.getMatrixAt(i, m); c.setFromMatrixPosition(m); xa.setFromMatrixColumn(m, 0); ya.setFromMatrixColumn(m, 1);
+        const [cx, cz, start, span] = [clip.getX(i), clip.getY(i), clip.getZ(i), clip.getW(i)];
+        for (const [sx, sy] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) {
+          const x = c.x + xa.x * sx + ya.x * sy, z = c.z + xa.z * sx + ya.z * sy;
+          if (x <= 8 + 1e-6 && x >= -1e-6) continue; // between the end planes (the line runs along +X from x = 0 to 8)
+          past++;
+          // A painted corner past an end: its stamp must be clipped so that corner is discarded (the shader's test).
+          expect(span).toBeGreaterThan(0);
+          const rx = x - cx, rz = z - cz;
+          const fromStart = Math.cos(start) * rz - Math.sin(start) * rx, toEnd = Math.cos(start + span) * rz - Math.sin(start + span) * rx;
+          expect(fromStart >= 0 && toEnd <= 0).toBe(false);
+        }
+      }
+    }
+    expect(past).toBeGreaterThan(0); // the stamps' quads do reach past the ends: the clip is what stops the paint
+    const hers = harness();
+    hers.bus.emit('bossEngaged', { enemyId: 3, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+    hers.bus.emit('groundTell', { ...line, ownerId: 3 }); hers.vfx.update(0.5, [], 0.5);
+    expect(Math.max(...positions(hers.stamps).map(p => p.x))).toBeCloseTo(9.1, 1); // her lane burns its caps too
+  });
+
+  it('marks where each of his bolts will strike while it flies, closing as it arrives, and clears when it is gone', () => {
+    const { bus, vfx, scene } = harness();
+    const terrain = terrainFromFn(-20, -30, 0.5, 81, 81, () => 0);
+    const pillar = { id: 1, box: { min: { x: -1, y: 0, z: 4 }, max: { x: 1, y: 4, z: 5 } }, material: 'stone' } as Solid;
+    const level = { backdrop: {}, terrain, solids: [pillar], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    vfx.setLevel(level); vfx.setPhysics(new PhysicsWorld(level));
+    engage(bus); const him = master({ pos: v3(0, 2, -5) }); vfx.update(0, [him], 0);
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    // A bolt down to the floor 6 m ahead, and one into the pillar's face.
+    const down = { id: 41, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 3, -5), vel: v3(0, -8.5, 14.7), spin: 0, stuck: false, lifeLeft: 1 } as const;
+    const wall = { id: 42, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 2, -5), vel: v3(0, 0, 17), spin: 0, stuck: false, lifeLeft: 1 } as const;
+    for (const s of [down, wall]) bus.emit('throw', { ownerId: 2, projectileId: s.id, pos: s.pos, vel: s.vel, kind: 'fireBolt' });
+    vfx.update(1 / 60, [him], 1 / 60, [down, wall]);
+    const at = positions(decals);
+    const floor = at.filter(p => Math.abs(p.y) < 0.2 && Math.hypot(p.x, p.z - (-5 + 14.7 * 3 / 8.5)) < 1.3);
+    const face = at.filter(p => Math.abs(p.z - 4) < 0.2 && Math.hypot(p.x, p.y - 2) < 1.3);
+    expect(floor.length).toBeGreaterThan(10); expect(face.length).toBeGreaterThan(10);
+    // Closing: the ring is tighter as the bolt nears its mark.
+    const ring = (pts: T.Vector3[], c: T.Vector3) => Math.max(...pts.map(p => p.distanceTo(c)));
+    const mark = new T.Vector3(0, 0, -5 + 14.7 * 3 / 8.5), early = ring(floor, mark);
+    const near = { ...down, pos: v3(0, 0.6, mark.z - 0.6 * 14.7 / 8.5) };
+    vfx.update(1 / 60, [him], 2 / 60, [near, wall]);
+    const later = positions(decals).filter(p => Math.abs(p.y) < 0.2 && p.distanceTo(mark) < 1.3);
+    expect(ring(later, mark)).toBeLessThan(early - 0.2);
+    const past = { ...down, pos: v3(0, -0.5, mark.z + 0.5 * 14.7 / 8.5) }; // through its mark (deflected or missed)
+    vfx.update(1 / 60, [him], 2.5 / 60, [past, wall]);
+    expect(positions(decals).filter(p => Math.abs(p.y) < 0.2 && p.distanceTo(mark) < 1.3).length).toBe(0);
+    vfx.update(1 / 60, [him], 3 / 60, []); // both landed
+    expect(positions(decals).filter(p => p.distanceTo(mark) < 1.3 || Math.abs(p.z - 4) < 0.2).length).toBe(0);
+  });
+  const boltWorld = (wallAt: number) => {
+    const h = harness();
+    const terrain = terrainFromFn(-20, -30, 0.5, 81, 81, () => 0);
+    const wall = { id: 1, box: { min: { x: -3, y: 0, z: -5 + wallAt }, max: { x: 3, y: 5, z: -4 + wallAt } }, material: 'stone' } as Solid;
+    const level = { backdrop: {}, terrain, solids: [wall], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    h.vfx.setLevel(level); h.vfx.setPhysics(new PhysicsWorld(level));
+    engage(h.bus);
+    const him = master({ pos: v3(0, 0, -5) }); h.vfx.update(0, [him], 0);
+    return { ...h, him, decals: () => h.scene.getObjectByName('Ink decals') as T.InstancedMesh };
+  };
+  it('marks only what a bolt reaches within its published life (Sol: a led shot marked a wall 0.689 s away with 0.666 s left)', () => {
+    for (const [wallAt, lifeLeft, marked] of [[17 * 0.689, 0.666, false], [15.6, 0.61, false], [8, 0.61, true], [8, undefined, false]] as const) {
+      const { bus, vfx, him, decals } = boltWorld(wallAt);
+      const shot = { id: 61, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 1.6, -5), vel: v3(0, 0, 17), spin: 0, stuck: false, ...(lifeLeft === undefined ? {} : { lifeLeft }) } as const;
+      bus.emit('throw', { ownerId: 2, projectileId: 61, pos: shot.pos, vel: shot.vel, kind: 'fireBolt' });
+      vfx.update(1 / 60, [him], 1 / 60, [shot]);
+      const onWall = positions(decals()).filter(p => Math.abs(p.z - (-5 + wallAt)) < 0.2 && Math.hypot(p.x, p.y - 1.6) < 1.3);
+      expect(onWall.length > 10).toBe(marked);
+    }
+  });
+  it('drops a cached ring when the bolt can no longer reach it in time (Sol: slowed 8 %, 0.749 s away with 0.719 s left)', () => {
+    const wallAt = 8;
+    const { bus, vfx, him, decals } = boltWorld(wallAt);
+    const onWall = () => positions(decals()).filter(p => Math.abs(p.z - (-5 + wallAt)) < 0.2 && Math.hypot(p.x, p.y - 1.6) < 1.3).length;
+    const shot = { id: 81, kind: 'fireBolt' as const, owner: 'enemy' as const, pos: v3(0, 1.6, -5), vel: v3(0, 0, 17), spin: 0, stuck: false, lifeLeft: 1 };
+    bus.emit('throw', { ownerId: 2, projectileId: 81, pos: shot.pos, vel: shot.vel, kind: 'fireBolt' });
+    vfx.update(1 / 60, [him], 1 / 60, [shot]); expect(onWall()).toBeGreaterThan(10);
+    // Slowed by 8 % (under the re-aim threshold: no new raycast) with less life than it now needs.
+    const remaining = 0.749 * 17 * 0.92;
+    const slowed = { ...shot, pos: v3(0, 1.6, -5 + wallAt - remaining), vel: v3(0, 0, 17 * 0.92), lifeLeft: 0.719 };
+    vfx.update(1 / 60, [him], 2 / 60, [slowed]); expect(onWall()).toBe(0);
+    // Its life published again with room to spare: the ring is back (same cached mark).
+    vfx.update(1 / 60, [him], 3 / 60, [{ ...slowed, lifeLeft: 0.9 }]); expect(onWall()).toBeGreaterThan(10);
+    // Its life no longer published: no ring.
+    const { lifeLeft: _, ...unknown } = slowed;
+    vfx.update(1 / 60, [him], 4 / 60, [unknown]); expect(onWall()).toBe(0);
+  });
+  it('moves its mark when a live bolt is re-aimed under the same id', () => {
+    const { bus, vfx, him, decals } = boltWorld(30);
+    const shot = { id: 71, kind: 'fireBolt' as const, owner: 'enemy' as const, pos: v3(0, 3, -5), vel: v3(0, -8.5, 14.7), spin: 0, stuck: false, lifeLeft: 1.5 };
+    bus.emit('throw', { ownerId: 2, projectileId: 71, pos: shot.pos, vel: shot.vel, kind: 'fireBolt' });
+    vfx.update(1 / 60, [him], 1 / 60, [shot]);
+    const first = new T.Vector3(0, 0, -5 + 14.7 * 3 / 8.5);
+    const near = (pts: T.Vector3[], c: T.Vector3) => pts.filter(p => Math.abs(p.y) < 0.2 && p.distanceTo(c) < 1.3).length;
+    expect(near(positions(decals()), first)).toBeGreaterThan(10);
+    // Redirected (a deflection): now down and to his right, from where it is.
+    const redirected = { ...shot, pos: v3(0, 2.8, -4.7), vel: v3(8, -8.5, 12), lifeLeft: 1.48 };
+    vfx.update(1 / 60, [him], 2 / 60, [redirected]);
+    const t = 2.8 / 8.5, second = new T.Vector3(8 * t, 0, -4.7 + 12 * t);
+    expect(first.distanceTo(second)).toBeGreaterThan(2);
+    expect(near(positions(decals()), first)).toBe(0);
+    expect(near(positions(decals()), second)).toBeGreaterThan(10);
+  });
+  it('holds a glint along his katana through the heavy cut’s tell, and none without it', () => {
+    const { bus, vfx, scene, stamps } = harness(); engage(bus);
+    const blade = scene.userData.masterBlade = { id: 2, time: 0, grip: new T.Vector3(0.4, 1.4, -4.6), tip: new T.Vector3(0.4, 2.6, -4.2), inkTip: new T.Vector3(0.4, 2.8, -4.1) };
+    const near = (p: T.Vector3) => p.distanceTo(blade.tip) < 0.05;
+    vfx.update(1 / 60, [master({ anim: 'windup' })], 0);
+    expect(positions(stamps).filter(near).length).toBe(0);
+    for (let i = 1; i <= 27; i++) { // the 0.45 s tell
+      blade.time = i / 60;
+      vfx.update(1 / 60, [master({ anim: 'windup', heavyCut: true })], i / 60);
+      expect(positions(stamps).filter(near).length).toBe(2); // gold under paper, every frame of the tell
+    }
+    blade.time = 0.5; vfx.update(1 / 60, [master({ anim: 'attack' })], 0.5);
+    expect(positions(stamps).filter(near).length).toBe(0);
+  });
+});
+
+describe('the Empress\'s meteor', () => {
+  // In front of the harness camera (at the origin, looking down −Z).
+  const meteor = { ownerId: 7, kind: 'meteor' as const, a: v3(1, 0, -10), box: { min: v3(-1.5, 0, -11.5), max: v3(3.5, 0, -8.5) },
+    from: v3(-4, 6, -16), duration: 1, startTime: 0 };
+  const params = (s: T.InstancedMesh) => s.geometry.getAttribute('params');
+  const count = (s: T.InstancedMesh, tile: number) => { let n = 0; for (let i = 0; i < s.count; i++) if (params(s).getY(i) === tile) n++; return n; };
+  it('draws its own mark and the dragon\'s dive (not a fire tell), then the blast\'s embers and impact, then nothing', () => {
+    const { bus, vfx, stamps } = harness();
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', meteor);
+    vfx.update(0.5, [], 0.5);
+    expect(count(stamps, Stamp.Stroke)).toBeGreaterThan(20); // the mark's border, seep and accent
+    // The dragon: brush body segments well beyond the mark's own dry-brush teeth (one per border segment).
+    expect(count(stamps, Stamp.Brush)).toBeGreaterThan(30);
+    vfx.update(0.52, [], 1.02); // the blast has landed
+    expect(count(stamps, Stamp.Star)).toBeGreaterThanOrEqual(1); // the flash
+    expect(count(stamps, Stamp.Bead)).toBeGreaterThan(10); // embers flying
+    vfx.update(1, [], 2.2);
+    expect(count(stamps, Stamp.Stroke) + count(stamps, Stamp.Star)).toBe(0);
+  });
+  it('burns its struck top for burnFor seconds after the blast, then nothing (it emits no fire zone)', () => {
+    const { bus, vfx, stamps } = harness();
+    const zones = vi.fn(); bus.on('fireZone', zones);
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', { ...meteor, burnFor: 2 });
+    vfx.update(1.5, [], 1.5); // the impact has played; it burns
+    expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10);
+    vfx.update(1.4, [], 2.9); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10);
+    vfx.update(0.2, [], 3.1); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
+    expect(zones).not.toHaveBeenCalled();
+  });
+  it('is cancelled at once by her disengage (no flash or burn at the old impact time, despite the fight\'s hold)', () => {
+    const { bus, vfx, stamps } = harness();
+    const her = windup('shogun'); her.id = 7; her.boss = 'dragonEmpress';
+    bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' });
+    vfx.update(0, [her], 0); bus.emit('groundTell', { ...meteor, burnFor: 2 }); vfx.update(0.5, [her], 0.5);
+    expect(count(stamps, Stamp.Stroke)).toBeGreaterThan(20);
+    bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    vfx.update(0.02, [her], 0.52); expect(count(stamps, Stamp.Stroke)).toBe(0); // the mark and the dive gone now
+    vfx.update(0.53, [her], 1.05); vfx.update(0.45, [her], 1.5);
+    expect(count(stamps, Stamp.Star) + count(stamps, Stamp.Rise)).toBe(0); // no flash, no burn
+  });
+  it('is cancelled by her defeat, or her death, before it lands', () => {
+    for (const end of ['defeat', 'death'] as const) {
+      const { bus, vfx, stamps } = harness();
+      const her = windup('shogun'); her.id = 7; her.boss = 'dragonEmpress';
+      bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' });
+      vfx.update(0, [her], 0); bus.emit('groundTell', meteor); vfx.update(0.3, [her], 0.3);
+      expect(count(stamps, Stamp.Stroke)).toBeGreaterThan(20);
+      if (end === 'defeat') bus.emit('bossDefeated', { enemyId: 7, fortId: 2, boss: 'dragonEmpress' }); else her.hp = 0;
+      vfx.update(0.02, [her], 0.32); vfx.update(0.8, [her], 1.12);
+      expect(count(stamps, Stamp.Stroke) + count(stamps, Stamp.Star)).toBe(0);
+    }
+  });
+});
+
+describe('the Hollow Ronin’s marked cuts', () => {
+  it('draws a numeral chip only where the camera sees its floor mark: none floating on a wall or platform side in front', () => {
+    // Flat ground; the camera 10 m south of the mark, 2 m up, looking at it. A 4 m wall stands between them (or not).
+    const run = (wall: boolean) => {
+      const { vfx, bus, camera } = harness();
+      const terrain = terrainFromFn(-16, -16, 0.5, 65, 65, () => 0);
+      const solids = wall ? [{ id: 1, box: { min: { x: -4, y: 0, z: 4 }, max: { x: 4, y: 4, z: 5 } }, material: 'wood' } as Solid] : [];
+      const level = { backdrop: {}, terrain, solids, zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+      vfx.setPhysics(new PhysicsWorld(level));
+      camera.position.set(0, 2, 10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+      vfx.update(1 / 60, [], 0.9);
+      bus.emit('groundTell', { ownerId: 7, kind: 'cutWedge', a: v3(0, 0, 0), radius: 2.6, duration: 0.6, startTime: 1, yaw: Math.PI, halfAngleDeg: 60, portalId: 0, index: 2 });
+      vfx.update(1 / 60, [], 1.3);
+      let bars = 0;
+      const c = new Proxy({}, { get: (_t, k) => (k === 'stroke' ? () => { bars++; } : String(k).startsWith('create') ? () => ({ addColorStop() {} }) : () => {}), set: () => true }) as unknown as CanvasRenderingContext2D;
+      vfx.drawScreen(c, 1280, 720, 1.3, () => ({ x: 640, y: 360, visible: true }));
+      return bars;
+    };
+    expect(run(false)).toBe(2); // in plain sight: 二
+    expect(run(true)).toBe(0); // behind the wall: no chip on the wall's face
+  });
+  const R = 2.6, HALF = 60;
+  const cut = (ownerId: number, x: number, o: { index?: number; portalId?: number; startTime?: number; yaw?: number } = {}) => ({
+    ownerId, kind: 'cutWedge' as const, a: v3(x, 0, 0), radius: R, halfAngleDeg: HALF, yaw: o.yaw ?? 0, duration: 0.6,
+    startTime: o.startTime ?? 1, index: o.index, portalId: o.portalId });
+  /** The floor stamps drawn this frame, grouped by the mark they belong to (marks sit 20 m apart along +X). */
+  function marks(decals: T.InstancedMesh, base: number) {
+    const m4 = new T.Matrix4(), at = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion();
+    const by = new Map<number, { x: number; z: number; y: number }[]>();
+    for (let i = base; i < decals.count; i++) {
+      decals.getMatrixAt(i, m4); m4.decompose(at, q, sc);
+      const k = Math.round(at.x / 20) * 20;
+      if (!by.has(k)) by.set(k, []);
+      by.get(k)!.push({ x: at.x - k, z: at.z, y: at.y });
+    }
+    return by;
+  }
+  it('draws each cut as a wedge on the floor along its yaw, with its place in the string past the rim', () => {
+    const { vfx, bus, scene } = harness();
+    const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+    vfx.update(1 / 60, [], 0.9); const base = decals.count;
+    bus.emit('groundTell', cut(7, 0, { index: 1 })); bus.emit('groundTell', cut(7, 20, { index: 2 }));
+    bus.emit('groundTell', cut(7, 40, { index: 3 })); bus.emit('groundTell', cut(7, 60)); // a single cut: no numeral
+    vfx.update(1 / 60, [], 1.4);
+    const by = marks(decals, base - 0);
+    const counts: number[] = [];
+    for (const k of [0, 20, 40, 60]) {
+      const pts = by.get(k)!;
+      expect(pts.length).toBeGreaterThan(30);
+      for (const p of pts) {
+        const d = Math.hypot(p.x, p.z);
+        expect(Math.abs(p.y - 0.05)).toBeLessThan(1e-3); // laid on the floor
+        if (d > 0.3) expect(Math.abs(Math.atan2(p.x, p.z))).toBeLessThan((HALF * Math.PI) / 180 + 0.02); // inside the wedge round yaw 0 (+Z)
+        expect(d).toBeLessThan(R + 0.01); // no further than the blade reaches
+      }
+      counts.push(pts.length);
+    }
+    expect(new Set(counts).size).toBe(1); // the same wedge for each
+    // 一 二 三: each cut's place in its string, drawn on screen at its floor mark; a single cut has none.
+    const c = new Proxy({}, { get: () => () => {}, set: () => true }) as unknown as CanvasRenderingContext2D;
+    const seen: number[] = [];
+    const bars = vfx.cutMarks.drawScreen(c, 1.4, p => { seen.push(Math.round(p.x / 20) * 20); return { x: 0, y: 0, visible: true }; });
+    expect(bars).toBe(1 + 2 + 3);
+    expect(seen.sort((a, b) => a - b)).toEqual([0, 20, 40]); // one numeral per string mark, at its own mark
+    expect(vfx.cutMarks.drawScreen(c, 1.4, () => ({ x: 0, y: 0, visible: false }))).toBe(0); // off screen: nothing
+  });
+  it('takes the event exactly as the Ronin emits it (no b, no halfWidth) into a live mark, never into the fire tells', () => {
+    const { vfx, bus, scene } = harness();
+    const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+    vfx.update(1 / 60, [], 0.9); const base = decals.count;
+    // ronin.ts emitMark: { ownerId, kind, a, radius, duration, startTime, yaw, halfAngleDeg, portalId, index? }
+    bus.emit('groundTell', { ownerId: 7, kind: 'cutWedge', a: v3(0, 0, 0), radius: 2.6, duration: 0.6, startTime: 1, yaw: 0.4, halfAngleDeg: 60, portalId: 0, index: 2 });
+    expect(vfx.cutMarks.count).toBe(1); // a slot is live at once
+    vfx.update(1 / 60, [], 1.3);
+    expect(decals.count - base).toBeGreaterThan(30); // and the wedge is drawn
+    // The fire-tell slots stay idle (before, a 'cutWedge' went there and was dropped for want of `b` / `halfWidth`).
+    expect((vfx as unknown as { warnings: { remaining: number }[] }).warnings.every(w => !w.remaining)).toBe(true);
+  });
+  for (const top of [0.8, 1.2, 1.6]) it(`across a terrace edge (${top} m): the wedge lies on the surface the player stands on, not the floor under it`, () => {
+    // The game's own VFX sampler (main.ts vfxGroundSampler): physics groundHeight from just above nearY.
+    const terrain = terrainFromFn(-8, -8, 0.25, 65, 65, () => 0);
+    const terrace = { id: 1, box: { min: { x: -3, y: 0, z: 1.5 }, max: { x: 3, y: top, z: 5 } }, material: 'stone' } as Solid;
+    const level = { backdrop: {}, terrain, solids: [terrace], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    const physics = new PhysicsWorld(level);
+    const sample = (x: number, z: number, nearY: number) => ({ y: physics.groundHeight(x, z, nearY + 0.5).y, normal: { x: 0, y: 1, z: 0 } });
+    const onTop = (x: number, z: number) => Math.abs(x) <= 3 && z >= 1.5 && z <= 5;
+    for (const [from, yaw] of [[v3(0, 0, 0), 0], [v3(0, top, 3.4), Math.PI]] as const) {
+      // Up: he cuts from the floor at a player 2 m away on the terrace. Down: from the terrace top at one on the floor.
+      const { vfx, bus, scene } = harness();
+      vfx.setGroundSampler(sample);
+      const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+      vfx.update(1 / 60, [], 0.9); const base = decals.count;
+      bus.emit('groundTell', { ownerId: 7, kind: 'cutWedge', a: from, radius: 2.6, duration: 0.6, startTime: 1, yaw, halfAngleDeg: 60, portalId: 0, index: 1 });
+      vfx.update(1 / 60, [], 1.4);
+      const m4 = new T.Matrix4(), at = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion();
+      let nearPlayer = 0;
+      const player = from.y === 0 ? { x: 0, z: 2 } : { x: 0, z: 1.0 };
+      for (let i = base; i < decals.count; i++) {
+        decals.getMatrixAt(i, m4); m4.decompose(at, q, sc);
+        // Every stamp lies on the surface at its own centre: the terrace top over the terrace, the floor off it.
+        expect(at.y).toBeCloseTo((onTop(at.x, at.z) ? top : 0) + 0.05, 3);
+        if (Math.hypot(at.x - player.x, at.z - player.z) < 0.7) nearPlayer++;
+      }
+      expect(nearPlayer).toBeGreaterThan(3); // and the player's own footing is marked
+    }
+  });
+  it('on the Ronin’s layout-2 court (terraces, stairs, rocks): the player’s own footing is marked wherever he stands', () => {
+    // The Lead's layout 2 (arena3.ts design coordinates as world x/z; heights over the court floor at y 46).
+    const F = 46, R = (x0: number, z0: number, x1: number, z1: number, h: number, id: number) =>
+      ({ id, box: { min: { x: x0, y: F, z: z0 }, max: { x: x1, y: F + h, z: z1 } }, material: 'stone' }) as Solid;
+    const solids = [R(33, 138.5, 37, 145.5, 1.2, 1), R(33.5, 145.5, 36.5, 146.1, 0.8, 2), R(33.5, 146.1, 36.5, 146.7, 0.4, 3),
+      R(55.2, 138.5, 59, 144.5, 1.6, 4), R(55.7, 144.5, 58.5, 145.1, 1.2, 5), R(55.7, 145.1, 58.5, 145.7, 0.8, 6), R(55.7, 145.7, 58.5, 146.3, 0.4, 7),
+      R(47, 119.6, 54, 121.2, 0.8, 8), R(34.3, 125.8, 35.7, 127.2, 2.4, 9), R(57, 119.8, 58.6, 121.2, 2.4, 10), R(44, 147.0, 48, 147.8, 2.0, 11)];
+    const terrain = terrainFromFn(20, 100, 0.5, 100, 120, () => F);
+    const level = { backdrop: {}, terrain, solids, zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    const physics = new PhysicsWorld(level);
+    const sample = (x: number, z: number, nearY: number) => ({ y: physics.groundHeight(x, z, nearY + 0.5).y, normal: { x: 0, y: 1, z: 0 } });
+    const cases: [string, Vec3, Vec3][] = [
+      // Each player stands 2.0–2.2 m from the cut, inside its 2.6 m reach.
+      ['floor → NW terrace top (1.2 m)', v3(38.6, F, 142), v3(36.4, F + 1.2, 142)],
+      ['floor → NE terrace top (1.6 m)', v3(53.6, F, 141.5), v3(55.6, F + 1.6, 141.5)],
+      ['NE terrace top → floor below its edge', v3(56.4, F + 1.6, 141.5), v3(54.2, F, 141.5)],
+      ['floor → a stair step (0.8 m)', v3(35, F, 148.0), v3(35, F + 0.8, 145.8)],
+      ['floor → a rock top (2.4 m)', v3(35, F, 129), v3(35, F + 2.4, 126.8)],
+      ['floor → the south terrace (0.8 m)', v3(50.5, F, 123.0), v3(50.5, F + 0.8, 120.8)],
+    ];
+    for (const [name, from, player] of cases) {
+      const { vfx, bus, scene } = harness();
+      vfx.setGroundSampler(sample);
+      const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+      vfx.update(1 / 60, [], 0.9); const base = decals.count;
+      const yaw = Math.atan2(player.x - from.x, player.z - from.z);
+      bus.emit('groundTell', { ownerId: 7, kind: 'cutWedge', a: from, radius: 2.6, duration: 0.6, startTime: 1, yaw, halfAngleDeg: 60, portalId: 0, index: 1 });
+      vfx.update(1 / 60, [], 1.4);
+      const m4 = new T.Matrix4(), at = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion();
+      let footing = 0;
+      for (let i = base; i < decals.count; i++) {
+        decals.getMatrixAt(i, m4); m4.decompose(at, q, sc);
+        if (Math.hypot(at.x - player.x, at.z - player.z) < 0.6 && Math.abs(at.y - (player.y + 0.05)) < 1e-3) footing++;
+      }
+      expect(footing, name).toBeGreaterThanOrEqual(2);
+    }
+  });
+  it('lives from its cast tick until the cut lands, then lifts off', () => {
+    const { vfx, bus, scene } = harness();
+    const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+    vfx.update(1 / 60, [], 0.9); const base = decals.count;
+    bus.emit('groundTell', cut(7, 0, { startTime: 1 }));
+    vfx.update(1 / 60, [], 0.95); expect(decals.count).toBe(base); // not yet cast
+    vfx.update(1 / 60, [], 1.3); expect(decals.count).toBeGreaterThan(base);
+    vfx.update(1 / 60, [], 1.65); expect(decals.count).toBeGreaterThan(base); // lifting off
+    vfx.update(1 / 60, [], 1.8); expect(decals.count).toBe(base); expect(vfx.cutMarks.count).toBe(0);
+  });
+  it('clears a cancelled portal’s own mark at once, for any reason, and never another portal’s', () => {
+    const { vfx, bus, scene } = harness();
+    const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+    vfx.update(1 / 60, [], 0.9); const base = decals.count;
+    for (const id of [0, 1, 2]) bus.emit('groundTell', cut(7, id * 20, { portalId: id }));
+    bus.emit('groundTell', cut(8, 60)); // someone else's
+    vfx.update(1 / 60, [], 1.2); expect([...marks(decals, base).keys()].sort((a, b) => a - b)).toEqual([0, 20, 40, 60]);
+    bus.emit('teleportCancelled', { actorId: 7, pos: v3(20, 0, 0), reason: 'feint', portalId: 1 });
+    bus.emit('teleportCancelled', { actorId: 7, pos: v3(40, 0, 0), reason: 'feint', portalId: 2 });
+    vfx.update(1 / 60, [], 1.22); expect([...marks(decals, base).keys()].sort((a, b) => a - b)).toEqual([0, 60]);
+    bus.emit('teleportCancelled', { actorId: 7, pos: v3(0, 0, 0), reason: 'hit' }); // no portalId: his single portal (0)
+    vfx.update(1 / 60, [], 1.24); expect([...marks(decals, base).keys()]).toEqual([60]);
+    // A 'blocked' fake (not a 'feint') ends only its own portal's mark: the real one stays.
+    for (const id of [0, 1, 2]) bus.emit('groundTell', cut(7, id * 20, { portalId: id, startTime: 1.3 }));
+    bus.emit('teleportCancelled', { actorId: 7, pos: v3(20, 0, 0), reason: 'blocked', portalId: 1 });
+    vfx.update(1 / 60, [], 1.5); expect([...marks(decals, base).keys()].sort((a, b) => a - b)).toEqual([0, 40, 60]);
+  });
+});
+
+describe('a boss flapping at a doorway', () => {
+  const ring = { ownerId: 7, kind: 'fireRing' as const, radius: 8, halfWidth: 0.8, a: v3(0, 0, 0), duration: 1.6 };
+  const engage = { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' as const };
+  it('keeps her fire ring through engage/disengage flaps; a disengage that holds 1 s ends it; a defeat at once', () => {
+    const { bus, vfx, stamps } = harness();
+    bus.emit('bossEngaged', engage); vfx.update(1 / 60, [], 0.1);
+    bus.emit('groundTell', { ...ring, startTime: 0.1 });
+    let time = 0.1;
+    for (let k = 0; k < 2; k++) {
+      bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 }); time += 0.5; vfx.update(0.5, [], time);
+      expect(stamps.count).toBeGreaterThan(0); // her ring is still closing
+      bus.emit('bossEngaged', engage); time += 0.2; vfx.update(0.2, [], time);
+      expect(stamps.count).toBeGreaterThan(0);
+    }
+    // A real disengage: the ring stays until the hold passes, then goes.
+    bus.emit('groundTell', { ...ring, startTime: time, duration: 3 });
+    bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    time += 0.5; vfx.update(0.5, [], time); expect(stamps.count).toBeGreaterThan(0);
+    time += 0.6; vfx.update(0.6, [], time); expect(stamps.count).toBe(0);
+    // A defeat ends it at once.
+    bus.emit('bossEngaged', engage); bus.emit('groundTell', { ...ring, startTime: time, duration: 3 });
+    time += 0.1; vfx.update(0.1, [], time); expect(stamps.count).toBeGreaterThan(0);
+    bus.emit('bossDefeated', { enemyId: 7, fortId: 2, boss: 'dragonEmpress' });
+    time += 0.02; vfx.update(0.02, [], time); expect(stamps.count).toBe(0);
+  });
+  it.each(['playerDied', 'playerRespawn', 'runStart', 'runEnd'] as const)('%s ends her encounter at once, held or not: no ring through the death beat', event => {
+    const payload = event === 'runStart' ? { at: 0 } : event === 'runEnd' ? { result: {}, rank: null } : { pos: v3(0, 0, 0) };
+    for (const held of [false, true]) {
+      const { bus, vfx, stamps } = harness();
+      bus.emit('bossEngaged', engage); vfx.update(1 / 60, [], 0.1);
+      bus.emit('groundTell', { ...ring, startTime: 0.1, duration: 3 });
+      vfx.update(0.1, [], 0.2); expect(stamps.count).toBeGreaterThan(0);
+      if (held) bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+      bus.emit(event, payload as never);
+      vfx.update(0.02, [], 0.22); expect(stamps.count).toBe(0);
+      // Engaging again is a fresh fight; her old ring does not come back.
+      bus.emit('bossEngaged', engage); vfx.update(0.02, [], 0.24); expect(stamps.count).toBe(0);
+    }
+  });
+  it('a 1 s hold holds through 60 ticks and ends on the 61st (stamped at its step\'s end, measured on committed sim time)', () => {
+    const { bus, vfx, stamps } = harness();
+    // The game: events in step k see `sim.time + stepDt` (the step's end); a render then sees the committed `sim.time`.
+    const dt = 1 / 60;
+    let tick = 0;
+    vfx.attach(bus, () => (tick + 1) * dt);
+    const render = () => vfx.update(dt, [], tick * dt);
+    bus.emit('bossEngaged', engage); bus.emit('groundTell', { ...ring, startTime: 0, duration: 5 });
+    bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 }); // in tick 1 (stamped 1/60)
+    tick = 1; render();
+    for (; tick <= 60; tick++) { render(); expect(stamps.count).toBeGreaterThan(0); } // held through tick 60
+    render(); expect(tick).toBe(61); expect(stamps.count).toBe(0); // ends on tick 61
+    // A pause between: renders with no tick do not count.
+    const h = harness(); let t2 = 0;
+    h.vfx.attach(h.bus, () => (t2 + 1) * dt);
+    h.bus.emit('bossEngaged', engage); h.bus.emit('groundTell', { ...ring, startTime: 0, duration: 5 });
+    h.bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    t2 = 30; for (let k = 0; k < 120; k++) h.vfx.update(0, [], t2 * dt);
+    expect(h.stamps.count).toBeGreaterThan(0);
+  });
+  it('a King re-engaging inside the hold starts over: his rage aura goes, his held tell stays', () => {
+    const kingView = (): CharacterView => { const k = windup('shogun'); k.id = 2; k.boss = 'banditKing'; k.pos = v3(0, 0, -8); k.anim = 'idle'; return k; };
+    const kingEngage = { enemyId: 2, fortId: 1, name: 'The Bandit King', boss: 'banditKing' as const };
+    const tell = { ownerId: 2, kind: 'fireRing' as const, radius: 8, halfWidth: 0.8, a: v3(0, 0, 0), duration: 5, startTime: 0 };
+    const bristles = (h: ReturnType<typeof harness>) => {
+      const params = h.stamps.geometry.getAttribute('params');
+      return Array.from({ length: h.stamps.count }, (_, i) => params.getY(i)).filter(x => x === Stamp.Brush).length;
+    };
+    // The control: his held tell alone.
+    const control = harness();
+    control.bus.emit('bossEngaged', kingEngage); control.bus.emit('groundTell', tell);
+    control.vfx.update(0.016, [kingView()], 0.5);
+    // Enraged (phase 3), then a flap inside the hold.
+    const h = harness();
+    h.bus.emit('bossEngaged', kingEngage); h.bus.emit('groundTell', tell);
+    h.bus.emit('bossPhase', { enemyId: 2, fortId: 1, phase: 3, boss: 'banditKing' });
+    h.vfx.update(0.016, [kingView()], 0.3); expect(bristles(h)).toBeGreaterThan(bristles(control) + 15);
+    h.bus.emit('bossDisengaged', { enemyId: 2, fortId: 1 });
+    h.bus.emit('bossEngaged', kingEngage);
+    h.vfx.update(0.016, [kingView()], 0.5);
+    expect(bristles(h)).toBe(bristles(control)); // no rage bristles
+    expect(h.stamps.count).toBe(control.stamps.count); // his held tell, unchanged
+    expect(h.stamps.count).toBeGreaterThan(0);
+  });
+  it('a re-engage after the hold ran out (before the next render) does not cancel it: the old fight ends', () => {
+    const { bus, vfx, stamps } = harness();
+    let sim = 1;
+    vfx.attach(bus, () => sim);
+    bus.emit('bossEngaged', engage); vfx.update(0, [], 1);
+    bus.emit('groundTell', { ...ring, startTime: 1, duration: 5 });
+    vfx.update(0, [], 1); expect(stamps.count).toBeGreaterThan(0);
+    bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    sim = 1 + DISENGAGE_HOLD + 0.05; // the deadline passes inside a step, with no render between
+    bus.emit('bossEngaged', engage);
+    vfx.update(0, [], sim); expect(stamps.count).toBe(0); // her old ring is gone, not kept by the late re-engage
   });
 });

@@ -54,7 +54,7 @@ scene.add(sun);
 const help = pocOverlay('Motion controls', [
   'Drag to orbit · Wheel zoom · 1–3 focus · F turn',
   'Q / E pose · R circle · Space jump · Z / X charge · Tab pause',
-  'G climb · J wall kick + dive · B archer · P phantom · D fall',
+  'G climb · J wall kick + dive · B archer · W snow / phantom · D fall',
   'H heavy · I ink entry · K camp · L momentum · M strokes',
   '4–7 bosses · 8 bandit · 9 abilities · T turntable · U slow charge',
 ]);
@@ -135,6 +135,7 @@ let running = false,
   start = 0,
   jump = -1;
 let study = '';
+let snowAssassin = false;
 let role = 0,
   turn = false;
 function showcase(n: number, rotating = false) {
@@ -180,6 +181,14 @@ function change(i: number) {
   running = false;
   start = time;
   runButton.textContent = 'Run　R';
+}
+function phantomStudy(snow: boolean) {
+  change(states.indexOf('idle'));
+  study = 'phantom';
+  snowAssassin = snow;
+  focus = 1;
+  zoom = 1;
+  orbit = 0;
 }
 function run() {
   study = '';
@@ -246,11 +255,16 @@ window.addEventListener('keydown', (e) => {
       orbit = 0;
       zoom = 1;
       break;
+    case 'KeyP':
+    case 'KeyW':
+      // Compare the same portal or strike, even when paused with Tab.
+      if (study === 'phantom' && e.code === 'KeyW') snowAssassin = !snowAssassin;
+      else phantomStudy(e.code === 'KeyW');
+      break;
     case 'KeyG':
     case 'KeyB':
-    case 'KeyP':
       change(states.indexOf(e.code === 'KeyG' ? 'climb' : 'idle'));
-      study = e.code === 'KeyG' ? 'climb' : e.code === 'KeyB' ? 'archer' : 'phantom';
+      study = e.code === 'KeyG' ? 'climb' : 'archer';
       focus = study === 'climb' ? 0 : 1;
       zoom = 1;
       orbit = study === 'climb' ? -0.42 : 0;
@@ -509,6 +523,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
   } else if (study === 'phantom') {
     const u = t % 3;
     v.ninjaClass = 'phantom';
+    v.snowAssassin = snowAssassin;
     v.presence = 1 - clamp((u - 0.42) / 0.64, 0, 1) + clamp((u - 1.27) / 0.64, 0, 1);
     v.anim = u < 1.27 ? 'idle' : u < 2.17 ? 'portal' : u < 2.48 ? 'leapStrike' : 'recover';
     v.animTime = u < 1.27 ? u : u < 2.17 ? u - 1.27 : u < 2.48 ? u - 2.17 : u - 2.48;
@@ -684,7 +699,7 @@ function frame(now: number) {
     if (paired || running || (selected && zoom < 0.93)) return;
     const p = stage.project(v.pos);
     const x = selected ? stage.width * 0.5 : p.x,
-      y = stage.height * (selected ? 0.825 : 0.797);
+      y = stage.height * (v.boss === 'hollowRonin' ? 0.86 : selected ? 0.825 : 0.797);
     if (
       !selected &&
       (!p.visible || y > stage.height * 0.85 || Math.abs(Math.sin(orbit)) > 0.78 || zoom < 0.9 || p.y > y - 28)
@@ -694,12 +709,16 @@ function frame(now: number) {
     c.font = `${stage.width < 740 ? 16 : 24}px Georgia`;
     c.fillText(
       exhibit
-        ? titles[role]
+        ? v.secondHalf && (v.presence ?? 1) === 1 && v.anim !== 'portal'
+          ? 'The Hollow Ronin · Second half'
+          : titles[role]
         : study === 'heavy'
           ? 'Gate Samurai'
-          : v.ninjaClass
-            ? display(v.ninjaClass)
-            : names[indices[i]],
+          : v.snowAssassin
+            ? 'Snow Assassin'
+            : v.ninjaClass
+              ? display(v.ninjaClass)
+              : names[indices[i]],
       x,
       y,
     );
@@ -759,6 +778,7 @@ function openStudy() {
   else if (key?.toUpperCase() === 'M') momentumStudy('strokes');
   else if (key?.toUpperCase() === 'L') momentumStudy();
   else if (key?.toUpperCase() === 'U') holdStudy();
+  else if (key?.toUpperCase() === 'W') phantomStudy(true);
   else if (key && /^[4-9]$/.test(key)) showcase(Number(key) - 4, query.has('turn'));
   else return;
   const tick = Number(query.get('tick'));

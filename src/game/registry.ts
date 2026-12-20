@@ -1,6 +1,8 @@
 // Component registry for the integrated game. Owned by the captain.
 // Each entry points at the real module once its branch is merged into main; until then a stub.
 // Swapping a stub for the real thing is a small change here.
+import { gatedSearch } from './debugGate';
+import { levelOf } from './runSave';
 import type { BossId, CharacterRenderer, EnemySpawn, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
 import { InkCharacterRenderer } from '../render/characters';
@@ -19,7 +21,7 @@ import { buildHudView, byClass, spawnEnemies, type EnemyFactory } from '../mecha
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
-import { buildAscent } from '../world';
+import { buildAscent, buildJourney } from '../world';
 import { makeTestLevel } from '../core/testLevel';
 import { InkHud } from '../ui';
 
@@ -34,13 +36,15 @@ const landed: Record<string, boolean> = {
   boss: true,
 };
 
-/** Which level the game loads, from the page's query string: the ascent (user, 2026-12-18: "lets make sure we land
- *  ascent and remove the river valley concept"). `?seed=N` picks another ascent seed; `?test` the greybox test range.
- *  A stale `?level=…` from an old link is ignored. */
+/** Which level the game loads, from the page's query string: THE JOURNEY (`buildJourney`; launch day, the user: "Launch
+ *  the journey as far as it is ready" — the user's "more forest and villages between the boss battles"; arenas not yet
+ *  live stand closed and end the run as a chapter at their door). `?level=ascent` the previous ascent (`buildAscent`);
+ *  `?seed=N` another seed; `?test` the greybox test range. Any other `?level=…` loads the journey. */
 export function chooseLevel(q: URLSearchParams): Level {
   if (q.has('test')) return makeTestLevel();
   const seed = Math.floor(Number(q.get('seed') ?? 1));
-  return buildAscent(Number.isFinite(seed) && seed > 0 ? seed : 1);
+  const s = Number.isFinite(seed) && seed > 0 ? seed : 1;
+  return levelOf(q) === 'journey' ? buildJourney(s) : buildAscent(s);
 }
 
 /** Test builds: `?bosshp=N` (N ≥ 1) starts every boss with N hit points, so a tester can finish a fight in one blow and
@@ -62,7 +66,7 @@ function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
   const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
   // boss: 'shogun' is the redesigned master swordsman (#98, model #133); spawns without a boss id keep the old Shogun
   const bosses = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
-  const hp = debugBossHp(typeof location === 'undefined' ? '' : location.search);
+  const hp = debugBossHp(gatedSearch());
   const shogun: EnemyFactory = hp === undefined ? bosses : (spawn, level, deps) => bosses({ ...spawn, debugHp: hp }, level, deps);
   return { ninja, shogun };
 }
@@ -73,7 +77,7 @@ let kit = createCombatKit();
 export const components = {
   // The ascent (bamboo road → four bosses up the mountain); ?seed=N another ascent seed, ?test=1 the greybox test range
   // (handy for checking a single mechanic).
-  buildLevel: (): Level => chooseLevel(new URLSearchParams(location.search)),
+  buildLevel: (): Level => chooseLevel(new URLSearchParams(gatedSearch())),
   createPlayer(sim: Sim, level: Level): PlayerActor {
     kit = createCombatKit();
     // autoRespawn off: the run is one life; a dead player stays down through the death beat (main.ts FALL_BEAT)

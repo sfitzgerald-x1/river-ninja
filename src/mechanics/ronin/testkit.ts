@@ -72,8 +72,11 @@ function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player
   sim.add(player); // player FIRST
   const enemies = spawns.map((s) => (s.kind === 'shogun' ? createHollowRonin(s, level, { shuriken }) : ninjaFactory(s, level, { shuriken })));
   for (const e of enemies) sim.add(e);
-  const ronin = enemies.find((e) => e.id === RONIN_ID) as unknown as HollowRonin;
-  const phantoms = enemies.filter((e) => e.id !== RONIN_ID) as unknown as PhantomActor[];
+  // the Ronin is the spawn that IS him (a real level gives him its own id; the bench fixture's is RONIN_ID)
+  const ri = spawns.findIndex((s) => s.boss === 'hollowRonin');
+  const roninActor = ri >= 0 ? enemies[ri] : enemies.find((e) => e.id === RONIN_ID);
+  const ronin = roninActor as unknown as HollowRonin;
+  const phantoms = enemies.filter((e) => e !== roninActor) as unknown as PhantomActor[];
   const step = (input: InputState = emptyInput(), dt = FIXED_DT) => sim.step(input, dt);
   const run = (seconds: number, input: InputState | ((t: number) => InputState | void) = emptyInput(), each?: () => void) => {
     const n = Math.round(seconds / FIXED_DT);

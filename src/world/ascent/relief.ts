@@ -12,6 +12,9 @@ import { ASCENT, type AscentLayout, type Rect } from './layout';
 export const GRID = { originX: -152, originZ: -462, cell: 2, cols: 153, rows: 386 } as const; // bounds ± 2 m (layout v0.8: z0 −460)
 /** Depth of the flowing river and the pond; the lantern court's reflecting channel. */
 export const RIVER_DEPTH = 2.6;
+/** The Empress's reflecting channel, RELATIVE to her court's pad (step S): 15.75 m in from its south edge, from 2.5 m to
+ *  31.5 m in from its west edge. `CHANNEL` is today's (A2's pad x −37 …, z 0 …). */
+export const channelOf = (s: { pad?: { x0: number; z0: number } }) => ({ z: s.pad!.z0 + 15.75, width: 3.5, depth: 0.3, x0: s.pad!.x0 + 2.5, x1: s.pad!.x0 + 31.5 }) as const;
 export const CHANNEL = { z: 15.75, width: 3.5, depth: 0.3, x0: -34.5, x1: -5.5 } as const;
 /** Height of the sheer bank that seals the placeholder corridor (m) and its horizontal run. */
 const BANK = 9;
@@ -19,7 +22,16 @@ const BANK_RUN = 3;
 /** Flat apron round every pad / annex and either side of a path, inside the bank (m). */
 const APRON = 3;
 
-export const newComposer = (): TerrainComposer => new TerrainComposer(GRID.originX, GRID.originZ, GRID.cell, GRID.cols, GRID.rows);
+/** The terrain grid of a build: today's fixed `GRID` for today's layout; for any other layout (the journey) the terrain
+ *  coder's preview grid over its bounds (2 m cells from the bounds' corner rounded down) — the grid its legs are built on. */
+export const newComposer = (L: AscentLayout = ASCENT): TerrainComposer => {
+  if (L === ASCENT) return new TerrainComposer(GRID.originX, GRID.originZ, GRID.cell, GRID.cols, GRID.rows);
+  const B = L.bounds;
+  const cs = 2;
+  const ox = Math.floor(B.x0 / cs) * cs;
+  const oz = Math.floor(B.z0 / cs) * cs;
+  return new TerrainComposer(ox, oz, cs, Math.ceil((B.x1 - ox) / cs) + 1, Math.ceil((B.z1 - oz) / cs) + 1);
+};
 
 // ----------------------------------------------------------------------------------------------- rivers
 /** The flowing river in two parts: from the spring into the pond, and from the pond's spill to the south edge. */
@@ -51,13 +63,16 @@ export function ascentRivers(L: AscentLayout = ASCENT): { upper: River; lower: R
   }
   const pond: River = { points: ring, widths, surfaceY: ring.map(() => P.surfaceY), flow: 0 };
   const A2 = L.stops.find((s) => s.id === 'A2')!;
+  // (her court's channel in HER frame: pad-relative, = CHANNEL on today's layout — on the journey it was carved at today's
+  // absolute place, outside her court)
+  const CH = channelOf(A2);
   const channel: River = {
     points: [
-      { x: CHANNEL.x0, y: CHANNEL.z },
-      { x: (CHANNEL.x0 + CHANNEL.x1) / 2, y: CHANNEL.z },
-      { x: CHANNEL.x1, y: CHANNEL.z },
+      { x: CH.x0, y: CH.z },
+      { x: (CH.x0 + CH.x1) / 2, y: CH.z },
+      { x: CH.x1, y: CH.z },
     ],
-    widths: [CHANNEL.width, CHANNEL.width, CHANNEL.width],
+    widths: [CH.width, CH.width, CH.width],
     surfaceY: [A2.y - 0.05, A2.y - 0.05, A2.y - 0.05],
     flow: 0,
   };
@@ -239,7 +254,7 @@ export function carveWater(tc: TerrainComposer, L: AscentLayout = ASCENT): Retur
     const h = d <= I.r * 0.4 ? top : top + (edge - top) * smoothstep(I.r * 0.4, I.r, d);
     tc.heights[v] = h;
   });
-  tc.carveRiver(rv.channel, { depths: rv.channel.points.map(() => CHANNEL.depth), bankSlope: 1, bankReach: 0.2 });
+  // (her court's channel: removed — the user's instruction)
   // paint: paths, pads, shores and steep rock
   for (const c of capsules(L, 0.5)) {
     const box = rectXZ(Math.min(c.ax, c.bx) - c.hw, Math.min(c.az, c.bz) - c.hw, Math.max(c.ax, c.bx) + c.hw, Math.max(c.az, c.bz) + c.hw);

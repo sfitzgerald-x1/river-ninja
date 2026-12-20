@@ -9,7 +9,9 @@ import { Batch, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
+import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { FireTell } from './fireTell';
+import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
 import { Wards } from './ward';
@@ -48,6 +50,8 @@ function committed(a: CharacterView) {
   return a.telegraphCommitted ?? a.animProgress >= commitFrac;
 }
 
+/** A Shogun bolt's landing mark is recomputed when its heading turns past this (cos 3°) or its speed changes by 10 %. */
+const REAIM_COS = Math.cos(3 * Math.PI / 180);
 const tau = 2 * Math.PI;
 const unit = (x: number) => clamp(x, 0, 1);
 const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
@@ -112,6 +116,9 @@ class Fleck {
 }
 
 /** Four bounded instance streams; solid pigment and translucent edges have separate passes. */
+/** Seconds a boss's disengage must hold before his fight's effects end (a boss flapping at a doorway re-engages first). */
+export const DISENGAGE_HOLD = 1;
+
 export class InkVfx implements VfxSystem {
   private encounters?: Encounters;
   private masterSwipe?: MasterSwipe;
@@ -169,6 +176,13 @@ export class InkVfx implements VfxSystem {
   private ribbons?: Batch;
   private stamps?: Batch;
   private decals?: Batch;
+  /** Its own floor batch (a feint's three wedges would crowd every other floor mark out of `decals`); hidden, so no
+   *  draw call, while no mark is up. */
+  private cutDecals?: Batch;
+  /** The Hollow Ronin's marked cuts ('cutWedge' ground tells). */
+  readonly cutMarks = new CutMarks();
+  /** Bound once: a mark whose caster has fallen lifts off. */
+  private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
   private sample?: GroundSampler;
   private snow?: Snow;
@@ -222,6 +236,8 @@ export class InkVfx implements VfxSystem {
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
   setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
   private weatherCover: readonly Box3[] = [];
+  /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
+  private readonly wardGround = (x: number, z: number, fromY: number) => this.sample ? this.sample(x, z, fromY)?.y : undefined;
   setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>) {
     this.level = level; this.ownPhysics = undefined;
     this.squads.clear(); this.roninSquads.clear();
@@ -229,7 +245,7 @@ export class InkVfx implements VfxSystem {
       this.squads.set(e.id, e.groupId);
       if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
     }
-    this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? []);
+    this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? [], (level.solids ?? []).map(o => o.box), this.wardGround);
   }
   /** Boss wards along the arena edges (fire for the Empress, an ink veil for the Ronin), raised with the gate. */
   wards?: Wards;
@@ -252,17 +268,18 @@ export class InkVfx implements VfxSystem {
     return snowAt(this.level, y);
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
-    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.wards?.dispose(); this.wards = new Wards(scene);
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
-    if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? []);
+    if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], (this.level.solids ?? []).map(o => o.box), this.wardGround);
     this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
+    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     // The top support surface for ground marks: the game's ground sampler, or a river's surface
@@ -280,7 +297,7 @@ export class InkVfx implements VfxSystem {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
-    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
+    this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     this.snow = this.pollen = undefined; this.scene = undefined;
@@ -292,13 +309,21 @@ export class InkVfx implements VfxSystem {
     return o;
   })();
   private frameDt = 0;
+  /** The Empress's meteors in flight (two at most at once). */
+  private meteors = [new MeteorTell(), new MeteorTell()];
+  /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
+  private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    for (const m of this.meteors) m.active = false;
+    this.pendingEnd = -1;
+    for (const b of this.boltMarks) b.id = -1;
     this.offscreen.clear();
     this.encounters?.clear();
     this.wards?.clear(); this.masterSwipe?.clear();
     this.launched.clear();
     this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
+    this.cutMarks.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -311,6 +336,7 @@ export class InkVfx implements VfxSystem {
     this.trauma = this.damage = this.finish = this.perfect = 0; this.offset.setScalar(0);
     if (this.ribbons && this.stamps && this.decals && this.drops) {
       this.ribbons.mesh.count = this.stamps.mesh.count = this.decals.mesh.count = this.drops.mesh.count = 0;
+      if (this.cutDecals) this.cutDecals.mesh.count = 0;
     }
   }
   private actor(id: number) {
@@ -839,6 +865,15 @@ export class InkVfx implements VfxSystem {
     }
     return false;
   }
+  /** Whether the camera sees a cut mark's floor point (a clear sight line to just above it, past solids and terrain):
+   *  its numeral chip, drawn over everything on the screen overlay, is shown only then. No physics: always. */
+  private readonly chipSeen = (p: { x: number; y: number; z: number }) => {
+    const physics = this.physics ?? this.levelPhysics(), cam = this.camera;
+    if (!physics || !cam) return true;
+    this.losFrom.x = cam.position.x; this.losFrom.y = cam.position.y; this.losFrom.z = cam.position.z;
+    this.losTo.x = p.x; this.losTo.y = p.y + 0.3; this.losTo.z = p.z;
+    return physics.lineOfSight(this.losFrom, this.losTo);
+  };
   private levelPhysics() {
     const level = this.level as Level | undefined;
     if (!level?.terrain || !level.solids) return undefined;
@@ -917,6 +952,19 @@ export class InkVfx implements VfxSystem {
       // The boss ward rises over the gate's swing and is released when the gate opens again.
       bus.on('gate', e => this.wards?.gate(e.fortId, e.closed, e.closeIn, e.seal, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('bossEngaged', e => {
+        // A hold that ran out before this event (between renders) has ended first: it is not cancelled.
+        if (this.pendingEnd >= 0 && (this.eventTime?.() ?? this.previousTime ?? 0) - this.pendingAt >= DISENGAGE_HOLD - 1e-9) {
+          const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id);
+        }
+        // A boss flapping at a doorway (engaged / disengaged every half second): his fight never ended and his held tells
+        // stay, but he may have started over (the King re-engages at full health): his phase marks go.
+        if (this.pendingEnd === e.enemyId) {
+          this.pendingEnd = -1;
+          if (this.enraged === e.enemyId) this.enraged = -1;
+          this.cancel('flourish', e.enemyId);
+          return;
+        }
+        if (this.pendingEnd >= 0) { this.endEncounter(this.pendingEnd); this.pendingEnd = -1; }
         this.boss = e.boss; this.bossActor = e.enemyId; this.exposedAt = undefined;
         this.rushing = false; this.bossFoot.setScalar(NaN);
       }),
@@ -930,12 +978,36 @@ export class InkVfx implements VfxSystem {
           this.ground(s, 0.05); s.radius = actor.height;
         }
       }),
-      bus.on('bossDisengaged', e => this.endEncounter(e.enemyId)),
-      bus.on('bossDefeated', e => this.endEncounter(e.enemyId)),
+      // A disengage of the current boss ends his fight's effects only once it has held DISENGAGE_HOLD s (a flap re-engages
+      // first, and his fire ring or portal mid-cast is not cut); a defeat ends them at once.
+      bus.on('bossDisengaged', e => {
+        // Her meteor is cleared at once by the mechanics on disengage: its mark, dive, impact and burn go now (the hold
+        // below is for the fight's other marks, and the HUD's bar and card).
+        for (const m of this.meteors) if (m.owner === e.enemyId) m.active = false;
+        if (e.enemyId !== this.bossActor) { this.endEncounter(e.enemyId); return; }
+        // Stamped on the sim clock (the event's own time), the same clock `update` measures the hold on: a pause freezes it.
+        if (this.pendingEnd !== e.enemyId) { this.pendingEnd = e.enemyId; this.pendingAt = this.eventTime?.() ?? this.previousTime ?? 0; }
+      }),
+      bus.on('bossDefeated', e => { if (this.pendingEnd === e.enemyId) this.pendingEnd = -1; this.endEncounter(e.enemyId); }),
+      // The player's death ends every encounter at once (no hold): no boss tell stays on screen through the death beat.
+      // (The shrine resume, a run's start and its end clear everything: see playerRespawn, runStart, runEnd.)
+      bus.on('playerDied', () => {
+        const pending = this.pendingEnd; this.pendingEnd = -1;
+        if (pending >= 0) this.endEncounter(pending);
+        if (this.bossActor >= 0) this.endEncounter(this.bossActor);
+      }),
       bus.on('groundTell', e => {
+        if (e.kind === 'meteor') {
+          // Her meteor: its own slots (the mark, the dive and the impact), never a fire tell's.
+          let slot = this.meteors[0];
+          for (const m of this.meteors) if (!m.active) { slot = m; break; } else if (m.start < slot.start) slot = m;
+          slot.begin(e, this.eventTime?.() ?? this.previousTime ?? 0);
+          return;
+        }
+        if (e.kind === 'cutWedge') { this.cutMarks.start(e, this.previousTime ?? 0, this.sample); return; }
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
-        slot.start(e, this.sample);
+        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId));
       }),
       bus.on('fireZone', e => {
         this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample);
@@ -1006,6 +1078,9 @@ export class InkVfx implements VfxSystem {
       bus.on('teleportCancelled', e => {
         this.portals.cancel(e);
         this.closePortal(e.actorId, e.portalId);
+        // A cancelled portal takes its own mark with it, whatever the reason (a feint's fake, or 'blocked' / 'moved' /
+        // 'phase' / 'hit'): never another portal's (absent portalId = the actor's single portal, 0).
+        this.cutMarks.clear(e.actorId, e.portalId ?? 0);
         if (e.reason === 'feint') return;
         this.cancel('tell', e.actorId);
         this.cancel('stepIn', e.actorId); this.cancel('stepOut', e.actorId);
@@ -1872,12 +1947,14 @@ export class InkVfx implements VfxSystem {
 
   private clearWarnings(id: number) {
     for (const w of this.warnings) if (w.owner === id) w.remaining = 0;
+    this.cutMarks.clear(id);
   }
   private clearMasterSwipe(id: number) {
     if (!this.master(id)) return;
     this.cancel('swipe', id); this.masterSwipe?.clear();
   }
   private endEncounter(id: number) {
+    for (const m of this.meteors) if (m.owner === id) m.active = false;
     this.cancel('enemySwipe', id);
     this.clearWarnings(id);
     this.portals.end(id);
@@ -1927,6 +2004,73 @@ export class InkVfx implements VfxSystem {
     return b && b.id === id && Math.abs(b.time - (this.previousTime ?? b.time)) < 0.1 ? b : null;
   }
   private fanDir = new T.Vector3();
+  private bladeAt = new T.Vector3();
+  /** The 3-pip finisher's own tell (`heavyCut`, the cut that ends a vanish string in which an echo swung): a held glint
+   *  that runs his katana from hilt to tip, gold under paper, pulsing slowly, so the heavier blow reads before it lands.
+   *  On the published blade (Characters' `masterBlade`), else above his sword hand. */
+  private heavyGlint(a: CharacterView, time: number) {
+    const blade = this.masterBlade(a.id), pulse = 0.85 + 0.15 * Math.sin(time * 11);
+    if (blade) {
+      for (let i = 0; i < 3; i++) {
+        const k = 0.3 + 0.25 * i;
+        this.bladeAt.set(blade.grip.x + (blade.tip.x - blade.grip.x) * k, blade.grip.y + (blade.tip.y - blade.grip.y) * k, blade.grip.z + (blade.tip.z - blade.grip.z) * k);
+        this.billboard(this.bladeAt, Stamp.Star, 0.36 * pulse, 0.36 * pulse, k * 2, paper, 0.95);
+      }
+      this.bladeAt.set(blade.tip.x, blade.tip.y, blade.tip.z);
+    } else this.bladeAt.set(a.pos.x - Math.cos(a.yaw) * 0.45, a.pos.y + a.height * 0.82, a.pos.z + Math.sin(a.yaw) * 0.45);
+    this.billboard(this.bladeAt, Stamp.Star, 1.35 * pulse, 1.35 * pulse, time * 0.6, masterGold, 1);
+    this.billboard(this.bladeAt, Stamp.Star, 0.7 * pulse, 0.7 * pulse, -time * 0.6, paper, 1);
+  }
+  /** The master's bolts in flight: where each one's straight path meets the floor or a solid (found once, at first
+   *  sight; bodies ignored, like his cast reach), and how long it flies there. */
+  private boltMarks = Array.from({ length: 8 }, () => ({ id: -1, seen: false, flight: 0, p: new T.Vector3(), n: new T.Vector3(), dir: new T.Vector3(), speed: 0 }));
+  private boltFrom = new T.Vector3(); private boltU = new T.Vector3(); private boltW = new T.Vector3();
+  /** His bolt's landing tell: a closing ink ring with a gold hairline on the surface it will strike, its ember heart
+   *  swelling as the bolt arrives; gone when it lands. An aim point, not an area. */
+  private boltLanding(shot: ProjectileView) {
+    const speed = Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z);
+    let slot: (typeof this.boltMarks)[number] | undefined;
+    for (const b of this.boltMarks) if (b.id === shot.id) { slot = b; break; }
+    const heading = this.boltFrom.set(shot.vel.x, shot.vel.y, shot.vel.z).divideScalar(Math.max(speed, 1e-6));
+    // Re-aimed under the same id (a deflection, a redirect): its old mark is wrong; mark it again from here.
+    const turned = !!slot && (slot.dir.dot(heading) < REAIM_COS || Math.abs(speed - slot.speed) > 0.1 * slot.speed);
+    if (!slot || turned) {
+      const physics = this.physics ?? this.levelPhysics();
+      if (!physics) return;
+      if (!slot) { for (const b of this.boltMarks) if (b.id < 0) { slot = b; break; } }
+      if (!slot) return;
+      slot.id = shot.id; slot.flight = 0; slot.dir.copy(heading); slot.speed = speed;
+      // Only as far as it flies before it expires (`lifeLeft`); a bolt whose life isn't published, or that runs out
+      // first, marks nothing.
+      const left = shot.lifeLeft !== undefined && Number.isFinite(shot.lifeLeft) ? Math.min(3, shot.lifeLeft) : 0;
+      const hit = left > 0 && speed >= 1 ? physics.raycast(shot.pos, { x: shot.pos.x + shot.vel.x * left, y: shot.pos.y + shot.vel.y * left, z: shot.pos.z + shot.vel.z * left }) : null;
+      if (hit) { slot.p.set(hit.point.x, hit.point.y, hit.point.z); slot.n.set(hit.normal.x, hit.normal.y, hit.normal.z).normalize(); slot.flight = hit.t * left; }
+    }
+    slot.seen = true;
+    if (!(slot.flight > 0) || speed < 1) return;
+    // Past its mark (it went through, or was deflected): nothing left to warn of.
+    if ((slot.p.x - shot.pos.x) * shot.vel.x + (slot.p.y - shot.pos.y) * shot.vel.y + (slot.p.z - shot.pos.z) * shot.vel.z <= 0) return;
+    const eta = this.boltFrom.set(shot.pos.x, shot.pos.y, shot.pos.z).distanceTo(slot.p) / speed, k = unit(1 - eta / slot.flight);
+    // Every frame, not only when marked: a bolt that can no longer get there before it expires (slowed, or its life
+    // not published) shows no ring.
+    if (!(shot.lifeLeft !== undefined && Number.isFinite(shot.lifeLeft) && eta <= shot.lifeLeft)) return;
+    const n = slot.n;
+    this.boltU.set(n.y, -n.x, 0); if (this.boltU.lengthSq() < 0.01) this.boltU.set(0, n.z, -n.y);
+    this.boltU.normalize(); this.boltW.crossVectors(n, this.boltU);
+    const r = 1.05 - 0.5 * k, pieces = 12;
+    for (let i = 0; i < pieces; i++) {
+      const t = (i + 0.5) / pieces * tau, c = Math.cos(t), sn = Math.sin(t);
+      this.p.copy(slot.p).addScaledVector(n, 0.05).addScaledVector(this.boltU, c * r).addScaledVector(this.boltW, sn * r);
+      this.fanDir.copy(this.boltU).multiplyScalar(-sn).addScaledVector(this.boltW, c); this.tangent.crossVectors(n, this.fanDir);
+      this.m.makeBasis(this.fanDir, this.tangent, n).scale(this.scale.set(r * 0.56, 0.24, 1)).setPosition(this.p);
+      this.decals!.add(this.m, ink, 0.75 + 0.25 * k, Stamp.Brush);
+      this.m.makeBasis(this.fanDir, this.tangent, n).scale(this.scale.set(r * 0.5, 0.07, 1)).setPosition(this.p);
+      this.decals!.add(this.m, masterGold, 0.8 + 0.2 * k, Stamp.Brush);
+    }
+    this.p.copy(slot.p).addScaledVector(n, 0.06);
+    this.m.makeBasis(this.boltU, this.boltW, n).scale(this.scale.set(0.2 + 0.35 * k, 0.2 + 0.35 * k, 1)).setPosition(this.p);
+    this.decals!.add(this.m, ember, 0.5 + 0.5 * k, Stamp.Bead);
+  }
   /** His five-bolt fan (the Empress's power) while he charges it: five brushed rays across the floor, 60° wide around
    *  the line the volley will be fired along (`castAim`, else his facing), each out to where its bolt meets the floor
    *  (`castReach`; without it a short 2 m direction tell only), laid piece by piece on the sampled floor so it follows
@@ -2050,6 +2194,7 @@ export class InkVfx implements VfxSystem {
       if (!raging && this.masterRaging) this.rageBurst(a); // rage spent: the stagger burst
       this.masterRaging = raging;
       if (a.castPattern === 'fan' && a.castPhase === 'charge') this.fanTell(a);
+      if (a.heavyCut && a.hp > 0 && !a.hidden && a.presence !== 0) this.heavyGlint(a, time);
     }
     if (a.exposed) {
       const opening = this.exposedAt === undefined;
@@ -2102,6 +2247,9 @@ export class InkVfx implements VfxSystem {
     this.views = views; this.projectiles = projectiles;
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
+    // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
+    // HUD does the same): a 1 s hold holds through 60 ticks and ends on the 61st, in both.
+    if (this.pendingEnd >= 0 && time - this.pendingAt >= DISENGAGE_HOLD - 1e-9) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }
     this.offscreen.update(simDt, views); this.frameDt = dt;
     this.trauma = unit(this.trauma - dt * 2.63);
     // Handle the break before submitting any warning stamps or sampling this frame's camera kick.
@@ -2112,6 +2260,7 @@ export class InkVfx implements VfxSystem {
     this.rage = 0; this.rageKick = 0; // set again by a live activation stroke, on its own sim-time age
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) return;
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
+    if (this.cutDecals) this.cutDecals.mesh.count = 0;
     // The game may have just moved or turned the camera (applyCamera sets only position and
     // quaternion). Projections such as the hit mark's read matrixWorldInverse: refresh it once.
     this.camera.updateMatrixWorld();
@@ -2142,6 +2291,28 @@ export class InkVfx implements VfxSystem {
       if (caster && caster.hp <= 0) w.remaining = 0;
       else w.draw(time, simDt, this.camera, this.stamps);
     }
+    // Her meteors: the mark and the dragon's dive through the warning; at the blast, embers and a shake once, then the
+    // impact; then the burning top is an ordinary fire zone.
+    for (const m of this.meteors) {
+      if (!m.active) continue;
+      const k = m.progress(time), caster = this.actor(m.owner);
+      if (k < 1) {
+        if (caster && caster.hp <= 0) { m.active = false; continue; }
+        if (k >= 0) { m.drawMark(time, k, this.camera, this.stamps); this.encounters?.meteorDragon(m.from, m.a, k); }
+        continue;
+      }
+      const age = (k - 1) * m.duration;
+      if (age > m.after) { m.active = false; continue; }
+      if (!m.impacted) {
+        m.impacted = true;
+        this.scatter(m.a, up, 28, 5.5, 0.22, ember, Stamp.Bead, true);
+        this.shake(0.35);
+      }
+      // Then the struck top burns over exactly its box (the meteor emits no fireZone).
+      m.drawBurn(age, time, this.camera, this.stamps);
+      if (age <= METEOR_IMPACT) m.drawImpact(age, this.camera, this.stamps);
+    }
+    if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
     for (const a of views) if (a.anim === 'launched' && !this.launched.has(a.id)) {
@@ -2166,6 +2337,7 @@ export class InkVfx implements VfxSystem {
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
     this.encounters!.hazards(simDt, fireZones, this.sample);
+    for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
       if (shot.kind === 'fireBolt') {
@@ -2173,11 +2345,12 @@ export class InkVfx implements VfxSystem {
         let fire = this.fireBolts.get(shot.id);
         if (!fire) this.rememberFire(shot.id, fire = shot.owner === 'player' ? 'player' : 'enemy');
         if (fire === 'empress') this.encounters!.dragonBolt(shot.pos, shot.vel);
-        else if (fire === 'master') this.encounters!.masterBolt(shot.pos, shot.vel);
+        else if (fire === 'master') { this.encounters!.masterBolt(shot.pos, shot.vel); this.boltLanding(shot); }
         else if (fire === 'player') this.encounters!.playerBolt(shot.pos, shot.vel);
         else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
+    for (const b of this.boltMarks) if (b.id >= 0 && !b.seen) b.id = -1; // landed, cut or gone
     this.enemySwipes!.begin(time, player);
     this.burstFillAll(simDt);
     for (let i = 0; i < this.strokes.length; i++) {
@@ -2290,7 +2463,7 @@ export class InkVfx implements VfxSystem {
         this.stamps.add(this.m, f.color, alpha * 0.69, Stamp.Brush);
       }
     }
-    this.decals.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
+    this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
   }
 
   drawScreen(c: CanvasRenderingContext2D, w: number, h: number, _time: number, project: ScreenProjector) {
@@ -2302,6 +2475,8 @@ export class InkVfx implements VfxSystem {
       this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
     }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
+    // The Hollow Ronin's string marks: each cut's place, as a small numeral at its floor mark.
+    this.cutMarks.drawScreen(c, this.previousTime ?? 0, project, this.chipSeen);
     if (this.camera) {
       let player: CharacterView | undefined;
       for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }

@@ -14,6 +14,7 @@ import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import { horizonCrown, plantGeometry, scaffoldHeight, type Plant } from './trees';
 import { GroundCover } from './groundCover';
+import { COVER_FAR, COVER_NEAR, FADE_START, FoliageFade, HORIZON, TREE_FAR, TREE_NEAR } from './foliageFade';
 import { fanBrush } from './foliage';
 import { screenPlant } from './thicket';
 import { frost, snowBand } from './snow';
@@ -87,7 +88,13 @@ class Stand {
   private near!: T.InstancedMesh;
   private far!: T.InstancedMesh;
   readonly backed=new Set<T.Matrix4>();
-  constructor(readonly kind: Plant, readonly variant: number, readonly slope?: Zone) {}
+  snow?: Set<T.Matrix4>;
+  readonly nearRadius:number;
+  readonly farRadius:number;
+  constructor(readonly kind: Plant, readonly variant: number, horizon:number, readonly slope?: Zone) {
+    this.nearRadius = small(kind) ? COVER_NEAR : TREE_NEAR;
+    this.farRadius = small(kind) ? COVER_FAR : variant === 3 ? horizon : TREE_FAR;
+  }
 
   place(p: Vec3, scale: number, yaw: number) {
     const matrix = new T.Matrix4().makeRotationY(yaw);
@@ -108,6 +115,21 @@ class Stand {
       const name = `${this.kind}-${this.variant}-${near ? 'near' : 'far'}`;
       if (!templates.has(name)) {
         const g=plantGeometry(this.kind,this.variant,near);
+        if (material.defines?.INK_CANE_DRIFT) {
+          const bent = plantGeometry(this.kind, this.variant, near, true);
+          g.setAttribute('loadedTip', bent.attributes.position);
+          g.setAttribute('loadedWash', bent.attributes.color);
+          // Three only measures `position`, not our shader's loadedTip.
+          // Keep the original centre and dry radius for warm instances.
+          g.computeBoundingSphere();
+          const sphere=g.boundingSphere!, tip=new T.Vector3();
+          g.userData.dryRadius=sphere.radius;
+          for(let i=0;i<bent.attributes.position.count;i++) {
+            tip.fromBufferAttribute(bent.attributes.position,i);
+            sphere.radius=Math.max(sphere.radius,tip.distanceTo(sphere.center));
+          }
+          bent.dispose();
+        }
         // A byte per template vertex, not per tree. Branches and leaves
         // share the material; the UV gutter still selects the bark brush.
         const wash=this.kind==='blossom'?1:this.kind==='maple'?2:0;
@@ -123,6 +145,9 @@ class Stand {
       const geometry = this.slope ? drape(template, clumps, center, this.slope, terrain) : template;
       const mesh = new T.InstancedMesh(geometry, material, this.transforms.length);
       mesh.name = name;
+      if (material.defines?.INK_CANE_DRIFT) {
+        mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(this.transforms.length * 3), 3).setUsage(T.DynamicDrawUsage);
+      }
       mesh.boundingSphere = new T.Sphere();
       if(!geometry.boundingSphere) geometry.computeBoundingSphere();
       mesh.castShadow = near;
@@ -141,12 +166,15 @@ class Stand {
   }
 
   reset() { this.near.count=this.far.count=0; }
-  stamp(eye:T.Vector3,m:T.Matrix4,horizon:number) {
-    const near = small(this.kind) ? 21 : 42, far = small(this.kind) ? 64 : this.variant === 3 ? horizon : 190;
+  stamp(eye:T.Vector3,m:T.Matrix4) {
+    const near = this.nearRadius, far = this.farRadius;
     const e=m.elements;
     const d2 = (e[12] - eye.x) ** 2 + (e[13] - eye.y) ** 2 + (e[14] - eye.z) ** 2;
     if(d2 > far * far) return;
     const mesh = d2 <= near * near ? this.near : this.far;
+    // Sight owns green. Blue follows the compacted crown, including when
+    // cold and warm bamboo are visible in the same distance band.
+    if (this.snow) mesh.instanceColor!.setZ(mesh.count, this.snow.has(m) ? 1 : 0);
     pack(mesh,m);
   }
   finish() { this.refresh(this.near); this.refresh(this.far); }
@@ -159,14 +187,24 @@ class Stand {
     // Bound only the compacted prefix. Three's sphere unions boxed numbers
     // in expandByPoint for each moving crown; use a scalar extent instead.
     const src=mesh.geometry.boundingSphere!, {x,y,z}=src.center;
+    const dryRadius=mesh.geometry.userData.dryRadius??src.radius;
     const e=mesh.instanceMatrix.array;
     let x0=0,y0=0,z0=0,radius=-1;
     for(let i=0;i<mesh.count*16;i+=16) {
       const cx=e[i]*x+e[i+4]*y+e[i+8]*z+e[i+12];
       const cy=e[i+1]*x+e[i+5]*y+e[i+9]*z+e[i+13];
       const cz=e[i+2]*x+e[i+6]*y+e[i+10]*z+e[i+14];
-      const pad=src.radius*Math.sqrt(Math.max(e[i]**2+e[i+1]**2+e[i+2]**2,
-        e[i+4]**2+e[i+5]**2+e[i+6]**2,e[i+8]**2+e[i+9]**2+e[i+10]**2));
+      let pad:number;
+      if(this.snow && mesh.instanceColor!.getZ(i/16)) {
+        // The Y column leans with the cane. Max column length alone can
+        // underbound shear. In the lean plane the two squared stretches
+        // are the eigenvalues of [w², w*lean; w*lean, height²+lean²].
+        const w2=e[i]**2+e[i+2]**2,lean2=e[i+4]**2+e[i+6]**2,h2=e[i+5]**2+lean2;
+        pad=src.radius*Math.sqrt(.5*(w2+h2+Math.sqrt((w2-h2)**2+4*w2*lean2)));
+      } else {
+        pad=dryRadius*Math.sqrt(Math.max(e[i]**2+e[i+1]**2+e[i+2]**2,
+          e[i+4]**2+e[i+5]**2+e[i+6]**2,e[i+8]**2+e[i+9]**2+e[i+10]**2));
+      }
       const dx=cx-x0,dy=cy-y0,dz=cz-z0,dist=Math.sqrt(dx*dx+dy*dy+dz*dz);
       if(radius<0||dist+radius<=pad) {x0=cx;y0=cy;z0=cz;radius=pad;}
       else if(dist+pad>radius) {
@@ -178,6 +216,7 @@ class Stand {
     sphere.center.set(x0,y0,z0);
     sphere.radius=radius+(small(this.kind) ? .82 : 0);
     mesh.instanceMatrix.needsUpdate = true;
+    if (this.snow) mesh.instanceColor!.needsUpdate = true;
   }
 }
 
@@ -192,12 +231,12 @@ class StandRange extends Range<Clump> {
     this.groups.push(stand);
     stand.index(this);
   }
-  refresh(eye:T.Vector3,horizon:number) {
+  refresh(eye:T.Vector3) {
     this.pick(eye);
     for(let i=0;i<this.groups.length;i++) this.groups[i].reset();
     for(let i=0;i<this.count;i++) {
       const {stand,m}=this.nearby[i];
-      stand.stamp(eye,m,horizon);
+      stand.stamp(eye,m);
     }
     for(let i=0;i<this.groups.length;i++) this.groups[i].finish();
   }
@@ -210,21 +249,20 @@ export class Grove {
   private forest?: Forest;
   private readonly terrain: Heightfield;
   readonly canes: CaneSpring[] = [];
-  private readonly bambooStands=new StandRange(190);
-  private readonly undergrowth=new StandRange(64);
+  private readonly bambooStands=new StandRange(TREE_FAR);
+  private readonly undergrowth=new StandRange(COVER_FAR);
+  readonly fade: FoliageFade;
   private cover?:GroundCover;
   private readonly springs=new Range<CaneSpring>(130);
   private readonly visibleStems=new Range<Stem>(forestReach);
   private readonly crowns=new Range<Crown>(forestReach);
-  private readonly horizonDistance:number;
-  private survey=false;
   private projection = new T.Matrix4();
   private previous = new T.Matrix4();
   private frustum = new ViewPlanes();
   private stands = new Map<string, Stand>();
   private horizon = new Map<Plant, T.InstancedMesh>();
   private readonly horizonMeshes: T.InstancedMesh[] = [];
-  private activeStands=new StandRange(190);
+  private activeStands=new StandRange(TREE_FAR);
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
@@ -234,9 +272,13 @@ export class Grove {
     const sight=fire && new T.Vector2(fire.x-spawn.x,fire.z-spawn.z);
     const reach=sight?.length()??0;
     sight?.normalize();
-    this.horizonDistance=level.chunks?.length ? 190 : 130;
+    // The shipped Journey tags mountain solids, but has no chunks. Match
+    // InkWorldRenderer's layout check without changing spatial batching.
+    const journey = !!level.chunks?.length || level.solids.some(s => s.leg === 4);
+    this.fade = new FoliageFade(journey ? HORIZON.journey : HORIZON.ascent);
     const terrain = this.terrain = new Heightfield(level.terrain);
-    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, zone?: Zone, hillside = false) => {
+    const winter=!!snowBand(level.backdrop);
+    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, zone?: Zone, hillside = false, snow = false) => {
       // Include the outer blades, not just the root. Cull after drawing
       // placement randomness so nearby cover keeps its original seed.
       // A dry path through a paddy still grants concealment. Its fallback
@@ -278,11 +320,13 @@ export class Grove {
       const span = slope ? 8 : small(kind) ? 24 : 60;
       const key = level.chunks?.length && !slope ? `${kind}-${variant}` :
         `${kind}-${variant}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
-      if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, slope));
+      if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope));
       const stand=this.stands.get(key)!;
       const matrix = stand.place(p, scale, yaw);
       if(rigid&&rigid.collidable) stand.backed.add(matrix);
       if (kind === 'bamboo' && rigid) {
+        rigid.frost = snow;
+        if (snow) (stand.snow ??= new Set()).add(matrix);
         // Scale the crown independently of trunk radius.
         const top = rigid.box.max.y-p.y;
         const height = T.MathUtils.clamp(top/.85,6,12);
@@ -318,9 +362,8 @@ export class Grove {
         stem.grow(seed,p.y,yaw,scale);
         if (!rigid) {
           stem.active = false; this.stems.push(stem);
-          // Journey also has scenery-only stands across the switchback.
-          // Their fallback runs to 190 m; don't drop the whole grove there.
-          if(level.chunks?.length) {
+          // The streamed pine kit needs horizon cards even without colliders.
+          if(journey || kind==='pine') {
             paired.set(kind,(paired.get(kind)??0)+1);
             this.crowns.add({kind,stem,matrix},p.x,p.z);
           }
@@ -358,7 +401,8 @@ export class Grove {
           if(d.tag==='bush'||d.tag==='shrub') plantKind='bush';
           else if(d.tag==='fern'||d.tag==='sasa') plantKind=d.tag;
         }
-        plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'));
+        plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'),
+          winter && kind==='bamboo' && d.leg===4);
       }
     }
     // Thickets describe stealth, not extra stems. Leave walkways exactly
@@ -380,18 +424,22 @@ export class Grove {
     if (!this.stands.size) return;
     // Fallback pines and cedars share a brush with grass, but not its shader
     // in a snow level. One owner per stamp; the whole grove retires together.
-    const winter=!!snowBand(level.backdrop);
     const surface=(kind:Plant)=>kind==='bamboo' ? 'bamboo' :
       small(kind) ? winter&&kind==='sasa' ? 'frostedCover' : 'cover' :
       winter && (kind==='pine'||kind==='cedar') ? 'needles' :
       kind==='blossom'||maple(kind) ? 'blossom' : 'green';
-    const materials = new Map<ReturnType<typeof surface>, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
+    const materials = new Map<string, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
+    const loadedCanes = this.stems.some(stem => stem.frost);
     let green:T.Texture|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
-      if (!materials.has(key)) {
+      const brush = `${key}:${stand.farRadius}`;
+      if (!materials.has(brush)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
-        if(key==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
+        if(key==='bamboo') {
+          material.defines={...material.defines,INK_CANE_TIPS:1};
+          if (loadedCanes) material.defines.INK_CANE_DRIFT = 1;
+        }
         if(key==='cover'||key==='frostedCover') {
           if(!this.cover) {
             const cover=this.cover=new GroundCover(terrain);
@@ -409,17 +457,19 @@ export class Grove {
         }
         material.alphaTest = .15;
         material.shadowSide = T.DoubleSide;
-        materials.set(key, material);
+        this.fade.bind(material, stand.farRadius);
+        materials.set(brush, material);
       }
-      this.meshes.push(...stand.build(materials.get(key)!, templates, terrain,occlusion));
+      this.meshes.push(...stand.build(materials.get(brush)!, templates, terrain,occlusion));
       (stand.kind==='bamboo'?this.bambooStands:small(stand.kind)?this.undergrowth:this.activeStands).register(stand);
     }
     // One draw per species across all distant stands, not one per spatial bucket.
     for (const [kind, size] of paired) {
       const key=surface(kind);
-      const { map, alphaTest } = materials.get(key)!;
+      const { map, alphaTest } = (materials.get(`${key}:${this.fade.horizon}`) ?? materials.get(`${key}:${TREE_FAR}`))!;
       const wash = new T.MeshBasicMaterial({ map, alphaTest, vertexColors: true, side: T.DoubleSide });
       if(key==='bamboo'||key==='needles') frost(wash,level.backdrop);
+      this.fade.bind(wash, this.fade.horizon, true);
       const mesh = new T.InstancedMesh(horizonCrown(kind), wash, size);
       mesh.geometry.computeBoundingSphere();
       mesh.frustumCulled = false; // CPU culling uses the combined bark + fan sphere.
@@ -445,7 +495,7 @@ export class Grove {
         stand.hide(); this.stands.delete(key);
       }
     }
-    this.activeStands=new StandRange(190);
+    this.activeStands=new StandRange(TREE_FAR);
     for (const stand of this.stands.values()) if(!small(stand.kind)&&stand.kind!=='bamboo') this.activeStands.register(stand);
     this.eye.set(Infinity, Infinity, Infinity);
     return this.forest.meshes;
@@ -456,7 +506,7 @@ export class Grove {
   update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors, simDt = dt) {
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
-    const horizonDistance=this.horizonDistance;
+    const horizonDistance=this.fade.horizon;
     let bending = false;
     this.cover?.update(eye,dt,actors);
     this.springs.pick(eye);
@@ -464,11 +514,11 @@ export class Grove {
       if (this.springs.nearby[i].update(actors,dt,simDt)) bending = true;
     }
     const survey=surveyView(eye,camera?.userData.overview);
-    const moved = survey!==this.survey || this.eye.distanceToSquared(eye) >= 1;
-    this.survey=survey;
+    const moved = survey!==this.fade.survey.value || this.eye.distanceToSquared(eye) >= 1;
+    this.fade.survey.value=survey;
     // A motionless camera can still see a runner or a recovering stalk.
     if (bending && !moved) {
-      this.bambooStands.refresh(this.eye,horizonDistance);
+      this.bambooStands.refresh(this.eye);
     }
     if (camera) {
       camera.updateWorldMatrix(true, false);
@@ -479,9 +529,9 @@ export class Grove {
     } else if (!moved && !bending) return false;
     if (moved) {
       this.eye.copy(eye);
-      this.undergrowth.refresh(eye,horizonDistance);
-      this.bambooStands.refresh(eye,horizonDistance);
-      this.activeStands.refresh(eye,horizonDistance);
+      this.undergrowth.refresh(eye);
+      this.bambooStands.refresh(eye);
+      this.activeStands.refresh(eye);
     }
     this.visibleStems.pick(this.eye,survey);
     for(let i=0;i<this.visibleStems.count;i++) {
@@ -490,16 +540,20 @@ export class Grove {
     }
     this.forest?.update(this.eye, horizonDistance, survey);
     for (let i=0; i<this.horizonMeshes.length; i++) this.horizonMeshes[i].count = 0;
+    const cardStartSq = (FADE_START*horizonDistance) ** 2;
     this.crowns.pick(this.eye,survey);
     for(let i=0;i<this.crowns.count;i++) {
       const {kind,matrix,stem}=this.crowns.nearby[i];
       if (!stem.visible) continue;
       // Once installed, deciduous grafts thin in place all the way to fog.
       if (this.forest && (kind==='blossom' || maple(kind))) continue;
-      // Match the distance snapshot used to partition stands, even on turns.
+      // On ascent the unbacked fallback continues to TREE_FAR without a card.
+      if (!stem.active && horizonDistance !== HORIZON.journey) continue;
+      // Overlap only the fade band. Complementary Bayer masks keep a single
+      // opaque silhouette at every pixel, even on a turn between snapshots.
       const e = matrix.elements;
       const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
-      if (d2 <= horizonDistance ** 2 || (!survey && (e[12]-this.eye.x)**2+(e[14]-this.eye.z)**2>forestReach**2)) continue;
+      if (d2 <= cardStartSq || (!survey && (e[12]-this.eye.x)**2+(e[14]-this.eye.z)**2>forestReach**2)) continue;
       const mesh = this.horizon.get(kind)!;
       mesh.setMatrixAt(mesh.count++, matrix);
     }
