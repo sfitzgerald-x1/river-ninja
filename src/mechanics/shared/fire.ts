@@ -41,6 +41,18 @@ export interface FireSpec {
    * hurt beyond the wall that clips its tell sets it.
    */
   wallBlocks?: boolean;
+  /**
+   * Optional (default FIRE.graceFirst): seconds a body may stand in THIS patch before its first tick. Published on the
+   * `fireZone` event as `dangerStart` when set.
+   */
+  grace?: number;
+  /**
+   * Optional (default: the FIRE.height slab above the patch's centre): LOW fire. The patch burns a body only while its feet
+   * are within this many metres of the GROUND under them (the terrain or a top, sampled at the feet), and that ground lies
+   * within the patch's usual slab (centre − FIRE.below … centre + FIRE.height): a held jump clears it; a raised top inside
+   * the slab burns like the floor; a top above the slab does not. Published on `fireZone` as `hurtHeight` when set.
+   */
+  hurtHeight?: number;
 }
 
 interface Patch extends FireSpec {
@@ -74,6 +86,12 @@ export function fireField(physics: PhysicsWorld): FireField {
   return f;
 }
 
+/** The contract's optional zone fields (FireZoneView.dangerStart / hurtHeight), present only when the caller set them. */
+const optional = (s: FireSpec): { dangerStart?: number; hurtHeight?: number } => ({
+  ...(s.grace !== undefined ? { dangerStart: s.grace } : {}),
+  ...(s.hurtHeight !== undefined ? { hurtHeight: s.hurtHeight } : {}),
+});
+
 const inWater = (ctx: SimContext, x: number, z: number): boolean => {
   const w = ctx.physics.waterAt(x, z);
   return !!w && w.depth > FIRE.waterDepth;
@@ -87,9 +105,16 @@ function createFireField(): FireField {
 
   const covers = (p: Patch, pos: Vec3): boolean =>
     pos.y >= p.pos.y - FIRE.below && pos.y <= p.pos.y + FIRE.height && Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) <= p.radius;
-  /** `covers`, and for a `wallBlocks` patch a clear line from its centre to the point (both + 0.5 m) */
+  /** a `hurtHeight` patch (low fire): the feet within hurtHeight of the ground under them, that ground inside the slab */
+  const lowCovers = (ctx: SimContext, p: Patch, pos: Vec3, h: number): boolean => {
+    if (Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) > p.radius) return false;
+    const g = ctx.physics.groundHeight(pos.x, pos.z, pos.y + 0.05).y;
+    return pos.y - g <= h + 1e-6 && g >= p.pos.y - FIRE.below && g <= p.pos.y + FIRE.height;
+  };
+  /** `covers` (or `lowCovers`), and for a `wallBlocks` patch a clear line from its centre to the point (both + 0.5 m) */
   const reaches = (ctx: SimContext, p: Patch, pos: Vec3): boolean =>
-    covers(p, pos) && (!p.wallBlocks || ctx.physics.lineOfSight({ x: p.pos.x, y: p.pos.y + 0.5, z: p.pos.z }, { x: pos.x, y: pos.y + 0.5, z: pos.z }));
+    (p.hurtHeight === undefined ? covers(p, pos) : lowCovers(ctx, p, pos, p.hurtHeight)) &&
+    (!p.wallBlocks || ctx.physics.lineOfSight({ x: p.pos.x, y: p.pos.y + 0.5, z: p.pos.z }, { x: pos.x, y: pos.y + 0.5, z: pos.z }));
   const feetOf = (b: Box3): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 });
   const end = (ctx: SimContext, i: number): void => {
     const [p] = patches.splice(i, 1);
@@ -101,7 +126,8 @@ function createFireField(): FireField {
       if (spec.radius <= 0 || spec.duration <= 0 || inWater(ctx, spec.pos.x, spec.pos.z)) return null;
       const id = ctx.nextId();
       patches.push({ ...spec, pos: { ...spec.pos }, id, age: 0 });
-      ctx.events.emit('fireZone', { id, ownerId: spec.ownerId, faction: spec.faction, pos: { ...spec.pos }, radius: spec.radius, duration: spec.duration });
+      // (the optional low-fire / grace fields only when the caller set them: every other caller's event is unchanged)
+      ctx.events.emit('fireZone', { id, ownerId: spec.ownerId, faction: spec.faction, pos: { ...spec.pos }, radius: spec.radius, duration: spec.duration, ...optional(spec) });
       return id;
     },
     update(ctx) {
@@ -120,7 +146,7 @@ function createFireField(): FireField {
         seen.add(a.id);
         const tick = patch.tick ?? (patch.faction === 'player' ? FIRE.playerTick : FIRE.enemyTick);
         let st = burning.get(a.id);
-        if (!st) burning.set(a.id, (st = { since: ctx.time, next: ctx.time + FIRE.graceFirst }));
+        if (!st) burning.set(a.id, (st = { since: ctx.time, next: ctx.time + (patch.grace ?? FIRE.graceFirst) }));
         if (ctx.time + 1e-9 < st.next) continue;
         if (patch.admit && !patch.admit(ctx, a)) continue; // held back: retried next step
         st.next = ctx.time + tick.interval;
@@ -128,7 +154,7 @@ function createFireField(): FireField {
       }
       for (const id of [...burning.keys()]) if (!seen.has(id)) burning.delete(id);
     },
-    views: () => patches.map((p) => ({ id: p.id, pos: p.pos, radius: p.radius, age: p.age, duration: p.duration, faction: p.faction })),
+    views: () => patches.map((p) => ({ id: p.id, pos: p.pos, radius: p.radius, age: p.age, duration: p.duration, faction: p.faction, ...optional(p) })),
     burns: (ctx, pos, faction) => !inWater(ctx, pos.x, pos.z) && patches.some((p) => p.faction !== faction && reaches(ctx, p, pos)),
     coverage(rect, faction) {
       let n = 0;
