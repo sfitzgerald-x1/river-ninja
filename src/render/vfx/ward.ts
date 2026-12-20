@@ -195,38 +195,42 @@ function riseAt(w: Ward, time: number) {
   return 1 - (1 - k) ** 3;
 }
 
-/** How far inside a ring slab (centre to centre, m) a parallel box may stand and still be one of its caps. */
+/** How far a parallel box may stand from a ring slab (centre line to centre line, m) and still be one of its caps. */
 const CAP_INSET = 1;
 const EPS = 1e-3;
 
-/** Is `c` a cap of ring slab `p`: parallel to it, within its span, and standing just beside it (a fight-time box over a
- *  low wall's top, say)? Such a box is drawn as part of `p`'s sheet, never as a veil of its own. */
-function capOf(c: Box3, p: Box3) {
+/** Is `c` a cap of ring slab `p`: parallel to it, standing beside it (its centre line off `p`'s by up to CAP_INSET,
+ *  on the side nearer the ward's middle) and overlapping it along its length? A fight-time box over a low wall's top
+ *  is one. Collinear boxes (one line, end to end: a gate's lintel, a gap's filler) are never caps: each keeps its own
+ *  panel, as before. `mid` is the ward's middle, on the cross axis. */
+function capOf(c: Box3, p: Box3, mid: { x: number; z: number }) {
   if (c === p) return false;
   const horizontal = alongX(p);
   if (alongX(c) !== horizontal) return false;
   const axis = horizontal ? 'x' : 'z', cross = horizontal ? 'z' : 'x';
-  if (c.min[axis] < p.min[axis] - EPS || c.max[axis] > p.max[axis] + EPS) return false;
-  const pl = p.max[axis] - p.min[axis], cl = c.max[axis] - c.min[axis];
-  if (cl > pl + EPS || (Math.abs(cl - pl) <= EPS && c.min.y < p.min.y)) return false; // the longer (or lower) one is the slab
-  return Math.abs((c.min[cross] + c.max[cross]) / 2 - (p.min[cross] + p.max[cross]) / 2) <= CAP_INSET;
+  const cc = (c.min[cross] + c.max[cross]) / 2, pc = (p.min[cross] + p.max[cross]) / 2, off = Math.abs(cc - pc);
+  if (off <= EPS || off > CAP_INSET) return false;
+  if (Math.min(c.max[axis], p.max[axis]) - Math.max(c.min[axis], p.min[axis]) <= EPS) return false;
+  return Math.abs(pc - mid[cross]) > Math.abs(cc - mid[cross]); // the slab is the one further out
 }
 
 /** One stretch of a ward's sheet: a quad from `a` to `b`, `y0`..`y1`, starting `u` metres along its run. */
 export interface WardPanel { a: { x: number; z: number }; b: { x: number; z: number }; y0: number; y1: number; u: number }
 
-/** The ward's sheets as continuous runs: one per ring slab (joined at the corners with the other ring slabs only),
- *  each covering the caps that stand beside it; where a cap stands taller than its slab, that stretch of the run
- *  rises to the cap's top. A ward without caps gives exactly one panel per box, as before. */
+/** The ward's sheets as continuous runs on the ring: one per ring slab (joined at the corners with the other ring
+ *  slabs only, so corners close), each covering the caps beside it; where a cap stands taller than its slab, that
+ *  stretch rises to the cap's top. A ward without caps gives exactly one panel per box, as before. */
 export function wardPanels(boxes: readonly Box3[]): WardPanel[] {
-  const ring = boxes.filter(c => !boxes.some(p => capOf(c, p)));
+  const mid = { x: 0, z: 0 };
+  for (const b of boxes) { mid.x += (b.min.x + b.max.x) / 2 / boxes.length; mid.z += (b.min.z + b.max.z) / 2 / boxes.length; }
+  const ring = boxes.filter(c => !boxes.some(p => capOf(c, p, mid)));
   const panels: WardPanel[] = [];
   let along = 0;
   for (const p of ring) {
     const s = wardSheet(p, ring), horizontal = alongX(p), axis = horizontal ? 'x' : 'z';
     const lo = Math.min(s.a[axis], s.b[axis]), hi = Math.max(s.a[axis], s.b[axis]), reversed = s.a[axis] > s.b[axis];
-    // Break the run where a taller cap starts or ends; each stretch takes the tallest top standing over it.
-    const caps = boxes.filter(c => capOf(c, p) && c.max.y > p.max.y + EPS);
+    // Break the run where a taller cap starts or ends (clipped to the run); each stretch takes the tallest top over it.
+    const caps = boxes.filter(c => capOf(c, p, mid) && c.max.y > p.max.y + EPS);
     const cuts = [lo, hi];
     for (const c of caps) for (const t of [c.min[axis], c.max[axis]]) if (t > lo + EPS && t < hi - EPS) cuts.push(t);
     cuts.sort((x, y) => x - y);

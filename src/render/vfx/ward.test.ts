@@ -116,9 +116,32 @@ describe('boss wards', () => {
     expect(wards.ward(3)!.mesh.geometry.index!.count).toBe(6 * 7);
   });
 
+  it('HEAD 2, the real boxes (journey, seed 1): five sheets on the ring, closed corners, the 70 cap as a step', () => {
+    const fort3 = buildJourney(1).forts.find(f => f.id === 3)!;
+    const panels = wardPanels(fortWards(fort3));
+    const line = (p: (typeof panels)[number]) =>
+      p.a.x === p.b.x ? `x ${p.a.x.toFixed(2)}` : `z ${p.a.z.toFixed(2)}`;
+    // On the ring's lines only (none at a cap's own line), from the floor.
+    for (const p of panels) {
+      expect(['x 29.80', 'x 62.20', 'z 488.80', 'z 521.60']).toContain(line(p));
+      expect(p.y0).toBe(49);
+    }
+    const ends = panels.flatMap(p => [p.a, p.b]);
+    for (const [x, z] of [[29.8, 488.8], [62.2, 488.8], [29.8, 521.6], [62.2, 521.6]]) {
+      expect(ends.some(e => Math.abs(e.x - x) < 1e-6 && Math.abs(e.z - z) < 1e-6), `corner ${x}, ${z}`).toBe(true);
+    }
+    for (const x of [29.8, 62.2]) {
+      const side = panels.filter(p => line(p) === `x ${x.toFixed(2)}`);
+      expect(Math.min(...side.flatMap(p => [p.a.z, p.b.z]))).toBeCloseTo(488.8, 6);
+    }
+    const tall = panels.filter(p => p.y1 === 70 && line(p) === 'z 488.80');
+    expect(tall.map(p => [Math.min(p.a.x, p.b.x), Math.max(p.a.x, p.b.x)])).toEqual([[56.5, 62.2]]);
+  }, 60_000);
+
   it('leaves every ward on the real builds as it was: one sheet per box, nothing taken for a cap', () => {
     for (const level of [buildAscent(1), buildJourney(1)]) {
       for (const f of level.forts) {
+        if (f.id === 3 && level.forts.length && fortWards(f).length > 5) continue; // HEAD 2's capped Ronin: above
         const boxes = fortWards(f);
         if (!boxes.length) continue;
         const panels = wardPanels(boxes);
