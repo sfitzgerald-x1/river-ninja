@@ -131,13 +131,14 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const pause = document.createElement('button');
   pause.type = 'button'; pause.className = 'rn-touch-pause'; pause.dataset.action = 'pause';
   pause.tabIndex = -1; pause.hidden = true;
-  pause.setAttribute('aria-label', 'Pause');
+  const menuLabel = 'Menu (pause game)';
+  pause.setAttribute('aria-label', menuLabel);
   pause.innerHTML = `<svg aria-hidden="true" viewBox="0 0 64 64">
     <circle cx="32" cy="32" r="28" fill="currentColor" fill-opacity=".8" stroke="#fff9e8" stroke-width="3"/>
     ${ring}
     <path class="bars" fill="#fff9e8" d="M20 18h8v28h-8zM36 18h8v28h-8z"/>
     <path class="play" fill="#fff9e8" d="M23 16l25 16-25 16z"/>
-  </svg>`;
+  </svg><span>Menu</span>`;
   // A secondary finger must work while a thumb holds the stick. Suppress the compatibility click.
   pause.addEventListener('touchstart', e => {
     e.preventDefault(); gestures.pause();
@@ -249,7 +250,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       if (paused !== hud.paused) {
         paused = hud.paused;
         pause.classList.toggle('resume', paused);
-        pause.setAttribute('aria-label', paused ? 'Resume' : 'Pause');
+        pause.setAttribute('aria-label', paused ? 'Resume' : menuLabel);
       }
       if (disabled !== hide || ended !== finished) {
         disabled = hide;
