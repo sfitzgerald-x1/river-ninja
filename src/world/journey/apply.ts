@@ -23,6 +23,7 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
     const under = s.clear.filter((c) => c.undergrowth);
     const zones = s.clear.filter((c) => c.zones);
     const rocks = s.clear.filter((c) => c.rocks);
+    const outcrops = s.clear.filter((c) => c.outcrops);
     const n0 = level.solids.length;
     level.solids = level.solids.filter((q) => {
       if (q.tag !== 'trunk') return true;
@@ -33,12 +34,14 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
     removed.trunks = n0 - level.solids.length;
     // the terrain's round scenery boulders (tag 'rock', a cylinder) — never its rock work (slabs, steps, runnable faces)
     const r0 = level.solids.length;
-    if (rocks.length)
+    if (rocks.length || outcrops.length)
       level.solids = level.solids.filter((q) => {
-        if (!(q.tag === 'rock' && q.shape === 'cylinder')) return true;
         const x = (q.box.min.x + q.box.max.x) / 2;
         const z = (q.box.min.z + q.box.max.z) / 2;
-        return !rocks.some((c) => inXZ(c.box, x, z));
+        if (q.tag === 'rock' && q.shape === 'cylinder') return !rocks.some((c) => inXZ(c.box, x, z));
+        // (an outcrop piece is cleared whole if it reaches into the box: one at a face's foot centres inside the face)
+        if (q.tag === 'outcrop') return !outcrops.some((c) => q.box.max.x > c.box.min.x && q.box.min.x < c.box.max.x && q.box.max.z > c.box.min.z && q.box.min.z < c.box.max.z);
+        return true;
       });
     removed.rocks = r0 - level.solids.length;
     const d0 = level.decor.length;
