@@ -460,15 +460,14 @@ describe('fire field: the optional per-patch grace and low fire (hurtHeight) —
     expect(burnsIn3s(AT(-15, 5, g + 1.02), g + 1)).toBe(false); // on the platform, 1 m over the fire
     expect(burnsIn3s(AT(-13.4, 5, g), g)).toBe(true); // on the ground in the same patch
   });
-  it('low fire ignited ON A TOP (a meteor\'s burn) lies on that top\'s plane: feet on it burn, feet 1 m over it or on the ground under it do not', () => {
-    const top = 3;
+  it('low fire is TERRAIN ONLY: a `hurtHeight` patch ignited 3 m up (as on a top) burns nobody at that height, and nobody on the ground under it', () => {
     const burnsAt = (lift: number): boolean => {
       const w = world();
       const p = new StubPlayer({ spawn: AT(-15, 5) });
       w.sim.add(p);
       w.run(0.1);
       const ground = p.pos.y;
-      w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: { ...p.pos, y: ground + top }, radius: 1.5, duration: 5, hitKind: 'enemyFire', hurtHeight: 0.6 });
+      w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: { ...p.pos, y: ground + 3 }, radius: 1.5, duration: 5, hitKind: 'enemyFire', hurtHeight: 0.6 });
       const hp0 = p.hp();
       for (let i = 0; i < 120; i++) {
         Object.assign(p.pos, { y: ground + lift });
@@ -478,7 +477,57 @@ describe('fire field: the optional per-patch grace and low fire (hurtHeight) —
       }
       return p.hp() < hp0;
     };
-    expect([burnsAt(top), burnsAt(top + 0.5), burnsAt(top + 1.0), burnsAt(0)]).toEqual([true, true, false, false]);
+    expect([burnsAt(3), burnsAt(0)]).toEqual([false, false]);
+  });
+  it('the warning is SIM TIME from ignition: ignite() before update() in the same step does not light a frame early (Sol, #394 round 2)', () => {
+    for (const grace of [0.5, 0.2]) {
+      const w = world();
+      const p = new StubPlayer({ spawn: AT(-15, 5) });
+      w.sim.add(p);
+      w.run(0.1);
+      let at = -1;
+      let t0 = 0;
+      w.sim.events.on('hit', (e) => {
+        if (at < 0 && e.targetId === p.id) at = w.sim.time - t0;
+      });
+      for (let i = 0; i < 120 && at < 0; i++) {
+        w.sim.step(emptyInput(), FIXED_DT);
+        if (i === 0) {
+          t0 = w.sim.time;
+          patchAt(w, p, { grace }); // ignited in this step, BEFORE this step's update
+        }
+        w.fire.update(w.ctx());
+      }
+      // a body in it from its ignition: the first tick AS IT LIGHTS: never before `grace`, and no later than one step after
+      expect(at).toBeGreaterThanOrEqual(grace - 1e-6);
+      expect(at).toBeLessThan(grace + FIXED_DT + 1e-6);
+    }
+  });
+  it('a body that walks into a patch still WARNING is not ticked before it lights, nor sooner than FIRE.graceFirst after he entered', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 5) });
+    w.sim.add(p);
+    w.run(0.1);
+    const home = { ...p.pos };
+    Object.assign(p.pos, { x: home.x + 6 }); // away
+    w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: home, radius: 1.5, duration: 5, hitKind: 'enemyFire', grace: 0.5 });
+    const t0 = w.sim.time;
+    let at = -1;
+    w.sim.events.on('hit', (e) => {
+      if (at < 0 && e.targetId === p.id) at = w.sim.time - t0;
+    });
+    let entered = -1;
+    for (let i = 0; i < 180 && at < 0; i++) {
+      const away = w.sim.time - t0 < 0.4 - 1e-9;
+      Object.assign(p.pos, away ? { x: home.x + 6 } : { x: home.x });
+      w.sim.step(emptyInput(), FIXED_DT);
+      Object.assign(p.pos, away ? { x: home.x + 6 } : { x: home.x });
+      if (!away && entered < 0) entered = w.sim.time - t0;
+      w.fire.update(w.ctx());
+    }
+    expect(entered).toBeGreaterThan(0.39);
+    expect(at).toBeGreaterThanOrEqual(entered + FIRE.graceFirst - FIXED_DT - 1e-6);
+    expect(at).toBeGreaterThanOrEqual(0.5 - 1e-6);
   });
   it('hurtHeight absent: feet 1.0 m over the patch still burn (the FIRE.height slab); hurtHeight 0.6: feet 0.5 m over burn, 1.0 m over do not', () => {
     expect(firstTick({}, 1.0)).toBeGreaterThanOrEqual(0);
