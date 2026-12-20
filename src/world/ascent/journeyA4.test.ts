@@ -14,7 +14,7 @@ import { Sim } from '../../core/sim';
 import { applyDebugStart, resolveDebugStart } from '../../game/debugStart';
 import { createArcher } from '../../mechanics/archer';
 import { createBandit, createBanditKing } from '../../mechanics/bandit';
-import { createShogun } from '../../mechanics/boss';
+import { createShogun, createShogunMaster } from '../../mechanics/boss';
 import { createCombatKit } from '../../mechanics/combat';
 import { createDragonEmpress } from '../../mechanics/empress';
 import { createNinja } from '../../mechanics/enemies';
@@ -40,7 +40,7 @@ function live(level: Level) {
   (player as { bindEvents?: (e: Sim['events']) => void }).bindEvents?.(sim.events);
   player.receiveHit = (): HitResult => ({ applied: false, damage: 0, killed: false });
   const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
-  const shogun = byBoss({ hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
+  const shogun = byBoss({ hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress, shogun: createShogunMaster }, createShogun) /* (the game's registry: the two-stage Shogun that ships — the boss coder) */;
   spawnEnemies(level, { ninja, shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   const gates = new GateController(sim);
   const engaged: number[] = [];
