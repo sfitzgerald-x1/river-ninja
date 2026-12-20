@@ -357,7 +357,7 @@ export class EmpressActor implements BossActor {
   private retired = false;
   private contactSeq = 0;
   /** Every delivery from her encounter that reached the gate (tests): time, attacker, kind, admitted, applied. */
-  readonly deliveries: { t: number; attackerId: number; kind: string; admitted: boolean; applied: boolean }[] = [];
+  readonly deliveries: { t: number; attackerId: number; kind: string; admitted: boolean; applied: boolean; withheld?: boolean }[] = [];
   /** B7: the last bossPhase emitted (0 = none this engagement). */
   private phaseSent: 0 | 1 | 2 = 0;
   /** B4: the release decided this step, committed at the start of the next update (after this step's hits resolve). */
@@ -734,7 +734,9 @@ export class EmpressActor implements BossActor {
     }
     noteContact(sq, by, c.time, owner);
     const r = inner(hit, c);
-    this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: true, applied: r.applied });
+    // (a guard's CONDITIONAL attempt — the sword form's run, admitted and stamped as main, the player's landing withheld — is
+    // logged as such: its cut, 5 ticks later, is the delivery)
+    this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: true, applied: r.applied, ...(r.withheld ? { withheld: true } : null) });
     return r;
   }
   private detachGate(): void {

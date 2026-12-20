@@ -6,7 +6,7 @@ import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
-import { EVADED, Health, NO_HIT, type EvadeReason, type HitResultEx } from '../shared/damage';
+import { EVADED, Health, NO_HIT, WITHHELD, type EvadeReason, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
@@ -59,6 +59,9 @@ export class Player implements PlayerActor {
   private phased = false;
   /** Directive in force for THIS step (view / receiveHit); FREE while hurt / dead, after respawn and from a dodge start. */
   private directive: MotorDirective = FREE;
+  /** The `gateNudge` axis received since the last update (the gate controller steps after the Sim): handed to the
+   *  motor for exactly one step, so the floor ends the step the events stop. */
+  private nudgeNext: { x: number; z: number } | null = null;
   private perfectSerial = -1;
   private hidden = false;
   /** Seconds a thicket still gives the position away after an attack, a throw or a hit (STEALTH.thicketRevealTime). */
@@ -407,6 +410,10 @@ export class Player implements PlayerActor {
     if (this.spawnBus === events) return;
     this.spawnBus = events;
     events.on('playerSpawn', (e) => this.onSpawn(e));
+    // the door-line rule (the captain's GateController): addressed to him, for the next step only
+    events.on('gateNudge', (e) => {
+      if (e.actorId === this.id) this.nudgeNext = { x: e.dir.x, z: e.dir.z };
+    });
     events.on('maxHealthUp', (e) => this.onMaxHealthUp(e));
   }
 
@@ -465,6 +472,7 @@ export class Player implements PlayerActor {
       const a = this.directive.anim?.anim as string | undefined;
       return refused(a === 'finisher' ? 'finisher' : a === 'assassinate' ? 'assassinate' : 'phase');
     }
+    if ((hit as MechanicsHitInfo).conditional) return WITHHELD; // asked, not hit: he would have taken it (nothing applied)
     this.invulnBy = 'mercy';
     const r = this.health.damage(hit.damage, PLAYER.hurtInvuln);
     this.regenT = 0;
@@ -495,6 +503,9 @@ export class Player implements PlayerActor {
     this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
     this.bindEvents(ctx.events); // (fallback: idempotent — the game binds right after sim.add)
     this.lastPhysics = ctx.physics;
+    const nudge = this.nudgeNext;
+    this.nudgeNext = null;
+    m.gateNudge = null;
     if (this.pendingAnchorReset) this.resetHazardReturnAnchors();
     if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
       // an instant spawn: place and carry on this very step, nothing locked
@@ -548,8 +559,12 @@ export class Player implements PlayerActor {
     this.berserk = !!d.berserk;
     this.phased = !!d.phased;
     this.vanish = !!(d as { vanish?: boolean }).vanish && !(d as { phaseStep?: unknown }).phaseStep && !d.snapTo;
-    // 3. motor
+    // 3. motor (a dead player is exempt from the door-line nudge: the dead branch above returned)
+    m.gateNudge = nudge && this.alive() ? nudge : null;
+    const before = { ...m.pos };
     const res = m.step(ctx, ctx.input, d);
+    if (m.gateNudge && this.alive()) m.nudgeDisplace(ctx, before);
+    m.gateNudge = null;
     if (cancelled) m.snapResult = 'blocked';
     // v4.3: combat commits a move's cost and effects once the motor has answered (snapResult for this step's phaseStep /
     // snapTo) — in this same step, BEFORE anything the Player derives from combat for it (the ability flags below,

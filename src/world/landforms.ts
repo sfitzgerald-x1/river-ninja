@@ -2094,6 +2094,23 @@ export const ROCK_FACE_BURIED = 0.5;
  * every piece it was split into — after its split, so every id main's level used is used the same way.
  */
 const PENDING_DROPS = new WeakMap<LevelBuilder, Set<Solid>>();
+/** LATE GROUND EDITS (the lead's rule: a late ground edit changes nothing outside the cells it edits — not a solid, not a
+ *  decor item, not a zone, on any seed): a pass queues itself here from the landform hook and the assembly runs the queue
+ *  (`runLateTerrain`) after EVERY scatter of its own, just before the level is built — so no stream that accepts or rejects
+ *  by the ground ever sees the edit. Each job removes only what stands on its own cells. */
+const LATE_TERRAIN = new WeakMap<LevelBuilder, ((b: LevelBuilder) => void)[]>();
+export function deferLateTerrain(b: LevelBuilder, job: (b: LevelBuilder) => void): void {
+  const q = LATE_TERRAIN.get(b);
+  if (q) q.push(job);
+  else LATE_TERRAIN.set(b, [job]);
+}
+export function runLateTerrain(b: LevelBuilder): number {
+  const jobs = LATE_TERRAIN.get(b);
+  if (!jobs) return 0;
+  LATE_TERRAIN.delete(b);
+  for (const job of jobs) job(b);
+  return jobs.length;
+}
 export function deferRockDrop(b: LevelBuilder, so: Solid): void {
   let set = PENDING_DROPS.get(b);
   if (!set) PENDING_DROPS.set(b, (set = new Set()));

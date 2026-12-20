@@ -55,6 +55,7 @@ import { DEPTH, swipeTiming, type SwipeEventExtra } from '../../combat/depth';
 /** The player's swing as combat's `swipe` event publishes it (+ depth's extra: the riposte flag; sprint / slide: `kind`). */
 type SwingSeen = GameEvents['swipe'] & Partial<SwipeEventExtra> & { kind?: string };
 import { BoundsMemo } from '../shared/boundsmemo';
+import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../shared/runledger';
 
 /** SHOGUN-PRESENCE: ONE number scales everything that is HIM — body (collision, separation, bounds, every body-box check:
  *  walk home, blink, shadow-step landing, safe points), hurtbox, eye / chest (perception, auto-target, bolt spawn), sword
@@ -237,7 +238,9 @@ export const MASTER_AI = {
    * first solid along the line, else the full distance). Then `recover` s (today's 0.9 less the planted time, so the
    * window after contact stays ≈ 0.9 s).
    */
-  rushCut: { reach: M.chain.range, arcDeg: 120, contactTick: 5, ticks: 12, recover: 0.75 },
+  // recover: his punishable time after the cut's contact is at least main's (contact → actionable 59 ticks at 3–12 m,
+  // against 56–59 on main's point-first rush)
+  rushCut: { reach: M.chain.range, arcDeg: 120, contactTick: 5, ticks: 12, recover: 0.85 },
   /** THE BLIND MASTER (the Lead's ruling on Phase invisibility — 10 s since the user's ruling of 2026-12-19, was 15 s;
    *  two rings still fit: measured on the moving row at 10 s, his first ring starts 1.1–3.25 s after the player goes
    *  invisible and his second 4.5–6.7 s after, in 20 of 20 seeds): after his first strike at the last known point
@@ -991,7 +994,10 @@ export class ShogunMaster implements BossActor {
     const open = this.state === 'stagger' || this.state === 'stun' ? (this.state === 'stun' ? MASTER_AI.stunDamageMul : M.staggerTime > 0 ? 1.5 : 1) : 1;
     // (stage 2) an OPENING: a recovery, a stagger / stun / broken cast, an exposed window, the kneel — full damage there;
     // elsewhere MASTER_AI.stage2.outsideOpening × (the cracked armour)
-    const inOpening = this.breaking || this.state === 'recover' || this.state === 'stagger' || this.state === 'stun' || this.state === 'fall' || this.exposed();
+    // (the slice, the Lead's ruling) the rush's plant is an opening FROM ITS CUT's CONTACT TICK on — once his blade has
+    // swung he is open, as main's rush was from its stop; the swing's wind-up (stop … stop + 4) stays armoured
+    const plantOpen = this.state === 'rush' && this.rushCutK >= MASTER_AI.rushCut.contactTick;
+    const inOpening = this.breaking || this.state === 'recover' || this.state === 'stagger' || this.state === 'stun' || this.state === 'fall' || this.exposed() || plantOpen;
     const cracked = this.stage === 2 && !inOpening ? MASTER_AI.stage2.outsideOpening : 1;
     const mul = (this.exposed() ? 1.25 : 1) * (ambush ? AMBUSH.damageMul : 1) * armourMul(hit, M.damageTakenMul) * open * cracked; // the heavy stroke / launcher pierce his armour
     // (the stages) the armour break's kneel: hits land on stage 2's pool, at most kneelCapFrac of it in all
@@ -1516,10 +1522,18 @@ export class ShogunMaster implements BossActor {
         if (t >= MASTER_AI.foot.react.recover - 1e-9) this.endAction(0.15);
         return;
       case 'recover':
+        // (the slice) WHETHER the pair's second rush follows is decided at MAIN's moment — its pause counted from the
+        // stop (main recovered from the stop; the slice plants first) — so the plant never adds a second rush main would
+        // not have thrown (it only moves its tell later)
+        if (this.rushPair === 2 && this.pairGo === null && t >= MASTER_AI.rage.secondRushPause - MASTER_AI.rushCut.ticks * FIXED_DT - 1e-9) {
+          const tg = this.target(ctx);
+          this.pairGo = !!(tg && this.stage === 2 && !this.berserk && this.rushReaches(ctx, tg.pos, false));
+        }
         if (t >= this.recoverFor - 1e-9) {
           if (this.rushPair === 2) {
             const tg = this.target(ctx);
-            if (tg && this.stage === 2 && !this.berserk && this.rushReaches(ctx, tg.pos, false)) {
+            // (the slice) the pair's second rush only if main's decision — taken at main's moment, below — said so
+            if (this.pairGo !== false && tg && this.stage === 2 && !this.berserk && this.rushReaches(ctx, tg.pos, false)) {
               this.startRush(ctx, tg.pos, true);
               return;
             }
@@ -1623,7 +1637,8 @@ export class ShogunMaster implements BossActor {
           this.rushStopped = false;
           this.hitOnce = new HitOnce();
           this.rushCutT = -1;
-          this.rushPassed.clear();
+          this.rushLedger.clear();
+          this.pairGo = null;
           this.rushPlan = this.planRush(ctx);
           this.setState('rush');
         }
@@ -2608,10 +2623,18 @@ export class ShogunMaster implements BossActor {
   private gateOpen(ctx: SimContext): boolean {
     return ctx.time - this.lastPlayerDamage >= MASTER_AI.minHitSpacing - 1e-9;
   }
-  private deal(ctx: SimContext, a: Actor, damage: number, kind: HitInfo['kind'], knock: number): void {
-    if (a === ctx.player && !this.gateOpen(ctx)) {
+  /**
+   * `o.conditional` (THE SLICE's run tick): main's delivery exactly — his spacing, its stamp, every receiver / encounter
+   * gate — but a landing is WITHHELD (deliverHit's conditional hit); returns 'withheld' / 'refused' / 'applied'. A
+   * withheld attempt stamps his spacing as main's landed hit did at that tick, but records no outcome (the cut does).
+   * `o.continuation` (the cut of a withheld body): his own spacing does not refuse the cut for the stamp ITS OWN attempt
+   * left (no other damage since): one hit, moved later.
+   */
+  private deal(ctx: SimContext, a: Actor, damage: number, kind: HitInfo['kind'], knock: number, o: { conditional?: boolean; continuation?: number } = {}): 'withheld' | 'refused' | 'applied' {
+    const own = o.continuation !== undefined && this.lastPlayerDamage === o.continuation;
+    if (a === ctx.player && !own && !this.gateOpen(ctx)) {
       this.playerOutcome = { t: ctx.time, kind: 'refused' }; // (held by his own spacing: it reached him — not a miss)
-      return;
+      return 'refused';
     }
     // the gate counts every damaging DELIVERY that reaches the player — before his mercy decides (a hit his mercy
     // refuses still closes the gate: spacing is enforced before mercy, not by it)
@@ -2620,7 +2643,8 @@ export class ShogunMaster implements BossActor {
       this.bladeLanded = true; // (B) this exchange's blade reached him (no reposition hop after it)
     }
     const hp0 = a.hp();
-    const r = deliverHit(ctx, a, makeHit(this, a, { kind, heavy: true, damage, knockback: knock }));
+    const r = deliverHit(ctx, a, { ...makeHit(this, a, { kind, heavy: true, damage, knockback: knock }), ...(o.conditional ? { conditional: true as const } : null) });
+    if (r.withheld) return 'withheld';
     if (a === ctx.player) {
       // (stage 2's earned window) what this delivery did to the player: it COST him health, he DODGED it deliberately
       // (a roll, an air dash, a Phase step: shared DELIBERATE_EVADES), or it was REFUSED otherwise (mercy, grace, Berserk,
@@ -2628,6 +2652,7 @@ export class ShogunMaster implements BossActor {
       const by = r.evadedBy;
       this.playerOutcome = { t: ctx.time, kind: a.hp() < hp0 ? 'landed' : by !== undefined && DELIBERATE_EVADES.includes(by) ? 'dodged' : 'refused' };
     }
+    return r.applied ? 'applied' : 'refused';
   }
   /** A live bolt about to reach the player while the gate is shut fizzles (cut: no damage, no fire). */
   private guardBolts(ctx: SimContext): void {
@@ -2768,8 +2793,12 @@ export class ShogunMaster implements BossActor {
     return this.rushCutT < 0 ? -1 : Math.floor(this.rushCutT / FIXED_DT + 1e-6);
   }
   private rushPlan: { lane: { a: Vec3; b: Vec3 }; stop: Vec3 } | null = null;
-  /** Rolling bodies he ran THROUGH during this rush: its finisher spares them. */
-  private readonly rushPassed = new Set<number>();
+  /** THE SLICE's run record (rule B, final form). */
+  private readonly rushLedger = new RunLedger();
+  /** (the slice) the spacing stamp a withheld run-tick attempt left (its cut is that hit's continuation). */
+  private rushWithheldStamp = -Infinity;
+  /** (the slice) the pair's second rush, decided at main's moment (null: not yet). */
+  private pairGo: boolean | null = null;
   /** THE SLICE's plan, made as the run starts: the lane he is to run and the stop predicted there (the first solid along
    *  the line at blade height, else the full distance). */
   private planRush(ctx: SimContext): { lane: { a: Vec3; b: Vec3 }; stop: Vec3 } {
@@ -2799,9 +2828,12 @@ export class ShogunMaster implements BossActor {
     const predicted = new Set(plan ? targetsInWedge(ctx, this.rushCutWedge(plan.stop), hostile).map((t) => t.id) : []);
     for (const t of targetsInWedge(ctx, w, hostile)) {
       if (!lane.has(t.id) && !predicted.has(t.id)) continue;
-      if (this.rushPassed.has(t.id)) continue;
-      if (!this.hitOnce.first(t.id)) continue;
-      this.deal(ctx, t, M.rush.damage, 'enemyRush', 9);
+      // ONLY a body main's rush would have LANDED on during the run (withheld) — still in the cut at contact. Anyone else
+      // (refused during the run, passed over / under, or never reached: one who walks in after the stop, when main's
+      // blade was gone) is never cut: the slice never hits anyone main would not have hit
+      if (!this.rushLedger.withheld.has(t.id) || this.rushLedger.spared(t.id)) continue;
+      // an ordinary delivery through every gate again (refused there → lost); its own attempt's stamp is not a refusal
+      this.deal(ctx, t, M.rush.damage, 'enemyRush', 9, { continuation: this.rushWithheldStamp });
     }
   }
   private rushStep(ctx: SimContext): void {
@@ -2839,14 +2871,31 @@ export class ShogunMaster implements BossActor {
       }
     }
     if (this.rushTravelled >= M.rush.distance - 1e-6) this.rushLeft = 0;
-    // THE SLICE: no blade while he runs (the cut comes at the stop: rushCutStrike). (The Lead's ruling B) a body that the
-    // OLD point-first rush's capsule (from where he set off to 0.7 m ahead of him, RUSH_HALF) touches this tick WHILE IT
-    // ROLLS is spared by this rush's finisher — exactly what the old rush did (its one hit spent on the i-frames): a roll
-    // timed for today's rush still beats the whole attack, in the open and cornered
-    const from = this.rushFrom ?? start;
-    const a = { x: from.x, y: from.y + BLADE_CHEST, z: from.z };
+    // THE SLICE (rule B, final form: boss/shared/runledger): MAIN's RUN WITH ONLY THE DAMAGE TAKEN OUT. Main's capsule
+    // this tick (this step's start → 0.7 m ahead of him, RUSH_HALF, at blade height, the line from his chest), in main's
+    // order with main's one hit per body: a body the receiver (or his own hit spacing) would REFUSE gets main's exact
+    // delivery and is spared by the finisher; one main would have LANDED on is withheld for the cut. A body under the
+    // capsule's plan footprint it never touches (a jump over the blade) is spared.
+    const a = { x: start.x, y: start.y + BLADE_CHEST, z: start.z };
     const b = { x: this.pos.x + f.x * 0.7, y: this.pos.y + BLADE_CHEST, z: this.pos.z + f.z * 0.7 };
-    for (const t of targetsInCapsule(ctx, a, b, RUSH_HALF, hostileTo(this.faction))) if (passesThroughBodies(t)) this.rushPassed.add(t.id);
+    const hostile = hostileTo(this.faction);
+    for (const t of ctx.actors) if (t !== this && t.alive() && hostile(t) && planCovers(a, b, RUSH_HALF, t.bounds())) this.rushLedger.planned.add(t.id);
+    for (const t of targetsInCapsule(ctx, a, b, RUSH_HALF, hostile, { origin: { x: this.pos.x, y: this.pos.y + BLADE_CHEST, z: this.pos.z } })) {
+      this.rushLedger.touched.add(t.id);
+      if (!this.hitOnce.first(t.id)) continue;
+      // main's delivery, conditional: every gate as on main (his spacing, the receiver's refusals, any encounter gate on
+      // the receiver), only a landing withheld
+      const hp0 = t.hp();
+      const out = this.deal(ctx, t, M.rush.damage, 'enemyRush', 9, { conditional: true });
+      if (t.hp() < hp0 || out === 'applied') RUN_LEDGER_STATS.landedDuringRun++;
+      if (out === 'withheld') {
+        this.rushLedger.withheld.add(t.id);
+        this.rushWithheldStamp = this.lastPlayerDamage;
+      } else {
+        RUN_LEDGER_STATS.refusedDuringRun++;
+        this.rushLedger.refused.add(t.id);
+      }
+    }
     this.vel.x = 0;
     this.vel.z = 0;
   }

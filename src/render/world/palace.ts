@@ -99,7 +99,7 @@ export function palacePanel(w:number,h:number,d:number,kind:'shrine'|'palace'|'l
 
 /** Splayed ishigaki skirt. Use the same corner slope on adjacent faces.
  * The joints have dark, chamfered arrises; no missing mortar at the seams. */
-export function castleStone(w:number,h:number,d:number,rng:Rng,flare=.092,blockScale=1) {
+export function castleStone(w:number,h:number,d:number,rng:Rng,flare=.092,blockScale=1,flush=false) {
   const m=new Panels(), rows=Math.ceil(h/(.78*blockScale));
   const shades=['#747780','#82827d','#757979','#666e79','#59646e','#848882'];
   for(let f=0;f<4;f++) {
@@ -113,7 +113,7 @@ export function castleStone(w:number,h:number,d:number,rng:Rng,flare=.092,blockS
       const a=h*j/rows,b=h*(j+1)/rows, n=Math.max(2,Math.ceil(width/(1.55*blockScale)))+j%2;
       let l=-1;
       for(let i=1;i<=n;i++) {
-        const r=i===n?1:2*i/n-1+rng.range(-.33,.33)/n,p=rng.range(.008,.027);
+        const r=i===n?1:2*i/n-1+rng.range(-.33,.33)/n,p=flush ? 0 : rng.range(.008,.027);
         const v=[at(l,a),at(r,a),at(r,b),at(l,b)];
         const bevel=.098/n;
         const s=[at(l+bevel,a+.039,p),at(r-bevel,a+.03,p),at(r-bevel,b-.04,p),at(l+bevel,b-.03,p)];
