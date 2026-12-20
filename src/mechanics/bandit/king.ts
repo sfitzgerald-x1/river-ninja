@@ -1219,14 +1219,9 @@ export class BanditKing implements BossActor {
       this.campDetouring = false;
       return false;
     }
-    // back from a strike, a stun, a leap: a fresh count — unless it was a charge into a wall with no lane to the player
-    // (the reviewer's loop: each such charge restarted the count, and the fallback never came)
-    const gap = ctx.time - this.campSeen > 2.5 * ctx.dt;
-    const resumed = gap && !this.lastStrikeBlind;
+    const resumed = ctx.time - this.campSeen > 2.5 * ctx.dt;
     this.campSeen = ctx.time;
     const pr = this.campProg;
-    // what a lane-less charge carried him nearer is no progress: the count goes on from the nearer distance
-    if (gap && !resumed && pr) pr.d = Math.min(pr.d, d);
     // a detour runs until a strike starts from it (a lane it brought him to: the gate below lets a laned strike start
     // at any time) or its route is done or fails (campDetour) — not merely until he is 0.5 m nearer, nor until a lane
     // flickers open at a wall's end (seed 31 paced the U's mouth: the lane came, his straight steering took him back
@@ -1235,22 +1230,12 @@ export class BanditKing implements BossActor {
     if (!pr || resumed || d < pr.d - KING_AI.campStallGain) {
       this.campProg = { d, t: ctx.time, walked: 0 };
       this.campDetouring = false;
-      this.walkRing.fill(0);
-      this.walkSum = 0;
-      this.walkIdx = 0;
       return false;
     }
     pr.walked += Math.hypot(this.vel.x, this.vel.z) * ctx.dt;
-    // what he walked over the LAST campStallTime s (a rolling window: walking earlier in the count must not hide a stand)
-    const ring = this.walkRing;
-    const sl = Math.min(ring.length, Math.max(1, Math.round(KING_AI.campStallTime / ctx.dt)));
-    const step = Math.hypot(this.vel.x, this.vel.z) * ctx.dt;
-    this.walkSum += step - ring[this.walkIdx % sl];
-    ring[this.walkIdx % sl] = step;
-    this.walkIdx++;
     // a STALL, not a chase the player keeps the distance of: he has hardly moved (pressing into a wall, turning on the
     // spot), or a wall stands between them (no line from his head to the player's chest)
-    const stuck = () => this.walkSum < KING_AI.campStallWalk * KING_AI.campStallTime || !this.laneTo(ctx, ctx.player!.pos);
+    const stuck = () => pr.walked < KING_AI.campStallWalk * (ctx.time - pr.t) || !this.laneTo(ctx, ctx.player!.pos);
     if (!this.campDetouring && ctx.time - pr.t >= KING_AI.campStallTime && stuck()) {
       this.campDetouring = true;
       this.campDetours++;
@@ -1561,11 +1546,6 @@ export class BanditKing implements BossActor {
   private campProg: { d: number; t: number; walked: number } | null = null;
   private campSeen = -Infinity;
   private campDetouring = false;
-  /** His speed × dt over the last campStallTime s (campStalled's rolling window), and its sum. */
-  private readonly walkRing = new Float32Array(600);
-  private walkSum = 0;
-  private walkIdx = 0;
-  private lastStrikeBlind = false;
   /** Times the in-camp fallback took over (tests, bench). */
   campDetours = 0;
   /** In a stall's turn: his walking ignores the route that stalled him (the straight line, his camp's entrances). */
@@ -1926,8 +1906,6 @@ export class BanditKing implements BossActor {
       }
     }
     this.aimPivotT = 0;
-    // (campStalled: a charge that ends in a wall stun with no lane to the player does not restart his no-progress count)
-    this.lastStrikeBlind = false;
     const sq = this.squad!;
     const tell = this.tellFor(a, second);
     // the landing instants as his state machine will actually reach them: each state lasts whole frames (it ends on
@@ -2298,7 +2276,6 @@ export class BanditKing implements BossActor {
       this.stunMul = K.stunDamageMul;
       this.setState('stun', K.charge.wallStun);
       this.wallStunCount++;
-      this.lastStrikeBlind = !!ctx.player && !this.laneTo(ctx, ctx.player.pos);
       ctx.events.emit('shake', { trauma: 0.5 });
       // the effect's origin is the CONTACT: the point of what stopped him nearest his leading surface (K8b.7)
       ctx.events.emit('wallContact', { id: this.id, pos: this.wallPoint ? { ...this.wallPoint } : { x: this.pos.x + f.x * KING_R, y: this.pos.y + KING_AI.eyeHeight * 0.6, z: this.pos.z + f.z * KING_R }, normal: { x: -f.x, y: 0, z: -f.z } });
