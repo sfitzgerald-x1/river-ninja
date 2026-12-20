@@ -343,19 +343,16 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
       if (!wall.length) out.push(`${at}: charge lane ${i} does not end in a wall`);
     }
     if (A.boss === 'banditKing' && A.chargeLanes.length < 2) out.push(`${at}: needs ≥ 2 charge lanes`);
-    // --- the Empress's refuge: a still, ankle-deep channel ≥ 3 m wide across her floor (fire does not burn on water)
+    // --- the Empress's court is DRY (the user: "theres a water region in the fire empresses temple, which doesnt make a lot
+    // of sense, we should remove that"): no water record reaches into her fort's box, and no walkable water on her floor
     if (A.boss === 'dragonEmpress') {
-      const ok = level.rivers.some(
-        (r) =>
-          r.flow === 0 &&
-          r.points.every((p) => boxContainsXZ(c, p.x, p.y)) &&
-          Math.min(...r.widths) >= 3 &&
-          r.points.every((p, i) => {
-            const depth = r.surfaceY[i] - phys.terrain.height(p.x, p.y);
-            return depth > 0.05 && depth <= 0.5;
-          }),
-      );
-      if (!ok) out.push(`${at}: no still, ankle-deep water channel ≥ 3 m wide on the floor (her fire's refuge)`);
+      const f = (level.forts ?? []).find((q) => q.id === A.fortId);
+      const B = f ? f.bounds : c;
+      const wet = level.rivers.filter((r) => r.points.some((p) => boxContainsXZ(B, p.x, p.y)));
+      if (wet.length) out.push(`${at}: ${wet.length} water record(s) inside her court (it is dry)`);
+      let pools = 0;
+      for (let x = c.min.x + 0.5; x < c.max.x; x += 1) for (let z = c.min.z + 0.5; z < c.max.z; z += 1) if (phys.waterAt(x, z)) pools++;
+      if (pools) out.push(`${at}: water on ${pools} cells of her floor (it is dry)`);
     }
     // --- the Ronin's graveyard: no dead-end corner — no standable cell whose open ways (8 directions, 4 m) all lie within one 90° sector
     if (A.boss === 'hollowRonin') {
@@ -815,8 +812,7 @@ export function curtainThrough(level: Level, phys: PhysicsWorld): string[] {
 export function ascentWaterRunProblems(level: Level, phys: PhysicsWorld): string[] {
   const bridgeGroups = new Set(level.solids.filter((s) => s.tag === 'bridge' && s.group !== undefined).map((s) => s.group));
   // DESIGNED pieces at the water, exempt like the stepping stones: every bridge's pieces; the spawn gate's water arch
-  // (its posts and grate: the map edge the river leaves by); arena fixtures inside a fort's box (the Empress's
-  // pillars and wall posts beside her channel: a tuned fight); a stair's foot tread at the shore it rises from (a bank step)
+  // (its posts and grate: the map edge the river leaves by); arena fixtures inside a fort's box (a tuned fight); a stair's foot tread at the shore it rises from (a bank step)
   const stairEnds = (level.paths ?? []).filter((q) => q.surface === 'stairs').flatMap((q) => [q.points[0], q.points[q.points.length - 1]]);
   const designed = (s: Level['solids'][number]) => {
     if (s.group !== undefined && bridgeGroups.has(s.group)) return true;
@@ -952,7 +948,7 @@ export function pathWaterProblems(level: Level, phys: PhysicsWorld): string[] {
   for (const p of level.paths ?? [])
     for (const q of p.points) {
       const w = phys.waterAt(q.x, q.z);
-      // (flowing water: the Empress's still, ankle-deep reflecting channel is crossed on purpose)
+      // (flowing water only)
       if (!w || !(w.river.flow > 0) || inFord(q.x, q.z)) continue;
       const g = phys.groundHeight(q.x, q.z, q.y + 1).y;
       if (g < w.surfaceY + 0.1 && out.length < 8) out.push(`path '${p.id}' at (${q.x.toFixed(1)}, ${q.z.toFixed(1)}): ground ${g.toFixed(2)} under the river's surface ${w.surfaceY.toFixed(2)} (+ 0.1; only a declared ford is wet)`);
