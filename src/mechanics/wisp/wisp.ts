@@ -125,8 +125,13 @@ export class WispActor implements Actor {
   readonly pos: Vec3;
   readonly vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
-  /** a ghost: it pushes nobody and nobody pushes it (shared separation) */
-  readonly noBodyContact = true;
+  /** No body while it cannot be hit (rising below presence 0.5, dissolving): nothing lands on it, nothing collides.
+   *  While it can be hit it HAS a body — a thrown shuriken treats a `noBodyContact` actor as bodyless and flies through
+   *  it (combat/drop.bodyless), which made every shuriken at a wisp a miss (the Lead's screens: 193 throws, 0 hits). It
+   *  never applies separation itself (it is never pushed); a player walking into a risen wisp bumps it. */
+  get noBodyContact(): boolean {
+    return !this.hittable();
+  }
   private seq: Seq = 'rise';
   private t = 0;
   private presence = 0;

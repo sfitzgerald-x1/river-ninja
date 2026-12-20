@@ -340,6 +340,36 @@ describe('WISPS: THEIR END', () => {
     expect(s.hits.filter((h) => h.targetId === wsp.id).map((h) => h.killed)).toEqual([false]);
     expect(wsp.alive()).toBe(false);
   });
+  it('a REAL THROWN SHURIKEN at a risen wisp hits it and dissolves it (it has a body while it can be hit)', () => {
+    const s = toBeat(0, 0);
+    for (let i = 0; i < steps(ARM + WISP.rise.time + 0.3); i++) {
+      healEachStep(s.w);
+      (s.r as unknown as { cooldown: number }).cooldown = 99;
+      s.w.step();
+    }
+    const wsp = s.wisps()[0];
+    expect(wsp.alive()).toBe(true);
+    const p = s.w.player;
+    let hit = false;
+    s.w.sim.events.on('hit', (e) => {
+      if (e.targetId === wsp.id && e.kind === 'shuriken') hit = true;
+    });
+    for (let i = 0; i < steps(1.5) && !hit; i++) {
+      (s.r as unknown as { cooldown: number }).cooldown = 99;
+      const yaw = Math.atan2(wsp.pos.x - p.pos.x, wsp.pos.z - p.pos.z);
+      const inp = scriptedInput([], i === 0 ? ['throw'] : [], [], yaw);
+      const c = { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z };
+      inp.cameraPos = { x: c.x - Math.sin(yaw) * 3, y: c.y + 1, z: c.z - Math.cos(yaw) * 3 };
+      const t = { x: wsp.pos.x, y: wsp.pos.y + 1.0, z: wsp.pos.z };
+      const d = { x: t.x - inp.cameraPos.x, y: t.y - inp.cameraPos.y, z: t.z - inp.cameraPos.z };
+      const l = Math.hypot(d.x, d.y, d.z);
+      inp.aimDir = { x: d.x / l, y: d.y / l, z: d.z / l };
+      s.w.step(inp);
+    }
+    expect(hit).toBe(true);
+    expect(wsp.alive()).toBe(false);
+    expect(wsp.stats.killedBy).toBe('shuriken');
+  });
   it('the bench switch: coven.on false — no wisp ever rises', () => {
     const s = toBeat(3, 3);
     s.r.coven.on = false;

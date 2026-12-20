@@ -74,7 +74,7 @@ export interface RoninFight {
   deathBy?: string;
   /** WISPS: risen (of them free), charges started / called off by a kill / called off by his rules / landed on the
    *  player, and how they died. Pips lost to them are pipsBy.wisp. */
-  wisps: { risen: number; free: number; charges: number; offByKill: number; offByRule: number; landed: number; cuts: number; inWedge: number; evaded: number; deaths: Record<string, number> };
+  wisps: { risen: number; free: number; charges: number; offByKill: number; offByRule: number; landed: number; cuts: number; throws: number; shurikenHits: number; windupNoAmmo: number; windupHisMark: number; inWedge: number; evaded: number; deaths: Record<string, number> };
 }
 
 /** (bench switch) the bots' answer to a wisp's charge: true = STEP OUT of its marked wedge (and keep fighting);
@@ -274,6 +274,14 @@ export function roninFight(
   });
   let lastWispThrow = -99;
   let wispOffByKill = 0;
+  let wispThrows = 0;
+  let wispShurikenHits = 0;
+  /** steps a wisp was seen winding up while the bot could not throw: no shuriken / a mark of his live */
+  let wispNoAmmo = 0;
+  let wispHisMark = 0;
+  w.sim.events.on('hit', (e) => {
+    if (e.attackerId === p.id && e.kind === 'shuriken' && wispsNow().some((x) => x.id === e.targetId)) wispShurikenHits++;
+  });
   w.sim.events.on('groundTell', (e) => {
     if (e.ownerId === r.id && e.kind === 'cutWedge') hisMarksUntil = Math.max(hisMarksUntil, w.sim.time + e.duration);
   });
@@ -376,10 +384,15 @@ export function roninFight(
         return alongYaw(p, moveYaw, r.alive() ? r : null, ['forward', 'sprint']);
       }
     }
+    if (!dodgeDue && (decentBot || kind === 'skilled') && wispsNow().some((x) => x.alive() && x.view().anim === 'windup')) {
+      if (p.hud().shuriken < 1) wispNoAmmo++;
+      else if (now < hisMarksUntil) wispHisMark++;
+    }
     if (!dodgeDue && (decentBot || kind === 'skilled') && p.hud().shuriken >= 1 && now >= hisMarksUntil && n - lastWispThrow >= 12) {
       const target = wispsNow().filter((x) => x.alive() && x.view().anim === 'windup' && distXZ(x.pos, p.pos) < 14 && seen(`wisp${x.id}@${x.stats.charges}`)).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
       if (target) {
         lastWispThrow = n;
+        wispThrows++;
         return aimedAt(p, target, [], ['throw']);
       }
     }
@@ -512,6 +525,10 @@ export function roninFight(
     offByRule: ws.reduce((a, x) => a + x.stats.calledOff, 0),
     landed: ws.reduce((a, x) => a + x.stats.landed, 0),
     cuts: ws.reduce((a, x) => a + x.stats.cuts, 0),
+    throws: wispThrows,
+    shurikenHits: wispShurikenHits,
+    windupNoAmmo: wispNoAmmo,
+    windupHisMark: wispHisMark,
     inWedge: ws.reduce((a, x) => a + x.stats.inWedge, 0),
     evaded: ws.reduce((a, x) => a + x.stats.evaded, 0),
     deaths,
