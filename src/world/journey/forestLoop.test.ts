@@ -87,7 +87,7 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
     it(`seed ${seed}: the white assassins' pursuit (contract #406) — all 15 forest phantoms (F1–F5) pursue along the forest road's drawn pieces in walking order (${FOREST_PURSUIT_PATH.join(', ')}), each naming exactly one of the level's paths with ≥ 2 points; joined end to end they run the whole forest road, every trigger and hide within 25 m of the line`, () => {
       const forest = L.spawns.enemies.filter((e) => [2200, 2201, 2202, 2203, 2204, 2205, 2206, 2207, 2208, 2310, 2311, 2312, 2313, 2314, 2315].includes(e.id));
       expect(forest).toHaveLength(15);
-      const amb = (e: (typeof forest)[number]) => e.ambush as unknown as { pursue?: boolean; pursuePath?: string[]; at: { x: number; z: number } };
+      const amb = (e: (typeof forest)[number]) => e.ambush!;
       for (const e of forest) {
         expect(amb(e).pursue).toBe(true);
         expect(amb(e).pursuePath).toEqual(FOREST_PURSUIT_PATH);

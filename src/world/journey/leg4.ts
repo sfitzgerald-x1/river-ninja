@@ -27,8 +27,6 @@ export const SNOW_ROAD_IDS = LEG4_ROAD.filter((p) => p.id.startsWith('snow-road'
 /** THE WHITE ASSASSINS' PURSUIT LINE (contract #406, `ambush.pursuePath`; the lead's ruling: no new path): the forest
  *  road's drawn pieces in walking order, joined end to end — the snow road's start through the loop to the brook bridge. */
 export const FOREST_PURSUIT_PATH = ['snow-road', 'snow-road-narrows-1', 'snow-road-2', 'snow-road-narrows-2', 'snow-road-3'];
-/** contract #406's fields on an ambush (until it lands on main) */
-type PursuitAmbush = NonNullable<import('../../core/contract').EnemySpawn['ambush']> & { pursue?: boolean; pursuePath?: string | string[] };
 export const LEG4_ROAD_IDS = [...SNOW_ROAD_IDS, 'brook-bridge', 'village-road', 'climb-flight-1', 'climb-landing', 'climb-flight-2', 'temple-forecourt', 'gorge-stair', 'gorge-entry', 'gorge-far'];
 const J = LEG4_JOURNEY;
 const GJ = J.gorge;
@@ -564,6 +562,6 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   }
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
-    if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush as PursuitAmbush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
+    if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
   return P.out;
 }
