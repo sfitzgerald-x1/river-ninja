@@ -15,6 +15,7 @@ import { LEG4_ROAD } from '../relief.draft';
 import { Parts, fallenSpan } from './kit';
 import { chainArc, chainAt, chainOf } from '../shrines';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
+import { CEMETERY, journeyCemetery } from './cemetery';
 import type { JourneyCtx, LegStructures } from './types';
 
 type XZ = [number, number];
@@ -531,5 +532,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     ['leg4-gorge', 'Leg 4: the gorge stair', 50, 742, 0],
   ] as [string, string, number, number, number][])
     P.out.sections.push({ id, name, pos: feet(th, x, z), yaw, skip: 3 });
+  // THE HOLLOW RONIN's CEMETERY (leg 3's field), applied at the very end of the build so no solid id moves (cemetery.ts)
+  P.out.late = [...(P.out.late ?? []), { structures: journeyCemetery(ctx), ninja: CEMETERY.ninja, group: CEMETERY.group }];
   return P.out;
 }
