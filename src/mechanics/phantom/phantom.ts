@@ -2362,6 +2362,7 @@ export class PhantomActor implements EnemyActor {
           // (it holds FOR HIM — searching from where he is): its knowledge of him is where he is, so its return's mark,
           // tell and leap judge the strike against him (not the stale spot it lost him at)
           this.know(him, ply.vel, ctx.time);
+          target = him; // (Sol, #429 r4) and this tick's tell (its portal or its plain return) is judged against him, now
           if (!r.chosen) {
             // (Sol, #429) no portal point — but a GROUND strike exists from where it holds (the spot it vanished from: from
             // there, or the leap from where its approach stops — the predicates its phase-out clock judged by): it

@@ -288,4 +288,27 @@ describe('Sol, #429', () => {
     expect(backToHold).toBe(true);
     expect(unmarked).toBe(0);
   });
+
+  it('(r4) a held member\u2019s FIRST return after he drops off a 3 m rock is validated against where he is (the search\u2019s target), on the same tick', () => {
+    const sp = [spawn(941, at(-2.5, 0, 6), Math.PI, 'phantom', { groupId: 9 }), spawn(942, at(2.5, 0, 6), Math.PI, 'phantom', { groupId: 9 }), spawn(943, at(0, 0, 8), Math.PI, 'phantom', { groupId: 9 })];
+    const w = setupReal(sp, { x: 0, y: 3.01, z: 0.7 }, flatLevel([solid(box3(-1, 0, -1, 1, 3, 1), 'stone', 'rock')])) as B;
+    w.player.health.max = 999;
+    w.player.health.hp = 999;
+    w.run(0.2);
+    for (const q of w.phantoms as B[]) alertOn(w, q);
+    const place = (x: number, y: number, z: number) => { Object.assign(w.player.pos, { x, y, z }); Object.assign(w.player.vel, { x: 0, y: 0, z: 0 }); };
+    for (let i = 0; i < 8 * 60; i++) { w.step(); place(0, 3.01, 0.7); }
+    const held = (w.phantoms as B[]).filter((q) => !q.dead && q.perchWait).length;
+    // every held member's FIRST return call: the target it is handed against where he stands
+    const first = new Map<number, number>();
+    for (const q of w.phantoms as B[]) {
+      const orig = q.startTell.bind(q);
+      q.startTell = (c: B, t: B) => { if (q.perchReturn && !first.has(q.id)) first.set(q.id, t ? Math.hypot(t.x - w.player.pos.x, t.z - w.player.pos.z) + Math.abs(t.y - w.player.pos.y) : Infinity); return orig(c, t); };
+    }
+    for (let i = 0; i < 8 * 60; i++) { w.step(); place(0, 0.01, 4); w.player.health.hp = 999; }
+    console.log(`[429] (r4) held ${held} · first return calls ${[...first].map(([id, d]) => `#${id} target off him ${d.toFixed(2)} m`).join(', ')}`);
+    expect(held).toBeGreaterThan(0);
+    expect(first.size).toBeGreaterThan(0);
+    for (const d of first.values()) expect(d).toBeLessThan(0.05);
+  });
 });
