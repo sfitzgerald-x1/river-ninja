@@ -1,21 +1,23 @@
 // A LEG's LATE STRUCTURES (`LegStructures.late`; the lead, for the journey coder's cemetery): applied LAST by
 // `buildJourney` — after its own late solids and the spawn catch — so every solid, zone, decor and spawn id of the build
-// without them is unchanged and the late ones come after. Leg 2 is given a late structure of two solids and a squad of
-// one enemy (cloned from its own first squad's member, moved), through `buildJourney` itself (the leg module mocked).
+// without them is unchanged and the late ones come after. Leg 4, the last leg, is given a late structure of two solids
+// and a squad of one enemy (cloned from its own first squad's member, moved), appended after any late structure it
+// already carries, through `buildJourney` itself (the leg module mocked).
 // Today's layout never sees it (it has no legs).
 import { describe, expect, it, vi } from 'vitest';
 import type { Level } from '../../core/contract';
 import type { LegStructures } from '../journey/types';
 
 const INJECT = vi.hoisted(() => ({ on: false }));
-vi.mock('../journey/leg2', async (orig) => {
-  const m = await orig<typeof import('../journey/leg2')>();
+vi.mock('../journey/leg4', async (orig) => {
+  const m = await orig<typeof import('../journey/leg4')>();
   return {
     ...m,
-    journeyLeg2: (ctx: Parameters<typeof m.journeyLeg2>[0]): LegStructures => {
-      const s = m.journeyLeg2(ctx);
+    journeyLeg4: (ctx: Parameters<typeof m.journeyLeg4>[0]): LegStructures => {
+      const s = m.journeyLeg4(ctx);
       if (!INJECT.on) return s;
       const member = s.squads.flatMap((q) => q.members)[0];
+      if (!member) throw new Error('leg 4 has no squad member to clone');
       const late: LegStructures = {
         ...s,
         solids: [
@@ -25,9 +27,11 @@ vi.mock('../journey/leg2', async (orig) => {
         zones: [], decor: [], checkpoints: [], paths: [], sections: [], routes: [], clear: [],
         squads: [{ key: 'late-squad', members: [{ ...member, pos: { x: 1.5, y: 11, z: 403 } }] }],
         late: undefined,
+        also: undefined,
         applied: undefined,
       };
-      return { ...s, late: [{ structures: late, ninja: 1, group: 990 }] };
+      // (appended AFTER any late structure the leg already carries — the cemetery — so the test's come last of all)
+      return { ...s, late: [...(s.late ?? []), { structures: late, ninja: 1, group: 990 }] };
     },
   };
 });
