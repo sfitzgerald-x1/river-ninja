@@ -52,6 +52,8 @@ const AMBUSH_BY_HIT = new WeakSet<Squad>();
 const PURSUE_OUT = new WeakMap<Squad, number[]>();
 /** (pursuit) per group: when the first completed appear search of this pursuit found no point (cleared by a found one). */
 const PURSUE_NOGROUND = new WeakMap<Squad, number>();
+/** (pursuit) per group: the step of its last completed appear search that found a point. */
+const PURSUE_FOUND_AT = new WeakMap<Squad, number>();
 /** (pursuit) per group: its first arrival of this pursuit has been led ahead of him. */
 const PURSUE_LED = new WeakSet<Squad>();
 /** (pursuit) per group: an event (playerReturned hazard / water, playerDied) ended it; judged on the group's next step. */
@@ -649,17 +651,9 @@ export class PhantomActor implements EnemyActor {
     if (rearm) AMBUSH_REARM.delete(sq);
     const inTrigger = within(0);
     if (inTrigger && this.pursuitCfg(ctx)) {
-      // (pursuit) ONE PURSUIT: while another group holds the slot, this ROAD trigger is suppressed (not queued: it is
-      // judged again every step, so the step the slot frees he is checked against it at once)
-      if (this.slotHolder(ctx)) return;
-      this.wakeGroup(ctx, false);
-      if (sq.ambushAt !== null) {
-        PURSUE_SLOT.set(ctx.physics, { sq, groupId: this.groupId });
-        PURSUE_OUT.delete(sq);
-        PURSUE_NOGROUND.delete(sq);
-        PURSUE_LED.delete(sq);
-        PURSUE_END.delete(sq);
-      }
+      // (pursuit) ONE PURSUIT: the slot is resolved for ALL pursuing groups at once (lowest groupId); while a group holds
+      // it this ROAD trigger is suppressed (not queued: it is judged again every step)
+      this.trySlot(ctx);
       return;
     }
     if (inTrigger) this.wakeGroup(ctx, false);
@@ -745,7 +739,9 @@ export class PhantomActor implements EnemyActor {
       AMBUSH_BY_HIT.add(sq);
       return;
     }
-    for (const o of this.otherAwake(ctx)) o.letGoGroup(ctx, o.livingMembers(ctx));
+    // (pursuit) no other group's spring releases the group holding the pursuit slot
+    const holder = PURSUE_SLOT.get(ctx.physics)?.sq;
+    for (const o of this.otherAwake(ctx)) if (o.squad !== holder) o.letGoGroup(ctx, o.livingMembers(ctx));
     this.springGroup(ctx);
   }
   /** The group lets go: a strike under way is cancelled WITH its tell (the sequencer's path); each living member vanishes
@@ -766,7 +762,10 @@ export class PhantomActor implements EnemyActor {
     PURSUE_LED.delete(sq);
     PURSUE_END.delete(sq);
     const slot = PURSUE_SLOT.get(ctx.physics);
-    if (slot && slot.sq === sq) PURSUE_SLOT.delete(ctx.physics);
+    if (slot && slot.sq === sq) {
+      PURSUE_SLOT.delete(ctx.physics);
+      this.trySlot(ctx); // the step the slot frees: the suppressed triggers are judged again now
+    }
   }
   // ---------------------------------------------------------------- (the white assassins) pursuit
   /** This step: its group holds the pursuit slot (set in update; read by the leash / goal / appear helpers). */
@@ -788,13 +787,14 @@ export class PhantomActor implements EnemyActor {
     if (fld.some((f) => f.pursue)) {
       const id = fld[0].pursuePath;
       const ok = !!id && fld.every((f) => f.pursue === true && f.pursuePath === id);
-      cfg = ok ? ((ctx.level.paths ?? []).find((q) => q.id === id)?.points ?? null) : null;
+      const hits = (ctx.level.paths ?? []).filter((q) => q.id === id);
+      cfg = ok && hits.length === 1 ? hits[0].points : null; // exactly ONE path with that id
     } else if (PHANTOM_AI.snowPursuit) cfg = this.pursuitPath(ctx);
     PURSUE_CFG.set(sq, cfg);
     return cfg;
   }
-  /** The group holding the pursuit slot (another group, living), or null; a dead / let-go holder frees it. */
-  private slotHolder(ctx: SimContext): { sq: Squad; groupId: number } | null {
+  /** The group holding the pursuit slot (living, phased out or not), or null; a dead / let-go holder frees it. */
+  private validSlot(ctx: SimContext): { sq: Squad; groupId: number } | null {
     const slot = PURSUE_SLOT.get(ctx.physics);
     if (!slot) return null;
     const living = ctx.actors.some((a) => a instanceof PhantomActor && a.groupId === slot.groupId && !!a.ambush && !a.dead && !a.retired);
@@ -802,7 +802,36 @@ export class PhantomActor implements EnemyActor {
       PURSUE_SLOT.delete(ctx.physics);
       return null;
     }
-    return slot.sq === this.squad ? null : slot;
+    return slot;
+  }
+  /**
+   * THE SLOT, resolved for every pursuing group at once (never by update order): with no holder, of the `pursue` groups
+   * whose ROAD trigger he is inside now (hidden, re-armed, valid path), the LOWEST groupId springs and takes it; the rest
+   * stay suppressed. Run when a group's trigger is judged, and on the step the slot frees (an end, the last death).
+   */
+  private trySlot(ctx: SimContext): void {
+    if (this.validSlot(ctx)) return;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (!p) return;
+    const byGroup = new Map<number, PhantomActor[]>();
+    for (const a of ctx.actors) if (a instanceof PhantomActor && a.ambush && !a.dead && !a.retired) byGroup.set(a.groupId, [...(byGroup.get(a.groupId) ?? []), a]);
+    for (const g of [...byGroup.keys()].sort((x, y) => x - y)) {
+      const ms = byGroup.get(g)!;
+      const rep = ms[0];
+      const sq = rep.squad;
+      if (!sq || sq.ambushAt !== null || AMBUSH_REARM.has(sq) || !rep.pursuitCfg(ctx)) continue;
+      if (!ms.some((a) => distXZ(p.pos, a.ambush!.at) <= a.ambush!.radius && Math.abs(p.pos.y - a.ambush!.at.y) <= PHANTOM_AI.ambushDy)) continue;
+      rep.wakeGroup(ctx, false);
+      if (sq.ambushAt !== null) {
+        PURSUE_SLOT.set(ctx.physics, { sq, groupId: g });
+        PURSUE_OUT.delete(sq);
+        PURSUE_NOGROUND.delete(sq);
+        PURSUE_FOUND_AT.delete(sq);
+        PURSUE_LED.delete(sq);
+        PURSUE_END.delete(sq);
+      }
+      return;
+    }
   }
   /** Recomputed every step: does its group hold the slot now. */
   private updatePursuit(ctx: SimContext): void {
@@ -863,19 +892,25 @@ export class PhantomActor implements EnemyActor {
     const end = () => this.letGoGroup(ctx, group);
     if (!p || PURSUE_END.has(sq)) return end();
     const at = p.pos;
-    const body = bodyBox({ pos: at, radius: R, height: H });
-    const centre = { x: at.x, y: at.y + H / 2, z: at.z };
+    const body = p.bounds();
     const inside = (b: Box3, q: Vec3) => q.x >= b.min.x && q.x <= b.max.x && q.y >= b.min.y && q.y <= b.max.y && q.z >= b.min.z && q.z <= b.max.z;
     const overlap = (a: Box3, b: Box3) => a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
-    // (a) SHELTER: a fort's seal box (his centre) or authored gate box (his body), open or shut; a resume shrine's reach
-    for (const f of ctx.level.forts ?? []) if (inside(f.sealInside ?? f.courtyard, centre) || (f.gate && overlap(body, f.gate))) return end();
+    // (a) SHELTER: a fort's seal box — his bounds' centre in its XZ footprint, as the gate controller's `playerInside` —
+    // or his body over the authored gate box (XYZ), open or shut; a resume shrine: a living, grounded player outside any
+    // boss fight with his feet within 4 m HORIZONTALLY of it or inside one of its activateZones
+    const cx = (body.min.x + body.max.x) / 2;
+    const cz = (body.min.z + body.max.z) / 2;
+    for (const f of ctx.level.forts ?? []) {
+      const c = f.sealInside ?? f.courtyard;
+      if ((cx >= c.min.x && cx <= c.max.x && cz >= c.min.z && cz <= c.max.z) || (f.gate && overlap(body, f.gate))) return end();
+    }
     const grounded = (p as unknown as { grounded?: boolean }).grounded !== false;
     const bossFight = ctx.actors.some((a) => (a as unknown as { bossInfo?: () => { engaged: boolean } }).bossInfo?.().engaged === true);
-    for (const c of ctx.level.checkpoints ?? []) {
-      if (!c.shrine) continue;
-      const inZone = (c.activateZones ?? []).some((z) => inside(z, at));
-      if (inZone || (dist3(c.pos, at) <= PHANTOM_AI.shrineReach && grounded && !bossFight)) return end();
-    }
+    if (grounded && !bossFight)
+      for (const c of ctx.level.checkpoints ?? []) {
+        if (!c.shrine) continue;
+        if (distXZ(c.pos, at) <= PHANTOM_AI.shrineReach || (c.activateZones ?? []).some((z) => inside(z, at))) return end();
+      }
     // (c) CORRIDOR: his feet farther than pursueCorridor from the path for pursueOutside s within the trailing window
     const path = this.pursuitCfg(ctx);
     if (path) {
@@ -893,8 +928,10 @@ export class PhantomActor implements EnemyActor {
   private noteSearch(ctx: SimContext, found: boolean): void {
     if (!this.pursuingNow) return;
     const sq = this.squad!;
-    if (found) PURSUE_NOGROUND.delete(sq);
-    else if (!PURSUE_NOGROUND.has(sq)) PURSUE_NOGROUND.set(sq, ctx.time);
+    if (found) {
+      PURSUE_NOGROUND.delete(sq);
+      PURSUE_FOUND_AT.set(sq, ctx.time); // (a success wins on its step: a later failure that step does not set the clock)
+    } else if (!PURSUE_NOGROUND.has(sq) && PURSUE_FOUND_AT.get(sq) !== ctx.time) PURSUE_NOGROUND.set(sq, ctx.time);
   }
   /** (pursuit) no valid appear point exists for the group: nothing is started against him; it keeps to the road. */
   private get pursueHold(): boolean {
@@ -1114,6 +1151,15 @@ export class PhantomActor implements EnemyActor {
     this.releaseSquad();
     this.dead = true;
     this.assassinated = silent;
+    {
+      // (pursuit) the death of the holder's last member frees the slot (re-arming nothing): the suppressed triggers are
+      // judged again on this step
+      const slot = PURSUE_SLOT.get(ctx.physics);
+      if (slot && slot.groupId === this.groupId && !ctx.actors.some((a) => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush && !a.dead && !a.retired)) {
+        PURSUE_SLOT.delete(ctx.physics);
+        this.trySlot(ctx);
+      }
+    }
     this.presence = 1;
     this.shoutIn = null;
     this.react = 'none';
@@ -2395,6 +2441,7 @@ export function pursuitAuthoringErrors(level: Level): string[] {
     if (names.has('')) out.push(`ambush group ${g}: a pursuing member names no pursuePath`);
     if (names.size > 1) out.push(`ambush group ${g}: conflicting pursuePath (${[...names].filter(Boolean).join(', ')})`);
     for (const n of names) if (n && !ids.has(n)) out.push(`ambush group ${g}: unknown pursuePath '${n}'`);
+    for (const n of names) if (n && (level.paths ?? []).filter((q) => q.id === n).length > 1) out.push(`ambush group ${g}: pursuePath '${n}' names more than one path`);
   }
   return out;
 }

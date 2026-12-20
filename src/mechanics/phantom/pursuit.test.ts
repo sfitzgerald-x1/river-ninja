@@ -27,11 +27,11 @@ const put = (w: ReturnType<typeof setup>, x: number, z: number, y = 0) => Object
 const awakeOf = (w: ReturnType<typeof setup>, g: number) => (w.phantoms as B[]).filter((ph) => ph.groupId === g && !ph.dead && ph.awareness() !== 'unaware').length;
 const springs = (w: ReturnType<typeof setup>, g: number) => w.events('ambush', (e) => e.groupId === g).length;
 const pursuing = (w: ReturnType<typeof setup>, g: number) => (w.phantoms as B[]).some((ph) => ph.groupId === g && !ph.dead && ph.pursuingNow);
-/** Steps `s` seconds with the player kept alive (stub hp topped up) and held at (x, z). */
-function hold(w: ReturnType<typeof setup>, s: number, x?: number, z?: number, each?: (i: number) => void) {
+/** Steps `s` seconds with the player kept alive (stub hp topped up) and held at (x, z) (feet at `y`). */
+function hold(w: ReturnType<typeof setup>, s: number, x?: number, z?: number, each?: (i: number) => void, y = 0) {
   for (let i = 0; i < Math.round(s * 60); i++) {
     (w.player as B).health.hp = (w.player as B).health.max;
-    if (x !== undefined) put(w, x, z!);
+    if (x !== undefined) put(w, x, z!, y);
     each?.(i);
     w.step();
   }
@@ -94,7 +94,58 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     for (; steps < 5 && springs(w, 2) === 0; steps++) hold(w, 1 / 60, 0, 10);
     console.log(`[pursuit] group 2 sprang ${steps} step(s) after the slot freed`);
     expect(springs(w, 2)).toBe(1);
-    expect(steps).toBeLessThanOrEqual(1);
+    expect(steps).toBe(0); // on that same step
+  });
+
+  it('ONE STEP, TWO TRIGGERS: the LOWEST groupId takes the slot (not spawn / update order) — also on the step the slot frees', () => {
+    // groups 3 and 2 share a trigger (3 listed first); group 1 holds the slot when he stands there
+    const share = (g: number) => trio(g, 10).map((sp) => ({ ...sp, ambush: { ...(sp.ambush as B), at: at(0, 0, 10) } }));
+    const a = rig([...share(3), ...share(2)]);
+    hold(a, 1.0, 0, 10);
+    expect(springs(a, 2)).toBe(1);
+    expect(springs(a, 3)).toBe(0);
+    expect(pursuing(a, 2)).toBe(true);
+    const b = rig([...trio(1, -30), ...share(3), ...share(2)]);
+    hold(b, 1.0, 0, -32);
+    hold(b, 1.0, 0, 10);
+    expect(springs(b, 2) + springs(b, 3)).toBe(0);
+    killGroup(b, 1);
+    expect(springs(b, 2)).toBe(1); // on the freeing step itself
+    expect(springs(b, 3)).toBe(0);
+    hold(b, 1 / 60, 0, 10); // (pursuingNow is refreshed in each member's update)
+    expect(pursuing(b, 2)).toBe(true);
+    expect(springs(b, 3)).toBe(0);
+  });
+
+  it('SHELTER is the gate controller’s inside test (his bounds’ centre in the seal box’s XZ footprint) and a shrine needs him alive, grounded, outside any boss fight — for its 4 m (horizontal) and its activateZones alike', () => {
+    // a shrine 4 m away HORIZONTALLY but 3 m up still shelters (the test is horizontal); its activateZone shelters only a grounded player
+    const zone = box3(-2, -1, 18, 2, 3, 22);
+    const w = rig(trio(1, -30), level({ checkpoints: [{ id: 9, pos: at(3.9, 3, 0), shrine: true, name: 'high shrine' }, { id: 10, pos: at(30, 0, 40), shrine: true, name: 'zoned', activateZones: [zone] }] }));
+    hold(w, 1.0, 0, -32);
+    hold(w, 0.3, 0, -12);
+    expect(pursuing(w, 1)).toBe(true);
+    hold(w, 0.3, 0, 0); // 3.9 m horizontally from the high shrine
+    expect(pursuing(w, 1)).toBe(false);
+    const v = rig(trio(1, -30), level({ checkpoints: [{ id: 10, pos: at(30, 0, 40), shrine: true, name: 'zoned', activateZones: [zone] }] }));
+    hold(v, 1.0, 0, -32);
+    hold(v, 0.2, 0, 20, undefined, 2); // airborne (feet 2 m up) inside the zone: no shelter
+    expect((v.player as B).grounded).toBe(false);
+    expect(pursuing(v, 1)).toBe(true);
+    hold(v, 0.2, 0, 20); // on the ground inside it
+    expect((v.player as B).grounded).not.toBe(false);
+    expect(pursuing(v, 1)).toBe(false);
+  });
+
+  it('NO GROUND: a success wins on its step — a failure on a step that already had a success does not start the clock', () => {
+    const w = rig(trio(1, -30));
+    hold(w, 1.0, 0, -32);
+    const [m1, m2] = (w.phantoms as B[]).filter((q) => q.groupId === 1);
+    m1.noteSearch(w.ctx(), true);
+    m2.noteSearch(w.ctx(), false); // same step, after the success
+    expect(m1.pursueHold).toBe(false);
+    hold(w, 1 / 60, 0, -32);
+    m2.noteSearch(w.ctx(), false); // next step: it starts
+    expect(m1.pursueHold).toBe(true);
   });
 
   it('a SECOND group woken by a HIT fights on today’s leash: it does not pursue and does not take the slot', () => {
@@ -187,6 +238,26 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     console.log(`[pursuit] on the pillar: ended after ${endAt.toFixed(2)} s; swipes meanwhile ${w.events('swipe').length - swipes}`);
     expect(endAt).toBeGreaterThan(PHANTOM_AI.pursueNoGround - 0.1);
     expect(endAt).toBeLessThan(PHANTOM_AI.pursueNoGround + 4);
+  });
+
+  it('no other group’s spring releases the pursuit: a NON-pursuing group’s road spring leaves the slot holder pursuing', () => {
+    const w = rig([...trio(1, -30), ...trio(2, 10, null, false)]);
+    hold(w, 1.0, 0, -32);
+    expect(pursuing(w, 1)).toBe(true);
+    hold(w, 1.0, 0, 10); // into the plain group's trigger: it springs (leashed) …
+    expect(springs(w, 2)).toBe(1);
+    expect(pursuing(w, 2)).toBe(false);
+    expect(pursuing(w, 1)).toBe(true); // … and the pursuit holds on
+    expect(awakeOf(w, 1)).toBe(3);
+  });
+
+  it('AUTHORING: a path id naming MORE THAN ONE path is reported, and the group stays leashed', () => {
+    const lv = level({ paths: [ROAD, { ...ROAD, points: [at(5, 0, -58), at(5, 0, 58)] }] });
+    expect(pursuitAuthoringErrors({ ...lv, spawns: { ...lv.spawns, enemies: trio(1, -30) } }).join(' ')).toMatch(/names more than one path/);
+    const w = rig(trio(1, -30), lv);
+    hold(w, 1.0, 0, -32);
+    expect(springs(w, 1)).toBe(1);
+    expect(pursuing(w, 1)).toBe(false);
   });
 
   it('AUTHORING: a missing, unknown or conflicting path is reported, and the WHOLE group falls back to today’s leash at run time', () => {
