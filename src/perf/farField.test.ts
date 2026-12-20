@@ -27,6 +27,7 @@ describe('far-field variants', () => {
     expect(w.heights[0]).toBe(170 * 45);
     expect(w.paint![0]).toBe((170 * 45) % 3);
     expect(clipFromZ(west, 2000)).toBeNull();
+    expect(farVariant([north, west, east], main, 'E')[1].originZ).toBe(250);
   });
   it('D: sides at twice the spacing, every other vertex from the first', () => {
     const h = halve(east);

@@ -4,12 +4,15 @@
 // `terrain`"): one mesh per field through the ground's own builder and material (see the perf page).
 //   A: as built.  B: the north field, and the side fields only from z >= 400.  C: the north field only.
 //   D: A with the side fields resampled to 4 m (every other row and column; draw-cost only — the seam is approximate).
+//   E: the north field, and the side fields only from z >= 250 (the terrain coder's middle extent).
 import type { TerrainData } from '../core/contract';
 
-export type FarVariant = 'none' | 'A' | 'B' | 'C' | 'D';
-export const FAR_VARIANTS: readonly FarVariant[] = ['none', 'A', 'B', 'C', 'D'];
+export type FarVariant = 'none' | 'A' | 'B' | 'C' | 'D' | 'E';
+export const FAR_VARIANTS: readonly FarVariant[] = ['none', 'A', 'B', 'C', 'D', 'E'];
 /** B's southern limit of the side fields (m). */
 export const FAR_B_Z0 = 400;
+/** E's southern limit of the side fields (m). */
+export const FAR_E_Z0 = 250;
 
 /** The north field: the one lying wholly north of the main grid (its z origin at or past the grid's far edge). */
 const isNorth = (f: TerrainData, main: TerrainData) => f.originZ >= main.originZ + (main.rows - 1) * main.cellSize - 1e-6;
@@ -42,7 +45,7 @@ export function farVariant(fields: readonly TerrainData[] | undefined, main: Ter
   const sides = fields.filter((f) => !isNorth(f, main));
   if (v === 'A') return [...fields];
   if (v === 'C') return north;
-  if (v === 'B') return [...north, ...sides.map((f) => clipFromZ(f, FAR_B_Z0)).filter((f): f is TerrainData => !!f)];
+  if (v === 'B' || v === 'E') return [...north, ...sides.map((f) => clipFromZ(f, v === 'B' ? FAR_B_Z0 : FAR_E_Z0)).filter((f): f is TerrainData => !!f)];
   return [...north, ...sides.map(halve)]; // D
 }
 
