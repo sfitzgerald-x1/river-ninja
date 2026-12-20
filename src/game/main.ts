@@ -1,6 +1,7 @@
 // Integrated game entry (3D). Owned by the captain. Wires every merged component together:
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
+import { PauseControl } from './pauseControl';
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { AbilityId, Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
@@ -585,12 +586,25 @@ const prevPos = new Map<number, { x: number; y: number; z: number }>();
 // Esc opens the menu (user: "the esc menu"; "add a subtle, esc to see menu cue on the bottom left"). With the mouse
 // captured, the browser spends Esc on releasing it (the page never sees that keypress), so losing the pointer lock
 // mid-run opens the pause sheet: one Esc, menu up. Esc / Tab / P (or clicking back into the view) resumes.
-document.addEventListener('pointerlockchange', () => {
-  if (touch.active || awaitingStart || runEnded || run.falling) return;
-  if (!document.pointerLockElement) {
-    if (!paused) paused = true;
-  } else if (paused) paused = false; // clicked back into the view
+// ONE place decides pause for the keys and the mouse lock alike (Sol, #418), whichever event arrives first:
+// - the same lifecycle guard for both: no pause before the start, after the run, through the fall or the respawn swipe;
+// - a lock change that pauses / resumes swallows the key toggle arriving with it (Esc's own keydown, a repeat, a queued
+//   P), so the two never undo each other;
+// - a menu opened by Tab / P frees the mouse so its links are clickable, and that release (like the debug picker's) is
+//   ours: it doesn't count as another pause.
+const pauseCtl = new PauseControl({
+  allowed: () => !awaitingStart && !runEnded && !run.falling && spawnT <= 0,
+  locked: () => !!document.pointerLockElement,
+  exitLock: () => document.exitPointerLock(),
+  now: () => performance.now(),
 });
+document.addEventListener('pointerlockchange', () => {
+  if (touch.active) return;
+  pauseCtl.lockChanged();
+  paused = pauseCtl.paused;
+});
+// the HUD keeps drawing a boss bar ~1 s after disengage (its end flourish): the cue waits it out
+let bossBarUntil = 0;
 
 // The cue itself: a quiet ink line, bottom left, desktop only, while a run is live and the sheet is closed. Touch
 // players open the menu with the pause button under the dials (labelled by the touch layer), so no key cue there.
@@ -641,7 +655,10 @@ const loop = new Loop({
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
       return;
     }
-    if (i.pressed.pause && !run.falling) paused = !paused; // no pause sheet over the fall
+    if (i.pressed.pause) { // guarded: no sheet over the start, the fall, the respawn swipe
+      pauseCtl.key();
+      paused = pauseCtl.paused;
+    }
     if (paused) return;
     let scale = 1;
     if (deathSlowT > 0) {
@@ -713,8 +730,9 @@ const loop = new Loop({
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
     if (runEnded) endClock.tick(frameDt);
-    // hidden while a boss bar is up: on desktop windows under ~1070 px its left end reaches the cue's corner (VFX)
-    const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && !hv.boss;
+    // hidden while a boss bar is drawn (and its ~1 s end flourish): under ~1070 px wide its left end reaches the cue (VFX)
+    if (hv.boss) bossBarUntil = performance.now() + 1200;
+    const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && performance.now() > bossBarUntil;
     if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
     const showMoreGames = paused && !runEnded;
     if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
@@ -899,6 +917,9 @@ function mountDebugMenu(): void {
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'Backquote' || e.repeat) return;
     panel.hidden = !panel.hidden;
-    if (!panel.hidden && document.pointerLockElement) document.exitPointerLock();
+    if (!panel.hidden && document.pointerLockElement) {
+      pauseCtl.ownUnlock(); // the picker's release is ours, not a pause
+      document.exitPointerLock();
+    }
   });
 }
