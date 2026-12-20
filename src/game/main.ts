@@ -219,7 +219,7 @@ vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire bur
 vfx?.setWeatherCover?.(world.weatherCover?.() ?? []); // drawn roofs and eaves: no snow under them
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
-hud?.attach(sim.events);
+hud?.attach(sim.events, () => sim.time); // the boss-disengage hold runs on sim time, like the VFX's
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 
