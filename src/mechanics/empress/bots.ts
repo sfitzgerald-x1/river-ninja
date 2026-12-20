@@ -617,7 +617,9 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
         const a = (k / 8) * Math.PI * 2;
         const q = { x: p.pos.x + Math.sin(a) * r, y: p.pos.y, z: p.pos.z + Math.cos(a) * r };
         if (burningAt(q) || avoid?.(q)) continue;
-        if (Math.abs(q.x) > 16 || Math.abs(q.z) > 14) continue;
+        // inside the rectangle he keeps to (the bench court's, or the REAL arena's courtyard from its fort record: the old
+        // ± 16 / ± 14 about the origin refused every spot in her journey court, so he never walked out of burning ground there)
+        if (q.x < keep.x0 || q.x > keep.x1 || q.z < keep.z0 || q.z > keep.z1) continue;
         const d = r + distXZ(q, E.pos) * 0.01;
         if (d < bd) {
           bd = d;
