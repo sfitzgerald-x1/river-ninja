@@ -28,6 +28,7 @@ import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, 
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
+await bootStage('shaping the valley…');
 const level = components.buildLevel();
 // the end of this build's route, if a later arena stands closed (chapter.ts); read BEFORE a debug start removes bosses
 const chapter = chapterEnd(level);
@@ -124,6 +125,7 @@ if (saved) {
 }
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
+await bootStage('planting the forest…');
 prepareNav(sim.physics);
 // burning ground (boss fire, the player's Fire ability): one registry per Sim; the game passes its views to the VFX
 const fire = fireField(sim.physics);
@@ -246,6 +248,20 @@ sim.events.on('playerRespawn', () => (deathDir = undefined));
 // checkpoint respawn the player fades in (CharacterView.presence 0 → 1) while VFX draws the swipe; input is held.
 const SPAWN_DURATION = 0.85;
 let spawnT = 0;
+/**
+ * BOOT PROGRESS on the veil (game.html's #boot-stage line): show what the next long step is, then let the browser paint
+ * it before that step blocks the main thread (two animation frames: the first runs before the paint, the second after
+ * it). A hidden tab gets no frames, so there it waits 50 ms at most; a visible one 1 s at most, so loading never stalls.
+ * The steps: the level build (≈ 3 s), the scene and the enemies' paths (≈ 1.3 s), the character models, the GPU warm-up.
+ */
+function bootStage(text: string): Promise<void> {
+  const line = document.getElementById('boot-stage');
+  if (line) line.textContent = text;
+  return new Promise((done) => {
+    const t = setTimeout(done, document.visibilityState === 'hidden' ? 50 : 1000);
+    requestAnimationFrame(() => requestAnimationFrame(() => (clearTimeout(t), done())));
+  });
+}
 function hideBootVeil(): void {
   const v = document.getElementById('boot-veil');
   if (!v) return;
@@ -624,7 +640,9 @@ const warmDraw = () => (post ? post.render(stage.renderer, stage.scene, stage.ca
 const LOAD_CAP_MS = 15000;
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
+bootStage('waking the ninja…');
 void Promise.all([bounded(charsReady), bounded(worldReady)])
+  .then(() => bootStage('grinding ink…'))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
   // material variants a fight switches into later (the cleaver's thrown material, Phase's translucent body): perf found

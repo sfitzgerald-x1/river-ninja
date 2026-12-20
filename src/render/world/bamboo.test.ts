@@ -4,6 +4,7 @@ import type {CharacterView} from '../../core/contract';
 import {box3} from '../../core/math';
 import {makeTestLevel} from '../../core/testLevel';
 import {buildJourney} from '../../world';
+import {Sight} from '../ink/sight';
 import {Grove} from './grove';
 import {CaneSpring} from './bamboo';
 import {Stem, StemBatches} from './stems';
@@ -205,11 +206,14 @@ it.each(['dead','absent','vanished','distant'])('forgets the side immediately wh
 
 it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on seed %i', seed=>{
   const grove=new Grove(buildJourney(seed));
+  expect(grove.fade.horizon).toBe(285);
   const crowns=grove.meshes.filter(m=>m.geometry.hasAttribute('loadedTip'));
   const camera=new T.PerspectiveCamera(60,16/9,.1,4000);
-  // At this edge angle only a snow-loaded tip of the last nearby cane is in view.
-  camera.position.set(-26,66.7955,647);
-  camera.lookAt(-20.1745116728,64.0237461477,646.2056031645);
+  // At 63 m near reach, frame the last cane's loaded tip just inside the
+  // upper edge. Its dry bounding sphere misses the frustum entirely.
+  camera.position.set(-48,66.7955,655);
+  camera.up.set(-.30283,.91520,-.26590);
+  camera.lookAt(-47.18466,66.37343,654.60366);
   grove.update(camera);
   const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
   const point=new T.Vector3(),matrix=new T.Matrix4(),eye=camera.position.clone();
@@ -228,6 +232,9 @@ it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on se
           point.fromBufferAttribute(tips,j).applyMatrix4(matrix);
           if(atEdge && frustum.containsPoint(point)) {
             visibleTips++;
+            const dry=mesh.geometry.boundingSphere!.clone();
+            dry.radius=mesh.geometry.userData.dryRadius;
+            expect(frustum.intersectsSphere(dry.applyMatrix4(matrix))).toBe(false);
             expect(frustum.intersectsObject(mesh)).toBe(true);
           }
           excess=Math.max(excess,mesh.boundingSphere!.distanceToPoint(point));
@@ -248,6 +255,42 @@ it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on se
   for(const m of grove.meshes) {m.dispose();m.geometry.dispose();(m.material as T.Material).dispose();}
 });
 
+it('keeps warm cane geometry and packed instances byte-identical to pre-#356 in a mixed stand', async () => {
+  const level=makeTestLevel();
+  level.solids=[]; level.zones=[]; level.paths=[];
+  level.backdrop.snow={line:47,full:61};
+  level.decor=[.443,1,1].map((scale,i)=>({id:i,kind:'bamboo',pos:{x:i+1,y:6,z:1},yaw:.51,scale,seed:i,tag:'cane',leg:i===2?4:1}));
+  const sight=new Sight(), grove=new Grove(level,undefined,undefined,undefined,undefined,sight);
+  const batches=new StemBatches(grove.stems,new T.MeshBasicMaterial(),new T.Vector3(1,1,0),sight);
+  // Captured on 20661ab4 with the same fixture. Include every dry vertex
+  // stream, indices and first two placements; absent far tint meant zero.
+  const shaft='8729606e2f501e8cdaaf4b430a7c7cdaa955c53acb7dcda3e11b4abf322b71c5';
+  const crowns=['e27dcbaf8aeae1da63c4a74983019b3194ec9e72ee8daebb8bb9c6a4c68b7fe6',
+    '505a907c7bac9b8dd6cafe2a5ddd1b6ca4b69837f4b30e1299948c23e925b360'];
+  for(const [i,z] of [2,72].entries()) {
+    const eye=new T.Vector3(0,7,z);
+    grove.update(eye); batches.update(eye);
+    for(const mesh of [grove.meshes[i],batches.meshes[i]]) {
+      expect(mesh.count).toBe(3);
+      const a=mesh.geometry.attributes, bytes:number[]=[];
+      for(const attr of [a.position,a.color,a.uv,a.normal,a.fanWash,mesh.geometry.index]) {
+        if(attr) bytes.push(...new Uint8Array(attr.array.buffer,attr.array.byteOffset,attr.array.byteLength));
+      }
+      for(const attr of [mesh.instanceMatrix,mesh.instanceColor!]) {
+        const data=attr.array.subarray(0,2*attr.itemSize);
+        bytes.push(...new Uint8Array(data.buffer,data.byteOffset,data.byteLength));
+      }
+      const hash=await crypto.subtle.digest('SHA-256',new Uint8Array(bytes));
+      const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+      expect(hex,mesh.name).toBe(mesh===grove.meshes[i]?crowns[i]:shaft);
+    }
+  }
+  sight.dispose();
+  for(const mesh of [...batches.meshes,...grove.meshes]) {
+    mesh.dispose(); mesh.geometry.dispose(); (mesh.material as T.Material).dispose(); mesh.customDepthMaterial?.dispose();
+  }
+});
+
 it('loads only leg-four bamboo without splitting the distance batches', () => {
   const level = makeTestLevel();
   level.solids=[]; level.zones=[]; level.paths=[];
@@ -257,7 +300,7 @@ it('loads only leg-four bamboo without splitting the distance batches', () => {
   const batches=new StemBatches(grove.stems,new T.MeshBasicMaterial(),new T.Vector3(1,1,0));
   expect(grove.stems.map(s=>s.frost)).toEqual([false,true]);
   expect(grove.meshes.map(m=>m.name)).toEqual(['bamboo-3-near','bamboo-3-far','bamboo-horizon']);
-  for(const [i,z] of [2,52].entries()) {
+  for(const [i,z] of [2,72].entries()) {
     const eye=new T.Vector3(0,68,z);
     grove.update(eye); batches.update(eye);
     const crown=grove.meshes[i], shaft=batches.meshes[i];

@@ -46,7 +46,7 @@ it('keeps cedar skirts distinct after kit installation, with one bole per tree a
   expect(grove.trees).toHaveLength(0);
   expect(grove.stems.map(s=>s.bark)).toEqual([3,3]);
   grove.install({variants:new Map(),dispose(){}});
-  for(const [z,target] of [[0,'near'],[70,'far'],[150,'horizon']] as const) {
+  for(const [z,target] of [[0,'near'],[70,'far'],[215,'horizon']] as const) {
     grove.update(new T.Vector3(0,1,z));
     const active=grove.meshes.filter(m=>m.visible);
     expect(active).toHaveLength(1);
@@ -72,7 +72,7 @@ it('keeps dwarf bamboo and maple scrub low at both distances, even after forest 
   leaves.mesh.geometry.dispose();leaves.mesh.material.dispose();leaves.mesh.dispose();
   for(const installed of [false,true]) {
     if(installed) grove.install({variants:new Map(),dispose(){}});
-    for(const [z,lod] of [[0,'near'],[32,'far']] as const) {
+    for(const [z,lod] of [[0,'near'],[74,'far']] as const) {
       grove.update(eye.set(0,1,z));
       for(const kind of ['sasa','scrub']) {
         const m=grove.meshes.find(m=>m.name===`${kind}-0-${lod}`)!;
@@ -90,7 +90,7 @@ it('keeps dwarf bamboo and maple scrub low at both distances, even after forest 
       }
     }
   }
-  grove.update(eye.set(0,1,68));
+  grove.update(eye.set(0,1,132));
   expect(grove.meshes.some(m=>m.visible)).toBe(false);
   release(grove);
 });
@@ -152,7 +152,7 @@ it.each(['5 m relief', 'raised solid', 'broken slope'])('roots each stealth blad
   const box = box3(0, raised ? 8 : 0, 0, 10, raised ? 8.85 : 6.2, 4);
   level.zones = [{ id: 2, kind: 'grass', box }];
   const grove = new Grove(level), matrix = new T.Matrix4();
-  for (const z of [0, 35]) {
+  for (const z of [0, 55]) {
     grove.update(new T.Vector3(5, 6, z));
     const template = plantGeometry('cover', 0, z === 0), local = template.attributes.position;
     const point = new T.Vector3(), limit = raised ? .85 : 1.2;
@@ -202,7 +202,7 @@ it('omits redundant decor tufts inside cover, but keeps shrubs and separate elev
     expect(count(z === 0 ? 'bush-0-near' : 'bush-0-far')).toBe(2);
     expect(count('cover')).toBeGreaterThan(0);
   }
-  grove.update(new T.Vector3(2, 2, 70));
+  grove.update(new T.Vector3(2, 2, 140));
   expect(grove.meshes.filter(m => m.name.startsWith('bush')).every(m => !m.visible)).toBe(true);
   release(grove);
 });
@@ -219,7 +219,7 @@ it('shares geometry but lets each camera cull stands behind it after LOD changes
   expect(active).toHaveLength(2);
   expect(active[0].geometry).toBe(active[1].geometry);
   expect(active.filter(m => !m.frustumCulled || frustum.intersectsObject(m))).toEqual([active[0]]);
-  grove.update(new T.Vector3(0, 0, 15));
+  grove.update(new T.Vector3(0, 0, 37));
   expect(grove.meshes.filter(m => m.visible && frustum.intersectsObject(m)).map(m => m.name)).toEqual(['pine-2-far']);
   release(grove);
 });
@@ -232,7 +232,7 @@ it.each(['pine', 'blossom', 'bamboo'] as const)('pairs %s across mm rounding wit
   level.decor = [{ id: 1, kind, pos: { x: -99.328, y: 3.5, z: -139.915 }, yaw: 1.72, scale: 1.25, seed: 57 }];
   const grove = new Grove(level);
   expect(grove.meshes.map(m => m.name)).toEqual([`${kind}-3-near`, `${kind}-3-far`, `${kind}-horizon`]);
-  for (const [range, lod] of [[0, 0], [80, 1], [129, 1], [131, 2], [187, 2], [206, 2], [248, 2], [330, 2], [51, 1], [11, 0]]) {
+  for (const [range, lod] of [[0, 0], [80, 1], [129, 1], [131, 1], [160, 1], [206, 2], [248, 2], [330, 2], [51, 0], [11, 0]]) {
     const p = new T.Vector3().copy(level.decor[0].pos);
     grove.update(p.clone().add(new T.Vector3(0, 0, range)));
     expect(grove.meshes.map(m => m.count)).toEqual([0, 1, 2].map(i => Number(i === lod)));
@@ -325,10 +325,11 @@ it('reuses mesh instances when crossing LOD thresholds', () => {
   level.zones = [];
   level.decor = [0, 4].map(x => ({ id: x + 1, kind: 'pine', pos: { x, y: 0, z: 0 }, yaw: 0, seed: 2, scale: 1 }));
   const grove = new Grove(level);
-  expect(grove.meshes).toHaveLength(2);
-  for (const [x, near, far] of [[0, 2, 0], [44, 1, 1], [65, 0, 2], [280, 0, 0]]) {
+  const meshes = grove.meshes.slice();
+  for (const [x, near, far] of [[0, 2, 0], [65, 1, 1], [70, 0, 2], [280, 0, 2], [290, 0, 0]]) {
     grove.update(new T.Vector3(x, 0, 0));
-    expect(grove.meshes.map(m => m.count)).toEqual([near, far]);
+    expect(grove.meshes.map(m => m.count)).toEqual([near, far, 0]);
+    grove.meshes.forEach((m,i) => expect(m).toBe(meshes[i]));
   }
   release(grove);
 });

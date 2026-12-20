@@ -1,0 +1,64 @@
+import type { Material } from 'three';
+import { forestReach } from './range';
+
+// Metres from the camera, not from the player or the centre of a tile.
+export const COVER_NEAR = 42, COVER_FAR = 128, TREE_NEAR = 63, TREE_FAR = 285;
+export const HORIZON = { journey: TREE_FAR, ascent: 195 } as const;
+export const FADE_START = .85;
+
+// Centred thresholds keep the two endpoints fully solid / fully absent.
+// A card takes exactly the screen samples that its detailed crown gives up.
+const shaderMain = /void main\s*\(\s*\)\s*\{/;
+const screenDoor = `
+  flat varying vec2 vGroveBand;
+  float groveThreshold() {
+    const mat4 ranks = mat4(0.,12.,3.,15., 8.,4.,11.,7., 2.,14.,1.,13., 10.,6.,9.,5.);
+    ivec2 pixel = ivec2(gl_FragCoord.xy) & 3;
+    return (ranks[pixel.x][pixel.y]+.5)/16.;
+  }`;
+
+/** Attach once at build time. No instance uploads or draw callbacks for the fade.
+ * Detail uses the stand's 3D radius; the outer forest uses the CPU's XZ cylinder.
+ * Survey cameras keep the full forest, but still transition to silhouette cards. */
+export class FoliageFade {
+  readonly survey = { value: false };
+  constructor(readonly horizon: number = HORIZON.ascent) {}
+
+  bind(material: Material, far = forestReach, card = false) {
+    const compile = material.onBeforeCompile;
+    material.defines = { ...material.defines, INK_FOLIAGE_FADE: 1 };
+    if (card) material.defines.INK_HORIZON_CARD = 1;
+    material.onBeforeCompile = (shader, renderer) => {
+      compile.call(material, shader, renderer);
+      shader.uniforms.groveFar = { value: far };
+      shader.uniforms.groveSurvey = this.survey;
+      shader.vertexShader = `
+        uniform float groveFar;
+        uniform bool groveSurvey;
+        flat varying vec2 vGroveBand;
+        float groveCoverage(float d, float radius) {
+          return 1.-smoothstep(${FADE_START}*radius,radius,d);
+        }\n` + shader.vertexShader.replace(shaderMain, `$&
+          vGroveBand = vec2(1.);
+          #ifdef USE_INSTANCING
+            vec3 groveDelta = instanceMatrix[3].xyz-cameraPosition;
+            float outerBand = groveSurvey ? 1. : groveCoverage(length(groveDelta.xz),${forestReach}.);
+            #ifndef WELDED
+              vGroveBand.x = groveFar == ${forestReach}. ? outerBand : groveCoverage(length(groveDelta),groveFar);
+              vGroveBand.y = outerBand;
+            #elif defined(USE_COLOR_ALPHA)
+              // The welded wash also paints village props. Only finishes 6/7
+              // (trunks/canes, as in pigment.ts) belong to the forest.
+              if (abs(color.a*255.-6.5) < 1.) vGroveBand.x = outerBand;
+            #endif
+          #endif`);
+      shader.fragmentShader = screenDoor + '\n' + shader.fragmentShader.replace(shaderMain, `$&
+        #ifdef INK_HORIZON_CARD
+          float rank = groveThreshold();
+          if (rank <= vGroveBand.x || rank > vGroveBand.y) discard;
+        #else
+          if (vGroveBand.x < 1. && groveThreshold() > vGroveBand.x) discard;
+        #endif`);
+    };
+  }
+}

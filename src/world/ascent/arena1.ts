@@ -13,7 +13,11 @@ import { bossSpawn, fortRecord, registerArena, todayOnly, type ArenaFrame, type 
  *  the barracks' west room, inside the east gate: out of every archer post's sight (its walls cut each line), ≥ 2 m
  *  outside the King's court, beyond his seated henchmen's reach (the lead's ruling ii). */
 export const OPEN_FORTS: readonly number[] = [1];
-export const OPEN_FORT_SHRINE_SPOTS: Record<number, readonly { x: number; z: number }[]> = { 1: [{ x: -10.4, z: -158.9 }, { x: -10.9, z: -159.2 }, { x: -10, z: -158.6 }] };
+/** THE FORT SHRINE's stand (the lead's ruling on the user's bug "falling in the fort shrine spawned me in this weird
+ *  section"): on the NEAR side of the river at the toll bridge's east end, on open ground on the road, facing the bridge —
+ *  no longer in the barracks' west room inside the fort. Candidates in order (today's coordinates; A1 is the same on the
+ *  journey). */
+export const FORT_SHRINE_SPOTS: readonly { x: number; z: number }[] = [{ x: 35, z: -145 }, { x: 35.5, z: -145 }, { x: 36, z: -145 }];
 
 /** THE KING'S BENCH FIXTURES (src/mechanics/bandit/ascent.ts, local + (0, 6, −140); the bandit coder's table): rect and
  *  top over the floor. The fort keeps each exactly (the stockade, the hall's deck and pier, the barricades). */
@@ -47,8 +51,9 @@ export const FORT_ROUTES: readonly { name: string; post: { x: number; z: number;
   { name: "the vine on the gatehouse's south stub", post: { x: 15, z: -148.4, top: 7.5 }, legs: [[10, -149, 'walk'], [12.9, -150.2, 'walk'], [14.9, -150.2, 'climb'], [15, -148.4, 'walk']] },
   { name: 'the fallen SW tower section to the west walk', post: { x: -22, z: -134, top: 6 }, legs: [[-10, -127, 'walk'], [-16.6, -124.6, 'walk'], [-17.6, -132, 'walk'], [-17.6, -142.5, 'walk'], [-20, -144.6, 'walk'], [-20, -147.2, 'jumpUp'], [-20, -150.7, 'jumpUp'], [-20, -154.2, 'jumpUp'], [-20, -157.5, 'jumpUp'], [-22.7, -155, 'jumpUp'], [-22.7, -138, 'walk'], [-22, -134, 'walk']] },
 ];
-/** PREPARED, NOT WIRED (the lead, pending the captain's answer on a shrine's activation zone): walking in through
- *  either box would arm the Fort shrine — the gatehouse's passage and the north breach's mouth. */
+/** The Fort shrine's activation zone (it stands on the near side of the river, before the bridge): the toll bridge's
+ *  whole deck. (The north breach's approach zone is gone: it lies on the fort's side of the river — the lead's ruling on
+ *  the user's resume bug.) */
 export const FORT_SHRINE_ACTIVATION: readonly { name: string; x0: number; z0: number; x1: number; z1: number }[] = [
   // (MEASURED with live enemies, the captain's Sol read of #289: the King engages at the courtyard's edge, x 14, coming in
   // by the gate, and by SIGHT — his dormant 22 m cone through the breach — at z −112.4 … −113.6 coming in by the breach;
@@ -57,7 +62,6 @@ export const FORT_SHRINE_ACTIVATION: readonly { name: string; x0: number; z0: nu
   // (and on over the whole deck to the road past its east abutment — the lead: almost everyone who ends up on the river
   // margin left the road at the bridge)
   { name: 'the toll bridge before the gatehouse, the whole deck (4.5 m outside the court)', x0: 18.5, z0: -147.5, x1: 31, z1: -142.5 },
-  { name: "the north breach's approach, both causeway sides (4.4 m beyond his sight line)", x0: -11, z0: -123.2, x1: 6.5, z1: -108 },
 ];
 /** The court's sight rule (the lead's): of the court's 1 m grid at chest height, ≤ 10 % seen by all three posts, ≤ 15 %
  *  by none. */

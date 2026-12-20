@@ -267,6 +267,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const instanceWash = () => {
       const variant = formMaterial!.clone();
       variant.uniforms = formMaterial!.uniforms;
+      this.grove!.fade.bind(variant);
       Object.assign(variant.defaultAttributeValues,{sightFade:[0]});
       return variant;
     };
@@ -345,7 +346,7 @@ export class InkWorldRenderer implements WorldRenderer {
     });
     // GLTFLoader may still deliver a decoded kit after the deadline. Never
     // attach it to the fallback scene or to a subsequent level.
-    const installed = readForest(signal,b,!!cherry).then(kit => {
+    const installed = readForest(signal,b,!!cherry,grove.fade).then(kit => {
       if (signal.aborted) { kit.dispose(); throw signal.reason; }
       const meshes = grove.install(kit);
       this.forest = { meshes, dispose: kit.dispose };

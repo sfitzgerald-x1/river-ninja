@@ -125,5 +125,12 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   if (!PALACE_CROWNS) level.solids = level.solids.filter((q) => q.tag !== 'palace-crown');
   (level as Level & { preview?: boolean }).preview = true;
   if (parts) JOURNEY_PARTS.set(level, parts);
+  // A CATCH BEHIND THE SPAWN's GATE LINE (the lead, with the terrain coder's spawn valley): the low floor behind the gate
+  // and its palisade, x 46 … 86, z −460 … −436.5, from under the floor (the river's bed −0.2) to y 20. Nothing reachable
+  // gets behind the gate line (the movement coder: 0 / 60 from every start), but a body that ever did would walk to the
+  // level's south edge alive; this returns him to the spawn's ground. The spawn side cannot touch it: every spawn-side
+  // solid ends at z ≥ −435.5 (the gatehouse roof's back edge; the palisade −434.3, the grate −434.2), 1 m in front of it,
+  // and stands to 21.5 … 22.1, above its top. Appended last: no zone id on main moves.
+  level.zones.push({ id: Math.max(0, ...level.zones.map((z) => z.id)) + 1, kind: 'killVolume', box: box3(46, -3, -460, 86, 20, -436.5), tag: 'behind the spawn gate' });
   return level;
 }
