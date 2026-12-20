@@ -1101,7 +1101,8 @@ export class PhantomActor implements EnemyActor {
     const silent = hit.kind === 'assassination';
     // a hit on a hidden member springs its group AT ONCE with its cue and releases nobody (a hit-sprung group has no
     // distance leash): two groups are awake together only when his own hit woke the second
-    if (this.ambush && !silent && !this.squad) this.squad = squadFor(ctx.physics, this.groupId); // (Sol r4: a hit before its first update)
+    // (Sol r4: a hit before its first update — for a member of a group authored to PURSUE only; an unmarked ambush as before)
+    if (this.ambush?.pursue && !silent && !this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     if (this.ambush && !silent && this.squad && this.squad.ambushAt === null && ctx.player && hit.attackerId === ctx.player.id) this.wakeGroup(ctx, true);
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // a hit cancels a teleport in progress (vanish / tell; the leap only for a heavy hit): the body is back, fully present,
@@ -2259,7 +2260,8 @@ export class PhantomActor implements EnemyActor {
         // the recovery counts on the ground: a strike that ended above it first falls (gravity) and lands. It waits only
         // while it is actually FALLING — one supported on an edge (a run face's top) that the physics does not call
         // grounded is not falling and recovers (the forest bench: frozen in 'recover' for 55 s on run face #11's top)
-        if (!this.grounded && this.vel.y < -0.05) this.seqT = 0;
+        // (that edge rule applies to an actively PURSUING phantom only — every other phantom keeps the ground rule as before)
+        if (!this.grounded && (!this.pursuingNow || this.vel.y < -0.05)) this.seqT = 0;
         if (this.seqT >= PHANTOM.recover - 1e-9) this.endSequence(ctx);
         break;
       }
