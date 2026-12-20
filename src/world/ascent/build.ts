@@ -1134,7 +1134,7 @@ export function wetRock(level: Level, phys: PhysicsWorld, s: Level['solids'][num
     }
   return false;
 }
-const WET_ROCK_KEEP = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+const WET_ROCK_KEEP = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'run-rock']); // ('run-rock': a leg's runnable face — leg 2's gap face stands in its pool; the journey coder's finding)
 
 /** NOTHING THROUGH A CURTAIN (the captain's blocker): a loose rock — a landform outcrop or boulder, not a stepping stone,
  *  seal or parkour face — standing > 0.1 m over a plunge pool inside a fall's drawn curtain footprint is dropped. */
@@ -1167,7 +1167,7 @@ function fitTrunks(level: Level): number {
   return n;
 }
 function dropCurtainRocks(level: Level): number {
-  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'run-rock']);
   const frames = (withFalls(level).falls ?? []).map((f) => ({ f, c: curtainFrame(f, level.rivers) }));
   const n0 = level.solids.length;
   level.solids = level.solids.filter((s) => {

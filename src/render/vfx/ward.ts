@@ -84,34 +84,50 @@ const fireFragment = /* glsl */ `
   ${noise}
   ${clearView}
   void main() {
-    float y = vV * vH, rise = uRise * (1. - uFall) * (1. - uFall);
-    // A palisade of brushed flame tongues, one every ~1.3 m along the ward, each wavering and licking to its own
-    // height; between them a low heat haze and drifting ink smoke, so it reads as one burning wall while the
-    // hillside stays in sight through the gaps. Ink at the tips and edges.
-    float cell = floor(vU / 1.3), fx = fract(vU / 1.3) - .5;
-    float tall = (vH * (.5 + .42 * h1(vec2(cell, 7.))) + .9 * sin(uTime * (1.3 + h1(vec2(cell, 3.))) + cell)) * rise;
-    float sway = .18 * sin(y * .9 - uTime * 3.1 + cell * 2.) * smoothstep(0., 4., y);
-    float width = .62 * (1. - smoothstep(0., max(tall, .01), y)) * (.8 + .3 * fbm(vec2(cell, y * .7 - uTime * 2.)));
-    float inside = tall > .05 ? width - abs(fx + sway) : -1.;
-    float view = clearView();
-    // Released: the flames drop and what is left goes up as ink smoke, thinning away.
-    float smoke = uRise * uFall * (1. - uFall) * 4.;
-    if (inside < 0.) {
-      float top = vH * rise;
-      float haze = (1. - smoothstep(0., 2.6, y)) * .42 * uRise * (1. - uFall)
-        + smoothstep(.55, .8, fbm(vec2(vU * .4, y * .35 - uTime * .8))) * (1. - smoothstep(top * .35, top + .01, y)) * .22 * rise
-        + smoothstep(.5, .78, fbm(vec2(vU * .3, y * .22 - uTime * 1.6))) * smoke * .55 * (1. - smoothstep(0., vH, y));
-      haze *= view;
-      if (haze < .02) discard;
-      vec3 col = mix(vec3(.95, .45, .12), vec3(.12, .1, .1), max(smoothstep(1.5, 5., y), uFall));
-      gl_FragColor = vec4(col, haze);
+    float y = vV * vH, rise = uRise * (1. - uFall) * (1. - uFall), view = clearView(), t = uTime;
+    // Flames that lick upward to wandering heights (broad slow swells and quick licks along the ward, so no stretch
+    // repeats), torn from a turbulent field that rises up the sheet and is warped sideways.
+    float tall = vH * rise * (.26 + .52 * fbm(vec2(vU * .16, t * .22)) + .3 * n2(vec2(vU * .9, t * 1.6)));
+    float warp = fbm(vec2(vU * .6, y * .4 - t * .9));
+    float f = fbm(vec2(vU * 1.25 + (warp - .5) * 1.6, y * .75 - t * 2.4));
+    float hgt = y / max(tall, .05);
+    float fire = tall > .05 ? f * 1.3 - hgt + .1 : -1.;
+    // The burning line along the foot is unbroken: where it burns always reads.
+    float line = (1. - smoothstep(.14, .32, y)) * step(.02, rise);
+    fire = max(fire, line * .5);
+    float flick = .78 + .22 * sin(t * 11. + vU * .7) * sin(t * 7.3 + vU * .23);
+    vec3 ink = vec3(.06, .05, .05);
+    if (fire > 0.) {
+      vec3 scarlet = vec3(.86, .12, .05), orange = vec3(1., .4, .13), ember = vec3(1., .78, .3);
+      vec3 col = mix(scarlet, orange, smoothstep(.04, .3, fire));
+      col = mix(col, ember, smoothstep(.3, .65, fire) * (1. - smoothstep(.2, .85, hgt)));
+      // Ink at the tongues' edges and tips, as the court's other ink-edged fire.
+      col = mix(col, ink, max(max((1. - smoothstep(0., .05, fire)) * .85, smoothstep(.8, 1.1, hgt) * .7), uFall));
+      col *= .86 + .14 * flick;
+      float a = min(1., .82 + fire) * view;
+      if (a < .02) discard;
+      gl_FragColor = vec4(col, a);
       return;
     }
-    float edge = 1. - smoothstep(0., .14, inside), core = smoothstep(.12, .4, inside);
-    vec3 ember = vec3(1., .78, .3), scarlet = vec3(.86, .12, .05), ink = vec3(.06, .05, .05);
-    vec3 col = mix(scarlet, ember, core * (1. - smoothstep(0., tall, y)));
-    col = mix(col, ink, max(max(edge * .9, smoothstep(.7, 1., y / tall)), uFall));
-    float a = .96 * view;
+    // Between and above the tongues: soot darkening the foot, a flickering glow cast on the wall, heat shimmer over
+    // the flames, embers drifting up; once released, the fire goes up as ink smoke.
+    float soot = (1. - smoothstep(0., 1.1, y)) * .5 * rise;
+    float glow = (1. - smoothstep(0., 2.8, y)) * .3 * rise * flick;
+    float above = y - tall;
+    float shim = smoothstep(.64, .72, n2(vec2(vU * 2.6 + .25 * sin(y * 3.5 - t * 5.), y * 1.2 - t * 2.8)))
+      * smoothstep(0., 1., above) * (1. - smoothstep(1.5, 3.5, above)) * .14 * rise;
+    vec2 ec = vec2(vU * 1.4, (y - t * 1.3) * 1.1), ci = floor(ec);
+    float eh = h1(ci);
+    vec2 ed = fract(ec) - .5 - vec2(.35 * (h1(ci + 3.1) - .5) + .12 * sin(t * 2. + eh * 6.), .35 * (h1(ci + 7.3) - .5));
+    float spark = eh > .8 ? (1. - smoothstep(.04, .09, length(ed))) * (1. - smoothstep(0., tall * 1.5 + 1.5, y)) * rise : 0.;
+    float smoke = uRise * uFall * (1. - uFall) * 4.;
+    float puff = smoothstep(.5, .78, fbm(vec2(vU * .3, y * .22 - t * 1.6))) * smoke * .55 * (1. - smoothstep(0., vH, y));
+    vec3 col = ink; float a = soot;
+    col = mix(col, vec3(.95, .45, .12), glow / max(a + glow, 1e-3)); a += glow * (1. - a);
+    col = mix(col, vec3(1., .9, .72), shim / max(a + shim, 1e-3)); a += shim * (1. - a);
+    col = mix(col, vec3(1., .78, .3), spark); a = max(a, spark * .95);
+    col = mix(col, vec3(.12, .1, .1), puff / max(a + puff, 1e-3)); a += puff * (1. - a);
+    a *= view;
     if (a < .02) discard;
     gl_FragColor = vec4(col, a);
   }`;
