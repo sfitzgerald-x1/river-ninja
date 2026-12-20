@@ -944,10 +944,8 @@ export interface FireZoneView {
    *  footprint as one; it cannot deal damage. `duration` includes the warning. Omitted: no zone-wide delay (any existing
    *  per-body grace still applies). */
   dangerStart?: number;
-  /** Low fire: metres above THE SURFACE THE FIRE LIES ON up to which the lit zone hurts a body's FEET: the terrain under
-   *  each point of the footprint, or, for a zone lying on a solid top (its `pos.y` more than 0.3 m above the terrain at
-   *  its centre: a meteor's burn), that top's plane `pos.y`. Feet carried higher (a jump) clear it; a body standing on a
-   *  platform over ground fire is not burned. Draw it no taller. Omitted: the existing vertical damage rules apply. */
+  /** Low fire: metres above the TERRAIN under each point of the footprint up to which the lit zone hurts a body's FEET;
+   *  feet carried higher (a jump) clear it. Draw it no taller. Omitted: the existing vertical damage rules apply. */
   hurtHeight?: number;
 }
 
@@ -1075,8 +1073,8 @@ export interface GameEvents {
      *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
     dangerStart?: number;
     /** Low fire (fireLine / fireRing): metres above the TERRAIN under each point up to which the lit shape hurts a body's
-     *  FEET; feet carried higher (a jump) clear it, and a body standing on a platform over it is not burned. Such a shape
-     *  lies on the terrain under each point, never at its target's feet; draw it no taller. Omitted: the existing vertical damage rules apply (the meteor's raised-top blast
+     *  FEET; feet carried higher (a jump) clear it. Such a shape lies on the terrain under each point, never at its
+     *  target's feet; draw it no taller. Omitted: the existing vertical damage rules apply (the meteor's raised-top blast
      *  keeps its own rule above). */
     hurtHeight?: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
@@ -1173,8 +1171,7 @@ export interface GameEvents {
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
     /** As FireZoneView.dangerStart / hurtHeight: seconds after this event before the zone can hurt (warning until then;
-     *  `duration` includes it), and low fire's hurt height above the surface it lies on (the terrain, or a solid top for
-     *  a zone more than 0.3 m above the terrain at its centre). Omitted: existing behaviour. */
+     *  `duration` includes it), and low fire's hurt height above the terrain. Omitted: existing behaviour. */
     dangerStart?: number;
     hurtHeight?: number };
   /** A fire zone is removed (expired, quenched by water, arena reset). */
