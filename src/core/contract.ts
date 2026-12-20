@@ -425,6 +425,16 @@ export interface Level {
    *  so a wrong tag can cost frames but never opens a route. Absent = one piece. */
   chunks?: LevelChunk[];
   terrain: TerrainData;
+  /** Optional DRAW-ONLY ground beyond the playable area (a far ridge that hides the level's edge). Each is a heightfield
+   *  in the same shape as `terrain` (its own origin, cell size and paint). Its XZ INTERIOR lies outside both `bounds` and
+   *  `terrain`'s own footprint (which may extend past `bounds`); its edge may touch `terrain`'s mesh edge. Where they touch,
+   *  the two RENDERED surfaces must agree along the whole shared segment (no crack, no step): either the edge vertices
+   *  align one for one, or the producer stitches them (e.g. `terrain`'s edge heights linear between the far tile's
+   *  coarser vertices), verified along the segment, not only at shared samples. The ground renderer draws it like
+   *  `terrain`. Physics, AI,
+   *  scatter, zones, water, chunks, budgets' collider counts and every gameplay validator ignore it: nothing can stand on
+   *  it, and it never moves a solid or a random draw of the level it surrounds. Absent = none. */
+  farTerrain?: TerrainData[];
   solids: Solid[];
   zones: Zone[];
   rivers: River[];
@@ -914,6 +924,10 @@ export interface RunView {
   /** Seconds since runStart (simulation clock). */
   time: number;
   kills: number;
+  /** The run's UNIQUE kills: spawn ids counted once each (a respawned enemy re-killed and runtime actors never count).
+   *  Kill-earned heart pips are earned on this count (see GameEvents.maxHealthUp); the HUD's progress reads it. `kills`
+   *  above is the score, which carries streak weights. */
+  uniqueKills?: number;
   /** Deaths so far this run. */
   deaths?: number;
   /** Bosses defeated so far (0..4); the next boss is BOSS_ORDER[bosses]. */
@@ -923,7 +937,9 @@ export interface RunView {
   result?: RunResult;
   /** undefined while running; null when finished but unranked (death, or slower than the top entries); else 1-based. */
   rank?: number | null;
-  /** Stored leaderboard: DESCOPED for now (user) — the game leaves it absent. */
+  /** On the end screen: this browser's local leaderboard for this level + seed (completed full clears only, best first:
+   *  the clear time, then fewer deaths, then more kills; at most 10), this run included when it placed (`rank`). Absent
+   *  for a practice start or before the run ends. The HUD draws it with its time, kills and deaths columns. */
   leaderboard?: readonly RunResult[];
   /** On the end screen: an X (Twitter) post intent with this run's score and a link to the game. The game shows a
    *  "Share on X" link that opens it; the HUD may also draw the score card it describes. */
