@@ -2291,8 +2291,11 @@ export class InkVfx implements VfxSystem {
     for (const w of this.warnings) {
       if (!w.remaining) continue;
       const caster = this.actor(w.owner);
-      if (caster && caster.hp <= 0) w.remaining = 0;
-      else w.draw(time, simDt, this.camera, this.stamps);
+      if (caster && caster.hp <= 0) { w.remaining = 0; continue; }
+      // A warning whose cast was broken in its windup (she staggers, falls or flinches out of it) never lights: it fades
+      // out, harmless. (A clean release turns her to 'cast'.)
+      if (caster && w.warningAt(time) && (caster.anim === 'stagger' || caster.anim === 'fall' || caster.anim === 'hurt')) w.drop(time);
+      w.draw(time, simDt, this.camera, this.stamps);
     }
     // Her meteors: the mark and the dragon's dive through the warning; at the blast, embers and a shake once, then the
     // impact; then the burning top is an ordinary fire zone.

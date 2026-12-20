@@ -21,6 +21,8 @@ const wob = (k: number, time: number) => 0.5 + 0.5 * Math.sin(hash(k) * 6.2832 +
 const ease = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
 /** How far a drawn edge may reach past the true damage edge (never inside it): the outline is ragged within this. */
 export const FIRE_EDGE_SLACK = 0.3;
+/** Seconds a dropped warning (its cast broken in its windup: it never lights) takes to fade out, harmless. */
+export const WARN_FADE = 0.3;
 /** How far past its published half-width her fire is drawn. None: the drawn band IS the published one (± halfWidth);
  *  the mechanics' extra 0.3 m is a body's radius — a body touching the drawn band is hit (the Lead's ruling). Nothing
  *  lit lies outside it. */
@@ -58,6 +60,8 @@ export class FireTell {
   /** A tell with a warning phase (`dangerStart`): until `warnUntil` (sim time; legacy: `warnLeft` s) it cannot hurt and
    *  is drawn as a warning; then lit. `hurtHeight`: how high it hurts (low fire is drawn no taller). */
   private armed = false; private warnFor = 0; private warnUntil = -Infinity; private warnLeft = 0; private hurtHeight = Infinity;
+  /** A warning whose cast was broken (it will never light): it fades out, harmless, over WARN_FADE s from `dropAt`. */
+  private dropAt = NaN; private fade = 1;
   // The outline's irregularity, fixed per cast (hashed from its place): per edge, how far its ink reaches past the true
   // edge (out, and a ring's in), how wide its scarlet wash runs each side, and whether a blot sits on it.
   private padOut = new Float32Array(maxEdges); private padIn = new Float32Array(maxEdges);
@@ -203,6 +207,7 @@ export class FireTell {
     this.owner = e.ownerId; this.remaining = this.duration = e.duration - ds;
     this.endTime = e.startTime === undefined ? undefined : e.startTime + e.duration;
     this.warnUntil = e.startTime === undefined ? -Infinity : e.startTime + ds; this.warnLeft = e.startTime === undefined ? ds : 0;
+    this.dropAt = NaN;
   }
 
   /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
@@ -277,7 +282,23 @@ export class FireTell {
     for (let i = 0; i < this.edges; i++) this.quench[i] = this.deep[i] && this.deep[(i + 1) % this.edges] ? 1 : 0;
   }
 
+  /** Whether it is still a warning at `time` (it cannot hurt yet). */
+  warningAt(time: number) {
+    return this.remaining > 0 && (this.dropAt === this.dropAt || (this.endTime === undefined ? this.warnLeft > 0 : time < this.warnUntil));
+  }
+  /** Its cast was broken in its windup: it never lights; its warning fades out, harmless (no flash). */
+  drop(time: number) {
+    if (this.dropAt === this.dropAt || !this.warningAt(time)) return;
+    this.dropAt = time; this.warnUntil = Infinity; this.warnLeft = Infinity;
+  }
+
   draw(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) {
+    if (this.dropAt === this.dropAt) {
+      // Dropped: the warning, fading, never lit.
+      const fade = 1 - (time - this.dropAt) / WARN_FADE;
+      if (!(fade > 0)) { this.remaining = 0; return; }
+      this.fade = fade;
+    } else this.fade = 1;
     // Casts can arrive on any tick between renders. Only legacy events need
     // the old render-to-render simulation delta.
     let warnLeft: number;
@@ -372,14 +393,14 @@ export class FireTell {
         if (warning) {
           // About to burn here: the exact ground it will hurt in oxblood ink, its true edges as thin lines brightening and
           // pulsing faster toward the moment it can. No orange, no flames: nothing here burns yet.
-          const pulse = 0.72 + 0.28 * Math.sin(time * (7 + 18 * warnK)), lw = 0.12 + 0.08 * warnK, la = (0.6 + 0.4 * warnK) * pulse;
+          const pulse = 0.72 + 0.28 * Math.sin(time * (7 + 18 * warnK)), lw = 0.12 + 0.08 * warnK, la = (0.6 + 0.4 * warnK) * pulse * this.fade;
           if (band) {
-            this.bandStamp(stamps, span, Math.min(hb + 0.04, room - roomSag), hb + 0.04, warnInk, 0.55 + 0.3 * warnK, 0);
+            this.bandStamp(stamps, span, Math.min(hb + 0.04, room - roomSag), hb + 0.04, warnInk, (0.55 + 0.3 * warnK) * this.fade, 0);
             const outer = Math.min(hb, room - roomSag) - lw / 2;
             if (outer > 0) this.lineAt(stamps, span, outer, lw, heat, la);
             this.lineAt(stamps, span, -(hb - lw / 2), lw, heat, la);
           } else {
-            this.bandStamp(stamps, span, 0.16, 0.2, warnInk, 0.55 + 0.3 * warnK, 0);
+            this.bandStamp(stamps, span, 0.16, 0.2, warnInk, (0.55 + 0.3 * warnK) * this.fade, 0);
             this.lineAt(stamps, span, 0, lw, heat, la);
           }
           continue;
@@ -459,7 +480,7 @@ export class FireTell {
     // A lane's seep fills it as its warning builds (an armed lane: over its warning phase; lit, it is the fire's).
     if (!this.diameter) {
       if (!this.armed) this.seep(t, flash, stamps);
-      else if (warning) this.seep(warnK, Math.max(0, warnK * 5 - 4), stamps);
+      else if (warning) this.seep(warnK, this.dropAt === this.dropAt ? 0 : Math.max(0, warnK * 5 - 4), stamps);
     }
     // Flame tongues standing on the rim at uneven spacing and heights (short licks, a few tall ones), ink-edged and
     // leaning along the ring; a lane's only once it is lit (its warning is the bands alone); none over water.
@@ -629,7 +650,7 @@ export class FireTell {
     const fill = ease(t * 1.05), depth = 0.96 * this.laneHalf * Math.max(0.12, fill);
     // Oxblood ink seeping in (a warning is never orange: orange means it burns), flaring gold just before it lights.
     this.tint.copy(warnRed).lerp(red, 0.3 * fill).lerp(heat, flash * 0.7);
-    const alpha = (this.armed ? 0.3 + 0.35 * fill : 0.12 + 0.3 * fill) + 0.22 * flash, dx = this.lineDir.x, dz = this.lineDir.z;
+    const alpha = ((this.armed ? 0.3 + 0.35 * fill : 0.12 + 0.3 * fill) + 0.22 * flash) * this.fade, dx = this.lineDir.x, dz = this.lineDir.z;
     this.clipStart = 0; this.clipSpan = 0;
     const sides = this.seepSides, seg = this.lineLength / sides;
     for (let sIdx = 0; sIdx < 2; sIdx++) for (let k = 0; k < sides; k++) {

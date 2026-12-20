@@ -725,6 +725,33 @@ describe('arena signals', () => {
 });
 
 describe('four-boss signals', () => {
+  it('her ring broken out of its windup never lights: its warning fades out, harmless (no fire colours, no flash)', () => {
+    const run = (broken: boolean) => {
+      const { bus, vfx, stamps } = harness();
+      const her = windup('shogun'); her.id = 2; her.boss = 'dragonEmpress'; her.anim = 'levitate'; her.pos = v3(0, 0, -12);
+      const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721'), c = new T.Color();
+      const warm = () => {
+        let n = 0;
+        for (let i = 0; i < stamps.count; i++) {
+          c.fromBufferAttribute(stamps.instanceColor!, i);
+          const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+          if (k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05) n++;
+        }
+        return n;
+      };
+      vfx.update(0, [her], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', a: v3(0, 0, -6), radius: 8, halfWidth: 0.8, duration: 2.3, startTime: 0, dangerStart: 0.7, hurtHeight: 0.6 });
+      vfx.update(0.3, [her], 0.3);
+      expect(stamps.count).toBeGreaterThan(20); expect(warm()).toBe(0); // its warning
+      if (broken) her.anim = 'stagger';
+      vfx.update(0.1, [her], 0.4);
+      vfx.update(0.35, [her], 0.75); // past its dangerStart
+      return { warm: warm(), count: stamps.count };
+    };
+    expect(run(false).warm).toBeGreaterThan(20); // a clean cast lights
+    const dropped = run(true);
+    expect(dropped.warm).toBe(0); expect(dropped.count).toBe(0); // broken: faded out, never lit
+  });
   it('a patch with a grace is drawn catching (no flames), then burning no taller than it hurts, then a harmless grey scorch', () => {
     const { bus, vfx, stamps, ribbons, scene } = harness();
     const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
