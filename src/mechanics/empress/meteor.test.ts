@@ -300,3 +300,47 @@ describe('THE METEOR on a 3 m dais-like top (a fixture: her real dais is coming 
     expect(hits.some((h) => h.by === w.empress.id && Math.abs(h.t - impact) < 0.05)).toBe(true);
   });
 });
+
+describe("THE METEOR's knock: a shove off the top and a small hop, never a launch", () => {
+  for (const [name, x, z, y, wall] of [
+    ...TOPS.map((t) => [t.name, mid(t).x, mid(t).z, t.y, false] as const),
+    ['her west wall top', -36.75, 232, 33.0, true] as const,
+  ])
+    it(`${name}: struck standing — apex ≤ the top + 1.0 m; lands on her floor inside her walls within ≈ 4 m of the top's edge, in no solid, in no fire wall`, { timeout: 120_000 }, () => {
+      const { w, E, tells } = wall ? rig(-33.5, 232) : rig(x, z, y);
+      if (wall) {
+        w.run(0.2);
+        Object.assign(w.player.pos, { x, y, z });
+        w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+        (E as unknown as { prevPlayerPos: unknown }).prevPlayerPos = { ...w.player.pos };
+      }
+      for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
+      if (Math.abs(w.player.pos.y - y) > 0.1) return; // (he could not stand there: nothing to strike)
+      expect(tells.length).toBe(1);
+      const impact = tells[0].startTime + tells[0].duration;
+      while (w.sim.time < impact - 1e-6) w.step(scriptedInput([], [], [], 0));
+      let apex = -Infinity;
+      let landed: { x: number; y: number; z: number } | null = null;
+      for (let i = 0; i < 60 * 3 && !landed; i++) {
+        w.step(scriptedInput([], [], [], 0));
+        apex = Math.max(apex, w.player.pos.y);
+        // landed: on the ground (supported at his feet), well below the top — not clinging to a face on the way down
+        const g = w.sim.physics.groundHeight(w.player.pos.x, w.player.pos.z, w.player.pos.y + 0.1).y;
+        if (i > 3 && w.player.pos.y < y - 1 && Math.abs(w.player.pos.y - g) < 0.12 && Math.abs(w.player.vel.y) < 1e-3) landed = { ...w.player.pos };
+      }
+      expect(apex, 'apex over the top').toBeLessThanOrEqual(y + 1.0);
+      expect(landed, 'landed on her floor').not.toBeNull();
+      const L = landed!;
+      const c = E.court;
+      const walls = { x0: c.min.x - 1.5, z0: c.min.z - 1.5, x1: c.max.x + 1.5, z1: c.max.z + 1.5 };
+      expect(L.x >= walls.x0 && L.x <= walls.x1 && L.z >= walls.z0 && L.z <= walls.z1, `inside her walls (${L.x.toFixed(2)}, ${L.z.toFixed(2)})`).toBe(true);
+      expect(w.sim.physics.isFree({ min: { x: L.x - 0.3, y: L.y + 0.05, z: L.z - 0.3 }, max: { x: L.x + 0.3, y: L.y + 1.7, z: L.z + 0.3 } }), 'in no solid').toBe(true);
+      const fort = w.level.forts.find((f) => f.bossSpawnId === E.id)!;
+      for (const b of fort.wards ?? []) expect(L.x >= b.min.x && L.x <= b.max.x && L.z >= b.min.z && L.z <= b.max.z, 'in no fire wall').toBe(false);
+      const t = tells[0].box;
+      const dEdge = Math.max(t.min.x - L.x, L.x - t.max.x, t.min.z - L.z, L.z - t.max.z, 0);
+      console.log(`[meteor] knock from ${name}: apex +${(apex - y).toFixed(2)} m, landed (${L.x.toFixed(2)}, ${L.y.toFixed(2)}, ${L.z.toFixed(2)}), ${dEdge.toFixed(2)} m beyond the top's edge`);
+      expect(dEdge).toBeLessThanOrEqual(4.5);
+    });
+});
+
