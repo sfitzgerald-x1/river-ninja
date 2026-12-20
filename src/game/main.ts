@@ -713,7 +713,8 @@ const loop = new Loop({
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
     if (runEnded) endClock.tick(frameDt);
-    const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling;
+    // hidden while a boss bar is up: on desktop windows under ~1070 px its left end reaches the cue's corner (VFX)
+    const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && !hv.boss;
     if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
     const showMoreGames = paused && !runEnded;
     if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
