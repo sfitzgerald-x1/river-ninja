@@ -1,0 +1,36 @@
+import { it } from 'vitest';
+// @ts-expect-error (scratch: node fs)
+import { writeFileSync } from 'node:fs';
+import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
+import { LEG4_JOURNEY } from '../relief';
+import { LEG4_ROAD } from '../relief.draft';
+import { LEG4 } from './leg4';
+it('dump leg 4', { timeout: 900000 }, () => {
+  const L = buildJourney(1);
+  const P = JOURNEY_PARTS.get(L)!;
+  const s4 = P.legs[2];
+  const Z0 = 500, Z1 = 1000;
+  const t = L.terrain;
+  const inZ = (a: number, b: number) => b >= Z0 && a <= Z1;
+  const out = {
+    bounds: L.bounds,
+    terrain: { originX: t.originX, originZ: t.originZ, cellSize: t.cellSize, cols: t.cols, rows: t.rows, heights: t.heights.map((h) => +h.toFixed(2)), paint: t.paint ?? null },
+    paths: (L.paths ?? []).filter((p) => p.points.some((q) => q.z >= Z0)).map((p) => ({ id: p.id, leg: p.leg, w: p.width, s: p.surface, main: !!p.main, pts: p.points.map((q) => [q.x, q.y, q.z]) })),
+    solids: L.solids.filter((q) => inZ(q.box.min.z, q.box.max.z)).map((q) => ({ id: q.id, tag: q.tag ?? '', m: q.material, leg: q.leg ?? 0, b: [q.box.min.x, q.box.min.y, q.box.min.z, q.box.max.x, q.box.max.y, q.box.max.z] })),
+    zones: L.zones.filter((z) => inZ(z.box.min.z, z.box.max.z)).map((z) => ({ kind: z.kind, tag: z.tag ?? '', b: [z.box.min.x, z.box.min.z, z.box.max.x, z.box.max.z] })),
+    rivers: (L.rivers ?? []).map((r) => r).filter((r: any) => JSON.stringify(r).length < 200000),
+    checkpoints: L.checkpoints.map((c) => ({ id: c.id, name: c.name ?? '', shrine: !!c.shrine, x: c.pos.x, y: c.pos.y, z: c.pos.z, leg: c.leg ?? 0 })),
+    enemies: L.spawns.enemies.map((e) => ({ id: e.id, cls: e.class ?? e.kind, kind: e.kind, boss: (e as any).boss ?? null, x: e.pos.x, y: e.pos.y, z: e.pos.z, g: e.groupId ?? -1, leg: e.leg ?? 0 })),
+    forts: L.forts.map((f) => ({ id: f.id, bounds: f.bounds, seal: (f as any).seal?.map((s: any) => s.box ?? s) ?? null, gate: (f as any).gate ?? null })),
+    sections: (L.sections ?? []).map((s: any) => ({ id: s.id, x: s.pos?.x ?? s.at?.x, z: s.pos?.z ?? s.at?.z, skip: s.skip })),
+    routes: s4.routes.map((r: any) => ({ kind: r.kind, name: r.name ?? '', pts: (r.moves ?? r.points ?? []).map((m: any) => [m.at?.x ?? m.x, m.at?.y ?? m.y, m.at?.z ?? m.z, m.move ?? '']), start: r.start, end: r.end })),
+    road: s4.checks.road.map((q: any) => [q.x, q.y, q.z]),
+    squads: s4.squads.map((q) => ({ key: q.key, members: q.members.map((m) => ({ cls: m.class ?? m.kind, x: m.pos.x, y: m.pos.y, z: m.pos.z })) })),
+    groups: s4.applied?.groups ?? {},
+    J: LEG4_JOURNEY,
+    LEG4: LEG4,
+    road4: LEG4_ROAD.map((p) => ({ id: p.id, w: p.width, stairs: !!p.stairs, pts: p.points })),
+    gorgeChecks: s4.checks.gorge ?? null,
+  };
+  writeFileSync((globalThis as any).process.env.DUMP_OUT, JSON.stringify(out));
+});
