@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
+import { ARCHER_AI } from '../../mechanics/archer/archer';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { longForm } from './mode';
@@ -30,6 +31,14 @@ const EXEMPT: Record<string, Record<number, number>> = {
 /** NAMED PENDING EXCEPTIONS — PENDING THE MECHANICS LEAD's RULING (exempt by name or regrouped; not this branch's to fix), each
  *  pinned per seed at today's seen points: group 4's terrace archers 124 / 125 over group 3's bandits 121–123 (awaiting the
  *  enemies coder's row on groups 3 + 4 as one encounter). */
+/** NAMED EXCEPTIONS of a third kind — SEEN, NEVER DRAWN AT: `ARCHER_AI.noDraw` rule (2) (#423: a non-fort archer does not
+ *  draw at a target on another group's ambush ground — that group's trigger ± (radius + `ambushMargin`), 3 + `ambushMargin`
+ *  vertically). The lead's ruling: K2's archer 2101 stays at its own post on the storehouse ridge and sees K3's ground; the
+ *  level's rule is enforced by the archer's AI there. Pinned per seed at its seen points (RANGE + POST_RADIUS), AND every
+ *  sampled point of that group's trigger disc and fight square must lie INSIDE its no-draw zone (asserted below). */
+const NODRAW: Record<string, Record<number, number>> = {
+  '2101→232': { 1: 217, 2: 217, 3: 217 },
+};
 const PENDING: Record<string, Record<number, number>> = {
   '124→3': { 1: 91, 2: 91, 3: 91 },
   '125→3': { 1: 84, 2: 84, 3: 84 },
@@ -39,7 +48,7 @@ const PENDING: Record<string, Record<number, number>> = {
  *  RANGE of the point it shoots from (so a point up to RANGE + POST_RADIUS from its post can count: the reviewer's fix).
  *  A group's ground: its declared fight squares; EVERY distinct ambush trigger disc it carries (identical triggers counted
  *  once); or, a group with neither, the ground round its posts. Returns `archer→group` → seen points. */
-function fieldPairs(L: Level, parts = JOURNEY_PARTS.get(L)): Map<string, number> {
+function fieldPairs(L: Level, parts = JOURNEY_PARTS.get(L)): Map<string, number> & { grounds?: Map<number, { name: string; pts: { x: number; z: number }[] }[]> } {
   const ph = new PhysicsWorld(L);
   const g = (x: number, z: number) => ph.groundHeight(x, z).y;
   const P = parts;
@@ -60,7 +69,8 @@ function fieldPairs(L: Level, parts = JOURNEY_PARTS.get(L)): Map<string, number>
     add(e.groupId, `group ${e.groupId}'s trigger at (${t.at.x.toFixed(1)}, ${t.at.z.toFixed(1)})`, pts);
   }
   for (const e of L.spawns.enemies) if (!grounds.has(e.groupId) || (grounds.get(e.groupId) ?? []).every((q) => q.name.startsWith('posts'))) add(e.groupId, `posts of group ${e.groupId}`, square(e.pos.x, e.pos.z, 3));
-  const pairs = new Map<string, number>();
+  const pairs: Map<string, number> & { grounds?: typeof grounds } = new Map<string, number>();
+  pairs.grounds = grounds;
   for (const A of L.spawns.enemies.filter((e) => (e as { class?: string }).class === 'archer')) {
     const disc: { x: number; y: number; z: number }[] = [];
     for (let dx = -POST_RADIUS; dx <= POST_RADIUS; dx += 1.25) for (let dz = -POST_RADIUS; dz <= POST_RADIUS; dz += 1.25) {
@@ -89,9 +99,28 @@ describe('every archer on the journey: its field ends at its own group\'s ground
       const pairs = fieldPairs(L);
       const out: string[] = [];
       for (const [k, n] of pairs) {
-        const cap = (EXEMPT[k] ?? PENDING[k])?.[seed];
+        const cap = (EXEMPT[k] ?? NODRAW[k] ?? PENDING[k])?.[seed];
         if (cap === undefined) out.push(`archer ${k.replace('→', ' sees group ')}'s ground: ${n} points within ${RANGE} m`);
         else if (n > cap) out.push(`archer ${k.replace('→', ' sees group ')}'s ground: ${n} points, over its pin ${cap}`);
+      }
+      // the NO-DRAW kind: every point of the other group's trigger disc and fight square inside that group's no-draw zone
+      const N = ARCHER_AI.noDraw;
+      const ph = new PhysicsWorld(L);
+      for (const k of Object.keys(NODRAW)) {
+        const gid = Number(k.split('→')[1]);
+        const trigs = L.spawns.enemies.filter((e) => e.groupId === gid && e.ambush).map((e) => e.ambush!);
+        expect(trigs.length, `group ${gid} carries a trigger`).toBeGreaterThan(0);
+        let total = 0;
+        for (const G of pairs.grounds!.get(gid) ?? []) {
+          if (G.name.startsWith('posts')) continue;
+          for (const p of G.pts) {
+            total++;
+            const y = ph.groundHeight(p.x, p.z).y;
+            if (!trigs.some((t) => Math.hypot(p.x - t.at.x, p.z - t.at.z) <= t.radius + N.ambushMargin && Math.abs(y - t.at.y) <= 3 + N.ambushMargin))
+              out.push(`${k}: ${G.name} point (${p.x.toFixed(1)}, ${y.toFixed(1)}, ${p.z.toFixed(1)}) lies OUTSIDE the no-draw zone`);
+          }
+        }
+        console.log(`ARCHER FIELDS seed ${seed} no-draw ${k}: ${total} points of group ${gid}'s trigger disc and fight square checked against its zone`);
       }
       console.log(`ARCHER FIELDS seed ${seed} pairs: ${[...pairs].map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}`);
       console.log(`ARCHER FIELDS seed ${seed}: ${L.spawns.enemies.filter((e) => (e as { class?: string }).class === 'archer').length} archers; ${out.length} sightings of another group's ground${out.length ? '\n  ' + out.join('\n  ') : ''}`);
