@@ -1510,6 +1510,85 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
  *  fort's box and ward ring; (3) on the approach side of its activation zones: walkable from each zone WITHOUT entering
  *  any fort (the forts' boxes are walls to the walk). */
 export const SHRINE_OPEN = 3;
+/**
+ * NO VERTICAL FACE IN A STEEP BAND BESIDE A STAIR (the user's stuck spot at the pond stair's foot; the lead's rule): a
+ * solid standing beside a stair's tread run — in its outer metre or up to 0.6 m outside its edge — whose face stands
+ * proud (≥ 1 m) of terrain steeper than the walk limit within 0.5 m of it makes a V a sliding body lodges in. Every such
+ * face is reported with where it stands. Exempt: faces a `stair-foot-fill` abuts (the fill is the fix; the real-body
+ * test proves it), and solids under 1 m over the run's treads. Stairs are the tread runs (`temple-step`, ≥ 3 joined).
+ */
+export function stairWedgeProblems(level: Level): string[] {
+  const out: string[] = [];
+  const hf = new PhysicsWorld(level).terrain;
+  const treads = level.solids.filter((s) => s.tag === 'temple-step');
+  const fills = level.solids.filter((s) => s.tag === 'stair-foot-fill');
+  const used = new Set<number>();
+  for (const t0 of treads) {
+    if (used.has(t0.id)) continue;
+    const run = [t0];
+    used.add(t0.id);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const q of treads) if (!used.has(q.id) && run.some((r) => q.box.min.x <= r.box.max.x + 0.05 && q.box.max.x >= r.box.min.x - 0.05 && q.box.min.z <= r.box.max.z + 0.05 && q.box.max.z >= r.box.min.z - 0.05)) { run.push(q); used.add(q.id); grew = true; }
+    }
+    if (run.length < 3) continue;
+    const R = { x0: Math.min(...run.map((q) => q.box.min.x)), x1: Math.max(...run.map((q) => q.box.max.x)), z0: Math.min(...run.map((q) => q.box.min.z)), z1: Math.max(...run.map((q) => q.box.max.z)) };
+    const alongZ = R.z1 - R.z0 >= R.x1 - R.x0;
+    const low = Math.min(...run.map((q) => q.box.max.y));
+    for (const s of level.solids) {
+      if (s.tag === 'temple-step' || s.tag === 'stair-foot-fill' || s.box.max.y < low + 1) continue;
+      const b = s.box;
+      // (a solid a stair-foot-fill stands against is the fix — the real-body test proves that corner)
+      if (fills.some((f) => f.box.min.x <= b.max.x + 0.05 && f.box.max.x >= b.min.x - 0.05 && f.box.min.z <= b.max.z + 0.05 && f.box.max.z >= b.min.z - 0.05)) continue;
+      // beside the run: overlapping its length (± 1 m), within its outer metre or 0.6 m outside an edge
+      const [a0, a1, A0, A1] = alongZ ? [b.min.z, b.max.z, R.z0, R.z1] : [b.min.x, b.max.x, R.x0, R.x1];
+      const [c0, c1, E0, E1] = alongZ ? [b.min.x, b.max.x, R.x0, R.x1] : [b.min.z, b.max.z, R.z0, R.z1];
+      if (a1 < A0 + 0.05 || a0 > A1 - 0.05) continue; // (overlapping the run's length: not a rock face past its ends)
+      const nearLow = c1 > E0 - 0.6 && c0 < E0 + 1;
+      const nearHigh = c0 < E1 + 0.6 && c1 > E1 - 1;
+      if (!nearLow && !nearHigh) continue;
+      // each face (the four sides): its EXPOSED part — outside it no other solid (a tread, a post, a fill) within 0.1 m —
+      // at least a body wide (0.75 m); the face reaching down to the ground there; the terrain within 0.5 m outside it
+      // steeper than the walk limit AND FALLING TOWARD the face (a body slides into it): the V
+      for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
+        const fx = dx < 0 ? b.min.x : dx > 0 ? b.max.x : 0, fz = dz < 0 ? b.min.z : dz > 0 ? b.max.z : 0;
+        const span = dx ? [b.min.z, b.max.z] : [b.min.x, b.max.x];
+        const coveredAt = (u: number) => {
+          const x = dx ? fx + dx * 0.1 : u, z = dz ? fz + dz * 0.1 : u;
+          const g = hf.height(x, z);
+          return level.solids.some((o) => o.id !== s.id && x >= o.box.min.x && x <= o.box.max.x && z >= o.box.min.z && z <= o.box.max.z && o.box.max.y > g + 0.3 && o.box.min.y < b.max.y);
+        };
+        // (just past each end of the face, outside it: covered closes the opening there too)
+        let runLen = 0, best = 0, bestAt = 0, runFromCover = false, bestSlot = false, prevCovered = coveredAt(span[0] - 0.15);
+        for (let u = span[0] + 0.05; u <= span[1]; u += 0.1) {
+          const x = dx ? fx + dx * 0.1 : u, z = dz ? fz + dz * 0.1 : u;
+          const g = hf.height(x, z);
+          const covered = level.solids.some((o) => o.id !== s.id && x >= o.box.min.x && x <= o.box.max.x && z >= o.box.min.z && z <= o.box.max.z && o.box.max.y > g + 0.3 && o.box.min.y < b.max.y);
+          const grounded = b.min.y <= g + 0.5;
+          const x5 = dx ? fx + dx * 0.5 : u, z5 = dz ? fz + dz * 0.5 : u, x2 = dx ? fx + dx * 0.25 : u, z2 = dz ? fz + dz * 0.25 : u;
+          const steep = Math.max(hf.slopeDeg(x2, z2), hf.slopeDeg(x5, z5)) > MAX_WALK_SLOPE_DEG && hf.height(x5, z5) > hf.height(x2, z2) + 0.1 && b.max.y - g >= 1;
+          if (!covered && grounded && steep) {
+            if (runLen === 0) runFromCover = prevCovered;
+            runLen += 0.1;
+            if (runLen > best) { best = runLen; bestAt = u; bestSlot = false; }
+          } else {
+            // a run between two covered stretches narrower than a body is a SLOT nothing can lodge in
+            if (runLen > 0 && runLen === best && runFromCover && covered && runLen < 0.7) bestSlot = true;
+            runLen = 0;
+          }
+          prevCovered = covered;
+        }
+        if (runLen > 0 && runLen === best && runFromCover && coveredAt(span[1] + 0.15) && runLen < 0.7) bestSlot = true;
+        if (best > 0 && !bestSlot) {
+          const x = dx ? fx + dx * 0.25 : bestAt, z = dz ? fz + dz * 0.25 : bestAt;
+          out.push(`${s.tag ?? 'solid'} ${s.id} at (${x.toFixed(1)}, ${z.toFixed(1)}): a vertical face in a steep band (${hf.slopeDeg(x, z).toFixed(0)}°, falling toward it, ${best.toFixed(1)} m of face exposed) beside the stair (tread run ${run[0].id}) — a body sliding there lodges`);
+        }
+      }
+    }
+  }
+  return [...new Set(out.map((m) => m.replace(/ at \([^)]*\)/, '')))].map((k) => out.find((m) => m.replace(/ at \([^)]*\)/, '') === k)!);
+}
+
 export function shrineResumeProblems(level: Level): string[] {
   const out: string[] = [];
   const forts = level.forts ?? [];
@@ -1560,6 +1639,7 @@ function validateOn(level: Level, options: ValidateOptions & { order?: boolean; 
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
   out.push(...lineProblems(level, phys, VL), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain(VL)), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
   out.push(...shrineResumeProblems(level));
+  out.push(...stairWedgeProblems(level));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
