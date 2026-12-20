@@ -13,6 +13,7 @@ import { Danger } from './danger';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 import { RunInk, results } from './run';
 import { Rewards } from './rewards';
+import { Hearts, pipLayout } from './hearts';
 import { dye } from './crest';
 import { PowerCard } from './powercard';
 import { Portrait } from './portrait';
@@ -53,25 +54,28 @@ function emblem(c: Ctx, charge: number) {
   }
 }
 
-function vitality(c: Ctx, hp: number, flash: number, pair: number) {
+/** The health bar: `slots` pips (4–7, kill-earned past the first four) at pitch `w` (24 px up to five, narrower past it,
+ *  so a full row stays a small bar). `hp` is the filled fraction. */
+function vitality(c: Ctx, hp: number, flash: number, pair: number, slots = 5, w = 24) {
   c.save(); c.translate(53, 15); c.transform(1, -0.017, -0.31, 1, 0, 0);
-  for (let i = 0; i < 5; i++) {
+  const taper = 0.45 * 4 / Math.max(4, slots - 1), row = slots * w;
+  for (let i = 0; i < slots; i++) {
     c.fillStyle = P.ink; c.globalAlpha = 0.81;
-    c.fillRect(i * 24, -6, 23, 12 - 0.45 * i);
-    const remaining = clamp(hp * 5 - i, 0, 1);
+    c.fillRect(i * w, -6, w - 1, 12 - taper * i);
+    const remaining = clamp(hp * slots - i, 0, 1);
     if (!remaining) continue;
     c.globalAlpha = 1;
     c.fillStyle = P.scarfRed;
-    c.fillRect(i * 24 + 1, -5, 21 * remaining, 9 - 0.45 * i);
+    c.fillRect(i * w + 1, -5, (w - 3) * remaining, 9 - taper * i);
     c.globalAlpha = 0.51; c.fillStyle = P.enemyRedDark;
-    c.fillRect(i * 24 + 1, 1, remaining * 21, 2);
+    c.fillRect(i * w + 1, 1, remaining * (w - 3), 2);
   }
   // The empty sockets are visible immediately. Lift both lacquer chips in one
   // motion, then fan out beyond the bar, away from the ammunition row.
   if (pair > 0) {
     const t = 1 - pair, lift = Math.sin(Math.PI * t) * 15;
     for (let i = 0; i < 2; i++) {
-      const x = (Math.round(hp * 5) + i) * 24 + 12;
+      const x = (Math.round(hp * slots) + i) * w + w / 2;
       c.save(); c.translate(x, 0);
       c.globalAlpha = Math.min(1, 3 * pair);
       c.save(); c.rotate(-0.8); c.fillStyle = P.eyeWhite; c.fillRect(-8, -1, 16, 2); c.restore();
@@ -83,11 +87,11 @@ function vitality(c: Ctx, hp: number, flash: number, pair: number) {
     }
   }
   c.globalAlpha = 0.92; c.translate(-6, -5);
-  streak(c, 147, 2.9, P.ink, 195);
-  c.translate(0, 11); streak(c, 131, 2.45, P.ink, 211);
+  streak(c, row + 27, 2.9, P.ink, 195);
+  c.translate(0, 11); streak(c, row + 11, 2.45, P.ink, 211);
   c.translate(6, 0);
   if (flash > 0) {
-    c.globalAlpha = flash; c.fillStyle = P.eyeWhite; c.fillRect(0, -12, 119, 12);
+    c.globalAlpha = flash; c.fillStyle = P.eyeWhite; c.fillRect(0, -12, row - 1, 12);
   }
   c.restore();
 }
@@ -292,6 +296,8 @@ export class InkHud implements Hud {
   private crack = Infinity;
   private run = new RunInk();
   private rewards = new Rewards();
+  /** Kill-earned heart pips: the new pip's bloom, its line, and the stroke toward the next. */
+  readonly hearts = new Hearts();
   private cues: CueQueue;
   constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
   private off: (() => void)[] = [];
@@ -311,12 +317,13 @@ export class InkHud implements Hud {
    *  the bar and the effects end on the same tick, and a pause freezes both. */
   attach(bus: EventBus<GameEvents>, simTime?: () => number, renderTime?: () => number) {
     this.simTime = simTime; this.renderTime = renderTime;
-    this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear();
+    this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear(); this.hearts.clear();
     this.bossActor = -1; this.phaseTime = 0; this.beatTime = 0; this.clearFight();
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
       ...this.card.attach(bus),
+      ...this.hearts.attach(bus),
       bus.on('bossEngaged', e => {
         // A hold that ran out before this event (between renders) has ended first: it is not cancelled.
         this.settleEnd(this.now());
@@ -407,6 +414,7 @@ export class InkHud implements Hud {
     this.stage = stage;
     this.danger.update(dt, hud);
     this.rewards.update(dt, hud);
+    this.hearts.update(dt, hud.run?.uniqueKills);
     this.cues.update(dt, hud);
     if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
     this.card.update(dt, hud, this.run.announcing);
@@ -459,9 +467,13 @@ export class InkHud implements Hud {
     c.save(); c.translate(-51, 33); c.globalAlpha = 0.74;
     streak(c, 299, 54, P.paper, 64); c.restore();
     emblem(c, v.charge);
-    vitality(c, ratio(v.hp, v.maxHp), this.flash, this.pair);
-    // A heal: its whole pips brushed in, in the bar's own transform.
-    c.save(); c.translate(53, 15); c.transform(1, -0.017, -0.31, 1, 0, 0); this.rewards.drawHeal(c, ratio(v.hp, v.maxHp) * 5); c.restore();
+    const pips = pipLayout(v.maxHp);
+    vitality(c, ratio(v.hp, v.maxHp), this.flash, this.pair, pips.slots, pips.w);
+    // A heal: its whole pips brushed in; a kill-earned pip's bloom; the stroke toward the next — in the bar's own transform.
+    c.save(); c.translate(53, 15); c.transform(1, -0.017, -0.31, 1, 0, 0);
+    this.rewards.drawHeal(c, ratio(v.hp, v.maxHp) * pips.slots, pips.w);
+    this.hearts.drawBloom(c, pips.w); this.hearts.drawProgress(c, pips.slots, pips.w);
+    c.restore();
     c.fillStyle = P.ink;
     const step = Math.min(21, 118 / Math.max(1, v.shurikenMax));
     for (let i = 0; i < v.shurikenMax; i++) {
@@ -470,6 +482,8 @@ export class InkHud implements Hud {
     }
     c.globalAlpha = 1;
     if (v.hidden) stealth(c);
+    // A pip earned: its line, under the power dials (and their locked cue) — never over a boss card or a fire warning.
+    this.hearts.drawLine(c, 10, (v.hidden ? 121 : 83) + 78);
     c.restore();
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths, v.fireCharge);
     this.rewards.draw(c, width, Math.min(scale, (width - 34) / 362));

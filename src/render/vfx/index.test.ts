@@ -281,6 +281,24 @@ describe('combat variety', () => {
     vfx.update(0, [a], 0.05); expect(drops.count).toBe(n);
     bus.emit('hit', { ...hit, kind: 'swipe' }); vfx.update(0.01, [a], 0.06); expect(drops.count - n).toBe(23);
   });
+  it('a wisp tell (wispRise / wispStrike) takes no fire-tell slot: live fire-line warnings stay untouched, the pool full', () => {
+    const { bus, vfx } = harness();
+    type Slot = { remaining: number; owner: number; flatEnds: boolean; start(e: GameEvents['groundTell'], s?: undefined, flat?: boolean): void };
+    const pool = (vfx as unknown as { warnings: Slot[] }).warnings;
+    const line = (i: number) => ({ ownerId: 2 + i, kind: 'fireLine', a: point, b: v3(8, 0, -6 - i), halfWidth: 1.1, duration: 1 + i } as const);
+    for (let i = 0; i < pool.length; i++) bus.emit('groundTell', line(i));
+    // The slot a tell would be given (least time left) holds a Shogun master's flat-ended line.
+    const next = pool.reduce((m, w) => (w.remaining < m.remaining ? w : m));
+    next.start(line(next.owner - 2), undefined, true);
+    vfx.update(0.1, [], 0.1);
+    expect(next.flatEnds).toBe(true);
+    const state = () => pool.map(w => ({ remaining: w.remaining, owner: w.owner, flatEnds: w.flatEnds }));
+    const before = state();
+    expect(new Set(before.map(w => w.owner)).size).toBe(pool.length);
+    bus.emit('groundTell', { ownerId: 9, kind: 'wispRise', a: point, radius: 1.2, duration: 0.8 });
+    bus.emit('groundTell', { ownerId: 9, kind: 'wispStrike', a: point, radius: 2.2, halfAngleDeg: 40, yaw: 0, duration: 0.5 } as GameEvents['groundTell']);
+    expect(state()).toEqual(before);
+  });
   it('traces the complete fire lane on its slope, lights up, freezes and expires on simulation time', () => {
     const { bus, vfx, stamps } = harness(); const sample = vi.fn((x: number) => ({ y: x * 0.2, normal: up }));
     vfx.setGroundSampler(sample);
@@ -3333,5 +3351,37 @@ describe('a boss flapping at a doorway', () => {
     sim = 1 + DISENGAGE_HOLD + 0.05; // the deadline passes inside a step, with no render between
     bus.emit('bossEngaged', engage);
     vfx.update(0, [], sim); expect(stamps.count).toBe(0); // her old ring is gone, not kept by the late re-engage
+  });
+});
+
+describe('the door line\'s push (gateNudge)', () => {
+  const nudge = { fortId: 3, actorId: 1, dir: v3(0, 0, 1), minClear: 0.4 };
+  const brushes = (decals: T.InstancedMesh) => {
+    const params = decals.geometry.getAttribute('params'); let n = 0;
+    for (let i = 0; i < decals.count; i++) if (params.getY(i) === Stamp.Brush) n++;
+    return n;
+  };
+  it('in the game\'s order (emitted after sim.step advanced the clock: one tick ahead of the frame) it shows on every pushed frame', () => {
+    const { bus, vfx, scene } = harness();
+    let sim = 1; vfx.attach(bus, () => sim + 1 / 60); // main.ts's event clock: sim.time + stepDt, read after the step
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const him = runner('idle', 0); him.pos = v3(0, 0, -6);
+    vfx.update(0, [him], sim);
+    let shown = 0;
+    for (let k = 0; k < 13; k++) {
+      sim += 1 / 60; bus.emit('gateNudge', nudge); // gates.step() after the sim step
+      vfx.update(1 / 60, [him], sim);
+      if (brushes(decals) > 4) shown++;
+    }
+    expect(shown).toBe(13);
+  });
+  it('a death clears it: nothing waits to reappear after the respawn', () => {
+    const { bus, vfx } = harness();
+    const him = runner('idle', 0); him.pos = v3(0, 0, -6);
+    vfx.update(0, [him], 1);
+    bus.emit('gateNudge', nudge); vfx.update(1 / 60, [him], 1 + 1 / 60);
+    expect(vfx.gateNudge.active(1 + 1 / 60)).toBe(1);
+    bus.emit('playerDied', {} as GameEvents['playerDied']);
+    expect(vfx.gateNudge.active(1 + 1 / 60)).toBe(0);
   });
 });
