@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { sightAlpha, sightSelect, sightVertex } from '../ink/sight';
 import { riverGeometry } from './river';
+import { tributaryWash, type Junction } from './tributary';
 import { mouthWash, type confluence } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
@@ -253,6 +254,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             float shade=.91+visible*(.23*(grey-.5)+.21*lip-.69*(1.-smoothstep(.002,.035,join)));
             return vec3(.57,.57,.515)*shade;
           }
+        #endif
+        #ifdef DRAGON_COURT
+          uniform vec3 courtCentre;
+          uniform sampler2D courtSeal;
         #endif
         #ifdef GLADE
           uniform vec4 glade;
@@ -913,6 +918,48 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           }
           #endif
         }
+        #ifdef DRAGON_COURT
+          // No decal mesh: the lane, the pearl and the blocks under it all
+          // share the original heightfield's contact, ink grain and shadows.
+          vec3 hall=p-courtCentre;
+          vec2 extent=vec2(17.,15.)-abs(hall.xz);
+          if(min(extent.x,extent.y)>-.15 && abs(hall.y)<.24) {
+            vec2 stone=hall.xz/vec2(1.64,1.12);
+            stone.x+=.5*mod(floor(stone.y),2.);
+            vec2 edgeDist=.5-abs(fract(stone)-.5);
+            float joint=min(edgeDist.x*1.64,edgeDist.y*1.12);
+            float aa=min(.25,length(fwidth(hall.xz))*.4);
+            float ash=fract(52.982*fract(dot(floor(stone),vec2(.06711,.005837))));
+            float margin=min(extent.x,extent.y);
+            float band=max(abs(hall.x),abs(hall.z));
+            vec3 stoneInk=vec3(.414,.393,.353)*(.89+.17*ash);
+            if(margin<1.24 || (band>5.94 && band<6.5)) stoneInk*=vec3(.49,.57,.64);
+            float trim=min(abs(margin-1.19),abs(abs(band-6.22)-.2));
+            stoneInk=mix(stoneInk,vec3(.56,.391,.189),1.-smoothstep(.023,.043+aa,trim));
+            vec4 seal=texture2D(courtSeal,clamp(vec2(.5)+hall.xz*vec2(-1.,1.)/11.1,0.,1.));
+            stoneInk=mix(stoneInk,seal.rgb,.87*seal.a);
+            stoneInk*=.96+.33*grain+.16*(fine.g-.5)+.24*pool-.18*marks;
+            stoneInk*=1.-.54*(1.-smoothstep(.004,.034+aa,joint))*(1.-aa*4.);
+            stoneInk*=.45+.55*ground.r;
+            paperInk=mix(paperInk,stoneInk*(.62+.55*level),smoothstep(-.15,.11,margin));
+          }
+          // The pad turns up into two nearly vertical terrain cuts behind
+          // the keep. Dress those faces with staggered fitted rampart stone.
+          if(hall.z>10. && hall.z<34. && abs(hall.x)<49. && hall.y>-.3) {
+            float wall=smoothstep(.26,.72,1.-abs(plane.y))*smoothstep(10.,14.,hall.z)
+              *(1.-smoothstep(27.,34.,hall.z))*(1.-smoothstep(40.,49.,abs(hall.x)));
+            vec2 blocks=vec2((p.x+p.z)*.52,hall.y*.91)+.022*grain;
+            blocks.x+=.5*mod(floor(blocks.y),2.);
+            float ash=fract(52.982*fract(dot(floor(blocks),vec2(.06711,.005837))));
+            vec2 corner=abs(fract(blocks)-.5);
+            float cut=min(.5-max(corner.x,corner.y),.925-corner.x-corner.y);
+            float joint=smoothstep(.002,.043,cut);
+            vec3 rock=mix(vec3(.088,.11,.156),vec3(.325,.311,.276),ash);
+            rock*=.79+.22*level+.39*grain+.22*pool+.14*fract(blocks.y);
+            rock+=.081*smoothstep(.8,.99,fract(blocks.y));
+            paperInk=mix(paperInk,rock*(.18+.82*joint),wall);
+          }
+        #endif
         #ifdef FROST
           // Reserve paper in broken islands first. Keep normal, grain and
           // altitude independent: neither wind nor ink can snow below the line.
@@ -1112,10 +1159,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
 export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
-export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:ReturnType<typeof confluence>) {
+export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:ReturnType<typeof confluence>, join?:Junction) {
   const f=falls.find(drop=>receives(r,drop));
   const upper=falls.find(drop=>feeds(r,drop));
-  const geo=riverGeometry(r,f,upper);
+  const geo=riverGeometry(r,f,upper,join?.inlet);
   const site=toll?.river===r ? toll : undefined;
   const landing=site ? new T.Vector2(site.x,site.z) : null;
   const piles=site ? site.piers.map(({box:{min,max}})=>new T.Vector3((min.x+max.x)/2,(min.z+max.z)/2,(max.x-min.x)/2)) : [];
@@ -1145,9 +1192,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
-    defines:{MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
+    defines:{TRIBUTARY:!!join,MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
     uniforms: { ...mouth?.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
-      ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
+      jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
       contact:{value:hit ? new T.Vector4(hit.tangentX,hit.tangentZ,hit.radius,hit.along) : null},
       pool:{value:pool}, span:{value:hit?.width??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
@@ -1176,6 +1223,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       uniform bool inkPass;
       ${crestWash}
       ${mouthWash}
+      ${tributaryWash}
       #ifdef TOLL
         uniform vec2 landing;
         #if PILE_COUNT > 0
@@ -1295,7 +1343,13 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           col=mix(col,vec3(.045,.197,.23),.73*(1.-smoothstep(.7,2.6,radial)));
           col=mix(col,vec3(.96,.98,.92),clamp(foam*(.84+tooth)+.64*lace*(1.-smoothstep(.78,2.31,radial)),0.,1.));
         #endif
-        col*=shadowTint();
+        #ifdef TRIBUTARY
+          float weight=0.;
+          col=blendJet(col,p.xz-jet.xy,weight);
+          col*=mix(shadowTint(),vec3(1.),.85*weight);
+        #else
+          col*=shadowTint();
+        #endif
         #ifdef CREST
           vec2 deltaCap=p.xz-cap.xy;
           float rim=length(deltaCap)/cap.z;
@@ -1305,6 +1359,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           col=mix(col,crestWash(p.xz,lip,time,field),head);
         #endif
         float nib=1.;
+        #ifdef TRIBUTARY
+          nib*=1.-.95*weight;
+        #endif
         #ifdef MOUTH
           col=confluence(col,p.xz,false,nib);
         #endif

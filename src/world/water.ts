@@ -893,9 +893,14 @@ export function curtainFrame(f: Fall, rivers: readonly River[] = []): { along: (
 }
 /** Inside a fall's curtain footprint, past the lip's own column (where nothing may rise through the sheet). */
 export function inCurtain(falls: readonly Fall[], x: number, z: number, rivers: readonly River[] = []): boolean {
-  return falls.some((f) => {
-    return curtainFrame(f, rivers).inFoot(x, z);
-  });
+  return curtainTest(falls, rivers)(x, z);
+}
+
+/** `inCurtain` for many points against the same falls and rivers: every fall's frame (and its upper-water indices) built
+ *  ONCE — per call they were rebuilt for every fall at every point, most of the water phase's time. Same answers. */
+export function curtainTest(falls: readonly Fall[], rivers: readonly River[] = []): (x: number, z: number) => boolean {
+  const frames = falls.map((f) => curtainFrame(f, rivers));
+  return (x, z) => frames.some((c) => c.inFoot(x, z));
 }
 
 /**

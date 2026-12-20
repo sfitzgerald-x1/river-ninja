@@ -3,6 +3,8 @@
 // 23ac4930 and unchanged through #351 and #352 (56a2da86).
 // NO SOLIDS HASH HERE (the lead): today's solids are the structures coder's assembly, guarded id by id and box by box by
 // `arena4.test` and `identity.test` — a hash of them here broke at every landing that moved one (HEAD 1, the hall's beams).
+// RE-PINNED (rn/world-empress-floor, the user's instruction): the ONE change is the Dragon Empress's flow-0 reflecting
+// channel removed — its river record gone and its 0.4 m slot in her floor filled flush (32 terrain cells, ≤ 0.447 m).
 import { describe, expect, it } from 'vitest';
 import { buildAscent } from './ascent/build';
 
@@ -12,12 +14,12 @@ const fnv = (s: string) => {
   return h.toString(16);
 };
 const PIN: Record<number, { terrain: string; rivers: string }> = {
-  1: { terrain: 'a689485c', rivers: 'd4376313' },
-  2: { terrain: 'e1d7d5', rivers: 'd4376313' },
-  3: { terrain: '144dc4df', rivers: 'd4376313' },
-  7: { terrain: 'df35f31d', rivers: 'd4376313' },
+  1: { terrain: 'b6250403', rivers: 'd65ed172' },
+  2: { terrain: 'b13e7a6a', rivers: 'd65ed172' },
+  3: { terrain: '3f0ca856', rivers: 'd65ed172' },
+  7: { terrain: '239682b2', rivers: 'd65ed172' },
   // (seed 42 on `rn/terrain`: main's terrain + the lead's two ruled A3 line cells of 4b276393, (18, 144) and (28, 152), +0.2 m)
-  42: { terrain: '4f4954cc', rivers: 'd4376313' },
+  42: { terrain: '33a02563', rivers: 'd65ed172' },
 };
 
 describe("today's layout, as on main", () => {

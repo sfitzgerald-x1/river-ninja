@@ -93,12 +93,12 @@ describe("ARENA 2 — the Empress's court, relative to her pad", () => {
     expect(jf.dz).not.toBe(0); // (the journey really moves her court)
     for (const k of Object.keys(today) as (keyof typeof today)[]) expect(journey[k], k).toEqual(today[k]);
   });
-  it('the dais stands over the channel (relief channelOf her pad) on both layouts', () => {
+  it('the central lantern dais is GONE on both layouts (the user\'s instruction): no solid over the old channel\'s middle, none of her decks there', () => {
     for (const L of [ASCENT, ascentJourneyDraft()]) {
       const { b, frame } = buildOn(L);
       const ch = channelOf(frame.stop);
-      const dais = b.solids.filter((s) => s.box.min.x <= (ch.x0 + ch.x1) / 2 && s.box.max.x >= (ch.x0 + ch.x1) / 2 && s.box.min.z <= ch.z && s.box.max.z >= ch.z - 1.5);
-      expect(dais.length).toBeGreaterThan(0);
+      const dais = b.solids.filter((s) => s.box.min.x <= (ch.x0 + ch.x1) / 2 && s.box.max.x >= (ch.x0 + ch.x1) / 2 && s.box.min.z <= ch.z && s.box.max.z >= ch.z - 1.5 && (s.tag === 'platform' || s.tag === 'pillar'));
+      expect(dais).toEqual([]);
     }
   });
 });
@@ -191,7 +191,7 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
         for (let t = along ? s.min.x : s.min.z; t <= (along ? s.max.x : s.max.z) + 1e-6; t += 0.5) low = Math.min(low, along ? b.th(t, (s.min.z + s.max.z) / 2) : b.th((s.min.x + s.max.x) / 2, t));
         expect(s.min.y).toBeLessThanOrEqual(Math.min(low - 0.5, fort.courtyard.min.y + 0.5 - 3) + 1e-6);
       }
-      // THE EAST SLAB against the channel (relief channelOf her pad): its bottom is under the channel's bed − 0.5
+      // THE EAST SLAB: its bottom stays under where the channel's bed was − 0.5 (unchanged by its removal: floor − 3 is lower)
       const ch = channelOf(stop);
       const bed = stop.y - 0.05 - ch.depth;
       const east = W.filter((s) => s.min.x >= B.max.x - 1e-6);
@@ -210,7 +210,7 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
     return level;
   };
   for (const [seed, warded] of [[1, true], [2, true], [3, true], [1, false]] as [number, boolean][])
-    it(warded ? `the journey seed ${seed}: 30 tries at each side, off the decks, and 30 from the channel at its outflow — all end inside` : 'the rule bites: the same tries with NO ward get out', T, () => {
+    it(warded ? `the journey seed ${seed}: 30 tries at each side, off the decks, and 30 from the old channel's line — all end inside` : 'the rule bites: the same tries with NO ward get out', T, () => {
       const { pv, b, fort, stop } = built(ascentJourneyDraft(), seed);
       const level = solidLevel(pv, b, fort, warded);
       const B = fort.bounds;
@@ -251,7 +251,7 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
           n++;
           if (!inside(q)) out.push(`${sd.name} #${i} → (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
         }
-      // off the decks (the 4.2 m plinths and the 3 m dais), every way
+      // off the decks (the 4.2 m plinths), every way
       const decks = b.solids.filter((q) => q.box.max.y - floor > 2.5 && q.box.max.y - floor < 4.6 && inside({ x: (q.box.min.x + q.box.max.x) / 2, z: (q.box.min.z + q.box.max.z) / 2 }));
       for (const d of decks)
         for (let i = 0; i < 6; i++) {
@@ -260,8 +260,8 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
           const q = tryJump(c, dir, true, seed * 1000 + n++);
           if (!inside(q)) out.push(`deck ${d.id} #${i} → (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
         }
-      // THE CHANNEL AT ITS OUTFLOW: from the water, toward the open east side (z 18 … 30) — even tries swim (sprint, jump
-      // every 0.4 s) for 6 s; odd tries run along the water and long-jump at the ward (the water-run entry)
+      // FROM THE OLD CHANNEL's LINE (her channel is gone — the user's instruction; her floor is dry and flush there): toward
+      // the open east side (z 18 … 30) — even tries sprint and jump every 0.4 s for 6 s; odd tries long-jump at the ward
       const ch = channelOf(stop);
       let swims = 0;
       for (let i = 0; i < 30; i++) {
@@ -283,9 +283,9 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
           q = tryJump(from, d, false, seed * 1000 + n);
         }
         n++;
-        if (!inside(q)) out.push(`channel #${i} → (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
+        if (!inside(q)) out.push(`floor line #${i} → (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
       }
-      console.log(`ARENA2 ward proof (journey seed ${seed}${warded ? '' : ', NO WARD'}): ${n} tries (${sides.length} sides × 30 + ${decks.length} decks × 6 + 30 from the channel, ${swims} swims), ${out.length} left the bounds${out.length ? ': ' + out.slice(0, 6).join('; ') : ''}`);
+      console.log(`ARENA2 ward proof (journey seed ${seed}${warded ? '' : ', NO WARD'}): ${n} tries (${sides.length} sides × 30 + ${decks.length} decks × 6 + 30 from the old channel's line, ${swims} sprints), ${out.length} left the bounds${out.length ? ': ' + out.slice(0, 6).join('; ') : ''}`);
       if (warded) expect(out).toEqual([]);
       else expect(out.length).toBeGreaterThan(0);
     });
@@ -364,7 +364,8 @@ describe('ARENA 2 — the back gate is the only way on', () => {
 });
 
 // A PALACE, NOT A FORT (the user: "make it more of a palace like fort, since she is an empress"): World Art's agreed box
-// list — crowns on both gates, two corner towers outside the south corners, a two-course forecourt before the front gate.
+// list — crowns on both gates, two corner towers outside the south corners, a two-course forecourt before the front gate
+// (World Art's façade's rear towers are held: the lead's ruling).
 // Every top out of reach, nothing on her fight floor or in a ward, the road arriving at the floor's level.
 describe('ARENA 2 — the palace', () => {
   const T3 = { timeout: 600_000 };
@@ -376,10 +377,18 @@ describe('ARENA 2 — the palace', () => {
     const towers = level.solids.filter((s) => s.tag === 'palace-tower');
     const terrace = level.solids.filter((s) => s.tag === 'palace-terrace');
     // (the crowns: none while the launch filter is on — `PALACE_CROWNS` — two once they return)
-    expect([crowns.length, towers.length, terrace.length]).toEqual([PALACE_CROWNS ? 2 : 0, 2, 4]);
+    expect([crowns.length, towers.length, terrace.length]).toEqual([PALACE_CROWNS ? 2 : 0, 2, 4]); // (towers: the two front; the façade's rear towers are held — the lead's ruling)
     const C = fort.courtyard;
     const onFloor = (b: Box3) => b.min.x < C.max.x && b.max.x > C.min.x && b.min.z < C.max.z && b.max.z > C.min.z && b.min.y < y + 8;
     for (const s of [...crowns, ...towers, ...terrace]) expect(onFloor(s.box), `${s.tag} ${s.id} on her fight floor`).toBe(false);
+    // the TALL galleries (World Art's façade, the captain's ruling): four, their tops at floor + 15 or more — above the
+    // reach from her approach's highest ground (the yard's 37.2 m), so nobody stands on them; none on her fight floor
+    const galleries = level.solids.filter((s) => s.tag === 'palace-gallery');
+    expect(galleries.length).toBe(4);
+    for (const s of galleries) {
+      expect(s.box.max.y).toBeGreaterThanOrEqual(y + 15 - 1e-6);
+      expect(onFloor(s.box), `gallery ${s.id} on her fight floor`).toBe(false);
+    }
     for (const s of crowns) expect(s.box.min.y).toBeGreaterThanOrEqual(y + 12 - 1e-6);
     for (const s of towers) {
       expect(s.box.max.y).toBeGreaterThanOrEqual(y + 14 - 1e-6);

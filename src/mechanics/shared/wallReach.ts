@@ -82,7 +82,23 @@ export const WALL_RUN_MEASURED = {
  *   far one, no pilasters / returns / inside corners on the run line (sills are fine), no terrain faces.
  */
 export const WALL_RUN_DESIGN = {
-  required: { gorgeRunSpeed: 10, gorgeSprint: 12, kickAwaySame: 5.5, kickAwayDown2: 6.5, jumpOffSame: 4, slot: { min: 2.5, max: 4, exchanges: 3 } },
+  required: {
+    gorgeRunSpeed: 10, gorgeSprint: 12, kickAwaySame: 5.5, kickAwayDown2: 6.5, jumpOffSame: 4, slot: { min: 2.5, max: 4, exchanges: 3 },
+    /**
+     * THE SLOT GORGE — the one geometry that makes wall running NECESSARY (movement's measurement, `slotReach`, rn/movement
+     * 89cb790): two parallel vertical faces `width` apart over a pit `pit` m long, crossed by a wall run, a kick across,
+     * a second run, a kick back and a third run (`exchanges` kicks). Without a chained run nobody crosses it: the jump kit
+     * alone reaches 24.98 m in a slot and one wall + the full kit 29.67 m; the chain alone (no double jump, no dash) is
+     * comfortable to 45.25 m at the worst width with the far deck 1 m higher. So a pit of 32–43 m is ≥ 2 m beyond every
+     * crossing without a chain and ≥ 2 m inside the comfortable chain. The kick window is 10–17 ticks. The far deck is
+     * level or up to `farDeckRise.max` higher (lower far decks were not measured). Each exchange lifts the feet ≈ 2.24 m
+     * (never above WALL_RUN_CONTAINMENT.liftCap over the entry deck): the faces' tops must stand above that + his height.
+     * A miss falls into the pit: give it DRY ground with a walk back (or a void with the hazard return) — NOT water (a
+     * sprint off the deck would start a water run and skim part of the way). A single gap, a ceiling over a gap, or a
+     * climb slot never REQUIRES a wall run (the jump kit crosses 16.8–24.4 m; wall moves add no height).
+     */
+    slotGorge: { width: { min: 2.6, max: 4.0 }, pit: { min: 32, max: 43 }, exchanges: 2, farDeckRise: { min: 0, max: 1 } },
+  },
   optional: { gorgeRunOnly: 15, gorgeFull: 24, kickAwayFull: 13, jumpOffFull: 15, slotMax: 5.5 },
   face: { minWidth: 1.2, minTopAboveApproach: 3.7, minTopGroundEntry: 2.5, leadIn: 2, runOut: 2, sprintRunUp: 3, approachDeg: { min: 20, max: 45 } },
 } as const;
@@ -99,7 +115,17 @@ export const WALL_RUN_DESIGN = {
  *    treat a runnable face parallel to a gap as a bridge of wallBridgeReach(drop), and a level must keep runnable faces
  *    away from hard lines unless the line holds by height.
  */
-export const WALL_RUN_CONTAINMENT = { liftCap: 4.5, topMantle: 6.65, lineClearance: 7.0, bridgeSame: 29.25, bridgeDown2: 30.51 } as const;
+export const WALL_RUN_CONTAINMENT = {
+  liftCap: 4.5, topMantle: 6.65, lineClearance: 7.0, bridgeSame: 29.25, bridgeDown2: 30.51,
+  /**
+   * A SLOT (two runnable faces 2.6–4 m apart) is a bridge as long as its chain: the longest measured crossing by chained
+   * runs alone after 1 / 2 / 3 kicks and with no limit (the chain ends after five runs), and what the double jump and
+   * air dash add after the last run (`kitAfter`; not measured after an unlimited chain). Height is unchanged (liftCap).
+   * A level must keep a slot's far end out of reach of every hard line — treat it as a launch point `liftCap` above its
+   * entry deck with the full air kit — or count the slot in its containment closure.
+   */
+  slotChain: { exchange1: 35.34, exchange2: 53.06, exchange3: 69.73, unlimited: 86.3, kitAfter: 10.6 },
+} as const;
 
 /**
  * The longest crossing (m, near deck edge → far deck edge) a runnable face spanning a gap allows, for the far side

@@ -11,6 +11,7 @@ import { Input, emptyInput } from '../core/input';
 import { GateController } from '../core/gates';
 import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
+import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav, squadsOf } from '../mechanics/enemies';
@@ -18,6 +19,9 @@ import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
+import { HeartTracker } from './hearts';
+import { PLAYER } from '../mechanics/shared/tuning';
+import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
@@ -146,7 +150,34 @@ const GAME_URL = levelLink((import.meta.env.VITE_GAME_URL as string | undefined)
 // only then does the run end and the end screen fade in.
 const FALL_BEAT = 2.2;
 // a death no longer ends the run: it is counted, the clock keeps running, and the player resumes at the last shrine
-const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT, { resumeOnDeath: true });
+// the local leaderboard (user: "a self-leaderboard that gets stored locally on the users browser … track clear times,
+// with # of kills and # of deaths"): one board per level + seed; a practice start is never recorded
+const board = PRACTICE ? undefined : new LocalLeaderboard(storage, boardKey(levelKey(params)));
+const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT, { resumeOnDeath: true, board });
+// Play again (user: "when you finish the game, it should offer you the option to play again"): shown on the end screen
+// with the share link; a fresh run (the finished run's save is already closed by store.finish()).
+const againBtn = document.createElement('button');
+againBtn.className = 'rn-again';
+againBtn.type = 'button';
+againBtn.textContent = 'Play again';
+againBtn.hidden = true;
+againBtn.addEventListener('click', () => playAgain());
+/** A fresh run, never a resume: the ?newrun path (loads no save; a reader tab can't clear another tab's save, and doesn't). */
+function playAgain(): void {
+  const q = new URLSearchParams(location.search);
+  q.set('newrun', '1');
+  location.assign(`${location.pathname}?${q}${location.hash}`);
+}
+document.body.appendChild(againBtn);
+// kill-earned heart pips (user: start 4, +1 at 10 / 25 / 60 unique kills, 7 at most): the count is the run's unique kills
+// (RunTracker's counted spawn ids: a respawned enemy re-killed or a runtime actor never counts). The RunTracker's own
+// `hit` listener runs first (it subscribed first), so `uniqueKills` already includes this kill.
+const hearts = new HeartTracker(PLAYER.hearts);
+sim.events.on('hit', (e) => {
+  if (!e.killed || e.attackerId !== player.id) return;
+  const up = hearts.onKills(run.uniqueKills);
+  if (up) sim.events.emit('maxHealthUp', up);
+});
 const shareLink = document.createElement('a');
 shareLink.className = 'rn-share';
 shareLink.target = '_blank';
@@ -177,9 +208,9 @@ sim.events.on('runEnd', ({ result }) => {
   touch.dispose();
   // a NEW press after the end screen is up (the killing blow's own click / tap must not restart instantly)
   setTimeout(() => {
-    stage.canvas.addEventListener('pointerdown', () => location.reload(), { once: true });
+    stage.canvas.addEventListener('pointerdown', () => playAgain(), { once: true });
     window.addEventListener('keydown', (e) => {
-      if (RESTART_KEYS.has(e.code) && !e.repeat) location.reload();
+      if (RESTART_KEYS.has(e.code) && !e.repeat) playAgain();
     });
   }, RESTART_GUARD_MS);
 });
@@ -229,6 +260,52 @@ const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
+// PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
+// ≈ 0.5 s of main-thread link waits in three's getUniforms). Start every program the scene has now (world, characters,
+// VFX) with compileAsync: it issues the compiles and, where the browser has KHR_parallel_shader_compile, lets the driver
+// link them on its own threads while the boot goes on; elsewhere it still resolves once they are done. Until it
+// resolves, and only while the veil is up (awaitingStart), the loop skips the scene draw (the sim, world.update and the
+// overlay still run), so no frame blocks on a half-linked program. Bounded: a compile that never resolves stops gating
+// after SCENE_COMPILE_CAP_MS, and any failure just falls back to drawing (today's behaviour).
+// Programs are compiled for the render target bound at the time, and the ink post draws the scene into an off-screen
+// target (linear output, no tone mapping: different programs from the canvas's), so both compiles here (this one and
+// the warm-up's) run with an off-screen target bound whenever the post is on (asPostTarget).
+const SCENE_COMPILE_CAP_MS = 8000;
+const compileTarget = post ? new THREE.WebGLRenderTarget(1, 1) : null;
+function asPostTarget<R>(fn: () => R): R {
+  const prev = stage.renderer.getRenderTarget();
+  stage.renderer.setRenderTarget(compileTarget);
+  try {
+    return fn();
+  } finally {
+    stage.renderer.setRenderTarget(prev);
+  }
+}
+let sceneCompiled = false;
+let sceneCompileTimedOut = false; // the driver never settled the early compile: the warm-up's own compile is then not awaited
+/** `p`, or undefined after `ms` (whichever first): a compile that never settles must never hold the boot */
+const capped = <T,>(p: Promise<T>, ms: number, onTimeout?: () => void): Promise<T | undefined> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((r) => {
+    timer = setTimeout(() => {
+      onTimeout?.(); // only if `p` has not settled first (the timer is cleared when it does)
+      r(undefined);
+    }, ms);
+  });
+  return Promise.race([p, deadline]).finally(() => clearTimeout(timer));
+};
+const sceneCompile: Promise<void> = (() => {
+  try {
+    const p = typeof stage.renderer.compileAsync === 'function' ? asPostTarget(() => stage.renderer.compileAsync(stage.scene, stage.camera)) : null;
+    if (!p) return Promise.resolve();
+    return capped(p, SCENE_COMPILE_CAP_MS, () => (sceneCompileTimedOut = true)).then(() => undefined);
+  } catch (e) {
+    console.warn('parallel shader compile skipped:', e);
+    return Promise.resolve();
+  }
+})()
+  .catch((e) => console.warn('parallel shader compile failed:', e))
+  .finally(() => (sceneCompiled = true));
 
 let slowT = 0;
 let slowScale = 1;
@@ -307,6 +384,9 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
+  // the heart max for this (re)spawn / resume / restore: set, nothing healed, no message (a restored run's counted kills
+  // came back with run.restore above)
+  sim.events.emit('maxHealthUp', hearts.sync(run.uniqueKills));
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
@@ -617,9 +697,13 @@ const loop = new Loop({
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
       if (endClock.shareVisible) shareLink.hidden = false;
     }
+    if (runEnded && endClock.shareVisible && againBtn.hidden) againBtn.hidden = false; // Play again: practice runs too
 
-    if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
-    else stage.renderer.render(stage.scene, stage.camera);
+    // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
+    if (sceneCompiled || !awaitingStart) {
+      if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
+      else stage.renderer.render(stage.scene, stage.camera);
+    }
 
     const ctx = stage.beginOverlay();
     if (!hud && !input.locked() && !paused) {
@@ -658,26 +742,48 @@ const warmDraw = () => (post ? post.render(stage.renderer, stage.scene, stage.ca
 // every wait is bounded: a stalled asset request must never leave the player stuck in the ink swipe (the forest has its
 // own 15 s abort; character GLBs get the same ceiling here). Startup proceeds with whatever has loaded.
 const LOAD_CAP_MS = 15000;
+// warmUp awaits its own compileAsync with no deadline: during its synchronous call (where that compile is issued) the
+// renderer's compileAsync is swapped for a bounded one, so a driver that never settles can't leave the veil up or a
+// deferred warm-up running after spawn. If the early compile already timed out, the warm-up doesn't wait on it at all.
+const WARM_COMPILE_CAP_MS = 4000;
+function withCappedCompile<R>(fn: () => R): R {
+  const r = stage.renderer as THREE.WebGLRenderer & { compileAsync?: THREE.WebGLRenderer['compileAsync'] };
+  const orig = r.compileAsync;
+  if (typeof orig !== 'function') return fn();
+  r.compileAsync = ((s: THREE.Object3D, c: THREE.Camera, t?: THREE.Scene | null) =>
+    capped(orig.call(r, s, c, t), sceneCompileTimedOut ? 0 : WARM_COMPILE_CAP_MS)) as typeof orig;
+  try {
+    return fn();
+  } finally {
+    r.compileAsync = orig;
+  }
+}
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
 bootStage('waking the ninja…', BOOT.models);
-void Promise.all([bounded(charsReady), bounded(worldReady)])
+void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .then(() => bootStage('grinding ink…', BOOT.warm))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
   // material variants a fight switches into later (the cleaver's thrown material, Phase's translucent body): perf found
   // first-use compiles of 67 ms (first cleaver throw) and 22–92 ms (first Phase) mid-run; the renderers that have them
   // offer `warmVariants()` (optional, duck-typed like `warmExtras`)
+  // (warmUp's compile step runs synchronously inside this call, so it compiles for the post's kind of target too)
   .then(() =>
-    warmUp(
-      stage.renderer,
-      stage.scene,
-      stage.camera,
-      warmDraw,
-      (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? [],
-      (chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? [],
+    asPostTarget(() =>
+      withCappedCompile(() =>
+        warmUp(
+          stage.renderer,
+          stage.scene,
+          stage.camera,
+          warmDraw,
+          (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? [],
+          (chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? [],
+        ),
+      ),
     ),
   )
+  .finally(() => compileTarget?.dispose()) // its last use was the warm-up's compile
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
   .then(() => playerSpawn('start'));
