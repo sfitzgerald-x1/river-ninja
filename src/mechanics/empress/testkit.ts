@@ -24,11 +24,12 @@ export interface Logged {
 export const ninjaFactory = byClass({ blade: createNinja, heavy: createHeavy });
 
 /** The court with the real player (or a stub) at `playerAt`; the Empress (+ heavies) from the level's spawns. */
-export function court(o: CourtOptions & { playerAt?: Vec3; playerYaw?: number; stub?: boolean; level?: Level; gates?: boolean } = {}) {
+export function court(o: CourtOptions & { playerAt?: Vec3; playerYaw?: number; stub?: boolean; level?: Level; gates?: boolean | 'swing' } = {}) {
   const level = o.level ?? empressCourt(o);
   const sim = new Sim(level);
   // (a real level's arena: the game's gate controller — its gate and wards shut on engage, as in the game)
-  const gates = o.gates ? new GateController(sim) : null;
+  // ('swing': the game's own gate path — the leaves swing shut behind him, as in src/game/main.ts)
+  const gates = o.gates ? new GateController(sim, o.gates === 'swing' ? { swing: true } : {}) : null;
   const log: Logged[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   const kit = createCombatKit();
