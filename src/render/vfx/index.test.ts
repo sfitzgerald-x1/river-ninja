@@ -3353,3 +3353,22 @@ describe('a boss flapping at a doorway', () => {
     vfx.update(0, [], sim); expect(stamps.count).toBe(0); // her old ring is gone, not kept by the late re-engage
   });
 });
+
+describe('the wisps\' tells through the bus', () => {
+  const strike = { ownerId: 41, kind: 'wispStrike' as const, a: v3(0, 0, -3), b: v3(0, 0, -10), halfWidth: 0.35, radius: 1.5,
+    halfAngleDeg: 20, duration: 1.27, dangerStart: 1.0, startTime: 0, tellId: 3 };
+  it('draws a rise and a charge in the cut-mark batch, cancels on groundTellCancel, and takes no fire-tell slot', () => {
+    const { bus, vfx, scene } = harness();
+    const marks = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+    const pool = (vfx as unknown as { warnings: { remaining: number }[] }).warnings;
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', { ownerId: 52, kind: 'wispRise', a: v3(3, 0, -8), radius: 1, duration: 1.2, startTime: 0 });
+    bus.emit('groundTell', strike);
+    vfx.update(0.3, [], 0.3);
+    expect(marks.count).toBeGreaterThan(40);
+    expect(pool.every(w => w.remaining === 0)).toBe(true);
+    expect(vfx.wispTells.lit(41, 1.05)).toBe(true);
+    bus.emit('groundTellCancel', { ownerId: 41, tellId: 3 });
+    expect(vfx.wispTells.lit(41, 1.05)).toBe(false);
+  });
+});
