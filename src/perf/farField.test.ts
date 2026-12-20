@@ -1,6 +1,8 @@
+import * as T from 'three';
 import { describe, expect, it } from 'vitest';
-import type { TerrainData } from '../core/contract';
-import { clipFromZ, farVariant, halve } from './farField';
+import type { Level, TerrainData } from '../core/contract';
+import { farGround } from '../render/world/ground';
+import { applyFarVariant, clipFromZ, farVariant, halve, standInBounds } from './farField';
 
 const grid = (originX: number, originZ: number, cols: number, rows: number, cellSize: number): TerrainData => ({
   originX, originZ, cols, rows, cellSize,
@@ -36,5 +38,52 @@ describe('far-field variants', () => {
     expect(h.heights[23]).toBe(2 * 45);
     const [, w] = farVariant([north, west, east], main, 'D');
     expect(w.cellSize).toBe(4);
+  });
+});
+
+describe('the variant reaches the SHIPPED far renderer in place of the stock fields (no second layer)', () => {
+  const level = () => ({
+    terrain: main,
+    farTerrain: [north, west, east],
+    backdrop: { sunDir: { x: 0.3, y: 0.5, z: -0.8 }, accent: '#a33' } as unknown as Level['backdrop'],
+  });
+  const zRange = (m: T.Mesh) => {
+    m.geometry.computeBoundingBox();
+    const b = m.geometry.boundingBox!;
+    return [b.min.x, b.max.x, b.min.z, b.max.z];
+  };
+  it('C: only the north ridge is drawn — neither stock side ridge is left in', () => {
+    const l = level();
+    applyFarVariant(l, 'C');
+    const meshes = farGround(l, new T.Texture());
+    expect(meshes).toHaveLength(1);
+    const [x0, x1, z0] = zRange(meshes[0]);
+    expect(z0).toBeGreaterThanOrEqual(890); // the north field, z 890 …
+    expect([x0, x1]).toEqual([-238, -238 + 119 * 4]);
+    expect(meshes.every((m) => zRange(m)[2] >= 890)).toBe(true); // no field from z 60 (the sides)
+  });
+  it('stock leaves all three; none draws nothing; B and E start the sides at 400 / 250', () => {
+    const s = level();
+    applyFarVariant(s, 'stock');
+    expect(farGround(s, new T.Texture())).toHaveLength(3);
+    const n = level();
+    applyFarVariant(n, 'none');
+    expect(farGround(n, new T.Texture())).toHaveLength(0);
+    for (const [v, z] of [['B', 400], ['E', 250]] as const) {
+      const l = level();
+      applyFarVariant(l, v);
+      const sides = farGround(l, new T.Texture()).map(zRange).filter((r) => r[2] < 890);
+      expect(sides.map((r) => r[2]), v).toEqual([z, z]);
+    }
+  });
+});
+
+describe('stand points stay inside the playable bounds', () => {
+  const bounds = { min: { x: -150, y: -40, z: -460 }, max: { x: 150, y: 160, z: 890 } };
+  it('inside: accepted; outside, huge or non-finite: refused (never reaches physics)', () => {
+    expect(standInBounds({ x: 55, z: 767 }, bounds)).toBe(true);
+    expect(standInBounds({ x: 55, z: 767, y: 78 }, bounds)).toBe(true);
+    for (const s of [{ x: 151, z: 0 }, { x: 0, z: 891 }, { x: 1e300, z: 0 }, { x: 0, z: -1e12 }, { x: NaN, z: 0 }, { x: 0, z: 0, y: Infinity }])
+      expect(standInBounds(s, bounds), JSON.stringify(s)).toBe(false);
   });
 });

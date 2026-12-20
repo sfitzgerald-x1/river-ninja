@@ -1,14 +1,15 @@
-// Draw-only far ground (`Level.farTerrain`) in the perf harness, for costing it before a renderer draws it: the variants
-// the lead rules between, and what the added meshes cost in GPU buffers. `&far=A|B|C|D` on the perf page (none: not
-// drawn, today's game). The fields are drawn the way the contract says the ground renderer will ("draws it like
-// `terrain`"): one mesh per field through the ground's own builder and material (see the perf page).
-//   A: as built.  B: the north field, and the side fields only from z >= 400.  C: the north field only.
+// Draw-only far ground (`Level.farTerrain`) in the perf harness: the extents the lead rules between, and what the drawn
+// meshes cost. `&far=<variant>` on the perf page REPLACES the level's far fields with the variant before the world
+// renderer is built, so the SHIPPED far-ground renderer draws exactly that variant with its own material — never a
+// second layer over the stock fields. Absent (or invalid) = 'stock': the level as built, untouched.
+//   stock: as the game.  none: no far ground at all.
+//   A: as built (same as stock).  B: the north field, and the side fields only from z >= 400.  C: the north field only.
 //   D: A with the side fields resampled to 4 m (every other row and column; draw-cost only — the seam is approximate).
 //   E: the north field, and the side fields only from z >= 250 (the terrain coder's middle extent).
-import type { TerrainData } from '../core/contract';
+import type { Level, TerrainData } from '../core/contract';
 
-export type FarVariant = 'none' | 'A' | 'B' | 'C' | 'D' | 'E';
-export const FAR_VARIANTS: readonly FarVariant[] = ['none', 'A', 'B', 'C', 'D', 'E'];
+export type FarVariant = 'stock' | 'none' | 'A' | 'B' | 'C' | 'D' | 'E';
+export const FAR_VARIANTS: readonly FarVariant[] = ['stock', 'none', 'A', 'B', 'C', 'D', 'E'];
 /** B's southern limit of the side fields (m). */
 export const FAR_B_Z0 = 400;
 /** E's southern limit of the side fields (m). */
@@ -40,6 +41,7 @@ export function halve(f: TerrainData): TerrainData {
 }
 
 export function farVariant(fields: readonly TerrainData[] | undefined, main: TerrainData, v: FarVariant): TerrainData[] {
+  if (v === 'stock') return [...(fields ?? [])];
   if (!fields?.length || v === 'none') return [];
   const north = fields.filter((f) => isNorth(f, main));
   const sides = fields.filter((f) => !isNorth(f, main));
@@ -54,4 +56,17 @@ export function geometryBytes(g: { attributes: Record<string, { array: ArrayLike
   let b = 0;
   for (const a of Object.values(g.attributes)) b += a.array.byteLength ?? 0;
   return b + (g.index?.array.byteLength ?? 0);
+}
+
+/** Give the level the variant's far fields in place of its own (before the world renderer is built: draw-only data —
+ *  physics, AI and every validator ignore farTerrain). 'stock' leaves the level untouched. */
+export function applyFarVariant(level: Pick<Level, 'farTerrain' | 'terrain'>, v: FarVariant): void {
+  if (v === 'stock') return;
+  level.farTerrain = farVariant(level.farTerrain, level.terrain, v);
+}
+
+/** A stand point the harness may use: finite, and inside the level's playable bounds (x, z). */
+export function standInBounds(s: { x: number; z: number; y?: number }, bounds: Level['bounds']): boolean {
+  if (![s.x, s.z].every(Number.isFinite) || (s.y !== undefined && !Number.isFinite(s.y))) return false;
+  return s.x >= bounds.min.x && s.x <= bounds.max.x && s.z >= bounds.min.z && s.z <= bounds.max.z;
 }

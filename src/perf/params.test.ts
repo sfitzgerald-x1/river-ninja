@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { FAR_VARIANTS } from './farField';
 import { SCRIPTABLE_KEYS, SCRIPT_ACTIONS, codeHeldAt, keyGroups, keyHeldAt, readRunParams, runDeadline } from './params';
 
 const read = (s: string) => readRunParams(new URLSearchParams(s));
 
 describe('perf run timing inputs', () => {
   it('defaults', () => {
-    expect(read('run=1')).toEqual({ params: { speed: 9, look: 1, tail: 2, hold: 0, foliage: 0, deadline: null, engage: false, lookYaw: null, census: false, far: 'none', stand: null, keys: [] }, errors: [] });
+    expect(read('run=1')).toEqual({ params: { speed: 9, look: 1, tail: 2, hold: 0, foliage: 0, deadline: null, engage: false, lookYaw: null, census: false, far: 'stock', stand: null, keys: [] }, errors: [], warnings: [] });
     expect(read('run=1&foliage').params.foliage).toBe(1);
     expect(read('run=1&speed=0&tail=0&hold=25&deadline=5&look=0').params).toMatchObject({ speed: 0, look: 0, tail: 0, hold: 25, foliage: 0, deadline: 5 });
   });
@@ -87,5 +88,37 @@ describe('key script codes and overlaps', () => {
       prev = h;
     }
     expect(edges).toBe(1);
+  });
+});
+
+describe('far-ground variant and stand point inputs (ignored when bad, never fatal)', () => {
+  it('every valid variant is taken as given; absent is stock', () => {
+    for (const v of FAR_VARIANTS) {
+      const r = read(`run=1&far=${v}`);
+      expect(r.params.far).toBe(v);
+      expect([r.errors, r.warnings]).toEqual([[], []]);
+    }
+    expect(read('run=1').params.far).toBe('stock');
+  });
+  it('an invalid variant is ignored with a warning (stock), not a startup error', () => {
+    for (const bad of ['far=Z', 'far=a', 'far=', 'far=AB']) {
+      const r = read(`run=1&${bad}`);
+      expect(r.params.far, bad).toBe('stock');
+      expect(r.errors, bad).toEqual([]);
+      expect(r.warnings, bad).toHaveLength(1);
+    }
+  });
+  it('both stand forms: x,z and x,z,y (spaces allowed)', () => {
+    expect(read('hold=5&stand=55,767').params.stand).toEqual({ x: 55, z: 767 });
+    expect(read('hold=5&stand=55, 767 ,78').params.stand).toEqual({ x: 55, z: 767, y: 78 });
+    expect(read('hold=5&stand=-21.5,204').warnings).toEqual([]);
+  });
+  it('a malformed or blank stand falls back to the default pose (null) with a warning — a blank token is not 0', () => {
+    for (const bad of ['stand=', 'stand=1', 'stand=1,', 'stand=,2', 'stand= ,2', 'stand=1,2,', 'stand=1,2,3,4', 'stand=a,b', 'stand=1,Infinity', 'stand=1e999,2', 'stand=1,2,NaN']) {
+      const r = read(`run=1&hold=5&${bad}`);
+      expect(r.params.stand, bad).toBeNull();
+      expect(r.errors, bad).toEqual([]);
+      expect(r.warnings, bad).toHaveLength(1);
+    }
   });
 });
