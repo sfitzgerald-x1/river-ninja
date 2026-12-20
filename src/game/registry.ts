@@ -2,6 +2,7 @@
 // Each entry points at the real module once its branch is merged into main; until then a stub.
 // Swapping a stub for the real thing is a small change here.
 import { gatedSearch } from './debugGate';
+import { rejectWispSpawns } from './wispGuard';
 import { levelOf } from './runSave';
 import type { BossId, CharacterRenderer, EnemySpawn, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
@@ -63,7 +64,7 @@ export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: 
 
 function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
   // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
-  const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
+  const ninja = rejectWispSpawns(byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit }));
   // boss: 'shogun' is the redesigned master swordsman (#98, model #133); spawns without a boss id keep the old Shogun
   const bosses = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
   const hp = debugBossHp(gatedSearch());
