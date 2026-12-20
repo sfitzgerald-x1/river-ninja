@@ -62,6 +62,16 @@ export const EMPRESS_AI = {
    *  never while he is phased / untargetable or stealth-hidden. */
   senseR: 6,
   senseDy: 3,
+  /** Once acquired, the sense LATCHES: she keeps it until she sees him, he is phased / untargetable / hidden, he is
+   *  beyond senseKeepR across, or her fight ends (the reviewer: dropping it at 6.01 m mid-walk reversed her route). */
+  senseKeepR: 10,
+  /** The sensed walk: less than senseProgress m closer in senseStallT s → she goes round the other way (one flip, then
+   *  holds that side until she sees him). */
+  senseProgress: 0.5,
+  senseStallT: 1.5,
+  senseSideR: 3.5,
+  /** Sensed unseen this long, her ring answers him at his sensed position whenever her cast is ready. */
+  senseRingAfter: 1.0,
   wake: { range: 22, halfAngleDeg: 60, upDeg: 40, downDeg: 60, eyeHeight: 1.6 }, // dormant: a sentry's cone
   poiseRegenDelay: 3,
   poiseRegen: 12,
@@ -1809,6 +1819,7 @@ export class EmpressActor implements BossActor {
       this.perceived = { ...p.pos };
       this.lastKnown = { ...p.pos };
       this.lostRingDone = false;
+      this.dropSense();
     } else if (this.senses(ctx, p)) {
       // engaged, she KNOWS where he is within senseR without line of sight (the plinth stall: he stood still behind a
       // plinth 4.8 m from her and she waited at his last known point for good): her ordinary loop then takes over
@@ -1965,8 +1976,27 @@ export class EmpressActor implements BossActor {
 
   /** Engaged, she senses him within senseR without line of sight — not while he is phased, untargetable or hidden. */
   private senses(ctx: SimContext, p: Actor): boolean {
-    if (!this.engaged || this.playerPhased(ctx) || stealthOf(p).hidden) return false;
-    return distXZ(p.pos, this.pos) <= EMPRESS_AI.senseR && Math.abs(p.pos.y - this.pos.y) < EMPRESS_AI.senseDy;
+    if (!this.engaged || this.playerPhased(ctx) || stealthOf(p).hidden || Math.abs(p.pos.y - this.pos.y) >= EMPRESS_AI.senseDy) {
+      this.dropSense();
+      return false;
+    }
+    const d = distXZ(p.pos, this.pos);
+    if (this.sensing ? d > EMPRESS_AI.senseKeepR : d > EMPRESS_AI.senseR) {
+      this.dropSense();
+      return false;
+    }
+    if (!this.sensing) {
+      this.sensing = true;
+      this.senseWalk = { side: 0, flipped: false, from: d, at: ctx.time, since: ctx.time };
+    }
+    return true;
+  }
+  /** The latched sense and its walk (see senses / behave). */
+  private sensing = false;
+  private senseWalk: { side: number; flipped: boolean; from: number; at: number; since: number } | null = null;
+  private dropSense(): void {
+    this.sensing = false;
+    this.senseWalk = null;
   }
 
   /** The player is phased (published stealth: untargetable / phased): lost, not gone. */
@@ -2015,7 +2045,35 @@ export class EmpressActor implements BossActor {
     // solid would hide him again (a dash out, a walk in, a dash out: the loop the sense rule alone produced); once she
     // sees him her ordinary loop takes over
     if (!this.seen) {
-      this.moveTo(ctx, { x: P.x, y: this.pos.y, z: P.z }, EMPRESS.runSpeed * 0.6, 1.5);
+      // ONE target: his sensed position (lastKnown follows the sense, so the two never disagree). Stuck — less than
+      // senseProgress m closer in senseStallT s — she goes round the other way: a waypoint senseSideR m to one side of him,
+      // across the line from her; one flip, then she holds that side until she sees him
+      const sw = this.senseWalk;
+      // a player who keeps a plinth between them (circling it) is not led round unanswered: once she has sensed him unseen
+      // for senseRingAfter s, her ring goes on his sensed position whenever her cast is ready (her lost ring's answer, kept
+      // up while she knows where he is)
+      if (sw && ctx.time - sw.since >= EMPRESS_AI.senseRingAfter && this.castCd <= 0 && this.grounded && this.startCast(ctx, ['ring'], { x: P.x, y: P.y, z: P.z })) return;
+      let goal = { x: P.x, y: this.pos.y, z: P.z };
+      if (sw) {
+        if (ctx.time - sw.at >= EMPRESS_AI.senseStallT) {
+          if (sw.from - d < EMPRESS_AI.senseProgress && !sw.flipped) {
+            if (sw.side === 0) sw.side = 1;
+            else {
+              sw.side = -sw.side;
+              sw.flipped = true;
+            }
+          }
+          sw.from = d;
+          sw.at = ctx.time;
+        }
+        if (sw.side !== 0) {
+          const ux = (this.pos.x - P.x) / (d || 1);
+          const uz = (this.pos.z - P.z) / (d || 1);
+          const w = { x: P.x - uz * sw.side * EMPRESS_AI.senseSideR, y: this.pos.y, z: P.z + ux * sw.side * EMPRESS_AI.senseSideR };
+          if (distXZ(this.pos, w) > 1) goal = w;
+        }
+      }
+      this.moveTo(ctx, goal, EMPRESS.runSpeed * 0.6, 1.5);
       return;
     }
     // R4: he closes within closeDash and her dash is ready → she dashes to her band first (her landing recovery is not
