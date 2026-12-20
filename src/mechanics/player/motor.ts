@@ -428,6 +428,8 @@ export class Motor implements MotorView {
   private climbLeapCd = 0;
   /** Re-attach cooldown after letting go / dropping (no ledge, climb, wall run or wall slide meanwhile). */
   attachCd = 0;
+  /** (b′) the ledge he just let go of from a BLOCKED-mantle hang: not grabbed again until he lands, swims or moves 1 m. */
+  noRegrab: { solid: Solid; x: number; z: number } | null = null;
   private ledge: Ledge | null = null;
   vaulting = false;
   private mantlePath: Vec3[] = [];
@@ -1069,6 +1071,7 @@ export class Motor implements MotorView {
     // AN OVERHANG EDGE IS A LEDGE (eaves, lips, wall-walk parapets): airborne, or in a run up / wall run / cling /
     // climb beneath a slab whose outer edge is within hand reach → hang on that edge (takes priority over a run up /
     // kick; a run up or climb that reaches the underside transfers to the edge instead of stalling under it)
+    if (this.noRegrab && (this.grounded || this.mode === 'swim' || Math.hypot(this.pos.x - this.noRegrab.x, this.pos.z - this.noRegrab.z) > 1)) this.noRegrab = null;
     if (d.allowParkour && this.attachCd <= 0 && (this.mode === 'air' || this.mode === 'wallRun' || this.mode === 'wallSlide' || this.mode === 'climb')) {
       const L = this.eaveAhead(k);
       if (L) this.eaveHang(L.ledge, L.hang, k);
@@ -2345,6 +2348,15 @@ export class Motor implements MotorView {
       }
       this.jumpPending = false;
       if (this.tryMantle(L, k)) return;
+      // (the Lead's (b′), "never stuck": a JUMP in a hang whose mantle is BLOCKED lets go — he drops, as the let-go key
+      //  does — instead of doing nothing; a blocked hang stays a rest while he presses nothing, S + jump still throws him
+      //  off. A jump buffered from the grab itself (before ledgeHangMin) is spent without dropping him.)
+      if (this.modeTime >= MOVE.ledgeHangMin - EPS) {
+        // …and that ledge is not grabbed again until he has landed, swum or moved 1 m (plan) away (the reviewer: the drop is
+        // 0.29 m, so with jump mashed he would climb straight back into the same blocked hang)
+        this.noRegrab = { solid: L.solid, x: this.pos.x, z: this.pos.z };
+        return this.letGo(n, k);
+      }
     }
     if (!d.allowParkour || input.pressed.sneak) return this.letGo(n, k);
     if (this.modeTime >= MOVE.ledgeHangMin - EPS && k.stick.y > 0.5) this.tryMantle(L, k); // blocked mantle: stay hanging
@@ -3453,6 +3465,7 @@ export class Motor implements MotorView {
   /** Grab a ledge (hang), unless there is no room to hang: then try the mantle straight away. */
   private tryHang(L: Ledge, k: Ctl): boolean {
     if (this.onTopExit()) return false; // (NOTREE: no wall state starts off an un-standable top)
+    if (this.noRegrab && this.noRegrab.solid === L.solid) return false; // (b′: just dropped from its blocked hang)
     const ph = this.ctx.physics;
     let hang: Vec3 | null = { x: this.pos.x, y: L.top - LOCAL.hangDrop - STAND_HEIGHT, z: this.pos.z };
     if (!ph.isFree(this.bounds(STAND_HEIGHT, hang))) hang = ph.isFree(this.bounds(STAND_HEIGHT)) ? { ...this.pos } : null; // under an overhang: hang where we are
@@ -3926,6 +3939,7 @@ export class Motor implements MotorView {
 
   /** Move to the eave's hang pose (validated by eaveAhead) and hang there; the normal mantle follows. */
   private eaveHang(L: Ledge, hang: Vec3, k: Ctl): void {
+    if (this.noRegrab && this.noRegrab.solid === L.solid) return; // (b′: just dropped from its blocked hang)
     // a climb upward that reaches the underside carries straight on over the edge (as climbing to any top does)
     const climbingUp = this.mode === 'climb' && k.stick.y > 0.1;
     if (this.mode === 'climb' || this.mode === 'wallRun' || this.mode === 'wallSlide') this.leaveWall(this.attachN);

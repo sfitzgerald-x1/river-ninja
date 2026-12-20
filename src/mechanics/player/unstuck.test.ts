@@ -334,3 +334,185 @@ describe('the return moves him: the trail, ≥ 1.0 m, four quadrants', () => {
     if (sim.physics.dynamicSolids().some((s) => s.group === f.id)) expect(T.trail.some(inB), `outside: ${JSON.stringify(T.trail)}`).toBe(false);
   });
 });
+
+/** The Lead's d98b8f4a: the THIRD test, CONFINED (a bouncing body), and (b′) a jump in a blocked-mantle hang lets go. */
+const mash4 = (k: number): InputSpec => {
+  const qn = Math.floor(k / 20) % 4; // every stick quadrant, 0.33 s each, round and round
+  return { yaw: 0, move: [{ x: 0, y: 1 }, { x: 1, y: 0 }, { x: 0, y: -1 }, { x: -1, y: 0 }][qn], down: (k % 30 < 12 ? ['jump'] : []) as Action[], pressed: (k % 30 === 0 ? ['jump'] : k % 90 === 45 ? ['dodge'] : []) as Action[] };
+};
+describe('the net\'s third test: CONFINED (bouncing in place)', () => {
+  it('the reviewer\'s 12 m pocket (0.72 m wide), mouth shut behind him, mashing every way: returned ONCE by 8.1 s, onto his trail outside', () => {
+    const U = [S(1, -1.36, 0, -3, -0.36, 12, 1.5), S(2, 0.36, 0, -3, 1.36, 12, 1.5), S(3, -1.36, 0, 0.5, 1.36, 12, 1.5)];
+    const r = rig({ x: 0, y: 0, z: -7 }, { level: lv(U) });
+    r.run(180, { yaw: 0, down: ['forward'] });
+    r.sim.physics.setDynamicSolids([S(9, -0.36, 0, -1.6, 0.36, 12, -0.4)]);
+    let to = { x: 0, y: 0, z: 0 }; r.sim.events.on('playerReturned', (e) => { to = { ...e.pos }; });
+    let back = -1;
+    for (let k = 0; k < 600; k++) { r.step(mash4(k)); if ((r.p as P).unstuckReturns > 0 && back < 0) back = (k + 1) * FIXED_DT; }
+    expect(back, 'returned').toBeGreaterThan(0);
+    expect(back).toBeLessThanOrEqual(8.1 + 1e-6);
+    expect((r.p as P).unstuckReturns, 'once').toBe(1);
+    expect(to.z, 'onto his trail outside the shut mouth').toBeLessThan(-1.6);
+  });
+  it('a 3 m pocket: he mantles out — 0 returns', () => {
+    const U = [S(1, -1.36, 0, -3, -0.36, 3, 1.5), S(2, 0.36, 0, -3, 1.36, 3, 1.5), S(3, -1.36, 0, 0.5, 1.36, 3, 1.5)];
+    const r = rig({ x: 0, y: 0, z: -7 }, { level: lv(U) });
+    r.run(180, { yaw: 0, down: ['forward'] });
+    r.sim.physics.setDynamicSolids([S(9, -0.36, 0, -1.6, 0.36, 3, -0.4)]);
+    for (let k = 0; k < 600; k++) r.step(mash4(k));
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('a wall-kick loop between two 14 m faces 1.2 m apart (closed ends), mashing: returned', () => {
+    const C = [S(1, -1.6, 0, -3, -0.6, 14, 3), S(2, 0.6, 0, -3, 1.6, 14, 3), S(3, -0.6, 0, -1.0, 0.6, 14, -0.6), S(4, -0.6, 0, 0.6, 0.6, 14, 1.0)];
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv(C), settle: 2 });
+    (r.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint = { x: 6, y: 0, z: 6 };
+    let back = -1;
+    for (let k = 0; k < 720 && back < 0; k++) { r.step(mash4(k)); if ((r.p as P).unstuckReturns > 0) back = (k + 1) * FIXED_DT; }
+    expect(back, 'returned').toBeGreaterThan(0);
+  });
+  // LEGITIMATE play with four-direction mashing and jump / dodge presses, 10 s each: never returned
+  const legit: [string, Solid[], { x: number; y: number; z: number }, ((l: Level) => void) | undefined][] = [
+    ['standing on a 0.8 m pillar top (2 m tall)', [S(1, -0.4, 0, -0.4, 0.4, 2, 0.4)], { x: 0, y: 2, z: 0 }, undefined],
+    ['in a 1.5 m dead-end alcove (3 m walls)', [S(1, -1.75, 0, -3, -0.75, 3, 1.5), S(2, 0.75, 0, -3, 1.75, 3, 1.5), S(3, -1.75, 0, 0.5, 1.75, 3, 1.5)], { x: 0, y: 0, z: -0.3 }, undefined],
+    ['on a watchtower\'s 2 m top (6 m up)', [S(1, -1, 0, -1, 1, 6, 1)], { x: 0, y: 6, z: 0 }, undefined],
+  ];
+  for (const [name, solids, at, extra] of legit) it(`legitimate: ${name}, mashing 10 s: 0 returns`, () => {
+    const r = rig(at, { level: lv(solids, extra), settle: 4 });
+    for (let k = 0; k < 600; k++) r.step(mash4(k));
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('legitimate: treading water in a 2 m pool, mashing 10 s: 0 returns', () => {
+    const pool = (l: Level) => {
+      l.terrain = terrainFromFn(-60, -60, 1, 121, 121, (x, z) => (Math.abs(x) < 1 && Math.abs(z) < 1 ? -3 : 0));
+      l.rivers = [{ points: [{ x: -1, y: 0 }, { x: 1, y: 0 }], widths: [2, 2], surfaceY: [0, 0], flow: 0 }];
+    };
+    const r = rig({ x: 0, y: -1, z: 0 }, { level: lv([], pool), settle: 30 });
+    for (let k = 0; k < 600; k++) r.step(mash4(k));
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('legitimate: hanging by choice 10 s (no escape presses), and attacking in place with all four directions: 0 returns', () => {
+    const h = hangRig(true); h.run(600, {}); expect((h.p as P).unstuckReturns).toBe(0);
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([]) });
+    for (let k = 0; k < 600; k++) r.step({ yaw: 0, move: [{ x: 0, y: 1 }, { x: 1, y: 0 }, { x: 0, y: -1 }, { x: -1, y: 0 }][Math.floor(k / 20) % 4], pressed: (k % 12 === 0 ? ['attack'] : []) as Action[] });
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+});
+
+describe('(b′) a jump in a hang whose mantle is BLOCKED lets go, and that ledge is not re-grabbed until he lands / swims / moves 1 m', () => {
+  function bridgeHang(x: number, z: number, yaw: number) {
+    const sim = new Sim(buildJourney(1));
+    const p = createPlayer({ spawn: { x, y: 19, z }, yaw }) as P;
+    sim.add(p);
+    p.respawn({ x, y: sim.physics.groundHeight(x, z, 25).y, z }, sim.context(emptyInput(), FIXED_DT));
+    for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
+    let hung = false;
+    for (let k = 0; k < 120 && !hung; k++) { sim.step(inp({ yaw, down: ['forward', 'jump'] as Action[], pressed: k === 10 ? ['jump'] : [] }), FIXED_DT); hung = p.body.mode === 'ledgeHang'; }
+    return { sim, p, hung };
+  }
+  it('the footbridge #187\'s east end (the fuzzer\'s hang): jump → drops into the pond and stays out, mashing included', () => {
+    const { sim, p, hung } = bridgeHang(-27.5, -50.8, -Math.PI / 2);
+    expect(hung, 'a hang on the footbridge\'s side').toBe(true);
+    const ledge = (p.body as unknown as { ledge: { solid: { id: number } } }).ledge.solid.id;
+    for (let k = 0; k < 12; k++) sim.step(inp({}), FIXED_DT); // (past ledgeHangMin)
+    sim.step(inp({ yaw: -Math.PI / 2, pressed: ['jump'] }), FIXED_DT);
+    expect(p.body.mode, `let go of #${ledge}`).not.toBe('ledgeHang');
+    let rehung = 0;
+    for (let k = 0; k < 240; k++) { sim.step(inp({ yaw: -Math.PI / 2, down: ['forward', 'jump'] as Action[], pressed: k % 12 === 0 ? ['jump'] : [] }), FIXED_DT); if (p.body.mode === 'ledgeHang' && (p.body as unknown as { ledge: { solid: { id: number } } }).ledge.solid.id === ledge) rehung++; }
+    expect(rehung, 'never back on that blocked ledge while in the air above the water').toBe(0);
+    expect(p.unstuckReturns).toBe(0);
+  });
+  it('a hang whose mantle is FREE: a jump mantles as today', () => {
+    const r = rig({ x: 0, y: 0, z: 9.3 }, { level: lv([S(1, -3, 0, 10, 3, 3, 11)]) });
+    r.step({ move: { x: 0, y: 0.3 }, down: ['jump'], pressed: ['jump'] });
+    r.until(() => r.p.motor.mode === 'ledgeHang', { move: { x: 0, y: 0.3 }, down: ['jump'] }, 60);
+    r.run(12, {});
+    r.step({ pressed: ['jump'] });
+    expect(r.p.motor.mode).toBe('mantle');
+  });
+  it('a blocked hang stays a REST while he presses nothing (10 s)', () => {
+    const r = hangRig(true); // (a ceiling over the ledge: the mantle is blocked)
+    r.run(600, {});
+    expect(r.p.motor.mode).toBe('ledgeHang');
+  });
+});
+
+/** The Lead's 139ce8da: CONFINED OFF THE GROUND — the user's stair-foot loop (W held into post #438, jump mashed). */
+describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
+  const loopScript = (yaw: number, per = 10) => (k: number): InputSpec => k < 60 ? { yaw, move: { x: 0, y: 1 } } : { yaw, move: { x: 0, y: 1 }, down: ['jump'] as Action[], pressed: ((k - 60) % per === 0 ? ['jump'] : (k - 60) % (per * 3) === 5 ? ['dodge'] : []) as Action[] };
+  function atCrease(netOn: boolean) {
+    const sim = new Sim(buildJourney(1));
+    const p = createPlayer({ spawn: { x: -31, y: 20, z: -77.8 }, yaw: -Math.PI / 2 }) as P;
+    sim.add(p);
+    if (!netOn) (p as unknown as { unstuck: () => boolean }).unstuck = () => false;
+    p.respawn({ x: -31.0, y: sim.physics.terrain.height(-31.0, -77.8) + 0.6, z: -77.8 }, sim.context(emptyInput(), FIXED_DT));
+    for (let k = 0; k < 3; k++) sim.step(emptyInput(), FIXED_DT);
+    return { sim, p };
+  }
+  it('THE BUG (net off, a pin): slide down the cut toward post #438 holding W, mash jump: he stays in the V the whole 10 s', () => {
+    const { sim, p } = atCrease(false);
+    const f = loopScript(-Math.PI / 2); const T: { x: number; z: number; g: boolean }[] = [];
+    for (let k = 0; k < 660; k++) { sim.step(inp(f(k)), FIXED_DT); T.push({ x: p.pos.x, z: p.pos.z, g: p.body.grounded && p.body.mode === 'ground' }); }
+    const w = T.slice(60); const xs = w.map((t) => t.x), zs = w.map((t) => t.z);
+    const box = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
+    expect(box, 'never leaves a 2 m box in 10 s').toBeLessThan(2.0);
+    expect(w.filter((t) => t.g).length / w.length, 'on walkable ground under 20 %').toBeLessThan(0.2);
+    expect(Math.abs(w[w.length - 1].x + 34.49), 'against #438\'s east face').toBeLessThan(0.3);
+  });
+  it('the same script with the net: returned ONCE by 8.1 s of mashing onto his trail (the cut he slid down)', () => {
+    const { sim, p } = atCrease(true);
+    let to = { x: 0, y: 0, z: 0 }; sim.events.on('playerReturned', (e) => { to = { ...e.pos }; });
+    const f = loopScript(-Math.PI / 2); let back = -1;
+    for (let k = 0; k < 660; k++) { sim.step(inp(f(k)), FIXED_DT); if (p.unstuckReturns > 0 && back < 0) back = (k + 1) * FIXED_DT; }
+    expect(back, 'returned').toBeGreaterThan(0);
+    expect(back - 1.0, 'by 8.1 s of the mashing (60 ticks of slide-in first)').toBeLessThanOrEqual(8.1 + 1e-6);
+    expect(p.unstuckReturns, 'once').toBe(1);
+    expect(Math.hypot(to.x + 34.49, to.z + 77.8), 'moved ≥ 1.0 m').toBeGreaterThanOrEqual(1.0);
+  });
+  // LEGITIMATE, 12 s each: 0 returns
+  it('legitimate: a kick-pair ascent between two 14 m faces 3 m apart (W and jump, turning at each face)', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([S(1, -2.5, 0, -10, -1.5, 14, 10), S(2, 1.5, 0, -10, 2.5, 14, 10)]), settle: 4 });
+    for (let k = 0; k < 720; k++) r.step({ yaw: Math.floor(k / 25) % 2 ? Math.PI / 2 : -Math.PI / 2, move: { x: 0, y: 1 }, down: ['jump'] as Action[], pressed: (k % 25 === 2 ? ['jump'] : []) as Action[] });
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('legitimate: a wall-run chain along a long wall (sprint, jump, kick off and on)', () => {
+    const r = rig({ x: 0, y: 0, z: -40 }, { level: lv([S(1, 1.0, 0, -50, 2.0, 6, 50)]), settle: 4 });
+    for (let k = 0; k < 720; k++) r.step({ yaw: 0.25, move: { x: 0, y: 1 }, down: ['sprint', ...(k % 60 < 40 ? ['jump'] : [])] as Action[], pressed: (k % 60 === 1 || k % 60 === 35 ? ['jump'] : []) as Action[] });
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('legitimate: a wall slide down an 8 m face, a jump at the bottom, then on along the wall (12 s)', () => {
+    const r = rig({ x: 0, y: 8, z: 0.6 }, { level: lv([S(1, -10, 0, 1, 10, 9, 2)]), settle: 0 });
+    let jumped = false;
+    for (let k = 0; k < 720; k++) {
+      const atFoot = r.p.motor.mode === 'ground' && !jumped;
+      if (atFoot) jumped = true;
+      r.step(jumped && !atFoot ? { yaw: Math.PI / 2, move: { x: 0, y: 1 } } : { yaw: 0, move: { x: 0, y: 1 }, pressed: (atFoot ? ['jump'] : []) as Action[] });
+    }
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('BY DESIGN of the off-ground form: W held into ANY plain wall with jump mashed for 8 s loops the same way (wallSlide → ground → air) and IS returned', () => {
+    const r = rig({ x: 0, y: 8, z: 0.6 }, { level: lv([S(1, -10, 0, 1, 10, 9, 2)]), settle: 0 });
+    for (let k = 0; k < 720; k++) r.step({ yaw: 0, move: { x: 0, y: 1 }, down: ['jump'] as Action[], pressed: (r.p.motor.mode === 'ground' && k % 20 === 0 ? ['jump'] : []) as Action[] });
+    expect((r.p as P).unstuckReturns).toBeGreaterThan(0);
+  });
+  it('legitimate: repeated wall kicks up a 3.5 m chimney that ends in a mantle', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([S(1, -1.6, 0, -1.5, -0.6, 3.5, 1.5), S(2, 0.6, 0, -1.5, 1.6, 3.5, 1.5), S(3, -0.6, 0, 1.0, 0.6, 3.5, 1.5)]), settle: 4 });
+    for (let k = 0; k < 720; k++) r.step({ yaw: 0, move: { x: Math.floor(k / 20) % 2 ? 0.7 : -0.7, y: 0.7 }, down: ['jump'] as Action[], pressed: (k % 20 === 2 ? ['jump'] : []) as Action[] });
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('legitimate: jumping on the spot on flat ground with W held into a wall 12 s (grounded > 20 %)', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([S(1, -10, 0, 0.6, 10, 2.2, 1.6)]) });
+    for (let k = 0; k < 720; k++) r.step({ yaw: 0, move: { x: 0, y: 1 }, pressed: (k % 30 === 0 ? ['jump'] : []) as Action[] });
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+});
+
+describe('the net\'s windows start afresh on a respawn / teleport', () => {
+  it('respawned to the same spot 16 times, walking (and jumping) a different way from it each time: 0 returns', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([]) });
+    for (let h = 0; h < 16; h++) {
+      r.p.respawn({ x: 0, y: 0, z: 0 }, r.sim.context(emptyInput(), FIXED_DT));
+      for (let k = 0; k < 90; k++) r.step({ yaw: (h * Math.PI) / 8, move: { x: 0, y: 1 }, down: (h % 2 ? ['jump'] : []) as Action[], pressed: (h % 2 && k % 20 === 0 ? ['jump'] : []) as Action[] });
+    }
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+});

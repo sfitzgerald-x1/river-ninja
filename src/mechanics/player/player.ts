@@ -45,6 +45,14 @@ const UNSTUCK_S = 2.0, UNSTUCK_MOVE = 0.3, UNSTUCK_PUSH_S = 0.15, UNSTUCK_GAIN =
  *  ≥ 3 heading quadrants (UNSTUCK_PUSH_S each) and pressed jump / dodge / let-go (sneak) ≥ UNSTUCK_TRY_PRESSES times, and
  *  moved under UNSTUCK_MOVE — in ANY mode (a hang, mantle, climb, wall state, swim …). */
 const UNSTUCK_TRY_S = 3.0, UNSTUCK_TRY_PRESSES = 2;
+/** The net's THIRD test, CONFINED (the Lead, d98b8f4a): over UNSTUCK_CONF_S he pushed in ALL FOUR stick quadrants
+ *  (UNSTUCK_CONF_PUSH_S each in total) and pressed jump / dodge / let-go ≥ UNSTUCK_CONF_PRESSES times, and his PLAN position
+ *  never left a disc of radius UNSTUCK_CONF_R (height ignored: a wall run up and a slide back down stay in it). */
+const UNSTUCK_CONF_S = 8.0, UNSTUCK_CONF_PUSH_S = 0.3, UNSTUCK_CONF_PRESSES = 3, UNSTUCK_CONF_R = 1.0;
+/** CONFINED OFF THE GROUND (the Lead, 139ce8da; the user's stair-foot loop): a stick direction (any) held for at least
+ *  UNSTUCK_AIR_HELD of the window, ≥ UNSTUCK_AIR_PRESSES escape presses, on walkable ground under UNSTUCK_AIR_GROUND of it,
+ *  never swimming, the same plan disc. */
+const UNSTUCK_AIR_HELD = 0.5, UNSTUCK_AIR_PRESSES = 5, UNSTUCK_AIR_GROUND = 0.2;
 /** The net's return TRAIL (the Lead, 8789395e): a safe pose every UNSTUCK_TRAIL_STEP (m) of grounded travel, the last
  *  UNSTUCK_TRAIL_N kept; a return goes at least UNSTUCK_RETURN_MIN (m, plan) from where he is stuck, or not at all. */
 const UNSTUCK_TRAIL_STEP = 0.75, UNSTUCK_TRAIL_N = 12, UNSTUCK_RETURN_MIN = 1.0;
@@ -109,7 +117,9 @@ export class Player implements PlayerActor {
    *  way and the ground it gained. */
   private stuckWin = { x: 0, y: 0, z: 0, px: 0, pz: 0, t: 0, air: true, qt: [0, 0, 0, 0], qd: [0, 0, 0, 0], on: false };
   /** The second test's sliding window: one entry per step (position, heading quadrant or −1, an escape key pressed). */
-  private tryWin: { x: number; y: number; z: number; q: number; esc: boolean; dt: number }[] = [];
+  private tryWin: { x: number; y: number; z: number; q: number; esc: boolean; dt: number; g?: boolean; sw?: boolean }[] = [];
+  /** The CONFINED test's 8 s window (the same samples as `tryWin`, kept longer). */
+  private confWin: { x: number; y: number; z: number; q: number; esc: boolean; dt: number; g?: boolean; sw?: boolean }[] = [];
   /** The net's trail of safe grounded poses (newest last); the position last step (a jump of > 3 m is a reset: cleared). */
   private trail: Vec3[] = [];
   private trailPrev: Vec3 | null = null;
@@ -334,6 +344,8 @@ export class Player implements PlayerActor {
     this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
     this.trail.length = 0;
+    this.tryWin.length = 0;
+    this.confWin.length = 0;
     this.health.reset();
     // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
     // him near where he respawned, never back to an older shoreline / checkpoint) — once he is alive again
@@ -401,6 +413,8 @@ export class Player implements PlayerActor {
     if (!this.alive()) return;
     this.body.reset(pos, ctx.physics, yaw);
     this.trail.length = 0;
+    this.tryWin.length = 0;
+    this.confWin.length = 0;
     this.clearCombatState();
   }
 
@@ -808,6 +822,7 @@ export class Player implements PlayerActor {
     const d = this.directive;
     this.updateTrail(ctx);
     if (this.tryingAndHeld(ctx, mode)) return this.unstuckReturn(ctx, 'trying to leave, nothing moves him', UNSTUCK_TRY_S);
+    if (this.confined()) return this.unstuckReturn(ctx, 'confined (bouncing in place / off the ground)', UNSTUCK_CONF_S);
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish ||
       mode === 'mantle' || mode === 'ledgeHang' || mode === 'climb' || mode === 'wallRun' || mode === 'swim' ||
       mode === 'dodge' || mode === 'airDash' || mode === 'hurt' || mode === 'dead' ||
@@ -847,13 +862,15 @@ export class Player implements PlayerActor {
     const m = this.body, d = this.directive, T = this.tryWin;
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish || mode === 'dead' || mode === 'hurt' ||
       d.moveScale < 0.5 || d.gravityScale !== 1 || !!d.snapTo || !!d.setVelXZ || d.setVelY !== undefined;
-    if (exempt) { T.length = 0; return false; }
+    if (exempt) { T.length = 0; this.confWin.length = 0; return false; }
     // the STICK's quadrant (camera-relative: W / D / S / A): pushes in three directions are three keys, not one key held
     // while the camera turns (a hang reads its stick that way too)
     const mv = ctx.input.move;
     const q = Math.hypot(mv.x, mv.y) > 0.5 ? ((Math.round(Math.atan2(mv.x, mv.y) / (Math.PI / 2)) % 4) + 4) % 4 : -1;
     const pr = ctx.input.pressed;
-    T.push({ x: m.pos.x, y: m.pos.y, z: m.pos.z, q, esc: !!(pr.jump || pr.dodge || pr.sneak), dt: ctx.dt });
+    const sample = { x: m.pos.x, y: m.pos.y, z: m.pos.z, q, esc: !!(pr.jump || pr.dodge || pr.sneak), dt: ctx.dt, g: m.grounded && mode === 'ground', sw: mode === 'swim' };
+    T.push(sample);
+    this.confWin.push(sample);
     let span = 0;
     for (const e of T) span += e.dt;
     while (T.length > 1 && span - T[0].dt >= UNSTUCK_TRY_S - 1e-9) { span -= T[0].dt; T.shift(); }
@@ -869,11 +886,45 @@ export class Player implements PlayerActor {
     return presses >= UNSTUCK_TRY_PRESSES && qt.filter((t) => t >= UNSTUCK_PUSH_S - 1e-9).length >= 3;
   }
 
-  /** The net's return (both tests): the deep-water return's path, no damage; false when no valid pose exists. */
+  /**
+   * THE NET's THIRD TEST, CONFINED (the Lead, d98b8f4a; the reviewer's bouncing body — a wall run up and a slide back
+   * down for ever reset both other windows): over the last UNSTUCK_CONF_S he pushed in ALL FOUR stick quadrants
+   * (UNSTUCK_CONF_PUSH_S each in total) and pressed jump / dodge / let-go at least UNSTUCK_CONF_PRESSES times, and his
+   * PLAN position never left a disc of radius UNSTUCK_CONF_R round the window's plan centre (height ignored). A man
+   * hopping on a pillar top or wiggling in a doorway is not confined: a push carries him out of the disc. Same exemptions
+   * as the mode-independent test (its samples; an exempt step clears both windows).
+   */
+  private confined(): boolean {
+    const C = this.confWin;
+    if (!C.length) return false;
+    let span = 0;
+    for (const e of C) span += e.dt;
+    while (C.length > 1 && span - C[0].dt >= UNSTUCK_CONF_S - 1e-9) { span -= C[0].dt; C.shift(); }
+    if (span < UNSTUCK_CONF_S - 1e-9) return false;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, presses = 0, held = 0, ground = 0, swim = false;
+    const qt = [0, 0, 0, 0];
+    for (const e of C) {
+      x0 = Math.min(x0, e.x); x1 = Math.max(x1, e.x); z0 = Math.min(z0, e.z); z1 = Math.max(z1, e.z);
+      if (e.q >= 0) { qt[e.q] += e.dt; held += e.dt; }
+      if (e.esc) presses++;
+      if (e.g) ground += e.dt;
+      if (e.sw) swim = true;
+    }
+    if (x1 - x0 > 2 * UNSTUCK_CONF_R || z1 - z0 > 2 * UNSTUCK_CONF_R) return false;
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    if (!C.every((e) => Math.hypot(e.x - cx, e.z - cz) <= UNSTUCK_CONF_R + 1e-9)) return false;
+    // (1) GROUNDED form: all four stick quadrants pushed (a pocket); (2) OFF THE GROUND: one direction held half the window,
+    // ≥ 5 escape presses, on walkable ground < 20 %, never swimming (the stair-foot loop: wallSlide → air → wallSlide)
+    const fourWay = presses >= UNSTUCK_CONF_PRESSES && qt.every((t) => t >= UNSTUCK_CONF_PUSH_S - 1e-9);
+    const offGround = !swim && held >= UNSTUCK_AIR_HELD * span - 1e-9 && presses >= UNSTUCK_AIR_PRESSES && ground < UNSTUCK_AIR_GROUND * span;
+    return fourWay || offGround;
+  }
+
+  /** The net's return (all three tests): the deep-water return's path, no damage; false when no valid pose exists. */
   private unstuckReturn(ctx: SimContext, why: string, secs: number): boolean {
     const m = this.body, W = this.stuckWin;
     const safe = this.unstuckPose(ctx);
-    if (!safe) { this.tryWin.length = 0; return false; }
+    if (!safe) { this.tryWin.length = 0; this.confWin.length = 0; return false; }
     const from = { ...m.pos };
     m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — as the deep-water return does)
     this.unstuckReturns++;
@@ -885,6 +936,7 @@ export class Player implements PlayerActor {
     this.clearCombatState();
     W.on = false;
     this.tryWin.length = 0;
+    this.confWin.length = 0;
     return true;
   }
 
@@ -948,7 +1000,7 @@ export class Player implements PlayerActor {
    */
   private updateTrail(ctx: SimContext): void {
     const m = this.body, T = this.trail, p = m.pos;
-    if (this.trailPrev && Math.hypot(p.x - this.trailPrev.x, p.y - this.trailPrev.y, p.z - this.trailPrev.z) > 3) T.length = 0;
+    if (this.trailPrev && Math.hypot(p.x - this.trailPrev.x, p.y - this.trailPrev.y, p.z - this.trailPrev.z) > 3) { T.length = 0; this.tryWin.length = 0; this.confWin.length = 0; }
     this.trailPrev = { ...p };
     const box = this.sealedBoxAt(ctx, p);
     const inB = (v: Vec3, b: Box3) => v.x >= b.min.x && v.x <= b.max.x && v.z >= b.min.z && v.z <= b.max.z;
