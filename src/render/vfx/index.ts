@@ -231,7 +231,7 @@ export class InkVfx implements VfxSystem {
       this.squads.set(e.id, e.groupId);
       if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
     }
-    this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? []);
+    this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? [], (level.solids ?? []).map(o => o.box));
   }
   /** Boss wards along the arena edges (fire for the Empress, an ink veil for the Ronin), raised with the gate. */
   wards?: Wards;
@@ -260,7 +260,7 @@ export class InkVfx implements VfxSystem {
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.wards?.dispose(); this.wards = new Wards(scene);
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
-    if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? []);
+    if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], (this.level.solids ?? []).map(o => o.box));
     this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');

@@ -78,12 +78,12 @@ describe('boss wards', () => {
   /** Every point of a ward's reachable faces (sampled every 0.2 m), and whether a drawn panel lies within 3 cm of it.
    *  Reachable: a vertical face of the union of the ward boxes, turned to the court (or an end face met in a gap), not
    *  on the ward's outer edge, and not a slab's face under a cap standing in front of it (that is its wall). */
-  function reachability(boxes: Box3[]) {
-    const panels = wardPanels(boxes), mid = { x: 0, z: 0 };
+  function reachability(boxes: Box3[], solids: Box3[] = []) {
+    const panels = wardPanels(boxes, solids), mid = { x: 0, z: 0 };
     for (const b of boxes) { mid.x += (b.min.x + b.max.x) / 2 / boxes.length; mid.z += (b.min.z + b.max.z) / 2 / boxes.length; }
     const lo = { x: Math.min(...boxes.map(b => b.min.x)), z: Math.min(...boxes.map(b => b.min.z)) };
     const hi = { x: Math.max(...boxes.map(b => b.max.x)), z: Math.max(...boxes.map(b => b.max.z)) };
-    const inside = (x: number, y: number, z: number) => boxes.some(o => x > o.min.x && x < o.max.x && z > o.min.z && z < o.max.z && y > o.min.y && y < o.max.y);
+    const inside = (x: number, y: number, z: number) => [...boxes, ...solids].some(o => x > o.min.x && x < o.max.x && z > o.min.z && z < o.max.z && y > o.min.y && y < o.max.y);
     const near = (x: number, y: number, z: number) => panels.some(p => {
       const ax = Math.min(p.a.x, p.b.x), bx = Math.max(p.a.x, p.b.x), az = Math.min(p.a.z, p.b.z), bz = Math.max(p.a.z, p.b.z);
       const dx = Math.max(ax - x, 0, x - bx), dz = Math.max(az - z, 0, z - bz), dy = Math.max(p.y0 - y, 0, y - p.y1);
@@ -127,10 +127,27 @@ describe('boss wards', () => {
   });
 
   it('HEAD 2, the real boxes (journey, seed 1): the veil stands on the walls’ inner faces from their tops, closed', () => {
-    const boxes = fortWards(buildJourney(1).forts.find(f => f.id === 3)!) as Box3[];
-    const { panels, reachable, missed } = reachability(boxes);
+    const level = buildJourney(1), boxes = fortWards(level.forts.find(f => f.id === 3)!) as Box3[];
+    const solids = level.solids.map(s => s.box);
+    const { panels, reachable, missed } = reachability(boxes, solids);
+    // No sheet lies flat against the level's stone (the gatehouse, the walls): no z-fighting.
+    for (const p of panels) {
+      const n = p.a.x === p.b.x ? 'x' : 'z', t = n === 'x' ? 'z' : 'x', c = p.a[n];
+      const t0 = Math.min(p.a[t], p.b[t]), t1 = Math.max(p.a[t], p.b[t]);
+      const flat = solids.filter(o => (Math.abs(o.min[n] - c) < 0.002 || Math.abs(o.max[n] - c) < 0.002)
+        && Math.min(o.max[t], t1) - Math.max(o.min[t], t0) > 0.01 && Math.min(o.max.y, p.y1) - Math.max(o.min.y, p.y0) > 0.01);
+      expect(flat.map(o => JSON.stringify(o)), `panel ${n} ${c} ${t0}–${t1} y ${p.y0}–${p.y1}`).toEqual([]);
+    }
     expect(reachable).toBeGreaterThan(1000);
     expect(missed).toEqual([]); // no reachable face is more than 3 cm from a drawn sheet
+    // And no two sheets overlap in one plane (a jamb's two end faces): each stretch is drawn once.
+    for (let i = 0; i < panels.length; i++) for (let j = i + 1; j < panels.length; j++) {
+      const p = panels[i], q = panels[j], n = p.a.x === p.b.x ? 'x' : 'z', t = n === 'x' ? 'z' : 'x';
+      if (q.a[n] !== q.b[n] || Math.abs(q.a[n] - p.a[n]) > 1e-3) continue;
+      const ot = Math.min(Math.max(p.a[t], p.b[t]), Math.max(q.a[t], q.b[t])) - Math.max(Math.min(p.a[t], p.b[t]), Math.min(q.a[t], q.b[t]));
+      const oy = Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0);
+      expect(ot > 0.01 && oy > 0.01, `panels ${i} and ${j} overlap`).toBe(false);
+    }
     // On the face the body meets: the caps' inner faces (south z 489.6, west x 30.6, east x 61.4) from their walls' tops,
     // the north slab's inner face from the floor; nothing on the ring's outer lines.
     const on = (p: (typeof panels)[number], a: 'x' | 'z', v: number) => Math.abs(p.a[a] - v) < 1e-6 && Math.abs(p.b[a] - v) < 1e-6;

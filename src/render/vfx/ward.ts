@@ -249,12 +249,15 @@ function uncovered(rect: Span, cover: readonly Span[]): Span[] {
  *  where no cap stands in front of it; the side with no low wall from the floor) and the end faces met in a gap. A
  *  slab's face directly under a cap is the wall's (the wall is the barrier below the cap): no veil there. Outer faces
  *  (turned away from the court) get none. Corners close where the inner faces meet. */
-function reachablePanels(boxes: readonly Box3[], mid: { x: number; z: number }): WardPanel[] {
+function reachablePanels(boxes: readonly Box3[], mid: { x: number; z: number }, solids: readonly Box3[] = []): WardPanel[] {
   const panels: WardPanel[] = [];
   let along = 0;
   // The ward's footprint: a face on its edge, turned outward, is the ring's outside (a corner's end face).
   const lo = { x: Infinity, z: Infinity }, hi = { x: -Infinity, z: -Infinity };
   for (const b of boxes) for (const a of ['x', 'z'] as const) { lo[a] = Math.min(lo[a], b.min[a]); hi[a] = Math.max(hi[a], b.max[a]); }
+  // The level's own solids near the ward (a gatehouse, the low walls): a face pressed against one is not met by a
+  // body either, and a veil there would z-fight its stone.
+  const near = solids.filter(o => o.max.x > lo.x - 1 && o.min.x < hi.x + 1 && o.max.z > lo.z - 1 && o.min.z < hi.z + 1);
   for (const b of boxes) {
     const long: Axis = alongX(b) ? 'x' : 'z';
     for (const n of ['x', 'z'] as const) for (const side of [-1, 1] as const) {
@@ -264,6 +267,7 @@ function reachablePanels(boxes: readonly Box3[], mid: { x: number; z: number }):
       if ((side > 0 && c >= hi[n] - EPS) || (side < 0 && c <= lo[n] + EPS)) continue;
       const rect: Span = { t0: b.min[t], t1: b.max[t], y0: b.min.y, y1: b.max.y }, cover: Span[] = [];
       const out = c + side * 2 * EPS;
+      for (const o of near) if (o.min[n] < out && o.max[n] > out) cover.push({ t0: o.min[t], t1: o.max[t], y0: o.min.y, y1: o.max.y });
       for (const o of boxes) {
         if (o === b) continue;
         // Another ward box just outside this face hides it.
@@ -273,6 +277,11 @@ function reachablePanels(boxes: readonly Box3[], mid: { x: number; z: number }):
           const front = side > 0 ? o.max[n] : o.min[n], ahead = (front - c) * side;
           if (ahead > EPS && ahead <= CAP_INSET + EPS && o.min.y > b.min.y + EPS) cover.push({ t0: o.min[t], t1: o.max[t], y0: b.min.y, y1: o.min.y });
         }
+      }
+      // Two ward boxes sharing a face's plane (a slab's and its cap's end at a jamb): the first one drawn keeps it.
+      for (const q of panels) {
+        if (q.a[n] !== q.b[n] || Math.abs(q.a[n] - c) > EPS) continue;
+        cover.push({ t0: Math.min(q.a[t], q.b[t]), t1: Math.max(q.a[t], q.b[t]), y0: q.y0, y1: q.y1 });
       }
       for (const r of uncovered(rect, cover)) {
         if (r.t1 - r.t0 < 0.02 || r.y1 - r.y0 < 0.02) continue;
@@ -288,10 +297,10 @@ function reachablePanels(boxes: readonly Box3[], mid: { x: number; z: number }):
 /** The ward's sheets. A ward of plain slabs (the King's fort, the Empress's court, the Shogun's hall, today's Ronin)
  *  draws one sheet through the middle of each box, joined at butt corners, exactly as before; a ward with caps (see
  *  `capOf`) draws on the faces a player inside meets (`reachablePanels`). */
-export function wardPanels(boxes: readonly Box3[]): WardPanel[] {
+export function wardPanels(boxes: readonly Box3[], solids: readonly Box3[] = []): WardPanel[] {
   const mid = { x: 0, z: 0 };
   for (const b of boxes) { mid.x += (b.min.x + b.max.x) / 2 / boxes.length; mid.z += (b.min.z + b.max.z) / 2 / boxes.length; }
-  if (boxes.some(c => boxes.some(p => capOf(c, p, mid)))) return reachablePanels(boxes, mid);
+  if (boxes.some(c => boxes.some(p => capOf(c, p, mid)))) return reachablePanels(boxes, mid, solids);
   const panels: WardPanel[] = [];
   let along = 0;
   for (const p of boxes) {
@@ -302,9 +311,9 @@ export function wardPanels(boxes: readonly Box3[]): WardPanel[] {
   return panels;
 }
 
-function buildSheet(boxes: readonly Box3[]): T.BufferGeometry {
+function buildSheet(boxes: readonly Box3[], solids: readonly Box3[] = []): T.BufferGeometry {
   const pos: number[] = [], u: number[] = [], v: number[] = [], hgt: number[] = [], index: number[] = [];
-  for (const s of wardPanels(boxes)) {
+  for (const s of wardPanels(boxes, solids)) {
     const h = s.y1 - s.y0, base = pos.length / 3, length = Math.hypot(s.b.x - s.a.x, s.b.z - s.a.z);
     // Two triangles per panel (the fragment shader paints everything): along-the-ward metres in aU, 0..1 up in aV.
     pos.push(s.a.x, s.y0, s.a.z, s.b.x, s.y0, s.b.z, s.b.x, s.y1, s.b.z, s.a.x, s.y1, s.a.z);
@@ -328,7 +337,8 @@ export class Wards {
   constructor(private scene: T.Scene) {}
 
   /** Builds the wards of every fort whose boss raises one (and that has ward boxes). */
-  setLevel(forts: readonly Fort[], enemies: readonly EnemySpawn[]) {
+  /** `solids`: the level's solid boxes (optional): a capped ward draws no veil on a face pressed against one. */
+  setLevel(forts: readonly Fort[], enemies: readonly EnemySpawn[], solids: readonly Box3[] = []) {
     this.disposeWards();
     for (const fort of forts) {
       const boxes = fortWards(fort);
@@ -345,7 +355,7 @@ export class Wards {
           uFocus: { value: [new T.Vector3(), new T.Vector3()] }, uFocusOn: { value: [0, 0] },
         },
       });
-      const mesh = new T.Mesh(buildSheet(boxes), material);
+      const mesh = new T.Mesh(buildSheet(boxes, solids), material);
       mesh.name = `ward-${style}-${fort.id}`; mesh.renderOrder = 2; mesh.visible = false; mesh.frustumCulled = true;
       this.scene.add(mesh);
       this.wards.push({ fortId: fort.id, bossSpawnId: fort.bossSpawnId, style, mesh,
