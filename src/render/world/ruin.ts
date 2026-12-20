@@ -22,9 +22,11 @@ export function breachEnd(s:Solid,w:number,d:number) {
   return s.box.min.x<0?1:-1;
 }
 
-export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0) {
+export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0,shrine=false) {
   // Do not reshuffle the courses when an upstream solid is added.
   const {min,max}=s.box, r=new Rng(Math.round(419*min.x+257*min.z+113*max.y)+tooth*127);
+  // The shrine's backing stone is sheer. shrineStage owns the entire
+  // walking plane and adds the projecting footing away from the stairs.
   const cap=s.tag==='merlons';
   const rubble=s.tag==='rubble', fallen=s.tag==='fallen-section';
   const hall=s.tag?.startsWith('hall-'), flags=s.tag==='fort-tower';
@@ -37,12 +39,12 @@ export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0) {
     xyz.push(...p);rgb.push(paint.r,paint.g,paint.b);
     return xyz.length/3-1;
   }
-  const crest=h-.031,coarse=fallen||rubble;
-  const courses=Math.max(1,Math.round(crest/(hall?.8:.95)));
+  const crest=shrine?h:h-.031,coarse=fallen||rubble;
+  const courses=Math.max(1,Math.round(crest/(shrine?.52:hall?.8:.95)));
   // All four walls turn the corner on the same course boundaries.
   const levels=Array.from({length:courses},(_,i)=>i+1===courses?crest:crest*(i+1+r.range(-.17,.17))/courses);
   function panel(face:Face,width:number,height:number,top=false) {
-    const rowDepth=coarse||flags ? .64 : 1.02;
+    const rowDepth=shrine ? 1.26 : coarse||flags ? .64 : 1.02;
     const rows=!top ? courses : cap ? 2 : Math.max(1,Math.round(height/rowDepth));
     let y=0;
     for(let row=0;row<rows;row++) {
@@ -54,15 +56,16 @@ export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0) {
         const right=j+1===n?width:width*(j+1+r.range(-.31,.31))/n;
         const a=right-x,b=end-y;
         const edge=j===0||j===n-1||row===rows-1;
-        const broken=cap || fractured && (edge || coarse || r.chance(.14));
-        const nick=Math.min(a,b)*r.range(.04,broken?.25:.085);
+        const broken=cap || shrine || fractured && (edge || coarse || r.chance(.14));
+        const nick=Math.min(a,b)*r.range(shrine?.006:.04,shrine?.059:broken?.25:.085);
         const inset=Math.min(.034,a*.07,b*.07);
         const moss=Math.sin(x*1.5+end*.6+min.z)+Math.cos(y*.83+min.x)+r.range(-.55,.55);
         const patina=moss>(top?1.04:1.34);
         const wet=!top && h>2 && min.y+y<r.range(6.36,7.93) && r.chance(.8);
         const bleached=!top && y>height-1.65 && r.chance(.84);
-        const color=r.pick(cap?slate:wet?damp:patina?lichen:hall?lime:bleached?weathered:granite);
-        const depth=top ? .031 : cap ? .013 : r.range(.018,broken?.083:.048);
+        const color=shrine ? r.pick(top?weathered:patina?lichen:row===rows-1?granite:damp) :
+          r.pick(cap?slate:wet?damp:patina?lichen:hall?lime:bleached?weathered:granite);
+        const depth=shrine ? 0 : top ? .031 : cap ? .013 : r.range(.018,broken?.083:.048);
         const light=top ? (flags?r.range(.48,1.06):1.03) : .53+.64*end/height;
         // Clip a different arris on every block. Keep the ring's outer
         // edges straight so even staggered courses meet without pinholes.
@@ -74,7 +77,10 @@ export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0) {
           const u=sx===1?x:right,v=sy===1?y:end;
           const along=r.chance(.5);
           const lift=top ? (coarse?r.range(.008,.065):depth) : depth*r.range(.6,1.12);
-          point(face(u+sx*(along?cut:inset),v+sy*(along?inset:cut),lift),color,
+          // On a flat deck the four grout strips must own disjoint areas.
+          // Clip along 45° corner bisectors: a one-sided nick can invert a
+          // thin triangle and overpaint the neighbouring flagstone.
+          point(face(u+sx*(along||shrine?cut:inset),v+sy*(!along||shrine?cut:inset),lift),color,
             light*r.range(.78,1.16)*(sy>0?.79:1));
           const next=k+(i+1)%4;
           indices.push(k+i,next,k+4+i, next,next+4,k+4+i);
@@ -89,7 +95,7 @@ export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0) {
     panel((u,y,t)=>[side*(u-w/2),y,side*(d/2+t)],w,crest);
     panel((u,y,t)=>[side*(w/2+t),y,side*(d/2-u)],d,crest);
   }
-  panel((u,v,t)=>[u-w/2,crest+t,d/2-v],w,d,true);
+  if(!shrine) panel((u,v,t)=>[u-w/2,crest+t,d/2-v],w,d,true);
   const bottom=xyz.length/3;
   for(const [x,z] of [[-1,-1],[1,-1],[1,1],[-1,1]]) point([x*w/2,0,z*d/2],grout);
   indices.push(bottom,bottom+1,bottom+2,bottom,bottom+2,bottom+3);

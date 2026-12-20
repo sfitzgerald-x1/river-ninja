@@ -32,6 +32,7 @@ export function surfaces(level,winter) {
   const f=new Waymarks(!!level.backdrop.snow);
   f.dressForest(walls,level.paths);
   f.palaceCourt=walls.some(s=>s.tag==='palace-tower');
+  f.sunkenCourt=walls.some(s=>s.tag==='ronin-terrace');
   for(const fort of level.forts) if(fort.gate) {
     f.gateOpenings.push(fort.gate);
     if(toll&&fort.id===1) {f.tollJambs(fort.gate);add('jambs#1',f.geometry());}
