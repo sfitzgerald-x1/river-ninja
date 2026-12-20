@@ -137,4 +137,7 @@ describe('his real court has no trunks: three seeded fights are unchanged', () =
     expect(fp).toEqual(FP_MAIN);
   }, 300_000);
 });
-const FP_MAIN = ['0:84e744a0:30.00', '1:ce5358f3:30.00', '2:a879d868:30.00'];
+// (#429, Sol's review: a tell opens only for a strike that can land) re-pinned: in these fights an escort whose mark was
+// chosen before he ran on — its leap's capped landing 2.5–3.4 m short of him at the tell — no longer publishes a warning
+// for a cut that cannot land and swings at nothing (main's 84e744a0 / ce5358f3 / a879d868); it re-plans its mark.
+const FP_MAIN = ['0:94ceaed7:30.00', '1:e7876ce5:30.00', '2:165d9034:30.00'];
