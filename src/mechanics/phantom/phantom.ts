@@ -76,6 +76,11 @@ export const PHANTOM_AI = {
   // 18 m makes the group let go and re-spring on re-entry — the forest walk's seed 18); no re-spring cooldown: a cooldown
   // would be safe passage through a let-go group. (2) Sniping an ambush group from beyond its members' reach costs the
   // player nothing (on main too): a group hit from beyond its reach should close in or go to ground out of sight.
+  // (3) (the user said yes, after launch) a group's FIRST opener reappears AHEAD of a sprinting player on his line, with
+  // its full tell: above run speed (8.5 m/s), at most 8 m ahead (his velocity × the vanish + tell time), within ±60° of
+  // his heading, by the ordinary appear checks, today's spot as the fallback — so a sprinter must roll once per group.
+  // Five fairness tests (a roll on the tell avoids it; a player who stops or turns is struck at an empty spot, never
+  // chased; the tell is in view; never two openers within 0.25 s; a walker unchanged) and the sprinter row again.
   ambushLeash: 18,
   ambushLetGo: 1.0,
   patrolPause: 1.5,
@@ -283,7 +288,8 @@ export class PhantomActor implements EnemyActor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
-  readonly health = new Health(PHANTOM.hp);
+  /** Plain phantoms PHANTOM.hp; snow assassins (spawned with `ambush`) PHANTOM.snow.hp (set in the constructor). */
+  readonly health: Health;
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -402,6 +408,10 @@ export class PhantomActor implements EnemyActor {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.ambush = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius } : null;
+    // the snow assassin (the Lead's ruling, PHANTOM.snow): TOUGHER (and, in endSequence, MORE OFTEN); everything else
+    // — strikeDamage, appearTell, the leap, recover, firstVanishDelay, the spacing, the leash, the found-first kill — is
+    // the plain phantom's
+    this.health = new Health(this.ambush ? PHANTOM.snow.hp : PHANTOM.hp);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
@@ -1707,7 +1717,7 @@ export class PhantomActor implements EnemyActor {
     this.leapStopped = false;
     this.releaseStrikeWindow();
     this.releaseMelee();
-    this.untilVanish = PHANTOM.cooldown * this.variance.cooldown;
+    this.untilVanish = (this.ambush ? PHANTOM.snow.cooldown : PHANTOM.cooldown) * this.variance.cooldown;
     this.nextTry = 0;
     this.role = 'ring';
   }
