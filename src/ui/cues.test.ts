@@ -280,3 +280,15 @@ it('the pause sheet greys and padlocks the powers not won yet, saying how to ear
     expect(text.join(' | ')).not.toMatch(/defeat the/);
   }
 });
+
+it('one Esc opens the menu: the sheet says so, and closes with Esc', () => {
+  const text: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s), measureText: (s: string) => ({ width: s.length * 9 }),
+    createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }) }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  pauseSheet(c, 1280, 720, false);
+  expect(text[text.indexOf('Esc') + 1]).toBe('Menu · frees the mouse');
+  expect(text).toContain('Esc  ·  Resume');
+  expect(text.some(s => s.includes('Free the mouse') || s.includes('Tab  ·  Resume'))).toBe(false);
+});
