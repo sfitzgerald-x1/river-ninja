@@ -6,7 +6,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../core/math';
 import { box3 } from '../../core/math';
-import { bodyFree, landingFor, leapClear, TERRAIN_RIDE } from './appear';
+import { bodyFree, landingFor, leapBodyFree, leapClear, TERRAIN_RIDE } from './appear';
+import { terrainFromFn } from '../../core/terrain';
 import { PHANTOM } from '../shared/tuning';
 import { alertOn, at, flatLevel, setup, setupReal, solid, spawn } from './testkit';
 import { buildJourney } from '../../world/ascent/journey';
@@ -195,7 +196,9 @@ describe('the planned landing and the real leap agree', () => {
       let planned: Vec3 | null = null, leaps = 0, worst = 0, stopped = 0, prev = 'none';
       for (let i = 0; i < 12 * 60 && leaps < 3; i++) {
         w.step();
-        if (ph.seq === 'leap' && prev !== 'leap') planned = { ...ph.leapTo };
+        // (Sol: compared against an INDEPENDENT landing — 1.1 m short of where the target stands, from where the leap began —
+        //  not the leap's own, possibly shortened, destination)
+        if (ph.seq === 'leap' && prev !== 'leap') planned = landingFor(w.ctx(), ph.leapFrom, { ...w.player.pos });
         if (prev === 'leap' && ph.seq !== 'leap' && planned) {
           leaps++;
           if (ph.leapStopped) stopped++;
@@ -208,4 +211,38 @@ describe('the planned landing and the real leap agree', () => {
       expect(worst, 'the leap’s end against its plan').toBeLessThanOrEqual(0.05);
     });
   }
+});
+
+// ---- Sol's read of 1c631973: the landing pose, one sweep for planning and execution, walkability under the whole body
+describe('Sol: the full body at its resting pose, the same sweep as the leap, walkability under the whole footprint', () => {
+  const xs = (deg: number) => (x: number) => x * Math.tan(rad(deg));
+  const pad = () => solid(box3(-0.7, -0.9, 4.94, 0.7, 0.16, 6.06));
+  const planFrom = (level: ReturnType<typeof flatLevel>, playerAt = at(0, 0.001, -3), target = { x: 0, y: 0.001, z: 0 }) => {
+    const w = setup([spawn(901, at(0, 0, 9), Math.PI, 'phantom', { groupId: 9 })], playerAt, level) as B;
+    const ctx = w.ctx();
+    const from = { x: 0, y: 0.161, z: 5.5 };
+    const land = landingFor(ctx, from, target);
+    return leapClear(ctx, from, land, [w.phantoms[0], w.player]);
+  };
+  it('(1) the landing pose: a solid lip 11 mm into the head of the body RESTING on its terrain support (12°) is refused', () => {
+    expect(planFrom(flatLevel([pad(), solid(box3(-0.1, 1.757, 0.65, 0.1, 3, 0.76))], [], xs(12)))).toBe(false);
+    expect(planFrom(flatLevel([pad()], [], xs(12))), 'control: no lip').toBe(true);
+  });
+  it('(1) the landing pose: the target himself standing raised over the landing at (0, 1.74, 0.43) — never landed inside', () => {
+    expect(planFrom(flatLevel([pad()], [], xs(12)), at(0, 1.74, 0.43))).toBe(false);
+  });
+  it('(2) the same sweep as the real leap: a thin ledge on the path (x −.3….3, y to .676, z 3.22…3.43) is refused, as the leap would stop at it', () => {
+    expect(planFrom(flatLevel([pad(), solid(box3(-0.3, -0.5, 3.22, 0.3, 0.676, 3.43))], [], xs(12)))).toBe(false);
+  });
+  it('(3) walkability under the whole body: a narrow 63° ridge under the leap’s line, its corners on flat ground, is not ridden (0.25 m terrain)', () => {
+    const bank = (x: number, z: number) => { const d = Math.abs(x); return d < 0.25 && z >= 1.6 && z <= 4 ? (0.25 - d) * Math.tan(rad(63)) : 0; }; // (a 63° ridge 0.49 m high along the leap’s line x = 0 over z 1.6…4, where the arc dips under it: each sample’s centre on its crest, every corner (|x| 0.315) on flat ground, the landing flat)
+    const fine = (h: (x: number, z: number) => number) => ({ ...flatLevel([pad()]), terrain: terrainFromFn(-30, -30, 0.25, 241, 241, h) });
+    expect(planFrom(fine(bank) as B)).toBe(false);
+    expect(planFrom(fine(() => 0) as B), 'control: flat').toBe(true);
+  });
+  it('an EMBEDDED pose on flat ground (feet 4 cm below it) is not ridden', () => {
+    const w = setup([spawn(901, at(0, 0, 9), Math.PI, 'phantom', { groupId: 9 })], at(0, 0.001, -3), flatLevel()) as B;
+    expect(leapBodyFree(w.ctx(), { x: 0, y: -0.04, z: 2 }, [w.phantoms[0]])).toBe(false);
+    expect(leapBodyFree(w.ctx(), { x: 0, y: 0.001, z: 2 }, [w.phantoms[0]])).toBe(true);
+  });
 });
