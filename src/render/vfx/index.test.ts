@@ -3011,6 +3011,62 @@ describe('the two-stage Shogun’s tells', () => {
   });
 });
 
+describe('the Empress\'s meteor', () => {
+  // In front of the harness camera (at the origin, looking down −Z).
+  const meteor = { ownerId: 7, kind: 'meteor' as const, a: v3(1, 0, -10), box: { min: v3(-1.5, 0, -11.5), max: v3(3.5, 0, -8.5) },
+    from: v3(-4, 6, -16), duration: 1, startTime: 0 };
+  const params = (s: T.InstancedMesh) => s.geometry.getAttribute('params');
+  const count = (s: T.InstancedMesh, tile: number) => { let n = 0; for (let i = 0; i < s.count; i++) if (params(s).getY(i) === tile) n++; return n; };
+  it('draws its own mark and the dragon\'s dive (not a fire tell), then the blast\'s embers and impact, then nothing', () => {
+    const { bus, vfx, stamps } = harness();
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', meteor);
+    vfx.update(0.5, [], 0.5);
+    expect(count(stamps, Stamp.Stroke)).toBeGreaterThan(20); // the mark's border, seep and accent
+    // The dragon: brush body segments well beyond the mark's own dry-brush teeth (one per border segment).
+    expect(count(stamps, Stamp.Brush)).toBeGreaterThan(30);
+    vfx.update(0.52, [], 1.02); // the blast has landed
+    expect(count(stamps, Stamp.Star)).toBeGreaterThanOrEqual(1); // the flash
+    expect(count(stamps, Stamp.Bead)).toBeGreaterThan(10); // embers flying
+    vfx.update(1, [], 2.2);
+    expect(count(stamps, Stamp.Stroke) + count(stamps, Stamp.Star)).toBe(0);
+  });
+  it('burns its struck top for burnFor seconds after the blast, then nothing (it emits no fire zone)', () => {
+    const { bus, vfx, stamps } = harness();
+    const zones = vi.fn(); bus.on('fireZone', zones);
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', { ...meteor, burnFor: 2 });
+    vfx.update(1.5, [], 1.5); // the impact has played; it burns
+    expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10);
+    vfx.update(1.4, [], 2.9); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10);
+    vfx.update(0.2, [], 3.1); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
+    expect(zones).not.toHaveBeenCalled();
+  });
+  it('is cancelled at once by her disengage (no flash or burn at the old impact time, despite the fight\'s hold)', () => {
+    const { bus, vfx, stamps } = harness();
+    const her = windup('shogun'); her.id = 7; her.boss = 'dragonEmpress';
+    bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' });
+    vfx.update(0, [her], 0); bus.emit('groundTell', { ...meteor, burnFor: 2 }); vfx.update(0.5, [her], 0.5);
+    expect(count(stamps, Stamp.Stroke)).toBeGreaterThan(20);
+    bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    vfx.update(0.02, [her], 0.52); expect(count(stamps, Stamp.Stroke)).toBe(0); // the mark and the dive gone now
+    vfx.update(0.53, [her], 1.05); vfx.update(0.45, [her], 1.5);
+    expect(count(stamps, Stamp.Star) + count(stamps, Stamp.Rise)).toBe(0); // no flash, no burn
+  });
+  it('is cancelled by her defeat, or her death, before it lands', () => {
+    for (const end of ['defeat', 'death'] as const) {
+      const { bus, vfx, stamps } = harness();
+      const her = windup('shogun'); her.id = 7; her.boss = 'dragonEmpress';
+      bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' });
+      vfx.update(0, [her], 0); bus.emit('groundTell', meteor); vfx.update(0.3, [her], 0.3);
+      expect(count(stamps, Stamp.Stroke)).toBeGreaterThan(20);
+      if (end === 'defeat') bus.emit('bossDefeated', { enemyId: 7, fortId: 2, boss: 'dragonEmpress' }); else her.hp = 0;
+      vfx.update(0.02, [her], 0.32); vfx.update(0.8, [her], 1.12);
+      expect(count(stamps, Stamp.Stroke) + count(stamps, Stamp.Star)).toBe(0);
+    }
+  });
+});
+
 describe('the Hollow Ronin’s marked cuts', () => {
   it('draws a numeral chip only where the camera sees its floor mark: none floating on a wall or platform side in front', () => {
     // Flat ground; the camera 10 m south of the mark, 2 m up, looking at it. A 4 m wall stands between them (or not).
