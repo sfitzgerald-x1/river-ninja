@@ -14,6 +14,7 @@ import { inp } from '../../mechanics/player/testkit';
 import { journeyProblems } from './validate';
 import { Heightfield } from '../../core/terrain';
 import { LEG3_SLOT, LEG4_JOURNEY } from '../relief';
+import { baseSeed } from './mode';
 import { composeLeg3, composeLeg4 } from './compose';
 import { LEG3_GORGE } from './leg3';
 
@@ -91,7 +92,7 @@ function matrix(name: string, S: Slot, exchangesList: number[]) {
 
 describe('the gorges: the chain a player would make crosses from any sensible start', () => {
   it('leg 4 (x 55, 46 m pit): THREE kicks 10 / 10 from every start, sprint and jump entry; two kicks reported', T, () => {
-    const C = composeLeg4(1);
+    const C = composeLeg4(baseSeed());
     const G = LEG4_JOURNEY.gorge;
     // (the landing: the far deck and, at the same level beyond it, its walk to the resume shrine)
     const S: Slot = { level: C.level, runX: G.faces.west.x1, side: 1, faceZ0: G.faces.west.z0, faceZ1: G.faces.west.z1, lip: G.entry.z1, far: { z0: G.far.z0, z1: G.farExt.z1, y: G.far.y } };
@@ -106,7 +107,7 @@ describe('the gorges: the chain a player would make crosses from any sensible st
   });
 
   it("leg 3 (36 m pit): two kicks from 2 m before the lip 10 / 10; a third kick lands on the far deck, never beyond it", T, () => {
-    const C = composeLeg3(1);
+    const C = composeLeg3(baseSeed());
     const E = LEG3_GORGE.faces.find((f) => f.side === LEG3_GORGE.entryFace)!.box;
     const S: Slot = { level: C.level, runX: E.min.x, side: -1, faceZ0: E.min.z, faceZ1: E.max.z, lip: LEG3_SLOT.deck.lip, far: { z0: LEG3_SLOT.far.lip, z1: LEG3_SLOT.far.z1, y: LEG3_SLOT.far.y } };
     const rows = matrix('leg 3', S, [2, 3]);
@@ -121,9 +122,9 @@ describe('the gorges: the chain a player would make crosses from any sensible st
 // spans' own geometry (flush, no shared plane with a face, no further over the pit than the stub, underside closed).
 describe("the gorges: the entry deck flat to its lip (the fallen bridge's first span)", () => {
   const legs = () => {
-    const C4 = composeLeg4(1);
+    const C4 = composeLeg4(baseSeed());
     const G = LEG4_JOURNEY.gorge;
-    const C3 = composeLeg3(1);
+    const C3 = composeLeg3(baseSeed());
     const E = LEG3_GORGE.faces.find((f) => f.side === LEG3_GORGE.entryFace)!.box;
     return [
       { name: 'leg 4', C: C4, S: { level: C4.level, runX: G.faces.west.x1, side: 1, faceZ0: G.faces.west.z0, faceZ1: G.faces.west.z1, lip: G.entry.z1, far: { z0: G.far.z0, z1: G.farExt.z1, y: G.far.y } } as Slot, lo: G.faces.west.x1, hi: G.faces.east.x0, entryY: G.entry.y, farLip: G.far.z0, farY: G.far.y, pitFloorAtLip: G.pit.y },
@@ -191,7 +192,7 @@ describe("the gorges: the entry deck flat to its lip (the fallen bridge's first 
 // and 30 at the terrain lip beside it (the control): how many are thrown back into the pit.
 describe('the gorges: the landing lip', () => {
   it('a strip put back at the far lip is caught by journeyProblems', T, () => {
-    for (const C of [composeLeg4(1), composeLeg3(1)]) {
+    for (const C of [composeLeg4(baseSeed()), composeLeg3(baseSeed())]) {
       const l = structuredClone(C.level);
       const g = C.structures.checks.gorge!;
       const a = g.east.min.x < g.west.min.x ? g.east : g.west;
@@ -202,7 +203,7 @@ describe('the gorges: the landing lip', () => {
     }
   });
   it('low arrivals placed at the far stub\'s front face: none thrown back (30 per gorge)', T, () => {
-    for (const C of [composeLeg4(1), composeLeg3(1)]) {
+    for (const C of [composeLeg4(baseSeed()), composeLeg3(baseSeed())]) {
       const g = C.structures.checks.gorge!;
       const stub = C.level.solids.find((q) => q.tag === 'broken-bridge' && q.box.min.z < g.far.z0 && q.box.max.z > g.far.z0)!.box;
       const name = C === undefined ? '' : g.far.z0 > 600 ? 'leg 4' : 'leg 3';
