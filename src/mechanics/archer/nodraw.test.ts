@@ -1,6 +1,7 @@
 // NO-DRAW ZONES (the lead's rules): (1) a shrine is a rest — no archer draws at a target within ARCHER_AI.noDraw.shrineR m
-// (XZ) and shrineDy m (height) of a resume shrine; (2) an archer's field ends at its own group's ground — a POSTED archer
-// that is not a fort's post does not draw at a target inside another group's ambush ground (trigger ± radius + margin).
+// (XZ) and shrineDy m (height) of a resume shrine; (2) an archer's field ends at its own group's ground — every archer that
+// is not a fort's post, POSTED OR PATROLLING, does not draw at a target inside another group's ambush ground (trigger ±
+// radius + margin).
 // A draw under way when he steps in is called off (reason 'zone'), its tell withdrawn with the view; an arrow in flight
 // flies; a target who steps out gets the full draw again; a player who damaged the archer within answerFor s may be
 // answered once per hit with the full tell.
@@ -67,6 +68,65 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
     expect(s.a.inNoDrawZone(s.w.ctx(), at(2, 7, 40))).toBe(false);
     expect(s.a.inNoDrawZone(s.w.ctx(), at(20, 3 + N.ambushMargin - 0.5, 0))).toBe(true);
     expect(s.a.inNoDrawZone(s.w.ctx(), at(20, 3 + N.ambushMargin + 0.5, 0))).toBe(false);
+  });
+});
+
+/** THE ORACLE, written by hand (not the production function): is `p` in a shrine disc or another group's ambush ground? */
+function oracle(L: Level, groupId: number, fortPost: boolean, p: { x: number; y: number; z: number }): boolean {
+  for (const c of L.checkpoints) if (c.shrine && Math.hypot(p.x - c.pos.x, p.z - c.pos.z) <= 15 && Math.abs(p.y - c.pos.y) <= 6) return true;
+  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
+  return false;
+}
+
+describe('NO-DRAW ZONES: hand-computed points (two per rule, either side of each edge)', () => {
+  it('the shrine disc (15 m XZ, ± 6 m) and another group\'s ambush ground (radius 3 + 13 m XZ, 3 + 13 m height)', () => {
+    const s = setup(at(0, 0, -10));
+    const c = s.w.ctx();
+    const pts: [{ x: number; y: number; z: number }, boolean][] = [
+      [at(0, 0, 25.5), true], // 14.5 m from the shrine at (0, 0, 40)
+      [at(0, 0, 24.5), false], // 15.5 m
+      [at(10, 5.5, 40), true], // 10 m away, 5.5 m above
+      [at(10, 6.5, 40), false], // 6.5 m above
+      [at(20, 0, -15.5), true], // 15.5 m from the trigger at (20, 0, 0) (radius 3 + 13 = 16)
+      [at(20, 0, -16.5), false], // 16.5 m
+      [at(20, 15.5, 0), true], // 15.5 m above it (3 + 13 = 16)
+      [at(20, 16.5, 0), false], // 16.5 m above
+    ];
+    for (const [p, want] of pts) {
+      expect(s.a.inNoDrawZone(c, p), JSON.stringify(p)).toBe(want);
+      expect(oracle(zoned(), 1, false, p), `oracle ${JSON.stringify(p)}`).toBe(want);
+    }
+  });
+});
+
+describe('NO-DRAW ZONES: a PATROLLING archer (not only a posted one) — its field ends at its own group\'s ground', () => {
+  const patrol = { patrol: [at(0, 0, 0), at(2, 0, 0)] };
+  const run = (playerAt: { x: number; y: number; z: number }, extra: Parameters<typeof archerSpawn>[3], off = false) => {
+    const was = { ...N };
+    if (off) Object.assign(ARCHER_AI.noDraw, { shrineR: -1e9, ambushMargin: -1e9 });
+    try {
+      const s = setup(playerAt, extra);
+      s.w.run(8);
+      return draws(s.w);
+    } finally {
+      Object.assign(ARCHER_AI.noDraw, was);
+    }
+  };
+  it("the reviewer's fixture: a patrol (0,0,0) ↔ (2,0,0), another group's trigger at (20,0,0) radius 3, the player at (14, 0.001, 2): 0 draws", () => {
+    expect(run(at(14, 0.001, 2), patrol)).toBe(0);
+    expect(run(at(14, 0.001, 2), patrol, true), "(with the rule off it draws: the fixture exercises the rule)").toBeGreaterThan(0);
+  });
+  it('the same patrol, the player 1 m OUTSIDE the zone: exactly the draws it makes with the rule off (main\'s)', () => {
+    const P = at(20, 0.001, 17.1); // 17.1 m from the trigger, 1.1 m outside its 16 m ground
+    const on = run(P, patrol);
+    const off = run(P, patrol, true);
+    expect(on).toBeGreaterThan(0);
+    expect(on).toBe(off);
+  });
+  it("an archer whose own patrol passes THROUGH another group's zone still shoots a target outside every zone", () => {
+    const through = { patrol: [at(14, 0, 0), at(26, 0, 0)] };
+    const P = at(20, 0.001, -20); // 20 m from the trigger: outside
+    expect(run(P, through)).toBeGreaterThan(0);
   });
 });
 
@@ -143,6 +203,7 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
       // every point within its range (30 m) on a 2 m grid, at the ground: any inside a zone?
       let inZone = 0;
       let total = 0;
+      let mismatch = 0;
       for (let dx = -ARCHER.maxRange; dx <= ARCHER.maxRange; dx += 2)
         for (let dz = -ARCHER.maxRange; dz <= ARCHER.maxRange; dz += 2) {
           if (dx * dx + dz * dz > ARCHER.maxRange * ARCHER.maxRange) continue;
@@ -150,10 +211,13 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
           const z = sp.pos.z + dz;
           const y = w.sim.physics.groundHeight(x, z, sp.pos.y + 20).y;
           total++;
-          if (a.inNoDrawZone(c, { x, y, z })) inZone++;
+          const mine = a.inNoDrawZone(c, { x, y, z });
+          if (mine !== oracle(L, sp.groupId, sp.fortId !== undefined, { x, y, z })) mismatch++;
+          if (mine) inZone++;
         }
       rows.push(`${sp.id} g${sp.groupId}${sp.fortId !== undefined ? ' fort' : ''}: ${inZone} of ${total} ground points within its range are in a zone`);
       if (inZone) changed.push(sp.id);
+      expect(mismatch, `${sp.id}: points where the production test and the hand-written oracle disagree`).toBe(0);
     }
     console.log(`[nodraw] ${name}: ${rows.join(' · ')}`);
     return changed.sort((p, q) => p - q);

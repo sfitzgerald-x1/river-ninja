@@ -212,11 +212,11 @@ export const ARCHER_AI = {
   /** NO-DRAW ZONES (the lead's rules; the level only enforced them before). A target in a zone is not drawn on, and a draw
    *  under way when he enters one is called off (reason 'zone'): (1) A SHRINE IS A REST: within shrineR m (XZ) of a resume
    *  shrine's pos and within shrineDy m of its height (a roof over a shrine is still the shrine); its activateZones are not
-   *  part of it. Every archer, fort posts included. (2) AN ARCHER's FIELD ENDS AT ITS OWN GROUP's GROUND: a POSTED archer
-   *  that is not a fort's post does not draw at a target inside ANOTHER group's ambush ground — its trigger `at` ± (radius +
+   *  part of it. Every archer, fort posts included. (2) AN ARCHER's FIELD ENDS AT ITS OWN GROUP's GROUND: every archer that
+   *  is not a fort's post, POSTED OR PATROLLING, does not draw at a target inside ANOTHER group's ambush ground — its trigger `at` ± (radius +
    *  ambushMargin) XZ, within 3 + ambushMargin m vertically (the trigger's own 3 m rule widened by the margin: its fight is
    *  fought over the ground round the trigger, not only in the disc). THE ANSWER: a zone-standing player who has damaged
-   *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell. */
+   *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell (ARCHER.drawTelegraph). */
   noDraw: { shrineR: 15, shrineDy: 6, ambushMargin: 13, answerFor: 3 }, // (ambushMargin sized on leg 3's terrace: at 10 m K2's archer 2101 still hit a player fighting K3 13.1–14.0 m from its trigger (33 pips in 20 fights); at 13 m and above, nothing (0 arrows in 20); 13 m covers K3's whole fight square (± 6 m round its 3 m trigger) and stops 5 m short of K2's ground)
   bowHeight: 1.35, // m above the feet: where the arrow leaves
   bowForward: 0.45, // m in front of the body axis
@@ -1872,7 +1872,7 @@ export class ArcherActor implements EnemyActor {
   }
 
   /** NO-DRAW ZONES: the zones that apply to this archer, from the level (resume shrines; other groups' ambush triggers —
-   *  only for a posted archer that is not a fort's post). */
+   *  for every archer that is not a fort's post, posted or patrolling: its field ends at its own group's ground). */
   private zonesOf(ctx: SimContext): NonNullable<ArcherActor['zones']> {
     if (this.zones) return this.zones;
     const shrines = (ctx.level.checkpoints ?? []).filter((c) => c.shrine).map((c) => ({ ...c.pos }));
