@@ -135,8 +135,11 @@ export class CutMarks {
   }
 
   /** Each string mark's place (一 二 三 …) as a small brush numeral on a paper chip at its floor point, on screen.
-   *  `time` is the sim time the world marks were last drawn at. Returns how many bars it drew (tests). */
-  drawScreen(c: CanvasRenderingContext2D, time: number, project: (p: { x: number; y: number; z: number }) => { x: number; y: number; visible: boolean }) {
+   *  `time` is the sim time the world marks were last drawn at. `seen`: whether the camera sees the floor point (a chip
+   *  is drawn on the screen overlay, over everything: one whose floor is hidden behind a wall or a platform would
+   *  float on that wall, so it is not drawn). Returns how many bars it drew (tests). */
+  drawScreen(c: CanvasRenderingContext2D, time: number, project: (p: { x: number; y: number; z: number }) => { x: number; y: number; visible: boolean },
+    seen?: (p: { x: number; y: number; z: number }) => boolean) {
     let drawn = 0;
     for (const k of this.marks) {
       if (!k.live || k.index <= 0) continue;
@@ -146,7 +149,7 @@ export class CutMarks {
       const o = BAR0 * 6;
       this.at.x = k.pts[o]; this.at.y = k.pts[o + 1] + 0.05; this.at.z = k.pts[o + 2];
       const p = project(this.at);
-      if (!p.visible) continue;
+      if (!p.visible || (seen && !seen(this.at))) continue;
       const bars = Math.min(BARS, k.index), gap = 8, top = p.y - ((bars - 1) * gap) / 2;
       c.save(); c.globalAlpha = fade; c.lineCap = 'round';
       // The paper chip, then the bars: the lowest longest, as the numerals are written.

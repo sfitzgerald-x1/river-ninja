@@ -861,6 +861,15 @@ export class InkVfx implements VfxSystem {
     }
     return false;
   }
+  /** Whether the camera sees a cut mark's floor point (a clear sight line to just above it, past solids and terrain):
+   *  its numeral chip, drawn over everything on the screen overlay, is shown only then. No physics: always. */
+  private readonly chipSeen = (p: { x: number; y: number; z: number }) => {
+    const physics = this.physics ?? this.levelPhysics(), cam = this.camera;
+    if (!physics || !cam) return true;
+    this.losFrom.x = cam.position.x; this.losFrom.y = cam.position.y; this.losFrom.z = cam.position.z;
+    this.losTo.x = p.x; this.losTo.y = p.y + 0.3; this.losTo.z = p.z;
+    return physics.lineOfSight(this.losFrom, this.losTo);
+  };
   private levelPhysics() {
     const level = this.level as Level | undefined;
     if (!level?.terrain || !level.solids) return undefined;
@@ -2431,7 +2440,7 @@ export class InkVfx implements VfxSystem {
     }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
     // The Hollow Ronin's string marks: each cut's place, as a small numeral at its floor mark.
-    this.cutMarks.drawScreen(c, this.previousTime ?? 0, project);
+    this.cutMarks.drawScreen(c, this.previousTime ?? 0, project, this.chipSeen);
     if (this.camera) {
       let player: CharacterView | undefined;
       for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }
