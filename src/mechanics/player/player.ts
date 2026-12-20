@@ -2,7 +2,7 @@
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
 import type { AbilityId, Awareness, CharacterView, Checkpoint, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
-import { BODY_SIZE } from '../../core/contract';
+import { BODY_SIZE, moveDirWorld } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
@@ -38,6 +38,9 @@ const SPAWN_CLEAR_RADIUS = 1.5;
 const UPPER_BODY: ReadonlySet<string> = new Set(['cast', 'throw', 'chargeWindup']);
 /** v5.0: a failed boundary-water ('deepWater' zone) return search is retried every this many ticks while he is in it. */
 const WATER_RETRY_TICKS = 10;
+/** The unstuck net: a window this long (s) with under UNSTUCK_MOVE (m) of travel; boxed in = ≥ 3 heading quadrants pushed
+ *  UNSTUCK_PUSH_S (s) each, each gaining under UNSTUCK_GAIN (m). */
+const UNSTUCK_S = 2.0, UNSTUCK_MOVE = 0.3, UNSTUCK_PUSH_S = 0.15, UNSTUCK_GAIN = 0.1;
 
 /** A refused hit: `EVADED` (no deflect spark) with its reason (shared HitResultEx.evadedBy). */
 const refused = (by: EvadeReason): HitResultEx => ({ ...EVADED, evadedBy: by });
@@ -93,6 +96,11 @@ export class Player implements PlayerActor {
   private waterRetryT = 0;
   /** Hazard returns made so far (boundary water and kill volumes alike; a probe for tests — a water return emits nothing). */
   hazardReturns = 0;
+  /** UNSTUCK returns (the Lead's net): every one is a level bug to report — dev builds log the position. */
+  unstuckReturns = 0;
+  /** The stuck window: where it started, how long, airborne throughout, and per heading quadrant the time he pushed that
+   *  way and the ground it gained. */
+  private stuckWin = { x: 0, y: 0, z: 0, px: 0, pz: 0, t: 0, air: true, qt: [0, 0, 0, 0], qd: [0, 0, 0, 0], on: false };
   /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
   private passThrough = new Set<number>();
   private regenT = 0;
@@ -563,7 +571,10 @@ export class Player implements PlayerActor {
       if (this.phased) keep.phased = true;
       this.directive = keep;
     }
-    // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
+    // UNSTUCK (the Lead's net, after the hazards of last step): a body wedged where it can make no progress is returned to
+    // safe ground — no damage, the deep-water return's path
+    if (this.unstuck(ctx)) return;
+        // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
     const killing = ctx.physics.inZone(b, 'killVolume') || m.pos.y < ctx.level.bounds.min.y + 2;
     const water = !killing && ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater');
@@ -760,6 +771,88 @@ export class Player implements PlayerActor {
     m.checkpoint = this.respawnPoint;
     // (M-RETURN 6: a living body standing on an AUTHORED anchor never makes the hazard lethal)
     return m.safeReturn(ctx.physics, Infinity, true);
+  }
+
+
+  /**
+   * THE UNSTUCK NET (the Lead's ruling; "a fall must never end or strand a run"): STUCK = alive, in a free-moving mode (not
+   * a mantle, hang, climb, wall run, swim, dodge / air dash, hurt), not spawning, not phased, not held by a combat action
+   * (moveScale < 0.5 / gravity changed), and for UNSTUCK_S his position has changed by under UNSTUCK_MOVE while EITHER he
+   * was airborne the whole time (sliding or falling in place: a V crease) OR he pushed in at least three of the four
+   * heading quadrants (90° apart), each for UNSTUCK_PUSH_S and each gaining under UNSTUCK_GAIN (boxed in). Then he is
+   * returned exactly as the deep-water current returns him: the same `findReturn` search (shore / last safe ground /
+   * checkpoint / spawn, never rising more than a step above its base), NO damage, no hurt; in a sealed fort with him in
+   * its box the pose stays inside that box. Never a gain: only ground he stood on (or the fort's own floor). Standing
+   * still by choice, pushing a wall on flat ground (he can turn), a legitimate wall slide (it moves him) never trigger.
+   * Every return is counted (`unstuckReturns`) and logged in dev builds: each is a level bug to fix.
+   */
+  private unstuck(ctx: SimContext): boolean {
+    const m = this.body, W = this.stuckWin, dt = ctx.dt;
+    const mode = m.mode as string;
+    const d = this.directive;
+    const exempt = !this.alive() || this.spawning || this.phased || this.vanish ||
+      mode === 'mantle' || mode === 'ledgeHang' || mode === 'climb' || mode === 'wallRun' || mode === 'swim' ||
+      mode === 'dodge' || mode === 'airDash' || mode === 'hurt' || mode === 'dead' ||
+      d.moveScale < 0.5 || d.gravityScale !== 1;
+    const restart = () => { W.x = m.pos.x; W.y = m.pos.y; W.z = m.pos.z; W.px = m.pos.x; W.pz = m.pos.z; W.t = 0; W.air = !m.grounded; W.qt = [0, 0, 0, 0]; W.qd = [0, 0, 0, 0]; W.on = true; };
+    if (exempt || !W.on || Math.hypot(m.pos.x - W.x, m.pos.y - W.y, m.pos.z - W.z) >= UNSTUCK_MOVE) { restart(); if (exempt) W.on = false; return false; }
+    W.t += dt;
+    if (m.grounded) W.air = false;
+    const step = Math.hypot(m.pos.x - W.px, m.pos.z - W.pz);
+    W.px = m.pos.x; W.pz = m.pos.z;
+    const wish = moveDirWorld(ctx.input);
+    if (Math.hypot(wish.x, wish.z) > 0.5) {
+      // quadrant of the world heading (bins centred on +z, +x, −z, −x)
+      const q = ((Math.round(Math.atan2(wish.x, wish.z) / (Math.PI / 2)) % 4) + 4) % 4;
+      W.qt[q] += dt;
+      W.qd[q] += step;
+    }
+    if (W.t < UNSTUCK_S - 1e-9) return false;
+    const boxed = W.qt.filter((t, i) => t >= UNSTUCK_PUSH_S - 1e-9 && W.qd[i] < UNSTUCK_GAIN).length >= 3;
+    if (!W.air && !boxed) return false;
+    const safe = this.unstuckPose(ctx);
+    if (!safe) { restart(); return false; } // nowhere valid: he stays (searched again after another window)
+    const from = { ...m.pos };
+    m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — as the deep-water return does)
+    this.unstuckReturns++;
+    // (when GameEvents.playerReturned lands on main: ctx.events.emit('playerReturned', { pos: { ...safe }, reason: 'unstuck' }))
+    if (!import.meta.env?.PROD && import.meta.env?.MODE !== 'test')
+      console.warn(`[player] UNSTUCK return #${this.unstuckReturns}: wedged at (${from.x.toFixed(2)}, ${from.y.toFixed(2)}, ${from.z.toFixed(2)}) ${W.air ? 'airborne' : 'boxed in'} for ${W.t.toFixed(1)} s → (${safe.x.toFixed(2)}, ${safe.y.toFixed(2)}, ${safe.z.toFixed(2)}) — a level crease to fix`);
+    this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
+    this.phased = false;
+    this.clearCombatState();
+    W.on = false;
+    return true;
+  }
+
+  /** The unstuck return pose: the hazard search's; inside a sealed fort's box when he is in one (last safe ground if
+   *  inside, else searched round the checkpoint if it is inside, else round the box's centre) — never out of the fight. */
+  private unstuckPose(ctx: SimContext): Vec3 | null {
+    const m = this.body, ph = ctx.physics;
+    const at = m.pos;
+    let box: Box3 | null = null;
+    for (const f of ctx.level.forts ?? []) {
+      const c = f.sealInside ?? f.courtyard;
+      if (!c || at.x < c.min.x || at.x > c.max.x || at.z < c.min.z || at.z > c.max.z) continue;
+      if (ph.dynamicSolids().some((s) => s.group === f.id && (s.tag === 'gate' || s.tag === 'ward'))) { box = c; break; }
+    }
+    const safe = this.findReturn(ctx);
+    if (!box) return safe;
+    const inBox = (v: Vec3) => v.x >= box!.min.x && v.x <= box!.max.x && v.z >= box!.min.z && v.z <= box!.max.z;
+    if (safe && inBox(safe)) return safe;
+    const ls = m.lastSafe;
+    const centre = { x: (box.min.x + box.max.x) / 2, y: at.y, z: (box.min.z + box.max.z) / 2 };
+    const bases = [ls, this.respawnPoint, centre].filter(inBox);
+    for (const b of bases) for (let r = 0; r <= 6 + 1e-9; r += 0.5) {
+      const n = r === 0 ? 1 : Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2, x = b.x + Math.cos(a) * r, z = b.z + Math.sin(a) * r;
+        if (!inBox({ x, y: 0, z })) continue;
+        const pose = m.placedSafe({ x, y: ph.groundHeight(x, z, Math.max(b.y, at.y) + 1.5).y, z }, ph);
+        if (pose && inBox(pose)) return pose;
+      }
+    }
+    return null;
   }
 
   /** The hazard kills: ONE damage event (all remaining HP), ONE death; `noPose`: also the level-bug error, once. */
