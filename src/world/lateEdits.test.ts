@@ -10,7 +10,8 @@ import { Heightfield } from '../core/terrain';
 import { buildJourney } from './ascent/journey';
 import { composeLeg4 } from './journey/compose';
 import { longForm } from './journey/mode';
-import { FORTRESS_CLEARED, LATE_EDITS } from './relief';
+import { FORTRESS_GROUND_ON, fortressFootprint, LATE_EDITS } from './relief';
+import { RELIEF_OF } from './ascent/build';
 
 // (the forest loop's own records — its structure exists only with the loop's grading on: the journey coder's
 // `forestLoop.testkit.ts`, on its loop branch; until that lands here the glob finds nothing and no record is excluded)
@@ -29,18 +30,12 @@ const withEdits = <T>(on: boolean, f: () => T): T => {
     LATE_EDITS.forEach((q, i) => (q.on = was[i]));
   }
 };
-function outsideDiff(off: Level, on: Level): { cells: number; decor: string[]; solids: string[]; zones: string[]; grounded: string[] } {
+function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = new Set()): { cells: number; decor: string[]; solids: string[]; zones: string[]; grounded: string[] } {
   const t = off.terrain;
   const ch = new Uint8Array(t.heights.length);
   let cells = 0;
   for (let i = 0; i < ch.length; i++)
     if (Math.abs(t.heights[i] - on.terrain.heights[i]) > 1e-9) {
-      ch[i] = 1;
-      cells++;
-    }
-  // (and the cells the fortress's openings cleared of natural solids, the ground there as it was: that edit's own)
-  for (const i of FORTRESS_CLEARED.get(on.terrain.heights) ?? [])
-    if (!ch[i]) {
       ch[i] = 1;
       cells++;
     }
@@ -70,7 +65,8 @@ function outsideDiff(off: Level, on: Level): { cells: number; decor: string[]; s
   const loopOn = loopRecords(on);
   const dk = (lv: Level) => lv.decor.filter((d) => !onCell(d.pos.x, d.pos.z) && !loopOn.decor(d) && !loopOn.cleared(d.pos.x, d.pos.z)).map((d) => `${d.kind}|${d.tag ?? ''}|${d.pos.x.toFixed(3)},${d.pos.y.toFixed(3)},${d.pos.z.toFixed(3)}|${(d.scale ?? 1).toFixed(3)}|${(d.yaw ?? 0).toFixed(3)}|${d.leg ?? ''}`);
   // (a solid on an edited cell may be removed — natural pieces only; a solid off them must be identical, id and all)
-  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !loopOn.solid(so) && !loopOn.cleared((so.box.min.x + so.box.max.x) / 2, (so.box.min.z + so.box.max.z) / 2)).map((so) => `#${so.id}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
+  // (the fortress's openings: ONLY the solids it recorded removing from the original build are exempt — Sol's review of #426)
+  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id)) && !loopOn.solid(so) && !loopOn.cleared((so.box.min.x + so.box.max.x) / 2, (so.box.min.z + so.box.max.z) / 2)).map((so) => `#${so.id}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
   const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z));
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
   // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
@@ -134,6 +130,50 @@ function outsideDiff(off: Level, on: Level): { cells: number; decor: string[]; s
   return { cells, decor: diff(dk(off), dk(on)), solids: diff(sk(off), sk(on)), zones: diff(zk(off), zk(on)), grounded };
 }
 
+/** The solids the fortress's openings removed, recorded by the ORIGINAL build (`buildJourney`, every late edit on): the only
+ *  deletions the comparison exempts off the edited cells, on both paths (Sol's review of #426: `composeLeg4` clones the
+ *  terrain, so a record keyed by it is lost — the ids are passed instead). */
+const removals = new Map<number, Set<number>>();
+function openingRemovals(seed: number): Set<number> {
+  let r = removals.get(seed);
+  if (!r) {
+    const lv = withEdits(true, () => buildJourney(seed));
+    r = new Set((RELIEF_OF.get(lv)?.fortressGround?.openings ?? []).map((o) => o.id));
+    removals.set(seed, r);
+  }
+  return r;
+}
+
+describe('the fortress ground changes no vertex outside its DECLARED footprint (Sol: an overrun the derived mask cannot see)', () => {
+  for (const seed of SEEDS)
+    for (const [path, build] of [
+      ['buildJourney', (s: number) => buildJourney(s)],
+      ['composeLeg4', (s: number) => composeLeg4(s).level],
+    ] as const)
+      it(`${path}, seed ${seed}`, () => {
+        const on = withEdits(true, () => build(seed));
+        // (every other late edit on, the fortress ground's alone off)
+        const off = withEdits(true, () => {
+          FORTRESS_GROUND_ON.on = false;
+          return build(seed);
+        });
+        const t = on.terrain;
+        const fp = fortressFootprint();
+        const outside: string[] = [];
+        let n = 0;
+        for (let i = 0; i < t.heights.length; i++) {
+          if (Math.abs(t.heights[i] - off.terrain.heights[i]) <= 1e-9) continue;
+          n++;
+          const x = t.originX + (i % t.cols) * t.cellSize;
+          const z = t.originZ + Math.floor(i / t.cols) * t.cellSize;
+          if (!fp.some((r) => x >= r.x0 - 1e-6 && x <= r.x1 + 1e-6 && z >= r.z0 - 1e-6 && z <= r.z1 + 1e-6)) outside.push(`(${x}, ${z}) ${off.terrain.heights[i].toFixed(3)} → ${t.heights[i].toFixed(3)}`);
+        }
+        console.log(`FOOTPRINT ${path} seed ${seed}: ${n} vertices changed; outside the declared footprint: ${outside.length}${outside.length ? ': ' + outside.slice(0, 8).join(' | ') : ''}`);
+        expect(n, 'the fortress ground ran').toBeGreaterThan(0);
+        expect(outside, 'a vertex changed outside the declared footprint').toEqual([]);
+      }, 2_400_000);
+});
+
 describe('the late ground edits change nothing outside their own cells', () => {
   for (const seed of SEEDS)
     for (const [path, build] of [
@@ -143,7 +183,7 @@ describe('the late ground edits change nothing outside their own cells', () => {
       it(`${path}, seed ${seed}`, () => {
         const off = withEdits(false, () => build(seed));
         const on = withEdits(true, () => build(seed));
-        const d = outsideDiff(off, on);
+        const d = outsideDiff(off, on, openingRemovals(seed));
         console.log(`LATE EDITS ${path} seed ${seed}: ${d.cells} cells edited; outside them: decor ${d.decor.length}, solids ${d.solids.length}, zones ${d.zones.length}; solids on the edited cells not grounded: ${d.grounded.length}${[...d.decor, ...d.solids, ...d.zones, ...d.grounded].length ? '\n  ' + [...d.grounded, ...d.decor, ...d.solids, ...d.zones].slice(0, 12).join('\n  ') : ''}`);
         expect(d.cells, 'the edits ran').toBeGreaterThan(0);
         expect(d.decor, 'decor outside the edited cells').toEqual([]);

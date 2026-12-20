@@ -105,10 +105,12 @@ describe("the fortress's ground (step 1)", () => {
       // (the mouths' edges: the steepest ground within 2 m outside each — no step a body cannot walk)
       let mouthEdge = 0;
       let meAt = '';
+      // (the flat's edge and its whole blend ring, to 2 m past the ring)
       for (const r of F.gateMouths)
-        for (let x = r.x0 - 2; x <= r.x1 + 2; x += 0.5)
-          for (let z = r.z0 - 2; z <= r.z1 + 2; z += 0.5) {
+        for (let x = r.ring.x0 - 2; x <= r.ring.x1 + 2; x += 0.5)
+          for (let z = r.ring.z0 - 2; z <= r.ring.z1 + 2; z += 0.5) {
             if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) continue;
+            if (!dry(x, z)) continue;
             const sl = hf.slopeDeg(x, z);
             if (sl > mouthEdge) [mouthEdge, meAt] = [sl, `(${x}, ${hf.height(x, z).toFixed(2)}, ${z})`];
           }
@@ -144,7 +146,7 @@ describe("the fortress's ground (step 1)", () => {
       console.log(
         `FORTRESS seed ${seed}: the ward's west side — resting places 70.5 … 80: ${side.length} ${side.slice(0, 6).join(' ')} (the ridge's crest ≥ 80: ${crests}); the knife ridge's gentlest ≥ 1 m off its crest line ${gentlest.toFixed(1)}° at ${gAt}; ` +
           `the crest's least slack ${crestSlack.toFixed(2)} m (${cAt}); the bay's flood into the ward: ${reachedWard || 'none'}; T3 ${t3.lo.toFixed(2)} … ${t3.hi.toFixed(2)}; W1's mound ≤ ${mound.hi.toFixed(2)}; ` +
-          `the stables ${st.lo.toFixed(2)} … ${st.hi.toFixed(2)}; the sills ${sills.map((s) => `${s.lo.toFixed(2)} … ${s.hi.toFixed(2)}`).join(' / ')}; the gate mouths ${mouths.map((s) => `${s.lo.toFixed(2)} … ${s.hi.toFixed(2)}`).join(' / ')}, steepest within 2 m outside ${mouthEdge.toFixed(1)}° at ${meAt}; natural solids in the openings: ${inOpening.length}; removed from them: ${removedO.map((r) => `#${r.id} (${r.opening})`).join(', ') || 'none'}; ` +
+          `the stables ${st.lo.toFixed(2)} … ${st.hi.toFixed(2)}; the sills ${sills.map((s) => `${s.lo.toFixed(2)} … ${s.hi.toFixed(2)}`).join(' / ')}; the gate mouths ${mouths.map((s) => `${s.lo.toFixed(2)} … ${s.hi.toFixed(2)}`).join(' / ')}, steepest over the blend ring and 2 m past it ${mouthEdge.toFixed(1)}° at ${meAt}; natural solids in the openings: ${inOpening.length}; removed from them: ${removedO.map((r) => `#${r.id} (${r.opening})`).join(', ') || 'none'}; ` +
           `the water yard's steepest within 10 m of its posts ${yardSlope.toFixed(1)}° at ${yAt}; the water gate's line: water x ${wx0} … ${wx1}, surface ${surf.toFixed(2)}, bed's lowest ${bed.toFixed(2)} at ${bAt}`,
       );
       expect(side, "a resting place on the east ward's west side").toEqual([]);
