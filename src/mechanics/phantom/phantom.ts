@@ -31,7 +31,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapBodyFree, leapClear, leapPoint, leapSubsteps, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapBodyFree, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
@@ -2399,8 +2399,11 @@ export class PhantomActor implements EnemyActor {
     const from = { ...this.pos };
     // (the same sub-steps the leap planner sweeps: appear.ts leapSubsteps / leapSweep)
     for (const s of leapSubsteps(from, next)) {
-      // (the same body rule as the leap planner's: solids unlifted, walkable terrain ridden — the plan and the leap agree)
-      if (!leapBodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || this.bodyContact(ctx, s)) {
+      // (the same body rule as the leap planner's: solids swept continuously along the sub-step and unlifted at its end,
+      //  walkable terrain ridden — the plan and the leap agree)
+      const prev = this.pos;
+      const fromRest = prev.x === this.leapFrom.x && prev.y === this.leapFrom.y && prev.z === this.leapFrom.z;
+      if (!sweptSolidsFree(ctx, prev, s, fromRest) || !leapBodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || this.bodyContact(ctx, s)) {
         this.leapStopped = true;
         this.vel = { x: 0, y: 0, z: 0 };
         return;

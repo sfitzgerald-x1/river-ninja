@@ -44,7 +44,6 @@ export const APPEAR = {
   landGap: 1.1, // m: the leap lands this far short of the perceived player (strike radius 2 reaches)
   arc: 0.5, // m: leap arc height above the straight line
   dropHop: 0.3, // m of extra hop per metre dropped (a strike from a roof clears the roof edge first)
-  sweepStep: 0.25, // m between swept samples along the leap
   behindDeg: 120, // |bearing from view yaw| beyond this counts as "behind"
 } as const;
 
@@ -132,10 +131,55 @@ export function bodyFree(ctx: SimContext, feet: Vec3, exclude: readonly Actor[],
 export function leapClear(ctx: SimContext, from: Vec3, to: Vec3, exclude: readonly Actor[]): boolean {
   const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
   if (len / PHANTOM.leapTime > PHANTOM.leapSpeedMax + 1e-6) return false;
-  // the SAME points the real leap's body passes through (its tick schedule and sub-steps: leapSweep), the same body rule
-  for (const s of leapSweep(from, to)) if (!leapBodyFree(ctx, s, exclude) || bodyInHazard(ctx, s)) return false;
+  // the SAME path the real leap's body follows (its tick schedule and sub-steps: leapSweep), the same body rule at each
+  // point, and solids swept CONTINUOUSLY along every straight sub-step between them (sweptSolidsFree)
+  let prev = from;
+  for (const s of leapSweep(from, to)) {
+    if (!sweptSolidsFree(ctx, prev, s, prev === from) || !leapBodyFree(ctx, s, exclude) || bodyInHazard(ctx, s)) return false;
+    prev = s;
+  }
   // and the FULL body where physics will rest it at the landing — against solids and every other body, the target's too
   return landingOk(ctx, to) && landingPoseFree(ctx, to, exclude.filter((a) => a.kind !== 'player'));
+}
+
+/** The leap body's box against solids at `feet`, unlifted, as the real leap carries it (3 cm over the feet, 5 cm short). */
+export function leapSolidBox(feet: Vec3): { min: Vec3; max: Vec3 } {
+  return bodyBox({ pos: { x: feet.x, y: feet.y + 0.03, z: feet.z }, radius: R, height: H - 0.05 });
+}
+
+/** CONTINUOUS solids test for one straight sub-step: the leap body's box translated from `a` to `b` overlaps no solid at
+ *  ANY instant. Exact for a translating box: per axis, the interval of t ∈ [0, 1] in which the moving box overlaps the
+ *  solid's extent; a collision is a non-empty intersection of the three — so no feature, however thin, can lie between
+ *  two samples unseen (broad phase: the solids overlapping the union of the two end boxes, which contains the whole
+ *  swept volume). With `fromRest` (the leap's first sub-step, from where physics stood the body) a solid the box already
+ *  touches at `a` is skipped, as the sampled sweep never tested the start pose. Shared by the planner and the real leap. */
+export function sweptSolidsFree(ctx: SimContext, a: Vec3, b: Vec3, fromRest = false): boolean {
+  const A = leapSolidBox(a);
+  const d = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+  const U = {
+    min: { x: Math.min(A.min.x, A.min.x + d.x), y: Math.min(A.min.y, A.min.y + d.y), z: Math.min(A.min.z, A.min.z + d.z) },
+    max: { x: Math.max(A.max.x, A.max.x + d.x), y: Math.max(A.max.y, A.max.y + d.y), z: Math.max(A.max.z, A.max.z + d.z) },
+  };
+  const E = 1e-6;
+  for (const sol of ctx.physics.querySolids(U)) {
+    const S = sol.box;
+    let t0 = 0, t1 = 1, at0 = true;
+    for (const k of ['x', 'y', 'z'] as const) {
+      const lo0 = S.min[k] + E - A.max[k], hi0 = S.max[k] - E - A.min[k]; // overlap while lo0 < d·t < hi0
+      if (!(0 > lo0 && 0 < hi0)) at0 = false;
+      if (Math.abs(d[k]) < 1e-12) {
+        if (!(0 > lo0 && 0 < hi0)) { t0 = 1; t1 = 0; }
+      } else {
+        let lo = lo0 / d[k], hi = hi0 / d[k];
+        if (lo > hi) [lo, hi] = [hi, lo];
+        t0 = Math.max(t0, lo);
+        t1 = Math.min(t1, hi);
+      }
+      if (t0 >= t1) break;
+    }
+    if (t0 < t1 && !(fromRest && at0)) return false;
+  }
+  return true;
 }
 
 /** The real leap's sub-steps from `from` to this tick's arc point (≤ 0.2 m): PhantomActor's leap step uses this too. */
@@ -172,9 +216,13 @@ export function supportAt(ctx: SimContext, p: Vec3): number {
   return y;
 }
 
-/** The FULL body (feet to head) standing where physics rests it at the landing `to` — on its support — is clear of every
- *  solid and every living body but `self` (the target included: a landing never puts it inside the player). */
+/** The FULL body (feet to head) at the landing `to` — unlifted, and standing where physics rests it on its support — is
+ *  clear of every solid, and on its support of every living body but `self` (the target included: a landing never puts it
+ *  inside the player). */
 export function landingPoseFree(ctx: SimContext, to: Vec3, self: readonly Actor[]): boolean {
+  // (Sol r3) the FULL body UNLIFTED at the landing too — a low kerb under it would otherwise slip between the sweep box
+  // (3 cm over the feet) and the supported pose, and physics would push the landed body sideways out of it
+  if (ctx.physics.querySolids(bodyBox({ pos: { x: to.x, y: to.y + 0.001, z: to.z }, radius: R, height: H })).length) return false;
   const y = Math.max(to.y, supportAt(ctx, to));
   const b = bodyBox({ pos: { x: to.x, y: y + 0.001, z: to.z }, radius: R, height: H });
   if (ctx.physics.querySolids(b).length) return false;

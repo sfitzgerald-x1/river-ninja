@@ -193,7 +193,7 @@ describe('the planned landing and the real leap agree', () => {
         const t = w.sim.physics.terrain, r = 0.35 * 0.9;
         return Math.max(t.height(q.x, q.z), t.height(q.x + r, q.z + r), t.height(q.x + r, q.z - r), t.height(q.x - r, q.z + r), t.height(q.x - r, q.z - r));
       };
-      let planned: Vec3 | null = null, leaps = 0, worst = 0, stopped = 0, prev = 'none';
+      let planned: Vec3 | null = null, leaps = 0, worst = 0, stopped = 0, prev = 'none', settle = -1, worstXZ = 0;
       for (let i = 0; i < 12 * 60 && leaps < 3; i++) {
         w.step();
         // (Sol: compared against an INDEPENDENT landing — 1.1 m short of where the target stands, from where the leap began —
@@ -203,10 +203,13 @@ describe('the planned landing and the real leap agree', () => {
           leaps++;
           if (ph.leapStopped) stopped++;
           worst = Math.max(worst, Math.hypot(ph.pos.x - planned.x, ph.pos.y - support(planned), ph.pos.z - planned.z));
+          settle = 6; // (and 6 ticks into its recovery, after physics has resolved the landed body: still where it was planned)
         }
+        if (settle > 0 && --settle === 0 && planned) worstXZ = Math.max(worstXZ, Math.hypot(ph.pos.x - planned.x, ph.pos.z - planned.z));
         prev = ph.seq;
       }
       expect(leaps, 'leaps made').toBeGreaterThan(0);
+      expect(worstXZ, 'its recovery position (x / z) against the plan, 6 ticks in').toBeLessThanOrEqual(0.05);
       expect(stopped, 'leaps stopped short of the plan').toBe(0);
       expect(worst, 'the leap’s end against its plan').toBeLessThanOrEqual(0.05);
     });
@@ -244,5 +247,21 @@ describe('Sol: the full body at its resting pose, the same sweep as the leap, wa
     const w = setup([spawn(901, at(0, 0, 9), Math.PI, 'phantom', { groupId: 9 })], at(0, 0.001, -3), flatLevel()) as B;
     expect(leapBodyFree(w.ctx(), { x: 0, y: -0.04, z: 2 }, [w.phantoms[0]])).toBe(false);
     expect(leapBodyFree(w.ctx(), { x: 0, y: 0.001, z: 2 }, [w.phantoms[0]])).toBe(true);
+  });
+});
+
+describe('Sol r3: the full UNLIFTED landing box against solids', () => {
+  it('a low kerb (top 2.5 cm) under the landing on a 12° cross-slope is refused — physics would push the landed body 31 cm sideways', () => {
+    const xs = (x: number) => x * Math.tan(rad(12));
+    const pad = solid(box3(-0.7, -0.9, 4.94, 0.7, 0.16, 6.06));
+    const run = (kerb: boolean) => {
+      const level = flatLevel(kerb ? [pad, solid(box3(0.04, -0.2, 0.89, 0.5, 0.025, 1.31))] : [pad], [], xs);
+      const w = setup([spawn(901, at(0, 0, 9), Math.PI, 'phantom', { groupId: 9 })], at(0, 0.001, -3), level) as B;
+      const ctx = w.ctx();
+      const from = { x: 0, y: 0.161, z: 5.5 };
+      return leapClear(ctx, from, landingFor(ctx, from, { x: 0, y: 0.001, z: 0 }), [w.phantoms[0], w.player]);
+    };
+    expect(run(true)).toBe(false);
+    expect(run(false), 'control: no kerb').toBe(true);
   });
 });
