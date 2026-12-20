@@ -198,6 +198,50 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     expect(m1.pursueHold).toBe(true);
   });
 
+  it('(Sol) an AIRBORNE player over a shrine is not sheltered (the 4 m test needs him on the ground)', () => {
+    const w = rig(trio(1, -30), level({ checkpoints: [{ id: 9, pos: at(0, 0, 0), shrine: true, name: 'shrine' }] }));
+    hold(w, 1.0, 0, -32);
+    hold(w, 0.5, 0, 0, undefined, 8); // 8 m above the shrine
+    expect((w.player as B).grounded).toBe(false);
+    expect(pursuing(w, 1)).toBe(true);
+  });
+
+  it('(Sol) a stand-down while he is inside the PADDED trigger (radius + 0.5 m): no spring until he has left the padded region of every member', () => {
+    const w = rig(trio(1, -30));
+    hold(w, 1.0, 0, -32);
+    hold(w, 0.5, 0, -30 + 5.5); // radius + 0.5 m: outside the trigger, inside its 1 m pad
+    w.sim.events.emit('playerReturned', { pos: at(0, 0, -24.5), reason: 'hazard' });
+    hold(w, 0.5, 0, -24.5);
+    expect(pursuing(w, 1)).toBe(false);
+    hold(w, 1.0, 0, -32); // back into the trigger without leaving the pad: no spring
+    expect(springs(w, 1)).toBe(1);
+    hold(w, 0.5, 0, -22); // out of the pad …
+    hold(w, 0.5, 0, -32); // … and back in
+    expect(springs(w, 1)).toBe(2);
+  });
+
+  it('(Sol) a COLD first step: the player starts inside two shared triggers (groups 3 then 2 listed) — the lowest groupId takes the slot', () => {
+    const share = (g: number) => trio(g, 10).map((sp) => ({ ...sp, ambush: { ...(sp.ambush as B), at: at(0, 0, 10) } }));
+    const w = setup([...share(3), ...share(2)], at(0, 0, 10), level(), 0);
+    w.step();
+    hold(w, 0.5, 0, 10);
+    expect(springs(w, 2)).toBe(1);
+    expect(springs(w, 3)).toBe(0);
+    expect(pursuing(w, 2)).toBe(true);
+  });
+
+  it('(Sol) a MIXED blade / phantom group, and a group sharing a boss’s groupId, never pursue — and the validator reports both', () => {
+    const mixed = [...trio(1, -30), spawn(199, at(0, 0, -20), Math.PI, 'blade', { groupId: 1, ambush: { at: at(0, 0, -30), radius: 5, pursue: true, pursuePath: 'road' } as B })];
+    const lv = (sp: EnemySpawn[]) => level({ spawns: { ...flatLevel().spawns, enemies: sp } });
+    expect(pursuitAuthoringErrors(lv(mixed)).join(' ')).toMatch(/phantoms only/);
+    const w = rig(mixed, lv(mixed));
+    hold(w, 1.0, 0, -32);
+    expect(springs(w, 1)).toBe(1);
+    expect(pursuing(w, 1)).toBe(false);
+    const withBoss = [...trio(1, -30), { ...spawn(198, at(0, 0, 0), Math.PI, 'phantom', { groupId: 1 }), boss: 'hollowRonin' } as EnemySpawn];
+    expect(pursuitAuthoringErrors(lv(withBoss)).join(' ')).toMatch(/must not share a boss/);
+  });
+
   it('a SECOND group woken by a HIT fights on today’s leash: it does not pursue and does not take the slot', () => {
     const w = rig([...trio(1, -30), ...trio(2, 10)]);
     hold(w, 1.0, 0, -32);
