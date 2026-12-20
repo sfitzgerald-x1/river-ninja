@@ -75,9 +75,45 @@ describe('boss wards', () => {
     expect(wardSheet(boxes[0], [gap, above])).toEqual(wardSheet(boxes[0]));
   });
 
-  it('HEAD 2: draws the Ronin’s ring as its five continuous sheets, its seven wall caps inside them, with closed corners', () => {
-    // The ring slabs (centre lines x 29.8 / 62.2, z 488.8 / 521.6; the east one up to 70) and the seven fight-time caps
-    // over the low court walls' tops 0.3 m inside it (World Art's preflight of the world coder's HEAD 2 follow-up).
+  /** Every point of a ward's reachable faces (sampled every 0.2 m), and whether a drawn panel lies within 3 cm of it.
+   *  Reachable: a vertical face of the union of the ward boxes, turned to the court (or an end face met in a gap), not
+   *  on the ward's outer edge, and not a slab's face under a cap standing in front of it (that is its wall). */
+  function reachability(boxes: Box3[]) {
+    const panels = wardPanels(boxes), mid = { x: 0, z: 0 };
+    for (const b of boxes) { mid.x += (b.min.x + b.max.x) / 2 / boxes.length; mid.z += (b.min.z + b.max.z) / 2 / boxes.length; }
+    const lo = { x: Math.min(...boxes.map(b => b.min.x)), z: Math.min(...boxes.map(b => b.min.z)) };
+    const hi = { x: Math.max(...boxes.map(b => b.max.x)), z: Math.max(...boxes.map(b => b.max.z)) };
+    const inside = (x: number, y: number, z: number) => boxes.some(o => x > o.min.x && x < o.max.x && z > o.min.z && z < o.max.z && y > o.min.y && y < o.max.y);
+    const near = (x: number, y: number, z: number) => panels.some(p => {
+      const ax = Math.min(p.a.x, p.b.x), bx = Math.max(p.a.x, p.b.x), az = Math.min(p.a.z, p.b.z), bz = Math.max(p.a.z, p.b.z);
+      const dx = Math.max(ax - x, 0, x - bx), dz = Math.max(az - z, 0, z - bz), dy = Math.max(p.y0 - y, 0, y - p.y1);
+      return Math.hypot(dx, dy, dz) <= 0.03;
+    });
+    let reachable = 0, missed: string[] = [];
+    for (const b of boxes) {
+      const long = b.max.x - b.min.x >= b.max.z - b.min.z ? 'x' : 'z';
+      for (const n of ['x', 'z'] as const) for (const side of [-1, 1]) {
+        const t = n === 'x' ? 'z' : 'x', c = side > 0 ? b.max[n] : b.min[n];
+        if (n !== long && (mid[n] - c) * side <= 0) continue;
+        if ((side > 0 && c >= hi[n] - 1e-3) || (side < 0 && c <= lo[n] + 1e-3)) continue;
+        for (let tt = b.min[t] + 0.1; tt < b.max[t]; tt += 0.2) for (let y = b.min.y + 0.1; y < b.max.y; y += 0.2) {
+          const px = n === 'x' ? c + side * 0.02 : tt, pz = n === 'x' ? tt : c + side * 0.02;
+          if (inside(px, y, pz)) continue;
+          // Under a parallel cap standing in front of this face: the wall's face, not the ward's.
+          const wall = n !== long && boxes.some(o => o !== b && (o.max.x - o.min.x >= o.max.z - o.min.z ? 'x' : 'z') === long
+            && ((side > 0 ? o.max[n] : o.min[n]) - c) * side > 1e-3 && ((side > 0 ? o.max[n] : o.min[n]) - c) * side <= 1.001
+            && o.min[t] <= tt && o.max[t] >= tt && o.min.y > y);
+          if (wall) continue;
+          reachable++;
+          const x = n === 'x' ? c : tt, z = n === 'x' ? tt : c;
+          if (!near(x, y, z)) missed.push(`${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)}`);
+        }
+      }
+    }
+    return { panels, reachable, missed };
+  }
+
+  it('HEAD 2 (World Art’s prototype boxes): every face a player inside meets carries the veil, corners closed', () => {
     const F = 49, ring = [
       box(29.6, F, 488.6, 30.0, 66, 521.8), box(62.0, F, 488.6, 62.4, 70, 521.8),
       box(29.6, F, 488.6, 37, 66, 489.0), box(45, F, 488.6, 62.4, 66, 489.0), box(29.6, F, 521.4, 62.4, 66, 521.8)];
@@ -85,57 +121,29 @@ describe('boss wards', () => {
       box(30.1, 55, 489.0, 37, 66, 489.2), box(45, 55, 489.0, 54, 66, 489.2), box(56.5, 54.2, 489.0, 61.9, 70, 489.2),
       box(30.0, 55, 489.1, 30.2, 66, 500), box(30.0, 54.4, 503, 30.2, 66, 507),
       box(61.8, 55, 489.1, 62.0, 70, 498), box(61.8, 55, 501, 62.0, 70, 508)];
-    const panels = wardPanels([...ring, ...caps]);
-    // Only the ring's own lines: no veil of a cap's own, none inset.
-    for (const p of panels) {
-      const onX = (v: number) => Math.abs(p.a.x - v) < 1e-6 && Math.abs(p.b.x - v) < 1e-6;
-      const onZ = (v: number) => Math.abs(p.a.z - v) < 1e-6 && Math.abs(p.b.z - v) < 1e-6;
-      expect(onX(29.8) || onX(62.2) || onZ(488.8) || onZ(521.6)).toBe(true);
-    }
-    // Each ring slab is one continuous run (its panels tile it end to end); the south-east one steps up to the 70 cap.
-    const run = (line: (p: (typeof panels)[number]) => boolean) => panels.filter(line);
-    const south = run(p => Math.abs(p.a.z - 488.8) < 1e-6 && Math.abs(p.b.z - 488.8) < 1e-6 && p.a.x > 40);
-    expect(south.map(p => [Math.min(p.a.x, p.b.x), Math.max(p.a.x, p.b.x), p.y1])).toEqual([[45, 56.5, 66], [56.5, 61.9, 70], [61.9, 62.2, 66]]);
-    expect(panels.length).toBe(7); // five runs, one split twice by the taller cap
-    // The corners close: each ring corner is a vertex of both runs that meet there, floor and crown alike.
-    const ends = panels.flatMap(p => [p.a, p.b]);
-    for (const [x, z] of [[29.8, 488.8], [62.2, 488.8], [29.8, 521.6], [62.2, 521.6]]) {
-      expect(ends.filter(e => Math.abs(e.x - x) < 1e-6 && Math.abs(e.z - z) < 1e-6).length).toBe(2);
-    }
-    // The side runs reach the corner (488.80), not the caps' line (489.10).
-    for (const x of [29.8, 62.2]) {
-      const side = run(p => Math.abs(p.a.x - x) < 1e-6 && Math.abs(p.b.x - x) < 1e-6);
-      expect(Math.min(...side.flatMap(p => [p.a.z, p.b.z]))).toBeCloseTo(488.8, 6);
-      expect(Math.max(...side.flatMap(p => [p.a.z, p.b.z]))).toBeCloseTo(521.6, 6);
-    }
-    // aU runs on unbroken across the split stretches of one run (one tongue pattern along the whole sheet).
-    for (let i = 0; i + 1 < south.length; i++) expect(south[i + 1].u).toBeCloseTo(south[i].u + (south[i].b.x - south[i].a.x), 6);
-    // And the mesh is those panels: two triangles each.
-    const wards = new Wards(new T.Scene());
-    wards.setLevel([fort(3, 30, [...ring, ...caps])], enemies);
-    expect(wards.ward(3)!.mesh.geometry.index!.count).toBe(6 * 7);
+    const { reachable, missed } = reachability([...ring, ...caps]);
+    expect(reachable).toBeGreaterThan(1000);
+    expect(missed).toEqual([]);
   });
 
-  it('HEAD 2, the real boxes (journey, seed 1): five sheets on the ring, closed corners, the 70 cap as a step', () => {
-    const fort3 = buildJourney(1).forts.find(f => f.id === 3)!;
-    const panels = wardPanels(fortWards(fort3));
-    const line = (p: (typeof panels)[number]) =>
-      p.a.x === p.b.x ? `x ${p.a.x.toFixed(2)}` : `z ${p.a.z.toFixed(2)}`;
-    // On the ring's lines only (none at a cap's own line), from the floor.
-    for (const p of panels) {
-      expect(['x 29.80', 'x 62.20', 'z 488.80', 'z 521.60']).toContain(line(p));
-      expect(p.y0).toBe(49);
-    }
+  it('HEAD 2, the real boxes (journey, seed 1): the veil stands on the walls’ inner faces from their tops, closed', () => {
+    const boxes = fortWards(buildJourney(1).forts.find(f => f.id === 3)!) as Box3[];
+    const { panels, reachable, missed } = reachability(boxes);
+    expect(reachable).toBeGreaterThan(1000);
+    expect(missed).toEqual([]); // no reachable face is more than 3 cm from a drawn sheet
+    // On the face the body meets: the caps' inner faces (south z 489.6, west x 30.6, east x 61.4) from their walls' tops,
+    // the north slab's inner face from the floor; nothing on the ring's outer lines.
+    const on = (p: (typeof panels)[number], a: 'x' | 'z', v: number) => Math.abs(p.a[a] - v) < 1e-6 && Math.abs(p.b[a] - v) < 1e-6;
+    expect(panels.some(p => on(p, 'z', 489.6) && p.y0 >= 54)).toBe(true);
+    expect(panels.some(p => on(p, 'x', 30.6) && p.y0 >= 54)).toBe(true);
+    expect(panels.some(p => on(p, 'x', 61.4) && p.y0 >= 54)).toBe(true);
+    expect(panels.some(p => on(p, 'z', 521.4) && p.y0 === 49)).toBe(true);
+    for (const p of panels) for (const [a, v] of [['x', 29.6], ['x', 62.4], ['z', 488.6], ['z', 521.8]] as const) expect(on(p, a, v)).toBe(false);
+    // The inner corners close: the south caps' face meets the west and east caps' faces.
     const ends = panels.flatMap(p => [p.a, p.b]);
-    for (const [x, z] of [[29.8, 488.8], [62.2, 488.8], [29.8, 521.6], [62.2, 521.6]]) {
-      expect(ends.some(e => Math.abs(e.x - x) < 1e-6 && Math.abs(e.z - z) < 1e-6), `corner ${x}, ${z}`).toBe(true);
-    }
-    for (const x of [29.8, 62.2]) {
-      const side = panels.filter(p => line(p) === `x ${x.toFixed(2)}`);
-      expect(Math.min(...side.flatMap(p => [p.a.z, p.b.z]))).toBeCloseTo(488.8, 6);
-    }
-    const tall = panels.filter(p => p.y1 === 70 && line(p) === 'z 488.80');
-    expect(tall.map(p => [Math.min(p.a.x, p.b.x), Math.max(p.a.x, p.b.x)])).toEqual([[56.5, 62.2]]);
+    for (const [x, z] of [[30.6, 489.6], [61.4, 489.6]]) expect(ends.filter(e => Math.abs(e.x - x) < 1e-6 && Math.abs(e.z - z) < 1e-6).length).toBeGreaterThanOrEqual(2);
+    // The east step to 70 is kept.
+    expect(panels.some(p => on(p, 'x', 61.4) && p.y1 === 70)).toBe(true);
   }, 60_000);
 
   it('leaves every ward on the real builds as it was: one sheet per box, nothing taken for a cap', () => {

@@ -217,33 +217,87 @@ function capOf(c: Box3, p: Box3, mid: { x: number; z: number }) {
 /** One stretch of a ward's sheet: a quad from `a` to `b`, `y0`..`y1`, starting `u` metres along its run. */
 export interface WardPanel { a: { x: number; z: number }; b: { x: number; z: number }; y0: number; y1: number; u: number }
 
-/** The ward's sheets as continuous runs on the ring: one per ring slab (joined at the corners with the other ring
- *  slabs only, so corners close), each covering the caps beside it; where a cap stands taller than its slab, that
- *  stretch rises to the cap's top. A ward without caps gives exactly one panel per box, as before. */
+type Axis = 'x' | 'z';
+interface Span { t0: number; t1: number; y0: number; y1: number }
+
+/** Subtract `cover` rectangles (t × y) from `rect`; what is left, as rectangles merged along t where their y matches. */
+function uncovered(rect: Span, cover: readonly Span[]): Span[] {
+  const cuts = [rect.t0, rect.t1];
+  for (const c of cover) for (const t of [c.t0, c.t1]) if (t > rect.t0 + EPS && t < rect.t1 - EPS) cuts.push(t);
+  cuts.sort((a, b) => a - b);
+  const out: Span[] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const t0 = cuts[i], t1 = cuts[i + 1];
+    if (t1 - t0 <= EPS) continue;
+    const over = cover.filter(c => c.t0 <= t0 + EPS && c.t1 >= t1 - EPS).map(c => [Math.max(c.y0, rect.y0), Math.min(c.y1, rect.y1)] as const)
+      .filter(([a, b]) => b > a + EPS).sort((a, b) => a[0] - b[0]);
+    let y = rect.y0;
+    const free: [number, number][] = [];
+    for (const [a, b] of over) { if (a > y + EPS) free.push([y, a]); y = Math.max(y, b); }
+    if (rect.y1 > y + EPS) free.push([y, rect.y1]);
+    for (const [y0, y1] of free) {
+      const prev = out.find(o => Math.abs(o.t1 - t0) <= EPS && Math.abs(o.y0 - y0) <= EPS && Math.abs(o.y1 - y1) <= EPS);
+      if (prev) prev.t1 = t1; else out.push({ t0, t1, y0, y1 });
+    }
+  }
+  return out;
+}
+
+/** A capped ward (HEAD 2's Ronin: fight-time caps over his low walls' tops, so no wall top can be stood on): the veil
+ *  is drawn WHERE THE BODY MEETS IT — every vertical face of the ward boxes' union that a player inside the court can
+ *  reach: the faces turned to the court (a cap's inner face from its wall's top up; a slab's inner face from the floor
+ *  where no cap stands in front of it; the side with no low wall from the floor) and the end faces met in a gap. A
+ *  slab's face directly under a cap is the wall's (the wall is the barrier below the cap): no veil there. Outer faces
+ *  (turned away from the court) get none. Corners close where the inner faces meet. */
+function reachablePanels(boxes: readonly Box3[], mid: { x: number; z: number }): WardPanel[] {
+  const panels: WardPanel[] = [];
+  let along = 0;
+  // The ward's footprint: a face on its edge, turned outward, is the ring's outside (a corner's end face).
+  const lo = { x: Infinity, z: Infinity }, hi = { x: -Infinity, z: -Infinity };
+  for (const b of boxes) for (const a of ['x', 'z'] as const) { lo[a] = Math.min(lo[a], b.min[a]); hi[a] = Math.max(hi[a], b.max[a]); }
+  for (const b of boxes) {
+    const long: Axis = alongX(b) ? 'x' : 'z';
+    for (const n of ['x', 'z'] as const) for (const side of [-1, 1] as const) {
+      const t: Axis = n === 'x' ? 'z' : 'x', c = side > 0 ? b.max[n] : b.min[n];
+      // Turned away from the court: not met from inside. (End faces, across the box's length, are met in a gap.)
+      if (n !== long && (mid[n] - c) * side <= 0) continue;
+      if ((side > 0 && c >= hi[n] - EPS) || (side < 0 && c <= lo[n] + EPS)) continue;
+      const rect: Span = { t0: b.min[t], t1: b.max[t], y0: b.min.y, y1: b.max.y }, cover: Span[] = [];
+      const out = c + side * 2 * EPS;
+      for (const o of boxes) {
+        if (o === b) continue;
+        // Another ward box just outside this face hides it.
+        if (o.min[n] < out && o.max[n] > out) cover.push({ t0: o.min[t], t1: o.max[t], y0: o.min.y, y1: o.max.y });
+        // A cap standing in front of this (inward) face, up to CAP_INSET in: below the cap is its wall.
+        if (n !== long && alongX(o) === alongX(b)) {
+          const front = side > 0 ? o.max[n] : o.min[n], ahead = (front - c) * side;
+          if (ahead > EPS && ahead <= CAP_INSET + EPS && o.min.y > b.min.y + EPS) cover.push({ t0: o.min[t], t1: o.max[t], y0: b.min.y, y1: o.min.y });
+        }
+      }
+      for (const r of uncovered(rect, cover)) {
+        if (r.t1 - r.t0 < 0.02 || r.y1 - r.y0 < 0.02) continue;
+        const at = (v: number) => (n === 'x' ? { x: c, z: v } : { x: v, z: c });
+        panels.push({ a: at(r.t0), b: at(r.t1), y0: r.y0, y1: r.y1, u: along });
+        along += r.t1 - r.t0 + 0.37;
+      }
+    }
+  }
+  return panels;
+}
+
+/** The ward's sheets. A ward of plain slabs (the King's fort, the Empress's court, the Shogun's hall, today's Ronin)
+ *  draws one sheet through the middle of each box, joined at butt corners, exactly as before; a ward with caps (see
+ *  `capOf`) draws on the faces a player inside meets (`reachablePanels`). */
 export function wardPanels(boxes: readonly Box3[]): WardPanel[] {
   const mid = { x: 0, z: 0 };
   for (const b of boxes) { mid.x += (b.min.x + b.max.x) / 2 / boxes.length; mid.z += (b.min.z + b.max.z) / 2 / boxes.length; }
-  const ring = boxes.filter(c => !boxes.some(p => capOf(c, p, mid)));
+  if (boxes.some(c => boxes.some(p => capOf(c, p, mid)))) return reachablePanels(boxes, mid);
   const panels: WardPanel[] = [];
   let along = 0;
-  for (const p of ring) {
-    const s = wardSheet(p, ring), horizontal = alongX(p), axis = horizontal ? 'x' : 'z';
-    const lo = Math.min(s.a[axis], s.b[axis]), hi = Math.max(s.a[axis], s.b[axis]), reversed = s.a[axis] > s.b[axis];
-    // Break the run where a taller cap starts or ends (clipped to the run); each stretch takes the tallest top over it.
-    const caps = boxes.filter(c => capOf(c, p, mid) && c.max.y > p.max.y + EPS);
-    const cuts = [lo, hi];
-    for (const c of caps) for (const t of [c.min[axis], c.max[axis]]) if (t > lo + EPS && t < hi - EPS) cuts.push(t);
-    cuts.sort((x, y) => x - y);
-    const at = (t: number) => (axis === 'x' ? { x: t, z: s.a.z } : { x: s.a.x, z: t });
-    for (let i = 0; i + 1 < cuts.length; i++) {
-      const t0 = cuts[i], t1 = cuts[i + 1];
-      if (t1 - t0 <= EPS) continue;
-      let top = s.y1;
-      for (const c of caps) if (c.min[axis] <= t0 + EPS && c.max[axis] >= t1 - EPS) top = Math.max(top, c.max.y);
-      const [from, to] = reversed ? [t1, t0] : [t0, t1];
-      panels.push({ a: at(from), b: at(to), y0: s.y0, y1: top, u: along + (reversed ? hi - t1 : t0 - lo) });
-    }
-    along += s.length + 0.37; // runs do not share tongues exactly at their seams
+  for (const p of boxes) {
+    const s = wardSheet(p, boxes);
+    panels.push({ a: s.a, b: s.b, y0: s.y0, y1: s.y1, u: along });
+    along += s.length + 0.37; // boxes do not share tongues exactly at their seams
   }
   return panels;
 }
