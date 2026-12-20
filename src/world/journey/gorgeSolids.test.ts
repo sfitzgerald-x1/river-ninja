@@ -11,7 +11,8 @@
 // perch and containment rules on the finished level.
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
-import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
+import { buildJourney, GORGE_OUTER, JOURNEY_PARTS } from '../ascent/journey';
+import { slotFaces } from '../relief';
 import { composeLeg4 } from './compose';
 import { longForm } from './mode';
 
@@ -54,7 +55,16 @@ describe('the slot gorges: every solid within reach, finished level against comp
           y0: g.pit.floor - 2,
           y1: Math.max(g.west.max.y, g.east.max.y) + 4,
         };
-        const a = keys(composed, r);
+        // (the finished level widens leg 3's two run-rocks' OUTER sides by GORGE_OUTER — the crease fix, in `buildJourney`
+        // after the legs are applied, ids kept: the composed leg's two are compared as widened; everything else as built)
+        let matched = 0;
+        const widened = (c: Level): Level => (leg !== 3 ? c : { ...c, solids: c.solids.map((q) => {
+          const f = q.tag === 'run-rock' ? slotFaces().find((f) => k({ ...q, box: f.box }) === k(q)) : undefined;
+          if (f) matched++;
+          return !f ? q : { ...q, box: f.side === 'west' ? { min: { ...q.box.min, x: q.box.min.x - GORGE_OUTER }, max: q.box.max } : { min: q.box.min, max: { ...q.box.max, x: q.box.max.x + GORGE_OUTER } } };
+        }) });
+        const a = keys(widened(composed), r);
+        if (leg === 3) expect(matched).toBe(2); // (if slotFaces() moves, fail — never compare unwidened boxes quietly)
         const b = keys(finished, r);
         const dropped = [...a].filter(([q, n]) => (b.get(q) ?? 0) < n).map(([q]) => q);
         const added = [...b].filter(([q, n]) => (a.get(q) ?? 0) < n).map(([q]) => q);
