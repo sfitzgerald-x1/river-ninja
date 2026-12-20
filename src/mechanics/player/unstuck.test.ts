@@ -12,6 +12,7 @@ import { GateController } from '../../core/gates';
 import { buildAscent } from '../../world/ascent/build';
 import { buildJourney } from '../../world/ascent/journey';
 import { createPlayer, type Player } from './index';
+import { FOOT_HEIGHTS, FOOT_NX, FOOT_NZ, FOOT_STEP, FOOT_TREADS, FOOT_X0, FOOT_Z0 } from './stairFootFixture.data';
 import { inp, rig, type InputSpec } from './testkit';
 
 type P = Player & { unstuckReturns: number };
@@ -28,6 +29,30 @@ const lv = (solids: Solid[], extra: (l: Level) => void = () => {}) => (l: Level)
   l.decor = [];
   extra(l);
 };
+
+/**
+ * THE OLD POND STAIRS' FOOT, as a FIXTURE (the Lead, d1772c41: the live level no longer has the trap — #402 made the foot
+ * posts round — so the pins of the user's bug must not depend on it): journey seed 1's terrain there, baked
+ * (stairFootFixture.data.ts), its treads, and main-before-#402's colliders: the square foot posts #436 / #438
+ * (x −41.16…−39.44 / −36.56…−34.84, z −78.70…−77.94, y 13.34…19.48) and the shrine walls #160 / #161 running to z −78.
+ */
+function stairFoot(): Level {
+  const L = buildJourney(1);
+  const at = (x: number, z: number) => {
+    const i = Math.max(0, Math.min(FOOT_NX - 1, Math.round((x - FOOT_X0) / FOOT_STEP))), j = Math.max(0, Math.min(FOOT_NZ - 1, Math.round((z - FOOT_Z0) / FOOT_STEP)));
+    return FOOT_HEIGHTS[j * FOOT_NX + i];
+  };
+  L.terrain = terrainFromFn(FOOT_X0, FOOT_Z0, FOOT_STEP, FOOT_NX, FOOT_NZ, at);
+  L.rivers = []; L.zones = []; L.decor = []; L.forts = []; L.checkpoints = []; L.spawns.enemies = [];
+  L.solids = [
+    ...FOOT_TREADS.map((b, k) => S(9000 + k, b[0], b[1], b[2], b[3], b[4], b[5], { tag: 'temple-step' })),
+    S(436, -41.16, 13.34, -78.7, -39.44, 19.48, -77.94, { tag: 'wall-post' }), S(438, -36.56, 13.34, -78.7, -34.84, 19.48, -77.94, { tag: 'wall-post' }),
+    S(160, -41.1, 13.4, -92, -39.5, 19.42, -78, { tag: 'shrine-wall' }), S(161, -36.5, 13.4, -92, -34.9, 19.42, -78, { tag: 'shrine-wall' }),
+  ];
+  L.spawns.player = { x: -38, y: 14, z: -88 };
+  L.bounds = box3(FOOT_X0, -10, FOOT_Z0, FOOT_X0 + (FOOT_NX - 1) * FOOT_STEP, 80, FOOT_Z0 + (FOOT_NZ - 1) * FOOT_STEP);
+  return L;
+}
 
 /** A real level, a player placed at `at`; `script(k)` for up to `secs`; the returns, hp and where he ends. */
 function onLevel(L: Level, at: { x: number; y: number; z: number }, script: (k: number) => InputSpec, secs: number) {
@@ -48,7 +73,7 @@ const turnAbout = (k: number): InputSpec => ({ yaw: (Math.floor(k / 18) % 4) * (
 
 describe('the unstuck net: a wedged body is returned to safe ground', () => {
   it('the user\'s spot: the Pond stairs\' foot on the journey (seed 1, airborne in a V crease) — returned within 2.5 s, no damage', () => {
-    const r = onLevel(buildJourney(1), { x: -34.7, y: 15.51, z: -77.8 }, () => ({}), 4); // (the measured crease: airborne in place; the world coder's (−34.5, 15.81, −77.75) traps only a body ARRIVING pressed into post #438)
+    const r = onLevel(stairFoot(), { x: -34.7, y: 15.51, z: -77.8 }, () => ({}), 4); // (the measured crease: airborne in place; the world coder's (−34.5, 15.81, −77.75) traps only a body ARRIVING pressed into post #438)
     expect(r.returnedAt, 'returned').toBeGreaterThan(0);
     expect(r.returnedAt).toBeLessThanOrEqual(2.5);
     expect(r.p.health.hp, 'no damage').toBe(r.hp0);
@@ -57,7 +82,7 @@ describe('the unstuck net: a wedged body is returned to safe ground', () => {
   });
   it('every return emits GameEvents.playerReturned with its reason (unstuck, water, hazard) at the pose', () => {
     // unstuck
-    const u = onLevel(buildJourney(1), { x: -34.7, y: 15.51, z: -77.8 }, () => ({}), 0);
+    const u = onLevel(stairFoot(), { x: -34.7, y: 15.51, z: -77.8 }, () => ({}), 0);
     const seen: { pos: { x: number; y: number; z: number }; reason: string }[] = [];
     u.sim.events.on('playerReturned', (e) => seen.push(e));
     for (let k = 0; k < 180; k++) u.sim.step(inp({}), FIXED_DT);
@@ -440,7 +465,7 @@ describe('(b′) a jump in a hang whose mantle is BLOCKED lets go, and that ledg
 describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
   const loopScript = (yaw: number, per = 10) => (k: number): InputSpec => k < 60 ? { yaw, move: { x: 0, y: 1 } } : { yaw, move: { x: 0, y: 1 }, down: ['jump'] as Action[], pressed: ((k - 60) % per === 0 ? ['jump'] : (k - 60) % (per * 3) === 5 ? ['dodge'] : []) as Action[] };
   function atCrease(netOn: boolean) {
-    const sim = new Sim(buildJourney(1));
+    const sim = new Sim(stairFoot());
     const p = createPlayer({ spawn: { x: -31, y: 20, z: -77.8 }, yaw: -Math.PI / 2 }) as P;
     sim.add(p);
     if (!netOn) (p as unknown as { unstuck: () => boolean }).unstuck = () => false;
@@ -448,7 +473,7 @@ describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
     for (let k = 0; k < 3; k++) sim.step(emptyInput(), FIXED_DT);
     return { sim, p };
   }
-  it('THE BUG (net off, a pin): slide down the cut toward post #438 holding W, mash jump: he stays in the V the whole 10 s', () => {
+  it('THE BUG (net off, a pin; the OLD foot as a fixture): slide down the cut toward post #438 holding W, mash jump: he stays in the V the whole 10 s', () => {
     const { sim, p } = atCrease(false);
     const f = loopScript(-Math.PI / 2); const T: { x: number; z: number; g: boolean }[] = [];
     for (let k = 0; k < 660; k++) { sim.step(inp(f(k)), FIXED_DT); T.push({ x: p.pos.x, z: p.pos.z, g: p.body.grounded && p.body.mode === 'ground' }); }
@@ -468,8 +493,8 @@ describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
     expect(p.unstuckReturns, 'once').toBe(1);
     expect(Math.hypot(to.x + 34.49, to.z + 77.8), 'moved ≥ 1.0 m').toBeGreaterThanOrEqual(1.0);
   });
-  it('the mirrored script at the WEST post #436 on main (from the west cut, facing +X): returned once by 8.1 s of mashing', () => {
-    const sim = new Sim(buildJourney(1));
+  it('the mirrored script at the WEST post #436 (the old foot, a fixture; from the west cut, facing +X): returned once by 8.1 s of mashing', () => {
+    const sim = new Sim(stairFoot());
     const p = createPlayer({ spawn: { x: -44.2, y: 20, z: -78.4 }, yaw: Math.PI / 2 }) as P;
     sim.add(p);
     p.respawn({ x: -44.2, y: sim.physics.terrain.height(-44.2, -78.4) + 0.6, z: -78.4 }, sim.context(emptyInput(), FIXED_DT));
@@ -520,8 +545,8 @@ describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
     expect(open(flatL([S(1, -10, 0, 0.36, 10, 6, 1.36)]), 0, 0)).toBe(7);
     expect(open(flatL([S(1, -10, 0, 0.36, 10, 6, 1.36), S(2, 0.36, 0, -10, 1.36, 6, 1.36)]), 0, 0)).toBe(5);
     expect(open(flatL([S(1, -1.36, 0, -3, -0.36, 12, 1.5), S(2, 0.36, 0, -3, 1.36, 12, 1.5), S(3, -1.36, 0, 0.5, 1.36, 12, 1.5), S(4, -0.36, 0, -1.6, 0.36, 12, -0.4)]), 0, 0.1)).toBe(0);
-    expect(open(buildJourney(1), -34.49, -78.65)).toBeLessThan(5);
-    expect(open(buildJourney(1), -41.51, -78.44)).toBeLessThan(5);
+    expect(open(stairFoot(), -34.49, -78.65)).toBeLessThan(5);
+    expect(open(stairFoot(), -41.51, -78.44)).toBeLessThan(5);
   });
   // the reviewer's TERRAIN NOTCH (r52b): a corner of angle θ with 10 m cliffs, walked into, then the user's script
   const notchLv = (deg: number) => (l: Level) => {
@@ -588,5 +613,39 @@ describe('the reviewer\'s two should-fixes (57d47714)', () => {
     for (let k = 0; k < 240; k++) { sim.step(inp({ yaw, down: ['forward'] as Action[], pressed: k % 10 === 0 ? ['jump'] : [] }), FIXED_DT); const m = p.body.mode as string; if (m === 'ledgeHang' && last !== 'ledgeHang') hangs++; if (m !== 'ledgeHang' && last === 'ledgeHang') letGos++; last = m; }
     expect(letGos, 'one let-go').toBe(1);
     expect(hangs, 'no re-grab').toBe(0);
+  });
+});
+
+describe('the level fix (#402) from the motor\'s side, on the LIVE level', () => {
+  it('at the Pond stairs\' foot on current main the user\'s script is NOT held at either post, and the net does not fire', () => {
+    for (const [x, z, yaw] of [[-31.0, -77.8, -Math.PI / 2], [-31.8, -78.4, -Math.PI / 2], [-44.2, -78.4, Math.PI / 2], [-44.2, -77.8, Math.PI / 2]] as [number, number, number][]) {
+      const sim = new Sim(buildJourney(1));
+      const p = createPlayer({ spawn: { x, y: 20, z }, yaw }) as P;
+      sim.add(p);
+      p.respawn({ x, y: sim.physics.terrain.height(x, z) + 0.6, z }, sim.context(emptyInput(), FIXED_DT));
+      for (let k = 0; k < 3; k++) sim.step(emptyInput(), FIXED_DT);
+      const post = x > -38 ? { x: -36.06, z: -78.32 } : { x: -39.94, z: -78.32 };
+      let stay = 0, best = 0;
+      for (let k = 0; k < 660; k++) {
+        sim.step(inp(k < 60 ? { yaw, move: { x: 0, y: 1 } } : { yaw, move: { x: 0, y: 1 }, down: ['jump'] as Action[], pressed: ((k - 60) % 10 === 0 ? ['jump'] : (k - 60) % 30 === 5 ? ['dodge'] : []) as Action[] }), FIXED_DT);
+        if (k >= 60 && Math.hypot(p.pos.x - post.x, p.pos.z - post.z) < 1.5) { stay++; best = Math.max(best, stay); } else stay = 0;
+      }
+      expect(best * FIXED_DT, `from (${x}, ${z}): longest stay within 1.5 m of the post`).toBeLessThan(4);
+      expect(p.unstuckReturns, `from (${x}, ${z})`).toBe(0);
+    }
+  });
+});
+
+describe('the net and the gate nudge together', () => {
+  it('while the gate asks (a gateNudge every step for 10 s) the net never fires — mashing every way, in a pocket the nudge carries him out of, and on open ground', () => {
+    const U = [S(1, -1.36, 0, -3, -0.36, 12, 1.5), S(2, 0.36, 0, -3, 1.36, 12, 1.5), S(3, -1.36, 0, 0.5, 1.36, 12, 1.5)];
+    for (const [solids, at, dir] of [[U, { x: 0, y: 0, z: 0.1 }, { x: 0, z: -1 }], [[], { x: 0, y: 0, z: 0 }, { x: 1, z: 0 }]] as [Solid[], { x: number; y: number; z: number }, { x: number; z: number }][]) {
+      const r = rig(at, { level: lv(solids), settle: 4 });
+      for (let k = 0; k < 600; k++) {
+        r.sim.events.emit('gateNudge' as never, { fortId: 1, actorId: r.p.id, dir: { x: dir.x, y: 0, z: dir.z }, minClear: 2 } as never);
+        r.step(mash4(k));
+      }
+      expect((r.p as P).unstuckReturns).toBe(0);
+    }
   });
 });
