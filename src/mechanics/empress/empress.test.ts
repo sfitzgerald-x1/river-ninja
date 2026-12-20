@@ -437,12 +437,18 @@ describe('mobility safety, squad, events, stealth rules', () => {
         if (!w.sim.physics.isFree(bodyBox({ pos: { ...e.pos, y: e.pos.y + 0.25 }, radius: EMPRESS.radius * 0.9, height: EMPRESS.height - 0.3 }))) bad++;
         if (hazardAt(w.sim.physics, e.pos)) bad++;
       }
-      dists.push(distXZ(e.pos, w.player.pos));
+      // (her punish window is hers to stand still in — EMPRESS-FAIR R3, 1.4 s on the floor after each cast: the band is kept
+      // outside it)
+      if (!((e as unknown as { windowUntil: number }).windowUntil > w.sim.time)) dists.push(distXZ(e.pos, w.player.pos));
     });
     const s = w.empress.stats;
     const mean = dists.reduce((a, b) => a + b, 0) / dists.length;
     console.log(`30 s chased: ${s.dashes} dashes, ${s.hops} hops, mean distance ${mean.toFixed(1)} m`);
-    expect(mean).toBeGreaterThan(3.3); // one relentless chaser trajectory (sensitive to timing): 3.8 m v1, 4.4 E2, 3.7 E4, 3.9 E6, 3.4 E6.1 (the rise / descent each start a frame earlier)
+    // one relentless chaser trajectory (sensitive to timing): 3.8 m v1, 4.4 E2, 3.7 E4, 3.9 E6, 3.4 E6.1 (the rise / descent
+    // each start a frame earlier); EMPRESS-FAIR R3: her 1.4 s window is spent STANDING ON THE FLOOR (the reviewer's blocker 3),
+    // so a chaser walking at her through it is on her when it ends: outside her windows 4.1 m with the window opened mid-descent
+    // → 2.8 m with it grounded (she still dashes out after each)
+    expect(mean).toBeGreaterThan(2.4);
     expect(bad).toBe(0);
     expect(s.dashes).toBeGreaterThanOrEqual(1);
   });

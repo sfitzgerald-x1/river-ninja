@@ -57,7 +57,7 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
     const L = lanternCourtLevel();
     const ids = L.spawns.enemies.map((s) => `${s.id}:${s.kind}/${s.class ?? s.boss}`);
     expect(L.spawns.enemies.length, ids.join(' ')).toBe(3);
-    const r = fight('decent', 1, { arena: L, berserk: true, maxTime: 15 });
+    const r = fight('decent', 1, { arena: L, berserk: true, maxTime: 25 }); // (25 s: with her window spent on the floor (EMPRESS-FAIR) the bot's first Berserk comes after 15 s on this seed)
     console.log(`[arena smoke] ${ids.join(' ')} · ${JSON.stringify({ t: r.t, won: r.won, died: r.died, casts: r.casts, berserks: r.berserks, shurikens: r.shurikensThrown, hits: r.shurikenHitsOnHer, herHp: r.empressHp, pips: r.pipsLost })}`);
     expect(r.casts, 'she casts at him in her real court').toBeGreaterThan(0);
     expect(r.berserks, 'the bot reads its kit in the real court').toBeGreaterThan(0);
