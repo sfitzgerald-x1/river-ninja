@@ -91,6 +91,8 @@ describe('kill-earned heart pips', () => {
     bus.emit('maxHealthUp', up(6, 30, 60, false));
     expect(progressLabel(frame(6, 6).texts)).toBe('30 / 60');
     bus.emit('runStart', {} as GameEvents['runStart']);
+    expect(progressLabel(frame(4, 4).texts)).toBeUndefined(); // nothing until the game says where the count stands
+    bus.emit('maxHealthUp', up(4, 0, 10, false)); // the new run's spawn
     expect(progressLabel(frame(4, 4).texts)).toBe('0 / 10');
   });
 });
