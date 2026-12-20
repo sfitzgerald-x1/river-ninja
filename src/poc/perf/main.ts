@@ -6,16 +6,17 @@
 //   pages/perf.html?run=1[&speed=9][&look=1] the scripted benchmark run
 import { pocOverlay } from '../../core/canvas';
 import type { RoutePoint } from '../../world';
-import { MAIN_ROUTE } from '../../world';
 import { instrument, type Driver } from '../../perf/instrument';
 import { PerfOverlay } from '../../perf/overlay';
 import { Probe } from '../../perf/probe';
 import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
 import { EntryArrival, Rail, lookAround, railSections, resolveSection, sectionAt, stepAlong, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
-import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
+import { frames, lastWarm, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
 import { describeError, guardRun, invulnerableDuring, measureWindow } from '../../perf/window';
 import { readRunParams, runDeadline } from '../../perf/params';
+import { census, type Census } from '../../perf/census';
+import { BUILD_PROFILE } from '../../world/ascent/build';
 import { pickArenaBoss, StandPoint } from '../../perf/engage';
 import { KeyScript } from '../../perf/keyscript';
 import type { Solid } from '../../core/contract';
@@ -25,12 +26,13 @@ const q = new URLSearchParams(location.search);
 const scripted = q.has('run');
 // timing inputs, checked up front (a bad one fails the run before its window opens: src/perf/params.ts)
 const { params: runParams, errors: paramErrors } = readRunParams(q);
-const { speed, look, tail, hold, foliage, engage, keys } = runParams;
+const { speed, look, tail, hold, foliage, engage, keys, lookYaw } = runParams;
 // route window: the run starts at the route point nearest the spawn (so ?at=<section> debug starts work), stops on
 // entering a section whose name contains `until`, or — with `hold` seconds — stands at the spawn looking around (a
 // boss arena: the fight comes to the player) instead of running
 const until = q.get('until') ?? '';
-const levelName = q.get('level') === 'ascent' ? 'ascent' : 'valley';
+// the game's own choice (src/game/runSave.ts levelOf): ?level=ascent the ascent, anything else the journey
+const levelName = q.get('level') === 'ascent' ? 'ascent' : 'journey';
 const warm = q.get('warm') === '1'; // the load-time GPU warm-up (src/perf/warmup.ts) before the player spawns
 
 const probe = new Probe();
@@ -77,16 +79,26 @@ const perf = {
   gpu: '',
   warm: null as null | WarmStats,
   rekeys: [] as { material: string; objects: string; perFrame: number }[],
+  census: null as null | (Census & { calls: number; at: string; yaw: number }),
   level: {} as { routeNotes?: string[]; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
 
 const overlay = q.get('overlay') === '0' ? null : new PerfOverlay(probe);
+let censusCalls = 0;
 let overlayFrame = 0;
 const driver: Driver = {
   afterFrame() {
     // the scripted run redraws the overlay at 10 Hz so the probe measures the game, not the overlay
     if (overlay && (!scripted || overlayFrame++ % 6 === 0)) overlay.update();
+    // &census=1: the main pass by owner, at the frame with the most draw calls of the measured window
+    if (runParams.census && run.active && cap.scene && cap.three) {
+      const calls = probe.count ? probe.series('calls', probe.count - 1)[0] : 0; // (the frame just ended: every pass)
+      if (calls > censusCalls) {
+        censusCalls = calls;
+        perf.census = { ...census(cap.scene, cap.three), calls, at: probe.where, yaw: cap.camera?.yaw ?? 0 };
+      }
+    }
   },
 };
 cap.driver = driver;
@@ -114,7 +126,16 @@ async function routeFor(level: string): Promise<RailPoint[]> {
     if (load) return ((await load()) as { ASCENT_ROUTE: RoutePoint[] }).ASCENT_ROUTE.map((p) => ({ x: p.x, z: p.z, note: p.note }));
     throw new Error('no ascent route in this build');
   }
-  return MAIN_ROUTE.map((p) => ({ x: p.x, z: p.z, note: p.note }));
+  // the journey: its layout's paths in their listed order (side paths that jump away are skipped), named by path id
+  const { ascentJourneyDraft } = await import('../../world/relief.draft');
+  const out: RailPoint[] = [];
+  for (const p of ascentJourneyDraft().paths)
+    for (const [x, , z] of p.points) {
+      const last = out[out.length - 1];
+      if (last && Math.hypot(last.x - x, last.z - z) > 60) continue;
+      out.push({ x, z, note: last?.note === p.id ? undefined : p.id });
+    }
+  return out;
 }
 
 function gpuName(): string {
@@ -129,7 +150,8 @@ void (async () => {
   if (paramErrors.length) throw new Error(`perf: bad run inputs: ${paramErrors.join('; ')}`);
   const nav = performance.timeOrigin;
   void nav;
-  const route = await routeFor(levelName);
+  // (the route only when a run or the stress needs it: never on the measured load path otherwise)
+  let route: RailPoint[] = foliage > 0 ? await routeFor(levelName) : [];
   if (foliage > 0)
     cap.beforeWorldInit = (level) => {
       const t = performance.now();
@@ -143,6 +165,7 @@ void (async () => {
     const tb = performance.now();
     const level = buildLevel();
     perf.load.buildLevelMs = performance.now() - tb;
+    for (const [k, v] of Object.entries(BUILD_PROFILE)) perf.load[`build:${k}`] = v;
     probe.note(`buildLevel ${perf.load.buildLevelMs.toFixed(0)} ms`);
     return level;
   };
@@ -162,8 +185,15 @@ void (async () => {
   cap.spawnAt = performance.now();
   perf.load.firstFrameMs = cap.firstFrameAt;
   perf.load.interactiveMs = cap.spawnAt;
+  if (cap.worldInitMs !== undefined) perf.load.worldInitMs = cap.worldInitMs;
+  perf.load.programs = (cap.renderer?.info.programs?.length ?? 0) as number;
+  if (lastWarm) {
+    perf.warm = lastWarm;
+    perf.load.warmMs = lastWarm.ms;
+  }
   probe.note('spawn (interactive)');
   if (!scripted) return;
+  if (!route.length) route = await routeFor(levelName);
 
   // --- setup (route scan, sections, allocations), done BEFORE the measured window: one frame passes between
   const rail = new Rail(route);
@@ -316,8 +346,8 @@ void (async () => {
     }
     if (hold > 0) {
       // full turns round the spawn at the arena: every side of the fight comes into view
-      cam.yaw = (player as { yaw: number }).yaw + simT * 0.6;
-      cam.pitch = lookAround(simT, look).pitch;
+      cam.yaw = lookYaw ?? (player as { yaw: number }).yaw + simT * 0.6;
+      cam.pitch = lookYaw === null ? lookAround(simT, look).pitch : 0.05;
       return { autoYaw: null };
     }
     const p = rail.sample(s);
