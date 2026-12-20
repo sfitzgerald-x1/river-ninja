@@ -13,7 +13,7 @@ import { journeyLeg3 } from '../journey/leg3';
 import { journeyLeg4 } from '../journey/leg4';
 import type { JourneyCtx, LegStructures } from '../journey/types';
 import { journeyOf, sealBoxes } from '../relief';
-import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD } from '../relief.draft';
+import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD, LEG4_ROAD_LOOPED } from '../relief.draft';
 import { ascentMainLine, buildAscent } from './build';
 import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
@@ -93,6 +93,13 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
       // (a BUILT arena's own fight — its boss, guards and posts inside its fort's box — always spawns)
       const inBuilt = (e: { pos: { x: number; z: number } }) => lv.forts.some((f) => arenas.includes(`A${f.id}`) && e.pos.x >= f.bounds.min.x - 1 && e.pos.x <= f.bounds.max.x + 1 && e.pos.z >= f.bounds.min.z - 1 && e.pos.z <= f.bounds.max.z + 1);
       lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.pos.z < beyond || inBuilt(e));
+      // THE FOREST LOOP (the user's choice; the captain's approval; the terrain coder's late-graded loop): leg 4's main road
+      // is DRAWN and walked on the looped line (`LEG4_ROAD_LOOPED`: `snow-road-3` replaced by the loop) — the layout keeps
+      // LEG4_ROAD for every early pass, so nothing else moves; only those paths' points
+      for (const q of LEG4_ROAD_LOOPED) {
+        const p = lv.paths.find((r) => r.id === q.id && r.leg === 4 && r.surface === 'earth');
+        if (p) p.points = q.points.map(([x, y, z]) => ({ x, y, z }));
+      }
       parts = { ctx, legs: [leg2, leg3, leg4] };
     },
   });

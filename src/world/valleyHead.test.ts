@@ -68,8 +68,9 @@ describe("the valley's head (journey, variant B)", () => {
       // (the captain's contract: the two RENDERED surfaces agree along the whole shared segment — sampled every 0.25 m: the
       // main grid's edge and each far field's edge are both linear between their own vertices)
       const hn = new Heightfield(Fn);
-      const hw = new Heightfield(Fw);
-      const he = new Heightfield(Fe);
+      // (the side fields may be switched off — `farSides()` — then only the north seam is checked)
+      const hw = Fw ? new Heightfield(Fw) : null;
+      const he = Fe ? new Heightfield(Fe) : null;
       const mz1 = Fn.originZ;
       let seamWorst = 0;
       let sAt = '';
@@ -79,12 +80,14 @@ describe("the valley's head (journey, variant B)", () => {
       };
       for (let x = mx0; x <= mx1 + 1e-9; x += 0.25) seam(hf.height(x, mz1), hn.height(x, mz1), `north (${x}, ${mz1})`);
       // (the side fields: leg 4's length, from their own first row)
-      for (let z = Math.max(mz0, Fw.originZ); z <= mz1 + 1e-9; z += 0.25) {
-        seam(hf.height(mx0, z), hw.height(mx0, z), `west (${mx0}, ${z})`);
-        seam(hf.height(mx1, z), he.height(mx1, z), `east (${mx1}, ${z})`);
+      if (hw && he) {
+        for (let z = Math.max(mz0, Fw.originZ); z <= mz1 + 1e-9; z += 0.25) {
+          seam(hf.height(mx0, z), hw.height(mx0, z), `west (${mx0}, ${z})`);
+          seam(hf.height(mx1, z), he.height(mx1, z), `east (${mx1}, ${z})`);
+        }
+        for (let x = Fn.originX; x <= mx0 + 1e-9; x += 0.25) seam(hw.height(x, mz1), hn.height(x, mz1), `north-west corner (${x}, ${mz1})`);
+        for (let x = mx1; x <= Fn.originX + (Fn.cols - 1) * Fn.cellSize + 1e-9; x += 0.25) seam(he.height(x, mz1), hn.height(x, mz1), `north-east corner (${x}, ${mz1})`);
       }
-      for (let x = Fn.originX; x <= mx0 + 1e-9; x += 0.25) seam(hw.height(x, mz1), hn.height(x, mz1), `north-west corner (${x}, ${mz1})`);
-      for (let x = mx1; x <= Fn.originX + (Fn.cols - 1) * Fn.cellSize + 1e-9; x += 0.25) seam(he.height(x, mz1), hn.height(x, mz1), `north-east corner (${x}, ${mz1})`);
       console.log(`VALLEY HEAD seed ${seed}: the seams, worst gap ${seamWorst.toExponential(2)} m at ${sAt}`);
       expect(seamWorst, `a seam gap at ${sAt}`).toBeLessThan(1e-3);
       // (1) the sight sweep

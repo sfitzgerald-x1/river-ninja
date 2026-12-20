@@ -8858,7 +8858,27 @@ export const VALLEY_HEAD = {
  *  edge — so the grid's cut is never the skyline. Each field's edge row / column is the main grid's (its in-between
  *  vertices on their neighbours' average: `applyValleyHead`); the north field's first row runs on over the side fields'. */
 export const FAR = { cell: 4, north: { z1: 1050, ridgeZ: 980, ridgeH: 170, edgeH: 130, peaks: [{ x: -95, h: 38, w: 22 }, { x: 10, h: 30, w: 26 }, { x: 105, h: 40, w: 20 }] }, side: { width: 88, crestAt: 40, over: 32, fall: 45, z0: 60 } } as const;
+/** THE SIDE FAR FIELDS' SWITCH (the lead d61934c1: perf measures the variants from one SHA; the default is as built):
+ *  `z0` the sides' southern start (60 as built; 250; 400; null = no side fields, the north ridge only); `cell` their spacing
+ *  (2 m on the main grid's own rows as built; 4 m — then the main grid's edge columns' in-between vertices go on their
+ *  neighbours' average over the sides' length, a late edit at the map's edge). Overrides, read at build time: the
+ *  environment (`FAR_SIDE_Z0` = 60 | 250 | 400 | none, `FAR_SIDE_CELL` = 2 | 4) or the page's query (`?farSideZ0=…&farSideCell=…`). */
+export const FAR_SIDES: { z0: number | null; cell: 2 | 4 } = { z0: 60, cell: 2 };
+export function farSides(): { z0: number | null; cell: 2 | 4 } {
+  const g = globalThis as unknown as { process?: { env?: Record<string, string | undefined> }; location?: { search?: string } };
+  let z0s = g.process?.env?.FAR_SIDE_Z0;
+  let cs = g.process?.env?.FAR_SIDE_CELL;
+  if (g.location?.search) {
+    const q = new URLSearchParams(g.location.search);
+    z0s = q.get('farSideZ0') ?? z0s;
+    cs = q.get('farSideCell') ?? cs;
+  }
+  const z0 = z0s === undefined ? FAR_SIDES.z0 : z0s === 'none' ? null : Number(z0s);
+  const cell = cs === undefined ? FAR_SIDES.cell : cs === '4' ? 4 : 2;
+  return { z0: z0 !== null && Number.isFinite(z0) ? z0 : null, cell };
+}
 export function farFields(t: TerrainData): TerrainData[] {
+  const SW = farSides();
   const cs = FAR.cell;
   const main = new Heightfield(t);
   const mx0 = t.originX;
@@ -8867,8 +8887,8 @@ export function farFields(t: TerrainData): TerrainData[] {
   const mz1 = t.originZ + (t.rows - 1) * t.cellSize;
   // (the sides: from z 60 — as far south as leg 4's eyes see the grid's cut within the fog's 600 m (from z 110 two bearings at 570–582 m, from z 250 three, still showed it) — to the main's last row, on the main grid's own 2 m cells — their seam column one for
   // one with the main's edge vertices)
-  const scs = t.cellSize;
-  const zS = Math.max(mz0, mz1 - Math.floor((mz1 - FAR.side.z0) / scs) * scs);
+  const scs = SW.cell;
+  const zS = Math.max(mz0, mz1 - Math.floor((mz1 - (SW.z0 ?? mz1)) / scs) * scs);
   const slopeAt = (hs: number[], cols: number, rows: number, c: number) => {
     const paint = new Array<number>(cols * rows);
     for (let r = 0; r < rows; r++)
@@ -8915,15 +8935,16 @@ export function farFields(t: TerrainData): TerrainData[] {
     // (its last row meets the north field's 4 m row: its in-between vertices on their neighbours' average)
     const lr = (sideRows - 1) * sideCols;
     const odd0 = 1; // (the north field's 4 m vertices fall on the side fields' even columns, both sides)
-    for (let j = odd0; j < sideCols - 1; j += 2) if (j > 0) heights[lr + j] = (heights[lr + j - 1] + heights[lr + j + 1]) / 2;
+    if (scs < cs) for (let j = odd0; j < sideCols - 1; j += 2) if (j > 0) heights[lr + j] = (heights[lr + j - 1] + heights[lr + j + 1]) / 2;
     return { originX: sgn > 0 ? mx1 : mx0 - S.width, originZ: zS, cellSize: scs, cols: sideCols, rows: sideRows, heights, paint: slopeAt(heights, sideCols, sideRows, scs) };
   };
+  const sides = SW.z0 !== null;
   const west = side(-1);
   const east = side(1);
-  // the north, over the sides' width too
+  // the north, over the sides' width too (or the main's width alone, with no side fields)
   const N = FAR.north;
-  const nx0 = mx0 - S.width;
-  const nCols = Math.round((mx1 - mx0 + 2 * S.width) / cs) + 1;
+  const nx0 = sides ? mx0 - S.width : mx0;
+  const nCols = Math.round((mx1 - mx0 + (sides ? 2 * S.width : 0)) / cs) + 1;
   const nRows = Math.round((N.z1 - mz1) / cs) + 1;
   const nh = new Array<number>(nCols * nRows);
   const seam = (x: number) => (x < mx0 - 1e-6 ? west.heights[(sideRows - 1) * sideCols + Math.round((x - west.originX) / scs)] : x > mx1 + 1e-6 ? east.heights[(sideRows - 1) * sideCols + Math.round((x - east.originX) / scs)] : main.height(x, mz1));
@@ -8942,7 +8963,7 @@ export function farFields(t: TerrainData): TerrainData[] {
     }
   }
   const north: TerrainData = { originX: nx0, originZ: mz1, cellSize: cs, cols: nCols, rows: nRows, heights: nh, paint: slope(nh, nCols, nRows) };
-  return [north, west, east];
+  return sides ? [north, west, east] : [north];
 }
 /**
  * THE FOREST LOOP (the user: the forest extended, more ambushes; the journey coder's study r2, the lead's ruling: a LATE
@@ -9217,7 +9238,18 @@ export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
   {
     const r = t.rows - 1;
     for (let c = 1; c < t.cols - 1; c += 2) set(r * t.cols + c, (H[r * t.cols + c - 1] + H[r * t.cols + c + 1]) / 2);
-    // (the side fields are on the main grid's own 2 m rows: their seam needs no averaging — nothing south of z 660 moves)
+    // (the side fields on the main grid's own 2 m rows need no averaging — nothing south of z 660 moves; at 4 m (a perf
+    // variant, not the default) the main's edge columns' in-between vertices go on their neighbours' average over the sides'
+    // length)
+    const SW = farSides();
+    if (SW.z0 !== null && SW.cell === 4)
+      for (const c of [0, t.cols - 1])
+        for (let k = r - 1; k >= 0; k--) {
+          const z = t.originZ + k * cs;
+          if (z < SW.z0 - 4) break;
+          if ((r - k) % 2 === 0) continue;
+          set(k * t.cols + c, (H[(k - 1) * t.cols + c] + H[(k + 1) * t.cols + c]) / 2);
+        }
   }
   // the river: its record north of the head cut in place; the spring's reach on the notch and its fall into the pool
   const W = info.water;
