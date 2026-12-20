@@ -67,6 +67,19 @@ for(const seed of [1,42]) {
     }
   }
   const geo=forms.geometry(),triangles=geo.index.count/3;
+  // The two retired tower sites are the same width as the front towers.
+  // Check the entire façade, not just tower tags: keep eaves can enter the
+  // west site even though the pavilion itself stands half a metre clear.
+  const p=geo.attributes.position,index=geo.index,face=new T.Triangle();
+  for(const {box:{min,max}} of towers) {
+    const site=new T.Box3(new T.Vector3(min.x,min.y,north),new T.Vector3(max.x,max.y+3.64,north+max.z-min.z)).expandByScalar(-.00005);
+    for(let i=0;i<index.count;i+=3) {
+      face.a.fromBufferAttribute(p,index.getX(i));
+      face.b.fromBufferAttribute(p,index.getX(i+1));
+      face.c.fromBufferAttribute(p,index.getX(i+2));
+      assert.ok(!site.intersectsTriangle(face),`triangle ${i/3} in removed tower at ${min.x}`);
+    }
+  }
   assert.ok(triangles<85_000,`Journey ${seed}: ${triangles} facade triangles`);
   console.log({seed,galleries:walks.length,triangles,drops,obstructed,landed,shared,maxGap});
   geo.dispose();

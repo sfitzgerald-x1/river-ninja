@@ -558,8 +558,10 @@ export abstract class Architecture {
     this.panel(castleStone(w,foot-.038,d,r,0),.038);
     this.panel(castleBays(w,6.2,d,true),foot);
     this.panel(castleBays(w,h-porch,d),porch);
-    this.roof(porch,w+3,d+3.1,3.4,gold,true);
-    this.roof(h-1.5,w+3.8,d+4,4.1,gold,true);
+    // The retired west tower starts 50 cm from the hall. Include the
+    // 9.5 cm gold fascia in that clearance; retain the deep front eaves.
+    this.roof(porch,w+.64,d+3.1,3.4,gold,true);
+    this.roof(h-1.5,w+.78,d+4,4.1,gold,true);
     this.yaw=Math.PI;
     this.porch(porch-.21,d/2+1.48,9.6,true);
     for(const side of [-1,1]) {
