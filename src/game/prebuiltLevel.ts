@@ -70,6 +70,17 @@ export function parsePrebuilt(text: string): Level {
   if (!t || !isNum(t.cols) || !isNum(t.rows) || !isNum(t.cellSize) || !isNum(t.originX) || !isNum(t.originZ) || !Array.isArray(t.heights)) throw new Error('terrain');
   if (t.heights.length !== t.cols * t.rows) throw new Error('terrain size');
   for (const k of ['solids', 'decor', 'zones', 'rivers', 'forts', 'checkpoints'] as const) if (!Array.isArray(L[k])) throw new Error(`${k} missing`);
+  // every list the level carries holds objects, never null or a bare value (the game reads them all at startup)
+  const lists: [string, unknown][] = [
+    ...(['solids', 'decor', 'zones', 'rivers', 'forts', 'checkpoints', 'falls', 'routes', 'pickups', 'sections', 'paths', 'chunks'] as const).map((k) => [k, L[k]] as [string, unknown]),
+    ['spawns.enemies', L.spawns?.enemies],
+  ];
+  for (const [k, v] of lists) {
+    if (v === undefined) continue;
+    if (!Array.isArray(v)) throw new Error(`${k} not a list`);
+    for (const x of v) if (!x || typeof x !== 'object') throw new Error(`${k} entry`);
+  }
+  for (const c of L.checkpoints) if (!isNum(c.id) || !isVec(c.pos)) throw new Error('checkpoint shape');
   if (!L.spawns || !isVec(L.spawns.player) || !Array.isArray(L.spawns.enemies)) throw new Error('spawns');
   if (!isBox(L.bounds)) throw new Error('bounds');
   for (const sd of L.solids) if (!sd || !isNum(sd.id) || !isBox(sd.box)) throw new Error('solid shape');

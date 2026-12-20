@@ -51,6 +51,11 @@ describe('prebuilt default level', () => {
     const noCounts = JSON.parse(prebuiltJson(level));
     noCounts.counts = {};
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(JSON.stringify(noCounts)))).source).toBe('built');
+    for (const [k, i] of [['checkpoints', 0], ['decor', 0], ['forts', 0], ['rivers', 0]] as const) {
+      const bad = JSON.parse(prebuiltJson(level));
+      bad.level[k][i] = null;
+      expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(JSON.stringify(bad)))).source, k).toBe('built');
+    }
     const badSolid = JSON.parse(prebuiltJson(level));
     badSolid.level.solids[0] = null;
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(JSON.stringify(badSolid)))).source).toBe('built');

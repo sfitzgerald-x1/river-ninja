@@ -77,7 +77,8 @@ function prebuiltLevels(): Plugin {
       if (!assets.length || !html.includes('id="boot-veil"')) return html;
       const map = JSON.stringify(Object.fromEntries(assets.map((a) => [a.id, `./${a.fileName}`])));
       const pick =
-        `(function(){var q=new URLSearchParams(location.search);if(q.has('test')||q.has('nocache'))return;` +
+        // ?test is a debug parameter: only debug builds (VITE_DEBUG=1) honour it (debugGate.ts), so only they skip on it
+        `(function(){var q=new URLSearchParams(location.search);if(${process.env.VITE_DEBUG === '1' ? "q.has('test')||" : ''}q.has('nocache'))return;` +
         `var s=q.get('seed');if(s!==null&&Math.floor(Number(s))!==1)return;var m=${map};` +
         `var h=m[q.get('level')==='ascent'?'ascent':'journey'];if(!h)return;var l=document.createElement('link');` +
         `l.rel='preload';l.as='fetch';l.crossOrigin='anonymous';l.href=h;document.head.appendChild(l);})();`;
