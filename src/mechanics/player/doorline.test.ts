@@ -30,15 +30,16 @@ import { inp } from './testkit';
 const env = (globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const LONG = env.JOURNEY_LONG === '1';
 const SEEDS = LONG ? [1, 2, 3] : [1];
-/** The rule's bound (s), the Lead's ruling: every strip and the gate solid within GATE_HOLD_S + 1.5 s of the condition
- *  starting (engaged, his centre inside the seal box). Read from gates.ts so it follows the captain's GATE_HOLD_S. */
+/** The rule's bound (s), the Lead's ruling: every strip and the gate solid within GATE_NUDGE_HOLD_S + 1.5 s of the
+ *  condition starting (engaged, his centre inside the seal box). Once a nudge has cleared him the core starts the swing at
+ *  once (78781d83), so the body-safety hold GATE_HOLD_S no longer adds to it. */
 const N = GATE_NUDGE_HOLD_S + 1.5;
 /** With his centre OUTSIDE the seal box there is no nudge: the boss's leash must end the fight (6 s + reaction). */
 const LEASH = 7.5;
 /** The try-to-stay list: none holds the line past GATE_HOLD_S + 2 s. */
 const STAY = GATE_NUDGE_HOLD_S + 2;
 const HOLD = LONG ? 20 : Math.max(N, LEASH) + 1.5;
-void GATE_SWING_S; void GATE_HOLD_S;
+void GATE_SWING_S; void GATE_HOLD_S; void GATE_NUDGE_HOLD_S;
 
 const levels = new Map<number, Level>();
 const journeyLevel = (seed: number) => {
@@ -187,18 +188,16 @@ const RON = { start: 'at=boss3&skip=2', fort: 3, boss: /Ronin/, inPt: [46, 505] 
 const EMP = { start: 'at=boss2&skip=1', fort: 2, boss: /Empress/, inPt: [-20, 232] as [number, number] };
 const SHO = { start: 'at=boss4&skip=3', fort: 4, boss: /Shogun/, inPt: [0, 848] as [number, number] };
 // [line, expected on main] — `fails` rows document today's state and flip when the rule lands (their titles carry today's numbers)
-/** [line, fails on the pair (core cfeb70a2 + this motor), today's numbers]. The pair's failures share ONE core cause: once
- *  the nudge has carried him off the line he is still within GATE_CLEAR_M of the gate, so the swing waits for GATE_HOLD_S
- *  (3 s since engage) before its 0.9 s — the fort seals 3.1–3.7 s after engage, over N. They flip when the core lets a
- *  nudged clear start the swing at once. */
+/** [line, expected to fail on the pair, numbers]. On the pair every row passes at N; the titles carry main's measured
+ *  state (without the pair). */
 const LINES: [Line, boolean, string][] = [
-  [{ ...RON, name: 'Ronin: on his gate\'s line (centre z 489.8, body over the gate box), fighting', x: 41, z: 489.8, inward: 0 }, true, 'pair: sealed at 3.1 s (core GATE_HOLD_S wait); main: wards never rise'],
-  [{ ...RON, name: 'Ronin: in the mouth of the west wall-gap nook (centre x 30.8 inside the box, body in the gap strip)', x: 30.8, z: 501.5, inward: Math.PI / 2, tol: 0.1 }, true, 'pair: sealed at 3.2 s (core GATE_HOLD_S wait); main: wards wait'],
+  [{ ...RON, name: 'Ronin: on his gate\'s line (centre z 489.8, body over the gate box), fighting', x: 41, z: 489.8, inward: 0 }, true, 'pair e7e8aca7: 3.7 s — he walks back on during the swing and it aborts (core); main: wards never rise'],
+  [{ ...RON, name: 'Ronin: in the mouth of the west wall-gap nook (centre x 30.8 inside the box, body in the gap strip)', x: 30.8, z: 501.5, inward: Math.PI / 2, tol: 0.1 }, false, 'pair: sealed at 3.2 s (before 78781d83); main: wards wait'],
   [{ ...RON, name: 'Ronin: deep in the west wall-gap nook (centre x 30.1, outside the box: the leash\'s case)', x: 30.1, z: 501.5, inward: Math.PI / 2, tol: 0.3 }, false, 'main: he resets at ~6.5 s (be1f1b5 leash)'],
   [{ ...RON, name: 'Ronin: on the west wall top before the fight (30.3, 512; centre outside the box: the leash\'s case)', x: 30.3, z: 512, y: 55.2, inward: Math.PI / 2, tol: 0.3 }, false, 'main: he resets (leash)'],
   [{ ...RON, name: 'Ronin: the 1 s / 3 s lip rhythm at his door (z 489.22 ↔ 489.75)', x: 41, z: 489.75, inward: 0, rhythm: [489.22, 489.75] }, false, 'pair: passes; be1f1b5 alone sealed at 7.8 s'],
-  [{ ...EMP, name: 'Empress: standing still on her door\'s lip (−30, 216.2), over the gate box', x: -30, z: 216.2, inward: 0, tol: 0.08 }, true, 'pair + rn/empress-combined: sealed at 3.7 s (core GATE_HOLD_S wait); main: centre outside her courtyard, she never lets go (9.0 s)'],
-  [{ ...EMP, name: 'Empress: on the OUTER half of her west wall top (−36.93, 33, 230), over the west ward', x: -36.93, z: 230, y: 33.2, inward: Math.PI / 2, tol: 0.1 }, true, 'pair + rn/empress-combined: sealed at 3.1 s (core GATE_HOLD_S wait); main: centre outside, she never lets go (8.9 s)'],
+  [{ ...EMP, name: 'Empress: standing still on her door\'s lip (−30, 216.2), over the gate box', x: -30, z: 216.2, inward: 0, tol: 0.08 }, false, 'pair + rn/empress-combined: sealed at 3.7 s (before 78781d83); main: centre outside her courtyard, she never lets go (9.0 s)'],
+  [{ ...EMP, name: 'Empress: on the OUTER half of her west wall top (−36.93, 33, 230), over the west ward', x: -36.93, z: 230, y: 33.2, inward: Math.PI / 2, tol: 0.1 }, false, 'pair + rn/empress-combined: sealed at 3.1 s (before 78781d83); main: centre outside, she never lets go (8.9 s)'],
   [{ ...EMP, name: 'Empress: the 1 s / 3 s lip rhythm at her door (z 215.9 ↔ 216.4)', x: -30, z: 216.4, inward: 0, rhythm: [215.9, 216.4] }, false, 'pair: passes'],
   [{ ...SHO, name: 'Shogun: just inside his door (centre z 836.25 in his courtyard, body over the door box)', x: 0, z: 836.25, inward: 0, tol: 0.08 }, false, 'pair: sealed at 0.9 s; main: the door never shuts'],
   [{ ...SHO, name: 'Shogun: standing in his doorway (centre z 835.5, outside his courtyard: the leash\'s case)', x: 0, z: 835.5, inward: 0, tol: 0.08 }, false, 'HEAD 3: he lets go at 6.5 s'],
@@ -208,8 +207,14 @@ const STAYS: Stay[] = ['stand', 'hold back', 'hop', 'attack spam', 'roll outward
 const STAY_AT: Line[] = [LINES[0][0], ...(LONG ? [LINES[5][0], LINES[8][0]] : [])];
 
 for (const seed of SEEDS) {
+  // Her rows need her `sealInside` (her fort's footprint, rn/empress-combined): without it her centre is outside her
+  // courtyard on the lip and the wall top, there is no nudge, and on main she never lets go (9.0 / 8.9 s) — expected fail.
+  const herBox = !!journeyLevel(seed).forts.find((f) => f.id === 2)?.sealInside;
   describe(`the door-line rule, journey seed ${seed} (N = ${N} s, STAY = ${STAY} s, LEASH = ${LEASH} s)`, () => {
-    for (const [L, fails, today] of LINES) {
+    for (const [L, fails0, today0] of LINES) {
+      const needsBox = L.fort === 2 && /lip \(|OUTER half/.test(L.name);
+      const fails = needsBox ? !herBox : fails0;
+      const today = needsBox && !herBox ? `no sealInside for her here (expected to fail): ${today0}` : today0;
       (fails ? it.fails : it)(`${L.name} [${today}]`, { timeout: 120_000 }, () => {
         const r = rig(seed, L.start, L.fort, L.boss); const w = newWatch();
         place(r, L.rhythm ? L.x : L.x, L.rhythm ? L.rhythm[0] : L.z, L.y); engage(r);
@@ -219,11 +224,35 @@ for (const seed of SEEDS) {
       });
     }
     for (const L of STAY_AT) for (const how of STAYS) {
-      const pairFails = how === 'hop' || how === 'jamb kick';
-      (pairFails ? it.fails : it)(`TRY TO STAY — ${how}: ${L.name.split(':')[0]}'s line [${pairFails ? 'pair: sealed at 3.3 s (core GATE_HOLD_S wait); ' : 'pair: passes; '}main: nothing moves him]`, { timeout: 120_000 }, () => {
+      const pairFails = false;
+      (pairFails ? it.fails : it)(`TRY TO STAY — ${how}: ${L.name.split(':')[0]}'s line [${pairFails ? 'pair: sealed at 3.3 s (before 78781d83); ' : 'pair: passes; '}main: nothing moves him]`, { timeout: 120_000 }, () => {
         const r = rig(seed, L.start, L.fort, L.boss); const w = newWatch();
         place(r, L.x, L.z, L.y); engage(r); tryStay(r, w, how, L.x, L.z, L.inward, Math.max(STAY, 1) + 2.5);
         assertRule(r, w, 0, `try to stay (${how}) at ${L.name.split(':')[0]}'s line`, STAY);
+      });
+    }
+    // NO SECOND GRACE (the Lead's ruling; core 78781d83): carried off the line, he steps straight back onto it after P s,
+    // again and again — still sealed within N, the line never held longer than N, and a boss that resets keeps no damage
+    for (const li of [0, 8]) for (const P of [0.3, 0.6, 1.0]) {
+      const L = LINES[li][0], who = L.name.split(':')[0];
+      const pairFails = li === 0 && P < 1; // e7e8aca7: 7.0 / 8.0 s — back on before the 0.9 s swing ends, it aborts (core)
+      (pairFails ? it.fails : it)(`carried off ${who}'s door line, then straight back onto it after ${P} s, repeatedly${pairFails ? ` [pair e7e8aca7: open ${P === 0.3 ? '7.0' : '8.0'} s — the swing aborts on his return (core)]` : ''}`, { timeout: 120_000 }, () => {
+        const r = rig(seed, L.start, L.fort, L.boss); const w = newWatch();
+        place(r, L.x, L.z); engage(r);
+        const boxes: Box3[] = [...(r.f.gate ? [r.f.gate] : []), ...(r.f.wards ?? [])];
+        const bossHp = () => { const b = r.boss as unknown as { hp?: unknown }; return typeof b.hp === 'function' ? (b.hp as () => number).call(b) : Number(b.hp); };
+        const hp0 = bossHp(); let off = 0, backs = 0, wasEngaged = r.engaged, kept = '';
+        for (let k = 0; k < Math.round(HOLD / FIXED_DT); k++) {
+          const onLine = boxes.some((b) => overlaps(r.p.bounds(), b));
+          if (onLine) { off = 0; r.sim.step(inp({ yaw: L.inward, pressed: k % 20 === 0 ? (['attack'] as Action[]) : [] }), FIXED_DT); }
+          else if ((off += FIXED_DT) < P) r.sim.step(inp({ yaw: L.inward }), FIXED_DT);
+          else { if (off - FIXED_DT < P) backs++; r.sim.step(inp({ yaw: Math.atan2(L.x - r.p.pos.x, L.z - r.p.pos.z), down: ['forward', 'sprint'] as Action[] }), FIXED_DT); }
+          check(r, w);
+          if (wasEngaged && !r.engaged && bossHp() < hp0 - 1e-6) kept ||= `${(hp0 - bossHp()).toFixed(1)} damage kept past a reset at ${w.t.toFixed(1)} s`;
+          wasEngaged = r.engaged;
+        }
+        expect(kept, kept).toBe('');
+        assertRule(r, w, stepIn(r, w, L.inPt[0], L.inPt[1]), `${who}: straight back after ${P} s (${backs} returns)`);
       });
     }
     // a clean walk-in and sprint-in never receive a nudge, and the fort seals within N with him inside (passes on main:

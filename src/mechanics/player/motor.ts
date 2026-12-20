@@ -375,13 +375,9 @@ export class Motor implements MotorView {
   /** Called before every free-moving collision move (ground / air / slide / dodge / air dash / hurt): actor separation. */
   beforeMove: ((ctx: SimContext, body: MoveBody, grounded: boolean) => void) | null = null;
   /** THE DOOR-LINE NUDGE (the Lead's rule; the captain's `GameEvents.gateNudge`): the inward unit axis the Player hands
-   *  in for THIS step while a fort's gate controller is nudging him off its gate / ward line, else null. While set, his
-   *  velocity ALONG it is floored at GATE_NUDGE_SPEED in every state (no damage, no stagger, nothing cancelled; across
-   *  the axis his control stays free). It cannot be defeated by input: the floor is applied last, after the mode's own
-   *  motion, directives and the combat hook, immediately before the move. */
+   *  in for THIS step while a fort's gate controller is nudging him off its gate / ward line, else null. See
+   *  nudgeDisplace: a per-step DISPLACEMENT, never a velocity. */
   gateNudge: { x: number; z: number } | null = null;
-  /** Did this step's move() apply the nudge? (the position-scripted modes don't move(): the Player displaces them) */
-  nudgeMoved = false;
 
   // --- jumping ---
   private jumpPending = false;
@@ -842,7 +838,6 @@ export class Motor implements MotorView {
 
   // ------------------------------------------------------------------ step
   step(ctx: SimContext, input: InputState, d: MotorDirective = FREE): MotorStepResult {
-    this.nudgeMoved = false;
     // dodgeNow: dodge this step exactly as if the dodge key had just been pressed (same eligibility, same i-frames)
     if (d.dodgeNow && !input.pressed.dodge) input = { ...input, pressed: { ...input.pressed, dodge: true } };
     // an attack drives the body this step: its forced velocity starts no slide / vault / wall run / skim
@@ -4958,14 +4953,21 @@ export class Motor implements MotorView {
     steerXZ(this.vel, dir.x * target, dir.z * target, MOVE.airAccel * dt);
   }
 
-  /** The door-line nudge for the position-scripted modes (hang, mantle, climb, vault …) that never reach move(): the
-   *  same GATE_NUDGE_SPEED along the axis, as a collision-checked displacement of the body (velocity untouched). */
-  nudgeScripted(ctx: SimContext): void {
+  /** THE DOOR-LINE NUDGE, applied once per nudged step AFTER the motor's own step (the Lead's rule): whatever his input,
+   *  mode or scripted path (a mantle, a hang, a roll, a wall run, the air), the step ends at least GATE_NUDGE_SPEED · dt
+   *  further along the axis than it began; only the world stops it (a collision-checked move). It is a displacement, not
+   *  a velocity: his velocity and his facing are untouched, so nothing carries on after the last nudged step, nothing
+   *  turns where his next attack goes, and a motion already faster along the axis (a wall run) is kept as it is. Across
+   *  the axis nothing changes; nothing is damaged, staggered or cancelled. `before` is his position before the step. */
+  nudgeDisplace(ctx: SimContext, before: Vec3): void {
     const n = this.gateNudge;
-    if (!n || this.nudgeMoved || this.mode === 'dead') return;
-    const body = { pos: this.pos, vel: { x: n.x * GATE_NUDGE_SPEED, y: 0, z: n.z * GATE_NUDGE_SPEED }, radius: BODY_R, height: this.height };
-    ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: false, stepHeight: 0, snapDown: 0 });
-    this.nudgeMoved = true;
+    if (!n || this.mode === 'dead') return;
+    const along = (this.pos.x - before.x) * n.x + (this.pos.z - before.z) * n.z;
+    const need = GATE_NUDGE_SPEED * ctx.dt - along;
+    if (need <= 1e-6) return;
+    const onFloor = this.mode === 'ground' || this.mode === 'slide';
+    const body = { pos: this.pos, vel: { x: (n.x * need) / ctx.dt, y: 0, z: (n.z * need) / ctx.dt }, radius: BODY_R, height: this.height };
+    ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: onFloor, stepHeight: onFloor ? MOVE.stepHeight : 0, snapDown: onFloor ? MOVE.snapDown : 0 });
   }
 
   private move(wasGrounded: boolean): Contacts {
@@ -5039,17 +5041,6 @@ export class Motor implements MotorView {
       debtV = extra / dt;
       this.topDebt -= extra;
       this.vel.y -= debtV;
-    }
-    if (this.gateNudge && this.mode !== 'dead') {
-      // the door-line floor: along the nudge axis at least GATE_NUDGE_SPEED, whatever the mode, the input or a directive
-      // asked for (a faster inward motion is kept); across it, untouched
-      const n = this.gateNudge;
-      const along = this.vel.x * n.x + this.vel.z * n.z;
-      if (along < GATE_NUDGE_SPEED) {
-        this.vel.x += n.x * (GATE_NUDGE_SPEED - along);
-        this.vel.z += n.z * (GATE_NUDGE_SPEED - along);
-      }
-      this.nudgeMoved = true;
     }
     this.vPre = { ...this.vel };
     const c = this.ctx.physics.moveAndCollide(body, this.ctx.dt, { wasGrounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });

@@ -541,8 +541,9 @@ export class Player implements PlayerActor {
     this.vanish = !!(d as { vanish?: boolean }).vanish && !(d as { phaseStep?: unknown }).phaseStep && !d.snapTo;
     // 3. motor (a dead player is exempt from the door-line nudge: the dead branch above returned)
     m.gateNudge = nudge && this.alive() ? nudge : null;
+    const before = { ...m.pos };
     const res = m.step(ctx, ctx.input, d);
-    if (m.gateNudge && this.alive()) m.nudgeScripted(ctx);
+    if (m.gateNudge && this.alive()) m.nudgeDisplace(ctx, before);
     m.gateNudge = null;
     if (cancelled) m.snapResult = 'blocked';
     // v4.3: combat commits a move's cost and effects once the motor has answered (snapResult for this step's phaseStep /
