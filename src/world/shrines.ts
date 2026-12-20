@@ -186,8 +186,16 @@ export function detectionReach(e: EnemySpawn): number {
   return v * (e.rest === 'sit' ? VISION.seatedMul : 1) + SHRINE.reachPlus;
 }
 
-/** Why a shrine at (x, y, z) breaks the rules (null: it does not). `y` = the feet. */
-export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[], x: number, y: number, z: number, ignoreZone: (z: Level['zones'][number]) => boolean = () => false, openForts: readonly number[] = []): string | null {
+/** ONE NAMED EXCEPTION to a resume shrine's quiet rule: the post archers of the fort it precedes are ignored — for the
+ *  FORT SHRINE only (the lead's ruling on the user's resume bug: its stand at the toll bridge's near end is in sight of
+ *  the gatehouse stub's post, 20–25 m across the river, and no stand near the bridgehead escapes it). Not a general rule:
+ *  an archer CAN draw before its boss engages (archer.ts); here it was measured — 0 arrows at the bridgehead and both
+ *  entries before the King engages, and the reviewer's 25 s idle probe at the stand. Any other shrine: every archer counts. */
+export const SHRINE_POST_ARCHER_EXEMPT: Readonly<Record<string, number>> = { 'Fort shrine': 1 };
+
+/** Why a shrine at (x, y, z) breaks the rules (null: it does not). `y` = the feet. `name`: the shrine's (for its named
+ *  exception, SHRINE_POST_ARCHER_EXEMPT). */
+export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[], x: number, y: number, z: number, ignoreZone: (z: Level['zones'][number]) => boolean = () => false, openForts: readonly number[] = [], name?: string): string | null {
   // INSIDE AN OPEN FORT (A1, the King's ruined fort — the lead's ruling ii: its shrine stands inside the gate, in a
   // quiet corner): its box and the main-line distance do not apply; instead the stand is ≥ 2 m outside the courtyard
   // the boss engages in, and NO archer within its alert vision + 5 m has a line of sight to it (a post never sees it)
@@ -218,7 +226,7 @@ export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[
   }
   const c = chainArc(ch, x, z);
   if (!host && c.d > SHRINE.pathMax) return `${c.d.toFixed(1)} m off the main line (≤ ${SHRINE.pathMax})`;
-  return enemyReachProblem(level, phys, x, y, z, true);
+  return enemyReachProblem(level, phys, x, y, z, true, undefined, name !== undefined ? SHRINE_POST_ARCHER_EXEMPT[name] : undefined);
 }
 
 /**
@@ -226,10 +234,12 @@ export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[
  * detection reach of the pose, and no ambush trigger within its radius + 4 m; with `sight`, also no enemy with a line of
  * sight (eye → chest) within 30 m. (Bosses are exempt: a boss engages by its arena, not by detection — `kind: 'shogun'`.)
  */
-export function enemyReachProblem(level: Level, phys: PhysicsWorld | null, x: number, y: number, z: number, sight: boolean, exemptGroup?: number): string | null {
+export function enemyReachProblem(level: Level, phys: PhysicsWorld | null, x: number, y: number, z: number, sight: boolean, exemptGroup?: number, exemptArchersOfFort?: number): string | null {
   const chest = { x, y: y + SHRINE.chest, z };
   for (const e of level.spawns.enemies) {
     if (e.kind === 'shogun' || e.groupId === exemptGroup) continue;
+    // (the named exception: the Fort shrine ignores fort 1's post archers — SHRINE_POST_ARCHER_EXEMPT)
+    if (exemptArchersOfFort !== undefined && (e as { class?: string }).class === 'archer' && e.fortId === exemptArchersOfFort) continue;
     if (e.ambush) {
       const d = Math.hypot(e.ambush.at.x - x, e.ambush.at.z - z);
       if (d < e.ambush.radius + SHRINE.ambushPlus) return `${d.toFixed(1)} m from ambusher ${e.id}'s trigger (≥ ${e.ambush.radius + SHRINE.ambushPlus})`;
@@ -350,7 +360,7 @@ export function findShrine(level: Level, phys: PhysicsWorld, ch: ChainPt[], name
       note('not a level stand');
       continue;
     }
-    const bad = shrineSpotProblem(level, phys, ch, p.x, g + FEET_LIFT, p.z, CARVABLE);
+    const bad = shrineSpotProblem(level, phys, ch, p.x, g + FEET_LIFT, p.z, CARVABLE, [], name);
     if (bad) {
       note(bad.replace(/[0-9.]+ m (from|away)/, '… m $1').replace(/from [0-9.]+ m/, 'from … m'));
       continue;
@@ -384,7 +394,7 @@ export function findShrineAt(level: Level, phys: PhysicsWorld, ch: ChainPt[], na
   for (const q of spots) {
     const g = stand(phys, q.x, q.z);
     if (g === null) { whys.push(`(${q.x}, ${q.z}): not a level stand`); continue; }
-    const bad = shrineSpotProblem(level, phys, ch, q.x, g + FEET_LIFT, q.z, CARVABLE, openForts);
+    const bad = shrineSpotProblem(level, phys, ch, q.x, g + FEET_LIFT, q.z, CARVABLE, openForts, name);
     if (bad) { whys.push(`(${q.x}, ${q.z}): ${bad}`); continue; }
     const s = chainArc(ch, q.x, q.z).s;
     const yaw = chainAt(ch, s + 1).yaw;
@@ -453,7 +463,7 @@ export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], 
       const dy = Math.abs(((c.yaw - p.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
       if (dy > Math.PI / 3) out.push(`${at}: faces ${((dy * 180) / Math.PI).toFixed(0)}° off the way on`);
     }
-    const bad = shrineSpotProblem(level, phys, ch, c.pos.x, c.pos.y, c.pos.z, undefined, openForts);
+    const bad = shrineSpotProblem(level, phys, ch, c.pos.x, c.pos.y, c.pos.z, undefined, openForts, c.name);
     if (bad) out.push(`${at}: ${bad}`);
     if (!level.decor.some((d) => d.kind === 'stoneLantern' && d.tag === SHRINE.markerTag && Math.hypot(d.pos.x - c.pos.x, d.pos.z - c.pos.z) < 4)) out.push(`${at}: no marker ('stoneLantern' '${SHRINE.markerTag}') within 4 m`);
     if (i > 0 && !(arcs[i] > arcs[i - 1])) out.push(`${at}: out of route order (arc ${arcs[i].toFixed(1)} ≤ the previous shrine's ${arcs[i - 1].toFixed(1)})`);
