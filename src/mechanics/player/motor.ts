@@ -433,6 +433,10 @@ export class Motor implements MotorView {
   private climbLeapCd = 0;
   /** Re-attach cooldown after letting go / dropping (no ledge, climb, wall run or wall slide meanwhile). */
   attachCd = 0;
+  /** Set when a door-line nudge pulled him off a face: NOTHING re-attaches (wall run / slide / climb, ledge or eave grab,
+   *  air mantle) until he is grounded — not just for the usual regrab delay (the movement reviewer's b19150d blocker: an air
+   *  dash put him back on the ledge he was nudged off). Only the nudge sets it; ordinary play keeps the regrab as it was. */
+  private nudgeNoAttach = false;
   private ledge: Ledge | null = null;
   vaulting = false;
   private mantlePath: Vec3[] = [];
@@ -723,6 +727,7 @@ export class Motor implements MotorView {
     this.leapT = 0;
     this.climbLeapCd = 0;
     this.attachCd = 0;
+    this.nudgeNoAttach = false;
     this.ledge = null;
     this.vaulting = false;
     this.mantlePath = [];
@@ -858,6 +863,10 @@ export class Motor implements MotorView {
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
     this.lockT = Math.max(0, this.lockT - dt);
     this.attachCd = Math.max(0, this.attachCd - dt);
+    if (this.nudgeNoAttach) {
+      if (this.grounded || this.mode === 'swim') this.nudgeNoAttach = false;
+      else this.attachCd = Math.max(this.attachCd, dt); // airborne after a nudge let-go: every attach stays shut
+    }
     this.climbLeapCd = Math.max(0, this.climbLeapCd - dt);
     this.landT = Math.max(0, this.landT - dt);
     this.flowT = Math.max(0, this.flowT - dt);
@@ -4985,6 +4994,7 @@ export class Motor implements MotorView {
     this.leaveWall(wn);
     this.wallCoyoteT = Infinity;
     this.attachCd = MOVE.ledgeRegrabDelay;
+    this.nudgeNoAttach = true; // … and nothing re-attaches before he lands
     this.ledge = null;
     this.vel.x = this.vel.z = 0;
     if (this.vel.y > 0) this.vel.y = 0;

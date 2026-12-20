@@ -123,3 +123,45 @@ for (const [what, solid, start, reach] of [
     });
   }
 }
+
+// THE REVIEWER's b19150d BLOCKER (its r32): nudged off a ledge hang, NOTHING may re-attach him before he lands — not the
+// ledge he left (an air dash put him back in the same hang 15 ticks later), not a wall slide or wall run on that face, not a
+// mantle. Its set-up: a 6 m wall (x −1.5 … 1.5, face z 2), hang reached from a 3.2 m step that is then removed, nudged away
+// (−z) until he lets go; the nudge then stops, or continues 10 more ticks; then each try-to-get-back input.
+const ATTACHED = /ledgeHang|mantle|climb|wallSlide|wallRun/;
+const REGRAB_TRIES: [string, (t: number) => InputSpec][] = [
+  ['no input', () => ({ yaw: 0 })],
+  ['hold forward', () => ({ yaw: 0, down: ['forward'] })],
+  ['forward + jump spam (double jump)', (t) => ({ yaw: 0, down: ['forward', 'jump'], pressed: t % 6 === 0 ? ['jump'] : [] })],
+  ['air dash toward at once', (t) => ({ yaw: 0, down: ['forward'], pressed: t === 0 ? ['dodge'] : [] })],
+  ['air dash toward at 0.15 s', (t) => ({ yaw: 0, down: ['forward'], pressed: t === 9 ? ['dodge'] : [] })],
+  ['double jump then air dash toward', (t) => ({ yaw: 0, down: ['forward', 'jump'], pressed: t === 2 ? ['jump'] : t === 14 ? ['dodge'] : [] })],
+  ['jump (wall kick) at once', (t) => ({ yaw: 0, down: ['forward', 'jump'], pressed: t === 0 ? ['jump'] : [] })],
+  ['phase toward', (t) => ({ yaw: 0, down: ['forward'], pressed: t === 1 ? ['ability3'] : [] })],
+];
+for (const cont of [0, 10]) {
+  for (const [name, f] of REGRAB_TRIES) {
+    it(`nudged off a ledge hang: no re-attach before landing — ${name}${cont ? `, the nudge continuing ${cont} ticks` : ''}`, () => {
+      const tall = W(1, box3(-1.5, 0, 2, 1.5, 6.0, 3));
+      const r = rig({ x: 0, y: 0, z: 1.5 }, { yaw: 0, level: flatLevel([tall]), combat: createCombatKit().combat, settle: 10 });
+      (r.p as unknown as { grantAbility(id: string): void }).grantAbility('phase');
+      r.sim.physics.setDynamicSolids([W(5, box3(-1.5, 0, 0.6, 1.5, 3.2, 1.62))]);
+      r.p.respawn({ x: 0, y: 3.2, z: 1.2 }, r.sim.context({} as never, 1 / 60));
+      for (let t = 0; t < 30; t++) r.step({ yaw: 0 });
+      for (let t = 0; t < 200 && r.p.body.mode !== 'ledgeHang'; t++) r.step({ yaw: 0, down: ['forward', 'jump'] as Action[], pressed: t === 0 ? (['jump'] as Action[]) : [] });
+      expect(r.p.body.mode, 'reached the hang').toBe('ledgeHang');
+      r.sim.physics.setDynamicSolids([]); // the step goes: below him is only the floor
+      let letGo = -1;
+      for (let k = 0; k < 80; k++) { nudgeTo(r, { x: 0, z: -1 }); r.step({ yaw: 0 }); if (r.p.body.mode !== 'ledgeHang') { letGo = k; break; } }
+      expect(letGo, 'let go of the hang under the nudge').toBeGreaterThanOrEqual(0);
+      for (let k = 0; k < cont; k++) { nudgeTo(r, { x: 0, z: -1 }); r.step({ yaw: 0 }); }
+      let back = '';
+      for (let t = 0; t < 180 && !r.p.body.grounded; t++) {
+        r.step(f(t));
+        if (ATTACHED.test(r.p.body.mode as string) && !back) back = `${r.p.body.mode} at (${r.p.pos.x.toFixed(2)}, ${r.p.pos.y.toFixed(2)}, ${r.p.pos.z.toFixed(2)}), ${t} ticks after the let-go`;
+      }
+      expect(back, `${name}: re-attached before landing`).toBe('');
+      expect(r.p.body.grounded, 'landed within 3 s').toBe(true);
+    });
+  }
+}

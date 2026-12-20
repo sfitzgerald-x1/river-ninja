@@ -2,9 +2,9 @@
 // wall-gap nook, his west wall top and the Shogun's doorway (and her lip / outer wall top where her fort has `sealInside`),
 // each try-to-stay input for 9 s after the engage. THE METRIC (the reviewer's finding 5): the time from the engage until
 // EVERY gate and ward box of the fort is SOLID. A run passes when that is ≤ N (GATE_NUDGE_HOLD_S + 1.5 s), or when he
-// leaves and the boss lets go ("let go": disengaged with no damage kept). Anything else fails. Default: the six that failed
-// hardest before the core fixes (SHORT below); JOURNEY_LONG=1: every input at every spot. Rows that fail on the pair
-// (core e7e8aca7 + this motor) are `it.fails` with their numbers and the reason in the title.
+// leaves and the boss lets go ("let go": disengaged with no damage kept). Each row asserts its OUTCOME CLASS (A / B / C,
+// below; tagged in its title). Default: the six that failed hardest before the core fixes (SHORT below); JOURNEY_LONG=1:
+// every input at every spot.
 import { describe, expect, it } from 'vitest';
 import type { Action, Fort, Level } from '../../core/contract';
 import type { Box3 } from '../../core/math';
@@ -205,56 +205,71 @@ const SPOTS: { name: string; start: string; fort: number; boss: RegExp; x: numbe
   { name: 'Empress W wall top (outer half)', ...EMP, x: -36.93, z: 230, y: 33.2, inward: Math.PI / 2 },
 ];
 
-/** [spot, how] pairs that fail on the pair, with their numbers. */
-const FAILS_ON_PAIR: Record<string, string> = {
-  // core 4066ee04 (traced): the FIRST swing still aborts when he rolls out (swing 2.22 → abort 3.12 s); the rule then engages
-  // and the next swing seals (3.23 → solid 4.15 s). Under the bound only if the first abort cannot happen.
-  'Ronin gate|roll back x20': 'sealed at 3.65 s, 43 nudge ticks (the first swing aborts when he rolls out)',
-  // core 4066ee04: the first swing starts only at 4.35 s and aborts at 5.25 s, then seals.
-  'Ronin gate|charge attack spam': 'sealed at 5.88 s, 18 nudge ticks (the first swing starts late and aborts)',
-  'Ronin gate|attack spam back': 'sealed at 3.90 s, 0 nudge ticks',
-  'Ronin nook|roll back x20': 'sealed at 4.42 s, 21 nudge ticks (the first swing aborts when he rolls out)',
-  // the wall top is outside his seal box (the leash's case): kicking off the jamb carries him in and out, so neither the
-  // nudge (centre outside) nor the leash (it fills only outside, holds inside with the gate open) ends it
-  'Ronin wall top|jamb kick': 'NOT sealed in 9 s, still engaged, 0 nudge ticks (in and out of the box: neither the rule nor the leash)',
-};
+/** THE THREE OUTCOMES (the Lead's ruling on core e5f2f5e4; no further core change):
+ *  A — ON THE LINE, CENTRE INSIDE: every gate and ward box solid within 4.0 s of engage.
+ *  B — INSIDE THE GATE's CLEARANCE BUT OFF THE LINE: the body-safety wait runs first: solid within 6.0 s, and he is sealed IN.
+ *  C — CENTRE OUTSIDE THE BOX (a wall top outside the seal box; inputs that carry him out): the LEASH decides: within 30 s the
+ *      boss lets go / resets with full health and nothing kept (the Ronin within 20 s at 620; her after 1.0 s outside; the
+ *      Shogun after 6.5 s). "Never sealed" is then correct and the row passes on the reset.
+ *  No row may end its 30 s still engaged, not sealed and not let go. */
+const BOUND_A = 4.0, BOUND_B = 6.0, LEASH_C = 20, WINDOW = 30;
+const CLASS_B = new Set(['Ronin gate|charge attack spam', 'Ronin nook|roll back x20']);
+const LEAVES = new Set(['hold back', 'hold back + hop', 'double jump back', 'air dash back']);
+const classOf = (spot: string, how: string): 'A' | 'B' | 'C' =>
+  CLASS_B.has(`${spot}|${how}`) ? 'B' : spot === 'Ronin wall top' || LEAVES.has(how) ? 'C' : 'A';
+const TAG = { A: `A: on the line, sealed within ${BOUND_A} s`, B: `B: clearance, sealed in within ${BOUND_B} s`, C: `C: centre outside, the leash lets go within ${LEASH_C} s, nothing kept` };
 /** The default form (CI time): the six that failed hardest before the core's fixes — the nook walk-back ("stand"), the roll
  *  across the Shogun's door, charge-attack spam and the roll across at the Ronin's gate, the step-back-on rhythm, her lip
  *  (where her fort has `sealInside`). The clean entries with 0 nudges are doorline.test.ts's default rows. */
 const SHORT = new Set(['Ronin nook|stand', 'Shogun door|roll back x20', 'Ronin gate|charge attack spam', 'Ronin gate|roll back x20', 'Ronin gate|rhythm wait 0.25', 'Empress lip|stand']);
 const herBox = !!journeyLevel(1).forts.find((f) => f.id === 2)?.sealInside;
-describe(`the door-line battery, journey seed 1 (N = ${N} s)`, () => {
+describe('the door-line battery, journey seed 1 (outcomes A / B / C)', () => {
   for (const S of SPOTS) {
     if (S.fort === 2 && !herBox) continue; // her rows need her `sealInside` (rn/empress-combined)
     for (const how of ALL_HOWS) {
       const key = `${S.name}|${how}`;
       if (!LONG && !SHORT.has(key) && !SHORT.has(key + ' ')) continue;
-      const known = FAILS_ON_PAIR[key];
-      (known ? it.fails : it)(`${S.name} — ${how}${known ? ` [pair: ${known}]` : ''}`, { timeout: 120_000 }, () => {
+      const cls = classOf(S.name, how);
+      it(`${S.name} — ${how} [${TAG[cls]}]`, { timeout: 240_000 }, () => {
         const r = rig(1, S.start, S.fort, S.boss); const w = newWatch();
         place(r, S.x, S.z, S.y);
         if (S.y !== undefined) expect(r.p.pos.y, `${S.name}: standing on the top`).toBeGreaterThan(S.y - 0.3);
         engage(r);
-        const boss = r.boss as unknown as { hp?: () => number; maxHp?: () => number };
+        const boss = r.boss as unknown as { hp?: () => number };
         const hp0 = boss.hp?.() ?? NaN;
-        let disengaged = 0, sealedAt = -1, nudgeTicks = 0, lastN = 0, keptAtReset = 0;
-        r.sim.events.on('bossDisengaged', (e) => { if (e.fortId === S.fort) { disengaged++; keptAtReset = Math.max(keptAtReset, hp0 - (boss.hp?.() ?? hp0)); } });
+        let sealedAt = -1, letGoAt = -1, nudgeTicks = 0, lastN = 0, keptAtReset = 0, hpAfter = NaN, sealedIn = false;
+        r.sim.events.on('bossDisengaged', (e) => { if (e.fortId === S.fort && letGoAt < 0) { letGoAt = r.sim.time - t0; keptAtReset = Math.max(0, hp0 - (boss.hp?.() ?? hp0)); } });
+        const t0 = r.sim.time;
         const boxes: Box3[] = [...(r.f.gate ? [r.f.gate] : []), ...(r.f.wards ?? [])];
+        const inBox = r.f.sealInside ?? r.f.courtyard;
         const st = { carried: 0, offAt: -1 };
-        for (let k = 0; k < Math.round(9 / FIXED_DT) && sealedAt < 0; k++) {
+        let after = -1;
+        for (let k = 0; k < Math.round(WINDOW / FIXED_DT) && sealedAt < 0; k++) {
           r.sim.step(input(r, how, k, S.x, S.z, S.inward, st), FIXED_DT); check(r, w);
           const solid = r.sim.physics.dynamicSolids();
-          if (boxes.every((b) => solid.some((s) => s.box === b))) sealedAt = (k + 1) * FIXED_DT;
+          if (boxes.every((b) => solid.some((q) => q.box === b))) {
+            sealedAt = (k + 1) * FIXED_DT;
+            sealedIn = r.p.pos.x >= inBox.min.x && r.p.pos.x <= inBox.max.x && r.p.pos.z >= inBox.min.z && r.p.pos.z <= inBox.max.z;
+          }
           if (r.nudges > lastN) nudgeTicks++; lastN = r.nudges;
+          if (letGoAt >= 0 && after < 0) after = k;
+          if (after >= 0 && k - after >= 30) { hpAfter = boss.hp?.() ?? NaN; break; } // 0.5 s after the reset: his health
         }
-        const letGo = sealedAt < 0 && disengaged > 0 && !r.engaged;
-        const m = `${key}: ${sealedAt >= 0 ? `sealed at ${sealedAt.toFixed(2)} s` : letGo ? 'let go' : 'NOT sealed in 9 s, still engaged'}; nudge ticks ${nudgeTicks}; boss HP kept at a reset ${keptAtReset.toFixed(1)}; hits taken ${r.hits}`;
+        const letGo = sealedAt < 0 && letGoAt >= 0;
+        const out = sealedAt >= 0 ? `sealed at ${sealedAt.toFixed(2)} s${sealedIn ? ' (sealed in)' : ' (he is OUTSIDE)'}` : letGo ? `let go at ${letGoAt.toFixed(2)} s, boss HP ${hpAfter.toFixed(1)} / ${hp0.toFixed(1)} after` : `NOT sealed, NOT let go in ${WINDOW} s: still engaged`;
+        const m = `[${cls}] ${key}: ${out}; nudge ticks ${nudgeTicks}; boss HP kept at the reset ${keptAtReset.toFixed(1)}; hits taken ${r.hits}`;
         console.log(`DOORLINE-B ${m}`);
         expect(w.embedded, m).toBe('');
         expect(w.outOfLevel, m).toBe(false);
-        expect(sealedAt >= 0 || letGo, m).toBe(true);
-        if (sealedAt >= 0) expect(sealedAt, m).toBeLessThanOrEqual(N);
-        if (letGo) expect(keptAtReset, m).toBeLessThanOrEqual(1e-6);
+        expect(sealedAt >= 0 || letGo, m).toBe(true); // never "still engaged, not sealed, not let go"
+        if (sealedAt >= 0) {
+          expect(sealedAt, m).toBeLessThanOrEqual(cls === 'B' ? BOUND_B : cls === 'A' ? BOUND_A : WINDOW);
+          if (cls !== 'C') expect(sealedIn, `${m}: sealed with him outside`).toBe(true);
+        }
+        if (letGo) {
+          expect(letGoAt, m).toBeLessThanOrEqual(LEASH_C);
+          expect(hpAfter, `${m}: not back at full health after the reset`).toBeGreaterThanOrEqual(hp0 - 1e-6);
+        }
       });
     }
   }

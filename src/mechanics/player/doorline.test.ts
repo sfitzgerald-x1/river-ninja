@@ -237,8 +237,10 @@ for (const seed of SEEDS) {
     // again and again — still sealed within N, the line never held longer than N, and a boss that resets keeps no damage
     for (const li of [0, 8]) for (const P of [0.3, 0.6, 1.0]) {
       const L = LINES[li][0], who = L.name.split(':')[0];
-      const pairFails = li === 0 && P < 1; // 4066ee04: still open 7.0 / 5.6 s at 0.3 / 0.6 s (the core's to close; traced to the captain)
-      (pairFails ? it.fails : it)(`carried off ${who}'s door line, then straight back onto it after ${P} s, repeatedly${pairFails ? ` [pair 4066ee04: open ${P === 0.3 ? '7.0' : '5.6'} s — he is back on the line before the swing seals (core)]` : ''}`, { timeout: 120_000 }, () => {
+      // core 88625b1a: still open 7.0 / 4.7 s at 0.3 / 0.6 s (traced to the captain: his own attack lunges him off the line before
+      // the 0.9 s sole-body hold fills, so no nudge fires, and the body-safety wait holds the swing while he is in the clearance)
+      const pairFails = li === 0 && P < 1;
+      (pairFails ? it.fails : it)(`carried off ${who}'s door line, then straight back onto it after ${P} s, repeatedly${pairFails ? ` [core 88625b1a: open ${P === 0.3 ? '7.0' : '4.7'} s — no nudge fires (each spell on the line < 0.9 s) and the clearance wait holds (core)]` : ''}`, { timeout: 120_000 }, () => {
         const r = rig(seed, L.start, L.fort, L.boss); const w = newWatch();
         place(r, L.x, L.z); engage(r);
         const boxes: Box3[] = [...(r.f.gate ? [r.f.gate] : []), ...(r.f.wards ?? [])];
