@@ -36,6 +36,9 @@ export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2', 'A3', 'A4'];
  * arena not built that the road reaches stands CLOSED (the Empress's court, while she is not built); nothing spawns past
  * the first arena not built.
  */
+/** how far each gorge run-rock's outer side is widened (m): to the flat cliff top */
+export const GORGE_OUTER = 1.5;
+
 export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): Level {
   const arenas = [...new Set(['A1', ...(o.arenas ?? JOURNEY_ARENAS)])];
   const layout = ascentJourneyDraft();
@@ -137,15 +140,16 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   level.zones.push({ id: Math.max(0, ...level.zones.map((z) => z.id)) + 1, kind: 'killVolume', box: box3(46, -3, -460, 86, 20, -436.5), tag: 'behind the spawn gate' });
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
-  if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
-  // THE GORGE's WEST RUN-ROCK's BACK (the lead's crease, leg 3 beside the Ronin's court; the journey coder's say-so): the
-  // rock's west face stood proud of the 79–83° gorge wall it is built into, a V a sliding body lodged in at (10.8, 58.5,
-  // 469.5). A filler against that face, 1.2 m out to where the cliff's ground stands at or over the rock's top (x −1.2 from
-  // its face), the rock's height, along its last 5 m: the V filled, its west edge inside the ground, its top the rock's own
-  // (widened, meeting the cliff top) — the runnable east face untouched. Appended LAST: nothing renumbers.
+  // THE GORGE's RUN-ROCKS, their OUTER sides widened 1.5 m (the lead's crease ruling; the journey coder's say-so): the outer
+  // faces stood proud of the 75–80° gorge walls they are built into — a V along their whole length that held a dropped body
+  // in the air and a player mashing jump (main too). 1.5 m out the ground is the flat cliff top (63–65, at or over the rocks'
+  // 63); at the south ends, where they stand in the gorge, flat floor (46 / 51 … 54) a body walks off. Done HERE, after the
+  // legs are applied (leg 3 builds them on the terrain's `slotFaces()` boxes exactly, so they still replace its stand-ins),
+  // IN PLACE — the same solids, their ids kept, nothing appended; the runnable inner faces, the tops and the ends unchanged.
   {
-    const gw = (P?.legs.find((s) => s.leg === 3)?.checks as { gorge?: { west: Box3 } } | undefined)?.gorge?.west;
-    if (gw) level.solids.push({ id: Math.max(...level.solids.map((q) => q.id)) + 1, box: box3(gw.min.x - 1.2, gw.min.y, gw.max.z - 5, gw.min.x, gw.max.y, gw.max.z), material: 'rock', tag: 'run-rock-back', leg: 3 });
+    const g = (P?.legs.find((s) => s.leg === 3)?.checks as { gorge?: { west: Box3; east: Box3 } } | undefined)?.gorge;
+    if (g) { g.west.min.x -= GORGE_OUTER; g.east.max.x += GORGE_OUTER; }
   }
+  if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
   return level;
 }
