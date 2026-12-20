@@ -111,6 +111,8 @@ export class RunTracker {
   private bosses = 0;
   private readonly counted = new Set<number>();
   private result: RunResult | undefined;
+  private rank: number | null = null;
+  private board: RunResult[] | undefined;
   private resumeDue = false;
   private winPending = false;
   /** Seconds of the death beat left (the body falls, the world keeps moving); the clock and score are frozen. */
@@ -128,7 +130,11 @@ export class RunTracker {
     private readonly fallBeat = 0,
     /** resumeOnDeath: a death never ends the run; it counts, the clock keeps running, and when the beat is over
      *  `takeResume()` turns true once (the game resumes the player at the last shrine). */
-    private readonly opts: { resumeOnDeath?: boolean } = {},
+    private readonly opts: {
+      resumeOnDeath?: boolean;
+      /** The local leaderboard (src/game/leaderboard.ts); absent for a practice start, so it is never recorded. */
+      board?: { record(r: RunResult): { rank: number | null; entries: RunResult[] } };
+    } = {},
   ) {
     const resume = !!opts.resumeOnDeath;
     this.offs.push(
@@ -169,6 +175,8 @@ export class RunTracker {
     this.resumeDue = false;
     this.bosses = Math.max(0, Math.min(BOSS_ORDER.length - 1, Math.floor(bossesDone)));
     this.result = undefined;
+    this.rank = null;
+    this.board = undefined;
     this.winPending = false;
     this.dying = 0;
     this.events.emit('runStart', { at: this.now() });
@@ -242,7 +250,8 @@ export class RunTracker {
     const v: RunView = { state: this.state, time: this.time, kills: this.kills, bosses: this.bosses, deaths: this.deaths };
     if (this.result) {
       v.result = this.result;
-      v.rank = null; // no stored leaderboard (descoped)
+      v.rank = this.rank;
+      if (this.board) v.leaderboard = this.board;
       v.shareUrl = shareIntentUrl(this.result, this.gameUrl());
     }
     return v;
@@ -257,7 +266,11 @@ export class RunTracker {
     this.state = completed ? 'won' : 'dead';
     const result: RunResult = { time: this.time, kills: this.kills, bosses: this.bosses, completed, at: this.now(), deaths: this.deaths };
     this.result = result;
-    this.events.emit('runEnd', { result, rank: null });
+    // only a FULL clear touches the board (a chapter end shows no clear leaderboard, and is never recorded)
+    const placed = completed && this.bosses >= BOSS_ORDER.length ? this.opts.board?.record(result) : undefined;
+    this.rank = placed?.rank ?? null;
+    this.board = placed?.entries;
+    this.events.emit('runEnd', { result, rank: this.rank });
   }
 }
 
