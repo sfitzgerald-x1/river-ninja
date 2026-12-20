@@ -10,7 +10,7 @@ import { squadFor } from '../enemies';
 import { teleportLockRecord } from '../phantom';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
-import { RONIN } from '../shared/tuning';
+import { PHANTOM, RONIN } from '../shared/tuning';
 import { H, R, RONIN_AI, RONIN_HP, type HollowRonin } from './ronin';
 import { at, engage, graveyard, GROUP, RONIN_ID, roninSpawns, setup, solid, type World } from './testkit';
 
@@ -152,13 +152,24 @@ describe('B3: no portal reaches a perched player → no priority held; his phant
     expect(distXZ(w.ronin.pos, at(0, 0, 2))).toBeLessThan(1.5); // his arena centre (his post), not under the perch
     // RETURN: he steps down into the open court; the held phantoms come back by their ordinary marked arrival and fight
     Object.assign(w.player.pos, at(0, 0, -9));
+    // (the reviewer's gap) every return is the ORDINARY marked arrival: its portal mark lasts appearTell and stands at least
+    // appearDistMin from him when it opens
+    const marks: { d: number; dur: number }[] = [];
+    (w as unknown as { sim: { events: { on: (n: string, f: (e: { actorId: number; phase: string; to: { x: number; y: number; z: number }; duration: number }) => void) => void } } }).sim.events.on('teleport', (e) => {
+      if (e.phase === 'appear' && e.actorId !== RONIN_ID) marks.push({ d: distXZ(e.to, w.player.pos), dur: e.duration });
+    });
     const swipes0 = w.events('swipe', (p) => (p.ownerId as number) !== RONIN_ID).length;
     const hits0 = w.events('hit', (p) => (p.attackerId as number) !== RONIN_ID && (p.targetId as number) === w.player.id && (p.damage as number) > 0).length;
     w.run(8);
     const swipes = w.events('swipe', (p) => (p.ownerId as number) !== RONIN_ID).length - swipes0;
     const hits = w.events('hit', (p) => (p.attackerId as number) !== RONIN_ID && (p.targetId as number) === w.player.id && (p.damage as number) > 0).length - hits0;
     const stillHeld = (w.phantoms as unknown as { perchWait: boolean; dead: boolean }[]).filter((p) => !p.dead && p.perchWait).length;
-    console.log(`[ronin] perch 3.1 m RETURN (8 s on the floor): phantom swipes ${swipes}, phantom hits on him ${hits}, still held ${stillHeld}`);
+    console.log(`[ronin] perch 3.1 m RETURN (8 s on the floor): portal marks ${marks.length} (${marks.map((m) => `${m.d.toFixed(2)} m / ${m.dur.toFixed(2)} s`).join(', ')}), phantom swipes ${swipes}, phantom hits on him ${hits}, still held ${stillHeld}`);
+    expect(marks.length).toBeGreaterThan(0);
+    for (const m of marks) {
+      expect(m.dur).toBeCloseTo(PHANTOM.appearTell, 6);
+      expect(m.d).toBeGreaterThanOrEqual(PHANTOM.appearDistMin - 0.01);
+    }
     expect(swipes).toBeGreaterThan(0);
     expect(hits).toBeGreaterThan(0);
     expect(stillHeld).toBe(0);

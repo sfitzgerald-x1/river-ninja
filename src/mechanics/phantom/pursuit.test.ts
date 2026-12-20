@@ -371,7 +371,7 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     const w = rig(trio(1, -30), level({ ...flatLevel([solid(box3(8.4, 0, -26.6, 9.6, 12, -25.4))]), paths: [ROAD] }));
     hold(w, 1.0, 0, -32);
     const ms = (w.phantoms as B[]).filter((q) => q.groupId === 1 && !q.dead);
-    let minD = Infinity, held = 0, out = 0, approach = 0;
+    let minD = Infinity, held = 0, out = 0, approach = 0, settled = 0;
     const startD = new Map<number, number>();
     // (counted from the moment he is on the pillar: the holding members are on the line, visible, before the no-free-kills
     //  clock phases them out)
@@ -389,15 +389,16 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
           startD.set(q.id, d0);
           approach = Math.max(approach, Math.min(d0, 8) - d);
           // … and once it has reached the line (1.5 s), it is on it: ≥ 8 m from him (the line's nearest point is 9 m off)
-          if (i >= 90) minD = Math.min(minD, d);
+          if (i >= 90) { minD = Math.min(minD, d); settled++; }
         }
       }
     }
-    console.log(`[pursuit] holding, him on a pillar 9 m off the road: nearest holding member ${minD === Infinity ? '-' : minD.toFixed(2)} m (${held} member-ticks held on the line, ${out} phased out); xs ${ms.map((q) => q.pos.x.toFixed(2)).join(' ')}`);
+    console.log(`[pursuit] holding, him on a pillar 9 m off the road: nearest holding member ${minD === Infinity ? '-' : minD.toFixed(2)} m (${held} member-ticks held on the line, ${settled} of them settled after tick 90, ${out} phased out); xs ${ms.map((q) => q.pos.x.toFixed(2)).join(' ')}`);
     // (the reviewer's audit: each half on its own, each with a non-zero count)
     console.log(`[pursuit] holding: the deepest a holding member came inside min(its start, 8 m) ${approach.toFixed(3)} m`);
     expect(held).toBeGreaterThan(0); // visible and holding: on the line —
     expect(approach).toBeLessThanOrEqual(0.01); //  — it never walks at him
+    expect(settled).toBeGreaterThan(0); // (the reviewer's gap) a SETTLED visible sample on the line, after tick 90
     expect(minD).toBeGreaterThan(8); //  — never walking at him
     expect(out).toBeGreaterThan(0); // else phased out
   });

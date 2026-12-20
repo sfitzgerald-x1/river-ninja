@@ -220,8 +220,16 @@ describe('tops: the boss reviewer\u2019s witnesses', () => {
     const ids = new Set((w.phantoms as B[]).map((q) => q.id));
     let tells = 0, hits = 0, kills = 0, topKills = 0, topHits = 0;
     const onTop = () => p.pos.y > 1.9;
-    w.sim.events.on('enemyTelegraph', (e: B) => { if (ids.has(e.enemyId)) tells++; });
+    // PER TELL: who, when, was he on the top, and how it resolved (its member's landed hit, a cancellation, or neither)
+    type Tell = { id: number; k: number; top: boolean; hitK: number; cancelK: number; iframe: boolean; hurtK: number; why?: string };
+    const perTell: Tell[] = [];
+    let kNow = 0;
+    const open = (id: number) => perTell.filter((t) => t.id === id && t.hitK < 0 && t.cancelK < 0 && kNow - t.k <= 90);
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (ids.has(e.enemyId)) { tells++; perTell.push({ id: e.enemyId, k: kNow, top: onTop(), hitK: -1, cancelK: -1, iframe: false, hurtK: -1 }); } });
+    w.sim.events.on('teleportCancelled', (e: B) => { for (const t of open(e.actorId)) { t.cancelK = kNow; t.why = e.reason; } });
     w.sim.events.on('hit', (e: B) => {
+      if (e.targetId === p.id && ids.has(e.attackerId) && e.damage > 0) for (const t of open(e.attackerId)) t.hitK = kNow;
+      if (e.targetId === p.id && e.damage > 0) for (const t of perTell) if (t.hitK < 0 && t.cancelK < 0 && kNow - t.k <= 90 && t.id !== e.attackerId) t.hurtK = kNow;
       if (e.targetId === p.id && ids.has(e.attackerId) && e.damage > 0) { hits++; if (onTop()) topHits++; }
       if (e.attackerId === p.id && ids.has(e.targetId) && e.killed) { kills++; if (onTop()) topKills++; }
     });
@@ -229,17 +237,26 @@ describe('tops: the boss reviewer\u2019s witnesses', () => {
     for (const q of w.phantoms as B[]) alertOn(w, q);
     let last = -100;
     for (let k = 0; k < 60 * 60; k++) {
+      kNow = k;
       const q = near(w, p);
       const pressed: B[] = q && k - last > 21 ? ['throw'] : [];
       if (pressed.length) last = k;
       w.step(scriptedInput([], pressed, [], q ? Math.atan2(q.pos.x - p.pos.x, q.pos.z - p.pos.z) : 0));
     }
     const outs = (w.phantoms as B[]).reduce((n, q) => n + (q.perchOuts ?? 0), 0);
+    console.log(`TOPS witness (1) per tell: ${perTell.map((t) => `#${t.id}@${t.k}${t.top ? ' top' : ''} → ${t.hitK >= 0 ? `hit +${t.hitK - t.k}` : t.cancelK >= 0 ? `cancelled (${t.why}) +${t.cancelK - t.k}` : 'NOTHING'}`).join(' · ')}`);
     console.log(`TOPS witness (1) 2×2×2 centre, real thrower 60 s: his kills ${kills} (from the top ${topKills}) · their tells ${tells}, hits on him ${hits} (on the top ${topHits}) · phase-outs ${outs} · his feet at the end y ${p.pos.y.toFixed(3)}`);
     // the oracle: kills only where they ANSWER (a landed hit) — never a free kill from the top; never a tell without a hit
     if (topKills > 0) expect(topHits).toBeGreaterThan(0);
     if (kills > 0) expect(hits).toBeGreaterThan(0);
     if (tells > 0) expect(hits).toBeGreaterThan(0);
+    // PER TELL (the reviewer's gap): every tell resolves — its OWN member's cut lands on the full 48-tick warning (±1), or
+    // its warning settles as cancelled (no swing) — never a warned cut that swings at nothing; and at least one lands
+    for (const t of perTell) {
+      expect(t.hitK >= 0 || t.cancelK >= 0).toBe(true);
+      if (t.hitK >= 0) expect(Math.abs(t.hitK - t.k - 48)).toBeLessThanOrEqual(1);
+    }
+    expect(perTell.filter((t) => t.hitK >= 0).length).toBeGreaterThan(0);
   });
 
   /** one warned cut at a real player standing at the edge of a top, who moves at the tell: every DAMAGING contact has his
