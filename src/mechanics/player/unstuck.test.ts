@@ -708,6 +708,28 @@ describe('review #408: the net never saves a death, never crosses a closed gate,
     for (const to of tos) expect(to.z, `returned to (${to.x.toFixed(2)}, ${to.z.toFixed(2)}): not through the gate`).toBeGreaterThan(-0.27);
   });
 
+  it('(2a′) the same gated pocket: never returned through its 14 m BACK or SIDE walls either (the captain, 016d446a) — with no pose in sight he stays', () => {
+    const r = shutIn('gate');
+    const tos: { x: number; y: number; z: number }[] = [];
+    r.sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') tos.push({ ...e.pos }); });
+    for (let k = 0; k < 600; k++) r.step(pushes4(k));
+    // inside the pocket nothing is ≥ 1.0 m away (it is 0.72 × 0.77 m), behind every wall is out of sight, and the spawn is
+    // beyond the closed gate: no return at all (before ab9cdcc8 + this: a ring point behind the back wall at z 2.0)
+    expect(tos.map((t) => `(${t.x.toFixed(2)}, ${t.z.toFixed(2)})`), 'no return through any wall').toEqual([]);
+    expect(Math.abs(r.p.pos.x) < 0.36 && r.p.pos.z > -0.27 && r.p.pos.z < 0.5, `still in the pocket (${r.p.pos.x.toFixed(2)}, ${r.p.pos.z.toFixed(2)})`).toBe(true);
+  });
+
+  it('(2a″) a closed one-body box (14 m walls all round), no trail: the rings round the checkpoint are all behind its walls — refused; the checkpoint pose ITSELF is where he goes', () => {
+    const box = [S(1, -1.36, 0, -1.36, -0.36, 14, 1.36), S(2, 0.36, 0, -1.36, 1.36, 14, 1.36), S(3, -0.36, 0, 0.36, 0.36, 14, 1.36), S(4, -0.36, 0, -1.36, 0.36, 14, -0.36)];
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv(box), settle: 2 });
+    (r.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint = { x: 6, y: 0, z: 6 };
+    let to = { x: 0, y: 0, z: 0 };
+    r.sim.events.on('playerReturned', (e) => { to = { ...e.pos }; });
+    for (let k = 0; k < 300 && (r.p as P).unstuckReturns === 0; k++) r.step(pushes4(k));
+    expect((r.p as P).unstuckReturns, 'returned').toBe(1);
+    expect(Math.hypot(to.x - 6, to.z - 6), `to the checkpoint itself, not a ring point behind the box's walls (${to.x.toFixed(2)}, ${to.z.toFixed(2)})`).toBeLessThan(0.05);
+  });
+
   it('(2b) OUTSIDE a sealed court, a stored shore / anchor inside it is never a return pose', () => {
     const court = box3(-3, -1, 4, 3, 8, 10);
     const fort = { id: 7, name: 'test fort', bounds: box3(-4, -1, 3, 4, 9, 11), courtyard: court, entrances: [], bossSpawnId: -1 } as never;

@@ -1088,6 +1088,10 @@ export class Player implements PlayerActor {
     // ... and never through a closed barrier — a gate or ward, static or made solid by the gate controller — between where
     // he is stuck and the pose (review #408, finding 2)
     const ok = (v: Vec3 | null, maxY = Infinity): v is Vec3 => !!v && v.y > floor && v.y <= maxY + 1e-9 && far(v) && inBox(v) && !this.barrierBetween(ctx, at, v);
+    // a FALLBACK (shore, anchors' rings) is ground he may never have stood on: it must also be in plain sight of where he
+    // is stuck — no wall or terrain between them at knee and chest height (the captain, 016d446a: a ring point behind the
+    // pocket's 14 m back wall is a new route) — the trail is ground he walked, checked for closed barriers only
+    const seen = (v: Vec3) => ph.lineOfSight(this.losA(at, 0.5), this.losB(v, 0.5)) && ph.lineOfSight(this.losA(at, 1.2), this.losB(v, 1.2));
     // (1) the trail, newest first: ground he stood on (rule (e): it may be higher than the wedge), validated as it stands now
     for (let i = this.trail.length - 1; i >= 0; i--) {
       const t = this.trail[i];
@@ -1098,7 +1102,7 @@ export class Player implements PlayerActor {
     // (2) the shore, as it stands (no rings round it: a ring pose near the wedge could be through its wall — or a seal)
     {
       const sh = m.shore;
-      if (far(sh) && inBox(sh)) { const pose = m.placedSafe({ ...sh }, ph); if (ok(pose, Math.min(sh.y + 0.6, at.y + UNSTUCK_FALLBACK_RISE))) return pose; }
+      if (far(sh) && inBox(sh)) { const pose = m.placedSafe({ ...sh }, ph); if (ok(pose, Math.min(sh.y + 0.6, at.y + UNSTUCK_FALLBACK_RISE)) && seen(pose)) return pose; }
     }
     // (3) the checkpoint anchor, the spawn — and, sealed in, the box's centre — AUTHORED points, searched in rings
     const sp = ctx.level.spawns.player;
@@ -1113,12 +1117,25 @@ export class Player implements PlayerActor {
           const a2 = (i / n) * Math.PI * 2, x = b0.x + Math.cos(a2) * r, z = b0.z + Math.sin(a2) * r;
           if (!inBox({ x, y: 0, z }) || Math.hypot(x - at.x, z - at.z) < UNSTUCK_RETURN_MIN) continue;
           const pose = m.placedSafe({ x, y: ph.groundHeight(x, z, by + 1.5).y, z }, ph);
-          if (ok(pose, Math.min(by + 1.0, at.y + UNSTUCK_FALLBACK_RISE))) return pose; // (the Lead: a fallback never rises more than a step above where he is stuck)
+          if (ok(pose, Math.min(by + 1.0, at.y + UNSTUCK_FALLBACK_RISE)) && seen(pose)) return pose; // (the Lead: a fallback never rises more than a step above where he is stuck)
         }
       }
     }
+    // (4) nothing in sight: the checkpoint / the spawn pose ITSELF — where the game already puts him on a respawn (the
+    // captain, 016d446a), rather than any ring point behind a wall; the seal and the rise rules still hold
+    for (const b0 of [this.respawnPoint, sp]) {
+      if (!inBox(b0)) continue;
+      const pose = m.placedSafe({ x: b0.x, y: ph.groundHeight(b0.x, b0.z, b0.y + 1.5).y, z: b0.z }, ph);
+      if (ok(pose, at.y + UNSTUCK_FALLBACK_RISE)) return pose;
+    }
     return null; // nothing at least UNSTUCK_RETURN_MIN away validates: do not fire (tried again after another window)
   }
+
+  /** Line-of-sight end points `h` m above a pose (two reused scratch vectors: the return search runs only when firing). */
+  private losPa: Vec3 = { x: 0, y: 0, z: 0 };
+  private losPb: Vec3 = { x: 0, y: 0, z: 0 };
+  private losA(v: Vec3, h: number): Vec3 { const o = this.losPa; o.x = v.x; o.y = v.y + h; o.z = v.z; return o; }
+  private losB(v: Vec3, h: number): Vec3 { const o = this.losPb; o.x = v.x; o.y = v.y + h; o.z = v.z; return o; }
 
   /** The sealed fort's box he stands in (its gate or a ward solid), or null. */
   private sealedBoxAt(ctx: SimContext, v: Vec3): Box3 | null {
