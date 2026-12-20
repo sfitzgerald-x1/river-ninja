@@ -17,6 +17,20 @@ import { FOREST_PURSUIT_PATH, LEG4 } from './leg4';
 import { longForm } from './mode';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
+/** THE NO-DROP RULE's NAMED EXCEPTIONS (the lead's ruling): F1 and F2, main's own ambushes, pinned per seed at their present
+ *  worst drop (m) within 10 m and within 5 m — the trigger's disc, then each hide in order. Every other ambush passes it. */
+const EXEMPT: Record<string, Record<number, { trigger: [number, number]; hides: [number, number][] }>> = {
+  F1: {
+    1: { trigger: [3.11, 2.66], hides: [[0.2, 0.2], [1.47, 0.87], [0.28, 0.11]] },
+    2: { trigger: [3.4, 2.73], hides: [[0.28, 0.28], [1.6, 0.91], [0.86, 0.81]] },
+    3: { trigger: [3.78, 2.67], hides: [[0.39, 0.39], [2.09, 1.04], [1.17, 1.12]] },
+  },
+  F2: {
+    1: { trigger: [0.91, 0.27], hides: [[2.02, 1.0], [1.69, 1.51], [1.43, 0.53]] },
+    2: { trigger: [1.11, 0.39], hides: [[1.95, 0.97], [1.5, 1.32], [1.3, 0.53]] },
+    3: { trigger: [1.0, 0.34], hides: [[1.93, 0.92], [1.62, 1.44], [1.24, 0.53]] },
+  },
+};
 const KIT_LIP = 6.7; // Phase's lip reach (the lead's lip rule)
 
 
@@ -106,7 +120,7 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
       console.log(`FOREST LOOP seed ${seed}: pursuit line ${FOREST_PURSUIT_PATH.length} pieces, ${line.length} points (${line[0].x}, ${line[0].z}) → (${line[line.length - 1].x}, ${line[line.length - 1].z}); farthest trigger or hide ${far.toFixed(1)} m from it; groups ${[...new Set(forest.map((e) => e.groupId))].join(', ')}`);
     });
 
-    it(`seed ${seed}: THE NO-DROP RULE (the lead's) — no standable ground more than ${FOREST_LOOP.drop.depth} m lower within ${FOREST_LOOP.drop.reach} m of a road ambush's trigger disc or any of its hides: F3, F4, F5 (F1's trigger and hides and F2's first hide are NAMED for the lead's ruling); F4 / F5's hides ${FOREST_LOOP.hideBeyond} m or less beyond the trigger's edge; F4's hides on the bench's shelf, ${FOREST_LOOP.cutClear} m off its cut faces`, () => {
+    it(`seed ${seed}: THE NO-DROP RULE (the lead's) — no standable ground more than ${FOREST_LOOP.drop.depth} m lower within ${FOREST_LOOP.drop.reach} m of a road ambush's trigger disc or any of its hides: F3, F4, F5 and every future ambush (F1 and F2 exempt by name, pinned at their present drops); F4 / F5's hides ${FOREST_LOOP.hideBeyond} m or less beyond the trigger's edge; F4's hides on the bench's shelf, ${FOREST_LOOP.cutClear} m off its cut faces`, () => {
       const hf = new Heightfield(L.terrain);
       const h = (x: number, z: number) => hf.height(x, z);
       const all = [...leg4.squads.filter((sq) => /^F[1-3]$/.test(sq.key)), ...loop.squads];
@@ -116,10 +130,20 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
         const t = dropWithin(h, at.x, at.z, sq.members[0].ambush!.radius, FOREST_LOOP.drop.reach, h(at.x, at.z)).drop;
         const hs = sq.members.map((m) => dropWithin(h, m.pos.x, m.pos.z, 0, FOREST_LOOP.drop.reach, h(m.pos.x, m.pos.z)).drop);
         lines.push(`${sq.key}: trigger ${t.toFixed(2)} m, hides ${hs.map((d) => d.toFixed(2)).join(' / ')} m`);
-        // (named for the lead's ruling, held to what they are: F1's trigger 3.1–3.8 m — the lower ground ≈ 14 m south of it,
-        // all seeds — and its second hide 2.09 m on seed 3; F2's first hide 2.02 m on seed 1)
-        if (sq.key === 'F1') { expect(t).toBeLessThan(4); for (const d of hs) expect(d).toBeLessThan(2.1); continue; }
-        if (sq.key === 'F2') { expect(t).toBeLessThanOrEqual(FOREST_LOOP.drop.depth); for (const d of hs) expect(d).toBeLessThan(2.1); continue; }
+        // F1 AND F2 (groups 260 / 261, main's own) ARE EXEMPT BY NAME — the lead's ruling: they stay where they are, PINNED at
+        // their present worst drops within 10 m and within 5 m (so neither can deepen or come nearer). Banks, not pits: their
+        // worst lies at the 10 m edge (9.8–10.0 m out) and within 5 m at most 2.73 m. The boss coder's fighter rows on
+        // d3794e06 (20 seeds, 6 pips): leashed F1 0.00 / F2 0.40 pips, pursuing 0.75 / 0.70, 0 deaths at either.
+        const pin = EXEMPT[sq.key]?.[seed];
+        if (pin) {
+          const t5 = dropWithin(h, at.x, at.z, sq.members[0].ambush!.radius, 5, h(at.x, at.z)).drop;
+          const hs5 = sq.members.map((m) => dropWithin(h, m.pos.x, m.pos.z, 0, 5, h(m.pos.x, m.pos.z)).drop);
+          expect(t).toBeLessThanOrEqual(pin.trigger[0] + 0.01);
+          expect(t5).toBeLessThanOrEqual(pin.trigger[1] + 0.01);
+          hs.forEach((d, i) => expect(d).toBeLessThanOrEqual(Math.max(FOREST_LOOP.drop.depth, pin.hides[i][0]) + 0.01));
+          hs5.forEach((d, i) => expect(d).toBeLessThanOrEqual(Math.max(FOREST_LOOP.drop.depth, pin.hides[i][1]) + 0.01));
+          continue;
+        }
         expect(t).toBeLessThanOrEqual(FOREST_LOOP.drop.depth);
         for (const d of hs) expect(d).toBeLessThanOrEqual(FOREST_LOOP.drop.depth);
       }
