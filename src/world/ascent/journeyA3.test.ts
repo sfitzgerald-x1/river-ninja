@@ -164,6 +164,42 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
     });
 
   for (const seed of [1, 2, 3])
+    it(`seed ${seed}: SEAL INSIDE — his \`sealInside\` is the walls' inner-face box: contains his courtyard, overlaps no ward, reaches each walled side's inner face; with the real controller a player in the 1.4 m band counts as inside and the gate and wards seal`, T, () => {
+      const level = buildJourney(seed);
+      const f = level.forts.find((q) => q.id === 3)!;
+      const S = f.sealInside!;
+      expect(S).toBeTruthy();
+      const C = f.courtyard, B = f.bounds;
+      expect([S.min.x, S.min.z, S.max.x, S.max.z]).toEqual([30.6, 489.6, 61.4, 521.4]);
+      expect(S.min.x <= C.min.x && S.max.x >= C.max.x && S.min.z <= C.min.z && S.max.z >= C.max.z).toBe(true);
+      const wards = (f as { wards?: Box3[] }).wards ?? [];
+      expect(wards.filter((w) => w.min.x < S.max.x - 1e-6 && w.max.x > S.min.x + 1e-6 && w.min.z < S.max.z - 1e-6 && w.max.z > S.min.z + 1e-6 && w.min.y < S.max.y && w.max.y > S.min.y)).toEqual([]);
+      // each walled side's inner face is ON a ward strip's face (west, east, south) and the north slab's
+      expect(wards.some((w) => Math.abs(w.max.x - S.min.x) < 1e-6)).toBe(true);
+      expect(wards.some((w) => Math.abs(w.min.x - S.max.x) < 1e-6)).toBe(true);
+      expect(wards.some((w) => Math.abs(w.max.z - S.min.z) < 1e-6)).toBe(true);
+      expect(wards.some((w) => Math.abs(w.min.z - S.max.z) < 1e-6)).toBe(true);
+      expect(B.max.z).toBe(S.max.z);
+      if (seed !== 1) return;
+      // the real controller: walk in by his gate and stand in the west band (x 31.0, outside his courtyard, inside sealInside)
+      const probe = new Sim(level).physics;
+      applyDebugStart(level, resolveDebugStart(new URLSearchParams('at=A3-entry'), level, probe as never)!);
+      const { sim, player, gates } = live(level);
+      const g = f.gate!;
+      const gx = (g.min.x + g.max.x) / 2;
+      const orig = sim.step.bind(sim);
+      (sim as unknown as { step: (i: unknown, d: number) => unknown }).step = (i, d) => { const r = orig(i as never, d); gates.step(); return r; };
+      driveRoute(sim, player, [{ x: player.pos.x, z: player.pos.z }, { x: gx, z: g.min.z - 2 }, { x: gx, z: g.max.z + 2 }, { x: 31.1, z: g.max.z + 2 }, { x: 31.1, z: 500 }], { legTimeout: 40 });
+      const inp = emptyInput();
+      for (let t = 0; t < 8 / FIXED_DT && !gates.isClosed(3); t++) sim.step(inp, FIXED_DT);
+      const inCourt = player.pos.x >= C.min.x && player.pos.x <= C.max.x && player.pos.z >= C.min.z && player.pos.z <= C.max.z;
+      console.log(`journey A3 sealInside: player at (${player.pos.x.toFixed(2)}, ${player.pos.z.toFixed(2)}), in his courtyard ${inCourt}; gate closed ${gates.isClosed(3)}, warded ${gates.isWarded(3)}`);
+      expect(inCourt).toBe(false);
+      expect(gates.isClosed(3)).toBe(true);
+      expect(gates.isWarded(3)).toBe(true);
+    });
+
+  for (const seed of [1, 2, 3])
     it(`seed ${seed}: the closure — from his approach, door shut: nothing in his court; from inside, barrier up: nothing outside his fort; from leg 4's side, exit shut: nothing in his court`, T, () => {
       const level = buildJourney(seed);
       const f = level.forts.find((q) => q.id === 3)!;
