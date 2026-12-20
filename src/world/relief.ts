@@ -8851,6 +8851,11 @@ export const VALLEY_HEAD = {
   /** The barbican's west side yard (the journey coder's): floor, ≤ 67 — its ground already at the floor (62 … 67) untouched, so the rocks there stay (the curtain's top 80 out of every standable reach). */
   yard: { x0: -38, x1: 12, z0: 682, z1: 716, y: 67 },
   terrace: { x0: -58, x1: -26, z0: 770, z1: 830, y: 72.5 },
+  /** THE STRIP WEST OF THE SHOGUN's HALL (x −22, z 835 … 861, pad 78; the court's west wall #371 ends at its south end,
+   *  (−21.7, 835)) stays out of reach from the west (the lead 67c200d4): every resting place within 10 m of its edge and of
+   *  #371's north end at ≤ 69.8 (78 − 8.2) — the pocket stays at its 69, and the terrace's north-east corner comes down to
+   *  the pocket's 69 inside 10.5 m, graded up to the terrace's 72.5 beyond at 25° (walkable: the pocket's way out). */
+  strip: { x: -22, z0: 835, z1: 861, wallEnd: { x: -21.7, z: 835 }, low: 69, reach: 10.5, grade: 25 },
 } as const;
 /** The far ground beyond the level (render only, `Level.farTerrain`): 4 m cells. NORTH (z 890 … 1,050): the ridge at
  *  z 960 … 1,000 standing 150 … 190 m with peaks to ≈ 210, falling to 120 … 140 at its far edge. The SIDES (x ±150 …
@@ -9209,7 +9214,13 @@ export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
       // coder's standable slope cells at 71.9 … 74.3 along z 718)
       if (x > V.rims.west && Math.hypot(x - V.rims.west, z - V.rims.z1) <= 10.5) y = Math.min(y, V.yard.y);
       // the west terrace
-      if (x >= V.terrace.x0 && x <= V.terrace.x1 && z >= V.terrace.z0 && z <= V.terrace.z1) y = V.terrace.y;
+      if (x >= V.terrace.x0 && x <= V.terrace.x1 && z >= V.terrace.z0 && z <= V.terrace.z1) {
+        y = V.terrace.y;
+        // (its north-east corner down out of the strip's reach, graded back up beyond it)
+        const S = V.strip;
+        const dS = Math.min(Math.hypot(x - S.x, z - Math.max(S.z0, Math.min(S.z1, z))), Math.hypot(x - S.wallEnd.x, z - S.wallEnd.z));
+        y = Math.min(y, S.low + Math.max(0, dS - S.reach) * Math.tan((S.grade * Math.PI) / 180));
+      }
       // the west head
       if (x <= V.west.x1 && z >= V.west.z0) y = Math.max(y, V.west.base + 12 * (valueNoise(x / 15, z / 11, 9813) * 0.5 + 0.5) + Math.min(14, 0.3 * (z - V.west.z0)));
       // the east ward's head (the spring's notch below)
