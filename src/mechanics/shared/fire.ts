@@ -42,20 +42,31 @@ export interface FireSpec {
    */
   wallBlocks?: boolean;
   /**
-   * Optional (default FIRE.graceFirst): seconds a body may stand in THIS patch before its first tick. Published on the
-   * `fireZone` event as `dangerStart` when set.
+   * Optional: THIS patch's WARNING, in seconds from its ignition: before its age reaches `grace` it burns nobody, whatever
+   * a body's own burn timer says (a body already burning in an older patch is not ticked by a fresh one that is still
+   * warning). A body standing where it appears takes its first tick as it lights; a body that walks into it later gets
+   * the usual FIRE.graceFirst. Absent: the patch can burn from its first step (FIRE.graceFirst after a body enters), as
+   * before. Published on the `fireZone` event and the view as `dangerStart` when set.
    */
   grace?: number;
   /**
    * Optional (default: the FIRE.height slab above the patch's centre): LOW fire. The patch burns a body only while its feet
-   * are within this many metres of the GROUND under them (the terrain or a top, sampled at the feet), and that ground lies
-   * within the patch's usual slab (centre − FIRE.below … centre + FIRE.height): a held jump clears it; a raised top inside
-   * the slab burns like the floor; a top above the slab does not. Published on `fireZone` as `hurtHeight` when set.
+   * are within this many metres above THE SURFACE THE FIRE LIES ON: the TERRAIN under the feet for a patch on the ground
+   * (where that terrain lies within the patch's usual slab, centre − FIRE.below … centre + FIRE.height), or, for a patch
+   * ignited on a solid top (its centre more than LOW_FIRE_ON_TOP above the terrain there: a meteor's burn), that top's own
+   * plane (`pos.y`). So a held jump clears it; a low rise of the ground burns like the floor; a body standing on a crate or
+   * platform over ground fire does not burn (what is drawn on the ground is what hurts), nor does a body on the ground
+   * under a burning top. Published on `fireZone` as `hurtHeight` when set.
    */
   hurtHeight?: number;
 }
 
+/** A low-fire patch whose centre stands more than this above the terrain lies on a solid top: its surface is `pos.y`. */
+export const LOW_FIRE_ON_TOP = 0.3;
+
 interface Patch extends FireSpec {
+  /** low fire only: true when the patch lies on a solid top (see `hurtHeight`), false on the terrain */
+  onTop?: boolean;
   id: number;
   age: number;
 }
@@ -105,12 +116,16 @@ function createFireField(): FireField {
 
   const covers = (p: Patch, pos: Vec3): boolean =>
     pos.y >= p.pos.y - FIRE.below && pos.y <= p.pos.y + FIRE.height && Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) <= p.radius;
-  /** a `hurtHeight` patch (low fire): the feet within hurtHeight of the ground under them, that ground inside the slab */
+  /** a `hurtHeight` patch (low fire): the feet within hurtHeight above the surface the fire lies on (never a box top
+   *  that merely stands over ground fire): the terrain under the feet, inside the slab; or the patch's own top's plane */
   const lowCovers = (ctx: SimContext, p: Patch, pos: Vec3, h: number): boolean => {
     if (Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) > p.radius) return false;
-    const g = ctx.physics.groundHeight(pos.x, pos.z, pos.y + 0.05).y;
-    return pos.y - g <= h + 1e-6 && g >= p.pos.y - FIRE.below && g <= p.pos.y + FIRE.height;
+    const g = p.onTop ? p.pos.y : ctx.physics.terrainHeight(pos.x, pos.z);
+    if (!p.onTop && (g < p.pos.y - FIRE.below || g > p.pos.y + FIRE.height)) return false;
+    return pos.y - g <= h + 1e-6 && pos.y - g >= -FIRE.below;
   };
+  /** a patch with a `grace` is a warning until its own age reaches it; without one it is lit from its first step */
+  const lit = (p: Patch): boolean => p.grace === undefined || p.age + 1e-9 >= p.grace;
   /** `covers` (or `lowCovers`), and for a `wallBlocks` patch a clear line from its centre to the point (both + 0.5 m) */
   const reaches = (ctx: SimContext, p: Patch, pos: Vec3): boolean =>
     (p.hurtHeight === undefined ? covers(p, pos) : lowCovers(ctx, p, pos, p.hurtHeight)) &&
@@ -125,7 +140,8 @@ function createFireField(): FireField {
     ignite(ctx, spec) {
       if (spec.radius <= 0 || spec.duration <= 0 || inWater(ctx, spec.pos.x, spec.pos.z)) return null;
       const id = ctx.nextId();
-      patches.push({ ...spec, pos: { ...spec.pos }, id, age: 0 });
+      const onTop = spec.hurtHeight !== undefined && spec.pos.y - ctx.physics.terrainHeight(spec.pos.x, spec.pos.z) > LOW_FIRE_ON_TOP;
+      patches.push({ ...spec, pos: { ...spec.pos }, id, age: 0, ...(spec.hurtHeight !== undefined ? { onTop } : {}) });
       // (the optional low-fire / grace fields only when the caller set them: every other caller's event is unchanged)
       ctx.events.emit('fireZone', { id, ownerId: spec.ownerId, faction: spec.faction, pos: { ...spec.pos }, radius: spec.radius, duration: spec.duration, ...optional(spec) });
       return id;
@@ -141,12 +157,24 @@ function createFireField(): FireField {
       for (const a of ctx.actors) {
         if (!a.alive()) continue;
         const feet = feetOf(a.bounds());
-        const patch = patches.find((p) => p.faction !== a.faction && reaches(ctx, p, feet));
-        if (!patch || inWater(ctx, feet.x, feet.z)) continue;
+        // the first patch that covers him and is LIT decides the tick; a patch still in its own warning (`grace`) keeps his
+        // burn timer alive but can never tick him (with no `grace` anywhere this is the first covering patch, as before)
+        let patch: Patch | undefined;
+        let covered = false;
+        for (const p of patches) {
+          if (p.faction === a.faction || !reaches(ctx, p, feet)) continue;
+          covered = true;
+          if (lit(p)) {
+            patch = p;
+            break;
+          }
+        }
+        if (!covered || inWater(ctx, feet.x, feet.z)) continue;
         seen.add(a.id);
-        const tick = patch.tick ?? (patch.faction === 'player' ? FIRE.playerTick : FIRE.enemyTick);
         let st = burning.get(a.id);
-        if (!st) burning.set(a.id, (st = { since: ctx.time, next: ctx.time + (patch.grace ?? FIRE.graceFirst) }));
+        if (!st) burning.set(a.id, (st = { since: ctx.time, next: ctx.time + FIRE.graceFirst }));
+        if (!patch) continue; // only warnings cover him
+        const tick = patch.tick ?? (patch.faction === 'player' ? FIRE.playerTick : FIRE.enemyTick);
         if (ctx.time + 1e-9 < st.next) continue;
         if (patch.admit && !patch.admit(ctx, a)) continue; // held back: retried next step
         st.next = ctx.time + tick.interval;

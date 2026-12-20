@@ -419,6 +419,67 @@ describe('fire field: the optional per-patch grace and low fire (hurtHeight) —
     expect('dangerStart' in v[0] || 'hurtHeight' in v[0]).toBe(false);
     expect(v[1].hurtHeight).toBe(0.6);
   });
+  it('a fresh `grace` patch never burns inside its own warning, even a body that was already burning in an older patch (Sol, #394)', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 5) });
+    w.sim.add(p);
+    w.run(0.1);
+    const old = patchAt(w, p, {})!;
+    w.run(1.0); // he is burning: his own timer is running and a tick is due again soon
+    expect(p.hp()).toBeLessThan(PLAYER.maxHp);
+    w.fire.quench(w.ctx(), old);
+    patchAt(w, p, { grace: 0.5 });
+    const t0 = w.sim.time;
+    const hp0 = p.hp();
+    let at = -1;
+    w.sim.events.on('hit', (e) => {
+      if (at < 0 && e.targetId === p.id) at = w.sim.time - t0;
+    });
+    w.run(0.45);
+    expect(p.hp()).toBe(hp0); // nothing inside the fresh patch's 0.5 s warning
+    w.run(2.0);
+    expect(at).toBeGreaterThanOrEqual(0.5 - 1e-6); // and it does burn once lit
+    expect(p.hp()).toBeLessThan(hp0);
+  });
+  it('low fire on the GROUND is measured from the terrain: a body standing on a 1 m platform over it does not burn; beside the platform, on the ground, it does (Sol, #394)', () => {
+    const lvl = makeTestLevel();
+    const probe = world(lvl);
+    const g = probe.sim.physics.terrainHeight(-15, 5);
+    lvl.solids.push({ box: { min: AT(-15.6, 4.4, g - 0.2), max: AT(-14.4, 5.6, g + 1) }, material: 'stone', tag: 'test platform' } as (typeof lvl.solids)[number]);
+    const burnsIn3s = (spawn: Vec3, expectY: number): boolean => {
+      const w = world(lvl);
+      const p = new StubPlayer({ spawn });
+      w.sim.add(p);
+      w.run(0.3);
+      expect(p.pos.y).toBeCloseTo(expectY, 1);
+      w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: AT(-15, 5, g), radius: 2.5, duration: 6, hitKind: 'enemyFire', hurtHeight: 0.6 });
+      const hp0 = p.hp();
+      w.run(3);
+      return p.hp() < hp0;
+    };
+    expect(burnsIn3s(AT(-15, 5, g + 1.02), g + 1)).toBe(false); // on the platform, 1 m over the fire
+    expect(burnsIn3s(AT(-13.4, 5, g), g)).toBe(true); // on the ground in the same patch
+  });
+  it('low fire ignited ON A TOP (a meteor\'s burn) lies on that top\'s plane: feet on it burn, feet 1 m over it or on the ground under it do not', () => {
+    const top = 3;
+    const burnsAt = (lift: number): boolean => {
+      const w = world();
+      const p = new StubPlayer({ spawn: AT(-15, 5) });
+      w.sim.add(p);
+      w.run(0.1);
+      const ground = p.pos.y;
+      w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: { ...p.pos, y: ground + top }, radius: 1.5, duration: 5, hitKind: 'enemyFire', hurtHeight: 0.6 });
+      const hp0 = p.hp();
+      for (let i = 0; i < 120; i++) {
+        Object.assign(p.pos, { y: ground + lift });
+        w.sim.step(emptyInput(), FIXED_DT);
+        Object.assign(p.pos, { y: ground + lift });
+        w.fire.update(w.ctx());
+      }
+      return p.hp() < hp0;
+    };
+    expect([burnsAt(top), burnsAt(top + 0.5), burnsAt(top + 1.0), burnsAt(0)]).toEqual([true, true, false, false]);
+  });
   it('hurtHeight absent: feet 1.0 m over the patch still burn (the FIRE.height slab); hurtHeight 0.6: feet 0.5 m over burn, 1.0 m over do not', () => {
     expect(firstTick({}, 1.0)).toBeGreaterThanOrEqual(0);
     expect(firstTick({ hurtHeight: 0.6 }, 0.5)).toBeGreaterThanOrEqual(0);
