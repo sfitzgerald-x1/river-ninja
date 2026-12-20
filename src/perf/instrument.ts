@@ -4,6 +4,7 @@
 // `await import('../game/main')`.
 import type * as THREE from 'three';
 import type { Actor, HitResult, Level } from '../core/contract';
+import { DrawPrograms } from './programs';
 import { ThirdPersonCamera, type FollowOptions } from '../core/camera';
 import { Loop, type LoopHooks } from '../core/loop';
 import { PhysicsWorld } from '../core/physics';
@@ -274,20 +275,36 @@ export function instrument(probe: Probe): Captured {
     cap.afterWorldInit?.(level, scene);
   };
 
+  const drawPrograms = new DrawPrograms();
   function instrumentRenderer(renderer: THREE.WebGLRenderer): void {
     cap.renderer = renderer;
     probe.attachGl(renderer.getContext() as WebGL2RenderingContext);
+    // the draw that created a program (shadow passes included: they draw through renderBufferDirect with the real
+    // object and its depth material), so a mid-run compile names its object even when no scene material owns it
+    const rbd = renderer.renderBufferDirect.bind(renderer);
+    const props = (renderer as unknown as { properties: { get(o: object): { currentProgram?: unknown } } }).properties;
+    renderer.renderBufferDirect = ((cam: THREE.Camera, sc: THREE.Scene | null, geometry: THREE.BufferGeometry, material: THREE.Material, object: THREE.Object3D, group: unknown) => {
+      rbd(cam, sc as never, geometry, material, object, group as never);
+      // the program this draw used: recorded (key + object together) the first time any draw uses it
+      drawPrograms.afterDraw(props.get(material).currentProgram, () => {
+        const path: string[] = [];
+        for (let p: THREE.Object3D | null = object; p && path.length < 3; p = p.parent) path.unshift(p.name || p.type);
+        const im = object as THREE.InstancedMesh;
+        return `${path.join('>')} [${material.type}${sc ? '' : ', shadow pass'}]${im.isInstancedMesh ? ` instanced×${im.count}` : ''}`;
+      });
+    }) as typeof renderer.renderBufferDirect;
     const render = renderer.render.bind(renderer);
     renderer.render = (scene: THREE.Object3D, camera: THREE.Camera) => {
+      drawPrograms.beginRender(renderer.info.programs ?? []);
       const main = scene === cap.scene;
       if (main) cap.three = camera as THREE.PerspectiveCamera;
       const gpu = probe.gpuBegin(main ? 'gpuScene' : 'gpuPost');
-      const n0 = renderer.info.programs?.length ?? 0;
       const t0 = now();
       render(scene, camera);
       const dt = now() - t0;
       if (gpu) probe.gpuEnd();
-      if ((renderer.info.programs?.length ?? 0) > n0) attributePrograms(renderer, scene, n0, dt);
+      if (drawPrograms.created().length) attributePrograms(renderer, scene, dt);
+      drawPrograms.prune(renderer.info.programs ?? []);
       if (main) {
         probe.add('scene', dt);
         sceneInPost += dt;
@@ -308,8 +325,9 @@ export function instrument(probe: Probe): Captured {
   }
 
   /** Which scene objects the programs compiled during this render call are for (a first-use compile's culprit). */
-  function attributePrograms(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, from: number, ms: number): void {
-    const fresh = new Set(renderer.info.programs!.slice(from));
+  function attributePrograms(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, ms: number): void {
+    const created = drawPrograms.created();
+    const fresh = new Set(drawPrograms.createdPrograms());
     const props = (renderer as unknown as { properties: { get(o: object): { currentProgram?: unknown; programs?: Map<string, unknown> } } }).properties;
     const hits = new Map<string, number>();
     const why = new Set<string>();
@@ -345,8 +363,9 @@ export function instrument(probe: Probe): Captured {
       frame: probe.frame,
       t: now(),
       kind: 'program',
-      detail: `compiled in a ${ms.toFixed(0)} ms render: ${list.slice(0, 8).join('; ') || '—'}${other > 0 ? ` (+${other} not on a scene material: shadow depth / internal)` : ''}${why.size ? ` | VARIANTS (key fields old→new): ${[...why].join(' ; ')}` : ''} ${probe.where}`,
+      detail: `compiled in a ${ms.toFixed(0)} ms render: ${list.slice(0, 8).join('; ') || '—'}${other > 0 ? ` (+${other} not on a scene material: shadow depth / internal)` : ''}${why.size ? ` | VARIANTS (key fields old→new): ${[...why].join(' ; ')}` : ''} | DRAWN FOR: ${created.slice(0, 8).map((c) => `${c.object} → ${c.label}`).join(' ; ')} ${probe.where}`,
       ms,
+      created: created.map((c) => ({ key: c.key, label: c.label, object: c.object })),
     });
   }
 

@@ -1,4 +1,5 @@
 // validateLevel: human-readable problems with a Level; [] = valid. Rules: docs/mechanics/plan.md §6 + the world brief.
+import { pursuitAuthoringErrors } from '../mechanics/phantom/phantom';
 import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
@@ -128,6 +129,10 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   out.push(...treeProblems(level, phys, opts));
   out.push(...roofProblems(level, phys, undefined, opts.roofRows ?? (level.name === VALLEY_NAME ? ROOF_ROWS : [])));
   out.push(...thicketProblems(level, phys), ...bambooDensityProblems(level));
+  // the white assassins' pursuit (the boss coder's authoring rule for `ambush.pursue` / `pursuePath`, contract #406): every
+  // ambush member of a pursuing group pursues, names the SAME pursuePath, and it resolves to exactly one path — else a report
+  // (at run time such a group falls back to the leashed ambush)
+  out.push(...pursuitAuthoringErrors(level).map((e) => `pursuit: ${e}`));
   out.push(...rockDecorProblems(level, phys));
   // natural climbing only on forts: a fort's climbable faces are its rough stone walls and vine strips — no plaster,
   // wood, ladders or lattices
