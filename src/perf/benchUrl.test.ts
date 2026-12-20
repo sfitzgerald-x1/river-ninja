@@ -31,6 +31,24 @@ describe('bench URL: the artifact label is the level the page really plays', () 
     expect(benchUrl({ base, speed: 9, level: 'ascent', extra: 'level=ascent' }).level).toBe('ascent');
     expect(() => benchUrl({ base, speed: 9, level: 'valley' })).toThrow(/journey or ascent/);
   });
+  it("a duplicated query level can't slip past the check (the reviewer's case): refused, whichever order", () => {
+    expect(() => benchUrl({ base, speed: 9, level: 'journey', extra: 'level=journey&level=ascent' })).toThrow(/more than once/);
+    expect(() => benchUrl({ base, speed: 9, level: 'ascent', extra: 'level=ascent&level=journey' })).toThrow(/more than once/);
+    expect(() => benchUrl({ base, speed: 9, extra: 'level=journey&level=ascent' })).toThrow(/more than once/);
+  });
+  it('the checked level and the label are the same value: whatever URL comes out plays what it is labelled', () => {
+    for (const level of [null, 'journey', 'ascent'] as const)
+      for (const extra of ['', 'level=ascent', 'level=journey', 'level=valley', 'hold=3'])
+        try {
+          const r = benchUrl({ base, speed: 9, level, extra });
+          const q = new URL(r.url).searchParams;
+          expect(q.getAll('level').length).toBeLessThanOrEqual(1);
+          expect(r.level).toBe(q.get('level') === 'ascent' ? 'ascent' : 'journey');
+          if (level) expect(r.level).toBe(level);
+        } catch (e) {
+          expect(String(e)).toMatch(/disagree/); // the only refusal here: a flag that contradicts the query
+        }
+  });
   it('foliage and later query keys merge into the one URL', () => {
     const r = benchUrl({ base, speed: 30, foliage: 2, extra: 'speed=60&unlimited=1' });
     const q = new URL(r.url).searchParams;

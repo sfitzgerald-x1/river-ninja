@@ -15,11 +15,14 @@ export function benchUrl({ base, speed, level = null, foliage = 0, extra = '' })
   const q = new URLSearchParams({ run: '1', speed: String(speed) });
   if (foliage) q.set('foliage', String(foliage));
   const more = new URLSearchParams(extra);
-  const asked = more.get('level');
-  if (level !== null && asked !== null && (asked === 'ascent' ? 'ascent' : 'journey') !== level)
-    throw new Error(`--level ${level} and --query level=${asked} disagree`);
+  if (more.getAll('level').length > 1) throw new Error(`--query names level more than once (${more.getAll('level').join(', ')})`);
   for (const [k, v] of more) q.set(k, v); // (later --query keys win over the defaults above)
-  if (level === 'ascent') q.set('level', 'ascent');
+  if (level === 'ascent' && !q.has('level')) q.set('level', 'ascent');
   const url = new URL(`pages/perf.html?${q}`, base).href;
-  return { url, level: new URL(url).searchParams.get('level') === 'ascent' ? 'ascent' : 'journey' };
+  // the level the page will play, read from the FINAL URL: the one value both checked and used as the label
+  const final = new URL(url).searchParams;
+  const plays = final.get('level') === 'ascent' ? 'ascent' : 'journey';
+  if (final.getAll('level').length > 1) throw new Error('the page URL names level more than once');
+  if (level !== null && plays !== level) throw new Error(`--level ${level} and --query level=${final.get('level')} disagree`);
+  return { url, level: plays };
 }
