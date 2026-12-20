@@ -165,6 +165,11 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     strip(B.min.x - T, B.min.z - T, B.min.x + D, B.max.z + T, 'z', y + 14); // west
     strip(B.max.x - D, B.min.z - T, B.max.x + T, B.max.z + T, 'z', y + 18); // east (to 70, as its slab)
     strip(B.min.x - T, B.min.z - T, B.max.x + T, B.min.z + D, 'x', y + 14, [X(39) - GATEHOUSE_POST, X(43) + GATEHOUSE_POST]); // south, the gatehouse left out
+    // WHERE HE COUNTS AS INSIDE FOR THE SEAL (`Fort.sealInside`, the lead's ruling (a'); the captain's #368): the walls'
+    // inner-face box — the strips' inner faces west, east and south, the north slab's inner face — so a player in the
+    // 1.4 m band inside a wall (outside his courtyard, which stays his arena: his walking, portals, engage-on-sight) counts
+    // as inside and the gate and wards seal. It touches the strips face to face, overlapping none.
+    fort.sealInside = box3(B.min.x + D, fort.courtyard.min.y, B.min.z + D, B.max.x - D, fort.courtyard.max.y, B.max.z);
   }
   return fort;
 }
