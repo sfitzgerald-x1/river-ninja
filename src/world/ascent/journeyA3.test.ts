@@ -65,16 +65,27 @@ const PIECES: [string, number, number, number, number, number, number][] = [
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const inBox = (n: { x: number; z: number }, B: Box3, m = 0) => n.x >= B.min.x - m && n.x <= B.max.x + m && n.z >= B.min.z - m && n.z <= B.max.z + m;
 
+// his eleven pieces' first id, per seed, as measured (nothing before him renumbers)
+const RONIN_FIRST: Record<number, number> = { 1: 1970, 2: 1957, 3: 1961 };
+
 describe("the journey, HEAD 2: the Ronin's court live", () => {
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: layout 2's five pieces (eleven solids, no beam), exactly as measured, appended after every other solid, every one a deck of his`, T, () => {
       const level = buildJourney(seed);
       const got = level.solids.filter((s) => /^ronin-(terrace|stair|rock)$|^torii-beam$/.test(s.tag ?? ''));
       expect(got.map((s) => [s.tag, r3(s.box.min.x), r3(s.box.min.y), r3(s.box.min.z), r3(s.box.max.x), r3(s.box.max.y), r3(s.box.max.z)])).toEqual(PIECES);
-      // (after every other solid of the level but those appended at a LATER rank — the Empress's palace galleries, rank 3 —
-      // so his pieces' ids stand as they were measured)
-      const others = level.solids.filter((s) => !got.includes(s) && s.tag !== 'palace-gallery');
-      expect(Math.min(...got.map((s) => s.id))).toBeGreaterThan(Math.max(...others.map((s) => s.id)));
+      // his eleven solids are CONTIGUOUS, in order, with exactly these ids (as they were measured); everything after them is
+      // a piece appended at a LATER rank or a leg's late structure, by its tag (the Empress's palace galleries, rank 3; the
+      // pond stair's foot fills, rank 3.5; the back gate's east wing, rank 4) — or a later group than every solid before him
+      // (a leg's `late` structures, applied after everything: the cemetery)
+      const ids = got.map((s) => s.id);
+      expect(ids).toEqual(ids.map((_, i) => ids[0] + i));
+      expect(ids[0]).toBe(RONIN_FIRST[seed]);
+      const LATER = new Set(['palace-gallery', 'stair-foot-fill', 'palace-wall']);
+      const before = level.solids.filter((s) => s.id < ids[0]);
+      const lastGroup = Math.max(...before.map((s) => s.group ?? 0));
+      const after = level.solids.filter((s) => s.id > ids[ids.length - 1]);
+      expect(after.filter((s) => !LATER.has(s.tag ?? '') && !((s.group ?? 0) > lastGroup)).map((s) => `${s.id}:${s.tag}`)).toEqual([]);
       const a3 = arenasOf(level).find((a) => a.stop === 'A3')!;
       expect(got.every((s) => a3.decks.includes(s.id))).toBe(true);
     });
