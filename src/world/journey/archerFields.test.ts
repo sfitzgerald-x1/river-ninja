@@ -22,15 +22,15 @@ const EXEMPT: Record<string, Record<number, number>> = {
   '113→91': { 1: 91, 2: 91, 3: 91 },
   '114→91': { 1: 57, 2: 57, 3: 57 },
   '115→91': { 1: 192, 2: 192, 3: 192 },
+  // (seed 3 only: rampart archer 114 sees one point of group 13's posts — bandits 119 / 120 — exempt by name with the others)
+  '114→13': { 1: 0, 2: 0, 3: 1 },
 };
 /** NAMED PENDING EXCEPTIONS — PENDING THE MECHANICS LEAD's RULING (exempt by name or regrouped; not this branch's to fix), each
  *  pinned per seed at today's seen points: group 4's terrace archers 124 / 125 over group 3's bandits 121–123 (awaiting the
- *  enemies coder's row on groups 3 + 4 as one encounter); and, seed 3 only, rampart archer 114 seeing one point of group 13's
- *  posts (bandits 119 / 120). */
+ *  enemies coder's row on groups 3 + 4 as one encounter). */
 const PENDING: Record<string, Record<number, number>> = {
   '124→3': { 1: 91, 2: 91, 3: 91 },
   '125→3': { 1: 84, 2: 84, 3: 84 },
-  '114→13': { 1: 0, 2: 0, 3: 1 },
 };
 
 describe('every archer on the journey: its field ends at its own group\'s ground', () => {
