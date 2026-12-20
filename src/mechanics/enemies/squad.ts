@@ -40,6 +40,9 @@ export class Squad {
   readonly melee = new Set<number>();
   /** EnemySpawn.ambush: sim time the squad's ambush sprang (once; null = not yet) and where the player stood then. */
   ambushAt: number | null = null;
+  /** Where the player stood when the ROAD TRIGGER sprang the ambush (the trigger firing IS the detection: every member it
+   *  springs rises ALERT on this point); null for a spring by a blow on a lurker, or not sprung. */
+  ambushTarget: Vec3 | null = null;
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
   readonly throwers = new Set<number>();
   /** Ids committed to an up manoeuvre toward the player: the squad's PURSUIT.maxInTransit (two) climb tokens, the third token type. */
@@ -154,6 +157,7 @@ export class Squad {
     this.surfaceArrival.clear();
     this.linkUse.clear();
     this.ambushAt = null;
+    this.ambushTarget = null;
     this.anchor = null;
     this.anchorSince = 0;
     this.trackedAt = -Infinity;
