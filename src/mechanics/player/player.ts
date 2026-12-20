@@ -2,7 +2,7 @@
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
 import type { AbilityId, Awareness, CharacterView, Checkpoint, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
-import { BODY_SIZE, moveDirWorld } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
@@ -127,14 +127,26 @@ export class Player implements PlayerActor {
   unstuckReturns = 0;
   /** The stuck window: where it started, how long, airborne throughout, and per heading quadrant the time he pushed that
    *  way and the ground it gained. */
-  private stuckWin = { x: 0, y: 0, z: 0, px: 0, pz: 0, t: 0, air: true, qt: [0, 0, 0, 0], qd: [0, 0, 0, 0], on: false };
-  /** The second test's sliding window: one entry per step (position, heading quadrant or −1, an escape key pressed). */
-  private tryWin: { x: number; y: number; z: number; q: number; esc: boolean; dt: number; g?: boolean; sw?: boolean }[] = [];
-  /** The CONFINED test's 8 s window (the same samples as `tryWin`, kept longer). */
-  private confWin: { x: number; y: number; z: number; q: number; esc: boolean; dt: number; g?: boolean; sw?: boolean }[] = [];
+  private stuckWin = { x: 0, y: 0, z: 0, px: 0, pz: 0, t: 0, air: true, qt: new Float64Array(4), qd: new Float64Array(4), on: false };
+  /** The second and third tests' samples, one per step (position, stick quadrant or −1, an escape key pressed, grounded,
+   *  swimming): a preallocated ring — the mode-independent test reads its newest UNSTUCK_TRY_S, CONFINED its newest
+   *  UNSTUCK_CONF_S. Nothing is allocated per step (review #408, finding 6). */
+  private ring = new NetRing(1024);
+  /** Scratch: per-quadrant push time, and a start pose for the enclosure probe (reused, never allocated per step). */
+  private qtScratch = new Float64Array(4);
+  private probeStart: Vec3 = { x: 0, y: 0, z: 0 };
+  /** A gate nudge was received for THIS step (review #408, finding 3): the net does not run while the gate carries him. */
+  private nudgedNow = false;
+  /** The closed barriers' boxes (every closed gate / ward, static or dynamic, and every static solid touching one: the
+   *  walls it closes against), rebuilt only when the level's solids or the dynamic list change (`dynamicVersion`). */
+  private barrierList: Box3[] = [];
+  private barrierLevel: unknown = null;
+  private barrierCount = -1;
+  private barrierVer = -1;
   /** The net's trail of safe grounded poses (newest last); the position last step (a jump of > 3 m is a reset: cleared). */
   private trail: Vec3[] = [];
-  private trailPrev: Vec3 | null = null;
+  private trailPrev: Vec3 = { x: 0, y: 0, z: 0 };
+  private trailPrevSet = false;
   /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
   private passThrough = new Set<number>();
   private regenT = 0;
@@ -357,8 +369,7 @@ export class Player implements PlayerActor {
     this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
     this.trail.length = 0;
-    this.tryWin.length = 0;
-    this.confWin.length = 0;
+    this.ring.clear();
     this.health.reset();
     // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
     // him near where he respawned, never back to an older shoreline / checkpoint) — once he is alive again
@@ -426,8 +437,7 @@ export class Player implements PlayerActor {
     if (!this.alive()) return;
     this.body.reset(pos, ctx.physics, yaw);
     this.trail.length = 0;
-    this.tryWin.length = 0;
-    this.confWin.length = 0;
+    this.ring.clear();
     this.clearCombatState();
   }
 
@@ -547,6 +557,7 @@ export class Player implements PlayerActor {
     this.lastPhysics = ctx.physics;
     const nudge = this.nudgeNext;
     this.nudgeNext = null;
+    this.nudgedNow = !!nudge && this.alive();
     m.gateNudge = null;
     if (this.pendingAnchorReset) this.resetHazardReturnAnchors();
     if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
@@ -639,9 +650,6 @@ export class Player implements PlayerActor {
       if (this.phased) keep.phased = true;
       this.directive = keep;
     }
-    // UNSTUCK (the Lead's net, after the hazards of last step): a body wedged where it can make no progress is returned to
-    // safe ground — no damage, the deep-water return's path
-    if (this.unstuck(ctx)) return;
         // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
     const killing = ctx.physics.inZone(b, 'killVolume') || m.pos.y < ctx.level.bounds.min.y + 2;
@@ -694,6 +702,11 @@ export class Player implements PlayerActor {
       this.combat.interrupt('hurt');
       return;
     }
+    // UNSTUCK (the Lead's net): a body wedged where it can make no progress is returned to safe ground — no damage, the
+    // deep-water return's path. AFTER this step's hazards (review #408, finding 1): a kill volume or the kill plane is
+    // resolved first (above: a return or a death), and in boundary water the current is his return — a return never saves
+    // a death in progress
+    if (!water && this.unstuck(ctx)) return;
     if (this.phased && !this.wedged(ctx)) this.lastClear = { ...m.pos };
     if (this.unwedgeT > 0) {
       if (!this.wedged(ctx)) this.unwedgeT = 0;
@@ -861,31 +874,63 @@ export class Player implements PlayerActor {
     const mode = m.mode as string;
     const d = this.directive;
     this.updateTrail(ctx);
+    // (review #408, finding 3) the step the gate carries him — the first one included — runs no test and restarts every
+    // window: a nudge is the gate moving him, never a wedge
+    if (this.nudgedNow) { this.ring.clear(); W.on = false; return false; }
     if (this.tryingAndHeld(ctx, mode)) return this.unstuckReturn(ctx, 'trying to leave, nothing moves him', UNSTUCK_TRY_S);
     if (this.confined(ctx)) return this.unstuckReturn(ctx, 'confined (bouncing in place / off the ground, enclosed)', UNSTUCK_CONF_S);
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish ||
       mode === 'mantle' || mode === 'ledgeHang' || mode === 'climb' || mode === 'wallRun' || mode === 'swim' ||
       mode === 'dodge' || mode === 'airDash' || mode === 'hurt' || mode === 'dead' ||
       d.moveScale < 0.5 || d.gravityScale !== 1;
-    const restart = () => { W.x = m.pos.x; W.y = m.pos.y; W.z = m.pos.z; W.px = m.pos.x; W.pz = m.pos.z; W.t = 0; W.air = !m.grounded; W.qt = [0, 0, 0, 0]; W.qd = [0, 0, 0, 0]; W.on = true; };
-    if (exempt || !W.on || Math.hypot(m.pos.x - W.x, m.pos.y - W.y, m.pos.z - W.z) >= UNSTUCK_MOVE) { restart(); if (exempt) W.on = false; return false; }
+    if (exempt || !W.on || Math.hypot(m.pos.x - W.x, m.pos.y - W.y, m.pos.z - W.z) >= UNSTUCK_MOVE) { this.restartStuckWin(); if (exempt) W.on = false; return false; }
     W.t += dt;
     if (m.grounded) W.air = false;
     const step = Math.hypot(m.pos.x - W.px, m.pos.z - W.pz);
     W.px = m.pos.x; W.pz = m.pos.z;
-    const wish = moveDirWorld(ctx.input);
-    if (Math.hypot(wish.x, wish.z) > 0.5) {
+    // the world heading of the stick (moveDirWorld, inline: no allocation)
+    const mv = ctx.input.move, sy = Math.sin(ctx.input.cameraYaw), cy = Math.cos(ctx.input.cameraYaw);
+    const wx = sy * mv.y - cy * mv.x, wz = cy * mv.y + sy * mv.x;
+    if (Math.hypot(wx, wz) > 0.5) {
       // quadrant of the world heading (bins centred on +z, +x, −z, −x)
-      const q = ((Math.round(Math.atan2(wish.x, wish.z) / (Math.PI / 2)) % 4) + 4) % 4;
+      const q = ((Math.round(Math.atan2(wx, wz) / (Math.PI / 2)) % 4) + 4) % 4;
       W.qt[q] += dt;
       W.qd[q] += step;
     }
     if (W.t < UNSTUCK_S - 1e-9) return false;
     // (the Lead, 8789395e: ALL FOUR quadrants — a man pushing three walls of a pocket with its fourth side open is not stuck)
-    const boxed = W.qt.filter((t, i) => t >= UNSTUCK_PUSH_S - 1e-9 && W.qd[i] < UNSTUCK_GAIN).length >= 4;
+    let pushed = 0;
+    for (let i = 0; i < 4; i++) if (W.qt[i] >= UNSTUCK_PUSH_S - 1e-9 && W.qd[i] < UNSTUCK_GAIN) pushed++;
+    const boxed = pushed >= 4;
     if (!W.air && !boxed) return false;
-    if (!this.unstuckReturn(ctx, W.air ? 'airborne' : 'boxed in', W.t)) { restart(); return false; } // nowhere valid: he stays (searched again after another window)
+    // (review #408, finding 4) boxed in on the ground is a pocket only where he cannot walk away: the enclosure probe
+    if (!W.air && this.openHeadings(ctx, this.startAt(m.pos.x, m.pos.y, m.pos.z)) >= UNSTUCK_OPEN_MAX) { this.restartStuckWin(); return false; }
+    if (!this.unstuckReturn(ctx, W.air ? 'airborne' : 'boxed in', W.t)) { this.restartStuckWin(); return false; } // nowhere valid: he stays (searched again after another window)
     return true;
+  }
+
+  private restartStuckWin(): void {
+    const W = this.stuckWin, p = this.body.pos;
+    W.x = p.x; W.y = p.y; W.z = p.z; W.px = p.x; W.pz = p.z; W.t = 0; W.air = !this.body.grounded; W.qt.fill(0); W.qd.fill(0); W.on = true;
+  }
+
+  /** The probe's start pose (a reused scratch vector). */
+  private startAt(x: number, y: number, z: number): Vec3 {
+    const v = this.probeStart;
+    v.x = x; v.y = y; v.z = z;
+    return v;
+  }
+
+  /** The newest window in the ring spanning `secs`: the index k (0 = newest) of its oldest sample (the smallest such
+   *  window), or −1 while the ring holds less than that. */
+  private windowBack(secs: number): number {
+    const R = this.ring;
+    let span = 0;
+    for (let k = 0; k < R.n; k++) {
+      span += R.dt[R.at(k)];
+      if (span >= secs - 1e-9) return k;
+    }
+    return -1;
   }
 
   /**
@@ -899,31 +944,35 @@ export class Player implements PlayerActor {
    * nudge needs no exemption: it moves him ≥ 0.05 m every nudged step.
    */
   private tryingAndHeld(ctx: SimContext, mode: string): boolean {
-    const m = this.body, d = this.directive, T = this.tryWin;
+    const m = this.body, d = this.directive, R = this.ring;
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish || mode === 'dead' || mode === 'hurt' ||
       d.moveScale < 0.5 || d.gravityScale !== 1 || !!d.snapTo || !!d.setVelXZ || d.setVelY !== undefined;
-    if (exempt) { T.length = 0; this.confWin.length = 0; return false; }
+    if (exempt) { R.clear(); return false; }
     // the STICK's quadrant (camera-relative: W / D / S / A): pushes in three directions are three keys, not one key held
     // while the camera turns (a hang reads its stick that way too)
     const mv = ctx.input.move;
     const q = Math.hypot(mv.x, mv.y) > 0.5 ? ((Math.round(Math.atan2(mv.x, mv.y) / (Math.PI / 2)) % 4) + 4) % 4 : -1;
     const pr = ctx.input.pressed;
-    const sample = { x: m.pos.x, y: m.pos.y, z: m.pos.z, q, esc: !!(pr.jump || pr.dodge || pr.sneak), dt: ctx.dt, g: m.grounded && mode === 'ground', sw: mode === 'swim' };
-    T.push(sample);
-    this.confWin.push(sample);
-    let span = 0;
-    for (const e of T) span += e.dt;
-    while (T.length > 1 && span - T[0].dt >= UNSTUCK_TRY_S - 1e-9) { span -= T[0].dt; T.shift(); }
-    if (span < UNSTUCK_TRY_S - 1e-9) return false;
-    const o = T[0];
-    const qt = [0, 0, 0, 0];
+    R.push(m.pos.x, m.pos.y, m.pos.z, q, !!(pr.jump || pr.dodge || pr.sneak), ctx.dt, m.grounded && mode === 'ground', mode === 'swim');
+    const k = this.windowBack(UNSTUCK_TRY_S);
+    if (k < 0) return false;
+    const o = R.at(k), ox = R.x[o], oy = R.y[o], oz = R.z[o];
+    const qt = this.qtScratch;
+    qt.fill(0);
     let presses = 0;
-    for (const e of T) {
-      if (Math.hypot(e.x - o.x, e.y - o.y, e.z - o.z) >= UNSTUCK_MOVE) return false;
-      if (e.q >= 0) qt[e.q] += e.dt;
-      if (e.esc) presses++;
+    for (let i = 0; i <= k; i++) {
+      const j = R.at(i);
+      if (Math.hypot(R.x[j] - ox, R.y[j] - oy, R.z[j] - oz) >= UNSTUCK_MOVE) return false;
+      if (R.q[j] >= 0) qt[R.q[j]] += R.dt[j];
+      if (R.esc[j]) presses++;
     }
-    return presses >= UNSTUCK_TRY_PRESSES && qt.filter((t) => t >= UNSTUCK_PUSH_S - 1e-9).length >= 3;
+    let pushed = 0;
+    for (let i = 0; i < 4; i++) if (qt[i] >= UNSTUCK_PUSH_S - 1e-9) pushed++;
+    if (presses < UNSTUCK_TRY_PRESSES || pushed < 3) return false;
+    // (review #408, finding 4) standing on the ground it is a pocket question: only where he cannot walk away (a hang, a
+    // climb or a wall state keeps the rule as ruled: "back" lets go, up / down moves him)
+    if (m.grounded && mode === 'ground' && this.openHeadings(ctx, this.startAt(m.pos.x, m.pos.y, m.pos.z)) >= UNSTUCK_OPEN_MAX) { R.clear(); return false; }
+    return true;
   }
 
   /**
@@ -935,35 +984,42 @@ export class Player implements PlayerActor {
    * as the mode-independent test (its samples; an exempt step clears both windows).
    */
   private confined(ctx: SimContext): boolean {
-    const C = this.confWin;
-    if (!C.length) return false;
-    let span = 0;
-    for (const e of C) span += e.dt;
-    while (C.length > 1 && span - C[0].dt >= UNSTUCK_CONF_S - 1e-9) { span -= C[0].dt; C.shift(); }
-    if (span < UNSTUCK_CONF_S - 1e-9) return false;
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, presses = 0, held = 0, ground = 0, swim = false;
-    const qt = [0, 0, 0, 0];
-    for (const e of C) {
-      x0 = Math.min(x0, e.x); x1 = Math.max(x1, e.x); z0 = Math.min(z0, e.z); z1 = Math.max(z1, e.z);
-      if (e.q >= 0) { qt[e.q] += e.dt; held += e.dt; }
-      if (e.esc) presses++;
-      if (e.g) ground += e.dt;
-      if (e.sw) swim = true;
+    const R = this.ring;
+    const k = this.windowBack(UNSTUCK_CONF_S);
+    if (k < 0) return false;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, presses = 0, held = 0, ground = 0, span = 0, swim = false;
+    const qt = this.qtScratch;
+    qt.fill(0);
+    for (let i = 0; i <= k; i++) {
+      const j = R.at(i), x = R.x[j], z = R.z[j];
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (z < z0) z0 = z;
+      if (z > z1) z1 = z;
+      span += R.dt[j];
+      if (R.q[j] >= 0) { qt[R.q[j]] += R.dt[j]; held += R.dt[j]; }
+      if (R.esc[j]) presses++;
+      if (R.g[j]) ground += R.dt[j];
+      if (R.sw[j]) swim = true;
     }
     if (x1 - x0 > 2 * UNSTUCK_CONF_R || z1 - z0 > 2 * UNSTUCK_CONF_R) return false;
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-    if (!C.every((e) => Math.hypot(e.x - cx, e.z - cz) <= UNSTUCK_CONF_R + 1e-9)) return false;
+    for (let i = 0; i <= k; i++) { const j = R.at(i); if (Math.hypot(R.x[j] - cx, R.z[j] - cz) > UNSTUCK_CONF_R + 1e-9) return false; }
     // (1) GROUNDED form: all four stick quadrants pushed (a pocket); (2) OFF THE GROUND: one direction held half the window,
     // ≥ 5 escape presses, on walkable ground < 20 %, never swimming (the stair-foot loop: wallSlide → air → wallSlide)
-    const fourWay = presses >= UNSTUCK_CONF_PRESSES && qt.every((t) => t >= UNSTUCK_CONF_PUSH_S - 1e-9);
+    let all4 = true;
+    for (let i = 0; i < 4; i++) if (qt[i] < UNSTUCK_CONF_PUSH_S - 1e-9) all4 = false;
+    const fourWay = presses >= UNSTUCK_CONF_PRESSES && all4;
     const offGround = !swim && held >= UNSTUCK_AIR_HELD * span - 1e-9 && presses >= UNSTUCK_AIR_PRESSES && ground < UNSTUCK_AIR_GROUND * span;
-    if (fourWay) return true;
-    // the off-the-ground form only where he CANNOT WALK AWAY (probed only now, when everything else already holds)
-    if (!offGround) return false;
+    if (!fourWay && !offGround) return false;
+    // BOTH forms only where he CANNOT WALK AWAY (review #408, finding 4: short WASD taps and stationary hops on open ground
+    // met the four-way form) — probed only now, when everything else already holds, from the newest grounded sample
     let start: Vec3 | null = null;
-    for (let i = C.length - 1; i >= 0 && !start; i--) if (C[i].g) start = { x: C[i].x, y: C[i].y, z: C[i].z };
-    if (!start) { const p = this.body.pos; start = { x: p.x, y: ctx.physics.groundHeight(p.x, p.z, p.y + 0.1).y, z: p.z }; }
-    return this.openHeadings(ctx, start) < UNSTUCK_OPEN_MAX;
+    for (let i = 0; i <= k && !start; i++) { const j = R.at(i); if (R.g[j]) start = this.startAt(R.x[j], R.y[j], R.z[j]); }
+    if (!start) { const p = this.body.pos; start = this.startAt(p.x, ctx.physics.groundHeight(p.x, p.z, p.y + 0.1).y, p.z); }
+    if (this.openHeadings(ctx, start) < UNSTUCK_OPEN_MAX) return true;
+    R.clear(); // (he can walk away: the windows restart — not probed again every step)
+    return false;
   }
 
   /** ENCLOSURE PROBE: of 8 headings, how many 1.2 m walks from `start` (physics' moveAndCollide: step-up, snap-down, the
@@ -1001,8 +1057,9 @@ export class Player implements PlayerActor {
   /** The net's return (all three tests): the deep-water return's path, no damage; false when no valid pose exists. */
   private unstuckReturn(ctx: SimContext, why: string, secs: number): boolean {
     const m = this.body, W = this.stuckWin;
+    if (!this.alive()) return false; // (never on a death in progress)
     const safe = this.unstuckPose(ctx);
-    if (!safe) { this.tryWin.length = 0; this.confWin.length = 0; return false; }
+    if (!safe) { this.ring.clear(); return false; }
     const from = { ...m.pos };
     m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — as the deep-water return does)
     this.unstuckReturns++;
@@ -1013,8 +1070,7 @@ export class Player implements PlayerActor {
     this.phased = false;
     this.clearCombatState();
     W.on = false;
-    this.tryWin.length = 0;
-    this.confWin.length = 0;
+    this.ring.clear();
     return true;
   }
 
@@ -1024,14 +1080,18 @@ export class Player implements PlayerActor {
     const m = this.body, ph = ctx.physics;
     const at = { ...m.pos };
     const box = this.sealedBoxAt(ctx, at);
-    const inBox = (v: Vec3) => !box || (v.x >= box.min.x && v.x <= box.max.x && v.z >= box.min.z && v.z <= box.max.z);
+    // sealed in: only poses in his box; OUTSIDE every sealed box: never a pose inside one (review #408, finding 2 — a
+    // stored shore inside a court sealed after he left it)
+    const inBox = (v: Vec3) => box ? (v.x >= box.min.x && v.x <= box.max.x && v.z >= box.min.z && v.z <= box.max.z) : !this.sealedBoxAt(ctx, v);
     const far = (v: Vec3) => Math.hypot(v.x - at.x, v.z - at.z) >= UNSTUCK_RETURN_MIN - 1e-9;
     const floor = ctx.level.bounds.min.y + 2;
-    const ok = (v: Vec3 | null, maxY = Infinity): v is Vec3 => !!v && v.y > floor && v.y <= maxY + 1e-9 && far(v) && inBox(v);
+    // ... and never through a closed barrier — a gate or ward, static or made solid by the gate controller — between where
+    // he is stuck and the pose (review #408, finding 2)
+    const ok = (v: Vec3 | null, maxY = Infinity): v is Vec3 => !!v && v.y > floor && v.y <= maxY + 1e-9 && far(v) && inBox(v) && !this.barrierBetween(ctx, at, v);
     // (1) the trail, newest first: ground he stood on (rule (e): it may be higher than the wedge), validated as it stands now
     for (let i = this.trail.length - 1; i >= 0; i--) {
       const t = this.trail[i];
-      if (!far(t) || !inBox(t)) continue;
+      if (!far(t) || !inBox(t) || this.barrierBetween(ctx, at, t)) continue;
       const pose = m.placedSafe({ ...t }, ph);
       if (ok(pose, t.y + 0.6)) return pose;
     }
@@ -1062,12 +1122,40 @@ export class Player implements PlayerActor {
 
   /** The sealed fort's box he stands in (its gate or a ward solid), or null. */
   private sealedBoxAt(ctx: SimContext, v: Vec3): Box3 | null {
-    for (const f of ctx.level.forts ?? []) {
-      const c = f.sealInside ?? f.courtyard;
+    const forts = ctx.level.forts;
+    if (!forts) return null;
+    const dyn = ctx.physics.dynamicSolids();
+    for (let i = 0; i < forts.length; i++) {
+      const f = forts[i], c = f.sealInside ?? f.courtyard;
       if (!c || v.x < c.min.x || v.x > c.max.x || v.z < c.min.z || v.z > c.max.z) continue;
-      if (ctx.physics.dynamicSolids().some((s) => s.group === f.id && (s.tag === 'gate' || s.tag === 'ward'))) return c;
+      for (let j = 0; j < dyn.length; j++) { const s = dyn[j]; if (s.group === f.id && (s.tag === 'gate' || s.tag === 'ward')) return c; }
     }
     return null;
+  }
+
+  /** A CLOSED barrier between a and b (review #408, finding 2): the a→b plan segment, within the body's height span,
+   *  crosses a closed gate or ward (the gate controller's dynamic solids, or a static solid so tagged) or a wall that gate
+   *  or ward closes against (any static solid touching it) — so a pose round the gate through the wall beside it is
+   *  refused too. */
+  private barrierBetween(ctx: SimContext, a: Vec3, b: Vec3): boolean {
+    const B = this.barrierBoxes(ctx);
+    for (let i = 0; i < B.length; i++) if (segCrossesBox(a, b, B[i])) return true;
+    return false;
+  }
+
+  private barrierBoxes(ctx: SimContext): Box3[] {
+    const ph = ctx.physics, lv = ctx.level, ver = ph.dynamicVersion();
+    if (this.barrierLevel === lv && this.barrierVer === ver && this.barrierCount === lv.solids.length) return this.barrierList;
+    this.barrierLevel = lv; this.barrierVer = ver; this.barrierCount = lv.solids.length;
+    const isBar = (t?: string) => t === 'gate' || t === 'ward';
+    const core: Box3[] = [];
+    for (const s of ph.dynamicSolids()) if (isBar(s.tag)) core.push(s.box);
+    for (const s of lv.solids) if (isBar(s.tag)) core.push(s.box);
+    const out = core.slice();
+    const touch = (u: Box3, c: Box3) => u.min.x <= c.max.x + 0.1 && u.max.x >= c.min.x - 0.1 && u.min.z <= c.max.z + 0.1 && u.max.z >= c.min.z - 0.1 && u.min.y <= c.max.y && u.max.y >= c.min.y;
+    if (core.length) for (const s of lv.solids) { if (isBar(s.tag)) continue; for (const c of core) if (touch(s.box, c)) { out.push(s.box); break; } }
+    this.barrierList = out;
+    return out;
   }
 
   /**
@@ -1077,22 +1165,28 @@ export class Player implements PlayerActor {
    * it are dropped; outside every sealed box, poses inside one are dropped.
    */
   private updateTrail(ctx: SimContext): void {
-    const m = this.body, T = this.trail, p = m.pos;
-    if (this.trailPrev && Math.hypot(p.x - this.trailPrev.x, p.y - this.trailPrev.y, p.z - this.trailPrev.z) > 3) { T.length = 0; this.tryWin.length = 0; this.confWin.length = 0; }
-    this.trailPrev = { ...p };
-    const box = this.sealedBoxAt(ctx, p);
-    const inB = (v: Vec3, b: Box3) => v.x >= b.min.x && v.x <= b.max.x && v.z >= b.min.z && v.z <= b.max.z;
+    const m = this.body, T = this.trail, p = m.pos, q = this.trailPrev;
+    if (this.trailPrevSet && Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) > 3) { T.length = 0; this.ring.clear(); }
+    q.x = p.x; q.y = p.y; q.z = p.z; this.trailPrevSet = true;
     if (T.length) {
-      if (box) { if (T.some((v) => !inB(v, box))) this.trail = T.filter((v) => inB(v, box)); }
-      else if (T.some((v) => this.sealedBoxAt(ctx, v))) this.trail = T.filter((v) => !this.sealedBoxAt(ctx, v));
+      // kept consistent with the seals and the barriers, in place (nothing allocated): sealed in a box, only poses inside
+      // it; outside every sealed box, none inside one; and never a pose a closed gate or ward now stands between
+      const box = this.sealedBoxAt(ctx, p);
+      let w = 0;
+      for (let i = 0; i < T.length; i++) {
+        const v = T[i];
+        const inside = box ? v.x >= box.min.x && v.x <= box.max.x && v.z >= box.min.z && v.z <= box.max.z : !this.sealedBoxAt(ctx, v);
+        if (inside && !this.barrierBetween(ctx, p, v)) T[w++] = v;
+      }
+      T.length = w;
     }
     if (!this.alive() || !m.grounded) return;
     const ls = m.lastSafe;
     if (Math.hypot(ls.x - p.x, ls.z - p.z) > 0.05 || Math.abs(ls.y - p.y) > 0.05) return; // (not safe ground this step)
-    const last = this.trail[this.trail.length - 1];
+    const last = T[T.length - 1];
     if (last && Math.hypot(ls.x - last.x, ls.z - last.z) < UNSTUCK_TRAIL_STEP) return;
-    this.trail.push({ ...ls });
-    if (this.trail.length > UNSTUCK_TRAIL_N) this.trail.shift();
+    T.push({ ...ls }); // (one pose per 0.75 m travelled, not per step)
+    if (T.length > UNSTUCK_TRAIL_N) T.shift();
   }
 
   /** The hazard kills: ONE damage event (all remaining HP), ONE death; `noPose`: also the level-bug error, once. */
@@ -1243,4 +1337,48 @@ export class Player implements PlayerActor {
       ...(this.phased ? { phased: true } : {}),
     };
   }
+}
+
+/** The net's per-step samples (review #408, finding 6): a fixed-capacity ring of typed arrays — nothing allocated per step. */
+class NetRing {
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  readonly z: Float64Array;
+  readonly dt: Float64Array;
+  readonly q: Int8Array;
+  readonly esc: Uint8Array;
+  readonly g: Uint8Array;
+  readonly sw: Uint8Array;
+  /** The next write index, and the number of samples held. */
+  head = 0;
+  n = 0;
+  constructor(readonly cap: number) {
+    this.x = new Float64Array(cap); this.y = new Float64Array(cap); this.z = new Float64Array(cap); this.dt = new Float64Array(cap);
+    this.q = new Int8Array(cap); this.esc = new Uint8Array(cap); this.g = new Uint8Array(cap); this.sw = new Uint8Array(cap);
+  }
+  clear(): void { this.n = 0; }
+  push(x: number, y: number, z: number, q: number, esc: boolean, dt: number, g: boolean, sw: boolean): void {
+    const i = this.head;
+    this.x[i] = x; this.y[i] = y; this.z[i] = z; this.dt[i] = dt; this.q[i] = q; this.esc[i] = esc ? 1 : 0; this.g[i] = g ? 1 : 0; this.sw[i] = sw ? 1 : 0;
+    this.head = (i + 1) % this.cap;
+    if (this.n < this.cap) this.n++;
+  }
+  /** The buffer index of the k-th newest sample (k = 0: the newest). */
+  at(k: number): number { return (this.head - 1 - k + 2 * this.cap) % this.cap; }
+}
+
+/** Does the plan segment a→b cross the box's plan rectangle, with the box overlapping the body's height span between
+ *  them (the lower foot + 0.1 m … the higher foot + 1.7 m)? Liang–Barsky on x / z; no closure, nothing allocated. */
+function segCrossesBox(a: Vec3, b: Vec3, box: Box3): boolean {
+  if (box.max.y <= Math.min(a.y, b.y) + 0.1 || box.min.y >= Math.max(a.y, b.y) + 1.7) return false;
+  let t0 = 0, t1 = 1;
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const P0 = -dx, Q0 = a.x - box.min.x, P1 = dx, Q1 = box.max.x - a.x, P2 = -dz, Q2 = a.z - box.min.z, P3 = dz, Q3 = box.max.z - a.z;
+  for (let e = 0; e < 4; e++) {
+    const pp = e === 0 ? P0 : e === 1 ? P1 : e === 2 ? P2 : P3, qq = e === 0 ? Q0 : e === 1 ? Q1 : e === 2 ? Q2 : Q3;
+    if (Math.abs(pp) < 1e-12) { if (qq < 0) return false; continue; }
+    const r = qq / pp;
+    if (pp < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
+  }
+  return t0 <= t1;
 }
