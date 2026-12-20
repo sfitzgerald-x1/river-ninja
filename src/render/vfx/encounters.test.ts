@@ -32,7 +32,9 @@ it('keeps a full radius fire boundary to the last tick and removes it at expiry'
     axis.setFromMatrixColumn(ring.transform, i);
     expect(axis.length()).toBeCloseTo(2.4); expect(axis.dot(normal)).toBeCloseTo(0);
   }
-  expect(stamps.list.some(s => s.kind === Stamp.Mist)).toBe(true);
+  // Pigment, not a soft glow: no Mist puffs; tongues of brushed fire (Rise) and dry ash (Brush).
+  expect(stamps.list.some(s => s.kind === Stamp.Mist)).toBe(false);
+  expect(stamps.list.some(s => s.kind === Stamp.Rise)).toBe(true);
   expect(stamps.list.length).toBeLessThanOrEqual(115);
 });
 

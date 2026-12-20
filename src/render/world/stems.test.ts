@@ -9,6 +9,8 @@ import { box3 } from '../../core/math';
 import { Sight } from '../ink/sight';
 import type { CharacterView } from '../../core/contract';
 import { Grove } from './grove';
+import { FoliageFade, HORIZON } from './foliageFade';
+import { forestReach } from './range';
 import { stemSurface } from '../../poc/world-art/stemSurface';
 import { scaffoldHeight } from './trees';
 import { bole, SHADOW_LAYER, Stem, StemBatches } from './stems';
@@ -86,7 +88,7 @@ it.each([.06,.09,.125])('keeps a single cane within 1 cm of the entire %s m radi
 });
 
 // Parse the real quantized meshes; only the browser transport and image decode are stubbed.
-async function valleyKit() {
+async function valleyKit(fade?:FoliageFade) {
   const fs=await import('node:'+'fs/promises');
   const bytes=new Uint8Array(await fs.readFile('public/nature/forest.glb'));
   vi.stubGlobal('self',globalThis);
@@ -94,8 +96,22 @@ async function valleyKit() {
   const fetch=globalThis.fetch;
   vi.stubGlobal('fetch',(url:string,init?:RequestInit)=>String(url).endsWith('forest.glb') ?
     Promise.resolve(new Response(bytes)) : fetch(url,init));
-  try { return await readForest(); } finally { vi.unstubAllGlobals(); }
+  try { return await readForest(undefined,undefined,false,fade); } finally { vi.unstubAllGlobals(); }
 }
+
+it('binds both sides of every streamed tree to its own horizon, including shared bark and leaders',async()=>{
+  const fade=new FoliageFade(HORIZON.journey), kit=await valleyKit(fade);
+  for (const [key,parts] of kit.variants) for (const {material} of parts) {
+    const shader = {...T.ShaderLib.lambert, uniforms:{...T.ShaderLib.lambert.uniforms}};
+    material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
+    const evergreen=/^(GiantPine|Pine|CommonTree|TwistedTree)_/.test(key);
+    expect(shader.uniforms.groveFar.value,key).toBe(evergreen ? 285 : forestReach);
+    expect(shader.uniforms.groveSurvey).toBe(fade.survey);
+    expect(shader.fragmentShader).toContain('groveThreshold() > vGroveBand.x');
+    expect(material.transparent).toBe(false);
+  }
+  kit.dispose();
+});
 
 it.each([true,false])('keeps all three seeded silhouettes inside short columns through head height (forked: %s)',forked=>{
   const g=bole(forked), {position,straight}=g.attributes;
