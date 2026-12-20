@@ -66,6 +66,8 @@ export interface FightResult {
   /** EMPRESS-FAIR: low-fire crossings attempted / jumped (a held jump at its edge) / ticked during the crossing */
   fireX: { attempted: number; jumped: number; ticked: number };
   safeAsk: { asked: number; found: number };
+  /** her longest stretch in her move state while she saw him (started nothing, outside a punish window), s */
+  idleMax: number;
   /** burn ticks by the pattern that lit the patch; seconds he stood in fire with no unburnt spot within 4 m (and with her ring lit) */
   burnBy: Record<string, number>;
   noWayOut: number;
@@ -120,6 +122,8 @@ export interface FightOptions {
   /** EMPRESS-FAIR low fire: the bot jumps her ground fire when it must cross it (a held jump; the average bot mistimes 1 in
    *  5) and jumps out of a patch lit under it; default on. false = the old bot (it stops at fire's edge). */
   jumpFire?: boolean;
+  /** the bot closes and cuts when she has started nothing for 3 s (an idle Empress); default on */
+  closeIdle?: boolean;
   /** THE REAL ARENA: a game level (e.g. `buildAscent(seed)` with its spawns cut to her fort's group). Her court, the
    *  player's start (inside its gate) and the rectangle the bot keeps to come from its fort record; the game's gate
    *  controller runs. Absent = the bench court (`empressCourt`). */
@@ -192,7 +196,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     startYaw = Math.atan2(inX, inZ);
   }
   const inKeep = (q: Vec3) => q.x >= keep.x0 && q.x <= keep.x1 && q.z >= keep.z0 && q.z <= keep.z1;
-  const w: Court = court({ heavies: o.heavies ?? true, playerAt: start, playerYaw: startYaw, level: o.arena, gates: !!o.arena });
+  const w: Court = court({ heavies: o.heavies ?? true, playerAt: start, playerYaw: startYaw, level: o.arena, gates: (o as { swing?: boolean }).swing ? 'swing' : !!o.arena });
   const p = w.real as Player;
   const E: EmpressActor = w.empress;
   const fire = fireField(w.sim.physics);
@@ -892,6 +896,21 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       return at(E.pos, []);
     }
     holdCharge = 0;
+    // she has STARTED NOTHING for 3 s (standing in her move state — cornered, nothing she can cast at him this close):
+    // he closes and cuts, as a player would (never into a drawn area; her own two-cut is the answer he risks)
+    if ((o.closeIdle ?? true) && d.act === 'move' && (d.actT ?? 0) >= 3 && E.alive() && Math.abs(E.pos.y - p.pos.y) < 1.2 && !E.effects.length && !E.boltIds().length) {
+      const dI = distXZ(p.pos, E.pos);
+      if (dI < 9) {
+        branch = 'closeIdle';
+        if (dI > 1.9) {
+          const step = { x: p.pos.x + ((E.pos.x - p.pos.x) / dI) * 1.2, y: floorY, z: p.pos.z + ((E.pos.z - p.pos.z) / dI) * 1.2 };
+          if (!drawnArea(step)) return at(E.pos, ['forward', 'sprint']);
+        } else if (n - lastAtk >= 9) {
+          lastAtk = n;
+          return at(E.pos, [], ['attack']);
+        }
+      }
+    }
     // her fire is in the air: no swing now (a swing's recovery would eat the roll) — hold, keep the heavies off
     if (E.boltIds().length > 0 || E.effects.length > 0) {
       const nh = heavies.filter((h) => h.alive()).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
@@ -1112,6 +1131,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     win,
     fireX,
     safeAsk,
+    idleMax: (E.stats as { idleMax?: number }).idleMax ?? 0,
     burnBy,
     noWayOut: noWayOut * DT,
     noWayOutRing: noWayOutRing * DT,

@@ -72,6 +72,9 @@ export const EMPRESS_AI = {
   senseSideR: 3.5,
   /** Sensed unseen this long, her ring answers him at his sensed position whenever her cast is ready. */
   senseRingAfter: 1.0,
+  /** THE IDLE ANSWER: she has started nothing for `after` s while she sees him within `range` m and no cast, dash or hop
+   *  is open to her (cornered, he under her cast minimum) → she goes at him and cuts (her two-cut, its normal tell) */
+  stall: { after: 1.5, range: 6 },
   wake: { range: 22, halfAngleDeg: 60, upDeg: 40, downDeg: 60, eyeHeight: 1.6 }, // dormant: a sentry's cone
   poiseRegenDelay: 3,
   poiseRegen: 12,
@@ -412,7 +415,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { sensedTicks: 0, lostStillMax: 0, senseRings: 0, senseRingHits: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
+  readonly stats = { sensedTicks: 0, lostStillMax: 0, idleMax: 0, idleAnswers: 0, senseRings: 0, senseRingHits: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -2148,6 +2151,8 @@ export class EmpressActor implements BossActor {
     const P = this.perceived;
     const d = distXZ(this.pos, P);
     this.wantYaw = yawToward(this.pos, P);
+    // (a meter) her longest stretch in her move state while she sees him: started nothing (not in a punish window)
+    if (this.seen && this.act === 'move' && this.actT > this.stats.idleMax) this.stats.idleMax = this.actT;
     // SENSED, NOT SEEN (within senseR behind a solid): she comes round to him — no dash out to a band from which the same
     // solid would hide him again (a dash out, a walk in, a dash out: the loop the sense rule alone produced); once she
     // sees him her ordinary loop takes over
@@ -2225,6 +2230,20 @@ export class EmpressActor implements BossActor {
     }
     if (this.grounded && !this.onPillar && this.dashCd <= 0 && this.sinceHop >= EMPRESS.move.hopEvery && this.tryHop(ctx, P)) return;
     if (this.onPillar) return;
+    // THE IDLE ANSWER: nothing above started (no cast this close, no dash out, no hop) and she has stood in her move state
+    // stall.after s with him seen within stall.range m → she goes at him (her ordinary walk) and cuts at her two-cut's
+    // reach, its normal tell; never a cast under her minimum
+    if (this.seen && this.act === 'move' && this.actT >= EMPRESS_AI.stall.after && d <= EMPRESS_AI.stall.range && this.grounded && Math.abs(P.y - this.pos.y) < 1.2) {
+      if (d <= EMPRESS.twoCut.range - 0.2) {
+        if (this.cutCd <= 0 && this.startCut(ctx)) {
+          this.stats.idleAnswers++;
+          return;
+        }
+      } else {
+        this.moveTo(ctx, { x: P.x, y: this.pos.y, z: P.z }, EMPRESS.runSpeed * 0.6, EMPRESS.twoCut.range - 0.4, false);
+        return;
+      }
+    }
     if (d < EMPRESS.move.keepMin || d > EMPRESS.move.keepMax) {
       const goal = this.bandPoint(ctx, P);
       if (goal) this.moveTo(ctx, goal, EMPRESS.runSpeed, 0.5, false);
