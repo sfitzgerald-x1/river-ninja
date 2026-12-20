@@ -31,7 +31,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
@@ -149,7 +149,7 @@ export const PHANTOM_AI = {
 } as const;
 
 /** GameEvents.teleportCancelled reasons this actor emits. */
-export type TeleportCancelReason = 'hit' | 'death' | 'lost' | 'blocked' | 'timeout';
+export type TeleportCancelReason = 'hit' | 'death' | 'lost' | 'blocked' | 'timeout' | 'landing-blocked';
 export type TeleportCancelled = GameEvents['teleportCancelled'];
 function emitTeleportCancelled(ctx: SimContext, e: TeleportCancelled & { reason: TeleportCancelReason }): void {
   ctx.events.emit('teleportCancelled', e);
@@ -2409,6 +2409,9 @@ export class PhantomActor implements EnemyActor {
           const tgt = ply && this.bossEngaged(ctx) ? { ...ply.pos } : target;
           if (f && tgt) {
             if (!this.returnSearch(ctx, f, tgt)) break; // none yet: it waits on (one try a second)
+            // (Sol, #429 r2) its return was planned against THIS target: its knowledge is that target, so the tell's
+            // check and its leap judge the same one (never a stale group sighting)
+            if (ply && tgt !== target) this.know(tgt, ply.vel, ctx.time);
             this.waitingClose = false;
             this.waitFort = null;
           } else {
@@ -2474,6 +2477,19 @@ export class PhantomActor implements EnemyActor {
               this.rewait(ctx, rf, true);
               return;
             }
+          } else if (this.perchReturn) {
+            // (no free kills; Sol, #429 r2) its return mark turns physical only where it still may stand; else the mark is
+            // withdrawn (teleportCancelled) and it goes back to holding — gone, untargetable — never an unmarked restore
+            // (judged AT ITS MARK: a body pushed off its mark — a solid appeared on it — is blocked, never materialized off it)
+            const mark = this.appearAt ?? this.pos;
+            if (distXZ(this.pos, mark) > 0.05 || !this.spotOk(ctx, mark, this.returnPlain ? undefined : this.appearFilter(this.seqFrom!))) {
+              emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason: 'blocked' });
+              this.seq = 'gone';
+              this.presence = 0;
+              this.phaseOut = true;
+              this.backToHold(ctx);
+              return;
+            }
           } else if (!this.spotOk(ctx, this.pos, this.appearFilter(this.seqFrom!))) {
             this.restoreSafely(ctx, 'blocked');
             return;
@@ -2534,10 +2550,11 @@ export class PhantomActor implements EnemyActor {
     let at = this.appearAt!;
     const p = ctx.player;
     const rf = this.returnFort;
-    // (Sol, #429) A TELL OPENS ONLY FOR A STRIKE THAT CAN LAND: the strike itself — the leap's own final landing and the
-    // live strike's test from it (leapLands, the one predicate) — is re-checked at the mark before anything is published;
-    // a gate closed / a body arrived since the search: re-plan, or settle with no warning lit
-    const strikes = (q: Vec3) => this.returnPlain || !target || this.leapLands(ctx, q, target);
+    // THE TELL GATE (the Mechanics Lead's rule, replacing #429 r1's re-plan): at the mark, against his position then, a tell
+    // opens only where the strike's LINE and HEIGHT exist from the leap's own final landing (a solid came between; he
+    // climbed: settled ONCE, no tell, no swing). RANGE lost by his own movement is a dodge: the mark, the full tell, the
+    // swing at the marked ground — as on main. No re-plan.
+    const structure = (q: Vec3) => this.returnPlain || !target || this.leapLineAndHeight(ctx, q, target, this.seqFrom ?? q);
     if (this.returnPlain && !rf) {
       // (no free kills) its plain return to its held spot: still standable, else back to holding (no strike to check)
       if (!this.spotOk(ctx, at)) {
@@ -2546,13 +2563,13 @@ export class PhantomActor implements EnemyActor {
       }
     } else if (rf) {
       // (the door line) its return: revalidated as chosen (inside the court, from the court's side); else it waits again
-      const okR = this.spotOk(ctx, at, this.appearFilter(this.seqFrom!)) && this.inCourt(rf, at) && (!p || distXZ(at, p.pos) >= PHANTOM.appearDistMin - 1e-6) && strikes(at);
+      const okR = this.spotOk(ctx, at, this.appearFilter(this.seqFrom!)) && this.inCourt(rf, at) && (!p || distXZ(at, p.pos) >= PHANTOM.appearDistMin - 1e-6) && structure(at);
       if (!okR) {
         this.rewait(ctx, rf, true);
         return;
       }
       this.returnMarks.push({ pos: { ...at }, markDist: p ? distXZ(at, p.pos) : Infinity, physDist: null, inCourt: this.inCourt(rf, at), cancelled: false });
-    } else if (!this.spotOk(ctx, at, this.appearFilter()) || !strikes(at)) {
+    } else if (!this.spotOk(ctx, at, this.appearFilter())) {
       if (p && target && !takeSearch(ctx, this.id)) {
         // S4: no search allowance this step — stay gone (the reservation is released and retried; maxHold bounds it)
         this.squad?.cancelSlash(this.id);
@@ -2570,6 +2587,13 @@ export class PhantomActor implements EnemyActor {
         return;
       }
       at = again.chosen.pos;
+    }
+    // (the tell gate; the replacement portal is judged like the first) no line or no height at the mark: settled once —
+    // its return back to holding; an ordinary attack restored, its warning never lit ('landing-blocked')
+    if (!rf && !structure(at)) {
+      if (this.perchReturn) this.backToHold(ctx);
+      else this.restoreSafely(ctx, 'landing-blocked');
+      return;
     }
     this.appearAt = { ...at };
     this.lastPortal = { ...at };
@@ -2610,9 +2634,10 @@ export class PhantomActor implements EnemyActor {
     const to = target ? this.finalLanding(ctx, this.pos, target, exclude, this.seqFrom ?? this.pos) : { ...this.pos };
     this.leapTo = to;
     if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
-    // (tops: the one predicate; Sol, #429: at any height) a cut that cannot LAND from the final landing: no swing at him —
-    // the leap ends where it stands, its warning settled as cancelled
-    if (target && !strikeLands(ctx, to, target)) this.noLand = true;
+    // (the tell gate, at launch) no LINE or no HEIGHT from the final landing (he stepped behind a top's edge; a solid came
+    // between): no swing — its warning settled as cancelled. A DISTANCE shortfall (he ran on) swings at the marked ground,
+    // as on main.
+    if (target && !strikeLineAndHeight(ctx, to, target)) this.noLand = true;
   }
   /** THE LEAP's FINAL LANDING from `from` at `target` — the one the real leap takes and every "does a strike exist" probe
    *  judges (the boss reviewer's read: the probes judged the unshortened landing, the leap a shortened one): at the
@@ -2638,10 +2663,17 @@ export class PhantomActor implements EnemyActor {
     return ok ? to : { ...from };
   }
   /** Would a ground leap from `from` at `target` land a cut that LANDS — judged at the leap's own final landing? */
-  private leapLands(ctx: SimContext, from: Vec3, target: Vec3): boolean {
+  private leapLands(ctx: SimContext, from: Vec3, target: Vec3, filterFrom: Vec3 = from): boolean {
     const p = ctx.player;
-    const to = this.finalLanding(ctx, from, target, p ? [this, p] : [this]);
+    const to = this.finalLanding(ctx, from, target, p ? [this, p] : [this], filterFrom);
     return strikeReaches(ctx, to, target, from);
+  }
+  /** THE TELL GATE (the Mechanics Lead's rule): from the leap's own final landing at `target`, the strike's LINE and
+   *  HEIGHT exist (strikeLineAndHeight) — its reach is not asked: range lost by his own movement is a dodge (main's
+   *  whiff), never a cancellation or a re-plan. */
+  private leapLineAndHeight(ctx: SimContext, from: Vec3, target: Vec3, filterFrom: Vec3 = from): boolean {
+    const p = ctx.player;
+    return strikeLineAndHeight(ctx, this.finalLanding(ctx, from, target, p ? [this, p] : [this], filterFrom), target);
   }
   /** (tops) this leap's cut cannot land (startLeap's verdict): no swing at its end. */
   private noLand = false;

@@ -474,6 +474,18 @@ export function strikeLands(ctx: SimContext, feet: Vec3, target: Vec3): boolean 
   return boxInWedge(b, w) && clearPath(ctx, c, b);
 }
 
+/** THE STRIKE's STRUCTURE from `feet` at `target` — its HEIGHT (his feet ≤ APPEAR.strikeUp above) and, where he is
+ *  within the blade's reach, its LINE (the blade's clear path from the chest to his body: the live hit's wall check) —
+ *  WITHOUT its reach. The tell gate (the Mechanics Lead's rule): a tell opens only where line and height exist; RANGE lost
+ *  by his own movement is a dodge (main's whiff) — and beyond the blade's reach distance governs: a solid between a short
+ *  landing and him decides nothing the whiff has not already decided. */
+export function strikeLineAndHeight(ctx: SimContext, feet: Vec3, target: Vec3): boolean {
+  if (target.y - feet.y > APPEAR.strikeUp + 1e-6) return false;
+  if (Math.hypot(target.x - feet.x, target.z - feet.z) > PHANTOM.strikeRadius + R + 1e-6) return true;
+  const c = { x: feet.x, y: feet.y + CHEST, z: feet.z };
+  return clearPath(ctx, c, bodyBox({ pos: target, radius: R, height: H }));
+}
+
 /** 0 above-and-behind, 1 behind, 2 flank, 3 other (occluded in front / above in front). */
 export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): number {
   const bearing = Math.atan2(p.x - perceived.x, p.z - perceived.z);
