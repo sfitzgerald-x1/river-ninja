@@ -283,6 +283,18 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
 });
 
 describe('fire tell: the moment it lights', () => {
+  it('a tell lights at dangerStart exactly, never before (what is drawn lit is what hurts)', () => {
+    const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
+    const warm = (c: T.Color) => {
+      const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+      return k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05;
+    };
+    for (const tell of [{ ...lane(), duration: 0.9, dangerStart: 0.5, hurtHeight: 0.6 }, { ...ring(), duration: 2.3, dangerStart: 0.7, hurtHeight: 0.6 }]) {
+      const at = (time: number) => { const t = new FireTell(), { stamps, batch } = recorder(); t.start(tell as never, flatGround); t.draw(time, 0, camera, batch); return stamps.filter(s => warm(s.color)).length; };
+      expect(at(tell.dangerStart - 0.001)).toBe(0);
+      expect(at(tell.dangerStart)).toBeGreaterThan(10);
+    }
+  });
   it('her lane, whose tell ends the instant it lights (duration = dangerStart), still flares lit for a moment', () => {
     const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
     const warm = (c: T.Color) => {
@@ -295,6 +307,9 @@ describe('fire tell: the moment it lights', () => {
       return stamps;
     };
     expect(at(0.3).filter(s => warm(s.color))).toHaveLength(0); // its warning
+    // Lit at dangerStart EXACTLY (it was clamped to 98 % of duration: lit 10 ms before it could hurt).
+    for (const early of [0.49, 0.499]) expect(at(early).filter(s => warm(s.color)), `at ${early}`).toHaveLength(0);
+    expect(at(0.5).filter(s => warm(s.color)).length).toBeGreaterThan(10);
     expect(at(0.55).filter(s => warm(s.color)).length).toBeGreaterThan(10); // lit, at the moment it hurts
     expect(at(0.75)).toHaveLength(0); // then gone (its fire is the patches')
   });

@@ -205,7 +205,7 @@ export class FireTell {
     }
     this.strokes(a.x * 12.9898 + a.z * 78.233);
     // Its warning phase (the ruled `dangerStart`): the first part of `duration`, before it can hurt.
-    const ds = Math.min(Math.max(0, e.dangerStart ?? 0), e.duration * 0.98);
+    const ds = Math.min(Math.max(0, e.dangerStart ?? 0), e.duration); // lit at dangerStart exactly ("what is drawn lit is what hurts")
     this.armed = e.dangerStart !== undefined; this.warnFor = ds;
     this.hurtHeight = e.hurtHeight !== undefined && e.hurtHeight > 0 ? e.hurtHeight : Infinity;
     // A tell that lights for (almost) no time — her lane hurts at the instant it lights (its tell ends there) — still flares
