@@ -1349,6 +1349,55 @@ describe('motion ink', () => {
 });
 
 describe('player entrance and heavy samurai', () => {
+  describe('a safety return (playerReturned)', () => {
+    const seals = (stamps: T.InstancedMesh) => {
+      const params = stamps.geometry.getAttribute('params'); let n = 0;
+      for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Seal) n++;
+      return n;
+    };
+    const run = (reason: 'water' | 'hazard' | 'unstuck') => {
+      const { bus, vfx, stamps, drops } = harness();
+      const at = v3(0, 0, -6);
+      vfx.update(0, [], 0);
+      bus.emit('playerReturned', { pos: at, reason });
+      at.x = 20; // the swipe stays at the event position
+      vfx.update(0.1, [], 0.1);
+      const m = new T.Matrix4(), params = stamps.geometry.getAttribute('params'), xs: number[] = [];
+      for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); xs.push(Math.round(m.elements[12] * 100) / 100, params.getY(i)); }
+      const one = seals(stamps);
+      vfx.update(0.4, [], 0.5); // past its 0.45 s swipe: only flecks
+      expect(seals(stamps)).toBe(0);
+      vfx.update(0.8, [], 1.3);
+      return { xs, one, left: stamps.count + drops.count };
+    };
+    it('draws one short ink swipe at its position, then clears (water, hazard and unstuck alike)', () => {
+      const water = run('water');
+      expect(water.one).toBe(1); expect(water.left).toBe(0);
+      for (let i = 0; i < water.xs.length; i += 2) if (water.xs[i + 1] === Stamp.Seal || water.xs[i + 1] === Stamp.Rise) expect(Math.abs(water.xs[i])).toBeLessThan(0.6);
+      expect(run('hazard')).toEqual(water); expect(run('unstuck')).toEqual(water);
+    });
+    it('splashes ink where he stood when he was moved, and reuses its pool however often it fires', () => {
+      const { bus, vfx, drops, stamps } = harness();
+      const near = (x: number) => { const m = new T.Matrix4(); let n = 0; for (let i = 0; i < drops.count; i++) { drops.getMatrixAt(i, m); if (Math.abs(m.elements[12] - x) < 1.5) n++; } return n; };
+      const him = runner('idle', 0); him.pos = v3(5, 0, -6);
+      vfx.update(0, [him], 0);
+      bus.emit('playerReturned', { pos: v3(0, 0, -6), reason: 'unstuck' });
+      vfx.update(0.05, [him], 0.05);
+      expect(near(5)).toBeGreaterThan(5);
+      // Returned onto the spot he already stands on: no splash — exactly the drops of the same return with no view of him.
+      const returnDrops = (views: CharacterView[]) => {
+        const h = harness(); h.vfx.update(0, views, 0);
+        h.bus.emit('playerReturned', { pos: v3(0.3, 0, -6), reason: 'water' }); h.vfx.update(0.05, views, 0.05);
+        return h.drops.count;
+      };
+      const here = runner('idle', 0); here.pos = v3(0, 0, -6);
+      expect(returnDrops([here])).toBe(returnDrops([]));
+      const strokes = (vfx as unknown as { strokes: unknown[] }).strokes, size = strokes.length;
+      for (let i = 0; i < 20; i++) { bus.emit('playerReturned', { pos: v3(0, 0, -6), reason: 'hazard' }); vfx.update(0.02, [him], 0.07 + i * 0.02); }
+      expect(strokes.length).toBe(size); // the stroke pool, not new objects
+      expect(seals(stamps)).toBe(1); // one swipe on screen: each return replaces the last
+    });
+  });
   it.each(['start', 'respawn'] as const)('splits a heroic upstroke on %s; no phantom cue, only flecks after the snap', reason => {
     const { bus, vfx, ctx, stamps, drops } = harness();
     const at = v3(0, 0, -6);
