@@ -325,6 +325,11 @@ export interface Fort {
   name: string;
   bounds: Box3; // whole structure
   courtyard: Box3; // boss arena (also covered by a 'fortInterior' zone)
+  /** Where the player counts as INSIDE for the gate controller (src/core/gates.ts): the door and wards close behind him
+   *  only once his centre is in this box. Defaults to `courtyard`. A fort whose boss arena (`courtyard`) is inset from its
+   *  walls sets it to the walls' inner faces, so a player fighting in the band between the arena and the walls is sealed
+   *  in too, without growing the boss's arena. */
+  sealInside?: Box3;
   entrances: Box3[]; // gates, wall-tops, roof gaps the player can get in by
   bossSpawnId: number; // EnemySpawn id of the shogun
   /** Optional door box in the main gate opening. While the shogun is engaged the game's gate controller
