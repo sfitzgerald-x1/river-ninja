@@ -130,32 +130,30 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
   return { cells, decor: diff(dk(off), dk(on)), solids: diff(sk(off), sk(on)), zones: diff(zk(off), zk(on)), grounded };
 }
 
-/** The solids the fortress's openings removed, recorded by the ORIGINAL build (`buildJourney`, every late edit on): the only
- *  deletions the comparison exempts off the edited cells, on both paths (Sol's review of #426: `composeLeg4` clones the
- *  terrain, so a record keyed by it is lost — the ids are passed instead). */
-const removals = new Map<number, Set<number>>();
-function openingRemovals(seed: number): Set<number> {
-  let r = removals.get(seed);
-  if (!r) {
-    const lv = withEdits(true, () => buildJourney(seed));
-    r = new Set((RELIEF_OF.get(lv)?.fortressGround?.openings ?? []).map((o) => o.id));
-    removals.set(seed, r);
-  }
-  return r;
-}
+/** THE FORTRESS GROUND's REMOVALS, from EACH PATH's OWN build record (Sol's round 2 on #426: the composed preview has its own
+ *  record and its own solid ids): every solid it removed — those standing on its edited cells (`clearEditedCells`,
+ *  `info.fortressGround.removed`) and those in the shell's openings (`info.fortressGround.openings`). The comparison exempts
+ *  ONLY these deletions off the edited cells; any other solid missing there fails (the positive / negative test below). */
+type Built = { level: Level; removed: Set<number> };
+const recorded = (info: ReturnType<typeof RELIEF_OF.get> | undefined): Set<number> =>
+  new Set([...(info?.fortressGround?.removed ?? []), ...(info?.fortressGround?.openings ?? [])].map((o) => o.id));
+const PATHS = [
+  ['buildJourney', (s: number): Built => { const level = buildJourney(s); return { level, removed: recorded(RELIEF_OF.get(level)) }; }],
+  ['composeLeg4', (s: number): Built => { const c = composeLeg4(s); return { level: c.level, removed: recorded(c.preview?.info) }; }],
+] as const;
 
 describe('the fortress ground changes no vertex outside its DECLARED footprint (Sol: an overrun the derived mask cannot see)', () => {
+  // (inside it, by intent: the east gate mouth's BLEND RING grades the old ground back from the flat — e.g. (44, 700) stands
+  // 0.21–0.26 m under main's there; Sol's round 2 on #426 accepted it as the declared ring's grading: without the ring the
+  // approach's edge was a 46–51° bank)
   for (const seed of SEEDS)
-    for (const [path, build] of [
-      ['buildJourney', (s: number) => buildJourney(s)],
-      ['composeLeg4', (s: number) => composeLeg4(s).level],
-    ] as const)
+    for (const [path, build] of PATHS)
       it(`${path}, seed ${seed}`, () => {
-        const on = withEdits(true, () => build(seed));
+        const on = withEdits(true, () => build(seed).level);
         // (every other late edit on, the fortress ground's alone off)
         const off = withEdits(true, () => {
           FORTRESS_GROUND_ON.on = false;
-          return build(seed);
+          return build(seed).level;
         });
         const t = on.terrain;
         const fp = fortressFootprint();
@@ -174,17 +172,31 @@ describe('the fortress ground changes no vertex outside its DECLARED footprint (
       }, 2_400_000);
 });
 
+describe("the removal exemption is exactly the recorded set: a solid deleted in G0's opening FAILS unless its id is recorded", () => {
+  it('buildJourney, seed 1', () => {
+    const off = withEdits(false, () => buildJourney(1));
+    const on = withEdits(true, () => PATHS[0][1](1));
+    // (a solid standing in G0's mouth, x 22 … 30, z 674 … 688 — off every edited cell: the ground there is main's)
+    const pick = on.level.solids.find((so) => so.box.max.x >= 22 && so.box.min.x <= 30 && so.box.max.z >= 674 && so.box.min.z <= 688 && off.solids.some((q) => q.id === so.id));
+    expect(pick, "a solid in G0's mouth").toBeDefined();
+    const mutated = { ...on.level, solids: on.level.solids.filter((so) => so !== pick) };
+    const unlisted = outsideDiff(off, mutated, on.removed);
+    expect(unlisted.solids.some((l) => l.includes(`#${pick!.id}`)), `#${pick!.id} deleted, not in the record: caught`).toBe(true);
+    const listed = outsideDiff(off, mutated, new Set([...on.removed, pick!.id]));
+    expect(listed.solids, `#${pick!.id} deleted and recorded: exempt`).toEqual([]);
+    console.log(`EXEMPTION seed 1: recorded ${on.removed.size} (${[...on.removed].map((i) => '#' + i).join(' ')}); #${pick!.id} ${pick!.tag ?? pick!.material} deleted in G0's mouth: unlisted → caught, listed → exempt`);
+  }, 2_400_000);
+});
+
 describe('the late ground edits change nothing outside their own cells', () => {
   for (const seed of SEEDS)
-    for (const [path, build] of [
-      ['buildJourney', (s: number) => buildJourney(s)],
-      ['composeLeg4', (s: number) => composeLeg4(s).level],
-    ] as const)
+    for (const [path, build] of PATHS)
       it(`${path}, seed ${seed}`, () => {
-        const off = withEdits(false, () => build(seed));
-        const on = withEdits(true, () => build(seed));
-        const d = outsideDiff(off, on, openingRemovals(seed));
-        console.log(`LATE EDITS ${path} seed ${seed}: ${d.cells} cells edited; outside them: decor ${d.decor.length}, solids ${d.solids.length}, zones ${d.zones.length}; solids on the edited cells not grounded: ${d.grounded.length}${[...d.decor, ...d.solids, ...d.zones, ...d.grounded].length ? '\n  ' + [...d.grounded, ...d.decor, ...d.solids, ...d.zones].slice(0, 12).join('\n  ') : ''}`);
+        const off = withEdits(false, () => build(seed).level);
+        const onB = withEdits(true, () => build(seed));
+        const on = onB.level;
+        const d = outsideDiff(off, on, onB.removed);
+        console.log(`LATE EDITS ${path} seed ${seed}: ${d.cells} cells edited; the fortress's recorded removals ${onB.removed.size}; outside them: decor ${d.decor.length}, solids ${d.solids.length}, zones ${d.zones.length}; solids on the edited cells not grounded: ${d.grounded.length}${[...d.decor, ...d.solids, ...d.zones, ...d.grounded].length ? '\n  ' + [...d.grounded, ...d.decor, ...d.solids, ...d.zones].slice(0, 12).join('\n  ') : ''}`);
         expect(d.cells, 'the edits ran').toBeGreaterThan(0);
         expect(d.decor, 'decor outside the edited cells').toEqual([]);
         expect(d.solids, 'solids outside the edited cells').toEqual([]);
