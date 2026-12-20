@@ -337,7 +337,7 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       if (d < R.ambushClear) out.push(`squad ${sq.key}: ambusher ${e.id} ${f2(d)} m from its trigger's edge (≥ ${R.ambushClear})`);
       if (chainArc(ch, e.pos.x, e.pos.z).s <= chainArc(ch, at.x, at.z).s) out.push(`squad ${sq.key}: ambusher ${e.id} is not ahead of its trigger on the road`);
       const w = waterWithin(at.x, at.z, e.ambush!.radius + R.ambushWater);
-      if (w < e.ambush!.radius + R.ambushWater) out.push(`squad ${sq.key}: its trigger's edge ${f2(w - e.ambush!.radius)} m from water (≥ ${R.ambushWater}: nobody fights in the ford)`);
+      if (w < e.ambush!.radius + R.ambushWater && !sq.waive?.ford) out.push(`squad ${sq.key}: its trigger's edge ${f2(w - e.ambush!.radius)} m from water (≥ ${R.ambushWater}: nobody fights in the ford)`);
     }
   }
   spans.sort((a, b) => a.s0 - b.s0);
