@@ -14,17 +14,21 @@
 // per occurrence on its first visible frame (decent / camper: 0.25 s ± 0.04 and 20 % missed; skilled: a seeded 0–3
 // frame delay), cleared when the cue ends (botkit Cues). The rolls come from their own seeded stream.
 import type { Action, Actor, InputState } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { distXZ, Rng } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { distXZ, Rng, type Vec3 } from '../../core/math';
 import type { Player } from '../player';
 import { DEPTH } from '../combat/depth';
 import { BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
 import { campLevel, kingSpawn, PLATFORM } from './arena';
 import { ASCENT, ascentCampLevel, ascentSpawns } from './ascent';
+import { fortBenchLevel } from './fortBench';
 import { ROAD, roadAmbushers, roadLevel } from './road';
+import { stealthOf } from '../shared/perception';
 import { isBandit } from './bandit';
-import { isKing, KING_AI, KING_TEST, type BanditKing } from './king';
+import { GroundPlanner, isPartial, PENDING } from './groundPath';
+import { isKing, KING_AI, KING_H, KING_R, KING_TEST, type BanditKing } from './king';
 import { at, setupReal } from './kingkit';
 
 const DT = FIXED_DT;
@@ -47,6 +51,19 @@ export const ORBIT_OPTS = { aimSwipe: true };
 /** s the ARENA 1 runner keeps running before it stops dead. */
 const RUNNER_RUN = 40;
 
+/** s: the longest the back-into-the-court clamp may steer the bot without a break before the bench audit fails the run. */
+export const BENCH_PIN_LIMIT = 10;
+/** s: a FREEZE — the longest idle stretch (IdleMeter) outside a detour before the bench audit fails the fight. */
+export const BENCH_IDLE_LIMIT = 6;
+/** s: the same while one of his detours runs (a 13-waypoint route round the hall takes 6–7 s). */
+export const BENCH_IDLE_DETOUR_LIMIT = 10;
+/** s: an idle stretch this long is SLOW — counted and listed per fight (where, and what he was doing), not a failure. */
+export const BENCH_IDLE_SLOW = 3;
+/** m/s his route distance must close by for him not to be idle; s between its samples. */
+const IDLE_CLOSE = 0.5;
+const IDLE_SAMPLE = 0.5;
+/** m: the drop the back-into-the-court route lets the player's body take (a ledge he walks off, not a cliff). */
+const BACK_IN_DROP = 2.5;
 export type BotKind = 'spam' | 'facing' | 'panic' | 'skilled' | 'decent' | 'camper' | 'runner' | 'kiter' | 'percher' | 'gateroad' | 'orbit';
 
 /** ARENA 1 bench (the open camp): a 4.5 m pillar outside the camp's north opening — too narrow for his feet, nothing to
@@ -59,7 +76,112 @@ const LOOP_FROM = 2;
 /** The GATE-AND-ROAD decent player's ground: open, flat, north of the camp, west of the river. */
 const ROAD_HOME = at(-5, 0, 30);
 
+/** The bench's own searches in one fight (BENCH AUDIT, the lead after the Empress bench kept its POC court box): each
+ *  search the bot asks and how often it returned a usable answer, and the longest stretch the "back into the court"
+ *  clamp held it. A fight where a search never succeeds, or the clamp pins the bot, fails the run (see benchAudit). */
+export interface BenchAudit {
+  /** escape / roll directions asked; answers with ≥ 1 m of clear ground */
+  freestAsked: number;
+  freestRoom: number;
+  /** bait-a-wall searches asked; found */
+  baitAsked: number;
+  baitFound: number;
+  /** s: the longest unbroken stretch the back-into-the-court clamp steered the bot */
+  backInLongest: number;
+  /** s: the King's longest IDLE stretch (IdleMeter) with no detour of his in progress, and with one */
+  kingIdleLongest: number;
+  kingIdleDetour: number;
+  /** times his in-camp no-progress fallback took over */
+  kingDetours: number;
+  /** his SLOW stretches (BENCH_IDLE_SLOW s or more of idle, below the freeze limits): listed, not failed */
+  kingSlow: IdleMeter['slow'];
+  /** his wall stuns: the bot's deliberate bait (it backed toward a wall in the 3 s before) and the rest (self-stuns) */
+  stunsBaited: number;
+  stunsSelf: number;
+}
+
+/**
+ * IDLE, measured by its outcome (the lead after the reviewer's west-wall loop, where every charge into the wall "started
+ * something"): the longest stretch — while he is engaged, the player alive and not Phased, and not the unreachable
+ * hold-and-throw (its cadence is by design) — in which he is neither IN A STRIKE THAT HAD A CLEAR LANE (his head to the
+ * player's chest) at its tell (its tell, swing and recovery are action) nor CLOSING HIS ROUTE DISTANCE to the player (his
+ * own body's ground route, sampled each 0.5 s) by IDLE_CLOSE m per second. A charge into a wall, and its stun, are idle
+ * time. Kept apart: stretches during one of his detours.
+ */
+export class IdleMeter {
+  private run = 0;
+  private runDetour = false;
+  longest = 0;
+  longestDetour = 0;
+  /** stretches of BENCH_IDLE_SLOW s or more: when it began, how long, in a detour, where both stood, what he was in */
+  slow: { t: number; dur: number; detour: boolean; king: Vec3; player: Vec3; doing: string }[] = [];
+  private runStart: { t: number; king: Vec3; player: Vec3; doing: string } | null = null;
+  /** the strike under way had a clear lane at its tell: its tell, swing, recovery are action, not idle */
+  private lanedStrike = false;
+  private planner: GroundPlanner;
+  private sampleAt = 0;
+  private lastLen: number | null = null;
+  constructor(private readonly w: ReturnType<typeof setupReal>, private readonly king: BanditKing) {
+    // its OWN physics world over the same level: the planners' cell caches and per-step budgets are per world, so the
+    // meter never warms or spends what the King's and his henchmen's planners would (a measurement must not move the fight)
+    this.planner = new GroundPlanner(new PhysicsWorld(w.sim.level), KING_R, KING_H, BANDIT_KING.walkMaxDrop, BANDIT_KING.pursuit.wadeDepth);
+    w.sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId === king.id) this.lanedStrike = this.lane();
+    });
+  }
+  private lastP: Vec3 | null = null;
+  /** His own body's ground-route length to `to` (the straight distance when there is no route). */
+  private routeLen(from: Vec3, to: Vec3): number {
+    const r = this.planner.path(from, to, Infinity); // unbudgeted, on its own world: it answers in the step
+    const path = Array.isArray(r) ? r : null;
+    if (!path || !path.length) return distXZ(from, to);
+    let len = distXZ(from, path[0]);
+    for (let i = 1; i < path.length; i++) len += distXZ(path[i - 1], path[i]);
+    return len;
+  }
+  private lane(): boolean {
+    const k = this.king.pos;
+    const p = this.w.player.pos;
+    return this.w.sim.physics.lineOfSight({ x: k.x, y: k.y + KING_H * 0.9, z: k.z }, { x: p.x, y: p.y + 1.1, z: p.z });
+  }
+  /** After each step. */
+  update(): void {
+    const k = this.king;
+    const p = this.w.player;
+    const t = this.w.sim.time;
+    const live = k.alive() && k.bossInfo().engaged && p.alive() && !stealthOf(p).untargetable && !k.cannotReach();
+    const st = k.currentState();
+    // a strike that had a lane, from its tell through its recovery, is action; one without (a charge into a wall, its
+    // stun) is idle time
+    let reset = !live || (st !== 'approach' && st !== 'hold' && this.lanedStrike);
+    if (live && t >= this.sampleAt) {
+      // HIS advance: the route length from where he is now to where the player stood at the last sample, against the
+      // same from where he stood then — so a player who backs away as fast as he comes does not make a chase "idle"
+      if (this.lastLen !== null && this.lastP && this.lastLen - this.routeLen(k.pos, this.lastP) >= IDLE_CLOSE * IDLE_SAMPLE) reset = true;
+      this.lastLen = this.routeLen(k.pos, p.pos);
+      this.lastP = { ...p.pos };
+      this.sampleAt = t + IDLE_SAMPLE;
+    }
+    if (reset) {
+      this.close();
+      return;
+    }
+    if (this.run === 0) this.runStart = { t, king: { ...k.pos }, player: { ...p.pos }, doing: `${st}${k.debugInfo().attack ? `/${k.debugInfo().attack}` : ''}` };
+    this.run += DT;
+    if (k.detouring()) this.runDetour = true;
+  }
+  /** A stretch ends: it is a detour's if one of his detours ran at any time in it (the count that starts one is part of
+   *  it). Also call at the fight's end. */
+  close(): void {
+    if (this.run >= BENCH_IDLE_SLOW && this.runStart) this.slow.push({ ...this.runStart, dur: this.run, detour: this.runDetour });
+    if (this.runDetour) this.longestDetour = Math.max(this.longestDetour, this.run);
+    else this.longest = Math.max(this.longest, this.run);
+    this.run = 0;
+    this.runDetour = false;
+  }
+}
 export interface FightResult {
+  audit: BenchAudit;
   won: boolean;
   died: boolean;
   t: number;
@@ -128,7 +250,7 @@ interface Tell {
 }
 
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
-export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean; legacy?: boolean } = {}): FightResult {
+export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent' | 'fort'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean; legacy?: boolean; /** false: skip the bench audit's assertions (a test that stubs his internals) */ audit?: boolean } = {}): FightResult {
   // ARENA 1: the camp before the open-arena ruling (the leash and its reset) for the same-run old / new rows — only when
   // asked (a caller that set KING_TEST.legacyCamp itself keeps it: review21's pinned fights)
   const prev = KING_TEST.legacyCamp;
@@ -139,15 +261,22 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     KING_TEST.legacyCamp = prev;
   }
 }
-function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean } = {}): FightResult {
+function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent' | 'fort'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean; audit?: boolean } = {}): FightResult {
   const rng = new Rng(0xba7 + seed * 977);
-  const ascent = (opts.camp ?? 'toll') === 'ascent';
+  // 'fort': his REAL arena-1 fort (fortBench.ts), its court where the fixture's is; the bots play it as the ascent camp
+  const fortCamp = opts.camp === 'fort';
+  const ascent = (opts.camp ?? 'toll') === 'ascent' || fortCamp;
   const alone = opts.henchmen === false;
   const deck = ascent ? ASCENT.deck : PLATFORM;
   const start = kind === 'camper' ? at((deck.min.x + deck.max.x) / 2 + rng.range(-0.4, 0.4), deck.top + 0.001, (deck.min.z + deck.max.z) / 2 + rng.range(-0.4, 0.4)) : at(rng.range(-5, 5), 0, rng.range(-10, -7));
   const road = !!opts.ambush;
   const w = road
     ? setupReal(roadAmbushers(opts.ambush!), { x: rng.range(-0.8, 0.8), y: 0, z: ROAD.start.z + rng.range(-1, 1) }, roadLevel(), 0, { check: true })
+    : fortCamp
+    ? (() => {
+        const lv = fortBenchLevel(kind === 'percher' ? [{ ...PERCH_PILLAR, box: { min: { ...PERCH_PILLAR.box.min }, max: { ...PERCH_PILLAR.box.max } } }] : []);
+        return setupReal(alone ? lv.spawns.enemies.filter((e) => e.boss === 'banditKing') : lv.spawns.enemies, start, lv, 0, { henchmen: opts.henchmen ?? true, check: true });
+      })()
     : ascent
     ? setupReal(alone ? [kingSpawn()] : ascentSpawns(), start, ascentCampLevel(kind === 'percher' ? { extraSolids: [{ ...PERCH_PILLAR, box: { min: { ...PERCH_PILLAR.box.min }, max: { ...PERCH_PILLAR.box.max } } }] } : {}), 0, { henchmen: opts.henchmen ?? true, check: true })
     : setupReal([kingSpawn()], start, campLevel(), 0, { henchmen: opts.henchmen ?? true, check: true });
@@ -298,7 +427,42 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
    *  with ≥ 0.1 s to spare; otherwise hold the spacing (decided once, when the bot reacts). */
   const punishGo = new Map<number, boolean>();
   let openLen = 0;
-  const yard = w.sim.level.forts[0]?.courtyard ?? null;
+  // the court is the KING's fort record on the level the fight runs on (never a fixture box, never forts[0] blindly)
+  const kingId = w.sim.actors.find(isKing)?.id;
+  const fortRec = w.sim.level.forts.find((f) => f.bossSpawnId === kingId) ?? w.sim.level.forts[0] ?? null;
+  const yard = fortRec?.courtyard ?? null;
+  /** Outside the court: back in THROUGH the nearest of the fort record's floor-level entrances (a breach, an opening;
+   *  never a gate, which may be shut) by a walking route for the player's body (the ground planner), never straight at
+   *  the court's centre — a wall may stand there (the bench fixture's open sides are not the level's). No entrance on
+   *  record, or no route: the centre, as before. */
+  let backPlan: { path: Vec3[] | null; at: number } | null = null;
+  let backPlanner: GroundPlanner | null = null;
+  const backInYaw = (): number => {
+    const y = yard!;
+    const c = { x: (y.min.x + y.max.x) / 2, z: (y.min.z + y.max.z) / 2 };
+    const centre = Math.atan2(c.x - p.pos.x, c.z - p.pos.z);
+    const gate = fortRec?.gate;
+    const doors = (fortRec?.entrances ?? []).filter((e) => e.min.y <= y.min.y + 0.6 && !(gate && e.max.x > gate.min.x && e.min.x < gate.max.x && e.max.z > gate.min.z && e.min.z < gate.max.z));
+    if (!doors.length) return centre;
+    const mid = (e: (typeof doors)[number]) => at((e.min.x + e.max.x) / 2, y.min.y + 0.5, (e.min.z + e.max.z) / 2);
+    const door = doors.reduce((a, b) => (distXZ(p.pos, mid(a)) <= distXZ(p.pos, mid(b)) ? a : b));
+    const m = mid(door);
+    // the goal: 3 m inside the entrance, toward the court's centre
+    const l = Math.hypot(c.x - m.x, c.z - m.z) || 1;
+    const goal = at(m.x + ((c.x - m.x) / l) * 3, m.y, m.z + ((c.z - m.z) / l) * 3);
+    if (!backPlanner) backPlanner = new GroundPlanner(w.sim.physics, BODY_SIZE.player.radius, BODY_SIZE.player.height, BACK_IN_DROP);
+    if (!backPlan || w.sim.time - backPlan.at >= 1) {
+      const r = backPlanner.path(p.pos, goal, Infinity, w.sim.time);
+      if (r !== PENDING) backPlan = { path: isPartial(r) ? (r.partial.length ? r.partial : null) : Array.isArray(r) ? r : null, at: w.sim.time };
+    }
+    const path = backPlan?.path;
+    if (!path || !path.length) return centre;
+    while (path.length > 1 && distXZ(p.pos, path[0]) < 0.8) path.shift();
+    return Math.atan2(path[0].x - p.pos.x, path[0].z - p.pos.z);
+  };
+  let baitAt = -Infinity;
+  const audit = { freestAsked: 0, freestRoom: 0, baitAsked: 0, baitFound: 0, backInRun: 0, backInLongest: 0 };
+  let backInNow = false;
   /** Clear ground (m, ≤ 4) from the player along yaw: solids and the arena edge end it. */
   const space = (yaw: number): number => {
     let d = 0;
@@ -322,6 +486,8 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
         best = base + o;
       }
     }
+    audit.freestAsked++;
+    if (bestD >= 1) audit.freestRoom++;
     return best;
   };
   /**
@@ -329,12 +495,17 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
    * the player (his charge will end in it) and room to back off first; null when none.
    */
   const baitYaw = (away: number): number | null => {
+    audit.baitAsked++;
     for (const o of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
       const yaw = away + o;
       if (space(yaw) < 1.5) continue;
       const a = { x: p.pos.x, y: p.pos.y + 1.2, z: p.pos.z };
       const hit = w.sim.physics.raycast(a, { x: a.x + Math.sin(yaw) * 8, y: a.y, z: a.z + Math.cos(yaw) * 8 });
-      if (hit && hit.solid && hit.t * 8 >= 2.5) return yaw;
+      if (hit && hit.solid && hit.t * 8 >= 2.5) {
+        audit.baitFound++;
+        baitAt = w.sim.time;
+        return yaw;
+      }
     }
     return null;
   };
@@ -544,7 +715,10 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
       return along(p, -D90, k ?? null, ['forward'], n % 12 === 0 ? ['jump'] : []); // jump onto the climbable face
     }
     // stepped out through the open north (the arena is the courtyard; outside it the King only throws): back in
-    if (kind !== 'gateroad' && yard && p.pos.y > -1 && (p.pos.z > yard.max.z + 0.5 || p.pos.x < yard.min.x - 0.5 || p.pos.z < yard.min.z - 0.5)) return along(p, Math.atan2(-p.pos.x, -p.pos.z), k ?? null);
+    if (kind !== 'gateroad' && yard && p.pos.y > -1 && (p.pos.z > yard.max.z + 0.5 || p.pos.x < yard.min.x - 0.5 || p.pos.z < yard.min.z - 0.5)) {
+      backInNow = true;
+      return along(p, backInYaw(), k ?? null);
+    }
     // just up the bank's face, still on its lip (outside the yard): step IN before anything else — never back off the edge
     if (yard && ascent && p.pos.y > -1 && p.pos.x > yard.max.x + 0.1) return along(p, -D90, k ?? null);
     if (kind === 'camper' && k && p.pos.y > 2 && k.pos.y < 1) {
@@ -729,11 +903,18 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
     return aimed(p, t, []);
   };
   let t = 0;
+  let meter: IdleMeter | null = null;
+  let stunsSeen = 0;
+  let stunsBaited = 0;
+  let stunsSelf = 0;
   for (let i = 0; i < Math.round(maxT / DT) && p.alive(); i++) {
     if (!king) king = (w.sim.actors.find(isKing) as BanditKing | undefined) ?? null;
     if (king && !king.alive()) break;
     if (road && (!living().length || (p.pos.z > ROAD.end && living().every((a) => isBandit(a) && a.isLurking())))) break;
+    backInNow = false;
     const inp = policy();
+    audit.backInRun = backInNow ? audit.backInRun + 1 : 0;
+    audit.backInLongest = Math.max(audit.backInLongest, audit.backInRun);
     // the sword's rhythm counts the attacks (and throws) the bot actually EMITTED — never a candidate it did not select
     if (inp.pressed.attack || inp.pressed.throw) lastAtk = n;
     w.step(inp);
@@ -744,6 +925,14 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
       teeters = king.teeterCount;
     }
     if (king && king.cannotReach()) unreachableTicks++;
+    // IDLE by its outcome (IdleMeter); his wall stuns, the bot's bait apart from the rest
+    if (king && !meter) meter = new IdleMeter(w, king);
+    meter?.update();
+    if (king && king.wallStunCount > stunsSeen) {
+      if (w.sim.time - baitAt <= 3) stunsBaited += king.wallStunCount - stunsSeen;
+      else stunsSelf += king.wallStunCount - stunsSeen;
+      stunsSeen = king.wallStunCount;
+    }
     if (opts.trace && (i % (opts.traceEvery ?? 15) === 0)) {
       const kk = king as BanditKing | null;
       const dn = (Object.keys(inp.down) as Action[]).filter((x) => inp.down[x]).join('+');
@@ -752,6 +941,16 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
     }
     t += DT;
   }
+  const benchAudit: BenchAudit = { freestAsked: audit.freestAsked, freestRoom: audit.freestRoom, baitAsked: audit.baitAsked, baitFound: audit.baitFound, backInLongest: audit.backInLongest * DT, kingIdleLongest: (meter?.close(), meter?.longest ?? 0), kingSlow: meter?.slow ?? [], kingIdleDetour: meter?.longestDetour ?? 0, stunsBaited, stunsSelf, kingDetours: (king as BanditKing | null)?.campDetours ?? 0 };
+  // BENCH AUDIT: a search that never succeeds, or a clamp that pins the bot, means the bot is not playing the level it
+  // runs on — the row would measure the bench, not the fight: fail the run
+  const where = `${kind} seed ${seed} at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`;
+  if (opts.audit !== false && benchAudit.freestAsked >= 20 && !benchAudit.freestRoom) throw new Error(`bench audit: ${where}: ${benchAudit.freestAsked} escape searches, none found 1 m of room`);
+  // (the bait-a-wall search finding no wall is no failure: round the well in the open court there legitimately is none —
+  // counted in audit.baitAsked / baitFound)
+  if (opts.audit !== false && benchAudit.kingIdleLongest > BENCH_IDLE_LIMIT) throw new Error(`bench audit: ${where}: the King was idle ${benchAudit.kingIdleLongest.toFixed(1)} s (no laned strike, no route closed) at an engaged, visible player: a freeze`);
+  if (opts.audit !== false && benchAudit.kingIdleDetour > BENCH_IDLE_DETOUR_LIMIT) throw new Error(`bench audit: ${where}: the King was idle ${benchAudit.kingIdleDetour.toFixed(1)} s through a detour`);
+  if (opts.audit !== false && benchAudit.backInLongest > BENCH_PIN_LIMIT) throw new Error(`bench audit: ${where}: the back-into-the-court clamp held the bot ${benchAudit.backInLongest.toFixed(1)} s without a break`);
   // spacing: strike instants of DIFFERENT owners closer than 0.25 s
   let spacingViolations = 0;
   strikes.sort((a, b) => a.t - b.t);
@@ -765,6 +964,7 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
   for (let a = 1; a < playerHits.length; a++) if (playerHits[a] - playerHits[a - 1] < 0.25 - 1e-6) hitPairs++;
   const kk = king as BanditKing | null;
   return {
+    audit: benchAudit,
     won: road ? !living().length : !!kk && !kk.alive(),
     died: !p.alive(),
     t,
