@@ -139,6 +139,58 @@ describe('EMPRESS-FAIR REACTION: no shape of hers hurts before its dangerStart a
   });
 });
 
+describe('EMPRESS-FAIR two of her patches under a standing player at different times', () => {
+  it("a line's disc, then a fan patch 0.3 s later, both under him: each ticks no earlier than 0.5 s after ITS OWN appearance; no more ticks than the shared 1 s cooldown allows", () => {
+    const r = rig('fan');
+    r.w.run(0.5);
+    const E = r.w.empress as unknown as { ignite(ctx: unknown, p: Vec3, rad: number): number | null; castCd: number };
+    const hold = () => (E.castCd = 99);
+    hold();
+    const n0 = r.hits.length;
+    const t0 = r.w.sim.time;
+    E.ignite(r.w.ctx(), { ...r.w.player.pos }, EMPRESS.line.halfWidth); // a line's disc
+    for (let i = 0; i < 18; i++) {
+      hold();
+      r.w.step(inp({}));
+    }
+    const t1 = r.w.sim.time;
+    E.ignite(r.w.ctx(), { ...r.w.player.pos }, 1.2); // a fan patch, 0.3 s later
+    for (let i = 0; i < 60 * 2.2; i++) {
+      hold();
+      r.w.step(inp({}));
+    }
+    const ticks = r.hits.slice(n0).map((h) => h.t);
+    console.log(`[fair] two patches: first at +0.00 s, second at +${(t1 - t0).toFixed(2)} s; ticks at ${ticks.map((t) => '+' + (t - t0).toFixed(2)).join(', ')} s`);
+    expect(ticks.length).toBeGreaterThanOrEqual(1);
+    expect(ticks[0] - t0, 'no tick before the first patch has been there 0.5 s').toBeGreaterThanOrEqual(EMPRESS_AI.patchGrace - 1e-6);
+    for (let k = 1; k < ticks.length; k++) expect(ticks[k] - ticks[k - 1], 'the shared cooldown').toBeGreaterThanOrEqual(1.0 - 1e-6);
+    expect(ticks.length, 'at most one a second').toBeLessThanOrEqual(Math.floor((r.w.sim.time - t0 - EMPRESS_AI.patchGrace) / 1.0) + 1);
+  });
+  it('the fan patch alone appearing 0.3 s into an older patch\'s warning is not delayed by it, and never ticks before its own 0.5 s', () => {
+    const r = rig('fan');
+    r.w.run(0.5);
+    const E = r.w.empress as unknown as { ignite(ctx: unknown, p: Vec3, rad: number): number | null; castCd: number };
+    E.castCd = 99;
+    const n0 = r.hits.length;
+    // the older patch beside him (not under him), then the fan patch under him
+    E.ignite(r.w.ctx(), { x: r.w.player.pos.x + 2.5, y: r.w.player.pos.y, z: r.w.player.pos.z }, 1.2);
+    for (let i = 0; i < 18; i++) {
+      E.castCd = 99;
+      r.w.step(inp({}));
+    }
+    const t1 = r.w.sim.time;
+    E.ignite(r.w.ctx(), { ...r.w.player.pos }, 1.2);
+    for (let i = 0; i < 60; i++) {
+      E.castCd = 99;
+      r.w.step(inp({}));
+    }
+    const ticks = r.hits.slice(n0).map((h) => h.t);
+    expect(ticks.length).toBeGreaterThanOrEqual(1);
+    expect(ticks[0] - t1).toBeGreaterThanOrEqual(EMPRESS_AI.patchGrace - 1e-6);
+    expect(ticks[0] - t1).toBeLessThan(EMPRESS_AI.patchGrace + 0.05);
+  });
+});
+
 /** Seconds of feet above hurtHeight a held jump gives: the window a jump can carry him over low fire. */
 const TRIES = Array.from({ length: 20 }, (_, k) => 0.06 + (0.14 * k) / 19); // jump pressed this long before contact (s)
 
