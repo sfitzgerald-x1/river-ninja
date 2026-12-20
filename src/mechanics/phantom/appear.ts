@@ -134,36 +134,53 @@ export function leapClear(ctx: SimContext, from: Vec3, to: Vec3, exclude: readon
   if (len / PHANTOM.leapTime > PHANTOM.leapSpeedMax + 1e-6) return false;
   const n = Math.max(2, Math.ceil(len / APPEAR.sweepStep));
   for (let i = 1; i <= n; i++) {
-    const s = rideTerrain(ctx, leapPoint(from, to, i / n));
-    // every sample: body free of solids / terrain / other bodies, and the body never in a kill volume or deep water
-    if (!bodyFree(ctx, s, exclude) || bodyInHazard(ctx, s)) return false;
+    const s = leapPoint(from, to, i / n);
+    // every sample: the leap's body (solids and bodies UNLIFTED, terrain ridden where walkable), never in a hazard
+    if (!leapBodyFree(ctx, s, exclude) || bodyInHazard(ctx, s)) return false;
   }
   return landingOk(ctx, to);
 }
 
-/** The most WALKABLE terrain may rise under a body's footprint corner above its feet (m): the walk slope's rise over the
- *  body's radius (R · tan MAX_WALK_SLOPE_DEG ≈ 0.42 m). */
+/** The most WALKABLE terrain may rise under a body's footprint above its feet (m): the walk slope's rise over the body's
+ *  radius (R · tan MAX_WALK_SLOPE_DEG ≈ 0.42 m). */
 export const TERRAIN_RIDE = R * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 
 /**
- * A leap sample with its body test riding WALKABLE terrain: a body whose feet are on (or just over) a slope stands on it —
- * the box's uphill corners are not "inside" the hill (the slope-landing fix: tested 3 cm over the ground, a landing on
- * ground sloping more than ~4–5° put the corners in the terrain, so no phantom could arrive at, or strike, a player
- * standing on a gentle slope). The box is lifted onto the highest terrain under its footprint when that rises at most
- * TERRAIN_RIDE above the feet AND the terrain under every corner is walkable (within MAX_WALK_SLOPE_DEG); SOLIDS are never
- * ridden (a kerb, a step, a wall still block), terrain rising more than that or steeper than the walk limit (a terrace's
- * step, a bank: a leap skimming its edge) still blocks.
+ * Is a leaping body with its feet at `feet` free? THE ONE RULE both the leap planner (leapClear) and the real leap
+ * (PhantomActor's leap step) use, so the planned landing and the leap's end agree (the slope-landing fix):
+ *  - SOLIDS and other living BODIES are tested against the UNLIFTED body — where the leap really puts it (a kerb, a step,
+ *    a wall, a squadmate block exactly as they would block the real leap) — and solids also against the body standing on
+ *    its terrain support (where physics will rest it);
+ *  - TERRAIN is tested as physics stands a body on it (the support under its centre and corners) but the body may RIDE
+ *    walkable terrain: its support may rise up to TERRAIN_RIDE above the feet where the terrain under every corner is
+ *    within the walk limit (a body landing on a gentle slope stands on it; tested 3 cm over the ground, on more than ~4–5°
+ *    its uphill corners were "inside" the hill and no phantom could arrive at, or strike, a player standing there).
+ *    Terrain rising more than that, or steeper than the walk limit (a terrace's step, a bank), still blocks.
  */
-function rideTerrain(ctx: SimContext, s: Vec3): Vec3 {
-  let top = -Infinity;
+export function leapBodyFree(ctx: SimContext, feet: Vec3, exclude: readonly Actor[], bodies = true): boolean {
+  const b = bodyBox({ pos: { x: feet.x, y: feet.y + 0.03, z: feet.z }, radius: R, height: H - 0.05 });
+  if (ctx.physics.querySolids(b).length) return false;
+  const t = ctx.physics.terrain;
+  const rx = R * 0.9; // (physics' own support footprint: centre + corners at 0.9 of the half-width)
+  let support = t.height(feet.x, feet.z);
+  let walkable = true;
   for (const [ox, oz] of RIDE_CORNERS) {
-    const x = s.x + ox * R, z = s.z + oz * R;
-    // only WALKABLE terrain is ridden: a corner over ground steeper than the walk limit (a terrace's step, a bank) is not
-    if (ctx.physics.terrain.normal(x, z).y < WALK_NORMAL_Y - 1e-9) return s;
-    top = Math.max(top, ctx.physics.terrainHeight(x, z));
+    const x = feet.x + ox * rx, z = feet.z + oz * rx;
+    support = Math.max(support, t.height(x, z));
+    if (t.normal(x, z).y < WALK_NORMAL_Y - 1e-9) walkable = false;
   }
-  const lift = top - s.y;
-  return lift > 0 && lift <= TERRAIN_RIDE + 1e-9 ? { x: s.x, y: top, z: s.z } : s;
+  const under = support - b.min.y;
+  if (under > 1e-6) {
+    if (!(walkable && under <= TERRAIN_RIDE + 1e-9)) return false;
+    // and where physics will stand it — on its terrain support — no solid either
+    const up = { min: { ...b.min, y: b.min.y + under }, max: { ...b.max, y: b.max.y + under } };
+    if (ctx.physics.querySolids(up).length) return false;
+  }
+  if (!bodies) return true;
+  const m = APPEAR.bodyMargin;
+  const grown = { min: { x: b.min.x - m, y: b.min.y, z: b.min.z - m }, max: { x: b.max.x + m, y: b.max.y, z: b.max.z + m } };
+  for (const a of ctx.actors) if (a.alive() && !(a as BodyContact).noBodyContact && !exclude.includes(a) && boxesOverlap(a.bounds(), grown)) return false;
+  return true;
 }
 const RIDE_CORNERS: readonly (readonly [number, number])[] = [
   [1, 1],

@@ -61,6 +61,13 @@ function violations(sim: Sim, player: StubPlayer, perceived: Vec3, p: Vec3): str
     }
     const ride = walkable && top - s.y > 0 && top - s.y <= R * Math.tan(Math.acos(WALK_Y)) + 1e-9 ? top - s.y : 0;
     const b = bodyBox({ pos: { x: s.x, y: s.y + ride + 0.05, z: s.z }, radius: R, height: H - 0.08 });
+    // (the boss reviewer: the allowance is for TERRAIN only — a solid in the RAW, unlifted body is a violation even where the
+    //  ridden box clears it: the real leap sweeps the raw arc)
+    const raw = bodyBox({ pos: { x: s.x, y: s.y + 0.05, z: s.z }, radius: R, height: H - 0.08 });
+    if (phys.querySolids(raw).length) {
+      out.push(`solid in the raw leap at ${(i / 30).toFixed(2)}`);
+      break;
+    }
     if (!phys.isFree(b)) {
       out.push(`leap blocked at ${(i / 30).toFixed(2)}`);
       break;

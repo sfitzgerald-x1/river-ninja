@@ -131,3 +131,81 @@ describe('phantoms can hit a player standing on a slope (the slope-landing fix)'
     expect(seqMoved, 'its recovery timer runs').toBe(true);
   });
 });
+
+// ---- the boss reviewer's read of 10042c5e: the terrain allowance is for TERRAIN only — solids against the UNLIFTED body
+describe('the terrain allowance is for terrain only: solids are tested against the unlifted body (sweep and landing)', () => {
+  const xslope = (deg: number) => (x: number) => x * Math.tan(rad(deg));
+  /** the reviewer's fixture: terrain h = x · tan(deg), a portal pad around (0, ·, 5.5), the target at the origin */
+  const plan = (deg: number, pad: number, kerb: [number, number, number, number, number, number] | null) => {
+    const solids = [solid(box3(-0.7, -0.9, 4.94, 0.7, pad, 6.06))];
+    if (kerb) solids.push(solid(box3(...kerb)));
+    const level = flatLevel(solids, [], xslope(deg));
+    const w = setup([spawn(901, at(0, 0, 9), Math.PI, 'phantom', { groupId: 9 })], at(0, 0.001, -3), level) as B;
+    const ctx = w.ctx();
+    const from = { x: 0, y: pad + 0.001, z: 5.5 };
+    const land = landingFor(ctx, from, { x: 0, y: 0.001, z: 0 });
+    return { ok: leapClear(ctx, from, land, [w.phantoms[0], w.player]), land, ctx };
+  };
+  it('the reviewer’s 12° case: a 9 cm solid kerb under the downhill corner of the planned landing is refused (main refused it)', () => {
+    expect(plan(12, 0.16, [-0.49, -1, 0.83, -0.2, 0.09, 1.28]).ok).toBe(false);
+  });
+  it('the reviewer’s 38° case: a 30 cm kerb (pad 0.25) is refused', () => {
+    const k = 0.3 - 0.2 * Math.tan(rad(38)); // (the kerb's top: 0.30 m over the terrain at its high edge, x = −0.2)
+    expect(plan(38, 0.25, [-0.49, -1, 0.83, -0.2, k, 1.28]).ok).toBe(false);
+  });
+  it('the reviewer’s 35° case: a 20 cm kerb (pad 0.25) is refused', () => {
+    const k = 0.2 - 0.2 * Math.tan(rad(35));
+    expect(plan(35, 0.25, [-0.49, -1, 0.83, -0.2, k, 1.28]).ok).toBe(false);
+  });
+  it('control: the same slopes with no kerb are clear (the terrain allowance itself)', () => {
+    expect(plan(12, 0.16, null).ok).toBe(true);
+  });
+
+  // the matrix: solid kerbs of 0.09 / 0.2 / 0.3 / 0.45 / 0.6 / 1.0 m under each corner on 5° / 12° / 30°: any landing whose
+  // UNLIFTED body touches a solid (or whose sweep does) is refused
+  for (const deg of [5, 12, 30]) for (const hgt of [0.09, 0.2, 0.3, 0.45, 0.6, 1.0]) {
+    it(`${deg}°, a ${hgt} m solid kerb under each corner of the landing: no admitted plan puts the unlifted body in a solid`, () => {
+      for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const cx = sx * 0.33, cz = 1.1 + sz * 0.33;
+        const top = cx * Math.tan(rad(deg)) + hgt;
+        const r = plan(deg, Math.max(0.16, 5.5 * 0 + 0.16), [cx - 0.12, top - 3, cz - 0.12, cx + 0.12, top, cz + 0.12]);
+        if (!r.ok) continue;
+        // admitted: the unlifted landing box (and every sample on the way) is free of solids
+        const raw = { min: { x: r.land.x - 0.35, y: r.land.y + 0.03, z: r.land.z - 0.35 }, max: { x: r.land.x + 0.35, y: r.land.y + 1.7, z: r.land.z + 0.35 } };
+        expect(r.ctx.physics.querySolids(raw).length, `corner (${sx}, ${sz}): admitted with its unlifted body in the kerb`).toBe(0);
+      }
+    });
+  }
+});
+
+describe('the planned landing and the real leap agree', () => {
+  for (const deg of [5, 8, 12, 30]) {
+    it(`${deg}°: the actual leap ends at its planned landing (within a tick’s snap), never stopped short`, () => {
+      const h = plane(deg);
+      const w = setup([spawn(901, at(0, h(0, 6), 6), Math.PI, 'phantom', { groupId: 9 })], at(0, h(0, 0) + 0.01, 0), flatLevel([], [], h)) as B;
+      const ph = w.phantoms[0] as B;
+      w.run(0.2);
+      alertOn(w, ph);
+      // (the planned pose: the landing resting on the terrain as physics stands a body — its support under the centre and
+      //  the corners at 0.9 of the half-width)
+      const support = (q: Vec3) => {
+        const t = w.sim.physics.terrain, r = 0.35 * 0.9;
+        return Math.max(t.height(q.x, q.z), t.height(q.x + r, q.z + r), t.height(q.x + r, q.z - r), t.height(q.x - r, q.z + r), t.height(q.x - r, q.z - r));
+      };
+      let planned: Vec3 | null = null, leaps = 0, worst = 0, stopped = 0, prev = 'none';
+      for (let i = 0; i < 12 * 60 && leaps < 3; i++) {
+        w.step();
+        if (ph.seq === 'leap' && prev !== 'leap') planned = { ...ph.leapTo };
+        if (prev === 'leap' && ph.seq !== 'leap' && planned) {
+          leaps++;
+          if (ph.leapStopped) stopped++;
+          worst = Math.max(worst, Math.hypot(ph.pos.x - planned.x, ph.pos.y - support(planned), ph.pos.z - planned.z));
+        }
+        prev = ph.seq;
+      }
+      expect(leaps, 'leaps made').toBeGreaterThan(0);
+      expect(stopped, 'leaps stopped short of the plan').toBe(0);
+      expect(worst, 'the leap’s end against its plan').toBeLessThanOrEqual(0.05);
+    });
+  }
+});
