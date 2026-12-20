@@ -216,7 +216,15 @@ export class GateController {
         now - (this.phases.get(f.id)?.since ?? now) >= GATE_HOLD_S - 1e-9 ||
         (!this.otherNear(pl, f.gate, GATE_CLEAR_M) && !(f.gate && this.cameraCrosses(f.gate))));
     if (!sole || !pl || !b) {
-      if (state) this.nudges.delete(f.id);
+      // off the line (or not solely his): the active axis and its progress windows end, but the hold ACCUMULATES over
+      // the engagement (cleared only at open / seal / disengage), so stepping on and off the line in spells shorter
+      // than GATE_NUDGE_HOLD_S can't keep it from ever filling (movement battery: the 0.3 s step-back rhythm)
+      if (state) {
+        state.axis = -1;
+        state.failed = 0;
+        state.since = 0;
+        state.last = now;
+      }
       return;
     }
     if (!state) {
