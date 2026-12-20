@@ -14,9 +14,9 @@
 // per occurrence on its first visible frame (decent / camper: 0.25 s ± 0.04 and 20 % missed; skilled: a seeded 0–3
 // frame delay), cleared when the cue ends (botkit Cues). The rolls come from their own seeded stream.
 import type { Action, Actor, InputState } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { distXZ, Rng } from '../../core/math';
+import { distXZ, Rng, type Vec3 } from '../../core/math';
 import type { Player } from '../player';
 import { DEPTH } from '../combat/depth';
 import { BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
@@ -24,6 +24,7 @@ import { campLevel, kingSpawn, PLATFORM } from './arena';
 import { ASCENT, ascentCampLevel, ascentSpawns } from './ascent';
 import { ROAD, roadAmbushers, roadLevel } from './road';
 import { isBandit } from './bandit';
+import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { isKing, KING_AI, KING_TEST, type BanditKing } from './king';
 import { at, setupReal } from './kingkit';
 
@@ -49,6 +50,8 @@ const RUNNER_RUN = 40;
 
 /** s: the longest the back-into-the-court clamp may steer the bot without a break before the bench audit fails the run. */
 export const BENCH_PIN_LIMIT = 10;
+/** m: the drop the back-into-the-court route lets the player's body take (a ledge he walks off, not a cliff). */
+const BACK_IN_DROP = 2.5;
 export type BotKind = 'spam' | 'facing' | 'panic' | 'skilled' | 'decent' | 'camper' | 'runner' | 'kiter' | 'percher' | 'gateroad' | 'orbit';
 
 /** ARENA 1 bench (the open camp): a 4.5 m pillar outside the camp's north opening — too narrow for his feet, nothing to
@@ -316,7 +319,37 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
   let openLen = 0;
   // the court is the KING's fort record on the level the fight runs on (never a fixture box, never forts[0] blindly)
   const kingId = w.sim.actors.find(isKing)?.id;
-  const yard = (w.sim.level.forts.find((f) => f.bossSpawnId === kingId) ?? w.sim.level.forts[0])?.courtyard ?? null;
+  const fortRec = w.sim.level.forts.find((f) => f.bossSpawnId === kingId) ?? w.sim.level.forts[0] ?? null;
+  const yard = fortRec?.courtyard ?? null;
+  /** Outside the court: back in THROUGH the nearest of the fort record's floor-level entrances (a breach, an opening;
+   *  never a gate, which may be shut) by a walking route for the player's body (the ground planner), never straight at
+   *  the court's centre — a wall may stand there (the bench fixture's open sides are not the level's). No entrance on
+   *  record, or no route: the centre, as before. */
+  let backPlan: { path: Vec3[] | null; at: number } | null = null;
+  let backPlanner: GroundPlanner | null = null;
+  const backInYaw = (): number => {
+    const y = yard!;
+    const c = { x: (y.min.x + y.max.x) / 2, z: (y.min.z + y.max.z) / 2 };
+    const centre = Math.atan2(c.x - p.pos.x, c.z - p.pos.z);
+    const gate = fortRec?.gate;
+    const doors = (fortRec?.entrances ?? []).filter((e) => e.min.y <= y.min.y + 0.6 && !(gate && e.max.x > gate.min.x && e.min.x < gate.max.x && e.max.z > gate.min.z && e.min.z < gate.max.z));
+    if (!doors.length) return centre;
+    const mid = (e: (typeof doors)[number]) => at((e.min.x + e.max.x) / 2, y.min.y + 0.5, (e.min.z + e.max.z) / 2);
+    const door = doors.reduce((a, b) => (distXZ(p.pos, mid(a)) <= distXZ(p.pos, mid(b)) ? a : b));
+    const m = mid(door);
+    // the goal: 3 m inside the entrance, toward the court's centre
+    const l = Math.hypot(c.x - m.x, c.z - m.z) || 1;
+    const goal = at(m.x + ((c.x - m.x) / l) * 3, m.y, m.z + ((c.z - m.z) / l) * 3);
+    if (!backPlanner) backPlanner = new GroundPlanner(w.sim.physics, BODY_SIZE.player.radius, BODY_SIZE.player.height, BACK_IN_DROP);
+    if (!backPlan || w.sim.time - backPlan.at >= 1) {
+      const r = backPlanner.path(p.pos, goal, Infinity, w.sim.time);
+      if (r !== PENDING) backPlan = { path: isPartial(r) ? (r.partial.length ? r.partial : null) : Array.isArray(r) ? r : null, at: w.sim.time };
+    }
+    const path = backPlan?.path;
+    if (!path || !path.length) return centre;
+    while (path.length > 1 && distXZ(p.pos, path[0]) < 0.8) path.shift();
+    return Math.atan2(path[0].x - p.pos.x, path[0].z - p.pos.z);
+  };
   const audit = { freestAsked: 0, freestRoom: 0, baitAsked: 0, baitFound: 0, backInRun: 0, backInLongest: 0 };
   let backInNow = false;
   /** Clear ground (m, ≤ 4) from the player along yaw: solids and the arena edge end it. */
@@ -572,7 +605,7 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
     // stepped out through the open north (the arena is the courtyard; outside it the King only throws): back in
     if (kind !== 'gateroad' && yard && p.pos.y > -1 && (p.pos.z > yard.max.z + 0.5 || p.pos.x < yard.min.x - 0.5 || p.pos.z < yard.min.z - 0.5)) {
       backInNow = true;
-      return along(p, Math.atan2(-p.pos.x, -p.pos.z), k ?? null);
+      return along(p, backInYaw(), k ?? null);
     }
     // just up the bank's face, still on its lip (outside the yard): step IN before anything else — never back off the edge
     if (yard && ascent && p.pos.y > -1 && p.pos.x > yard.max.x + 0.1) return along(p, -D90, k ?? null);
