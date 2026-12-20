@@ -49,6 +49,16 @@ describe('the door line\'s push, drawn: ink chevrons under his feet along the in
     expect(draw(g, 1 + 5 / 60 + NUDGE_FADE + 0.01)).toHaveLength(0);
     expect(g.active(1 + 5 / 60 + NUDGE_FADE + 0.01)).toBe(0);
   });
+  it('a nudge stamped a tick ahead of the frame (the game emits after the sim clock advances) shows on that frame', () => {
+    const g = new GateNudge();
+    for (let k = 1; k <= 13; k++) {
+      g.push(nudge({ x: 0, y: 0, z: 1 }), 1 + (k + 1) / 60); // stamped sim.time + stepDt, after sim.step advanced it
+      expect(draw(g, 1 + k / 60).length, `frame ${k}`).toBeGreaterThan(4); // drawn at the committed sim.time
+    }
+    expect(g.active(1 + 13 / 60)).toBe(1);
+    // Far ahead is not a nudge in flight (a bad clock): nothing.
+    const h = new GateNudge(); h.push(nudge({ x: 0, y: 0, z: 1 }), 2); expect(draw(h, 1)).toHaveLength(0);
+  });
   it('draws nothing for a body that is gone or dead, and nothing once cleared', () => {
     const g = new GateNudge(); g.push(nudge({ x: 0, y: 0, z: 1 }), 1);
     expect(draw(g, 1.01, [])).toHaveLength(0);

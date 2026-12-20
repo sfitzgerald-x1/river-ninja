@@ -10,6 +10,11 @@ import { Stamp, type Batch } from './ink';
 export const NUDGE_FADE = 0.2;
 /** Chevrons in the sweep, each two brush arms. */
 export const NUDGE_CHEVRONS = 3;
+/** A nudge may be stamped up to this far ahead of the render clock (s): the game emits it after `sim.step()` has advanced
+ *  the sim clock, so the event clock reads a tick past the frame it is drawn in. Such a nudge has just started. */
+export const NUDGE_LEAD = 2 / 60;
+/** Its age at `time`, with a nudge stamped a little ahead counting as just started (age 0); NaN when far ahead. */
+const ageAt = (time: number, last: number) => { const a = time - last; return a >= 0 ? a : a >= -NUDGE_LEAD - 1e-6 ? 0 : NaN; };
 const ink = new T.Color('#1b1315'), paper = new T.Color('#f2ecdc'), up = new T.Vector3(0, 1, 0);
 
 /** At most two bodies pushed at once (one player; room for a second), fixed slots: no allocation per frame. */
@@ -28,13 +33,13 @@ export class GateNudge {
   }
   clear() { for (const s of this.slots) { s.actor = -1; s.last = -Infinity; } }
   /** How many slots are showing at `time` (tests). */
-  active(time: number) { let n = 0; for (const s of this.slots) if (s.actor >= 0 && time - s.last <= NUDGE_FADE) n++; return n; }
+  active(time: number) { let n = 0; for (const s of this.slots) if (s.actor >= 0 && ageAt(time, s.last) <= NUDGE_FADE) n++; return n; }
 
   /** The sweep under each pushed body's feet: chevrons travelling inward along `dir`, fading after the last nudge. */
   draw(time: number, views: readonly CharacterView[], decals: Batch) {
     for (const s of this.slots) {
-      const age = time - s.last;
-      if (s.actor < 0 || age > NUDGE_FADE || age < -1e-6) continue;
+      const age = ageAt(time, s.last);
+      if (s.actor < 0 || !(age <= NUDGE_FADE)) continue;
       let v: CharacterView | undefined;
       for (const w of views) if (w.id === s.actor) { v = w; break; }
       if (!v || v.hp <= 0) continue;
