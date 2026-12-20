@@ -1,12 +1,15 @@
 // Abilities v2 and the kill rewards, for captures: pages/vfx.html?rewards=<mode>&after=<seconds>
 //  HUD: streak (tier 2, just after a tier-up, a ×1.5 kill) · heal (a finisher's pip brushed in) · spill (the dials ticked)
+//       · hearts4 (the 4-pip start, 7 / 10 kills) · hearts5 (the 10th kill: the 5th pip blooms in, with its line)
+//       · hearts6 (6 pips, 41 / 60) · hearts7 (all seven, the counter gone; a boss bar up beside them)
 //       · charge (Fire held at level 2) · finish (the Finish prompt) · end (the victory screen with the best streak)
+//       · board1 (a first clear: one entry, New best) · boardmid (placing 4th of 8) · boardout (a full board, unplaced)
 //  World: burst1 / burst3 (a plain and a level-3 Fire burst in the open) · wall (level 3 with a wall 2 m east)
 //         · returned (a safety return: wedged at 3 m off, put back on safe ground — the short ink swipe, ink where he stood)
 //         · siphon (a kill's ink drawn into the player)
 // Sets <body data-done> once the frame `after` seconds past the events is on screen.
 import * as T from 'three';
-import type { AbilityView, CharacterView, GameEvents, HudView } from '../../core/contract';
+import type { AbilityView, CharacterView, GameEvents, HudView, RunResult } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { createStage } from '../../core/three';
 import { v3 } from '../../core/math';
@@ -61,6 +64,18 @@ const step = (dt: number) => {
     bus.emit('streak', { count: 5, tier: 1 }); hv.streak = { count: 5, tier: 1, best: 5 }; step(1);
     bus.emit('playerKill', { targetId: 9, weight: 1.5, tier: 2, streak: 6, how: 'hit' });
     bus.emit('streak', { count: 6, tier: 2 }); hv.streak = { count: 6, tier: 2, best: 6 };
+  } else if (mode.startsWith('hearts')) {
+    const n = Number(mode.slice(6)) || 4, at = [0, 10, 25, 60] as const;
+    const kills = n === 4 ? 7 : n === 5 ? 10 : n === 6 ? 41 : 64, next = n < 7 ? at[n - 3] : null;
+    if (n === 5) {
+      bus.emit('maxHealthUp', { maxHp: 4, kills: 9, nextAt: 10, gained: false }); hv.maxHp = 4; hv.hp = 4; step(0.3);
+      bus.emit('playerKill', { targetId: 40, weight: 1, tier: 0, streak: 1, how: 'hit' });
+      bus.emit('maxHealthUp', { maxHp: 5, kills: 10, nextAt: 25, gained: true }); hv.maxHp = 5; hv.hp = 5;
+    } else {
+      bus.emit('maxHealthUp', { maxHp: n, kills, nextAt: next, gained: false }); hv.maxHp = n; hv.hp = n === 4 ? 4 : n - 1;
+    }
+    if (hv.run) hv.run.kills = kills;
+    if (n === 7) hv.boss = { name: 'The Dragon Empress', hp: 70, maxHp: 120, id: 'dragonEmpress' } as HudView['boss'];
   } else if (mode === 'heal') {
     hv.hp = 3; step(0.2); bus.emit('heal', { amount: 1, source: 'finisher' }); hv.hp = 4;
   } else if (mode === 'spill') {
@@ -70,6 +85,21 @@ const step = (dt: number) => {
     hv.affordances = ['fireCharge'];
   } else if (mode === 'finish') {
     hv.affordances = ['attack', 'finish'];
+  } else if (mode.startsWith('board')) {
+    // The local leaderboard on the victory screen (the game's RunView.leaderboard / rank / result).
+    const day = Date.UTC(2026, 11, 20, 12), at = (d: number) => day - d * 86_400_000;
+    const entry = (time: number, kills: number, deaths: number, d: number): RunResult =>
+      ({ time, kills, deaths, bosses: 4, completed: true, at: at(d) });
+    const others = [entry(1302.4, 58, 0, 6), entry(1344.9, 52, 1, 9), entry(1391.0, 61, 0, 2), entry(1455.7, 47, 2, 12),
+      entry(1502.3, 66, 1, 4), entry(1567.8, 39, 3, 15), entry(1611.2, 55, 0, 20), entry(1689.5, 44, 4, 22),
+      entry(1744.0, 50, 2, 25), entry(1802.6, 49, 5, 30)];
+    const mine = mode === 'board1' ? entry(1385.42, 61, 0, 0) : mode === 'boardmid' ? entry(1420.18, 57, 1, 0) : entry(1950.73, 63, 3, 0);
+    let board: RunResult[], rank: number | null;
+    if (mode === 'board1') { board = [mine]; rank = 1; }
+    else if (mode === 'boardmid') { board = [...others.slice(0, 3), mine, ...others.slice(3, 7)]; rank = 4; }
+    else { board = others; rank = null; }
+    hv.run = { state: 'won', time: mine.time, kills: mine.kills, bosses: 4, deaths: mine.deaths, rank, result: mine, leaderboard: board };
+    hv.streak = { count: 0, tier: 0, best: 9 };
   } else if (mode === 'end') {
     hv.run = { state: 'won', time: 1385.42, kills: 61, bosses: 4, rank: null, deaths: 0,
       result: { time: 1385.42, kills: 61, bosses: 4, completed: true, at: 0, deaths: 0 } };

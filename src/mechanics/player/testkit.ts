@@ -43,13 +43,13 @@ export interface Rig {
   events<K extends keyof GameEvents>(k: K): GameEvents[K][];
 }
 
-export function rig(spawn: Vec3, opts: { yaw?: number; combat?: PlayerCombatModule; settle?: number; level?: (l: Level) => void } = {}): Rig {
+export function rig(spawn: Vec3, opts: { yaw?: number; combat?: PlayerCombatModule; settle?: number; level?: (l: Level) => void; maxHp?: number } = {}): Rig {
   const level = makeTestLevel();
   opts.level?.(level);
   const sim = new Sim(level);
   const log: EventLog = [];
   sim.events.onAny((t, p) => log.push([t, p]));
-  const p = createPlayer({ spawn, yaw: opts.yaw ?? 0, combat: opts.combat });
+  const p = createPlayer({ spawn, yaw: opts.yaw ?? 0, combat: opts.combat, ...(opts.maxHp !== undefined ? { maxHp: opts.maxHp } : {}) });
   sim.add(p);
   const step = (s: InputSpec | InputState = {}) => {
     const i = 'cameraYaw' in s ? (s as InputState) : inp(s as InputSpec);

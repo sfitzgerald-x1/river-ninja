@@ -81,7 +81,10 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
       lv.paths = [
         ...(lv.paths ?? []),
         ...LEG2_ROAD.filter((p) => !p.stairs || p.id !== 'spur').map((p) => ({ id: p.id, leg: 2 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
-        ...LEG3_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 3 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
+        // (a route path a leg already draws ITSELF AS EARTH is not drawn twice — the journey coder's gate-path pick: leg 3
+        // draws its own 'thousand-gates' earth bed, centred on the back gate; the layout's route and its grade are unchanged.
+        // Same id AND surface: leg 3's 'stream-bridge' is the bridge's boards, and the route's earth approaches stay)
+        ...LEG3_ROAD.filter((p) => !p.stairs && !lv.paths?.some((q) => q.id === p.id && q.surface === 'earth')).map((p) => ({ id: p.id, leg: 3 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
         ...LEG4_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 4 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
       ];
       // NOTHING SPAWNS BEYOND the closed court (the lead's condition ii): leg 3's squads wait for the Empress's arena
@@ -132,5 +135,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // solid ends at z ≥ −435.5 (the gatehouse roof's back edge; the palisade −434.3, the grate −434.2), 1 m in front of it,
   // and stands to 21.5 … 22.1, above its top. Appended last: no zone id on main moves.
   level.zones.push({ id: Math.max(0, ...level.zones.map((z) => z.id)) + 1, kind: 'killVolume', box: box3(46, -3, -460, 86, 20, -436.5), tag: 'behind the spawn gate' });
+  // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
+  // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
+  if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
   return level;
 }

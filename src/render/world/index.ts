@@ -8,11 +8,13 @@ import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
+import { cemetery, cemeterySolids } from './cemetery';
 import { WalkingPaths } from './paths';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
+import { palaceRim } from './palaceRim';
 import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -176,6 +178,11 @@ export class InkWorldRenderer implements WorldRenderer {
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
+    if(court) {
+      const rim=palaceRim(court,terrain,paths);
+      for(const face of rim.faces) batch(face,f=>f.escarpment(face,terrain));
+      for(const bush of rim.clumps) batch(bush,f=>f.markProp(()=>f.litter(bush.leaves,true)),true);
+    }
     for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
     for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
       batch(patch,f=>{
@@ -190,7 +197,18 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const s of runFaces(walls)) batch(s.box.min,f=>f.runCrest(s));
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const fitted=rockJoints(walls);
-    for (const s of walls) if (!upright(s)&&!villageSolid(s)) {
+    const memorials=cemeterySolids(walls);
+    if(memorials) {
+      const {markers,floor,lamps}=cemetery(memorials,terrain);
+      markers.computeBoundingSphere();
+      const center=markers.boundingSphere!.center;
+      batch(center,f=>f.litter(markers,true));
+      batch(center,f=>f.litter(floor,true),true);
+      lamps.geometry.computeBoundingSphere();
+      this.rubble.push(lamps);
+      this.root.add(lamps);
+    }
+    for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {
       batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);
@@ -247,7 +265,9 @@ export class InkWorldRenderer implements WorldRenderer {
     // Share the exact placement pass between the rice mesh and fallback grass.
     const crop=plantRice(level,plots);
     const planted=court?{...level,decor:level.decor.filter(d=>d.kind!=='grass'||d.tag||!paved(d.pos))}:level;
-    this.grove = new Grove(planted, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
+    // The three dedicated trees already include their exact trunk columns.
+    const forest=memorials?{...planted,solids:planted.solids.filter(s=>!memorials.has(s))}:planted;
+    this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
     // All planted trunks have root paint. The two ancient cherries already
     // have longer strokes from Forms.cherry; don't double-paint their soil.
     for(const stem of this.grove.stems) if(stem.collidable && !stem.bamboo &&

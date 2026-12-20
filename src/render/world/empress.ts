@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Panels } from './palace';
+import { galleryTiles } from './castle';
 
 /** One worn, coiled dragon pursuing the pearl. Draw the cutting pattern once;
  * the floor shader supplies the stone grain, mortar, light and contact wash.
@@ -106,6 +107,6 @@ export function lanternTower(w:number,h:number,d:number) {
     const x=w/2-a,z=d/2-a,u=w/2-b,v=d/2-b;
     plate(-x,-z,x,-v,c);plate(-x,v,x,z,c);plate(-x,-v,-u,v,c);plate(u,-v,x,v,c);
   }
-  plate(.26-w/2,.26-d/2,w/2-.26,d/2-.26,'#9b948a');
+  galleryTiles(m,w-.52,d-.52,h);
   return {stone:m.geometry(),screen:paper.geometry()};
 }

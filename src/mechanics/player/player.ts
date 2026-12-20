@@ -30,7 +30,9 @@ export const HEALTH_RULES = {
 
 /** On release from a spawn-in, an overlapping body moves the player up to this far (m) to the nearest free spot. */
 /** createPlayer's options: the shared PlayerOptions plus `autoRespawn` (default true). */
-export type PlayerOptionsEx = PlayerOptions & { autoRespawn?: boolean };
+/** `maxHp` (default `PLAYER.maxHp`): the starting maximum health in pips — the game passes `PLAYER.hearts.start` (kill-earned
+ *  heart pips); later `GameEvents.maxHealthUp` sets it (see `onMaxHealthUp`). */
+export type PlayerOptionsEx = PlayerOptions & { autoRespawn?: boolean; maxHp?: number };
 const SPAWN_CLEAR_RADIUS = 1.5;
 
 /** Combat overrides that replace only the UPPER body's pose (the motor still drives the legs): the view also
@@ -57,6 +59,9 @@ export class Player implements PlayerActor {
   private phased = false;
   /** Directive in force for THIS step (view / receiveHit); FREE while hurt / dead, after respawn and from a dodge start. */
   private directive: MotorDirective = FREE;
+  /** The `gateNudge` axis received since the last update (the gate controller steps after the Sim): handed to the
+   *  motor for exactly one step, so the floor ends the step the events stop. */
+  private nudgeNext: { x: number; z: number } | null = null;
   private perfectSerial = -1;
   private hidden = false;
   /** Seconds a thicket still gives the position away after an attack, a throw or a hit (STEALTH.thicketRevealTime). */
@@ -118,6 +123,7 @@ export class Player implements PlayerActor {
     };
     this.respawnPoint = { ...opts.spawn };
     this.combat = opts.combat ?? noCombat();
+    if (opts.maxHp !== undefined) this.health.max = this.health.hp = Math.max(1, Math.floor(opts.maxHp));
   }
 
   /**
@@ -404,6 +410,26 @@ export class Player implements PlayerActor {
     if (this.spawnBus === events) return;
     this.spawnBus = events;
     events.on('playerSpawn', (e) => this.onSpawn(e));
+    // the door-line rule (the captain's GateController): addressed to him, for the next step only
+    events.on('gateNudge', (e) => {
+      if (e.actorId === this.id) this.nudgeNext = { x: e.dir.x, z: e.dir.z };
+    });
+    events.on('maxHealthUp', (e) => this.onMaxHealthUp(e));
+  }
+
+  /**
+   * KILL-EARNED HEART PIPS (GameEvents.maxHealthUp, emitted by the game): the event's `maxHp` is the truth (a reload may
+   * lower it) — the maximum becomes it and HP is clamped to it. `gained: true` (a kill threshold) also heals the new pip
+   * (HP + 1, never above the new max) — a DEAD player ignores that heal. `gained: false` (after a start / resume / restore)
+   * sets the maximum only: a resume fills him as it always has, never twice. Emits nothing: the game's event is what the
+   * HUD draws (`heal`'s source union has no 'heart' — see the report).
+   */
+  private onMaxHealthUp(e: GameEvents['maxHealthUp']): void {
+    if (!(e.maxHp >= 1)) return;
+    const h = this.health;
+    h.max = Math.floor(e.maxHp);
+    if (e.gained && this.alive()) h.hp += 1;
+    h.hp = Math.min(h.hp, h.max);
   }
 
   private onSpawn(e: GameEvents['playerSpawn']): void {
@@ -476,6 +502,9 @@ export class Player implements PlayerActor {
     this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
     this.bindEvents(ctx.events); // (fallback: idempotent — the game binds right after sim.add)
     this.lastPhysics = ctx.physics;
+    const nudge = this.nudgeNext;
+    this.nudgeNext = null;
+    m.gateNudge = null;
     if (this.pendingAnchorReset) this.resetHazardReturnAnchors();
     if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
       // an instant spawn: place and carry on this very step, nothing locked
@@ -529,8 +558,12 @@ export class Player implements PlayerActor {
     this.berserk = !!d.berserk;
     this.phased = !!d.phased;
     this.vanish = !!(d as { vanish?: boolean }).vanish && !(d as { phaseStep?: unknown }).phaseStep && !d.snapTo;
-    // 3. motor
+    // 3. motor (a dead player is exempt from the door-line nudge: the dead branch above returned)
+    m.gateNudge = nudge && this.alive() ? nudge : null;
+    const before = { ...m.pos };
     const res = m.step(ctx, ctx.input, d);
+    if (m.gateNudge && this.alive()) m.nudgeDisplace(ctx, before);
+    m.gateNudge = null;
     if (cancelled) m.snapResult = 'blocked';
     // v4.3: combat commits a move's cost and effects once the motor has answered (snapResult for this step's phaseStep /
     // snapTo) — in this same step, BEFORE anything the Player derives from combat for it (the ability flags below,
