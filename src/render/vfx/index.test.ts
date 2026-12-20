@@ -3012,6 +3012,26 @@ describe('the two-stage Shogun’s tells', () => {
 });
 
 describe('the Hollow Ronin’s marked cuts', () => {
+  it('draws a numeral chip only where the camera sees its floor mark: none floating on a wall or platform side in front', () => {
+    // Flat ground; the camera 10 m south of the mark, 2 m up, looking at it. A 4 m wall stands between them (or not).
+    const run = (wall: boolean) => {
+      const { vfx, bus, camera } = harness();
+      const terrain = terrainFromFn(-16, -16, 0.5, 65, 65, () => 0);
+      const solids = wall ? [{ id: 1, box: { min: { x: -4, y: 0, z: 4 }, max: { x: 4, y: 4, z: 5 } }, material: 'wood' } as Solid] : [];
+      const level = { backdrop: {}, terrain, solids, zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+      vfx.setPhysics(new PhysicsWorld(level));
+      camera.position.set(0, 2, 10); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+      vfx.update(1 / 60, [], 0.9);
+      bus.emit('groundTell', { ownerId: 7, kind: 'cutWedge', a: v3(0, 0, 0), radius: 2.6, duration: 0.6, startTime: 1, yaw: Math.PI, halfAngleDeg: 60, portalId: 0, index: 2 });
+      vfx.update(1 / 60, [], 1.3);
+      let bars = 0;
+      const c = new Proxy({}, { get: (_t, k) => (k === 'stroke' ? () => { bars++; } : String(k).startsWith('create') ? () => ({ addColorStop() {} }) : () => {}), set: () => true }) as unknown as CanvasRenderingContext2D;
+      vfx.drawScreen(c, 1280, 720, 1.3, () => ({ x: 640, y: 360, visible: true }));
+      return bars;
+    };
+    expect(run(false)).toBe(2); // in plain sight: 二
+    expect(run(true)).toBe(0); // behind the wall: no chip on the wall's face
+  });
   const R = 2.6, HALF = 60;
   const cut = (ownerId: number, x: number, o: { index?: number; portalId?: number; startTime?: number; yaw?: number } = {}) => ({
     ownerId, kind: 'cutWedge' as const, a: v3(x, 0, 0), radius: R, halfAngleDeg: HALF, yaw: o.yaw ?? 0, duration: 0.6,
