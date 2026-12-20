@@ -59,7 +59,9 @@ export const FOREST_LOOP = {
 
 /** THE FOREST WALLS' footprint (the world coder's `FOREST_WALL` in src/world/ascent/forestWalls.ts, the lead's ruling (a)):
  *  on the palisade's z, W1 from x0 to the palisade's west end, W2 + W3 from its east end to x1, each h above the highest
- *  ground under it. Kept here so the palisade can count their tops before they are built. */
+ *  ground under it. Kept here so the palisade can count their tops before they are built.
+ *  `h` is THE REACH THE PALISADE COVERS (the walls as first ruled, 5.5 m), not the walls' built height: the walls stand
+ *  7.0 m (the lead's ruling (b)) and a 7 m single plain wall is no standing place, so the palisade stays at 80.5. */
 export const FOREST_WALL = { h: 5.5, z0: 613.51, z1: 614.11, x0: -44.5, x1: 13.0 } as const;
 
 /** THE LOOP's LINE: the terrain coder's `LEG4_ROAD_LOOP` (graded late; `LEG4_ROAD_LOOPED` is the snow road with it). */

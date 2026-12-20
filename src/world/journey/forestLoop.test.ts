@@ -267,7 +267,14 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
         return g + FOREST_WALL.h;
       };
       const footprint = [wTop(FOREST_WALL.x0, P.box.min.x), wTop(P.box.max.x, FOREST_WALL.x1)];
-      const built = L.solids.filter((s) => !pal.includes(s) && s.box.max.z > FOREST_WALL.z0 - 0.05 && s.box.min.z < FOREST_WALL.z1 + 0.05 && s.box.max.x > FOREST_WALL.x0 && s.box.min.x < FOREST_WALL.x1).map((s) => s.box.max.y);
+      // (a wall standing ≥ 7.0 m over its own ground is no standing place: no input class and no deliberate climb tops a
+      // single plain 7 m wall — the movement coder's wallHeight table, the lead's ruling (b); the palisade stays at 80.5)
+      const overGround = (s: { box: { min: { x: number; z: number }; max: { x: number; y: number; z: number } } }) => {
+        let g = -Infinity;
+        for (let x = s.box.min.x; x <= s.box.max.x + 1e-9; x += 0.25) for (let z = s.box.min.z; z <= s.box.max.z + 1e-9; z += 0.15) g = Math.max(g, hf.height(x, z));
+        return s.box.max.y - g;
+      };
+      const built = L.solids.filter((s) => !pal.includes(s) && s.box.max.z > FOREST_WALL.z0 - 0.05 && s.box.min.z < FOREST_WALL.z1 + 0.05 && s.box.max.x > FOREST_WALL.x0 && s.box.min.x < FOREST_WALL.x1 && overGround(s) < 7.0 - 0.05).map((s) => s.box.max.y);
       const stand = Math.max(gMax, ...footprint, ...built);
       expect(P.top).toBeGreaterThanOrEqual(stand + KIT_LIP + 1.5 - 0.01);
       for (const s of pal)

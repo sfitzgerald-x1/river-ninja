@@ -1,16 +1,21 @@
 // THE FOREST WALLS on the real `buildJourney` (forestWalls.ts; the lead's accepted proposal and rulings): W1 along the loop's
-// inside and W2 + W3 across its mouth, on the palisade's line, butting its end faces; 2.8 m over the ground under them; their
+// inside and W2 + W3 across its mouth, on the palisade's line, butting its end faces; 7.0 m over the ground under them (the
+// lead's ruling (b): an old ruined terrace rampart nobody crosses); their
 // solids appended after the palisade's (one late structure right after the loop's); every hide ≥ 4 m off, no wall in a fight
 // square or a trigger disc, no 0.5–1.4 m gap to anything over 1.2 m, nothing over 1.2 m opposite W1's west end within 3.5 m
-// (no slot), the canes cleared within 0.8 m; the palisade's top ≥ 8.2 m over every wall top (the lead's ruling (a), the
-// journey coder's raise); a real body never stuck along both sides of each wall and round its ends; and THE SKIPS (the
-// player's walking planner, each trigger disc solid): F4 + F5 across the loop ≥ 50 m (was 8.7–9.7 of 80 m of road), F3 + F4 +
-// F5 across the mouth ≥ 30 m (was 7.2 of 98 m). Seed 1 by default; seeds 1–3 in the long form (`JOURNEY_LONG=1`).
+// (no slot), the canes cleared within 0.8 m, NOTHING CLIMBABLE WITHIN 3.5 m (no rock or solid whose top is within 6.6 m of
+// a wall's top, no walkable ground within 6.5 m of it: 7 m is closed only for a single plain wall); the palisade still
+// ≥ 6.6 m over every wall top (it stays at 80.5); a real body never stuck along both sides and round the ends; THE REAL
+// PLAYER (forestWalls.climbkit: the movement coder's input classes — W + sprint; Space at 0.30 / 0.40 / 0.50 s held and
+// tapped from 1.5–8 m, square on and at ±30°; every deliberate-climb trick of its kickkit) never over, onto or hanging from
+// a wall at the three skip crossings, calibrated on kickkit's flat wall (the same runner crosses 5.5 m and tops 6.5 m);
+// and THE WALK-ROUND FLOORS (the planner, each trigger disc solid): F4 + F5 ≥ 50 m (was 8.7–9.7 of 80 m of road), F3 + F4 +
+// F5 ≥ 30 m (was 7.2 of 98). Seed 1 by default (the grid reduced); seeds 1–3 with the full grid from both sides, and the
+// journey coder's 12 CI seeds built, in the long form (`JOURNEY_LONG=1`).
 import { describe, expect, it } from 'vitest';
-import { BODY_SIZE, FIXED_DT, type Level, type Solid } from '../../core/contract';
-import { emptyInput } from '../../core/input';
-import { Sim } from '../../core/sim';
-import { createPlayer } from '../../mechanics/player';
+import { BODY_SIZE, type Level, type Solid } from '../../core/contract';
+import { flatLevel, singleWall, TRICKS } from '../../mechanics/player/kickkit';
+import { attempt, spaceScripts, succeeded, type Face, type Script } from './forestWalls.climbkit';
 import type { Box3, Vec3 } from '../../core/math';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -44,37 +49,28 @@ function skip(L: Level, discs: { at: { x: number; z: number }; radius: number }[
   throw new Error(`planner: ${isPartial(r) ? 'a limit (partial)' : r}`);
 }
 
-/** THE REAL PLAYER on a skip route: spawned at `a` facing `b`, W held with sprint (and, `jump`, Space pressed every 0.4 s —
- *  untimed), 10 s. Returns whether he CROSSED a wall (his side of a wall's line flipped while inside its x span), where he
- *  ended, and when (s) he first came within 2.5 m of `b` (Infinity: never). */
-function sprintRun(L: Level, walls: Solid[], a: [number, number], b: [number, number], jump: boolean): { crossed: string[]; end: Vec3; arrive: number } {
-  const sim = new Sim(L);
-  const p = createPlayer({ spawn: { x: a[0], y: sim.physics.groundHeight(a[0], a[1]).y, z: a[1] }, yaw: 0 });
-  sim.add(p);
-  const m = (p as unknown as { motor: { pos: Vec3; vel?: Vec3 } }).motor;
-  const yaw = Math.atan2(b[0] - a[0], b[1] - a[1]);
-  for (let k = 0; k < 3; k++) sim.step(emptyInput(), FIXED_DT);
-  const side = (w: Solid) => Math.sign(m.pos.z - (w.box.min.z + w.box.max.z) / 2);
-  const inSpan = (w: Solid) => m.pos.x > w.box.min.x && m.pos.x < w.box.max.x;
-  const last = walls.map((w) => side(w));
-  const crossed: string[] = [];
-  let arrive = Infinity;
-  for (let k = 0; k < 600; k++) {
-    const i = emptyInput();
-    i.move = { x: 0, y: 1 };
-    i.cameraYaw = yaw;
-    const d = i.down as Record<string, boolean>, pr = i.pressed as Record<string, boolean>;
-    d.sprint = true;
-    if (jump && k % 24 === 12) { d.jump = true; pr.jump = true; }
-    sim.step(i, FIXED_DT);
-    walls.forEach((w, n) => {
-      const sd = side(w);
-      if (inSpan(w) && sd !== last[n] && sd !== 0) crossed.push(`over #${w.id} at (${m.pos.x.toFixed(1)}, ${m.pos.y.toFixed(1)}, ${m.pos.z.toFixed(1)}) t ${(k * FIXED_DT).toFixed(1)} s`);
-      if (sd !== 0) last[n] = sd;
-    });
-    if (arrive === Infinity && Math.hypot(m.pos.x - b[0], m.pos.z - b[1]) < 2.5) arrive = k * FIXED_DT;
+/** the three skip crossings: [name, wall index (0 = W1, 1 = W2 + W3), x on the face] */
+const CROSSINGS = [['F4 + F5', 0, -19.6], ['F3–F5 (the mouth)', 1, -0.5], ["F2's bend → north road", 1, 7.5]] as const;
+
+/** Every attempt at `f` with the input classes; returns the successes. */
+function attack(L: Level, f: Face, full: boolean): { n: number; hits: string[] } {
+  const hf = new Heightfield(L.terrain);
+  const lv = (l: Level) => Object.assign(l, L);
+  const g = (x: number, z: number) => hf.height(x, z);
+  const hits: string[] = [];
+  let n = 0;
+  const scripts: Script[] = [{ kind: 'run' }, ...spaceScripts()];
+  for (const d of full ? [1.5, 3, 5, 8] : [3, 5]) for (const ang of full ? [0, 30, -30] : [0]) for (const s of scripts) {
+    n++;
+    const r = attempt(lv, g, f, d, ang, s);
+    if (succeeded(r)) hits.push(`${JSON.stringify(s)} d ${d} ${ang}° → ${r.over ? 'over' : r.onTop ? 'on top' : 'hanging'}`);
   }
-  return { crossed, end: { ...m.pos }, arrive };
+  for (const t of TRICKS.filter((t) => t.angle !== 60 && (full || t.angle === 0))) for (const sgn of t.angle ? [1, -1] : [1]) {
+    n++;
+    const r = attempt(lv, g, f, 9, sgn * t.angle, { kind: 'trick', t });
+    if (succeeded(r)) hits.push(`trick ${JSON.stringify(t)} → ${r.over ? 'over' : r.onTop ? 'on top' : 'hanging'}`);
+  }
+  return { n, hits };
 }
 
 describe('the forest walls', () => {
@@ -93,7 +89,7 @@ describe('the forest walls', () => {
       const mm = (v: number[]) => v.map((x) => Math.round(x * 1000) / 1000);
       for (const w of walls) expect(mm([w.box.min.z, w.box.max.z])).toEqual(mm([pb.z0, pb.z1]));
       expect(mm([w1.box.min.x, w1.box.max.x, w23.box.min.x, w23.box.max.x])).toEqual(mm([FOREST_WALL.x0, pb.x0, pb.x1, FOREST_WALL.x1]));
-      // 2.8 m over the highest ground under each; their ids one block after the palisade's (a late structure: nothing moved)
+      // FOREST_WALL.h (7.0) over the highest ground under each; their ids one block after the palisade's (a late structure: nothing moved)
       for (const w of walls) {
         let hi = -Infinity;
         for (let x = w.box.min.x; x <= w.box.max.x; x += 0.25) for (let z = w.box.min.z; z <= w.box.max.z; z += 0.15) hi = Math.max(hi, hf.height(x, z));
@@ -102,8 +98,20 @@ describe('the forest walls', () => {
       }
       expect(Math.min(...walls.map((w) => w.id))).toBeGreaterThan(Math.max(...pal.map((p) => p.id)));
       expect(lateBlockProblems(L, walls)).toEqual([]);
-      // THE PALISADE OUT OF REACH (ruling (a)): its top ≥ 8.2 m (Phase's lip 6.7 + 1.5) over every wall top that butts it
-      for (const w of walls) expect(pb.top - w.box.max.y, `palisade top ${pb.top} over wall #${w.id} top ${w.box.max.y}`).toBeGreaterThanOrEqual(8.2 - 1e-6);
+      // THE PALISADE stays at 80.5 (ruling (b)): still ≥ 6.6 m over every wall top — a 7 m top nobody reaches is no standing place
+      for (const w of walls) expect(pb.top - w.box.max.y, `palisade top ${pb.top} over wall #${w.id} top ${w.box.max.y}`).toBeGreaterThanOrEqual(6.6);
+      // NOTHING CLIMBABLE WITHIN 3.5 m: no solid (a rock, a trunk) whose top is within 6.6 m of the wall's top, no walkable
+      // ground within 6.5 m of it (7 m is closed only for a SINGLE plain wall)
+      for (const w of walls) {
+        const top = w.box.max.y;
+        expect(L.solids.filter((q) => q.id !== w.id && !pal.includes(q) && gapXZ(box3(w.box.min.x - 3.5, 0, w.box.min.z - 3.5, w.box.max.x + 3.5, 0, w.box.max.z + 3.5), q.box) < 0 && q.box.max.y > top - 6.6).map((q) => `${q.tag}#${q.id} top ${q.box.max.y}`), `climbable beside wall #${w.id}`).toEqual([]);
+        let hi = -Infinity;
+        for (let x = w.box.min.x - 3.5; x <= w.box.max.x + 3.5; x += 0.25) for (let z = w.box.min.z - 3.5; z <= w.box.max.z + 3.5; z += 0.25) {
+          if (x > w.box.min.x && x < w.box.max.x && z > w.box.min.z && z < w.box.max.z) continue;
+          if (hf.normal(x, z).y >= Math.cos((50 * Math.PI) / 180)) hi = Math.max(hi, hf.height(x, z));
+        }
+        expect(top - hi, `walkable ground within 3.5 m of wall #${w.id}`).toBeGreaterThanOrEqual(6.5);
+      }
       // clear of every hide (≥ 4 m), fight square and trigger disc
       const squads = [...leg4.squads, ...loop.squads].filter((s) => /^F[1-5]$/.test(s.key));
       const fights = [...(leg4.checks.fights ?? []), ...(loop.checks.fights ?? [])].filter((f) => /^F[1-5]$/.test(f.key));
@@ -137,16 +145,60 @@ describe('the forest walls', () => {
       const across = skip(L, discs, [-19.1, 609.3], [-20, 619.1]);
       const mouth = skip(L, discs, [2, 610.8], [-4, 617.6]);
       console.log(`FOREST WALLS seed ${seed}: skips — F4 + F5 ${across.toFixed(1)} m (was 8.7–9.7 of 80), F3 + F4 + F5 ${mouth.toFixed(1)} m (was 7.2 of 98); palisade top ${pb.top}`);
-      // THE REAL PLAYER at a sprint (W + sprint; and with an untimed jump): never over a wall; where he ends, when he arrives
-      for (const [name, a, b, walk] of [['F4 + F5', [-19.1, 609.3], [-20, 619.1], across], ['F3–F5 (mouth)', [2, 610.8], [-4, 617.6], mouth], ["F2's bend → north road", [10, 607.5], [0, 633], Infinity]] as const) {
-        for (const jump of [false, true]) {
-          const r = sprintRun(L, walls, a as [number, number], b as [number, number], jump);
-          console.log(`FOREST WALLS seed ${seed}: ${name}, W + sprint${jump ? ' + untimed jump' : ''}: crossed ${r.crossed.length ? r.crossed.join(' | ') : 'no'}; ends (${r.end.x.toFixed(1)}, ${r.end.y.toFixed(1)}, ${r.end.z.toFixed(1)}); arrives ${Number.isFinite(r.arrive) ? r.arrive.toFixed(1) + ' s' : 'no'} (the walk: ${Number.isFinite(walk) ? walk.toFixed(1) + ' m' : '—'})`);
-          expect(r.crossed, `${name}${jump ? ' (jump)' : ''}`).toEqual([]);
-        }
-      }
       expect(across).toBeGreaterThanOrEqual(50);
       expect(mouth).toBeGreaterThanOrEqual(30);
+    });
+  it("the runner is calibrated on kickkit's flat wall: its Space rhythms cross 5.5 m, its tricks top 6.5 m, nothing gets over 7 m", T, () => {
+    const count = (h: number) => {
+      const solids = singleWall(h);
+      const f: Face = { wall: solids[0], x: 0, side: -1 };
+      let space = 0, tricks = 0;
+      for (const d of [1.5, 3, 5, 8]) for (const ang of [0, 30]) for (const s of [{ kind: 'run' } as Script, ...spaceScripts()]) if (succeeded(attempt(flatLevel(solids), () => 0, f, d, ang, s))) space++;
+      for (const t of TRICKS.filter((t) => t.angle !== 60)) if (succeeded(attempt(flatLevel(solids), () => 0, f, 9 * Math.cos((t.angle * Math.PI) / 180), t.angle, { kind: 'trick', t }))) tricks++;
+      return { space, tricks };
+    };
+    const c55 = count(5.5), c65 = count(6.5), c70 = count(7.0);
+    console.log(`FOREST WALLS calibration (flat wall): 5.5 m inputs ${c55.space} / tricks ${c55.tricks}; 6.5 m ${c65.space} / ${c65.tricks}; 7.0 m ${c70.space} / ${c70.tricks}`);
+    expect(c55.space).toBeGreaterThan(0);
+    expect(c65.tricks).toBeGreaterThan(0);
+    expect(c70).toEqual({ space: 0, tricks: 0 });
+  });
+  for (const seed of SEEDS)
+    it(`seed ${seed}: THE REAL PLAYER never over, onto or hanging from a wall at the three skip crossings${longForm() ? ' (both sides, the full grid)' : ' (from the south, a reduced grid)'}`, T, () => {
+      const L = buildJourney(seed);
+      const walls = L.solids.filter((s) => s.tag === 'forest-wall').sort((a, b) => a.box.min.x - b.box.min.x);
+      for (const [name, wi, x] of CROSSINGS)
+        for (const side of longForm() ? ([-1, 1] as const) : ([-1] as const)) {
+          const r = attack(L, { wall: walls[wi], x, side }, longForm());
+          console.log(`FOREST WALLS seed ${seed}: ${name} from the ${side < 0 ? 'south' : 'north'}: ${r.hits.length} of ${r.n} attempts over / onto / hanging`);
+          expect(r.hits, `${name} from the ${side < 0 ? 'south' : 'north'}`).toEqual([]);
+        }
+    });
+  if (longForm())
+    it("the journey coder's 12 CI seeds: the walls build 7 m over their ground, nothing climbable beside them, the palisade ≥ 6.6 m over them", T, () => {
+      const loopThrows: number[] = [];
+      for (const seed of [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000]) {
+        let L: Level;
+        try {
+          L = buildJourney(seed);
+        } catch (e) {
+          // (main's own loop throws where F5 has no place: the journey coder's fix, `rn/journey-loop-seeds`, omits it)
+          if (/forest loop: ambush F\d has no place/.test(String(e))) { loopThrows.push(seed); continue; }
+          throw e;
+        }
+        const hf = new Heightfield(L.terrain);
+        const walls = L.solids.filter((s) => s.tag === 'forest-wall');
+        const pal = L.solids.filter((s) => s.tag === 'forest-palisade');
+        expect(walls, `seed ${seed}`).toHaveLength(2);
+        for (const w of walls) {
+          let hi = -Infinity;
+          for (let x = w.box.min.x; x <= w.box.max.x; x += 0.25) for (let z = w.box.min.z; z <= w.box.max.z; z += 0.15) hi = Math.max(hi, hf.height(x, z));
+          expect(w.box.max.y - hi, `seed ${seed} wall #${w.id}`).toBeCloseTo(FOREST_WALL.h, 1);
+          expect(Math.max(...pal.map((p) => p.box.max.y)) - w.box.max.y, `seed ${seed}`).toBeGreaterThanOrEqual(6.6);
+          expect(L.solids.filter((q) => q.id !== w.id && !pal.includes(q) && gapXZ(box3(w.box.min.x - 3.5, 0, w.box.min.z - 3.5, w.box.max.x + 3.5, 0, w.box.max.z + 3.5), q.box) < 0 && q.box.max.y > w.box.max.y - 6.6).map((q) => `${q.tag}#${q.id}`), `seed ${seed}`).toEqual([]);
+        }
+      }
+      console.log(`FOREST WALLS CI seeds: built on all but ${loopThrows.length ? loopThrows.join(', ') + " (main's loop throws there: the journey coder's fix pending)" : 'none'}`);
     });
   if (!longForm()) it.skip('seeds 2 and 3: the long form only (JOURNEY_LONG=1)', () => {});
 });
