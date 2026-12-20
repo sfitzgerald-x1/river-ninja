@@ -207,22 +207,37 @@ describe('the door line: a boss’s escorts never rest in his gate or ward footp
         if (chase) held = { x: e.to.x + 1, y: s.physics.groundHeight(e.to.x + 1, e.to.z, e.to.y + 2).y + 0.002, z: e.to.z };
       });
       // 20 s on the east wall top (or chasing every mark): some escort waits out the close
+      let beats = 0;
       for (let i = 0; i < 1200; i++) {
         Object.assign(p.pos, held);
         if (p.health.hp < 3) p.health.hp = p.health.max;
         step(scriptedInput([], i % 120 === 18 ? ['attack'] : [], [], Math.PI));
+        // (Sol r3 P2) the Ronin's half-health beat interrupts his squad's phantoms: one waiting out a PENDING close stays
+        // gone (nothing brings it back before the seal)
+        if (i % 30 === 0)
+          for (const e of es.filter((q) => q.waitingClose && !q.dead && q.doorFortNow(w.ctx()))) {
+            e.interruptForSequencer(w.ctx());
+            expect(e.waitingClose).toBe(true);
+            expect(['vanish', 'gone']).toContain(e.seq); // (still fading out, or gone: never restored)
+            beats++;
+          }
       }
+      expect(beats).toBeGreaterThan(0);
       const waited = es.filter((e) => e.waits > 0);
       // he steps into the court: it seals; every escort waiting out the close reappears inside it within 2 s
       const inside = { x: (seal.min.x + seal.max.x) / 2, y: 0, z: (seal.min.z + seal.max.z) / 2 };
       inside.y = s.physics.groundHeight(inside.x, inside.z, held.y + 2).y + 0.002;
       if (!b.bossInfo().engaged) b.notice(w.ctx(), { ...inside }, 'hit');
       let sealedAt = Infinity;
+      let waitingAtSeal: B[] = [];
       for (let i = 0; i < 60 * 8; i++) {
         Object.assign(p.pos, inside);
         if (p.health.hp < 3) p.health.hp = p.health.max;
         step(scriptedInput([], [], [], Math.PI));
-        if (sealedAt === Infinity && gates.isClosed(fort.id) && gates.isWarded(fort.id)) sealedAt = s.time;
+        if (sealedAt === Infinity && gates.isClosed(fort.id) && gates.isWarded(fort.id)) {
+          sealedAt = s.time;
+          waitingAtSeal = es.filter((e) => e.waitingClose && !e.dead);
+        }
       }
       const back = es.filter((e) => !e.dead).map((e) => ({ id: e.id, waiting: e.waitingClose, present: e.presence >= 0.5, inCourt: inSeal(e.pos), ret: appears.find((a) => a.id === e.id && a.t >= sealedAt) }));
       const perEscort = es.map((e) => appears.filter((a) => a.id === e.id && a.t < sealedAt).length);
@@ -232,9 +247,21 @@ describe('the door line: a boss’s escorts never rest in his gate or ward footp
         expect(x.waiting).toBe(false);
         expect(x.inCourt).toBe(true);
       }
-      for (const e of waited) {
+      // (Sol r3) EVERY return is a mark — inside the court, at the ordinary distance (≥ 4.5 m) from him when marked and
+      // when it turns physical; every escort still waiting at the seal is marked within 2 s of it
+      const marks = es.flatMap((e) => e.returnMarks.map((m: B) => ({ id: e.id, ...m })));
+      console.log(`[doorline] #407 ${chase ? 'chase' : 'wall top'} returns: ${marks.map((m: B) => `#${m.id} in court ${m.inCourt} mark ${m.markDist.toFixed(2)} m phys ${m.physDist === null ? '-' : m.physDist.toFixed(2)} m${m.cancelled ? ' (withdrawn)' : ''}`).join(' · ') || '-'}; waiting at the seal ${waitingAtSeal.map((e) => '#' + e.id).join(' ') || '-'}`);
+      for (const m of marks) {
+        expect(m.inCourt).toBe(true);
+        expect(m.markDist).toBeGreaterThanOrEqual(4.5 - 1e-6);
+        if (!m.cancelled && m.physDist !== null) expect(m.physDist).toBeGreaterThanOrEqual(4.5 - 1e-6);
+      }
+      for (const e of waitingAtSeal) {
         const r = appears.find((a) => a.id === e.id && a.t >= sealedAt);
-        if (r) expect(r.t - sealedAt).toBeLessThanOrEqual(2.0);
+        expect(r).toBeTruthy();
+        expect(r!.t - sealedAt).toBeLessThanOrEqual(2.0);
+        expect(inSeal(r!.to)).toBe(true);
+        expect(e.returnMarks.length).toBeGreaterThan(0);
       }
       // the ordinary appear rate: at most one appear per vanish + unseen + tell + leap + recovery + cooldown (≈ 3 s)
       for (const n of perEscort) expect(n).toBeLessThanOrEqual(8);
