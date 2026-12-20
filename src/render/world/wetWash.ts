@@ -126,12 +126,16 @@ export function wetWash(terrain:Heightfield, b:Backdrop, field:T.Texture) {
         float edge=1.-smoothstep(.61,.993,max(abs(p.x),abs(p.y)));
         vec3 direction=normalize(ray);
         float safe=smoothstep(aboveActors,aboveActors+.048,direction.y);
-        safe*=smoothstep(.045,.105,distance(direction,sun));
+        // The opaque sky already contains the disc and aureole. Let the
+        // wash cover both; a saturated pool scatters the last hard edge.
+        float glare=1.-smoothstep(.06,.19,distance(direction,sun));
         vec4 colour=vec4(.038,.065,.104,clamp(ink,0.,.78));
         float white=paper*.8;
         float alpha=mix(colour.a,1.,white);
         vec3 rgb=mix(colour.rgb,vec3(1.,.982,.922),white/max(.001,alpha));
-        gl_FragColor=vec4(rgb,alpha*wash.z*edge*safe);
+        float coverage=alpha*wash.z*edge;
+        coverage+=(1.-coverage)*glare*smoothstep(.34,.83,coverage)*.86;
+        gl_FragColor=vec4(rgb,coverage*safe);
         #include <colorspace_fragment>
       }`,
   });
