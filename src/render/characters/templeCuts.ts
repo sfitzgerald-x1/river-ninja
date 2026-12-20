@@ -32,10 +32,12 @@ const step = [0.02, 1.47, 0.75, 0.66, diagonal, 0.32, 0.14, 0];
 const jodan = [0, 2.115, 0.51, -1.51, -vertical, -0.24, -0.18, 0];
 const shomen = [0, 1.55, 0.92, 0.215, -vertical, 0.12, 0.24, 0];
 const finish = [0, 1.06, 0.7, 1.03, -vertical, 0.37, 0.32, 0];
-const dash = [-0.36, 1.69, 0.48, -1.22, -0.66, -0.6, 0.04, 0];
-const brace = [-0.265, 1.16, 0.37, 0.3, -0.12, -0.53, 0.03, -1.45];
-// The moving capsule only has 70 cm lead plus its 1 m end cap.
-const drive = [0, 1.24, 1.7 - length, 0, -0.12, 0.4, 0.38, -1.45];
+// Ha forward, kissaki outboard. Draw into the shoulder during the
+// crouch, not halfway through the bound when he is already advancing.
+const brace = [-0.37, 1.42, 0.51, -1.43, -0.5, -0.53, 0.04, 0];
+const dash = [-0.38, 1.69, 0.48, -1.47, -0.66, -0.6, 0.04, 0];
+const drive = [-0.43, 1.39, 0.45, -1.56, -0.42, -0.36, 0.08, 0];
+const pass = [0.58, 0.94, 0.49, 1.56, -0.42, 0.99, 0.26, 0];
 // Fan the rising stroke past the jumper's flank. Keep the steel at the
 // 2.6 m centre height on the sphere tick, not at the apex of the arc.
 const airPlane = Math.PI - 0.91;
@@ -73,6 +75,7 @@ export class TempleCuts {
   private returning = false;
   private transferTime = 0;
   private counter = false;
+  private guardLift = 0;
   private slashT = -1;
   private slashP = -1;
   private prior?: CharacterView['anim'];
@@ -165,7 +168,9 @@ export class TempleCuts {
     this.key[4] += 0.14 * exit;
     // Keep the hands high until the blade clears the kabuto.
     this.key[1] += 0.33 * smoothstep(-0.9, -0.44, phase) * (1 - smoothstep(-0.35, 0, phase));
-    this.key[7] = -0.64 * Math.PI * (1 - smoothstep(-1, -0.45, phase));
+    // Portal entry already draws edge-forward. Only the chain has to
+    // finish turning over from the rising return's reversed grip.
+    if (hit === cross) this.key[7] = -0.64 * Math.PI * (1 - smoothstep(-1, -0.45, phase));
   }
 
   // The emitter resets progress on each hit and resets the index again
@@ -220,9 +225,19 @@ export class TempleCuts {
     }
     if (v.footwork === 'dashTell' || v.footwork === 'dashIn')
       this.mix(brace, dash, v.footwork === 'dashIn' ? smoothstep(0, 1, v.footworkT ?? 0) : 0);
-    else if (this.portal && a !== 'attack') this.kesa(step, v.telegraph === 'leap' ? (p - 1) / 0.46 : -1);
+    else if (a === 'sweep') {
+      // The landing starts a new clock, even at an early wall stop.
+      // Accelerate for five ticks, cross at peak speed, and hold the
+      // far hip for the last two ticks before releasing into recovery.
+      const seconds = v.animProgress * 0.2 + this.offset;
+      const t = smoothstep(0, 10 * FIXED_DT, v.animProgress <= 5 / 12 ? Math.min(5 * FIXED_DT, seconds) : seconds);
+      this.mix(drive, pass, t);
+      const through = Math.sin(Math.PI * t);
+      this.key[2] += 0.37 * through;
+      this.key[5] += 0.17 * through;
+    } else if (this.portal && a !== 'attack') this.kesa(step, v.telegraph === 'leap' ? (p - 1) / 0.46 : -1);
     else if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush'))
-      this.mix(brace, drive, a === 'rush' ? 1 : smoothstep(0.55, 0.96, p));
+      this.mix(brace, drive, a === 'rush' ? 1 : smoothstep(0.45, 0.93, p));
     else if (a === 'windup' && v.telegraph === 'slash') {
       if (rising) this.cut(lift, gather, (p - 1) / 0.59);
       else if (this.counter) this.cut(shomen, jodan, (p - 1) / 0.54);
@@ -303,9 +318,17 @@ export class TempleCuts {
       head.rotateX(-0.27 * lift);
       rig.scene.updateMatrixWorld(true);
     } else if (clasping) {
-      this.mix(clasp, kneeling, rig.guard!.broken);
+      // The advancing counter uses the same sidestep as a dodge. Raise
+      // the guard on that step so the overhead tell continues the draw.
+      // An ordinary sidestep may return directly to idle instead. Unwind
+      // at the same rate rather than snapping the two hands back to guard.
+      this.guardLift = v.anim === 'dodge' && !v.footwork
+        ? v.animProgress : Math.max(0, this.guardLift - 4 * guard.frameDt);
+      this.mix(clasp, dash, smoothstep(0, 0.85, this.guardLift));
+      this.mix(this.key, kneeling, rig.guard!.broken);
       this.key[1] += 0.009 * guard.breath;
     }
+    if (!ready) this.guardLift = 0;
     if (!this.active) {
       this.caught = undefined;
       if (v.anim !== 'recover') this.key[5] = this.key[6] = 0;

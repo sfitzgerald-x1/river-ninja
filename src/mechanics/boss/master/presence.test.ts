@@ -109,7 +109,11 @@ function rushWindow(dirn: 'back' | 'left' | 'right'): number {
 
 // the 1.0× values (rn/boss, this file) — tip distance in m, roll windows in frames
 const BASE_TIP: Record<string, number> = { 'chain cut 1': 1.746, 'chain cut 2': 2.334, 'chain cut 3': 2.34, counter: -0.12, 'shadow-step strike': 0.869 }; // (signed: how far past the player)
-const BASE_ROLL: Record<string, number> = { 'chain cut 1 / back': 28, 'chain cut 1 / left': 17, 'chain cut 1 / right': 17, 'chain cut 1 / forward': 28, 'counter / back': 35, 'shadow-step strike / forward (away)': 39, 'rush / back': 13, 'rush / left': 32, 'rush / right': 32 };
+const BASE_ROLL: Record<string, number> = { 'chain cut 1 / back': 28, 'chain cut 1 / left': 17, 'chain cut 1 / right': 17, 'chain cut 1 / forward': 28, 'counter / back': 35, 'shadow-step strike / forward (away)': 39, 'rush / back': 19, 'rush / left': 43, 'rush / right': 43 };
+// RESTATED for THE SLICE (MASTER_AI.rushCut, the Lead's ruling with B): the rush no longer cuts while he runs — it cuts at
+// his stop, and a body the old point-first capsule touched while rolling is spared — so its roll windows are the cut's,
+// all WIDER than main's point-first rush (was back 13, left 32, right 32 frames): a roll on the launch still beats it, and
+// so does a later one
 // the one window that is not kept: a roll TOWARD / through him out of the shadow step meets his 0.11 m wider body sooner
 // (the body is multiplicative by the Lead's ruling) — 24 frames at 1.0×, 21 at 1.25×
 const TOWARD_MIN = 22; // (X5: within 2 frames of main's 24)

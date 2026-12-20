@@ -322,7 +322,67 @@ export interface EnemySpawn {
    *    it stays passive and assassinable while the player remains within 3 m, and a road trigger does not spring it; it
    *    joins the ambush only if the player attacks something else or moves away.
    *  Absent = a normal spawn. */
-  ambush?: { at: Vec3; radius: number };
+  ambush?: {
+    at: Vec3;
+    radius: number;
+    /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
+     *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
+     *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
+     *  player may be placed ahead of him along `pursuePath`; otherwise they use the ordinary search around him.
+     *  ENDS: judged once per sim step in the group's first member update, after the player's update and before any
+     *  member of the group acts that step (so an end takes precedence over a strike due on the same step), in this
+     *  order: (e) / (b) by an event received since the group's last judgment, then (a), (c), (d). An event emitted
+     *  after that judgment counts on the next step; a group that takes the slot is first judged on the step after.
+     *   (a) SHELTER: the player's bounds' centre is inside the XZ footprint of any fort's `sealInside ?? courtyard`
+     *       (the gate controller's own "inside" test); or his body box overlaps any fort's authored `gate` box in XYZ
+     *       (open or shut); or a resume shrine shelters him: alive, on the ground (his own grounded state), with no boss
+     *       engaged anywhere, with his feet within 4 m horizontally of the shrine or inside one of its `activateZones`, whether or not that
+     *       shrine was already reached;
+     *   (b) a `playerReturned` with reason 'hazard' or 'water' since the group's last judgment ('unstuck' does not end
+     *       it; swimmable water alone does not);
+     *   (c) CORRIDOR: his feet (XZ) have been farther than 25 m from the pursuit's line (`pursuePath`) for at least
+     *       3 sim seconds within the trailing 10 s of this pursuit; coming back inside does not erase time already
+     *       counted (`LevelPath.width` is not used);
+     *   (d) NO GROUND: the group keeps one clock. A completed appear-point search by a living member that returns no
+     *       point starts it if it is unset; further failures leave it running; a completed search by any living member
+     *       that returns a point, or a strike started by any living member, clears it, and on a step with both a failure
+     *       and a clearing the clearing wins; skipped or throttled searches do neither. The pursuit ends when the clock
+     *       has run 10 sim seconds. While it is set no new portal arrival starts and its members keep to the point of
+     *       the pursuit's line nearest him; a member within reach of the player may still strike from where it stands,
+     *       with its full tell;
+     *   (e) `playerDied` since the group's last judgment.
+     *  ON AN END every pending attack of the group is aborted and nothing of it starts or lands on that step or after:
+     *  a portal in its tell or already vanished is closed with `teleportCancelled`; a strike's `enemyTelegraph` is not
+     *  withdrawn by an event, its strike simply never comes; a `groundTell` still in its warning is cancelled with
+     *  `groundTellCancel` (phantoms publish none). The slot and both clocks are cleared, and the living members go
+     *  home hidden and re-armed at their CURRENT health; the dead stay dead; the death of the last member frees the
+     *  slot and re-arms nothing. `playerRespawn` never resumes a pursuit. A re-armed pursuing group's road trigger cannot spring
+     *  again until the player has been outside the trigger regions of ALL its LIVING members, each padded by 1 m,
+     *  whenever he was inside one of those padded regions when it re-armed; the same holds for a player who respawns
+     *  inside one. A non-assassination hit by the player on a hidden member still wakes the group (as today). Shrine saves do
+     *  not store pursuit state or survivors' health: a reload restores the group hidden at spawn health under the
+     *  existing saved-kill rules.
+     *  ONE PURSUIT: only a road-trigger spring acquires the slot. While a group holds it (any member alive, phased out
+     *  or not), every other `pursue` group's road trigger is suppressed, not queued, and no other group's spring of
+     *  any kind makes the holder let go. When the slot frees, the player's position is checked against the suppressed
+     *  triggers again on that step. If several groups could take the slot on one step, the lowest `groupId` takes it
+     *  and the others stay suppressed. Discovery alone only marks a member FOUND, as for any ambush. A `pursue` group
+     *  woken by anything other than its road trigger (a hit on a hidden member, a squadmate's shout, a boss) never
+     *  pursues, with or without a holder: it behaves exactly as an ambush without `pursue` woken the same way. Only a
+     *  group whose ambush-marked spawns are all phantoms, and which shares no boss's `groupId`, can pursue; any other
+     *  group with `pursue` is reported by pursuit validation and runs as a leashed ambush. A group whose members are
+     *  all FOUND can still take the slot on its road trigger (its members stay passive while found).
+     *  Absent / false = today's leashed ambush. */
+    pursue?: boolean;
+    /** The `LevelPath.id`, or the ids in walking order, whose `points` joined end to end form the line a pursuit
+     *  follows: it bounds the corridor (c) (distance to the nearest segment of any named path or of the straight joins
+     *  between consecutive paths' ends), places a pursuit's arrivals ahead of a fast-moving player along its bends,
+     *  and gives the members' waiting point while no appear point exists (d). VALID only if every ambush-marked spawn
+     *  of the `groupId` sets `pursue: true` and names the same id or list, and every id resolves to exactly one
+     *  `Level.paths` entry with at least 2 points. Pursuit validation reports any violation, and at run time a
+     *  violation makes the WHOLE group a leashed ambush. Ignored when no member of the group sets `pursue`. */
+    pursuePath?: string | string[];
+  };
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -460,8 +520,9 @@ export interface Level {
    *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
    *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
   sections?: { id: string; name: string; pos: Vec3; yaw: number; /** forts behind this start whose bosses are skipped (default 0) */ skip?: number }[];
-  /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance only:
-   *  physics, AI and validators never read these. Absent = none drawn. */
+  /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance:
+   *  physics never reads these. Pursuit AI reads the path(s) named by a valid `ambush.pursuePath`; pursuit validation
+   *  checks the reference and group agreement. Absent = none drawn. */
   paths?: LevelPath[];
 }
 
@@ -1056,9 +1117,10 @@ export interface GameEvents {
    *  'wispRise' marks the spot a wisp will rise from (a disc at `a`, `radius`) before it can act; it never hurts.
    *  'wispStrike' is a wisp's CHARGE. It will dash from `a` to `b` (both fixed at the tell's first tick): draw the lane
    *  a → b, 2 × `halfWidth` wide, as its PATH: the dash deals no damage. At `b` it plants and cuts: a wedge of `radius`
-   *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, lit from `dangerStart`
-   *  (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside that wedge at the cut is hit.
-   *  Cancellable (`tellId`): killing the wisp in its windup or dash calls it off (`groundTellCancel`). */
+   *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, scheduled to light at
+   *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside
+   *  that wedge at the cut is hit. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
+   *  including on the contact tick itself. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
@@ -1092,7 +1154,7 @@ export interface GameEvents {
     tellId?: number;
     /** TIMING WHEN SET: from `startTime` (or, if that is absent, from when the tell is first seen) the shape is a WARNING
      *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: its band at the starting radius, the centre
-     *  fixed) and CANNOT hurt; it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
+     *  fixed) and CANNOT hurt; unless cancelled (see `groundTellCancel`), it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
      *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
     dangerStart?: number;
     /** Low fire (fireLine / fireRing): metres above the TERRAIN under a body's feet up to which the lit shape hurts it
@@ -1102,9 +1164,11 @@ export interface GameEvents {
      *  keeps its own rule above). */
     hurtHeight?: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
-   *  or the attack was refused at its release. Only tells published WITH `dangerStart` and `tellId` are cancellable
-   *  (legacy tells are not). Emitted at most once per tell, and only strictly before its danger starts (never on or
-   *  after the ignition tick: a tell that lit stays lit). VFX fades that warning out as harmless (no flash, nothing lit).
+   *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
+   *  `dangerStart` and `tellId` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),
+   *  before or on the scheduled activation tick (`dangerStart`), and only if the action it warns of was called off before
+   *  execution; never after execution, even if the attack hit no target. On receipt VFX fades the matching tell as a
+   *  harmless warning and suppresses any further lit or flash rendering of it, even if it had begun to light that tick.
    *  `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
