@@ -55,6 +55,7 @@ renderer interfaces (`WorldRenderer`, `PostProcessor`, `CharacterRenderer`, `Vfx
 | Bandit grunt + The Bandit King boss (Opus, bandit coder) | `src/mechanics/bandit/**`, `pages/bandit.html`, `src/poc/bandit/**` |
 | The Dragon Empress boss (Opus, archer coder) | `src/mechanics/empress/**`, `pages/empress.html`, `src/poc/empress/**` |
 | The Hollow Ronin boss (Opus, boss coder) | `src/mechanics/ronin/**`, `pages/ronin.html`, `src/poc/ronin/**` |
+| Wisp ghost ninjas (Opus, enemies coder) | `src/mechanics/wisp/**`, `pages/wisp.html`, `src/poc/wisp/**` (ghost ninjas that rise in the Hollow Ronin's fight; the look is Characters') |
 | World structures (Opus) | `src/world/**` EXCEPT the terrain files below (assembly `riverValley.ts`, structures, forts, roofs, route, forest, validate, builder, metrics, testkit, index + tests), `pages/world.html`, `src/poc/world/**` |
 | World terrain (Opus) | `src/world/terrain.ts`, `src/world/noise.ts`, `src/world/water.ts`, `src/world/landforms.ts` (+ their tests), `pages/terrain.html`, `src/poc/terrain/**` — plugs into the assembly only via the `landforms` hook; changes heights only outside the exported `SITES` keep-outs |
 | World art / art direction (Astra) | `src/render/world/**`, `public/nature/**` + `scripts/build-nature.mjs` (CC0 tree models, see below), `src/render/ink/**` (shared ink shaders/materials/post), `docs/art/**`, `pages/world-art.html`, `src/poc/world-art/**` |
