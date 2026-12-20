@@ -76,7 +76,7 @@ export class HeavyStep {
       this.free = -1;
       this.flight = this.rate = this.vx = this.vz = this.weight = this.drive = 0;
     } else if (dt === 0) return;
-    // The thrust moves up to five metres in a single bound. Don't feed
+    // The charge moves up to 4.1 metres in a single bound. Don't feed
     // that velocity back into the landing predictor after a wall stop.
     const flying = launch > 0 || this.flight > 0;
     const inv = reset || flying ? 0 : 1 / dt;
@@ -119,8 +119,11 @@ export class HeavyStep {
           b.start = b.angle;
         }
       }
-      this.flight = launch ? 1 : v.anim === 'recover'
-        ? 1 - smoothstep(0, 0.14, v.animProgress)
+      // The landing cut has its own clock. Set the front heel by
+      // contact, independent of the display rate or hit-stop.
+      const cutting = v.anim === 'attack';
+      this.flight = launch ? 1 : cutting ? 1 - smoothstep(0, 0.5, v.animProgress)
+        : v.anim === 'recover' ? 1 - smoothstep(0, 0.14, v.animProgress)
         : Math.max(0, this.flight - dt / 0.14);
       for (let i = 0; i < 2; ++i) {
         const b = this.boots[i], s = i ? 1 : -1;
@@ -130,7 +133,10 @@ export class HeavyStep {
           const reach = this.point.set(s * 0.168, i ? 0.253 - 0.18 * p : 0.127 + 0.158 * p,
             i ? 0.35 + 0.37 * p : -0.515 - 0.112 * p);
           b.landing.copy(b.point.lerpVectors(b.from, reach, launch));
-        } else b.point.set(s * 0.235, 0, s * 0.251 + 0.034).lerp(b.landing, this.flight);
+        } else {
+          const lift = cutting && i ? 1 - smoothstep(0, 1 / 3, v.animProgress) : this.flight;
+          b.point.set(s * 0.235, 0, s * 0.251 + 0.034).lerp(b.landing, lift);
+        }
         b.point.applyAxisAngle(up, yaw);
         b.point.x += v.pos.x;
         b.point.z += v.pos.z;

@@ -1252,8 +1252,9 @@ describe('3D character renderer', () => {
     expect(start.z).toBeLessThan(-0.2);
     expect(end.y).toBeLessThan(0.5);
     const rush = sample('rush', 0, 0.5, false);
-    expect(rush.z).toBeCloseTo(1.7, 4);
-    expect(rush.y).toBeCloseTo(1.24, 4);
+    expect(rush.x).toBeLessThan(-1.2);
+    expect(rush.z).toBeLessThan(0.65);
+    expect(rush.y).toBeGreaterThan(1.5);
     rig.dispose();
   });
   it('does not play the first cut backwards on repeated 144 Hz redraws during hit-stop', () => {
@@ -1284,6 +1285,61 @@ describe('3D character renderer', () => {
     rig.dispose();
   });
   // Use fixed 60 Hz snapshots, including duplicated and missed ticks.
+  it.each([30, 60, 144])('carries edge forward and slices off a planted foot after a charge at %i Hz', (hz) => {
+    for (const heavy of [false, true]) {
+      const rig = heavy ? new Rig(library, 'ninja', 'heavy') : new Rig(library, 'shogun', 'shogun');
+      const v: CharacterView = heavy ? { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05 }
+        : { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, stance: 'guard' };
+      const { sword, footR, footL } = rig.parts;
+      const tip = () => new T.Vector3(0, heavy ? 0.122 : 0, heavy ? 1.059 : 1.059 * 1.85).applyMatrix4(sword.matrixWorld);
+      const heel = () => new T.Vector3().setFromMatrixPosition((heavy ? footL : footR).matrixWorld);
+      const duration = heavy ? 15 : 12;
+      const prev = new T.Vector3();
+      let touched = false;
+      let support: T.Vector3 | undefined;
+      for (let frame = -hz * 2; frame * 60 / hz < duration; frame++) {
+        const tick = Math.floor(frame * 60 / hz) + 1;
+        const tell = tick > -48 && tick <= -12;
+        v.anim = tick <= -48 ? 'idle' : tell ? 'windup' : tick <= 0 ? (heavy ? 'thrust' : 'rush') : (heavy ? 'attack' : 'sweep');
+        v.telegraph = tell ? (heavy ? 'thrust' : 'rush') : undefined;
+        v.animTime = (tick <= -48 ? 0 : tell ? tick + 48 : tick <= 0 ? tick + 12 : tick) / 60;
+        v.animProgress = v.animTime * 60 / (tell ? 36 : tick <= 0 ? 12 : duration);
+        v.pos.z = Math.max(-12, Math.min(0, tick)) * (heavy ? 4.1 / 12 : 40 / 60);
+        rig.pose(v, 1 / hz);
+        const point = tip();
+        const edge = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 1).normalize();
+        if (tick > -12 && tick <= 0) {
+          expect(edge.z).toBeGreaterThan(0.93);
+          expect(Math.abs(new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 2).normalize().z)).toBeLessThan(0.3);
+        }
+        if (tick > 0) {
+          if (tick === 1) expect(point.x).toBeLessThan(-1);
+          if (tick > 9) expect(point.x).toBeGreaterThan(1);
+          // The steel crosses the target centre, not a zero-width line:
+          // 30 Hz may show the hit exactly and skip the next sim tick.
+          if (tick === 5) {
+            expect(Math.abs(point.x)).toBeLessThan(0.5);
+            if (heavy) expect(Math.hypot(point.x, point.z)).toBeCloseTo(2.65, 1);
+          }
+          if (prev.x < -0.05 && point.x >= -0.05) {
+            expect(Math.abs(tick - 5)).toBeLessThanOrEqual(1);
+            expect(edge.dot(point.clone().sub(prev).normalize())).toBeGreaterThan(0.8);
+            expect(heel().y).toBeLessThan(0.065);
+            touched = true;
+          }
+          if (tick >= 6) {
+            support ??= heel();
+            expect(heel().distanceTo(support)).toBeLessThan(0.012);
+          }
+          rig.pose(v, 0);
+          expect(tip().distanceTo(point)).toBeLessThan(0.001);
+        }
+        prev.copy(point);
+      }
+      expect(touched).toBe(true);
+      rig.dispose();
+    }
+  });
   // Sight along the actual mesh (+Y is the bevel, +Z the point). A tip
   // travelling the right arc on the flat or spine is still a failed cut.
   it.each([30, 60, 144])('drives the temple katana edge-first at %i Hz', (hz) => {
@@ -1415,8 +1471,8 @@ describe('3D character renderer', () => {
           if (hits.some((t) => lastTick < t && t <= tick)) {
             checked++;
             if (move === 'rush') {
-              expect(edge.y).toBeLessThan(-0.95);
-              expect(tip.z).toBeCloseTo(1.7, 3);
+              expect(edge.z).toBeGreaterThan(0.98);
+              expect(Math.abs(axis.z)).toBeLessThan(0.1);
               for (const [i, boot] of [bootR, bootL].entries())
                 expect(new T.Vector3().setFromMatrixPosition(boot.matrixWorld).distanceTo(boots[i])).toBeLessThan(0.08);
             } else {
@@ -4443,10 +4499,19 @@ describe('3D character renderer', () => {
         minAngle = Math.min(minAngle, deg);
         maxAngle = Math.max(maxAngle, deg);
         expect(end.y).toBeGreaterThan(0);
+        if (anim === 'thrust') {
+          // The moving part of the charge is a two-handed chamber, not
+          // the old spear-shaped hit volume. Test the actual bevel.
+          const edge = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 1).normalize();
+          expect(edge.z).toBeGreaterThan(0.93);
+          expect(tip.x).toBeLessThan(-1.8);
+          expect(tip.z).toBeLessThan(0.5);
+          expect(tip.y).toBeLessThan(2);
+          return;
+        }
         expect(end.y).toBeLessThan(1.8);
         if (anim === 'shove') expect(tip.z).toBeLessThan(0);
         if (anim === 'slam') expect(Math.abs(end.x)).toBeLessThan(0.1);
-        if (anim === 'thrust') expect(Math.abs(end.y - 1.27)).toBeLessThan(0.1);
       }
       frame('idle', 0, -step);
       for (let i = 0; i < hz * tell; ++i) {
@@ -4457,10 +4522,10 @@ describe('3D character renderer', () => {
       for (let i = 0; i < hz * active; ++i) frame(anim, i / (hz * active), distance * i / (hz * active));
       for (let i = 0; i < hz * recovery; ++i) frame('recover', i / (hz * recovery), distance);
       frame('idle', 0, distance);
-      const reach = { sweep: 2.55, slam: 2.6, thrust: 2.65, shove: 1.37 }[anim];
+      const reach = { sweep: 2.55, slam: 2.6, thrust: 2.15, shove: 1.37 }[anim];
       expect(maxReach).toBeLessThanOrEqual(reach);
       expect(maxReach).toBeGreaterThan(reach - 0.09);
-      const arc = anim === 'sweep' ? 85 : anim === 'shove' ? 30 : 5;
+      const arc = anim === 'sweep' ? 85 : anim === 'shove' ? 30 : anim === 'thrust' ? 95 : 5;
       expect(Math.max(Math.abs(minAngle), Math.abs(maxAngle))).toBeLessThan(arc);
       if (anim === 'sweep') expect(maxAngle - minAngle).toBeGreaterThan(150);
       r.dispose();
@@ -4681,8 +4746,9 @@ describe('3D character renderer', () => {
         expect(end.x).toBeGreaterThan(1.6);
         expect(end.y).toBeCloseTo(1.2, 0);
       } else if (telegraph === 'thrust') {
-        expect(end.z - held.z).toBeGreaterThan(0.45);
-        expect(Math.abs(end.x)).toBeLessThan(0.1);
+        expect(held.x).toBeLessThan(-1.8);
+        expect(end.x).toBeLessThan(-1.8);
+        expect(end.z).toBeLessThan(0.5);
       } else expect(held.distanceTo(end)).toBeGreaterThan(0.25);
       v.anim = 'recover';
       v.animProgress = 0;
