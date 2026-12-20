@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Washes } from './paint';
+import { orderedFade, StrokeWeight, type Washes } from './paint';
 
 /** Frayed ribbons of pigment unwind around the disappearing silhouette.
  * The same paths run in reverse as it reforms. VFX owns the portal itself. */
@@ -19,7 +19,8 @@ export function unravel(wash: Washes) {
   const mat = new T.ShaderMaterial({
     side: T.DoubleSide,
     fog: true,
-    uniforms: wash,
+    // Fade with distance only: invulnerability during a blink must not thin the ribbons.
+    uniforms: { ...wash, fade: new StrokeWeight() },
     vertexShader: `
       #include <fog_pars_vertex>
       uniform float presence;
@@ -40,10 +41,12 @@ export function unravel(wash: Washes) {
     fragmentShader: `
       #include <fog_pars_fragment>
       uniform sampler2D brush;
+      uniform float fade;
       varying vec2 st;
       void main(){
         float bristle=texture2D(brush,st*vec2(.32,.07)).r;
         if(abs(st.y)+.64*bristle>.98 || bristle+st.x*.35>.89)discard;
+        ${orderedFade}
         gl_FragColor=vec4(.004,.001,.002,1.);
         #include <colorspace_fragment>
         #include <fog_fragment>
