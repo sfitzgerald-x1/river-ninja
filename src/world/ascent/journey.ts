@@ -29,7 +29,7 @@ export const JOURNEY_PARTS = new WeakMap<Level, { ctx: JourneyCtx; legs: LegStru
 /** Her palace's two crowns on the journey: OFF for launch (the lead's ruling; they return with a collider that fits their
  *  roof). Off, `buildJourney` filters the `palace-crown` solids. */
 export const PALACE_CROWNS = false;
-export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2'];
+export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2', 'A3'];
 
 /**
  * THE JOURNEY: `arenas` lists the arenas built in their journey frames besides A1 (default none: the thin preview). An
