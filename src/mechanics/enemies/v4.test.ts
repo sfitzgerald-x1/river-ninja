@@ -1,7 +1,7 @@
 // Enemies v4 (plan §11.3): reactions to the player's new base moves — the SLIDE ATTACK's leg cut ('legSweep': a blade is
 // knocked down per shared KNOCKDOWN) and the SPRINT ATTACK ('sprintSlash': a push along the attacker's heading) — and
 // PHASE (an untargetable, phased player: lost like a broken line of sight; a phased attacker may assassinate).
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { EnemySpawn, HitKind, Level, Solid } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -1158,7 +1158,27 @@ describe('launched — the launcher throws a grounded light blade into the air (
 });
 
 // ------------------------------------------------------------------------------------- AMBUSH (EnemySpawn.ambush)
-describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group springs; bandit reference)', () => {
+// the real levels these ambush tests read, built ONCE per seed (a journey build costs seconds on CI); a test that changed
+// a cached level's solids would invalidate the next one, so the cache refuses one whose solid count moved
+const levelCache = new Map<string, { L: Level; solids: number }>();
+const cachedLevel = (kind: 'journey' | 'ascent', seed: number): Level => {
+  const key = `${kind}:${seed}`;
+  let c = levelCache.get(key);
+  if (!c) {
+    const L = kind === 'journey' ? buildJourney(seed) : buildAscent(seed);
+    c = { L, solids: L.solids.length };
+    levelCache.set(key, c);
+  }
+  if (c.L.solids.length !== c.solids) throw new Error(`cached level ${key} was mutated`);
+  return c.L;
+};
+describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group springs; bandit reference)', { timeout: 120_000 }, () => {
+  beforeAll(() => {
+    for (const seed of [1, 2, 3]) {
+      cachedLevel('journey', seed);
+      cachedLevel('ascent', seed);
+    }
+  }, 120_000);
   const road = { at: at(0, 0, 0), radius: 3 };
   const amb = (id: number, x: number, z: number, extra: Partial<EnemySpawn> = {}) => spawn(id, at(x, 0, z), PI, { groupId: 30, ambush: road, ...extra });
   const world = (spawns = [amb(900, -4, 6), amb(901, 4, 6), amb(902, 0, 8)]) => {
@@ -1246,7 +1266,7 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
   // descend and BOTH start a strike within the bound (12 / 12 / 6 s): an ambush knows only where he was at the spring;
   // one who ducked under the deck is searched for and found.
   const k3Real = (seed: number) => {
-    const L = buildJourney(seed);
+    const L = cachedLevel('journey', seed);
     const blades = L.spawns.enemies.filter((e) => e.id === 2105 || e.id === 2106);
     const w = setupReal(blades, at(36, 47.85, 409.5), L, 0);
     w.run(0.05);
@@ -1285,7 +1305,7 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
       }
     });
   it('the valid ESCAPE stays one (real terrace, seed 1, inputs only): he runs into the trigger, sprints back over the low south edge and crouches behind the lower bank — both blades SEARCH the captured spring point (3.7 s), go unaware (8.7 s), take their POSTS as their goal, and never telegraph or strike', () => {
-    const level = buildJourney(1);
+    const level = cachedLevel('journey', 1);
     const w = setupReal(level.spawns.enemies.filter((e) => e.id === 2105 || e.id === 2106), at(36, 47.802, 409.5), level, 0, { autoRespawn: false });
     let t0 = -1;
     let spring: Vec3 | null = null;
@@ -1332,8 +1352,8 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
   const bladeAbove = (L: Level) => [...new Set(L.spawns.enemies.filter((e) => e.ambush && e.kind === 'ninja' && (e.class ?? 'blade') === 'blade' && e.pos.y - e.ambush.at.y > NINJA_AI.ambushAlertAbove).map((e) => e.groupId))].sort();
   it('the list: only group 232 (K3) qualifies on the journey (seeds 1–3); nothing on today\'s layout', () => {
     for (const seed of [1, 2, 3]) {
-      expect(bladeAbove(buildJourney(seed)), `journey ${seed}`).toEqual([232]);
-      expect(bladeAbove(buildAscent(seed)), `ascent ${seed}`).toEqual([]);
+      expect(bladeAbove(cachedLevel('journey', seed)), `journey ${seed}`).toEqual([232]);
+      expect(bladeAbove(cachedLevel('ascent', seed)), `ascent ${seed}`).toEqual([]);
     }
   });
   const traceHash = (w: ReturnType<typeof setupReal>, ids: number[], h: number) => {
@@ -1346,7 +1366,7 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
     return h;
   };
   it("the reviewer's GROUP-300 repro is UNCHANGED (seed 1: sprints into the trigger from (59.5, −381.3), jumps west, crouches): both blades stay SUSPICIOUS; the trace equals main's", () => {
-    const L = buildJourney(1);
+    const L = cachedLevel('journey', 1);
     const w = setupReal(L.spawns.enemies.filter((e) => e.groupId === 300), at(59.5, 0, -381.3), L, 0, { autoRespawn: false });
     w.player.pos.y = w.sim.physics.groundHeight(59.5, -381.3, 10).y;
     let t0 = -1;
@@ -1364,7 +1384,7 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
     expect(h.toString(16)).toBe(PIN_300);
   });
   it('a controlled NO-SIGHT spring at group 201 is UNCHANGED (seed 1: the player put on the trigger for one tick, then 40 m back): both ambushers SUSPICIOUS; the trace equals main\'s', () => {
-    const L = buildJourney(1);
+    const L = cachedLevel('journey', 1);
     const w = setupReal(L.spawns.enemies.filter((e) => e.groupId === 201 && e.ambush), at(-1.5, 21.022, 30), L, 0, { autoRespawn: false });
     w.run(0.05);
     Object.assign(w.player.pos, at(-1.5, 21.022, 57));
