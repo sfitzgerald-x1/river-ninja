@@ -25,7 +25,7 @@ import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, forwardFromYaw, Rng } from '../../core/math';
 import type { BodyContact } from '../shared/separation';
-import { bodyBox } from '../../core/physics';
+import { bodyBox, solidOverlaps } from '../../core/physics';
 import { groundTop, hazardAt, safeFooting } from '../enemies';
 import { inPlayerView, type PlayerCamera } from '../shared/perception';
 import { PHANTOM } from '../shared/tuning';
@@ -160,26 +160,66 @@ export function sweptSolidsFree(ctx: SimContext, a: Vec3, b: Vec3, fromRest = fa
     min: { x: Math.min(A.min.x, A.min.x + d.x), y: Math.min(A.min.y, A.min.y + d.y), z: Math.min(A.min.z, A.min.z + d.z) },
     max: { x: Math.max(A.max.x, A.max.x + d.x), y: Math.max(A.max.y, A.max.y + d.y), z: Math.max(A.max.z, A.max.z + d.z) },
   };
-  const E = 1e-6;
   for (const sol of ctx.physics.querySolids(U)) {
-    const S = sol.box;
-    let t0 = 0, t1 = 1, at0 = true;
-    for (const k of ['x', 'y', 'z'] as const) {
-      const lo0 = S.min[k] + E - A.max[k], hi0 = S.max[k] - E - A.min[k]; // overlap while lo0 < d·t < hi0
-      if (!(0 > lo0 && 0 < hi0)) at0 = false;
-      if (Math.abs(d[k]) < 1e-12) {
-        if (!(0 > lo0 && 0 < hi0)) { t0 = 1; t1 = 0; }
-      } else {
-        let lo = lo0 / d[k], hi = hi0 / d[k];
-        if (lo > hi) [lo, hi] = [hi, lo];
-        t0 = Math.max(t0, lo);
-        t1 = Math.min(t1, hi);
-      }
-      if (t0 >= t1) break;
-    }
-    if (t0 < t1 && !(fromRest && at0)) return false;
+    // the start-pose exception only for a TRUE overlap of the shapes at the take-off (a cylinder by its circle, not its box)
+    if (fromRest && solidOverlaps(sol, A)) continue;
+    if (sweptHits(A, d, sol)) return false;
   }
   return true;
+}
+
+const SWEEP_E = 1e-6;
+/** t ∈ [0, 1] interval in which lo < v0 + dv·t < hi (open); null when empty. */
+function slabT(v0: number, dv: number, lo: number, hi: number): [number, number] | null {
+  if (Math.abs(dv) < 1e-12) return v0 > lo && v0 < hi ? [0, 1] : null;
+  let t0 = (lo - v0) / dv, t1 = (hi - v0) / dv;
+  if (t0 > t1) [t0, t1] = [t1, t0];
+  t0 = Math.max(0, t0);
+  t1 = Math.min(1, t1);
+  return t0 < t1 ? [t0, t1] : null;
+}
+/** Does box `A` translated by `d` (t ∈ [0, 1]) overlap solid `sol` for any positive time? Boxes: the exact per-axis
+ *  interval test. Cylinders (vertical, inscribed in the box's x / z footprint, as physics treats them): the y interval
+ *  intersected with the times the circle's centre lies inside the body's square grown by the radius — two rectangles and
+ *  four corner discs (a slab test each, a quadratic each). Exact: nothing the body passes through is missed. */
+function sweptHits(A: { min: Vec3; max: Vec3 }, d: Vec3, sol: { box: { min: Vec3; max: Vec3 }; shape?: string }): boolean {
+  const S = sol.box, E = SWEEP_E;
+  const ty = slabT(0, d.y, S.min.y + E - A.max.y, S.max.y - E - A.min.y);
+  if (!ty) return false;
+  if (sol.shape !== 'cylinder') {
+    const tx = slabT(0, d.x, S.min.x + E - A.max.x, S.max.x - E - A.min.x);
+    const tz = slabT(0, d.z, S.min.z + E - A.max.z, S.max.z - E - A.min.z);
+    if (!tx || !tz) return false;
+    return Math.max(ty[0], tx[0], tz[0]) < Math.min(ty[1], tx[1], tz[1]);
+  }
+  const cx = (S.min.x + S.max.x) / 2, cz = (S.min.z + S.max.z) / 2;
+  const r = Math.min(S.max.x - S.min.x, S.max.z - S.min.z) / 2 - E;
+  const hx = (A.max.x - A.min.x) / 2, hz = (A.max.z - A.min.z) / 2;
+  // the circle's centre relative to the body's centre: q(t) = q0 − d·t
+  const q0x = cx - (A.min.x + A.max.x) / 2, q0z = cz - (A.min.z + A.max.z) / 2;
+  const within = (iv: [number, number] | null) => !!iv && Math.max(iv[0], ty[0]) < Math.min(iv[1], ty[1]);
+  const both = (u: [number, number] | null, v: [number, number] | null): [number, number] | null => {
+    if (!u || !v) return null;
+    const lo = Math.max(u[0], v[0]), hi = Math.min(u[1], v[1]);
+    return lo < hi ? [lo, hi] : null;
+  };
+  // the two rectangles of the grown square
+  if (within(both(slabT(q0x, -d.x, -(hx + r), hx + r), slabT(q0z, -d.z, -hz, hz)))) return true;
+  if (within(both(slabT(q0x, -d.x, -hx, hx), slabT(q0z, -d.z, -(hz + r), hz + r)))) return true;
+  // the four corner discs
+  const A2 = d.x * d.x + d.z * d.z;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const px = q0x - sx * hx, pz = q0z - sz * hz; // centre relative to this corner at t = 0; moves by −d
+    const C = px * px + pz * pz - r * r;
+    if (A2 < 1e-12) { if (C < 0 && within([0, 1])) return true; continue; }
+    const B = -2 * (px * d.x + pz * d.z);
+    const disc = B * B - 4 * A2 * C;
+    if (disc <= 0) continue;
+    const sq = Math.sqrt(disc);
+    const t0 = Math.max(0, (-B - sq) / (2 * A2)), t1 = Math.min(1, (-B + sq) / (2 * A2));
+    if (t0 < t1 && within([t0, t1])) return true;
+  }
+  return false;
 }
 
 /** The real leap's sub-steps from `from` to this tick's arc point (≤ 0.2 m): PhantomActor's leap step uses this too. */
