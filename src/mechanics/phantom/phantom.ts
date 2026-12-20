@@ -28,10 +28,10 @@ import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor,
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
-import { applySeparation, passesThroughBodies } from '../shared/separation';
+import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
@@ -364,6 +364,8 @@ export class PhantomActor implements EnemyActor {
   private leapFrom: Vec3 | null = null;
   private leapTo: Vec3 | null = null;
   private leapStopped = false;
+  /** Its landing failed the full landing-pose check at the end of the leap (something arrived under it): no strike. */
+  private landBlocked = false;
   private hitOnce = new HitOnce();
   private holdsStrike = false;
   private holdsMelee = false;
@@ -1827,7 +1829,11 @@ export class PhantomActor implements EnemyActor {
         this.leapStep(ctx);
         if (this.seqT >= PHANTOM.leapTime - 1e-9) {
           // the announced strike time is kept; only an unsafe spot (a hazard under it) cancels the strike
-          if (!hazardAt(ctx.physics, this.pos) && !bodyInHazard(ctx, this.pos)) this.strike(ctx);
+          if (this.landBlocked) {
+            // (its landing was taken after launch: no strike from that pose — the warning is settled as cancelled)
+            this.landBlocked = false;
+            ctx.events.emit('teleportCancelled', { actorId: this.id, pos: { ...this.pos }, reason: 'landing-blocked' });
+          } else if (!hazardAt(ctx.physics, this.pos) && !bodyInHazard(ctx, this.pos)) this.strike(ctx);
           this.vel = { x: 0, y: Math.min(0, this.vel.y), z: 0 };
           this.seq = 'recover';
           this.seqT = 0;
@@ -1894,6 +1900,7 @@ export class PhantomActor implements EnemyActor {
     this.seqT = 0;
     this.leapFrom = { ...this.pos };
     this.leapStopped = false;
+    this.landBlocked = false;
     this.grounded = false;
     // at the PERCEIVED player; never further than leapSpeedMax × leapTime. The FINAL path runs the same checks as the
     // appear search (swept body, hazards, landing standable / safe / in bounds); else shortened along the line, sampling
@@ -1920,16 +1927,6 @@ export class PhantomActor implements EnemyActor {
     if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
   }
 
-  /** Would a body at `feet` touch a living body (cylinders; a dodging player is passed through)? */
-  private bodyContact(ctx: SimContext, feet: Vec3): boolean {
-    for (const a of ctx.actors) {
-      if (a === this || !a.alive() || passesThroughBodies(a)) continue;
-      const b = a.bounds();
-      if (b.max.y <= feet.y || b.min.y >= feet.y + H) continue;
-      if (distXZ(a.pos, feet) < R + (b.max.x - b.min.x) / 2 + 0.01) return true;
-    }
-    return false;
-  }
 
   /**
    * One swept step along the arc: stops at the first sample that is not free of solids / terrain, would touch a body
@@ -1941,15 +1938,32 @@ export class PhantomActor implements EnemyActor {
     const t = clamp(this.seqT / PHANTOM.leapTime, 0, 1);
     const next = leapPoint(this.leapFrom, this.leapTo, t);
     const from = { ...this.pos };
-    const n = Math.max(1, Math.ceil(dist3(from, next) / 0.2));
-    for (let i = 1; i <= n; i++) {
-      const s = { x: from.x + ((next.x - from.x) * i) / n, y: from.y + ((next.y - from.y) * i) / n, z: from.z + ((next.z - from.z) * i) / n };
-      if (!bodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || this.bodyContact(ctx, s)) {
+    const passed: Vec3[] = [from];
+    // (the same sub-steps the leap planner sweeps: appear.ts leapSubsteps / leapSweep)
+    for (const s of leapSubsteps(from, next)) {
+      // (the same body rule as the leap planner's: solids swept continuously along the sub-step and unlifted at its end,
+      //  walkable terrain ridden — the plan and the leap agree)
+      const prev = this.pos;
+      const fromRest = prev.x === this.leapFrom.x && prev.y === this.leapFrom.y && prev.z === this.leapFrom.z;
+      if (!sweptSolidsFree(ctx, prev, s, fromRest) || !leapBodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || leapBodyContact(ctx, s, [this], prev, fromRest)) {
         this.leapStopped = true;
         this.vel = { x: 0, y: 0, z: 0 };
         return;
       }
       this.pos = s;
+      passed.push(s);
+    }
+    // AT THE LANDING, before the strike: the SAME full landing-pose check the planner ran (a ward or gate rising, a kerb
+    // or a body arriving under the landing during the leap). Failed: the leap ends at the latest of this tick's poses that
+    // is free, and no strike is made (leapCase: the warning settled as cancelled).
+    if (t >= 1 - 1e-9 && !landingPoseFree(ctx, this.pos, [this])) {
+      let back = from;
+      for (let i = passed.length - 2; i >= 0; i--) if (landingPoseFree(ctx, passed[i], [this])) { back = passed[i]; break; }
+      this.pos = { ...back };
+      this.leapStopped = true;
+      this.landBlocked = true;
+      this.vel = { x: 0, y: 0, z: 0 };
+      return;
     }
     this.vel = { x: (next.x - from.x) / ctx.dt, y: (next.y - from.y) / ctx.dt, z: (next.z - from.z) / ctx.dt };
   }
@@ -1982,6 +1996,7 @@ export class PhantomActor implements EnemyActor {
     this.ground = false;
     this.leapFrom = this.leapTo = null;
     this.leapStopped = false;
+    this.landBlocked = false;
     this.releaseStrikeWindow();
     this.releaseMelee();
     this.untilVanish = (this.ambush ? PHANTOM.snow.cooldown : PHANTOM.cooldown) * this.variance.cooldown;
