@@ -10,6 +10,12 @@
 //     resumes. On bossDefeated / bossDisengaged it opens (`gate` { closed: false }) from any phase.
 // Wards: a fort's `wards` boxes are solid exactly while its gate is solid (added in the same step, removed with it).
 // The gate never starts (or completes) its swing while a body is inside a ward box, so a ward never turns solid on anyone.
+// Door line (with `swing`): a player cannot hold a gate or ward open by standing on its line. Once the close has been
+// pending for GATE_NUDGE_HOLD_S solely because the PLAYER's body overlaps the gate box or a ward box while his centre is
+// inside the fort, the controller emits `gateNudge` each step with an inward axis to clear floor; the player motor
+// floors his speed along it (GATE_NUDGE_SPEED) until the line is clear, and the swing runs behind him as usual. Any
+// other body on the line still holds it. If a nudge makes under GATE_NUDGE_MIN_PROGRESS in GATE_NUDGE_PROGRESS_S the
+// next clear inward axis is tried; with none left, nothing is emitted (a named limit, not a silent push into a wall).
 // Run arenas: each fort's `seal` boxes are solid from construction (level load) until that fort's boss is defeated,
 // then removed for good (`gate` event with seal: true).
 import type { Fort, Solid } from './contract';
@@ -23,6 +29,21 @@ export const GATE_CLEAR_M = 2.5;
 export const GATE_HOLD_S = 3;
 /** Default swing time when a fort doesn't give `gateCloseTime`. */
 export const GATE_SWING_S = 0.9;
+/** Seconds the close must have been held SOLELY by the player's body on the gate / ward line (centre inside) before
+ *  `gateNudge` starts. A clean walk-in clears the line in under 0.5 s and never sees a nudge. */
+export const GATE_NUDGE_HOLD_S = 0.9;
+/** The speed (m/s, a walk) the player motor floors his velocity at along a `gateNudge` axis. */
+export const GATE_NUDGE_SPEED = 3;
+/** A nudge axis that moves the player less than this (m) in GATE_NUDGE_PROGRESS_S is abandoned for the next one. */
+export const GATE_NUDGE_MIN_PROGRESS = 0.3;
+export const GATE_NUDGE_PROGRESS_S = 1;
+/** The four horizontal axes a nudge may take: +x, -x, +z, -z. */
+const AXES: readonly (readonly [number, number])[] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
 
 export interface GateControllerOptions {
   /** The swing behaviour above. The game turns it on. Off (default: tests and POC pages): the legacy close: solid as
@@ -34,12 +55,25 @@ export interface GateControllerOptions {
 }
 
 type Phase = { kind: 'wait'; since: number } | { kind: 'swing'; since: number; until: number };
+interface Nudge {
+  /** Seconds the close has been held solely by the player's body (centre inside). */
+  held: number;
+  last: number;
+  /** Index into AXES, or -1 while none is chosen. */
+  axis: number;
+  /** Bitmask of AXES abandoned for lack of progress. */
+  failed: number;
+  since: number;
+  x: number;
+  z: number;
+}
 
 export class GateController {
   private phases = new Map<number, Phase>();
   private closed = new Map<number, Solid[]>();
   private sealed = new Map<number, Solid[]>();
   private nextSolidId = 900_000;
+  private nudges = new Map<number, Nudge>();
   private readonly seg = { x: 0, y: 0, z: 0 };
 
   constructor(
@@ -58,6 +92,7 @@ export class GateController {
     const open = (fortId: number) => {
       const phase = this.phases.get(fortId);
       this.phases.delete(fortId);
+      this.nudges.delete(fortId);
       const wasSolid = this.closed.delete(fortId);
       if (wasSolid) this.apply();
       // the renderer was told the leaves are closing / closed: swing them open again
@@ -81,6 +116,7 @@ export class GateController {
       const f = this.fort(id);
       if (!f?.gate) {
         this.phases.delete(id);
+        this.nudges.delete(id);
         continue;
       }
       if (!this.opts.swing) {
@@ -91,6 +127,7 @@ export class GateController {
         continue;
       }
       if (phase.kind === 'swing' && now < phase.until - 1e-9) continue; // leaves still swinging
+      if (phase.kind === 'wait') this.nudge(f, now);
       const held = now - phase.since >= GATE_HOLD_S - 1e-9;
       const clear =
         this.playerInside(f) &&
@@ -116,11 +153,102 @@ export class GateController {
 
   private makeSolid(f: Fort, box: Box3): void {
     this.phases.delete(f.id);
+    this.nudges.delete(f.id);
     const solids: Solid[] = [{ id: this.nextSolidId++, box, material: 'wood', tag: 'gate', group: f.id }];
     for (const w of f.wards ?? []) solids.push({ id: this.nextSolidId++, box: w, material: 'stone', tag: 'ward', group: f.id });
     this.closed.set(f.id, solids);
     this.apply();
     this.sim.events.emit('gate', { fortId: f.id, closed: true });
+  }
+
+  /** The door-line rule: count the time the close is held solely by the player's body (centre inside) and, past
+   *  GATE_NUDGE_HOLD_S, emit `gateNudge` along an inward axis that clears every box he overlaps. */
+  private nudge(f: Fort, now: number): void {
+    const pl = this.player();
+    const boxes = this.lineBoxes(f);
+    let state = this.nudges.get(f.id);
+    const sole = pl !== null && this.playerInside(f) && this.overlapsAny(pl.bounds(), boxes) && !this.otherOnLine(pl, boxes);
+    if (!sole || !pl) {
+      if (state) this.nudges.delete(f.id);
+      return;
+    }
+    if (!state) {
+      state = { held: 0, last: now, axis: -1, failed: 0, since: now, x: 0, z: 0 };
+      this.nudges.set(f.id, state);
+    }
+    state.held += Math.min(0.1, Math.max(0, now - state.last));
+    state.last = now;
+    if (state.held < GATE_NUDGE_HOLD_S - 1e-9) return;
+    const b = pl.bounds();
+    const cx = (b.min.x + b.max.x) / 2;
+    const cz = (b.min.z + b.max.z) / 2;
+    if (state.axis >= 0 && now - state.since >= GATE_NUDGE_PROGRESS_S - 1e-9) {
+      const [ax, az] = AXES[state.axis];
+      const progress = (cx - state.x) * ax + (cz - state.z) * az;
+      if (progress < GATE_NUDGE_MIN_PROGRESS) {
+        state.failed |= 1 << state.axis;
+        state.axis = -1;
+      } else {
+        state.since = now;
+        state.x = cx;
+        state.z = cz;
+      }
+    }
+    if (state.axis < 0) {
+      state.axis = this.pickAxis(f, b, boxes, state.failed);
+      state.since = now;
+      state.x = cx;
+      state.z = cz;
+      if (state.axis < 0) return; // no clear inward axis left: a named limit, never a push into a wall
+    }
+    const [ax, az] = AXES[state.axis];
+    this.sim.events.emit('gateNudge', {
+      fortId: f.id,
+      actorId: pl.id,
+      dir: { x: ax, y: 0, z: az },
+      minClear: clearAlong(b, boxes, ax, az),
+    });
+  }
+
+  /** The inward axis (not in `failed`) with the shortest way off every overlapped box whose end point keeps his centre
+   *  inside the fort; -1 if none. */
+  private pickAxis(f: Fort, b: Box3, boxes: readonly Box3[], failed: number): number {
+    const c = f.sealInside ?? f.courtyard;
+    const cx = (b.min.x + b.max.x) / 2;
+    const cz = (b.min.z + b.max.z) / 2;
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < AXES.length; i++) {
+      if (failed & (1 << i)) continue;
+      const [ax, az] = AXES[i];
+      const d = clearAlong(b, boxes, ax, az);
+      if (!(d > 0) || d >= bestD) continue;
+      const ex = cx + ax * d;
+      const ez = cz + az * d;
+      if (ex < c.min.x || ex > c.max.x || ez < c.min.z || ez > c.max.z) continue;
+      best = i;
+      bestD = d;
+    }
+    return best;
+  }
+
+  /** The gate box and the fort's ward boxes: the line a body can hold. */
+  private lineBoxes(f: Fort): Box3[] {
+    return f.gate ? [f.gate, ...(f.wards ?? [])] : [...(f.wards ?? [])];
+  }
+
+  private overlapsAny(b: Box3, boxes: readonly Box3[]): boolean {
+    for (const box of boxes) if (overlap(b, box)) return true;
+    return false;
+  }
+
+  /** Is any living body other than `pl` on the line (gate or ward box)? Such a body holds the close as before. */
+  private otherOnLine(pl: { id: number }, boxes: readonly Box3[]): boolean {
+    for (const a of this.sim.actors) {
+      if (a.id === pl.id || !a.alive()) continue;
+      if (this.overlapsAny(a.bounds(), boxes)) return true;
+    }
+    return false;
   }
 
   /** Solid (the swing has finished and the leaves block). */
@@ -210,3 +338,21 @@ export class GateController {
   }
 }
 
+
+function overlap(b: Box3, box: Box3): boolean {
+  return (
+    b.min.x < box.max.x && b.max.x > box.min.x && b.min.z < box.max.z && b.max.z > box.min.z && b.min.y < box.max.y && b.max.y > box.min.y
+  );
+}
+
+/** How far (m) a body box must move along the horizontal unit axis (ax, az) to clear every box of `boxes` it overlaps,
+ *  plus 5 cm. 0 if it overlaps none. */
+export function clearAlong(b: Box3, boxes: readonly Box3[], ax: number, az: number): number {
+  let d = 0;
+  for (const box of boxes) {
+    if (!overlap(b, box)) continue;
+    const need = ax > 0 ? box.max.x - b.min.x : ax < 0 ? b.max.x - box.min.x : az > 0 ? box.max.z - b.min.z : b.max.z - box.min.z;
+    if (need > d) d = need;
+  }
+  return d > 0 ? d + 0.05 : 0;
+}
