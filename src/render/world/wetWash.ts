@@ -7,8 +7,9 @@ import type { Vec3 } from '../../core/math';
 // All visible points on the curved sheets are >104 m away horizontally.
 // Closer actors have depth priority; reserve a 6 m envelope around distant
 // bodies, weapons and scarves. Ease the guard in before the near fade ends.
-export function clearElevation(eye:Vec3, actors:readonly Pick<CharacterView,'pos'>[] = []) {
+export function clearElevation(eye:Vec3, actors?:readonly Pick<CharacterView,'pos'>[]) {
   let ceiling=.035;
+  if(!actors) return ceiling;
   for(const {pos} of actors) {
     const dy=pos.y+6-eye.y;
     if(dy<=0) continue;
@@ -141,6 +142,8 @@ export function wetWash(terrain:Heightfield, b:Backdrop, field:T.Texture) {
   });
   const mesh=new T.Mesh(geometry,material);
   mesh.name='Wet wash'; mesh.renderOrder=-100;
+  // A sky layer cannot sit between a fading occluder and the viewer.
+  mesh.userData.skipForegroundReplay=true;
   // Shader expands the cards and culls distant/near banks before rasterizing.
   mesh.frustumCulled=false;
   return mesh;

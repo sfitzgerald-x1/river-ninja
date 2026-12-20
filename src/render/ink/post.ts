@@ -206,7 +206,7 @@ export class InkPost implements PostProcessor {
           const {object,material}=items[i];
           if(!('material' in object) || object.material!==material || !material.transparent ||
              material.blending!==T.NormalBlending || !material.depthTest || material.depthWrite ||
-             object.layers.isEnabled(FRONT_LAYER)) continue;
+             object.userData.skipForegroundReplay || object.layers.isEnabled(FRONT_LAYER)) continue;
           this.frontObjects[frontCount++]=object;
           object.layers.enable(FRONT_LAYER);
         }
