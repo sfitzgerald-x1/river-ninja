@@ -1041,7 +1041,10 @@ export interface GameEvents {
      *  `startTime + duration` on that footprint up to 2 m above it, never on the floor. `a` = the top's centre at its surface. */
     box?: Box3;
     /** meteor: where the dragon dives from at the cast (above her), so VFX can draw it diving from `from` onto `a`. */
-    from?: Vec3 };
+    from?: Vec3;
+    /** meteor: seconds the struck footprint burns after the impact (the same box: standing on it costs a pip a second
+     *  after a 0.5 s grace). The burn covers exactly `box`; no `fireZone` is emitted for it. */
+    burnFor?: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
     /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
@@ -1353,7 +1356,9 @@ export interface VfxSystem {
 
 /** HUD (src/ui/**). Drawn on the 2D overlay canvas, CSS pixels. */
 export interface Hud {
-  attach(events: EventBus<GameEvents>): void;
+  /** Optional clocks, for holds that must pause with the game (the boss-disengage hold): `eventTime` stamps events with
+   *  the end of the step they fire in; `renderTime` is the committed simulation time a render measures against. */
+  attach(events: EventBus<GameEvents>, eventTime?: () => number, renderTime?: () => number): void;
   update(dt: number, hud: HudView): void;
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
   /** True once the HUD draws HudView.run itself (timer, end screen, leaderboard); the game then skips its fallback. */
