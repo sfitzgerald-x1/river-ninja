@@ -2404,6 +2404,9 @@ export class PhantomActor implements EnemyActor {
           const tgt = ply && this.bossEngaged(ctx) ? { ...ply.pos } : target;
           if (f && tgt) {
             if (!this.returnSearch(ctx, f, tgt)) break; // none yet: it waits on (one try a second)
+            // (Sol, #429 r2) its return was planned against THIS target: its knowledge is that target, so the tell's
+            // check and its leap judge the same one (never a stale group sighting)
+            if (ply && tgt !== target) this.know(tgt, ply.vel, ctx.time);
             this.waitingClose = false;
             this.waitFort = null;
           } else {
@@ -2469,6 +2472,19 @@ export class PhantomActor implements EnemyActor {
               this.rewait(ctx, rf, true);
               return;
             }
+          } else if (this.perchReturn) {
+            // (no free kills; Sol, #429 r2) its return mark turns physical only where it still may stand; else the mark is
+            // withdrawn (teleportCancelled) and it goes back to holding — gone, untargetable — never an unmarked restore
+            // (judged AT ITS MARK: a body pushed off its mark — a solid appeared on it — is blocked, never materialized off it)
+            const mark = this.appearAt ?? this.pos;
+            if (distXZ(this.pos, mark) > 0.05 || !this.spotOk(ctx, mark, this.returnPlain ? undefined : this.appearFilter(this.seqFrom!))) {
+              emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason: 'blocked' });
+              this.seq = 'gone';
+              this.presence = 0;
+              this.phaseOut = true;
+              this.backToHold(ctx);
+              return;
+            }
           } else if (!this.spotOk(ctx, this.pos, this.appearFilter(this.seqFrom!))) {
             this.restoreSafely(ctx, 'blocked');
             return;
@@ -2532,7 +2548,7 @@ export class PhantomActor implements EnemyActor {
     // (Sol, #429) A TELL OPENS ONLY FOR A STRIKE THAT CAN LAND: the strike itself — the leap's own final landing and the
     // live strike's test from it (leapLands, the one predicate) — is re-checked at the mark before anything is published;
     // a gate closed / a body arrived since the search: re-plan, or settle with no warning lit
-    const strikes = (q: Vec3) => this.returnPlain || !target || this.leapLands(ctx, q, target);
+    const strikes = (q: Vec3) => this.returnPlain || !target || this.leapLands(ctx, q, target, this.seqFrom ?? q);
     if (this.returnPlain && !rf) {
       // (no free kills) its plain return to its held spot: still standable, else back to holding (no strike to check)
       if (!this.spotOk(ctx, at)) {
@@ -2559,7 +2575,8 @@ export class PhantomActor implements EnemyActor {
         this.lastSearch = again;
         this.noteSearch(ctx, !!again.chosen); // (pursuit) a completed re-search counts for the no-ground clock
       }
-      if (!again?.chosen) {
+      // (Sol, #429 r2) the REPLACEMENT portal is checked like the first: its strike must land (the same leapLands)
+      if (!again?.chosen || !strikes(again.chosen.pos)) {
         if (this.perchReturn) this.backToHold(ctx); // (no free kills) its return: back to holding, never an unmarked restore
         else this.restoreSafely(ctx, 'blocked'); // nowhere to appear: back near where it vanished, no strike
         return;
@@ -2633,9 +2650,9 @@ export class PhantomActor implements EnemyActor {
     return ok ? to : { ...from };
   }
   /** Would a ground leap from `from` at `target` land a cut that LANDS — judged at the leap's own final landing? */
-  private leapLands(ctx: SimContext, from: Vec3, target: Vec3): boolean {
+  private leapLands(ctx: SimContext, from: Vec3, target: Vec3, filterFrom: Vec3 = from): boolean {
     const p = ctx.player;
-    const to = this.finalLanding(ctx, from, target, p ? [this, p] : [this]);
+    const to = this.finalLanding(ctx, from, target, p ? [this, p] : [this], filterFrom);
     return strikeReaches(ctx, to, target, from);
   }
   /** (tops) this leap's cut cannot land (startLeap's verdict): no swing at its end. */
