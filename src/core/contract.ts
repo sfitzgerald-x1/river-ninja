@@ -931,6 +931,13 @@ export interface FireZoneView {
   age: number;
   duration: number;
   faction: Faction;
+  /** Seconds since the zone's creation (compare with `age`). While `age < dangerStart` the zone is a WARNING: draw its
+   *  footprint as one; it cannot deal damage. `duration` includes the warning. Omitted: no zone-wide delay (any existing
+   *  per-body grace still applies). */
+  dangerStart?: number;
+  /** Low fire: metres above the TERRAIN under each point of the footprint up to which the lit zone hurts a body's FEET;
+   *  feet carried higher (a jump) clear it. Draw it no taller. Omitted: the existing vertical damage rules apply. */
+  hurtHeight?: number;
 }
 
 /** Player actions the HUD can teach with a contextual key cue (left-hand keys + mouse; see the controls table above). */
@@ -1016,7 +1023,8 @@ export interface GameEvents {
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
   /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
-   *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
+   *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands (legacy timing). When `dangerStart`
+   *  is set, `duration` instead spans warning + lit (see `dangerStart`). */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
@@ -1044,7 +1052,17 @@ export interface GameEvents {
     from?: Vec3;
     /** meteor: seconds the struck footprint burns after the impact (the same box: standing on it costs a pip a second
      *  after a 0.5 s grace). The burn covers exactly `box`; no `fireZone` is emitted for it. */
-    burnFor?: number };
+    burnFor?: number;
+    /** TIMING WHEN SET: from `startTime` (or, if that is absent, from when the tell is first seen) the shape is a WARNING
+     *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: its band at the starting radius, the centre
+     *  fixed) and CANNOT hurt; it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
+     *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
+    dangerStart?: number;
+    /** Low fire (fireLine / fireRing): metres above the TERRAIN under each point up to which the lit shape hurts a body's
+     *  FEET; feet carried higher (a jump) clear it. Such a shape lies on the terrain under each point, never at its
+     *  target's feet; draw it no taller. Omitted: the existing vertical damage rules apply (the meteor's raised-top blast
+     *  keeps its own rule above). */
+    hurtHeight?: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
     /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
@@ -1121,7 +1139,11 @@ export interface GameEvents {
    *  kill), the tier and streak count after it, and how. */
   playerKill: { targetId: number; weight: number; tier: 0 | 1 | 2 | 3; streak: number; how: 'hit' | 'finisher' | 'assassination' | 'thrown' | 'fire' };
   /** A fire zone is created: stable id, exact lifetime. */
-  fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number };
+  fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
+    /** As FireZoneView.dangerStart / hurtHeight: seconds after this event before the zone can hurt (warning until then;
+     *  `duration` includes it), and low fire's hurt height above the terrain. Omitted: existing behaviour. */
+    dangerStart?: number;
+    hurtHeight?: number };
   /** A fire zone is removed (expired, quenched by water, arena reset). */
   fireZoneEnd: { id: number };
   /** A run starts (game start or restart). */
