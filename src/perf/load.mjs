@@ -8,7 +8,7 @@
 //   - a CPU profile (V8 sampling, 200 µs) from navigation to interactive: the top functions by INCLUSIVE time within the
 //     game's own sources, and by SELF time overall, each named by file:line.
 // Usage (a server on PERF_BASE, dev `vite` or `vite preview` of a production build):
-//   PERF_BASE=http://127.0.0.1:5189/ node src/perf/load.mjs [--level journey|ascent] [--runs 2] [--out dir] [--query "a=b"]
+//   PERF_BASE=http://127.0.0.1:5189/ node src/perf/load.mjs [--page perf|game] [--level journey|ascent] [--runs 2] [--out dir] [--query "a=b"]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
@@ -23,9 +23,32 @@ const level = opt('--level', 'journey');
 const runs = Number(opt('--runs', '1'));
 const out = opt('--out', join(process.env.TMPDIR ?? '/tmp', 'rn-perf-load'));
 const extra = opt('--query', '');
+// --page game: the REAL game.html (its preloads, the prebuilt level, the boot veil), timed from the outside: each boot
+// stage's text (#boot-stage), the level ready mark (__rnLevelAt / __rnLevelSource) and PLAYABLE = the veil fading.
+// --page perf (default): the instrumented perf page (per-phase marks, BUILD_PROFILE, warm-up stats) — note that it
+// cannot use the prebuilt level (the asset path is relative to game.html), so it always builds.
+const pageKind = opt('--page', 'perf');
 mkdirSync(out, { recursive: true });
 
-const url = `${base}pages/perf.html?overlay=0${level === 'ascent' ? '&level=ascent' : ''}${extra ? `&${extra}` : ''}`;
+const url =
+  pageKind === 'game'
+    ? `${base}game.html${[level === 'ascent' ? 'level=ascent' : '', extra].filter(Boolean).join('&').replace(/^./, (c) => `?${c}`)}`
+    : `${base}pages/perf.html?overlay=0${level === 'ascent' ? '&level=ascent' : ''}${extra ? `&${extra}` : ''}`;
+/** game.html, from the outside: boot-stage texts with their times, and the moment the veil starts fading. */
+const watchBoot = () => {
+  const w = window;
+  w.__rnLoad = { stages: [], playable: 0 };
+  let last = '';
+  new MutationObserver(() => {
+    const s = document.getElementById('boot-stage')?.textContent ?? '';
+    if (s && s !== last) {
+      last = s;
+      w.__rnLoad.stages.push({ text: s, at: performance.now() });
+    }
+    const v = document.getElementById('boot-veil');
+    if (!w.__rnLoad.playable && v && v.style.opacity === '0') w.__rnLoad.playable = performance.now();
+  }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style'] });
+};
 const launchArgs = ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'];
 const fmt = (v, d = 0) => (v === undefined || v === null || Number.isNaN(v) ? '—' : Number(v).toFixed(d));
 
@@ -34,6 +57,7 @@ for (let run = 1; run <= runs; run++) {
   const browser = await chromium.launch({ headless: true, args: launchArgs });
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
+  if (pageKind === 'game') await page.addInitScript(watchBoot);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   const cdp = await ctx.newCDPSession(page);
@@ -44,9 +68,10 @@ for (let run = 1; run <= runs; run++) {
   await page.goto(url, { waitUntil: 'commit' });
   let res = null;
   while (Date.now() - t0 < 180000) {
-    res = await page.evaluate(() => {
-      const p = window.__perf;
-      if (!p?.load?.interactiveMs) return null;
+    res = await page.evaluate((kind) => {
+      const p = kind === 'game' ? null : window.__perf;
+      const g = kind === 'game' ? window.__rnLoad : null;
+      if (kind === 'game' ? !g?.playable : !p?.load?.interactiveMs) return null;
       const nav = performance.getEntriesByType('navigation')[0];
       const resources = performance.getEntriesByType('resource').map((r) => ({
         name: r.name.replace(location.origin, ''),
@@ -56,20 +81,32 @@ for (let run = 1; run <= runs; run++) {
         bytes: r.transferSize || r.encodedBodySize,
         body: r.decodedBodySize,
       }));
-      return { load: p.load, warm: p.warm, level: p.level, gpu: p.gpu, nav: { domContentLoaded: nav?.domContentLoadedEventEnd, load: nav?.loadEventEnd, responseEnd: nav?.responseEnd }, resources };
-    });
+      const navInfo = { domContentLoaded: nav?.domContentLoadedEventEnd, load: nav?.loadEventEnd, responseEnd: nav?.responseEnd };
+      if (g) return { game: { ...g, levelSource: window.__rnLevelSource, levelAt: window.__rnLevelAt }, nav: navInfo, resources };
+      return { load: p.load, warm: p.warm, level: p.level, gpu: p.gpu, nav: navInfo, resources };
+    }, pageKind);
     if (res || errors.length) break;
     await page.waitForTimeout(100);
   }
   const { profile } = await cdp.send('Profiler.stop');
   await browser.close();
   if (!res) {
-    console.error(`load: no interactive mark within 180 s${errors.length ? ` — page errors: ${errors.join(' | ')}` : ''}`);
+    console.error(`load: no ${pageKind === 'game' ? 'veil fade' : 'interactive mark'} within 180 s${errors.length ? ` — page errors: ${errors.join(' | ')}` : ''}`);
     process.exit(1);
   }
-  writeFileSync(join(out, `load-${level}-${run}.json`), JSON.stringify(res, null, 1));
-  writeFileSync(join(out, `load-${level}-${run}.cpuprofile`), JSON.stringify(profile));
+  writeFileSync(join(out, `load-${pageKind}-${level}-${run}.json`), JSON.stringify(res, null, 1));
+  writeFileSync(join(out, `load-${pageKind}-${level}-${run}.cpuprofile`), JSON.stringify(profile));
 
+  if (res.game) {
+    const G = res.game;
+    console.log(`== ${level} cold load of game.html ${run}/${runs}  ${url}`);
+    const marks = [`html ${fmt(res.nav.responseEnd)}`, ...G.stages.map((s) => `"${s.text}" ${fmt(s.at)}`)];
+    console.log(`marks (ms from navigation): ${marks.join(' → ')} → PLAYABLE (veil fades) ${fmt(G.playable)}`);
+    console.log(`level ready at ${fmt(G.levelAt)} ms (source: ${G.levelSource ?? '?'})`);
+    // stage durations: from each stage's text to the next mark
+    const pts = [...G.stages.map((s) => [s.text, s.at]), ['playable', G.playable]];
+    console.log(`stages: ${pts.slice(0, -1).map(([t, a], i) => `${t} ${fmt(pts[i + 1][1] - a)} ms`).join(' | ')}`);
+  } else {
   const L = res.load;
   console.log(`== ${level} cold load ${run}/${runs}  [${res.gpu}]  ${url}`);
   console.log(
@@ -81,6 +118,7 @@ for (let run = 1; run <= runs; run++) {
     .map(([k, v]) => `${k.slice(6)} ${fmt(v)}`);
   console.log(`level build ${fmt(L.buildLevelMs)} ms${build.length ? ` (${build.join(', ')})` : ''}; world.init ${fmt(L.worldInitMs)} ms; GPU warm-up ${fmt(L.warmMs)} ms (+${res.warm?.programs ?? '—'} programs, ${res.warm?.objects ?? '—'} objects); programs at spawn ${L.programs}`);
   console.log(`level: decor ${res.level.decor}, solids ${res.level.solids}, zones ${res.level.zones}, actors ${res.level.actors}`);
+  }
 
   // --- network / parse: by type, and the largest / latest resources
   const R = res.resources;
