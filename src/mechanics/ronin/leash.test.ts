@@ -107,3 +107,35 @@ describe('the leash reads sealInside when the fort has one', () => {
     expect(resets).toBe(0);
   });
 });
+
+describe('the leash timer drains inside his ring, it does not clear', () => {
+  it('THE DOORWAY RHYTHM (the reviewer): 3.5 s just outside the seal in his doorway, a 0.5 s step in across it, every 4 s for 60 s — he resets, at full health after each, no damage carried over', { timeout: 180_000 }, () => {
+    const a = shrineArena(1);
+    const level = a.level();
+    const f = fortOf(level);
+    (f as { sealInside?: unknown }).sealInside = { min: { x: 30.6, y: f.bounds.min.y, z: 117.6 }, max: { x: 61.4, y: f.bounds.max.y, z: f.bounds.max.z } };
+    const w = setupReal(a.spawns(level), a.start(level, { range: (lo: number) => lo } as never), level, 0);
+    w.step();
+    engage(w);
+    const php = (w.player as unknown as { health: { hp: number; max: number } }).health;
+    const resets: number[] = [];
+    const hpAfter: number[] = [];
+    w.sim.events.on('bossDisengaged', () => {
+      resets.push(w.sim.time);
+      hpAfter.push(w.ronin.hp());
+    });
+    const t0 = w.sim.time;
+    for (let i = 0; i < Math.round(60 / FIXED_DT); i++) {
+      php.hp = php.max;
+      const t = (w.sim.time - t0) % 4;
+      w.player.pos.x = 41;
+      w.player.pos.z = t < 3.5 ? 117.25 : 117.75; // (the doorway, its centre either side of the seal's z 117.6)
+      if (i % 30 === 0) deliverHit(w.ctx(), w.ronin, makeHit(w.player, w.ronin, { kind: 'swipe', damage: 10, knockback: 0 }));
+      if (!(w.ronin as unknown as { engaged: boolean }).engaged && i % 60 === 0) engage(w); // (he re-engages; the rhythm goes on)
+      w.step();
+    }
+    expect(resets.length).toBeGreaterThanOrEqual(2);
+    expect(resets[0] - t0).toBeLessThan(12); // (about 8 s: 3 s accrued a cycle)
+    for (const h of hpAfter) expect(h).toBe(RONIN_HP);
+  });
+});

@@ -877,7 +877,9 @@ export class HollowRonin implements BossActor {
       if (!p || !p.alive()) {
         this.disengage(ctx);
       } else if (!this.lost) {
-        this.leashOut = this.inRing(p.pos) ? 0 : this.leashOut + dt;
+        // (the Lead) the leash timer DRAINS inside his ring, it does not clear: time inside pays back time outside at the
+        // same rate, so a brief doorway re-entry cannot wipe it (a player really inside never has any)
+        this.leashOut = this.inRing(p.pos) ? Math.max(0, this.leashOut - dt) : this.leashOut + dt;
         if (this.leashOut >= RONIN_AI.leashTime) this.disengage(ctx);
       }
     }
