@@ -66,7 +66,53 @@ function loopHeld(level: Level, starts: { x: number; z: number; yaw: number }[])
   return held;
 }
 
+/** THE PIN's REPLAY with the unstuck net's RECOVERY DISABLED (Sol's review of #424): a body put at the pin — (−39, 606.4),
+ *  0.6 m over the ground — holding W toward the faces (yaw π: facing −z), and again idle and mashing jump, 6 s each: it must
+ *  come to GROUND, never rest in the air, with no recovery to return it. On main it hangs at (−39.0, 62.77, 606.35). */
+function pinReplay(level: Level): string[] {
+  const sim = new Sim(level);
+  const p = createPlayer({ spawn: { x: 0, y: 100, z: 0 }, yaw: 0 });
+  sim.add(p);
+  (p as unknown as { unstuck: () => boolean }).unstuck = () => false;
+  const m = (p as unknown as { motor: Motor }).motor;
+  const out: string[] = [];
+  for (const how of ['W', 'idle', 'W + jump'] as const)
+    for (const [x, z] of [[-39, 606.4], [-40.5, 606.4], [-34, 606.4], [-33, 606.4]]) {
+      Object.assign(m.pos, { x, y: sim.physics.groundHeight(x, z, 200).y + 0.6, z });
+      if (m.vel) Object.assign(m.vel, { x: 0, y: 0, z: 0 });
+      let airborneTail = 0;
+      const tail: { x: number; z: number }[] = [];
+      for (let k = 0; k < 360; k++) {
+        const i = emptyInput();
+        i.cameraYaw = Math.PI;
+        if (how !== 'idle') i.move = { x: 0, y: 1 };
+        if (how === 'W + jump' && k % 10 === 0) {
+          (i.down as Record<string, boolean>).jump = true;
+          (i.pressed as Record<string, boolean>).jump = true;
+        }
+        sim.step(i, FIXED_DT);
+        if (k >= 240) {
+          airborneTail += m.grounded ? 0 : 1;
+          tail.push({ x: m.pos.x, z: m.pos.z });
+        }
+      }
+      // (HELD IN THE AIR over the last 2 s: inside a 1 m disc and airborne half of it or more — main's pin; idle and W must
+      // simply end grounded; a body jumping along the faces' tops is airborne by its own jumps but travels)
+      const spread = Math.max(...tail.map((q) => Math.hypot(q.x - tail[0].x, q.z - tail[0].z)));
+      const bad = how === 'W + jump' ? spread < 1 && airborneTail >= 60 : airborneTail > 0;
+      if (bad) out.push(`${how} from (${x}, ${z}): airborne ${(airborneTail / 60).toFixed(2)} s of the last 2 s, at (${m.pos.x.toFixed(2)}, ${m.pos.y.toFixed(2)}, ${m.pos.z.toFixed(2)})`);
+    }
+  if ((p as unknown as { unstuckReturns: number }).unstuckReturns) out.push(`recovery returned him ${(p as unknown as { unstuckReturns: number }).unstuckReturns} times`);
+  return out;
+}
+
 describe("the forest loop's run gap: no crease at its north end", () => {
+  it("seed 1: the pin's replay with the net's recovery disabled: the body grounds (main: it hangs in the air)", T, () => {
+    const bad = pinReplay(buildJourney(1));
+    console.log(`RUN GAP PIN seed 1: ${bad.length ? bad.join(' | ') : 'grounded every time, no recovery'}`);
+    expect(bad).toEqual([]);
+  });
+
   it('seed 1: the run faces end on ground flush with their tops; a real body never stuck there, the loop never held', T, () => {
     const l = buildJourney(1);
     const faces = l.solids.filter((so) => so.tag === 'runnable' && so.box.min.x >= -42.5 && so.box.max.x <= -31.5 && Math.abs(so.box.max.z - 606) < 0.25);
