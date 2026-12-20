@@ -37,6 +37,20 @@ const until = q.get('until') ?? '';
 const levelName = q.get('level') === 'ascent' ? 'ascent' : 'journey';
 /** The shipped far-ground renderer's mesh name (src/render/world/ground.ts farGround). */
 const FAR_MESH = 'Far ridge';
+/** Shadow-casting meshes now in the scene, keyed by what decides their depth program (instanced / skinned /
+ *  alpha-tested / double-sided) — to name a caster whose depth variant first compiles mid-run. */
+function shadowCasters(): { id: string; name: string; parent: string; variant: string }[] {
+  const out: { id: string; name: string; parent: string; variant: string }[] = [];
+  cap.scene?.traverse((o) => {
+    const m = o as THREE.Mesh & { isInstancedMesh?: boolean; isSkinnedMesh?: boolean; count?: number };
+    if (!m.isMesh || !m.castShadow) return;
+    const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material & { alphaTest?: number; map?: unknown };
+    const v = [m.isInstancedMesh ? 'instanced' : '', m.isSkinnedMesh ? 'skinned' : '', mat?.alphaTest ? 'alphaTest' : '', mat?.side === 2 ? 'double' : '', (m as unknown as { customDepthMaterial?: unknown }).customDepthMaterial ? 'customDepth' : ''].filter(Boolean).join('+') || 'plain';
+    out.push({ id: m.uuid + ':' + v, name: `${m.name || m.type}${m.isInstancedMesh ? `×${m.count}` : ''} [${mat?.type ?? ''}${mat?.name ? ':' + mat.name : ''}]`, parent: m.parent?.name || m.parent?.type || '', variant: v });
+  });
+  return out;
+}
+let castersAtSpawn: ReturnType<typeof shadowCasters> = [];
 const warm = q.get('warm') === '1'; // the load-time GPU warm-up (src/perf/warmup.ts) before the player spawns
 
 const probe = new Probe();
@@ -85,6 +99,11 @@ const perf = {
   rekeys: [] as { material: string; objects: string; perFrame: number }[],
   census: null as null | (Census & { calls: number; at: string; yaw: number }),
   warnings: [...paramWarnings] as string[],
+  castersSinceSpawn: [] as ReturnType<typeof shadowCasters>,
+  /** three's program cache keys at spawn (a mid-run program's variant is read against these) */
+  keysAtSpawn: [] as string[],
+  /** every program in three's cache now (type, name, cache key): to tell which variant a mid-run program was */
+  programKeys: () => ((cap.renderer?.info.programs ?? []) as unknown as { type?: string; name?: string; cacheKey?: string }[]).map((p) => ({ type: p.type ?? '', name: p.name ?? '', key: p.cacheKey ?? '' })),
   level: {} as { far?: { variant: string; fields: number; verts: number; tris: number; bytes: number; buildMs: number; material: string }; routeNotes?: string[]; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
@@ -169,6 +188,7 @@ void (async () => {
   if (far !== 'stock') {
     const before = cap.beforeWorldInit;
     cap.beforeWorldInit = (level) => {
+      if (!level.farTerrain?.length) perf.warnings.push(`&far=${far}: this level has no authored far fields — nothing to vary`);
       applyFarVariant(level, far);
       before?.(level);
     };
@@ -225,6 +245,8 @@ void (async () => {
     perf.load.warmMs = lastWarm.ms;
   }
   probe.note('spawn (interactive)');
+  castersAtSpawn = shadowCasters();
+  perf.keysAtSpawn = perf.programKeys().map((p) => p.key);
   if (!scripted) return;
   if (!route.length) route = await routeFor(levelName);
 
@@ -456,6 +478,11 @@ void (async () => {
     });
   rekeys.clear(); // drop the material references
   perf.report = report;
+  // shadow casters that appeared (or started casting) after the warm-up: their depth programs are compiled mid-run
+  {
+    const seen = new Set(castersAtSpawn.map((c) => c.id));
+    perf.castersSinceSpawn = shadowCasters().filter((c) => !seen.has(c.id));
+  }
   perf.csv = () => framesCsv(probe, startFrame, end);
   perf.done = true;
 })().catch((e) => {

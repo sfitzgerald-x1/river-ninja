@@ -64,7 +64,9 @@ describe('the variant reaches the SHIPPED far renderer in place of the stock fie
   });
   it('stock leaves all three; none draws nothing; B and E start the sides at 400 / 250', () => {
     const s = level();
+    const authored = s.farTerrain;
     applyFarVariant(s, 'stock');
+    expect(s.farTerrain).toBe(authored); // stock: the very same array, untouched
     expect(farGround(s, new T.Texture())).toHaveLength(3);
     const n = level();
     applyFarVariant(n, 'none');

@@ -274,11 +274,26 @@ export function instrument(probe: Probe): Captured {
     cap.afterWorldInit?.(level, scene);
   };
 
+  let drawHits: string[] = [];
   function instrumentRenderer(renderer: THREE.WebGLRenderer): void {
     cap.renderer = renderer;
     probe.attachGl(renderer.getContext() as WebGL2RenderingContext);
+    // the draw that created a program (shadow passes included: they draw through renderBufferDirect with the real
+    // object and its depth material), so a mid-run compile names its object even when no scene material owns it
+    const rbd = renderer.renderBufferDirect.bind(renderer);
+    renderer.renderBufferDirect = ((cam: THREE.Camera, sc: THREE.Scene | null, geometry: THREE.BufferGeometry, material: THREE.Material, object: THREE.Object3D, group: unknown) => {
+      const n = renderer.info.programs?.length ?? 0;
+      rbd(cam, sc as never, geometry, material, object, group as never);
+      if ((renderer.info.programs?.length ?? 0) > n && drawHits.length < 8) {
+        const path: string[] = [];
+        for (let p: THREE.Object3D | null = object; p && path.length < 3; p = p.parent) path.unshift(p.name || p.type);
+        const im = object as THREE.InstancedMesh;
+        drawHits.push(`${path.join('>')} [${material.type}${sc ? '' : ', shadow pass'}]${im.isInstancedMesh ? ` instanced×${im.count}` : ''}`);
+      }
+    }) as typeof renderer.renderBufferDirect;
     const render = renderer.render.bind(renderer);
     renderer.render = (scene: THREE.Object3D, camera: THREE.Camera) => {
+      drawHits = [];
       const main = scene === cap.scene;
       if (main) cap.three = camera as THREE.PerspectiveCamera;
       const gpu = probe.gpuBegin(main ? 'gpuScene' : 'gpuPost');
@@ -345,7 +360,7 @@ export function instrument(probe: Probe): Captured {
       frame: probe.frame,
       t: now(),
       kind: 'program',
-      detail: `compiled in a ${ms.toFixed(0)} ms render: ${list.slice(0, 8).join('; ') || '—'}${other > 0 ? ` (+${other} not on a scene material: shadow depth / internal)` : ''}${why.size ? ` | VARIANTS (key fields old→new): ${[...why].join(' ; ')}` : ''} ${probe.where}`,
+      detail: `compiled in a ${ms.toFixed(0)} ms render: ${list.slice(0, 8).join('; ') || '—'}${other > 0 ? ` (+${other} not on a scene material: shadow depth / internal)` : ''}${why.size ? ` | VARIANTS (key fields old→new): ${[...why].join(' ; ')}` : ''}${drawHits.length ? ` | DRAWN FOR: ${drawHits.join(' ; ')}` : ''} ${probe.where}`,
       ms,
     });
   }

@@ -31,6 +31,8 @@ const CH = Object.fromEntries(CHANNELS.map((c, i) => [c, i])) as Record<Channel,
 export interface FrameEvent {
   frame: number;
   t: number; // performance.now() at frame end
+  /** 'program' frame events: the new programs' three.js cache keys */
+  keys?: string[];
   kind: 'program' | 'texture' | 'gc' | 'longtask' | 'note';
   detail: string;
   ms?: number;
@@ -105,7 +107,9 @@ export class Probe {
           const g = p as { name?: string; type?: string };
           return `${g.type ?? '?'}${g.name ? ':' + g.name : ''}`;
         });
-        this.events.push({ frame: this.count, t: now, kind: 'program', added: progs - this.lastPrograms, detail: `+${progs - this.lastPrograms} programs (${progs}: ${names.join(', ')}) ${this.where}`, ms: frameMs });
+        // (and their cache keys: which variant — skinned / instanced / alpha-tested / double-sided … — a later program is)
+        const keys = (info.programs ?? []).slice(this.lastPrograms).map((p) => String((p as { cacheKey?: string }).cacheKey ?? ''));
+        this.events.push({ frame: this.count, t: now, kind: 'program', added: progs - this.lastPrograms, detail: `+${progs - this.lastPrograms} programs (${progs}: ${names.join(', ')}) ${this.where}`, ms: frameMs, keys });
       }
       if (this.lastTextures >= 0 && tex > this.lastTextures)
         this.events.push({ frame: this.count, t: now, kind: 'texture', detail: `+${tex - this.lastTextures} textures (${tex}) ${this.where}`, ms: frameMs });
