@@ -15,6 +15,7 @@ import { LEG4_ROAD } from '../relief.draft';
 import { Parts, fallenSpan } from './kit';
 import { chainArc, chainAt, chainOf } from '../shrines';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
+import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
 import type { JourneyCtx, LegStructures } from './types';
 
 type XZ = [number, number];
@@ -531,5 +532,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     ['leg4-gorge', 'Leg 4: the gorge stair', 50, 742, 0],
   ] as [string, string, number, number, number][])
     P.out.sections.push({ id, name, pos: feet(th, x, z), yaw, skip: 3 });
+  // LEG 1's two ambushers before the Bandit King, applied after this leg with explicit ids (see leg1Ambush.ts)
+  P.out.also = [{ structures: journeyLeg1Ambush(ctx), ninja: LEG1_AMBUSH.ninja, group: LEG1_AMBUSH.group }];
   return P.out;
 }

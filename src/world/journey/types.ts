@@ -60,6 +60,10 @@ export interface LegStructures {
   checks: JourneyChecks;
   /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
   applied?: { solids: [number, number]; groups: Record<string, number> };
+  /** Structures of ANOTHER leg applied right after this one, each with an EXPLICIT ninja id and group base (so no id or group
+   *  number of anything already built moves): leg 1's two ambushers before the Bandit King (ninjas 2300 / 2301, group 300),
+   *  carried by leg 4 because only `buildJourney` applies it (today's layout cannot change). */
+  also?: { structures: LegStructures; ninja: number; group: number }[];
 }
 
 /** The validator's inputs: what each rule of `journeyProblems` checks, as the builder declared it. */
