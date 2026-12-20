@@ -995,6 +995,7 @@ export class InkVfx implements VfxSystem {
       // The player's death ends every encounter at once (no hold): no boss tell stays on screen through the death beat.
       // (The shrine resume, a run's start and its end clear everything: see playerRespawn, runStart, runEnd.)
       bus.on('playerDied', () => {
+        this.gateNudge.clear(); // the door line's push ends with him: nothing waits under the death beat
         const pending = this.pendingEnd; this.pendingEnd = -1;
         if (pending >= 0) this.endEncounter(pending);
         if (this.bossActor >= 0) this.endEncounter(this.bossActor);
