@@ -166,6 +166,12 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   const northSlab = slabs.find((q) => q.min.z >= fort.bounds.max.z - 1e-6 && q.min.x < strip.x1 - 1e-6 && q.max.x > strip.x0 + 1e-6);
   if (journey && northSlab) ws.push(box3(strip.x0, y + A2.gatehouseTop, northSlab.min.z, Math.min(strip.x1, northSlab.max.x), northSlab.max.y, northSlab.max.z));
   fort.wards = ws;
+  // WHERE A PLAYER COUNTS AS INSIDE FOR THE SEAL (`Fort.sealInside`, the lead's ruling, as for the Ronin): her walls' inner
+  // faces — west, east and south (0.5 m walls on her pad's edges) — and on the north, where no low wall stands, the north
+  // slab's inner face (her bounds' edge). A player in the 1.5 m band inside a wall (outside her courtyard) counts as inside
+  // and her gate and fire walls rise; it contains her courtyard and overlaps no ward (they stand outside her walls). Her
+  // courtyard stays her arena (her coder's engage fix reads `sealInside` as her "in" area too). Both layouts.
+  fort.sealInside = box3(P.x0 + 0.5, fort.courtyard.min.y, P.z0 + 0.5, P.x1 - 0.5, fort.courtyard.max.y, fort.bounds.max.z);
   return fort;
 }
 
