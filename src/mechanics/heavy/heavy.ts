@@ -147,7 +147,9 @@ export const HEAVY_V2 = {
     // reach: the thrust's farthest blade reach (depths' last, 2.649), so a standing player at 7 m is still cut. THE HIT is the
     // old thrust's own capsule at full extension (thrustCutCapsule: the Lead's ruling — never wider than the attack it
     // replaces); arcDeg is only the swipe event's drawn arc (2·atan(0.55 / 2.10) ≈ 30°: the capsule's width at its tip)
-    cut: { reach: 2.65, arcDeg: 30, contactTick: 5, ticks: 15, recover: 0.95 },
+    // recover (the Lead's ruling): the player's opening after the cut's contact is at least main's at every distance — 77
+    // ticks from contact to free, against main's 68–76 (3.1–7 m); the melee token still releases as the recovery BEGINS
+    cut: { reach: 2.65, arcDeg: 30, contactTick: 5, ticks: 15, recover: 1.1 },
   },
   /**
    * THE ESCORT'S ATTACK SET (the lead's ruling): a heavy escorting an ENGAGED boss fights with the sweep and the thrust

@@ -4,7 +4,7 @@
 // to a 2.65 m reach, radius 0.55, never deeper than main's blade was at that tick), ∩ (the lane ∪ that capsule at the
 // predicted stop) — and only a body main's blade would have landed on during the run (rule B, final form:
 // boss/shared/runledger; the invariant — the slice never hits anyone main would not have hit — is pinned on a matched-input
-// table in slicetable.test.ts). Then 0.95 s of recovery.
+// table in slicetable.test.ts). Then 1.1 s of recovery (the player's opening after contact ≥ main's at every distance).
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -129,7 +129,7 @@ describe('the heavy thrust ends in a slice', () => {
     }
   });
 
-  it('the squad’s melee slot is held through the finisher and released when his recovery (0.95 s) begins', () => {
+  it('the squad’s melee slot is held through the finisher and released when his recovery (1.1 s) begins', () => {
     let heldInCut = true;
     let releasedAtRecover = false;
     let recoverLen = 0;
