@@ -71,6 +71,10 @@ export const WISP = {
     cooldown: 4.0,
     /** after a rise, before its first windup */
     first: 0.6,
+    /** (the Lead's knob) b is placed where the player is HEADING at the contact: his position + his velocity × the time to
+     *  contact, the lead clamped to `leadMax` m and to free court floor, then `short` m short of it along a → b */
+    leadAim: false,
+    leadMax: 4,
   },
   coven: { maxAlive: 2, spacing: 0.75, laterDelay: 3.0, minFromPlayer: 3 },
 };
@@ -146,7 +150,7 @@ export class WispActor implements Actor {
   private stoppedAt: Vec3 | null = null;
   private now = 0;
   /** Counters (bench / tests). */
-  readonly stats = { charges: 0, calledOff: 0, landed: 0, killedBy: null as null | 'sword' | 'shuriken' | 'other' | 'dissolve' };
+  readonly stats = { charges: 0, calledOff: 0, landed: 0, cuts: 0, inWedge: 0, evaded: 0, killedBy: null as null | 'sword' | 'shuriken' | 'other' | 'dissolve' };
 
   constructor(
     readonly id: number,
@@ -360,11 +364,12 @@ export class WispActor implements Actor {
     const st = stealthOf(p);
     if (st.untargetable || st.phased) return false;
     if (this.host.wispQuiet() || !this.coven.chargeFree(this)) return false;
-    const d = distXZ(this.pos, p.pos);
+    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z }, { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z })) return false;
+    const aim = this.aimPoint(ctx, p);
+    const d = distXZ(this.pos, aim);
     const len = d - WISP.charge.short;
     if (len < WISP.charge.minLen || len > WISP.charge.maxLen) return false;
-    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z }, { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z })) return false;
-    const yaw = yawToward(this.pos, p.pos);
+    const yaw = yawToward(this.pos, aim);
     const f = forwardFromYaw(yaw);
     const bx = this.pos.x + f.x * len;
     const bz = this.pos.z + f.z * len;
@@ -381,7 +386,7 @@ export class WispActor implements Actor {
     }
     if (!end || Math.abs(end.x - bx) > 1e-6 || Math.abs(end.z - bz) > 1e-6) return false;
     const dash = len / WISP.charge.speed;
-    const dangerStart = WISP.charge.windup + dash + WISP.charge.plantTicks * TICK;
+    const dangerStart = this.coven.windup + dash + WISP.charge.plantTicks * TICK;
     const contact = ctx.time + dangerStart;
     if (!this.landingClear(contact)) return false;
     // commit: the claim, the tell (both ends fixed now)
@@ -417,6 +422,36 @@ export class WispActor implements Actor {
     this.setSeq('windup');
     return true;
   }
+  /** Where the charge aims: the player, or (leadAim) where he is heading at the contact — his velocity × the time to
+   *  contact, clamped to WISP.charge.leadMax m and shrunk until the point is free court floor. */
+  private aimPoint(ctx: SimContext, p: Actor): Vec3 {
+    if (!this.coven.leadAim) return { ...p.pos };
+    const vx = p.vel.x;
+    const vz = p.vel.z;
+    if (Math.hypot(vx, vz) < 0.2) return { ...p.pos };
+    // the time to contact depends on the lane's length, which depends on the aim: two passes settle it
+    let q = { ...p.pos };
+    for (let k = 0; k < 2; k++) {
+      const len = Math.max(0, distXZ(this.pos, q) - WISP.charge.short);
+      const T = this.coven.windup + len / WISP.charge.speed + WISP.charge.plantTicks * TICK;
+      let lx = vx * T;
+      let lz = vz * T;
+      const l = Math.hypot(lx, lz);
+      if (l > WISP.charge.leadMax) {
+        lx *= WISP.charge.leadMax / l;
+        lz *= WISP.charge.leadMax / l;
+      }
+      q = { x: p.pos.x + lx, y: p.pos.y, z: p.pos.z + lz };
+    }
+    // free court floor: shrink the lead toward him until it is
+    for (let f = 1; f > 0.01; f -= 0.25) {
+      const x = p.pos.x + (q.x - p.pos.x) * f;
+      const z = p.pos.z + (q.z - p.pos.z) * f;
+      const g = ctx.physics.groundHeight(x, z, p.pos.y + 1);
+      if (Number.isFinite(g.y) && ghostSpotOk(ctx, this.host, { x, y: g.y, z })) return { x, y: g.y, z };
+    }
+    return { ...p.pos };
+  }
   /** Its cut at `at`: within the squad's slash spacing of nobody's landing and of no planned cut of his. */
   private landingClear(at: number): boolean {
     const sq = this.host.wispSquad();
@@ -435,7 +470,7 @@ export class WispActor implements Actor {
       return;
     }
     this.yaw = this.laneYaw;
-    if (this.t >= WISP.charge.windup - 1e-9) {
+    if (this.t >= this.coven.windup - 1e-9) {
       this.setSeq('dash');
     }
   }
@@ -532,10 +567,13 @@ export class WispActor implements Actor {
     const from = this.stoppedAt ?? b;
     const actual: Wedge = { ...facingWedge({ x: from.x, y: from.y + WISP.chest, z: from.z }, this.laneYaw, WISP.charge.radius, WISP.charge.halfAngleDeg * 2, 0), yMin: from.y - 0.3, yMax: top };
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...actual.center }, dir: { ...actual.dir }, planeNormal: swipePlaneNormal(actual.dir, 15), radius: actual.radius, arc: actual.arc, comboIndex: 0, air: false });
+    this.stats.cuts++;
     for (const t of targetsInWedge(ctx, drawn, hostileTo(this.faction))) {
       if (this.stoppedAt && !boxInWedge(t.bounds(), actual)) continue;
+      this.stats.inWedge++;
       const res = deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: WISP.charge.damage, knockback: WISP.charge.knockback, heavy: false }));
       if (res.applied) this.stats.landed++;
+      else this.stats.evaded++;
     }
   }
 
@@ -550,7 +588,7 @@ export class WispActor implements Actor {
         break;
       case 'windup':
         a = 'windup';
-        prog = clamp(this.t / WISP.charge.windup, 0, 1);
+        prog = clamp(this.t / this.coven.windup, 0, 1);
         break;
       case 'dash':
         a = 'rush';
@@ -640,6 +678,10 @@ export class WispCoven {
   /** (bench switch / test hook) false: no wisp ever rises (a fight exactly as before the wisps) */
   on = true;
   maxAlive = WISP.coven.maxAlive;
+  /** (bench switch) the charge's b LEADS the player: where he is heading at its contact (WISP.charge.lead) */
+  leadAim = WISP.charge.leadAim;
+  /** (bench switch) the charge's windup (s) */
+  windup = WISP.charge.windup;
   readonly wisps: WispActor[] = [];
   /** escort ids that rose (or were credited to the free wisp) */
   private readonly risen = new Set<number>();
