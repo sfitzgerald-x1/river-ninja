@@ -34,6 +34,9 @@ export type SolidSpec = Omit<Solid, 'id' | 'leg'> & { key?: string };
 export interface SquadSpec {
   key: string;
   members: Omit<EnemySpawn, 'id' | 'groupId' | 'leg'>[];
+  /** A rule this squad is EXCUSED from, by name, with the ruling's reason (never a global switch): `ford` — its trigger's
+   *  edge may come within `ambushWater` of water. */
+  waive?: { ford?: string };
 }
 
 /** A building the validator checks for completeness (body, courses, porch or marker share one group). */
@@ -60,6 +63,10 @@ export interface LegStructures {
   checks: JourneyChecks;
   /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
   applied?: { solids: [number, number]; groups: Record<string, number> };
+  /** Structures of ANOTHER leg applied right after this one, each with an EXPLICIT ninja id and group base (so no id or group
+   *  number of anything already built moves): leg 1's two ambushers before the Bandit King (ninjas 2300 / 2301, group 300),
+   *  carried by leg 4 because only `buildJourney` applies it (today's layout cannot change). */
+  also?: { structures: LegStructures; ninja: number; group: number }[];
 }
 
 /** The validator's inputs: what each rule of `journeyProblems` checks, as the builder declared it. */
