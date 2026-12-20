@@ -17,6 +17,9 @@ import { StubPlayer } from '../shared/testing/stubs';
 import { createPhantom } from './index';
 import { createNinja } from '../enemies';
 import { buildJourney } from '../../world/ascent/journey';
+import { setupReal as setupRonin } from '../ronin/testkit';
+import { scriptedInput } from '../../core/input';
+import { R } from './appear';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
@@ -112,4 +115,49 @@ describe('the door line: a boss’s escorts never rest in his gate or ward footp
     expect(r.onLine).toBeLessThanOrEqual(0.3);
     expect(r.solidAt).toBeLessThanOrEqual(4.0);
   }, 300_000);
+
+  // THE SETTLE CHECK (the boss reviewer's read of 602281b): the player held on a WALL TOP, attacking every 2 s, 30 s — the
+  // escorts must not come to REST in a ward or the gate box (the closed boxes grown by the body's radius + 0.1; a leap's
+  // flight excluded) for more than 0.3 s each — on main up to 7.95 s on the east wall (escorts walking out through the
+  // wall's gap and searching on the ground outside it, or held on a wall top)
+  for (const [name, x, z] of [['east wall top', 61.7, 495], ['low west wall top', 30.3, 505], ['front (south) wall top', 48, 489.3]] as const) {
+    it(`the player on the ${name}, attacking every 2 s, 30 s: no escort rests in a ward or the gate box more than 0.3 s`, () => {
+      const level: Level = buildJourney(1, { arenas: ['A3'] });
+      const boss = level.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+      const fort = level.forts.find((f) => f.id === boss.fortId)! as Fort;
+      const w = setupRonin(level.spawns.enemies.filter((e) => e.groupId === boss.groupId), { x, y: 59, z }, level, Math.PI) as B;
+      const s = w.sim;
+      const gates = new GateController(s, { swing: true });
+      const p = w.player;
+      const b = w.ronin;
+      const es = w.phantoms as B[];
+      const b0 = { ...p.pos, y: s.physics.groundHeight(x, z, 59).y + 0.002 };
+      const step = (input = emptyInput()) => {
+        s.step(input, FIXED_DT);
+        gates.step();
+      };
+      step();
+      b.notice(w.ctx(), { ...p.pos }, 'hit');
+      for (const e of es) e.notice(w.ctx(), { ...p.pos }, 'group');
+      const rest = new Map<number, number>();
+      const tells = new Map<number, number>();
+      s.events.on('enemyTelegraph', (e: B) => tells.set(e.enemyId, (tells.get(e.enemyId) ?? 0) + 1));
+      const boxes = [fort.gate!, ...(fort.wards ?? [])];
+      const overlap = (a: B, c: B) => a.min.x < c.max.x - 1e-6 && a.max.x > c.min.x + 1e-6 && a.min.y < c.max.y - 1e-6 && a.max.y > c.min.y + 1e-6 && a.min.z < c.max.z - 1e-6 && a.max.z > c.min.z + 1e-6;
+      for (let i = 0; i < 1800; i++) {
+        Object.assign(p.pos, b0);
+        if (p.health.hp < 3) p.health.hp = p.health.max;
+        step(scriptedInput([], i % 120 === 18 ? ['attack'] : [], [], Math.PI));
+        if (!b.bossInfo().engaged || gates.isClosed(fort.id)) continue;
+        for (const e of es) {
+          if (!e.alive() || e.noBodyContact || (e.seq === 'leap' && !e.leapStopped)) continue;
+          if (!inDoorway(fort, e.pos, R)) continue;
+          if (boxes.some((c) => overlap(e.bounds(), c))) rest.set(e.id, (rest.get(e.id) ?? 0) + FIXED_DT);
+        }
+      }
+      const line = es.map((e) => `#${e.id} ${(rest.get(e.id) ?? 0).toFixed(2)} s, ${tells.get(e.id) ?? 0} tells`).join(' · ');
+      console.log(`[doorline] ${name}: at rest in a ward / the gate — ${line}`);
+      for (const e of es) expect(rest.get(e.id) ?? 0).toBeLessThanOrEqual(0.3);
+    }, 300_000);
+  }
 });

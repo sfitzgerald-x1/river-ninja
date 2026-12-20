@@ -988,6 +988,20 @@ export class PhantomActor implements EnemyActor {
     }
     // (the door line) its boss's fort while that fort's close is pending — null otherwise (and for a phantom with no boss)
     this.doorFort = this.doorFortNow(ctx);
+    // (the door line: THE SETTLE CHECK — the boss reviewer's read) a goal check alone lets it come to REST in a ward: a
+    // phantom on a wall top beside the player is sent to a court floor point 3 m below that it cannot step down to, and
+    // stays. So while the close is pending, a phantom NOT in a flight whose feet are in a grown gate / ward box is moved
+    // out at once: to the nearest free standing point inside the seal box; by its own walk when that point is a step
+    // away along a clear line (doorGoal), else — a wall top, the ground outside the wall, or caught there in a
+    // recovery — by its own vanish, appearing there.
+    if (this.doorFort && this.grounded && (this.seq === 'none' || this.seq === 'recover') && inDoorway(this.doorFort, this.pos, R)) {
+      const to = inwardOf(ctx, this.doorFort, this.pos, R);
+      // a walk only when that point is a step away AND the straight way to it is clear (outside the wall, the inward point
+      // is the court's floor beyond it at the same height: no walk reaches it)
+      const knee = 0.5;
+      const blocked = !!ctx.physics.raycast({ x: this.pos.x, y: this.pos.y + knee, z: this.pos.z }, { x: to.x, y: to.y + knee, z: to.z });
+      if (this.seq === 'recover' || blocked || Math.abs(to.y - this.pos.y) > MOVE.stepHeight + 0.05) this.settleByVanish(ctx, to);
+    }
     // (ambush leash) a sprung group tied to its thicket — judged once per step for the whole group
     if (this.ambush && this.squad.ambushAt !== null) this.leashGroup(ctx);
     // EnemySpawn.ambush: hidden and passive until its group springs (no perception, no behaviour)
@@ -1152,6 +1166,9 @@ export class PhantomActor implements EnemyActor {
 
   // ---------------------------------------------------------------- unaware / suspicious / searching (on foot)
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
+    // (the door line) EVERY role's walk — search, return, investigate, chase, the ring — is redirected while its boss's
+    // close is pending: never a goal in the doorway, and out of it first when it stands there
+    goal = this.doorGoal(ctx, goal);
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
     this.wish = { ...this.steer.wish };
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
@@ -1419,6 +1436,32 @@ export class PhantomActor implements EnemyActor {
     const info = boss.bossInfo();
     const f = ctx.level.forts.find((q) => q.id === info.fortId);
     return closePending(ctx, f, info.engaged) ? f : null;
+  }
+  /** (the door line: the settle check) out of the doorway by its own vanish to `to` (or the nearest free point toward the
+   *  seal box's centre): any recovery there ends (cancelled with its tell's cancel event). */
+  private settleByVanish(ctx: SimContext, to: Vec3): void {
+    const f = this.doorFort!;
+    const box = f.sealInside ?? f.courtyard;
+    const c = { x: (box.min.x + box.max.x) / 2, z: (box.min.z + box.max.z) / 2 };
+    let q = to;
+    for (let k = 0; k < 40 && !bodyFree(ctx, q, [this]); k++) {
+      const dx = c.x - q.x;
+      const dz = c.z - q.z;
+      const l = Math.hypot(dx, dz);
+      if (l < 0.2) return;
+      const g = ctx.physics.groundHeight(q.x + (dx / l) * 0.2, q.z + (dz / l) * 0.2, q.y + 1.5);
+      q = { x: q.x + (dx / l) * 0.2, y: Number.isFinite(g.y) ? g.y : q.y, z: q.z + (dz / l) * 0.2 };
+    }
+    if (!bodyFree(ctx, q, [this])) return;
+    if (this.seq !== 'none') this.cancelSequence(ctx, 'blocked');
+    ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...q }, duration: PHANTOM.vanishTime });
+    this.pos.x = q.x;
+    this.pos.y = q.y;
+    this.pos.z = q.z;
+    this.vel.x = 0;
+    this.vel.y = 0;
+    this.vel.z = 0;
+    ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...q }, to: { ...q }, duration: PHANTOM.vanishTime });
   }
   /** (the door line) a goal that would rest in the doorway — or any goal while it stands in it — is moved inward. */
   private doorGoal(ctx: SimContext, goal: Vec3): Vec3 {
