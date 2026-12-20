@@ -931,6 +931,14 @@ export interface FireZoneView {
   age: number;
   duration: number;
   faction: Faction;
+  /** Seconds after `startTime` (a zone: after it appears) before which the shape CANNOT hurt: until then it is a
+   *  WARNING, drawn over all the ground it will hurt first (a ring: its band at the starting radius; burning ground
+   *  under a body: its grace). `duration` still spans the whole life (warning + lit). Absent: it can hurt from the start. */
+  dangerStart?: number;
+  /** "Low fire": metres above the TERRAIN under each point up to which the lit shape hurts a body's FEET; a jump
+   *  that carries the feet higher clears it. Absent: full height (fire walls; a meteor's impact). The shape's own
+   *  y is always the terrain under each point, never its target's feet. */
+  hurtHeight?: number;
 }
 
 /** Player actions the HUD can teach with a contextual key cue (left-hand keys + mouse; see the controls table above). */
@@ -1044,7 +1052,15 @@ export interface GameEvents {
     from?: Vec3;
     /** meteor: seconds the struck footprint burns after the impact (the same box: standing on it costs a pip a second
      *  after a 0.5 s grace). The burn covers exactly `box`; no `fireZone` is emitted for it. */
-    burnFor?: number };
+    burnFor?: number;
+    /** Seconds after `startTime` (a zone: after it appears) before which the shape CANNOT hurt: until then it is a
+     *  WARNING, drawn over all the ground it will hurt first (a ring: its band at the starting radius; burning ground
+     *  under a body: its grace). `duration` still spans the whole life (warning + lit). Absent: it can hurt from the start. */
+    dangerStart?: number;
+    /** "Low fire": metres above the TERRAIN under each point up to which the lit shape hurts a body's FEET; a jump
+     *  that carries the feet higher clears it. Absent: full height (fire walls; a meteor's impact). The shape's own
+     *  y is always the terrain under each point, never its target's feet. */
+    hurtHeight?: number; };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
     /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
@@ -1121,7 +1137,10 @@ export interface GameEvents {
    *  kill), the tier and streak count after it, and how. */
   playerKill: { targetId: number; weight: number; tier: 0 | 1 | 2 | 3; streak: number; how: 'hit' | 'finisher' | 'assassination' | 'thrown' | 'fire' };
   /** A fire zone is created: stable id, exact lifetime. */
-  fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number };
+  fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
+    /** See FireZoneView.dangerStart / hurtHeight (same meaning: a zone's grace before it can hurt; low fire's hurt height). */
+    dangerStart?: number;
+    hurtHeight?: number };
   /** A fire zone is removed (expired, quenched by water, arena reset). */
   fireZoneEnd: { id: number };
   /** A run starts (game start or restart). */
