@@ -15,7 +15,7 @@ import { box3, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import type { Level } from '../../core/contract';
 import { chainArc, chainAt, chainOf } from '../shrines';
-import { LEG4_ROAD_LOOP } from '../relief.draft';
+import { LEG4_ROAD_LOOP, LEG4_LOOP_SHELF } from '../relief.draft';
 import { Parts } from './kit';
 import { feet, fightGround } from './leg2';
 import type { JourneyCtx, LegStructures, SquadSpec } from './types';
@@ -41,6 +41,13 @@ export const FOREST_LOOP = {
   hideOther: 8,
   /** the lead's ruling (A): an F4 / F5 trigger ≥ 24 m from every other group's posts (the journey's rule is 15) */
   triggerPosts: 24,
+  /** THE NO-DROP RULE (the lead's, after the fighter bench died at F4 over the run gap): a road ambush's fight ground has no
+   *  standable ground more than `drop.depth` m lower within `drop.reach` m in plan of the trigger's disc or of any hide */
+  drop: { depth: 2, reach: 10 },
+  /** F4 / F5's hides: `hideBeyond` m past the trigger's edge at most (the lead: 6–15), and their rise point ≥ `cutClear` m
+   *  from the bench shelf's cut faces (its west and south edges) */
+  hideBeyond: 15,
+  cutClear: 3,
   /** F4 / F5 (trigger and hides) from the Village shrine: the lead's ≥ 25 m for the loop (the game's own rule asks a trigger's
    *  radius + 4 m; F1–F3 keep the builder's 30.5 as on main) */
   shrineClear: 25,
@@ -99,6 +106,29 @@ export function relocateF3(ctx: JourneyCtx, sq: SquadSpec, loopRoad: Vec3[], F: 
   return { from, to };
 }
 
+/** THE NO-DROP RULE (the lead's, for the forest loop and the fortress's garrison): the deepest drop (m) below `ref` of any
+ *  STANDABLE ground (slope ≤ the walk limit) within `reach` m in plan of a disc of `radius` m at (x, z) — sampled every 0.5 m.
+ *  A road ambush's fight ground fails it at > 2 m within 10 m (from the trigger's disc and from each hide's rise point). */
+export function dropWithin(height: (x: number, z: number) => number, x: number, z: number, radius: number, reach: number, ref: number): { drop: number; at: { x: number; z: number } | null } {
+  let worst = { drop: 0, at: null as { x: number; z: number } | null };
+  const R = radius + reach;
+  for (let px = x - R; px <= x + R + 1e-9; px += 0.5)
+    for (let pz = z - R; pz <= z + R + 1e-9; pz += 0.5) {
+      if (Math.hypot(px - x, pz - z) > R) continue;
+      const h = height(px, pz);
+      const d = ref - h;
+      if (d <= worst.drop) continue;
+      const sl = Math.max(Math.abs(height(px + 0.5, pz) - h), Math.abs(height(px - 0.5, pz) - h), Math.abs(height(px, pz + 0.5) - h), Math.abs(height(px, pz - 0.5) - h)) / 0.5;
+      if ((Math.atan(sl) * 180) / Math.PI > 50) continue; // (not standable: a face, not a floor)
+      worst = { drop: d, at: { x: px, z: pz } };
+    }
+  return worst;
+}
+
+/** F4 / F5's hides: every lateral offset 8.5 … 16.5 m (0.5 m apart) off the road — the bench shelf, narrowed by its 3 m
+ *  keep-off from the cut faces, is missed by the builder's five fixed offsets */
+const LOOP_LATERAL = Array.from({ length: 17 }, (_, i) => 8.5 + i * 0.5);
+
 /** The loop's structure: F4 and F5, the palisade, the canes and thickets along the loop, the corridor's clears. `leg4` is
  *  leg 4's own structures (its squads and fight grounds, F3 already re-placed); `loopRoad` the snow road with the loop. */
 export function journeyForestLoop(
@@ -141,15 +171,28 @@ export function journeyForestLoop(
   const mid = { x: LOOP_LINE.reduce((a, p) => a + p[0], 0) / LOOP_LINE.length, z: LOOP_LINE.reduce((a, p) => a + p[2], 0) / LOOP_LINE.length };
   const fights: { x: number; z: number }[] = [];
   const placedAll: { key: string; at: Vec3; hides: Hide[] }[] = [];
-  for (const [k, size] of C.sizes.entries()) {
+  // EACH GROUP ITS OWN STRETCH (the lead's no-drop rule leaves F4 only the bench, F5 only the return leg's west part — its
+  // east part is within 24 m of the village's posts): F4 within 6 m of the bench corner (the shelf's mouth), its hides ON
+  // THE SHELF (the lead's ruling (A)); F5 from there to the loop's end.
+  const sBench = chainArc(ch, LOOP_LINE[4][0], LOOP_LINE[4][2]).s;
+  const windows: [number, number][] = [
+    // (F4 at the shelf's mouth on every seed — the lead: west onto the bench, away from the run gap; the gap exists only on
+    // seed 1, but F4 stands in the same place on all three)
+    [Math.max(s + 0.5, sBench - 6), sBench + 6],
+    [sBench + 6, end - 2],
+  ];
+  const chosen: { k: number; placed: { at: Vec3; hides: Hide[]; fight: { x: number; z: number } } }[] = [];
+  for (const k of [0, 1]) {
+    const size = C.sizes[k];
     let placed: { at: Vec3; hides: Hide[]; fight: { x: number; z: number } } | null = null;
     const why: string[] = [];
-    for (let t = s + 0.5; t <= end - 2 && !placed; t += 0.5) {
+    for (let t = windows[k][0]; t <= windows[k][1] && !placed; t += 0.5) {
       const a = chainAt(ch, t);
       if (Math.hypot(a.x - S.shrine.x, a.z - S.shrine.z) < C.shrineClear || !dry(a.x, a.z)) { why.push(`${t} shrine/wet`); continue; }
       // the trigger: ≥ 15 m from every other group's post (and the ones placed here)
       const posts = [...otherPosts, ...placedAll.flatMap((p) => p.hides)];
       if (posts.some((p) => Math.hypot(p.x - a.x, p.z - a.z) < C.triggerPosts)) { why.push(`${t} post<24`); continue; }
+      if (dropWithin(th, a.x, a.z, C.radius, C.drop.reach, th(a.x, a.z)).drop > C.drop.depth) { why.push(`${t} drop`); continue; }
       const hides: Hide[] = [];
       for (let m = 0; m < size; m++) {
         let got: Hide | null = null;
@@ -162,7 +205,7 @@ export function journeyForestLoop(
         // loop beside the next group's stretch; the inside only where the outside has no place)
         const outward = Math.hypot(q.x + L.x - mid.x, q.z + L.z - mid.z) >= Math.hypot(q.x - L.x - mid.x, q.z - L.z - mid.z) ? 1 : -1;
         for (const side of [outward, -outward])
-          for (const off of S.lateral) {
+          for (const off of LOOP_LATERAL) {
             if (got) break;
             const x = q.x + L.x * side * off;
             const z = q.z + L.z * side * off;
@@ -171,12 +214,44 @@ export function journeyForestLoop(
             // (a hide ≥ 15 m from every OTHER group's trigger, too: no two groups' fights can merge)
             const nearTrigger = [...leg4.squads.map((sq) => sq.members[0].ambush?.at).filter((v): v is Vec3 => !!v), ...placedAll.map((p) => p.at)].some((v) => Math.hypot(v.x - x, v.z - z) < C.otherPosts);
             const nearFight = fights.some((f) => Math.hypot(f.x - x, f.z - z) < S.spacing);
-            if (d >= 6.2 && ahead && !nearTrigger && !nearFight && !insideLoop(x, z) && chainArc(ch, x, z).d >= C.hideOther && flat(x, z, 0.35) && dry(x, z) && Math.hypot(x - S.shrine.x, z - S.shrine.z) >= C.shrineClear && hides.every((h) => Math.hypot(h.x - x, h.z - z) >= 2.5))
+            const shelf = LEG4_LOOP_SHELF;
+            const nearCut = !!shelf && x >= shelf.x0 - 1e-6 && x <= shelf.x1 + 1e-6 && z >= shelf.z0 - 1e-6 && z <= shelf.z1 + 1e-6 && (x - shelf.x0 < C.cutClear || z - shelf.z0 < C.cutClear);
+            const dropBad = () => dropWithin(th, x, z, 0, C.drop.reach, th(x, z)).drop > C.drop.depth;
+            // (F4's hides on the bench's shelf — the lead's ruling (A) — 3 m off its cut faces)
+            const offShelf = k === 0 && !!shelf && !(x >= shelf.x0 + C.cutClear && x <= shelf.x1 && z >= shelf.z0 + C.cutClear && z <= shelf.z1);
+            // (F4's shelf hides stand ≥ 8 m off the road wherever they project onto it: a walker never passes them close
+            // before the trigger at the shelf's mouth, so the builder's `ahead` rule is not theirs)
+            if (d >= 6.2 && d <= C.hideBeyond && !nearCut && !offShelf && (ahead || k === 0) && !nearTrigger && !nearFight && !insideLoop(x, z) && chainArc(ch, x, z).d >= C.hideOther && flat(x, z, 0.35) && dry(x, z) && Math.hypot(x - S.shrine.x, z - S.shrine.z) >= C.shrineClear && hides.every((h) => Math.hypot(h.x - x, h.z - z) >= 2.5) && !dropBad())
               got = { x, z, yaw: yawOf({ x: a.x - x, y: 0, z: a.z - z }) };
           }
         }
         if (!got) break;
         hides.push(got);
+      }
+      // F4: ITS HIDES ON THE SHELF (the lead's ruling (A)) — searched on the shelf itself (0.5 m grid, 3 m off its cut faces),
+      // under the same rules: 6.2–15 m beyond the trigger's edge, ≥ 8 m from every part of the loop road, flat, dry, no drop,
+      // ≥ 15 m from every other group's trigger, ≥ 25.5 m from every placed fight ground, ≥ 2.5 m apart — the nearest to the
+      // trigger first (the road-offset search above runs north up the bench past the corner, never onto the shelf)
+      if (k === 0 && LEG4_LOOP_SHELF && hides.length !== size) {
+        const sh = LEG4_LOOP_SHELF;
+        const others = [...leg4.squads.map((sq) => sq.members[0].ambush?.at).filter((v): v is Vec3 => !!v), ...placedAll.map((p) => p.at)];
+        const cands: { x: number; z: number; r: number }[] = [];
+        for (let x = sh.x0 + C.cutClear; x <= sh.x1 + 1e-9; x += 0.5)
+          for (let z = sh.z0 + C.cutClear; z <= sh.z1 + 1e-9; z += 0.5) {
+            const dd = Math.hypot(x - a.x, z - a.z) - C.radius;
+            if (dd < 6.2 || dd > C.hideBeyond) continue;
+            if (chainArc(ch, x, z).d < C.hideOther || insideLoop(x, z) || !flat(x, z, 0.35) || !dry(x, z)) continue;
+            if (others.some((v) => Math.hypot(v.x - x, v.z - z) < C.otherPosts) || fights.some((f) => Math.hypot(f.x - x, f.z - z) < S.spacing)) continue;
+            if (Math.hypot(x - S.shrine.x, z - S.shrine.z) < C.shrineClear) continue;
+            if (dropWithin(th, x, z, 0, C.drop.reach, th(x, z)).drop > C.drop.depth) continue;
+            cands.push({ x, z, r: dd });
+          }
+        cands.sort((p, q) => p.r - q.r);
+        hides.length = 0;
+        for (const c of cands) {
+          if (hides.length === size) break;
+          if (hides.every((h) => Math.hypot(h.x - c.x, h.z - c.z) >= 2.5)) hides.push({ x: c.x, z: c.z, yaw: yawOf({ x: a.x - c.x, y: 0, z: a.z - c.z }) });
+        }
       }
       if (hides.length !== size) { why.push(`${t} hide${hides.length}`); continue; }
       // the fight: the levellest 12 × 12 m square on the road between the trigger and the hides, ≤ the grade, holding no
@@ -192,19 +267,22 @@ export function journeyForestLoop(
       }
       if (!fight) { why.push(`${t} fight`); continue; }
       placed = { at: { x: a.x, y: th(a.x, a.z), z: a.z }, hides, fight };
-      s = t;
     }
     if (!placed) {
-      const first = s + 0.5;
+      const first = windows[k][0];
       const bins = new Map<string, Map<string, number>>();
       for (const w of why) { const [t, r] = [Number(w.split(' ')[0]), w.split(' ').slice(1).join(' ')]; const q = chainAt(ch, t); const key = `${Math.floor(t / 5) * 5} (${q.x.toFixed(0)},${q.z.toFixed(0)})`; const m = bins.get(key) ?? new Map(); m.set(r, (m.get(r) ?? 0) + 1); bins.set(key, m); }
-      throw new Error(`forest loop: ambush F${4 + k} has no place on the loop; search ${first.toFixed(1)}…${(end - 2).toFixed(1)}; placed ${JSON.stringify(placedAll.map((p) => ({ k: p.key, at: [+p.at.x.toFixed(1), +p.at.z.toFixed(1)], h: p.hides.map((h) => [+h.x.toFixed(1), +h.z.toFixed(1)]) })))}; fights ${JSON.stringify(fights.map((f) => [+f.x.toFixed(1), +f.z.toFixed(1)]))}; other fights ${JSON.stringify(otherFights.map((f) => [+f.x.toFixed(1), +f.z.toFixed(1)]))}\n${[...bins].map(([b, m]) => `${b}: ${[...m].map(([r, n]) => `${r}×${n}`).join(' ')}`).join('\n')}`);
+      throw new Error(`forest loop: ambush F${4 + k} has no place on its stretch of the loop; search ${first.toFixed(1)}…${windows[k][1].toFixed(1)}; placed ${JSON.stringify(placedAll.map((p) => ({ k: p.key, at: [+p.at.x.toFixed(1), +p.at.z.toFixed(1)], h: p.hides.map((h) => [+h.x.toFixed(1), +h.z.toFixed(1)]) })))}; fights ${JSON.stringify(fights.map((f) => [+f.x.toFixed(1), +f.z.toFixed(1)]))}; other fights ${JSON.stringify(otherFights.map((f) => [+f.x.toFixed(1), +f.z.toFixed(1)]))}\n${[...bins].map(([b, m]) => `${b}: ${[...m].map(([r, n]) => `${r}×${n}`).join(' ')}`).join('\n')}`);
     }
+    fights.push(placed.fight);
+    placedAll.push({ key: `F${4 + k}`, at: placed.at, hides: placed.hides });
+    chosen.push({ k, placed });
+  }
+  // (applied in road order: F4 first)
+  for (const { k, placed } of chosen.sort((a, b) => a.k - b.k)) {
     const key = `F${4 + k}`;
     fightGround(P, key, [placed.fight.x, placed.fight.z], true);
-    fights.push(placed.fight);
-    placedAll.push({ key, at: placed.at, hides: placed.hides });
-    P.out.squads.push({ key, members: placed.hides.map((h) => ({ kind: 'ninja' as const, class: 'phantom' as const, pos: feet(th, h.x, h.z), yaw: h.yaw, ambush: { at: placed!.at, radius: C.radius } })) });
+    P.out.squads.push({ key, members: placed.hides.map((h) => ({ kind: 'ninja' as const, class: 'phantom' as const, pos: feet(th, h.x, h.z), yaw: h.yaw, ambush: { at: placed.at, radius: C.radius } })) });
   }
   // every hide's own grove (F3's new hides, F4's, F5's): a 5 × 5 m thicket and canes round it
   const groves = [...(f3?.members.map((m) => ({ x: m.pos.x, z: m.pos.z })) ?? []), ...placedAll.flatMap((p) => p.hides)];

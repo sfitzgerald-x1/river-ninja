@@ -11,7 +11,8 @@ import { buildJourney } from '../ascent/journey';
 import { loopParts } from './forestLoop.testkit';
 import { bodySurvey } from '../bodySurvey';
 import { chainArc, chainOf } from '../shrines';
-import { FOREST_LOOP, LOOP_LINE } from './forestLoop';
+import { dropWithin, FOREST_LOOP, LOOP_LINE } from './forestLoop';
+import { LEG4_LOOP_SHELF } from '../relief.draft';
 import { FOREST_PURSUIT_PATH, LEG4 } from './leg4';
 import { longForm } from './mode';
 
@@ -103,6 +104,37 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
       const far = Math.max(...forest.flatMap((e) => [chainArc(pc, amb(e).at.x, amb(e).at.z).d, chainArc(pc, e.pos.x, e.pos.z).d]));
       expect(far).toBeLessThan(25);
       console.log(`FOREST LOOP seed ${seed}: pursuit line ${FOREST_PURSUIT_PATH.length} pieces, ${line.length} points (${line[0].x}, ${line[0].z}) → (${line[line.length - 1].x}, ${line[line.length - 1].z}); farthest trigger or hide ${far.toFixed(1)} m from it; groups ${[...new Set(forest.map((e) => e.groupId))].join(', ')}`);
+    });
+
+    it(`seed ${seed}: THE NO-DROP RULE (the lead's) — no standable ground more than ${FOREST_LOOP.drop.depth} m lower within ${FOREST_LOOP.drop.reach} m of a road ambush's trigger disc or any of its hides: F3, F4, F5 (F1's trigger and hides and F2's first hide are NAMED for the lead's ruling); F4 / F5's hides ${FOREST_LOOP.hideBeyond} m or less beyond the trigger's edge; F4's hides on the bench's shelf, ${FOREST_LOOP.cutClear} m off its cut faces`, () => {
+      const hf = new Heightfield(L.terrain);
+      const h = (x: number, z: number) => hf.height(x, z);
+      const all = [...leg4.squads.filter((sq) => /^F[1-3]$/.test(sq.key)), ...loop.squads];
+      const lines: string[] = [];
+      for (const sq of all) {
+        const at = sq.members[0].ambush!.at;
+        const t = dropWithin(h, at.x, at.z, sq.members[0].ambush!.radius, FOREST_LOOP.drop.reach, h(at.x, at.z)).drop;
+        const hs = sq.members.map((m) => dropWithin(h, m.pos.x, m.pos.z, 0, FOREST_LOOP.drop.reach, h(m.pos.x, m.pos.z)).drop);
+        lines.push(`${sq.key}: trigger ${t.toFixed(2)} m, hides ${hs.map((d) => d.toFixed(2)).join(' / ')} m`);
+        // (named for the lead's ruling, held to what they are: F1's trigger 3.1–3.8 m — the lower ground ≈ 14 m south of it,
+        // all seeds — and its second hide 2.09 m on seed 3; F2's first hide 2.02 m on seed 1)
+        if (sq.key === 'F1') { expect(t).toBeLessThan(4); for (const d of hs) expect(d).toBeLessThan(2.1); continue; }
+        if (sq.key === 'F2') { expect(t).toBeLessThanOrEqual(FOREST_LOOP.drop.depth); for (const d of hs) expect(d).toBeLessThan(2.1); continue; }
+        expect(t).toBeLessThanOrEqual(FOREST_LOOP.drop.depth);
+        for (const d of hs) expect(d).toBeLessThanOrEqual(FOREST_LOOP.drop.depth);
+      }
+      for (const sq of loop.squads) {
+        const at = sq.members[0].ambush!.at;
+        for (const m of sq.members) expect(Math.hypot(m.pos.x - at.x, m.pos.z - at.z) - FOREST_LOOP.radius).toBeLessThanOrEqual(FOREST_LOOP.hideBeyond + 1e-6);
+      }
+      const sh = LEG4_LOOP_SHELF;
+      for (const m of loop.squads.find((sq) => sq.key === 'F4')!.members) {
+        expect(m.pos.x).toBeGreaterThanOrEqual(sh.x0 + FOREST_LOOP.cutClear - 1e-6);
+        expect(m.pos.x).toBeLessThanOrEqual(sh.x1 + 1e-6);
+        expect(m.pos.z).toBeGreaterThanOrEqual(sh.z0 + FOREST_LOOP.cutClear - 1e-6);
+        expect(m.pos.z).toBeLessThanOrEqual(sh.z1 + 1e-6);
+      }
+      console.log(`FOREST LOOP seed ${seed} drops (≤ ${FOREST_LOOP.drop.depth} m within ${FOREST_LOOP.drop.reach} m):\n  ${lines.join('\n  ')}`);
     });
 
     it(`seed ${seed}: the palisade — 3 solids across the old road's connector, its top out of reach (the highest ground within 10 m + ${KIT_LIP} + 1.5), ≥ 1.5 m off the loop road, no 0.5–1.4 m gap to another solid`, () => {
