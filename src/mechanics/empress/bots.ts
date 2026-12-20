@@ -65,6 +65,7 @@ export interface FightResult {
    *  in windows; offered within 12 m; pips lost while committed to a window, and in the 2 s after a window hit, by source. */
   /** EMPRESS-FAIR: low-fire crossings attempted / jumped (a held jump at its edge) / ticked during the crossing */
   fireX: { attempted: number; jumped: number; ticked: number };
+  safeAsk: { asked: number; found: number };
   /** burn ticks by the pattern that lit the patch; seconds he stood in fire with no unburnt spot within 4 m (and with her ring lit) */
   burnBy: Record<string, number>;
   noWayOut: number;
@@ -503,6 +504,8 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   let crossing: { t: number; jump: boolean; ticked: boolean } | null = null;
   let jumpHeld = false;
   const fireX = { attempted: 0, jumped: 0, ticked: 0 };
+  /** (a guard on the bench itself) how often the bot looked for a way out of burning ground, and how often it found one */
+  const safeAsk = { asked: 0, found: 0 };
   const burnBy: Record<string, number> = {};
   let noWayOut = 0;
   let noWayOutRing = 0;
@@ -777,6 +780,8 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       const imminent = tells.some((t) => !t.miss && t.kind !== 'fire' && now - t.t >= t.react && t.dur - (now - t.t) < 0.3 && t.dur - (now - t.t) > -0.1);
       if (burningAt(p.pos) && sees('burn') && !imminent) {
         const s = safeSpot();
+        safeAsk.asked++;
+        if (s) safeAsk.found++;
         if (s) {
           branch = 'burnOut';
           return at(E.pos, [...keysToward(E.pos, s), 'sprint']);
@@ -1106,6 +1111,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     pipsBy,
     win,
     fireX,
+    safeAsk,
     burnBy,
     noWayOut: noWayOut * DT,
     noWayOutRing: noWayOutRing * DT,

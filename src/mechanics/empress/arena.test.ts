@@ -146,6 +146,9 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
       if (guardsKilled >= 2) kill2++;
       fightTime += r.t;
       if (r.fireX) for (const k of ['attempted', 'jumped', 'ticked'] as const) FX[k] += r.fireX[k];
+      // the bench's own guard: a bot that looked for a way out of fire and NEVER found one is a broken search (a court box
+      // that refuses every point), not a fight: fail the run
+      if (r.safeAsk && r.safeAsk.asked > 0 && r.safeAsk.found === 0) throw new Error(`seed ${s}: the bot's safe-spot search was asked ${r.safeAsk.asked} times in fire and never found a point`);
       for (const [k, v] of Object.entries(r.burnBy ?? {})) BB[k] = (BB[k] ?? 0) + v;
       NWO += r.noWayOut ?? 0;
       NWOR += r.noWayOutRing ?? 0;
