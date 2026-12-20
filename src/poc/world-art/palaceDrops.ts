@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { BODY_SIZE, type Solid } from '../../core/contract';
-import type { PhysicsWorld } from '../../core/physics';
+import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { Forms } from '../../render/world/forms';
 
 /** Highest front-facing tile at the centre of the feet. Intersect the final
@@ -46,12 +46,11 @@ export function palaceDrops(s:Solid, physics:PhysicsWorld) {
   const geo=forms.geometry(), p=geo.attributes.position;
   const heightAt=visibleHeight(geo);
   const {min,max}=s.box;
-  // HEAD 1 Journey court y=30. Movement's maximum standing height of
-  // 35 m + 6.61 m kit gain + 0.8 m margin, rounded to 42.4.
-  const ceiling=42.4;
+  // Include the entire silhouette: wall walks change which higher roofs
+  // can be reached. No movement-height exemption for a crown or its trim.
   const extent=(x:number,z:number)=>Math.max(x-max.x,min.x-x,z-max.z,min.z-z,0);
   let reachableTrim=0;
-  for(let i=0;i<p.count;i++) if(p.getY(i)<=ceiling)
+  for(let i=0;i<p.count;i++)
     reachableTrim=Math.max(reachableTrim,extent(p.getX(i),p.getZ(i)));
   const rings=forms.rings.map(indices=>{
     const sites=new Map<string,{x:number;z:number}>();
@@ -67,22 +66,30 @@ export function palaceDrops(s:Solid, physics:PhysicsWorld) {
       const x=(p.getX(a)+p.getX(b)+p.getX(c))/3,z=(p.getZ(a)+p.getZ(b)+p.getZ(c))/3;
       sites.set(`${x},${z}`,{x,z});
     }
-    let landed=0,unreachable=0,misses=0,maxGap=0,floating=0;
+    let landed=0,shared=0,misses=0,maxGap=0,floating=0,obstructed=0;
     for(const {x,z} of sites.values()) {
       const body={...BODY_SIZE.player,pos:{x,y:max.y+.15,z},vel:{x:0,y:-18,z:0}};
+      // A gallery runs into a taller tower. A drop starting inside its wall
+      // tests depenetration instead of footwear. Count these separately and
+      // also test the entire eave in isolation (see palaceContact.mjs).
+      if(!physics.isFree(bodyBox(body))) {obstructed++;continue;}
       const hit=physics.moveAndCollide(body,1/60);
-      if(hit.grounded && hit.groundSolid===s && body.pos.y>=max.y-.001) {
+      // At the two south corners the foot spans two equally high galleries.
+      // Physics returns just the first support. Count that tie only over the
+      // tested cap itself (allow Float32 packing), never over empty trim.
+      const support=hit.groundSolid;
+      const tie=support!==s && s.tag==='palace-gallery' && support?.tag===s.tag &&
+        support.group===s.group && support.box.max.y===max.y && extent(body.pos.x,body.pos.z)<.00005;
+      if(hit.grounded && (support===s || tie) && body.pos.y>=max.y-.001) {
         landed++;
+        if(tie) shared++;
         const gap=Math.abs(body.pos.y-heightAt(body.pos.x,body.pos.z));
         if(gap>.05) floating++;
         maxGap=Math.max(maxGap,gap);
       }
-      // Only exempt a whole tier above the ceiling, never the higher end
-      // of an inclined tile which crosses it.
-      else if(lowest>ceiling) unreachable++;
       else misses++;
     }
-    return {reach,lowest,drops:sites.size,landed,unreachable,misses,maxGap,floating};
+    return {reach,lowest,drops:sites.size,landed,shared,misses,maxGap,floating,obstructed};
   });
   geo.dispose();
   return {reachableTrim,rings};

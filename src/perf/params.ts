@@ -17,6 +17,10 @@ export interface RunParams {
   deadline: number | null;
   /** hold mode: stand 6 m from the arena's boss (following it) instead of at the spawn, so the fight runs */
   engage: boolean;
+  /** hold mode: a FIXED camera yaw (radians; 0 looks along +Z, π south) instead of turning round; null = turn */
+  lookYaw: number | null;
+  /** record the main pass's draws / triangles by owner at the frame with the most draw calls (src/perf/census.ts) */
+  census: boolean;
   /** scripted key presses (`&keys=KeyR@2/3,KeyX@5`: code @ first sim second [/ repeat every n s]), 0.15 s each */
   keys: KeyPress[];
 }
@@ -127,6 +131,8 @@ export function readRunParams(q: URLSearchParams): { params: RunParams; errors: 
     foliage: q.has('foliage') && q.get('foliage') === '' ? 1 : num('foliage', 0, 0),
     deadline: q.has('deadline') ? num('deadline', 0, 0, true) || null : null,
     engage: q.get('engage') === '1',
+    lookYaw: q.has('lookYaw') ? num('lookYaw', 0, -1e9) : null,
+    census: q.get('census') === '1',
     keys: parseKeys(q.get('keys') ?? '', errors),
   };
   return { params, errors };
