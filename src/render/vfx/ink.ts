@@ -5,7 +5,9 @@ import { crescent, glint, streak } from './brush';
 
 // Stamp values also classify the ballistic particles; only soft washes, highlights and spills need masks.
 // Volume-only particles leave atlas space for the phantom tear and the player's brush and seal.
-export const enum Stamp { Bead, Brush, Mist, Star, Ghost, Spill, Shard, Spark, Rift = Ghost, Rise = Bead, Seal = Shard }
+// Stroke shares Spark's tile: Spark only ever draws as a drop (its tile in the stamp atlas was blank), Stroke only as a
+// stamp — the body of a long brush stroke, untapered, so segments laid end to end read as one stroke.
+export const enum Stamp { Bead, Brush, Mist, Star, Ghost, Spill, Shard, Spark, Rift = Ghost, Rise = Bead, Seal = Shard, Stroke = Spark }
 const tau = Math.PI * 2;
 
 function paper(w: number, h: number) {
@@ -76,6 +78,31 @@ function rise(c: CanvasRenderingContext2D) {
   }
 }
 
+/** The body of a loaded brush stroke, along x and untapered (end to end it continues): a band with gently ragged
+ *  edges, dry-brush streaks running its length (bristle gaps) and a few heavier bristle lines. */
+function strokeBody(c: CanvasRenderingContext2D, rand: Rng) {
+  c.strokeStyle = 'white';
+  c.beginPath();
+  for (let x = -128; x <= 128; x += 8) c.lineTo(x, -66 + 5 * Math.sin(x * 0.07) + rand.range(-2.5, 2.5));
+  for (let x = 128; x >= -128; x -= 8) c.lineTo(x, 66 + 5 * Math.sin(x * 0.05 + 1.3) + rand.range(-2.5, 2.5));
+  c.closePath(); c.globalAlpha = 0.92; c.fill();
+  // Dry splits: thin gaps along the stroke, some running its whole length, some breaking off.
+  c.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 22; i++) {
+    const y = rand.range(-60, 60), x0 = rand.next() < 0.5 ? -128 : rand.range(-128, 40), x1 = rand.next() < 0.5 ? 128 : rand.range(x0 + 40, 128);
+    c.globalAlpha = rand.range(0.35, 0.9); c.lineWidth = rand.range(0.8, 3.2);
+    c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y + rand.range(-3, 3)); c.stroke();
+  }
+  // Heavier bristles where the brush was loaded.
+  c.globalCompositeOperation = 'source-over';
+  for (let i = 0; i < 8; i++) {
+    const y = rand.range(-52, 52);
+    c.globalAlpha = rand.range(0.3, 0.6); c.lineWidth = rand.range(1.5, 4);
+    c.beginPath(); c.moveTo(-128, y); c.lineTo(128, y + rand.range(-2, 2)); c.stroke();
+  }
+  c.globalAlpha = 1;
+}
+
 function atlas() {
   const c = paper(1024, 512), rand = new Rng(227);
   for (let tile = 0; tile < 8; tile++) {
@@ -95,6 +122,7 @@ function atlas() {
       case Stamp.Star: glint(c, 0, 0, 107, 'white'); break;
       case Stamp.Rift: rift(c); break;
       case Stamp.Rise: rise(c); break;
+      case Stamp.Stroke: strokeBody(c, rand); break;
       case Stamp.Seal: crescent(c, 103, -1.3, 6.02, 32, 'white', 74); break;
       case Stamp.Spill:
         spatter(c, rand, 39, 82);

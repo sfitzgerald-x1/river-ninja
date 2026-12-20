@@ -16,7 +16,7 @@ import { InkWorldRenderer } from '../../render/world';
 import { InkPost } from '../../render/ink/post';
 
 const q = new URLSearchParams(location.search);
-const mode = q.get('inkFire') ?? 'ring', after = Number(q.get('after') ?? 0.6);
+const mode = q.get('inkFire') ?? 'ring', after = Number(q.get('after') ?? 0.6), overhead = q.get('cam') === 'over';
 const level = buildJourney(1);
 const spawn = level.spawns.enemies.find(s => s.boss === 'dragonEmpress')!;
 const physics = new PhysicsWorld(level);
@@ -47,6 +47,9 @@ if (mode === 'lane') views.push(view(8, 'shogun', shogunAt, toward(shogunAt, pla
 const dx = her.x - player.x, dz = her.z - player.z, d = Math.hypot(dx, dz);
 camera.position.set(player.x - (dx / d) * 6.5 + (dz / d) * 1.3, player.y + 3.1, player.z - (dz / d) * 6.5 - (dx / d) * 1.3);
 camera.lookAt(her.x, her.y + 0.6, her.z); camera.updateMatrixWorld();
+// &cam=over: straight down on the ring's centre (the ring crosses the court's water channel).
+const ringAt = at(player.x + 0.6, player.z + 1.2);
+if (overhead) { camera.position.set(ringAt.x, ringAt.y + 16, ringAt.z + 0.01); camera.lookAt(ringAt.x, ringAt.y, ringAt.z); camera.updateMatrixWorld(); }
 
 let time = 0;
 const step = (dt: number) => { time += dt; world.update(camera, time, dt, views); chars.sync(views, dt, time); vfx.update(dt, views, time); };
@@ -56,7 +59,7 @@ const step = (dt: number) => { time += dt; world.update(camera, time, dt, views)
   bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' });
   for (let i = 0; i < 30; i++) step(1 / 60);
   if (mode === 'ring') {
-    const c = at(player.x + 0.6, player.z + 1.2);
+    const c = ringAt;
     bus.emit('groundTell', { ownerId: 7, kind: 'fireRing', a: c, radius: 8, halfWidth: 0.8, duration: 1.6, startTime: time });
   } else if (mode === 'lane') {
     // His lane from his feet through the player's spot, 9 m.

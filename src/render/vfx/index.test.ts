@@ -14,12 +14,14 @@ import { PALETTE as P } from '../../core/palette';
 import { Stamp } from './ink';
 /** A lit 48-edge fire ring may use no more stamps than main's (three bands and a tongue per edge). */
 const LIT_RING_MAX = 48 * 4;
-/** The brush-tile stamps drawn (the ring's bands, plus none else on a bare harness). */
+/** The band stamps drawn (brush and stroke-body tiles: the ring's ink base, wash and accent; none else on a bare harness). */
 const brushBands = (stamps: T.InstancedMesh) => {
   const params = stamps.geometry.getAttribute('params'); let n = 0;
-  for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Brush) n++;
+  for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Brush || params.getY(i) === Stamp.Stroke) n++;
   return n;
 };
+/** A full unclipped 48-edge ring: 24 two-edge segments × (ink base, wash, accent). */
+const FULL_RING_BANDS = 24 * 3;
 
 const pos = v3(3, 2, 1);
 const up = v3(0, 1, 0);
@@ -432,7 +434,7 @@ describe('combat variety', () => {
     it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {
       const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
       bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0, reach: Array.from({ length: 96 }, () => 3.2) });
-      vfx.update(0.016, [], 0); expect(brushBands(stamps)).toBe(48 * 3);
+      vfx.update(0.016, [], 0); expect(brushBands(stamps)).toBe(FULL_RING_BANDS);
     });
     it('lights a blocked arc exactly when the ring reaches it, not a hair before', () => {
       // Radius 8 closing over 1.6 s: 4 m at exactly 0.8 s. Wall at 4 m everywhere.
@@ -445,7 +447,11 @@ describe('combat variety', () => {
     const { vfx, stamps, bus } = harness();
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
     vfx.update(0, [], 0);
-    expect(brushBands(stamps)).toBe(48 * 3); // ink base, vermilion wash, cinnabar accent: continuous round the ring
+    expect(brushBands(stamps)).toBe(FULL_RING_BANDS); // ink base, vermilion wash, cinnabar accent: long segments round the ring
+    // Long strokes: most band stamps are the untapered stroke body, a few the tapered brush (stroke heads and tails).
+    const tiles = stamps.geometry.getAttribute('params');
+    let body = 0; for (let i = 0; i < stamps.count; i++) if (tiles.getY(i) === Stamp.Stroke) body++;
+    expect(body).toBeGreaterThan(FULL_RING_BANDS / 2);
     expect(stamps.count).toBeLessThanOrEqual(LIT_RING_MAX);
     // Flicks, not a fence: far fewer flame stamps than edges.
     const params = stamps.geometry.getAttribute('params');
@@ -1863,7 +1869,7 @@ describe('ground sampler reuse', () => {
     const profiles = (tell as unknown as { profiles: Float32Array | number[] }).profiles;
     // Every ray's first profile point is the CENTRE's sample (x = 5 → y 0.5, normal x −0.5), not the last spoke's.
     for (let i = 0; i < 48; i++) {
-      const j = i * 5 * 4;
+      const j = i * 9 * 4; // eight radial steps (1 m on an 8 m ring) plus the centre
       expect(profiles[j]).toBeCloseTo(0.5, 6);
       expect(profiles[j + 1]).toBeCloseTo(-0.5, 6);
     }
