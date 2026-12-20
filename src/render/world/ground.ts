@@ -37,7 +37,11 @@ export function farGround(level: Pick<Level,'farTerrain'|'backdrop'>, field:T.Te
         vec3 ray=ridge-cameraPosition;
         float depth=length(ray)*fogDensity;
         float wash=1.-(.98-mist)*exp(-.71*depth*depth);
-        vec3 col=mix(tone,fogColor,wash);
+        // A lighter middle layer, with a little pigment surviving at the
+        // outer silhouette. Keep the summit wall behind the temple intact.
+        float side=smoothstep(122.,157.,abs(ridge.x));
+        vec3 middle=mix(tone,vec3(.88,.906,.918),.35+.54*wash);
+        vec3 col=mix(mix(tone,fogColor,wash),middle,side);
         // The vermilion sun prints through this last translucent wash,
         // but remains behind the opaque cliffs, pines and hall roof.
         float d=length(normalize(ray)-sun);
