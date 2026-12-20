@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { deliverHit, makeHit } from '../shared/damage';
 import { PHANTOM_AI, pursuitAuthoringErrors } from './phantom';
+import { attackVanish } from './idlemeter';
 import { box3 } from '../../core/math';
 import { at, flatLevel, setup, setupReal, solid, spawn } from './testkit';
 import { scriptedInput } from '../../core/input';
@@ -497,7 +498,7 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
   const startLog = (w: ReturnType<typeof setup>, g: number) => {
     const out: { t: number; id: number }[] = [];
     const of = (id: number) => (w.phantoms as B[]).find((ph) => ph.id === id && ph.groupId === g);
-    w.sim.events.on('teleport', (e: B) => { if (e.phase === 'vanish' && of(e.actorId)) out.push({ t: w.sim.time, id: e.actorId }); });
+    w.sim.events.on('teleport', (e: B) => { if (e.phase === 'vanish' && of(e.actorId) && attackVanish(of(e.actorId)!.seq)) out.push({ t: w.sim.time, id: e.actorId }); });
     w.sim.events.on('enemyTelegraph', (e: B) => { if (of(e.enemyId)?.ground) out.push({ t: w.sim.time, id: e.enemyId }); });
     return out;
   };
@@ -546,6 +547,52 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     console.log(`[pursuit] the first starter killed: starts ${withGap}`);
     expect(withGap.split(' ').length).toBeGreaterThan(3);
     expect(withGap).toBe(cadenceRun(0, 1, true));
+  });
+
+  it('CADENCE (Sol, PR #427): the first portal CANCELLED in its tell without killing its owner — the next start by a different member still waits pursueStartGap (2.5 s) from that start; with the gate off it comes far sooner', () => {
+    const run = (gap: number) => {
+      const saved = PHANTOM_AI.pursueStartGap;
+      (PHANTOM_AI as B).pursueStartGap = gap;
+      try {
+        const w = rig(trio(1, -40));
+        const log = startLog(w, 1);
+        let cancelled = false;
+        hold(w, 12, 0, -40, () => {
+          if (cancelled || !log.length) return;
+          const first = (w.phantoms as B[]).find((ph) => ph.id === log[0].id);
+          if (first && first.seq === 'tell') { first.cancelSequence(w.ctx(), 'blocked'); cancelled = true; }
+        });
+        expect(cancelled).toBe(true);
+        const next = log.find((e) => e.id !== log[0].id);
+        return next ? next.t - log[0].t : Infinity;
+      } finally {
+        (PHANTOM_AI as B).pursueStartGap = saved;
+      }
+    };
+    const withGate = run(2.5);
+    const without = run(0);
+    console.log(`[pursuit] first portal cancelled in its tell: the next member's start ${withGate.toFixed(3)} s later (gate off: ${without.toFixed(3)} s)`);
+    expect(withGate).toBeGreaterThanOrEqual(PHANTOM_AI.pursueStartGap - 1e-6);
+    expect(without).toBeLessThan(PHANTOM_AI.pursueStartGap); // (the case catches a gate forced open)
+  });
+
+  it('(Sol, PR #427) a RETREAT is no strike start: on a hazard return the pursuing group vanishes home, and none of those vanishes counts as a start', () => {
+    const w = rig(trio(1, -30));
+    hold(w, 1.0, 0, -32);
+    expect(pursuing(w, 1)).toBe(true);
+    const raw: number[] = [];
+    const counted: number[] = [];
+    w.sim.events.on('teleport', (e: B) => {
+      const ph = (w.phantoms as B[]).find((x) => x.id === e.actorId && x.groupId === 1);
+      if (!ph || e.phase !== 'vanish') return;
+      raw.push(e.actorId);
+      if (attackVanish(ph.seq)) counted.push(e.actorId);
+    });
+    w.sim.events.emit('playerReturned', { pos: at(0, 0, -24.5), reason: 'hazard' });
+    hold(w, 0.1, 0, -24.5);
+    console.log(`[pursuit] hazard return: ${raw.length} retreat vanishes, ${counted.length} counted as starts`);
+    expect(raw.length).toBeGreaterThanOrEqual(2);
+    expect(counted.length).toBe(0);
   });
 
   it('ENDS: his death', () => {
