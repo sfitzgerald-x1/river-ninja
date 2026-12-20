@@ -66,6 +66,7 @@ export const EMPRESS_AI = {
   cutKnockback: 6,
   lineHitHeight: FIRE.height, // feet this far above the ground clear a lighting line / the ring (a jump)
   respawnJump: 6,
+  leashTime: 1.0, // s: LEASH-ENGAGE (the lead's L3) — he outside her fight area this long, continuously, and her leash lets go
   firePathCell: 0.5, // m cells of the fire-path admission (validated edges, player-wide: firepath.ts)
   landClear: 0.2, // m kept between her body and another's when she lands
   committedWait: 1.0, // s: E12 a body under her COMMITTED landing column is waited on this long, then she re-plans
@@ -208,6 +209,17 @@ export class EmpressActor implements BossActor {
   /** Her court (fort courtyard, else ±17 × ±15 m round her post). */
   readonly court: Box3;
   readonly courtRect: { x0: number; z0: number; x1: number; z1: number };
+  /**
+   * LEASH-ENGAGE (the lead's rule: her engage rule and her leash agree): the area where the player counts as IN her fight —
+   * her fort's `sealInside` (where the gate controller seals him in) when it has one, else her courtyard. She engages on
+   * sight / a guard's shout only a player inside it; her leash lets go once he is more than FIGHT_MARGIN outside it, and
+   * then (the outside latch) she does not re-engage on sight or a shout, and refuses his thrown hits, until he is back in.
+   */
+  private readonly fightBox: Box3;
+  /** The latch was set by her leash (he left the fight area), not by the unreachable rule. */
+  private outsideLatch = false;
+  /** LEASH-ENGAGE: seconds he has been outside her fight area, continuously, while she is engaged. */
+  private outsideT = 0;
 
   private act: Act = 'dormant';
   private actT = 0;
@@ -331,6 +343,7 @@ export class EmpressActor implements BossActor {
     const p = spawn.pos;
     this.court = fort ? fort.courtyard : { min: { x: p.x - 17, y: p.y - 2, z: p.z - 15 }, max: { x: p.x + 17, y: p.y + 14, z: p.z + 15 } };
     this.courtRect = { x0: this.court.min.x, z0: this.court.min.z, x1: this.court.max.x, z1: this.court.max.z };
+    this.fightBox = fort?.sealInside ?? this.court;
     this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0x6e3) >>> 0);
     for (const e of level.spawns.enemies) if (e.id !== spawn.id && e.groupId === spawn.groupId) this.guardPosts.set(e.id, { pos: { ...e.pos }, yaw: e.yaw });
   }
@@ -416,8 +429,20 @@ export class EmpressActor implements BossActor {
       if (!this.engaged) this.wantYaw = yawToward(this.pos, at);
       return;
     }
+    // LEASH-ENGAGE: a sight / a guard's shout / any word but a hit engages her only for a player inside her fight area
+    // (else the shout of a guard that sees him outside re-engaged her every 0.5 s against her leash); a hit engages as before
+    if (!this.engaged && reason !== 'hit') {
+      const P = ctx.player;
+      if (!P || !P.alive() || !this.inFight(P.pos, 0)) return;
+    }
     this.lastKnown = { ...at };
     if (!this.engaged) this.engage(ctx);
+  }
+
+  /** LEASH-ENGAGE: is `p` inside her fight area, grown by `margin` m on each side (plan only)? */
+  private inFight(p: { x: number; z: number }, margin: number): boolean {
+    const b = this.fightBox;
+    return p.x >= b.min.x - margin && p.x <= b.max.x + margin && p.z >= b.min.z - margin && p.z <= b.max.z + margin;
   }
 
   debug(): EmpressDebug {
@@ -446,6 +471,7 @@ export class EmpressActor implements BossActor {
   private engage(ctx: SimContext): void {
     if (this.engaged || this.dead) return;
     this.engaged = true;
+    this.outsideT = 0;
     this.silenced = false;
     this.stats.engagements++;
     this.takeToken();
@@ -692,11 +718,13 @@ export class EmpressActor implements BossActor {
     // E7 / E8: latched against him: anything of his that is not a BLADE — a shuriken, his Fire bolt or its burst, a burn
     // tick of his fire — is burned / refused (no damage, no engage); only a blade hit ends the latch
     if (this.latched !== null && !this.engaged && p && hit.attackerId === p.id) {
-      if (!isBladeHit(hit)) {
+      // LEASH-ENGAGE: the outside latch is not ended by a blade from outside her fight area (the reviewer's note): refused too
+      if (!isBladeHit(hit) || (this.outsideLatch && !this.inFight(p.pos, 0))) {
         this.stats.deflected++;
         return NO_HIT;
       }
       this.latched = null;
+      this.outsideLatch = false;
       this.syncGuardFilters(ctx);
     }
     // B6: a player she cannot reach does not kill her for free — after his first shuriken while unreachable she BURNS
@@ -845,9 +873,8 @@ export class EmpressActor implements BossActor {
     const p = ctx.player;
     if (!p || !p.alive()) return true;
     if (this.respawned || (!!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > EMPRESS_AI.respawnJump)) return true;
-    const c = this.court;
-    const inCourt = p.pos.x >= c.min.x - 1 && p.pos.x <= c.max.x + 1 && p.pos.z >= c.min.z - 1 && p.pos.z <= c.max.z + 1;
-    if (distXZ(p.pos, this.post) > EMPRESS.leash && !inCourt) return true;
+    // LEASH-ENGAGE: nothing of hers is released at a player outside her fight area (her leash is about to let go of him)
+    if (!this.inFight(p.pos, 0)) return true;
     // E10: the AUTHORITATIVE unreachable reset — the reachability refresh due this step is run now (not a cached guess),
     // then exactly trackReach's rule
     if (ctx.time >= this.reachCheckAt) this.refreshReach(ctx, p);
@@ -1728,7 +1755,14 @@ export class EmpressActor implements BossActor {
     } else this.perceived = null;
     if (!this.engaged) {
       if (this.latched !== null) {
-        if (p.id !== this.latched || distXZ(p.pos, this.post) > EMPRESS.leash) this.latched = null;
+        if (this.outsideLatch) {
+          // LEASH-ENGAGE: the outside latch ends once he is back inside her fight area (or another player)
+          if (p.id !== this.latched || this.inFight(p.pos, 0)) {
+            this.latched = null;
+            this.outsideLatch = false;
+            this.syncGuardFilters(ctx);
+          }
+        } else if (p.id !== this.latched || distXZ(p.pos, this.post) > EMPRESS.leash) this.latched = null;
         else if (this.act === 'dormant' && ctx.time >= this.latchCheckAt) {
           // restored at her post: the latch ends once he stands on ground she can reach
           this.latchCheckAt = ctx.time + EMPRESS.unreach.reachEvery;
@@ -1738,16 +1772,27 @@ export class EmpressActor implements BossActor {
         }
         if (this.latched !== null) return;
       }
-      if (s.seen && boxContains(this.court, p.pos) && (this.act === 'dormant' || this.act === 'home')) {
+      if (s.seen && boxContains(this.fightBox, p.pos) && (this.act === 'dormant' || this.act === 'home')) {
         this.lastKnown = { ...p.pos };
         this.engage(ctx);
       }
       return;
     }
-    // leash: the player too far from her post AND out of her court (he left the fight) — a corner of a large court may
-    // lie beyond the leash radius of her post; standing in it is still the fight
-    const inCourt = p.pos.x >= this.court.min.x - 1 && p.pos.x <= this.court.max.x + 1 && p.pos.z >= this.court.min.z - 1 && p.pos.z <= this.court.max.z + 1;
-    if (distXZ(p.pos, this.post) > EMPRESS.leash && !inCourt) this.resetFight(ctx);
+    // LEASH-ENGAGE: the leash is her fight area — exactly (no margin) — and TIME, not a radius round her post (that circle
+    // reached past her walls: a player outside them kept her engaged with her walls down). Outside it for more than
+    // leashTime continuously, he has left the fight: she resets ONCE and latches him out (no re-engage on sight or a shout,
+    // his hits on her refused) until he is back in. Her guards get no latch (the lead's L4): stood down by her reset, and
+    // ordinary heavies to him after that, as on main
+    if (this.inFight(p.pos, 0)) this.outsideT = 0;
+    else {
+      this.outsideT += ctx.dt;
+      if (this.outsideT > EMPRESS_AI.leashTime + 1e-9) {
+        this.outsideT = 0;
+        this.resetFight(ctx);
+        this.latched = p.id;
+        this.outsideLatch = true;
+      }
+    }
   }
 
   /**
@@ -1781,6 +1826,7 @@ export class EmpressActor implements BossActor {
       // E7: LATCHED — the same unreachable player cannot re-engage her by sight or a thrown hit until her court is
       // restored and he stands where she can reach, or he leaves the leash, or he hits her with a blade
       this.latched = p.id;
+      this.outsideLatch = false;
       this.resetFight(ctx);
     }
   }
@@ -1805,7 +1851,7 @@ export class EmpressActor implements BossActor {
    * once when the latch ends.
    */
   private syncGuardFilters(ctx: SimContext): void {
-    const want = this.latched !== null && !this.dead;
+    const want = this.latched !== null && !this.outsideLatch && !this.dead; // (L4: no guard refusal for the outside latch)
     if (!want && !this.filtersOn) return;
     const latched = this.latched;
     const filter = want
