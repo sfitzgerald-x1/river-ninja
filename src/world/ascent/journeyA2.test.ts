@@ -114,37 +114,7 @@ describe("the journey, HEAD 1: the Empress's court live", () => {
       expect(past.length).toBe(0);
     });
 
-  for (const skip of [3, 4])
-    it(`seed 1: the Shogun's hall is a SEAL-ONLY FORT (no boss, entrance = seal[0]) — skip=${skip} ${skip === 3 ? 'stops the walk at his sealed door' : 'opens his hall: the walk goes in'}`, T, () => {
-      const level = buildJourney(1);
-      const f3 = level.forts.find((q) => q.id === 4)!;
-      expect(f3).toBeTruthy();
-      expect(f3.bossSpawnId).toBe(-1);
-      expect(f3.gate).toBeUndefined();
-      expect(f3.entrances).toEqual([]);
-      expect(f3.seal!.length).toBeGreaterThanOrEqual(1);
-      const door = f3.seal![0];
-      expect(level.spawns.enemies.filter((e) => e.boss === 'shogun' || e.fortId === 4)).toEqual([]);
-      const probe = new Sim(level).physics;
-      applyDebugStart(level, resolveDebugStart(new URLSearchParams(`at=start&skip=${skip}`), level, probe as never)!);
-      // start on the road 12–30 m before his door
-      const dc = { x: (door.min.x + door.max.x) / 2, z: (door.min.z + door.max.z) / 2 };
-      const cc = { x: (f3.courtyard.min.x + f3.courtyard.max.x) / 2, z: (f3.courtyard.min.z + f3.courtyard.max.z) / 2 };
-      const L = Math.hypot(dc.x - cc.x, dc.z - cc.z);
-      const u = { x: (dc.x - cc.x) / L, z: (dc.z - cc.z) / L };
-      const road = (level.paths ?? []).flatMap((p) => p.points).filter((q) => Math.hypot(q.x - dc.x, q.z - dc.z) > 12 && Math.hypot(q.x - dc.x, q.z - dc.z) < 30 && (q.x - dc.x) * u.x + (q.z - dc.z) * u.z > 0).sort((a, b) => Math.hypot(a.x - dc.x, a.z - dc.z) - Math.hypot(b.x - dc.x, b.z - dc.z))[0];
-      level.spawns.player = { x: road.x, y: road.y + 0.05, z: road.z };
-      const { sim, player, gates } = live(level);
-      const orig = sim.step.bind(sim);
-      (sim as unknown as { step: (i: unknown, d: number) => unknown }).step = (i, d) => { const r = orig(i as never, d); gates.step(); return r; };
-      const inside = { x: dc.x - u.x * 6, z: dc.z - u.z * 6 };
-      const r = driveRoute(sim, player, [{ x: player.pos.x, z: player.pos.z }, { x: dc.x + u.x * 2, z: dc.z + u.z * 2 }, inside], { legTimeout: 30 });
-      const C = f3.courtyard;
-      const inCourt = player.pos.x >= C.min.x && player.pos.x <= C.max.x && player.pos.z >= C.min.z && player.pos.z <= C.max.z;
-      console.log(`journey Shogun's hall shell, skip=${skip}: ${r.legs}/2 legs, failure ${r.failure}; at (${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(2)}, ${player.pos.z.toFixed(1)}); in his court ${inCourt}; seals ${f3.seal?.length ?? 0}`);
-      expect(inCourt).toBe(skip === 4);
-    });
-
+  // (the Shogun's hall's skip cases are journeyA4.test's now: his hall is live — HEAD 3)
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: her front gate's protected tops (gatehouse, palace crowns and towers) stand ≥ 1.5 m of lip slack above everything her approach reaches within 30 m`, T, () => {
       const level = buildJourney(seed);
