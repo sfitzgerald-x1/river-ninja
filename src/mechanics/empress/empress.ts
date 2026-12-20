@@ -58,6 +58,20 @@ export const EMPRESS_AI = {
   cutCooldown: 2.0,
   meleeDashDelay: 0.1,
   vision: { range: 40, halfAngleDeg: 180, upDeg: 80, downDeg: 80, eyeHeight: 1.6 }, // engaged: she tracks the whole court
+  /** Engaged: within this many metres (XZ, and within senseDy in height) she knows where he is without line of sight —
+   *  never while he is phased / untargetable or stealth-hidden. */
+  senseR: 6,
+  senseDy: 3,
+  /** Once acquired, the sense LATCHES: she keeps it until she sees him, he is phased / untargetable / hidden, he is
+   *  beyond senseKeepR across, or her fight ends (the reviewer: dropping it at 6.01 m mid-walk reversed her route). */
+  senseKeepR: 10,
+  /** The sensed walk: less than senseProgress m closer in senseStallT s → she goes round the other way (one flip, then
+   *  holds that side until she sees him). */
+  senseProgress: 0.5,
+  senseStallT: 1.5,
+  senseSideR: 3.5,
+  /** Sensed unseen this long, her ring answers him at his sensed position whenever her cast is ready. */
+  senseRingAfter: 1.0,
   wake: { range: 22, halfAngleDeg: 60, upDeg: 40, downDeg: 60, eyeHeight: 1.6 }, // dormant: a sentry's cone
   poiseRegenDelay: 3,
   poiseRegen: 12,
@@ -66,6 +80,7 @@ export const EMPRESS_AI = {
   cutKnockback: 6,
   lineHitHeight: FIRE.height, // feet this far above the ground clear a lighting line / the ring (a jump)
   respawnJump: 6,
+  leashTime: 1.0, // s: LEASH-ENGAGE (the lead's L3) — he outside her fight area this long, continuously, and her leash lets go
   firePathCell: 0.5, // m cells of the fire-path admission (validated edges, player-wide: firepath.ts)
   landClear: 0.2, // m kept between her body and another's when she lands
   committedWait: 1.0, // s: E12 a body under her COMMITTED landing column is waited on this long, then she re-plans
@@ -88,6 +103,31 @@ export const TUNE = {
   fanPatch: EMPRESS.fan.patchRadius as number,
 };
 const TUNE0 = { ...TUNE };
+
+/**
+ * THE METEOR (the user: "if you stand on a platform in her shrine, she just stays low to the ground and spams the fire
+ * dragon attack … she should have a meteor attack that can target the tops of platforms if the player is camping there").
+ * Her answer to a player on a raised top inside her walls: the top he stands on is marked (a `groundTell` 'meteor':
+ * its footprint, the dragon's dive point) and struck `warn` s later; standing there takes the hit, a knock off the top
+ * toward her court's centre, and the top burns. Never on the floor; one mark at a time.
+ */
+export const METEOR = {
+  camp: 2.5, // s on a top (a timer that fills on any top and drains on the floor at the same rate) before her first meteor
+  warn: 1.0, // s from the mark to the impact (her cast pose held the same second)
+  every: 3.0, // s after an impact before the next while he stays up
+  minRise: 0.5, // m above her court's floor: a top
+  long: 6, // m: a top longer than this along an axis (a wall top) is marked only along a stretch round him, not whole
+  chase: MOVE.sprintSpeed * 1.0 + 0.5, // m each way along a long top: what he covers at a sprint in the warning, plus his body
+  blastUp: 2.0, // m above the top the blast reaches
+  damage: EMPRESS.fan.damage as number, // pips (her fire bolt's)
+  knock: 7, // m/s, the horizontal shove off the top toward her court's centre, plus knockPerM per metre he stands from the top's edge that way
+  knockPerM: 4, // (from a plinth's middle, 1.25 m in: 12 m/s; from a 0.5 m wall top: 8 m/s) — he clears the top and lands ≈ 2.5–4 m beyond its edge
+  knockMax: 14,
+  lift: 0.3, // a RATIO of the knock (makeHit's `lift`: vertical = knock × lift, 2.4–3.6 m/s): a small hop, apex ≤ 0.2 m over the top (gravity 32)
+  walls: 2.0, // m: a top counts inside her walls this far outside her courtyard (the band to her walls; her wall tops)
+  burn: 3.0, // s the struck footprint burns (exactly the marked box: a pip a second after `burnGrace`)
+  burnGrace: 0.5, // s on the burning footprint before its first tick
+};
 export const resetTune = (): void => void Object.assign(TUNE, TUNE0);
 
 export type Pattern = 'fan' | 'line' | 'ring';
@@ -107,6 +147,8 @@ export interface LineEffect {
 /** A fire RING closing from EMPRESS.ring.outer to its centre over closeTime. */
 export interface RingEffect {
   kind: 'ring';
+  /** (a meter) cast at a player she sensed unseen (the sense latch's ring) */
+  sensed?: boolean;
   centre: Vec3;
   start: number;
   hitIds: Set<number>;
@@ -208,6 +250,31 @@ export class EmpressActor implements BossActor {
   /** Her court (fort courtyard, else ±17 × ±15 m round her post). */
   readonly court: Box3;
   readonly courtRect: { x0: number; z0: number; x1: number; z1: number };
+  /**
+   * LEASH-ENGAGE (the lead's rule: her engage rule and her leash agree): the area where the player counts as IN her fight —
+   * her fort's `sealInside` (where the gate controller seals him in) when it has one, else her courtyard. She engages on
+   * sight / a guard's shout only a player inside it; her leash lets go once he is more than FIGHT_MARGIN outside it, and
+   * then (the outside latch) she does not re-engage on sight or a shout, and refuses his thrown hits, until he is back in.
+   */
+  private readonly fightBox: Box3;
+  /** The latch was set by her leash (he left the fight area), not by the unreachable rule. */
+  private outsideLatch = false;
+  /** LEASH-ENGAGE: her leash timer — seconds he has been outside her fight area (see the leash for when it goes down). */
+  private outsideT = 0;
+  /** LEASH-ENGAGE: her fort has a gate (a fort without one keeps the plain rule: the timer clears inside). */
+  private readonly hasGate: boolean;
+  /** METEOR: the top under the player this step (inside her walls, ≥ minRise over her floor), or null. */
+  private perchTop: { box: Box3; top: number } | null = null;
+  /** METEOR: her fort's `sealInside`, if it has one. */
+  private readonly fortSeal: Box3 | null;
+  /** METEOR: the camp timer (fills on a top, drains on the floor at the same rate). */
+  private campT = 0;
+  /** METEOR: the pending strike (the mark is drawn from its cast to `impactAt`). */
+  private meteor: { box: Box3; a: Vec3; impactAt: number } | null = null;
+  private nextMeteorAt = -Infinity;
+  /** METEOR: the struck footprint while it burns, and each body's time on it. */
+  private burningTop: { box: Box3; until: number } | null = null;
+  private readonly burnOn = new Map<number, { next: number }>();
 
   private act: Act = 'dormant';
   private actT = 0;
@@ -308,7 +375,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
+  readonly stats = { sensedTicks: 0, lostStillMax: 0, senseRings: 0, senseRingHits: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -331,6 +398,9 @@ export class EmpressActor implements BossActor {
     const p = spawn.pos;
     this.court = fort ? fort.courtyard : { min: { x: p.x - 17, y: p.y - 2, z: p.z - 15 }, max: { x: p.x + 17, y: p.y + 14, z: p.z + 15 } };
     this.courtRect = { x0: this.court.min.x, z0: this.court.min.z, x1: this.court.max.x, z1: this.court.max.z };
+    this.fightBox = fort?.sealInside ?? this.court;
+    this.hasGate = !!fort?.gate;
+    this.fortSeal = fort?.sealInside ?? null;
     this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0x6e3) >>> 0);
     for (const e of level.spawns.enemies) if (e.id !== spawn.id && e.groupId === spawn.groupId) this.guardPosts.set(e.id, { pos: { ...e.pos }, yaw: e.yaw });
   }
@@ -416,8 +486,20 @@ export class EmpressActor implements BossActor {
       if (!this.engaged) this.wantYaw = yawToward(this.pos, at);
       return;
     }
+    // LEASH-ENGAGE: a sight / a guard's shout / any word but a hit engages her only for a player inside her fight area
+    // (else the shout of a guard that sees him outside re-engaged her every 0.5 s against her leash); a hit engages as before
+    if (!this.engaged && reason !== 'hit') {
+      const P = ctx.player;
+      if (!P || !P.alive() || !this.inFight(P.pos, 0)) return;
+    }
     this.lastKnown = { ...at };
     if (!this.engaged) this.engage(ctx);
+  }
+
+  /** LEASH-ENGAGE: is `p` inside her fight area, grown by `margin` m on each side (plan only)? */
+  private inFight(p: { x: number; z: number }, margin: number): boolean {
+    const b = this.fightBox;
+    return p.x >= b.min.x - margin && p.x <= b.max.x + margin && p.z >= b.min.z - margin && p.z <= b.max.z + margin;
   }
 
   debug(): EmpressDebug {
@@ -446,6 +528,7 @@ export class EmpressActor implements BossActor {
   private engage(ctx: SimContext): void {
     if (this.engaged || this.dead) return;
     this.engaged = true;
+    this.outsideT = 0;
     this.silenced = false;
     this.stats.engagements++;
     this.takeToken();
@@ -481,6 +564,7 @@ export class EmpressActor implements BossActor {
     if (!this.engaged) return;
     this.engaged = false;
     this.stats.resets++;
+    this.dropSense(); // (the reviewer: teardown does not rely on her next perception pass)
     this.dropTokens();
     this.standDownGuards(ctx, true);
     this.clearAll(ctx);
@@ -525,6 +609,11 @@ export class EmpressActor implements BossActor {
   /** Her bolts cut out of the air, her pending lines / rings dropped, HER patches quenched (never another owner's fire). */
   private clearAll(ctx: SimContext): void {
     this.effects.length = 0;
+    this.meteor = null;
+    this.campT = 0;
+    this.perchTop = null;
+    this.burningTop = null;
+    this.burnOn.clear();
     for (const k of [...this.lands.keys()]) this.unland(k);
     for (const p of this.boltProj.values()) if (p.alive()) p.cut?.();
     this.boltProj.clear();
@@ -622,6 +711,7 @@ export class EmpressActor implements BossActor {
     if (this.retired) return;
     const wasEngaged = this.engaged && !this.dead;
     this.retired = true;
+    this.dropSense();
     this.adopted = true; // a retired instance never adopts (nor registers) later
     for (const u of this.unlisten) u();
     this.unlisten = [];
@@ -692,11 +782,13 @@ export class EmpressActor implements BossActor {
     // E7 / E8: latched against him: anything of his that is not a BLADE — a shuriken, his Fire bolt or its burst, a burn
     // tick of his fire — is burned / refused (no damage, no engage); only a blade hit ends the latch
     if (this.latched !== null && !this.engaged && p && hit.attackerId === p.id) {
-      if (!isBladeHit(hit)) {
+      // LEASH-ENGAGE: the outside latch is not ended by a blade from outside her fight area (the reviewer's note): refused too
+      if (!isBladeHit(hit) || (this.outsideLatch && !this.inFight(p.pos, 0))) {
         this.stats.deflected++;
         return NO_HIT;
       }
       this.latched = null;
+      this.outsideLatch = false;
       this.syncGuardFilters(ctx);
     }
     // B6: a player she cannot reach does not kill her for free — after his first shuriken while unreachable she BURNS
@@ -789,6 +881,7 @@ export class EmpressActor implements BossActor {
   private die(ctx: SimContext): void {
     this.dead = true;
     this.engaged = false;
+    this.dropSense();
     this.dropTokens();
     // BEFORE the victory event: her guards stop (no strike of theirs lands on or after this frame), her bolts are cut,
     // her pending fire is dropped and her patches quenched
@@ -845,9 +938,8 @@ export class EmpressActor implements BossActor {
     const p = ctx.player;
     if (!p || !p.alive()) return true;
     if (this.respawned || (!!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > EMPRESS_AI.respawnJump)) return true;
-    const c = this.court;
-    const inCourt = p.pos.x >= c.min.x - 1 && p.pos.x <= c.max.x + 1 && p.pos.z >= c.min.z - 1 && p.pos.z <= c.max.z + 1;
-    if (distXZ(p.pos, this.post) > EMPRESS.leash && !inCourt) return true;
+    // LEASH-ENGAGE: nothing of hers is released at a player outside her fight area (her leash is about to let go of him)
+    if (!this.inFight(p.pos, 0)) return true;
     // E10: the AUTHORITATIVE unreachable reset — the reachability refresh due this step is run now (not a cached guess),
     // then exactly trackReach's rule
     if (ctx.time >= this.reachCheckAt) this.refreshReach(ctx, p);
@@ -856,6 +948,7 @@ export class EmpressActor implements BossActor {
   /** EMP-RETIRE (4): his death / a resume: the unreachable latch ends and her guards' filters are cleared (a fresh approach). */
   private standDownLatch(ctx: SimContext): void {
     this.latched = null;
+    this.dropSense();
     this.syncGuardFilters(ctx);
     this.clearContact(ctx); // EMP-RETIRE.1 (B2): nothing of the old encounter spaces his first hit after the resume
   }
@@ -976,8 +1069,10 @@ export class EmpressActor implements BossActor {
     this.poiseIdle += dt;
     if (this.poiseIdle >= EMPRESS_AI.poiseRegenDelay && this.act !== 'stagger') this.poise = Math.min(EMPRESS.poise, this.poise + EMPRESS_AI.poiseRegen * dt);
     this.perceive(ctx);
+    this.perchStep(ctx);
     this.trackReach(ctx);
     this.syncGuardFilters(ctx);
+    this.meteorStep(ctx);
     this.steer.clearOutputs();
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
@@ -995,6 +1090,11 @@ export class EmpressActor implements BossActor {
         break;
       }
       case 'move':
+        // METEOR: her cast pose held for the mark's second (she stands, facing the struck top)
+        if (this.meteor && ctx.time < this.meteor.impactAt) {
+          this.wantYaw = yawToward(this.pos, this.meteor.a);
+          break;
+        }
         this.behave(ctx);
         // a levitation starts rising on the step it is decided (the view's vel.y > 0 from its first frame)
         if ((this.act as Act) === 'rise') {
@@ -1725,10 +1825,24 @@ export class EmpressActor implements BossActor {
       this.perceived = { ...p.pos };
       this.lastKnown = { ...p.pos };
       this.lostRingDone = false;
+      this.dropSense();
+    } else if (this.senses(ctx, p)) {
+      // engaged, she KNOWS where he is within senseR without line of sight (the plinth stall: he stood still behind a
+      // plinth 4.8 m from her and she waited at his last known point for good): her ordinary loop then takes over
+      this.perceived = { ...p.pos };
+      this.lastKnown = { ...p.pos };
+      this.stats.sensedTicks++;
     } else this.perceived = null;
     if (!this.engaged) {
       if (this.latched !== null) {
-        if (p.id !== this.latched || distXZ(p.pos, this.post) > EMPRESS.leash) this.latched = null;
+        if (this.outsideLatch) {
+          // LEASH-ENGAGE: the outside latch ends once he is back inside her fight area (or another player)
+          if (p.id !== this.latched || this.inFight(p.pos, 0)) {
+            this.latched = null;
+            this.outsideLatch = false;
+            this.syncGuardFilters(ctx);
+          }
+        } else if (p.id !== this.latched || distXZ(p.pos, this.post) > EMPRESS.leash) this.latched = null;
         else if (this.act === 'dormant' && ctx.time >= this.latchCheckAt) {
           // restored at her post: the latch ends once he stands on ground she can reach
           this.latchCheckAt = ctx.time + EMPRESS.unreach.reachEvery;
@@ -1738,16 +1852,33 @@ export class EmpressActor implements BossActor {
         }
         if (this.latched !== null) return;
       }
-      if (s.seen && boxContains(this.court, p.pos) && (this.act === 'dormant' || this.act === 'home')) {
+      if (s.seen && boxContains(this.fightBox, p.pos) && (this.act === 'dormant' || this.act === 'home')) {
         this.lastKnown = { ...p.pos };
         this.engage(ctx);
       }
       return;
     }
-    // leash: the player too far from her post AND out of her court (he left the fight) — a corner of a large court may
-    // lie beyond the leash radius of her post; standing in it is still the fight
-    const inCourt = p.pos.x >= this.court.min.x - 1 && p.pos.x <= this.court.max.x + 1 && p.pos.z >= this.court.min.z - 1 && p.pos.z <= this.court.max.z + 1;
-    if (distXZ(p.pos, this.post) > EMPRESS.leash && !inCourt) this.resetFight(ctx);
+    // LEASH-ENGAGE: the leash is her fight area — exactly (no margin) — and TIME, not a radius round her post (that circle
+    // reached past her walls: a player outside them kept her engaged with her walls down). Outside it for more than
+    // leashTime continuously, he has left the fight: she resets ONCE and latches him out (no re-engage on sight or a shout,
+    // his hits on her refused) until he is back in. Her guards get no latch (the lead's L4): stood down by her reset, and
+    // ordinary heavies to him after that, as on main
+    // THE TIMER (the Ronin's final rule, after the reviewer's doorway-lip dance): it FILLS while he is outside "in"; it goes
+    // DOWN only once her gate is shut; inside "in" with her gate still open it HOLDS — so before the seal every fraction of
+    // a second outside counts and none is paid back (a 0.5 s out / 0.5 s in dance across her door line reaches leashTime
+    // after two cycles). A fort with no gate: the timer clears inside, as before
+    if (this.inFight(p.pos, 0)) {
+      if (!this.hasGate) this.outsideT = 0;
+      else if (ctx.physics.dynamicSolids().some((d) => d.tag === 'gate' && d.group === this.fortId)) this.outsideT = Math.max(0, this.outsideT - ctx.dt);
+    } else {
+      this.outsideT += ctx.dt;
+      if (this.outsideT > EMPRESS_AI.leashTime + 1e-9) {
+        this.outsideT = 0;
+        this.resetFight(ctx);
+        this.latched = p.id;
+        this.outsideLatch = true;
+      }
+    }
   }
 
   /**
@@ -1769,6 +1900,13 @@ export class EmpressActor implements BossActor {
       this.unreachT = 0;
       return;
     }
+    // METEOR: a player on a top the meteor can strike is answered by the meteor, not by the unreachable rule (no fan-only
+    // answer, no burning of his shurikens, no reset); anywhere else (deep water, outside her walls) the rule stands
+    if (this.perchTop) {
+      this.unreachT = 0;
+      this.unreachHitTaken = false;
+      return;
+    }
     if (ctx.time >= this.reachCheckAt) this.refreshReach(ctx, p);
     if (this.reachable) {
       this.unreachT = 0;
@@ -1781,6 +1919,7 @@ export class EmpressActor implements BossActor {
       // E7: LATCHED — the same unreachable player cannot re-engage her by sight or a thrown hit until her court is
       // restored and he stands where she can reach, or he leaves the leash, or he hits her with a blade
       this.latched = p.id;
+      this.outsideLatch = false;
       this.resetFight(ctx);
     }
   }
@@ -1805,7 +1944,7 @@ export class EmpressActor implements BossActor {
    * once when the latch ends.
    */
   private syncGuardFilters(ctx: SimContext): void {
-    const want = this.latched !== null && !this.dead;
+    const want = this.latched !== null && !this.outsideLatch && !this.dead; // (L4: no guard refusal for the outside latch)
     if (!want && !this.filtersOn) return;
     const latched = this.latched;
     const filter = want
@@ -1841,6 +1980,33 @@ export class EmpressActor implements BossActor {
     return this.unreachT;
   }
 
+  /** Engaged, she senses him within senseR without line of sight — not while he is phased, untargetable or hidden. */
+  private senses(ctx: SimContext, p: Actor): boolean {
+    if (!this.engaged || this.playerPhased(ctx) || stealthOf(p).hidden || Math.abs(p.pos.y - this.pos.y) >= EMPRESS_AI.senseDy) {
+      this.dropSense();
+      return false;
+    }
+    const d = distXZ(p.pos, this.pos);
+    if (this.sensing ? d > EMPRESS_AI.senseKeepR : d > EMPRESS_AI.senseR) {
+      this.dropSense();
+      return false;
+    }
+    if (!this.sensing) {
+      this.sensing = true;
+      this.senseWalk = { side: 0, flipped: false, from: d, at: ctx.time, since: ctx.time };
+    }
+    return true;
+  }
+  /** The latched sense and its walk (see senses / behave). */
+  private sensing = false;
+  /** (a meter) the cast being started is the sense latch's ring */
+  private sensedCast = false;
+  private senseWalk: { side: number; flipped: boolean; from: number; at: number; since: number } | null = null;
+  private dropSense(): void {
+    this.sensing = false;
+    this.senseWalk = null;
+  }
+
   /** The player is phased (published stealth: untargetable / phased): lost, not gone. */
   private playerPhased(ctx: SimContext): boolean {
     const p = ctx.player;
@@ -1850,7 +2016,13 @@ export class EmpressActor implements BossActor {
   }
 
   // ---------------------------------------------------------------- the engaged loop
+  private lostStillT = 0;
   private behave(ctx: SimContext): void {
+    // (a meter: the longest she stands still, engaged, not knowing where he is — the stall the sense rule answers within 6 m)
+    if (!this.perceived && Math.hypot(this.vel.x, this.vel.z) < 0.2) {
+      this.lostStillT += ctx.dt;
+      if (this.lostStillT > this.stats.lostStillMax) this.stats.lostStillMax = this.lostStillT;
+    } else this.lostStillT = 0;
     if (!this.perceived) {
       // lost (phased / out of sight): ONE ring on his last known position, then hold the court centre, hovering low
       if (this.lastKnown && !this.lostRingDone) {
@@ -1877,6 +2049,44 @@ export class EmpressActor implements BossActor {
     const P = this.perceived;
     const d = distXZ(this.pos, P);
     this.wantYaw = yawToward(this.pos, P);
+    // SENSED, NOT SEEN (within senseR behind a solid): she comes round to him — no dash out to a band from which the same
+    // solid would hide him again (a dash out, a walk in, a dash out: the loop the sense rule alone produced); once she
+    // sees him her ordinary loop takes over
+    if (!this.seen) {
+      // ONE target: his sensed position (lastKnown follows the sense, so the two never disagree). Stuck — less than
+      // senseProgress m closer in senseStallT s — she goes round the other way: a waypoint senseSideR m to one side of him,
+      // across the line from her; one flip, then she holds that side until she sees him
+      const sw = this.senseWalk;
+      // a player who keeps a plinth between them (circling it) is not led round unanswered: once she has sensed him unseen
+      // for senseRingAfter s, her ring goes on his sensed position whenever her cast is ready (her lost ring's answer, kept
+      // up while she knows where he is)
+      if (sw && ctx.time - sw.since >= EMPRESS_AI.senseRingAfter && this.castCd <= 0 && this.grounded && this.startCast(ctx, ['ring'], { x: P.x, y: P.y, z: P.z })) {
+        this.sensedCast = true;
+        return;
+      }
+      let goal = { x: P.x, y: this.pos.y, z: P.z };
+      if (sw) {
+        if (ctx.time - sw.at >= EMPRESS_AI.senseStallT) {
+          if (sw.from - d < EMPRESS_AI.senseProgress && !sw.flipped) {
+            if (sw.side === 0) sw.side = 1;
+            else {
+              sw.side = -sw.side;
+              sw.flipped = true;
+            }
+          }
+          sw.from = d;
+          sw.at = ctx.time;
+        }
+        if (sw.side !== 0) {
+          const ux = (this.pos.x - P.x) / (d || 1);
+          const uz = (this.pos.z - P.z) / (d || 1);
+          const w = { x: P.x - uz * sw.side * EMPRESS_AI.senseSideR, y: this.pos.y, z: P.z + ux * sw.side * EMPRESS_AI.senseSideR };
+          if (distXZ(this.pos, w) > 1) goal = w;
+        }
+      }
+      this.moveTo(ctx, goal, EMPRESS.runSpeed * 0.6, 1.5);
+      return;
+    }
     // R4: he closes within closeDash and her dash is ready → she dashes to her band first (her landing recovery is not
     // 'move': no dash out of it); only when he is on her before the dash is back does she cut
     if (this.grounded && d < EMPRESS.move.closeDash && this.dashCd <= 0 && this.tryDash(ctx, P, true)) return;
@@ -1898,7 +2108,7 @@ export class EmpressActor implements BossActor {
     // cast when ready, in the band
     const answering = this.unreachT >= EMPRESS.unreach.answer;
     const fanReach = EMPRESS.fan.speed * EMPRESS_AI.bolt.life * 0.8;
-    if (this.castCd <= 0 && this.grounded && (answering ? d <= fanReach : d >= EMPRESS.move.keepMin - 1 && d <= EMPRESS.move.keepMax + 6)) {
+    if (!this.perchTop && this.castCd <= 0 && this.grounded && (answering ? d <= fanReach : d >= EMPRESS.move.keepMin - 1 && d <= EMPRESS.move.keepMax + 6)) {
       const n = this.phase() === 2 ? 2 : 1;
       const patterns: Pattern[] = [];
       // an unreachable player is answered with the fan (it has the range; a line / ring needs him in her court)
@@ -1945,6 +2155,129 @@ export class EmpressActor implements BossActor {
       return g;
     }
     return null;
+  }
+
+  // ---------------------------------------------------------------- the meteor
+  /** METEOR: the static top he stands on (grounded on it), ≥ minRise over her floor, inside her walls; else null. */
+  /** METEOR: does `a`'s footprint rest on (overlap) `box` in plan, with its feet at the box's top (± tolerance)? */
+  private standsOn(a: Actor, box: Box3, top: number, below = 0.12, above = 0.12): boolean {
+    const b = a.bounds();
+    if (b.max.x <= box.min.x || b.min.x >= box.max.x || b.max.z <= box.min.z || b.min.z >= box.max.z) return false;
+    return b.min.y >= top - below && b.min.y <= top + above;
+  }
+  /** METEOR: the static top he stands on — any part of his footprint resting on it — ≥ minRise over her floor, inside her
+   *  walls; else null. (The mark, the blast and the burn use the same footprint test.) */
+  private playerTop(ctx: SimContext): { box: Box3; top: number } | null {
+    const p = ctx.player;
+    if (!p || !p.alive() || !this.engaged) return null;
+    const floorY = this.court.min.y + 0.5;
+    const feetY = p.bounds().min.y;
+    if (feetY - floorY < METEOR.minRise) return null;
+    // inside her walls: her fort's sealInside if set, else her courtyard, grown by the band to her walls (2 m)
+    const fb = this.fortSeal ?? this.court;
+    if (p.pos.x < fb.min.x - METEOR.walls || p.pos.x > fb.max.x + METEOR.walls || p.pos.z < fb.min.z - METEOR.walls || p.pos.z > fb.max.z + METEOR.walls) return null;
+    const pb = p.bounds();
+    let best: { box: Box3; top: number } | null = null;
+    let bestArea = 0;
+    for (const s of ctx.level.solids) {
+      const b = s.box;
+      if (Math.abs(b.max.y - feetY) > 0.12) continue;
+      const ox = Math.min(b.max.x, pb.max.x) - Math.max(b.min.x, pb.min.x);
+      const oz = Math.min(b.max.z, pb.max.z) - Math.max(b.min.z, pb.min.z);
+      if (ox <= 0 || oz <= 0) continue;
+      if (ox * oz > bestArea) {
+        bestArea = ox * oz;
+        best = { box: b, top: b.max.y };
+      }
+    }
+    return best;
+  }
+  private perchStep(ctx: SimContext): void {
+    this.perchTop = this.engaged && !this.dead ? this.playerTop(ctx) : null;
+    if (this.perchTop) this.campT += ctx.dt;
+    else if (this.campT > 0) this.campT = Math.max(0, this.campT - ctx.dt);
+  }
+  private meteorStep(ctx: SimContext): void {
+    if (this.meteor && ctx.time >= this.meteor.impactAt - 1e-9) this.meteorImpact(ctx);
+    this.burnStep(ctx);
+    const P = ctx.player;
+    if (!this.perchTop || this.meteor || !P || !this.engaged || this.dead) return;
+    if (this.campT < METEOR.camp - 1e-9 || ctx.time < this.nextMeteorAt - 1e-9) return;
+    if (this.act !== 'move' || !this.grounded || this.levH > 0) return;
+    // the mark: the top's footprint (clipped to a square round him on a long top) at its surface
+    const b = this.perchTop.box;
+    const y = this.perchTop.top;
+    // the WHOLE top; on a long top (a wall top) a stretch along it he cannot sprint out of in the warning
+    const lx = b.max.x - b.min.x > METEOR.long;
+    const lz = b.max.z - b.min.z > METEOR.long;
+    const box: Box3 = {
+      min: { x: lx ? Math.max(b.min.x, P.pos.x - METEOR.chase) : b.min.x, y, z: lz ? Math.max(b.min.z, P.pos.z - METEOR.chase) : b.min.z },
+      max: { x: lx ? Math.min(b.max.x, P.pos.x + METEOR.chase) : b.max.x, y, z: lz ? Math.min(b.max.z, P.pos.z + METEOR.chase) : b.max.z },
+    };
+    const a = { x: (box.min.x + box.max.x) / 2, y, z: (box.min.z + box.max.z) / 2 };
+    this.meteor = { box, a, impactAt: ctx.time + METEOR.warn };
+    this.stats.meteors++;
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn });
+  }
+  private meteorImpact(ctx: SimContext): void {
+    const m = this.meteor!;
+    this.meteor = null;
+    this.nextMeteorAt = ctx.time + METEOR.every;
+    const c = { x: (this.court.min.x + this.court.max.x) / 2, z: (this.court.min.z + this.court.max.z) / 2 };
+    for (const a of [...ctx.actors]) {
+      if (a.faction === 'enemy' || !a.alive()) continue;
+      if (!this.standsOn(a, m.box, m.a.y, 0.2, METEOR.blastUp)) continue;
+      const bb = a.bounds();
+      const feet = { x: (bb.min.x + bb.max.x) / 2, y: bb.min.y, z: (bb.min.z + bb.max.z) / 2 };
+      // knocked off toward her court's centre: the blow comes from the far side
+      const dx = c.x - feet.x;
+      const dz = c.z - feet.z;
+      const l = Math.hypot(dx, dz) || 1;
+      const from = { x: feet.x - (dx / l) * 1.0, y: feet.y, z: feet.z - (dz / l) * 1.0 };
+      // the shove grows with how far he stands from the top's edge that way (a ray from his feet to the box's boundary)
+      const ux = dx / l;
+      const uz = dz / l;
+      const tx = ux > 1e-9 ? (m.box.max.x - feet.x) / ux : ux < -1e-9 ? (m.box.min.x - feet.x) / ux : Infinity;
+      const tz = uz > 1e-9 ? (m.box.max.z - feet.z) / uz : uz < -1e-9 ? (m.box.min.z - feet.z) / uz : Infinity;
+      const toEdge = Math.max(0, Math.min(tx, tz));
+      const knock = Math.min(METEOR.knockMax, METEOR.knock + METEOR.knockPerM * toEdge);
+      const r = deliverHit(ctx, a, makeHit(this, a, { kind: 'enemyFire', damage: METEOR.damage, knockback: knock, lift: METEOR.lift, from, pos: { ...feet } }));
+      if (r.applied) this.stats.meteorHits++;
+    }
+    // the struck footprint burns — exactly the marked box at its height, nothing else (not a disc: a disc reached a second
+    // ledge beside it); her own ticks, not a fire-field patch
+    this.burningTop = { box: m.box, until: ctx.time + METEOR.burn };
+    this.burnOn.clear();
+  }
+  private burnStep(ctx: SimContext): void {
+    const bt = this.burningTop;
+    if (!bt) return;
+    if (ctx.time >= bt.until - 1e-9) {
+      this.burningTop = null;
+      this.burnOn.clear();
+      return;
+    }
+    for (const a of [...ctx.actors]) {
+      if (a.faction === 'enemy' || !a.alive()) continue;
+      if (!this.standsOn(a, bt.box, bt.box.max.y)) {
+        this.burnOn.delete(a.id);
+        continue;
+      }
+      let st = this.burnOn.get(a.id);
+      if (!st) this.burnOn.set(a.id, (st = { next: ctx.time + METEOR.burnGrace }));
+      if (ctx.time < st.next - 1e-9) continue;
+      if (!this.admitBurn(ctx, a)) continue; // her one admission rule (no two hits on him within 0.25 s): retried next step
+      st.next = ctx.time + 1.0;
+      const bb = a.bounds();
+      deliverHit(ctx, a, makeHit(this, a, { kind: 'enemyFire', damage: 1, knockback: 0, pos: { x: (bb.min.x + bb.max.x) / 2, y: bb.min.y, z: (bb.min.z + bb.max.z) / 2 } }));
+    }
+  }
+  /** METEOR (tests / bench): the pending mark, the camp timer. */
+  meteorState(): { box: Box3; impactAt: number } | null {
+    return this.meteor ? { box: this.meteor.box, impactAt: this.meteor.impactAt } : null;
+  }
+  campTime(): number {
+    return this.campT;
   }
 
   private insideCourt(p: { x: number; z: number }, margin: number): boolean {
@@ -2344,6 +2677,7 @@ export class EmpressActor implements BossActor {
 
   /** Start a levitation that casts `patterns` (back to back) at `P`. False (and a short hold) if nothing may be cast. */
   private startCast(ctx: SimContext, patterns: Pattern[], P: Vec3): boolean {
+    this.sensedCast = false;
     const first = this.choose(ctx, patterns[0], P);
     if (!first) {
       this.stats.held++;
@@ -2497,6 +2831,14 @@ export class EmpressActor implements BossActor {
     this.pendingRelease = null;
     if (!pr || this.act !== 'charge' || this.dead || !this.engaged || this.silenced) return;
     if (!ctx.player || !ctx.player.alive()) return; // he died this step: no release (the reset follows)
+    // METEOR: a cast begun while he was on the floor is not released at him once he stands on a top she can mark (it would
+    // have become her fan, the answer the meteor replaces): she comes down, and the meteor answers him. The commit runs
+    // before this step's perception, so the top is read NOW (the reviewer: on the exact tick he arrives the prior step's
+    // perch state still said "floor")
+    if (this.perchTop || this.playerTop(ctx)) {
+      this.setAct('descend');
+      return;
+    }
     let pat = pr.pat;
     // B3: a line / ring is admitted again at its release against the fire and the player as they are now
     if (pat !== 'fan' && this.choose(ctx, pat, pr.P) !== pat) pat = 'fan';
@@ -2523,7 +2865,8 @@ export class EmpressActor implements BossActor {
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: (a.x + b.x) / 2, y: P.y, z: (a.z + b.z) / 2 }, kind: 'fire', duration: EMPRESS.line.telegraph });
     } else {
       const published = this.ringReach(ctx, P);
-      const ring: RingEffect = { kind: 'ring', centre: { ...P }, start: ctx.time, hitIds: new Set(), done: false, reach: published };
+      const ring: RingEffect = { kind: 'ring', centre: { ...P }, start: ctx.time, hitIds: new Set(), done: false, reach: published, sensed: this.sensedCast };
+      if (this.sensedCast) this.stats.senseRings++;
       this.effects.push(ring);
       // groundTell: startTime + duration = the ignition at its centre; enemyTelegraph: the time until the closing flame
       // reaches a player standing where it was cast (its contact band: thickness / 2 + 0.3 m)
@@ -2624,7 +2967,8 @@ export class EmpressActor implements BossActor {
         const lim = this.reachAt(e, feet) + 1e-6;
         if (Math.abs(d - r) <= EMPRESS.ring.thickness / 2 + 0.3 && r <= lim && d <= lim && clear()) {
           e.hitIds.add(a.id);
-          deliverHit(ctx, a, makeHit({ id: this.id, pos: e.centre }, a, { kind: 'enemyFire', damage: EMPRESS.ring.damage, knockback: 2, from: e.centre }));
+          const rr = deliverHit(ctx, a, makeHit({ id: this.id, pos: e.centre }, a, { kind: 'enemyFire', damage: EMPRESS.ring.damage, knockback: 2, from: e.centre }));
+          if (e.sensed && rr.applied) this.stats.senseRingHits++;
           if (this.silenced) return;
         }
       }
@@ -3050,6 +3394,7 @@ export class EmpressActor implements BossActor {
   }
 
   private currentAnim(): AnimState {
+    if (this.act === 'move' && this.meteor && this.lastTime < this.meteor.impactAt) return 'cast';
     switch (this.act) {
       case 'dead':
         return 'dead';

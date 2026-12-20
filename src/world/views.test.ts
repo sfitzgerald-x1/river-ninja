@@ -12,7 +12,9 @@ import { sealGaps, sightClearance, sightTargets } from './relief';
 // (pinned on main 35ad8635's own assembly with this branch merged: today's terrain equals main's own build cell for cell
 // on seeds 1, 2, 3, 7 — and on 42 but for the two ruled cells of 4b276393, (18, 144) 54.0 → 54.2 and (28, 152) 45.75 →
 // 45.95 — compared by dumping both trees' builds; the old pins were taken on an older world tree)
-const TODAY_TERRAIN: Record<number, string> = { 1: '0x3144d08a', 2: '0x3eed35ef', 3: '0x6bf2de2f', 7: '0x64803a33', 42: '0xa1e104c3' };
+// (re-pinned: the Dragon Empress's reflecting channel removed by the user's instruction — its 32 cells of today's terrain
+// back at her floor's level; rn/world-empress-floor b8673ab)
+const TODAY_TERRAIN: Record<number, string> = { 1: '0xaa094437', 2: '0x9e992fb6', 3: '0xcdac67c2', 7: '0x4a6d7d06', 42: '0x8ea688be' };
 const terrainHash = (h: ArrayLike<number>) => {
   let x = 2166136261 >>> 0;
   for (let i = 0; i < h.length; i++) {

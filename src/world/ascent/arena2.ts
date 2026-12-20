@@ -86,7 +86,15 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   for (const r of A2.plinths) deck(b, R(r), y, 'stone', 'plinth', g, decks);
   // the lantern dais over the channel (the central zone; deck 3 m on four posts), centred on the channel's run
   const ch = channelOf(S);
-  decks.push(platform(b, (ch.x0 + ch.x1) / 2, ch.z - 0.75, 1.2, 3, g).id);
+  // THE CENTRAL LANTERN DAIS IS GONE (the user: "What is the point of the platform in the middle?" — with her channel gone
+  // it bridged nothing, it stood 7 m in front of her spawn on her line south, and it was the seat a stand-and-throw player
+  // camped on): it is still BUILT, so its five ids (deck and four posts) are taken as before, and then REMOVED — its ids
+  // left unused, nothing after it renumbered; not one of her decks; her floor under it is the same flush paving
+  {
+    const dais = platform(b, (ch.x0 + ch.x1) / 2, ch.z - 0.75, 1.2, 3, g, y - 0.045 + 3);
+    const gone = new Set(b.solids.filter((q) => q.group === g && (q === dais || (q.tag === 'pillar' && q.id > dais.id - 5 && q.id < dais.id))).map((q) => q.id));
+    for (let k = b.solids.length - 1; k >= 0; k--) if (gone.has(b.solids[k].id)) b.solids.splice(k, 1);
+  }
   for (const [lu, lv] of A2.lanterns) b.decorAt('stoneLantern', X(lu), Z(lv), {});
   for (const [bu, bv] of A2.banners) b.decorAt('banner', X(bu), Z(bv), { tag: 'dragon' });
   // (the south torii on the approach: build.ts `arenaApproach`)
@@ -164,6 +172,13 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   const northSlab = slabs.find((q) => q.min.z >= fort.bounds.max.z - 1e-6 && q.min.x < strip.x1 - 1e-6 && q.max.x > strip.x0 + 1e-6);
   if (journey && northSlab) ws.push(box3(strip.x0, y + A2.gatehouseTop, northSlab.min.z, Math.min(strip.x1, northSlab.max.x), northSlab.max.y, northSlab.max.z));
   fort.wards = ws;
+  // WHERE A PLAYER COUNTS AS INSIDE FOR THE SEAL (`Fort.sealInside`, the lead's ruling): her fort's own footprint — her
+  // walls' OUTER faces west, east and south (x −37 … −3, z from 0 today) and on the north, where only her fire wall stands,
+  // her bounds' edge (z 31) — everything inside her fire-wall line. Her 3 m wall tops and her doorway's line are "in": a
+  // player who hops onto a wall top mid-fight stays inside (her coder's engage fix reads this box as her "in" area with a
+  // time leash, and her meteor marks a wall-top camper). It contains her courtyard and overlaps no fire wall (they stand
+  // 0.4 m outside her bounds: each touches it face to face). Her courtyard stays her arena. Both layouts.
+  fort.sealInside = box3(fort.bounds.min.x, fort.courtyard.min.y, fort.bounds.min.z, fort.bounds.max.x, fort.courtyard.max.y, fort.bounds.max.z);
   return fort;
 }
 
