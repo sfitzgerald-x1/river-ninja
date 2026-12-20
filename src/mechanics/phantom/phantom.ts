@@ -117,7 +117,7 @@ export const PHANTOM_AI = {
   pursueHoldRadius: 12, // m: while no appear point exists it keeps to the path point nearest him (ours)
   shrineReach: 4, // m: a resume shrine's reach (the game's checkpoint rule)
   leadMinSpeed: 8.5, // m/s: above run speed
-  leadCap: 22, // m ahead at most (his speed × the search → strike time, ≈ 1.65 s: ≈ 20 m at 12.5 m/s)
+  leadCap: 14, // m ahead at most (the Mechanics Lead: 14 m — a never-dodging sprinter loses 2 pips over the loop, one who rolls 0–1) (his speed × the search → strike time, ≈ 1.65 s: ≈ 20 m at 12.5 m/s)
   leadHalfDeg: 60, // the lead point within this of his heading (the tell on screen)
   patrolPause: 1.5,
   suspiciousPause: 0.6,
@@ -133,6 +133,7 @@ export const PHANTOM_AI = {
   groundLeapMin: 2.5, // m: the ground-leap fallback commits from this distance…
   groundLeapMax: 6, // …up to this (it closes to ≈ 5 m on foot first)
   restoreRadii: [0.6, 1.2, 1.8, 2.4, 3.0] as readonly number[], // m around where it vanished, 8 bearings each
+  holdStallTime: 0.5, // s (pursuit, holding: no portal point exists) inside the ground leap's minimum with no take-off before it strikes from where it stands
   fallbackStallTime: 3, // s inside the ground leap's minimum with no valid take-off before it strikes from where it stands
 } as const;
 
@@ -1619,10 +1620,27 @@ export class PhantomActor implements EnemyActor {
       squad.leaveRing(this.id);
       this.releaseMelee();
       this.role = 'chase';
-      // within reach of him it closes to strike from where it stands (the ground leap, its full tell); else the road
-      const near = distXZ(this.pos, target) <= PHANTOM_AI.groundLeapMax; // (beyond the ground strike's reach: the line)
-      if (near) {
-        if (this.moveTo(ctx, target, speed, PHANTOM_AI.groundLeapMax - 1) !== 'moving') this.wantYaw = yawToward(this.pos, target);
+      // within reach of him it closes to strike from where it stands (the ground leap, its full tell); else the road.
+      // Inside the ground leap's minimum it does what the ordinary fallback does: walks to a validated take-off point, and
+      // after fallbackStallTime with none reached it strikes from where it stands (never an idle member beside him)
+      const dHim = distXZ(this.pos, target);
+      const near = dHim <= PHANTOM_AI.groundLeapMax; // (beyond the ground strike's reach: the line)
+      const tooClose = near && dHim < PHANTOM_AI.groundLeapMin;
+      if (tooClose) {
+        this.takeoffAge += ctx.dt;
+        if (!this.takeoff || (this.takeoffAge >= 0.5 && !this.takeoffOk(ctx, this.takeoff, target))) this.takeoff = this.pickTakeoff(ctx, target);
+        if (this.takeoffAge >= 0.5) this.takeoffAge = 0;
+        this.fallbackStall += ctx.dt;
+      } else {
+        this.takeoff = null;
+        this.fallbackStall = 0;
+      }
+      if (tooClose && this.takeoff) {
+        if (this.moveTo(ctx, this.takeoff, speed, 0.2) !== 'moving') this.wantYaw = yawToward(this.pos, target);
+      } else if (near) {
+        if (dHim > PHANTOM_AI.groundLeapMin + 0.5 && this.moveTo(ctx, target, speed, PHANTOM_AI.groundLeapMax - 1) === 'moving') {
+          /* closing */
+        } else this.wantYaw = yawToward(this.pos, target);
       } else if (this.moveTo(ctx, this.holdPoint(ctx, target), speed, 0.8) !== 'moving') this.wantYaw = yawToward(this.pos, target);
       if (this.untilVanish > 0 || !this.grounded || !this.inReach(target)) return;
       if (near && distXZ(this.pos, target) <= PHANTOM_AI.groundLeapMax) {
@@ -1814,7 +1832,7 @@ export class PhantomActor implements EnemyActor {
   private tryGroundLeap(ctx: SimContext, target: Vec3): void {
     const d = distXZ(this.pos, target);
     // below the minimum only when no take-off point has existed for fallbackStallTime (a room too small)
-    const minD = this.fallbackStall >= PHANTOM_AI.fallbackStallTime ? 0 : PHANTOM_AI.groundLeapMin;
+    const minD = this.fallbackStall >= (this.pursueHold ? PHANTOM_AI.holdStallTime : PHANTOM_AI.fallbackStallTime) ? 0 : PHANTOM_AI.groundLeapMin;
     if (d < minD || d > PHANTOM_AI.groundLeapMax) return;
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return;
     if (!this.claimStrikeWindow(ctx)) return;

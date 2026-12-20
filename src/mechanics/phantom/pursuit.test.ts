@@ -53,7 +53,9 @@ const rig = (spawns: EnemySpawn[], lvl = level()) => {
 /** THE LED ARRIVALS (the Lead's ruling): a REAL player sprinting up the road (+z) from the trigger of group 1 at z −40;
  *  `react` is how he answers each arrival led ahead of him: keep straight, veer 2 m at its mark, roll on its tell, stop at
  *  its mark. Returns the pips he lost, the strikes and the led marks. */
-function sprint(react: 'straight' | 'veer' | 'roll' | 'stop') {
+function sprint(react: 'straight' | 'veer' | 'roll' | 'stop', cap: number = PHANTOM_AI.leadCap) {
+  const cap0 = PHANTOM_AI.leadCap;
+  (PHANTOM_AI as B).leadCap = cap;
   const w = setupReal(trio(1, -40), at(0, 0, -44), authored(trio(1, -40), level()), 0) as B;
   const p = w.player;
   w.run(0.2);
@@ -83,12 +85,20 @@ function sprint(react: 'straight' | 'veer' | 'roll' | 'stop') {
     if (rollAt > 0 && t >= rollAt) { pressed.push('dodge'); down.push('left'); rollAt = -1; }
     w.step(scriptedInput(down, pressed, [], 0));
   }
+  (PHANTOM_AI as B).leadCap = cap0;
   return { pips: hp0 - p.hp(), swipes, led };
 }
 
 describe('the white assassins: pursuit (ambush.pursue)', () => {
   it('LED ARRIVALS: a sprinter who keeps straight runs into them and is hit; one who rolls on the tell is not; strikes never within 0.25 s', () => {
-    const rows = (['straight', 'veer', 'roll', 'stop'] as const).map((r) => ({ r, ...sprint(r) }));
+    // THE MECHANISM, at a lead that reaches a full-speed sprinter on a straight road (22 m); the shipped cap (14 m, the
+    // Lead's tuning) is stated below: on a flat STRAIGHT road a full-speed sprinter outruns it — the loop's cost (a
+    // never-dodging sprinter: 2 pips) comes where the road slows him
+    const rows = (['straight', 'veer', 'roll', 'stop'] as const).map((r) => ({ r, ...sprint(r, 22) }));
+    const shipped = sprint('straight');
+    console.log(`[pursuit] at the shipped ${PHANTOM_AI.leadCap} m cap, a full-speed sprinter on a flat straight road: ${shipped.pips} pips (${shipped.led} led marks, ${shipped.swipes.length} strikes)`);
+    expect(PHANTOM_AI.leadCap).toBe(14);
+    for (let i = 1; i < shipped.swipes.length; i++) expect(shipped.swipes[i] - shipped.swipes[i - 1]).toBeGreaterThanOrEqual(0.25 - 1e-6);
     console.log(`[pursuit] led arrivals at a sprinter: ${rows.map((x) => `${x.r} ${x.pips} pips (${x.led} led marks, ${x.swipes.length} strikes)`).join(' · ')}`);
     for (const x of rows) for (let i = 1; i < x.swipes.length; i++) expect(x.swipes[i] - x.swipes[i - 1]).toBeGreaterThanOrEqual(0.25 - 1e-6);
     const [straight, veer, roll, stop] = rows;
@@ -359,6 +369,27 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     console.log(`[pursuit] holding, him on a pillar 9 m off the road: nearest holding member ${minD.toFixed(2)} m (${held} member-ticks held); xs ${ms.map((q) => q.pos.x.toFixed(2)).join(' ')}`);
     expect(held).toBeGreaterThan(0);
     expect(minD).toBeGreaterThan(8);
+  });
+
+  it('(the run gap) a HOLDING member inside the ground leap’s minimum is never idle beside him: it takes off, or strikes from where it stands', () => {
+    // a 3.2 m pit with 6 m walls on the road: no portal point fits (the group holds); he and one member inside, 2 m apart
+    const walls = [box3(-2, 0, -28, 2, 6, -27.6), box3(-2, 0, -24.4, 2, 6, -24), box3(-2, 0, -28, -1.6, 6, -24), box3(1.6, 0, -28, 2, 6, -24)].map((b) => solid(b));
+    const w = rig(trio(1, -30), level({ ...flatLevel(walls), paths: [ROAD] }));
+    hold(w, 1.0, 0, -32);
+    const [m, ...rest] = (w.phantoms as B[]).filter((q) => q.groupId === 1 && !q.dead);
+    for (const q of rest) q.die(w.ctx(), false);
+    hold(w, 0.6, -0.5, -26.5);
+    if (m.seq !== 'none') hold(w, 2.0, -0.5, -26.5);
+    Object.assign(m.pos, { x: 1.0, y: 0, z: -25.2 });
+    m.vel = { x: 0, y: 0, z: 0 };
+    const t0 = w.sim.time;
+    let first = -1, held = false;
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (e.enemyId === m.id && first < 0) first = w.sim.time - t0; });
+    hold(w, 5.0, -0.5, -26.5, () => { if (m.pursueHold) held = true; });
+    console.log(`[pursuit] the pit: holding ${held}; first strike started ${first.toFixed(2)} s after it stood 2 m from him; pursuing ${m.pursuingNow}`);
+    expect(held).toBe(true);
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(first).toBeLessThanOrEqual(3.0); // (its ordinary cooldown since its last strike, then holdStallTime)
   });
 
   it('a SECOND group woken by a HIT fights on today’s leash: it does not pursue and does not take the slot', () => {
