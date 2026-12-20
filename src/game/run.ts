@@ -192,6 +192,12 @@ export class RunTracker {
     for (const id of s.counted) this.counted.add(id);
   }
 
+  /** Unique kills: spawn ids counted once each (never a runtime actor). Kill-earned heart pips read this, not `kills`,
+   *  which is a score total. */
+  get uniqueKills(): number {
+    return this.counted.size;
+  }
+
   snapshot(): RunSnapshot {
     return { time: this.time, kills: this.kills, deaths: this.deaths, bosses: this.bosses, counted: [...this.counted].sort((a, b) => a - b) };
   }
@@ -247,7 +253,7 @@ export class RunTracker {
   }
 
   view(): RunView {
-    const v: RunView = { state: this.state, time: this.time, kills: this.kills, bosses: this.bosses, deaths: this.deaths };
+    const v: RunView = { state: this.state, time: this.time, kills: this.kills, uniqueKills: this.counted.size, bosses: this.bosses, deaths: this.deaths };
     if (this.result) {
       v.result = this.result;
       v.rank = this.rank;

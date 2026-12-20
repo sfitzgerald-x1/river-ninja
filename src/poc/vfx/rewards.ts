@@ -1,5 +1,7 @@
 // Abilities v2 and the kill rewards, for captures: pages/vfx.html?rewards=<mode>&after=<seconds>
 //  HUD: streak (tier 2, just after a tier-up, a ×1.5 kill) · heal (a finisher's pip brushed in) · spill (the dials ticked)
+//       · hearts4 (the 4-pip start, 7 / 10 kills) · hearts5 (the 10th kill: the 5th pip blooms in, with its line)
+//       · hearts6 (6 pips, 41 / 60) · hearts7 (all seven, the counter gone; a boss bar up beside them)
 //       · charge (Fire held at level 2) · finish (the Finish prompt) · end (the victory screen with the best streak)
 //       · board1 (a first clear: one entry, New best) · boardmid (placing 4th of 8) · boardout (a full board, unplaced)
 //  World: burst1 / burst3 (a plain and a level-3 Fire burst in the open) · wall (level 3 with a wall 2 m east)
@@ -61,6 +63,18 @@ const step = (dt: number) => {
     bus.emit('streak', { count: 5, tier: 1 }); hv.streak = { count: 5, tier: 1, best: 5 }; step(1);
     bus.emit('playerKill', { targetId: 9, weight: 1.5, tier: 2, streak: 6, how: 'hit' });
     bus.emit('streak', { count: 6, tier: 2 }); hv.streak = { count: 6, tier: 2, best: 6 };
+  } else if (mode.startsWith('hearts')) {
+    const n = Number(mode.slice(6)) || 4, at = [0, 10, 25, 60] as const;
+    const kills = n === 4 ? 7 : n === 5 ? 10 : n === 6 ? 41 : 64, next = n < 7 ? at[n - 3] : null;
+    if (n === 5) {
+      bus.emit('maxHealthUp', { maxHp: 4, kills: 9, nextAt: 10, gained: false }); hv.maxHp = 4; hv.hp = 4; step(0.3);
+      bus.emit('playerKill', { targetId: 40, weight: 1, tier: 0, streak: 1, how: 'hit' });
+      bus.emit('maxHealthUp', { maxHp: 5, kills: 10, nextAt: 25, gained: true }); hv.maxHp = 5; hv.hp = 5;
+    } else {
+      bus.emit('maxHealthUp', { maxHp: n, kills, nextAt: next, gained: false }); hv.maxHp = n; hv.hp = n === 4 ? 4 : n - 1;
+    }
+    if (hv.run) hv.run.kills = kills;
+    if (n === 7) hv.boss = { name: 'The Dragon Empress', hp: 70, maxHp: 120, id: 'dragonEmpress' } as HudView['boss'];
   } else if (mode === 'heal') {
     hv.hp = 3; step(0.2); bus.emit('heal', { amount: 1, source: 'finisher' }); hv.hp = 4;
   } else if (mode === 'spill') {
