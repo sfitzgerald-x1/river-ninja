@@ -6,7 +6,7 @@
 // its gate shut under a gatehouse — so the road ends visibly at a closed door; nothing spawns beyond it. The level is
 // marked a PREVIEW (name and `preview: true`) so the shell can label the run and keep it out of best times.
 import type { Level } from '../../core/contract';
-import { box3 } from '../../core/math';
+import { box3, type Box3 } from '../../core/math';
 import { applyLeg, idsAbove } from '../journey/apply';
 import { journeyLeg2 } from '../journey/leg2';
 import { journeyLeg3 } from '../journey/leg3';
@@ -138,5 +138,14 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
+  // THE GORGE's WEST RUN-ROCK's BACK (the lead's crease, leg 3 beside the Ronin's court; the journey coder's say-so): the
+  // rock's west face stood proud of the 79–83° gorge wall it is built into, a V a sliding body lodged in at (10.8, 58.5,
+  // 469.5). A filler against that face, 1.2 m out to where the cliff's ground stands at or over the rock's top (x −1.2 from
+  // its face), the rock's height, along its last 5 m: the V filled, its west edge inside the ground, its top the rock's own
+  // (widened, meeting the cliff top) — the runnable east face untouched. Appended LAST: nothing renumbers.
+  {
+    const gw = (P?.legs.find((s) => s.leg === 3)?.checks as { gorge?: { west: Box3 } } | undefined)?.gorge?.west;
+    if (gw) level.solids.push({ id: Math.max(...level.solids.map((q) => q.id)) + 1, box: box3(gw.min.x - 1.2, gw.min.y, gw.max.z - 5, gw.min.x, gw.max.y, gw.max.z), material: 'rock', tag: 'run-rock-back', leg: 3 });
+  }
   return level;
 }
