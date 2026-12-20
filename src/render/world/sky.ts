@@ -66,6 +66,7 @@ export function mountains(level: Level) {
   const { terrain: t, backdrop: b } = level;
   const w = (t.cols - 1) * t.cellSize / 2, d = (t.rows - 1) * t.cellSize / 2;
   const seed = new Rng(b.seed), bands = [], pass=hilltop(level);
+  const garden=level.decor.find(d=>d.leg===4 && d.tag==='snow-sakura')?.pos;
   for (let layer = 0; layer < 3; layer++) {
     const slices = 420, steps = 16, g = new T.PlaneGeometry(1, 1, slices, steps);
     const p = g.attributes.position, phase = seed.range(0, 6.28);
@@ -89,6 +90,16 @@ export function mountains(level: Level) {
           const angle=Math.abs(px-pass.x)/Math.max(1,behind+.25*pass.width);
           const recess=T.MathUtils.smoothstep(behind,0,55)*(1-T.MathUtils.smoothstep(angle,.08,.94));
           height-=recess*Math.max(0,height-pass.y)*.66;
+        }
+        // Journey's summit falls away on both sides of the temple. Carry
+        // the nearest distant ridge through those saddles, behind the end
+        // of the heightfield. Keep the central dip clear of the sun.
+        if(garden && layer===0 && pz>level.bounds.max.z) {
+          const u=px-garden.x;
+          const fold=8*Math.sin(u*.068)+5*Math.cos(u*.131)+3*Math.sin(1.83*j+phase);
+          const shoulder=1-T.MathUtils.smoothstep(Math.abs(u),110,160);
+          const crest=garden.y+36+fold+31*T.MathUtils.smoothstep(Math.abs(u),28,86);
+          height=Math.max(height,shoulder*(1-Math.abs(2*f-1))*crest);
         }
         p.setXYZ(id, px, height, pz);
         const mist = Math.exp(-Math.max(0, height) / 17) * .65;

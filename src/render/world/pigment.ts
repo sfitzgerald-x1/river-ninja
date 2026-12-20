@@ -903,6 +903,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           float settle=smoothstep(.51,.93,N.y+.37*fleck);
           float drift=smoothstep(-.13,.21,fleck+.42*snow-.17);
           float depth=snow*settle*(.48+.49*drift);
+          float sunlitRim=0.;
           #ifdef TERRAIN
             depth*=.68+.32*ground.r;
             // Shelves collect powder but the broken dark beds stay visible.
@@ -979,8 +980,38 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float dust=cap*smoothstep(.27,.72,fine.g+.4*pool+.32*block);
               depth=mix(depth,snow*.89*dust,wall);
             }
+            #ifdef DRIFT_LEDGE
+              // The high shelf behind the temple is seen almost edge-on from
+              // the lake. Carry the cornice down its face in broken fans of
+              // snow, leaving dark flutes between them. Use the terrain's own
+              // grain and depth: no detached snow surface over the cliff.
+              float rise=p.y-islandY.x;
+              float across=abs(garden.x-12.);
+              if(winterCherry.z>0. && garden.y>80. && rise>4. && across<53.) {
+                // The dry side of the ice attribute measures the drop from
+                // each peak, saddle and buttress, not a constant snow line.
+                float drop=freeze.y*63.75;
+                float ridge=smoothstep(80.,83.,garden.y)*smoothstep(11.,21.,rise)
+                           *(1.-smoothstep(49.,53.,across));
+                float run=p.x+.48*garden.y;
+                float fold=run+.36*rise+1.6*sin(.34*run-.23*rise)+.74*fleck;
+                float spine=abs(fract(.053*fold)-.5);
+                float flake=abs(fract(.14*fold+.061*rise+.28*fine.g)-.5);
+                float gully=.61*sin(.22*run+.27*rise)+.35*sin(.32*fold)+.28*grain;
+                float fan=18.*(.29-spine)+6.*gully+2.*fleck;
+                // Even a wind-scoured summit keeps a narrow cap. Fork into
+                // longer drifts over the shaded spurs below it.
+                float edge=max(1.8+1.9*fleck+.9*gully,4.8+fan)-drop;
+                float cornice=smoothstep(-.6,1.2,edge);
+                float shelf=smoothstep(.29,.52,flake+.16*fleck)*smoothstep(-13.,1.,edge);
+                float slate=.035+.23*spine+.16*flake+.049*gully;
+                paperInk=mix(paperInk,vec3(.75,.91,1.03)*slate,ridge*.78*slope);
+                depth=max(depth,ridge*snow*max(.97*cornice,.83*shelf));
+                sunlitRim=ridge*cornice*(1.-smoothstep(0.,6.,drop));
+              }
+            #endif
           #endif
-          float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
+          float sunlit=clamp(.84*level+.22*N.y+.36*fleck+.61*sunlitRim,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
           #if defined(DRIFT_LEDGE) && !defined(TERRAIN)
