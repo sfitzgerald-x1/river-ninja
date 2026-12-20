@@ -27,6 +27,20 @@ import { WeaponTip } from './weaponTip';
 /** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
 export const CHARACTER_DRAW_DISTANCE = 300;
 const fadeStart = CHARACTER_DRAW_DISTANCE - 30;
+// A tell can precede target acquisition, and the release can outlive the tell.
+const attackPoses = new Set<CharacterView['anim']>([
+  'windup',
+  'chargeWindup',
+  'bowDraw',
+  'bowRelease',
+  'throw',
+  'attack',
+  'leapStrike',
+  'shove',
+]);
+function hasAttackCue(v: CharacterView) {
+  return !!(v.aim || v.telegraph || v.telegraphCommitted || v.attackPhase || v.feint || v.charge);
+}
 
 type WarmVariant = { name: string; apply(): void; restore(): void };
 
@@ -61,11 +75,14 @@ class ActorInk {
   // cannot toggle a whole squad. Nested phases stay aligned across bands.
   cadence(v: CharacterView, player: CharacterView | undefined) {
     const d2 = player ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
-    // A boss can lose its target while still engaged (the blind master
-    // searches), or reappear far from a debug start. Only cull dormant bosses.
-    const protectedBoss =
-      this.kind === 'shogun' && (v.awareness !== 'unaware' || v.targetId != null || v.anim !== 'idle');
-    this.coverage = protectedBoss ? 1 : 1 - smoothstep(fadeStart ** 2, CHARACTER_DRAW_DISTANCE ** 2, d2);
+    // A searching enemy (including the blind master) can have no target.
+    const canFade =
+      d2 > fadeStart ** 2 &&
+      v.awareness === 'unaware' &&
+      v.targetId == null &&
+      !hasAttackCue(v) &&
+      (this.kind === 'shogun' ? v.anim === 'idle' : !attackPoses.has(v.anim));
+    this.coverage = canFade ? 1 - smoothstep(fadeStart ** 2, CHARACTER_DRAW_DISTANCE ** 2, d2) : 1;
     if (this.kind !== 'ninja') return d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
     // Change the stroke even on a held pose. At the cut both hulls have
     // already contracted onto the unchanged fill, including the weapons.
@@ -89,12 +106,7 @@ class ActorInk {
       v.grounded &&
       v.awareness === 'unaware' &&
       !v.exposed &&
-      !v.aim &&
-      !v.telegraph &&
-      !v.telegraphCommitted &&
-      !v.attackPhase &&
-      !v.feint &&
-      !v.charge &&
+      !hasAttackCue(v) &&
       !v.enragedT &&
       !v.phased;
     // A held pose can translate, but a turn needs the live neck socket
@@ -288,7 +300,10 @@ class ActorInk {
     this.wash.presence.value = entering ? Math.min(1, presence / 0.8) : presence;
     const silk = entering ? smoothstep(0.62, 1, presence) : 1;
     this.scarf.mesh.material.uniforms.unfurl.value = silk;
-    if (this.ribbons) this.ribbons.visible = !entering && presence > 0 && presence < 1;
+    if (this.ribbons) {
+      this.ribbons.visible = !entering && presence > 0 && presence < 1;
+      this.ribbons.material.uniforms.fade.value = this.coverage;
+    }
     // A held Phase is not a portal: keep the silhouette, cloth and held
     // weapon registered. Only the directional blink peels the rig apart.
     if (this.kind === 'player') {

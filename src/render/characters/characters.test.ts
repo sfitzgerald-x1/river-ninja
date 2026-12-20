@@ -30,7 +30,7 @@ import { Scarf } from './scarf';
 import { Pelt } from './pelt';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
-import { brushTexture, washes } from './paint';
+import { brushTexture, orderedFade, washes } from './paint';
 
 function hero(): CharacterView {
   return {
@@ -570,6 +570,76 @@ describe('3D character renderer', () => {
       expect(fade.value).toBe(1);
     } finally {
       spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('keeps distant archers and other engaged troops visible from the first tell through release', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero(),
+      archer: CharacterView = { ...hero(), id: 4, kind: 'ninja', ninjaClass: 'archer' };
+    me.pos.z = 301;
+    let tick = 0;
+    const frame = (cue: Partial<CharacterView>) => {
+      renderer.sync([{ ...archer, ...cue }, me], FIXED_DT, ++tick * FIXED_DT);
+      const { root, scarf } = renderer['actors'].get(archer.id)!;
+      const coat = root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+      return [root.visible, scarf.mesh.visible, coat.material.uniforms.fade.value];
+    };
+    try {
+      expect(frame({})).toEqual([false, false, 0]);
+      const cues: Partial<CharacterView>[] = [
+        { anim: 'bowDraw', telegraph: 'shoot' },
+        { telegraph: 'shoot' },
+        { anim: 'windup' },
+        { anim: 'bowDraw' },
+        { anim: 'bowRelease' },
+        { ninjaClass: 'blade', anim: 'throw' },
+        { ninjaClass: 'heavy', attackPhase: 'startup' },
+        { awareness: 'alert', targetId: me.id },
+        { awareness: 'searching' },
+      ];
+      for (const cue of cues) expect(frame(cue)).toEqual([true, cue.ninjaClass !== 'heavy', 1]);
+      expect(frame({})).toEqual([false, false, 0]);
+    } finally {
+      renderer.dispose();
+    }
+  });
+  it('fades phantom dissolve ribbons with the body right up to the 300 m edge', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero(),
+      v: CharacterView = { ...hero(), id: 4, kind: 'ninja', ninjaClass: 'phantom', anim: 'portal', presence: 0.5 };
+    try {
+      for (const d of [270, 285, 299.9, 300, 301, 299.9, 270]) {
+        me.pos.z = d;
+        renderer.sync([v, me], 0, 1);
+        const root = scene.getObjectByName('ninja')!;
+        const coat = root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+        const ribbon = root.children.find(
+          (o) => o instanceof T.Mesh && o.material.uniforms?.presence && !o.material.uniforms.sockets,
+        ) as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+        expect(root.visible && ribbon.visible).toBe(d < 300);
+        // The old material already carried the uniform, but never read it.
+        expect(ribbon.material.fragmentShader).toContain(orderedFade);
+        expect(coat.material.fragmentShader).toContain(orderedFade);
+        const fade = ribbon.material.uniforms.fade.value;
+        expect(fade).toBe(coat.material.uniforms.fade.value);
+        if (d === 270) expect(fade).toBe(1);
+        if (d === 285) expect(fade).toBeCloseTo(0.52, 2);
+        if (d >= 299.9) expect(fade).toBeLessThan(0.00005);
+        // Invulnerability may thin the body, but not the nearby portal ink.
+        if (d === 270) {
+          renderer.sync([{ ...v, invulnerable: true }, me], 0, 1);
+          expect(coat.material.uniforms.fade.value).toBeCloseTo(0.66);
+          expect(ribbon.material.uniforms.fade.value).toBe(1);
+        }
+      }
+    } finally {
       renderer.dispose();
     }
   });
