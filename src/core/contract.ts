@@ -329,14 +329,16 @@ export interface EnemySpawn {
      *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
      *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
      *  player may be placed ahead of him along `pursuePath`; otherwise they use the ordinary search around him.
-     *  ENDS: judged once per sim step, after the player's update and before any member of the group acts that step, so
-     *  an end takes precedence over a strike due on the same step. The first of:
+     *  ENDS: judged once per sim step in the group's first member update, after the player's update and before any
+     *  member of the group acts that step (so an end takes precedence over a strike due on the same step), in this
+     *  order: (e) / (b) by an event received since the group's last judgment, then (a), (c), (d). An event emitted
+     *  after that judgment counts on the next step; a group that takes the slot is first judged on the step after.
      *   (a) SHELTER: the player's bounds' centre is inside the XZ footprint of any fort's `sealInside ?? courtyard`
      *       (the gate controller's own "inside" test); or his body box overlaps any fort's authored `gate` box in XYZ
-     *       (open or shut); or a resume shrine shelters him: alive, on the ground and outside any boss fight, with his
-     *       feet within 4 m horizontally of the shrine or inside one of its `activateZones`, whether or not that
+     *       (open or shut); or a resume shrine shelters him: alive, on the ground (his own grounded state), with no boss
+     *       engaged anywhere, with his feet within 4 m horizontally of the shrine or inside one of its `activateZones`, whether or not that
      *       shrine was already reached;
-     *   (b) a `playerReturned` with reason 'hazard' or 'water' since the group's last update ('unstuck' does not end
+     *   (b) a `playerReturned` with reason 'hazard' or 'water' since the group's last judgment ('unstuck' does not end
      *       it; swimmable water alone does not);
      *   (c) CORRIDOR: his feet (XZ) have been farther than 25 m from the nearest segment of `pursuePath`'s `points` for
      *       at least 3 sim seconds within the trailing 10 s of this pursuit; coming back inside does not erase time
@@ -344,16 +346,18 @@ export interface EnemySpawn {
      *   (d) NO GROUND: the group keeps one clock. A completed appear-point search by a living member that returns no
      *       point starts it if it is unset; further failures leave it running; a completed search by any living member
      *       that returns a point clears it, and on a step with both the success wins; skipped or throttled searches do
-     *       neither. The pursuit ends when the clock has run 10 sim seconds. While it is set no new attack starts;
-     *   (e) `playerDied` since the group's last update.
+     *       neither. The pursuit ends when the clock has run 10 sim seconds. While it is set no new attack starts and its members keep to the point of
+     *       `pursuePath` nearest him;
+     *   (e) `playerDied` since the group's last judgment.
      *  ON AN END every pending attack of the group is aborted and nothing of it starts or lands on that step or after:
      *  a portal in its tell or already vanished is closed with `teleportCancelled`; a strike's `enemyTelegraph` is not
      *  withdrawn by an event, its strike simply never comes; a `groundTell` still in its warning is cancelled with
      *  `groundTellCancel` (phantoms publish none). The slot and both clocks are cleared, and the living members go
      *  home hidden and re-armed at their CURRENT health; the dead stay dead; the death of the last member frees the
      *  slot and re-arms nothing. `playerRespawn` never resumes a pursuit. A re-armed group's road trigger cannot spring
-     *  again until the player has been outside ALL of that group's trigger regions, including their 1 m exit padding;
-     *  the same holds for a player who respawns inside one. A hit on a member still wakes the group. Shrine saves do
+     *  again until the player has been outside the trigger regions of ALL its LIVING members, each padded by 1 m,
+     *  whenever he was inside one of those padded regions when it re-armed; the same holds for a player who respawns
+     *  inside one. A non-assassination hit by the player on a hidden member still wakes the group (as today). Shrine saves do
      *  not store pursuit state or survivors' health: a reload restores the group hidden at spawn health under the
      *  existing saved-kill rules.
      *  ONE PURSUIT: only a road-trigger spring acquires the slot. While a group holds it (any member alive, phased out
@@ -362,13 +366,16 @@ export interface EnemySpawn {
      *  triggers again on that step. If several groups could take the slot on one step, the lowest `groupId` takes it
      *  and the others stay suppressed. Discovery alone only marks a member FOUND, as for any ambush. A `pursue` group
      *  woken by anything other than its road trigger (a hit on a hidden member, a squadmate's shout, a boss) never
-     *  pursues, with or without a holder: it behaves exactly as an ambush without `pursue` woken the same way.
+     *  pursues, with or without a holder: it behaves exactly as an ambush without `pursue` woken the same way. Only a
+     *  group whose ambush-marked spawns are all phantoms, and which shares no boss's `groupId`, can pursue; any other
+     *  group with `pursue` is reported by pursuit validation and runs as a leashed ambush. A group whose members are
+     *  all FOUND can still take the slot on its road trigger (its members stay passive while found).
      *  Absent / false = today's leashed ambush. */
     pursue?: boolean;
     /** The `LevelPath.id` a pursuit follows: its `points` bound the corridor (c), place a pursuit's arrivals ahead of
      *  a fast-moving player along the path's bends, and give the members' waiting point while no appear point
      *  exists (d). VALID only if every ambush-marked spawn of the `groupId` sets `pursue: true` and names the same id,
-     *  and that id resolves to exactly one `Level.paths` entry. Pursuit validation reports any violation, and at run
+     *  and that id resolves to exactly one `Level.paths` entry with at least two points. Pursuit validation reports any violation, and at run
      *  time a violation makes the WHOLE group a leashed ambush. Ignored when no member of the group sets `pursue`. */
     pursuePath?: string;
   };
