@@ -30,21 +30,25 @@ const T = { timeout: 1_800_000 };
 type Motor = { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number }; grounded: boolean };
 /** every loop CONFINED (the last 8 s inside a 1 m disc, under 20 % grounded), with its start key and open-heading count */
 type Candidate = { key: string; open: number; line: string };
+/** a loop start's EXACT key — x, z and yaw as numbers, never rounded (Sol: a rounded yaw let a nearby start inherit an
+ *  exception); rounding is for the log only */
+const startKey = (st: { x: number; z: number; yaw: number }): string => JSON.stringify([st.x, st.z, st.yaw]);
 const candidates: Candidate[] = [];
 /** THE NAMED EXCEPTIONS (Sol's review of #412): confined loops verified as WALK-AWAY cases — a man jumping at a plain bank
  *  he walks away from. Each is listed by seed and start with the fewest open headings it may read; ANY other confined loop
  *  fails the test, and so does a listed one reading fewer. Seed 3, from the east side heading west: pressed into the bank
  *  where the widened WEST rock's top (63.00) meets the cliff (66.3 on seed 3); 7 of 8 open from his last grounded pose
  *  on the rock top (the net's `openHeadings`) — the movement coder's acceptance of 268a706e: 0 enclosed beside the rocks. */
-const WALK_AWAY: Record<number, Record<string, number>> = {
-  3: { '20.3,445.5,-1.57': 7, '20.3,446.5,-1.57': 7, '20.3,448.5,-1.57': 7, '20.3,460.5,-1.57': 7, '20.3,461.5,-1.57': 7, '20.3,462.5,-1.57': 7 },
+const WALK_AWAY: Record<number, Map<string, number>> = {
+  3: new Map([445.5, 446.5, 448.5, 460.5, 461.5, 462.5].map((z) => [startKey({ x: 20.3, z, yaw: -Math.PI / 2 }), 7])),
 };
-/** problems with the confined loops of `seed`: [] when every one is a named walk-away case reading at least its open count */
-function confinedProblems(seed: number): string[] {
-  const allowed = WALK_AWAY[seed] ?? {};
+/** problems with confined loops of `seed`: [] when every one is a named walk-away case (EXACT start) reading at least its
+ *  open count */
+function confinedProblems(seed: number, list: Candidate[] = candidates): string[] {
+  const allowed = WALK_AWAY[seed] ?? new Map<string, number>();
   const out: string[] = [];
-  for (const c of candidates) {
-    const min = allowed[c.key];
+  for (const c of list) {
+    const min = allowed.get(c.key);
     if (min === undefined) out.push(`confined, not a named walk-away case: ${c.line}`);
     else if (c.open < min) out.push(`confined, a named walk-away case now reading ${c.open} < ${min} open: ${c.line}`);
   }
@@ -82,7 +86,7 @@ function loopHeld(level: Level, starts: { x: number; z: number; yaw: number }[])
     const start = last ?? { x: m.pos.x, y: sim.physics.groundHeight(m.pos.x, m.pos.z, m.pos.y + 0.1).y, z: m.pos.z };
     const open = openHeadings(sim.physics, start);
     const line = `from (${st.x}, ${st.z}) yaw ${st.yaw.toFixed(2)}: within ${r.toFixed(2)} m at (${m.pos.x.toFixed(2)}, ${m.pos.y.toFixed(2)}, ${m.pos.z.toFixed(2)}), grounded ${((100 * grounded) / xs.length).toFixed(0)} %, open ${open} / 8 from (${start.x.toFixed(2)}, ${start.y.toFixed(2)}, ${start.z.toFixed(2)})`;
-    candidates.push({ key: `${st.x},${st.z},${st.yaw.toFixed(2)}`, open, line });
+    candidates.push({ key: startKey(st), open, line });
     if (enclosed(sim.physics, start)) held.push(line);
   }
   return held;
@@ -106,6 +110,16 @@ const faceAreas = (g: { west: Box3; east: Box3 }) => [
 ] as const;
 
 describe("the gorge beside the Ronin's court: no crease holds a body", () => {
+  it('the named walk-away exceptions match EXACT starts only: a nearby yaw or position is not excused', () => {
+    const W = -Math.PI / 2;
+    const at = (x: number, z: number, yaw: number, open = 7): Candidate => ({ key: startKey({ x, z, yaw }), open, line: `(${x}, ${z}) yaw ${yaw}` });
+    expect(confinedProblems(3, [at(20.3, 445.5, W)])).toEqual([]); // the named spot itself
+    expect(confinedProblems(3, [at(20.3, 445.5, W + 0.003)])[0]).toMatch(/not a named walk-away case/); // Sol's nearby yaw
+    expect(confinedProblems(3, [at(20.3 + 1e-9, 445.5, W)])[0]).toMatch(/not a named walk-away case/);
+    expect(confinedProblems(3, [at(20.3, 445.5, W, 6)])[0]).toMatch(/now reading 6 < 7/);
+    expect(confinedProblems(1, [at(20.3, 445.5, W)])[0]).toMatch(/not a named walk-away case/); // (seed 1 names none)
+  });
+
   it('seed 1: the stub 1.4 m off; both rocks widened 1.5 m on their outer sides, the runnable faces where they were; a real body never stuck along either outer face, and the loop never held', T, () => {
     const l = buildJourney(1);
     const g = gorgeOf(l);
@@ -152,7 +166,7 @@ describe("the gorge beside the Ronin's court: no crease holds a body", () => {
         }
         console.log(`seed ${seed}: ${hits.length} gap hits; stuck ${stuck.length}, held ${held.length}; confined ${candidates.length}${candidates.length ? ': ' + candidates.map((c) => c.line).join(' | ') : ''}`);
         const confined = confinedProblems(seed);
-        const listed = Object.keys(WALK_AWAY[seed] ?? {}).filter((k) => !candidates.some((c) => c.key === k));
+        const listed = [...(WALK_AWAY[seed]?.keys() ?? [])].filter((k) => !candidates.some((c) => c.key === k));
         candidates.length = 0;
         expect(confined).toEqual([]); // (the HARD assertion: confined ≥ 8 s under 20 % grounded, and not a named walk-away case)
         if (listed.length) console.log(`seed ${seed}: named walk-away cases no longer confined (fine; prune the list): ${listed.join(', ')}`);
