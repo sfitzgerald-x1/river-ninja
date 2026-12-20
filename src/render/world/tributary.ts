@@ -1,18 +1,19 @@
 import * as T from 'three';
 import type { Level, River } from '../../core/contract';
 import { riverSample } from '../../core/physics';
+import { Heightfield } from '../../core/terrain';
 import { feeds } from './falls';
 import { riverGeometry } from './river';
 
 // In the last segment's frame: s downstream from its start, u across.
 type BankPoint = { s:number; u:number; y:number };
-export type Inlet = { cut:number; bank:BankPoint[] };
+export type Inlet = { cut:number; bank:BankPoint[]; flare:BankPoint[]; shoulders:BankPoint[][] };
 export type Junction = { jet:T.Vector4; inlet?:Inlet };
 
 /** Follow the actual tessellated edge, including the outside arc of a bend.
  * The centreline's ideal offset can be several cm away from the triangles.
  * Only join a simple transverse crossing, never a fall or a parallel run. */
-function meet(stream:River, main:River): Junction | undefined {
+function meet(stream:River, main:River, terrain:Heightfield): Junction | undefined {
   const a=stream.points.at(-2)!, b=stream.points.at(-1)!;
   const axis=new T.Vector2().subVectors(b,a), length=axis.length();
   axis.normalize();
@@ -29,7 +30,7 @@ function meet(stream:River, main:River): Junction | undefined {
     if(uv.getX(l)*uv.getX(r)<.8) continue; // omit centreline and radial fan edges
     const from=project(l), to=project(r);
     if(Math.min(from.s,to.s)<0 || Math.max(from.s,to.s)>=length ||
-       Math.min(from.u,to.u)>span || Math.max(from.u,to.u)<-span) continue;
+       Math.min(from.u,to.u)>span+5 || Math.max(from.u,to.u)<-span-5) continue;
     points.set(from.u,from); points.set(to.u,to);
   }
   geometry.dispose();
@@ -50,12 +51,60 @@ function meet(stream:River, main:River): Junction | undefined {
   const bank=[...stations].sort((l,r)=>l-r).map(sample);
   if(bank.some((p,i)=>p.s<=cut || (i && Math.abs(p.s-bank[i-1].s)>p.u-bank[i-1].u))) return;
   const jet=new T.Vector4(a.x+centre.s*axis.x,a.y+centre.s*axis.y,axis.x,axis.y);
-  return {jet,inlet:{cut,bank}};
+  // Two quadratic shoulders. The flare and its landward extensions must
+  // share exactly the same inner edge, including on a sloping main reach.
+  const height=(s:number)=>T.MathUtils.lerp(stream.surfaceY.at(-2)!,stream.surfaceY.at(-1)!,s/length);
+  const flare=bank.map(({s,u,y})=>{
+    const t=Math.sqrt(Math.max(0,Math.abs(u)-radius)/(span-radius)), f=t*(2-t);
+    return {s:T.MathUtils.lerp(cut,s,f),u,y:T.MathUtils.lerp(height(cut),y,f)};
+  });
+  // The carved 2 m terrain cells can leave air under the nominal width.
+  // Trace outwards on parallel diagonals so neighbouring strips cannot fold
+  // over one another. Tuck the edge 2 cm into the bank to absorb differences
+  // between the bilinear heightfield and the rendered ground triangles.
+  const shoulders=[-1,1].map(sign=>{
+    const strip:BankPoint[]=[];
+    function contact({s,u,y}:BankPoint) {
+      const dry=(d:number)=>terrain.height(a.x+(s-d)*axis.x-(u+sign*d)*axis.y,
+        a.y+(s-d)*axis.y+(u+sign*d)*axis.x)>=y+.02;
+      if(dry(0)) return 0;
+      let lo=0,hi=.85;
+      for(let j=0;j<10;j++) {
+        const mid=(lo+hi)/2;
+        if(dry(mid)) hi=mid; else lo=mid;
+      }
+      return hi;
+    }
+    // Ease back to the unchanged upstream ribbon before the cut. Continue
+    // along the receiving reach until its own edge disappears into land.
+    const start=Math.max(0,cut-.75);
+    let prev={s:start,u:sign*radius,y:height(start)};
+    strip.push(prev,prev);
+    function line(to:BankPoint) {
+      const n=Math.ceil(Math.hypot(to.s-prev.s,to.u-prev.u)/.14);
+      for(let i=1;i<=n;i++) {
+        const lerp=(x:number,y:number)=>T.MathUtils.lerp(x,y,i/n);
+        const p={s:lerp(prev.s,to.s),u:lerp(prev.u,to.u),y:lerp(prev.y,to.y)};
+        const d=contact(p)*Math.min(1,(p.s-start)/(cut-start));
+        strip.push(p,{s:p.s-d,u:p.u+sign*d,y:p.y});
+      }
+      prev=to;
+    }
+    const outward=(a:BankPoint,b:BankPoint)=>sign*(a.u-b.u);
+    for(const p of flare.filter(p=>sign*p.u>=radius).sort(outward)) line(p);
+    for(const p of edge.filter(p=>sign*p.u>span).sort(outward)) {
+      if(!contact(prev)) break;
+      line(sign*p.u>span+5 ? sample(sign*(span+5)) : p);
+    }
+    return strip;
+  });
+  return {jet,inlet:{cut,bank,flare,shoulders}};
 }
 
 export function tributaries(level:Level) {
   const joins=new Map<River,Junction>();
   if(!level.solids.some(s=>s.leg===3)) return joins;
+  const terrain=new Heightfield(level.terrain);
   for(const r of level.rivers) {
     if(!r.flow || r.points.length<2 || level.falls?.some(f=>feeds(r,f))) continue;
     const end=r.points.at(-1)!;
@@ -63,7 +112,7 @@ export function tributaries(level:Level) {
       if(!main.flow || main===r || joins.has(main)) continue;
       const h=riverSample(main,end.x,end.y);
       if(!h || h.dist>=h.halfWidth || h.halfWidth<=r.widths.at(-1)! || Math.abs(h.surfaceY-r.surfaceY.at(-1)!)>.01) continue;
-      const join=meet(r,main);
+      const join=meet(r,main,terrain);
       if(!join) continue;
       joins.set(r,join); joins.set(main,{jet:join.jet});
       break;

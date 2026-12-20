@@ -137,20 +137,24 @@ export function riverGeometry(r: River, plunge?:Fall, outlet?:Fall, inlet?:Inlet
     if(!i && !closed) cap(plunge,false);
     if(after) fan(length,end,-Math.sign(after)*Math.PI/2,after);
     if(join) {
-      // Flare the open end towards the bank with two quadratic shoulders.
       // The outer row copies the receiving water's height, not the height
       // at the centre of the stream. No step across a sloping main reach.
-      const {cut,bank}=join, span=bank.at(-1)!.u-end;
-      const y=T.MathUtils.lerp(r.surfaceY[i],r.surfaceY[i+1],cut/length);
-      for(let k=0;k<bank.length;k++) {
-        const {s,u,y:shore}=bank[k], base=positions.length/3;
-        const t=Math.sqrt(Math.max(0,Math.abs(u)-end)/span), f=t*(2-t);
-        vertex(T.MathUtils.lerp(cut,s,f),u);
-        positions[positions.length-2]=T.MathUtils.lerp(y,shore,f);
+      const {bank,flare}=join;
+      const point=({s,u,y}:Section & {y:number})=>{
         vertex(s,u);
-        positions[positions.length-2]=shore;
+        positions[positions.length-2]=y;
+      };
+      for(let k=0;k<bank.length;k++) {
+        const base=positions.length/3;
+        point(flare[k]);
+        point(bank[k]);
         if(k>1) indices.push(base-2,base-1,base);
         if(k && k<bank.length-1) indices.push(base,base-1,base+1);
+      }
+      for(const strip of join.shoulders) {
+        const base=positions.length/3;
+        for(const p of strip) point(p);
+        for(let k=base+2;k<positions.length/3;k+=2) indices.push(k-2,k-1,k,k,k-1,k+1);
       }
     } else if(i===tangents.length-1 && !closed) cap(outlet,true);
     along+=length;
