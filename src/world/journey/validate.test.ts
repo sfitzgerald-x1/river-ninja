@@ -87,6 +87,10 @@ describe('the journey: nothing hangs in the air (the player report: a flag line 
     const run = (mut: (lv: Level) => void) => { const lv = structuredClone(L); mut(lv); return journeyProblems(lv, base.structures, base.ctx).filter((q) => /hangs|no wall/.test(q)); };
     // the old line: 1 m at the gap's middle
     expect(run((lv) => { const d = lv.decor.find((q) => q.id === f.id)!; d.scale = 1; }).length).toBeGreaterThan(0);
+    // Sol: the cord 0.4 m over its stumps (the first fix) — still floating
+    expect(run((lv) => { const d = lv.decor.find((q) => q.id === f.id)!; d.pos = { ...d.pos, y: d.pos.y + 0.4 }; }).length).toBe(2);
+    // each end lies on its stump's top
+    for (const p of posts) expect(Math.abs(p.box.max.y - f.pos.y)).toBeLessThanOrEqual(0.1);
     // a banner 3 m off its wall
     expect(run((lv) => { const b = lv.decor.find((q) => q.leg === 2 && q.kind === 'routeMarker' && q.tag === 'banner')!; b.pos = { ...b.pos, x: b.pos.x + 3 }; }).length).toBeGreaterThan(0);
   });

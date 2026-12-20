@@ -657,11 +657,20 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       if (painted < iceCells) out.push(`the lake: ${painted} of ${iceCells} ice vertices painted 5 (lake ice): PENDING the terrain's basin`);
     }
   }
-  // NOTHING HANGS IN THE AIR (the player report: a flag line floating by a ruined bridge): a `flags` line's two ends (its
-  // span along its facing, centred on it) each within 0.5 m of a solid or the ground; a `banner` against the wall behind it
+  // NOTHING HANGS IN THE AIR (the player report: a flag line floating by a ruined bridge): each of a `flags` line's two ends
+  // (its span along its facing, centred on it) is TIED: it LIES ON a top (inside a solid's footprint, within 0.1 m of its
+  // top — Sol: a cord 0.4 m over its stump still floats), or AGAINST a wall's side (within 0.1 m of it, between its bottom
+  // and top), or on the ground (within 0.1 m); a `banner` against the wall behind it
   {
     const boxD = (b: Box3, x: number, y: number, z: number) => Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.y - y, y - b.max.y), Math.max(0, b.min.z - z, z - b.max.z));
-    const support = (x: number, y: number, z: number) => Math.min(Math.abs(y - hf.height(x, z)), ...level.solids.map((q) => boxD(q.box, x, y, z)));
+    const TIE = 0.1;
+    const tie = (b: Box3, x: number, y: number, z: number): number => {
+      const out = Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z)); // horizontal, to the footprint
+      const onTop = out <= 0.05 ? Math.abs(y - b.max.y) : Infinity; // lying on its top
+      const against = y >= b.min.y && y <= b.max.y ? out : Infinity; // against its side
+      return Math.min(onTop, against);
+    };
+    const support = (x: number, y: number, z: number) => Math.min(Math.abs(y - hf.height(x, z)), ...level.solids.map((q) => tie(q.box, x, y, z)));
     for (const d of level.decor) {
       if (d.leg !== s.leg || d.kind !== 'routeMarker') continue;
       const fx = Math.sin(d.yaw ?? 0);
@@ -672,7 +681,7 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
           const x = d.pos.x + fx * h * k;
           const z = d.pos.z + fz * h * k;
           const gap = support(x, d.pos.y, z);
-          if (gap > 0.5) out.push(`flags at (${f2(d.pos.x)}, ${f2(d.pos.y)}, ${f2(d.pos.z)}): its end at (${f2(x)}, ${f2(z)}) hangs ${f2(gap)} m from any post, wall or ground (≤ 0.5)`);
+          if (gap > TIE) out.push(`flags at (${f2(d.pos.x)}, ${f2(d.pos.y)}, ${f2(d.pos.z)}): its end at (${f2(x)}, ${f2(z)}) hangs ${f2(gap)} m off any post top, wall or ground (≤ ${TIE}: tied, not floating)`);
         }
       } else if (d.tag === 'banner') {
         const gap = Math.min(...level.solids.map((q) => boxD(q.box, d.pos.x - fx * 0.15, d.pos.y + 1.3, d.pos.z - fz * 0.15)));
