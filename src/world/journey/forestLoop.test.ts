@@ -12,7 +12,7 @@ import { loopParts } from './forestLoop.testkit';
 import { bodySurvey } from '../bodySurvey';
 import { chainArc, chainOf } from '../shrines';
 import { FOREST_LOOP, LOOP_LINE } from './forestLoop';
-import { LEG4 } from './leg4';
+import { FOREST_PURSUIT_PATH, LEG4 } from './leg4';
 import { longForm } from './mode';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
@@ -82,6 +82,27 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
         }
       }
       console.log(`FOREST LOOP seed ${seed}:\n  ${lines.join('\n  ')}`);
+    });
+
+    it(`seed ${seed}: the white assassins' pursuit (contract #406) — all 15 forest phantoms (F1–F5) pursue along the forest road's drawn pieces in walking order (${FOREST_PURSUIT_PATH.join(', ')}), each naming exactly one of the level's paths with ≥ 2 points; joined end to end they run the whole forest road, every trigger and hide within 25 m of the line`, () => {
+      const forest = L.spawns.enemies.filter((e) => [2200, 2201, 2202, 2203, 2204, 2205, 2206, 2207, 2208, 2310, 2311, 2312, 2313, 2314, 2315].includes(e.id));
+      expect(forest).toHaveLength(15);
+      const amb = (e: (typeof forest)[number]) => e.ambush as unknown as { pursue?: boolean; pursuePath?: string[]; at: { x: number; z: number } };
+      for (const e of forest) {
+        expect(amb(e).pursue).toBe(true);
+        expect(amb(e).pursuePath).toEqual(FOREST_PURSUIT_PATH);
+      }
+      const line: { x: number; y: number; z: number }[] = [];
+      for (const id of FOREST_PURSUIT_PATH) {
+        const ps = (L.paths ?? []).filter((p) => p.id === id);
+        expect(ps, id).toHaveLength(1);
+        expect(ps[0].points.length).toBeGreaterThanOrEqual(2);
+        line.push(...ps[0].points);
+      }
+      const pc = chainOf(line);
+      const far = Math.max(...forest.flatMap((e) => [chainArc(pc, amb(e).at.x, amb(e).at.z).d, chainArc(pc, e.pos.x, e.pos.z).d]));
+      expect(far).toBeLessThan(25);
+      console.log(`FOREST LOOP seed ${seed}: pursuit line ${FOREST_PURSUIT_PATH.length} pieces, ${line.length} points (${line[0].x}, ${line[0].z}) → (${line[line.length - 1].x}, ${line[line.length - 1].z}); farthest trigger or hide ${far.toFixed(1)} m from it; groups ${[...new Set(forest.map((e) => e.groupId))].join(', ')}`);
     });
 
     it(`seed ${seed}: the palisade — 3 solids across the old road's connector, its top out of reach (the highest ground within 10 m + ${KIT_LIP} + 1.5), ≥ 1.5 m off the loop road, no 0.5–1.4 m gap to another solid`, () => {
