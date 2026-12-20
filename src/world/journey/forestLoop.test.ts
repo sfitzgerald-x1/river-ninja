@@ -1,0 +1,140 @@
+// THE FOREST LOOP (the user: the snow road through the new loop, the old shortcut closed by bamboo; the lead's ruling (A)):
+// on the finished level (`buildJourney`), seed 1 by default, seeds 1–3 in the long form. The two new ambushes F4 / F5 (ids
+// 2310–2315, groups 301 / 302, applied late: nothing on main renumbers), F3's named moves (its hides and its fight square),
+// the lead's spacing rules, the palisade (its top out of reach, ≥ 1.5 m off the loop road, no wedge gap), and a real body
+// never stuck round the palisade and the bench's shelf (the whole loop's length in the long form). The walks that spring
+// each group are forestLoopWalk.test.ts.
+import { describe, expect, it } from 'vitest';
+import type { Solid } from '../../core/contract';
+import { Heightfield } from '../../core/terrain';
+import { buildJourney } from '../ascent/journey';
+import { loopParts } from './forestLoop.testkit';
+import { bodySurvey } from '../bodySurvey';
+import { chainArc, chainOf } from '../shrines';
+import { FOREST_LOOP, LOOP_LINE } from './forestLoop';
+import { LEG4 } from './leg4';
+import { longForm } from './mode';
+
+const SEEDS = longForm() ? [1, 2, 3] : [1];
+const KIT_LIP = 6.7; // Phase's lip reach (the lead's lip rule)
+
+
+describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () => {
+  for (const seed of SEEDS) {
+    const L = buildJourney(seed);
+    const { leg4, loop } = loopParts(L);
+    const ch = chainOf(LOOP_LINE.map(([x, y, z]) => ({ x, y, z })));
+    const shrine = LEG4.shrines.village;
+    const groupOf = (id: number) => L.spawns.enemies.find((e) => e.id === id)!.groupId;
+    const f3 = leg4.squads.find((s) => s.key === 'F3')!;
+    const f3Group = L.spawns.enemies.find((e) => Math.hypot(e.pos.x - f3.members[0].pos.x, e.pos.z - f3.members[0].pos.z) < 0.01)!.groupId;
+    const groups = [
+      { key: 'F3', group: f3Group, sq: f3, fight: leg4.checks.fights.find((f) => f.key === 'F3')! },
+      ...loop.squads.map((sq) => ({ key: sq.key, group: 0, sq, fight: loop.checks.fights.find((f) => f.key === sq.key)! })),
+    ];
+
+    it(`seed ${seed}: F4 and F5 spawn as ninjas 2310–2315 in groups 301 / 302, phantoms, each an ambush of radius ${FOREST_LOOP.radius}; F3 keeps its ids and group`, () => {
+      const ids = L.spawns.enemies.filter((e) => e.id >= FOREST_LOOP.ninja && e.id < FOREST_LOOP.ninja + 6);
+      expect(ids.map((e) => e.id).sort((a, b) => a - b)).toEqual([2310, 2311, 2312, 2313, 2314, 2315]);
+      for (const e of ids) {
+        expect(e.class).toBe('phantom');
+        expect(e.ambush!.radius).toBe(FOREST_LOOP.radius);
+      }
+      expect(new Set(ids.slice(0, 3).map((e) => groupOf(e.id)))).toEqual(new Set([FOREST_LOOP.group]));
+      expect(new Set(ids.slice(3).map((e) => groupOf(e.id)))).toEqual(new Set([FOREST_LOOP.group + 1]));
+      // F3: three phantoms, one group, its hides at the named move's new posts
+      const moved = leg4.checks.f3Moved!;
+      const f3e = L.spawns.enemies.filter((e) => e.groupId === f3Group);
+      expect(f3e).toHaveLength(3);
+      for (const [i, h] of moved.to.entries()) expect(Math.hypot(f3e[i].pos.x - h.x, f3e[i].pos.z - h.z)).toBeLessThan(0.01);
+      // F3's fight square: moved south (a named move), 12 × 12 kept, its north edge clear of the palisade
+      const fm = loop.checks.f3FightMoved!;
+      expect(fm.to.z).toBeLessThan(fm.from.z);
+      expect(fm.to.z + 6).toBeLessThanOrEqual(loop.checks.palisade!.box.min.z);
+      console.log(`FOREST LOOP seed ${seed}: F3 group ${f3Group} ids ${f3e.map((e) => e.id).join(',')} hides ${moved.from.map((h) => `(${h.x.toFixed(1)}, ${h.z.toFixed(1)})`).join(' ')} → ${moved.to.map((h) => `(${h.x.toFixed(1)}, ${h.z.toFixed(1)})`).join(' ')}; fight square (${loop.checks.f3FightMoved?.from.x.toFixed(2)}, ${loop.checks.f3FightMoved?.from.z.toFixed(2)}) → (${loop.checks.f3FightMoved?.to.x.toFixed(2)}, ${loop.checks.f3FightMoved?.to.z.toFixed(2)}); F4 / F5 ${ids.map((e) => `${e.id} g${groupOf(e.id)} (${e.pos.x.toFixed(1)}, ${e.pos.z.toFixed(1)})`).join(', ')}`);
+    });
+
+    it(`seed ${seed}: the lead's rules — triggers on the road, F4 / F5's ≥ 24 m from every other group's post; each trigger's edge ≥ 6 m short of its hides; fight grounds ≥ 25.5 m from every other group's post; F4 / F5 ≥ 25 m from the Village shrine and outside the loop`, () => {
+      const lines: string[] = [];
+      for (const g of groups) {
+        const at = g.sq.members[0].ambush!.at;
+        const others = groups.filter((o) => o !== g).flatMap((o) => o.sq.members.map((m) => m.pos));
+        const near = Math.min(...others.map((p) => Math.hypot(p.x - at.x, p.z - at.z)));
+        const edge = Math.min(...g.sq.members.map((m) => Math.hypot(m.pos.x - at.x, m.pos.z - at.z))) - g.sq.members[0].ambush!.radius;
+        const fightNear = Math.min(...others.map((p) => Math.hypot(p.x - g.fight.x, p.z - g.fight.z)));
+        lines.push(`${g.key}: trigger (${at.x.toFixed(1)}, ${at.z.toFixed(1)}) on the road ${chainArc(ch, at.x, at.z).d.toFixed(2)} m; nearest other post ${near.toFixed(1)} m; hides ${edge.toFixed(1)} m beyond its edge; fight (${g.fight.x.toFixed(1)}, ${g.fight.z.toFixed(1)}) ${fightNear.toFixed(1)} m from the nearest other post`);
+        expect(edge).toBeGreaterThanOrEqual(6);
+        expect(fightNear).toBeGreaterThanOrEqual(25.5);
+        if (g.key !== 'F3') {
+          expect(chainArc(ch, at.x, at.z).d).toBeLessThan(0.1);
+          expect(near).toBeGreaterThanOrEqual(FOREST_LOOP.triggerPosts);
+          for (const p of [at, ...g.sq.members.map((m) => m.pos)]) expect(Math.hypot(p.x - shrine.x, p.z - shrine.z)).toBeGreaterThanOrEqual(FOREST_LOOP.shrineClear);
+          // outside the loop (its line closed into a polygon)
+          for (const m of g.sq.members) {
+            let inside = false;
+            for (let i = 0, j = LOOP_LINE.length - 1; i < LOOP_LINE.length; j = i++) {
+              const [ax, , az] = LOOP_LINE[i];
+              const [bx, , bz] = LOOP_LINE[j];
+              if (az > m.pos.z !== bz > m.pos.z && m.pos.x < ((bx - ax) * (m.pos.z - az)) / (bz - az) + ax) inside = !inside;
+            }
+            expect(inside).toBe(false);
+          }
+        }
+      }
+      console.log(`FOREST LOOP seed ${seed}:\n  ${lines.join('\n  ')}`);
+    });
+
+    it(`seed ${seed}: the palisade — 3 solids across the old road's connector, its top out of reach (the highest ground within 10 m + ${KIT_LIP} + 1.5), ≥ 1.5 m off the loop road, no 0.5–1.4 m gap to another solid`, () => {
+      const P = loop.checks.palisade!;
+      const pal = L.solids.filter((s) => s.tag === 'forest-palisade');
+      expect(pal).toHaveLength(3);
+      for (const s of pal) expect(s.box.max.y).toBeCloseTo(P.top, 6);
+      // the highest ground within 10 m, sampled on the level itself
+      const hf = new Heightfield(L.terrain);
+      let gMax = -Infinity;
+      for (let x = P.box.min.x - 10; x <= P.box.max.x + 10; x += 0.5)
+        for (let z = P.box.min.z - 10; z <= P.box.max.z + 10; z += 0.5) {
+          const dx = Math.max(P.box.min.x - x, 0, x - P.box.max.x);
+          const dz = Math.max(P.box.min.z - z, 0, z - P.box.max.z);
+          if (Math.hypot(dx, dz) <= 10) gMax = Math.max(gMax, hf.height(x, z));
+        }
+      expect(P.top).toBeGreaterThanOrEqual(gMax + KIT_LIP + 1.5 - 0.01);
+      for (const s of pal)
+        for (let x = s.box.min.x; x <= s.box.max.x + 1e-9; x += 0.25)
+          for (const z of [s.box.min.z, s.box.max.z]) expect(chainArc(ch, x, z).d - FOREST_LOOP.half).toBeGreaterThanOrEqual(1.5 - 1e-6);
+      const near = L.solids.filter((s) => !pal.includes(s) && s.box.max.y - s.box.min.y > 1.2 && gap(s, P.box) < 1.4);
+      for (const s of near) expect(gap(s, P.box) < 0.5).toBe(true);
+      console.log(`FOREST LOOP seed ${seed}: palisade x ${P.box.min.x}…${P.box.max.x} z ${P.box.min.z.toFixed(2)}…${P.box.max.z.toFixed(2)} top ${P.top} (ground within 10 m ≤ ${gMax.toFixed(2)}: slack ${(P.top - gMax - KIT_LIP).toFixed(2)} m); ids ${pal.map((s) => s.id).join(',')}; solids within 1.4 m: ${near.map((s) => `${s.id} ${s.tag}`).join(', ') || 'none'}`);
+    });
+
+    it(`seed ${seed}: a real body is never stuck round the palisade and on the bench's shelf${longForm() ? ', and along the whole loop' : ''}`, { timeout: 600000 }, () => {
+      const P = loop.checks.palisade!.box;
+      const areas = [
+        { x0: P.min.x - 3, z0: P.min.z - 3, x1: P.max.x + 3, z1: P.max.z + 3 },
+        { x0: -64, z0: 592, x1: -46, z1: 616 },
+      ];
+      if (longForm())
+        for (let i = 1; i < LOOP_LINE.length; i++) {
+          const [ax, , az] = LOOP_LINE[i - 1];
+          const [bx, , bz] = LOOP_LINE[i];
+          areas.push({ x0: Math.min(ax, bx) - 4, z0: Math.min(az, bz) - 4, x1: Math.max(ax, bx) + 4, z1: Math.max(az, bz) + 4 });
+        }
+      let drops = 0;
+      const stuck: string[] = [];
+      for (const a of areas) {
+        const r = bodySurvey(L, a, 0.5);
+        drops += r.drops;
+        stuck.push(...r.stuck);
+      }
+      console.log(`FOREST LOOP seed ${seed}: body survey ${areas.length} areas, ${drops} drops, ${stuck.length} stuck${stuck.length ? `: ${stuck.slice(0, 5).join('; ')}` : ''}`);
+      expect(stuck).toEqual([]);
+    });
+  }
+});
+
+function gap(s: Solid, b: { min: { x: number; z: number }; max: { x: number; z: number } }): number {
+  const dx = Math.max(b.min.x - s.box.max.x, 0, s.box.min.x - b.max.x);
+  const dz = Math.max(b.min.z - s.box.max.z, 0, s.box.min.z - b.max.z);
+  return Math.hypot(dx, dz);
+}
+
