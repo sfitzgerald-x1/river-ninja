@@ -7,6 +7,10 @@ import type { BurstMask, CoverReach } from './cover';
 const tau = 2 * Math.PI;
 const ink = new T.Color('#1b1315'), smoke = new T.Color('#391b22'), bone = new T.Color('#fff8df');
 const scarlet = new T.Color('#d21e0a'), orange = new T.Color('#ff6721'), ember = new T.Color('#ffce59');
+// Fire as pigment (a playtester: the fire "sprites look fake / not matching the theme"): a vermilion wash over an
+// ink edge, a cinnabar heart, a muted hot edge (no stock gold), ash in dry ink.
+const fireInk = new T.Color('#1d1214'), vermilionWash = new T.Color('#b8301a'), cinnabar = new T.Color('#d9472b');
+const hotEdge = new T.Color('#ec8a5a'), ash = new T.Color('#2a1d1f');
 /** The slam's ink and rim stroke widths, and how far the ribbon shader swells a stroke of width `w`
  * past its scale (its loaded wave: `load·w·wave·0.038`, wave up to 1.44). */
 const shockInk = 0.34, shockRim = 0.07;
@@ -140,11 +144,15 @@ export class Encounters {
     this.m.makeBasis(axis, this.cross, normal).scale(this.scale.set(r, r, lift)).setPosition(p);
     this.ribbons.add(this.m, color, alpha, angle, arc, width);
   }
+  /** A brushed tongue of fire (three stamps, as before): its ink edge, laid a little to one side like a loaded brush;
+   *  a vermilion wash over it; and a dry ink stroke rising through it (no bright inner core). */
   private flame(p: T.Vector3, h: number, twist: number, alpha: number) {
-    this.brush(p, Stamp.Rise, h * 0.86, h, twist, scarlet, alpha);
-    this.w.copy(p).addScaledVector(this.right, -0.07 * h); this.w.y -= h * 0.079;
-    this.brush(this.w, Stamp.Rise, h * 0.51, h * 0.78, twist - 0.13, orange, alpha);
-    this.brush(this.w, Stamp.Rise, h * 0.31, h * 0.45, twist + 0.1, ember, alpha);
+    this.w.copy(p).addScaledVector(this.right, 0.09 * h);
+    this.brush(this.w, Stamp.Rise, h * 0.96, h * 1.12, twist + 0.08, fireInk, alpha * 0.92);
+    this.w.copy(p).addScaledVector(this.right, -0.04 * h); this.w.y -= h * 0.05;
+    this.brush(this.w, Stamp.Rise, h * 0.8, h * 0.98, twist - 0.06, vermilionWash, alpha);
+    this.w.y += h * 0.12;
+    this.brush(this.w, Stamp.Brush, h * 0.62, h * 0.07, twist + Math.PI / 2 + 0.12, fireInk, alpha * 0.55);
   }
 
   /** A fine continuous hot rim is the exact damage radius. The heavier loaded
@@ -156,12 +164,14 @@ export class Encounters {
     const center = this.center.copy(pos).addScaledVector(n, 0.067);
     const t = this.t, heat = 0.45 + 0.55 * unit(remaining * 3);
     this.ring(center, r, n, a, 0, tau, 0.11, ink);
-    this.ring(center, r * 0.972, n, a, t, tau, 0.23, friendly ? steel : scarlet, 1, 0.09);
-    this.ring(center, r * 0.993, n, a, 1.3 - t * 1.6, tau, 0.072, friendly ? ice : ember, 1, 0.085);
-    this.ring(center, r * 0.74, n, a, t * 1.7, 5.6, 0.56, scarlet, 0.72, 0.06);
+    this.ring(center, r * 0.972, n, a, t, tau, 0.23, friendly ? steel : vermilionWash, 1, 0.09);
+    this.ring(center, r * 0.993, n, a, 1.3 - t * 1.6, tau, 0.072, friendly ? ice : hotEdge, 1, 0.085);
+    this.ring(center, r * 0.74, n, a, t * 1.7, 5.6, 0.56, vermilionWash, 0.72, 0.06);
     const b = this.cross.crossVectors(n, a);
+    // The scorched ground: a splash of pigment and soot (no soft glow disc).
     this.m.makeBasis(a, b, n).scale(this.scale.set(2.12 * r, 2.12 * r, 1)).setPosition(center);
-    this.decals.add(this.m, scarlet, 0.72, Stamp.Mist);
+    this.decals.add(this.m, friendly ? steel : cinnabar, 0.62, Stamp.Spill);
+    this.m.makeBasis(b, a, n).scale(this.scale.set(1.9 * r, 1.9 * r, 1)).setPosition(center);
     this.decals.add(this.m, smoke, 0.7, Stamp.Spill);
     const count = Math.min(sparse ? 8 : 22, Math.ceil(8 * r + 6));
     for (let i = 0; i < count; i++) {
@@ -174,8 +184,9 @@ export class Encounters {
       this.flame(p, friendly ? h * 0.74 : h, 0.34 * Math.sin(th + t * 3) - 0.16, friendly ? 0.71 : 0.98);
       p.y += 1.5 * phase; p.x += phase * phase * 0.55;
       if (sparse) continue;
-      if (i % 2) this.brush(p, Stamp.Mist, 1.2, 1.6, th, ink, 0.46 * (1 - phase));
-      this.brush(p, Stamp.Brush, 0.048 + phase * 0.15, 0.052, 1.2 + 0.28 * Math.sin(i), i % 2 ? ember : ink, 1 - phase);
+      // Ash, not smoke puffs: dry flecks of ink drifting up and fading.
+      if (i % 2) this.brush(p, Stamp.Brush, 0.22 + 0.2 * phase, 0.06, th * 3, ash, 0.7 * (1 - phase));
+      this.brush(p, Stamp.Brush, 0.048 + phase * 0.15, 0.052, 1.2 + 0.28 * Math.sin(i), i % 2 ? cinnabar : ink, 1 - phase);
     }
   }
   /** One flame-dragon stroke set along `spine[0..n)`, tail first, head last.
@@ -910,7 +921,7 @@ export class Encounters {
     const heavy = 1 + 0.35 * (level - 1), size = r / 3.5;
     this.maskRing(p, front, t * 2, -0.18 * heavy, ink, alpha, 0.19 * heavy, mask);
     this.maskRing(p, front * 0.98, t, 0.11 * heavy, scarlet, alpha, 0.24 * heavy, mask);
-    this.maskRing(p, front, t, 0.04 * heavy, ember, alpha, 0.26 * heavy, mask);
+    this.maskRing(p, front, t, 0.04 * heavy, hotEdge, alpha, 0.26 * heavy, mask);
     if (level >= 3) this.maskRing(p, front * 0.86, t * 3, -0.24, ink, alpha * 0.9, 0.42, mask);
     // The flash at its heart: only if the cells all round the centre are hittable out to its quad's corners
     // (half-diagonal 1.38 × `heart`).
@@ -918,8 +929,8 @@ export class Encounters {
     while (heart > 0.15 && !mask.clearSpan(0, Math.PI, 0, heart * 1.38)) heart -= mask.dr / 1.38;
     if (heart > 0.15) {
       const clear = level >= 2 ? this.clearOfTells(p, heart * 2) : 1;
-      this.brush(p, Stamp.Mist, heart * 2, heart * 1.9, t, smoke, alpha * 0.8 * clear);
-      this.brush(p, Stamp.Star, heart * 1.6, heart * 1.2, t, ember, unit(1.35 - 3 * t) * clear);
+      this.brush(p, Stamp.Spill, heart * 2, heart * 1.9, t, smoke, alpha * 0.8 * clear);
+      this.brush(p, Stamp.Star, heart * 1.6, heart * 1.2, t, hotEdge, unit(1.35 - 3 * t) * clear);
     }
     for (let i = 0, flames = 21 + 9 * (level - 1); i < flames; i++) {
       const angle = i * 2.39996, d = front * (0.62 + Math.cos(i * 11) * 0.23);
@@ -933,9 +944,13 @@ export class Encounters {
       if (fit < 0.3) continue;
       h *= fit;
       const clear = level >= 2 ? this.clearOfTells(this.p, h) : 1, a = alpha * clear;
-      this.brush(this.p, Stamp.Mist, h, h, angle, smoke, a);
-      this.brush(this.p, Stamp.Rise, h * 0.8, h, -0.9 * Math.sin(angle), i % 3 ? scarlet : ink, a);
-      this.brush(this.p, Stamp.Rise, h * 0.4, h * 0.55, -0.9 * Math.sin(angle), ember, a);
+      // A brushed tongue: its ink edge, the scarf's red wash, a cinnabar heart (no soft puff, no gold).
+      const lean = -0.9 * Math.sin(angle);
+      this.w.copy(this.p).addScaledVector(this.right, 0.09 * h);
+      this.brush(this.w, Stamp.Rise, h * 0.96, h * 1.12, lean + 0.08, fireInk, a * 0.9);
+      this.brush(this.p, Stamp.Rise, h * 0.8, h, lean, i % 3 ? vermilionWash : ink, a);
+      this.p.y += h * 0.07;
+      this.brush(this.p, Stamp.Brush, h * 0.6, h * 0.07, lean + Math.PI / 2 + 0.12, i % 3 ? fireInk : cinnabar, a * 0.55);
     }
   }
   /** A flat ring (basis X, up × X) at radius `r`, drawn only over sectors whose cells cover its whole rendered

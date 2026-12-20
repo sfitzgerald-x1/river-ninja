@@ -2,8 +2,11 @@ import * as T from 'three';
 import type { GameEvents, GroundSampler } from '../../core/contract';
 import { Batch, Stamp } from './ink';
 
-const soot = new T.Color('#240f17'), red = new T.Color('#e3310b'), heat = new T.Color('#ffbd42');
-const orange = new T.Color('#ff6721'), z = new T.Vector3(0, 0, 1);
+// Fire as pigment, not sprites (a playtester: "the fire ring sprites look fake / not matching the theme"): soot ink,
+// a vermilion wash, a muted cinnabar hot edge where the damage band is (no stock gold), and ink-edged tongues that
+// break into ash.
+const soot = new T.Color('#240f17'), red = new T.Color('#a8281a'), heat = new T.Color('#d4502e');
+const cinnabar = new T.Color('#d9472b'), ash = new T.Color('#2a1d1f'), z = new T.Vector3(0, 0, 1);
 const up = new T.Vector3(0, 1, 0);
 const maxEdges = 48, radialSteps = 4, quarterCap = 5;
 // A straight chord's midpoint sits inside its circle. Centre each brush on the actual damage radius.
@@ -229,17 +232,33 @@ export class FireTell {
         this.p.y += 0.009;
         this.edge(stamps, span, (band ? band * (0.34 + 0.16 * flash) : (0.11 + 0.1 * flash) * lit), heat);
       }
-      // Dragon-scale flames: one tongue per piece (one per edge when nothing is clipped),
-      // alternately a tall scarlet tongue and a short gold scale, all swept the same way
-      // along the boundary. They stand on the exact live boundary and face the camera.
-      // Same height as before the split: just above the last band drawn.
+      // Brushed tongues: one per piece (one per edge when nothing is clipped), alternately a tall vermilion tongue
+      // edged in ink and a short dry ink tongue, all swept the same way along the boundary; every third breaks into
+      // an ash fleck drifting up. They stand on the exact live boundary and face the camera, just above the bands.
       this.p.lerpVectors(a, b, (t0 + t1) / 2); this.p.y += lit ? 0.018 : 0.009;
       const tall = i % 2 === 0;
       const h = (0.16 + lit * (0.17 + 0.1 * Math.sin(13 * i - t * 19) + 0.23 * flash)) * (tall ? 1 : 0.62);
-      this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, -0.55 * axis.dot(this.right)));
+      const roll = -0.55 * axis.dot(this.right);
+      this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, roll));
       this.p.y += h * 0.36;
-      this.m.compose(this.p, this.q, this.scale.set(tall ? 0.3 : 0.2, h, 1));
-      this.add(stamps, tall ? red : lit > 0.3 ? heat : orange, 0.8 + lit * 0.2, Stamp.Rise, Math.hypot(tall ? 0.3 : 0.2, h) / 2);
+      if (tall) {
+        // The ink edge first (a little wider and taller), the pigment over it.
+        this.m.compose(this.p, this.q, this.scale.set(0.38, h * 1.12, 1));
+        this.add(stamps, soot, 0.9, Stamp.Rise, Math.hypot(0.38, h * 1.12) / 2);
+        this.m.compose(this.p, this.q, this.scale.set(0.27, h, 1));
+        this.add(stamps, lit > 0.3 ? red : cinnabar, 0.86 + lit * 0.14, Stamp.Rise, Math.hypot(0.27, h) / 2);
+      } else {
+        this.m.compose(this.p, this.q, this.scale.set(0.2, h, 1));
+        this.add(stamps, soot, 0.82, Stamp.Rise, Math.hypot(0.2, h) / 2);
+      }
+      if (lit && i % 3 === 0) {
+        // Ash: a dry fleck of ink lifting off the tongue and fading.
+        const phase = (t * 2.3 + i * 0.37) % 1;
+        this.p.y += h * (0.7 + 1.6 * phase); // straight up, over the exact boundary
+        this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, roll + 1.1 + i));
+        this.m.compose(this.p, this.q, this.scale.set(0.09, 0.035, 1));
+        this.add(stamps, ash, 0.85 * (1 - phase), Stamp.Brush, 0.05);
+      }
     }
   }
 

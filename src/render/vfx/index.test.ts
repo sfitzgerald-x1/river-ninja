@@ -12,6 +12,8 @@ import { InkVfx } from './index';
 import { BurstMask } from './cover';
 import { PALETTE as P } from '../../core/palette';
 import { Stamp } from './ink';
+/** A lit 48-edge fire ring: three bands per edge, 24 ink-edged vermilion tongues (2 stamps), 24 dry ink tongues, 16 ash flecks. */
+const LIT_RING = 48 * 3 + 24 * 2 + 24 + 16;
 
 const pos = v3(3, 2, 1);
 const up = v3(0, 1, 0);
@@ -417,13 +419,13 @@ describe('combat variety', () => {
           expect(clip.getW(i)).toBe(0);
           if (params.getY(i) === Stamp.Rise) { stamps.getMatrixAt(i, m); widths.add(Number(axis.setFromMatrixColumn(m, 0).length().toFixed(4))); }
         }
-        expect([...widths].sort()).toEqual([0.2, 0.3]);
+        expect([...widths].sort()).toEqual([0.2, 0.27, 0.38]); // a dry ink tongue; a vermilion tongue over its ink edge
       }
     });
     it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {
       const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
       bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0, reach: Array.from({ length: 96 }, () => 3.2) });
-      vfx.update(0.016, [], 0); expect(stamps.count).toBe(48 * 4);
+      vfx.update(0.016, [], 0); expect(stamps.count).toBe(LIT_RING);
     });
     it('lights a blocked arc exactly when the ring reaches it, not a hair before', () => {
       // Radius 8 closing over 1.6 s: 4 m at exactly 0.8 s. Wall at 4 m everywhere.
@@ -432,10 +434,14 @@ describe('combat variety', () => {
       expect(ring(wall, 0.8 - 1e-7).stamps.count).toBe(0); // r = 4.0000005 m: no tolerance band
     });
   });
-  it('keeps a lit ring at four stamps per edge: three bands and one dragon-scale tongue', () => {
+  it('keeps a lit ring at three bands per edge, a brushed tongue (ink-edged on every other edge) and ash on every third', () => {
     const { vfx, stamps, bus } = harness();
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
-    vfx.update(0, [], 0); expect(stamps.count).toBe(48 * 4);
+    vfx.update(0, [], 0); expect(stamps.count).toBe(LIT_RING);
+    // Ink-wash fire: no stock gold, and the tongues are ink and pigment.
+    const color = stamps.geometry.getAttribute('instanceColor') ?? (stamps as unknown as { instanceColor: T.InstancedBufferAttribute }).instanceColor;
+    const c = new T.Color();
+    for (let i = 0; i < stamps.count; i++) { c.fromBufferAttribute(color as T.BufferAttribute, i); expect(c.g > 0.55 && c.r > 0.9, `stamp ${i} is gold`).toBe(false); }
   });
   it.each([1, 3, 6])('ages only %i ticks of a 100 ms render gap after the ring is released', ticks => {
     const { bus, vfx, stamps } = harness();
