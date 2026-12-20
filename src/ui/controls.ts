@@ -8,7 +8,7 @@ import { earnedFrom, powers } from './run';
 type Ctx = CanvasRenderingContext2D;
 type Label = readonly [key: string, verb: string];
 const labels: Record<ControlCue, Label> = {
-  look: ['Click', 'Look around'], releaseMouse: ['Esc', 'Free the mouse'],
+  look: ['Click', 'Look around'], releaseMouse: ['Esc', 'Menu · frees the mouse'],
   move: ['W A S D', 'Move'], jump: ['Space', 'Jump'], doubleJump: ['Space', 'Jump again'],
   sprint: ['Shift', 'Dodge · hold to sprint'], dodge: ['Shift', 'Tap to dodge'], sneak: ['C', 'Toggle sneak'],
   slide: ['C', 'Slide while running'], climb: ['Space', 'Jump onto the wall to climb'],
@@ -135,7 +135,7 @@ const combat: Label[] = [
   ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
   ['Click', 'Capture mouse · move to look'], ['Wheel', 'Adjust camera distance'],
   [labels.shrine[0], 'Strike the bell · heal and claim power'],
-  ['Esc', 'Free the mouse'], ['Tab / P', 'Pause or resume'],
+  ['Esc', 'Menu · frees the mouse'], ['Tab / P', 'Pause or resume'],
 ];
 
 /** A small padlock in ink beside a power not yet won. */
@@ -186,7 +186,7 @@ export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abiliti
     c.fillStyle = P.ink; c.fillText('Tap the play button at top right to resume', 0, 0, 424);
   } else {
     c.fillStyle = P.enemyRedDark; c.fillText(reset ? 'Lessons reset' : 'Z  ·  Reset lessons', -109, 0);
-    c.fillStyle = P.ink; c.fillText('Tab  ·  Resume', 104, 0);
+    c.fillStyle = P.ink; c.fillText('Esc  ·  Resume', 104, 0);
   }
   c.restore();
 }
