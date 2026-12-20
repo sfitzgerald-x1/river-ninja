@@ -1,6 +1,8 @@
-// The movement coder's `src/mechanics/player/slotLine.test.ts` ON THE FINISHED LEVEL (the lead: gorge proofs run on the finished
-// level): its body unchanged, every composeLegN(seed) it calls returning the real buildJourney(seed) (see ./mode.ts). The
-// file lives here so the movement coder's own file does not change.
-import { setFinishedMode } from './mode';
+// slotLine ON THE FINISHED LEVEL: THE LONG FORM ONLY (`JOURNEY_LONG=1`; the lead's gate runs it on every level pick).
+// The same test body, every composeLegN(seed) returning the leg-shaped view of the real buildJourney(seed) (./mode.ts). By
+// default every PR runs the cheap checks on the finished level instead (finished.default.test.ts).
+import { it } from 'vitest';
+import { longForm, setFinishedMode } from './mode';
 setFinishedMode(true);
-await import('../../mechanics/player/slotLine.test');
+if (longForm()) await import('../../mechanics/player/slotLine.test');
+else it.skip('slotLine on the finished level: the long form only (JOURNEY_LONG=1)', () => {});

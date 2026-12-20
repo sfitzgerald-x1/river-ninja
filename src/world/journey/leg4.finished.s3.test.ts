@@ -1,5 +1,8 @@
-// leg4.test.ts ON THE FINISHED LEVEL, its single-seed proofs on SEED 3: the same test body, every composeLegN(seed)
-// returning the real buildJourney(seed) (see ./mode.ts). Runs in npm run check and CI by default, beside the composed suite.
-import { setFinishedMode } from './mode';
+// leg4 ON THE FINISHED LEVEL, seed 3: THE LONG FORM ONLY (`JOURNEY_LONG=1`; the lead's gate runs it on every level pick).
+// The same test body, every composeLegN(seed) returning the leg-shaped view of the real buildJourney(seed) (./mode.ts). By
+// default every PR runs the cheap checks on the finished level instead (finished.default.test.ts).
+import { it } from 'vitest';
+import { longForm, setFinishedMode } from './mode';
 setFinishedMode(true, 3);
-await import('./leg4.test');
+if (longForm()) await import('./leg4.body');
+else it.skip('leg4 on the finished level (seed 3): the long form only (JOURNEY_LONG=1)', () => {});

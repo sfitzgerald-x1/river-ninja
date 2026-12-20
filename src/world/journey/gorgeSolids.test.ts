@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { composeLeg4 } from './compose';
+import { longForm } from './mode';
 
 const T = { timeout: 600_000 };
 const REACH = 10; // m round each gorge's boxes (beyond the base kit's grab-and-jump reach from a lip)
@@ -34,7 +35,8 @@ const keys = (l: Level, r: Region): Map<string, number> => {
 };
 
 describe('the slot gorges: every solid within reach, finished level against composed leg', () => {
-  for (const seed of [1, 2, 3])
+  // (by default seed 1, the seed the game ships; seeds 2 and 3 in the long form, `JOURNEY_LONG=1`)
+  for (const seed of longForm() ? [1, 2, 3] : [1])
     it(`seed ${seed}`, T, () => {
       const finished = buildJourney(seed);
       const P = JOURNEY_PARTS.get(finished)!;
