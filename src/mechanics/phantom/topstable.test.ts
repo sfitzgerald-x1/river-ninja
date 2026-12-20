@@ -22,7 +22,7 @@ type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const env = (globalThis as B).process?.env ?? {};
 
 type Top = '1x1' | '2x2' | '4x4' | 'wall';
-type Out = { tells: number; hits: number; phaseOuts: number; kills: number; arrivals: number; closestArrival: number; heldAtEnd: number; fromBelow: number };
+type Out = { tells: number; hits: number; phaseOuts: number; kills: number; arrivals: number; closestArrival: number; returns: number; closestReturn: number; heldAtEnd: number; fromBelow: number };
 
 function size(top: Top): { hx: number; hz: number } {
   return top === '1x1' ? { hx: 0.5, hz: 0.5 } : top === '2x2' ? { hx: 1, hz: 1 } : top === '4x4' ? { hx: 2, hz: 2 } : { hx: 3, hz: 0.3 };
@@ -45,7 +45,7 @@ function fight(o: { top: Top; h: number; back: number; seconds?: number; throwin
   p.health.max = 999;
   p.health.hp = 999;
   const ids = new Set((w.phantoms as B[]).map((q) => q.id));
-  const out: Out = { tells: 0, hits: 0, phaseOuts: 0, kills: 0, arrivals: 0, closestArrival: Infinity, heldAtEnd: 0, fromBelow: 0 };
+  const out: Out = { tells: 0, hits: 0, phaseOuts: 0, kills: 0, arrivals: 0, closestArrival: Infinity, returns: 0, closestReturn: Infinity, heldAtEnd: 0, fromBelow: 0 };
   w.sim.events.on('enemyTelegraph', (e: B) => {
     if (!ids.has(e.enemyId)) return;
     out.tells++;
@@ -55,6 +55,9 @@ function fight(o: { top: Top; h: number; back: number; seconds?: number; throwin
     if (!ids.has(e.actorId) || e.phase !== 'appear') return;
     out.arrivals++;
     out.closestArrival = Math.min(out.closestArrival, Math.hypot(e.to.x - p.pos.x, e.to.z - p.pos.z));
+    // (a RETURN from a phase-out: the held member's marked arrival)
+    const rq = (w.phantoms as B[]).find((x) => x.id === e.actorId);
+    if (rq?.perchReturn) { out.returns++; out.closestReturn = Math.min(out.closestReturn, Math.hypot(e.to.x - p.pos.x, e.to.z - p.pos.z)); }
   });
   w.sim.events.on('hit', (e: B) => {
     if (e.targetId === p.id && ids.has(e.attackerId) && e.damage > 0) {
@@ -135,10 +138,13 @@ describe('tops', () => {
     expect(o.fromBelow).toBe(0);
   });
 
-  it('(6) not a flicker: hopping onto and off a 2.5 m rock every 3 s for 60 s — every return a full marked arrival ≥ 4.5 m from him', () => {
+  it('(6) not a flicker: hopping onto and off a 2.5 m rock every 3 s for 60 s — every RETURN from a phase-out a full marked arrival ≥ 4.5 m from him', () => {
     const o = fight({ top: '2x2', h: 2.5, back: 0, seconds: 60, hop: true });
-    console.log(`TOPS (6) hop on / off every 3 s: ${fmt(o)}`);
-    if (o.arrivals) expect(o.closestArrival).toBeGreaterThanOrEqual(4.5 - 1e-6);
+    console.log(`TOPS (6) hop on / off every 3 s: ${fmt(o)} · returns ${o.returns} (closest ${o.closestReturn.toFixed(1)} m)`);
+    // (an ORDINARY attack portal is chosen ≥ appearDistMin from where he was; a player who hops toward its mark during its
+    //  vanish meets it closer — his own movement, as on main: only the RETURNS are held to the rule here)
+    expect(o.returns).toBeGreaterThan(0);
+    expect(o.closestReturn).toBeGreaterThanOrEqual(4.5 - 1e-6);
   });
 
   it('(8) none lost: after a minute on a 4 m perch he steps down onto open ground (not throwing) — within 5 s no member is still held', () => {

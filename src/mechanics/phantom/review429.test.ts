@@ -1,7 +1,10 @@
-// SOL's REVIEW OF #429 (the tops, 054ccace): two blockers, pinned.
-//  1. A TELL OPENS ONLY FOR A STRIKE THAT CAN LAND: a gate closed between the chosen portal and a standing player while
-//     the phantom is gone (before its mark opens) — the strike is re-checked at the mark; no warning is lit for a cut
-//     that cannot land, and no swing is made at nothing.
+// SOL's REVIEW OF #429 (the tops, 054ccace), as the Mechanics Lead ruled it (b3f8593e: the re-plan withdrawn):
+//  1. THE TELL GATE: a tell opens only where the strike's LINE and HEIGHT exist from the leap's own final landing — his
+//     feet ≤ 2.0 m above it, and, within the blade's reach, the blade's clear path to his body. If either fails at the mark
+//     or at launch (he climbed; a solid came between) the attempt is settled once, no swing. RANGE lost by his own
+//     movement is a DODGE: the mark, the full tell, the swing at the marked ground, no damage — exactly as on main (the
+//     flat-ground traces are main's, hash for hash). Beyond the blade's reach distance governs (a solid between a short
+//     landing and him decides nothing the whiff has not decided) — so a gate across the leap's path plays as on main.
 //  2. A PHASED-OUT GROUP COMES BACK WHEN ONLY GROUND STRIKES EXIST: a sealed 5 × 5 m room, the player on a 3 m block in
 //     it (no strike of any kind: all phase out); he steps down onto the floor — every held member returns by a MARKED
 //     arrival within a bounded time, and they fight him.
@@ -18,42 +21,103 @@ import { alertOn, at, flatLevel, setup, setupReal, solid, spawn } from './testki
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 describe('Sol, #429', () => {
-  it('(1) a gate closed between the chosen portal and him while it is gone: no tell for a cut that cannot land, no swing at nothing', () => {
-    let gates = 0, badTells = 0, emptySwings = 0, tellsAfter = 0, hitsAfter = 0;
+  it('(1) a gate closed across the leap\u2019s path while it is gone: as on main — the gate stops the leap short; no cut reaches him through it', () => {
+    let gates = 0, hitsThrough = 0, tellsAfter = 0;
     for (let seed = 0; seed < 8; seed++) {
       const a = seed * 0.785;
       const w = setup([spawn(951, at(Math.sin(a) * 7, 0, Math.cos(a) * 7), a + Math.PI)], at(0, 0, 0), flatLevel(), 0) as B;
       w.run(0.05);
       const q = w.phantoms[0] as B;
       alertOn(w, q);
-      let gated = false, swingK = -1, hitK = -1, k = 0;
-      w.sim.events.on('enemyTelegraph', (e: B) => {
-        if (!gated || e.enemyId !== q.id) return;
-        tellsAfter++;
-        if (!q.leapLands(w.ctx(), e.pos, { ...w.player.pos })) badTells++; // (a warning for a cut that cannot land)
-      });
-      w.sim.events.on('swipe', (e: B) => { if (gated && e.ownerId === q.id) swingK = k; });
-      w.sim.events.on('hit', (e: B) => { if (gated && e.attackerId === q.id && e.targetId === w.player.id && e.damage > 0) { hitK = k; hitsAfter++; } });
-      for (k = 0; k < 10 * 60; k++) {
+      let gated = false;
+      w.sim.events.on('enemyTelegraph', (e: B) => { if (gated && e.enemyId === q.id) tellsAfter++; });
+      w.sim.events.on('hit', (e: B) => { if (gated && e.attackerId === q.id && e.targetId === w.player.id && e.damage > 0) hitsThrough++; });
+      for (let k = 0; k < 4 * 60; k++) {
         w.player.health.hp = w.player.health.max;
         if (!gated && q.seq === 'gone' && q.appearAt) {
-          // the gate: a 3 m-tall block across the line from the chosen portal to him, midway
           const m = { x: (q.appearAt.x + w.player.pos.x) / 2, z: (q.appearAt.z + w.player.pos.z) / 2 };
           w.sim.physics.addSolid(solid(box3(m.x - 0.9, 0, m.z - 0.9, m.x + 0.9, 3, m.z + 0.9), 'wood', 'gate'));
           gated = true;
           gates++;
         }
         w.step();
-        if (swingK >= 0 && k - swingK > 2) {
-          if (hitK < swingK) emptySwings++;
-          swingK = -1;
-        }
       }
     }
-    console.log(`[429] (1) gates ${gates} · tells after the gate ${tellsAfter} (for a cut that cannot land ${badTells}) · swings at nothing ${emptySwings} · hits after ${hitsAfter}`);
+    console.log(`[429] (1) gates ${gates} · tells after the gate ${tellsAfter} · cuts that reached him through it ${hitsThrough}`);
     expect(gates).toBeGreaterThan(0);
-    expect(badTells).toBe(0);
-    expect(emptySwings).toBe(0);
+    expect(hitsThrough).toBe(0);
+  });
+
+  // THE TELL GATE's two branches (the Lead's (2))
+  const gateRun = (mode: 'climb' | 'post' | 'none', seed: number) => {
+    const a = (seed - 2.5) * 0.15;
+    const solids = mode === 'climb' ? [solid(box3(-0.8, 0, -1.6, 0.8, 3.0, -0.4), 'stone', 'ledge')] : [];
+    const w = setup([spawn(985, at(Math.sin(a) * 6.5, 0, Math.cos(a) * 6.5), a + Math.PI)], at(0, 0, 0), flatLevel(solids), Math.PI) as B;
+    w.run(0.05);
+    const q = w.phantoms[0] as B;
+    alertOn(w, q);
+    let tellK = -1, k = 0, done = false, cancelled = 0, swings = 0, hits = 0;
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (e.enemyId === q.id && tellK < 0) tellK = k; });
+    w.sim.events.on('teleportCancelled', (e: B) => { if (e.actorId === q.id && tellK >= 0) cancelled++; });
+    w.sim.events.on('swipe', (e: B) => { if (e.ownerId === q.id && tellK >= 0) swings++; });
+    w.sim.events.on('hit', (e: B) => { if (e.attackerId === q.id && e.damage > 0 && tellK >= 0) hits++; });
+    for (k = 0; k < 8 * 60 && !(tellK >= 0 && k > tellK + 70); k++) {
+      w.player.health.hp = w.player.health.max;
+      if (tellK >= 0 && k === tellK + 18 && !done) {
+        done = true;
+        if (mode === 'climb') Object.assign(w.player.pos, { x: 0, y: 3.004, z: -1.0 }); // up a 3 m ledge beside him
+        // a thin slab rises across the line between where it will land (≈ 1.1 m out, +z) and him, within the blade's reach
+        if (mode === 'post') w.sim.physics.addSolid(solid(box3(-1.4, 0, 0.5, 1.4, 3, 0.6), 'wood', 'slab'));
+      }
+      w.step();
+    }
+    return { told: tellK >= 0, cancelled, swings, hits };
+  };
+  it('the tell gate, its CANCEL branch: he climbs out of its height, or a solid comes between within the blade\u2019s reach, during the tell — cancelled once, no swing, no damage', () => {
+    for (const mode of ['climb', 'post'] as const) {
+      let n = 0, cancelled = 0, swings = 0, hits = 0;
+      for (let seed = 0; seed < 6; seed++) { const r = gateRun(mode, seed); if (!r.told) continue; n++; cancelled += r.cancelled; swings += r.swings; hits += r.hits; }
+      console.log(`[429] gate ${mode}: tells ${n} · cancelled ${cancelled} · swings ${swings} · hits ${hits}`);
+      expect(n).toBeGreaterThan(0);
+      expect(cancelled).toBe(n);
+      expect(swings).toBe(0);
+      expect(hits).toBe(0);
+    }
+    // control: nothing changes during the tell — the cut lands
+    let hits = 0, n = 0;
+    for (let seed = 0; seed < 6; seed++) { const r = gateRun('none', seed); if (r.told) { n++; hits += r.hits; } }
+    console.log(`[429] gate control: tells ${n} · hits ${hits}`);
+    expect(hits).toBe(n);
+  });
+
+  it('the tell gate, its DODGE branch: a player who RUNS ON (sprinting circles on empty flat ground past 1–3 phantoms, 12 seeds × 30 s) gets the mark, the full tell and the swing at the marked ground — every event trace identical to main\u2019s', () => {
+    const MAIN = ['8c47a498', 'c6c61728', '281948ed', 'ed5cbb97', '68deff4f', '811c9dc5', 'f37a7ec0', '6df55e7b', '910d3c00', '7304e407', 'b1af2ff3', '6b60ebdf'];
+    const got: string[] = [];
+    let swings = 0, hits = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const nPh = 1 + (seed % 3);
+      const sp = [];
+      for (let i = 0; i < nPh; i++) { const a = seed * 1.7 + i * 2.1; sp.push(spawn(990 + i, at(Math.sin(a) * 9, 0, 20 + Math.cos(a) * 9), a + Math.PI, 'phantom', { groupId: 9 })); }
+      const w = setupReal(sp, at(0, 0, 20), flatLevel()) as B;
+      const p = w.player; p.health.max = 999; p.health.hp = 999;
+      const ids = new Set((w.phantoms as B[]).map((q) => q.id));
+      let h = 2166136261 >>> 0;
+      for (const name of ['teleport', 'swipe', 'teleportCancelled', 'hit', 'enemyTelegraph']) w.sim.events.on(name, (e: B) => { const s2 = name + JSON.stringify(e); for (let i = 0; i < s2.length; i++) h = Math.imul(h ^ s2.charCodeAt(i), 16777619) >>> 0; });
+      w.sim.events.on('swipe', (e: B) => { if (ids.has(e.ownerId)) swings++; });
+      w.sim.events.on('hit', (e: B) => { if (e.targetId === p.id && ids.has(e.attackerId) && e.damage > 0) hits++; });
+      w.run(0.2);
+      for (const q of w.phantoms as B[]) alertOn(w, q);
+      for (let k = 0; k < 30 * 60; k++) {
+        p.health.hp = 999;
+        const yaw = (seed % 2 ? 1 : -1) * k * (2 * Math.PI) / (18 * 60) + seed;
+        w.step(scriptedInput(['forward', 'sprint'], [], [], yaw));
+      }
+      got.push(h.toString(16));
+    }
+    console.log(`[429] dodge branch: swings at the marked ground ${swings} · hits ${hits} · traces = main ${got.filter((g, i) => g === MAIN[i]).length}/12`);
+    expect(got).toEqual(MAIN);
+    expect(swings).toBeGreaterThan(0);
+    expect(hits).toBe(0);
   });
 
   it('(2) a sealed 5 × 5 m room, him on a 3 m block: all phase out; he steps down — every held member returns by a marked arrival within 4 s, and they fight him', () => {
