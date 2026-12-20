@@ -49,12 +49,12 @@ function shareCard(): Plugin {
 // with. The dev server and vitest get no assets (an empty map): they build in place as always. RN_NO_PREBUILT=1 skips it.
 function prebuiltLevels(): Plugin {
   const assets: { id: string; fileName: string; json: string }[] = [];
-  let debugBuild = false; // VITE_DEBUG=1 from the shell or a .env file, as the game reads it (debugGate.ts)
+  let debugBuild = false; // as the game decides it (debugGate.ts debugAllowed): a DEV build or VITE_DEBUG=1 (shell or .env)
   return {
     name: 'river-ninja-prebuilt-levels',
     apply: 'build',
     configResolved(config) {
-      debugBuild = config.env.VITE_DEBUG === '1';
+      debugBuild = !!config.env.DEV || config.env.VITE_DEBUG === '1'; // the game's debugAllowed(): DEV or VITE_DEBUG=1
     },
     async config() {
       if (process.env.RN_NO_PREBUILT === '1') return;

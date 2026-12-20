@@ -99,14 +99,14 @@ export function assetHash(url: string): string | null {
   return /-([0-9a-f]{12})\.json(?:$|[?#])/.exec(url)?.[1] ?? null;
 }
 
-/** Throws unless `text` hashes (SHA-1) to the hash in `url`'s name. No Web Crypto (an insecure origin) = no proof = throw,
+/** Throws unless the file's `bytes` hash (SHA-1) to the hash in `url`'s name (bytes, not decoded text: a BOM or any re-encoding fails). No Web Crypto (an insecure origin) = no proof = throw,
  *  so such a page builds the level as before. */
-export async function verifyAsset(url: string, text: string): Promise<void> {
+export async function verifyAsset(url: string, bytes: ArrayBuffer): Promise<void> {
   const want = assetHash(url);
   if (!want) throw new Error('no content hash in the asset name');
   const subtle = (globalThis as { crypto?: Crypto }).crypto?.subtle;
   if (!subtle) throw new Error('no Web Crypto to verify the asset');
-  const digest = new Uint8Array(await subtle.digest('SHA-1', new TextEncoder().encode(text)));
+  const digest = new Uint8Array(await subtle.digest('SHA-1', bytes));
   let hex = '';
   for (let i = 0; i < 6; i++) hex += digest[i].toString(16).padStart(2, '0');
   if (hex !== want) throw new Error(`content hash ${hex} ≠ ${want}`);
@@ -123,7 +123,7 @@ export async function loadLevel(
   q: URLSearchParams,
   build: () => Level,
   assets: Readonly<Record<string, string>>,
-  fetcher: (url: string, signal: AbortSignal) => Promise<{ ok: boolean; status: number; text(): Promise<string> }> = (u, signal) => fetch(u, { signal }),
+  fetcher: (url: string, signal: AbortSignal) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }> = (u, signal) => fetch(u, { signal }),
   deadlineMs = PREBUILT_DEADLINE_MS,
 ): Promise<{ level: Level; source: 'prebuilt' | 'built' }> {
   const url = prebuiltAssetFor(q, assets);
@@ -138,18 +138,18 @@ export async function loadLevel(
       }, deadlineMs);
     });
     try {
-      const text = await Promise.race([
+      const bytes = await Promise.race([
         (async () => {
           const res = await fetcher(url, abort.signal);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.text();
+          return res.arrayBuffer();
         })(),
         late,
       ]);
       // integrity: the file must be byte for byte what the build wrote (its name carries the content hash), so the
       // level is exactly the one this code builds; then the structural check, belt and braces
-      await verifyAsset(url, text);
-      return { level: parsePrebuilt(text), source: 'prebuilt' };
+      await verifyAsset(url, bytes); // the file's bytes as served (after HTTP decompression), before any text decoding
+      return { level: parsePrebuilt(new TextDecoder().decode(bytes)), source: 'prebuilt' };
     } catch (e) {
       console.info(`[level] prebuilt ${url} not used (${e instanceof Error ? e.message : String(e)}); building it instead`);
     } finally {

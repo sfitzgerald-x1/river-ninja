@@ -38,12 +38,12 @@ describe('prebuilt default level', () => {
   it('a bad asset falls back to the build, a good one is used', async () => {
     const level = buildAscent(1);
     const built = { ...level, name: 'built here' };
-    const ok = (text: string) => async () => ({ ok: true, status: 200, text: async () => text });
+    const ok = (text: string) => async () => ({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(text).buffer as ArrayBuffer });
     const goodText = prebuiltJson(level);
     const good = await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(goodText), ok(goodText));
     expect(good.source).toBe('prebuilt');
     expect(good.level.name).toBe(level.name);
-    const missing = await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, async () => ({ ok: false, status: 404, text: async () => '' }));
+    const missing = await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }));
     expect(missing).toEqual({ level: built, source: 'built' });
     const truncated = await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(prebuiltJson(level).slice(0, 1000)), ok(prebuiltJson(level).slice(0, 1000)));
     expect(truncated.source).toBe('built');
@@ -70,6 +70,9 @@ describe('prebuilt default level', () => {
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served('other'), ok(goodText))).source).toBe('built');
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, { ascent: './assets/level.json' }, ok(goodText))).source).toBe('built');
     expect(assetHash('./assets/level-journey-1-44b1d9d8c18d.json')).toBe('44b1d9d8c18d');
+    // a BOM in front of the right text is not the build's file: refused (the hash is over bytes, not decoded text)
+    const bom = async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(goodText)]).buffer as ArrayBuffer });
+    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(goodText), bom)).source).toBe('built');
     const badSolid = JSON.parse(prebuiltJson(level));
     badSolid.level.solids[0] = null;
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(badSolid)), ok(JSON.stringify(badSolid)))).source).toBe('built');
@@ -77,7 +80,7 @@ describe('prebuilt default level', () => {
     const stall = async () => new Promise<never>(() => {});
     const t0 = Date.now();
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, stall, 50)).source).toBe('built');
-    const slowBody = async () => ({ ok: true, status: 200, text: () => new Promise<string>(() => {}) });
+    const slowBody = async () => ({ ok: true, status: 200, arrayBuffer: () => new Promise<ArrayBuffer>(() => {}) });
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, slowBody, 50)).source).toBe('built');
     expect(Date.now() - t0).toBeLessThan(5000);
   }, 60_000);
