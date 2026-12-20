@@ -40,12 +40,14 @@ import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
 import { mountains, rearValley, skydome, mist, surveyFog } from './sky';
+import { clearElevation, wetWash } from './wetWash';
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
   private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
   private readonly sight=new Sight();
   private sky?: T.Mesh;
+  private clouds?: ReturnType<typeof wetWash>;
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private village?: Village;
@@ -99,6 +101,11 @@ export class InkWorldRenderer implements WorldRenderer {
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
     this.renderer=renderer;
     const terrain = new Heightfield(level.terrain);
+    if (new URLSearchParams(globalThis.location?.search).get('clouds') !== '0') {
+      this.clouds = wetWash(terrain, b, field);
+      this.root.add(this.clouds);
+      this.animated.push(this.clouds.material);
+    }
     const plots=paddies(level);
     this.ponds=level.rivers.filter(r=>stillWater(r)&&!plots.has(r)).map(r=>new Pond(r,field,level.rivers,terrain,level.falls));
     if(plots.size) {
@@ -435,6 +442,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
+    if (this.clouds) this.clouds.material.uniforms.aboveActors.value = clearElevation(camera.position, actors);
     this.updateFog?.(camera.position.y, camera.userData.overview);
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
@@ -498,6 +506,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.cover = [];
     this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.vineMeshes = [];
     this.hearth = undefined; this.village=undefined;
+    this.clouds = undefined;
     this.sky = undefined; this.leaves = undefined; this.updateFog = undefined;
     this.restore?.(); this.restore = undefined;
   }

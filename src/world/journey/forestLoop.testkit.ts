@@ -5,7 +5,7 @@ import type { LegStructures } from './types';
 
 export function loopParts(L: Level): { leg4: LegStructures; loop: LegStructures } {
   const leg4 = JOURNEY_PARTS.get(L)!.legs[2];
-  const loop = leg4.late!.find((a) => a.structures.squads.some((s) => s.key === 'F4'))!.structures;
+  const loop = leg4.late!.find((a) => (!!a.structures.checks.palisade || a.structures.squads.some((s) => s.key === 'F4')))!.structures;
   return { leg4, loop };
 }
 
@@ -22,7 +22,7 @@ export function loopRecords(L: Level): {
   cleared: (x: number, z: number) => boolean;
 } {
   const leg4 = JOURNEY_PARTS.get(L)?.legs[2];
-  const loop = leg4?.late?.find((a) => a.structures.squads.some((s) => s.key === 'F4'))?.structures;
+  const loop = leg4?.late?.find((a) => (!!a.structures.checks.palisade || a.structures.squads.some((s) => s.key === 'F4')))?.structures;
   if (!loop) return { decor: () => false, zone: () => false, solid: () => false, cleared: () => false };
   const key = (k: string, x: number, z: number) => `${k}|${x.toFixed(3)}|${z.toFixed(3)}`;
   const decor = new Set(loop.decor.map((d) => key(d.kind, d.pos.x, d.pos.z)));
