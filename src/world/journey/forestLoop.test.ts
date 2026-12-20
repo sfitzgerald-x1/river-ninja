@@ -260,7 +260,7 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
           if (Math.hypot(dx, dz) <= 10) gMax = Math.max(gMax, hf.height(x, z));
         }
       // THE FOREST WALLS' tops (the lead's ruling (a)): standing places within 10 m — from their footprint (each the highest
-      // ground under it + 2.8), and any wall solid actually standing there on the level (once the world coder's lands)
+      // ground under it + FOREST_WALL.h), and any wall solid actually standing there on the level (once the world coder's lands)
       const wTop = (x0: number, x1: number) => {
         let g = -Infinity;
         for (let x = x0; x <= x1 + 1e-9; x += 0.1) for (let z = FOREST_WALL.z0; z <= FOREST_WALL.z1 + 1e-9; z += 0.1) g = Math.max(g, hf.height(x, z));
