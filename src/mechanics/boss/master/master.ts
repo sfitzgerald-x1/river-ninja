@@ -228,6 +228,16 @@ export const MASTER_AI = {
   attackGap: 0.25, // (the floor of the seeded gap; see `gap`)
   rushCooldown: 2.5,
   rushRecoverChained: 0.3, // phase 3: a rush that lands near the player flows into the chain
+  /**
+   * THE RUSH ENDS IN A SLICE (the user: "any rush attacks hold the sword the correct way and end in a slice, rather than
+   * just a rush with the point of the sword"; the Lead's ruling): NO blade while he runs; at his stop (a body, a solid,
+   * or the full distance) he plants for `ticks` ticks and CUTS on tick `contactTick` (k from the stop: the first planted
+   * tick is k = 1) — a wedge of `reach` m, `arcDeg` wide, at blade height. THE HIT = that wedge ∩ (the lane he was to
+   * run — M.rush.distance + 0.7 m, radius RUSH_HALF — ∪ the same wedge at the stop predicted when the run starts: the
+   * first solid along the line, else the full distance). Then `recover` s (today's 0.9 less the planted time, so the
+   * window after contact stays ≈ 0.9 s).
+   */
+  rushCut: { reach: M.chain.range, arcDeg: 120, contactTick: 5, ticks: 12, recover: 0.75 },
   /** THE BLIND MASTER (the Lead's ruling on Phase invisibility — 10 s since the user's ruling of 2026-12-19, was 15 s;
    *  two rings still fit: measured on the moving row at 10 s, his first ring starts 1.1–3.25 s after the player goes
    *  invisible and his second 4.5–6.7 s after, in 20 of 20 seeds): after his first strike at the last known point
@@ -1612,12 +1622,23 @@ export class ShogunMaster implements BossActor {
           this.rushTravelled = 0;
           this.rushStopped = false;
           this.hitOnce = new HitOnce();
+          this.rushCutT = -1;
+          this.rushPassed.clear();
+          this.rushPlan = this.planRush(ctx);
           this.setState('rush');
         }
         return;
       }
       case 'rush':
         if (this.rushLeft <= 1e-9 || this.rushStopped) {
+          // THE SLICE: planted from the stop (k = 1 on the first planted tick), the cut on contactTick, then the end
+          // (SIM time, not ticks: hit-stop and slow motion scale dt) — k = t / FIXED_DT, the cut when k crosses contactTick
+          const RC = MASTER_AI.rushCut;
+          const before = Math.max(0, this.rushCutT);
+          this.rushCutT = this.rushCutT < 0 ? ctx.dt : this.rushCutT + ctx.dt;
+          const tc = RC.contactTick * FIXED_DT - 1e-6;
+          if (before < tc && this.rushCutT >= tc) this.rushCutStrike(ctx);
+          if (this.rushCutT < RC.ticks * FIXED_DT - 1e-6) return;
           if (this.rushPair === 1 && this.stage === 2 && !this.berserk) {
             // (P1) the King's pair: a second rush after a short pause — its own full tell
             this.rushPair = 2;
@@ -1627,7 +1648,7 @@ export class ShogunMaster implements BossActor {
           }
           this.rushPair = 0;
           this.rushChains = this.phase === 3;
-          this.startRecover(this.rushChains ? MASTER_AI.rushRecoverChained : M.rush.recover);
+          this.startRecover(this.rushChains ? MASTER_AI.rushRecoverChained : MASTER_AI.rushCut.recover);
         }
         return;
       case 'levitate': {
@@ -2740,6 +2761,49 @@ export class ShogunMaster implements BossActor {
     const a = this.state === 'rush' && this.rushFrom ? this.rushFrom : this.pos;
     return { a: { ...a }, b: { x: a.x + f.x * M.rush.distance, y: a.y, z: a.z + f.z * M.rush.distance } };
   }
+  /** Seconds since the run stopped (−1 while running; one dt on the first planted tick). */
+  private rushCutT = -1;
+  /** k: the finisher's tick from the stop (−1 while running; 1 on the first planted tick at normal speed). */
+  get rushCutK(): number {
+    return this.rushCutT < 0 ? -1 : Math.floor(this.rushCutT / FIXED_DT + 1e-6);
+  }
+  private rushPlan: { lane: { a: Vec3; b: Vec3 }; stop: Vec3 } | null = null;
+  /** Rolling bodies he ran THROUGH during this rush: its finisher spares them. */
+  private readonly rushPassed = new Set<number>();
+  /** THE SLICE's plan, made as the run starts: the lane he is to run and the stop predicted there (the first solid along
+   *  the line at blade height, else the full distance). */
+  private planRush(ctx: SimContext): { lane: { a: Vec3; b: Vec3 }; stop: Vec3 } {
+    const f = forwardFromYaw(this.rushYaw ?? this.yaw);
+    const c = { x: this.pos.x, y: this.pos.y + BLADE_CHEST, z: this.pos.z };
+    const D = M.rush.distance;
+    const hit = ctx.physics.raycast(c, { x: c.x + f.x * D, y: c.y, z: c.z + f.z * D });
+    const run = hit ? Math.max(0, hit.t * D - (MR + 0.05)) : D;
+    return {
+      lane: { a: c, b: { x: c.x + f.x * (D + 0.7), y: c.y, z: c.z + f.z * (D + 0.7) } },
+      stop: { x: this.pos.x + f.x * run, y: this.pos.y, z: this.pos.z + f.z * run },
+    };
+  }
+  /** The finisher's wedge from `at` along the run's heading (blade height, his sword's reach). */
+  rushCutWedge(at: Vec3 = this.pos): Wedge {
+    const RC = MASTER_AI.rushCut;
+    const c = { x: at.x, y: at.y + BLADE_CHEST, z: at.z };
+    return { ...facingWedge(c, this.rushYaw ?? this.yaw, RC.reach, RC.arcDeg, 0), yMin: at.y, yMax: at.y + BLADE_H };
+  }
+  /** THE SLICE's cut: the wedge at his ACTUAL stop ∩ (the lane ∪ the wedge at the predicted stop). */
+  private rushCutStrike(ctx: SimContext): void {
+    const w = this.rushCutWedge();
+    ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 20), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
+    const plan = this.rushPlan;
+    const hostile = hostileTo(this.faction);
+    const lane = new Set(plan ? targetsInCapsule(ctx, plan.lane.a, plan.lane.b, RUSH_HALF, hostile).map((t) => t.id) : []);
+    const predicted = new Set(plan ? targetsInWedge(ctx, this.rushCutWedge(plan.stop), hostile).map((t) => t.id) : []);
+    for (const t of targetsInWedge(ctx, w, hostile)) {
+      if (!lane.has(t.id) && !predicted.has(t.id)) continue;
+      if (this.rushPassed.has(t.id)) continue;
+      if (!this.hitOnce.first(t.id)) continue;
+      this.deal(ctx, t, M.rush.damage, 'enemyRush', 9);
+    }
+  }
   private rushStep(ctx: SimContext): void {
     const dt = ctx.dt;
     const h = Math.min(dt, this.rushLeft);
@@ -2775,12 +2839,14 @@ export class ShogunMaster implements BossActor {
       }
     }
     if (this.rushTravelled >= M.rush.distance - 1e-6) this.rushLeft = 0;
-    const a = { x: start.x, y: start.y + BLADE_CHEST, z: start.z };
+    // THE SLICE: no blade while he runs (the cut comes at the stop: rushCutStrike). (The Lead's ruling B) a body that the
+    // OLD point-first rush's capsule (from where he set off to 0.7 m ahead of him, RUSH_HALF) touches this tick WHILE IT
+    // ROLLS is spared by this rush's finisher — exactly what the old rush did (its one hit spent on the i-frames): a roll
+    // timed for today's rush still beats the whole attack, in the open and cornered
+    const from = this.rushFrom ?? start;
+    const a = { x: from.x, y: from.y + BLADE_CHEST, z: from.z };
     const b = { x: this.pos.x + f.x * 0.7, y: this.pos.y + BLADE_CHEST, z: this.pos.z + f.z * 0.7 };
-    for (const t of targetsInCapsule(ctx, a, b, RUSH_HALF, hostileTo(this.faction), { origin: { x: this.pos.x, y: this.pos.y + BLADE_CHEST, z: this.pos.z } })) {
-      if (!this.hitOnce.first(t.id)) continue;
-      this.deal(ctx, t, M.rush.damage, 'enemyRush', 9);
-    }
+    for (const t of targetsInCapsule(ctx, a, b, RUSH_HALF, hostileTo(this.faction))) if (passesThroughBodies(t)) this.rushPassed.add(t.id);
     this.vel.x = 0;
     this.vel.z = 0;
   }
@@ -3713,6 +3779,8 @@ export class ShogunMaster implements BossActor {
       case 'rushWindup':
         return clamp(t / M.rush.telegraph, 0, 1);
       case 'rush':
+        // the finisher: k / ticks from the stop (contact at contactTick / ticks); the run: its own time
+        if (this.rushCutT >= 0) return clamp(this.rushCutT / (MASTER_AI.rushCut.ticks * FIXED_DT), 0, 1);
         return clamp(1 - this.rushLeft / M.rush.time, 0, 1);
       case 'levitate':
         return clamp(t / M.fire.charge, 0, 1);
@@ -3759,7 +3827,8 @@ export class ShogunMaster implements BossActor {
       case 'footRecover':
         return 'idle';
       case 'rush':
-        return 'rush';
+        // the finisher publishes the existing cut animation (Characters' choice): 'sweep'
+        return this.rushCutT >= 0 ? 'sweep' : 'rush';
       case 'levitate':
       case 'descend':
         return 'levitate';
