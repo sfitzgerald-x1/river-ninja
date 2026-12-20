@@ -327,8 +327,8 @@ export interface EnemySpawn {
     radius: number;
     /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
      *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
-     *  by their own portal sequences, each arrival and strike with its normal tell. The pursuit's FIRST arrival may be
-     *  placed ahead of a moving player along `pursuePath`; every later arrival uses the ordinary search around him.
+     *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
+     *  player may be placed ahead of him along `pursuePath`; otherwise they use the ordinary search around him.
      *  ENDS: judged once per sim step, after the player's update and before any member of the group acts that step, so
      *  an end takes precedence over a strike due on the same step. The first of:
      *   (a) SHELTER: the player's bounds' centre is inside the XZ footprint of any fort's `sealInside ?? courtyard`
@@ -365,8 +365,8 @@ export interface EnemySpawn {
      *  pursues, with or without a holder: it behaves exactly as an ambush without `pursue` woken the same way.
      *  Absent / false = today's leashed ambush. */
     pursue?: boolean;
-    /** The `LevelPath.id` a pursuit follows: its `points` bound the corridor (c), place the pursuit's first arrival
-     *  ahead of a moving player along the path's bends, and give the members' waiting point while no appear point
+    /** The `LevelPath.id` a pursuit follows: its `points` bound the corridor (c), place a pursuit's arrivals ahead of
+     *  a fast-moving player along the path's bends, and give the members' waiting point while no appear point
      *  exists (d). VALID only if every ambush-marked spawn of the `groupId` sets `pursue: true` and names the same id,
      *  and that id resolves to exactly one `Level.paths` entry. Pursuit validation reports any violation, and at run
      *  time a violation makes the WHOLE group a leashed ambush. Ignored when no member of the group sets `pursue`. */
