@@ -94,6 +94,25 @@ it('centres both washes through the palace lintel, without straightening the nex
   map.dispose();
 });
 
+it('keeps the palace floor wash centred through the front doors before turning toward the fight',()=>{
+  const approach={...earth,id:'court-approach',width:2.6,points:[p(-4,-8),p(-4,2)]};
+  const floor={...earth,id:'A2-floor',width:3,points:[p(-4,1),p(-2,11),p(1,21)]};
+  const lintel:Solid={tag:'gatehouse-lintel',material:'stone',id:32,box:box3(-6,4,1.6,-2,12,2.5)};
+  const map=new WalkingPaths([floor,approach],[lintel]).texture(terrain)!;
+  const {width,height,data}=map.image;
+  for(const z of [1.5,2,2.5,11]) {
+    const row=Math.floor((z+10)*height/44);
+    let mass=0,moment=0;
+    for(let i=0;i<width;i++) {
+      const ink=data![2*(row*width+i)];
+      mass+=ink;moment+=ink*((i+.5)*38/width-18);
+    }
+    expect(moment/mass).toBeCloseTo(z===11?-2:-4,1);
+  }
+  expect(floor.points[1]).toEqual(p(-2,11));
+  map.dispose();
+});
+
 it('meets built ends without painting over decks, ignores degenerate input and gives main routes priority',()=>{
   const stairs:LevelPath={...earth,surface:'stairs',points:[p(3,16),p(3,20)]};
   const boards:LevelPath={...earth,surface:'boards',points:[p(3,20),p(3,30)]};
