@@ -62,6 +62,10 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
   });
   it.runIf(ENV.MEASURE === '1' && !!ENV.SET)('set: one bot, one frame, a seed range', { timeout: 14_400_000 }, () => {
     if (ENV.HP) TUNE.hp = Number(ENV.HP);
+    // EMPRESS-FAIR R3 / R4 levers (bench switches)
+    if (ENV.WINDOW) TUNE.punishWindow = Number(ENV.WINDOW);
+    if (ENV.AWC) TUNE.afterWindowCd = Number(ENV.AWC);
+    if (ENV.SEQ) TUNE.seqChance = Number(ENV.SEQ);
     const [a, b] = ENV.SET!.split('-').map(Number);
     const bot = ENV.BOT ?? 'decent';
     const rs: FightResult[] = [];
@@ -102,7 +106,7 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
       if (ENV.PERSEED) console.log(`SEED ${s}: ${r.won ? 'won' : r.died ? 'died' : 'ran out'} at ${r.t.toFixed(3)} s · her hp ${r.empressHp} · pips lost ${r.pipsLost} · killed by ${r.killedBy || '-'}`);
     }
     const timeouts = rs.filter((r) => !r.won && !r.died).length;
-    console.log(line(`SET hp ${TUNE.hp} ${ENV.READ === '1' ? 'bot reads the meteor' : "today's bot"} ${ENV.WHERE} lseed ${ENV.LSEED ?? 1} ${bot} seeds ${a}–${b} (timeouts ${timeouts}; fights with a meteor ${climbed}; fights where she sensed him unseen ${sensedFights}; fights where she stood still, lost, > 10 s ${lostStillOver10}, longest ${lostStillMaxAll.toFixed(1)} s; fights with a sensed ring ${ringFights}, sensed rings ${ringsCast}, of them hit ${ringHits})`, rs));
+    console.log(line(`SET hp ${TUNE.hp} window ${TUNE.punishWindow} awc ${TUNE.afterWindowCd} seq ${TUNE.seqChance} ${ENV.READ === '1' ? 'bot reads the meteor' : "today's bot"} ${ENV.WHERE} lseed ${ENV.LSEED ?? 1} ${bot} seeds ${a}–${b} (timeouts ${timeouts}; fights with a meteor ${climbed}; fights where she sensed him unseen ${sensedFights}; fights where she stood still, lost, > 10 s ${lostStillOver10}, longest ${lostStillMaxAll.toFixed(1)} s; fights with a sensed ring ${ringFights}, sensed rings ${ringsCast}, of them hit ${ringHits})`, rs));
   });
   it.runIf(ENV.MEASURE === '1' && !ENV.SET)('rows: real arena against the bench court, seeds 1–40', { timeout: 14_400_000 }, () => {
     if (ENV.HP) TUNE.hp = Number(ENV.HP); // (her health under test: 330 is the READY pick)

@@ -120,6 +120,9 @@ export const TUNE = {
   punishWindow: 1.4,
   /** R4 (a): her cast cooldown left when a punish window ends is at most this (bench lever; Infinity = unchanged) */
   afterWindowCd: Infinity as number,
+  /** R4 (b): in phase one, the chance a cast is a LINE then a RING back to back (both tells honest: the ring's windup starts
+   *  in her cast pose after the line, as the line lights). Bench lever; 0 = off. */
+  seqChance: 0 as number,
 };
 const TUNE0 = { ...TUNE };
 
@@ -2187,6 +2190,7 @@ export class EmpressActor implements BossActor {
       const patterns: Pattern[] = [];
       // an unreachable player is answered with the fan (it has the range; a line / ring needs him in her court)
       for (let i = 0; i < n; i++) patterns.push(answering ? 'fan' : this.pickPattern());
+      if (n === 1 && !answering && TUNE.seqChance > 0 && this.rng.next() < TUNE.seqChance) patterns.splice(0, 1, 'line', 'ring');
       if (this.startCast(ctx, patterns, P)) return;
     }
     if (answering) return; // she holds her ground and answers at range (no walking at a barrier)
