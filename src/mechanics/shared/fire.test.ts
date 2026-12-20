@@ -374,3 +374,54 @@ describe('strokes: pierce / launch helpers and the numbers the design leans on',
     expect(8 + 8 + STROKES.launcher.poise).toBeGreaterThanOrEqual(HEAVY.poise);
   });
 });
+
+describe('fire field: the optional per-patch grace and low fire (hurtHeight) — absent, every patch behaves as before', () => {
+  const patchAt = (w: ReturnType<typeof world>, p: StubPlayer, extra: { grace?: number; hurtHeight?: number }) =>
+    w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: { ...p.pos }, radius: 1.5, duration: 5, hitKind: 'enemyFire', ...extra });
+  const firstTick = (extra: { grace?: number; hurtHeight?: number }, lift = 0): number => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 5) });
+    w.sim.add(p);
+    w.run(0.1);
+    const ground = p.pos.y;
+    patchAt(w, p, extra);
+    const t0 = w.sim.time;
+    let at = -1;
+    w.sim.events.on('hit', (e) => {
+      if (at < 0 && e.targetId === p.id) at = w.sim.time - t0;
+    });
+    for (let i = 0; i < 120 && at < 0; i++) {
+      if (lift) Object.assign(p.pos, { y: ground + lift });
+      w.sim.step(emptyInput(), FIXED_DT);
+      if (lift) Object.assign(p.pos, { y: ground + lift });
+      w.fire.update(w.ctx());
+    }
+    return at;
+  };
+  it('grace absent: the first tick after FIRE.graceFirst; grace 0.5: after 0.5 s; the fireZone event and the view carry dangerStart only when set', () => {
+    const a = firstTick({});
+    const b = firstTick({ grace: 0.5 });
+    expect(a).toBeGreaterThanOrEqual(FIRE.graceFirst - 1e-6);
+    expect(a).toBeLessThan(FIRE.graceFirst + 0.04);
+    expect(b).toBeGreaterThanOrEqual(0.5 - 1e-6);
+    expect(b).toBeLessThan(0.54);
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 5) });
+    w.sim.add(p);
+    const evs: GameEvents['fireZone'][] = [];
+    w.sim.events.on('fireZone', (e) => evs.push(e));
+    patchAt(w, p, {});
+    patchAt(w, p, { grace: 0.5, hurtHeight: 0.6 });
+    expect('dangerStart' in evs[0] || 'hurtHeight' in evs[0]).toBe(false);
+    expect(evs[1].dangerStart).toBe(0.5);
+    expect(evs[1].hurtHeight).toBe(0.6);
+    const v = w.fire.views();
+    expect('dangerStart' in v[0] || 'hurtHeight' in v[0]).toBe(false);
+    expect(v[1].hurtHeight).toBe(0.6);
+  });
+  it('hurtHeight absent: feet 1.0 m over the patch still burn (the FIRE.height slab); hurtHeight 0.6: feet 0.5 m over burn, 1.0 m over do not', () => {
+    expect(firstTick({}, 1.0)).toBeGreaterThanOrEqual(0);
+    expect(firstTick({ hurtHeight: 0.6 }, 0.5)).toBeGreaterThanOrEqual(0);
+    expect(firstTick({ hurtHeight: 0.6 }, 1.0)).toBe(-1);
+  });
+});
