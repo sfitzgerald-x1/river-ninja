@@ -11,7 +11,7 @@ import { buildJourney } from '../ascent/journey';
 import { loopParts } from './forestLoop.testkit';
 import { bodySurvey } from '../bodySurvey';
 import { chainArc, chainOf } from '../shrines';
-import { dropWithin, FOREST_LOOP, LOOP_LINE } from './forestLoop';
+import { dropWithin, FOREST_LOOP, FOREST_WALL, LOOP_LINE } from './forestLoop';
 import { LEG4_LOOP_SHELF, LEG4_ROAD } from '../relief.draft';
 import { FOREST_LOOP_ON } from '../relief';
 import { FOREST_PURSUIT_PATH, LEG4 } from './leg4';
@@ -36,33 +36,33 @@ const SEEDS = longForm() ? [1, 2, 3] : [1];
  *    and the ford is the way back; the enemies coder's fighter there, 20 runs at the 4-pip start: 0 deaths, a median 1 pip
  *    lost (worst 2), cleared in 5 s. */
 type Pins = Record<number, [number, number]>;
-const EXEMPT: Record<number, { key: string; trigger: { at: [number, number]; radius: number; pins: Pins }; hides: Record<number, { pos: [number, number]; pins: Pins }> }> = {
-  260: { key: 'F1', trigger: { at: [-10.917, 573.042], radius: 4, pins: { 1: [3.13, 2.64], 2: [3.42, 2.71], 3: [3.81, 2.68] } }, hides: {
-    2200: { pos: [-5.879, 582.332], pins: { 1: [0.26, 0.26], 2: [0.29, 0.29], 3: [0.41, 0.41] } },
-    2201: { pos: [-18.413, 565.472], pins: { 1: [1.48, 0.87], 2: [1.61, 0.91], 3: [2.11, 1.05] } },
-    2202: { pos: [-5.142, 585.478], pins: { 1: [0.3, 0.12], 2: [0.87, 0.84], 3: [1.18, 1.14] } },
+const EXEMPT: Record<number, { key: string; trigger: { at: [number, number]; y: number; radius: number; pins: Pins }; hides: Record<number, { pos: [number, number]; ys: Record<number, number>; pins: Pins }> }> = {
+  260: { key: 'F1', trigger: { at: [-10.917, 573.042], y: 67.742, radius: 4, pins: { 1: [3.13, 2.64], 2: [3.42, 2.71], 3: [3.81, 2.68] } }, hides: {
+    2200: { pos: [-5.879, 582.332], ys: { 1: 67.074, 2: 66.401, 3: 66.203 }, pins: { 1: [0.26, 0.26], 2: [0.29, 0.29], 3: [0.41, 0.41] } },
+    2201: { pos: [-18.413, 565.472], ys: { 1: 65.962, 2: 65.96, 3: 66.073 }, pins: { 1: [1.48, 0.87], 2: [1.61, 0.91], 3: [2.11, 1.05] } },
+    2202: { pos: [-5.142, 585.478], ys: { 1: 67.116, 2: 66.988, 3: 66.975 }, pins: { 1: [0.3, 0.12], 2: [0.87, 0.84], 3: [1.18, 1.14] } },
   } },
-  261: { key: 'F2', trigger: { at: [11.585, 605.689], radius: 4, pins: { 1: [0.95, 0.28], 2: [1.13, 0.41], 3: [1.03, 0.36] } }, hides: {
-    2203: { pos: [16.987, 615.265], pins: { 1: [2.03, 1.09], 2: [1.97, 1.02], 3: [1.94, 1.0] } },
-    2204: { pos: [18.069, 618.127], pins: { 1: [1.72, 1.52], 2: [1.54, 1.33], 3: [1.63, 1.45] } },
-    2205: { pos: [19.15, 620.989], pins: { 1: [1.44, 0.55], 2: [1.32, 0.54], 3: [1.25, 0.55] } },
+  261: { key: 'F2', trigger: { at: [11.585, 605.689], y: 66.922, radius: 4, pins: { 1: [0.95, 0.28], 2: [1.13, 0.41], 3: [1.03, 0.36] } }, hides: {
+    2203: { pos: [16.987, 615.265], ys: { 1: 66.399, 2: 66.331, 3: 66.308 }, pins: { 1: [2.03, 1.09], 2: [1.97, 1.02], 3: [1.94, 1.0] } },
+    2204: { pos: [18.069, 618.127], ys: { 1: 65.979, 2: 65.783, 3: 65.911 }, pins: { 1: [1.72, 1.52], 2: [1.54, 1.33], 3: [1.63, 1.45] } },
+    2205: { pos: [19.15, 620.989], ys: { 1: 64.923, 2: 64.918, 3: 64.923 }, pins: { 1: [1.44, 0.55], 2: [1.32, 0.54], 3: [1.25, 0.55] } },
   } },
-  15: { key: 'leg 1 group 15', trigger: { at: [60.836, -345.867], radius: 9, pins: { 1: [2.04, 1.83], 2: [2.04, 1.83], 3: [2.04, 1.83] } }, hides: {
-    101: { pos: [65.97, -349.351], pins: { 1: [0.37, 0.11], 2: [0.35, 0.09], 3: [0.36, 0.1] } },
-    102: { pos: [67.012, -346.545], pins: { 1: [0.12, 0.08], 2: [0.1, 0.06], 3: [0.11, 0.07] } },
+  15: { key: 'leg 1 group 15', trigger: { at: [60.836, -345.867], y: 3.092, radius: 9, pins: { 1: [2.04, 1.83], 2: [2.04, 1.83], 3: [2.04, 1.83] } }, hides: {
+    101: { pos: [65.97, -349.351], ys: { 1: 3.197, 2: 3.177, 3: 3.187 }, pins: { 1: [0.37, 0.11], 2: [0.35, 0.09], 3: [0.36, 0.1] } },
+    102: { pos: [67.012, -346.545], ys: { 1: 3.19, 2: 3.17, 3: 3.18 }, pins: { 1: [0.12, 0.08], 2: [0.1, 0.06], 3: [0.11, 0.07] } },
   } },
-  232: { key: 'leg 3 group 232', trigger: { at: [36.0, 414.0], radius: 3, pins: { 1: [3.69, 3.6], 2: [3.69, 3.6], 3: [3.69, 3.6] } }, hides: {
-    2105: { pos: [40.0, 430.5], pins: { 1: [1.9, 0.03], 2: [1.9, 0.02], 3: [1.9, 0.02] } },
-    2106: { pos: [48.0, 430.5], pins: { 1: [2.32, 0.05], 2: [2.32, 0.02], 3: [2.32, 0.03] } },
+  232: { key: 'leg 3 group 232', trigger: { at: [36.0, 414.0], y: 47.8, radius: 3, pins: { 1: [3.69, 3.6], 2: [3.69, 3.6], 3: [3.69, 3.6] } }, hides: {
+    2105: { pos: [40.0, 430.5], ys: { 1: 50.99, 2: 50.992, 3: 50.993 }, pins: { 1: [1.9, 0.03], 2: [1.9, 0.02], 3: [1.9, 0.02] } },
+    2106: { pos: [48.0, 430.5], ys: { 1: 50.987, 2: 50.993, 3: 50.991 }, pins: { 1: [2.32, 0.05], 2: [2.32, 0.02], 3: [2.32, 0.03] } },
   } },
-  300: { key: 'leg 1 group 300', trigger: { at: [59.5, -385.8], radius: 3, pins: { 1: [4.3, 4.03], 2: [4.3, 4.03], 3: [4.3, 4.03] } }, hides: {
-    2300: { pos: [52.0, -378.0], pins: { 1: [1.18, 0.63], 2: [1.16, 0.61], 3: [1.17, 0.62] } },
-    2301: { pos: [54.0, -376.0], pins: { 1: [1.71, 0.57], 2: [1.71, 0.57], 3: [1.71, 0.57] } },
+  300: { key: 'leg 1 group 300', trigger: { at: [59.5, -385.8], y: 4.918, radius: 3, pins: { 1: [4.3, 4.03], 2: [4.3, 4.03], 3: [4.3, 4.03] } }, hides: {
+    2300: { pos: [52.0, -378.0], ys: { 1: 3.982, 2: 3.963, 3: 3.976 }, pins: { 1: [1.18, 0.63], 2: [1.16, 0.61], 3: [1.17, 0.62] } },
+    2301: { pos: [54.0, -376.0], ys: { 1: 3.657, 2: 3.657, 3: 3.657 }, pins: { 1: [1.71, 0.57], 2: [1.71, 0.57], 3: [1.71, 0.57] } },
   } },
 };
 /** THE NO-DROP RULE over every ambush on a level (by its marker, grouped by group): the problems, and a log line per group.
  *  THE RULE MEANS GROUND (the lead's ruling (b)): standable ground lower than the fight ground that a body reaches by a walk, a
- *  knock or a fall, with no climb. A wall top someone climbed onto is not a drop (so the measure reads the heightfield). 
+ *  knock or a fall, with no climb. A wall top someone climbed onto is not a drop (so the measure reads the heightfield).
  *  An ordinary group: EVERY distinct trigger its members carry and every hide ≤ the rule's depth, by `dropWithin` AND by an
  *  independent sweep (its own 0.1 m grid half a cell off dropWithin's, the heightfield's slopeDeg vs the walk limit). A waived
  *  group (EXEMPT): every member an approved spawn id, on its approved spot (≤ 0.05 m), carrying the ONE approved trigger
@@ -88,30 +88,42 @@ function noDropProblems(L: Level, seed: number): { problems: string[]; lines: st
   for (const e of L.spawns.enemies) if (e.ambush) groups.set(e.groupId, [...(groups.get(e.groupId) ?? []), e]);
   const problems: string[] = [];
   const lines: string[] = [];
-  for (const [g, members] of [...groups].sort((p, q) => p[0] - q[0])) {
+  for (const [g, all] of [...groups].sort((p, q) => p[0] - q[0])) {
+    // (Sol's round 4: a NaN passes every `>` comparison — a coordinate that is not finite is a problem, never sampled; and
+    // every pin below FAILS unless its distance is ≤ the tolerance)
+    const finite = (m: (typeof all)[number]) => [m.pos.x, m.pos.y, m.pos.z, m.ambush!.at.x, m.ambush!.at.y, m.ambush!.at.z, m.ambush!.radius].every(Number.isFinite);
+    for (const m of all) if (!finite(m)) problems.push(`group ${g}: member ${m.id} has a coordinate that is not finite (hide (${m.pos.x}, ${m.pos.y}, ${m.pos.z}), trigger (${m.ambush!.at.x}, ${m.ambush!.at.y}, ${m.ambush!.at.z}) r ${m.ambush!.radius})`);
+    const members = all.filter(finite);
+    if (!members.length) continue;
     const ex = EXEMPT[g];
     const triggers = [...new Map(members.map((m) => [`${m.ambush!.at.x.toFixed(3)},${m.ambush!.at.z.toFixed(3)},${m.ambush!.radius}`, m.ambush!])).values()];
     if (ex) {
       const T = ex.trigger;
       const tp = T.pins[seed];
       if (!tp) problems.push(`group ${g} (${ex.key}): no pins for seed ${seed}`);
+      const seen = new Map<number, number>();
       for (const m of members) {
         const a = m.ambush!;
-        if (Math.hypot(a.at.x - T.at[0], a.at.z - T.at[1]) > 0.05 || a.radius !== T.radius)
-          problems.push(`group ${g} (${ex.key}): member ${m.id} carries trigger (${a.at.x.toFixed(2)}, ${a.at.z.toFixed(2)}) r ${a.radius}, not the approved (${T.at[0]}, ${T.at[1]}) r ${T.radius}`);
+        seen.set(m.id, (seen.get(m.id) ?? 0) + 1);
+        // the trigger it CARRIES: the approved spot, height and radius (≤ 0.05 m), AND measured where it actually is (Sol's
+        // round 3: a trigger moved within the tolerance is still measured at its own coordinates, against the pinned caps)
+        if (!(Math.hypot(a.at.x - T.at[0], a.at.z - T.at[1]) <= 0.05) || !(Math.abs(a.at.y - T.y) <= 0.05) || a.radius !== T.radius)
+          problems.push(`group ${g} (${ex.key}): member ${m.id} carries trigger (${a.at.x.toFixed(3)}, ${a.at.y.toFixed(3)}, ${a.at.z.toFixed(3)}) r ${a.radius}, not the approved (${T.at[0]}, ${T.y}, ${T.at[1]}) r ${T.radius}`);
+        if (tp) {
+          const t10 = drop(a.at.x, a.at.z, a.radius, reach), t5 = drop(a.at.x, a.at.z, a.radius, 5);
+          if (t10 > tp[0] + 0.01 || t5 > tp[1] + 0.01) problems.push(`group ${g} (${ex.key}): member ${m.id}'s trigger drops ${t10.toFixed(3)} / ${t5.toFixed(3)} m where it is, over the pins ${tp[0]} / ${tp[1]}`);
+        }
         const H = ex.hides[m.id];
         if (!H) { problems.push(`group ${g} (${ex.key}): member ${m.id} is not an approved hide (approved: ${Object.keys(ex.hides).join(', ')})`); continue; }
-        if (Math.hypot(m.pos.x - H.pos[0], m.pos.z - H.pos[1]) > 0.05) problems.push(`group ${g} (${ex.key}): hide ${m.id} at (${m.pos.x.toFixed(2)}, ${m.pos.z.toFixed(2)}), off its approved (${H.pos[0]}, ${H.pos[1]})`);
+        const hy = H.ys[seed];
+        if (hy === undefined || !(Math.hypot(m.pos.x - H.pos[0], m.pos.z - H.pos[1]) <= 0.05) || !(Math.abs(m.pos.y - hy) <= 0.05))
+          problems.push(`group ${g} (${ex.key}): hide ${m.id} at (${m.pos.x.toFixed(3)}, ${m.pos.y.toFixed(3)}, ${m.pos.z.toFixed(3)}), off its approved (${H.pos[0]}, ${hy}, ${H.pos[1]})`);
         const hp = H.pins[seed];
         const d10 = drop(m.pos.x, m.pos.z, 0, reach), d5 = drop(m.pos.x, m.pos.z, 0, 5);
         if (!hp) problems.push(`group ${g} (${ex.key}): hide ${m.id} has no pins for seed ${seed}`);
         else if (d10 > Math.max(depth, hp[0]) + 0.01 || d5 > Math.max(depth, hp[1]) + 0.01) problems.push(`group ${g} (${ex.key}): hide ${m.id} drops ${d10.toFixed(3)} / ${d5.toFixed(3)} m, over its pins ${hp[0]} / ${hp[1]}`);
       }
-      // (the approved trigger itself, within its pins — checked at the approved spot, whatever the members carry)
-      if (tp) {
-        const t10 = drop(T.at[0], T.at[1], T.radius, reach), t5 = drop(T.at[0], T.at[1], T.radius, 5);
-        if (t10 > tp[0] + 0.01 || t5 > tp[1] + 0.01) problems.push(`group ${g} (${ex.key}): its trigger drops ${t10.toFixed(3)} / ${t5.toFixed(3)} m, over its pins ${tp[0]} / ${tp[1]}`);
-      }
+      for (const [id, n] of seen) if (n > 1) problems.push(`group ${g} (${ex.key}): hide ${id} appears ${n} times`);
       lines.push(`group ${g} (${ex.key}, exempt) [${members.map((m) => m.id).join(', ')}]: ${triggers.length} trigger(s)`);
       continue;
     }
@@ -233,7 +245,7 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
       console.log(`FOREST LOOP seed ${seed} drops (≤ ${depth} m within ${reach} m; every ambush by its marker):\n  ${lines.join('\n  ')}`);
     });
 
-    it(`seed ${seed}: the palisade — 3 solids across the old road's connector, its top out of reach (the highest ground within 10 m + ${KIT_LIP} + 1.5), ≥ 1.5 m off the loop road, no 0.5–1.4 m gap to another solid`, () => {
+    it(`seed ${seed}: the palisade — 3 solids across the old road's connector, its top out of reach (the highest standing place within 10 m — the ground and the forest walls' tops — + ${KIT_LIP} + 1.5), ≥ 1.5 m off the loop road, no 0.5–1.4 m gap to another solid`, () => {
       const P = loop.checks.palisade!;
       const pal = L.solids.filter((s) => s.tag === 'forest-palisade');
       expect(pal).toHaveLength(3);
@@ -247,13 +259,23 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
           const dz = Math.max(P.box.min.z - z, 0, z - P.box.max.z);
           if (Math.hypot(dx, dz) <= 10) gMax = Math.max(gMax, hf.height(x, z));
         }
-      expect(P.top).toBeGreaterThanOrEqual(gMax + KIT_LIP + 1.5 - 0.01);
+      // THE FOREST WALLS' tops (the lead's ruling (a)): standing places within 10 m — from their footprint (each the highest
+      // ground under it + 2.8), and any wall solid actually standing there on the level (once the world coder's lands)
+      const wTop = (x0: number, x1: number) => {
+        let g = -Infinity;
+        for (let x = x0; x <= x1 + 1e-9; x += 0.1) for (let z = FOREST_WALL.z0; z <= FOREST_WALL.z1 + 1e-9; z += 0.1) g = Math.max(g, hf.height(x, z));
+        return g + FOREST_WALL.h;
+      };
+      const footprint = [wTop(FOREST_WALL.x0, P.box.min.x), wTop(P.box.max.x, FOREST_WALL.x1)];
+      const built = L.solids.filter((s) => !pal.includes(s) && s.box.max.z > FOREST_WALL.z0 - 0.05 && s.box.min.z < FOREST_WALL.z1 + 0.05 && s.box.max.x > FOREST_WALL.x0 && s.box.min.x < FOREST_WALL.x1).map((s) => s.box.max.y);
+      const stand = Math.max(gMax, ...footprint, ...built);
+      expect(P.top).toBeGreaterThanOrEqual(stand + KIT_LIP + 1.5 - 0.01);
       for (const s of pal)
         for (let x = s.box.min.x; x <= s.box.max.x + 1e-9; x += 0.25)
           for (const z of [s.box.min.z, s.box.max.z]) expect(chainArc(ch, x, z).d - FOREST_LOOP.half).toBeGreaterThanOrEqual(1.5 - 1e-6);
       const near = L.solids.filter((s) => !pal.includes(s) && s.box.max.y - s.box.min.y > 1.2 && gap(s, P.box) < 1.4);
       for (const s of near) expect(gap(s, P.box) < 0.5).toBe(true);
-      console.log(`FOREST LOOP seed ${seed}: palisade x ${P.box.min.x}…${P.box.max.x} z ${P.box.min.z.toFixed(2)}…${P.box.max.z.toFixed(2)} top ${P.top} (ground within 10 m ≤ ${gMax.toFixed(2)}: slack ${(P.top - gMax - KIT_LIP).toFixed(2)} m); ids ${pal.map((s) => s.id).join(',')}; solids within 1.4 m: ${near.map((s) => `${s.id} ${s.tag}`).join(', ') || 'none'}`);
+      console.log(`FOREST LOOP seed ${seed}: palisade x ${P.box.min.x}…${P.box.max.x} z ${P.box.min.z.toFixed(2)}…${P.box.max.z.toFixed(2)} top ${P.top} (ground within 10 m ≤ ${gMax.toFixed(2)}; the forest walls' tops ${footprint.map((t) => t.toFixed(2)).join(' / ')}${built.length ? `, built ${built.map((t) => t.toFixed(2)).join(' / ')}` : ''}: slack ${(P.top - stand - KIT_LIP).toFixed(2)} m); ids ${pal.map((s) => s.id).join(',')}; solids within 1.4 m: ${near.map((s) => `${s.id} ${s.tag}`).join(', ') || 'none'}`);
     });
 
     it(`seed ${seed}: a real body is never stuck round the palisade and on the bench's shelf${longForm() ? ', and along the whole loop' : ''}`, { timeout: 600000 }, () => {
@@ -322,6 +344,46 @@ describe('the no-drop rule\'s waivers cannot be borrowed (Sol\'s round 2 on #416
     expect(P1.some((p) => /member 2106 carries trigger/.test(p))).toBe(true);
     const P2 = noDropProblems(swap((e) => (e.id === 2105 ? { ...e, pos: { ...e.pos, x: e.pos.x - 3 } } : e)), 1).problems;
     expect(P2.some((p) => /hide 2105 at .* off its approved/.test(p))).toBe(true);
+  });
+  it('seed 1: SOL\'s ROUND 3 — a waived trigger moved 4.9 cm (inside the tolerance) is measured where it is: over its pin, caught', () => {
+    const P = noDropProblems(swap((e) => (e.id === 2202 ? { ...e, ambush: { ...e.ambush!, at: { ...e.ambush!.at, x: -10.907653, z: 572.99399 } } } : e)), 1).problems;
+    console.log(`FOREST LOOP round 3, probe 1: ${P.join(' | ')}`);
+    expect(P.some((p) => /member 2202's trigger drops/.test(p))).toBe(true);
+  });
+  it('seed 1: SOL\'s ROUND 3 — a waived trigger lowered 6 m (only its y changed) is caught', () => {
+    const P = noDropProblems(swap((e) => (e.id === 2106 ? { ...e, ambush: { ...e.ambush!, at: { ...e.ambush!.at, y: 41.8 } } } : e)), 1).problems;
+    expect(P.some((p) => /member 2106 carries trigger/.test(p))).toBe(true);
+  });
+  it('seed 1: SOL\'s ROUND 4 — a waived trigger\'s y, or a waived hide\'s y, set to NaN is caught', () => {
+    const P1 = noDropProblems(swap((e) => (e.id === 2300 || e.id === 2301 ? { ...e, ambush: { ...e.ambush!, at: { ...e.ambush!.at, y: Number.NaN } } } : e)), 1).problems;
+    expect(P1.some((p) => /member 2300 has a coordinate that is not finite/.test(p))).toBe(true);
+    expect(P1.some((p) => /member 2301 has a coordinate that is not finite/.test(p))).toBe(true);
+    const P2 = noDropProblems(swap((e) => (e.id === 2301 ? { ...e, pos: { ...e.pos, y: Number.NaN } } : e)), 1).problems;
+    expect(P2.some((p) => /member 2301 has a coordinate that is not finite/.test(p))).toBe(true);
+    // (and an ordinary group's NaN too — it would pass every drop comparison)
+    const P3 = noDropProblems(swap((e) => (e.id === 2313 ? { ...e, ambush: { ...e.ambush!, at: { ...e.ambush!.at, x: Number.NaN } } } : e)), 1).problems;
+    expect(P3.some((p) => /group 302: member 2313 has a coordinate that is not finite/.test(p))).toBe(true);
+  });
+  it('seed 1: THE SELF-ADVERSARIAL SET — every way to borrow a waiver is caught', () => {
+    const cases: [string, (e: Level['spawns']['enemies'][number]) => Level['spawns']['enemies'][number], RegExp][] = [
+      ['a waived trigger raised 3 m', (e) => (e.id === 2105 ? { ...e, ambush: { ...e.ambush!, at: { ...e.ambush!.at, y: e.ambush!.at.y + 3 } } } : e), /member 2105 carries trigger/],
+      ['a waived trigger moved 1 m', (e) => (e.id === 2300 ? { ...e, ambush: { ...e.ambush!, at: { ...e.ambush!.at, x: e.ambush!.at.x + 1 } } } : e), /member 2300 carries trigger/],
+      ['a waived trigger widened', (e) => (e.id === 101 ? { ...e, ambush: { ...e.ambush!, radius: e.ambush!.radius + 2 } } : e), /member 101 carries trigger/],
+      ['a waived hide moved 2 m', (e) => (e.id === 2203 ? { ...e, pos: { ...e.pos, z: e.pos.z + 2 } } : e), /hide 2203 at .* off its approved/],
+      ['a waived hide raised 1 m', (e) => (e.id === 2201 ? { ...e, pos: { ...e.pos, y: e.pos.y + 1 } } : e), /hide 2201 at .* off its approved/],
+      ['a waived hide lowered 1 m', (e) => (e.id === 2301 ? { ...e, pos: { ...e.pos, y: e.pos.y - 1 } } : e), /hide 2301 at .* off its approved/],
+      ['a waived hide re-IDed to a new id', (e) => (e.id === 102 ? { ...e, id: 9102 } : e), /member 9102 is not an approved hide/],
+      ['two waived hides swap ids', (e) => (e.id === 2105 ? { ...e, id: 2106 } : e.id === 2106 ? { ...e, id: 2105 } : e), /hide 210[56] at .* off its approved/],
+      ['a waived member moved to an ordinary group', (e) => (e.id === 2106 ? { ...e, groupId: 999 } : e), /group 999: (hide 2106|trigger)/],
+      ['a waived member moved to another waived group', (e) => (e.id === 2106 ? { ...e, groupId: 300 } : e), /group 300 .*member 2106 (is not an approved hide|carries trigger)/],
+    ];
+    for (const [name, f, want] of cases) {
+      const P = noDropProblems(swap(f), 1).problems;
+      if (!P.some((p) => want.test(p))) throw new Error(`${name}: not caught (${P.join(' | ') || 'no problems'})`);
+    }
+    // duplicating a waived hide: the same spawn twice
+    const dup: Level = { ...L, spawns: { ...L.spawns, enemies: [...L.spawns.enemies, { ...L.spawns.enemies.find((e) => e.id === 2105)! }] } };
+    expect(noDropProblems(dup, 1).problems.some((p) => /hide 2105 appears 2 times/.test(p))).toBe(true);
   });
   it('seed 1: an ordinary group with a second trigger is checked at both', () => {
     const P = noDropProblems(swap((e) => (e.id === 2314 ? { ...e, ambush: { ...e.ambush!, at: { ...at300 } } } : e)), 1).problems;
