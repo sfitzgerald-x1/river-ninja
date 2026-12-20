@@ -46,14 +46,14 @@ class Stroke {
   readonly maxX: number;
   readonly maxZ: number;
   readonly turn:number;
-  constructor(readonly path: LevelPath, readonly i: number, readonly start: number, readonly total: number, radius:number) {
+  constructor(readonly path: LevelPath, readonly i: number, readonly start: number, readonly total: number, radius:number, bend=1) {
     const a=path.points[i-1], b=path.points[i];
     this.length=Math.hypot(b.x-a.x,b.z-a.z);
     this.dx=(b.x-a.x)/this.length; this.dz=(b.z-a.z)/this.length;
     this.radius=radius;
     const prev=path.points[Math.max(0,i-4)],next=path.points[Math.min(path.points.length-1,i+3)];
     const vx=b.x-prev.x,vz=b.z-prev.z,ux=next.x-a.x,uz=next.z-a.z;
-    this.turn=path.surface==='earth' ? (vx*uz-vz*ux)/(Math.hypot(vx,vz)*Math.hypot(ux,uz)||1) : 0;
+    this.turn=path.surface==='earth' ? bend*(vx*uz-vz*ux)/(Math.hypot(vx,vz)*Math.hypot(ux,uz)||1) : 0;
     const r=radius*(1+.33*Math.abs(this.turn));
     this.minX=Math.min(a.x,b.x)-r; this.minZ=Math.min(a.z,b.z)-r;
     this.maxX=Math.max(a.x,b.x)+r; this.maxZ=Math.max(a.z,b.z)+r;
@@ -90,9 +90,14 @@ export class WalkingPaths {
         distance.push(distance[i-1]+Math.hypot(b.x-a.x,b.z-a.z));
       }
       const total=distance.at(-1)!;
+      // The first bend of the thousand gates shares a stone centreline.
+      // Suppress dirt shoulder wander and inside cutting at the jambs, then
+      // restore the normal worn edge as the road turns away from the gate.
+      const threshold=path.id==='thousand-gates' && solids.find(({tag,box})=>tag==='seal-lintel' &&
+        points.some(({x,z})=>x>=box.min.x && x<=box.max.x && z>=box.min.z && z<=box.max.z))?.box;
       for(let i=1;i<points.length;i++) {
         const s=(distance[i-1]+distance[i])*.5;
-        let wander=0;
+        let wander=0, bend=1;
         if(path.surface==='earth') {
           // Follow arc length, not knot index. Return to nominal width
           // through the built crossings even mid-stroke (grove, ford).
@@ -105,9 +110,10 @@ export class WalkingPaths {
           const taper=T.MathUtils.smoothstep(Math.min(s,total-s),1.5,4.8)*T.MathUtils.smoothstep(clearance,2,8);
           // The walked strip is a floor, not the average. Only feather out.
           const wave=.5+.5*Math.sin(.316*s+.68*Math.sin(.14*s));
-          wander=taper*.15*wave*wave;
+          if(threshold) bend=T.MathUtils.smoothstep(Math.max(threshold.min.z-z,z-threshold.max.z),3,6);
+          wander=taper*.15*wave*wave*bend;
         }
-        this.strokes.push(new Stroke(clean,i,distance[i-1],total,path.width*.5*(1+wander)));
+        this.strokes.push(new Stroke(clean,i,distance[i-1],total,path.width*.5*(1+wander),bend));
       }
     }
   }
