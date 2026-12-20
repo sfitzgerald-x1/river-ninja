@@ -117,7 +117,7 @@ export const PHANTOM_AI = {
   pursueHoldRadius: 12, // m: while no appear point exists it keeps to the path point nearest him (ours)
   shrineReach: 4, // m: a resume shrine's reach (the game's checkpoint rule)
   leadMinSpeed: 8.5, // m/s: above run speed
-  leadCap: 8, // m ahead at most
+  leadCap: 22, // m ahead at most (his speed × the search → strike time, ≈ 1.65 s: ≈ 20 m at 12.5 m/s)
   leadHalfDeg: 60, // the lead point within this of his heading (the tell on screen)
   patrolPause: 1.5,
   suspiciousPause: 0.6,
@@ -946,14 +946,15 @@ export class PhantomActor implements EnemyActor {
     if (d <= PHANTOM_AI.pursueHoldRadius) return q;
     return q;
   }
-  /** (pursuit) the group's FIRST opener: a point AHEAD of a sprinting player along the path, or null. */
+  /** (pursuit) an arrival's lead: a point AHEAD of a fast-moving player along the path, or null (today's search). */
   private leadPoint(ctx: SimContext, p: Actor): Vec3 | null {
     const path = this.pursuitPath(ctx);
     if (!path || path.length < 2) return null;
     const v = p.vel;
     const sp = Math.hypot(v.x, v.z);
     if (sp < PHANTOM_AI.leadMinSpeed) return null;
-    const L = Math.min(PHANTOM_AI.leadCap, sp * (PHANTOM.vanishTime + PHANTOM.unseenTime + PHANTOM.appearTell));
+    // the time from this search to its strike: vanish + unseen + the portal's tell + the leap
+    const L = Math.min(PHANTOM_AI.leadCap, sp * (PHANTOM.vanishTime + PHANTOM.unseenTime + PHANTOM.appearTell + PHANTOM.leapTime));
     const near = polyDist(path, p.pos);
     // walk along the path from his nearest point in the direction of his velocity
     const seg = near.i;
@@ -976,6 +977,13 @@ export class PhantomActor implements EnemyActor {
       cur = { ...nx };
       i += fwd ? 1 : -1;
     }
+    if (left > 1e-6) return null; // never beyond the path's end
+    // never inside a fort's box or a shrine's shelter
+    for (const f of ctx.level.forts ?? []) {
+      const c = f.sealInside ?? f.courtyard;
+      if (cur.x >= c.min.x && cur.x <= c.max.x && cur.z >= c.min.z && cur.z <= c.max.z) return null;
+    }
+    for (const c of ctx.level.checkpoints ?? []) if (c.shrine && distXZ(c.pos, cur) <= PHANTOM_AI.shrineReach) return null;
     const dx = cur.x - p.pos.x;
     const dz = cur.z - p.pos.z;
     const l = Math.hypot(dx, dz);
@@ -1641,8 +1649,8 @@ export class PhantomActor implements EnemyActor {
       if (!takeSearch(ctx, this.id)) return; // S4: deferred to a later step (no seed / counter / cooldown / lock change)
       this.claimStrikeWindow(ctx);
       this.searches++;
-      // (pursuit) the pursuit's FIRST arrival: led ahead of a moving player along its path
-      const lead = this.pursuingNow && !PURSUE_LED.has(this.squad!) ? this.leadPoint(ctx, p) : null;
+      // (pursuit) EVERY arrival at a fast-moving player is led ahead of him along its path (the Lead's ruling)
+      const lead = this.pursuingNow ? this.leadPoint(ctx, p) : null;
       let search = lead ? searchAppearPoint(ctx, this, p, lead, this.id * 1000 + this.searchCount++, this.appearFilter()) : null;
       if (lead && search?.chosen) PURSUE_LED.add(this.squad!);
       if (!search?.chosen) search = searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter());
@@ -1985,6 +1993,10 @@ export class PhantomActor implements EnemyActor {
     // the ground under each shortened point; else it strikes from where it stands.
     const p = ctx.player;
     const exclude: Actor[] = p ? [this, p] : [this];
+    // (pursuit) at a FAST-MOVING player the leap aims where he will be when it lands (his velocity × the leap time): a
+    // player who runs on into it is struck; one who stops, turns or rolls clears it (its mark and tell unchanged)
+    if (target && p && p.alive() && this.pursuingNow && Math.hypot(p.vel.x, p.vel.z) >= PHANTOM_AI.leadMinSpeed)
+      target = { x: target.x + p.vel.x * PHANTOM.leapTime, y: target.y, z: target.z + p.vel.z * PHANTOM.leapTime };
     let to = target ? landingFor(ctx, this.pos, target) : { ...this.pos };
     const max = PHANTOM.leapSpeedMax * PHANTOM.leapTime;
     const d = dist3(this.pos, to);

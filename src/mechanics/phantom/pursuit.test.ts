@@ -11,7 +11,9 @@ import type { EnemySpawn, Level } from '../../core/contract';
 import { deliverHit, makeHit } from '../shared/damage';
 import { PHANTOM_AI, pursuitAuthoringErrors } from './phantom';
 import { box3 } from '../../core/math';
-import { at, flatLevel, setup, solid, spawn } from './testkit';
+import { at, flatLevel, setup, setupReal, solid, spawn } from './testkit';
+import { scriptedInput } from '../../core/input';
+import type { Action } from '../../core/contract';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
@@ -46,7 +48,55 @@ const rig = (spawns: EnemySpawn[], lvl = level()) => {
   return w;
 };
 
+/** THE LED ARRIVALS (the Lead's ruling): a REAL player sprinting up the road (+z) from the trigger of group 1 at z −40;
+ *  `react` is how he answers each arrival led ahead of him: keep straight, veer 2 m at its mark, roll on its tell, stop at
+ *  its mark. Returns the pips he lost, the strikes and the led marks. */
+function sprint(react: 'straight' | 'veer' | 'roll' | 'stop') {
+  const w = setupReal(trio(1, -40), at(0, 0, -44), level(), 0) as B;
+  const p = w.player;
+  w.run(0.2);
+  const hp0 = p.hp();
+  let veerUntil = -1, rollAt = -1, stopUntil = -1;
+  const swipes: number[] = [];
+  let led = 0;
+  w.sim.events.on('swipe', () => swipes.push(w.sim.time));
+  w.sim.events.on('teleport', (e: B) => {
+    if (e.phase !== 'appear') return;
+    const ahead = e.to.z - p.pos.z;
+    if (ahead < 2) return; // (an arrival behind him: not a led one)
+    led++;
+    if (react === 'veer') veerUntil = w.sim.time + 0.4;
+    if (react === 'roll') rollAt = w.sim.time + PHANTOM_AI.ambushTell * 0 + 0.5 + 0.2; // on its tell: as the portal's mark ends and the leap begins
+    if (react === 'stop') stopUntil = w.sim.time + 1.4;
+  });
+  for (let i = 0; i < 60 * 7 && p.pos.z < 55; i++) {
+    const t = w.sim.time;
+    const down: Action[] = [];
+    const pressed: Action[] = [];
+    if (t < stopUntil) { /* stands */ }
+    else {
+      down.push('forward', 'sprint');
+      if (t < veerUntil) down.push('right');
+    }
+    if (rollAt > 0 && t >= rollAt) { pressed.push('dodge'); down.push('left'); rollAt = -1; }
+    w.step(scriptedInput(down, pressed, [], 0));
+  }
+  return { pips: hp0 - p.hp(), swipes, led };
+}
+
 describe('the white assassins: pursuit (ambush.pursue)', () => {
+  it('LED ARRIVALS: a sprinter who keeps straight runs into them and is hit; one who rolls on the tell is not; strikes never within 0.25 s', () => {
+    const rows = (['straight', 'veer', 'roll', 'stop'] as const).map((r) => ({ r, ...sprint(r) }));
+    console.log(`[pursuit] led arrivals at a sprinter: ${rows.map((x) => `${x.r} ${x.pips} pips (${x.led} led marks, ${x.swipes.length} strikes)`).join(' · ')}`);
+    for (const x of rows) for (let i = 1; i < x.swipes.length; i++) expect(x.swipes[i] - x.swipes[i - 1]).toBeGreaterThanOrEqual(0.25 - 1e-6);
+    const [straight, , roll] = rows;
+    // pinned: running on into a led arrival is struck; a roll on its tell clears it (a 2 m veer stays inside its cut and a
+    // stop at its mark stays inside its leap's reach: reported, not pinned — the Lead's question)
+    expect(straight.led).toBeGreaterThan(0);
+    expect(straight.pips).toBeGreaterThan(0);
+    expect(roll.pips).toBe(0);
+  });
+
   it('the contract numbers (#406): corridor 25 m, 3 s outside within the trailing 10 s, 10 s with no appear point', () => {
     expect(PHANTOM_AI.pursueCorridor).toBe(25);
     expect(PHANTOM_AI.pursueOutside).toBe(3);
