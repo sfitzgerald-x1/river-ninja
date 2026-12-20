@@ -1023,7 +1023,8 @@ export interface GameEvents {
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
   /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
-   *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
+   *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands (legacy timing). When `dangerStart`
+   *  is set, `duration` instead spans warning + lit (see `dangerStart`). */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
@@ -1052,10 +1053,10 @@ export interface GameEvents {
     /** meteor: seconds the struck footprint burns after the impact (the same box: standing on it costs a pip a second
      *  after a 0.5 s grace). The burn covers exactly `box`; no `fireZone` is emitted for it. */
     burnFor?: number;
-    /** Seconds after `startTime` (or, if that is absent, after the tell is first seen) before which the shape CANNOT hurt:
-     *  until then it is a WARNING drawn over all the ground it will hurt (a fireRing: its band at the starting radius, the
-     *  centre fixed). `duration` still spans the whole life (warning + lit). Omitted: the existing tell and impact timing
-     *  is unchanged. */
+    /** TIMING WHEN SET: from `startTime` (or, if that is absent, from when the tell is first seen) the shape is a WARNING
+     *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: its band at the starting radius, the centre
+     *  fixed) and CANNOT hurt; it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
+     *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
     dangerStart?: number;
     /** Low fire (fireLine / fireRing): metres above the TERRAIN under each point up to which the lit shape hurts a body's
      *  FEET; feet carried higher (a jump) clear it. Such a shape lies on the terrain under each point, never at its
