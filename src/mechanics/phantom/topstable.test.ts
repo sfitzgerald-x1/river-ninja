@@ -155,7 +155,7 @@ describe('tops', () => {
     console.log(`TOPS (7)\n${lines.join('\n')}`);
   });
 
-  it.skipIf(env.TOPS_TABLE !== '1')('(2) he can read and dodge it: the warned FIRST cut on a 1 × 1, a 2 × 2 and a 0.6 m wall top at 1.5 and 2.0 m, rolled 0.25 s into its tell, 20 tries each — dodged about as often as on flat ground', () => {
+  it.skipIf(env.TOPS_TABLE !== '1')('(2) he can read and dodge it: the warned FIRST cut on a 1 × 1, a 2 × 2 and a 0.6 m wall top at 1.5 and 2.0 m, rolled 0.65 s into its tell, 20 tries each — dodged about as often as on flat ground', () => {
     const lines: string[] = [];
     const rate = (top: Top | 'flat', h: number) => {
       let dodged = 0, hit = 0, none = 0;
@@ -166,18 +166,22 @@ describe('tops', () => {
         else none++;
       }
       lines.push(`${String(top).padEnd(4)} h ${h.toFixed(1)}: dodged ${dodged} · hit ${hit} · no cut in 15 s ${none}`);
-      return dodged / Math.max(1, dodged + hit);
+      return dodged + hit >= 5 ? dodged / (dodged + hit) : null; // (fewer than 5 cuts in 20 tries: nothing to compare)
     };
     const flat = rate('flat', 0);
-    const rows: number[] = [];
+    const rows: (number | null)[] = [];
     for (const top of ['1x1', '2x2', 'wall'] as Top[]) for (const h of [1.5, 2.0]) rows.push(rate(top, h));
     console.log(`TOPS (2) dodge the first cut\n${lines.join('\n')}`);
-    for (const r of rows) expect(r).toBeGreaterThanOrEqual(flat - 0.25);
+    expect(flat).not.toBeNull();
+    for (const r of rows) if (r !== null) expect(r).toBeGreaterThanOrEqual(flat! - 0.25);
   });
 });
 
+/** Row (2)'s roll: 0.65 s into the tell — after the leap has committed its landing (the 0.5 s mark), so its 0.2 s of
+ *  invulnerability covers the cut at 0.8 s and the roll carries him off the committed landing. */
+const ROLL_AT = 0.65;
 /** One try at row (2): a lone phantom 6 m out at a seeded bearing; he stands at the top's centre (or on flat ground) and
- *  rolls sideways (alternating by seed) 0.25 s after its first tell; 'hit' if that cut lands, 'dodged' if not. */
+ *  rolls sideways (alternating by seed) ROLL_AT into its first tell; 'hit' if that cut lands, 'dodged' if not. */
 function dodgeTry(top: Top | 'flat', h: number, seed: number): 'dodged' | 'hit' | 'none' {
   const solids = top === 'flat' ? [] : (() => { const { hx, hz } = size(top); return [solid(box3(-hx, 0, -hz, hx, h, hz), 'stone', 'rock')]; })();
   const a = seed * 2.399963; // (golden-angle bearings)
@@ -194,7 +198,7 @@ function dodgeTry(top: Top | 'flat', h: number, seed: number): 'dodged' | 'hit' 
   for (let i = 0; i < 15 * 60; i++) {
     const t = w.sim.time;
     const yaw = Math.atan2(q.pos.x - p.pos.x, q.pos.z - p.pos.z);
-    const rollNow = tellAt >= 0 && t >= tellAt + 0.25 && t < tellAt + 0.25 + 1 / 60 + 1e-9;
+    const rollNow = tellAt >= 0 && t >= tellAt + ROLL_AT && t < tellAt + ROLL_AT + 1 / 60 + 1e-9;
     w.step(scriptedInput(rollNow ? [seed % 2 ? 'left' : 'right'] : [], rollNow ? ['dodge'] : [], [], yaw));
     if (tellAt >= 0 && t > tellAt + 2) return hitAfter ? 'hit' : 'dodged';
   }

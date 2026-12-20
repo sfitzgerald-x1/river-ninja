@@ -308,6 +308,7 @@ describe('#407 round 4: the return after waiting out the close', () => {
     const { w, s, gates, p, b, es, step, fort, waiter, inSeal } = waitRig();
     expect(waiter).toBeTruthy();
     const deck = groundAt(s, 52.5, 501.6, 58);
+    if ((globalThis as B).process?.env?.DL_DBG) { s.events.on('teleportCancelled', (e: B) => { if (e.actorId === waiter.id) console.log(`DLC t ${s.time.toFixed(3)} cancelled ${e.reason}`); }); s.events.on('hit', (e: B) => { if (e.targetId === waiter.id) console.log(`DLH t ${s.time.toFixed(3)} hit by ${e.attackerId} dmg ${e.damage}`); }); console.log(`DL0 t ${s.time.toFixed(3)} ${waiter.seq} wait ${waiter.waitingClose ? 1 : 0}`); }
     if (!b.bossInfo().engaged) b.notice(w.ctx(), { ...deck }, 'hit');
     let sealedAt = Infinity;
     for (let i = 0; i < 60 * 10; i++) {
@@ -315,6 +316,8 @@ describe('#407 round 4: the return after waiting out the close', () => {
       if (p.health.hp < 3) p.health.hp = p.health.max;
       step(scriptedInput([], [], [], Math.PI));
       if (sealedAt === Infinity && gates.isClosed(fort.id) && gates.isWarded(fort.id)) sealedAt = s.time;
+      if ((globalThis as B).process?.env?.DL_DBG && i < 40) console.log(`DLT ${i} t ${s.time.toFixed(3)} ${waiter.seq} ${waiter.seqT.toFixed(2)} wait ${waiter.waitingClose ? 1 : 0} df ${waiter.doorFortNow(w.ctx()) ? 1 : 0} wf ${waiter.waitFort ? 1 : 0} eng ${waiter.bossEngaged(w.ctx()) ? 1 : 0} pres ${waiter.presence.toFixed(2)} po ${waiter.phaseOut ? 1 : 0}`);
+      if ((globalThis as B).process?.env?.DL_DBG && i % 30 === 0) console.log(`DL t ${s.time.toFixed(2)} sealed ${sealedAt < Infinity ? 1 : 0} #${waiter.id} ${waiter.seq} wait ${waiter.waitingClose ? 1 : 0} perch ${waiter.perchWait ? 1 : 0} pret ${waiter.perchReturn ? 1 : 0} ret ${waiter.returnFort ? 1 : 0} pres ${waiter.presence.toFixed(2)} eng ${b.bossInfo().engaged ? 1 : 0} perchOuts ${waiter.perchOuts} waits ${waiter.waits} at (${waiter.pos.x.toFixed(1)}, ${waiter.pos.y.toFixed(1)}, ${waiter.pos.z.toFixed(1)})`);
       if (sealedAt < Infinity && s.time - sealedAt > 4) break;
     }
     const marks = waiter.returnMarks;
@@ -405,6 +408,7 @@ describe('#407 round 4: the return after waiting out the close', () => {
     if (!b.bossInfo().engaged) b.notice(w.ctx(), { ...goal }, 'hit');
     let cancels = 0, reset = -1, physPending = 0;
     s.events.on('teleportCancelled', (e: B) => { if (e.actorId === waiter.id && reset >= 0) cancels++; });
+    if ((globalThis as B).process?.env?.DL_DBG) { s.events.on('teleportCancelled', (e: B) => { if (e.actorId === waiter.id) console.log(`DLRC t ${s.time.toFixed(3)} cancel ${e.reason}`); }); s.events.on('teleport', (e: B) => { if (e.actorId === waiter.id) console.log(`DLRT t ${s.time.toFixed(3)} ${e.phase}`); }); }
     for (let i = 0; i < 60 * 12; i++) {
       const dx = goal.x - pos.x, dz = goal.z - pos.z, d = Math.hypot(dx, dz), k = d > 0.2 ? 0.2 / d : 1;
       pos.x += dx * k; pos.z += dz * k;
@@ -420,6 +424,7 @@ describe('#407 round 4: the return after waiting out the close', () => {
       }
       step(scriptedInput([], [], [], Math.PI));
       if (reset >= 0 && waiter.doorFortNow(w.ctx()) && waiter.presence >= 0.5) physPending++;
+      if ((globalThis as B).process?.env?.DL_DBG && reset >= 0 && s.time - reset < 0.6) console.log(`DLR t ${(s.time - reset).toFixed(3)} ${waiter.seq} ${waiter.seqT.toFixed(2)} wait ${waiter.waitingClose ? 1 : 0} ret ${waiter.returnFort ? 1 : 0} plain ${waiter.returnPlain ? 1 : 0} df ${waiter.doorFortNow(w.ctx()) ? 1 : 0} eng ${waiter.bossEngaged(w.ctx()) ? 1 : 0} pres ${waiter.presence.toFixed(2)} po ${waiter.phaseOut ? 1 : 0} perch ${waiter.perchWait ? 1 : 0}`);
       if (reset >= 0 && s.time - reset > 4) break;
     }
     console.log(`[doorline] r5 reset: reset at a mark ${reset >= 0}; teleportCancelled after it ${cancels}; physical while the new close was pending ${physPending} ticks; waiting ${waiter.waitingClose}; doors ${gates.isClosed(fort.id) ? 'shut' : 'open'}`);

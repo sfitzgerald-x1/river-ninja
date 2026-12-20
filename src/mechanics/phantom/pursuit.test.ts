@@ -365,20 +365,24 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     expect(m.pursueHold).toBe(false);
   });
 
-  it('(Sol r5) while holding, a member beyond the ground strike’s reach keeps to the line — it never walks at him', () => {
+  it('(Sol r5) while holding, a member beyond the ground strike’s reach keeps to the line — or, with no strike of any kind, phases out (no free kills) — it never walks at him', () => {
     // he stands on a 12 m pillar 9 m off the road: no appear point near him, so the group holds; beyond the 6 m ground
     // strike every member keeps to the road (the waiting point), never walking at him
     const w = rig(trio(1, -30), level({ ...flatLevel([solid(box3(8.4, 0, -26.6, 9.6, 12, -25.4))]), paths: [ROAD] }));
     hold(w, 1.0, 0, -32);
     const ms = (w.phantoms as B[]).filter((q) => q.groupId === 1 && !q.dead);
     hold(w, 3.0, 9, -26, undefined, 12);
-    let minD = Infinity, held = 0;
+    let minD = Infinity, held = 0, out = 0;
     for (let i = 0; i < 180; i++) {
       hold(w, 1 / 60, 9, -26, undefined, 12);
-      for (const q of ms) if (!q.dead && q.pursueHold && q.seq === 'none') { held++; minD = Math.min(minD, Math.hypot(q.pos.x - 9, q.pos.z + 26)); }
+      for (const q of ms) {
+        if (q.dead) continue;
+        if (q.perchWait) out++; // (phased out: gone, holding)
+        else if (q.pursueHold && q.seq === 'none') { held++; minD = Math.min(minD, Math.hypot(q.pos.x - 9, q.pos.z + 26)); }
+      }
     }
-    console.log(`[pursuit] holding, him on a pillar 9 m off the road: nearest holding member ${minD.toFixed(2)} m (${held} member-ticks held); xs ${ms.map((q) => q.pos.x.toFixed(2)).join(' ')}`);
-    expect(held).toBeGreaterThan(0);
+    console.log(`[pursuit] holding, him on a pillar 9 m off the road: nearest holding member ${minD === Infinity ? '-' : minD.toFixed(2)} m (${held} member-ticks held on the line, ${out} phased out); xs ${ms.map((q) => q.pos.x.toFixed(2)).join(' ')}`);
+    expect(held + out).toBeGreaterThan(0);
     expect(minD).toBeGreaterThan(8);
   });
 

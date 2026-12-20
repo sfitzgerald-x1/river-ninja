@@ -331,6 +331,12 @@ export function wardClearOf(fort: { wards?: readonly { min: Vec3; max: Vec3 }[] 
   return wards.every((w) => Math.hypot(Math.max(w.min.x - q.x, 0, q.x - w.max.x), Math.max(w.min.z - q.z, 0, q.z - w.max.z)) >= PHANTOM_AI.wardClear);
 }
 
+/** Is the player standing (on the ground or a top), not in the air? (the view's own flag) */
+function playerStanding(p: Actor): boolean {
+  const v = (p as unknown as { view?: () => { grounded?: boolean } }).view?.();
+  return !!v && v.grounded === true;
+}
+
 export class PhantomActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
@@ -1110,7 +1116,7 @@ export class PhantomActor implements EnemyActor {
     if (this.dead || !this.bodyPresent()) return NO_HIT;
     // (no free kills) its phase-out is UNTARGETABLE: the vanish into the hold, and the hold, take no hit (an ordinary
     // vanish stays hittable as on main)
-    if (this.perchWait && (this.seq === 'vanish' || this.seq === 'gone')) return NO_HIT;
+    if (this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone')) return NO_HIT;
     const silent = hit.kind === 'assassination';
     // a hit on a hidden member springs its group AT ONCE with its cue and releases nobody (a hit-sprung group has no
     // distance leash): two groups are awake together only when his own hit woke the second
@@ -1210,6 +1216,7 @@ export class PhantomActor implements EnemyActor {
     this.cancelSequence(ctx, 'death');
     if (this.seq === 'limbo') {
       // nowhere safe to put the body: it falls where it stood
+      this.phaseOut = false;
       this.seq = 'none';
       this.endSequence(ctx);
     }
@@ -1279,6 +1286,7 @@ export class PhantomActor implements EnemyActor {
     if (!this.dead) {
       this.cancelSequence(ctx, 'death');
       if (this.seq === 'limbo') {
+        this.phaseOut = false;
         this.seq = 'none';
         this.endSequence(ctx);
       }
@@ -1462,8 +1470,12 @@ export class PhantomActor implements EnemyActor {
     this.prevPlayerPos = { ...p.pos };
     if (this.respawned || jumped) {
       this.respawned = false;
-      if (this.aware === 'alert') this.becomeSearching(ctx);
-      else this.abortSequence(ctx);
+      // (a door-line WAIT ends itself — the close abandoned, or a fresh return around where he is — so a respawn or a
+      //  long jump of his neither aborts nor un-alerts a waiting escort)
+      if (!this.waitingClose) {
+        if (this.aware === 'alert') this.becomeSearching(ctx);
+        else this.abortSequence(ctx);
+      }
     }
     if (this.seq === 'gone' || this.seq === 'limbo' || (this.seq === 'vanish' && !this.bodyPresent())) {
       // no eyes while gone: the perceived position is the remembered one
@@ -1486,10 +1498,10 @@ export class PhantomActor implements EnemyActor {
       this.know(p.pos, p.vel, ctx.time);
       if (this.aware === 'searching') this.becomeAlert(ctx, 'group', p.pos, p.vel);
     }
-    // (no free kills) a member he stands ABOVE (more than the old band) and can hit — his throw line reaches its body —
+    // (no free kills) a member he STANDS above (on a top: a jump does not count; more than the old band) and can hit — his throw line reaches its body —
     // keeps track of him though a top's edge hides his chest from its eyes: it stays in the fight (strikes, or its clock
     // runs and it phases out) instead of searching beneath him. Alert / searching members only; within the old band, as before.
-    if ((this.aware === 'alert' || this.aware === 'searching') && !s.seen && p.pos.y - this.pos.y > PHANTOM.strikeHalfHeight + 1e-6 && distXZ(p.pos, this.post) <= PHANTOM_AI.leash && clearPath(ctx, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z }, this.bounds())) {
+    if ((this.aware === 'alert' || this.aware === 'searching') && !s.seen && playerStanding(p) && p.pos.y - this.pos.y > PHANTOM.strikeHalfHeight + 1e-6 && distXZ(p.pos, this.post) <= PHANTOM_AI.leash && clearPath(ctx, { x: p.pos.x, y: p.pos.y + CHEST, z: p.pos.z }, this.bounds())) {
       this.heard = true;
       this.sinceSeen = 0;
       this.know(p.pos, p.vel, ctx.time);
@@ -1844,6 +1856,9 @@ export class PhantomActor implements EnemyActor {
   }
   /** (no free kills) seconds with no valid strike of any kind against a visible, engaged player. */
   private noStrikeT = 0;
+  /** (no free kills) its current vanish / gone is a PHASE-OUT (the hold, or an escort's door-line wait it entered this way):
+   *  untargetable until it is back. */
+  private phaseOut = false;
   /** (no free kills) struck by him while it had no strike of any kind against him: it phases out as soon as it can act. */
   private struckUnanswered = false;
   /** (no free kills) THE clock, for every branch where a member faces him (combat, and the pursuit's hold): engaged (he is
@@ -1861,6 +1876,17 @@ export class PhantomActor implements EnemyActor {
     const struck = this.struckUnanswered && engaged && !this.strikeExistsAgainst(ctx, target, false);
     if (this.struckUnanswered && !struck) this.struckUnanswered = false;
     if (!((this.noStrikeT >= PHANTOM_AI.perchPhaseOut - 1e-9 || struck) && this.grounded && this.lockFree())) return false;
+    // (an ESCORT whose boss's close is pending: its phase-out is the door line's wait — gone until the close is over, then
+    //  the door line's return, a fresh appear inside the sealed court, never during a closing)
+    const df = this.doorFortNow(ctx);
+    if (df) {
+      this.noStrikeT = 0;
+      this.struckUnanswered = false;
+      this.doorFort = df; // (the fort it waits on: its boss's, not only when it stands in the doorway)
+      this.waitOutClose(ctx);
+      this.phaseOut = true;
+      return true;
+    }
     this.perchOut(ctx);
     return true;
   }
@@ -1907,6 +1933,7 @@ export class PhantomActor implements EnemyActor {
     this.perchWait = true;
     this.perchReturn = false;
     this.perchOuts++;
+    this.phaseOut = true;
     this.takeoff = null;
     this.fallbackStall = 0;
     this.releaseMelee();
@@ -2047,6 +2074,8 @@ export class PhantomActor implements EnemyActor {
   /** An ORDINARY VANISH (its phase-out, its normal event) that then waits out the close in 'gone' (runSequence). */
   private waitOutClose(ctx: SimContext): void {
     this.doorStuck = 0;
+    this.perchWait = false; // (the door line's wait and the no-free-kills hold are one state at a time: the door line's)
+    this.perchReturn = false;
     this.waitingClose = true;
     this.waitFort = this.doorFort;
     this.waits++;
@@ -2295,7 +2324,17 @@ export class PhantomActor implements EnemyActor {
       case 'gone': {
         this.presence = 0;
         if (this.seqT < PHANTOM.unseenTime - 1e-9) break;
-        if (this.perchWait) {
+        // (an escort held by the no-free-kills rule whose boss's close becomes pending: the door line's wait governs it —
+        //  the same gone, then the door line's return inside the sealed court)
+        const pendingFort = this.perchWait ? this.doorFortNow(ctx) : null;
+        if (pendingFort) {
+          this.perchWait = false;
+          this.waitingClose = true;
+          this.waitFort = pendingFort;
+          this.waits++;
+          this.returnTries = 0;
+        }
+        if (this.perchWait && !this.waitingClose) {
           // (no free kills) holding, gone: he died or left its leash → the ordinary abort (home, re-arm); else an ORDINARY
           // appear search on the fallback cadence — a chosen point is its return by the normal marked arrival
           const ply = ctx.player && ctx.player.alive() ? ctx.player : null;
@@ -2384,8 +2423,10 @@ export class PhantomActor implements EnemyActor {
         if (this.returnFort && !this.ground && !this.bodyPresent() && (this.doorFortNow(ctx) || !this.bossEngaged(ctx))) {
           const rec = this.returnMarks[this.returnMarks.length - 1];
           if (rec) rec.cancelled = true;
-          if (this.doorFortNow(ctx)) emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason: 'blocked' });
-          this.rewait(ctx, this.returnFort); // (no boss engaged: the gone handler's abandon path aborts it, with its event)
+          // (its open mark is withdrawn NOW, with its event — whether a new close is already pending or its boss has only
+          //  disengaged: he may re-engage before the gone handler's abandon path would run)
+          emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason: 'blocked' });
+          this.rewait(ctx, this.returnFort); // (no boss engaged: the gone handler's abandon path then takes the ordinary abort)
           return;
         }
         // B1: the portal turns PHYSICAL at hittablePresence — revalidate it then (a gate may have closed on it, a body
@@ -2501,6 +2542,7 @@ export class PhantomActor implements EnemyActor {
     this.seq = 'tell';
     this.seqT = 0;
     this.presence = 0;
+    this.phaseOut = false; // (back: targetable again from its mark)
     ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.seqFrom! }, to: { ...at }, duration: PHANTOM.appearTell });
     if (!this.returnPlain) {
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
@@ -2611,6 +2653,7 @@ export class PhantomActor implements EnemyActor {
     this.returnPlain = false;
     this.perchWait = false;
     this.perchReturn = false;
+    this.phaseOut = false;
     this.seq = 'none';
     this.seqT = 0;
     this.presence = 1;
@@ -2702,6 +2745,7 @@ export class PhantomActor implements EnemyActor {
   }
 
   private materialize(spot: Vec3): void {
+    this.phaseOut = false;
     this.seq = 'none';
     this.seqT = 0;
     this.pos = { ...spot };

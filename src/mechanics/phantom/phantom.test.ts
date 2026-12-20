@@ -336,13 +336,13 @@ describe('no valid appear point', () => {
     expect([...seqs]).toEqual(['none']);
   });
 
-  it('player on a 0.7 m perch 6 m up: no teleport (no landing can reach him), fallback', () => {
+  it('player on a 0.7 m perch 6 m up: no ARRIVAL (no landing can reach him); with no strike of any kind it phases out (no free kills)', () => {
     const w = setup([spawn(101, at(0, 0, 12), Math.PI)], at(0, 6.02, 0), flatLevel([solid(box3(-0.35, 0, -0.35, 0.35, 6, 0.35))]), 0);
     w.run(0.05);
     alertOn(w, w.phantoms[0]);
     w.run(6);
-    expect(w.events('teleport')).toHaveLength(0);
-    expect(w.phantoms[0].debug().fallback).toBe(true);
+    expect(w.events('teleport', (e) => e.phase === 'appear')).toHaveLength(0);
+    expect((w.phantoms[0] as unknown as { perchOuts: number }).perchOuts).toBeGreaterThan(0); // (its only vanish: the phase-out)
   });
 });
 
