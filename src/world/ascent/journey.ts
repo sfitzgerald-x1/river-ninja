@@ -6,6 +6,7 @@
 // its gate shut under a gatehouse — so the road ends visibly at a closed door; nothing spawns beyond it. The level is
 // marked a PREVIEW (name and `preview: true`) so the shell can label the run and keep it out of best times.
 import type { Level } from '../../core/contract';
+import { fortressStructure, splitInnerGate2 } from './fortressKit';
 import { box3, type Box3 } from '../../core/math';
 import { applyLeg, idsAbove } from '../journey/apply';
 import { journeyLeg2 } from '../journey/leg2';
@@ -149,6 +150,9 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
     const g = (P?.legs.find((s) => s.leg === 3)?.checks as { gorge?: { west: Box3; east: Box3 } } | undefined)?.gorge;
     if (g) { g.west.min.x -= GORGE_OUTER; g.east.max.x += GORGE_OUTER; }
   }
+  // INNER GATE 2 (the Shogun's fortress, Variant B: the world coder's piece): once the fortress structure rides leg 4's `late`,
+  // his court's west wall gets its 3 m gap in place (its id kept; its south piece joins the fortress's solids)
+  if (P) splitInnerGate2(level, fortressStructure(P.legs.find((s) => s.leg === 4)));
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
