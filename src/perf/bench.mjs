@@ -2,7 +2,7 @@
 // GPU benchmark: run pages/perf.html?run=1 in Playwright's own headless Chromium with ANGLE on Metal (the real GPU, not
 // SwiftShader), at 1920×1080, and write the report. Never touches the user's Chrome, never takes focus.
 //
-//   PERF_BASE=http://127.0.0.1:5189/ node src/perf/bench.mjs [--level valley|ascent] [--speed 9] [--out DIR]
+//   PERF_BASE=http://127.0.0.1:5189/ node src/perf/bench.mjs [--level journey|ascent] [--speed 9] [--out DIR]
 //        [--trace] [--shot-at 0.5] [--runs 1] [--unlimited]
 //
 // --trace records a Chrome trace (timeline + V8 CPU samples + GC) into DIR/trace-<level>.json (open it in DevTools'
@@ -27,7 +27,12 @@ const flag = (name) => {
   args.splice(i, 1);
   return true;
 };
-const level = opt('--level', 'valley');
+// the level the page plays (and every artifact is labelled with): the game's two levels, the journey by default
+const level = opt('--level', 'journey');
+if (level !== 'journey' && level !== 'ascent') {
+  console.error(`bench: --level must be journey or ascent (got "${level}")`);
+  process.exit(2);
+}
 const speed = opt('--speed', '9');
 const out = resolve(opt('--out', join(process.env.TMPDIR || '/tmp', 'rn-perf')));
 const shotAt = Number(opt('--shot-at', '25')); // seconds of play before the overlay screenshot

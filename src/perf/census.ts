@@ -1,8 +1,12 @@
 // What the camera draws, grouped by who owns it: the main pass's draw calls and triangles per scene owner (the named
 // ancestor nearest the scene root — the world renderer's groups, a character, the VFX), with each owner's heaviest
 // meshes. Used by the perf page (&census=1) at the frame with the most draw calls, so a view over budget names its
-// contributors. Counts what three's main render would submit for this camera: visible, non-empty, frustum-passing
-// meshes, lines and points (one call per material group); shadow, reflection and post passes are not included.
+// contributors. Counts what three's main render submits for this camera, by its own rules (WebGLRenderer.projectObject
+// + renderBufferDirect): a visible object on one of the camera's layers (each object tested on its own layers),
+// frustum-passing when frustum-culled, with a visible material; a multi-material object draws once per geometry group
+// whose material is visible; each draw covers the intersection of the geometry's drawRange (and the group's range)
+// with its index / vertex count, and a draw with nothing in that range is not submitted; an InstancedMesh multiplies
+// triangles by its count and draws nothing at count 0. Shadow, reflection and post passes are not included.
 import * as THREE from 'three';
 
 export interface CensusRow {
@@ -40,6 +44,34 @@ function ownerOf(o: THREE.Object3D, root: THREE.Object3D): string {
     .join(' › ');
 }
 
+/** The draws three submits for `r` and the index / vertex elements they cover (renderBufferDirect's range rules). */
+export function submitted(r: THREE.Mesh | THREE.Points | THREE.Line | THREE.Sprite): { draws: number; elements: number } {
+  const g = r.geometry as THREE.BufferGeometry | undefined;
+  if (!g) return { draws: 0, elements: 0 };
+  const total = g.index ? g.index.count : (g.attributes.position?.count ?? 0);
+  const rangeStart = g.drawRange.start;
+  const rangeEnd = Math.min(total, g.drawRange.start + g.drawRange.count);
+  const span = (start: number, end: number) => Math.max(0, Math.min(rangeEnd, end) - Math.max(rangeStart, start));
+  const mats = r.material as THREE.Material | THREE.Material[];
+  if (!Array.isArray(mats)) {
+    if (!mats?.visible) return { draws: 0, elements: 0 };
+    const e = span(0, Infinity);
+    return e > 0 ? { draws: 1, elements: e } : { draws: 0, elements: 0 };
+  }
+  // multi-material: one draw per group whose material is visible (no groups: nothing is drawn)
+  let draws = 0;
+  let elements = 0;
+  for (const grp of g.groups) {
+    const m = mats[grp.materialIndex ?? 0];
+    if (!m?.visible) continue;
+    const e = span(grp.start, grp.start + grp.count);
+    if (e <= 0) continue;
+    draws++;
+    elements += e;
+  }
+  return { draws, elements };
+}
+
 export function census(root: THREE.Object3D, camera: THREE.Camera, topPerOwner = 4): Census {
   root.updateMatrixWorld();
   camera.updateMatrixWorld();
@@ -51,13 +83,13 @@ export function census(root: THREE.Object3D, camera: THREE.Camera, topPerOwner =
   root.traverseVisible((o) => {
     const r = o as THREE.Mesh & { isInstancedMesh?: boolean; count?: number; isPoints?: boolean; isLine?: boolean; isSprite?: boolean };
     if (!(r.isMesh || r.isPoints || r.isLine || r.isSprite)) return;
+    if (!o.layers.test(camera.layers)) return; // (children are still visited: three tests layers object by object)
     if (r.isInstancedMesh && !r.count) return;
-    if (r.frustumCulled && !frustum.intersectsObject(r)) return;
-    const g = r.geometry as THREE.BufferGeometry | undefined;
-    const groups = Array.isArray(r.material) ? Math.max(1, g?.groups.length ?? 1) : 1;
-    const per = g ? (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / (r.isMesh ? 3 : 1) : 0;
+    if (r.frustumCulled && !(r.isSprite ? frustum.intersectsSprite(r as unknown as THREE.Sprite) : frustum.intersectsObject(r))) return;
+    const { draws: groups, elements } = submitted(r);
+    if (!groups) return;
     const n = r.isInstancedMesh ? r.count! : 1;
-    const t = r.isMesh ? per * n : 0;
+    const t = r.isMesh ? (elements / 3) * n : 0;
     draws += groups;
     tris += t;
     const owner = ownerOf(o, root);
