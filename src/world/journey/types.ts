@@ -61,6 +61,12 @@ export interface LegStructures {
   /** `rocks`: the terrain's round scenery boulders (`rock` cylinders) whose centre lies in the box go too — fight grounds */
   clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean; rocks?: boolean; /** also the terrain's 'outcrop' pieces (never a runnable face or rock work) */ outcrops?: boolean }[];
   checks: JourneyChecks;
+  /** Structures applied AFTER everything `buildJourney` adds — its own late solids and its last zone, the spawn catch —
+   *  so their ids come above every solid, zone, decor and spawn already built and nothing on main renumbers (the lead,
+   *  for the Ronin's cemetery: a leg's own structures are applied with the leg, before the assembly's 23 late solids).
+   *  `ninja` / `group`: the enemy id and squad group bases (the enemy base is raised to above every spawn if lower).
+   *  (A late structure's checkpoints are not sorted into route order: they come after the route-order renumbering.) */
+  late?: { structures: LegStructures; ninja: number; group: number }[];
   /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
   applied?: { solids: [number, number]; groups: Record<string, number> };
   /** Structures of ANOTHER leg applied right after this one, each with an EXPLICIT ninja id and group base (so no id or group
