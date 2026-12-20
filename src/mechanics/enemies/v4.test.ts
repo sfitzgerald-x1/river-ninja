@@ -1208,7 +1208,7 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
     w.run(0.5);
     expect(w.events('ambush')).toHaveLength(1); // once
   });
-  it('after the rise an UNSEEN player is searched for at the road point (suspicious, investigating ambush.at)', () => {
+  it('AN AMBUSH THAT SPRINGS KNOWS WHERE HE IS (the Lead ruling): after the rise an UNSEEN player is engaged ALERT on where the road trigger found him', () => {
     const w = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel([solid(box3(-6, 0, 3.6, -2, 3, 4))])); // a wall between it and the road
     w.run(0.05);
     const n = w.ninjas[0];
@@ -1217,8 +1217,47 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
     w.player.pos = at(0, 0, -12); // he walked on, out of sight
     for (let i = 0; i < 60 && n.inAmbush(); i++) w.step();
     expect(n.inAmbush()).toBe(false);
-    expect(n.awareness()).toBe('suspicious');
-    expect(distXZ((n['stim'] as Vec3 | null) ?? at(99, 0, 99), road.at)).toBeLessThan(0.01);
+    expect(n.awareness()).toBe('alert');
+    expect(distXZ((n['lastKnown'] as Vec3 | null) ?? at(99, 0, 99), at(0, 0, -2.5))).toBeLessThan(0.01);
+  });
+  it('the K3 case: sprung on a deck 3.2 m above the trigger, the player at the bank\'s foot below its view when the rise ends — it rises ALERT (not suspicious at the lip), takes the drop and starts a strike within 6 s (no stall)', () => {
+    // the deck: z 4…12, 3.2 m up; the bank's foot at z 3.6; the trigger on the low ground at (0, 0, 0)
+    const deck = solid(box3(-8, 0, 4, 8, 3.2, 12));
+    const w = setupReal([spawn(900, at(-2, 3.2, 8), PI, { groupId: 30, ambush: road }), spawn(901, at(2, 3.2, 8), PI, { groupId: 30, ambush: road })], at(0, 0, -20), flatLevel([deck]));
+    w.run(0.05);
+    for (let z = -20; z <= 0; z += 0.12) {
+      Object.assign(w.player.pos, at(0, 0, z));
+      w.player.health.invuln = 5;
+      w.step();
+    }
+    expect(w.events('ambush')).toHaveLength(1);
+    // through their rise he stands at the foot of the bank, under the deck's lip (below their view's down-angle: unseen
+    // when the rise ends), then on the open ground between the bank and the trigger
+    let struck = -1;
+    for (let i = 0; i < 6 * 60; i++) {
+      Object.assign(w.player.pos, i < 40 ? at(0, 0, 3.3) : at(0, 0, 1));
+      w.player.health.invuln = 5;
+      w.step();
+      if (struck < 0 && w.ninjas.some((n) => strikeStart(n))) struck = i;
+      // their rise is over and he has not been in their view: they are already ALERT (not suspicious at the lip)
+      if (i === 39) for (const n of w.ninjas) expect(n.awareness()).toBe('alert');
+    }
+    expect(w.ninjas.some((n) => n.pos.y < 1)).toBe(true); // took the 3.2 m drop
+    expect(struck).toBeGreaterThan(0);
+    expect(struck / 60).toBeLessThan(6);
+  });
+  it('a sprung ambush whose road trigger did NOT fire (a struck lurker) rises as before: the struck one knows from the blow; an UNSEEN mate is suspicious at the road point', () => {
+    const w = setup([amb(900, -4, 6), amb(901, 4, 6, { pos: at(4, 0, 6) })], at(0, 0, -20), flatLevel([solid(box3(2, 0, 3.6, 6, 3, 4))])); // a wall before 901
+    w.run(0.05);
+    w.player.pos = at(-4, 0, 3.5);
+    const n900 = w.ninjas.find((n) => n.id === 900)!;
+    const n901 = w.ninjas.find((n) => n.id === 901)!;
+    n900['health'].hp = 999;
+    deliverHit(w.ctx(), n900, makeHit(w.player, n900, { kind: 'shuriken', damage: 1, knockback: 0 }));
+    w.player.pos = at(-12, 0, -12); // out of 901's sight
+    for (let i = 0; i < 60 && n901.inAmbush(); i++) w.step();
+    expect(n900.awareness()).toBe('alert');
+    expect(n901.awareness()).toBe('suspicious');
   });
   it('blind to its group shouts: an ordinary squad-mate that spots him does not spring it; a route 4 m ABOVE the road point does not either', () => {
     const w = setup([amb(900, -4, 6), spawn(950, at(0, 0, -6), PI, { groupId: 30 })], at(0, 0, -12), flatLevel());
