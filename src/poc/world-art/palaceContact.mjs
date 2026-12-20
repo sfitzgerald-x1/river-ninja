@@ -6,8 +6,8 @@ import * as T from 'three';
 
 const server=await createServer({server:{middlewareMode:true,hmr:false,ws:false}});
 const load=path=>server.ssrLoadModule(`/src/${path}.ts`);
-const [{PhysicsWorld},{buildJourney},{palaceDrops},{Forms}]=await Promise.all([
-  'core/physics','world/index','poc/world-art/palaceDrops','render/world/forms',
+const [{PhysicsWorld},{buildJourney},{palaceDrops},{Forms},{WalkingPaths},{palaceRim}]=await Promise.all([
+  'core/physics','world/index','poc/world-art/palaceDrops','render/world/forms','render/world/paths','render/world/palaceRim',
 ].map(load)).finally(()=>server.close());
 
 for(const seed of [1,42]) {
@@ -21,17 +21,20 @@ for(const seed of [1,42]) {
   if(seed===1) assert.deepEqual(walks.map(s=>s.id),[1981,1982,1983,1984]);
   assert.equal(crowns.length,2);
   assert.equal(walks.length,4);
-  const wings=pieces('palace-terrace');
+  const wings=pieces('palace-terrace'),returns=pieces('palace-wall'),lanterns=pieces('plinth');
   assert.equal(wings.length,4);
+  assert.equal(returns.length,3);
+  assert.equal(lanterns.length,4);
   // A pitched lintel could pierce the crown's floor or leave the outer
   // corners hanging over air even if all drops on the top were clean.
   const roof=new Forms();
   roof.palaceCourt=true;roof.palaceCrowned=crowns.length>0;
   for(const s of level.solids) if(s.tag==='seal-lintel'||(s.tag==='gatehouse-lintel'&&s.group===102)) roof.solid(s);
-  for(const s of wings) roof.solid(s);
+  const caps=[...wings,...returns,...lanterns];
+  for(const s of caps) roof.solid(s);
   const seats=roof.mesh(new T.MeshBasicMaterial()),ray=new T.Raycaster();
   ray.ray.direction.set(0,-1,0);
-  for(const {box:{min:a,max:b},id,tag} of [...crowns,...wings]) {
+  for(const {box:{min:a,max:b},id,tag} of [...crowns,...caps]) {
     const y=tag==='palace-crown'?a.y:b.y;
     for(let i=0;i<=50;i++) for(let j=0;j<=20;j++) {
       ray.ray.origin.set(a.x+(b.x-a.x)*(i+.01)/50.02,y+2,a.z+(b.z-a.z)*(j+.01)/20.02);
@@ -42,7 +45,7 @@ for(const seed of [1,42]) {
   seats.geometry.dispose();seats.material.dispose();
   const forms=new Forms();
   forms.palaceCourt=true;forms.palaceCrowned=crowns.length>0;
-  for(const s of [...pieces('crimson-pavilion'),...pieces('gatehouse-lintel'),...pieces('gatehouse')]) forms.solid(s);
+  for(const s of [...pieces('crimson-pavilion'),...pieces('gatehouse-lintel'),...pieces('gatehouse'),...caps]) forms.solid(s);
   // The rock spine reaches into the east gallery. In the isolated pass
   // remove that obstruction too, leaving the full authored XZ bounds.
   const terrain={...level.terrain,heights:new Float32Array(level.terrain.heights.length)};
@@ -80,7 +83,25 @@ for(const seed of [1,42]) {
       assert.ok(!site.intersectsTriangle(face),`triangle ${i/3} in removed tower at ${min.x}`);
     }
   }
-  assert.ok(triangles<85_000,`Journey ${seed}: ${triangles} facade triangles`);
-  console.log({seed,galleries:walks.length,triangles,drops,obstructed,landed,shared,maxGap});
+  // The dressing has its own batches but shares the façade budget. Test
+  // every fan against the final grade and the painted walk, not the route.
+  const paths=new WalkingPaths(level.paths,level.solids);
+  const {faces,clumps}=palaceRim(level.forts.find(f=>f.id===2).bounds,physics.terrain,paths);
+  assert.ok(faces.length>=2 && clumps.length>=16);
+  for(const face of faces) forms.escarpment(face,physics.terrain);
+  for(const {leaves} of clumps) {
+    const p=leaves.attributes.position;
+    for(let i=0;i<p.count;i++) {
+      const x=p.getX(i),z=p.getZ(i);
+      assert.ok(!paths.overlaps(x,z,0),'scrub over path');
+      // Each low-detail ivy stroke has six vertices, starting at its root.
+      if(i%6===0) assert.ok(p.getY(i)<physics.terrain.height(x,z)-.05,'exposed root');
+    }
+    forms.litter(leaves,true);
+  }
+  const rim=forms.geometry(),dressing=rim.index.count/3;
+  assert.ok(triangles+dressing<85_000,`Journey ${seed}: ${triangles+dressing} palace triangles`);
+  rim.dispose();
+  console.log({seed,galleries:walks.length,seatRays:(crowns.length+caps.length)*51*21,triangles,dressing,drops,obstructed,landed,shared,maxGap});
   geo.dispose();
 }

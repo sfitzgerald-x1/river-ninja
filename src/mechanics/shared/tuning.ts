@@ -173,6 +173,17 @@ export const STEEP = {
 
 export const PLAYER = {
   maxHp: 5,
+  /**
+   * KILL-EARNED HEART PIPS (the user: "you start with 4 heart pips. When you kill 10 enemies you get another … up to 3
+   * additional (7 in total) that encourages more combat"; he picked 10 / 25 / 60). A run starts at `start` pips; the max
+   * rises by one (and the new pip is filled) when the run's UNIQUE kills reach each count in `kills`. INTENDED WIRING (no
+   * consumer reads this yet): the game counts (one per spawn id; summoned / runtime actors never count) and publishes
+   * `GameEvents.maxHealthUp`, and the player's max follows it; see shared/hearts.ts. On the journey a player who kills everything arrives with 13 kills at the King (15 with the two
+   * ambushers the user added), 38 at the Empress, 49 at the Ronin, 66 at the Shogun.
+   * `maxHp` above stays 5: it is the pip count every boss row was measured at and what benches mean by "full" until
+   * each bench takes its pips as a parameter.
+   */
+  hearts: { start: 4, max: 7, kills: [10, 25, 60] },
   hitstun: 0.25, // s without control after a hit
   hitstunHeavy: 0.4, // …after a `heavy` hit (shogun strikes always stagger the player)
   hurtInvuln: 0.8, // s of invulnerability after a hit (from the hit)

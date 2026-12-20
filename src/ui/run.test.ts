@@ -21,12 +21,12 @@ describe('four-boss scroll', () => {
     const { c, lines } = paper();
     const result = { time: 90.03, kills: 22, bosses: 4, completed: true, at: 0, deaths: 0 };
     results(c, 1280, 720, { state: 'won', time: 90, kills: 21, bosses: 3, result, rank: null });
-    expect(lines).toEqual(['Victory', '01:30.030', '22 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
+    expect(lines).toEqual(['Victory', '01:30.030', '22 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('Play again')]);
   });
   it.each([0, 2, 3])('reports %i actual defeats on a failed run, not the next encounter', bosses => {
     const { c, lines } = paper();
     results(c, 390, 844, { state: 'dead', time: 85, kills: 9, bosses, rank: null });
-    expect(lines).toEqual(['Fallen', '01:25.000', `9 kills   ·   ${bosses}/4 bosses defeated`, expect.stringContaining('New run')]);
+    expect(lines).toEqual(['Fallen', '01:25.000', `9 kills   ·   ${bosses}/4 bosses defeated`, expect.stringContaining('Play again')]);
   });
   it('fades the death screen in over FALLEN_IN with a light veil, but shows victory at once', () => {
     const fills: number[] = [];
@@ -41,7 +41,7 @@ describe('four-boss scroll', () => {
     expect(veil(FALLEN_IN, 'dead')).toHaveLength(4);
     // The full-screen wash stays slight (the band behind the text is separate).
     expect(fills[0]).toBeGreaterThanOrEqual(0.25); expect(fills[0]).toBeLessThanOrEqual(0.35);
-    expect(veil(0, 'won')).toEqual(['Victory', '01:25.000', '9 kills   ·   1/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
+    expect(veil(0, 'won')).toEqual(['Victory', '01:25.000', '9 kills   ·   1/4 bosses defeated', 'No deaths', expect.stringContaining('Play again')]);
     expect(fills[0]).toBe(0.925);
   });
   it.each([[1280, 720], [960, 540], [844, 390], [390, 844], [320, 568]])('keeps text clear of the DOM link at %i×%i', (w, h) => {
@@ -52,8 +52,9 @@ describe('four-boss scroll', () => {
     c.translate = (_, dy) => { y += dy * scale; }; c.scale = (_, sy) => { scale *= sy; };
     c.fillText = (text, _, dy) => {
       const baseline = y + dy * scale;
-      if (text.includes('New run')) expect(baseline - 18 * scale).toBeGreaterThan(h * 0.84);
-      else expect(baseline + 14 * scale).toBeLessThan(h * 0.84 - (w < 460 ? 90 : 48));
+      if (text.includes('Play again')) expect(baseline - 18 * scale).toBeGreaterThan(h * 0.84);
+      // Above the share link and the Play again pill over it (style.css: bottom 16% + 3.4em, ~40 px tall).
+      else expect(baseline + 14 * scale).toBeLessThan(h * 0.84 - (w < 460 ? 130 : 92));
     };
     results(c, w, h, { state: 'won', time: 85, kills: 9, bosses: 4 });
     results(c, w, h, { state: 'dead', time: 85, kills: 9, bosses: 2 });

@@ -129,7 +129,16 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
       s -= L;
       P.clear(Math.min(a.x, b.x) - 3, Math.min(a.z, b.z) - 3, Math.max(a.x, b.x) + 3, Math.max(a.z, b.z) + 3, { trees: true, undergrowth: false, zones: false });
     }
-    P.out.paths.push({ id: 'thousand-gates-paving', points: G, width: 2.6, surface: 'stone', main: true });
+    // THE PATH CENTRED ON THE PALACE's BACK GATE (the user: "this path could still use a bit of centering to the gate"):
+    // the drawn paving and its earth bed run ON THE GATE's CENTRE LINE through the depth of the gate and its wings (z 249.9 …
+    // 254.5; the opening is seal 2's box, x −7.573 … −1.794 today), with a curved lead-in from her door and a curved lead-out
+    // to the road, each meeting the straight along it. ONLY THE DRAWN LINE MOVES: the route (the layout's thousand-gates,
+    // which the terrain grades along), the torii and the lanterns keep the route's points; each point's height is the
+    // route's own at that z (no grade change).
+    const centred = gatePathCentred(pts('thousand-gates'), ctx.seals);
+    P.out.paths.push({ id: 'thousand-gates-paving', points: [...centred, ...pts('stream-bridge').slice(1)], width: 2.6, surface: 'stone', main: true });
+    // (the earth bed under it, the same line: the assembly draws the route's own 'thousand-gates' only where no leg supplies it)
+    P.out.paths.push({ id: 'thousand-gates', points: centred, width: path('thousand-gates')!.width, surface: 'earth', main: true });
   }
   // K1: THE FIRST PHANTOM, alone in the clearing, facing the gates (seen through them from 20–30 m)
   fightGround(P, 'K1', LEG3.K1);
@@ -387,4 +396,42 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   ] as [string, string, number, number, number][])
     P.out.sections.push({ id, name, pos: feet(th, x, z), yaw, skip: 2 });
   return P.out;
+}
+
+/** THE BACK GATE's CENTRED LINE (the user's pick): the route's thousand-gates line with its start rebuilt to run on the
+ *  centre line of seal 2's opening (the seal box beside the route's start) through the gate's depth, `GATE_PATH_Z`, with
+ *  quadratic lead-in / lead-out curves tangent to the straight; the rest of the route unchanged. Heights: the route's,
+ *  interpolated along z. Exported for the tests. */
+export const GATE_PATH_Z = { z0: 249.9, z1: 254.5 } as const;
+export function gatePathCentred(route: Vec3[], seals: readonly { min: Vec3; max: Vec3 }[]): Vec3[] {
+  const [a, , c] = route; // the door (−11, 246), the old corner (−5, 252), the road's point past the gate (−2, 261)
+  const gate = seals.find((b) => b.min.z < GATE_PATH_Z.z1 && b.max.z > GATE_PATH_Z.z0 && b.min.x < a.x + 12 && b.max.x > a.x);
+  if (!gate || route.length < 3) return route;
+  const cx = (gate.min.x + gate.max.x) / 2;
+  const yAt = (z: number): number => {
+    for (let k = 1; k < route.length; k++) {
+      const p = route[k - 1],
+        q = route[k];
+      if ((z - p.z) * (z - q.z) <= 0 && q.z !== p.z) return p.y + ((q.y - p.y) * (z - p.z)) / (q.z - p.z);
+    }
+    return route[0].y;
+  };
+  const bez = (p0: { x: number; z: number }, p1: { x: number; z: number }, p2: { x: number; z: number }, n: number, from: number): Vec3[] => {
+    const out: Vec3[] = [];
+    for (let i = from; i <= n; i++) {
+      const t = i / n;
+      const x = (1 - t) * (1 - t) * p0.x + 2 * (1 - t) * t * p1.x + t * t * p2.x;
+      const z = (1 - t) * (1 - t) * p0.z + 2 * (1 - t) * t * p1.z + t * t * p2.z;
+      out.push({ x: +x.toFixed(3), y: +yAt(z).toFixed(3), z: +z.toFixed(3) });
+    }
+    return out;
+  };
+  const inA = { x: cx, z: GATE_PATH_Z.z0 };
+  const outB = { x: cx, z: GATE_PATH_Z.z1 };
+  return [
+    a,
+    ...bez(a, { x: cx, z: GATE_PATH_Z.z0 - 2.4 }, inA, 6, 1), // in: tangent along +z at the gate's south face
+    ...bez(outB, { x: cx, z: GATE_PATH_Z.z1 + 2.3 }, c, 6, 0), // out: tangent along +z at the north face, on to the road
+    ...route.slice(3),
+  ];
 }
