@@ -700,6 +700,11 @@ export interface CharacterView {
   snowAssassin?: boolean;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
+  /** True while the actor cannot be targeted (a phantom phased out with no possible strike: alive and counted; it
+   *  re-enters the fight only by an ordinary marked arrival, though it may rematerialize unmarked when its fight ends
+   *  — the player dies or leaves its leash). Lock-on drops / retargets it and pick never chooses it. Absent or false =
+   *  the normal targeting rules apply (ordinary teleports can still prevent a new lock). */
+  untargetable?: boolean;
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
    *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
   deathDir?: Vec3;
