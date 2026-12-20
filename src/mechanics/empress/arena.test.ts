@@ -84,12 +84,19 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
     let windowHits = 0;
     let fightTime = 0;
     const FX = { attempted: 0, jumped: 0, ticked: 0 };
+    let kill1 = 0;
+    let kill2 = 0;
     const W = { offered: 0, near: 0, attempted: 0, landed: 0, hits: 0, pipsIn: {} as Record<string, number>, pipsAfter: {} as Record<string, number>, why: {} as Record<string, number> };
     for (let s = a; s <= b; s++) {
       const o: FightOptions = { berserk: true, maxTime: 180, arena: ENV.WHERE === 'arena' ? lanternCourtLevel() : journeyCourtLevel() };
       if (ENV.READ === '1') o.readMeteor = true;
       if (ENV.WINUSE === '0') o.useWindow = false;
       if (ENV.JUMP === '0') o.jumpFire = false;
+      // HEART PIPS (#401): the pips he arrives with (start and cap)
+      if (ENV.PIPS) o.setup = (w) => {
+        const h = (w.player as unknown as { health: { max: number; hp: number } }).health;
+        h.max = h.hp = Number(ENV.PIPS);
+      };
       if (bot === 'rush') (o as { rush?: boolean }).rush = true;
       if (bot === 'spam') (o as { kitOnly?: boolean }).kitOnly = true;
       let mE = 0;
@@ -99,6 +106,7 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
       let rH = 0;
       let hooked = false;
       let wasOpen = false;
+      let guardsKilled = 0;
       o.onStep = (w) => {
         const Eh = w.empress as unknown as { windowOpen?: boolean; windowUntil?: number };
         if (!hooked) {
@@ -112,6 +120,7 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
             }
           });
         }
+        guardsKilled = w.heavies.filter((h) => !h.alive()).length;
         if (Eh.windowOpen && !wasOpen) windows++;
         wasOpen = !!Eh.windowOpen;
         const st = (w.empress as unknown as { stats: { meteors: number; sensedTicks?: number; lostStillMax?: number; senseRings?: number; senseRingHits?: number } }).stats;
@@ -130,6 +139,8 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
       ringsCast += rC;
       ringHits += rH;
       rs.push(r);
+      if (guardsKilled >= 1) kill1++;
+      if (guardsKilled >= 2) kill2++;
       fightTime += r.t;
       if (r.fireX) for (const k of ['attempted', 'jumped', 'ticked'] as const) FX[k] += r.fireX[k];
       if (r.win) {
@@ -141,7 +152,7 @@ describe('the Empress in her REAL arena (the lantern court of the ascent)', () =
       if (ENV.PERSEED) console.log(`SEED ${s}: ${r.won ? 'won' : r.died ? 'died' : 'ran out'} at ${r.t.toFixed(3)} s · her hp ${r.empressHp} · pips lost ${r.pipsLost} · killed by ${r.killedBy || '-'}`);
     }
     const timeouts = rs.filter((r) => !r.won && !r.died).length;
-    console.log(line(`SET hp ${TUNE.hp} window ${TUNE.punishWindow} awc ${TUNE.afterWindowCd} seq ${TUNE.seqChance} ${ENV.READ === '1' ? 'bot reads the meteor' : "today's bot"} ${ENV.WHERE} lseed ${ENV.LSEED ?? 1} ${bot} seeds ${a}–${b} (timeouts ${timeouts}; fights with a meteor ${climbed}; fights where she sensed him unseen ${sensedFights}; fights where she stood still, lost, > 10 s ${lostStillOver10}, longest ${lostStillMaxAll.toFixed(1)} s; fights with a sensed ring ${ringFights}, sensed rings ${ringsCast}, of them hit ${ringHits}; her health lost to the sword ${(swordDmg / (fightTime / 60)).toFixed(1)} / min, to shurikens ${(shurDmg / (fightTime / 60)).toFixed(1)} / min; punish windows ${windows}, sword hits in them ${windowHits} (${(windowHits / Math.max(1, windows)).toFixed(2)} per window); the bot ${ENV.WINUSE === '0' ? 'IGNORES' : 'USES'} the window: offered ${W.offered} (within 12 m ${W.near}), attempted ${W.attempted}, landed ${W.landed}, sword hits ${W.hits}; pips lost committed to a window ${JSON.stringify(W.pipsIn)}, in the 2 s after a window hit ${JSON.stringify(W.pipsAfter)}; why not ${JSON.stringify(W.why)}; low-fire crossings ${ENV.JUMP === '0' ? '(the bot stops at fire)' : `attempted ${FX.attempted}, jumped ${FX.jumped}, ticked ${FX.ticked}`})`, rs));
+    console.log(line(`SET pips ${ENV.PIPS ?? 'default'} (guards killed: ≥ 1 in ${kill1}, both in ${kill2} fights — a player arriving with 24 / 23 kills crosses 25 mid-fight) hp ${TUNE.hp} window ${TUNE.punishWindow} awc ${TUNE.afterWindowCd} seq ${TUNE.seqChance} ${ENV.READ === '1' ? 'bot reads the meteor' : "today's bot"} ${ENV.WHERE} lseed ${ENV.LSEED ?? 1} ${bot} seeds ${a}–${b} (timeouts ${timeouts}; fights with a meteor ${climbed}; fights where she sensed him unseen ${sensedFights}; fights where she stood still, lost, > 10 s ${lostStillOver10}, longest ${lostStillMaxAll.toFixed(1)} s; fights with a sensed ring ${ringFights}, sensed rings ${ringsCast}, of them hit ${ringHits}; her health lost to the sword ${(swordDmg / (fightTime / 60)).toFixed(1)} / min, to shurikens ${(shurDmg / (fightTime / 60)).toFixed(1)} / min; punish windows ${windows}, sword hits in them ${windowHits} (${(windowHits / Math.max(1, windows)).toFixed(2)} per window); the bot ${ENV.WINUSE === '0' ? 'IGNORES' : 'USES'} the window: offered ${W.offered} (within 12 m ${W.near}), attempted ${W.attempted}, landed ${W.landed}, sword hits ${W.hits}; pips lost committed to a window ${JSON.stringify(W.pipsIn)}, in the 2 s after a window hit ${JSON.stringify(W.pipsAfter)}; why not ${JSON.stringify(W.why)}; low-fire crossings ${ENV.JUMP === '0' ? '(the bot stops at fire)' : `attempted ${FX.attempted}, jumped ${FX.jumped}, ticked ${FX.ticked}`})`, rs));
   });
   it.runIf(ENV.MEASURE === '1' && !ENV.SET)('rows: real arena against the bench court, seeds 1–40', { timeout: 14_400_000 }, () => {
     if (ENV.HP) TUNE.hp = Number(ENV.HP); // (her health under test: 330 is the READY pick)
