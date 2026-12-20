@@ -1542,7 +1542,10 @@ export function shrineResumeProblems(level: Level): string[] {
     const home = cl.near(c.pos.x, c.pos.z, 1.5);
     for (const zb of zones) {
       const zc = { x: (zb.min.x + zb.max.x) / 2, z: (zb.min.z + zb.max.z) / 2 };
-      if (forts.some((f) => zc.x >= f.bounds.min.x && zc.x <= f.bounds.max.x && zc.z >= f.bounds.min.z && zc.z <= f.bounds.max.z)) { out.push(`${at}: an activation zone's centre (${zc.x.toFixed(1)}, ${zc.z.toFixed(1)}) is inside a fort`); continue; }
+      // (the zone's WHOLE footprint, not its centre: the reviewer widened the deck zone's west edge 18.5 → 17 and armed the
+      // shrine from inside the fort at (17.5, −145) with no error)
+      const into = forts.find((f) => zb.min.x < f.bounds.max.x && zb.max.x > f.bounds.min.x && zb.min.z < f.bounds.max.z && zb.max.z > f.bounds.min.z);
+      if (into) { out.push(`${at}: an activation zone (x ${zb.min.x}…${zb.max.x}, z ${zb.min.z}…${zb.max.z}) reaches into fort ${into.id}'s box (x ${into.bounds.min.x}…${into.bounds.max.x}, z ${into.bounds.min.z}…${into.bounds.max.z})`); continue; }
       const g = level.terrain ? zb.min.y + 1 : zb.min.y;
       const walked = new Set(cl.walkFrom([{ x: zc.x, z: zc.z, y: g }]));
       if (!home.some((i) => walked.has(i))) out.push(`${at}: not walkable from its activation zone at (${zc.x.toFixed(1)}, ${zc.z.toFixed(1)}) without entering a fort`);

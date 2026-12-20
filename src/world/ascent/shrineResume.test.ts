@@ -4,7 +4,9 @@
 // bridge's east end on open ground facing the bridge, armed as he passes it and across the deck only; and every resume
 // shrine is held to `shrineResumeProblems` (open ground, outside every fort, walkable from its zones without a fort).
 import { describe, expect, it } from 'vitest';
-import { buildAscent } from './build';
+import { PhysicsWorld } from '../../core/physics';
+import { shrineSpotProblem } from '../shrines';
+import { ascentMainLine, buildAscent } from './build';
 import { buildJourney } from './journey';
 import { shrineResumeProblems } from './validate';
 
@@ -30,5 +32,17 @@ describe('resume shrines', () => {
         expect(p).toMatch(/not on open ground/);
         expect(p).toMatch(/inside fort 1/);
         expect(p).toMatch(/not walkable from its activation zone/);
+        // (the reviewer's case: the deck zone's west edge widened 18.5 → 17 reaches into the fort — its whole footprint is checked)
+        const z0 = cp.activateZones![0];
+        const x0 = z0.min.x;
+        z0.min.x = 17;
+        const q = shrineResumeProblems(l).join('\n');
+        z0.min.x = x0;
+        expect(q).toMatch(/an activation zone \(x 17…31[^)]*\) reaches into fort 1's box/);
+        // (the archer exception is the Fort shrine's ALONE: the same stand under any other shrine's name fails on fort 1's post archer)
+        const phys = new PhysicsWorld(l);
+        const ch = ascentMainLine();
+        expect(shrineSpotProblem(l, phys, ch, cp.pos.x, cp.pos.y, cp.pos.z, undefined, [], 'Fort shrine')).toBeNull();
+        expect(shrineSpotProblem(l, phys, ch, cp.pos.x, cp.pos.y, cp.pos.z, undefined, [], 'Pond shrine')).toMatch(/enemy \d+ (sees it|[\d.]+ m away)/);
       });
 });
