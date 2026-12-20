@@ -12,7 +12,7 @@ import { journeyLeg2 } from '../journey/leg2';
 import { journeyLeg3 } from '../journey/leg3';
 import { journeyLeg4 } from '../journey/leg4';
 import type { JourneyCtx, LegStructures } from '../journey/types';
-import { journeyOf, sealBoxes } from '../relief';
+import { FOREST_LOOP_ON, journeyOf, sealBoxes } from '../relief';
 import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD, LEG4_ROAD_LOOPED } from '../relief.draft';
 import { ascentMainLine, buildAscent } from './build';
 import { chainArc } from '../shrines';
@@ -100,10 +100,13 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
       // THE FOREST LOOP (the user's choice; the captain's approval; the terrain coder's late-graded loop): leg 4's main road
       // is DRAWN and walked on the looped line (`LEG4_ROAD_LOOPED`: `snow-road-3` replaced by the loop) — the layout keeps
       // LEG4_ROAD for every early pass, so nothing else moves; only those paths' points
-      for (const q of LEG4_ROAD_LOOPED) {
-        const p = lv.paths.find((r) => r.id === q.id && r.leg === 4 && r.surface === 'earth');
-        if (p) p.points = q.points.map(([x, y, z]) => ({ x, y, z }));
-      }
+      // (only with the loop on: its grading, its structure and this swap are ONE feature — FOREST_LOOP_ON; off, the road stays
+      // main's `snow-road-3`: Sol's review of #416)
+      if (FOREST_LOOP_ON.on)
+        for (const q of LEG4_ROAD_LOOPED) {
+          const p = lv.paths.find((r) => r.id === q.id && r.leg === 4 && r.surface === 'earth');
+          if (p) p.points = q.points.map(([x, y, z]) => ({ x, y, z }));
+        }
       parts = { ctx, legs: [leg2, leg3, leg4] };
     },
   });

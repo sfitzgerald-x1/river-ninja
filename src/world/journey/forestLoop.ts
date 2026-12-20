@@ -13,7 +13,8 @@
 import type { Vec3 } from '../../core/math';
 import { box3, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import type { Level } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG, type Level } from '../../core/contract';
+import type { Heightfield } from '../../core/terrain';
 import { chainArc, chainAt, chainOf } from '../shrines';
 import { LEG4_ROAD_LOOP, LEG4_LOOP_SHELF } from '../relief.draft';
 import { Parts } from './kit';
@@ -43,7 +44,7 @@ export const FOREST_LOOP = {
   triggerPosts: 24,
   /** THE NO-DROP RULE (the lead's, after the fighter bench died at F4 over the run gap): a road ambush's fight ground has no
    *  standable ground more than `drop.depth` m lower within `drop.reach` m in plan of the trigger's disc or of any hide */
-  drop: { depth: 2, reach: 10 },
+  drop: { depth: 2, reach: 10, margin: 0.2 }, // (placement aims `margin` under the rule's depth — Sol's review)
   /** F4 / F5's hides: `hideBeyond` m past the trigger's edge at most (the lead: 6–15), and their rise point ≥ `cutClear` m
    *  from the bench shelf's cut faces (its west and south edges) */
   hideBeyond: 15,
@@ -109,19 +110,53 @@ export function relocateF3(ctx: JourneyCtx, sq: SquadSpec, loopRoad: Vec3[], F: 
 /** THE NO-DROP RULE (the lead's, for the forest loop and the fortress's garrison): the deepest drop (m) below `ref` of any
  *  STANDABLE ground (slope ≤ the walk limit) within `reach` m in plan of a disc of `radius` m at (x, z) — sampled every 0.5 m.
  *  A road ambush's fight ground fails it at > 2 m within 10 m (from the trigger's disc and from each hide's rise point). */
-export function dropWithin(height: (x: number, z: number) => number, x: number, z: number, radius: number, reach: number, ref: number): { drop: number; at: { x: number; z: number } | null } {
+/** THE NO-DROP RULE's measure: the deepest STANDABLE ground (the heightfield's own normal within the physics walk limit,
+ *  MAX_WALK_SLOPE_DEG) below `ref` within `reach` m in plan of a disc of `radius` round (x, z). Exact to the heightfield on a
+ *  global 0.1 m grid (Sol's review: a 0.5 m grid missed ground between its samples); standable heights cached in 10 m tiles
+ *  per heightfield, so the placement search can afford it. */
+const STAND_STEP = 0.1;
+const TILE = 100; // cells a tile side (10 m)
+const STAND_NY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+type HF = Pick<Heightfield, 'height' | 'normal'>;
+const standCache = new WeakMap<HF, Map<string, Float32Array>>();
+function standTile(hf: HF, tx: number, tz: number): Float32Array {
+  let m = standCache.get(hf);
+  if (!m) standCache.set(hf, (m = new Map()));
+  const key = `${tx},${tz}`;
+  let t = m.get(key);
+  if (!t) {
+    t = new Float32Array(TILE * TILE);
+    for (let j = 0; j < TILE; j++)
+      for (let i = 0; i < TILE; i++) {
+        const x = (tx * TILE + i) * STAND_STEP, z = (tz * TILE + j) * STAND_STEP;
+        t[j * TILE + i] = hf.normal(x, z).y >= STAND_NY ? hf.height(x, z) : Number.POSITIVE_INFINITY;
+      }
+    m.set(key, t);
+  }
+  return t;
+}
+export function dropWithin(hf: HF, x: number, z: number, radius: number, reach: number, ref: number): { drop: number; at: { x: number; z: number } | null } {
   let worst = { drop: 0, at: null as { x: number; z: number } | null };
   const R = radius + reach;
-  for (let px = x - R; px <= x + R + 1e-9; px += 0.5)
-    for (let pz = z - R; pz <= z + R + 1e-9; pz += 0.5) {
-      if (Math.hypot(px - x, pz - z) > R) continue;
-      const h = height(px, pz);
-      const d = ref - h;
-      if (d <= worst.drop) continue;
-      const sl = Math.max(Math.abs(height(px + 0.5, pz) - h), Math.abs(height(px - 0.5, pz) - h), Math.abs(height(px, pz + 0.5) - h), Math.abs(height(px, pz - 0.5) - h)) / 0.5;
-      if ((Math.atan(sl) * 180) / Math.PI > 50) continue; // (not standable: a face, not a floor)
-      worst = { drop: d, at: { x: px, z: pz } };
+  const i0 = Math.ceil((x - R) / STAND_STEP), i1 = Math.floor((x + R) / STAND_STEP);
+  const j0 = Math.ceil((z - R) / STAND_STEP), j1 = Math.floor((z + R) / STAND_STEP);
+  for (let j = j0; j <= j1; j++) {
+    const pz = j * STAND_STEP, dz = pz - z;
+    const w = R * R - dz * dz;
+    if (w < 0) continue;
+    const half = Math.sqrt(w);
+    const a = Math.max(i0, Math.ceil((x - half) / STAND_STEP)), b = Math.min(i1, Math.floor((x + half) / STAND_STEP));
+    const tz = Math.floor(j / TILE), rj = j - tz * TILE;
+    for (let i = a; i <= b; ) {
+      const tx = Math.floor(i / TILE);
+      const t = standTile(hf, tx, tz);
+      const last = Math.min(b, tx * TILE + TILE - 1);
+      for (; i <= last; i++) {
+        const d = ref - t[rj * TILE + (i - tx * TILE)];
+        if (d > worst.drop) worst = { drop: d, at: { x: i * STAND_STEP, z: pz } };
+      }
     }
+  }
   return worst;
 }
 
@@ -192,7 +227,7 @@ export function journeyForestLoop(
       // the trigger: ≥ 15 m from every other group's post (and the ones placed here)
       const posts = [...otherPosts, ...placedAll.flatMap((p) => p.hides)];
       if (posts.some((p) => Math.hypot(p.x - a.x, p.z - a.z) < C.triggerPosts)) { why.push(`${t} post<24`); continue; }
-      if (dropWithin(th, a.x, a.z, C.radius, C.drop.reach, th(a.x, a.z)).drop > C.drop.depth) { why.push(`${t} drop`); continue; }
+      if (dropWithin(P.hf, a.x, a.z, C.radius, C.drop.reach, th(a.x, a.z)).drop > C.drop.depth - C.drop.margin) { why.push(`${t} drop`); continue; }
       const hides: Hide[] = [];
       for (let m = 0; m < size; m++) {
         let got: Hide | null = null;
@@ -216,7 +251,7 @@ export function journeyForestLoop(
             const nearFight = fights.some((f) => Math.hypot(f.x - x, f.z - z) < S.spacing);
             const shelf = LEG4_LOOP_SHELF;
             const nearCut = !!shelf && x >= shelf.x0 - 1e-6 && x <= shelf.x1 + 1e-6 && z >= shelf.z0 - 1e-6 && z <= shelf.z1 + 1e-6 && (x - shelf.x0 < C.cutClear || z - shelf.z0 < C.cutClear);
-            const dropBad = () => dropWithin(th, x, z, 0, C.drop.reach, th(x, z)).drop > C.drop.depth;
+            const dropBad = () => dropWithin(P.hf, x, z, 0, C.drop.reach, th(x, z)).drop > C.drop.depth - C.drop.margin;
             // (F4's hides on the bench's shelf — the lead's ruling (A) — 3 m off its cut faces)
             const offShelf = k === 0 && !!shelf && !(x >= shelf.x0 + C.cutClear && x <= shelf.x1 && z >= shelf.z0 + C.cutClear && z <= shelf.z1);
             // (F4's shelf hides stand ≥ 8 m off the road wherever they project onto it: a walker never passes them close
@@ -243,7 +278,7 @@ export function journeyForestLoop(
             if (chainArc(ch, x, z).d < C.hideOther || insideLoop(x, z) || !flat(x, z, 0.35) || !dry(x, z)) continue;
             if (others.some((v) => Math.hypot(v.x - x, v.z - z) < C.otherPosts) || fights.some((f) => Math.hypot(f.x - x, f.z - z) < S.spacing)) continue;
             if (Math.hypot(x - S.shrine.x, z - S.shrine.z) < C.shrineClear) continue;
-            if (dropWithin(th, x, z, 0, C.drop.reach, th(x, z)).drop > C.drop.depth) continue;
+            if (dropWithin(P.hf, x, z, 0, C.drop.reach, th(x, z)).drop > C.drop.depth - C.drop.margin) continue;
             cands.push({ x, z, r: dd });
           }
         cands.sort((p, q) => p.r - q.r);
