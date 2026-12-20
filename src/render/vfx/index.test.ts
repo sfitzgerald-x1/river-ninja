@@ -3047,19 +3047,34 @@ describe('a boss flapping at a doorway', () => {
       bus.emit('bossEngaged', engage); vfx.update(0.02, [], 0.24); expect(stamps.count).toBe(0);
     }
   });
-  it('stamps the disengage on the event (sim) clock, not the last render, and a pause freezes the hold', () => {
+  it('stamps and measures the hold on the event clock (as the HUD does), and a pause freezes it', () => {
     const { bus, vfx, stamps } = harness();
-    let eventTime = 0;
-    vfx.attach(bus, () => eventTime);
-    bus.emit('bossEngaged', engage); vfx.update(1 / 60, [], 1);
+    // The game's event clock: sim time plus the step's dt (renders see the same function).
+    let sim = 0;
+    const step = 1 / 60;
+    vfx.attach(bus, () => sim + step);
+    const at = (s: number) => { sim = s; vfx.update(0, [], s); };
+    bus.emit('bossEngaged', engage); at(1);
+    bus.emit('groundTell', { ...ring, startTime: 1, duration: 5 });
+    at(1); expect(stamps.count).toBeGreaterThan(0);
+    // The sim steps on to 1.9 between renders; the disengage belongs to that step (stamped 1.9 + step).
+    sim = 1.9; bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    at(2.5); expect(stamps.count).toBeGreaterThan(0); // 0.6 s held
+    for (let k = 0; k < 30; k++) at(2.5); // paused: frames render, the sim clock does not move
+    expect(stamps.count).toBeGreaterThan(0);
+    at(2.9 - 1e-6); expect(stamps.count).toBeGreaterThan(0); // one hair before the deadline (1.9 + step + 1)
+    at(2.9 + 1e-6); expect(stamps.count).toBe(0); // the deadline: the same instant the HUD's bar clears
+  });
+  it('a re-engage after the hold ran out (before the next render) does not cancel it: the old fight ends', () => {
+    const { bus, vfx, stamps } = harness();
+    let sim = 1;
+    vfx.attach(bus, () => sim);
+    bus.emit('bossEngaged', engage); vfx.update(0, [], 1);
     bus.emit('groundTell', { ...ring, startTime: 1, duration: 5 });
     vfx.update(0, [], 1); expect(stamps.count).toBeGreaterThan(0);
-    // The sim steps on to 1.9 between renders; the disengage belongs to that step (the last render was at 1).
-    eventTime = 1.9; bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
-    vfx.update(1.5, [], 2.5); expect(stamps.count).toBeGreaterThan(0); // 0.6 s held, not 1.5
-    // Paused: frames render, the sim clock does not move.
-    for (let k = 0; k < 30; k++) vfx.update(0, [], 2.5);
-    expect(stamps.count).toBeGreaterThan(0);
-    vfx.update(0.45, [], 2.95); expect(stamps.count).toBe(0); // 1.05 s of sim time held: it ends
+    bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    sim = 1 + DISENGAGE_HOLD + 0.05; // the deadline passes inside a step, with no render between
+    bus.emit('bossEngaged', engage);
+    vfx.update(0, [], sim); expect(stamps.count).toBe(0); // her old ring is gone, not kept by the late re-engage
   });
 });
