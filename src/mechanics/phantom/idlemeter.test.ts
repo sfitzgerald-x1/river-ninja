@@ -1,13 +1,15 @@
-// The forest bench's no-idle meter (the Mechanics Lead's ruling): the gap from the END of one bounded attempt (start →
-// strike → end of recovery, credited while its timer advances) to the START of the next; ≤ 3.0 s while two or more members
-// live, ≤ its own cooldown + 1.5 s for the last. Sol's false passes (rounds 2 and 3) stay pinned as NEGATIVE cases.
+// The forest bench's no-idle meter (the Mechanics Lead's ruling; Sol's rounds 1–4): the gap from the END of one BOUNDED
+// attempt (start/tell → its strike → the end of its recovery, or → a confirmed player interruption) to the START of the next
+// qualifying one; ≤ 3.0 s while two or more members live, ≤ its own cooldown + 1.5 s for the last.
+// THE ADVERSARIAL TABLE below runs every probe Sol has used against the meter: each must report BEYOND its bound.
 import { describe, expect, it } from 'vitest';
-import { GROUP_BOUND, IdleMeter, LONE_GRACE, type IdleEvent, type IdleMember } from './idlemeter';
+import { GROUP_BOUND, IdleMeter, LONE_GRACE, PENDING_MAX, type IdleEvent, type IdleMember } from './idlemeter';
 
 const DT = 1 / 60;
 const N = (s: number) => Math.round(s / DT);
 type Frame = { living: IdleMember[]; events?: IdleEvent[] };
 const mem = (id: number, seq = 'none', seqT = 0, cooldown = 0, sees = true): IdleMember => ({ id, seq, seqT, cooldown, sees });
+const ev = (kind: IdleEvent['kind'], actorId: number): IdleEvent => ({ kind, actorId });
 
 function run(frames: (i: number) => Frame, s: number, grounded = true): IdleMeter {
   const m = new IdleMeter();
@@ -15,67 +17,183 @@ function run(frames: (i: number) => Frame, s: number, grounded = true): IdleMete
     const f = frames(i);
     m.frame(i * DT, f.living, grounded, f.events ?? []);
   }
+  m.finish();
   return m;
 }
 
-/** A lone member's ordinary cycle from frame 0: strike, a `recover`-second recovery (its timer advancing), then a
- *  `cooldown`-second cooldown, then `blocked` seconds of being hit as it could start (no event), then its next start. */
-function loneCycle(recover: number, cooldown: number, blocked: number) {
-  return (i: number): Frame => {
-    const t = i * DT;
-    const cycle = recover + cooldown + blocked;
-    const k = t % cycle;
-    const events: IdleEvent[] = Math.abs(k) < DT / 2 ? [{ kind: i === 0 ? 'strike' : 'start', actorId: 1 }] : [];
-    if (k < recover) return { living: [mem(1, 'recover', k, 0)], events };
-    return { living: [mem(1, 'none', 0, Math.max(0, cooldown - (k - recover)))], events };
-  };
+/** One member's REAL attempt starting at tick `s0`: vanish → … → its strike at +1.65 s → a 1.1 s recovery (timer
+ *  advancing) → none with `cooldown` counting down. Returns its frame state at tick i (null before s0). */
+function attempt(id: number, s0: number, i: number, cooldown = 2.6): { m: IdleMember; e: IdleEvent[] } | null {
+  const k = (i - s0) * DT;
+  if (i < s0) return null;
+  const e: IdleEvent[] = i === s0 ? [ev('start', id)] : i === s0 + N(1.65) ? [ev('strike', id)] : [];
+  if (k < 1.65) return { m: mem(id, 'leap', k), e };
+  if (k < 2.75) return { m: mem(id, 'recover', k - 1.65), e };
+  return { m: mem(id, 'none', 0, Math.max(0, cooldown - (k - 2.75))), e };
 }
 
-describe('the forest bench idle meter: end of one attempt → start of the next, by group size', () => {
-  it('two members alternating tells every 2 s: the group gap ≤ 3.0 s', () => {
-    const m = run((i) => ({ living: [mem(1), mem(2)], events: i > 0 && i % N(2) === 0 ? [{ kind: 'tell', actorId: i % N(4) === 0 ? 1 : 2 }] : [] }), 15);
+describe('the forest bench idle meter: bounded attempts, by group size', () => {
+  it('two members alternating real attempts (each start → strike → recovery), one starting every 2 s: the group gap ≤ 3.0 s', () => {
+    const m = run((i) => {
+      const a = attempt(1, N(4) * Math.floor(i / N(4)), i)!;
+      const b = i < N(2) ? { m: mem(2), e: [] } : attempt(2, N(2) + N(4) * Math.floor((i - N(2)) / N(4)), i)!;
+      return { living: [a.m, b.m], events: [...a.e, ...b.e] };
+    }, 15);
     expect(m.maxGroup).toBeLessThanOrEqual(GROUP_BOUND);
   });
 
-  it('the forest bench, seed 5 — F5’s last member #2314, interrupted at each vanish by the player’s hit: attempts every ≤ 2.6 s → within its bound', () => {
-    // (cooldown 2.6 s, its vanish begins, the fighter staggers it out of the vanish, the full cooldown again; no recovery)
-    const m = run((i) => ({ living: [mem(1, 'none', 0, 2.6 - ((i * DT) % 2.6))], events: i > 0 && i % N(2.6) === 0 ? [{ kind: 'start', actorId: 1 }] : [] }), 15);
+  it('the forest bench, seed 5 — F5’s last member #2314, interrupted at each vanish by the player’s hit (a confirmed interruption ends the attempt): starts every 2.6 s → within its bound', () => {
+    // (its vanish begins every 2.6 s; the player's hit lands 0.2 s into it; its cooldown runs from the hit: 2.4 s to the next)
+    const m = run((i) => {
+      const at = i % N(2.6);
+      const events: IdleEvent[] = at === 0 ? [ev('start', 1)] : at === N(0.2) ? [ev('interrupt', 1)] : [];
+      if (at < N(0.2)) return { living: [mem(1, 'vanish', at * DT, 0)], events };
+      const since = at >= N(0.2) ? (at - N(0.2)) * DT : (at + N(2.4)) * DT;
+      return { living: [mem(1, 'none', 0, Math.max(0, 2.4 - since))], events };
+    }, 15);
     expect(m.loneExcess).toBeLessThanOrEqual(0);
   });
 
-  it('the forest bench, seed 6 — F4’s last member #2310: strike, 1.1 s recovery, 2.59 s cooldown, hit by the player as it could start (~1.1 s) → 3.69 s gap, within its own cooldown + 1.5 s', () => {
-    const m = run(loneCycle(1.1, 2.59, 1.1), 15);
-    expect(m.maxLone).toBeGreaterThan(3.0); // (a lone phantom's rhythm exceeds the group bound — and that is allowed)
+  it('the forest bench, seed 6 — F4’s last member #2310: strike, 1.1 s recovery, 2.59 s cooldown, hit by the player as it could start (~1.1 s) → a 3.69 s gap, within its own cooldown + 1.5 s', () => {
+    const cycle = N(1.65 + 1.1 + 2.59 + 1.1);
+    const m = run((i) => {
+      const s0 = cycle * Math.floor(i / cycle);
+      const a = attempt(1, s0, i, 2.59)!;
+      const k = (i - s0) * DT;
+      const hits = k > 2.75 + 2.59 && (i - s0) % N(0.4) === 0 ? [ev('interrupt', 1)] : []; // (his hits while it is in no attempt)
+      return { living: [a.m], events: [...a.e, ...hits] };
+    }, 20);
+    expect(m.maxLone).toBeGreaterThan(3.0); // (a lone phantom's rhythm exceeds the group bound — allowed)
+    expect(m.maxLone).toBeLessThan(3.75);
     expect(m.loneExcess).toBeLessThanOrEqual(0);
-    expect(m.maxLone).toBeLessThanOrEqual(2.59 + LONE_GRACE + 1e-6);
   });
 
-  it('NEGATIVE (Sol r2, 1): a recovery FROZEN 6 s (timer held at 0), two members, in sight, player standing → gap > 3 s', () => {
-    expect(run(() => ({ living: [mem(1, 'recover', 0), mem(2)] }), 6).maxGroup).toBeGreaterThan(5.9);
+  it('the forest bench, seed 14 — F5’s last member #2314: a hit it SHRUGS OFF mid-leap (its strike lands 0.05 s later), its recovery waiting 0.1 s to land then cut by the next hit, cooldown 2.76 s, next start 2.82 s after → within its bound (the strike and recovery credited)', () => {
+    const m = run((i) => {
+      const t = i * DT;
+      const e: IdleEvent[] = [];
+      if (i === 0) e.push(ev('start', 1));
+      if (i === N(1.6)) e.push(ev('interrupt', 1));
+      if (i === N(1.65)) e.push(ev('strike', 1), ev('hit', 1));
+      if (i === N(2.25)) e.push(ev('interrupt', 1));
+      if (i === N(5.07)) e.push(ev('start', 1));
+      if (i === N(5.07 + 1.65)) e.push(ev('strike', 1));
+      if (t < 1.65) return { living: [mem(1, 'leap', t)], events: e };
+      if (t < 1.75) return { living: [mem(1, 'recover', 0)], events: e }; // (it falls back to the ground: its recovery waits 0.1 s)
+      if (t < 2.25) return { living: [mem(1, 'recover', t - 1.75)], events: e };
+      if (t < 5.07) return { living: [mem(1, 'none', 0, Math.max(0, 2.76 - (t - 2.25)))], events: e };
+      return { living: [mem(1, t < 5.07 + 1.65 ? 'leap' : 'recover', t - 5.07)], events: e };
+    }, 7.5);
+    expect(m.loneExcess).toBeLessThanOrEqual(0);
+    expect(m.maxLoneAt).toContain('cooldown 2.7');
   });
 
-  it('NEGATIVE (Sol r2, 2): progress events of a NON-member every 2 s do not count for the measured group → gap > 3 s', () => {
-    const m = run((i) => ({ living: [mem(1), mem(2)], events: i % N(2) === 0 ? [{ kind: 'tell', actorId: 999 }] : [] }), 15);
-    expect(m.maxGroup).toBeGreaterThan(14);
-  });
-
-  it('NEGATIVE (Sol r3, 1): PHASE CHURN (vanish ↔ gone at timer 0 for 10 s) is not progress → gap > 3 s', () => {
-    expect(run((i) => ({ living: [mem(1, i % 2 ? 'vanish' : 'gone', 0), mem(2)] }), 10).maxGroup).toBeGreaterThan(9.9);
-  });
-
-  it('NEGATIVE (Sol r3, 2): a LIMBO retrying its rest spot for 10 s (its timer advancing, never leaving) is not progress → gap > 3 s', () => {
-    expect(run((i) => ({ living: [mem(1, 'limbo', i * DT), mem(2)] }), 10).maxGroup).toBeGreaterThan(9.9);
-  });
-
-  it('NEGATIVE (lone): a last member that never starts again after its cooldown exceeds its own bound', () => {
-    const m = run((i) => ({ living: [mem(1, 'none', 0, Math.max(0, 2.6 - i * DT))], events: i === 0 ? [{ kind: 'strike', actorId: 1 }] : [] }), 8);
-    expect(m.loneExcess).toBeGreaterThan(0);
+  it('the forest bench, seed 20 — the old group’s last member killed by the player’s hit in its vanish (a confirmed interruption), a NEW group of three waking on that frame, its first start 0.58 s later → a small group gap', () => {
+    const m = run((i) => {
+      const t = i * DT;
+      if (t < 0.2) return { living: [mem(9, t < 0.05 ? 'none' : 'vanish', t)], events: i === N(0.05) ? [ev('start', 9)] : [] };
+      const e: IdleEvent[] = i === N(0.2) ? [ev('interrupt', 9)] : i === N(0.78) ? [ev('start', 1)] : i === N(0.78 + 1.65) ? [ev('strike', 1)] : [];
+      return { living: [mem(1, t >= 0.78 ? (t < 2.43 ? 'leap' : 'recover') : 'none', t - 0.78), mem(2), mem(3)], events: e };
+    }, 3.5);
+    expect(m.maxGroup).toBeLessThan(1.0);
   });
 
   it('a player out of their sight, or not standing (hanging / clinging: the stated hiding place), is no gap', () => {
-    const unseen = run(() => ({ living: [mem(1, 'none', 0, 0, false), mem(2, 'none', 0, 0, false)] }), 8);
-    expect(unseen.maxGroup).toBe(0);
-    const hanging = run(() => ({ living: [mem(1), mem(2)] }), 8, false);
-    expect(hanging.maxGroup).toBe(0);
+    expect(run(() => ({ living: [mem(1, 'none', 0, 0, false), mem(2, 'none', 0, 0, false)] }), 8).maxGroup).toBe(0);
+    expect(run(() => ({ living: [mem(1), mem(2)] }), 8, false).maxGroup).toBe(0);
+  });
+
+  // THE ADVERSARIAL TABLE: every probe Sol has used (rounds 1–4). Each must be reported BEYOND its bound.
+  const PROBES: { name: string; s: number; frames: (i: number) => Frame; beyond: (m: IdleMeter) => boolean; expect: string }[] = [
+    {
+      name: 'r2: a recovery FROZEN 6 s (timer held at 0), two members, no events',
+      s: 6, frames: () => ({ living: [mem(1, 'recover', 0), mem(2)] }),
+      beyond: (m) => m.maxGroup > 5.9, expect: 'gap > 5.9 s',
+    },
+    {
+      name: 'r2: a REAL strike whose recovery then freezes (timer stops at 0.5 s) for 7 s',
+      s: 8, frames: (i) => {
+        const e = i === 1 ? [ev('start', 1)] : i === N(0.5) ? [ev('strike', 1)] : [];
+        const t = i * DT;
+        return { living: [t < 0.5 ? mem(1, 'leap', t) : mem(1, 'recover', Math.min(0.5, t - 0.5)), mem(2)], events: e };
+      },
+      beyond: (m) => m.maxGroup > 6.5, expect: 'gap > 6.5 s',
+    },
+    {
+      name: 'r2: events of a NON-member (tells, strikes, interrupts) every 2 s for 15 s',
+      s: 15, frames: (i) => ({ living: [mem(1), mem(2)], events: i % N(2) === 0 ? [ev('tell', 999), ev('strike', 999), ev('interrupt', 999)] : [] }),
+      beyond: (m) => m.maxGroup > 14, expect: 'gap > 14 s',
+    },
+    {
+      name: 'r2: the player HITS a member that is in no attempt, every 2 s for 15 s',
+      s: 15, frames: (i) => ({ living: [mem(1), mem(2)], events: i > 0 && i % N(2) === 0 ? [ev('interrupt', 1)] : [] }),
+      beyond: (m) => m.maxGroup > 14, expect: 'gap > 14 s',
+    },
+    {
+      name: 'r3: PHASE CHURN vanish ↔ gone at timer 0 for 10 s',
+      s: 10, frames: (i) => ({ living: [mem(1, i % 2 ? 'vanish' : 'gone', 0), mem(2)] }),
+      beyond: (m) => m.maxGroup > 9.9, expect: 'gap > 9.9 s',
+    },
+    {
+      name: 'r3: LIMBO retrying its rest spot for 10 s (timer advancing, never leaving)',
+      s: 10, frames: (i) => ({ living: [mem(1, 'limbo', i * DT), mem(2)] }),
+      beyond: (m) => m.maxGroup > 9.9, expect: 'gap > 9.9 s',
+    },
+    {
+      name: 'r4: ABORT-STARTS — two members alternating starts every 2 s that abort at once (no strike, no interruption) for 10 s',
+      s: 10, frames: (i) => {
+        const at = i % N(2);
+        const who = Math.floor(i / N(2)) % 2 ? 2 : 1;
+        const e = i > 0 && at === 0 ? [ev('start', who)] : [];
+        return { living: [mem(1, who === 1 && i > 0 && at < 6 ? 'vanish' : 'none', at * DT), mem(2, who === 2 && at < 6 ? 'vanish' : 'none', at * DT)], events: e };
+      },
+      beyond: (m) => m.maxGroup > 9, expect: 'gap > 9 s',
+    },
+    {
+      name: `r4: a PHASE TIMER WITHOUT EXIT — a start, then 'gone' advancing 10 s, never reaching a strike (expires after ${PENDING_MAX.toFixed(2)} s)`,
+      s: 10, frames: (i) => ({ living: [mem(1, i === 0 ? 'none' : 'gone', i * DT), mem(2)], events: i === 1 ? [ev('start', 1)] : [] }),
+      beyond: (m) => m.maxGroup > 9.9, expect: 'gap > 9.9 s',
+    },
+    {
+      name: 'r4: RELABELLED COOLDOWN — survivor’s cooldown 0.50 s at the gap’s start, its teammate dies at 2.75 s, it never starts: judged by the cooldown it actually has at the death (0) → over 1.5 s at 4.5 s',
+      s: 4.5, frames: (i) => {
+        const t = i * DT;
+        return { living: t < 2.75 ? [mem(1, 'none', 0, Math.max(0, 0.5 - t)), mem(2)] : [mem(1, 'none', 0, 0)] };
+      },
+      beyond: (m) => m.loneExcess > 0.2 && m.maxLoneAt.includes('cooldown 0.00') && m.maxGroup > 2.7 && m.maxGroup <= GROUP_BOUND,
+      expect: 'group gap 2.75 s scored as a group; then lone gap 1.75 s > its 1.5 s bound (no 2.75 s cooldown invented)',
+    },
+    {
+      name: 'r4: OFF-BY-ONE — a 181-tick gap (3.0167 s) closed by a qualifying start on its 181st tick',
+      s: 5, frames: (i) => ({ living: [mem(1, i >= N(181 / 60) ? 'leap' : 'none', 0), mem(2)], events: i === 181 ? [ev('start', 1)] : i === 200 ? [ev('strike', 1)] : [] }),
+      beyond: (m) => m.maxGroup > GROUP_BOUND + 0.01, expect: 'gap ≥ 3.0167 s',
+    },
+    {
+      name: 'r4 (trace): a hit the member SHRUGS OFF on an attempt that then never strikes (its sequence runs on, expires)',
+      s: 10, frames: (i) => ({ living: [mem(1, i < 6 ? 'none' : 'gone', i * DT), mem(2)], events: i === 6 ? [ev('start', 1)] : i === 18 ? [ev('interrupt', 1)] : [] }),
+      beyond: (m) => m.maxGroup > 9, expect: 'gap > 9 s',
+    },
+    {
+      name: 'r4 (trace): a NEW group waking does not hide the old group’s idle (two members idle 4 s, then a group of three joins)',
+      s: 6, frames: (i) => ({ living: i * DT < 4 ? [mem(1), mem(2)] : [mem(1), mem(2), mem(3), mem(4), mem(5)] }),
+      beyond: (m) => m.maxGroup > 3.9, expect: 'gap > 3.9 s',
+    },
+    {
+      name: 'lone: a last member that never starts again after its 2.6 s cooldown',
+      s: 8, frames: (i) => ({ living: [mem(1, 'none', 0, Math.max(0, 2.6 - i * DT))] }),
+      beyond: (m) => m.loneExcess > 0, expect: 'beyond cooldown + 1.5 s',
+    },
+  ];
+  for (const p of PROBES) {
+    it(`ADVERSARIAL — ${p.name}: ${p.expect}`, () => {
+      const m = run(p.frames, p.s);
+      const said = `group ${m.maxGroup.toFixed(4)} s · lone ${m.maxLone.toFixed(4)} s (excess ${Number.isFinite(m.loneExcess) ? m.loneExcess.toFixed(4) : '-'}) ${m.maxLoneAt}`;
+      expect(p.beyond(m), said).toBe(true);
+    });
+  }
+
+  it('the lone bound is the survivor’s cooldown + 1.5 s', () => {
+    expect(LONE_GRACE).toBe(1.5);
+    expect(GROUP_BOUND).toBe(3.0);
   });
 });
