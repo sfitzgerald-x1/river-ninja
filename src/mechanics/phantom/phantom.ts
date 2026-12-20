@@ -33,6 +33,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
 import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
+import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
 /** Phantom timings not in the tuning table. */
 /** A pushed light enemy may be knocked off a low step but never off a perch (the blades' / archers' limit). */
@@ -985,6 +986,8 @@ export class PhantomActor implements EnemyActor {
       this.updateAnim(dt);
       return;
     }
+    // (the door line) its boss's fort while that fort's close is pending — null otherwise (and for a phantom with no boss)
+    this.doorFort = this.doorFortNow(ctx);
     // (ambush leash) a sprung group tied to its thicket — judged once per step for the whole group
     if (this.ambush && this.squad.ambushAt !== null) this.leashGroup(ctx);
     // EnemySpawn.ambush: hidden and passive until its group springs (no perception, no behaviour)
@@ -1254,7 +1257,7 @@ export class PhantomActor implements EnemyActor {
       squad.leaveRing(this.id);
       this.releaseMelee();
       this.role = 'chase';
-      if (this.lastKnown) this.moveTo(ctx, this.leashed(this.lastKnown), speed, 0.8);
+      if (this.lastKnown) this.moveTo(ctx, this.doorGoal(ctx, this.leashed(this.lastKnown)), speed, 0.8);
       return;
     }
     // keep to the squad's ring and face the player; in the fallback (no portal point) close to ground-leap range
@@ -1284,7 +1287,13 @@ export class PhantomActor implements EnemyActor {
       goal = this.leashed(target);
       arrive = PHANTOM_AI.groundLeapMax - 1;
     } else goal = this.leashed(tooClose ? this.pos : (squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target));
-    if (tooClose && this.takeoff) {
+    // (the door line) never a ring slot / take-off / approach point that rests in the doorway while the close is pending
+    const doorFix = !!this.doorFort && (inDoorway(this.doorFort, this.pos, R) || inDoorway(this.doorFort, goal, R));
+    if (doorFix) {
+      goal = this.doorGoal(ctx, goal);
+      arrive = 0.2;
+    }
+    if (!doorFix && tooClose && this.takeoff) {
       // the take-off point is a short walk around the player (validated): straight at it, then face him
       const dx = this.takeoff.x - this.pos.x;
       const dz = this.takeoff.z - this.pos.z;
@@ -1399,7 +1408,24 @@ export class PhantomActor implements EnemyActor {
   /** Appear / restore points: inside the leash, and never across its fort's CLOSED gate from `from` (where it vanished). */
   private appearFilter(from: Vec3 = this.pos): AppearFilter {
     const side = this.fort && this.gateClosed ? this.insideFort(from) : null;
-    return (q) => distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6 && (side === null || this.insideFort(q) === side) && this.wardClear(q);
+    const door = this.doorFort; // (the door line) no appear spot / landing in the gate or a ward strip while the close is pending
+    return (q) => distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6 && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R));
+  }
+  /** (the door line) its group's boss's fort, while the boss is engaged and that fort's gate is not yet solid. */
+  private doorFort: Fort | null = null;
+  private doorFortNow(ctx: SimContext): Fort | null {
+    const boss = ctx.actors.find((a) => a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId && !!(a as { bossInfo?: unknown }).bossInfo) as { bossInfo(): { fortId: number; engaged: boolean } } | undefined;
+    if (!boss) return null;
+    const info = boss.bossInfo();
+    const f = ctx.level.forts.find((q) => q.id === info.fortId);
+    return closePending(ctx, f, info.engaged) ? f : null;
+  }
+  /** (the door line) a goal that would rest in the doorway — or any goal while it stands in it — is moved inward. */
+  private doorGoal(ctx: SimContext, goal: Vec3): Vec3 {
+    const f = this.doorFort;
+    if (!f) return goal;
+    if (inDoorway(f, this.pos, R)) return inwardOf(ctx, f, this.pos, R);
+    return inDoorway(f, goal, R) ? inwardOf(ctx, f, goal, R) : goal;
   }
   /** (the boss ward) never an appear spot within PHANTOM_AI.wardClear m of — or inside — one of its fort's ward boxes */
   private wardClear(q: Vec3): boolean {

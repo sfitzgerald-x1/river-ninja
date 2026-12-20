@@ -55,6 +55,7 @@ import { DEPTH, swipeTiming, type SwipeEventExtra } from '../../combat/depth';
 /** The player's swing as combat's `swipe` event publishes it (+ depth's extra: the riposte flag; sprint / slide: `kind`). */
 type SwingSeen = GameEvents['swipe'] & Partial<SwipeEventExtra> & { kind?: string };
 import { BoundsMemo } from '../shared/boundsmemo';
+import { closePending, inDoorway } from '../shared/doorline';
 
 /** SHOGUN-PRESENCE: ONE number scales everything that is HIM — body (collision, separation, bounds, every body-box check:
  *  walk home, blink, shadow-step landing, safe points), hurtbox, eye / chest (perception, auto-target, bolt spawn), sword
@@ -3277,12 +3278,15 @@ export class ShogunMaster implements BossActor {
     const th0 = Math.atan2(portal.x - target.x, portal.z - target.z);
     const r = Math.min(distXZ(portal, target), ECHO.reach - 0.2);
     const b = { ...this.blinker(), radius: ECHO.radius, height: ECHO.height, chest: ECHO.height * 0.62 };
+    // (the door line) while his own close is pending, no echo rises in his gate box (his ward strips already keep 1 m)
+    const door = closePending(ctx, this.fort, this.engaged) ? this.fort : null;
     const ok = (q: Vec3) => {
       const g = ctx.physics.groundHeight(q.x, q.z, target.y + 1.5);
       if (!Number.isFinite(g.y) || Math.abs(g.y - target.y) > 1.2) return null;
       const at = { x: q.x, y: g.y, z: q.z };
       if (distXZ(at, portal) < 0.9) return null;
       if (!blinkSpotOk(ctx, b, at, pl)) return null; // (the ward metre: the blinker's inArena — wardClearOf)
+      if (door && inDoorway(door, at, ECHO.radius)) return null;
       return at;
     };
     // (review of 54ddfd62) the camera only ORDERS, never decides: every valid spot within ±100° of the line, then every
