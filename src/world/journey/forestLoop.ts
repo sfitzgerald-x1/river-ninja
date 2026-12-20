@@ -17,6 +17,7 @@ import { MAX_WALK_SLOPE_DEG, type Level } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
 import { chainArc, chainAt, chainOf } from '../shrines';
 import { LEG4_ROAD_LOOP, LEG4_LOOP_SHELF } from '../relief.draft';
+import { beforeRunGapCrease } from '../relief';
 import { Parts } from './kit';
 import { feet, fightGround } from './leg2';
 import type { JourneyCtx, LegStructures, SquadSpec } from './types';
@@ -174,7 +175,8 @@ export function journeyForestLoop(
   S: { shrine: { x: number; z: number }; along: readonly number[]; lateral: readonly number[]; spacing: number; shrineClear: number; fightGrade: number; cane: { along: number; across: number; depth: number } },
 ): LegStructures {
   const C = FOREST_LOOP;
-  const P = new Parts(ctx.terrain, 4, C.group);
+  // (the run gap's crease fix — six vertices at z 606, seed 1 — is invisible to the search: F4 / F5 as on main)
+  const P = new Parts(beforeRunGapCrease(ctx.terrain), 4, C.group);
   const th = (x: number, z: number) => P.hf.height(x, z);
   const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
   const ch = chainOf(loopRoad);
