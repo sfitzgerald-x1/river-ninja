@@ -21,7 +21,7 @@ import { createHollowRonin } from '../../mechanics/ronin';
 import { byClass, spawnEnemies, type EnemyFactory } from '../../mechanics/shared/enemy';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { reachClosure } from './closure';
-import { buildJourney } from './journey';
+import { buildJourney, JOURNEY_PARTS } from './journey';
 import { arenasOf } from './arenas';
 import type { Box3 } from '../../core/math';
 
@@ -65,17 +65,28 @@ const PIECES: [string, number, number, number, number, number, number][] = [
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const inBox = (n: { x: number; z: number }, B: Box3, m = 0) => n.x >= B.min.x - m && n.x <= B.max.x + m && n.z >= B.min.z - m && n.z <= B.max.z + m;
 
+// his eleven pieces' first id, per seed, as measured (nothing before him renumbers)
+const RONIN_FIRST: Record<number, number> = { 1: 1970, 2: 1957, 3: 1961 };
+
 describe("the journey, HEAD 2: the Ronin's court live", () => {
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: layout 2's five pieces (eleven solids, no beam), exactly as measured, appended after every other solid, every one a deck of his`, T, () => {
       const level = buildJourney(seed);
       const got = level.solids.filter((s) => /^ronin-(terrace|stair|rock)$|^torii-beam$/.test(s.tag ?? ''));
       expect(got.map((s) => [s.tag, r3(s.box.min.x), r3(s.box.min.y), r3(s.box.min.z), r3(s.box.max.x), r3(s.box.max.y), r3(s.box.max.z)])).toEqual(PIECES);
-      // (after every other solid of the level but those appended at a LATER rank — the Empress's palace galleries (rank 3)
-      // and her back gate's east wing (rank 4) — so his pieces' ids stand as they were measured)
-      const after = Math.max(...got.map((s) => s.id));
-      const others = level.solids.filter((s) => !got.includes(s) && !(s.group === 102 && s.id > after)); // (her palace's later-rank solids: the galleries, the back gate's east wing)
-      expect(Math.min(...got.map((s) => s.id))).toBeGreaterThan(Math.max(...others.map((s) => s.id)));
+      // his eleven solids are CONTIGUOUS, in order, with exactly these first ids (as they were measured, = main's own
+      // build); everything after them is a piece appended at a LATER rank, by its tag (the Empress's palace galleries,
+      // rank 3; the back gate's east wing, rank 4), or a solid of a leg's LATE structure (`LegStructures.late`, applied
+      // after everything: the cemetery) by the id range `applyLeg` recorded on it — excused by name, not by count
+      const ids = got.map((s) => s.id);
+      expect(ids).toEqual(ids.map((_, i) => ids[0] + i));
+      expect(ids[0]).toBe(RONIN_FIRST[seed]);
+      const LATER = new Set(['palace-gallery', 'palace-wall']);
+      type LateOf = { late?: { structures: { applied?: { solids: [number, number] } } }[] };
+      const lateRanges = (JOURNEY_PARTS.get(level)?.legs ?? []).flatMap((s) => (s as unknown as LateOf).late ?? []).map((a) => a.structures.applied?.solids).filter((r): r is [number, number] => !!r);
+      const isLate = (id: number) => lateRanges.some(([a, b]) => id >= a && id < b);
+      const after = level.solids.filter((s) => s.id > ids[ids.length - 1]);
+      expect(after.filter((s) => !LATER.has(s.tag ?? '') && !isLate(s.id)).map((s) => `${s.id}:${s.tag}`)).toEqual([]);
       const a3 = arenasOf(level).find((a) => a.stop === 'A3')!;
       expect(got.every((s) => a3.decks.includes(s.id))).toBe(true);
     });
