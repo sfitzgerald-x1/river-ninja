@@ -32,7 +32,7 @@ import { campfires, sakuraCamp } from './campfire';
 import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
-import { mountains, skydome, mist, surveyFog } from './sky';
+import { mountains, rearValley, skydome, mist, surveyFog } from './sky';
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
@@ -106,6 +106,11 @@ export class InkWorldRenderer implements WorldRenderer {
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
+    const rear=rearValley(level);
+    if(rear) {
+      wash.defines.REAR_VALLEY=1;
+      wash.uniforms.rearValley={value:rear};
+    }
     if(spill) gorgeBanks.set(scene,spill);
     if (camp) {
       const tree=camp.tree.pos, fire=camp.fire.pos;
