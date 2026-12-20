@@ -50,7 +50,11 @@ export const WISP = {
   rise: { time: 1.2, markRadius: 1.0, hittablePresence: 0.5 },
   dissolve: 0.4,
   charge: {
-    windup: 0.8,
+    /** (the Lead's ruling after the screens: 0.8 → 0.5 s) */
+    windup: 0.5,
+    /** its cut never lands sooner than this after the tell's first tick (a short lane waits planted): the wedge is on
+     *  the ground ≥ 1.0 s before it can hurt */
+    minWarning: 1.0,
     /** dash speed (m/s): a 7.2 m lane in 0.45 s */
     speed: 16,
     minLen: 4,
@@ -68,12 +72,13 @@ export const WISP = {
     damage: 1,
     knockback: 4,
     recover: 1.2,
-    cooldown: 4.0,
+    /** (the Lead's ruling: two on the field, each charging about as often as one did at 6.0 s) */
+    cooldown: 8.0,
     /** after a rise, before its first windup */
     first: 0.6,
     /** (the Lead's knob) b is placed where the player is HEADING at the contact: his position + his velocity × the time to
      *  contact, the lead clamped to `leadMax` m and to free court floor, then `short` m short of it along a → b */
-    leadAim: false,
+    leadAim: true,
     leadMax: 4,
   },
   coven: { maxAlive: 2, spacing: 0.75, laterDelay: 3.0, minFromPlayer: 3 },
@@ -391,7 +396,7 @@ export class WispActor implements Actor {
     }
     if (!end || Math.abs(end.x - bx) > 1e-6 || Math.abs(end.z - bz) > 1e-6) return false;
     const dash = len / WISP.charge.speed;
-    const dangerStart = this.coven.windup + dash + WISP.charge.plantTicks * TICK;
+    const dangerStart = Math.max(this.coven.windup + dash + WISP.charge.plantTicks * TICK, WISP.charge.minWarning);
     const contact = ctx.time + dangerStart;
     if (!this.landingClear(contact)) return false;
     // commit: the claim, the tell (both ends fixed now)

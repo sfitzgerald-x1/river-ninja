@@ -163,7 +163,7 @@ function toCharge(phantoms = 0, kill = 0) {
 }
 
 describe('WISPS: THE MARKED CHARGE', () => {
-  it('its windup publishes the lane a → b (b 1.2 m short of the player) and the cut wedge at b, dangerStart = windup + dash + 5 ticks; NO damage on any dash tick; the cut lands on its one live tick, only from dangerStart', () => {
+  it('its windup publishes the lane a → b (b 1.2 m short of the player) and the cut wedge at b, dangerStart = windup + dash + 5 ticks (never under 1.0 s); NO damage on any dash tick; the cut lands on its one live tick, only from dangerStart', () => {
     const s = toCharge();
     const t = s.tell;
     const wsp = s.wisps()[0];
@@ -177,7 +177,8 @@ describe('WISPS: THE MARKED CHARGE', () => {
     expect(t.halfAngleDeg).toBe(WISP.charge.halfAngleDeg);
     expect(t.halfWidth).toBe(WISP.radius);
     expect(t.tellId).toBeGreaterThan(0);
-    expect(t.dangerStart).toBeCloseTo(WISP.charge.windup + len / WISP.charge.speed + WISP.charge.plantTicks * DT, 9);
+    expect(t.dangerStart).toBeCloseTo(Math.max(WISP.charge.windup + len / WISP.charge.speed + WISP.charge.plantTicks * DT, WISP.charge.minWarning), 9);
+    expect(t.dangerStart).toBeGreaterThanOrEqual(1.0 - 1e-9);
     // a player standing still: no pip before dangerStart; exactly one at the cut
     s.dmg.length = 0;
     const end = t.t + t.dangerStart! + 0.5;
@@ -264,6 +265,7 @@ describe('WISPS: THE MARKED CHARGE', () => {
     expect(s.wispTells().length).toBeGreaterThan(3);
     const host = s.r;
     for (const t of s.wispTells()) {
+      expect(t.dangerStart!).toBeGreaterThanOrEqual(1.0 - 1e-9); // the wedge on the ground ≥ 1.0 s before it can hurt
       expect(host.wispInCourt(t.b!)).toBe(true);
       expect(ghostSpotOk(s.w.ctx(), host, t.b!)).toBe(true);
     }
