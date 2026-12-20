@@ -62,6 +62,8 @@ export const BENCH_IDLE_SLOW = 3;
 /** m/s his route distance must close by for him not to be idle; s between its samples. */
 const IDLE_CLOSE = 0.5;
 const IDLE_SAMPLE = 0.5;
+/** m/s: a detour tick counts as productive (exempt from the freeze limit) only while he moves at least this fast */
+export const IDLE_MOVING = 0.5;
 /** m: the drop the back-into-the-court route lets the player's body take (a ledge he walks off, not a cliff). */
 const BACK_IN_DROP = 2.5;
 export type BotKind = 'spam' | 'facing' | 'panic' | 'skilled' | 'decent' | 'camper' | 'runner' | 'kiter' | 'percher' | 'gateroad' | 'orbit';
@@ -110,6 +112,8 @@ export interface BenchAudit {
  */
 export class IdleMeter {
   private run = 0;
+  /** of the stretch, the time that was NOT productive detour time (moving at IDLE_MOVING m/s or more while a detour runs) */
+  private runIdle = 0;
   private runDetour = false;
   longest = 0;
   longestDetour = 0;
@@ -168,15 +172,22 @@ export class IdleMeter {
     }
     if (this.run === 0) this.runStart = { t, king: { ...k.pos }, player: { ...p.pos }, doing: `${st}${k.debugInfo().attack ? `/${k.debugInfo().attack}` : ''}` };
     this.run += DT;
-    if (k.detouring()) this.runDetour = true;
+    // only PRODUCTIVE detour time is exempt from the freeze limit (the captain's reviewer: any detour tick moved the whole
+    // stretch into the 10 s bucket, so a motionless King with the flag set passed at 7 s): walking his route counts
+    // against the detour's 10 s; standing still counts against the 6 s, flag or no flag
+    const productive = k.detouring() && Math.hypot(k.vel.x, k.vel.z) >= IDLE_MOVING;
+    if (productive) this.runDetour = true;
+    else this.runIdle += DT;
   }
-  /** A stretch ends: it is a detour's if one of his detours ran at any time in it (the count that starts one is part of
-   *  it). Also call at the fight's end. */
+  /** A stretch ends (also call at the fight's end). */
   close(): void {
     if (this.run >= BENCH_IDLE_SLOW && this.runStart) this.slow.push({ ...this.runStart, dur: this.run, detour: this.runDetour });
+    // the freeze measure: the stretch's unproductive time (all of it when no detour walked); the detour measure: the
+    // whole stretch when a detour walked in it
+    this.longest = Math.max(this.longest, this.runIdle);
     if (this.runDetour) this.longestDetour = Math.max(this.longestDetour, this.run);
-    else this.longest = Math.max(this.longest, this.run);
     this.run = 0;
+    this.runIdle = 0;
     this.runDetour = false;
   }
 }
