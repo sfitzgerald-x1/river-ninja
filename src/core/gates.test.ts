@@ -285,6 +285,25 @@ describe('GateController', () => {
     expect(gates.isWarded(fortId)).toBe(true);
   });
 
+  it('sealInside widens where the player counts as inside; without it the courtyard rules, as before', () => {
+    const base = levelWithGate();
+    const ward = box3(-10, 4, 169.5, 10, 20, 170.5);
+    // a band between the arena (courtyard, z ≤ 170) and the walls: the player stands at z 171.5 (centre 171.8)
+    const run = (sealInside?: ReturnType<typeof box3>) => {
+      const level: Level = { ...base, forts: [{ ...base.forts[0], wards: [ward], ...(sealInside ? { sealInside } : {}) }, ...base.forts.slice(1)] };
+      const sim = new Sim(level);
+      const gates = new GateController(sim);
+      const fortId = level.forts[0].id;
+      sim.add(playerAt(171.5));
+      sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Ronin' });
+      gates.step();
+      return gates.isWarded(fortId);
+    };
+    expect(run()).toBe(false); // no field: the courtyard decides, exactly as on main
+    expect(run(box3(-10, 0, 150.5, 10, 10, 173))).toBe(true); // the wider box: sealed in from the band
+    expect(run(box3(-10, 0, 150.5, 10, 10, 171))).toBe(false); // a box that stops short of him: still outside
+  });
+
   it('wards come up in the legacy close too, and a fort without wards reports none', () => {
     const base = levelWithGate();
     const ward = box3(-10, 4, 169.5, 10, 20, 170.5);
