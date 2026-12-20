@@ -26,6 +26,14 @@ const mark = (k: number) => {
 };
 
 describe('the meteor mark', () => {
+  it('is a warning, never the fire\'s colours: no scarlet or orange on it until the blast (it cannot burn yet)', () => {
+    const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
+    const fire = (c: T.Color) => {
+      const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+      return k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05;
+    };
+    for (const k of [0.05, 0.3, 0.6, 0.8]) expect(mark(k).filter(s => fire(s.color)), `k ${k}`).toHaveLength(0);
+  });
   it('covers the top\'s footprint for its warning: the edge inked all round, nothing on the top past the slack', () => {
     for (const k of [0.2, 0.6, 0.95]) {
       const stamps = mark(k);

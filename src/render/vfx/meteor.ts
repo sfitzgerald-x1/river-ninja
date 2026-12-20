@@ -11,7 +11,7 @@ import { Stamp, type Batch } from './ink';
 const soot = new T.Color('#240f17'), scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
 const gold = new T.Color('#ffbd42'), ember = new T.Color('#ffce59');
 /** A catching top's deep red (not yet burning: never the fire's orange). */
-const catchRed = new T.Color('#8a1e14');
+const catchRed = new T.Color('#8a1e14'), warnRed = new T.Color('#7a1d14');
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const wob = (k: number, time: number) => 0.5 + 0.5 * Math.sin(hash(k) * 6.2832 + time * (0.6 + 0.8 * hash(k + 17)));
 const ease = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
@@ -84,11 +84,11 @@ export class MeteorTell {
         const bw = 0.34, shift = 0.1 * (2 * wob(key, time) - 1);
         this.p.set(bx + ox * shift, y, bz + oz * shift);
         this.band(q, bw); stamps.add(this.m, soot, 1, Stamp.Stroke);
-        // Ink seeping in from the edge toward the middle, warming from scarlet to orange, gold as it lands.
+        // Oxblood ink seeping in from the edge toward the middle (a warning is never the fire's orange), gold as it lands.
         const reach = Math.min(w, d) / 2, seep = 0.96 * reach * Math.max(0.1, fill) * (0.8 + 0.2 * hash(key + 5));
         this.p.set(bx - ox * seep / 2, y - 0.004, bz - oz * seep / 2);
         this.band(q, seep);
-        this.tint.copy(scarlet).lerp(orange, fill).lerp(gold, flash * 0.6);
+        this.tint.copy(warnRed).lerp(scarlet, 0.3 * fill).lerp(gold, flash * 0.7);
         stamps.add(this.m, this.tint, 0.16 + 0.34 * fill + 0.25 * flash, Stamp.Stroke);
         // The gold accent exactly on the edge, brightening as it nears.
         this.p.set(bx, y + 0.006, bz);
@@ -101,8 +101,8 @@ export class MeteorTell {
         const early = ease(k * 3), h = ((0.3 + 0.35 * early + 0.4 * fill) * (0.7 + 0.6 * hash(key + 13)) + 0.35 * flash)
           * (0.85 + 0.15 * Math.sin(time * 13 + key));
         this.tongue(bx + ox * 0.04, y, bz + oz * 0.04, h * 0.42, h, METEOR_SLACK, camera);
-        stamps.add(this.m, scarlet, 0.6 + 0.35 * Math.max(early, fill), Stamp.Rise);
-        if (flash > 0) { this.tongue(bx + ox * 0.04, y, bz + oz * 0.04, h * 0.2, h * 0.6, METEOR_SLACK, camera); stamps.add(this.m, gold, flash, Stamp.Rise); }
+        // (Deep red, not the fire's scarlet, and no gold core: a marker that reads from the floor, not a flame.)
+        stamps.add(this.m, catchRed, 0.6 + 0.35 * Math.max(early, fill), Stamp.Rise);
       }
     }
     // Embers gathering: drifting in from the edges toward the middle, rising a little, brightening.
