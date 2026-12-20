@@ -44,11 +44,15 @@ export const caneCurve = `
     // then distribute the remaining nodes up to the first branch.
     float height = instanceMatrix[1].y;
     float scale = clamp((height-.6)/.85, 6., 12.) / 8.;
-    float y = position.y < .05 ? 0. : min(height,.6+uv.x*scale);
+    // The minimum crown scale puts its first joint 3.075 m above soil.
+    // Young shafts can be shorter: run to the joint and overlap the leader
+    // by at least 5 cm, even under spring deflection. Keep the original
+    // height for the instance transform (and its inverse below).
+    float y = position.y < .05 ? 0. : .6+uv.x*scale;
     float flex = uv.y;
     if (position.y > .515) {
-      float fork = min(height,.6+${joint}*scale);
-      y = mix(fork,height,uv.x);
+      float fork = .6+${joint}*scale;
+      y = mix(fork,max(height,fork+.05),uv.x);
       flex += (y-fork)/scale * ${leaderSlope};
     }
     float localY = y / height;
