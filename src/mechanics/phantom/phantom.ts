@@ -1664,7 +1664,8 @@ export class PhantomActor implements EnemyActor {
         if (!this.takeoff || (this.takeoffAge >= 0.5 && !this.takeoffOk(ctx, this.takeoff, target))) this.takeoff = this.pickTakeoff(ctx, target);
         if (this.takeoffAge >= 0.5) this.takeoffAge = 0;
         this.fallbackStall += ctx.dt;
-      } else {
+      } else if (dHim > PHANTOM_AI.groundLeapMin + 0.5) {
+        // (the stall clock is not reset by a small step out of the minimum: only clear of it by 0.5 m — the Lead's (a))
         this.takeoff = null;
         this.fallbackStall = 0;
       }
@@ -2255,8 +2256,10 @@ export class PhantomActor implements EnemyActor {
         break;
       }
       case 'recover': {
-        // the recovery counts on the ground: a strike that ended above it first falls (gravity) and lands
-        if (!this.grounded) this.seqT = 0;
+        // the recovery counts on the ground: a strike that ended above it first falls (gravity) and lands. It waits only
+        // while it is actually FALLING — one supported on an edge (a run face's top) that the physics does not call
+        // grounded is not falling and recovers (the forest bench: frozen in 'recover' for 55 s on run face #11's top)
+        if (!this.grounded && this.vel.y < -0.05) this.seqT = 0;
         if (this.seqT >= PHANTOM.recover - 1e-9) this.endSequence(ctx);
         break;
       }

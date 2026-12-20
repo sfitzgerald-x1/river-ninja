@@ -392,6 +392,29 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     expect(first).toBeLessThanOrEqual(3.0); // (its ordinary cooldown since its last strike, then holdStallTime)
   });
 
+  it('(the Lead’s (a), seed 8) three HOLDING members 1.0 / 2.6 / 4.9 m from a visible STANDING player: a strike starts within 3 s', () => {
+    const w = rig(trio(1, -30));
+    hold(w, 1.0, 0, -32);
+    const ms = (w.phantoms as B[]).filter((q) => q.groupId === 1 && !q.dead);
+    expect(ms.length).toBe(3);
+    hold(w, 3.0, 0, -26); // (let any sequence under way finish)
+    const him = { x: 0, z: -26 };
+    [1.0, 2.6, 4.9].forEach((d, i) => {
+      const q = ms[i];
+      q.cancelSequence?.(w.ctx(), 'lost');
+      Object.assign(q.pos, { x: him.x + d * Math.sin(i * 2.1), y: 0, z: him.z + d * Math.cos(i * 2.1) });
+      q.vel = { x: 0, y: 0, z: 0 };
+    });
+    const t0 = w.sim.time;
+    let first = -1;
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (first < 0 && ms.some((q) => q.id === e.enemyId)) first = w.sim.time - t0; });
+    // the no-ground clock held set (no portal arrival may start): only a strike from where one stands can
+    hold(w, 4.0, him.x, him.z, () => { for (const q of ms) if (!q.dead && !q.pursueHold) q.noteSearch(w.ctx(), false); });
+    console.log(`[pursuit] seed 8's case (standing player, all three holding): first strike started ${first.toFixed(2)} s`);
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(first).toBeLessThanOrEqual(3.0);
+  });
+
   it('a SECOND group woken by a HIT fights on today’s leash: it does not pursue and does not take the slot', () => {
     const w = rig([...trio(1, -30), ...trio(2, 10)]);
     hold(w, 1.0, 0, -32);

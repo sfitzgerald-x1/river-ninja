@@ -17,6 +17,7 @@ import { setupReal } from './testkit';
 type B = any;
 const env = ((globalThis as B).process?.env ?? {}) as Record<string, string | undefined>;
 const RUN = env.FOREST_BENCH === '1';
+const KILLALL = env.P_KILLALL === '1';
 /** Line points ahead of his progress that count (progress, and the walkable route's goal: the same window). */
 const AHEAD = 25;
 
@@ -79,26 +80,38 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   const spawns: EnemySpawn[] = L.spawns.enemies.filter((e: B) => e.class === 'phantom' && e.ambush && groups.includes(e.groupId));
   const rows: string[] = [];
   let deaths = 0, finished = 0, stuckRuns = 0, maxIdle = 0, idleAt = '';
+  let awakeTime = 0, strikesAt = 0, hitsLanded = 0;
+  const perGroup: { pips: number; len: number; n: number; deaths: number }[] = [];
   const pipsL: number[] = [], times: number[] = [];
   for (let seed = env.P_ONLY ? Number(env.P_ONLY) : 1; seed <= (env.P_ONLY ? Number(env.P_ONLY) : N); seed++) {
     const w = setupReal(spawns, { ...line[0], y: line[0].y + 0.05 }, L) as B;
     const p = w.player;
     p.health.max = PIPS;
     p.health.hp = PIPS;
+    // (a lever, sized here before any default changes) P_PHP: every pursuing assassin's health
+    if (env.P_PHP) for (const q of w.phantoms as B[]) if (q.ambush?.pursue) { q.health.max = Number(env.P_PHP); q.health.hp = Number(env.P_PHP); }
     const rng = new Rng(0xf0e57 + seed * 131);
     const rolls: number[] = [];
     const phIds = new Set((w.phantoms as B[]).map((q) => q.id));
     const met = new Set<number>();
-    w.sim.events.on('ambush', (e: B) => met.add(e.groupId));
+    const order: number[] = [];
+    const gStart = new Map<number, number>(), gEnd = new Map<number, number>(), gPips = new Map<number, number>();
+    w.sim.events.on('ambush', (e: B) => { met.add(e.groupId); if (!order.includes(e.groupId)) { order.push(e.groupId); gStart.set(e.groupId, w.sim.time); } });
+    const grpOf = new Map((w.phantoms as B[]).map((q) => [q.id, q.groupId]));
+    w.sim.events.on('hit', (e: B) => {
+      if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) { const g = grpOf.get(e.attackerId)!; gPips.set(g, (gPips.get(g) ?? 0) + e.damage); hitsLanded++; }
+    });
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) strikesAt++; });
     w.sim.events.on('enemyTelegraph', (e: B) => {
       if (!phIds.has(e.enemyId) || rng.next() < 0.2) return; // (it misses one tell in five)
       rolls.push(w.sim.time + Math.max(0.25 + rng.range(-0.04, 0.04), e.duration - 0.3 + rng.range(-0.05, 0.05)));
     });
     // progress: the farthest line index he has been within 3 m of
     let prog = 0, progAt = 0, stuck = false, lastAtk = -9, lastThrow = -9, side = 1, lastStart = 0, unstickUntil = -1, lastFoe = -9;
-    let route: Vec3[] | null = null, routeAt = -9, lastPos = { ...p.pos }, stillFor = 0, fightSince = -1;
+    let route: Vec3[] | null = null, routeAt = -9, lastPos = { ...p.pos }, stillFor = 0, fightSince = -1, unreachSince = -1;
     const hp0 = p.hp();
     let n = 0;
+    let lastG: number | null = null;
     for (; n < 60 * 240 && p.alive(); n++) {
       const t = w.sim.time;
       // his projection onto the line (searched near his progress), and progress
@@ -110,6 +123,9 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       if (bd < 3 && best > prog) { prog = best; progAt = t; }
       if (prog >= endI - 1) break; // FINISHED (the loop's end, the Village shrine's side)
       const awake = (w.phantoms as B[]).filter((q) => !q.dead && q.awareness() !== 'unaware');
+      if (awake.length) awakeTime += 1 / 60;
+      for (const g of order) if (!gEnd.has(g) && !(w.phantoms as B[]).some((q) => q.groupId === g && !q.dead && q.awareness() !== 'unaware')) gEnd.set(g, t);
+      lastG = order.length ? order[order.length - 1] : null;
       if (awake.length) progAt = Math.max(progAt, t - 0); // (no progress expected while a group is awake)
       if (!awake.length && t - progAt > 10) {
         stuck = true;
@@ -124,7 +140,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       if (pur.length) {
         if (pur.some((q) => q.seq !== 'none')) lastStart = t;
         const seen = pur.some((q) => w.ctx().physics.lineOfSight({ x: q.pos.x, y: q.pos.y + 1.1, z: q.pos.z }, { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z }));
-        if (!seen) lastStart = t;
+        if (!seen || !p.view?.().grounded) lastStart = t; // (only a STANDING player: hanging / clinging is the stated hiding place)
         if (t - lastStart > maxIdle) {
           maxIdle = t - lastStart;
           idleAt = `seed ${seed} t ${t.toFixed(2)}: ${pur.map((q) => `#${q.id} ${q.seq} uv ${q.untilVanish?.toFixed(2)} hold ${q.pursueHold} d ${Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z).toFixed(1)} role ${q.role}`).join(' | ')}`;
@@ -142,15 +158,25 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       const leashedOnly = awake.length > 0 && !awake.some((q) => q.pursuingNow);
       if (leashedOnly && fightSince < 0) fightSince = t;
       if (!leashedOnly) fightSince = -1;
-      const givenUp = fightSince >= 0 && t - fightSince > 25;
+      const givenUp = !KILLALL && fightSince >= 0 && t - fightSince > 25;
       if (givenUp) foe = null;
       // reachable: its height within 2 m of his, and ON THE ROAD — ground under it no more than 1.5 m below the line there
       // (the fighter never chases one down into a pit beside the road: one there gets shurikens)
       const lineY = line[best].y;
       const foeGround = foe ? w.ctx().physics.groundHeight(foe.pos.x, foe.pos.z, foe.pos.y + 0.5).y : NaN;
       const reach = foe && Math.abs(foe.pos.y - p.pos.y) < 2 && foeGround > lineY - 1.5;
+      // a foe that has stayed out of reach for 4 s no longer steers him (he goes back to the line; it may follow)
+      if (foe && !reach) { if (unreachSince < 0) unreachSince = t; } else unreachSince = -1;
+      if (foe && !reach && t - unreachSince > 4) foe = null;
+      // KILLALL (the like-for-like row): with the groups leashed, he walks to a living awake member that will not come
+      if (KILLALL && !foe && awake.length) {
+        let k: B = null, kd = Infinity;
+        for (const q of awake) { const d = Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z); if (d < kd && (q.view().presence ?? 1) >= 0.5) { kd = d; k = q; } }
+        if (k && kd < 40) { foe = k; fd = kd; }
+      }
       if (foe && reach) lastFoe = t; // (only a foe it can fight holds it there: one out of reach gets shurikens on the way)
       // a group is awake and one was in sight lately: it holds its ground and lets them come (fights it where it comes)
+      const reachNow = foe && Math.abs(foe.pos.y - p.pos.y) < 2;
       const holdGround = !foe && !givenUp && awake.length > 0 && t - lastFoe < 10;
       // off the line with no progress (a pit it cannot climb): a walkable route back to a line point ahead of its progress
       if (!foe && !holdGround && t - progAt > 1.5 && !route && t - routeAt > 2) {
@@ -167,7 +193,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       const look = route ? route[Math.min(route.length - 1, 1)] : line[Math.min(endI, best + 3)];
       stillFor = Math.hypot(p.pos.x - lastPos.x, p.pos.z - lastPos.z) < 0.02 ? stillFor + 1 / 60 : 0;
       lastPos = { ...p.pos };
-      const tgt = foe && reach ? foe.pos : look;
+      const tgt = foe && (reach || (KILLALL && reachNow)) ? foe.pos : look;
       let yaw = Math.atan2(tgt.x - p.pos.x, tgt.z - p.pos.z);
       const down: Action[] = [], pressed: Action[] = [];
       const ri = rolls.findIndex((r) => r <= t && r > t - 0.05);
@@ -201,13 +227,20 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
     if (stuck || (!dead && !done)) stuckRuns++;
     pipsL.push(dead ? hp0 : hp0 - p.hp());
     const kills = (w.phantoms as B[]).filter((q) => q.dead).length;
+    order.forEach((g, i) => {
+      const f = (perGroup[i] ??= { pips: 0, len: 0, n: 0, deaths: 0 });
+      f.pips += gPips.get(g) ?? 0; f.len += (gEnd.get(g) ?? w.sim.time) - gStart.get(g)!; f.n++;
+      if (dead && g === lastG) f.deaths++;
+    });
     rows.push(`seed ${seed}: ${dead ? 'DIED' : done ? 'finished' : stuck ? `STUCK at line ${prog}/${endI} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})` : `TIMEOUT at line ${prog}/${endI}`} ${(n / 60).toFixed(1)} s · pips ${dead ? hp0 : hp0 - p.hp()} · groups met ${met.size}/${groups.length} · kills ${kills}/${spawns.length}`);
   }
   const s = [...pipsL].sort((x, y) => x - y);
   const med = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor((a.length - 1) / 2)] : NaN);
-  console.log(`FOREST pursuit ${ON ? 'ON' : 'OFF'} · fighter · ${PIPS} pips · line ${line.length} pts (${ids.join(' + ')})\n${rows.join('\n')}\nFOREST TOTAL finished ${finished}/${N} · deaths ${deaths}/${N} · neither ${stuckRuns} · pips median ${N % 2 ? s[(N - 1) / 2] : (s[N / 2 - 1] + s[N / 2]) / 2} mean ${(pipsL.reduce((x, y) => x + y, 0) / N).toFixed(2)} · time to finish median ${med(times).toFixed(1)} s · longest idle (visible, pursuing) ${maxIdle.toFixed(2)} s${idleAt ? ` (${idleAt})` : ''}`);
+  console.log(`FOREST pursuit ${ON ? 'ON' : 'OFF'}${KILLALL ? ' (kills all)' : ''}${env.P_PHP ? ` · pursuer hp ${env.P_PHP}` : ''} · fighter · ${PIPS} pips · line ${line.length} pts (${ids.join(' + ')})\n${rows.join('\n')}\nFOREST TOTAL finished ${finished}/${N} · deaths ${deaths}/${N} · neither ${stuckRuns} · pips median ${N % 2 ? s[(N - 1) / 2] : (s[N / 2 - 1] + s[N / 2]) / 2} mean ${(pipsL.reduce((x, y) => x + y, 0) / N).toFixed(2)} · time to finish median ${med(times).toFixed(1)} s · longest idle (visible, pursuing) ${maxIdle.toFixed(2)} s${idleAt ? ` (${idleAt})` : ''}`);
   // the bot can walk the level: every walk FINISHES or DIES (none stuck, none timed out); with the groups leashed it finishes
   // ≥ 90 % (with the pursuit on, deaths are the measurement, not a bot failure)
+  console.log(`FOREST BY GROUP (in the order met) ${perGroup.map((f, i) => `#${i + 1}: pips ${(f.pips / f.n).toFixed(2)} · fight ${(f.len / f.n).toFixed(1)} s · deaths ${f.deaths} (n ${f.n})`).join(' | ')}`);
+  console.log(`FOREST PRESSURE while a group is awake: ${(strikesAt / Math.max(awakeTime, 1e-9) * 60).toFixed(1)} strike starts / min · ${(hitsLanded / Math.max(strikesAt, 1)).toFixed(2)} hits landed per strike start · awake ${awakeTime.toFixed(0)} s`);
   expect(stuckRuns).toBe(0);
   if (!ON) expect(finished).toBeGreaterThanOrEqual(Math.ceil(N * 0.9));
 }, 0);
