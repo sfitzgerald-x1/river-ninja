@@ -79,25 +79,21 @@ describe("the King's ruined fort", () => {
     const base = buildAscent(1);
     const shr = (l: Level) => shrineProblems(l, new PhysicsWorld(l), chainOf(pathChain()), ascentShrineApproaches(l), SHRINE_PENDING_FORTS, OPEN_FORTS).join(' || ');
     const fort = base.checkpoints.find((c) => c.name === 'Fort shrine')!;
-    expect(fort.activateZones).toHaveLength(2);
+    expect(fort.activateZones).toHaveLength(1); // (the bridge deck: the north breach's zone is gone — the lead's ruling on the user's resume bug)
     expect(shr(base)).toBe('');
     const inCourt = structuredClone(base);
     const z0 = inCourt.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![0];
     z0.min.x -= 3;
     expect(shr(inCourt)).toMatch(/activation zone 0 is -?\d+\.\d m outside fort 1's courtyard/);
     const sp = structuredClone(base);
-    const z1 = sp.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![1];
+    const z1 = sp.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![0];
     sp.spawns.enemies[0].pos = { x: (z1.min.x + z1.max.x) / 2, y: z1.min.y + 1, z: (z1.min.z + z1.max.z) / 2 };
-    expect(shr(sp)).toMatch(/activation zone 1 holds enemy \d+'s spawn/);
+    expect(shr(sp)).toMatch(/activation zone 0 holds enemy \d+'s spawn/);
     const off = structuredClone(base);
     // (every zone off the road: at least one must hold the main line)
     for (const z2 of off.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones!) for (const v of [z2.min, z2.max]) v.x -= 200;
-    expect(shr(off)).toMatch(/activation zone 0, 1 holds no point of the main line \(at least one must\)/);
-    // 9dbd90d's breach zone (its mouth only, x −6 … 2, z −123.2 … −114.8): the King sees a walker before he reaches it
-    const old = structuredClone(base);
-    const z3 = old.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![1];
-    Object.assign(z3.min, { x: -6, z: -123.2 });
-    Object.assign(z3.max, { x: 2, z: -114.8 });
-    expect(shr(old)).toMatch(/activation zone 1: \d+ walkable cells within 4 m of the ground the dormant boss sees lie outside it/);
+    expect(shr(off)).toMatch(/activation zone 0 holds no point of the main line \(at least one must\)/);
+    // (9dbd90d's breach-zone mutation is gone with the breach zone itself: the Fort shrine is no longer armed from the
+    // fort's side of the river — the lead's ruling on the user's resume bug)
   });
 });
