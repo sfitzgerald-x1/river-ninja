@@ -67,13 +67,25 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
   // Pale marks still draw at full strength after the fog, but their paper
   // can disappear against pale mist. Keep the original paving beneath them
   // through their fade-out. No allocations on the frame path.
-  const marks=Array.from({length:slots},()=>({x:0,y:0,z:0,r:0,end:-Infinity}));
+  const marks=Array.from({length:slots},()=>({
+    x:0,y:0,z:0,r:0,end:-Infinity,owner:0,portal:false,id:undefined as number|undefined,
+    drop:'none' as 'none'|'pending'|'fading',naturalEnd:Infinity,
+  }));
   let clock=0, overflow=-Infinity;
   const returnTime=.6, point=new T.Vector3();
-  function reserve(p:Vec3,r:number,end:number) {
+  // WispTells drops cancelled marks over 250 ms, capped by their normal 140 ms tail.
+  const wispDrop=.25, wispOut=.14;
+  function reset() {
+    for(const m of marks) {m.end=-Infinity; m.drop='none';}
+    overflow=-Infinity;
+  }
+  function reserve(p:Vec3,r:number,end:number,owner:number,portal:boolean,id?:number,naturalEnd=Infinity) {
     end+=returnTime;
-    for(const m of marks) if(m.end<clock) {
-      m.x=p.x; m.y=p.y; m.z=p.z; m.r=r; m.end=end; return;
+    for(const m of marks) if(m.end<=clock) {
+      m.x=p.x; m.y=p.y; m.z=p.z; m.r=r; m.end=end;
+      m.owner=owner; m.portal=portal; m.id=id; m.naturalEnd=naturalEnd;
+      m.drop='none';
+      return;
     }
     overflow=Math.max(overflow,end);
   }
@@ -81,16 +93,30 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
     events.on('groundTell',e=>{
       if(e.kind!=='wispRise' && e.kind!=='wispStrike' && e.kind!=='cutWedge') return;
       const end=(e.startTime??clock)+e.duration+.3;
-      reserve(e.b??e.a,(e.radius??1.5)+.25,end);
+      if(e.kind==='cutWedge') {
+        reserve(e.a,(e.radius??1.5)+.25,end,e.ownerId,true,e.portalId??0);
+        return;
+      }
+      const naturalEnd=e.startTime===undefined ? Infinity : e.startTime+Math.max(.1,e.duration)+wispOut;
+      reserve(e.b??e.a,(e.radius??1.5)+.25,end,e.ownerId,false,e.tellId,naturalEnd);
       if(e.kind==='wispStrike' && e.b) {
         const a=e.a,b=e.b, steps=Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/1.5);
         const r=Math.hypot(.75,e.halfWidth??.35)+.2;
-        for(let i=0;i<steps;i++) reserve(point.lerpVectors(a,b,i/steps),r,end);
+        for(let i=0;i<steps;i++) reserve(point.lerpVectors(a,b,i/steps),r,end,e.ownerId,false,e.tellId,naturalEnd);
       }
     }),
-    events.on('teleport',e=>{
-      if(shrineWeight(e.to)>0) reserve(e.to,1.45,clock+e.duration+.4);
+    events.on('groundTellCancel',e=>{
+      for(const m of marks) if(!m.portal && m.owner===e.ownerId && m.id===e.tellId && m.drop==='none' && m.end>clock)
+        m.drop='pending';
     }),
+    events.on('teleport',e=>{
+      if(shrineWeight(e.to)>0) reserve(e.to,1.45,clock+e.duration+.4,e.actorId,true,e.portalId??0);
+    }),
+    events.on('teleportCancelled',e=>{
+      // CutMarks clears the destination and wedge immediately, including a feint's fake.
+      for(const m of marks) if(m.portal && m.owner===e.actorId && m.id===(e.portalId??0)) m.end=-Infinity;
+    }),
+    events.on('playerRespawn',reset), events.on('runStart',reset), events.on('runEnd',reset),
   ];
   const {layers,firstCourt}=banks(terrain,court);
   const material=new T.ShaderMaterial({
@@ -190,11 +216,14 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
   mesh.renderOrder=-3;
   return {mesh,off(){off?.forEach(stop=>stop());},update(eye:Vec3,time:number,actors?:readonly Pick<CharacterView,'pos'|'hp'>[]) {
     const u=material.uniforms;
-    if(time<clock) {
-      for(const m of marks) m.end=-Infinity;
-      overflow=-Infinity;
-    }
+    if(time<clock) reset();
     clock=time;
+    // The bus has no step timestamp. Start at the first render after cancellation
+    // (even off camera), never the previous render: err late by at most one frame.
+    for(const m of marks) if(m.drop==='pending') {
+      m.drop='fading';
+      m.end=Math.min(time+wispDrop,m.naturalEnd);
+    }
     u.weight.value=shrineWeight(eye);
     u.time.value=time;
     mesh.visible=u.weight.value>0 && time>overflow;
@@ -213,10 +242,11 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
       if(n===slots) {mesh.visible=false;return;}
       guards[n++].set(x,y,z,1.25);
     }
-    for(const m of marks) if(m.end>=time) {
+    for(const m of marks) if(m.end>time) {
       if(n===slots) {mesh.visible=false;return;}
-      // Shrink through the grid allowance as well, avoiding a pop at expiry.
-      const r=T.MathUtils.lerp(-10,m.r,T.MathUtils.smootherstep(m.end-time,0,returnTime));
+      // Only completed casts get a soft return. A cancelled warning needs its
+      // full footprint until the last visible frame, then no cutout at all.
+      const r=m.drop==='fading' ? m.r : T.MathUtils.lerp(-10,m.r,T.MathUtils.smootherstep(m.end-time,0,returnTime));
       guards[n++].set(m.x-eye.x,m.y-eye.y,m.z-eye.z,r);
     }
     u.count.value=n;

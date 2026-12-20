@@ -91,6 +91,76 @@ describe('The Hollow Ronin — full-field memorials',()=>{
     fog.update({...eye,z:19},4);expect(mesh.visible).toBe(false);
     mesh.geometry.dispose();mesh.material.dispose();field.dispose();
   },30000);
+  describe('warning clearance lifetime',()=>{
+    const a={x:46,y:52,z:515}, b={...a,z:506.2}, eye={x:31,y:55,z:490};
+    const charge={kind:'wispStrike',ownerId:20,tellId:3,a,b,duration:1.15,startTime:10} as const;
+    const cut={kind:'cutWedge',ownerId:22,a,duration:.6} as const;
+    const portal={actorId:22,from:a,to:b,phase:'vanish',duration:.3} as const;
+    let level:ReturnType<typeof buildJourney>;
+    function replay(cleanup:(fn:()=>void)=>void) {
+      level??=buildJourney(1);
+      const events=new EventBus<GameEvents>(), field=new T.Texture();
+      const fog=shrineFog(level,new Heightfield(level.terrain),field,events)!;
+      const {mesh}=fog;
+      cleanup(()=>{fog.off();mesh.geometry.dispose();mesh.material.dispose();field.dispose();});
+      function at(t:number) {
+        fog.update(eye,t);
+        return mesh.visible ? mesh.material.uniforms.count.value : 'overflow';
+      }
+      expect(at(10)).toBe(0);
+      const radii=()=>mesh.material.uniforms.guards.value.slice(0,mesh.material.uniforms.count.value).map((g:T.Vector4)=>g.w);
+      return {events,at,radii};
+    }
+    it('releases the whole cancelled charge after the 250 ms wisp fade, not sibling tells',({onTestFinished})=>{
+      const {events,at,radii}=replay(onTestFinished);
+      events.emit('groundTell',charge);
+      events.emit('groundTell',{...charge,kind:'wispRise',tellId:4});
+      events.emit('groundTell',{...charge,kind:'wispRise',ownerId:21});
+      expect(at(10.1)).toBe(9);
+      const full=radii();
+      events.emit('groundTellCancel',{ownerId:20,tellId:3});
+      // The cancel may have landed on the last sim step before the next render.
+      // Keep the entire lane clear through 250 ms from that frame, not 10.1.
+      expect(at(10.116)).toBe(9);
+      events.emit('groundTellCancel',{ownerId:20,tellId:3}); // cannot restart the fade
+      expect(at(10.365)).toBe(9);
+      expect(radii()).toEqual(full);
+      expect(at(10.116+.25)).toBe(2);
+    },30000);
+    it('caps a late rise cancellation at the natural end of its fade',({onTestFinished})=>{
+      const {events,at}=replay(onTestFinished);
+      events.emit('groundTell',{kind:'wispRise',ownerId:20,tellId:3,a,startTime:10,duration:1});
+      expect(at(10.95)).toBe(1);
+      events.emit('groundTellCancel',{ownerId:20,tellId:3});
+      expect(at(11.139)).toBe(1);
+      expect(at(11.141)).toBe(0);
+    },30000);
+    it('clears the cancelled portal and its own cut immediately, including default portal zero',({onTestFinished})=>{
+      const {events,at}=replay(onTestFinished);
+      events.emit('teleport',portal);
+      events.emit('groundTell',{...cut,portalId:0});
+      events.emit('teleport',{...portal,portalId:1});
+      events.emit('groundTell',{...cut,portalId:1});
+      events.emit('groundTell',{...cut,ownerId:23});
+      expect(at(10.1)).toBe(5);
+      events.emit('teleportCancelled',{actorId:22,pos:b,reason:'blocked'});
+      expect(at(10.1)).toBe(3);
+      events.emit('teleportCancelled',{actorId:22,pos:b,reason:'feint',portalId:1});
+      expect(at(10.1)).toBe(1);
+    },30000);
+    for(const reset of ['playerRespawn','runStart','runEnd'] as const)
+      it(`clears marks and overflow on ${reset} with a forward clock`,({onTestFinished})=>{
+        const {events,at}=replay(onTestFinished);
+        for(let i=0;i<50;i++) events.emit('groundTell',{...cut,ownerId:i});
+        expect(at(10.1)).toBe('overflow');
+        if(reset==='playerRespawn') events.emit(reset,{pos:b});
+        else if(reset==='runStart') events.emit(reset,{at:1});
+        else events.emit(reset,{rank:null,result:{time:10,kills:0,bosses:0,completed:false,at:1}});
+        expect(at(10.11)).toBe(0);
+        events.emit('teleport',portal);
+        expect(at(10.12)).toBe(1);
+      },30000);
+  });
   for(const seed of [1,2,3,42]) it(`seats every visible foot and top on Journey ${seed}`,()=>{
     const level=buildJourney(seed),field=new Heightfield(level.terrain);
     const pieces=cemeterySolids(level.solids)!;
