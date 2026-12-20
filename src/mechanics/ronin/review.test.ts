@@ -114,6 +114,8 @@ describe('B2: the one reset', () => {
       w.run(0.05);
       engage(w);
       const r = w.ronin;
+      // (strings: a lethal blow needs his second half — in his first a hit stops at half, the beat cannot be skipped)
+      if (lethal) r.debugSetPhase(w.ctx(), 3);
       expect(r.debugStartAttack('step', w.ctx())).toBe(true);
       until(w, () => r.debug().state === 'stepTell' && (r.view().presence ?? 1) >= 0.5);
       const res = hit(w, r, { damage: lethal ? 999 : 1, poise: 999, heavy: true });

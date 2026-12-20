@@ -128,6 +128,20 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
   v.comboIndex = 0;
   if (turn) return;
   if (role === 'player') return techniques(v, t);
+  if (role === 'hollowRonin') {
+    // Repeat the exact same cuts either side of the crossing. Hide the
+    // preview reset inside a second crossing at the end of the loop.
+    const cycle = t % 14;
+    t = cycle % 7;
+    v.secondHalf = cycle >= 6 && cycle < 13.3;
+    if (t >= 6) {
+      const tick = t * 60 - 360;
+      v.anim = 'portal';
+      v.animProgress = v.animTime = tick / 60;
+      v.presence = Math.max(0, 1 - tick / 18, (tick - 54) / 6);
+      return;
+    }
+  }
   const seq = sequences[n];
   const cycle = seq.reduce((d, b) => d + b[1], 0.97);
   t = (t % cycle) - 0.97;

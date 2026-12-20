@@ -7,6 +7,8 @@ import { applyLeg, idsAbove, type Applied } from './apply';
 import { journeyLeg2 } from './leg2';
 import { journeyLeg3 } from './leg3';
 import { journeyLeg4 } from './leg4';
+import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
+import { finishedMode } from './mode';
 import type { GapSpec, JourneyCtx, LegStructures } from './types';
 
 export interface ComposedLeg {
@@ -25,7 +27,35 @@ export interface LegCounts {
 }
 const legCounts = (l: Level, leg: number): LegCounts => ({ solids: l.solids.filter((s) => s.leg === leg).length, zones: l.zones.filter((s) => s.leg === leg).length, decor: l.decor.filter((s) => s.leg === leg).length });
 
+/** THE FINISHED LEVEL (the lead: a gorge or gap proof runs on the finished level, not a composed leg — the assembly's
+ *  clean-up passes run after composition): in FINISHED MODE (`./mode`, set by each `*.finished.test.ts` before it imports
+ *  the shared test body; vitest isolates modules per file), `composeLegN(seed)` returns the real
+ *  `buildJourney(seed)` — every pass run — with that leg's own structures, applied id ranges and ctx as the assembly applied
+ *  them, so the leg tests run unchanged on it (a second suite; the composed-leg one stays). Built once per seed. */
+
+const finishedLevels = new Map<number, Level>();
+function finishedLeg(seed: number, k: 0 | 1 | 2, opts: { gap?: GapSpec } = {}): ComposedLeg & { leg2: LegStructures; leg3: LegStructures } {
+  if (opts.gap) throw new Error('the finished level is built with the default gap only');
+  let level = finishedLevels.get(seed);
+  if (!level) finishedLevels.set(seed, (level = buildJourney(seed)));
+  const P = JOURNEY_PARTS.get(level)!;
+  const structures = P.legs[k];
+  // THE LEG-SHAPED VIEW (the lead's form): the finished level's solids, decor and zones within the leg's own extent (its
+  // structures and its road) + 60 m along z — everything of the finished level within reach of the leg, nothing of the
+  // next leg's (a test that finds "the far stub" by tag must find this leg's); terrain, spawns, checkpoints, paths and forts
+  // whole
+  const zs = [...structures.solids.flatMap((q) => [q.box.min.z, q.box.max.z]), ...structures.paths.flatMap((q) => q.points.map((pt) => pt.z))];
+  const z0 = Math.min(...zs) - 60,
+    z1 = Math.max(...zs) + 60;
+  const inZ = (a: number, b: number) => b >= z0 && a <= z1;
+  level = { ...level, solids: level.solids.filter((q) => inZ(q.box.min.z, q.box.max.z)), decor: level.decor.filter((d) => inZ(d.pos.z, d.pos.z)), zones: level.zones.filter((q) => inZ(q.box.min.z, q.box.max.z)) };
+  const counts = legCounts(level, k + 2);
+  const applied: Applied = { solidIds: new Map(), groupIds: new Map(Object.entries(structures.applied?.groups ?? {})), removed: { trunks: 0, decor: 0, zones: 0 } };
+  return { level, preview: undefined as unknown as AscentPreview, ctx: P.ctx, structures, applied, counts: { before: counts, after: counts }, leg2: P.legs[0], leg3: P.legs[1] };
+}
+
 export function composeLeg2(seed = 1, opts: { gap?: GapSpec; preview?: AscentPreview } = {}): ComposedLeg {
+  if (finishedMode() && !opts.preview) return finishedLeg(seed, 0, opts);
   const layout = ascentJourneyDraft();
   const preview = opts.preview ?? buildAscentPreview(layout, seed);
   const level = structuredClone(preview.level);
@@ -52,6 +82,7 @@ export function composeLeg2(seed = 1, opts: { gap?: GapSpec; preview?: AscentPre
 /** Legs 2 and 3 composed on one preview (as the world coder's `buildJourney` will apply them): leg 3's structures, ctx and
  *  counts, with leg 2's applied first. */
 export function composeLeg3(seed = 1, opts: { preview?: AscentPreview } = {}): ComposedLeg & { leg2: LegStructures } {
+  if (finishedMode() && !opts.preview) return finishedLeg(seed, 1);
   const two = composeLeg2(seed, opts);
   const level = two.level;
   const before = legCounts(level, 3);
@@ -64,6 +95,7 @@ export function composeLeg3(seed = 1, opts: { preview?: AscentPreview } = {}): C
 
 /** Legs 2, 3 and 4 composed on one preview (as `buildJourney` applies them): leg 4's structures, ctx and counts. */
 export function composeLeg4(seed = 1, opts: { preview?: AscentPreview } = {}): ComposedLeg & { leg2: LegStructures; leg3: LegStructures } {
+  if (finishedMode() && !opts.preview) return finishedLeg(seed, 2);
   const three = composeLeg3(seed, opts);
   const level = three.level;
   const before = legCounts(level, 4);

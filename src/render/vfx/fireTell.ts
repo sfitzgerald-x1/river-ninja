@@ -4,10 +4,13 @@ import { Batch, Stamp } from './ink';
 
 // Fire as brushwork, not sprites (a playtester: "the fire ring sprites look fake / not matching the theme"): one loaded
 // brush dragged round the ring in a few long strokes — irregular lengths, tapered heads and tails, dry splits between
-// them, a vermilion wash bleeding into the floor — over a continuous ink base, with a thin lighter-cinnabar accent
+// them, a scarlet wash bleeding into the floor — over a continuous ink base, with a thin gold accent
 // exactly on the damage band, and a few flame flicks rising off the strokes (ink-edged, leaning along the ring).
-const soot = new T.Color('#240f17'), red = new T.Color('#a8281a'), heat = new T.Color('#e8693f');
-const cinnabar = new T.Color('#c83a22'), z = new T.Vector3(0, 0, 1);
+// The game's fire palette (main before #369; the user: "the fire animation color change should get reverted, its not
+// consistent with a lot of the other effects"): scarlet, orange and gold heat over the ink base. The strokes keep their
+// shapes.
+const soot = new T.Color('#240f17'), red = new T.Color('#e3310b'), heat = new T.Color('#ffbd42');
+const orange = new T.Color('#ff6721'), z = new T.Vector3(0, 0, 1);
 /** A fixed hash in [0, 1) (stroke lengths and flick heights; no allocation, no Rng). */
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const up = new T.Vector3(0, 1, 0);
@@ -241,7 +244,7 @@ export class FireTell {
       // The ink base: continuous and full width, so where it burns always reads.
       this.edge(stamps, span, band ? band + 0.14 : 0.55 * pressure, soot);
       this.p.y += 0.009;
-      // The vermilion wash: one loaded stroke, its width and load following the pressure.
+      // The scarlet wash: one loaded stroke, its width and load following the pressure.
       // (A lane in its warning: a light wash; lit, the full load — its ignition reads at a glance.)
       this.edge(stamps, span, (band || 0.23 + 0.13 * lit) * (0.55 + 0.45 * press), red, (0.5 + 0.5 * press) * dry * (band ? 1 : 0.45 + 0.55 * lit));
       if (this.strokeHead[i] && (band || lit > 0.3)) {
@@ -250,7 +253,7 @@ export class FireTell {
         this.add(stamps, red, 0.42, Stamp.Spill, Math.hypot(len * 1.4, (band || 0.4) * 1.35) / 2);
       }
       if (lit) {
-        // A thin lighter-cinnabar accent exactly on the damage band, continuous round the whole boundary.
+        // A thin gold accent exactly on the damage band, continuous round the whole boundary.
         this.p.y += 0.009;
         this.edge(stamps, span, band ? 0.16 + 0.22 * flash : (0.11 + 0.16 * flash) * lit, heat);
       }
@@ -267,7 +270,7 @@ export class FireTell {
           this.m.compose(this.p, this.q, this.scale.set(0.34, h * 1.1, 1));
           this.add(stamps, soot, 0.9, Stamp.Rise, Math.hypot(0.34, h * 1.1) / 2);
           this.m.compose(this.p, this.q, this.scale.set(0.24, h, 1));
-          this.add(stamps, cinnabar, 0.82, Stamp.Rise, Math.hypot(0.24, h) / 2);
+          this.add(stamps, orange, 0.85, Stamp.Rise, Math.hypot(0.24, h) / 2);
         } else {
           const h = (0.26 + 0.18 * hash(i + 3)) * (0.75 + 0.25 * lit);
           this.p.y += h * 0.42;

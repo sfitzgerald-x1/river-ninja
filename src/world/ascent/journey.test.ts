@@ -29,38 +29,35 @@ describe('the thin journey (preview)', () => {
       expect(declared.filter((id) => !have.has(id))).toEqual([]);
     });
   for (const seed of [1, 2, 3])
-    it(`seed ${seed}: leg 1 valid, leg 2 clean, the Empress live, leg 3 quiet past the Ronin's closed court, a preview`, T, () => {
+    it(`seed ${seed}: leg 1 valid, legs 2–4 clean, all four bosses live (the Shogun's hall the run's end), a preview`, T, () => {
       const l = buildJourney(seed);
       const phys = new PhysicsWorld(l);
       expect(l.name).toBe(JOURNEY_NAME);
       expect((l as Level & { preview?: boolean }).preview).toBe(true);
       expect(l.forts.map((f) => f.id)).toEqual([1, 2, 3, 4]);
-      // the Shogun's hall: a SEAL-ONLY FORT too (the skeleton: leg 4 and his temple stand to look at, nothing of him spawned)
-      expect(l.forts.find((f) => f.id === 4)!.bossSpawnId).toBe(-1);
-      // the Ronin's court: a SEAL-ONLY FORT (no boss, no gate, its door = seal[0]: the captain's chapter end)
+      // the Ronin's court LIVE (HEAD 2): his boss, his door (`gate`, shut on engagement) and his barrier (`wards`), his exit seal
       const f3 = l.forts.find((f) => f.id === 3)!;
-      expect(f3.bossSpawnId).toBe(-1);
-      expect(f3.gate).toBeUndefined();
+      expect(l.spawns.enemies.find((e) => e.id === f3.bossSpawnId)?.boss).toBe('hollowRonin');
+      expect(f3.gate).toBeTruthy();
+      expect(((f3 as { wards?: unknown[] }).wards ?? []).length).toBeGreaterThanOrEqual(4);
+      expect(f3.seal?.length).toBe(1);
+      const f4 = l.forts.find((f) => f.id === 4)!;
       expect(fortProblems(l, phys)).toEqual([]);
       expect(teachingHeavyProblems(l, phys)).toEqual([]);
-      // the order check (seals 1, 2 and 3: the King's fort's, the Empress's back gate, the Ronin's shell's exit): nothing past one without passing it
+      // the order check (seals 1, 2 and 3: the King's fort's, the Empress's back gate, the Ronin's exit): nothing past one without passing it
       const o = ascentOrder(l);
       expect(o.problems).toEqual([]);
       expect(o.stages.every((q) => q.reached === null)).toBe(true);
       const P = JOURNEY_PARTS.get(l)!;
       expect(journeyProblems(l, P.legs[0], P.ctx)).toEqual([]);
-      // leg 3 stands built, its squads held back past the closed court (by design): only those findings
-      const leg3 = journeyProblems(l, P.legs[1], P.ctx).filter((p) => !/^squad \w+: 0 of its \d+ members on the level$/.test(p) && !/no archer on/.test(p));
-      expect(leg3).toEqual([]);
-      // leg 4 stands built beyond the Ronin's sealed court, its squads held back: only those findings, and the frozen lake's
-      // basin (PENDING the terrain coder's basin; the journey coder's own validator names it so)
-      const leg4 = journeyProblems(l, P.legs[2], P.ctx).filter((p) => !/^squad \w+: 0 of its \d+ members on the level$/.test(p) && !/no archer on/.test(p) && !/PENDING the terrain's basin/.test(p));
-      expect(leg4).toEqual([]);
-      // the Ronin's closed court: its gate shut under a gatehouse, nothing alive beyond it; the King and the Empress the only bosses
-      const gate = { box: f3.seal![0] };
-      expect(l.solids.some((s) => s.tag === 'gatehouse-lintel' && s.box.min.z <= gate.box.max.z + 0.5 && s.box.max.z >= gate.box.min.z - 0.5)).toBe(true);
-      expect(l.spawns.enemies.filter((e) => e.pos.z > gate.box.min.z)).toEqual([]);
-      expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing', 'dragonEmpress']);
+      // legs 3 and 4 stand built and LIVE
+      expect(journeyProblems(l, P.legs[1], P.ctx)).toEqual([]);
+      expect(journeyProblems(l, P.legs[2], P.ctx)).toEqual([]);
+      // the Shogun's hall LIVE (HEAD 3): his boss, his doors (`gate`, shut on engagement); no seal — he is the last
+      expect(l.spawns.enemies.find((e) => e.id === f4.bossSpawnId)?.boss).toBe('shogun');
+      expect(f4.gate).toBeTruthy();
+      expect(f4.seal ?? []).toEqual([]);
+      expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
       // the checkpoints in route order: ids 1 … n, mine first (south of the cut)
       expect(l.checkpoints.map((c) => c.id)).toEqual(l.checkpoints.map((_, i) => i + 1));
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);

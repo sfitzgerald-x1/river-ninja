@@ -1757,6 +1757,13 @@ export class PhantomActor implements EnemyActor {
     this.endSequence(ctx);
   }
 
+  /** A teleport SEQUENCER of the squad (the Hollow Ronin's half-health beat) cancels this phantom's strike under way,
+   *  its tell with it (cancelSequence's rules); a phantom not mid-sequence is untouched. */
+  interruptForSequencer(ctx: SimContext): void {
+    if (this.dead || this.inert || this.seq === 'none') return; // (not alive(): a phantom in its portal has no body yet)
+    this.cancelSequence(ctx, 'blocked');
+  }
+
   /** Abort (player death / respawn / lost): no strike. */
   private abortSequence(ctx: SimContext): void {
     this.cancelSequence(ctx, 'lost');

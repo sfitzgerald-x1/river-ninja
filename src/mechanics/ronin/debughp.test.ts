@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { EnemySpawn } from '../../core/contract';
 import { deliverHit, makeHit } from '../shared/damage';
 import { RONIN } from '../shared/tuning';
-import { RONIN_HP } from './ronin';
+import { RONIN_AI, RONIN_HP } from './ronin';
 import { at, engage, graveyard, roninSpawns, setup, type World } from './testkit';
 
 const withHp = (hp?: number): EnemySpawn[] => roninSpawns(0).map((s) => (hp === undefined ? s : { ...s, debugHp: hp }));
@@ -18,7 +18,7 @@ function exposed(w: World): void {
 const strike = (w: World, damage: number) => deliverHit(w.ctx(), w.ronin, makeHit(w.player, w.ronin, { kind: 'swipe', damage, poiseDamage: 0, heavy: true, knockback: 0 }));
 
 describe('EnemySpawn.debugHp (test builds): the Ronin spawns with it as his health', () => {
-  it('debugHp 40: he spawns at 40 / 40; one heavy blow in his opening kills him; bossDefeated fires once', () => {
+  it('debugHp 40: he spawns at 40 / 40; a heavy blow takes him exactly to half (the beat cannot be skipped); after it one blow in his opening kills him; bossDefeated fires once', () => {
     const w = setup(withHp(40), at(0, 0, -2), graveyard(), 0);
     const r = w.ronin;
     expect(r.hp()).toBe(40);
@@ -26,23 +26,28 @@ describe('EnemySpawn.debugHp (test builds): the Ronin spawns with it as his heal
     w.run(0.05);
     engage(w);
     exposed(w);
+    expect(strike(w, 40).killed).toBe(false);
+    expect(r.hp()).toBe(20);
+    expect(r.debug().state).toBe('beat');
+    w.run(RONIN_AI.beat.time + RONIN_AI.beat.breath + 0.1);
+    exposed(w);
     expect(strike(w, 40).killed).toBe(true);
     w.run(0.5);
     expect(r.alive()).toBe(false);
     expect(w.events('bossDefeated')).toHaveLength(1);
   });
-  it(`his phase-2 threshold follows the max (${RONIN.feint.belowHpFrac} of debugHp 100)`, () => {
+  it(`his half-health beat follows the max (${RONIN_AI.beat.at} of debugHp 100)`, () => {
     const w = setup(withHp(100), at(0, 0, -2), graveyard(), 0);
     const r = w.ronin;
     w.run(0.05);
     engage(w);
     exposed(w);
-    const firstBlow = Math.floor((1 - RONIN.feint.belowHpFrac) * 100 / RONIN.exposedDamageMul) - 2; // stays just above it
+    const firstBlow = Math.floor((1 - RONIN_AI.beat.at) * 100 / RONIN.exposedDamageMul) - 2; // stays just above it
     strike(w, firstBlow);
-    expect(r.hp()).toBeGreaterThan(RONIN.feint.belowHpFrac * 100);
+    expect(r.hp()).toBeGreaterThan(RONIN_AI.beat.at * 100);
     expect(r.debug().phase).toBe(1);
     strike(w, 8);
-    expect(r.hp()).toBeLessThanOrEqual(RONIN.feint.belowHpFrac * 100);
+    expect(r.hp()).toBe(RONIN_AI.beat.at * 100); // (clamped at exactly half)
     expect(r.debug().phase).toBe(2);
   });
   it('absent (or not positive): his tuned health, and three seeded fights replay tick for tick against debugHp 0', () => {

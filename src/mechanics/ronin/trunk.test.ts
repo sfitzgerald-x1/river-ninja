@@ -54,7 +54,9 @@ function picks(level: () => Level, n = 200): { dests: Vec3[]; w: World[] } {
 }
 const onTop = (w: World, d: Vec3) => {
   const g = w.sim.physics.groundHeight(d.x, d.z, d.y + 0.2);
-  return isUnstandableTop(g.solid) ? 'unstandable' : g.solid && g.solid.box.max.y > 0.5 ? 'raised' : 'ground';
+  // ('raised': one of the DRESSING's 0.6 m tops — the subject; the graveyard's own 3 m boundary wall top, where an evade
+  // may land in this fort-less fixture, is not)
+  return isUnstandableTop(g.solid) ? 'unstandable' : g.solid && g.solid.box.max.y > 0.5 && g.solid.box.max.y < 0.7 ? 'raised' : 'ground';
 };
 
 describe('the trunk-top rule: no portal / evade / feint spot on a trunk or ward top', () => {

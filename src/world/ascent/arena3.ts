@@ -6,8 +6,9 @@ import type { LevelBuilder } from '../builder';
 
 import { rectXZ } from '../terrain';
 import { platform } from './kit';
+import { ASCENT } from './layout';
 
-import { type ArenaFrame, type ArenaInfo, bossSpawn, deck, DECK_H, DOOR_H, entranceGatehouse, fortRecord, type FortWithLeaves, GATEHOUSE_POST, registerArena, softWall, wardsOf } from './arenaKit';
+import { type ArenaFrame, type ArenaInfo, bossSpawn, deck, DECK_H, DOOR_H, entranceGatehouse, fortRecord, type FortWithLeaves, GATEHOUSE_POST, LATE_SOLIDS, registerArena, softWall, wardsOf } from './arenaKit';
 
 // ------------------------------------------------------------------------------------------------ A3
 /** The Hollow Ronin's sunken shrine: a graveyard behind broken 3 m walls (S, W, E, with gaps), open north to the great
@@ -25,7 +26,8 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   const R = (x0: number, z0: number, x1: number, z1: number) => rectXZ(X(x0), Z(z0), X(x1), Z(z1));
   const line: ArenaInfo['perimeter'] = [];
   const decks: number[] = [];
-  const w = (r: { x0: number; z0: number; x1: number; z1: number }, h = 3) => softWall(b, r, y, h, 'stone', 'temple-wall', g, line);
+  const low: { r: { x0: number; z0: number; x1: number; z1: number }; h: number }[] = []; // (the low walls, for his ward's strips on the journey)
+  const w = (r: { x0: number; z0: number; x1: number; z1: number }, h = 3) => (low.push({ r, h }), softWall(b, r, y, h, 'stone', 'temple-wall', g, line));
   // broken walls: the entrance at pad x +9 … +13 (south, the shrine stairs' mouth) in its GATEHOUSE (posts pad x +7 … +9
   // and +13 … +15: the walls stop at the posts' outer faces); gaps where they have fallen; the north is open to the great
   // stair — the WARD closes all of it while the Ronin fights (below)
@@ -53,6 +55,32 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     }
   // the central plinth (deck 3 m)
   decks.push(platform(b, X(43.8), Z(131), 1.2, 3, g).id);
+  // ELEVATION (layout 2: the user, "more elevation pieces to make it fun to combat around"; the enemies coder's design,
+  // measured in his real shrine — its exact diff): three TERRACES with stairs the player runs up (every rise ≤ 0.4 m) and
+  // two 2.4 m rocks (the fallen torii beam DROPPED: the lead, dressing only, its strip the one pocket he stuck in), every top a boss-usable deck; nothing new above 0.4 m within
+  // 9 m of his spawn; no 0.5–1.4 m slot to anything. ON THE JOURNEY ONLY (they are not on today's layout), and LATE: each
+  // is appended after every other solid of the level (rank 2: after the braziers and the Empress's gatehouse), so no
+  // solid on main changes its id on either layout; its deck id is recorded when it is appended.
+  if (frame.layout !== ASCENT) {
+    const lift = (r: ReturnType<typeof R>, h: number, tag: string) =>
+      LATE_SOLIDS.push({ box: box3(r.x0, Math.min(b.terrainRange(r).min, y + h) - 0.6, r.z0, r.x1, y + h, r.z1), material: 'stone', tag, group: g, rank: 2, onId: (id) => decks.push(id) });
+    // the NW terrace (1.2 m; 9.06 m from his spawn), its two-step stair on the north face
+    lift(R(33, 138.5, 37, 145.5), 1.2, 'ronin-terrace');
+    lift(R(33.5, 145.5, 36.5, 146.1), 0.8, 'ronin-stair');
+    lift(R(33.5, 146.1, 36.5, 146.7), 0.4, 'ronin-stair');
+    // the NE terrace (1.6 m; 9.21 m from his spawn, 2.2 m from the phantom post at 53, 144.5), its three-step stair north
+    lift(R(55.2, 138.5, 59, 144.5), 1.6, 'ronin-terrace');
+    lift(R(55.7, 144.5, 58.5, 145.1), 1.2, 'ronin-stair');
+    lift(R(55.7, 145.1, 58.5, 145.7), 0.8, 'ronin-stair');
+    lift(R(55.7, 145.7, 58.5, 146.3), 0.4, 'ronin-stair');
+    // the south terrace (0.8 m), its step on the east end (1.51 m clear of the first grave row, 2 m of the south wall)
+    lift(R(47, 119.6, 54, 121.2), 0.8, 'ronin-terrace');
+    lift(R(54, 119.6, 54.6, 121.2), 0.4, 'ronin-stair');
+    // the rock on the shrine's plinth (2.4 m over the floor), the SE rock (2.4 m; 2.8 m from the east wall, 2.2 m from the
+    // south wall, 1.51 m from the graves)
+    lift(R(34.3, 125.8, 35.7, 127.2), 2.4, 'ronin-rock');
+    lift(R(57, 119.8, 58.6, 121.2), 2.4, 'ronin-rock');
+  }
   for (const [mx, mz] of [
     [38, 124],
     [54, 128],
@@ -96,6 +124,53 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   // span to the floor + 12. Its slabs reach under the lowest ground along them (`floorAt`).
   const house = box3(X(39) - GATEHOUSE_POST, y - 1, P.z0 - 0.4, X(43) + GATEHOUSE_POST, y + A3_GATEHOUSE_TOP, P.z0 + 0.6);
   fort.wards = wardsOf(fort.bounds, y, [house], (x, z) => b.th(x, z));
+  // ON THE JOURNEY his EAST barrier rises to 70 (floor + 18): the east shelf beyond it stands level with a 66 top, and
+  // the real player clears 66 from it (the movement coder: 18 / 30 per seed land in his court, feet up to 69.1 over the
+  // slab). Reached only from leg 4 (backtracking, wards down) by the lead's ruling, but a 70 top removes the question.
+  // A ward is a fight-time slab, not a solid of the level: no id moves.
+  if (frame.layout !== ASCENT) {
+    const xe = fort.bounds.max.x;
+    fort.wards = fort.wards.map((w) => (w.min.x >= xe - 1e-6 ? box3(w.min.x, w.min.y, w.min.z, w.max.x, Math.max(w.max.y, y + 18), w.max.z) : w));
+    // NO NOOK AND NO WALL TOP DURING HIS FIGHT (the lead): his ring's wards stood on the low walls' OUTER faces, so the
+    // walls' 0.6 m tops were standable inside the ring (the movement coder: all seven) and every gap between wall pieces
+    // was a 0.6 m nook outside his courtyard, hidden by a wall's end, where a player who only runs and throws sat and he
+    // idled at his court's corner (the enemies coder's launch row). On each walled side ONE ward strip from the ring's
+    // outer face to the walls' INNER face line, the whole side long, from the slabs' bottom to the ward's top: each side
+    // is one sheer face in his fight — the wall tops and the gaps inside it — the south in two pieces either side of his
+    // gatehouse (its posts and door close the rest). They rise with the others (the GateController seals only while the
+    // player stands in his courtyard, which no strip touches, and never while any body is in a ward box: a player in a
+    // gap at engagement holds the seal until he steps out). His courtyard box (the leash, the portals) is untouched.
+    const B = fort.bounds;
+    const T = 0.4;
+    const D = 0.6; // (the low walls' thickness: their inner face line)
+    const y0 = Math.min(...fort.wards.map((q) => q.min.y));
+    const r3 = (v: number) => Math.round(v * 1000) / 1000;
+    // a strip (x0…x1, z0…z1) along `axis`, up to `topY`: over a low wall from exactly its top (no gap, nothing standing
+    // in the slab), in a gap from the slabs' bottom; `skip`: a stretch left out (the gatehouse)
+    const strip = (x0: number, z0: number, x1: number, z1: number, axis: 'x' | 'z', topY: number, skip?: [number, number]) => {
+      const ws = low
+        .filter(({ r }) => r.x0 < x1 && r.x1 > x0 && r.z0 < z1 && r.z1 > z0)
+        .map(({ r, h }) => ({ a: axis === 'x' ? r.x0 : r.z0, b: axis === 'x' ? r.x1 : r.z1, top: r3(y + h) }));
+      const lo = axis === 'x' ? x0 : z0;
+      const hi = axis === 'x' ? x1 : z1;
+      const cuts = [...new Set([lo, hi, ...ws.flatMap((q) => [q.a, q.b]), ...(skip ?? [])].filter((v) => v >= lo && v <= hi))].sort((u, v) => u - v);
+      for (let k = 0; k + 1 < cuts.length; k++) {
+        const u = cuts[k], v = cuts[k + 1], mid = (u + v) / 2;
+        if (v - u < 1e-6 || (skip && mid > skip[0] && mid < skip[1])) continue;
+        const cover = ws.filter((q) => q.a <= mid && q.b >= mid);
+        const bottom = cover.length ? Math.max(...cover.map((q) => q.top)) : y0;
+        fort.wards!.push(axis === 'x' ? box3(u, bottom, z0, v, topY, z1) : box3(x0, bottom, u, x1, topY, v));
+      }
+    };
+    strip(B.min.x - T, B.min.z - T, B.min.x + D, B.max.z + T, 'z', y + 14); // west
+    strip(B.max.x - D, B.min.z - T, B.max.x + T, B.max.z + T, 'z', y + 18); // east (to 70, as its slab)
+    strip(B.min.x - T, B.min.z - T, B.max.x + T, B.min.z + D, 'x', y + 14, [X(39) - GATEHOUSE_POST, X(43) + GATEHOUSE_POST]); // south, the gatehouse left out
+    // WHERE HE COUNTS AS INSIDE FOR THE SEAL (`Fort.sealInside`, the lead's ruling (a'); the captain's #368): the walls'
+    // inner-face box — the strips' inner faces west, east and south, the north slab's inner face — so a player in the
+    // 1.4 m band inside a wall (outside his courtyard, which stays his arena: his walking, portals, engage-on-sight) counts
+    // as inside and the gate and wards seal. It touches the strips face to face, overlapping none.
+    fort.sealInside = box3(B.min.x + D, fort.courtyard.min.y, B.min.z + D, B.max.x - D, fort.courtyard.max.y, B.max.z);
+  }
   return fort;
 }
 

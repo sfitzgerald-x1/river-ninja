@@ -6,11 +6,12 @@
 //  (3) from the pit's 46 floor, its 43.5 deep end and the bay: the far deck by the kit (no chain);
 //  (4) the chain on the built faces: 30 jittered two-kick chains from a sprint and from a jump; each kick's window;
 //      where an early / late kick lands him.
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, Rng, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
+import { buildJourney } from '../../world/ascent/journey';
 import { composeLeg3 } from '../../world/journey/compose';
 import { LEG3_GORGE } from '../../world/journey/leg3';
 import { createPlayer } from './index';
@@ -36,9 +37,17 @@ const farLip = (x: number) => (x >= 13.0 && x <= 14.3 ? 468.8 : 470);
 const onFar = (q: Vec3 | null) => !!q && q.y >= FAR_Y - 0.12 && q.z >= farLip(q.x) - 0.05 && q.z <= 483;
 
 // --- one Sim, one player, respawned per flight
-const sim = new Sim(structuredClone(L));
-const p: Player = createPlayer({ spawn: { x: 14, y: DECK_Y, z: 426 }, yaw: 0 });
+let sim = new Sim(structuredClone(L));
+let p: Player = createPlayer({ spawn: { x: 14, y: DECK_Y, z: 426 }, yaw: 0 });
 sim.add(p);
+/** Re-point the module's Sim and player at another level: the pinned cases run on the composed leg AND on the FINISHED
+ *  level (`buildJourney`, seeds 1–3 — the lead's and the captain's rule: a traversal proof runs on the finished level). */
+function useLevel(level: Level): void {
+  sim = new Sim(structuredClone(level));
+  p = createPlayer({ spawn: { x: 14, y: DECK_Y, z: 426 }, yaw: 0 });
+  sim.add(p);
+}
+const PIN_LEVELS: [string, () => Level][] = [['composed leg 3, seed 1', () => L], ...[1, 2, 3].map((s) => [`the finished level, buildJourney(${s})`, () => buildJourney(s)] as [string, () => Level])];
 const supportTag = (q: Vec3): string => {
   const s = sim.level.solids.find((o: Solid) => q.x >= o.box.min.x - 0.36 && q.x <= o.box.max.x + 0.36 && q.z >= o.box.min.z - 0.36 && q.z <= o.box.max.z + 0.36 && Math.abs(o.box.max.y - q.y) < 0.08);
   return s ? `${s.tag ?? 'solid'} ${s.id}` : `terrain ${q.y.toFixed(2)}`;
@@ -271,7 +280,8 @@ const KICK = Math.round(0.95 / DT); // (57 ticks: the measured best, slotChain's
 // ---------------------------------------------------------------------------------------------------- tests
 const fmt = (b: Best) => `far-at-top z ${b.flight.farAtTop.toFixed(2)} (lip ${farLip(b.flight.end.x).toFixed(1)}), ended (${b.flight.end.x.toFixed(1)}, ${b.flight.end.y.toFixed(2)}, ${b.flight.end.z.toFixed(1)}) on ${b.flight.endOn}; dj ${b.script.dj} dash ${b.script.dash}`;
 
-describe('LEG 3 SLOT LINE: the pinned cases (default run)', () => {
+for (const [label, level] of PIN_LEVELS) describe(`LEG 3 SLOT LINE: the pinned cases (default run) — ${label}`, () => {
+  beforeAll(() => useLevel(level()), 120_000);
   it('the far stub and the decks are where the measurement assumes', () => {
     expect(FAR_STUB.min.z).toBeCloseTo(468.8, 1);
     expect(Math.abs(FAR_STUB.max.y - LEG3_GORGE.farDeck.y)).toBeLessThan(0.06);
@@ -295,6 +305,7 @@ describe('LEG 3 SLOT LINE: the pinned cases (default run)', () => {
 });
 
 describe.skipIf(!MEASURE)('LEG 3 SLOT LINE: the searches (MEASURE=1)', () => {
+  beforeAll(() => useLevel(L));
   it('(1) the best crossing without a chained run: the jump kit at every tick from every low-side launch', { timeout: 7_200_000 }, () => {
     const tally = { flights: 0, crossed: 0, wallTouch: 0, maxY: 0 };
     let best: (Best & { name: string }) | null = null;

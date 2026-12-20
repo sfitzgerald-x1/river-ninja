@@ -448,7 +448,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           if(finish<-.5) {
             // Tilted mineral bands across the bank, not vertical streaks
             // around each cylinder. Lift the dry nib at the pale crown.
-            float wash=tint.g+.22*pool+.27*grain;
+            float wash=(finish< -4.5?.08+.6*tint.b:tint.g)+.22*pool+.27*grain;
             float crown=smoothstep(.27,.64,wash+.12*facing);
             float cheek=smoothstep(.18,.77,max(facing,N.y)+.32*pool+.21*grain);
             float bed=.84*p.y+.37*p.x-.41*p.z+.29*abs(fract(.8*across)-.5)+.32*pool+.07*grain;
@@ -497,6 +497,21 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float rim=1.-smoothstep(.003,.012+width,abs(fault-.018));
               paperInk+=vec3(.27,.24,.19)*rim;
               paperInk*=1.-.985*core;
+            }
+            // Shrine stele: the cord crosses the slanted fault planes, with
+            // green stain below and pale blue-grey mineral above.
+            if(finish< -4.5) {
+              float u=tint.g-.5, v=tint.b;
+              float foot=1.-smoothstep(.33,.59,v+grain*.21+.35*(patina.r-.5));
+              paperInk=mix(paperInk*vec3(.78,.94,1.13),vec3(.11,.153,.044)*(.8+grain),.71*foot);
+              // The old shimenawa has sunk into the stone. Lay its twisted
+              // straw strands and two paper streamers into the same surface.
+              float cord=tint.b-.585-.078*u*u+.007*grain;
+              float braid=fract(u*24.-cord*17.);
+              vec3 straw=mix(vec3(.085,.048,.022),vec3(.57,.366,.135),braid);
+              paperInk=mix(paperInk,straw,1.-smoothstep(.012,.018,abs(cord)));
+              float ribbon=abs(abs(u)-.21+.034*step(.055,-cord)-.027*step(.091,-cord));
+              if(cord<-.011 && cord>-.129 && ribbon<.024) paperInk=vec3(.87,.875,.79)*(.91+grain);
             }
             nib=mix(.89,.06+.38*split,smoothstep(.12,.4,wash+.36*(patina.g-.5)));
           } else if(finish>.5 && finish<1.5) {
