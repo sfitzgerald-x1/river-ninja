@@ -227,6 +227,8 @@ export class InkVfx implements VfxSystem {
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
   setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
   private weatherCover: readonly Box3[] = [];
+  /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
+  private readonly wardGround = (x: number, z: number, fromY: number) => this.sample ? this.sample(x, z, fromY)?.y : undefined;
   setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>) {
     this.level = level; this.ownPhysics = undefined;
     this.squads.clear(); this.roninSquads.clear();
@@ -234,7 +236,7 @@ export class InkVfx implements VfxSystem {
       this.squads.set(e.id, e.groupId);
       if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
     }
-    this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? []);
+    this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? [], this.wardGround);
   }
   /** Boss wards along the arena edges (fire for the Empress, an ink veil for the Ronin), raised with the gate. */
   wards?: Wards;
@@ -263,7 +265,7 @@ export class InkVfx implements VfxSystem {
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.wards?.dispose(); this.wards = new Wards(scene);
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
-    if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? []);
+    if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], this.wardGround);
     this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
