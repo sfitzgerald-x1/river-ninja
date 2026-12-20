@@ -31,7 +31,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyFree, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyFree, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
@@ -100,6 +100,7 @@ export const PHANTOM_AI = {
   groundLeapMin: 2.5, // m: the ground-leap fallback commits from this distance…
   groundLeapMax: 6, // …up to this (it closes to ≈ 5 m on foot first)
   restoreRadii: [0.6, 1.2, 1.8, 2.4, 3.0] as readonly number[], // m around where it vanished, 8 bearings each
+  perchPhaseOut: 2.0, // s with no valid strike of any kind against a visible, engaged player before it phases out and holds
   fallbackStallTime: 3, // s inside the ground leap's minimum with no valid take-off before it strikes from where it stands
 } as const;
 
@@ -1336,6 +1337,17 @@ export class PhantomActor implements EnemyActor {
         this.wantYaw = yawToward(this.pos, this.takeoff);
       } else this.wantYaw = yawToward(this.pos, target);
     } else if (this.moveTo(ctx, goal, speed, arrive) !== 'moving') this.wantYaw = yawToward(this.pos, target);
+    // NO FREE KILLS FROM ANY HEIGHT: no valid strike of ANY kind (no appear point — its fallback —, no take-off, no
+    // ground leap in reach from where it stands, nothing to close on) against a visible, engaged player for perchPhaseOut
+    // continuous → it phases out (today's vanish) and holds gone until a strike exists (runSequence 'gone')
+    const engagedInSight = this.seen && distXZ(target, this.post) <= PHANTOM_AI.leash;
+    const strikeNow = !fallbackReady || closing || !!(tooClose && this.takeoff) || this.groundStrikeExists(ctx, target);
+    this.noStrikeT = engagedInSight && this.grounded && !strikeNow ? this.noStrikeT + ctx.dt : 0;
+    if (this.noStrikeT >= PHANTOM_AI.perchPhaseOut - 1e-9 && this.lockFree()) {
+      this.noStrikeT = 0;
+      this.perchOut(ctx);
+      return;
+    }
     if (this.untilVanish > 0 || !this.grounded) return;
     // a player beyond its leash is out of its reach: no portal, no ground leap (it holds the edge, facing him)
     if (distXZ(target, this.post) > PHANTOM_AI.leash) return;
@@ -1366,11 +1378,42 @@ export class PhantomActor implements EnemyActor {
    * minimum outward): standable, body-free, in reach of its leash / gate side, a clear line, and the intended leap from
    * there validated. The nearest to it wins; null when none exists (a room too small).
    */
+  /** (no free kills) a ground leap in reach from where it stands: a clear line to him, the landing within the strike's
+   *  reach, the leap itself clear. */
+  private groundStrikeExists(ctx: SimContext, target: Vec3): boolean {
+    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return false;
+    const land = landingFor(ctx, this.pos, target);
+    const p = ctx.player;
+    return strikeReaches(ctx, land, target) && leapClear(ctx, this.pos, land, p ? [this, p] : [this]);
+  }
+  /** (no free kills) seconds with no valid strike of any kind against a visible, engaged player. */
+  private noStrikeT = 0;
+  /** (no free kills) PHASED OUT: gone, holding, until an ordinary appear search finds a strike again. */
+  perchWait = false;
+  /** (no free kills) its return from a hold is in progress (a chosen mark not yet opened). */
+  private perchReturn = false;
+  private perchRetryAt = 0;
+  /** (tests) how many times it has phased out for want of any strike. */
+  perchOuts = 0;
+  /** Today's vanish, then a hold in 'gone' (runSequence): nothing is chosen until a search finds a strike. */
+  private perchOut(ctx: SimContext): void {
+    this.perchWait = true;
+    this.perchReturn = false;
+    this.perchOuts++;
+    this.takeoff = null;
+    this.fallbackStall = 0;
+    this.releaseMelee();
+    this.startVanish(ctx, this.pos);
+    this.appearAt = null;
+    this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
+  }
+
   private takeoffOk(ctx: SimContext, g: Vec3, target: Vec3): boolean {
     const p = ctx.player;
     if (!this.spotOk(ctx, g, this.appearFilter())) return false;
     if (!ctx.physics.lineOfSight({ x: g.x, y: g.y + CHEST, z: g.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return false;
-    return leapClear(ctx, g, landingFor(ctx, g, target), p ? [this, p] : [this]);
+    const land = landingFor(ctx, g, target);
+    return strikeReaches(ctx, land, target) && leapClear(ctx, g, land, p ? [this, p] : [this]);
   }
 
   private pickTakeoff(ctx: SimContext, target: Vec3): Vec3 | null {
@@ -1410,7 +1453,8 @@ export class PhantomActor implements EnemyActor {
 
   /** TeleportSequencer: a teleport attack sequence in progress (vanish → recovery). */
   sequencing(): boolean {
-    return !this.dead && this.seq !== 'none';
+    // (a member holding gone for want of any strike does not hold its squad's teleport lock)
+    return !this.dead && this.seq !== 'none' && !this.perchWait;
   }
 
   /** Goals are clamped inside the leash. */
@@ -1594,6 +1638,9 @@ export class PhantomActor implements EnemyActor {
     const minD = this.fallbackStall >= PHANTOM_AI.fallbackStallTime ? 0 : PHANTOM_AI.groundLeapMin;
     if (d < minD || d > PHANTOM_AI.groundLeapMax) return;
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return;
+    // (low tops) no tell for a strike that cannot reach him: his feet beyond the strike's reach of its landing, or above
+    // the old band with no clear line from the landing
+    if (!strikeReaches(ctx, landingFor(ctx, this.pos, target), target)) return;
     if (!this.claimStrikeWindow(ctx)) return;
     const sq = this.squad!;
     const landAt = ctx.time + PHANTOM.appearTell + PHANTOM.leapTime;
@@ -1717,6 +1764,26 @@ export class PhantomActor implements EnemyActor {
       case 'gone': {
         this.presence = 0;
         if (this.seqT < PHANTOM.unseenTime - 1e-9) break;
+        if (this.perchWait) {
+          // (no free kills) holding, gone: he died or left its leash → the ordinary abort (home, re-arm); else an ORDINARY
+          // appear search on the fallback cadence — a chosen point is its return by the normal marked arrival
+          const ply = ctx.player && ctx.player.alive() ? ctx.player : null;
+          if (!ply || !target || distXZ(target, this.post) > PHANTOM_AI.leash) {
+            this.perchWait = false;
+            this.abortSequence(ctx);
+            break;
+          }
+          if (ctx.time < this.perchRetryAt - 1e-9 || !takeSearch(ctx, this.id)) break;
+          this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
+          this.searches++;
+          const r = searchAppearPoint(ctx, this, ply, target, this.id * 1000 + this.searchCount++, this.appearFilter());
+          this.lastSearch = r;
+          if (!r.chosen) break;
+          this.perchWait = false;
+          this.perchReturn = true;
+          this.appearAt = { ...r.chosen.pos };
+          this.seqT = PHANTOM.unseenTime; // (its slot wait starts now)
+        }
         if (this.waitingClose) {
           // (the door line) waiting out the close: out of sight while it is pending — nothing brings it back early; then
           // its return is an ORDINARY appear: a fresh search inside the court, the full mark, the ordinary distances
@@ -1761,7 +1828,14 @@ export class PhantomActor implements EnemyActor {
         if (this.reserveStrike(ctx.time + PHANTOM.appearTell + PHANTOM.leapTime)) this.startTell(ctx, target);
         else if (this.seqT >= PHANTOM.unseenTime + PHANTOM_AI.maxHold - 1e-9) {
           if (this.returnFort) this.rewait(ctx, this.returnFort);
-          else this.restoreSafely(ctx, 'timeout');
+          else if (this.perchReturn) {
+            // (no free kills) no slash slot for its return: back to holding — never an unmarked restore
+            this.perchReturn = false;
+            this.perchWait = true;
+            this.appearAt = null;
+            this.seqT = PHANTOM.unseenTime;
+            this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
+          } else this.restoreSafely(ctx, 'timeout');
         }
         break;
       }
@@ -2000,6 +2074,8 @@ export class PhantomActor implements EnemyActor {
     this.waitFort = null;
     this.returnFort = null;
     this.returnPlain = false;
+    this.perchWait = false;
+    this.perchReturn = false;
     this.seq = 'none';
     this.seqT = 0;
     this.presence = 1;

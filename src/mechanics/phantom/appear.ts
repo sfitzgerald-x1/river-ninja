@@ -38,7 +38,8 @@ export const APPEAR = {
   bearings: 16,
   radii: [PHANTOM.appearDistMin, (PHANTOM.appearDistMin * 2 + PHANTOM.appearDistMax) / 3, (PHANTOM.appearDistMin + PHANTOM.appearDistMax * 2) / 3, PHANTOM.appearDistMax] as readonly number[],
   topReach: 6, // m above the perceived feet: roofs / wall tops / ledges are candidates up to this height
-  dropMax: 1.0, // m below the perceived feet at most (a leap UP into a strike is fine, a portal down a slope is not)
+  dropMax: 2.0, // m: the appear point at most this far below the perceived feet (= strikeUp: low tops are not shelter)
+  strikeUp: 2.0, // m: the strike reaches a target whose feet are up to this far above its landing (the wedge's own reach)
   edgeTolerance: 0.3, // m: every footprint corner within this of the centre surface (no hanging over an edge)
   bodyMargin: 0.2, // m kept from other living bodies
   landGap: 1.1, // m: the leap lands this far short of the perceived player (strike radius 2 reaches)
@@ -384,10 +385,21 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
   if (p.y - perceived.y < PHANTOM.appearAboveMin - 1e-6 && inPlayerView(ctx, player, chest, PHANTOM.appearViewHalfDeg)) return 'view';
   bump();
   const land = landingFor(ctx, p, perceived);
-  // the strike must be able to connect: the landing within the strike's height band of the perceived feet
-  if (land.y < perceived.y - PHANTOM.strikeHalfHeight || land.y > perceived.y + PHANTOM.strikeHalfHeight * 0.5) return 'leap';
+  // the strike must be able to connect: the landing within the strike's reach of the perceived feet (and, above the old
+  // band, a clear line from the landing to him: no strike up through a floor or across a top's edge)
+  if (!strikeReaches(ctx, land, perceived) || land.y > perceived.y + PHANTOM.strikeHalfHeight * 0.5) return 'leap';
   if (!leapClear(ctx, p, land, exclude)) return 'leap';
   return null;
+}
+
+/** LOW TOPS ARE NOT SHELTER: can a strike from `land` reach a target standing at `target`? His feet at most strikeUp above
+ *  the landing; above the old band (strikeHalfHeight) only with a clear line from the landing's chest to his — a player
+ *  back from a top's edge, or on a deck over the striker, is not reached. Within the old band: as before. */
+export function strikeReaches(ctx: SimContext, land: Vec3, target: Vec3): boolean {
+  const dy = target.y - land.y;
+  if (dy > APPEAR.strikeUp + 1e-6) return false;
+  if (dy <= PHANTOM.strikeHalfHeight + 1e-6) return true;
+  return ctx.physics.lineOfSight({ x: land.x, y: land.y + CHEST, z: land.z }, { x: target.x, y: target.y + CHEST, z: target.z });
 }
 
 /** 0 above-and-behind, 1 behind, 2 flank, 3 other (occluded in front / above in front). */
