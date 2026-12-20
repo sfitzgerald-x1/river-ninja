@@ -12,6 +12,7 @@ import { createPlayer, type Player } from '../../mechanics/player';
 import { longJump, slotChain, wallRun } from '../../mechanics/player/jumpkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import type { RoutePoint } from '../riverValley';
+import { baseSeed, cheapOnly, loopSeeds } from './mode';
 import { composeLeg3 } from './compose';
 import { LEG3_GORGE, LEG3_LESSON } from './leg3';
 import { LEG3_SLOT } from '../relief';
@@ -19,17 +20,20 @@ const SLOT_X = LEG3_SLOT.x;
 import type { LegStructures } from './types';
 import { journeyProblems } from './validate';
 
+/** a heavy real-player test: on the finished level's seeds 2 and 3, the long form only (`JOURNEY_LONG=1`; see ./mode.ts) */
+const heavy = cheapOnly() ? it.skip : it;
 const T = { timeout: 600_000 };
-const base = composeLeg3(1);
+const base = composeLeg3(baseSeed());
 const PENDING = /PENDING the terrain's cut/;
 const G = LEG3_GORGE;
 /** The pit is cut when the ground between the faces is ≥ 4 m under the entry deck. */
 const pitCut = (l: Level) => !journeyProblems(l, base.structures, base.ctx).some((p) => PENDING.test(p));
 
 describe('the journey, leg 3: journeyProblems', () => {
-  for (const seed of [1, 2, 3])
+  if (!loopSeeds().length) it.skip('per-seed: seeds 1–3 run in the seed-1 finished file', () => {});
+  for (const seed of loopSeeds())
     it(`seed ${seed}: clean, nothing pending`, T, () => {
-      const C = seed === 1 ? base : composeLeg3(seed);
+      const C = seed === baseSeed() ? base : composeLeg3(seed);
       const all = journeyProblems(C.level, C.structures, C.ctx);
       const p = all.filter((q) => !PENDING.test(q));
       console.log(`JOURNEY leg 3 seed ${seed}: ${p.length} problems${p.length ? '\n  ' + p.join('\n  ') : ''}${all.some((q) => PENDING.test(q)) ? '\n  PENDING: ' + all.filter((q) => PENDING.test(q)).join('; ') : ''}`);
@@ -70,9 +74,10 @@ describe('the journey, leg 3: the real player', () => {
     for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
     return { sim, p };
   };
-  for (const seed of [1, 2, 3])
+  if (!loopSeeds().length) it.skip('per-seed: seeds 1–3 run in the seed-1 finished file', () => {});
+  for (const seed of loopSeeds())
     it(`seed ${seed}, the road: from past A2's seal through the gates, over the stream, the waystation (its shrine), up the switchbacks to the gorge deck`, T, () => {
-      const C = seed === 1 ? base : composeLeg3(seed);
+      const C = seed === baseSeed() ? base : composeLeg3(seed);
       const road = C.structures.checks.road;
       // (from the road's first point past A2's seal: the cut bends east round the Empress's annex)
       const route: RoutePoint[] = [];
@@ -86,7 +91,7 @@ describe('the journey, leg 3: the real player', () => {
       expect(r.shrines).toContain(village.id);
     });
 
-  it('THE GORGE: two kicks cross 5 / 5; without the chain 0 / 30 by long jump and 0 / 30 by one wall + double jump + dash', T, () => {
+  heavy('THE GORGE: two kicks cross 5 / 5; without the chain 0 / 30 by long jump and 0 / 30 by one wall + double jump + dash', T, () => {
     expect(pitCut(base.level), 'the pit is cut').toBe(true);
     const E = G.faces.find((f) => f.side === G.entryFace)!.box;
     const runX = E.min.x; // the entry face runs on its slot side (x 15.6)
@@ -150,7 +155,7 @@ describe('the journey, leg 3: the real player', () => {
     }
   });
 
-  it("the pit: a faller walks back by the bay and the ramp to the entry deck; from the pit's 46 floor and its deep end no jump reaches the far deck (30 tries each)", T, () => {
+  heavy("the pit: a faller walks back by the bay and the ramp to the entry deck; from the pit's 46 floor and its deep end no jump reaches the far deck (30 tries each)", T, () => {
     const back = rig(base.level, { x: SLOT_X, z: 444 }, Math.PI);
     const S = LEG3_SLOT;
     const way: RoutePoint[] = [{ x: SLOT_X, z: 444 }, { x: SLOT_X, z: (S.bay.z0 + S.bay.z1) / 2 }, { x: (S.bay.x0 + S.bay.x1) / 2, z: (S.bay.z0 + S.bay.z1) / 2 }, { x: (S.ramp.x0 + S.ramp.x1) / 2, z: S.ramp.zFoot }, { x: (S.ramp.x0 + S.ramp.x1) / 2, z: S.ramp.zTop - 0.5 }, { x: SLOT_X, z: G.entryDeck.z0 + 1 }];
@@ -172,7 +177,8 @@ describe('the journey, leg 3: the real player', () => {
 });
 
 describe("the journey, leg 3: the tea house's lanterns stand beside its porch (the captain's review)", () => {
-  for (const seed of [1, 2, 3])
+  if (!loopSeeds().length) it.skip('per-seed: seeds 1–3 run in the seed-1 finished file', () => {});
+  for (const seed of loopSeeds())
     it(`seed ${seed}: on the ground off the porch, each with a stone column the real player stops at`, () => {
       const C = composeLeg3(seed);
       const porch = C.level.solids.find((so) => so.tag === 'porch' && so.leg === 3 && so.box.min.x > 41 && so.box.max.x < 44 && so.box.min.z < 372 && so.box.max.z > 382)!;

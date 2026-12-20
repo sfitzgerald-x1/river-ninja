@@ -12,11 +12,14 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import { KIT_PHASE, LEG4_JOURNEY } from '../relief';
 import type { RoutePoint } from '../riverValley';
 import { composeLeg4 } from './compose';
+import { baseSeed, finishedMode, cheapOnly, loopSeeds } from './mode';
 import { LEG4 } from './leg4';
 import { journeyProblems } from './validate';
 
+/** a heavy real-player test: on the finished level's seeds 2 and 3, the long form only (`JOURNEY_LONG=1`; see ./mode.ts) */
+const heavy = cheapOnly() ? it.skip : it;
 const T = { timeout: 900_000 };
-const base = composeLeg4(1);
+const base = composeLeg4(baseSeed());
 const J = LEG4_JOURNEY;
 const G = J.gorge;
 /** what waits on the terrain's later steps (the gorge's pit: step 4) — named, printed, not passed silently */
@@ -26,10 +29,16 @@ const LAKE_PENDING = /PENDING the terrain's basin/;
 const boxBoxD = (a: Box3, b: Box3) => Math.hypot(Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x), Math.max(0, a.min.z - b.max.z, b.min.z - a.max.z));
 
 describe('the journey, leg 4: journeyProblems', () => {
-  for (const seed of [1, 2, 3])
+  if (!loopSeeds().length) it.skip('per-seed: seeds 1–3 run in the seed-1 finished file', () => {});
+  for (const seed of loopSeeds())
     it(`seed ${seed}: clean, nothing pending`, T, () => {
-      const C = seed === 1 ? base : composeLeg4(seed);
-      const all = journeyProblems(C.level, C.structures, C.ctx);
+      const C = seed === baseSeed() ? base : composeLeg4(seed);
+      // ON THE FINISHED LEVEL main ships the skeleton, which HOLDS leg 4's enemies back (nothing spawned beyond the closed
+      // court): there the squads' checks use `held` (a squad with NONE of its members on the level is held; one with some
+      // is still a problem), and the log says how many leg-4 enemies the level carries — never absent silently
+      const fin = finishedMode();
+      const all = journeyProblems(C.level, C.structures, C.ctx, { held: fin });
+      if (fin) console.log(`JOURNEY leg 4 seed ${seed} (finished level): ${C.level.spawns.enemies.filter((e) => e.leg === 4).length} leg-4 enemies on the level — squads with none held back`);
       const p = all.filter((q) => !PENDING.test(q) && !LAKE_PENDING.test(q));
       const pend = all.filter((q) => PENDING.test(q) || LAKE_PENDING.test(q));
       console.log(`JOURNEY leg 4 seed ${seed}: ${p.length} problems${p.length ? '\n  ' + p.join('\n  ') : ''}${pend.length ? '\n  PENDING: ' + pend.join('; ') : ''}`);
@@ -119,9 +128,10 @@ describe('the journey, leg 4: the real player', () => {
     for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
     return { sim, p };
   };
-  for (const seed of [1, 2, 3])
+  if (!loopSeeds().length) it.skip('per-seed: seeds 1–3 run in the seed-1 finished file', () => {});
+  for (const seed of loopSeeds())
     it(`seed ${seed}, the road: the great stair's top → the clearing → the brook → the village (its shrine) → the climb → the forecourt → the gorge's entry deck`, T, () => {
-      const C = seed === 1 ? base : composeLeg4(seed);
+      const C = seed === baseSeed() ? base : composeLeg4(seed);
       const route: RoutePoint[] = [];
       for (const q of C.structures.checks.road) if (q.z <= G.entry.z0 + 2) route.push({ x: q.x, z: q.z });
       const { sim, p } = rig(C.level, route[0], 0);
@@ -156,7 +166,7 @@ describe('the journey, leg 4: the gorge (the real player, no Phase yet)', () => 
     console.log(`JOURNEY leg 4 gorge: pending ${all.filter((q) => PENDING.test(q)).length}`);
     expect(all.filter((q) => PENDING.test(q))).toEqual([]);
   });
-  it('two kicks cross 5 / 5 (slotChain, the first run on the west face); without the chain 0 / 30 by long jump and 0 / 30 by one wall + double jump + dash', T, () => {
+  heavy('two kicks cross 5 / 5 (slotChain, the first run on the west face); without the chain 0 / 30 by long jump and 0 / 30 by one wall + double jump + dash', T, () => {
     // (the run starts where the west face starts, at the entry deck's start; the run-in up the stair's top)
     const start = { x: runX + 3.5, z: G.entry.z0 - 5.5 };
     const wall = { from: { x: runX, z: G.entry.z0 + 0.5 }, to: { x: runX, z: W.z1 } };
@@ -195,7 +205,7 @@ describe('the journey, leg 4: the gorge (the real player, no Phase yet)', () => 
     expect(Math.hypot(p.pos.x - J.doorway[0], p.pos.z - J.doorway[2])).toBeLessThan(2);
   });
 
-  it('from the pit (near and far) and the bay no jump reaches the far deck (30 each); a faller walks back by the bay and the ramp to the forecourt', T, () => {
+  heavy('from the pit (near and far) and the bay no jump reaches the far deck (30 each); a faller walks back by the bay and the ramp to the forecourt', T, () => {
     let reached = 0;
     const tries: { x: number; z: number }[] = [{ x: G.x, z: G.pit.z0 + 6 }, { x: G.x, z: G.pit.z1 - 4 }, { x: (G.bay.x0 + G.bay.x1) / 2, z: (G.bay.z0 + G.bay.z1) / 2 }];
     for (const from of tries)
@@ -234,7 +244,7 @@ describe('the journey, leg 4: the gorge WITH PHASE (the real combat kit, Phase g
   const onFar = (q: { z: number; y: number } | null | undefined) => !!q && q.z >= G.far.z0 - 1.3 && q.z <= G.farExt.z1 + 0.1 && Math.abs(q.y - G.far.y) <= 0.5;
   const start = { x: runX + 3.5, z: G.entry.z0 - 5.5 };
   const wall = { from: { x: runX, z: G.entry.z0 + 0.5 }, to: { x: runX, z: W.z1 } };
-  it('the Phase-step chain as a player makes it (each run ridden out, a step across, as long as the runs keep coming: three exchanges) 5 / 5; two exchanges reported', T, () => {
+  heavy('the Phase-step chain as a player makes it (each run ridden out, a step across, as long as the runs keep coming: three exchanges) 5 / 5; two exchanges reported', T, () => {
     let ok = 0;
     let two = 0;
     for (let seed = 1; seed <= 5; seed++) {
@@ -248,7 +258,7 @@ describe('the journey, leg 4: the gorge WITH PHASE (the real combat kit, Phase g
     console.log(`JOURNEY leg 4 phase chain: three exchanges ${ok}/5; two exchanges ${two}/5`);
     expect(ok).toBe(5);
   });
-  it('WITHOUT a chain, with Phase: long jump + two air steps 0 / 30; one wall + double jump + dash + Phase 0 / 30', T, () => {
+  heavy('WITHOUT a chain, with Phase: long jump + two air steps 0 / 30; one wall + double jump + dash + Phase 0 / 30', T, () => {
     let jumps = 0;
     let oneWall = 0;
     for (let seed = 1; seed <= 30; seed++) {
@@ -263,7 +273,7 @@ describe('the journey, leg 4: the gorge WITH PHASE (the real combat kit, Phase g
     expect(jumps).toBe(0);
     expect(oneWall).toBe(0);
   });
-  it('from the pit (near, far) and the bay, WITH Phase, no jump reaches the far deck (30 each)', T, () => {
+  heavy('from the pit (near, far) and the bay, WITH Phase, no jump reaches the far deck (30 each)', T, () => {
     let reached = 0;
     for (const from of [{ x: G.x, z: G.pit.z0 + 6 }, { x: G.x, z: G.pit.z1 - 4 }, { x: (G.bay.x0 + G.bay.x1) / 2, z: (G.bay.z0 + G.bay.z1) / 2 }])
       for (let seed = 1; seed <= 30; seed++) {
@@ -300,6 +310,12 @@ describe('the journey, leg 4: held spawns (the skeleton head: nothing spawned be
     console.log(`JOURNEY leg 4 held: ${all4.length} enemies held back, ${held.length} problems${held.length ? '\n  ' + held.join('\n  ') : ''}`);
     expect(held).toEqual([]);
     const lv2 = structuredClone(base.level);
+    // (the finished level is the skeleton's: it carries none of leg 4's enemies, so put the leg's squads back first, as the
+    // assembly would apply them, to make a leg with SOME enemies)
+    if (!lv2.spawns.enemies.some((e) => e.leg === 4)) {
+      let nid = Math.max(0, ...lv2.spawns.enemies.map((e) => e.id)) + 1;
+      for (const sq of base.structures.squads) for (const m of sq.members) lv2.spawns.enemies.push({ ...m, id: nid++, groupId: base.structures.applied!.groups[sq.key], leg: 4 });
+    }
     const tower = base.structures.checks.roofLines.find((r) => r.archerOn)!;
     lv2.spawns.enemies = lv2.spawns.enemies.filter((e) => !(e.leg === 4 && e.class === 'archer' && e.pos.y > 70));
     expect(journeyProblems(lv2, base.structures, base.ctx, { held: true }).some((q) => q.includes(`no archer on ${tower.archerOn}`))).toBe(true);
@@ -316,9 +332,10 @@ describe('the journey, leg 4: the frozen lake on the carved ground (the terrain 
     console.log(`JOURNEY leg 4 lake: the trunk r ${rT.toFixed(2)} at ${off.toFixed(2)} m from the island's centre, the flat top r ${L.island.top}, the tree's foot at ${t.pos.y.toFixed(2)}`);
     expect(off + rT).toBeLessThanOrEqual((L.island.top ?? 0) - 0.3);
   });
-  for (const seed of [1, 2, 3])
+  if (!loopSeeds().length) it.skip('per-seed: seeds 1–3 run in the seed-1 finished file', () => {});
+  for (const seed of loopSeeds())
     it(`seed ${seed}: the real player walks from the garden onto the ice, up the south ramp onto the island's top and back — no step stops him, no slope slides him`, T, () => {
-      const C = seed === 1 ? base : composeLeg4(seed);
+      const C = seed === baseSeed() ? base : composeLeg4(seed);
       const L = C.structures.checks.lake!;
       const I = L.island;
       const sim = new Sim(structuredClone(C.level));
