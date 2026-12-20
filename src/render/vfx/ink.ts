@@ -78,29 +78,40 @@ function rise(c: CanvasRenderingContext2D) {
   }
 }
 
-/** The body of a loaded brush stroke, along x and untapered (end to end it continues): a band with gently ragged
- *  edges, dry-brush streaks running its length (bristle gaps) and a few heavier bristle lines. */
+/** The body of a loaded brush stroke, along x: a band filling 89 % of the tile's height or more (its gently ragged
+ *  edges at ±110..118 of ±123), so a stamp of width w covers the middle 0.89·w whole; dry-brush streaks running its
+ *  length (bristle gaps) and a few heavier bristle lines. Its two ends FADE over their last fifth (alpha 1 − s²), so
+ *  segments overlapping by that much cross-fade into one continuous stroke, with no seam and no dark bar. */
+export const STROKE_BODY = 110 / 123;
 function strokeBody(c: CanvasRenderingContext2D, rand: Rng) {
   c.strokeStyle = 'white';
   c.beginPath();
-  for (let x = -128; x <= 128; x += 8) c.lineTo(x, -66 + 5 * Math.sin(x * 0.07) + rand.range(-2.5, 2.5));
-  for (let x = 128; x >= -128; x -= 8) c.lineTo(x, 66 + 5 * Math.sin(x * 0.05 + 1.3) + rand.range(-2.5, 2.5));
-  c.closePath(); c.globalAlpha = 0.92; c.fill();
+  for (let x = -128; x <= 128; x += 8) c.lineTo(x, -114 + 3 * Math.sin(x * 0.07) + rand.range(-1, 1));
+  for (let x = 128; x >= -128; x -= 8) c.lineTo(x, 114 + 3 * Math.sin(x * 0.05 + 1.3) + rand.range(-1, 1));
+  c.closePath(); c.globalAlpha = 0.94; c.fill();
   // Dry splits: thin gaps along the stroke, some running its whole length, some breaking off.
   c.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < 22; i++) {
-    const y = rand.range(-60, 60), x0 = rand.next() < 0.5 ? -128 : rand.range(-128, 40), x1 = rand.next() < 0.5 ? 128 : rand.range(x0 + 40, 128);
-    c.globalAlpha = rand.range(0.35, 0.9); c.lineWidth = rand.range(0.8, 3.2);
+  for (let i = 0; i < 26; i++) {
+    const y = rand.range(-104, 104), x0 = rand.next() < 0.5 ? -128 : rand.range(-128, 40), x1 = rand.next() < 0.5 ? 128 : rand.range(x0 + 40, 128);
+    c.globalAlpha = rand.range(0.3, 0.75); c.lineWidth = rand.range(0.8, 3);
     c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y + rand.range(-3, 3)); c.stroke();
   }
   // Heavier bristles where the brush was loaded.
   c.globalCompositeOperation = 'source-over';
-  for (let i = 0; i < 8; i++) {
-    const y = rand.range(-52, 52);
+  for (let i = 0; i < 10; i++) {
+    const y = rand.range(-96, 96);
     c.globalAlpha = rand.range(0.3, 0.6); c.lineWidth = rand.range(1.5, 4);
     c.beginPath(); c.moveTo(-128, y); c.lineTo(128, y + rand.range(-2, 2)); c.stroke();
   }
-  c.globalAlpha = 1;
+  // The feathered ends: erase s² of the alpha over the last fifth at each end (the tile spans x ±123).
+  c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1;
+  for (const side of [-1, 1]) {
+    const g = c.createLinearGradient(side * 74, 0, side * 123, 0);
+    if (!g) continue; // (headless canvas stubs)
+    for (let k = 0; k <= 6; k++) { const u = k / 6; g.addColorStop(u, `rgba(0,0,0,${(u * u).toFixed(3)})`); }
+    c.fillStyle = g; c.fillRect(side < 0 ? -128 : 74, -128, 54, 256);
+  }
+  c.globalCompositeOperation = 'source-over'; c.fillStyle = 'white';
 }
 
 function atlas() {

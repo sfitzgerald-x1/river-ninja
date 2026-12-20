@@ -11,14 +11,30 @@ import { terrainFromFn } from '../../core/terrain';
 import { InkVfx } from './index';
 import { BurstMask } from './cover';
 import { PALETTE as P } from '../../core/palette';
-import { Stamp } from './ink';
+import { Stamp, STROKE_BODY } from './ink';
+import { FIRE_EDGE_SLACK } from './fireTell';
 /** A lit 48-edge fire ring may use no more stamps than main's (three bands and a tongue per edge). */
 const LIT_RING_MAX = 48 * 4;
-/** The band stamps drawn (brush and stroke-body tiles: the ring's ink base, wash and accent; none else on a bare harness). */
+/** The band stamps drawn (the stroke-body tile: the ring's ink base, wash and accent; its torn-edge teeth are the brush
+ *  tile, its head bleeds the spill). */
 const brushBands = (stamps: T.InstancedMesh) => {
   const params = stamps.geometry.getAttribute('params'); let n = 0;
-  for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Brush || params.getY(i) === Stamp.Stroke) n++;
+  for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Stroke) n++;
   return n;
+};
+/** The XZ corners of a stamp laid on the ground (null for a camera-facing one: flicks, embers, steam). */
+const groundCorners = (m: T.Matrix4) => {
+  const z = new T.Vector3().setFromMatrixColumn(m, 2).normalize();
+  if (Math.abs(z.y) < 0.9) return null;
+  return [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([u, v]) => new T.Vector3(u, v, 0).applyMatrix4(m));
+};
+/** The stamp shader's clip on a ring's wall wedge (same maths as ink.ts: signed distances to its two rays). */
+const survivesClip = (clip: T.BufferAttribute, i: number, x: number, z: number, margin = 1e-4) => {
+  const start = clip.getZ(i), span = clip.getW(i);
+  if (!(span > 0)) return true;
+  const rx = x - clip.getX(i), rz = z - clip.getY(i), end = start + span;
+  const fromStart = Math.cos(start) * rz - Math.sin(start) * rx, toEnd = Math.cos(end) * rz - Math.sin(end) * rx;
+  return span <= Math.PI ? fromStart >= margin && toEnd <= -margin : !(toEnd > -margin && fromStart < margin);
 };
 /** A full unclipped 48-edge ring: 24 two-edge segments × (ink base, wash, accent). */
 const FULL_RING_BANDS = 24 * 3;
@@ -288,15 +304,18 @@ describe('combat variety', () => {
     vfx.setGroundSampler(sample);
     bus.emit('groundTell', { ownerId: 2, kind: 'fireLine', a: point, b: v3(8, 0, -6), halfWidth: 1.1, duration: 1 });
     const count = sample.mock.calls.length; vfx.update(0, [], 0);
-    const m = new T.Matrix4(), bounds = new T.Box3();
-    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); bounds.expandByPoint(new T.Vector3().setFromMatrixPosition(m)); }
-    expect(bounds.min.x).toBeCloseTo(-1.1, 1); expect(bounds.max.x).toBeCloseTo(9.1, 1);
+    const m = new T.Matrix4(), bounds = new T.Box3(), off = (x: number, z: number) => Math.hypot(x - T.MathUtils.clamp(x, 0, 8), z + 6);
+    let onEdge = 0;
     for (let i = 0; i < stamps.count; i++) {
-      stamps.getMatrixAt(i, m);
-      const x = m.elements[12], z = m.elements[14];
-      expect(Math.hypot(x - T.MathUtils.clamp(x, 0, 8), z + 6)).toBeCloseTo(1.1, 1);
+      stamps.getMatrixAt(i, m); bounds.expandByPoint(new T.Vector3().setFromMatrixPosition(m));
+      // Its outline traces the lane's edge (1.1 m out); nothing it lays on the ground reaches past the edge's slack.
+      if (Math.abs(off(m.elements[12], m.elements[14]) - 1.1) < 0.15) onEdge++;
+      for (const c of groundCorners(m) ?? []) expect(off(c.x, c.z)).toBeLessThanOrEqual(1.1 + FIRE_EDGE_SLACK + 1e-6);
     }
-    expect(bounds.min.z).toBeCloseTo(-7.1); expect(bounds.max.z).toBeCloseTo(-4.9);
+    expect(onEdge).toBeGreaterThan(stamps.count / 2);
+    expect(bounds.min.x).toBeGreaterThan(-1.1 - FIRE_EDGE_SLACK); expect(bounds.min.x).toBeLessThan(-0.9);
+    expect(bounds.max.x).toBeLessThan(9.1 + FIRE_EDGE_SLACK); expect(bounds.max.x).toBeGreaterThan(8.9);
+    expect(bounds.min.z).toBeGreaterThan(-7.1 - FIRE_EDGE_SLACK); expect(bounds.max.z).toBeLessThan(-4.9 + FIRE_EDGE_SLACK);
     expect(bounds.max.y - bounds.min.y).toBeGreaterThan(1.5);
     const early = stamps.count; vfx.update(0.8, [], 0.8); expect(stamps.count).toBeGreaterThan(early);
     const late = stamps.count; vfx.update(0.5, [], 0.8); expect(stamps.count).toBe(late);
@@ -309,10 +328,19 @@ describe('combat variety', () => {
     const calls = sample.mock.calls.length, m = new T.Matrix4();
     for (const [dt, time, r] of [[0, 0, 8], [0.8, 0.8, 4], [0.16, 0.8, 4], [0.72, 1.52, 0.4]]) {
       vfx.update(dt, [], time); expect(stamps.count).toBeGreaterThan(0);
-      stamps.getMatrixAt(0, m); expect(Math.hypot(m.elements[4], m.elements[6])).toBeCloseTo(1.6 + 0.14); // the ink base spans the band
+      // The ink base's visible body (STROKE_BODY of its width) covers the whole 1.6 m band, its edges within the slack.
+      stamps.getMatrixAt(0, m);
+      const base = Math.hypot(m.elements[4], m.elements[6]);
+      expect(base * STROKE_BODY).toBeGreaterThanOrEqual(1.6 - 1e-6); expect(base).toBeLessThanOrEqual(1.6 + 2 * FIRE_EDGE_SLACK + 1e-6);
+      const params = stamps.geometry.getAttribute('params');
       for (let i = 0; i < stamps.count; i++) {
         stamps.getMatrixAt(i, m);
-        expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(r, 1);
+        if (params.getY(i) === Stamp.Stroke) expect(Math.abs(Math.hypot(m.elements[12], m.elements[14] + 6) - r)).toBeLessThan(0.15);
+        for (const c of groundCorners(m) ?? []) {
+          const d = Math.hypot(c.x, c.z + 6);
+          expect(d).toBeLessThanOrEqual(r + 0.8 + FIRE_EDGE_SLACK + 1e-6);
+          expect(d).toBeGreaterThanOrEqual(r - 0.8 - FIRE_EDGE_SLACK - 1e-6);
+        }
       }
     }
     expect(sample).toHaveBeenCalledTimes(calls);
@@ -327,14 +355,26 @@ describe('combat variety', () => {
       stamps.getMatrixAt(i, m);
       return (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
     });
+    // A stamp DRAWS in the wedge when its centre there survives the shader's wall clip (edges are drawn whole and
+    // clipped exactly at the wall).
+    const clip = stamps.geometry.getAttribute('clip') as T.BufferAttribute;
+    // (Ground stamps: the band, its teeth and bleeds. Its embers gather near the centre, inside the wall.)
+    const drawnIn = (lo: number, hi: number) => angles().filter((a, i) => {
+      stamps.getMatrixAt(i, m);
+      return a > lo && a < hi && groundCorners(m) !== null && survivesClip(clip, i, m.elements[12], m.elements[14]);
+    });
     vfx.update(0, [], 0);
-    expect(angles().filter(a => a > 2 && a < 43)).toHaveLength(0);
-    expect(angles().filter(a => a > 50)).not.toHaveLength(0);
+    expect(drawnIn(2, 43)).toHaveLength(0);
+    expect(drawnIn(50, 360)).not.toHaveLength(0);
     // Halfway (4 m) the wedge is still behind the wall; at 0.8 m, inside it, the full ring is live.
-    vfx.update(0.8, [], 0.8); expect(angles().filter(a => a > 2 && a < 43)).toHaveLength(0);
-    vfx.update(0.64, [], 1.44); expect(angles().filter(a => a > 2 && a < 43)).not.toHaveLength(0);
-    // Every drawn stamp is still on the exact ring.
-    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(0.8, 1); }
+    vfx.update(0.8, [], 0.8); expect(drawnIn(2, 43)).toHaveLength(0);
+    vfx.update(0.64, [], 1.44); expect(drawnIn(2, 43)).not.toHaveLength(0);
+    // Every band stamp is still on the exact ring.
+    const params = stamps.geometry.getAttribute('params');
+    for (let i = 0; i < stamps.count; i++) {
+      if (params.getY(i) !== Stamp.Stroke) continue;
+      stamps.getMatrixAt(i, m); expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(0.8, 0);
+    }
   });
   describe('fire ring reach', () => {
     const angle = (m: T.Matrix4) => (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
@@ -356,9 +396,20 @@ describe('combat variety', () => {
     });
     it('keeps the last edge live at the 47-ray seam when only ray 1 is blocked', () => {
       const { stamps } = ring(Array.from({ length: 47 }, (_, i) => (i === 1 ? 3 : 8)));
-      const all = angles(stamps);
-      expect(all.filter(a => a > 353)).not.toHaveLength(0);
-      expect(all.filter(a => a > 0.5 && a < 15)).toHaveLength(0); // rays 0–2 bracket the blocked arcs
+      const clip = stamps.geometry.getAttribute('clip') as T.BufferAttribute, m = new T.Matrix4();
+      // Whether any ground stamp paints the ring at this angle (its quad covers the point and the wall clip keeps it).
+      const painted = (deg: number) => {
+        const a = deg * Math.PI / 180, x = point.x + 8 * Math.cos(a), z = point.z + 8 * Math.sin(a);
+        for (let i = 0; i < stamps.count; i++) {
+          stamps.getMatrixAt(i, m);
+          if (!groundCorners(m)) continue;
+          const local = new T.Vector3(x, m.elements[13], z).applyMatrix4(m.clone().invert());
+          if (Math.abs(local.x) <= 0.5 && Math.abs(local.y) <= 0.5 && survivesClip(clip, i, x, z)) return true;
+        }
+        return false;
+      };
+      expect(painted(356)).toBe(true); // the last edge is live
+      for (const deg of [1, 4, 8, 12, 14.5]) expect(painted(deg), `${deg}°`).toBe(false); // rays 0–2 bracket the blocked arcs
     });
     // Emulates the stamp shader's clip on a 9 × 9 grid over every quad (brushes, tilted bands and
     // camera-facing flames alike): no surviving fragment may fall inside a dark sector. Same maths
@@ -427,8 +478,8 @@ describe('combat variety', () => {
           expect(clip.getW(i)).toBe(0);
           if (params.getY(i) === Stamp.Rise) { stamps.getMatrixAt(i, m); widths.add(Number(axis.setFromMatrixColumn(m, 0).length().toFixed(4))); }
         }
-        // A ring: a small ink flick and a cinnabar flick over its ink edge. A lane still in its warning: bands only.
-        expect([...widths].sort()).toEqual(tell.kind === 'fireRing' ? [0.14, 0.24, 0.34] : []);
+        // A ring: an orange scale, and a scarlet flick with a gold core over its ink edge. A lane in its warning: none.
+        expect([...widths].sort()).toEqual(tell.kind === 'fireRing' ? [0.09, 0.12, 0.24, 0.34] : []);
       }
     });
     it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {
@@ -447,20 +498,25 @@ describe('combat variety', () => {
     const { vfx, stamps, bus } = harness();
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
     vfx.update(0, [], 0);
-    expect(brushBands(stamps)).toBe(FULL_RING_BANDS); // ink base, vermilion wash, cinnabar accent: long segments round the ring
-    // Long strokes: most band stamps are the untapered stroke body, a few the tapered brush (stroke heads and tails).
-    const tiles = stamps.geometry.getAttribute('params');
-    let body = 0; for (let i = 0; i < stamps.count; i++) if (tiles.getY(i) === Stamp.Stroke) body++;
-    expect(body).toBeGreaterThan(FULL_RING_BANDS / 2);
-    expect(stamps.count).toBeLessThanOrEqual(LIT_RING_MAX);
-    // Flicks, not a fence: far fewer flame stamps than edges.
+    expect(brushBands(stamps)).toBe(FULL_RING_BANDS); // ink base, scarlet wash, gold accent: long segments round the ring
+    // Torn edges: one dry-brush tooth per segment.
     const params = stamps.geometry.getAttribute('params');
+    let teeth = 0; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Brush) teeth++;
+    expect(teeth).toBe(24);
+    expect(stamps.count).toBeLessThanOrEqual(LIT_RING_MAX);
+    // Flicks, not a fence: far fewer flame stamps than a tongue per edge.
     let flames = 0; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Rise) flames++;
-    expect(flames).toBeGreaterThan(8); expect(flames).toBeLessThanOrEqual(30);
-    // Ink-wash fire: no stock gold, and the tongues are ink and pigment.
+    expect(flames).toBeGreaterThan(8); expect(flames).toBeLessThanOrEqual(40);
+    // The game's fire palette (the user reverted the colour change): its gold heat and scarlet are back.
     const color = stamps.geometry.getAttribute('instanceColor') ?? (stamps as unknown as { instanceColor: T.InstancedBufferAttribute }).instanceColor;
-    const c = new T.Color();
-    for (let i = 0; i < stamps.count; i++) { c.fromBufferAttribute(color as T.BufferAttribute, i); expect(c.g > 0.55 && c.r > 0.9, `stamp ${i} is gold`).toBe(false); }
+    const c = new T.Color(), gold = new T.Color('#ffbd42'), scarlet = new T.Color('#e3310b');
+    let golds = 0, scarlets = 0;
+    for (let i = 0; i < stamps.count; i++) {
+      c.fromBufferAttribute(color as T.BufferAttribute, i);
+      if (Math.abs(c.r - gold.r) + Math.abs(c.g - gold.g) + Math.abs(c.b - gold.b) < 0.02) golds++;
+      if (Math.abs(c.r - scarlet.r) + Math.abs(c.g - scarlet.g) + Math.abs(c.b - scarlet.b) < 0.02) scarlets++;
+    }
+    expect(golds).toBeGreaterThan(20); expect(scarlets).toBeGreaterThan(20);
   });
   it.each([1, 3, 6])('ages only %i ticks of a 100 ms render gap after the ring is released', ticks => {
     const { bus, vfx, stamps } = harness();
