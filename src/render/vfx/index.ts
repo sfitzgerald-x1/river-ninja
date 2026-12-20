@@ -55,6 +55,8 @@ const REAIM_COS = Math.cos(3 * Math.PI / 180);
 const tau = 2 * Math.PI;
 const unit = (x: number) => clamp(x, 0, 1);
 const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
+/** The ink swipe of a safety return (`playerReturned`): the spawn's entrance, shortened (s). */
+export const RETURN_SWIPE = 0.45;
 const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
@@ -1049,6 +1051,19 @@ export class InkVfx implements VfxSystem {
         const s = this.stroke('spawn', e.pos, e.duration);
         this.ground(s, 0.035);
         s.dir.copy(forwardFromYaw(e.yaw));
+      }),
+      // A safety return (deep water, a hazard, wedged in geometry): the spawn's ink swipe at the safe spot, shorter, so he sees
+      // why he moved — and a small splash of ink where he stood (his last view), when that is somewhere else.
+      bus.on('playerReturned', e => {
+        for (const v of this.views) {
+          if (v.kind !== 'player') continue;
+          const dx = v.pos.x - e.pos.x, dz = v.pos.z - e.pos.z;
+          if (dx * dx + dz * dz > 1) { this.p.set(v.pos.x, v.pos.y + 0.9, v.pos.z); this.scatter(this.p, up, 14, 2.2, 0.09, ink, Stamp.Brush, true); }
+          break;
+        }
+        this.cancel('spawn', -1);
+        const s = this.stroke('spawn', e.pos, RETURN_SWIPE);
+        this.ground(s, 0.035);
       }),
       bus.on('teleport', e => {
         // An echo he summoned (`summonedBy`) that is struck and vanishes in the same tick dissolves in a burst of ink.
