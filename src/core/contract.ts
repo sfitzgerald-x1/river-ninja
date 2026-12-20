@@ -1103,8 +1103,10 @@ export interface GameEvents {
     hurtHeight?: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
    *  or the attack was refused at its release. Only tells published WITH `dangerStart` and `tellId` are cancellable
-   *  (legacy tells are not). Emitted at most once per tell, and only strictly before its danger starts (never on or
-   *  after the ignition tick: a tell that lit stays lit). VFX fades that warning out as harmless (no flash, nothing lit).
+   *  (legacy tells are not). Emitted at most once per tell: before its danger starts, or ON its ignition tick when the
+   *  owner ended before delivering it (e.g. a wisp killed on its contact tick before its cut landed: nothing landed);
+   *  never after a tell has delivered (a tell that delivered stays lit). Either way VFX fades that warning out as
+   *  harmless (no flash, nothing lit), even if it had begun to light on that tick.
    *  `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
