@@ -25,9 +25,9 @@ export interface PerfReport {
   systems: Record<string, { mean: number; p95: number; p99: number; max: number }>;
   renderer: { callsMean: number; callsMax: number; trisMeanK: number; trisMaxK: number; programs: number; textures: number };
   /** shader programs in the window: CREATED (new by identity, summed over the frames that created any) and the NET
-   *  change of three's program cache (its size at the window's last frame minus just before the window — evictions in
-   *  any frame included, so it is not a sum over the creating frames only) */
-  programs: { created: number; net: number };
+   *  change of three's program cache (its size at the window's last frame minus its size when the window opened —
+   *  evictions in any frame included). null when the baseline is unknown (none passed, and its ring slot overwritten). */
+  programs: { created: number; net: number | null };
   heap: { startMB: number; endMB: number; allocMBps: number; gcDrops: number };
   hitches: Hitch[];
   events: FrameEvent[];
@@ -40,7 +40,12 @@ export interface PerfReport {
   fight?: Record<string, unknown>;
 }
 
-export function buildReport(p: Probe, from: number, to: number, label: string, where: (frame: number) => string, warmupS = 2): PerfReport {
+/**
+ * @param programsBefore three's program-cache size when the window opened (`probe.lastProgramCount` read at that
+ *   moment). Pass it: the ring keeps only `capacity` frames, so a long window's pre-window frame can be overwritten.
+ *   Without it the baseline is read from the ring when that frame is still retained, else the net change is null.
+ */
+export function buildReport(p: Probe, from: number, to: number, label: string, where: (frame: number) => string, warmupS = 2, programsBefore?: number): PerfReport {
   const frame = p.series('frame', from, to);
   const n = frame.length;
   let acc = 0;
@@ -84,7 +89,7 @@ export function buildReport(p: Probe, from: number, to: number, label: string, w
     systems,
     programs: {
       created: events.reduce((n, e) => n + (e.kind === 'program' && e.net !== undefined ? (e.added ?? 0) : 0), 0),
-      net: to > from ? p.value('programs', to - 1) - (from > 0 ? p.value('programs', from - 1) : p.value('programs', from)) : 0,
+      net: programsNet(p, from, to, programsBefore),
     },
     renderer: {
       callsMean: mean(calls),
@@ -108,4 +113,14 @@ export function framesCsv(p: Probe, from: number, to: number): string {
   const rows = [CHANNELS.join(',')];
   for (let f = from; f < to; f++) rows.push(CHANNELS.map((c) => p.value(c, f).toFixed(3)).join(','));
   return rows.join('\n');
+}
+
+/** The window's net program-cache change: end minus the baseline at window open (see buildReport). */
+function programsNet(p: Probe, from: number, to: number, before: number | undefined): number | null {
+  if (to <= from) return 0;
+  const end = p.value('programs', to - 1);
+  if (before !== undefined && before >= 0) return end - before;
+  const retained = from - 1 >= Math.max(0, p.count - p.capacity); // the pre-window frame is still in the ring
+  if (from > 0 && retained) return end - p.value('programs', from - 1);
+  return null;
 }

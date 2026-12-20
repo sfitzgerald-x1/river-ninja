@@ -292,6 +292,8 @@ void (async () => {
   // --- the measured window
   const startFrame = probe.frame;
   const allocStart = probe.allocMB;
+  // the program-cache baseline, taken NOW (the ring may wrap during a long window)
+  const programsBefore = probe.lastProgramCount;
   probe.where = hold > 0 ? 'arena hold' : section.name;
   whereByFrame.push({ frame: startFrame, where: probe.where });
   const arrival = target ? new EntryArrival(rail.point(target.entryAt)) : null;
@@ -443,7 +445,7 @@ void (async () => {
     for (const e of whereByFrame) if (e.frame <= f) w = e.where;
     return w;
   };
-  const report = buildReport(probe, startFrame, end, `${levelName}${foliage ? ` +foliage×${foliage}` : ''} run @ ${speed} m/s, ${innerWidth}×${innerHeight}×${devicePixelRatio}`, where);
+  const report = buildReport(probe, startFrame, end, `${levelName}${foliage ? ` +foliage×${foliage}` : ''} run @ ${speed} m/s, ${innerWidth}×${innerHeight}×${devicePixelRatio}`, where, 2, programsBefore);
   report.heap.allocMBps = (probe.allocMB - allocStart) / Math.max(0.001, report.durationS);
   if (target) report.until = { ...target };
   if (arenaBoss || keys.length) {

@@ -60,6 +60,9 @@ export class Probe {
   events: FrameEvent[] = [];
   longFrames: { start: number; duration: number; blocking: number; scripts: { src: string; fn: string; ms: number; invoker: string }[] }[] = [];
   private programFrames = new ProgramFrames();
+  /** three's program-cache size at the last recorded frame (kept outside the ring: a window reads its baseline here
+   *  when it opens, so a long window cannot lose it to the ring wrapping); -1 before the first */
+  lastProgramCount = -1;
   private lastTextures = -1;
   private lastHeap = 0;
   allocMB = 0; // summed positive heap deltas (allocation estimate)
@@ -109,6 +112,7 @@ export class Probe {
       // programs CREATED this frame are found by identity (the cache can evict one and create another in the same frame:
       // its length is not a creation count); net growth is kept as its own number
       const diff = this.programFrames.next(info.programs ?? []);
+      this.lastProgramCount = progs;
       if (diff && diff.created.length)
         this.events.push({
           frame: this.count,

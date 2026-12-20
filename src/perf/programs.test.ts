@@ -89,3 +89,19 @@ describe('the window report: created programs and the NET cache change (eviction
     expect(run([[A, B], [A, B], [A, B]]).programs).toEqual({ created: 0, net: 0 });
   });
 });
+
+describe('the net baseline survives a window longer than the ring', () => {
+  it('[A] before the window, then [A,B] for a full ring (36,000 frames, 10 min at 60 fps): net +1 with the baseline taken at window open; unknown (not 0) without it', () => {
+    const p = new Probe(); // the page's default capacity
+    expect(p.capacity).toBe(36_000);
+    p.endFrame(16, { programs: [A], memory: { textures: 0 } });
+    const from = p.count;
+    const before = p.lastProgramCount; // read when the window opens
+    expect(before).toBe(1);
+    for (let i = 0; i < p.capacity; i++) p.endFrame(16, { programs: [A, B], memory: { textures: 0 } });
+    const to = p.count;
+    expect(buildReport(p, from, to, 'long', () => '', 2, before).programs).toEqual({ created: 1, net: 1 });
+    // the pre-window frame's ring slot has been overwritten: without the baseline the net change is unknown, never a wrong 0
+    expect(buildReport(p, from, to, 'long', () => '').programs.net).toBeNull();
+  });
+});
