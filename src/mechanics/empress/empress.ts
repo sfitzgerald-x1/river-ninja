@@ -2733,8 +2733,10 @@ export class EmpressActor implements BossActor {
     if (!pr || this.act !== 'charge' || this.dead || !this.engaged || this.silenced) return;
     if (!ctx.player || !ctx.player.alive()) return; // he died this step: no release (the reset follows)
     // METEOR: a cast begun while he was on the floor is not released at him once he stands on a top she can mark (it would
-    // have become her fan, the answer the meteor replaces): she comes down, and the meteor answers him
-    if (this.perchTop) {
+    // have become her fan, the answer the meteor replaces): she comes down, and the meteor answers him. The commit runs
+    // before this step's perception, so the top is read NOW (the reviewer: on the exact tick he arrives the prior step's
+    // perch state still said "floor")
+    if (this.perchTop || this.playerTop(ctx)) {
       this.setAct('descend');
       return;
     }
