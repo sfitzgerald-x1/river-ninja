@@ -8,7 +8,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { FIXED_DT, type Actor } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
-import { InkVfx } from './index';
+import { DISENGAGE_HOLD, InkVfx } from './index';
 import { BurstMask } from './cover';
 import { PALETTE as P } from '../../core/palette';
 import { Stamp } from './ink';
@@ -533,9 +533,11 @@ describe('arena signals', () => {
     const open = () => bus.emit('teleport', { actorId: 2, portalId: 0, phase: 'appear', from: pos, to: v3(0, 0, -5), duration: 0.6 });
     engage(); bus.emit('teleportCancelled', { actorId: 2, pos, reason: 'feint' }); open();
     vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(0);
+    // (A disengage ends the fight once it has held: let it, before engaging again.)
+    const later = reset === 'runStart' ? 0 : DISENGAGE_HOLD + 0.05;
     if (reset === 'runStart') bus.emit('runStart', { at: 0 });
-    else bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
-    engage(); open(); vfx.update(0.1, [], 0.2); expect(stamps.count).toBe(20);
+    else { bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 }); vfx.update(later, [], 0.1 + later); }
+    engage(); open(); vfx.update(0.1, [], 0.2 + later); expect(stamps.count).toBe(20);
   });
   it('keeps both in-frame warnings above the phase plaque without shifting their bearing', () => {
     const { vfx, bus, ctx, camera } = harness();
@@ -559,8 +561,21 @@ describe('arena signals', () => {
       actorId, portalId, phase: 'appear', from: pos, to: v3(0, 0, -5), duration: 0.6 });
     bus.emit('teleportCancelled', { actorId: 2, pos, reason: 'interrupted' });
     vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(39);
-    bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
-    vfx.update(0, [], 0.1); expect(stamps.count).toBe(19);
+    // A disengage that holds ends his portal (id 1); the other actor's stays. Measured once the hold has passed,
+    // against a control with only the other actor's portal, both long enough to outlast the hold.
+    const long = (h: ReturnType<typeof harness>, ids: [number, number][]) => {
+      h.bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
+      h.vfx.update(0, [other], 0);
+      for (const [actorId, portalId] of ids) h.bus.emit('teleport', { actorId, portalId, phase: 'appear', from: pos, to: v3(0, 0, -5), duration: 3 });
+    };
+    const held = harness(), control = harness();
+    long(held, [[2, 1], [3, 0]]); long(control, [[3, 0]]);
+    held.vfx.update(0.1, [], 0.1); control.vfx.update(0.1, [], 0.1);
+    held.bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
+    held.vfx.update(0.1, [], 0.2); expect(held.stamps.count).toBeGreaterThan(control.stamps.count); // held: still his
+    const at = 0.2 + DISENGAGE_HOLD;
+    held.vfx.update(DISENGAGE_HOLD, [], at); control.vfx.update(DISENGAGE_HOLD + 0.1, [], at);
+    expect(held.stamps.count).toBe(control.stamps.count);
   });
   it('expands the unlock ring at the bell, not the moving player', () => {
     const { vfx, bus, ribbons } = harness(), m = new T.Matrix4();
@@ -668,7 +683,8 @@ describe('four-boss signals', () => {
     boss.exposed = false; vfx.update(0, [boss], 1); draw();
     expect(fill).not.toHaveBeenCalled(); expect(rotate).not.toHaveBeenCalled();
     boss.exposed = true; vfx.update(0, [boss], 1); draw(); expect(fill).toHaveBeenCalledOnce();
-    bus.emit('bossDisengaged', { enemyId: boss.id, fortId: 3 }); draw();
+    // A disengage ends his fight once it has held (a flap at a doorway does not), and the marker with it.
+    bus.emit('bossDisengaged', { enemyId: boss.id, fortId: 3 }); boss.exposed = false; vfx.update(0, [boss], 1 + DISENGAGE_HOLD + 0.01); draw();
     expect(fill).not.toHaveBeenCalled(); expect(rotate).not.toHaveBeenCalled();
   });
   it('clamps the full strike label at the viewport edge and treats projector overscan as off-screen', () => {
@@ -799,7 +815,8 @@ describe('four-boss signals', () => {
     vfx.update(0, [master], 1); vfx.update(0.016, [master], 1.22);
     expect(ribbons.count).toBeGreaterThan(0);
     bus.emit('bossDisengaged', { enemyId: master.id, fortId: 4 });
-    master.armourCracked = false; master.anim = 'idle'; vfx.update(0.016, [master], 1.24);
+    // (A disengage ends the fight once it has held: a flap at a doorway does not.)
+    master.armourCracked = false; master.anim = 'idle'; vfx.update(0.016, [master], 1.24 + DISENGAGE_HOLD);
     expect(ribbons.count + stamps.count + drops.count).toBe(0);
     bus.emit('bossEngaged', { enemyId: master.id, boss: 'shogun', name: 'The Shogun', fortId: 4 });
     master.anim = 'alerted'; vfx.update(0.016, [master], 3.5);
@@ -2965,5 +2982,32 @@ describe('the two-stage Shogun’s tells', () => {
     }
     blade.time = 0.5; vfx.update(1 / 60, [master({ anim: 'attack' })], 0.5);
     expect(positions(stamps).filter(near).length).toBe(0);
+  });
+});
+
+describe('a boss flapping at a doorway', () => {
+  const ring = { ownerId: 7, kind: 'fireRing' as const, radius: 8, halfWidth: 0.8, a: v3(0, 0, 0), duration: 1.6 };
+  const engage = { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' as const };
+  it('keeps her fire ring through engage/disengage flaps; a disengage that holds 1 s ends it; a defeat at once', () => {
+    const { bus, vfx, stamps } = harness();
+    bus.emit('bossEngaged', engage); vfx.update(1 / 60, [], 0.1);
+    bus.emit('groundTell', { ...ring, startTime: 0.1 });
+    let time = 0.1;
+    for (let k = 0; k < 2; k++) {
+      bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 }); time += 0.5; vfx.update(0.5, [], time);
+      expect(stamps.count).toBeGreaterThan(0); // her ring is still closing
+      bus.emit('bossEngaged', engage); time += 0.2; vfx.update(0.2, [], time);
+      expect(stamps.count).toBeGreaterThan(0);
+    }
+    // A real disengage: the ring stays until the hold passes, then goes.
+    bus.emit('groundTell', { ...ring, startTime: time, duration: 3 });
+    bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    time += 0.5; vfx.update(0.5, [], time); expect(stamps.count).toBeGreaterThan(0);
+    time += 0.6; vfx.update(0.6, [], time); expect(stamps.count).toBe(0);
+    // A defeat ends it at once.
+    bus.emit('bossEngaged', engage); bus.emit('groundTell', { ...ring, startTime: time, duration: 3 });
+    time += 0.1; vfx.update(0.1, [], time); expect(stamps.count).toBeGreaterThan(0);
+    bus.emit('bossDefeated', { enemyId: 7, fortId: 2, boss: 'dragonEmpress' });
+    time += 0.02; vfx.update(0.02, [], time); expect(stamps.count).toBe(0);
   });
 });

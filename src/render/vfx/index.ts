@@ -114,6 +114,9 @@ class Fleck {
 }
 
 /** Four bounded instance streams; solid pigment and translucent edges have separate passes. */
+/** Seconds a boss's disengage must hold before his fight's effects end (a boss flapping at a doorway re-engages first). */
+export const DISENGAGE_HOLD = 1;
+
 export class InkVfx implements VfxSystem {
   private encounters?: Encounters;
   private masterSwipe?: MasterSwipe;
@@ -294,7 +297,10 @@ export class InkVfx implements VfxSystem {
     return o;
   })();
   private frameDt = 0;
+  /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
+  private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.pendingEnd = -1;
     for (const b of this.boltMarks) b.id = -1;
     this.offscreen.clear();
     this.encounters?.clear();
@@ -920,6 +926,9 @@ export class InkVfx implements VfxSystem {
       // The boss ward rises over the gate's swing and is released when the gate opens again.
       bus.on('gate', e => this.wards?.gate(e.fortId, e.closed, e.closeIn, e.seal, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('bossEngaged', e => {
+        // A boss flapping at a doorway (engaged / disengaged every half second): his fight never ended, nothing restarts.
+        if (this.pendingEnd === e.enemyId) { this.pendingEnd = -1; return; }
+        if (this.pendingEnd >= 0) { this.endEncounter(this.pendingEnd); this.pendingEnd = -1; }
         this.boss = e.boss; this.bossActor = e.enemyId; this.exposedAt = undefined;
         this.rushing = false; this.bossFoot.setScalar(NaN);
       }),
@@ -933,8 +942,13 @@ export class InkVfx implements VfxSystem {
           this.ground(s, 0.05); s.radius = actor.height;
         }
       }),
-      bus.on('bossDisengaged', e => this.endEncounter(e.enemyId)),
-      bus.on('bossDefeated', e => this.endEncounter(e.enemyId)),
+      // A disengage of the current boss ends his fight's effects only once it has held DISENGAGE_HOLD s (a flap re-engages
+      // first, and his fire ring or portal mid-cast is not cut); a defeat ends them at once.
+      bus.on('bossDisengaged', e => {
+        if (e.enemyId !== this.bossActor) { this.endEncounter(e.enemyId); return; }
+        if (this.pendingEnd !== e.enemyId) { this.pendingEnd = e.enemyId; this.pendingAt = this.previousTime ?? 0; }
+      }),
+      bus.on('bossDefeated', e => { if (this.pendingEnd === e.enemyId) this.pendingEnd = -1; this.endEncounter(e.enemyId); }),
       bus.on('groundTell', e => {
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
@@ -2173,6 +2187,7 @@ export class InkVfx implements VfxSystem {
     this.views = views; this.projectiles = projectiles;
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
+    if (this.pendingEnd >= 0 && time - this.pendingAt >= DISENGAGE_HOLD) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }
     this.offscreen.update(simDt, views); this.frameDt = dt;
     this.trauma = unit(this.trauma - dt * 2.63);
     // Handle the break before submitting any warning stamps or sampling this frame's camera kick.

@@ -210,6 +210,11 @@ function reviewFlag(): AbilityId | undefined {
   return id === 'berserk' || id === 'fire' || id === 'phase' ? id : undefined;
 }
 
+/** Seconds a boss's disengage must hold before the HUD ends its fight (a boss flapping at a doorway re-engages first). */
+export const DISENGAGE_HOLD = 1;
+/** Seconds after a fight ends in which the same boss engaging again resumes it (no new card). */
+export const RESUME_WINDOW = 2;
+
 export class InkHud implements Hud {
   readonly drawsRun = true;
   private view: HudView | null = null;
@@ -232,6 +237,25 @@ export class InkHud implements Hud {
     this.run.dismissIntro(id);
     if (id === this.bossActor) { this.bossActor = -1; this.phaseTime = 0; }
   }
+  // A boss that flaps (engaged / disengaged every half second at a doorway) must not flicker the HUD: a disengage of
+  // the current boss only ends the fight once it has HELD for DISENGAGE_HOLD s (a re-engage cancels it), and the same
+  // boss engaging again within RESUME_WINDOW s of an end resumes the fight (no new card, its phase kept). While a
+  // disengage is pending the bar keeps the last boss view it had.
+  private clock = 0;
+  private pendingEnd = -1; private pendingAt = 0;
+  private endedId = -1; private endedAt = -Infinity; private endedPhase = 1;
+  private lastBoss = {} as NonNullable<HudView['boss']>; private lastBossFor = -1;
+  private holdEnd(id: number) {
+    if (id !== this.bossActor) { this.endFight(id); return; }
+    if (this.pendingEnd !== id) { this.pendingEnd = id; this.pendingAt = this.clock; }
+  }
+  private settleEnd() {
+    if (this.pendingEnd < 0 || this.clock - this.pendingAt < DISENGAGE_HOLD) return;
+    const id = this.pendingEnd;
+    this.pendingEnd = -1; this.endedId = id; this.endedAt = this.clock; this.endedPhase = this.phase;
+    this.endFight(id);
+  }
+  private clearFight() { this.pendingEnd = -1; this.endedId = -1; this.lastBossFor = -1; }
   private conceal = 0;
   private wash?: CanvasGradient;
   private danger = new Danger();
@@ -263,12 +287,19 @@ export class InkHud implements Hud {
 
   attach(bus: EventBus<GameEvents>) {
     this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear();
-    this.bossActor = -1; this.phaseTime = 0;
+    this.bossActor = -1; this.phaseTime = 0; this.clearFight();
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
       ...this.card.attach(bus),
       bus.on('bossEngaged', e => {
+        // The same boss again while its disengage is held: the fight never ended.
+        if (this.pendingEnd === e.enemyId) { this.pendingEnd = -1; return; }
+        // The same boss again soon after an end: resume (no new card; its phase kept).
+        if (this.endedId === e.enemyId && this.clock - this.endedAt < RESUME_WINDOW) {
+          this.bossActor = e.enemyId; this.phase = this.endedPhase; this.endedId = -1; return;
+        }
+        this.pendingEnd = -1; this.endedId = -1;
         this.bossActor = e.enemyId; this.phase = 1; this.phaseTime = 0;
         if (e.boss) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name, e.enemyId);
       }),
@@ -283,15 +314,15 @@ export class InkHud implements Hud {
       }),
       bus.on('teleportCancelled', e => this.portals.cancel(e)),
       bus.on('abilityUsed', e => this.run.dismissIntro(e.ownerId)),
-      bus.on('bossDefeated', e => this.endFight(e.enemyId)),
-      bus.on('bossDisengaged', e => this.endFight(e.enemyId)),
+      bus.on('bossDefeated', e => { if (this.pendingEnd === e.enemyId || e.enemyId === this.bossActor) this.clearFight(); this.endFight(e.enemyId); }),
+      bus.on('bossDisengaged', e => this.holdEnd(e.enemyId)),
       bus.on('abilityUnlocked', e => this.run.unlock(ABILITY_ORDER.indexOf(e.id))),
       // A press of a power not won yet: say how to earn it, under its dial.
       bus.on('abilityLocked', e => this.run.locked(e.id)),
       bus.on('abilityDenied', e => { this.run.denied(e.ability); flashDenied(ABILITY_ORDER.indexOf(e.ability)); }),
       bus.on('runStart', () => {
         this.portals.clear(); this.lockTarget = null;
-        this.bossActor = -1; this.phaseTime = 0;
+        this.bossActor = -1; this.phaseTime = 0; this.clearFight();
         this.run.clear(); this.rewards.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
       bus.on('runEnd', () => { this.portals.clear(); this.lockTarget = null; }),
@@ -314,6 +345,10 @@ export class InkHud implements Hud {
   }
 
   update(dt: number, hud: HudView) {
+    this.clock += Math.max(0, dt);
+    this.settleEnd();
+    // The bar's last view of the current boss (copied into one object, no allocation), drawn while a disengage is held.
+    if (hud.boss && this.bossActor >= 0) { Object.assign(this.lastBoss, hud.boss); this.lastBossFor = this.bossActor; }
     // The game disposes touch controls before drawing results. Keep the last live input mode there.
     if (!hud.run || hud.run.state === 'running' || !this.view) this.run.touch = usesTouchControls(hud);
     this.view = hud;
@@ -417,7 +452,8 @@ export class InkHud implements Hud {
         fireMark(c, p.x, p.y, clamp((time - this.fireSince) / 0.18, 0, 1), height);
       }
     } else this.fireSince = -1;
-    if (v.boss) bossBar(c, width, height, v.boss, this.phase, this.phaseTime, this.crack, v.mouseLocked === undefined);
+    const boss = v.boss ?? (this.pendingEnd >= 0 && this.lastBossFor === this.pendingEnd ? this.lastBoss : null);
+    if (boss) bossBar(c, width, height, boss, this.phase, this.phaseTime, this.crack, v.mouseLocked === undefined);
     // Touch has its own contextual prompts. Desktop lessons can still be queued (or inferred from abilities).
     if (!this.run.touch) drawCues(c, width, height, this.cues, v);
     c.restore();

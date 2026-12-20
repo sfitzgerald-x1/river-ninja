@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { InkHud } from './index';
+import { DISENGAGE_HOLD, InkHud } from './index';
 import type { AbilityView, GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
@@ -102,7 +102,8 @@ it('flashes only new phases of the engaged boss, freezing on pause and clearing 
   hud.update(2, { ...view, paused: true }); expect(draw()).toEqual(['Phase II']);
   expect(draw(1.5)).toEqual([]); bus.emit('bossPhase', { ...event, phase: 2 }); expect(draw()).toEqual([]);
   bus.emit('bossPhase', { ...event, phase: 3 }); expect(draw()).toEqual(['Phase III']);
-  bus.emit('bossDisengaged', event); expect(draw()).toEqual([]); hud.dispose();
+  // A disengage ends the fight once it has held (a boss flapping at a doorway re-engages first).
+  bus.emit('bossDisengaged', event); expect(draw()).toEqual(['Phase III']); expect(draw(DISENGAGE_HOLD + 0.1)).toEqual([]); hud.dispose();
 });
 
 it('masks only the feinting target until one exit remains, even when locks change or fake arrivals are late', () => {
