@@ -55,6 +55,29 @@ describe('the unstuck net: a wedged body is returned to safe ground', () => {
     expect(Math.hypot(r.p.pos.x + 34.7, r.p.pos.z + 77.8), 'moved off the crease').toBeGreaterThan(0.3);
     expect(r.p.body.grounded, 'on ground').toBe(true);
   });
+  it('every return emits GameEvents.playerReturned with its reason (unstuck, water, hazard) at the pose', () => {
+    // unstuck
+    const u = onLevel(buildJourney(1), { x: -34.7, y: 15.51, z: -77.8 }, () => ({}), 0);
+    const seen: { pos: { x: number; y: number; z: number }; reason: string }[] = [];
+    u.sim.events.on('playerReturned', (e) => seen.push(e));
+    for (let k = 0; k < 180; k++) u.sim.step(inp({}), FIXED_DT);
+    expect(seen.map((e) => e.reason)).toEqual(['unstuck']);
+    expect(Math.hypot(seen[0].pos.x - u.p.pos.x, seen[0].pos.z - u.p.pos.z)).toBeLessThan(0.05);
+    // water and a kill volume (a road with deep water, then with a kill volume)
+    for (const kind of ['deepWater', 'killVolume'] as const) {
+      const road = (l: Level) => {
+        l.terrain = terrainFromFn(-40, -20, 1, 81, 141, () => 0); l.rivers = []; l.solids = []; l.decor = []; l.forts = []; l.spawns.enemies = [];
+        l.zones = [{ id: 701, kind, box: box3(-40, -2, 82.6, 40, 3, 90) } as never];
+        l.checkpoints = [{ id: 1, pos: { x: 0, y: 0, z: 2 } }]; l.bounds = box3(-60, -30, -30, 60, 60, 140);
+      };
+      const r = rig({ x: 0, y: 0, z: 10 }, { level: road });
+      const got: string[] = []; r.sim.events.on('playerReturned', (e) => got.push(e.reason));
+      r.run(10, {});
+      r.p.teleport({ x: 0, y: 0, z: 85 }, r.sim.context(inp({}), 1 / 60));
+      r.run(20, {});
+      expect(got, kind).toEqual([kind === 'deepWater' ? 'water' : 'hazard']);
+    }
+  });
   it('the village flight\'s pocket (a body placed inside the gate post, grounded and boxed in) — pushing every way, returned within 2.5 s', () => {
     const r = onLevel(buildJourney(1), { x: 24.64, y: 67.89, z: 718.3 }, turnAbout, 4);
     expect(r.returnedAt, 'returned').toBeGreaterThan(0);

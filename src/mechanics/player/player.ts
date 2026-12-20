@@ -592,6 +592,7 @@ export class Player implements PlayerActor {
         else {
           m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — no second placement)
           this.hazardReturns++;
+          ctx.events.emit('playerReturned', { pos: { ...safe }, reason: 'water' });
           this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
           this.phased = false;
           if (this.berserk) return; // (the ability and the action carry on, as for every hazard return)
@@ -616,6 +617,7 @@ export class Player implements PlayerActor {
       }
       m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
       this.hazardReturns++;
+      ctx.events.emit('playerReturned', { pos: { ...safe }, reason: 'hazard' });
       // (a hazard return ends a still Phase — combat decides what else 'hazard' ends)
       this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
       this.phased = false;
@@ -815,7 +817,7 @@ export class Player implements PlayerActor {
     const from = { ...m.pos };
     m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — as the deep-water return does)
     this.unstuckReturns++;
-    // (when GameEvents.playerReturned lands on main: ctx.events.emit('playerReturned', { pos: { ...safe }, reason: 'unstuck' }))
+    ctx.events.emit('playerReturned', { pos: { ...safe }, reason: 'unstuck' }); // (VFX draws the ink-swipe entrance from it)
     if (!import.meta.env?.PROD && import.meta.env?.MODE !== 'test')
       console.warn(`[player] UNSTUCK return #${this.unstuckReturns}: wedged at (${from.x.toFixed(2)}, ${from.y.toFixed(2)}, ${from.z.toFixed(2)}) ${W.air ? 'airborne' : 'boxed in'} for ${W.t.toFixed(1)} s → (${safe.x.toFixed(2)}, ${safe.y.toFixed(2)}, ${safe.z.toFixed(2)}) — a level crease to fix`);
     this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
