@@ -81,9 +81,52 @@ describe("the journey, leg 2's gap on the BUILT level (the real player)", () => 
       expect(run).toBe(5);
       expect(r.failure).toBeNull();
     });
-  // FROM THE POOL: the pool's north end rises out of the water (ground 20.88 at z 172, water 21.3) right under the north
-  // stub's lip (24.43, ≈ 3.5 m up): a faller wades north and mantles onto the far deck (4 / 8 from the pool's points with
-  // the face, 11 / 12 without, every seed). The terrain's pool, not the face: the lead rules whether a fall may come out
-  // forward; until then this is named, not asserted
-  it.todo("nothing from the gap's pool reaches the far deck (the pool's north end is ≈ 3.5 m under the north stub's lip): the lead's ruling");
+  // A FALL INTO LEG 2's GAP COMES OUT — FORWARD OR BACK, NEVER STRANDED (the lead's ruling). Leg 2's gap is a LESSON,
+  // not a gate: both lines across are optional (only a slot gorge requires a wall run), no enemy, seal, shrine or boss lies
+  // between its decks, so wading out north onto the far deck skips nothing; a fall costs the wade and the climb. That is
+  // why this pool may lead forward while legs 3 and 4's slot gorges keep "nothing from the pit to the far side" (there the
+  // chain IS the crossing). DO NOT "fix" the forward exit into a trap: what must hold is that the player always gets out.
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: A FALL INTO LEG 2's GAP ALWAYS GETS OUT (the walk south or the north climb, leg 2's kit, no Phase) — the forward exit is ruled allowed`, T, () => {
+      const L: Level = buildJourney(seed);
+      const G = JOURNEY_PARTS.get(L)!.legs[0].checks.gap!;
+      const probe = new Sim(structuredClone(L));
+      const inPool = (x: number, z: number) => !!probe.physics.waterAt(x, z) && probe.physics.groundHeight(x, z).y < G.road - 3;
+      const pts: { x: number; z: number }[] = [];
+      for (const x of [-35.5, -33.5, -31.5]) for (const z of [162, 164.5, 167, 169.5]) if (inPool(x, z) && probe.physics.groundHeight(x, z).y < probe.physics.terrain.height(x, z) + 0.05) pts.push({ x, z });
+      let deep = { x: 0, z: 0, y: Infinity };
+      for (let x = -38; x <= -29; x += 0.5) for (let z = 158; z <= 172; z += 0.5) { const y = probe.physics.terrain.height(x, z); if (inPool(x, z) && y < deep.y) deep = { x, z, y }; }
+      pts.push({ x: deep.x, z: deep.z });
+      const LIMIT = 30; // s, from the water to dry ground on a deck or the road
+      const out = (q: { y: number; x: number; z: number }) => q.y > G.road - 0.3 && !probe.physics.waterAt(q.x, q.z);
+      const rows: string[] = [];
+      for (const at of pts) {
+        const tries: [string, (sim: Sim, p: Player) => void][] = [
+          ['south', (sim, p) => void driveRoute(sim, p, [{ x: p.pos.x, z: p.pos.z }, { x: -36, z: 163 }, { x: -38, z: 153 }, { x: -38, z: 151.5 }, { x: -29.5, z: 152.5 }], { legTimeout: 20 })],
+          ['north', (sim, p) => void longJump(sim, p, { target: { x: (G.north.min.x + G.north.max.x) / 2, z: G.north.min.z + 2 }, rise: 0, onto: 'solid' })],
+        ];
+        let got = '';
+        for (const [name, go] of tries) {
+          const sim = new Sim(structuredClone(L));
+          const p = createPlayer({ spawn: { x: at.x, y: sim.physics.groundHeight(at.x, at.z).y, z: at.z }, yaw: 0 });
+          sim.add(p);
+          for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
+          let steps = 0;
+          const st = sim.step.bind(sim);
+          sim.step = (i, dt) => { steps++; return st(i, dt); };
+          go(sim, p);
+          for (let k = 0; k < 60 && !out(p.pos); k++) sim.step(emptyInput(), FIXED_DT);
+          const t = steps * FIXED_DT;
+          if (!out(p.pos) || t > LIMIT) continue;
+          // and he stays out: 3 s standing, nothing returns him to the water
+          for (let k = 0; k < Math.round(3 / FIXED_DT); k++) sim.step(emptyInput(), FIXED_DT);
+          if (!out(p.pos) || !p.alive()) continue;
+          got = `${name} in ${t.toFixed(1)} s to (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)})`;
+          break;
+        }
+        rows.push(`(${at.x}, ${at.z}): ${got || 'STRANDED'}`);
+      }
+      console.log(`POOL seed ${seed}: ${pts.length} points (deepest (${deep.x}, ${deep.y.toFixed(2)}, ${deep.z})): ${rows.join('; ')}`);
+      expect(rows.filter((r) => r.endsWith('STRANDED'))).toEqual([]);
+    });
 });
