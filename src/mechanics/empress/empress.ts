@@ -363,7 +363,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
+  readonly stats = { sensedTicks: 0, lostStillMax: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -1814,6 +1814,7 @@ export class EmpressActor implements BossActor {
       // plinth 4.8 m from her and she waited at his last known point for good): her ordinary loop then takes over
       this.perceived = { ...p.pos };
       this.lastKnown = { ...p.pos };
+      this.stats.sensedTicks++;
     } else this.perceived = null;
     if (!this.engaged) {
       if (this.latched !== null) {
@@ -1977,7 +1978,13 @@ export class EmpressActor implements BossActor {
   }
 
   // ---------------------------------------------------------------- the engaged loop
+  private lostStillT = 0;
   private behave(ctx: SimContext): void {
+    // (a meter: the longest she stands still, engaged, not knowing where he is — the stall the sense rule answers within 6 m)
+    if (!this.perceived && Math.hypot(this.vel.x, this.vel.z) < 0.2) {
+      this.lostStillT += ctx.dt;
+      if (this.lostStillT > this.stats.lostStillMax) this.stats.lostStillMax = this.lostStillT;
+    } else this.lostStillT = 0;
     if (!this.perceived) {
       // lost (phased / out of sight): ONE ring on his last known position, then hold the court centre, hovering low
       if (this.lastKnown && !this.lostRingDone) {
