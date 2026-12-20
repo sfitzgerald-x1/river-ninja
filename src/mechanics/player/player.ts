@@ -6,7 +6,7 @@ import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
-import { EVADED, Health, NO_HIT, type EvadeReason, type HitResultEx } from '../shared/damage';
+import { EVADED, Health, NO_HIT, WITHHELD, type EvadeReason, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
@@ -472,6 +472,7 @@ export class Player implements PlayerActor {
       const a = this.directive.anim?.anim as string | undefined;
       return refused(a === 'finisher' ? 'finisher' : a === 'assassinate' ? 'assassinate' : 'phase');
     }
+    if ((hit as MechanicsHitInfo).conditional) return WITHHELD; // asked, not hit: he would have taken it (nothing applied)
     this.invulnBy = 'mercy';
     const r = this.health.damage(hit.damage, PLAYER.hurtInvuln);
     this.regenT = 0;

@@ -1,7 +1,7 @@
 // LEG 1: TWO AMBUSHING NINJAS BEFORE THE BANDIT KING (the user, with the kill-earned heart pips: "We should add a couple
 // more enemies before bandit king to help. Maybe two ambushing ninjas?"; the enemies coder's candidate A, the lead's ruling).
 // Two BLADES in ONE group lying hidden in the cane patch on the road's − X side (road s ≈ 56–58, 5–7 m off the road, ground
-// 7.5–10°, 60–70 canes and a dozen shrubs within 9 m), sprung from the road point opposite (radius 8). The ambush field only
+// 7.5–10°, 60–70 canes and a dozen shrubs within 9 m), sprung by a trigger on the road's line (r 3; see `trigger`). The ambush field only
 // (`EnemySpawn.ambush`: hidden, a 0.6 s rise, no strike before 0.8 s); one member holds the blade group's thrower token as
 // any blade group does (the lead: no new field). Journey only: carried by leg 4's structures (`also`) and applied after it
 // with EXPLICIT ids — ninjas 2300 / 2301, group 300 — so no existing id or group number moves; NOTHING ELSE is added or

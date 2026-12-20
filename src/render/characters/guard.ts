@@ -337,7 +337,8 @@ export class Guard {
     const leaving = !active && this.prior !== 'windup' && v.anim === 'windup' && v.grounded && carry;
     // A catch-up tick can end a rush just before pause. Capture the last
     // displayed stride even at dt=0; only the landing clock needs elapsed time.
-    const braking = master && v.height > 2 && v.anim === 'recover' && !active && v.grounded && nearby;
+    const slicing = v.anim === 'sweep';
+    const braking = master && v.height > 2 && (slicing || v.anim === 'recover') && !active && v.grounded && nearby;
     const touchdown = braking && this.prior === 'rush';
     if (!braking) this.rushLanding = -1;
     else if (touchdown) this.rushLanding = 0;
@@ -1108,13 +1109,19 @@ export class Guard {
     // Leave room for a missed tick at 30 Hz: the cracked master's
     // accelerated chained recovery can be over in just 0.25 seconds.
     const landing = this.rushLanding >= 0;
+    const slicing = v.anim === 'sweep';
     const gatherBy = v.armourCracked ? 0.2 : 0.26;
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         foot = i ? nodes.foot_r : nodes.foot_l,
         ball = i ? nodes.ball_r : nodes.ball_l;
       const target = b.target;
-      const hold = landing ? 1 - smoothstep(0, i ? 0.15 : gatherBy, this.rushLanding) : 0;
+      // Keep the airborne sample on entry. Set the leading heel down
+      // by contact. A wall can also stop him *before* takeoff; roll that
+      // nearly grounded boot into its stance instead of sliding it.
+      const shortStep = landing && i === 1 && b.from.y < 0.07 && b.from.z < 0.14 * scale;
+      const plantBy = slicing ? (shortStep ? 0.11 : 4 * FIXED_DT) : 0.15;
+      const hold = landing ? 1 - smoothstep(0, i ? plantBy : gatherBy, this.rushLanding) : 0;
       if (this.braced) {
         // Gather in the reverse order. Use the same final stance as a
         // recovery sampled without its preceding telegraph.
@@ -1137,7 +1144,10 @@ export class Guard {
         // left. Keep the split stance until the next actual step.
         target.set(i ? -0.151 : 0.151, 0.0176, i ? 0.28 : 0.085).multiplyScalar(scale);
         b.angle = v.yaw + (i ? -0.12 : 0.12);
-        if (hold) target.lerp(b.from, hold);
+        if (hold) {
+          target.lerp(b.from, hold);
+          if (shortStep) target.y += 0.032 * Math.sin(Math.PI * hold);
+        }
       } else {
         target.set(b.toe.x - v.pos.x, b.toe.y - v.pos.y + scale * 0.0176, b.toe.z - v.pos.z).applyAxisAngle(up, -v.yaw);
       }

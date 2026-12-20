@@ -48,7 +48,7 @@ const shuriken = (w: Court, damage = 4) =>
   throwShuriken(w.ctx(), w.kit.shuriken, { ownerId: 1, faction: 'player', pos: { ...w.empress.pos, y: w.empress.pos.y + 0.9, z: w.empress.pos.z - 0.65 }, vel: { x: 0, y: 0, z: 38 }, damage, hitKind: 'shuriken', poiseDamage: 2 });
 const liveBolts = (w: Court) => w.sim.projectiles.filter((p) => p.alive() && p.view().owner === 'enemy' && !p.view().stuck).length;
 /** Admitted deliveries of her encounter (the gate's own record), sorted by time. */
-const admitted = (w: Court) => w.empress.deliveries.filter((d) => d.admitted).map((d) => d.t);
+const admitted = (w: Court) => w.empress.deliveries.filter((d) => d.admitted && !d.withheld).map((d) => d.t);
 const minGap = (ts: number[]) => ts.slice(1).reduce((m, t, i) => Math.min(m, t - ts[i]), Infinity);
 
 describe('E6 B1: nothing of hers lands after victory; a reset restores the encounter', () => {

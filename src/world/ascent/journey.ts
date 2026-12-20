@@ -135,5 +135,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // solid ends at z ≥ −435.5 (the gatehouse roof's back edge; the palisade −434.3, the grate −434.2), 1 m in front of it,
   // and stands to 21.5 … 22.1, above its top. Appended last: no zone id on main moves.
   level.zones.push({ id: Math.max(0, ...level.zones.map((z) => z.id)) + 1, kind: 'killVolume', box: box3(46, -3, -460, 86, 20, -436.5), tag: 'behind the spawn gate' });
+  // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
+  // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
+  if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
   return level;
 }

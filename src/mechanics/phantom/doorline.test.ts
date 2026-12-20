@@ -339,13 +339,18 @@ describe('#407 round 4: the return after waiting out the close', () => {
     const pos = { ...p.pos };
     const run = () => {
       const dx = goal.x - pos.x, dz = goal.z - pos.z, d = Math.hypot(dx, dz);
-      const k = d > 0.2 ? 0.2 / d : 1;
+      const k = d > 12.5 / 60 ? 12.5 / 60 / d : 1; // (a sprint: 12.5 m/s)
       pos.x += dx * k; pos.z += dz * k;
       pos.y = s.physics.groundHeight(pos.x, pos.z, Math.max(pos.y, goal.y) + 1.5).y + 0.002;
     };
     if (!b.bossInfo().engaged) b.notice(w.ctx(), { ...goal }, 'hit');
-    let beats = 0, closest = Infinity;
+    let beats = 0, closest = Infinity, sealedAt = Infinity, backAt = Infinity;
     for (let i = 0; i < 60 * 12; i++) {
+      if (sealedAt === Infinity && gates.isClosed(fort.id) && gates.isWarded(fort.id)) sealedAt = s.time;
+      if (backAt === Infinity && sealedAt < Infinity && !waiter.waitingClose && !waiter.returnFort && waiter.presence >= 0.5) {
+        backAt = s.time;
+        closest = Math.hypot(waiter.pos.x - p.pos.x, waiter.pos.z - p.pos.z); // (where its return completed)
+      }
       // he runs onto every return mark it opens; while it is still non-physical the beat fires
       if (waiter.seq === 'tell' && waiter.returnFort) {
         goal = groundAt(s, waiter.pos.x + 1, waiter.pos.z, waiter.pos.y + 2);
@@ -358,14 +363,17 @@ describe('#407 round 4: the return after waiting out the close', () => {
       Object.assign(p.pos, pos);
       if (p.health.hp < 3) p.health.hp = p.health.max;
       step(scriptedInput([], [], [], Math.PI));
-      if (waiter.returnFort || waiter.waitingClose) continue;
-      if (waiter.presence >= 0.5) closest = Math.min(closest, Math.hypot(waiter.pos.x - p.pos.x, waiter.pos.z - p.pos.z));
+
     }
     const marks = waiter.returnMarks;
     const physical = marks.filter((m: B) => !m.cancelled && m.physDist !== null);
-    console.log(`[doorline] r4 chased + beat: ${beats} beats on a non-physical return mark; marks ${marks.length} (${marks.filter((m: B) => m.cancelled).length} withdrawn); physical at ${physical.map((m: B) => m.physDist.toFixed(2)).join(', ') || '-'} m; nearest present after its return ${closest.toFixed(2)} m`);
+    console.log(`[doorline] r4 chased + beat: ${beats} beats on a non-physical return mark; marks ${marks.length} (${marks.filter((m: B) => m.cancelled).length} withdrawn); physical at ${physical.map((m: B) => m.physDist.toFixed(2)).join(', ') || '-'} m; its return completed ${closest.toFixed(2)} m from him`);
+    console.log(`[doorline] r5 chased: sealed ${sealedAt < Infinity}; back (a completed return) ${backAt < Infinity ? `${(backAt - sealedAt).toFixed(2)} s after the seal` : 'NEVER'}`);
     expect(marks.length).toBeGreaterThan(0);
-    expect(closest).toBeGreaterThanOrEqual(4.5 - 1e-6); // (whenever it is present again, never within 4.5 m of him)
+    expect(closest).toBeGreaterThanOrEqual(4.5 - 1e-6); // (its return completes ≥ 4.5 m from him)
+    // (Sol r5 P1) after two interceptions it returns to the FARTHEST valid point: a return completes ≤ 6 s after the seal
+    expect(sealedAt).toBeLessThan(Infinity);
+    expect(backAt - sealedAt).toBeLessThanOrEqual(6.0);
     expect(beats).toBeGreaterThan(0);
     for (const m of physical) expect(m.physDist).toBeGreaterThanOrEqual(4.5 - 1e-6);
     void gates; void es;
@@ -387,5 +395,36 @@ describe('#407 round 4: the return after waiting out the close', () => {
     expect(discAt).toBeGreaterThanOrEqual(0);
     expect(outAt).toBeGreaterThanOrEqual(0);
     expect(outAt - discAt).toBeLessThanOrEqual(2.0);
+  }, 300_000);
+
+  it('(Sol r5 P2) a return mark open when its SEAL ENDS (the Ronin reset just after it opened; he re-engages) is withdrawn at once and never goes physical while the new close is pending', () => {
+    const { w, s, gates, p, b, step, fort, waiter } = waitRig();
+    const c = fort.sealInside ?? fort.courtyard;
+    const goal = groundAt(s, (c.min.x + c.max.x) / 2, (c.min.z + c.max.z) / 2, 60);
+    const pos = { ...p.pos };
+    if (!b.bossInfo().engaged) b.notice(w.ctx(), { ...goal }, 'hit');
+    let cancels = 0, reset = -1, physPending = 0;
+    s.events.on('teleportCancelled', (e: B) => { if (e.actorId === waiter.id && reset >= 0) cancels++; });
+    for (let i = 0; i < 60 * 12; i++) {
+      const dx = goal.x - pos.x, dz = goal.z - pos.z, d = Math.hypot(dx, dz), k = d > 0.2 ? 0.2 / d : 1;
+      pos.x += dx * k; pos.z += dz * k;
+      pos.y = s.physics.groundHeight(pos.x, pos.z, Math.max(pos.y, goal.y) + 1.5).y + 0.002;
+      Object.assign(p.pos, pos);
+      if (p.health.hp < 3) p.health.hp = p.health.max;
+      // the moment its return mark has opened: reset the Ronin (his doors open), and he re-engages on the next step
+      if (reset < 0 && waiter.seq === 'tell' && waiter.returnFort && !waiter.bodyPresent()) {
+        reset = s.time;
+        b.disengage(w.ctx());
+        step(scriptedInput([], [], [], Math.PI));
+        b.notice(w.ctx(), { ...p.pos }, 'hit');
+      }
+      step(scriptedInput([], [], [], Math.PI));
+      if (reset >= 0 && waiter.doorFortNow(w.ctx()) && waiter.presence >= 0.5) physPending++;
+      if (reset >= 0 && s.time - reset > 4) break;
+    }
+    console.log(`[doorline] r5 reset: reset at a mark ${reset >= 0}; teleportCancelled after it ${cancels}; physical while the new close was pending ${physPending} ticks; waiting ${waiter.waitingClose}; doors ${gates.isClosed(fort.id) ? 'shut' : 'open'}`);
+    expect(reset).toBeGreaterThanOrEqual(0);
+    expect(cancels).toBeGreaterThan(0);
+    expect(physPending).toBe(0);
   }, 300_000);
 });
