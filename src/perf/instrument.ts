@@ -58,6 +58,8 @@ export interface Captured {
   countRekeys(): () => Map<object, number>;
   /** called with the level just before the world renderer builds it (the stress generator adds decor here) */
   beforeWorldInit?: (level: Level) => void;
+  /** after world.init (its scene built): the far-field costing adds its meshes here */
+  afterWorldInit?: (level: Level, scene: THREE.Scene) => void;
   onDriverError?: (e: unknown) => void;
 }
 
@@ -269,6 +271,7 @@ export function instrument(probe: Probe): Captured {
     origInit.call(this, level, scene, renderer, events);
     cap.worldInitMs = now() - t0;
     probe.note(`world.init ${cap.worldInitMs.toFixed(0)} ms`);
+    cap.afterWorldInit?.(level, scene);
   };
 
   function instrumentRenderer(renderer: THREE.WebGLRenderer): void {

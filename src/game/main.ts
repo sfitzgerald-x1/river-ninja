@@ -1,6 +1,7 @@
 // Integrated game entry (3D). Owned by the captain. Wires every merged component together:
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
+import { PauseControl } from './pauseControl';
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { AbilityId, Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
@@ -555,18 +556,64 @@ function toast(text: string): void {
 // New run (pause screen): forget the saved run and start over. Practice starts have no save, so no button.
 const newRunBtn = document.createElement('button');
 newRunBtn.className = 'rn-newrun';
-newRunBtn.textContent = 'New run (forget this run)';
+newRunBtn.type = 'button';
+// user: "make this button more stylized": an ink pill with a red seal, styled in style.css (.rn-newrun)
+newRunBtn.setAttribute('aria-label', 'New run (forget this run)');
+newRunBtn.innerHTML =
+  '<span class="rn-newrun-seal" aria-hidden="true">新</span><span class="rn-newrun-label">New run</span>' +
+  '<span class="rn-newrun-note" aria-hidden="true">forget this run</span>';
 newRunBtn.hidden = true;
-newRunBtn.style.cssText =
-  'position:fixed;left:50%;bottom:14%;transform:translateX(-50%);font:16px Georgia,serif;color:#151515;background:rgba(242,238,228,.9);border:1px solid #151515;padding:6px 16px;cursor:pointer;z-index:26';
 newRunBtn.addEventListener('click', () => {
   store.clear(); // closed: the reload's pagehide must not write this run back
   location.reload();
 });
 document.body.appendChild(newRunBtn);
 
+// More games (pause screen, user: "I want to have a link back to my site's play directory here - can we add a 'More
+// games' button on the top left or right which maps to: https://play.scottfitzgerald.ai/"). Same tab: the run is saved
+// on pagehide, so coming back resumes it.
+const MORE_GAMES_URL = 'https://play.scottfitzgerald.ai/';
+const moreGamesLink = document.createElement('a');
+moreGamesLink.className = 'rn-moregames';
+moreGamesLink.href = MORE_GAMES_URL;
+moreGamesLink.innerHTML = '<span class="rn-moregames-arrow" aria-hidden="true">←</span>More games';
+moreGamesLink.hidden = true;
+document.body.appendChild(moreGamesLink);
+
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
+
+// Esc opens the menu (user: "the esc menu"; "add a subtle, esc to see menu cue on the bottom left"). With the mouse
+// captured, the browser spends Esc on releasing it (the page never sees that keypress), so losing the pointer lock
+// mid-run opens the pause sheet: one Esc, menu up. Esc / Tab / P (or clicking back into the view) resumes.
+// ONE place decides pause for the keys and the mouse lock alike (Sol, #418), whichever event arrives first:
+// - the same lifecycle guard for both: no pause before the start, after the run, through the fall or the respawn swipe;
+// - a lock change that pauses / resumes swallows the key toggle arriving with it (Esc's own keydown, a repeat, a queued
+//   P), so the two never undo each other;
+// - a menu opened by Tab / P frees the mouse so its links are clickable, and that release (like the debug picker's) is
+//   ours: it doesn't count as another pause.
+const pauseCtl = new PauseControl({
+  allowed: () => !awaitingStart && !runEnded && !run.falling && spawnT <= 0,
+  locked: () => !!document.pointerLockElement,
+  exitLock: () => document.exitPointerLock(),
+  now: () => performance.now(),
+});
+document.addEventListener('pointerlockchange', () => {
+  if (touch.active) return;
+  pauseCtl.lockChanged();
+  paused = pauseCtl.paused;
+});
+// the HUD keeps drawing a boss bar ~1 s of SIM time after disengage (its end flourish; it holds while paused): the cue
+// waits it out on the same clock, counted down in the fixed step only while the game runs (Sol, #418)
+let bossBarHold = 0;
+
+// The cue itself: a quiet ink line, bottom left, desktop only, while a run is live and the sheet is closed. Touch
+// players open the menu with the pause button under the dials (labelled by the touch layer), so no key cue there.
+const menuCue = document.createElement('div');
+menuCue.className = 'rn-menucue';
+menuCue.innerHTML = '<span class="rn-menucue-key">Esc</span><span class="rn-menucue-sep" aria-hidden="true">·</span>Menu';
+menuCue.hidden = true;
+document.body.appendChild(menuCue);
 
 // The controls are taught in-game by the HUD's contextual ink cues and listed on its pause sheet (Tab / P); the old
 // top-right banner only remains as a fallback when no HUD is wired (greybox stand-in builds).
@@ -609,8 +656,12 @@ const loop = new Loop({
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
       return;
     }
-    if (i.pressed.pause && !run.falling) paused = !paused; // no pause sheet over the fall
+    if (i.pressed.pause) { // guarded: no sheet over the start, the fall, the respawn swipe
+      pauseCtl.key();
+      paused = pauseCtl.paused;
+    }
     if (paused) return;
+    if (bossBarHold > 0) bossBarHold -= dt;
     let scale = 1;
     if (deathSlowT > 0) {
       deathSlowT -= dt;
@@ -681,6 +732,12 @@ const loop = new Loop({
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
     if (runEnded) endClock.tick(frameDt);
+    // hidden while a boss bar is drawn (and its ~1 s end flourish): under ~1070 px wide its left end reaches the cue (VFX)
+    if (hv.boss) bossBarHold = 1.2;
+    const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && bossBarHold <= 0;
+    if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
+    const showMoreGames = paused && !runEnded;
+    if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
     if (showNewRun) {
@@ -862,6 +919,9 @@ function mountDebugMenu(): void {
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'Backquote' || e.repeat) return;
     panel.hidden = !panel.hidden;
-    if (!panel.hidden && document.pointerLockElement) document.exitPointerLock();
+    if (!panel.hidden && document.pointerLockElement) {
+      pauseCtl.ownUnlock(); // the picker's release is ours, not a pause
+      document.exitPointerLock();
+    }
   });
 }
