@@ -2104,10 +2104,21 @@ export class EmpressActor implements BossActor {
     if (!r) return;
     const done = r.fan ? this.bolts.size === 0 || ctx.time >= r.at : ctx.time >= r.at - 1e-9;
     if (!done) return;
+    // ... AND her feet on the floor (the reviewer: after a line she is still descending as it resolves, and her `grounded`
+    // flag reads true in the descent): 1.4 s of her STANDING ON THE FLOOR, measured, not the flag — her feet within a tick's
+    // fall of the ground under her, not descending
+    if (!this.feetOnFloor(ctx)) return;
     this.resolve = null;
     this.windowFrom = ctx.time;
     this.windowUntil = ctx.time + TUNE.punishWindow;
     this.windowOpen = true;
+  }
+
+  /** Her feet on the floor, measured: within a tick's fall (≤ 5 cm) of the ground under her, and not descending / levitating. */
+  private feetOnFloor(ctx: SimContext): boolean {
+    if (this.act === 'descend' || this.act === 'rise' || this.act === 'charge' || this.act === 'hover' || this.levH > 0) return false;
+    const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.1).y;
+    return this.pos.y - g <= 0.05 + 1e-6;
   }
 
   /** The player is phased (published stealth: untargetable / phased): lost, not gone. */
