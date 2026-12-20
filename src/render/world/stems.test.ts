@@ -6,6 +6,8 @@ import { buildRiverValley } from '../../world';
 import { trunkBaseRadius, trunkVariantIndex, TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
+import { Sight } from '../ink/sight';
+import type { CharacterView } from '../../core/contract';
 import { Grove } from './grove';
 import { stemSurface } from '../../poc/world-art/stemSurface';
 import { scaffoldHeight } from './trees';
@@ -21,6 +23,34 @@ function release(meshes: T.InstancedMesh[]) {
   for (const g of new Set(meshes.map(m => m.geometry))) g.dispose();
   for (const material of new Set(meshes.map(m => m.material as T.Material))) material.dispose();
 }
+
+it('keeps close cherry and pine trunks in the opaque pass when a cane fades', () => {
+  const sight=new Sight(), camera=new T.PerspectiveCamera();
+  const stems=[true,false].map((forked,i)=>{
+    const stem=new Stem(tree(i+1,7));
+    if(forked) {stem.bark=2; stem.fork(.2);}
+    stem.grow(i,0,.2,1);
+    return stem;
+  });
+  const batches=new StemBatches([...stems,new Stem(tree(0,2,true))],new T.MeshBasicMaterial(),new T.Vector3(0,1,0),sight);
+  const player={kind:'player',pos:{x:0,y:0,z:4},height:1.8} as CharacterView;
+  for(const z of [-2,0,1]) {
+    camera.position.set(0,1.6,z); camera.lookAt(0,1.6,7);
+    batches.update(camera.position);
+    sight.update(camera,1/60,[player]);
+    expect(sight.active).toBe(1);
+    for(const [i,name] of ['hardwood-near','bark-near'].entries()) {
+      const mesh=batches.meshes.find(m=>m.name===name)!;
+      expect(mesh.visible && mesh.layers.test(camera.layers)).toBe(true);
+      expect(mesh.count).toBe(1);
+      // Sight's vertex selector clips positive green during this pass.
+      const green=mesh.instanceColor!.getY(0);
+      expect(green).toBeLessThan(0);
+      expect(-green).toBe(stems[i].profile);
+    }
+  }
+  sight.dispose(); release(batches.meshes);
+});
 
 it.each([true, false])('inscribes round bark and individual canes in non-square footprints (bamboo: %s)', bamboo => {
   const stem = new Stem({ ...tree(0, 0, bamboo), shape: 'cylinder', box: box3(7,2,-6,9,8,-5.5) });

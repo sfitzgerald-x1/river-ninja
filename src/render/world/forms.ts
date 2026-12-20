@@ -552,19 +552,6 @@ export class Forms extends TollKit {
         this.add(g,shrineRock,0,0,0,1,1,1);g.dispose();
         return;
       }
-      if(s.tag==='torii-beam') {
-        // Fallen crossbar: split lacquer, iron clamps, a worn gilt edge.
-        // Each band owns a slice, including the walkable top.
-        const rise=Math.min(.72,h*.48),base=h-rise;
-        this.box('#465050',0,base*.5,0,w,base,d);
-        this.box(ink,0,base+.04,0,w,.08,d);
-        const bands:[number,string][]=[[0,ink],[.04,cedar],[.17,ink],[.18,'#c59454'],[.19,ink],[.215,cedar],[.785,ink],[.81,'#c59454'],[.82,ink],[.83,cedar],[.96,ink]];
-        for(const [i,[a,c]] of bands.entries()) {
-          const b=bands[i+1]?.[0]??1;
-          this.box(c,(a+b-1)*w/2,h-(rise-.08)/2,0,(b-a)*w,rise-.08,d);
-        }
-        return;
-      }
     }
     // Only shallow river treads have room for a flared, submerged apron.
     // Deep landings and narrow slots keep the vertical contact profile.

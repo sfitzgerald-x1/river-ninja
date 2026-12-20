@@ -20,7 +20,7 @@ describe('collidable ink architecture', () => {
   it('covers every shrine landing and collision corner; only skirts, beams and stone cheeks flare below it',()=>{
     const boxes:[string,number,number,number][]=[['ronin-terrace',4,1.8,7],['ronin-terrace',7,1.4,1.6],
       ['ronin-stair',2.8,1.8,.6],['ronin-stair',.6,1,1.6],['ronin-rock',1.4,3,1.4],['ronin-rock',1.6,3,1.4],
-      ['plinth',7,1.2,12],['torii-beam',4,2.6,.8]];
+      ['plinth',7,1.2,12]];
     for(const [tag,w,h,d] of boxes) {
       const box=box3(36,45.4,427,36+w,45.4+h,427+d);
       const mesh=meshFor({id:17,tag,group:103,material:'stone',box},true);
@@ -46,7 +46,7 @@ describe('collidable ink architecture', () => {
           ray.ray.origin[v]=T.MathUtils.lerp(box.min[v],box.max[v],b);
           ray.ray.direction.setScalar(0);ray.ray.direction[axis]=-sign;
           const distance=ray.intersectObject(mesh,false)[0]?.distance;
-          if(axis==='y'||tag==='ronin-stair'||tag==='torii-beam') expect(distance,tag).toBeCloseTo(.6,4);
+          if(axis==='y'||tag==='ronin-stair') expect(distance,tag).toBeCloseTo(.6,4);
           else {
             expect(distance).toBeLessThanOrEqual(.60005);
             expect(distance).toBeGreaterThanOrEqual(tag==='ronin-rock'?.4:.11);
