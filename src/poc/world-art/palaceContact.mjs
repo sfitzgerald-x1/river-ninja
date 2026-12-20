@@ -97,13 +97,24 @@ for(const seed of [1,42]) {
     const south=walks.filter(s=>s.box.max.z<min.z);
     assert.equal(south.length,2);
     assert.equal(mid(south[0])+mid(south[1]),axis*2);
-    const bridge=level.solids.find(s=>s.tag==='bridge' && s.box.min.z===front.points[0].z && mid(s)===axis);
+    const bridge=level.solids.find(s=>s.tag==='bridge' && mid(s)===axis &&
+      s.box.min.z>=front.points[0].z && s.box.max.z<=min.z);
     assert.ok(bridge);
     const torii=level.decor.find(d=>d.kind==='torii' && d.pos.x===axis && d.pos.z<bridge.box.min.z && d.pos.z>bridge.box.min.z-10);
     assert.ok(torii);
     const posts=level.solids.filter(s=>s.tag==='torii-post' && Math.abs(s.box.min.z+s.box.max.z-2*torii.pos.z)<.001);
     assert.equal(posts.length,2);
     assert.equal(mid(posts[0])+mid(posts[1]),axis*2);
+    assert.ok(front.points[0].z<torii.pos.z,'straight must start before the torii');
+    for(const post of posts) assert.ok(!paths.overlaps(mid(post),torii.pos.z,.4),'ink reaches torii post');
+    // The checkpoint stays open. Its lamp is on the outer verge, not on the jog.
+    const shrine=level.checkpoints.find(p=>p.name==='Spur shrine');
+    const lamp=level.decor.find(d=>d.tag==='resume-shrine' && Math.hypot(d.pos.x-shrine.pos.x,d.pos.z-shrine.pos.z)<1.21);
+    assert.ok(lamp && !paths.overlaps(lamp.pos.x,lamp.pos.z,.6));
+    const stand=new Forms();stand.decor(lamp,physics.terrain);
+    const marker=stand.geometry();marker.computeBoundingBox();
+    assert.ok(Math.abs(marker.boundingBox.min.y-physics.terrain.height(lamp.pos.x,lamp.pos.z))<.001,'floating shrine lamp');
+    marker.dispose();
     // No second portal or notched masonry at the former opening. Check
     // through the actual mounted leaves as well as the static silhouette.
     const mat=new T.MeshBasicMaterial(),door=new SwingGate(court.gate,court,mat);

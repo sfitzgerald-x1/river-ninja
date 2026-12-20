@@ -103,6 +103,11 @@ export class WalkingPaths {
         distance.push(distance[i-1]+Math.hypot(b.x-a.x,b.z-a.z));
       }
       const total=distance.at(-1)!;
+      // Ease the wider spur into the straight approach during the final
+      // quarter turn so its inner shoulder doesn't pull the wash off axis.
+      const end=points.at(-1);
+      const approach=path.id==='spur-top' && end && paths.find(p=>p.id==='court-approach' &&
+        p.points[0]?.x===end.x && p.points[0].z===end.z && p.points.every(q=>q.x===end.x));
       // The first bend of the thousand gates shares a stone centreline.
       // Suppress dirt shoulder wander and inside cutting at the jambs, then
       // restore the normal worn edge as the road turns away from the gate.
@@ -126,7 +131,8 @@ export class WalkingPaths {
           if(threshold) bend=T.MathUtils.smoothstep(Math.max(threshold.min.z-z,z-threshold.max.z),3,6);
           wander=taper*.15*wave*wave*bend;
         }
-        this.strokes.push(new Stroke(clean,i,distance[i-1],total,path.width*.5*(1+wander),bend));
+        const width=approach ? T.MathUtils.lerp(approach.width,path.width,T.MathUtils.smoothstep(total-s,1,5)) : path.width;
+        this.strokes.push(new Stroke(clean,i,distance[i-1],total,width*.5*(1+wander),bend));
       }
     }
   }
