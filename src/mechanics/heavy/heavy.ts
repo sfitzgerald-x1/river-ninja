@@ -2208,6 +2208,7 @@ export class HeavyActor implements EnemyActor {
             this.lunged = 0;
             this.lungeStopped = false;
             this.thrustCutT = -1;
+            this.thrustPassed.clear();
             this.thrustPlan = this.planThrust(ctx);
           } else this.strikeFrame(ctx, true);
         }
@@ -2516,7 +2517,15 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.lunged >= HEAVY_V2.thrust.lunge - 1e-6) this.lungeTime = 0;
     this.lungeVel = { x: (this.pos.x - start.x) / dt, z: (this.pos.z - start.z) / dt };
-    // THE SLICE: no blade while he travels (the cut comes at the stop: thrustCut)
+    // THE SLICE: no blade while he travels (the cut comes at the stop: thrustCut). (The Lead's ruling B) a body that the
+    // OLD point-first thrust's capsule (this step's start chest → this frame's blade tip) touches WHILE IT ROLLS is spared by
+    // this thrust's finisher — what the old thrust did (its one hit spent on the i-frames)
+    {
+      const c = this.chest();
+      const reach = this.thrustDepth - HEAVY.thrust.halfWidth;
+      const tip = { x: c.x + f.x * reach, y: c.y, z: c.z + f.z * reach };
+      for (const t of targetsInCapsule(ctx, { x: start.x, y: start.y + CHEST, z: start.z }, tip, HEAVY.thrust.halfWidth, hostileTo(this.faction))) if (passesThroughBodies(t)) this.thrustPassed.add(t.id);
+    }
   }
 
   /** THE SLICE's plan, made as the lunge starts: the lane he is to run and the stop predicted there (the first solid
@@ -2534,6 +2543,8 @@ export class HeavyActor implements EnemyActor {
     };
   }
   private thrustPlan: { lane: { a: Vec3; b: Vec3 }; stop: Vec3 } | null = null;
+  /** Rolling bodies he lunged THROUGH this thrust: its finisher spares them. */
+  private readonly thrustPassed = new Set<number>();
   /** Seconds since the lunge stopped (−1 while lunging; one dt on the first planted tick). */
   private thrustCutT = -1;
   /** k: the finisher's tick from the stop (−1 while lunging; 1 on the first planted tick at normal speed). */
@@ -2556,6 +2567,7 @@ export class HeavyActor implements EnemyActor {
     const predicted = new Set(plan ? targetsInWedge(ctx, this.thrustCutWedge(plan.stop), hostile).map((t) => t.id) : []);
     for (const t of targetsInWedge(ctx, w, hostile)) {
       if (!lane.has(t.id) && !predicted.has(t.id)) continue;
+      if (this.thrustPassed.has(t.id)) continue;
       if (!this.hitOnce.first(t.id)) continue;
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: a.damage, knockback: a.knockback }));
     }
