@@ -65,6 +65,10 @@ export interface FightResult {
    *  in windows; offered within 12 m; pips lost while committed to a window, and in the 2 s after a window hit, by source. */
   /** EMPRESS-FAIR: low-fire crossings attempted / jumped (a held jump at its edge) / ticked during the crossing */
   fireX: { attempted: number; jumped: number; ticked: number };
+  /** burn ticks by the pattern that lit the patch; seconds he stood in fire with no unburnt spot within 4 m (and with her ring lit) */
+  burnBy: Record<string, number>;
+  noWayOut: number;
+  noWayOutRing: number;
   win: { offered: number; near: number; attempted: number; landed: number; hits: number; pipsIn: Record<string, number>; pipsAfter: Record<string, number>; why: Record<string, number> };
   empressHp: number;
   heaviesKilled: number;
@@ -499,6 +503,9 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   let crossing: { t: number; jump: boolean; ticked: boolean } | null = null;
   let jumpHeld = false;
   const fireX = { attempted: 0, jumped: 0, ticked: 0 };
+  const burnBy: Record<string, number> = {};
+  let noWayOut = 0;
+  let noWayOutRing = 0;
   let killedBy = '';
   const win = { offered: 0, near: 0, attempted: 0, landed: 0, hits: 0, pipsIn: {} as Record<string, number>, pipsAfter: {} as Record<string, number>, why: {} as Record<string, number> };
   const why = (k: string) => (win.why[k] = (win.why[k] ?? 0) + 1);
@@ -531,6 +538,14 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       by = `empress/${src}`;
     }
     pipsBy[by] = (pipsBy[by] ?? 0) + e.damage;
+    if (by === 'empress/burn') {
+      // (a meter) which of her patterns lit the patch he burned in
+      const Es = E as unknown as { patchSrc?: Map<number, string> };
+      const srcs = new Set<string>();
+      for (const v of fire.views()) if (v.faction === 'enemy' && Math.hypot(p.pos.x - v.pos.x, p.pos.z - v.pos.z) <= v.radius) srcs.add(Es.patchSrc?.get(v.id) ?? '?');
+      for (const k of srcs) burnBy[k] = (burnBy[k] ?? 0) + 1;
+      if (E.effects.some((x) => x.kind === 'ring') && srcs.has('line')) burnBy['line, with a ring live'] = (burnBy['line, with a ring live'] ?? 0) + 1;
+    }
     if (crossing && !crossing.ticked && by === 'empress/burn') {
       crossing.ticked = true;
       fireX.ticked++;
@@ -972,6 +987,11 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       if (grounded) jumpHeld = false;
       // (2) burning ground under him (lit under him, or after a mistimed crossing): out by the shortest way, jumping
       if (inFire) {
+        // (a meter) no way out within 4 m that does not burn — with her ring closing too?
+        if (!safeSpot()) {
+          noWayOut++;
+          if (E.effects.some((x) => x.kind === 'ring' && !(x as RingEffect).pending)) noWayOutRing++;
+        }
         if (grounded && sees('burn')) {
           i.pressed.jump = true;
           i.down.jump = true;
@@ -1084,6 +1104,9 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     pipsBy,
     win,
     fireX,
+    burnBy,
+    noWayOut: noWayOut * DT,
+    noWayOutRing: noWayOutRing * DT,
     empressHp: E.hp(),
     heaviesKilled: heavies.filter((h) => !h.alive()).length,
     casts: E.stats.casts.fan + E.stats.casts.line + E.stats.casts.ring,
