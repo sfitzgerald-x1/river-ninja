@@ -1053,6 +1053,9 @@ export interface GameEvents {
     /** meteor: seconds the struck footprint burns after the impact (the same box: standing on it costs a pip a second
      *  after a 0.5 s grace). The burn covers exactly `box`; no `fireZone` is emitted for it. */
     burnFor?: number;
+    /** An id unique per owner for the run, required on any tell that may be cancelled (`groundTellCancel` names it;
+     *  an owner may publish several tells in one tick, so owner + time is not a key). Absent: the tell is never cancelled. */
+    tellId?: number;
     /** TIMING WHEN SET: from `startTime` (or, if that is absent, from when the tell is first seen) the shape is a WARNING
      *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: its band at the starting radius, the centre
      *  fixed) and CANNOT hurt; it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
@@ -1063,6 +1066,12 @@ export interface GameEvents {
      *  target's feet; draw it no taller. Omitted: the existing vertical damage rules apply (the meteor's raised-top blast
      *  keeps its own rule above). */
     hurtHeight?: number };
+  /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
+   *  or the attack was refused at its release. Only tells published WITH `dangerStart` and `tellId` are cancellable
+   *  (legacy tells are not). Emitted at most once per tell, and only strictly before its danger starts (never on or
+   *  after the ignition tick: a tell that lit stays lit). VFX fades that warning out as harmless (no flash, nothing lit).
+   *  `tellId` is the cancelled tell's own (unique per owner for the run). */
+  groundTellCancel: { ownerId: number; tellId: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
     /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
