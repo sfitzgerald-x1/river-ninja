@@ -19,6 +19,7 @@ import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
+import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
@@ -147,7 +148,19 @@ const GAME_URL = levelLink((import.meta.env.VITE_GAME_URL as string | undefined)
 // only then does the run end and the end screen fade in.
 const FALL_BEAT = 2.2;
 // a death no longer ends the run: it is counted, the clock keeps running, and the player resumes at the last shrine
-const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT, { resumeOnDeath: true });
+// the local leaderboard (user: "a self-leaderboard that gets stored locally on the users browser … track clear times,
+// with # of kills and # of deaths"): one board per level + seed; a practice start is never recorded
+const board = PRACTICE ? undefined : new LocalLeaderboard(storage, boardKey(levelKey(params)));
+const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT, { resumeOnDeath: true, board });
+// Play again (user: "when you finish the game, it should offer you the option to play again"): shown on the end screen
+// with the share link; a fresh run (the finished run's save is already closed by store.finish()).
+const againBtn = document.createElement('button');
+againBtn.className = 'rn-again';
+againBtn.type = 'button';
+againBtn.textContent = 'Play again';
+againBtn.hidden = true;
+againBtn.addEventListener('click', () => location.reload());
+document.body.appendChild(againBtn);
 const shareLink = document.createElement('a');
 shareLink.className = 'rn-share';
 shareLink.target = '_blank';
@@ -664,6 +677,7 @@ const loop = new Loop({
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
       if (endClock.shareVisible) shareLink.hidden = false;
     }
+    if (runEnded && endClock.shareVisible && againBtn.hidden) againBtn.hidden = false; // Play again: practice runs too
 
     // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
     if (sceneCompiled || !awaitingStart) {
