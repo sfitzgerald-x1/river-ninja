@@ -80,12 +80,17 @@ export class Wisp {
       p = clamp(v.animProgress, 0, 1);
     // Preserve the interrupted silhouette. A cancelled hold must not play
     // a cut in recovery; a spirit killed mid-charge keeps its blade there.
-    if (a === 'dissolve' && this.previous !== undefined) return;
+    if (this.previous !== undefined && (a === 'dissolve' || (v.hp <= 0 && a !== 'rise'))) {
+      // Retain the last grip, not the telegraph glow or the dash wake.
+      this.charge = this.slip = 0;
+      return;
+    }
     if (a === 'attack') this.tick = Math.min(through, p * 16);
     else if (a !== 'recover') this.tick = 0;
     else if (this.previous !== 'recover' && (this.previous !== 'attack' || this.tick >= centre)) this.tick = through;
     this.previous = a;
-    const gathering = a === 'windup' ? smoothstep(0, 0.84, p) : a === 'rush' ? 1 : 0;
+    // 30-tick tell: lift for 18 ticks, hold high for 12 before advancing.
+    const gathering = a === 'windup' ? smoothstep(0, 0.6, p) : a === 'rush' ? 1 : 0;
     const rest = a === 'recover' ? smoothstep(0.16, 0.92, p) : 0;
     const cutting = a === 'attack' || a === 'recover';
     const lunge =

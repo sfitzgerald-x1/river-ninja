@@ -35,7 +35,8 @@ export class WeaponTip {
         if ((empressCut ?? v.comboIndex) % 2) blade = offhand;
         tip.set(0, 0.049, 0.208);
       } else if (v.ninjaClass === 'wisp') {
-        if (v.anim === 'rise' || v.anim === 'dissolve') return false;
+        // A projectile may cancel the charge after the actor published its pose this tick.
+        if (v.hp <= 0 || v.anim === 'rise' || v.anim === 'dissolve') return false;
         tip.set(...wispPoint);
       } else if (v.ninjaClass === 'bandit') tip.set(0, 0.292, 1.106);
       else if (v.kind === 'shogun' && v.boss !== 'hollowRonin') tip.set(0, 0, masterPointZ);

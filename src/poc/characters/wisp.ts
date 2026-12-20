@@ -1,7 +1,8 @@
-import type { CharacterView } from '../../core/contract';
+import { FIXED_DT, type CharacterView } from '../../core/contract';
+import { WISP } from '../../mechanics/wisp';
 import { wispContact } from '../../render/characters/wisp';
 
-// A reproducible view-only charge: hover 8.2 m out, 7 m in 27 ticks,
+// A reproducible view-only charge: hover 8.4 m out, 7.2 m in 27 ticks,
 // then plant. No mechanics are run in the character proof page.
 export const frames = [
   ['idle', 0, 'Hover'],
@@ -40,7 +41,16 @@ export function spirit(id: number): CharacterView {
     targetId: null,
   };
 }
-const ticks = { idle: 60, windup: 48, rush: 27, attack: 16, recover: 72, rise: 72, dissolve: 24 };
+const ticks = {
+  idle: 60,
+  windup: Math.round(WISP.charge.windup / FIXED_DT),
+  rush: 27,
+  attack: WISP.charge.cutTicks,
+  recover: Math.round(WISP.charge.recover / FIXED_DT),
+  rise: Math.round(WISP.rise.time / FIXED_DT),
+  dissolve: Math.round(WISP.dissolve / FIXED_DT),
+};
+const distance = ticks.rush * FIXED_DT * WISP.charge.speed;
 export function charge(v: CharacterView, i: number, p: number = frames[i][1]) {
   const [anim] = frames[i];
   v.anim = anim;
@@ -48,8 +58,8 @@ export function charge(v: CharacterView, i: number, p: number = frames[i][1]) {
   v.animTime = (p * ticks[anim]) / 60;
   v.telegraph = anim === 'windup' ? 'rush' : undefined;
   v.presence = anim === 'rise' ? p : anim === 'dissolve' ? 1 - p : 1;
-  v.vel.z = anim === 'rush' ? 7 / 0.45 : 0;
-  v.pos.z = anim === 'rush' ? -7 * (1 - p) : anim === 'idle' || anim === 'windup' || anim === 'rise' ? -7 : 0;
+  v.vel.z = anim === 'rush' ? WISP.charge.speed : 0;
+  v.pos.z = anim === 'rush' ? -distance * (1 - p) : anim === 'idle' || anim === 'windup' || anim === 'rise' ? -distance : 0;
 }
 
 const phases = [6, 0, 1, 2, 3, 5, 7];

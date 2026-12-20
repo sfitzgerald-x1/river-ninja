@@ -116,7 +116,14 @@ describe('Paper Vow wisp', () => {
         const world = blade.clone().applyQuaternion(a.root.quaternion).add(v.pos);
         expect(scene.userData.weaponTips.get(v.id).tip.distanceTo(world)).toBeLessThan(1e-6);
         v.hp = 0;
+        // A projectile can land after updateAnim but before the view is drawn.
+        sample(phase, 0.6);
+        expect(scene.userData.weaponTips.has(v.id)).toBe(false);
+        expect(a.rig.wisp!.charge).toBe(0);
+        expect(a.rig.wisp!.slip).toBe(0);
         sample('dissolve', 0.5);
+        expect(a.rig.wisp!.charge).toBe(0);
+        expect(a.rig.wisp!.slip).toBe(0);
         expect(a.root.position.y).toBeGreaterThan(v.pos.y);
         expect(tip(a.rig).distanceTo(blade)).toBeLessThan(1e-6);
         expect(scene.userData.weaponTips.size).toBe(0);
@@ -157,7 +164,7 @@ describe('Paper Vow wisp', () => {
       prevEdge = new T.Vector3();
     for (const [anim, ticks] of [
       ['idle', 1],
-      ['windup', 48],
+      ['windup', 30],
       ['rush', 27],
       ['attack', 16],
       ['recover', 72],
@@ -179,6 +186,11 @@ describe('Paper Vow wisp', () => {
         expect(point(offhand).distanceTo(point(handL))).toBeLessThan(1e-6);
         expect(point(handR).distanceTo(point(handL))).toBeCloseTo(0.16, 6);
         const current = tip(rig);
+        if (anim === 'windup' && i >= 18) {
+          expect(point(handL).y).toBeGreaterThan(1.59);
+          expect(rig.wisp!.charge).toBe(1);
+          if (i > 18) expect(current.distanceTo(prev)).toBeLessThan(1e-6);
+        }
         if (anim === 'rush') {
           expect(edge().dot(lane)).toBeGreaterThan(0.85);
           for (const hand of [handR, handL]) {
