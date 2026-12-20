@@ -32,10 +32,23 @@ export function loopRecords(L: Level): {
   const zones = new Set(rides.flatMap((r) => r.zones.map((z) => zkey(z as Level['zones'][number]))));
   const ranges = rides.map((r) => r.applied?.solids).filter((r): r is [number, number] => !!r);
   const clears = rides.flatMap((r) => r.clear);
+  // a solid one of its clears REMOVES — exactly `apply.ts`'s rule: a trunk centred in a tree clear, a round scenery boulder
+  // (tag 'rock', a cylinder) centred in a rock clear, an outcrop piece reaching into an outcrop clear; nothing else (a stair
+  // tread, a wall, a post under a clear box is never removed by it)
+  const inXZ = (b: { min: { x: number; z: number }; max: { x: number; z: number } }, x: number, z: number) => x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z;
+  const removes = (s: Level['solids'][number]) => {
+    const x = (s.box.min.x + s.box.max.x) / 2;
+    const z = (s.box.min.z + s.box.max.z) / 2;
+    if (s.tag === 'trunk') return clears.some((c) => c.trees && inXZ(c.box, x, z));
+    if (s.tag === 'rock' && s.shape === 'cylinder') return clears.some((c) => c.rocks && inXZ(c.box, x, z));
+    if (s.tag === 'outcrop') return clears.some((c) => c.outcrops && s.box.max.x > c.box.min.x && s.box.min.x < c.box.max.x && s.box.max.z > c.box.min.z && s.box.min.z < c.box.max.z);
+    return false;
+  };
   return {
     decor: (d) => decor.has(key(d.kind, d.pos.x, d.pos.z)),
     zone: (z) => zones.has(zkey(z)),
-    solid: (s) => ranges.some(([a, b]) => s.id >= a && s.id < b),
+    // (a solid it ADDED — its recorded id range — or one its clears REMOVE)
+    solid: (s) => ranges.some(([a, b]) => s.id >= a && s.id < b) || removes(s),
     cleared: (x, z) => clears.some((c) => x >= c.box.min.x && x <= c.box.max.x && z >= c.box.min.z && z <= c.box.max.z),
   };
 }

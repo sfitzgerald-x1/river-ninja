@@ -103,9 +103,17 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
         }
         return true;
       };
-      // NAMED CHIMNEYS, PENDING THE LEAD's RULING — each tops out at a standing place that already exists and keeps its lip
-      // slack to every protected top: the farmhouse's north face 3.15–3.43 m from the curtain (its roof, 67.6, is the top: 5.7 m
-      // of slack to the curtain's 80); a side gate's two jambs (3 m apart, 1 m of face: W0's wall top, 70, is the top: 3.3 m)
+      // NAMED CHIMNEYS, ACCEPTED BY THE LEAD ON THE MOVEMENT CODER's REAL ROWS (`rn/fortress-shell` c5b2997, seeds 1–3, with
+      // and without Phase, 60 tries a row) — each tops out at a standing place that already exists and keeps its lip slack to
+      // every protected top:
+      // - the farmhouse's north face 3.15–3.43 m from the curtain (its roof, 67.6, is the top: 5.7 m of slack to the curtain's
+      //   80): the pair leads only to the roof (1–5 of 60); from the roof's ridge and eave the curtain is 0 of 60 (the highest
+      //   stood within 6 m of its line 73.44, 6.56 m under its top); the fuzzer between the faces (net off) confines nobody;
+      // - a side gate's two jambs (3 m apart, 1 m of face: W0's wall top, 70, is the top: 3.3 m): they lead onto W0's wall top
+      //   (12–42 of 60); from there the curtain and G0 are 0 of 60; nobody is held between them (the W + Space loop's longest
+      //   air time 0.85–1.28 s; the fuzzer confines nobody).
+      // (The sanmon's existing posts, 72.9 — 0.40 m of slack by the model: the real rows reach neither the curtain nor G0 from
+      // any post top; the highest stood within 6 m of the curtain's line 70.05, 10 m under its lip: no raise.)
       const chimneyExempt = (a: Solid, b: Solid) => {
         const house = a.tag === 'curtain' && /^(farm-thatch|village-roof)$/.test(b.tag ?? '') ? b : b.tag === 'curtain' && /^(farm-thatch|village-roof)$/.test(a.tag ?? '') ? a : null;
         if (house) return FORTRESS.curtain.top - house.box.max.y - KIT_LIP >= 1.5;
