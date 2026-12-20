@@ -157,12 +157,12 @@ function render() {
     player.animTime = clock;
     if (angle === 1) {
       camera.fov = 34;
-      camera.position.set(origin.x + dir * 3.94, origin.y + 1.81, enemy.pos.z + 2.78 * dir);
-      camera.lookAt(origin.x, origin.y + 1.04, enemy.pos.z + 0.33 * dir);
+      camera.position.set(origin.x - dir * 4.15, origin.y + 2.15, enemy.pos.z - 1.91 * dir);
+      camera.lookAt(origin.x, origin.y + 1.13, enemy.pos.z + 0.33 * dir);
     } else {
       camera.fov = 41;
-      camera.position.set(origin.x + dir * 1.95, origin.y + 1.83, origin.z + dir * 3.92);
-      camera.lookAt(origin.x, origin.y + 1.02, origin.z + dir * 0.57);
+      camera.position.set(origin.x - dir * 1.27, origin.y + 1.53, origin.z + dir * 4.1);
+      camera.lookAt(origin.x, origin.y + 1.08, origin.z + dir * 0.57);
     }
   }
   camera.updateProjectionMatrix();

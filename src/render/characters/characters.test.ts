@@ -135,7 +135,7 @@ describe('Paper Vow wisp', () => {
     }
   });
 
-  it('keeps both palms on the hilt, carries edge forward and cuts across the centre on tick five', () => {
+  it('trails both palms during the dash and cuts across the target with the middle of the blade on tick five', () => {
     const v = spirit(),
       rig = new Rig(library, 'ninja', 'wisp');
     const { sword, handR, handL, armR, armL, offhand } = rig.parts;
@@ -180,25 +180,36 @@ describe('Paper Vow wisp', () => {
         expect(point(handR).distanceTo(point(handL))).toBeCloseTo(0.16, 6);
         const current = tip(rig);
         if (anim === 'rush') {
-          expect(edge().dot(lane)).toBeCloseTo(1, 6);
-          expect(blade().dot(lane)).toBeCloseTo(0, 6);
-          expect(current.z).toBeLessThan(point(handR).z);
+          expect(edge().dot(lane)).toBeGreaterThan(0.85);
+          for (const hand of [handR, handL]) {
+            // Include the actual curved tip and both hand offsets, not just the hilt axis.
+            expect(current.clone().sub(point(hand)).dot(lane)).toBeLessThan(-0.5);
+          }
         }
         if (anim === 'attack') {
           const motion = current.clone().sub(prev);
           if (i > 0 && motion.length() > 0.0001)
             expect(motion.normalize().dot(edge().add(prevEdge).normalize())).toBeGreaterThan(0.99);
-          if (i === 4) expect(current.x).toBeLessThan(-0.5);
+          // The 1.8 m wedge is a damage limit, not a cue to extend the point
+          // 1.8 m down the lane. The player stands 1.2 m from the stop.
+          const steel = new T.Vector3(0, 0.032, 0.46).applyMatrix4(sword.matrixWorld);
+          if (i === 4) expect(steel.x).toBeLessThan(-0.1);
           if (i === 5) {
-            expect(Math.abs(current.x)).toBeLessThan(0.02);
-            expect(current.z).toBeCloseTo(1.8, 2);
-            expect(current.y).toBeCloseTo(1, 1);
-            expect(edge().x).toBeGreaterThan(0.9);
-            expect(edge().y).toBeLessThan(-0.3);
+            const visible = current.clone().sub(point(handR)).normalize();
+            expect(Math.abs(visible.dot(lane))).toBeLessThan(0.15);
+            expect(Math.abs(blade().dot(lane))).toBeLessThan(0.15);
+            expect(current.x).toBeLessThan(-0.5);
+            expect(steel.distanceTo(new T.Vector3(0, 1.1, 1.2))).toBeLessThan(0.1);
+            expect(edge().x).toBeGreaterThan(0.55);
+            expect(edge().y).toBeLessThan(-0.75);
           }
-          if (i === 6) expect(current.x).toBeGreaterThan(0.5);
+          if (i === 6) expect(steel.x).toBeGreaterThan(0.15);
+          if (i === 8) expect(current.x).toBeGreaterThan(0.5);
         }
-        if (anim === 'recover') expect(current.z).toBeLessThan(1.2);
+        if (anim === 'recover') {
+          expect(current.z).toBeLessThan(1.2);
+          expect(current.y).toBeGreaterThan(0.09);
+        }
         prev = current;
         prevEdge = edge();
       }

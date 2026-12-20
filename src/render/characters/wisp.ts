@@ -7,8 +7,26 @@ import type { Rig } from './pose';
 // The lane is harmless. The 16-tick planted stroke crosses the centre
 // of the wedge on tick 5; a spacing hold can freeze the view on tick 4.
 export const wispContact = 5 / 16;
-const through = 2.88;
-const centre = Math.PI / 2 + 0.033;
+// Local-space keys at 60 Hz: hilt centre, steel axis, sharpened side.
+// Bring the wrists down from high guard, then turn the edge through the
+// target. The *middle* of the sword passes through the lane on tick 5;
+// the point stays off-axis. Roll out low on the opposite side.
+const cut = [
+  [-0.1633, 1.9211, 0.4453, -0.4542, -0.7395, -0.4969, -0.1117, -0.5061, 0.8552],
+  [-0.0293, 1.7857, 0.5308, -0.6391, -0.7101, -0.2955, -0.2255, -0.1944, 0.9547],
+  [0.0859, 1.6485, 0.6579, -0.7722, -0.6244, -0.1177, -0.0142, -0.1683, 0.9856],
+  [0.1787, 1.5391, 0.8195, -0.8446, -0.5354, 0.008, 0.0087, 0.0013, 1],
+  [0.2647, 1.4548, 0.9752, -0.8681, -0.4856, 0.1028, 0.2532, -0.255, 0.9332],
+  [0.3527, 1.3752, 1.0606, -0.8079, -0.5768, 0.1207, 0.5891, -0.796, 0.139],
+  [0.4282, 1.2983, 0.9978, -0.5955, -0.7985, 0.0879, 0.7188, -0.5785, -0.3856],
+  [0.4861, 1.2633, 0.8689, -0.1684, -0.9857, 0.0088, 0.9244, -0.161, -0.3459],
+  [0.5013, 1.2653, 0.7422, 0.1925, -0.976, -0.1018, 0.7744, 0.2148, -0.5951],
+  [0.4929, 1.2775, 0.642, 0.4367, -0.873, -0.2171, 0.6311, 0.4693, -0.6177],
+  [0.4801, 1.285, 0.5894, 0.5328, -0.7925, -0.2967, 0.4039, 0.5463, -0.7338],
+  [0.4709, 1.2874, 0.5662, 0.5642, -0.7517, -0.3416, 0.2709, 0.5593, -0.7834],
+] as const;
+const through = cut.length - 1;
+const centre = wispContact * 16;
 const sides = ['R', 'L'] as const;
 const right = new T.Vector3(1, 0, 0);
 const up = new T.Vector3(0, 1, 0);
@@ -30,8 +48,7 @@ export class Wisp {
   private readonly rotation = new T.Quaternion();
   private readonly offset = new T.Vector3();
   private previous?: CharacterView['anim'];
-  private lastCut = through;
-  private recoverFrom = through;
+  private tick = through;
   charge = 0;
   slip = 0;
   elevation = 0;
@@ -64,25 +81,30 @@ export class Wisp {
     // Preserve the interrupted silhouette. A cancelled hold must not play
     // a cut in recovery; a spirit killed mid-charge keeps its blade there.
     if (a === 'dissolve' && this.previous !== undefined) return;
-    if (a === 'recover' && this.previous !== a)
-      this.recoverFrom = this.previous === 'attack' && this.lastCut < centre ? this.lastCut : through;
+    if (a === 'attack') this.tick = Math.min(through, p * 16);
+    else if (a !== 'recover') this.tick = 0;
+    else if (this.previous !== 'recover' && (this.previous !== 'attack' || this.tick >= centre)) this.tick = through;
+    this.previous = a;
     const gathering = a === 'windup' ? smoothstep(0, 0.84, p) : a === 'rush' ? 1 : 0;
-    const lunge = a === 'rush' ? smoothstep(0, 0.22, p) : a === 'attack' ? 1 - smoothstep(0.04, 0.66, p) : 0;
-    this.slip = lunge;
-    this.charge = gathering || (a === 'attack' ? 1 - smoothstep(wispContact, 0.72, p) : 0);
     const rest = a === 'recover' ? smoothstep(0.16, 0.92, p) : 0;
     const cutting = a === 'attack' || a === 'recover';
+    const lunge =
+      a === 'rush' ? smoothstep(0, 0.22, p) : cutting ? (1 - smoothstep(0.04, 0.66, this.tick / 16)) * (1 - rest) : 0;
+    this.slip = lunge;
+    this.charge = gathering || (a === 'attack' ? 1 - smoothstep(wispContact, 0.72, p) : 0);
     const active = cutting ? 1 - rest : gathering;
     const t = time * 2.75 + v.id * 1.23;
     const lift = 0.308 + (1 - active) * 0.046 * Math.sin(t) - 0.064 * gathering * (1 - lunge);
     const chamber = gathering * (1 - lunge);
     const lean = 0.43 * lunge - 0.135 * chamber + 0.095 * (1 - rest) * (1 - lunge) * Number(cutting);
     const { hips, chest, hood, neck, sword, offhand } = parts;
-    // Bend about the sash so the hem never detaches from the robe.
-    hips.matrixWorld.makeScale(mantleSize.x, mantleSize.y, mantleSize.z).setPosition(0, lift, 0);
+    // Settle the floating body into the cut without extending the arms
+    // down the lane. Bend both halves around the same point on the sash.
+    const drive = 0.235 * active * smoothstep(0, centre, this.tick) * (1 - smoothstep(centre, through, this.tick));
+    hips.matrixWorld.makeScale(mantleSize.x, mantleSize.y, mantleSize.z).setPosition(0, lift, drive);
     const pivot = 0.8 * mantleSize.y;
     chest.matrixWorld.compose(
-      this.offset.set(0, lift + pivot * (1 - Math.cos(lean)), -pivot * Math.sin(lean)),
+      this.offset.set(0, lift + pivot * (1 - Math.cos(lean)), drive - pivot * Math.sin(lean)),
       this.rotation.setFromAxisAngle(right, lean),
       mantleSize,
     );
@@ -97,43 +119,28 @@ export class Wisp {
       .makeScale(flame, flame, flame)
       .setPosition(0.343, head.y + 0.058 + 0.039 * Math.sin(t * 1.41), head.z - 0.071);
 
-    // Sweep the hilt and blade on concentric arcs in a tilted plane. +Z
-    // follows the steel, +Y the sharpened side (the angular derivative).
-    // At the plant the blade is transverse to the lane, its edge faces
-    // forward; only a *stationary*, already cutting Wisp swings through +Z.
-    let angle = 0;
-    if (a === 'attack') {
-      const q = p / wispContact;
-      angle =
-        q < 1 ? centre * q * q : centre + (through - centre) * (1 - (1 - clamp((p - wispContact) / 0.375, 0, 1)) ** 3);
-      this.lastCut = angle;
-    } else if (a === 'recover') {
-      // Fold below the guard rather than swinging back through the victim.
-      angle = this.recoverFrom * (1 - rest);
-    }
-    this.previous = a;
-    const beta = -0.54 + active * 0.91 + 0.244 * chamber;
-    const fold = a === 'recover' ? Math.sin(Math.PI * rest) : 0;
-    const c = Math.cos(angle),
-      s = Math.sin(angle),
-      x = -Math.cos(beta),
-      y = Math.sin(beta);
-    this.blade.set(x * c, y * c, s);
-    this.edge.set(-x * s, -y * s, c);
-    if (fold > 0) {
-      this.rotation.setFromAxisAngle(right, 0.91 * fold);
-      this.blade.applyQuaternion(this.rotation);
-      this.edge.applyQuaternion(this.rotation);
-    }
-    // Show the bevel at rest; square the cutting edge to the lane before launch.
-    if (active < 1) this.edge.applyAxisAngle(this.blade, -1.04 * (1 - active));
-    this.flat.crossVectors(this.edge, this.blade);
-    const sweep = a === 'attack' ? 1 : a === 'recover' ? 1 - smoothstep(0, 0.15, p) : 0;
-    this.grip.set(
-      x * (0.09 + 0.133 * active) * c,
-      lift + 0.574 + 0.127 * active + y * 0.24 * c + 0.083 * chamber + 0.084 * fold,
-      0.337 + 0.073 * active + 0.325 * s * sweep - 0.105 * chamber,
-    );
+    // Interpolate between planted keys, never advance during a spacing
+    // hold. Draw a cancelled guard directly to rest, not through tick 5.
+    const k = Math.floor(this.tick),
+      first = cut[k],
+      next = cut[Math.min(k + 1, through)];
+    const f = this.tick - k;
+    this.grip.fromArray(first).lerp(this.offset.fromArray(next), f);
+    this.blade.fromArray(first, 3).lerp(this.offset.fromArray(next, 3), f);
+    this.edge.fromArray(first, 6).lerp(this.offset.fromArray(next, 6), f);
+    // Brace at the shoulder during the glide. Only lift the wrists on
+    // approach to the plant; the point remains behind both hands.
+    const brace = a === 'rush' ? 1 - smoothstep(0.75, 1, p) : gathering;
+    this.grip.x -= 0.24 * brace;
+    this.grip.y -= 0.39 * brace;
+    this.grip.z -= 0.16 * brace + 0.22 * chamber;
+    this.grip.lerp(this.offset.set(-0.077, lift + 0.45, 0.337), 1 - active);
+    // Lift the guard slightly as the point passes under the wrists.
+    this.grip.y += 0.14 * Math.sin(Math.PI * rest);
+    this.blade.lerp(this.offset.set(-0.858, -0.514, 0), 1 - active).normalize();
+    this.edge.lerp(this.offset.set(0.443, -0.74, 0.506), 1 - active);
+    this.flat.crossVectors(this.edge, this.blade).normalize();
+    this.edge.crossVectors(this.blade, this.flat);
     sword.matrixWorld.makeBasis(this.flat, this.edge, this.blade).setPosition(this.grip);
     for (const side of sides) {
       const r = side === 'R',
