@@ -104,6 +104,8 @@ export interface JourneyChecks {
   forest?: { canes: number; ambushes: number };
   /** the forest loop's palisade across the old stretch: its box, the highest standable ground within 10 m, its top */
   palisade?: { box: Box3; groundMax: number; top: number };
+  /** the Shogun's fortress shell's late structure: which landing of step 2 it carries (2a, 2b, 2c) */
+  fortressShell?: { step: string };
   /** F3's hides re-placed on the forest loop (a named move, ids kept): old → new posts */
   /** a forest ambush OMITTED on this seed (its placement found no place under the rules, either pass): which, and why — the
    *  builder never throws for a placement; the journey's enemy count is per seed (the lead's rule) */
