@@ -261,7 +261,7 @@ export function roninFight(
   const findFoe = (id: number): Actor | undefined => w.enemies.find((x) => x.id === id) ?? wispsNow().find((x) => x.id === id);
   let hisMarksUntil = -Infinity;
   const isWispId = (id: number): boolean => wispsNow().some((x) => x.id === id);
-  const wispMarks: { owner: number; tellId: number; t: number; danger: number; b: Vec3; yaw: number; radius: number; halfAngleDeg: number; side: number }[] = [];
+  const wispMarks: { owner: number; tellId: number; t: number; danger: number; b: Vec3; yaw: number; radius: number; halfAngleDeg: number; side: number; stepFrom?: Vec3; judged?: boolean }[] = [];
   w.sim.events.on('groundTell', (e) => {
     if (e.kind === 'wispStrike' && e.b) {
       wispMarks.push({ owner: e.ownerId, tellId: e.tellId ?? 0, t: w.sim.time, danger: e.dangerStart ?? e.duration, b: { ...e.b }, yaw: e.yaw ?? 0, radius: e.radius ?? 1.8, halfAngleDeg: e.halfAngleDeg ?? 60, side: 0 });
@@ -279,6 +279,24 @@ export function roninFight(
   /** steps a wisp was seen winding up while the bot could not throw: no shuriken / a mark of his live */
   let wispNoAmmo = 0;
   let wispHisMark = 0;
+  /** (the Lead's audit) the wedge step-out: marks it stepped out of (asked), and at their contact: cleared / still in the
+   *  wedge / blocked (moved < 0.3 m: a wall or a clamp refused the step) */
+  const stepOut = { asked: 0, cleared: 0, stillIn: 0, blocked: 0 };
+  const judgeSteps = (pos: Vec3, now: number): void => {
+    for (const m of wispMarks) {
+      if (!m.stepFrom || m.judged || now < m.t + m.danger - 1e-9) continue;
+      m.judged = true;
+      const dx = pos.x - m.b.x;
+      const dz = pos.z - m.b.z;
+      const dist = Math.hypot(dx, dz);
+      const ang = Math.abs(Math.atan2(Math.sin(Math.atan2(dx, dz) - m.yaw), Math.cos(Math.atan2(dx, dz) - m.yaw)));
+      const body = 0.35;
+      const inWedge = dist < m.radius + body && (dist < body || ang < (m.halfAngleDeg * Math.PI) / 180 + Math.asin(Math.min(1, body / dist)));
+      if (inWedge) stepOut.stillIn++;
+      else stepOut.cleared++;
+      if (Math.hypot(pos.x - m.stepFrom.x, pos.z - m.stepFrom.z) < 0.3) stepOut.blocked++;
+    }
+  };
   w.sim.events.on('hit', (e) => {
     if (e.attackerId === p.id && e.kind === 'shuriken' && wispsNow().some((x) => x.id === e.targetId)) wispShurikenHits++;
   });
@@ -298,6 +316,7 @@ export function roninFight(
   const policy = (): InputState => {
     n++;
     const now = w.sim.time;
+    judgeSteps(p.pos, now);
     if (kind === 'percher') return r.alive() && n % 30 === 0 ? aimedAt(p, r, [], ['throw']) : aimedAt(p, r, []);
     if (kind === 'berserkRush' && r.alive()) {
       // (abilities v2) opens every Berserk window — doubled attack rate — with mashing at him, backs off otherwise
@@ -380,6 +399,10 @@ export function roninFight(
         if (!inside || !seen(`wmark${m.owner}@${m.tellId}`)) continue;
         // sideways to the lane, away from its axis — the side chosen once (where it stood when it first saw the mark)
         if (m.side === 0) m.side = Math.sin(m.yaw) * dz - Math.cos(m.yaw) * dx >= 0 ? 1 : -1;
+        if (!m.stepFrom) {
+          m.stepFrom = { ...p.pos };
+          stepOut.asked++;
+        }
         const moveYaw = m.yaw + (m.side * Math.PI) / 2;
         return alongYaw(p, moveYaw, r.alive() ? r : null, ['forward', 'sprint']);
       }
@@ -531,6 +554,7 @@ export function roninFight(
     windupHisMark: wispHisMark,
     inWedge: ws.reduce((a, x) => a + x.stats.inWedge, 0),
     evaded: ws.reduce((a, x) => a + x.stats.evaded, 0),
+    stepOut,
     deaths,
   };
   return { won: !r.alive(), died: !p.alive(), t, pipsLost: pips, evades: r.debug().evades, closeHits: close, hitLog, hpLeft: r.hp(), fire, uses, disengages, punishStarts, pipsBy, deathBy, wisps };
