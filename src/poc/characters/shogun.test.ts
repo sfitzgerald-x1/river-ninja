@@ -148,10 +148,12 @@ it.each([30, 60, 144])('fits the master’s contact radius, mantle and rush trai
     const steel = new Vector3(0, 0, 1.059 * 1.85)
       .applyMatrix4(rig.parts.sword.matrixWorld)
       .applyQuaternion(root.quaternion);
-    // The rush capsule ends 0.70 m ahead with a 1.00 m cap. Check the
-    // actual foremost point, not just a radial distance from the actor.
-    const front = new Vector3(0, 1.24, 1.7).applyQuaternion(root.quaternion);
-    expect(steel.distanceTo(front)).toBeLessThan(1e-6);
+    // The rushing guard carries the bevel into the lane, not the point.
+    // Keep the ribbon on that moving outboard tip, rather than extending
+    // the katana to the old capsule's 1.70 m forward extremity.
+    const blade = rig.parts.sword.matrixWorld;
+    expect(new Vector3().setFromMatrixColumn(blade, 1).normalize().z).toBeGreaterThan(0.98);
+    expect(Math.abs(new Vector3().setFromMatrixColumn(blade, 2).normalize().z)).toBeLessThan(0.1);
     maxError = Math.max(maxError, trail.distanceTo(steel));
     samples++;
   }
@@ -1203,13 +1205,14 @@ it.each(landings)('lands both boots at $hz Hz (paused on entry: $paused)', ({ hz
         tick++;
       }
       const v = w.master.view();
-      if (rushed && v.anim !== 'rush' && v.anim !== 'recover') break;
+      if (rushed && v.anim !== 'rush' && v.anim !== 'sweep' && v.anim !== 'recover') break;
       const previous = boots.map((b) => b.matrixWorld.clone());
-      // A catch-up tick can end the rush before pause freezes the first recovery render.
-      const freeze = paused && rushed && v.anim === 'recover' && frames === 0;
+      // A catch-up tick can end the rush before pause freezes touchdown.
+      const landing = v.anim === 'sweep' || v.anim === 'recover';
+      const freeze = paused && rushed && landing && frames === 0;
       rig.pose(v, freeze ? 0 : 1 / hz);
       if (v.anim === 'rush') rushed = true;
-      if (!rushed || v.anim !== 'recover') continue;
+      if (!rushed || !landing) continue;
       boots.forEach((b, i) => {
         // Compare fitted actor-space matrices without refreshing the skeleton.
         const p = new Vector3(),
@@ -1244,17 +1247,18 @@ it.each(landings)('lands both boots at $hz Hz (paused on entry: $paused)', ({ hz
   }
 });
 
-it.each([6, 10])('presents the point before launch and through the enemyRush hit at %i m', (distance) => {
+it.each([6, 10])('chambers the blade before launch and through rush travel at %i m', (distance) => {
   const w = setup(at(0, 0, -20));
   const rig = new Rig(library, 'shogun', 'shogun');
   const tip = new Vector3(),
     prev = new Vector3();
   const wrists = checkWrists(rig);
-  const onLine = (p: Vector3) => {
-    expect(Math.abs(p.x)).toBeLessThan(0.1);
-    expect(p.z).toBeGreaterThan(1 + 0.3 * size);
-    expect(p.y).toBeGreaterThan(0.8 * size);
-    expect(p.y).toBeLessThan(1.3 * size);
+  w.sim.events.on('swipe', (e) => rig.swipe(e));
+  const chambered = (p: Vector3) => {
+    expect(p.x).toBeLessThan(-1.2);
+    expect(p.z).toBeLessThan(0.65);
+    expect(p.y).toBeGreaterThan(1.5);
+    expect(p.y).toBeLessThan(2.15);
   };
   let launched = false,
     recovered = false,
@@ -1269,17 +1273,31 @@ it.each([6, 10])('presents the point before launch and through the enemyRush hit
     rig.pose(v, FIXED_DT);
     tip.set(0, 0, 1.059 * 1.85).applyMatrix4(rig.parts.sword.matrixWorld);
     if (tick >= 0) expect(tip.distanceTo(prev)).toBeLessThan(0.48 * size);
-    wrists(tick, !recovered && v.anim === 'recover');
+    // The old thrust held both fists still at impact. Both hands now
+    // travel across his chest in the planted slash; keep the strict
+    // carry speed and 1 mm handoff into the first recovery frame.
+    wrists(tick, !recovered && v.anim === 'recover', v.anim === 'sweep' ? 12 : undefined);
     recovered ||= v.anim === 'recover';
     if (v.anim === 'rush') {
-      if (!launched) onLine(prev);
+      if (!launched) chambered(prev);
       launched = true;
-      onLine(tip);
+      chambered(tip);
     }
     const dealt = w.events('hit', (p) => p.kind === 'enemyRush' && Number(p.damage) > 0);
     if (dealt.length > hits) {
-      expect(v.anim).toBe('rush');
-      onLine(tip);
+      if ('rushCut' in MASTER_AI) {
+        expect(v.anim).toBe('sweep');
+        expect(v.animProgress).toBeCloseTo(5 / 12, 4);
+        const ink = new Vector3(0, 0, 1).applyMatrix4(rig.parts.offhand.matrixWorld);
+        expect(Math.hypot(ink.x, ink.z)).toBeCloseTo(2.6, 3);
+        expect(Math.abs(tip.x)).toBeLessThan(0.1);
+        const edge = new Vector3().setFromMatrixColumn(rig.parts.sword.matrixWorld, 1).normalize();
+        expect(edge.dot(tip.clone().sub(prev).normalize())).toBeGreaterThan(0.9);
+      } else {
+        // Pre-finisher producers report the hit during travel.
+        expect(v.anim).toBe('rush');
+        chambered(tip);
+      }
       hits = dealt.length;
     }
     prev.copy(tip);
