@@ -59,6 +59,204 @@ function hero(): CharacterView {
   };
 }
 
+describe('Paper Vow wisp', () => {
+  const spirit = (): CharacterView => ({ ...hero(), kind: 'ninja', ninjaClass: 'wisp', hp: 1, maxHp: 1 });
+  const point = (joint: T.Object3D) => new T.Vector3().setFromMatrixPosition(joint.matrixWorld);
+  const tip = (rig: Rig) => new T.Vector3(0, -0.059, 1.064).applyMatrix4(rig.parts.sword.matrixWorld);
+
+  it('rises, floats over the ground mark and erases the whole costume without a mannequin, scarf or corpse', async () => {
+    const scene = new T.Scene(),
+      renderer = new InkCharacterRenderer(),
+      v = spirit();
+    renderer.init(scene);
+    await renderer.ready;
+    v.pos = { x: 14, y: 21, z: -9 };
+    v.yaw = 1.7;
+    let time = 0;
+    function sample(anim: CharacterView['anim'], p: number, presence?: number) {
+      Object.assign(v, { anim, animProgress: p, presence });
+      renderer.sync([v], FIXED_DT, (time += FIXED_DT));
+      return renderer['actors'].get(v.id)!;
+    }
+    try {
+      const a = sample('rise', 0);
+      expect(a.root.visible).toBe(false);
+      expect(a.scarf).toBeUndefined();
+      expect(scene.children).toEqual([a.root]);
+      expect(a.root.children).toHaveLength(3);
+      expect(a.root.children.some((o) => o instanceof T.SkinnedMesh)).toBe(false);
+      expect(a['coats'][2].transparent).toBe(true);
+      expect(a['coats'][2].depthWrite).toBe(false);
+      sample('rise', 0.5, 0.5);
+      expect(a.root.visible).toBe(true);
+      expect(a.root.position.y).toBeLessThan(v.pos.y);
+      expect(scene.userData.weaponTips.size).toBe(0);
+      for (const m of a['coats']) expect(m.uniforms.presence.value).toBe(0.5);
+      const halfway = a.root.position.y;
+      sample('dissolve', 0, 1);
+      expect(a.root.position.y).toBe(halfway);
+      expect(a['coats'][0].uniforms.presence.value).toBe(0.5);
+      sample('dissolve', 0.5, 0.5);
+      expect(a['coats'][0].uniforms.presence.value).toBe(0.25);
+      let min = Infinity,
+        max = -Infinity;
+      for (let i = 0; i < 150; i++) {
+        sample(i < 75 ? 'idle' : 'walk', 0);
+        const hem = new T.Vector3(0, 0.207, 0).applyMatrix4(a.rig.parts.hips.matrixWorld).y;
+        min = Math.min(min, hem);
+        max = Math.max(max, hem);
+      }
+      expect(min).toBeGreaterThan(0.4);
+      expect(max).toBeLessThan(0.8);
+      expect(max - min).toBeGreaterThan(0.08);
+      expect(a.root.position.equals(v.pos)).toBe(true);
+      for (const phase of ['windup', 'rush', 'attack'] as const) {
+        sample(phase, 0.5);
+        const blade = tip(a.rig);
+        const world = blade.clone().applyQuaternion(a.root.quaternion).add(v.pos);
+        expect(scene.userData.weaponTips.get(v.id).tip.distanceTo(world)).toBeLessThan(1e-6);
+        v.hp = 0;
+        sample('dissolve', 0.5);
+        expect(a.root.position.y).toBeGreaterThan(v.pos.y);
+        expect(tip(a.rig).distanceTo(blade)).toBeLessThan(1e-6);
+        expect(scene.userData.weaponTips.size).toBe(0);
+        for (const m of a['coats']) expect(m.uniforms.presence.value).toBe(0.5);
+        expect(sample('dissolve', 1).root.visible).toBe(false);
+        expect(sample('dead', 0).root.visible).toBe(false);
+        v.hp = 1;
+      }
+      v.ninjaClass = 'phantom';
+      expect(sample('idle', 0).rig.wisp).toBeUndefined();
+      expect(a.root.parent).toBeNull();
+      renderer.sync([], 0, time);
+      expect(scene.children).toHaveLength(0);
+    } finally {
+      renderer.dispose();
+    }
+  });
+
+  it('keeps both palms on the hilt, carries edge forward and cuts across the centre on tick five', () => {
+    const v = spirit(),
+      rig = new Rig(library, 'ninja', 'wisp');
+    const { sword, handR, handL, armR, armL, offhand } = rig.parts;
+    const edge = () => new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 1);
+    const blade = () => new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 2);
+    // Check the actual luminous ridge at mid-blade, not only an assumed socket axis.
+    const mesh = model('ninja', 'wisp');
+    const pos = mesh.getAttribute('position'), swatch = mesh.getAttribute('swatch');
+    const ridge: number[] = [];
+    for (let i = 0; i < pos.count; i++) {
+      if (swatch.getX(i) !== joints.indexOf('sword') || swatch.getY(i) !== 6) continue;
+      if (Math.abs(pos.getZ(i) - 0.59) < 0.01) ridge.push(pos.getY(i));
+    }
+    expect(ridge.length).toBeGreaterThan(0);
+    expect(Math.min(...ridge)).toBeGreaterThan(0.03);
+    mesh.dispose();
+    const lane = new T.Vector3(0, 0, 1);
+    let prev = new T.Vector3(),
+      prevEdge = new T.Vector3();
+    for (const [anim, ticks] of [
+      ['idle', 1],
+      ['windup', 48],
+      ['rush', 27],
+      ['attack', 16],
+      ['recover', 72],
+    ] as const) {
+      for (let i = 0; i <= ticks; i++) {
+        v.anim = anim;
+        v.animProgress = i / ticks;
+        v.animTime = i * FIXED_DT;
+        rig.pose(v, FIXED_DT);
+        expect(sword.matrixWorld.determinant()).toBeCloseTo(1, 6);
+        for (const [hand, arm, z] of [
+          [handR, armR, 0.068],
+          [handL, armL, -0.092],
+        ] as const) {
+          const socket = new T.Vector3(0, 0, z).applyMatrix4(sword.matrixWorld);
+          expect(point(hand).distanceTo(socket)).toBeLessThan(1e-6);
+          expect(new T.Vector3(0, 1, 0).applyMatrix4(arm.matrixWorld).distanceTo(socket)).toBeLessThan(1e-6);
+        }
+        expect(point(offhand).distanceTo(point(handL))).toBeLessThan(1e-6);
+        expect(point(handR).distanceTo(point(handL))).toBeCloseTo(0.16, 6);
+        const current = tip(rig);
+        if (anim === 'rush') {
+          expect(edge().dot(lane)).toBeCloseTo(1, 6);
+          expect(blade().dot(lane)).toBeCloseTo(0, 6);
+          expect(current.z).toBeLessThan(point(handR).z);
+        }
+        if (anim === 'attack') {
+          const motion = current.clone().sub(prev);
+          if (i > 0 && motion.length() > 0.0001)
+            expect(motion.normalize().dot(edge().add(prevEdge).normalize())).toBeGreaterThan(0.99);
+          if (i === 4) expect(current.x).toBeLessThan(-0.5);
+          if (i === 5) {
+            expect(Math.abs(current.x)).toBeLessThan(0.02);
+            expect(current.z).toBeCloseTo(1.8, 2);
+            expect(current.y).toBeCloseTo(1, 1);
+            expect(edge().x).toBeGreaterThan(0.9);
+            expect(edge().y).toBeLessThan(-0.3);
+          }
+          if (i === 6) expect(current.x).toBeGreaterThan(0.5);
+        }
+        if (anim === 'recover') expect(current.z).toBeLessThan(1.2);
+        prev = current;
+        prevEdge = edge();
+      }
+    }
+    rig.dispose();
+  });
+
+  it('warms the actual Wisp buffers and shader variants under the Ronin without spawning a Wisp', async () => {
+    const scene = new T.Scene(), renderer = new InkCharacterRenderer();
+    renderer.init(scene);
+    await renderer.ready;
+    const boss: CharacterView = { ...hero(), id: 9, kind: 'shogun', boss: 'hollowRonin' };
+    try {
+      renderer.sync([boss], FIXED_DT, 0);
+      renderer.warmVariants();
+      renderer.warmVariants();
+      const warm = scene.getObjectByName('wisp-warm')!;
+      expect(warm.visible).toBe(false);
+      expect(warm.children).toHaveLength(3);
+      expect(scene.getObjectByName('ninja')).toBeUndefined();
+      renderer.sync([boss, spirit()], FIXED_DT, 1);
+      const live = scene.getObjectByName('ninja')!;
+      for (let i = 0; i < 3; i++) {
+        const a = warm.children[i] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+        const b = live.children[i] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+        expect(a.geometry).toBe(b.geometry);
+        expect(a.material.defines).toEqual(b.material.defines);
+        expect(a.material.vertexShader).toBe(b.material.vertexShader);
+        expect(a.material.fragmentShader).toBe(b.material.fragmentShader);
+        expect(a.material.uniforms.sockets.value).not.toBe(b.material.uniforms.sockets.value);
+      }
+    } finally {
+      renderer.dispose();
+    }
+  });
+
+  it('does not finish a cut cancelled during the tick-four spacing hold', () => {
+    const v = spirit(),
+      rig = new Rig(library, 'ninja', 'wisp');
+    v.anim = 'attack';
+    v.animProgress = 0.25;
+    rig.pose(v, FIXED_DT);
+    const held = tip(rig);
+    for (let i = 0; i < 15; i++) {
+      rig.pose(v, FIXED_DT);
+      expect(tip(rig).distanceTo(held)).toBeLessThan(1e-6);
+    }
+    v.anim = 'recover';
+    for (let i = 0; i <= 72; i++) {
+      v.animProgress = i / 72;
+      rig.pose(v, FIXED_DT);
+      if (!i) expect(tip(rig).distanceTo(held)).toBeLessThan(1e-6);
+      expect(tip(rig).x).toBeLessThan(-0.5);
+    }
+    rig.dispose();
+  });
+});
+
 describe.each([30, 60, 144])('ability poses at %i Hz', (hz) => {
   const dt = 1 / hz;
   const point = (part: T.Object3D) => new T.Vector3().setFromMatrixPosition(part.matrixWorld);
@@ -586,7 +784,7 @@ describe('3D character renderer', () => {
       renderer.sync([{ ...archer, ...cue }, me], FIXED_DT, ++tick * FIXED_DT);
       const { root, scarf } = renderer['actors'].get(archer.id)!;
       const coat = root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
-      return [root.visible, scarf.mesh.visible, coat.material.uniforms.fade.value];
+      return [root.visible, scarf!.mesh.visible, coat.material.uniforms.fade.value];
     };
     try {
       expect(frame({})).toEqual([false, false, 0]);
@@ -763,7 +961,7 @@ describe('3D character renderer', () => {
           .applyMatrix4(a.rig.parts.neck.matrixWorld)
           .applyAxisAngle(new T.Vector3(0, 1, 0), v.yaw)
           .add(a.root.position);
-        expect(a.scarf.mesh.position.distanceTo(knot), `knot at ${distance} m`).toBeLessThan(1e-6);
+        expect(a.scarf!.mesh.position.distanceTo(knot), `knot at ${distance} m`).toBeLessThan(1e-6);
         expect(facing, `yaw at ${distance} m`).toBeCloseTo(degrees, 6);
       }
       expect(peakMain).toBeCloseTo(20.1);
@@ -789,7 +987,7 @@ describe('3D character renderer', () => {
     };
     try {
       for (let i = 0; i < 48; i++) frame();
-      const scarf = renderer['actors'].get(v.id)!.scarf;
+      const scarf = renderer['actors'].get(v.id)!.scarf!;
       const attr = scarf.mesh.geometry.getAttribute('position') as T.BufferAttribute;
       const version = attr.version,
         knot = scarf.mesh.position.clone();
@@ -864,7 +1062,7 @@ describe('3D character renderer', () => {
     await renderer.ready;
     const me = hero();
     const enemies: CharacterView[] = [];
-    for (const ninjaClass of ['blade', 'archer', 'phantom', 'heavy', 'bandit'] as const)
+    for (const ninjaClass of ['blade', 'archer', 'phantom', 'heavy', 'bandit', 'wisp'] as const)
       enemies.push({ ...hero(), kind: 'ninja', ninjaClass, id: enemies.length + 2 });
     for (const boss of ['banditKing', 'hollowRonin', 'dragonEmpress', 'shogun'] as const)
       enemies.push({ ...hero(), kind: 'shogun', boss, height: BODY_SIZE.shogun.height, id: enemies.length + 2 });
@@ -874,9 +1072,9 @@ describe('3D character renderer', () => {
       renderer.sync(views, FIXED_DT, 0);
       const layers = views.map(({ id }) => {
         const actor = renderer['actors'].get(id)!;
-        return [...actor['coats'], actor.scarf.mesh.material];
+        return actor.scarf ? [...actor['coats'], actor.scarf.mesh.material] : [...actor['coats']];
       });
-      expect(layers[6].some((mat) => mat.defines.PELT)).toBe(true);
+      expect(layers[views.findIndex((v) => v.boss === 'banditKing')].some((mat) => mat.defines.PELT)).toBe(true);
       let time = 0;
       function sample(tick: number, elapsed: number, expected: number) {
         for (const v of views) v.hitFlash = Math.max(0, 1 - (tick * FIXED_DT) / 0.18);
@@ -886,7 +1084,7 @@ describe('3D character renderer', () => {
           const impact = layers[i][0].uniforms.impact;
           expect(impact.value).toBeCloseTo(expected, 3);
           for (const [j, mat] of layers[i].entries()) {
-            expect(actor['coats'][j] ?? actor.scarf.mesh.material).toBe(mat);
+            expect(actor['coats'][j] ?? actor.scarf?.mesh.material).toBe(mat);
             expect(mat.uniforms.impact).toBe(impact);
             expect(mat.uniforms.flash).toBeUndefined();
           }
@@ -4291,7 +4489,7 @@ describe('3D character renderer', () => {
     v.animProgress = 0.4;
     v.anim = 'sweep';
     stance(0, 2);
-    const trail = renderer['actors'].get(2)!['traces'].mesh;
+    const trail = renderer['actors'].get(2)!['traces']!.mesh;
     expect(trail.visible).toBe(true);
     v.anim = 'slam';
     stance(0, 2);
@@ -5975,6 +6173,7 @@ describe('3D character renderer', () => {
     };
     check({}, 'sword', 0.122, 1.059);
     check({ ninjaClass: 'phantom' }, 'sword', 0.122, 1.059);
+    check({ ninjaClass: 'wisp' }, 'sword', -0.059, 1.064);
     check({ ninjaClass: 'bandit' }, 'sword', 0.292, 1.106);
     check({ ninjaClass: 'heavy', guard: 'heavy', height: 2.05 }, 'sword', 0.122, 1.059);
     const boss = { kind: 'shogun', height: 2.5 } as const;

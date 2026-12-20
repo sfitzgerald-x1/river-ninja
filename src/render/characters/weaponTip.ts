@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import { masterPointZ } from './dimensions';
 import type { Rig } from './pose';
+import { wispPoint } from './paperVow';
 
 // A borrowed sample of the displayed weapon, not the gameplay wedge. The
 // costume shader uses actor-local matrices; the root hasn't rendered yet.
@@ -33,6 +34,9 @@ export class WeaponTip {
         // tick the view already names the next tell; prefer the actual cut.
         if ((empressCut ?? v.comboIndex) % 2) blade = offhand;
         tip.set(0, 0.049, 0.208);
+      } else if (v.ninjaClass === 'wisp') {
+        if (v.anim === 'rise' || v.anim === 'dissolve') return false;
+        tip.set(...wispPoint);
       } else if (v.ninjaClass === 'bandit') tip.set(0, 0.292, 1.106);
       else if (v.kind === 'shogun' && v.boss !== 'hollowRonin') tip.set(0, 0, masterPointZ);
       else tip.set(0, 0.122, 1.059);

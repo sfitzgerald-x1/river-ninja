@@ -1,38 +1,41 @@
-import { describe, expect, it } from 'vitest';
-import * as T from 'three';
-import { maquette, wisps } from './wisp';
+import { expect, it } from 'vitest';
+import { charge, replay, spirit } from './wisp';
 
-// Compare the actual solid silhouettes, not the wide translucent wake or the
-// loose outline. The extents are staging constraints, not combat hitboxes.
-function silhouette(root: T.Group) {
-  root.updateMatrixWorld();
-  const box = new T.Box3();
-  const point = new T.Vector3();
-  root.traverse((part) => {
-    if (!(part instanceof T.Mesh) || part.material.transparent || part.material.side !== T.FrontSide) return;
-    const vertices = part.geometry.getAttribute('position');
-    for (let i = 0; i < vertices.count; i++) {
-      box.expandByPoint(point.fromBufferAttribute(vertices, i).applyMatrix4(part.matrixWorld));
-    }
-  });
-  return box;
-}
+it('replays the Wisp from first materialization through the charge and release at 60 Hz', () => {
+  const a = spirit(1);
+  const start = 72 + 60;
+  replay(a, 0);
+  expect(a.presence).toBe(0);
+  replay(a, start);
+  expect(a.telegraph).toBe('rush');
+  replay(a, start + 48);
+  expect(a.anim).toBe('rush');
+  expect(a.pos.z).toBe(-7);
+  const plant = start + 48 + 27;
+  expect(replay(a, plant + 5)).toBe(3);
+  expect(a.animProgress).toBe(5 / 16);
+  expect(a.pos.z).toBe(0);
+  expect(replay(a, plant + 6)).toBe(4);
+  replay(a, plant + 16);
+  expect(a.anim).toBe('recover');
+  replay(a, plant + 16 + 72 + 12);
+  expect(a.anim).toBe('dissolve');
+  expect(a.presence).toBe(0.5);
+});
 
-describe.each(wisps)('%s study', (style) => {
-  it('hovers clear of the ground and extends a distinct cutting silhouette', () => {
-    const brush = new T.Texture();
-    const idle = maquette(style, false, brush);
-    const cut = maquette(style, true, brush);
-    for (const t of [0, Math.PI / 2.68 / 2, (3 * Math.PI) / 2.68 / 2]) {
-      idle.pose(t);
-      cut.pose(t);
-      const rest = silhouette(idle.root);
-      const strike = silhouette(cut.root);
-      for (const box of [rest, strike]) {
-        expect(box.min.y).toBeGreaterThan(0);
-        expect(box.max.y).toBeLessThan(1.9);
-      }
-      expect(strike.min.x).toBeLessThan(rest.min.x - 0.1);
-    }
-  });
+it('stages the harmless dash and stops 1.2 m short before the live cut', () => {
+  const a = spirit(14);
+  charge(a, 1);
+  expect(a.telegraph).toBe('rush');
+  expect(a.pos.z).toBe(-7);
+  charge(a, 2);
+  expect(a.anim).toBe('rush');
+  expect(a.vel.z).toBeGreaterThan(13);
+  expect(a.pos.z).toBeLessThan(0);
+  charge(a, 3);
+  expect(a.anim).toBe('attack');
+  expect(a.vel.z).toBe(0);
+  expect(a.pos.z).toBe(0);
+  expect(a.animTime).toBeCloseTo(5 / 60);
+  expect(a.telegraph).toBeUndefined();
 });
