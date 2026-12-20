@@ -73,13 +73,11 @@ export const KING_AI = {
   campStallGain: 0.5, // m
   campStallTime: 2.0, // s
   campStallWalk: 1.0, // m/s: under this average over the count (or no line between them) it is a stall
-  campBlindDetour: 0.25, // s with no lane to the player in his court before the detour to an attack position starts
   // a detour's goal is an ATTACK POSITION (campDetour): rings round the player at the reach of his strikes — the flurry's
   // (flurryStart 3.5 m), the charge's, the cleaver's (cleaverThrow.minRange 9 m and beyond)
   attackRings: [2.5, 3.2, 6, 10, 13],
   attackRepick: 2, // m the player moves before the spot is picked again
   attackArrive: 0.6, // m: he stands on the spot
-  attackNear: 8, // m outside his court within which a walled-off player is answered from an attack position too
   deadSpotMemory: 10, // s a spot PROVEN out of his reach is remembered: thrown weapons from it are cut at once
   deadSpotRadius: 1.5, // m (horizontal) round a remembered spot; within perchDy of its height
   deadSpotsMax: 64, // a bound 10 s of movement cannot reach (a check completes at most every reachCheckEvery: ≤ 20 in deadSpotMemory)
@@ -1198,7 +1196,8 @@ export class BanditKing implements BossActor {
     }
     // a DETOUR has priority over a strike with no clear lane to the player (the reviewer's west-wall loop: a charge into
     // the wall from the route, a stun, again): while it runs, nothing starts until the route has brought him to a lane
-    const blind = (detour || (this.nearCamp(ctx) && !KING_TEST.legacyCamp)) && !this.laneTo(ctx, at);
+    const blind = detour && !this.laneTo(ctx, at);
+    if (blind && this.decideIn <= 0 && this.grounded && Math.abs(dy) < 2.5) this.gatedStrikes++;
     if (this.decideIn <= 0 && this.grounded && Math.abs(dy) < 2.5 && !blind) {
       const pick = this.choose(ctx, at, d);
       if (pick && this.startAttack(ctx, pick, at)) return;
@@ -1224,7 +1223,7 @@ export class BanditKing implements BossActor {
   /** The in-camp no-progress count: true while he has started nothing and closed less than campStallGain m on the
    *  player in campStallTime s of his camp fight (an attack, a stun, a leap in between: a fresh count). */
   private campStalled(ctx: SimContext, d: number): boolean {
-    if (!this.nearCamp(ctx) || KING_TEST.legacyCamp || !ctx.player?.alive()) {
+    if (!this.campTarget || KING_TEST.legacyCamp || !ctx.player?.alive()) {
       this.campProg = null;
       this.campDetouring = false;
       return false;
@@ -1232,17 +1231,6 @@ export class BanditKing implements BossActor {
     const resumed = ctx.time - this.campSeen > 2.5 * ctx.dt;
     this.campSeen = ctx.time;
     const pr = this.campProg;
-    // NO LANE to the player in his court (a wall between them): a detour to an attack position at once (campBlindDetour
-    // s of it), not after the stall count — a strike with no lane is never his answer (the lane gate below)
-    this.campBlind = this.laneTo(ctx, ctx.player.pos) ? 0 : this.campBlind + ctx.dt;
-    if (!this.campDetouring && this.campBlind >= KING_AI.campBlindDetour) {
-      this.campDetouring = true;
-      this.campDetours++;
-      this.plan = null;
-      this.apos = null;
-      this.campProg = { d, t: ctx.time, walked: 0 };
-      return true;
-    }
     // a detour runs until a strike starts from it (a lane it brought him to: the gate below lets a laned strike start
     // at any time) or its route is done or fails (campDetour) — not merely until he is 0.5 m nearer, nor until a lane
     // flickers open at a wall's end (seed 31 paced the U's mouth: the lane came, his straight steering took him back
@@ -1358,12 +1346,9 @@ export class BanditKing implements BossActor {
   noAttackPosition(): boolean {
     return this.campDetouring && !!this.apos?.none;
   }
-  /** His court's fight, or the ground just outside it (within attackNear m: the gate passage, the bank lips): where a
-   *  wall between them sends him to an attack position (campStalled), not his open-ground chase. */
-  private nearCamp(ctx: SimContext): boolean {
-    return this.campTarget || (!!ctx.player && this.outsideBy(ctx.player.pos) <= KING_AI.attackNear);
-  }
-  /** A clear lane from his head to the player's chest (no wall between them). */
+  /** A clear lane from his head to the player's chest: STATIC geometry only (PhysicsWorld.lineOfSight tests the level's
+   *  solids and the terrain; no actor's body is in it), and a solid whose top is under the ray (the well's kerb) does not
+   *  break it. */
   private laneTo(ctx: SimContext, at: Vec3): boolean {
     return ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + KING_H * 0.9, z: this.pos.z }, this.targetChest(ctx, at));
   }
@@ -1650,12 +1635,11 @@ export class BanditKing implements BossActor {
   private campProg: { d: number; t: number; walked: number } | null = null;
   private campSeen = -Infinity;
   private campDetouring = false;
-  /** s in his court with no lane to the player (campStalled) */
-  private campBlind = 0;
   /** campDetour's attack position: the player it was picked for, the candidates and the one being walked to. */
   private apos: { target: Vec3; cands: Vec3[]; idx: number; goal: Vec3 | null; path: Vec3[] | null; none: boolean } | null = null;
-  /** Times the in-camp fallback took over (tests, bench). */
+  /** Times the in-camp fallback took over; ticks the detour's lane gate held a strike he was ready to pick (tests, bench). */
   campDetours = 0;
+  gatedStrikes = 0;
   /** In a stall's turn: his walking ignores the route that stalled him (the straight line, his camp's entrances). */
   private stallTurn = false;
   /**
@@ -1691,7 +1675,7 @@ export class BanditKing implements BossActor {
     }
   }
   private pursuitStalled(ctx: SimContext, d: number): boolean {
-    if (this.nearCamp(ctx) || KING_TEST.legacyCamp) {
+    if (this.campTarget || KING_TEST.legacyCamp) {
       this.pursuitProg = null;
       this.stallTurn = false;
       return false;
