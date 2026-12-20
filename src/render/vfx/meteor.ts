@@ -28,6 +28,9 @@ export class MeteorTell {
   duration = 1;
   /** Seconds the struck top burns after the blast (over exactly its box). */
   burnFor = 0;
+  /** How high its burn hurts (`hurtHeight`: low fire on the top's surface; its tongues stand no taller). The impact stays
+   *  tall. */
+  hurtHeight = Infinity;
   readonly a = new T.Vector3();
   readonly from = new T.Vector3();
   private x0 = 0; private x1 = 0; private z0 = 0; private z1 = 0; private y = 0;
@@ -39,6 +42,7 @@ export class MeteorTell {
     if (e.kind !== 'meteor' || !e.box || !(e.duration > 0)) return false;
     this.owner = e.ownerId; this.active = true; this.impacted = false;
     this.start = e.startTime ?? now; this.duration = e.duration; this.burnFor = Math.max(0, e.burnFor ?? 0);
+    this.hurtHeight = e.hurtHeight !== undefined && e.hurtHeight > 0 ? e.hurtHeight : Infinity;
     this.a.set(e.a.x, e.a.y, e.a.z);
     const f = e.from ?? { x: e.a.x, y: e.a.y + 12, z: e.a.z };
     this.from.set(f.x, f.y, f.z);
@@ -169,7 +173,8 @@ export class MeteorTell {
       const key = i * 7 + j * 13;
       const fx = (i + 0.2 + 0.6 * hash(key + 1)) / nx, fz = (j + 0.2 + 0.6 * hash(key + 2)) / nz;
       const flick = 0.75 + 0.25 * Math.sin(time * (9 + 4 * hash(key + 3)) + key);
-      const h = (0.55 + 0.6 * hash(key + 4)) * flick;
+      // Low fire looks low: no tongue taller than the burn hurts (a player must believe he can jump it).
+      const h = Math.min((0.55 + 0.6 * hash(key + 4)) * flick, this.hurtHeight * 0.95);
       const tx = this.x0 + 0.2 + (w - 0.4) * fx, tz = this.z0 + 0.2 + (d - 0.4) * fz;
       this.tongue(tx, y, tz, h * 0.5, h, 0.1, camera); stamps.add(this.m, (i + j) % 3 ? scarlet : orange, 0.92 * alpha, Stamp.Rise);
       this.tongue(tx, y - h * 0.12, tz, h * 0.22, h * 0.5, 0.1, camera); stamps.add(this.m, ember, 0.85 * alpha, Stamp.Rise);

@@ -96,6 +96,21 @@ describe('the struck top burning', () => {
     for (const p of tongues) expect(outside(p.x, p.z)).toBe(0);
     expect(Math.max(...tongues.map(p => p.x)) - Math.min(...tongues.map(p => p.x))).toBeGreaterThan(3);
   });
+  it('low fire looks low: with hurtHeight 0.6 no tongue of its burn stands taller than it hurts (the impact stays tall)', () => {
+    let tongues = 0;
+    for (const age of [0.4, 1, 1.7, 2.3]) {
+      const tell = new MeteorTell(), { stamps, batch } = recorder();
+      tell.begin({ ...meteor, burnFor: 3, hurtHeight: 0.6 }, 0); tell.drawBurn(age, 4 + age, camera, batch);
+      for (const s of stamps) {
+        if (s.tile !== Stamp.Rise) continue;
+        const h = new T.Vector3().setFromMatrixColumn(s.m, 1).length(), w = new T.Vector3().setFromMatrixColumn(s.m, 0).length();
+        if (h < 1.5 * w) continue; // a round ember (Bead shares the tile), not a tongue
+        tongues++;
+        expect(s.m.elements[13] + h / 2 - 4.7).toBeLessThanOrEqual(0.6 + 0.1);
+      }
+    }
+    expect(tongues).toBeGreaterThan(20);
+  });
   it('lasts burnFor seconds, fading in and out; none without burnFor', () => {
     const alpha = (s: ReturnType<typeof burn>) => Math.max(0, ...s.filter(x => x.tile === Stamp.Rise).map(x => x.alpha));
     expect(alpha(burn(0.05))).toBeLessThan(alpha(burn(1)));
