@@ -210,7 +210,7 @@ export const A2P = {
   /** WORLD ART's FAÇADE (the user approved it), grounded stone, pad u/v: the GALLERIES (top floor + 7.8) round her walls'
    *  outside — west, east, and the south either side of her gatehouse — and two REAR TOWERS (top floor + 17.64). */
   gallery: { on: true as boolean, h: 15, boxes: [[-2.97, -0.53, -0.5, 27.7], [34.53, 36.97, -0.5, 27.7], [-0.5, 3, -1.82, -0.54], [11, 34.5, -1.82, -0.54]] as const },
-  rearTower: { h: 17.64, boxes: [[-4.1, -0.5, 27.7, 31.3], [34.5, 38.1, 27.7, 31.3]] as const },
+  rearTower: { on: false as boolean, h: 17.64, boxes: [[-4.1, -0.5, 27.7, 31.3], [34.5, 38.1, 27.7, 31.3]] as const },
 } as const;
 
 function palace(b: LevelBuilder, frame: ArenaFrame, gate: Box3, seal: Box3 | null, y: number, g: number): number {
@@ -247,6 +247,9 @@ function palace(b: LevelBuilder, frame: ArenaFrame, gate: Box3, seal: Box3 | nul
   // (the GALLERIES are held — the lead's ruling: at floor + 7.8 a gallery top stands against her front towers and beside her
   // gatehouse and opened a way round her before her fight; their height goes to the user: low arcades or tall galleries)
   if (A2P.gallery.on) for (const [u0, u1, v0, v1] of A2P.gallery.boxes) late(u0, u1, v0, v1, A2P.gallery.h, 'palace-gallery');
-  for (const [u0, u1, v0, v1] of A2P.rearTower.boxes) late(u0, u1, v0, v1, A2P.rearTower.h, 'palace-tower');
+  // (the REAR TOWERS are held — the lead's ruling on the real player: after her defeat the pavilion's west end chains to the
+  // west rear tower and it to the terrain coder's west rim at 50, which main gives no way onto; they come back only as tops
+  // nobody can stand on. They were the last solids appended, so leaving them out renumbers nothing.)
+  if (A2P.rearTower.on) for (const [u0, u1, v0, v1] of A2P.rearTower.boxes) late(u0, u1, v0, v1, A2P.rearTower.h, 'palace-tower');
   return b.solids.length - n0;
 }
