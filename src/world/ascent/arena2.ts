@@ -86,7 +86,9 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   for (const r of A2.plinths) deck(b, R(r), y, 'stone', 'plinth', g, decks);
   // the lantern dais over the channel (the central zone; deck 3 m on four posts), centred on the channel's run
   const ch = channelOf(S);
-  decks.push(platform(b, (ch.x0 + ch.x1) / 2, ch.z - 0.75, 1.2, 3, g).id);
+  // (its deck stays where it stood when her channel ran under it — the ground's top there was the floor − 0.045 — though
+  // the channel is gone: the user's instruction removed the water only; her fight is re-measured with nothing else moved)
+  decks.push(platform(b, (ch.x0 + ch.x1) / 2, ch.z - 0.75, 1.2, 3, g, y - 0.045 + 3).id);
   for (const [lu, lv] of A2.lanterns) b.decorAt('stoneLantern', X(lu), Z(lv), {});
   for (const [bu, bv] of A2.banners) b.decorAt('banner', X(bu), Z(bv), { tag: 'dragon' });
   // (the south torii on the approach: build.ts `arenaApproach`)
