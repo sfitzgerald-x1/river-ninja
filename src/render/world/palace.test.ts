@@ -46,6 +46,8 @@ function coverage(mesh:T.Mesh,box:Box3,overhang:boolean) {
 describe('Journey palace and sealed shrine',()=>{
   it.each([
     ['palace-tower',3.6,15.345,3.6,true],['palace-crown',8,4,1,true],
+    ['palace-tower',3.6,18.24,3.6,true],['palace-crown',8,4,.5,true],
+    ['palace-gallery',23.5,8.9,1.28,true],['palace-gallery',2.44,8.5,28.2,true],
     ['palace-crown',7.779,4,3.099,true],['palace-wall',1.5,12.6,12.5,false],
     ['palace-terrace',3.4,.799,1.65,false],['plinth',2.5,4.8,4,false],
   ] as const)('backs every %s face and the full top (%s × %s × %s)',(tag,w,h,d,overhang)=>{
@@ -56,27 +58,44 @@ describe('Journey palace and sealed shrine',()=>{
   });
 
   it.each([1,42])('supports every reachable eave drop on Journey seed %i',seed=>{
-    // Keep the original drop-through regression even for the retired crowns.
-    const solids:Solid[]=[
-      box3(-34,42,216,-26,46,217),box3(-8.573,42,251.399,-.794,46,254.498),
-      box3(-41.1,28.655,211.9,-37.5,44,215.5),box3(-2.5,27.921,211.9,1.1,44,215.5),
-    ].map((box,i)=>({box,id:(seed===1?325:326)+i,material:i===1?'wood':'stone',
-      group:102,tag:i<2?'palace-crown':'palace-tower'}));
-    const physics=new PhysicsWorld({...makeTestLevel(),solids});
-    for(const s of solids) {
-      const {rings,reachableTrim}=palaceDrops(s,physics);
-      expect(rings).toHaveLength(s.tag==='palace-tower'?2:1);
+    // Original crown regression plus the narrower front seat, east walk
+    // and rear three-storey tower. Use isolated sites for the drop grid.
+    const level=makeTestLevel();
+    // Move the range under the Journey coordinates. Otherwise PhysicsWorld
+    // clamps rear-gate drops to its old z=236 boundary before measuring.
+    level.terrain.originZ+=100;
+    level.bounds.min.z+=100;level.bounds.max.z+=100;
+    for(const [tag,box,tiers] of [
+      ['palace-crown',box3(-34,42,216,-26,46,seed===1?217:216.5),1],
+      ['palace-crown',box3(-8.573,42,251.399,-.794,46,254.498),1],
+      ['palace-tower',box3(-41.1,28.655,211.9,-37.5,44,215.5),2],
+      ['palace-tower',box3(-2.5,27.921,211.9,1.1,44,215.5),2],
+      ['palace-tower',box3(-2.5,29.4,243.7,1.1,47.64,247.3),3],
+      ['palace-gallery',box3(-2.47,29.3,215.5,-.03,37.8,243.7),1],
+    ] as const) {
+      const s:Solid={box,id:325+seed,material:'stone',group:102,tag};
+      const {rings,reachableTrim}=palaceDrops(s,new PhysicsWorld({...level,solids:[s]}));
+      expect(rings).toHaveLength(tiers);
       for(const r of rings) {
         expect(r.drops).toBeGreaterThan(50);
         expect(r.misses,`${s.tag} #${s.id} at ${r.lowest}`).toBe(0);
         // Even tiers above the movement ceiling currently need no exemption.
         expect(r.landed).toBe(r.drops);
-        // Launch has towers only. palaceContact.mjs enforces the 5 cm limit
-        // unconditionally on every actual piece, including any returning crown.
-        if(s.tag==='palace-tower') expect(r.maxGap,`boot gap #${s.id} at ${r.lowest}`).toBeLessThanOrEqual(.05);
+        expect(r.maxGap,`boot gap #${s.id} at ${r.lowest}`).toBeLessThanOrEqual(.05);
       }
       expect(reachableTrim).toBeLessThan(.30);
     }
+  });
+
+  it('only stacks the six-roof keep in Journey and budgets its silhouette',()=>{
+    const hall:Solid={id:318,group:102,tag:'crimson-pavilion',material:'wood',box:box3(-37,29.4,246,-15,45.1,257.5)};
+    const keep=draw(hall),old=draw(hall,false);
+    const bounds=new T.Box3().setFromObject(keep);
+    expect(bounds.min.y).toBeCloseTo(hall.box.min.y,4);
+    expect(bounds.max.y-30).toBeGreaterThan(36);
+    expect(new T.Box3().setFromObject(old).max.y).toBeLessThan(52);
+    expect(keep.geometry.index!.count/3).toBeLessThan(30_000);
+    keep.geometry.dispose();old.geometry.dispose();
   });
 
   it('only lights the Journey palace kick plinths',()=>{

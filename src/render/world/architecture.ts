@@ -2,7 +2,8 @@ import * as T from 'three';
 import type { Decor, Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { roofStrips, RoofTemplate } from './roofCover';
-import { castleStone, palaceEaves, palacePanel } from './palace';
+import { castleStone, palacePanel } from './palace';
+import { castleBays, walkableEave } from './castle';
 
 const ink='#23232b', gold='#e29f42', cinnabar='#c43522', slate='#414e5e';
 const lamp='#ffac52', screen='#dfc9aa', stone='#80888c', lacquer='#562625';
@@ -366,6 +367,7 @@ export abstract class Architecture {
    * closed court. No ornament below the tie beam spills into the swing. */
   private entrance(s:Solid,w:number,h:number,d:number,r:Rng) {
     const imperial=this.palaceCourt && s.group===102;
+    const seat=imperial && this.palaceCrowned ? .028 : 0;
     const beam=imperial?'#a42a23':'#2e3746',pine=imperial?'#682024':'#495766';
     const silver=imperial?gold:'#a1bbcb',plaster=imperial?'#f4eadd':'#cad3cf',bronze=imperial?gold:'#557778';
     const z=d/2;
@@ -388,7 +390,7 @@ export abstract class Architecture {
       this.box(plaster,0,(h+base)/2,0,w-.7,h-base-.06,d-.09);
       for(const side of [-1,1]) {
         const x=side*(w/2-.19);
-        this.box(beam,x,(h+base)/2,0,.38,h-base,d+.07);
+        this.box(beam,x,(h+base-seat)/2,0,.38,h-base-seat,d+.07);
         // Paired iron hinge straps with domed rivets on both returns.
         for(const y of [base+.25,base+1.04]) {
           this.box(ink,x,y,0,.368,.18,d+.125);
@@ -401,7 +403,7 @@ export abstract class Architecture {
       return;
     }
     const width=w+4, eave=h-Math.min(2.55,h*.32);
-    this.box(beam,0,h/2+.1,0,w,h-.2,d-.042);
+    this.box(beam,0,(h-seat)/2+.1,0,w,h-.2-seat,d-.042);
     this.box(ink,0,.22,0,width+.32,.44,d+.26);
     // Stone sill along the outer reveal, clear of the moving leaves.
     this.box('#626e75',0,-4.035,-z+.116,w-.024,.094,.22);
@@ -430,87 +432,146 @@ export abstract class Architecture {
       this.add(knocker,silver,0,.45,face*(z+.408),.56,.56,.26);
       this.add(bead,bronze,0,.45,face*(z+.425),.28,.28,.082);
     }
-    this.tiledHip(.94,width+3.16,d+2.85,1.19,silver,true);
-    this.tiledHip(eave,width+5.77,d+4.54,h-eave+.99,silver);
+    if(seat) {
+      this.roof(.94,width+.37,d+2.85,1.19,silver,true);
+      // Only a skirt below the occupied crown, not a second pitched ridge
+      // through its floor. The lintel remains the full-height support.
+      this.roof(eave,width+5.77,d+4.54,h-eave-.08,silver,true);
+      this.box(ink,0,h-.083,0,width+.08,.166,d+.13);
+      this.yaw=Math.PI;
+      for(const side of [-1,1]) this.standard(side*3.17,3.04,z+.423,.94,3.87);
+      this.yaw=0;
+    } else {
+      this.tiledHip(.94,width+3.16,d+2.85,1.19,silver,true);
+      this.tiledHip(eave,width+5.77,d+4.54,h-eave+.99,silver);
+    }
   }
 
   // The ascent has the same four kick plinths, but no palace additions.
   palaceCourt=false;
+  palaceCrowned=false;
 
   protected panel(g:T.BufferGeometry,y=0,finish=ink) {
     this.add(g,finish,0,y,0,1,1,1); g.dispose();
   }
 
   private palace(s:Solid,w:number,h:number,d:number,r:Rng) {
-    const tower=s.tag==='palace-tower', foot=tower?h-8.4:0;
-    if(tower) {
-      this.panel(castleStone(w,foot,d,r));
-      // A dark string course and a pale bevel below the timber sill.
-      this.box(ink,0,foot-.61,0,w+.19,.23,d+.19);
-      this.box('#a49c89',0,foot-.49,0,w+.174,.074,d+.174);
-    }
-    const rise=tower?1.37:1.76, eave=h-rise, yaw=this.yaw;
-    // The player has a 35 cm half-width. Keep every drip edge and all the
-    // brackets under it inside that support margin, including the hip corners.
-    const lip=.27;
-    const base=tower?foot+3.82:foot;
-    // Keep the entire extent opaque, including the top corners behind the hips.
-    this.box('#f4eadd',0,(foot+eave)/2,0,w,eave-foot,d);
-    const coping=tower ? .11 : 0;
-    this.box(slate,0,eave+(rise-coping)/2,0,w,rise-coping,d);
-    if(tower) {
-      const roofStart=this.indices.length;
-      this.panel(palaceEaves(w,d,1.1,.19),base-1.04);
-      this.recordRoof(roofStart);
-    }
-    const start=this.indices.length;
-    this.panel(palaceEaves(w,d,rise-coping,lip),eave);
-    // A body centred over a tile can still catch the box top. Carry the flat
-    // coping past the entire hip and lanterns, not just to the wall line.
-    if(tower) this.box(slate,0,h-coping/2,0,w+.56,coping,d+.56);
-    this.recordRoof(start);
-    for(let f=0;f<4;f++) {
-      this.yaw=yaw+Math.PI/2*f;
-      const span=f%2?d:w, z=(f%2?w:d)/2;
-      for(const [floor,ceiling] of tower?[[foot,base-1.04],[base,eave]]:[[base,eave]]) {
-        const mid=(floor+ceiling)/2,height=ceiling-floor;
-        for(const y of [floor+.164,ceiling-.18]) {
-          this.box(lacquer,0,y,z,span-.012,.29,.112);
-          this.box(cinnabar,0,y+.032,z+.06,span-.041,.151,.056);
-        }
-        const bays=Math.max(1,Math.round(span/3.35)),pitch=span/bays;
-        for(let i=0;i<=bays;i++) {
-          const x=(i/bays-.5)*(span-.23);
-          this.box(ink,x,mid,z+.011,.227,height-.013,.148);
-          this.box(cinnabar,x,mid,z+.087,.142,height-.016,.038);
-          this.box(gold,x,ceiling-.31,z+.103,.161,.075,.022);
-          const arm=ceiling===eave ? .23 : .17;
-          this.box(lacquer,x,ceiling-.32,z+.077,.22,.224,.128);
-          this.box(cinnabar,x,ceiling-.119,z+arm/2,.33,.183,arm);
-          this.box(gold,x,ceiling-.317,z+.149,.145,.116,.019);
-        }
-        if(pitch<1.4) continue;
-        for(let i=0;i<bays;i++) {
-          const x=(i+.5-bays*.5)*pitch,win=pitch*.55;
-          this.box(ink,x,mid,z+.012,win,height*.48,.058);
-          this.box('#986039',x,mid,z+.039,win*.91,height*.4,.026);
-          for(let k=-3;k<=3;k++) this.box(ink,x+k*win*.126,mid,z+.056,.086,height*.43,.051);
-          for(const side of [-1,1]) this.box('#45242a',x,mid+side*height*.232,z+.07,win+.14,.123,.087);
-        }
+    const tower=s.tag==='palace-tower',crown=s.tag==='palace-crown';
+    const tiers=tower?(h>17.5?3:2):1;
+    const foot=crown?0:Math.max(.5,h-(tower?tiers*4.12:3.62));
+    if(foot) this.panel(castleStone(w,foot,d,r,tower ? .135 : .061));
+    const step=(h-foot)/tiers;
+    for(let i=0;i<tiers;i++) {
+      const base=foot+step*i, last=i===tiers-1;
+      const rise=crown ? 1.35 : last ? .97 : .78;
+      this.panel(castleBays(w,step-rise,d,crown || i===2),base);
+      const start=this.indices.length;
+      this.panel(walkableEave(w,d,rise,last ? .275 : .19,crown),base+step-rise);
+      this.recordRoof(start);
+      if(!last||(!tower&&!crown)) continue;
+      for(const side of [-1,1]) for(const face of [-1,1]) {
+        this.pendant(side*(w/2-.54),h-rise+(crown ? .34 : .21),face*(d/2+(crown ? .04 : .076)),.66);
       }
-      if(f%2===0) for(const side of [-1,1]) {
-        const x=side*(span*.5-.41);
-        this.pendant(x,eave-.12,z+.075,.66);
+      if(crown) {
+        this.yaw=Math.PI;
+        this.gable(0,h-rise-.67,d/2+.084,4.75,1.49);
+        this.dragons(w*.36,h-1.04,.37,d/2+.099);
+        this.yaw=0;
       }
     }
-    this.yaw=yaw;
-    // Onigawara sit against the ends of the ridge, not on top of the cap.
+  }
+
+  // A triangular hafu and lacquered bargeboards. Its base crosses the
+  // fascia; keep the small door version below the walkable coping.
+  private gable(x:number,y:number,z:number,w:number,h:number) {
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute([-w/2,0,0,w/2,0,0,0,h,0],3));
+    this.add(g,'#f4eadd',x,y,z,1,1,1);g.dispose();
+    this.box(ink,x,y,z,w+.2,.18,.19);
+    const slope=Math.atan2(h,w/2),length=Math.hypot(h,w/2);
     for(const side of [-1,1]) {
-      const x=side*w/2;
-      this.add(bead,ink,x,h-.48,0,.4,.94,1.22);
-      this.add(bead,gold,x+side*.156,h-.44,0,.24,.47,.62);
-      for(const v of [-1,1]) this.add(point,slate,x+side*.108,h-.37,v*.39,.245,.64,.37,-side*.33);
+      const u=x+side*w/4;
+      this.box(slate,u,y+h/2,z-.022,length+.32,.26,.29,-side*slope);
+      this.box(gold,u,y+h/2,z+.134,length+.26,.052,.028,-side*slope);
     }
+    this.add(bead,ink,x,y+h*.39,z+.046,h*.69,h*.69,.17);
+    this.add(knocker,gold,x,y+h*.39,z+.127,h*.45,h*.45,.24);
+    this.add(bead,gold,x,y+h*.39,z+.142,h*.19,h*.19,.064);
+  }
+
+  /** Pair of gilded ridge dragons. The jaw sits on the ridge, the fin
+   * hooks back over the scales and the two horns frame a red eye. */
+  private dragons(x:number,y:number,k=1,z=0) {
+    for(const side of [-1,1]) {
+      for(let i=0;i<6;i++) {
+        const t=i/5,w=(.78-.46*t)*k;
+        this.add(bead,i%2?gold:'#ffd476',side*(x+.53*k*Math.sin(t*3)),y+k*(.29+1.15*t),z,w,.55*k,w,-side*.39);
+      }
+      this.add(bead,gold,side*(x-.31*k),y+.28*k,z,.92*k,.29*k,.44*k,side*.12);
+      this.add(bead,ink,side*(x-.37*k),y+.19*k,z,.76*k,.074*k,.39*k);
+      for(const face of [-1,1]) {
+        this.add(point,gold,side*(x+.09*k),y+.79*k,z+face*.19*k,.18*k,.89*k,.19*k,-side*.39);
+        this.add(bead,cinnabar,side*(x-.124*k),y+.41*k,z+face*.29*k,.15*k,.17*k,.14*k);
+      }
+      for(const fin of [-1,1]) this.add(point,gold,side*(x+.04*k)+fin*.13*k,y+1.69*k,z,.28*k,.87*k,.23*k,-fin*.52);
+    }
+  }
+
+  private standard(x:number,y:number,z:number,w:number,h:number) {
+    this.box('#aa201e',x,y,z,w,h,.063);
+    this.box(lacquer,x,y+h/2-.03,z,w+.21,.14,.119);
+    for(const sign of [-1,1]) {
+      this.box(gold,x+w*.43*sign,y,z+.042,.036,h-.17,.025);
+      this.box(ink,x+w*.36*sign,y+h/2-.03,z-.23,.085,.11,.46);
+    }
+    this.add(knocker,gold,x,y+h*.18,z+.036,.71*w,.71*w,.25);
+    for(let i=0;i<3;i++) this.add(bead,gold,x+.11*w*Math.sin(i*2.094),y+h*.18+.11*w*Math.cos(i*2.094),z+.047,.15,.23,.079,.6-i*2.094);
+    this.box(gold,x,y-h*.18,z+.038,.081,h*.31,.027);
+  }
+
+  private keep(w:number,h:number,d:number,r:Rng) {
+    // The worship hall and the first plaster storey follow the existing
+    // pavilion exactly. Only the inaccessible silhouette rises above it.
+    const foot=h-14.2,porch=foot+6.2;
+    // The west wall's buried toe runs 12 mm under the hall. Rebate
+    // just that joint instead of doubling the foundation's bottom plane.
+    this.box(ink,0,.019,0,w,.038,d-.048);
+    this.panel(castleStone(w,foot-.038,d,r,0),.038);
+    this.panel(castleBays(w,6.2,d,true),foot);
+    this.panel(castleBays(w,h-porch,d),porch);
+    this.roof(porch,w+3,d+3.1,3.4,gold,true);
+    this.roof(h-1.5,w+3.8,d+4,4.1,gold,true);
+    this.yaw=Math.PI;
+    this.porch(porch-.21,d/2+1.48,9.6,true);
+    for(const side of [-1,1]) {
+      this.gable(side*w*.326,h-1.5,d/2+1.63,6.1,2.15);
+      this.box(gold,3.44*side,porch-.58,d/2+.09,.191,.193,.245);
+      // The porch already carries the innermost pair.
+      for(let i=1;i<=2;i++) this.pendant(side*(3.54+i*1.72),porch+.17,d/2+.62,1.36);
+      this.standard(side*w*.397,porch-2.86,d/2+.137,1.25,5.38);
+    }
+    // Shimenawa with folded paper streamers, fixed above the entrance.
+    const sag=(u:number)=>porch-.58-.69*(1-u*u);
+    for(let i=0;i<16;i++) {
+      const u=i/8-1,dy=sag(u+.125)-sag(u),dx=.43;
+      this.box('#c69145',(u+.0625)*dx*8,sag(u)+dy/2,d/2+.134,Math.hypot(dx,dy)+.012,.121,.128,Math.atan2(dy,dx));
+      if(i%2) for(let j=0;j<3;j++) this.box(screen,u*dx*8+.068*(j%2),sag(u)-.135-j*.2,d/2+.158+j*.007,.185,.246,.046,j%2?.57:-.57);
+    }
+    let y=h;
+    for(const [span,depth,rise,pitch] of [[18.6,10,3.8,3.8],[15.5,8.7,4.26,3.74],[12,7,4.15,3],[8.9,5.8,4.1,3.4]]) {
+      const top=span<10;
+      this.panel(castleBays(span,rise,depth,top),y);
+      y+=rise;
+      this.roof(y-.06,span+3.8,depth+3.7,pitch,gold,!top);
+      if(span===15.5) this.gable(0,y-.06,depth/2+1.54,8,2.51);
+      if(top) {
+        this.box(lacquer,0,y-rise+.56,depth/2+.51,span+.86,.28,1.05);
+        for(const a of [1.03,1.47]) this.box(cinnabar,0,y-rise+a,depth/2+.97,span+.86,.116,.165);
+        for(let j=-7;j<=7;j++) this.box(cinnabar,j*.64,y-rise+1.12,depth/2+.97,.119,1.16,.118);
+        this.dragons((span-depth+.1)*.49+.36,y+pitch-.06);
+      }
+    }
+    this.yaw=0;
   }
 
   protected landmark(s:Solid,w:number,h:number,d:number) {
@@ -522,12 +583,16 @@ export abstract class Architecture {
       this.entrance(s,Math.max(w,d),h,Math.min(w,d),r);
       return true;
     }
+    if(this.palaceCourt && s.group===102 && s.tag==='crimson-pavilion') {
+      this.keep(w,h,d,r);
+      return true;
+    }
     if(this.palaceCourt && s.group===102 && s.tag==='plinth') {
       this.panel(palacePanel(w,h,d,'lantern'),0,'#4e3832');
       return true;
     }
     switch(s.tag) {
-      case 'palace-tower': case 'palace-crown': this.palace(s,w,h,d,r); break;
+      case 'palace-gallery': case 'palace-tower': case 'palace-crown': this.palace(s,w,h,d,r); break;
       case 'palace-wall': this.panel(palacePanel(w,h,d,'palace'),0,'#4e3832'); break;
       case 'palace-terrace': {
         const lip=Math.min(h*.4,.165);
