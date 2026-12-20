@@ -8647,6 +8647,27 @@ export function inTempleSummit(x: number, z: number): boolean {
 export function inSummitStrip(x: number, z: number): boolean {
   return TEMPLE_SUMMIT.strips.some((s0) => x >= s0.x0 - 1e-6 && x <= s0.x1 + 1e-6 && Math.abs(z - s0.z) < 1.01);
 }
+/** The summit's crest height at (x, z): 105 + two peaks (x ≈ −8 the higher, x ≈ 38) and a low wander, never under 105. */
+export function summitCrest(x: number, z: number): number {
+  const T = TEMPLE_SUMMIT.summit;
+  const g = (c: number, w: number) => Math.exp(-(((x - c) / w) ** 2));
+  const peaks = 14 * g(-8, 11) + 9 * g(38, 8) + 4 * g(14, 5);
+  const wander = 3.5 * (valueNoise(x / 13, z / 10, 9401) * 0.5 + 0.5);
+  return T.crest + peaks + wander;
+}
+/** How far up its shoulder (x, z) stands: 0 at the summit's end columns, 1 where the crest begins — over a width that varies
+ *  row by row (11 … 16 m) on a knee profile whose every part keeps the face steeper than the walk limit. */
+export function summitShoulder(x: number, z: number): number {
+  const T = TEMPLE_SUMMIT.summit;
+  const wl = 11 + 5 * (valueNoise(-3.1, z / 7, 9411) * 0.5 + 0.5);
+  const wr = 11 + 5 * (valueNoise(5.7, z / 6, 9413) * 0.5 + 0.5);
+  const s = Math.min(1, (x - T.x0) / wl, (T.x1 - x) / wr);
+  if (s <= 0) return 0;
+  // (the knee: f' = 1.45 over the lowest 40 %, 0.72 over the buttress, 0.68 to the crest — ∫ = 1)
+  if (s < 0.4) return 1.45 * s;
+  if (s < 0.7) return 0.58 + 0.72 * (s - 0.4);
+  return Math.min(1, 0.796 + 0.68 * (s - 0.7));
+}
 /**
  * The summit is raised LAST — after every solid main's level places has taken its id (the lead's rule: no solid id may
  * change): from the landform hook's rock placement (after the trees, before the rounding), the summit's vertices come
@@ -8675,11 +8696,13 @@ export function applyTempleSummit(b: LevelBuilder, info: ReliefInfo): number {
         H[i] = LEG4_JOURNEY.Y;
         n++;
       } else if (inTempleSummit(x, z)) {
-        // (its two shoulders taper over SHOULDER m down into the ground beside it — a mountain, not a slab with sky at
-        // its ends: the crest falls linearly to the ground's own height at x0 / x1 (≥ 66°, steeper than the walk limit
-        // all the way down: a face, never a way up), the crest's noise fading with it)
-        const t = Math.min(1, (x - T.x0) / SHOULDER, (T.x1 - x) / SHOULDER);
-        const crest = T.crest + T.rise * (valueNoise(x / 9, z / 8, 9401) * 0.5 + 0.5) * t;
+        // (a MOUNTAIN, not a slab — Sol's review: the crest rises from 105 into two peaks with saddles between them and a
+        // low-frequency wander (raise-only over 105: the saddles stay ≥ 17 m over the hall's roof); each shoulder falls to
+        // the ground beside it over 11 … 16 m that vary row by row (its outline in plan broken into spurs) on a KNEE
+        // profile — steep at the foot, gentler at a buttress, steeper again — every part of it steeper than the walk limit
+        // (≥ 56° for the shallowest drop: a face, never a tread), the crest's own relief fading into the shoulder with it)
+        const crest = summitCrest(x, z);
+        const t = summitShoulder(x, z);
         const v = H[i] + (crest - H[i]) * t;
         if (H[i] < v) {
           H[i] = v;
