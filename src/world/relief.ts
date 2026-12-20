@@ -7675,7 +7675,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // declared; the 'valley' line judges that nobody gets there)
   if (info.spawnValley) list.push({ kind: 'cliff', name: 'the valley behind the spawn gate (outside play)', rect: { x0: SPAWN_REAR.x0, z0: info.layout.bounds.z0 - 4, x1: SPAWN_REAR.x1, z1: SPAWN_REAR.z1 } });
   // (the forest loop's bench cut and the ground graded under the loop: `applyForestLoop`)
-  if (info.forestLoop) list.push({ kind: 'cliff', name: "the forest loop's bench and grade", rect: { x0: -68, z0: 598, x1: 4, z1: 640 } });
+  if (info.forestLoop) list.push({ kind: 'cliff', name: "the forest loop's bench, its shelf and grade", rect: { x0: -68, z0: 586, x1: 4, z1: 640 } });
   // (the valley's head, variant B, once reshaped: every edited rect is declared rock — `applyValleyHead`)
   if (info.valleyHead) for (const r of info.valleyHead.rects) list.push({ kind: 'cliff', name: "the valley's head (variant B)", rect: { x0: r.x0 - 4, z0: r.z0 - 4, x1: r.x1 + 4, z1: r.z1 + 4 } });
   // (leg 4's summit behind the hall, once raised: its sheer faces and tapered shoulders are declared cliffs — the validator
@@ -8851,6 +8851,11 @@ export const VALLEY_HEAD = {
   /** The barbican's west side yard (the journey coder's): floor, ≤ 67 — its ground already at the floor (62 … 67) untouched, so the rocks there stay (the curtain's top 80 out of every standable reach). */
   yard: { x0: -38, x1: 12, z0: 682, z1: 716, y: 67 },
   terrace: { x0: -58, x1: -26, z0: 770, z1: 830, y: 72.5 },
+  /** THE STRIP WEST OF THE SHOGUN's HALL (x −22, z 835 … 861, pad 78; the court's west wall #371 ends at its south end,
+   *  (−21.7, 835)) stays out of reach from the west (the lead 67c200d4): every resting place within 10 m of its edge and of
+   *  #371's north end at ≤ 69.8 (78 − 8.2) — the pocket stays at its 69, and the terrace's north-east corner comes down to
+   *  the pocket's 69 inside 10.5 m, graded up to the terrace's 72.5 beyond at 25° (walkable: the pocket's way out). */
+  strip: { x: -22, z0: 835, z1: 861, wallEnd: { x: -21.7, z: 835 }, low: 69, reach: 10.5, grade: 25 },
 } as const;
 /** The far ground beyond the level (render only, `Level.farTerrain`): 4 m cells. NORTH (z 890 … 1,050): the ridge at
  *  z 960 … 1,000 standing 150 … 190 m with peaks to ≈ 210, falling to 120 … 140 at its far edge. The SIDES (x ±150 …
@@ -8977,15 +8982,20 @@ export const LEG4_ROAD_LOOP: { id: string; name: string; width: number; points: 
   id: 'snow-road-3',
   name: 'the snow road (the western loop)',
   width: 4,
-  points: [[-8, 66.6, 610], [-14, 66.6, 609], [-30, 66.4, 608], [-46, 66.4, 606], [-54, 66.8, 614], [-46, 66.6, 626], [-28, 66.2, 628], [-20, 66.1, 619], [-8, 66.0, 618], [1, 66.2, 617]],
+  points: [[-8, 66.6, 610], [-14, 66.6, 609], [-30, 66.4, 610], [-46, 66.4, 610], [-54, 66.8, 614], [-46, 66.6, 626], [-28, 66.2, 628], [-20, 66.1, 619], [-8, 66.0, 618], [1, 66.2, 617]],
 };
 /** The loop's fight ground (12 × 12 m, ≤ 10°): C3 where the loop leaves the road, C4 the bench, C5 the return leg (C1, C2
  *  are the road's own, as on main). */
+/** THE BENCH's SHELF (the lead 0abd0f28: the bench widened into the hill for the second new ambush's hides): level at the
+ *  bench's height south-west of it, joining the outbound road and the bench along its north-east edge with no step; its
+ *  west and south edges sheer faces into the hill (one grid cell each) — the journey coder's rect (F4's three hides at
+ *  (−54.6, 599.8), (−57.1, 598.1), (−59.7, 596.4) + 2 m, run north-east to the road). */
+export const LEG4_LOOP_SHELF = { x0: -62, x1: -50, z0: 594, z1: 608, y: 66.8 } as const;
 export const LEG4_LOOP_CLEARINGS = { C3: { x0: -20, x1: -8, z0: 603, z1: 615, y: 66.6 }, C4: { x0: -60, x1: -48, z0: 608, z1: 620, y: 66.8 }, C5: { x0: -44, x1: -32, z0: 622, z1: 634, y: 66.5 } } as const;
 export const FOREST_LOOP_ON = { on: true };
 /** THE FOREST LOOP's GROUND, late (after every scatter: `runLateTerrain`): the loop's line graded to its profile (≤ 1:8)
  *  across its width + 1 m, blended to the ground over 3 m beyond; the bench (C4) cut level into the west slope, its uphill
- *  side a face; the return leg's clearing (C5) levelled; the ditch at x −38 filled where the loop crosses it (north of its
+ *  side a face; the return leg's clearing (C5) levelled; the ditch at x −38 filled where the loop crosses its north ramp (z ≥ 608, past the end of its
  *  run faces, z ≥ 605). Changes under 5 cm are left alone (the ground already on the line stays as main's). */
 export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
   if (!FOREST_LOOP_ON.on || !info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
@@ -9029,7 +9039,7 @@ export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
   });
   for (let r = 0; r < t.rows; r++) {
     const z = t.originZ + r * cs;
-    if (z < 596 || z > 642) continue;
+    if (z < 584 || z > 642) continue;
     for (let c = 0; c < t.cols; c++) {
       const x = t.originX + c * cs;
       // (the loop's last stretch to the bridge stays main's ground — the brook's banks, its stepping stones and the bridge's
@@ -9038,9 +9048,12 @@ export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
       if (nearWater(x, z)) continue;
       const i = r * t.cols + c;
       const h0 = base[i];
+      // (the run gap between the ditch's run faces — seed 1's, main's parkour piece, z 582 … 606, floor 61 — stays untouched)
+      if (x >= -42 && x <= -32 && z >= 578 && z <= 606.5 && h0 < 64) continue;
       let y = h0;
-      // the ditch filled north of its run faces, under and beside the loop
-      if (x >= -42 && x <= -32 && z >= 605 && z <= 616) y = Math.max(y, 66.4);
+      // the ditch's north ramp (z ≥ 608, past its run faces' ends at z 606 — seed 1's run gap, main's) filled under the loop;
+      // the run gap itself (z 582 … 606, floor 61) stays as main has it
+      if (x >= -42 && x <= -32 && z >= 607.5 && z <= 616) y = Math.max(y, 66.4);
       // the line
       const q = near(x, z);
       if (q.d <= half + 1) y = q.y;
@@ -9050,6 +9063,16 @@ export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
         const d = rectD(R, x, z);
         if (d <= 2.5) y = R.y;
         else if (d <= 6.5) y = y + (R.y - y) * ((6.5 - d) / 4);
+      }
+      // the bench's shelf: level, its edges against the hill sheer (no blend: the hill's own vertices beyond stay)
+      const SH = LEG4_LOOP_SHELF;
+      if (x >= SH.x0 && x <= SH.x1 && z >= SH.z0 && z <= SH.z1) y = SH.y;
+      else if ((x < SH.x0 && x >= SH.x0 - 6.5 && z >= SH.z0 - 6.5 && z <= SH.z1) || (z < SH.z0 && z >= SH.z0 - 6.5 && x >= SH.x0 - 6.5 && x <= SH.x1 + 2)) {
+        // (the faces' tops: the hill as it was — the row and column next to the shelf at least 5.6 m over it, so each face
+        // is ≥ 70° over its one cell, raise only)
+        y = h0;
+        const edge = (Math.abs(x - (SH.x0 - cs)) < 1e-6 && z >= SH.z0 - cs && z <= SH.z1) || (Math.abs(z - (SH.z0 - cs)) < 1e-6 && x >= SH.x0 - cs && x <= SH.x1);
+        if (edge) y = Math.max(y, SH.y + 5.6);
       }
       set(i, y);
     }
@@ -9191,7 +9214,13 @@ export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
       // coder's standable slope cells at 71.9 … 74.3 along z 718)
       if (x > V.rims.west && Math.hypot(x - V.rims.west, z - V.rims.z1) <= 10.5) y = Math.min(y, V.yard.y);
       // the west terrace
-      if (x >= V.terrace.x0 && x <= V.terrace.x1 && z >= V.terrace.z0 && z <= V.terrace.z1) y = V.terrace.y;
+      if (x >= V.terrace.x0 && x <= V.terrace.x1 && z >= V.terrace.z0 && z <= V.terrace.z1) {
+        y = V.terrace.y;
+        // (its north-east corner down out of the strip's reach, graded back up beyond it)
+        const S = V.strip;
+        const dS = Math.min(Math.hypot(x - S.x, z - Math.max(S.z0, Math.min(S.z1, z))), Math.hypot(x - S.wallEnd.x, z - S.wallEnd.z));
+        y = Math.min(y, S.low + Math.max(0, dS - S.reach) * Math.tan((S.grade * Math.PI) / 180));
+      }
       // the west head
       if (x <= V.west.x1 && z >= V.west.z0) y = Math.max(y, V.west.base + 12 * (valueNoise(x / 15, z / 11, 9813) * 0.5 + 0.5) + Math.min(14, 0.3 * (z - V.west.z0)));
       // the east ward's head (the spring's notch below)

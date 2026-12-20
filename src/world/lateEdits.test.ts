@@ -12,6 +12,13 @@ import { composeLeg4 } from './journey/compose';
 import { longForm } from './journey/mode';
 import { LATE_EDITS } from './relief';
 
+// (the forest loop's own records — its structure exists only with the loop's grading on: the journey coder's
+// `forestLoop.testkit.ts`, on its loop branch; until that lands here the glob finds nothing and no record is excluded)
+type LoopRecords = { decor: (d: Level['decor'][number]) => boolean; zone: (z: Level['zones'][number]) => boolean; solid: (so: Level['solids'][number]) => boolean; cleared: (x: number, z: number) => boolean };
+const LOOP_KIT = Object.values(import.meta.glob('./journey/forestLoop.testkit.ts', { eager: true }))[0] as { loopRecords?: (lv: Level) => LoopRecords } | undefined;
+const NO_LOOP: LoopRecords = { decor: () => false, zone: () => false, solid: () => false, cleared: () => false };
+const loopRecords = (lv: Level): LoopRecords => LOOP_KIT?.loopRecords?.(lv) ?? NO_LOOP;
+
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const withEdits = <T>(on: boolean, f: () => T): T => {
   const was = LATE_EDITS.map((q) => q.on);
@@ -53,10 +60,12 @@ function outsideDiff(off: Level, on: Level): { cells: number; decor: string[]; s
     for (const [k, n] of B) for (let i = A.get(k) ?? 0; i < n; i++) out.push(`+ ${k}`);
     return out;
   };
-  const dk = (lv: Level) => lv.decor.filter((d) => !onCell(d.pos.x, d.pos.z)).map((d) => `${d.kind}|${d.tag ?? ''}|${d.pos.x.toFixed(3)},${d.pos.y.toFixed(3)},${d.pos.z.toFixed(3)}|${(d.scale ?? 1).toFixed(3)}|${(d.yaw ?? 0).toFixed(3)}|${d.leg ?? ''}`);
+  // (the forest loop's own records — its structure exists only with the loop's grading on: forestLoop.testkit.ts)
+  const loopOn = loopRecords(on);
+  const dk = (lv: Level) => lv.decor.filter((d) => !onCell(d.pos.x, d.pos.z) && !loopOn.decor(d) && !loopOn.cleared(d.pos.x, d.pos.z)).map((d) => `${d.kind}|${d.tag ?? ''}|${d.pos.x.toFixed(3)},${d.pos.y.toFixed(3)},${d.pos.z.toFixed(3)}|${(d.scale ?? 1).toFixed(3)}|${(d.yaw ?? 0).toFixed(3)}|${d.leg ?? ''}`);
   // (a solid on an edited cell may be removed — natural pieces only; a solid off them must be identical, id and all)
-  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box)).map((so) => `#${so.id}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
-  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box))).map((z) => JSON.stringify(z));
+  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !loopOn.solid(so) && !loopOn.cleared((so.box.min.x + so.box.max.x) / 2, (so.box.min.z + so.box.max.z) / 2)).map((so) => `#${so.id}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
+  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z));
   // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
   // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
   // 0.25 m. A lintel spanning its posts, a wall buried in the rim behind it: as they were, not worse)
