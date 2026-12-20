@@ -94,7 +94,8 @@ const fireFragment = /* glsl */ `
     float warp = fbm(vec2(vU * .6, y * .4 - t * .9));
     float f = fbm(vec2(vU * 1.25 + (warp - .5) * 1.6, y * .75 - t * 2.4));
     float hgt = y / max(tall, .05);
-    float fire = tall > .05 ? f * 1.3 - hgt + .1 : -1.;
+    // The tongues break up right above the burning line (gaps from ~0.5 m), as they did when buried; tops unchanged.
+    float fire = tall > .05 ? f * 1.3 - max(hgt, .66 * smoothstep(.3, .55, y)) + .1 : -1.;
     // The burning line along the foot is unbroken: where it burns always reads.
     float line = (1. - smoothstep(.14, .32, y)) * step(.02, rise);
     fire = max(fire, line * .5);
