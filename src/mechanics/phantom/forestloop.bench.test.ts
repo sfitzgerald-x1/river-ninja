@@ -3,7 +3,7 @@
 // pursuit ON and OFF (the same groups, leashed). It must FINISH the loop: a walk that neither finishes nor dies fails the
 // run, and so does one that makes no progress along the line for 10 s while no enemy is awake (a bench bot that cannot
 // walk the level measures the bot, not the enemies). Long form only: FOREST_BENCH=1 (it needs a level with the forest
-// loop's pursuing groups; skipped where the level has none).
+// loop's pursuing groups; a level without them FAILS — FOREST_BENCH_ALLOW_NONE=1 skips explicitly).
 //   FOREST_BENCH=1 [P_SWITCH=0|1] [P_N=20] [P_PIPS=6] npx vitest run src/mechanics/phantom/forestloop.bench.test.ts
 import { expect, it } from 'vitest';
 import type { Action, EnemySpawn } from '../../core/contract';
@@ -68,7 +68,10 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   const N = Number(env.P_N ?? 20);
   const L = buildJourney(1) as B;
   const pursuers = L.spawns.enemies.filter((e: B) => e.class === 'phantom' && e.ambush?.pursue);
-  if (!pursuers.length) return; // (no forest loop on this level)
+  // (Sol, round 5: a level without the forest loop's pursuing groups FAILS the bench instead of passing silently;
+  //  FOREST_BENCH_ALLOW_NONE=1 skips it explicitly)
+  if (!pursuers.length && env.FOREST_BENCH_ALLOW_NONE === '1') return;
+  expect(pursuers.length, 'no pursuing spawns on this level: run the bench on the forest loop branch (or FOREST_BENCH_ALLOW_NONE=1)').toBeGreaterThan(0);
   const ids: string[] = Array.isArray(pursuers[0].ambush.pursuePath) ? pursuers[0].ambush.pursuePath : [pursuers[0].ambush.pursuePath];
   const groups = [...new Set<number>(pursuers.map((e: B) => e.groupId))].sort((a, b) => a - b);
   // the pursuit's own line: the named paths joined end to end, densified to 1 m

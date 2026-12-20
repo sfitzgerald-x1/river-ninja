@@ -14,7 +14,10 @@
 //   The bound is BY GROUP SIZE: while two or more members live, a gap ≤ 3.0 s; for the LAST living member, ≤ its own
 //   cooldown + 1.5 s. A change of MEMBERSHIP (a death, or a new group waking) starts a new interval (the gap so far is scored
 //   under the size it had, then elapsed resets, and a survivor's bound takes the cooldown it ACTUALLY has at that moment: no
-//   earlier group time is relabelled).
+//   earlier group time is relabelled). A BOUNDARY (a membership change, or the player leaving their sight or the ground) that
+//   falls while an attempt is still undecided keeps the OLD interval and its bound OPEN until that attempt resolves: if it
+//   qualifies, the old gap ends at its start; if it aborts, is blocked or expires, the old gap is scored THROUGH the boundary
+//   under the old bound (Sol, round 5).
 // Pure: the bench feeds it one frame per sim step; its tests feed it synthetic frames.
 import { PHANTOM } from '../shared/tuning';
 import { PHANTOM_AI } from './phantom';
@@ -51,13 +54,18 @@ export const STALL_MAX = 0.5;
 const DT_EPS = 1e-6;
 
 type Attempt = { startT: number; state: 'pending' | 'struck'; hit: boolean; stall: number };
+/** An interval closed by a boundary while attempts were undecided: judged when they resolve. */
+type Held = { lastEnd: number; until: number; size: number; loneCd: number | null; open: Set<number>; note: string };
 
 export class IdleMeter {
   private prev = new Map<number, { seq: string; seqT: number }>();
   private prevIds = new Set<number>();
   private att = new Map<number, Attempt>();
+  private held: Held[] = [];
   private lastEnd = 0;
   private started = false;
+  /** the previous frame counted (living, seen, the player standing) */
+  private counting = false;
   private size = 0;
   /** the lone survivor's cooldown at the start of the current interval (s), or null until read */
   private loneCd: number | null = null;
@@ -72,21 +80,21 @@ export class IdleMeter {
 
   constructor(private readonly pendingMax = PENDING_MAX) {}
 
-  private score(gap: number, note: string): void {
+  private score(gap: number, note: string, size = this.size, loneCd = this.loneCd): void {
     if (gap <= 0) return;
-    if (this.size >= 2) {
+    if (size >= 2) {
       if (gap > this.maxGroup) {
         this.maxGroup = gap;
         this.maxGroupAt = note;
       }
       return;
     }
-    if (this.size !== 1 || this.loneCd === null) return;
+    if (size !== 1 || loneCd === null) return;
     if (gap > this.maxLone) this.maxLone = gap;
-    const excess = gap - (this.loneCd + LONE_GRACE);
+    const excess = gap - (loneCd + LONE_GRACE);
     if (excess > this.loneExcess) {
       this.loneExcess = excess;
-      this.maxLoneAt = `${note} (its cooldown ${this.loneCd.toFixed(2)} s, bound ${(this.loneCd + LONE_GRACE).toFixed(2)} s)`;
+      this.maxLoneAt = `${note} (its cooldown ${loneCd.toFixed(2)} s, bound ${(loneCd + LONE_GRACE).toFixed(2)} s)`;
     }
   }
 
@@ -94,6 +102,38 @@ export class IdleMeter {
   private restart(t: number): void {
     this.lastEnd = t;
     this.loneCd = null;
+  }
+
+  /** the undecided attempts (pending, or struck with a held timer) */
+  private undecided(): number[] {
+    return [...this.att.entries()].filter(([, a]) => a.state === 'pending' || a.stall > 0).map(([id]) => id);
+  }
+
+  /** a boundary at `until`: with undecided attempts the current interval is HELD open; otherwise its gap is scored now */
+  private boundary(until: number, note: string, living: readonly IdleMember[]): void {
+    const open = this.undecided();
+    const loneCd = this.loneCd ?? (this.size === 1 && living.length ? living[0].cooldown : null);
+    if (open.length) this.held.push({ lastEnd: this.lastEnd, until, size: this.size, loneCd, open: new Set(open), note });
+    else this.score(until - this.lastEnd, note, this.size, loneCd);
+  }
+
+  /** attempt `id` qualified (started at `startT`): every held interval waiting on it ends at that start */
+  private qualified(id: number, startT: number | null): void {
+    this.held = this.held.filter((h) => {
+      if (!h.open.has(id)) return true;
+      if (startT !== null) this.score(startT - h.lastEnd, h.note, h.size, h.loneCd);
+      return false;
+    });
+  }
+
+  /** attempt `id` resolved WITHOUT qualifying: a held interval none of whose attempts can still qualify is scored through */
+  private failed(id: number): void {
+    this.held = this.held.filter((h) => {
+      if (!h.open.delete(id)) return true;
+      if (h.open.size) return true;
+      this.score(h.until - h.lastEnd, h.note, h.size, h.loneCd);
+      return false;
+    });
   }
 
   frame(t: number, living: readonly IdleMember[], playerGrounded: boolean, events: readonly IdleEvent[], note = ''): void {
@@ -111,6 +151,7 @@ export class IdleMeter {
         if (!a && ids.has(e.actorId)) this.att.set(e.actorId, { startT: t, state: 'pending', hit: false, stall: 0 });
       } else if ((e.kind === 'strike' || e.kind === 'hit') && a && a.state === 'pending') {
         this.score(a.startT - this.lastEnd, note); // (the gap this attempt closes, its own start frame included)
+        this.qualified(e.actorId, a.startT);
         a.state = 'struck';
       } else if (e.kind === 'interrupt' && a && a.state === 'pending') {
         a.hit = true; // (a confirmed interruption only if the attempt then ENDS: its sequence stops, or the member dies)
@@ -121,14 +162,15 @@ export class IdleMeter {
     for (const [id, a] of [...this.att.entries()]) {
       if (ids.has(id)) continue;
       if (a.state === 'pending' && a.hit) this.interrupted(id, a, t, note);
-      else this.att.delete(id);
+      else {
+        this.att.delete(id);
+        this.failed(id);
+      }
     }
-    // a change of membership (a death, or a member / a new group joining): the gap so far is scored under the size it
-    // had; a new interval starts
-    const changed = this.started && (living.length !== was.size || living.some((m) => !was.has(m.id)));
+    // a change of membership (a death, or a member / a new group joining): a boundary under the size it had; a new interval
+    const changed = this.started && this.counting && (living.length !== was.size || living.some((m) => !was.has(m.id)));
     if (changed) {
-      const pend = [...this.att.values()].filter((a) => a.state === 'pending').map((a) => a.startT);
-      this.score((pend.length ? Math.min(...pend) : t) - this.lastEnd, note);
+      this.boundary(t, note, living);
       this.size = living.length;
       this.restart(t);
     }
@@ -144,32 +186,42 @@ export class IdleMeter {
           const held = m.seq !== 'none' && m.seq !== 'limbo' && !advancing;
           if (advancing) {
             busy = true;
+            if (a.stall > 0) this.qualified(m.id, null); // (its held timer moved again: it was busy all along)
             a.stall = 0;
           } else if (held && a.stall + DT_EPS < STALL_MAX) {
             a.stall += t - (this.lastT ?? t); // (a held timer — a recovery waiting to land — is not credited; up to STALL_MAX)
           } else {
             this.att.delete(m.id); // (its recovery ended, or froze: the attempt ended on its last advancing frame = lastEnd)
+            if (a.stall > 0) this.failed(m.id);
             this.loneCd = null;
           }
         } else if (seq.get(m.id) === 'none' && a.startT < t) {
           if (a.hit) this.interrupted(m.id, a, t, note); // (the player's hit ended it)
-          else this.att.delete(m.id); // (an abort: earns nothing)
+          else {
+            this.att.delete(m.id); // (an abort — a blocked portal included: earns nothing)
+            this.failed(m.id);
+          }
         } else if (t - a.startT > this.pendingMax) {
           this.att.delete(m.id); // (it never reached its strike: earns nothing)
+          this.failed(m.id);
         }
       }
       this.prev.set(m.id, { seq: m.seq, seqT: m.seqT });
     }
     if (busy) this.lastEnd = t;
     // (an attempt not yet decided — pending, or struck with its timer held — holds the scoring: its time is judged when it ends)
-    const pending = [...this.att.values()].some((a) => a.state === 'pending' || a.stall > 0);
+    const pending = this.undecided().length > 0;
     const seen = living.some((m) => m.sees);
     if (!living.length || !this.started || !seen || !playerGrounded) {
+      // (the player out of their sight or off the ground: a boundary at the last frame that counted)
+      if (this.counting) this.boundary(this.lastT ?? t, note, living);
+      this.counting = false;
       this.started = living.length > 0;
       this.size = living.length;
       this.restart(t);
       return;
     }
+    this.counting = true;
     this.size = living.length;
     if (busy) {
       this.loneCd = null;
@@ -182,15 +234,18 @@ export class IdleMeter {
   /** an attempt the player's hit ended: it qualifies (the gap it closes is scored) and the interval restarts at its end */
   private interrupted(id: number, a: Attempt, t: number, note: string): void {
     this.score(a.startT - this.lastEnd, note);
+    this.qualified(id, a.startT);
     this.att.delete(id);
     this.lastEnd = Math.max(this.lastEnd, t);
     this.loneCd = null;
   }
 
-  /** the end of a run: a gap still open is scored (up to the start of an attempt still pending) */
+  /** the end of a run: a gap still open is scored (up to the start of an attempt still pending); held intervals likewise */
   finish(note = ''): void {
+    const startOf = (id: number) => this.att.get(id)?.startT ?? this.t;
+    for (const h of this.held) this.score(Math.min(...[...h.open].map(startOf), h.until) - h.lastEnd, h.note, h.size, h.loneCd);
+    this.held = [];
     if (!this.started) return;
-    // (an attempt still pending at the run's end may yet qualify: the gap is cut at its start, as at a death)
     const pend = [...this.att.values()].filter((a) => a.state === 'pending').map((a) => a.startT);
     this.score((pend.length ? Math.min(...pend) : this.t) - this.lastEnd, note);
   }

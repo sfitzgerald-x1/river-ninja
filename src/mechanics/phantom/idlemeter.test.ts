@@ -7,7 +7,7 @@ import { GROUP_BOUND, IdleMeter, LONE_GRACE, PENDING_MAX, type IdleEvent, type I
 
 const DT = 1 / 60;
 const N = (s: number) => Math.round(s / DT);
-type Frame = { living: IdleMember[]; events?: IdleEvent[] };
+type Frame = { living: IdleMember[]; events?: IdleEvent[]; grounded?: boolean };
 const mem = (id: number, seq = 'none', seqT = 0, cooldown = 0, sees = true): IdleMember => ({ id, seq, seqT, cooldown, sees });
 const ev = (kind: IdleEvent['kind'], actorId: number): IdleEvent => ({ kind, actorId });
 
@@ -15,7 +15,7 @@ function run(frames: (i: number) => Frame, s: number, grounded = true): IdleMete
   const m = new IdleMeter();
   for (let i = 0; i <= N(s); i++) {
     const f = frames(i);
-    m.frame(i * DT, f.living, grounded, f.events ?? []);
+    m.frame(i * DT, f.living, f.grounded ?? grounded, f.events ?? []);
   }
   m.finish();
   return m;
@@ -177,6 +177,24 @@ describe('the forest bench idle meter: bounded attempts, by group size', () => {
       name: 'r4 (trace): a NEW group waking does not hide the old group’s idle (two members idle 4 s, then a group of three joins)',
       s: 6, frames: (i) => ({ living: i * DT < 4 ? [mem(1), mem(2)] : [mem(1), mem(2), mem(3), mem(4), mem(5)] }),
       beyond: (m) => m.maxGroup > 3.9, expect: 'gap > 3.9 s',
+    },
+    {
+      name: 'r5: a portal starts at 2.65 s, the player kills a DIFFERENT member at 3.60 s (3 → 2), the portal is BLOCKED at 3.75 s (no strike, no interruption): the old interval is scored through the death',
+      s: 5, frames: (i) => {
+        const t = i * DT;
+        const p1 = t >= 2.65 && t < 3.75 ? mem(1, t < 3.0 ? 'vanish' : 'gone', t - 2.65) : mem(1);
+        return { living: t < 3.6 ? [p1, mem(2), mem(3)] : [p1, mem(2)], events: i === N(2.65) ? [ev('start', 1)] : [] };
+      },
+      beyond: (m) => m.maxGroup >= 3.59, expect: 'gap ≥ 3.59 s (was reported 2.65 s)',
+    },
+    {
+      name: 'r5: the same blocked portal, and the player JUMPS at 3.60 s (off the ground 0.5 s) while it is pending: the grounded interval is not erased',
+      s: 5, frames: (i) => {
+        const t = i * DT;
+        const p1 = t >= 2.65 && t < 3.75 ? mem(1, t < 3.0 ? 'vanish' : 'gone', t - 2.65) : mem(1);
+        return { living: [p1, mem(2)], events: i === N(2.65) ? [ev('start', 1)] : [], grounded: !(t >= 3.6 && t < 4.1) };
+      },
+      beyond: (m) => m.maxGroup >= 3.57, expect: 'gap ≥ 3.57 s (was reported 2.63 s)',
     },
     {
       name: 'lone: a last member that never starts again after its 2.6 s cooldown',
