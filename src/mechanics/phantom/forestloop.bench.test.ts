@@ -123,7 +123,10 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
     });
     w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) idleEvents.push({ kind: 'tell', actorId: e.enemyId }); });
     w.sim.events.on('swipe', (e: B) => { if (phIds.has(e.ownerId)) idleEvents.push({ kind: 'strike', actorId: e.ownerId }); });
-    w.sim.events.on('hit', (e: B) => { if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) idleEvents.push({ kind: 'hit', actorId: e.attackerId }); });
+    w.sim.events.on('hit', (e: B) => {
+      if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) idleEvents.push({ kind: 'hit', actorId: e.attackerId });
+      if (e.attackerId === p.id && phIds.has(e.targetId) && e.damage > 0) idleEvents.push({ kind: 'interrupt', actorId: e.targetId }); // (his hit on a member)
+    });
     w.sim.events.on('enemyTelegraph', (e: B) => {
       if (!phIds.has(e.enemyId) || rng.next() < 0.2) return; // (it misses one tell in five)
       rolls.push(w.sim.time + Math.max(0.25 + rng.range(-0.04, 0.04), e.duration - 0.3 + rng.range(-0.05, 0.05)));
@@ -242,6 +245,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       }
       w.step(scriptedInput(down, pressed, [], yaw));
     }
+    meter.finish(`seed ${seed} end`);
     keepIdle(meter);
     const dead = !p.alive();
     const done = !dead && !stuck && prog >= endI - 1;
