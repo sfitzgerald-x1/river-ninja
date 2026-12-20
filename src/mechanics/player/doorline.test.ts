@@ -237,11 +237,15 @@ for (const seed of SEEDS) {
     // again and again — still sealed within N, the line never held longer than N, and a boss that resets keeps no damage
     for (const li of [0, 8]) for (const P of [0.3, 0.6, 1.0]) {
       const L = LINES[li][0], who = L.name.split(':')[0];
-      // core 88625b1a: still open 7.0 / 4.7 s at 0.3 / 0.6 s (traced to the captain: his own attack lunges him off the line before
-      // the 0.9 s sole-body hold fills, so no nudge fires, and the body-safety wait holds the swing while he is in the clearance)
-      const pairFails = li === 0 && P < 1;
-      (pairFails ? it.fails : it)(`carried off ${who}'s door line, then straight back onto it after ${P} s, repeatedly${pairFails ? ` [core 88625b1a: open ${P === 0.3 ? '7.0' : '4.7'} s — no nudge fires (each spell on the line < 0.9 s) and the clearance wait holds (core)]` : ''}`, { timeout: 120_000 }, () => {
+      // class A (the Lead's bounds): on the line with his centre inside → every box solid within 4.0 s. Core c5ecc5e3 (the
+      // cumulative sole-body hold) closed it; on 88625b1a it stayed open 7.0 / 4.7 s at 0.3 / 0.6 s (no nudge ever fired).
+      const pairFails = false;
+      (pairFails ? it.fails : it)(`carried off ${who}'s door line, then straight back onto it after ${P} s, repeatedly [A: sealed within 4.0 s; core 88625b1a: open ${P === 0.3 ? '7.0' : P === 0.6 ? '4.7' : '2.2'} s]`, { timeout: 120_000 }, () => {
         const r = rig(seed, L.start, L.fort, L.boss); const w = newWatch();
+        // the player's rhythm alone: no other enemy near the fort (a phantom from his approach that follows him into the
+        // doorway holds the gate by design — an enemy on the line — and is reported as its own case, not this row's)
+        { const g = r.f.gate!; const gx = (g.min.x + g.max.x) / 2, gz = (g.min.z + g.max.z) / 2;
+          r.sim.actors = r.sim.actors.filter((a) => a === (r.p as unknown) || a === (r.boss as unknown) || Math.hypot(a.pos.x - gx, a.pos.z - gz) > 60); }
         place(r, L.x, L.z); engage(r);
         const boxes: Box3[] = [...(r.f.gate ? [r.f.gate] : []), ...(r.f.wards ?? [])];
         const bossHp = () => { const b = r.boss as unknown as { hp?: unknown }; return typeof b.hp === 'function' ? (b.hp as () => number).call(b) : Number(b.hp); };
@@ -256,7 +260,7 @@ for (const seed of SEEDS) {
           wasEngaged = r.engaged;
         }
         expect(kept, kept).toBe('');
-        assertRule(r, w, stepIn(r, w, L.inPt[0], L.inPt[1]), `${who}: straight back after ${P} s (${backs} returns)`);
+        assertRule(r, w, stepIn(r, w, L.inPt[0], L.inPt[1]), `${who}: straight back after ${P} s (${backs} returns)`, 4.0); // class A
       });
     }
     // a clean walk-in and sprint-in never receive a nudge, and the fort seals within N with him inside (passes on main:
