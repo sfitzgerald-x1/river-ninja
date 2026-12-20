@@ -392,7 +392,7 @@ describe('E2: the guards take turns (R1), fire and steel never together (R2), te
     expect(inFire).toBe(0);
   });
 
-  it('R6: the line and ring tells go out as groundTell events (fireLine a→b, halfWidth, 0.5 s; fireRing centre, 8 m, 1.6 s)', () => {
+  it('R6 (restated for EMPRESS-FAIR R1 / R2): the line and ring tells go out as groundTell events — fireLine a→b, halfWidth, 0.5 s, dangerStart 0.5; fireRing centre, 8 m, its windup + 1.6 s with dangerStart = the windup; both low fire (hurtHeight)', () => {
     const tells: Record<string, unknown>[] = [];
     for (const pat of ['line', 'ring'] as Pattern[]) {
       const w = forced(pat);
@@ -405,7 +405,11 @@ describe('E2: the guards take turns (R1), fire and steel never together (R2), te
     expect(line.halfWidth).toBeCloseTo(EMPRESS.line.halfWidth, 9);
     expect(line.b).toBeDefined();
     expect(ring.radius).toBeCloseTo(EMPRESS.ring.outer, 9);
-    expect(ring.duration).toBeCloseTo(EMPRESS.ring.closeTime, 9);
+    expect(ring.duration).toBeCloseTo(EMPRESS_AI.ringWindup + EMPRESS.ring.closeTime, 9);
+    expect(ring.dangerStart).toBeCloseTo(EMPRESS_AI.ringWindup, 9);
+    expect(line.dangerStart).toBeCloseTo(EMPRESS.line.telegraph, 9);
+    expect(ring.hurtHeight).toBe(EMPRESS_AI.hurtHeight);
+    expect(line.hurtHeight).toBe(EMPRESS_AI.hurtHeight);
     expect(typeof line.startTime).toBe('number');
     expect(typeof ring.startTime).toBe('number');
   });

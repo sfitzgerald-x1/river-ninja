@@ -9,6 +9,9 @@ import { fireField } from '../shared/fire';
 import { EMPRESS } from '../shared/tuning';
 import { empressCourt } from './court';
 import { court, type Court } from './testkit';
+import { EMPRESS_AI } from './empress';
+/** EMPRESS-FAIR R1: the ring's tell is published at its windup's start; it lights this many steps later */
+const WINDUP_STEPS = Math.round(EMPRESS_AI.ringWindup / dt);
 
 const P = { x: 0, y: 0, z: -1 };
 type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -143,7 +146,8 @@ describe('E13 b: a ring never hits outside the reach it published', () => {
     const p = { x: 5, y: 0, z: -1 };
     const n = w.log.length;
     w.sim.physics.setDynamicSolids([]);
-    for (let j = 0; j < 89; j++) {
+    // (EMPRESS-FAIR R1: the tell is published at the ring's windup; it lights ringWindup later — the same 89 lit steps)
+    for (let j = 0; j < 89 + WINDUP_STEPS; j++) {
       go(w, p);
       w.step();
       heal(w);
@@ -158,7 +162,7 @@ describe('E13 b: a ring never hits outside the reach it published', () => {
     const allV = () => v.events('groundTell', (q) => q.ownerId === v.empress.id && q.kind === 'fireRing');
     until(v, () => allV().length > 0, 500, () => go(v, P));
     const n2 = v.log.length;
-    for (let j = 0; j < 100; j++) {
+    for (let j = 0; j < 100 + WINDUP_STEPS; j++) {
       go(v, { x: 1.6, y: 0, z: -1 });
       v.step();
       heal(v);
@@ -198,7 +202,7 @@ describe("E14: the ring's band never reaches past the published reach (the playe
       const g = all()[0].p as { a: Vec3; reach: number[] };
       const n = w.log.length;
       w.sim.physics.setDynamicSolids([]);
-      for (let i = 0; i < 89; i++) {
+      for (let i = 0; i < 89 + WINDUP_STEPS; i++) {
         go(w, { x: g.a.x + dist, y: 0, z: g.a.z });
         w.step();
         heal(w);
