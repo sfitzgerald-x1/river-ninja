@@ -86,9 +86,15 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   for (const r of A2.plinths) deck(b, R(r), y, 'stone', 'plinth', g, decks);
   // the lantern dais over the channel (the central zone; deck 3 m on four posts), centred on the channel's run
   const ch = channelOf(S);
-  // (its deck stays where it stood when her channel ran under it — the ground's top there was the floor − 0.045 — though
-  // the channel is gone: the user's instruction removed the water only; her fight is re-measured with nothing else moved)
-  decks.push(platform(b, (ch.x0 + ch.x1) / 2, ch.z - 0.75, 1.2, 3, g, y - 0.045 + 3).id);
+  // THE CENTRAL LANTERN DAIS IS GONE (the user: "What is the point of the platform in the middle?" — with her channel gone
+  // it bridged nothing, it stood 7 m in front of her spawn on her line south, and it was the seat a stand-and-throw player
+  // camped on): it is still BUILT, so its five ids (deck and four posts) are taken as before, and then REMOVED — its ids
+  // left unused, nothing after it renumbered; not one of her decks; her floor under it is the same flush paving
+  {
+    const dais = platform(b, (ch.x0 + ch.x1) / 2, ch.z - 0.75, 1.2, 3, g, y - 0.045 + 3);
+    const gone = new Set(b.solids.filter((q) => q.group === g && (q === dais || (q.tag === 'pillar' && q.id > dais.id - 5 && q.id < dais.id))).map((q) => q.id));
+    for (let k = b.solids.length - 1; k >= 0; k--) if (gone.has(b.solids[k].id)) b.solids.splice(k, 1);
+  }
   for (const [lu, lv] of A2.lanterns) b.decorAt('stoneLantern', X(lu), Z(lv), {});
   for (const [bu, bv] of A2.banners) b.decorAt('banner', X(bu), Z(bv), { tag: 'dragon' });
   // (the south torii on the approach: build.ts `arenaApproach`)
