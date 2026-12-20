@@ -252,11 +252,23 @@ function asPostTarget<R>(fn: () => R): R {
   }
 }
 let sceneCompiled = false;
+let sceneCompileTimedOut = false; // the driver never settled the early compile: the warm-up's own compile is then not awaited
+/** `p`, or undefined after `ms` (whichever first): a compile that never settles must never hold the boot */
+const capped = <T,>(p: Promise<T>, ms: number, onTimeout?: () => void): Promise<T | undefined> =>
+  Promise.race([
+    p,
+    new Promise<undefined>((r) =>
+      setTimeout(() => {
+        onTimeout?.();
+        r(undefined);
+      }, ms),
+    ),
+  ]);
 const sceneCompile: Promise<void> = (() => {
   try {
     const p = typeof stage.renderer.compileAsync === 'function' ? asPostTarget(() => stage.renderer.compileAsync(stage.scene, stage.camera)) : null;
     if (!p) return Promise.resolve();
-    return Promise.race([p.then(() => undefined), new Promise<void>((r) => setTimeout(r, SCENE_COMPILE_CAP_MS))]);
+    return capped(p, SCENE_COMPILE_CAP_MS, () => (sceneCompileTimedOut = true)).then(() => undefined);
   } catch (e) {
     console.warn('parallel shader compile skipped:', e);
     return Promise.resolve();
@@ -696,6 +708,22 @@ const warmDraw = () => (post ? post.render(stage.renderer, stage.scene, stage.ca
 // every wait is bounded: a stalled asset request must never leave the player stuck in the ink swipe (the forest has its
 // own 15 s abort; character GLBs get the same ceiling here). Startup proceeds with whatever has loaded.
 const LOAD_CAP_MS = 15000;
+// warmUp awaits its own compileAsync with no deadline: during its synchronous call (where that compile is issued) the
+// renderer's compileAsync is swapped for a bounded one, so a driver that never settles can't leave the veil up or a
+// deferred warm-up running after spawn. If the early compile already timed out, the warm-up doesn't wait on it at all.
+const WARM_COMPILE_CAP_MS = 4000;
+function withCappedCompile<R>(fn: () => R): R {
+  const r = stage.renderer as THREE.WebGLRenderer & { compileAsync?: THREE.WebGLRenderer['compileAsync'] };
+  const orig = r.compileAsync;
+  if (typeof orig !== 'function') return fn();
+  r.compileAsync = ((s: THREE.Object3D, c: THREE.Camera, t?: THREE.Scene | null) =>
+    capped(orig.call(r, s, c, t), sceneCompileTimedOut ? 0 : WARM_COMPILE_CAP_MS)) as typeof orig;
+  try {
+    return fn();
+  } finally {
+    r.compileAsync = orig;
+  }
+}
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
 bootStage('waking the ninja…', BOOT.models);
@@ -709,16 +737,19 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   // (warmUp's compile step runs synchronously inside this call, so it compiles for the post's kind of target too)
   .then(() =>
     asPostTarget(() =>
-      warmUp(
-        stage.renderer,
-        stage.scene,
-        stage.camera,
-        warmDraw,
-        (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? [],
-        (chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? [],
+      withCappedCompile(() =>
+        warmUp(
+          stage.renderer,
+          stage.scene,
+          stage.camera,
+          warmDraw,
+          (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? [],
+          (chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? [],
+        ),
       ),
     ),
   )
+  .finally(() => compileTarget?.dispose()) // its last use was the warm-up's compile
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
   .then(() => playerSpawn('start'));
