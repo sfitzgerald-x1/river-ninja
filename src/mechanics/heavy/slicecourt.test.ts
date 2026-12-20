@@ -22,9 +22,12 @@ for (const t of [12, 20]) ACTS.push({ id: `jump@${t}`, at: (i) => (i === t ? [['
 for (const d of ['back', 'left'] as const) ACTS.push({ id: `walk-${d}@12`, at: (i) => (i >= 12 ? [[d], []] : none) });
 const SPOTS = { plinth: { x: -34.2, y: 30.001, z: 228 }, open: { x: -20, y: 30.001, z: 232 } } as const;
 
+/** The journey's court, built ONCE per file (a template; every input gets a fresh sim on it) — rebuilding the journey per
+ *  input timed the table out under load. */
+let LEVEL: ReturnType<typeof level> | null = null;
 /** One input: the guard `d` m north of the player, her fire's contact at loop tick `fireAt` (or never). */
 function court(spot: keyof typeof SPOTS, d: number, fireAt: number, act: Act) {
-  const L = level();
+  const L = (LEVEL ??= level());
   const p0 = SPOTS[spot];
   const w = rig(L, p0) as B;
   engage(w);
