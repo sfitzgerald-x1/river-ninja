@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildAscent, buildJourney } from '../world';
-import { loadLevel, parsePrebuilt, prebuiltAssetFor, prebuiltJson } from './prebuiltLevel';
+import { assetHash, loadLevel, parsePrebuilt, prebuiltAssetFor, prebuiltJson } from './prebuiltLevel';
+
+/** The asset map a build would write for `text` (its real content hash in the name). */
+const sha12 = async (text: string): Promise<string> =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text)))].slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('');
+const served = async (text: string) => ({ ascent: `./assets/level-ascent-1-${await sha12(text)}.json` });
 
 const ASSETS = { journey: './assets/level-journey-1-aaaa.json', ascent: './assets/level-ascent-1-bbbb.json' };
 
@@ -34,31 +39,40 @@ describe('prebuilt default level', () => {
     const level = buildAscent(1);
     const built = { ...level, name: 'built here' };
     const ok = (text: string) => async () => ({ ok: true, status: 200, text: async () => text });
-    const good = await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(prebuiltJson(level)));
+    const goodText = prebuiltJson(level);
+    const good = await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(goodText), ok(goodText));
     expect(good.source).toBe('prebuilt');
     expect(good.level.name).toBe(level.name);
     const missing = await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, async () => ({ ok: false, status: 404, text: async () => '' }));
     expect(missing).toEqual({ level: built, source: 'built' });
-    const truncated = await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(prebuiltJson(level).slice(0, 1000)));
+    const truncated = await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(prebuiltJson(level).slice(0, 1000)), ok(prebuiltJson(level).slice(0, 1000)));
     expect(truncated.source).toBe('built');
     const tampered = JSON.parse(prebuiltJson(level));
     tampered.level.solids.pop();
-    const mismatch = await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(JSON.stringify(tampered)));
+    const mismatch = await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(tampered)), ok(JSON.stringify(tampered)));
     expect(mismatch.source).toBe('built');
-    const other = await loadLevel(new URLSearchParams('level=ascent&seed=3'), () => built, ASSETS, ok(prebuiltJson(level)));
+    const other = await loadLevel(new URLSearchParams('level=ascent&seed=3'), () => built, await served(prebuiltJson(level)), ok(prebuiltJson(level)));
     expect(other.source).toBe('built');
     // a file missing its counts, or with a broken solid, is refused (not accepted and failing later)
     const noCounts = JSON.parse(prebuiltJson(level));
     noCounts.counts = {};
-    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(JSON.stringify(noCounts)))).source).toBe('built');
+    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(noCounts)), ok(JSON.stringify(noCounts)))).source).toBe('built');
     for (const [k, i] of [['checkpoints', 0], ['decor', 0], ['forts', 0], ['rivers', 0]] as const) {
       const bad = JSON.parse(prebuiltJson(level));
       bad.level[k][i] = null;
-      expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(JSON.stringify(bad)))).source, k).toBe('built');
+      expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(bad)), ok(JSON.stringify(bad)))).source, k).toBe('built');
     }
+    const noBackdrop = JSON.parse(prebuiltJson(level));
+    noBackdrop.level.backdrop = null;
+    const nb = JSON.stringify(noBackdrop);
+    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(nb), ok(nb))).source).toBe('built');
+    // integrity: the right file under a name whose hash doesn't match it is refused; so is a name without a hash
+    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served('other'), ok(goodText))).source).toBe('built');
+    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, { ascent: './assets/level.json' }, ok(goodText))).source).toBe('built');
+    expect(assetHash('./assets/level-journey-1-44b1d9d8c18d.json')).toBe('44b1d9d8c18d');
     const badSolid = JSON.parse(prebuiltJson(level));
     badSolid.level.solids[0] = null;
-    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(JSON.stringify(badSolid)))).source).toBe('built');
+    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(badSolid)), ok(JSON.stringify(badSolid)))).source).toBe('built');
     // a stalled download (no answer, or a body that never ends) falls back at the deadline
     const stall = async () => new Promise<never>(() => {});
     const t0 = Date.now();

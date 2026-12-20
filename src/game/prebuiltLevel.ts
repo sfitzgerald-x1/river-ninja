@@ -83,6 +83,8 @@ export function parsePrebuilt(text: string): Level {
   for (const c of L.checkpoints) if (!isNum(c.id) || !isVec(c.pos)) throw new Error('checkpoint shape');
   if (!L.spawns || !isVec(L.spawns.player) || !Array.isArray(L.spawns.enemies)) throw new Error('spawns');
   if (!isBox(L.bounds)) throw new Error('bounds');
+  const bd = L.backdrop as unknown as Record<string, unknown> | null;
+  if (!bd || typeof bd !== 'object' || typeof bd.paper !== 'string' || typeof bd.ink !== 'string' || !isVec(bd.sunDir)) throw new Error('backdrop');
   for (const sd of L.solids) if (!sd || !isNum(sd.id) || !isBox(sd.box)) throw new Error('solid shape');
   for (const z of L.zones) if (!z || !isBox(z.box)) throw new Error('zone shape');
   for (const e of L.spawns.enemies) if (!e || !isNum(e.id) || !isVec(e.pos)) throw new Error('spawn shape');
@@ -90,6 +92,24 @@ export function parsePrebuilt(text: string): Level {
   const got = countsOf(L);
   for (const k of COUNT_KEYS) if (got[k] !== f.counts[k]) throw new Error(`${k}: ${got[k]} ≠ ${String(f.counts[k])}`);
   return L;
+}
+
+/** The content hash the build put in the asset's name: `level-<id>-1-<first 12 hex of SHA-1>.json`. */
+export function assetHash(url: string): string | null {
+  return /-([0-9a-f]{12})\.json(?:$|[?#])/.exec(url)?.[1] ?? null;
+}
+
+/** Throws unless `text` hashes (SHA-1) to the hash in `url`'s name. No Web Crypto (an insecure origin) = no proof = throw,
+ *  so such a page builds the level as before. */
+export async function verifyAsset(url: string, text: string): Promise<void> {
+  const want = assetHash(url);
+  if (!want) throw new Error('no content hash in the asset name');
+  const subtle = (globalThis as { crypto?: Crypto }).crypto?.subtle;
+  if (!subtle) throw new Error('no Web Crypto to verify the asset');
+  const digest = new Uint8Array(await subtle.digest('SHA-1', new TextEncoder().encode(text)));
+  let hex = '';
+  for (let i = 0; i < 6; i++) hex += digest[i].toString(16).padStart(2, '0');
+  if (hex !== want) throw new Error(`content hash ${hex} ≠ ${want}`);
 }
 
 /** How long the prebuilt asset may take (request + body) before the game gives up on it and builds instead. */
@@ -126,6 +146,9 @@ export async function loadLevel(
         })(),
         late,
       ]);
+      // integrity: the file must be byte for byte what the build wrote (its name carries the content hash), so the
+      // level is exactly the one this code builds; then the structural check, belt and braces
+      await verifyAsset(url, text);
       return { level: parsePrebuilt(text), source: 'prebuilt' };
     } catch (e) {
       console.info(`[level] prebuilt ${url} not used (${e instanceof Error ? e.message : String(e)}); building it instead`);

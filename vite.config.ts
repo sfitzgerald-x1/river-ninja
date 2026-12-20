@@ -49,9 +49,13 @@ function shareCard(): Plugin {
 // with. The dev server and vitest get no assets (an empty map): they build in place as always. RN_NO_PREBUILT=1 skips it.
 function prebuiltLevels(): Plugin {
   const assets: { id: string; fileName: string; json: string }[] = [];
+  let debugBuild = false; // VITE_DEBUG=1 from the shell or a .env file, as the game reads it (debugGate.ts)
   return {
     name: 'river-ninja-prebuilt-levels',
     apply: 'build',
+    configResolved(config) {
+      debugBuild = config.env.VITE_DEBUG === '1';
+    },
     async config() {
       if (process.env.RN_NO_PREBUILT === '1') return;
       const { runnerImport } = await import('vite');
@@ -78,7 +82,7 @@ function prebuiltLevels(): Plugin {
       const map = JSON.stringify(Object.fromEntries(assets.map((a) => [a.id, `./${a.fileName}`])));
       const pick =
         // ?test is a debug parameter: only debug builds (VITE_DEBUG=1) honour it (debugGate.ts), so only they skip on it
-        `(function(){var q=new URLSearchParams(location.search);if(${process.env.VITE_DEBUG === '1' ? "q.has('test')||" : ''}q.has('nocache'))return;` +
+        `(function(){var q=new URLSearchParams(location.search);if(${debugBuild ? "q.has('test')||" : ''}q.has('nocache'))return;` +
         `var s=q.get('seed');if(s!==null&&Math.floor(Number(s))!==1)return;var m=${map};` +
         `var h=m[q.get('level')==='ascent'?'ascent':'journey'];if(!h)return;var l=document.createElement('link');` +
         `l.rel='preload';l.as='fetch';l.crossOrigin='anonymous';l.href=h;document.head.appendChild(l);})();`;
