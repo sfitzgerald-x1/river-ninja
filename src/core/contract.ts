@@ -1017,7 +1017,7 @@ export interface GameEvents {
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
   /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
    *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -1035,7 +1035,13 @@ export interface GameEvents {
      *  capped at `radius` (a clear ray carries exactly `radius`). Strictly between rays i and (i + 1) % N, draw the ring
      *  only where r <= min(reach[i], reach[(i + 1) % N]) (conservative at a pillar's edge). Any N >= 4 (96 recommended: 3.75°, so a 0.5 m pillar at 3 m shadows about 2 rays). Absent =
      *  unobstructed. (fireLine needs no field: the emitter clips `b` back to the first wall along a → b.) */
-    reach?: number[] };
+    reach?: number[];
+    /** meteor (the Dragon Empress's answer to a player camping on a raised top): the top's footprint at its surface height
+     *  (box.min.y = box.max.y = the top's surface). The mark covers it from `startTime`; the blast lands at
+     *  `startTime + duration` on that footprint up to 2 m above it, never on the floor. `a` = the top's centre at its surface. */
+    box?: Box3;
+    /** meteor: where the dragon dives from at the cast (above her), so VFX can draw it diving from `from` onto `a`. */
+    from?: Vec3 };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
     /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
