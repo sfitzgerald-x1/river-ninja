@@ -142,8 +142,9 @@ export class GateController {
         this.makeSolid(f, f.gate);
         continue;
       }
+      // the door-line rule runs while waiting AND while the leaves swing (stepping back on mid-swing is nudged too)
+      this.nudge(f, now);
       if (phase.kind === 'swing' && now < phase.until - 1e-9) continue; // leaves still swinging
-      if (phase.kind === 'wait') this.nudge(f, now);
       // a nudge already walked him off the line: the swing need not wait out the clearance hold (a body IN the doorway
       // or on a ward still stops it)
       const held = now - phase.since >= GATE_HOLD_S - 1e-9 || this.nudged.has(id);
@@ -195,7 +196,9 @@ export class GateController {
       this.playerInside(f) &&
       this.overlapsAny(b, boxes) &&
       !this.otherOnLine(pl, boxes) &&
-      (now - (this.phases.get(f.id)?.since ?? now) >= GATE_HOLD_S - 1e-9 ||
+      // once a nudge has fired, those other holds no longer stop the close, so they no longer stop the nudge either
+      (this.nudged.has(f.id) ||
+        now - (this.phases.get(f.id)?.since ?? now) >= GATE_HOLD_S - 1e-9 ||
         (!this.otherNear(pl, f.gate, GATE_CLEAR_M) && !(f.gate && this.cameraCrosses(f.gate))));
     if (!sole || !pl || !b) {
       if (state) this.nudges.delete(f.id);
@@ -429,13 +432,9 @@ export function nudgeAxis(
         const [ax, az] = AXES[i];
         const d = clearAlong(b, [box], ax, az);
         if (!(d > 0) || d >= bestD || !inside(d, ax, az)) continue;
-        // the whole leg (the box swept from here to the end point), not just its end, must touch no strip he isn't on
-        const swept = {
-          min: { x: Math.min(b.min.x, b.min.x + ax * d), y: b.min.y, z: Math.min(b.min.z, b.min.z + az * d) },
-          max: { x: Math.max(b.max.x, b.max.x + ax * d), y: b.max.y, z: Math.max(b.max.z, b.max.z + az * d) },
-        };
+        // the whole leg (the body swept from here to the end point), not just its end, must touch no strip he isn't on
         let entersNew = false;
-        for (const o of boxes) if (overlap(swept, o) && !overlap(b, o)) entersNew = true;
+        for (const o of boxes) if (!overlap(b, o) && sweepHits(b, ax * d, az * d, o)) entersNew = true;
         if (entersNew) continue;
         best = i;
         bestD = d;
@@ -449,12 +448,8 @@ export function nudgeAxis(
       const [ax, az] = AXES[i];
       const d = clearLine(b, boxes, ax, az);
       if (!(d > 0) || d >= bestD || !inside(d, ax, az)) continue;
-      const swept = {
-        min: { x: Math.min(b.min.x, b.min.x + ax * d), y: b.min.y, z: Math.min(b.min.z, b.min.z + az * d) },
-        max: { x: Math.max(b.max.x, b.max.x + ax * d), y: b.max.y, z: Math.max(b.max.z, b.max.z + az * d) },
-      };
       let entersNew = false;
-      for (const o of boxes) if (overlap(swept, o) && !overlap(b, o)) entersNew = true;
+      for (const o of boxes) if (!overlap(b, o) && sweepHits(b, ax * d, az * d, o)) entersNew = true;
       if (entersNew) continue;
       best = i;
       bestD = d;
@@ -480,3 +475,25 @@ export function clearLine(b: Box3, boxes: readonly Box3[], ax: number, az: numbe
 
 /** The axes a nudge may take, in `nudgeAxis` index order: +x, -x, +z, -z. */
 export const GATE_NUDGE_AXES = AXES;
+
+/** Does body `b`, translated by (dx, dz) over t ∈ [0, 1], ever overlap `box` (open intervals; y must overlap)? A
+ *  swept-AABB test: the box grown by the body's half extents against the body's centre moving along the segment. */
+export function sweepHits(b: Box3, dx: number, dz: number, box: Box3): boolean {
+  if (!(b.min.y < box.max.y && b.max.y > box.min.y)) return false;
+  const hx = (b.max.x - b.min.x) / 2;
+  const hz = (b.max.z - b.min.z) / 2;
+  const cx = (b.min.x + b.max.x) / 2;
+  const cz = (b.min.z + b.max.z) / 2;
+  let t0 = 0;
+  let t1 = 1;
+  const slab = (c: number, d: number, lo: number, hi: number): boolean => {
+    if (Math.abs(d) < 1e-12) return c > lo && c < hi;
+    let a = (lo - c) / d;
+    let z = (hi - c) / d;
+    if (a > z) [a, z] = [z, a];
+    t0 = Math.max(t0, a);
+    t1 = Math.min(t1, z);
+    return t0 < t1;
+  };
+  return slab(cx, dx, box.min.x - hx, box.max.x + hx) && slab(cz, dz, box.min.z - hz, box.max.z + hz);
+}
