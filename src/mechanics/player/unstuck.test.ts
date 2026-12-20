@@ -707,22 +707,19 @@ describe('review #408: the net never saves a death, never crosses a closed gate,
     const tos: { x: number; z: number }[] = [];
     r.sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') tos.push({ x: e.pos.x, z: e.pos.z }); });
     for (let k = 0; k < 600; k++) r.step(pushes4(k));
-    // no trail pose or fallback through it; the one pose beyond it allowed is the LAST RESORT, the checkpoint he last
-    // reached (the Lead, d22fb395 — ground he already earned; see (2a′))
-    const cp = (r.p as unknown as { respawnPoint: { x: number; z: number } }).respawnPoint;
-    for (const to of tos) expect(to.z > -0.27 || Math.hypot(to.x - cp.x, to.z - cp.z) < 0.05, `returned to (${to.x.toFixed(2)}, ${to.z.toFixed(2)}): on his side of the gate, or the checkpoint itself`).toBe(true);
+    // no trail pose, fallback or LAST RESORT through it (Sol, #408 round 2: the checkpoint beyond a shut gate is refused too)
+    for (const to of tos) expect(to.z, `returned to (${to.x.toFixed(2)}, ${to.z.toFixed(2)}): never through the gate`).toBeGreaterThan(-0.27);
   });
 
-  it('(2a′) the same gated pocket: never through its 14 m back or side walls (the captain, 016d446a) — with nothing in sight, THE LAST RESORT: the checkpoint pose itself (the Lead, d22fb395)', () => {
+  it('(2a′) the same gated pocket: never through its 14 m back or side walls (the captain, 016d446a), and the checkpoint BEYOND THE SHUT GATE is refused as a last resort too (Sol, #408 round 2) — with nothing valid he stays, no event', () => {
     const r = shutIn('gate');
-    const cp = { ...(r.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint };
     const tos: { x: number; y: number; z: number }[] = [];
     r.sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') tos.push({ ...e.pos }); });
-    for (let k = 0; k < 600 && tos.length === 0; k++) r.step(pushes4(k));
-    // inside the pocket nothing is ≥ 1.0 m away, every ring point is behind a wall: no ring point is taken (before
-    // 5818514b: one behind the back wall at z 2.0); the checkpoint he last reached is — ground he already earned
-    expect(tos.length, 'returned once').toBe(1);
-    expect(Math.hypot(tos[0].x - cp.x, tos[0].z - cp.z), `to the checkpoint pose (${cp.x.toFixed(2)}, ${cp.z.toFixed(2)}), got (${tos[0].x.toFixed(2)}, ${tos[0].z.toFixed(2)})`).toBeLessThan(0.05);
+    for (let k = 0; k < 600; k++) r.step(pushes4(k));
+    // inside the pocket nothing is ≥ 1.0 m away, every ring point is behind a wall, the checkpoint and the spawn are beyond
+    // the shut gate: no return at all (5818514b: a ring point behind the back wall; bb21677a: the checkpoint through the gate)
+    expect(tos.map((t) => `(${t.x.toFixed(2)}, ${t.z.toFixed(2)})`), 'no return through any wall or the gate').toEqual([]);
+    expect(Math.abs(r.p.pos.x) < 0.36 && r.p.pos.z > -0.27 && r.p.pos.z < 0.5, `still in the pocket (${r.p.pos.x.toFixed(2)}, ${r.p.pos.z.toFixed(2)})`).toBe(true);
   });
 
   it('the last resort has NO height cap: a closed box, no trail, the checkpoint on a block 3 m above him — used', () => {
