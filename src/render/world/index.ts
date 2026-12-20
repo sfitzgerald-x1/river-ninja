@@ -73,7 +73,7 @@ export class InkWorldRenderer implements WorldRenderer {
   ready: Promise<void> = Promise.resolve();
   private forestLoad?: AbortController;
 
-  init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>) {
+  init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number) {
     this.dispose();
     const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
     const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
@@ -219,7 +219,7 @@ export class InkWorldRenderer implements WorldRenderer {
       lamps.geometry.computeBoundingSphere();
       this.rubble.push(lamps);
       this.root.add(lamps);
-      this.mistBed=shrineFog(level,terrain,field,events);
+      this.mistBed=shrineFog(level,terrain,field,events,eventTime);
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {

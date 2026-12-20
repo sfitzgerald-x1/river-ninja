@@ -4,6 +4,8 @@ import { Heightfield } from '../../core/terrain';
 import { EventBus } from '../../core/events';
 import type { GameEvents } from '../../core/contract';
 import { shrineFog, shrineWeight } from './cemetery/fog';
+import { WispTells } from '../vfx/wispTells';
+import type { Batch } from '../vfx/ink';
 import { buildJourney } from '../../world/ascent/journey';
 import { cemetery, cemeteryPiece, cemeterySolids } from './cemetery';
 import { Brush } from './cemetery/brush';
@@ -97,10 +99,10 @@ describe('The Hollow Ronin — full-field memorials',()=>{
     const cut={kind:'cutWedge',ownerId:22,a,duration:.6} as const;
     const portal={actorId:22,from:a,to:b,phase:'vanish',duration:.3} as const;
     let level:ReturnType<typeof buildJourney>;
-    function replay(cleanup:(fn:()=>void)=>void) {
+    function replay(cleanup:(fn:()=>void)=>void,eventTime?:()=>number) {
       level??=buildJourney(1);
       const events=new EventBus<GameEvents>(), field=new T.Texture();
-      const fog=shrineFog(level,new Heightfield(level.terrain),field,events)!;
+      const fog=shrineFog(level,new Heightfield(level.terrain),field,events,eventTime)!;
       const {mesh}=fog;
       cleanup(()=>{fog.off();mesh.geometry.dispose();mesh.material.dispose();field.dispose();});
       function at(t:number) {
@@ -111,6 +113,44 @@ describe('The Hollow Ronin — full-field memorials',()=>{
       const radii=()=>mesh.material.uniforms.guards.value.slice(0,mesh.material.uniforms.count.value).map((g:T.Vector4)=>g.w);
       return {events,at,radii};
     }
+    const rise={kind:'wispRise',ownerId:20,tellId:3,a,startTime:10,duration:1.2,radius:1} as const;
+    for(const {label,tell,cancel,next,expected} of [
+      {label:'100 ms render gap after a cancelled charge',tell:charge,cancel:10.1,next:10.2,expected:7},
+      {label:'rise at its natural cap (11.34 s)',tell:rise,cancel:11.15,next:11.34-10/60,expected:1},
+      {label:'uncancelled rise',tell:rise,cancel:undefined,next:11.25,expected:1},
+    ]) it(`follows real WispTells stamps: ${label}`,({onTestFinished})=>{
+      let eventTime=10, stamps=0;
+      const {events,at}=replay(onTestFinished,()=>eventTime);
+      const vfx=new WispTells();
+      const batch={add(){stamps++;}} as unknown as Batch;
+      events.on('groundTell',e=>vfx.start(e,eventTime));
+      events.on('groundTellCancel',e=>vfx.cancel(e.ownerId,e.tellId,eventTime));
+      events.emit('groundTell',tell);
+      expect(at(10.09)).toBe(expected);
+      vfx.draw(10.09,batch);
+      if(cancel!==undefined) {
+        eventTime=cancel;
+        events.emit('groundTellCancel',{ownerId:tell.ownerId,tellId:tell.tellId});
+      }
+      let lastStamp=-1,lastGuard=-1;
+      for(let frame=0;frame<24;frame++) {
+        const t=next+frame/60;
+        const count=at(t);
+        stamps=0;
+        vfx.draw(t,batch);
+        if(tell===rise && cancel!==undefined && frame===10) {
+          expect(t).toBe(11.34);
+          expect(stamps).toBe(45);
+        }
+        if(stamps) {
+          lastStamp=frame;
+          expect(count,`${stamps} stamps at ${t}`).toBe(expected);
+        }
+        if(count) lastGuard=frame;
+      }
+      expect(lastStamp).toBeGreaterThan(0);
+      expect(lastGuard-lastStamp).toBeLessThanOrEqual(1);
+    },30000);
     it('releases the whole cancelled charge after the 250 ms wisp fade, not sibling tells',({onTestFinished})=>{
       const {events,at,radii}=replay(onTestFinished);
       events.emit('groundTell',charge);
@@ -119,13 +159,12 @@ describe('The Hollow Ronin — full-field memorials',()=>{
       expect(at(10.1)).toBe(9);
       const full=radii();
       events.emit('groundTellCancel',{ownerId:20,tellId:3});
-      // The cancel may have landed on the last sim step before the next render.
-      // Keep the entire lane clear through 250 ms from that frame, not 10.1.
+      // Without a step clock both renderers fall back to the previous frame (10.1).
       expect(at(10.116)).toBe(9);
       events.emit('groundTellCancel',{ownerId:20,tellId:3}); // cannot restart the fade
-      expect(at(10.365)).toBe(9);
+      expect(at(10.349)).toBe(9);
       expect(radii()).toEqual(full);
-      expect(at(10.116+.25)).toBe(2);
+      expect(at(10.351)).toBe(2);
     },30000);
     it('caps a late rise cancellation at the natural end of its fade',({onTestFinished})=>{
       const {events,at}=replay(onTestFinished);

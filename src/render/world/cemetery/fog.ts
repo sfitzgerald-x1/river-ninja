@@ -3,6 +3,7 @@ import type { CharacterView, GameEvents, Level } from '../../../core/contract';
 import type { EventBus } from '../../../core/events';
 import { Rng, type Vec3 } from '../../../core/math';
 import type { Heightfield } from '../../../core/terrain';
+import { WISP_DROP, WISP_OUT } from '../../vfx/wispTells';
 
 // The last stair descends at z=478. The cemetery ends at 522; keep the
 // pass behind the shrine, and survey views from above, completely clear.
@@ -48,7 +49,7 @@ function banks(terrain:Heightfield, court:Level['forts'][number]) {
 }
 
 const slots=48;
-export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, events?:EventBus<GameEvents>) {
+export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, events?:EventBus<GameEvents>, eventTime?:()=>number) {
   const boss=level.spawns.enemies.find(e=>e.boss==='hollowRonin');
   const court=boss && level.forts.find(f=>f.bossSpawnId===boss.id);
   if(!court || !level.solids.some(s=>s.tag==='haka' && s.leg===3)) return;
@@ -68,53 +69,51 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
   // can disappear against pale mist. Keep the original paving beneath them
   // through their fade-out. No allocations on the frame path.
   const marks=Array.from({length:slots},()=>({
-    x:0,y:0,z:0,r:0,end:-Infinity,owner:0,portal:false,id:undefined as number|undefined,
-    drop:'none' as 'none'|'pending'|'fading',naturalEnd:Infinity,
+    x:0,y:0,z:0,r:0,born:0,life:-Infinity,owner:0,portal:false,id:undefined as number|undefined,
   }));
   let clock=0, overflow=-Infinity;
   const returnTime=.6, point=new T.Vector3();
-  // WispTells drops cancelled marks over 250 ms, capped by their normal 140 ms tail.
-  const wispDrop=.25, wispOut=.14;
   function reset() {
-    for(const m of marks) {m.end=-Infinity; m.drop='none';}
+    for(const m of marks) m.life=-Infinity;
     overflow=-Infinity;
   }
-  function reserve(p:Vec3,r:number,end:number,owner:number,portal:boolean,id?:number,naturalEnd=Infinity) {
-    end+=returnTime;
-    for(const m of marks) if(m.end<=clock) {
-      m.x=p.x; m.y=p.y; m.z=p.z; m.r=r; m.end=end;
-      m.owner=owner; m.portal=portal; m.id=id; m.naturalEnd=naturalEnd;
-      m.drop='none';
+  // Match WispTells' inclusive, relative-age comparison even at a fractional
+  // last tick. Reassociating as time < born + life can lose a live stamp.
+  function reserve(p:Vec3,r:number,born:number,life:number,owner:number,portal:boolean,id?:number) {
+    for(const m of marks) if(clock-m.born>m.life) {
+      m.x=p.x; m.y=p.y; m.z=p.z; m.r=r; m.born=born; m.life=life;
+      m.owner=owner; m.portal=portal; m.id=id;
       return;
     }
-    overflow=Math.max(overflow,end);
+    overflow=Math.max(overflow,born+life);
   }
   const off=events && [
     events.on('groundTell',e=>{
       if(e.kind!=='wispRise' && e.kind!=='wispStrike' && e.kind!=='cutWedge') return;
-      const end=(e.startTime??clock)+e.duration+.3;
       if(e.kind==='cutWedge') {
-        reserve(e.a,(e.radius??1.5)+.25,end,e.ownerId,true,e.portalId??0);
+        reserve(e.a,(e.radius??1.5)+.25,e.startTime??clock,e.duration+.3+returnTime,e.ownerId,true,e.portalId??0);
         return;
       }
-      const naturalEnd=e.startTime===undefined ? Infinity : e.startTime+Math.max(.1,e.duration)+wispOut;
-      reserve(e.b??e.a,(e.radius??1.5)+.25,end,e.ownerId,false,e.tellId,naturalEnd);
+      const born=e.startTime??eventTime?.()??clock, life=Math.max(.1,e.duration)+WISP_OUT;
+      reserve(e.b??e.a,(e.radius??1.5)+.25,born,life,e.ownerId,false,e.tellId);
       if(e.kind==='wispStrike' && e.b) {
         const a=e.a,b=e.b, steps=Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/1.5);
         const r=Math.hypot(.75,e.halfWidth??.35)+.2;
-        for(let i=0;i<steps;i++) reserve(point.lerpVectors(a,b,i/steps),r,end,e.ownerId,false,e.tellId,naturalEnd);
+        for(let i=0;i<steps;i++) reserve(point.lerpVectors(a,b,i/steps),r,born,life,e.ownerId,false,e.tellId);
       }
     }),
     events.on('groundTellCancel',e=>{
-      for(const m of marks) if(!m.portal && m.owner===e.ownerId && m.id===e.tellId && m.drop==='none' && m.end>clock)
-        m.drop='pending';
+      // Stamp the cancelling step, not the next render (which can be many steps later).
+      const now=eventTime?.()??clock;
+      for(const m of marks) if(!m.portal && m.owner===e.ownerId && m.id===e.tellId)
+        m.life=Math.min(m.life,Math.max(0,now-m.born)+WISP_DROP);
     }),
     events.on('teleport',e=>{
-      if(shrineWeight(e.to)>0) reserve(e.to,1.45,clock+e.duration+.4,e.actorId,true,e.portalId??0);
+      if(shrineWeight(e.to)>0) reserve(e.to,1.45,clock,e.duration+.4+returnTime,e.actorId,true,e.portalId??0);
     }),
     events.on('teleportCancelled',e=>{
       // CutMarks clears the destination and wedge immediately, including a feint's fake.
-      for(const m of marks) if(m.portal && m.owner===e.actorId && m.id===(e.portalId??0)) m.end=-Infinity;
+      for(const m of marks) if(m.portal && m.owner===e.actorId && m.id===(e.portalId??0)) m.life=-Infinity;
     }),
     events.on('playerRespawn',reset), events.on('runStart',reset), events.on('runEnd',reset),
   ];
@@ -218,12 +217,6 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
     const u=material.uniforms;
     if(time<clock) reset();
     clock=time;
-    // The bus has no step timestamp. Start at the first render after cancellation
-    // (even off camera), never the previous render: err late by at most one frame.
-    for(const m of marks) if(m.drop==='pending') {
-      m.drop='fading';
-      m.end=Math.min(time+wispDrop,m.naturalEnd);
-    }
     u.weight.value=shrineWeight(eye);
     u.time.value=time;
     mesh.visible=u.weight.value>0 && time>overflow;
@@ -242,11 +235,13 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
       if(n===slots) {mesh.visible=false;return;}
       guards[n++].set(x,y,z,1.25);
     }
-    for(const m of marks) if(m.end>time) {
+    for(const m of marks) {
+      const age=time-m.born;
+      if(age>m.life) continue;
       if(n===slots) {mesh.visible=false;return;}
-      // Only completed casts get a soft return. A cancelled warning needs its
-      // full footprint until the last visible frame, then no cutout at all.
-      const r=m.drop==='fading' ? m.r : T.MathUtils.lerp(-10,m.r,T.MathUtils.smootherstep(m.end-time,0,returnTime));
+      // Wisps keep the full footprint through their last stamp. Only portal
+      // effects have a separate soft return after the warning.
+      const r=m.portal ? T.MathUtils.lerp(-10,m.r,T.MathUtils.smootherstep(m.life-age,0,returnTime)) : m.r;
       guards[n++].set(m.x-eye.x,m.y-eye.y,m.z-eye.z,r);
     }
     u.count.value=n;
