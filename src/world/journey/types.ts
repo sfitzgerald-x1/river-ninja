@@ -52,6 +52,11 @@ export interface LegStructures {
   zones: Omit<Zone, 'id' | 'leg'>[];
   decor: Omit<Decor, 'id' | 'leg'>[];
   squads: SquadSpec[];
+  /** squads OMITTED on this seed (a placement with no place under the rules) — RESERVED, not spawned: `apply.ts` skips their
+   *  group number and their members' id slots at `at` (their position in `squads`' order, before the squad now there), so
+   *  every surviving enemy keeps the id and group it has when nothing is omitted (Sol's review of #428: a save's kill ids and
+   *  its heart-pip credit stay on the right enemies) */
+  omittedSquads?: { at: number; size: number; key: string }[];
   checkpoints: Omit<Checkpoint, 'id' | 'leg'>[];
   paths: Omit<LevelPath, 'leg'>[];
   sections: NonNullable<Level['sections']>;
