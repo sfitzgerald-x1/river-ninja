@@ -9,6 +9,7 @@
 //   Performance panel for the flame chart) and prints GC pauses and the hottest functions inside frames over 33 ms.
 //   Tracing costs time: use the untraced run's numbers, the traced run for attribution.
 // --unlimited lifts vsync / the 60 Hz frame cap (frame time = real work, not the display interval).
+import { benchUrl } from './benchUrl.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
@@ -27,12 +28,8 @@ const flag = (name) => {
   args.splice(i, 1);
   return true;
 };
-// the level the page plays (and every artifact is labelled with): the game's two levels, the journey by default
-const level = opt('--level', 'journey');
-if (level !== 'journey' && level !== 'ascent') {
-  console.error(`bench: --level must be journey or ascent (got "${level}")`);
-  process.exit(2);
-}
+// --level journey|ascent (default: what --query says, else the journey); see benchUrl below for the label
+const levelFlag = opt('--level', null);
 const speed = opt('--speed', '9');
 const out = resolve(opt('--out', join(process.env.TMPDIR || '/tmp', 'rn-perf')));
 const shotAt = Number(opt('--shot-at', '25')); // seconds of play before the overlay screenshot
@@ -43,6 +40,15 @@ const trace = flag('--trace');
 const heap = flag('--heap'); // V8 sampling heap profile over the run: who allocates (GC churn), incl. collected objects
 const unlimited = flag('--unlimited');
 const base = process.env.PERF_BASE || 'http://127.0.0.1:5189/';
+// the page URL and the level it REALLY plays (from the merged query): every artifact is labelled with that level
+let page0;
+try {
+  page0 = benchUrl({ base, speed, level: levelFlag, foliage, extra });
+} catch (e) {
+  console.error(`bench: ${e.message}`);
+  process.exit(2);
+}
+const level = page0.level;
 mkdirSync(out, { recursive: true });
 
 const launchArgs = ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-precise-memory-info', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'];
@@ -61,7 +67,7 @@ for (let run = 1; run <= runs; run++) {
   let closing = false;
   browser.on('disconnected', () => closing || console.error('bench: the browser disconnected'));
   page.on('console', (m) => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && errors.push(m.text()));
-  const url = new URL(`pages/perf.html?run=1&speed=${speed}${level === 'ascent' ? '&level=ascent' : ''}${foliage ? '&foliage=' + foliage : ''}${extra ? '&' + extra : ''}`, base).href;
+  const url = page0.url;
   if (trace)
     await browser.startTracing(page, {
       path: join(out, `trace-${level}.json`),
