@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, GameEvents, Level } from './contract';
-import { GATE_HOLD_S, GATE_NUDGE_HOLD_S, GATE_NUDGE_PROGRESS_S, GateController, clearAlong, clearLine } from './gates';
+import { GATE_HOLD_S, GATE_NUDGE_AXES, GATE_NUDGE_HOLD_S, GATE_NUDGE_PROGRESS_S, GATE_NUDGE_SPEED, GateController, clearAlong, clearLine, nudgeAxis } from './gates';
 import { box3 } from './math';
 import { Sim } from './sim';
 import { makeTestLevel } from './testLevel';
@@ -224,5 +224,37 @@ describe('door-line nudge (GateController, swing)', () => {
     sim.time += 5;
     gates.step();
     expect(nudges.at(-1)!.dir).toEqual({ x: 0, y: 0, z: 1 }); // progress time is capped too: the axis survives
+  });
+
+  it('review r2: a corner leg may not cross a strip he is not on (the swept leg, not just its end)', () => {
+    const level = levelWithGate();
+    const f = level.forts[0];
+    const a = box3(0, 0, 160, 1, 6, 161); // he is on this one
+    const thin = box3(1.5, 0, 160, 1.6, 6, 161); // a thin strip just past it along +x
+    const b = box3(0.4, 0, 160.2, 1.0, 1.8, 160.8);
+    const out = { d: 0 };
+    const i = nudgeAxis(f, b, [a, thin], 0, out);
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(GATE_NUDGE_AXES[i]).not.toEqual([1, 0]); // +x would sweep through the thin strip
+  });
+
+  it('review r2: with a motor following each nudge at GATE_NUDGE_SPEED, a corner never oscillates: he leaves the line or the nudges stop', () => {
+    // a corner of two strips (west and north), the Ronin-court shape
+    const west = box3(-10, 0, 150.5, -9, 6, 170);
+    const north = box3(-10, 0, 169, 10, 6, 170);
+    const { sim, fortId, nudges, run } = setup([west, north]);
+    const pl = body(1, 'player', box3(-9.7, 0, 169.2, -9.1, 1.8, 169.8));
+    sim.add(pl);
+    sim.events.on('gateNudge', (e) => {
+      const step = GATE_NUDGE_SPEED / 60;
+      pl.box = box3(pl.box.min.x + e.dir.x * step, 0, pl.box.min.z + e.dir.z * step, pl.box.max.x + e.dir.x * step, 1.8, pl.box.max.z + e.dir.z * step);
+    });
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(GATE_NUDGE_HOLD_S + 3);
+    const onLine = [west, north].some((w) => pl.box.min.x < w.max.x && pl.box.max.x > w.min.x && pl.box.min.z < w.max.z && pl.box.max.z > w.min.z);
+    expect(onLine).toBe(false);
+    const count = nudges.length;
+    run(1);
+    expect(nudges.length).toBe(count); // off the line: no more nudges
   });
 });

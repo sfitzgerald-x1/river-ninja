@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Fort } from '../core/contract';
+import { BODY_SIZE, type Fort } from '../core/contract';
 import { GATE_NUDGE_AXES, gateLineBoxes, nudgeAxis } from '../core/gates';
 import { box3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
@@ -12,8 +12,8 @@ import { buildJourney } from '../world';
 // wall-top ward strip the axis may carry him off the wall's inner edge to the floor: that is fine. The real-motor
 // proof (carried clear in time, at a 0.25 m sample) is the movement coder's.
 
-const R = 0.3; // player body half-width (m)
-const H = 1.8;
+const R = BODY_SIZE.player.radius; // the player's real body (m)
+const H = BODY_SIZE.player.height;
 const STEP = 0.25;
 
 interface Miss {

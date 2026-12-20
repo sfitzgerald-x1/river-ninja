@@ -197,25 +197,26 @@ export class GateController {
     if (state.held < GATE_NUDGE_HOLD_S - 1e-9) return;
     const cx = (b.min.x + b.max.x) / 2;
     const cz = (b.min.z + b.max.z) / 2;
-    // progress on the current axis, timed with the same per-step cap (a sim.time jump never discards an axis)
+    // progress: NET displacement over each GATE_NUDGE_PROGRESS_S window (timed with the same per-step cap, so a
+    // sim.time jump never ends a window early), kept across axis switches, so two axes that undo each other (a corner
+    // where +x and -x alternate) are caught: a window with under GATE_NUDGE_MIN_PROGRESS of net travel masks the axis
+    // in use at its end, and the next window masks the next
     if (state.axis >= 0) {
       state.since += dt;
       if (state.since >= GATE_NUDGE_PROGRESS_S - 1e-9) {
-        const [ax, az] = AXES[state.axis];
-        if ((cx - state.x) * ax + (cz - state.z) * az < GATE_NUDGE_MIN_PROGRESS) state.failed |= 1 << state.axis;
+        if (Math.hypot(cx - state.x, cz - state.z) < GATE_NUDGE_MIN_PROGRESS) state.failed |= 1 << state.axis;
         state.since = 0;
         state.x = cx;
         state.z = cz;
       }
-    }
-    // re-pick every step: what he overlaps changes as he moves
-    const axis = nudgeAxis(f, b, boxes, state.failed, this.pick, this.isFree);
-    if (axis !== state.axis) {
-      state.axis = axis;
+    } else {
       state.since = 0;
       state.x = cx;
       state.z = cz;
     }
+    // re-pick every step: what he overlaps changes as he moves
+    const axis = nudgeAxis(f, b, boxes, state.failed, this.pick, this.isFree);
+    state.axis = axis;
     if (axis < 0) return; // no clear inward axis left: a named limit, never a push into a wall
     const [ax, az] = AXES[axis];
     this.sim.events.emit('gateNudge', { fortId: f.id, actorId: pl.id, dir: { x: ax, y: 0, z: az }, minClear: this.pick.d });
@@ -410,9 +411,13 @@ export function nudgeAxis(
         const [ax, az] = AXES[i];
         const d = clearAlong(b, [box], ax, az);
         if (!(d > 0) || d >= bestD || !inside(d, ax, az)) continue;
-        const moved = { min: { x: b.min.x + ax * d, y: b.min.y, z: b.min.z + az * d }, max: { x: b.max.x + ax * d, y: b.max.y, z: b.max.z + az * d } };
+        // the whole leg (the box swept from here to the end point), not just its end, must touch no strip he isn't on
+        const swept = {
+          min: { x: Math.min(b.min.x, b.min.x + ax * d), y: b.min.y, z: Math.min(b.min.z, b.min.z + az * d) },
+          max: { x: Math.max(b.max.x, b.max.x + ax * d), y: b.max.y, z: Math.max(b.max.z, b.max.z + az * d) },
+        };
         let entersNew = false;
-        for (const o of boxes) if (overlap(moved, o) && !overlap(b, o)) entersNew = true;
+        for (const o of boxes) if (overlap(swept, o) && !overlap(b, o)) entersNew = true;
         if (entersNew) continue;
         best = i;
         bestD = d;
