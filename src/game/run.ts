@@ -245,7 +245,7 @@ export class RunTracker {
   }
 
   view(): RunView {
-    const v: RunView = { state: this.state, time: this.time, kills: this.kills, bosses: this.bosses, deaths: this.deaths };
+    const v: RunView = { state: this.state, time: this.time, kills: this.kills, uniqueKills: this.counted.size, bosses: this.bosses, deaths: this.deaths };
     if (this.result) {
       v.result = this.result;
       v.rank = null; // no stored leaderboard (descoped)
