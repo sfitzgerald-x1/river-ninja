@@ -89,6 +89,8 @@ const ecol = { phantom: '#f5f5f5', archer: '#1565c0', heavy: '#e65100', blade: '
 const eltr = { phantom: 'P', archer: 'A', heavy: 'H', blade: 'B', shogun: 'S' };
 for (const e of d.enemies) {
   if (e.z < Z0) continue;
+  // (an overlay may hide existing spawns it re-posts: drawn at their new post instead)
+  if ((over?.hideEnemies ?? []).includes(e.id)) continue;
   const c = ecol[e.cls] ?? '#9c27b0';
   svg.push(`<circle cx="${px(e.x)}" cy="${pz(e.z)}" r="5" fill="${c}" stroke="#000" stroke-width="1.3"/><text x="${px(e.x)}" y="${pz(e.z) + 3.2}" font-size="8" text-anchor="middle" font-weight="bold" fill="${e.cls === 'phantom' ? '#000' : '#fff'}">${eltr[e.cls] ?? '?'}</text>`);
 }

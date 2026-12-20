@@ -1,6 +1,8 @@
-# Leg 4: the Shogun's fortress and the upper valley — LAYOUT STUDY r3: VARIANT B (the user's choice; nothing built until the user approves the enemy placements)
+# Leg 4: the Shogun's fortress and the upper valley — LAYOUT STUDY r3.1: VARIANT B (the user's choice; nothing built until the user approves the enemy placements)
 
-**r3** (the Mechanics Lead's brief after the user chose B: *"Make sure that all paths have enemies that make traversing them
+**r3.1** (the lead's rulings on r3, and the map and totals reconciled with the enemies coder's pinned garrison: three
+watchtowers, the village watchtower archer re-posted to T2, W0's archer dropped, the shrine's 15 m no-draw rule, one enemy
+count; the ground north of z 890 is a draw-only far ridge). **r3** (the Mechanics Lead's brief after the user chose B: *"Make sure that all paths have enemies that make traversing them
 difficult. We could add archers to on towers infront of the fortress"*). B is now the plan; r2's Variant A follows as an
 appendix. Everything r2 settled carries over: the hall's seal rule and slack table, the Temple walk shrine's second zone
 before his door, every stair wall to wall, replay = the walk back (road enemies never reset), pursuers stop at the gate
@@ -9,7 +11,7 @@ line, and the forest's snow road running the loop (**the user decided: yes**; th
 Journey structures (layout), with the terrain coder's curtain facts and landing, the world coder's kit and water-gate rules,
 and the enemies coder's B garrison pinned to these boxes (the lead's rulings applied).
 
-![Variant B r3](../../../study/fortress-B.png)
+![Variant B r3.1](../../../study/fortress-B.png)
 
 ## B1. The proposal in one paragraph
 
@@ -21,7 +23,7 @@ ward (the lake, the island, the pagoda, 68), **W3** the west terrace (73), **W4*
 obvious steps are shut (W1's inner gate barred, the garden's grand stair collapsed) and the real way is found (the postern
 behind the barracks, the west stair S3, stair S4 to inner gate 2). The river valley inside the curtain is the **east ward**,
 optional and off every route. **Two parkour entries**, neither a free skip: the **slot gorge** (as it is) and a **kick
-pair K2** up the west terrace wall from the garden. **Two watchtowers** stand **in front of** the curtain with archers on
+pair K2** up the west terrace wall from the garden. **Three watchtowers** stand **in front of** the curtain with archers on
 them, each climbable from outside, with cover on the road between their fields. His hall, its doors and seal, its position
 and his fight are untouched.
 
@@ -34,7 +36,7 @@ and his fight are untouched.
 - **The sanmon stays at z 718 as W0's INNER gate** (opening ≈ 6 m), into W1.
 - **L2's squad is W0's garrison** (group 264, ids kept): its **heavy re-posted into the gate's mouth** (26, 64, 692) — the
   gate's heavy, ≥ 5 m of floor behind him — its phantom and blade on the landing (24, 65, 700); a new blade at the top of
-  flight 2 (26, 68, 713). (The enemies coder's archer on W0's east wall, (38, 69, 701), is **pending your ruling**.)
+  flight 2 (26, 68, 713). **No archer on W0's walls** (ruled).
 - **The side yards** (both optional dead ends, entered only by W0's side gates): **W0w, the stable yard** (x −40…14,
   z 682…718; stables x −20…−8, z 700…712; 2 seated blades — a stealth room) and **W0e, the water yard** (x 38…62, z 682…718;
   2 blades). They exist because W0's side walls must stand somewhere; their walls are inner walls.
@@ -49,8 +51,8 @@ and his fight are untouched.
   0.5–1.4 m); the river stays one river record passing through. Checks: closure from both sides, `bodySurvey` along both
   banks.
 - **The east ward:** x 62…112, z 682…800, floor 61–69, the river through it with **the fall at (76, 68.5, 704)**; **its head
-  is rock at z 800** (the terrain coder: the river springs from the fall; behind the head the valley carries north to
-  z 1,050 behind a ridge at 960–1,000). Contents: a mill (x 84…92, z 712…722), a granary (x 94…104, z 740…750), a footbridge
+  is rock at z 800** (the terrain coder: the river springs from the fall); beyond the level's edge (z 890) a **far ridge,
+  drawn only and unreachable**, closes the view; **nothing of the fortress stands north of z 890**. Contents: a mill (x 84…92, z 712…722), a granary (x 94…104, z 740…750), a footbridge
   at z 730, **a camp by the river** (3 blades seated round a fire by the mill, ≈ (88, 726)), **a heavy inside its door**
   (66, 730), **an archer on the water gate's tower facing in** (80, 683). **Entered only by a postern at W1's east end**
   (x 62, z 728…732; W1's floor extends to x 62 there). Optional, off every route; why go in: kills toward the third heart pip.
@@ -68,36 +70,41 @@ and his fight are untouched.
 | A miss | the gorge as today (its pit and way back unchanged) | a drop back onto the garden floor (≤ 5 m, no hazard); the pair is open at both ends (3 m wide, > a body), so never a trap |
 | The motor | unchanged | kicks: `kickMinHeight` 1.5 m, `kickWindow` 0.45 s; **the 3 m spacing and the 5 m height are to be proven by the movement coder's kick rows** before it is built (a kick pair is the one deliberate exception to "no chimney": open at both ends, its bottom the garden floor) |
 
-## B5. The watchtowers in front of the fortress (brief d; your ruling: two)
+## B5. The watchtowers in front of the fortress (brief d; r3.1: three, the enemies coder's version)
 
-- **T1 (4, 674)** and **T2 (52, 672)**, free-standing, 3.5 × 3.5 m, platform 70 (≈ 6.5 m over the road), parapet 71, on the
-  terrain coder's flat ground (x −30…10 and x 40…62, level within 3 m of each). Each holds one archer (T2's is the village's
-  existing watchtower archer, **re-posted**: on its old tower (53, 653) it would make three archers reach one spot).
-- **Their 30 m draw ranges** (shaded) cover the road's last ≈ 30 m before G0; T1–T2 are 48 m apart, so **no spot is within
-  reach of more than two archers**.
-- **Ways up from outside, so each archer can be killed in melee:** a **kick pair under its own parapet** (T1: its south face
-  + a timber screen 3 m south; T2: its east face + a screen 3 m east — not its west face, which would stand 0.95 m from the
-  teahouse). **Honest note:** any roof at 68 reaches a parapet of 71 from up to 38 m (Phase's lip 5.24 at 20–38 m), so
-  **house A's roof (6.3 m from T1) and the teahouse's roof (4 m from T2) are also ways up**, and they lie in the towers'
-  fields. Hiding every way up from its archer is not possible with roofs that near; the kick pairs are the ones under the
-  parapet.
-- **Lip slack to the protected tops** (curtain and gatehouse, top 80; rule + 1.5):
+- **T1 (4, 674)**, **T2 (52, 672)** and **T3 (96, 672)**, free-standing, 3.5 × 3.5 m, platform 70 (≈ 6.5 m over the road),
+  parapet 71, on the terrain coder's flat ground (level within 3 m of each). **T1 and T3 hold new archers; T2 holds the
+  village's existing watchtower archer, re-posted (id 2209, group unchanged)**: left on its old tower (53, 653) it would let
+  three archers reach the ground near (70, 665). Its old tower stays as scenery, unmanned.
+- **Their 30 m draw fields** (shaded): T1 and T2 cover the road's last ≈ 30 m before G0; T1–T2 are 48 m apart and T2–T3
+  44 m, so **no spot is within reach of more than two archers**. **T3's field holds no route**: the road and G0 are ≥ 66 m
+  west of it, and its archer's eye (71.6) cannot see over the curtain (80) into the east ward; it covers the east bank and
+  the water gate, pressure on a player who strays east.
+- **Ways up from outside, so each archer can be killed in melee: a kick pair under its own platform**, the way out of its
+  archer's line (T1: its south face + a timber screen 3 m south; T2: its east face + a screen 3 m east; T3: its west face +
+  a screen 3 m west). **Two roofs are second ways up (ruled: they may stay)**: house A's roof for T1, the teahouse's for
+  T2. Each roof is a standing place; its slacks (lip rule + 1.5):
 
-| Tower top | to the curtain's top | to G0's top |
+| Roof (top) | to its tower's platform 70 / parapet 71 | to the curtain's top 80 | to G0's top 80 |
+|---|---|---|---|
+| House A (68.0; x 12.2…19.8, z 668.1…675.9) | T1 at 6.45 m: lip 6.70 → reaches 74.7: **a way up (intended)** | 3.1 m: lip 6.70 → **+ 3.80** | 2.46 m: lip 6.70 → **+ 3.80** |
+| The teahouse (67.6; x 37.7…46.3, z 663.1…674.9) | T2 at 3.95 m: lip 6.70 → reaches 74.3: **a way up (intended)** | 4.1 m: lip 6.70 → **+ 4.20** | 7.98 m: lip 6.70 → **+ 4.20** |
+
+- **Lip slack of the towers' own tops** to the protected tops (rule + 1.5):
+
+| Tower top | to the curtain's top (80) | to G0's top (80) |
 |---|---|---|
 | T1 parapet 71 / platform 70 | 3.25 m: lip 6.70 → **+ 2.30 / + 3.30** | 16.3 m: lip 6.57 → **+ 2.43 / + 3.43** |
-| T2 parapet 71 / platform 70 | 5.25 m (and 3.7 m to the curtain tower at x 46): **+ 2.30 / + 3.30** | 20.3 m: lip 5.24 → **+ 3.76 / + 4.76** |
+| T2 parapet 71 / platform 70 | 5.25 m (3.7 m to the curtain tower at x 46): **+ 2.30 / + 3.30** | 20.3 m: lip 5.24 → **+ 3.76 / + 4.76** |
+| T3 parapet 71 / platform 70 | 5.25 m (2.75 m to the curtain tower at x 96): **+ 2.30 / + 3.30** | ≥ 66 m: out of reach |
 | The bell tower's roof (existing, 71.6) | 23 m: lip 5.24 → **+ 3.16** (why the curtain's top is 80) | — |
 
-- **Cover on the road between their fields** (≥ 1.6 m tall, 1.5–2 m wide, ≤ 12 m apart along the road): **C1 (20, 660)**,
-  house A's north wall, **C2 (31, 668)**, **C3 (32.4, 676.5)** (1.5 m off G0's east tower and the curtain), and the low
-  wall (z 660, x −10…6). Each top ≈ 64.6: **+ 8.7** to the curtain's and G0's tops. (C1 sits ≥ 20 m from T1 so it is no
-  step onto T1's parapet; cover that is a step onto a house roof is harmless.)
-- **None can shoot a parkour line, a landing within 8 m, or a shrine:** the gorge and K2 are ≥ 70 m inside the curtain.
-  **One open item: T1 and the Village shrine** — T1 is 31.6 m from the shrine's centre, beyond its 30 m draw, but only
-  16.6 m from the edge of the shrine's 15 m clear circle, and no spot on the approach that still covers the road is ≥ 45 m
-  from it. The enemies coder proposes **a shot rule for every archer: never draw at a target inside a shrine's 15 m** (the
-  archer coder's code). **Yours to rule.**
+- **Cover on the road between their fields** (≥ 1.6 m tall, 1.5–2 m wide, ≤ 12 m apart): C1 (20, 660), house A's north
+  wall, C2 (31, 668), C3 (32.4, 676.5) and the low wall (z 660, x −10…6); each top ≈ 64.6: **+ 8.7** to the curtain's and
+  G0's tops; none is a step onto a tower.
+- **No archer can shoot a parkour line, a landing within 8 m, or a shrine:** the gorge and K2 are ≥ 70 m inside the curtain;
+  **the Village shrine's 15 m clear ground is a NO-DRAW zone for every archer (ruled: a rule, not a move; the archer coder's
+  code, landing with the garrisons)**: T1's field is drawn with that circle cut out.
 
 ## B6. "All paths have enemies" (brief e)
 
@@ -105,9 +112,9 @@ Every way in passes G0, so every route meets **A0 → W0 → F1** first.
 
 | Route (village → his door) | In order, what the player fights or evades | Groups | Enemies |
 |---|---|---|---|
-| **Main way** | A0 (the approach: T1, T2, 3 blades at the cover) → W0 (gate heavy, landing pair, flight-2 blade) → F1 (W1: heavy, 2 blades, the gorge-stair blade, 2 rampart archers) → F3 (W2: island blade, stair-foot blade, phantom) → F4 (W3: 4 blades) → F5 (W4: heavy, 2 blades, 2 archers) → his door | 6 | 5 + 4 + 6 + 3 + 4 + 5 = **27** |
-| **Gorge entry** | A0 → W0 → F1 (incl. the stair-foot blade) → the chain → F6 (3 blades beyond 8 m) → F5 → his door | 5 | 5 + 4 + 6 + 3 + 5 = **23** |
-| **Kick-pair entry** | A0 → W0 → F1 → F3 (at its foot) → K2 → F4 (at its top) → F5 → his door | 6 | **27** |
+| **Main way** | A0 (the approach: T1, T2 (T3 off to the east), 3 blades at the cover) → W0 (gate heavy, landing pair, flight-2 blade) → F1 (W1: heavy, 2 blades, the gorge-stair blade, 2 rampart archers) → F3 (W2: island blade, stair-foot blade, phantom) → F4 (W3: 4 blades) → F5 (W4: heavy, 2 blades, 2 archers) → his door | 6 | 6 + 4 + 6 + 3 + 4 + 5 = **28** |
+| **Gorge entry** | A0 → W0 → F1 (incl. the stair-foot blade) → the chain → F6 (3 blades beyond 8 m) → F5 → his door | 5 | 6 + 4 + 6 + 3 + 5 = **24** |
+| **Kick-pair entry** | A0 → W0 → F1 → F3 (at its foot) → K2 → F4 (at its top) → F5 → his door | 6 | **28** |
 | Main, then the gorge back down? | not possible: the upper ward (78) and W3 (73) do not touch | — | — |
 | **The plain walk** (every enemy ignored) | the main way's walking route reaches his door with no parkour (S3, S4, the gap in the court's wall) | — | — |
 
@@ -127,8 +134,8 @@ Every route meets ≥ 5 groups. **Optional**: the stable yard (2), the water yar
 
 | Ward | Floor box (y) | Gates / stairs | Cover / tops | Group (ids from 310 for new groups) |
 |---|---|---|---|---|
-| A0 approach | x −30…62, z 650…679 (62–64) | G0 4 m | house A, teahouse, C1–C3, low wall; T1/T2 platforms 70 (kick pairs) | A0: T1 archer (new), T2 archer (re-posted), 3 blades at the cover (14, 661) (29, 661) (35, 679) |
-| W0 barbican | x 14…38, z 684…716 (63–68) | G0; sanmon ≈ 6 m; side gates 3 m at z 700 | the flights' cheeks; east wall walk 69 | 264 (L2): heavy (26, 64, 692), phantom + blade on the landing, blade (26, 68, 713) [+ archer (38, 69, 701) pending] |
+| A0 approach | x −30…106, z 650…679 (62–64) | G0 4 m | house A, teahouse, C1–C3, low wall; T1–T3 platforms 70 (kick pairs) | A0: T1 and T3 archers (new), T2 archer (id 2209, re-posted), 3 blades at the cover (14, 661) (29, 661) (35, 679) |
+| W0 barbican | x 14…38, z 684…716 (63–68) | G0; sanmon ≈ 6 m; side gates 3 m at z 700 | the flights' cheeks; east wall walk 69 | 264 (L2): heavy (26, 64, 692), phantom + blade on the landing, blade (26, 68, 713); no archer (ruled) |
 | W0w stable yard | x −40…14, z 682…718 (64–65) | W0's west gate | stables | 310: 2 seated blades (−6, 64, 704) (−6, 64, 708) |
 | W0e water yard | x 38…62, z 682…718 (62–64) | W0's east gate | — | 311: 2 blades (54, 63, 694) (54, 63, 702) |
 | East ward | x 62…112, z 682…800 (61–69) | postern from W1 (x 62, z 730) | mill, granary, footbridge; the water gate's tower (archer) | 312: heavy (66, 730), 3 seated blades ≈ (88, 726), archer (80, 683) |
@@ -149,27 +156,41 @@ Rules held (the enemies coder): one group per ward; ≤ 5 able to reach or shoot
 | Zones | 119–130 | ≈ 18 (forest loop thickets ≈ 10, interiors ≈ 6, the shrine's 2nd zone 1, the east ward's camp 1) | **≈ 140–148** | **160 (tight)**: if over, merge the loop's adjacent thickets into one zone per side and the barracks/storehouse interiors into one per ward |
 | Decor | ≈ 4,950 | ≈ 600–800 (the loop's canes; the east ward's planting and camp) | ≈ 5,600–5,750 | 7,500 per leg; **the journey's 22,000 breaks** (≈ 22,700): open for perf, measured with the build |
 
-**Enemies** (the enemies coder's count with your rulings: T3 and F1's barracks blade dropped, W0's archer pending, the
-forest's + 6 phantoms added): **+ 41 new** (35 in the upper valley and fortress, 6 in the forest); the journey goes from
-69 (main + the leg-1 pair) to **≈ 110 spawns**.
-**Kills arriving at the Shogun** (road enemies before his door + the 11 escorts and 3 bosses that must fall):
+**ENEMIES: ONE COUNT** (the enemies coder's pinned garrison with the lead's rulings, plus the forest loop's two new ambushes):
+
+| Group | New spawns |
+|---|---|
+| A0 the approach (T1 and T3 archers, 3 blades; T2's archer re-posted, not new) | 5 |
+| W0 the barbican (the flight-2 blade; L2's squad re-posted, not new) | 1 |
+| The side yards (2 + 2 blades, kept: ruled) | 4 |
+| The east ward (heavy, 3 seated blades, archer) | 5 |
+| F1 W1 (heavy, 2 blades, the gorge-stair blade, 2 rampart archers) | 6 |
+| F3 W2 · F4 W3 · F5 W4 · F6 the upper ward | 3 · 4 · 5 · 3 |
+| **The fortress and upper valley** | **36** (the enemies coder's number) |
+| The forest loop (ambushes 4 and 5: 3 phantoms each) | 6 |
+| **New in all** | **42: the journey goes from 69 (main with the leg-1 pair) to 111** |
+
+**Kills arriving at the Shogun** (road enemies before his door: 52 + the leg-1 pair + 36 + the forest's 6 = 96, of which 9
+in the optional yards and east ward; plus the 11 escorts and 3 bosses that must fall):
 
 | | with the optional yards and east ward | without them |
 |---|---|---|
-| everything | **≈ 109** | **≈ 100** |
-| 75 % of the road | ≈ 85 | ≈ 79 |
-| 50 % of the road | ≈ 62 | ≈ 57 |
+| everything | **110** | **101** |
+| 75 % of the road | 86 | 79 |
+| 50 % of the road | 62 | 58 |
 
-(Your estimate was about 100 / 78 / 56: the "without" column.)
+(Without the forest's 6 these are the enemies coder's 104 / 81 / 59 with the optional wards, 95 / 74 / 54 without.)
 
 ## B10. Terrain for B (brief h: sent to the terrain coder; it is landing now)
 
 - **Curtain ties:** the west rim sheer from **x −40** and the east rim sheer from **x 112**, both ≥ 90, over **z 676…700**
   (its offer, taken); the curtain z 679…682, top 80.
 - **The east ward:** the river valley **open** from the curtain to a rock head at **z 800** (a face over 50°, its top beyond
-  reach of the ward's floor), the map continuing north to z 1,050 behind the ridge.
+  reach of the ward's floor). **North of the level's edge (z 890) the ground is a separate far ridge, drawn only and
+  unreachable** (the main grid is not carried north: it would move existing scatter); nothing of the fortress stands north
+  of z 890.
 - **The west terrace at 73** (x −58…−24, z 770…830), its east face the retaining wall K2 kicks off.
-- **The towers' ground** level within 3 m of T1 (4, 674) and T2 (52, 672).
+- **The towers' ground** level within 3 m of T1 (4, 674), T2 (52, 672) and T3 (96, 672).
 - **The forest loop** (decided): the road's line and the five clearings (C4 the bench (−54, 614), C5 (−38, 628)); the
   terrain coder changes `LEG4_ROAD` (its file), keeping the `snow-road` id prefix my builder reads.
 - **Eyes for its sight test:** T1's and T2's platforms (71.6), rampart 1's east end (51, 75.6, 745.5), the east ward's north
@@ -177,12 +198,12 @@ forest's + 6 phantoms added): **+ 41 new** (35 in the upper valley and fortress,
 
 ## B11. Open, before anything is built
 
-- **Your rulings:** W0's archer on its east wall (keep or drop); **T1 vs the Village shrine's clear circle** (the shot rule
-  for every archer, or accept); the roofs as extra ways up the towers (accept, or lower the roofs / move a tower).
-- **The movement coder:** K2's spacing and height against the real kick; the towers' kick pairs; the lip slack table (B5)
-  and r2's (the hall) with the real motor.
+- **Ruled in r3.1:** W0's archer dropped; the shrine's 15 m no-draw rule for every archer (the archer coder's code); the two
+  roofs kept as second ways up (slacks in B5); three towers (T3's way up and its field checked); one enemy count.
+- **The movement coder:** K2's spacing and height against the real kick; the towers' kick pairs; the lip slack tables (B5,
+  and r2's for the hall) with the real motor.
 - **The world coder:** the water gate (closure + `bodySurvey`), the stair-wedge survey on every new stair.
-- **The terrain coder's landing** (in progress): the ties, the east ward's head, the terrace, the loop.
+- **The terrain coder's landing** (in progress): the ties, the east ward's head, the terrace, the loop, the far ridge.
 - **Perf:** the journey's decor cap.
 
 ---

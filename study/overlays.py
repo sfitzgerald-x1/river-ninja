@@ -94,7 +94,7 @@ B+=hatch(112,676,140,700,'#795548','',)
 B.append(text(113,705,'TERRAIN: east rim sheer from x 112 (≥ 90)','#795548',9))
 B+=hatch(62,800,112,814,'#795548','TERRAIN: the east ward\'s head, rock at z 800',63,808)
 B+=hatch(-90,840,-44,890,'#795548','TERRAIN: the summit carried west',-88,865)
-B.append(text(-60,886,'TERRAIN: valley carried north to z 1,050 behind a ridge at z 960–1,000; side crests x ±125–130','#795548',9))
+B.append(text(-75,886,'TERRAIN: far ridge beyond the edge (drawn only, unreachable); nothing of the fortress north of z 890','#795548',9))
 # the forest (the user's decision: option (i))
 # forest: option (i) the road itself through the loop
 lobe=[(-8,610),(-14,609),(-30,608),(-46,606),(-54,614),(-46,626),(-28,628),(-12,624),(1,617)]
@@ -106,7 +106,10 @@ B.append(text(-78,596,'bench cut x −60…−44; ditch at x −38 filled (terra
 for x,z,l in [(-20,603,'ambush 3'),(-46,600,'ambush 4'),(-36,633,'ambush 5')]: B+=post(x,z,l)
 B.append(poly([(-18,578),(-34,574),(-48,584),(-50,600),(-40,614),(-26,618),(-8,610)],'#1b5e20',1.0,'1 3'))
 # archer towers' fields (30 m draw range) first, under everything
-for (tx,tz) in [(4,674),(52,672)]: B.append(circle(tx,tz,30,'#e53935',0.06))
+for (tx,tz) in [(4,674),(52,672),(96,672)]: B.append(circle(tx,tz,30,'#e53935',0.06))
+# the Village shrine's 15 m clear ground: NO archer draws at a player inside it (the lead's rule; the archer coder's code)
+B.append(f'<circle cx="{P(-6)}" cy="{Z(644)}" r="{Sd(15)}" fill="#ffffff" opacity="0.55" stroke="#2e7d32" stroke-width="1.5" stroke-dasharray="4 2"/>')
+B.append(text(-24,626,'shrine 15 m: no archer draws here','#2e7d32',8))
 # the outer curtain z 679–682, x −40…112, with flanking towers (< 3.73 m wide) every ≈ 25 m
 B.append(poly([(-40,680.5),(22,680.5)],'#b71c1c',7)); B.append(poly([(30,680.5),(67,680.5)],'#b71c1c',7)); B.append(poly([(79,680.5),(112,680.5)],'#b71c1c',7))
 for tx in (-28,-4,46,82,96): B.append(rect(tx-1.75,676.5,tx+1.75,682,'#b71c1c',0.95,'#000',0.6))
@@ -114,10 +117,10 @@ B.append(text(-86,690,'OUTER CURTAIN (top 80, out of reach)','#b71c1c',9))
 B+=[rect(22,677,30,684,'#5d4037',0.95,'#000',1), text(31,687,'G0','#3e2723',9)]
 B+=[rect(67,679,79,682,'#0d47a1',0.95,'#000',1), text(70,686,'water gate','#0d47a1',8)]
 # the three archer towers + their ways up
-for (tx,tz,n,way) in [(4,674,'T1','kick pair (S)'),(52,672,'T2','kick pair (E)')]:
+for (tx,tz,n,way) in [(4,674,'T1','kick pair (S)'),(52,672,'T2','kick pair (E)'),(96,672,'T3','kick pair (W)')]:
     B.append(rect(tx-1.75,tz-1.75,tx+1.75,tz+1.75,'#c62828',0.95,'#000',1))
     B.append(text(tx-1.5,tz-5,f'{n}','#b71c1c',9))
-B.append(poly([(56.75,670.25),(56.75,673.75)],'#ff6f00',4))
+B.append(poly([(56.75,670.25),(56.75,673.75)],'#ff6f00',4)); B.append(poly([(91.25,670.25),(91.25,673.75)],'#ff6f00',4))
 # cover on the approach
 # T1's kick pair: its south face and a timber screen 3 m south of it
 B.append(poly([(2.25,668.5),(5.75,668.5)],'#ff6f00',4))
@@ -169,7 +172,7 @@ B+=star(-44,774,'Mid shrine')
 # the garrison posts (r3 proposal, the enemies coder's B table to replace these)
 # THE ENEMIES CODER's B GARRISON (pinned to r3's boxes), with the lead's rulings applied: two towers (T3 dropped), W1 six
 # (its patrol dropped), the east ward's heavy inside its door from W1 and its archer on the water gate's tower
-posts=[(4,674,'A0 A (T1)'),(52,672,'A0 A (T2)'),(14,661,'A0 B'),(29,661,'A0 B'),(35,679,'A0 B'),
+posts=[(4,674,'A0 A (T1)'),(52,672,'A0 A (T2, re-posted)'),(96,672,'A0 A (T3)'),(14,661,'A0 B'),(29,661,'A0 B'),(35,679,'A0 B'),
        (26,692,'W0 H'),(24,700,'W0 P'),(22,700,'W0 B'),(26,713,'W0 B'),
        (-6,704,'yd B'),(-6,708,'yd B'),(54,694,'yd B'),(54,702,'yd B'),
        (66,730,'E H'),(87,726,'E B'),(89,727,'E B'),(88,724,'E B'),(80,683,'E A'),
@@ -179,10 +182,10 @@ posts=[(4,674,'A0 A (T1)'),(52,672,'A0 A (T2)'),(14,661,'A0 B'),(29,661,'A0 B'),
        (-16,811,'F5 H'),(-11,815,'F5 B'),(11,815,'F5 B'),(-21.7,826,'F5 A'),(20,812,'F5 A'),
        (30,821,'F6 B'),(27,811,'F6 B'),(40,840,'F6 B')]
 for (x,z,l) in posts: B+=post(x,z,l)
-json.dump({'svg':B,'title':'VARIANT B r3 (the user\'s choice) — a layout study, nothing built','legend':[
+json.dump({'svg':B,'hideEnemies':[2209],'title':'VARIANT B r3.1 (the user\'s choice) — a layout study, nothing built','legend':[
  'Dark red: the outer curtain z 679–682, x −40…112, top 80 (out of reach), 3.5 m towers. G0: the main gatehouse at the climb\'s foot (4 m). Blue slab: the water gate.',
- 'Red squares T1, T2: the two watchtowers in front (platform 70), 30 m draw ranges shaded; each climbed by a kick pair under its own parapet (T1 south, T2 east). C1–C3: cover.',
- 'Cover on the approach: house A, the teahouse, carts, a low wall, crates. Brown lines: inner walls and ramparts (rampart 1 at 74, rampart 2 at 78).',
+ 'Red squares T1–T3: the watchtowers in front (platform 70); 30 m draw fields shaded, none over a route or a parkour line; each climbed by a kick pair under its own platform.',
+ 'White circle: the Village shrine\'s 15 m clear ground (no archer draws inside it). The village watchtower archer (id 2209) is re-posted to T2. C1–C3: cover.',
  'Blue: the MAIN WAY (Village shrine → G0 → W0 → sanmon → W1 → postern → W2 → S3 → W3 → S4 → inner gate 2 → W4 → his door).',
  'Orange dashed: the GORGE ENTRY (W1 → gorge stair → the chain → the upper ward → the doorway). Orange dotted: the KICK-PAIR ENTRY (K2, W2 → W3).',
- 'Dashed purple circles: the enemies coder\'s B garrison (A0 approach, W0 barbican, yd optional yards, E east ward, F1 W1, F3 W2, F4 W3, F5 W4, F6 the upper ward). Brown hatch: the terrain coder\'s landing. Green: the forest loop (decided).']},open('study/overlay-B.json','w'))
+ 'NEW ENEMIES: A0 5 · W0 1 · side yards 4 · east ward 5 · F1 (W1) 6 · F3 (W2) 3 · F4 (W3) 4 · F5 (W4) 5 · F6 (upper ward) 3 = 36; the forest loop + 6 phantoms; 42 new: journey 69 → 111.']},open('study/overlay-B.json','w'))
