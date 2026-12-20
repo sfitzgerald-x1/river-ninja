@@ -7675,7 +7675,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // declared; the 'valley' line judges that nobody gets there)
   if (info.spawnValley) list.push({ kind: 'cliff', name: 'the valley behind the spawn gate (outside play)', rect: { x0: SPAWN_REAR.x0, z0: info.layout.bounds.z0 - 4, x1: SPAWN_REAR.x1, z1: SPAWN_REAR.z1 } });
   // (the forest loop's bench cut and the ground graded under the loop: `applyForestLoop`)
-  if (info.forestLoop) list.push({ kind: 'cliff', name: "the forest loop's bench and grade", rect: { x0: -68, z0: 598, x1: 4, z1: 640 } });
+  if (info.forestLoop) list.push({ kind: 'cliff', name: "the forest loop's bench, its shelf and grade", rect: { x0: -68, z0: 586, x1: 4, z1: 640 } });
   // (the valley's head, variant B, once reshaped: every edited rect is declared rock — `applyValleyHead`)
   if (info.valleyHead) for (const r of info.valleyHead.rects) list.push({ kind: 'cliff', name: "the valley's head (variant B)", rect: { x0: r.x0 - 4, z0: r.z0 - 4, x1: r.x1 + 4, z1: r.z1 + 4 } });
   // (leg 4's summit behind the hall, once raised: its sheer faces and tapered shoulders are declared cliffs — the validator
@@ -8981,6 +8981,11 @@ export const LEG4_ROAD_LOOP: { id: string; name: string; width: number; points: 
 };
 /** The loop's fight ground (12 × 12 m, ≤ 10°): C3 where the loop leaves the road, C4 the bench, C5 the return leg (C1, C2
  *  are the road's own, as on main). */
+/** THE BENCH's SHELF (the lead 0abd0f28: the bench widened into the hill for the second new ambush's hides): level at the
+ *  bench's height south-west of it, joining the outbound road and the bench along its north-east edge with no step; its
+ *  west and south edges sheer faces into the hill (one grid cell each) — the journey coder's rect (F4's three hides at
+ *  (−54.6, 599.8), (−57.1, 598.1), (−59.7, 596.4) + 2 m, run north-east to the road). */
+export const LEG4_LOOP_SHELF = { x0: -62, x1: -50, z0: 594, z1: 608, y: 66.8 } as const;
 export const LEG4_LOOP_CLEARINGS = { C3: { x0: -20, x1: -8, z0: 603, z1: 615, y: 66.6 }, C4: { x0: -60, x1: -48, z0: 608, z1: 620, y: 66.8 }, C5: { x0: -44, x1: -32, z0: 622, z1: 634, y: 66.5 } } as const;
 export const FOREST_LOOP_ON = { on: true };
 /** THE FOREST LOOP's GROUND, late (after every scatter: `runLateTerrain`): the loop's line graded to its profile (≤ 1:8)
@@ -9029,7 +9034,7 @@ export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
   });
   for (let r = 0; r < t.rows; r++) {
     const z = t.originZ + r * cs;
-    if (z < 596 || z > 642) continue;
+    if (z < 584 || z > 642) continue;
     for (let c = 0; c < t.cols; c++) {
       const x = t.originX + c * cs;
       // (the loop's last stretch to the bridge stays main's ground — the brook's banks, its stepping stones and the bridge's
@@ -9050,6 +9055,16 @@ export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
         const d = rectD(R, x, z);
         if (d <= 2.5) y = R.y;
         else if (d <= 6.5) y = y + (R.y - y) * ((6.5 - d) / 4);
+      }
+      // the bench's shelf: level, its edges against the hill sheer (no blend: the hill's own vertices beyond stay)
+      const SH = LEG4_LOOP_SHELF;
+      if (x >= SH.x0 && x <= SH.x1 && z >= SH.z0 && z <= SH.z1) y = SH.y;
+      else if ((x < SH.x0 && x >= SH.x0 - 6.5 && z >= SH.z0 - 6.5 && z <= SH.z1) || (z < SH.z0 && z >= SH.z0 - 6.5 && x >= SH.x0 - 6.5 && x <= SH.x1 + 2)) {
+        // (the faces' tops: the hill as it was — the row and column next to the shelf at least 5.6 m over it, so each face
+        // is ≥ 70° over its one cell, raise only)
+        y = h0;
+        const edge = (Math.abs(x - (SH.x0 - cs)) < 1e-6 && z >= SH.z0 - cs && z <= SH.z1) || (Math.abs(z - (SH.z0 - cs)) < 1e-6 && x >= SH.x0 - cs && x <= SH.x1);
+        if (edge) y = Math.max(y, SH.y + 5.6);
       }
       set(i, y);
     }

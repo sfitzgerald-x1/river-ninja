@@ -3,7 +3,7 @@
 // terrain is shaped and tested against this copy until `ASCENT` carries the same numbers; then this file is deleted.
 import { ASCENT, type AscentLayout } from './ascent/layout';
 import { LEG4_JOURNEY, LEG4_ROAD_LOOP } from './relief';
-export { LEG4_LOOP_CLEARINGS, LEG4_ROAD_LOOP } from './relief';
+export { LEG4_LOOP_CLEARINGS, LEG4_LOOP_SHELF, LEG4_ROAD_LOOP } from './relief';
 
 type P3 = [number, number, number];
 
