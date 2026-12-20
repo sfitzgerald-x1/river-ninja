@@ -209,11 +209,11 @@ it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on se
   expect(grove.fade.horizon).toBe(285);
   const crowns=grove.meshes.filter(m=>m.geometry.hasAttribute('loadedTip'));
   const camera=new T.PerspectiveCamera(60,16/9,.1,4000);
-  // At 63 m near reach, frame the last cane's loaded tip just inside the
-  // upper edge. Its dry bounding sphere misses the frustum entirely.
-  camera.position.set(-48,66.7955,655);
-  camera.up.set(-.30283,.91520,-.26590);
-  camera.lookAt(-47.18466,66.37343,654.60366);
+  // The loop filled the old single-cane sightline. Graze the loaded tip
+  // at the SW shelf (-59.75, 605) instead: the dry sphere is outside.
+  camera.position.set(-118.870475,65.49115,585.441326);
+  camera.up.set(.304268,.819046,.486399);
+  camera.lookAt(-117.946911,65.112427,585.501319);
   grove.update(camera);
   const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
   const point=new T.Vector3(),matrix=new T.Matrix4(),eye=camera.position.clone();

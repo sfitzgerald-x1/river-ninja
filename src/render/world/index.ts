@@ -10,6 +10,7 @@ import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { cemetery, cemeterySolids } from './cemetery';
 import { WalkingPaths } from './paths';
+import { caneBarrier } from './forestLoop';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
@@ -209,6 +210,10 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(lamps);
     }
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {
+      if(s.tag==='forest-palisade') {
+        batch(s.box.min,f=>f.litter(caneBarrier(s),true));
+        continue;
+      }
       batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);
