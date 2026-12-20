@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, GameEvents, Level } from './contract';
-import { GATE_HOLD_S, GATE_SWING_S, GATE_NUDGE_AXES, GATE_NUDGE_HOLD_S, GATE_NUDGE_PROGRESS_S, GATE_NUDGE_SPEED, GateController, clearAlong, clearLine, nudgeAxis } from './gates';
+import { GATE_HOLD_S, GATE_SWING_S, GATE_NUDGE_AXES, GATE_NUDGE_HOLD_S, GATE_NUDGE_PROGRESS_S, GATE_NUDGE_SPEED, GateController, clearAlong, clearLine, nudgeAxis, sweepHits } from './gates';
 import { box3 } from './math';
 import { Sim } from './sim';
 import { makeTestLevel } from './testLevel';
@@ -336,5 +336,48 @@ describe('door-line nudge (GateController, swing)', () => {
     // the diagonal clears both strips
     const m = box3(b.min.x + ax * out.d, 0, b.min.z + az * out.d, b.max.x + ax * out.d, 1.8, b.max.z + az * out.d);
     for (const w of [west, south]) expect(m.min.x >= w.max.x || m.max.x <= w.min.x || m.min.z >= w.max.z || m.max.z <= w.min.z).toBe(true);
+  });
+
+  it('review r4: stepping back onto the line DURING the swing is nudged at once (no second grace mid-swing)', () => {
+    const { sim, gates, fortId, nudges, run } = setup();
+    const pl = playerAt(150.4);
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(GATE_NUDGE_HOLD_S + 0.05);
+    pl.box = box3(-0.3, 0, 151.1, 0.3, 1.8, 151.7); // walked off
+    run(2 / 60); // the swing starts
+    expect(gates.isClosing(fortId)).toBe(true);
+    const count = nudges.length;
+    pl.box = box3(-0.3, 0, 150.4, 0.3, 1.8, 151.0); // back on, mid-swing
+    run(1 / 60);
+    expect(nudges.length).toBe(count + 1);
+  });
+
+  it('review r4: once nudged, the camera rig or a boss near the doorway no longer suppresses the nudge', () => {
+    let seg: { from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number } } | null = null;
+    const { sim, fortId, nudges, run } = setup(undefined, () => seg);
+    const pl = playerAt(150.4);
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(GATE_NUDGE_HOLD_S + 0.05);
+    expect(nudges.length).toBeGreaterThan(0);
+    seg = { from: { x: 0, y: 1.5, z: 150.7 }, to: { x: 0, y: 2.5, z: 146 } }; // camera now across the gate
+    sim.add(body(7, 'enemy', box3(-1.5, 0, 152, -0.9, 1.8, 152.6))); // and the boss near the doorway
+    const count = nudges.length;
+    run(1 / 60);
+    expect(sim.time).toBeLessThan(GATE_HOLD_S);
+    expect(nudges.length).toBe(count + 1);
+  });
+
+  it('review r4: sweepHits is a true swept-AABB test (an enclosing rectangle would wrongly reject this diagonal)', () => {
+    const b = box3(0, 0, 0, 1, 1.8, 1);
+    // moving +x+z by (3, 3): a box sitting in the enclosing rectangle's corner (+x, low z) is never touched
+    expect(sweepHits(b, 3, 3, box3(3.2, 0, -0.5, 4, 2, 0.5))).toBe(false);
+    // a box on the diagonal path is hit
+    expect(sweepHits(b, 3, 3, box3(1.8, 0, 1.8, 2.2, 2, 2.2))).toBe(true);
+    // straight +x along a strip it starts beside: not touching
+    expect(sweepHits(b, 3, 0, box3(0, 0, 1.2, 5, 2, 2))).toBe(false);
+    // different height: never
+    expect(sweepHits(b, 3, 3, box3(1.8, 5, 1.8, 2.2, 6, 2.2))).toBe(false);
   });
 });
