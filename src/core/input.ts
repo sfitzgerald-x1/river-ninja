@@ -112,6 +112,9 @@ export class Input {
       if (!a) return;
       if (e.code === 'Escape' && this.locked()) return; // Esc releases the pointer first
       e.preventDefault();
+      // a held pause key is ONE press: its auto-repeat must not toggle the menu again (e.g. Esc's first keydown spent
+      // on releasing the pointer, then a repeat arriving as if new: Sol, #418)
+      if (a === 'pause' && e.repeat) return;
       if (CLEARS_SNEAK_TOGGLE.includes(a)) this.setToggle('sneak', false);
       this.keyHeld[a] = true;
       this.refresh(a);

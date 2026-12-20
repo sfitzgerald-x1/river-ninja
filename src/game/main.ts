@@ -603,8 +603,9 @@ document.addEventListener('pointerlockchange', () => {
   pauseCtl.lockChanged();
   paused = pauseCtl.paused;
 });
-// the HUD keeps drawing a boss bar ~1 s after disengage (its end flourish): the cue waits it out
-let bossBarUntil = 0;
+// the HUD keeps drawing a boss bar ~1 s of SIM time after disengage (its end flourish; it holds while paused): the cue
+// waits it out on the same clock, counted down in the fixed step only while the game runs (Sol, #418)
+let bossBarHold = 0;
 
 // The cue itself: a quiet ink line, bottom left, desktop only, while a run is live and the sheet is closed. Touch
 // players open the menu with the pause button under the dials (labelled by the touch layer), so no key cue there.
@@ -660,6 +661,7 @@ const loop = new Loop({
       paused = pauseCtl.paused;
     }
     if (paused) return;
+    if (bossBarHold > 0) bossBarHold -= dt;
     let scale = 1;
     if (deathSlowT > 0) {
       deathSlowT -= dt;
@@ -731,8 +733,8 @@ const loop = new Loop({
     hud?.update(frameDt, hv);
     if (runEnded) endClock.tick(frameDt);
     // hidden while a boss bar is drawn (and its ~1 s end flourish): under ~1070 px wide its left end reaches the cue (VFX)
-    if (hv.boss) bossBarUntil = performance.now() + 1200;
-    const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && performance.now() > bossBarUntil;
+    if (hv.boss) bossBarHold = 1.2;
+    const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && bossBarHold <= 0;
     if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
     const showMoreGames = paused && !runEnded;
     if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
