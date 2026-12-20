@@ -640,7 +640,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     }
     // Berserk (production): pressed once the bot has NOTICED her opening (the punish window), when it is ready
     const bv = berserkView();
-    pressBerserk = !!o.berserk && !!bv && bv.unlocked && bv.cooldown <= 0 && !bv.active && (herOpening?.kind === 'land' || herOpening?.kind === 'drop' || herOpening?.kind === 'stagger') && commits(herOpening, E.pos) && distXZ(p.pos, E.pos) < 6;
+    pressBerserk = !!o.berserk && !!bv && bv.unlocked && bv.cooldown <= 0 && !bv.active && (herOpening?.kind === 'land' || herOpening?.kind === 'drop' || herOpening?.kind === 'stagger' || herOpening?.kind === 'window') && commits(herOpening, E.pos) && distXZ(p.pos, E.pos) < 6;
     const invincible = (bv?.active ?? 0) > 0;
     // 1. THREATS (skipped while invincible: berserk lets him stand in it)
     if (!invincible) {
