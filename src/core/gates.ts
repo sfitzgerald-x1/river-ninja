@@ -170,14 +170,15 @@ export class GateController {
     return false;
   }
 
-  /** Is the player (if any) inside the fort courtyard (horizontally)? A gate never shuts with him outside. */
+  /** Is the player (if any) inside the fort (horizontally): its `sealInside` box, else its courtyard? A gate never shuts
+   *  with him outside. */
   private playerInside(f: Fort): boolean {
     const pl = this.player();
     if (!pl) return true;
     const b = pl.bounds();
     const x = (b.min.x + b.max.x) / 2;
     const z = (b.min.z + b.max.z) / 2;
-    const c = f.courtyard;
+    const c = f.sealInside ?? f.courtyard;
     return x >= c.min.x && x <= c.max.x && z >= c.min.z && z <= c.max.z;
   }
 
