@@ -28,7 +28,7 @@ export const JOURNEY_PARTS = new WeakMap<Level, { ctx: JourneyCtx; legs: LegStru
  *  stands CLOSED (walled, its gate shut), and nothing spawns beyond it. */
 /** Her palace's two crowns on the journey: OFF for launch (the lead's ruling; they return with a collider that fits their
  *  roof). Off, `buildJourney` filters the `palace-crown` solids. */
-export const PALACE_CROWNS = false;
+export const PALACE_CROWNS = true; // (back with World Art's façade: the front crown seats fully on the lintel)
 export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2', 'A3', 'A4'];
 
 /**

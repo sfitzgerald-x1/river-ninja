@@ -364,7 +364,8 @@ describe('ARENA 2 — the back gate is the only way on', () => {
 });
 
 // A PALACE, NOT A FORT (the user: "make it more of a palace like fort, since she is an empress"): World Art's agreed box
-// list — crowns on both gates, two corner towers outside the south corners, a two-course forecourt before the front gate.
+// list — crowns on both gates, two corner towers outside the south corners, a two-course forecourt before the front gate
+// (World Art's façade's rear towers are held: the lead's ruling).
 // Every top out of reach, nothing on her fight floor or in a ward, the road arriving at the floor's level.
 describe('ARENA 2 — the palace', () => {
   const T3 = { timeout: 600_000 };
@@ -376,10 +377,18 @@ describe('ARENA 2 — the palace', () => {
     const towers = level.solids.filter((s) => s.tag === 'palace-tower');
     const terrace = level.solids.filter((s) => s.tag === 'palace-terrace');
     // (the crowns: none while the launch filter is on — `PALACE_CROWNS` — two once they return)
-    expect([crowns.length, towers.length, terrace.length]).toEqual([PALACE_CROWNS ? 2 : 0, 2, 4]);
+    expect([crowns.length, towers.length, terrace.length]).toEqual([PALACE_CROWNS ? 2 : 0, 2, 4]); // (towers: the two front; the façade's rear towers are held — the lead's ruling)
     const C = fort.courtyard;
     const onFloor = (b: Box3) => b.min.x < C.max.x && b.max.x > C.min.x && b.min.z < C.max.z && b.max.z > C.min.z && b.min.y < y + 8;
     for (const s of [...crowns, ...towers, ...terrace]) expect(onFloor(s.box), `${s.tag} ${s.id} on her fight floor`).toBe(false);
+    // the TALL galleries (World Art's façade, the captain's ruling): four, their tops at floor + 15 or more — above the
+    // reach from her approach's highest ground (the yard's 37.2 m), so nobody stands on them; none on her fight floor
+    const galleries = level.solids.filter((s) => s.tag === 'palace-gallery');
+    expect(galleries.length).toBe(4);
+    for (const s of galleries) {
+      expect(s.box.max.y).toBeGreaterThanOrEqual(y + 15 - 1e-6);
+      expect(onFloor(s.box), `gallery ${s.id} on her fight floor`).toBe(false);
+    }
     for (const s of crowns) expect(s.box.min.y).toBeGreaterThanOrEqual(y + 12 - 1e-6);
     for (const s of towers) {
       expect(s.box.max.y).toBeGreaterThanOrEqual(y + 14 - 1e-6);
