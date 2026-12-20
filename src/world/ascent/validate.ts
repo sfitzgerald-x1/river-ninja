@@ -1515,8 +1515,9 @@ export const SHRINE_OPEN = 3;
  * solid standing beside a stair's tread run — in its outer metre or up to 0.6 m outside its edge — whose face stands
  * proud (≥ 1 m) of terrain steeper than the walk limit within 0.5 m of it makes a V a sliding body lodges in. Every such
  * face is reported with where it stands. A face counts as covered only where another solid fills the band outside it IN
- * HEIGHT as well as in plan (its top over the ground there + 0.3, its bottom under the face's top): a solid sunk below the
- * ground or hung above covers nothing (the captain's reviewer). Exempt: solids under 1 m over the run's treads. Stairs are the tread runs (`temple-step`, ≥ 3 joined).
+ * HEIGHT as well as in plan — FROM THE GROUND UP THROUGH THE WEDGE: its bottom within 0.3 m of the ground there, its top
+ * at least 1 m over it. A solid sunk below the ground, or a slab hung above the wedge, covers nothing (the captain's
+ * reviewer, both rounds). Exempt: solids under 1 m over the run's treads. Stairs are the tread runs (`temple-step`, ≥ 3 joined).
  */
 export function stairWedgeProblems(level: Level): string[] {
   const out: string[] = [];
@@ -1554,14 +1555,14 @@ export function stairWedgeProblems(level: Level): string[] {
         const coveredAt = (u: number) => {
           const x = dx ? fx + dx * 0.1 : u, z = dz ? fz + dz * 0.1 : u;
           const g = hf.height(x, z);
-          return level.solids.some((o) => o.id !== s.id && x >= o.box.min.x && x <= o.box.max.x && z >= o.box.min.z && z <= o.box.max.z && o.box.max.y > g + 0.3 && o.box.min.y < b.max.y);
+          return level.solids.some((o) => o.id !== s.id && x >= o.box.min.x && x <= o.box.max.x && z >= o.box.min.z && z <= o.box.max.z && o.box.min.y <= g + 0.3 && o.box.max.y >= g + 1);
         };
         // (just past each end of the face, outside it: covered closes the opening there too)
         let runLen = 0, best = 0, bestAt = 0, runFromCover = false, bestSlot = false, prevCovered = coveredAt(span[0] - 0.15);
         for (let u = span[0] + 0.05; u <= span[1]; u += 0.1) {
           const x = dx ? fx + dx * 0.1 : u, z = dz ? fz + dz * 0.1 : u;
           const g = hf.height(x, z);
-          const covered = level.solids.some((o) => o.id !== s.id && x >= o.box.min.x && x <= o.box.max.x && z >= o.box.min.z && z <= o.box.max.z && o.box.max.y > g + 0.3 && o.box.min.y < b.max.y);
+          const covered = level.solids.some((o) => o.id !== s.id && x >= o.box.min.x && x <= o.box.max.x && z >= o.box.min.z && z <= o.box.max.z && o.box.min.y <= g + 0.3 && o.box.max.y >= g + 1);
           const grounded = b.min.y <= g + 0.5;
           const x5 = dx ? fx + dx * 0.5 : u, z5 = dz ? fz + dz * 0.5 : u, x2 = dx ? fx + dx * 0.25 : u, z2 = dz ? fz + dz * 0.25 : u;
           const steep = Math.max(hf.slopeDeg(x2, z2), hf.slopeDeg(x5, z5)) > MAX_WALK_SLOPE_DEG && hf.height(x5, z5) > hf.height(x2, z2) + 0.1 && b.max.y - g >= 1;

@@ -256,7 +256,7 @@ export function stairPostsOutOfSteepBands(b: LevelBuilder): number[] {
 /**
  * A STAIR's FOOT BESIDE A WALL's END POST (the user's stuck spot, the pond stair; the lead's option (b)): a wall end post
  * standing out past the treads' edge at a stair's foot, against a cut rising steeper than the walk limit, made a V a
- * sliding body lodged in. The post's COLLIDER is pulled back to 6 cm inside the treads' edge, and its wall's end is cut
+ * sliding body lodged in. The post's COLLIDER is pulled back to 6 cm inside the treads' edge and made ROUND, and its wall's end is cut
  * back 0.15 m into the post's footprint (the wall otherwise kept: its 1.6 m top is the terrace archers' 2 × 1.5 m post):
  * no vertical face stands in the steep band, and NO NEW TOP exists (an earlier fill there was a step toward the post
  * top: the captain's reviewer). Both keep their ids (changed boxes). Returns how many posts were pulled back.
@@ -286,6 +286,9 @@ function stairFootPostsBack(b: LevelBuilder): number {
         // (6 cm inside the treads' edge — POST_PROUD — so no face of it is coplanar with the treads')
         const e = edge - Math.sign(side * (ux === 0 ? nx : nz)) * POST_PROUD;
         if (ux === 0) { if (side * nx > 0) hi.x = e; else lo.x = e; } else { if (side * nz > 0) hi.z = e; else lo.z = e; }
+        // …and ROUND (a vertical cylinder inscribed in it): a moving player mashing jump into a flat face there still looped
+        // wallSlide → air on it (the movement coder, the west post; my harness, the east) — a round face sheds him
+        s.shape = 'cylinder';
         // its wall's end cut back 0.15 m into the post's footprint — enough to clear the corner; the terrace archer's
         // 2 × 1.5 m post on the wall's top (archer 125 at (−35.7, −79.2): its square runs to z −78.2) keeps its surface
         if (wall) wall.box.max.z = Math.min(wall.box.max.z, lo.z + 0.55);
