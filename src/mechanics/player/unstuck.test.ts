@@ -172,3 +172,165 @@ describe('in a sealed fort the return stays inside the seal box', () => {
     expect(pose!.x >= box.min.x && pose!.x <= box.max.x && pose!.z >= box.min.z && pose!.z <= box.max.z, `inside his seal box: (${pose!.x.toFixed(2)}, ${pose!.z.toFixed(2)})`).toBe(true);
   });
 });
+
+
+/** The second, MODE-INDEPENDENT test (the Lead, 8e99d5fd): trying to leave (≥ 3 heading quadrants, ≥ 2 of jump / dodge /
+ *  let-go) for 3.0 s and nothing moves him (< 0.3 m) → returned, whatever the mode. */
+const mash = (k: number): InputSpec => {
+  const qn = Math.floor(k / 18) % 4; // a heading quadrant every 0.3 s
+  const esc = k % 40 === 5 ? ['jump'] : k % 40 === 18 ? ['dodge'] : k % 40 === 31 ? ['sneak'] : [];
+  return { yaw: 0, move: [{ x: 0, y: 1 }, { x: 1, y: 0 }, { x: 0, y: -1 }, { x: -1, y: 0 }][qn], down: [] as Action[], pressed: esc as Action[] };
+};
+function hangRig(ceiling = false) {
+  const r = rig({ x: 0, y: 0, z: 9.3 }, { level: lv([S(1, -3, 0, 10, 3, 3, 11), ...(ceiling ? [S(2, -3, 4.6, 8.5, 3, 5.6, 12)] : [])]) });
+  r.step({ move: { x: 0, y: 0.3 }, down: ['jump'], pressed: ['jump'] });
+  r.until(() => r.p.motor.mode === 'ledgeHang', { move: { x: 0, y: 0.3 }, down: ['jump'] }, 60);
+  expect(r.p.motor.mode).toBe('ledgeHang');
+  return r;
+}
+describe('the net\'s second test: trying to leave and nothing moves him (any mode)', () => {
+  it('a STUCK hang (its release blocked: a test-only stub of the hang step) with key-mashing → returned at 3.0 s, no damage', () => {
+    const r = hangRig();
+    // a hang that will not release, mantle or jump away: every hang step only holds him (the trap the net must not miss)
+    (r.p.motor as unknown as { ledgeHangStep: (k: unknown) => void }).ledgeHangStep = function (this: { vel: { x: number; y: number; z: number }; grounded: boolean }) {
+      this.vel.x = this.vel.y = this.vel.z = 0;
+      this.grounded = false;
+    };
+    const hp0 = r.p.health.hp, at = { ...r.p.pos };
+    let back = -1;
+    for (let k = 0; k < 300 && back < 0; k++) { r.step(mash(k)); if ((r.p as P).unstuckReturns > 0) back = (k + 1) * FIXED_DT; }
+    expect(back, 'returned').toBeGreaterThan(0);
+    expect(back).toBeGreaterThanOrEqual(3.0 - FIXED_DT - 1e-6); // (the 3.0 s window includes the step before the mashing began)
+    expect(back).toBeLessThanOrEqual(3.0 + 2 * FIXED_DT);
+    expect(r.p.health.hp, 'no damage').toBe(hp0);
+    expect(r.p.motor.mode, 'no longer in the hang').not.toBe('ledgeHang');
+    expect(Math.hypot(r.p.pos.x - at.x, r.p.pos.y - at.y, r.p.pos.z - at.z), 'moved off the stuck hang').toBeGreaterThan(0.3);
+  });
+  it('the same stub, idle or ONE direction held 10 s: never (he is not trying every way out)', () => {
+    for (const spec of [{}, { move: { x: 0, y: -1 } }, { move: { x: 1, y: 0 } }] as InputSpec[]) {
+      const r = hangRig();
+      (r.p.motor as unknown as { ledgeHangStep: () => void }).ledgeHangStep = function (this: { vel: { x: number; y: number; z: number }; grounded: boolean }) { this.vel.x = this.vel.y = this.vel.z = 0; this.grounded = false; };
+      r.run(600, spec);
+      expect((r.p as P).unstuckReturns, JSON.stringify(spec)).toBe(0);
+    }
+  });
+  it('a normal hang 10 s: held back, pushing left and right in turn (2 quadrants; this motor has no shimmy): 0 returns', () => {
+    const a = hangRig(true); a.run(600, { move: { x: 0, y: -1 } }); expect(a.p.motor.mode).toBe('ledgeHang'); expect((a.p as P).unstuckReturns).toBe(0);
+    const b = hangRig(true); for (let k = 0; k < 600; k++) b.step({ move: { x: k % 60 < 30 ? 1 : -1, y: 0 } }); expect(b.p.motor.mode).toBe('ledgeHang'); expect((b.p as P).unstuckReturns).toBe(0);
+  });
+  it('MASHING on a NORMAL hang: let-go / the mantle move him — 0 returns', () => {
+    const r = hangRig();
+    for (let k = 0; k < 600; k++) r.step(mash(k));
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('a climb 10 s with one direction held (up): 0; a wall slide down a tall face with one direction: 0', () => {
+    const c = rig({ x: 0, y: 0, z: 1.0 }, { level: lv([S(1, -3, 0, 2, 3, 40, 3, { climbable: true })]) });
+    for (let k = 0; k < 120 && c.p.motor.mode !== 'climb'; k++) c.step({ yaw: 0, down: ['forward', 'jump'], pressed: k === 2 ? ['jump'] : [] });
+    expect(c.p.motor.mode).toBe('climb');
+    c.run(600, { yaw: 0, down: ['forward'] });
+    expect((c.p as P).unstuckReturns).toBe(0);
+    const w = rig({ x: 0, y: 60, z: 0.6 }, { level: lv([S(1, -10, 0, 1, 10, 80, 2)]), settle: 0 });
+    w.run(600, { yaw: 0, move: { x: 1, y: 0 }, down: ['forward'] });
+    expect((w.p as P).unstuckReturns).toBe(0);
+  });
+  it('swimming 10 s: idle, one direction held, and MASHING (he moves): 0 returns', () => {
+    const river = (l: Level) => {
+      l.terrain = terrainFromFn(-60, -60, 1, 121, 121, (_x, z) => (z > 5 ? -3 : 0));
+      l.rivers = [{ points: [{ x: -60, y: 20 }, { x: 60, y: 20 }], widths: [30, 30], surfaceY: [0, 0], flow: 0 }];
+    };
+    for (const f of [() => ({}), () => ({ move: { x: 1, y: 0 } }), mash] as ((k: number) => InputSpec)[]) {
+      const r = rig({ x: 0, y: -1, z: 20 }, { level: lv([], river) });
+      r.run(40, {});
+      expect(r.p.motor.mode).toBe('swim');
+      for (let k = 0; k < 600; k++) r.step(f(k));
+      expect((r.p as P).unstuckReturns).toBe(0);
+    }
+  });
+  it('mashing on open flat ground 10 s (he moves): 0 returns', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([]) });
+    for (let k = 0; k < 600; k++) r.step(mash(k));
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+});
+
+/** The Lead's 8789395e: A RETURN MUST ACTUALLY MOVE HIM — a trail of safe poses; the return goes ≥ 1.0 m (plan) from the
+ *  stuck spot or not at all; boxed in on the ground needs ALL FOUR quadrants. */
+describe('the return moves him: the trail, ≥ 1.0 m, four quadrants', () => {
+  // a U pocket exactly one body wide (0.72 m), its mouth open to −z: walls x ±0.36…±1.36, back z 0.5…1.5
+  const U = [S(1, -1.36, 0, -3, -0.36, 14, 1.5), S(2, 0.36, 0, -3, 1.36, 14, 1.5), S(3, -1.36, 0, 0.5, 1.36, 14, 1.5)]; // (14 m: no climbing out)
+  const pushes = (qs: number[]) => (k: number): InputSpec => ({ yaw: qs[Math.floor(k / 18) % qs.length] * (Math.PI / 2), down: ['forward'] as Action[] });
+  function intoPocket() {
+    const r = rig({ x: 0, y: 0, z: -6 }, { level: lv(U) });
+    r.run(150, { yaw: 0, down: ['forward'] }); // walk in to the back wall
+    expect(r.p.pos.z, 'at the back of the pocket').toBeGreaterThan(-0.1);
+    return r;
+  }
+  it('the U pocket, pushing only its three walls (+z, +x, −x) 10 s: 0 returns (the fourth side is open)', () => {
+    const r = intoPocket();
+    for (let k = 0; k < 600; k++) r.step(pushes([0, 1, 3])(k));
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('a CLOSED pocket (its mouth shut behind him), all four quadrants tried: returned ONCE, ≥ 1.0 m away, onto his trail', () => {
+    const r = intoPocket();
+    const at = { ...r.p.pos };
+    r.sim.physics.setDynamicSolids([S(9, -0.36, 0, -1.2, 0.36, 14, -0.27)]); // the mouth shut 0.1 m behind his back
+    const seen: string[] = []; let to = { x: 0, y: 0, z: 0 };
+    r.sim.events.on('playerReturned', (e) => { seen.push(e.reason); to = { ...e.pos }; });
+    let back = -1;
+    for (let k = 0; k < 600; k++) { r.step(pushes([0, 1, 2, 3])(k)); if ((r.p as P).unstuckReturns > 0 && back < 0) back = (k + 1) * FIXED_DT; }
+    // (after the return the pushes go on: out on the open ground he walks about freely, and is never returned again)
+    expect(back, 'returned').toBeGreaterThan(0);
+    expect(back).toBeLessThanOrEqual(2.5);
+    expect((r.p as P).unstuckReturns, 'once').toBe(1);
+    expect(seen, 'one event per actual move').toEqual(['unstuck']);
+    expect(Math.hypot(to.x - at.x, to.z - at.z), 'moved ≥ 1.0 m').toBeGreaterThanOrEqual(1.0 - 1e-6);
+    expect(to.z, 'onto the trail he walked in by (outside the shut mouth)').toBeLessThan(-1.2);
+    expect(Math.abs(to.x), 'on his trail (x 0)').toBeLessThan(0.05);
+  });
+  it('wedged where every trail pose is within 1.0 m: falls back to the shore / anchor — and with nothing ≥ 1.0 m away, never fires', () => {
+    // a closed one-body box from the start: no trail beyond his own spot
+    const box = [S(1, -1.36, 0, -1.36, -0.36, 14, 1.36), S(2, 0.36, 0, -1.36, 1.36, 14, 1.36), S(3, -0.36, 0, 0.36, 0.36, 14, 1.36), S(4, -0.36, 0, -1.36, 0.36, 14, -0.36)];
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv(box), settle: 2 });
+    // (the shore follows him onto any walkable ground — it is his own spot here; the checkpoint anchor is 8.5 m off)
+    (r.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint = { x: 6, y: 0, z: 6 };
+    let back = -1, to = { x: 0, y: 0, z: 0 };
+    r.sim.events.on('playerReturned', (e) => { to = { ...e.pos }; });
+    for (let k = 0; k < 300 && back < 0; k++) { r.step(pushes([0, 1, 2, 3])(k)); if ((r.p as P).unstuckReturns > 0) back = (k + 1) * FIXED_DT; }
+    expect(back, 'returned').toBeGreaterThan(0);
+    expect(Math.hypot(to.x - 6, to.z - 6), `at the checkpoint anchor (${to.x.toFixed(2)}, ${to.z.toFixed(2)})`).toBeLessThan(1.0);
+    // the same box with the shore, the checkpoint AND the spawn all inside it: nothing ≥ 1.0 m validates — no return, no event
+    // (and everything outside the box is a kill volume, so no ring round the anchors finds ground beyond its walls)
+    const kv = (id: number, x0: number, z0: number, x1: number, z1: number) => ({ id, kind: 'killVolume', box: box3(x0, -2, z0, x1, 20, z1) }) as never;
+    const q = rig({ x: 0, y: 0, z: 0 }, { level: lv(box, (l) => { l.spawns.player = { x: 0, y: 0, z: 0 }; l.zones = [kv(801, -40, -40, -1.36, 40), kv(802, 1.36, -40, 40, 40), kv(803, -1.36, -40, 1.36, -1.36), kv(804, -1.36, 1.36, 1.36, 40)]; }), settle: 2 });
+    (q.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint = { x: 0, y: 0, z: 0 };
+    const seen: string[] = []; q.sim.events.on('playerReturned', (e) => seen.push(e.reason));
+    for (let k = 0; k < 360; k++) q.step(pushes([0, 1, 2, 3])(k));
+    expect((q.p as P).unstuckReturns).toBe(0);
+    expect(seen).toEqual([]);
+  });
+  it('the trail is kept consistent with a seal (the real GateController): sealed in, no pose outside his box; outside, none inside a sealed box', () => {
+    const L = buildJourney(1);
+    const f = L.forts.find((q) => q.id === 3)!;
+    const box = f.sealInside ?? f.courtyard;
+    const sim = new Sim(L);
+    const gc = new GateController(sim, { swing: false });
+    const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+    const p = createPlayer({ spawn: { x: cx, y: 60, z: cz }, yaw: 0 });
+    sim.add(p);
+    p.respawn({ x: cx, y: sim.physics.groundHeight(cx, cz, 70).y, z: cz }, sim.context(emptyInput(), FIXED_DT));
+    sim.events.emit('bossEngaged', { enemyId: 999_999, fortId: f.id, name: 'Ronin' } as never);
+    for (let k = 0; k < 120; k++) { sim.step(emptyInput(), FIXED_DT); gc.step(); }
+    expect(sim.physics.dynamicSolids().some((s) => s.group === f.id), 'his court is sealed').toBe(true);
+    const T = p as unknown as { trail: { x: number; y: number; z: number }[] };
+    const inB = (v: { x: number; z: number }) => v.x >= box.min.x && v.x <= box.max.x && v.z >= box.min.z && v.z <= box.max.z;
+    T.trail = [{ x: 41, y: 52, z: 480 }, { x: 41, y: 52, z: 484 }, { x: cx + 2, y: 52, z: cz }];
+    sim.step(emptyInput(), FIXED_DT); gc.step();
+    expect(T.trail.length, 'kept the pose inside').toBeGreaterThan(0);
+    expect(T.trail.every(inB), `sealed in: ${JSON.stringify(T.trail)}`).toBe(true);
+    // outside his sealed box (teleported out onto his approach, the seal still up): poses inside it are dropped
+    p.teleport({ x: 41, y: sim.physics.groundHeight(41, 480, 70).y, z: 480 }, sim.context(emptyInput(), FIXED_DT));
+    T.trail = [{ x: cx, y: 52, z: cz }, { x: 41, y: 52, z: 478 }];
+    sim.step(emptyInput(), FIXED_DT); gc.step();
+    if (sim.physics.dynamicSolids().some((s) => s.group === f.id)) expect(T.trail.some(inB), `outside: ${JSON.stringify(T.trail)}`).toBe(false);
+  });
+});

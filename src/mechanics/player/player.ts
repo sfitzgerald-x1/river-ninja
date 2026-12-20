@@ -41,6 +41,13 @@ const WATER_RETRY_TICKS = 10;
 /** The unstuck net: a window this long (s) with under UNSTUCK_MOVE (m) of travel; boxed in = ≥ 3 heading quadrants pushed
  *  UNSTUCK_PUSH_S (s) each, each gaining under UNSTUCK_GAIN (m). */
 const UNSTUCK_S = 2.0, UNSTUCK_MOVE = 0.3, UNSTUCK_PUSH_S = 0.15, UNSTUCK_GAIN = 0.1;
+/** The net's SECOND, mode-independent test ("he is trying to leave and nothing moves him"): over UNSTUCK_TRY_S he pushed in
+ *  ≥ 3 heading quadrants (UNSTUCK_PUSH_S each) and pressed jump / dodge / let-go (sneak) ≥ UNSTUCK_TRY_PRESSES times, and
+ *  moved under UNSTUCK_MOVE — in ANY mode (a hang, mantle, climb, wall state, swim …). */
+const UNSTUCK_TRY_S = 3.0, UNSTUCK_TRY_PRESSES = 2;
+/** The net's return TRAIL (the Lead, 8789395e): a safe pose every UNSTUCK_TRAIL_STEP (m) of grounded travel, the last
+ *  UNSTUCK_TRAIL_N kept; a return goes at least UNSTUCK_RETURN_MIN (m, plan) from where he is stuck, or not at all. */
+const UNSTUCK_TRAIL_STEP = 0.75, UNSTUCK_TRAIL_N = 12, UNSTUCK_RETURN_MIN = 1.0;
 
 /** A refused hit: `EVADED` (no deflect spark) with its reason (shared HitResultEx.evadedBy). */
 const refused = (by: EvadeReason): HitResultEx => ({ ...EVADED, evadedBy: by });
@@ -101,6 +108,11 @@ export class Player implements PlayerActor {
   /** The stuck window: where it started, how long, airborne throughout, and per heading quadrant the time he pushed that
    *  way and the ground it gained. */
   private stuckWin = { x: 0, y: 0, z: 0, px: 0, pz: 0, t: 0, air: true, qt: [0, 0, 0, 0], qd: [0, 0, 0, 0], on: false };
+  /** The second test's sliding window: one entry per step (position, heading quadrant or −1, an escape key pressed). */
+  private tryWin: { x: number; y: number; z: number; q: number; esc: boolean; dt: number }[] = [];
+  /** The net's trail of safe grounded poses (newest last); the position last step (a jump of > 3 m is a reset: cleared). */
+  private trail: Vec3[] = [];
+  private trailPrev: Vec3 | null = null;
   /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
   private passThrough = new Set<number>();
   private regenT = 0;
@@ -321,6 +333,7 @@ export class Player implements PlayerActor {
     this.passThrough.clear();
     this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
+    this.trail.length = 0;
     this.health.reset();
     // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
     // him near where he respawned, never back to an older shoreline / checkpoint) — once he is alive again
@@ -387,6 +400,7 @@ export class Player implements PlayerActor {
   teleport(pos: Vec3, ctx: SimContext, yaw?: number): void {
     if (!this.alive()) return;
     this.body.reset(pos, ctx.physics, yaw);
+    this.trail.length = 0;
     this.clearCombatState();
   }
 
@@ -792,6 +806,8 @@ export class Player implements PlayerActor {
     const m = this.body, W = this.stuckWin, dt = ctx.dt;
     const mode = m.mode as string;
     const d = this.directive;
+    this.updateTrail(ctx);
+    if (this.tryingAndHeld(ctx, mode)) return this.unstuckReturn(ctx, 'trying to leave, nothing moves him', UNSTUCK_TRY_S);
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish ||
       mode === 'mantle' || mode === 'ledgeHang' || mode === 'climb' || mode === 'wallRun' || mode === 'swim' ||
       mode === 'dodge' || mode === 'airDash' || mode === 'hurt' || mode === 'dead' ||
@@ -810,20 +826,65 @@ export class Player implements PlayerActor {
       W.qd[q] += step;
     }
     if (W.t < UNSTUCK_S - 1e-9) return false;
-    const boxed = W.qt.filter((t, i) => t >= UNSTUCK_PUSH_S - 1e-9 && W.qd[i] < UNSTUCK_GAIN).length >= 3;
+    // (the Lead, 8789395e: ALL FOUR quadrants — a man pushing three walls of a pocket with its fourth side open is not stuck)
+    const boxed = W.qt.filter((t, i) => t >= UNSTUCK_PUSH_S - 1e-9 && W.qd[i] < UNSTUCK_GAIN).length >= 4;
     if (!W.air && !boxed) return false;
+    if (!this.unstuckReturn(ctx, W.air ? 'airborne' : 'boxed in', W.t)) { restart(); return false; } // nowhere valid: he stays (searched again after another window)
+    return true;
+  }
+
+  /**
+   * THE NET's SECOND TEST (the Lead, 8e99d5fd): MODE-INDEPENDENT — over the last UNSTUCK_TRY_S he pushed in at least three
+   * of the four heading quadrants (UNSTUCK_PUSH_S each) AND pressed at least UNSTUCK_TRY_PRESSES of jump / dodge / let-go
+   * (sneak), and no position in the window is UNSTUCK_MOVE or more from its first: he is trying to leave and nothing moves
+   * him, whatever the mode says (a hang that will not release, a climb with no way on, a wall state against a rail). A
+   * player hanging or climbing by choice does not do that; in a real hang let-go drops him, on a climb up / down moves him.
+   * Exempt (the window restarts): dead, spawning, phased / vanished (a still Phase), hurt (a stagger), any directive that
+   * holds or roots him (a boss hold or a combat action: moveScale < 0.5, gravity changed, a snap or a set velocity). A gate
+   * nudge needs no exemption: it moves him ≥ 0.05 m every nudged step.
+   */
+  private tryingAndHeld(ctx: SimContext, mode: string): boolean {
+    const m = this.body, d = this.directive, T = this.tryWin;
+    const exempt = !this.alive() || this.spawning || this.phased || this.vanish || mode === 'dead' || mode === 'hurt' ||
+      d.moveScale < 0.5 || d.gravityScale !== 1 || !!d.snapTo || !!d.setVelXZ || d.setVelY !== undefined;
+    if (exempt) { T.length = 0; return false; }
+    // the STICK's quadrant (camera-relative: W / D / S / A): pushes in three directions are three keys, not one key held
+    // while the camera turns (a hang reads its stick that way too)
+    const mv = ctx.input.move;
+    const q = Math.hypot(mv.x, mv.y) > 0.5 ? ((Math.round(Math.atan2(mv.x, mv.y) / (Math.PI / 2)) % 4) + 4) % 4 : -1;
+    const pr = ctx.input.pressed;
+    T.push({ x: m.pos.x, y: m.pos.y, z: m.pos.z, q, esc: !!(pr.jump || pr.dodge || pr.sneak), dt: ctx.dt });
+    let span = 0;
+    for (const e of T) span += e.dt;
+    while (T.length > 1 && span - T[0].dt >= UNSTUCK_TRY_S - 1e-9) { span -= T[0].dt; T.shift(); }
+    if (span < UNSTUCK_TRY_S - 1e-9) return false;
+    const o = T[0];
+    const qt = [0, 0, 0, 0];
+    let presses = 0;
+    for (const e of T) {
+      if (Math.hypot(e.x - o.x, e.y - o.y, e.z - o.z) >= UNSTUCK_MOVE) return false;
+      if (e.q >= 0) qt[e.q] += e.dt;
+      if (e.esc) presses++;
+    }
+    return presses >= UNSTUCK_TRY_PRESSES && qt.filter((t) => t >= UNSTUCK_PUSH_S - 1e-9).length >= 3;
+  }
+
+  /** The net's return (both tests): the deep-water return's path, no damage; false when no valid pose exists. */
+  private unstuckReturn(ctx: SimContext, why: string, secs: number): boolean {
+    const m = this.body, W = this.stuckWin;
     const safe = this.unstuckPose(ctx);
-    if (!safe) { restart(); return false; } // nowhere valid: he stays (searched again after another window)
+    if (!safe) { this.tryWin.length = 0; return false; }
     const from = { ...m.pos };
     m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — as the deep-water return does)
     this.unstuckReturns++;
     ctx.events.emit('playerReturned', { pos: { ...safe }, reason: 'unstuck' }); // (VFX draws the ink-swipe entrance from it)
     if (!import.meta.env?.PROD && import.meta.env?.MODE !== 'test')
-      console.warn(`[player] UNSTUCK return #${this.unstuckReturns}: wedged at (${from.x.toFixed(2)}, ${from.y.toFixed(2)}, ${from.z.toFixed(2)}) ${W.air ? 'airborne' : 'boxed in'} for ${W.t.toFixed(1)} s → (${safe.x.toFixed(2)}, ${safe.y.toFixed(2)}, ${safe.z.toFixed(2)}) — a level crease to fix`);
+      console.warn(`[player] UNSTUCK return #${this.unstuckReturns}: wedged at (${from.x.toFixed(2)}, ${from.y.toFixed(2)}, ${from.z.toFixed(2)}) ${why} for ${secs.toFixed(1)} s → (${safe.x.toFixed(2)}, ${safe.y.toFixed(2)}, ${safe.z.toFixed(2)}) — a level crease to fix`);
     this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
     this.phased = false;
     this.clearCombatState();
     W.on = false;
+    this.tryWin.length = 0;
     return true;
   }
 
@@ -831,30 +892,77 @@ export class Player implements PlayerActor {
    *  inside, else searched round the checkpoint if it is inside, else round the box's centre) — never out of the fight. */
   private unstuckPose(ctx: SimContext): Vec3 | null {
     const m = this.body, ph = ctx.physics;
-    const at = m.pos;
-    let box: Box3 | null = null;
-    for (const f of ctx.level.forts ?? []) {
-      const c = f.sealInside ?? f.courtyard;
-      if (!c || at.x < c.min.x || at.x > c.max.x || at.z < c.min.z || at.z > c.max.z) continue;
-      if (ph.dynamicSolids().some((s) => s.group === f.id && (s.tag === 'gate' || s.tag === 'ward'))) { box = c; break; }
+    const at = { ...m.pos };
+    const box = this.sealedBoxAt(ctx, at);
+    const inBox = (v: Vec3) => !box || (v.x >= box.min.x && v.x <= box.max.x && v.z >= box.min.z && v.z <= box.max.z);
+    const far = (v: Vec3) => Math.hypot(v.x - at.x, v.z - at.z) >= UNSTUCK_RETURN_MIN - 1e-9;
+    const floor = ctx.level.bounds.min.y + 2;
+    const ok = (v: Vec3 | null, maxY = Infinity): v is Vec3 => !!v && v.y > floor && v.y <= maxY + 1e-9 && far(v) && inBox(v);
+    // (1) the trail, newest first: ground he stood on (rule (e): it may be higher than the wedge), validated as it stands now
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      const t = this.trail[i];
+      if (!far(t) || !inBox(t)) continue;
+      const pose = m.placedSafe({ ...t }, ph);
+      if (ok(pose, t.y + 0.6)) return pose;
     }
-    const safe = this.findReturn(ctx);
-    if (!box) return safe;
-    const inBox = (v: Vec3) => v.x >= box!.min.x && v.x <= box!.max.x && v.z >= box!.min.z && v.z <= box!.max.z;
-    if (safe && inBox(safe)) return safe;
-    const ls = m.lastSafe;
-    const centre = { x: (box.min.x + box.max.x) / 2, y: at.y, z: (box.min.z + box.max.z) / 2 };
-    const bases = [ls, this.respawnPoint, centre].filter(inBox);
-    for (const b of bases) for (let r = 0; r <= 6 + 1e-9; r += 0.5) {
-      const n = r === 0 ? 1 : Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2, x = b.x + Math.cos(a) * r, z = b.z + Math.sin(a) * r;
-        if (!inBox({ x, y: 0, z })) continue;
-        const pose = m.placedSafe({ x, y: ph.groundHeight(x, z, Math.max(b.y, at.y) + 1.5).y, z }, ph);
-        if (pose && inBox(pose)) return pose;
+    // (2) the shore, as it stands (no rings round it: a ring pose near the wedge could be through its wall — or a seal)
+    {
+      const sh = m.shore;
+      if (far(sh) && inBox(sh)) { const pose = m.placedSafe({ ...sh }, ph); if (ok(pose, sh.y + 0.6)) return pose; }
+    }
+    // (3) the checkpoint anchor, the spawn — and, sealed in, the box's centre — AUTHORED points, searched in rings
+    const sp = ctx.level.spawns.player;
+    const bases: Vec3[] = [this.respawnPoint, sp];
+    if (box) bases.push({ x: (box.min.x + box.max.x) / 2, y: at.y, z: (box.min.z + box.max.z) / 2 });
+    for (const b0 of bases) {
+      if (!inBox(b0)) continue;
+      const by = ph.groundHeight(b0.x, b0.z, b0.y + 1.5).y;
+      for (let r = 0; r <= 6 + 1e-9; r += 0.5) {
+        const n = r === 0 ? 1 : Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+        for (let i = 0; i < n; i++) {
+          const a2 = (i / n) * Math.PI * 2, x = b0.x + Math.cos(a2) * r, z = b0.z + Math.sin(a2) * r;
+          if (!inBox({ x, y: 0, z }) || Math.hypot(x - at.x, z - at.z) < UNSTUCK_RETURN_MIN) continue;
+          const pose = m.placedSafe({ x, y: ph.groundHeight(x, z, by + 1.5).y, z }, ph);
+          if (ok(pose, by + 1.0)) return pose;
+        }
       }
     }
+    return null; // nothing at least UNSTUCK_RETURN_MIN away validates: do not fire (tried again after another window)
+  }
+
+  /** The sealed fort's box he stands in (its gate or a ward solid), or null. */
+  private sealedBoxAt(ctx: SimContext, v: Vec3): Box3 | null {
+    for (const f of ctx.level.forts ?? []) {
+      const c = f.sealInside ?? f.courtyard;
+      if (!c || v.x < c.min.x || v.x > c.max.x || v.z < c.min.z || v.z > c.max.z) continue;
+      if (ctx.physics.dynamicSolids().some((s) => s.group === f.id && (s.tag === 'gate' || s.tag === 'ward'))) return c;
+    }
     return null;
+  }
+
+  /**
+   * The net's TRAIL (the Lead, 8789395e): while grounded on safe ground (the motor's `lastSafe` this step), a pose is added
+   * each UNSTUCK_TRAIL_STEP of plan travel from the newest; the last UNSTUCK_TRAIL_N are kept. Cleared on a spawn, a
+   * teleport / reset (a jump of more than 3 m in one step) and kept consistent with a seal: sealed in a box, poses outside
+   * it are dropped; outside every sealed box, poses inside one are dropped.
+   */
+  private updateTrail(ctx: SimContext): void {
+    const m = this.body, T = this.trail, p = m.pos;
+    if (this.trailPrev && Math.hypot(p.x - this.trailPrev.x, p.y - this.trailPrev.y, p.z - this.trailPrev.z) > 3) T.length = 0;
+    this.trailPrev = { ...p };
+    const box = this.sealedBoxAt(ctx, p);
+    const inB = (v: Vec3, b: Box3) => v.x >= b.min.x && v.x <= b.max.x && v.z >= b.min.z && v.z <= b.max.z;
+    if (T.length) {
+      if (box) { if (T.some((v) => !inB(v, box))) this.trail = T.filter((v) => inB(v, box)); }
+      else if (T.some((v) => this.sealedBoxAt(ctx, v))) this.trail = T.filter((v) => !this.sealedBoxAt(ctx, v));
+    }
+    if (!this.alive() || !m.grounded) return;
+    const ls = m.lastSafe;
+    if (Math.hypot(ls.x - p.x, ls.z - p.z) > 0.05 || Math.abs(ls.y - p.y) > 0.05) return; // (not safe ground this step)
+    const last = this.trail[this.trail.length - 1];
+    if (last && Math.hypot(ls.x - last.x, ls.z - last.z) < UNSTUCK_TRAIL_STEP) return;
+    this.trail.push({ ...ls });
+    if (this.trail.length > UNSTUCK_TRAIL_N) this.trail.shift();
   }
 
   /** The hazard kills: ONE damage event (all remaining HP), ONE death; `noPose`: also the level-bug error, once. */
