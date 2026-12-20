@@ -71,9 +71,10 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       const level = buildJourney(seed);
       const got = level.solids.filter((s) => /^ronin-(terrace|stair|rock)$|^torii-beam$/.test(s.tag ?? ''));
       expect(got.map((s) => [s.tag, r3(s.box.min.x), r3(s.box.min.y), r3(s.box.min.z), r3(s.box.max.x), r3(s.box.max.y), r3(s.box.max.z)])).toEqual(PIECES);
-      // (after every other solid of the level but those appended at a LATER rank — the Empress's palace galleries, rank 3 —
-      // so his pieces' ids stand as they were measured)
-      const others = level.solids.filter((s) => !got.includes(s) && s.tag !== 'palace-gallery');
+      // (after every other solid of the level but those appended at a LATER rank — the Empress's palace galleries (rank 3)
+      // and her back gate's east wing (rank 4) — so his pieces' ids stand as they were measured)
+      const after = Math.max(...got.map((s) => s.id));
+      const others = level.solids.filter((s) => !got.includes(s) && !(s.group === 102 && s.id > after)); // (her palace's later-rank solids: the galleries, the back gate's east wing)
       expect(Math.min(...got.map((s) => s.id))).toBeGreaterThan(Math.max(...others.map((s) => s.id)));
       const a3 = arenasOf(level).find((a) => a.stop === 'A3')!;
       expect(got.every((s) => a3.decks.includes(s.id))).toBe(true);
