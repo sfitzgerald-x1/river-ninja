@@ -201,6 +201,8 @@ describe('the journey: leg 2', () => {
             let leastSlope = Infinity;
             let atS = '';
             const stand: [number, number, number][] = [];
+            // (the valley head's new rock — variant B — is no standing place: `valleyHead.test` proves no reached vertex on it)
+            const vhEdited = new Set(p.info.valleyHead?.edited ?? []);
             for (let r = 0; r < t.rows; r++)
               for (let c = 0; c < t.cols; c++) {
                 const x = t.originX + c * t.cellSize;
@@ -212,7 +214,7 @@ describe('the journey: leg 2', () => {
                     const sl = hf.slopeDeg(x, z);
                     if (sl < leastSlope) [leastSlope, atS] = [sl, `(${x}, ${z}) ${h.toFixed(1)}`];
                   }
-                } else if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG) stand.push([x, h, z]);
+                } else if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG && !vhEdited.has(r * t.cols + c)) stand.push([x, h, z]);
               }
             for (const so of lv.solids) if (standableTop(so.box) && so.box.max.x > T.x0 - 32 && so.box.min.x < T.x1 + 32 && so.box.max.z > 852 - 32) stand.push([(so.box.min.x + so.box.max.x) / 2, so.box.max.y, (so.box.min.z + so.box.max.z) / 2]);
             let leastSlack = Infinity;
@@ -413,8 +415,17 @@ describe('the journey: leg 2', () => {
             // and the grid cells their sheer flanks share with the ground beside them
             let hi = -Infinity;
             const nearRidge = (x: number, z: number) => [-2, 0, 2].some((dx) => [-2, 0, 2].some((dz) => inGorgeRidge(x + dx, z + dz)));
+            // (and the valley head's new rock — variant B's east ward head from z 800, court-side like the ridges and proven
+            // unreached by `valleyHead.test` — with the cells its face shares)
+            const vhE = new Set(p.info.valleyHead?.edited ?? []);
+            const T0 = lv.terrain;
+            const onVH = (x: number, z: number) => {
+              const c = Math.floor((x - T0.originX) / T0.cellSize);
+              const r = Math.floor((z - T0.originZ) / T0.cellSize);
+              return [[0, 0], [1, 0], [0, 1], [1, 1]].some(([dc, dr]) => vhE.has((r + dr) * T0.cols + c + dc));
+            };
             for (let x = G.faces.west.x0 - 14; x <= G.faces.east.x1 + 14; x += 1)
-              for (let z = G.faces.west.z0 - 14; z <= G.far.z0; z += 1) if (!nearRidge(x, z) && !(x > G.faces.west.x0 && x < G.faces.east.x1)) hi = Math.max(hi, hf.height(x, z));
+              for (let z = G.faces.west.z0 - 14; z <= G.far.z0; z += 1) if (!nearRidge(x, z) && !onVH(x, z) && !(x > G.faces.west.x0 && x < G.faces.east.x1)) hi = Math.max(hi, hf.height(x, z));
             expect(G.top - hi, 'ground beside the gorge faces').toBeGreaterThan(7.49);
           }
           const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt];
@@ -424,6 +435,9 @@ describe('the journey: leg 2', () => {
           const dist = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
           const joined = { x0: J.a4.pad.x1, x1: G.farExt.x1, z0: G.far.z0, z1: G.farExt.z1 };
           let worst = -Infinity;
+          const vhE2 = new Set(p.info.valleyHead?.edited ?? []);
+          const T2 = lv.terrain;
+          const onVH2 = (x: number, z: number) => [-2.1, 0, 2.1].some((dx) => [-2.1, 0, 2.1].some((dz) => vhE2.has(Math.round((z + dz - T2.originZ) / T2.cellSize) * T2.cols + Math.round((x + dx - T2.originX) / T2.cellSize))));
           for (let x = -64; x <= 100; x += 2)
             for (let z = G.stair.z0 - 40; z <= J.boundsZ1 - 2; z += 2) {
               if ([...tops, joined].some((t) => inR(t, x, z, 2.1)) || gz.some((g) => inR(g, x, z, 2.1)) || [0, 2.1, -2.1].some((dx) => [0, 2.1, -2.1].some((dz) => inGorgeRidge(x + dx, z + dz)))) continue;
@@ -431,6 +445,8 @@ describe('the journey: leg 2', () => {
               // (the summit behind the hall and its strips, and the vertex row beside them, are court-side: the `summit`
               // line judges them)
               if ([0, 2.1, -2.1].some((dx) => [0, 2.1, -2.1].some((dz) => inTempleSummit(x + dx, z + dz) || inSummitStrip(x + dx, z + dz)))) continue;
+              // (and the valley head's new rock, variant B: court-side, judged by the same `summit` line)
+              if (onVH2(x, z)) continue;
               worst = Math.max(worst, hf.height(x, z));
             }
           expect(worst, 'the ground round the temple hill').toBeLessThan(70.5);
@@ -464,7 +480,7 @@ describe('the journey: leg 2', () => {
             }
           }
           const csr = courtSideReach(lv, L);
-          console.log(`JOURNEY seed ${seed} court-side reach: ${csr.length ? csr.slice(0, 3).map((q) => `(${q.court}) ← ${q.from} ${q.d} m slack ${q.slack}`).join(' ; ') : 'clean'}`);
+          console.log(`JOURNEY seed ${seed} court-side reach: ${csr.length ? csr.slice(0, 14).map((q) => `(${q.court}) ← ${q.from} ${q.d} m slack ${q.slack}`).join(' ; ') : 'clean'}`);
           expect(csr, 'court-side ground within reach').toEqual([]);
         }
         // THE GORGES' PLAY SPACE BARE (both legs): no decor and no landform rock on the decks, in the pits, bays, on the

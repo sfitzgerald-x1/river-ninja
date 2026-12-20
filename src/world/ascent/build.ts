@@ -14,7 +14,7 @@ import { bambooGrove, densestWindow, GROVE_DATA, jitterGrid, nearSolid, tree, ty
 import { BAMBOO, DECOR_ROCK_MAX_H, DECOR_SIZE, FEET_LIFT, plainTrunk } from '../metrics';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
-import { loneTallRocks, roundRocks } from '../landforms';
+import { loneTallRocks, roundRocks, runLateTerrain } from '../landforms';
 import { rectXZ } from '../terrain';
 import { vinedBlock } from '../structures';
 import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, FORT_SHRINE_SPOTS, keepArenas, OPEN_FORTS, setClass } from './arenas';
@@ -1864,8 +1864,12 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   mark('zones');
   // every fall's sheet clear of what was planted or placed in its plumb footprint (the terrain coder's `clearCurtains`, the
   // user's waterfall: the reed in the whitewater) — on the journey (its ruling: today's layout pinned unchanged)
+  // the terrain coder's late ground edits, AFTER every scatter (the lead: they change nothing outside their own cells)
+  runLateTerrain(b);
   if (LY !== ASCENT) clearCurtains(b, [...water.reaches, water.pond], water.falls);
   const level = b.build(bounds, backdrop);
+  // the render-only far ground beyond the bounds (the terrain coder's far fields; `Level.farTerrain`)
+  if (info.farTerrain) level.farTerrain = info.farTerrain;
   const lateFrom = b.nextSolidId; // (the late solids take ids from here: a removed solid's id stays unused, never reused)
   level.terrain.arenaEdges = arenaEdgesOf(level.terrain, info);
   level.paths = levelPaths();

@@ -17,7 +17,7 @@ import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { type TreeKind } from './forest';
-import { buriedShare, createLandforms, deferRockDrop, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
+import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
@@ -97,6 +97,12 @@ export interface ReliefInfo {
   /** Leg 4's summit raised on this level (`applyTempleSummit`, after every relief pass): from then on `reliefFeatures`
    *  declares its faces for the validator — before it, no pass sees it (the solids keep main's ids). */
   summitRaised?: boolean;
+  /** The valley's head (variant B) reshaped on this level (`applyValleyHead`): its edits, from then on declared. */
+  valleyHead?: { rects: Rect[]; edited: number[]; structures?: number[]; removed: { id: number; tag: string; at: [number, number, number] }[]; decorRemoved: Record<string, number> };
+  /** The render-only far ground beyond the level's bounds (`Level.farTerrain`, the captain's field): `applyValleyHead`. */
+  farTerrain?: TerrainData[];
+  /** The water this relief made (`ascentWater`'s result): late passes cut its reaches and add falls in place. */
+  water?: AscentWater;
   /** The valley behind the spawn's gate reshaped on this level (`applySpawnValley`): from then on declared. */
   spawnValley?: boolean;
   /** The tors (archer posts / perches): centre, flat top height, height above the nearest path, top width. */
@@ -3522,7 +3528,9 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // over rock to the line, not over air; the row past the line comes DOWN to the pool's level — so the face drops at
   // the curtain's line itself, its edge columns too
   if (onJourney) lipShelf(tc, falls, [...reaches, pondRec]);
-  return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.gateZ - 1.5 : null, pond: pondRec, depths, plunges, rough };
+  const out: AscentWater = { river, reaches, falls, closedBelowZ: info.tight ? info.tight.gateZ - 1.5 : null, pond: pondRec, depths, plunges, rough };
+  info.water = out;
+  return out;
 }
 
 /** The lip's shelf (see the call): raise only, upstream of each curtain's line. */
@@ -4418,6 +4426,9 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       applyTempleSummit(b, info);
       // (and the valley behind the spawn's gate, reshaped last: see `applySpawnValley`)
       applySpawnValley(b, info);
+      // (and the valley's head at the top of the map, variant B: after the rocks' rounding — its cluster and gap passes read
+      // the ground — see `applyValleyHead`)
+      deferLateTerrain(b, (bb) => applyValleyHead(bb, info));
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -4899,6 +4910,8 @@ export function buildAscentPreview(
     const c = { x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 };
     s.box.max.y = Math.max(s.box.min.y + 0.2, b.th(c.x, c.z) + 1.15);
   }
+  // the late ground edits, AFTER every scatter and placement (the lead: they change nothing outside their own cells)
+  runLateTerrain(b);
   b.zone('killVolume', box3(B.x0 - 30, -90, B.z0 - 30, B.x1 + 30, -30, B.z1 + 30), 'below-world');
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed, ...(snow ? { snow } : {}) });
   withFalls(level).falls = water.falls.map((f) => ({ lip: { ...f.lip }, foot: { ...f.foot }, dir: { ...f.dir }, halfWidth: f.halfWidth, drop: f.drop }));
@@ -6428,6 +6441,8 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     }, null));
     // THE MOUNTAIN BEHIND THE HALL (the lead b505901c): from the court, its annex, the far deck and its walk and the strips
     // behind them, with Phase, nothing reaches the summit — a player up the mountain is out of the level
+    // (and the valley head's new rock — variant B: the west head, the east ward's head — the same rule: nobody up it)
+    const vhRock = new Set(info.valleyHead?.edited ?? []);
     if (TEMPLE_SUMMIT_ON.on)
       out.push(floodFrom('summit', (x, z, i) => {
         // (the starts: the court, annex, far deck, walk and strips; and the ground at the shoulders' feet — beside each end
@@ -6435,7 +6450,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         const T = TEMPLE_SUMMIT.summit;
         const foot = !inTempleSummit(x, z) && x >= T.x0 - 8 && x <= T.x1 + 8 && z >= 852 && z <= T.z1 && g[i] <= J.Y - 2;
         return ((tops.some((t) => x >= t.x0 && x <= t.x1 && z >= t.z0 && z <= t.z1) || inSummitStrip(x, z)) && g[i] <= J.Y + 0.5) || foot;
-      }, (i) => inTempleSummit(vx(i), vz(i)) && g[i] >= J.Y + 1, null));
+      }, (i) => (inTempleSummit(vx(i), vz(i)) || vhRock.has(i)) && g[i] >= J.Y + 1, null));
     setKit(KIT_BASE);
   }
   const tv = info.tight;
@@ -7643,6 +7658,8 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (the valley behind the spawn's gate, once reshaped: outside play behind the closed gate — its slopes and spurs are
   // declared; the 'valley' line judges that nobody gets there)
   if (info.spawnValley) list.push({ kind: 'cliff', name: 'the valley behind the spawn gate (outside play)', rect: { x0: SPAWN_REAR.x0, z0: info.layout.bounds.z0 - 4, x1: SPAWN_REAR.x1, z1: SPAWN_REAR.z1 } });
+  // (the valley's head, variant B, once reshaped: every edited rect is declared rock — `applyValleyHead`)
+  if (info.valleyHead) for (const r of info.valleyHead.rects) list.push({ kind: 'cliff', name: "the valley's head (variant B)", rect: { x0: r.x0 - 4, z0: r.z0 - 4, x1: r.x1 + 4, z1: r.z1 + 4 } });
   // (leg 4's summit behind the hall, once raised: its sheer faces and tapered shoulders are declared cliffs — the validator
   // reads them here; the relief's own passes ran before it and never see it)
   if (info.summitRaised) {
@@ -7651,7 +7668,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   }
   // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }
@@ -8703,6 +8720,340 @@ export function summitShoulder(x: number, z: number): number {
  * and the undergrowth planted after keeps off it (`keepOut`). So everything before it is main's, id for id.
  */
 /**
+ * THE VALLEY's HEAD, VARIANT B (the user: "the valley ends in such a way that you can go the edge … the fortress walls
+ * would block going up the valley further"; the lead 2a4d74f8 / 05325640, the journey coder's B needs r3): journey only,
+ * LATE — after every structure, trunk and rock has its id (the summit's and the palace's order): the main grid, the level's
+ * bounds and every random pass stay as on main. Edits (raise only, but for the side crests' outer strip and the spring's
+ * notch):
+ *  - THE WEST HEAD closed: x ≤ −30, z ≥ 836 rises sheer to 105 … 130 (the west valley no longer runs to the edge).
+ *  - THE EAST WARD's HEAD closed: x ≥ 62, z ≥ 800 rises sheer to 100 … 135; the river springs from a fall out of a notch
+ *    in the face (lip (85.5, 92.8, 800) on the face's own grid line, the notch's bed 0.28 m under the stream to it: out of every air reach from the far deck (78)) into the pool at its foot; its record north of the head is cut, in place.
+ *  - THE SIDE CRESTS moved in (z ≥ 660, leg 4): at |x| 127.5 a crest ≥ the old cut's height, the outer strip falling
+ *    back behind it, so the grid's cut at x ±150 is never the skyline.
+ *  - THE CURTAIN's RIMS (the journey coder's curtain at z 679 … 682, x −40 … 112, top 80): sheer ≥ 92 from x −40 west and
+ *    from x 112 east, over z 668 … 720; the barbican's west side yard (x −38 … 12, z 682 … 716: 2 m off the forecourt pad) down to the floor (≤ 67):
+ *    nothing standable within 38 m of the curtain's line above 80 − 1.5 − Phase's lip at its distance.
+ *  - THE WEST TERRACE at 73 (x −58 … −24, z 770 … 830): sheer edges (the journey coder's retaining walls).
+ * Run after the rocks' rounding (`deferLateTerrain`): pieces on edited cells — rocks with their pieces, any other solid,
+ * the decor — are removed, their ids staying used.
+ */
+export const VALLEY_HEAD = {
+  west: { x1: -30, z0: 836, base: 105 },
+  east: { x0: 62, z0: 800, base: 100 },
+  spring: { x0: 84, x1: 87, z0: 800, z1: 813, bed: 92.52, surface: 92.8, lip: { x: 85.5, z: 800 }, foot: { x: 85.5, z: 798.6 }, half: 1.5 },
+  sides: { z0: 660, crestAt: 127.5, inner: 118, outer: 150, fall: 0.9, rise: 5 },
+  rims: { z0: 668, z1: 720, west: -40, east: 112, top: 92 },
+  /** The barbican's west side yard (the journey coder's): floor, ≤ 67 — its ground already at the floor (62 … 67) untouched, so the rocks there stay (the curtain's top 80 out of every standable reach). */
+  yard: { x0: -38, x1: 12, z0: 682, z1: 716, y: 67 },
+  terrace: { x0: -58, x1: -26, z0: 770, z1: 830, y: 72.5 },
+} as const;
+/** The far ground beyond the level (render only, `Level.farTerrain`): 4 m cells. NORTH (z 890 … 1,050): the ridge at
+ *  z 960 … 1,000 standing 150 … 190 m with peaks to ≈ 210, falling to 120 … 140 at its far edge. The SIDES (x ±150 …
+ *  ±238, the level's length): a ridge 30 … 40 m over the side mountains at the cut, at |x| ≈ 190, falling 45 m to the far
+ *  edge — so the grid's cut is never the skyline. Each field's edge row / column is the main grid's (its in-between
+ *  vertices on their neighbours' average: `applyValleyHead`); the north field's first row runs on over the side fields'. */
+export const FAR = { cell: 4, north: { z1: 1050, ridgeZ: 980, ridgeH: 170, edgeH: 130, peaks: [{ x: -95, h: 38, w: 22 }, { x: 10, h: 30, w: 26 }, { x: 105, h: 40, w: 20 }] }, side: { width: 88, crestAt: 40, over: 32, fall: 45, z0: 60 } } as const;
+export function farFields(t: TerrainData): TerrainData[] {
+  const cs = FAR.cell;
+  const main = new Heightfield(t);
+  const mx0 = t.originX;
+  const mx1 = t.originX + (t.cols - 1) * t.cellSize;
+  const mz0 = t.originZ;
+  const mz1 = t.originZ + (t.rows - 1) * t.cellSize;
+  // (the sides: from z 60 — every eye of leg 4 is within the fog's 600 m of it — to the main's last row, on the main grid's own 2 m cells — their seam column one for
+  // one with the main's edge vertices)
+  const scs = t.cellSize;
+  const zS = Math.max(mz0, mz1 - Math.floor((mz1 - FAR.side.z0) / scs) * scs);
+  const slopeAt = (hs: number[], cols: number, rows: number, c: number) => {
+    const paint = new Array<number>(cols * rows);
+    for (let r = 0; r < rows; r++)
+      for (let j = 0; j < cols; j++) {
+        const gx = (hs[r * cols + Math.min(cols - 1, j + 1)] - hs[r * cols + Math.max(0, j - 1)]) / (2 * c);
+        const gz = (hs[Math.min(rows - 1, r + 1) * cols + j] - hs[Math.max(0, r - 1) * cols + j]) / (2 * c);
+        paint[r * cols + j] = Math.atan(Math.hypot(gx, gz)) * (180 / Math.PI) > 35 ? 2 : 0;
+      }
+    return paint;
+  };
+  const slope = (hs: number[], cols: number, rows: number) => {
+    const paint = new Array<number>(cols * rows);
+    for (let r = 0; r < rows; r++)
+      for (let j = 0; j < cols; j++) {
+        const gx = (hs[r * cols + Math.min(cols - 1, j + 1)] - hs[r * cols + Math.max(0, j - 1)]) / (2 * cs);
+        const gz = (hs[Math.min(rows - 1, r + 1) * cols + j] - hs[Math.max(0, r - 1) * cols + j]) / (2 * cs);
+        paint[r * cols + j] = Math.atan(Math.hypot(gx, gz)) * (180 / Math.PI) > 35 ? 2 : 0;
+      }
+    return paint;
+  };
+  // the sides
+  const S = FAR.side;
+  const sideCols = Math.round(S.width / scs) + 1;
+  const sideRows = Math.round((mz1 - zS) / scs) + 1;
+  const side = (sgn: 1 | -1): TerrainData => {
+    const heights = new Array<number>(sideCols * sideRows);
+    for (let r = 0; r < sideRows; r++) {
+      const z = zS + r * scs;
+      const zc = Math.max(mz0, z);
+      const xe = sgn > 0 ? mx1 : mx0;
+      const s0 = main.height(xe, zc);
+      let hc = s0;
+      for (let k = 0; k <= 30; k += 2) hc = Math.max(hc, main.height(xe - sgn * k, zc));
+      const crest = hc + S.over + 10 * (valueNoise(sgn * 4.1, z / 45, 9911) * 0.5 + 0.5) + 6 * (1 - Math.abs(valueNoise(sgn * 7.3, z / 17, 9913)));
+      for (let j = 0; j < sideCols; j++) {
+        const off = j * scs;
+        let y = off <= S.crestAt ? s0 + (crest - s0) * smoothstep(0, S.crestAt, off) : crest - S.fall * smoothstep(S.crestAt, S.width, off);
+        y += 4 * (1 - Math.abs(valueNoise((xe + sgn * off) / 13, z / 11, 9915))) * smoothstep(0, 12, off);
+        if (j === 0) y = s0;
+        // (the column order runs west → east in both fields)
+        heights[r * sideCols + (sgn > 0 ? j : sideCols - 1 - j)] = y;
+      }
+    }
+    // (its last row meets the north field's 4 m row: its in-between vertices on their neighbours' average)
+    const lr = (sideRows - 1) * sideCols;
+    const odd0 = 1; // (the north field's 4 m vertices fall on the side fields' even columns, both sides)
+    for (let j = odd0; j < sideCols - 1; j += 2) if (j > 0) heights[lr + j] = (heights[lr + j - 1] + heights[lr + j + 1]) / 2;
+    return { originX: sgn > 0 ? mx1 : mx0 - S.width, originZ: zS, cellSize: scs, cols: sideCols, rows: sideRows, heights, paint: slopeAt(heights, sideCols, sideRows, scs) };
+  };
+  const west = side(-1);
+  const east = side(1);
+  // the north, over the sides' width too
+  const N = FAR.north;
+  const nx0 = mx0 - S.width;
+  const nCols = Math.round((mx1 - mx0 + 2 * S.width) / cs) + 1;
+  const nRows = Math.round((N.z1 - mz1) / cs) + 1;
+  const nh = new Array<number>(nCols * nRows);
+  const seam = (x: number) => (x < mx0 - 1e-6 ? west.heights[(sideRows - 1) * sideCols + Math.round((x - west.originX) / scs)] : x > mx1 + 1e-6 ? east.heights[(sideRows - 1) * sideCols + Math.round((x - east.originX) / scs)] : main.height(x, mz1));
+  for (let r = 0; r < nRows; r++) {
+    const z = mz1 + r * cs;
+    for (let j = 0; j < nCols; j++) {
+      const x = nx0 + j * cs;
+      const zc = N.ridgeZ + 20 * valueNoise(x / 60, 0.7, 9901);
+      const peak = N.peaks.reduce((m, p) => Math.max(m, p.h * Math.exp(-(((x - p.x) / p.w) ** 2))), 0);
+      const s0 = seam(x);
+      const crest = Math.max(N.ridgeH + 20 * valueNoise(x / 40, 2.3, 9903) + peak, s0 + 25);
+      let y = z <= zc ? s0 + (crest - s0) * smoothstep(mz1, zc, z) : crest + (N.edgeH + 10 * valueNoise(x / 30, 5.1, 9907) - crest) * smoothstep(zc, N.z1, z);
+      y += 6 * (1 - Math.abs(valueNoise(x / 14, z / 12, 9905))) * smoothstep(mz1, mz1 + 12, z);
+      if (r === 0) y = s0;
+      nh[r * nCols + j] = y;
+    }
+  }
+  const north: TerrainData = { originX: nx0, originZ: mz1, cellSize: cs, cols: nCols, rows: nRows, heights: nh, paint: slope(nh, nCols, nRows) };
+  return [north, west, east];
+}
+export const VALLEY_HEAD_ON = { on: true };
+/** The vertices the valley head's late pass changed, by the terrain they belong to (the checks that read a built level). */
+export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
+/** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
+ *  stands outside their cells must be identical. A new late edit adds its switch here. */
+export const LATE_EDITS: { on: boolean }[] = [VALLEY_HEAD_ON];
+/** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
+ *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
+ *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
+ *  used; nothing is re-placed. */
+export function clearEditedCells(b: LevelBuilder, changed: Uint8Array): { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] } {
+  const t = b.terrain;
+  const cs = t.cellSize;
+  const onCell = (x: number, z: number) => {
+    const c = Math.floor((x - t.originX) / cs);
+    const r = Math.floor((z - t.originZ) / cs);
+    for (const [dc, dr] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const cc = c + dc;
+      const rr = r + dr;
+      if (cc >= 0 && rr >= 0 && cc < t.cols && rr < t.rows && changed[rr * t.cols + cc]) return true;
+    }
+    return false;
+  };
+  const touches = (B: Box3) => {
+    const sx = Math.max(0.25, Math.min(cs / 2, B.max.x - B.min.x));
+    const sz = Math.max(0.25, Math.min(cs / 2, B.max.z - B.min.z));
+    for (let x = B.min.x; x <= B.max.x + 1e-6; x += sx) for (let z = B.min.z; z <= B.max.z + 1e-6; z += sz) if (onCell(Math.min(x, B.max.x), Math.min(z, B.max.z))) return true;
+    return false;
+  };
+  const natural = (so: Solid) => so.tag === 'trunk' || (so.material === 'rock' && (so.tag === undefined || so.tag === 'rock'));
+  const solids: { id: number; tag: string; at: [number, number, number] }[] = [];
+  const structures: number[] = [];
+  // (a rock on the edited cells whose cluster partner stands off them stays — its partner would stand alone, and the rock
+  // rule's later passes would take the partner too, off the edited cells: it is grounded on the edited ground instead)
+  const gap = (a: Box3, c: Box3) => Math.hypot(Math.max(a.min.x - c.max.x, 0, c.min.x - a.max.x), Math.max(a.min.z - c.max.z, 0, c.min.z - a.max.z));
+  const isRock = (so: Solid) => so.material === 'rock' && (so.tag === undefined || so.tag === 'rock');
+  const offRocks = b.solids.filter((so) => isRock(so) && !touches(so.box));
+  const hf = new Heightfield(t);
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const so = b.solids[i];
+    if (!touches(so.box)) continue;
+    if (!natural(so)) {
+      structures.push(so.id);
+      continue;
+    }
+    if (isRock(so) && offRocks.some((q) => gap(q.box, so.box) < 0.1)) {
+      let lo = Infinity;
+      for (let x = so.box.min.x; x <= so.box.max.x + 1e-6; x += 0.25) for (let z = so.box.min.z; z <= so.box.max.z + 1e-6; z += 0.25) lo = Math.min(lo, hf.height(Math.min(x, so.box.max.x), Math.min(z, so.box.max.z)));
+      if (so.box.min.y > lo - 0.2) so.box.min.y = lo - 0.2;
+      continue;
+    }
+    solids.push({ id: so.id, tag: `${so.material}/${so.tag ?? ''}`, at: [(so.box.min.x + so.box.max.x) / 2, so.box.max.y, (so.box.min.z + so.box.max.z) / 2] });
+    b.solids.splice(i, 1);
+  }
+  let decor = 0;
+  for (let i = b.decor.length - 1; i >= 0; i--)
+    if (onCell(b.decor[i].pos.x, b.decor[i].pos.z)) {
+      b.decor.splice(i, 1);
+      decor++;
+    }
+  for (let i = b.zones.length - 1; i >= 0; i--) if (b.zones[i].kind === 'thicket' && touches(b.zones[i].box)) b.zones.splice(i, 1);
+  return { decor, solids, structures };
+}
+
+export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
+  if (!VALLEY_HEAD_ON.on || !info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
+  const V = VALLEY_HEAD;
+  const t = b.terrain;
+  const H = t.heights;
+  const cs = t.cellSize;
+  const zTop = t.originZ + (t.rows - 1) * cs;
+  const changed = new Uint8Array(t.cols * t.rows);
+  const raised = new Uint8Array(t.cols * t.rows);
+  let n = 0;
+  const set = (i: number, h: number) => {
+    if (Math.abs(H[i] - h) > 1e-6) {
+      if (h > H[i]) raised[i] = 1;
+      H[i] = h;
+      changed[i] = 1;
+      n++;
+    }
+  };
+  for (let r = 0; r < t.rows; r++) {
+    const z = t.originZ + r * cs;
+    if (z < V.sides.z0) continue;
+    // the side crests' height on this row, from the row as it stands before any edit (each side: the highest ground from
+    // the crest's line out to the cut, + a little)
+    const crestOf = (sg: number) => {
+      let hi = -Infinity;
+      for (let xx = V.sides.crestAt; xx <= V.sides.outer + 1e-6; xx += cs) hi = Math.max(hi, H[r * t.cols + Math.round((sg * xx - t.originX) / cs)]);
+      return hi + V.sides.rise * (valueNoise(sg * 3.3, z / 9, 9817) * 0.5 + 0.5);
+    };
+    const crestE = crestOf(1);
+    const crestW = crestOf(-1);
+    for (let c = 0; c < t.cols; c++) {
+      const x = t.originX + c * cs;
+      const i = r * t.cols + c;
+      let y = H[i];
+      // the curtain's rims
+      if (z >= V.rims.z0 && z <= V.rims.z1 && (x <= V.rims.west || x >= V.rims.east)) y = Math.max(y, V.rims.top + 3 * (valueNoise(x / 7, z / 5, 9811) * 0.5 + 0.5));
+      // the barbican's west side yard: down to the floor
+      if (x >= V.yard.x0 && x <= V.yard.x1 && z >= V.yard.z0 && z <= V.yard.z1) y = Math.min(y, V.yard.y);
+      // the west terrace
+      if (x >= V.terrace.x0 && x <= V.terrace.x1 && z >= V.terrace.z0 && z <= V.terrace.z1) y = V.terrace.y;
+      // the west head
+      if (x <= V.west.x1 && z >= V.west.z0) y = Math.max(y, V.west.base + 12 * (valueNoise(x / 15, z / 11, 9813) * 0.5 + 0.5) + Math.min(14, 0.3 * (z - V.west.z0)));
+      // the east ward's head (the spring's notch below)
+      if (x >= V.east.x0 && z >= V.east.z0) y = Math.max(y, V.east.base + 12 * (valueNoise(x / 15, z / 11, 9815) * 0.5 + 0.5) + Math.min(20, 0.35 * (z - V.east.z0)));
+      if (x >= V.spring.x0 && x <= V.spring.x1 && z >= V.spring.z0 && z <= V.spring.z1) y = V.spring.bed;
+      // the side crests: the crest at |x| crestAt, the outer strip falling back behind it (never higher than the crest)
+      const ax = Math.abs(x);
+      if (ax >= V.sides.inner) {
+        // (all at once from the first row past z0: a blend over z leaves diagonal blades along the crest)
+        const w = z > V.sides.z0 + 1e-6 ? 1 : 0;
+        const crest = x > 0 ? crestE : crestW;
+        if (ax >= V.sides.crestAt) {
+          const cap = crest - V.sides.fall * (ax - V.sides.crestAt);
+          const target = Math.max(cap, crest - V.sides.fall * (V.sides.outer - V.sides.crestAt));
+          const yy = ax <= V.sides.crestAt + cs ? Math.max(y, crest) : Math.min(y, target);
+          y = y + (yy - y) * w;
+        } else if (ax >= V.sides.crestAt - cs) y = y + (Math.max(y, crest) - y) * w;
+      }
+      set(i, y);
+    }
+  }
+  // the seams for the far fields: the main grid's edge vertices between the 4 m grid's on their neighbours' average (the
+  // last row: odd columns; the side columns: the rows the sides' 4 m rows (from the last row down) skip; inside rock)
+  {
+    const r = t.rows - 1;
+    for (let c = 1; c < t.cols - 1; c += 2) set(r * t.cols + c, (H[r * t.cols + c - 1] + H[r * t.cols + c + 1]) / 2);
+    // (the side fields are on the main grid's own 2 m rows: their seam needs no averaging — nothing south of z 660 moves)
+  }
+  // the river: its record north of the head cut in place; the spring's reach on the notch and its fall into the pool
+  const W = info.water;
+  if (W) {
+    for (const rv of W.reaches) {
+      const P = rv.points;
+      if (!P.some((p) => p.y > V.spring.foot.z) || !P.some((p) => p.y < V.east.z0)) continue;
+      // (the cut reach's round cap must end short of the spring's lip: its first point a half-width + 0.5 m before it)
+      const hw0 = Math.max(...rv.widths) / 2;
+      const zCut = Math.min(V.spring.foot.z - 1.5, V.spring.lip.z - hw0 - 0.5);
+      let k = P.findIndex((p) => p.y <= zCut);
+      if (k <= 0) continue;
+      const a = P[k - 1];
+      const q = P[k];
+      const u = (a.y - zCut) / (a.y - q.y || 1);
+      const first = { x: a.x + (q.x - a.x) * u, y: zCut };
+      const wd = rv.widths[k - 1] + (rv.widths[k] - rv.widths[k - 1]) * u;
+      const sy = rv.surfaceY[k - 1] + (rv.surfaceY[k] - rv.surfaceY[k - 1]) * u;
+      rv.points.splice(0, k, first);
+      rv.widths.splice(0, k, wd);
+      rv.surfaceY.splice(0, k, sy);
+      // (the old bed beyond the cut reach's new cap is dry now: its ground comes up out of the water — a bank 0.2 m over the
+      // pool's surface, up to the head's face)
+      for (let r = 0; r < t.rows; r++) {
+        const z = t.originZ + r * cs;
+        if (z <= first.y || z >= V.east.z0) continue;
+        for (let c = 0; c < t.cols; c++) {
+          const x = t.originX + c * cs;
+          const i = r * t.cols + c;
+          const d = Math.hypot(x - first.x, z - first.y);
+          if (d > wd / 2 + 0.05 && d < wd / 2 + 6 && H[i] < sy + 0.2) set(i, sy + 0.2);
+        }
+      }
+      const S = V.spring;
+      // (its plunge pool deepened under the sheet's foot — 1.2 m under the pool's surface within 5 m of the foot: the fall's
+      // footprint lies on the edited cells, so what the curtain's clearing takes there is the edit's own)
+      for (let r = 0; r < t.rows; r++) {
+        const z = t.originZ + r * cs;
+        if (Math.abs(z - S.foot.z) > 6 || z >= V.east.z0) continue;
+        for (let c = 0; c < t.cols; c++) {
+          const x = t.originX + c * cs;
+          if (Math.hypot(x - S.foot.x, z - S.foot.z) <= 5) {
+            const i = r * t.cols + c;
+            if (H[i] > sy - 1.2) set(i, sy - 1.2);
+          }
+        }
+      }
+      b.river({ points: [{ x: S.lip.x, y: S.z1 - 1 }, { x: S.lip.x, y: S.lip.z + S.half + 0.1 }], widths: [S.half * 2, S.half * 2], surfaceY: [S.surface, S.surface], flow: 1.4 });
+      W.falls.push({ lip: { x: S.lip.x, y: S.surface, z: S.lip.z }, foot: { x: S.foot.x, y: sy, z: S.foot.z }, dir: { x: 0, z: -1 }, halfWidth: S.half, drop: S.surface - sy });
+      break;
+    }
+  }
+  // what stands on the edited cells goes (decor, rocks, trunk columns, thickets); structures there are reported
+  const cleared = clearEditedCells(b, changed);
+  const removed = cleared.solids;
+  const decorRemoved: Record<string, number> = { all: cleared.decor };
+  if (cleared.structures.length) decorRemoved.structuresOnEditedCells = cleared.structures.length;
+  info.farTerrain = farFields(t);
+  // (the new ROCK — raised vertices, not the yard's floor nor the terrace: the court-side targets nobody may reach)
+  const inYT = (i: number) => {
+    const x = t.originX + (i % t.cols) * cs;
+    const z = t.originZ + Math.floor(i / t.cols) * cs;
+    return (x >= V.yard.x0 - cs && x <= V.yard.x1 + cs && z >= V.yard.z0 - cs && z <= V.yard.z1 + cs) || (x >= V.terrace.x0 - cs && x <= V.terrace.x1 + cs && z >= V.terrace.z0 - cs && z <= V.terrace.z1 + cs);
+  };
+  VALLEY_HEAD_EDITED.set(t.heights, new Set([...raised.keys()].filter((i) => raised[i] && !inYT(i))));
+  info.valleyHead = {
+    rects: [
+      { x0: t.originX, z0: V.west.z0, x1: V.west.x1, z1: zTop },
+      { x0: V.east.x0, z0: V.east.z0, x1: t.originX + (t.cols - 1) * cs, z1: zTop },
+      { x0: t.originX, z0: V.sides.z0, x1: -V.sides.inner, z1: zTop },
+      { x0: V.sides.inner, z0: V.sides.z0, x1: t.originX + (t.cols - 1) * cs, z1: zTop },
+      { x0: t.originX, z0: V.rims.z0, x1: V.rims.west, z1: V.rims.z1 },
+      { x0: V.rims.east, z0: V.rims.z0, x1: t.originX + (t.cols - 1) * cs, z1: V.rims.z1 },
+      { x0: V.terrace.x0, z0: V.terrace.z0, x1: V.terrace.x1, z1: V.terrace.z1 },
+      { x0: t.originX, z0: zTop - 2, x1: t.originX + (t.cols - 1) * cs, z1: zTop },
+    ],
+    edited: [...changed.keys()].filter((i) => changed[i]),
+    removed,
+    decorRemoved,
+  };
+  return n;
+}
+
+/**
  * THE VALLEY BEHIND THE SPAWN (the user, on the journey: "we should improve the valley shape when looking behind you from
  * the spawn" — two flat-topped slabs with a slot of sky between them): behind the closed gate (z ≤ −436) the ground
  * becomes a valley mouth running on south — its floor low along the river (x ≈ 70, the culvert's water), its two flanks
@@ -8855,6 +9206,7 @@ export function courtSideReach(level: Level, layout: AscentLayout, opts: { extra
   const court = (x: number, z: number) => tops.some((r) => inR(r, x, z)) || inGorgeRidge(x, z) || (TEMPLE_SUMMIT_ON.on && inSummitStrip(x, z)) || !!opts.extraCourt?.(x, z);
   const C: [number, number, number][] = [];
   const S: { x: number; z: number; y: number; what: string }[] = [];
+  const vhRock = VALLEY_HEAD_EDITED.get(t.heights);
   const x0 = -90;
   const x1 = 130;
   const z0 = G.stair.z0 - 45;
@@ -8862,6 +9214,13 @@ export function courtSideReach(level: Level, layout: AscentLayout, opts: { extra
   for (let z = Math.ceil((z0 - t.originZ) / cs) * cs + t.originZ; z <= z1; z += cs)
     for (let x = Math.ceil((x0 - t.originX) / cs) * cs + t.originX; x <= x1; x += cs) {
       const h = t.heights[Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs)];
+      // (the valley head's new rock, variant B: neither a source nor a target here — it ties into the side mountains, whose
+      // natural tops nobody stands on either; `valleyHead.test` judges it with a flood from every path: unreached, and out of
+      // reach of every reached point)
+      if (vhRock?.has(Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs))) continue;
+      // (and the west terrace beside the court, variant B — the journey coder's middle ward at 72.5, its retaining edge on the
+      // court's west wall: the WALL is the barrier there (top 81.1), and `valleyHead.test` holds the terrace out of its reach)
+      if (vhRock && x >= VALLEY_HEAD.terrace.x0 && x <= VALLEY_HEAD.terrace.x1 + cs && z >= VALLEY_HEAD.terrace.z0 && z <= VALLEY_HEAD.terrace.z1) continue;
       if (TEMPLE_SUMMIT_ON.on && inTempleSummit(x, z)) {
         if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG) C.push([x, h, z]);
         continue;
