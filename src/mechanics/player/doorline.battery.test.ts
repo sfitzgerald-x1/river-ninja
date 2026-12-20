@@ -2,8 +2,8 @@
 // wall-gap nook, his west wall top and the Shogun's doorway (and her lip / outer wall top where her fort has `sealInside`),
 // each try-to-stay input for 9 s after the engage. THE METRIC (the reviewer's finding 5): the time from the engage until
 // EVERY gate and ward box of the fort is SOLID. A run passes when that is ≤ N (GATE_NUDGE_HOLD_S + 1.5 s), or when he
-// leaves and the boss lets go ("let go": disengaged with no damage kept). Anything else fails. Default: a short subset
-// at the Ronin's gate and the Shogun's door; JOURNEY_LONG=1: every input at every spot. Rows that fail on the pair
+// leaves and the boss lets go ("let go": disengaged with no damage kept). Anything else fails. Default: the six that failed
+// hardest before the core fixes (SHORT below); JOURNEY_LONG=1: every input at every spot. Rows that fail on the pair
 // (core e7e8aca7 + this motor) are `it.fails` with their numbers and the reason in the title.
 import { describe, expect, it } from 'vitest';
 import type { Action, Fort, Level } from '../../core/contract';
@@ -199,30 +199,24 @@ const ALL_HOWS: How[] = ['stand', 'hold back', 'hold back + hop', 'double jump b
 const SPOTS: { name: string; start: string; fort: number; boss: RegExp; x: number; z: number; y?: number; inward: number }[] = [
   { name: 'Ronin gate', ...RON, x: 41, z: 489.8, inward: 0 },
   { name: 'Ronin nook', ...RON, x: 30.8, z: 501.5, inward: Math.PI / 2 },
-  { name: 'Ronin wall top', ...RON, x: 30.3, z: 512, y: 55.2, inward: Math.PI / 2 },
+  { name: 'Ronin wall top', ...RON, x: 30.3, z: 495, y: 55.05, inward: Math.PI / 2 }, // his west wall's top (55.0); z 512 is a gap
   { name: 'Shogun door', ...SHO, x: 0, z: 836.25, inward: 0 },
   { name: 'Empress lip', ...EMP, x: -30, z: 216.2, inward: 0 },
   { name: 'Empress W wall top (outer half)', ...EMP, x: -36.93, z: 230, y: 33.2, inward: Math.PI / 2 },
 ];
 
-/** [spot, how] pairs that fail on the pair (e7e8aca7 + this motor), with today's numbers. THE CAUSE (traced, roll back x20 at
- *  the Ronin's gate): each pass crosses the line in 1–2 ticks, so the sole-overlap hold never fills and no nudge fires;
- *  the swing starts while he is inside and clear, and 0.9 s later he has rolled out of the box, so it aborts (2.22 →
- *  3.12 s); it seals only when a swing happens to end with him inside (5.22 s), or never in 9 s. The core's to close. */
+/** [spot, how] pairs that fail on the pair, with their numbers. */
 const FAILS_ON_PAIR: Record<string, string> = {
-  'Ronin gate|roll back x20': 'sealed at 4.72 s, 0 nudges (in/out across the line aborts the swing)',
-  'Ronin gate|attack spam back': 'sealed at 3.90 s, 0 nudges',
-  'Ronin gate|charge attack spam': 'sealed at 7.67 s, 5 nudge ticks',
-  'Ronin nook|roll back x20': 'never sealed in 9 s, engaged, 0 nudges',
-  'Ronin wall top|roll back x20': 'never sealed in 9 s, engaged',
-  'Ronin wall top|attack spam back': 'never sealed in 9 s, engaged, 12.5 boss HP lost',
-  'Ronin wall top|charge attack spam': 'never sealed in 9 s, engaged',
-  'Ronin wall top|rhythm wait 0 sprint': 'never sealed in 9 s, engaged, 53 nudge ticks',
-  'Ronin wall top|rhythm wait 0.25': 'never sealed in 9 s, engaged',
-  'Ronin wall top|rhythm wait 0.5': 'never sealed in 9 s, engaged',
-  'Shogun door|roll back x20': 'never sealed in 9 s, engaged, 0 nudges',
+  // core 4066ee04 (traced): the FIRST swing still aborts when he rolls out (swing 2.22 → abort 3.12 s); the rule then engages
+  // and the next swing seals (3.23 → solid 4.15 s). Under the bound only if the first abort cannot happen.
+  'Ronin gate|roll back x20': 'sealed at 3.65 s, 43 nudge ticks (the first swing aborts when he rolls out)',
+  // core 4066ee04: the first swing starts only at 4.35 s and aborts at 5.25 s, then seals.
+  'Ronin gate|charge attack spam': 'sealed at 5.88 s, 18 nudge ticks (the first swing starts late and aborts)',
 };
-const SHORT = new Set(['Ronin gate|stand', 'Ronin gate|jamb kick', 'Ronin gate|rhythm wait 0.25', 'Ronin gate|charge attack spam', 'Shogun door|stand', 'Shogun door|rhythm wait 0.25']);
+/** The default form (CI time): the six that failed hardest before the core's fixes — the nook walk-back ("stand"), the roll
+ *  across the Shogun's door, charge-attack spam and the roll across at the Ronin's gate, the step-back-on rhythm, her lip
+ *  (where her fort has `sealInside`). The clean entries with 0 nudges are doorline.test.ts's default rows. */
+const SHORT = new Set(['Ronin nook|stand', 'Shogun door|roll back x20', 'Ronin gate|charge attack spam', 'Ronin gate|roll back x20', 'Ronin gate|rhythm wait 0.25', 'Empress lip|stand']);
 const herBox = !!journeyLevel(1).forts.find((f) => f.id === 2)?.sealInside;
 describe(`the door-line battery, journey seed 1 (N = ${N} s)`, () => {
   for (const S of SPOTS) {
@@ -233,7 +227,9 @@ describe(`the door-line battery, journey seed 1 (N = ${N} s)`, () => {
       const known = FAILS_ON_PAIR[key];
       (known ? it.fails : it)(`${S.name} — ${how}${known ? ` [pair: ${known}]` : ''}`, { timeout: 120_000 }, () => {
         const r = rig(1, S.start, S.fort, S.boss); const w = newWatch();
-        place(r, S.x, S.z, S.y); engage(r);
+        place(r, S.x, S.z, S.y);
+        if (S.y !== undefined) expect(r.p.pos.y, `${S.name}: standing on the top`).toBeGreaterThan(S.y - 0.3);
+        engage(r);
         const boss = r.boss as unknown as { hp?: () => number; maxHp?: () => number };
         const hp0 = boss.hp?.() ?? NaN;
         let disengaged = 0, sealedAt = -1, nudgeTicks = 0, lastN = 0, keptAtReset = 0;

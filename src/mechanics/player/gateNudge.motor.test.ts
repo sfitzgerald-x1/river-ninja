@@ -91,3 +91,35 @@ it('after the last nudge: nothing carries on, his facing is untouched (the revie
     expect(row.yawAfter, row.name).toBeCloseTo(row.yawBefore, 6);
   }
 });
+
+// THE REVIEWER's ff3624e BLOCKER (its r30): nudged off a face — along it past its END, or straight away from it — a body in a
+// ledge hang, a climb or a wall slide lets go into the air within 2 ticks of his hands leaving the face, and cannot mantle
+// back onto the ledge from mid-air. Short walls (x −1.5 … 1.5, face z 2) so "past the end" exists.
+const nudgeTo = (r: Rig, d: { x: number; z: number }) => r.sim.events.emit('gateNudge' as never, { fortId: 1, actorId: r.p.id, dir: { x: d.x, y: 0, z: d.z }, minClear: 2 } as never);
+const offFace = (r: Rig) => r.p.pos.x - 0.35 > 1.5 + 0.2 || r.p.pos.z < 2 - (0.35 + 0.25); // his hands can no longer reach the face
+for (const [what, solid, start, reach] of [
+  ['ledge hang', W(1, box3(-1.5, 0, 2, 1.5, 3.0, 3)), { x: 0, y: 0, z: 1.5 }, 'ledgeHang'],
+  ['climb', W(1, box3(-1.5, 0, 2, 1.5, 8, 3), { climbable: true }), { x: 0, y: 0, z: 1.0 }, 'climb'],
+  ['wall slide', W(1, box3(-1.5, 0, 2, 1.5, 8, 3)), { x: 0, y: 4, z: 1.64 }, 'wallSlide'],
+] as [string, Solid, { x: number; y: number; z: number }, string][]) {
+  for (const d of [{ x: 1, z: 0 }, { x: 0, z: -1 }]) {
+    it(`a nudged ${what} lets go when his hands leave the face (dir ${d.x},${d.z})`, () => {
+      const r = rig(start, { yaw: 0, level: flatLevel([solid]), combat: createCombatKit().combat, settle: 10 });
+      let t = 0;
+      for (; t < 200 && r.p.body.mode !== reach; t++) r.step({ yaw: 0, down: (reach === 'wallSlide' ? ['forward'] : t < 25 ? ['forward', 'jump'] : reach === 'climb' ? ['forward'] : []) as Action[], pressed: t === 0 || (reach === 'climb' && t === 2) ? (['jump'] as Action[]) : [] });
+      expect(r.p.body.mode, `reached the ${reach}`).toBe(reach);
+      let offAt = -1, worst = 0;
+      for (let k = 0; k < 40; k++) {
+        nudgeTo(r, d); r.step({ yaw: 0 });
+        if (offFace(r) && offAt < 0) offAt = k;
+        if (offAt >= 0 && r.p.body.mode === reach) worst = Math.max(worst, k - offAt + 1);
+      }
+      expect(worst, `${what} still attached ${worst} ticks after his hands left the face`).toBeLessThanOrEqual(2);
+      // no mantle back from mid-air: holding forward from where the nudge left him, he does not regrab or mantle before he
+      // lands (from the ground a run at the wall climbs it as usual — that is ordinary parkour, not this)
+      let caught = '';
+      for (let k = 0; k < 90 && !r.p.body.grounded; k++) { r.step({ yaw: 0, down: ['forward'] as Action[] }); if (/ledgeHang|mantle/.test(r.p.body.mode) && !caught) caught = `${r.p.body.mode} at airborne tick ${k}`; }
+      if (offAt >= 0) expect(caught, `${what}: caught the ledge again from mid-air`).toBe('');
+    });
+  }
+}

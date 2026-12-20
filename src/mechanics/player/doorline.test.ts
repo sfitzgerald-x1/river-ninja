@@ -191,10 +191,10 @@ const SHO = { start: 'at=boss4&skip=3', fort: 4, boss: /Shogun/, inPt: [0, 848] 
 /** [line, expected to fail on the pair, numbers]. On the pair every row passes at N; the titles carry main's measured
  *  state (without the pair). */
 const LINES: [Line, boolean, string][] = [
-  [{ ...RON, name: 'Ronin: on his gate\'s line (centre z 489.8, body over the gate box), fighting', x: 41, z: 489.8, inward: 0 }, true, 'pair e7e8aca7: 3.7 s — he walks back on during the swing and it aborts (core); main: wards never rise'],
+  [{ ...RON, name: 'Ronin: on his gate\'s line (centre z 489.8, body over the gate box), fighting', x: 41, z: 489.8, inward: 0 }, false, 'pair: passes (e7e8aca7 alone: 3.7 s, the swing aborted on his return); main: wards never rise'],
   [{ ...RON, name: 'Ronin: in the mouth of the west wall-gap nook (centre x 30.8 inside the box, body in the gap strip)', x: 30.8, z: 501.5, inward: Math.PI / 2, tol: 0.1 }, false, 'pair: sealed at 3.2 s (before 78781d83); main: wards wait'],
   [{ ...RON, name: 'Ronin: deep in the west wall-gap nook (centre x 30.1, outside the box: the leash\'s case)', x: 30.1, z: 501.5, inward: Math.PI / 2, tol: 0.3 }, false, 'main: he resets at ~6.5 s (be1f1b5 leash)'],
-  [{ ...RON, name: 'Ronin: on the west wall top before the fight (30.3, 512; centre outside the box: the leash\'s case)', x: 30.3, z: 512, y: 55.2, inward: Math.PI / 2, tol: 0.3 }, false, 'main: he resets (leash)'],
+  [{ ...RON, name: 'Ronin: on the west wall top before the fight (30.3, 55.0, 495; centre outside the box: the leash\'s case)', x: 30.3, z: 495, y: 55.05, inward: Math.PI / 2, tol: 0.3 }, false, 'main: he resets (leash)'],
   [{ ...RON, name: 'Ronin: the 1 s / 3 s lip rhythm at his door (z 489.22 ↔ 489.75)', x: 41, z: 489.75, inward: 0, rhythm: [489.22, 489.75] }, false, 'pair: passes; be1f1b5 alone sealed at 7.8 s'],
   [{ ...EMP, name: 'Empress: standing still on her door\'s lip (−30, 216.2), over the gate box', x: -30, z: 216.2, inward: 0, tol: 0.08 }, false, 'pair + rn/empress-combined: sealed at 3.7 s (before 78781d83); main: centre outside her courtyard, she never lets go (9.0 s)'],
   [{ ...EMP, name: 'Empress: on the OUTER half of her west wall top (−36.93, 33, 230), over the west ward', x: -36.93, z: 230, y: 33.2, inward: Math.PI / 2, tol: 0.1 }, false, 'pair + rn/empress-combined: sealed at 3.1 s (before 78781d83); main: centre outside, she never lets go (8.9 s)'],
@@ -217,7 +217,9 @@ for (const seed of SEEDS) {
       const today = needsBox && !herBox ? `no sealInside for her here (expected to fail): ${today0}` : today0;
       (fails ? it.fails : it)(`${L.name} [${today}]`, { timeout: 120_000 }, () => {
         const r = rig(seed, L.start, L.fort, L.boss); const w = newWatch();
-        place(r, L.rhythm ? L.x : L.x, L.rhythm ? L.rhythm[0] : L.z, L.y); engage(r);
+        place(r, L.rhythm ? L.x : L.x, L.rhythm ? L.rhythm[0] : L.z, L.y);
+        if (L.y !== undefined) expect(r.p.pos.y, `${L.name}: standing on the top`).toBeGreaterThan(L.y - 0.3);
+        engage(r);
         if (L.rhythm) for (let t = 0; t < HOLD; t += 4) { hold(r, w, L.x, L.rhythm[0], 1, 0.08); hold(r, w, L.x, L.rhythm[1], 3, 0.08); }
         else hold(r, w, L.x, L.z, HOLD, L.tol ?? 0.12);
         assertRule(r, w, stepIn(r, w, L.inPt[0], L.inPt[1]), L.name);
@@ -235,8 +237,8 @@ for (const seed of SEEDS) {
     // again and again — still sealed within N, the line never held longer than N, and a boss that resets keeps no damage
     for (const li of [0, 8]) for (const P of [0.3, 0.6, 1.0]) {
       const L = LINES[li][0], who = L.name.split(':')[0];
-      const pairFails = li === 0 && P < 1; // e7e8aca7: 7.0 / 8.0 s — back on before the 0.9 s swing ends, it aborts (core)
-      (pairFails ? it.fails : it)(`carried off ${who}'s door line, then straight back onto it after ${P} s, repeatedly${pairFails ? ` [pair e7e8aca7: open ${P === 0.3 ? '7.0' : '8.0'} s — the swing aborts on his return (core)]` : ''}`, { timeout: 120_000 }, () => {
+      const pairFails = li === 0 && P < 1; // 4066ee04: still open 7.0 / 5.6 s at 0.3 / 0.6 s (the core's to close; traced to the captain)
+      (pairFails ? it.fails : it)(`carried off ${who}'s door line, then straight back onto it after ${P} s, repeatedly${pairFails ? ` [pair 4066ee04: open ${P === 0.3 ? '7.0' : '5.6'} s — he is back on the line before the swing seals (core)]` : ''}`, { timeout: 120_000 }, () => {
         const r = rig(seed, L.start, L.fort, L.boss); const w = newWatch();
         place(r, L.x, L.z); engage(r);
         const boxes: Box3[] = [...(r.f.gate ? [r.f.gate] : []), ...(r.f.wards ?? [])];
@@ -323,6 +325,10 @@ for (const seed of SEEDS) {
         }
         const m = `${name}: ${spots} spots on the line with the centre inside; ${ok} carried clear in time onto floor; ${noAxis.length} with NO nudge (the controller ran out of axes)${noAxis.length ? ': ' + noAxis.slice(0, 8).join(' ') : ''}; worst over the limit ${worst.toFixed(2)} s${bad.length ? ' — ' + bad.join(' | ') : ''}`;
         console.log(`DOORLINE ${m}`);
+        // NAMED LIMIT (the captain, 4066ee04): her NE corner (−3.34, 246.76) has no inward axis — her footprint box reaches onto
+        // the hillside behind her wall (a world wedge); it is proposed to trim her `sealInside` so it counts as outside.
+        const LIMITS = [[-3.34, 246.76]];
+        for (const spot of noAxis) { const [sx, sz] = spot.slice(1, -1).split(', ').map(Number); expect(LIMITS.some(([lx, lz]) => Math.hypot(sx - lx, sz - lz) < 0.6), `no nudge at ${spot}, not a named limit — ${m}`).toBe(true); }
         expect(ok + noAxis.length, m).toBe(spots);
       });
     }

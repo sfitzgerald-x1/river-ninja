@@ -4968,6 +4968,27 @@ export class Motor implements MotorView {
     const onFloor = this.mode === 'ground' || this.mode === 'slide';
     const body = { pos: this.pos, vel: { x: (n.x * need) / ctx.dt, y: 0, z: (n.z * need) / ctx.dt }, radius: BODY_R, height: this.height };
     ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: onFloor, stepHeight: onFloor ? MOVE.stepHeight : 0, snapDown: onFloor ? MOVE.snapDown : 0 });
+    // the wall-attached modes hold onto a face: moved off it (away from it, or along it past its end), his hands no longer
+    // reach it — he lets go into the air at once (no regrab for ledgeRegrabDelay), never hanging or clinging on nothing
+    // (the movement reviewer's ff3624e blocker: a nudged ledge hang stayed hanging 0.5 m past the wall's end)
+    const attached = this.mode === 'ledgeHang' || this.mode === 'climb' || this.mode === 'wallSlide' || this.mode === 'wallRun';
+    if (!attached) return;
+    const wn = this.mode === 'ledgeHang' ? this.ledge?.normal : this.mode === 'climb' ? this.attachN : (this.wallNormal ?? this.attachN);
+    if (!wn) return;
+    const reach = BODY_R + 0.2;
+    const handY = this.mode === 'ledgeHang' ? this.pos.y + this.height * 0.9 : this.pos.y + this.height * 0.6;
+    const from = { x: this.pos.x, y: handY, z: this.pos.z };
+    const to = { x: this.pos.x - wn.x * reach, y: handY, z: this.pos.z - wn.z * reach };
+    const lowFrom = { x: this.pos.x, y: this.pos.y + this.height * 0.5, z: this.pos.z };
+    const lowTo = { x: this.pos.x - wn.x * reach, y: lowFrom.y, z: this.pos.z - wn.z * reach };
+    if (ctx.physics.raycast(from, to) || ctx.physics.raycast(lowFrom, lowTo)) return;
+    this.leaveWall(wn);
+    this.wallCoyoteT = Infinity;
+    this.attachCd = MOVE.ledgeRegrabDelay;
+    this.ledge = null;
+    this.vel.x = this.vel.z = 0;
+    if (this.vel.y > 0) this.vel.y = 0;
+    this.setMode('air');
   }
 
   private move(wasGrounded: boolean): Contacts {
