@@ -25,18 +25,18 @@ const covered = (bases: T.Matrix4[], x: number, z: number) => bases.some(m => {
 const ring = (extra: object = {}) => ({ ownerId: 7, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: { x: 0, y: 0, z: 0 }, duration: 1.6, startTime: 0, ...extra });
 const lane = (extra: object = {}) => ({ ownerId: 7, kind: 'fireLine', a: { x: 0, y: 0, z: 0 }, b: { x: 0, y: 0, z: 26 }, halfWidth: 1.4, duration: 0.5, startTime: 0, ...extra });
 const segOff = (x: number, z: number) => Math.hypot(x, z - Math.min(26, Math.max(0, z)));
-/** Her lane hurts within halfWidth + 0.3 of its segment (empress.ts); her ring within thickness / 2 + 0.3 of its line. */
+/** Her band's drawn edges: the published half-widths (a body, 0.3 m in radius, touching them is hit). */
 const LANE_EDGE = 1.4 + FIRE_GRACE, RING_HALF = 0.8 + FIRE_GRACE;
 
 describe('fire tell: ragged but honest edges', () => {
-  it('her lane is drawn to its TRUE damage edge (1.7 m): its whole edge is inked, nothing past it by more than the slack', () => {
+  it('her lane is drawn to its edge (1.4 m): its whole edge is inked, nothing past it by more than the slack', () => {
     for (const time of [0.02, 0.2, 0.35, 0.48]) {
       const tell = new FireTell(), { stamps, batch } = recorder();
       tell.start(lane() as never, flatGround);
       tell.draw(time, 0, camera, batch);
       for (const s of stamps) if (isGround(s.m)) for (const c of corners(s.m)) expect(segOff(c.x, c.z)).toBeLessThanOrEqual(LANE_EDGE + FIRE_EDGE_SLACK + 1e-6);
       const bases = stamps.filter(s => s.tile === Stamp.Stroke && same(s.color, soot)).map(s => s.m);
-      // The true edge (1.7 m from its axis, round both caps) lies under the ink base all the way round.
+      // Its edge (1.4 m from its axis, round both caps) lies under the ink base all the way round.
       for (let k = 0; k < 60; k++) {
         const z = 0.5 + 25 * k / 59;
         expect(covered(bases, LANE_EDGE, z) && covered(bases, -LANE_EDGE, z), `side at z ${z.toFixed(1)}`).toBe(true);
@@ -48,7 +48,7 @@ describe('fire tell: ragged but honest edges', () => {
       }
     }
   });
-  it('her ring: its TRUE damage band (±1.1 m of its line) is inked edge to edge as it closes, nothing past the slack', () => {
+  it('her ring: its band (±0.8 m of its line) is inked edge to edge as it closes, nothing past the slack', () => {
     for (const time of [0, 0.4, 0.8, 1.2]) {
       const tell = new FireTell(), { stamps, batch } = recorder();
       tell.start(ring() as never, flatGround);
@@ -97,7 +97,7 @@ describe('fire tell: ragged but honest edges', () => {
       bins[k] = Math.max(bins[k], reach - (r + RING_HALF));
     }
     expect(Math.max(...bins) - Math.min(...bins)).toBeGreaterThan(0.1);
-    expect(Math.max(...wash) - Math.min(...wash)).toBeGreaterThan(0.3); // the scarlet runs unevenly inside the band
+    expect(Math.max(...wash) - Math.min(...wash)).toBeGreaterThan(0.25 * RING_HALF); // the scarlet runs unevenly inside the band
     expect(stamps.filter(s => s.tile === Stamp.Spill && same(s.color, soot)).length).toBeGreaterThan(2); // blots
     // A lane's caps are not semicircles: how far the ink reaches past the true edge varies round each cap.
     const lt = new FireTell(), l = recorder();

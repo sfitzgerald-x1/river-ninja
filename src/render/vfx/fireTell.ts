@@ -21,10 +21,10 @@ const wob = (k: number, time: number) => 0.5 + 0.5 * Math.sin(hash(k) * 6.2832 +
 const ease = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
 /** How far a drawn edge may reach past the true damage edge (never inside it): the outline is ragged within this. */
 export const FIRE_EDGE_SLACK = 0.3;
-/** How far past its published half-width the Empress's fire hurts (`empress.ts`: the ring within thickness / 2 + 0.3 of
- *  its line, the lane within halfWidth + 0.3 of its segment). Her tells are drawn to that TRUE edge; the Shogun's
- *  flat-ended line hurts within exactly its half-width. */
-export const FIRE_GRACE = 0.3;
+/** How far past its published half-width her fire is drawn. None: the drawn band IS the published one (± halfWidth);
+ *  the mechanics' extra 0.3 m is a body's radius — a body touching the drawn band is hit (the Lead's ruling). Nothing
+ *  lit lies outside it. */
+export const FIRE_GRACE = 0;
 /** A fixed hash in [0, 1) (stroke lengths and flick heights; no allocation, no Rng). */
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const up = new T.Vector3(0, 1, 0);
@@ -415,7 +415,8 @@ export class FireTell {
         }
         if (head && (band || lit > 0.3)) {
           // Where a stroke is laid down, its wash bleeds into the floor (inside a wall).
-          const sw = band ? band * 1.2 : 0.46, so = Math.min(sw / 2, room - roomSag);
+          // (Lit: inside the band's true edges.)
+          const sw = band ? band * 0.95 : 0.46, so = Math.min(sw / 2, room - roomSag);
           if (so > 0) {
             const w2 = so + sw / 2;
             this.p.copy(this.base).addScaledVector(this.out, (so - sw / 2) / 2); this.p.y = this.base.y + 0.009;
