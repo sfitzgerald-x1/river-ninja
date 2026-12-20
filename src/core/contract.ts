@@ -1353,7 +1353,9 @@ export interface VfxSystem {
 
 /** HUD (src/ui/**). Drawn on the 2D overlay canvas, CSS pixels. */
 export interface Hud {
-  attach(events: EventBus<GameEvents>): void;
+  /** Optional clocks, for holds that must pause with the game (the boss-disengage hold): `eventTime` stamps events with
+   *  the end of the step they fire in; `renderTime` is the committed simulation time a render measures against. */
+  attach(events: EventBus<GameEvents>, eventTime?: () => number, renderTime?: () => number): void;
   update(dt: number, hud: HudView): void;
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
   /** True once the HUD draws HudView.run itself (timer, end screen, leaderboard); the game then skips its fallback. */
