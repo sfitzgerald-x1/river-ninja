@@ -21,6 +21,14 @@ import { ABILITY, FEEL } from './tuning';
  *    poiseOf(hit) from the pool — independent of HP resistance (never scaled by damageTakenMul).
  */
 export interface MechanicsHitInfo extends HitInfo {
+  /**
+   * ASK, DON'T HIT: deliver the hit through every gate as usual, but if the receiver WOULD TAKE it, it applies nothing
+   * and answers `withheld` (no damage, no stagger, no knockback, no event). Every refusal runs exactly as for a real hit
+   * (dodge i-frames and their `perfectDodge`, mercy, phase, an encounter's contact gate and its stamps). For an attack
+   * whose damage comes later than its contact test (a rush that ends in a planted cut): the run asks, the cut hits.
+   * ONLY THE PLAYER honours it (`Player`, `StubPlayer`); any other receiver treats the hit as real: never send it to one.
+   */
+  conditional?: true;
   /** Poise removed from targets that have a poise pool (shoguns). Attackers set it from COMBAT (`poise` fields). */
   poiseDamage?: number;
   /**
@@ -71,6 +79,8 @@ export const poiseOf = (hit: HitInfo): number => (hit as MechanicsHitInfo).poise
 
 /** receiveHit() may return this richer result (it is assignable to the contract's HitResult). */
 export interface HitResultEx extends HitResult {
+  /** A `conditional` hit the receiver would have taken: nothing was applied and nothing is emitted (not a deflect). */
+  withheld?: boolean;
   /** The hit was avoided by dodge i-frames / post-hit invulnerability: no `deflect` spark is emitted. */
   evaded?: boolean;
   /** The target was staggered / poise-broken by this hit. */
@@ -110,6 +120,8 @@ export const DELIBERATE_EVADES: readonly EvadeReason[] = ['roll', 'airDash', 'ph
 
 export const NO_HIT: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false });
 export const EVADED: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false, evaded: true });
+/** The answer to a `conditional` hit that would have landed (see MechanicsHitInfo.conditional). */
+export const WITHHELD: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false, withheld: true });
 
 /** HP pool with post-hit invulnerability and hit-flash timers. One per actor. */
 export class Health {
@@ -216,6 +228,7 @@ export function makeHit(attacker: Actor | { id: number; pos: Vec3 }, target: Act
  */
 export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo): HitResultEx {
   const res = target.receiveHit(hit, ctx) as HitResultEx;
+  if (res.withheld) return res; // a conditional hit that would have landed: nothing applied, nothing emitted
   if (res.applied) {
     // a finisher the receiver did not execute landed as an ordinary swipe: the event and the hit-stop say so
     const kind = (hit.kind as string) === 'finisher' && !res.executed ? ('swipe' as typeof hit.kind) : hit.kind;
