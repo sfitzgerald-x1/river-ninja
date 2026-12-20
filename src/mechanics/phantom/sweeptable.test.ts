@@ -41,7 +41,11 @@ const over = (a: Box, b: Box) => {
   const nx = Math.max(a.min.x, Math.min(cx, a.max.x)), nz = Math.max(a.min.z, Math.min(cz, a.max.z));
   return Math.hypot(nx - cx, nz - cz) < r - 1e-6;
 };
-function bruteOverlap(from: Vec3, to: Vec3, boxes: Box[]): number {
+/** the independent contact rule with another body (a static stub): heights overlap (feet .. feet + H) and centres closer
+ *  in x / z than R + its half-width + 1 cm */
+type Stub = { pos: Vec3; hw: number };
+const contact = (q: Vec3, a: Stub) => a.pos.y < q.y + H - 1e-9 && a.pos.y + H > q.y + 1e-9 && Math.hypot(a.pos.x - q.x, a.pos.z - q.z) < R + a.hw + 0.01 - 1e-9;
+function bruteOverlap(from: Vec3, to: Vec3, boxes: Box[], stubs: Stub[] = []): number {
   const pts = pathPoints(from, to);
   let first = -1, travelled = 0;
   for (let i = 0; i + 1 < pts.length && first < 0; i++) {
@@ -51,7 +55,7 @@ function bruteOverlap(from: Vec3, to: Vec3, boxes: Box[]): number {
     for (let j = i === 0 ? 1 : 0; j <= n; j++) {
       const q = { x: a.x + ((b.x - a.x) * j) / n, y: a.y + ((b.y - a.y) * j) / n, z: a.z + ((b.z - a.z) * j) / n };
       const bb = bodyAt(q);
-      if (boxes.some((s) => over(bb, s))) { first = travelled + (len * j) / n; break; }
+      if (boxes.some((s) => over(bb, s)) || stubs.some((a) => contact(q, a))) { first = travelled + (len * j) / n; break; }
     }
     travelled += len;
   }
@@ -59,17 +63,17 @@ function bruteOverlap(from: Vec3, to: Vec3, boxes: Box[]): number {
 }
 
 /** Does the body, stepped every 1 mm from `a` to `b` (one tick's real motion), enter any of `boxes`? */
-function movedThrough(a: Vec3, b: Vec3, boxes: Box[]): boolean {
+function movedThrough(a: Vec3, b: Vec3, boxes: Box[], stubs: Stub[] = []): boolean {
   const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 0.001));
   for (let j = 1; j <= n; j++) {
     const q = { x: a.x + ((b.x - a.x) * j) / n, y: a.y + ((b.y - a.y) * j) / n, z: a.z + ((b.z - a.z) * j) / n };
-    if (boxes.some((s) => over(bodyAt(q), s))) return true;
+    if (boxes.some((s) => over(bodyAt(q), s)) || stubs.some((st) => contact(q, st))) return true;
   }
   return false;
 }
 
 // ---- the REAL leap, forced from `from` to `to` in a world whose dynamic solids are the case's solids
-function realLeap(w: B, from: Vec3, to: Vec3): { stopped: boolean; endXZ: number; touched: boolean; boxes: Box[] } {
+function realLeap(w: B, from: Vec3, to: Vec3, stubs: Stub[] = []): { stopped: boolean; endXZ: number; touched: boolean; boxes: Box[] } {
   const ph = w.phantoms[0] as B;
   Object.assign(ph, { seq: 'leap', seqT: 0, leapFrom: { ...from }, leapTo: { ...to }, leapStopped: false, react: 'none', presence: 1 });
   ph.pos = { ...from };
@@ -82,18 +86,29 @@ function realLeap(w: B, from: Vec3, to: Vec3): { stopped: boolean; endXZ: number
     // (every millimetre of its real motion, not only tick ends; on the landing tick that motion is two straight pieces:
     //  the leap's last sub-steps to its end, then physics standing the body on its support — not one line between them)
     const landed = ph.seq !== 'leap' && !ph.leapStopped;
-    if (landed ? movedThrough(was, to, boxes) || movedThrough(to, ph.pos, boxes) : movedThrough(was, ph.pos, boxes)) touched = true;
+    if (landed ? movedThrough(was, to, boxes, stubs) || movedThrough(to, ph.pos, boxes) : movedThrough(was, ph.pos, boxes, stubs)) touched = true;
   }
   const stopped = ph.leapStopped as boolean;
   for (let i = 0; i < 6; i++) w.step(); // (6 ticks into its recovery: physics has resolved the landed body)
   return { stopped, endXZ: Math.hypot(ph.pos.x - to.x, ph.pos.z - to.z), touched, boxes };
 }
 
+/** A STATIC body (it never moves): another actor standing beside, above or below the leap's path. */
+function stubActor(id: number): B {
+  const st: B = {
+    id, kind: 'enemy', faction: 'enemy', pos: { x: 40, y: 0, z: -40 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, hw: R,
+    bounds: () => ({ min: { x: st.pos.x - R, y: st.pos.y, z: st.pos.z - R }, max: { x: st.pos.x + R, y: st.pos.y + H, z: st.pos.z + R } }),
+    alive: () => true, hp: () => 1, maxHp: () => 1, awareness: () => 'unaware', receiveHit: () => ({}), update: () => undefined, view: () => ({}),
+  };
+  return st;
+}
 function world(deg: number) {
   const h = plane(deg);
   const w = setup([spawn(901, at(0, h(0, 0), 0), 0, 'phantom', { groupId: 9 })], at(25, h(25, 25) + 0.01, 25), flatLevel([], [], h)) as B;
+  const stub = stubActor(7001);
+  w.sim.add(stub);
   w.run(0.1);
-  return { w, h };
+  return { w, h, stub };
 }
 
 describe('the continuous sweep: one table', () => {
@@ -103,14 +118,14 @@ describe('the continuous sweep: one table', () => {
     const worlds = [0, 5, 12].map((d) => ({ deg: d, ...world(d) }));
     const maxLen = Math.min(6.4, PHANTOM.leapSpeedMax * PHANTOM.leapTime - 0.05);
     for (let c = 0; c < N; c++) {
-      const { deg, w, h } = worlds[c % 3];
+      const { deg, w, h, stub } = worlds[c % 3];
       const ctx = w.ctx();
       const ang = rng.range(0, Math.PI * 2), len = rng.range(2.5, maxLen);
       const fx = rng.range(-6, 6), fz = rng.range(-6, 6);
       const from = { x: fx, y: h(fx, fz) + 0.001, z: fz };
       const tx = fx + Math.sin(ang) * len, tz = fz + Math.cos(ang) * len;
       const to = { x: tx, y: h(tx, tz) + 0.001, z: tz };
-      // 1–2 small solids on or near the path (boxes and vertical cylinders)
+      // 1–2 small solids on or near the path (boxes and vertical cylinders), and in half the cases a static body
       const startBody = bodyAt(from);
       const solids: Solid[] = [];
       const kinds = ['plate', 'post', 'corner', 'trunk', 'stump'] as const;
@@ -167,19 +182,36 @@ describe('the continuous sweep: one table', () => {
       }
       w.sim.physics.setDynamicSolids(solids);
       const boxes = solids.map((s) => ({ ...(s.box as Box), cyl: s.shape === 'cylinder' }));
+      // half the cases: a STATIC body grazing the leap's contact distance by 1–10 cm (in or out), standing on the ground,
+      // raised with its feet at the leaping body's top ± 6 cm (the box-top boundary), or below with its head at its feet ± 6 cm
+      const stubs: Stub[] = [];
+      stub.pos = { x: 40, y: h(40, -40), z: -40 };
+      if (rng.next() < 0.5) {
+        const p = leapPoint(from, to, rng.range(0.05, 0.95));
+        const ux = (to.x - from.x) / len, uz = (to.z - from.z) / len, side = rng.next() < 0.5 ? -1 : 1;
+        const g = rng.range(0.01, 0.1) * (rng.next() < 0.5 ? 1 : -1), off = R + R + 0.01 - g;
+        const sx = p.x + uz * side * off, sz = p.z - ux * side * off;
+        const mode = Math.floor(rng.next() * 3), dy = rng.range(-0.06, 0.06);
+        const sy = mode === 0 ? h(sx, sz) : mode === 1 ? p.y + H + dy : p.y - H + dy;
+        const cand = { pos: { x: sx, y: sy, z: sz }, hw: R };
+        if (!contact(from, cand) && Math.hypot(sx - w.player.pos.x, sz - w.player.pos.z) > 2) {
+          stub.pos = { ...cand.pos };
+          stubs.push(cand);
+        }
+      }
       const ok = leapClear(ctx, from, to, [w.phantoms[0], w.player]);
-      const firstOverlap = bruteOverlap(from, to, boxes);
+      const firstOverlap = bruteOverlap(from, to, boxes, stubs);
       const row = (rows[`${deg}°`] ??= { cases: 0, admitted: 0, refused: 0, refusedOverlap: 0, overlapAdmitted: 0, realOff: 0, realStopped: 0, realTouched: 0 });
       row.cases++;
       if (!ok) { row.refused++; if (firstOverlap >= 0) row.refusedOverlap++; continue; }
       row.admitted++;
       if (firstOverlap >= 0) row.overlapAdmitted++;
-      const real = realLeap(w, from, to);
+      const real = realLeap(w, from, to, stubs);
       if (real.stopped) row.realStopped++;
       if (real.touched) row.realTouched++;
       if (real.endXZ > 0.05) row.realOff++;
     }
-    for (const x of worlds) x.w.sim.physics.setDynamicSolids([]);
+    for (const x of worlds) { x.w.sim.physics.setDynamicSolids([]); x.stub.pos = { x: 40, y: x.h(40, -40), z: -40 }; }
     const lines = Object.entries(rows).map(([k, r]) => `  ${k.padEnd(4)} cases ${r.cases} · admitted ${r.admitted} · refused ${r.refused} (with a real overlap ${r.refusedOverlap}) · ADMITTED WITH AN OVERLAP ${r.overlapAdmitted} · real leap stopped ${r.realStopped}, touched a solid ${r.realTouched}, ended off its plan ${r.realOff}`);
     console.log(`[sweep table]\n${lines.join('\n')}`);
     for (const r of Object.values(rows)) {
@@ -357,5 +389,22 @@ describe('a solid or body arriving under the landing AFTER launch (the boss revi
     expect(r.endXZ).toBeLessThanOrEqual(0.05);
     expect(r.swings).toBe(1);
     expect(r.damage).toBe(1);
+  });
+});
+
+describe('Sol r5: another body, one contact rule for the plan and the leap', () => {
+  it('Sol’s raised guard (12°): the landing is refused — the real leap would stop on it at tick 8 — and a forced leap never passes through it', () => {
+    const h = (x: number) => x * Math.tan(rad(12));
+    const plinth = solid(box3(0.46, 0, 2.65, 1.4, 2.19, 3.5));
+    const w = setup([spawn(901, at(0, 0.001, 5), Math.PI, 'phantom', { groupId: 9 })], at(0, 0.001, 0), flatLevel([plinth], [], (x: number) => h(x))) as B;
+    const guard = stubActor(7002);
+    guard.pos = { x: 0.6, y: 2.191, z: 3.05 };
+    w.sim.add(guard);
+    w.run(0.1);
+    const from = { x: 0, y: 0.001, z: 5 };
+    const to = landingFor(w.ctx(), from, { x: 0, y: 0.001, z: 0 });
+    const g: Stub = { pos: guard.pos, hw: R };
+    expect(bruteOverlap(from, to, [], [g]), 'the independent rule sees the contact').toBeGreaterThanOrEqual(0);
+    expect(leapClear(w.ctx(), from, to, [w.phantoms[0], w.player])).toBe(false);
   });
 });

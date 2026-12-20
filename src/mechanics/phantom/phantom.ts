@@ -28,10 +28,10 @@ import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor,
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
-import { applySeparation, passesThroughBodies } from '../shared/separation';
+import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyFree, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
@@ -1927,16 +1927,6 @@ export class PhantomActor implements EnemyActor {
     if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
   }
 
-  /** Would a body at `feet` touch a living body (cylinders; a dodging player is passed through)? */
-  private bodyContact(ctx: SimContext, feet: Vec3): boolean {
-    for (const a of ctx.actors) {
-      if (a === this || !a.alive() || passesThroughBodies(a)) continue;
-      const b = a.bounds();
-      if (b.max.y <= feet.y || b.min.y >= feet.y + H) continue;
-      if (distXZ(a.pos, feet) < R + (b.max.x - b.min.x) / 2 + 0.01) return true;
-    }
-    return false;
-  }
 
   /**
    * One swept step along the arc: stops at the first sample that is not free of solids / terrain, would touch a body
@@ -1955,7 +1945,7 @@ export class PhantomActor implements EnemyActor {
       //  walkable terrain ridden — the plan and the leap agree)
       const prev = this.pos;
       const fromRest = prev.x === this.leapFrom.x && prev.y === this.leapFrom.y && prev.z === this.leapFrom.z;
-      if (!sweptSolidsFree(ctx, prev, s, fromRest) || !leapBodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || this.bodyContact(ctx, s)) {
+      if (!sweptSolidsFree(ctx, prev, s, fromRest) || !leapBodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || leapBodyContact(ctx, s, [this], prev, fromRest)) {
         this.leapStopped = true;
         this.vel = { x: 0, y: 0, z: 0 };
         return;
