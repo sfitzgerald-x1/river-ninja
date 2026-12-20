@@ -36,7 +36,16 @@
 .rn-touch-fullscreen { right: calc(59px + env(safe-area-inset-right, 0px)); }
 .rn-touch[hidden] + .rn-touch-fullscreen,
 .rn-touch-fullscreen:not(.exit) .shrink, .rn-touch-fullscreen.exit .expand { display: none; }
-.rn-touch-pause:not(.resume) .play, .rn-touch-pause.resume .bars { display: none; }
+/* Keep the caption inside the same button so tapping the word also opens the menu. */
+.rn-touch-pause span {
+  position: absolute;
+  inset: 44px 0 auto;
+  font: italic 400 12px/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: .04em;
+  color: rgba(21, 18, 15, .62);
+  text-shadow: 0 0 6px rgba(244, 239, 227, .9), 0 0 2px rgba(244, 239, 227, .9);
+}
+.rn-touch-pause:not(.resume) .play, .rn-touch-pause.resume .bars, .rn-touch-pause.resume span { display: none; }
 .rn-touch-pause.resume { color: #922415; top: calc(6px + env(safe-area-inset-top, 0px)); }
 @media (max-height: 440px) and (min-width: 530px) {
   .rn-touch-pause:not(.resume) { top: 4px; right: calc(166px + env(safe-area-inset-right, 0px)); }
