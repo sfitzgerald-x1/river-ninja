@@ -330,6 +330,9 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
   /** The escape direction (camera-relative to a camera behind the player facing him): of back / left / right, the one
    *  whose end point (`dist` m) is open floor in the hall and farthest from him — a cornered player rolls sideways. */
+  // (the bench audit, the Mechanics Lead: a point search that never succeeds — e.g. a box from the test hall on a real
+  // level — fails the run) asked / found, per search, this fight
+  const searched = { escape: [0, 0], echoRoll: [0, 0] };
   const escape = (dist: number, prefer: Action = 'back'): Action => {
     const ax = p.pos.x - m.pos.x;
     const az = p.pos.z - m.pos.z;
@@ -342,9 +345,13 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     ];
     let best: Action = prefer;
     let bestD = -Infinity;
+    searched.escape[0]++;
+    let found = false;
     for (const [a, v] of dirs) {
       const to = { x: p.pos.x + v.x * dist, y: p.pos.y + 0.1, z: p.pos.z + v.z * dist };
       if (!m.inArena(to) || !w.sim.physics.isFree(bodyBox({ pos: to, radius: 0.4, height: 1.6 }))) continue;
+      if (!found) searched.escape[1]++;
+      found = true;
       const r = m.arenaRect();
       const clear = Math.min(to.x - r.x0, r.x1 - to.x, to.z - r.z0, r.z1 - to.z);
       const dd = Math.hypot(to.x - m.pos.x, to.z - m.pos.z) + Math.min(clear, 4) * 0.8 + (a === prefer ? 0.5 : 0);
@@ -372,9 +379,13 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     ];
     let best: Action[] = ['back'];
     let bestS = -Infinity;
+    searched.echoRoll[0]++;
+    let found2 = false;
     for (const [acts, v] of opts) {
       const to = { x: p.pos.x + v.x * 3.4, y: p.pos.y + 0.1, z: p.pos.z + v.z * 3.4 };
       if (!m.inArena(to) || !w.sim.physics.isFree(bodyBox({ pos: to, radius: 0.4, height: 1.6 }))) continue;
+      if (!found2) searched.echoRoll[1]++;
+      found2 = true;
       let margin = Infinity;
       for (const t of pend) margin = Math.min(margin, Math.hypot(to.x - t.at!.x, to.z - t.at!.z) - (t.r! + 0.4));
       if (src) margin = Math.min(margin, Math.hypot(to.x - src.x, to.z - src.z) - (ECHO.reach + 0.4));
@@ -670,6 +681,8 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   if (stallFrom !== null) stalls.push(w.sim.time - stallFrom);
   let close = 0;
   for (let i = 1; i < hitTimes.length; i++) if (hitTimes[i] - hitTimes[i - 1] < 0.25 - 1e-6) close++;
+  // (the bench audit) a search asked often in this fight that never once found a point is a broken bench, not a fight
+  for (const [name, [asked, found]] of Object.entries(searched)) if (asked >= 20 && found === 0) throw new Error(`masterFight bench: the bot's ${name} search was asked ${asked} times and never found a point (a box from the wrong level?)`);
   return {
     attackMix,
     idle,

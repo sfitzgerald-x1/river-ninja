@@ -4,6 +4,7 @@ import type {LevelPath, Solid} from '../../core/contract';
 import {makeTestLevel} from '../../core/testLevel';
 import {box3} from '../../core/math';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
+import {buildAscent} from '../../world/ascent/build';
 import {campfires} from './campfire';
 import {Forms} from './forms';
 import {Grove} from './grove';
@@ -91,6 +92,37 @@ it('centres both washes through the palace lintel, without straightening the nex
     } else if(z>8) outside+=diff;
   }
   expect(outside).toBeGreaterThan(0);
+  map.dispose();
+});
+
+it('preserves the fallback valley A2-floor paving byte for byte',{timeout:30_000},async()=>{
+  const {paths,terrain,solids,rivers}=buildAscent(1);
+  const floor=paths!.filter(p=>p.id==='A2-floor');
+  expect(floor).toHaveLength(1);
+  const map=new WalkingPaths(floor,solids).texture(terrain,solids,rivers)!;
+  // Main (71b3b36d), full two-channel texture with only the authored court paving.
+  const digest=await crypto.subtle.digest('SHA-256',new Uint8Array(map.image.data!));
+  map.dispose();
+  expect(Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join(''))
+    .toBe('85a37b9ec8233b81d3c1add3083df473452f28b2b1dfefa90852e7dbf763dd6c');
+});
+
+it('keeps the palace floor wash centred through the front doors before turning toward the fight',()=>{
+  const approach:LevelPath={...earth,id:'court-approach',leg:2,width:2.6,points:[p(-4,-8),p(-4,2)]};
+  const floor={...earth,id:'A2-floor',width:3,points:[p(-4,1),p(-2,11),p(1,21)]};
+  const lintel:Solid={tag:'gatehouse-lintel',material:'stone',id:32,box:box3(-6,4,1.6,-2,12,2.5)};
+  const map=new WalkingPaths([floor,approach],[lintel]).texture(terrain)!;
+  const {width,height,data}=map.image;
+  for(const z of [1.5,2,2.5,11]) {
+    const row=Math.floor((z+10)*height/44);
+    let mass=0,moment=0;
+    for(let i=0;i<width;i++) {
+      const ink=data![2*(row*width+i)];
+      mass+=ink;moment+=ink*((i+.5)*38/width-18);
+    }
+    expect(moment/mass).toBeCloseTo(z===11?-2:-4,1);
+  }
+  expect(floor.points[1]).toEqual(p(-2,11));
   map.dispose();
 });
 

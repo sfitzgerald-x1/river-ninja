@@ -72,7 +72,12 @@ function range() {
   sim.add(player);
   renderer.sync([], 0, 0);
   renderer.attach(sim.events, () => sim.time + FIXED_DT);
-  return { sim, player, actor: () => renderer['actors'].get(player.id)! };
+  function actor() {
+    const { root, rig, scarf } = renderer['actors'].get(player.id)!;
+    if (!scarf) throw new Error('Player missing scarf');
+    return { root, rig, scarf };
+  }
+  return { sim, player, actor };
 }
 
 it.each([43, 44])('keeps a blank beat on a 30 Hz Step after missing tick %i', (start) => {

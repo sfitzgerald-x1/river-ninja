@@ -247,6 +247,7 @@ function fingerprint(kind: 'decent' | 'spam', seed: number, secs: number): strin
   fight(kind, seed, {
     camp: 'ascent',
     maxTime: secs,
+    audit: false, // the bench audit is not what this compares (one run stubs his opening predicate)
     onStep: (w) => {
       for (const a of w.sim.actors) {
         if (isKing(a)) mix(`K${a.currentState()}${a.pos.x.toFixed(3)},${a.pos.z.toFixed(3)},${a.hp().toFixed(2)}`);

@@ -89,7 +89,7 @@ export class Disciplines {
       const pull =
         v.height > 2 && this.inkLength > 0 ? Math.min(3, (6.5 * pullTime) / this.inkLength) : agile ? 1.5 : 1.4;
       this.inkAge += pull * dt;
-    } else if (v.anim === 'attack' || v.anim === 'recover') this.inkAge += dt;
+    } else if (v.anim === 'attack' || v.anim === 'sweep' || v.anim === 'recover') this.inkAge += dt;
     else this.inkAge = Infinity;
     // Halfway to the next strike the blade is winding back, not dragging
     // the previous swipe with it. Leave time to unwind before contact.
@@ -753,8 +753,10 @@ export class Disciplines {
           this.point
             .set(
               s * 0.166,
-              0.127 + stride * (s < 0 ? 0.148 : 0.253),
-              s < 0 ? 0.045 + 0.246 * stride : -0.07 - 0.331 * stride,
+              // A body can halt him mid-stride. Keep the leading heel
+              // low enough to catch his weight by the fifth planted tick.
+              0.127 + stride * (s < 0 ? (twoHanded ? 0.06 : 0.148) : 0.253),
+              s < 0 ? (twoHanded ? 0.1 + 0.14 * stride : 0.045 + 0.246 * stride) : -0.07 - 0.331 * stride,
             )
             .multiplyScalar(k);
           this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.106 + (s < 0 ? -0.32 : 0.7) * stride);

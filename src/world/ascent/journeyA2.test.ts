@@ -193,15 +193,26 @@ describe("the journey, HEAD 1: the Empress's court live", () => {
         const top = { x: where === 'walltopMid' ? (westWall.box.min.x + westWall.box.max.x) / 2 : westWall.box.max.x - 0.08, y: westWall.box.max.y + 0.02, z: zb };
         let stage = 0;
         let moved = false;
+        // (the moves stay under her 6 m respawn-jump threshold: from where he stands when she engages, along the band's line
+        // to the band in ≤ 5 m steps, one per tick — her gate is centred on the journey, ~15 m from her west wall)
+        const hops: { x: number; z: number }[] = [];
         const orig = sim.step.bind(sim);
         (sim as unknown as { step: (i: unknown, d: number) => unknown }).step = (i, d) => {
           const r = orig(i as never, d);
           const m = (player as unknown as { motor: { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number } } }).motor;
           if (stage === 0 && engagedAt.includes(2)) {
-            stage = 1;
-            Object.assign(m.pos, band);
+            stage = 0.5;
+            const n = Math.max(1, Math.ceil(Math.hypot(band.x - m.pos.x, band.z - m.pos.z) / 5));
+            for (let k = 1; k <= n; k++) hops.push({ x: m.pos.x + ((band.x - m.pos.x) * k) / n, z: m.pos.z + ((band.z - m.pos.z) * k) / n });
+          }
+          if (stage === 0.5 && hops.length) {
+            const h = hops.shift()!;
+            Object.assign(m.pos, { x: h.x, z: h.z });
             if (m.vel) Object.assign(m.vel, { x: 0, y: 0, z: 0 });
-            if (where === 'band') moved = true;
+            if (!hops.length) {
+              stage = 1;
+              if (where === 'band') moved = true;
+            }
           } else if (stage === 1 && where !== 'band') {
             stage = 2;
             moved = true;
