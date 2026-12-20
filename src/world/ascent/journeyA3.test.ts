@@ -47,8 +47,8 @@ function live(level: Level) {
 
 
 // layout 2's pieces, as the enemies coder MEASURED them on the journey (its rows' build: today's frame + z 372, y 6; seeds
-// 1–3 alike): [tag, min x, min y, min z, max x, max y, max z]. ALL TWELVE pinned, the fallen torii beam included (the
-// lead's ruling: the beam's stall is fixed in the Ronin; the beam moves only if the enemies coder's seed-13 test says so)
+// 1–3 alike): [tag, min x, min y, min z, max x, max y, max z]. FIVE pieces, ELEVEN solids: the fallen torii beam is
+// DROPPED (the lead's ruling: dressing only, 40 fights identical without it; its strip was the one pocket he stuck in)
 const PIECES: [string, number, number, number, number, number, number][] = [
   ['ronin-terrace', 33, 51.4, 510.5, 37, 53.2, 517.5],
   ['ronin-stair', 33.5, 51.4, 517.5, 36.5, 52.8, 518.1],
@@ -60,7 +60,6 @@ const PIECES: [string, number, number, number, number, number, number][] = [
   ['ronin-terrace', 47, 51.4, 491.6, 54, 52.8, 493.2],
   ['ronin-stair', 54, 51.4, 491.6, 54.6, 52.4, 493.2],
   ['ronin-rock', 34.3, 51.4, 497.8, 35.7, 54.4, 499.2],
-  ['torii-beam', 44, 51.4, 519, 48, 54, 519.8],
   ['ronin-rock', 57, 51.4, 491.8, 58.6, 54.4, 493.2],
 ];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -68,7 +67,7 @@ const inBox = (n: { x: number; z: number }, B: Box3, m = 0) => n.x >= B.min.x - 
 
 describe("the journey, HEAD 2: the Ronin's court live", () => {
   for (const seed of [1, 2, 3])
-    it(`seed ${seed}: layout 2's six pieces (twelve solids), exactly as measured, appended after every other solid, every one a deck of his`, T, () => {
+    it(`seed ${seed}: layout 2's five pieces (eleven solids, no beam), exactly as measured, appended after every other solid, every one a deck of his`, T, () => {
       const level = buildJourney(seed);
       const got = level.solids.filter((s) => /^ronin-(terrace|stair|rock)$|^torii-beam$/.test(s.tag ?? ''));
       expect(got.map((s) => [s.tag, r3(s.box.min.x), r3(s.box.min.y), r3(s.box.min.z), r3(s.box.max.x), r3(s.box.max.y), r3(s.box.max.z)])).toEqual(PIECES);
@@ -130,6 +129,27 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
     expect(gates.isClosed(3)).toBe(true);
     expect(gates.isWarded(3)).toBe(true);
   });
+
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: NO WALL TOP DURING HIS FIGHT — every low wall of his ring is capped by a ward from its top up (no gap), and with his wards up the closure from his court stands on no wall top`, T, () => {
+      const level = buildJourney(seed);
+      const f = level.forts.find((q) => q.id === 3)!;
+      const wards = (f as { wards?: Box3[] }).wards ?? [];
+      const B = f.bounds, C = f.courtyard;
+      const lowWalls = level.solids.filter((s) => s.tag === 'temple-wall' && s.group === 103 && s.box.max.y - C.min.y >= 1.5 && s.box.max.y - C.min.y <= 3.6 && (s.box.min.x <= B.min.x + 1e-3 || s.box.max.x >= B.max.x - 1e-3 || s.box.min.z <= B.min.z + 1e-3 || s.box.max.z >= B.max.z - 1e-3));
+      expect(lowWalls.length).toBeGreaterThanOrEqual(5);
+      for (const s of lowWalls) {
+        const cap = wards.find((w) => Math.abs(w.min.y - s.box.max.y) < 1e-6 && w.min.x <= s.box.min.x + 1e-6 && w.max.x >= s.box.max.x - 1e-6 && w.min.z <= s.box.min.z + 1e-6 && w.max.z >= s.box.max.z - 1e-6);
+        expect(cap, `low wall ${s.id} (top ${s.box.max.y}) capped by a ward from its top`).toBeTruthy();
+        expect(cap!.max.y).toBeGreaterThanOrEqual(s.box.max.y + 10);
+      }
+      const starts: { x: number; z: number; y: number }[] = [];
+      for (let x = C.min.x + 1; x < C.max.x; x += 3) for (let z = C.min.z + 1; z < C.max.z; z += 3) starts.push({ x, z, y: C.min.y + 0.5 });
+      const cl = reachClosure(level, { x0: B.min.x - 20, z0: B.min.z - 20, x1: B.max.x + 20, z1: B.max.z + 20 }, starts, [f.gate!, ...f.seal!, ...wards]);
+      const onTop = cl.nodes.filter((n, i) => cl.reached[i] && n.solid && lowWalls.includes(n.solid));
+      console.log(`journey A3 wall tops, seed ${seed}: ${lowWalls.length} low walls capped; reached on a wall top with his wards up: ${onTop.length}`);
+      expect(onTop).toEqual([]);
+    });
 
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: the closure — from his approach, door shut: nothing in his court; from inside, barrier up: nothing outside his fort; from leg 4's side, exit shut: nothing in his court`, T, () => {
