@@ -22,6 +22,11 @@ import { Parts } from './kit';
 import { feet, fightGround } from './leg2';
 import type { JourneyCtx, LegStructures, SquadSpec } from './types';
 
+/** TEST-ONLY: force a forest ambush's OMISSION ('F3', 'F4', 'F5') — to pin that an omitted squad's ids and group are reserved
+ *  (Sol's review of #428). Empty in the game. F3 is omitted where its re-placement is decided (leg 4); F4 / F5 after their
+ *  search (so the others' placements are unchanged). */
+export const FOREST_FORCE_OMIT: { keys: Set<string> } = { keys: new Set() };
+
 export const FOREST_LOOP = {
   /** the ids a `late` structure needs (explicit: nothing built before it renumbers) */
   ninja: 2310,
@@ -342,9 +347,11 @@ export function journeyForestLoop(
     (P.out.checks.forestPlaced ??= []).push({ key: `F${4 + k}`, pass });
     chosen.push({ k, placed });
   }
-  // (applied in road order: F4 first)
-  for (const { k, placed } of chosen.sort((a, b) => a.k - b.k)) {
+  // (applied in road order: F4 first; an OMITTED one keeps its group number and id slots, reserved at its place)
+  for (const k of [0, 1]) {
+    const placed = FOREST_FORCE_OMIT.keys.has(`F${4 + k}`) ? undefined : chosen.find((c) => c.k === k)?.placed;
     const key = `F${4 + k}`;
+    if (!placed) { (P.out.omittedSquads ??= []).push({ at: P.out.squads.length, size: C.sizes[k], key }); continue; }
     fightGround(P, key, [placed.fight.x, placed.fight.z], true);
     P.out.squads.push({ key, members: placed.hides.map((h) => ({ kind: 'ninja' as const, class: 'phantom' as const, pos: feet(th, h.x, h.z), yaw: h.yaw, ambush: { at: placed.at, radius: C.radius } })) });
   }
