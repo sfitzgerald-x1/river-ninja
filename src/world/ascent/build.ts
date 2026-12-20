@@ -1134,7 +1134,7 @@ export function wetRock(level: Level, phys: PhysicsWorld, s: Level['solids'][num
     }
   return false;
 }
-const WET_ROCK_KEEP = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+const WET_ROCK_KEEP = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'run-rock']); // ('run-rock': a leg's runnable face — leg 2's gap face stands in its pool; the journey coder's finding)
 
 /** NOTHING THROUGH A CURTAIN (the captain's blocker): a loose rock — a landform outcrop or boulder, not a stepping stone,
  *  seal or parkour face — standing > 0.1 m over a plunge pool inside a fall's drawn curtain footprint is dropped. */
@@ -1167,7 +1167,7 @@ function fitTrunks(level: Level): number {
   return n;
 }
 function dropCurtainRocks(level: Level): number {
-  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'run-rock']);
   const frames = (withFalls(level).falls ?? []).map((f) => ({ f, c: curtainFrame(f, level.rivers) }));
   const n0 = level.solids.length;
   level.solids = level.solids.filter((s) => {
@@ -1893,7 +1893,10 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   // the arenas' LATE solids last, ids past every other (no existing solid renumbered: the renderer seeds meshes from ids)
   {
     let id = Math.max(lateFrom, ...level.solids.map((q) => q.id + 1));
-    for (const q of [...LATE_SOLIDS].sort((u, v) => (u.rank ?? 0) - (v.rank ?? 0))) level.solids.push({ id: id++, box: box3(r3(q.box.min.x), r3(q.box.min.y), r3(q.box.min.z), r3(q.box.max.x), r3(q.box.max.y), r3(q.box.max.z)), material: q.material, tag: q.tag, group: q.group });
+    for (const q of [...LATE_SOLIDS].sort((u, v) => (u.rank ?? 0) - (v.rank ?? 0))) {
+      q.onId?.(id);
+      level.solids.push({ id: id++, box: box3(r3(q.box.min.x), r3(q.box.min.y), r3(q.box.min.z), r3(q.box.max.x), r3(q.box.max.y), r3(q.box.max.z)), material: q.material, tag: q.tag, group: q.group });
+    }
   }
   mark('finish');
   void forts;
@@ -2044,6 +2047,9 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
   for (const e of level.spawns.enemies) {
     const amb = (e as { ambush?: { at: Vec3 } }).ambush;
     if (!amb) continue;
+    // (only the ambushes on MY road, south of the cut: a later leg's ambush starts are that leg's own — this search walks
+    // back along my road, and put leg 4's assassins' starts in leg 1 once the live Ronin let them spawn)
+    if (amb.at.z >= CUT) continue;
     const id = `ambush-${e.groupId}`;
     if (out.some((q) => q.id === id)) continue;
     const [x, z, yaw, nm] = quietOf((o) => roadBefore(amb.at.x, amb.at.z, 14 + o), `before the ambush (group ${e.groupId})`);

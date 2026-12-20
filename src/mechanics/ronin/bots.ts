@@ -90,9 +90,9 @@ export function roninFight(
   const level = opts.level ? opts.level() : graveyard();
   // the perch camper: a 1.2 m pillar 3.1 m high (no footprint for him on it; too high for his rising cut)
   const percher = kind === 'percher' || kind === 'percherFire';
-  if (percher) level.solids.push(solid(box3(-0.6, 0, -6.6, 0.6, 3.1, -5.4), 'stone', 'perch'));
+  if (percher && !opts.start) level.solids.push(solid(box3(-0.6, 0, -6.6, 0.6, 3.1, -5.4), 'stone', 'perch'));
   const spawns = opts.spawns ? opts.spawns(level) : roninSpawns(opts.phantoms ?? 0).map((s) => (s.class === 'phantom' && opts.phantomFortId !== undefined ? { ...s, fortId: opts.phantomFortId } : s));
-  const w = setupReal(spawns, percher ? at(0, 3.12, -6) : opts.start ? opts.start(level, rng) : at(rng.range(-3, 3), 0, rng.range(-8, -5)), level, 0);
+  const w = setupReal(spawns, opts.start ? opts.start(level, rng) : percher ? at(0, 3.12, -6) : at(rng.range(-3, 3), 0, rng.range(-8, -5)), level, 0);
   const gates = opts.gates ? new GateController(w.sim) : null;
   opts.onSetup?.(w);
   const p = w.player as unknown as Player;
@@ -222,7 +222,7 @@ export function roninFight(
   w.sim.events.on('hit', (e) => {
     if (e.targetId !== p.id || !(e.damage > 0)) return;
     let src: string;
-    if (e.attackerId === r.id) src = r.debug().attack === 'dash' ? (dashIsCounter ? 'counter' : 'drawCut') : 'teleportCut';
+    if (e.attackerId === r.id) src = r.debug().attack === 'dash' ? (dashIsCounter ? 'counter' : 'drawCut') : `teleportCut${r.debug().stringIndex || ''}`;
     else {
       const k = w.phantoms.findIndex((ph) => ph.id === e.attackerId);
       src = k >= 0 ? `phantom${k}` : 'other';

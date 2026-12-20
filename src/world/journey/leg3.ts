@@ -246,11 +246,15 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
         const g = P.range(Ls.x0, z0, Ls.x1, z1);
         P.solid(box3(Ls.x0, g.min - 0.6, z0, Ls.x1, Ls.top, z1), 'rock', { tag: 'run-rock', key: name });
       }
+      // NO ROCK IN THE LESSON's SLOT (the finished level, seed 2: an outcrop the assembly's rock pass set at the north
+      // face's foot, 0.45 m into the run line, ended the run over the dip — 0 / 5): the dip and both faces' footprints
+      P.clear(Ls.x0 - 0.5, Ls.south - Ls.thick - 0.5, Ls.x1 + 0.5, Ls.north + Ls.thick + 0.5, { trees: false, undergrowth: false, zones: false, rocks: true, outcrops: true });
       const mid = (Ls.south + Ls.north) / 2;
       // the kick's banners: on the north face where the run kicks, on the south face where it lands; flags over the dip
       P.decor('routeMarker', Ls.kickX, Ls.north - 0.05, { y: Ls.deck + 0.6, yaw: Math.PI, tag: 'banner' });
       P.decor('routeMarker', Ls.x0 + 2, Ls.south + 0.05, { y: Ls.deck + 0.6, yaw: 0, tag: 'banner' });
-      P.decor('routeMarker', (Ls.dip.x0 + Ls.dip.x1) / 2, mid, { y: Ls.deck + 2.4, yaw: Math.PI / 2, tag: 'flags' });
+      // the flag line strung ACROSS the slot, face to face (was a 1 m line along it, 1.6 m short of either face)
+      P.decor('routeMarker', (Ls.dip.x0 + Ls.dip.x1) / 2, mid, { y: Ls.deck + 2.4, yaw: 0, scale: Ls.north - Ls.south, tag: 'flags' });
       P.out.routes.push({
         kind: 'lesson',
         start: { x: Ls.x1 + 5, y: Ls.deck, z: Ls.south - 1.2 },

@@ -150,7 +150,10 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         if (!best || y > best.y) best = { x: sx, z: sz, y };
       }
       // (the body's box clears the slope by the step height: on a 49° face its uphill corner is ~0.3 m into the ground)
-      if (best && !inHazard(best.x, best.z, best.y) && phys.isFree(box3(best.x - 0.25, best.y + 0.4, best.z - 0.25, best.x + 0.25, best.y + 1.95, best.z + 0.25))) add({ x, z, y: best.y, solid: null });
+      // (the node stands where the body was found to fit: the cell's centre if it fits there too, else the sample — a cell
+      // half under a ward strip had its node at the centre, inside the strip)
+      const fits = (px: number, pz: number, py: number) => phys.isFree(box3(px - 0.25, py + 0.4, pz - 0.25, px + 0.25, py + 1.95, pz + 0.25));
+      if (best && !inHazard(best.x, best.z, best.y) && fits(best.x, best.z, best.y)) add(fits(x, z, best.y) ? { x, z, y: best.y, solid: null } : { x: best.x, z: best.z, y: best.y, solid: null });;
     }
   // every standable solid top: nodes over the cells it covers and at its centre
   for (const s of phys.querySolids(box3(dom.x0, -1e4, dom.z0, dom.x1, 1e4, dom.z1))) {
@@ -189,6 +192,9 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     // a top is not landed on from BELOW it: a launch inside a solid's footprint, under its underside, cannot reach its
     // top (the survey's other false way out: a jump from the hall's beams onto its own roof slab, through the ceiling)
     if (v.solid && u.y + 0.1 < v.solid.box.min.y && u.x > v.solid.box.min.x - 0.3 && u.x < v.solid.box.max.x + 0.3 && u.z > v.solid.box.min.z - 0.3 && u.z < v.solid.box.max.z + 0.3) return false;
+    // nor is a point UNDER the solid stood on reached by dropping through it (its mirror: the arc test skips the take-off
+    // solid, so a jump off a hall's roof slab came down on its floor, through the slab — the HEAD 3 closure's false way in)
+    if (u.solid && v.y + 0.1 < u.solid.box.min.y && v.x > u.solid.box.min.x + 0.3 && v.x < u.solid.box.max.x - 0.3 && v.z > u.solid.box.min.z + 0.3 && v.z < u.solid.box.max.z - 0.3) return false;
     let ceil = u.y + maxUp;
     const d = Math.hypot(v.x - u.x, v.z - u.z);
     const n = Math.max(1, Math.ceil(d / 0.25));
@@ -367,11 +373,18 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     }
     if (!seg || ua < seg[0] - 2 || ua > seg[1] + 2 || seg[1] - seg[0] < WR.face.minLength) return;
     const start = Math.max(seg[0], Math.min(seg[1], ua));
+    const feet = u.y + WR.run.jump.endFeet;
+    const at = (a: number, off: number) => (L.axis === 'x' ? { x: a, z: L.p + L.n * off } : { x: L.p + L.n * off, z: a });
+    // the run STARTS where the body stands beside the face, reached from u without passing through anything: the launch
+    // band reaches 2.3 m out from the face, so a node on the far side of a thin solid standing in that band (a 0.4 m ward
+    // slab outside a court's wall) was put on the court's side of the slab — the HEAD 2 closure's false way into the
+    // Ronin's court (a run "along" his wall's outer face from outside his barrier)
+    const P0 = at(start, 0.5);
+    if (!phys.isFree(box3(P0.x - 0.25, u.y + 0.1, P0.z - 0.25, P0.x + 0.25, u.y + 1.6, P0.z + 0.25))) return;
+    if (!clear(u, { x: P0.x, z: P0.z, y: u.y, solid: null } as CNode, 1.5)) return;
     const key = `${li}|${Math.round(u.y * 2)}|${Math.round(start)}`;
     if (wallSeen.has(key)) return;
     wallSeen.add(key);
-    const feet = u.y + WR.run.jump.endFeet;
-    const at = (a: number, off: number) => (L.axis === 'x' ? { x: a, z: L.p + L.n * off } : { x: L.p + L.n * off, z: a });
     // (the arc from the run is tested against EVERY solid, the face's own included: a jump off a door's end must not pass
     // through the door)
     for (const dir of [-1, 1] as const) {
