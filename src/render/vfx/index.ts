@@ -58,6 +58,8 @@ const unit = (x: number) => clamp(x, 0, 1);
 const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
 /** The ink swipe of a safety return (`playerReturned`): the spawn's entrance, shortened (s). */
 export const RETURN_SWIPE = 0.45;
+/** The owner a safety return's stroke and flecks carry (no actor id is negative), so a death can end exactly them. */
+const RETURN_OWNER = -7;
 const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
@@ -997,6 +999,9 @@ export class InkVfx implements VfxSystem {
       // The player's death ends every encounter at once (no hold): no boss tell stays on screen through the death beat.
       // (The shrine resume, a run's start and its end clear everything: see playerRespawn, runStart, runEnd.)
       bus.on('playerDied', () => {
+        // A safety return still drawing ends with him: its swipe and its splash (the respawn draws its own entrance).
+        this.cancel('spawn', RETURN_OWNER);
+        for (const f of this.flecks) if (f.owner === RETURN_OWNER) f.life = 0;
         this.gateNudge.clear(); // the door line's push ends with him: nothing waits under the death beat
         const pending = this.pendingEnd; this.pendingEnd = -1;
         if (pending >= 0) this.endEncounter(pending);
@@ -1063,11 +1068,14 @@ export class InkVfx implements VfxSystem {
         for (const v of this.views) {
           if (v.kind !== 'player') continue;
           const dx = v.pos.x - e.pos.x, dz = v.pos.z - e.pos.z;
-          if (dx * dx + dz * dz > 1) { this.p.set(v.pos.x, v.pos.y + 0.9, v.pos.z); this.scatter(this.p, up, 14, 2.2, 0.09, ink, Stamp.Brush, true); }
+          if (dx * dx + dz * dz > 1) {
+            this.p.set(v.pos.x, v.pos.y + 0.9, v.pos.z);
+            this.tagOwner = RETURN_OWNER; this.scatter(this.p, up, 14, 2.2, 0.09, ink, Stamp.Brush, true); this.tagOwner = -1;
+          }
           break;
         }
-        this.cancel('spawn', -1);
-        const s = this.stroke('spawn', e.pos, RETURN_SWIPE);
+        this.cancel('spawn', -1); this.cancel('spawn', RETURN_OWNER);
+        const s = this.stroke('spawn', e.pos, RETURN_SWIPE, RETURN_OWNER);
         this.ground(s, 0.035);
       }),
       bus.on('teleport', e => {
@@ -1664,7 +1672,7 @@ export class InkVfx implements VfxSystem {
         this.billboard(p, Stamp.Brush, span * 1.5, span * 0.053, 0.13, paper, 1);
         break;
       }
-      case 'spawn': this.entrance(s, t); break;
+      case 'spawn': if (s.id === RETURN_OWNER) this.tagOwner = RETURN_OWNER; this.entrance(s, t); this.tagOwner = -1; break;
       case 'appear': case 'vanish': this.portal(s, t); break;
       case 'crush': {
         const size = Math.min(1.45 + 3.51 * (1 - fade ** 4), Math.max(0, 1.18 * this.depth(s.pos) / this.portalZoom));
@@ -2425,7 +2433,7 @@ export class InkVfx implements VfxSystem {
       if (s.age >= s.life && !liveBlade && !(s.type === 'trail' && projectiles)) {
         if (s.type === 'appear') this.portals.close(s.id, s.portalId);
         if (portal) this.portalBurst(s);
-        if (s.type === 'spawn') this.entrance(s, 1); // emit the last flecks even on a long frame
+        if (s.type === 'spawn') { if (s.id === RETURN_OWNER) this.tagOwner = RETURN_OWNER; this.entrance(s, 1); this.tagOwner = -1; } // emit the last flecks even on a long frame
         s.life = 0; continue;
       }
       if (s.type === 'mark' || s.type === 'charge' || s.type === 'tell') {

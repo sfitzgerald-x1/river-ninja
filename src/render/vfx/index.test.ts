@@ -1376,6 +1376,21 @@ describe('player entrance and heavy samurai', () => {
       for (let i = 0; i < water.xs.length; i += 2) if (water.xs[i + 1] === Stamp.Seal || water.xs[i + 1] === Stamp.Rise) expect(Math.abs(water.xs[i])).toBeLessThan(0.6);
       expect(run('hazard')).toEqual(water); expect(run('unstuck')).toEqual(water);
     });
+    it('a death ends it at once: no swipe, no splash or flecks of it through the death beat; the respawn draws its own', () => {
+      const { bus, vfx, stamps, drops } = harness();
+      const him = runner('idle', 0); him.pos = v3(5, 0, -6);
+      vfx.update(0, [him], 0);
+      bus.emit('playerReturned', { pos: v3(0, 0, -6), reason: 'hazard' });
+      vfx.update(0.1, [him], 0.1);
+      expect(seals(stamps)).toBe(1); expect(drops.count).toBeGreaterThan(5);
+      bus.emit('playerDied', {} as GameEvents['playerDied']);
+      vfx.update(0.02, [], 0.12);
+      expect(seals(stamps)).toBe(0); expect(stamps.count + drops.count).toBe(0);
+      // The respawn's own entrance still plays.
+      bus.emit('playerSpawn', { pos: v3(0, 0, -6), yaw: 0, duration: 0.85, reason: 'respawn' });
+      vfx.update(0.1, [], 0.22);
+      expect(seals(stamps)).toBe(1);
+    });
     it('splashes ink where he stood when he was moved, and reuses its pool however often it fires', () => {
       const { bus, vfx, drops, stamps } = harness();
       const near = (x: number) => { const m = new T.Matrix4(); let n = 0; for (let i = 0; i < drops.count; i++) { drops.getMatrixAt(i, m); if (Math.abs(m.elements[12] - x) < 1.5) n++; } return n; };
