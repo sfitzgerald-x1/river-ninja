@@ -66,7 +66,7 @@ export function palaceDrops(s:Solid, physics:PhysicsWorld) {
       const x=(p.getX(a)+p.getX(b)+p.getX(c))/3,z=(p.getZ(a)+p.getZ(b)+p.getZ(c))/3;
       sites.set(`${x},${z}`,{x,z});
     }
-    let landed=0,misses=0,maxGap=0,floating=0,obstructed=0;
+    let landed=0,shared=0,misses=0,maxGap=0,floating=0,obstructed=0;
     for(const {x,z} of sites.values()) {
       const body={...BODY_SIZE.player,pos:{x,y:max.y+.15,z},vel:{x:0,y:-18,z:0}};
       // A gallery runs into a taller tower. A drop starting inside its wall
@@ -74,15 +74,22 @@ export function palaceDrops(s:Solid, physics:PhysicsWorld) {
       // also test the entire eave in isolation (see palaceContact.mjs).
       if(!physics.isFree(bodyBox(body))) {obstructed++;continue;}
       const hit=physics.moveAndCollide(body,1/60);
-      if(hit.grounded && hit.groundSolid===s && body.pos.y>=max.y-.001) {
+      // At the two south corners the foot spans two equally high galleries.
+      // Physics returns just the first support. Count that tie only over the
+      // tested cap itself (allow Float32 packing), never over empty trim.
+      const support=hit.groundSolid;
+      const tie=support!==s && s.tag==='palace-gallery' && support?.tag===s.tag &&
+        support.group===s.group && support.box.max.y===max.y && extent(body.pos.x,body.pos.z)<.00005;
+      if(hit.grounded && (support===s || tie) && body.pos.y>=max.y-.001) {
         landed++;
+        if(tie) shared++;
         const gap=Math.abs(body.pos.y-heightAt(body.pos.x,body.pos.z));
         if(gap>.05) floating++;
         maxGap=Math.max(maxGap,gap);
       }
       else misses++;
     }
-    return {reach,lowest,drops:sites.size,landed,misses,maxGap,floating,obstructed};
+    return {reach,lowest,drops:sites.size,landed,shared,misses,maxGap,floating,obstructed};
   });
   geo.dispose();
   return {reachableTrim,rings};

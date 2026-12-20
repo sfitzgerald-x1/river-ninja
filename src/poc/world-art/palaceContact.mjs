@@ -14,11 +14,10 @@ for(const seed of [1,42]) {
   const level=buildJourney(seed), physics=new PhysicsWorld(level);
   const pieces=tag=>level.solids.filter(s=>s.tag===tag && s.group===102);
   const towers=pieces('palace-tower'),crowns=pieces('palace-crown'),walks=pieces('palace-gallery');
-  // Rear towers and crowns ship independently of the four gallery walks.
-  // A missing crown must fail rather than silently skipping its seat check.
+  // Do not silently skip the seat or drop check for a missing piece.
   assert.equal(towers.length,4);
   assert.equal(crowns.length,2);
-  assert.ok(walks.length===0 || walks.length===4);
+  assert.equal(walks.length,4);
   const wings=pieces('palace-terrace');
   assert.equal(wings.length,4);
   // A pitched lintel could pierce the crown's floor or leave the outer
@@ -44,7 +43,7 @@ for(const seed of [1,42]) {
   // The rock spine reaches into the east gallery. In the isolated pass
   // remove that obstruction too, leaving the full authored XZ bounds.
   const terrain={...level.terrain,heights:new Float32Array(level.terrain.heights.length)};
-  let drops=0,obstructed=0,landed=0,maxGap=0;
+  let drops=0,obstructed=0,landed=0,shared=0,maxGap=0;
   for(const s of [...towers,...crowns,...walks]) {
     forms.solid(s);
     const isolated=new PhysicsWorld({...level,terrain,solids:[s]});
@@ -55,15 +54,17 @@ for(const seed of [1,42]) {
       const alone=solo.rings[i];
       assert.ok(ring.drops>50);
       assert.equal(alone.landed,ring.drops);
-      assert.ok(ring.landed>0);
+      assert.equal(alone.shared,0);
+      if(s.tag==='palace-gallery') assert.ok(ring.reach<.00005,`gallery #${s.id} overhang`);
+      assert.ok(ring.landed>ring.shared);
       assert.equal(ring.landed+ring.obstructed,ring.drops);
       maxGap=Math.max(maxGap,ring.maxGap,alone.maxGap);
       assert.ok(maxGap<=.05,`feet ${maxGap} m from ${s.tag} #${s.id}`);
-      drops+=ring.drops;obstructed+=ring.obstructed;landed+=ring.landed;
+      drops+=ring.drops;obstructed+=ring.obstructed;landed+=ring.landed;shared+=ring.shared;
     }
   }
   const geo=forms.geometry(),triangles=geo.index.count/3;
   assert.ok(triangles<85_000,`Journey ${seed}: ${triangles} facade triangles`);
-  console.log({seed,galleries:walks.length,triangles,drops,obstructed,landed,maxGap});
+  console.log({seed,galleries:walks.length,triangles,drops,obstructed,landed,shared,maxGap});
   geo.dispose();
 }

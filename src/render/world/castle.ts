@@ -65,10 +65,13 @@ export function walkableEave(w:number,d:number,h:number,reach:number,crown=false
         // Recess the crown's frieze beneath the cap, leaving room for
         // the carved dragons without extending past the landing plane.
         const r=crown && v<.875 ? .06 : reach;
-        return mesh.point((x+r)*u,h*(v+(1-v)*.55*bend),z+r);
+        // On a flush gallery the ink band fills the face all the way down
+        // to the beam; only its painted tile boundary curves upwards.
+        const y=reach===0 && v===0 ? 0 : h*(v+(1-v)*.55*bend);
+        return mesh.point((x+r)*u,y,z+r);
       };
       const soffit=(u:number)=>mesh.point(x*u,0,z);
-      mesh.quad(ink,edge(b,0),edge(a,0),soffit(a),soffit(b));
+      if(reach>0) mesh.quad(ink,edge(b,0),edge(a,0),soffit(a),soffit(b));
       const band=(l:number,r:number,v:number,t:number,c:string)=>mesh.quad(c,edge(l,v),edge(r,v),edge(r,t),edge(l,t));
       band(a,b,0,.16,ink);band(a,b,.16,.205,gold);
       const u=a+(b-a)*.23;

@@ -47,7 +47,8 @@ describe('Journey palace and sealed shrine',()=>{
   it.each([
     ['palace-tower',3.6,15.345,3.6,true],['palace-crown',8,4,1,true],
     ['palace-tower',3.6,18.24,3.6,true],['palace-crown',8,4,.5,true],
-    ['palace-gallery',23.5,8.9,1.28,true],['palace-gallery',2.44,8.5,28.2,true],
+    ['palace-gallery',23.5,16.27,1.28,true],['palace-gallery',2.44,15.9,28.2,true],
+    ['palace-gallery',3.5,15.715,1.28,true],
     ['palace-crown',7.779,4,3.099,true],['palace-wall',1.5,12.6,12.5,false],
     ['palace-terrace',3.4,.799,1,false],['palace-terrace',1.3,.799,1.65,false],
     ['plinth',2.5,4.8,3.5,false],
@@ -72,7 +73,8 @@ describe('Journey palace and sealed shrine',()=>{
       ['palace-tower',box3(-41.1,28.655,211.9,-37.5,44,215.5),2],
       ['palace-tower',box3(-2.5,27.921,211.9,1.1,44,215.5),2],
       ['palace-tower',box3(-2.5,29.4,243.7,1.1,47.64,247.3),3],
-      ['palace-gallery',box3(-2.47,29.3,215.5,-.03,37.8,243.7),1],
+      ['palace-gallery',box3(-2.47,29.3,215.5,-.03,45,243.7),1],
+      ['palace-gallery',box3(-37.5,29.285,214.18,-34,45,215.46),1],
     ] as const) {
       const s:Solid={box,id:325+seed,material:'stone',group:102,tag};
       const {rings,reachableTrim}=palaceDrops(s,new PhysicsWorld({...level,solids:[s]}));
@@ -86,6 +88,19 @@ describe('Journey palace and sealed shrine',()=>{
       }
       expect(reachableTrim).toBeLessThan(.30);
     }
+  });
+
+  it('counts same-height gallery corner ties but rejects a raised neighbour',()=>{
+    const level=makeTestLevel();
+    const side:Solid={id:1,tag:'palace-gallery',group:102,material:'stone',box:box3(-2.47,27,115.5,-.03,45,143.7)};
+    const front:Solid={...side,id:2,box:box3(-26,28,114.18,-2.5,45,115.46)};
+    const drop=()=>palaceDrops(front,new PhysicsWorld({...level,solids:[side,front]})).rings[0];
+    const flush=drop();
+    expect(flush.reach).toBeLessThan(.00005);
+    expect(flush.shared).toBeGreaterThan(0);
+    expect(flush.landed).toBe(flush.drops);
+    side.box.max.y+=.08;
+    expect(drop().misses).toBe(flush.shared);
   });
 
   it('only stacks the six-roof keep in Journey and budgets its silhouette',()=>{
