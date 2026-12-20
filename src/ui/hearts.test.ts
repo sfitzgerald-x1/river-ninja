@@ -77,6 +77,15 @@ describe('kill-earned heart pips', () => {
     expect(progressLabel(frame(7, 7).texts)).toBeUndefined();
   });
 
+  it('leaves runtime actors (reinforcements, wisps: ids from 10 000) out of the count, as the game does', () => {
+    const { bus, frame } = rig();
+    bus.emit('maxHealthUp', up(4, 7, 10, false));
+    bus.emit('playerKill', { targetId: 10_000, weight: 1, tier: 0, streak: 1, how: 'hit' });
+    bus.emit('playerKill', { targetId: 10_417, weight: 1, tier: 0, streak: 2, how: 'thrown' });
+    expect(progressLabel(frame(4, 4).texts)).toBe('7 / 10');
+    bus.emit('playerKill', { targetId: 9_999, weight: 1, tier: 0, streak: 3, how: 'hit' });
+    expect(progressLabel(frame(4, 4).texts)).toBe('8 / 10');
+  });
   it('a new run starts the count over', () => {
     const { bus, frame } = rig();
     bus.emit('maxHealthUp', up(6, 30, 60, false));

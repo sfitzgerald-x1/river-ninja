@@ -17,6 +17,9 @@ export const HEART_LINE = 'Your soul strengthens from the will of your fallen fo
 export const LINE_TIME = 2.5, BLOOM_TIME = 0.9;
 /** The unique-kill thresholds of the three extra pips (the user's rule; the game's `nextAt` is the authority). */
 export const KILL_PIPS = [10, 25, 60] as const;
+/** Runtime actors (the Bandit King's reinforcement waves, wisps) take ids from here up: the game's unique kill count
+ *  leaves them out, so the progress does too. Mirrors `RUNTIME_ID_BASE` in src/game/run.ts (ui does not import game). */
+export const RUNTIME_ID_BASE = 10_000;
 /** A full row is at most this wide (px, before the HUD's scale): 4 and 5 pips keep their 24 px; 6 and 7 narrow, so the
  *  row stays "a small health bar". */
 export const PIP_ROW = 136;
@@ -48,7 +51,7 @@ export class Hearts {
   attach(bus: EventBus<GameEvents>) {
     return [
       bus.on('maxHealthUp', e => this.up(e)),
-      bus.on('playerKill', e => this.since.add(e.targetId)),
+      bus.on('playerKill', e => { if (e.targetId < RUNTIME_ID_BASE) this.since.add(e.targetId); }),
       bus.on('runStart', () => this.clear()),
     ];
   }
