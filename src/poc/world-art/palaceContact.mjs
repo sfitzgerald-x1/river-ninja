@@ -21,17 +21,20 @@ for(const seed of [1,42]) {
   if(seed===1) assert.deepEqual(walks.map(s=>s.id),[1981,1982,1983,1984]);
   assert.equal(crowns.length,2);
   assert.equal(walks.length,4);
-  const wings=pieces('palace-terrace');
+  const wings=pieces('palace-terrace'),returns=pieces('palace-wall'),lanterns=pieces('plinth');
   assert.equal(wings.length,4);
+  assert.ok(returns.length>=2);
+  assert.equal(lanterns.length,4);
   // A pitched lintel could pierce the crown's floor or leave the outer
   // corners hanging over air even if all drops on the top were clean.
   const roof=new Forms();
   roof.palaceCourt=true;roof.palaceCrowned=crowns.length>0;
   for(const s of level.solids) if(s.tag==='seal-lintel'||(s.tag==='gatehouse-lintel'&&s.group===102)) roof.solid(s);
-  for(const s of wings) roof.solid(s);
+  const caps=[...wings,...returns,...lanterns];
+  for(const s of caps) roof.solid(s);
   const seats=roof.mesh(new T.MeshBasicMaterial()),ray=new T.Raycaster();
   ray.ray.direction.set(0,-1,0);
-  for(const {box:{min:a,max:b},id,tag} of [...crowns,...wings]) {
+  for(const {box:{min:a,max:b},id,tag} of [...crowns,...caps]) {
     const y=tag==='palace-crown'?a.y:b.y;
     for(let i=0;i<=50;i++) for(let j=0;j<=20;j++) {
       ray.ray.origin.set(a.x+(b.x-a.x)*(i+.01)/50.02,y+2,a.z+(b.z-a.z)*(j+.01)/20.02);
@@ -42,7 +45,7 @@ for(const seed of [1,42]) {
   seats.geometry.dispose();seats.material.dispose();
   const forms=new Forms();
   forms.palaceCourt=true;forms.palaceCrowned=crowns.length>0;
-  for(const s of [...pieces('crimson-pavilion'),...pieces('gatehouse-lintel'),...pieces('gatehouse')]) forms.solid(s);
+  for(const s of [...pieces('crimson-pavilion'),...pieces('gatehouse-lintel'),...pieces('gatehouse'),...caps]) forms.solid(s);
   // The rock spine reaches into the east gallery. In the isolated pass
   // remove that obstruction too, leaving the full authored XZ bounds.
   const terrain={...level.terrain,heights:new Float32Array(level.terrain.heights.length)};
@@ -81,6 +84,6 @@ for(const seed of [1,42]) {
     }
   }
   assert.ok(triangles<85_000,`Journey ${seed}: ${triangles} facade triangles`);
-  console.log({seed,galleries:walks.length,triangles,drops,obstructed,landed,shared,maxGap});
+  console.log({seed,galleries:walks.length,seatRays:(crowns.length+caps.length)*51*21,triangles,drops,obstructed,landed,shared,maxGap});
   geo.dispose();
 }

@@ -286,6 +286,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           // A stair cut may have grass or snow at both ends like a fall.
           // Only the sheer intervening plane accepts the broken bedrock.
           float cutBank=grove.a*(1.-smoothstep(22.,49.,length(cameraPosition-p)));
+          #ifdef DRAGON_COURT
+            // Carry the valley's fractured slate and moss over the cuts at
+            // the back gate. Masonry belongs to the actual ramparts only.
+            vec3 hall=p-courtCentre;
+            float rim=smoothstep(9.,15.,hall.z)*(1.-smoothstep(29.,38.,hall.z))
+              *(1.-smoothstep(42.,52.,abs(hall.x)))*smoothstep(-.3,.8,hall.y);
+            cutBank=max(cutBank,rim);
+          #endif
           float cliff=max(surfaceMix.a,cutBank)*(1.-smoothstep(.31,.46,plane.y));
           float mineralSlope=slope*max(surfaceMix.b,cliff);
         #else
@@ -920,7 +928,6 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #ifdef DRAGON_COURT
           // No decal mesh: the lane, the pearl and the blocks under it all
           // share the original heightfield's contact, ink grain and shadows.
-          vec3 hall=p-courtCentre;
           vec2 extent=vec2(17.,15.)-abs(hall.xz);
           if(min(extent.x,extent.y)>-.15 && abs(hall.y)<.24) {
             vec2 stone=hall.xz/vec2(1.64,1.12);
@@ -941,22 +948,6 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             stoneInk*=1.-.54*(1.-smoothstep(.004,.034+aa,joint))*(1.-aa*4.);
             stoneInk*=.45+.55*ground.r;
             paperInk=mix(paperInk,stoneInk*(.62+.55*level),smoothstep(-.15,.11,margin));
-          }
-          // The pad turns up into two nearly vertical terrain cuts behind
-          // the keep. Dress those faces with staggered fitted rampart stone.
-          if(hall.z>10. && hall.z<34. && abs(hall.x)<49. && hall.y>-.3) {
-            float wall=smoothstep(.26,.72,1.-abs(plane.y))*smoothstep(10.,14.,hall.z)
-              *(1.-smoothstep(27.,34.,hall.z))*(1.-smoothstep(40.,49.,abs(hall.x)));
-            vec2 blocks=vec2((p.x+p.z)*.52,hall.y*.91)+.022*grain;
-            blocks.x+=.5*mod(floor(blocks.y),2.);
-            float ash=fract(52.982*fract(dot(floor(blocks),vec2(.06711,.005837))));
-            vec2 corner=abs(fract(blocks)-.5);
-            float cut=min(.5-max(corner.x,corner.y),.925-corner.x-corner.y);
-            float joint=smoothstep(.002,.043,cut);
-            vec3 rock=mix(vec3(.088,.11,.156),vec3(.325,.311,.276),ash);
-            rock*=.79+.22*level+.39*grain+.22*pool+.14*fract(blocks.y);
-            rock+=.081*smoothstep(.8,.99,fract(blocks.y));
-            paperInk=mix(paperInk,rock*(.18+.82*joint),wall);
           }
         #endif
         #ifdef FROST
