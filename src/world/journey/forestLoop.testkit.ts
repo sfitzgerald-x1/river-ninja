@@ -24,14 +24,19 @@ export function loopRecords(L: Level): {
   const leg4 = JOURNEY_PARTS.get(L)?.legs[2];
   const loop = leg4?.late?.find((a) => a.structures.squads.some((s) => s.key === 'F4'))?.structures;
   if (!loop) return { decor: () => false, zone: () => false, solid: () => false, cleared: () => false };
+  // (the world coder's FOREST WALLS ride right behind the loop — built only with it, on its palisade's line: their solids
+  // and cane clears are the loop's too)
+  const walls = leg4?.late?.find((a) => (a.structures.checks as { forestWalls?: unknown }).forestWalls)?.structures;
   const key = (k: string, x: number, z: number) => `${k}|${x.toFixed(3)}|${z.toFixed(3)}`;
   const decor = new Set(loop.decor.map((d) => key(d.kind, d.pos.x, d.pos.z)));
   const zones = new Set(loop.zones.map((z) => JSON.stringify([z.kind, z.box.min.x, z.box.min.z, z.box.max.x, z.box.max.z].map((v) => (typeof v === 'number' ? +v.toFixed(3) : v)))));
   const range = loop.applied?.solids;
+  const wallRange = walls?.applied?.solids;
+  const clears = [...loop.clear, ...(walls?.clear ?? [])];
   return {
     decor: (d) => decor.has(key(d.kind, d.pos.x, d.pos.z)),
     zone: (z) => zones.has(JSON.stringify([z.kind, z.box.min.x, z.box.min.z, z.box.max.x, z.box.max.z].map((v) => (typeof v === 'number' ? +v.toFixed(3) : v)))),
-    solid: (s) => !!range && s.id >= range[0] && s.id < range[1],
-    cleared: (x, z) => loop.clear.some((c) => x >= c.box.min.x && x <= c.box.max.x && z >= c.box.min.z && z <= c.box.max.z),
+    solid: (s) => (!!range && s.id >= range[0] && s.id < range[1]) || (!!wallRange && s.id >= wallRange[0] && s.id < wallRange[1]),
+    cleared: (x, z) => clears.some((c) => x >= c.box.min.x && x <= c.box.max.x && z >= c.box.min.z && z <= c.box.max.z),
   };
 }

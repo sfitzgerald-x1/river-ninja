@@ -6,6 +6,7 @@
 // its gate shut under a gatehouse — so the road ends visibly at a closed door; nothing spawns beyond it. The level is
 // marked a PREVIEW (name and `preview: true`) so the shell can label the run and keep it out of best times.
 import type { Level } from '../../core/contract';
+import { forestWalls } from './forestWalls';
 import { box3, type Box3 } from '../../core/math';
 import { applyLeg, idsAbove } from '../journey/apply';
 import { journeyLeg2 } from '../journey/leg2';
@@ -158,6 +159,15 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   {
     const g = (P?.legs.find((s) => s.leg === 3)?.checks as { gorge?: { west: Box3; east: Box3 } } | undefined)?.gorge;
     if (g) { g.west.min.x -= GORGE_OUTER; g.east.max.x += GORGE_OUTER; }
+  }
+  // THE FOREST WALLS (the user; the lead's accepted proposal): one structure of ours on leg 4's `late` list RIGHT AFTER the
+  // forest loop's own (it needs the loop's palisade: the walls continue its line), so its solids come after the palisade's
+  // and nothing built before moves. Only with the loop on (its palisade exists).
+  if (P) {
+    const leg4 = P.legs.find((s) => s.leg === 4);
+    const k = leg4?.late?.findIndex((a) => a.structures.squads.some((q) => q.key === 'F4')) ?? -1;
+    const pal = k >= 0 ? (leg4!.late![k].structures.checks as { palisade?: { box: Box3 } }).palisade?.box : undefined;
+    if (leg4?.late && pal) leg4.late.splice(k + 1, 0, { structures: forestWalls(level, pal), ninja: leg4.late[k].ninja, group: leg4.late[k].group });
   }
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
