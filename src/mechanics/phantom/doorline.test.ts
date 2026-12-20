@@ -116,9 +116,9 @@ describe('the door line: a boss’s escorts never rest in his gate or ward footp
     expect(r.solidAt).toBeLessThanOrEqual(4.0);
   }, 300_000);
 
-  // THE SETTLE CHECK (the boss reviewer's read of 602281b): the player held on a WALL TOP, attacking every 2 s, 30 s — the
-  // escorts must not come to REST in a ward or the gate box (the closed boxes grown by the body's radius + 0.1; a leap's
-  // flight excluded) for more than 0.3 s each — on main up to 7.95 s on the east wall (escorts walking out through the
+  // THE SETTLE CHECK (the boss reviewer's reads of 602281b and 53d05e0): the player held on a WALL TOP, attacking every 2 s,
+  // 30 s — no escort's BODY overlaps a ward's or the gate's box (a leap's flight excluded) for more than 0.3 s; a relocation
+  // appears ≥ 3 m from him; then he steps inside and the gate and every ward are solid within 4.0 s — on main up to 7.95 s on the east wall (escorts walking out through the
   // wall's gap and searching on the ground outside it, or held on a wall top)
   for (const [name, x, z] of [['east wall top', 61.7, 495], ['low west wall top', 30.3, 505], ['front (south) wall top', 48, 489.3]] as const) {
     it(`the player on the ${name}, attacking every 2 s, 30 s: no escort rests in a ward or the gate box more than 0.3 s`, () => {
@@ -155,9 +155,24 @@ describe('the door line: a boss’s escorts never rest in his gate or ward footp
           if (boxes.some((c) => overlap(e.bounds(), c))) rest.set(e.id, (rest.get(e.id) ?? 0) + FIXED_DT);
         }
       }
+      // THE OUTCOME (the Lead's ruling): the player then steps into the court — the gate and every ward solid within 4.0 s
+      const seal = fort.sealInside ?? fort.courtyard;
+      const inside = { x: (seal.min.x + seal.max.x) / 2, y: 0, z: (seal.min.z + seal.max.z) / 2 };
+      inside.y = s.physics.groundHeight(inside.x, inside.z, b0.y + 2).y + 0.002;
+      if (!b.bossInfo().engaged) b.notice(w.ctx(), { ...inside }, 'hit');
+      let solidAt = Infinity;
+      for (let i = 0; i < 300 && solidAt === Infinity; i++) {
+        Object.assign(p.pos, inside);
+        if (p.health.hp < 3) p.health.hp = p.health.max;
+        step(scriptedInput([], [], [], Math.PI));
+        if (gates.isClosed(fort.id) && gates.isWarded(fort.id)) solidAt = (i + 1) * FIXED_DT;
+      }
+      const rel = es.flatMap((e) => e.relocations as { d: number; farthest: boolean }[]);
       const line = es.map((e) => `#${e.id} ${(rest.get(e.id) ?? 0).toFixed(2)} s, ${tells.get(e.id) ?? 0} tells`).join(' · ');
-      console.log(`[doorline] ${name}: at rest in a ward / the gate — ${line}`);
+      console.log(`[doorline] ${name}: body in a ward / the gate — ${line}; relocations ${rel.length} (${rel.map((r) => r.d.toFixed(1) + (r.farthest ? '*' : '')).join(', ') || '-'} m from him); then inside: gate + wards solid in ${solidAt.toFixed(2)} s`);
       for (const e of es) expect(rest.get(e.id) ?? 0).toBeLessThanOrEqual(0.3);
+      for (const r of rel) if (!r.farthest) expect(r.d).toBeGreaterThanOrEqual(3);
+      expect(solidAt).toBeLessThanOrEqual(4.0);
     }, 300_000);
   }
 });

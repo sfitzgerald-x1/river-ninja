@@ -988,19 +988,22 @@ export class PhantomActor implements EnemyActor {
     }
     // (the door line) its boss's fort while that fort's close is pending — null otherwise (and for a phantom with no boss)
     this.doorFort = this.doorFortNow(ctx);
-    // (the door line: THE SETTLE CHECK — the boss reviewer's read) a goal check alone lets it come to REST in a ward: a
-    // phantom on a wall top beside the player is sent to a court floor point 3 m below that it cannot step down to, and
-    // stays. So while the close is pending, a phantom NOT in a flight whose feet are in a grown gate / ward box is moved
-    // out at once: to the nearest free standing point inside the seal box; by its own walk when that point is a step
-    // away along a clear line (doorGoal), else — a wall top, the ground outside the wall, or caught there in a
-    // recovery — by its own vanish, appearing there.
-    if (this.doorFort && this.grounded && (this.seq === 'none' || this.seq === 'recover') && inDoorway(this.doorFort, this.pos, R)) {
+    // (the door line: THE SETTLE CHECK — the boss reviewer's reads) while the close is pending, a phantom whose BODY
+    // overlaps the gate's or a ward's box (what the gate controller tests), outside any sequence, leaves it at once — to
+    // the nearest standing point ≥ its radius + 0.3 m inside the line: by its own WALK (doorGoal: it arrives with its body
+    // clear) when that point is a step away along a clear line; else, as the LAST RESORT (the ground outside the wall, or
+    // a wall top with no walk in), by an ORDINARY APPEAR there (relocate: vanish, the 0.5 s portal tell at the
+    // destination, no strike from it). One in a RECOVERY there finishes it and then walks out: a recovery is the
+    // player's opening.
+    this.settleWalk = null;
+    if (this.doorFort && this.grounded && this.seq === 'none' && inDoorway(this.doorFort, this.pos, R, 0.1)) {
       const to = inwardOf(ctx, this.doorFort, this.pos, R);
       // a walk only when that point is a step away AND the straight way to it is clear (outside the wall, the inward point
       // is the court's floor beyond it at the same height: no walk reaches it)
       const knee = 0.5;
       const blocked = !!ctx.physics.raycast({ x: this.pos.x, y: this.pos.y + knee, z: this.pos.z }, { x: to.x, y: to.y + knee, z: to.z });
-      if (this.seq === 'recover' || blocked || Math.abs(to.y - this.pos.y) > MOVE.stepHeight + 0.05) this.settleByVanish(ctx, to);
+      if (blocked || Math.abs(to.y - this.pos.y) > MOVE.stepHeight + 0.05) this.relocate(ctx, to);
+      else this.settleWalk = to; // the walk out replaces this step's role behaviour (a searching phantom stands still)
     }
     // (ambush leash) a sprung group tied to its thicket — judged once per step for the whole group
     if (this.ambush && this.squad.ambushAt !== null) this.leashGroup(ctx);
@@ -1043,7 +1046,12 @@ export class PhantomActor implements EnemyActor {
         }
       }
     } else if (this.seq !== 'none') this.runSequence(ctx);
-    else if (this.flourish > 0) {
+    else if (this.settleWalk) {
+      // (the door line's settle check) out of the doorway first, whatever its role — an alert flourish (its stand-and-react
+      // pose; not an attack tell: its first strike keeps its own delay and its full portal tell) ends at once there
+      this.flourish = 0;
+      this.moveTo(ctx, this.settleWalk, NINJA.chaseSpeed * this.variance.speed, 0.2);
+    } else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     } else {
       switch (this.aware) {
@@ -1305,7 +1313,7 @@ export class PhantomActor implements EnemyActor {
       arrive = PHANTOM_AI.groundLeapMax - 1;
     } else goal = this.leashed(tooClose ? this.pos : (squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target));
     // (the door line) never a ring slot / take-off / approach point that rests in the doorway while the close is pending
-    const doorFix = !!this.doorFort && (inDoorway(this.doorFort, this.pos, R) || inDoorway(this.doorFort, goal, R));
+    const doorFix = !!this.doorFort && (inDoorway(this.doorFort, this.pos, R, 0.1) || inDoorway(this.doorFort, goal, R, 0.1));
     if (doorFix) {
       goal = this.doorGoal(ctx, goal);
       arrive = 0.2;
@@ -1437,38 +1445,73 @@ export class PhantomActor implements EnemyActor {
     const f = ctx.level.forts.find((q) => q.id === info.fortId);
     return closePending(ctx, f, info.engaged) ? f : null;
   }
-  /** (the door line: the settle check) out of the doorway by its own vanish to `to` (or the nearest free point toward the
-   *  seal box's centre): any recovery there ends (cancelled with its tell's cancel event). */
-  private settleByVanish(ctx: SimContext, to: Vec3): void {
+  /** (the door line: the settle check) the point it walks to this step to leave the doorway (null: none). */
+  private settleWalk: Vec3 | null = null;
+  /** (the door line: the settle check's last resort) where a relocation appears (null while none). */
+  private relocateTo: Vec3 | null = null;
+  /** (tests) every relocation: its destination's distance from the player, and whether it is the farthest-point fallback. */
+  readonly relocations: { d: number; farthest: boolean }[] = [];
+  /**
+   * The settle check's LAST RESORT: an ORDINARY APPEAR at a free standing point inside the seal box ≥ 3 m from the player
+   * (the nearest such point to `to`; none → the farthest free point): vanish, then the normal 0.5 s portal tell there
+   * (teleport appear), then it stands there — no strike from that appear (its next attack is a normal sequence with its
+   * normal warning). Started only outside any sequence, so it ends none.
+   */
+  private relocate(ctx: SimContext, to: Vec3): void {
     const f = this.doorFort!;
     const box = f.sealInside ?? f.courtyard;
-    const c = { x: (box.min.x + box.max.x) / 2, z: (box.min.z + box.max.z) / 2 };
-    let q = to;
-    for (let k = 0; k < 40 && !bodyFree(ctx, q, [this]); k++) {
-      const dx = c.x - q.x;
-      const dz = c.z - q.z;
-      const l = Math.hypot(dx, dz);
-      if (l < 0.2) return;
-      const g = ctx.physics.groundHeight(q.x + (dx / l) * 0.2, q.z + (dz / l) * 0.2, q.y + 1.5);
-      q = { x: q.x + (dx / l) * 0.2, y: Number.isFinite(g.y) ? g.y : q.y, z: q.z + (dz / l) * 0.2 };
-    }
-    if (!bodyFree(ctx, q, [this])) return;
-    if (this.seq !== 'none') this.cancelSequence(ctx, 'blocked');
-    ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...q }, duration: PHANTOM.vanishTime });
-    this.pos.x = q.x;
-    this.pos.y = q.y;
-    this.pos.z = q.z;
-    this.vel.x = 0;
-    this.vel.y = 0;
-    this.vel.z = 0;
-    ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...q }, to: { ...q }, duration: PHANTOM.vanishTime });
+    const p = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
+    const ok = (q: Vec3) => bodyFree(ctx, q, [this]) && !inDoorway(f, q, R, 0.3);
+    const ground = (x: number, z: number): Vec3 | null => {
+      const g = ctx.physics.groundHeight(x, z, box.max.y);
+      return Number.isFinite(g.y) && g.y >= box.min.y - 0.5 ? { x, y: g.y, z } : null;
+    };
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    let far: Vec3 | null = null;
+    let farD = -1;
+    const start = ground(to.x, to.z);
+    if (start && ok(start) && (!p || distXZ(start, p) >= 3)) best = start;
+    else
+      for (let x = box.min.x + 0.8; x <= box.max.x - 0.8; x += 1)
+        for (let z = box.min.z + 0.8; z <= box.max.z - 0.8; z += 1) {
+          const q = ground(x, z);
+          if (!q || !ok(q)) continue;
+          const dp = p ? distXZ(q, p) : Infinity;
+          if (dp >= 3) {
+            const d = distXZ(q, to);
+            if (d < bestD) {
+              bestD = d;
+              best = q;
+            }
+          } else if (dp > farD) {
+            farD = dp;
+            far = q;
+          }
+        }
+    const dest = best ?? far;
+    if (!dest) return;
+    this.relocations.push({ d: p ? distXZ(dest, p) : Infinity, farthest: !best });
+    this.relocateTo = dest;
+    // it leaves the doorway AT ONCE (its body is gone from the line on this tick — the vanish's ink still plays); the
+    // ordinary part is the APPEAR: the full portal tell at the destination
+    this.seq = 'gone';
+    this.seqT = 0;
+    this.presence = 0;
+    this.seqFrom = { ...this.pos };
+    this.releaseMelee();
+    ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...dest }, duration: PHANTOM.vanishTime });
   }
   /** (the door line) a goal that would rest in the doorway — or any goal while it stands in it — is moved inward. */
   private doorGoal(ctx: SimContext, goal: Vec3): Vec3 {
     const f = this.doorFort;
     if (!f) return goal;
-    if (inDoorway(f, this.pos, R)) return inwardOf(ctx, f, this.pos, R);
-    return inDoorway(f, goal, R) ? inwardOf(ctx, f, goal, R) : goal;
+    // (it starts leaving 0.1 m before its body reaches a box: the measure is the body's overlap, the trigger is earlier)
+    if (inDoorway(f, this.pos, R, 0.1)) return inwardOf(ctx, f, this.pos, R);
+    // and no goal OUTSIDE the seal box: an escort never walks out through an open gap while the close is pending
+    const seal = f.sealInside ?? f.courtyard;
+    const out = goal.x < seal.min.x || goal.x > seal.max.x || goal.z < seal.min.z || goal.z > seal.max.z;
+    return out || inDoorway(f, goal, R, 0.1) ? inwardOf(ctx, f, goal, R) : goal;
   }
   /** (the boss ward) never an appear spot within PHANTOM_AI.wardClear m of — or inside — one of its fort's ward boxes */
   private wardClear(q: Vec3): boolean {
@@ -1608,6 +1651,19 @@ export class PhantomActor implements EnemyActor {
       case 'gone': {
         this.presence = 0;
         if (this.seqT < PHANTOM.unseenTime - 1e-9) break;
+        if (this.relocateTo) {
+          // (the door line's relocation) an ordinary appear: the portal tell at the destination, no strike reserved
+          const at = this.relocateTo;
+          this.pos = { ...at };
+          this.vel = { x: 0, y: 0, z: 0 };
+          this.grounded = true;
+          if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
+          this.seq = 'tell';
+          this.seqT = 0;
+          this.presence = 0;
+          ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.seqFrom! }, to: { ...at }, duration: PHANTOM.appearTell });
+          break;
+        }
         // the strike must land clear of every squad-mate's slash: hold the portal shut until a slot is free
         if (this.reserveStrike(ctx.time + PHANTOM.appearTell + PHANTOM.leapTime)) this.startTell(ctx, target);
         else if (this.seqT >= PHANTOM.unseenTime + PHANTOM_AI.maxHold - 1e-9) this.restoreSafely(ctx, 'timeout');
@@ -1629,6 +1685,12 @@ export class PhantomActor implements EnemyActor {
         }
         this.presence = next;
         if (target) this.wantYaw = yawToward(this.pos, target);
+        if (this.seqT >= PHANTOM.appearTell - 1e-9 && this.relocateTo) {
+          // (the door line's relocation) it has appeared: it stands there — no strike from this appear
+          this.relocateTo = null;
+          this.endSequence(ctx);
+          return;
+        }
         if (this.seqT >= PHANTOM.appearTell - 1e-9) {
           // S1: re-check the PERCEIVED target right before launching: gone, or beyond its leash → cancelled
           if (!target || distXZ(target, this.post) > PHANTOM_AI.leash) {
@@ -1778,6 +1840,7 @@ export class PhantomActor implements EnemyActor {
   /** End the sequence (completed or cancelled): the cooldown starts; the squad reservation and token are released. */
   private endSequence(ctx: SimContext): void {
     void ctx;
+    this.relocateTo = null;
     this.seq = 'none';
     this.seqT = 0;
     this.presence = 1;
@@ -1798,6 +1861,7 @@ export class PhantomActor implements EnemyActor {
    *   leap → it brakes (no leap velocity is kept) and lands under gravity; recover → ends.
    */
   private cancelSequence(ctx: SimContext, reason: TeleportCancelReason): void {
+    this.relocateTo = null;
     switch (this.seq) {
       case 'none':
         this.releaseStrikeWindow();

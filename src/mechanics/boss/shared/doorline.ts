@@ -22,26 +22,30 @@ export function closePending(ctx: SimContext, fort: Fort | null | undefined, bos
   return !!fort && !!fort.gate && bossEngaged && !gateSolid(ctx, fort);
 }
 
-/** Is `p` (feet) within `radius` + DOORLINE_MARGIN of the fort's gate box or any ward box (horizontally)? */
-export function inDoorway(fort: Fort, p: { x: number; z: number }, radius: number): boolean {
-  const g = radius + DOORLINE_MARGIN;
+/** Is `p` (feet) within `radius` + `margin` of the fort's gate box or any ward box (horizontally)? `margin` 0 with the
+ *  body's radius: the BODY overlaps a box (what the gate controller tests). */
+export function inDoorway(fort: Fort, p: { x: number; z: number }, radius: number, margin = DOORLINE_MARGIN): boolean {
+  const g = radius + margin;
   const boxes = [...(fort.gate ? [fort.gate] : []), ...(fort.wards ?? [])];
   return boxes.some((b) => p.x >= b.min.x - g && p.x <= b.max.x + g && p.z >= b.min.z - g && p.z <= b.max.z + g);
 }
 
+/** How far inside the line a redirected point lies beyond the body's radius (the Lead's ruling: ≥ radius + 0.3 m). */
+export const DOORLINE_INSIDE = 0.3;
 /**
- * The nearest standing point to `p` inside the fort's seal box (`sealInside ?? courtyard`), clear of every gate / ward
- * box grown by `radius` + DOORLINE_MARGIN: `p` clamped into the box, then stepped toward the box's centre (0.1 m steps)
- * until clear; its height the ground there.
+ * The nearest standing point to `p` inside the fort's seal box (`sealInside ?? courtyard`), at least `radius` +
+ * DOORLINE_INSIDE clear of every gate / ward box: `p` clamped into the box, then stepped toward the box's centre (0.1 m
+ * steps) until clear; its height the ground there. An escort that ARRIVES there (within its arrive distance) has its
+ * body clear of every box.
  */
 export function inwardOf(ctx: SimContext, fort: Fort, p: Vec3, radius: number): Vec3 {
   const box = fort.sealInside ?? fort.courtyard;
-  const m = radius + DOORLINE_MARGIN;
+  const m = radius + DOORLINE_INSIDE;
   let x = Math.min(Math.max(p.x, box.min.x + m), box.max.x - m);
   let z = Math.min(Math.max(p.z, box.min.z + m), box.max.z - m);
   const cx = (box.min.x + box.max.x) / 2;
   const cz = (box.min.z + box.max.z) / 2;
-  for (let k = 0; k < 120 && inDoorway(fort, { x, z }, radius); k++) {
+  for (let k = 0; k < 120 && inDoorway(fort, { x, z }, radius, DOORLINE_INSIDE); k++) {
     const dx = cx - x;
     const dz = cz - z;
     const l = Math.hypot(dx, dz);
