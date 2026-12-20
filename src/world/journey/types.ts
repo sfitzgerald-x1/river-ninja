@@ -103,6 +103,12 @@ export interface JourneyChecks {
   /** the fallen bridge's first spans at a slot gorge's lips (slab + its abutment; the lead's ruling: decks flat to the lip) */
   /** leg 4's assassin forest: canes placed and ambushes built (for the tests and the report) */
   forest?: { canes: number; ambushes: number };
+  /** the forest loop's palisade across the old stretch: its box, the highest standable ground within 10 m, its top */
+  palisade?: { box: Box3; groundMax: number; top: number };
+  /** F3's hides re-placed on the forest loop (a named move, ids kept): old → new posts */
+  f3Moved?: { from: { x: number; z: number }[]; to: { x: number; z: number; yaw: number }[] };
+  /** F3's fight square moved south to clear the forest loop's palisade (a named move, 12 × 12 m kept) */
+  f3FightMoved?: { from: { x: number; z: number }; to: { x: number; z: number } };
   /** a frozen lake: walkable ice (ground), its outline (x, z), the island, the garden's and the ice's heights, the island's
    *  rise over the ice (min, max), and boxes it keeps `d` m from */
   lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
