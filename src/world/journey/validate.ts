@@ -436,8 +436,10 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       const on = level.solids.filter((q) => !(q.box.min.x === F.min.x && q.box.max.x === F.max.x && q.box.min.z === F.min.z) && boxesOverlap(q.box, line) && q.box.max.y > Gz.entry.y - 1 && !(q.box.min.z >= Gz.far.z0 - 0.01 || q.box.max.z <= Gz.entry.z1 + 0.01));
       if (on.length) out.push(`the gorge: ${on.length} solid(s) on the ${n} face's run line (${on.map((q) => q.tag ?? q.material).join(', ')})`);
       const outer: Box3 = isLo ? { min: { x: F.min.x - SG.besideClear, y: Gz.entry.y - 1, z: F.min.z }, max: { x: F.min.x, y: 1e4, z: F.max.z } } : { min: { x: F.max.x, y: Gz.entry.y - 1, z: F.min.z }, max: { x: F.max.x + SG.besideClear, y: 1e4, z: F.max.z } };
-      const beside = ours.filter((q) => boxesOverlap(q.box, outer) && q.box.max.y > Gz.entry.y - 1 && !(q.box.min.x === F.min.x && q.box.max.x === F.max.x));
-      if (beside.length) out.push(`the gorge: ${beside.length} standable solid(s) of ours beside the ${n} face (${beside.map((q) => q.tag ?? q.material).join(', ')})`);
+      // (only a piece from which a body reaches the face's top counts: the same reach as the ground check below — `reachTop`;
+      // the top switchback's faces, 8.1 m under the widened rocks' tops, reach 62.35 against 63 and rightly pass)
+      const beside = ours.filter((q) => boxesOverlap(q.box, outer) && q.box.max.y > Gz.entry.y - 1 && !(q.box.min.x === F.min.x && q.box.max.x === F.max.x) && q.box.max.y + SG.liftCap + 0.8 >= F.max.y);
+      if (beside.length) out.push(`the gorge: ${beside.length} standable solid(s) of ours beside the ${n} face that can lift a body to its top (${beside.map((q) => q.tag ?? q.material).join(', ')})`);
     }
     const EF = Gz.entryFace === 'east' ? Gz.east : Gz.west;
     if (EF.min.z > Gz.entry.z1 - SG.leadIn) out.push(`the gorge: the entry face starts ${f2(Gz.entry.z1 - EF.min.z)} m before the lip (≥ ${SG.leadIn})`);

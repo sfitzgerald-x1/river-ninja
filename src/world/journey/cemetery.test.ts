@@ -1,6 +1,7 @@
 // THE HOLLOW RONIN's CEMETERY on the real `buildJourney`, seeds 1–3 (cemetery.ts; the lead's collider ruling):
-//  - the pieces: 79 haka, 17 lanterns, 14 jizō, 3 trunk columns and the merged low-wall boxes, every id AFTER every other
-//    solid of the level (applied last: nothing on main renumbers);
+//  - the pieces: 79 haka, 17 lanterns, 14 jizō, 3 trunk columns and the merged low-wall boxes, ONE CONTIGUOUS BLOCK inside
+//    leg 4's recorded late range, every solid built before the late phase below it (nothing on main renumbers; later late
+//    structures — the forest loop's palisade, the fortress — may follow it: lateOrder.ts);
 //  - inside the field, the lane x 26.5…30 beside his court free, nothing below z 481, nothing in or touching his fort's
 //    bounds, seal or wards; his gate stair's approach (x 41, z 484…489) far off;
 //  - NO WEDGE: no two solids taller than 1.2 m (ours or the ground's, in or beside the field) stand 0.5–1.4 m apart; no
@@ -13,6 +14,7 @@ import type { Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../ascent/journey';
 import { CEMETERY } from './cemetery';
+import { lateBlockProblems } from './lateOrder';
 
 const T = { timeout: 300_000 };
 const C = CEMETERY;
@@ -45,7 +47,7 @@ describe("the Hollow Ronin's cemetery", () => {
       const maxOther = Math.max(...others.map((q) => q.id));
       console.log(`CEMETERY seed ${seed}: ${mine.length} solids (haka ${by('haka')}, lanterns ${by('cemetery-lantern')}, jizō ${by('jizo')}, wall boxes ${by('cemetery-wall')}, trunks ${by('trunk')}); ids ${Math.min(...ids)}…${Math.max(...ids)} (every other solid ≤ ${maxOther}); level solids ${L.solids.length}`);
       expect([by('haka'), by('cemetery-lantern'), by('jizo'), by('trunk')]).toEqual([79, 17, 14, 3]);
-      expect(Math.min(...ids)).toBeGreaterThan(maxOther);
+      expect(lateBlockProblems(L, mine)).toEqual([]);
       // the field, the lane, z 481, his fort
       const A3 = L.forts[2];
       const guarded: Box3[] = [A3.bounds, ...(A3.seal ?? []), ...(A3.wards ?? [])];
