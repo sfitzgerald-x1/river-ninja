@@ -3,6 +3,8 @@
 //  ground: her burning ground (fireZone patches, radius 1.2, 4 s) where her fan bolts fell
 //  player: the player's charged Fire (level 3) bursting on her heavies' line
 //  lane:   the Shogun master's fire lane (groundTell fireLine, flat ends, 1.0 s): its warning, then its ignition
+//  elane:  the Dragon Empress's own fire lane (rounded caps, half width 1.4, 0.5 s warning) from her feet, 14 m
+//  ward:   her court's fire ward raised (the gate closing), seen from inside the court
 // On the journey: her real court (the world renderer and ink post), her and the player's models, the chase camera.
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
@@ -16,9 +18,11 @@ import { InkWorldRenderer } from '../../render/world';
 import { InkPost } from '../../render/ink/post';
 
 const q = new URLSearchParams(location.search);
-const mode = q.get('inkFire') ?? 'ring', after = Number(q.get('after') ?? 0.6);
+const mode = q.get('inkFire') ?? 'ring', after = Number(q.get('after') ?? 0.6), overhead = q.get('cam') === 'over';
 const level = buildJourney(1);
 const spawn = level.spawns.enemies.find(s => s.boss === 'dragonEmpress')!;
+// Her court's water channel is being removed from the world: drop the water within her court here, as it will be.
+level.rivers = level.rivers.filter(r => !r.points.some(p => Math.hypot(p.x - spawn.pos.x, p.y - spawn.pos.z) < 24));
 const physics = new PhysicsWorld(level);
 const stage = createStage();
 const { scene, camera, renderer } = stage;
@@ -47,6 +51,25 @@ if (mode === 'lane') views.push(view(8, 'shogun', shogunAt, toward(shogunAt, pla
 const dx = her.x - player.x, dz = her.z - player.z, d = Math.hypot(dx, dz);
 camera.position.set(player.x - (dx / d) * 6.5 + (dz / d) * 1.3, player.y + 3.1, player.z - (dz / d) * 6.5 - (dx / d) * 1.3);
 camera.lookAt(her.x, her.y + 0.6, her.z); camera.updateMatrixWorld();
+// &cam=over: straight down on the effect's centre.
+const ringAt = at(player.x + 0.6, player.z + 1.2);
+// Her lane laid across the view (1.5 m past the player) so its whole shape shows: 14 m.
+const mid = at(player.x + (dx / d) * 1.5, player.z + (dz / d) * 1.5), sx = -dz / d, sz = dx / d;
+const laneStart = at(mid.x - sx * 7, mid.z - sz * 7), laneEnd = at(mid.x + sx * 7, mid.z + sz * 7);
+const overAt = mode === 'elane' ? mid : ringAt;
+if (overhead) { camera.position.set(overAt.x, overAt.y + (mode === 'elane' ? 19 : 16), overAt.z + 0.01); camera.lookAt(overAt.x, overAt.y, overAt.z); camera.updateMatrixWorld(); }
+// &mode=ward: from the player's spot, looking at the nearest stretch of her fort's ward.
+const fort = level.forts.find(f => f.id === 2);
+if (mode === 'ward' && fort?.wards?.length) {
+  let best = fort.wards[0], bd = Infinity;
+  for (const b of fort.wards) {
+    const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2, dd = Math.hypot(cx - her.x, cz - her.z);
+    if (dd < bd) { bd = dd; best = b; }
+  }
+  // From her place in the court, at head height, looking level across the court at that stretch.
+  const cx = (best.min.x + best.max.x) / 2, cz = (best.min.z + best.max.z) / 2;
+  camera.position.set(her.x, her.y + 2.2, her.z); camera.lookAt(cx, her.y + 2.6, cz); camera.updateMatrixWorld();
+}
 
 let time = 0;
 const step = (dt: number) => { time += dt; world.update(camera, time, dt, views); chars.sync(views, dt, time); vfx.update(dt, views, time); };
@@ -56,13 +79,17 @@ const step = (dt: number) => { time += dt; world.update(camera, time, dt, views)
   bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' });
   for (let i = 0; i < 30; i++) step(1 / 60);
   if (mode === 'ring') {
-    const c = at(player.x + 0.6, player.z + 1.2);
+    const c = ringAt;
     bus.emit('groundTell', { ownerId: 7, kind: 'fireRing', a: c, radius: 8, halfWidth: 0.8, duration: 1.6, startTime: time });
   } else if (mode === 'lane') {
     // His lane from his feet through the player's spot, 9 m.
     const dx2 = player.x - shogunAt.x, dz2 = player.z - shogunAt.z, d2 = Math.hypot(dx2, dz2);
     const b = at(shogunAt.x + (dx2 / d2) * 9, shogunAt.z + (dz2 / d2) * 9);
     bus.emit('groundTell', { ownerId: 8, kind: 'fireLine', a: { ...shogunAt }, b, halfWidth: 0.9, duration: 1.0, startTime: time });
+  } else if (mode === 'elane') {
+    bus.emit('groundTell', { ownerId: 7, kind: 'fireLine', a: laneStart, b: laneEnd, halfWidth: 1.4, duration: 0.5, startTime: time });
+  } else if (mode === 'ward') {
+    if (fort) bus.emit('gate', { fortId: fort.id, closed: false, closeIn: 0.8 });
   } else if (mode === 'ground') {
     [[-1.6, 1.4], [0.4, 2.6], [2.2, 0.8], [-0.4, -1.2], [1.4, 4.2]].forEach(([ox, oz], i) =>
       bus.emit('fireZone', { id: 900 + i, ownerId: 7, faction: 'enemy', pos: at(player.x + ox, player.z + oz), radius: 1.2, duration: 4 }));
