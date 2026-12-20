@@ -2354,7 +2354,9 @@ export class EmpressActor implements BossActor {
     }
     for (const a of [...ctx.actors]) {
       if (a.faction === 'enemy' || !a.alive()) continue;
-      if (!this.standsOn(a, bt.box, bt.box.max.y)) {
+      // (her own zone, bound to the struck box's footprint and its top's plane: feet within hurtHeight of that top — a jump
+      // on it clears it; the floor beside or under it is never burned)
+      if (!this.standsOn(a, bt.box, bt.box.max.y, 0.12, EMPRESS_AI.hurtHeight)) {
         this.burnOn.delete(a.id);
         continue;
       }

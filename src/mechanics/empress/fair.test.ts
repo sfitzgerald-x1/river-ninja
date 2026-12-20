@@ -11,7 +11,6 @@ import { scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { EMPRESS } from '../shared/tuning';
-import { fireField } from '../shared/fire';
 import { EMPRESS_AI, type Pattern } from './empress';
 import { court } from './testkit';
 
@@ -127,9 +126,6 @@ describe('EMPRESS-FAIR REACTION: no shape of hers hurts before its dangerStart a
       if (e.ownerId === r.w.empress.id) zones.push({ t: r.w.sim.time, dangerStart: e.dangerStart, hurtHeight: e.hurtHeight });
     });
     r.w.run(0.5);
-    // (as in her own update: the step's fire pass has run when she lights a patch — the shared field ages a patch from the
-    // next step; lighting it between steps would age it one step early)
-    fireField(r.w.sim.physics).update(r.w.ctx());
     (r.w.empress as unknown as { ignite(ctx: unknown, p: Vec3, rad: number): number | null }).ignite(r.w.ctx(), { ...r.w.player.pos }, 1.2);
     const t0 = r.w.sim.time;
     const n0 = r.hits.length;
