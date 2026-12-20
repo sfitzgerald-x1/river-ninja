@@ -66,6 +66,13 @@ export const KING_AI = {
   stallLegNear: 2, // m: the route legs this close to him when a stall's turn begins are the ones excluded
   legExcludeFor: 10, // s: a route leg that stalled him stays out of his replanning (a dynamic solid's change, a reset: at once)
   stallTime: 4, // s
+  // IN HIS CAMP (the lead's rule: an enemy never idles while an engaged player is alive, visible and standing anywhere a
+  // player can stand): engaged in his courtyard, he has started nothing and closed less than campStallGain m in
+  // campStallTime s (his straight steering pressed into a wall between them: the hall's U) → he walks the ground
+  // planner's route round it; no route: the cleaver from where he stands, with its tell
+  campStallGain: 0.5, // m
+  campStallTime: 2.0, // s
+  campStallWalk: 1.0, // m/s: under this average over the count (or no line between them) it is a stall
   deadSpotMemory: 10, // s a spot PROVEN out of his reach is remembered: thrown weapons from it are cut at once
   deadSpotRadius: 1.5, // m (horizontal) round a remembered spot; within perchDy of its height
   deadSpotsMax: 64, // a bound 10 s of movement cannot reach (a check completes at most every reachCheckEvery: ≤ 20 in deadSpotMemory)
@@ -1133,6 +1140,8 @@ export class BanditKing implements BossActor {
     // a pursuit that has stopped gaining (a partial route's end, a body in the way): not reachable FOR NOW — he stands
     // and throws on his cadence while the search goes on (no ranged immunity: that stays tied to a PROVEN none)
     if (this.pursuitStalled(ctx, d) && this.throwFromHere(ctx, at, d)) return;
+    // in his camp: started nothing and closed nothing for campStallTime s → the route round what is in the way
+    const detour = this.campStalled(ctx, d);
     this.holdSpot = null;
     if (this.chainCharge && this.decideIn <= 0) {
       // enraged: the second charge of the pair, after its short pause (S3) — PENDING through a pivot onto its target
@@ -1177,7 +1186,10 @@ export class BanditKing implements BossActor {
       this.repositionForThrow(ctx, at, d);
       return;
     }
-    if (this.decideIn <= 0 && this.grounded && Math.abs(dy) < 2.5) {
+    // a DETOUR has priority over a strike with no clear lane to the player (the reviewer's west-wall loop: a charge into
+    // the wall from the route, a stun, again): while it runs, nothing starts until the route has brought him to a lane
+    const blind = detour && !this.laneTo(ctx, at);
+    if (this.decideIn <= 0 && this.grounded && Math.abs(dy) < 2.5 && !blind) {
       const pick = this.choose(ctx, at, d);
       if (pick && this.startAttack(ctx, pick, at)) return;
     }
@@ -1189,12 +1201,71 @@ export class BanditKing implements BossActor {
         this.flankUntil = ctx.time + 1.0;
       }
       if (this.flankGoal) {
+        if (detour && this.campDetour(ctx, at, d)) return;
         this.walkTo(ctx, this.flankGoal, 0.3);
         if (KING_TEST.legacyCamp) this.wantYaw = yawToward(this.pos, at); // (today's King faced the target sliding round)
         return;
       }
     } else this.flurryBlocked = false;
+    if (detour && this.campDetour(ctx, at, d)) return;
     if (d > KING_AI.stopDistance) this.walkTo(ctx, at, KING_AI.stopDistance, this.pursuitSpeed(d));
+  }
+
+  /** The in-camp no-progress count: true while he has started nothing and closed less than campStallGain m on the
+   *  player in campStallTime s of his camp fight (an attack, a stun, a leap in between: a fresh count). */
+  private campStalled(ctx: SimContext, d: number): boolean {
+    if (!this.campTarget || KING_TEST.legacyCamp || !ctx.player?.alive()) {
+      this.campProg = null;
+      this.campDetouring = false;
+      return false;
+    }
+    const resumed = ctx.time - this.campSeen > 2.5 * ctx.dt;
+    this.campSeen = ctx.time;
+    const pr = this.campProg;
+    // a detour runs until a strike starts from it (a lane it brought him to: the gate below lets a laned strike start
+    // at any time) or its route is done or fails (campDetour) — not merely until he is 0.5 m nearer, nor until a lane
+    // flickers open at a wall's end (seed 31 paced the U's mouth: the lane came, his straight steering took him back
+    // into the U, the detour began again)
+    if (pr && !resumed && this.campDetouring) return true;
+    if (!pr || resumed || d < pr.d - KING_AI.campStallGain) {
+      this.campProg = { d, t: ctx.time, walked: 0 };
+      this.campDetouring = false;
+      return false;
+    }
+    pr.walked += Math.hypot(this.vel.x, this.vel.z) * ctx.dt;
+    // a STALL, not a chase the player keeps the distance of: he has hardly moved (pressing into a wall, turning on the
+    // spot), or a wall stands between them (no line from his head to the player's chest)
+    const stuck = () => pr.walked < KING_AI.campStallWalk * (ctx.time - pr.t) || !this.laneTo(ctx, ctx.player!.pos);
+    if (!this.campDetouring && ctx.time - pr.t >= KING_AI.campStallTime && stuck()) {
+      this.campDetouring = true;
+      this.campDetours++;
+      this.plan = null; // a fresh route from where he stands
+    }
+    return this.campDetouring;
+  }
+  /** The chase's fallback, in his camp: the ground planner's route round what is in the way; no route (yet): the cleaver
+   *  from where he stands if he has a lane, with its normal tell. False: neither (his ordinary steering this step). */
+  private campDetour(ctx: SimContext, at: Vec3, d: number): boolean {
+    const wp = this.planWaypoint(ctx, at);
+    if (wp) {
+      this.walkOpen(ctx, wp, 0.5, K.walkSpeed);
+      return true;
+    }
+    if (this.throwFromHere(ctx, at, d)) return true;
+    // no route: once the search has answered (not still pending), the detour is over — his ordinary steering resumes
+    if (this.plan && this.plan.at > -Infinity && !this.plan.path) {
+      this.campDetouring = false;
+      this.campProg = null;
+    }
+    return false;
+  }
+  /** A clear lane from his head to the player's chest (no wall between them). */
+  private laneTo(ctx: SimContext, at: Vec3): boolean {
+    return ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + KING_H * 0.9, z: this.pos.z }, this.targetChest(ctx, at));
+  }
+  /** His in-camp detour is under way (bench, tests). */
+  detouring(): boolean {
+    return this.campDetouring;
   }
 
   /**
@@ -1471,6 +1542,12 @@ export class BanditKing implements BossActor {
   private pursuitProg: { d: number; adv: number; t: number; full: boolean } | null = null;
   /** The last step pursuitStalled ran (it runs only while he pursues: an attack in between restarts the count). */
   private pursuitSeen = -Infinity;
+  /** In-camp no-progress count (campStalled): the distance at the last gain and when; the last step it ran. */
+  private campProg: { d: number; t: number; walked: number } | null = null;
+  private campSeen = -Infinity;
+  private campDetouring = false;
+  /** Times the in-camp fallback took over (tests, bench). */
+  campDetours = 0;
   /** In a stall's turn: his walking ignores the route that stalled him (the straight line, his camp's entrances). */
   private stallTurn = false;
   /**
@@ -1815,6 +1892,9 @@ export class BanditKing implements BossActor {
 
   /** Squad admission (all of the attack's landing times clear of every squad-mate's), then the tell. */
   private startAttack(ctx: SimContext, a: KingAttack, at: Vec3, second = false): boolean {
+    // EVERY strike start passes the detour's rule (the captain's reviewer: the drop-down chop started ahead of the lane
+    // check): while a detour runs, nothing starts without a clear lane from his head to the player's chest
+    if (this.campDetouring && !this.laneTo(ctx, at)) return false;
     if (!this.tellAligned(at)) {
       {
         // off target: pivot onto it first (this step: no tell, no steps); re-decide after tellAimWait (a pending second
@@ -1858,6 +1938,10 @@ export class BanditKing implements BossActor {
     this.echoes.release(sq);
     if (!this.echoes.canAll(sq, times)) return false;
     this.echoes.reserve(sq, times);
+    // the strike is admitted: the detour is over (it runs until a strike starts from it) — not only once he is back in
+    // approach; a strike the squad's spacing refuses starts nothing and leaves the detour (and its count) as they were
+    this.campDetouring = false;
+    this.campProg = null;
     this.attack = a;
     this.stepInLeft = a === 'flurry' ? KING_AI.flurryStepIn : 0;
     this.idleT = 0;

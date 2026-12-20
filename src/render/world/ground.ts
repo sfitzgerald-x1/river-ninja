@@ -1,5 +1,66 @@
 import * as T from 'three';
-import type { River, Solid, TerrainData } from '../../core/contract';
+import type { Level, River, Solid, TerrainData } from '../../core/contract';
+
+/** Distant folds use the authored grid once, without walkable-ground
+ * subdivision, contact maps, scatter, shadows or reflection proxies. */
+export function farGround(level: Pick<Level,'farTerrain'|'backdrop'>, field:T.Texture) {
+  if (!level.farTerrain?.length) return [];
+  const material=new T.ShaderMaterial({
+    uniforms:{ ...T.UniformsUtils.clone(T.UniformsLib.fog), field:{value:field},
+      sun:{value:new T.Vector3().copy(level.backdrop.sunDir).normalize()},
+      seal:{value:new T.Color(level.backdrop.accent)} },
+    fog:true,
+    vertexShader:`
+      varying vec3 ridge, slope;
+      void main(){
+        ridge=position; slope=normal;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`
+      varying vec3 ridge, slope;
+      uniform sampler2D field;
+      uniform vec3 sun, fogColor, seal;
+      uniform float fogDensity;
+      void main(){
+        // Let the dry strokes break across a face, not along grid lines.
+        vec2 uv=vec2(ridge.x+.63*ridge.z, ridge.y-.21*ridge.z);
+        vec3 ink=texture2D(field,uv*vec2(.018,.009)).rgb;
+        float bleed=texture2D(field,ridge.xz*.006).r-.5;
+        vec3 n=normalize(slope);
+        float value=.37*n.y+.57*dot(n,sun)+.30*(ink.r-.5)+.44*bleed;
+        vec3 tone=mix(vec3(.068,.112,.154),vec3(.17,.24,.31),smoothstep(-.19,-.09,value));
+        tone=mix(tone,vec3(.32,.41,.49),smoothstep(.11,.19,value));
+        tone=mix(tone,vec3(.64,.71,.75),smoothstep(.40,.49,value));
+        tone += .045*bleed-.11*ink.b;
+        // Reserve paper between the crags and the nearer, playable ridge.
+        float mist=.36*(1.-smoothstep(76.,154.,ridge.y+bleed*36.));
+        vec3 ray=ridge-cameraPosition;
+        float depth=length(ray)*fogDensity;
+        float wash=1.-(.98-mist)*exp(-.71*depth*depth);
+        vec3 col=mix(tone,fogColor,wash);
+        // The vermilion sun prints through this last translucent wash,
+        // but remains behind the opaque cliffs, pines and hall roof.
+        float d=length(normalize(ray)-sun);
+        col+=vec3(.14,.084,.03)*exp(-4.5*d);
+        col=mix(col,seal+vec3(.13,.064,.02),.82*(1.-smoothstep(.041,.044,d)));
+        gl_FragColor=vec4(col,1.);
+        #include <colorspace_fragment>
+      }`,
+  });
+  return level.farTerrain.map(({cols,rows,cellSize,originX,originZ,heights})=>{
+    const g=new T.PlaneGeometry(1,1,cols-1,rows-1);
+    for(let j=0;j<rows;j++) for(let i=0;i<cols;i++) {
+      const k=i+j*cols;
+      g.attributes.position.setXYZ(k,originX+i*cellSize,heights[k],originZ+j*cellSize);
+    }
+    g.deleteAttribute('uv');
+    g.computeVertexNormals();
+    const ridge=new T.Mesh(g,material);
+    ridge.name='Far ridge';
+    ridge.renderOrder=90; // After the opaque valley, before the sky belts.
+    return ridge;
+  });
+}
 
 // Only visit the strip along each wet reach. High shelves beside a stream
 // stay dry; saturate trails at bank height, including on small islands.
