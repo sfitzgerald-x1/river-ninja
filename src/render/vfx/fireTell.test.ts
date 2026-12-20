@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as T from 'three';
-import { FIRE_EDGE_SLACK, FireTell } from './fireTell';
+import { FIRE_EDGE_SLACK, FIRE_GRACE, FireTell } from './fireTell';
 import { Stamp, STROKE_BODY } from './ink';
 import type { Batch } from './ink';
 
@@ -25,28 +25,30 @@ const covered = (bases: T.Matrix4[], x: number, z: number) => bases.some(m => {
 const ring = (extra: object = {}) => ({ ownerId: 7, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: { x: 0, y: 0, z: 0 }, duration: 1.6, startTime: 0, ...extra });
 const lane = (extra: object = {}) => ({ ownerId: 7, kind: 'fireLine', a: { x: 0, y: 0, z: 0 }, b: { x: 0, y: 0, z: 26 }, halfWidth: 1.4, duration: 0.5, startTime: 0, ...extra });
 const segOff = (x: number, z: number) => Math.hypot(x, z - Math.min(26, Math.max(0, z)));
+/** Her lane hurts within halfWidth + 0.3 of its segment (empress.ts); her ring within thickness / 2 + 0.3 of its line. */
+const LANE_EDGE = 1.4 + FIRE_GRACE, RING_HALF = 0.8 + FIRE_GRACE;
 
 describe('fire tell: ragged but honest edges', () => {
-  it('her lane: nothing on the ground reaches past its edge by more than the slack, and its whole edge is inked', () => {
+  it('her lane is drawn to its TRUE damage edge (1.7 m): its whole edge is inked, nothing past it by more than the slack', () => {
     for (const time of [0.02, 0.2, 0.35, 0.48]) {
       const tell = new FireTell(), { stamps, batch } = recorder();
       tell.start(lane() as never, flatGround);
       tell.draw(time, 0, camera, batch);
-      for (const s of stamps) if (isGround(s.m)) for (const c of corners(s.m)) expect(segOff(c.x, c.z)).toBeLessThanOrEqual(1.4 + FIRE_EDGE_SLACK + 1e-6);
+      for (const s of stamps) if (isGround(s.m)) for (const c of corners(s.m)) expect(segOff(c.x, c.z)).toBeLessThanOrEqual(LANE_EDGE + FIRE_EDGE_SLACK + 1e-6);
       const bases = stamps.filter(s => s.tile === Stamp.Stroke && same(s.color, soot)).map(s => s.m);
-      // The true edge (1.4 m from its axis, round both caps) lies under the ink base all the way round.
+      // The true edge (1.7 m from its axis, round both caps) lies under the ink base all the way round.
       for (let k = 0; k < 60; k++) {
         const z = 0.5 + 25 * k / 59;
-        expect(covered(bases, 1.4, z) && covered(bases, -1.4, z), `side at z ${z.toFixed(1)}`).toBe(true);
+        expect(covered(bases, LANE_EDGE, z) && covered(bases, -LANE_EDGE, z), `side at z ${z.toFixed(1)}`).toBe(true);
       }
       for (let k = 0; k <= 12; k++) {
         const a = Math.PI * k / 12;
-        expect(covered(bases, 1.4 * Math.cos(a), -1.4 * Math.sin(a)), `cap A ${k}`).toBe(true);
-        expect(covered(bases, 1.4 * Math.cos(a), 26 + 1.4 * Math.sin(a)), `cap B ${k}`).toBe(true);
+        expect(covered(bases, LANE_EDGE * Math.cos(a), -LANE_EDGE * Math.sin(a)), `cap A ${k}`).toBe(true);
+        expect(covered(bases, LANE_EDGE * Math.cos(a), 26 + LANE_EDGE * Math.sin(a)), `cap B ${k}`).toBe(true);
       }
     }
   });
-  it('her ring: the 1.6 m band is inked edge to edge as it closes, and nothing on the ground strays past the slack', () => {
+  it('her ring: its TRUE damage band (±1.1 m of its line) is inked edge to edge as it closes, nothing past the slack', () => {
     for (const time of [0, 0.4, 0.8, 1.2]) {
       const tell = new FireTell(), { stamps, batch } = recorder();
       tell.start(ring() as never, flatGround);
@@ -54,12 +56,12 @@ describe('fire tell: ragged but honest edges', () => {
       const r = 8 * (1 - time / 1.6);
       for (const s of stamps) if (isGround(s.m)) for (const c of corners(s.m)) {
         const d = Math.hypot(c.x, c.z);
-        expect(d).toBeLessThanOrEqual(r + 0.8 + FIRE_EDGE_SLACK + 1e-6);
+        expect(d).toBeLessThanOrEqual(r + RING_HALF + FIRE_EDGE_SLACK + 1e-6);
       }
       const bases = stamps.filter(s => s.tile === Stamp.Stroke && same(s.color, soot)).map(s => s.m);
       for (let k = 0; k < 96; k++) {
         const a = 2 * Math.PI * k / 96;
-        for (const d of [r - 0.8, r, r + 0.8]) if (d > 0.3) expect(covered(bases, d * Math.cos(a), d * Math.sin(a)), `r ${d.toFixed(2)} at ${k}`).toBe(true);
+        for (const d of [r - RING_HALF, r, r + RING_HALF]) if (d > 0.3) expect(covered(bases, d * Math.cos(a), d * Math.sin(a)), `r ${d.toFixed(2)} at ${k}`).toBe(true);
       }
     }
   });
@@ -73,6 +75,60 @@ describe('fire tell: ragged but honest edges', () => {
     expect(Math.max(...a) - Math.min(...a)).toBeGreaterThan(0.08);
     expect(a.some((w, i) => Math.abs(w - b[i]) > 0.02)).toBe(true);
   });
+  it('from overhead the outline is irregular: the ink\'s reach past the true edge, the wash\'s width and a lane\'s caps vary', () => {
+    const tell = new FireTell(), { stamps, batch } = recorder();
+    tell.start(ring() as never, flatGround); tell.draw(0.4, 0, camera, batch);
+    const r = 8 * (1 - 0.4 / 1.6), scarlet = new T.Color('#e3310b');
+    const outer = (pick: (s: (typeof stamps)[number]) => boolean) => stamps.filter(s => isGround(s.m) && s.tile === Stamp.Stroke && pick(s)).map(s => {
+      const c = new T.Vector3().setFromMatrixPosition(s.m), w = new T.Vector3().setFromMatrixColumn(s.m, 1).length();
+      return Math.hypot(c.x, c.z) + w / 2 - (r + RING_HALF);
+    });
+    const wash = outer(s => same(s.color, scarlet));
+    // The dark outline as it shows, direction by direction (48 bins round the ring): how far its visible ink reaches past
+    // the true edge — a base stroke's opaque body (STROKE_BODY of its width), a tooth's tip, a blot's splash. It wanders
+    // within the slack instead of tracing a circle.
+    const bins = new Array(48).fill(-Infinity);
+    for (const s of stamps) if (isGround(s.m) && same(s.color, soot)) {
+      const c = new T.Vector3().setFromMatrixPosition(s.m), d = Math.hypot(c.x, c.z);
+      const w = new T.Vector3().setFromMatrixColumn(s.m, 1).length(), l = new T.Vector3().setFromMatrixColumn(s.m, 0).length();
+      const reach = s.tile === Stamp.Stroke ? d + 0.5 * STROKE_BODY * w : s.tile === Stamp.Spill ? d + 0.4 * Math.max(w, l)
+        : Math.max(...corners(s.m).map(p => Math.hypot(p.x, p.z)));
+      const k = Math.floor(((Math.atan2(c.z, c.x) / (2 * Math.PI) + 1) % 1) * 48);
+      bins[k] = Math.max(bins[k], reach - (r + RING_HALF));
+    }
+    expect(Math.max(...bins) - Math.min(...bins)).toBeGreaterThan(0.1);
+    expect(Math.max(...wash) - Math.min(...wash)).toBeGreaterThan(0.3); // the scarlet runs unevenly inside the band
+    expect(stamps.filter(s => s.tile === Stamp.Spill && same(s.color, soot)).length).toBeGreaterThan(2); // blots
+    // A lane's caps are not semicircles: how far the ink reaches past the true edge varies round each cap.
+    const lt = new FireTell(), l = recorder();
+    lt.start(lane() as never, flatGround); lt.draw(0.45, 0, camera, l.batch);
+    for (const inCap of [(z: number) => z < 0, (z: number) => z > 26]) {
+      const reach = l.stamps.filter(s => isGround(s.m) && s.tile === Stamp.Stroke && same(s.color, soot)).map(s => {
+        const c = new T.Vector3().setFromMatrixPosition(s.m), w = new T.Vector3().setFromMatrixColumn(s.m, 1).length();
+        return { z: c.z, out: segOff(c.x, c.z) + w / 2 - LANE_EDGE };
+      }).filter(x => inCap(x.z) && x.out > -0.5).map(x => x.out);
+      expect(reach.length).toBeGreaterThan(4);
+      expect(Math.max(...reach) - Math.min(...reach)).toBeGreaterThan(0.1);
+    }
+  });
+  it('her ring stops at each sector\'s reach: in a sector a wall cuts at 4 m, nothing paints past 4 m', () => {
+    // 96 rays; rays 20..39 reach 4.0 m (between two rays the limit is the smaller): the sector 20..40 is limited to 4.
+    const reach = Array.from({ length: 96 }, (_, k) => (k >= 20 && k < 40 ? 4 : 8));
+    for (const time of [0.85, 0.95, 1.05, 1.2]) {
+      const tell = new FireTell(), { stamps, batch } = recorder();
+      tell.start(ring({ reach }) as never, flatGround); tell.draw(time, 0, camera, batch);
+      let inSector = 0;
+      for (const s of stamps) {
+        if (!isGround(s.m)) continue;
+        const c = new T.Vector3().setFromMatrixPosition(s.m);
+        const ang = ((Math.atan2(c.z, c.x) / (2 * Math.PI) + 1) % 1) * 96;
+        if (ang < 23 || ang > 37) continue; // well inside it (the GPU clips stamps at the sector's sides)
+        inSector++;
+        for (const p of corners(s.m)) expect(Math.hypot(p.x, p.z), `t ${time}`).toBeLessThanOrEqual(4 + 1e-6);
+      }
+      expect(inSector).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe('fire tell: cost', () => {
@@ -84,6 +140,24 @@ describe('fire tell: cost', () => {
       for (let tick = 0; tick < 96; tick++) {
         const tell = new FireTell(), { stamps, batch } = recorder();
         tell.start(ring(reach ? { reach } : {}) as never, flatGround); tell.draw(tick / 60, 0, camera, batch);
+        peak = Math.max(peak, stamps.length);
+      }
+      expect(peak).toBeLessThanOrEqual(192);
+    }
+  });
+  it('one ring drawn on every tick as it closes (walls cutting in and clearing) stays within the cap on every frame', () => {
+    const rays = (f: (k: number) => number) => Array.from({ length: 96 }, (_, k) => f(k));
+    for (const reach of [rays(k => (k > 10 && k < 30 ? 3 : 8)), rays(k => (k % 12 < 2 ? 3 + (k % 5) : 8)),
+      rays(k => 3 + 5 * Math.abs(Math.sin(k * 0.7))), rays(k => (k % 2 ? 2 : 8)), rays(k => (k < 48 ? 5 : 8)),
+      // Walls that split edges, so a piece is dark while its neighbour is live, then all clear (a stale run doubled them).
+      rays(k => (k % 3 === 0 ? 4 : 8)), rays(k => 4 + (k % 7) * 0.6),
+      rays(k => [8, 6.3, 5.1, 4.4, 4.0, 5.5, 7.2, 8, 8, 3.6, 3.9, 8][k % 12])]) {
+      const tell = new FireTell();
+      tell.start(ring({ reach }) as never, flatGround);
+      let peak = 0;
+      for (let tick = 0; tick < 96; tick++) {
+        const { stamps, batch } = recorder();
+        tell.draw(tick / 60, 0, camera, batch);
         peak = Math.max(peak, stamps.length);
       }
       expect(peak).toBeLessThanOrEqual(192);
@@ -116,6 +190,23 @@ describe('fire tell: deep water', () => {
   });
 });
 
+describe('fire tell: her lane\'s seep and water', () => {
+  it('no seep is laid across a narrow deep channel that runs between two dry edge samples', () => {
+    const water = (_x: number, zz: number) => (zz > 11.5 && zz < 12.3 ? 0.4 : NaN);
+    const tell = new FireTell(), { stamps, batch } = recorder();
+    tell.start(lane() as never, flatGround, false, water); tell.draw(0.4, 0, camera, batch);
+    const seeps = stamps.filter(s => s.tile === Stamp.Stroke && isGround(s.m)).filter(s => {
+      const c = new T.Vector3().setFromMatrixPosition(s.m);
+      return segOff(c.x, c.z) < LANE_EDGE - 0.35; // well inside the lane: the seep, not the edge strokes
+    });
+    expect(seeps.length).toBeGreaterThan(4);
+    for (const s of seeps) {
+      const zs = corners(s.m).map(p => p.z);
+      expect(Math.max(...zs) < 11.5 || Math.min(...zs) > 12.3, `seep over z ${Math.min(...zs).toFixed(1)}..${Math.max(...zs).toFixed(1)}`).toBe(true);
+    }
+  });
+});
+
 describe('fire tell: her lane\'s warning builds', () => {
   it('ink seeps in from its edges toward the axis, embers gather, and it brightens just before it lights', () => {
     const frame = (time: number) => {
@@ -128,7 +219,7 @@ describe('fire tell: her lane\'s warning builds', () => {
     const seepDepth = (stamps: ReturnType<typeof frame>) => Math.max(0, ...stamps.filter(s => s.tile === Stamp.Stroke).map(s => {
       const p = new T.Vector3().setFromMatrixPosition(s.m), half = new T.Vector3().setFromMatrixColumn(s.m, 1).length() / 2;
       if (p.z < 8 || p.z > 18) return 0;
-      const inward = 1.4 - segOff(p.x, p.z);
+      const inward = LANE_EDGE - segOff(p.x, p.z);
       return inward > 0.1 ? inward + half : 0;
     }));
     const early = frame(0.03), mid = frame(0.25), late = frame(0.47);

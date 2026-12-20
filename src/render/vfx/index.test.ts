@@ -308,38 +308,39 @@ describe('combat variety', () => {
     let onEdge = 0;
     for (let i = 0; i < stamps.count; i++) {
       stamps.getMatrixAt(i, m); bounds.expandByPoint(new T.Vector3().setFromMatrixPosition(m));
-      // Its outline traces the lane's edge (1.1 m out); nothing it lays on the ground reaches past the edge's slack.
-      if (Math.abs(off(m.elements[12], m.elements[14]) - 1.1) < 0.15) onEdge++;
-      for (const c of groundCorners(m) ?? []) expect(off(c.x, c.z)).toBeLessThanOrEqual(1.1 + FIRE_EDGE_SLACK + 1e-6);
+      // Its outline traces the lane's TRUE edge (1.1 + 0.3 m out: where it hurts); nothing on the ground reaches past its slack.
+      if (Math.abs(off(m.elements[12], m.elements[14]) - 1.4) < 0.3) onEdge++;
+      for (const c of groundCorners(m) ?? []) expect(off(c.x, c.z)).toBeLessThanOrEqual(1.4 + FIRE_EDGE_SLACK + 1e-6);
     }
     expect(onEdge).toBeGreaterThan(stamps.count / 2);
-    expect(bounds.min.x).toBeGreaterThan(-1.1 - FIRE_EDGE_SLACK); expect(bounds.min.x).toBeLessThan(-0.9);
-    expect(bounds.max.x).toBeLessThan(9.1 + FIRE_EDGE_SLACK); expect(bounds.max.x).toBeGreaterThan(8.9);
-    expect(bounds.min.z).toBeGreaterThan(-7.1 - FIRE_EDGE_SLACK); expect(bounds.max.z).toBeLessThan(-4.9 + FIRE_EDGE_SLACK);
+    expect(bounds.min.x).toBeGreaterThan(-1.4 - FIRE_EDGE_SLACK); expect(bounds.min.x).toBeLessThan(-0.9);
+    expect(bounds.max.x).toBeLessThan(9.4 + FIRE_EDGE_SLACK); expect(bounds.max.x).toBeGreaterThan(8.9);
+    expect(bounds.min.z).toBeGreaterThan(-7.4 - FIRE_EDGE_SLACK); expect(bounds.max.z).toBeLessThan(-4.6 + FIRE_EDGE_SLACK);
     expect(bounds.max.y - bounds.min.y).toBeGreaterThan(1.5);
     const early = stamps.count; vfx.update(0.8, [], 0.8); expect(stamps.count).toBeGreaterThan(early);
     const late = stamps.count; vfx.update(0.5, [], 0.8); expect(stamps.count).toBe(late);
     vfx.update(0.21, [], 1.01); expect(stamps.count).toBe(0); expect(sample).toHaveBeenCalledTimes(count);
   });
-  it('paints a 1.6 m hot band contracting from 8 to 4 m halfway through the cast, without resampling', () => {
+  it('paints its true 2.2 m hot band (1.6 m + 0.3 m each side, where it hurts) contracting from 8 to 4 m halfway, without resampling', () => {
     const { vfx, stamps, bus } = harness();
     const sample = vi.fn(() => ({ y: 0, normal: up })); vfx.setGroundSampler(sample);
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
     const calls = sample.mock.calls.length, m = new T.Matrix4();
     for (const [dt, time, r] of [[0, 0, 8], [0.8, 0.8, 4], [0.16, 0.8, 4], [0.72, 1.52, 0.4]]) {
       vfx.update(dt, [], time); expect(stamps.count).toBeGreaterThan(0);
-      // The ink base's visible body (STROKE_BODY of its width) covers the whole 1.6 m band, its edges within the slack.
+      // The ink base's visible body (STROKE_BODY of its width) covers the whole 2.2 m band, its edges within the slack.
       stamps.getMatrixAt(0, m);
       const base = Math.hypot(m.elements[4], m.elements[6]);
-      expect(base * STROKE_BODY).toBeGreaterThanOrEqual(1.6 - 1e-6); expect(base).toBeLessThanOrEqual(1.6 + 2 * FIRE_EDGE_SLACK + 1e-6);
+      expect(base * STROKE_BODY).toBeGreaterThanOrEqual(2.2 - 1e-6); expect(base).toBeLessThanOrEqual(2.2 + 2 * FIRE_EDGE_SLACK + 1e-6);
       const params = stamps.geometry.getAttribute('params');
       for (let i = 0; i < stamps.count; i++) {
         stamps.getMatrixAt(i, m);
-        if (params.getY(i) === Stamp.Stroke) expect(Math.abs(Math.hypot(m.elements[12], m.elements[14] + 6) - r)).toBeLessThan(0.15);
+        // (Each band stroke sits on the ring, offset by its own uneven reach each side.)
+        if (params.getY(i) === Stamp.Stroke) expect(Math.abs(Math.hypot(m.elements[12], m.elements[14] + 6) - r)).toBeLessThan(0.4);
         for (const c of groundCorners(m) ?? []) {
           const d = Math.hypot(c.x, c.z + 6);
-          expect(d).toBeLessThanOrEqual(r + 0.8 + FIRE_EDGE_SLACK + 1e-6);
-          expect(d).toBeGreaterThanOrEqual(r - 0.8 - FIRE_EDGE_SLACK - 1e-6);
+          expect(d).toBeLessThanOrEqual(r + 1.1 + FIRE_EDGE_SLACK + 1e-6);
+          expect(d).toBeGreaterThanOrEqual(r - 1.1 - FIRE_EDGE_SLACK - 1e-6);
         }
       }
     }
@@ -391,7 +392,8 @@ describe('combat variety', () => {
       const { stamps } = ring(Array.from({ length: 96 }, (_, i) => (i === 2 ? 3 : 8)));
       const all = angles(stamps);
       expect(all.filter(a => a > 4 && a < 11)).toHaveLength(0);
-      expect(all.filter(a => a > 0.5 && a < 3.75)).not.toHaveLength(0); // the clear arc before
+      // The clear arc before: its edge (0°–7.5°) is drawn whole, centred at its midpoint, and clipped to the clear part.
+      expect(all.filter(a => a > 0.5 && a < 3.8)).not.toHaveLength(0);
       expect(all.filter(a => a > 11.25 && a < 15)).not.toHaveLength(0); // and after, in the same edges
     });
     it('keeps the last edge live at the 47-ray seam when only ray 1 is blocked', () => {
@@ -526,8 +528,16 @@ describe('combat variety', () => {
     bus.emit('groundTell', tell);
     const radius = () => {
       expect(stamps.count).toBeGreaterThan(0);
-      const m = new T.Matrix4(); stamps.getMatrixAt(1, m);
-      return Math.hypot(m.elements[12] - point.x, m.elements[14] - point.z);
+      // Its gold accent lies centred on the ring's line (the ink and wash each reach their own way to either side).
+      const m = new T.Matrix4(), c = new T.Color(), gold = new T.Color('#ffbd42'), params = stamps.geometry.getAttribute('params');
+      const color = stamps.instanceColor!;
+      for (let i = 0; i < stamps.count; i++) {
+        c.fromBufferAttribute(color, i);
+        if (params.getY(i) !== Stamp.Stroke || Math.abs(c.r - gold.r) + Math.abs(c.g - gold.g) + Math.abs(c.b - gold.b) > 0.02) continue;
+        stamps.getMatrixAt(i, m);
+        return Math.hypot(m.elements[12] - point.x, m.elements[14] - point.z);
+      }
+      return NaN;
     };
     vfx.update(0.1, [], time);
     expect(radius()).toBeCloseTo(8 * (1 - ticks / 60 / tell.duration), 2);
@@ -2968,7 +2978,7 @@ describe('the two-stage Shogun’s tells', () => {
     const hers = harness();
     hers.bus.emit('bossEngaged', { enemyId: 3, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
     hers.bus.emit('groundTell', { ...line, ownerId: 3 }); hers.vfx.update(0.5, [], 0.5);
-    expect(Math.max(...positions(hers.stamps).map(p => p.x))).toBeCloseTo(9.1, 1); // her lane burns its caps too
+    expect(Math.max(...positions(hers.stamps).map(p => p.x))).toBeCloseTo(9.4, 1); // her lane burns its caps too (to 1.1 + 0.3 m)
   });
 
   it('marks where each of his bolts will strike while it flies, closing as it arrives, and clears when it is gone', () => {

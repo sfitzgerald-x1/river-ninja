@@ -18,6 +18,10 @@ const wob = (k: number, time: number) => 0.5 + 0.5 * Math.sin(hash(k) * 6.2832 +
 const ease = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
 /** How far a drawn edge may reach past the true damage edge (never inside it): the outline is ragged within this. */
 export const FIRE_EDGE_SLACK = 0.3;
+/** How far past its published half-width the Empress's fire hurts (`empress.ts`: the ring within thickness / 2 + 0.3 of
+ *  its line, the lane within halfWidth + 0.3 of its segment). Her tells are drawn to that TRUE edge; the Shogun's
+ *  flat-ended line hurts within exactly its half-width. */
+export const FIRE_GRACE = 0.3;
 /** A fixed hash in [0, 1) (stroke lengths and flick heights; no allocation, no Rng). */
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const up = new T.Vector3(0, 1, 0);
@@ -48,6 +52,16 @@ export class FireTell {
   private strokeLen = new Uint8Array(maxEdges);
   private strokeHead = new Uint8Array(maxEdges);
   private flick = new Uint8Array(maxEdges);
+  // The outline's irregularity, fixed per cast (hashed from its place): per edge, how far its ink reaches past the true
+  // edge (out, and a ring's in), how wide its scarlet wash runs each side, and whether a blot sits on it.
+  private padOut = new Float32Array(maxEdges); private padIn = new Float32Array(maxEdges);
+  private washOut = new Float32Array(maxEdges); private washIn = new Float32Array(maxEdges);
+  private blot = new Uint8Array(maxEdges);
+  private capPhase = 0;
+  /** Per edge, this frame: the nearest wall limit over its live pieces (a ring's band never paints past it). */
+  private edgeLim = new Float64Array(maxEdges);
+  /** Per seep stretch of a lane (both sides, then four round each cap): whether any of its footprint lies over deep water. */
+  private seepDeep = new Uint8Array(64); private seepSides = 1;
   // Per frame: which edges are whole and live in an unbounded run (they pair into two-edge segments).
   /** Per edge, this frame: how much is live, its live span (lo..hi), its run(s) (A, rarely B), and whether it lies over
    *  water deeper than 5 cm where her fire does not burn (quenched). */
@@ -110,7 +124,7 @@ export class FireTell {
     if (e.kind === 'fireRing') {
       if (!(radius > 0)) return;
       this.edges = maxEdges; this.centre.copy(a); this.radius = radius;
-      this.diameter = halfWidth > 0 ? 2 * halfWidth : 0.36;
+      this.diameter = halfWidth > 0 ? 2 * (halfWidth + FIRE_GRACE) : 0.36;
       this.clip(e.reach);
       this.nearWall = radius;
       if (e.reach && e.reach.length >= 4) for (const r of e.reach) if (r < this.nearWall) this.nearWall = r;
@@ -136,7 +150,9 @@ export class FireTell {
       if (!b || !(halfWidth > 0)) return;
       const dir = this.along.subVectors(b, a).setY(0), length = dir.length();
       if (length < 0.001) return;
-      this.diameter = 0; this.laneHalf = halfWidth;
+      // Her lane is drawn to where it hurts (halfWidth + 0.3, ends included); the Shogun's to exactly its half-width.
+      const edgeHalf = halfWidth + (flat ? 0 : FIRE_GRACE);
+      this.diameter = 0; this.laneHalf = edgeHalf;
       dir.normalize();
       this.flatEnds = flat; this.endA.copy(a); this.lineDir.copy(dir); this.lineLength = length;
       const side = this.across.crossVectors(dir, up);
@@ -148,7 +164,7 @@ export class FireTell {
       // and turns another 90°. The return path is its reflection.
       for (let i = 0; i < quarterCap; i++) {
         const angle = i * Math.PI / (2 * quarterCap);
-        const x = flat ? 0 : halfWidth * Math.cos(angle), z = halfWidth * Math.sin(angle);
+        const x = flat ? 0 : edgeHalf * Math.cos(angle), z = edgeHalf * Math.sin(angle);
         this.points[i].copy(a).addScaledVector(dir, -x).addScaledVector(side, z);
         this.points[(this.edges - i) % this.edges].copy(a).addScaledVector(dir, -x).addScaledVector(side, -z);
         this.points[half - i].copy(b).addScaledVector(dir, x).addScaledVector(side, z);
@@ -156,8 +172,8 @@ export class FireTell {
       }
       for (let i = 0; i <= n; i++) {
         const j = quarterCap + i;
-        this.points[j].lerpVectors(a, b, i / n).addScaledVector(side, halfWidth);
-        this.points[this.edges - j].lerpVectors(a, b, i / n).addScaledVector(side, -halfWidth);
+        this.points[j].lerpVectors(a, b, i / n).addScaledVector(side, edgeHalf);
+        this.points[this.edges - j].lerpVectors(a, b, i / n).addScaledVector(side, -edgeHalf);
       }
       for (let i = 0; i < this.edges; i++) {
         const p = this.points[i], support = sample?.(p.x, p.z, p.y);
@@ -168,6 +184,7 @@ export class FireTell {
       this.clip();
       // Her lane does not burn over deep water (the Shogun's pulse, flat-ended, has no wet veto: it stays burning).
       for (let i = 0; i < this.edges; i++) this.quench[i] = !flat && this.deep[i] && this.deep[(i + 1) % this.edges] ? 1 : 0;
+      this.seepFootprints(a, sample, water, flat);
     }
     this.strokes(a.x * 12.9898 + a.z * 78.233);
     this.owner = e.ownerId; this.remaining = this.duration = e.duration;
@@ -213,7 +230,7 @@ export class FireTell {
   private runs(ringRadius: number) {
     let dark = -1;
     for (let j = 0; j < this.pieces; j++) if (!(ringRadius <= this.pieceLimit[j])) { dark = j; break; }
-    if (dark < 0) { this.runSpan.fill(0, 0, this.pieces); return; }
+    if (dark < 0) { this.runSpan.fill(0, 0, this.pieces); this.runStart.fill(0, 0, this.pieces); return; }
     let first = -1;
     for (let k = 1; k <= this.pieces; k++) {
       const j = (dark + k) % this.pieces, live = k < this.pieces && ringRadius <= this.pieceLimit[j];
@@ -225,7 +242,7 @@ export class FireTell {
         for (let r = first; r < k; r++) { const q = (dark + r) % this.pieces; this.runStart[q] = start; this.runSpan[q] = span; }
         first = -1;
       }
-      if (!live) this.runSpan[j] = 0;
+      if (!live) { this.runSpan[j] = 0; this.runStart[j] = 0; }
     }
   }
 
@@ -259,19 +276,21 @@ export class FireTell {
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
     // A piece behind a wall stays dark until the closing ring is inside it (r <= limit, exactly).
     const ringRadius = this.diameter ? this.radius * fraction : 0;
-    if (this.diameter) this.runs(ringRadius); else this.runSpan.fill(0, 0, this.pieces);
+    if (this.diameter) this.runs(ringRadius); else { this.runSpan.fill(0, 0, this.pieces); this.runStart.fill(0, 0, this.pieces); }
     // Each edge's live part this frame: how much of it is live, its live span, and the run (the arc between walls) it
     // lies in (rarely two). An edge is drawn WHOLE, clipped to its run's wedge (the clip is exact at the wall), so a
     // ring a wall clips costs no more than an open one; whole neighbours in one run pair into two-edge segments.
-    this.edgeCover.fill(0, 0, this.edges); this.edgeRuns.fill(0, 0, this.edges);
+    this.edgeCover.fill(0, 0, this.edges); this.edgeRuns.fill(0, 0, this.edges); this.edgeLim.fill(Infinity, 0, this.edges);
     for (let j = 0; j < this.pieces; j++) {
       if (!(ringRadius <= this.pieceLimit[j])) continue;
       const i = this.pieceEdge[j], t0 = this.pieceT0[j], t1 = this.pieceT1[j];
       this.edgeCover[i] += t1 - t0;
+      if (this.pieceLimit[j] < this.edgeLim[i]) this.edgeLim[i] = this.pieceLimit[j];
       const start = this.runStart[j], span = this.runSpan[j], n = this.edgeRuns[i];
       if (n === 0) { this.runA0[i] = start; this.runA1[i] = span; this.edgeLo[i] = t0; this.edgeHi[i] = t1; this.edgeRuns[i] = 1; continue; }
       this.edgeLo[i] = Math.min(this.edgeLo[i], t0); this.edgeHi[i] = Math.max(this.edgeHi[i], t1);
-      if (n === 1 && (start !== this.runA0[i] || span !== this.runA1[i])) { this.runB0[i] = start; this.runB1[i] = span; this.edgeRuns[i] = 2; }
+      // A second run only where this piece lies in a DIFFERENT bounded run (unbounded runs are all one).
+      if (n === 1 && (span !== this.runA1[i] || (span > 0 && start !== this.runA0[i]))) { this.runB0[i] = start; this.runB1[i] = span; this.edgeRuns[i] = 2; }
     }
     for (let i = 0; i < this.edges; i++) {
       const runs = this.edgeRuns[i];
@@ -315,49 +334,78 @@ export class FireTell {
         const order = Math.min(i, this.edges - i - 1) * 2 / this.edges;
         const lit = this.diameter ? 1 : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
         // The damage test is in XZ. Preserve that width on sloping ground.
-        const band = this.diameter / Math.max(0.1, Math.hypot(this.across.x, this.across.z));
+        const band = this.diameter / Math.max(0.1, Math.hypot(this.across.x, this.across.z)), hb = band / 2;
         // The brush's pressure along its stroke: fuller in the middle, lighter at its head and tail.
         const u = (this.strokeU[i] + this.strokeU[last]) / 2, press = Math.sin(Math.PI * (0.06 + 0.88 * u)) ** 0.7;
         const whole = this.edgeCover[i] > 1 - 1e-9;
         const head = whole && (this.strokeHead[i] === 1 || (pair && this.strokeHead[next] === 1));
         const tail = this.strokeU[last] > 1 - 0.6 / this.strokeLen[last];
+        // A ring hurts only up to each sector's reach (the mechanics: d <= the published limit): the room outside its
+        // line there. Nothing of the band paints past it.
+        const room = band ? (pair ? Math.min(this.edgeLim[i], this.edgeLim[next]) : this.edgeLim[i]) - ringRadius - 0.01 : Infinity;
+        // A straight segment's corners stand out past its middle by its sagitta: within the slack (outerSag, at the
+        // band's outer edge) and within a wall's reach (roomSag: measured at the ring's own radius, as conservative).
+        const half = span * 0.74, outerSag = band ? half * half / (2 * (ringRadius + hb)) : 0;
+        const roomSag = band ? half * half / (2 * Math.max(0.3, ringRadius)) : 0;
         // The ink base covers the whole damage band (the stroke tile's body is 89 % of its height), each side reaching
-        // a little past the true edge and wandering (never inside it, never more than FIRE_EDGE_SLACK past it).
+        // its own distance past the true edge (fixed per cast and wandering a little; never inside it, never more than
+        // FIRE_EDGE_SLACK past it): a torn outline, not a circle or a capsule.
         if (band) {
           // A straight segment's ends fall inside the circle by its sagitta: widen it on the inside by that much (so the
           // band's inner edge stays inked to the ends), and keep its outer corners within the slack.
-          const half = span * 0.74, sag = Math.min(0.6, half * half / (2 * Math.max(0.3, ringRadius - band / 2)));
-          const outerSag = half * half / (2 * (ringRadius + band / 2));
-          const po = 0.12 + Math.max(0, 0.16 - outerSag) * wob(2 * i, time), pi = 0.12 + 0.08 * wob(2 * i + 1, time) + sag;
-          this.p.x += ox * (po - pi) / 2; this.p.z += oz * (po - pi) / 2;
-          this.edge(stamps, span, band + po + pi, soot, 1, Stamp.Stroke);
+          const sag = Math.min(0.6, half * half / (2 * Math.max(0.3, ringRadius - hb)));
+          const po = 0.145 + Math.max(0, 0.15 - outerSag) * (0.8 * this.padOut[i] + 0.2 * wob(2 * i, time));
+          const pi = sag + 0.145 + 0.15 * (0.8 * this.padIn[i] + 0.2 * wob(2 * i + 1, time));
+          this.bandStamp(stamps, span, Math.min(hb + po, room - roomSag), hb + pi, soot, 1, 0);
         } else {
-          const w = 0.34 + 0.06 * pressure, shift = Math.min(0.89 * w / 2, 0.28 - w / 2) * (2 * wob(2 * i, time) - 1);
-          this.p.x += ox * shift; this.p.z += oz * shift;
-          this.edge(stamps, span, w, soot, 1, Stamp.Stroke);
+          // A lane's ink: its own width, reaching its own pad past the true edge, lopsided round each cap.
+          const w = (0.32 + 0.22 * this.padIn[i]) * (0.94 + 0.06 * pressure), pad = this.lanePad(i, time);
+          this.bandStamp(stamps, span, pad, w - pad, soot, 1, 0);
         }
-        this.p.copy(this.base);
-        this.p.y += 0.009;
-        // The scarlet wash: one loaded stroke, its load following the pressure. (A lane in its warning: a lighter wash
-        // than when lit — its ignition reads at a glance.)
-        this.edge(stamps, span, (band || Math.min(0.28, 0.23 + 0.13 * lit)) * (band ? 0.8 + 0.2 * press : 0.75 + 0.25 * press), red,
-          (0.7 + 0.3 * press) * (tail ? 0.8 : 1) * (band ? 1 : 0.7 + 0.3 * lit), Stamp.Stroke);
+        // The scarlet wash: one loaded stroke, its load following the pressure, its width each side its own (a ring's
+        // runs unevenly inside the band). A lane in its warning: a lighter wash than when lit (its ignition reads).
+        const load = (0.7 + 0.3 * press) * (tail ? 0.8 : 1) * (band ? 1 : 0.7 + 0.3 * lit);
+        if (band) {
+          const k = 0.85 + 0.15 * press;
+          this.bandStamp(stamps, span, Math.min(hb * (0.58 + 0.47 * this.washOut[i]) * k, room - roomSag), hb * (0.58 + 0.47 * this.washIn[i]) * k, red, load, 0.009);
+        } else {
+          const w = Math.min(0.28, 0.23 + 0.13 * lit) * (0.75 + 0.25 * press) * (0.8 + 0.4 * this.washOut[i]);
+          this.bandStamp(stamps, span, w / 2, w / 2, red, load, 0.009);
+        }
         if (head && (band || lit > 0.3)) {
-          // Where a stroke is laid down, its wash bleeds into the floor.
-          this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(len * 0.9, band ? band * 1.26 : 0.46, 1)).setPosition(this.p);
-          this.add(stamps, red, 0.42, Stamp.Spill, Math.hypot(len * 0.9, band ? band * 1.26 : 0.46) / 2);
+          // Where a stroke is laid down, its wash bleeds into the floor (inside a wall).
+          const sw = band ? band * 1.2 : 0.46, so = Math.min(sw / 2, room - roomSag);
+          if (so > 0) {
+            const w2 = so + sw / 2;
+            this.p.copy(this.base).addScaledVector(this.out, (so - sw / 2) / 2); this.p.y = this.base.y + 0.009;
+            this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(len * 0.9, w2, 1)).setPosition(this.p);
+            this.add(stamps, red, 0.42, Stamp.Spill, Math.hypot(len * 0.9, w2) / 2);
+          }
         }
         if (lit) {
           // A thin gold accent exactly on the damage band, continuous round the whole boundary.
-          this.p.y += 0.009;
-          this.edge(stamps, span, band ? 0.16 + 0.22 * flash : (0.11 + 0.16 * flash) * lit, heat, 1, Stamp.Stroke);
+          const aw = band ? 0.16 + 0.22 * flash : (0.11 + 0.16 * flash) * lit;
+          this.bandStamp(stamps, span, Math.min(aw / 2, room - roomSag), aw / 2, heat, 1, 0.018);
+        }
+        const edgeOff = band ? hb : 0; // a ring's outer edge from its line; a lane's boundary IS its true edge
+        // Torn bits (blots, teeth) once per two edges: a pair carries them once, a wall-cut lone edge on every other edge.
+        const torn = pair || i % 2 === 0;
+        if (torn && this.blot[i] && (band || lit > 0.3)) {
+          // A blot on the outer edge at uneven intervals: the outline bulges there, within the slack (inside a wall).
+          const sz = 0.3 + 0.14 * this.padOut[last], reach = Math.hypot(sz, sz * 0.8) / 2;
+          const c = Math.min(edgeOff + FIRE_EDGE_SLACK - 0.02 - reach, room - reach);
+          if (c > edgeOff - 0.35) {
+            this.p.copy(this.base).addScaledVector(this.out, c); this.p.y = this.base.y + 0.004;
+            this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(sz, sz * 0.8, 1)).setPosition(this.p);
+            this.add(stamps, soot, 0.8, Stamp.Spill, reach);
+          }
         }
         // A dry-brush tooth off an edge (a ring's outer and inner edges in turn; a lane's outer edge on every other
-        // edge), so the border is torn, not a perfect circle or capsule; it reaches 0.1–0.28 m past the true edge.
-        const halfBand = band / 2, ty = this.base.y + 0.006, side = band && (i >> 1) % 2 ? -1 : 1;
-        if (band || i % 2 === 0) {
-          this.tooth(stamps, this.base.x + side * ox * halfBand, ty, this.base.z + side * oz * halfBand, side * ox, side * oz,
-            0.1 + 0.18 * wob(5 * i + 2, time), 3 * i, 0.85);
+        // edge), so the border is torn; it reaches 0.1–0.28 m past the true edge (a ring's outer one inside a wall).
+        const ty = this.base.y + 0.006, side = band && (i >> 1) % 2 ? -1 : 1;
+        if (torn) {
+          const reach = Math.min(0.1 + 0.18 * wob(5 * i + 2, time), side > 0 ? room - edgeOff : Infinity);
+          if (reach >= 0.08) this.tooth(stamps, this.base.x + side * ox * edgeOff, ty, this.base.z + side * oz * edgeOff, side * ox, side * oz, reach, 3 * i, 0.85);
         }
       }
     }
@@ -421,6 +469,12 @@ export class FireTell {
       if (len >= 5) this.flick[i + Math.floor(len * 0.78)] = 2;
       i += len;
     }
+    for (let i = 0; i < this.edges; i++) {
+      this.padOut[i] = hash(seed + 3.17 * i + 0.71); this.padIn[i] = hash(seed + 5.31 * i + 1.93);
+      this.washOut[i] = hash(seed + 7.73 * i + 2.37); this.washIn[i] = hash(seed + 9.13 * i + 4.11);
+      this.blot[i] = hash(seed + 11.37 * i + 5.53) < 0.3 ? 1 : 0;
+    }
+    this.capPhase = hash(seed + 0.123) * 6.2832;
   }
 
   /** The way out of the danger at `p` in XZ (unit): a ring's spoke; a lane's offset from its axis. */
@@ -432,6 +486,24 @@ export class FireTell {
     }
     const l = Math.hypot(this.out.x, this.out.z);
     if (l > 1e-6) this.out.multiplyScalar(1 / l); else this.out.set(0, 0, 0);
+  }
+  /** A band stamp along this segment: from the boundary line (`base`) it reaches `outer` out and `inner` in (XZ). */
+  private bandStamp(stamps: Batch, span: number, outer: number, inner: number, color: T.Color, alpha: number, lift: number) {
+    outer = Math.max(0, outer);
+    if (outer + inner <= 0.01) return;
+    this.p.copy(this.base).addScaledVector(this.out, (outer - inner) / 2); this.p.y = this.base.y + lift;
+    this.edge(stamps, span, outer + inner, color, alpha, Stamp.Stroke);
+  }
+  /** How far a lane edge's ink reaches past its true edge: 0.06–0.26 m, and lopsided round each cap (not a semicircle). */
+  private lanePad(i: number, time: number) {
+    const half = this.edges / 2, q = quarterCap;
+    let cap = -1;
+    if (i < q) cap = q + i; else if (i >= this.edges - q) cap = i - (this.edges - q);
+    else if (i >= half - q && i < half + q) cap = i - (half - q) + 2 * q;
+    const jitter = 0.8 * this.padOut[i] + 0.2 * wob(2 * i, time);
+    if (cap < 0) return 0.06 + 0.2 * jitter;
+    const k = cap % (2 * q), shape = 0.5 + 0.5 * Math.sin(this.capPhase + (cap >= 2 * q ? 2.1 : 0) + k * Math.PI / (2 * q) * 1.6);
+    return 0.06 + 0.2 * (0.35 * jitter + 0.65 * shape);
   }
   /** A dry-brush tooth on the edge at (x, y, z), leaning off the way out (dx, dz) by a hashed angle: its farthest
    *  painted corner reaches exactly `reach` past the edge. Uses (and leaves) this piece's normal. */
@@ -448,29 +520,70 @@ export class FireTell {
   /** A lane's warning builds: ink seeps in from its edges toward the axis (meeting it at ignition), warming from
    *  scarlet to orange and flaring gold just before it lights. Laid from the lane's own shape (long strokes down each
    *  side, a few round each rounded cap), so it never strays outside the lane; none over deep water. */
+  /** Where each stretch of a lane's seep will lie (at its full depth), sampled at release: any of its footprint over
+   *  deep water, and that stretch is never drawn (it would paint a burning wash where nothing burns). */
+  private seepFootprints(a: T.Vector3 | { x: number; y: number; z: number }, sample?: GroundSampler, water?: (x: number, z: number) => number, flat = false) {
+    this.seepSides = Math.min(28, Math.max(1, Math.ceil(this.lineLength / 3.5)));
+    this.seepDeep.fill(0);
+    if (!water || flat) return;
+    const dx = this.lineDir.x, dz = this.lineDir.z, L = this.lineLength, sides = this.seepSides, seg = L / sides;
+    const depth = 0.96 * this.laneHalf;
+    const deepAt = (x: number, zz: number) => {
+      const surface = water(x, zz);
+      if (!(surface === surface)) return false; // NaN: dry
+      const ground = sample?.(x, zz, a.y)?.y ?? a.y;
+      return surface - ground > WET_VETO;
+    };
+    for (let sIdx = 0; sIdx < 2; sIdx++) {
+      const side = sIdx ? -1 : 1;
+      for (let k = 0; k < sides; k++) {
+        let hit = false;
+        const u0 = (k + 0.5) * seg, reach = seg * 0.59;
+        for (let du = -reach; du <= reach + 1e-6 && !hit; du += Math.max(0.25, reach / 6)) {
+          const u = Math.min(L, Math.max(0, u0 + du));
+          for (let q = 0; q < 3 && !hit; q++) {
+            const off = side * (this.laneHalf - depth * q / 2);
+            hit = deepAt(a.x + dx * u - dz * off, a.z + dz * u + dx * off);
+          }
+        }
+        this.seepDeep[sIdx * sides + k] = hit ? 1 : 0;
+      }
+    }
+    for (let end = 0; end < 2; end++) for (let k = 0; k < 4; k++) {
+      const ang = (k + 0.5) * Math.PI / 4, ex = end ? L : 0, c = Math.cos(ang), sn = Math.sin(ang), out = end ? sn : -sn;
+      const px = -dz * c + dx * out, pz = dx * c + dz * out;
+      let hit = false;
+      for (let q = 0; q < 3 && !hit; q++) {
+        const r = this.laneHalf - depth * q / 2;
+        hit = deepAt(a.x + dx * ex + px * r, a.z + dz * ex + pz * r);
+      }
+      this.seepDeep[2 * sides + end * 4 + k] = hit ? 1 : 0;
+    }
+  }
   private seep(t: number, flash: number, stamps: Batch) {
     const fill = ease(t * 1.05), depth = 0.96 * this.laneHalf * Math.max(0.12, fill);
     this.tint.copy(red).lerp(orange, fill).lerp(heat, flash * 0.6);
     const alpha = 0.12 + 0.3 * fill + 0.22 * flash, dx = this.lineDir.x, dz = this.lineDir.z;
     this.clipStart = 0; this.clipSpan = 0;
-    const sides = Math.max(1, Math.ceil(this.lineLength / 3.5)), seg = this.lineLength / sides;
-    for (const side of [1, -1]) for (let k = 0; k < sides; k++) {
+    const sides = this.seepSides, seg = this.lineLength / sides;
+    for (let sIdx = 0; sIdx < 2; sIdx++) for (let k = 0; k < sides; k++) {
+      const side = sIdx ? -1 : 1;
       const u = (k + 0.5) * seg, step = Math.round(u / this.lineLength * this.laneSteps);
       const idx = side > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges;
-      if (this.quench[idx]) continue;
+      if (this.quench[idx] || this.seepDeep[sIdx * sides + k]) continue;
       // An uneven inner edge: each stretch seeps in its own distance.
       const dk = depth * (0.78 + 0.22 * hash(k * 2 + (side > 0 ? 0 : 1) + 31)), off = side * (this.laneHalf - dk / 2);
       this.p.set(this.endA.x + dx * u - dz * off, this.points[idx].y + 0.004, this.endA.z + dz * u + dx * off);
       this.seepStamp(dx, dz, idx, seg * 1.18, dk, alpha, stamps);
     }
     if (this.flatEnds) return;
-    for (const end of [0, 1]) for (let k = 0; k < 4; k++) {
+    for (let end = 0; end < 2; end++) for (let k = 0; k < 4; k++) {
       // Round each cap: quarter-turn arcs at the seep's middle radius.
       const r = this.laneHalf - depth / 2, a = (k + 0.5) * Math.PI / 4, ex = end ? this.lineLength : 0;
       const c = Math.cos(a), sn = Math.sin(a), out = end ? sn : -sn; // along the line: out of the cap
       const px = -dz * c + dx * out, pz = dx * c + dz * out; // the radial direction (XZ)
       const idx = end ? (this.edges / 2 + (k < 2 ? -1 : 1) * Math.min(quarterCap - 1, 1 + k % 2 * 2)) % this.edges : (k < 2 ? 2 : this.edges - 2);
-      if (this.quench[idx]) continue;
+      if (this.quench[idx] || this.seepDeep[2 * sides + end * 4 + k]) continue;
       this.p.set(this.endA.x + dx * ex + px * r, this.points[idx].y + 0.004, this.endA.z + dz * ex + pz * r);
       this.seepStamp(-pz, px, idx, 2 * r * Math.sin(Math.PI / 8) * 1.18, depth, alpha, stamps);
     }
