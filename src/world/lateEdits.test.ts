@@ -90,8 +90,12 @@ function outsideDiff(off: Level, on: Level): { cells: number; decor: string[]; s
     return { lo, hi };
   };
   const grounded: string[] = [];
+  // (a LINTEL spans its posts: it is grounded on them, not on the ground under its opening — skipped when it rests on a solid
+  // under it (a post's top within 5 cm of its underside, overlapping it); the posts themselves are checked here)
+  const onPosts = (so: Level['solids'][number]) =>
+    /lintel$/.test(so.tag ?? '') && on.solids.some((q) => q !== so && Math.abs(q.box.max.y - so.box.min.y) <= 0.05 && q.box.max.x > so.box.min.x && q.box.min.x < so.box.max.x && q.box.max.z > so.box.min.z && q.box.min.z < so.box.max.z);
   for (const so of on.solids) {
-    if (!touches(so.box)) continue;
+    if (!touches(so.box) || onPosts(so)) continue;
     const was = offById.get(so.id);
     const a = span(hOn, so.box);
     const b0 = was ? span(hOff, was.box) : { lo: a.lo, hi: -Infinity };
