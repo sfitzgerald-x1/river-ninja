@@ -28,7 +28,7 @@ import { passesThroughBodies, type BodyContact } from '../shared/separation';
 import { bodyBox, solidOverlaps } from '../../core/physics';
 import { groundTop, hazardAt, safeFooting } from '../enemies';
 import { inPlayerView, type PlayerCamera } from '../shared/perception';
-import { clearPath } from '../shared/hitbox';
+import { boxInWedge, clearPath, facingWedge } from '../shared/hitbox';
 import { PHANTOM } from '../shared/tuning';
 
 export const R = BODY_SIZE.ninja.radius;
@@ -87,12 +87,14 @@ export function landingFor(ctx: SimContext, from: Vec3, target: Vec3): Vec3 {
   const near = groundAtLanding(ctx, x, z, Math.max(from.y, target.y) + 0.5) ?? { x, y: target.y, z };
   // LOW TOPS: a target more than the old band above the take-off is struck from BESIDE his top, on the striker's own
   // level — the landing steps out from him toward the take-off (within the blade's reach) to the first ground no more
-  // than the old band above the take-off; the leap never climbs onto his top. None within reach: the near landing,
+  // than the old band above the take-off from which the strike LANDS (strikeLands); the leap never climbs onto his top.
+  // None within reach: the near landing,
   // which strikeReaches(…, from) then refuses. Within the old band: as before.
   if (target.y - from.y <= PHANTOM.strikeHalfHeight + 1e-6 || near.y - from.y <= PHANTOM.strikeHalfHeight + 1e-6) return near;
   for (let s = APPEAR.landGap + 0.05; s <= PHANTOM.strikeRadius + R + 1e-6; s += 0.05) {
     const g = groundAtLanding(ctx, target.x + (dx / l) * s, target.z + (dz / l) * s, Math.max(from.y, target.y) + 0.5);
-    if (g && g.y - from.y <= PHANTOM.strikeHalfHeight + 1e-6) return g;
+    // (the first landing beside his top from which the strike LANDS: the one predicate)
+    if (g && g.y - from.y <= PHANTOM.strikeHalfHeight + 1e-6 && strikeLands(ctx, g, target)) return g;
   }
   return near;
 }
@@ -455,11 +457,21 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
 export function strikeReaches(ctx: SimContext, land: Vec3, target: Vec3, from?: Vec3): boolean {
   // (a leap from `from` never climbs more than the old band onto his top: landingFor found no landing beside it)
   if (from && target.y - from.y > PHANTOM.strikeHalfHeight + 1e-6 && land.y - from.y > PHANTOM.strikeHalfHeight + 1e-6) return false;
-  const dy = target.y - land.y;
-  if (dy > APPEAR.strikeUp + 1e-6) return false;
-  if (dy <= PHANTOM.strikeHalfHeight + 1e-6) return true;
-  // the hit's own wall rule (hitbox clearPath: the blade's apex to any of four points of his body), from the landing
-  return clearPath(ctx, { x: land.x, y: land.y + CHEST, z: land.z }, bodyBox({ pos: target, radius: R, height: H }));
+  return strikeLands(ctx, land, target);
+}
+
+/** "A STRIKE EXISTS" MEANS A STRIKE THAT CAN LAND — THE ONE PREDICATE (the Lead's ruling on the boss reviewer's read):
+ *  a phantom standing with its feet at `feet`, facing him, would hit a body standing at `target` with its LIVE strike —
+ *  the same wedge as the strike itself (its chest, strikeRadius, strikeArcDeg, chest ± strikeHalfHeight), the same wall
+ *  check (hitbox clearPath from the wedge's apex to his body), and his feet at most strikeUp (2.0 m) above its feet (the
+ *  live strike enforces that too). Every "does a strike exist" answer and every tell is gated by it. */
+export function strikeLands(ctx: SimContext, feet: Vec3, target: Vec3): boolean {
+  if (target.y - feet.y > APPEAR.strikeUp + 1e-6) return false;
+  const c = { x: feet.x, y: feet.y + CHEST, z: feet.z };
+  const yaw = Math.atan2(target.x - feet.x, target.z - feet.z);
+  const w = { ...facingWedge(c, yaw, PHANTOM.strikeRadius, PHANTOM.strikeArcDeg, 0), yMin: c.y - PHANTOM.strikeHalfHeight, yMax: c.y + PHANTOM.strikeHalfHeight };
+  const b = bodyBox({ pos: target, radius: R, height: H });
+  return boxInWedge(b, w) && clearPath(ctx, c, b);
 }
 
 /** 0 above-and-behind, 1 behind, 2 flank, 3 other (occluded in front / above in front). */

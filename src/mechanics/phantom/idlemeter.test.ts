@@ -126,12 +126,26 @@ describe('the forest bench idle meter: bounded attempts, by group size', () => {
     expect(run(() => ({ living: [held(1), held(2)] }), 8).maxGroup).toBe(0);
   });
 
+  it('the no-free-kills clock (the game\u2019s own flag): a lone member with NO strike, its clock running 2.0 s, then phased out and held — no gap beyond its bound', () => {
+    const m = run((i) => {
+      const k = i * DT;
+      if (k < 2.0) return { living: [{ ...mem(1, 'none', 0, 0), noStrike: true }] };
+      return { living: [{ ...mem(1, 'gone', k - 2.0), held: true }] };
+    }, 6);
+    expect(m.maxLone).toBeLessThanOrEqual(0.05);
+  });
+
   // THE ADVERSARIAL TABLE: every probe Sol has used (rounds 1–4). Each must be reported BEYOND its bound.
   const PROBES: { name: string; s: number; frames: (i: number) => Frame; beyond: (m: IdleMeter) => boolean; expect: string }[] = [
     {
       name: 'seed 16 ruling: an attempt CANCELLED BY THE GAME BEFORE ANY TELL, every 2 s for 10 s, two members (earns nothing: abort churn)',
       s: 10, frames: (i) => ({ living: [mem(1, i % N(2) < N(0.4) ? 'vanish' : 'none', 0), mem(2)], events: i % N(2) === 0 ? [ev('start', 1)] : i % N(2) === N(0.3) ? [ev('cancelled', 1)] : [] }),
       beyond: (m) => m.maxGroup > 9.9, expect: 'gap > 9.9 s',
+    },
+    {
+      name: 'tops: a member FLAGGED with no strike for 6 s and never phased out (the flag earns at most the 2.0 s clock)',
+      s: 6, frames: () => ({ living: [{ ...mem(1), noStrike: true }, mem(2)] }),
+      beyond: (m) => m.maxGroup > 3.9, expect: 'gap > 3.9 s',
     },
     {
       name: 'tops: one member held by the no-free-kills rule, the other standing in sight doing nothing for 6 s',

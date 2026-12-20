@@ -371,19 +371,35 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     const w = rig(trio(1, -30), level({ ...flatLevel([solid(box3(8.4, 0, -26.6, 9.6, 12, -25.4))]), paths: [ROAD] }));
     hold(w, 1.0, 0, -32);
     const ms = (w.phantoms as B[]).filter((q) => q.groupId === 1 && !q.dead);
-    hold(w, 3.0, 9, -26, undefined, 12);
-    let minD = Infinity, held = 0, out = 0;
-    for (let i = 0; i < 180; i++) {
+    let minD = Infinity, held = 0, out = 0, approach = 0;
+    const startD = new Map<number, number>();
+    // (counted from the moment he is on the pillar: the holding members are on the line, visible, before the no-free-kills
+    //  clock phases them out)
+    for (let i = 0; i < 360; i++) {
       hold(w, 1 / 60, 9, -26, undefined, 12);
       for (const q of ms) {
         if (q.dead) continue;
         if (q.perchWait) out++; // (phased out: gone, holding)
-        else if (q.pursueHold && q.seq === 'none') { held++; minD = Math.min(minD, Math.hypot(q.pos.x - 9, q.pos.z + 26)); }
+        else if (q.pursueHold && q.seq === 'none') {
+          held++;
+          const d = Math.hypot(q.pos.x - 9, q.pos.z + 26);
+          // never walking AT him: from the moment it holds it never comes inside the lesser of where it stood then and the
+          // line's distance (8 m: the line's nearest point is 9 m off) — one already inside only moves out …
+          const d0 = startD.get(q.id) ?? d;
+          startD.set(q.id, d0);
+          approach = Math.max(approach, Math.min(d0, 8) - d);
+          // … and once it has reached the line (1.5 s), it is on it: ≥ 8 m from him (the line's nearest point is 9 m off)
+          if (i >= 90) minD = Math.min(minD, d);
+        }
       }
     }
     console.log(`[pursuit] holding, him on a pillar 9 m off the road: nearest holding member ${minD === Infinity ? '-' : minD.toFixed(2)} m (${held} member-ticks held on the line, ${out} phased out); xs ${ms.map((q) => q.pos.x.toFixed(2)).join(' ')}`);
-    expect(held + out).toBeGreaterThan(0);
-    expect(minD).toBeGreaterThan(8);
+    // (the reviewer's audit: each half on its own, each with a non-zero count)
+    console.log(`[pursuit] holding: the deepest a holding member came inside min(its start, 8 m) ${approach.toFixed(3)} m`);
+    expect(held).toBeGreaterThan(0); // visible and holding: on the line —
+    expect(approach).toBeLessThanOrEqual(0.01); //  — it never walks at him
+    expect(minD).toBeGreaterThan(8); //  — never walking at him
+    expect(out).toBeGreaterThan(0); // else phased out
   });
 
   it('(the run gap) a HOLDING member inside the ground leap’s minimum is never idle beside him: it takes off, or strikes from where it stands', () => {

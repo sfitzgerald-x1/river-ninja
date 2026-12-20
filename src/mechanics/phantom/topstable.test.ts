@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { box3, type Vec3 } from '../../core/math';
 import { scriptedInput } from '../../core/input';
 import { alertOn, at, flatLevel, setupReal, solid, spawn } from './testkit';
+import { CHEST } from './appear';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const env = (globalThis as B).process?.env ?? {};
@@ -90,12 +91,12 @@ const fmt = (o: Out) => `tells ${o.tells} · hits on him ${o.hits} · phase-outs
 const HEIGHTS = [0.5, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.5];
 /** THE EXPECTED CLASS OF EVERY CELL. 'fight': they strike him (hits on him ≥ 1) — every top up to 2.0 m, from beside it,
  *  except where he stands far enough back that the edge is between his feet and any landing within the blade's reach;
- *  'stand-off': neither side hurts the other (his kills 0, their hits 0) — every top above 2.0 m, and those far-back cells
- *  (2 × 2 centre at 2.0 m: 1 m back; 4 × 4 centre at 1.5 and 2.0 m: 2 m back). */
+ *  'stand-off': neither side hurts the other (his kills 0, their hits 0) — every top above 2.0 m, and the far-back cells
+ *  (4 × 4 centre at 1.5 and 2.0 m: 2 m back, the edge between his feet and every landing within the blade's reach; the
+ *  2 × 2 centre at 2.0 m is a FIGHT: a landing beside the top exists from which the cut lands). */
 function expected(top: Top, h: number, spot: 'edge' | 'centre'): 'fight' | 'stand-off' {
   if (h > 2.0 + 1e-9) return 'stand-off';
   if (spot === 'centre' && top === '4x4' && h >= 1.5) return 'stand-off';
-  if (spot === 'centre' && top === '2x2' && h >= 2.0) return 'stand-off';
   return 'fight';
 }
 const TOPS: Top[] = ['1x1', '2x2', '4x4', 'wall'];
@@ -110,7 +111,8 @@ describe('tops', () => {
       const { hz } = size(top);
       const o = fight({ top, h, back: spot === 'edge' ? 0 : hz - 0.3 });
       const want = expected(top, h, spot);
-      const ok = want === 'fight' ? o.hits > 0 : o.kills === 0 && o.hits === 0;
+      // (the oracle: a LANDED hit, or zero kills — and never a tell without a landed hit)
+      const ok = (want === 'fight' ? o.hits > 0 : o.kills === 0 && o.hits === 0) && (o.tells === 0 || o.hits > 0);
       if (!ok || (o.kills > 0 && o.hits === 0)) bad++;
       lines.push(`${top.padEnd(4)} h ${h.toFixed(1).padStart(3)} ${spot.padEnd(6)} · expected ${want.padEnd(9)} ${ok ? 'ok ' : 'BAD'} · ${fmt(o)}`);
     }
@@ -205,3 +207,110 @@ function dodgeTry(top: Top | 'flat', h: number, seed: number): 'dodged' | 'hit' 
   return 'none';
 }
 
+// THE BOSS REVIEWER's LIVE WITNESSES (its read of 1aeffd83), as regressions — real players, no position or velocity writes
+describe('tops: the boss reviewer\u2019s witnesses', () => {
+  const near = (w: B, p: B) => (w.phantoms as B[]).filter((q) => !q.dead).sort((a, b) => Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) - Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z))[0];
+
+  it('(1) the 2 × 2 × 2 m CENTRE: a real thrower for 60 s kills nothing, and no tell is shown without a landed hit (one predicate: a strike that can land)', () => {
+    const sp = [spawn(761, at(-2.1, 0, 6), Math.PI, 'phantom', { groupId: 9 }), spawn(762, at(2.1, 0, 6), Math.PI, 'phantom', { groupId: 9 }), spawn(763, at(0, 0, 8), Math.PI, 'phantom', { groupId: 9 })];
+    const w = setupReal(sp, at(0, 2.004, 0), flatLevel([solid(box3(-1, 0, -1, 1, 2, 1))])) as B;
+    const p = w.player;
+    p.health.max = 200;
+    p.health.hp = 200;
+    const ids = new Set((w.phantoms as B[]).map((q) => q.id));
+    let tells = 0, hits = 0, kills = 0, topKills = 0, topHits = 0;
+    const onTop = () => p.pos.y > 1.9;
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (ids.has(e.enemyId)) tells++; });
+    w.sim.events.on('hit', (e: B) => {
+      if (e.targetId === p.id && ids.has(e.attackerId) && e.damage > 0) { hits++; if (onTop()) topHits++; }
+      if (e.attackerId === p.id && ids.has(e.targetId) && e.killed) { kills++; if (onTop()) topKills++; }
+    });
+    w.run(0.2);
+    for (const q of w.phantoms as B[]) alertOn(w, q);
+    let last = -100;
+    for (let k = 0; k < 60 * 60; k++) {
+      const q = near(w, p);
+      const pressed: B[] = q && k - last > 21 ? ['throw'] : [];
+      if (pressed.length) last = k;
+      w.step(scriptedInput([], pressed, [], q ? Math.atan2(q.pos.x - p.pos.x, q.pos.z - p.pos.z) : 0));
+    }
+    const outs = (w.phantoms as B[]).reduce((n, q) => n + (q.perchOuts ?? 0), 0);
+    console.log(`TOPS witness (1) 2×2×2 centre, real thrower 60 s: his kills ${kills} (from the top ${topKills}) · their tells ${tells}, hits on him ${hits} (on the top ${topHits}) · phase-outs ${outs} · his feet at the end y ${p.pos.y.toFixed(3)}`);
+    // the oracle: kills only where they ANSWER (a landed hit) — never a free kill from the top; never a tell without a hit
+    if (topKills > 0) expect(topHits).toBeGreaterThan(0);
+    if (kills > 0) expect(hits).toBeGreaterThan(0);
+    if (tells > 0) expect(hits).toBeGreaterThan(0);
+  });
+
+  /** one warned cut at a real player standing at the edge of a top, who moves at the tell: every DAMAGING contact has his
+   *  feet ≤ 2.0 m above the striker's and his body within the wedge's horizontal reach (main's: 2.0 m in x / z from the
+   *  blade's apex to the nearest point of his box) */
+  const reachRun = (half: number, h: number, mode: 'sideStep' | 'sideJump', seed: number) => {
+    const a = (seed - 9.5) * 0.09;
+    const pa = at(0, h + 0.004, half - 0.26);
+    const w = setupReal([spawn(741, at(pa.x + Math.sin(a) * 6, 0, pa.z + Math.cos(a) * 6), a + Math.PI)], pa, flatLevel(h > 0 ? [solid(box3(-half, 0, -half, half, h, half))] : [])) as B;
+    const p = w.player, q = w.phantoms[0];
+    let tell = -1, worstUp = -Infinity, worstXZ = -Infinity, worst3 = -Infinity, hits = 0, k = 0;
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (e.enemyId === q.id && tell < 0) tell = k; });
+    w.sim.events.on('hit', (e: B) => {
+      if (e.attackerId !== q.id || e.targetId !== p.id || e.damage <= 0) return;
+      hits++;
+      worstUp = Math.max(worstUp, p.pos.y - q.pos.y);
+      const b = p.bounds(), c = { x: q.pos.x, z: q.pos.z };
+      const nx = Math.min(Math.max(c.x, b.min.x), b.max.x), nz = Math.min(Math.max(c.z, b.min.z), b.max.z);
+      worstXZ = Math.max(worstXZ, Math.hypot(nx - c.x, nz - c.z));
+      const cy = q.pos.y + CHEST, ny = Math.min(Math.max(cy, b.min.y), b.max.y);
+      worst3 = Math.max(worst3, Math.hypot(nx - c.x, ny - cy, nz - c.z));
+    });
+    w.run(0.2);
+    alertOn(w, q);
+    for (k = 0; k < 900 && (tell < 0 || k <= tell + 48); k++) {
+      const phase = tell >= 0 ? k - tell : -1;
+      const side: B[] = mode === 'sideStep' && phase >= 31 ? [seed % 2 ? 'left' : 'right'] : mode === 'sideJump' && phase >= 42 ? [seed % 2 ? 'left' : 'right', 'jump'] : [];
+      w.step(scriptedInput(side, mode === 'sideJump' && phase === 42 ? ['jump'] : [], [], a));
+    }
+    return { hits, worstUp, worstXZ, worst3 };
+  };
+  it('(2) REACH: a sideways step after commitment on a 4 × 4 × 2 m top, and a side-jump from a 1.3 m top — no damaging contact with his feet more than 2.0 m above the striker, none beyond the wedge\u2019s reach (flat ground: the same step, main\u2019s figure)', () => {
+    const rows: string[] = [];
+    let up = -Infinity, xz = -Infinity, xyz = -Infinity, xzFlat = -Infinity, flatHits = 0;
+    for (let seed = 0; seed < 20; seed++) {
+      const st = reachRun(2, 2, 'sideStep', seed);
+      const sj = reachRun(1, 1.3, 'sideJump', seed);
+      const fl = reachRun(2, 0, 'sideStep', seed);
+      up = Math.max(up, st.worstUp, sj.worstUp);
+      xz = Math.max(xz, st.worstXZ, sj.worstXZ);
+      xyz = Math.max(xyz, st.worst3, sj.worst3);
+      xzFlat = Math.max(xzFlat, fl.worstXZ);
+      flatHits += fl.hits;
+      if (st.hits + sj.hits) rows.push(`seed ${seed}: 4×4×2 sideStep hits ${st.hits} (up ${st.worstUp.toFixed(3)}, xz ${st.worstXZ.toFixed(3)}) · 1.3 m sideJump hits ${sj.hits} (up ${sj.worstUp.toFixed(3)})`);
+    }
+    console.log(`TOPS witness (2) reach: worst feet-above ${up.toFixed(3)} m · worst x/z apex → his box ${xz.toFixed(3)} m (3-D, the height included: ${xyz.toFixed(3)} m) · flat ground, the same step: ${flatHits} damaging contacts${flatHits ? `, worst x/z ${xzFlat.toFixed(3)} m` : ''}\n${rows.join('\n')}`);
+    expect(up).toBeLessThanOrEqual(2.0 + 1e-6);
+    expect(xz).toBeLessThanOrEqual(2.0 + 1e-6);
+  });
+
+  it('(3) RULE (d) after an early throw: a held member\u2019s failed searches count — the pursuit ends at its first failed search + 600 ticks (2.6 / 4 / 5.5 m)', () => {
+    const lines: string[] = [];
+    for (const h of [2.6, 4, 5.5]) {
+      const sp = [spawn(821, at(0, 0, 6), Math.PI, 'phantom', { groupId: 8, ambush: { at: at(0, h, 0), radius: 4, pursue: true, pursuePath: 'road' } })];
+      const level = flatLevel([solid(box3(-0.5, 0, -0.5, 0.5, h, 0.5))]);
+      (level as B).paths = [{ id: 'road', points: [at(0, 0, -20), at(0, h, 0), at(0, 0, 20)], width: 4, surface: 'earth', main: true }];
+      (level as B).spawns.enemies = sp;
+      const w = setupReal(sp, at(0, h + 0.002, 0.25), level, 0) as B;
+      const q = w.phantoms[0];
+      let firstFail = -1, endedAt = -1, k = 0;
+      const note = q.noteSearch;
+      q.noteSearch = function (...args: B[]) { if (!args[1] && firstFail < 0 && q.pursuingNow) firstFail = k; return note.apply(this, args); };
+      for (k = 0; k < 60 * 16; k++) {
+        w.step(scriptedInput([], k === 5 ? ['throw'] : [], [], 0));
+        if (firstFail >= 0 && endedAt < 0 && !q.pursuingNow) endedAt = k;
+      }
+      lines.push(`h ${h}: phase-outs ${q.perchOuts} · first failed search tick ${firstFail} · pursuit ended tick ${endedAt} (expected ≤ ${firstFail + 601})`);
+      expect(firstFail).toBeGreaterThanOrEqual(0);
+      expect(endedAt).toBeGreaterThanOrEqual(0);
+      expect(endedAt).toBeLessThanOrEqual(firstFail + 601);
+    }
+    console.log(`TOPS witness (3) rule (d)\n${lines.join('\n')}`);
+  });
+});

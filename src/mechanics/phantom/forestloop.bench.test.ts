@@ -224,7 +224,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       const pur = awake.filter((q) => q.pursuingNow);
       meter.frame(
         t,
-        pur.map((q) => ({ id: q.id, seq: q.seq, seqT: q.seqT, cooldown: Math.max(0, q.untilVanish ?? 0), held: !!q.perchWait, sees: w.ctx().physics.lineOfSight({ x: q.pos.x, y: q.pos.y + 1.1, z: q.pos.z }, { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z }) })),
+        pur.map((q) => ({ id: q.id, seq: q.seq, seqT: q.seqT, cooldown: Math.max(0, q.untilVanish ?? 0), held: !!q.perchWait, noStrike: (q.noStrikeT ?? 0) > 0, sees: w.ctx().physics.lineOfSight({ x: q.pos.x, y: q.pos.y + 1.1, z: q.pos.z }, { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z }) })),
         !!p.view?.().grounded,
         idleEvents.splice(0),
         `seed ${seed} t ${t.toFixed(2)}: ${pur.map((q) => `#${q.id} ${q.seq} d ${Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z).toFixed(1)} role ${q.role}`).join(' | ')}`,

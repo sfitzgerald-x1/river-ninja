@@ -384,11 +384,12 @@ for (const seed of SEEDS) {
   });
 }
 
-// (the Lead's tops ruling, row 9) THE RONIN's ESCORTS AND A PERCH: he stands on a top 4.2 m over his court's floor
-// (seed 1, (49.07, 56.20, 501.0)) and throws at the nearest escort for 20 s. No strike of any kind reaches him there, so no
-// escort may stand in his throw line to be killed for free: each phases out (the no-free-kills rule) and holds; the Ronin
-// answers him as on main.
-describe('tops (9): the Ronin\u2019s escorts while he stands on a court top above their reach', () => {
+// (the Lead's tops ruling, row 9) THE RONIN's ESCORTS AND A RAISED DECK: he stands on a court deck 4.2 m over his court's
+// floor (seed 1, (49.07, 56.20, 501.0) — the top the skilled reference bot climbs) and throws at the nearest escort for 20 s.
+// The deck is big enough for an escort to ARRIVE on: they fight him there (it is no shelter), and his throws kill none for
+// free. (The journey has no 4.7 m temple-wall surface a player can stand on: the boss reviewer's check; my earlier count
+// listed solids inside the seal box's footprint, not standable tops — retracted.)
+describe('tops (9): the Ronin\u2019s escorts while he stands on a 4.2 m court deck they can arrive on', () => {
   const run9 = (held: boolean) => {
     const r = rig(1, RON.start, RON.fort, RON.boss);
     const top = { x: 49.07, y: 56.2, z: 501.0 };
@@ -419,7 +420,7 @@ describe('tops (9): the Ronin\u2019s escorts while he stands on a court top abov
     console.log(`[tops 9] ${held ? 'HELD on the top' : 'free'}: on the top ${(onTop * FIXED_DT).toFixed(1)} s of 20 · his hits on escorts ${hitsOn}, kills ${kills} · escort tells ${tells}, hits on him ${escHits} · escort phase-outs ${phaseOuts} · all damage to him (the Ronin included) ${r.hits}`);
     return { kills, phaseOuts };
   };
-  it('his throws kill no escort, free (the Ronin knocks him off) or HELD on the top (the escorts phase out and hold)', () => {
+  it('his throws kill no escort, free (the Ronin knocks him off) or HELD on the deck (the escorts arrive and fight him there)', () => {
     expect(run9(false).kills).toBe(0);
     expect(run9(true).kills).toBe(0);
   });

@@ -31,7 +31,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
@@ -1849,10 +1849,8 @@ export class PhantomActor implements EnemyActor {
   private groundStrikeExists(ctx: SimContext, target: Vec3): boolean {
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return false;
     // the strike from where it stands (its stall fallback): he is within its blade's reach of it
-    if (distXZ(this.pos, target) <= PHANTOM.strikeRadius + R && strikeReaches(ctx, this.pos, target)) return true;
-    const land = landingFor(ctx, this.pos, target);
-    const p = ctx.player;
-    return strikeReaches(ctx, land, target, this.pos) && leapClear(ctx, this.pos, land, p ? [this, p] : [this]);
+    if (distXZ(this.pos, target) <= PHANTOM.strikeRadius + R && strikeLands(ctx, this.pos, target)) return true;
+    return this.leapLands(ctx, this.pos, target);
   }
   /** (no free kills) seconds with no valid strike of any kind against a visible, engaged player. */
   private noStrikeT = 0;
@@ -1870,7 +1868,8 @@ export class PhantomActor implements EnemyActor {
     const ply = ctx.player && ctx.player.alive() ? ctx.player : null;
     const engaged = !!ply && distXZ(target, this.post) <= PHANTOM_AI.leash;
     if (!engaged || strikeNow) this.noStrikeT = 0;
-    else if (this.grounded && clearPath(ctx, { x: ply!.pos.x, y: ply!.pos.y + CHEST, z: ply!.pos.z }, this.bounds())) this.noStrikeT += ctx.dt;
+    // (it runs while it stands in his sight — its eyes on him — or in his throw line; it pauses only while neither)
+    else if (this.grounded && (this.seen || clearPath(ctx, { x: ply!.pos.x, y: ply!.pos.y + CHEST, z: ply!.pos.z }, this.bounds()))) this.noStrikeT += ctx.dt;
     // (struck by him with no answer: the hit's own verdict — no portal point found by its probe search, no take-off, no
     //  ground strike — needs no wait for its own searches to run out; a strike that exists NOW still cancels it)
     const struck = this.struckUnanswered && engaged && !this.strikeExistsAgainst(ctx, target, false);
@@ -1897,27 +1896,25 @@ export class PhantomActor implements EnemyActor {
     if (this.takeoff && this.takeoffOk(ctx, this.takeoff, him)) return true;
     if (this.groundStrikeExists(ctx, him)) return true;
     if (!probe) return false;
-    // the strike from where it stands, once it has closed on foot: ground within the blade's reach of him from which
-    // that strike reaches him (16 bearings, out to strikeRadius + R)
-    if (this.standReachExists(ctx, him)) return true;
+    // the ground leap from where its own approach stops (it closes on foot to groundLeapMax − 1 m on its line to him):
+    // a leap from there whose cut LANDS (the one predicate)
+    if (this.approachLeapExists(ctx, him)) return true;
     // a portal: an ordinary appear search around him (a probe: its own counters and seed untouched)
     const p = ctx.player;
     return !!p && !!searchAppearPoint(ctx, this, p, him, this.id * 1000 + 900_000 + this.probes++, this.appearFilter()).chosen;
   }
   private probes = 0;
-  /** (no free kills) is there standing room on the ground within the blade's reach of him — ground it can get to, within
-   *  the old band of its own level — from which a strike from where it stands reaches him? (it closes on foot and cuts) */
-  private standReachExists(ctx: SimContext, him: Vec3): boolean {
-    for (let r = R + 0.6; r <= PHANTOM.strikeRadius + R + 1e-6; r += 0.35) {
-      for (let k = 0; k < 16; k++) {
-        const a = (k / 16) * Math.PI * 2;
-        const g = groundAtLanding(ctx, him.x + Math.sin(a) * r, him.z + Math.cos(a) * r, him.y + 0.1);
-        // (ground it can get to: within the old band of its own level — never his top, which it cannot climb onto)
-        if (!g || g.y > him.y + 0.1 || Math.abs(g.y - this.pos.y) > PHANTOM.strikeHalfHeight + 1e-6) continue;
-        if (strikeReaches(ctx, g, him) && bodyFree(ctx, g, [this], false)) return true;
-      }
-    }
-    return false;
+  /** (no free kills) where its own approach stops — on its line to him, groundLeapMax − 1 m out (it closes there on foot),
+   *  on ground of its own level — would a ground leap land a cut that LANDS (landingFor, strikeReaches with the climb
+   *  rule, leapClear)? The place it will actually strike from, not a spot it never goes to. */
+  private approachLeapExists(ctx: SimContext, him: Vec3): boolean {
+    const d = distXZ(this.pos, him);
+    if (d < 1e-6) return false;
+    const r = Math.min(d, PHANTOM_AI.groundLeapMax - 1);
+    const gx = him.x + ((this.pos.x - him.x) / d) * r, gz = him.z + ((this.pos.z - him.z) / d) * r;
+    const g = groundAtLanding(ctx, gx, gz, this.pos.y + PHANTOM.strikeHalfHeight);
+    if (!g || Math.abs(g.y - this.pos.y) > PHANTOM.strikeHalfHeight + 1e-6 || !bodyFree(ctx, g, [this], false)) return false;
+    return this.leapLands(ctx, g, him);
   }
   /** (no free kills) PHASED OUT: gone, holding, until an ordinary appear search finds a strike again. */
   perchWait = false;
@@ -1946,8 +1943,8 @@ export class PhantomActor implements EnemyActor {
     const p = ctx.player;
     if (!this.spotOk(ctx, g, this.appearFilter())) return false;
     if (!ctx.physics.lineOfSight({ x: g.x, y: g.y + CHEST, z: g.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return false;
-    const land = landingFor(ctx, g, target);
-    return strikeReaches(ctx, land, target, g) && leapClear(ctx, g, land, p ? [this, p] : [this]);
+    void p;
+    return this.leapLands(ctx, g, target);
   }
 
   private pickTakeoff(ctx: SimContext, target: Vec3): Vec3 | null {
@@ -2193,11 +2190,12 @@ export class PhantomActor implements EnemyActor {
     // (low tops) the line to him: within the old height band main's chest-to-chest sight line; above it the hit's own wall
     // rule (strikeReaches from where it stands) — the same test its no-strike clock counts
     const above = target.y - this.pos.y > PHANTOM.strikeHalfHeight + 1e-6;
-    if (above ? !strikeReaches(ctx, this.pos, target) : !ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return;
+    if (above ? !strikeLands(ctx, this.pos, target) && !this.leapLands(ctx, this.pos, target) : !ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return;
     // (low tops) no tell for a strike that cannot reach him: his feet beyond the strike's reach of its landing (from where
     // it stands, after its stall), or above the old band with no clear line
     const minStand = this.fallbackStall >= (this.pursueHold ? PHANTOM_AI.holdStallTime : PHANTOM_AI.fallbackStallTime) && d <= PHANTOM.strikeRadius + R;
-    if (!strikeReaches(ctx, landingFor(ctx, this.pos, target), target, this.pos) && !(minStand && strikeReaches(ctx, this.pos, target))) return;
+    // (no tell for a cut that cannot land: judged at the leap's OWN final landing, or — the stall's strike — where it stands)
+    if (!this.leapLands(ctx, this.pos, target) && !(minStand && strikeLands(ctx, this.pos, target))) return;
     if (!this.claimStrikeWindow(ctx)) return;
     const sq = this.squad!;
     const landAt = ctx.time + PHANTOM.appearTell + PHANTOM.leapTime;
@@ -2348,6 +2346,7 @@ export class PhantomActor implements EnemyActor {
           this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
           this.searches++;
           const r = searchAppearPoint(ctx, this, ply, him, this.id * 1000 + this.searchCount++, this.appearFilter());
+          this.noteSearch(ctx, !!r.chosen); // (a held search IS a completed appear-point search: the pursuit's rule (d))
           this.lastSearch = r;
           if (!r.chosen) break;
           this.perchWait = false;
@@ -2558,6 +2557,7 @@ export class PhantomActor implements EnemyActor {
     this.leapFrom = { ...this.pos };
     this.leapStopped = false;
     this.landBlocked = false;
+    this.noLand = false;
     this.grounded = false;
     // at the PERCEIVED player; never further than leapSpeedMax × leapTime. The FINAL path runs the same checks as the
     // appear search (swept body, hazards, landing standable / safe / in bounds); else shortened along the line, sampling
@@ -2568,25 +2568,44 @@ export class PhantomActor implements EnemyActor {
     // player who runs on into it is struck; one who stops, turns or rolls clears it (its mark and tell unchanged)
     if (target && p && p.alive() && this.pursuingNow && Math.hypot(p.vel.x, p.vel.z) >= PHANTOM_AI.leadMinSpeed)
       target = { x: target.x + p.vel.x * PHANTOM.leapTime, y: target.y, z: target.z + p.vel.z * PHANTOM.leapTime };
-    let to = target ? landingFor(ctx, this.pos, target) : { ...this.pos };
-    const max = PHANTOM.leapSpeedMax * PHANTOM.leapTime;
-    const d = dist3(this.pos, to);
-    if (d > max) {
-      const g = groundAtLanding(ctx, this.pos.x + ((to.x - this.pos.x) * max) / d, this.pos.z + ((to.z - this.pos.z) * max) / d, Math.max(this.pos.y, to.y) + 0.5);
-      to = g ?? { ...this.pos };
-    }
-    const filter = this.appearFilter(this.seqFrom ?? this.pos);
-    let ok = leapClear(ctx, this.pos, to, exclude) && filter(to);
-    for (let k = 0; k < 10 && !ok; k++) {
-      const g = groundAtLanding(ctx, this.pos.x + (to.x - this.pos.x) * 0.8, this.pos.z + (to.z - this.pos.z) * 0.8, Math.max(this.pos.y, to.y) + 0.5);
-      if (!g) break;
-      to = g;
-      ok = leapClear(ctx, this.pos, to, exclude) && filter(to);
-    }
-    if (!ok) to = { ...this.pos };
+    const to = target ? this.finalLanding(ctx, this.pos, target, exclude, this.seqFrom ?? this.pos) : { ...this.pos };
     this.leapTo = to;
     if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
+    // (tops: the one predicate) a target above the old band whose cut cannot LAND from the final landing: no swing at
+    // him — the leap ends where it stands, its warning settled as cancelled (within the band: as on main)
+    if (target && target.y - this.pos.y > PHANTOM.strikeHalfHeight + 1e-6 && !strikeLands(ctx, to, target)) this.noLand = true;
   }
+  /** THE LEAP's FINAL LANDING from `from` at `target` — the one the real leap takes and every "does a strike exist" probe
+   *  judges (the boss reviewer's read: the probes judged the unshortened landing, the leap a shortened one): at the
+   *  landing, never further than leapSpeedMax × leapTime; the final path runs the appear search's checks (swept body,
+   *  hazards, landing standable / safe / in bounds); else shortened along the line, sampling the ground under each
+   *  shortened point; else where it stands. */
+  private finalLanding(ctx: SimContext, from: Vec3, target: Vec3, exclude: readonly Actor[], filterFrom: Vec3 = from): Vec3 {
+    let to = landingFor(ctx, from, target);
+    const max = PHANTOM.leapSpeedMax * PHANTOM.leapTime;
+    const d = dist3(from, to);
+    if (d > max) {
+      const g = groundAtLanding(ctx, from.x + ((to.x - from.x) * max) / d, from.z + ((to.z - from.z) * max) / d, Math.max(from.y, to.y) + 0.5);
+      to = g ?? { ...from };
+    }
+    const filter = this.appearFilter(filterFrom);
+    let ok = leapClear(ctx, from, to, exclude) && filter(to);
+    for (let k = 0; k < 10 && !ok; k++) {
+      const g = groundAtLanding(ctx, from.x + (to.x - from.x) * 0.8, from.z + (to.z - from.z) * 0.8, Math.max(from.y, to.y) + 0.5);
+      if (!g) break;
+      to = g;
+      ok = leapClear(ctx, from, to, exclude) && filter(to);
+    }
+    return ok ? to : { ...from };
+  }
+  /** Would a ground leap from `from` at `target` land a cut that LANDS — judged at the leap's own final landing? */
+  private leapLands(ctx: SimContext, from: Vec3, target: Vec3): boolean {
+    const p = ctx.player;
+    const to = this.finalLanding(ctx, from, target, p ? [this, p] : [this]);
+    return strikeReaches(ctx, to, target, from);
+  }
+  /** (tops) this leap's cut cannot land (startLeap's verdict): no swing at its end. */
+  private noLand = false;
 
 
   /**
@@ -2635,9 +2654,18 @@ export class PhantomActor implements EnemyActor {
   }
 
   private strike(ctx: SimContext): void {
+    if (this.noLand) {
+      // (tops) no swing for a cut that cannot land: its warning settles as cancelled
+      this.noLand = false;
+      emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason: 'blocked' });
+      this.vel = { x: 0, y: 0, z: 0 };
+      return;
+    }
     const w = this.strikeWedge();
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 15), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
     for (const t of targetsInWedge(ctx, w, hostileTo('enemy'))) {
+      // (the one predicate, live) his feet at most strikeUp (2.0 m) above its feet at contact
+      if (t.pos.y - this.pos.y > APPEAR.strikeUp + 1e-6) continue;
       if (!this.hitOnce.first(t.id)) continue;
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: PHANTOM.strikeDamage, knockback: PHANTOM.strikeKnockback }));
     }
@@ -2998,7 +3026,8 @@ export class PhantomActor implements EnemyActor {
       hidden: false,
       aim: null,
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
-      ...(this.presence < 1 ? { presence: this.presence } : {}),
+      // (no free kills) a phase-out is UNTARGETABLE from its first tick: presence below the lockable threshold (no new lock)
+      ...(this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone') ? { presence: Math.min(this.presence, PHANTOM.hittablePresence * 0.5) } : this.presence < 1 ? { presence: this.presence } : {}),
       // the announced warning is the whole tell + leap (it ends on the strike)
       ...(this.seq === 'tell' || this.seq === 'leap' ? { telegraph: 'leap' as const } : {}),
       // commit cue: any hit from hittablePresence interrupts the tell, so the strike is committed only during the leap

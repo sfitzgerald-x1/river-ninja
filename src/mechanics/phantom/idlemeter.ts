@@ -46,6 +46,10 @@ export interface IdleMember {
    *  it does not face him, so it does not count as seeing him. Never inferred from its phases (vanish / gone churn earns
    *  nothing). */
   held?: boolean;
+  /** its no-free-kills clock is running (the game's own flag: it has NO strike of any kind against him) — that time is
+   *  governed by the no-free-kills rule (a phase-out within PHANTOM_AI.perchPhaseOut), not by the never-idle bound: it
+   *  counts as accounted for, for at most perchPhaseOut + one tick per run (longer is idle). */
+  noStrike?: boolean;
 }
 
 /** A frame's event: what a phantom (`actorId`) did, (`interrupt`) what the player's damaging hit did to it, or
@@ -75,6 +79,8 @@ export class IdleMeter {
   private prev = new Map<number, { seq: string; seqT: number }>();
   private prevIds = new Set<number>();
   private att = new Map<number, Attempt>();
+  /** per member: how long its current no-strike run has lasted (s) */
+  private noStrikeRun = new Map<number, number>();
   private held: Held[] = [];
   private lastEnd = 0;
   private started = false;
@@ -226,6 +232,12 @@ export class IdleMeter {
         }
       }
       this.prev.set(m.id, { seq: m.seq, seqT: m.seqT });
+    }
+    // (the no-free-kills clock) a member with no strike of any kind, within its clock's bound: accounted for
+    for (const m of living) {
+      const run = m.noStrike ? (this.noStrikeRun.get(m.id) ?? 0) + (t - (this.lastT ?? t)) : 0;
+      this.noStrikeRun.set(m.id, run);
+      if (m.noStrike && run <= PHANTOM_AI.perchPhaseOut + DT_EPS + 1 / 60) busy = true;
     }
     if (busy) this.lastEnd = t;
     // (an attempt not yet decided — pending, or struck with its timer held — holds the scoring: its time is judged when it ends)
