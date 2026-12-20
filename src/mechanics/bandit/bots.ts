@@ -47,6 +47,8 @@ export const ORBIT_OPTS = { aimSwipe: true };
 /** s the ARENA 1 runner keeps running before it stops dead. */
 const RUNNER_RUN = 40;
 
+/** s: the longest the back-into-the-court clamp may steer the bot without a break before the bench audit fails the run. */
+export const BENCH_PIN_LIMIT = 10;
 export type BotKind = 'spam' | 'facing' | 'panic' | 'skilled' | 'decent' | 'camper' | 'runner' | 'kiter' | 'percher' | 'gateroad' | 'orbit';
 
 /** ARENA 1 bench (the open camp): a 4.5 m pillar outside the camp's north opening — too narrow for his feet, nothing to
@@ -59,7 +61,21 @@ const LOOP_FROM = 2;
 /** The GATE-AND-ROAD decent player's ground: open, flat, north of the camp, west of the river. */
 const ROAD_HOME = at(-5, 0, 30);
 
+/** The bench's own searches in one fight (BENCH AUDIT, the lead after the Empress bench kept its POC court box): each
+ *  search the bot asks and how often it returned a usable answer, and the longest stretch the "back into the court"
+ *  clamp held it. A fight where a search never succeeds, or the clamp pins the bot, fails the run (see benchAudit). */
+export interface BenchAudit {
+  /** escape / roll directions asked; answers with ≥ 1 m of clear ground */
+  freestAsked: number;
+  freestRoom: number;
+  /** bait-a-wall searches asked; found */
+  baitAsked: number;
+  baitFound: number;
+  /** s: the longest unbroken stretch the back-into-the-court clamp steered the bot */
+  backInLongest: number;
+}
 export interface FightResult {
+  audit: BenchAudit;
   won: boolean;
   died: boolean;
   t: number;
@@ -298,7 +314,11 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
    *  with ≥ 0.1 s to spare; otherwise hold the spacing (decided once, when the bot reacts). */
   const punishGo = new Map<number, boolean>();
   let openLen = 0;
-  const yard = w.sim.level.forts[0]?.courtyard ?? null;
+  // the court is the KING's fort record on the level the fight runs on (never a fixture box, never forts[0] blindly)
+  const kingId = w.sim.actors.find(isKing)?.id;
+  const yard = (w.sim.level.forts.find((f) => f.bossSpawnId === kingId) ?? w.sim.level.forts[0])?.courtyard ?? null;
+  const audit = { freestAsked: 0, freestRoom: 0, baitAsked: 0, baitFound: 0, backInRun: 0, backInLongest: 0 };
+  let backInNow = false;
   /** Clear ground (m, ≤ 4) from the player along yaw: solids and the arena edge end it. */
   const space = (yaw: number): number => {
     let d = 0;
@@ -322,6 +342,8 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
         best = base + o;
       }
     }
+    audit.freestAsked++;
+    if (bestD >= 1) audit.freestRoom++;
     return best;
   };
   /**
@@ -329,12 +351,16 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
    * the player (his charge will end in it) and room to back off first; null when none.
    */
   const baitYaw = (away: number): number | null => {
+    audit.baitAsked++;
     for (const o of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
       const yaw = away + o;
       if (space(yaw) < 1.5) continue;
       const a = { x: p.pos.x, y: p.pos.y + 1.2, z: p.pos.z };
       const hit = w.sim.physics.raycast(a, { x: a.x + Math.sin(yaw) * 8, y: a.y, z: a.z + Math.cos(yaw) * 8 });
-      if (hit && hit.solid && hit.t * 8 >= 2.5) return yaw;
+      if (hit && hit.solid && hit.t * 8 >= 2.5) {
+        audit.baitFound++;
+        return yaw;
+      }
     }
     return null;
   };
@@ -544,7 +570,10 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
       return along(p, -D90, k ?? null, ['forward'], n % 12 === 0 ? ['jump'] : []); // jump onto the climbable face
     }
     // stepped out through the open north (the arena is the courtyard; outside it the King only throws): back in
-    if (kind !== 'gateroad' && yard && p.pos.y > -1 && (p.pos.z > yard.max.z + 0.5 || p.pos.x < yard.min.x - 0.5 || p.pos.z < yard.min.z - 0.5)) return along(p, Math.atan2(-p.pos.x, -p.pos.z), k ?? null);
+    if (kind !== 'gateroad' && yard && p.pos.y > -1 && (p.pos.z > yard.max.z + 0.5 || p.pos.x < yard.min.x - 0.5 || p.pos.z < yard.min.z - 0.5)) {
+      backInNow = true;
+      return along(p, Math.atan2(-p.pos.x, -p.pos.z), k ?? null);
+    }
     // just up the bank's face, still on its lip (outside the yard): step IN before anything else — never back off the edge
     if (yard && ascent && p.pos.y > -1 && p.pos.x > yard.max.x + 0.1) return along(p, -D90, k ?? null);
     if (kind === 'camper' && k && p.pos.y > 2 && k.pos.y < 1) {
@@ -733,7 +762,10 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
     if (!king) king = (w.sim.actors.find(isKing) as BanditKing | undefined) ?? null;
     if (king && !king.alive()) break;
     if (road && (!living().length || (p.pos.z > ROAD.end && living().every((a) => isBandit(a) && a.isLurking())))) break;
+    backInNow = false;
     const inp = policy();
+    audit.backInRun = backInNow ? audit.backInRun + 1 : 0;
+    audit.backInLongest = Math.max(audit.backInLongest, audit.backInRun);
     // the sword's rhythm counts the attacks (and throws) the bot actually EMITTED — never a candidate it did not select
     if (inp.pressed.attack || inp.pressed.throw) lastAtk = n;
     w.step(inp);
@@ -752,6 +784,13 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
     }
     t += DT;
   }
+  const benchAudit: BenchAudit = { freestAsked: audit.freestAsked, freestRoom: audit.freestRoom, baitAsked: audit.baitAsked, baitFound: audit.baitFound, backInLongest: audit.backInLongest * DT };
+  // BENCH AUDIT: a search that never succeeds, or a clamp that pins the bot, means the bot is not playing the level it
+  // runs on — the row would measure the bench, not the fight: fail the run
+  const where = `${kind} seed ${seed} at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`;
+  if (benchAudit.freestAsked >= 20 && !benchAudit.freestRoom) throw new Error(`bench audit: ${where}: ${benchAudit.freestAsked} escape searches, none found 1 m of room`);
+  if (benchAudit.baitAsked >= 20 && !benchAudit.baitFound) throw new Error(`bench audit: ${where}: ${benchAudit.baitAsked} bait-a-wall searches, none found a wall`);
+  if (benchAudit.backInLongest > BENCH_PIN_LIMIT) throw new Error(`bench audit: ${where}: the back-into-the-court clamp held the bot ${benchAudit.backInLongest.toFixed(1)} s without a break`);
   // spacing: strike instants of DIFFERENT owners closer than 0.25 s
   let spacingViolations = 0;
   strikes.sort((a, b) => a.t - b.t);
@@ -765,6 +804,7 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
   for (let a = 1; a < playerHits.length; a++) if (playerHits[a] - playerHits[a - 1] < 0.25 - 1e-6) hitPairs++;
   const kk = king as BanditKing | null;
   return {
+    audit: benchAudit,
     won: road ? !living().length : !!kk && !kk.alive(),
     died: !p.alive(),
     t,
