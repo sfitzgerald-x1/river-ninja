@@ -222,8 +222,10 @@ sim.events.on('runEnd', ({ result }) => {
 cam.snap(player.pos, level.spawns.playerYaw);
 
 // --- renderers ---------------------------------------------------------------------------------
+// the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
+let stepDt = FIXED_DT;
 const world = components.createWorldRenderer();
-world.init(level, stage.scene, stage.renderer, sim.events);
+world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
 // a restored run: show the bells its beaten bosses earned (revealed, or already rung) without replaying any event
 if (saved) restoreBells(world, level, saved.beaten, saved.rung);
 sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
@@ -231,8 +233,6 @@ sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
 );
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
-// the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
-let stepDt = FIXED_DT;
 chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 const vfx = components.createVfx();
 vfx?.attach(sim.events, () => sim.time + stepDt); // same event clock as the characters: the Berserk eruption peaks on the brace frame

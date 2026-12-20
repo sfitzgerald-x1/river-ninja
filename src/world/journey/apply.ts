@@ -83,13 +83,17 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
   const groupIds = new Map<string, number>();
   let nid = ids.ninja;
   let gid = ids.group;
-  for (const sq of s.squads) {
+  // (an OMITTED squad keeps its group number and its members' id slots, at its place in the order: nothing after it moves)
+  const reserveAt = (i: number) => { for (const o of s.omittedSquads ?? []) if (o.at === i) { gid++; nid += o.size; } };
+  s.squads.forEach((sq, i) => {
+    reserveAt(i);
     const g = gid++;
     groupIds.set(sq.key, g);
     // (a member may carry an EXPLICIT id — a named move that keeps its id when the squads around it change; the counter
-    // runs past it)
+    // runs past it — and an OMITTED squad's slots are reserved by `reserveAt`: the two never meet in one leg)
     for (const m of sq.members) { const id = (m as { id?: number }).id ?? nid; nid = Math.max(nid, id + 1); level.spawns.enemies.push({ ...m, id, groupId: g, leg: s.leg }); }
-  }
+  });
+  reserveAt(s.squads.length);
   s.applied = { solids: [ids.solid, sid], groups: Object.fromEntries(groupIds) };
   let cid = ids.checkpoint;
   for (const c of s.checkpoints) level.checkpoints.push({ ...c, id: cid++, leg: s.leg });
