@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
-import { buildJourney } from './ascent/journey';
+import { buildJourney, JOURNEY_PARTS } from './ascent/journey';
 import { composeLeg4 } from './journey/compose';
 import { longForm } from './journey/mode';
 import { FORTRESS_GROUND_ON, fortressFootprint, LATE_EDITS } from './relief';
@@ -180,6 +180,10 @@ describe("the removal exemption is exactly the recorded set: a solid deleted in 
     const pick = on.level.solids.find((so) => so.box.max.x >= 22 && so.box.min.x <= 30 && so.box.max.z >= 674 && so.box.min.z <= 688 && off.solids.some((q) => q.id === so.id));
     expect(pick, "a solid in G0's mouth").toBeDefined();
     const mutated = { ...on.level, solids: on.level.solids.filter((so) => so !== pick) };
+    // (a copy of the level keeps the original's structure records — the late structures' own solids are theirs, not the
+    // edit's: `JOURNEY_PARTS` is keyed by the level object)
+    const parts = JOURNEY_PARTS.get(on.level);
+    if (parts) JOURNEY_PARTS.set(mutated, parts);
     const unlisted = outsideDiff(off, mutated, on.removed);
     expect(unlisted.solids.some((l) => l.includes(`#${pick!.id}`)), `#${pick!.id} deleted, not in the record: caught`).toBe(true);
     const listed = outsideDiff(off, mutated, new Set([...on.removed, pick!.id]));
