@@ -254,16 +254,16 @@ function asPostTarget<R>(fn: () => R): R {
 let sceneCompiled = false;
 let sceneCompileTimedOut = false; // the driver never settled the early compile: the warm-up's own compile is then not awaited
 /** `p`, or undefined after `ms` (whichever first): a compile that never settles must never hold the boot */
-const capped = <T,>(p: Promise<T>, ms: number, onTimeout?: () => void): Promise<T | undefined> =>
-  Promise.race([
-    p,
-    new Promise<undefined>((r) =>
-      setTimeout(() => {
-        onTimeout?.();
-        r(undefined);
-      }, ms),
-    ),
-  ]);
+const capped = <T,>(p: Promise<T>, ms: number, onTimeout?: () => void): Promise<T | undefined> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((r) => {
+    timer = setTimeout(() => {
+      onTimeout?.(); // only if `p` has not settled first (the timer is cleared when it does)
+      r(undefined);
+    }, ms);
+  });
+  return Promise.race([p, deadline]).finally(() => clearTimeout(timer));
+};
 const sceneCompile: Promise<void> = (() => {
   try {
     const p = typeof stage.renderer.compileAsync === 'function' ? asPostTarget(() => stage.renderer.compileAsync(stage.scene, stage.camera)) : null;
