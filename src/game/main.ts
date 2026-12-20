@@ -19,7 +19,7 @@ import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { atDoor, chapterEnd } from './chapter';
-import { BOOT, type BootStep } from './bootProgress';
+import { BOOT, fillTarget, type BootStep } from './bootProgress';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
@@ -269,8 +269,11 @@ function bootStage(text: string, step?: BootStep): Promise<void> {
 function bootFill(to: number, ms: number): void {
   const f = document.getElementById('boot-fill');
   if (!f) return;
+  const next = fillTarget(Number(f.dataset.to), to); // forward only (game.html's first creep may land after a step)
+  if (next === null) return;
+  f.dataset.to = String(next);
   f.style.transitionDuration = `${ms}ms`;
-  f.style.transform = `scaleX(${to})`;
+  f.style.transform = `scaleX(${next})`;
 }
 function hideBootVeil(): void {
   bootFill(1, 250);

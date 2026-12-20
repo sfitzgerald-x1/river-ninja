@@ -23,3 +23,10 @@ export const BOOT = {
   /** The GPU warm-up (shader compiles) before the first frame. */
   warm: { to: 0.96, ms: 1500 },
 } as const satisfies Record<string, BootStep>;
+
+/** The stroke's next share when a step asks for `to` while it already aims at `current` (the element's `data-to`;
+ *  NaN before anything set it): `to` if it moves forward, else null (leave it). The stroke never goes backwards, so a
+ *  late write (game.html's pre-module creep after the module's first step) can't pull it back. */
+export function fillTarget(current: number, to: number): number | null {
+  return Number.isFinite(current) && current >= to ? null : to;
+}
