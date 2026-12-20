@@ -196,6 +196,8 @@ function tryStay(r: Rig, w: Watch, how: Stay, x: number, z: number, inward: numb
 interface Line { name: string; start: string; fort: number; boss: RegExp; x: number; z: number; y?: number; inward: number; inPt: [number, number]; rhythm?: [number, number]; tol?: number }
 const RON = { start: 'at=boss3&skip=2', fort: 3, boss: /Ronin/, inPt: [46, 505] as [number, number] };
 const EMP = { start: 'at=boss2&skip=1', fort: 2, boss: /Empress/, inPt: [-20, 232] as [number, number] };
+/** Her gate's centre x, found from her fort's gate box (the façade moved it: x −30 before rn/world-empress-front, −20 after). */
+const EMP_GX = ((): number => { const f = journeyLevel(1).forts.find((q) => q.id === 2)!; return (f.gate!.min.x + f.gate!.max.x) / 2; })();
 const SHO = { start: 'at=boss4&skip=3', fort: 4, boss: /Shogun/, inPt: [0, 848] as [number, number] };
 // [line, expected on main] — `fails` rows document today's state and flip when the rule lands (their titles carry today's numbers)
 /** [line, expected to fail on the pair, numbers]. On the pair every row passes at N; the titles carry main's measured
@@ -206,9 +208,9 @@ const LINES: [Line, boolean, string][] = [
   [{ ...RON, name: 'Ronin: deep in the west wall-gap nook (centre x 30.1, outside the box: the leash\'s case)', x: 30.1, z: 501.5, inward: Math.PI / 2, tol: 0.3 }, false, 'main: he resets at ~6.5 s (be1f1b5 leash)'],
   [{ ...RON, name: 'Ronin: on the west wall top before the fight (30.3, 55.0, 495; centre outside the box: the leash\'s case)', x: 30.3, z: 495, y: 55.05, inward: Math.PI / 2, tol: 0.3 }, false, 'main: he resets (leash)'],
   [{ ...RON, name: 'Ronin: the 1 s / 3 s lip rhythm at his door (z 489.22 ↔ 489.75)', x: 41, z: 489.75, inward: 0, rhythm: [489.22, 489.75] }, false, 'pair: passes; be1f1b5 alone sealed at 7.8 s'],
-  [{ ...EMP, name: 'Empress: standing still on her door\'s lip (−30, 216.2), over the gate box', x: -30, z: 216.2, inward: 0, tol: 0.08 }, false, 'pair + rn/empress-combined: sealed at 3.7 s (before 78781d83); main: centre outside her courtyard, she never lets go (9.0 s)'],
+  [{ ...EMP, name: 'Empress: standing still on her door\'s lip (gate centre, 216.2), over the gate box', x: EMP_GX, z: 216.2, inward: 0, tol: 0.08 }, false, 'pair + rn/empress-combined: sealed at 3.7 s (before 78781d83); main: centre outside her courtyard, she never lets go (9.0 s)'],
   [{ ...EMP, name: 'Empress: on the OUTER half of her west wall top (−36.93, 33, 230), over the west ward', x: -36.93, z: 230, y: 33.2, inward: Math.PI / 2, tol: 0.1 }, false, 'pair + rn/empress-combined: sealed at 3.1 s (before 78781d83); main: centre outside, she never lets go (8.9 s)'],
-  [{ ...EMP, name: 'Empress: the 1 s / 3 s lip rhythm at her door (z 215.9 ↔ 216.4)', x: -30, z: 216.4, inward: 0, rhythm: [215.9, 216.4] }, false, 'pair: passes'],
+  [{ ...EMP, name: 'Empress: the 1 s / 3 s lip rhythm at her door (z 215.9 ↔ 216.4)', x: EMP_GX, z: 216.4, inward: 0, rhythm: [215.9, 216.4] }, false, 'pair: passes'],
   [{ ...SHO, name: 'Shogun: just inside his door (centre z 836.25 in his courtyard, body over the door box)', x: 0, z: 836.25, inward: 0, tol: 0.08 }, false, 'pair: sealed at 0.9 s; main: the door never shuts'],
   [{ ...SHO, name: 'Shogun: standing in his doorway (centre z 835.5, outside his courtyard: the leash\'s case)', x: 0, z: 835.5, inward: 0, tol: 0.08 }, false, 'HEAD 3: he lets go at 6.5 s'],
   [{ ...SHO, name: 'Shogun: the 1 s / 3 s lip rhythm at his door (z 835.6 ↔ 836.25)', x: 0, z: 836.25, inward: 0, rhythm: [835.6, 836.25] }, false, 'pair: passes; main: the door never shuts'],
@@ -272,7 +274,7 @@ for (const seed of SEEDS) {
     }
     // a clean walk-in and sprint-in never receive a nudge, and the fort seals within N with him inside (passes on main:
     // there is no nudge event there yet)
-    for (const [B, from, to, via] of [[RON, [41, 484], [46, 505], [41, 492]], [EMP, [-30, 210], [-20, 232], [-30, 220]], [SHO, [0, 830], [0, 848], [0, 838]]] as [typeof RON, [number, number], [number, number], [number, number]][]) {
+    for (const [B, from, to, via] of [[RON, [41, 484], [46, 505], [41, 492]], [EMP, [EMP_GX, 210], [-20, 232], [EMP_GX, 220]], [SHO, [0, 830], [0, 848], [0, 838]]] as [typeof RON, [number, number], [number, number], [number, number]][]) {
       for (const sprint of [false, true]) it(`a clean ${sprint ? 'sprint' : 'walk'}-in at fort ${B.fort} is never nudged and seals within N [main: the same]`, { timeout: 120_000 }, () => {
         const r = rig(seed, B.start, B.fort, B.boss); const w = newWatch();
         place(r, from[0], from[1]); engage(r);
