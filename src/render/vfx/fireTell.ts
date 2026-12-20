@@ -12,7 +12,7 @@ import { Batch, Stamp } from './ink';
 const soot = new T.Color('#240f17'), red = new T.Color('#e3310b'), heat = new T.Color('#ffbd42');
 const orange = new T.Color('#ff6721'), steam = new T.Color('#e9e4da'), z = new T.Vector3(0, 0, 1);
 /** "About to burn here": oxblood ink, never orange (orange means it burns). */
-const warnInk = new T.Color('#3a0d0b'), warnRed = new T.Color('#7a1d14');
+const warnInk = new T.Color('#3a0d0b'), warnRed = new T.Color('#7a1d14'), warnFill = new T.Color('#a3241a'), paperHatch = new T.Color('#f2ecdc');
 
 /** Water deeper than this (m) puts the Empress's fire out (`empress.ts`: no fire damage there). */
 const WET_VETO = 0.05;
@@ -400,8 +400,17 @@ export class FireTell {
           // pulsing faster toward the moment it can. No orange, no flames: nothing here burns yet.
           const pulse = 0.72 + 0.28 * Math.sin(time * (7 + 18 * warnK)), lw = 0.2 + 0.1 * warnK, la = (0.8 + 0.2 * warnK) * pulse * this.fade;
           if (band) {
-            // (Deep red, not ink: it must stand off a grey stone floor at a distance — still never the fire's orange.)
-            this.bandStamp(stamps, span, Math.min(hb + 0.04, room - roomSag), hb + 0.04, warnRed, (0.7 + 0.25 * warnK) * this.fade, 0);
+            // The band's whole width, so a player standing on it sees he is ON it: a crimson fill (it must stand off a grey
+            // stone floor at a distance — still never the fire's orange), pale hatch strokes across it edge to edge, and
+            // both edges in gold.
+            const outerW = Math.min(hb + 0.04, room - roomSag);
+            this.bandStamp(stamps, span, outerW, hb + 0.04, warnFill, (0.75 + 0.2 * warnK) * this.fade, 0);
+            if (outerW > -hb) {
+              const across = outerW + hb;
+              this.p.copy(this.base).addScaledVector(this.out, (outerW - hb) / 2); this.p.y = this.base.y + 0.006;
+              this.m.makeBasis(this.across, this.along, this.normal).scale(this.scale.set(across, 0.07, 1)).setPosition(this.p);
+              this.add(stamps, paperHatch, (0.45 + 0.25 * warnK) * this.fade, Stamp.Stroke, Math.hypot(across, 0.07) / 2);
+            }
             const outer = Math.min(hb, room - roomSag) - lw / 2;
             if (outer > 0) this.lineAt(stamps, span, outer, lw, heat, la);
             this.lineAt(stamps, span, -(hb - lw / 2), lw, heat, la);
