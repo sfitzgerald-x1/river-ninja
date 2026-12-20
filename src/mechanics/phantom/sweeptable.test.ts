@@ -11,7 +11,7 @@ import { H, landingFor, leapClear, leapPoint, R } from './appear';
 import { PHANTOM } from '../shared/tuning';
 import { at, flatLevel, setup, solid, spawn } from './testkit';
 type B = any;
-type Box = { min: Vec3; max: Vec3 };
+type Box = { min: Vec3; max: Vec3; cyl?: boolean };
 
 const rad = (d: number) => (d * Math.PI) / 180;
 const plane = (deg: number) => (x: number, z: number) => (x * 0.6 + z * 0.8) * Math.tan(rad(deg));
@@ -30,8 +30,17 @@ function pathPoints(from: Vec3, to: Vec3): Vec3[] {
   return pts;
 }
 const bodyAt = (p: Vec3): Box => ({ min: { x: p.x - R, y: p.y + 0.03, z: p.z - R }, max: { x: p.x + R, y: p.y + 0.03 + (H - 0.05), z: p.z + R } });
-const over = (a: Box, b: Box) =>
+const overBox = (a: Box, b: Box) =>
   a.min.x < b.max.x - 1e-6 && a.max.x > b.min.x + 1e-6 && a.min.y < b.max.y - 1e-6 && a.max.y > b.min.y + 1e-6 && a.min.z < b.max.z - 1e-6 && a.max.z > b.min.z + 1e-6;
+/** the body box `a` against solid `b`: a box by its box; a vertical cylinder (inscribed in b's x / z footprint) by the
+ *  nearest point of the body's x / z square to its axis (the checker's own geometry, not physics'), plus the y range */
+const over = (a: Box, b: Box) => {
+  if (!overBox(a, b)) return false;
+  if (!b.cyl) return true;
+  const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2, r = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+  const nx = Math.max(a.min.x, Math.min(cx, a.max.x)), nz = Math.max(a.min.z, Math.min(cz, a.max.z));
+  return Math.hypot(nx - cx, nz - cz) < r - 1e-6;
+};
 function bruteOverlap(from: Vec3, to: Vec3, boxes: Box[]): number {
   const pts = pathPoints(from, to);
   let first = -1, travelled = 0;
@@ -65,12 +74,15 @@ function realLeap(w: B, from: Vec3, to: Vec3): { stopped: boolean; endXZ: number
   Object.assign(ph, { seq: 'leap', seqT: 0, leapFrom: { ...from }, leapTo: { ...to }, leapStopped: false, react: 'none', presence: 1 });
   ph.pos = { ...from };
   ph.vel = { x: 0, y: 0, z: 0 };
-  const boxes: Box[] = w.sim.physics.dynamicSolids().map((s: Solid) => s.box);
+  const boxes: Box[] = w.sim.physics.dynamicSolids().map((s: Solid) => ({ ...s.box, cyl: s.shape === 'cylinder' }));
   let touched = false, ticks = 0;
   while (ph.seq === 'leap' && ticks++ < 60) {
     const was = { ...ph.pos };
     w.step();
-    if (movedThrough(was, ph.pos, boxes)) touched = true; // (every millimetre of its real motion, not only tick ends)
+    // (every millimetre of its real motion, not only tick ends; on the landing tick that motion is two straight pieces:
+    //  the leap's last sub-steps to its end, then physics standing the body on its support — not one line between them)
+    const landed = ph.seq !== 'leap' && !ph.leapStopped;
+    if (landed ? movedThrough(was, to, boxes) || movedThrough(to, ph.pos, boxes) : movedThrough(was, ph.pos, boxes)) touched = true;
   }
   const stopped = ph.leapStopped as boolean;
   for (let i = 0; i < 6; i++) w.step(); // (6 ticks into its recovery: physics has resolved the landed body)
@@ -98,14 +110,16 @@ describe('the continuous sweep: one table', () => {
       const from = { x: fx, y: h(fx, fz) + 0.001, z: fz };
       const tx = fx + Math.sin(ang) * len, tz = fz + Math.cos(ang) * len;
       const to = { x: tx, y: h(tx, tz) + 0.001, z: tz };
-      // 1–2 small solids on or near the path
+      // 1–2 small solids on or near the path (boxes and vertical cylinders)
       const startBody = bodyAt(from);
       const solids: Solid[] = [];
-      const kinds = ['plate', 'post', 'corner'] as const;
+      const kinds = ['plate', 'post', 'corner', 'trunk', 'stump'] as const;
       const nSol = 1 + Math.floor(rng.next() * 2);
       for (let k = 0, tries = 0; k < nSol && tries < 40; tries++) {
-        const p = leapPoint(from, to, rng.range(0.05, 0.95));
-        const kind = kinds[Math.floor(rng.next() * 3)];
+        const kind = kinds[Math.floor(rng.next() * kinds.length)];
+        // (a third of the cylinders at the take-off, where the start-pose exception lives)
+        const nearStart = (kind === 'trunk' || kind === 'stump') && rng.next() < 1 / 3;
+        const p = leapPoint(from, to, nearStart ? rng.range(0, 0.06) : rng.range(0.05, 0.95));
         let b: Box;
         const yIn = rng.range(p.y + 0.03, p.y + H - 0.02); // a height within the body there
         if (kind === 'plate') {
@@ -118,6 +132,22 @@ describe('the continuous sweep: one table', () => {
           const cx = p.x + rng.range(-(R + 0.6), R + 0.6), cz = p.z + rng.range(-(R + 0.6), R + 0.6), hh = rng.range(0.3, 2.5);
           const y0 = rng.range(p.y - 0.5, yIn);
           b = { min: { x: cx - 0.025, y: y0, z: cz - 0.025 }, max: { x: cx + 0.025, y: y0 + hh, z: cz + 0.025 } };
+        } else if (kind === 'trunk' || kind === 'stump') {
+          // a vertical CYLINDER (a trunk through the body's height, or a low stump whose top is within it) beside the path
+          // line, grazing the body's swept band by 1–10 cm or missing it by as much: its centre at the band's edge + r − g
+          const ux = (to.x - from.x) / len, uz = (to.z - from.z) / len, side = rng.next() < 0.5 ? -1 : 1;
+          const nx = uz * side, nz = -ux * side, r = rng.range(0.08, 0.45);
+          const g = rng.range(0.01, 0.1) * (rng.next() < 0.5 ? 1 : -1), off = R * (Math.abs(nx) + Math.abs(nz)) + r - g;
+          let cx = p.x + nx * off, cz = p.z + nz * off;
+          if (nearStart && rng.next() < 0.5) {
+            // AT THE TAKE-OFF CORNER: its box overlaps the start body's box, its circle does not (centre (R + k·r) off in x
+            // and z, k ∈ (1/√2, 1)) — the start-pose exception must not skip it
+            const k = rng.range(0.72, 0.98), csx = rng.next() < 0.5 ? -1 : 1, csz = rng.next() < 0.5 ? -1 : 1;
+            cx = from.x + csx * (R + k * r);
+            cz = from.z + csz * (R + k * r);
+          }
+          const y0 = kind === 'trunk' ? p.y - 1 : p.y - 0.5, y1 = kind === 'trunk' ? p.y + 3 : yIn;
+          b = { min: { x: cx - r, y: y0, z: cz - r }, max: { x: cx + r, y: y1, z: cz + r }, cyl: true };
         } else {
           // a box beside the path line whose nearest corner grazes the body's swept band by 1–10 cm (or misses it by as
           // much, half the time): n is the path's sideways direction; the band's half-width along n is R(|n.x| + |n.z|)
@@ -128,12 +158,15 @@ describe('the continuous sweep: one table', () => {
           const x0 = Math.min(kx, kx + sx * sxz), x1 = Math.max(kx, kx + sx * sxz), z0 = Math.min(kz, kz + sz * sxz), z1 = Math.max(kz, kz + sz * sxz);
           b = { min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y0 + rng.range(0.3, 1.5), z: z1 } };
         }
-        if (over(b, startBody) || over(b, bodyAt(w.player.pos))) continue; // (never inside the start pose or the player)
-        solids.push(solid(box3(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z)));
+        // (never truly inside the start pose — by its SHAPE: a cylinder whose box touches it but whose circle does not is
+        //  kept — or the player)
+        if (over(startBody, b) || over(bodyAt(w.player.pos), b)) continue;
+        const sd = solid(box3(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z));
+        solids.push(b.cyl ? { ...sd, shape: 'cylinder' } : sd);
         k++;
       }
       w.sim.physics.setDynamicSolids(solids);
-      const boxes = solids.map((s) => s.box as Box);
+      const boxes = solids.map((s) => ({ ...(s.box as Box), cyl: s.shape === 'cylinder' }));
       const ok = leapClear(ctx, from, to, [w.phantoms[0], w.player]);
       const firstOverlap = bruteOverlap(from, to, boxes);
       const row = (rows[`${deg}°`] ??= { cases: 0, admitted: 0, refused: 0, refusedOverlap: 0, overlapAdmitted: 0, realOff: 0, realStopped: 0, realTouched: 0 });
@@ -211,5 +244,118 @@ describe('Sol’s kerb (r3) through the same harness', () => {
       expect(r.stopped).toBe(false);
       expect(r.endXZ, 'its recovery position (x / z) against the plan, 6 ticks in').toBeLessThanOrEqual(0.05);
     }
+  });
+});
+
+describe('Sol r4: cylinders', () => {
+  const run = (cyl: Solid, to: Vec3) => {
+    const w = setup([spawn(901, at(0, 0, 0), 0, 'phantom', { groupId: 9 })], at(25, 0.01, 25), flatLevel([cyl])) as B;
+    w.run(0.1);
+    const from = { x: 0, y: 0.001, z: 0 };
+    const box: Box = { ...(cyl.box as Box), cyl: true };
+    const graze = bruteOverlap(from, to, [box]);
+    const ok = leapClear(w.ctx(), from, to, [w.phantoms[0], w.player]);
+    const ph = w.phantoms[0] as B;
+    Object.assign(ph, { seq: 'leap', seqT: 0, leapFrom: { ...from }, leapTo: { ...to }, leapStopped: false, react: 'none', presence: 1 });
+    ph.pos = { ...from };
+    let touched = false;
+    for (let i = 0; i < 30 && ph.seq === 'leap'; i++) { const was = { ...ph.pos }; w.step(); if (movedThrough(was, ph.pos, [box])) touched = true; }
+    return { graze, ok, touched };
+  };
+  it('Sol’s trunk: the first sub-step’s ends clear the cylinder, its middle grazes it by 12.6 mm — refused, and the real leap never enters it', () => {
+    const r = run({ ...solid(box3(0.31, -1, 0.31, 0.59, 3, 0.59)), shape: 'cylinder' }, { x: -1.62, y: 0.001, z: 4.68 });
+    expect(r.graze, 'the independent checker sees the graze').toBeGreaterThanOrEqual(0);
+    expect(r.ok).toBe(false);
+    expect(r.touched).toBe(false);
+  });
+  it('a low cylinder (top 0.4 m) on the same line: refused, and the real leap never enters it', () => {
+    const r = run({ ...solid(box3(0.31, -1, 0.31, 0.59, 0.4, 0.59)), shape: 'cylinder' }, { x: -1.62, y: 0.001, z: 4.68 });
+    expect(r.graze).toBeGreaterThanOrEqual(0);
+    expect(r.ok).toBe(false);
+    expect(r.touched).toBe(false);
+  });
+  it('control: the same trunk 5 cm further off the line is admitted, and the real leap never enters it', () => {
+    const r = run({ ...solid(box3(0.36, -1, 0.36, 0.64, 3, 0.64)), shape: 'cylinder' }, { x: -1.62, y: 0.001, z: 4.68 });
+    expect(r.graze, 'no graze').toBe(-1);
+    expect(r.ok).toBe(true);
+    expect(r.touched).toBe(false);
+  });
+});
+
+describe('a solid or body arriving under the landing AFTER launch (the boss reviewer’s read of f5dfb496)', () => {
+  // the full body (feet + 1 mm to the head, full radius) against a box solid
+  const fullAt = (p: Vec3): Box => ({ min: { x: p.x - R, y: p.y + 0.001, z: p.z - R }, max: { x: p.x + R, y: p.y + 0.001 + H, z: p.z + R } });
+  const run = (deg: number, arrive: ((w: B, land: Vec3) => Box | null) | null) => {
+    const h = deg ? (x: number) => x * Math.tan(rad(deg)) : () => 0;
+    const level = flatLevel([], [], (x: number) => h(x));
+    const w = setup([spawn(901, at(0, h(0) + 0.001, 5), Math.PI, 'phantom', { groupId: 9 }), spawn(902, at(12, h(12), 12), 0, 'phantom', { groupId: 8 })], at(0, h(0) + 0.001, 0), level) as B;
+    w.run(0.1);
+    const ph = w.phantoms.find((q: B) => q.id === 901) as B;
+    const ctx = w.ctx();
+    const from = { x: 0, y: h(0) + 0.001, z: 5 };
+    const land = landingFor(ctx, from, { ...w.player.pos });
+    expect(leapClear(ctx, from, land, [ph, w.player]), 'the plan is admitted at launch').toBe(true);
+    const hp0 = w.player.health.hp;
+    let swings = 0, cancels = 0;
+    w.sim.events.on('swipe', (e: B) => { if (e.ownerId === 901) swings++; });
+    w.sim.events.on('teleportCancelled', (e: B) => { if (e.actorId === 901 && e.reason === 'landing-blocked') cancels++; });
+    Object.assign(ph, { seq: 'leap', seqT: 0, leapFrom: { ...from }, leapTo: { ...land }, leapStopped: false, react: 'none', presence: 1, yaw: Math.PI, wantYaw: Math.PI });
+    ph.pos = { ...from };
+    let obstacle: Box | null = null, overlapTicks = 0, ticks = 0;
+    while (ph.seq === 'leap' && ticks < 60) {
+      ticks++;
+      if (ticks === 10 && arrive) obstacle = arrive(w, land);
+      w.step();
+      if (obstacle && overBox(fullAt(ph.pos), obstacle)) overlapTicks++;
+    }
+    const ended = { ...ph.pos };
+    for (let i = 0; i < 6; i++) {
+      w.player.pos.x = 0; // (the target stands still)
+      w.step();
+      if (obstacle && overBox(fullAt(ph.pos), obstacle)) overlapTicks++;
+    }
+    return { overlapTicks, damage: hp0 - w.player.health.hp, shove: Math.hypot(ph.pos.x - ended.x, ph.pos.z - ended.z), swings, cancels, endXZ: Math.hypot(ended.x - land.x, ended.z - land.z) };
+  };
+  for (const deg of [0, 12]) {
+    it(`${deg}°: a 2.5 cm kerb inserted under the landing’s corner on leap tick 10: no overlap at any tick, no strike, no damage, no sideways shove in recovery`, () => {
+      const r = run(deg, (w, land) => {
+        const g = (x: number) => (deg ? x * Math.tan(rad(deg)) : 0);
+        const top = g(land.x - 0.04) + 0.025; // (the downhill corner: its top over the ground there, under the landing’s full box, above the flight box’s 3 cm)
+        const kb = solid(box3(land.x - 0.5, top - 0.4, land.z - 0.21, land.x - 0.04, top, land.z + 0.21));
+        w.sim.physics.setDynamicSolids([kb]);
+        return kb.box as Box;
+      });
+      expect(r.overlapTicks, 'ticks with the body overlapping the kerb').toBe(0);
+      expect(r.swings, 'strikes made').toBe(0);
+      expect(r.cancels, 'its warning settled as cancelled').toBe(1);
+      expect(r.damage, 'damage').toBe(0);
+      expect(r.shove, 'sideways shove in recovery').toBeLessThanOrEqual(0.05);
+    });
+  }
+  it('a ward rising over the landing during the leap (tick 10): the body never overlaps it, no damage', () => {
+    const r = run(0, (w, land) => {
+      const ward = solid(box3(land.x - 1, -0.5, land.z - 0.3, land.x + 1, 3, land.z + 0.3));
+      w.sim.physics.setDynamicSolids([ward]);
+      return ward.box as Box;
+    });
+    expect(r.overlapTicks).toBe(0);
+    expect(r.damage).toBe(0);
+    expect(r.shove).toBeLessThanOrEqual(0.05);
+  });
+  it('a second body arriving on the landing (tick 10): the body never overlaps it', () => {
+    const r = run(0, (w, land) => {
+      const other = w.phantoms.find((q: B) => q.id === 902) as B;
+      other.pos = { ...land };
+      other.vel = { x: 0, y: 0, z: 0 };
+      return null;
+    });
+    // (judged against the second body where it stands, by the full boxes)
+    expect(r.overlapTicks).toBe(0);
+  });
+  it('unchanged: nothing appears — the leap ends on its plan and its strike lands (1 pip)', () => {
+    const r = run(0, null);
+    expect(r.endXZ).toBeLessThanOrEqual(0.05);
+    expect(r.swings).toBe(1);
+    expect(r.damage).toBe(1);
   });
 });
