@@ -204,25 +204,58 @@ it.each(['dead','absent','vanished','distant'])('forgets the side immediately wh
   expect(stem.transform.elements[4]).toBeLessThan(-.15);
 });
 
+it('keeps a snow-loaded tip visible when the dry crown misses the frustum',()=>{
+  // Two canes in one stand. Start with both near, then move the first
+  // out of near range so the snowy second cane compacts into slot zero.
+  const level=makeTestLevel();
+  level.solids=[]; level.zones=[]; level.paths=[];
+  level.backdrop.snow={line:47,full:61};
+  level.decor=[1,57].map((p,i)=>({id:i,kind:'bamboo',pos:{x:p,y:67,z:p},
+    yaw:0,scale:1,seed:0,tag:'cane',leg:i===0?1:4}));
+  const grove=new Grove(level);
+  grove.update(new T.Vector3(29,67,29));
+  const mesh=grove.meshes.find(m=>m.name.endsWith('-near') && m.geometry.hasAttribute('loadedTip'))!;
+  expect(mesh.count).toBe(2);
+  const matrix=new T.Matrix4();
+  mesh.getMatrixAt(1,matrix);
+  const dry=mesh.geometry.boundingSphere!.clone();
+  dry.radius=mesh.geometry.userData.dryRadius;
+  dry.applyMatrix4(matrix);
+
+  // Aim along the most exposed tip's radius. Put the far clip plane
+  // halfway from that tip to the dry sphere, without a world-space pose.
+  const tips=mesh.geometry.attributes.loadedTip, p=new T.Vector3(), tip=new T.Vector3();
+  let gap=-Infinity;
+  for(let i=0;i<tips.count;i++) {
+    p.fromBufferAttribute(tips,i).applyMatrix4(matrix);
+    const distance=dry.distanceToPoint(p);
+    if(distance>gap) { gap=distance; tip.copy(p); }
+  }
+  expect(gap).toBeGreaterThan(0);
+  const camera=new T.PerspectiveCamera(60,16/9,.1,30+gap/2);
+  camera.position.copy(tip).addScaledVector(tip.clone().sub(dry.center).normalize(),30);
+  camera.lookAt(dry.center);
+  grove.update(camera);
+  expect(mesh.count).toBe(1);
+  expect(mesh.instanceColor!.getZ(0)).toBe(1);
+  const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  expect(frustum.containsPoint(tip)).toBe(true);
+  expect(frustum.intersectsSphere(dry)).toBe(false);
+  expect(frustum.intersectsObject(mesh)).toBe(true);
+  for(const m of grove.meshes) {m.dispose();m.geometry.dispose();(m.material as T.Material).dispose();}
+});
+
 it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on seed %i', seed=>{
   const grove=new Grove(buildJourney(seed));
   expect(grove.fade.horizon).toBe(285);
   const crowns=grove.meshes.filter(m=>m.geometry.hasAttribute('loadedTip'));
-  const camera=new T.PerspectiveCamera(60,16/9,.1,4000);
-  // At 63 m near reach, frame the last cane's loaded tip just inside the
-  // upper edge. Its dry bounding sphere misses the frustum entirely.
-  camera.position.set(-48,66.7955,655);
-  camera.up.set(-.30283,.91520,-.26590);
-  camera.lookAt(-47.18466,66.37343,654.60366);
-  grove.update(camera);
-  const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
-  const point=new T.Vector3(),matrix=new T.Matrix4(),eye=camera.position.clone();
+  const point=new T.Vector3(),matrix=new T.Matrix4(),eye=new T.Vector3();
   const checked=new Set<string>();
-  let excess=-Infinity,visibleTips=0;
-  function inspect(edge=false) {
+  let excess=-Infinity;
+  for(let z=520;z<=880;z+=40) for(let x=-60;x<=60;x+=40) {
+    grove.update(eye.set(x,68,z));
     for(const mesh of crowns) {
       const tips=mesh.geometry.attributes.loadedTip;
-      const atEdge=edge && mesh.count===1 && mesh.name.endsWith('-near');
       for(let i=0;i<mesh.count;i++) {
         if(!mesh.instanceColor!.getZ(i)) continue;
         mesh.getMatrixAt(i,matrix);
@@ -230,23 +263,10 @@ it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on se
         checked.add(`${mesh.name}:${e[12]}:${e[13]}:${e[14]}`);
         for(let j=0;j<tips.count;j++) {
           point.fromBufferAttribute(tips,j).applyMatrix4(matrix);
-          if(atEdge && frustum.containsPoint(point)) {
-            visibleTips++;
-            const dry=mesh.geometry.boundingSphere!.clone();
-            dry.radius=mesh.geometry.userData.dryRadius;
-            expect(frustum.intersectsSphere(dry.applyMatrix4(matrix))).toBe(false);
-            expect(frustum.intersectsObject(mesh)).toBe(true);
-          }
           excess=Math.max(excess,mesh.boundingSphere!.distanceToPoint(point));
         }
       }
     }
-  }
-  inspect(true);
-  expect(visibleTips).toBeGreaterThan(0);
-  for(let z=520;z<=880;z+=40) for(let x=-60;x<=60;x+=40) {
-    grove.update(eye.set(x,68,z));
-    inspect();
   }
   // Every snowy placement must have been packed and tested in both LODs.
   expect(checked.size).toBeGreaterThan(0);
