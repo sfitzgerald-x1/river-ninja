@@ -468,6 +468,18 @@ describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
     expect(p.unstuckReturns, 'once').toBe(1);
     expect(Math.hypot(to.x + 34.49, to.z + 77.8), 'moved ≥ 1.0 m').toBeGreaterThanOrEqual(1.0);
   });
+  it('the mirrored script at the WEST post #436 on main (from the west cut, facing +X): returned once by 8.1 s of mashing', () => {
+    const sim = new Sim(buildJourney(1));
+    const p = createPlayer({ spawn: { x: -44.2, y: 20, z: -78.4 }, yaw: Math.PI / 2 }) as P;
+    sim.add(p);
+    p.respawn({ x: -44.2, y: sim.physics.terrain.height(-44.2, -78.4) + 0.6, z: -78.4 }, sim.context(emptyInput(), FIXED_DT));
+    for (let k = 0; k < 3; k++) sim.step(emptyInput(), FIXED_DT);
+    const f = loopScript(Math.PI / 2); let back = -1;
+    for (let k = 0; k < 660; k++) { sim.step(inp(f(k)), FIXED_DT); if (p.unstuckReturns > 0 && back < 0) back = (k + 1) * FIXED_DT; }
+    expect(back, 'returned').toBeGreaterThan(0);
+    expect(back - 1.0).toBeLessThanOrEqual(8.1 + 1e-6);
+    expect(p.unstuckReturns).toBe(1);
+  });
   // LEGITIMATE, 12 s each: 0 returns
   it('legitimate: a kick-pair ascent between two 14 m faces 3 m apart (W and jump, turning at each face)', () => {
     const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([S(1, -2.5, 0, -10, -1.5, 14, 10), S(2, 1.5, 0, -10, 2.5, 14, 10)]), settle: 4 });
@@ -489,10 +501,27 @@ describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
     }
     expect((r.p as P).unstuckReturns).toBe(0);
   });
-  it('BY DESIGN of the off-ground form: W held into ANY plain wall with jump mashed for 8 s loops the same way (wallSlide → ground → air) and IS returned', () => {
+  it('W held into a PLAIN wall with jump mashed 12 s (the same wallSlide → ground → air loop): NOT returned — he can walk away (7 of 8 headings open)', () => {
     const r = rig({ x: 0, y: 8, z: 0.6 }, { level: lv([S(1, -10, 0, 1, 10, 9, 2)]), settle: 0 });
     for (let k = 0; k < 720; k++) r.step({ yaw: 0, move: { x: 0, y: 1 }, down: ['jump'] as Action[], pressed: (r.p.motor.mode === 'ground' && k % 20 === 0 ? ['jump'] : []) as Action[] });
-    expect((r.p as P).unstuckReturns).toBeGreaterThan(0);
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('the same into a 90° INSIDE CORNER of two 9 m walls, 12 s: NOT returned (5 of 8 headings open)', () => {
+    const r = rig({ x: 0, y: 8, z: 0.6 }, { level: lv([S(1, -10, 0, 1, 10, 9, 2), S(2, 0.95, 0, -10, 2, 9, 2)]), settle: 0 });
+    for (let k = 0; k < 720; k++) r.step({ yaw: Math.PI / 4, move: { x: 0, y: 1 }, down: ['jump'] as Action[], pressed: (r.p.motor.mode === 'ground' && k % 20 === 0 ? ['jump'] : []) as Action[] });
+    expect((r.p as P).unstuckReturns).toBe(0);
+  });
+  it('the enclosure probe: a plain wall 7 of 8 open, a 90° corner 5, the V at #438 and at #436 on main 3, a closed 0.72 m pocket 0', () => {
+    const open = (L: Level, x: number, z: number) => {
+      const sim = new Sim(L); const p = createPlayer({ spawn: { x, y: 0, z }, yaw: 0 }); sim.add(p);
+      return (p as unknown as { openHeadings(ctx: unknown, s: { x: number; y: number; z: number }): number }).openHeadings(sim.context(emptyInput(), FIXED_DT), { x, y: sim.physics.groundHeight(x, z, 60).y, z });
+    };
+    const flatL = (solids: Solid[]) => { const r = rig({ x: 0, y: 0, z: -20 }, { level: lv(solids) }); return r.sim.level; };
+    expect(open(flatL([S(1, -10, 0, 0.36, 10, 6, 1.36)]), 0, 0)).toBe(7);
+    expect(open(flatL([S(1, -10, 0, 0.36, 10, 6, 1.36), S(2, 0.36, 0, -10, 1.36, 6, 1.36)]), 0, 0)).toBe(5);
+    expect(open(flatL([S(1, -1.36, 0, -3, -0.36, 12, 1.5), S(2, 0.36, 0, -3, 1.36, 12, 1.5), S(3, -1.36, 0, 0.5, 1.36, 12, 1.5), S(4, -0.36, 0, -1.6, 0.36, 12, -0.4)]), 0, 0.1)).toBe(0);
+    expect(open(buildJourney(1), -34.49, -78.65)).toBeLessThan(4);
+    expect(open(buildJourney(1), -41.51, -78.44)).toBeLessThan(4);
   });
   it('legitimate: repeated wall kicks up a 3.5 m chimney that ends in a mantle', () => {
     const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([S(1, -1.6, 0, -1.5, -0.6, 3.5, 1.5), S(2, 0.6, 0, -1.5, 1.6, 3.5, 1.5), S(3, -0.6, 0, 1.0, 0.6, 3.5, 1.5)]), settle: 4 });

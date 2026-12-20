@@ -2,7 +2,7 @@
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
 import type { AbilityId, Awareness, CharacterView, Checkpoint, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
-import { BODY_SIZE, moveDirWorld } from '../../core/contract';
+import { BODY_SIZE, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
@@ -53,6 +53,11 @@ const UNSTUCK_CONF_S = 8.0, UNSTUCK_CONF_PUSH_S = 0.3, UNSTUCK_CONF_PRESSES = 3,
  *  UNSTUCK_AIR_HELD of the window, ≥ UNSTUCK_AIR_PRESSES escape presses, on walkable ground under UNSTUCK_AIR_GROUND of it,
  *  never swimming, the same plan disc. */
 const UNSTUCK_AIR_HELD = 0.5, UNSTUCK_AIR_PRESSES = 5, UNSTUCK_AIR_GROUND = 0.2;
+/** …and ENCLOSED (the Lead, 21f67d0b): from a grounded pose inside the disc, a 1.2 m walk in each of 8 headings with the
+ *  physics' own collision (step-up, slope limit, body clearance); a heading is OPEN when the walk ends ≥ 1.0 m away on
+ *  walkable ground. The off-the-ground form returns only when fewer than UNSTUCK_OPEN_MAX are open (a plain wall leaves
+ *  most open: a man jumping at a wall he hopes to climb is not returned). */
+const UNSTUCK_WALK = 1.2, UNSTUCK_WALK_OPEN = 1.0, UNSTUCK_OPEN_MAX = 4;
 /** The net's return TRAIL (the Lead, 8789395e): a safe pose every UNSTUCK_TRAIL_STEP (m) of grounded travel, the last
  *  UNSTUCK_TRAIL_N kept; a return goes at least UNSTUCK_RETURN_MIN (m, plan) from where he is stuck, or not at all. */
 const UNSTUCK_TRAIL_STEP = 0.75, UNSTUCK_TRAIL_N = 12, UNSTUCK_RETURN_MIN = 1.0;
@@ -822,7 +827,7 @@ export class Player implements PlayerActor {
     const d = this.directive;
     this.updateTrail(ctx);
     if (this.tryingAndHeld(ctx, mode)) return this.unstuckReturn(ctx, 'trying to leave, nothing moves him', UNSTUCK_TRY_S);
-    if (this.confined()) return this.unstuckReturn(ctx, 'confined (bouncing in place / off the ground)', UNSTUCK_CONF_S);
+    if (this.confined(ctx)) return this.unstuckReturn(ctx, 'confined (bouncing in place / off the ground, enclosed)', UNSTUCK_CONF_S);
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish ||
       mode === 'mantle' || mode === 'ledgeHang' || mode === 'climb' || mode === 'wallRun' || mode === 'swim' ||
       mode === 'dodge' || mode === 'airDash' || mode === 'hurt' || mode === 'dead' ||
@@ -894,7 +899,7 @@ export class Player implements PlayerActor {
    * hopping on a pillar top or wiggling in a doorway is not confined: a push carries him out of the disc. Same exemptions
    * as the mode-independent test (its samples; an exempt step clears both windows).
    */
-  private confined(): boolean {
+  private confined(ctx: SimContext): boolean {
     const C = this.confWin;
     if (!C.length) return false;
     let span = 0;
@@ -917,7 +922,37 @@ export class Player implements PlayerActor {
     // ≥ 5 escape presses, on walkable ground < 20 %, never swimming (the stair-foot loop: wallSlide → air → wallSlide)
     const fourWay = presses >= UNSTUCK_CONF_PRESSES && qt.every((t) => t >= UNSTUCK_CONF_PUSH_S - 1e-9);
     const offGround = !swim && held >= UNSTUCK_AIR_HELD * span - 1e-9 && presses >= UNSTUCK_AIR_PRESSES && ground < UNSTUCK_AIR_GROUND * span;
-    return fourWay || offGround;
+    if (fourWay) return true;
+    // the off-the-ground form only where he CANNOT WALK AWAY (probed only now, when everything else already holds)
+    if (!offGround) return false;
+    let start: Vec3 | null = null;
+    for (let i = C.length - 1; i >= 0 && !start; i--) if (C[i].g) start = { x: C[i].x, y: C[i].y, z: C[i].z };
+    if (!start) { const p = this.body.pos; start = { x: p.x, y: ctx.physics.groundHeight(p.x, p.z, p.y + 0.1).y, z: p.z }; }
+    return this.openHeadings(ctx, start) < UNSTUCK_OPEN_MAX;
+  }
+
+  /** ENCLOSURE PROBE: of 8 headings, how many 1.2 m walks from `start` (physics' moveAndCollide: step-up, snap-down, the
+   *  slope limit, body clearance) end ≥ 1.0 m away on walkable ground. */
+  openHeadings(ctx: SimContext, start: Vec3): number {
+    const ph = ctx.physics, r = BODY_SIZE.player.radius, h = BODY_SIZE.player.height, dt = 1 / 60, speed = 3;
+    const walkY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+    let open = 0;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
+      const b = { pos: { ...start, y: start.y + 0.001 }, vel: { x: 0, y: 0, z: 0 }, radius: r, height: h };
+      let grounded = true, ok = false, ny = 1;
+      for (let k = 0; k < Math.ceil(UNSTUCK_WALK / speed / dt) + 30; k++) {
+        b.vel.x = dx * speed; b.vel.z = dz * speed; b.vel.y = grounded ? -1 : b.vel.y - MOVE.gravity * dt;
+        const c = ph.moveAndCollide(b, dt, { wasGrounded: grounded });
+        grounded = c.grounded; ny = c.groundNormal.y;
+        const d = Math.hypot(b.pos.x - start.x, b.pos.z - start.z);
+        if (d >= UNSTUCK_WALK - 1e-9) break;
+      }
+      const d = Math.hypot(b.pos.x - start.x, b.pos.z - start.z);
+      ok = d >= UNSTUCK_WALK_OPEN - 1e-9 && grounded && ny >= walkY - 1e-6;
+      if (ok) open++;
+    }
+    return open;
   }
 
   /** The net's return (all three tests): the deep-water return's path, no damage; false when no valid pose exists. */
