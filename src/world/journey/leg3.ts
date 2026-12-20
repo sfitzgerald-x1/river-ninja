@@ -302,7 +302,9 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
       const sides: { x0: number; x1: number; lip: number; y: number; dir: 1 | -1; key: string; post: number }[] = [
         { x0: lo + 0.1, x1: eRun - 1.4, lip: Gz.entryDeck.z1, y: Gz.entryDeck.y, dir: 1, key: 'entry', post: 1.15 },
         // (the far deck is within 30 m of the Ronin's court: its posts are snapped stumps ≤ 0.6 m — no perch)
-        { x0: lo + 0.6, x1: hi - 1.3, lip: Gz.farDeck.z0, y: Gz.farDeck.y, dir: -1, key: 'far', post: 0.55 },
+        // (its west edge 1.4 m off the west run line, not 0.6: a 0.6 m gap to the run-rock's face held a body in mid-air at
+        // (12.65, 50.16, 471.35) — the lead's crease; at 1.4 m a body falls clean through. The world coder, with my say-so.)
+        { x0: lo + 1.4, x1: hi - 1.3, lip: Gz.farDeck.z0, y: Gz.farDeck.y, dir: -1, key: 'far', post: 0.55 },
       ];
       for (const b of sides) {
         const top = b.y + 0.03;
