@@ -202,8 +202,10 @@ canvas#overlay {
   gap: 0.45em;
   font: italic 400 14px/1 "Iowan Old Style", Georgia, serif;
   letter-spacing: 0.04em;
-  color: rgba(21, 18, 15, 0.62);
-  text-shadow: 0 0 6px rgba(244, 239, 227, 0.9), 0 0 2px rgba(244, 239, 227, 0.9);
+  padding: 0.3em 0.75em 0.3em 0.3em;
+  color: rgba(21, 18, 15, 0.82);
+  background: rgba(244, 239, 227, 0.62); /* a faint paper slip, like the HUD's lesson strips, so it reads on dark rock */
+  border-radius: 3px 8px 4px 9px;
   pointer-events: none;
   user-select: none;
 }
@@ -245,5 +247,20 @@ canvas#overlay {
 .rn-moregames:hover .rn-moregames-arrow { transform: translateX(-2px); }
 .rn-moregames:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
 .rn-moregames[hidden] { display: none; }
+/* Phones (Touch thread, tested at 390×844, 320×568, 568×320): a compact More games pill clear of the title, and a
+   slimmer New run on the shortest screens so it never grazes the last instruction. */
+@media (pointer: coarse) and (max-width: 780px) {
+  .rn-moregames {
+    left: max(10px, env(safe-area-inset-left));
+    top: max(6px, env(safe-area-inset-top));
+    padding: 0.6em;
+    gap: 0.35em;
+    font-size: 12px;
+  }
+}
+@media (pointer: coarse) and (max-height: 370px),
+       (pointer: coarse) and (orientation: portrait) and (max-height: 640px) {
+  .rn-newrun { font-size: 13px; padding-block: 0.23em; }
+}
 @media (prefers-reduced-motion: reduce) { .rn-moregames, .rn-moregames-arrow { transition: none; } .rn-moregames:hover, .rn-moregames:hover .rn-moregames-arrow { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .rn-share { animation: none; opacity: 1; } }
