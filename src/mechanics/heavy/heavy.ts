@@ -19,7 +19,7 @@ import { BODY_SIZE, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { restoreStep, snapStep } from '../boss/shared/stepguard';
 import { armourMul } from '../shared/damage';
-import { angleDiff, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, box3, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
@@ -2353,7 +2353,8 @@ export class HeavyActor implements EnemyActor {
    * the uphill side of its footprint, up to R√2 × tan(walk limit) above the ground under his centre, so every step down
    * the slope read as a drop and he stood at the edge. The step is allowed when (a) he RESTS ON A SLOPE, not over a ledge:
    * from under his centre out to his footprint's corners the ground rises with no step steeper than a walkable slope
-   * (sampled every 0.1 m in eight directions — a ledge's face fails it and the old rule stands); (b) the ground under the
+   * (sampled every 0.1 m in eight directions — a ledge's face fails it and the old rule stands) and NO SOLID carries any
+   * part of his footprint (terrain banks only); (b) the ground under the
    * step is at most STEP_DOWN below the ground under his centre; and (c) that ground falls no steeper than a player can
    * walk (MAX_WALK_SLOPE_DEG, + 5 cm). Only steps the drop rule refused are looked at again: level ground and stairs are
    * unchanged.
@@ -2381,6 +2382,11 @@ export class HeavyActor implements EnemyActor {
     if (!Number.isFinite(g0)) return null;
     const rest = from.y - g0;
     if (rest < -1e-6 || rest > R * Math.SQRT2 * WALK_TAN + 0.02) return null;
+    // TERRAIN BANKS ONLY (the heavy reviewer's corner): if any SOLID's top carries any part of his footprint at his rest
+    // height, the old rule stands — a box has edges, and an edge is a ledge (the rays below could miss a corner between
+    // them). A riverbank is terrain.
+    const under = box3(from.x - R, from.y - 0.03, from.z - R, from.x + R, from.y + 0.02, from.z + R);
+    for (const sd of ctx.physics.querySolids(under)) if (sd.box.max.y >= from.y - 0.03 && sd.box.max.y <= from.y + 0.02) return null;
     const STEP = 0.1;
     const reach = R * Math.SQRT2;
     for (let d = 0; d < 8; d++) {

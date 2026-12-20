@@ -118,6 +118,40 @@ describe('the heavy on a river bank', () => {
       expect(r.first > 0, `${deg}°`).toBe(down);
     }, 120_000);
 
+  it("the heavy reviewer's corner: a stone box's corner under his footprint is not a slope — the thrust off its 0.8 m ledge is refused, as on main", () => {
+    const L = flatLevel([solid(box3(0.4, 0, 0.22, 1.4, 0.8, 0.38), 'stone', 'corner')]);
+    const w = setupReal([spawn(903, at(0, 0.801, 0), -Math.PI / 2)], at(-4.5, 0, 0), L, Math.PI / 2);
+    const hv = w.heavies[0] as unknown as HeavyLike & { supported(c: unknown, f: Vec3, x: number, z: number): boolean; thrustReaches(c: unknown, p: unknown): boolean };
+    expect(hv.supported(w.ctx(), { ...hv.pos }, -0.1, 0)).toBe(false);
+    expect(hv.thrustReaches(w.ctx(), w.player)).toBe(false);
+    w.step();
+    alertOn(w, hv as never);
+    // (as on main: he leaves the corner by the old unsupported-start escape and may thrust FROM THE FLOOR; on 563d476 the
+    // thrust ran off the 0.8 m ledge, active at y 0.487)
+    let offLedge = 0;
+    w.run(3, undefined, () => {
+      const d = hv.debug() as unknown as { attack: string | null };
+      if (d.attack === 'thrust' && hv.pos.y > 0.05) offLedge++;
+    });
+    expect(offLedge).toBe(0);
+  }, 60_000);
+
+  it('a heavy on a solid deck whose end meets a terrain bank does not take the slope path (control: the same bank without the deck does)', () => {
+    const t = Math.tan((48 * Math.PI) / 180);
+    const terrain = terrainFromFn(-60, -60, 0.25, 481, 481, (_x, z) => (z > 4 ? 0 : z > 0 ? t * (4 - z) : 4 * t));
+    const pos = { x: 0, y: 0, z: 0.05 };
+    const step = { x: 0, z: 0.45 };
+    const res: boolean[] = [];
+    for (const deck of [true, false]) {
+      const L: Level = { ...flatLevel(deck ? [solid(box3(-2, 4 * t - 0.3, -2, 2, 4 * t, 0), 'wood', 'deck')] : []), terrain };
+      const w = setupReal([spawn(904, at(0, 4 * t, -1), 0)], at(0, 0, 8), L, 0);
+      const hv = w.heavies[0] as unknown as { supported(c: unknown, f: Vec3, x: number, z: number): boolean };
+      pos.y = new PhysicsWorld(L).groundHeight(pos.x, pos.z - 0.1, 1e4).y; // resting on the plateau's edge (deck or terrain)
+      res.push(hv.supported(w.ctx(), { ...pos }, step.x, step.z));
+    }
+    expect(res).toEqual([false, true]);
+  }, 60_000);
+
   it('no heavy on the journey is led off a ledge, into deep water or a kill volume, baited from four sides for 30 s', () => {
     const ph = new PhysicsWorld(FULL);
     const heavies = FULL.spawns.enemies.filter((e) => e.class === 'heavy');
