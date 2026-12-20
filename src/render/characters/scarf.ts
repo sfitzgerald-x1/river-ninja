@@ -151,6 +151,12 @@ export class Scarf {
           float pool=smoothstep(.29,.78,1.-wet+.22*v+.11*sin(st.x*21.));
           vermilion=mix(vermilion,vec3(.238,.012,.026),pool*.82);
           vec3 silk=mix(ink,vermilion,red);
+          if(snowAssassin>0.) {
+            // The same two-sided ribbon carries both the pale fold and
+            // the dry ink border that separates it from snow on the road.
+            vec3 frost=mix(vec3(.49,.60,.69),vec3(.99,.985,.95),clamp(fold+.24*grain,0.,1.));
+            silk=mix(frost,ink,smoothstep(.53,.75,edge));
+          }
           if(echo>0.) {
             // A broken line of old gold feathers out along a black trail.
             float drift=smoothstep(.18,.95,st.x);
