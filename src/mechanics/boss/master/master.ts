@@ -994,7 +994,10 @@ export class ShogunMaster implements BossActor {
     const open = this.state === 'stagger' || this.state === 'stun' ? (this.state === 'stun' ? MASTER_AI.stunDamageMul : M.staggerTime > 0 ? 1.5 : 1) : 1;
     // (stage 2) an OPENING: a recovery, a stagger / stun / broken cast, an exposed window, the kneel — full damage there;
     // elsewhere MASTER_AI.stage2.outsideOpening × (the cracked armour)
-    const inOpening = this.breaking || this.state === 'recover' || this.state === 'stagger' || this.state === 'stun' || this.state === 'fall' || this.exposed();
+    // (the slice, the Lead's ruling) the rush's plant is an opening FROM ITS CUT's CONTACT TICK on — once his blade has
+    // swung he is open, as main's rush was from its stop; the swing's wind-up (stop … stop + 4) stays armoured
+    const plantOpen = this.state === 'rush' && this.rushCutK >= MASTER_AI.rushCut.contactTick;
+    const inOpening = this.breaking || this.state === 'recover' || this.state === 'stagger' || this.state === 'stun' || this.state === 'fall' || this.exposed() || plantOpen;
     const cracked = this.stage === 2 && !inOpening ? MASTER_AI.stage2.outsideOpening : 1;
     const mul = (this.exposed() ? 1.25 : 1) * (ambush ? AMBUSH.damageMul : 1) * armourMul(hit, M.damageTakenMul) * open * cracked; // the heavy stroke / launcher pierce his armour
     // (the stages) the armour break's kneel: hits land on stage 2's pool, at most kneelCapFrac of it in all
