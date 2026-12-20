@@ -4,7 +4,7 @@ import type { RunResult, RunView } from '../core/contract';
 
 /** A canvas recording each fillText with its screen position (translate / scale tracked through save / restore). */
 function paper() {
-  const texts: { s: string; x: number; y: number; style: unknown; k: number }[] = [];
+  const texts: { s: string; x: number; y: number; style: unknown; k: number; px: number }[] = [];
   let m = { tx: 0, ty: 0, k: 1 };
   const stack: (typeof m)[] = [];
   const state = { globalAlpha: 1, fillStyle: '' as unknown, strokeStyle: '' as unknown };
@@ -14,7 +14,7 @@ function paper() {
       if (key === 'restore') return () => { m = stack.pop() ?? m; };
       if (key === 'translate') return (x: number, y: number) => { m.tx += m.k * x; m.ty += m.k * y; };
       if (key === 'scale') return (sx: number) => { m.k *= sx; };
-      if (key === 'fillText') return (s: string, x: number, y: number) => texts.push({ s, x: m.tx + m.k * x, y: m.ty + m.k * y, style: t.fillStyle, k: m.k });
+      if (key === 'fillText') return (s: string, x: number, y: number) => texts.push({ s, x: m.tx + m.k * x, y: m.ty + m.k * y, style: t.fillStyle, k: m.k, px: m.k * Number(/(\d+(?:\.\d+)?)px/.exec(String(t.font ?? ''))?.[1] ?? 0) });
       if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
       if (key === 'measureText') return (s: string) => ({ width: s.length * 9 });
       return Reflect.get(t, key) ?? (() => {});
@@ -30,6 +30,9 @@ const others = [1302.4, 1344.9, 1391.0, 1455.7, 1502.3, 1567.8, 1611.2, 1689.5, 
 const victory = (mine: RunResult, board: RunResult[], rank: number | null): RunView =>
   ({ state: 'won', time: mine.time, kills: mine.kills, bosses: 4, deaths: mine.deaths, rank, result: mine, leaderboard: board });
 const SIZES = [[1280, 720, false], [390, 844, true]] as const;
+/** Every board row cell — rank, time, kills, deaths — and the "this run" label, at its real font size. */
+const rowCells = (texts: { s: string; px: number }[]) =>
+  texts.filter(t => /^\d+(:\d\d\.\d)?$/.test(t.s) || t.s === 'this run');
 /** The top of the Play again pill (style.css: bottom 16% + 3.4em at 15px, ~40 px tall). */
 const pillTop = (h: number) => h * 0.84 - (51 + 40);
 
@@ -84,7 +87,7 @@ describe('the local leaderboard on the victory screen', () => {
   });
 
   it('a landscape phone (844×390) and other small screens: the board rows never print under 10 px, all above the pills', () => {
-    for (const [w, h] of [[844, 390], [960, 540], [640, 360], [640, 280], [568, 260], [390, 844], [320, 568], [1280, 720]] as const) {
+    for (const [w, h] of [[844, 390], [960, 540], [640, 360], [640, 280], [568, 260], [390, 844], [375, 667], [320, 568], [1280, 720]] as const) {
       for (const [mine, board, rank] of [
         [entry(1950.73, 63, 3, 0), others, null],
         [entry(1420.18, 57, 1, 0), [...others.slice(0, 3), entry(1420.18, 57, 1, 0), ...others.slice(3, 9)], 4],
@@ -93,7 +96,7 @@ describe('the local leaderboard on the victory screen', () => {
         results(c, w, h, victory(mine, [...board], rank), Infinity, 0, w < 460);
         const rows = texts.filter(t => /^\d+:\d\d\.\d$/.test(t.s));
         expect(rows.length).toBeGreaterThanOrEqual(1); // at the least, this run's own line
-        for (const t of rows) expect(17 * t.k, `${w}×${h} ${t.s}`).toBeGreaterThanOrEqual(10);
+        for (const t of rowCells(texts)) expect(t.px, `${w}×${h} ${t.s}`).toBeGreaterThanOrEqual(10);
         for (const t of texts) if (!t.s.includes('lay again')) expect(t.y, `${w}×${h} ${t.s}`).toBeLessThan(pillTop(h));
         // This run is always on screen: in its row, or on its own line.
         expect(texts.some(t => t.s === clearTime(mine.time))).toBe(true);
@@ -116,8 +119,7 @@ describe('the local leaderboard on the victory screen', () => {
         const board = rank === null ? others : rank === 1 ? [mine, ...others.slice(0, 9)] : [...others.slice(0, 6), mine, ...others.slice(6, 9)];
         const { c, texts } = paper();
         results(c, w, h, victory(mine, board, rank), Infinity, 0, true);
-        const rows = texts.filter(t => /^\d+:\d\d\.\d$/.test(t.s));
-        for (const t of rows) expect(17 * t.k, `${w}×${h} rank ${rank}`).toBeGreaterThanOrEqual(10);
+        for (const t of rowCells(texts)) expect(t.px, `${w}×${h} rank ${rank}: ${t.s}`).toBeGreaterThanOrEqual(10);
         expect(texts.some(t => t.s === clearTime(mine.time)), `${w}×${h} rank ${rank}: this run`).toBe(true);
         const s = texts.map(t => t.s);
         if (rank === null) expect(s).toContain('this run');

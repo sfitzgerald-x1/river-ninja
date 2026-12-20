@@ -398,6 +398,7 @@ const BOARD_TITLE = 'Your clears', NEW_BEST = 'New best', THIS_RUN = 'this run';
 const BOARD_HEAD = ['#', 'Time', 'Kills', 'Deaths', 'Date'] as const;
 /** The columns' centres (design px from the board's centre). */
 const COL = [-148, -72, 8, 78, 148] as const;
+const THIS_RUN_FONT = `italic bold 17px ${script}`;
 const ROW_FONT = `bold 17px ${type}`, HEAD_FONT = `italic 14px ${type}`, BOARD_TITLE_FONT = `italic bold 24px ${script}`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** The board's height (design px) for `rows` entries, with this run's own line beneath when `extra`. */
@@ -480,7 +481,8 @@ function leaderboard(c: Ctx, x: number, top: number, s: number, board: readonly 
     c.globalAlpha = 0.45; pull(c, -BOARD_W / 2 + 40, y - 21, BOARD_W - 80, 1.4, P.ink); c.globalAlpha = 1;
     c.fillStyle = P.enemyRedDark;
     for (let k = 1; k < 5; k++) c.fillText(runCells[k], COL[k], y);
-    if (run.rank == null) { c.font = `italic bold 16px ${script}`; c.fillText(THIS_RUN, COL[0] - 4, y); }
+    // The label at the rows' own base size (ROW_PX), so the layout's 10 px floor holds for it too.
+    if (run.rank == null) { c.font = THIS_RUN_FONT; c.fillText(THIS_RUN, COL[0] - 4, y); }
     else c.fillText(runCells[0], COL[0], y);
   }
   c.restore();
