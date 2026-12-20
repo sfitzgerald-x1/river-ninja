@@ -95,8 +95,6 @@ export interface BenchAudit {
   kingDetours: number;
   /** his SLOW stretches (BENCH_IDLE_SLOW s or more of idle, below the freeze limits): listed, not failed */
   kingSlow: IdleMeter['slow'];
-  /** s in his walled-off hold (no attack position he can walk to: the player is walled off) — not idle */
-  kingWalledOff: number;
   /** his wall stuns: the bot's deliberate bait (it backed toward a wall in the 3 s before) and the rest (self-stuns) */
   stunsBaited: number;
   stunsSelf: number;
@@ -115,8 +113,6 @@ export class IdleMeter {
   private runDetour = false;
   longest = 0;
   longestDetour = 0;
-  /** s he spent in the walled-off hold (no reachable attack position) */
-  walledOff = 0;
   /** stretches of BENCH_IDLE_SLOW s or more: when it began, how long, in a detour, where both stood, what he was in */
   slow: { t: number; dur: number; detour: boolean; king: Vec3; player: Vec3; doing: string }[] = [];
   private runStart: { t: number; king: Vec3; player: Vec3; doing: string } | null = null;
@@ -153,10 +149,7 @@ export class IdleMeter {
     const k = this.king;
     const p = this.w.player;
     const t = this.w.sim.time;
-    // (his walled-off hold — no attack position he can walk to — is his designed unreachable case: counted apart)
-    const walled = k.noAttackPosition();
-    if (walled) this.walledOff += DT;
-    const live = k.alive() && k.bossInfo().engaged && p.alive() && !stealthOf(p).untargetable && !k.cannotReach() && !walled;
+    const live = k.alive() && k.bossInfo().engaged && p.alive() && !stealthOf(p).untargetable && !k.cannotReach();
     const st = k.currentState();
     // a strike that had a lane, from its tell through its recovery, is action; one without (a charge into a wall, its
     // stun) is idle time
@@ -948,7 +941,7 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
     }
     t += DT;
   }
-  const benchAudit: BenchAudit = { freestAsked: audit.freestAsked, freestRoom: audit.freestRoom, baitAsked: audit.baitAsked, baitFound: audit.baitFound, backInLongest: audit.backInLongest * DT, kingIdleLongest: (meter?.close(), meter?.longest ?? 0), kingSlow: meter?.slow ?? [], kingWalledOff: meter?.walledOff ?? 0, kingIdleDetour: meter?.longestDetour ?? 0, stunsBaited, stunsSelf, kingDetours: (king as BanditKing | null)?.campDetours ?? 0 };
+  const benchAudit: BenchAudit = { freestAsked: audit.freestAsked, freestRoom: audit.freestRoom, baitAsked: audit.baitAsked, baitFound: audit.baitFound, backInLongest: audit.backInLongest * DT, kingIdleLongest: (meter?.close(), meter?.longest ?? 0), kingSlow: meter?.slow ?? [], kingIdleDetour: meter?.longestDetour ?? 0, stunsBaited, stunsSelf, kingDetours: (king as BanditKing | null)?.campDetours ?? 0 };
   // BENCH AUDIT: a search that never succeeds, or a clamp that pins the bot, means the bot is not playing the level it
   // runs on — the row would measure the bench, not the fight: fail the run
   const where = `${kind} seed ${seed} at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`;

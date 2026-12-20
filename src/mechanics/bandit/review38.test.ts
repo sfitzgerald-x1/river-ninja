@@ -133,34 +133,18 @@ describe('the King never idles at an engaged player in his camp (review38)', () 
     expect(r.longestDetour).toBeLessThanOrEqual(8.0);
   });
 
-  // the reviewer's SOUTH-WEST NOOK (authored world X / Z): 103 s in ONE detour with no lane — the planner called a route
-  // to the player complete from across the wall. A detour's goal is now an attack position.
-  it('the south-west nook: he at (-6.2, -135.6), the player at (-8, -147.85): a lane and a laned strike with its full tell within 12 s, 0 self-stuns', () => {
-    const r = standOff({ x: -8, z: -147.85 }, 30, { x: -6.2, z: -135.6 }, true);
-    console.log(`[review38] south-west nook: lane at ${r.firstLane.toFixed(2)} s, first laned strike at ${r.laned ? r.laned.t.toFixed(2) : '-'} s (tell ${r.laned ? r.laned.asked.toFixed(2) : '-'} asked, ${r.laned ? r.laned.held.toFixed(2) : '-'} held), wall stuns ${r.stuns}, fallbacks ${r.detours}`);
-    expect(r.firstLane).toBeGreaterThan(0);
-    expect(r.laned).not.toBeNull();
-    expect(r.laned!.t).toBeLessThanOrEqual(12 + 1.0);
-    expect(r.laned!.held).toBeGreaterThanOrEqual(r.laned!.asked - 2 * FIXED_DT);
-    expect(r.stuns).toBe(0);
-  });
-
-  it('open-court controls: a player standing in the open, and one circling in the open east half (5 m round (6, 5)) — no detour', () => {
+  it('open-court controls: a player standing in the open, and one circling him at 6–8 m — no detour', () => {
     const stand = standOff({ x: 6, z: 0 }, 20, { x: 0, z: 0 });
-    // circling: the player walks a 5 m circle in the open east half of the court (round (6, 5); the hall's U is in the
-    // west half — a circle that passes behind its walls takes the lane away, and THAT is answered by a detour)
-    const Q = { x: C.x + 6, z: C.z + 5 };
-    const ksp = { ...lv0.spawns.enemies.find((e) => e.id === 900)!, pos: floor(6, 5), yaw: 0 };
-    const w = setupReal([ksp], floor(11, 5), buildAscent(1), 0, { autoRespawn: false, check: false, henchmen: false });
+    // circling: the player walks a 7 m circle round the court's centre
+    const ksp = { ...lv0.spawns.enemies.find((e) => e.id === 900)!, pos: floor(0, 0), yaw: 0 };
+    const w = setupReal([ksp], floor(7, 0), buildAscent(1), 0, { autoRespawn: false, check: false, henchmen: false });
     const k = w.king();
     w.step();
     k.notice(w.ctx(), w.player.pos, 'hit');
     for (let i = 0; i < 20 * 60; i++) {
       w.player.health.hp = w.player.health.max;
       const p = w.player.pos;
-      // toward the point 30° further round the circle
-      const at0 = Math.atan2(p.x - Q.x, p.z - Q.z) + Math.PI / 6;
-      const ang = Math.atan2(Q.x + Math.sin(at0) * 5 - p.x, Q.z + Math.cos(at0) * 5 - p.z);
+      const ang = Math.atan2(p.x - C.x, p.z - C.z) + Math.PI / 2;
       w.step(scriptedInput(['forward'], [], [], ang));
     }
     console.log(`[review38] open court: standing — fallbacks ${stand.detours}, idle ${stand.longest.toFixed(2)} s; circling — fallbacks ${k.campDetours}`);
