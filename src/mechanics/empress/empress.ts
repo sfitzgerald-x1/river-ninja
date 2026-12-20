@@ -2668,6 +2668,12 @@ export class EmpressActor implements BossActor {
     this.pendingRelease = null;
     if (!pr || this.act !== 'charge' || this.dead || !this.engaged || this.silenced) return;
     if (!ctx.player || !ctx.player.alive()) return; // he died this step: no release (the reset follows)
+    // METEOR: a cast begun while he was on the floor is not released at him once he stands on a top she can mark (it would
+    // have become her fan, the answer the meteor replaces): she comes down, and the meteor answers him
+    if (this.perchTop) {
+      this.setAct('descend');
+      return;
+    }
     let pat = pr.pat;
     // B3: a line / ring is admitted again at its release against the fire and the player as they are now
     if (pat !== 'fan' && this.choose(ctx, pat, pr.P) !== pat) pat = 'fan';
