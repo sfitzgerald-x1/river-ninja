@@ -6,6 +6,7 @@ import { LEG4_LOOP_SHELF } from '../../world/relief';
 import { Grove } from './grove';
 import { caneBarrier, loopGrove } from './forestLoop';
 import { WalkingPaths, trail } from './paths';
+import { rampart } from './rampart';
 
 it('packs every forest lip and both faces in bamboo and leaves the new road clear',()=>{
   const level=buildJourney(1), hf=new Heightfield(level.terrain);
@@ -69,4 +70,43 @@ it('packs every forest lip and both faces in bamboo and leaves the new road clea
   expect(hides.length).toBeGreaterThanOrEqual(9);
   for(const e of hides) expect(screens.some(p=>p.distanceTo(e.pos)<1.2)).toBe(true);
   console.log({triangles,probes,route:route.length,shelf:shelf.length,screens:screens.length});
+},30_000);
+
+it('keeps both ramparts sealed to the bamboo, without projecting steps',()=>{
+  const level=buildJourney(1), hf=new Heightfield(level.terrain);
+  const walls=level.solids.filter(s=>s.tag==='forest-wall');
+  expect(walls).toHaveLength(2);
+  const ray=new T.Raycaster(), material=new T.MeshBasicMaterial({side:T.DoubleSide});
+  let triangles=0;
+  for(const wall of walls) {
+    const {min,max}=wall.box, mesh=new T.Mesh(rampart(wall),material);
+    const g=mesh.geometry;
+    triangles+=g.index!.count/3;
+    g.computeBoundingBox();
+    const bounds=g.boundingBox!;
+    // Include leaf tips in the relief limit, even at the base of a rib.
+    expect(bounds.min.z).toBeGreaterThan(min.z-.09);
+    expect(bounds.max.z).toBeLessThan(max.z+.09);
+    expect(bounds.min.x).toBeCloseTo(min.x,4);
+    expect(bounds.max.x).toBeCloseTo(max.x,4);
+    expect(bounds.max.y).toBeLessThan(max.y+.33);
+    for(let i=0;i<=32;i++) {
+      // Stay a millimetre inside the cut ends to allow for Float32 rounding.
+      const x=T.MathUtils.lerp(min.x+.001,max.x-.001,i/32);
+      for(const sign of [-1,1]) {
+        const z=sign<0?min.z:max.z;
+        for(const y of [hf.height(x,z),max.y-3.5,max.y-.005]) {
+          ray.set(new T.Vector3(x,y,z+sign),new T.Vector3(0,0,-sign));
+          const hit=ray.intersectObject(mesh)[0];
+          if(!hit || hit.distance>1.001) throw Error(`Open stone face at ${x},${y},${z}`);
+        }
+        ray.set(new T.Vector3(x,max.y+1,z-sign*.01),new T.Vector3(0,-1,0));
+        const hit=ray.intersectObject(mesh)[0];
+        if(!hit || hit.point.y<max.y) throw Error(`Missing crown at ${x},${z}`);
+      }
+    }
+    g.dispose();
+  }
+  material.dispose();
+  expect(triangles).toBeLessThan(26_000);
 },30_000);

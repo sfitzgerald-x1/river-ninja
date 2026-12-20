@@ -11,6 +11,7 @@ import { contact } from './contact';
 import { cemetery, cemeterySolids } from './cemetery';
 import { WalkingPaths } from './paths';
 import { caneBarrier } from './forestLoop';
+import { rampart } from './rampart';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
@@ -212,6 +213,10 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(lamps);
     }
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {
+      if(s.tag==='forest-wall') {
+        batch(s.box.min,f=>f.litter(rampart(s),true));
+        continue;
+      }
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
