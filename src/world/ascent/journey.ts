@@ -30,6 +30,8 @@ export const JOURNEY_PARTS = new WeakMap<Level, { ctx: JourneyCtx; legs: LegStru
  *  roof). Off, `buildJourney` filters the `palace-crown` solids. */
 export const PALACE_CROWNS = true; // (back with World Art's façade: the front crown seats fully on the lintel)
 export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2', 'A3', 'A4'];
+/** where the Shogun court's west wall now ends (z): in the west head's rock (the valley-head pick) */
+export const A4_WEST_WALL_TO = 866.5;
 
 /**
  * THE JOURNEY: `arenas` lists the arenas built in their journey frames besides A1 (default none: the thin preview). An
@@ -150,6 +152,3 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   }
   return level;
 }
-
-/** where the Shogun court's west wall now ends (z): in the west head's rock (the valley-head pick) */
-export const A4_WEST_WALL_TO = 866.5;
