@@ -1034,8 +1034,12 @@ export interface GameEvents {
   /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
    *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands (legacy timing). When `dangerStart`
    *  is set, `duration` instead spans warning + lit (see `dangerStart`). Wisps (the Hollow Ronin's ghost ninjas):
-   *  'wispRise' marks the spot a wisp will rise from (a disc at `a`, `radius`) before it can act; 'wispStrike' marks its
-   *  one strike (a wedge from `a` like cutWedge: `radius`, `yaw`, `halfAngleDeg`). */
+   *  'wispRise' marks the spot a wisp will rise from (a disc at `a`, `radius`) before it can act; it never hurts.
+   *  'wispStrike' is a wisp's CHARGE. It will dash from `a` to `b` (both fixed at the tell's first tick): draw the lane
+   *  a → b, 2 × `halfWidth` wide, as its PATH: the dash deals no damage. At `b` it plants and cuts: a wedge of `radius`
+   *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, lit from `dangerStart`
+   *  (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside that wedge at the cut is hit.
+   *  Cancellable (`tellId`): killing the wisp in its windup or dash calls it off (`groundTellCancel`). */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
