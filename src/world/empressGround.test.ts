@@ -42,7 +42,15 @@ describe("the ground at the Empress's back gate (journey)", () => {
         }
       // (3) no chimney against her east fire wall's outer face (x −3, exposed z 243.7 … 247): nothing of the cliff above
       // her floor within 3.5 m of it
-      for (let x = -3; x <= 0.5; x += 0.25) for (let z = 243.75; z <= 247; z += 0.25) expect(hf.height(x, z), `the cliff within 3.5 m of her east fire wall at (${x}, ${z})`).toBeLessThanOrEqual(G.floor + 1);
+      // (a face turned toward the wall: ground rising to the EAST — away from the wall — more than it rises north or south;
+      // the lane's end sloping north onto the floor faces no wall)
+      for (let x = -3; x <= 0.5; x += 0.25)
+        for (let z = 243.75; z <= 247; z += 0.25) {
+          const h = hf.height(x, z);
+          const gx = (hf.height(x + 0.1, z) - hf.height(x - 0.1, z)) / 0.2;
+          const gz = (hf.height(x, z + 0.1) - hf.height(x, z - 0.1)) / 0.2;
+          if (h > G.floor + 1 && gx > 0.5 && gx > Math.abs(gz)) expect.fail(`a face toward her east fire wall within 3.5 m at (${x}, ${h.toFixed(2)}, ${z})`);
+        }
       // (4) the rim: only higher, nothing standable below 50, out of reach of the gate's exposed tops by lip + 1.5
       const inRim = (x: number, z: number) => EMPRESS_RIMS.rects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
       const tops: { x: number; z: number; y: number; id: number }[] = [];
@@ -55,11 +63,13 @@ describe("the ground at the Empress's back gate (journey)", () => {
       let worst = Infinity;
       let wAt = '';
       const perTop = new Map<number, number>();
+      const ww = lv.solids.find((so) => Math.abs(so.box.min.x + 13.5) < 0.05 && Math.abs(so.box.max.x + 8.573) < 0.05 && Math.abs(so.box.max.y - 42) < 0.05)!;
+      let nearD = Infinity;
+      let near = '';
+      let nearSlack = 0;
       for (let x = -62; x <= -10; x += 0.5)
         for (let z = 248; z <= 264; z += 0.5) {
           if (!inRim(x, z)) continue;
-          // (the buried row under the west wing, lowered on purpose to 41, and the cell behind it: a face up to the rim)
-          if (x >= G.buried.x0 && x <= G.buried.x1 && z < G.buried.z + 2) continue;
           const h = hf.height(x, z);
           if (Number.isInteger(x) && Number.isInteger(z) && x % 2 === 0 && z % 2 === 0) crestMin = Math.min(crestMin, h);
           if (hf.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) continue;
@@ -69,13 +79,15 @@ describe("the ground at the Empress's back gate (journey)", () => {
             if (d > 38) continue;
             const k = h - q.y - lipReachMirror(d);
             perTop.set(q.id, Math.min(perTop.get(q.id) ?? Infinity, k));
+            if (q.id === ww.id && d < nearD) [nearD, near, nearSlack] = [d, `(${x}, ${h.toFixed(2)}, ${z}) from (${q.x}, ${q.z})`, k];
             if (k < worst) [worst, wAt] = [k, `(${x}, ${h.toFixed(2)}, ${z}) over #${q.id}'s top ${q.y} at (${q.x}, ${q.z}), ${d.toFixed(1)} m`];
           }
         }
       const undeclared = sheerFaces(lv, reliefFeatures(info).inFeature).length;
-      console.log(`EMPRESS seed ${seed}: the corner's cliff gentlest ${gentlest.toFixed(1)}° at ${gAt}; rim vertices ≥ ${crestMin.toFixed(2)}; least slack of a standable rim point over the gate's exposed tops ${worst.toFixed(2)} m at ${wAt}; undeclared faces ${undeclared}; per top ${[...perTop].map(([id, k]) => `#${id} ${k.toFixed(2)}`).join(', ')}`);
+      console.log(`EMPRESS seed ${seed}: the corner's cliff gentlest ${gentlest.toFixed(1)}° at ${gAt}; rim vertices ≥ ${crestMin.toFixed(2)}; least slack of a standable rim point over the gate's exposed tops ${worst.toFixed(2)} m at ${wAt}; undeclared faces ${undeclared}; the west wing #${ww.id}'s nearest standable rim cell ${near}, ${nearD.toFixed(2)} m, slack ${nearSlack.toFixed(2)}; per top ${[...perTop].map(([id, k]) => `#${id} ${k.toFixed(2)}`).join(', ')}`);
       expect(crestMin, 'a rim vertex under 50').toBeGreaterThanOrEqual(EMPRESS_RIMS.top - 1e-6);
       expect(worst, `the rim within reach at ${wAt}`).toBeGreaterThanOrEqual(G.slack - 0.05);
+      expect(nearSlack, `the west wing's nearest standable rim cell ${near}`).toBeGreaterThanOrEqual(G.slack - 0.05);
       expect(undeclared, 'undeclared faces').toBe(0);
     }, 1200000);
 });
