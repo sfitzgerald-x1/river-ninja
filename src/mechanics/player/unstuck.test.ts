@@ -511,7 +511,7 @@ describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
     for (let k = 0; k < 720; k++) r.step({ yaw: Math.PI / 4, move: { x: 0, y: 1 }, down: ['jump'] as Action[], pressed: (r.p.motor.mode === 'ground' && k % 20 === 0 ? ['jump'] : []) as Action[] });
     expect((r.p as P).unstuckReturns).toBe(0);
   });
-  it('the enclosure probe: a plain wall 7 of 8 open, a 90° corner 5, the V at #438 and at #436 on main 3, a closed 0.72 m pocket 0', () => {
+  it('the enclosure probe: a plain wall 7 of 8 open, a 90° corner 5, the V at #438 and at #436 on main under 5, a closed 0.72 m pocket 0', () => {
     const open = (L: Level, x: number, z: number) => {
       const sim = new Sim(L); const p = createPlayer({ spawn: { x, y: 0, z }, yaw: 0 }); sim.add(p);
       return (p as unknown as { openHeadings(ctx: unknown, s: { x: number; y: number; z: number }): number }).openHeadings(sim.context(emptyInput(), FIXED_DT), { x, y: sim.physics.groundHeight(x, z, 60).y, z });
@@ -520,8 +520,22 @@ describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
     expect(open(flatL([S(1, -10, 0, 0.36, 10, 6, 1.36)]), 0, 0)).toBe(7);
     expect(open(flatL([S(1, -10, 0, 0.36, 10, 6, 1.36), S(2, 0.36, 0, -10, 1.36, 6, 1.36)]), 0, 0)).toBe(5);
     expect(open(flatL([S(1, -1.36, 0, -3, -0.36, 12, 1.5), S(2, 0.36, 0, -3, 1.36, 12, 1.5), S(3, -1.36, 0, 0.5, 1.36, 12, 1.5), S(4, -0.36, 0, -1.6, 0.36, 12, -0.4)]), 0, 0.1)).toBe(0);
-    expect(open(buildJourney(1), -34.49, -78.65)).toBeLessThan(4);
-    expect(open(buildJourney(1), -41.51, -78.44)).toBeLessThan(4);
+    expect(open(buildJourney(1), -34.49, -78.65)).toBeLessThan(5);
+    expect(open(buildJourney(1), -41.51, -78.44)).toBeLessThan(5);
+  });
+  // the reviewer's TERRAIN NOTCH (r52b): a corner of angle θ with 10 m cliffs, walked into, then the user's script
+  const notchLv = (deg: number) => (l: Level) => {
+    const n = Math.round(24 / 0.05) + 1;
+    l.terrain = terrainFromFn(-12, -12, 0.05, n, n, (x, z) => (Math.hypot(x, z) > 11 ? 10 : Math.abs(Math.atan2(x, -z)) <= (deg * Math.PI) / 360 + 1e-9 || Math.hypot(x, z) < 1e-6 ? 0 : 10));
+    l.rivers = []; l.zones = []; l.solids = []; l.checkpoints = []; l.spawns.enemies = []; l.forts = []; l.decor = [];
+  };
+  for (const deg of [90, 120, 135, 150, 165]) it(`a ${deg}° TERRAIN notch: ≥ 5 of 8 open, and the user's script 12 s is NOT returned`, () => {
+    const r0 = rig({ x: 0, y: 0, z: -2.5 }, { yaw: 0, level: notchLv(deg), settle: 10 });
+    for (let k = 0; k < 90; k++) r0.step({ yaw: 0, down: ['forward'] });
+    expect((r0.p as unknown as { openHeadings(c: unknown, s: unknown): number }).openHeadings(r0.sim.context(emptyInput(), FIXED_DT), { ...r0.p.pos })).toBeGreaterThanOrEqual(5);
+    const r = rig({ x: 0, y: 0, z: -2.5 }, { yaw: 0, level: notchLv(deg), settle: 10 });
+    for (let k = 0; k < 720; k++) r.step({ yaw: 0, down: ['forward'] as Action[], pressed: (k % 30 === 0 ? ['dodge'] : k % 10 === 0 ? ['jump'] : []) as Action[] });
+    expect((r.p as P).unstuckReturns).toBe(0);
   });
   it('legitimate: repeated wall kicks up a 3.5 m chimney that ends in a mantle', () => {
     const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([S(1, -1.6, 0, -1.5, -0.6, 3.5, 1.5), S(2, 0.6, 0, -1.5, 1.6, 3.5, 1.5), S(3, -0.6, 0, 1.0, 0.6, 3.5, 1.5)]), settle: 4 });
@@ -543,5 +557,36 @@ describe('the net\'s windows start afresh on a respawn / teleport', () => {
       for (let k = 0; k < 90; k++) r.step({ yaw: (h * Math.PI) / 8, move: { x: 0, y: 1 }, down: (h % 2 ? ['jump'] : []) as Action[], pressed: (h % 2 && k % 20 === 0 ? ['jump'] : []) as Action[] });
     }
     expect((r.p as P).unstuckReturns).toBe(0);
+  });
+});
+
+describe('the reviewer\'s two should-fixes (57d47714)', () => {
+  it('with an EMPTY trail the return never rises: on the Pond cut east of the stairs, the pose is ≤ his stuck height + 0.4 and ≥ 1.0 m away', () => {
+    for (const [x, z] of [[-33.6, -79.3], [-33.0, -80.6], [-31.6, -79.6]] as [number, number][]) {
+      const sim = new Sim(buildJourney(1));
+      const p = createPlayer({ spawn: { x, y: sim.physics.groundHeight(x, z, 40).y, z }, yaw: Math.PI / 2 }) as P;
+      sim.add(p);
+      for (let k = 0; k < 60; k++) sim.step(inp({ yaw: Math.PI / 2, down: ['forward'] as Action[] }), FIXED_DT);
+      (p as unknown as { trail: unknown[] }).trail = []; // (a respawn onto the cut's slope clears it)
+      const at = { ...p.pos };
+      const pose = (p as unknown as { unstuckPose(ctx: unknown): { x: number; y: number; z: number } | null }).unstuckPose(sim.context(emptyInput(), FIXED_DT));
+      if (!pose) continue; // (no return at all is allowed: nothing ≥ 1.0 m away and no higher validates)
+      expect(pose.y, `from (${x}, ${z}): at ${at.y.toFixed(2)}`).toBeLessThanOrEqual(at.y + 0.4 + 1e-6);
+      expect(Math.hypot(pose.x - at.x, pose.z - at.z)).toBeGreaterThanOrEqual(1.0 - 1e-6);
+    }
+  });
+  it('the footbridge spot (−32.15, −55.51) with ground 0.38 m under the hang: W + jump mashed 4 s — one hang, one let-go, no re-grab', () => {
+    const sim = new Sim(buildJourney(1));
+    const yaw = Math.PI / 2, x0 = -32.15, z = -55.51;
+    const p = createPlayer({ spawn: { x: x0, y: sim.physics.groundHeight(x0, z, 40).y, z }, yaw }) as P;
+    sim.add(p);
+    for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
+    for (let k = 0; k < 120 && p.body.mode !== 'ledgeHang'; k++) sim.step(inp({ yaw, down: ['forward', 'jump'] as Action[], pressed: k === 0 || k === 14 ? ['jump'] : [] }), FIXED_DT);
+    expect(p.body.mode, 'a hang').toBe('ledgeHang');
+    for (let k = 0; k < 30; k++) sim.step(inp({ yaw }), FIXED_DT);
+    let hangs = 0, letGos = 0, last = 'ledgeHang';
+    for (let k = 0; k < 240; k++) { sim.step(inp({ yaw, down: ['forward'] as Action[], pressed: k % 10 === 0 ? ['jump'] : [] }), FIXED_DT); const m = p.body.mode as string; if (m === 'ledgeHang' && last !== 'ledgeHang') hangs++; if (m !== 'ledgeHang' && last === 'ledgeHang') letGos++; last = m; }
+    expect(letGos, 'one let-go').toBe(1);
+    expect(hangs, 'no re-grab').toBe(0);
   });
 });

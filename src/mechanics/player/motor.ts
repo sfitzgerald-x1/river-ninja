@@ -428,8 +428,9 @@ export class Motor implements MotorView {
   private climbLeapCd = 0;
   /** Re-attach cooldown after letting go / dropping (no ledge, climb, wall run or wall slide meanwhile). */
   attachCd = 0;
-  /** (b′) the ledge he just let go of from a BLOCKED-mantle hang: not grabbed again until he lands, swims or moves 1 m. */
-  noRegrab: { solid: Solid; x: number; z: number } | null = null;
+  /** (b′) the ledge he just let go of from a BLOCKED-mantle hang: not grabbed again until he has moved 1.0 m (plan) away
+   *  from where he let go, or 3 s have passed (landed or not). */
+  noRegrab: { solid: Solid; x: number; z: number; t: number } | null = null;
   private ledge: Ledge | null = null;
   vaulting = false;
   private mantlePath: Vec3[] = [];
@@ -1071,7 +1072,16 @@ export class Motor implements MotorView {
     // AN OVERHANG EDGE IS A LEDGE (eaves, lips, wall-walk parapets): airborne, or in a run up / wall run / cling /
     // climb beneath a slab whose outer edge is within hand reach → hang on that edge (takes priority over a run up /
     // kick; a run up or climb that reaches the underside transfers to the edge instead of stalling under it)
-    if (this.noRegrab && (this.grounded || this.mode === 'swim' || Math.hypot(this.pos.x - this.noRegrab.x, this.pos.z - this.noRegrab.z) > 1)) this.noRegrab = null;
+    // (the reviewer: with ground 0.38 m under the hang, LANDING must not clear it — W + jump mashed re-grabbed 8 times in
+    //  4 s. The ledge stays blocked until he has moved 1.0 m (plan) from it or 3 s have passed, landed or not.)
+    if (this.noRegrab) {
+      // (moved 1.0 m away from the LEDGE — its solid's plan footprint — not from where he let go: walking on under a deck
+      //  is not away from it)
+      const nb = this.noRegrab.solid.box;
+      const away = Math.hypot(Math.max(nb.min.x - this.pos.x, 0, this.pos.x - nb.max.x), Math.max(nb.min.z - this.pos.z, 0, this.pos.z - nb.max.z));
+      this.noRegrab.t += this.ctx.dt;
+      if (this.noRegrab.t >= 3 || away > 1) this.noRegrab = null;
+    }
     if (d.allowParkour && this.attachCd <= 0 && (this.mode === 'air' || this.mode === 'wallRun' || this.mode === 'wallSlide' || this.mode === 'climb')) {
       const L = this.eaveAhead(k);
       if (L) this.eaveHang(L.ledge, L.hang, k);
@@ -2354,7 +2364,7 @@ export class Motor implements MotorView {
       if (this.modeTime >= MOVE.ledgeHangMin - EPS) {
         // …and that ledge is not grabbed again until he has landed, swum or moved 1 m (plan) away (the reviewer: the drop is
         // 0.29 m, so with jump mashed he would climb straight back into the same blocked hang)
-        this.noRegrab = { solid: L.solid, x: this.pos.x, z: this.pos.z };
+        this.noRegrab = { solid: L.solid, x: this.pos.x, z: this.pos.z, t: 0 };
         return this.letGo(n, k);
       }
     }
@@ -3465,7 +3475,7 @@ export class Motor implements MotorView {
   /** Grab a ledge (hang), unless there is no room to hang: then try the mantle straight away. */
   private tryHang(L: Ledge, k: Ctl): boolean {
     if (this.onTopExit()) return false; // (NOTREE: no wall state starts off an un-standable top)
-    if (this.noRegrab && this.noRegrab.solid === L.solid) return false; // (b′: just dropped from its blocked hang)
+    if (this.noRegrab && this.noRegrab.solid.id === L.solid.id) return false; // (b′: just dropped from its blocked hang; by id: a ledge search may hand back a copy)
     const ph = this.ctx.physics;
     let hang: Vec3 | null = { x: this.pos.x, y: L.top - LOCAL.hangDrop - STAND_HEIGHT, z: this.pos.z };
     if (!ph.isFree(this.bounds(STAND_HEIGHT, hang))) hang = ph.isFree(this.bounds(STAND_HEIGHT)) ? { ...this.pos } : null; // under an overhang: hang where we are
@@ -3939,7 +3949,7 @@ export class Motor implements MotorView {
 
   /** Move to the eave's hang pose (validated by eaveAhead) and hang there; the normal mantle follows. */
   private eaveHang(L: Ledge, hang: Vec3, k: Ctl): void {
-    if (this.noRegrab && this.noRegrab.solid === L.solid) return; // (b′: just dropped from its blocked hang)
+    if (this.noRegrab && this.noRegrab.solid.id === L.solid.id) return; // (b′: just dropped from its blocked hang)
     // a climb upward that reaches the underside carries straight on over the edge (as climbing to any top does)
     const climbingUp = this.mode === 'climb' && k.stick.y > 0.1;
     if (this.mode === 'climb' || this.mode === 'wallRun' || this.mode === 'wallSlide') this.leaveWall(this.attachN);

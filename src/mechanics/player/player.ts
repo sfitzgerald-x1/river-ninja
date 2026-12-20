@@ -2,7 +2,7 @@
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
 import type { AbilityId, Awareness, CharacterView, Checkpoint, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
-import { BODY_SIZE, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
+import { BODY_SIZE, moveDirWorld } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
@@ -57,7 +57,9 @@ const UNSTUCK_AIR_HELD = 0.5, UNSTUCK_AIR_PRESSES = 5, UNSTUCK_AIR_GROUND = 0.2;
  *  physics' own collision (step-up, slope limit, body clearance); a heading is OPEN when the walk ends ≥ 1.0 m away on
  *  walkable ground. The off-the-ground form returns only when fewer than UNSTUCK_OPEN_MAX are open (a plain wall leaves
  *  most open: a man jumping at a wall he hopes to climb is not returned). */
-const UNSTUCK_WALK = 1.2, UNSTUCK_WALK_OPEN = 1.0, UNSTUCK_OPEN_MAX = 4;
+const UNSTUCK_WALK = 1.2, UNSTUCK_WALK_OPEN = 1.0, UNSTUCK_OPEN_MAX = 5;
+/** A return to the shore / an anchor's rings (not his trail: ground he walked) is never higher than the stuck height + this. */
+const UNSTUCK_FALLBACK_RISE = 0.4;
 /** The net's return TRAIL (the Lead, 8789395e): a safe pose every UNSTUCK_TRAIL_STEP (m) of grounded travel, the last
  *  UNSTUCK_TRAIL_N kept; a return goes at least UNSTUCK_RETURN_MIN (m, plan) from where he is stuck, or not at all. */
 const UNSTUCK_TRAIL_STEP = 0.75, UNSTUCK_TRAIL_N = 12, UNSTUCK_RETURN_MIN = 1.0;
@@ -934,23 +936,31 @@ export class Player implements PlayerActor {
   /** ENCLOSURE PROBE: of 8 headings, how many 1.2 m walks from `start` (physics' moveAndCollide: step-up, snap-down, the
    *  slope limit, body clearance) end ≥ 1.0 m away on walkable ground. */
   openHeadings(ctx: SimContext, start: Vec3): number {
+    // (the reviewer's notch: a walk along a converging terrain face ends on the slope band at the cliff's foot — not
+    //  walkable, but AWAY. OPEN = the 1.2 m walk, then 0.5 s with no input, leaves him ≥ 1.0 m (plan) from the start, not
+    //  fallen more than 2 m, not in deep water or a kill volume — whatever he stands or rests on; sliding back inside
+    //  1.0 m is closed.)
     const ph = ctx.physics, r = BODY_SIZE.player.radius, h = BODY_SIZE.player.height, dt = 1 / 60, speed = 3;
-    const walkY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
     let open = 0;
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a);
       const b = { pos: { ...start, y: start.y + 0.001 }, vel: { x: 0, y: 0, z: 0 }, radius: r, height: h };
-      let grounded = true, ok = false, ny = 1;
-      for (let k = 0; k < Math.ceil(UNSTUCK_WALK / speed / dt) + 30; k++) {
-        b.vel.x = dx * speed; b.vel.z = dz * speed; b.vel.y = grounded ? -1 : b.vel.y - MOVE.gravity * dt;
+      let grounded = true;
+      let wx = dx * speed, wz = dz * speed; // the walk's wish, slid along every wall it meets (as the motor slides him)
+      const step = (vx: number, vz: number) => {
+        b.vel.x = vx; b.vel.z = vz; b.vel.y = grounded ? -1 : b.vel.y - MOVE.gravity * dt;
         const c = ph.moveAndCollide(b, dt, { wasGrounded: grounded });
-        grounded = c.grounded; ny = c.groundNormal.y;
-        const d = Math.hypot(b.pos.x - start.x, b.pos.z - start.z);
-        if (d >= UNSTUCK_WALK - 1e-9) break;
+        grounded = c.grounded;
+        return c.walls;
+      };
+      for (let k = 0; k < Math.ceil(UNSTUCK_WALK / speed / dt) + 30; k++) {
+        for (const w of step(wx, wz)) { const into = wx * w.normal.x + wz * w.normal.z; if (into < 0) { wx -= into * w.normal.x; wz -= into * w.normal.z; } }
+        if (Math.hypot(b.pos.x - start.x, b.pos.z - start.z) >= UNSTUCK_WALK - 1e-9) break;
       }
+      for (let k = 0; k < 30; k++) step(0, 0); // 0.5 s with no input: does he stay away?
       const d = Math.hypot(b.pos.x - start.x, b.pos.z - start.z);
-      ok = d >= UNSTUCK_WALK_OPEN - 1e-9 && grounded && ny >= walkY - 1e-6;
-      if (ok) open++;
+      const bb = { min: { x: b.pos.x - r, y: b.pos.y, z: b.pos.z - r }, max: { x: b.pos.x + r, y: b.pos.y + h, z: b.pos.z + r } };
+      if (d >= UNSTUCK_WALK_OPEN - 1e-9 && b.pos.y >= start.y - 2 && !ph.inZone(bb, 'deepWater') && !ph.inZone(bb, 'killVolume')) open++;
     }
     return open;
   }
@@ -995,7 +1005,7 @@ export class Player implements PlayerActor {
     // (2) the shore, as it stands (no rings round it: a ring pose near the wedge could be through its wall — or a seal)
     {
       const sh = m.shore;
-      if (far(sh) && inBox(sh)) { const pose = m.placedSafe({ ...sh }, ph); if (ok(pose, sh.y + 0.6)) return pose; }
+      if (far(sh) && inBox(sh)) { const pose = m.placedSafe({ ...sh }, ph); if (ok(pose, Math.min(sh.y + 0.6, at.y + UNSTUCK_FALLBACK_RISE))) return pose; }
     }
     // (3) the checkpoint anchor, the spawn — and, sealed in, the box's centre — AUTHORED points, searched in rings
     const sp = ctx.level.spawns.player;
@@ -1010,7 +1020,7 @@ export class Player implements PlayerActor {
           const a2 = (i / n) * Math.PI * 2, x = b0.x + Math.cos(a2) * r, z = b0.z + Math.sin(a2) * r;
           if (!inBox({ x, y: 0, z }) || Math.hypot(x - at.x, z - at.z) < UNSTUCK_RETURN_MIN) continue;
           const pose = m.placedSafe({ x, y: ph.groundHeight(x, z, by + 1.5).y, z }, ph);
-          if (ok(pose, by + 1.0)) return pose;
+          if (ok(pose, Math.min(by + 1.0, at.y + UNSTUCK_FALLBACK_RISE))) return pose; // (the Lead: a fallback never rises more than a step above where he is stuck)
         }
       }
     }
