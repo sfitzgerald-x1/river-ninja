@@ -9031,6 +9031,9 @@ export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
   const C = LEG4_LOOP_CLEARINGS;
   const rectD = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
   const base = Float64Array.from(H);
+  // the run gap's north end (seed 1 only: its run faces end at z 606, beside the loop's fill): the row they end on
+  const ends = b.solids.filter((so) => so.tag === 'runnable' && so.box.min.x >= -42.5 && so.box.max.x <= -31.5 && Math.abs(so.box.max.z - 606) < 0.25);
+  const gapEnd = ends.length ? { z: Math.round(Math.max(...ends.map((so) => so.box.max.z)) / cs) * cs, x0: Math.min(...ends.map((so) => so.box.min.x)), x1: Math.max(...ends.map((so) => so.box.max.x)), top: Math.max(...ends.map((so) => so.box.max.y)) } : null;
   // (no grading within 1 m of any water: the brook's banks stay main's — the loop keeps clear of them)
   const wIdx = b.rivers.map((rv) => new RiverIndex(rv, 10));
   const nearWater = (x: number, z: number) => wIdx.some((w) => {
@@ -9048,6 +9051,13 @@ export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
       if (nearWater(x, z)) continue;
       const i = r * t.cols + c;
       const h0 = base[i];
+      // (the run gap's north end, seed 1: the row under its run faces' end faces raised flush with their tops, so the end
+      // faces are buried and no vertical face meets the loop's fill slope in a V — the crease the boss coder's bench found;
+      // the slot's north slope moves one row south, between the faces' sides)
+      if (gapEnd && Math.abs(z - gapEnd.z) < 1e-6 && x >= gapEnd.x0 - 1e-6 && x <= gapEnd.x1 + 1e-6) {
+        set(i, gapEnd.top);
+        continue;
+      }
       // (the run gap between the ditch's run faces — seed 1's, main's parkour piece, z 582 … 606, floor 61 — stays untouched)
       if (x >= -42 && x <= -32 && z >= 578 && z <= 606.5 && h0 < 64) continue;
       let y = h0;

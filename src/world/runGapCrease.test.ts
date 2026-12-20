@@ -1,0 +1,87 @@
+// THE FOREST LOOP's RUN GAP, ITS NORTH END (seed 1 only; the lead ef470499 — found by the boss coder's bench, reproduced by
+// the movement coder): run faces #11 (x −42 … −38.6) and #12 (x −35.4 … −32) ended at z 606.0 where the loop's fill
+// embankment rose at ≈ 70° from z 606: a vertical face meeting a steep slope in a V that held a dropped body in the air
+// (at (−39.0, 62.77, 606.35)). `applyForestLoop` now raises the row the faces end on flush with their tops, burying the end
+// faces; the slot's north slope moves one row south, between the faces' sides. THE PROOF is a real body: dropped every
+// 0.25 m over x −43 … −31, z 603 … 609 (`bodySurvey`: 16 headings, a jump, letting go, a held mantle) — never stuck; and
+// the movement coder's LOOP (hold forward 1 s, then forward + jump held, jump pressed every 10 ticks, dodge every 30, 11 s)
+// from the loop's road facing south and from the slot facing north, every 0.5 m across the gap's width — never HELD (inside
+// a 1 m disc over the last 8 s, under 20 % grounded, AND enclosed: fewer than 5 of 8 walk-out headings open). The faces'
+// boxes are main's; seeds 2–3 (no run gap) build the same ground as before.
+import { describe, expect, it } from 'vitest';
+import { FIXED_DT, type Level } from '../core/contract';
+import { emptyInput } from '../core/input';
+import { Sim } from '../core/sim';
+import { createPlayer } from '../mechanics/player';
+import { enclosed } from '../mechanics/player/enclosure';
+import { bodySurvey } from './bodySurvey';
+import { buildJourney } from './ascent/journey';
+import { longForm } from './journey/mode';
+
+type Motor = { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number }; grounded: boolean };
+const T = { timeout: 1_800_000 };
+
+function loopHeld(level: Level, starts: { x: number; z: number; yaw: number }[]): string[] {
+  const sim = new Sim(level);
+  const p = createPlayer({ spawn: { x: 0, y: 100, z: 0 }, yaw: 0 });
+  sim.add(p);
+  const m = (p as unknown as { motor: Motor }).motor;
+  const held: string[] = [];
+  for (const st of starts) {
+    Object.assign(m.pos, { x: st.x, y: sim.physics.groundHeight(st.x, st.z, 200).y + 0.6, z: st.z });
+    if (m.vel) Object.assign(m.vel, { x: 0, y: 0, z: 0 });
+    for (let k = 0; k < 3; k++) sim.step(emptyInput(), FIXED_DT);
+    const xs: number[] = [];
+    const zs: number[] = [];
+    let grounded = 0;
+    let last: { x: number; y: number; z: number } | null = null;
+    for (let k = 0; k < 660; k++) {
+      const i = emptyInput();
+      i.move = { x: 0, y: 1 };
+      i.cameraYaw = st.yaw;
+      const d = i.down as Record<string, boolean>;
+      const pr = i.pressed as Record<string, boolean>;
+      if (k >= 60) {
+        d.jump = true;
+        if ((k - 60) % 10 === 0) pr.jump = true;
+        if ((k - 60) % 30 === 0) d.dodge = pr.dodge = true;
+      }
+      sim.step(i, FIXED_DT);
+      if (k >= 180) {
+        xs.push(m.pos.x);
+        zs.push(m.pos.z);
+        if (m.grounded) {
+          grounded++;
+          last = { ...m.pos };
+        }
+      }
+    }
+    const cx = xs.reduce((a, b) => a + b, 0) / xs.length;
+    const cz = zs.reduce((a, b) => a + b, 0) / zs.length;
+    const r = Math.max(...xs.map((x, i) => Math.hypot(x - cx, zs[i] - cz)));
+    if (r > 0.5 || grounded / xs.length >= 0.2) continue;
+    const start = last ?? { x: m.pos.x, y: sim.physics.groundHeight(m.pos.x, m.pos.z, m.pos.y + 0.1).y, z: m.pos.z };
+    if (enclosed(sim.physics, start)) held.push(`from (${st.x}, ${st.z}) yaw ${st.yaw.toFixed(2)}: at (${m.pos.x.toFixed(2)}, ${m.pos.y.toFixed(2)}, ${m.pos.z.toFixed(2)})`);
+  }
+  return held;
+}
+
+describe("the forest loop's run gap: no crease at its north end", () => {
+  it('seed 1: the run faces end on ground flush with their tops; a real body never stuck there, the loop never held', T, () => {
+    const l = buildJourney(1);
+    const faces = l.solids.filter((so) => so.tag === 'runnable' && so.box.min.x >= -42.5 && so.box.max.x <= -31.5 && Math.abs(so.box.max.z - 606) < 0.25);
+    expect(faces.length, "the run gap's two north faces").toBe(2);
+    const top = Math.max(...faces.map((f) => f.box.max.y));
+    const hf = l.terrain;
+    const H = (x: number, z: number) => hf.heights[Math.round((z - hf.originZ) / hf.cellSize) * hf.cols + Math.round((x - hf.originX) / hf.cellSize)];
+    for (let x = -42; x <= -32; x += 2) expect(H(x, 606), `the row the faces end on at x ${x}`).toBeCloseTo(top, 2);
+    const s = bodySurvey(l, { x0: -43, x1: -31, z0: 603, z1: 609 }, 0.25);
+    const starts: { x: number; z: number; yaw: number }[] = [];
+    for (let x = -42.5; x <= -31.5; x += longForm() ? 0.5 : 1) starts.push({ x, z: 609.5, yaw: Math.PI }, { x, z: 603, yaw: 0 });
+    const held = loopHeld(l, starts);
+    console.log(`RUN GAP seed 1: the faces' top ${top.toFixed(2)}; the row at z 606 ${[-42, -40, -38, -36, -34, -32].map((x) => H(x, 606).toFixed(2)).join(' ')}; ${s.drops} drops, stuck ${s.stuck.length}${s.stuck.length ? ': ' + s.stuck.slice(0, 6).join(' | ') : ''}; the loop: ${starts.length} starts, held ${held.length}${held.length ? ': ' + held.join(' | ') : ''}`);
+    expect(s.drops).toBeGreaterThan(400);
+    expect(s.stuck).toEqual([]);
+    expect(held).toEqual([]);
+  });
+});
