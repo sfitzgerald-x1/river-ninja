@@ -469,9 +469,15 @@ export class FireTell {
       if (len >= 5) this.flick[i + Math.floor(len * 0.78)] = 2;
       i += len;
     }
+    // Slow lobes round the boundary (a few per ring, their phases from the cast's place) with a little jitter on top:
+    // neighbours differ a little, so the outline wanders instead of stepping from one segment to the next.
+    const p1 = hash(seed + 0.37) * 6.2832, p2 = hash(seed + 0.59) * 6.2832, p3 = hash(seed + 0.83) * 6.2832, p4 = hash(seed + 0.97) * 6.2832;
+    const lobe = (phase: number, n: number, i: number) => 0.5 + 0.5 * Math.sin(phase + i * 2 * Math.PI * n / this.edges);
     for (let i = 0; i < this.edges; i++) {
-      this.padOut[i] = hash(seed + 3.17 * i + 0.71); this.padIn[i] = hash(seed + 5.31 * i + 1.93);
-      this.washOut[i] = hash(seed + 7.73 * i + 2.37); this.washIn[i] = hash(seed + 9.13 * i + 4.11);
+      this.padOut[i] = 0.65 * lobe(p3, 5, i) + 0.35 * hash(seed + 3.17 * i + 0.71);
+      this.padIn[i] = 0.65 * lobe(p4, 3, i) + 0.35 * hash(seed + 5.31 * i + 1.93);
+      this.washOut[i] = 0.8 * lobe(p1, 3, i) + 0.2 * hash(seed + 7.73 * i + 2.37);
+      this.washIn[i] = 0.8 * lobe(p2, 4, i) + 0.2 * hash(seed + 9.13 * i + 4.11);
       this.blot[i] = hash(seed + 11.37 * i + 5.53) < 0.3 ? 1 : 0;
     }
     this.capPhase = hash(seed + 0.123) * 6.2832;
