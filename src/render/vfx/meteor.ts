@@ -2,7 +2,8 @@
 // `duration` (1 s) the top's footprint is marked with the fire tells' warning language — a torn ink border, ink seeping
 // in from its edges, embers gathering, a gold flare just before impact — while her dragon dives from `from` onto `a`
 // (drawn by Encounters.meteorDragon). At impact: a gold flash, flame bursting off the top and an ink splash. Then the
-// burning top is an ordinary fireZone. The game's warm fire palette, in ink-stroke shapes.
+// struck top burns over EXACTLY its box for `burnFor` s (no fireZone: a disc would burn outside the marked top). The
+// game's warm fire palette, in ink-stroke shapes.
 import * as T from 'three';
 import type { GameEvents } from '../../core/contract';
 import { Stamp, type Batch } from './ink';
@@ -25,6 +26,8 @@ export class MeteorTell {
   impacted = false;
   start = 0;
   duration = 1;
+  /** Seconds the struck top burns after the blast (over exactly its box). */
+  burnFor = 0;
   readonly a = new T.Vector3();
   readonly from = new T.Vector3();
   private x0 = 0; private x1 = 0; private z0 = 0; private z1 = 0; private y = 0;
@@ -35,7 +38,7 @@ export class MeteorTell {
   begin(e: GameEvents['groundTell'], now: number) {
     if (e.kind !== 'meteor' || !e.box || !(e.duration > 0)) return false;
     this.owner = e.ownerId; this.active = true; this.impacted = false;
-    this.start = e.startTime ?? now; this.duration = e.duration;
+    this.start = e.startTime ?? now; this.duration = e.duration; this.burnFor = Math.max(0, e.burnFor ?? 0);
     this.a.set(e.a.x, e.a.y, e.a.z);
     const f = e.from ?? { x: e.a.x, y: e.a.y + 12, z: e.a.z };
     this.from.set(f.x, f.y, f.z);
@@ -129,6 +132,61 @@ export class MeteorTell {
       const s = 2.4 + 3 * (1 - f);
       this.m.compose(this.p, camera.quaternion, this.scale.set(s, s, 1));
       stamps.add(this.m, gold, f, Stamp.Star);
+    }
+  }
+
+  /** How long it plays after the blast: its impact, or its burn if that is longer. */
+  get after() { return Math.max(METEOR_IMPACT, this.burnFor); }
+
+  /** The struck top burning over exactly its box, `age` s after the blast (0..burnFor): an ink edge on its rim (at most
+   *  0.1 m past it), a warm wash laid in rows across it (a rectangle, not a disc), flickering tongues with ember cores
+   *  spread over it, and embers rising. Fades in under the impact, out over its last 0.6 s. */
+  drawBurn(age: number, time: number, camera: T.PerspectiveCamera, stamps: Batch) {
+    if (!(age < this.burnFor)) return;
+    const alpha = Math.min(1, age / 0.25) * Math.min(1, (this.burnFor - age) / 0.6);
+    const w = this.x1 - this.x0, d = this.z1 - this.z0, cx = (this.x0 + this.x1) / 2, cz = (this.z0 + this.z1) / 2, y = this.y + 0.04;
+    const longX = w >= d, len = longX ? w : d, span = longX ? d : w;
+    // The warm wash, in rows across the box's short side, inset 0.1 m.
+    const rows = Math.max(1, Math.ceil(len / 1.5)), row = len / rows;
+    for (let r = 0; r < rows; r++) {
+      const u = -len / 2 + (r + 0.5) * row;
+      this.p.set(longX ? cx + u : cx, y, longX ? cz : cz + u);
+      this.along.set(longX ? 0 : 1, 0, longX ? 1 : 0); this.band(Math.max(0.2, span - 0.2), row * 1.1);
+      stamps.add(this.m, r % 2 ? scarlet : orange, 0.42 * alpha, Stamp.Stroke);
+    }
+    // The ink edge on the rim: each side in segments of at most 1.6 m, a 0.2 m band centred on the edge.
+    for (let side = 0; side < 4; side++) {
+      const alongX = side % 2 === 0, sl = alongX ? w : d;
+      const ex = alongX ? cx : side === 1 ? this.x1 : this.x0, ez = alongX ? (side === 0 ? this.z0 : this.z1) : cz;
+      const n = Math.max(1, Math.ceil(sl / 1.6)), seg = sl / n;
+      for (let k = 0; k < n; k++) {
+        const u0 = Math.max(0, k * seg - 0.08 * seg), u1 = Math.min(sl, (k + 1) * seg + 0.08 * seg), u = (u0 + u1) / 2 - sl / 2;
+        this.p.set(alongX ? ex + u : ex, y + 0.004, alongX ? ez : ez + u);
+        this.along.set(alongX ? 1 : 0, 0, alongX ? 0 : 1); this.band(u1 - u0, 0.2);
+        stamps.add(this.m, soot, 0.9 * alpha, Stamp.Stroke);
+      }
+    }
+    // Tongues over the top: about one per 1.5 m², at most 24, jittered in a grid inset 0.2 m, each flickering.
+    const nx = Math.max(1, Math.min(6, Math.round(w / 1.25))), nz = Math.max(1, Math.min(4, Math.round(d / 1.25)));
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+      const key = i * 7 + j * 13;
+      const fx = (i + 0.2 + 0.6 * hash(key + 1)) / nx, fz = (j + 0.2 + 0.6 * hash(key + 2)) / nz;
+      const flick = 0.75 + 0.25 * Math.sin(time * (9 + 4 * hash(key + 3)) + key);
+      const h = (0.55 + 0.6 * hash(key + 4)) * flick;
+      this.p.set(this.x0 + 0.2 + (w - 0.4) * fx, y + h * 0.42, this.z0 + 0.2 + (d - 0.4) * fz);
+      this.m.compose(this.p, camera.quaternion, this.scale.set(h * 0.5, h, 1));
+      stamps.add(this.m, (i + j) % 3 ? scarlet : orange, 0.92 * alpha, Stamp.Rise);
+      this.p.y -= h * 0.12;
+      this.m.compose(this.p, camera.quaternion, this.scale.set(h * 0.22, h * 0.5, 1));
+      stamps.add(this.m, ember, 0.85 * alpha, Stamp.Rise);
+    }
+    // Embers rising off it, on a loop.
+    for (let e = 0; e < 8; e++) {
+      const phase = (time * 0.7 + hash(e + 120)) % 1;
+      this.p.set(this.x0 + w * hash(e + 130), y + 0.2 + 2.2 * phase, this.z0 + d * hash(e + 140));
+      const size = 0.08 * (1 - phase) + 0.03;
+      this.m.compose(this.p, camera.quaternion, this.scale.set(size, size, 1));
+      stamps.add(this.m, ember, alpha * (1 - phase), Stamp.Bead);
     }
   }
 

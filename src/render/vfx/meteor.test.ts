@@ -76,3 +76,33 @@ describe('the meteor impact', () => {
     expect(at(0.1).filter(s => s.tile === Stamp.Rise).length).toBeGreaterThanOrEqual(9);
   });
 });
+
+describe('the struck top burning', () => {
+  const burn = (age: number, burnFor = 3) => {
+    const tell = new MeteorTell(), { stamps, batch } = recorder();
+    tell.begin({ ...meteor, burnFor }, 0); tell.drawBurn(age, 4 + age, camera, batch);
+    return stamps;
+  };
+  it('burns over exactly its box: nothing on the top more than 0.1 m past its rim, its whole rectangle washed (corners too)', () => {
+    const stamps = burn(1);
+    for (const s of stamps) if (isFlat(s.m)) for (const c of corners(s.m)) expect(outside(c.x, c.z)).toBeLessThanOrEqual(0.1 + 1e-6);
+    const wash = stamps.filter(s => s.tile === Stamp.Stroke && !same(s.color, soot)).map(s => s.m.clone().invert());
+    for (const [x, z] of [[10.2, -1.8], [14.8, -1.8], [10.2, 0.8], [14.8, 0.8], [12.5, -0.5]]) {
+      expect(wash.some(inv => { const l = new T.Vector3(x, 4.74, z).applyMatrix4(inv); return Math.abs(l.x) <= 0.5 && Math.abs(l.y) <= 0.5; }), `${x},${z}`).toBe(true);
+    }
+    // Tongues spread over it (inside its footprint), not a disc of them round its middle.
+    const tongues = stamps.filter(s => s.tile === Stamp.Rise).map(s => new T.Vector3().setFromMatrixPosition(s.m));
+    expect(tongues.length).toBeGreaterThanOrEqual(12);
+    for (const p of tongues) expect(outside(p.x, p.z)).toBe(0);
+    expect(Math.max(...tongues.map(p => p.x)) - Math.min(...tongues.map(p => p.x))).toBeGreaterThan(3);
+  });
+  it('lasts burnFor seconds, fading in and out; none without burnFor', () => {
+    const alpha = (s: ReturnType<typeof burn>) => Math.max(0, ...s.filter(x => x.tile === Stamp.Rise).map(x => x.alpha));
+    expect(alpha(burn(0.05))).toBeLessThan(alpha(burn(1)));
+    expect(alpha(burn(2.8))).toBeLessThan(alpha(burn(1)));
+    expect(burn(3.01)).toHaveLength(0);
+    expect(burn(1, 0)).toHaveLength(0);
+    const tell = new MeteorTell(); tell.begin({ ...meteor, burnFor: 3 }, 0);
+    expect(tell.after).toBe(3);
+  });
+});

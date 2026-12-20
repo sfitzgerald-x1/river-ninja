@@ -3028,6 +3028,17 @@ describe('the Empress\'s meteor', () => {
     vfx.update(1, [], 2.2);
     expect(count(stamps, Stamp.Stroke) + count(stamps, Stamp.Star)).toBe(0);
   });
+  it('burns its struck top for burnFor seconds after the blast, then nothing (it emits no fire zone)', () => {
+    const { bus, vfx, stamps } = harness();
+    const zones = vi.fn(); bus.on('fireZone', zones);
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', { ...meteor, burnFor: 2 });
+    vfx.update(1.5, [], 1.5); // the impact has played; it burns
+    expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10);
+    vfx.update(1.4, [], 2.9); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10);
+    vfx.update(0.2, [], 3.1); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
+    expect(zones).not.toHaveBeenCalled();
+  });
   it('is cancelled by her defeat, or her death, before it lands', () => {
     for (const end of ['defeat', 'death'] as const) {
       const { bus, vfx, stamps } = harness();

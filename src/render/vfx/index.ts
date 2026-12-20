@@ -2271,13 +2271,15 @@ export class InkVfx implements VfxSystem {
         continue;
       }
       const age = (k - 1) * m.duration;
-      if (age > METEOR_IMPACT) { m.active = false; continue; }
+      if (age > m.after) { m.active = false; continue; }
       if (!m.impacted) {
         m.impacted = true;
         this.scatter(m.a, up, 28, 5.5, 0.22, ember, Stamp.Bead, true);
         this.shake(0.35);
       }
-      m.drawImpact(age, this.camera, this.stamps);
+      // Then the struck top burns over exactly its box (the meteor emits no fireZone).
+      m.drawBurn(age, time, this.camera, this.stamps);
+      if (age <= METEOR_IMPACT) m.drawImpact(age, this.camera, this.stamps);
     }
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);

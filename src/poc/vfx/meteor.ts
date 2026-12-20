@@ -1,6 +1,6 @@
 // The Dragon Empress's meteor, for captures: pages/vfx.html?meteor&after=<s>&cam=<floor|top|wide>
 //  The nearest raised top in her real court (a solid 1.5–8 m above her floor, at least 2 m each way) is marked for 1 s
-//  (groundTell kind 'meteor') while her dragon dives from above her onto it; the blast lands at 1 s.
+//  (groundTell kind 'meteor') while her dragon dives from above her onto it; the blast lands at 1 s; then it burns 4 s.
 //  floor: from the court floor below the top · top: on the top, behind the player standing there · wide: her and the top.
 // On the journey: her real court (the world renderer and ink post), her and the player's models.
 import type { CharacterView, GameEvents } from '../../core/contract';
@@ -21,6 +21,8 @@ const spawn = level.spawns.enemies.find(s => s.boss === 'dragonEmpress')!;
 // Her court's water channel is being removed from the world: drop the water within her court here, as it will be.
 level.rivers = level.rivers.filter(r => !r.points.some(p => Math.hypot(p.x - spawn.pos.x, p.y - spawn.pos.z) < 24));
 const physics = new PhysicsWorld(level);
+/** Her real spawn id. */
+const HER = spawn.id;
 const stage = createStage();
 const { scene, camera, renderer } = stage;
 const bus = new EventBus<GameEvents>(), world = new InkWorldRenderer(), vfx = new InkVfx(), chars = new InkCharacterRenderer(), post = new InkPost();
@@ -50,7 +52,7 @@ const view = (id: number, kind: CharacterView['kind'], p: Vec3, yaw: number, ext
   invulnerable: false, hitFlash: 0, awareness: 'alert', hidden: false, aim: null, targetId: null, ...extra,
 } as CharacterView);
 const toward = (p: Vec3, o: Vec3) => Math.atan2(o.x - p.x, o.z - p.z);
-const views = [view(7, 'shogun', her, toward(her, a), { boss: 'dragonEmpress', anim: 'cast' }), view(1, 'player', a, toward(a, her))];
+const views = [view(HER, 'shogun', her, toward(her, a), { boss: 'dragonEmpress', anim: 'cast' }), view(1, 'player', a, toward(a, her))];
 // Cameras.
 const dx = a.x - her.x, dz = a.z - her.z, d = Math.hypot(dx, dz), ux = dx / d, uz = dz / d;
 if (cam === 'top') {
@@ -69,9 +71,9 @@ const step = (dt: number) => { time += dt; world.update(camera, time, dt, views)
 
 (async () => {
   await chars.ready;
-  bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' });
+  bus.emit('bossEngaged', { enemyId: HER, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' });
   for (let i = 0; i < 30; i++) step(1 / 60);
-  bus.emit('groundTell', { ownerId: 7, kind: 'meteor', a: { ...a }, box, from: { ...from }, duration: 1, startTime: time });
+  bus.emit('groundTell', { ownerId: HER, kind: 'meteor', a: { ...a }, box, from: { ...from }, duration: 1, burnFor: 4, startTime: time });
   for (let i = 0; i < Math.round(after * 60); i++) step(1 / 60);
   post.render(renderer, scene, camera, time);
   const c = stage.beginOverlay(); vfx.drawScreen(c, stage.width, stage.height, time, stage.project);
