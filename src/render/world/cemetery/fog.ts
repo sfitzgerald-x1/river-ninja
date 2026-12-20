@@ -48,9 +48,11 @@ function shells() {
   const layers=new T.InstancedBufferGeometry();
   layers.setIndex(g.index);
   layers.setAttribute('position',g.attributes.position);
-  const radii=[43,37,32,28,24.5,21.5,18.8,16.2,13.9,11.8,9.8,8];
-  layers.instanceCount=radii.length;
-  layers.setAttribute('radius',new T.InstancedBufferAttribute(new Float32Array(radii),1));
+  // Merge neighbouring samples before rasterization: six blends at most,
+  // while keeping the twelve original taps into the drifting banks.
+  const radii=[43,37, 32,28, 24.5,21.5, 18.8,16.2, 13.9,11.8, 9.8,8];
+  layers.instanceCount=radii.length/2;
+  layers.setAttribute('radii',new T.InstancedBufferAttribute(new Float32Array(radii),2));
   return layers;
 }
 
@@ -67,17 +69,17 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
     blendSrcAlpha:T.ZeroFactor,blendDstAlpha:T.OneMinusSrcAlphaFactor,
     uniforms:{bed:{value:bed},field:{value:field},time:{value:0},weight:{value:0},peace:{value:1}},
     vertexShader:`
-      attribute float radius;
+      attribute vec2 radii;
       varying vec4 wash;
       uniform sampler2D field,bed;
       uniform float time,weight,peace;
-      void main(){
-        vec3 ray=normalize(vec3(position.x/projectionMatrix[0][0],position.y/projectionMatrix[1][1],-1.));
-        vec3 dir=ray*mat3(viewMatrix);
+      vec4 sampleMist(vec3 dir,float radius){
         vec3 p=cameraPosition+dir*radius;
-        gl_Position=projectionMatrix*vec4(ray*radius,1.);
         vec3 soil=texture2D(bed,(p.xz+vec2(41.,-449.))/vec2(128.,96.)).rgb;
         float h=p.y-(46.+16.*soil.r);
+        // Skip samples buried well below the bed, leaving room for the
+        // 2 m height grid, angular interpolation and the depth stipple.
+        if(h < -2.-.16*radius) return vec4(.5,.6,.64,0.);
         vec2 flow=p.xz-vec2(.43,.16)*time;
         float pool=textureLod(field,flow*vec2(.012,.029),3.2).r;
         float thread=textureLod(field,(flow.yx+vec2(0.,time*.24))*vec2(.037,.015),2.6).g;
@@ -88,7 +90,19 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
         float cloud=.095*air+.142*ground+.185*strand*smoothstep(.26,.72,pool);
         float a=weight*(soil.g+.32*peace*soil.b)*cloud*smoothstep(6.6,12.,radius);
         vec3 mist=mix(vec3(.29,.39,.46),vec3(.63,.736,.74),.19+.46*pool+.26*ground+.09*thread);
-        wash=vec4(mist,a);
+        return vec4(mist,a);
+      }
+      void main(){
+        vec3 ray=normalize(vec3(position.x/projectionMatrix[0][0],position.y/projectionMatrix[1][1],-1.));
+        vec3 dir=ray*mat3(viewMatrix);
+        vec4 back=sampleMist(dir,radii.x),front=sampleMist(dir,radii.y);
+        float alpha=front.a+back.a*(1.-front.a);
+        float share=alpha>0. ? front.a/alpha : .5;
+        wash=vec4(mix(back.rgb,front.rgb,share),alpha);
+        gl_Position=projectionMatrix*vec4(ray*mix(radii.x,radii.y,share),1.);
+        // Clip fully dry triangles before they reach the fragment stage.
+        // Mixed triangles only lose a sliver at the transparent edge.
+        gl_Position.z=alpha>0. ? 0. : -1.00001*gl_Position.w;
       }`,
     fragmentShader:`varying vec4 wash;
       uniform mat4 projectionMatrix;
@@ -96,7 +110,8 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
         // Stipple the test (never the depth buffer) over roughly one layer
         // spacing. This feathers the rings where the pool meets flat paving.
         float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))-.5;
-        gl_FragDepth=gl_FragCoord.z-.079*projectionMatrix[3][2]*gl_FragCoord.w*grain;
+        // Reconstruct perspective depth from 1/w, independent of clip z.
+        gl_FragDepth=.5*(1.-projectionMatrix[2][2]+projectionMatrix[3][2]*gl_FragCoord.w*(1.-.30*grain));
         gl_FragColor=wash;
         #include <colorspace_fragment>
       }`,

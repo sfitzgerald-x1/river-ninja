@@ -31,7 +31,13 @@ describe('The Hollow Ronin — full-field memorials',()=>{
     const {mesh}=fog, {bed,peace}=mesh.material.uniforms;
     expect(mesh.renderOrder).toBeLessThan(0); // before lamps, wards and every warning batch
     expect(mesh.material).toMatchObject({transparent:true,depthWrite:false,depthTest:true});
-    expect(mesh.geometry.instanceCount*mesh.geometry.index!.count/3).toBeLessThan(28000);
+    // Bound rasterized layers, not just triangles: the shells cover the viewport.
+    expect(mesh.geometry.instanceCount).toBeLessThanOrEqual(6);
+    expect(mesh.geometry.instanceCount*mesh.geometry.index!.count/3).toBeLessThan(14000);
+    const taps=mesh.geometry.getAttribute('radii');
+    expect(taps.itemSize).toBe(2);
+    expect(taps.count).toBe(mesh.geometry.instanceCount);
+    expect([...taps.array]).toEqual([43,37,32,28,24.5,21.5,18.8,16.2,13.9,11.8,9.8,8].map(Math.fround));
     const court=level.forts[2], eye={x:42,y:55,z:499};
     const engaged={fortId:court.id,enemyId:court.bossSpawnId,name:court.name};
     const data:Uint8Array=bed.value.image.data;
