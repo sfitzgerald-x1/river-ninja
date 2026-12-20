@@ -37,6 +37,20 @@ import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shar
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
 
+/**
+ * NO-DRAW ZONES — THE AUTHORED AMBUSH TRIGGERS. A save reload (src/game/runSave applySaveToLevel) and a debug start prune
+ * `level.spawns.enemies` before the archers read it, so a group whose trigger-bearing ambushers were killed would lose its
+ * ground while the rest of it lives. The game calls `rememberAuthoredZones(level)` once, right after the level is built and
+ * BEFORE anything prunes its spawns; the archers then read the authored triggers from here. A level never remembered
+ * (tests, POC pages: nothing prunes them) falls back to its spawns as they are.
+ */
+const AUTHORED_TRIGGERS = new WeakMap<Level, readonly { groupId: number; x: number; y: number; z: number; r: number }[]>();
+const triggersOf = (L: Level) => L.spawns.enemies.filter((e) => e.ambush).map((e) => ({ groupId: e.groupId, ...e.ambush!.at, r: e.ambush!.radius }));
+/** Snapshot `level`'s authored ambush triggers (idempotent: a second call keeps the first snapshot). */
+export function rememberAuthoredZones(level: Level): void {
+  if (!AUTHORED_TRIGGERS.has(level)) AUTHORED_TRIGGERS.set(level, triggersOf(level));
+}
+
 /** FORT VOLLEY: a fort's post archers (one record per physics world and fort id): its members, the time and archer of
  *  its last release while the boss was engaged. */
 interface FortVolley {
@@ -1877,8 +1891,9 @@ export class ArcherActor implements EnemyActor {
     if (this.zones) return this.zones;
     const shrines = (ctx.level.checkpoints ?? []).filter((c) => c.shrine).map((c) => ({ ...c.pos }));
     const ambush: { x: number; y: number; z: number; r: number }[] = [];
+    // the AUTHORED triggers (a save reload's pruning does not remove a living group's ground), else the spawns as they are
     if (this.fortId === undefined)
-      for (const sp of ctx.level.spawns.enemies) if (sp.ambush && sp.groupId !== this.groupId) ambush.push({ ...sp.ambush.at, r: sp.ambush.radius });
+      for (const t of AUTHORED_TRIGGERS.get(ctx.level) ?? triggersOf(ctx.level)) if (t.groupId !== this.groupId) ambush.push({ x: t.x, y: t.y, z: t.z, r: t.r });
     return (this.zones = { shrines, ambush });
   }
   /** Is a target standing at `feet` inside one of this archer's no-draw zones? */

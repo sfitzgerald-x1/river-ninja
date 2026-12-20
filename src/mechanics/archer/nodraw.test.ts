@@ -11,7 +11,8 @@ import { buildAscent } from '../../world/ascent/build';
 import { buildJourney } from '../../world/ascent/journey';
 import { deliverHit, makeHit } from '../shared/damage';
 import { ARCHER } from '../shared/tuning';
-import { ARCHER_AI } from './archer';
+import { applySaveToLevel } from '../../game/runSave';
+import { ARCHER_AI, rememberAuthoredZones } from './archer';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel } from './testkit';
 
 const N = ARCHER_AI.noDraw;
@@ -149,8 +150,16 @@ describe('NO-DRAW ZONES: at the edges', () => {
     for (let i = 0; i < 8 * 60 && s.a.shot !== 'release'; i++) s.w.step();
     expect(s.a.shot).toBe('release');
     const rel = s.w.releases(10).length;
+    const proj = () => (s.a as unknown as { arrowProj: { alive(): boolean } | null }).arrowProj;
+    expect(proj()?.alive(), 'its arrow is in flight').toBe(true);
     Object.assign(s.w.player.pos, at(0, 0, 27));
-    s.w.run(1);
+    // the arrow stays LIVE after he is in the zone (nothing cuts it), for every step until it lands or hits
+    let liveSteps = 0;
+    for (let i = 0; i < 60 && proj()?.alive(); i++) {
+      s.w.step();
+      if (proj()?.alive()) liveSteps++;
+    }
+    expect(liveSteps, 'still flying the step after he stepped in').toBeGreaterThan(0);
     expect(s.w.releases(10).length).toBe(rel); // released before he stepped in, and still counted: nothing withdrawn
     expect(s.a.aborts.zone).toBe(0);
   });
@@ -190,6 +199,28 @@ describe('NO-DRAW ZONES: at the edges', () => {
     s.w.run(6);
     expect(draws(s.w)).toBe(d1);
   });
+});
+
+describe('NO-DRAW ZONES survive a save reload (the zones are the AUTHORED triggers, not the pruned spawns)', () => {
+  // the reviewer's case: journey seed 1, saved with only K3's trigger-bearing blades (2105, 2106) dead — its archer 2104
+  // and phantom 2107 still alive; K2's archer 2101, alerted, the player standing still at (36, 47.8, 409.5) on K3's ground
+  const k3 = (remember: boolean) => {
+    const L = buildJourney(1);
+    if (remember) rememberAuthoredZones(L);
+    applySaveToLevel(L, { beaten: [], killed: [2105, 2106], spent: [] });
+    const spawns = L.spawns.enemies.filter((e) => e.id === 2101);
+    const w = arena(spawns, at(36, 47.8, 409.5), { level: L });
+    w.run(0.05);
+    w.alertAll();
+    w.run(8, w.input(), () => void (w.player as unknown as { health: { heal(n: number): void } }).health.heal(5));
+    return w.releases(2101).length;
+  };
+  it('remembered before the save prunes the spawns: 0 arrows from 2101 at a player on K3\'s ground', () => {
+    expect(k3(true)).toBe(0);
+  }, 120_000);
+  it('(the case it guards: a level whose spawns were pruned WITHOUT the snapshot loses the ground — the archer shoots)', () => {
+    expect(k3(false)).toBeGreaterThan(0);
+  }, 120_000);
 });
 
 describe('NO-DRAW ZONES on the real levels: which archers change at all', () => {
