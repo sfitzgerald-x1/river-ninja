@@ -464,5 +464,28 @@ describe('door-line nudge (GateController, swing)', () => {
     expect(gates.isClosed(fortId)).toBe(false);
     expect(nudges).toEqual([]);
   });
+
+  it('movement battery: stepping on and off the line in spells shorter than the hold still fills it (the hold accumulates over the engagement)', () => {
+    const { sim, gates, fortId, nudges, run } = setup();
+    const pl = playerAt(155);
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    const on = () => (pl.box = box3(-0.3, 0, 150.5, 0.3, 1.8, 151.1)); // on the line, centre inside
+    const off = () => (pl.box = box3(-0.3, 0, 151.3, 0.3, 1.8, 151.9)); // off the line, inside, within the clearance
+    let t = 0;
+    while (!nudges.length && t < 3) {
+      on();
+      run(0.3);
+      off();
+      run(0.3);
+      t += 0.6;
+    }
+    expect(nudges.length).toBeGreaterThan(0); // 4 spells of 0.3 s on the line pass GATE_NUDGE_HOLD_S
+    expect(t).toBeLessThanOrEqual(2.4 + 1e-9);
+    // with the rule engaged he is clear and inside: it seals within the bound
+    run(GATE_SWING_S + 0.1);
+    expect(gates.isClosed(fortId)).toBe(true);
+    expect(sim.time).toBeLessThanOrEqual(4.0);
+  });
 });
 
