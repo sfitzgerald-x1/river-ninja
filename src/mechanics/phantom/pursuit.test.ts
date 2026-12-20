@@ -308,6 +308,16 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     expect(springs(w, 1)).toBe(1);
   });
 
+  it('(Sol, the landing review) an UNMARKED ambush hit before its first update behaves exactly as main: no ambush cue, its sibling stays unaware', () => {
+    const plain = trio(1, -30, null, false);
+    const w = setup(plain, at(0, 0, -56), authored(plain, level()), 0);
+    const [hidden, sib] = w.phantoms as B[];
+    deliverHit(w.ctx(), hidden, makeHit(w.player, hidden, { kind: 'shuriken', damage: 1, poiseDamage: 0, heavy: false, knockback: 0 }));
+    hold(w, 0.3, 0, -56);
+    expect(springs(w, 1)).toBe(0);
+    expect(sib.awareness()).toBe('unaware');
+  });
+
   it('(the Lead’s (d)) with the no-ground clock held set, a member within reach still strikes from where it stands — and its strike clears the clock: no end at 10 s while they fight him', () => {
     const w = rig(trio(1, -30));
     hold(w, 1.0, 0, -32);

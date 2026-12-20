@@ -12,12 +12,18 @@ import { scriptedInput } from '../../core/input';
 import { Rng } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { setupReal } from './testkit';
+import { PHANTOM_AI } from './phantom';
+import { PHANTOM } from '../shared/tuning';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
 const env = ((globalThis as B).process?.env ?? {}) as Record<string, string | undefined>;
 const RUN = env.FOREST_BENCH === '1';
 const KILLALL = env.P_KILLALL === '1';
+/** The longest a phantom's sequence can normally run (vanish, unseen, the longest wait for a slash slot, its tell, its leap,
+ *  its recovery): a sequence counts as the group's activity for at most this long — one frozen in 'recover' / 'limbo'
+ *  stops counting. */
+const SEQ_MAX = PHANTOM.vanishTime + PHANTOM.unseenTime + PHANTOM_AI.maxHold + PHANTOM.appearTell + PHANTOM.leapTime + PHANTOM.recover;
 /** Line points ahead of his progress that count (progress, and the walkable route's goal: the same window). */
 const AHEAD = 25;
 
@@ -107,6 +113,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
     w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) strikesAt++; });
     // (the no-idle measure) his landed hit on a pursuing member is an exchange going on, not an idle group
     let hitOnThem = -9;
+    const prevSeq = new Map<number, string>(), seqAt = new Map<number, number>();
     w.sim.events.on('hit', (e: B) => { if (e.attackerId === p.id && phIds.has(e.targetId) && e.damage > 0) hitOnThem = w.sim.time; });
     w.sim.events.on('enemyTelegraph', (e: B) => {
       if (!phIds.has(e.enemyId) || rng.next() < 0.2) return; // (it misses one tell in five)
@@ -142,8 +149,13 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       }
       // the no-idle measure (pursuit): an awake pursuing group that sees him starts something within 3 s
       const pur = awake.filter((q) => q.pursuingNow);
+      // which members STARTED a sequence since the last tick (compared, then recorded, once per tick)
+      for (const q of w.phantoms as B[]) { if (q.seq !== 'none' && (prevSeq.get(q.id) ?? 'none') === 'none') seqAt.set(q.id, t); prevSeq.set(q.id, q.seq); }
+      const active = (q: B) => q.seq !== 'none' && t - (seqAt.get(q.id) ?? -Infinity) <= SEQ_MAX;
       if (pur.length) {
-        if (pur.some((q) => q.seq !== 'none') || t - hitOnThem < 1 / 60 + 1e-9) lastStart = t;
+        // activity: a member inside a sequence for at most its normal full length (SEQ_MAX: a member frozen in 'recover' or
+        // 'limbo' stops counting), or his own landed hit on one (an exchange going on)
+        if (pur.some(active) || t - hitOnThem < 1 / 60 + 1e-9) lastStart = t;
         const seen = pur.some((q) => w.ctx().physics.lineOfSight({ x: q.pos.x, y: q.pos.y + 1.1, z: q.pos.z }, { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z }));
         if (!seen || !p.view?.().grounded) lastStart = t; // (only a STANDING player: hanging / clinging is the stated hiding place)
         if (t - lastStart > maxIdle) {
