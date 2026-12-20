@@ -23,41 +23,50 @@ describe('The Hollow Ronin — full-field memorials',()=>{
     expect(at(470)).toBeLessThan(at(480));
     expect(at(532)).toBeLessThan(at(524));
   });
-  it('clears every court and gate texel before the first attack; keeps the graves misty',()=>{
+  it('keeps pooled wash under the tells and protects live bodies, including full court diagonals',()=>{
     const level=buildJourney(1), terrain=new Heightfield(level.terrain), field=new T.Texture();
-    const events=new EventBus<GameEvents>();
     expect(shrineFog({...level,solids:[]},terrain,field)).toBeUndefined();
+    const events=new EventBus<GameEvents>();
     const fog=shrineFog(level,terrain,field,events)!;
-    const {mesh}=fog, {bed,peace}=mesh.material.uniforms;
+    const {mesh}=fog, {guards,count}=mesh.material.uniforms;
     expect(mesh.renderOrder).toBeLessThan(0); // before lamps, wards and every warning batch
     expect(mesh.material).toMatchObject({transparent:true,depthWrite:false,depthTest:true});
-    // Bound rasterized layers, not just triangles: the shells cover the viewport.
-    expect(mesh.geometry.instanceCount).toBeLessThanOrEqual(6);
+    expect(mesh.material.blending).toBe(T.CustomBlending); // no foreground replay
     expect(mesh.geometry.instanceCount*mesh.geometry.index!.count/3).toBeLessThan(14000);
-    const taps=mesh.geometry.getAttribute('radii');
-    expect(taps.itemSize).toBe(2);
-    expect(taps.count).toBe(mesh.geometry.instanceCount);
-    expect([...taps.array]).toEqual([43,37,32,28,24.5,21.5,18.8,16.2,13.9,11.8,9.8,8].map(Math.fround));
-    const court=level.forts[2], eye={x:42,y:55,z:499};
-    const engaged={fortId:court.id,enemyId:court.bossSpawnId,name:court.name};
-    const data:Uint8Array=bed.value.image.data;
-    const index=(x:number,z:number)=>4*((x+40)/2+64*(z-450)/2);
-    // Include the linear filter's support outside the seal, and the stair landing.
-    for(let x=28;x<=64;x+=2) for(let z=488;z<=524;z+=2) expect(data[index(x,z)+1]).toBe(0);
-    for(let x=38;x<=44;x+=2) for(let z=478;z<490;z+=2) expect(data[index(x,z)+1]).toBe(0);
-    expect(data[index(10,500)+1]).toEqual(255);
-    expect(data[index(46,508)+2]).toEqual(255);
-    events.emit('bossEngaged',{...engaged,fortId:1});fog.update(eye,0,0);
-    expect(peace.value).toBe(1);
-    for(const end of ['bossDisengaged','bossDefeated'] as const) {
-      events.emit('bossEngaged',engaged);fog.update(eye,1,0);
-      expect(peace.value).toBe(0);
-      events.emit(end,engaged);fog.update(eye,2,.1);
-      expect(peace.value).toBeGreaterThan(0);expect(peace.value).toBeLessThan(1);
+    const {anchor,shape}=mesh.geometry.attributes;
+    let graves=0,stairs=0,inside=0;
+    for(let i=0;i<anchor.count;i++) {
+      const x=anchor.getX(i),z=anchor.getZ(i);
+      expect(anchor.getY(i)).toBeCloseTo(terrain.height(x,z),4);
+      expect(shape.getY(i)*1.1).toBeLessThan(1.8);
+      if(x<25) graves++;
+      else if(z<489) stairs++;
+      else if(x>30) inside++;
     }
-    fog.off();events.emit('bossEngaged',engaged);fog.update({...eye,z:19},10,4);
-    expect(peace.value).toBe(1);expect(mesh.visible).toBe(false);
-    bed.value.dispose();mesh.geometry.dispose();mesh.material.dispose();field.dispose();
+    expect(Math.min(graves,stairs,inside)).toBeGreaterThan(0);
+    const eye={x:31,y:55,z:490};
+    const threats=[7.5,10,30,45].map(d=>({hp:1,pos:{x:31,y:52,z:490+d}}));
+    fog.update(eye,1,[...threats,{pos:eye,hp:0},{pos:{...eye,z:130},hp:5}]);
+    expect(mesh.visible).toBe(true);expect(count.value).toBe(threats.length);
+    expect(guards.value[2].toArray()).toEqual([0,-2,30,1.25]);
+    const a={x:46,y:52,z:515}, b={...a,z:506.2};
+    const strike={ownerId:20,kind:'wispStrike' as const,a,b,radius:1.5,halfWidth:.35,duration:1.15,startTime:1};
+    events.emit('groundTell',strike);
+    events.emit('groundTell',{ownerId:21,kind:'wispRise',a,radius:1,duration:1.2});
+    events.emit('groundTell',{ownerId:22,kind:'cutWedge',a,radius:2.6,duration:.6});
+    events.emit('teleport',{actorId:22,from:a,to:b,phase:'vanish',duration:.3});
+    fog.update(eye,1.1,threats);
+    expect(count.value).toBe(threats.length+10);
+    const lane:T.Vector4[]=guards.value.slice(threats.length,threats.length+7);
+    for(let z=b.z;z<=a.z;z+=.1)
+      expect(lane.some(p=>Math.hypot(p.z+eye.z-z,.35)<p.w)).toBe(true);
+    fog.update(eye,2,Array(guards.value.length+1).fill(threats[0]));
+    expect(mesh.visible).toBe(false);
+    fog.update(eye,3.2);expect(mesh.visible).toBe(true);expect(count.value).toBe(0);
+    fog.off();events.emit('groundTell',{...strike,startTime:3.2});
+    fog.update(eye,3.3);expect(count.value).toBe(0);
+    fog.update({...eye,z:19},4);expect(mesh.visible).toBe(false);
+    mesh.geometry.dispose();mesh.material.dispose();field.dispose();
   },30000);
   for(const seed of [1,2,3,42]) it(`seats every visible foot and top on Journey ${seed}`,()=>{
     const level=buildJourney(seed),field=new Heightfield(level.terrain);
