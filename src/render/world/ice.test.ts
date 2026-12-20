@@ -21,6 +21,25 @@ it('interpolates ice coverage, not IDs, without moving the walkable or damp surf
   lake.dispose();dry.dispose();mat.dispose();
 });
 
+it('tracks the local snow lip through peaks, saddles and the receding shoulder without moving any ground',()=>{
+  const heights=[78,78,78,78,78,78, 90,119,105,114,96,78, 90,119,105,114,96,78];
+  const data={cols:6,rows:3,originX:0,originZ:86,cellSize:2,heights,paint:heights.map((_,i)=>i===17?5:2)};
+  const mat=new T.MeshBasicMaterial();
+  const g=ground(data,mat,[],undefined,undefined,{x:0,z:0}).geometry;
+  const {ice,position}=g.attributes;
+  for(let i=0;i<ice.count;i++) {
+    if(position.getZ(i)>88) continue;
+    const x=position.getX(i)/2, k=Math.min(4,Math.floor(x));
+    const lip=T.MathUtils.lerp(heights[k+6],heights[k+7],x-k);
+    // The leftmost column also rises to the east at the right-angle bend.
+    const jog=29*Math.max(0,1-x);
+    expect(ice.getX(i)).toBe(0);
+    expect(Math.abs(position.getY(i)+ice.getY(i)*63.75-lip-jog*(position.getZ(i)-86)/2)).toBeLessThan(.126);
+  }
+  expect(ice.getX(17)).toBe(1);
+  g.dispose();mat.dispose();
+});
+
 it('fades to shallows at both the shore and the island, independent of grid spacing',()=>{
   for(const cellSize of [1,.5]) {
     const mid=12/cellSize,cols=mid*2+1;

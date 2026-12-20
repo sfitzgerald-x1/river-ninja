@@ -98,7 +98,17 @@ describe('the Fort shrine arms before the King engages (live enemies, both ways 
     console.log(`fort shrine: a player who swims the river and climbs the east bank into the court without touching either zone resumes at the ${prev} (the lead's stated limit: no zone can hold a margin the King already sees)`);
     expect(i).toBeGreaterThan(0);
   });
-  for (const entry of ['breach', 'gate'] as const) {
+  // THE NORTH BREACH NO LONGER ARMS IT (the lead's ruling on the user's resume bug): it lies on the fort's side of the
+  // river, and the shrine now stands on the near side at the bridge's east end — a walk in by the breach leaves it unarmed
+  it(`${ENTRIES.breach.name}: 10 seeded walks — the Fort shrine is NOT armed from the fort's side of the river`, { timeout: 600_000 }, () => {
+    const armed: string[] = [];
+    for (const { j, sprint } of JIT) {
+      const w = walkIn(level, 'breach', j, sprint);
+      if (w.armedAt) armed.push(`jitter ${j.toFixed(2)} ${sprint ? 'sprint' : 'walk'}: armed at (${w.armedAt.x.toFixed(1)}, ${w.armedAt.z.toFixed(1)})`);
+    }
+    expect(armed).toEqual([]);
+  });
+  for (const entry of ['gate'] as const) {
     it(`${ENTRIES[entry].name}: 10 seeded walks (jittered across the approach, walk and sprint) — armed before the first engagement`, { timeout: 600_000 }, () => {
       const bad: string[] = [];
       for (const { j, sprint } of JIT) {

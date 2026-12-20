@@ -257,6 +257,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #ifdef GLADE
           uniform vec4 glade;
         #endif
+        #ifdef REAR_VALLEY
+          uniform vec2 rearValley;
+        #endif
         uniform bool rawContact;
         uniform vec4 bounds;
       #endif
@@ -441,7 +444,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           if(finish<-.5) {
             // Tilted mineral bands across the bank, not vertical streaks
             // around each cylinder. Lift the dry nib at the pale crown.
-            float wash=tint.g+.22*pool+.27*grain;
+            float wash=(finish< -4.5?.08+.6*tint.b:tint.g)+.22*pool+.27*grain;
             float crown=smoothstep(.27,.64,wash+.12*facing);
             float cheek=smoothstep(.18,.77,max(facing,N.y)+.32*pool+.21*grain);
             float bed=.84*p.y+.37*p.x-.41*p.z+.29*abs(fract(.8*across)-.5)+.32*pool+.07*grain;
@@ -490,6 +493,21 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float rim=1.-smoothstep(.003,.012+width,abs(fault-.018));
               paperInk+=vec3(.27,.24,.19)*rim;
               paperInk*=1.-.985*core;
+            }
+            // Shrine stele: the cord crosses the slanted fault planes, with
+            // green stain below and pale blue-grey mineral above.
+            if(finish< -4.5) {
+              float u=tint.g-.5, v=tint.b;
+              float foot=1.-smoothstep(.33,.59,v+grain*.21+.35*(patina.r-.5));
+              paperInk=mix(paperInk*vec3(.78,.94,1.13),vec3(.11,.153,.044)*(.8+grain),.71*foot);
+              // The old shimenawa has sunk into the stone. Lay its twisted
+              // straw strands and two paper streamers into the same surface.
+              float cord=tint.b-.585-.078*u*u+.007*grain;
+              float braid=fract(u*24.-cord*17.);
+              vec3 straw=mix(vec3(.085,.048,.022),vec3(.57,.366,.135),braid);
+              paperInk=mix(paperInk,straw,1.-smoothstep(.012,.018,abs(cord)));
+              float ribbon=abs(abs(u)-.21+.034*step(.055,-cord)-.027*step(.091,-cord));
+              if(cord<-.011 && cord>-.129 && ribbon<.024) paperInk=vec3(.87,.875,.79)*(.91+grain);
             }
             nib=mix(.89,.06+.38*split,smoothstep(.12,.4,wash+.36*(patina.g-.5)));
           } else if(finish>.5 && finish<1.5) {
@@ -903,6 +921,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           float settle=smoothstep(.51,.93,N.y+.37*fleck);
           float drift=smoothstep(-.13,.21,fleck+.42*snow-.17);
           float depth=snow*settle*(.48+.49*drift);
+          float sunlitRim=0.;
           #ifdef TERRAIN
             depth*=.68+.32*ground.r;
             // Shelves collect powder but the broken dark beds stay visible.
@@ -979,8 +998,38 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float dust=cap*smoothstep(.27,.72,fine.g+.4*pool+.32*block);
               depth=mix(depth,snow*.89*dust,wall);
             }
+            #ifdef DRIFT_LEDGE
+              // The high shelf behind the temple is seen almost edge-on from
+              // the lake. Carry the cornice down its face in broken fans of
+              // snow, leaving dark flutes between them. Use the terrain's own
+              // grain and depth: no detached snow surface over the cliff.
+              float rise=p.y-islandY.x;
+              float across=abs(garden.x-12.);
+              if(winterCherry.z>0. && garden.y>80. && rise>4. && across<53.) {
+                // The dry side of the ice attribute measures the drop from
+                // each peak, saddle and buttress, not a constant snow line.
+                float drop=freeze.y*63.75;
+                float ridge=smoothstep(80.,83.,garden.y)*smoothstep(11.,21.,rise)
+                           *(1.-smoothstep(49.,53.,across));
+                float run=p.x+.48*garden.y;
+                float fold=run+.36*rise+1.6*sin(.34*run-.23*rise)+.74*fleck;
+                float spine=abs(fract(.053*fold)-.5);
+                float flake=abs(fract(.14*fold+.061*rise+.28*fine.g)-.5);
+                float gully=.61*sin(.22*run+.27*rise)+.35*sin(.32*fold)+.28*grain;
+                float fan=18.*(.29-spine)+6.*gully+2.*fleck;
+                // Even a wind-scoured summit keeps a narrow cap. Fork into
+                // longer drifts over the shaded spurs below it.
+                float edge=max(1.8+1.9*fleck+.9*gully,4.8+fan)-drop;
+                float cornice=smoothstep(-.6,1.2,edge);
+                float shelf=smoothstep(.29,.52,flake+.16*fleck)*smoothstep(-13.,1.,edge);
+                float slate=.035+.23*spine+.16*flake+.049*gully;
+                paperInk=mix(paperInk,vec3(.75,.91,1.03)*slate,ridge*.78*slope);
+                depth=max(depth,ridge*snow*max(.97*cornice,.83*shelf));
+                sunlitRim=ridge*cornice*(1.-smoothstep(0.,6.,drop));
+              }
+            #endif
           #endif
-          float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
+          float sunlit=clamp(.84*level+.22*N.y+.36*fleck+.61*sunlitRim,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
           #if defined(DRIFT_LEDGE) && !defined(TERRAIN)
@@ -1017,6 +1066,22 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           if(finish>14.5) col=mix(paperInk,col,.21);
         #endif
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
+        #ifdef REAR_VALLEY
+          // Ink the two spurs behind the closed gate. Broken vertical washes
+          // give way to brighter vapour towards the end of the heightfield.
+          float behind=rearValley.y-p.z;
+          float flank=abs(p.x-rearValley.x);
+          if(behind>0. && flank<80.) {
+            float veil=smoothstep(0.,5.,behind)*(1.-smoothstep(56.,80.,flank));
+            float rake=.37*flank+.18*behind-.097*p.y+.33*pool;
+            float flute=abs(fract(rake*.48+.052*sin(rake*3.))-.5);
+            float seam=smoothstep(.04,.23,flute+.14*grain);
+            float tone=clamp(.36+.39*seam+.31*grain+.6*pool+.21*N.y,0.,1.);
+            vec3 crag=mix(vec3(.017,.032,.039),vec3(.163,.213,.201),tone*tone);
+            float vapor=smoothstep(4.,29.,behind+5.*grain+3.*pool+.19*(44.-p.y));
+            col=mix(col,mix(crag,vec3(.66,.755,.782),.32*vapor),veil*.82);
+          }
+        #endif
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
         ${sightAlpha}
         #if NUM_POINT_LIGHTS > 0

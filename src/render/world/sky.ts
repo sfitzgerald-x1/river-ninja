@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Backdrop, Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import type { Crossing } from './toll';
@@ -50,6 +51,48 @@ export function skydome(b: Backdrop) {
   return sky;
 }
 
+/** Journey's closed gate and its water arch. The shorter Ascent uses the
+ * same timber kit, but has neither this valley mouth nor the mountain leg. */
+export function rearValley(level: Level) {
+  const gate=level.solids.find(s=>s.group===1300 && s.tag==='gatehouse');
+  if(!gate || !level.solids.some(s=>s.leg===4)) return;
+  const {min,max}=gate.box;
+  return new T.Vector2((min.x+max.x)*.5+4,min.z-1);
+}
+
+// Offset the saddle from one ridge to the next, like overlapping brush
+// strokes. The blue at each crest drains into paper below it. All three
+// folds share the first mountain belt's material and depth pass.
+function valleyFolds(belt:T.BufferGeometry,axis:number,edge:number) {
+  const parts=[belt], paper=new T.Color('#e2e9ed'), tint=new T.Color();
+  for(const [setback,notch,peak,ink] of [[18,.23,1.08,0x344858],[52,-.22,1.18,0x526676],[103,.16,1.31,0x8598a6]]) {
+    const slices=88, steps=6, g=new T.PlaneGeometry(1,1,slices,steps);
+    const p=g.attributes.position, colors=new Float32Array(p.count*3), rock=new T.Color(ink);
+    const span=setback+39;
+    for(let i=0;i<=slices;i++) {
+      const u=2*i/slices-1, a=u+setback;
+      const spur=.064*Math.sin(a*13)+.026*Math.cos(a*29)+.009*Math.sin(a*83);
+      const shoulder=T.MathUtils.smoothstep(Math.abs(u-notch),0,.54);
+      const crest=(peak-.65+.65*shoulder+spur)*(1-T.MathUtils.smoothstep(Math.abs(u),.65,1));
+      for(let j=0;j<=steps;j++) {
+        const id=i+j*(slices+1), f=j/steps;
+        const h=crest-f*(crest+.18);
+        const fold=.065*Math.sin(22*a+f*4)+.036*Math.sin(53*a-f*7);
+        p.setXYZ(id,axis+span*(u-.12*f*notch),9+span*h,edge-setback+span*(.18*f-.04*Math.sin(12*a)));
+        const haze=1-T.MathUtils.smoothstep(h+fold,.15,.84);
+        tint.copy(rock).lerp(paper,.79*haze+.11+fold).toArray(colors,id*3);
+      }
+    }
+    g.setAttribute('color',new T.BufferAttribute(colors,3));
+    // Keep the plane's uniform light: a hard specular-looking vertical
+    // stripe on each narrow fold would read as a waterfall.
+    parts.push(g);
+  }
+  const merged=mergeGeometries(parts);
+  for(const g of parts) g.dispose();
+  return merged;
+}
+
 // Keep other valleys and the flanking peaks intact. The lip's fall volume
 // gives the centre, width and direction of the pass even without a fort.
 function hilltop(level:Level) {
@@ -66,6 +109,7 @@ export function mountains(level: Level) {
   const { terrain: t, backdrop: b } = level;
   const w = (t.cols - 1) * t.cellSize / 2, d = (t.rows - 1) * t.cellSize / 2;
   const seed = new Rng(b.seed), bands = [], pass=hilltop(level);
+  const garden=level.decor.find(d=>d.leg===4 && d.tag==='snow-sakura')?.pos;
   for (let layer = 0; layer < 3; layer++) {
     const slices = 420, steps = 16, g = new T.PlaneGeometry(1, 1, slices, steps);
     const p = g.attributes.position, phase = seed.range(0, 6.28);
@@ -90,6 +134,16 @@ export function mountains(level: Level) {
           const recess=T.MathUtils.smoothstep(behind,0,55)*(1-T.MathUtils.smoothstep(angle,.08,.94));
           height-=recess*Math.max(0,height-pass.y)*.66;
         }
+        // Journey's summit falls away on both sides of the temple. Carry
+        // the nearest distant ridge through those saddles, behind the end
+        // of the heightfield. Keep the central dip clear of the sun.
+        if(garden && layer===0 && pz>level.bounds.max.z) {
+          const u=px-garden.x;
+          const fold=8*Math.sin(u*.068)+5*Math.cos(u*.131)+3*Math.sin(1.83*j+phase);
+          const shoulder=1-T.MathUtils.smoothstep(Math.abs(u),110,160);
+          const crest=garden.y+36+fold+31*T.MathUtils.smoothstep(Math.abs(u),28,86);
+          height=Math.max(height,shoulder*(1-Math.abs(2*f-1))*crest);
+        }
         p.setXYZ(id, px, height, pz);
         const mist = Math.exp(-Math.max(0, height) / 17) * .65;
         tint.copy(rock).lerp(mistColor, mist).toArray(colors, id * 3);
@@ -107,7 +161,8 @@ export function mountains(level: Level) {
         outgoingLight=mix(outgoingLight,vec3(.9,.9,.88),haze);
         #include <opaque_fragment>`);
     };
-    const belt = new T.Mesh(g, material);
+    const rear=layer===0 && rearValley(level);
+    const belt = new T.Mesh(rear ? valleyFolds(g,rear.x,t.originZ) : g, material);
     belt.renderOrder = 100;
     bands.push(belt);
   }

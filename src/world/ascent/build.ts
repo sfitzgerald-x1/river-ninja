@@ -17,7 +17,7 @@ import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../
 import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { vinedBlock } from '../structures';
-import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
+import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, FORT_SHRINE_SPOTS, keepArenas, OPEN_FORTS, setClass } from './arenas';
 import { LATE_SOLIDS } from './arenaKit';
 import { platform, RONIN_COLUMNS, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
@@ -1134,7 +1134,7 @@ export function wetRock(level: Level, phys: PhysicsWorld, s: Level['solids'][num
     }
   return false;
 }
-const WET_ROCK_KEEP = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+const WET_ROCK_KEEP = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'run-rock']); // ('run-rock': a leg's runnable face — leg 2's gap face stands in its pool; the journey coder's finding)
 
 /** NOTHING THROUGH A CURTAIN (the captain's blocker): a loose rock — a landform outcrop or boulder, not a stepping stone,
  *  seal or parkour face — standing > 0.1 m over a plunge pool inside a fall's drawn curtain footprint is dropped. */
@@ -1167,7 +1167,7 @@ function fitTrunks(level: Level): number {
   return n;
 }
 function dropCurtainRocks(level: Level): number {
-  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'run-rock']);
   const frames = (withFalls(level).falls ?? []).map((f) => ({ f, c: curtainFrame(f, level.rivers) }));
   const n0 = level.solids.length;
   level.solids = level.solids.filter((s) => {
@@ -1894,7 +1894,10 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   // the arenas' LATE solids last, ids past every other (no existing solid renumbered: the renderer seeds meshes from ids)
   {
     let id = Math.max(lateFrom, ...level.solids.map((q) => q.id + 1));
-    for (const q of [...LATE_SOLIDS].sort((u, v) => (u.rank ?? 0) - (v.rank ?? 0))) level.solids.push({ id: id++, box: box3(r3(q.box.min.x), r3(q.box.min.y), r3(q.box.min.z), r3(q.box.max.x), r3(q.box.max.y), r3(q.box.max.z)), material: q.material, tag: q.tag, group: q.group });
+    for (const q of [...LATE_SOLIDS].sort((u, v) => (u.rank ?? 0) - (v.rank ?? 0))) {
+      q.onId?.(id);
+      level.solids.push({ id: id++, box: box3(r3(q.box.min.x), r3(q.box.min.y), r3(q.box.min.z), r3(q.box.max.x), r3(q.box.max.y), r3(q.box.max.z)), material: q.material, tag: q.tag, group: q.group });
+    }
   }
   mark('finish');
   void forts;
@@ -1917,7 +1920,10 @@ export function ascentShrineApproaches(level: Level): ShrineApproach[] {
   const ford = chainArc(ch, CROSSINGS.ford.x, CROSSINGS.ford.z).s - 12; // (the ford ambush's trigger: radius 8 + 4)
   const out: ShrineApproach[] = [{ name: SHRINE_NAMES[0], s0: glade, s1: ford }];
   // (an OPEN fort's approach runs on through it to its seal: its shrine stands inside the gate — the lead's ruling ii)
-  forts.forEach((e, i) => out.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, fort: e.f.id, s0: i === 0 ? ford : sealArc(forts[i - 1].f), s1: OPEN_FORTS.includes(e.f.id) && e.f.seal?.length ? sealArc(e.f) : e.s }));
+  // (EVERY arena's shrine stands on its approach BEFORE the road enters its box — the open fort's too: the lead's ruling on
+  // the user's bug, "falling in the fort shrine spawned me in this weird section": its shrine had stood in the barracks'
+  // west room inside the King's fort, armed from the bridge, so a death resumed him inside the arena past the river)
+  forts.forEach((e, i) => out.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, fort: e.f.id, s0: i === 0 ? ford : sealArc(forts[i - 1].f), s1: e.s }));
   return out;
 }
 /** RESUME SHRINES (the lead, 18:15 / 18:43; the captain's review): one on each approach — the Sakura shrine at the first
@@ -1931,15 +1937,19 @@ function ascentShrines(level: Level): void {
   const plan = ascentShrineApproaches(level).map((a) => ({
     name: a.name,
     order: (a.fort === undefined ? shrineOrder(a.s0 + 2, a.s0 + 40, a.s0) : shrineOrder(a.s1 - 30, a.s1 - 20, a.s0)).filter((s) => s >= a.s0 && s <= a.s1),
-    spots: a.fort !== undefined && OPEN_FORTS.includes(a.fort) ? OPEN_FORT_SHRINE_SPOTS[a.fort] : undefined,
+    spots: a.fort !== undefined && OPEN_FORTS.includes(a.fort) ? FORT_SHRINE_SPOTS : undefined, // (the Fort shrine: the bridgehead)
   }));
-  SHRINE_MISSES.push(...addShrines(level, phys, ch, plan, OPEN_FORTS));
-  // the open fort's shrine is ARMED by walking in (Checkpoint.activateZones, #269): through the gatehouse's passage or
-  // the north breach's mouth — it stands off the road in the barracks (the lead's ruling A + the captain's zones)
+  SHRINE_MISSES.push(...addShrines(level, phys, ch, plan));
+  // the Fort shrine (before the King's fort, on the near side of the river) is ARMED as he passes it AND across the toll
+  // bridge's whole deck (Checkpoint.activateZones, #269: he asked for it to hold "across the river"); NOT from the north
+  // breach's approach, which lies on the fort's side of the river (a resume from there would cross the bridge twice)
   for (const f of level.forts.filter((q) => OPEN_FORTS.includes(q.id))) {
-    const cp = level.checkpoints.find((c) => c.shrine && c.pos.x >= f.bounds.min.x && c.pos.x <= f.bounds.max.x && c.pos.z >= f.bounds.min.z && c.pos.z <= f.bounds.max.z);
+    const cp = level.checkpoints.find((c) => c.shrine && c.name === SHRINE_NAMES[1]);
     const y = f.courtyard.min.y;
-    if (cp) cp.activateZones = FORT_SHRINE_ACTIVATION.map((r) => box3(r.x0, y - 1, r.z0, r.x1, y + 4, r.z1));
+    if (cp) {
+      cp.activateZones = FORT_SHRINE_ACTIVATION.map((r) => box3(r.x0, y - 1, r.z0, r.x1, y + 4, r.z1));
+      cp.yaw = Math.round((-Math.PI / 2) * 1000) / 1000; // (facing the bridge, west, as a resume faces the way on)
+    }
   }
 }
 /** The shrines the last build could not place (and why) — for the tests' messages. */
@@ -2038,6 +2048,9 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
   for (const e of level.spawns.enemies) {
     const amb = (e as { ambush?: { at: Vec3 } }).ambush;
     if (!amb) continue;
+    // (only the ambushes on MY road, south of the cut: a later leg's ambush starts are that leg's own — this search walks
+    // back along my road, and put leg 4's assassins' starts in leg 1 once the live Ronin let them spawn)
+    if (amb.at.z >= CUT) continue;
     const id = `ambush-${e.groupId}`;
     if (out.some((q) => q.id === id)) continue;
     const [x, z, yaw, nm] = quietOf((o) => roadBefore(amb.at.x, amb.at.z, 14 + o), `before the ambush (group ${e.groupId})`);

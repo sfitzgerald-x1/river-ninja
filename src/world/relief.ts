@@ -14,6 +14,7 @@ import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
+import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { type TreeKind } from './forest';
 import { buriedShare, createLandforms, deferRockDrop, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
@@ -93,6 +94,11 @@ export interface ReliefInfo {
   slopeEnd(z: number): number;
   /** Rectangles trees must leave clear (cut walls, rocks the relief places). */
   keepOut: Rect[];
+  /** Leg 4's summit raised on this level (`applyTempleSummit`, after every relief pass): from then on `reliefFeatures`
+   *  declares its faces for the validator — before it, no pass sees it (the solids keep main's ids). */
+  summitRaised?: boolean;
+  /** The valley behind the spawn's gate reshaped on this level (`applySpawnValley`): from then on declared. */
+  spawnValley?: boolean;
   /** The tors (archer posts / perches): centre, flat top height, height above the nearest path, top width. */
   tors: { x: number; z: number; top: number; above: number; w: number; step: [number, number] }[];
   /** Opener lines' natural half (plan §11.11): a runnable face beside the path and the grab ledge it leads to. */
@@ -4407,6 +4413,10 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
     hook.placeRocks = (b, ctx) => {
       place(b, ctx);
       const nr = dropReachRocks(b, info);
+      // (leg 4's summit behind the hall, raised last: see `applyTempleSummit`)
+      applyTempleSummit(b, info);
+      // (and the valley behind the spawn's gate, reshaped last: see `applySpawnValley`)
+      applySpawnValley(b, info);
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -4698,6 +4708,15 @@ export function buildAscentPreview(
       x1 = Math.max(x1, a1p.x1 + 12);
       b.solid(box3(a1p.x1, end[1] - 0.4, zb - 2, x1, end[1] + 0.02, zb + 2), 'wood', { tag: 'bridge' });
     }
+  }
+  // (the journey's spawn gate and its palisades, the world coder's `spawnGate`, stand in as ONE wall: they close the valley
+  // mouth behind the spawn — the ground behind them is the low valley `applySpawnValley` shapes, so the preview's
+  // 'valley' line must see them as the real level does; top = the ground at the gate's middle + SPAWN_GATE.top)
+  if (journeyOf(layout) && info.tight) {
+    const G = SPAWN_GATE;
+    const top = b.th((G.x0 + G.x1) / 2, (G.z0 + G.z1) / 2) + G.top;
+    const r = b.terrainRange(rectXZ(46, G.z0, 86, G.z1));
+    b.solid(box3(46, r.min - 0.3, G.z0, 86, top, G.z1), 'wood', { tag: 'gate-standin' });
   }
   for (const sb of opts.seals === false ? [] : sealBoxes(layout, info)) {
     const r = b.terrainRange(rectXZ(sb.box.min.x, sb.box.min.z, sb.box.max.x, sb.box.max.z));
@@ -6406,6 +6425,16 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       const z = vz(i);
       return tops.some((t) => x >= t.x0 && x <= t.x1 && z >= t.z0 && z <= t.z1) && g[i] >= J.Y - 0.5;
     }, null));
+    // THE MOUNTAIN BEHIND THE HALL (the lead b505901c): from the court, its annex, the far deck and its walk and the strips
+    // behind them, with Phase, nothing reaches the summit — a player up the mountain is out of the level
+    if (TEMPLE_SUMMIT_ON.on)
+      out.push(floodFrom('summit', (x, z, i) => {
+        // (the starts: the court, annex, far deck, walk and strips; and the ground at the shoulders' feet — beside each end
+        // and north of the hill's west flank, within 8 m of the summit and under the court's level)
+        const T = TEMPLE_SUMMIT.summit;
+        const foot = !inTempleSummit(x, z) && x >= T.x0 - 8 && x <= T.x1 + 8 && z >= 852 && z <= T.z1 && g[i] <= J.Y - 2;
+        return ((tops.some((t) => x >= t.x0 && x <= t.x1 && z >= t.z0 && z <= t.z1) || inSummitStrip(x, z)) && g[i] <= J.Y + 0.5) || foot;
+      }, (i) => inTempleSummit(vx(i), vz(i)) && g[i] >= J.Y + 1, null));
     setKit(KIT_BASE);
   }
   const tv = info.tight;
@@ -6539,7 +6568,7 @@ export function lineReport(level: Level, layout: AscentLayout, info: ReliefInfo,
   const legs = ascentLegs(layout);
   const legOfLine = (id: string): number => {
     if (id === 'slot') return legOfZ(legs, LEG3_SLOT.deck.z0);
-    if (id === 'slot4') return legOfZ(legs, LEG4_JOURNEY.gorge.entry.z0);
+    if (id === 'slot4' || id === 'summit') return legOfZ(legs, LEG4_JOURNEY.gorge.entry.z0);
     if (id === 'valley') return 1;
     const st = layout.stops.find((q) => q.id === id.replace(/-ward$/, ''));
     return st?.pad ? legOfZ(legs, (st.pad.z0 + st.pad.z1) / 2) : 0;
@@ -7610,9 +7639,18 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (the slot gorge's rim corners stand over two low sides at once — the bench and the pit — as a line's corners do)
   // (the Empress's rims: sheer behind her court — the journey only)
   if (journeyOf(L)) for (const r of EMPRESS_RIMS.rects) list.push({ kind: 'cliff', name: "the Empress's rim (sheer)", rect: { x0: r.x0 - 2, z0: r.z0 - 2, x1: r.x1 + 2, z1: r.z1 + 2 } });
+  // (the valley behind the spawn's gate, once reshaped: outside play behind the closed gate — its slopes and spurs are
+  // declared; the 'valley' line judges that nobody gets there)
+  if (info.spawnValley) list.push({ kind: 'cliff', name: 'the valley behind the spawn gate (outside play)', rect: { x0: SPAWN_REAR.x0, z0: info.layout.bounds.z0 - 4, x1: SPAWN_REAR.x1, z1: SPAWN_REAR.z1 } });
+  // (leg 4's summit behind the hall, once raised: its sheer faces and tapered shoulders are declared cliffs — the validator
+  // reads them here; the relief's own passes ran before it and never see it)
+  if (info.summitRaised) {
+    const T = TEMPLE_SUMMIT.summit;
+    list.push({ kind: 'cliff', name: "the temple's summit (sheer faces, tapered shoulders)", rect: { x0: T.x0 - 4, z0: 852, x1: T.x1 + 4, z1: T.z1 + 4 } });
+  }
   // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the Empress's rim|^the Ronin's exit rim/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }
@@ -8600,6 +8638,196 @@ export function gorgeRidge(tc: TerrainComposer, info: ReliefInfo): number {
  * not a ridge's own solids at its crest, not a trunk) — and, where it stands lower, beyond Phase's air reach. Leg 4's
  * kit. Returns the worst problems (slack < 0), at most 12.
  */
+/**
+ * LEG 4's TEMPLE UNDER A MOUNTAIN, its smallest version (the lead b505901c: "the summit alone is the part the eye needs";
+ * the pagoda stays in the garden — no footing): behind the hall a summit rises sheer, crest 105 … 110, over x −44 … 62
+ * to the level's north edge. Behind the court (x −22 … 22) a strip at the court's 78 runs one cell past its north edge
+ * (z 864) and the face starts at z 866 — 3.7 m off the hall's back wall at its roof's height (87.2; the movement coder's
+ * 2.7 m); behind the hilltop block (x 22 … 62) the same strip at z 854, the face from z 856. Nobody reaches it (the
+ * `summit` line: from the court, annex, far deck, walk and strips, with Phase). Journey only (`gorge-far`).
+ */
+export const TEMPLE_SUMMIT = {
+  summit: { x0: -44, x1: 62, z0: 854, z1: 890, crest: 105, rise: 5 },
+  /** the strips at the court's level behind the court and the hilltop block, one vertex row each */
+  strips: [{ x0: -22, x1: 22, z: 864 }, { x0: 22.5, x1: 62, z: 854 }],
+} as const;
+/** For the tests' build-both comparison: the summit off. */
+export const TEMPLE_SUMMIT_ON = { on: true };
+/** Is (x, z) the summit's ground (court-side, nobody's)? */
+export function inTempleSummit(x: number, z: number): boolean {
+  const T = TEMPLE_SUMMIT.summit;
+  // (its two end columns are the ground beside it: the shoulders taper down to them)
+  if (x <= T.x0 || x >= T.x1 || z > T.z1 + 2) return false;
+  return z >= (x <= 22 ? 866 : 856) - 1e-6;
+}
+/** The strips behind the court and the hilltop block, at the court's level. */
+export function inSummitStrip(x: number, z: number): boolean {
+  return TEMPLE_SUMMIT.strips.some((s0) => x >= s0.x0 - 1e-6 && x <= s0.x1 + 1e-6 && Math.abs(z - s0.z) < 1.01);
+}
+/** The summit's crest height at (x, z): 105 + two peaks (x ≈ −8 the higher, x ≈ 38) and a low wander, never under 105. */
+export function summitCrest(x: number, z: number): number {
+  const T = TEMPLE_SUMMIT.summit;
+  const g = (c: number, w: number) => Math.exp(-(((x - c) / w) ** 2));
+  const peaks = 14 * g(-8, 11) + 9 * g(38, 8) + 4 * g(14, 5);
+  const wander = 3.5 * (valueNoise(x / 13, z / 10, 9401) * 0.5 + 0.5);
+  return T.crest + peaks + wander;
+}
+/** How far up its shoulder (x, z) stands: 0 at the summit's end columns, 1 where the crest begins — over a width that varies
+ *  row by row (11 … 16 m) on a knee profile whose every part keeps the face steeper than the walk limit. */
+export function summitShoulder(x: number, z: number): number {
+  const T = TEMPLE_SUMMIT.summit;
+  const wl = 11 + 5 * (valueNoise(-3.1, z / 7, 9411) * 0.5 + 0.5);
+  const wr = 11 + 5 * (valueNoise(5.7, z / 6, 9413) * 0.5 + 0.5);
+  const s = Math.min(1, (x - T.x0) / wl, (T.x1 - x) / wr);
+  if (s <= 0) return 0;
+  // (the knee: f' = 1.45 over the lowest 40 %, 0.72 over the buttress, 0.68 to the crest — ∫ = 1)
+  if (s < 0.4) return 1.45 * s;
+  if (s < 0.7) return 0.58 + 0.72 * (s - 0.4);
+  return Math.min(1, 0.796 + 0.68 * (s - 0.7));
+}
+/**
+ * The summit is raised LAST — after every solid main's level places has taken its id (the lead's rule: no solid id may
+ * change): from the landform hook's rock placement (after the trees, before the rounding), the summit's vertices come
+ * UP to its crest and the strips to the court's 78, in the level's own terrain; a rock standing on that ground goes at the
+ * rounding with its pieces (`deferRockDrop`), any other solid there (a tree's trunk) and the decor and zones on it go now,
+ * and the undergrowth planted after keeps off it (`keepOut`). So everything before it is main's, id for id.
+ */
+/**
+ * THE VALLEY BEHIND THE SPAWN (the user, on the journey: "we should improve the valley shape when looking behind you from
+ * the spawn" — two flat-topped slabs with a slot of sky between them): behind the closed gate (z ≤ −436) the ground
+ * becomes a valley mouth running on south — its floor low along the river (x ≈ 70, the culvert's water), its two flanks
+ * rising from it as uneven slopes with spurs stepping down toward the floor and ridged skylines, the far edge's crest
+ * notched over the valley instead of standing as a wall. Outside play: the gate and its palisade (x 46 … 86, top 22.1)
+ * close the valley; beside the palisade's ends the flanks stand at ≥ 26 m within 8 m of the gate line (the spawn side's
+ * own walls stand there, steep) — the 'valley' containment line judges that nothing reaches z < the gate − 1.5. Raised
+ * LAST like the summit (no solid renumbers); journey only. Returns the vertices set.
+ */
+export const SPAWN_REAR = { x0: -150, x1: 150, z1: -436, axisX: 66, floor: 12, river: { x: 70, half: 4 }, gateX0: 46, gateX1: 86 } as const;
+export const SPAWN_VALLEY_ON = { on: true };
+export function applySpawnValley(b: LevelBuilder, info: ReliefInfo): number {
+  if (!SPAWN_VALLEY_ON.on || !journeyOf(info.layout) || !info.tight) return 0;
+  info.spawnValley = true;
+  const R = SPAWN_REAR;
+  const t = b.terrain;
+  const H = t.heights;
+  const zEdge = t.originZ;
+  let n = 0;
+  const rear = (x: number, z: number) => z <= R.z1 + 1e-6 && x >= R.x0 && x <= R.x1;
+  for (let r = 0; r < t.rows; r++) {
+    const z = t.originZ + r * t.cellSize;
+    if (z > R.z1 + 1e-6) continue;
+    const u = clamp((R.z1 - z) / Math.max(1, R.z1 - zEdge), 0, 1); // 0 at the gate's back, 1 at the far edge
+    for (let c = 0; c < t.cols; c++) {
+      const x = t.originX + c * t.cellSize;
+      const i = r * t.cols + c;
+      const old = H[i];
+      // (the river's channel keeps its own bed: the culvert's water)
+      const dr = Math.abs(x - R.river.x);
+      if (dr <= R.river.half && old <= 3) continue;
+      const d = Math.abs(x - R.axisX);
+      // the flank: a slope of ≈ 40° from the floor's edge, steepening with depth (the far crest the highest), broken
+      // into spurs by a ridged noise along z and a skyline wobble; near the gate line beside the palisade's ends, at
+      // least the gate's top + 4 m (the spawn side's walls continue there)
+      const spur = 1 - Math.abs(valueNoise(x / 17, z / 9, 7711));
+      const wob = valueNoise(x / 11, z / 13, 7713);
+      const rise = Math.max(0, d - 7) * (0.62 + 0.35 * u) * (0.8 + 0.45 * spur) + 6 * wob * Math.min(1, Math.max(0, d - 7) / 12);
+      let h = R.floor - 2 * u + rise + 26 * u * u * smoothstep(10, 40, d);
+      // (full height for the first 8 m behind the gate line, tapering out by 14 m)
+      const nearGate = 1 - smoothstep(8, 14, R.z1 - z);
+      // (behind the palisade sections and beyond them the ground stays high near the gate line — only the gatehouse's
+      // doors and the river's arch, x 58 … 72, whose tops nobody reaches, open onto the low floor)
+      // (a spur stepping down to the gate: rising away from its span, uneven — never a level top)
+      const off = x < 58 ? 58 - x : x - 72;
+      if (x < 58 || x > 72) h = Math.max(h, (22.1 + 6 + 1.1 * off + 5 * (valueNoise(x / 6, z / 5, 7717) * 0.5 + 0.5)) * nearGate + h * (1 - nearGate));
+      // (the floor falls to the river's bank: 3 m over its bed at its edge, the slope rising from there)
+      // (… only behind the gatehouse's doors and the river's own arch, x 58 … 72: behind the palisades and the west
+      // gatepost the spur stands)
+      if (dr <= 14 && x >= 58 && x <= 72) h = Math.min(h, 3 + Math.max(0, dr - R.river.half) * 0.9 + 8 * u);
+      // blend into the map's own ground far to each side (beyond 70 m off the axis), and never above it there
+      const w = 1 - smoothstep(60, 80, d);
+      h = old + (Math.min(h, 95) - old) * w;
+      if (Math.abs(h - old) > 1e-6) {
+        H[i] = h;
+        n++;
+      }
+    }
+  }
+  // what stood on the old ground there goes — a rock at the rounding with its pieces (`deferRockDrop`), any other solid
+  // now — but never the gate, its posts, roofs, grate or palisade (they stand at z ≥ −436.1)
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const B = b.solids[i].box;
+    if (B.max.z > R.z1 - 0.1 || !rear((B.min.x + B.max.x) / 2, B.max.z)) continue;
+    if (b.solids[i].material === 'rock') deferRockDrop(b, b.solids[i]);
+    else b.solids.splice(i, 1);
+  }
+  for (let i = b.decor.length - 1; i >= 0; i--) if (rear(b.decor[i].pos.x, b.decor[i].pos.z)) b.decor.splice(i, 1);
+  for (let i = b.zones.length - 1; i >= 0; i--) {
+    const zb = (b.zones[i] as { box?: Box3 }).box;
+    if (zb && zb.min.z < R.z1) {
+      if (zb.max.z <= R.z1) b.zones.splice(i, 1);
+      else zb.min.z = R.z1;
+    }
+  }
+  info.keepOut.push({ x0: R.x0, z0: zEdge - 4, x1: R.x1, z1: R.z1 });
+  return n;
+}
+
+/** The summit's shoulders: the width over which each end falls to the ground beside it (m). */
+export const SHOULDER = 16;
+export function applyTempleSummit(b: LevelBuilder, info: ReliefInfo): number {
+  if (!TEMPLE_SUMMIT_ON.on || !info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
+  info.summitRaised = true;
+  const T = TEMPLE_SUMMIT.summit;
+  const t = b.terrain;
+  const H = t.heights;
+  let n = 0;
+  const on = (x: number, z: number) => inTempleSummit(x, z) || inSummitStrip(x, z);
+  for (let r = 0; r < t.rows; r++) {
+    const z = t.originZ + r * t.cellSize;
+    if (z < 852 || z > T.z1 + 2) continue;
+    for (let c = 0; c < t.cols; c++) {
+      const x = t.originX + c * t.cellSize;
+      if (x < T.x0 || x > T.x1) continue;
+      const i = r * t.cols + c;
+      if (inSummitStrip(x, z)) {
+        H[i] = LEG4_JOURNEY.Y;
+        n++;
+      } else if (inTempleSummit(x, z)) {
+        // (a MOUNTAIN, not a slab — Sol's review: the crest rises from 105 into two peaks with saddles between them and a
+        // low-frequency wander (raise-only over 105: the saddles stay ≥ 17 m over the hall's roof); each shoulder falls to
+        // the ground beside it over 11 … 16 m that vary row by row (its outline in plan broken into spurs) on a KNEE
+        // profile — steep at the foot, gentler at a buttress, steeper again — every part of it steeper than the walk limit
+        // (≥ 56° for the shallowest drop: a face, never a tread), the crest's own relief fading into the shoulder with it)
+        const crest = summitCrest(x, z);
+        const t = summitShoulder(x, z);
+        const v = H[i] + (crest - H[i]) * t;
+        if (H[i] < v) {
+          H[i] = v;
+          n++;
+        }
+      }
+    }
+  }
+  const touches = (B: Box3) => [[B.min.x, B.min.z], [B.max.x, B.min.z], [B.min.x, B.max.z], [B.max.x, B.max.z], [(B.min.x + B.max.x) / 2, (B.min.z + B.max.z) / 2]].some(([x, z]) => on(x, z));
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const so = b.solids[i];
+    if (!touches(so.box)) continue;
+    if (so.material === 'rock') deferRockDrop(b, so);
+    else b.solids.splice(i, 1);
+  }
+  for (let i = b.decor.length - 1; i >= 0; i--) if (on(b.decor[i].pos.x, b.decor[i].pos.z)) b.decor.splice(i, 1);
+  // (a thicket zone reaching onto it is cut back to its foot — not dropped: its canes south of it stay covered)
+  for (let i = b.zones.length - 1; i >= 0; i--) {
+    const zb = (b.zones[i] as { box?: Box3 }).box;
+    if (!zb || !touches(zb)) continue;
+    const foot = zb.min.x <= 22 ? 865 : 855;
+    if (zb.min.z >= foot - 1) b.zones.splice(i, 1);
+    else zb.max.z = Math.min(zb.max.z, foot - 1);
+  }
+  info.keepOut.push({ x0: T.x0 - 1, z0: 865, x1: 23, z1: T.z1 + 3 }, { x0: 22, z0: 855, x1: T.x1 + 1, z1: T.z1 + 3 });
+  return n;
+}
+
 export function courtSideReach(level: Level, layout: AscentLayout, opts: { extraCourt?: (x: number, z: number) => boolean } = {}): { court: [number, number, number]; from: string; d: number; slack: number }[] {
   if (!layout.paths.some((p) => p.id === 'gorge-far')) return [];
   const J = LEG4_JOURNEY;
@@ -8612,7 +8840,9 @@ export function courtSideReach(level: Level, layout: AscentLayout, opts: { extra
   const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt, { x0: J.a4.pad.x1, x1: G.farExt.x1, z0: G.far.z0, z1: G.farExt.z1 }];
   const gz = [G.stair, G.entry, G.pit, G.bay, { x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop }];
   const inR = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
-  const court = (x: number, z: number) => tops.some((r) => inR(r, x, z)) || inGorgeRidge(x, z) || !!opts.extraCourt?.(x, z);
+  // (and the strips behind the court and the block: court-side ground; the summit itself — its walkable crest a target,
+  // its faces and shoulders neither: a face is no standing place — below)
+  const court = (x: number, z: number) => tops.some((r) => inR(r, x, z)) || inGorgeRidge(x, z) || (TEMPLE_SUMMIT_ON.on && inSummitStrip(x, z)) || !!opts.extraCourt?.(x, z);
   const C: [number, number, number][] = [];
   const S: { x: number; z: number; y: number; what: string }[] = [];
   const x0 = -90;
@@ -8622,6 +8852,10 @@ export function courtSideReach(level: Level, layout: AscentLayout, opts: { extra
   for (let z = Math.ceil((z0 - t.originZ) / cs) * cs + t.originZ; z <= z1; z += cs)
     for (let x = Math.ceil((x0 - t.originX) / cs) * cs + t.originX; x <= x1; x += cs) {
       const h = t.heights[Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs)];
+      if (TEMPLE_SUMMIT_ON.on && inTempleSummit(x, z)) {
+        if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG) C.push([x, h, z]);
+        continue;
+      }
       if (court(x, z)) C.push([x, h, z]);
       else {
         const w = W.waterAt(x, z);
@@ -8733,6 +8967,7 @@ export function clearGorgeDecor(b: LevelBuilder, layout: AscentLayout): number {
   const rs = gorgePlaySpace(layout);
   if (!rs.length) return 0;
   let n = 0;
+
   // (leg 4's faces: beyond their bare 1.5 m the planting thins in, not a wall of canes — an item 1.5…6 m off a face
   // stays with a chance rising 0 → 1, by a hash of its place; the lead cd7d6861)
   const faces4 = layout.paths.some((p) => p.id === 'gorge-far') ? templeGorgeFaces().map((f) => f.box) : [];

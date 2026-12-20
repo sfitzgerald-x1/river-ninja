@@ -1419,6 +1419,52 @@ describe('3D character renderer', () => {
     expect(sample('fan', 'release', 0.85).x).toBeGreaterThan(0.9);
     sample('bolts', 'release', 0.5);
   });
+  it('dyes only the ambush phantom, sharing its scarf dye and keeping its phase, rig and blade', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'phantom', snowAssassin: true };
+    const sync = () =>
+      renderer.sync([v, { ...v, id: 2, snowAssassin: undefined }, { ...v, id: 3, summonedBy: 0 }], FIXED_DT, 0);
+    sync();
+    const roots = scene.children.filter((o) => o.name === 'ninja');
+    const mesh = (i: number) => roots[i].children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+    const dye = mesh(0).material.uniforms.snowAssassin;
+    expect(roots.map((_, i) => mesh(i).material.uniforms.snowAssassin.value)).toEqual([1, 0, 0]);
+    expect(mesh(0).geometry).toBe(mesh(1).geometry);
+    const parts = (i: number) => {
+      const list: T.Mesh<T.BufferGeometry, T.ShaderMaterial>[] = [];
+      const u = mesh(i).material.uniforms;
+      scene.traverse((o) => {
+        if (o instanceof T.Mesh && o.material.uniforms?.presence === u.presence) {
+          expect(o.material.uniforms.snowAssassin).toBe(u.snowAssassin);
+          list.push(o);
+        }
+      });
+      return list;
+    };
+    const before = parts(0);
+    expect(before.some((o) => 'SILK' in o.material.defines)).toBe(true);
+    expect(before.length).toBe(parts(1).length);
+    for (const presence of [0.5, 0, 0.8, 1]) {
+      v.anim = presence === 1 ? 'leapStrike' : 'portal';
+      v.presence = presence;
+      sync();
+      expect(roots[0].visible).toBe(presence !== 0);
+      expect(mesh(0).material.uniforms.presence.value).toBe(presence);
+      expect(dye.value).toBe(1);
+    }
+    const tips = scene.userData.weaponTips;
+    expect(tips.get(v.id).tip.distanceTo(tips.get(2).tip)).toBeLessThan(1e-6);
+    v.snowAssassin = undefined;
+    sync();
+    expect(dye.value).toBe(0);
+    const after = parts(0);
+    expect(after).toHaveLength(before.length);
+    after.forEach((o, i) => expect(o).toBe(before[i]));
+    renderer.dispose();
+  });
   it('distinguishes the two summoned echoes and clears a cut tell on the first vanish frame', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
@@ -6030,6 +6076,49 @@ describe('3D character renderer', () => {
     expect(costume({ ...master, height: 2 })).not.toBe(temple);
     expect(costume(master)).toBe(temple);
     expect(costume(heavy)).toBe(iron);
+    renderer.dispose();
+  });
+  it('re-dyes the same Ronin under the portal, never on the outgoing half-health flash', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'hollowRonin', height: 1.85 };
+    renderer.sync([v], FIXED_DT, 0);
+    const root = scene.getObjectByName('shogun')!;
+    const mesh = root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+    const { geometry, material } = mesh;
+    const { secondHalf, spectral } = material.uniforms;
+    const hull = root.children[1] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+    expect(hull.material.uniforms.secondHalf).toBe(secondHalf);
+    expect(secondHalf.value).toBe(0);
+    v.anim = 'portal';
+    v.secondHalf = true;
+    for (let i = 0; i <= 60; i++) {
+      v.presence = Math.max(0, 1 - i / 18, (i - 54) / 6);
+      renderer.sync([v], FIXED_DT, (i + 1) * FIXED_DT);
+      expect(root.visible).toBe(v.presence > 0);
+      expect(secondHalf.value).toBe(i < 18 ? 0 : 1);
+    }
+    v.anim = 'attack';
+    v.exposed = true;
+    renderer.sync([v], FIXED_DT, 1.1);
+    expect(secondHalf.value).toBe(1);
+    expect(spectral.value).toBe(0);
+    expect(scene.getObjectByName('shogun')).toBe(root);
+    expect(mesh.geometry).toBe(geometry);
+    expect(mesh.material).toBe(material);
+    v.secondHalf = undefined;
+    renderer.sync([v], FIXED_DT, 1.2);
+    expect(secondHalf.value).toBe(0);
+    // At low cadence the first rising sample can follow a fading one.
+    v.secondHalf = true;
+    v.presence = 0.18;
+    renderer.sync([v], FIXED_DT, 1.3);
+    expect(secondHalf.value).toBe(0);
+    v.presence = 0.4;
+    renderer.sync([v], FIXED_DT, 2);
+    expect(secondHalf.value).toBe(1);
     renderer.dispose();
   });
   it('changes boss on recycled IDs, turns the exposed Ronin solid and restores the portal', async () => {

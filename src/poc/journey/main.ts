@@ -40,6 +40,8 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   'hamlet-eye': { name: 'the hamlet from the road, eye height (the shrine at the gate)', from: [16.8, 25.1, 85.0], at: [31.6, 25.0, 108.5] },
   'hamlet-above': { name: 'the hamlet from above (yard, paddies, mill brook)', from: [-14, 62, 62], at: [26, 23.5, 104] },
   ford: { name: 'the ford, its stepping stones and the ambush stretch', from: [-1, 31, 29], at: [-15, 20.5, 44] },
+  'gap-flags': { name: "the washed-out bridge's flag line, post to post (from the south stub)", from: [-29, 26.6, 153.5], at: [-30, 25.4, 172] },
+  'lesson-flags': { name: "leg 3: the lesson slot's flag line, face to face", from: [33.5, 54.6, 433.3], at: [25, 53, 433.3] },
   cliff: { name: 'the washed-out cliff road (placeholder gap), the spur beyond', from: [-26.6, 26.3, 151.5], at: [-34.5, 24.0, 170] },
   pond: { name: 'the pond camp by the falls', from: [-50, 27, -64], at: [-80, 26, -40] },
   spur: { name: 'the spur stair, its shrine and the court bridge', from: [-40, 35, 170], at: [-24, 29.5, 196] },
