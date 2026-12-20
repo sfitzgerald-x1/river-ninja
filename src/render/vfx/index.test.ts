@@ -3372,3 +3372,35 @@ describe('the wisps\' tells through the bus', () => {
     expect(vfx.wispTells.lit(41, 1.05)).toBe(false);
   });
 });
+
+describe('the door line\'s push (gateNudge)', () => {
+  const nudge = { fortId: 3, actorId: 1, dir: v3(0, 0, 1), minClear: 0.4 };
+  const brushes = (decals: T.InstancedMesh) => {
+    const params = decals.geometry.getAttribute('params'); let n = 0;
+    for (let i = 0; i < decals.count; i++) if (params.getY(i) === Stamp.Brush) n++;
+    return n;
+  };
+  it('in the game\'s order (emitted after sim.step advanced the clock: one tick ahead of the frame) it shows on every pushed frame', () => {
+    const { bus, vfx, scene } = harness();
+    let sim = 1; vfx.attach(bus, () => sim + 1 / 60); // main.ts's event clock: sim.time + stepDt, read after the step
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const him = runner('idle', 0); him.pos = v3(0, 0, -6);
+    vfx.update(0, [him], sim);
+    let shown = 0;
+    for (let k = 0; k < 13; k++) {
+      sim += 1 / 60; bus.emit('gateNudge', nudge); // gates.step() after the sim step
+      vfx.update(1 / 60, [him], sim);
+      if (brushes(decals) > 4) shown++;
+    }
+    expect(shown).toBe(13);
+  });
+  it('a death clears it: nothing waits to reappear after the respawn', () => {
+    const { bus, vfx } = harness();
+    const him = runner('idle', 0); him.pos = v3(0, 0, -6);
+    vfx.update(0, [him], 1);
+    bus.emit('gateNudge', nudge); vfx.update(1 / 60, [him], 1 + 1 / 60);
+    expect(vfx.gateNudge.active(1 + 1 / 60)).toBe(1);
+    bus.emit('playerDied', {} as GameEvents['playerDied']);
+    expect(vfx.gateNudge.active(1 + 1 / 60)).toBe(0);
+  });
+});

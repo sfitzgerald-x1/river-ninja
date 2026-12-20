@@ -13,6 +13,7 @@ import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
+import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
 import { Wards } from './ward';
@@ -184,6 +185,8 @@ export class InkVfx implements VfxSystem {
   readonly cutMarks = new CutMarks();
   /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
   readonly wispTells = new WispTells();
+  /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
+  readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
@@ -326,7 +329,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.cutMarks.clear(); this.wispTells.clear();
+    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -995,6 +998,7 @@ export class InkVfx implements VfxSystem {
       // The player's death ends every encounter at once (no hold): no boss tell stays on screen through the death beat.
       // (The shrine resume, a run's start and its end clear everything: see playerRespawn, runStart, runEnd.)
       bus.on('playerDied', () => {
+        this.gateNudge.clear(); // the door line's push ends with him: nothing waits under the death beat
         const pending = this.pendingEnd; this.pendingEnd = -1;
         if (pending >= 0) this.endEncounter(pending);
         if (this.bossActor >= 0) this.endEncounter(this.bossActor);
@@ -1021,6 +1025,7 @@ export class InkVfx implements VfxSystem {
         this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
       }),
       bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
+      bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('abilityUnlocked', e => {
         const dye = e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember;
         const bell = this.stroke('unlock', e.pos, 1.2);
@@ -2323,6 +2328,7 @@ export class InkVfx implements VfxSystem {
     }
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
+    if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
     for (const a of views) if (a.anim === 'launched' && !this.launched.has(a.id)) {

@@ -23,6 +23,7 @@
 //     grace — after a staggered two-key release on the ground the body keeps the world-space diagonal it was moving
 //     along until it stops or a key is held (never in the air). The body yaw IS the published view yaw, so every
 //     no-stick fallback (backstep, unsteered air dash, a no-stick jump's facing) goes where the body visibly faces.
+import { GATE_NUDGE_SPEED } from '../../core/gates';
 import type { AnimState, ControlCue, FireZoneView, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
@@ -373,6 +374,10 @@ export class Motor implements MotorView {
   time = 0;
   /** Called before every free-moving collision move (ground / air / slide / dodge / air dash / hurt): actor separation. */
   beforeMove: ((ctx: SimContext, body: MoveBody, grounded: boolean) => void) | null = null;
+  /** THE DOOR-LINE NUDGE (the Lead's rule; the captain's `GameEvents.gateNudge`): the inward unit axis the Player hands
+   *  in for THIS step while a fort's gate controller is nudging him off its gate / ward line, else null. See
+   *  nudgeDisplace: a per-step DISPLACEMENT, never a velocity. */
+  gateNudge: { x: number; z: number } | null = null;
 
   // --- jumping ---
   private jumpPending = false;
@@ -428,6 +433,10 @@ export class Motor implements MotorView {
   private climbLeapCd = 0;
   /** Re-attach cooldown after letting go / dropping (no ledge, climb, wall run or wall slide meanwhile). */
   attachCd = 0;
+  /** Set when a door-line nudge pulled him off a face: NOTHING re-attaches (wall run / slide / climb, ledge or eave grab,
+   *  air mantle) until he is grounded — not just for the usual regrab delay (the movement reviewer's b19150d blocker: an air
+   *  dash put him back on the ledge he was nudged off). Only the nudge sets it; ordinary play keeps the regrab as it was. */
+  private nudgeNoAttach = false;
   private ledge: Ledge | null = null;
   vaulting = false;
   private mantlePath: Vec3[] = [];
@@ -718,6 +727,7 @@ export class Motor implements MotorView {
     this.leapT = 0;
     this.climbLeapCd = 0;
     this.attachCd = 0;
+    this.nudgeNoAttach = false;
     this.ledge = null;
     this.vaulting = false;
     this.mantlePath = [];
@@ -853,6 +863,10 @@ export class Motor implements MotorView {
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
     this.lockT = Math.max(0, this.lockT - dt);
     this.attachCd = Math.max(0, this.attachCd - dt);
+    if (this.nudgeNoAttach) {
+      if (this.grounded || this.mode === 'swim') this.nudgeNoAttach = false;
+      else this.attachCd = Math.max(this.attachCd, dt); // airborne after a nudge let-go: every attach stays shut
+    }
     this.climbLeapCd = Math.max(0, this.climbLeapCd - dt);
     this.landT = Math.max(0, this.landT - dt);
     this.flowT = Math.max(0, this.flowT - dt);
@@ -4946,6 +4960,45 @@ export class Motor implements MotorView {
     const along = dotXZ(this.vel, dir);
     const target = Math.max(top * Math.min(1, k.wishMag) * d.moveScale, along); // never brakes momentum along the input
     steerXZ(this.vel, dir.x * target, dir.z * target, MOVE.airAccel * dt);
+  }
+
+  /** THE DOOR-LINE NUDGE, applied once per nudged step AFTER the motor's own step (the Lead's rule): whatever his input,
+   *  mode or scripted path (a mantle, a hang, a roll, a wall run, the air), the step ends at least GATE_NUDGE_SPEED · dt
+   *  further along the axis than it began; only the world stops it (a collision-checked move). It is a displacement, not
+   *  a velocity: his velocity and his facing are untouched, so nothing carries on after the last nudged step, nothing
+   *  turns where his next attack goes, and a motion already faster along the axis (a wall run) is kept as it is. Across
+   *  the axis nothing changes; nothing is damaged, staggered or cancelled. `before` is his position before the step. */
+  nudgeDisplace(ctx: SimContext, before: Vec3): void {
+    const n = this.gateNudge;
+    if (!n || this.mode === 'dead') return;
+    const along = (this.pos.x - before.x) * n.x + (this.pos.z - before.z) * n.z;
+    const need = GATE_NUDGE_SPEED * ctx.dt - along;
+    if (need <= 1e-6) return;
+    const onFloor = this.mode === 'ground' || this.mode === 'slide';
+    const body = { pos: this.pos, vel: { x: (n.x * need) / ctx.dt, y: 0, z: (n.z * need) / ctx.dt }, radius: BODY_R, height: this.height };
+    ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: onFloor, stepHeight: onFloor ? MOVE.stepHeight : 0, snapDown: onFloor ? MOVE.snapDown : 0 });
+    // the wall-attached modes hold onto a face: moved off it (away from it, or along it past its end), his hands no longer
+    // reach it — he lets go into the air at once (no regrab for ledgeRegrabDelay), never hanging or clinging on nothing
+    // (the movement reviewer's ff3624e blocker: a nudged ledge hang stayed hanging 0.5 m past the wall's end)
+    const attached = this.mode === 'ledgeHang' || this.mode === 'climb' || this.mode === 'wallSlide' || this.mode === 'wallRun';
+    if (!attached) return;
+    const wn = this.mode === 'ledgeHang' ? this.ledge?.normal : this.mode === 'climb' ? this.attachN : (this.wallNormal ?? this.attachN);
+    if (!wn) return;
+    const reach = BODY_R + 0.2;
+    const handY = this.mode === 'ledgeHang' ? this.pos.y + this.height * 0.9 : this.pos.y + this.height * 0.6;
+    const from = { x: this.pos.x, y: handY, z: this.pos.z };
+    const to = { x: this.pos.x - wn.x * reach, y: handY, z: this.pos.z - wn.z * reach };
+    const lowFrom = { x: this.pos.x, y: this.pos.y + this.height * 0.5, z: this.pos.z };
+    const lowTo = { x: this.pos.x - wn.x * reach, y: lowFrom.y, z: this.pos.z - wn.z * reach };
+    if (ctx.physics.raycast(from, to) || ctx.physics.raycast(lowFrom, lowTo)) return;
+    this.leaveWall(wn);
+    this.wallCoyoteT = Infinity;
+    this.attachCd = MOVE.ledgeRegrabDelay;
+    this.nudgeNoAttach = true; // … and nothing re-attaches before he lands
+    this.ledge = null;
+    this.vel.x = this.vel.z = 0;
+    if (this.vel.y > 0) this.vel.y = 0;
+    this.setMode('air');
   }
 
   private move(wasGrounded: boolean): Contacts {

@@ -1,0 +1,65 @@
+import * as T from 'three';
+import { describe, expect, it } from 'vitest';
+import { Heightfield } from '../../core/terrain';
+import { buildJourney } from '../../world/ascent/journey';
+import { cemetery, cemeteryPiece, cemeterySolids } from './cemetery';
+import { Brush } from './cemetery/brush';
+
+const material=new T.MeshBasicMaterial({side:T.DoubleSide});
+const down=new T.Vector3(0,-1,0);
+
+describe('The Hollow Ronin — full-field memorials',()=>{
+  it('does not match ordinary trunks on levels without the cemetery',()=>{
+    const box={min:{x:20,y:52,z:500.25},max:{x:21.5,y:53.8,z:501.75}};
+    expect(cemeterySolids([{id:1,tag:'trunk',material:'wood',box}])).toBeUndefined();
+  });
+  for(const seed of [1,2,3,42]) it(`seats every visible foot and top on Journey ${seed}`,()=>{
+    const level=buildJourney(seed),field=new Heightfield(level.terrain);
+    const pieces=cemeterySolids(level.solids)!;
+    const count=(tag:string)=>Array.from(pieces).filter(s=>s.tag===tag).length;
+    expect(['haka','cemetery-lantern','jizo','trunk'].map(count)).toEqual([79,17,14,3]);
+    expect(count('cemetery-wall')).toBe(level.solids.filter(s=>s.tag==='cemetery-wall').length);
+    const brush=new Brush(field);
+    let grave=0,probes=0,worst=-Infinity;
+    for(const s of pieces) {
+      cemeteryPiece(brush,s,grave);
+      if(s.tag==='haka') grave++;
+      const geometry=brush.finish(),mesh=new T.Mesh(geometry,material);
+      const {min,max}=s.box,w=max.x-min.x,d=max.z-min.z;
+      const x=(min.x+max.x)/2,z=(min.z+max.z)/2;
+      // Trace the actual cap, then the lowest surface of the foot. On a
+      // trunk, include the column top under the non-colliding crown.
+      const samples=[[x,z]];
+      if(s.tag==='cemetery-wall') {
+        for(let j=.5;j<Math.max(w,d);j++) samples.push([w>d?min.x+j:x,d>w?min.z+j:z]);
+      } else if(s.tag==='haka') {
+        for(const a of [-.46,.46]) for(const b of [-.46,.46]) samples.push([x+a*w,z+b*d]);
+      }
+      for(const [u,v] of samples) {
+        const ray=new T.Raycaster(new T.Vector3(u,max.y+15,v),down);
+        const hits=ray.intersectObject(mesh);
+        const cap=hits.find(hit=>Math.abs(hit.point.y-max.y)<.001);
+        expect(cap,`${s.tag} ${s.id} at (${u}, ${v}) lacks its solid top`).toBeDefined();
+        const gap=hits.at(-1)!.point.y-field.height(u,v);
+        expect(gap,`${s.tag} ${s.id} at (${u}, ${v}) foot`).toBeLessThan(-.05);
+        worst=Math.max(worst,gap);
+        probes++;
+      }
+      geometry.dispose();
+    }
+    const {markers,floor,lamps}=cemetery(pieces,field);
+    const triangles=(markers.index!.count+floor.index!.count+lamps.geometry.index!.count)/3;
+    // No more geometry than the approved full-field visual study.
+    expect(triangles).toBeLessThanOrEqual(66293);
+    for(const g of [markers,floor]) {
+      g.computeBoundingBox();
+      expect(g.boundingBox!.max.x).toBeLessThanOrEqual(26.45);
+      expect(g.boundingBox!.min.x).toBeGreaterThanOrEqual(-13.5);
+      expect(g.boundingBox!.max.z).toBeLessThanOrEqual(522);
+      expect(g.boundingBox!.min.z).toBeGreaterThanOrEqual(481);
+      g.dispose();
+    }
+    lamps.geometry.dispose();lamps.material.dispose();
+    console.log(`Journey ${seed}: ${pieces.size} solids, ${probes} top/foot rays, least burial ${(-worst).toFixed(3)} m, ${triangles} triangles`);
+  },60000);
+});
