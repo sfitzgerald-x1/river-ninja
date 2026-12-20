@@ -12,7 +12,7 @@ import { scriptedInput } from '../../core/input';
 import { forwardFromYaw, rightFromYaw, Rng } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { setupReal } from './testkit';
-import { IdleMeter, type IdleEvent } from './idlemeter';
+import { attackVanish, IdleMeter, type IdleEvent } from './idlemeter';
 import { PHANTOM_AI } from './phantom';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -165,7 +165,9 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       }
       lastStart.set(q.groupId, { t: w.sim.time, id });
     };
-    w.sim.events.on('teleport', (e: B) => { if (e.phase === 'vanish' && phIds.has(e.actorId)) startAt(e.actorId); });
+    // (an ATTACK start only: a retreat vanish — the group letting go — is no start; Sol, PR #427)
+    const seqOf = (id: number) => (w.phantoms as B[]).find((x) => x.id === id)?.seq ?? 'none';
+    w.sim.events.on('teleport', (e: B) => { if (e.phase === 'vanish' && phIds.has(e.actorId) && attackVanish(seqOf(e.actorId))) startAt(e.actorId); });
     w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId) && (w.phantoms as B[]).find((x) => x.id === e.enemyId)?.ground) startAt(e.enemyId); });
     // (the no-idle measure) his landed hit on a pursuing member is an exchange going on, not an idle group
     const meter = new IdleMeter();
@@ -175,6 +177,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
     const idleEvents: IdleEvent[] = [];
     w.sim.events.on('teleport', (e: B) => {
       if (!phIds.has(e.actorId)) return;
+      if (e.phase === 'vanish' && !attackVanish(seqOf(e.actorId))) return; // (a retreat vanish is no attempt)
       idleEvents.push({ kind: e.phase === 'vanish' ? 'start' : 'arrive', actorId: e.actorId }); // (an attempt starting / an arrival)
     });
     w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) idleEvents.push({ kind: 'tell', actorId: e.enemyId }); });

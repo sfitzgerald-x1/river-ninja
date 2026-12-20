@@ -24,6 +24,13 @@
 import { PHANTOM } from '../shared/tuning';
 import { PHANTOM_AI } from './phantom';
 
+/** Is a phantom's 'teleport' vanish an ATTACK start? Only when it is in its own vanish sequence at the event: the attack
+ *  path sets seq = 'vanish' before it emits; a RETREAT (a group letting go, a reset: every member vanishing home) emits
+ *  with no sequence ('none') — never an attempt, never a start (Sol, PR #427). */
+export function attackVanish(seq: string): boolean {
+  return seq === 'vanish';
+}
+
 /** One LIVING member of the measured pursuing group, as the meter sees it on a frame. */
 export interface IdleMember {
   id: number;
