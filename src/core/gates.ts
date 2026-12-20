@@ -164,16 +164,20 @@ export class GateController {
         this.makeSolid(f, f.gate);
         continue;
       }
-      // blocked at the end of the swing only by the PLAYER (on the line, or stepped back outside) once the door-line rule
-      // has engaged: hold the leaves at the end of their swing (still not solid) and seal on the first step he is inside
-      // and clear, rather than aborting and swinging again (he could otherwise step back on every swing)
       const pl = this.player();
+      const timeHeld = now - phase.since >= GATE_HOLD_S - 1e-9;
       const playerCaused =
-        pl !== null && !this.otherOnLine(pl, this.lineBoxes(f)) && (this.overlapsAny(pl.bounds(), this.lineBoxes(f)) || !this.playerInside(f));
+        pl !== null &&
+        !this.otherOnLine(pl, this.lineBoxes(f)) &&
+        // only the player: nothing else that would itself stop the close (before the hold: the camera rig across the
+        // doorway, another body near it) — those never engage the rule
+        (timeHeld || (!this.cameraCrosses(f.gate) && !this.otherNear(pl, f.gate, GATE_CLEAR_M))) &&
+        (this.overlapsAny(pl.bounds(), this.lineBoxes(f)) || !this.playerInside(f));
       // blocked at the end of the swing only by the player: the door-line rule engages. If he is ON the line, the
       // leaves hold at the end of their swing (not solid) while he is nudged off, and seal on the first step he is clear.
       if (playerCaused) this.nudged.add(id); // the door-line rule engages: no hold for his next touch of the line
-      if (playerCaused && pl && this.overlapsAny(pl.bounds(), this.lineBoxes(f))) continue; // ON the line: hold (he is nudged off at once)
+      // ON the line with his centre INSIDE: hold (he is nudged off at once). Centre outside: no nudge applies, so reopen.
+      if (playerCaused && pl && this.playerInside(f) && this.overlapsAny(pl.bounds(), this.lineBoxes(f))) continue;
       // he is OUTSIDE (rolled or stepped back out): swing back open — a visually shut door must never be passable
       // blocked at the end of the swing by anyone else (an enemy, the camera): swing back open and keep waiting
       this.phases.set(id, { kind: 'wait', since: phase.since });

@@ -433,4 +433,36 @@ describe('door-line nudge (GateController, swing)', () => {
     run(1 / 60);
     expect(gates.isClosed(fortId)).toBe(true);
   });
+
+  it('Sol r5: the camera across the doorway at the swing end does not engage the rule (never seals across the camera before GATE_HOLD_S)', () => {
+    let seg: { from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number } } | null = null;
+    const { sim, gates, fortId, run } = setup(undefined, () => seg);
+    const pl = playerAt(155); // inside, clear: the swing starts at once
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(2 / 60);
+    pl.box = box3(-0.3, 0, 150.5, 0.3, 1.8, 151.1); // on the line at the swing's end…
+    seg = { from: { x: 0, y: 1.5, z: 152 }, to: { x: 0, y: 2, z: 146 } }; // …and the camera rig across the doorway
+    run(GATE_SWING_S);
+    pl.box = box3(-0.3, 0, 152, 0.3, 1.8, 152.6); // he steps clear, but the camera still crosses
+    run(0.2);
+    expect(gates.isClosed(fortId)).toBe(false);
+    expect(sim.time).toBeLessThan(GATE_HOLD_S);
+  });
+
+  it('Sol r5: centre OUTSIDE with the body still on the line at the swing end: the swing reopens (no held, passable shut door)', () => {
+    const { sim, gates, fortId, nudges, run } = setup();
+    const events: { closed: boolean; closeIn?: number }[] = [];
+    sim.events.on('gate', (e) => events.push({ closed: e.closed, closeIn: e.closeIn }));
+    const pl = playerAt(155);
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(2 / 60);
+    pl.box = box3(-0.3, 0, 149.9, 0.3, 1.8, 150.5); // centre 150.2: outside, body over the gate box (150–151)
+    run(GATE_SWING_S + 0.05);
+    expect(events.at(-1)).toEqual({ closed: false, closeIn: undefined });
+    expect(gates.isClosed(fortId)).toBe(false);
+    expect(nudges).toEqual([]);
+  });
 });
+
