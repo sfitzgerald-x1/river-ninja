@@ -6,8 +6,8 @@ import * as T from 'three';
 
 const server=await createServer({server:{middlewareMode:true,hmr:false,ws:false}});
 const load=path=>server.ssrLoadModule(`/src/${path}.ts`);
-const [{PhysicsWorld},{buildJourney},{palaceDrops},{Forms},{WalkingPaths},{palaceRim}]=await Promise.all([
-  'core/physics','world/index','poc/world-art/palaceDrops','render/world/forms','render/world/paths','render/world/palaceRim',
+const [{PhysicsWorld},{buildJourney},{palaceDrops},{Forms},{WalkingPaths},{palaceRim},{SwingGate}]=await Promise.all([
+  'core/physics','world/index','poc/world-art/palaceDrops','render/world/forms','render/world/paths','render/world/palaceRim','render/world/gate',
 ].map(load)).finally(()=>server.close());
 
 for(const seed of [1,42]) {
@@ -86,7 +86,42 @@ for(const seed of [1,42]) {
   // The dressing has its own batches but shares the façade budget. Test
   // every fan against the final grade and the painted walk, not the route.
   const paths=new WalkingPaths(level.paths,level.solids);
-  const {faces,clumps}=palaceRim(level.forts.find(f=>f.id===2).bounds,physics.terrain,paths);
+  const court=level.forts.find(f=>f.id===2);
+  const {faces,clumps}=palaceRim(court.bounds,physics.terrain,paths);
+  const front=level.paths.find(p=>p.id==='court-approach');
+  if(front && front.points.every(p=>p.x===front.points[0].x)) {
+    const {min,max}=court.gate,axis=(court.bounds.min.x+court.bounds.max.x)/2;
+    const mid=s=>(s.box.min.x+s.box.max.x)/2;
+    assert.equal(front.points[0].x,axis);
+    assert.equal((min.x+max.x)/2,axis);
+    const south=walks.filter(s=>s.box.max.z<min.z);
+    assert.equal(south.length,2);
+    assert.equal(mid(south[0])+mid(south[1]),axis*2);
+    const bridge=level.solids.find(s=>s.tag==='bridge' && s.box.min.z===front.points[0].z && mid(s)===axis);
+    assert.ok(bridge);
+    const torii=level.decor.find(d=>d.kind==='torii' && d.pos.x===axis && d.pos.z<bridge.box.min.z && d.pos.z>bridge.box.min.z-10);
+    assert.ok(torii);
+    const posts=level.solids.filter(s=>s.tag==='torii-post' && Math.abs(s.box.min.z+s.box.max.z-2*torii.pos.z)<.001);
+    assert.equal(posts.length,2);
+    assert.equal(mid(posts[0])+mid(posts[1]),axis*2);
+    // No second portal or notched masonry at the former opening. Check
+    // through the actual mounted leaves as well as the static silhouette.
+    const mat=new T.MeshBasicMaterial(),door=new SwingGate(court.gate,court,mat);
+    const wall=new T.Mesh(geo,mat);
+    door.closed=true;
+    for(const leaf of door.leaves) leaf.updateMatrixWorld();
+    ray.ray.direction.set(0,0,1);
+    for(let i=0;i<20;i++) for(let j=0;j<20;j++) {
+      ray.ray.origin.set(min.x+(i+.5)*(max.x-min.x)/20,min.y+(j+.5)*(max.y-min.y)/20,min.z-3);
+      ray.far=4;
+      assert.equal(ray.intersectObject(wall,false).length,0,'blocked open arch');
+      assert.ok(ray.intersectObjects(door.leaves,false).length,'hole in shut leaves');
+      ray.ray.origin.x-=10;
+      assert.ok(ray.intersectObject(wall,false).length,'old arch still open');
+    }
+    for(const leaf of door.leaves) leaf.geometry.dispose();
+    door.impact.geometry.dispose();door.impact.material.dispose();mat.dispose();
+  }
   assert.ok(faces.length>=2 && clumps.length>=16);
   for(const face of faces) forms.escarpment(face,physics.terrain);
   for(const {leaves} of clumps) {

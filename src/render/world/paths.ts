@@ -83,6 +83,19 @@ export class WalkingPaths {
     for(const path of paths) {
       if (!(path.width>0)) continue;
       const points=trail(path);
+      // The court route turns toward the fight one metre *before* the
+      // door. Keep its wash on the approach axis until past both hinges.
+      // Match the actual lintel, not the palace's old x or a solid ID.
+      if(path.id==='A2-floor' && points.length>1) {
+        const first=points[0];
+        const front=solids.find(({tag,box:{min,max}})=>tag==='gatehouse-lintel' &&
+          Math.abs((min.x+max.x)*.5-first.x)<.001 && first.z<=min.z && min.z-first.z<2);
+        if(front) for(const point of points) {
+          const t=T.MathUtils.smoothstep(point.z-front.box.max.z,1,5);
+          if(t===1) break;
+          point.x=first.x+(point.x-first.x)*t;
+        }
+      }
       const clean={...path,points};
       const distance=[0];
       for(let i=1;i<points.length;i++) {
