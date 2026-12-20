@@ -7,7 +7,10 @@
 // player's walking planner, each trigger disc solid): F4 + F5 across the loop ≥ 50 m (was 8.7–9.7 of 80 m of road), F3 + F4 +
 // F5 across the mouth ≥ 30 m (was 7.2 of 98 m). Seed 1 by default; seeds 1–3 in the long form (`JOURNEY_LONG=1`).
 import { describe, expect, it } from 'vitest';
-import { BODY_SIZE, type Level, type Solid } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, type Level, type Solid } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import { Sim } from '../../core/sim';
+import { createPlayer } from '../../mechanics/player';
 import type { Box3, Vec3 } from '../../core/math';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -39,6 +42,39 @@ function skip(L: Level, discs: { at: { x: number; z: number }; radius: number }[
   if (Array.isArray(r)) return len(r);
   if (r === null) return Infinity;
   throw new Error(`planner: ${isPartial(r) ? 'a limit (partial)' : r}`);
+}
+
+/** THE REAL PLAYER on a skip route: spawned at `a` facing `b`, W held with sprint (and, `jump`, Space pressed every 0.4 s —
+ *  untimed), 10 s. Returns whether he CROSSED a wall (his side of a wall's line flipped while inside its x span), where he
+ *  ended, and when (s) he first came within 2.5 m of `b` (Infinity: never). */
+function sprintRun(L: Level, walls: Solid[], a: [number, number], b: [number, number], jump: boolean): { crossed: string[]; end: Vec3; arrive: number } {
+  const sim = new Sim(L);
+  const p = createPlayer({ spawn: { x: a[0], y: sim.physics.groundHeight(a[0], a[1]).y, z: a[1] }, yaw: 0 });
+  sim.add(p);
+  const m = (p as unknown as { motor: { pos: Vec3; vel?: Vec3 } }).motor;
+  const yaw = Math.atan2(b[0] - a[0], b[1] - a[1]);
+  for (let k = 0; k < 3; k++) sim.step(emptyInput(), FIXED_DT);
+  const side = (w: Solid) => Math.sign(m.pos.z - (w.box.min.z + w.box.max.z) / 2);
+  const inSpan = (w: Solid) => m.pos.x > w.box.min.x && m.pos.x < w.box.max.x;
+  const last = walls.map((w) => side(w));
+  const crossed: string[] = [];
+  let arrive = Infinity;
+  for (let k = 0; k < 600; k++) {
+    const i = emptyInput();
+    i.move = { x: 0, y: 1 };
+    i.cameraYaw = yaw;
+    const d = i.down as Record<string, boolean>, pr = i.pressed as Record<string, boolean>;
+    d.sprint = true;
+    if (jump && k % 24 === 12) { d.jump = true; pr.jump = true; }
+    sim.step(i, FIXED_DT);
+    walls.forEach((w, n) => {
+      const sd = side(w);
+      if (inSpan(w) && sd !== last[n] && sd !== 0) crossed.push(`over #${w.id} at (${m.pos.x.toFixed(1)}, ${m.pos.y.toFixed(1)}, ${m.pos.z.toFixed(1)}) t ${(k * FIXED_DT).toFixed(1)} s`);
+      if (sd !== 0) last[n] = sd;
+    });
+    if (arrive === Infinity && Math.hypot(m.pos.x - b[0], m.pos.z - b[1]) < 2.5) arrive = k * FIXED_DT;
+  }
+  return { crossed, end: { ...m.pos }, arrive };
 }
 
 describe('the forest walls', () => {
@@ -84,6 +120,11 @@ describe('the forest walls', () => {
       // no slot at W1's west end: nothing over 1.2 m stands opposite it within 3.5 m
       const westEnd = box3(w1.box.min.x - 3.5, w1.box.min.y, w1.box.min.z - 3.5, w1.box.min.x, w1.box.max.y, w1.box.max.z + 3.5);
       expect(L.solids.filter((q) => q.box.max.y - q.box.min.y > 1.2 && q.id !== w1.id && gapXZ(westEnd, q.box) < 0).map((q) => `${q.tag}#${q.id}`)).toEqual([]);
+      // no kick pair up a face: nothing over 1.2 m within 3.5 m opposite either long face (the palisade is the same line)
+      for (const w of walls) {
+        const band = box3(w.box.min.x, w.box.min.y, w.box.min.z - 3.5, w.box.max.x, w.box.max.y, w.box.max.z + 3.5);
+        expect(L.solids.filter((q) => q.id !== w.id && q.tag !== 'forest-palisade' && q.tag !== 'forest-wall' && q.box.max.y - q.box.min.y > 1.2 && gapXZ(band, q.box) < 0).map((q) => `${q.tag}#${q.id}`), `opposite wall #${w.id}`).toEqual([]);
+      }
       // a real body never stuck along both sides of each wall and round its ends
       for (const w of walls) {
         const r = bodySurvey(L, { x0: w.box.min.x - 2, x1: w.box.max.x + 2, z0: w.box.min.z - 1.5, z1: w.box.max.z + 1.5 }, 0.5);
@@ -96,6 +137,14 @@ describe('the forest walls', () => {
       const across = skip(L, discs, [-19.1, 609.3], [-20, 619.1]);
       const mouth = skip(L, discs, [2, 610.8], [-4, 617.6]);
       console.log(`FOREST WALLS seed ${seed}: skips — F4 + F5 ${across.toFixed(1)} m (was 8.7–9.7 of 80), F3 + F4 + F5 ${mouth.toFixed(1)} m (was 7.2 of 98); palisade top ${pb.top}`);
+      // THE REAL PLAYER at a sprint (W + sprint; and with an untimed jump): never over a wall; where he ends, when he arrives
+      for (const [name, a, b, walk] of [['F4 + F5', [-19.1, 609.3], [-20, 619.1], across], ['F3–F5 (mouth)', [2, 610.8], [-4, 617.6], mouth], ["F2's bend → north road", [10, 607.5], [0, 633], Infinity]] as const) {
+        for (const jump of [false, true]) {
+          const r = sprintRun(L, walls, a as [number, number], b as [number, number], jump);
+          console.log(`FOREST WALLS seed ${seed}: ${name}, W + sprint${jump ? ' + untimed jump' : ''}: crossed ${r.crossed.length ? r.crossed.join(' | ') : 'no'}; ends (${r.end.x.toFixed(1)}, ${r.end.y.toFixed(1)}, ${r.end.z.toFixed(1)}); arrives ${Number.isFinite(r.arrive) ? r.arrive.toFixed(1) + ' s' : 'no'} (the walk: ${Number.isFinite(walk) ? walk.toFixed(1) + ' m' : '—'})`);
+          expect(r.crossed, `${name}${jump ? ' (jump)' : ''}`).toEqual([]);
+        }
+      }
       expect(across).toBeGreaterThanOrEqual(50);
       expect(mouth).toBeGreaterThanOrEqual(30);
     });

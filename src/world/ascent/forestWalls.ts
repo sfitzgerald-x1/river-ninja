@@ -3,7 +3,7 @@
 // canes, so a walker could leave the road and cut across — 7.2 m instead of 98 m (skipping F3, F4, F5), 9 m instead of 80 m
 // (F4, F5). Old stone boundary walls on the palisade's own line close those cuts: W1 along the loop's inside from the
 // palisade's west end, W2 + W3 (one box) across the loop's mouth from its east end, stopping 4.2 m short of F2's first hide.
-// Each is 0.6 m thick and stands 2.8 m over the highest ground under it — over the 2.2 m jump apex (a skilled climb may get
+// Each is 0.6 m thick and stands 5.5 m over the highest ground under it — W + sprint or an untimed jump never crosses it (a skilled climb may get
 // over: the user's parkour reward), drawn ruined (broken caps) but with NO walk-through gap: the road never crosses these
 // lines, and any gap reopens a skip. They butt the palisade's end faces (one line, no gap, no facing faces).
 // Journey only. Entered as ONE structure on leg 4's `late` list right after the forest loop's own, so its solids come after
@@ -16,8 +16,8 @@ import { Heightfield } from '../../core/terrain';
 import type { LegStructures } from '../journey/types';
 
 export const FOREST_WALL = {
-  /** m over the highest ground under each wall */
-  h: 2.8,
+  /** m over the highest ground under each wall (the lead's ruling (a): 5.5 — W + sprint and an untimed jump cross nothing; a deliberate climb tops it; 7 m would close it to everyone) */
+  h: 5.5,
   /** the palisade's line (its z): the walls continue it */
   z0: 613.51,
   z1: 614.11,
