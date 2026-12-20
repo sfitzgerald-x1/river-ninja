@@ -15,11 +15,11 @@
 //   from its post (it holds the edge facing the player, then walks back and re-guards).
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
-import { BODY_SIZE } from '../../core/contract';
+import { BODY_SIZE, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { restoreStep, snapStep } from '../boss/shared/stepguard';
 import { armourMul } from '../shared/damage';
-import { angleDiff, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, box3, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
@@ -66,6 +66,8 @@ export const HEAVY_AI = {
 
 /** The largest drop under its centre it steps down (a step, as the physics snaps down; anything deeper is a gap). */
 const STEP_DOWN = Math.max(MOVE.stepHeight, MOVE.snapDown) + 0.05;
+/** tan of the steepest slope a player can walk (the river-bank footing rule): steeper terrain is a wall to everyone. */
+const WALK_TAN = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 
 export type HeavyAttack = 'cleave' | 'sweep' | 'thrust' | 'shove';
 /**
@@ -2336,13 +2338,71 @@ export class HeavyActor implements EnemyActor {
    */
   private supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
     const g = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05);
-    if (!Number.isFinite(g.y) || from.y - g.y > STEP_DOWN) return false;
+    if (!Number.isFinite(g.y)) return false;
+    if (from.y - g.y > STEP_DOWN && !this.downSlope(ctx, from, x, z, g.y)) return false;
     if (hazardAt(ctx.physics, { x, y: g.y, z })) return false;
     // its FOOTPRINT, not only its centre: never into a hazard zone its body was not already in
     const next = bodyBox({ pos: { x, y: g.y, z }, radius: R, height: H });
     const now = bodyBox({ pos: from, radius: R, height: H });
     for (const k of ['killVolume', 'deepWater'] as const) if (ctx.physics.inZone(next, k) && !ctx.physics.inZone(now, k)) return false;
     return true;
+  }
+
+  /**
+   * (the river bank, the user's find) A step the drop rule refused, looked at again. On a bank his square box RESTS on
+   * the uphill side of its footprint, up to R√2 × tan(walk limit) above the ground under his centre, so every step down
+   * the slope read as a drop and he stood at the edge. The step is allowed when (a) he RESTS ON A SLOPE, not over a ledge:
+   * from under his centre out to his footprint's corners the ground rises with no step steeper than a walkable slope
+   * (sampled every 0.1 m in eight directions — a ledge's face fails it and the old rule stands) and NO SOLID carries any
+   * part of his footprint (terrain banks only); (b) the ground under the
+   * step is at most STEP_DOWN below the ground under his centre; and (c) that ground falls no steeper than a player can
+   * walk (MAX_WALK_SLOPE_DEG, + 5 cm). Only steps the drop rule refused are looked at again: level ground and stairs are
+   * unchanged.
+   */
+  private downSlope(ctx: SimContext, from: Vec3, x: number, z: number, gy: number): boolean {
+    const g0 = this.slopeRest(ctx, from);
+    if (g0 === null) return false; // (a)
+    const drop = g0 - gy;
+    if (drop > STEP_DOWN) return false; // (b)
+    return drop <= Math.hypot(x - from.x, z - from.z) * WALK_TAN + 0.05; // (c)
+  }
+
+  /** The ground under his centre if his body rests on a walkable slope there (not over a ledge), else null. Cached per
+   *  pose and tick: the steering asks for many steps from one pose. */
+  private slopeRestKey = { t: NaN, x: NaN, y: NaN, z: NaN, g: null as number | null };
+  private slopeRest(ctx: SimContext, from: Vec3): number | null {
+    const k = this.slopeRestKey;
+    if (k.t === ctx.time && k.x === from.x && k.y === from.y && k.z === from.z) return k.g;
+    k.t = ctx.time;
+    k.x = from.x;
+    k.y = from.y;
+    k.z = from.z;
+    k.g = null;
+    const g0 = ctx.physics.groundHeight(from.x, from.z, from.y + 0.05).y;
+    if (!Number.isFinite(g0)) return null;
+    const rest = from.y - g0;
+    if (rest < -1e-6 || rest > R * Math.SQRT2 * WALK_TAN + 0.02) return null;
+    // TERRAIN BANKS ONLY (the heavy reviewer's corner): if any SOLID's top carries any part of his footprint at his rest
+    // height, the old rule stands — a box has edges, and an edge is a ledge (the rays below could miss a corner between
+    // them). A riverbank is terrain.
+    const under = box3(from.x - R, from.y - 0.03, from.z - R, from.x + R, from.y + 0.02, from.z + R);
+    for (const sd of ctx.physics.querySolids(under)) if (sd.box.max.y >= from.y - 0.03 && sd.box.max.y <= from.y + 0.02) return null;
+    const STEP = 0.1;
+    const reach = R * Math.SQRT2;
+    for (let d = 0; d < 8; d++) {
+      const ux = Math.sin((d * Math.PI) / 4);
+      const uz = Math.cos((d * Math.PI) / 4);
+      const lim = d % 2 ? reach : R;
+      let prev = g0;
+      for (let r = STEP; r <= lim + 1e-6; r += STEP) {
+        const g = ctx.physics.groundHeight(from.x + ux * r, from.z + uz * r, from.y + 0.05).y;
+        if (!Number.isFinite(g)) return null;
+        if (Math.abs(g - prev) > STEP * WALK_TAN + 0.02) return null; // a face, not a slope
+        prev = g;
+      }
+    }
+    k.g = g0;
+    return g0;
   }
 
   /** Is its body (at its current pose) now in a kill volume / deep water that it was not in at `before`? */
