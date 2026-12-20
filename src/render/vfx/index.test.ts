@@ -12,6 +12,14 @@ import { DISENGAGE_HOLD, InkVfx } from './index';
 import { BurstMask } from './cover';
 import { PALETTE as P } from '../../core/palette';
 import { Stamp } from './ink';
+/** A lit 48-edge fire ring may use no more stamps than main's (three bands and a tongue per edge). */
+const LIT_RING_MAX = 48 * 4;
+/** The brush-tile stamps drawn (the ring's bands, plus none else on a bare harness). */
+const brushBands = (stamps: T.InstancedMesh) => {
+  const params = stamps.geometry.getAttribute('params'); let n = 0;
+  for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Brush) n++;
+  return n;
+};
 
 const pos = v3(3, 2, 1);
 const up = v3(0, 1, 0);
@@ -299,7 +307,7 @@ describe('combat variety', () => {
     const calls = sample.mock.calls.length, m = new T.Matrix4();
     for (const [dt, time, r] of [[0, 0, 8], [0.8, 0.8, 4], [0.16, 0.8, 4], [0.72, 1.52, 0.4]]) {
       vfx.update(dt, [], time); expect(stamps.count).toBeGreaterThan(0);
-      stamps.getMatrixAt(1, m); expect(Math.hypot(m.elements[4], m.elements[6])).toBeCloseTo(1.6);
+      stamps.getMatrixAt(0, m); expect(Math.hypot(m.elements[4], m.elements[6])).toBeCloseTo(1.6 + 0.14); // the ink base spans the band
       for (let i = 0; i < stamps.count; i++) {
         stamps.getMatrixAt(i, m);
         expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(r, 1);
@@ -417,13 +425,14 @@ describe('combat variety', () => {
           expect(clip.getW(i)).toBe(0);
           if (params.getY(i) === Stamp.Rise) { stamps.getMatrixAt(i, m); widths.add(Number(axis.setFromMatrixColumn(m, 0).length().toFixed(4))); }
         }
-        expect([...widths].sort()).toEqual([0.2, 0.3]);
+        // A ring: a small ink flick and a cinnabar flick over its ink edge. A lane still in its warning: bands only.
+        expect([...widths].sort()).toEqual(tell.kind === 'fireRing' ? [0.14, 0.24, 0.34] : []);
       }
     });
     it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {
       const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
       bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0, reach: Array.from({ length: 96 }, () => 3.2) });
-      vfx.update(0.016, [], 0); expect(stamps.count).toBe(48 * 4);
+      vfx.update(0.016, [], 0); expect(brushBands(stamps)).toBe(48 * 3);
     });
     it('lights a blocked arc exactly when the ring reaches it, not a hair before', () => {
       // Radius 8 closing over 1.6 s: 4 m at exactly 0.8 s. Wall at 4 m everywhere.
@@ -432,10 +441,20 @@ describe('combat variety', () => {
       expect(ring(wall, 0.8 - 1e-7).stamps.count).toBe(0); // r = 4.0000005 m: no tolerance band
     });
   });
-  it('keeps a lit ring at four stamps per edge: three bands and one dragon-scale tongue', () => {
+  it('draws a lit ring as a few brush strokes: three bands per edge, one or two flicks per stroke, no more stamps than before', () => {
     const { vfx, stamps, bus } = harness();
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
-    vfx.update(0, [], 0); expect(stamps.count).toBe(48 * 4);
+    vfx.update(0, [], 0);
+    expect(brushBands(stamps)).toBe(48 * 3); // ink base, vermilion wash, cinnabar accent: continuous round the ring
+    expect(stamps.count).toBeLessThanOrEqual(LIT_RING_MAX);
+    // Flicks, not a fence: far fewer flame stamps than edges.
+    const params = stamps.geometry.getAttribute('params');
+    let flames = 0; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Rise) flames++;
+    expect(flames).toBeGreaterThan(8); expect(flames).toBeLessThanOrEqual(30);
+    // Ink-wash fire: no stock gold, and the tongues are ink and pigment.
+    const color = stamps.geometry.getAttribute('instanceColor') ?? (stamps as unknown as { instanceColor: T.InstancedBufferAttribute }).instanceColor;
+    const c = new T.Color();
+    for (let i = 0; i < stamps.count; i++) { c.fromBufferAttribute(color as T.BufferAttribute, i); expect(c.g > 0.55 && c.r > 0.9, `stamp ${i} is gold`).toBe(false); }
   });
   it.each([1, 3, 6])('ages only %i ticks of a 100 ms render gap after the ring is released', ticks => {
     const { bus, vfx, stamps } = harness();
