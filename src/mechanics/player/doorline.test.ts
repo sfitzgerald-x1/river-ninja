@@ -83,9 +83,16 @@ function rig(seed: number, start: string, fortId: number, bossName: RegExp): Rig
   return r;
 }
 
+/** Place the player on the surface the row NAMES: a given top `y`, else the FLOOR — dropped from just above the fort's
+ *  floor (its seal box's / courtyard's bottom + 2.5 m), never from high above (the Lead, e50830a0: dropped from y 200 the
+ *  Shogun's rows stood him on his hall's ROOF (87.2, his floor is 78.0) and her lip rows on the façade's front crown (46.0,
+ *  her floor 30.0)). Asserts he ends within 0.3 m of that surface. */
 const place = (r: Rig, x: number, z: number, y?: number) => {
-  r.p.respawn({ x, y: y ?? r.sim.physics.groundHeight(x, z, 200).y, z }, r.sim.context(emptyInput(), FIXED_DT));
+  const floorDrop = (r.f.sealInside ?? r.f.courtyard).min.y + 2.5;
+  const surface = y ?? r.sim.physics.groundHeight(x, z, floorDrop).y;
+  r.p.respawn({ x, y: surface, z }, r.sim.context(emptyInput(), FIXED_DT));
   for (let k = 0; k < 10; k++) r.sim.step(emptyInput(), FIXED_DT);
+  expect(Math.abs(r.p.pos.y - surface), `placed at (${x}, ${z}) on the named surface ${surface.toFixed(2)}: he is at y ${r.p.pos.y.toFixed(2)}`).toBeLessThanOrEqual(0.3);
 };
 const engage = (r: Rig) => r.boss.notice(r.sim.context(emptyInput(), FIXED_DT), { ...r.p.pos }, 'sight');
 
