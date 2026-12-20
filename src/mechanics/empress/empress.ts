@@ -58,6 +58,10 @@ export const EMPRESS_AI = {
   cutCooldown: 2.0,
   meleeDashDelay: 0.1,
   vision: { range: 40, halfAngleDeg: 180, upDeg: 80, downDeg: 80, eyeHeight: 1.6 }, // engaged: she tracks the whole court
+  /** Engaged: within this many metres (XZ, and within senseDy in height) she knows where he is without line of sight —
+   *  never while he is phased / untargetable or stealth-hidden. */
+  senseR: 6,
+  senseDy: 3,
   wake: { range: 22, halfAngleDeg: 60, upDeg: 40, downDeg: 60, eyeHeight: 1.6 }, // dormant: a sentry's cone
   poiseRegenDelay: 3,
   poiseRegen: 12,
@@ -1805,6 +1809,11 @@ export class EmpressActor implements BossActor {
       this.perceived = { ...p.pos };
       this.lastKnown = { ...p.pos };
       this.lostRingDone = false;
+    } else if (this.senses(ctx, p)) {
+      // engaged, she KNOWS where he is within senseR without line of sight (the plinth stall: he stood still behind a
+      // plinth 4.8 m from her and she waited at his last known point for good): her ordinary loop then takes over
+      this.perceived = { ...p.pos };
+      this.lastKnown = { ...p.pos };
     } else this.perceived = null;
     if (!this.engaged) {
       if (this.latched !== null) {
@@ -1953,6 +1962,12 @@ export class EmpressActor implements BossActor {
     return this.unreachT;
   }
 
+  /** Engaged, she senses him within senseR without line of sight — not while he is phased, untargetable or hidden. */
+  private senses(ctx: SimContext, p: Actor): boolean {
+    if (!this.engaged || this.playerPhased(ctx) || stealthOf(p).hidden) return false;
+    return distXZ(p.pos, this.pos) <= EMPRESS_AI.senseR && Math.abs(p.pos.y - this.pos.y) < EMPRESS_AI.senseDy;
+  }
+
   /** The player is phased (published stealth: untargetable / phased): lost, not gone. */
   private playerPhased(ctx: SimContext): boolean {
     const p = ctx.player;
@@ -1989,6 +2004,13 @@ export class EmpressActor implements BossActor {
     const P = this.perceived;
     const d = distXZ(this.pos, P);
     this.wantYaw = yawToward(this.pos, P);
+    // SENSED, NOT SEEN (within senseR behind a solid): she comes round to him — no dash out to a band from which the same
+    // solid would hide him again (a dash out, a walk in, a dash out: the loop the sense rule alone produced); once she
+    // sees him her ordinary loop takes over
+    if (!this.seen) {
+      this.moveTo(ctx, { x: P.x, y: this.pos.y, z: P.z }, EMPRESS.runSpeed * 0.6, 1.5);
+      return;
+    }
     // R4: he closes within closeDash and her dash is ready → she dashes to her band first (her landing recovery is not
     // 'move': no dash out of it); only when he is on her before the dash is back does she cut
     if (this.grounded && d < EMPRESS.move.closeDash && this.dashCd <= 0 && this.tryDash(ctx, P, true)) return;
