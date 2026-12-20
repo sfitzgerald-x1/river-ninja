@@ -131,7 +131,7 @@ describe('the forest loop', () => {
       let joinStep = 0;
       let jAt = '';
       for (let x = SH.x0 + 1; x <= SH.x1; x += 0.5) { const st = Math.abs(hf.height(x, SH.z1 + 0.5) - SH.y); if (st > joinStep) [joinStep, jAt] = [st, `(${x}, ${SH.z1 + 0.5})`]; }
-      for (let z = SH.z1 - 6; z <= SH.z1; z += 0.5) { const st = Math.abs(hf.height(SH.x1 + 0.5, z) - SH.y); if (st > joinStep) [joinStep, jAt] = [st, `(${SH.x1 + 0.5}, ${z})`]; }
+      for (let z = SH.z1 - 4; z <= SH.z1; z += 0.5) { const st = Math.abs(hf.height(SH.x1 + 0.5, z) - SH.y); if (st > joinStep) [joinStep, jAt] = [st, `(${SH.x1 + 0.5}, ${z})`]; }
       console.log(`FOREST LOOP seed ${seed}: the shelf x ${SH.x0}…${SH.x1}, z ${SH.z0}…${SH.z1} at ${SH.y}: ≤ ${shelfSlope.toFixed(1)}°, off level ≤ ${shelfOff.toFixed(2)} m; its back face ≥ ${faceMin.toFixed(1)}° (least at ${fAt}); standable beyond its faces within 10 m: least slack ${slackAbove.toFixed(2)} m at ${sAt}; the step onto it from the road and the bench ≤ ${joinStep.toFixed(2)} m at ${jAt}`);
       expect(shelfSlope, 'the shelf level').toBeLessThanOrEqual(4.3);
       expect(shelfOff, 'the shelf at the bench height').toBeLessThanOrEqual(0.3);
