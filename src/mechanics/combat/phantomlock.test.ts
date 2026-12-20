@@ -2,6 +2,9 @@
 // no possible strike PHASES OUT (view `untargetable`): the lock lets go of it in the same update — to another visible
 // member, else none — and no throw goes at its last seen place; back by its mark, it can be locked again. An ORDINARY
 // vanish (its attack portal) still keeps the lock exactly as before. Real Player and kit, real inputs.
+// ONE TICK, NOT THE SAME UPDATE (accepted by the lead): the player updates before the enemies, so a member that turns
+// untargetable inside its own update is let go on the player's NEXT update — within one tick. (The stub tests, which
+// flip the flag between steps, see it in the same update.)
 import { describe, expect, it } from 'vitest';
 import type { Actor, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
