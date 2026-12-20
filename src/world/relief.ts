@@ -21,7 +21,7 @@ import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
 import { rectXZ, TerrainComposer, type CarveSample } from './terrain';
-import { curtainFrame, deepWaterBoxes, inCurtain, trimAtLips, RIVER_MAX_SLOPE, RiverIndex, WATER_MAX_DEPTH, withFalls, type Fall } from './water';
+import { curtainFrame, curtainTest, deepWaterBoxes, trimAtLips, RIVER_MAX_SLOPE, RiverIndex, WATER_MAX_DEPTH, withFalls, type Fall } from './water';
 
 // ---------------------------------------------------------------------------------------------- tuning
 /** A cliff band per this much height between two levels (ceil); each band ≥ MIN_BAND. */
@@ -3388,6 +3388,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // BANKS MEET THE WATER'S EDGES: every record (with its round end caps) covers water no deeper than WATER_MAX_DEPTH;
   // ground under it that falls further away (a gorge or a fall face beyond a lip, the pond's ring past the spill) comes
   // up to 0.25 m over the surface — a dry edge, never water hanging over a drop (World Art's spill frame)
+  const inSheet = curtainTest(falls, [...reaches, pondRec]); // (the frames once, not per vertex)
   for (const rec of [...reaches, pondRec]) {
     const hw = Math.max(...rec.widths) / 2;
     const xs = rec.points.map((q) => q.x);
@@ -3401,7 +3402,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       // (never inside a fall's curtain past its lip's own column: the drop there is the fall's — the pond's ring,
       // reaching 2.5 m past its edge, raised six vertices in front of the spill's face to the pond's level, and they
       // stood as two spikes through the white water: World Art's seam-head frame)
-      if (inCurtain(falls, x, z, [...reaches, pondRec])) return;
+      if (inSheet(x, z)) return;
       if (k.surfaceY - H[i] > WATER_MAX_DEPTH) H[i] = k.surfaceY + 0.25;
     });
   }
@@ -7824,12 +7825,17 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
     }
   let moved = 0;
   let changed = 1;
+  // (the same sweeps in the same order; a vertex is re-tested only when a neighbour rose since it was last tested — a
+  // vertex whose neighbours have not changed would fail the same test again — so the result is identical, the passes
+  // after the first touch only the moving front)
+  const dirty = new Uint8Array(C * R).fill(1);
   for (let pass = 0; pass < 60 && changed; pass++) {
     changed = 0;
     for (let r = 0; r < R; r++)
       for (let c = 0; c < C; c++) {
         const i = r * C + c;
-        if (fixed[i]) continue;
+        if (fixed[i] || !dirty[i]) continue;
+        dirty[i] = 0;
         let m = -Infinity;
         if (c > 0) m = Math.max(m, H[i - 1]);
         if (c < C - 1) m = Math.max(m, H[i + 1]);
@@ -7839,6 +7845,10 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
           H[i] = m - lim;
           changed++;
           moved++;
+          if (c > 0) dirty[i - 1] = 1;
+          if (c < C - 1) dirty[i + 1] = 1;
+          if (r > 0) dirty[i - C] = 1;
+          if (r < R - 1) dirty[i + C] = 1;
         }
       }
   }
@@ -8814,6 +8824,7 @@ export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: re
     return s;
   };
   const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'bridge']);
+  const inSheet = curtainTest(falls, water); // (the frames once, not per sample point)
   let dropped = 0;
   const gone: Box3[] = [];
   for (let i = b.solids.length - 1; i >= 0; i--) {
@@ -8828,7 +8839,7 @@ export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: re
     const pts: number[][] = [];
     for (let x = B.min.x; x <= B.max.x + 1e-6; x += Math.max(0.5, Math.min(1, B.max.x - B.min.x))) for (let z = B.min.z; z <= B.max.z + 1e-6; z += Math.max(0.5, Math.min(1, B.max.z - B.min.z))) pts.push([x, z]);
     pts.push([cx, cz], [B.max.x, B.max.z]);
-    if (pts.some(([x, z]) => inCurtain(falls, x, z, water))) {
+    if (pts.some(([x, z]) => inSheet(x, z))) {
       { gone.push(b.solids[i].box); b.solids.splice(i, 1); }
       dropped++;
       continue;
