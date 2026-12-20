@@ -298,7 +298,7 @@ for (const seed of SEEDS) {
         (sim.events as unknown as { on: (n: string, h: (e: { fortId: number; dir: { x: number; z: number }; minClear: number }) => void) => void }).on('gateNudge', (e) => { if (e.fortId === f.id && !nudge) nudge = e; });
         const boxes: Box3[] = [...(f.gate ? [f.gate] : []), ...(f.wards ?? [])];
         const R = 0.35, STEP = LONG ? 0.25 : 0.5;
-        let spots = 0, ok = 0; const bad: string[] = []; const noAxis: string[] = []; let worst = 0;
+        let spots = 0, ok = 0, skipped = 0; const bad: string[] = []; const noAxis: string[] = []; let worst = 0;
         for (const box of boxes) for (let x = box.min.x - R + 0.01; x <= box.max.x + R - 0.01; x += STEP) for (let z = box.min.z - R + 0.01; z <= box.max.z + R - 0.01; z += STEP) {
           if (x < seal.min.x || x > seal.max.x || z < seal.min.z || z > seal.max.z) continue;
           const gy = sim.physics.groundHeight(x, z, box.max.y + 1).y;
@@ -309,6 +309,10 @@ for (const seed of SEEDS) {
           for (let k = 0; k < 5; k++) step();
           const pb = p.bounds();
           if (!boxes.some((b) => overlaps(pb, b))) continue; // settled off the line
+          // (the Lead's ruling: a sample whose body is not FREE is not a standing place — e.g. her NW corner, where the sample
+          //  sits inside her west wall and the pavilion and a dropped body lands on the pavilion roof — skipped and COUNTED)
+          const sh = { min: { x: pb.min.x + 0.02, y: pb.min.y + 0.02, z: pb.min.z + 0.02 }, max: { x: pb.max.x - 0.02, y: pb.max.y - 0.02, z: pb.max.z - 0.02 } };
+          if (!sim.physics.isFree(sh)) { skipped++; continue; }
           const c0 = { x: (pb.min.x + pb.max.x) / 2, z: (pb.min.z + pb.max.z) / 2 };
           if (c0.x < seal.min.x || c0.x > seal.max.x || c0.z < seal.min.z || c0.z > seal.max.z) continue;
           spots++; nudge = null;
@@ -332,15 +336,20 @@ for (const seed of SEEDS) {
           const fine = tClear >= 0 && took <= limit && !leftBox && !embedded && p.motor.grounded && p.alive() && p.pos.y > -25 && !deep;
           if (fine) ok++; else if (bad.length < 6) bad.push(`${where}: clear ${tClear < 0 ? 'never' : took.toFixed(2) + ' s'} (limit ${limit.toFixed(2)}), left box ${leftBox}, embedded ${embedded}, grounded ${p.motor.grounded}, deep water ${deep}`);
         }
-        const m = `${name}: ${spots} spots on the line with the centre inside; ${ok} carried clear in time onto floor; ${noAxis.length} with NO nudge (the controller ran out of axes)${noAxis.length ? ': ' + noAxis.join(' ') : ''}; worst over the limit ${worst.toFixed(2)} s${bad.length ? ' — ' + bad.join(' | ') : ''}`;
+        const m = `${name}: ${spots} spots on the line with the centre inside (${skipped} samples skipped: body not free); ${ok} carried clear in time onto floor; ${noAxis.length} with NO nudge (the controller ran out of axes)${noAxis.length ? ': ' + noAxis.join(' ') : ''}; worst over the limit ${worst.toFixed(2)} s${bad.length ? '; ' + bad.join(' | ') : ''}`;
         console.log(`DOORLINE ${m}`);
-        // NAMED LIMIT (the captain, 4066ee04): her NE corner (−3.34, 246.76) has no inward axis — her footprint box reaches onto
-        // the hillside behind her wall (a world wedge); it is proposed to trim her `sealInside` so it counts as outside.
-        // … and her NW corner (pavilion × west ward, x −37.0…−36.3, z 245.6…247.0): 23 spots on the 0.25 m grid (JOURNEY_LONG)
-        // with no axis left (+x keeps him against the pavilion; reported to the captain and the lead — pending their ruling)
-        const LIMITS = [[-3.34, 246.76]];
-        const inNW = (sx: number, sz: number) => (sx >= -37.05 && sx <= -36.3 && sz >= 245.6 && sz <= 247.05) || (sx >= -5.4 && sz >= 244.7); // NW corner (2 spots); the NE corner's L on the fine grid: x −3.09 for z 244.76…246.91 and z 246.91 for x −5.34…−3.09 (21 spots)
-        for (const spot of noAxis) { const [sx, sz] = spot.slice(1, -1).split(', ').map(Number); expect(LIMITS.some(([lx, lz]) => Math.hypot(sx - lx, sz - lz) < 0.6) || inNW(sx, sz), `no nudge at ${spot}, not a named limit — ${m}`).toBe(true); }
+        // a level change that buries half a line in a solid must not pass by skipping: at most 2 % of the samples (+ 2)
+        expect(skipped, `${name}: too many samples skipped (body not free) — ${m}`).toBeLessThanOrEqual(Math.floor(0.02 * (spots + skipped)) + 2);
+        // NAMED LIMIT (the Lead's ruling): her NORTH-EAST corner on MAIN's level — her footprint box reaches the hillside behind
+        // her wall, so these spots have no inward axis. On the back gate's head (the corner lowered to her floor) there are
+        // NONE. So: EXACTLY main's set, or none — never anything else. Drop this when the back gate is on main.
+        const NE: Record<string, string[]> = {
+          '0.25': ['(-3.34, 246.76)', '(-3.09, 244.76)', '(-3.09, 245.01)', '(-3.09, 245.26)', '(-3.09, 245.51)', '(-3.09, 245.76)', '(-3.09, 246.01)', '(-3.09, 246.26)', '(-3.09, 246.51)', '(-3.09, 246.76)', '(-5.34, 246.91)', '(-5.09, 246.91)', '(-4.84, 246.91)', '(-4.59, 246.91)', '(-4.34, 246.91)', '(-4.09, 246.91)', '(-3.84, 246.91)', '(-3.59, 246.91)', '(-3.34, 246.91)', '(-3.09, 246.66)', '(-3.09, 246.91)'],
+          '0.5': ['(-3.34, 246.76)'],
+        };
+        const want = name === 'Empress' ? NE[String(STEP)] : [];
+        const got = [...noAxis].sort();
+        expect(got.length === 0 || JSON.stringify(got) === JSON.stringify([...want].sort()), `no-nudge spots are neither none nor exactly the named NE set — ${m}`).toBe(true);
         expect(ok + noAxis.length, m).toBe(spots);
       });
     }
