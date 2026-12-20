@@ -10,7 +10,7 @@ import { Heightfield } from '../core/terrain';
 import { buildJourney } from './ascent/journey';
 import { composeLeg4 } from './journey/compose';
 import { longForm } from './journey/mode';
-import { LATE_EDITS } from './relief';
+import { FORTRESS_CLEARED, LATE_EDITS } from './relief';
 
 // (the forest loop's own records — its structure exists only with the loop's grading on: the journey coder's
 // `forestLoop.testkit.ts`, on its loop branch; until that lands here the glob finds nothing and no record is excluded)
@@ -35,6 +35,12 @@ function outsideDiff(off: Level, on: Level): { cells: number; decor: string[]; s
   let cells = 0;
   for (let i = 0; i < ch.length; i++)
     if (Math.abs(t.heights[i] - on.terrain.heights[i]) > 1e-9) {
+      ch[i] = 1;
+      cells++;
+    }
+  // (and the cells the fortress's openings cleared of natural solids, the ground there as it was: that edit's own)
+  for (const i of FORTRESS_CLEARED.get(on.terrain.heights) ?? [])
+    if (!ch[i]) {
       ch[i] = 1;
       cells++;
     }

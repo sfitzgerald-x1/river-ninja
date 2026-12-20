@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
+import { RELIEF_OF } from './ascent/build';
 import { longForm } from './journey/mode';
 import { FORTRESS_GROUND, lipReachPhaseMirror } from './relief';
 
@@ -100,6 +101,21 @@ describe("the fortress's ground (step 1)", () => {
       const mound = spread(F.w1Mound.x0 + 2, F.w1Mound.x1 - 2, F.w1Mound.z0 + 2, F.w1Mound.z1 - 2);
       const st = spread(F.stables.x0, F.stables.x1, F.stables.z0, F.stables.z1);
       const sills = F.sills.map((r) => spread(r.x0, r.x1, r.z0, r.z1));
+      const mouths = F.gateMouths.map((r) => spread(r.x0, r.x1, r.z0, r.z1));
+      // (the mouths' edges: the steepest ground within 2 m outside each — no step a body cannot walk)
+      let mouthEdge = 0;
+      let meAt = '';
+      for (const r of F.gateMouths)
+        for (let x = r.x0 - 2; x <= r.x1 + 2; x += 0.5)
+          for (let z = r.z0 - 2; z <= r.z1 + 2; z += 0.5) {
+            if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) continue;
+            const sl = hf.slopeDeg(x, z);
+            if (sl > mouthEdge) [mouthEdge, meAt] = [sl, `(${x}, ${hf.height(x, z).toFixed(2)}, ${z})`];
+          }
+      // (6) THE OPENINGS CLEAR: no natural solid (rock, trunk column) in any opening of the shell or within 1 m of it
+      const natural = (so: (typeof lv.solids)[number]) => so.tag === 'trunk' || (so.material === 'rock' && (so.tag === undefined || so.tag === 'rock'));
+      const inOpening = lv.solids.filter((so) => natural(so) && F.openings.some((r) => so.box.max.x >= r.x0 - 1 && so.box.min.x <= r.x1 + 1 && so.box.max.z >= r.z0 - 1 && so.box.min.z <= r.z1 + 1)).map((so) => `#${so.id}`);
+      const removedO = RELIEF_OF.get(lv)?.fortressGround?.openings ?? [];
       // (4) the water yard's fight ground
       let yardSlope = 0;
       let yAt = '';
@@ -128,7 +144,7 @@ describe("the fortress's ground (step 1)", () => {
       console.log(
         `FORTRESS seed ${seed}: the ward's west side — resting places 70.5 … 80: ${side.length} ${side.slice(0, 6).join(' ')} (the ridge's crest ≥ 80: ${crests}); the knife ridge's gentlest ≥ 1 m off its crest line ${gentlest.toFixed(1)}° at ${gAt}; ` +
           `the crest's least slack ${crestSlack.toFixed(2)} m (${cAt}); the bay's flood into the ward: ${reachedWard || 'none'}; T3 ${t3.lo.toFixed(2)} … ${t3.hi.toFixed(2)}; W1's mound ≤ ${mound.hi.toFixed(2)}; ` +
-          `the stables ${st.lo.toFixed(2)} … ${st.hi.toFixed(2)}; the sills ${sills.map((s) => `${s.lo.toFixed(2)} … ${s.hi.toFixed(2)}`).join(' / ')}; ` +
+          `the stables ${st.lo.toFixed(2)} … ${st.hi.toFixed(2)}; the sills ${sills.map((s) => `${s.lo.toFixed(2)} … ${s.hi.toFixed(2)}`).join(' / ')}; the gate mouths ${mouths.map((s) => `${s.lo.toFixed(2)} … ${s.hi.toFixed(2)}`).join(' / ')}, steepest within 2 m outside ${mouthEdge.toFixed(1)}° at ${meAt}; natural solids in the openings: ${inOpening.length}; removed from them: ${removedO.map((r) => `#${r.id} (${r.opening})`).join(', ') || 'none'}; ` +
           `the water yard's steepest within 10 m of its posts ${yardSlope.toFixed(1)}° at ${yAt}; the water gate's line: water x ${wx0} … ${wx1}, surface ${surf.toFixed(2)}, bed's lowest ${bed.toFixed(2)} at ${bAt}`,
       );
       expect(side, "a resting place on the east ward's west side").toEqual([]);
@@ -141,6 +157,9 @@ describe("the fortress's ground (step 1)", () => {
         expect(s.hi - s.lo, 'a sill flat').toBeLessThanOrEqual(0.1);
         expect(Math.abs(s.lo - 65), "a sill at the landing's 65").toBeLessThanOrEqual(0.15);
       }
+      for (const s of mouths) expect(s.hi - s.lo, 'a gate mouth flat').toBeLessThanOrEqual(0.1);
+      expect(mouthEdge, "a gate mouth's edge a step").toBeLessThanOrEqual(45);
+      expect(inOpening, 'a natural solid in an opening').toEqual([]);
       expect(yardSlope, "the water yard's fight ground: a face (over 45°) within 10 m of a post").toBeLessThanOrEqual(45);
     }, 1_800_000);
 });

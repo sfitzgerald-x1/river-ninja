@@ -105,7 +105,7 @@ export interface ReliefInfo {
   forestLoop?: { edited: number[]; removed: { id: number; tag: string; at: [number, number, number] }[]; decor: number; structures: number[] };
   /** The fortress's ground (`applyFortressGround`, step 1 of the Shogun's fortress, variant B r3.1): its edited vertices,
    *  what it removed; the east ward's west rock declared. */
-  fortressGround?: { edited: number[]; removed: { id: number; tag: string; at: [number, number, number] }[]; decor: number; structures: number[] };
+  fortressGround?: { edited: number[]; removed: { id: number; tag: string; at: [number, number, number] }[]; decor: number; structures: number[]; openings: { id: number; tag: string; at: [number, number, number]; opening: string }[] };
   /** The water this relief made (`ascentWater`'s result): late passes cut its reaches and add falls in place. */
   water?: AscentWater;
   /** The valley behind the spawn's gate reshaped on this level (`applySpawnValley`): from then on declared. */
@@ -9110,7 +9110,27 @@ export const FORTRESS_GROUND = {
   t3: { x: 96, z: 672, y: 62.3, r: 4.5, blend: 2.5 },
   w1Mound: { x0: -18, x1: -6, z0: 718, z1: 732, y: 68 },
   stables: { x0: -21, x1: -7, z0: 699, z1: 713, y: 65.5 },
-  sills: [{ x0: 11, x1: 17, z0: 698.5, z1: 701.5 }, { x0: 35, x1: 41, z0: 698.5, z1: 701.5 }].map((r) => ({ ...r, y: 65 })),
+  // (the east gate at 64.9, inside the journey coder's ± 0.15: at 65 its mouth's south-east corner came within Phase's lip
+  // of the village's old watchtower's top (71) at 37.8 m by 0.04 m — `relief.journey`)
+  sills: [{ x0: 11, x1: 17, z0: 698.5, z1: 701.5, y: 65 }, { x0: 35, x1: 41, z0: 698.5, z1: 701.5, y: 64.9 }],
+  /** W0's side gates' mouths and approaches, flat at the landing's 65 (the lead 5672e9be, its option 2): 4 m either side of
+   *  each wall line (x 14, x 38), z 692 … 708 */
+  gateMouths: [{ x0: 10, x1: 18, z0: 692, z1: 708, y: 65 }, { x0: 34, x1: 42, z0: 692, z1: 708, y: 64.9 }],
+  /** The shell's OPENINGS (the journey coder's list): every existing natural solid (rock, trunk column) standing in one or
+   *  within 1 m of it goes — with its whole rock cluster, so none is left alone — before the walls stand. Ground and decor
+   *  there stay; the cells are recorded (`FORTRESS_CLEARED`) as this edit's own. */
+  openings: [
+    { name: "W0's west side gate", x0: 10, x1: 18, z0: 697.5, z1: 702.5 },
+    { name: "W0's east side gate", x0: 34, x1: 42, z0: 697.5, z1: 702.5 },
+    { name: "G0's mouth", x0: 22, x1: 30, z0: 674, z1: 688 },
+    { name: 'checkpoint 19', x0: 30, x1: 37, z0: 709.5, z1: 716.5 },
+    { name: "rampart 1's postern", x0: -4, x1: 2, z0: 741.5, z1: 749.5 },
+    { name: "W1's east postern", x0: 58, x1: 66, z0: 727, z1: 733 },
+    { name: 'the barred gate', x0: 27, x1: 33, z0: 743.5, z1: 747.5 },
+    { name: "the gorge stair's passage through rampart 1", x0: 47, x1: 53, z0: 743, z1: 748 },
+    { name: 'inner gate 2', x0: -26, x1: -18, z0: 808, z1: 813 },
+    { name: "K2's foot and top", x0: -25, x1: -20, z0: 793, z1: 801 },
+  ],
 } as const;
 export const FORTRESS_GROUND_ON = { on: true };
 export function applyFortressGround(b: LevelBuilder, info: ReliefInfo): number {
@@ -9156,12 +9176,54 @@ export function applyFortressGround(b: LevelBuilder, info: ReliefInfo): number {
     const i = idx(x, z);
     if (base[i] > F.w1Mound.y + 0.1) set(i, F.w1Mound.y);
   }
-  // the stables' footing and the side gates' sills: flat (their vertices, and the ones under their edges)
-  for (const r of [F.stables, ...F.sills]) for (const x of vx(r.x0 - cs + 1e-6, r.x1 + cs - 1e-6)) for (const z of vx(r.z0 - cs + 1e-6, r.z1 + cs - 1e-6)) set(idx(x, z), r.y);
+  // the stables' footing, the side gates' sills and their mouths: flat (their vertices, and the ones under their edges)
+  // (exactly: a floor a gate opens onto is one height, not within the 5 cm the other edits leave alone)
+  for (const r of [F.stables, ...F.sills, ...F.gateMouths])
+    for (const x of vx(r.x0 - cs + 1e-6, r.x1 + cs - 1e-6))
+      for (const z of vx(r.z0 - cs + 1e-6, r.z1 + cs - 1e-6)) {
+        const i = idx(x, z);
+        if (Math.abs(H[i] - r.y) > 0.005) {
+          if (!changed[i]) n++;
+          H[i] = r.y;
+          changed[i] = 1;
+        }
+      }
   const cleared = clearEditedCells(b, changed, base);
-  info.fortressGround = { edited: [...changed.keys()].filter((i) => changed[i]), removed: cleared.solids, decor: cleared.decor, structures: cleared.structures };
+  // the openings: every natural solid in one or within 1 m of it, with its whole rock cluster
+  const natural = (so: Solid) => so.tag === 'trunk' || (so.material === 'rock' && (so.tag === undefined || so.tag === 'rock'));
+  const near = (B: Box3, r: { x0: number; x1: number; z0: number; z1: number }, m: number) => B.max.x >= r.x0 - m && B.min.x <= r.x1 + m && B.max.z >= r.z0 - m && B.min.z <= r.z1 + m;
+  const gap = (a: Box3, c: Box3) => Math.hypot(Math.max(a.min.x - c.max.x, 0, c.min.x - a.max.x), Math.max(a.min.z - c.max.z, 0, c.min.z - a.max.z));
+  const out = new Set<Solid>(b.solids.filter((so) => natural(so) && F.openings.some((r) => near(so.box, r, 1))));
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const so of b.solids)
+      if (!out.has(so) && so.material === 'rock' && (so.tag === undefined || so.tag === 'rock') && [...out].some((q) => q.material === 'rock' && gap(q.box, so.box) < 0.1)) {
+        out.add(so);
+        grew = true;
+      }
+  }
+  const clearedCells = new Set<number>();
+  const mark = (x0: number, x1: number, z0: number, z1: number) => {
+    for (let r = Math.floor((z0 - t.originZ) / cs); r <= Math.ceil((z1 - t.originZ) / cs); r++)
+      for (let c = Math.floor((x0 - t.originX) / cs); c <= Math.ceil((x1 - t.originX) / cs); c++) if (r >= 0 && c >= 0 && r < t.rows && c < t.cols) clearedCells.add(r * t.cols + c);
+  };
+  for (const r of F.openings) mark(r.x0 - 1, r.x1 + 1, r.z0 - 1, r.z1 + 1);
+  const openingsRemoved: { id: number; tag: string; at: [number, number, number]; opening: string }[] = [];
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const so = b.solids[i];
+    if (!out.has(so)) continue;
+    mark(so.box.min.x, so.box.max.x, so.box.min.z, so.box.max.z);
+    const o = F.openings.find((r) => near(so.box, r, 1));
+    openingsRemoved.push({ id: so.id, tag: `${so.material}/${so.tag ?? ''}`, at: [(so.box.min.x + so.box.max.x) / 2, so.box.max.y, (so.box.min.z + so.box.max.z) / 2], opening: o ? o.name : 'cluster partner' });
+    b.solids.splice(i, 1);
+  }
+  FORTRESS_CLEARED.set(t.heights, clearedCells);
+  info.fortressGround = { edited: [...changed.keys()].filter((i) => changed[i]), removed: cleared.solids, decor: cleared.decor, structures: cleared.structures, openings: openingsRemoved };
   return n;
 }
+/** The vertices whose cells the fortress's openings cleared (natural solids removed; the ground as it was), by the terrain
+ *  they belong to: `lateEdits.test` counts them as this edit's own cells. */
+export const FORTRESS_CLEARED = new WeakMap<ArrayLike<number>, Set<number>>();
 export const VALLEY_HEAD_ON = { on: true };
 /** The vertices the valley head's late pass changed, by the terrain they belong to (the checks that read a built level). */
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
