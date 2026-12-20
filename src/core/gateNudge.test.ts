@@ -403,7 +403,7 @@ describe('door-line nudge (GateController, swing)', () => {
     expect(events.filter((e) => e.closeIn !== undefined).length).toBe(swings); // one swing, held, then sealed
   });
 
-  it('movement gap 2: rolling across the line both ways — the first player-caused abort engages the rule; the next swing holds for him and seals when he is back inside and clear', () => {
+  it('movement gap 2: rolling across the line both ways — the first player-caused abort engages the rule; a swing he blocks ON the line holds at its end, and seals when he is back inside and clear', () => {
     const { sim, gates, fortId, nudges, run } = setup();
     const events: { closed: boolean; closeIn?: number }[] = [];
     sim.events.on('gate', (e) => events.push({ closed: e.closed, closeIn: e.closeIn }));
@@ -412,19 +412,22 @@ describe('door-line nudge (GateController, swing)', () => {
     sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
     run(2 / 60); // nobody near the doorway: the swing starts at once
     expect(events.at(-1)?.closeIn).toBeDefined();
+    const swings = () => events.filter((e) => e.closeIn !== undefined).length;
+    const s0 = swings();
     pl.box = box3(-0.3, 0, 148, 0.3, 1.8, 148.6); // he rolled out before the end
-    run(GATE_SWING_S);
-    expect(events.at(-1)).toEqual({ closed: false, closeIn: undefined }); // the first abort (the rule had not engaged)
-    pl.box = box3(-0.3, 0, 150.5, 0.3, 1.8, 151.1); // rolls back across, onto the line: nudged at once (no hold)
+    run(GATE_SWING_S + 0.2);
+    expect(events.at(-1)).toEqual({ closed: false, closeIn: undefined }); // outside: the swing goes back open (a shut-looking door is never passable)
+    expect(gates.isClosed(fortId)).toBe(false);
+    pl.box = box3(-0.3, 0, 150.5, 0.3, 1.8, 151.1); // rolls back across, onto the line: the rule is engaged, so nudged at once (no hold)
     const n0 = nudges.length;
     run(1 / 60);
     expect(nudges.length).toBe(n0 + 1);
-    pl.box = box3(-0.3, 0, 151.2, 0.3, 1.8, 151.8); // carried clear: the swing starts at once
+    pl.box = box3(-0.3, 0, 151.2, 0.3, 1.8, 151.8); // carried clear: the next swing starts at once
     run(1 / 60);
-    expect(events.at(-1)?.closeIn).toBeDefined();
-    pl.box = box3(-0.3, 0, 148, 0.3, 1.8, 148.6); // and out again
-    run(GATE_SWING_S + 0.3);
-    expect(events.at(-1)?.closeIn).toBeDefined(); // held at its end, not aborted
+    expect(swings()).toBe(s0 + 1);
+    pl.box = box3(-0.3, 0, 150.5, 0.3, 1.8, 151.1); // back ON the line before its end
+    run(GATE_SWING_S + 0.1);
+    expect(events.at(-1)?.closeIn).toBeDefined(); // on the line: held at its end, not aborted
     expect(gates.isClosed(fortId)).toBe(false);
     pl.box = box3(-0.3, 0, 151.2, 0.3, 1.8, 151.8); // back inside and clear
     run(1 / 60);
