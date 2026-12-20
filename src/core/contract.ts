@@ -1137,6 +1137,15 @@ export interface GameEvents {
    *  seconds), then `{ closed: true }` when they become solid. `{ closed: false }` with no `closeIn` = open (also an
    *  aborted swing swinging back open). */
   gate: { fortId: number; closed: boolean; seal?: boolean; closeIn?: number };
+  /** The gate controller (src/core/gates.ts, game only) asks the PLAYER to step off a fort's gate / ward line, emitted
+   *  once per sim step while it holds: after `bossEngaged`, the gate's close has been pending for GATE_NUDGE_HOLD_S
+   *  SOLELY because the player's body overlaps the gate box or a ward box while his centre is inside the fort
+   *  (`sealInside` ?? courtyard); any other body on the line holds it as before (no nudge). `dir` is a unit horizontal
+   *  axis that carries him inward to clear floor; `minClear` is how far (m) along `dir` his body must travel to leave
+   *  the box. The PLAYER MOTOR must floor his velocity along `dir` at GATE_NUDGE_SPEED in EVERY state (grounded,
+   *  attacking, rolling, airborne, wall-running) while it receives this, with his control across `dir` free, no damage,
+   *  no stagger and no cancelled action; only a dead player is exempt. The door / veil renderers may draw the push. */
+  gateNudge: { fortId: number; actorId: number; dir: Vec3; minClear: number };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   /** An ambush springs (once per group): the tell. `pos` is the cover anchor where the ambushers hide (the centroid of
