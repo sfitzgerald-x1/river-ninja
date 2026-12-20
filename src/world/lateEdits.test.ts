@@ -1,0 +1,123 @@
+// THE LATE GROUND EDITS CHANGE NOTHING OUTSIDE THEIR OWN CELLS (the lead's rule, f0d2fb93: not a solid, not a decor item,
+// not a zone, on any seed): every level built with every late edit off (`LATE_EDITS`) and on, on BOTH paths the journey's
+// tests stand on — the finished level (`buildJourney`) and the composed legs (`composeLeg4`) — and compared: every decor
+// item, solid and zone that does not stand on a cell an edit changed (a cell any of whose four vertices moved) is identical
+// by count and position (decor: kind, tag, position, scale, yaw, leg; solids: id, material, tag, box; zones: all of it).
+// Default: seed 1; the long form (`JOURNEY_LONG=1`): seeds 1–3.
+import { describe, expect, it } from 'vitest';
+import { MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
+import { Heightfield } from '../core/terrain';
+import { buildJourney } from './ascent/journey';
+import { composeLeg4 } from './journey/compose';
+import { longForm } from './journey/mode';
+import { LATE_EDITS } from './relief';
+
+const SEEDS = longForm() ? [1, 2, 3] : [1];
+const withEdits = <T>(on: boolean, f: () => T): T => {
+  const was = LATE_EDITS.map((q) => q.on);
+  LATE_EDITS.forEach((q) => (q.on = on));
+  try {
+    return f();
+  } finally {
+    LATE_EDITS.forEach((q, i) => (q.on = was[i]));
+  }
+};
+function outsideDiff(off: Level, on: Level): { cells: number; decor: string[]; solids: string[]; zones: string[]; grounded: string[] } {
+  const t = off.terrain;
+  const ch = new Uint8Array(t.heights.length);
+  let cells = 0;
+  for (let i = 0; i < ch.length; i++)
+    if (Math.abs(t.heights[i] - on.terrain.heights[i]) > 1e-9) {
+      ch[i] = 1;
+      cells++;
+    }
+  const onCell = (x: number, z: number) => {
+    const c = Math.floor((x - t.originX) / t.cellSize);
+    const r = Math.floor((z - t.originZ) / t.cellSize);
+    return [[0, 0], [1, 0], [0, 1], [1, 1]].some(([dc, dr]) => c + dc >= 0 && r + dr >= 0 && c + dc < t.cols && r + dr < t.rows && ch[(r + dr) * t.cols + c + dc] === 1);
+  };
+  const touches = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => {
+    for (let x = b.min.x; x <= b.max.x + 1e-6; x += 0.25) for (let z = b.min.z; z <= b.max.z + 1e-6; z += 0.25) if (onCell(Math.min(x, b.max.x), Math.min(z, b.max.z))) return true;
+    return false;
+  };
+  const multiset = (xs: string[]) => {
+    const m = new Map<string, number>();
+    for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1);
+    return m;
+  };
+  const diff = (a: string[], b: string[]) => {
+    const A = multiset(a);
+    const B = multiset(b);
+    const out: string[] = [];
+    for (const [k, n] of A) for (let i = B.get(k) ?? 0; i < n; i++) out.push(`− ${k}`);
+    for (const [k, n] of B) for (let i = A.get(k) ?? 0; i < n; i++) out.push(`+ ${k}`);
+    return out;
+  };
+  const dk = (lv: Level) => lv.decor.filter((d) => !onCell(d.pos.x, d.pos.z)).map((d) => `${d.kind}|${d.tag ?? ''}|${d.pos.x.toFixed(3)},${d.pos.y.toFixed(3)},${d.pos.z.toFixed(3)}|${(d.scale ?? 1).toFixed(3)}|${(d.yaw ?? 0).toFixed(3)}|${d.leg ?? ''}`);
+  // (a solid on an edited cell may be removed — natural pieces only; a solid off them must be identical, id and all)
+  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box)).map((so) => `#${so.id}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
+  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box))).map((z) => JSON.stringify(z));
+  // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
+  // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
+  // 0.25 m. A lintel spanning its posts, a wall buried in the rim behind it: as they were, not worse)
+  const hOn = new Heightfield(on.terrain);
+  const hOff = new Heightfield(off.terrain);
+  const offById = new Map(off.solids.map((q) => [q.id, q]));
+  const span = (hf: Heightfield, b: Level['solids'][number]['box']) => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let x = b.min.x; x <= b.max.x + 1e-6; x += 0.25)
+      for (let z = b.min.z; z <= b.max.z + 1e-6; z += 0.25) {
+        const y = hf.height(Math.min(x, b.max.x), Math.min(z, b.max.z));
+        lo = Math.min(lo, y);
+        hi = Math.max(hi, y);
+      }
+    return { lo, hi };
+  };
+  const grounded: string[] = [];
+  for (const so of on.solids) {
+    if (!touches(so.box)) continue;
+    const was = offById.get(so.id);
+    const a = span(hOn, so.box);
+    const b0 = was ? span(hOff, was.box) : { lo: a.lo, hi: -Infinity };
+    void b0.hi;
+    const floatOn = so.box.min.y - a.lo;
+    const floatOff = was ? was.box.min.y - b0.lo : 0;
+    // (through its top: only where its top stood clear of the old ground — its exposed, walkable part; where it was already
+    // buried in rock, more rock over it changes nothing a player touches)
+    let thruOn = -Infinity;
+    const thruOff = -Infinity;
+    for (let x = so.box.min.x; x <= so.box.max.x + 1e-6; x += 0.25)
+      for (let z = so.box.min.z; z <= so.box.max.z + 1e-6; z += 0.25) {
+        const px = Math.min(x, so.box.max.x);
+        const pz = Math.min(z, so.box.max.z);
+        if (was && hOff.height(px, pz) >= was.box.max.y - 0.05) continue;
+        // (and only where the edited ground there could be stood on: ground through a top as a FACE — steeper than the walk
+        // limit, the sheer rim behind a wall meeting it — is rock behind the structure, not a new tread over its top)
+        if (hOn.slopeDeg(px, pz) > MAX_WALK_SLOPE_DEG) continue;
+        thruOn = Math.max(thruOn, hOn.height(px, pz) - so.box.max.y);
+      }
+    if (floatOn > Math.max(0.05, floatOff + 0.05)) grounded.push(`#${so.id} ${so.material}/${so.tag ?? ''}: floats ${floatOn.toFixed(2)} m over the edited ground (was ${floatOff.toFixed(2)})`);
+    if (thruOn > Math.max(0.05, thruOff + 0.05)) grounded.push(`#${so.id} ${so.material}/${so.tag ?? ''}: the edited ground ${thruOn.toFixed(2)} m through its top (was ${thruOff.toFixed(2)})`);
+  }
+  return { cells, decor: diff(dk(off), dk(on)), solids: diff(sk(off), sk(on)), zones: diff(zk(off), zk(on)), grounded };
+}
+
+describe('the late ground edits change nothing outside their own cells', () => {
+  for (const seed of SEEDS)
+    for (const [path, build] of [
+      ['buildJourney', (s: number) => buildJourney(s)],
+      ['composeLeg4', (s: number) => composeLeg4(s).level],
+    ] as const)
+      it(`${path}, seed ${seed}`, () => {
+        const off = withEdits(false, () => build(seed));
+        const on = withEdits(true, () => build(seed));
+        const d = outsideDiff(off, on);
+        console.log(`LATE EDITS ${path} seed ${seed}: ${d.cells} cells edited; outside them: decor ${d.decor.length}, solids ${d.solids.length}, zones ${d.zones.length}; solids on the edited cells not grounded: ${d.grounded.length}${[...d.decor, ...d.solids, ...d.zones, ...d.grounded].length ? '\n  ' + [...d.grounded, ...d.decor, ...d.solids, ...d.zones].slice(0, 12).join('\n  ') : ''}`);
+        expect(d.cells, 'the edits ran').toBeGreaterThan(0);
+        expect(d.decor, 'decor outside the edited cells').toEqual([]);
+        expect(d.solids, 'solids outside the edited cells').toEqual([]);
+        expect(d.zones, 'zones outside the edited cells').toEqual([]);
+        expect(d.grounded, 'a solid on the edited cells not grounded on them').toEqual([]);
+      }, 2_400_000);
+});

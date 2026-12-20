@@ -17,7 +17,7 @@ import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { type TreeKind } from './forest';
-import { buriedShare, createLandforms, deferRockDrop, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
+import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
@@ -100,6 +100,7 @@ export interface ReliefInfo {
   /** The valley behind the spawn's gate reshaped on this level (`applySpawnValley`): from then on declared. */
   spawnValley?: boolean;
   /** The ground at the Empress's back gate reshaped on this level (`applyEmpressGround`): from then on declared. */
+  empressGroundCleared?: ReturnType<typeof clearEditedCells>;
   empressGround?: boolean;
   /** The tors (archer posts / perches): centre, flat top height, height above the nearest path, top width. */
   tors: { x: number; z: number; top: number; above: number; w: number; step: [number, number] }[];
@@ -4420,7 +4421,7 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       // (and the valley behind the spawn's gate, reshaped last: see `applySpawnValley`)
       applySpawnValley(b, info);
       // (and the ground at the Empress's back gate and her west rim, reshaped last: see `applyEmpressGround`)
-      applyEmpressGround(b, info);
+      deferLateTerrain(b, (bb) => applyEmpressGround(bb, info));
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -4902,6 +4903,8 @@ export function buildAscentPreview(
     const c = { x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 };
     s.box.max.y = Math.max(s.box.min.y + 0.2, b.th(c.x, c.z) + 1.15);
   }
+  // the late ground edits, AFTER every scatter and placement (the lead: they change nothing outside their own cells)
+  runLateTerrain(b);
   b.zone('killVolume', box3(B.x0 - 30, -90, B.z0 - 30, B.x1 + 30, -30, B.z1 + 30), 'below-world');
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed, ...(snow ? { snow } : {}) });
   withFalls(level).falls = water.falls.map((f) => ({ lip: { ...f.lip }, foot: { ...f.foot }, dir: { ...f.dir }, halfWidth: f.halfWidth, drop: f.drop }));
@@ -8722,6 +8725,9 @@ export function summitShoulder(x: number, z: number): number {
  */
 export const EMPRESS_GROUND = { nose: { x0: -4, x1: 2, z0: 244, z1: 250 }, floor: 30.5, woken: { x: 0, z: 250, y: 35.5 }, keep: [{ x: 2, z: 250 }], buried: { x0: -14, x1: -10, z: 252, y: 41 }, laneEnd: { at: [{ x: 0, z: 240 }, { x: 0, z: 242 }, { x: 2, z: 240 }], y: 41 }, slack: 1.5, cragPeak: 6 } as const;
 export const EMPRESS_GROUND_ON = { on: true };
+/** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
+ *  stands outside their cells must be identical. A new late edit adds its switch here. */
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON];
 export function applyEmpressGround(b: LevelBuilder, info: ReliefInfo): number {
   if (!EMPRESS_GROUND_ON.on || !journeyOf(info.layout)) return 0;
   info.empressGround = true;
@@ -8731,9 +8737,11 @@ export function applyEmpressGround(b: LevelBuilder, info: ReliefInfo): number {
   const cs = t.cellSize;
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
   let n = 0;
+  const changed = new Uint8Array(t.cols * t.rows);
   const set = (i: number, h: number) => {
     if (Math.abs(H[i] - h) > 1e-6) {
       H[i] = h;
+      changed[i] = 1;
       n++;
     }
   };
@@ -8784,7 +8792,54 @@ export function applyEmpressGround(b: LevelBuilder, info: ReliefInfo): number {
         }
         if (y > H[i]) set(i, y);
       }
+  info.empressGroundCleared = clearEditedCells(b, changed);
   return n;
+}
+
+/** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
+ *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
+ *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
+ *  used; nothing is re-placed. */
+export function clearEditedCells(b: LevelBuilder, changed: Uint8Array): { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] } {
+  const t = b.terrain;
+  const cs = t.cellSize;
+  const onCell = (x: number, z: number) => {
+    const c = Math.floor((x - t.originX) / cs);
+    const r = Math.floor((z - t.originZ) / cs);
+    for (const [dc, dr] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const cc = c + dc;
+      const rr = r + dr;
+      if (cc >= 0 && rr >= 0 && cc < t.cols && rr < t.rows && changed[rr * t.cols + cc]) return true;
+    }
+    return false;
+  };
+  const touches = (B: Box3) => {
+    const sx = Math.max(0.25, Math.min(cs / 2, B.max.x - B.min.x));
+    const sz = Math.max(0.25, Math.min(cs / 2, B.max.z - B.min.z));
+    for (let x = B.min.x; x <= B.max.x + 1e-6; x += sx) for (let z = B.min.z; z <= B.max.z + 1e-6; z += sz) if (onCell(Math.min(x, B.max.x), Math.min(z, B.max.z))) return true;
+    return false;
+  };
+  const natural = (so: Solid) => so.tag === 'trunk' || (so.material === 'rock' && (so.tag === undefined || so.tag === 'rock'));
+  const solids: { id: number; tag: string; at: [number, number, number] }[] = [];
+  const structures: number[] = [];
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const so = b.solids[i];
+    if (!touches(so.box)) continue;
+    if (!natural(so)) {
+      structures.push(so.id);
+      continue;
+    }
+    solids.push({ id: so.id, tag: `${so.material}/${so.tag ?? ''}`, at: [(so.box.min.x + so.box.max.x) / 2, so.box.max.y, (so.box.min.z + so.box.max.z) / 2] });
+    b.solids.splice(i, 1);
+  }
+  let decor = 0;
+  for (let i = b.decor.length - 1; i >= 0; i--)
+    if (onCell(b.decor[i].pos.x, b.decor[i].pos.z)) {
+      b.decor.splice(i, 1);
+      decor++;
+    }
+  for (let i = b.zones.length - 1; i >= 0; i--) if (b.zones[i].kind === 'thicket' && touches(b.zones[i].box)) b.zones.splice(i, 1);
+  return { decor, solids, structures };
 }
 
 /**
