@@ -1921,6 +1921,17 @@ export class PhantomActor implements EnemyActor {
   untargetableNow(): boolean {
     return !this.dead && this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone');
   }
+  /** (no free kills) a return that cannot be made as chosen (no slot, its strike or its spot gone): back to holding —
+   *  never an unmarked restore. */
+  private backToHold(ctx: SimContext): void {
+    this.squad?.cancelSlash(this.id);
+    this.perchReturn = false;
+    this.returnPlain = false;
+    this.perchWait = true;
+    this.appearAt = null;
+    this.seqT = PHANTOM.unseenTime;
+    this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
+  }
   /** (no free kills) PHASED OUT: gone, holding, until an ordinary appear search finds a strike again. */
   perchWait = false;
   /** (no free kills) its return from a hold is in progress (a chosen mark not yet opened). */
@@ -2353,9 +2364,27 @@ export class PhantomActor implements EnemyActor {
           const r = searchAppearPoint(ctx, this, ply, him, this.id * 1000 + this.searchCount++, this.appearFilter());
           this.noteSearch(ctx, !!r.chosen); // (a held search IS a completed appear-point search: the pursuit's rule (d))
           this.lastSearch = r;
-          if (!r.chosen) break;
+          // (it holds FOR HIM — searching from where he is): its knowledge of him is where he is, so its return's mark,
+          // tell and leap judge the strike against him (not the stale spot it lost him at)
+          this.know(him, ply.vel, ctx.time);
+          if (!r.chosen) {
+            // (Sol, #429) no portal point — but a GROUND strike exists from where it holds (the spot it vanished from: from
+            // there, or the leap from where its approach stops — the predicates its phase-out clock judged by): it
+            // comes back there by a MARKED, NON-ATTACK return (the door line's plain return: the mark, no tell, no strike),
+            // and its ordinary ground strike follows with its own full tell — a held member always returns once any
+            // strike exists. (Never an unmarked restore: a held spot no longer standable keeps it holding.)
+            if ((this.groundStrikeExists(ctx, him) || this.approachLeapExists(ctx, him)) && this.spotOk(ctx, this.pos)) {
+              this.perchWait = false;
+              this.perchReturn = true;
+              this.returnPlain = true;
+              this.appearAt = { ...this.pos };
+              this.seqT = PHANTOM.unseenTime;
+            }
+            break;
+          }
           this.perchWait = false;
           this.perchReturn = true;
+          this.returnPlain = false;
           this.appearAt = { ...r.chosen.pos };
           this.seqT = PHANTOM.unseenTime; // (its slot wait starts now)
         }
@@ -2403,14 +2432,8 @@ export class PhantomActor implements EnemyActor {
         if (this.reserveStrike(ctx.time + PHANTOM.appearTell + PHANTOM.leapTime)) this.startTell(ctx, target);
         else if (this.seqT >= PHANTOM.unseenTime + PHANTOM_AI.maxHold - 1e-9) {
           if (this.returnFort) this.rewait(ctx, this.returnFort);
-          else if (this.perchReturn) {
-            // (no free kills) no slash slot for its return: back to holding — never an unmarked restore
-            this.perchReturn = false;
-            this.perchWait = true;
-            this.appearAt = null;
-            this.seqT = PHANTOM.unseenTime;
-            this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
-          } else this.restoreSafely(ctx, 'timeout');
+          else if (this.perchReturn) this.backToHold(ctx); // (no free kills) no slash slot for its return: back to holding
+          else this.restoreSafely(ctx, 'timeout');
         }
         break;
       }
@@ -2511,15 +2534,25 @@ export class PhantomActor implements EnemyActor {
     let at = this.appearAt!;
     const p = ctx.player;
     const rf = this.returnFort;
-    if (rf) {
+    // (Sol, #429) A TELL OPENS ONLY FOR A STRIKE THAT CAN LAND: the strike itself — the leap's own final landing and the
+    // live strike's test from it (leapLands, the one predicate) — is re-checked at the mark before anything is published;
+    // a gate closed / a body arrived since the search: re-plan, or settle with no warning lit
+    const strikes = (q: Vec3) => this.returnPlain || !target || this.leapLands(ctx, q, target);
+    if (this.returnPlain && !rf) {
+      // (no free kills) its plain return to its held spot: still standable, else back to holding (no strike to check)
+      if (!this.spotOk(ctx, at)) {
+        this.backToHold(ctx);
+        return;
+      }
+    } else if (rf) {
       // (the door line) its return: revalidated as chosen (inside the court, from the court's side); else it waits again
-      const okR = this.spotOk(ctx, at, this.appearFilter(this.seqFrom!)) && this.inCourt(rf, at) && (!p || distXZ(at, p.pos) >= PHANTOM.appearDistMin - 1e-6);
+      const okR = this.spotOk(ctx, at, this.appearFilter(this.seqFrom!)) && this.inCourt(rf, at) && (!p || distXZ(at, p.pos) >= PHANTOM.appearDistMin - 1e-6) && strikes(at);
       if (!okR) {
         this.rewait(ctx, rf, true);
         return;
       }
       this.returnMarks.push({ pos: { ...at }, markDist: p ? distXZ(at, p.pos) : Infinity, physDist: null, inCourt: this.inCourt(rf, at), cancelled: false });
-    } else if (!this.spotOk(ctx, at, this.appearFilter())) {
+    } else if (!this.spotOk(ctx, at, this.appearFilter()) || !strikes(at)) {
       if (p && target && !takeSearch(ctx, this.id)) {
         // S4: no search allowance this step — stay gone (the reservation is released and retried; maxHold bounds it)
         this.squad?.cancelSlash(this.id);
@@ -2532,7 +2565,8 @@ export class PhantomActor implements EnemyActor {
         this.noteSearch(ctx, !!again.chosen); // (pursuit) a completed re-search counts for the no-ground clock
       }
       if (!again?.chosen) {
-        this.restoreSafely(ctx, 'blocked'); // nowhere to appear: back near where it vanished, no strike
+        if (this.perchReturn) this.backToHold(ctx); // (no free kills) its return: back to holding, never an unmarked restore
+        else this.restoreSafely(ctx, 'blocked'); // nowhere to appear: back near where it vanished, no strike
         return;
       }
       at = again.chosen.pos;
@@ -2576,9 +2610,9 @@ export class PhantomActor implements EnemyActor {
     const to = target ? this.finalLanding(ctx, this.pos, target, exclude, this.seqFrom ?? this.pos) : { ...this.pos };
     this.leapTo = to;
     if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
-    // (tops: the one predicate) a target above the old band whose cut cannot LAND from the final landing: no swing at
-    // him — the leap ends where it stands, its warning settled as cancelled (within the band: as on main)
-    if (target && target.y - this.pos.y > PHANTOM.strikeHalfHeight + 1e-6 && !strikeLands(ctx, to, target)) this.noLand = true;
+    // (tops: the one predicate; Sol, #429: at any height) a cut that cannot LAND from the final landing: no swing at him —
+    // the leap ends where it stands, its warning settled as cancelled
+    if (target && !strikeLands(ctx, to, target)) this.noLand = true;
   }
   /** THE LEAP's FINAL LANDING from `from` at `target` — the one the real leap takes and every "does a strike exist" probe
    *  judges (the boss reviewer's read: the probes judged the unshortened landing, the leap a shortened one): at the

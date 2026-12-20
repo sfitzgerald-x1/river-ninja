@@ -135,6 +135,24 @@ describe('the forest bench idle meter: bounded attempts, by group size', () => {
     expect(m.maxLone).toBeLessThanOrEqual(0.05);
   });
 
+  it('(#429, seed 8) a lone member\u2019s warned leap that ends with NO SWING (he moved) then recovers 1.1 s and cools down 2.57 s: its next start is inside its bound', () => {
+    // seed 8, #2313: tell 104.28, leap 104.78, cancelled 105.08 → recover → none at 106.20 (cooldown 2.57) → vanish 108.78
+    const m = run((i) => {
+      const k = i * DT;
+      const ev: IdleEvent[] = [];
+      if (Math.abs(k - 0.28) < DT / 2) ev.push({ kind: 'tell', actorId: 1 });
+      if (Math.abs(k - 1.08) < DT / 2) ev.push({ kind: 'cancelled', actorId: 1 });
+      if (Math.abs(k - 4.78) < DT / 2) ev.push({ kind: 'start', actorId: 1 });
+      if (Math.abs(k - 5.63) < DT / 2) ev.push({ kind: 'tell', actorId: 1 });
+      if (Math.abs(k - 6.13) < DT / 2) ev.push({ kind: 'strike', actorId: 1 });
+      const seq = k < 0.28 ? 'gone' : k < 0.78 ? 'tell' : k < 1.08 ? 'leap' : k < 2.2 ? 'recover' : k < 4.78 ? 'none' : k < 5.13 ? 'vanish' : k < 5.63 ? 'gone' : k < 6.13 ? 'tell' : 'recover';
+      const st = seq === 'recover' ? (k < 2.2 ? k - 1.08 : k - 6.13) : 0;
+      const cd = seq === 'none' ? Math.max(0, 2.57 - (k - 2.2)) : 0;
+      return { living: [mem(1, seq as never, st, cd)], events: ev };
+    }, 7);
+    expect(m.loneExcess).toBeLessThanOrEqual(0);
+  });
+
   // THE ADVERSARIAL TABLE: every probe Sol has used (rounds 1–4). Each must be reported BEYOND its bound.
   const PROBES: { name: string; s: number; frames: (i: number) => Frame; beyond: (m: IdleMeter) => boolean; expect: string }[] = [
     {

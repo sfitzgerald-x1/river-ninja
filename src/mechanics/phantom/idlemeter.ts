@@ -11,7 +11,9 @@
 //   frozen and the attempt ends at its last advancing frame; an interrupted one ends at the interruption. Phase changes, timers advancing
 //   outside a qualified attempt ('gone', 'limbo', churn) and other actors' events earn nothing.
 //   An attempt that reached its TELL and is then CANCELLED by the game ('cancelled': a blocked landing, a lost target) ends at
-//   the cancel, as an interruption does (the Lead's ruling on seed 16); one cancelled before any tell earns nothing.
+//   the cancel, as an interruption does (the Lead's ruling on seed 16); one cancelled before any tell earns nothing. A warned
+//   leap cancelled at its end with NO SWING (he moved: its cut could not land) that goes on into its recovery runs through
+//   that recovery as a struck attempt does (#429).
 //   A gap is scored INCLUDING the frame that closes it (the qualifying attempt's start − the previous end).
 //   The bound is BY GROUP SIZE: while two or more members live, a gap ≤ 3.0 s; for the LAST living member, ≤ its own
 //   cooldown + 1.5 s. A change of MEMBERSHIP (a death, or a new group waking) starts a new interval (the gap so far is scored
@@ -170,6 +172,12 @@ export class IdleMeter {
       if (e.kind === 'start' || e.kind === 'tell') {
         if (!a && ids.has(e.actorId)) this.att.set(e.actorId, { startT: t, state: 'pending', hit: false, stall: 0, told: e.kind === 'tell' });
         else if (a && e.kind === 'tell') a.told = true;
+      } else if (e.kind === 'cancelled' && a && a.state === 'pending' && a.told && seq.get(e.actorId) === 'recover') {
+        // (#429) a WARNED leap that ends with NO SWING (its cut could not land from its final landing: he moved during the
+        // tell) and goes on into its recovery is a completed attempt like a strike: it runs through that recovery
+        this.score(a.startT - this.lastEnd, note);
+        this.qualified(e.actorId, a.startT);
+        a.state = 'struck';
       } else if (e.kind === 'cancelled' && a && a.state === 'pending' && a.told) {
         // (the Lead's ruling, seed 16) a full WARNED attempt — it reached its tell — that the game then cancelled is not
         // idle: it ends at the cancel, like an interruption. A cancel before any tell earns nothing (abort churn).
