@@ -159,7 +159,13 @@ againBtn.className = 'rn-again';
 againBtn.type = 'button';
 againBtn.textContent = 'Play again';
 againBtn.hidden = true;
-againBtn.addEventListener('click', () => location.reload());
+againBtn.addEventListener('click', () => playAgain());
+/** A fresh run, never a resume: the ?newrun path (loads no save; a reader tab can't clear another tab's save, and doesn't). */
+function playAgain(): void {
+  const q = new URLSearchParams(location.search);
+  q.set('newrun', '1');
+  location.assign(`${location.pathname}?${q}${location.hash}`);
+}
 document.body.appendChild(againBtn);
 const shareLink = document.createElement('a');
 shareLink.className = 'rn-share';
@@ -191,9 +197,9 @@ sim.events.on('runEnd', ({ result }) => {
   touch.dispose();
   // a NEW press after the end screen is up (the killing blow's own click / tap must not restart instantly)
   setTimeout(() => {
-    stage.canvas.addEventListener('pointerdown', () => location.reload(), { once: true });
+    stage.canvas.addEventListener('pointerdown', () => playAgain(), { once: true });
     window.addEventListener('keydown', (e) => {
-      if (RESTART_KEYS.has(e.code) && !e.repeat) location.reload();
+      if (RESTART_KEYS.has(e.code) && !e.repeat) playAgain();
     });
   }, RESTART_GUARD_MS);
 });

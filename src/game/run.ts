@@ -266,7 +266,8 @@ export class RunTracker {
     this.state = completed ? 'won' : 'dead';
     const result: RunResult = { time: this.time, kills: this.kills, bosses: this.bosses, completed, at: this.now(), deaths: this.deaths };
     this.result = result;
-    const placed = this.opts.board?.record(result);
+    // only a FULL clear touches the board (a chapter end shows no clear leaderboard, and is never recorded)
+    const placed = completed && this.bosses >= BOSS_ORDER.length ? this.opts.board?.record(result) : undefined;
     this.rank = placed?.rank ?? null;
     this.board = placed?.entries;
     this.events.emit('runEnd', { result, rank: this.rank });

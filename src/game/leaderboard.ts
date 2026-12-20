@@ -10,6 +10,9 @@ import { BOSS_ORDER } from '../core/contract';
 import type { SaveStorage } from './runSave';
 
 export const BOARD_SIZE = 10;
+/** A stored row outside these is corrupt or hand-edited and is dropped. */
+const MAX_TIME_S = 100 * 3600;
+const MAX_COUNT = 10_000;
 const BOARD_PREFIX = 'rn.board.v1';
 
 export const boardKey = (k: { level: string; seed: number }): string => `${BOARD_PREFIX}.${k.level}.${k.seed}`;
@@ -25,8 +28,12 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 function parseEntry(v: unknown): RunResult | null {
   if (!v || typeof v !== 'object') return null;
   const e = v as Record<string, unknown>;
-  if (!finite(e.time) || e.time < 0 || !finite(e.kills) || e.kills < 0 || !finite(e.at)) return null;
-  const deaths = finite(e.deaths) && e.deaths >= 0 ? Math.floor(e.deaths) : 0;
+  // every field in a sane range, or the row is dropped (a hand-edited row must neither print garbage nor jump the ranking)
+  if (!finite(e.time) || e.time <= 0 || e.time >= MAX_TIME_S) return null;
+  if (!finite(e.kills) || e.kills < 0 || e.kills > MAX_COUNT) return null;
+  if (!finite(e.at) || e.at <= 0 || !Number.isFinite(new Date(e.at).getTime())) return null;
+  const deaths = e.deaths === undefined ? 0 : e.deaths;
+  if (!finite(deaths) || deaths < 0 || deaths > MAX_COUNT || Math.floor(deaths) !== deaths) return null;
   return { time: e.time, kills: e.kills, deaths, bosses: BOSS_ORDER.length, completed: true, at: e.at };
 }
 
