@@ -417,7 +417,8 @@ export class Rig {
     if (this.guard?.active || (this.guard?.planting && a === 'windup' && v.telegraph === 'slam')) return 'Idle_Loop';
     if (
       this.variant === 'shogun' &&
-      (a === 'windup' || a === 'attack' || a === 'recover' || a === 'shadowStep' || a === 'rush')
+      (a === 'windup' || a === 'attack' || a === 'recover' || a === 'shadowStep' || a === 'rush' ||
+        (a === 'sweep' && v.height > 2))
     )
       return 'Idle_Loop';
     if (strafing(v)) return 'Sword_Idle';
