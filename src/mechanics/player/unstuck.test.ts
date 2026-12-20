@@ -199,6 +199,8 @@ describe('in a sealed fort the return stays inside the seal box', () => {
     const out = { x: 41, y: sim.physics.groundHeight(41, 480, 70).y, z: 480 };
     const m = p.body as unknown as { lastSafe: { x: number; y: number; z: number }; shore: { x: number; y: number; z: number } };
     m.lastSafe = { ...out }; m.shore = { ...out };
+    // ... and the checkpoint he last reached outside too: the last resort is never a checkpoint outside a sealed fight
+    (p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint = { ...out };
     const pose = (p as unknown as { unstuckPose(ctx: unknown): { x: number; y: number; z: number } | null }).unstuckPose(sim.context(emptyInput(), FIXED_DT));
     expect(pose, 'a pose').not.toBeNull();
     expect(pose!.x >= box.min.x && pose!.x <= box.max.x && pose!.z >= box.min.z && pose!.z <= box.max.z, `inside his seal box: (${pose!.x.toFixed(2)}, ${pose!.z.toFixed(2)})`).toBe(true);
@@ -705,18 +707,33 @@ describe('review #408: the net never saves a death, never crosses a closed gate,
     const tos: { x: number; z: number }[] = [];
     r.sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') tos.push({ x: e.pos.x, z: e.pos.z }); });
     for (let k = 0; k < 600; k++) r.step(pushes4(k));
-    for (const to of tos) expect(to.z, `returned to (${to.x.toFixed(2)}, ${to.z.toFixed(2)}): not through the gate`).toBeGreaterThan(-0.27);
+    // no trail pose or fallback through it; the one pose beyond it allowed is the LAST RESORT, the checkpoint he last
+    // reached (the Lead, d22fb395 — ground he already earned; see (2a′))
+    const cp = (r.p as unknown as { respawnPoint: { x: number; z: number } }).respawnPoint;
+    for (const to of tos) expect(to.z > -0.27 || Math.hypot(to.x - cp.x, to.z - cp.z) < 0.05, `returned to (${to.x.toFixed(2)}, ${to.z.toFixed(2)}): on his side of the gate, or the checkpoint itself`).toBe(true);
   });
 
-  it('(2a′) the same gated pocket: never returned through its 14 m BACK or SIDE walls either (the captain, 016d446a) — with no pose in sight he stays', () => {
+  it('(2a′) the same gated pocket: never through its 14 m back or side walls (the captain, 016d446a) — with nothing in sight, THE LAST RESORT: the checkpoint pose itself (the Lead, d22fb395)', () => {
     const r = shutIn('gate');
+    const cp = { ...(r.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint };
     const tos: { x: number; y: number; z: number }[] = [];
     r.sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') tos.push({ ...e.pos }); });
-    for (let k = 0; k < 600; k++) r.step(pushes4(k));
-    // inside the pocket nothing is ≥ 1.0 m away (it is 0.72 × 0.77 m), behind every wall is out of sight, and the spawn is
-    // beyond the closed gate: no return at all (before ab9cdcc8 + this: a ring point behind the back wall at z 2.0)
-    expect(tos.map((t) => `(${t.x.toFixed(2)}, ${t.z.toFixed(2)})`), 'no return through any wall').toEqual([]);
-    expect(Math.abs(r.p.pos.x) < 0.36 && r.p.pos.z > -0.27 && r.p.pos.z < 0.5, `still in the pocket (${r.p.pos.x.toFixed(2)}, ${r.p.pos.z.toFixed(2)})`).toBe(true);
+    for (let k = 0; k < 600 && tos.length === 0; k++) r.step(pushes4(k));
+    // inside the pocket nothing is ≥ 1.0 m away, every ring point is behind a wall: no ring point is taken (before
+    // 5818514b: one behind the back wall at z 2.0); the checkpoint he last reached is — ground he already earned
+    expect(tos.length, 'returned once').toBe(1);
+    expect(Math.hypot(tos[0].x - cp.x, tos[0].z - cp.z), `to the checkpoint pose (${cp.x.toFixed(2)}, ${cp.z.toFixed(2)}), got (${tos[0].x.toFixed(2)}, ${tos[0].z.toFixed(2)})`).toBeLessThan(0.05);
+  });
+
+  it('the last resort has NO height cap: a closed box, no trail, the checkpoint on a block 3 m above him — used', () => {
+    const box = [S(1, -1.36, 0, -1.36, -0.36, 14, 1.36), S(2, 0.36, 0, -1.36, 1.36, 14, 1.36), S(3, -0.36, 0, 0.36, 0.36, 14, 1.36), S(4, -0.36, 0, -1.36, 0.36, 14, -0.36), S(5, 5, 0, 5, 9, 3, 9)];
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv(box), settle: 2 });
+    (r.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint = { x: 7, y: 3, z: 7 };
+    let to = { x: 0, y: 0, z: 0 };
+    r.sim.events.on('playerReturned', (e) => { to = { ...e.pos }; });
+    for (let k = 0; k < 300 && (r.p as P).unstuckReturns === 0; k++) r.step(pushes4(k));
+    expect((r.p as P).unstuckReturns, 'returned').toBe(1);
+    expect(Math.hypot(to.x - 7, to.z - 7) < 0.05 && Math.abs(to.y - 3) < 0.05, `onto the checkpoint 3 m up (${to.x.toFixed(2)}, ${to.y.toFixed(2)}, ${to.z.toFixed(2)})`).toBe(true);
   });
 
   it('(2a″) a closed one-body box (14 m walls all round), no trail: the rings round the checkpoint are all behind its walls — refused; the checkpoint pose ITSELF is where he goes', () => {
