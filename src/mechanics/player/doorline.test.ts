@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 import type { Action, Fort, Level } from '../../core/contract';
 import type { Box3 } from '../../core/math';
 import { FIXED_DT } from '../../core/contract';
-import { GATE_HOLD_S, GATE_NUDGE_HOLD_S, GATE_NUDGE_SPEED, GATE_SWING_S, GateController } from '../../core/gates';
+import { GATE_CLEAR_M, GATE_HOLD_S, GATE_NUDGE_HOLD_S, GATE_NUDGE_SPEED, GATE_SWING_S, GateController } from '../../core/gates';
 import { emptyInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
@@ -208,34 +208,16 @@ const LINES: [Line, boolean, string][] = [
 ];
 const STAYS: Stay[] = ['stand', 'hold back', 'hop', 'attack spam', 'roll outward', 'jamb kick', 'phase outward'];
 const STAY_AT: Line[] = [LINES[0][0], ...(LONG ? [LINES[5][0], LINES[8][0]] : [])];
+void STAYS; void STAY_AT; void hold; void assertRule; void tryStay; // (their rows moved to doorline.battery.test.ts)
 
 for (const seed of SEEDS) {
   // Her rows need her `sealInside` (her fort's footprint, rn/empress-combined): without it her centre is outside her
   // courtyard on the lip and the wall top, there is no nudge, and on main she never lets go (9.0 / 8.9 s) — expected fail.
-  const herBox = !!journeyLevel(seed).forts.find((f) => f.id === 2)?.sealInside;
+  const herBox = !!journeyLevel(seed).forts.find((f) => f.id === 2)?.sealInside; void herBox;
   describe(`the door-line rule, journey seed ${seed} (N = ${N} s, STAY = ${STAY} s, LEASH = ${LEASH} s)`, () => {
-    for (const [L, fails0, today0] of LINES) {
-      const needsBox = L.fort === 2 && /lip \(|OUTER half/.test(L.name);
-      const fails = needsBox ? !herBox : fails0;
-      const today = needsBox && !herBox ? `no sealInside for her here (expected to fail): ${today0}` : today0;
-      (fails ? it.fails : it)(`${L.name} [${today}]`, { timeout: 120_000 }, () => {
-        const r = rig(seed, L.start, L.fort, L.boss); const w = newWatch();
-        place(r, L.rhythm ? L.x : L.x, L.rhythm ? L.rhythm[0] : L.z, L.y);
-        if (L.y !== undefined) expect(r.p.pos.y, `${L.name}: standing on the top`).toBeGreaterThan(L.y - 0.3);
-        engage(r);
-        if (L.rhythm) for (let t = 0; t < HOLD; t += 4) { hold(r, w, L.x, L.rhythm[0], 1, 0.08); hold(r, w, L.x, L.rhythm[1], 3, 0.08); }
-        else hold(r, w, L.x, L.z, HOLD, L.tol ?? 0.12);
-        assertRule(r, w, stepIn(r, w, L.inPt[0], L.inPt[1]), L.name);
-      });
-    }
-    for (const L of STAY_AT) for (const how of STAYS) {
-      const pairFails = false;
-      (pairFails ? it.fails : it)(`TRY TO STAY — ${how}: ${L.name.split(':')[0]}'s line [${pairFails ? 'pair: sealed at 3.3 s (before 78781d83); ' : 'pair: passes; '}main: nothing moves him]`, { timeout: 120_000 }, () => {
-        const r = rig(seed, L.start, L.fort, L.boss); const w = newWatch();
-        place(r, L.x, L.z, L.y); engage(r); tryStay(r, w, how, L.x, L.z, L.inward, Math.max(STAY, 1) + 2.5);
-        assertRule(r, w, 0, `try to stay (${how}) at ${L.name.split(':')[0]}'s line`, STAY);
-      });
-    }
+    // (the per-fort line rows and the TRY-TO-STAY rows that stood here moved to doorline.battery.test.ts, which runs the
+    //  same spots and inputs scored by the reviewer's metric — time from engage to every box solid, a box he stands in
+    //  being open — with each row's class measured; the movement reviewer's part 2)
     // NO SECOND GRACE (the Lead's ruling; core 78781d83): carried off the line, he steps straight back onto it after P s,
     // again and again — still sealed within N, the line never held longer than N, and a boss that resets keeps no damage
     for (const li of [0, 8]) for (const P of [0.3, 0.6, 1.0]) {
@@ -243,7 +225,7 @@ for (const seed of SEEDS) {
       // class A (the Lead's bounds): on the line with his centre inside → every box solid within 4.0 s. Core c5ecc5e3 (the
       // cumulative sole-body hold) closed it; on 88625b1a it stayed open 7.0 / 4.7 s at 0.3 / 0.6 s (no nudge ever fired).
       const pairFails = false;
-      (pairFails ? it.fails : it)(`carried off ${who}'s door line, then straight back onto it after ${P} s, repeatedly [A: sealed within 4.0 s; core 88625b1a: open ${P === 0.3 ? '7.0' : P === 0.6 ? '4.7' : '2.2'} s]`, { timeout: 120_000 }, () => {
+      (pairFails ? it.fails : it)(`carried off ${who}'s door line, then straight back onto it after ${P} s, repeatedly [class measured: A 4 s / B 6 s / D 12 s from engage to every box solid; main f9310cca (no nudge): ${who === 'Ronin' ? (P === 0.3 ? '5.58' : P === 0.6 ? '3.90' : '4.25') + ' s, class D' : '0.92 s, class B'}]`, { timeout: 120_000 }, () => {
         const r = rig(seed, L.start, L.fort, L.boss); const w = newWatch();
         // the player's rhythm alone: no other enemy near the fort (a phantom from his approach that follows him into the
         // doorway holds the gate by design — an enemy on the line — and is reported as its own case, not this row's)
@@ -252,8 +234,12 @@ for (const seed of SEEDS) {
         place(r, L.x, L.z); engage(r);
         const boxes: Box3[] = [...(r.f.gate ? [r.f.gate] : []), ...(r.f.wards ?? [])];
         const bossHp = () => { const b = r.boss as unknown as { hp?: unknown }; return typeof b.hp === 'function' ? (b.hp as () => number).call(b) : Number(b.hp); };
-        const hp0 = bossHp(); let off = 0, backs = 0, wasEngaged = r.engaged, kept = '';
-        for (let k = 0; k < Math.round(HOLD / FIXED_DT); k++) {
+        const hp0 = bossHp(); let off = 0, backs = 0, wasEngaged = r.engaged, kept = '', sealedAt = -1;
+        // the class is MEASURED (as in the battery): centre crossing the seal box's edge in turns → D (12.0 s); time in the
+        // gate's clearance off the line → B (6.0 s); else A (4.0 s)
+        const seal = r.f.sealInside ?? r.f.courtyard, g = r.f.gate!;
+        let flips = 0, wasIn = centreIn(r, seal), tClear = 0;
+        for (let k = 0; k < Math.round(HOLD / FIXED_DT) && sealedAt < 0; k++) {
           const onLine = boxes.some((b) => overlaps(r.p.bounds(), b));
           if (onLine) { off = 0; r.sim.step(inp({ yaw: L.inward, pressed: k % 20 === 0 ? (['attack'] as Action[]) : [] }), FIXED_DT); }
           else if ((off += FIXED_DT) < P) r.sim.step(inp({ yaw: L.inward }), FIXED_DT);
@@ -261,15 +247,26 @@ for (const seed of SEEDS) {
           check(r, w);
           if (wasEngaged && !r.engaged && bossHp() < hp0 - 1e-6) kept ||= `${(hp0 - bossHp()).toFixed(1)} damage kept past a reset at ${w.t.toFixed(1)} s`;
           wasEngaged = r.engaged;
+          if (boxes.every((q) => r.sim.physics.dynamicSolids().some((s) => s.box === q))) sealedAt = (k + 1) * FIXED_DT;
+          const isIn = centreIn(r, seal), pb = r.p.bounds();
+          if (isIn !== wasIn) flips++;
+          wasIn = isIn;
+          if (isIn && !boxes.some((q) => overlaps(pb, q)) && pb.max.x > g.min.x - GATE_CLEAR_M && pb.min.x < g.max.x + GATE_CLEAR_M && pb.max.z > g.min.z - GATE_CLEAR_M && pb.min.z < g.max.z + GATE_CLEAR_M) tClear += FIXED_DT;
         }
+        const cls = flips >= 2 ? 'D' : tClear > 0 ? 'B' : 'A', bound = cls === 'D' ? 12.0 : cls === 'B' ? 6.0 : 4.0;
+        const m = `[${cls}] ${who}: straight back after ${P} s (${backs} returns): ${sealedAt >= 0 ? `every box solid at ${sealedAt.toFixed(2)} s` : `NOT sealed in ${HOLD} s`}; edge crossings ${flips}, clearance ${tClear.toFixed(2)} s; ${r.nudges} nudges`;
+        console.log(`DOORLINE ${m}`);
         expect(kept, kept).toBe('');
-        assertRule(r, w, stepIn(r, w, L.inPt[0], L.inPt[1]), `${who}: straight back after ${P} s (${backs} returns)`, 4.0); // class A
+        expect(w.embedded, m).toBe('');
+        expect(w.outOfLevel, m).toBe(false);
+        expect(sealedAt, m).toBeGreaterThanOrEqual(0);
+        expect(sealedAt, m).toBeLessThanOrEqual(bound);
       });
     }
     // a clean walk-in and sprint-in never receive a nudge, and the fort seals within N with him inside (passes on main:
     // there is no nudge event there yet)
     for (const [B, from, to, via] of [[RON, [41, 484], [46, 505], [41, 492]], [EMP, [-30, 210], [-20, 232], [-30, 220]], [SHO, [0, 830], [0, 848], [0, 838]]] as [typeof RON, [number, number], [number, number], [number, number]][]) {
-      for (const sprint of [false, true]) it(`a clean ${sprint ? 'sprint' : 'walk'}-in at fort ${B.fort} is never nudged and seals within N`, { timeout: 120_000 }, () => {
+      for (const sprint of [false, true]) it(`a clean ${sprint ? 'sprint' : 'walk'}-in at fort ${B.fort} is never nudged and seals within N [main: the same]`, { timeout: 120_000 }, () => {
         const r = rig(seed, B.start, B.fort, B.boss); const w = newWatch();
         place(r, from[0], from[1]); engage(r);
         for (const pt of [via, to]) for (let k = 0; k < 600 && Math.hypot(pt[0] - r.p.pos.x, pt[1] - r.p.pos.z) > 0.8; k++) { r.sim.step(inp({ yaw: Math.atan2(pt[0] - r.p.pos.x, pt[1] - r.p.pos.z), down: sprint ? (['forward', 'sprint'] as Action[]) : (['forward'] as Action[]) }), FIXED_DT); check(r, w); }
@@ -285,7 +282,7 @@ for (const seed of SEEDS) {
     // minClear / GATE_NUDGE_SPEED + 0.5 s, onto floor, into no solid, no deep water, no kill volume, never outside the box.
     // The boss is not needed for this (only the controller and the motor): the engage is the event itself.
     for (const [B, name] of [[RON, 'Ronin'], [EMP, 'Empress'], [SHO, 'Shogun']] as [typeof RON, string][]) {
-      it(`FOOTPRINT SWEEP — ${name}: every standing spot on the line with the centre inside is carried clear`, { timeout: 600_000 }, () => {
+      it(`FOOTPRINT SWEEP — ${name}: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]`, { timeout: 600_000 }, () => {
         const L0 = journeyLevel(seed);
         const probe = new PhysicsWorld(L0);
         const sec = resolveDebugStart(new URLSearchParams(B.start), L0, { terrainHeight: (x, z) => probe.terrain.height(x, z), groundHeight: (x, z, y) => probe.groundHeight(x, z, y) });
@@ -355,7 +352,7 @@ for (const seed of SEEDS) {
     }
     // THE BANDIT KING (fort 1): no entrance gate, no wards; only his EXIT seal, solid from the level's start until his
     // defeat. Engaging him starts nothing, so nothing can hold anything open there. Passes on main.
-    it('King: no gate, no wards — his exit seal is solid from the start, through his engagement, with no body in it', { timeout: 120_000 }, () => {
+    it('King: no gate, no wards — his exit seal is solid from the start, through his engagement, with no body in it [main: the same]', { timeout: 120_000 }, () => {
       const r = rig(seed, 'at=boss1', 1, /King|Bandit/);
       const seals = r.f.seal ?? [];
       expect(r.f.gate).toBeUndefined();

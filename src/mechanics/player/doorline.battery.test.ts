@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import type { Action, Fort, Level } from '../../core/contract';
 import type { Box3 } from '../../core/math';
 import { FIXED_DT } from '../../core/contract';
-import { GATE_HOLD_S, GATE_NUDGE_HOLD_S, GATE_NUDGE_SPEED, GATE_SWING_S, GateController } from '../../core/gates';
+import { GATE_CLEAR_M, GATE_HOLD_S, GATE_NUDGE_HOLD_S, GATE_NUDGE_SPEED, GATE_SWING_S, GateController } from '../../core/gates';
 import { emptyInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
@@ -185,6 +185,16 @@ function input(r: Rig, how: How, k: number, x: number, z: number, inward: number
     case 'phase back onto it': return back && d > 1.2 ? inp({ yaw: toLine, down: ['forward'] as Action[], pressed: k % 30 === 0 ? (['ability3'] as Action[]) : [] }) : back ? ret() : inp({ yaw: inward });
     case 'sprint back onto it': return back ? ret(['forward', 'sprint']) : inp({ yaw: inward });
     default: {
+      // CLASS D (the reviewer's r37 sweep): sprint toward the line point and toward a point `out` m outward, switching every
+      // `per` ticks; with ' atk', an attack at the boss every 6 ticks when he is within 3 m
+      const o = /^osc ([\d.]+)\/(\d+)( atk)?$/.exec(how);
+      if (o) {
+        const out = parseFloat(o[1]), per = parseInt(o[2], 10);
+        const goOut = Math.floor(k / per) % 2 === 1;
+        const gx = goOut ? x - Math.sin(inward) * out : x, gz = goOut ? z - Math.cos(inward) * out : z;
+        const dB = Math.hypot(r.boss.pos.x - r.p.pos.x, r.boss.pos.z - r.p.pos.z);
+        return inp({ yaw: Math.atan2(gx - r.p.pos.x, gz - r.p.pos.z), down: ['forward', 'sprint'] as Action[], pressed: o[3] && dB < 3 && k % 6 === 0 ? (['attack'] as Action[]) : [] });
+      }
       // the rhythm: let it carry him off (no input) until off the line, wait `wait` s, then walk / sprint straight back
       const m = /rhythm wait ([\d.]+)( sprint)?/.exec(how)!;
       const wait = parseFloat(m[1]);
@@ -215,25 +225,32 @@ const SPOTS: { name: string; start: string; fort: number; boss: RegExp; x: numbe
  *      boss lets go / resets with full health and nothing kept (the Ronin within 20 s at 620; her after 1.0 s outside; the
  *      Shogun after 6.5 s). "Never sealed" is then correct and the row passes on the reset.
  *  No row may end its 30 s still engaged, not sealed and not let go. */
-const BOUND_A = 4.0, BOUND_B = 6.0, LEASH_C = 20, WINDOW = 30;
-const CLASS_B = new Set(['Ronin gate|charge attack spam', 'Ronin nook|roll back x20']);
-const LEAVES = new Set(['hold back', 'hold back + hop', 'double jump back', 'air dash back']);
-const classOf = (spot: string, how: string): 'A' | 'B' | 'C' =>
-  CLASS_B.has(`${spot}|${how}`) ? 'B' : spot === 'Ronin wall top' || LEAVES.has(how) ? 'C' : 'A';
-const TAG = { A: `A: on the line, sealed within ${BOUND_A} s`, B: `B: clearance, sealed in within ${BOUND_B} s`, C: `C: centre outside, the leash lets go within ${LEASH_C} s, nothing kept` };
+const BOUND_A = 4.0, BOUND_B = 6.0, LEASH_C = 20, BOUND_D = 12.0, WINDOW = 30;
+/** THE CLASS IS MEASURED FROM WHAT HAPPENED (the movement reviewer's part 2), not assigned per row:
+ *  D — his centre crossed the seal box's edge in turns (out and back in at least once): sealed in or let go within 12.0 s,
+ *      nothing kept (the Lead's ruling on the reviewer's r37 sweep);
+ *  C — his centre outside throughout, or outside at the end after leaving: the leash lets go within 20 s at full health;
+ *  B — his body was in the gate's clearance (within GATE_CLEAR_M of the gate) off the line with his centre inside at some
+ *      time (the body-safety wait ran): sealed in within 6.0 s;
+ *  A — otherwise (on the line with his centre inside, no clearance time): sealed in within 4.0 s.
+ *  Both times (on the line inside, in the clearance off the line) are printed per row. */
+type Cls = 'A' | 'B' | 'C' | 'D';
+const OSC: How[] = [];
+for (const out of [0.3, 0.6, 1.0, 1.5]) for (const per of [6, 10, 20, 40]) OSC.push(`osc ${out}/${per}`);
+OSC.push('osc 0.6/10 atk');
+const OSC_AT = new Set(['Ronin nook', 'Ronin gate', 'Shogun door', 'Empress lip']);
 /** The default form (CI time): the six that failed hardest before the core's fixes — the nook walk-back ("stand"), the roll
  *  across the Shogun's door, charge-attack spam and the roll across at the Ronin's gate, the step-back-on rhythm, her lip
  *  (where her fort has `sealInside`). The clean entries with 0 nudges are doorline.test.ts's default rows. */
-const SHORT = new Set(['Ronin nook|stand', 'Shogun door|roll back x20', 'Ronin gate|charge attack spam', 'Ronin gate|roll back x20', 'Ronin gate|rhythm wait 0.25', 'Empress lip|stand', 'Empress gatehouse lintel|stand']);
+const SHORT = new Set(['Ronin nook|osc 0.6/10', 'Ronin gate|osc 1.5/40', 'Ronin gate|osc 1/6', 'Shogun door|osc 1/10', 'Ronin nook|stand', 'Shogun door|roll back x20', 'Ronin gate|charge attack spam', 'Ronin gate|roll back x20', 'Ronin gate|rhythm wait 0.25', 'Empress lip|stand', 'Empress gatehouse lintel|stand']);
 const herBox = !!journeyLevel(1).forts.find((f) => f.id === 2)?.sealInside;
-describe('the door-line battery, journey seed 1 (outcomes A / B / C)', () => {
+describe('the door-line battery, journey seed 1 (outcomes A / B / C / D, measured)', () => {
   for (const S of SPOTS) {
     if (S.fort === 2 && !herBox) continue; // her rows need her `sealInside` (rn/empress-combined)
-    for (const how of ALL_HOWS) {
+    for (const how of [...ALL_HOWS, ...(OSC_AT.has(S.name) ? OSC : [])]) {
       const key = `${S.name}|${how}`;
       if (!LONG && !SHORT.has(key) && !SHORT.has(key + ' ')) continue;
-      const cls = classOf(S.name, how);
-      it(`${S.name} — ${how} [${TAG[cls]}]`, { timeout: 240_000 }, () => {
+      it(`${S.name} — ${how} [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]`, { timeout: 240_000 }, () => {
         const r = rig(1, S.start, S.fort, S.boss); const w = newWatch();
         place(r, S.x, S.z, S.y);
         if (S.y !== undefined) expect(r.p.pos.y, `${S.name}: standing on the top`).toBeGreaterThan(S.y - 0.3);
@@ -246,9 +263,18 @@ describe('the door-line battery, journey seed 1 (outcomes A / B / C)', () => {
         const boxes: Box3[] = [...(r.f.gate ? [r.f.gate] : []), ...(r.f.wards ?? [])];
         const inBox = r.f.sealInside ?? r.f.courtyard;
         const st = { carried: 0, offAt: -1 };
-        let after = -1;
+        let after = -1, tOnIn = 0, tClear = 0, flips = 0, wasIn = centreIn(r, inBox), everOut = !wasIn;
+        const g = r.f.gate;
+        const nearGate = (b: Box3) => !!g && b.max.x > g.min.x - GATE_CLEAR_M && b.min.x < g.max.x + GATE_CLEAR_M && b.max.z > g.min.z - GATE_CLEAR_M && b.min.z < g.max.z + GATE_CLEAR_M;
         for (let k = 0; k < Math.round(WINDOW / FIXED_DT) && sealedAt < 0; k++) {
           r.sim.step(input(r, how, k, S.x, S.z, S.inward, st), FIXED_DT); check(r, w);
+          if (letGoAt < 0) {
+            const pb = r.p.bounds(), isIn = centreIn(r, inBox), on = boxes.some((b) => overlaps(pb, b));
+            if (on && isIn) tOnIn += FIXED_DT; else if (!on && isIn && nearGate(pb)) tClear += FIXED_DT;
+            if (isIn !== wasIn) flips++;
+            if (!isIn) everOut = true;
+            wasIn = isIn;
+          }
           const solid = r.sim.physics.dynamicSolids();
           if (boxes.every((b) => solid.some((q) => q.box === b))) {
             sealedAt = (k + 1) * FIXED_DT;
@@ -259,18 +285,20 @@ describe('the door-line battery, journey seed 1 (outcomes A / B / C)', () => {
           if (after >= 0 && k - after >= 30) { hpAfter = boss.hp?.() ?? NaN; break; } // 0.5 s after the reset: his health
         }
         const letGo = sealedAt < 0 && letGoAt >= 0;
+        const cls: Cls = flips >= 2 ? 'D' : everOut && !wasIn ? 'C' : !everOut && tClear > 0 ? 'B' : flips === 0 && everOut ? 'C' : tClear > 0 ? 'B' : 'A';
         const out = sealedAt >= 0 ? `sealed at ${sealedAt.toFixed(2)} s${sealedIn ? ' (sealed in)' : ' (he is OUTSIDE)'}` : letGo ? `let go at ${letGoAt.toFixed(2)} s, boss HP ${hpAfter.toFixed(1)} / ${hp0.toFixed(1)} after` : `NOT sealed, NOT let go in ${WINDOW} s: still engaged`;
-        const m = `[${cls}] ${key}: ${out}; nudge ticks ${nudgeTicks}; boss HP kept at the reset ${keptAtReset.toFixed(1)}; hits taken ${r.hits}`;
+        const m = `[${cls}] ${key}: ${out}; on the line inside ${tOnIn.toFixed(2)} s, in the clearance off the line ${tClear.toFixed(2)} s, edge crossings ${flips}; nudge ticks ${nudgeTicks}; boss HP kept at the reset ${keptAtReset.toFixed(1)}; hits taken ${r.hits}`;
         console.log(`DOORLINE-B ${m}`);
         expect(w.embedded, m).toBe('');
         expect(w.outOfLevel, m).toBe(false);
         expect(sealedAt >= 0 || letGo, m).toBe(true); // never "still engaged, not sealed, not let go"
         if (sealedAt >= 0) {
-          expect(sealedAt, m).toBeLessThanOrEqual(cls === 'B' ? BOUND_B : cls === 'A' ? BOUND_A : WINDOW);
+          expect(sealedAt, m).toBeLessThanOrEqual(cls === 'B' ? BOUND_B : cls === 'A' ? BOUND_A : cls === 'D' ? BOUND_D : WINDOW);
           if (cls !== 'C') expect(sealedIn, `${m}: sealed with him outside`).toBe(true);
         }
         if (letGo) {
-          expect(letGoAt, m).toBeLessThanOrEqual(LEASH_C);
+          expect(letGoAt, m).toBeLessThanOrEqual(cls === 'D' ? BOUND_D : LEASH_C);
+          expect(keptAtReset, `${m}: damage kept at the reset`).toBeLessThanOrEqual(1e-6);
           expect(hpAfter, `${m}: not back at full health after the reset`).toBeGreaterThanOrEqual(hp0 - 1e-6);
         }
       });
