@@ -93,12 +93,12 @@ describe("ARENA 2 — the Empress's court, relative to her pad", () => {
     expect(jf.dz).not.toBe(0); // (the journey really moves her court)
     for (const k of Object.keys(today) as (keyof typeof today)[]) expect(journey[k], k).toEqual(today[k]);
   });
-  it('the dais stands over the channel (relief channelOf her pad) on both layouts', () => {
+  it('the central lantern dais is GONE on both layouts (the user\'s instruction): no solid over the old channel\'s middle, none of her decks there', () => {
     for (const L of [ASCENT, ascentJourneyDraft()]) {
       const { b, frame } = buildOn(L);
       const ch = channelOf(frame.stop);
-      const dais = b.solids.filter((s) => s.box.min.x <= (ch.x0 + ch.x1) / 2 && s.box.max.x >= (ch.x0 + ch.x1) / 2 && s.box.min.z <= ch.z && s.box.max.z >= ch.z - 1.5);
-      expect(dais.length).toBeGreaterThan(0);
+      const dais = b.solids.filter((s) => s.box.min.x <= (ch.x0 + ch.x1) / 2 && s.box.max.x >= (ch.x0 + ch.x1) / 2 && s.box.min.z <= ch.z && s.box.max.z >= ch.z - 1.5 && (s.tag === 'platform' || s.tag === 'pillar'));
+      expect(dais).toEqual([]);
     }
   });
 });
@@ -251,7 +251,7 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
           n++;
           if (!inside(q)) out.push(`${sd.name} #${i} → (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
         }
-      // off the decks (the 4.2 m plinths and the 3 m dais), every way
+      // off the decks (the 4.2 m plinths), every way
       const decks = b.solids.filter((q) => q.box.max.y - floor > 2.5 && q.box.max.y - floor < 4.6 && inside({ x: (q.box.min.x + q.box.max.x) / 2, z: (q.box.min.z + q.box.max.z) / 2 }));
       for (const d of decks)
         for (let i = 0; i < 6; i++) {
