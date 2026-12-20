@@ -1056,9 +1056,10 @@ export interface GameEvents {
    *  'wispRise' marks the spot a wisp will rise from (a disc at `a`, `radius`) before it can act; it never hurts.
    *  'wispStrike' is a wisp's CHARGE. It will dash from `a` to `b` (both fixed at the tell's first tick): draw the lane
    *  a → b, 2 × `halfWidth` wide, as its PATH: the dash deals no damage. At `b` it plants and cuts: a wedge of `radius`
-   *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, lit from `dangerStart`
-   *  (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside that wedge at the cut is hit.
-   *  Cancellable (`tellId`): killing the wisp in its windup or dash calls it off (`groundTellCancel`). */
+   *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, scheduled to light at
+   *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside
+   *  that wedge at the cut is hit. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
+   *  including on the contact tick itself. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
@@ -1092,7 +1093,7 @@ export interface GameEvents {
     tellId?: number;
     /** TIMING WHEN SET: from `startTime` (or, if that is absent, from when the tell is first seen) the shape is a WARNING
      *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: its band at the starting radius, the centre
-     *  fixed) and CANNOT hurt; it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
+     *  fixed) and CANNOT hurt; unless cancelled (see `groundTellCancel`), it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
      *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
     dangerStart?: number;
     /** Low fire (fireLine / fireRing): metres above the TERRAIN under a body's feet up to which the lit shape hurts it
@@ -1102,11 +1103,11 @@ export interface GameEvents {
      *  keeps its own rule above). */
     hurtHeight?: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
-   *  or the attack was refused at its release. Only tells published WITH `dangerStart` and `tellId` are cancellable
-   *  (legacy tells are not). Emitted at most once per tell: before its danger starts, or ON its ignition tick when the
-   *  owner ended before delivering it (e.g. a wisp killed on its contact tick before its cut landed: nothing landed);
-   *  never after a tell has delivered (a tell that delivered stays lit). Either way VFX fades that warning out as
-   *  harmless (no flash, nothing lit), even if it had begun to light on that tick.
+   *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
+   *  `dangerStart` and `tellId` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),
+   *  before or on the scheduled activation tick (`dangerStart`), and only if the action it warns of was called off before
+   *  execution; never after execution, even if the attack hit no target. On receipt VFX fades the matching tell as a
+   *  harmless warning and suppresses any further lit or flash rendering of it, even if it had begun to light that tick.
    *  `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
