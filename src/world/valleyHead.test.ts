@@ -16,7 +16,7 @@ import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { RELIEF_OF } from './ascent/build';
-import { lipReachMirror, lipReachPhaseMirror, reliefFeatures, sheerFaces, VALLEY_HEAD } from './relief';
+import { lipReachMirror, lipReachPhaseMirror, reliefFeatures, sheerFaces, VALLEY_HEAD, VALLEY_HEAD_EDITED } from './relief';
 
 const EYES: [string, number, number, number][] = [
   ['the Temple walk shrine', 56, 79.7, 847],
@@ -163,7 +163,8 @@ describe("the valley's head (journey, variant B)", () => {
       const V = VALLEY_HEAD;
       const T = V.terrace;
       const inTerrace = (x: number, z: number) => x >= T.x0 && x <= T.x1 && z >= T.z0 && z <= T.z1;
-      const edited = info.valleyHead!.edited;
+      // (the new ROCK: the vertices the pass RAISED — not the yard, the terrace or the slopes it cut down)
+      const edited = [...(VALLEY_HEAD_EDITED.get(t.heights) ?? [])];
       const reached: number[] = [];
       for (let k = 0; k < N; k++) if (reach[k] && ok[k] && Z(k) >= 640) reached.push(k);
       const reachedNew: string[] = [];
@@ -196,9 +197,9 @@ describe("the valley's head (journey, variant B)", () => {
         const s = 80 - 1.5 - lipReachPhaseMirror(d) - t.heights[k];
         // (inside — north of the line — asserted: this pass's ground; outside — the approach's west and east slopes, ground
         // south of z 660 that this pass may not touch — measured and reported, for the lead's ruling)
-        if (z > 682) {
-          if (s < curtainWorst) [curtainWorst, cAt] = [s, `(${x}, ${t.heights[k].toFixed(2)}, ${z}) at ${d.toFixed(1)} m`];
-        } else if (s < 0) curtainBad.push(`(${x}, ${t.heights[k].toFixed(1)}, ${z}) ${s.toFixed(1)}`);
+        // (inside AND outside — the lead 89b6de65: the approach's slopes cut to the rule too)
+        if (s < 0) curtainBad.push(`(${x}, ${t.heights[k].toFixed(1)}, ${z}) ${s.toFixed(1)}`);
+        if (s < curtainWorst) [curtainWorst, cAt] = [s, `(${x}, ${t.heights[k].toFixed(2)}, ${z}) at ${d.toFixed(1)} m`];
       }
       // (4c) THE WEST TERRACE out of reach of the court's west wall (x ≈ −22, its posts and wall to 81.1): every terrace vertex
       // stands at least the lip at its distance + 0.8 under every top of that wall within 10 m
@@ -216,8 +217,17 @@ describe("the valley's head (journey, variant B)", () => {
       }
       // (4) the curtain's ends
       const ends: string[] = [];
-      for (const [ex, ez] of [[V.rims.west, 680.5], [V.rims.east, 680.5]])
-        for (let k = 0; k < N; k++) if (Math.hypot(X(k) - ex, Z(k) - ez) <= 10 && ok[k] && !wet[k] && t.heights[k] > 71.8 && t.heights[k] < 81.5) ends.push(`(${X(k)}, ${t.heights[k].toFixed(1)}, ${Z(k)})`);
+      // (the curtain's ends — its line's two ends and the west wall's north end at (−40, 720) —
+      // sampled every 0.5 m where a body rests, not only at the vertices: the movement coder's cells at z 718)
+      for (const [ex, ez] of [[V.rims.west, 680.5], [V.rims.east, 680.5], [V.rims.west, V.rims.z1]])
+        for (let x = ex - 10; x <= ex + 10; x += 0.5)
+          for (let z = ez - 10; z <= ez + 10; z += 0.5) {
+            if (Math.hypot(x - ex, z - ez) > 10) continue;
+            const w = W.waterAt(x, z);
+            if (w && w.depth > 0.05) continue;
+            const y = hf.height(x, z);
+            if (y > 71.8 && y < 81.5 && hf.slopeDeg(x, z) <= 50) ends.push(`(${x}, ${y.toFixed(1)}, ${z})`);
+          }
       // (5) the towers' ground
       const towers = [[4, 674], [52, 672], [96, 672]].map(([x, z]) => {
         let m = 0;
@@ -230,7 +240,7 @@ describe("the valley's head (journey, variant B)", () => {
       for (let x = V.east.x0; x <= B.max.x; x += 1) for (let z = V.east.z0 + 2; z <= B.max.z; z += 1) if (W.waterAt(x, z) && !(x >= Sp.x0 && x <= Sp.x1 && z <= Sp.z1)) northWet++;
       const spring = (lv.falls ?? []).find((f) => Math.abs(f.lip.z - Sp.lip.z) < 0.5 && Math.abs(f.lip.x - Sp.lip.x) < 0.5);
       const undeclared = sheerFaces(lv, reliefFeatures(info).inFeature).length;
-      console.log(`VALLEY HEAD seed ${seed}: edge on the skyline at ${edgeAt.length} bearings${edgeAt.length ? ': ' + edgeAt.slice(0, 12).join('; ') : ''}; reachable standable near the bounds ${nearEdge.length}; reached new rock ${reachedNew.length}; least slack of the new rock ${worst.toFixed(2)} m at ${wAt}; the curtain's ends ${ends.length}; the curtain's top, inside: least slack ${curtainWorst.toFixed(2)} m at ${cAt}; outside short: ${curtainBad.length} ${curtainBad.slice(0, 40).join(' ')}; towers ${towers.map((v) => v.toFixed(1)).join(' / ')}°; the terrace under the court's west wall: least slack ${terraceWorst.toFixed(2)} m at ${tAt}; water north of the head ${northWet}; spring ${spring ? `${spring.drop.toFixed(2)} m` : 'MISSING'}; undeclared ${undeclared}; removed ${info.valleyHead!.removed.map((r) => `#${r.id} ${r.tag}`).join(', ')}; decor removed ${JSON.stringify(info.valleyHead!.decorRemoved)}`);
+      console.log(`VALLEY HEAD seed ${seed}: edge on the skyline at ${edgeAt.length} bearings${edgeAt.length ? ': ' + edgeAt.slice(0, 12).join('; ') : ''}; reachable standable near the bounds ${nearEdge.length}; reached new rock ${reachedNew.length}; least slack of the new rock ${worst.toFixed(2)} m at ${wAt}; the curtain's ends ${ends.length} ${ends.slice(0, 8).join(' ')}; the curtain's top, inside and out: least slack ${curtainWorst.toFixed(2)} m at ${cAt}; outside short: ${curtainBad.length} ${curtainBad.slice(0, 40).join(' ')}; towers ${towers.map((v) => v.toFixed(1)).join(' / ')}°; the terrace under the court's west wall: least slack ${terraceWorst.toFixed(2)} m at ${tAt}; water north of the head ${northWet}; spring ${spring ? `${spring.drop.toFixed(2)} m` : 'MISSING'}; undeclared ${undeclared}; removed ${info.valleyHead!.removed.map((r) => `#${r.id} ${r.tag}`).join(', ')}; decor removed ${JSON.stringify(info.valleyHead!.decorRemoved)}`);
       expect(edgeAt, 'the edge on the skyline').toEqual([]);
       expect(nearEdge, 'a walk to the edge').toEqual([]);
       expect(reachedNew, 'new rock a player stands on').toEqual([]);

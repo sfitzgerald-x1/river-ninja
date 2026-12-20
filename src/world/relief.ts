@@ -101,6 +101,8 @@ export interface ReliefInfo {
   valleyHead?: { rects: Rect[]; edited: number[]; structures?: number[]; removed: { id: number; tag: string; at: [number, number, number] }[]; decorRemoved: Record<string, number> };
   /** The render-only far ground beyond the level's bounds (`Level.farTerrain`, the captain's field): `applyValleyHead`. */
   farTerrain?: TerrainData[];
+  /** The forest loop's ground (`applyForestLoop`): its edited vertices, what it removed; its cut declared. */
+  forestLoop?: { edited: number[]; removed: { id: number; tag: string; at: [number, number, number] }[]; decor: number; structures: number[] };
   /** The water this relief made (`ascentWater`'s result): late passes cut its reaches and add falls in place. */
   water?: AscentWater;
   /** The valley behind the spawn's gate reshaped on this level (`applySpawnValley`): from then on declared. */
@@ -4434,6 +4436,8 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       // (and the valley's head at the top of the map, variant B: after the rocks' rounding — its cluster and gap passes read
       // the ground — see `applyValleyHead`)
       deferLateTerrain(b, (bb) => applyValleyHead(bb, info));
+      // (and the forest loop's ground — the snow road's western loop, a late line: see `applyForestLoop`)
+      deferLateTerrain(b, (bb) => applyForestLoop(bb, info));
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -7670,6 +7674,8 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (the valley behind the spawn's gate, once reshaped: outside play behind the closed gate — its slopes and spurs are
   // declared; the 'valley' line judges that nobody gets there)
   if (info.spawnValley) list.push({ kind: 'cliff', name: 'the valley behind the spawn gate (outside play)', rect: { x0: SPAWN_REAR.x0, z0: info.layout.bounds.z0 - 4, x1: SPAWN_REAR.x1, z1: SPAWN_REAR.z1 } });
+  // (the forest loop's bench cut and the ground graded under the loop: `applyForestLoop`)
+  if (info.forestLoop) list.push({ kind: 'cliff', name: "the forest loop's bench and grade", rect: { x0: -68, z0: 598, x1: 4, z1: 640 } });
   // (the valley's head, variant B, once reshaped: every edited rect is declared rock — `applyValleyHead`)
   if (info.valleyHead) for (const r of info.valleyHead.rects) list.push({ kind: 'cliff', name: "the valley's head (variant B)", rect: { x0: r.x0 - 4, z0: r.z0 - 4, x1: r.x1 + 4, z1: r.z1 + 4 } });
   // (leg 4's summit behind the hall, once raised: its sheer faces and tapered shoulders are declared cliffs — the validator
@@ -8859,7 +8865,7 @@ export function farFields(t: TerrainData): TerrainData[] {
   const mx1 = t.originX + (t.cols - 1) * t.cellSize;
   const mz0 = t.originZ;
   const mz1 = t.originZ + (t.rows - 1) * t.cellSize;
-  // (the sides: from z 60 — every eye of leg 4 is within the fog's 600 m of it — to the main's last row, on the main grid's own 2 m cells — their seam column one for
+  // (the sides: from z 60 — as far south as leg 4's eyes see the grid's cut within the fog's 600 m (from z 110 two bearings at 570–582 m, from z 250 three, still showed it) — to the main's last row, on the main grid's own 2 m cells — their seam column one for
   // one with the main's edge vertices)
   const scs = t.cellSize;
   const zS = Math.max(mz0, mz1 - Math.floor((mz1 - FAR.side.z0) / scs) * scs);
@@ -8938,17 +8944,110 @@ export function farFields(t: TerrainData): TerrainData[] {
   const north: TerrainData = { originX: nx0, originZ: mz1, cellSize: cs, cols: nCols, rows: nRows, heights: nh, paint: slope(nh, nCols, nRows) };
   return [north, west, east];
 }
+/**
+ * THE FOREST LOOP (the user: the forest extended, more ambushes; the journey coder's study r2, the lead's ruling: a LATE
+ * line): the snow road's far bend re-routed west round a loop — (−8, 610) → clearing 2 → the bench cut into the west slope
+ * at (−54, 614) → back along z ≈ 627 → the brook bridge (1, 617): the forest's road 135 → ≈ 220 m. The LAYOUT keeps
+ * `LEG4_ROAD` (every early pass — the walks' grading, the path field, the tors' candidates — sees main's line); the late
+ * pass `applyForestLoop` grades this line, and the readers that draw or walk the road read `LEG4_ROAD_LOOPED` (the same
+ * pieces, in order, `snow-road-3` the loop: every id keeps its `snow-road` prefix).
+ */
+export const LEG4_ROAD_LOOP: { id: string; name: string; width: number; points: [number, number, number][] } = {
+  id: 'snow-road-3',
+  name: 'the snow road (the western loop)',
+  width: 4,
+  points: [[-8, 66.6, 610], [-14, 66.6, 609], [-30, 66.4, 608], [-46, 66.4, 606], [-54, 66.8, 614], [-46, 66.6, 626], [-28, 66.2, 628], [-20, 66.1, 619], [-8, 66.0, 618], [1, 66.2, 617]],
+};
+/** The loop's fight ground (12 × 12 m, ≤ 10°): C3 where the loop leaves the road, C4 the bench, C5 the return leg (C1, C2
+ *  are the road's own, as on main). */
+export const LEG4_LOOP_CLEARINGS = { C3: { x0: -20, x1: -8, z0: 603, z1: 615, y: 66.6 }, C4: { x0: -60, x1: -48, z0: 608, z1: 620, y: 66.8 }, C5: { x0: -44, x1: -32, z0: 622, z1: 634, y: 66.5 } } as const;
+export const FOREST_LOOP_ON = { on: true };
+/** THE FOREST LOOP's GROUND, late (after every scatter: `runLateTerrain`): the loop's line graded to its profile (≤ 1:8)
+ *  across its width + 1 m, blended to the ground over 3 m beyond; the bench (C4) cut level into the west slope, its uphill
+ *  side a face; the return leg's clearing (C5) levelled; the ditch at x −38 filled where the loop crosses it (north of its
+ *  run faces, z ≥ 605). Changes under 5 cm are left alone (the ground already on the line stays as main's). */
+export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
+  if (!FOREST_LOOP_ON.on || !info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
+  const t = b.terrain;
+  const H = t.heights;
+  const cs = t.cellSize;
+  const changed = new Uint8Array(t.cols * t.rows);
+  let n = 0;
+  const set = (i: number, h: number) => {
+    if (Math.abs(H[i] - h) > 0.05) {
+      H[i] = h;
+      changed[i] = 1;
+      n++;
+    }
+  };
+  const P = LEG4_ROAD_LOOP.points;
+  const half = LEG4_ROAD_LOOP.width / 2;
+  const near = (x: number, z: number) => {
+    let best = Infinity;
+    let y = 0;
+    for (let k = 1; k < P.length; k++) {
+      const [ax, ay, az] = P[k - 1];
+      const [bx, by, bz] = P[k];
+      const ex = bx - ax;
+      const ez = bz - az;
+      const L2 = ex * ex + ez * ez || 1;
+      const u = clamp(((x - ax) * ex + (z - az) * ez) / L2, 0, 1);
+      const d = Math.hypot(ax + ex * u - x, az + ez * u - z);
+      if (d < best) [best, y] = [d, ay + (by - ay) * u];
+    }
+    return { d: best, y };
+  };
+  const C = LEG4_LOOP_CLEARINGS;
+  const rectD = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+  const base = Float64Array.from(H);
+  // (no grading within 1 m of any water: the brook's banks stay main's — the loop keeps clear of them)
+  const wIdx = b.rivers.map((rv) => new RiverIndex(rv, 10));
+  const nearWater = (x: number, z: number) => wIdx.some((w) => {
+    const h = w.sample(x, z);
+    return !!h && h.dist <= h.halfWidth + 1;
+  });
+  for (let r = 0; r < t.rows; r++) {
+    const z = t.originZ + r * cs;
+    if (z < 596 || z > 642) continue;
+    for (let c = 0; c < t.cols; c++) {
+      const x = t.originX + c * cs;
+      // (the loop's last stretch to the bridge stays main's ground — the brook's banks, its stepping stones and the bridge's
+      // footing are not the loop's)
+      if (x < -70 || x > -3) continue;
+      if (nearWater(x, z)) continue;
+      const i = r * t.cols + c;
+      const h0 = base[i];
+      let y = h0;
+      // the ditch filled north of its run faces, under and beside the loop
+      if (x >= -42 && x <= -32 && z >= 605 && z <= 616) y = Math.max(y, 66.4);
+      // the line
+      const q = near(x, z);
+      if (q.d <= half + 1) y = q.y;
+      else if (q.d <= half + 4) y = y + (q.y - y) * ((half + 4 - q.d) / 3);
+      // the clearings: level, blended over 4 m (C4's uphill side a face)
+      for (const R of [C.C3, C.C4, C.C5]) {
+        const d = rectD(R, x, z);
+        if (d <= 2.5) y = R.y;
+        else if (d <= 6.5) y = y + (R.y - y) * ((6.5 - d) / 4);
+      }
+      set(i, y);
+    }
+  }
+  const cleared = clearEditedCells(b, changed, base);
+  info.forestLoop = { edited: [...changed.keys()].filter((i) => changed[i]), removed: cleared.solids, decor: cleared.decor, structures: cleared.structures };
+  return n;
+}
 export const VALLEY_HEAD_ON = { on: true };
 /** The vertices the valley head's late pass changed, by the terrain they belong to (the checks that read a built level). */
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
  *  used; nothing is re-placed. */
-export function clearEditedCells(b: LevelBuilder, changed: Uint8Array): { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] } {
+export function clearEditedCells(b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>): { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] } {
   const t = b.terrain;
   const cs = t.cellSize;
   const onCell = (x: number, z: number) => {
@@ -8992,13 +9091,40 @@ export function clearEditedCells(b: LevelBuilder, changed: Uint8Array): { decor:
     solids.push({ id: so.id, tag: `${so.material}/${so.tag ?? ''}`, at: [(so.box.min.x + so.box.max.x) / 2, so.box.max.y, (so.box.min.z + so.box.max.z) / 2] });
     b.solids.splice(i, 1);
   }
+  // (with the heights from before the edit: decor whose ground moved ≤ 0.3 m stays, re-seated on the new ground, and a
+  // thicket whose ground stays inside its box stays — a small grade under a cane changes nothing a player sees or uses)
+  const hNew = new Heightfield(t);
+  const hOld = before ? new Heightfield({ ...t, heights: Array.from(before) }) : null;
   let decor = 0;
-  for (let i = b.decor.length - 1; i >= 0; i--)
-    if (onCell(b.decor[i].pos.x, b.decor[i].pos.z)) {
-      b.decor.splice(i, 1);
-      decor++;
+  for (let i = b.decor.length - 1; i >= 0; i--) {
+    const d = b.decor[i];
+    if (!onCell(d.pos.x, d.pos.z)) continue;
+    if (hOld) {
+      const dy = hNew.height(d.pos.x, d.pos.z) - hOld.height(d.pos.x, d.pos.z);
+      if (Math.abs(dy) <= 0.3) {
+        d.pos.y += dy;
+        continue;
+      }
     }
-  for (let i = b.zones.length - 1; i >= 0; i--) if (b.zones[i].kind === 'thicket' && touches(b.zones[i].box)) b.zones.splice(i, 1);
+    b.decor.splice(i, 1);
+    decor++;
+  }
+  for (let i = b.zones.length - 1; i >= 0; i--) {
+    const zn = b.zones[i];
+    if (zn.kind !== 'thicket' || !touches(zn.box)) continue;
+    if (hOld) {
+      let ok = true;
+      for (let x = zn.box.min.x; x <= zn.box.max.x + 1e-6 && ok; x += 0.5) for (let z = zn.box.min.z; z <= zn.box.max.z + 1e-6 && ok; z += 0.5) {
+        const g = hNew.height(Math.min(x, zn.box.max.x), Math.min(z, zn.box.max.z));
+        if (g < zn.box.min.y || g > zn.box.max.y - 1.8) ok = false;
+      }
+      // (and only while it still holds its canes: one per 16 m², as the thickets' own rule)
+      const area = (zn.box.max.x - zn.box.min.x) * (zn.box.max.z - zn.box.min.z);
+      const canes = b.decor.filter((d) => d.kind === 'bamboo' && d.pos.x >= zn.box.min.x - 1 && d.pos.x <= zn.box.max.x + 1 && d.pos.z >= zn.box.min.z - 1 && d.pos.z <= zn.box.max.z + 1).length;
+      if (ok && canes >= area / 16) continue;
+    }
+    b.zones.splice(i, 1);
+  }
   return { decor, solids, structures };
 }
 
@@ -9040,6 +9166,9 @@ export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
       if (z >= V.rims.z0 && z <= V.rims.z1 && (x <= V.rims.west || x >= V.rims.east)) y = Math.max(y, V.rims.top + 3 * (valueNoise(x / 7, z / 5, 9811) * 0.5 + 0.5));
       // the barbican's west side yard: down to the floor
       if (x >= V.yard.x0 && x <= V.yard.x1 && z >= V.yard.z0 && z <= V.yard.z1) y = Math.min(y, V.yard.y);
+      // (and within 10.5 m of the west curtain's north end (−40, 720), east of the rim: held at the yard's floor — the movement
+      // coder's standable slope cells at 71.9 … 74.3 along z 718)
+      if (x > V.rims.west && Math.hypot(x - V.rims.west, z - V.rims.z1) <= 10.5) y = Math.min(y, V.yard.y);
       // the west terrace
       if (x >= V.terrace.x0 && x <= V.terrace.x1 && z >= V.terrace.z0 && z <= V.terrace.z1) y = V.terrace.y;
       // the west head
@@ -9061,6 +9190,26 @@ export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
         } else if (ax >= V.sides.crestAt - cs) y = y + (Math.max(y, crest) - y) * w;
       }
       set(i, y);
+    }
+  }
+  // THE APPROACH's SLOPES OUTSIDE THE CURTAIN (the lead 89b6de65): every standable vertex within 38 m of the curtain's line
+  // (x −40 … 112, z 679 … 682) on its outer side stands under its top (80) − 1.5 − Phase's lip at its distance — the west
+  // slope beside the approach (x −62 … −42, z 636 … 679) and the east (x 112 … 130) cut down to that line where they stood
+  // over it; the cut's back is a face (declared: the curtain's rims)
+  {
+    const hf0 = new Heightfield(t);
+    for (let r = 0; r < t.rows; r++) {
+      const z = t.originZ + r * cs;
+      if (z < 636 || z >= V.rims.z0) continue; // (the rims' own band, sheer, is not cut)
+      for (let c = 0; c < t.cols; c++) {
+        const x = t.originX + c * cs;
+        if (!((x >= -62 && x <= -42) || (x >= 112 && x <= 130))) continue;
+        const d = Math.hypot(x - Math.max(-40, Math.min(112, x)), z - Math.max(679, Math.min(682, z)));
+        if (d > 38) continue;
+        const i = r * t.cols + c;
+        const lim = 80 - 1.5 - lipReachPhaseMirror(d) - 0.15;
+        if (H[i] > lim && hf0.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG + 5) set(i, lim);
+      }
     }
   }
   // the seams for the far fields: the main grid's edge vertices between the 4 m grid's on their neighbours' average (the
@@ -9143,6 +9292,9 @@ export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
       { x0: t.originX, z0: V.rims.z0, x1: V.rims.west, z1: V.rims.z1 },
       { x0: V.rims.east, z0: V.rims.z0, x1: t.originX + (t.cols - 1) * cs, z1: V.rims.z1 },
       { x0: V.terrace.x0, z0: V.terrace.z0, x1: V.terrace.x1, z1: V.terrace.z1 },
+      // (the approach's slopes cut under the curtain's reach)
+      { x0: -62, z0: 636, x1: -42, z1: V.rims.z0 },
+      { x0: 112, z0: 636, x1: 130, z1: V.rims.z0 },
       { x0: t.originX, z0: zTop - 2, x1: t.originX + (t.cols - 1) * cs, z1: zTop },
     ],
     edited: [...changed.keys()].filter((i) => changed[i]),

@@ -2,7 +2,8 @@
 // its gate, the long bamboo valley with the river inside it, three crossings), sent before v0.8 lands on rn/world. The
 // terrain is shaped and tested against this copy until `ASCENT` carries the same numbers; then this file is deleted.
 import { ASCENT, type AscentLayout } from './ascent/layout';
-import { LEG4_JOURNEY } from './relief';
+import { LEG4_JOURNEY, LEG4_ROAD_LOOP } from './relief';
+export { LEG4_LOOP_CLEARINGS, LEG4_ROAD_LOOP } from './relief';
 
 type P3 = [number, number, number];
 
@@ -353,6 +354,9 @@ export const LEG4_ROAD: { id: string; name: string; width: number; stairs?: bool
   { id: 'gorge-far', name: "the gorge's far deck", width: 4, points: [[55, 78, 818], [38, 78, 820], [26, 78, 820]] },
   { id: 'A4-floor', name: "the Shogun's court", width: 4, points: [[26, 78, 820], [10, 78, 822], [0, 78, 834], [0, 78, 856]] },
 ];
+/** The snow road with its far bend re-routed round THE FOREST LOOP (`LEG4_ROAD_LOOP`, graded late): what draws or walks the
+ *  road reads this; the layout keeps `LEG4_ROAD`. */
+export const LEG4_ROAD_LOOPED = LEG4_ROAD.map((p) => (p.id === LEG4_ROAD_LOOP.id ? LEG4_ROAD_LOOP : p));
 /** Leg 4's stops (journey). */
 export const LEG4_STOPS = [
   { id: 'forest-clearing', name: 'the bamboo clearing', kind: 'path', centre: [4, 600] as [number, number], y: L4.clearing.y, pad: { x0: L4.clearing.x0, z0: L4.clearing.z0, x1: L4.clearing.x1, z1: L4.clearing.z1 } },
