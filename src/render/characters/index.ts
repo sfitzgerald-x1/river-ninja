@@ -248,6 +248,13 @@ class ActorInk {
     // Phase. A falling ramp distinguishes it from a spawn starting at zero.
     if (presence === 1) this.blinking = false;
     else if (presence > 0 && presence < this.previousPresence && v.anim !== 'shadowStep') this.blinking = true;
+    // The half-health flag arrives on the outgoing, still-solid Ronin.
+    // Change dyes under cover of the portal, not when the flag first rises.
+    // A rising sample also covers a display that skipped the hidden frames.
+    if (this.rig.ronin) {
+      if (!v.secondHalf) this.wash.secondHalf.value = 0;
+      else if (presence === 0 || presence > this.previousPresence) this.wash.secondHalf.value = 1;
+    }
     this.previousPresence = presence;
     const entering = this.kind === 'player' && presence < 1 && !imprint && v.anim !== 'shadowStep' && !this.blinking;
     this.wash.presence.value = entering ? Math.min(1, presence / 0.8) : presence;
