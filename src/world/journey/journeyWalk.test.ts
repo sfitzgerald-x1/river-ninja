@@ -35,9 +35,21 @@ const wayIn = (f: { gate?: Box3; entrances: Box3[]; seal?: Box3[] }): Box3 => f.
 const mid = (b: Box3): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
 const xz = (p: { x: number; z: number }) => ({ x: p.x, z: p.z });
 
+/** `buildJourney(1, { arenas })` BUILT ONCE PER ARENA SET for this file (the lead's CI budget); each caller gets its own copy
+ *  (a debug start changes the level), registered with the same journey parts. */
+const builtCache = new Map<string, Level>();
+function journeyLevel(arenas: readonly string[]): Level {
+  const k = arenas.join(',');
+  let L = builtCache.get(k);
+  if (!L) builtCache.set(k, (L = buildJourney(1, { arenas: [...arenas] })));
+  const c = structuredClone(L);
+  JOURNEY_PARTS.set(c, JOURNEY_PARTS.get(L)!);
+  return c;
+}
+
 /** The journey with all four arenas and a debug start applied the game's way (before the player and the gates). */
 function journey(params: string, arenas: readonly string[] = ARENAS): { L: Level; sim: Sim; player: Player; gates: GameEvents['gate'][]; shrines: number[]; engaged: GameEvents['bossEngaged'][] } {
-  const L = buildJourney(1, { arenas: [...arenas] });
+  const L = journeyLevel(arenas);
   const probe = new PhysicsWorld(L);
   const sec = resolveDebugStart(new URLSearchParams(params), L, { terrainHeight: (x, z) => probe.terrain.height(x, z), groundHeight: (x, z, y) => probe.groundHeight(x, z, y) });
   expect(sec, params).not.toBeNull();
@@ -175,7 +187,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
   });
 
   it("leg 4's debug starts: leg4-forest, -village, -climb, -forecourt, -gorge, each skipping 3 forts (journeyLeg4's)", T, (ctx) => {
-    const L = buildJourney(1, { arenas: [...ARENAS] });
+    const L = journeyLevel(ARENAS);
     if (!JOURNEY_PARTS.get(L)!.legs[2]) {
       console.log('WALK leg 4 sections: journeyLeg4 is NOT APPLIED on this base (HEAD 1 applies legs 2 and 3; the world coder\'s skeleton head applies leg 4)');
       return ctx.skip();
@@ -190,7 +202,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
   });
 
   (SECTIONS_ON_LEVEL ? it : it.todo)("leg 4 from its own debug start (?at=leg4-forest&skip=3): the forest, the village, the climb, the temple gorge, to the Shogun's door (his hall on the full head; its shut gate on the skeleton head)", T, (ctx) => {
-    if (!JOURNEY_PARTS.get(buildJourney(1, { arenas: [...ARENAS] }))!.legs[2]) {
+    if (!JOURNEY_PARTS.get(journeyLevel(ARENAS))!.legs[2]) {
       console.log('WALK leg 4 from leg4-forest: journeyLeg4 is NOT APPLIED on this base (the skeleton head applies it)');
       return ctx.skip();
     }
@@ -231,7 +243,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
   });
 
   (SECTIONS_ON_LEVEL ? it : it.todo)("every leg-4 section resolves as the game's debug start (?at=<id>): leg4-forest, -village, -climb, -forecourt, -gorge, skipping min(3, forts) forts", T, (ctx) => {
-    const L = buildJourney(1, { arenas: [...ARENAS] });
+    const L = journeyLevel(ARENAS);
     if (!JOURNEY_PARTS.get(L)!.legs[2]) {
       console.log('WALK leg 4 sections on the level: journeyLeg4 is NOT APPLIED on this base (the skeleton head applies it)');
       return ctx.skip();
@@ -276,7 +288,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
   });
 
   it("the legs' sections skip every sealed court before them: leg 3's skip 2, leg 4's skip 3 — a jump never leaves a sealed court between the player and the section", T, () => {
-    const L = buildJourney(1, { arenas: [...ARENAS] });
+    const L = journeyLevel(ARENAS);
     const P = JOURNEY_PARTS.get(L)!;
     const want = [1, 2, 3];
     P.legs.forEach((leg, i) => {
@@ -291,7 +303,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
   });
 
   it("the legs' debug starts ON THE LEVEL: every section journeyLeg2/3/4 hands over resolves as the game's debug start (?at=<id>) and skips its forts", T, () => {
-    const L = buildJourney(1, { arenas: [...ARENAS] });
+    const L = journeyLevel(ARENAS);
     const P = JOURNEY_PARTS.get(L)!;
     const probe = new PhysicsWorld(L);
     const ids = P.legs.flatMap((leg) => leg.sections.map((q) => ({ id: q.id, skip: q.skip ?? 0 })));
@@ -306,7 +318,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
   });
 
   it("`skip=4` drops every skipped fort's WHOLE garrison (#330): no enemy of a fort's groups is spawned, the legs' squads stay", T, () => {
-    const L = buildJourney(1, { arenas: [...ARENAS] });
+    const L = journeyLevel(ARENAS);
     const before = L.spawns.enemies.length;
     const fortGroups = new Set(L.spawns.enemies.filter((e) => L.forts.some((f) => f.bounds.min.x <= e.pos.x && e.pos.x <= f.bounds.max.x && f.bounds.min.z <= e.pos.z && e.pos.z <= f.bounds.max.z)).map((e) => e.groupId));
     const legsBefore = L.spawns.enemies.filter((e) => e.leg !== undefined && !fortGroups.has(e.groupId)).length;

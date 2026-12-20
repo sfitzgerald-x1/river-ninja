@@ -222,10 +222,12 @@ export class Encounters {
     this.w.subVectors(head, spine[n - 2]);
     const angle = Math.atan2(this.w.dot(this.up), this.w.dot(this.right));
     const flip = Math.cos(angle) < 0 ? -1 : 1;
-    const fwd = this.axis.copy(this.right).multiplyScalar(Math.cos(angle)).addScaledVector(this.up, Math.sin(angle));
-    const top = this.side.copy(this.up).multiplyScalar(Math.cos(angle)).addScaledVector(this.right, -Math.sin(angle)).multiplyScalar(flip);
+    // Its facing (this.axis) and screen-up (this.side), read by headPoint.
+    this.axis.copy(this.right).multiplyScalar(Math.cos(angle)).addScaledVector(this.up, Math.sin(angle));
+    this.side.copy(this.up).multiplyScalar(Math.cos(angle)).addScaledVector(this.right, -Math.sin(angle)).multiplyScalar(flip);
     const h = size * 0.58, gape = 0.42 + 0.1 * Math.sin(t * 6);
-    const at = (f: number, u: number) => this.cross.copy(head).addScaledVector(fwd, f * h).addScaledVector(top, u * h);
+    this.headAt = head; this.headSize = h;
+    const at = this.headPoint;
     const upper = angle + flip * 0.16, lower = angle - flip * gape;
     // Skull, then an ink-backed muzzle and lower jaw: a clear open V, not a glow.
     this.brush(at(-0.05, 0.04), Stamp.Brush, h * 0.85, h * 0.56, angle, scarlet, alpha);
@@ -369,6 +371,36 @@ export class Encounters {
     }
     const len = Math.hypot(nx, ny, nz) || 1;
     g.nx = nx / len; g.ny = ny / len; g.nz = nz / len;
+  }
+  /** The serpent's head (its spine end) and size, for headPoint: no closure per frame. */
+  private headAt = new T.Vector3(); private headSize = 1;
+  /** A point on the serpent's head: `f` along its facing (this.axis), `u` up its screen-up (this.side), in head sizes. */
+  private readonly headPoint = (f: number, u: number) =>
+    this.cross.copy(this.headAt).addScaledVector(this.axis, f * this.headSize).addScaledVector(this.side, u * this.headSize);
+  /** The meteor dive's arc (from, over a high point, to): set per call, read by diveAt. */
+  private diveFrom: Vec3 = { x: 0, y: 0, z: 0 }; private diveTo: Vec3 = { x: 0, y: 0, z: 0 }; private diveTop = 0;
+  private diveAt(u: number, out: T.Vector3) {
+    const v = 1 - u, a = this.diveFrom, b = this.diveTo;
+    return out.set(v * v * a.x + 2 * v * u * (0.55 * a.x + 0.45 * b.x) + u * u * b.x,
+      v * v * a.y + 2 * v * u * this.diveTop + u * u * b.y,
+      v * v * a.z + 2 * v * u * (0.55 * a.z + 0.45 * b.z) + u * u * b.z);
+  }
+  /** The Empress's meteor: her dragon diving from `from` (above her) onto `to` (the raised top) over its warning,
+   *  `k` 0..1 — up over a high arc, then down, accelerating — its body trailing back along the arc and undulating.
+   *  The fan bolts' dragon (the same head and body), scaled up. */
+  meteorDragon(from: Vec3, to: Vec3, k: number) {
+    const n = 14, t = this.t;
+    this.diveFrom = from; this.diveTo = to; this.diveTop = Math.max(from.y, to.y) + 5;
+    const head = 0.06 + 0.94 * Math.pow(Math.min(1, Math.max(0, k)), 1.5);
+    // Undulate across the screen, perpendicular to the dive as the camera sees it.
+    this.w.set(to.x - from.x, to.y - from.y, to.z - from.z);
+    const sx = this.w.dot(this.right), sy = this.w.dot(this.up), seen = Math.hypot(sx, sy) || 1;
+    this.side.copy(this.up).multiplyScalar(sx / seen).addScaledVector(this.right, -sy / seen);
+    for (let i = 0; i < n; i++) {
+      const back = (n - 1 - i) / (n - 1), u = Math.max(0, head - back * 0.3);
+      this.diveAt(u, this.spine[i]).addScaledVector(this.side, Math.sin(t * 12 - back * 7) * 0.55 * back ** 0.8);
+    }
+    this.serpent(n, 2.7, 1);
   }
   /** Empress fire bolt: a darting dragon head leading a streaming flame body. */
   dragonBolt(pos: Vec3, vel: Vec3) {

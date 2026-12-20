@@ -232,10 +232,13 @@ export class InkHud implements Hud {
   private bossActor = -1;
   private phase = 1;
   private phaseTime = 0;
+  /** An announced boss change (the Hollow Ronin's half-health beat): seconds left, and its length. */
+  private beatTime = 0; private beatLen = 1;
+  private beatWash?: CanvasGradient;
   private endFight(id: number) {
     this.portals.end(id);
     this.run.dismissIntro(id);
-    if (id === this.bossActor) { this.bossActor = -1; this.phaseTime = 0; }
+    if (id === this.bossActor) { this.bossActor = -1; this.phaseTime = 0; this.beatTime = 0; }
   }
   // A boss that flaps (engaged / disengaged every half second at a doorway) must not flicker the HUD: a disengage of
   // the current boss only ends the fight once it has HELD for DISENGAGE_HOLD s of sim time (a re-engage cancels it), and
@@ -309,7 +312,7 @@ export class InkHud implements Hud {
   attach(bus: EventBus<GameEvents>, simTime?: () => number, renderTime?: () => number) {
     this.simTime = simTime; this.renderTime = renderTime;
     this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear();
-    this.bossActor = -1; this.phaseTime = 0; this.clearFight();
+    this.bossActor = -1; this.phaseTime = 0; this.beatTime = 0; this.clearFight();
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
@@ -335,6 +338,8 @@ export class InkHud implements Hud {
         if (e.phase < this.phase) { this.phase = e.phase; this.phaseTime = 0; return; }
         this.run.dismissIntro(e.enemyId);
         this.phase = e.phase; this.phaseTime = 1.4;
+        // The sting: an announced change washes the screen's edges in his blue-grey ink for its length.
+        if (e.beat && e.beat > 0) { this.beatLen = e.beat; this.beatTime = e.beat; }
       }),
       bus.on('enemyTelegraph', e => this.run.dismissIntro(e.enemyId)),
       bus.on('teleport', e => {
@@ -349,7 +354,7 @@ export class InkHud implements Hud {
       bus.on('abilityLocked', e => this.run.locked(e.id)),
       bus.on('abilityDenied', e => { this.run.denied(e.ability); flashDenied(ABILITY_ORDER.indexOf(e.ability)); }),
       bus.on('runStart', () => {
-        this.endAllFights(); this.deathBeat = false; this.portals.clear(); this.lockTarget = null;
+        this.endAllFights(); this.deathBeat = false; this.beatTime = 0; this.portals.clear(); this.lockTarget = null;
         this.run.clear(); this.rewards.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
       bus.on('runEnd', () => { this.endAllFights(); this.portals.clear(); this.lockTarget = null; }),
@@ -392,7 +397,7 @@ export class InkHud implements Hud {
     this.pair = Math.max(0, this.pair - dt / 0.58);
     this.focus = Math.max(0, this.focus - dt * 4);
     if (!hud.paused) {
-      this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt);
+      this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt); this.beatTime = Math.max(0, this.beatTime - dt);
     }
     // A two-stage boss's armour breaking: the bars crack and change over from that moment.
     const stage = hud.boss?.stage;
@@ -407,6 +412,11 @@ export class InkHud implements Hud {
     this.card.update(dt, hud, this.run.announcing);
   }
 
+  /** The beat sting's strength now (0..1): swells in and draws back over the beat. */
+  beatStrength() {
+    if (this.beatTime <= 0) return 0;
+    return Math.sin(Math.PI * (1 - this.beatTime / this.beatLen)) ** 0.7;
+  }
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
     const v = this.view;
     if (!v) return;
@@ -427,6 +437,19 @@ export class InkHud implements Hud {
         this.wash.addColorStop(1, P.ink);
       }
       c.globalAlpha = 0.4 * this.conceal; c.fillStyle = this.wash;
+      c.fillRect(-1, -1, 2, 2); c.restore();
+    }
+    const beat = this.beatStrength();
+    if (beat > 0.01) {
+      // The beat: his ink closes in from the edges and draws back, the fight left clear in the middle.
+      c.save(); c.translate(width * 0.5, height * 0.5); c.scale(width * 0.5, height * 0.5);
+      if (!this.beatWash) {
+        this.beatWash = c.createRadialGradient(0, 0, 0.45, 0, 0, 1.42);
+        this.beatWash.addColorStop(0, 'transparent');
+        this.beatWash.addColorStop(0.5, 'rgba(52,66,86,0.5)');
+        this.beatWash.addColorStop(1, 'rgba(20,26,36,1)');
+      }
+      c.globalAlpha = 0.62 * beat; c.fillStyle = this.beatWash;
       c.fillRect(-1, -1, 2, 2); c.restore();
     }
     c.save(); c.translate(17, 17);

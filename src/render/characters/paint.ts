@@ -69,6 +69,7 @@ export function washes(map: T.Texture) {
     snowAssassin: { value: 0 },
     echo: { value: 0 },
     spectral: { value: 0 },
+    secondHalf: { value: 0 },
     updraft: { value: new T.Vector2() },
     presence: { value: 1 },
     portal: { value: new T.Vector3() },
@@ -109,6 +110,9 @@ export const peel = `
   }
 `;
 
+// Sample the same screen-space mask on every overlapping layer of ink.
+export const orderedFade = `if (fade<1.0 && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))>fade) discard;`;
+
 // Paint in display values; convert to linear for the shared compositor. Ordered
 // coverage keeps hidden characters translucent without exposing the inside hull.
 export const common = `
@@ -134,7 +138,7 @@ export const common = `
       if(cut>presence) discard;
       pigment=mix(pigment,mix(vec3(.033,.012,.017),vec3(.455,.867,.965),spectral),smoothstep(0.,.36,1.-presence));
     }
-    if (fade<1.0 && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))>fade) discard;
+    ${orderedFade}
     // Phase washes the layered body into cool ink, not the vermilion brush
     // stroke behind it. Keep the red tail distinct from the blue VFX wisp.
     #ifndef SILK
@@ -188,7 +192,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       ${peel}
       uniform mat4 sockets[${joints.length}];
       varying vec3 rest;
-      uniform float charge, tension, fury, lineWeight;
+      uniform float charge, tension, fury, lineWeight, secondHalf;
       #ifdef TEMPLE
         attribute float shard;
         uniform float fractureTime;
@@ -243,12 +247,21 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             point.y+=t*(.102*sin(3.5*updraft.y+5.*position.z+position.x)+.46*(1.-presence));
             point.x+=t*.1*sin(2.9*updraft.y+3.*position.z);
             point.z-=.48*t*(1.-presence);
+            // The nine haori strips unfurl behind the shoulder line. Leave
+            // their roots sewn in and the entire blade side clear.
+            if(secondHalf>0.) {
+              float fly=uv.y*uv.y;
+              point.x+=uv.y*(position.x*.86-.32+.13*sin(updraft.y*3.+position.z*5.));
+              point.y+=fly*(.16*sin(position.x*6.+updraft.y*2.1)-.19)+.08*uv.y;
+              point.z-=.44*uv.y;
+            }
           }
           if(swatch.y>=27. && swatch.y<=29.) {
             float t=updraft.y*2.3+swatch.y*4.;
             point.y+=.115*sin(t)+.32*(1.-presence);
             point.x+=.081*cos(t)+.062*uv.y*sin(2.*t+6.*uv.y);
             point.z+=.137*sin(t*.8);
+            point.y+=secondHalf*uv.y*(.19+.07*sin(t));
           }
           if(swatch.y>=30. && swatch.y<=34.){
             float t=uv.y, wind=updraft.x, beat=updraft.y;
@@ -325,7 +338,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       common +
       inkWash +
       `
-      uniform float tension, fury;
+      uniform float tension, fury, secondHalf;
       #ifdef TEMPLE
         uniform float fractureTime;
         uniform vec3 omen;
@@ -357,7 +370,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         if(dye.y==26.) {
           // Ordered alpha on both passes, preserving depth against the robe.
           float smoke=texture2D(brush,st*vec2(2.5,.74),-.4).b;
-          float drift=smoothstep(.27,1.,st.y+.19*(.5-smoke)+.22*(1.-presence));
+          float drift=smoothstep(.27+.36*secondHalf,1.,st.y+.19*(.5-smoke)+.22*(1.-presence));
           if(fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))<drift) discard;
         }
         #ifdef HULL
@@ -506,6 +519,30 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==41. || k==44.) col=mix(vec3(.77,.431,.091),vec3(1.,.794,.3),.39+.44*v+.29*fibre+stain*.51);
           if(k==41.||k==44.||k==2.) col=mix(col,vec3(1.14,.91,.49)+vec3(.28,.24,.32)*fibre,charge);
           if(k==42.) col=mix(vec3(.817,.701,.549),paper,.24+.64*v+.34*fibre);
+          // Hollow Ronin after the crossing: frost collects on the split
+          // reeds above a broken ink band. Reverse the pale shoulder wash,
+          // keeping paper for the eyes, steel and tips of the trailing silk.
+          if(secondHalf>0.) {
+            vec3 ice=vec3(.46,.86,1.);
+            if(k==35. || k==36.) {
+              float band=length(rest.xz)+.08*stain+.035*fibre;
+              float frost=1.-smoothstep(.72,.79,band)+smoothstep(.91,.97,band);
+              vec3 reed=mix(vec3(.29,.45,.54),vec3(.92,.99,1.),.28+.72*v+.44*fibre);
+              col=mix(ink,reed,frost*(k==35.?1.:.4));
+            }
+            if(k==25. || k==26.) {
+              float tip=smoothstep(.47,.87,st.y+.33*fibre+.13*stain);
+              col=mix(vec3(.023,.04,.094)+vec3(.06,.13,.21)*v,ice,tip*(k==26.?1.:.46));
+            }
+            #ifdef BASE_SKIN
+              // The UAL bind pose lays both hands along the X axis. Lift
+              // the knuckles out of the dark mantle without tinting the arms.
+              col+=smoothstep(.68,.76,abs(rest.x))*vec3(.22,.37,.43)*(.39+.61*v)*(1.-pool);
+            #endif
+            if(k==5.) col=mix(vec3(.08,.36,.54),ice,.28+.72*v);
+            if(k==12.) col=mix(col,ice,.46);
+            if(k==4.) col=vec3(.79,1.,1.);
+          }
           col=mix(col,vec3(.58,.872,1.),.45*veil);
           finishInk(col);
         #endif

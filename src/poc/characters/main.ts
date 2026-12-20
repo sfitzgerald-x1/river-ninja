@@ -699,7 +699,7 @@ function frame(now: number) {
     if (paired || running || (selected && zoom < 0.93)) return;
     const p = stage.project(v.pos);
     const x = selected ? stage.width * 0.5 : p.x,
-      y = stage.height * (selected ? 0.825 : 0.797);
+      y = stage.height * (v.boss === 'hollowRonin' ? 0.86 : selected ? 0.825 : 0.797);
     if (
       !selected &&
       (!p.visible || y > stage.height * 0.85 || Math.abs(Math.sin(orbit)) > 0.78 || zoom < 0.9 || p.y > y - 28)
@@ -709,7 +709,9 @@ function frame(now: number) {
     c.font = `${stage.width < 740 ? 16 : 24}px Georgia`;
     c.fillText(
       exhibit
-        ? titles[role]
+        ? v.secondHalf && (v.presence ?? 1) === 1 && v.anim !== 'portal'
+          ? 'The Hollow Ronin · Second half'
+          : titles[role]
         : study === 'heavy'
           ? 'Gate Samurai'
           : v.snowAssassin
