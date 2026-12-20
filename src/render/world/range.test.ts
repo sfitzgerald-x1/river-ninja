@@ -39,13 +39,33 @@ it('repicks at four metres or a tile boundary, including negative coordinates an
   }
 });
 
+it('keeps close cover through 42 m, well past the old edge in the far pass, and culls after 128 m',()=>{
+  const level=makeTestLevel();
+  level.zones=[];level.solids=[];level.paths=[];
+  level.decor=[{kind:'grass',tag:'sasa',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:0},seed:1}];
+  const grove=new Grove(level), eye=new T.Vector3();
+  for(const [d,near,far] of [[42,1,0],[43,0,1],[65,0,1],[110,0,1],[128,0,1],[129,0,0]]) {
+    grove.update(eye.setX(d));
+    expect(grove.meshes.map(m=>m.count)).toEqual([near,far]);
+  }
+  const material=grove.meshes[1].material as T.MeshLambertMaterial;
+  const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}};
+  material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
+  expect(shader.uniforms.groveFar.value).toBe(128);
+  expect(shader.uniforms.coverPressure).toBeDefined();
+  expect(shader.vertexShader).toContain('smoothstep(0.85*radius,radius,d)');
+  expect(material.transparent).toBe(false);
+  for(const m of grove.meshes) {m.geometry.dispose();m.dispose();}
+  material.dispose();
+});
+
 it('retains a far ridge of scenery-only pines across the Journey handoff',()=>{
   const level=makeTestLevel();
   level.zones=[];level.solids=[];
   level.chunks=[{id:'ridge',leg:2,bounds:box3(-300,0,-30,300,42,30)}];
-  level.decor=[{kind:'pine',id:1,yaw:0,scale:1,pos:{x:-200,y:0,z:0},seed:3,leg:2}];
+  level.decor=[{kind:'pine',id:1,yaw:0,scale:1,pos:{x:-285,y:0,z:0},seed:3,leg:2}];
   const grove=new Grove(level);
-  for(const [x,expected] of [[-11,[0,1,0]],[1,[0,0,1]],[-50,[0,1,0]]] as const) {
+  for(const [x,expected] of [[-50,[0,1,0]],[-20,[0,1,1]],[1,[0,0,1]],[-50,[0,1,0]]] as const) {
     grove.update(new T.Vector3(x,0,0));
     expect(grove.meshes.map(m=>m.count)).toEqual(expected);
   }
@@ -61,6 +81,7 @@ it('restores distant crowns in survey mode without losing frustum or ground-rang
   const grove=new Grove(level),cam=new T.PerspectiveCamera(50,16/9,.1,4000);
   const counts=()=>{
     grove.update(cam);
+    expect(grove.fade.survey.value).toBe(cam.position.y>100 || !!cam.userData.overview);
     return grove.meshes.filter(m=>m.name.endsWith('-horizon')).map(m=>m.count);
   };
   cam.position.set(0,420,-520);cam.lookAt(0,30,0);
@@ -73,19 +94,19 @@ it('restores distant crowns in survey mode without losing frustum or ground-rang
   expect(counts()).toEqual([0,0]);
 });
 
-it('keeps one cedar crown at 190 m, shares draws across tiles, and clears stale rows on a teleport',()=>{
+it('overlaps cedar detail and silhouette only across the fade band, shares draws across tiles, and clears stale rows on a teleport',()=>{
   const level=makeTestLevel();
   level.zones=[];level.solids=[];level.decor=[];
   level.chunks=[{id:'road',leg:2,bounds:box3(-500,0,-30,1300,42,30)}];
-  for(const [i,x] of [-191,-190,-2,19,72,210,1200].entries()) {
+  for(const [i,x] of [-286,-285,-2,19,72,310,1200].entries()) {
     level.decor.push({kind:'pine',tag:'cedar',id:i,yaw:0,scale:1,pos:{x,y:0,z:0},seed:i,leg:2});
     level.solids.push({id:i,tag:'trunk',material:'wood',box:box3(x-.3,-.2,-.3,x+.3,6,.3),leg:2});
   }
   const grove=new Grove(level),eye=new T.Vector3();
   const counts=()=>grove.meshes.map(m=>m.count);
   grove.update(eye);
-  expect(counts()).toEqual([2,2,2]);
+  expect(counts()).toEqual([2,2,3]);
   grove.update(eye.setX(1200));expect(counts()).toEqual([1,0,0]);
-  grove.update(eye.setX(0));expect(counts()).toEqual([2,2,2]);
+  grove.update(eye.setX(0));expect(counts()).toEqual([2,2,3]);
   expect(grove.meshes[2].geometry.index!.count/3).toBeLessThanOrEqual(24);
 });
