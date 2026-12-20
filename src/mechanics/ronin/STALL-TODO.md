@@ -49,3 +49,14 @@ it unchanged.
 - The spent rule must not fire while a slide on the other side or a reachable bearing remains.
 - Perch rows on every standable top inside his ring (sitter and thrower): wins 0, resets 0, first answer well inside 20 s.
 - The six journey hashes (decent / skilled seeds 1–3) unchanged against the launch code where no walk is blocked.
+
+## 6. He waits on his phantoms' teleport lock (launch row on b0c87bf1, average seed 2 — NOT fixed for launch)
+
+- **What a player sees:** he stands and looks at you for about 5.5 s (18.3–23.8 s into the fight) with no cooldown running.
+- **Trace:** he idles 3.3 m from the player (below the iai's minimum range, so no dash) with a viable portal; phantom 129
+  holds the squad's teleport lock (vanish → gone → leap → recover), then phantom 130 takes it straight after. His
+  priority claim (`RONIN_AI.priorityMax` 0.5 s) expires before the holder's sequence ends (≈ 1.5 s), he backs off for
+  `priorityBackoff` 1.0 s, and in that window the next phantom claims the lock. Two phantoms in turn starve him.
+- **The likely fix:** hold the priority claim until the current holder releases the lock (count `priorityMax` from the
+  release, not from the claim), or make a phantom never start a new sequence within `priorityBackoff` of his claim
+  expiring. Either changes every fight with phantoms in it: a full 120 + 40 re-run and the reviewer, so not tonight.
