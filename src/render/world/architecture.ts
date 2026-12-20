@@ -486,7 +486,10 @@ export abstract class Architecture {
       const rise=crown ? 1.35 : last ? .97 : .78;
       this.panel(castleBays(w,step-rise,d,crown),base);
       const start=this.indices.length;
-      this.panel(walkableEave(w,d,rise,last ? .275 : .19,crown),base+step-rise);
+      // The deep rear crown meets the cliff at its northwest corner. A
+      // full drip edge puts the player's heel on rock above the tiles.
+      const reach=crown && d>1 ? .175 : last ? .275 : .19;
+      this.panel(walkableEave(w,d,rise,reach,crown),base+step-rise);
       this.recordRoof(start);
       if(!last) continue;
       for(const side of [-1,1]) for(const face of [-1,1]) {

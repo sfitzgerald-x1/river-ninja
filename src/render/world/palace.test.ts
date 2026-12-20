@@ -83,6 +83,7 @@ describe('Journey palace and sealed shrine',()=>{
       expect(rings).toHaveLength(tiers);
       for(const r of rings) {
         expect(r.drops).toBeGreaterThan(50);
+        if(tag==='palace-crown' && box.min.z>250) expect(r.reach).toBeLessThan(.18);
         expect(r.misses,`${s.tag} #${s.id} at ${r.lowest}`).toBe(0);
         // Even tiers above the movement ceiling currently need no exemption.
         expect(r.landed).toBe(r.drops);
