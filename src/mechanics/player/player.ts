@@ -1121,12 +1121,16 @@ export class Player implements PlayerActor {
         }
       }
     }
-    // (4) nothing in sight: the checkpoint / the spawn pose ITSELF — where the game already puts him on a respawn (the
-    // captain, 016d446a), rather than any ring point behind a wall; the seal and the rise rules still hold
+    // (4) THE LAST RESORT (the Lead, d22fb395): the last-reached checkpoint's own pose, then the spawn's — where a death or a
+    // hazard return would put him anyway: ground he already earned, so NO height cap and NO sight rule (those exist so the
+    // fallbacks above never GAIN him anything). Valid when the pose itself is free and standable, ≥ 1.0 m away, and the
+    // seal rules allow it: sealed in, only his box (so in a boss fight this is never a checkpoint outside — the box's own
+    // centre ring above is the fight's resort); outside every sealed box, never inside one. Only if this fails does he
+    // stay with no event.
     for (const b0 of [this.respawnPoint, sp]) {
       if (!inBox(b0)) continue;
       const pose = m.placedSafe({ x: b0.x, y: ph.groundHeight(b0.x, b0.z, b0.y + 1.5).y, z: b0.z }, ph);
-      if (ok(pose, at.y + UNSTUCK_FALLBACK_RISE)) return pose;
+      if (pose && pose.y > floor && far(pose) && inBox(pose)) return pose;
     }
     return null; // nothing at least UNSTUCK_RETURN_MIN away validates: do not fire (tried again after another window)
   }
