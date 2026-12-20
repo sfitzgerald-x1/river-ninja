@@ -8851,6 +8851,10 @@ export const VALLEY_HEAD = {
   /** The barbican's west side yard (the journey coder's): floor, ≤ 67 — its ground already at the floor (62 … 67) untouched, so the rocks there stay (the curtain's top 80 out of every standable reach). */
   yard: { x0: -38, x1: 12, z0: 682, z1: 716, y: 67 },
   terrace: { x0: -58, x1: -26, z0: 770, z1: 830, y: 72.5 },
+  /** The pocket north of the terrace, between the west head and the Shogun court's west wall (carried north to z 866.5 by
+   *  the world coder, top 81.0): filled level with the terrace (raise only) — one surface from the terrace to the wall's foot,
+   *  no dead-end hollow (the lead 166f849a). */
+  pocket: { x0: -30, x1: -24, z0: 830, z1: 864, y: 72.5 },
 } as const;
 /** The far ground beyond the level (render only, `Level.farTerrain`): 4 m cells. NORTH (z 890 … 1,050): the ridge at
  *  z 960 … 1,000 standing 150 … 190 m with peaks to ≈ 210, falling to 120 … 140 at its far edge. The SIDES (x ±150 …
@@ -9208,6 +9212,8 @@ export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
       // (and within 10.5 m of the west curtain's north end (−40, 720), east of the rim: held at the yard's floor — the movement
       // coder's standable slope cells at 71.9 … 74.3 along z 718)
       if (x > V.rims.west && Math.hypot(x - V.rims.west, z - V.rims.z1) <= 10.5) y = Math.min(y, V.yard.y);
+      // the pocket, filled level with the terrace (raise only: the west head's rock and the court's pad stay)
+      if (x >= V.pocket.x0 && x <= V.pocket.x1 && z >= V.pocket.z0 && z <= V.pocket.z1) y = Math.max(y, V.pocket.y);
       // the west terrace
       if (x >= V.terrace.x0 && x <= V.terrace.x1 && z >= V.terrace.z0 && z <= V.terrace.z1) y = V.terrace.y;
       // the west head
@@ -9327,10 +9333,11 @@ export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
   if (cleared.structures.length) decorRemoved.structuresOnEditedCells = cleared.structures.length;
   info.farTerrain = farFields(t);
   // (the new ROCK — raised vertices, not the yard's floor nor the terrace: the court-side targets nobody may reach)
+  const heightsNow = (x: number, z: number) => H[Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs)];
   const inYT = (i: number) => {
     const x = t.originX + (i % t.cols) * cs;
     const z = t.originZ + Math.floor(i / t.cols) * cs;
-    return (x >= V.yard.x0 - cs && x <= V.yard.x1 + cs && z >= V.yard.z0 - cs && z <= V.yard.z1 + cs) || (x >= V.terrace.x0 - cs && x <= V.terrace.x1 + cs && z >= V.terrace.z0 - cs && z <= V.terrace.z1 + cs);
+    return (x >= V.yard.x0 - cs && x <= V.yard.x1 + cs && z >= V.yard.z0 - cs && z <= V.yard.z1 + cs) || (x >= V.terrace.x0 - cs && x <= V.terrace.x1 + cs && z >= V.terrace.z0 - cs && z <= V.terrace.z1 + cs) || (x >= V.pocket.x0 && x <= V.pocket.x1 + cs && z >= V.pocket.z0 && z <= V.pocket.z1 && heightsNow(x, z) <= V.pocket.y + 0.01);
   };
   VALLEY_HEAD_EDITED.set(t.heights, new Set([...raised.keys()].filter((i) => raised[i] && !inYT(i))));
   info.valleyHead = {
@@ -9521,7 +9528,7 @@ export function courtSideReach(level: Level, layout: AscentLayout, opts: { extra
       if (vhRock?.has(Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs))) continue;
       // (and the west terrace beside the court, variant B — the journey coder's middle ward at 72.5, its retaining edge on the
       // court's west wall: the WALL is the barrier there (top 81.1), and `valleyHead.test` holds the terrace out of its reach)
-      if (vhRock && x >= VALLEY_HEAD.terrace.x0 && x <= VALLEY_HEAD.terrace.x1 + cs && z >= VALLEY_HEAD.terrace.z0 && z <= VALLEY_HEAD.terrace.z1) continue;
+      if (vhRock && ((x >= VALLEY_HEAD.terrace.x0 && x <= VALLEY_HEAD.terrace.x1 + cs && z >= VALLEY_HEAD.terrace.z0 && z <= VALLEY_HEAD.terrace.z1) || (x >= VALLEY_HEAD.pocket.x0 && x <= VALLEY_HEAD.pocket.x1 + cs && z >= VALLEY_HEAD.pocket.z0 && z <= VALLEY_HEAD.pocket.z1))) continue;
       if (TEMPLE_SUMMIT_ON.on && inTempleSummit(x, z)) {
         if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG) C.push([x, h, z]);
         continue;
