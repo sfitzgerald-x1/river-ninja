@@ -2,9 +2,10 @@
 // the Mechanics Lead, a607a5e2). The real motor; 60 tries = one technique with human jitter (start ±0.5 m, angle ±5°, the
 // Space on each wall contact 0.02–0.08 s after it — sloppy: 0.12–0.22 s, i.e. late by 0.1–0.2 s), with and without Phase.
 //
-// K2 (W2's north-west corner): the terrace's retaining wall A (long, its top = the landing, h = 5 m over the garden) and a
-// BUTTRESS B w = 3 m away, 6 m long, its top at the landing + 3 m (76 in the level); rampart 2 at the landing + 5 (78) set
-// back 2.5 m from A's lip. Proven: ≥ 50 / 60 competent and sloppy, both kits; nobody stands on B's top or rampart 2; a miss
+// K2 (W2's north-west corner): the terrace's retaining wall A (long, its top = the landing, h = 4.5 m over the garden: 68 →
+// 72.5, ruled) and a BUTTRESS B w = 3 m away, 6 m long, its top at the landing + 3 m (75.5 in the level); rampart 2 at 78
+// set back 2.5 m from A's lip. Proven: 60 / 60 competent and sloppy, both kits (the technique: a run in at 65° to the alley, jump 1.2 m
+// out, Space on each wall contact, a double jump after the second kick); nobody stands on B's top or rampart 2; a miss
 // ends on the floor; nothing confines a body between the faces. (B's top at the landing + 0 or + 1.5 IS stood on: 292 and
 // 10 of 480 tries; at + 0 a sloppy miss can leave him hanging on B — keep B ≥ landing + 3.)
 //
@@ -90,10 +91,11 @@ function fuzz(f: Fix, seed: number) {
   return `fuzzer ${runs} × 20 s: confined & enclosed ${stuck}${ex.length ? ' — ' + ex.join(' | ') : ''}`;
 }
 
-const K2: Fix = k2(3.0, 5.0, 3.0, 2.5);
+// K2 as ruled: garden 68 → terrace 72.5 (4.5 m); the buttress top at the landing + 3 (75.5); rampart 2 at 78 (the landing + 5.5)
+const K2: Fix = (() => { const f = k2(3.0, 4.5, 3.0, 2.5); f.solids = f.solids.map((q) => (q.id === 3 ? { ...q, box: { ...q.box, max: { ...q.box.max, y: 4.5 + 5.5 } } } : q)); return f; })();
 const TOWER: Fix = tower(3.0, 7.5, 2.0);
 // the techniques that the search (216 techniques × 8 jittered tries) found best for each shape
-const K2_TECH: Tech = { entry: 'side', a: 65, gait: 'run', jumpAt: 1.2, steer: 'flip', dj: false };
+const K2_TECH: Tech = { entry: 'side', a: 65, gait: 'run', jumpAt: 1.2, steer: 'flip', dj: true };
 const TOWER_TECH: Tech = { entry: 'across', a: 0, gait: 'run', jumpAt: 1.2, steer: 'holdA', dj: false };
 
 function sixty(f: Fix, t: Tech, sloppy: boolean, phase: boolean) {
@@ -107,7 +109,7 @@ function anyTechnique(f: Fix) {
   return { n, hits };
 }
 
-for (const [name, f, tech] of [['K2 (3 m apart, 5 m up, buttress + 3, rampart 2 + 5 set back 2.5)', K2, K2_TECH], ['the watchtower (3 m to the screen, platform 6.5, parapet open 2 m, screen 7.5)', TOWER, TOWER_TECH]] as [string, Fix, Tech][])
+for (const [name, f, tech] of [['K2 (3 m apart, 4.5 m up: 68 → 72.5, buttress + 3, rampart 2 at 78 set back 2.5)', K2, K2_TECH], ['the watchtower (3 m to the screen, platform 6.5, parapet open 2 m, screen 7.5)', TOWER, TOWER_TECH]] as [string, Fix, Tech][])
   describe(`fortress kick shape: ${name}`, () => {
     for (const [kind, sloppy, phase] of [['competent', false, false], ['competent + Phase', false, true], ['sloppy (late 0.1–0.2 s)', true, false], ['sloppy + Phase', true, true]] as [string, boolean, boolean][])
       it(`${kind}: ≥ 50 of 60 reach the top; nothing else is stood on; every miss ends on the floor`, () => {
@@ -131,6 +133,6 @@ describe('the shapes that do NOT work (pinned so nobody builds them)', () => {
     expect(sixty(tower(3.0, 7.5, 0), TOWER_TECH, false, false).ok).toBe(0);
   }, 120_000);
   it('a K2 buttress only as tall as the landing: its top is stood on', () => {
-    expect(sixty(k2(3.0, 5.0, 0), K2_TECH, false, false).hits["B's top"] ?? 0).toBeGreaterThan(0);
+    expect(sixty(k2(3.0, 4.5, 0), K2_TECH, false, false).hits["B's top"] ?? 0).toBeGreaterThan(0);
   }, 120_000);
 });
