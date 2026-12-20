@@ -668,7 +668,9 @@ export class EmpressActor implements BossActor {
    * Light one of her patches (tracked: hers to quench). E7: a patch never reaches past a solid — its radius shrinks to the
    * nearest solid round its centre (16 directions, knee to chest height), so no burning ground lies behind a wall.
    */
-  private ignite(ctx: SimContext, pos: Vec3, radius: number): number | null {
+  /** (a meter: which of her patterns lit each patch — tests / bench) */
+  readonly patchSrc = new Map<number, string>();
+  private ignite(ctx: SimContext, pos: Vec3, radius: number, src = 'patch'): number | null {
     if (this.silenced) return null;
     let r = radius;
     for (let k = 0; k < 16 && r > 0.3; k++) {
@@ -682,7 +684,10 @@ export class EmpressActor implements BossActor {
       }
     }
     const id = this.fire!.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos, radius: r, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: this.admitBurn, grace: EMPRESS_AI.patchGrace, hurtHeight: EMPRESS_AI.hurtHeight });
-    if (id !== null) this.myPatches.add(id);
+    if (id !== null) {
+      this.myPatches.add(id);
+      this.patchSrc.set(id, src);
+    }
     return id;
   }
 
@@ -3089,7 +3094,7 @@ export class EmpressActor implements BossActor {
       this.stats.refusedIgnitions++;
       return;
     }
-    this.ignite(ctx, disc[0].pos, disc[0].r);
+    this.ignite(ctx, disc[0].pos, disc[0].r, 'fan');
   }
 
   ringRadius(e: RingEffect, now: number): number {
@@ -3153,7 +3158,7 @@ export class EmpressActor implements BossActor {
         drop(e);
         const disc = this.placeable(ctx, [{ pos: { ...e.centre }, r: EMPRESS_AI.ringCentrePatch }]);
         const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
-        if (disc.length && (!P || this.admitFire(ctx, disc, P, false))) this.ignite(ctx, disc[0].pos, disc[0].r);
+        if (disc.length && (!P || this.admitFire(ctx, disc, P, false))) this.ignite(ctx, disc[0].pos, disc[0].r, 'ring');
         else this.stats.refusedIgnitions++;
       }
     }
@@ -3240,7 +3245,7 @@ export class EmpressActor implements BossActor {
       deliverHit(ctx, a, makeHit({ id: this.id, pos: feet }, a, { kind: 'enemyFire', damage: EMPRESS.line.damage, knockback: 2, from: { x: feet.x + 0.01, y: feet.y, z: feet.z } }));
       if (this.silenced) return;
     }
-    for (const d of discs) this.ignite(ctx, d.pos, d.r);
+    for (const d of discs) this.ignite(ctx, d.pos, d.r, 'line');
   }
 
   // ---------------------------------------------------------------- melee: the two-cut

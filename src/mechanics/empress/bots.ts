@@ -31,7 +31,7 @@ import { Health } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, COMBAT, EMPRESS, HEAVY, MOVE } from '../shared/tuning';
-import { EMPRESS_AI, type EmpressActor, type LineEffect, type RingEffect } from './empress';
+import type { EmpressActor, LineEffect, RingEffect } from './empress';
 import { court, type Court } from './testkit';
 
 const DT = FIXED_DT;
@@ -63,7 +63,9 @@ export interface FightResult {
   pipsBy: Record<string, number>;
   /** EMPRESS-FAIR R3: her punish windows offered / attempted (the bot ran for it) / those with a sword hit landed; sword hits
    *  in windows; offered within 12 m; pips lost while committed to a window, and in the 2 s after a window hit, by source. */
-  win: { offered: number; near: number; attempted: number; landed: number; hits: number; pipsIn: Record<string, number>; pipsAfter: Record<string, number> };
+  /** EMPRESS-FAIR: low-fire crossings attempted / jumped (a held jump at its edge) / ticked during the crossing */
+  fireX: { attempted: number; jumped: number; ticked: number };
+  win: { offered: number; near: number; attempted: number; landed: number; hits: number; pipsIn: Record<string, number>; pipsAfter: Record<string, number>; why: Record<string, number> };
   empressHp: number;
   heaviesKilled: number;
   casts: number;
@@ -110,6 +112,9 @@ export interface FightOptions {
    *  hesitates 30 % of the time (no run); it swings and leaves when her two-cut may answer (half the window). The skilled
    *  bot: every window it can reach (≤ 14.5 m), out before the two-cut. false = the old bot (the window ignored). */
   useWindow?: boolean;
+  /** EMPRESS-FAIR low fire: the bot jumps her ground fire when it must cross it (a held jump; the average bot mistimes 1 in
+   *  5) and jumps out of a patch lit under it; default on. false = the old bot (it stops at fire's edge). */
+  jumpFire?: boolean;
   /** THE REAL ARENA: a game level (e.g. `buildAscent(seed)` with its spawns cut to her fort's group). Her court, the
    *  player's start (inside its gate) and the rectangle the bot keeps to come from its fort record; the game's gate
    *  controller runs. Absent = the bench court (`empressCourt`). */
@@ -390,19 +395,32 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
             if (burningAt(q)) lit = true;
           }
           const reach = kind === 'skilled' ? 14.5 : 12;
-          const go = !lit && dist0 <= reach && (kind === 'skilled' || rng.next() >= 0.3);
+          // (with the jump rule his own path through her low fire is no bar: he jumps it on the way in)
+          const fireBars = lit && !(o.jumpFire ?? true);
+          const go = !fireBars && dist0 <= reach && (kind === 'skilled' || rng.next() >= 0.3);
+          if (!go) why(dist0 > reach ? 'skip: too far' : fireBars ? 'skip: fire between' : 'skip: hesitated');
+          if (go && lit) why('fire between: jumps it');
+          winReached = false;
+          winGuarded = false;
+          winWaited = false;
           const from = Ew.windowFrom ?? now;
           const W = (Ew.windowUntil ?? now) - from;
-          // he swings until her two-cut may answer (half the window), the skilled bot a little before
-          herOpening = { end: from + W * EMPRESS_AI.punish.cutAfter - (kind === 'skilled' ? 0.1 : 0), commit: go, go: now + Math.max(DT, anticipate()), kind: 'window' };
+          // he swings through the window (her two-cut answers only a player in reach who is NOT attacking, after half of
+          // it: a bot that keeps swinging is not answered); the skilled bot is out a little before it closes
+          herOpening = { end: from + W - (kind === 'skilled' ? 0.15 : 0), commit: go, go: now + Math.max(DT, anticipate()), kind: 'window' };
           winCommitted = go;
           winLandedThis = false;
           if (go) win.attempted++;
         }
       }
       if (!openNow && winWas && herOpening?.kind === 'window') {
+        if (winCommitted && !winLandedThis) why(winReached ? (winGuarded ? 'no hit: a guard by her' : 'no hit: in reach, no hit') : winGuarded ? 'no hit: a guard by her' : winWaited ? 'no hit: waited at her fire' : 'no hit: did not arrive');
         herOpening = null;
         winCommitted = false;
+      }
+      if (winCommitted && herOpening?.kind === 'window') {
+        if (distXZ(p.pos, E.pos) <= 2.2) winReached = true;
+        if (heavies.some((h) => h.alive() && distXZ(h.pos, E.pos) < 4.5 && h.view().anim !== 'recover' && h.view().anim !== 'stagger')) winGuarded = true;
       }
       if (herOpening?.kind === 'window' && now >= herOpening.end) winCommitted = false;
       winWas = openNow;
@@ -478,8 +496,15 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   let gained = 0;
   let lastHpSeen = p.hp();
   w.sim.events.on('heal' as never, (e: { amount: number }) => void (healEv += e.amount));
+  let crossing: { t: number; jump: boolean; ticked: boolean } | null = null;
+  let jumpHeld = false;
+  const fireX = { attempted: 0, jumped: 0, ticked: 0 };
   let killedBy = '';
-  const win = { offered: 0, near: 0, attempted: 0, landed: 0, hits: 0, pipsIn: {} as Record<string, number>, pipsAfter: {} as Record<string, number> };
+  const win = { offered: 0, near: 0, attempted: 0, landed: 0, hits: 0, pipsIn: {} as Record<string, number>, pipsAfter: {} as Record<string, number>, why: {} as Record<string, number> };
+  const why = (k: string) => (win.why[k] = (win.why[k] ?? 0) + 1);
+  let winReached = false;
+  let winGuarded = false;
+  let winWaited = false;
   let winWas = false;
   let winCommitted = false;
   let winLandedThis = false;
@@ -506,6 +531,10 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       by = `empress/${src}`;
     }
     pipsBy[by] = (pipsBy[by] ?? 0) + e.damage;
+    if (crossing && !crossing.ticked && by === 'empress/burn') {
+      crossing.ticked = true;
+      fireX.ticked++;
+    }
     if (winCommitted && herOpening?.kind === 'window') win.pipsIn[by] = (win.pipsIn[by] ?? 0) + e.damage;
     if (w.sim.time - lastWinHitAt <= 2) win.pipsAfter[by] = (win.pipsAfter[by] ?? 0) + e.damage;
     if (e.killed) killedBy = by;
@@ -814,7 +843,10 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       if (dE > 1.9) {
         // (2b) never INTO a drawn hit area that has not resolved: wait at its edge
         const step = { x: p.pos.x + ((E.pos.x - p.pos.x) / dE) * 1.2, y: floorY, z: p.pos.z + ((E.pos.z - p.pos.z) / dE) * 1.2 };
-        if (drawnArea(step)) return at(E.pos, []);
+        if (drawnArea(step)) {
+          if (herOpening?.kind === 'window') winWaited = true;
+          return at(E.pos, []);
+        }
         return at(E.pos, ['forward', 'sprint']);
       }
       if (!open) return at(E.pos, []);
@@ -929,7 +961,42 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       if (fireHold && !i.released.ability2) i.down.ability2 = true;
     }
     lastWhy = Object.keys(i.down).filter((k) => i.down[k as Action]).join('+') + '|' + Object.keys(i.pressed).filter((k) => i.pressed[k as Action]).join('+');
-    if (kind === 'spam' || i.pressed.dodge || p.motor.mode === 'dodge' || burningAt(p.pos)) return i;
+    if (kind === 'spam' || i.pressed.dodge || p.motor.mode === 'dodge') return i;
+    const grounded = p.motor.grounded;
+    const inFire = burningAt(p.pos);
+    // EMPRESS-FAIR LOW FIRE (the user: "you can jump over any orange colour on the ground"): her ground fire is jumpable
+    if (o.jumpFire ?? true) {
+      // a crossing ends once he is out of it, on the ground, nothing burning ahead
+      if (crossing && grounded && !inFire && w.sim.time - crossing.t > 0.3) crossing = null;
+      if (jumpHeld && !grounded) i.down.jump = true; // a held jump (clears 0.6 m)
+      if (grounded) jumpHeld = false;
+      // (2) burning ground under him (lit under him, or after a mistimed crossing): out by the shortest way, jumping
+      if (inFire) {
+        if (grounded && sees('burn')) {
+          i.pressed.jump = true;
+          i.down.jump = true;
+          jumpHeld = true;
+        }
+        return i;
+      }
+      const d0 = moveDirWorld(i);
+      if (!d0.x && !d0.z) return i;
+      const ahead0 = { x: p.pos.x + d0.x * 0.9, y: p.pos.y, z: p.pos.z + d0.z * 0.9 };
+      if (!burningAt(ahead0) || !grounded) return i;
+      // (1) crossing low fire: a held jump at its edge, with his usual miss rate (the average bot mistimes 1 in 5: he walks in)
+      if (!crossing) {
+        crossing = { t: w.sim.time, jump: kind === 'skilled' || rng.next() >= 0.2, ticked: false };
+        fireX.attempted++;
+        if (crossing.jump) fireX.jumped++;
+      }
+      if (crossing.jump) {
+        i.pressed.jump = true;
+        i.down.jump = true;
+        jumpHeld = true;
+      }
+      return i;
+    }
+    if (inFire) return i;
     const d = moveDirWorld(i);
     if (!d.x && !d.z) return i;
     const ahead = { x: p.pos.x + d.x * 0.9, y: p.pos.y, z: p.pos.z + d.z * 0.9 };
@@ -1016,6 +1083,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     pipsLost: pips,
     pipsBy,
     win,
+    fireX,
     empressHp: E.hp(),
     heaviesKilled: heavies.filter((h) => !h.alive()).length,
     casts: E.stats.casts.fan + E.stats.casts.line + E.stats.casts.ring,
