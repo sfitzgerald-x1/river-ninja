@@ -22,12 +22,13 @@ export const LEG2 = {
   groupBase: 200,
   hamlet: { yard: { x0: 8, z0: 88, x1: 48, z1: 116 }, y: 23.5 },
   /** The lead's approved spots (both within 2.5 m of the road's edge). */
-  // (the Spur shrine — a NAMED MOVE with her front gate centred: (−22, 189.5) → (−24.5, 188.5), facing the way on up the
-  // axis. The river torii now stands on the gate's axis at (−20, 192), its west post 2.25 m from the old spot, under the
-  // resume rule's 3 m of open ground. The nearest spot passing every resume rule, ≤ 2.5 m off the road's edge and within the
-  // shrine's 4 m reach of the road's centre (so a walker arms it), seen from the spur stair's top and ≥ 25 m from her gate;
-  // the approach's west side is 21–24 m from the gate)
-  shrines: { hamlet: { name: 'Hamlet shrine', x: 11.5, z: 80.5, toward: [18, 86] as XZ }, spur: { name: 'Spur shrine', x: -24.5, z: 188.5, toward: [-20, 199] as XZ } },
+  // (the Spur shrine — a NAMED MOVE with her front gate centred: (−22, 189.5) → (−26, 190), facing the way on up the axis.
+  // The river torii stands on the gate's axis at (−20, 192); the approach now jogs onto the axis by z 191 to pass centred
+  // between its posts, and runs east at z 187.5 where the shrine's first new spot (−24.5, 188.5) stood. (−26, 190): the
+  // nearest spot passing every resume rule (open ground ≥ 3 m from any solid: 3.84 m), 0.5–2.5 m off the road's edge
+  // (0.70) and within the shrine's 4 m reach of its centre (2.50: a walker arms it), seen from the spur stair's top, ≥ 25 m
+  // from her gate (26.7), on the approach's west side, inside the jog's second turn)
+  shrines: { hamlet: { name: 'Hamlet shrine', x: 11.5, z: 80.5, toward: [18, 86] as XZ }, spur: { name: 'Spur shrine', x: -26, z: 190, toward: [-20, 199] as XZ } },
   /** The spur as one axis-aligned leg (the terrain coder's next leg 2 commit) — used until the layout's spur is one. */
   spur: { x: -30.5, z0: 175, z1: 184, y0: 24.4, y1: 29.5, width: 3.6 },
   ford: { from: [-18, 31] as XZ, to: [-10, 50] as XZ, upstream: 3 },
@@ -39,9 +40,10 @@ export const LEG2 = {
   /** her FRONT GATE, centred (the user: "front gate centred"; the world coder's `rn/world-empress-front`): the opening x −22 …
    *  −18 on the journey (u 15 … 19 of her pad, x0 −37; today's layout keeps u 5 … 9). */
   court: { gateX: [15, 19] as XZ, keepOut: 1.9 },
-  /** her approach on the gate's axis: x = the gate's centre; the lead-in ends on the axis at `axisFrom` (south of the river's
-   *  wet stretch, so the court bridge stands on the axis); the drawn approach is `approachWidth` wide */
-  approach: { axisFrom: 197.5, approachWidth: 2.6 },
+  /** her approach on the gate's axis: x = the gate's centre; the lead-in ends on the axis at `axisFrom` — south of the
+   *  river torii (z 192: the path passes centred between its posts — World Art's finding, the captain's ask) and of the
+   *  river's wet stretch (the court bridge stands on the axis); the drawn approach is `approachWidth` wide */
+  approach: { axisFrom: 191, approachWidth: 2.6 },
   /** The ambush's fairness (the lead): every hide ≥ 6 m from every point of the trigger, the trigger ≥ 6 m from water. */
   ambushClear: 6,
 } as const;
@@ -401,9 +403,9 @@ export function fightGround(P: Parts, key: string, [x, z]: XZ, ambush = false, s
 
 export type { Door };
 
-/** HER APPROACH ON THE FRONT GATE's AXIS (x = the centre of `LEG2.court.gateX` on her pad, x0 −37: −20): `spur-top` is an
- *  S of two equal circular arcs from the spur stair's top — leaving along the stair's heading (+z), meeting the axis along
- *  +z — ending on the axis at `axisFrom`; `court-approach` runs straight up the axis to its own last point's z (her gate's line; the A2 floor's first
+/** HER APPROACH ON THE FRONT GATE's AXIS (x = the centre of `LEG2.court.gateX` on her pad, x0 −37: −20): `spur-top` is a
+ *  jog from the spur stair's top — a quarter turn right, a straight, a quarter turn left — ending on the axis at `axisFrom`,
+ *  south of the river torii; `court-approach` runs straight up the axis to its own last point's z (her gate's line; the A2 floor's first
  *  point, which the world coder overrides to the same axis). Heights: the route's own at each z. */
 export function approachCentred(spurTop: Vec3[], approach: Vec3[]): { spurTop: Vec3[]; approach: Vec3[] } | null {
   if (spurTop.length < 2 || approach.length < 2) return null;
@@ -417,28 +419,29 @@ export function approachCentred(spurTop: Vec3[], approach: Vec3[]): { spurTop: V
     }
     return route[route.length - 1].y;
   };
-  // (an S of two equal circular arcs from the spur stair's top (−30.5, 184): it leaves along the stair's own heading (+z),
-  // bends toward the axis and back, and meets the axis along +z at `axisFrom`, south of the river, so the court bridge
-  // stands on the axis. Two equal arcs are the gentlest such S: for a sideways offset d over a length l each arc turns φ =
-  // 2·atan(d / l) at radius R = l / (2 sin φ) — 75.8° at ≈ 7.0 m here. It replaces the old corners at the stair's top and
-  // at (−24, 192).)
+  // (a JOG from the spur stair's top (−30.5, 184) onto the axis by `axisFrom`, a metre short of the river torii at z 192 so
+  // the path runs straight and centred between its posts: a quarter turn right off the stair's heading (+z) onto +x, a
+  // straight, a quarter turn left onto +z on the axis — both of radius R = (axisFrom − 184) / 2, the gentlest such lead-in in
+  // that length (10.5 m sideways in 7 m: no S that leaves along the stair fits; R 3.5 m). It replaces the S that crossed the
+  // torii's line at x −22.5, through its west post.)
   const c0 = spurTop[0];
   const end = { x: ax, z: LEG2.approach.axisFrom };
-  const d = end.x - c0.x;
-  const l = end.z - c0.z;
-  const phi = 2 * Math.atan(Math.abs(d) / l);
-  const R = l / (2 * Math.sin(phi));
-  const sgn = Math.sign(d);
+  const sgn = Math.sign(end.x - c0.x);
+  const R = (end.z - c0.z) / 2;
+  const L = Math.abs(end.x - c0.x) - 2 * R;
+  if (L < 0) return null;
   const curve: Vec3[] = [];
-  const N = 12;
+  const N = 10;
   const at = (x: number, z: number) => curve.push({ x: +x.toFixed(3), y: +yAt(z).toFixed(3), z: +z.toFixed(3) });
+  // the first quarter (centre (c0.x + sgn R, c0.z)): from heading +z to heading sgn·x
   for (let i = 1; i <= N; i++) {
-    const th = (phi * i) / N;
+    const th = ((Math.PI / 2) * i) / N;
     at(c0.x + sgn * R * (1 - Math.cos(th)), c0.z + R * Math.sin(th));
   }
-  for (let i = N - 1; i >= 0; i--) {
-    const th = (phi * i) / N;
-    at(end.x - sgn * R * (1 - Math.cos(th)), end.z - R * Math.sin(th));
+  // the straight, then the second quarter (centre (end.x − sgn R, end.z)): from heading sgn·x to heading +z
+  for (let i = 0; i <= N; i++) {
+    const th = ((Math.PI / 2) * i) / N;
+    at(end.x - sgn * R + sgn * R * Math.sin(th), end.z - R * Math.cos(th));
   }
   const last = approach[approach.length - 1];
   return {
