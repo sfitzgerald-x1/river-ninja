@@ -12,7 +12,7 @@ import { scriptedInput } from '../../core/input';
 import { Rng } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { setupReal } from './testkit';
-import { IdleMeter } from './idlemeter';
+import { IdleMeter, type IdleEvent } from './idlemeter';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
@@ -83,8 +83,12 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   if (!ON) L.spawns.enemies = L.spawns.enemies.map((e: B) => (e.ambush?.pursue ? { ...e, ambush: { at: e.ambush.at, radius: e.ambush.radius } } : e));
   const spawns: EnemySpawn[] = L.spawns.enemies.filter((e: B) => e.class === 'phantom' && e.ambush && groups.includes(e.groupId));
   const rows: string[] = [];
-  let deaths = 0, finished = 0, stuckRuns = 0, maxIdle = 0, idleAt = '';
-  const keepIdle = (m: IdleMeter) => { if (m.max > maxIdle) { maxIdle = m.max; idleAt = m.maxAt; } };
+  let deaths = 0, finished = 0, stuckRuns = 0, maxIdle = 0, idleAt = '', maxLone = 0, loneExcess = -Infinity, loneAt = '';
+  const keepIdle = (m: IdleMeter) => {
+    if (m.maxGroup > maxIdle) { maxIdle = m.maxGroup; idleAt = m.maxGroupAt; }
+    if (m.maxLone > maxLone) maxLone = m.maxLone;
+    if (m.loneExcess > loneExcess) { loneExcess = m.loneExcess; loneAt = m.maxLoneAt; }
+  };
   let awakeTime = 0, strikesAt = 0, hitsLanded = 0;
   const perGroup: { pips: number; len: number; n: number; deaths: number }[] = [];
   const pipsL: number[] = [], times: number[] = [];
@@ -109,8 +113,17 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
     w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) strikesAt++; });
     // (the no-idle measure) his landed hit on a pursuing member is an exchange going on, not an idle group
     const meter = new IdleMeter();
-    const hitTargets: number[] = [];
-    w.sim.events.on('hit', (e: B) => { if (e.attackerId === p.id && phIds.has(e.targetId) && e.damage > 0) hitTargets.push(e.targetId); });
+    // the meter's progress events: an attempt starting (a portal's vanish), an arrival (its appear), a tell, a strike, a hit
+    // landed on him — by any phantom
+    // (the meter keeps only the measured group's)
+    const idleEvents: IdleEvent[] = [];
+    w.sim.events.on('teleport', (e: B) => {
+      if (!phIds.has(e.actorId)) return;
+      idleEvents.push({ kind: e.phase === 'vanish' ? 'start' : 'arrive', actorId: e.actorId }); // (an attempt starting / an arrival)
+    });
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) idleEvents.push({ kind: 'tell', actorId: e.enemyId }); });
+    w.sim.events.on('swipe', (e: B) => { if (phIds.has(e.ownerId)) idleEvents.push({ kind: 'strike', actorId: e.ownerId }); });
+    w.sim.events.on('hit', (e: B) => { if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) idleEvents.push({ kind: 'hit', actorId: e.attackerId }); });
     w.sim.events.on('enemyTelegraph', (e: B) => {
       if (!phIds.has(e.enemyId) || rng.next() < 0.2) return; // (it misses one tell in five)
       rolls.push(w.sim.time + Math.max(0.25 + rng.range(-0.04, 0.04), e.duration - 0.3 + rng.range(-0.05, 0.05)));
@@ -143,13 +156,13 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
         }
         break;
       }
-      // the no-idle measure (pursuit): the IdleMeter (progress, or his hit on a member of the measured group)
+      // the no-idle measure (pursuit): the IdleMeter (forward progress only: the measured group's arrivals, tells, strikes, hits)
       const pur = awake.filter((q) => q.pursuingNow);
       meter.frame(
         t,
-        pur.map((q) => ({ id: q.id, groupId: q.groupId, seq: q.seq, seqT: q.seqT, sees: w.ctx().physics.lineOfSight({ x: q.pos.x, y: q.pos.y + 1.1, z: q.pos.z }, { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z }) })),
+        pur.map((q) => ({ id: q.id, seq: q.seq, seqT: q.seqT, cooldown: Math.max(0, q.untilVanish ?? 0), sees: w.ctx().physics.lineOfSight({ x: q.pos.x, y: q.pos.y + 1.1, z: q.pos.z }, { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z }) })),
         !!p.view?.().grounded,
-        hitTargets.splice(0),
+        idleEvents.splice(0),
         `seed ${seed} t ${t.toFixed(2)}: ${pur.map((q) => `#${q.id} ${q.seq} d ${Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z).toFixed(1)} role ${q.role}`).join(' | ')}`,
       );
       // a foe it can fight: awake, present, within 12 m, reachable (height within 2 m); one out of reach gets shurikens
@@ -246,12 +259,14 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   }
   const s = [...pipsL].sort((x, y) => x - y);
   const med = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor((a.length - 1) / 2)] : NaN);
-  console.log(`FOREST pursuit ${ON ? 'ON' : 'OFF'}${KILLALL ? ' (kills all)' : ''}${env.P_PHP ? ` · pursuer hp ${env.P_PHP}` : ''} · fighter · ${PIPS} pips · line ${line.length} pts (${ids.join(' + ')})\n${rows.join('\n')}\nFOREST TOTAL finished ${finished}/${N} · deaths ${deaths}/${N} · neither ${stuckRuns} · pips median ${N % 2 ? s[(N - 1) / 2] : (s[N / 2 - 1] + s[N / 2]) / 2} mean ${(pipsL.reduce((x, y) => x + y, 0) / N).toFixed(2)} · time to finish median ${med(times).toFixed(1)} s · longest idle (visible, pursuing) ${maxIdle.toFixed(2)} s${idleAt ? ` (${idleAt})` : ''}`);
+  console.log(`FOREST pursuit ${ON ? 'ON' : 'OFF'}${KILLALL ? ' (kills all)' : ''}${env.P_PHP ? ` · pursuer hp ${env.P_PHP}` : ''} · fighter · ${PIPS} pips · line ${line.length} pts (${ids.join(' + ')})\n${rows.join('\n')}\nFOREST TOTAL finished ${finished}/${N} · deaths ${deaths}/${N} · neither ${stuckRuns} · pips median ${N % 2 ? s[(N - 1) / 2] : (s[N / 2 - 1] + s[N / 2]) / 2} mean ${(pipsL.reduce((x, y) => x + y, 0) / N).toFixed(2)} · time to finish median ${med(times).toFixed(1)} s · longest gap between attempts (2+ living) ${maxIdle.toFixed(2)} s${idleAt ? ` (${idleAt})` : ''} · the last living member: longest ${maxLone.toFixed(2)} s, most over its own bound ${Number.isFinite(loneExcess) ? loneExcess.toFixed(2) : '-'} s${loneAt ? ` (${loneAt})` : ''}`);
   // the bot can walk the level: every walk FINISHES or DIES (none stuck, none timed out); with the groups leashed it finishes
   // ≥ 90 % (with the pursuit on, deaths are the measurement, not a bot failure)
   console.log(`FOREST BY GROUP (in the order met) ${perGroup.map((f, i) => `#${i + 1}: pips ${(f.pips / f.n).toFixed(2)} · fight ${(f.len / f.n).toFixed(1)} s · deaths ${f.deaths} (n ${f.n})`).join(' | ')}`);
   console.log(`FOREST PRESSURE while a group is awake: ${(strikesAt / Math.max(awakeTime, 1e-9) * 60).toFixed(1)} strike starts / min · ${(hitsLanded / Math.max(strikesAt, 1)).toFixed(2)} hits landed per strike start · awake ${awakeTime.toFixed(0)} s`);
   expect(stuckRuns).toBe(0);
   if (!ON) expect(finished).toBeGreaterThanOrEqual(Math.ceil(N * 0.9));
-  if (ON) expect(maxIdle).toBeLessThanOrEqual(3.0); // (an awake pursuing group starts something within 3 s of a STANDING player in its sight)
+  // (the Lead's bound, by group size: ≤ 3.0 s between attempts while two or more live; the last ≤ its cooldown + 1.5 s)
+  if (ON) expect(maxIdle).toBeLessThanOrEqual(3.0);
+  if (ON) expect(loneExcess).toBeLessThanOrEqual(0);
 }, 0);
