@@ -3,7 +3,7 @@
 // great tree, the Dragon Empress's lantern court, the thousand gates and the slot ravine, the Hollow Ronin's sunken
 // shrine, the great stair to the temple gate, and the Shogun's hilltop temple. Seeds vary the relief noise and the
 // dressing (forest, understory, bamboo); the path, the arenas and every post are the same on every seed.
-import type { Backdrop, EnemySpawn, Fort, Level, LevelPath, PathSurface, Solid } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG, type Backdrop, type EnemySpawn, type Fort, type Level, type LevelPath, type PathSurface, type Solid } from '../../core/contract';
 import { addShrines, arenaStartOf, chainArc, quietStartProblem, type ArenaStart, chainOf, entryArc, shrineOrder, type ChainPt, type ShrineApproach } from '../shrines';
 import { pathChain } from './closure';
 import { box3, clamp, Rng } from '../../core/math';
@@ -16,6 +16,7 @@ import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
+import { Heightfield } from '../../core/terrain';
 import { vinedBlock } from '../structures';
 import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, FORT_SHRINE_SPOTS, keepArenas, OPEN_FORTS, setClass } from './arenas';
 import { LATE_SOLIDS } from './arenaKit';
@@ -209,6 +210,88 @@ function toriiAlong(b: LevelBuilder): void {
       run += len;
     }
   }
+}
+
+/**
+ * NO POST IN A STEEP BAND BESIDE A STAIR (the user's stuck spot at the pond stair; the lead's ruling, option 2): a torii
+ * post standing on a stair's outer tread metre where the cut beside it rises steeper than the walk limit makes a V with
+ * that face that a sliding body lodges in. Such a post's COLLIDER is removed after it is built (its id left unused,
+ * nothing renumbered); the drawn torii stays — a player passes through a 0.5 m post standing half in the rock.
+ * THE CLEAN FIX IS PARKED (the lead): the terrain coder softens the cut's shoulders to the walk limit beside the treads,
+ * and these posts are solid again. Returns the removed ids.
+ */
+export function stairPostsOutOfSteepBands(b: LevelBuilder): number[] {
+  const gone: number[] = [];
+  const hf = new Heightfield(b.terrain);
+  for (const p of LY.paths.filter((q) => q.stairs)) {
+    const hw = p.width / 2 + 1;
+    const onBand: number[] = [];
+    let anySteep = false;
+    for (let k = 1; k < p.points.length; k++) {
+      const [ax, , az] = p.points[k - 1];
+      const [bx, , bz] = p.points[k];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 1e-6) continue;
+      const ux = (bx - ax) / len, uz = (bz - az) / len, nx = -uz, nz = ux;
+      for (const s of b.solids.filter((q) => q.tag === 'torii-post')) {
+        const cx = (s.box.min.x + s.box.max.x) / 2, cz = (s.box.min.z + s.box.max.z) / 2;
+        const t = (cx - ax) * ux + (cz - az) * uz;
+        const o = (cx - ax) * nx + (cz - az) * nz;
+        if (t < 0 || t > len || Math.abs(o) > hw + 0.3 || Math.abs(o) < hw - 1.2) continue;
+        // the ground just outside the treads' edge beside the post: steeper than the walk limit?
+        const side = Math.sign(o);
+        const steep = [0, 0.25, 0.5, 0.75, 1.0, 1.25].some((d) => hf.slopeDeg(ax + ux * t + nx * side * (hw - 0.5 + d), az + uz * t + nz * side * (hw - 0.5 + d)) > MAX_WALK_SLOPE_DEG);
+        onBand.push(s.id);
+        if (steep) anySteep = true;
+      }
+    }
+    // (a stair with ANY post in a steep band loses every post's collider along it: the lead ruled the pond stair's six —
+    // its top pair stands on walkable ground yet still boxed a body in against the cut)
+    if (anySteep) for (const id of onBand) if (!gone.includes(id)) gone.push(id);
+  }
+  for (let k = b.solids.length - 1; k >= 0; k--) if (gone.includes(b.solids[k].id)) b.solids.splice(k, 1);
+  return gone;
+}
+
+/**
+ * A STAIR's FOOT BESIDE A WALL's END POST (the user's stuck spot, the pond stair): a wall end post standing out past the
+ * treads' edge at a stair's foot, against a cut rising steeper than the walk limit, made a V a sliding body lodged in.
+ * The post and its wall stay (the walls' 1.6 m tops are the terrace archers' 2 × 1.5 m posts: they cannot be trimmed);
+ * a FILLER stands against the post's outer face, 1.84 m out, from the post's foot-side face to 0.94 m past its stair-side
+ * face, its top 2 m over the stair's foot: a body sliding down the cut lands on a level top and walks off (to the open
+ * floor at the foot). Appended LATE (rank 3.5: after every solid on main — the façade's galleries are rank 3 — and before the back gate's east wing, rank 4), nothing renumbered.
+ */
+function stairFootFillers(b: LevelBuilder): number {
+  const hf = new Heightfield(b.terrain);
+  let n = 0;
+  for (const p of LY.paths.filter((q) => q.stairs)) {
+    const [ax, ay, az] = p.points[0];
+    const [bx, , bz] = p.points[1];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 1e-6 || (ax !== bx && az !== bz)) continue;
+    const ux = (bx - ax) / len, uz = (bz - az) / len, nx = -uz, nz = ux;
+    const hw = p.width / 2 + 1; // (the treads' half-width: `stairs`)
+    for (const s of b.solids.filter((q) => q.tag === 'wall-post')) {
+      const c = [[s.box.min.x, s.box.min.z], [s.box.max.x, s.box.max.z]].map(([x, z]) => ({ t: (x - ax) * ux + (z - az) * uz, o: (x - ax) * nx + (z - az) * nz }));
+      const t0 = Math.min(c[0].t, c[1].t), t1 = Math.max(c[0].t, c[1].t), o0 = Math.min(c[0].o, c[1].o), o1 = Math.max(c[0].o, c[1].o);
+      if (t1 < -0.1 || t0 > 0.5) continue; // (at the foot's line)
+      for (const side of [-1, 1]) {
+        const outer = side > 0 ? o1 : -o0; // (the post's outer face's distance from the axis)
+        const inner = side > 0 ? o0 : -o1;
+        if (!(outer > hw + 0.05 && inner < hw)) continue; // (stands out past the treads' edge on this side)
+        const fo0 = outer, fo1 = outer + 1.84, ft0 = t0, ft1 = t1 + 0.94;
+        // only where the ground beyond the post's outer face rises steeper than the walk limit
+        if (![0.25, 0.5, 0.75].some((d) => hf.slopeDeg(ax + ux * (t1 + 0.3) + nx * side * (outer + d), az + uz * (t1 + 0.3) + nz * side * (outer + d)) > MAX_WALK_SLOPE_DEG)) continue;
+        const pts = [[fo0, ft0], [fo1, ft1]].map(([o, t]) => ({ x: ax + ux * t + nx * side * o, z: az + uz * t + nz * side * o }));
+        const r3 = (v: number) => Math.round(v * 1000) / 1000;
+        const r = rectXZ(r3(Math.min(pts[0].x, pts[1].x)), r3(Math.min(pts[0].z, pts[1].z)), r3(Math.max(pts[0].x, pts[1].x)), r3(Math.max(pts[0].z, pts[1].z)));
+        const top = r3(ay + 2);
+        LATE_SOLIDS.push({ box: box3(r.x0, Math.min(b.terrainRange(r).min, top) - 0.6, r.z0, r.x1, top, r.z1), material: 'stone', tag: 'stair-foot-fill', group: s.group ?? 1101, rank: 3.5 });
+        n++;
+      }
+    }
+  }
+  return n;
 }
 
 /** The shrine alley: two plain plaster walls 3 m apart, 5 m tall, 1.6 m thick (their tops are the high line). */
@@ -1672,6 +1755,7 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   spawnGate(b);
   riverCrossings(b);
   toriiAlong(b);
+  stairPostsOutOfSteepBands(b);
   // (no branch: nothing sticks out of the trunk — the climbable trunk's top is the perch)
   greatTree(b, GREAT_TREES.sakura.x, GREAT_TREES.sakura.z, GREAT_TREES.sakura.scale);
   campRing(b);
@@ -1686,6 +1770,7 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   // and a ledge grab from behind reaches him)
   if (own(213)) platform(b, 50.8, 213, 1.1, 3.2, 1104);
   wallEndPosts(b, forts);
+  stairFootFillers(b);
   // --- the platforming LINES (lessons, openers, flanks, shortcuts, caches, entries) before the foliage keeps off them
   buildLines(b);
   mark('structures+lines');

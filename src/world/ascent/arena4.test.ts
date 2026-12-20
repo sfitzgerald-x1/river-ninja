@@ -257,8 +257,8 @@ describe('nothing on main is renumbered', () => {
     return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0') + ':' + ss.length;
   };
   const LATE = new Set(['brazier', 'gatehouse', 'gatehouse-lintel']);
-  const late = (q: Solid) => LATE.has(q.tag ?? '') && (q.tag === 'brazier' || q.group === 102);
-  const PIN: Record<number, string> = { 1: 'c4464bf569d19b00:948', 2: '2ce9cee86555cf71:949', 3: 'bf35f792b3eb267b:944' };
+  const late = (q: Solid) => (LATE.has(q.tag ?? '') && (q.tag === 'brazier' || q.group === 102)) || q.tag === 'stair-foot-fill'; // (the pond stair's foot fills: appended last, rank 3.5)
+  const PIN: Record<number, string> = { 1: '5888f7c367cf9b62:942', 2: '0c17b454874a2809:943', 3: '931dd901995edf70:938' };
   // THE SKELETON (the full terrain merge): the landform rocks it drops, by MAIN's ids — dropped after placement, their ids
   // stay unused (the terrain coder's 83e1c171), so every other id still names main's solid
   const DROPPED: Record<number, number[]> = { 1: [17, 18, 27, 28, 29, 30, 956, 958, 959, 962, 963], 2: [23, 24, 27, 28, 29, 946, 947, 948], 3: [27, 28, 29, 30, 31, 32, 943, 944, 951, 952, 953, 954] };
@@ -269,7 +269,7 @@ describe('nothing on main is renumbered', () => {
       const tail = l.solids.filter(late);
       for (const id of DROPPED[seed]) expect(l.solids.some((q) => q.id === id)).toBe(false);
       expect(withIds(rest)).toBe(PIN[seed]);
-      expect(tail.map((q) => q.tag)).toEqual(['brazier', 'brazier', 'brazier', 'brazier', 'gatehouse', 'gatehouse', 'gatehouse-lintel']);
+      expect(tail.map((q) => q.tag)).toEqual(['brazier', 'brazier', 'brazier', 'brazier', 'gatehouse', 'gatehouse', 'gatehouse-lintel', 'stair-foot-fill', 'stair-foot-fill']);
       const top = Math.max(...rest.map((q) => q.id));
       expect(tail.map((q) => q.id)).toEqual(tail.map((_, i) => top + 1 + i));
     }, 600_000);
