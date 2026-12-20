@@ -14,7 +14,7 @@ import type { Vec3 } from '../../core/math';
 import { box3, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { MAX_WALK_SLOPE_DEG, type Level } from '../../core/contract';
-import type { Heightfield } from '../../core/terrain';
+import { Heightfield } from '../../core/terrain';
 import { chainArc, chainAt, chainOf } from '../shrines';
 import { LEG4_ROAD_LOOP, LEG4_LOOP_SHELF } from '../relief.draft';
 import { beforeRunGapCrease } from '../relief';
@@ -448,5 +448,20 @@ export function journeyForestLoop(
   P.out.checks.road = loopRoad;
   P.out.checks.roadWidth = 4;
   P.out.checks.forest = { canes: n, ambushes: fights.length };
+  // EVERY EMITTED HEIGHT ON THE FINAL GROUND (Sol's round 2 on #424): the pre-crease copy above only CHOOSES the spots; each
+  // record's Y — canes and every decor item, posts, triggers — is re-grounded on the final terrain (its offset over the ground
+  // kept). Off the crease's cells the two grounds agree and nothing changes.
+  {
+    const fin = new Heightfield(ctx.terrain);
+    const shift = (x: number, z: number) => fin.height(x, z) - P.hf.height(x, z);
+    const r3 = (v: number) => Math.round(v * 1000) / 1000;
+    for (const d of P.out.decor) { const k = shift(d.pos.x, d.pos.z); if (k !== 0) d.pos.y = r3(d.pos.y + k); }
+    for (const sq of P.out.squads)
+      for (const m of sq.members) {
+        const k = shift(m.pos.x, m.pos.z);
+        if (k !== 0) m.pos = { ...m.pos, y: m.pos.y + k };
+        if (m.ambush) { const ka = shift(m.ambush.at.x, m.ambush.at.z); if (ka !== 0) m.ambush = { ...m.ambush, at: { ...m.ambush.at, y: m.ambush.at.y + ka } }; }
+      }
+  }
   return P.out;
 }
