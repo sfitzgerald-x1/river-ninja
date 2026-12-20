@@ -73,3 +73,21 @@ describe('the journey, leg 2: journeyProblems', () => {
     has(mut((_l, s) => { const br = s.checks.bridges.find((b) => b.name === 'court-bridge')!.box; s.checks.court!.box.min.z = br.max.z + 0.5; }), /from the court's ward line/);
   });
 });
+
+describe('the journey: nothing hangs in the air (the player report: a flag line floating by a ruined bridge)', () => {
+  it("the gap's flag line is strung post to post; a line hung mid-gap and a banner off its wall are caught", T, () => {
+    const L = base.level;
+    const flags = L.decor.filter((d) => d.leg === 2 && d.kind === 'routeMarker' && d.tag === 'flags');
+    expect(flags.length).toBe(1);
+    const f = flags[0];
+    const posts = L.solids.filter((q) => q.leg === 2 && q.tag === 'broken-bridge-post');
+    expect(posts.length).toBe(2);
+    console.log(`JOURNEY leg 2 gap flags: (${f.pos.x.toFixed(2)}, ${f.pos.y.toFixed(2)}, ${f.pos.z.toFixed(2)}) span ${(f.scale ?? 1).toFixed(2)} m between posts ${posts.map((q) => `(${((q.box.min.x + q.box.max.x) / 2).toFixed(2)}, ${((q.box.min.z + q.box.max.z) / 2).toFixed(2)}) top ${q.box.max.y.toFixed(2)}`).join(' and ')}`);
+    expect(journeyProblems(L, base.structures, base.ctx).filter((q) => /hangs|no wall/.test(q))).toEqual([]);
+    const run = (mut: (lv: Level) => void) => { const lv = structuredClone(L); mut(lv); return journeyProblems(lv, base.structures, base.ctx).filter((q) => /hangs|no wall/.test(q)); };
+    // the old line: 1 m at the gap's middle
+    expect(run((lv) => { const d = lv.decor.find((q) => q.id === f.id)!; d.scale = 1; }).length).toBeGreaterThan(0);
+    // a banner 3 m off its wall
+    expect(run((lv) => { const b = lv.decor.find((q) => q.leg === 2 && q.kind === 'routeMarker' && q.tag === 'banner')!; b.pos = { ...b.pos, x: b.pos.x + 3 }; }).length).toBeGreaterThan(0);
+  });
+});
