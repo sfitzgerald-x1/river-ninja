@@ -25,9 +25,11 @@ proposal (with the Mechanics Lead) and the terrain coder's answers (pending: its
   **179 m of road with no enemy within 30 m**, from the forecourt (z 730) to the hall's floor. That is item 1.
 - **The parkour platforming path**: the slot gorge, the wall-run chain from the entry deck (z 770) to the far deck (z 816).
   It is the only way to the hall today.
-- **The edge** (item 3): bounds z ≤ 890, the hall's back 29 m from it. A player **walks** off the map today, no jump, by
-  two valleys at ground 68–69: the **river valley** east of the gorge (x 62…88) and a **west valley** (x −54…−44, past the
-  garden's west side). Both are reached from the village or the garden without the gorge or the hall.
+- **The edge** (item 3, the terrain coder's facts): it SHOWS from the Temple walk shrine's north-east (the river valley's
+  head, 52–74 m away) and from the hall steps' north-west (the west valley's head, ≈ 100 m); the side mountains' cut at
+  x ±150 forms the skyline at many bearings. Bounds z ≤ 890, the hall's back 29 m from it. A player **walks** off the map today, no jump, by
+  two valleys at ground 68–69: the **river valley** east of the gorge (x 62…114, north along x ≈ 76) and a **west valley**
+  (x −66…−30, from the garden north to (−60, 70, 880)). Both are reached from the village or the garden without the gorge or the hall.
 
 ## 1. The proposal in one paragraph (Variant A, recommended)
 
@@ -142,6 +144,21 @@ valley, 9 enemies; G1–G6 in the fortress, 15). The places it needs from this p
 Every fight ground keeps `fightGround`'s grade (≤ 1 : 6); in each ward **no more than five enemies can reach or shoot the
 player at once** (groups ≥ 28 m apart or walled off; a group presses with 2 melee + 1 thrower).
 
+**The enemies coder's garrison proposal for Variant A** (on the map; one group per ward, archers + throwers ≤ 2 per ward,
+a heavy at each gate with ≥ 5 m behind him, 15 m clear round each shrine, nobody on his door line):
+
+| Group (space) | Who | Most at once |
+|---|---|---|
+| F1 (gatehouse + W1) | a heavy just inside the gate (28, 68, 724); 3 blades (posts by the guardhouse and the barracks, a patrol across the yard); 2 archers on rampart 1 at its stair ends | 4 |
+| F3 (W2 garden) | 2 blades (the island, the west stair's foot), a phantom by the postern, an archer on rampart 2 (−24, 78, 790) | 4 |
+| F4 (W3 terrace) | 3 blades by the storehouse and the gate stair's foot, ≥ 15 m from the Mid shrine | 3 |
+| F5 (W4, the hall's court) | a heavy ≥ 5 m inside inner gate 2, 2 blades clear of the braziers and the door line, 2 archers on the court's temple walls | 4 |
+| F6 (upper ward, the parkour arrival) | a blade at the doorway, an archer behind the annex | 2 |
+| U1 (the village, before the gate) | 3 blades + the watchtower archer moved into their group | — |
+
+**23 new enemies; the journey goes from 66 to 89.** The main way meets F1 → F3 → F4 → F5; the parkour entry meets F6 → F5
+(it skips 13 enemies, never the hall's court). Walls separate the wards, so a shout never wakes the next one.
+
 ## 8. The forest extended (brief g)
 
 - **A western loop**: from the first narrows' end (−18, 578) west through the hollow (ground 61–71, x −56…−26, z 566…628)
@@ -205,6 +222,7 @@ user wants two. A is smaller, keeps the landing's fight outside, and puts the se
   (z ≈ 1080), the west rim rock for the curtain's end, the west terrace at 73 (its ground or my fill), and the forest
   loop's re-grade.
 - **The world coder's stair rule and test** (being written), and its fortress-kit pieces (the barred gate, the broken stair).
-- **The enemies coder's garrison** against the table in section 7 (with the lead).
+- **The enemies coder's garrison**: proposed (section 7); its checks answered (the island and the west stair's foot are
+  standable, rampart 2 sees the garden; the plateau archer moves behind the annex).
 - **The journey's decor cap** (section 9).
 - **The user's choice** of Variant A or B.

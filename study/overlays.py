@@ -65,10 +65,14 @@ main=[(-6,708),(28,712),(28,722),(8,730),(-1,742),(-1,750),(-12,760),(-20,780),(
 A.append(poly(main,'#0d47a1',3.2,'',0.95,'round')); A.append(text(-60,742,'MAIN WAY (walkable, every enemy ignored)','#0d47a1',9))
 park=[(28,722),(50,740),(55,748),(55,766),(55,790),(55,812),(40,820),(26,820),(8,828),(0,834)]
 A.append(poly(park,'#ff6f00',3.2,'6 3',0.95,'round')); A.append(text(60,804,'PARKOUR ENTRY: the slot gorge = the inner moat','#e65100',9))
-# posts (places only; the enemies coder's groups)
-for x,z,l in [(30,697,'L2'),(10,650,'U1'),(30,709,'U2'),(28,719,'G1'),(22,732,'G2'),(48,742,'U3'),(20,770,'G2b'),(-12,790,'G3'),(-44,775,'G4'),(-38,820,'G4'),(-20,823,'G5'),(-10,818,'G6'),(10,818,'G6'),(44,822,'U4')]:
+# posts: THE ENEMIES CODER's GARRISON proposal for Variant A (x, z; class letter)
+for x,z,l in [(28,724,'F1 H'),(36,736,'F1 B'),(6,739,'F1 B'),(20,728,'F1 B~'),(51,745.5,'F1 A'),(-6,745.5,'F1 A'),
+              (-3,771.8,'F3 B'),(-20,788,'F3 B'),(10,760,'F3 P'),(-24,790,'F3 A'),
+              (-46,803,'F4 B'),(-36,806,'F4 B'),(-29,806,'F4 B'),
+              (-16,823,'F5 H'),(-11,815,'F5 B'),(11,815,'F5 B'),(-20,812,'F5 A'),(20,812,'F5 A'),
+              (30,821,'F6 B'),(31,818,'F6 A'),(2,656,'U1 B'),(14,666,'U1 B'),(22,676,'U1 B'),(30,697,'L2')]:
     A+=post(x,z,l)
-json.dump({'svg':A,'title':'VARIANT A (recommended): the compact fortress on the valley head — a layout study, nothing built','legend':['Dark red: the outer curtain (top out of reach). Brown: inner walls (rampart walks). ✕ barred gate; red zigzag: collapsed stair; yellow square: the postern.','Blue: the MAIN WAY (gate shrine → sanmon → W1 → the postern behind the barracks → W2 → the west stair → W3 → inner gate 2 → W4 → the hall door).','Orange dashed: the PARKOUR ENTRY (W1 → the gorge stair → the wall-run chain → the far deck = the upper ward → the doorway → W4). Dashed purple circles: garrison PLACES (the enemies coder proposes who).','Brown hatch: terrain the terrain coder is asked to change (its answer decides). Green hatch: the forest extended west.']},open('study/overlay-A.json','w'))
+json.dump({'svg':A,'title':'VARIANT A (recommended): the compact fortress on the valley head — a layout study, nothing built','legend':['Dark red: the outer curtain (top out of reach). Brown: inner walls (rampart walks). ✕ barred gate; red zigzag: collapsed stair; yellow square: the postern.','Blue: the MAIN WAY (gate shrine → sanmon → W1 → the postern behind the barracks → W2 → the west stair → W3 → inner gate 2 → W4 → the hall door).','Orange dashed: the PARKOUR ENTRY (W1 → the gorge stair → the wall-run chain → the far deck = the upper ward → the doorway → W4). Dashed purple circles: the enemies coder’s garrison PROPOSAL (F1 gate + W1, F3 garden, F4 terrace, F5 the hall’s court, F6 the parkour arrival, U1 village; H heavy, B blade, A archer, P phantom).','Brown hatch: terrain the terrain coder is asked to change (its answer decides). Green hatch: the forest extended west.']},open('study/overlay-A.json','w'))
 
 # ---------- VARIANT B: large (the climb inside, the river inside, a second parkour entry)
 B=[]
