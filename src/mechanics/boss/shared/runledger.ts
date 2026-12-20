@@ -1,32 +1,15 @@
 // THE SLICE's RUN (the Lead's rule B, final form, for the Shogun's rush and the heavy's thrust): "the run is main's run
 // with only the damage taken out". Every run tick the OLD point-first capsule test still runs, in main's order, with main's
-// one-hit-per-body record. A body it touches that the receiver would REFUSE gets main's exact delivery (so perfectDodge,
-// the riposte, the deflect and mercy happen as on main) and is SPARED by the finisher; a body it would have LANDED on is
-// WITHHELD (nothing applied during the run) and cut at contact by the ordinary rule. A body the capsule's PLAN footprint
+// one-hit-per-body record, and each body it touches gets MAIN's EXACT delivery as a CONDITIONAL hit (shared damage:
+// every gate runs — the attacker's spacing, the receiver's refusals, an encounter gate installed on the receiver — and
+// only a landing is withheld): refused anywhere → main's outcome at main's tick (perfectDodge, the riposte, the deflect,
+// mercy, a gate's stamp exactly as main) and SPARED by the finisher; WITHHELD → cut at contact by an ordinary delivery
+// through every gate again (refused there: lost). A body the capsule's PLAN footprint
 // covered but that it never touched in 3-D (a jump over the blade) is spared: main never hit it.
-import type { Actor } from '../../../core/contract';
 import type { Box3, Vec3 } from '../../../core/math';
 
 /** Counters the run pins read (a hit that LANDS during a run tick means the prediction below was wrong). */
 export const RUN_LEDGER_STATS = { landedDuringRun: 0, refusedDuringRun: 0 };
-
-/**
- * Would `t` REFUSE a damaging hit delivered now? The receiver's own checks, in main's order (the player's receiveHit:
- * not alive; stepping out of the spawn swipe; a roll's / air dash's i-frames; Berserk; mercy; a Phase step's / a
- * finisher's / an assassination's protection — the test stub's: i-frames, mercy, the directive). ONE function: when the
- * shared `conditional` hit lands it becomes the receiver's own answer.
- */
-export function wouldRefuse(t: Actor): boolean {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const a = t as any;
-  if (!t.alive()) return true;
-  if (a.spawning) return true;
-  if (a.body?.dodgeInvulnerable ?? a.dodgeInvulnerable) return true;
-  if (a.berserk) return true;
-  if ((a.health?.invuln ?? 0) > 0) return true;
-  if (a.directive?.invulnerable) return true;
-  return false;
-}
 
 /** Does the capsule a→b (radius r) cover the box's FOOTPRINT (horizontally, any height)? */
 export function planCovers(a: Vec3, b: Vec3, r: number, box: Box3): boolean {

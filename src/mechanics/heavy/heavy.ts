@@ -29,7 +29,7 @@ import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, ta
 import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
-import { planCovers, RunLedger, RUN_LEDGER_STATS, wouldRefuse } from '../boss/shared/runledger';
+import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../boss/shared/runledger';
 import { yawToward } from '../shared/targeting';
 import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { bodyNearby, memberAtRest } from '../shared/rest';
@@ -2538,14 +2538,17 @@ export class HeavyActor implements EnemyActor {
       for (const t of targetsInCapsule(ctx, from, tip, HEAVY.thrust.halfWidth, hostile, { origin: c })) {
         L.touched.add(t.id);
         if (!this.hitOnce.first(t.id)) continue;
-        if (wouldRefuse(t)) {
-          const a = this.attack!;
-          const hp0 = t.hp();
-          deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: a.damage, knockback: a.knockback }));
+        // main's delivery, CONDITIONAL: every gate as on main (the receiver's refusals, an encounter gate on the receiver
+        // — the Empress's contact spacing, which stamps on an admitted attempt as main's hit did), only a landing withheld
+        const a = this.attack!;
+        const hp0 = t.hp();
+        const r = deliverHit(ctx, t, { ...makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: a.damage, knockback: a.knockback }), conditional: true });
+        if (t.hp() < hp0 || r.applied) RUN_LEDGER_STATS.landedDuringRun++;
+        if (r.withheld) L.withheld.add(t.id);
+        else {
           RUN_LEDGER_STATS.refusedDuringRun++;
-          if (t.hp() < hp0) RUN_LEDGER_STATS.landedDuringRun++;
           L.refused.add(t.id);
-        } else L.withheld.add(t.id);
+        }
       }
     }
   }

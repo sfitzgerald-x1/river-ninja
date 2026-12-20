@@ -2,6 +2,12 @@
 // scripted real-player inputs as the full 1,700+-input table, on a subset; BASE (slicetable.base.ts) is the slice's parent
 // (main 5f128889) on the same inputs: pips lost, perfectDodge ticks, deflect ticks. Regenerate it by running this file on
 // the parent with an empty BASE and SLICE_DUMP=1.
+// MATCHING IS PER ATTACK, FROM THE SAME STATE, WITH INPUTS TIMED FROM THAT ATTACK's TELL (the Lead's ruling): a player
+// dodges what he sees. The planted cut moves everything after a rush later (stage 1: his next tell ≈ 7–8 ticks later;
+// stage 2: the pair's second tell 10–11 ticks later), so an input script timed in ABSOLUTE ticks for main's timeline can
+// miss a LATER attack whose own tell is all there; and a second attack starts from wherever the first one ended (he
+// plants; he stops elsewhere), so no rule can make it identical. These tables are single attacks from one start: the
+// proof that the slice never hits anyone main would not have hit.
 import { expect, it } from 'vitest';
 import type { Action } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';

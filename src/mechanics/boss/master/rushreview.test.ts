@@ -12,7 +12,7 @@ import type { Action, EnemySpawn } from '../../../core/contract';
 import { scriptedInput as si } from '../../../core/input';
 import { forwardFromYaw, type Vec3 } from '../../../core/math';
 import { buildAscent } from '../../../world/ascent';
-import { at, engage, setupReal } from './testkit';
+import { at, engage, pastPostRoar, setupReal } from './testkit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
@@ -98,5 +98,35 @@ describe('the boss reviewer’s read of the rush slice: what beat main’s rush 
       expect(riposte).toBeGreaterThan(0);
     }
     console.log(`[rushreview] launch rolls: ${got.join(' · ')}`);
+  });
+
+  it('3. the stage-2 pair, the boss reviewer’s re-read: a roll on input 36 and a roll 21 ticks after the SECOND rush’s tell (main’s offset: its tell on 66, the roll on 87) — two perfect dodges, all 5 pips', () => {
+    const w = setupReal(at(0, 72.02, 256), { ...real, pos: at(0, 72.02, 264), yaw: Math.PI }, level, 0);
+    const m = w.master as B;
+    const p = w.player as B;
+    w.run(0.05);
+    engage(w);
+    m.debugSetPhase(w.ctx(), 3);
+    for (let i = 0; i < 300 && m.breaking; i++) w.step();
+    pastPostRoar(w);
+    expect(m.debugStartAttack('rush', w.ctx())).toBe(true);
+    const t0 = w.sim.time;
+    const hp0 = p.hp();
+    const tells: number[] = [];
+    let prev = '';
+    for (let i = 0; i < 180; i++) {
+      if (m.debug().state === 'rushWindup' && prev !== 'rushWindup') tells.push(i);
+      prev = m.debug().state;
+      const second = tells.length >= 2 ? tells[1] + 21 : -1;
+      w.step(i === 36 || i === second ? si(['back'], ['dodge']) : si());
+      // the pair ends: (in phase 3 a rush runs on into a chain — not part of this pair)
+      const st = m.debug().state;
+      if (tells.length >= 2 && i > tells[1] && st !== 'rushWindup' && st !== 'rush' && st !== 'recover') break;
+    }
+    const perfect = w.events('perfectDodge').map((e: B) => Math.round((e.time - t0) * 60));
+    console.log(`[rushreview] stage-2 pair: tells ${tells.join(',')}, perfect dodges ${perfect.join(',')}, hp ${p.hp()} of ${hp0}`);
+    expect(tells.length).toBeGreaterThanOrEqual(2);
+    expect(perfect.length).toBe(2);
+    expect(p.hp()).toBe(hp0);
   });
 });
