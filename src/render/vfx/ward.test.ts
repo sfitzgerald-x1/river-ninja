@@ -55,6 +55,28 @@ describe('boss wards', () => {
     expect(s.length).toBeCloseTo(14); expect(s.a.x).toBeCloseTo(0.3); expect(s.y1).toBe(9);
   });
 
+  it('anchors the fire ward\'s foot to the visible ground (its boxes may be buried), sampled once per 4 m column', () => {
+    // The Empress's ward boxes buried 3 m: their foot at y 0, the visible ground a slope from y 3 (x −10) to y 4 (x 10).
+    const ground = vi.fn((x: number) => 3 + (x + 10) / 20);
+    const wards = new Wards(new T.Scene());
+    wards.setLevel(forts, enemies, ground);
+    const w = wards.ward(2)!, g = w.mesh.geometry, p = g.getAttribute('position'), foot = g.getAttribute('aG');
+    // Each 20 m side: 5 columns (4 m each) of four corners.
+    const boxes = fortWards(forts[0]);
+    expect(p.count).toBe(boxes.reduce((n, b) => n + 4 * Math.ceil(wardSheet(b, boxes).length / 4), 0));
+    for (let i = 0; i < p.count; i++) {
+      // The visible surface's height above the sheet's foot, at that corner: the ground there minus the box's foot.
+      expect(foot.getX(i)).toBeCloseTo(3 + (p.getX(i) + 10) / 20, 5);
+    }
+    const calls = ground.mock.calls.length;
+    wards.update(1, v3(0, 0, 0), null); wards.update(2, v3(0, 0, 0), null);
+    expect(ground.mock.calls.length).toBe(calls); // sampled at setup, never per frame
+    // Without a sampler: one column per box, its foot at the box's.
+    const plain = new Wards(new T.Scene()); plain.setLevel(forts, enemies);
+    const pf = plain.ward(2)!.mesh.geometry.getAttribute('aG');
+    for (let i = 0; i < pf.count; i++) expect(pf.getX(i)).toBe(0);
+  });
+
   it('joins butt corners at both ends without overlapping straight runs or bridging openings', () => {
     const boxes = [box(-4, 0, 0, 0, 6, 0.6), box(0, 0, 0, 0.6, 6, 5),
       box(-4, 0, 4.4, 0, 6, 5), box(-8, 0, 0, -4, 6, 0.6)];
