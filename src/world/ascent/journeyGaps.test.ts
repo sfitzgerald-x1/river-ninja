@@ -8,7 +8,9 @@
 // stuck; and the movement coder's LOOP (hold forward into the face 1 s, then forward + jump held, jump pressed every 10 ticks,
 // dodge every 30, 11 s) every 1 m along both faces and at both ends of each rock — never HELD (the lead's measure: over the
 // last 8 s inside a 1 m disc with under 20 % of it grounded, AND ENCLOSED — fewer than 5 of 8 walk-out headings open from
-// his last grounded pose: the net's probe, `enclosed` / `openHeadings` from src/mechanics/player/enclosure; a man jumping at a plain wall he can walk away from is not held). By DEFAULT seed 1 (the loop every 2 m and at the ends); in the
+// his last grounded pose: the net's probe, `enclosed` / `openHeadings` from src/mechanics/player/enclosure); and, as a HARD
+// assertion on the original measure, never CONFINED (8 s in the disc, under 20 % grounded) except at the named walk-away
+// spots in `WALK_AWAY`, each with its open-heading count — a new confined loop fails the test. By DEFAULT seed 1 (the loop every 2 m and at the ends); in the
 // LONG FORM (`JOURNEY_LONG=1`) seeds 1–3 with the loop every 1 m, and a body in every hit of the gap rule (`validateLevel`'s
 // pairs under 0.8 m: never run on the journey before; 64 hits on seed 1, only the stub held one).
 import { describe, expect, it } from 'vitest';
@@ -26,8 +28,28 @@ import { buildJourney, JOURNEY_PARTS } from './journey';
 
 const T = { timeout: 1_800_000 };
 type Motor = { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number }; grounded: boolean };
-/** every loop that stays in the disc under 20 % grounded, with its open-heading count (printed whether held or not) */
-const candidates: string[] = [];
+/** every loop CONFINED (the last 8 s inside a 1 m disc, under 20 % grounded), with its start key and open-heading count */
+type Candidate = { key: string; open: number; line: string };
+const candidates: Candidate[] = [];
+/** THE NAMED EXCEPTIONS (Sol's review of #412): confined loops verified as WALK-AWAY cases — a man jumping at a plain bank
+ *  he walks away from. Each is listed by seed and start with the fewest open headings it may read; ANY other confined loop
+ *  fails the test, and so does a listed one reading fewer. Seed 3, from the east side heading west: pressed into the bank
+ *  where the widened WEST rock's top (63.00) meets the cliff (66.3 on seed 3); 7 of 8 open from his last grounded pose
+ *  on the rock top (the net's `openHeadings`) — the movement coder's acceptance of 268a706e: 0 enclosed beside the rocks. */
+const WALK_AWAY: Record<number, Record<string, number>> = {
+  3: { '20.3,445.5,-1.57': 7, '20.3,446.5,-1.57': 7, '20.3,448.5,-1.57': 7, '20.3,460.5,-1.57': 7, '20.3,461.5,-1.57': 7, '20.3,462.5,-1.57': 7 },
+};
+/** problems with the confined loops of `seed`: [] when every one is a named walk-away case reading at least its open count */
+function confinedProblems(seed: number): string[] {
+  const allowed = WALK_AWAY[seed] ?? {};
+  const out: string[] = [];
+  for (const c of candidates) {
+    const min = allowed[c.key];
+    if (min === undefined) out.push(`confined, not a named walk-away case: ${c.line}`);
+    else if (c.open < min) out.push(`confined, a named walk-away case now reading ${c.open} < ${min} open: ${c.line}`);
+  }
+  return out;
+}
 const gorgeOf = (l: Level) => (JOURNEY_PARTS.get(l)!.legs.find((s) => s.leg === 3)!.checks as { gorge: { west: Box3; east: Box3 } }).gorge;
 
 /** the movement coder's loop from each start; returns the starts that end HELD */
@@ -60,7 +82,7 @@ function loopHeld(level: Level, starts: { x: number; z: number; yaw: number }[])
     const start = last ?? { x: m.pos.x, y: sim.physics.groundHeight(m.pos.x, m.pos.z, m.pos.y + 0.1).y, z: m.pos.z };
     const open = openHeadings(sim.physics, start);
     const line = `from (${st.x}, ${st.z}) yaw ${st.yaw.toFixed(2)}: within ${r.toFixed(2)} m at (${m.pos.x.toFixed(2)}, ${m.pos.y.toFixed(2)}, ${m.pos.z.toFixed(2)}), grounded ${((100 * grounded) / xs.length).toFixed(0)} %, open ${open} / 8 from (${start.x.toFixed(2)}, ${start.y.toFixed(2)}, ${start.z.toFixed(2)})`;
-    candidates.push(line);
+    candidates.push({ key: `${st.x},${st.z},${st.yaw.toFixed(2)}`, open, line });
     if (enclosed(sim.physics, start)) held.push(line);
   }
   return held;
@@ -105,8 +127,10 @@ describe("the gorge beside the Ronin's court: no crease holds a body", () => {
     }
     const starts = loopStarts(g, longForm() ? 1 : 2);
     const held = loopHeld(l, starts);
-    console.log(`gorge, the loop: ${starts.length} starts, held ${held.length}; in the disc under 20 % grounded ${candidates.length}${candidates.length ? ': ' + candidates.join(' | ') : ''}`);
+    console.log(`gorge, the loop: ${starts.length} starts, held ${held.length}; confined ${candidates.length}${candidates.length ? ': ' + candidates.map((c) => c.line).join(' | ') : ''}`);
+    const confined = confinedProblems(1);
     candidates.length = 0;
+    expect(confined).toEqual([]); // (the HARD assertion on the original measure: confined and not a named walk-away case)
     expect(held).toEqual([]);
   });
 
@@ -126,8 +150,12 @@ describe("the gorge beside the Ronin's court: no crease holds a body", () => {
           const area = { x0: Math.min(...xs) - 0.75, x1: Math.max(...xs) + 0.75, z0: Math.min(...zs) - 0.75, z1: Math.max(...zs) + 0.75 };
           stuck.push(...bodySurvey(l, area, (area.x1 - area.x0) * (area.z1 - area.z0) > 60 ? 0.5 : 0.25).stuck.map((s) => `${m}: ${s}`));
         }
-        console.log(`seed ${seed}: ${hits.length} gap hits; stuck ${stuck.length}, held ${held.length}; in the disc under 20 % grounded ${candidates.length}${candidates.length ? ': ' + candidates.join(' | ') : ''}`);
+        console.log(`seed ${seed}: ${hits.length} gap hits; stuck ${stuck.length}, held ${held.length}; confined ${candidates.length}${candidates.length ? ': ' + candidates.map((c) => c.line).join(' | ') : ''}`);
+        const confined = confinedProblems(seed);
+        const listed = Object.keys(WALK_AWAY[seed] ?? {}).filter((k) => !candidates.some((c) => c.key === k));
         candidates.length = 0;
+        expect(confined).toEqual([]); // (the HARD assertion: confined ≥ 8 s under 20 % grounded, and not a named walk-away case)
+        if (listed.length) console.log(`seed ${seed}: named walk-away cases no longer confined (fine; prune the list): ${listed.join(', ')}`);
         expect(stuck).toEqual([]);
         expect(held).toEqual([]);
       });
