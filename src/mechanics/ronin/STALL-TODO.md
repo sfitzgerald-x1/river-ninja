@@ -60,3 +60,9 @@ it unchanged.
 - **The likely fix:** hold the priority claim until the current holder releases the lock (count `priorityMax` from the
   release, not from the claim), or make a phantom never start a new sequence within `priorityBackoff` of his claim
   expiring. Either changes every fight with phantoms in it: a full 120 + 40 re-run and the reviewer, so not tonight.
+
+## 7. His phantoms do not stand down at his reset (review of 354f330 — accepted for launch)
+
+- At his leash reset in the doorway one phantom still had an open portal and his phantoms hit the player three times in the
+  first 0.80 s before re-engagement. That is the phantoms' documented reset policy (`phantom.ts` ≈ 872), older than this
+  work; the player can hit them back. After launch: the squad stands down with him (abort open portals at bossDisengaged).
