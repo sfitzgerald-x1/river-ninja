@@ -9,12 +9,13 @@
 //  (4) THE CHAIN AS A PLAYER MAKES IT: from the face's start, mid-deck and 2 m before the lip, sprint and jump entry, an
 //      unforced player who kicks whenever a run is late (0.95 s in) — how many kicks he makes and the share that cross,
 //      30 jittered each; and by Phase-step exchanges.
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, Rng, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { LEG4_JOURNEY } from '../../world/relief';
+import { buildJourney } from '../../world/ascent/journey';
 import { composeLeg4 } from '../../world/journey/compose';
 import { createCombatKit } from '../combat/kit';
 import { createPlayer } from './index';
@@ -34,11 +35,22 @@ const TOP = G.top; // 86.5
 
 const C = composeLeg4(1);
 const L: Level = C.level;
-const sim = new Sim(structuredClone(L));
-const kit = createCombatKit();
-kit.combat.ab.grant('phase');
-const p: Player = createPlayer({ spawn: { x: CX, y: G.entry.y, z: G.entry.z0 + 1 }, yaw: 0, combat: kit.combat });
+let sim = new Sim(structuredClone(L));
+const phasePlayer = (): Player => {
+  const kit = createCombatKit();
+  kit.combat.ab.grant('phase');
+  return createPlayer({ spawn: { x: CX, y: G.entry.y, z: G.entry.z0 + 1 }, yaw: 0, combat: kit.combat });
+};
+let p: Player = phasePlayer();
 sim.add(p);
+/** Re-point the module's Sim and player at another level: the pinned cases run on the composed leg AND on the FINISHED
+ *  level (`buildJourney`, seeds 1–3 — the lead's and the captain's rule: a traversal proof runs on the finished level). */
+function useLevel(level: Level): void {
+  sim = new Sim(structuredClone(level));
+  p = phasePlayer();
+  sim.add(p);
+}
+const PIN_LEVELS: [string, () => Level][] = [['composed leg 4, seed 1', () => L], ...[1, 2, 3].map((s) => [`the finished level, buildJourney(${s})`, () => buildJourney(s)] as [string, () => Level])];
 const onFar = (q: Vec3 | null) => !!q && q.z >= FAR_Z - 0.4 && q.y >= G.far.y - 0.15;
 const supportTag = (q: Vec3): string => {
   const s = sim.level.solids.find((o: Solid) => q.x >= o.box.min.x - 0.36 && q.x <= o.box.max.x + 0.36 && q.z >= o.box.min.z - 0.36 && q.z <= o.box.max.z + 0.36 && Math.abs(o.box.max.y - q.y) < 0.08);
@@ -271,7 +283,8 @@ function farWall(x: number, yaw: number, jumpDist: number, kick: number | null, 
 }
 
 // ---------------------------------------------------------------------------------------------------- tests
-describe('LEG 4 SLOT GORGE (with Phase): the pinned cases (default run)', () => {
+for (const [label, level] of PIN_LEVELS) describe(`LEG 4 SLOT GORGE (with Phase): the pinned cases (default run) — ${label}`, () => {
+  beforeAll(() => useLevel(level()), 120_000);
   it('the gorge stands where the measurement assumes; the chain crosses; the jump kit + two steps from the deck does not', () => {
     expect(sim.physics.groundHeight(CX, LIP - 1, 95).y).toBeCloseTo(G.entry.y, 1);
     expect(sim.physics.groundHeight(CX, 790, 95).y).toBeCloseTo(G.pit.y, 1);
@@ -289,6 +302,7 @@ describe('LEG 4 SLOT GORGE (with Phase): the pinned cases (default run)', () => 
 });
 
 describe.skipIf(!MEASURE)('LEG 4 SLOT GORGE (with Phase): the searches (MEASURE=1)', () => {
+  beforeAll(() => useLevel(L));
   it('(1) the best crossing without a chain: the jump kit + two air steps from every low-side launch', { timeout: 7_200_000 }, () => {
     const tally = { flights: 0, crossed: 0, wallTouch: 0, maxY: 0 };
     let best = -Infinity;
