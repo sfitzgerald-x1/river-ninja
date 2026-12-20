@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, GameEvents, Level } from './contract';
-import { GATE_NUDGE_HOLD_S, GATE_NUDGE_PROGRESS_S, GateController, clearAlong } from './gates';
+import { GATE_HOLD_S, GATE_NUDGE_HOLD_S, GATE_NUDGE_PROGRESS_S, GateController, clearAlong, clearLine } from './gates';
 import { box3 } from './math';
 import { Sim } from './sim';
 import { makeTestLevel } from './testLevel';
@@ -23,10 +23,10 @@ const body = (id: number, faction: string, b: ReturnType<typeof box3>): Body => 
 /** A player whose box starts at z (0.6 m deep, 0.6 m wide around x). */
 const playerAt = (z: number, x = 0) => body(1, 'player', box3(x - 0.3, 0, z, x + 0.3, 1.8, z + 0.6));
 
-function setup(wards?: ReturnType<typeof box3>[]) {
+function setup(wards?: ReturnType<typeof box3>[], camera?: () => { from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number } } | null) {
   const level = levelWithGate(wards);
   const sim = new Sim(level);
-  const gates = new GateController(sim, { swing: true });
+  const gates = new GateController(sim, { swing: true, camera });
   const fortId = level.forts[0].id;
   const nudges: GameEvents['gateNudge'][] = [];
   sim.events.on('gateNudge', (e) => nudges.push(e));
@@ -163,5 +163,66 @@ describe('door-line nudge (GateController, swing)', () => {
     expect(clearAlong(b, [gate], 0, 1)).toBeCloseTo(0.65, 6);
     expect(clearAlong(b, [gate], 1, 0)).toBeCloseTo(2.35, 6);
     expect(clearAlong(b, [box3(5, 0, 0, 6, 1, 1)], 1, 0)).toBe(0);
+  });
+
+  it('review: the active axis is re-checked every step (what he overlaps changes as he moves)', () => {
+    // a ward strip along the courtyard's south edge, east of the gate; he starts on the strip only
+    const ward = box3(2, 0, 150.5, 9, 6, 151.5);
+    const { sim, fortId, nudges, run } = setup([ward]);
+    const pl = body(1, 'player', box3(2.2, 0, 150.9, 2.8, 1.8, 151.5));
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(GATE_NUDGE_HOLD_S + 0.05);
+    expect(nudges.at(-1)!.dir).toEqual({ x: 0, y: 0, z: 1 });
+    // he drifts west onto the gate as well: +z still clears both, the endpoint stays inside
+    pl.box = box3(1.7, 0, 150.9, 2.3, 1.8, 151.5);
+    run(0.05);
+    const n = nudges.at(-1)!;
+    expect(n.dir).toEqual({ x: 0, y: 0, z: 1 });
+    expect(n.minClear).toBeCloseTo(151.5 - 150.9 + 0.05, 6);
+  });
+
+  it('review: minClear clears neighbouring boxes on the same axis too (clearLine)', () => {
+    const b = box3(-0.3, 0, 0, 0.3, 1.8, 0.6);
+    const a = box3(-1, 0, -1, 1, 3, 0.5);
+    const next = box3(-1, 0, 0.5, 1, 3, 1.5); // butt-joined behind the first
+    expect(clearAlong(b, [a, next], 0, 1)).toBeCloseTo(1.5 + 0.05, 6); // it already overlaps both
+    const c = box3(-1, 0, 0.62, 1, 3, 2); // just past his body: clearing `a` would land him in `c`
+    expect(clearAlong(b, [a, c], 0, 1)).toBeCloseTo(0.55, 6);
+    expect(clearLine(b, [a, c], 0, 1)).toBeCloseTo(2 - 0.0 + 0.05, 6);
+  });
+
+  it('review: before GATE_HOLD_S, the hold does not count while the camera rig or another body near the doorway also holds the close', () => {
+    const seg = { from: { x: 0, y: 1.5, z: 150.7 }, to: { x: 0, y: 2.5, z: 146 } }; // eye outside, across the gate
+    const { sim, fortId, nudges, run } = setup(undefined, () => seg);
+    sim.add(playerAt(150.4));
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(GATE_HOLD_S - 0.1);
+    expect(nudges).toEqual([]); // the camera holds it too: not solely his body
+    run(GATE_NUDGE_HOLD_S + 0.2); // past GATE_HOLD_S the camera no longer holds the close: now it is his body alone
+    expect(nudges.length).toBeGreaterThan(0);
+    const s2 = setup();
+    s2.sim.add(playerAt(150.4, 1));
+    s2.sim.add(body(7, 'enemy', box3(-1.5, 0, 152, -0.9, 1.8, 152.6))); // near the doorway, not on the line
+    s2.sim.events.emit('bossEngaged', { enemyId: 950, fortId: s2.fortId, name: 'Shogun' });
+    s2.run(GATE_HOLD_S - 0.1);
+    expect(s2.nudges).toEqual([]);
+    s2.run(GATE_NUDGE_HOLD_S + 0.2);
+    expect(s2.nudges.length).toBeGreaterThan(0);
+  });
+
+  it('review: a large sim.time jump neither satisfies the hold at once nor discards the active axis', () => {
+    const { sim, gates, fortId, nudges, run } = setup();
+    sim.add(playerAt(150.4));
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    gates.step();
+    sim.time += 5;
+    gates.step();
+    expect(nudges).toEqual([]); // the hold is capped per step
+    run(GATE_NUDGE_HOLD_S + 0.05);
+    expect(nudges.at(-1)!.dir).toEqual({ x: 0, y: 0, z: 1 });
+    sim.time += 5;
+    gates.step();
+    expect(nudges.at(-1)!.dir).toEqual({ x: 0, y: 0, z: 1 }); // progress time is capped too: the axis survives
   });
 });

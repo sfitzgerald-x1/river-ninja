@@ -37,6 +37,8 @@ export const GATE_NUDGE_SPEED = 3;
 /** A nudge axis that moves the player less than this (m) in GATE_NUDGE_PROGRESS_S is abandoned for the next one. */
 export const GATE_NUDGE_MIN_PROGRESS = 0.3;
 export const GATE_NUDGE_PROGRESS_S = 1;
+/** The longest way off (m) a nudge may take along one axis; longer ones (sliding the length of a strip) are not inward. */
+export const GATE_NUDGE_MAX_CLEAR = 3;
 /** The four horizontal axes a nudge may take: +x, -x, +z, -z. */
 const AXES: readonly (readonly [number, number])[] = [
   [1, 0],
@@ -74,6 +76,9 @@ export class GateController {
   private sealed = new Map<number, Solid[]>();
   private nextSolidId = 900_000;
   private nudges = new Map<number, Nudge>();
+  private lines = new Map<number, Box3[]>();
+  private readonly pick = { d: 0 };
+  private readonly isFree = (box: Box3) => this.sim.physics.isFree(box);
   private readonly seg = { x: 0, y: 0, z: 0 };
 
   constructor(
@@ -167,74 +172,72 @@ export class GateController {
     const pl = this.player();
     const boxes = this.lineBoxes(f);
     let state = this.nudges.get(f.id);
-    const sole = pl !== null && this.playerInside(f) && this.overlapsAny(pl.bounds(), boxes) && !this.otherOnLine(pl, boxes);
-    if (!sole || !pl) {
+    const b = pl?.bounds();
+    // SOLELY the player's body: he is on the line with his centre inside, no other body is on it, and nothing else would
+    // hold the close (before GATE_HOLD_S: no other body near the doorway, the camera rig not across it)
+    const sole =
+      pl !== null &&
+      b !== undefined &&
+      this.playerInside(f) &&
+      this.overlapsAny(b, boxes) &&
+      !this.otherOnLine(pl, boxes) &&
+      (now - (this.phases.get(f.id)?.since ?? now) >= GATE_HOLD_S - 1e-9 ||
+        (!this.otherNear(pl, f.gate, GATE_CLEAR_M) && !(f.gate && this.cameraCrosses(f.gate))));
+    if (!sole || !pl || !b) {
       if (state) this.nudges.delete(f.id);
       return;
     }
     if (!state) {
-      state = { held: 0, last: now, axis: -1, failed: 0, since: now, x: 0, z: 0 };
+      state = { held: 0, last: now, axis: -1, failed: 0, since: 0, x: 0, z: 0 };
       this.nudges.set(f.id, state);
     }
-    state.held += Math.min(0.1, Math.max(0, now - state.last));
+    const dt = Math.min(0.1, Math.max(0, now - state.last));
     state.last = now;
+    state.held += dt;
     if (state.held < GATE_NUDGE_HOLD_S - 1e-9) return;
-    const b = pl.bounds();
     const cx = (b.min.x + b.max.x) / 2;
     const cz = (b.min.z + b.max.z) / 2;
-    if (state.axis >= 0 && now - state.since >= GATE_NUDGE_PROGRESS_S - 1e-9) {
-      const [ax, az] = AXES[state.axis];
-      const progress = (cx - state.x) * ax + (cz - state.z) * az;
-      if (progress < GATE_NUDGE_MIN_PROGRESS) {
-        state.failed |= 1 << state.axis;
-        state.axis = -1;
-      } else {
-        state.since = now;
+    // progress on the current axis, timed with the same per-step cap (a sim.time jump never discards an axis)
+    if (state.axis >= 0) {
+      state.since += dt;
+      if (state.since >= GATE_NUDGE_PROGRESS_S - 1e-9) {
+        const [ax, az] = AXES[state.axis];
+        if ((cx - state.x) * ax + (cz - state.z) * az < GATE_NUDGE_MIN_PROGRESS) state.failed |= 1 << state.axis;
+        state.since = 0;
         state.x = cx;
         state.z = cz;
       }
     }
-    if (state.axis < 0) {
-      state.axis = this.pickAxis(f, b, boxes, state.failed);
-      state.since = now;
+    // re-pick every step: what he overlaps changes as he moves
+    const axis = nudgeAxis(f, b, boxes, state.failed, this.pick, this.isFree);
+    if (axis !== state.axis) {
+      state.axis = axis;
+      state.since = 0;
       state.x = cx;
       state.z = cz;
-      if (state.axis < 0) return; // no clear inward axis left: a named limit, never a push into a wall
     }
-    const [ax, az] = AXES[state.axis];
-    this.sim.events.emit('gateNudge', {
-      fortId: f.id,
-      actorId: pl.id,
-      dir: { x: ax, y: 0, z: az },
-      minClear: clearAlong(b, boxes, ax, az),
-    });
-  }
-
-  /** The inward axis (not in `failed`) with the shortest way off every overlapped box whose end point keeps his centre
-   *  inside the fort; -1 if none. */
-  private pickAxis(f: Fort, b: Box3, boxes: readonly Box3[], failed: number): number {
-    const c = f.sealInside ?? f.courtyard;
-    const cx = (b.min.x + b.max.x) / 2;
-    const cz = (b.min.z + b.max.z) / 2;
-    let best = -1;
-    let bestD = Infinity;
-    for (let i = 0; i < AXES.length; i++) {
-      if (failed & (1 << i)) continue;
-      const [ax, az] = AXES[i];
-      const d = clearAlong(b, boxes, ax, az);
-      if (!(d > 0) || d >= bestD) continue;
-      const ex = cx + ax * d;
-      const ez = cz + az * d;
-      if (ex < c.min.x || ex > c.max.x || ez < c.min.z || ez > c.max.z) continue;
-      best = i;
-      bestD = d;
-    }
-    return best;
+    if (axis < 0) return; // no clear inward axis left: a named limit, never a push into a wall
+    const [ax, az] = AXES[axis];
+    this.sim.events.emit('gateNudge', { fortId: f.id, actorId: pl.id, dir: { x: ax, y: 0, z: az }, minClear: this.pick.d });
   }
 
   /** The gate box and the fort's ward boxes: the line a body can hold. */
   private lineBoxes(f: Fort): Box3[] {
-    return f.gate ? [f.gate, ...(f.wards ?? [])] : [...(f.wards ?? [])];
+    let l = this.lines.get(f.id);
+    if (!l) this.lines.set(f.id, (l = gateLineBoxes(f)));
+    return l;
+  }
+
+  /** Any living body other than `pl` within `margin` (horizontally) of the gate box? */
+  private otherNear(pl: { id: number }, box: Box3 | undefined, margin: number): boolean {
+    if (!box) return false;
+    for (const a of this.sim.actors) {
+      if (a.id === pl.id || !a.alive()) continue;
+      const o = a.bounds();
+      if (o.min.x < box.max.x + margin && o.max.x > box.min.x - margin && o.min.z < box.max.z + margin && o.max.z > box.min.z - margin && o.min.y < box.max.y && o.max.y > box.min.y)
+        return true;
+    }
+    return false;
   }
 
   private overlapsAny(b: Box3, boxes: readonly Box3[]): boolean {
@@ -356,3 +359,83 @@ export function clearAlong(b: Box3, boxes: readonly Box3[], ax: number, az: numb
   }
   return d > 0 ? d + 0.05 : 0;
 }
+
+/** The gate box and the fort's ward boxes: the line a body can hold. */
+export function gateLineBoxes(f: Fort): Box3[] {
+  return f.gate ? [f.gate, ...(f.wards ?? [])] : [...(f.wards ?? [])];
+}
+
+/** The nudge axis for a body box `b` on fort `f`'s line: among +x, -x, +z, -z (AXES order; skipping bits set in
+ *  `failed`), the one with the shortest way off every overlapped box of `boxes` whose end point keeps the body's centre
+ *  inside the fort (`sealInside` ?? courtyard). -1 if none. Returns an index into GATE_NUDGE_AXES. */
+export function nudgeAxis(
+  f: Fort,
+  b: Box3,
+  boxes: readonly Box3[],
+  failed = 0,
+  out?: { d: number },
+  isFree?: (box: Box3) => boolean,
+): number {
+  const c = f.sealInside ?? f.courtyard;
+  const cx = (b.min.x + b.max.x) / 2;
+  const cz = (b.min.z + b.max.z) / 2;
+  // the end point keeps his centre inside, is not a slide along a strip, and (given `isFree`, the world's solids) has
+  // room for his body (lifted for a step)
+  const inside = (d: number, ax: number, az: number) => {
+    if (d > GATE_NUDGE_MAX_CLEAR) return false;
+    const ex = cx + ax * d;
+    const ez = cz + az * d;
+    if (ex < c.min.x || ex > c.max.x || ez < c.min.z || ez > c.max.z) return false;
+    if (!isFree) return true;
+    return isFree({ min: { x: b.min.x + ax * d, y: b.min.y + 0.35, z: b.min.z + az * d }, max: { x: b.max.x + ax * d, y: b.max.y, z: b.max.z + az * d } });
+  };
+  let best = -1;
+  let bestD = Infinity;
+  // 1. one axis off the WHOLE line (neighbours included) that keeps his centre inside
+  for (let i = 0; i < AXES.length; i++) {
+    if (failed & (1 << i)) continue;
+    const [ax, az] = AXES[i];
+    const d = clearLine(b, boxes, ax, az);
+    if (!(d > 0) || d >= bestD || !inside(d, ax, az)) continue;
+    best = i;
+    bestD = d;
+  }
+  // 2. else (a corner where two strips meet): one axis off ONE overlapped box, into no box he isn't already on; the
+  //    next step re-picks for what remains (e.g. off the west strip along +x, then off the north strip along -z)
+  if (best < 0)
+    for (const box of boxes) {
+      if (!overlap(b, box)) continue;
+      for (let i = 0; i < AXES.length; i++) {
+        if (failed & (1 << i)) continue;
+        const [ax, az] = AXES[i];
+        const d = clearAlong(b, [box], ax, az);
+        if (!(d > 0) || d >= bestD || !inside(d, ax, az)) continue;
+        const moved = { min: { x: b.min.x + ax * d, y: b.min.y, z: b.min.z + az * d }, max: { x: b.max.x + ax * d, y: b.max.y, z: b.max.z + az * d } };
+        let entersNew = false;
+        for (const o of boxes) if (overlap(moved, o) && !overlap(b, o)) entersNew = true;
+        if (entersNew) continue;
+        best = i;
+        bestD = d;
+      }
+    }
+  if (out) out.d = best < 0 ? 0 : bestD;
+  return best;
+}
+
+/** How far (m) body `b` must travel along (ax, az) to be clear of EVERY box of the line, neighbours it would run into
+ *  included (iterated: clearing one box may land it in the next along the same axis), plus 5 cm. 0 if it overlaps none.
+ *  Infinity if it never clears within 8 boxes. */
+export function clearLine(b: Box3, boxes: readonly Box3[], ax: number, az: number): number {
+  let d = clearAlong(b, boxes, ax, az);
+  if (d === 0) return 0;
+  for (let k = 0; k < 8; k++) {
+    const moved = { min: { x: b.min.x + ax * d, y: b.min.y, z: b.min.z + az * d }, max: { x: b.max.x + ax * d, y: b.max.y, z: b.max.z + az * d } };
+    const more = clearAlong(moved, boxes, ax, az);
+    if (more === 0) return d;
+    d += more;
+  }
+  return Infinity;
+}
+
+/** The axes a nudge may take, in `nudgeAxis` index order: +x, -x, +z, -z. */
+export const GATE_NUDGE_AXES = AXES;
