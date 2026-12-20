@@ -927,11 +927,17 @@ export class InkVfx implements VfxSystem {
       bus.on('gate', e => this.wards?.gate(e.fortId, e.closed, e.closeIn, e.seal, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('bossEngaged', e => {
         // A hold that ran out before this event (between renders) has ended first: it is not cancelled.
-        if (this.pendingEnd >= 0 && (this.eventTime?.() ?? this.previousTime ?? 0) - this.pendingAt >= DISENGAGE_HOLD) {
+        if (this.pendingEnd >= 0 && (this.eventTime?.() ?? this.previousTime ?? 0) - this.pendingAt >= DISENGAGE_HOLD - 1e-9) {
           const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id);
         }
-        // A boss flapping at a doorway (engaged / disengaged every half second): his fight never ended, nothing restarts.
-        if (this.pendingEnd === e.enemyId) { this.pendingEnd = -1; return; }
+        // A boss flapping at a doorway (engaged / disengaged every half second): his fight never ended and his held tells
+        // stay, but he may have started over (the King re-engages at full health): his phase marks go.
+        if (this.pendingEnd === e.enemyId) {
+          this.pendingEnd = -1;
+          if (this.enraged === e.enemyId) this.enraged = -1;
+          this.cancel('flourish', e.enemyId);
+          return;
+        }
         if (this.pendingEnd >= 0) { this.endEncounter(this.pendingEnd); this.pendingEnd = -1; }
         this.boss = e.boss; this.bossActor = e.enemyId; this.exposedAt = undefined;
         this.rushing = false; this.bossFoot.setScalar(NaN);
@@ -2199,8 +2205,9 @@ export class InkVfx implements VfxSystem {
     this.views = views; this.projectiles = projectiles;
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
-    // Measured on the event clock the disengage was stamped with (the HUD gets the same one): one deadline for both.
-    if (this.pendingEnd >= 0 && (this.eventTime?.() ?? time) - this.pendingAt >= DISENGAGE_HOLD) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }
+    // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
+    // HUD does the same): a 1 s hold holds through 60 ticks and ends on the 61st, in both.
+    if (this.pendingEnd >= 0 && time - this.pendingAt >= DISENGAGE_HOLD - 1e-9) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }
     this.offscreen.update(simDt, views); this.frameDt = dt;
     this.trauma = unit(this.trauma - dt * 2.63);
     // Handle the break before submitting any warning stamps or sampling this frame's camera kick.

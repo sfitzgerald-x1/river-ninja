@@ -241,10 +241,13 @@ export class InkHud implements Hud {
   // the current boss only ends the fight once it has HELD for DISENGAGE_HOLD s of sim time (a re-engage cancels it), and
   // the same boss engaging again within RESUME_WINDOW s of an end resumes the fight without a new intro card. The phase
   // always follows the boss's own `bossPhase` events. While a disengage is pending the bar keeps the last boss view.
-  /** The sim clock (see `attach`); without one, a clock that only runs while the game is not paused. */
+  /** The game's clocks (see `attach`): the event clock stamps a disengage with its step's end; the committed sim time
+   *  measures the hold at render. Without them, a clock that only runs while the game is not paused. */
   private simTime?: () => number;
+  private renderTime?: () => number;
   private clock = 0;
   private now() { return this.simTime ? this.simTime() : this.clock; }
+  private renderNow() { return this.renderTime ? this.renderTime() : this.now(); }
   private pendingEnd = -1; private pendingAt = 0;
   private endedId = -1; private endedAt = -Infinity;
   private lastBoss: NonNullable<HudView['boss']> = { name: '', hp: 0, maxHp: 1 }; private lastBossFor = -1;
@@ -252,10 +255,11 @@ export class InkHud implements Hud {
     if (id !== this.bossActor) { this.endFight(id); return; }
     if (this.pendingEnd !== id) { this.pendingEnd = id; this.pendingAt = this.now(); }
   }
-  private settleEnd() {
-    if (this.pendingEnd < 0 || this.now() - this.pendingAt < DISENGAGE_HOLD) return;
+  /** End a held disengage whose hold has run out by `at` (an event's time, or the committed sim time at render). */
+  private settleEnd(at: number) {
+    if (this.pendingEnd < 0 || at - this.pendingAt < DISENGAGE_HOLD - 1e-9) return;
     const id = this.pendingEnd;
-    this.pendingEnd = -1; this.endedId = id; this.endedAt = this.now();
+    this.pendingEnd = -1; this.endedId = id; this.endedAt = this.pendingAt + DISENGAGE_HOLD;
     this.endFight(id);
   }
   private clearFight() { this.pendingEnd = -1; this.endedId = -1; this.lastBossFor = -1; }
@@ -298,10 +302,12 @@ export class InkHud implements Hud {
     this.portals.clear(); this.lockTarget = null;
   }
 
-  /** `simTime` (optional): the game's event clock, the SAME function the VFX gets (`sim.time + stepDt`): a boss's held
-   *  disengage is stamped and measured on it, so it pauses with the game and the bar and the effects end together. */
-  attach(bus: EventBus<GameEvents>, simTime?: () => number) {
-    this.simTime = simTime;
+  /** `simTime` (optional): the game's event clock, the same function the VFX gets (`sim.time + stepDt`, the end of the
+   *  step an event belongs to): a disengage is stamped with it. `renderTime` (optional): the committed sim time
+   *  (`sim.time`), which the hold is measured against at render — as the VFX measures it against its update time, so
+   *  the bar and the effects end on the same tick, and a pause freezes both. */
+  attach(bus: EventBus<GameEvents>, simTime?: () => number, renderTime?: () => number) {
+    this.simTime = simTime; this.renderTime = renderTime;
     this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear();
     this.bossActor = -1; this.phaseTime = 0; this.clearFight();
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
@@ -310,7 +316,7 @@ export class InkHud implements Hud {
       ...this.card.attach(bus),
       bus.on('bossEngaged', e => {
         // A hold that ran out before this event (between renders) has ended first: it is not cancelled.
-        this.settleEnd();
+        this.settleEnd(this.now());
         // The same boss again while its disengage is held: the fight never ended, but the boss may have started over
         // without saying so (the Ronin resets to Phase I silently): its phase starts again from 1.
         if (this.pendingEnd === e.enemyId) { this.pendingEnd = -1; this.phase = 1; this.phaseTime = 0; return; }
@@ -368,7 +374,7 @@ export class InkHud implements Hud {
 
   update(dt: number, hud: HudView) {
     if (!hud.paused) this.clock += Math.max(0, dt);
-    this.settleEnd();
+    this.settleEnd(this.renderNow());
     // The bar's last view of the current boss, drawn while a disengage is held: every field written (a field the new
     // view omits, like a single-stage boss's `stage`, must not keep the last boss's), into one object, no allocation.
     const b = hud.boss;

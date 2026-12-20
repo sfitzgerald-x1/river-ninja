@@ -3028,23 +3028,49 @@ describe('a boss flapping at a doorway', () => {
       bus.emit('bossEngaged', engage); vfx.update(0.02, [], 0.24); expect(stamps.count).toBe(0);
     }
   });
-  it('stamps and measures the hold on the event clock (as the HUD does), and a pause freezes it', () => {
+  it('a 1 s hold holds through 60 ticks and ends on the 61st (stamped at its step\'s end, measured on committed sim time)', () => {
     const { bus, vfx, stamps } = harness();
-    // The game's event clock: sim time plus the step's dt (renders see the same function).
-    let sim = 0;
-    const step = 1 / 60;
-    vfx.attach(bus, () => sim + step);
-    const at = (s: number) => { sim = s; vfx.update(0, [], s); };
-    bus.emit('bossEngaged', engage); at(1);
-    bus.emit('groundTell', { ...ring, startTime: 1, duration: 5 });
-    at(1); expect(stamps.count).toBeGreaterThan(0);
-    // The sim steps on to 1.9 between renders; the disengage belongs to that step (stamped 1.9 + step).
-    sim = 1.9; bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
-    at(2.5); expect(stamps.count).toBeGreaterThan(0); // 0.6 s held
-    for (let k = 0; k < 30; k++) at(2.5); // paused: frames render, the sim clock does not move
-    expect(stamps.count).toBeGreaterThan(0);
-    at(2.9 - 1e-6); expect(stamps.count).toBeGreaterThan(0); // one hair before the deadline (1.9 + step + 1)
-    at(2.9 + 1e-6); expect(stamps.count).toBe(0); // the deadline: the same instant the HUD's bar clears
+    // The game: events in step k see `sim.time + stepDt` (the step's end); a render then sees the committed `sim.time`.
+    const dt = 1 / 60;
+    let tick = 0;
+    vfx.attach(bus, () => (tick + 1) * dt);
+    const render = () => vfx.update(dt, [], tick * dt);
+    bus.emit('bossEngaged', engage); bus.emit('groundTell', { ...ring, startTime: 0, duration: 5 });
+    bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 }); // in tick 1 (stamped 1/60)
+    tick = 1; render();
+    for (; tick <= 60; tick++) { render(); expect(stamps.count).toBeGreaterThan(0); } // held through tick 60
+    render(); expect(tick).toBe(61); expect(stamps.count).toBe(0); // ends on tick 61
+    // A pause between: renders with no tick do not count.
+    const h = harness(); let t2 = 0;
+    h.vfx.attach(h.bus, () => (t2 + 1) * dt);
+    h.bus.emit('bossEngaged', engage); h.bus.emit('groundTell', { ...ring, startTime: 0, duration: 5 });
+    h.bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    t2 = 30; for (let k = 0; k < 120; k++) h.vfx.update(0, [], t2 * dt);
+    expect(h.stamps.count).toBeGreaterThan(0);
+  });
+  it('a King re-engaging inside the hold starts over: his rage aura goes, his held tell stays', () => {
+    const kingView = (): CharacterView => { const k = windup('shogun'); k.id = 2; k.boss = 'banditKing'; k.pos = v3(0, 0, -8); k.anim = 'idle'; return k; };
+    const kingEngage = { enemyId: 2, fortId: 1, name: 'The Bandit King', boss: 'banditKing' as const };
+    const tell = { ownerId: 2, kind: 'fireRing' as const, radius: 8, halfWidth: 0.8, a: v3(0, 0, 0), duration: 5, startTime: 0 };
+    const bristles = (h: ReturnType<typeof harness>) => {
+      const params = h.stamps.geometry.getAttribute('params');
+      return Array.from({ length: h.stamps.count }, (_, i) => params.getY(i)).filter(x => x === Stamp.Brush).length;
+    };
+    // The control: his held tell alone.
+    const control = harness();
+    control.bus.emit('bossEngaged', kingEngage); control.bus.emit('groundTell', tell);
+    control.vfx.update(0.016, [kingView()], 0.5);
+    // Enraged (phase 3), then a flap inside the hold.
+    const h = harness();
+    h.bus.emit('bossEngaged', kingEngage); h.bus.emit('groundTell', tell);
+    h.bus.emit('bossPhase', { enemyId: 2, fortId: 1, phase: 3, boss: 'banditKing' });
+    h.vfx.update(0.016, [kingView()], 0.3); expect(bristles(h)).toBeGreaterThan(bristles(control) + 15);
+    h.bus.emit('bossDisengaged', { enemyId: 2, fortId: 1 });
+    h.bus.emit('bossEngaged', kingEngage);
+    h.vfx.update(0.016, [kingView()], 0.5);
+    expect(bristles(h)).toBe(bristles(control)); // no rage bristles
+    expect(h.stamps.count).toBe(control.stamps.count); // his held tell, unchanged
+    expect(h.stamps.count).toBeGreaterThan(0);
   });
   it('a re-engage after the hold ran out (before the next render) does not cancel it: the old fight ends', () => {
     const { bus, vfx, stamps } = harness();

@@ -26,8 +26,8 @@ const engage = { enemyId: 7, fortId: 2, name: NAME, boss: 'dragonEmpress' as con
 const off = { enemyId: 7, fortId: 2 };
 
 type Frames = { bar: number; intro: number; frames: number; phase: string[] };
-function rig(simTime?: () => number) {
-  const hud = new InkHud('test.flap'), bus = new EventBus<GameEvents>(); hud.attach(bus, simTime);
+function rig(simTime?: () => number, renderTime?: () => number) {
+  const hud = new InkHud('test.flap'), bus = new EventBus<GameEvents>(); hud.attach(bus, simTime, renderTime);
   const run = (hud as unknown as { run: { introduce: () => void; dismissIntro: (id: number) => void } }).run;
   const intro = vi.spyOn(run, 'introduce'), dismiss = vi.spyOn(run, 'dismissIntro');
   /** `seconds` of 0.1 s frames with this boss view: how many drew her bar, how many her intro card, which phase plaques. */
@@ -175,14 +175,14 @@ it('any re-engage starts the phase over (the Ronin resets to Phase I without ann
   }
 });
 
-it('one deadline: the bar clears at the instant stamped + DISENGAGE_HOLD on the event clock the VFX shares', () => {
-  const step = 1 / 60;
-  let sim = 10;
-  const { bus, play } = rig(() => sim + step);
-  bus.emit('bossEngaged', engage); play(0.3, empress);
-  bus.emit('bossDisengaged', off); // stamped 10 + step
-  sim = 11 - 1e-6; expect(play(0.1, null).bar).toBe(1);
-  sim = 11 + 1e-6; expect(play(0.1, null).bar).toBe(0);
+it('a 1 s hold holds through 60 ticks and clears on the 61st: stamped at its step\'s end, measured on committed sim time', () => {
+  const dt = 1 / 60;
+  let tick = 0;
+  const { bus, play } = rig(() => (tick + 1) * dt, () => tick * dt);
+  bus.emit('bossEngaged', engage); play(0.1, empress);
+  bus.emit('bossDisengaged', off); // in tick 1 (stamped 1/60)
+  for (tick = 1; tick <= 60; tick++) expect(play(0.1, null).bar).toBe(1); // held through tick 60
+  expect(tick).toBe(61); expect(play(0.1, null).bar).toBe(0); // clears on tick 61
 });
 
 it('a re-engage after the hold ran out (before the next render) does not cancel it: the old fight ends first', () => {
