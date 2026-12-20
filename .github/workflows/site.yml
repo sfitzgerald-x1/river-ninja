@@ -7,15 +7,27 @@ name: Site
 #           It has no permission in this repository and no secret: whatever a commit or a package does there,
 #           it can only change the files it hands on.
 #   site    runs no code of the game. It publishes those files as the branch `built` (ONE commit, replaced
-#           each time, never by files of an older commit of main), then asks the site to rebuild, but only
-#           when the page is behind `built` AND was built MINUTES_BETWEEN_BUILDS minutes ago or more.
+#           each time, never by files of an older commit of main), then asks the site to rebuild when the
+#           page is behind `built` AND this workflow last asked MINUTES_BETWEEN_BUILDS minutes ago or more.
 #
 # `built` is this workflow's own branch: nobody works on it, it holds no history, and every publish
 # OVERWRITES it (a forced push, by design: the repository does not grow by a build a merge). Do not merge it,
 # branch from it or push to it.
 #
-# Three ways in: after CI on main; every hour (a busy hour's last commit is picked up here, and a site build
-# that failed is tried again); by hand (Actions > Site > Run workflow), where "now" skips the hour's rule.
+# WHEN IT ASKED LAST, and for which commit, it remembers in a commit with no files on a ref of its own,
+# refs/site/asked (not a branch: a clone does not fetch it). One rule for every way in, so nothing depends on
+# GitHub running the schedule: a page that is behind is asked for at the first run an hour or more after the
+# last ask, and a site build that keeps failing is asked for once an hour, not once a merge.
+#
+# A RUN OF THIS WORKFLOW THAT ENDS RED means the page is stuck: the site was asked SIGNAL_AFTER_MINUTES
+# minutes ago or more and has not built since. The site puts right what is its own to decide (the page's title,
+# description, icon and sharing tags) and stops only for: a host it does not list, in any file or any address of
+# the page; a tag of the page that loads from outside the game's own folder; a <base> or a refresh meta; letters
+# that read like such a tag in a script written in game.html; a control character in an address; no game.html;
+# a file over 25 MiB, or 20,000 files. Its own build log says which, and only the owner can read it.
+#
+# Three ways in: after CI on main; every hour (the last commit of a busy hour is picked up here, if GitHub runs
+# it); by hand (Actions > Site > Run workflow), where "now" skips the hour's rule.
 # The address it asks is the secret SITE_DEPLOY_HOOK. Without the secret it still publishes, and asks nothing.
 # To switch it off: Actions > Site > Disable workflow (the page then stays at the last commit it served).
 on:
@@ -28,11 +40,13 @@ on:
   workflow_dispatch:
     inputs:
       now:
-        description: Ask the site now, even if the page was built less than an hour ago
+        description: Ask the site now, even if it was asked less than an hour ago
         type: boolean
         default: false
 env:
   MINUTES_BETWEEN_BUILDS: 60
+  SIGNAL_AFTER_MINUTES: 10    # asked this long ago and the page has not been built since: the run ends red
+  ASKED: refs/site/asked      # where this workflow remembers when it last asked, and for which commit
   PAGE: https://play.scottfitzgerald.ai/river-ninja/
   BUILT: built   # the branch of built files
   FROM: main     # the branch they are built from
@@ -78,7 +92,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write   # to replace the branch `built`, and for nothing else. No code of the game runs in this job.
+      contents: write   # to replace the branch `built` and to move refs/site/asked, and for nothing else. No code of the game runs in this job.
     env:
       REMOTE: https://github.com/${{ github.repository }}.git
       # git in this job reads no configuration of the machine or the user (a filter or a hook set up there is
@@ -93,7 +107,6 @@ jobs:
           name: site
           path: incoming/dist
       - name: Publish the files as the branch of built files
-        id: publish
         if: github.event_name == 'workflow_run'
         env:
           COMMIT: ${{ github.event.workflow_run.head_sha }}
@@ -113,8 +126,6 @@ jobs:
           committed=$(git -C history log -1 --no-walk --format=%cI "$COMMIT")
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           echo "::add-mask::$auth"   # GitHub hides the token itself in the log, not this form of it
-          # what was published before this run, told to the asking step once, however this step ends
-          was=''; trap 'echo "was=$was" >> "$GITHUB_OUTPUT"' EXIT
           for try in 1 2 3; do
             # What is published now, and of which commit. Two runs can finish in either order: the older never
             # replaces the newer, and a run that loses the race looks again.
@@ -145,12 +156,12 @@ jobs:
             echo "$BUILT moved while this run was publishing: looking again ($try)"
           done
           stop "$BUILT could not be replaced in three tries"
-      - name: Ask the site to rebuild, if the page is behind the built files and old enough
+      - name: Ask the site to rebuild, if the page is behind the built files and the last ask is old enough
         env:
           HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
           WAY: ${{ github.event_name }}
           NOW: ${{ inputs.now }}
-          WAS: ${{ steps.publish.outputs.was }}
+          TOKEN: ${{ github.token }}
         run: |
           # Which commit the built files are of, now.
           tip=$(git ls-remote "$REMOTE" "refs/heads/$BUILT" | cut -f1)
@@ -158,30 +169,67 @@ jobs:
           rm -rf look; git init -q look
           git -C look fetch -q --no-tags --depth 1 "$REMOTE" "$tip"
           head=$(git -C look show "FETCH_HEAD:source.json" 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true)
-          if [ -z "$head" ]; then echo "::error::$BUILT does not say which commit its files are of"; exit 1; fi
+          if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::$BUILT does not say which commit its files are of (its source.json has no commit id of 40 hex letters)"; exit 1; fi
           # The page says which commit it serves and when it was built, in a public file.
           page=$(curl -fsS --max-time 20 "${PAGE}version.json" 2>/dev/null || true)
           live=$(printf '%s' "$page" | jq -r '.commit // empty' 2>/dev/null || true)
           built=$(printf '%s' "$page" | jq -r '.built // empty | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' 2>/dev/null || true)
           if [ -n "$live" ] && [ "$head" = "$live" ]; then echo "the page already serves $head: nothing asked"; exit 0; fi
-          if [ -z "$live" ] || [ -z "$built" ]; then
-            # No page yet, no answer, or an answer that cannot be read: the hourly run and a run by hand ask
-            # (the site's build decides). A run after CI does not: a page that stays unreadable would
-            # otherwise be asked for at every merge.
-            if [ "$WAY" = "workflow_run" ]; then echo "the page gives no version that can be read: left for the hourly run ($BUILT is of $head)"; exit 0; fi
-            why="the page gives no version that can be read"
-          else
-            age=$(( ( $(date -u +%s) - built ) / 60 ))
-            if [ "$NOW" = "true" ]; then why="asked by hand, now"
-            elif [ "$age" -lt "$MINUTES_BETWEEN_BUILDS" ]; then
-              echo "the page serves $live, built $age minutes ago; $BUILT is of $head: left for a later run (one build in $MINUTES_BETWEEN_BUILDS minutes)"; exit 0
-            elif [ "$WAY" = "workflow_run" ] && [ "$WAS" != "$live" ]; then
-              # the page was already behind before this commit: a build may be failing. The hourly run asks,
-              # so a build that keeps failing is tried once an hour, not once a merge.
-              echo "the page serves $live and was already behind $BUILT before this commit: left for the hourly run"; exit 0
-            else why="the page serves $live, built $age minutes ago"
+          if [ -n "$live" ] && [ -n "$built" ]; then serves="the page serves $live"; stays="The page stays at $live."
+          else serves="the page gives no version that can be read"; stays="The page gives no version that can be read."; live=''; built=''; fi
+          now=$(date -u +%s)
+          # When this workflow last asked, and for which commit: the date and the one line of a commit with no files.
+          last=$(git ls-remote "$REMOTE" "$ASKED" | cut -f1)
+          asked_at=''; asked_for=''; ago=0
+          if [ -n "$last" ] && git -C look fetch -q --no-tags --depth 1 "$REMOTE" "$last" 2>/dev/null; then
+            said=$(git -C look log -1 --no-walk --format='%ct %s' FETCH_HEAD 2>/dev/null || true)
+            if [[ "$said" =~ ^([0-9]{1,12})\ asked\ ([0-9a-f]{40})$ ]]; then asked_at=${BASH_REMATCH[1]}; asked_for=${BASH_REMATCH[2]}; fi
+          fi
+          # An ask dated in the future (more than a clock's few minutes) is no ask: it would hold every later one
+          # back. It is taken for none, and the next ask overwrites it.
+          if [ -n "$asked_at" ] && [ "$asked_at" -gt $(( now + 300 )) ]; then
+            echo "::warning::$ASKED is dated in the future: taken for no ask at all"; asked_at=''; asked_for=''
+          fi
+          if [ -n "$asked_at" ]; then ago=$(( (now - asked_at) / 60 )); if [ "$ago" -lt 0 ]; then ago=0; fi; fi
+          # THE SIGNAL: asked a while ago, and the page has not been built since. The site's build stopped or failed.
+          stuck=''
+          if [ -n "$asked_at" ] && [ "$ago" -ge "$SIGNAL_AFTER_MINUTES" ] && { [ -z "$built" ] || [ "$built" -lt "$asked_at" ]; }; then
+            stuck="THE PAGE IS STUCK: the site did not take the files of $asked_for, asked for $ago minutes ago. Its build stopped or failed (its own log says why). $stays"
+          fi
+          # THE RULE, the same for every way in: ask when the last ask is old enough, or there was none.
+          why=''
+          if [ "$NOW" = "true" ]; then why="asked by hand, now"
+          elif [ -z "$asked_at" ]; then why="not asked before"
+          elif [ "$ago" -ge "$MINUTES_BETWEEN_BUILDS" ]; then why="last asked $ago minutes ago"
+          else echo "$serves; $BUILT is of $head; last asked $ago minutes ago: left for a later run (one ask in $MINUTES_BETWEEN_BUILDS minutes)"
+          fi
+          if [ -n "$why" ] && [ -z "$HOOK" ]; then echo "::notice::no SITE_DEPLOY_HOOK secret is set: nothing asked ($serves; $BUILT is of $head)"; why=''; fi
+          if [ -n "$why" ]; then
+            # Write down the ask FIRST, and only over what was just read: of two runs that both want to ask, one
+            # push is refused, and that run asks nothing.
+            auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+            echo "::add-mask::$auth"
+            tree=$(git -C look hash-object -t tree -w /dev/null)
+            mark=$(GIT_AUTHOR_NAME='github-actions[bot]' GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' GIT_AUTHOR_DATE="$now +0000" \
+              GIT_COMMITTER_NAME='github-actions[bot]' GIT_COMMITTER_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' GIT_COMMITTER_DATE="$now +0000" \
+              git -C look commit-tree "$tree" -m "asked $head")
+            if ! git -C look -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+                push -q --force-with-lease="$ASKED:$last" "$REMOTE" "$mark:$ASKED" 2>/dev/null; then
+              if [ "$(git ls-remote "$REMOTE" "$ASKED" | cut -f1)" != "$last" ]; then
+                echo "another run asked the site in this moment: nothing asked by this one"; why=''
+              else
+                # It cannot remember. Go by the page's own age: never stop publishing or asking for this.
+                echo "::warning::$ASKED could not be written, so this run cannot remember that it asked: going by the page's age alone"
+                if [ -z "$built" ]; then
+                  if [ "$WAY" = "workflow_run" ]; then echo "$serves: left for the hourly run or a run by hand"; why=''; fi
+                elif [ "$NOW" != "true" ] && [ $(( (now - built) / 60 )) -lt "$MINUTES_BETWEEN_BUILDS" ]; then
+                  echo "$serves, built $(( (now - built) / 60 )) minutes ago: left for a later run"; why=''
+                fi
+              fi
             fi
           fi
-          if [ -z "$HOOK" ]; then echo "::notice::no SITE_DEPLOY_HOOK secret is set: nothing asked ($why; $BUILT is of $head)"; exit 0; fi
-          curl --fail --silent --show-error --max-time 30 --retry 2 -X POST "$HOOK" --output /dev/null
-          echo "asked: $why; $BUILT is of $head"
+          if [ -n "$why" ]; then
+            if ! curl --fail --silent --show-error --max-time 30 --retry 2 -X POST "$HOOK" --output /dev/null; then echo "::error::the site could not be asked: its hook did not answer"; exit 1; fi
+            echo "asked: $why; $serves; $BUILT is of $head"
+          fi
+          if [ -n "$stuck" ]; then echo "::error::$stuck"; exit 1; fi
