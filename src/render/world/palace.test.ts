@@ -49,6 +49,7 @@ describe('Journey palace and sealed shrine',()=>{
     ['palace-crown',8,4,.5,true],
     ['palace-gallery',23.5,16.27,1.28,true],['palace-gallery',2.44,15.9,28.2,true],
     ['palace-gallery',3.5,15.715,1.28,true],
+    ['palace-gallery',13.5,15.874,1.28,true],['palace-gallery',13.5,16.27,1.28,true],
     ['palace-crown',7.779,4,3.099,true],['palace-wall',1.5,12.6,12.5,false],
     ['palace-wall',4.927,12.56,2.499,false],['palace-wall',3.794,6.62,3.099,false],
     ['palace-terrace',3.4,.799,1,false],['palace-terrace',1.3,.799,1.65,false],
@@ -70,6 +71,9 @@ describe('Journey palace and sealed shrine',()=>{
     level.bounds.min.z+=100;level.bounds.max.z+=100;
     for(const [tag,box,tiers] of [
       ['palace-crown',box3(-34,42,216,-26,46,seed===1?217:216.5),1],
+      ['palace-crown',box3(-24,42,216,-16,46,216.5),1],
+      ['palace-gallery',box3(-37.5,29.126,214.18,-24,45,215.46),1],
+      ['palace-gallery',box3(-16,28.73,214.18,-2.5,45,215.46),1],
       ['palace-crown',box3(-8.573,42,251.399,-.794,46,254.498),1],
       ['palace-wall',box3(-13.5,29.44,249.9,-8.573,42,252.399),1],
       ['palace-wall',box3(-.794,35.38,251.399,3,42,254.498),1],
