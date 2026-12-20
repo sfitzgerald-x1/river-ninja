@@ -313,6 +313,54 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     expect(pursuing(w, 1)).toBe(true);
   });
 
+  it('(Sol r5) a LIST pursuePath is ONE line for the corridor, the lead AND the waiting point', () => {
+    const lv = level({ paths: [{ ...ROAD, id: 'south', points: [at(0, 0, -58), at(0, 0, 0)] }, { ...ROAD, id: 'north', points: [at(0, 0, 2), at(0, 0, 58)] }] });
+    const g = trio(1, -30).map((sp) => ({ ...sp, ambush: { ...(sp.ambush as B), pursuePath: ['south', 'north'] } }));
+    const w = rig(g, lv);
+    hold(w, 1.0, 0, -32);
+    const m = (w.phantoms as B[]).find((q) => q.groupId === 1 && !q.dead && q.pursuingNow);
+    expect(m).toBeTruthy();
+    // a sprinter at z −4 running +z: led across the join onto the 'north' piece
+    const ply = { ...(w.player as B), pos: at(0, 0, -4), vel: { x: 0, y: 0, z: 12 } };
+    const lead = m.leadPoint(w.ctx(), ply);
+    expect(lead).not.toBeNull();
+    expect(Math.abs(lead.x)).toBeLessThan(0.01);
+    expect(lead.z).toBeGreaterThan(2);
+    // the waiting point is on the line, not the member's own position
+    const hp = m.holdPoint(w.ctx(), at(5, 0, 20));
+    expect(Math.abs(hp.x)).toBeLessThan(0.01);
+    expect(Math.abs(hp.z - 20)).toBeLessThan(0.01);
+    console.log(`[pursuit] list line: lead (${lead.x.toFixed(2)}, ${lead.z.toFixed(2)}) · hold (${hp.x.toFixed(2)}, ${hp.z.toFixed(2)})`);
+  });
+
+  it('(Sol r5) a STARTED strike clears the no-ground clock and wins its step over a later failure, as a found point does', () => {
+    const w = rig(trio(1, -30));
+    hold(w, 1.0, 0, -32);
+    const [m, n] = (w.phantoms as B[]).filter((q) => q.groupId === 1 && !q.dead);
+    m.noteSearch(w.ctx(), false);
+    expect(m.pursueHold).toBe(true);
+    m.noteStrike(w.ctx()); // (its tell published)
+    n.noteSearch(w.ctx(), false); // a later failure on the same step
+    expect(m.pursueHold).toBe(false);
+  });
+
+  it('(Sol r5) while holding, a member beyond the ground strike’s reach keeps to the line — it never walks at him', () => {
+    // he stands on a 12 m pillar 9 m off the road: no appear point near him, so the group holds; beyond the 6 m ground
+    // strike every member keeps to the road (the waiting point), never walking at him
+    const w = rig(trio(1, -30), level({ ...flatLevel([solid(box3(8.4, 0, -26.6, 9.6, 12, -25.4))]), paths: [ROAD] }));
+    hold(w, 1.0, 0, -32);
+    const ms = (w.phantoms as B[]).filter((q) => q.groupId === 1 && !q.dead);
+    hold(w, 3.0, 9, -26, undefined, 12);
+    let minD = Infinity, held = 0;
+    for (let i = 0; i < 180; i++) {
+      hold(w, 1 / 60, 9, -26, undefined, 12);
+      for (const q of ms) if (!q.dead && q.pursueHold && q.seq === 'none') { held++; minD = Math.min(minD, Math.hypot(q.pos.x - 9, q.pos.z + 26)); }
+    }
+    console.log(`[pursuit] holding, him on a pillar 9 m off the road: nearest holding member ${minD.toFixed(2)} m (${held} member-ticks held); xs ${ms.map((q) => q.pos.x.toFixed(2)).join(' ')}`);
+    expect(held).toBeGreaterThan(0);
+    expect(minD).toBeGreaterThan(8);
+  });
+
   it('a SECOND group woken by a HIT fights on today’s leash: it does not pursue and does not take the slot', () => {
     const w = rig([...trio(1, -30), ...trio(2, 10)]);
     hold(w, 1.0, 0, -32);

@@ -960,9 +960,12 @@ export class PhantomActor implements EnemyActor {
       PURSUE_FOUND_AT.set(sq, ctx.time); // (a success wins on its step: a later failure that step does not set the clock)
     } else if (!PURSUE_NOGROUND.has(sq) && PURSUE_FOUND_AT.get(sq) !== ctx.time) PURSUE_NOGROUND.set(sq, ctx.time);
   }
-  /** (pursuit) a strike started by a living member clears the no-ground clock (the Lead's (d)). */
-  private noteStrike(): void {
-    if (this.pursuingNow && this.squad) PURSUE_NOGROUND.delete(this.squad);
+  /** (pursuit) a strike that has ACTUALLY STARTED (its tell published) by a living member clears the no-ground clock and
+   *  wins its step over a later failure that step, as a found point does (the Lead's (d)). */
+  private noteStrike(ctx: SimContext): void {
+    if (!this.pursuingNow || !this.squad) return;
+    PURSUE_NOGROUND.delete(this.squad);
+    PURSUE_FOUND_AT.set(this.squad, ctx.time);
   }
   /** (pursuit) no valid appear point exists for the group: no PORTAL arrival starts; it keeps to the road, and one within
    *  reach of him still strikes from where it stands. */
@@ -971,7 +974,7 @@ export class PhantomActor implements EnemyActor {
   }
   /** (pursuit) where it waits while holding: the path point nearest him (dry road), pulled toward him to ≤ pursueHoldRadius. */
   private holdPoint(ctx: SimContext, at: Vec3): Vec3 {
-    const path = this.pursuitPath(ctx);
+    const path = this.pursuitCfg(ctx); // (the same joined line as the corridor)
     if (!path) return this.pos;
     const q = polyDist(path, at).q;
     const d = distXZ(q, at);
@@ -980,7 +983,7 @@ export class PhantomActor implements EnemyActor {
   }
   /** (pursuit) an arrival's lead: a point AHEAD of a fast-moving player along the path, or null (today's search). */
   private leadPoint(ctx: SimContext, p: Actor): Vec3 | null {
-    const path = this.pursuitPath(ctx);
+    const path = this.pursuitCfg(ctx); // (the same joined line as the corridor)
     if (!path || path.length < 2) return null;
     const v = p.vel;
     const sp = Math.hypot(v.x, v.z);
@@ -1617,7 +1620,7 @@ export class PhantomActor implements EnemyActor {
       this.releaseMelee();
       this.role = 'chase';
       // within reach of him it closes to strike from where it stands (the ground leap, its full tell); else the road
-      const near = distXZ(this.pos, target) <= PHANTOM_AI.groundLeapMax + 2;
+      const near = distXZ(this.pos, target) <= PHANTOM_AI.groundLeapMax; // (beyond the ground strike's reach: the line)
       if (near) {
         if (this.moveTo(ctx, target, speed, PHANTOM_AI.groundLeapMax - 1) !== 'moving') this.wantYaw = yawToward(this.pos, target);
       } else if (this.moveTo(ctx, this.holdPoint(ctx, target), speed, 0.8) !== 'moving') this.wantYaw = yawToward(this.pos, target);
@@ -1834,7 +1837,6 @@ export class PhantomActor implements EnemyActor {
     this.commitStrike(landAt);
     sq.leaveRing(this.id);
     this.role = 'sequence';
-    this.noteStrike();
     this.ground = true;
     this.seq = 'tell';
     this.seqT = 0;
@@ -1844,6 +1846,7 @@ export class PhantomActor implements EnemyActor {
     this.hitOnce = new HitOnce();
     this.wantYaw = yawToward(this.pos, target);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
+    this.noteStrike(ctx); // (its tell is published: the strike has started)
   }
 
   /**
@@ -1992,7 +1995,6 @@ export class PhantomActor implements EnemyActor {
   }
 
   private startTell(ctx: SimContext, target: Vec3 | null): void {
-    this.noteStrike();
     // the chosen point must still be PHYSICALLY valid (a body walked into it, a gate closed, …): else search again from
     // here. (A player who turned toward it meanwhile earned the warning: the view is not re-checked.)
     let at = this.appearAt!;
@@ -2026,6 +2028,7 @@ export class PhantomActor implements EnemyActor {
     this.presence = 0;
     ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.seqFrom! }, to: { ...at }, duration: PHANTOM.appearTell });
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
+    this.noteStrike(ctx); // (its tell is published: the strike has started)
   }
 
   private startLeap(ctx: SimContext, target: Vec3 | null): void {
