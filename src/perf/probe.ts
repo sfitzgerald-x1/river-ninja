@@ -1,6 +1,7 @@
 // Frame-timing probe: per-frame wall interval, CPU time per system, GPU time per pass (EXT_disjoint_timer_query_webgl2),
 // renderer.info totals, JS heap (GC drops), long tasks / long animation frames, and first-use events (new shader
 // programs, new textures). Fixed-capacity typed arrays: recording a frame allocates nothing.
+import { ProgramFrames } from './programs';
 
 export const CHANNELS = [
   'frame', // rAF interval (ms) — what the player sees
@@ -31,8 +32,12 @@ const CH = Object.fromEntries(CHANNELS.map((c, i) => [c, i])) as Record<Channel,
 export interface FrameEvent {
   frame: number;
   t: number; // performance.now() at frame end
-  /** 'program' frame events: the new programs' three.js cache keys */
+  /** 'program' frame events: the created programs' three.js cache keys */
   keys?: string[];
+  /** 'program' frame events: net cache growth this frame (creations minus evictions) */
+  net?: number;
+  /** 'program' render events: each program a draw created, with the object that drew it */
+  created?: { key: string; label: string; object: string }[];
   kind: 'program' | 'texture' | 'gc' | 'longtask' | 'note';
   detail: string;
   ms?: number;
@@ -54,7 +59,7 @@ export class Probe {
   private cur: Float64Array;
   events: FrameEvent[] = [];
   longFrames: { start: number; duration: number; blocking: number; scripts: { src: string; fn: string; ms: number; invoker: string }[] }[] = [];
-  private lastPrograms = -1;
+  private programFrames = new ProgramFrames();
   private lastTextures = -1;
   private lastHeap = 0;
   allocMB = 0; // summed positive heap deltas (allocation estimate)
@@ -101,19 +106,22 @@ export class Probe {
     if (info) {
       const progs = info.programs?.length ?? 0;
       const tex = info.memory.textures;
-      if (this.lastPrograms >= 0 && progs > this.lastPrograms) {
-        // name the new programs (three appends them): material type / ShaderMaterial name
-        const names = (info.programs ?? []).slice(this.lastPrograms).map((p) => {
-          const g = p as { name?: string; type?: string };
-          return `${g.type ?? '?'}${g.name ? ':' + g.name : ''}`;
+      // programs CREATED this frame are found by identity (the cache can evict one and create another in the same frame:
+      // its length is not a creation count); net growth is kept as its own number
+      const diff = this.programFrames.next(info.programs ?? []);
+      if (diff && diff.created.length)
+        this.events.push({
+          frame: this.count,
+          t: now,
+          kind: 'program',
+          added: diff.created.length,
+          net: diff.net,
+          detail: `+${diff.created.length} programs created (cache ${progs}, net ${diff.net >= 0 ? '+' : ''}${diff.net}: ${diff.created.map((p) => p.label).join(', ')}) ${this.where}`,
+          ms: frameMs,
+          keys: diff.created.map((p) => p.key),
         });
-        // (and their cache keys: which variant — skinned / instanced / alpha-tested / double-sided … — a later program is)
-        const keys = (info.programs ?? []).slice(this.lastPrograms).map((p) => String((p as { cacheKey?: string }).cacheKey ?? ''));
-        this.events.push({ frame: this.count, t: now, kind: 'program', added: progs - this.lastPrograms, detail: `+${progs - this.lastPrograms} programs (${progs}: ${names.join(', ')}) ${this.where}`, ms: frameMs, keys });
-      }
       if (this.lastTextures >= 0 && tex > this.lastTextures)
         this.events.push({ frame: this.count, t: now, kind: 'texture', detail: `+${tex - this.lastTextures} textures (${tex}) ${this.where}`, ms: frameMs });
-      this.lastPrograms = progs;
       this.lastTextures = tex;
       c[CH.programs] = progs;
       c[CH.textures] = tex;
