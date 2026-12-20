@@ -492,6 +492,62 @@ describe('the white assassins: pursuit (ambush.pursue)', () => {
     expect(endAt).toBeLessThan(6.2);
   });
 
+  // ---- THE CADENCE (the Lead's ruling): a pursuing group presses at a leashed group's rhythm
+  /** every strike START by a member of group `g`: a portal's vanish beginning, or a ground leap's tell */
+  const startLog = (w: ReturnType<typeof setup>, g: number) => {
+    const out: { t: number; id: number }[] = [];
+    const of = (id: number) => (w.phantoms as B[]).find((ph) => ph.id === id && ph.groupId === g);
+    w.sim.events.on('teleport', (e: B) => { if (e.phase === 'vanish' && of(e.actorId)) out.push({ t: w.sim.time, id: e.actorId }); });
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (of(e.enemyId)?.ground) out.push({ t: w.sim.time, id: e.enemyId }); });
+    return out;
+  };
+  it('CADENCE: strike starts by DIFFERENT LIVING members of a pursuing group are at least pursueStartGap (2.5 s) apart', () => {
+    expect(PHANTOM_AI.pursueStartGap).toBe(2.5);
+    const w = rig(trio(1, -40));
+    const log = startLog(w, 1);
+    hold(w, 1, 0, -40);
+    expect(pursuing(w, 1)).toBe(true);
+    hold(w, 30, 0, -40);
+    let minGap = Infinity;
+    for (let i = 1; i < log.length; i++) if (log[i].id !== log[i - 1].id) minGap = Math.min(minGap, log[i].t - log[i - 1].t);
+    console.log(`[pursuit] cadence: ${log.length} starts in 30 s; the closest two by different members ${minGap.toFixed(2)} s apart`);
+    expect(log.length).toBeGreaterThan(4);
+    expect(minGap).toBeGreaterThanOrEqual(PHANTOM_AI.pursueStartGap - 1e-6);
+  });
+  /** group 1's strike starts for 30 s after its spring, with the gap set to `gap`; `pre` members killed before it springs;
+   *  `killFirstStarter`: the first member to start dies at that moment */
+  const cadenceRun = (gap: number, pre: number, killFirstStarter: boolean) => {
+    const saved = PHANTOM_AI.pursueStartGap;
+    (PHANTOM_AI as B).pursueStartGap = gap;
+    try {
+      const w = rig(trio(1, -40));
+      for (let k = 0; k < pre; k++) (w.phantoms as B[]).find((ph) => ph.groupId === 1 && !ph.dead)!.die(w.ctx(), false);
+      const log = startLog(w, 1);
+      let killed = false;
+      hold(w, 31, 0, -40, () => {
+        if (!killFirstStarter || killed || !log.length) return;
+        const starter = (w.phantoms as B[]).find((ph) => ph.id === log[0].id && !ph.dead);
+        if (starter) { starter.die(w.ctx(), false); killed = true; }
+      });
+      if (killFirstStarter) expect(killed).toBe(true);
+      return log.map((e) => `${e.id}@${e.t.toFixed(3)}`).join(' ');
+    } finally {
+      (PHANTOM_AI as B).pursueStartGap = saved;
+    }
+  };
+  it('CADENCE: a LONE survivor keeps its own cooldown — its starts are the same with the gap as without it', () => {
+    const withGap = cadenceRun(2.5, 2, false);
+    console.log(`[pursuit] a sole member: starts ${withGap}`);
+    expect(withGap.split(' ').length).toBeGreaterThan(3);
+    expect(withGap).toBe(cadenceRun(0, 2, false));
+  });
+  it('CADENCE: a start by a member SINCE DEAD does not count — the survivor starts as it would with no gap', () => {
+    const withGap = cadenceRun(2.5, 1, true);
+    console.log(`[pursuit] the first starter killed: starts ${withGap}`);
+    expect(withGap.split(' ').length).toBeGreaterThan(3);
+    expect(withGap).toBe(cadenceRun(0, 1, true));
+  });
+
   it('ENDS: his death', () => {
     const w = rig(trio(1, -30));
     hold(w, 1.0, 0, -32);
