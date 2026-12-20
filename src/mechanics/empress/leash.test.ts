@@ -92,7 +92,7 @@ describe('LEASH-ENGAGE (lite): one area is "in"; the leash is time; her guards g
     });
 
   it('a sight or a shout never engages her for a player outside "in"; a walk-up who stands at her door never engages her', { timeout: 120_000 }, () => {
-    for (const at of [{ x: -30, z: 216.05 }, { x: -30, z: 213 }, { x: 1.4, z: 239.4 }, { x: -7.5, z: 251.0 }]) {
+    for (const at of [{ x: -30, z: 215.6 }, { x: -30, z: 213 }, { x: 1.4, z: 239.4 }, { x: -7.5, z: 251.0 }]) {
       const { w, n, E } = rig(at);
       E.notice(w.ctx(), { ...w.player.pos }, 'sight');
       E.notice(w.ctx(), { ...w.player.pos }, 'group');
@@ -138,5 +138,47 @@ describe('LEASH-ENGAGE (lite): one area is "in"; the leash is time; her guards g
     }
     if (outAt >= 0 && n.disengaged) expect(n.letGoAt - outAt).toBeLessThanOrEqual(1.0 + 2 / 60 + 1e-6);
     void t0;
+  });
+});
+
+describe('LEASH-ENGAGE: the leash timer holds until her gate is shut (the Ronin\'s rule)', () => {
+  it("the reviewer's doorway-lip dance (real input, 0.5 s out / 0.5 s in across her line, engaged by his throw): she lets go within two cycles and latches; her fire walls never run a fight with him dancing", { timeout: 180_000 }, () => {
+    const { w, n, E, step } = rig({ x: -30, z: 218 });
+    const fort = w.level.forts.find((f) => f.bossSpawnId === E.id)!;
+    const line = (fort.sealInside ?? fort.courtyard).min.z;
+    E.notice(w.ctx(), { ...w.player.pos }, 'hit'); // engaged by his hit (as his shuriken would)
+    step();
+    expect(E.bossInfo().engaged).toBe(true);
+    const t0 = w.sim.time;
+    let crossings = 0;
+    let wasOut = w.player.pos.z < line;
+    for (let i = 0; i < 60 * 8 && !n.disengaged; i++) {
+      const phase = Math.floor((w.sim.time - t0) / 0.5) % 2; // 0: out (−z), 1: in (+z)
+      step([phase === 0 ? 'back' : 'forward']);
+      const isOut = w.player.pos.z < line;
+      if (isOut !== wasOut) crossings++;
+      wasOut = isOut;
+    }
+    console.log(`[leash] dance: let go after ${(n.letGoAt - t0).toFixed(2)} s, ${crossings} line crossings; gate shut ticks ${n.gateShutTicks}`);
+    expect(n.disengaged, 'she let go').toBe(1);
+    expect(n.letGoAt - t0, 'within two dance cycles (+ the walk to the line)').toBeLessThanOrEqual(3.0);
+    // latched: no damage to her, no re-engage while he stays out
+    for (let i = 0; i < 60 * 3; i++) step(['back']);
+    const hp = E.hp();
+    for (let i = 0; i < 60 * 3; i++) step([], i % 24 === 0);
+    expect(E.hp()).toBe(hp);
+    expect(n.engaged).toBe(1);
+  });
+
+  it('engaged by a hit from her approach and walking straight in: let go once on the way (1.0 s outside), then a fresh fight once he is in', { timeout: 180_000 }, () => {
+    const { w, n, E, step } = rig({ x: -30, z: 203 }); // (13.5 m out: ≈ 1.6 s at a run before her line)
+    E.notice(w.ctx(), { ...w.player.pos }, 'hit'); // engaged by his hit from her approach
+    step();
+    for (let i = 0; i < 60 * 10 && w.player.pos.z < 226; i++) step(['forward']);
+    for (let i = 0; i < 60 * 2; i++) step();
+    if (n.engaged === 0) return; // (his shuriken never reached her from there: nothing to pin)
+    expect(n.disengaged, 'let go once on the way').toBe(1);
+    expect(n.engaged, 'engaged again once inside').toBe(2);
+    expect(E.bossInfo().engaged).toBe(true);
   });
 });

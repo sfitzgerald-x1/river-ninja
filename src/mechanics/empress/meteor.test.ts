@@ -344,3 +344,29 @@ describe("THE METEOR's knock: a shove off the top and a small hop, never a launc
     });
 });
 
+
+describe('THE METEOR and her leash on a wall top (her sealInside = her walls\' outer faces)', () => {
+  it('mid-fight, her walls up, he climbs her west wall top and stands 5 s: she does NOT let go; the meteor marks the wall top and knocks him into her court', { timeout: 120_000 }, () => {
+    const { w, E, tells, hits } = rig(-30, 230);
+    let disengaged = 0;
+    w.sim.events.on('bossDisengaged', () => disengaged++);
+    w.run(2); // engaged, her gate shut behind him
+    Object.assign(w.player.pos, { x: -36.75, y: 33.0, z: 232 });
+    w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+    (E as unknown as { prevPlayerPos: unknown }).prevPlayerPos = { ...w.player.pos };
+    const up = w.sim.time;
+    let markedOnWall = false;
+    while (w.sim.time < up + 5 && Math.abs(w.player.pos.y - 33.0) < 0.1) {
+      w.step(scriptedInput([], [], [], 0));
+      if (tells.length && tells[tells.length - 1].box.min.x <= -36.75 && tells[tells.length - 1].box.max.x >= -36.75) markedOnWall = true;
+    }
+    expect(disengaged, 'she does not let go of a player on her wall top').toBe(0);
+    expect(E.bossInfo().engaged).toBe(true);
+    expect(markedOnWall, 'the meteor marks the wall top').toBe(true);
+    w.run(1.5);
+    expect(hits.some((h) => h.by === E.id)).toBe(true);
+    const c = E.court;
+    const p = w.player.pos;
+    expect(p.x >= c.min.x - 1.5 && p.x <= c.max.x + 1.5 && p.z >= c.min.z - 1.5 && p.z <= c.max.z + 1.5 && p.y < 32, `knocked into her court (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`).toBe(true);
+  });
+});

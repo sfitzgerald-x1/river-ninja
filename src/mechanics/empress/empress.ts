@@ -243,8 +243,10 @@ export class EmpressActor implements BossActor {
   private readonly fightBox: Box3;
   /** The latch was set by her leash (he left the fight area), not by the unreachable rule. */
   private outsideLatch = false;
-  /** LEASH-ENGAGE: seconds he has been outside her fight area, continuously, while she is engaged. */
+  /** LEASH-ENGAGE: her leash timer — seconds he has been outside her fight area (see the leash for when it goes down). */
   private outsideT = 0;
+  /** LEASH-ENGAGE: her fort has a gate (a fort without one keeps the plain rule: the timer clears inside). */
+  private readonly hasGate: boolean;
   /** METEOR: the top under the player this step (inside her walls, ≥ minRise over her floor), or null. */
   private perchTop: { box: Box3; top: number } | null = null;
   /** METEOR: her fort's `sealInside`, if it has one. */
@@ -381,6 +383,7 @@ export class EmpressActor implements BossActor {
     this.court = fort ? fort.courtyard : { min: { x: p.x - 17, y: p.y - 2, z: p.z - 15 }, max: { x: p.x + 17, y: p.y + 14, z: p.z + 15 } };
     this.courtRect = { x0: this.court.min.x, z0: this.court.min.z, x1: this.court.max.x, z1: this.court.max.z };
     this.fightBox = fort?.sealInside ?? this.court;
+    this.hasGate = !!fort?.gate;
     this.fortSeal = fort?.sealInside ?? null;
     this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0x6e3) >>> 0);
     for (const e of level.spawns.enemies) if (e.id !== spawn.id && e.groupId === spawn.groupId) this.guardPosts.set(e.id, { pos: { ...e.pos }, yaw: e.yaw });
@@ -1833,8 +1836,14 @@ export class EmpressActor implements BossActor {
     // leashTime continuously, he has left the fight: she resets ONCE and latches him out (no re-engage on sight or a shout,
     // his hits on her refused) until he is back in. Her guards get no latch (the lead's L4): stood down by her reset, and
     // ordinary heavies to him after that, as on main
-    if (this.inFight(p.pos, 0)) this.outsideT = 0;
-    else {
+    // THE TIMER (the Ronin's final rule, after the reviewer's doorway-lip dance): it FILLS while he is outside "in"; it goes
+    // DOWN only once her gate is shut; inside "in" with her gate still open it HOLDS — so before the seal every fraction of
+    // a second outside counts and none is paid back (a 0.5 s out / 0.5 s in dance across her door line reaches leashTime
+    // after two cycles). A fort with no gate: the timer clears inside, as before
+    if (this.inFight(p.pos, 0)) {
+      if (!this.hasGate) this.outsideT = 0;
+      else if (ctx.physics.dynamicSolids().some((d) => d.tag === 'gate' && d.group === this.fortId)) this.outsideT = Math.max(0, this.outsideT - ctx.dt);
+    } else {
       this.outsideT += ctx.dt;
       if (this.outsideT > EMPRESS_AI.leashTime + 1e-9) {
         this.outsideT = 0;
