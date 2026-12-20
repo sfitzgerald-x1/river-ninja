@@ -70,6 +70,30 @@ it('keeps earth and flagstone independent across bends, unequal widths and overl
   map.dispose(); reverse.dispose();
 });
 
+it('centres both washes through the palace lintel, without straightening the next turn',()=>{
+  const line={...earth,id:'thousand-gates',width:2.6,points:[p(-8,-8),p(-1,-5),p(0,-4),p(0,1),p(0,3),p(5,10),p(5,25)]};
+  const flags={...line,surface:'stone' as const,id:'thousand-gates-paving'};
+  const gate:Solid={tag:'seal-lintel',material:'wood',id:220,box:box3(-4,10,-2.5,4,11,.99)};
+  const map=new WalkingPaths([line,flags],[gate]).texture(terrain)!;
+  const {width,height,data}=map.image;
+  let outside=0;
+  for(let j=0;j<height;j++) {
+    const z=(j+.5)*44/height-10;
+    let centre=0,mass=0,diff=0;
+    for(let i=0;i<width;i++) {
+      const k=2*(j*width+i);
+      diff+=Math.abs(data![k]-data![k+1]);
+      mass+=data![k]; centre+=data![k]*((i+.5)*38/width-18);
+    }
+    if(z>=-2.5 && z<=.99) {
+      expect(diff).toBe(0);
+      expect(Math.abs(centre/mass)).toBeLessThan(.06);
+    } else if(z>8) outside+=diff;
+  }
+  expect(outside).toBeGreaterThan(0);
+  map.dispose();
+});
+
 it('meets built ends without painting over decks, ignores degenerate input and gives main routes priority',()=>{
   const stairs:LevelPath={...earth,surface:'stairs',points:[p(3,16),p(3,20)]};
   const boards:LevelPath={...earth,surface:'boards',points:[p(3,20),p(3,30)]};

@@ -13,11 +13,10 @@
 //   · A PLINTH TOP.
 // The high tops inside the box (the pavilion's roof, the gatehouse and its lintel, the front crown, the strip wall) stand
 // ≥ floor + 12, out of reach from anything above (floor + 1.6 + the kit's 6.7 m lip + 0.8 = floor + 9.1).
-// THE WEDGE, PINNED AS IT IS (journey only; the lead: no fill — a cover is either a 27 m pillar or a new top the outside
-// hill reaches; the clean fix, lowering the terrain inside her box at that corner to her floor, is on the after-launch
-// list): at (−3.34, 246.76) a 76–80° terrain face rises from 30 to 39.6 between her east and north fire walls. A body
-// placed there with her walls DOWN slides to her floor; with her walls UP it is held (≈ y 38.65), NOT grounded. A later
-// change cannot move it silently.
+// THE WEDGE IS GONE (journey only): at (−3.34, 246.76) a 76–80° terrain face rose from 30 to 39.6 between her east and
+// north fire walls, and a body placed there with her walls UP was held (y 38.65, not grounded). The terrain coder brought
+// those cells (x −4 … −3, z 245.5 … 247) down to her floor (rn/terrain-palace, the lead's option 3): a body placed there
+// now comes to rest on her floor with her walls down AND up. Pinned, so a later change cannot bring the wedge back.
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -32,7 +31,8 @@ import { longForm } from '../journey/mode';
 const T = { timeout: 1_800_000 };
 type Motor = { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number }; grounded: boolean };
 const FLOOR_RISE = 1.6; // (her floor class)
-const SEAT = 1.8; // (her line and ring reach a body below this)
+const SEAT = 1.8; // (her line and ring reach a body below this — NOTE: with the low-fire change coming this becomes 0.6 m above
+// the terrain under the feet; the margin test is restated then)
 const HIGH = 12; // (the named high tops stand at least this over her floor)
 const HIGH_TAGS = /^(crimson-pavilion|gatehouse|gatehouse-lintel|palace-crown|palace-wall)$/;
 
@@ -111,12 +111,14 @@ describe("her seal box: every standable place inside it is her floor, a wall top
         for (const s of high) expect(s.box.max.y - floor, `${s.tag} ${s.id}`).toBeGreaterThanOrEqual(HIGH - 1e-6);
       });
 
-  it('the journey: THE WEDGE at her north-east corner, pinned as it is (walls down: a placed body slides to her floor; walls up: held, not grounded)', T, () => {
+  it('the journey: her north-east corner has NO WEDGE (a body placed at the old wedge comes to rest on her floor, her walls down and up)', T, () => {
     const level = buildJourney(1);
     const floor = level.forts.find((q) => q.id === 2)!.courtyard.min.y + 0.5;
     const place = (up: boolean) => {
       const sim = new Sim(withWalls(level, up));
-      const p = createPlayer({ spawn: { x: -3.34, y: 36.7, z: 246.76 }, yaw: 0 });
+      // (at the old wedge, the body clear of both fire walls: its radius 0.35 inside x −3 and z 247 — a body placed overlapping
+      // a fire wall is pushed out through it, which is not a place a player can be)
+      const p = createPlayer({ spawn: { x: -3.36, y: 36.7, z: 246.6 }, yaw: 0 });
       sim.add(p);
       const m = (p as unknown as { motor: Motor }).motor;
       for (let k = 0; k < 60; k++) sim.step(emptyInput(), FIXED_DT);
@@ -124,9 +126,11 @@ describe("her seal box: every standable place inside it is her floor, a wall top
     };
     const down = place(false);
     const held = place(true);
-    console.log(`the wedge: walls down → (${down.x.toFixed(2)}, ${down.y.toFixed(2)}, ${down.z.toFixed(2)}); walls up → (${held.x.toFixed(2)}, ${held.y.toFixed(2)}, ${held.z.toFixed(2)}), grounded ${held.grounded}`);
-    expect(Math.abs(down.y - floor)).toBeLessThan(0.3); // (slid down to her floor)
-    expect(held.y).toBeGreaterThan(floor + 8); // (held up in the corner)
-    expect(held.grounded).toBe(false);
+    console.log(`the old wedge: walls down → (${down.x.toFixed(2)}, ${down.y.toFixed(2)}, ${down.z.toFixed(2)}); walls up → (${held.x.toFixed(2)}, ${held.y.toFixed(2)}, ${held.z.toFixed(2)}), grounded ${held.grounded}`);
+    expect(Math.abs(down.y - floor)).toBeLessThan(FLOOR_RISE); // (on her floor)
+    expect(held.y - floor).toBeLessThan(FLOOR_RISE); // (walls up too: on her floor, not held up in the corner)
+    expect(held.grounded).toBe(true);
+    const S = level.forts.find((q) => q.id === 2)!.sealInside!;
+    for (const r of [down, held]) expect(r.x <= S.max.x && r.z <= S.max.z, `inside her box: (${r.x.toFixed(2)}, ${r.z.toFixed(2)})`).toBe(true);
   });
 });
