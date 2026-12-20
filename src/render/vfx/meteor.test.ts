@@ -98,7 +98,7 @@ describe('the struck top burning', () => {
   });
   it('low fire looks low: with hurtHeight 0.6 no tongue of its burn stands taller than it hurts (the impact stays tall)', () => {
     let tongues = 0;
-    for (const age of [0.4, 1, 1.7, 2.3]) {
+    for (const age of [0.7, 1, 1.7, 2.3]) {
       const tell = new MeteorTell(), { stamps, batch } = recorder();
       tell.begin({ ...meteor, burnFor: 3, hurtHeight: 0.6 }, 0); tell.drawBurn(age, 4 + age, camera, batch);
       for (const s of stamps) {
@@ -111,9 +111,17 @@ describe('the struck top burning', () => {
     }
     expect(tongues).toBeGreaterThan(20);
   });
-  it('lasts burnFor seconds, fading in and out; none without burnFor', () => {
-    const alpha = (s: ReturnType<typeof burn>) => Math.max(0, ...s.filter(x => x.tile === Stamp.Rise).map(x => x.alpha));
-    expect(alpha(burn(0.05))).toBeLessThan(alpha(burn(1)));
+  it('catches for its 0.5 s grace after the blast (rim and a deep-red line, no warm wash, no tongues), then burns, fading out; none without burnFor', () => {
+    const tall = (x: { m: T.Matrix4 }) => new T.Vector3().setFromMatrixColumn(x.m, 1).length() > 1.5 * new T.Vector3().setFromMatrixColumn(x.m, 0).length();
+    const alpha = (s: ReturnType<typeof burn>) => Math.max(0, ...s.filter(x => x.tile === Stamp.Rise && tall(x)).map(x => x.alpha));
+    const warm = (s: ReturnType<typeof burn>) => s.filter(x => x.tile === Stamp.Stroke && !same(x.color, soot) && x.color.g > 0.15).length;
+    for (const age of [0.05, 0.3, 0.45]) {
+      const s = burn(age);
+      expect(s.filter(x => x.tile === Stamp.Rise && tall(x))).toHaveLength(0); // no tongues
+      expect(warm(s)).toBe(0); // no fire's wash (the deep-red line is not it)
+      expect(s.filter(x => x.tile === Stamp.Stroke).length).toBeGreaterThan(4); // its rim
+    }
+    expect(alpha(burn(0.6))).toBeLessThan(alpha(burn(1))); // catching fire
     expect(alpha(burn(2.8))).toBeLessThan(alpha(burn(1)));
     expect(burn(3.01)).toHaveLength(0);
     expect(burn(1, 0)).toHaveLength(0);

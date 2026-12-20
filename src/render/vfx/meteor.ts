@@ -10,6 +10,8 @@ import { Stamp, type Batch } from './ink';
 
 const soot = new T.Color('#240f17'), scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
 const gold = new T.Color('#ffbd42'), ember = new T.Color('#ffce59');
+/** A catching top's deep red (not yet burning: never the fire's orange). */
+const catchRed = new T.Color('#8a1e14');
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const wob = (k: number, time: number) => 0.5 + 0.5 * Math.sin(hash(k) * 6.2832 + time * (0.6 + 0.8 * hash(k + 17)));
 const ease = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
@@ -17,6 +19,8 @@ const ease = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * 
 export const METEOR_SLACK = 0.3;
 /** Seconds the impact (flash, burst, splash) plays after the blast lands. */
 export const METEOR_IMPACT = 0.6;
+/** Seconds after the blast before the struck top can burn a body (the Lead: a fixed 0.5 s grace): drawn catching. */
+export const METEOR_BURN_GRACE = 0.5;
 const up = new T.Vector3(0, 1, 0);
 
 export class MeteorTell {
@@ -144,8 +148,21 @@ export class MeteorTell {
    *  spread over it, and embers rising. Fades in under the impact, out over its last 0.6 s. */
   drawBurn(age: number, time: number, camera: T.PerspectiveCamera, stamps: Batch) {
     if (!(age < this.burnFor)) return;
-    const alpha = Math.min(1, age / 0.25) * Math.min(1, (this.burnFor - age) / 0.6);
     const w = this.x1 - this.x0, d = this.z1 - this.z0, cx = (this.x0 + this.x1) / 2, cz = (this.z0 + this.z1) / 2, y = this.y + 0.04;
+    if (age < METEOR_BURN_GRACE) {
+      // Catching (its grace: it cannot burn a body yet): a dark rim, a pulsing deep-red line just inside it, embers
+      // winking on the top. No warm wash, no tongues: not burning yet.
+      const pulse = 0.6 + 0.4 * Math.sin(time * 14);
+      this.rim(y + 0.004, 0.2, 0, soot, 0.9, stamps);
+      this.rim(y + 0.008, 0.08, 0.16, catchRed, pulse, stamps);
+      for (let e = 0; e < 6; e++) {
+        this.p.set(this.x0 + 0.2 + (w - 0.4) * hash(e + 150), y + 0.05, this.z0 + 0.2 + (d - 0.4) * hash(e + 160));
+        this.m.compose(this.p, camera.quaternion, this.scale.set(0.08, 0.08, 1));
+        stamps.add(this.m, ember, 0.5 + 0.5 * Math.sin(time * 9 + e * 2.1), Stamp.Bead);
+      }
+      return;
+    }
+    const alpha = Math.min(1, (age - METEOR_BURN_GRACE) / 0.25) * Math.min(1, (this.burnFor - age) / 0.6);
     const longX = w >= d, len = longX ? w : d, span = longX ? d : w;
     // The warm wash, in rows across the box's short side, inset 0.1 m.
     const rows = Math.max(1, Math.ceil(len / 1.5)), row = len / rows;
@@ -156,17 +173,7 @@ export class MeteorTell {
       stamps.add(this.m, r % 2 ? scarlet : orange, 0.42 * alpha, Stamp.Stroke);
     }
     // The ink edge on the rim: each side in segments of at most 1.6 m, a 0.2 m band centred on the edge.
-    for (let side = 0; side < 4; side++) {
-      const alongX = side % 2 === 0, sl = alongX ? w : d;
-      const ex = alongX ? cx : side === 1 ? this.x1 : this.x0, ez = alongX ? (side === 0 ? this.z0 : this.z1) : cz;
-      const n = Math.max(1, Math.ceil(sl / 1.6)), seg = sl / n;
-      for (let k = 0; k < n; k++) {
-        const u0 = Math.max(0, k * seg - 0.08 * seg), u1 = Math.min(sl, (k + 1) * seg + 0.08 * seg), u = (u0 + u1) / 2 - sl / 2;
-        this.p.set(alongX ? ex + u : ex, y + 0.004, alongX ? ez : ez + u);
-        this.along.set(alongX ? 1 : 0, 0, alongX ? 0 : 1); this.band(u1 - u0, 0.2);
-        stamps.add(this.m, soot, 0.9 * alpha, Stamp.Stroke);
-      }
-    }
+    this.rim(y + 0.004, 0.2, 0, soot, 0.9 * alpha, stamps);
     // Tongues over the top: about one per 1.5 m², at most 24, jittered in a grid inset 0.2 m, each flickering.
     const nx = Math.max(1, Math.min(6, Math.round(w / 1.25))), nz = Math.max(1, Math.min(4, Math.round(d / 1.25)));
     for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
@@ -189,6 +196,23 @@ export class MeteorTell {
     }
   }
 
+  /** Bands along the top's four edges, each side in segments of at most 1.6 m: `width` wide, centred `inset` m inside
+   *  the edge (0: on it). */
+  private rim(y: number, width: number, inset: number, color: T.Color, alpha: number, stamps: Batch) {
+    const w = this.x1 - this.x0, d = this.z1 - this.z0, cx = (this.x0 + this.x1) / 2, cz = (this.z0 + this.z1) / 2;
+    for (let side = 0; side < 4; side++) {
+      const alongX = side % 2 === 0, sl = (alongX ? w : d) - 2 * inset;
+      if (sl <= 0.05) continue;
+      const ex = alongX ? cx : side === 1 ? this.x1 - inset : this.x0 + inset, ez = alongX ? (side === 0 ? this.z0 + inset : this.z1 - inset) : cz;
+      const n = Math.max(1, Math.ceil(sl / 1.6)), seg = sl / n;
+      for (let k = 0; k < n; k++) {
+        const u0 = Math.max(0, k * seg - 0.08 * seg), u1 = Math.min(sl, (k + 1) * seg + 0.08 * seg), u = (u0 + u1) / 2 - sl / 2;
+        this.p.set(alongX ? ex + u : ex, y, alongX ? ez : ez + u);
+        this.along.set(alongX ? 1 : 0, 0, alongX ? 0 : 1); this.band(u1 - u0, width);
+        stamps.add(this.m, color, alpha, Stamp.Stroke);
+      }
+    }
+  }
   /** A camera-facing tongue `w` × `h` standing at (x, y, z), composed into `this.m` so that its WHOLE painted quad, at
    *  this camera's angle, stays over the box within `slack` (XZ): moved in from the edges, and shrunk if the box is
    *  too narrow for it. */
