@@ -1508,6 +1508,49 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
     VL = prev;
   }
 }
+/** A RESUME SHRINE's pose must be somewhere a player can be put back safely (the lead, after the user's Fort-shrine bug:
+ *  it stood in a room inside the King's fort, armed from the bridge — a death resumed him inside the arena past the
+ *  river): (1) OPEN GROUND — no solid whose top stands above the feet within SHRINE_OPEN m in plan; (2) outside every
+ *  fort's box and ward ring; (3) on the approach side of its activation zones: walkable from each zone WITHOUT entering
+ *  any fort (the forts' boxes are walls to the walk). */
+export const SHRINE_OPEN = 3;
+export function shrineResumeProblems(level: Level): string[] {
+  const out: string[] = [];
+  const forts = level.forts ?? [];
+  const ringOf = (f: (typeof forts)[number]) => [f.bounds, ...((f as { wards?: Box3[] }).wards ?? [])];
+  for (const c of level.checkpoints.filter((q) => q.shrine)) {
+    const at = `shrine ${c.id} '${c.name ?? ''}' at (${c.pos.x.toFixed(1)}, ${c.pos.z.toFixed(1)})`;
+    const feet = c.pos.y;
+    let clear = Infinity;
+    let by: Solid | null = null;
+    for (const s of level.solids) {
+      if (s.box.max.y <= feet + 0.3 || s.box.min.y > feet + 2.5) continue;
+      const dx = Math.max(s.box.min.x - c.pos.x, 0, c.pos.x - s.box.max.x);
+      const dz = Math.max(s.box.min.z - c.pos.z, 0, c.pos.z - s.box.max.z);
+      const d = Math.hypot(dx, dz);
+      if (d < clear) { clear = d; by = s; }
+    }
+    if (clear < SHRINE_OPEN) out.push(`${at}: not on open ground — solid ${by!.id} ('${by!.tag ?? ''}') ${clear.toFixed(2)} m away (≥ ${SHRINE_OPEN})`);
+    for (const f of forts) if (ringOf(f).some((b) => c.pos.x >= b.min.x && c.pos.x <= b.max.x && c.pos.z >= b.min.z && c.pos.z <= b.max.z)) out.push(`${at}: inside fort ${f.id}'s box or ward ring`);
+    const zones = c.activateZones ?? [];
+    if (!zones.length) continue;
+    const xs = [c.pos.x, ...zones.flatMap((b) => [b.min.x, b.max.x])];
+    const zs = [c.pos.z, ...zones.flatMap((b) => [b.min.z, b.max.z])];
+    const dom = { x0: Math.min(...xs) - 20, z0: Math.min(...zs) - 20, x1: Math.max(...xs) + 20, z1: Math.max(...zs) + 20 };
+    const walls = forts.map((f) => box3(f.bounds.min.x, -1e3, f.bounds.min.z, f.bounds.max.x, 1e4, f.bounds.max.z));
+    const cl = reachClosure(level, dom, [], walls);
+    const home = cl.near(c.pos.x, c.pos.z, 1.5);
+    for (const zb of zones) {
+      const zc = { x: (zb.min.x + zb.max.x) / 2, z: (zb.min.z + zb.max.z) / 2 };
+      if (forts.some((f) => zc.x >= f.bounds.min.x && zc.x <= f.bounds.max.x && zc.z >= f.bounds.min.z && zc.z <= f.bounds.max.z)) { out.push(`${at}: an activation zone's centre (${zc.x.toFixed(1)}, ${zc.z.toFixed(1)}) is inside a fort`); continue; }
+      const g = level.terrain ? zb.min.y + 1 : zb.min.y;
+      const walked = new Set(cl.walkFrom([{ x: zc.x, z: zc.z, y: g }]));
+      if (!home.some((i) => walked.has(i))) out.push(`${at}: not walkable from its activation zone at (${zc.x.toFixed(1)}, ${zc.z.toFixed(1)}) without entering a fort`);
+    }
+  }
+  return out;
+}
+
 function validateOn(level: Level, options: ValidateOptions & { order?: boolean; layout?: AscentLayout }): string[] {
   const { order = true, layout: _layout, ...opts } = options;
   void _layout;
@@ -1517,6 +1560,7 @@ function validateOn(level: Level, options: ValidateOptions & { order?: boolean; 
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
   out.push(...lineProblems(level, phys, VL), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain(VL)), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
+  out.push(...shrineResumeProblems(level));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

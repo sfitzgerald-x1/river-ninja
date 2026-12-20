@@ -218,7 +218,7 @@ export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[
   }
   const c = chainArc(ch, x, z);
   if (!host && c.d > SHRINE.pathMax) return `${c.d.toFixed(1)} m off the main line (≤ ${SHRINE.pathMax})`;
-  return enemyReachProblem(level, phys, x, y, z, true);
+  return enemyReachProblem(level, phys, x, y, z, true, undefined, true);
 }
 
 /**
@@ -226,10 +226,13 @@ export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[
  * detection reach of the pose, and no ambush trigger within its radius + 4 m; with `sight`, also no enemy with a line of
  * sight (eye → chest) within 30 m. (Bosses are exempt: a boss engages by its arena, not by detection — `kind: 'shogun'`.)
  */
-export function enemyReachProblem(level: Level, phys: PhysicsWorld | null, x: number, y: number, z: number, sight: boolean, exemptGroup?: number): string | null {
+export function enemyReachProblem(level: Level, phys: PhysicsWorld | null, x: number, y: number, z: number, sight: boolean, exemptGroup?: number, exemptFortArchers = false): string | null {
   const chest = { x, y: y + SHRINE.chest, z };
   for (const e of level.spawns.enemies) {
     if (e.kind === 'shogun' || e.groupId === exemptGroup) continue;
+    // (a RESUME SHRINE ignores a fort's post archers: a post never draws before its boss engages — measured, 0 arrows at
+    // the Fort shrine's bridgehead and both its entries before the King engages — and a resume is never in a live fight)
+    if (exemptFortArchers && (e as { class?: string }).class === 'archer' && e.fortId !== undefined) continue;
     if (e.ambush) {
       const d = Math.hypot(e.ambush.at.x - x, e.ambush.at.z - z);
       if (d < e.ambush.radius + SHRINE.ambushPlus) return `${d.toFixed(1)} m from ambusher ${e.id}'s trigger (≥ ${e.ambush.radius + SHRINE.ambushPlus})`;
