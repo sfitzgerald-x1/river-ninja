@@ -106,6 +106,20 @@ type Seq = 'rise' | 'hover' | 'windup' | 'dash' | 'cut' | 'recover' | 'dissolve'
 
 /** Can a wisp's body be at `p` (feet on the ground under it)? In the court, on real ground (never a trunk or ward top),
  *  its body clear of solids, no hazard, no kill volume, no deep water. */
+/** No solid's BOX overlaps `b` (a cylinder counted by its box: the conservative reading; 2 mm of skin) and no terrain rises into it. */
+export function clearOf(ctx: SimContext, b: Box3): boolean {
+  // (physics forgives a millimetre of overlap; a wisp's clearance does not: 2 mm of skin on every side)
+  const k: Box3 = { min: { x: b.min.x - SKIN, y: b.min.y, z: b.min.z - SKIN }, max: { x: b.max.x + SKIN, y: b.max.y, z: b.max.z + SKIN } };
+  if (!ctx.physics.isFree(k)) return false;
+  // (querySolids reads a cylinder by its round shape: ask a wider box, then test each candidate's BOX)
+  const wide: Box3 = { min: { x: k.min.x - 0.5, y: k.min.y, z: k.min.z - 0.5 }, max: { x: k.max.x + 0.5, y: k.max.y, z: k.max.z + 0.5 } };
+  for (const q of ctx.physics.querySolids(wide)) {
+    const o = q.box;
+    if (o.min.x < k.max.x && o.max.x > k.min.x && o.min.y < k.max.y && o.max.y > k.min.y && o.min.z < k.max.z && o.max.z > k.min.z) return false;
+  }
+  return true;
+}
+const SKIN = 0.002;
 export function ghostSpotOk(ctx: SimContext, host: WispHost, p: Vec3): boolean {
   if (!host.wispInCourt(p)) return false;
   const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
@@ -114,7 +128,7 @@ export function ghostSpotOk(ctx: SimContext, host: WispHost, p: Vec3): boolean {
   const R = WISP.radius;
   // (it hovers: anything up to overStep under any part of it is passed over — only its body above that must be clear)
   const box: Box3 = { min: { x: p.x - R, y: p.y + WISP.overStep, z: p.z - R }, max: { x: p.x + R, y: p.y + WISP.height - 0.05, z: p.z + R } };
-  if (!ctx.physics.isFree(box)) return false;
+  if (!clearOf(ctx, box)) return false;
   if (hazardAt(ctx.physics, p) || ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
   return true;
 }
@@ -126,6 +140,111 @@ export function ghostStep(ctx: SimContext, host: WispHost, fromY: number, x: num
   if (!Number.isFinite(g.y) || fromY - g.y > 3) return null;
   const p = { x, y: g.y, z };
   return ghostSpotOk(ctx, host, p) ? p : null;
+}
+
+/** Its body's box with its feet at `p` (from its overStep clearance up: anything lower under it is hovered over). */
+function bodyBox(p: Vec3): Box3 {
+  const R = WISP.radius;
+  return { min: { x: p.x - R, y: p.y + WISP.overStep, z: p.z - R }, max: { x: p.x + R, y: p.y + WISP.height - 0.05, z: p.z + R } };
+}
+/** Its body SWEPT from `from` to `to` touches no solid taller than its clearance: the box enclosing its body at both
+ *  ends of every piece of ≤ SWEEP m (conservative: it contains the true swept volume). */
+export function sweptBodyClear(ctx: SimContext, from: Vec3, to: Vec3): boolean {
+  const n = Math.max(1, Math.ceil(distXZ(from, to) / SWEEP));
+  let p0 = from;
+  for (let k = 1; k <= n; k++) {
+    const t = k / n;
+    const p1 = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, z: from.z + (to.z - from.z) * t };
+    const b0 = bodyBox(p0);
+    const b1 = bodyBox(p1);
+    // the floor under the piece every ≤ 4 cm (a sliver of lower floor between two tops lowers its body there)
+    let low = Math.min(p0.y, p1.y);
+    const m = Math.ceil(distXZ(p0, p1) / 0.04);
+    let gy = p0.y;
+    for (let i = 1; i < m; i++) {
+      const u = i / m;
+      const g = ctx.physics.groundHeight(p0.x + (p1.x - p0.x) * u, p0.z + (p1.z - p0.z) * u, gy + WISP.overStep + 0.05);
+      if (!Number.isFinite(g.y)) return false;
+      gy = g.y;
+      low = Math.min(low, g.y);
+    }
+    const u: Box3 = {
+      min: { x: Math.min(b0.min.x, b1.min.x), y: low + WISP.overStep, z: Math.min(b0.min.z, b1.min.z) },
+      max: { x: Math.max(b0.max.x, b1.max.x), y: Math.max(b0.max.y, b1.max.y), z: Math.max(b0.max.z, b1.max.z) },
+    };
+    if (!clearOf(ctx, u)) return false;
+    p0 = p1;
+  }
+  return true;
+}
+/** A drift / dash step from `from` toward (x, z): the ghostStep there AND its body swept clear on the way. */
+export function ghostMove(ctx: SimContext, host: WispHost, from: Vec3, x: number, z: number): Vec3 | null {
+  const q = ghostStep(ctx, host, from.y, x, z);
+  return q && sweptBodyClear(ctx, from, q) ? q : null;
+}
+const SWEEP = 0.2;
+
+/** THE ONE PREDICATE for a charge (the choice of a charge and the tests use it): from `a` along `yaw` for `len` m —
+ *  (ii) its BODY swept along the whole lane in pieces of ≤ 0.2 m (at hover height, its radius) touches no solid taller
+ *  than its 0.8 m clearance, every step a drift step it could take, and never leaves his court (inside the seal box);
+ *  (i) EVERY point of the cut's wedge at the lane's end — its interior and its whole boundary, as polar cells of ≤ 0.2 m,
+ *  each cell's enclosing box tested (conservative) — lies in his court, on floor within the clearance of b, and in no
+ *  solid between that clearance and its height. Returns b, or null. */
+export function chargeIsClear(ctx: SimContext, host: WispHost, a: Vec3, yaw: number, len: number): Vec3 | null {
+  const f = forwardFromYaw(yaw);
+  const n = Math.max(1, Math.ceil(len / SWEEP));
+  let prev: Vec3 = a;
+  for (let k = 1; k <= n; k++) {
+    const s = (k / n) * len;
+    const q = ghostMove(ctx, host, prev, a.x + f.x * s, a.z + f.z * s);
+    if (!q) return null;
+    prev = q;
+  }
+  const b = prev;
+  return wedgeIsClear(ctx, host, b, yaw) ? b : null;
+}
+/** (i) above: the wedge from `b` along `yaw` (WISP.charge.radius, ± halfAngleDeg) on free court floor. */
+export function wedgeIsClear(ctx: SimContext, host: WispHost, b: Vec3, yaw: number): boolean {
+  const R = WISP.charge.radius;
+  const half = (WISP.charge.halfAngleDeg * Math.PI) / 180;
+  const nr = Math.max(1, Math.ceil(R / SWEEP));
+  const na = Math.max(1, Math.ceil((2 * half * R) / SWEEP));
+  const pt = (i: number, j: number): Vec3 => {
+    const r = (R * i) / nr;
+    const th = yaw - half + (2 * half * j) / na;
+    return { x: b.x + Math.sin(th) * r, y: b.y, z: b.z + Math.cos(th) * r };
+  };
+  // the grid's points (every cell corner, the boundary included): in the court, on floor within the clearance of b
+  for (let i = 0; i <= nr; i++)
+    for (let j = 0; j <= na; j++) {
+      const p = pt(i, j);
+      if (!host.wispInCourt(p)) return false;
+      const g = ctx.physics.groundHeight(p.x, p.z, b.y + WISP.overStep + 1e-3);
+      if (!Number.isFinite(g.y) || Math.abs(g.y - b.y) > WISP.overStep + 1e-6) return false;
+      if (i === 0) break;
+    }
+  // every cell (its four corners and its outer arc's middle, enclosed): no solid from the clearance to its height
+  const y0 = b.y + WISP.overStep + 1e-3;
+  const y1 = b.y + WISP.height;
+  for (let i = 0; i < nr; i++)
+    for (let j = 0; j < na; j++) {
+      const ps = [pt(i, j), pt(i, j + 1), pt(i + 1, j), pt(i + 1, j + 1)];
+      const r1 = (R * (i + 1)) / nr;
+      const thm = yaw - half + (2 * half * (j + 0.5)) / na;
+      ps.push({ x: b.x + Math.sin(thm) * r1, y: b.y, z: b.z + Math.cos(thm) * r1 });
+      let x0 = Infinity,
+        x1 = -Infinity,
+        z0 = Infinity,
+        z1 = -Infinity;
+      for (const q of ps) {
+        x0 = Math.min(x0, q.x);
+        x1 = Math.max(x1, q.x);
+        z0 = Math.min(z0, q.z);
+        z1 = Math.max(z1, q.z);
+      }
+      if (!clearOf(ctx, { min: { x: x0 - 1e-3, y: y0, z: z0 - 1e-3 }, max: { x: x1 + 1e-3, y: y1, z: z1 + 1e-3 } })) return false;
+    }
+  return true;
 }
 
 let tellSeq = 1;
@@ -267,9 +386,11 @@ export class WispActor implements Actor {
   private resolveMark(tellId: number): void {
     this.marks.delete(tellId);
   }
-  /** Every published mark of its that has not resolved: `groundTellCancel`, strictly before its danger starts. */
+  /** Every published mark of its that has not RESOLVED (its own update delivering its cut, or completing its rise):
+   *  `groundTellCancel` — by the mark's state, whatever the clock says (a hit on its contact tick, processed before
+   *  its update, leaves a mark that will never be delivered: the review of 9310edb, item 1). */
   private cancelMarks(ctx: SimContext): void {
-    for (const [tellId, dangerAt] of this.marks) if (ctx.time < dangerAt - 1e-9) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId });
+    for (const tellId of this.marks.keys()) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId });
     this.marks.clear();
   }
   /** Its rise, marked on the ground ('wispRise') for WISP.rise.time; cancelled if it ends before it has risen. */
@@ -281,11 +402,11 @@ export class WispActor implements Actor {
   }
   private riseTell = 0;
 
-  /** A published charge that has not lit yet: `groundTellCancel` (strictly before its danger starts). */
+  /** A published charge whose cut has not been delivered: `groundTellCancel` (by its state, not the clock). */
   private callOffTell(ctx: SimContext): void {
     if (!this.a || this.struck) return;
     if (this.marks.has(this.tellId)) {
-      if (ctx.time < this.marks.get(this.tellId)! - 1e-9) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: this.tellId });
+      ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: this.tellId });
       this.marks.delete(this.tellId);
     }
     const sq = this.host.wispSquad();
@@ -390,7 +511,7 @@ export class WispActor implements Actor {
     const step = speed * ctx.dt;
     for (const off of [0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57, 2.2, -2.2]) {
       const f = forwardFromYaw(yaw + off * this.orbitDir);
-      const q = ghostStep(ctx, this.host, this.pos.y, this.pos.x + f.x * step, this.pos.z + f.z * step);
+      const q = ghostMove(ctx, this.host, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step);
       if (!q) continue;
       this.vel.x = (q.x - this.pos.x) / ctx.dt;
       this.vel.z = (q.z - this.pos.z) / ctx.dt;
@@ -461,40 +582,13 @@ export class WispActor implements Actor {
     this.setSeq('windup');
     return true;
   }
-  /** A charge at `aim`: the lane from here (every 0.25 m a drift step it could take) to b, `short` m before `aim`, and
-   *  the WHOLE cut wedge at b (its far arc and its sides sampled) on free court floor — the published tell and the hit
-   *  are one shape, and none of it may lie past his seal, inside a solid or off the floor. Null: no such charge. */
+  /** A charge at `aim` (b `short` m before it): chargeIsClear, the one predicate. Null: no such charge. */
   private planCharge(ctx: SimContext, aim: Vec3): { len: number; yaw: number; end: Vec3 } | null {
-    const d = distXZ(this.pos, aim);
-    const len = d - WISP.charge.short;
+    const len = distXZ(this.pos, aim) - WISP.charge.short;
     if (len < WISP.charge.minLen || len > WISP.charge.maxLen) return null;
     const yaw = yawToward(this.pos, aim);
-    const f = forwardFromYaw(yaw);
-    let y = this.pos.y;
-    const n = Math.max(1, Math.ceil(len / 0.25));
-    let end: Vec3 | null = null;
-    for (let k = 1; k <= n; k++) {
-      const s = (k / n) * len;
-      const q = ghostStep(ctx, this.host, y, this.pos.x + f.x * s, this.pos.z + f.z * s);
-      if (!q) return null; // a taller piece in the lane: it repositions instead (keeps circling)
-      y = q.y;
-      end = q;
-    }
-    if (!end) return null;
-    const half = (WISP.charge.halfAngleDeg * Math.PI) / 180;
-    for (const rf of [0.5, 1]) {
-      for (let k = -2; k <= 2; k++) {
-        const a = yaw + (half * k) / 2;
-        const x = end.x + Math.sin(a) * WISP.charge.radius * rf;
-        const z = end.z + Math.cos(a) * WISP.charge.radius * rf;
-        if (!this.host.wispInCourt({ x, y: end.y, z })) return null;
-        const g = ctx.physics.groundHeight(x, z, end.y + WISP.overStep);
-        if (!Number.isFinite(g.y) || Math.abs(g.y - end.y) > WISP.overStep) return null;
-        // (a solid through the cut's height there — a wall, a pillar, a deck; a grave or a step under it is passed over)
-        if (!ctx.physics.isFree({ min: { x: x - 0.05, y: g.y + 1.0, z: z - 0.05 }, max: { x: x + 0.05, y: g.y + 1.6, z: z + 0.05 } })) return null;
-      }
-    }
-    return { len, yaw, end };
+    const end = chargeIsClear(ctx, this.host, this.pos, yaw, len);
+    return end ? { len, yaw, end } : null;
   }
   /** Where the charge aims: the player, or (leadAim) where he is heading at the contact — his velocity × the time to
    *  contact, clamped to WISP.charge.leadMax m and shrunk until the point is free court floor. */
@@ -562,7 +656,7 @@ export class WispActor implements Actor {
     const step = Math.min(left, WISP.charge.speed * ctx.dt);
     let planted = left <= 1e-6;
     if (!planted) {
-      const q = ghostStep(ctx, this.host, this.pos.y, this.pos.x + f.x * step, this.pos.z + f.z * step);
+      const q = ghostMove(ctx, this.host, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step);
       const blocked = !q || this.bodyAt(ctx, q);
       if (blocked) {
         // a body (or a changed lane) ahead: it stops here — never passing through anyone; the cut lands from the stop,
