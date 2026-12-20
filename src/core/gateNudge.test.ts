@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, GameEvents, Level } from './contract';
-import { GATE_HOLD_S, GATE_NUDGE_AXES, GATE_NUDGE_HOLD_S, GATE_NUDGE_PROGRESS_S, GATE_NUDGE_SPEED, GateController, clearAlong, clearLine, nudgeAxis } from './gates';
+import { GATE_HOLD_S, GATE_SWING_S, GATE_NUDGE_AXES, GATE_NUDGE_HOLD_S, GATE_NUDGE_PROGRESS_S, GATE_NUDGE_SPEED, GateController, clearAlong, clearLine, nudgeAxis } from './gates';
 import { box3 } from './math';
 import { Sim } from './sim';
 import { makeTestLevel } from './testLevel';
@@ -63,9 +63,10 @@ describe('door-line nudge (GateController, swing)', () => {
     sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
     run(GATE_NUDGE_HOLD_S + 0.1);
     expect(nudges.length).toBeGreaterThan(0);
-    pl.box = box3(-0.3, 0, 151.1, 0.3, 1.8, 151.7); // the motor walked him off the line
+    pl.box = box3(-0.3, 0, 151.1, 0.3, 1.8, 151.7); // the motor walked him off the line (still within GATE_CLEAR_M)
     const count = nudges.length;
-    run(3.5); // GATE_HOLD_S has passed: the swing starts and completes
+    expect(sim.time).toBeLessThan(GATE_HOLD_S); // before the clearance hold would have let the swing start
+    run(GATE_SWING_S + 0.05); // a nudge cleared him: the swing starts at once and completes, not after GATE_HOLD_S
     expect(nudges.length).toBe(count);
     expect(gates.isClosed(fortId)).toBe(true);
   });
@@ -102,13 +103,27 @@ describe('door-line nudge (GateController, swing)', () => {
     expect(nudges).toEqual([]);
     run(0.1);
     expect(nudges.length).toBeGreaterThan(0);
-    // he steps off and back on: the clock restarts
+    // Lead's ruling, no second grace: he steps off and straight back on, and is nudged THE STEP he touches the line
     pl.box = box3(-0.3, 0, 152, 0.3, 1.8, 152.6);
-    sim.add(guard); // hold the gate again so the test can re-enter
+    sim.add(guard); // keep the gate open so he can re-enter
     run(0.2);
     sim.actors = sim.actors.filter((a) => a !== guard);
     pl.box = box3(-0.3, 0, 150.4, 0.3, 1.8, 151.0);
     const count = nudges.length;
+    run(1 / 60);
+    expect(nudges.length).toBe(count + 1);
+  });
+
+  it('a fresh engagement starts with a fresh hold (the no-second-grace flag clears when the fort opens)', () => {
+    const { sim, fortId, nudges, run } = setup();
+    const pl = playerAt(150.4);
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(GATE_NUDGE_HOLD_S + 0.05);
+    expect(nudges.length).toBeGreaterThan(0);
+    sim.events.emit('bossDisengaged', { enemyId: 950, fortId });
+    const count = nudges.length;
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
     run(GATE_NUDGE_HOLD_S - 0.05);
     expect(nudges.length).toBe(count);
   });
@@ -137,6 +152,8 @@ describe('door-line nudge (GateController, swing)', () => {
     expect(second).not.toEqual({ x: 0, y: 0, z: 1 });
     expect(second.z).toBe(0); // a sideways axis whose end point keeps him inside
     run(2 * GATE_NUDGE_PROGRESS_S + 0.1); // both sideways axes fail too; -z would put his centre outside
+    // then the inward diagonals (last resort) get their window each, and fail the same way
+    run(4 * GATE_NUDGE_PROGRESS_S + 0.2);
     const count = nudges.length;
     run(1);
     expect(nudges.length).toBe(count);
@@ -256,5 +273,68 @@ describe('door-line nudge (GateController, swing)', () => {
     const count = nudges.length;
     run(1);
     expect(nudges.length).toBe(count); // off the line: no more nudges
+  });
+
+  it('review r3: a corner leg that would sweep through a thin strip (the 360-tick oscillation fixture) now leaves the line', () => {
+    // west strip, north strip, and a thin strip at the west strip's inner edge: clearing the west strip along +x sweeps
+    // through the thin one (its end point does not touch it), then -x off the thin one sends him back: on cfeb70a2 the
+    // two alternate without either being masked
+    const west = box3(-10, 0, 150.5, -9, 6, 170);
+    const north = box3(-10, 0, 169.0, 10, 6, 170);
+    const thin = box3(-9.08, 0, 168.0, -9.0, 6, 170); // a thin strip at the west strip's inner edge, past his body
+    const { sim, gates, fortId, nudges, run } = setup([west, north, thin]);
+    const pl = body(1, 'player', box3(-9.7, 0, 169.2, -9.1, 1.8, 169.8));
+    sim.add(pl);
+    sim.events.on('gateNudge', (e) => {
+      const step = GATE_NUDGE_SPEED / 60;
+      pl.box = box3(pl.box.min.x + e.dir.x * step, 0, pl.box.min.z + e.dir.z * step, pl.box.max.x + e.dir.x * step, 1.8, pl.box.max.z + e.dir.z * step);
+    });
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    run(GATE_NUDGE_HOLD_S + 360 / 60);
+    const onLine = [west, north, thin].some((w) => pl.box.min.x < w.max.x && pl.box.max.x > w.min.x && pl.box.min.z < w.max.z && pl.box.max.z > w.min.z);
+    expect(onLine).toBe(false);
+    run(3.5);
+    expect(gates.isClosed(fortId)).toBe(true);
+    void nudges;
+  });
+
+  it('review r3: a nudge making exactly GATE_NUDGE_MIN_PROGRESS per window is never masked', () => {
+    // a deep strip along +z: the only clear inward axis is +z (2.95 m); -z ends outside, ±x are too long
+    const strip = box3(-9.5, 0, 150.5, 9.5, 6, 153.5);
+    const { sim, fortId, nudges, run } = setup([strip]);
+    const pl = body(1, 'player', box3(-0.3, 0, 150.6, 0.3, 1.8, 151.2));
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    while (nudges.length === 0) run(1 / 60); // stop on the first nudge's tick: the window starts here
+    expect(nudges.at(-1)!.dir).toEqual({ x: 0, y: 0, z: 1 });
+    const perTick = 0.3 / (GATE_NUDGE_PROGRESS_S * 60); // exactly the minimum, per window
+    // the motor moves him only on ticks after a nudge, so each window's travel is exactly 60 × perTick
+    let moving = nudges.length > 0;
+    for (let i = 0; i < 4 * 60; i++) {
+      if (moving) pl.box = box3(-0.3, 0, pl.box.min.z + perTick, 0.3, 1.8, pl.box.max.z + perTick);
+      const before = nudges.length;
+      run(1 / 60);
+      moving = nudges.length > before;
+    }
+    expect(nudges.length).toBeGreaterThan(200);
+    expect(nudges.every((n) => n.dir.z === 1 && n.dir.x === 0)).toBe(true);
+  });
+
+  it("Lead's ruling: at a corner where no straight axis is left, the diagonal (the sum of the two strips' inward normals) is used", () => {
+    const level = levelWithGate();
+    const f = level.forts[0];
+    const west = box3(-10, 0, 150.5, -9.3, 6, 170);
+    const south = box3(-10, 0, 150.5, 10, 6, 151.2);
+    const b = box3(-9.7, 0, 150.7, -9.1, 1.8, 151.3);
+    const out = { d: 0 };
+    // straight axes unavailable (masked as they would be by blocked solids at the Empress's NE corner)
+    const i = nudgeAxis(f, b, [west, south], 0b1111, out);
+    expect(i).toBeGreaterThanOrEqual(4);
+    const [ax, az] = GATE_NUDGE_AXES[i];
+    expect(ax).toBeGreaterThan(0);
+    expect(az).toBeGreaterThan(0);
+    // the diagonal clears both strips
+    const m = box3(b.min.x + ax * out.d, 0, b.min.z + az * out.d, b.max.x + ax * out.d, 1.8, b.max.z + az * out.d);
+    for (const w of [west, south]) expect(m.min.x >= w.max.x || m.max.x <= w.min.x || m.min.z >= w.max.z || m.max.z <= w.min.z).toBe(true);
   });
 });
