@@ -869,7 +869,7 @@ export class HollowRonin implements BossActor, WispHost {
         ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId() });
       }
     }
-    this.coven.remove(); // (wisps) removed with him
+    this.coven.remove(ctx); // (wisps) removed with him (their live marks cancelled)
     if (this.squad && this.squad.members.get(this.id) === (this as unknown)) this.squad.members.delete(this.id);
     for (const u of this.unlisten) u();
     this.unlisten = [];

@@ -120,27 +120,57 @@ describe('WISPS: THE COUNT', () => {
     }
   });
 
-  it('A LATER KILL rises 3.0 s after its death; the free wisp counted as the FIRST phantom killed after it (≤ 3 a fight)', () => {
+  it('A LATER KILL rises 3.0 s after its death — and the fallback wisp NEVER uses up a kill\'s rise (review item 3)', () => {
     const s = toBeat(3, 0);
     for (let i = 0; i < steps(ARM + 0.1); i++) s.w.step();
-    expect(s.rises().length).toBe(1); // the free one
+    expect(s.rises().length).toBe(1); // the fallback: none had fallen
     const kill = (k: number) => (s.w.phantoms[k] as unknown as { die(c: SimContext, silent: boolean): void }).die(s.w.ctx(), false);
-    kill(0); // credited to the free wisp: no rise
-    for (let i = 0; i < steps(4); i++) {
-      healEachStep(s.w);
-      s.w.step();
-    }
-    expect(s.rises().length).toBe(1);
-    // free the slot count (maxAlive 2 leaves room): the second kill rises 3.0 s after it
-    kill(1);
+    kill(0);
     const killedAt = s.w.sim.time;
     for (let i = 0; i < steps(3.2); i++) {
       healEachStep(s.w);
       s.w.step();
     }
-    expect(s.rises().length).toBe(2);
+    expect(s.rises().length).toBe(2); // the kill's own wisp
     expect(s.rises()[1].t - killedAt).toBeGreaterThanOrEqual(WISP.coven.laterDelay - DT - 1e-9);
     expect(s.rises()[1].t - killedAt).toBeLessThanOrEqual(WISP.coven.laterDelay + DT + 1e-9);
+  });
+
+  it('THE TOTALS (the user\'s rule: every killed escort rises once; one rises if none had fallen): 0 / 1 / 2 / 3 kills before his half, and all three after it', () => {
+    const total = (before: number, after: number) => {
+      const s = toBeat(3, before);
+      s.r.coven.maxAlive = 9; // (the count, not the slots)
+      for (let i = 0; i < steps(ARM + 0.5); i++) s.w.step();
+      for (let k = before; k < before + after; k++) (s.w.phantoms[k] as unknown as { die(c: SimContext, silent: boolean): void }).die(s.w.ctx(), false);
+      for (let i = 0; i < steps(6); i++) {
+        healEachStep(s.w);
+        (s.r as unknown as { cooldown: number }).cooldown = 99;
+        s.w.step();
+      }
+      return { risen: s.r.coven.stats.risen, free: s.r.coven.stats.free };
+    };
+    expect(total(0, 0)).toEqual({ risen: 1, free: 1 });
+    expect(total(1, 0)).toEqual({ risen: 1, free: 0 });
+    expect(total(2, 0)).toEqual({ risen: 2, free: 0 });
+    expect(total(3, 0)).toEqual({ risen: 3, free: 0 });
+    expect(total(0, 3)).toEqual({ risen: 4, free: 1 });
+    expect(total(1, 2)).toEqual({ risen: 3, free: 0 });
+  });
+
+  it('THE FALLBACK IS PER FIGHT: a fresh engagement after a reset, with no kills, raises it again', () => {
+    const s = toBeat(0, 0);
+    for (let i = 0; i < steps(ARM + 0.2); i++) s.w.step();
+    expect(s.r.coven.stats.free).toBe(1);
+    (s.r as unknown as { disengage(c: SimContext): void }).disengage(s.w.ctx());
+    for (let i = 0; i < steps(1); i++) s.w.step();
+    engage(s.w);
+    s.w.step();
+    expect(s.r.debugBeat(s.w.ctx())).toBe(true);
+    for (let i = 0; i < steps(ARM + 0.3); i++) {
+      healEachStep(s.w);
+      s.w.step();
+    }
+    expect(s.r.coven.stats.free).toBe(2);
   });
 });
 
@@ -189,24 +219,89 @@ describe('WISPS: THE MARKED CHARGE', () => {
     expect(s.dmg.length).toBe(1);
     expect(s.dmg[0].amount).toBe(WISP.charge.damage);
     expect(s.dmg[0].t).toBeGreaterThanOrEqual(t.t + t.dangerStart! - 1e-9);
-    expect(s.dmg[0].t).toBeLessThanOrEqual(t.t + t.dangerStart! + WISP.charge.holdMax + DT + 1e-9);
+    expect(s.dmg[0].t).toBeLessThanOrEqual(t.t + t.dangerStart! + DT + 1e-9); // exactly at its danger start (no hold)
     expect(wsp.stats.landed).toBe(1);
   });
 
-  it('a WALK begun 0.4 s into the windup clears the drawn wedge: no pip', () => {
+  it('THE SIDESTEP (review item 1): from a standing start anywhere in the wedge, a perpendicular STEP begun 0.4 s after the mark (and a WALK begun at 0.25 s) clears the cut; standing still is cut', () => {
+    const half = (WISP.charge.halfAngleDeg * Math.PI) / 180;
+    const R = WISP.charge.radius;
+    const spots: [number, number][] = [];
+    for (const a of [0.3, 0.6, 0.9, 1.2, 1.4]) for (const f of [-0.9, -0.5, 0, 0.5, 0.9]) spots.push([a, f * a * Math.tan(half)]);
+    let hits = 0;
+    let cases = 0;
+    for (const [axial, lat] of spots) {
+      if (Math.hypot(axial, lat) > R) continue;
+      for (const [startAt, stick] of [
+        [0.4, 0.6],
+        [0.25, 0.45],
+      ] as const) {
+        const s = toCharge();
+        const t = s.tell;
+        const yaw = Math.atan2(t.b!.x - t.a.x, t.b!.z - t.a.z);
+        const nx = Math.cos(yaw);
+        const nz = -Math.sin(yaw);
+        // stand there (feet on the floor, still) from the tell's first tick
+        const place = { x: t.b!.x + Math.sin(yaw) * axial + nx * lat, z: t.b!.z + Math.cos(yaw) * axial + nz * lat };
+        Object.assign(s.w.player.pos, { x: place.x, z: place.z });
+        Object.assign(s.w.player.vel, { x: 0, y: 0, z: 0 });
+        // the side away from the lane's axis (on it: either); the camera faces down the lane, the stick strafes
+        const side = lat > 1e-6 ? 1 : lat < -1e-6 ? -1 : 1;
+        s.dmg.length = 0;
+        while (s.w.sim.time < t.t + t.dangerStart! + 0.3) {
+          s.hold();
+          const inp = scriptedInput([], [], [], yaw);
+          if (s.w.sim.time >= t.t + startAt - 1e-9) inp.move = { x: -side * stick, y: 0 }; // (strafe right = −n)
+          s.w.step(inp);
+        }
+        cases++;
+        hits += s.dmg.length;
+      }
+    }
+    expect(cases).toBeGreaterThan(30);
+    expect(hits).toBe(0);
+    // standing still on the aimed spot: cut
     const s = toCharge();
-    const t = s.tell;
-    const yaw = Math.atan2(t.b!.x - t.a.x, t.b!.z - t.a.z) + Math.PI / 2; // sideways to the lane
-    while (s.w.sim.time < t.t + 0.4) {
+    s.dmg.length = 0;
+    while (s.w.sim.time < s.tell.t + s.tell.dangerStart! + 0.3) {
       s.hold();
       s.w.step();
     }
-    s.dmg.length = 0;
-    while (s.w.sim.time < t.t + t.dangerStart! + 0.5) {
-      s.hold();
-      s.w.step(scriptedInput(['forward'], [], [], yaw));
-    }
-    expect(s.dmg.length).toBe(0);
+    expect(s.dmg.length).toBe(1);
+  });
+
+  it('A WALKER who keeps walking straight across is cut (the lead aim); a runner going straight outruns it', () => {
+    const run = (stick: number) => {
+      const s = toBeat(0, 0);
+      // (his body kept out of the court's middle: a body in the lane stops the dash — its own test)
+      const hold = () => {
+        (s.r as unknown as { cooldown: number }).cooldown = 99;
+        Object.assign(s.r.pos, { x: 13, z: 13 });
+      };
+      // walk across the court (x −9 → +9 at z −2, back and forth) until the first charge, then keep walking
+      let dir = 1;
+      for (let i = 0; i < steps(ARM + 8) && !s.wispTells().length; i++) {
+        hold();
+        healEachStep(s.w);
+        if (s.w.player.pos.x > 9) dir = -1;
+        if (s.w.player.pos.x < -9) dir = 1;
+        const inp = scriptedInput([], [], [], 0);
+        inp.move = { x: -dir * stick, y: 0 };
+        s.w.step(inp);
+      }
+      const t = s.wispTells()[0];
+      const wsp = s.wisps().find((x) => x.id === t.ownerId)!;
+      while (s.w.sim.time < t.t + t.dangerStart! + 0.3) {
+        hold();
+        const inp = scriptedInput([], [], [], 0);
+        inp.move = { x: -dir * stick, y: 0 };
+        s.w.step(inp);
+      }
+      // (the geometric outcome: his body in the drawn wedge at the contact — a hit his post-hit mercy may still refuse)
+      return wsp.stats.inWedge;
+    };
+    expect(run(0.45)).toBe(1);
+    expect(run(1)).toBe(0);
   });
 
   it('A BODY IN THE LANE stops the dash (it passes through nobody); the cut lands from the stop, never beyond the drawn wedge', () => {
@@ -267,6 +362,11 @@ describe('WISPS: THE MARKED CHARGE', () => {
     for (const t of s.wispTells()) {
       expect(t.dangerStart!).toBeGreaterThanOrEqual(1.0 - 1e-9); // the wedge on the ground ≥ 1.0 s before it can hurt
       expect(host.wispInCourt(t.b!)).toBe(true);
+      // the WHOLE wedge (review item 2): its far arc and its sides in the court
+      for (let k = -4; k <= 4; k++) {
+        const a = t.yaw! + ((t.halfAngleDeg! * Math.PI) / 180) * (k / 4);
+        expect(host.wispInCourt({ x: t.b!.x + Math.sin(a) * t.radius!, y: t.b!.y, z: t.b!.z + Math.cos(a) * t.radius! })).toBe(true);
+      }
       expect(ghostSpotOk(s.w.ctx(), host, t.b!)).toBe(true);
     }
   });
@@ -372,6 +472,90 @@ describe('WISPS: THEIR END', () => {
     expect(wsp.alive()).toBe(false);
     expect(wsp.stats.killedBy).toBe('shuriken');
   });
+  it('EVERY MARK RESOLVES (review item 4): a hit after the dash, before its contact, cancels the charge mark; his retire mid-windup cancels it; his death mid-rise cancels the rise mark', () => {
+    // (a) planted after the dash, before the contact
+    {
+      const s = toCharge();
+      const wsp = s.wisps()[0];
+      while (wsp.currentSeq() !== 'cut') {
+        s.hold();
+        s.w.step();
+      }
+      expect(s.w.sim.time).toBeLessThan(s.tell.t + s.tell.dangerStart!);
+      deliverHit(s.w.ctx(), wsp, makeHit(s.w.player, wsp, { kind: 'swipe' as HitInfo['kind'], damage: 10, heavy: false, knockback: 0 }));
+      expect(s.cancels.map((c) => c.tellId)).toEqual([s.tell.tellId]);
+    }
+    // (b) his retire in the windup
+    {
+      const s = toCharge();
+      const wsp = s.wisps()[0];
+      expect(wsp.currentSeq()).toBe('windup');
+      s.r.retire(s.w.ctx());
+      expect(s.cancels.map((c) => c.tellId)).toEqual([s.tell.tellId]);
+    }
+    // (c) his death in a rise
+    {
+      const s = toBeat(0, 0);
+      for (let i = 0; i < steps(ARM + 0.2) && !s.rises().length; i++) s.w.step();
+      s.w.step();
+      const rise = s.rises()[0];
+      expect(rise.tellId).toBeGreaterThan(0);
+      expect(rise.dangerStart).toBe(WISP.rise.time);
+      (s.r as unknown as { die(c: SimContext): void }).die(s.w.ctx());
+      expect(s.cancels.map((c) => c.tellId)).toEqual([rise.tellId]);
+    }
+  });
+
+  it('A CALLED-OFF CHARGE DOES NOT STROBE (review item 5): two marks of one wisp ≥ 2.0 s apart; its 8 s run from its last DASH', () => {
+    const s = toBeat(3, 3);
+    const marksBy = new Map<number, number[]>();
+    const dashes = new Map<number, number[]>();
+    const prev = new Map<number, string>();
+    for (let i = 0; i < steps(ARM + 40); i++) {
+      healEachStep(s.w);
+      s.w.step();
+      for (const w of s.wisps()) {
+        if (w.currentSeq() === 'dash' && prev.get(w.id) !== 'dash') dashes.set(w.id, [...(dashes.get(w.id) ?? []), s.w.sim.time]);
+        prev.set(w.id, w.currentSeq());
+      }
+    }
+    for (const t of s.wispTells()) marksBy.set(t.ownerId, [...(marksBy.get(t.ownerId) ?? []), t.t]);
+    let pairs = 0;
+    for (const [id, ts] of marksBy) {
+      for (let k = 1; k < ts.length; k++) {
+        expect(ts[k] - ts[k - 1]).toBeGreaterThanOrEqual(WISP.charge.markGap - DT - 1e-9);
+        pairs++;
+        // a mark after a dash: ≥ 8 s (less its windup) after that dash's start
+        const lastDash = (dashes.get(id) ?? []).filter((d) => d < ts[k]).pop();
+        if (lastDash !== undefined) expect(ts[k] - lastDash).toBeGreaterThanOrEqual(WISP.charge.cooldown - DT - 1e-9);
+      }
+    }
+    expect(pairs).toBeGreaterThan(2);
+  });
+
+  it('NO WEDGE PAST THE COURT (review item 2): with the player along each edge of his court, every published wedge lies inside it', () => {
+    for (const [px, pz] of [
+      [0, -11],
+      [0, 13],
+      [-11, 2],
+      [11, 2],
+    ]) {
+      const s = toBeat(3, 3);
+      const hold = () => ((s.r as unknown as { cooldown: number }).cooldown = 99);
+      for (let i = 0; i < steps(ARM + 15); i++) {
+        hold();
+        healEachStep(s.w);
+        Object.assign(s.w.player.pos, { x: px, z: pz });
+        s.w.step();
+      }
+      for (const t of s.wispTells())
+        for (let k = -4; k <= 4; k++) {
+          const a = t.yaw! + ((t.halfAngleDeg! * Math.PI) / 180) * (k / 4);
+          for (const rf of [0.5, 1]) expect(s.r.wispInCourt({ x: t.b!.x + Math.sin(a) * t.radius! * rf, y: t.b!.y, z: t.b!.z + Math.cos(a) * t.radius! * rf })).toBe(true);
+        }
+    }
+  });
+
   it('the bench switch: coven.on false — no wisp ever rises', () => {
     const s = toBeat(3, 3);
     s.r.coven.on = false;

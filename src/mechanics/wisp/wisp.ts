@@ -58,21 +58,26 @@ export const WISP = {
     /** dash speed (m/s): a 7.2 m lane in 0.45 s */
     speed: 16,
     minLen: 4,
-    maxLen: 9.5,
+    /** (reaches a lead-aimed point from the back of its 7–10 m band: 10 m + a walker's 2 m lead − the 1.2 m short) */
+    maxLen: 11.5,
     /** b stops this far short of where the player stood */
     short: 1.2,
-    radius: 1.8,
-    halfAngleDeg: 60,
+    /** (the review of fd9120d, item 1: a perpendicular step begun 0.4 s after the mark, from a standing start, clears the
+     *  cut with ≥ 0.2 m to spare wherever in the wedge he stood): 1.5 m, ± 20° — the cut's sector is 0.44 m to either
+     *  side of the lane at 1.2 m from its apex (where it aims him), 0.55 m at its tip; his body (0.35 m) must clear it */
+    radius: 1.5,
+    halfAngleDeg: 20,
     /** ticks planted before the cut's contact */
     plantTicks: 5,
     /** the cut's whole animation (contact on tick plantTicks) */
     cutTicks: 16,
-    /** the slash spacing's hold at the contact (else called off) */
-    holdMax: 0.25,
+    /** two marks of one wisp are at least this far apart (a called-off charge does not strobe) */
+    markGap: 2.0,
     damage: 1,
     knockback: 4,
     recover: 1.2,
-    /** (the Lead's ruling: two on the field, each charging about as often as one did at 6.0 s) */
+    /** (the Lead's ruling: two on the field, each charging about as often as one did at 6.0 s) — from the start of its
+     *  last DASH (a called-off charge does not restart it) */
     cooldown: 8.0,
     /** after a rise, before its first windup */
     first: 0.6,
@@ -107,7 +112,8 @@ export function ghostSpotOk(ctx: SimContext, host: WispHost, p: Vec3): boolean {
   if (!Number.isFinite(g.y) || Math.abs(g.y - p.y) > 0.15) return false;
   if (isUnstandableTop(g.solid)) return false;
   const R = WISP.radius;
-  const box: Box3 = { min: { x: p.x - R, y: p.y + 0.03, z: p.z - R }, max: { x: p.x + R, y: p.y + WISP.height - 0.05, z: p.z + R } };
+  // (it hovers: anything up to overStep under any part of it is passed over — only its body above that must be clear)
+  const box: Box3 = { min: { x: p.x - R, y: p.y + WISP.overStep, z: p.z - R }, max: { x: p.x + R, y: p.y + WISP.height - 0.05, z: p.z + R } };
   if (!ctx.physics.isFree(box)) return false;
   if (hazardAt(ctx.physics, p) || ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
   return true;
@@ -158,6 +164,10 @@ export class WispActor implements Actor {
   private cutStart = 0;
   private struck = false;
   private stoppedAt: Vec3 | null = null;
+  /** its published marks not yet resolved (the rise; the charge): tellId → the sim time its danger would start. Every
+   *  exit cancels those still before it (one place: cancelMarks) */
+  private readonly marks = new Map<number, number>();
+  private lastMarkAt = -Infinity;
   private now = 0;
   /** Counters (bench / tests). */
   readonly stats = { charges: 0, calledOff: 0, landed: 0, cuts: 0, inWedge: 0, evaded: 0, killedBy: null as null | 'sword' | 'shuriken' | 'other' | 'dissolve' };
@@ -232,22 +242,51 @@ export class WispActor implements Actor {
   dissolve(ctx: SimContext): void {
     if (this.seq === 'dissolve' || this.seq === 'gone') return;
     this.callOffTell(ctx);
+    this.cancelMarks(ctx);
     this.coven.releaseCharge(this);
     if (!this.stats.killedBy) this.stats.killedBy = 'dissolve';
     this.seq = 'dissolve';
     this.t = 0;
   }
-  /** Removed at once (its summoner retired from the sim). */
-  remove(): void {
+  /** Removed at once (its summoner retired from the sim): its live marks are cancelled. */
+  remove(ctx: SimContext): void {
+    if (this.seq !== 'gone') {
+      this.callOffTell(ctx);
+      this.cancelMarks(ctx);
+    }
     this.seq = 'gone';
     this.coven.releaseCharge(this);
+    const sq = this.host.wispSquad();
+    if (sq && sq.members.get(this.id) === (this as unknown)) sq.leave(this.id);
   }
+  /** Publish a mark of its own (a rise, a charge): kept until it resolves or is cancelled. */
+  private mark(ctx: SimContext, tellId: number, dangerAt: number): void {
+    this.marks.set(tellId, dangerAt);
+    this.lastMarkAt = ctx.time;
+  }
+  private resolveMark(tellId: number): void {
+    this.marks.delete(tellId);
+  }
+  /** Every published mark of its that has not resolved: `groundTellCancel`, strictly before its danger starts. */
+  private cancelMarks(ctx: SimContext): void {
+    for (const [tellId, dangerAt] of this.marks) if (ctx.time < dangerAt - 1e-9) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId });
+    this.marks.clear();
+  }
+  /** Its rise, marked on the ground ('wispRise') for WISP.rise.time; cancelled if it ends before it has risen. */
+  publishRise(ctx: SimContext): void {
+    const tellId = tellSeq++;
+    this.riseTell = tellId;
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'wispRise', a: { ...this.pos }, radius: WISP.rise.markRadius, duration: WISP.rise.time, startTime: ctx.time, tellId, dangerStart: WISP.rise.time });
+    this.mark(ctx, tellId, ctx.time + WISP.rise.time);
+  }
+  private riseTell = 0;
 
   /** A published charge that has not lit yet: `groundTellCancel` (strictly before its danger starts). */
   private callOffTell(ctx: SimContext): void {
     if (!this.a || this.struck) return;
-    if (this.seq === 'windup' || this.seq === 'dash' || this.seq === 'cut') {
-      if (ctx.time < this.tellAt + this.dangerStart - 1e-9) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: this.tellId });
+    if (this.marks.has(this.tellId)) {
+      if (ctx.time < this.marks.get(this.tellId)! - 1e-9) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: this.tellId });
+      this.marks.delete(this.tellId);
     }
     const sq = this.host.wispSquad();
     if (sq) sq.cancelSlash(this.id);
@@ -258,7 +297,6 @@ export class WispActor implements Actor {
     this.callOffTell(ctx);
     this.coven.releaseCharge(this);
     this.setSeq('hover');
-    this.cooldown = Math.max(this.cooldown, 1.0);
   }
 
   private setSeq(s: Seq): void {
@@ -285,6 +323,7 @@ export class WispActor implements Actor {
         if (p) this.yaw = yawToward(this.pos, p.pos);
         if (this.t >= WISP.rise.time - 1e-9) {
           this.presence = 1;
+          this.resolveMark(this.riseTell);
           this.setSeq('hover');
         }
         break;
@@ -302,7 +341,6 @@ export class WispActor implements Actor {
         break;
       case 'recover':
         if (this.t >= WISP.charge.recover - 1e-9) {
-          this.cooldown = WISP.charge.cooldown;
           this.setSeq('hover');
         }
         break;
@@ -324,7 +362,7 @@ export class WispActor implements Actor {
     if (!p || !p.alive()) return;
     const d = distXZ(this.pos, p.pos);
     this.yaw = yawToward(this.pos, p.pos);
-    if (this.cooldown <= 0 && this.tryWindup(ctx)) return;
+    if (this.cooldown <= 0 && ctx.time - this.lastMarkAt >= WISP.charge.markGap - 1e-9 && this.tryWindup(ctx)) return;
     // the wish: out to the band (away from him inside backOff / the band's inner edge, toward him beyond its outer edge),
     // circling him while in it — never at rest in his sight
     const ax = (this.pos.x - p.pos.x) / (d || 1);
@@ -375,26 +413,16 @@ export class WispActor implements Actor {
     if (st.untargetable || st.phased) return false;
     if (this.host.wispQuiet() || !this.coven.chargeFree(this)) return false;
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z }, { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z })) return false;
-    const aim = this.aimPoint(ctx, p);
-    const d = distXZ(this.pos, aim);
-    const len = d - WISP.charge.short;
-    if (len < WISP.charge.minLen || len > WISP.charge.maxLen) return false;
-    const yaw = yawToward(this.pos, aim);
-    const f = forwardFromYaw(yaw);
-    const bx = this.pos.x + f.x * len;
-    const bz = this.pos.z + f.z * len;
-    // the lane: every 0.25 m a drift step it could take (nothing taller than overStep, no hazard, in the court)
-    let y = this.pos.y;
-    const n = Math.max(1, Math.ceil(len / 0.25));
-    let end: Vec3 | null = null;
-    for (let k = 1; k <= n; k++) {
-      const s = (k / n) * len;
-      const q = ghostStep(ctx, this.host, y, this.pos.x + f.x * s, this.pos.z + f.z * s);
-      if (!q) return false; // a taller piece in the lane: it repositions instead (keeps circling)
-      y = q.y;
-      end = q;
+    // the lead-aimed charge; a lead its lane cannot reach or whose wedge leaves free court floor is shortened toward
+    // where he stands (4 steps); none of them → no charge
+    const leadAt = this.aimPoint(ctx, p);
+    let plan: { len: number; yaw: number; end: Vec3 } | null = null;
+    for (const f of [1, 0.75, 0.5, 0.25, 0]) {
+      plan = this.planCharge(ctx, { x: p.pos.x + (leadAt.x - p.pos.x) * f, y: leadAt.y, z: p.pos.z + (leadAt.z - p.pos.z) * f });
+      if (plan || !this.coven.leadAim) break;
     }
-    if (!end || Math.abs(end.x - bx) > 1e-6 || Math.abs(end.z - bz) > 1e-6) return false;
+    if (!plan) return false;
+    const { len, yaw, end } = plan;
     const dash = len / WISP.charge.speed;
     const dangerStart = Math.max(this.coven.windup + dash + WISP.charge.plantTicks * TICK, WISP.charge.minWarning);
     const contact = ctx.time + dangerStart;
@@ -423,14 +451,50 @@ export class WispActor implements Actor {
       radius: WISP.charge.radius,
       halfAngleDeg: WISP.charge.halfAngleDeg,
       yaw,
-      duration: dangerStart + WISP.charge.holdMax + TICK,
+      duration: dangerStart + TICK,
       startTime: ctx.time,
       tellId: this.tellId,
       dangerStart,
     });
+    this.mark(ctx, this.tellId, ctx.time + dangerStart);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.b }, kind: 'rush', duration: dangerStart });
     this.setSeq('windup');
     return true;
+  }
+  /** A charge at `aim`: the lane from here (every 0.25 m a drift step it could take) to b, `short` m before `aim`, and
+   *  the WHOLE cut wedge at b (its far arc and its sides sampled) on free court floor — the published tell and the hit
+   *  are one shape, and none of it may lie past his seal, inside a solid or off the floor. Null: no such charge. */
+  private planCharge(ctx: SimContext, aim: Vec3): { len: number; yaw: number; end: Vec3 } | null {
+    const d = distXZ(this.pos, aim);
+    const len = d - WISP.charge.short;
+    if (len < WISP.charge.minLen || len > WISP.charge.maxLen) return null;
+    const yaw = yawToward(this.pos, aim);
+    const f = forwardFromYaw(yaw);
+    let y = this.pos.y;
+    const n = Math.max(1, Math.ceil(len / 0.25));
+    let end: Vec3 | null = null;
+    for (let k = 1; k <= n; k++) {
+      const s = (k / n) * len;
+      const q = ghostStep(ctx, this.host, y, this.pos.x + f.x * s, this.pos.z + f.z * s);
+      if (!q) return null; // a taller piece in the lane: it repositions instead (keeps circling)
+      y = q.y;
+      end = q;
+    }
+    if (!end) return null;
+    const half = (WISP.charge.halfAngleDeg * Math.PI) / 180;
+    for (const rf of [0.5, 1]) {
+      for (let k = -2; k <= 2; k++) {
+        const a = yaw + (half * k) / 2;
+        const x = end.x + Math.sin(a) * WISP.charge.radius * rf;
+        const z = end.z + Math.cos(a) * WISP.charge.radius * rf;
+        if (!this.host.wispInCourt({ x, y: end.y, z })) return null;
+        const g = ctx.physics.groundHeight(x, z, end.y + WISP.overStep);
+        if (!Number.isFinite(g.y) || Math.abs(g.y - end.y) > WISP.overStep) return null;
+        // (a solid through the cut's height there — a wall, a pillar, a deck; a grave or a step under it is passed over)
+        if (!ctx.physics.isFree({ min: { x: x - 0.05, y: g.y + 1.0, z: z - 0.05 }, max: { x: x + 0.05, y: g.y + 1.6, z: z + 0.05 } })) return null;
+      }
+    }
+    return { len, yaw, end };
   }
   /** Where the charge aims: the player, or (leadAim) where he is heading at the contact — his velocity × the time to
    *  contact, clamped to WISP.charge.leadMax m and shrunk until the point is free court floor. */
@@ -481,6 +545,7 @@ export class WispActor implements Actor {
     }
     this.yaw = this.laneYaw;
     if (this.t >= this.coven.windup - 1e-9) {
+      this.cooldown = WISP.charge.cooldown; // the per-wisp cooldown runs from the start of its last DASH
       this.setSeq('dash');
     }
   }
@@ -531,24 +596,16 @@ export class WispActor implements Actor {
     }
     return false;
   }
-  /** Planted: its contact is the published danger start (never earlier), held up to holdMax for the squad's spacing —
-   *  else the charge is called off now (before it lit). */
+  /** Planted: its contact is exactly the published danger start. A landing of the squad's now planned within the slash
+   *  spacing of it → the charge is called off here, before it lights (no hold: a lit mark with no cut — the review of
+   *  fd9120d, item 4 — never happens). */
   private plant(ctx: SimContext): void {
     const sq = this.host.wispSquad();
-    let at = Math.max(this.contactAt, ctx.time + WISP.charge.plantTicks * TICK);
-    let ok = false;
-    for (let h = 0; h <= Math.round(WISP.charge.holdMax / TICK) + 1e-9; h++) {
-      if (this.landingClear(at + h * TICK)) {
-        at += h * TICK;
-        ok = true;
-        break;
-      }
-    }
-    if (!ok) {
+    const at = this.contactAt;
+    if (!this.landingClear(at)) {
       this.callOff(ctx);
       return;
     }
-    this.contactAt = at;
     if (sq) sq.reserveSlash(this.id, at);
     this.cutStart = this.tellAt + this.dangerStart - WISP.charge.plantTicks * TICK;
     this.setSeq('cut');
@@ -557,6 +614,7 @@ export class WispActor implements Actor {
     this.yaw = this.laneYaw;
     if (!this.struck && ctx.time >= this.contactAt - 1e-9) {
       this.struck = true;
+      this.resolveMark(this.tellId);
       this.contact(ctx);
       this.coven.releaseCharge(this);
     }
@@ -696,7 +754,9 @@ export class WispCoven {
   /** escort ids that rose (or were credited to the free wisp) */
   private readonly risen = new Set<number>();
   private readonly deathAt = new Map<number, number>();
-  private freeCredit = false;
+  /** the fallback wisp: decided once a fight, when the rises begin (it rises only if no escort had been killed by then) */
+  private freeDecided = false;
+  private freeDue = false;
   private freeUsed = false;
   private riseFrom = Infinity;
   private lastRise = -Infinity;
@@ -738,23 +798,24 @@ export class WispCoven {
     if (this.active().length >= this.maxAlive) return;
     const p = ctx.player;
     if (!p || !p.alive()) return;
-    // the free wisp: nothing dead when the rises begin
+    // the fallback (the user's rule: one rises even if none had fallen): decided once a fight, when the rises begin — it
+    // rises only if no escort had been killed by then, and it never uses up a kill's rise (every killed escort rises)
     const dead = escorts.filter((e) => e.isDead() && !this.risen.has(e.id));
-    if (!this.freeUsed && this.risen.size === 0 && dead.length === 0 && this.stats.risen === 0) {
-      this.freeUsed = true;
-      this.freeCredit = true;
+    if (!this.freeDecided) {
+      this.freeDecided = true;
+      this.freeDue = !escorts.some((e) => e.isDead());
+    }
+    if (this.freeDue && !this.freeUsed) {
       const at = this.farthestSpot(ctx, p.pos);
-      if (at) this.raise(ctx, at, null);
+      if (at) {
+        this.freeUsed = true;
+        this.raise(ctx, at, null);
+      }
       return;
     }
     // escorts in order of death; one dead before the rises began is due at once (spaced), a later one laterDelay after it
     dead.sort((a, b) => this.deathAt.get(a.id)! - this.deathAt.get(b.id)!);
     for (const e of dead) {
-      if (this.freeCredit) {
-        this.freeCredit = false; // the free wisp counted as this phantom's
-        this.risen.add(e.id);
-        continue;
-      }
       const died = this.deathAt.get(e.id)!;
       const due = died < this.riseFrom ? this.riseFrom : died + WISP.coven.laterDelay;
       if (ctx.time < due - 1e-9) continue;
@@ -774,7 +835,7 @@ export class WispCoven {
     if (from === null) this.stats.free++;
     ctx.spawnActor(w);
     this.host.wispSquad()?.join(w);
-    ctx.events.emit('groundTell', { ownerId: w.id, kind: 'wispRise', a: { ...at }, radius: WISP.rise.markRadius, duration: WISP.rise.time, startTime: ctx.time });
+    w.publishRise(ctx);
   }
   /** A rise spot: valid, in the court, ≥ minFromPlayer from him. */
   private riseOk(ctx: SimContext, q: Vec3, player: Vec3): boolean {
@@ -826,15 +887,16 @@ export class WispCoven {
     if (reset) {
       this.risen.clear();
       this.deathAt.clear();
-      this.freeCredit = false;
+      this.freeDecided = false;
+      this.freeDue = false;
       this.freeUsed = false;
       this.riseFrom = Infinity;
       this.lastRise = -Infinity;
     }
   }
   /** Removed at once (his instance left the sim). */
-  remove(): void {
-    for (const w of this.wisps) w.remove();
+  remove(ctx: SimContext): void {
+    for (const w of this.wisps) w.remove(ctx);
     this.wisps.length = 0;
     this.chargeOwner = null;
   }
