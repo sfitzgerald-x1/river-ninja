@@ -303,7 +303,8 @@ export interface EnemySpawn {
    *  so a tester can finish the fight in one blow and check what follows (the power card, the shrine, the next leg).
    *  The game sets it from `?bosshp=N` (see src/game/registry.ts); boss modules honour it when present. */
   debugHp?: number;
-  /** For ninjas: their class (default 'blade'). */
+  /** For ninjas: their class (default 'blade'). Never 'wisp' in level data: wisps are runtime actors of the Hollow
+   *  Ronin's fight (the game rejects an authored wisp spawn). */
   class?: NinjaClass;
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
    *  alerted. Absent = stand / patrol as usual. */
