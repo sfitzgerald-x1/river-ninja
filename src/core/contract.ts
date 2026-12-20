@@ -1138,6 +1138,12 @@ export interface GameEvents {
   /** The player killed an enemy (each actor id once per run): its score weight (1 / 1.5 / 2 / 3 by the tier BEFORE the
    *  kill), the tier and streak count after it, and how. */
   playerKill: { targetId: number; weight: number; tier: 0 | 1 | 2 | 3; streak: number; how: 'hit' | 'finisher' | 'assassination' | 'thrown' | 'fire' };
+  /** Kill-earned heart pips. The GAME counts the run's unique kills (one per spawn id) and emits this when a threshold
+   *  is passed (`gained: true`: the player mechanics raise their max to `maxHp` and fill the new pip; the HUD shows the
+   *  new pip and its message), and once after every (re)spawn, resume or restore with the current values
+   *  (`gained: false`: the max is set, nothing is healed, no message). `nextAt`: the kill count of the next pip, null at
+   *  the maximum. */
+  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
     /** As FireZoneView.dangerStart / hurtHeight: seconds after this event before the zone can hurt (warning until then;
