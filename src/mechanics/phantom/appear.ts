@@ -28,6 +28,7 @@ import { passesThroughBodies, type BodyContact } from '../shared/separation';
 import { bodyBox, solidOverlaps } from '../../core/physics';
 import { groundTop, hazardAt, safeFooting } from '../enemies';
 import { inPlayerView, type PlayerCamera } from '../shared/perception';
+import { clearPath } from '../shared/hitbox';
 import { PHANTOM } from '../shared/tuning';
 
 export const R = BODY_SIZE.ninja.radius;
@@ -437,13 +438,15 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
 }
 
 /** LOW TOPS ARE NOT SHELTER: can a strike from `land` reach a target standing at `target`? His feet at most strikeUp above
- *  the landing; above the old band (strikeHalfHeight) only with a clear line from the landing's chest to his — a player
- *  back from a top's edge, or on a deck over the striker, is not reached. Within the old band: as before. */
+ *  the landing; above the old band (strikeHalfHeight) only with a clear line — the hit's own wall rule — from the blade's
+ *  apex at the landing to his body: a player back from a top's edge, or on a deck over the striker, is not reached.
+ *  Within the old band: as before. */
 export function strikeReaches(ctx: SimContext, land: Vec3, target: Vec3): boolean {
   const dy = target.y - land.y;
   if (dy > APPEAR.strikeUp + 1e-6) return false;
   if (dy <= PHANTOM.strikeHalfHeight + 1e-6) return true;
-  return ctx.physics.lineOfSight({ x: land.x, y: land.y + CHEST, z: land.z }, { x: target.x, y: target.y + CHEST, z: target.z });
+  // the hit's own wall rule (hitbox clearPath: the blade's apex to any of four points of his body), from the landing
+  return clearPath(ctx, { x: land.x, y: land.y + CHEST, z: land.z }, bodyBox({ pos: target, radius: R, height: H }));
 }
 
 /** 0 above-and-behind, 1 behind, 2 flank, 3 other (occluded in front / above in front). */
