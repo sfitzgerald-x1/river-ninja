@@ -47,5 +47,19 @@ describe('prebuilt default level', () => {
     expect(mismatch.source).toBe('built');
     const other = await loadLevel(new URLSearchParams('level=ascent&seed=3'), () => built, ASSETS, ok(prebuiltJson(level)));
     expect(other.source).toBe('built');
+    // a file missing its counts, or with a broken solid, is refused (not accepted and failing later)
+    const noCounts = JSON.parse(prebuiltJson(level));
+    noCounts.counts = {};
+    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(JSON.stringify(noCounts)))).source).toBe('built');
+    const badSolid = JSON.parse(prebuiltJson(level));
+    badSolid.level.solids[0] = null;
+    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, ok(JSON.stringify(badSolid)))).source).toBe('built');
+    // a stalled download (no answer, or a body that never ends) falls back at the deadline
+    const stall = async () => new Promise<never>(() => {});
+    const t0 = Date.now();
+    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, stall, 50)).source).toBe('built');
+    const slowBody = async () => ({ ok: true, status: 200, text: () => new Promise<string>(() => {}) });
+    expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, slowBody, 50)).source).toBe('built');
+    expect(Date.now() - t0).toBeLessThan(5000);
   }, 60_000);
 });

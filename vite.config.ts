@@ -72,13 +72,16 @@ function prebuiltLevels(): Plugin {
       return { define: { __PREBUILT_LEVELS__: JSON.stringify(map) } };
     },
     transformIndexHtml(html) {
-      // only the game page; the journey is the default level, so its asset starts downloading with the page
-      const j = assets.find((a) => a.id === 'journey');
-      if (!j || !html.includes('id="boot-veil"')) return html;
-      return {
-        html,
-        tags: [{ tag: 'link', attrs: { rel: 'preload', href: `./${j.fileName}`, as: 'fetch', crossorigin: 'anonymous' }, injectTo: 'head' }],
-      };
+      // only the game page: start downloading the asset this page will fetch (the same choice as prebuiltAssetFor:
+      // the default seed of the chosen level, never ?test / ?nocache), so no other page pays for an unused download
+      if (!assets.length || !html.includes('id="boot-veil"')) return html;
+      const map = JSON.stringify(Object.fromEntries(assets.map((a) => [a.id, `./${a.fileName}`])));
+      const pick =
+        `(function(){var q=new URLSearchParams(location.search);if(q.has('test')||q.has('nocache'))return;` +
+        `var s=q.get('seed');if(s!==null&&Math.floor(Number(s))!==1)return;var m=${map};` +
+        `var h=m[q.get('level')==='ascent'?'ascent':'journey'];if(!h)return;var l=document.createElement('link');` +
+        `l.rel='preload';l.as='fetch';l.crossOrigin='anonymous';l.href=h;document.head.appendChild(l);})();`;
+      return { html, tags: [{ tag: 'script', children: pick, injectTo: 'head' }] };
     },
     generateBundle() {
       for (const a of assets) this.emitFile({ type: 'asset', fileName: a.fileName, source: a.json });

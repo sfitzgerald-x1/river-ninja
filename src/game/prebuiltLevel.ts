@@ -52,19 +52,37 @@ export function prebuiltAssetFor(q: URLSearchParams, assets: Readonly<Record<str
   return assets[levelOf(q)] ?? null;
 }
 
-/** Parse and check a prebuilt file; throws with a reason on anything unexpected. */
+const COUNT_KEYS: readonly (keyof PrebuiltCounts)[] = ['solids', 'decor', 'zones', 'enemies', 'forts', 'heights'];
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isVec = (v: unknown): boolean => !!v && typeof v === 'object' && isNum((v as { x: unknown }).x) && isNum((v as { y: unknown }).y) && isNum((v as { z: unknown }).z);
+const isBox = (v: unknown): boolean => !!v && typeof v === 'object' && isVec((v as { min: unknown }).min) && isVec((v as { max: unknown }).max);
+
+/** Parse and check a prebuilt file; throws with a reason on anything unexpected. The check is structural: every count
+ *  the build recorded must match, and the parts the game reads first (terrain, solids, zones, spawns, forts) must have
+ *  their shape, so a damaged file falls back to the build instead of failing later outside the fallback. */
 export function parsePrebuilt(text: string): Level {
   const f = JSON.parse(text) as Partial<PrebuiltFile>;
+  if (!f || typeof f !== 'object') throw new Error('not an object');
   if (f.format !== PREBUILT_FORMAT) throw new Error(`format ${String(f.format)} ≠ ${PREBUILT_FORMAT}`);
-  if (!f.level || !f.counts) throw new Error('no level');
-  const got = countsOf(f.level);
-  for (const k of Object.keys(f.counts) as (keyof PrebuiltCounts)[]) {
-    if (got[k] !== f.counts[k]) throw new Error(`${k}: ${got[k]} ≠ ${f.counts[k]}`);
-  }
-  const t = f.level.terrain;
+  const L = f.level as Level | undefined;
+  if (!L || typeof L !== 'object' || !f.counts || typeof f.counts !== 'object') throw new Error('no level');
+  const t = L.terrain;
+  if (!t || !isNum(t.cols) || !isNum(t.rows) || !isNum(t.cellSize) || !isNum(t.originX) || !isNum(t.originZ) || !Array.isArray(t.heights)) throw new Error('terrain');
   if (t.heights.length !== t.cols * t.rows) throw new Error('terrain size');
-  return f.level;
+  for (const k of ['solids', 'decor', 'zones', 'rivers', 'forts', 'checkpoints'] as const) if (!Array.isArray(L[k])) throw new Error(`${k} missing`);
+  if (!L.spawns || !isVec(L.spawns.player) || !Array.isArray(L.spawns.enemies)) throw new Error('spawns');
+  if (!isBox(L.bounds)) throw new Error('bounds');
+  for (const sd of L.solids) if (!sd || !isNum(sd.id) || !isBox(sd.box)) throw new Error('solid shape');
+  for (const z of L.zones) if (!z || !isBox(z.box)) throw new Error('zone shape');
+  for (const e of L.spawns.enemies) if (!e || !isNum(e.id) || !isVec(e.pos)) throw new Error('spawn shape');
+  for (const fo of L.forts) if (!fo || !isBox(fo.bounds) || !isBox(fo.courtyard)) throw new Error('fort shape');
+  const got = countsOf(L);
+  for (const k of COUNT_KEYS) if (got[k] !== f.counts[k]) throw new Error(`${k}: ${got[k]} ≠ ${String(f.counts[k])}`);
+  return L;
 }
+
+/** How long the prebuilt asset may take (request + body) before the game gives up on it and builds instead. */
+export const PREBUILT_DEADLINE_MS = 8000;
 
 /**
  * The level for this page: the prebuilt asset when one serves the query and loads cleanly, else `build()` (today's
@@ -74,16 +92,34 @@ export async function loadLevel(
   q: URLSearchParams,
   build: () => Level,
   assets: Readonly<Record<string, string>>,
-  fetcher: (url: string) => Promise<{ ok: boolean; status: number; text(): Promise<string> }> = (u) => fetch(u),
+  fetcher: (url: string, signal: AbortSignal) => Promise<{ ok: boolean; status: number; text(): Promise<string> }> = (u, signal) => fetch(u, { signal }),
+  deadlineMs = PREBUILT_DEADLINE_MS,
 ): Promise<{ level: Level; source: 'prebuilt' | 'built' }> {
   const url = prebuiltAssetFor(q, assets);
   if (url) {
+    // one deadline over the request AND the body: a stalled download falls back instead of holding the boot screen
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        abort.abort();
+        reject(new Error(`no answer in ${deadlineMs} ms`));
+      }, deadlineMs);
+    });
     try {
-      const res = await fetcher(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return { level: parsePrebuilt(await res.text()), source: 'prebuilt' };
+      const text = await Promise.race([
+        (async () => {
+          const res = await fetcher(url, abort.signal);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.text();
+        })(),
+        late,
+      ]);
+      return { level: parsePrebuilt(text), source: 'prebuilt' };
     } catch (e) {
       console.info(`[level] prebuilt ${url} not used (${e instanceof Error ? e.message : String(e)}); building it instead`);
+    } finally {
+      clearTimeout(timer);
     }
   }
   return { level: build(), source: 'built' };
