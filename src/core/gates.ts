@@ -39,13 +39,20 @@ export const GATE_NUDGE_MIN_PROGRESS = 0.3;
 export const GATE_NUDGE_PROGRESS_S = 1;
 /** The longest way off (m) a nudge may take along one axis; longer ones (sliding the length of a strip) are not inward. */
 export const GATE_NUDGE_MAX_CLEAR = 3;
-/** The four horizontal axes a nudge may take: +x, -x, +z, -z. */
+/** The horizontal axes a nudge may take: +x, -x, +z, -z, then the four diagonals. */
+const D = Math.SQRT1_2;
 const AXES: readonly (readonly [number, number])[] = [
   [1, 0],
   [-1, 0],
   [0, 1],
   [0, -1],
+  // diagonals, last resort: a corner where two perpendicular strips meet and no straight axis ends clear of both
+  [D, D],
+  [D, -D],
+  [-D, D],
+  [-D, -D],
 ];
+const STRAIGHT = 4;
 
 export interface GateControllerOptions {
   /** The swing behaviour above. The game turns it on. Off (default: tests and POC pages): the legacy close: solid as
@@ -76,6 +83,9 @@ export class GateController {
   private sealed = new Map<number, Solid[]>();
   private nextSolidId = 900_000;
   private nudges = new Map<number, Nudge>();
+  /** Forts whose door-line nudge has fired in this engagement: no second grace (any later overlap is nudged at once)
+   *  and, once he is clear, the swing starts without waiting out GATE_HOLD_S. Cleared when the fort opens or seals. */
+  private nudged = new Set<number>();
   private lines = new Map<number, Box3[]>();
   private readonly pick = { d: 0 };
   private readonly isFree = (box: Box3) => this.sim.physics.isFree(box);
@@ -98,6 +108,7 @@ export class GateController {
       const phase = this.phases.get(fortId);
       this.phases.delete(fortId);
       this.nudges.delete(fortId);
+      this.nudged.delete(fortId);
       const wasSolid = this.closed.delete(fortId);
       if (wasSolid) this.apply();
       // the renderer was told the leaves are closing / closed: swing them open again
@@ -133,7 +144,9 @@ export class GateController {
       }
       if (phase.kind === 'swing' && now < phase.until - 1e-9) continue; // leaves still swinging
       if (phase.kind === 'wait') this.nudge(f, now);
-      const held = now - phase.since >= GATE_HOLD_S - 1e-9;
+      // a nudge already walked him off the line: the swing need not wait out the clearance hold (a body IN the doorway
+      // or on a ward still stops it)
+      const held = now - phase.since >= GATE_HOLD_S - 1e-9 || this.nudged.has(id);
       const clear =
         this.playerInside(f) &&
         !this.bodyIn(f.gate, 0) &&
@@ -159,6 +172,7 @@ export class GateController {
   private makeSolid(f: Fort, box: Box3): void {
     this.phases.delete(f.id);
     this.nudges.delete(f.id);
+    this.nudged.delete(f.id);
     const solids: Solid[] = [{ id: this.nextSolidId++, box, material: 'wood', tag: 'gate', group: f.id }];
     for (const w of f.wards ?? []) solids.push({ id: this.nextSolidId++, box: w, material: 'stone', tag: 'ward', group: f.id });
     this.closed.set(f.id, solids);
@@ -194,7 +208,7 @@ export class GateController {
     const dt = Math.min(0.1, Math.max(0, now - state.last));
     state.last = now;
     state.held += dt;
-    if (state.held < GATE_NUDGE_HOLD_S - 1e-9) return;
+    if (state.held < GATE_NUDGE_HOLD_S - 1e-9 && !this.nudged.has(f.id)) return; // no second grace
     const cx = (b.min.x + b.max.x) / 2;
     const cz = (b.min.z + b.max.z) / 2;
     // progress: NET displacement over each GATE_NUDGE_PROGRESS_S window (timed with the same per-step cap, so a
@@ -204,7 +218,7 @@ export class GateController {
     if (state.axis >= 0) {
       state.since += dt;
       if (state.since >= GATE_NUDGE_PROGRESS_S - 1e-9) {
-        if (Math.hypot(cx - state.x, cz - state.z) < GATE_NUDGE_MIN_PROGRESS) state.failed |= 1 << state.axis;
+        if (Math.hypot(cx - state.x, cz - state.z) < GATE_NUDGE_MIN_PROGRESS - 1e-6) state.failed |= 1 << state.axis; // tolerance: exactly 0.3 m counts as progress
         state.since = 0;
         state.x = cx;
         state.z = cz;
@@ -219,6 +233,7 @@ export class GateController {
     state.axis = axis;
     if (axis < 0) return; // no clear inward axis left: a named limit, never a push into a wall
     const [ax, az] = AXES[axis];
+    this.nudged.add(f.id);
     this.sim.events.emit('gateNudge', { fortId: f.id, actorId: pl.id, dir: { x: ax, y: 0, z: az }, minClear: this.pick.d });
   }
 
@@ -349,13 +364,16 @@ function overlap(b: Box3, box: Box3): boolean {
   );
 }
 
-/** How far (m) a body box must move along the horizontal unit axis (ax, az) to clear every box of `boxes` it overlaps,
+/** How far (m) a body box must move along the horizontal unit axis (ax, az) (straight or diagonal) to clear every box of `boxes` it overlaps,
  *  plus 5 cm. 0 if it overlaps none. */
 export function clearAlong(b: Box3, boxes: readonly Box3[], ax: number, az: number): number {
   let d = 0;
   for (const box of boxes) {
     if (!overlap(b, box)) continue;
-    const need = ax > 0 ? box.max.x - b.min.x : ax < 0 ? b.max.x - box.min.x : az > 0 ? box.max.z - b.min.z : b.max.z - box.min.z;
+    // travel along (ax, az) until separated on x OR on z, whichever comes first
+    const tx = ax > 0 ? (box.max.x - b.min.x) / ax : ax < 0 ? (b.max.x - box.min.x) / -ax : Infinity;
+    const tz = az > 0 ? (box.max.z - b.min.z) / az : az < 0 ? (b.max.z - box.min.z) / -az : Infinity;
+    const need = Math.min(tx, tz);
     if (need > d) d = need;
   }
   return d > 0 ? d + 0.05 : 0;
@@ -392,8 +410,8 @@ export function nudgeAxis(
   };
   let best = -1;
   let bestD = Infinity;
-  // 1. one axis off the WHOLE line (neighbours included) that keeps his centre inside
-  for (let i = 0; i < AXES.length; i++) {
+  // 1. one straight axis off the WHOLE line (neighbours included) that keeps his centre inside
+  for (let i = 0; i < STRAIGHT; i++) {
     if (failed & (1 << i)) continue;
     const [ax, az] = AXES[i];
     const d = clearLine(b, boxes, ax, az);
@@ -406,7 +424,7 @@ export function nudgeAxis(
   if (best < 0)
     for (const box of boxes) {
       if (!overlap(b, box)) continue;
-      for (let i = 0; i < AXES.length; i++) {
+      for (let i = 0; i < STRAIGHT; i++) {
         if (failed & (1 << i)) continue;
         const [ax, az] = AXES[i];
         const d = clearAlong(b, [box], ax, az);
@@ -422,6 +440,24 @@ export function nudgeAxis(
         best = i;
         bestD = d;
       }
+    }
+  // 3. else a diagonal off the whole line (the sum of two perpendicular strips' inward normals), its swept leg touching
+  //    no strip he isn't on
+  if (best < 0)
+    for (let i = STRAIGHT; i < AXES.length; i++) {
+      if (failed & (1 << i)) continue;
+      const [ax, az] = AXES[i];
+      const d = clearLine(b, boxes, ax, az);
+      if (!(d > 0) || d >= bestD || !inside(d, ax, az)) continue;
+      const swept = {
+        min: { x: Math.min(b.min.x, b.min.x + ax * d), y: b.min.y, z: Math.min(b.min.z, b.min.z + az * d) },
+        max: { x: Math.max(b.max.x, b.max.x + ax * d), y: b.max.y, z: Math.max(b.max.z, b.max.z + az * d) },
+      };
+      let entersNew = false;
+      for (const o of boxes) if (overlap(swept, o) && !overlap(b, o)) entersNew = true;
+      if (entersNew) continue;
+      best = i;
+      bestD = d;
     }
   if (out) out.d = best < 0 ? 0 : bestD;
   return best;
