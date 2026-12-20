@@ -51,11 +51,13 @@ function line(tag: string, rs: FightResult[]): string {
 }
 
 describe('the Empress in her REAL arena (the lantern court of the ascent)', () => {
-  it('fixture: her and her two guards are the level\'s own spawns (actual ids), the bot starts inside the gate and fights', () => {
+  // (a real fight on the full level build: 9–17 s locally, past vitest's default 30 s on a loaded CI runner — #395, #396;
+  // its fight is 15 s now, which still shows her casting and the bot using its kit, and it has an explicit timeout)
+  it('fixture: her and her two guards are the level\'s own spawns (actual ids), the bot starts inside the gate and fights', { timeout: 120_000 }, () => {
     const L = lanternCourtLevel();
     const ids = L.spawns.enemies.map((s) => `${s.id}:${s.kind}/${s.class ?? s.boss}`);
     expect(L.spawns.enemies.length, ids.join(' ')).toBe(3);
-    const r = fight('decent', 1, { arena: L, berserk: true, maxTime: 30 });
+    const r = fight('decent', 1, { arena: L, berserk: true, maxTime: 15 });
     console.log(`[arena smoke] ${ids.join(' ')} · ${JSON.stringify({ t: r.t, won: r.won, died: r.died, casts: r.casts, berserks: r.berserks, shurikens: r.shurikensThrown, hits: r.shurikenHitsOnHer, herHp: r.empressHp, pips: r.pipsLost })}`);
     expect(r.casts, 'she casts at him in her real court').toBeGreaterThan(0);
     expect(r.berserks, 'the bot reads its kit in the real court').toBeGreaterThan(0);

@@ -281,6 +281,24 @@ describe('combat variety', () => {
     vfx.update(0, [a], 0.05); expect(drops.count).toBe(n);
     bus.emit('hit', { ...hit, kind: 'swipe' }); vfx.update(0.01, [a], 0.06); expect(drops.count - n).toBe(23);
   });
+  it('a wisp tell (wispRise / wispStrike) takes no fire-tell slot: live fire-line warnings stay untouched, the pool full', () => {
+    const { bus, vfx } = harness();
+    type Slot = { remaining: number; owner: number; flatEnds: boolean; start(e: GameEvents['groundTell'], s?: undefined, flat?: boolean): void };
+    const pool = (vfx as unknown as { warnings: Slot[] }).warnings;
+    const line = (i: number) => ({ ownerId: 2 + i, kind: 'fireLine', a: point, b: v3(8, 0, -6 - i), halfWidth: 1.1, duration: 1 + i } as const);
+    for (let i = 0; i < pool.length; i++) bus.emit('groundTell', line(i));
+    // The slot a tell would be given (least time left) holds a Shogun master's flat-ended line.
+    const next = pool.reduce((m, w) => (w.remaining < m.remaining ? w : m));
+    next.start(line(next.owner - 2), undefined, true);
+    vfx.update(0.1, [], 0.1);
+    expect(next.flatEnds).toBe(true);
+    const state = () => pool.map(w => ({ remaining: w.remaining, owner: w.owner, flatEnds: w.flatEnds }));
+    const before = state();
+    expect(new Set(before.map(w => w.owner)).size).toBe(pool.length);
+    bus.emit('groundTell', { ownerId: 9, kind: 'wispRise', a: point, radius: 1.2, duration: 0.8 });
+    bus.emit('groundTell', { ownerId: 9, kind: 'wispStrike', a: point, radius: 2.2, halfAngleDeg: 40, yaw: 0, duration: 0.5 } as GameEvents['groundTell']);
+    expect(state()).toEqual(before);
+  });
   it('traces the complete fire lane on its slope, lights up, freezes and expires on simulation time', () => {
     const { bus, vfx, stamps } = harness(); const sample = vi.fn((x: number) => ({ y: x * 0.2, normal: up }));
     vfx.setGroundSampler(sample);

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { sightAlpha, sightSelect, sightVertex } from '../ink/sight';
 import { riverGeometry } from './river';
+import { tributaryWash, type Junction } from './tributary';
 import { mouthWash, type confluence } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
@@ -1158,10 +1159,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
 export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
-export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:ReturnType<typeof confluence>) {
+export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:ReturnType<typeof confluence>, join?:Junction) {
   const f=falls.find(drop=>receives(r,drop));
   const upper=falls.find(drop=>feeds(r,drop));
-  const geo=riverGeometry(r,f,upper);
+  const geo=riverGeometry(r,f,upper,join?.inlet);
   const site=toll?.river===r ? toll : undefined;
   const landing=site ? new T.Vector2(site.x,site.z) : null;
   const piles=site ? site.piers.map(({box:{min,max}})=>new T.Vector3((min.x+max.x)/2,(min.z+max.z)/2,(max.x-min.x)/2)) : [];
@@ -1191,9 +1192,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
-    defines:{MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
+    defines:{TRIBUTARY:!!join,MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
     uniforms: { ...mouth?.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
-      ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
+      jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
       contact:{value:hit ? new T.Vector4(hit.tangentX,hit.tangentZ,hit.radius,hit.along) : null},
       pool:{value:pool}, span:{value:hit?.width??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
@@ -1222,6 +1223,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       uniform bool inkPass;
       ${crestWash}
       ${mouthWash}
+      ${tributaryWash}
       #ifdef TOLL
         uniform vec2 landing;
         #if PILE_COUNT > 0
@@ -1341,7 +1343,13 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           col=mix(col,vec3(.045,.197,.23),.73*(1.-smoothstep(.7,2.6,radial)));
           col=mix(col,vec3(.96,.98,.92),clamp(foam*(.84+tooth)+.64*lace*(1.-smoothstep(.78,2.31,radial)),0.,1.));
         #endif
-        col*=shadowTint();
+        #ifdef TRIBUTARY
+          float weight=0.;
+          col=blendJet(col,p.xz-jet.xy,weight);
+          col*=mix(shadowTint(),vec3(1.),.85*weight);
+        #else
+          col*=shadowTint();
+        #endif
         #ifdef CREST
           vec2 deltaCap=p.xz-cap.xy;
           float rim=length(deltaCap)/cap.z;
@@ -1351,6 +1359,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           col=mix(col,crestWash(p.xz,lip,time,field),head);
         #endif
         float nib=1.;
+        #ifdef TRIBUTARY
+          nib*=1.-.95*weight;
+        #endif
         #ifdef MOUTH
           col=confluence(col,p.xz,false,nib);
         #endif
