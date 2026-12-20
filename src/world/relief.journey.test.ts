@@ -8,6 +8,7 @@ import { Heightfield } from '../core/terrain';
 import { MAX_WALK_SLOPE_DEG } from '../core/contract';
 import {
   AIR_MARGIN,
+  FORTRESS_GROUND,
   buildAscentPreview,
   bypassAnalysis,
   CONTAIN,
@@ -424,8 +425,12 @@ describe('the journey: leg 2', () => {
               const r = Math.floor((z - T0.originZ) / T0.cellSize);
               return [[0, 0], [1, 0], [0, 1], [1, 1]].some(([dc, dr]) => vhE.has((r + dr) * T0.cols + c + dc));
             };
+            // (and the fortress's east-ward rock — a knife ridge with no resting place anywhere on it, `fortressGround.test` —
+            // with the cells its faces share)
+            const FR = FORTRESS_GROUND.rock;
+            const onFR = (x: number, z: number) => !!p.info.fortressGround && x >= FR.x0 - 2 && x <= FR.x1 + 2 && z >= FR.z0 - 2 && z <= FR.z1 + 2;
             for (let x = G.faces.west.x0 - 14; x <= G.faces.east.x1 + 14; x += 1)
-              for (let z = G.faces.west.z0 - 14; z <= G.far.z0; z += 1) if (!nearRidge(x, z) && !onVH(x, z) && !(x > G.faces.west.x0 && x < G.faces.east.x1)) hi = Math.max(hi, hf.height(x, z));
+              for (let z = G.faces.west.z0 - 14; z <= G.far.z0; z += 1) if (!nearRidge(x, z) && !onVH(x, z) && !onFR(x, z) && !(x > G.faces.west.x0 && x < G.faces.east.x1)) hi = Math.max(hi, hf.height(x, z));
             expect(G.top - hi, 'ground beside the gorge faces').toBeGreaterThan(7.49);
           }
           const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt];

@@ -103,6 +103,9 @@ export interface ReliefInfo {
   farTerrain?: TerrainData[];
   /** The forest loop's ground (`applyForestLoop`): its edited vertices, what it removed; its cut declared. */
   forestLoop?: { edited: number[]; removed: { id: number; tag: string; at: [number, number, number] }[]; decor: number; structures: number[] };
+  /** The fortress's ground (`applyFortressGround`, step 1 of the Shogun's fortress, variant B r3.1): its edited vertices,
+   *  what it removed; the east ward's west rock declared. */
+  fortressGround?: { edited: number[]; removed: { id: number; tag: string; at: [number, number, number] }[]; decor: number; structures: number[] };
   /** The water this relief made (`ascentWater`'s result): late passes cut its reaches and add falls in place. */
   water?: AscentWater;
   /** The valley behind the spawn's gate reshaped on this level (`applySpawnValley`): from then on declared. */
@@ -4438,6 +4441,8 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyValleyHead(bb, info));
       // (and the forest loop's ground — the snow road's western loop, a late line: see `applyForestLoop`)
       deferLateTerrain(b, (bb) => applyForestLoop(bb, info));
+      // (and the Shogun's fortress ground, variant B r3.1 step 1 — late, after every scatter: see `applyFortressGround`)
+      deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -7676,6 +7681,8 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   if (info.spawnValley) list.push({ kind: 'cliff', name: 'the valley behind the spawn gate (outside play)', rect: { x0: SPAWN_REAR.x0, z0: info.layout.bounds.z0 - 4, x1: SPAWN_REAR.x1, z1: SPAWN_REAR.z1 } });
   // (the forest loop's bench cut and the ground graded under the loop: `applyForestLoop`)
   if (info.forestLoop) list.push({ kind: 'cliff', name: "the forest loop's bench, its shelf and grade", rect: { x0: -68, z0: 586, x1: 4, z1: 640 } });
+  // (the fortress's ground: the east ward's west rock — the shelf and the plug as one knife ridge — `applyFortressGround`)
+  if (info.fortressGround) list.push({ kind: 'cliff', name: "the east ward's west rock (the fortress)", rect: { x0: FORTRESS_GROUND.rock.x0 - 4, z0: FORTRESS_GROUND.rock.z0 - 4, x1: FORTRESS_GROUND.rock.x1 + 4, z1: FORTRESS_GROUND.rock.z1 + 4 } });
   // (the valley's head, variant B, once reshaped: every edited rect is declared rock — `applyValleyHead`)
   if (info.valleyHead) for (const r of info.valleyHead.rects) list.push({ kind: 'cliff', name: "the valley's head (variant B)", rect: { x0: r.x0 - 4, z0: r.z0 - 4, x1: r.x1 + 4, z1: r.z1 + 4 } });
   // (leg 4's summit behind the hall, once raised: its sheer faces and tapered shoulders are declared cliffs — the validator
@@ -7686,7 +7693,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   }
   // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }
@@ -9081,12 +9088,86 @@ export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
   info.forestLoop = { edited: [...changed.keys()].filter((i) => changed[i]), removed: cleared.solids, decor: cleared.decor, structures: cleared.structures };
   return n;
 }
+/**
+ * THE SHOGUN's FORTRESS, STEP 1: ITS GROUND (variant B r3.1, `PLAN-fortress.md` B10; the lead 97e8a63b / c35e4ddc; the
+ * journey coder's footprints). A late edit (after every scatter: `runLateTerrain`), journey only:
+ *  - `rock`: THE EAST WARD's WEST ROCK — the base relief's 78 shelf (x 64 … 72, z 740 … 770) and a plug north of it to the
+ *    gorge's east ridge (z 768 … 778), one KNIFE RIDGE: its columns x 66 / 68 / 70 / 72 at `profile` (crest 89 at x 68), every
+ *    cell ≥ 70° to the gorge's ramp and bay on the west and to the ward on the east, so nothing on its faces is standable and
+ *    the bay no longer opens into the ward (the shell's inner east wall runs only x 62, z 682 … 742). Its crest line (the motor's
+ *    normal, a central difference over ±1 m, reads it level within ≈ 0.5 m of x 68) is a top: court-side rock nobody reaches,
+ *    judged as the ridges are (`courtSideReach`: ≥ the lip + 1.5 m over every standing place before the gorge within 38.7 m);
+ *  - `t3`: the watchtower T3's ground level at `y` within `r` of (96, 672), blended out over `blend` m;
+ *  - `w1Mound`: W1's mound (x −18 … −6, z 718 … 732) cut down to the ward's 68 (lower only);
+ *  - `stables`: the stables' footing flat (the journey coder's x −21 … −7, z 699 … 713);
+ *  - `sills`: W0's two side gates' sills flat at the landing's 65.0, both sides of each gate.
+ * (The water yard's step — the fall's cliff line, x 55 … 63, z 701 … 705 — stays: the journey coder moves the yard's two
+ * blades ≥ 10.8 m from it instead.)
+ * Changes under 5 cm are left alone; what stands on an edited cell is removed (`clearEditedCells`, ids kept used).
+ */
+export const FORTRESS_GROUND = {
+  rock: { x0: 66, x1: 72, z0: 740, z1: 778, profile: [80, 89, 82.5, 76] as const },
+  t3: { x: 96, z: 672, y: 62.3, r: 4.5, blend: 2.5 },
+  w1Mound: { x0: -18, x1: -6, z0: 718, z1: 732, y: 68 },
+  stables: { x0: -21, x1: -7, z0: 699, z1: 713, y: 65.5 },
+  sills: [{ x0: 11, x1: 17, z0: 698.5, z1: 701.5 }, { x0: 35, x1: 41, z0: 698.5, z1: 701.5 }].map((r) => ({ ...r, y: 65 })),
+} as const;
+export const FORTRESS_GROUND_ON = { on: true };
+export function applyFortressGround(b: LevelBuilder, info: ReliefInfo): number {
+  if (!FORTRESS_GROUND_ON.on || !info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
+  const t = b.terrain;
+  const H = t.heights;
+  const cs = t.cellSize;
+  const F = FORTRESS_GROUND;
+  const changed = new Uint8Array(t.cols * t.rows);
+  const base = Float64Array.from(H);
+  let n = 0;
+  const idx = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
+  const set = (i: number, h: number) => {
+    if (Math.abs(H[i] - h) > 0.05) {
+      H[i] = h;
+      changed[i] = 1;
+      n++;
+    }
+  };
+  const vx = (x0: number, x1: number) => {
+    const out: number[] = [];
+    for (let x = Math.ceil(x0 / cs) * cs; x <= x1 + 1e-6; x += cs) out.push(x);
+    return out;
+  };
+  // the east ward's west rock: one knife ridge, its columns at the profile (every row of it)
+  const R = F.rock;
+  // (the gorge's east ridge's own vertices — at its crest, ≥ 85 — stay: the rock runs into it, never under it)
+  for (let z = R.z0; z <= R.z1 + 1e-6; z += cs)
+    R.profile.forEach((y, k) => {
+      const i = idx(R.x0 + k * cs, z);
+      if (base[i] < 85) set(i, y);
+    });
+  // T3's ground
+  for (const x of vx(F.t3.x - F.t3.r - F.t3.blend, F.t3.x + F.t3.r + F.t3.blend))
+    for (const z of vx(F.t3.z - F.t3.r - F.t3.blend, F.t3.z + F.t3.r + F.t3.blend)) {
+      const d = Math.max(Math.abs(x - F.t3.x), Math.abs(z - F.t3.z));
+      const i = idx(x, z);
+      const w = d <= F.t3.r ? 1 : d >= F.t3.r + F.t3.blend ? 0 : 1 - (d - F.t3.r) / F.t3.blend;
+      if (w > 0) set(i, base[i] + (F.t3.y - base[i]) * w);
+    }
+  // W1's mound, down to the ward's floor (lower only)
+  for (const x of vx(F.w1Mound.x0, F.w1Mound.x1)) for (const z of vx(F.w1Mound.z0, F.w1Mound.z1)) {
+    const i = idx(x, z);
+    if (base[i] > F.w1Mound.y + 0.1) set(i, F.w1Mound.y);
+  }
+  // the stables' footing and the side gates' sills: flat (their vertices, and the ones under their edges)
+  for (const r of [F.stables, ...F.sills]) for (const x of vx(r.x0 - cs + 1e-6, r.x1 + cs - 1e-6)) for (const z of vx(r.z0 - cs + 1e-6, r.z1 + cs - 1e-6)) set(idx(x, z), r.y);
+  const cleared = clearEditedCells(b, changed, base);
+  info.fortressGround = { edited: [...changed.keys()].filter((i) => changed[i]), removed: cleared.solids, decor: cleared.decor, structures: cleared.structures };
+  return n;
+}
 export const VALLEY_HEAD_ON = { on: true };
 /** The vertices the valley head's late pass changed, by the terrain they belong to (the checks that read a built level). */
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
@@ -9534,6 +9615,12 @@ export function courtSideReach(level: Level, layout: AscentLayout, opts: { extra
       // court's west wall: the WALL is the barrier there (top 81.1), and `valleyHead.test` holds the terrace out of its reach)
       if (vhRock && x >= VALLEY_HEAD.terrace.x0 && x <= VALLEY_HEAD.terrace.x1 + cs && z >= VALLEY_HEAD.terrace.z0 && z <= VALLEY_HEAD.terrace.z1) continue;
       if (TEMPLE_SUMMIT_ON.on && inTempleSummit(x, z)) {
+        if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG) C.push([x, h, z]);
+        continue;
+      }
+      // (and the fortress's east-ward rock, a knife ridge: its crest line a target — court-side rock, as the ridges — its faces
+      // neither: `applyFortressGround`)
+      if (FORTRESS_GROUND_ON.on && h >= 80 && x >= FORTRESS_GROUND.rock.x0 && x <= FORTRESS_GROUND.rock.x1 && z >= FORTRESS_GROUND.rock.z0 && z <= FORTRESS_GROUND.rock.z1) {
         if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG) C.push([x, h, z]);
         continue;
       }
