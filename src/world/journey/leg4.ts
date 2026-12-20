@@ -302,6 +302,12 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   const f3 = P.out.squads.find((sq) => sq.key === 'F3');
   const f3Move = loopOn && f3 ? relocateF3(ctx, f3, loopRoad, LEG4.forest) : null;
   if (f3Move) P.out.checks.f3Moved = f3Move;
+  else if (loopOn && f3) {
+    // (F3's hides have no place beside the loop on this seed under the rules: F3 is OMITTED here and recorded — never placed in
+    // breach of a rule, never thrown; the journey's enemy count is then this seed's)
+    P.out.squads.splice(P.out.squads.indexOf(f3), 1);
+    (P.out.checks.forestOmitted ??= []).push({ key: 'F3', why: "no place for its hides beside the loop under the rules" });
+  }
 
   // --------------------------------------------------------------------------------------------------- the brook
   crossingDeck(P, phys, 'brook-bridge', pts('brook-bridge'), 3);
