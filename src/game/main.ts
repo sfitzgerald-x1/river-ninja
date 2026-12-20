@@ -220,7 +220,7 @@ vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire bur
 vfx?.setWeatherCover?.(world.weatherCover?.() ?? []); // drawn roofs and eaves: no snow under them
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
-hud?.attach(sim.events);
+hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 
