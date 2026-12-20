@@ -1266,36 +1266,46 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
         for (const [id, t] of struck) expect(t, `seed ${seed}: ${id} first strike`).toBeLessThan(bound);
       }
     });
-  // the synthetic deck for the escape case: a deck z 4…12, 3.2 m up; the trigger on the low ground at (0, 0, 0); a 1.6 m
-  // wall at x −7.4…−7 to hide behind
-  const k3 = (xo: number) => {
-    const deck = solid(box3(-8, 0, 4, 8, 3.2, 12));
-    const w = setupReal([spawn(900, at(-2, 3.2, 8), PI, { groupId: 30, ambush: road }), spawn(901, at(2, 3.2, 8), PI, { groupId: 30, ambush: road })], at(xo, 0, -20), flatLevel([deck, solid(box3(-7.4, 0, -8, -7, 1.6, 4))]));
-    w.run(0.05);
-    for (let z = -20; z <= 0; z += 0.1) {
-      Object.assign(w.player.pos, at(xo, 0, z));
-      w.player.health.invuln = 5;
-      w.step();
-      if (w.events('ambush').length) break;
+  it('the valid ESCAPE stays one (real terrace, seed 1, inputs only): he runs into the trigger, sprints back over the low south edge and crouches behind the lower bank — both blades SEARCH the captured spring point (3.7 s), go unaware (8.7 s), take their POSTS as their goal, and never telegraph or strike', () => {
+    const level = buildJourney(1);
+    const w = setupReal(level.spawns.enemies.filter((e) => e.id === 2105 || e.id === 2106), at(36, 47.802, 409.5), level, 0, { autoRespawn: false });
+    let t0 = -1;
+    let spring: Vec3 | null = null;
+    w.sim.events.on('ambush', () => {
+      t0 = w.sim.time;
+      spring = { ...w.player.pos };
+    });
+    const idle = scriptedInput([]);
+    const trace = w.ninjas.map((n) => ({ home: { ...n['spawnPos'] } as Vec3, searching: -1, unaware: -1, firstSearch: null as Vec3 | null, returnAt: -1, seen: 0 }));
+    for (let i = 0; i < 20 * 60; i++) {
+      const p = w.player.pos;
+      const age = t0 < 0 ? -1 : w.sim.time - t0;
+      const move = (z: number, fast = false, jump = false) => (Math.abs(p.z - z) < 0.19 && !jump ? idle : scriptedInput(fast ? ['forward', 'sprint'] : ['forward'], jump ? ['jump'] : [], [], Math.atan2(36 - p.x, z - p.z)));
+      const cmd = age < 0 ? move(414) : age < 0.73 ? move(406, true, Math.round(age * 60) === 31) : age < 2 ? move(405.35) : scriptedInput(['sneak']);
+      const stamp = w.sim.time;
+      w.step(cmd);
+      if (t0 < 0) continue;
+      w.ninjas.forEach((n, k) => {
+        const s = trace[k];
+        const d = n.debug() as { awareness: string; seen?: boolean; lastKnown?: Vec3 | null; goal?: Vec3 | null };
+        if (d.seen) s.seen++;
+        if (s.searching < 0 && d.awareness === 'searching') {
+          s.searching = stamp - t0;
+          s.firstSearch = d.lastKnown ? { ...d.lastKnown } : null;
+        }
+        if (s.unaware < 0 && s.searching >= 0 && d.awareness === 'unaware') s.unaware = stamp - t0;
+        if (s.unaware >= 0 && s.returnAt < 0 && d.goal && distXZ(d.goal, s.home) < 0.01) s.returnAt = stamp - t0;
+      });
     }
     expect(w.events('ambush')).toHaveLength(1);
-    return w;
-  };
-  it('the valid ESCAPE stays one: a player who ducks behind lower cover, crouched and unseen, is searched for at the spring point and they go home (unaware by about 8.7 s), no strike', () => {
-    const w = k3(0);
-    const start = w.ninjas[0]['springTime'] as number;
-    let struck = false;
-    for (let i = 0; i < 11 * 60; i++) {
-      // he runs west behind the 1.6 m wall (x −7.4…−7) and crouches there
-      const t = i / 60;
-      Object.assign(w.player.pos, at(Math.max(-8, -8 * (t / 1.0)), 0, -2.9 + 0.9 * Math.min(1, t)));
-      w.player.health.invuln = 5;
-      w.step(scriptedInput(['sneak']));
-      if (w.ninjas.some((n) => strikeStart(n))) struck = true;
+    expect(w.events('enemyTelegraph')).toHaveLength(0); // no strike, no throw ever started
+    for (const s of trace) {
+      expect(s.seen).toBe(0);
+      expect(s.firstSearch).toEqual(spring); // they search the point the trigger captured
+      expect(s.searching).toBeCloseTo(3.7, 1);
+      expect(s.unaware).toBeCloseTo(8.7, 1);
+      expect(s.returnAt).toBeGreaterThanOrEqual(s.unaware); // they START returning (a blade that dropped off the deck cannot walk back up to its post)
     }
-    expect(struck).toBe(false);
-    for (const n of w.ninjas) expect(['unaware', 'suspicious'], `${n.id} at ${(w.sim.time - start).toFixed(1)} s`).toContain(n.awareness());
-    expect(w.ninjas.every((n) => n.awareness() === 'unaware')).toBe(true);
   });
   it('a sprung ambush whose road trigger did NOT fire (a struck lurker) rises as before: the struck one knows from the blow; an UNSEEN mate is suspicious at the road point', () => {
     const w = setup([amb(900, -4, 6), amb(901, 4, 6, { pos: at(4, 0, 6) })], at(0, 0, -20), flatLevel([solid(box3(2, 0, 3.6, 6, 3, 4))])); // a wall before 901
