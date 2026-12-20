@@ -304,13 +304,16 @@ export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, t
 /** Solids an arena adds AFTER every other solid of the level (appended at the end of the build, ids past every existing
  *  one), so that adding them renumbers nothing: the renderer seeds meshes from solid ids (the reviewer, on the Shogun's
  *  braziers). Reset per build. */
-export const LATE_SOLIDS: { box: Box3; material: SolidMaterial; tag: string; group: number; rank?: number }[] = [];
+export const LATE_SOLIDS: { box: Box3; material: SolidMaterial; tag: string; group: number; rank?: number; onId?: (id: number) => void }[] = [];
 /** (appended by rank, then in the order added: rank 0 = the Shogun's braziers, already on main; rank 1 = the Empress's
  *  gatehouse, after them — each later addition takes a higher rank, so what is on main keeps its ids) */
 
 /** A builder used on its own (an arena's test, a POC page): add the pending LATE solids to it and clear the list. */
 export function flushLate(b: LevelBuilder): void {
-  for (const q of [...LATE_SOLIDS].sort((u, v) => (u.rank ?? 0) - (v.rank ?? 0))) b.solid(q.box, q.material, { tag: q.tag, group: q.group });
+  for (const q of [...LATE_SOLIDS].sort((u, v) => (u.rank ?? 0) - (v.rank ?? 0))) {
+    const s = b.solid(q.box, q.material, { tag: q.tag, group: q.group }); // (not inside `onId?.(…)`: an optional call skips its argument)
+    q.onId?.(s.id);
+  }
   LATE_SOLIDS.length = 0;
 }
 

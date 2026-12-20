@@ -66,6 +66,7 @@ export function washes(map: T.Texture) {
     tension: { value: 0 },
     fury: { value: 0 },
     phantom: { value: 0 },
+    snowAssassin: { value: 0 },
     echo: { value: 0 },
     spectral: { value: 0 },
     updraft: { value: new T.Vector2() },
@@ -113,7 +114,7 @@ export const peel = `
 export const common = `
   #include <fog_pars_fragment>
   uniform sampler2D brush;
-  uniform float impact,fade,charge,presence,phantom,spectral,ghost,echo;
+  uniform float impact,fade,charge,presence,phantom,spectral,ghost,echo,snowAssassin;
   #ifndef SILK
     varying float grazing;
   #endif
@@ -455,6 +456,22 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==1.) {
             col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
             if(echo>0.) col=mix(vec3(.09,.072,.076),vec3(.79,.68,.45),v*.8+.18*fibre)*(1.-.71*pool);
+          }
+          // Snow silk: cold shadows under a paper-white wash. Keep the
+          // black mask, belt, wraps, split cowl and blade dyes untouched.
+          float joint=floor(dye.x+.5);
+          if(snowAssassin>0. && (k==1. || (k==0. && (joint==${sockets.indexOf('hood')}. || joint==${sockets.indexOf('neck')}.)))) {
+            float light=clamp(.38+.63*v+.24*stain+.31*fibre,0.,1.);
+            col=mix(vec3(.42,.51,.60),vec3(1.,.995,.963),light)+.09*grain;
+            // A pair of slanted ink bars on each upper sleeve. These
+            // use the sleeve's own rest space, never the weapon or skin.
+            if(joint==${sockets.indexOf('upperL')}. || joint==${sockets.indexOf('upperR')}.) {
+              float cuff=abs(rest.y+.31*rest.z-.14+.009*fibre);
+              col=mix(ink,col,smoothstep(.009,.016,abs(cuff-.024)));
+            }
+            // Leave a dark inner contour even when the distance LOD
+            // removes the outer hull. Preserve the broken bristle edge.
+            col=mix(col,carbon,smoothstep(.37,.85,pool+.21*fibre));
           }
           if(k==3.) col=vec3(.024,.017,.024)+grain*.014;
           if(k==4.) col=mix(paper,vec3(1.,.83,.44),echo);

@@ -367,11 +367,18 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     }
     if (!seg || ua < seg[0] - 2 || ua > seg[1] + 2 || seg[1] - seg[0] < WR.face.minLength) return;
     const start = Math.max(seg[0], Math.min(seg[1], ua));
+    const feet = u.y + WR.run.jump.endFeet;
+    const at = (a: number, off: number) => (L.axis === 'x' ? { x: a, z: L.p + L.n * off } : { x: L.p + L.n * off, z: a });
+    // the run STARTS where the body stands beside the face, reached from u without passing through anything: the launch
+    // band reaches 2.3 m out from the face, so a node on the far side of a thin solid standing in that band (a 0.4 m ward
+    // slab outside a court's wall) was put on the court's side of the slab — the HEAD 2 closure's false way into the
+    // Ronin's court (a run "along" his wall's outer face from outside his barrier)
+    const P0 = at(start, 0.5);
+    if (!phys.isFree(box3(P0.x - 0.25, u.y + 0.1, P0.z - 0.25, P0.x + 0.25, u.y + 1.6, P0.z + 0.25))) return;
+    if (!clear(u, { x: P0.x, z: P0.z, y: u.y, solid: null } as CNode, 1.5)) return;
     const key = `${li}|${Math.round(u.y * 2)}|${Math.round(start)}`;
     if (wallSeen.has(key)) return;
     wallSeen.add(key);
-    const feet = u.y + WR.run.jump.endFeet;
-    const at = (a: number, off: number) => (L.axis === 'x' ? { x: a, z: L.p + L.n * off } : { x: L.p + L.n * off, z: a });
     // (the arc from the run is tested against EVERY solid, the face's own included: a jump off a door's end must not pass
     // through the door)
     for (const dir of [-1, 1] as const) {
