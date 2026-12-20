@@ -381,6 +381,14 @@ describe('ARENA 2 — the palace', () => {
     const C = fort.courtyard;
     const onFloor = (b: Box3) => b.min.x < C.max.x && b.max.x > C.min.x && b.min.z < C.max.z && b.max.z > C.min.z && b.min.y < y + 8;
     for (const s of [...crowns, ...towers, ...terrace]) expect(onFloor(s.box), `${s.tag} ${s.id} on her fight floor`).toBe(false);
+    // the TALL galleries (World Art's façade, the captain's ruling): four, their tops at floor + 15 or more — above the
+    // reach from her approach's highest ground (the yard's 37.2 m), so nobody stands on them; none on her fight floor
+    const galleries = level.solids.filter((s) => s.tag === 'palace-gallery');
+    expect(galleries.length).toBe(4);
+    for (const s of galleries) {
+      expect(s.box.max.y).toBeGreaterThanOrEqual(y + 15 - 1e-6);
+      expect(onFloor(s.box), `gallery ${s.id} on her fight floor`).toBe(false);
+    }
     for (const s of crowns) expect(s.box.min.y).toBeGreaterThanOrEqual(y + 12 - 1e-6);
     for (const s of towers) {
       expect(s.box.max.y).toBeGreaterThanOrEqual(y + 14 - 1e-6);

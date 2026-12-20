@@ -209,7 +209,7 @@ export const A2P = {
   terrace: { wings: [{ u0: 1, u1: 4.4 }, { u0: 9.6, u1: 13 }], upperWings: [{ u0: 3.1, u1: 4.4 }, { u0: 9.6, u1: 10.9 }], upper: { v0: -2.15, v1: -0.5 }, lower: { v0: -3.15, v1: -2.15, drop: 0.35 } },
   /** WORLD ART's FAÇADE (the user approved it), grounded stone, pad u/v: the GALLERIES (top floor + 7.8) round her walls'
    *  outside — west, east, and the south either side of her gatehouse — and two REAR TOWERS (top floor + 17.64). */
-  gallery: { on: false as boolean, h: 7.8, boxes: [[-2.97, -0.53, -0.5, 27.7], [34.53, 36.97, -0.5, 27.7], [-0.5, 3, -1.82, -0.54], [11, 34.5, -1.82, -0.54]] as const },
+  gallery: { on: true as boolean, h: 15, boxes: [[-2.97, -0.53, -0.5, 27.7], [34.53, 36.97, -0.5, 27.7], [-0.5, 3, -1.82, -0.54], [11, 34.5, -1.82, -0.54]] as const },
   rearTower: { h: 17.64, boxes: [[-4.1, -0.5, 27.7, 31.3], [34.5, 38.1, 27.7, 31.3]] as const },
 } as const;
 
