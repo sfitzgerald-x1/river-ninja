@@ -57,6 +57,12 @@ describe('resume pose', () => {
     const pit = resolveResumePose(ph, { ...pt, pos: { x: 15, y: 0, z: 0 } }, null);
     expect(pit.source).toBe('authored');
     expect(pit.pos).toEqual({ x: 15, y: 0, z: 0 });
+    // a valid stored pose far from the shrine's current position (the shrine moved since the save) is stale
+    const moved = resolveResumePose(ph, pt, { x: -25, y: 0, z: 5 });
+    expect(validReturnPose(ph, { x: -25, y: 0, z: 5 })).not.toBeNull();
+    expect(moved.source).toBe('point');
+    expect(moved.pos.x).toBeCloseTo(0);
+    expect(moved.pos.z).toBeCloseTo(5);
   });
 
   it('with no shrine reached (or no shrines at all) the resume point is the run spawn', () => {
