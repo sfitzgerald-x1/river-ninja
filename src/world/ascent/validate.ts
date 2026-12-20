@@ -1514,14 +1514,14 @@ export const SHRINE_OPEN = 3;
  * NO VERTICAL FACE IN A STEEP BAND BESIDE A STAIR (the user's stuck spot at the pond stair's foot; the lead's rule): a
  * solid standing beside a stair's tread run — in its outer metre or up to 0.6 m outside its edge — whose face stands
  * proud (≥ 1 m) of terrain steeper than the walk limit within 0.5 m of it makes a V a sliding body lodges in. Every such
- * face is reported with where it stands. Exempt: faces a `stair-foot-fill` abuts (the fill is the fix; the real-body
- * test proves it), and solids under 1 m over the run's treads. Stairs are the tread runs (`temple-step`, ≥ 3 joined).
+ * face is reported with where it stands. A face counts as covered only where another solid fills the band outside it IN
+ * HEIGHT as well as in plan (its top over the ground there + 0.3, its bottom under the face's top): a solid sunk below the
+ * ground or hung above covers nothing (the captain's reviewer). Exempt: solids under 1 m over the run's treads. Stairs are the tread runs (`temple-step`, ≥ 3 joined).
  */
 export function stairWedgeProblems(level: Level): string[] {
   const out: string[] = [];
   const hf = new PhysicsWorld(level).terrain;
   const treads = level.solids.filter((s) => s.tag === 'temple-step');
-  const fills = level.solids.filter((s) => s.tag === 'stair-foot-fill');
   const used = new Set<number>();
   for (const t0 of treads) {
     if (used.has(t0.id)) continue;
@@ -1536,10 +1536,8 @@ export function stairWedgeProblems(level: Level): string[] {
     const alongZ = R.z1 - R.z0 >= R.x1 - R.x0;
     const low = Math.min(...run.map((q) => q.box.max.y));
     for (const s of level.solids) {
-      if (s.tag === 'temple-step' || s.tag === 'stair-foot-fill' || s.box.max.y < low + 1) continue;
+      if (s.tag === 'temple-step' || s.box.max.y < low + 1) continue;
       const b = s.box;
-      // (a solid a stair-foot-fill stands against is the fix — the real-body test proves that corner)
-      if (fills.some((f) => f.box.min.x <= b.max.x + 0.05 && f.box.max.x >= b.min.x - 0.05 && f.box.min.z <= b.max.z + 0.05 && f.box.max.z >= b.min.z - 0.05)) continue;
       // beside the run: overlapping its length (± 1 m), within its outer metre or 0.6 m outside an edge
       const [a0, a1, A0, A1] = alongZ ? [b.min.z, b.max.z, R.z0, R.z1] : [b.min.x, b.max.x, R.x0, R.x1];
       const [c0, c1, E0, E1] = alongZ ? [b.min.x, b.max.x, R.x0, R.x1] : [b.min.z, b.max.z, R.z0, R.z1];

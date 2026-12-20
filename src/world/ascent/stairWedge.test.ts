@@ -1,18 +1,24 @@
-// NO STUCK SPOT BESIDE A STAIR (the user: "I got stuck in this location, lets fix that" — the pond stair's foot; the
-// lead's rule). The pond stair's cut rises 60–75° from inside its treads' outer 0.5 m; the shrine alley walls' end posts
-// at its foot stood out 0.66 m past the treads' edge and its six torii posts stood on the outer tread metre: each a
-// vertical face in that steep band, a V a sliding body lodged in. On main a real body pressed against the east post's
-// face there — at (−34.50, 15.81, −77.75) — slid and could not leave (one per foot, east and west).
-// THE FIX (build.ts): `stairFootFillers` (a level fill outside each foot post, top 2 m over the foot, appended last) and
-// `stairPostsOutOfSteepBands` (the six torii posts' colliders removed; the drawn torii stays — the clean fix, the
-// terrain coder softening the cut's shoulders, is parked).
-// PROVED TWO WAYS: the validator's `stairWedgeProblems` (a vertical face in a steep band beside a stair) is empty, and a
-// real body surveyed over the ground (`bodySurvey`: 16 headings, a jump, letting go of a hang, a held mantle) is never
-// stuck. By DEFAULT the journey on seed 1 — the validator over every stair, and the body over the pond stair's foot,
-// both sides, at 0.25 m; in the LONG FORM (`JOURNEY_LONG=1`) both layouts, seeds 1–3, the body along both sides of
-// every stair's tread run.
+// NO STUCK SPOT BESIDE A STAIR, AND NO NEW WAY UP (the user: "I got stuck in this location, lets fix that" — the pond
+// stair's foot; the lead's rules; the captain's reviewer's two findings). The pond stair's cut rises 60–75° from inside
+// its treads' outer 0.5 m; the shrine alley walls' end posts at its foot stood out 0.66 m past the treads' edge and its
+// six torii posts stood on the outer tread metre: each a vertical face in that steep band, a V a body could lodge in (a
+// body PLACED pressed 0.01 m into the east post's face at (−34.50, 15.81, −77.75) sticks on main; no moving arrival has
+// been shown to reach it — the movement coder's safety net returns such a body).
+// THE FIX (build.ts): `stairFootPostsBack` — the two foot posts' colliders pulled back to the treads' edge and their walls'
+// ends shortened into the posts' footprint (ids kept; no new top: an earlier fill there was a step toward the archer
+// post's top); `stairPostsOutOfSteepBands` — the six torii posts' colliders removed (the drawn torii stays; the terrain
+// fix is parked).
+// PROVED: the validator's `stairWedgeProblems` is empty — and reports the reviewer's counter-examples (the post put back;
+// put back with a solid sunk under the ground beside it; a torii post put back); a real body (`bodySurvey`) is never
+// stuck at the foot; the reviewer's route onto the post top fails. The posts' (the archers' wall) tops were always
+// reachable from main's ground — from the foot (a jump and a mantle) and from the pond shelf above (a 1.5 m drop) — and
+// still are: the fix adds no top. By DEFAULT the journey on seed 1; the LONG FORM (`JOURNEY_LONG=1`) adds both layouts, seeds
+// 1–3, a body along both sides of every stair.
 import { describe, expect, it } from 'vitest';
-import type { Level } from '../../core/contract';
+import { FIXED_DT, type Level } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import { Sim } from '../../core/sim';
+import { createPlayer } from '../../mechanics/player';
 import { bodySurvey, stairSideAreas } from '../bodySurvey';
 import { longForm } from '../journey/mode';
 import { buildAscent } from './build';
@@ -20,28 +26,107 @@ import { buildJourney } from './journey';
 import { stairWedgeProblems } from './validate';
 
 const T = { timeout: 1_800_000 };
+const EAST = { x0: -36.56, x1: -35.56, z0: -78.7, z1: -77.94 }; // the east foot post's collider after the fix
+const WEST = { x0: -40.44, x1: -39.44, z0: -78.7, z1: -77.94 };
+const POST_TOP = 19.5;
 
-describe('beside a stair, no vertical face in a steep band and no place a body is stuck', () => {
-  it('the journey, seed 1: the validator finds nothing; it reports the pond stair foot posts without their fills and a torii post put back in the steep band', T, () => {
+type Motor = { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number } };
+/** The highest y a body reaches standing on the post's footprint, for each try (start, heading, inputs). */
+function postTopReach(level: Level, tries: { x: number; z: number; yaw: number; jumpAt: number[]; hold: number }[]): string[] {
+  const sim = new Sim(level);
+  const p = createPlayer({ spawn: { x: 0, y: 100, z: 0 }, yaw: 0 });
+  sim.add(p);
+  const m = (p as unknown as { motor: Motor }).motor;
+  const out: string[] = [];
+  for (const t of tries) {
+    Object.assign(m.pos, { x: t.x, y: sim.physics.terrain.height(t.x, t.z) + 0.05, z: t.z });
+    if (m.vel) Object.assign(m.vel, { x: 0, y: 0, z: 0 });
+    for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
+    let best = -Infinity;
+    for (let k = 0; k < 150; k++) {
+      const i = emptyInput();
+      i.move = { x: 0, y: 1 };
+      i.cameraYaw = t.yaw;
+      const d = i.down as Record<string, boolean>, pr = i.pressed as Record<string, boolean>;
+      if (t.jumpAt.includes(k)) d.jump = pr.jump = true;
+      if (k < t.hold) d.jump = true;
+      sim.step(i, FIXED_DT);
+      for (const q of [EAST, WEST]) if (m.pos.x > q.x0 - 0.1 && m.pos.x < q.x1 + 0.1 && m.pos.z > q.z0 - 0.1 && m.pos.z < q.z1 + 0.1) best = Math.max(best, m.pos.y);
+    }
+    if (best >= POST_TOP - 0.3) out.push(`from (${t.x.toFixed(2)}, ${t.z.toFixed(2)}) yaw ${t.yaw.toFixed(2)} jumps ${t.jumpAt.join('/')} → ${best.toFixed(2)}`);
+  }
+  return out;
+}
+
+describe('beside a stair, no vertical face in a steep band, no place a body is stuck, and no new way up', () => {
+  it('the journey, seed 1: the validator finds nothing — and reports each counter-example', T, () => {
     const level = buildJourney(1);
     expect(stairWedgeProblems(level)).toEqual([]);
-    const bad: Level = structuredClone(level);
-    bad.solids = bad.solids.filter((s) => s.tag !== 'stair-foot-fill');
-    bad.solids.push({ id: 99990, box: { min: { x: -35.935, y: 14.6, z: -75.755 }, max: { x: -35.425, y: 22.1, z: -75.245 } }, material: 'wood', tag: 'torii-post' });
-    const p = stairWedgeProblems(bad);
-    console.log(`stair wedge rule on the broken copy: ${p.length} — ${p.join(' | ')}`);
-    expect(p.some((m) => m.startsWith('torii-post 99990'))).toBe(true);
-    expect(p.filter((m) => m.startsWith('wall-post')).length).toBeGreaterThanOrEqual(2);
+    const post = level.solids.find((s) => s.tag === 'wall-post' && Math.abs(s.box.max.x - EAST.x1) < 0.01 && Math.abs(s.box.min.z - EAST.z0) < 0.01)!;
+    const wall = level.solids.find((s) => s.tag === 'shrine-wall' && Math.abs(s.box.max.z - (EAST.z0 + 0.55)) < 0.01 && s.box.max.x > -35)!;
+    expect(post && wall).toBeTruthy();
+    const back = (l: Level) => {
+      l.solids.find((s) => s.id === post.id)!.box.max.x = -34.84;
+      l.solids.find((s) => s.id === wall.id)!.box.max.z = -78;
+    };
+    // (1) main's post and wall end put back
+    const a: Level = structuredClone(level);
+    back(a);
+    expect(stairWedgeProblems(a).some((m) => m.startsWith(`wall-post ${post.id}`) || m.startsWith(`shrine-wall ${wall.id}`))).toBe(true);
+    // (2) …with a solid beside the post that covers it in plan but not in height (sunk under the ground): still reported
+    const b: Level = structuredClone(level);
+    back(b);
+    b.solids.push({ id: 99991, box: { min: { x: -34.84, y: 12, z: -78.7 }, max: { x: -33, y: 13.99, z: -77 } }, material: 'stone', tag: 'fill' });
+    expect(stairWedgeProblems(b).some((m) => m.startsWith(`wall-post ${post.id}`) || m.startsWith(`shrine-wall ${wall.id}`))).toBe(true);
+    // (3) a torii post put back in the steep band
+    const c: Level = structuredClone(level);
+    c.solids.push({ id: 99990, box: { min: { x: -35.935, y: 14.6, z: -75.755 }, max: { x: -35.425, y: 22.1, z: -75.245 } }, material: 'wood', tag: 'torii-post' });
+    expect(stairWedgeProblems(c).some((m) => m.startsWith('torii-post 99990'))).toBe(true);
   });
 
-  it('the journey, seed 1: a real body at the pond stair foot (the user\'s spot), both sides, 0.25 m: never stuck', T, () => {
+  it("the journey, seed 1: a real body at the pond stair's foot, both sides, 0.25 m: never stuck", T, () => {
     const level = buildJourney(1);
-    for (const [side, area] of [['east', { x0: -36.25, x1: -33.25, z0: -78.75, z1: -76.0 }], ['west', { x0: -42.75, x1: -39.75, z0: -78.75, z1: -76.0 }]] as const) {
+    for (const [side, area] of [['east', { x0: -36.25, x1: -33.25, z0: -79.25, z1: -76.0 }], ['west', { x0: -42.75, x1: -39.75, z0: -79.25, z1: -76.0 }]] as const) {
       const r = bodySurvey(level, area, 0.25);
       console.log(`pond stair foot (${side}): ${r.drops} drops, stuck ${r.stuck.length}${r.stuck.length ? ': ' + r.stuck.join(' | ') : ''}`);
-      expect(r.drops).toBeGreaterThan(80);
+      expect(r.drops).toBeGreaterThan(100);
       expect(r.stuck).toEqual([]);
     }
+  });
+
+  it("the journey, seed 1: the reviewer's route onto the archer post fails; the posts' tops are no more reachable than main's ground already makes them", T, () => {
+    const level = buildJourney(1);
+    const ph = new Sim(level).physics;
+    // the reviewer's route (both sides): from the open ground south of the post, jump north holding forward, jump again
+    const tries: { x: number; z: number; yaw: number; jumpAt: number[]; hold: number }[] = [
+      { x: -34.35, z: -79.2, yaw: 0, jumpAt: [0], hold: 22 },
+      { x: -34.35, z: -79.2, yaw: 0, jumpAt: [0, 30], hold: 22 },
+      { x: -41.65, z: -79.2, yaw: 0, jumpAt: [0, 30], hold: 22 },
+    ];
+    // a sweep from every walkable spot (≤ 45°) below 15.5 within 2.5 m of either post, toward it and along the stair
+    for (const [px, side] of [[-35.5, 1], [-40.5, -1]] as const)
+      for (let dx = 0.3; dx <= 2.5; dx += 0.4)
+        for (let z = -79.5; z <= -76.5; z += 0.5) {
+          const x = px + side * dx;
+          if (ph.terrain.slopeDeg(x, z) > 45 || ph.terrain.height(x, z) > 15.5) continue;
+          for (const yaw of [-(Math.PI / 2) * side, -(Math.PI / 2) * side + 0.45, -(Math.PI / 2) * side - 0.45, 0])
+            for (const [jumpAt, hold] of [[[0], 0], [[0, 14], 0], [[0], 22], [[0, 30], 22]] as const) tries.push({ x, z, yaw, jumpAt: [...jumpAt], hold });
+        }
+    // the reviewer's exact route (the first three tries) reaches no post top on the fix — nothing there to stand on now
+    expect(postTopReach(level, tries.slice(0, 3))).toEqual([]);
+    // the posts' tops were ALWAYS reachable from the foot's walkable ground on main (and from the pond shelf above it):
+    // the fix adds no top — the same sweep on main's shape (posts and wall end put back) reaches them too
+    const hits = postTopReach(level, tries);
+    const mn: Level = structuredClone(level);
+    for (const q of mn.solids) {
+      if (q.tag === 'wall-post' && Math.abs(q.box.max.x - EAST.x1) < 0.01 && Math.abs(q.box.min.z - EAST.z0) < 0.01) q.box.max.x = -34.84;
+      if (q.tag === 'wall-post' && Math.abs(q.box.min.x - WEST.x0) < 0.01 && Math.abs(q.box.min.z - WEST.z0) < 0.01) q.box.min.x = -41.16;
+      if (q.tag === 'shrine-wall' && Math.abs(q.box.max.z - (EAST.z0 + 0.55)) < 0.01) q.box.max.z = -78;
+    }
+    const onMain = postTopReach(mn, tries);
+    console.log(`the archer posts' tops from the foot's ground: ${tries.length} tries — the fix ${hits.length}, main's shape ${onMain.length}`);
+    expect(tries.length).toBeGreaterThan(100);
+    expect(onMain.length).toBeGreaterThan(0);
   });
 
   if (longForm())

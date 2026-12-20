@@ -254,18 +254,18 @@ export function stairPostsOutOfSteepBands(b: LevelBuilder): number[] {
 }
 
 /**
- * A STAIR's FOOT BESIDE A WALL's END POST (the user's stuck spot, the pond stair): a wall end post standing out past the
- * treads' edge at a stair's foot, against a cut rising steeper than the walk limit, made a V a sliding body lodged in.
- * The post and its wall stay (the walls' 1.6 m tops are the terrace archers' 2 × 1.5 m posts: they cannot be trimmed);
- * a FILLER stands against the post's outer face, 1.84 m out, from the post's foot-side face to 0.94 m past its stair-side
- * face, its top 2 m over the stair's foot: a body sliding down the cut lands on a level top and walks off (to the open
- * floor at the foot). Appended LATE (rank 3.5: after every solid on main — the façade's galleries are rank 3 — and before the back gate's east wing, rank 4), nothing renumbered.
+ * A STAIR's FOOT BESIDE A WALL's END POST (the user's stuck spot, the pond stair; the lead's option (b)): a wall end post
+ * standing out past the treads' edge at a stair's foot, against a cut rising steeper than the walk limit, made a V a
+ * sliding body lodged in. The post's COLLIDER is pulled back to 6 cm inside the treads' edge, and its wall's end is cut
+ * back 0.15 m into the post's footprint (the wall otherwise kept: its 1.6 m top is the terrace archers' 2 × 1.5 m post):
+ * no vertical face stands in the steep band, and NO NEW TOP exists (an earlier fill there was a step toward the post
+ * top: the captain's reviewer). Both keep their ids (changed boxes). Returns how many posts were pulled back.
  */
-function stairFootFillers(b: LevelBuilder): number {
+function stairFootPostsBack(b: LevelBuilder): number {
   const hf = new Heightfield(b.terrain);
   let n = 0;
   for (const p of LY.paths.filter((q) => q.stairs)) {
-    const [ax, ay, az] = p.points[0];
+    const [ax, , az] = p.points[0];
     const [bx, , bz] = p.points[1];
     const len = Math.hypot(bx - ax, bz - az);
     if (len < 1e-6 || (ax !== bx && az !== bz)) continue;
@@ -276,17 +276,19 @@ function stairFootFillers(b: LevelBuilder): number {
       const t0 = Math.min(c[0].t, c[1].t), t1 = Math.max(c[0].t, c[1].t), o0 = Math.min(c[0].o, c[1].o), o1 = Math.max(c[0].o, c[1].o);
       if (t1 < -0.1 || t0 > 0.5) continue; // (at the foot's line)
       for (const side of [-1, 1]) {
-        const outer = side > 0 ? o1 : -o0; // (the post's outer face's distance from the axis)
-        const inner = side > 0 ? o0 : -o1;
+        const outer = side > 0 ? o1 : -o0, inner = side > 0 ? o0 : -o1;
         if (!(outer > hw + 0.05 && inner < hw)) continue; // (stands out past the treads' edge on this side)
-        const fo0 = outer, fo1 = outer + 1.84, ft0 = t0, ft1 = t1 + 0.94;
-        // only where the ground beyond the post's outer face rises steeper than the walk limit
         if (![0.25, 0.5, 0.75].some((d) => hf.slopeDeg(ax + ux * (t1 + 0.3) + nx * side * (outer + d), az + uz * (t1 + 0.3) + nz * side * (outer + d)) > MAX_WALK_SLOPE_DEG)) continue;
-        const pts = [[fo0, ft0], [fo1, ft1]].map(([o, t]) => ({ x: ax + ux * t + nx * side * o, z: az + uz * t + nz * side * o }));
-        const r3 = (v: number) => Math.round(v * 1000) / 1000;
-        const r = rectXZ(r3(Math.min(pts[0].x, pts[1].x)), r3(Math.min(pts[0].z, pts[1].z)), r3(Math.max(pts[0].x, pts[1].x)), r3(Math.max(pts[0].z, pts[1].z)));
-        const top = r3(ay + 2);
-        LATE_SOLIDS.push({ box: box3(r.x0, Math.min(b.terrainRange(r).min, top) - 0.6, r.z0, r.x1, top, r.z1), material: 'stone', tag: 'stair-foot-fill', group: s.group ?? 1101, rank: 3.5 });
+        // the treads' edge in world x / z (the stair runs along one axis)
+        const edge = (ux !== 0 ? az : ax) + (ux !== 0 ? nz : nx) * side * hw;
+        const lo = s.box.min, hi = s.box.max;
+        const wall = b.solids.find((w) => w.tag && WALL_RUN_TAGS.has(w.tag) && w.box.min.x <= hi.x && w.box.max.x >= lo.x && w.box.min.z <= hi.z && w.box.max.z >= lo.z && w.box.max.z <= hi.z + 0.05 && w.box.max.z > lo.z);
+        // (6 cm inside the treads' edge — POST_PROUD — so no face of it is coplanar with the treads')
+        const e = edge - Math.sign(side * (ux === 0 ? nx : nz)) * POST_PROUD;
+        if (ux === 0) { if (side * nx > 0) hi.x = e; else lo.x = e; } else { if (side * nz > 0) hi.z = e; else lo.z = e; }
+        // its wall's end cut back 0.15 m into the post's footprint — enough to clear the corner; the terrace archer's
+        // 2 × 1.5 m post on the wall's top (archer 125 at (−35.7, −79.2): its square runs to z −78.2) keeps its surface
+        if (wall) wall.box.max.z = Math.min(wall.box.max.z, lo.z + 0.55);
         n++;
       }
     }
@@ -1770,7 +1772,7 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   // and a ledge grab from behind reaches him)
   if (own(213)) platform(b, 50.8, 213, 1.1, 3.2, 1104);
   wallEndPosts(b, forts);
-  stairFootFillers(b);
+  stairFootPostsBack(b);
   // --- the platforming LINES (lessons, openers, flanks, shortcuts, caches, entries) before the foliage keeps off them
   buildLines(b);
   mark('structures+lines');
