@@ -25,7 +25,7 @@ function rig(x: number, z: number, y?: number) {
   const w = court({ level: L, gates: true, playerAt: { x, y: gy, z }, playerYaw: 0 });
   const tells: Tell[] = [];
   const hits: { t: number; dmg: number; kind: string; by: number }[] = [];
-  const zones: { pos: { x: number; y: number; z: number }; radius: number }[] = [];
+  const zones: { pos: { x: number; y: number; z: number }; radius: number; t: number }[] = [];
   w.sim.events.on('groundTell', (e) => {
     if (e.kind === 'meteor') tells.push({ box: e.box!, startTime: e.startTime ?? w.sim.time, duration: e.duration, a: e.a });
   });
@@ -33,14 +33,15 @@ function rig(x: number, z: number, y?: number) {
     if (e.targetId === w.player.id) hits.push({ t: w.sim.time, dmg: e.damage, kind: e.kind, by: e.attackerId });
   });
   w.sim.events.on('fireZone', (e) => {
-    if (e.ownerId === w.empress.id) zones.push({ pos: e.pos, radius: e.radius });
+    if (e.ownerId === w.empress.id) zones.push({ pos: e.pos, radius: e.radius, t: w.sim.time });
   });
   w.run(0.05);
   w.empress.notice(w.ctx(), { ...w.player.pos }, 'sight');
   return { w, E: w.empress, tells, hits, zones };
 }
+// (her central lantern dais is coming out of her court — the user: "What is the point of the platform in the middle?" —
+// so her tops are the four lantern plinths, her wall tops and posts; a 3 m dais-like top is kept as a FIXTURE below)
 const TOPS: { name: string; x0: number; z0: number; x1: number; z1: number; y: number }[] = [
-  { name: 'the lantern dais', x0: -21.2, z0: 229.8, x1: -18.8, z1: 232.2, y: 32.95 },
   { name: 'the west plinth', x0: -35.5, z0: 224, x1: -33, z1: 227.5, y: 34.2 },
   { name: 'the second plinth', x0: -30, z0: 224, x1: -27.5, z1: 227.5, y: 34.2 },
   { name: 'the third plinth', x0: -14.5, z0: 220.75, x1: -12, z1: 224.75, y: 34.2 },
@@ -79,7 +80,8 @@ describe('THE METEOR: her answer to a player camping on a top inside her walls',
       expect(p.x >= c.x0 && p.x <= c.x1 && p.z >= c.z0 && p.z <= c.z1, `on her court's floor (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBe(true);
       // the struck footprint burns: exactly the marked box (her own burn, not a fire-field disc)
       void zones;
-      expect(zones.filter((z) => Math.abs(z.pos.y - top.y) < 0.05).length, 'no fire-field patch on the top: the burn is her own box').toBe(0);
+      // (no fire-field patch at the impact: the burn is her own box — any patch on a top is a fan bolt's, before he climbed)
+      expect(zones.filter((z) => Math.abs(z.t - (t.startTime + t.duration)) < 0.05).length, 'no fire-field patch lit by the impact').toBe(0);
     });
 
   it('a walk off the top inside the second takes no damage; a roll off too', { timeout: 120_000 }, () => {
@@ -133,6 +135,7 @@ describe('THE METEOR: her answer to a player camping on a top inside her walls',
         // knocked down: put him back up (a camper climbing back)
         Object.assign(w.player.pos, { x: mid(top).x, y: top.y, z: mid(top).z });
         w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+        (E as unknown as { prevPlayerPos: unknown }).prevPlayerPos = { ...w.player.pos }; // (placed: not a respawn jump)
       }
       if (!w.player.alive()) break;
     }
@@ -274,3 +277,70 @@ describe('THE METEOR geometry (the reviewer\'s cases)', () => {
     expect(hits.some((h) => h.by === E.id), 'struck').toBe(true);
   });
 });
+
+describe('THE METEOR on a 3 m dais-like top (a fixture: her real dais is coming out)', () => {
+  it('a 2.4 × 2.4 m top at +2.95 m in her court (her guards\' cleaves in reach): marked whole after the camp time, standing takes the hit and the knock, its footprint burns', { timeout: 120_000 }, () => {
+    const L = level();
+    const box = { min: { x: -21.2, y: 29.4, z: 220.8 }, max: { x: -18.8, y: 32.95, z: 223.2 } };
+    L.solids = [...L.solids, { id: 990_200, box, material: 'wood', tag: 'test-dais' }];
+    const w = court({ level: L, gates: true, playerAt: { x: -20, y: 32.95, z: 222 }, playerYaw: 0 });
+    const tells: { box: Box3; startTime: number; duration: number }[] = [];
+    const hits: { t: number; by: number }[] = [];
+    w.sim.events.on('groundTell', (e) => e.kind === 'meteor' && tells.push({ box: e.box!, startTime: e.startTime ?? w.sim.time, duration: e.duration }));
+    w.sim.events.on('hit', (e) => e.targetId === w.player.id && hits.push({ t: w.sim.time, by: e.attackerId }));
+    w.run(0.05);
+    w.empress.notice(w.ctx(), { ...w.player.pos }, 'sight');
+    for (let i = 0; i < 60 * 8 && !tells.length && Math.abs(w.player.pos.y - 32.95) < 0.05; i++) w.step(scriptedInput([], [], [], 0));
+    if (Math.abs(w.player.pos.y - 32.95) > 0.05) return; // (a guard's cleave knocked him off first: nothing to mark — the guards reach a 3 m top)
+    expect(tells.length).toBe(1);
+    expect(tells[0].box.min.x).toBeCloseTo(-21.2, 3);
+    expect(tells[0].box.max.z).toBeCloseTo(223.2, 3);
+    const impact = tells[0].startTime + tells[0].duration;
+    w.run(METEOR.warn + 0.1);
+    expect(hits.some((h) => h.by === w.empress.id && Math.abs(h.t - impact) < 0.05)).toBe(true);
+  });
+});
+
+describe("THE METEOR's knock: a shove off the top and a small hop, never a launch", () => {
+  for (const [name, x, z, y, wall] of [
+    ...TOPS.map((t) => [t.name, mid(t).x, mid(t).z, t.y, false] as const),
+    ['her west wall top', -36.75, 232, 33.0, true] as const,
+  ])
+    it(`${name}: struck standing — apex ≤ the top + 1.0 m; lands on her floor inside her walls within ≈ 4 m of the top's edge, in no solid, in no fire wall`, { timeout: 120_000 }, () => {
+      const { w, E, tells } = wall ? rig(-33.5, 232) : rig(x, z, y);
+      if (wall) {
+        w.run(0.2);
+        Object.assign(w.player.pos, { x, y, z });
+        w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+        (E as unknown as { prevPlayerPos: unknown }).prevPlayerPos = { ...w.player.pos };
+      }
+      for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
+      if (Math.abs(w.player.pos.y - y) > 0.1) return; // (he could not stand there: nothing to strike)
+      expect(tells.length).toBe(1);
+      const impact = tells[0].startTime + tells[0].duration;
+      while (w.sim.time < impact - 1e-6) w.step(scriptedInput([], [], [], 0));
+      let apex = -Infinity;
+      let landed: { x: number; y: number; z: number } | null = null;
+      for (let i = 0; i < 60 * 3 && !landed; i++) {
+        w.step(scriptedInput([], [], [], 0));
+        apex = Math.max(apex, w.player.pos.y);
+        // landed: on the ground (supported at his feet), well below the top — not clinging to a face on the way down
+        const g = w.sim.physics.groundHeight(w.player.pos.x, w.player.pos.z, w.player.pos.y + 0.1).y;
+        if (i > 3 && w.player.pos.y < y - 1 && Math.abs(w.player.pos.y - g) < 0.12 && Math.abs(w.player.vel.y) < 1e-3) landed = { ...w.player.pos };
+      }
+      expect(apex, 'apex over the top').toBeLessThanOrEqual(y + 1.0);
+      expect(landed, 'landed on her floor').not.toBeNull();
+      const L = landed!;
+      const c = E.court;
+      const walls = { x0: c.min.x - 1.5, z0: c.min.z - 1.5, x1: c.max.x + 1.5, z1: c.max.z + 1.5 };
+      expect(L.x >= walls.x0 && L.x <= walls.x1 && L.z >= walls.z0 && L.z <= walls.z1, `inside her walls (${L.x.toFixed(2)}, ${L.z.toFixed(2)})`).toBe(true);
+      expect(w.sim.physics.isFree({ min: { x: L.x - 0.3, y: L.y + 0.05, z: L.z - 0.3 }, max: { x: L.x + 0.3, y: L.y + 1.7, z: L.z + 0.3 } }), 'in no solid').toBe(true);
+      const fort = w.level.forts.find((f) => f.bossSpawnId === E.id)!;
+      for (const b of fort.wards ?? []) expect(L.x >= b.min.x && L.x <= b.max.x && L.z >= b.min.z && L.z <= b.max.z, 'in no fire wall').toBe(false);
+      const t = tells[0].box;
+      const dEdge = Math.max(t.min.x - L.x, L.x - t.max.x, t.min.z - L.z, L.z - t.max.z, 0);
+      console.log(`[meteor] knock from ${name}: apex +${(apex - y).toFixed(2)} m, landed (${L.x.toFixed(2)}, ${L.y.toFixed(2)}, ${L.z.toFixed(2)}), ${dEdge.toFixed(2)} m beyond the top's edge`);
+      expect(dEdge).toBeLessThanOrEqual(4.5);
+    });
+});
+

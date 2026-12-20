@@ -106,8 +106,10 @@ export const METEOR = {
   chase: MOVE.sprintSpeed * 1.0 + 0.5, // m each way along a long top: what he covers at a sprint in the warning, plus his body
   blastUp: 2.0, // m above the top the blast reaches
   damage: EMPRESS.fan.damage as number, // pips (her fire bolt's)
-  knock: 9, // m/s off the top, toward her court's centre
-  lift: 3, // m/s up, so the knock clears the top's edge
+  knock: 7, // m/s, the horizontal shove off the top toward her court's centre, plus knockPerM per metre he stands from the top's edge that way
+  knockPerM: 4, // (from a plinth's middle, 1.25 m in: 12 m/s; from a 0.5 m wall top: 8 m/s) — he clears the top and lands ≈ 2.5–4 m beyond its edge
+  knockMax: 14,
+  lift: 0.3, // a RATIO of the knock (makeHit's `lift`: vertical = knock × lift, 2.4–3.6 m/s): a small hop, apex ≤ 0.2 m over the top (gravity 32)
   walls: 2.0, // m: a top counts inside her walls this far outside her courtyard (the band to her walls; her wall tops)
   burn: 3.0, // s the struck footprint burns (exactly the marked box: a pip a second after `burnGrace`)
   burnGrace: 0.5, // s on the burning footprint before its first tick
@@ -2125,7 +2127,14 @@ export class EmpressActor implements BossActor {
       const dz = c.z - feet.z;
       const l = Math.hypot(dx, dz) || 1;
       const from = { x: feet.x - (dx / l) * 1.0, y: feet.y, z: feet.z - (dz / l) * 1.0 };
-      const r = deliverHit(ctx, a, makeHit(this, a, { kind: 'enemyFire', damage: METEOR.damage, knockback: METEOR.knock, lift: METEOR.lift, from, pos: { ...feet } }));
+      // the shove grows with how far he stands from the top's edge that way (a ray from his feet to the box's boundary)
+      const ux = dx / l;
+      const uz = dz / l;
+      const tx = ux > 1e-9 ? (m.box.max.x - feet.x) / ux : ux < -1e-9 ? (m.box.min.x - feet.x) / ux : Infinity;
+      const tz = uz > 1e-9 ? (m.box.max.z - feet.z) / uz : uz < -1e-9 ? (m.box.min.z - feet.z) / uz : Infinity;
+      const toEdge = Math.max(0, Math.min(tx, tz));
+      const knock = Math.min(METEOR.knockMax, METEOR.knock + METEOR.knockPerM * toEdge);
+      const r = deliverHit(ctx, a, makeHit(this, a, { kind: 'enemyFire', damage: METEOR.damage, knockback: knock, lift: METEOR.lift, from, pos: { ...feet } }));
       if (r.applied) this.stats.meteorHits++;
     }
     // the struck footprint burns — exactly the marked box at its height, nothing else (not a disc: a disc reached a second
@@ -2714,6 +2723,12 @@ export class EmpressActor implements BossActor {
     this.pendingRelease = null;
     if (!pr || this.act !== 'charge' || this.dead || !this.engaged || this.silenced) return;
     if (!ctx.player || !ctx.player.alive()) return; // he died this step: no release (the reset follows)
+    // METEOR: a cast begun while he was on the floor is not released at him once he stands on a top she can mark (it would
+    // have become her fan, the answer the meteor replaces): she comes down, and the meteor answers him
+    if (this.perchTop) {
+      this.setAct('descend');
+      return;
+    }
     let pat = pr.pat;
     // B3: a line / ring is admitted again at its release against the fire and the player as they are now
     if (pat !== 'fan' && this.choose(ctx, pat, pr.P) !== pat) pat = 'fan';
