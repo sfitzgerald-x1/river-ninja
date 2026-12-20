@@ -24,8 +24,8 @@ export interface RunParams {
   census: boolean;
   /** draw the level's far ground (`Level.farTerrain`) in a costing variant (src/perf/farField.ts); 'none' = as the game */
   far: FarVariant;
-  /** hold mode: stand at this x, z (a validated pose on the floor nearest the start's height) instead of the start */
-  stand: { x: number; z: number } | null;
+  /** hold mode: stand at x, z (a validated pose on the floor nearest y, else the start's height) instead of the start */
+  stand: { x: number; z: number; y?: number } | null;
   /** scripted key presses (`&keys=KeyR@2/3,KeyX@5`: code @ first sim second [/ repeat every n s]), 0.15 s each */
   keys: KeyPress[];
 }
@@ -120,11 +120,11 @@ function farParam(v: string | null, errors: string[]): FarVariant {
   errors.push(`&far="${v}" must be one of ${FAR_VARIANTS.join(', ')}`);
   return 'none';
 }
-function standParam(v: string | null, errors: string[]): { x: number; z: number } | null {
+function standParam(v: string | null, errors: string[]): { x: number; z: number; y?: number } | null {
   if (v === null) return null;
   const m = v.split(',').map(Number);
-  if (m.length === 2 && m.every(Number.isFinite)) return { x: m[0], z: m[1] };
-  errors.push(`&stand="${v}" must be x,z (two finite numbers)`);
+  if ((m.length === 2 || m.length === 3) && m.every(Number.isFinite)) return m.length === 3 ? { x: m[0], z: m[1], y: m[2] } : { x: m[0], z: m[1] };
+  errors.push(`&stand="${v}" must be x,z or x,z,y (finite numbers)`);
   return null;
 }
 
