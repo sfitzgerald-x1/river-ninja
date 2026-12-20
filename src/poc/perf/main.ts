@@ -15,6 +15,7 @@ import { stressFoliage } from '../../perf/stress';
 import { frames, lastWarm, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
 import { describeError, guardRun, invulnerableDuring, measureWindow } from '../../perf/window';
 import { readRunParams, runDeadline } from '../../perf/params';
+import { census, type Census } from '../../perf/census';
 import { BUILD_PROFILE } from '../../world/ascent/build';
 import { pickArenaBoss, StandPoint } from '../../perf/engage';
 import { KeyScript } from '../../perf/keyscript';
@@ -25,7 +26,7 @@ const q = new URLSearchParams(location.search);
 const scripted = q.has('run');
 // timing inputs, checked up front (a bad one fails the run before its window opens: src/perf/params.ts)
 const { params: runParams, errors: paramErrors } = readRunParams(q);
-const { speed, look, tail, hold, foliage, engage, keys } = runParams;
+const { speed, look, tail, hold, foliage, engage, keys, lookYaw } = runParams;
 // route window: the run starts at the route point nearest the spawn (so ?at=<section> debug starts work), stops on
 // entering a section whose name contains `until`, or — with `hold` seconds — stands at the spawn looking around (a
 // boss arena: the fight comes to the player) instead of running
@@ -78,16 +79,26 @@ const perf = {
   gpu: '',
   warm: null as null | WarmStats,
   rekeys: [] as { material: string; objects: string; perFrame: number }[],
+  census: null as null | (Census & { calls: number; at: string; yaw: number }),
   level: {} as { routeNotes?: string[]; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
 
 const overlay = q.get('overlay') === '0' ? null : new PerfOverlay(probe);
+let censusCalls = 0;
 let overlayFrame = 0;
 const driver: Driver = {
   afterFrame() {
     // the scripted run redraws the overlay at 10 Hz so the probe measures the game, not the overlay
     if (overlay && (!scripted || overlayFrame++ % 6 === 0)) overlay.update();
+    // &census=1: the main pass by owner, at the frame with the most draw calls of the measured window
+    if (runParams.census && run.active && cap.scene && cap.three) {
+      const calls = probe.count ? probe.series('calls', probe.count - 1)[0] : 0; // (the frame just ended: every pass)
+      if (calls > censusCalls) {
+        censusCalls = calls;
+        perf.census = { ...census(cap.scene, cap.three), calls, at: probe.where, yaw: cap.camera?.yaw ?? 0 };
+      }
+    }
   },
 };
 cap.driver = driver;
@@ -335,8 +346,8 @@ void (async () => {
     }
     if (hold > 0) {
       // full turns round the spawn at the arena: every side of the fight comes into view
-      cam.yaw = (player as { yaw: number }).yaw + simT * 0.6;
-      cam.pitch = lookAround(simT, look).pitch;
+      cam.yaw = lookYaw ?? (player as { yaw: number }).yaw + simT * 0.6;
+      cam.pitch = lookYaw === null ? lookAround(simT, look).pitch : 0.05;
       return { autoYaw: null };
     }
     const p = rail.sample(s);
