@@ -139,3 +139,83 @@ describe('the leash timer drains inside his ring, it does not clear', () => {
     for (const h of hpAfter) expect(h).toBe(RONIN_HP);
   });
 });
+
+// THE GATE RULE (the Lead, after the reviewer's 1 s / 3 s rhythm): on a fort with a gate and a seal box the timer drains
+// only once the gate is SHUT; inside with the gate still open (a body on its line holds it) it HOLDS. The gate's state is
+// set here by the `gate` event, as the game's GateController emits it.
+describe('the leash drains only once his gate is shut', () => {
+  function sealedWithGate() {
+    const a = shrineArena(1);
+    const level = a.level();
+    const f = fortOf(level);
+    (f as { sealInside?: unknown }).sealInside = { min: { x: 30.6, y: f.bounds.min.y, z: 117.6 }, max: { x: 61.4, y: f.bounds.max.y, z: f.bounds.max.z } };
+    const w = setupReal(a.spawns(level), a.start(level, { range: (lo: number) => lo } as never), level, 0);
+    w.step();
+    const gate = (closed: boolean) => w.sim.events.emit('gate', { fortId: f.id, closed } as never);
+    const php = (w.player as unknown as { health: { hp: number; max: number } }).health;
+    const resets: number[] = [];
+    const hpAfter: number[] = [];
+    w.sim.events.on('bossDisengaged', () => {
+      resets.push(w.sim.time);
+      hpAfter.push(w.ronin.hp());
+    });
+    const leash = () => (w.ronin as unknown as { leashOut: number }).leashOut;
+    return { w, gate, php, resets, hpAfter, leash };
+  }
+  it('THE 1 s / 3 s RHYTHM (the reviewer): 1 s just outside in the doorway, 3 s just inside on the gate line, the gate held open — 60 s: he resets, full health after each', { timeout: 180_000 }, () => {
+    const { w, gate, php, resets, hpAfter } = sealedWithGate();
+    engage(w);
+    gate(false);
+    const t0 = w.sim.time;
+    for (let i = 0; i < Math.round(60 / FIXED_DT); i++) {
+      php.hp = php.max;
+      const t = (w.sim.time - t0) % 4;
+      w.player.pos.x = 41;
+      w.player.pos.z = t < 1 ? 117.22 : 117.75;
+      if (i % 30 === 0) deliverHit(w.ctx(), w.ronin, makeHit(w.player, w.ronin, { kind: 'swipe', damage: 10, knockback: 0 }));
+      if (!(w.ronin as unknown as { engaged: boolean }).engaged && i % 60 === 0) engage(w);
+      w.step();
+    }
+    expect(resets.length).toBeGreaterThanOrEqual(2);
+    expect(resets[0] - t0).toBeLessThan(25); // (six cycles of 1 s out)
+    for (const h of hpAfter) expect(h).toBe(RONIN_HP);
+  });
+  it('a player who walks in normally (engaged inside, the gate shut 1 s later) never accrues: no reset in 15 s', { timeout: 120_000 }, () => {
+    const { w, gate, php, resets, leash } = sealedWithGate();
+    engage(w);
+    gate(false);
+    let worst = 0;
+    for (let i = 0; i < Math.round(15 / FIXED_DT); i++) {
+      php.hp = php.max;
+      if (i === 60) gate(true);
+      w.player.pos.x = 46;
+      w.player.pos.z = 125;
+      w.step();
+      worst = Math.max(worst, leash());
+    }
+    expect(resets).toHaveLength(0);
+    expect(worst).toBe(0);
+  });
+  it('a player who engages him by a hit from the approach and walks straight in is NOT reset: the timer fills outside, holds at the open gate, drains once it is shut', { timeout: 120_000 }, () => {
+    const { w, gate, php, resets, leash } = sealedWithGate();
+    w.player.pos.x = 41;
+    w.player.pos.z = 113;
+    w.ronin.notice(w.ctx(), { ...w.player.pos }, 'hit'); // (a shuriken from the approach)
+    gate(false);
+    const path = (t: number) => (t < 2 ? 113 + t * 2.3 : t < 4 ? 117.9 : 118.5); // 2 s outside walking in, 2 s on the gate line, then inside
+    const t0 = w.sim.time;
+    let atGate = 0;
+    for (let i = 0; i < Math.round(12 / FIXED_DT); i++) {
+      php.hp = php.max;
+      const t = w.sim.time - t0;
+      if (Math.abs(t - 4) < FIXED_DT / 2) gate(true);
+      w.player.pos.x = 41;
+      w.player.pos.z = path(t);
+      w.step();
+      if (t > 2.2 && t < 3.9) atGate = Math.max(atGate, leash());
+    }
+    expect(resets).toHaveLength(0);
+    expect(atGate).toBeGreaterThan(1.5); // (it filled on the approach and HELD at the open gate)
+    expect(leash()).toBe(0); // (and drained once the gate shut)
+  });
+});

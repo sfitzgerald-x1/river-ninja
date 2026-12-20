@@ -877,9 +877,14 @@ export class HollowRonin implements BossActor {
       if (!p || !p.alive()) {
         this.disengage(ctx);
       } else if (!this.lost) {
-        // (the Lead) the leash timer DRAINS inside his ring, it does not clear: time inside pays back time outside at the
-        // same rate, so a brief doorway re-entry cannot wipe it (a player really inside never has any)
-        this.leashOut = this.inRing(p.pos) ? Math.max(0, this.leashOut - dt) : this.leashOut + dt;
+        // (the Lead) the leash timer FILLS outside his ring and DRAINS inside it — but on a fort with a gate and a seal box
+        // it drains only once that gate is SHUT: inside with the gate still open it HOLDS (a body on the gate's line keeps
+        // it open; time there pays nothing back). A fort without a gate or a sealInside drains as before (no gate events →
+        // gateClosed stays false; the hold never applies there).
+        const inside = this.inRing(p.pos);
+        const sealed = !!this.fort?.gate && !!(this.fort as { sealInside?: Box3 }).sealInside;
+        if (!inside) this.leashOut += dt;
+        else if (!sealed || this.gateClosed) this.leashOut = Math.max(0, this.leashOut - dt);
         if (this.leashOut >= RONIN_AI.leashTime) this.disengage(ctx);
       }
     }
