@@ -480,8 +480,8 @@ describe('combat variety', () => {
           expect(clip.getW(i)).toBe(0);
           if (params.getY(i) === Stamp.Rise) { stamps.getMatrixAt(i, m); widths.add(Number(axis.setFromMatrixColumn(m, 0).length().toFixed(4))); }
         }
-        // A ring: an orange scale, and a scarlet flick with a gold core over its ink edge. A lane in its warning: none.
-        expect([...widths].sort()).toEqual(tell.kind === 'fireRing' ? [0.09, 0.12, 0.24, 0.34] : []);
+        // A ring: flame tongues of uneven widths (short licks, a few tall ones, each over its ink edge). A lane in its warning: none.
+        if (tell.kind === 'fireRing') expect(widths.size).toBeGreaterThan(8); else expect(widths.size).toBe(0);
       }
     });
     it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {
@@ -496,7 +496,7 @@ describe('combat variety', () => {
       expect(ring(wall, 0.8 - 1e-7).stamps.count).toBe(0); // r = 4.0000005 m: no tolerance band
     });
   });
-  it('draws a lit ring as a few brush strokes: three bands per edge, one or two flicks per stroke, no more stamps than before', () => {
+  it('draws a lit ring as a few brush strokes: three bands per edge, uneven tongues on its rim, no more stamps than before', () => {
     const { vfx, stamps, bus } = harness();
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
     vfx.update(0, [], 0);
@@ -506,17 +506,20 @@ describe('combat variety', () => {
     let teeth = 0; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Brush) teeth++;
     expect(teeth).toBe(24);
     expect(stamps.count).toBeLessThanOrEqual(LIT_RING_MAX);
-    // Flicks, not a fence: far fewer flame stamps than a tongue per edge.
+    // Tongues on the rim at uneven spacing, not a fence: fewer than one per edge (each an ink edge and a flame, the tall
+    // ones a gold core).
     let flames = 0; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Rise) flames++;
-    expect(flames).toBeGreaterThan(8); expect(flames).toBeLessThanOrEqual(40);
-    // The game's fire palette (the user reverted the colour change): its gold heat and scarlet are back.
+    expect(flames).toBeGreaterThan(12); expect(flames).toBeLessThanOrEqual(64);
+    // The game's fire palette (the user reverted the colour change): its gold heat and its scarlet-to-orange washes are back.
     const color = stamps.geometry.getAttribute('instanceColor') ?? (stamps as unknown as { instanceColor: T.InstancedBufferAttribute }).instanceColor;
-    const c = new T.Color(), gold = new T.Color('#ffbd42'), scarlet = new T.Color('#e3310b');
+    const c = new T.Color(), gold = new T.Color('#ffbd42'), scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
     let golds = 0, scarlets = 0;
     for (let i = 0; i < stamps.count; i++) {
       c.fromBufferAttribute(color as T.BufferAttribute, i);
       if (Math.abs(c.r - gold.r) + Math.abs(c.g - gold.g) + Math.abs(c.b - gold.b) < 0.02) golds++;
-      if (Math.abs(c.r - scarlet.r) + Math.abs(c.g - scarlet.g) + Math.abs(c.b - scarlet.b) < 0.02) scarlets++;
+      // On the scarlet → orange line (each wash its own tone along it).
+      const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = new T.Color().copy(scarlet).lerp(orange, k);
+      if (k >= -0.02 && k <= 1.02 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.02) scarlets++;
     }
     expect(golds).toBeGreaterThan(20); expect(scarlets).toBeGreaterThan(20);
   });

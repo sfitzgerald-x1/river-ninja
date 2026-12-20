@@ -57,6 +57,9 @@ export class FireTell {
   private padOut = new Float32Array(maxEdges); private padIn = new Float32Array(maxEdges);
   private washOut = new Float32Array(maxEdges); private washIn = new Float32Array(maxEdges);
   private blot = new Uint8Array(maxEdges);
+  /** Per edge: its wash's tone (scarlet toward orange) and whether its wash breaks (a dry gap; the burning line stays). */
+  private washTone = new Float32Array(maxEdges); private dry = new Uint8Array(maxEdges);
+  private washTint = new T.Color();
   private capPhase = 0;
   /** Per edge, this frame: the nearest wall limit over its live pieces (a ring's band never paints past it). */
   private edgeLim = new Float64Array(maxEdges);
@@ -356,7 +359,7 @@ export class FireTell {
           const sag = Math.min(0.6, half * half / (2 * Math.max(0.3, ringRadius - hb)));
           const po = 0.145 + Math.max(0, 0.15 - outerSag) * (0.8 * this.padOut[i] + 0.2 * wob(2 * i, time));
           const pi = sag + 0.145 + 0.15 * (0.8 * this.padIn[i] + 0.2 * wob(2 * i + 1, time));
-          this.bandStamp(stamps, span, Math.min(hb + po, room - roomSag), hb + pi, soot, 1, 0);
+          this.bandStamp(stamps, span, Math.min(hb + po, room - roomSag), hb + pi, soot, 0.82, 0);
         } else {
           // A lane's ink: its own width, reaching its own pad past the true edge, lopsided round each cap.
           const w = (0.32 + 0.22 * this.padIn[i]) * (0.94 + 0.06 * pressure), pad = this.lanePad(i, time);
@@ -364,13 +367,17 @@ export class FireTell {
         }
         // The scarlet wash: one loaded stroke, its load following the pressure, its width each side its own (a ring's
         // runs unevenly inside the band). A lane in its warning: a lighter wash than when lit (its ignition reads).
-        const load = (0.7 + 0.3 * press) * (tail ? 0.8 : 1) * (band ? 1 : 0.7 + 0.3 * lit);
+        const load = (0.7 + 0.3 * press) * (tail ? 0.8 : 1) * (band ? 1 : 0.7 + 0.3 * lit) * (0.72 + 0.28 * this.washTone[last]);
+        this.washTint.copy(red).lerp(orange, 0.32 * this.washTone[i]);
+        // A dry break: this segment's wash is laid short, toward its head or tail, leaving a gap of bare ink (the gold
+        // burning line runs on through it).
+        const dryLen = this.dry[i] ? 0.55 : 1, dryShift = this.dry[i] ? (hash(i + 29) < 0.5 ? -1 : 1) * span * 0.33 : 0;
         if (band) {
           const k = 0.85 + 0.15 * press;
-          this.bandStamp(stamps, span, Math.min(hb * (0.58 + 0.47 * this.washOut[i]) * k, room - roomSag), hb * (0.58 + 0.47 * this.washIn[i]) * k, red, load, 0.009);
+          this.bandStamp(stamps, span * dryLen, Math.min(hb * (0.58 + 0.47 * this.washOut[i]) * k, room - roomSag), hb * (0.8 + 0.25 * this.washIn[i]) * k, this.washTint, load, 0.009, dryShift);
         } else {
           const w = Math.min(0.28, 0.23 + 0.13 * lit) * (0.75 + 0.25 * press) * (0.8 + 0.4 * this.washOut[i]);
-          this.bandStamp(stamps, span, w / 2, w / 2, red, load, 0.009);
+          this.bandStamp(stamps, span * dryLen, w / 2, w / 2, this.washTint, load, 0.009, dryShift);
         }
         if (head && (band || lit > 0.3)) {
           // Where a stroke is laid down, its wash bleeds into the floor (inside a wall).
@@ -414,36 +421,38 @@ export class FireTell {
     for (let i = 0; i < this.edges && !live; i++) live = this.edgeRuns[i] > 0;
     if (live) this.embers(t, flash, ringRadius, camera, stamps);
     if (!this.diameter) this.seep(t, flash, stamps);
-    // Flame flicks rising off the strokes (one or two per stroke, not a fence): ink-edged, leaning along the ring,
-    // varied in height; a lane's only once it is lit (its warning is the bands alone); none over water.
+    // Flame tongues standing on the rim at uneven spacing and heights (short licks, a few tall ones), ink-edged and
+    // leaning along the ring; a lane's only once it is lit (its warning is the bands alone); none over water.
     for (let i = 0; i < this.edges; i++) {
-      const kind = this.flick[i];
-      if (!kind || !this.edgeRuns[i] || this.submerged[i] || this.quench[i]) continue;
+      const tier = this.flick[i];
+      if (!tier || !this.edgeRuns[i] || this.submerged[i] || this.quench[i]) continue;
       const order = Math.min(i, this.edges - i - 1) * 2 / this.edges;
       const lit = this.diameter ? 1 : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
-      if (lit <= 0.3) continue;
+      if (lit < 0.95) continue; // once its stretch is lit (the bands show it lighting)
       this.clipStart = this.runA0[i]; this.clipSpan = this.runA1[i];
       const next = (i + 1) % this.edges;
       const a = this.points[i], b = this.points[next], axis = this.along.subVectors(b, a).normalize();
-      this.p.lerpVectors(a, b, (this.edgeLo[i] + this.edgeHi[i]) / 2); this.p.y += 0.03;
-      const roll = -1.05 * axis.dot(this.right) + 0.12 * (hash(i) - 0.5);
+      // Somewhere along its live part, standing just inside the true edge (a ring's outer rim; a lane's edge).
+      const at = this.edgeLo[i] + (this.edgeHi[i] - this.edgeLo[i]) * (0.15 + 0.7 * hash(i + 41));
+      this.p.lerpVectors(a, b, at); this.outward(this.p);
+      const rim = this.diameter ? this.diameter * 0.36 : -0.08;
+      this.p.x += this.out.x * rim; this.p.z += this.out.z * rim; this.p.y += 0.03;
+      const roll = -1.05 * axis.dot(this.right) * (0.6 + 0.6 * hash(i + 43)) + 0.3 * (hash(i) - 0.5);
       this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, roll));
-      if (kind === 1) {
-        const h = (0.5 + 0.4 * hash(i + 7) + 0.1 * Math.sin(13 * i - t * 17)) * (0.75 + 0.25 * lit) * (1 + 0.3 * flash);
-        this.p.y += h * 0.42;
-        this.m.compose(this.p, this.q, this.scale.set(0.34, h * 1.1, 1));
-        this.add(stamps, soot, 0.9, Stamp.Rise, Math.hypot(0.34, h * 1.1) / 2);
-        this.m.compose(this.p, this.q, this.scale.set(0.24, h, 1));
-        this.add(stamps, red, 0.9, Stamp.Rise, Math.hypot(0.24, h) / 2);
+      const base = tier === 3 ? 1.0 : tier === 2 ? 0.55 : 0.28;
+      const h = base * (0.8 + 0.4 * hash(i + 7)) * (0.85 + 0.15 * lit) * (1 + 0.3 * flash) * (this.diameter ? 1 : 0.9)
+        + 0.05 * Math.sin(13 * i - t * 17);
+      const w = (tier === 3 ? 0.3 : tier === 2 ? 0.22 : 0.14) * (0.8 + 0.4 * hash(i + 11));
+      this.p.y += h * 0.42;
+      this.m.compose(this.p, this.q, this.scale.set(w * 1.4, h * 1.08, 1));
+      this.add(stamps, soot, 0.88, Stamp.Rise, Math.hypot(w * 1.4, h * 1.08) / 2);
+      this.washTint.copy(red).lerp(orange, 0.25 + 0.5 * hash(i + 13));
+      this.m.compose(this.p, this.q, this.scale.set(w, h, 1));
+      this.add(stamps, this.washTint, 0.9, Stamp.Rise, Math.hypot(w, h) / 2);
+      if (tier === 3) {
         this.p.y -= h * 0.2;
-        this.m.compose(this.p, this.q, this.scale.set(0.12, h * 0.55, 1));
-        this.add(stamps, heat, 0.85, Stamp.Rise, Math.hypot(0.12, h * 0.55) / 2);
-      } else {
-        const h = (0.26 + 0.18 * hash(i + 3)) * (0.75 + 0.25 * lit);
-        this.p.y += h * 0.42;
-        this.q.multiply(this.roll.setFromAxisAngle(z, 0.25));
-        this.m.compose(this.p, this.q, this.scale.set(0.09, h * 0.72, 1));
-        this.add(stamps, orange, 0.9, Stamp.Rise, Math.hypot(0.09, h * 0.72) / 2);
+        this.m.compose(this.p, this.q, this.scale.set(w * 0.45, h * 0.55, 1));
+        this.add(stamps, heat, 0.85, Stamp.Rise, Math.hypot(w * 0.45, h * 0.55) / 2);
       }
     }
   }
@@ -465,8 +474,6 @@ export class FireTell {
         this.strokeU[i + e] = (e + 0.5) / len; this.strokeLen[i + e] = len;
         this.strokeHead[i + e] = e === 0 ? 1 : 0; this.flick[i + e] = 0;
       }
-      this.flick[i + Math.floor(len * 0.35)] = 1;
-      if (len >= 5) this.flick[i + Math.floor(len * 0.78)] = 2;
       i += len;
     }
     // Slow lobes round the boundary (a few per ring, their phases from the cast's place) with a little jitter on top:
@@ -478,7 +485,10 @@ export class FireTell {
       this.padIn[i] = 0.65 * lobe(p4, 3, i) + 0.35 * hash(seed + 5.31 * i + 1.93);
       this.washOut[i] = 0.8 * lobe(p1, 3, i) + 0.2 * hash(seed + 7.73 * i + 2.37);
       this.washIn[i] = 0.8 * lobe(p2, 4, i) + 0.2 * hash(seed + 9.13 * i + 4.11);
-      this.blot[i] = hash(seed + 11.37 * i + 5.53) < 0.3 ? 1 : 0;
+      this.blot[i] = hash(seed + 11.37 * i + 5.53) < 0.45 ? 1 : 0;
+      const u = hash(seed + 17.31 * i + 8.93);
+      this.flick[i] = hash(seed + 13.13 * i + 6.71) < 0.42 ? (u < 0.4 ? 1 : u < 0.72 ? 2 : 3) : 0;
+      this.washTone[i] = hash(seed + 19.7 * i + 2.9); this.dry[i] = hash(seed + 23.3 * i + 7.1) < 0.28 ? 1 : 0;
     }
     this.capPhase = hash(seed + 0.123) * 6.2832;
   }
@@ -494,10 +504,10 @@ export class FireTell {
     if (l > 1e-6) this.out.multiplyScalar(1 / l); else this.out.set(0, 0, 0);
   }
   /** A band stamp along this segment: from the boundary line (`base`) it reaches `outer` out and `inner` in (XZ). */
-  private bandStamp(stamps: Batch, span: number, outer: number, inner: number, color: T.Color, alpha: number, lift: number) {
+  private bandStamp(stamps: Batch, span: number, outer: number, inner: number, color: T.Color, alpha: number, lift: number, shift = 0) {
     outer = Math.max(0, outer);
     if (outer + inner <= 0.01) return;
-    this.p.copy(this.base).addScaledVector(this.out, (outer - inner) / 2); this.p.y = this.base.y + lift;
+    this.p.copy(this.base).addScaledVector(this.out, (outer - inner) / 2).addScaledVector(this.along, shift); this.p.y = this.base.y + lift;
     this.edge(stamps, span, outer + inner, color, alpha, Stamp.Stroke);
   }
   /** How far a lane edge's ink reaches past its true edge: 0.06–0.26 m, and lopsided round each cap (not a semicircle). */
@@ -514,7 +524,7 @@ export class FireTell {
   /** A dry-brush tooth on the edge at (x, y, z), leaning off the way out (dx, dz) by a hashed angle: its farthest
    *  painted corner reaches exactly `reach` past the edge. Uses (and leaves) this piece's normal. */
   private tooth(stamps: Batch, x: number, y: number, z: number, dx: number, dz: number, reach: number, k: number, alpha: number) {
-    const th = 0.9 * (hash(k + 0.5) - 0.5), len = 0.2 + 0.14 * hash(k + 3.5), w = 0.075;
+    const th = 0.9 * (hash(k + 0.5) - 0.5), len = 0.22 + 0.2 * hash(k + 3.5), w = 0.09 + 0.06 * hash(k + 5.5);
     const c = Math.cos(th), s = Math.sin(th), ax = dx * c - dz * s, az = dx * s + dz * c;
     const off = reach - (len / 2) * Math.abs(c) - (w / 2) * Math.abs(s);
     this.p.set(x + dx * off, y, z + dz * off);
