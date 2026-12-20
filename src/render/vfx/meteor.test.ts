@@ -106,3 +106,49 @@ describe('the struck top burning', () => {
     expect(tell.after).toBe(3);
   });
 });
+
+describe('the meteor\'s footprint, at any camera angle and on a narrow wall top', () => {
+  // A 0.5 × 13 m wall top, and the 5 × 3 m top; a camera pitched down at each from the side.
+  const tops = [box, { min: { x: 20, y: 6, z: -6.5 }, max: { x: 20.5, y: 6, z: 6.5 } }];
+  const out = (b: typeof box, x: number, z: number) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
+  const cameraFor = (b: typeof box, from: [number, number, number]) => {
+    const c = new T.PerspectiveCamera();
+    c.position.set(...from); c.lookAt((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2); c.updateMatrixWorld();
+    return c;
+  };
+  // Including the worst: steeply pitched, looking across the box's narrow side (tall tongues lean onto that axis).
+  const views = (b: typeof box): [number, number, number][] => {
+    const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2, narrowX = b.max.x - b.min.x < b.max.z - b.min.z;
+    return [[b.max.x + 6, b.max.y + 7, b.max.z + 3], [b.min.x - 4, b.max.y + 2, b.min.z - 8], [b.min.x - 9, b.max.y + 0.4, cz],
+      narrowX ? [b.max.x + 4, b.max.y + 8, cz] : [cx, b.max.y + 8, b.max.z + 4]];
+  };
+  const run = (b: typeof box, cam: T.PerspectiveCamera, draw: (t: MeteorTell, batch: Batch) => void) => {
+    const tell = new MeteorTell(), { stamps, batch } = recorder();
+    tell.begin({ ...meteor, box: b, a: { x: (b.min.x + b.max.x) / 2, y: b.max.y, z: (b.min.z + b.max.z) / 2 }, burnFor: 3 }, 0);
+    draw(tell, batch);
+    return stamps;
+  };
+  it('every painted corner — flat or camera-facing — stays within the mark\'s slack (0.3 m), the impact\'s and the burn\'s (0.1 m)', () => {
+    for (const b of tops) for (const v of views(b)) {
+      const cam = cameraFor(b, v);
+      for (const [label, slack, draw] of [
+        ['mark 0.2', METEOR_SLACK, (t: MeteorTell, x: Batch) => t.drawMark(3.2, 0.2, cam, x)],
+        ['mark 0.95', METEOR_SLACK, (t: MeteorTell, x: Batch) => t.drawMark(3.95, 0.95, cam, x)],
+        ['impact', 0.1, (t: MeteorTell, x: Batch) => t.drawImpact(0.1, cam, x)],
+        ['burn', 0.1, (t: MeteorTell, x: Batch) => t.drawBurn(1, 5, cam, x)],
+      ] as const) {
+        for (const s of run(b, cam, draw)) {
+          // Skip the flash over the top and the embers in the air (Bead shares Rise's tile: embers are the small square ones).
+          const sx = new T.Vector3().setFromMatrixColumn(s.m, 0).length(), sy = new T.Vector3().setFromMatrixColumn(s.m, 1).length();
+          if (s.tile === Stamp.Star || (s.tile === Stamp.Bead && Math.abs(sx - sy) < 1e-6 && sx < 0.35)) continue;
+          for (const c of corners(s.m)) expect(out(b, c.x, c.z), `${label} tile ${s.tile}`).toBeLessThanOrEqual(slack + 1e-6);
+        }
+      }
+    }
+  });
+  it('brings flame onto the rim early (readable from the floor below by 0.2 s)', () => {
+    const rim = mark(0.2).filter(s => s.tile === Stamp.Rise).map(s => new T.Vector3().setFromMatrixColumn(s.m, 1).length());
+    expect(rim.length).toBeGreaterThanOrEqual(8);
+    expect(rim.filter(h => h >= 0.4).length).toBeGreaterThanOrEqual(rim.length / 2);
+  });
+});

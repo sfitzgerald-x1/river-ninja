@@ -54,8 +54,9 @@ export class MeteorTell {
     const w = this.x1 - this.x0, d = this.z1 - this.z0, cx = (this.x0 + this.x1) / 2, cz = (this.z0 + this.z1) / 2;
     // A brightening at the heart of the top just before it lands.
     if (flash > 0) {
+      // Box-aligned, each axis scaled to the box (never a disc wider than its short side).
       this.p.set(cx, y + 0.01, cz);
-      this.flat(1, 0, Math.max(w, d) * (0.5 + 0.5 * flash), Math.min(w, d) * (0.5 + 0.5 * flash));
+      this.flat(1, 0, w * (0.5 + 0.5 * flash), d * (0.5 + 0.5 * flash));
       stamps.add(this.m, gold, 0.35 * flash, Stamp.Mist);
     }
     // Each side: its border in segments of at most 1.6 m.
@@ -88,14 +89,12 @@ export class MeteorTell {
         this.tooth(bx, y + 0.003, bz, ox, oz, 0.1 + 0.16 * wob(key + 9, time), key, stamps);
         // Flame standing on the rim, growing as it builds (so the mark reads from the floor below, which cannot see
         // the top): a scarlet tongue, with a gold core just before it lands.
-        const h = ((0.22 + 0.55 * fill) * (0.7 + 0.6 * hash(key + 13)) + 0.35 * flash) * (0.85 + 0.15 * Math.sin(time * 13 + key));
-        this.p.set(bx + ox * 0.04, y + h * 0.42, bz + oz * 0.04);
-        this.m.compose(this.p, camera.quaternion, this.scale.set(h * 0.42, h, 1));
-        stamps.add(this.m, scarlet, 0.55 + 0.4 * fill, Stamp.Rise);
-        if (flash > 0) {
-          this.m.compose(this.p, camera.quaternion, this.scale.set(h * 0.2, h * 0.6, 1));
-          stamps.add(this.m, gold, flash, Stamp.Rise);
-        }
+        // In early (by 0.2 s it already stands half a metre), then growing with the seep.
+        const early = ease(k * 3), h = ((0.3 + 0.35 * early + 0.4 * fill) * (0.7 + 0.6 * hash(key + 13)) + 0.35 * flash)
+          * (0.85 + 0.15 * Math.sin(time * 13 + key));
+        this.tongue(bx + ox * 0.04, y, bz + oz * 0.04, h * 0.42, h, METEOR_SLACK, camera);
+        stamps.add(this.m, scarlet, 0.6 + 0.35 * Math.max(early, fill), Stamp.Rise);
+        if (flash > 0) { this.tongue(bx + ox * 0.04, y, bz + oz * 0.04, h * 0.2, h * 0.6, METEOR_SLACK, camera); stamps.add(this.m, gold, flash, Stamp.Rise); }
       }
     }
     // Embers gathering: drifting in from the edges toward the middle, rising a little, brightening.
@@ -119,11 +118,9 @@ export class MeteorTell {
     // Flame bursting off the top: tongues rising and fading.
     for (let i = 0; i < 9; i++) {
       const ux = hash(i + 70) - 0.5, uz = hash(i + 80) - 0.5, h = (1.1 + 0.9 * hash(i + 90)) * (0.6 + 0.6 * u);
-      this.p.set(cx + ux * w * 0.8, this.y + h * 0.45 + 0.6 * u, cz + uz * d * 0.8);
-      this.m.compose(this.p, camera.quaternion, this.scale.set(h * 0.5, h, 1));
-      stamps.add(this.m, i % 3 ? scarlet : orange, (1 - u) * 0.95, Stamp.Rise);
-      this.m.compose(this.p, camera.quaternion, this.scale.set(h * 0.24, h * 0.55, 1));
-      stamps.add(this.m, ember, (1 - u) * 0.9, Stamp.Rise);
+      const tx = cx + ux * w * 0.8, tz = cz + uz * d * 0.8, base = this.y + 0.6 * u;
+      this.tongue(tx, base, tz, h * 0.5, h, 0.1, camera); stamps.add(this.m, i % 3 ? scarlet : orange, (1 - u) * 0.95, Stamp.Rise);
+      this.tongue(tx, base, tz, h * 0.24, h * 0.55, 0.1, camera); stamps.add(this.m, ember, (1 - u) * 0.9, Stamp.Rise);
     }
     // The flash: a gold star over the top, opening and gone in a third of a second.
     const f = Math.max(0, 1 - age / 0.32);
@@ -173,12 +170,9 @@ export class MeteorTell {
       const fx = (i + 0.2 + 0.6 * hash(key + 1)) / nx, fz = (j + 0.2 + 0.6 * hash(key + 2)) / nz;
       const flick = 0.75 + 0.25 * Math.sin(time * (9 + 4 * hash(key + 3)) + key);
       const h = (0.55 + 0.6 * hash(key + 4)) * flick;
-      this.p.set(this.x0 + 0.2 + (w - 0.4) * fx, y + h * 0.42, this.z0 + 0.2 + (d - 0.4) * fz);
-      this.m.compose(this.p, camera.quaternion, this.scale.set(h * 0.5, h, 1));
-      stamps.add(this.m, (i + j) % 3 ? scarlet : orange, 0.92 * alpha, Stamp.Rise);
-      this.p.y -= h * 0.12;
-      this.m.compose(this.p, camera.quaternion, this.scale.set(h * 0.22, h * 0.5, 1));
-      stamps.add(this.m, ember, 0.85 * alpha, Stamp.Rise);
+      const tx = this.x0 + 0.2 + (w - 0.4) * fx, tz = this.z0 + 0.2 + (d - 0.4) * fz;
+      this.tongue(tx, y, tz, h * 0.5, h, 0.1, camera); stamps.add(this.m, (i + j) % 3 ? scarlet : orange, 0.92 * alpha, Stamp.Rise);
+      this.tongue(tx, y - h * 0.12, tz, h * 0.22, h * 0.5, 0.1, camera); stamps.add(this.m, ember, 0.85 * alpha, Stamp.Rise);
     }
     // Embers rising off it, on a loop.
     for (let e = 0; e < 8; e++) {
@@ -190,6 +184,24 @@ export class MeteorTell {
     }
   }
 
+  /** A camera-facing tongue `w` × `h` standing at (x, y, z), composed into `this.m` so that its WHOLE painted quad, at
+   *  this camera's angle, stays over the box within `slack` (XZ): moved in from the edges, and shrunk if the box is
+   *  too narrow for it. */
+  private tongue(x: number, y: number, z: number, w: number, h: number, slack: number, camera: T.PerspectiveCamera) {
+    const e = camera.matrixWorld.elements; // columns: right (0..2), up (4..6)
+    const rx = Math.abs(e[0]), rz = Math.abs(e[2]), ux = Math.abs(e[4]), uz = Math.abs(e[6]);
+    // The quad's half extents in X and Z (its right and up axes' XZ parts), and the room the box allows.
+    const ex = rx * w / 2 + ux * h / 2, ez = rz * w / 2 + uz * h / 2;
+    // Per axis, slack ÷ √2: at a corner both axes may overshoot at once, and their diagonal stays within the slack.
+    slack *= Math.SQRT1_2;
+    let s = 1;
+    if (ex > 0) s = Math.min(s, ((this.x1 - this.x0) / 2 + slack) / ex);
+    if (ez > 0) s = Math.min(s, ((this.z1 - this.z0) / 2 + slack) / ez);
+    const hx = ex * s, hz = ez * s, sh = h * s;
+    this.p.set(Math.min(Math.max(x, this.x0 - slack + hx), this.x1 + slack - hx), y + sh * 0.42,
+      Math.min(Math.max(z, this.z0 - slack + hz), this.z1 + slack - hz));
+    this.m.compose(this.p, camera.quaternion, this.scale.set(w * s, sh, 1));
+  }
   /** A band along `this.along` (horizontal), `len` long and `width` wide, laid flat at `this.p`. */
   private band(len: number, width: number) {
     this.across.crossVectors(up, this.along).normalize();

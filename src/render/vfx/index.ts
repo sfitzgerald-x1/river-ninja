@@ -959,6 +959,9 @@ export class InkVfx implements VfxSystem {
       // A disengage of the current boss ends his fight's effects only once it has held DISENGAGE_HOLD s (a flap re-engages
       // first, and his fire ring or portal mid-cast is not cut); a defeat ends them at once.
       bus.on('bossDisengaged', e => {
+        // Her meteor is cleared at once by the mechanics on disengage: its mark, dive, impact and burn go now (the hold
+        // below is for the fight's other marks, and the HUD's bar and card).
+        for (const m of this.meteors) if (m.owner === e.enemyId) m.active = false;
         if (e.enemyId !== this.bossActor) { this.endEncounter(e.enemyId); return; }
         // Stamped on the sim clock (the event's own time), the same clock `update` measures the hold on: a pause freezes it.
         if (this.pendingEnd !== e.enemyId) { this.pendingEnd = e.enemyId; this.pendingAt = this.eventTime?.() ?? this.previousTime ?? 0; }

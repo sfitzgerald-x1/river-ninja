@@ -3039,6 +3039,17 @@ describe('the Empress\'s meteor', () => {
     vfx.update(0.2, [], 3.1); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
     expect(zones).not.toHaveBeenCalled();
   });
+  it('is cancelled at once by her disengage (no flash or burn at the old impact time, despite the fight\'s hold)', () => {
+    const { bus, vfx, stamps } = harness();
+    const her = windup('shogun'); her.id = 7; her.boss = 'dragonEmpress';
+    bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' });
+    vfx.update(0, [her], 0); bus.emit('groundTell', { ...meteor, burnFor: 2 }); vfx.update(0.5, [her], 0.5);
+    expect(count(stamps, Stamp.Stroke)).toBeGreaterThan(20);
+    bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    vfx.update(0.02, [her], 0.52); expect(count(stamps, Stamp.Stroke)).toBe(0); // the mark and the dive gone now
+    vfx.update(0.53, [her], 1.05); vfx.update(0.45, [her], 1.5);
+    expect(count(stamps, Stamp.Star) + count(stamps, Stamp.Rise)).toBe(0); // no flash, no burn
+  });
   it('is cancelled by her defeat, or her death, before it lands', () => {
     for (const end of ['defeat', 'death'] as const) {
       const { bus, vfx, stamps } = harness();
