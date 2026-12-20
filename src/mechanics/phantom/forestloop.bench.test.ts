@@ -95,11 +95,17 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   };
   let awakeTime = 0, strikesAt = 0, hitsLanded = 0, minStartGap = Infinity, minStartAt = '';
   const deathTrace: string[] = [];
+  const returns: Record<string, number> = {};
+  const returnAt: string[] = [];
   const perGroup: { pips: number; len: number; n: number; deaths: number }[] = [];
   const pipsL: number[] = [], times: number[] = [];
   for (let seed = env.P_ONLY ? Number(env.P_ONLY) : 1; seed <= (env.P_ONLY ? Number(env.P_ONLY) : N); seed++) {
     const w = setupReal(spawns, { ...line[0], y: line[0].y + 0.05 }, L) as B;
     const p = w.player;
+    // (the Lead: a bench bot plays the game the player plays) the player wired as src/game's registry wires it: bound to the
+    // sim's events (its unstuck net and hazard returns are in player.ts and always on); health fixed at the row's pips
+    (p as { bindEvents?: (events: unknown) => void }).bindEvents?.(w.sim.events);
+    w.sim.events.on('playerReturned', (e: B) => { returns[e.reason] = (returns[e.reason] ?? 0) + 1; if (e.reason === 'unstuck') returnAt.push(`seed ${seed} t ${w.sim.time.toFixed(1)} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`); });
     p.health.max = PIPS;
     p.health.hp = PIPS;
     // (a lever, sized here before any default changes) P_PHP: every pursuing assassin's health
@@ -353,12 +359,13 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   expect(stuckRuns).toBe(0);
   if (!ON) expect(finished).toBeGreaterThanOrEqual(Math.ceil(N * 0.9));
   // (the Lead's bound, by group size: ≤ 3.0 s between attempts while two or more live; the last ≤ its cooldown + 1.5 s)
+  if (deathTrace.length) console.log('FOREST DEATHS\n  ' + deathTrace.join('\n  '));
+  console.log(`FOREST RETURNS playerReturned: ${JSON.stringify(returns)}${returnAt.length ? ' · unstuck at ' + returnAt.slice(0, 8).join(' | ') : ''}`);
+  console.log(`FOREST CADENCE closest strike starts by different living members of a pursuing group: ${Number.isFinite(minStartGap) ? minStartGap.toFixed(2) + ' s (' + minStartAt + ')' : '-'} · strike starts / min ${(strikesAt / Math.max(awakeTime, 1e-9) * 60).toFixed(1)}${env.P_RATE_REF ? ` against the leashed ${env.P_RATE_REF}` : ''}`);
   if (ON) expect(maxIdle).toBeLessThanOrEqual(3.0);
   if (ON) expect(loneExcess).toBeLessThanOrEqual(0);
   // (the cadence ruling) starts by different living members of a pursuing group ≥ pursueStartGap apart, in every fight; and,
   // given the leashed row's rate on the same groups (P_RATE_REF, strike starts / min), the pursuing rate within ±10 %
-  if (deathTrace.length) console.log('FOREST DEATHS\n  ' + deathTrace.join('\n  '));
-  console.log(`FOREST CADENCE closest strike starts by different living members of a pursuing group: ${Number.isFinite(minStartGap) ? minStartGap.toFixed(2) + ' s (' + minStartAt + ')' : '-'} · strike starts / min ${(strikesAt / Math.max(awakeTime, 1e-9) * 60).toFixed(1)}${env.P_RATE_REF ? ` against the leashed ${env.P_RATE_REF}` : ''}`);
   if (ON) expect(minStartGap).toBeGreaterThanOrEqual(PHANTOM_AI.pursueStartGap - 1e-6);
   if (ON && env.P_RATE_REF) expect(Math.abs((strikesAt / Math.max(awakeTime, 1e-9) * 60) / Number(env.P_RATE_REF) - 1)).toBeLessThanOrEqual(0.1);
 }, 0);
