@@ -34,7 +34,8 @@ import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../
 import { type Body } from '../../core/physics';
 import { hazardAt, Squad, squadFor, Steering } from '../enemies';
 import { isAmbushHit } from '../heavy/ambush';
-import { cancelInterval, claimTeleportLock, purgePredecessor, releaseClaimsOf, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
+import { cancelInterval, claimTeleportLock, isPhantom, purgePredecessor, releaseClaimsOf, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
+import { WispCoven, type Escort, type WispHost } from '../wisp';
 import { blinkSpotOk, findEvadePoint, findPortal, gateSideOf, handoffGapFor, handoffPoint, portalCandidates, safePointNear, type Blinker, type PortalPass } from './blink';
 import { DELIBERATE_EVADES, deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, isEnemyActor, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
@@ -165,7 +166,7 @@ export function berserkLive(p: Actor): boolean {
 /** HIS HEALTH: shared RONIN.hp as is (620, the rework's final number, measured in shared tuning; his own × 1.4 is gone). */
 export const RONIN_HP = RONIN.hp;
 
-export class HollowRonin implements BossActor {
+export class HollowRonin implements BossActor, WispHost {
   /** (test hook) R2 switched off */
   static r2Off = false;
   readonly id: number;
@@ -277,6 +278,10 @@ export class HollowRonin implements BossActor {
   private priorityBackoff = -Infinity;
   private tellLen: number = RONIN.stepStrike.tell;
   private feintCentre: Vec3 | null = null;
+  /** WISPS (his second half): his ghost ninjas — when and where they rise, their one charge claim (src/mechanics/wisp) */
+  readonly coven = new WispCoven(this);
+  /** the sim time his reserved cut lands (a step-strike / feint / string cut in progress) */
+  private cutAt = -Infinity;
 
   constructor(spawn: EnemySpawn, level: Level, private readonly deps: EnemyDeps) {
     this.id = spawn.id;
@@ -324,6 +329,40 @@ export class HollowRonin implements BossActor {
   currentState(): State {
     return this.state;
   }
+  // ---------------------------------------------------------------- WispHost (src/mechanics/wisp)
+  /** His string or feint is live (first mark to last cut), or the beat: no wisp starts a windup. */
+  wispQuiet(): boolean {
+    if (this.state === 'beat') return true;
+    return (this.state === 'stepVanish' || this.state === 'stepTell') && (this.attack === 'step' || this.attack === 'feint');
+  }
+  /** Sim times of his cuts still to land: the reserved one and his string's later ones (each gap + mark after it). */
+  plannedCuts(): readonly number[] {
+    if (!this.reserved || !(this.state === 'stepVanish' || this.state === 'stepTell') || !(this.attack === 'step' || this.attack === 'feint')) return [];
+    const out = [this.cutAt];
+    const per = RONIN_AI.strings.gap + RONIN_AI.strings.mark;
+    for (let k = this.stringIdx + 1; this.stringIdx > 0 && k <= this.stringMax; k++) out.push(this.cutAt + (k - this.stringIdx) * per);
+    return out;
+  }
+  /** Inside his court, and ≥ 2 m clear of his gate box: where a wisp may be. */
+  wispInCourt(p: Vec3): boolean {
+    if (!this.inArena(p)) return false;
+    const g = this.fort?.gate;
+    if (g && p.x > g.min.x - 2 && p.x < g.max.x + 2 && p.z > g.min.z - 2 && p.z < g.max.z + 2) return false;
+    return true;
+  }
+  wispCourtCentre(): Vec3 {
+    return this.arenaCentre();
+  }
+  wispSquad(): Squad | null {
+    return this.squad;
+  }
+  /** His group's escort phantoms (any state: the coven notes their deaths). */
+  private escorts(ctx: SimContext): Escort[] {
+    const out: Escort[] = [];
+    for (const a of ctx.actors) if (a !== this && isPhantom(a) && (a as { groupId?: number }).groupId === this.groupId) out.push(a as unknown as Escort);
+    return out;
+  }
+
   /** TeleportSequencer (the squad's teleport-attack lock, shared with phantoms). */
   sequencing(): boolean {
     return this.holdsLock && (this.state === 'beat' || this.state === 'stepVanish' || this.state === 'stepTell' || (this.state === 'recover' && (this.attack === 'step' || this.attack === 'feint')));
@@ -554,6 +593,7 @@ export class HollowRonin implements BossActor {
    */
   private disengage(ctx: SimContext, preferPost = false): void {
     const midTeleport = this.bodyless() || this.state === 'stepTell';
+    this.coven.end(ctx, true); // (wisps) they dissolve; a fresh engagement starts their count over
     this.cancelAttack(ctx, 'lost');
     if (this.squad) {
       this.squad.cancelSlash(this.id); // unconditionally (a strike's recovery may still own one)
@@ -682,6 +722,7 @@ export class HollowRonin implements BossActor {
 
   private die(ctx: SimContext): void {
     this.cancelAttack(ctx, 'death'); // his portals close; his phantoms are not touched
+    this.coven.end(ctx, false); // (wisps) his ghosts dissolve with him
     this.presence = 1;
     this.exposedT = 0;
     this.setState('dead');
@@ -779,6 +820,7 @@ export class HollowRonin implements BossActor {
       this.poise = RONIN.poise;
       this.poiseIdle = Infinity;
       this.cooldown = Math.max(this.cooldown, B.breath); // a breath after the change: nothing starts for 1.0 s
+      this.coven.arm(ctx.time + B.breath); // (wisps) they rise once the breath is over
       this.setState('idle');
       this.updatePhase(ctx); // (a last-third crossing during the beat is announced now)
     }
@@ -827,6 +869,7 @@ export class HollowRonin implements BossActor {
         ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId() });
       }
     }
+    this.coven.remove(ctx); // (wisps) removed with him (their live marks cancelled)
     if (this.squad && this.squad.members.get(this.id) === (this as unknown)) this.squad.members.delete(this.id);
     for (const u of this.unlisten) u();
     this.unlisten = [];
@@ -889,6 +932,7 @@ export class HollowRonin implements BossActor {
       }
     }
     this.run(ctx);
+    if (this.engaged && this.phase >= 2) this.coven.update(ctx, this.escorts(ctx), this.state !== 'beat' && this.state !== 'limbo');
     this.integrate(ctx);
     this.updateAnim(dt);
     // the safe-return anchor: where he stands physical and valid (checked every few steps)
@@ -1255,6 +1299,7 @@ export class HollowRonin implements BossActor {
     this.holdsLock = true;
     sq.reserveSlash(this.id, plan.landAt);
     this.reserved = true;
+    this.cutAt = plan.landAt;
     this.attack = plan.kind;
     this.portal = plan.portal;
     this.tellLen = plan.tell;
@@ -1437,6 +1482,7 @@ export class HollowRonin implements BossActor {
         sq.cancelSlash(this.id);
         sq.reserveSlash(this.id, landAt);
         this.reserved = true;
+        this.cutAt = landAt;
         this.stringIdx++;
         this.portal = next.pos;
         this.tellLen = RONIN_AI.strings.mark;
@@ -1776,6 +1822,15 @@ export class HollowRonin implements BossActor {
   }
   /** Tests / POC: force a phase — his health at its threshold, his second-half look on, WITHOUT the beat (use a hit for
    *  the beat). */
+  /** (test hook / POC) His half-health BEAT now, the real one (clamped at half, the 1 s untouchable change, the breath —
+   *  and after it his wisps rise). Engaged and in phase 1 only. */
+  debugBeat(ctx: SimContext): boolean {
+    if (this.phase !== 1 || !this.engaged || this.state === 'dead') return false;
+    this.health.hp = Math.min(this.health.hp, RONIN_AI.beat.at * this.health.max);
+    this.phase = 2;
+    this.startBeat(ctx);
+    return true;
+  }
   debugSetPhase(ctx: SimContext, phase: 1 | 2 | 3): void {
     if (phase >= 2 && this.phase === 1) {
       this.health.hp = Math.min(this.health.hp, (RONIN_REWORK2.beat ? RONIN_AI.beat.at : RONIN.feint.belowHpFrac) * this.health.max);

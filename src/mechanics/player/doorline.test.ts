@@ -39,6 +39,8 @@ const LEASH = 7.5;
 /** The try-to-stay list: none holds the line past GATE_HOLD_S + 2 s. */
 const STAY = GATE_NUDGE_HOLD_S + 2;
 const HOLD = LONG ? 20 : Math.max(N, LEASH) + 1.5;
+/** Class D's bound (the Lead's ruling): a body alternating across the seal box's edge is sealed in or let go within 12.0 s. */
+const D_BOUND = 12.0;
 void GATE_SWING_S; void GATE_HOLD_S; void GATE_NUDGE_HOLD_S;
 
 const levels = new Map<number, Level>();
@@ -241,18 +243,22 @@ for (const seed of SEEDS) {
         place(r, L.x, L.z); engage(r);
         const boxes: Box3[] = [...(r.f.gate ? [r.f.gate] : []), ...(r.f.wards ?? [])];
         const bossHp = () => { const b = r.boss as unknown as { hp?: unknown }; return typeof b.hp === 'function' ? (b.hp as () => number).call(b) : Number(b.hp); };
-        const hp0 = bossHp(); let off = 0, backs = 0, wasEngaged = r.engaged, kept = '', sealedAt = -1;
+        const hp0 = bossHp(); let off = 0, backs = 0, wasEngaged = r.engaged, kept = '', sealedAt = -1, letGoAt = -1;
+        // the window is the slowest class's own bound + 0.5 s (the Lead, b94d8530: a row may not fail merely because its
+        // window is shorter than its class: on main + rn/boss-slice the Shogun's 0.6 s row is class D and seals at 10.32 s)
+        const WIN = Math.max(HOLD, D_BOUND + 0.5);
         // the class is MEASURED (as in the battery): centre crossing the seal box's edge in turns → D (12.0 s); time in the
         // gate's clearance off the line → B (6.0 s); else A (4.0 s)
         const seal = r.f.sealInside ?? r.f.courtyard, g = r.f.gate!;
         let flips = 0, wasIn = centreIn(r, seal), tClear = 0;
-        for (let k = 0; k < Math.round(HOLD / FIXED_DT) && sealedAt < 0; k++) {
+        for (let k = 0; k < Math.round(WIN / FIXED_DT) && sealedAt < 0; k++) {
           const onLine = boxes.some((b) => overlaps(r.p.bounds(), b));
           if (onLine) { off = 0; r.sim.step(inp({ yaw: L.inward, pressed: k % 20 === 0 ? (['attack'] as Action[]) : [] }), FIXED_DT); }
           else if ((off += FIXED_DT) < P) r.sim.step(inp({ yaw: L.inward }), FIXED_DT);
           else { if (off - FIXED_DT < P) backs++; r.sim.step(inp({ yaw: Math.atan2(L.x - r.p.pos.x, L.z - r.p.pos.z), down: ['forward', 'sprint'] as Action[] }), FIXED_DT); }
           check(r, w);
           if (wasEngaged && !r.engaged && bossHp() < hp0 - 1e-6) kept ||= `${(hp0 - bossHp()).toFixed(1)} damage kept past a reset at ${w.t.toFixed(1)} s`;
+          if (wasEngaged && !r.engaged && letGoAt < 0) letGoAt = (k + 1) * FIXED_DT;
           wasEngaged = r.engaged;
           if (boxes.every((q) => r.sim.physics.dynamicSolids().some((s) => s.box === q))) sealedAt = (k + 1) * FIXED_DT;
           const isIn = centreIn(r, seal), pb = r.p.bounds();
@@ -260,14 +266,15 @@ for (const seed of SEEDS) {
           wasIn = isIn;
           if (isIn && !boxes.some((q) => overlaps(pb, q)) && pb.max.x > g.min.x - GATE_CLEAR_M && pb.min.x < g.max.x + GATE_CLEAR_M && pb.max.z > g.min.z - GATE_CLEAR_M && pb.min.z < g.max.z + GATE_CLEAR_M) tClear += FIXED_DT;
         }
-        const cls = flips >= 2 ? 'D' : tClear > 0 ? 'B' : 'A', bound = cls === 'D' ? 12.0 : cls === 'B' ? 6.0 : 4.0;
-        const m = `[${cls}] ${who}: straight back after ${P} s (${backs} returns): ${sealedAt >= 0 ? `every box solid at ${sealedAt.toFixed(2)} s` : `NOT sealed in ${HOLD} s`}; edge crossings ${flips}, clearance ${tClear.toFixed(2)} s; ${r.nudges} nudges`;
+        const cls = flips >= 2 ? 'D' : tClear > 0 ? 'B' : 'A', bound = cls === 'D' ? D_BOUND : cls === 'B' ? 6.0 : 4.0;
+        const m = `[${cls}] ${who}: straight back after ${P} s (${backs} returns): ${sealedAt >= 0 ? `every box solid at ${sealedAt.toFixed(2)} s` : `NOT sealed in ${WIN} s`}${letGoAt >= 0 ? `; let go at ${letGoAt.toFixed(2)} s` : ''}; edge crossings ${flips}, clearance ${tClear.toFixed(2)} s; ${r.nudges} nudges`;
         console.log(`DOORLINE ${m}`);
         expect(kept, kept).toBe('');
         expect(w.embedded, m).toBe('');
         expect(w.outOfLevel, m).toBe(false);
-        expect(sealedAt, m).toBeGreaterThanOrEqual(0);
-        expect(sealedAt, m).toBeLessThanOrEqual(bound);
+        // class D (the Lead's ruling): sealed in OR let go within 12.0 s, nothing kept (checked above); A / B: sealed in time
+        if (cls === 'D' && sealedAt < 0) { expect(letGoAt, m).toBeGreaterThanOrEqual(0); expect(letGoAt, m).toBeLessThanOrEqual(D_BOUND); }
+        else { expect(sealedAt, m).toBeGreaterThanOrEqual(0); expect(sealedAt, m).toBeLessThanOrEqual(bound); }
       });
     }
     // a clean walk-in and sprint-in never receive a nudge, and the fort seals within N with him inside (passes on main:

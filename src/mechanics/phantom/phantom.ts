@@ -33,6 +33,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
 import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
+import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
 /** Phantom timings not in the tuning table. */
 /** A pushed light enemy may be knocked off a low step but never off a perch (the blades' / archers' limit). */
@@ -48,6 +49,8 @@ const AMBUSH_REARM = new WeakMap<Squad, 'check' | 'exit'>();
 const AMBUSH_LEASH_AT = new WeakMap<Squad, number>();
 const AMBUSH_FAR = new WeakMap<Squad, number>();
 const AMBUSH_BY_HIT = new WeakSet<Squad>();
+/** (the door line) s an escort may try to walk clear of a gate / ward box before it vanishes and waits out the close. */
+const DOOR_WALK_MAX = 1.0;
 /** (across groups) every ambusher's reserved strike landing, per world: openers of two groups awake together (his own hit
  *  woke the second) never land within PHANTOM_AI.strikeSpacing of each other — the squad's own spacing, shared. */
 const AMBUSH_SLASHES = new WeakMap<object, Map<number, number>>();
@@ -985,6 +988,28 @@ export class PhantomActor implements EnemyActor {
       this.updateAnim(dt);
       return;
     }
+    // (the door line) its boss's fort while that fort's close is pending — null otherwise (and for a phantom with no boss)
+    this.doorFort = this.doorFortNow(ctx);
+    // (the door line: THE SETTLE CHECK — the boss reviewer's reads) while the close is pending, a phantom whose BODY
+    // overlaps the gate's or a ward's box (what the gate controller tests), outside any sequence, leaves it at once — to
+    // the nearest standing point ≥ its radius + 0.3 m inside the line: by its own WALK (doorGoal: it arrives with its body
+    // clear) when that point is a step away along a clear line, for at most doorWalkMax s; one that cannot walk clear (the
+    // ground outside the wall, a wall top with no walk in, or the walk ran out) does an ORDINARY VANISH and WAITS OUT THE
+    // CLOSE out of sight — until the court is sealed or the close is abandoned — and then comes back by its ordinary
+    // appear (its full 0.5 s mark, its normal distance rules) inside the court, where the fight is (the Lead's ruling on
+    // #407: no destination of its own, no re-pick, no retry clock). One in a RECOVERY there finishes it and then walks
+    // out: a recovery is the player's opening.
+    this.settleWalk = null;
+    if (this.doorFort && this.grounded && this.seq === 'none' && inDoorway(this.doorFort, this.pos, R, 0.1)) {
+      const to = inwardOf(ctx, this.doorFort, this.pos, R);
+      // a walk only when that point is a step away AND the straight way to it is clear (outside the wall, the inward point
+      // is the court's floor beyond it at the same height: no walk reaches it)
+      const knee = 0.5;
+      const blocked = !!ctx.physics.raycast({ x: this.pos.x, y: this.pos.y + knee, z: this.pos.z }, { x: to.x, y: to.y + knee, z: to.z });
+      this.doorStuck += ctx.dt;
+      if (blocked || Math.abs(to.y - this.pos.y) > MOVE.stepHeight + 0.05 || this.doorStuck >= DOOR_WALK_MAX) this.waitOutClose(ctx);
+      else this.settleWalk = to; // the walk out replaces this step's role behaviour (a searching phantom stands still)
+    } else this.doorStuck = 0;
     // (ambush leash) a sprung group tied to its thicket — judged once per step for the whole group
     if (this.ambush && this.squad.ambushAt !== null) this.leashGroup(ctx);
     // EnemySpawn.ambush: hidden and passive until its group springs (no perception, no behaviour)
@@ -1026,7 +1051,12 @@ export class PhantomActor implements EnemyActor {
         }
       }
     } else if (this.seq !== 'none') this.runSequence(ctx);
-    else if (this.flourish > 0) {
+    else if (this.settleWalk) {
+      // (the door line's settle check) out of the doorway first, whatever its role — an alert flourish (its stand-and-react
+      // pose; not an attack tell: its first strike keeps its own delay and its full portal tell) ends at once there
+      this.flourish = 0;
+      this.moveTo(ctx, this.settleWalk, NINJA.chaseSpeed * this.variance.speed, 0.2);
+    } else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     } else {
       switch (this.aware) {
@@ -1149,6 +1179,9 @@ export class PhantomActor implements EnemyActor {
 
   // ---------------------------------------------------------------- unaware / suspicious / searching (on foot)
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
+    // (the door line) EVERY role's walk — search, return, investigate, chase, the ring — is redirected while its boss's
+    // close is pending: never a goal in the doorway, and out of it first when it stands there
+    goal = this.doorGoal(ctx, goal);
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
     this.wish = { ...this.steer.wish };
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
@@ -1254,7 +1287,7 @@ export class PhantomActor implements EnemyActor {
       squad.leaveRing(this.id);
       this.releaseMelee();
       this.role = 'chase';
-      if (this.lastKnown) this.moveTo(ctx, this.leashed(this.lastKnown), speed, 0.8);
+      if (this.lastKnown) this.moveTo(ctx, this.doorGoal(ctx, this.leashed(this.lastKnown)), speed, 0.8);
       return;
     }
     // keep to the squad's ring and face the player; in the fallback (no portal point) close to ground-leap range
@@ -1284,7 +1317,13 @@ export class PhantomActor implements EnemyActor {
       goal = this.leashed(target);
       arrive = PHANTOM_AI.groundLeapMax - 1;
     } else goal = this.leashed(tooClose ? this.pos : (squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target));
-    if (tooClose && this.takeoff) {
+    // (the door line) never a ring slot / take-off / approach point that rests in the doorway while the close is pending
+    const doorFix = !!this.doorFort && (inDoorway(this.doorFort, this.pos, R, 0.1) || inDoorway(this.doorFort, goal, R, 0.1));
+    if (doorFix) {
+      goal = this.doorGoal(ctx, goal);
+      arrive = 0.2;
+    }
+    if (!doorFix && tooClose && this.takeoff) {
       // the take-off point is a short walk around the player (validated): straight at it, then face him
       const dx = this.takeoff.x - this.pos.x;
       const dz = this.takeoff.z - this.pos.z;
@@ -1399,7 +1438,144 @@ export class PhantomActor implements EnemyActor {
   /** Appear / restore points: inside the leash, and never across its fort's CLOSED gate from `from` (where it vanished). */
   private appearFilter(from: Vec3 = this.pos): AppearFilter {
     const side = this.fort && this.gateClosed ? this.insideFort(from) : null;
-    return (q) => distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6 && (side === null || this.insideFort(q) === side) && this.wardClear(q);
+    const door = this.doorFort; // (the door line) no appear spot / landing in the gate or a ward strip while the close is pending
+    return (q) => distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6 && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R));
+  }
+  /** (the door line) its group's boss's fort, while the boss is engaged and that fort's gate is not yet solid. */
+  private doorFort: Fort | null = null;
+  /** Its group's boss is engaged (fighting him). */
+  private bossEngaged(ctx: SimContext): boolean {
+    const boss = ctx.actors.find((a) => a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId && !!(a as { bossInfo?: unknown }).bossInfo) as { bossInfo(): { engaged: boolean } } | undefined;
+    return !!boss && boss.bossInfo().engaged;
+  }
+  private doorFortNow(ctx: SimContext): Fort | null {
+    const boss = ctx.actors.find((a) => a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId && !!(a as { bossInfo?: unknown }).bossInfo) as { bossInfo(): { fortId: number; engaged: boolean } } | undefined;
+    if (!boss) return null;
+    const info = boss.bossInfo();
+    const f = ctx.level.forts.find((q) => q.id === info.fortId);
+    return closePending(ctx, f, info.engaged) ? f : null;
+  }
+  /** (the door line: the settle check) the point it walks to this step to leave the doorway (null: none). */
+  private settleWalk: Vec3 | null = null;
+  /** (the door line) seconds its body has spent in the doorway this pending close without walking clear. */
+  private doorStuck = 0;
+  /** (the door line) WAITING OUT THE CLOSE: vanished, out of sight, until its boss's close is no longer pending. */
+  waitingClose = false;
+  private waitFort: Fort | null = null;
+  /** (the door line) its return after waiting out a close: the fort whose court it must appear in (until its leap). */
+  private returnFort: Fort | null = null;
+  /** (the door line) its return is a NON-ATTACK reposition (no leap existed): a marked appear that ends without a strike. */
+  private returnPlain = false;
+  /** (the door line) its return marks intercepted this wait (withdrawn because he came within 4.5 m, or by the beat):
+   *  from the 2nd on it returns by the non-attack reposition to the FARTHEST valid point in the court from him. */
+  private returnTries = 0;
+  /** (the door line) no return search before this time (one try a second after a failed or cancelled return). */
+  private waitRetryAt = 0;
+  /** (tests) its returns' marks: where, and his distance at the mark and when it turned physical. */
+  returnMarks: { pos: Vec3; markDist: number; physDist: number | null; inCourt: boolean; cancelled: boolean }[] = [];
+  /** (tests) how many times it has waited out a close. */
+  waits = 0;
+  /** An ORDINARY VANISH (its phase-out, its normal event) that then waits out the close in 'gone' (runSequence). */
+  private waitOutClose(ctx: SimContext): void {
+    this.doorStuck = 0;
+    this.waitingClose = true;
+    this.waitFort = this.doorFort;
+    this.waits++;
+    this.returnTries = 0;
+    this.releaseMelee();
+    this.startVanish(ctx, this.pos);
+    this.appearAt = null; // (nothing is chosen until the close is over: its return is a fresh, ordinary search)
+  }
+  /** Inside the court (the seal box's XZ footprint) of `f`. */
+  private inCourt(f: Fort, q: Vec3): boolean {
+    const c = f.sealInside ?? f.courtyard;
+    return q.x >= c.min.x && q.x <= c.max.x && q.z >= c.min.z && q.z <= c.max.z;
+  }
+  /** Back to waiting (gone, out of sight) after a failed or cancelled return: one try a second, no restore. */
+  private rewait(ctx: SimContext, f: Fort, intercepted = false): void {
+    if (intercepted) this.returnTries++;
+    this.waitingClose = true;
+    this.waitFort = f;
+    this.returnFort = null;
+    this.returnPlain = false;
+    this.appearAt = null;
+    this.squad?.cancelSlash(this.id);
+    this.releaseStrikeWindow();
+    this.seq = 'gone';
+    this.seqT = PHANTOM.unseenTime;
+    this.presence = 0;
+    this.waitRetryAt = ctx.time + 1;
+  }
+  /** Its return after the close: a FRESH ordinary appear search, judged from inside the court (the court's centre is its
+   *  origin for the gate's side) and kept inside the court; none → it waits on (no restore). True when a mark is chosen. */
+  private returnSearch(ctx: SimContext, f: Fort, target: Vec3): boolean {
+    const p = ctx.player;
+    if (!p || ctx.time < this.waitRetryAt - 1e-9 || !takeSearch(ctx, this.id)) return false;
+    const c = f.sealInside ?? f.courtyard;
+    const cx = (c.min.x + c.max.x) / 2;
+    const cz = (c.min.z + c.max.z) / 2;
+    const g = ctx.physics.groundHeight(cx, cz, c.max.y);
+    const from = { x: cx, y: Number.isFinite(g.y) ? g.y : this.pos.y, z: cz };
+    const base = this.appearFilter(from);
+    this.searches++;
+    // after two intercepted marks: straight to the non-attack reposition, as FAR from him as the court allows
+    const far = this.returnTries >= 2;
+    const r = far ? null : searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, (q) => base(q) && this.inCourt(f, q));
+    if (r) this.lastSearch = r;
+    let at: Vec3 | null = r?.chosen ? { ...r.chosen.pos } : null;
+    this.returnPlain = false;
+    if (far) {
+      at = this.plainSpot(ctx, f, p.pos, base, true);
+      this.returnPlain = !!at;
+    } else if (!at) {
+      // no attack leap from anywhere: an ORDINARY NON-ATTACK reposition — a marked appear at any valid standing point
+      // inside the court ≥ appearDistMin from him (the nearest to his ordinary ring), ending without a strike. It never
+      // depends on a viable leap.
+      at = this.plainSpot(ctx, f, p.pos, base);
+      this.returnPlain = !!at;
+    }
+    if (!at) {
+      this.waitRetryAt = ctx.time + 1;
+      return false;
+    }
+    this.seqFrom = from;
+    this.appearAt = at;
+    this.returnFort = f;
+    return true;
+  }
+  /** (the door line) a valid standing point inside `f`'s court, ≥ appearDistMin from `him`, nearest his ordinary ring
+   *  (deterministic: a 1 m grid over the court, every standable height the physics reports). */
+  private plainSpot(ctx: SimContext, f: Fort, him: Vec3, base: AppearFilter, farthest = false): Vec3 | null {
+    const c = f.sealInside ?? f.courtyard;
+    const ring = (PHANTOM.appearDistMin + PHANTOM.appearDistMax) / 2;
+    let best: Vec3 | null = null;
+    let bestK = Infinity;
+    for (let x = Math.ceil(c.min.x) + 0.5; x <= c.max.x - 0.5; x += 1)
+      for (let z = Math.ceil(c.min.z) + 0.5; z <= c.max.z - 0.5; z += 1) {
+        const d = Math.hypot(x - him.x, z - him.z);
+        if (d < PHANTOM.appearDistMin + 1e-6) continue;
+        const k = farthest ? -d : Math.abs(d - ring);
+        if (k >= bestK) continue;
+        const g = ctx.physics.groundHeight(x, z, c.max.y);
+        if (!Number.isFinite(g.y)) continue;
+        const q = { x, y: g.y, z };
+        if (!this.inCourt(f, q) || !this.spotOk(ctx, q, base)) continue;
+        best = q;
+        bestK = k;
+      }
+    return best;
+  }
+
+  /** (the door line) a goal that would rest in the doorway — or any goal while it stands in it — is moved inward. */
+  private doorGoal(ctx: SimContext, goal: Vec3): Vec3 {
+    const f = this.doorFort;
+    if (!f) return goal;
+    // (it starts leaving 0.1 m before its body reaches a box: the measure is the body's overlap, the trigger is earlier)
+    if (inDoorway(f, this.pos, R, 0.1)) return inwardOf(ctx, f, this.pos, R);
+    // and no goal OUTSIDE the seal box: an escort never walks out through an open gap while the close is pending
+    const seal = f.sealInside ?? f.courtyard;
+    const out = goal.x < seal.min.x || goal.x > seal.max.x || goal.z < seal.min.z || goal.z > seal.max.z;
+    return out || inDoorway(f, goal, R, 0.1) ? inwardOf(ctx, f, goal, R) : goal;
   }
   /** (the boss ward) never an appear spot within PHANTOM_AI.wardClear m of — or inside — one of its fort's ward boxes */
   private wardClear(q: Vec3): boolean {
@@ -1539,9 +1715,52 @@ export class PhantomActor implements EnemyActor {
       case 'gone': {
         this.presence = 0;
         if (this.seqT < PHANTOM.unseenTime - 1e-9) break;
+        if (this.waitingClose) {
+          // (the door line) waiting out the close: out of sight while it is pending — nothing brings it back early; then
+          // its return is an ORDINARY appear: a fresh search inside the court, the full mark, the ordinary distances
+          if (this.doorFortNow(ctx)) break;
+          if (!this.bossEngaged(ctx)) {
+            // the close was ABANDONED (his boss reset / disengaged, he died): the same path as any phantom whose
+            // sequence loses its fight — the ordinary abort (teleportCancelled, a valid spot near where it vanished),
+            // then its ordinary AI (home, re-arm)
+            this.waitingClose = false;
+            this.waitFort = null;
+            this.abortSequence(ctx);
+            break;
+          }
+          const f = this.waitFort;
+          // its boss is fighting him in the court: the squad's group notice (as when the boss engages) — its return is
+          // searched around where he is, not where it last saw him before it vanished
+          const ply = ctx.player && ctx.player.alive() ? ctx.player : null;
+          if (ply && this.bossEngaged(ctx) && this.aware !== 'alert') this.notice(ctx, { ...ply.pos }, 'group');
+          const tgt = ply && this.bossEngaged(ctx) ? { ...ply.pos } : target;
+          if (f && tgt) {
+            if (!this.returnSearch(ctx, f, tgt)) break; // none yet: it waits on (one try a second)
+            this.waitingClose = false;
+            this.waitFort = null;
+          } else {
+            this.waitingClose = false;
+            this.waitFort = null;
+            this.abortSequence(ctx); // (no target: the close was abandoned with him gone — the ordinary abort)
+            break;
+          }
+        }
+        // a chosen return whose seal no longer holds (his boss reset / disengaged; a new close pending): back to waiting
+        if (this.returnFort && (this.doorFortNow(ctx) || !this.bossEngaged(ctx))) {
+          this.rewait(ctx, this.returnFort);
+          break;
+        }
+        // a non-attack return needs no slash slot: its mark opens at once
+        if (this.returnPlain && this.returnFort) {
+          this.startTell(ctx, target);
+          break;
+        }
         // the strike must land clear of every squad-mate's slash: hold the portal shut until a slot is free
         if (this.reserveStrike(ctx.time + PHANTOM.appearTell + PHANTOM.leapTime)) this.startTell(ctx, target);
-        else if (this.seqT >= PHANTOM.unseenTime + PHANTOM_AI.maxHold - 1e-9) this.restoreSafely(ctx, 'timeout');
+        else if (this.seqT >= PHANTOM.unseenTime + PHANTOM_AI.maxHold - 1e-9) {
+          if (this.returnFort) this.rewait(ctx, this.returnFort);
+          else this.restoreSafely(ctx, 'timeout');
+        }
         break;
       }
       case 'limbo': {
@@ -1552,14 +1771,48 @@ export class PhantomActor implements EnemyActor {
       }
       case 'tell': {
         const next = this.ground ? 1 : clamp(this.seqT / PHANTOM.appearTell, 0, 1);
+        // (the door line) an open return mark whose SEAL no longer holds (a reset / disengage; a new close pending) is
+        // withdrawn at once — it waits for the new seal (or, with its boss no longer engaged, takes the ordinary abort)
+        if (this.returnFort && !this.ground && !this.bodyPresent() && (this.doorFortNow(ctx) || !this.bossEngaged(ctx))) {
+          const rec = this.returnMarks[this.returnMarks.length - 1];
+          if (rec) rec.cancelled = true;
+          if (this.doorFortNow(ctx)) emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason: 'blocked' });
+          this.rewait(ctx, this.returnFort); // (no boss engaged: the gone handler's abandon path aborts it, with its event)
+          return;
+        }
         // B1: the portal turns PHYSICAL at hittablePresence — revalidate it then (a gate may have closed on it, a body
         // run into it): no longer valid → back near where it vanished
-        if (!this.ground && !this.bodyPresent() && next >= PHANTOM.hittablePresence - 1e-9 && !this.spotOk(ctx, this.pos, this.appearFilter(this.seqFrom!))) {
-          this.restoreSafely(ctx, 'blocked');
-          return;
+        if (!this.ground && !this.bodyPresent() && next >= PHANTOM.hittablePresence - 1e-9) {
+          const rf = this.returnFort;
+          if (rf) {
+            // (the door line) its return turns physical only inside the court and at the ordinary distance from him; else
+            // the mark is withdrawn (teleportCancelled) and it waits again — one try a second, never a restore
+            const ply = ctx.player;
+            const d = ply ? distXZ(this.pos, ply.pos) : Infinity;
+            const rec = this.returnMarks[this.returnMarks.length - 1];
+            const ok = d >= PHANTOM.appearDistMin - 1e-6 && this.inCourt(rf, this.pos) && this.spotOk(ctx, this.pos, this.appearFilter(this.seqFrom!));
+            if (rec) rec.physDist = d;
+            if (!ok) {
+              if (rec) rec.cancelled = true;
+              emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason: 'blocked' });
+              this.rewait(ctx, rf, true);
+              return;
+            }
+          } else if (!this.spotOk(ctx, this.pos, this.appearFilter(this.seqFrom!))) {
+            this.restoreSafely(ctx, 'blocked');
+            return;
+          }
         }
         this.presence = next;
         if (target) this.wantYaw = yawToward(this.pos, target);
+        if (this.seqT >= PHANTOM.appearTell - 1e-9 && this.returnPlain) {
+          // (the door line) a non-attack return: it stands there, fully present — no leap, no strike
+          this.returnPlain = false;
+          this.returnFort = null;
+          this.presence = 1;
+          this.endSequence(ctx);
+          break;
+        }
         if (this.seqT >= PHANTOM.appearTell - 1e-9) {
           // S1: re-check the PERCEIVED target right before launching: gone, or beyond its leash → cancelled
           if (!target || distXZ(target, this.post) > PHANTOM_AI.leash) {
@@ -1597,7 +1850,16 @@ export class PhantomActor implements EnemyActor {
     // here. (A player who turned toward it meanwhile earned the warning: the view is not re-checked.)
     let at = this.appearAt!;
     const p = ctx.player;
-    if (!this.spotOk(ctx, at, this.appearFilter())) {
+    const rf = this.returnFort;
+    if (rf) {
+      // (the door line) its return: revalidated as chosen (inside the court, from the court's side); else it waits again
+      const okR = this.spotOk(ctx, at, this.appearFilter(this.seqFrom!)) && this.inCourt(rf, at) && (!p || distXZ(at, p.pos) >= PHANTOM.appearDistMin - 1e-6);
+      if (!okR) {
+        this.rewait(ctx, rf, true);
+        return;
+      }
+      this.returnMarks.push({ pos: { ...at }, markDist: p ? distXZ(at, p.pos) : Infinity, physDist: null, inCourt: this.inCourt(rf, at), cancelled: false });
+    } else if (!this.spotOk(ctx, at, this.appearFilter())) {
       if (p && target && !takeSearch(ctx, this.id)) {
         // S4: no search allowance this step — stay gone (the reservation is released and retried; maxHold bounds it)
         this.squad?.cancelSlash(this.id);
@@ -1622,10 +1884,11 @@ export class PhantomActor implements EnemyActor {
     this.seqT = 0;
     this.presence = 0;
     ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.seqFrom! }, to: { ...at }, duration: PHANTOM.appearTell });
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
+    if (!this.returnPlain) ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
   }
 
   private startLeap(ctx: SimContext, target: Vec3 | null): void {
+    this.returnFort = null;
     this.presence = 1;
     this.seq = 'leap';
     this.seqT = 0;
@@ -1709,6 +1972,10 @@ export class PhantomActor implements EnemyActor {
   /** End the sequence (completed or cancelled): the cooldown starts; the squad reservation and token are released. */
   private endSequence(ctx: SimContext): void {
     void ctx;
+    this.waitingClose = false;
+    this.waitFort = null;
+    this.returnFort = null;
+    this.returnPlain = false;
     this.seq = 'none';
     this.seqT = 0;
     this.presence = 1;
@@ -1729,6 +1996,8 @@ export class PhantomActor implements EnemyActor {
    *   leap → it brakes (no leap velocity is kept) and lands under gravity; recover → ends.
    */
   private cancelSequence(ctx: SimContext, reason: TeleportCancelReason): void {
+    this.waitingClose = false;
+    this.waitFort = null;
     switch (this.seq) {
       case 'none':
         this.releaseStrikeWindow();
@@ -1761,6 +2030,16 @@ export class PhantomActor implements EnemyActor {
    *  its tell with it (cancelSequence's rules); a phantom not mid-sequence is untouched. */
   interruptForSequencer(ctx: SimContext): void {
     if (this.dead || this.inert || this.seq === 'none') return; // (not alive(): a phantom in its portal has no body yet)
+    // (the door line) the beat never brings a waiting escort back; it WITHDRAWS a return mark not yet physical
+    // (teleportCancelled) and leaves it waiting — it never materialises it
+    if (this.waitingClose) return;
+    if (this.returnFort && !this.bodyPresent()) {
+      if (this.seq === 'tell') emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason: 'blocked' });
+      const rec = this.returnMarks[this.returnMarks.length - 1];
+      if (rec && this.seq === 'tell') rec.cancelled = true;
+      this.rewait(ctx, this.returnFort, true);
+      return;
+    }
     this.cancelSequence(ctx, 'blocked');
   }
 
