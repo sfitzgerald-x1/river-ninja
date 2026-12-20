@@ -106,3 +106,33 @@ describe('RunTracker hands a full clear to the board', () => {
     expect(b.view.leaderboard).toBeUndefined();
   });
 });
+
+describe('review fixes (Sol, #399)', () => {
+  it('drops malformed rows instead of printing garbage or improving their rank', () => {
+    const s = new MemStore();
+    s.setItem('k', JSON.stringify([
+      { time: 1e300, kills: 1, at: 1 }, // absurd time
+      { time: 300, kills: 1, at: 1e300 }, // invalid date
+      { time: 300, kills: 1, deaths: -3, at: 5 }, // negative deaths (would have jumped the ranking)
+      { time: 300, kills: 1, deaths: 1.5, at: 5 }, // fractional deaths
+      { time: 400, kills: 2, deaths: 1, at: 5 }, // valid
+    ]));
+    expect(new LocalLeaderboard(s, 'k').entries().map((e) => e.time)).toEqual([400]);
+  });
+
+  it('a chapter finish (bosses < 4) never shows the clear board', async () => {
+    const { EventBus } = await import('../core/events');
+    const { RunTracker } = await import('./run');
+    type Ev = import('../core/contract').GameEvents;
+    const events = new EventBus<Ev>();
+    const board = new LocalLeaderboard(new MemStore(), 'k');
+    const run = new RunTracker(events, () => 1, () => '', () => 5, 0, { resumeOnDeath: true, board });
+    run.start();
+    run.step(100);
+    run.completeChapter();
+    expect(run.view().state).toBe('won');
+    expect(run.view().leaderboard).toBeUndefined();
+    expect(run.view().rank).toBeNull();
+    expect(board.entries()).toEqual([]);
+  });
+});
