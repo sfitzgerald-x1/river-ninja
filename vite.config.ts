@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
@@ -40,8 +41,53 @@ function shareCard(): Plugin {
   };
 }
 
+// Prebuilt default levels (user: "Loading time … investigate if there is anything we can optimize"; design: the perf
+// thread's brief "prebuilt / cached default level"). Building the journey takes ≈ 3.2 s of the cold load on the player's
+// main thread. At `vite build` the default levels (journey and ascent, seed 1) are built once here, in Node, through
+// Vite's module runner, and emitted as content-hashed JSON assets; the game fetches one and parses it (src/game/
+// prebuiltLevel.ts). Generated on every build and never committed, so an asset can't go stale against the code it ships
+// with. The dev server and vitest get no assets (an empty map): they build in place as always. RN_NO_PREBUILT=1 skips it.
+function prebuiltLevels(): Plugin {
+  const assets: { id: string; fileName: string; json: string }[] = [];
+  return {
+    name: 'river-ninja-prebuilt-levels',
+    apply: 'build',
+    async config() {
+      if (process.env.RN_NO_PREBUILT === '1') return;
+      const { runnerImport } = await import('vite');
+      const run = async <T,>(file: string): Promise<T> =>
+        (await runnerImport<T>(resolve(root, file), { configFile: false, logLevel: 'error' } as never)).module;
+      const world = await run<{ buildJourney(seed: number): unknown; buildAscent(seed: number): unknown }>('src/world/index.ts');
+      const pre = await run<{ prebuiltJson(level: unknown): string }>('src/game/prebuiltLevel.ts');
+      const map: Record<string, string> = {};
+      for (const [id, build] of [['journey', world.buildJourney], ['ascent', world.buildAscent]] as const) {
+        const t0 = Date.now();
+        const json = pre.prebuiltJson(build(1));
+        const hash = createHash('sha1').update(json).digest('hex').slice(0, 12);
+        const fileName = `assets/level-${id}-1-${hash}.json`;
+        assets.push({ id, fileName, json });
+        map[id] = `./${fileName}`;
+        console.log(`[prebuilt-levels] ${fileName}: ${(json.length / 1e6).toFixed(2)} MB, built in ${Date.now() - t0} ms`);
+      }
+      return { define: { __PREBUILT_LEVELS__: JSON.stringify(map) } };
+    },
+    transformIndexHtml(html) {
+      // only the game page; the journey is the default level, so its asset starts downloading with the page
+      const j = assets.find((a) => a.id === 'journey');
+      if (!j || !html.includes('id="boot-veil"')) return html;
+      return {
+        html,
+        tags: [{ tag: 'link', attrs: { rel: 'preload', href: `./${j.fileName}`, as: 'fetch', crossorigin: 'anonymous' }, injectTo: 'head' }],
+      };
+    },
+    generateBundle() {
+      for (const a of assets) this.emitFile({ type: 'asset', fileName: a.fileName, source: a.json });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [shareCard()],
+  plugins: [shareCard(), prebuiltLevels()],
   base: './',
   build: { outDir: 'dist', rollupOptions: { input } },
   // maxWorkers: locally, cap test parallelism so one full run can't take every core on the shared machine (many agents
