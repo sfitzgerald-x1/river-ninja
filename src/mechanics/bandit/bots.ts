@@ -23,6 +23,7 @@ import { BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
 import { campLevel, kingSpawn, PLATFORM } from './arena';
 import { ASCENT, ascentCampLevel, ascentSpawns } from './ascent';
 import { ROAD, roadAmbushers, roadLevel } from './road';
+import { stealthOf } from '../shared/perception';
 import { isBandit } from './bandit';
 import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { isKing, KING_AI, KING_TEST, type BanditKing } from './king';
@@ -50,6 +51,8 @@ const RUNNER_RUN = 40;
 
 /** s: the longest the back-into-the-court clamp may steer the bot without a break before the bench audit fails the run. */
 export const BENCH_PIN_LIMIT = 10;
+/** s: the longest the King may stand with nothing started at an engaged, visible player before the bench audit fails. */
+export const BENCH_IDLE_LIMIT = 3;
 /** m: the drop the back-into-the-court route lets the player's body take (a ledge he walks off, not a cliff). */
 const BACK_IN_DROP = 2.5;
 export type BotKind = 'spam' | 'facing' | 'panic' | 'skilled' | 'decent' | 'camper' | 'runner' | 'kiter' | 'percher' | 'gateroad' | 'orbit';
@@ -76,6 +79,10 @@ export interface BenchAudit {
   baitFound: number;
   /** s: the longest unbroken stretch the back-into-the-court clamp steered the bot */
   backInLongest: number;
+  /** s: the King's longest stretch standing in his approach / hold with nothing started at an engaged, visible player */
+  kingIdleLongest: number;
+  /** times his in-camp no-progress fallback took over */
+  kingDetours: number;
 }
 export interface FightResult {
   audit: BenchAudit;
@@ -791,6 +798,8 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
     return aimed(p, t, []);
   };
   let t = 0;
+  let idleRun = 0;
+  let idleLongest = 0;
   for (let i = 0; i < Math.round(maxT / DT) && p.alive(); i++) {
     if (!king) king = (w.sim.actors.find(isKing) as BanditKing | undefined) ?? null;
     if (king && !king.alive()) break;
@@ -809,6 +818,12 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
       teeters = king.teeterCount;
     }
     if (king && king.cannotReach()) unreachableTicks++;
+    // IDLE (the lead's rule: an enemy never idles while an engaged player is alive, visible and standing anywhere a
+    // player can stand): engaged, in his approach / hold with nothing started, standing (< 0.5 m/s), the player alive and
+    // not Phased — and not the unreachable hold-and-throw, whose cadence is by design
+    const idleNow = !!king && king.alive() && king.bossInfo().engaged && p.alive() && !stealthOf(p).untargetable && !king.cannotReach() && (king.currentState() === 'approach' || king.currentState() === 'hold') && Math.hypot(king.vel.x, king.vel.z) < 0.5;
+    idleRun = idleNow ? idleRun + 1 : 0;
+    idleLongest = Math.max(idleLongest, idleRun);
     if (opts.trace && (i % (opts.traceEvery ?? 15) === 0)) {
       const kk = king as BanditKing | null;
       const dn = (Object.keys(inp.down) as Action[]).filter((x) => inp.down[x]).join('+');
@@ -817,12 +832,13 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
     }
     t += DT;
   }
-  const benchAudit: BenchAudit = { freestAsked: audit.freestAsked, freestRoom: audit.freestRoom, baitAsked: audit.baitAsked, baitFound: audit.baitFound, backInLongest: audit.backInLongest * DT };
+  const benchAudit: BenchAudit = { freestAsked: audit.freestAsked, freestRoom: audit.freestRoom, baitAsked: audit.baitAsked, baitFound: audit.baitFound, backInLongest: audit.backInLongest * DT, kingIdleLongest: idleLongest * DT, kingDetours: (king as BanditKing | null)?.campDetours ?? 0 };
   // BENCH AUDIT: a search that never succeeds, or a clamp that pins the bot, means the bot is not playing the level it
   // runs on — the row would measure the bench, not the fight: fail the run
   const where = `${kind} seed ${seed} at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`;
   if (benchAudit.freestAsked >= 20 && !benchAudit.freestRoom) throw new Error(`bench audit: ${where}: ${benchAudit.freestAsked} escape searches, none found 1 m of room`);
   if (benchAudit.baitAsked >= 20 && !benchAudit.baitFound) throw new Error(`bench audit: ${where}: ${benchAudit.baitAsked} bait-a-wall searches, none found a wall`);
+  if (benchAudit.kingIdleLongest > BENCH_IDLE_LIMIT) throw new Error(`bench audit: ${where}: the King stood ${benchAudit.kingIdleLongest.toFixed(1)} s with nothing started at an engaged, visible player`);
   if (benchAudit.backInLongest > BENCH_PIN_LIMIT) throw new Error(`bench audit: ${where}: the back-into-the-court clamp held the bot ${benchAudit.backInLongest.toFixed(1)} s without a break`);
   // spacing: strike instants of DIFFERENT owners closer than 0.25 s
   let spacingViolations = 0;

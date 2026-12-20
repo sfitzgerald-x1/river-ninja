@@ -66,6 +66,13 @@ export const KING_AI = {
   stallLegNear: 2, // m: the route legs this close to him when a stall's turn begins are the ones excluded
   legExcludeFor: 10, // s: a route leg that stalled him stays out of his replanning (a dynamic solid's change, a reset: at once)
   stallTime: 4, // s
+  // IN HIS CAMP (the lead's rule: an enemy never idles while an engaged player is alive, visible and standing anywhere a
+  // player can stand): engaged in his courtyard, he has started nothing and closed less than campStallGain m in
+  // campStallTime s (his straight steering pressed into a wall between them: the hall's U) → he walks the ground
+  // planner's route round it; no route: the cleaver from where he stands, with its tell
+  campStallGain: 0.5, // m
+  campStallTime: 2.0, // s
+  campStallWalk: 1.0, // m/s: under this average over the count (or no line between them) it is a stall
   deadSpotMemory: 10, // s a spot PROVEN out of his reach is remembered: thrown weapons from it are cut at once
   deadSpotRadius: 1.5, // m (horizontal) round a remembered spot; within perchDy of its height
   deadSpotsMax: 64, // a bound 10 s of movement cannot reach (a check completes at most every reachCheckEvery: ≤ 20 in deadSpotMemory)
@@ -1133,6 +1140,8 @@ export class BanditKing implements BossActor {
     // a pursuit that has stopped gaining (a partial route's end, a body in the way): not reachable FOR NOW — he stands
     // and throws on his cadence while the search goes on (no ranged immunity: that stays tied to a PROVEN none)
     if (this.pursuitStalled(ctx, d) && this.throwFromHere(ctx, at, d)) return;
+    // in his camp: started nothing and closed nothing for campStallTime s → the route round what is in the way
+    const detour = this.campStalled(ctx, d);
     this.holdSpot = null;
     if (this.chainCharge && this.decideIn <= 0) {
       // enraged: the second charge of the pair, after its short pause (S3) — PENDING through a pivot onto its target
@@ -1189,12 +1198,52 @@ export class BanditKing implements BossActor {
         this.flankUntil = ctx.time + 1.0;
       }
       if (this.flankGoal) {
+        if (detour && this.campDetour(ctx, at, d)) return;
         this.walkTo(ctx, this.flankGoal, 0.3);
         if (KING_TEST.legacyCamp) this.wantYaw = yawToward(this.pos, at); // (today's King faced the target sliding round)
         return;
       }
     } else this.flurryBlocked = false;
+    if (detour && this.campDetour(ctx, at, d)) return;
     if (d > KING_AI.stopDistance) this.walkTo(ctx, at, KING_AI.stopDistance, this.pursuitSpeed(d));
+  }
+
+  /** The in-camp no-progress count: true while he has started nothing and closed less than campStallGain m on the
+   *  player in campStallTime s of his camp fight (an attack, a stun, a leap in between: a fresh count). */
+  private campStalled(ctx: SimContext, d: number): boolean {
+    if (!this.campTarget || KING_TEST.legacyCamp || !ctx.player?.alive()) {
+      this.campProg = null;
+      this.campDetouring = false;
+      return false;
+    }
+    const resumed = ctx.time - this.campSeen > 2.5 * ctx.dt;
+    this.campSeen = ctx.time;
+    const pr = this.campProg;
+    if (!pr || resumed || d < pr.d - KING_AI.campStallGain) {
+      this.campProg = { d, t: ctx.time, walked: 0 };
+      this.campDetouring = false;
+      return false;
+    }
+    pr.walked += Math.hypot(this.vel.x, this.vel.z) * ctx.dt;
+    // a STALL, not a chase the player keeps the distance of: he has hardly moved (pressing into a wall, turning on the
+    // spot), or a wall stands between them (no line from his head to the player's chest)
+    const stuck = () => pr.walked < KING_AI.campStallWalk * (ctx.time - pr.t) || !ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + KING_H * 0.9, z: this.pos.z }, this.targetChest(ctx, ctx.player!.pos));
+    if (!this.campDetouring && ctx.time - pr.t >= KING_AI.campStallTime && stuck()) {
+      this.campDetouring = true;
+      this.campDetours++;
+      this.plan = null; // a fresh route from where he stands
+    }
+    return this.campDetouring;
+  }
+  /** The chase's fallback, in his camp: the ground planner's route round what is in the way; no route (yet): the cleaver
+   *  from where he stands if he has a lane, with its normal tell. False: neither (his ordinary steering this step). */
+  private campDetour(ctx: SimContext, at: Vec3, d: number): boolean {
+    const wp = this.planWaypoint(ctx, at);
+    if (wp) {
+      this.walkOpen(ctx, wp, 0.5, K.walkSpeed);
+      return true;
+    }
+    return this.throwFromHere(ctx, at, d);
   }
 
   /**
@@ -1471,6 +1520,12 @@ export class BanditKing implements BossActor {
   private pursuitProg: { d: number; adv: number; t: number; full: boolean } | null = null;
   /** The last step pursuitStalled ran (it runs only while he pursues: an attack in between restarts the count). */
   private pursuitSeen = -Infinity;
+  /** In-camp no-progress count (campStalled): the distance at the last gain and when; the last step it ran. */
+  private campProg: { d: number; t: number; walked: number } | null = null;
+  private campSeen = -Infinity;
+  private campDetouring = false;
+  /** Times the in-camp fallback took over (tests, bench). */
+  campDetours = 0;
   /** In a stall's turn: his walking ignores the route that stalled him (the straight line, his camp's entrances). */
   private stallTurn = false;
   /**
