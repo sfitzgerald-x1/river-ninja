@@ -325,14 +325,42 @@ export interface EnemySpawn {
   ambush?: {
     at: Vec3;
     radius: number;
-    /** PURSUIT (the white assassins): once sprung the group does not let go at a distance from `at`; it follows the
-     *  player by its own portal sequences until he is inside a fort's seal box or gate box, inside a shrine's clear
-     *  ground, outside `pursuePath`'s corridor for 3 s (cumulative over the last 10 s), or 10 s with no appear point near
-     *  him (deep water), or a kill volume / hazard return; then it goes home and re-arms (health kept). While one
-     *  pursuing group is awake, another group's ROAD trigger is held. Absent / false = today's leashed ambush. */
+    /** PURSUIT (the white assassins). Once its road trigger springs it, a pursuing group has no distance leash from `at`
+     *  or its posts: its living members follow the player by their own portal sequences, each arrival and strike with
+     *  its normal tell.
+     *  ENDS (checked every sim step; the first that holds):
+     *   (a) SHELTER: the player's centre is inside any fort's `sealInside ?? courtyard`, or his body overlaps any fort's
+     *       authored `gate` box (open or shut), or he meets a resume shrine's reach test (within 4 m, alive, on the
+     *       ground, not in a boss fight, or feet in one of its `activateZones`), whether or not that shrine was already
+     *       reached;
+     *   (b) a `playerReturned` with reason 'hazard' or 'water' ('unstuck' does not end it; swimmable water alone does
+     *       not);
+     *   (c) CORRIDOR: his feet (XZ) have been farther than 25 m from the nearest segment of `pursuePath`'s `points` for
+     *       at least 3 sim seconds within the trailing 10 s of this pursuit; coming back inside does not erase time
+     *       already counted (`LevelPath.width` is not used);
+     *   (d) NO GROUND: 10 consecutive sim seconds have passed since the first COMPLETED appear-point search of this
+     *       pursuit that found no valid point for any living member, unless a living member finds a valid point in
+     *       between (which clears it); a skipped or throttled search neither starts nor resets it; while no point
+     *       exists nothing is started against him;
+     *   (e) `playerDied`.
+     *  ON ANY END: pending portals and strikes are cancelled (their marks with `groundTellCancel`), the pursuit slot and
+     *  both clocks are cleared, and the living members return to their posts hidden and re-armed at their CURRENT
+     *  health; the dead stay dead; the death of the last member frees the slot and re-arms nothing. `playerRespawn`
+     *  never resumes a pursuit. A player already inside a road trigger when its group re-arms, or when he respawns,
+     *  must leave that trigger before it can spring again. Shrine saves do not store pursuit state or survivors'
+     *  health: a reload restores the group hidden at spawn health under the existing saved-kill rules.
+     *  ONE PURSUIT: at most one `groupId` is pursuing at a time, counted as awake while any member lives, phased out or
+     *  not. While it is, every other pursuing group's ROAD trigger is suppressed (not queued); when the slot frees, the
+     *  player's position is checked against those triggers again at once. A hit on, or the discovery of, a hidden
+     *  member can still wake a second group as today; that group fights on today's leash and neither starts a second
+     *  pursuit nor replaces the active one.
+     *  Absent / false = today's leashed ambush. */
     pursue?: boolean;
-    /** The `LevelPath.id` the pursuit follows: its corridor (a fixed width either side of the centre line, the AI's
-     *  number) bounds the chase, and its points place the sprint-ahead opener on the bends. Required when `pursue`. */
+    /** The `LevelPath.id` whose `points` bound the pursuit's corridor (c) and place its arrivals ahead of a moving
+     *  player along the path's bends. Every ambush member of a pursuing `groupId` must set `pursue` and name the same
+     *  existing path; a missing, unknown or conflicting path is an authoring error (level validators report it) and at
+     *  run time the WHOLE group falls back to today's leashed ambush. Ignored when no member of the group sets
+     *  `pursue`. */
     pursuePath?: string;
   };
 }
@@ -472,8 +500,9 @@ export interface Level {
    *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
    *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
   sections?: { id: string; name: string; pos: Vec3; yaw: number; /** forts behind this start whose bosses are skipped (default 0) */ skip?: number }[];
-  /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance only:
-   *  physics, AI and validators never read these. Absent = none drawn. */
+  /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance:
+   *  physics never reads these. AI reads a path only when an ambush names it as `pursuePath`; validators only check
+   *  that such a name exists. Absent = none drawn. */
   paths?: LevelPath[];
 }
 
