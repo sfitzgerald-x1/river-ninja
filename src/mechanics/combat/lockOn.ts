@@ -77,6 +77,13 @@ export class LockOn {
     }
     const t = this.target;
     if (!t) return;
+    // UNTARGETABLE (CharacterView.untargetable: a phantom phased out with no possible strike — alive, counted, back only
+    // by an ordinary marked arrival): the lock lets go in this very update — the best other lockable enemy, else none.
+    // (An ordinary vanish — an attack portal, a teleport — is NOT this: the lock still holds through it, below.)
+    if (t.view().untargetable) {
+      this.set(ctx, this.retarget(ctx, self, t));
+      return;
+    }
     // unseen but still there (a phantom's teleport: alive() is false while it is vanished, its HP is not): the lock holds
     if (hold && hiddenButAlive(ctx, t)) return;
     // dead, or removed from the world (despawned without dying): the target is lost
@@ -110,7 +117,10 @@ export function hiddenButAlive(ctx: SimContext, t: Actor): boolean {
   return (v.presence ?? 1) < PHANTOM.hittablePresence;
 }
 
-/** Visible enough to be locked (presence ≥ PHANTOM.hittablePresence): a bodyless / vanished enemy is never a NEW lock,
- *  a switch or a retarget (an existing lock still survives an ordinary vanish). */
-const seen = (a: Actor): boolean => (a.view().presence ?? 1) >= PHANTOM.hittablePresence;
+/** Visible enough to be locked (presence ≥ PHANTOM.hittablePresence) and not untargetable: a bodyless / vanished /
+ *  phased-out enemy is never a NEW lock, a switch or a retarget (an existing lock still survives an ordinary vanish). */
+const seen = (a: Actor): boolean => {
+  const v = a.view();
+  return (v.presence ?? 1) >= PHANTOM.hittablePresence && !v.untargetable;
+};
 const seenOrNull = (a: Actor | null): Actor | null => (a && seen(a) ? a : null);
