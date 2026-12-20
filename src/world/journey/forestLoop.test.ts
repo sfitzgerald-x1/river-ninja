@@ -88,7 +88,13 @@ function noDropProblems(L: Level, seed: number): { problems: string[]; lines: st
   for (const e of L.spawns.enemies) if (e.ambush) groups.set(e.groupId, [...(groups.get(e.groupId) ?? []), e]);
   const problems: string[] = [];
   const lines: string[] = [];
-  for (const [g, members] of [...groups].sort((p, q) => p[0] - q[0])) {
+  for (const [g, all] of [...groups].sort((p, q) => p[0] - q[0])) {
+    // (Sol's round 4: a NaN passes every `>` comparison — a coordinate that is not finite is a problem, never sampled; and
+    // every pin below FAILS unless its distance is ≤ the tolerance)
+    const finite = (m: (typeof all)[number]) => [m.pos.x, m.pos.y, m.pos.z, m.ambush!.at.x, m.ambush!.at.y, m.ambush!.at.z, m.ambush!.radius].every(Number.isFinite);
+    for (const m of all) if (!finite(m)) problems.push(`group ${g}: member ${m.id} has a coordinate that is not finite (hide (${m.pos.x}, ${m.pos.y}, ${m.pos.z}), trigger (${m.ambush!.at.x}, ${m.ambush!.at.y}, ${m.ambush!.at.z}) r ${m.ambush!.radius})`);
+    const members = all.filter(finite);
+    if (!members.length) continue;
     const ex = EXEMPT[g];
     const triggers = [...new Map(members.map((m) => [`${m.ambush!.at.x.toFixed(3)},${m.ambush!.at.z.toFixed(3)},${m.ambush!.radius}`, m.ambush!])).values()];
     if (ex) {
@@ -101,7 +107,7 @@ function noDropProblems(L: Level, seed: number): { problems: string[]; lines: st
         seen.set(m.id, (seen.get(m.id) ?? 0) + 1);
         // the trigger it CARRIES: the approved spot, height and radius (≤ 0.05 m), AND measured where it actually is (Sol's
         // round 3: a trigger moved within the tolerance is still measured at its own coordinates, against the pinned caps)
-        if (Math.hypot(a.at.x - T.at[0], a.at.z - T.at[1]) > 0.05 || Math.abs(a.at.y - T.y) > 0.05 || a.radius !== T.radius)
+        if (!(Math.hypot(a.at.x - T.at[0], a.at.z - T.at[1]) <= 0.05) || !(Math.abs(a.at.y - T.y) <= 0.05) || a.radius !== T.radius)
           problems.push(`group ${g} (${ex.key}): member ${m.id} carries trigger (${a.at.x.toFixed(3)}, ${a.at.y.toFixed(3)}, ${a.at.z.toFixed(3)}) r ${a.radius}, not the approved (${T.at[0]}, ${T.y}, ${T.at[1]}) r ${T.radius}`);
         if (tp) {
           const t10 = drop(a.at.x, a.at.z, a.radius, reach), t5 = drop(a.at.x, a.at.z, a.radius, 5);
@@ -110,7 +116,7 @@ function noDropProblems(L: Level, seed: number): { problems: string[]; lines: st
         const H = ex.hides[m.id];
         if (!H) { problems.push(`group ${g} (${ex.key}): member ${m.id} is not an approved hide (approved: ${Object.keys(ex.hides).join(', ')})`); continue; }
         const hy = H.ys[seed];
-        if (Math.hypot(m.pos.x - H.pos[0], m.pos.z - H.pos[1]) > 0.05 || hy === undefined || Math.abs(m.pos.y - hy) > 0.05)
+        if (hy === undefined || !(Math.hypot(m.pos.x - H.pos[0], m.pos.z - H.pos[1]) <= 0.05) || !(Math.abs(m.pos.y - hy) <= 0.05))
           problems.push(`group ${g} (${ex.key}): hide ${m.id} at (${m.pos.x.toFixed(3)}, ${m.pos.y.toFixed(3)}, ${m.pos.z.toFixed(3)}), off its approved (${H.pos[0]}, ${hy}, ${H.pos[1]})`);
         const hp = H.pins[seed];
         const d10 = drop(m.pos.x, m.pos.z, 0, reach), d5 = drop(m.pos.x, m.pos.z, 0, 5);
@@ -337,6 +343,16 @@ describe('the no-drop rule\'s waivers cannot be borrowed (Sol\'s round 2 on #416
   it('seed 1: SOL\'s ROUND 3 — a waived trigger lowered 6 m (only its y changed) is caught', () => {
     const P = noDropProblems(swap((e) => (e.id === 2106 ? { ...e, ambush: { ...e.ambush!, at: { ...e.ambush!.at, y: 41.8 } } } : e)), 1).problems;
     expect(P.some((p) => /member 2106 carries trigger/.test(p))).toBe(true);
+  });
+  it('seed 1: SOL\'s ROUND 4 — a waived trigger\'s y, or a waived hide\'s y, set to NaN is caught', () => {
+    const P1 = noDropProblems(swap((e) => (e.id === 2300 || e.id === 2301 ? { ...e, ambush: { ...e.ambush!, at: { ...e.ambush!.at, y: Number.NaN } } } : e)), 1).problems;
+    expect(P1.some((p) => /member 2300 has a coordinate that is not finite/.test(p))).toBe(true);
+    expect(P1.some((p) => /member 2301 has a coordinate that is not finite/.test(p))).toBe(true);
+    const P2 = noDropProblems(swap((e) => (e.id === 2301 ? { ...e, pos: { ...e.pos, y: Number.NaN } } : e)), 1).problems;
+    expect(P2.some((p) => /member 2301 has a coordinate that is not finite/.test(p))).toBe(true);
+    // (and an ordinary group's NaN too — it would pass every drop comparison)
+    const P3 = noDropProblems(swap((e) => (e.id === 2313 ? { ...e, ambush: { ...e.ambush!, at: { ...e.ambush!.at, x: Number.NaN } } } : e)), 1).problems;
+    expect(P3.some((p) => /group 302: member 2313 has a coordinate that is not finite/.test(p))).toBe(true);
   });
   it('seed 1: THE SELF-ADVERSARIAL SET — every way to borrow a waiver is caught', () => {
     const cases: [string, (e: Level['spawns']['enemies'][number]) => Level['spawns']['enemies'][number], RegExp][] = [
