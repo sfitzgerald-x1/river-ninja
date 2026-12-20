@@ -9,6 +9,7 @@ import { Batch, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
+import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -308,9 +309,12 @@ export class InkVfx implements VfxSystem {
     return o;
   })();
   private frameDt = 0;
+  /** The Empress's meteors in flight (two at most at once). */
+  private meteors = [new MeteorTell(), new MeteorTell()];
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
     for (const b of this.boltMarks) b.id = -1;
     this.offscreen.clear();
@@ -977,6 +981,9 @@ export class InkVfx implements VfxSystem {
       // A disengage of the current boss ends his fight's effects only once it has held DISENGAGE_HOLD s (a flap re-engages
       // first, and his fire ring or portal mid-cast is not cut); a defeat ends them at once.
       bus.on('bossDisengaged', e => {
+        // Her meteor is cleared at once by the mechanics on disengage: its mark, dive, impact and burn go now (the hold
+        // below is for the fight's other marks, and the HUD's bar and card).
+        for (const m of this.meteors) if (m.owner === e.enemyId) m.active = false;
         if (e.enemyId !== this.bossActor) { this.endEncounter(e.enemyId); return; }
         // Stamped on the sim clock (the event's own time), the same clock `update` measures the hold on: a pause freezes it.
         if (this.pendingEnd !== e.enemyId) { this.pendingEnd = e.enemyId; this.pendingAt = this.eventTime?.() ?? this.previousTime ?? 0; }
@@ -990,6 +997,13 @@ export class InkVfx implements VfxSystem {
         if (this.bossActor >= 0) this.endEncounter(this.bossActor);
       }),
       bus.on('groundTell', e => {
+        if (e.kind === 'meteor') {
+          // Her meteor: its own slots (the mark, the dive and the impact), never a fire tell's.
+          let slot = this.meteors[0];
+          for (const m of this.meteors) if (!m.active) { slot = m; break; } else if (m.start < slot.start) slot = m;
+          slot.begin(e, this.eventTime?.() ?? this.previousTime ?? 0);
+          return;
+        }
         if (e.kind === 'cutWedge') { this.cutMarks.start(e, this.previousTime ?? 0, this.sample); return; }
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
@@ -1940,6 +1954,7 @@ export class InkVfx implements VfxSystem {
     this.cancel('swipe', id); this.masterSwipe?.clear();
   }
   private endEncounter(id: number) {
+    for (const m of this.meteors) if (m.owner === id) m.active = false;
     this.cancel('enemySwipe', id);
     this.clearWarnings(id);
     this.portals.end(id);
@@ -2275,6 +2290,27 @@ export class InkVfx implements VfxSystem {
       const caster = this.actor(w.owner);
       if (caster && caster.hp <= 0) w.remaining = 0;
       else w.draw(time, simDt, this.camera, this.stamps);
+    }
+    // Her meteors: the mark and the dragon's dive through the warning; at the blast, embers and a shake once, then the
+    // impact; then the burning top is an ordinary fire zone.
+    for (const m of this.meteors) {
+      if (!m.active) continue;
+      const k = m.progress(time), caster = this.actor(m.owner);
+      if (k < 1) {
+        if (caster && caster.hp <= 0) { m.active = false; continue; }
+        if (k >= 0) { m.drawMark(time, k, this.camera, this.stamps); this.encounters?.meteorDragon(m.from, m.a, k); }
+        continue;
+      }
+      const age = (k - 1) * m.duration;
+      if (age > m.after) { m.active = false; continue; }
+      if (!m.impacted) {
+        m.impacted = true;
+        this.scatter(m.a, up, 28, 5.5, 0.22, ember, Stamp.Bead, true);
+        this.shake(0.35);
+      }
+      // Then the struck top burns over exactly its box (the meteor emits no fireZone).
+      m.drawBurn(age, time, this.camera, this.stamps);
+      if (age <= METEOR_IMPACT) m.drawImpact(age, this.camera, this.stamps);
     }
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.

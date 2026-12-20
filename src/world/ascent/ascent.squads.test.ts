@@ -26,6 +26,11 @@ describe('the ascent (buildAscent)', () => {
     const sitter = level.spawns.enemies.find((e) => e.rest === 'sit')!;
     has(mut((l) => (l.spawns.enemies.find((e) => e.id === sitter.id)!.pos.y += 4.5)), new RegExp(`enemy ${sitter.id} \\(sitting\\): stands 4\\.\\d`));
     has(mut((l) => l.zones.push({ id: 99201, kind: 'killVolume', box: box3(54, -5, -244, 58, 1.5, -240) })), /path grove: a killVolume zone 99201/);
-    has(mut((l) => l.decor.push({ id: 99202, kind: 'campfire', pos: { x: -20, y: 23.7, z: 15.75 }, yaw: 0, scale: 1, seed: 1 })), /decor 99202 \(campfire\).*a fire on water/);
+    // (on THE POND — today's one still pool (flow 0), found from the level: her channel, where this fire used to be put, is gone)
+    has(mut((l) => {
+      const pond = l.rivers.find((r) => r.flow === 0)!;
+      const i = Math.floor(pond.points.length / 2);
+      l.decor.push({ id: 99202, kind: 'campfire', pos: { x: pond.points[i].x, y: pond.surfaceY[i], z: pond.points[i].y }, yaw: 0, scale: 1, seed: 1 });
+    }), /decor 99202 \(campfire\).*a fire on water/);
   });
 });

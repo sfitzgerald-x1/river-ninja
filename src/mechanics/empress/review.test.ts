@@ -64,8 +64,18 @@ describe('E6 B1: nothing of hers lands after victory; a reset restores the encou
         direct(w);
       } else if (end === 'death') deliverHit(w.ctx(), w.player, makeHit(w.player, w.player, { kind: 'enemySlash', damage: 999, knockback: 0 }));
       else moved(w, { x: 0, y: 0, z: -25 });
+      // (LEASH-ENGAGE, the lead's L3: her leash is TIME — he outside her fight area for more than leashTime — so the leash
+      // case cuts her bolts on the step she lets go, ≤ leashTime + a step after he left; victory / death cut them at once)
+      if (end === 'leash') {
+        for (let i = 0; i < 70 && !w.events('bossDisengaged').length; i++) {
+          w.step();
+          Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+          (w.empress as unknown as { prevPlayerPos: Vec3 }).prevPlayerPos = { ...w.player.pos };
+        }
+        expect(w.events('bossDisengaged').length, 'let go within leashTime + a step').toBe(1);
+      }
       const stop = frame(w.sim.time);
-      w.step();
+      if (end !== 'leash') w.step();
       expect(liveBolts(w)).toBe(0);
       if (end === 'leash') moved(w, P);
       w.run(2);
