@@ -6,7 +6,8 @@
 //    planted at b: a wedge of `radius`, ± `halfAngleDeg` round the lane's heading (read from the event: 1.5 m ± 20° today). From its first tick it shows as a
 //    warning (a dark ink rim and edges, a light cold wash filling out), so the windup's 0.5 s reads at once; at
 //    `dangerStart` it lights — a vivid cold blue, a white flash, a heavier rim — while it can hurt, then lifts off. A
-//    `groundTellCancel` before `dangerStart` (a shuriken, a kill) fades the warning out, never lit.
+//    `groundTellCancel` (the wisp killed before its cut was delivered: in its windup or dash, or on the ignition tick)
+//    fades it out as a warning, never lit (or no longer).
 // Every drawn stamp of the wedge stays inside the real wedge (the hurt shape): edges and rim are inset by their own
 // half-widths. The floor under every stamp is sampled ONCE, when the tell is cast, into a fixed per-slot array: drawing
 // samples nothing and allocates nothing.
@@ -74,18 +75,19 @@ export class WispTells {
     return false;
   }
 
-  /** `groundTellCancel`: a charge called off strictly before its cut can hurt fades out, never lit; a rise called off
+  /** `groundTellCancel`: the wisp sends it for a mark whose cut was never DELIVERED — before its danger, or on its
+   *  ignition tick or in the spacing hold after (it died before its cut landed). However lit the cut already was, it
+   *  fades out as a harmless warning: no cold blue, no flash, nothing that reads as a landed cut. A rise called off
    *  before it completes fades out where it is. */
   cancel(owner: number, tellId: number, time: number) {
     for (const r of this.rises) {
       if (!r.live || r.owner !== owner || r.tellId !== tellId || r.dropAt === r.dropAt) continue;
-      const age = ageAt(time, r.born);
-      if (age < r.duration) r.dropAt = Math.max(0, age);
+      r.dropAt = Math.max(0, ageAt(time, r.born) || 0);
     }
     for (const k of this.strikes) {
       if (!k.live || k.owner !== owner || k.tellId !== tellId || k.dropAt === k.dropAt) continue;
-      const age = ageAt(time, k.born);
-      if (age < k.danger) k.dropAt = Math.max(0, age);
+      // Authoritative whenever it arrives: never inferred from the tell's age (#409).
+      k.dropAt = Math.max(0, ageAt(time, k.born) || 0);
     }
   }
   /** Clear one wisp's tells, or all. */

@@ -81,7 +81,7 @@ describe('the wisps\' tells', () => {
     });
   }
 
-  it('a cancel before dangerStart fades the warning out, never lit; a cancel after it, or for another tell, changes nothing', () => {
+  it('a cancel before dangerStart fades the warning out, never lit; one for another tell, or after it ended, changes nothing', () => {
     const run = (cancelAt: number | null, tellId = 3) => {
       const w = new WispTells(); w.start(strike(), 0);
       draw(w, 10.4);
@@ -90,9 +90,29 @@ describe('the wisps\' tells', () => {
     };
     const off = run(10.4);
     expect(off.lit).toBe(false); expect(off.at.some(s => s.color.equals(cold))).toBe(false); expect(off.after).toHaveLength(0);
-    expect(run(11.02).lit).toBe(true);
     expect(run(10.4, 9).lit).toBe(true);
     expect(run(null).lit).toBe(true);
+    // After the tell has ended a cancel changes nothing (there is nothing left to call off).
+    const w = new WispTells(); w.start(strike(), 0); draw(w, 11.45); w.cancel(41, 3, 11.45); expect(draw(w, 11.45)).toHaveLength(0);
+  });
+
+  it('a cancel ON the ignition tick (killed before its cut was delivered): no lit stamp after that frame, no flash', () => {
+    const white = new T.Color('#ffffff');
+    // Sol's regressions: (a) at dangerStart exactly; (b) the first sim tick after an off-grid dangerStart; and a tick past
+    // it (the event clock a tick ahead) and in the spacing hold.
+    for (const [at, danger] of [[11.0, 1.0], [10 + 60 / 60, 0.9931], [11.0 + 1 / 60, 1.0], [11.1, 1.0]] as const) {
+      const w = new WispTells(); w.start(strike({ dangerStart: danger }), 0);
+      const before = draw(w, at); // that frame may already be lit
+      expect(before.some(s => s.color.equals(cold))).toBe(true);
+      w.cancel(41, 3, at);
+      expect(w.lit(41, at)).toBe(false);
+      for (const t of [at, at + 1 / 60, at + 0.1]) {
+        const frame = draw(w, t);
+        expect(frame.some(s => s.color.equals(cold) && s.alpha > 0.01), `${at} → ${t}: cold`).toBe(false);
+        expect(frame.some(s => s.color.equals(white) && s.alpha > 0.01), `${at} → ${t}: flash`).toBe(false);
+      }
+      expect(draw(w, at + WISP_DROP + 0.02)).toHaveLength(0); // faded out
+    }
   });
 
   it('a rise called off before it completes fades out where it is; one called off late, or another id, changes nothing', () => {
@@ -104,7 +124,7 @@ describe('the wisps\' tells', () => {
     };
     const off = run(10.4);
     expect(off.mid).toBeGreaterThan(0); expect(off.gone).toBe(0); // fading, then gone well before its 1.2 s
-    expect(run(null).gone).toBeGreaterThan(0); expect(run(10.4, 99).gone).toBeGreaterThan(0); expect(run(11.3).gone).toBeGreaterThan(0);
+    expect(run(null).gone).toBeGreaterThan(0); expect(run(10.4, 99).gone).toBeGreaterThan(0);
   });
 
   it('two wisps up at once (one rising, one charging; two charges) each keep their own tell; a dead wisp\'s fades', () => {
