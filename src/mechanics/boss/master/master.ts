@@ -2143,9 +2143,7 @@ export class ShogunMaster implements BossActor {
   private glideChecked(ctx: SimContext, from: Vec3, to: Vec3, k: number): boolean {
     const e = k * (2 - k);
     const next = { x: from.x + (to.x - from.x) * e, y: this.pos.y, z: from.z + (to.z - from.z) * e };
-    const door = this.doorPending(ctx); // (the door line) a glide never takes him deeper into his doorway while it is pending
-    const intoDoor = !!door && this.doorDepth(door, next) > 1e-6 && this.doorDepth(door, next) > this.doorDepth(door, this.pos) + 1e-6;
-    if ((Math.abs(next.x - this.pos.x) > 1e-9 || Math.abs(next.z - this.pos.z) > 1e-9) && (intoDoor || !this.footOk(ctx, next))) {
+    if ((Math.abs(next.x - this.pos.x) > 1e-9 || Math.abs(next.z - this.pos.z) > 1e-9) && !this.footOk(ctx, next)) {
       this.vel.x = 0;
       this.vel.z = 0;
       return false;
@@ -2865,10 +2863,6 @@ export class ShogunMaster implements BossActor {
       const body: Body = { pos: this.pos, vel: { x: (f.x * s) / dt, y: 0, z: (f.z * s) / dt }, radius: MR, height: MH };
       const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: STEP, snapDown: MOVE.snapDown });
       this.grounded = c.grounded;
-      if (this.doorGuard(ctx, before)) {
-        this.rushStopped = true; // (the door line) his own doorway stops the run like a wall: he plants and cuts from here
-        break;
-      }
       const moved = distXZ(before, this.pos);
       this.rushTravelled += moved;
       if (c.walls.length || moved < s * 0.5) {
@@ -3796,20 +3790,11 @@ export class ShogunMaster implements BossActor {
       this.vel.x = 0;
       this.vel.z = 0;
     }
-    // (the door line) already in his doorway when his close is pending, outside an action: he walks in first
-    if (this.state === 'idle' || this.state === 'foot') {
-      const w = this.doorWalkIn(ctx);
-      if (w) {
-        body.vel.x = w.x;
-        body.vel.z = w.z;
-      }
-    }
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: STEP, snapDown: MOVE.snapDown });
     if (this.state === 'stepTell' && this.portal) {
       this.pos.x = this.portal.x;
       this.pos.z = this.portal.z;
     }
-    if (this.state !== 'stepTell') this.doorGuard(ctx, before);
     // a tree trunk's or a boss ward's top is never a standing place: off it at once (shared rule)
     if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
       this.offTop = { x: this.vel.x, z: this.vel.z };
@@ -3823,49 +3808,6 @@ export class ShogunMaster implements BossActor {
       this.grounded = restoreStep(this.pos, this.vel, snap);
     }
     this.steer.observeWalls(c.walls);
-  }
-
-  // ---------------------------------------------------------------- the door line (his own)
-  /** (the Mechanics Lead's ruling on the sword form's gate) WHILE HIS HALL's CLOSE IS PENDING (engaged, its gate not yet
-   *  solid) HIS BODY NEVER COMES TO REST IN ITS GATE OR A WARD BOX: a body there holds the doors open (the gate controller
-   *  never shuts on a body, and its nudge acts only on a player who holds the line alone). His centre keeps MR + 0.3 m
-   *  from each box (the escorts' margin; the same pending test as boss/shared/doorline on rn/boss-escort-line — unify
-   *  when both land). */
-  private doorPending(ctx: SimContext): Fort | null {
-    const f = this.fort;
-    if (!f || !f.gate || !this.engaged) return null;
-    return ctx.physics.querySolids(f.gate).some((q) => q.tag === 'gate' && q.group === f.id) ? null : f;
-  }
-  /** How deep `p` (feet) is inside the fort's gate / ward boxes grown by MR + 0.3 m (horizontally); 0 = clear. */
-  private doorDepth(f: Fort, p: { x: number; z: number }): number {
-    const g = MR + 0.3;
-    let d = 0;
-    for (const b of [f.gate!, ...(f.wards ?? [])]) {
-      const pen = Math.min(p.x - (b.min.x - g), b.max.x + g - p.x, p.z - (b.min.z - g), b.max.z + g - p.z);
-      if (pen > d) d = pen;
-    }
-    return d;
-  }
-  /** A move that took him DEEPER into his doorway while the close is pending is put back (as a wall stops him); true if so. */
-  private doorGuard(ctx: SimContext, before: Vec3): boolean {
-    const f = this.doorPending(ctx);
-    if (!f) return false;
-    const after = this.doorDepth(f, this.pos);
-    if (after <= 1e-6 || after <= this.doorDepth(f, before) + 1e-6) return false;
-    this.pos.x = before.x;
-    this.pos.z = before.z;
-    this.pos.y = before.y;
-    return true;
-  }
-  /** In his doorway with the close pending: his walk inward (toward the seal box's centre, half his run), else null. */
-  private doorWalkIn(ctx: SimContext): { x: number; z: number } | null {
-    const f = this.doorPending(ctx);
-    if (!f || this.doorDepth(f, this.pos) <= 1e-6) return null;
-    const box = f.sealInside ?? f.courtyard;
-    const dx = (box.min.x + box.max.x) / 2 - this.pos.x;
-    const dz = (box.min.z + box.max.z) / 2 - this.pos.z;
-    const l = Math.hypot(dx, dz) || 1;
-    return { x: (dx / l) * M.runSpeed * 0.5, z: (dz / l) * M.runSpeed * 0.5 };
   }
 
   // ---------------------------------------------------------------- view
