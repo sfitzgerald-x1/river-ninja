@@ -8977,7 +8977,7 @@ export const LEG4_ROAD_LOOP: { id: string; name: string; width: number; points: 
   id: 'snow-road-3',
   name: 'the snow road (the western loop)',
   width: 4,
-  points: [[-8, 66.6, 610], [-14, 66.6, 609], [-30, 66.4, 608], [-46, 66.4, 606], [-54, 66.8, 614], [-46, 66.6, 626], [-28, 66.2, 628], [-20, 66.1, 619], [-8, 66.0, 618], [1, 66.2, 617]],
+  points: [[-8, 66.6, 610], [-14, 66.6, 609], [-30, 66.4, 610], [-46, 66.4, 610], [-54, 66.8, 614], [-46, 66.6, 626], [-28, 66.2, 628], [-20, 66.1, 619], [-8, 66.0, 618], [1, 66.2, 617]],
 };
 /** The loop's fight ground (12 × 12 m, ≤ 10°): C3 where the loop leaves the road, C4 the bench, C5 the return leg (C1, C2
  *  are the road's own, as on main). */
@@ -8990,7 +8990,7 @@ export const LEG4_LOOP_CLEARINGS = { C3: { x0: -20, x1: -8, z0: 603, z1: 615, y:
 export const FOREST_LOOP_ON = { on: true };
 /** THE FOREST LOOP's GROUND, late (after every scatter: `runLateTerrain`): the loop's line graded to its profile (≤ 1:8)
  *  across its width + 1 m, blended to the ground over 3 m beyond; the bench (C4) cut level into the west slope, its uphill
- *  side a face; the return leg's clearing (C5) levelled; the ditch at x −38 filled where the loop crosses it (north of its
+ *  side a face; the return leg's clearing (C5) levelled; the ditch at x −38 filled where the loop crosses its north ramp (z ≥ 608, past the end of its
  *  run faces, z ≥ 605). Changes under 5 cm are left alone (the ground already on the line stays as main's). */
 export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
   if (!FOREST_LOOP_ON.on || !info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
@@ -9043,9 +9043,12 @@ export function applyForestLoop(b: LevelBuilder, info: ReliefInfo): number {
       if (nearWater(x, z)) continue;
       const i = r * t.cols + c;
       const h0 = base[i];
+      // (the run gap between the ditch's run faces — seed 1's, main's parkour piece, z 582 … 606, floor 61 — stays untouched)
+      if (x >= -42 && x <= -32 && z >= 578 && z <= 606.5 && h0 < 64) continue;
       let y = h0;
-      // the ditch filled north of its run faces, under and beside the loop
-      if (x >= -42 && x <= -32 && z >= 605 && z <= 616) y = Math.max(y, 66.4);
+      // the ditch's north ramp (z ≥ 608, past its run faces' ends at z 606 — seed 1's run gap, main's) filled under the loop;
+      // the run gap itself (z 582 … 606, floor 61) stays as main has it
+      if (x >= -42 && x <= -32 && z >= 607.5 && z <= 616) y = Math.max(y, 66.4);
       // the line
       const q = near(x, z);
       if (q.d <= half + 1) y = q.y;
