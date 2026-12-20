@@ -162,6 +162,35 @@ it('beds talus splinters with the parent stone, not on the kick wall or in the a
   }
 });
 
+it('layers three receding folds beyond the closed Journey gate without touching the other ridges',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-150,-460,2,151,676,()=>0);
+  level.bounds=box3(-150,-40,-460,150,160,890);
+  level.solids=[{id:1,material:'wood',tag:'gatehouse',group:1300,box:box3(57,16,-435,67,21,-433)}];
+  const before=mountains(level);
+  level.solids.push({id:2,material:'stone',tag:'plinth',leg:4,box:box3(0,70,800,1,71,801)});
+  const after=mountains(level);
+  expect(after.length).toBe(before.length);
+  const peaks=[0,0,0];
+  for(const [k,belt] of after.entries()) {
+    const p=belt.geometry.attributes.position, q=before[k].geometry.attributes.position;
+    if(k>0) expect(p.count).toBe(q.count);
+    for(let i=0;i<q.count;i++) if(p.getX(i)!==q.getX(i)||p.getY(i)!==q.getY(i)||p.getZ(i)!==q.getZ(i))
+      throw Error('changed an existing belt');
+    for(let i=q.count;i<p.count;i++) {
+      const setback=level.terrain.originZ-p.getZ(i);
+      if(!(setback>0)) throw Error('ridge crossed the playable boundary');
+      if(Math.abs(p.getX(i)-66)>35) continue;
+      const band=setback<30 ? 0 : setback<75 ? 1 : 2;
+      peaks[band]=Math.max(peaks[band],p.getY(i));
+    }
+  }
+  expect(peaks[0]).toBeGreaterThan(60);
+  expect(peaks[1]).toBeGreaterThan(peaks[0]);
+  expect(peaks[2]).toBeGreaterThan(peaks[1]);
+  for(const mesh of [...before,...after]) { mesh.geometry.dispose();mesh.material.dispose(); }
+});
+
 it('recesses only the distant peaks behind the marked drop and keeps the mist outside play',()=>{
   const level=makeTestLevel(), field=new T.Texture();
   level.decor=[];level.rivers=[];level.zones=[];
@@ -184,6 +213,27 @@ it('recesses only the distant peaks behind the marked drop and keeps the mist ou
   }
   for(const mesh of [...before,...after,clouds]) { mesh.geometry.dispose();mesh.material.dispose(); }
   clouds.dispose();field.dispose();
+});
+
+it('backs both Journey summit shoulders with the existing belt beyond the playable field',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-150,-460,2,151,676,()=>0);
+  level.bounds=box3(-150,-40,-460,150,160,890);
+  const before=mountains(level);
+  level.decor.push({id:1000,seed:1,kind:'blossom',tag:'snow-sakura',leg:4,pos:{x:-3,y:69,z:773},yaw:0,scale:1});
+  const after=mountains(level), peaks=[0,0];
+  expect(after.length).toBe(before.length);
+  after.forEach((belt,k)=>{
+    const p=belt.geometry.attributes.position,q=before[k].geometry.attributes.position;
+    expect(p.count).toBe(q.count);
+    for(let i=0;i<p.count;i++) if(p.getY(i)!==q.getY(i)) {
+      if(k!==0 || p.getZ(i)<=level.bounds.max.z) throw Error('changed a ridge outside the summit backdrop');
+      const side=p.getX(i)>0 ? 1 : 0;
+      peaks[side]=Math.max(peaks[side],p.getY(i));
+    }
+  });
+  expect(Math.min(...peaks)).toBeGreaterThan(110);
+  for(const mesh of [...before,...after]) { mesh.geometry.dispose();mesh.material.dispose(); }
 });
 
 it('drapes the ends of run walls, never the central banner or landing',()=>{
