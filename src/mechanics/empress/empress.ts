@@ -88,6 +88,27 @@ export const TUNE = {
   fanPatch: EMPRESS.fan.patchRadius as number,
 };
 const TUNE0 = { ...TUNE };
+
+/**
+ * THE METEOR (the user: "if you stand on a platform in her shrine, she just stays low to the ground and spams the fire
+ * dragon attack … she should have a meteor attack that can target the tops of platforms if the player is camping there").
+ * Her answer to a player on a raised top inside her walls: the top he stands on is marked (a `groundTell` 'meteor':
+ * its footprint, the dragon's dive point) and struck `warn` s later; standing there takes the hit, a knock off the top
+ * toward her court's centre, and the top burns. Never on the floor; one mark at a time.
+ */
+export const METEOR = {
+  camp: 2.5, // s on a top (a timer that fills on any top and drains on the floor at the same rate) before her first meteor
+  warn: 1.0, // s from the mark to the impact (her cast pose held the same second)
+  every: 3.0, // s after an impact before the next while he stays up
+  minRise: 0.5, // m above her court's floor: a top
+  half: 2.0, // m: the mark is the top's footprint clipped to a square this far round him (a long wall top is not marked whole)
+  blastUp: 2.0, // m above the top the blast reaches
+  damage: EMPRESS.fan.damage as number, // pips (her fire bolt's)
+  knock: 9, // m/s off the top, toward her court's centre
+  lift: 3, // m/s up, so the knock clears the top's edge
+  walls: 2.0, // m: a top counts inside her walls this far outside her courtyard (the band to her walls; her wall tops)
+  burn: 3.0, // s the struck top burns (the shared enemy fire tick: a pip a second after FIRE.graceFirst)
+};
 export const resetTune = (): void => void Object.assign(TUNE, TUNE0);
 
 export type Pattern = 'fan' | 'line' | 'ring';
@@ -208,6 +229,15 @@ export class EmpressActor implements BossActor {
   /** Her court (fort courtyard, else ±17 × ±15 m round her post). */
   readonly court: Box3;
   readonly courtRect: { x0: number; z0: number; x1: number; z1: number };
+  /** METEOR: the top under the player this step (inside her walls, ≥ minRise over her floor), or null. */
+  private perchTop: { box: Box3; top: number } | null = null;
+  /** METEOR: her fort's `sealInside`, if it has one. */
+  private readonly fortSeal: Box3 | null;
+  /** METEOR: the camp timer (fills on a top, drains on the floor at the same rate). */
+  private campT = 0;
+  /** METEOR: the pending strike (the mark is drawn from its cast to `impactAt`). */
+  private meteor: { box: Box3; a: Vec3; impactAt: number } | null = null;
+  private nextMeteorAt = -Infinity;
 
   private act: Act = 'dormant';
   private actT = 0;
@@ -308,7 +338,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
+  readonly stats = { meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -331,6 +361,7 @@ export class EmpressActor implements BossActor {
     const p = spawn.pos;
     this.court = fort ? fort.courtyard : { min: { x: p.x - 17, y: p.y - 2, z: p.z - 15 }, max: { x: p.x + 17, y: p.y + 14, z: p.z + 15 } };
     this.courtRect = { x0: this.court.min.x, z0: this.court.min.z, x1: this.court.max.x, z1: this.court.max.z };
+    this.fortSeal = fort?.sealInside ?? null;
     this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0x6e3) >>> 0);
     for (const e of level.spawns.enemies) if (e.id !== spawn.id && e.groupId === spawn.groupId) this.guardPosts.set(e.id, { pos: { ...e.pos }, yaw: e.yaw });
   }
@@ -525,6 +556,9 @@ export class EmpressActor implements BossActor {
   /** Her bolts cut out of the air, her pending lines / rings dropped, HER patches quenched (never another owner's fire). */
   private clearAll(ctx: SimContext): void {
     this.effects.length = 0;
+    this.meteor = null;
+    this.campT = 0;
+    this.perchTop = null;
     for (const k of [...this.lands.keys()]) this.unland(k);
     for (const p of this.boltProj.values()) if (p.alive()) p.cut?.();
     this.boltProj.clear();
@@ -976,8 +1010,10 @@ export class EmpressActor implements BossActor {
     this.poiseIdle += dt;
     if (this.poiseIdle >= EMPRESS_AI.poiseRegenDelay && this.act !== 'stagger') this.poise = Math.min(EMPRESS.poise, this.poise + EMPRESS_AI.poiseRegen * dt);
     this.perceive(ctx);
+    this.perchStep(ctx);
     this.trackReach(ctx);
     this.syncGuardFilters(ctx);
+    this.meteorStep(ctx);
     this.steer.clearOutputs();
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
@@ -995,6 +1031,11 @@ export class EmpressActor implements BossActor {
         break;
       }
       case 'move':
+        // METEOR: her cast pose held for the mark's second (she stands, facing the struck top)
+        if (this.meteor && ctx.time < this.meteor.impactAt) {
+          this.wantYaw = yawToward(this.pos, this.meteor.a);
+          break;
+        }
         this.behave(ctx);
         // a levitation starts rising on the step it is decided (the view's vel.y > 0 from its first frame)
         if ((this.act as Act) === 'rise') {
@@ -1769,6 +1810,13 @@ export class EmpressActor implements BossActor {
       this.unreachT = 0;
       return;
     }
+    // METEOR: a player on a top the meteor can strike is answered by the meteor, not by the unreachable rule (no fan-only
+    // answer, no burning of his shurikens, no reset); anywhere else (deep water, outside her walls) the rule stands
+    if (this.perchTop) {
+      this.unreachT = 0;
+      this.unreachHitTaken = false;
+      return;
+    }
     if (ctx.time >= this.reachCheckAt) this.refreshReach(ctx, p);
     if (this.reachable) {
       this.unreachT = 0;
@@ -1898,7 +1946,7 @@ export class EmpressActor implements BossActor {
     // cast when ready, in the band
     const answering = this.unreachT >= EMPRESS.unreach.answer;
     const fanReach = EMPRESS.fan.speed * EMPRESS_AI.bolt.life * 0.8;
-    if (this.castCd <= 0 && this.grounded && (answering ? d <= fanReach : d >= EMPRESS.move.keepMin - 1 && d <= EMPRESS.move.keepMax + 6)) {
+    if (!this.perchTop && this.castCd <= 0 && this.grounded && (answering ? d <= fanReach : d >= EMPRESS.move.keepMin - 1 && d <= EMPRESS.move.keepMax + 6)) {
       const n = this.phase() === 2 ? 2 : 1;
       const patterns: Pattern[] = [];
       // an unreachable player is answered with the fan (it has the range; a line / ring needs him in her court)
@@ -1945,6 +1993,77 @@ export class EmpressActor implements BossActor {
       return g;
     }
     return null;
+  }
+
+  // ---------------------------------------------------------------- the meteor
+  /** METEOR: the static top he stands on (grounded on it), ≥ minRise over her floor, inside her walls; else null. */
+  private playerTop(ctx: SimContext): { box: Box3; top: number } | null {
+    const p = ctx.player;
+    if (!p || !p.alive() || !this.engaged) return null;
+    const floorY = this.court.min.y + 0.5;
+    if (p.pos.y - floorY < METEOR.minRise) return null;
+    // inside her walls: her fort's sealInside if set, else her courtyard, grown by the band to her walls (2 m)
+    const fb = this.fortSeal ?? this.court;
+    if (p.pos.x < fb.min.x - METEOR.walls || p.pos.x > fb.max.x + METEOR.walls || p.pos.z < fb.min.z - METEOR.walls || p.pos.z > fb.max.z + METEOR.walls) return null;
+    for (const s of ctx.level.solids) {
+      const b = s.box;
+      if (Math.abs(b.max.y - p.pos.y) > 0.12 || p.pos.x < b.min.x || p.pos.x > b.max.x || p.pos.z < b.min.z || p.pos.z > b.max.z) continue;
+      return { box: b, top: b.max.y };
+    }
+    return null;
+  }
+  private perchStep(ctx: SimContext): void {
+    this.perchTop = this.engaged && !this.dead ? this.playerTop(ctx) : null;
+    if (this.perchTop) this.campT += ctx.dt;
+    else if (this.campT > 0) this.campT = Math.max(0, this.campT - ctx.dt);
+  }
+  private meteorStep(ctx: SimContext): void {
+    if (this.meteor && ctx.time >= this.meteor.impactAt - 1e-9) this.meteorImpact(ctx);
+    const P = ctx.player;
+    if (!this.perchTop || this.meteor || !P || !this.engaged || this.dead) return;
+    if (this.campT < METEOR.camp - 1e-9 || ctx.time < this.nextMeteorAt - 1e-9) return;
+    if (this.act !== 'move' || !this.grounded || this.levH > 0) return;
+    // the mark: the top's footprint (clipped to a square round him on a long top) at its surface
+    const b = this.perchTop.box;
+    const y = this.perchTop.top;
+    const box: Box3 = { min: { x: Math.max(b.min.x, P.pos.x - METEOR.half), y, z: Math.max(b.min.z, P.pos.z - METEOR.half) }, max: { x: Math.min(b.max.x, P.pos.x + METEOR.half), y, z: Math.min(b.max.z, P.pos.z + METEOR.half) } };
+    const a = { x: (box.min.x + box.max.x) / 2, y, z: (box.min.z + box.max.z) / 2 };
+    this.meteor = { box, a, impactAt: ctx.time + METEOR.warn };
+    this.stats.meteors++;
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time });
+  }
+  private meteorImpact(ctx: SimContext): void {
+    const m = this.meteor!;
+    this.meteor = null;
+    this.nextMeteorAt = ctx.time + METEOR.every;
+    const c = { x: (this.court.min.x + this.court.max.x) / 2, z: (this.court.min.z + this.court.max.z) / 2 };
+    for (const a of [...ctx.actors]) {
+      if (a.faction === 'enemy' || !a.alive()) continue;
+      const bb = a.bounds();
+      const feet = { x: (bb.min.x + bb.max.x) / 2, y: bb.min.y, z: (bb.min.z + bb.max.z) / 2 };
+      if (feet.x < m.box.min.x || feet.x > m.box.max.x || feet.z < m.box.min.z || feet.z > m.box.max.z) continue;
+      if (feet.y < m.a.y - 0.2 || feet.y > m.a.y + METEOR.blastUp) continue;
+      // knocked off toward her court's centre: the blow comes from the far side
+      const dx = c.x - feet.x;
+      const dz = c.z - feet.z;
+      const l = Math.hypot(dx, dz) || 1;
+      const from = { x: feet.x - (dx / l) * 1.0, y: feet.y, z: feet.z - (dz / l) * 1.0 };
+      const r = deliverHit(ctx, a, makeHit(this, a, { kind: 'enemyFire', damage: METEOR.damage, knockback: METEOR.knock, lift: METEOR.lift, from, pos: { ...feet } }));
+      if (r.applied) this.stats.meteorHits++;
+    }
+    // the struck top burns (its surface: a patch at its height covering the mark; nothing below it)
+    if (this.fire) {
+      const r = Math.hypot(m.box.max.x - m.box.min.x, m.box.max.z - m.box.min.z) / 2;
+      const id = this.fire.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { ...m.a }, radius: Math.max(0.5, r), duration: METEOR.burn, hitKind: 'enemyFire', admit: this.admitBurn });
+      if (id !== null) this.myPatches.add(id);
+    }
+  }
+  /** METEOR (tests / bench): the pending mark, the camp timer. */
+  meteorState(): { box: Box3; impactAt: number } | null {
+    return this.meteor ? { box: this.meteor.box, impactAt: this.meteor.impactAt } : null;
+  }
+  campTime(): number {
+    return this.campT;
   }
 
   private insideCourt(p: { x: number; z: number }, margin: number): boolean {
@@ -3050,6 +3169,7 @@ export class EmpressActor implements BossActor {
   }
 
   private currentAnim(): AnimState {
+    if (this.act === 'move' && this.meteor && this.lastTime < this.meteor.impactAt) return 'cast';
     switch (this.act) {
       case 'dead':
         return 'dead';

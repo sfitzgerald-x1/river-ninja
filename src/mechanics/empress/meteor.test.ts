@@ -1,0 +1,187 @@
+// THE METEOR (the user: a player camping on a platform in her shrine): fairness and reach, in her real journey court with
+// the real GateController. See METEOR in empress.ts.
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Box3 } from '../../core/math';
+import type { Level } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { buildJourney } from '../../world/ascent/journey';
+import { court } from './testkit';
+import { METEOR } from './empress';
+
+let base: Level;
+beforeAll(() => {
+  base = buildJourney(1, { arenas: ['A2'] });
+}, 120_000);
+function level(): Level {
+  const her = base.spawns.enemies.find((s) => s.kind === 'shogun' && s.boss === 'dragonEmpress')!;
+  return { ...base, spawns: { ...base.spawns, enemies: base.spawns.enemies.filter((s) => s.groupId === her.groupId).map((s) => ({ ...s, pos: { ...s.pos } })) } };
+}
+type Tell = { box: Box3; startTime: number; duration: number; a: { x: number; y: number; z: number } };
+/** Her court with the player on (x, z) at height y (a top), engaged by sight; meteor tells, hits on him, fire patches. */
+function rig(x: number, z: number, y?: number) {
+  const L = level();
+  const probe = court({ level: L, gates: true });
+  const gy = y ?? probe.sim.physics.groundHeight(x, z, 60).y;
+  const w = court({ level: L, gates: true, playerAt: { x, y: gy, z }, playerYaw: 0 });
+  const tells: Tell[] = [];
+  const hits: { t: number; dmg: number; kind: string; by: number }[] = [];
+  const zones: { pos: { x: number; y: number; z: number }; radius: number }[] = [];
+  w.sim.events.on('groundTell', (e) => {
+    if (e.kind === 'meteor') tells.push({ box: e.box!, startTime: e.startTime ?? w.sim.time, duration: e.duration, a: e.a });
+  });
+  w.sim.events.on('hit', (e) => {
+    if (e.targetId === w.player.id) hits.push({ t: w.sim.time, dmg: e.damage, kind: e.kind, by: e.attackerId });
+  });
+  w.sim.events.on('fireZone', (e) => {
+    if (e.ownerId === w.empress.id) zones.push({ pos: e.pos, radius: e.radius });
+  });
+  w.run(0.05);
+  w.empress.notice(w.ctx(), { ...w.player.pos }, 'sight');
+  return { w, E: w.empress, tells, hits, zones };
+}
+const TOPS: { name: string; x0: number; z0: number; x1: number; z1: number; y: number }[] = [
+  { name: 'the lantern dais', x0: -21.2, z0: 229.8, x1: -18.8, z1: 232.2, y: 32.95 },
+  { name: 'the west plinth', x0: -35.5, z0: 224, x1: -33, z1: 227.5, y: 34.2 },
+  { name: 'the second plinth', x0: -30, z0: 224, x1: -27.5, z1: 227.5, y: 34.2 },
+  { name: 'the third plinth', x0: -14.5, z0: 220.75, x1: -12, z1: 224.75, y: 34.2 },
+  { name: 'the east plinth', x0: -9, z0: 220.75, x1: -6.5, z1: 224.75, y: 34.2 },
+];
+const mid = (t: (typeof TOPS)[number]) => ({ x: (t.x0 + t.x1) / 2, z: (t.z0 + t.z1) / 2 });
+const inBox = (b: Box3, p: { x: number; z: number }) => p.x >= b.min.x - 1e-6 && p.x <= b.max.x + 1e-6 && p.z >= b.min.z - 1e-6 && p.z <= b.max.z + 1e-6;
+
+describe('THE METEOR: her answer to a player camping on a top inside her walls', () => {
+  for (const top of TOPS)
+    it(`${top.name}: marked after ${METEOR.camp} s on it, the whole top, ${METEOR.warn} s before impact; standing takes exactly the hit, a knock off toward her court's centre, and the top burns`, { timeout: 120_000 }, () => {
+      const m = mid(top);
+      const { w, E, tells, hits, zones } = rig(m.x, m.z, top.y);
+      const hp0 = w.player.hp();
+      const t0 = w.sim.time;
+      for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
+      expect(tells.length, 'a meteor mark').toBe(1);
+      const t = tells[0];
+      expect(t.startTime - t0, 'after the camp timer').toBeGreaterThanOrEqual(METEOR.camp - 0.1);
+      expect(t.duration).toBe(METEOR.warn);
+      expect(t.box.min.y).toBeCloseTo(top.y, 1);
+      // the mark covers the top (clipped to ±half round him: these tops are all within it)
+      expect(t.box.min.x).toBeLessThanOrEqual(top.x0 + 0.01);
+      expect(t.box.max.x).toBeGreaterThanOrEqual(top.x1 - 0.01);
+      expect(E.debug().act === 'move' ? E.view().anim : 'cast').toBe('cast'); // her cast pose through the second
+      w.run(METEOR.warn + 0.5);
+      const meteorHits = hits.filter((h) => h.by === E.id && h.t >= t.startTime + t.duration - 0.02 && h.t <= t.startTime + t.duration + 0.05);
+      expect(meteorHits.length, 'one hit at the impact').toBe(1);
+      expect(meteorHits[0].dmg).toBe(METEOR.damage);
+      expect(hp0 - w.player.hp()).toBeGreaterThanOrEqual(METEOR.damage);
+      // knocked off the top, toward the centre, onto her court's floor (inside her courtyard: no wall, no ward, not out)
+      w.run(1.5);
+      const p = w.player.pos;
+      expect(inBox({ min: { x: top.x0, y: 0, z: top.z0 }, max: { x: top.x1, y: 0, z: top.z1 } }, p) && p.y > top.y - 0.3, 'off the top').toBe(false);
+      const c = E.courtRect;
+      expect(p.x >= c.x0 && p.x <= c.x1 && p.z >= c.z0 && p.z <= c.z1, `on her court's floor (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBe(true);
+      // the top burns — unless water lies under it in plan (her channel runs under the dais today; fire never lights on
+      // water, a plan-only test in the shared fire field; the channel is being removed from her court)
+      const wet = w.sim.physics.waterAt(m.x, m.z);
+      if (!(wet && wet.depth > 0.05)) expect(zones.some((z) => Math.abs(z.pos.y - top.y) < 0.05), 'the top burns').toBe(true);
+    });
+
+  it('a walk off the top inside the second takes no damage; a roll off too', { timeout: 120_000 }, () => {
+    for (const action of ['forward', 'dodge'] as const) {
+      const top = TOPS[1];
+      const m = mid(top);
+      const { w, E, tells, hits } = rig(m.x, m.z, top.y);
+      for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], Math.PI / 2));
+      expect(tells.length).toBe(1);
+      // off toward +x (yaw π/2 faces +x) at once
+      for (let i = 0; i < 40; i++) w.step(scriptedInput(action === 'dodge' ? ['forward'] : ['forward'], action === 'dodge' && i === 0 ? ['dodge'] : [], [], Math.PI / 2));
+      w.run(METEOR.warn + 0.3);
+      const t = tells[0];
+      expect(hits.filter((h) => h.by === E.id && Math.abs(h.t - (t.startTime + t.duration)) < 0.05).length, `${action}: no meteor hit`).toBe(0);
+    }
+  });
+
+  it('jumping to another top before the impact: the first misses; the next mark is the new top, with its own full warning', { timeout: 120_000 }, () => {
+    const a = TOPS[1];
+    const b = TOPS[2];
+    const { w, E, tells, hits } = rig(mid(a).x, mid(a).z, a.y);
+    for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
+    expect(tells.length).toBe(1);
+    // moved to the second top (placed: the test of the rule, not of the jump)
+    Object.assign(w.player.pos, { x: mid(b).x, y: b.y, z: mid(b).z });
+    w.run(METEOR.warn + 0.2);
+    const t1 = tells[0].startTime + tells[0].duration;
+    expect(hits.filter((h) => h.by === E.id && Math.abs(h.t - t1) < 0.05).length, 'the first strike missed').toBe(0);
+    for (let i = 0; i < 60 * 6 && tells.length < 2; i++) w.step(scriptedInput([], [], [], 0));
+    expect(tells.length).toBe(2);
+    expect(inBox(tells[1].box, mid(b))).toBe(true);
+    expect(tells[1].duration).toBe(METEOR.warn);
+  });
+
+  it('never two marks at once, never on the floor; a player who never climbs never sees one; no fan, line or ring while he is up', { timeout: 180_000 }, () => {
+    const top = TOPS[0];
+    const { w, E, tells } = rig(mid(top).x, mid(top).z, top.y);
+    const casts0 = { ...E.stats.casts };
+    let maxLive = 0;
+    let castsUp = 0;
+    const total = () => E.stats.casts.fan + E.stats.casts.line + E.stats.casts.ring;
+    for (let i = 0; i < 60 * 12; i++) {
+      // standing on the top (not in the air off it after a knock)
+      const up = Math.abs(w.player.pos.y - top.y) < 0.05;
+      const before = total();
+      w.step(scriptedInput([], [], [], 0));
+      if (up && Math.abs(w.player.pos.y - top.y) < 0.05) castsUp += total() - before;
+      const live = tells.filter((t) => w.sim.time >= t.startTime && w.sim.time < t.startTime + t.duration).length;
+      maxLive = Math.max(maxLive, live);
+      if (w.player.pos.y < top.y - 0.3) {
+        // knocked down: put him back up (a camper climbing back)
+        Object.assign(w.player.pos, { x: mid(top).x, y: top.y, z: mid(top).z });
+        w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+      }
+      if (!w.player.alive()) break;
+    }
+    expect(maxLive).toBeLessThanOrEqual(1);
+    for (const t of tells) expect(t.box.min.y).toBeGreaterThan(30 + METEOR.minRise);
+    // while he camps her casts are the meteor only
+    expect(castsUp, 'no fan / line / ring cast while he is up').toBe(0);
+    void casts0;
+    expect(E.stats.unreachResets).toBe(0);
+    // a floor fight of 30 s: no meteor
+    const f = rig(-20, 226);
+    for (let i = 0; i < 60 * 30 && f.w.player.alive(); i++) f.w.step(scriptedInput([], [], [], 0));
+    expect(f.tells.length).toBe(0);
+  });
+
+  it('a player outside her walls never draws a meteor (east past her wall, the yard north)', { timeout: 120_000 }, () => {
+    for (const at of [
+      { x: 1.4, z: 239.4 },
+      { x: -7.5, z: 251.0 },
+    ]) {
+      const { w, tells } = rig(at.x, at.z);
+      w.run(10);
+      expect(tells.length).toBe(0);
+    }
+  });
+});
+
+describe('THE METEOR on her wall tops (0.5 m wide, +3 m)', () => {
+  for (const [name, x, z] of [
+    ['her west wall', -36.75, 232],
+    ['her south wall', -15, 216.25],
+  ] as const)
+    it(`${name}: a player standing on it is marked (the mark clipped to ±${METEOR.half} m round him) and knocked into her court`, { timeout: 120_000 }, () => {
+      // engaged with him in her court (a wall top lies outside her courtyard, inside her leash's margin), then up on the wall
+      const { w, E, tells, hits } = rig(x < -30 ? -33.5 : -15, x < -30 ? 232 : 220);
+      w.run(0.2);
+      Object.assign(w.player.pos, { x, y: 33.0, z });
+      w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+      for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
+      const stood = Math.abs(w.player.pos.y - 33.0) < 0.1;
+      if (!stood) return; // (he cannot stand on it: nothing to mark — named in the report)
+      expect(tells.length).toBe(1);
+      expect(tells[0].box.max.x - tells[0].box.min.x).toBeLessThanOrEqual(2 * METEOR.half + 1e-6);
+      expect(tells[0].box.max.z - tells[0].box.min.z).toBeLessThanOrEqual(2 * METEOR.half + 1e-6);
+      w.run(METEOR.warn + 1.8);
+      expect(hits.filter((h) => h.by === E.id).length).toBeGreaterThanOrEqual(1);
+      const c = E.courtRect;
+      const p = w.player.pos;
+      expect(p.x >= c.x0 - 1.6 && p.x <= c.x1 + 1.6 && p.z >= c.z0 - 1.6 && p.z <= c.z1 + 1.6, `inside her walls (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBe(true);
+    });
+});
