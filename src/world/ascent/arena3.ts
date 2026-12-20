@@ -26,7 +26,7 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   const R = (x0: number, z0: number, x1: number, z1: number) => rectXZ(X(x0), Z(z0), X(x1), Z(z1));
   const line: ArenaInfo['perimeter'] = [];
   const decks: number[] = [];
-  const low: { r: { x0: number; z0: number; x1: number; z1: number }; h: number }[] = []; // (the low walls: their tops are capped by wards on the journey)
+  const low: { r: { x0: number; z0: number; x1: number; z1: number }; h: number }[] = []; // (the low walls, for his ward's strips on the journey)
   const w = (r: { x0: number; z0: number; x1: number; z1: number }, h = 3) => (low.push({ r, h }), softWall(b, r, y, h, 'stone', 'temple-wall', g, line));
   // broken walls: the entrance at pad x +9 … +13 (south, the shrine stairs' mouth) in its GATEHOUSE (posts pad x +7 … +9
   // and +13 … +15: the walls stop at the posts' outer faces); gaps where they have fallen; the north is open to the great
@@ -131,26 +131,40 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   if (frame.layout !== ASCENT) {
     const xe = fort.bounds.max.x;
     fort.wards = fort.wards.map((w) => (w.min.x >= xe - 1e-6 ? box3(w.min.x, w.min.y, w.min.z, w.max.x, Math.max(w.max.y, y + 18), w.max.z) : w));
-    // NO WALL TOP TO STAND ON DURING HIS FIGHT (the lead: the enemies reviewer mantled onto the east wall's 3 m top with
-    // the gate shut, where he cannot answer): over each LOW WALL of his ring a ward box from the wall's inner face out to
-    // the ring's outer face, from the wall's TOP up to the ward's top — a mantle meets a sheer ward face. It rises with
-    // the others (the GateController: only while the player stands in his courtyard, which no wall top is, and never
-    // while any body is in a ward box: nobody is caught in it). The kick decks, plinth, pillar and pieces are untouched.
+    // NO NOOK AND NO WALL TOP DURING HIS FIGHT (the lead): his ring's wards stood on the low walls' OUTER faces, so the
+    // walls' 0.6 m tops were standable inside the ring (the movement coder: all seven) and every gap between wall pieces
+    // was a 0.6 m nook outside his courtyard, hidden by a wall's end, where a player who only runs and throws sat and he
+    // idled at his court's corner (the enemies coder's launch row). On each walled side ONE ward strip from the ring's
+    // outer face to the walls' INNER face line, the whole side long, from the slabs' bottom to the ward's top: each side
+    // is one sheer face in his fight — the wall tops and the gaps inside it — the south in two pieces either side of his
+    // gatehouse (its posts and door close the rest). They rise with the others (the GateController seals only while the
+    // player stands in his courtyard, which no strip touches, and never while any body is in a ward box: a player in a
+    // gap at engagement holds the seal until he steps out). His courtyard box (the leash, the portals) is untouched.
     const B = fort.bounds;
     const T = 0.4;
-    for (const { r, h } of low) {
-      const east = r.x1 >= B.max.x - 1e-6;
-      fort.wards.push(
-        box3(
-          r.x0 <= B.min.x + 1e-6 ? B.min.x - T : r.x0,
-          Math.round((y + h) * 1000) / 1000, // (exactly the wall's top: no gap to wedge in)
-          r.z0 <= B.min.z + 1e-6 ? B.min.z - T : r.z0,
-          east ? B.max.x + T : r.x1,
-          y + (east ? 18 : 14),
-          r.z1 >= B.max.z - 1e-6 ? B.max.z + T : r.z1,
-        ),
-      );
-    }
+    const D = 0.6; // (the low walls' thickness: their inner face line)
+    const y0 = Math.min(...fort.wards.map((q) => q.min.y));
+    const r3 = (v: number) => Math.round(v * 1000) / 1000;
+    // a strip (x0…x1, z0…z1) along `axis`, up to `topY`: over a low wall from exactly its top (no gap, nothing standing
+    // in the slab), in a gap from the slabs' bottom; `skip`: a stretch left out (the gatehouse)
+    const strip = (x0: number, z0: number, x1: number, z1: number, axis: 'x' | 'z', topY: number, skip?: [number, number]) => {
+      const ws = low
+        .filter(({ r }) => r.x0 < x1 && r.x1 > x0 && r.z0 < z1 && r.z1 > z0)
+        .map(({ r, h }) => ({ a: axis === 'x' ? r.x0 : r.z0, b: axis === 'x' ? r.x1 : r.z1, top: r3(y + h) }));
+      const lo = axis === 'x' ? x0 : z0;
+      const hi = axis === 'x' ? x1 : z1;
+      const cuts = [...new Set([lo, hi, ...ws.flatMap((q) => [q.a, q.b]), ...(skip ?? [])].filter((v) => v >= lo && v <= hi))].sort((u, v) => u - v);
+      for (let k = 0; k + 1 < cuts.length; k++) {
+        const u = cuts[k], v = cuts[k + 1], mid = (u + v) / 2;
+        if (v - u < 1e-6 || (skip && mid > skip[0] && mid < skip[1])) continue;
+        const cover = ws.filter((q) => q.a <= mid && q.b >= mid);
+        const bottom = cover.length ? Math.max(...cover.map((q) => q.top)) : y0;
+        fort.wards!.push(axis === 'x' ? box3(u, bottom, z0, v, topY, z1) : box3(x0, bottom, u, x1, topY, v));
+      }
+    };
+    strip(B.min.x - T, B.min.z - T, B.min.x + D, B.max.z + T, 'z', y + 14); // west
+    strip(B.max.x - D, B.min.z - T, B.max.x + T, B.max.z + T, 'z', y + 18); // east (to 70, as its slab)
+    strip(B.min.x - T, B.min.z - T, B.max.x + T, B.min.z + D, 'x', y + 14, [X(39) - GATEHOUSE_POST, X(43) + GATEHOUSE_POST]); // south, the gatehouse left out
   }
   return fort;
 }

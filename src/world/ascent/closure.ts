@@ -150,7 +150,10 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         if (!best || y > best.y) best = { x: sx, z: sz, y };
       }
       // (the body's box clears the slope by the step height: on a 49° face its uphill corner is ~0.3 m into the ground)
-      if (best && !inHazard(best.x, best.z, best.y) && phys.isFree(box3(best.x - 0.25, best.y + 0.4, best.z - 0.25, best.x + 0.25, best.y + 1.95, best.z + 0.25))) add({ x, z, y: best.y, solid: null });
+      // (the node stands where the body was found to fit: the cell's centre if it fits there too, else the sample — a cell
+      // half under a ward strip had its node at the centre, inside the strip)
+      const fits = (px: number, pz: number, py: number) => phys.isFree(box3(px - 0.25, py + 0.4, pz - 0.25, px + 0.25, py + 1.95, pz + 0.25));
+      if (best && !inHazard(best.x, best.z, best.y) && fits(best.x, best.z, best.y)) add(fits(x, z, best.y) ? { x, z, y: best.y, solid: null } : { x: best.x, z: best.z, y: best.y, solid: null });;
     }
   // every standable solid top: nodes over the cells it covers and at its centre
   for (const s of phys.querySolids(box3(dom.x0, -1e4, dom.z0, dom.x1, 1e4, dom.z1))) {
