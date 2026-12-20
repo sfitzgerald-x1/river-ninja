@@ -22,7 +22,12 @@ export const LEG2 = {
   groupBase: 200,
   hamlet: { yard: { x0: 8, z0: 88, x1: 48, z1: 116 }, y: 23.5 },
   /** The lead's approved spots (both within 2.5 m of the road's edge). */
-  shrines: { hamlet: { name: 'Hamlet shrine', x: 11.5, z: 80.5, toward: [18, 86] as XZ }, spur: { name: 'Spur shrine', x: -22, z: 189.5, toward: [-21, 199] as XZ } },
+  // (the Spur shrine — a NAMED MOVE with her front gate centred: (−22, 189.5) → (−24.5, 188.5), facing the way on up the
+  // axis. The river torii now stands on the gate's axis at (−20, 192), its west post 2.25 m from the old spot, under the
+  // resume rule's 3 m of open ground. The nearest spot passing every resume rule, ≤ 2.5 m off the road's edge and within the
+  // shrine's 4 m reach of the road's centre (so a walker arms it), seen from the spur stair's top and ≥ 25 m from her gate;
+  // the approach's west side is 21–24 m from the gate)
+  shrines: { hamlet: { name: 'Hamlet shrine', x: 11.5, z: 80.5, toward: [18, 86] as XZ }, spur: { name: 'Spur shrine', x: -24.5, z: 188.5, toward: [-20, 199] as XZ } },
   /** The spur as one axis-aligned leg (the terrain coder's next leg 2 commit) — used until the layout's spur is one. */
   spur: { x: -30.5, z0: 175, z1: 184, y0: 24.4, y1: 29.5, width: 3.6 },
   ford: { from: [-18, 31] as XZ, to: [-10, 50] as XZ, upstream: 3 },
