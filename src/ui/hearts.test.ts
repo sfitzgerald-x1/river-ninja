@@ -23,12 +23,14 @@ function paper() {
   }) as unknown as CanvasRenderingContext2D;
   return { c, texts, sockets };
 }
-const view = (hp: number, maxHp: number): HudView => ({ hp, maxHp, shuriken: 3, shurikenMax: 5, charge: 0, boss: null,
-  hidden: false, prompt: null, paused: false, dead: false, lockOn: null } as HudView);
+/** `unique`: the game's unique kill count this frame (`HudView.run.uniqueKills`). */
+const view = (hp: number, maxHp: number, unique?: number): HudView => ({ hp, maxHp, shuriken: 3, shurikenMax: 5, charge: 0,
+  boss: null, hidden: false, prompt: null, paused: false, dead: false, lockOn: null,
+  ...(unique === undefined ? {} : { run: { state: 'running', time: 60, kills: unique, uniqueKills: unique, bosses: 0 } }) } as HudView);
 function rig() {
   const hud = new InkHud('test.hearts'), bus = new EventBus<GameEvents>(); hud.attach(bus);
-  const frame = (hp: number, maxHp: number, dt = 0.1) => {
-    const p = paper(); hud.update(dt, view(hp, maxHp)); hud.draw(p.c, 1280, 720, 0, () => ({ visible: false, x: 0, y: 0 }));
+  const frame = (hp: number, maxHp: number, dt = 0.1, unique?: number) => {
+    const p = paper(); hud.update(dt, view(hp, maxHp, unique)); hud.draw(p.c, 1280, 720, 0, () => ({ visible: false, x: 0, y: 0 }));
     return p;
   };
   return { hud, bus, frame };
@@ -63,29 +65,46 @@ describe('kill-earned heart pips', () => {
     expect(frame(5, 5).texts).not.toContain(HEART_LINE);
   });
 
-  it('shows the kills toward the next pip, each foe once, and hides it once all seven are earned', () => {
+  it('shows the game\'s own unique count toward the next pip, and hides it once all seven are earned', () => {
     const { bus, frame } = rig();
     bus.emit('maxHealthUp', up(4, 7, 10, false));
-    expect(progressLabel(frame(4, 4).texts)).toBe('7 / 10');
-    bus.emit('playerKill', { targetId: 31, weight: 1, tier: 0, streak: 1, how: 'hit' });
-    bus.emit('playerKill', { targetId: 31, weight: 1, tier: 0, streak: 1, how: 'hit' }); // the same foe: once
-    bus.emit('playerKill', { targetId: 32, weight: 1, tier: 0, streak: 2, how: 'fire' });
-    expect(progressLabel(frame(4, 4).texts)).toBe('9 / 10');
-    bus.emit('maxHealthUp', up(5, 10, 25, true));
-    expect(progressLabel(frame(5, 5).texts)).toBe('10 / 25');
+    expect(progressLabel(frame(4, 4, 0.1, 7).texts)).toBe('7 / 10');
+    expect(progressLabel(frame(4, 4, 0.1, 9).texts)).toBe('9 / 10');
     bus.emit('maxHealthUp', up(7, 60, null, true));
-    expect(progressLabel(frame(7, 7).texts)).toBeUndefined();
+    expect(progressLabel(frame(7, 7, 0.1, 60).texts)).toBeUndefined();
   });
 
-  it('leaves runtime actors (reinforcements, wisps: ids from 10 000) out of the count, as the game does', () => {
+  it('a threshold kill counts once: its maxHealthUp and its playerKill show 10, not 11', () => {
     const { bus, frame } = rig();
-    bus.emit('maxHealthUp', up(4, 7, 10, false));
-    bus.emit('playerKill', { targetId: 10_000, weight: 1, tier: 0, streak: 1, how: 'hit' });
-    bus.emit('playerKill', { targetId: 10_417, weight: 1, tier: 0, streak: 2, how: 'thrown' });
-    expect(progressLabel(frame(4, 4).texts)).toBe('7 / 10');
-    bus.emit('playerKill', { targetId: 9_999, weight: 1, tier: 0, streak: 3, how: 'hit' });
-    expect(progressLabel(frame(4, 4).texts)).toBe('8 / 10');
+    bus.emit('maxHealthUp', up(4, 9, 10, false));
+    expect(progressLabel(frame(4, 4, 0.1, 9).texts)).toBe('9 / 10');
+    // The game's hit listener counts the kill and sends the pip; combat's playerKill for the same kill follows.
+    bus.emit('maxHealthUp', up(5, 10, 25, true));
+    bus.emit('playerKill', { targetId: 31, weight: 1, tier: 0, streak: 1, how: 'hit' });
+    expect(progressLabel(frame(5, 5, 0.1, 10).texts)).toBe('10 / 25');
   });
+
+  it('after a reload, re-killing an id the game already counted does not move the counter', () => {
+    const { bus, frame } = rig();
+    bus.emit('maxHealthUp', up(4, 9, 10, false)); // the restore's sync
+    bus.emit('playerKill', { targetId: 12, weight: 1, tier: 0, streak: 1, how: 'hit' }); // an escort counted before the reload
+    expect(progressLabel(frame(4, 4, 0.1, 9).texts)).toBe('9 / 10');
+    // Without the view's count the HUD shows the last maxHealthUp's, never a count of its own.
+    bus.emit('playerKill', { targetId: 13, weight: 1, tier: 0, streak: 2, how: 'hit' });
+    expect(progressLabel(frame(4, 4).texts)).toBe('9 / 10');
+  });
+
+  it('a gain still showing ends on the respawn\'s sync (a pip earned in the death beat says nothing after)', () => {
+    const { hud, bus, frame } = rig();
+    bus.emit('maxHealthUp', up(4, 9, 10, false));
+    frame(4, 4, 0.1, 9);
+    bus.emit('maxHealthUp', up(5, 10, 25, true)); // an in-flight shuriken's kill as he dies
+    expect(frame(0, 5, 0.1, 10).texts).toContain(HEART_LINE);
+    bus.emit('maxHealthUp', up(5, 10, 25, false)); // the respawn
+    expect(frame(5, 5, 0.1, 10).texts).not.toContain(HEART_LINE);
+    expect((hud as unknown as { hearts: { blooming(): number } }).hearts.blooming()).toBe(-1);
+  });
+
   it('a new run starts the count over', () => {
     const { bus, frame } = rig();
     bus.emit('maxHealthUp', up(6, 30, 60, false));

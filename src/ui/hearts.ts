@@ -1,6 +1,6 @@
 // Kill-earned heart pips (the user: "you start with 4 heart pips. When you kill 10 enemies you get another, with a small
 // message which will encourage you to keep fighting … up to 3 additional (7 in total)"). The game counts the run's unique
-// kills and says so with `maxHealthUp` (gained: a new pip, filled; not gained: the current values after a (re)spawn,
+// kills (`HudView.run.uniqueKills`) and says so with `maxHealthUp` (gained: a new pip, filled; not gained: the current values after a (re)spawn,
 // resume or restore — no message). Here: the pip row's layout for 4–7 pips, the new pip's ink bloom, the short line by
 // the health bar, and a quiet "kills / next" brush stroke filling toward the next pip (hidden at the last).
 import type { EventBus } from '../core/events';
@@ -17,9 +17,6 @@ export const HEART_LINE = 'Your soul strengthens from the will of your fallen fo
 export const LINE_TIME = 2.5, BLOOM_TIME = 0.9;
 /** The unique-kill thresholds of the three extra pips (the user's rule; the game's `nextAt` is the authority). */
 export const KILL_PIPS = [10, 25, 60] as const;
-/** Runtime actors (the Bandit King's reinforcement waves, wisps) take ids from here up: the game's unique kill count
- *  leaves them out, so the progress does too. Mirrors `RUNTIME_ID_BASE` in src/game/run.ts (ui does not import game). */
-export const RUNTIME_ID_BASE = 10_000;
 /** A full row is at most this wide (px, before the HUD's scale): 4 and 5 pips keep their 24 px; 6 and 7 narrow, so the
  *  row stays "a small health bar". */
 export const PIP_ROW = 136;
@@ -31,9 +28,9 @@ export function pipLayout(maxHp: number) {
 }
 
 export class Hearts {
-  /** Unique kills as the game last said, and the kills toward the next pip since (ids seen killed: one each). */
+  /** The run's unique kills: the game's own count (`HudView.run.uniqueKills`, each frame), else its last `maxHealthUp`.
+   *  The HUD never counts kills itself (the game knows which ids it has already counted). */
   private kills = 0;
-  private since = new Set<number>();
   /** The next pip's kill count (null: all earned) and the last one's (the stroke fills between them). */
   private nextAt: number | null = KILL_PIPS[0];
   private prevAt = 0;
@@ -48,26 +45,31 @@ export class Hearts {
   private labelKey = -1;
 
   clear() {
-    this.kills = 0; this.since.clear(); this.nextAt = KILL_PIPS[0]; this.prevAt = 0; this.known = false;
+    this.kills = 0; this.nextAt = KILL_PIPS[0]; this.prevAt = 0; this.known = false;
     this.bloomSlot = -1; this.bloomAge = this.lineAge = 9;
   }
   attach(bus: EventBus<GameEvents>) {
     return [
       bus.on('maxHealthUp', e => this.up(e)),
-      bus.on('playerKill', e => { if (e.targetId < RUNTIME_ID_BASE) this.since.add(e.targetId); }),
       bus.on('runStart', () => this.clear()),
     ];
   }
   up(e: GameEvents['maxHealthUp']) {
-    this.kills = Math.max(0, e.kills); this.since.clear(); this.nextAt = e.nextAt; this.known = true;
+    this.kills = Math.max(0, e.kills); this.nextAt = e.nextAt; this.known = true;
     const i = e.nextAt === null ? -1 : KILL_PIPS.indexOf(e.nextAt as (typeof KILL_PIPS)[number]);
     this.prevAt = i > 0 ? KILL_PIPS[i - 1] : i === 0 ? 0 : Math.min(this.kills, e.nextAt ?? this.kills);
     if (e.gained) { this.bloomSlot = pipLayout(e.maxHp).slots - 1; this.bloomAge = 0; this.lineAge = 0; }
+    // A sync (spawn, respawn, restore) ends any gain still showing: a pip earned in the death beat says nothing after.
+    else { this.bloomSlot = -1; this.bloomAge = this.lineAge = 9; }
   }
-  update(dt: number) { this.bloomAge += dt; this.lineAge += dt; }
+  /** `uniqueKills`: the game's unique count this frame (`HudView.run.uniqueKills`), when it gives one. */
+  update(dt: number, uniqueKills?: number) {
+    this.bloomAge += dt; this.lineAge += dt;
+    if (uniqueKills !== undefined) this.kills = Math.max(0, uniqueKills);
+  }
 
-  /** The run's unique kills now (the game's count, plus those seen since). */
-  count() { return this.kills + this.since.size; }
+  /** The run's unique kills now, as the game counts them. */
+  count() { return this.kills; }
   /** Toward the next pip, 0..1; null when all are earned or the game hasn't said yet. */
   progress() {
     if (!this.known || this.nextAt === null) return null;
