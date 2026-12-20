@@ -54,18 +54,22 @@ function rel(v: unknown, o: Vec3, key = ''): unknown {
   return v;
 }
 const pair = (p: [number, number] | null, o: Vec3) => (p ? [Math.round((p[0] - o.x) * 1e6) / 1e6 + 0, Math.round((p[1] - o.z) * 1e6) / 1e6 + 0] : null);
+/** Her SOUTH WALL LINE (the south walls, their end posts, the gatehouse's posts and lintel: everything standing within her
+ *  south wall's band): on the journey it is CENTRED on her façade (the user; the gate pad u 15 … 19, today's 5 … 9), so it is
+ *  pinned by its own check below and left out of the pin. */
+const southLine = (s: { box: { min: Vec3; max: Vec3 } }, o: Vec3) => s.box.min.z >= o.z - 0.5 && s.box.max.z <= o.z + 0.6;
 function fight(layout: AscentLayout) {
   const { b, fort, info, o } = buildOn(layout);
   return {
     // (her palace's exterior pieces — tag palace-* — stand on the journey only; the fight is everything else)
-    solids: b.solids.filter((s) => !(s.tag ?? '').startsWith('palace-')).map((s) => rel(s, o)),
+    solids: b.solids.filter((s) => !(s.tag ?? '').startsWith('palace-') && !southLine(s, o)).map((s) => rel(s, o)),
     decor: b.decor.map((d) => rel(d, o)),
     spawns: b.enemies.map((e) => rel({ ...e, groupId: e.groupId }, o)),
-    fort: rel({ ...fort, wards: undefined }, o), // (her wards: proven on each layout below — they split round the journey's strip wall)
+    fort: rel({ ...fort, wards: undefined, gate: undefined, entrances: undefined, leaves: undefined, gateLeaves: undefined }, o), // (her wards: proven on each layout below — they split round the journey's strip wall; her gate, its leaves and entrances: the south line's check)
     zones: b.zones.map((z) => rel(z, o)),
-    info: rel({ ...info, seal: null, entry: null, exit: null }, o),
+    info: rel({ ...info, seal: null, entry: null, exit: null, perimeter: info.perimeter.filter((r) => !(r.z0 >= o.z - 0.5 && r.z1 <= o.z + 0.6)) }, o), // (the south wall's runs: the south line's check)
     deckTops: info.decks.map((id) => rel(b.solids.find((x) => x.id === id)!.box, o)),
-    entry: pair(info.entry, o),
+    entry: null,
     exit: pair(info.exit, o),
   };
 }
@@ -92,6 +96,19 @@ describe("ARENA 2 — the Empress's court, relative to her pad", () => {
     console.log(`[A2 pin] journey frame (dx ${jf.dx}, dy ${jf.dy}, dz ${jf.dz}); ${today.solids.length} solids, ${today.decor.length} decor, ${today.spawns.length} spawns`);
     expect(jf.dz).not.toBe(0); // (the journey really moves her court)
     for (const k of Object.keys(today) as (keyof typeof today)[]) expect(journey[k], k).toEqual(today[k]);
+  });
+  it("HER SOUTH WALL LINE: today's gate at pad u 5 … 9; the journey's CENTRED at u 15 … 19 (x −22 … −18, the façade's centre) — the walls stop at the gatehouse posts' outer faces, the old opening is wall, her entry on the gate's axis", () => {
+    for (const [L, gu] of [[ASCENT, A2.gate], [ascentJourneyDraft(), A2.gateJourney]] as const) {
+      const { b, fort, info, o } = buildOn(L);
+      const g = fort.gate!;
+      expect([g.min.x - o.x, g.max.x - o.x]).toEqual([gu.u0, gu.u1]);
+      expect(info.entry).toEqual([o.x + (gu.u0 + gu.u1) / 2, o.z]);
+      const walls = b.solids.filter((s) => s.tag === 'temple-wall' && southLine(s, o)).map((s) => [s.box.min.x - o.x, s.box.max.x - o.x]).sort((p, q) => p[0] - q[0]);
+      expect(walls).toEqual([[0, gu.u0 - 2], [gu.u1 + 2, 34]]);
+      const posts = b.solids.filter((s) => s.tag === 'gatehouse' && southLine(s, o)).map((s) => [s.box.min.x - o.x, s.box.max.x - o.x]).sort((p, q) => p[0] - q[0]);
+      expect(posts).toEqual([[gu.u0 - 2, gu.u0], [gu.u1, gu.u1 + 2]]);
+      expect(((fort as { gateLeaves?: { hinge: Vec3 }[] }).gateLeaves ?? []).map((l) => l.hinge.x - o.x)).toEqual([gu.u0, gu.u1]); // (the door's two leaves hinge on its posts)
+    }
   });
   it('the central lantern dais is GONE on both layouts (the user\'s instruction): no solid over the old channel\'s middle, none of her decks there', () => {
     for (const L of [ASCENT, ascentJourneyDraft()]) {
@@ -402,7 +419,7 @@ describe('ARENA 2 — the palace', () => {
     const from = { x: -21, z: 209.5 };
     const p = createPlayer({ spawn: { x: from.x, y: sim.physics.groundHeight(from.x, from.z, 60).y, z: from.z }, yaw: 0 });
     sim.add(p);
-    const yaw = Math.atan2(-30 - from.x, 215.2 - from.z);
+    const yaw = Math.atan2(-20 - from.x, 215.2 - from.z); // (her CENTRED gate: x −20 on the journey)
     let maxZ = -Infinity;
     for (let k = 0; k < 240 && p.pos.z < 215; k++) {
       sim.step(inp({ down: ['forward'], yaw }), FIXED_DT);

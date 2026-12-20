@@ -36,6 +36,10 @@ export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2', 'A3', 'A4'];
  * arena not built that the road reaches stands CLOSED (the Empress's court, while she is not built); nothing spawns past
  * the first arena not built.
  */
+/** Her CENTRED gate's x on the journey (the Empress front): `A2-floor` — her court's floor path, drawn from LEG2_ROAD —
+ *  starts at it (a late override: the layout's own point, which the early passes read, is kept). */
+const A2_GATE_X = (lv: Level): number | undefined => { const g = lv.forts.find((f) => f.id === 2)?.gate; return g ? (g.min.x + g.max.x) / 2 : undefined; };
+
 export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): Level {
   const arenas = [...new Set(['A1', ...(o.arenas ?? JOURNEY_ARENAS)])];
   const layout = ascentJourneyDraft();
@@ -80,7 +84,7 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
       applyLeg(lv, leg4, idsAbove(lv, 260, 2200));
       lv.paths = [
         ...(lv.paths ?? []),
-        ...LEG2_ROAD.filter((p) => !p.stairs || p.id !== 'spur').map((p) => ({ id: p.id, leg: 2 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
+        ...LEG2_ROAD.filter((p) => (!p.stairs || p.id !== 'spur') && !lv.paths?.some((q) => q.id === p.id && q.surface === 'earth')).map((p) => ({ id: p.id, leg: 2 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z], k) => ({ x: p.id === 'A2-floor' && k === 0 ? A2_GATE_X(lv) ?? x : x, y, z })) })),
         // (a route path a leg already draws ITSELF AS EARTH is not drawn twice — the journey coder's gate-path pick: leg 3
         // draws its own 'thousand-gates' earth bed, centred on the back gate; the layout's route and its grade are unchanged.
         // Same id AND surface: leg 3's 'stream-bridge' is the bridge's boards, and the route's earth approaches stay)

@@ -18,7 +18,7 @@ import { loneTallRocks, roundRocks, runLateTerrain } from '../landforms';
 import { rectXZ } from '../terrain';
 import { Heightfield } from '../../core/terrain';
 import { vinedBlock } from '../structures';
-import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, FORT_SHRINE_SPOTS, keepArenas, OPEN_FORTS, setClass } from './arenas';
+import { A2, arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, FORT_SHRINE_SPOTS, keepArenas, OPEN_FORTS, setClass } from './arenas';
 import { LATE_SOLIDS } from './arenaKit';
 import { platform, RONIN_COLUMNS, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
@@ -549,8 +549,21 @@ export function pathSurface(p: AscentPath): PathSurface {
 }
 const EARTH_PATHS = new Set(['grove', 'toll-road', 'A1-floor', 'fort-shrine', 'A1-court']);
 /** `Level.paths`: the layout's paths in walking order (all of them are the critical path). */
+/**
+ * A LATE PATH OVERRIDE, for what DRAWS or WALKS a path only (the level's paths, the debug starts) — never the early passes
+ * (grading, the path-distance field, the scatter), which read the layout's own points (the terrain coder's late-edits
+ * rule). On the journey her court's floor path `A2-floor` starts at her CENTRED gate (the Empress front: x −20) instead of
+ * the layout's old door (x −30); her floor is flat, so no ground follows it.
+ */
+function latePoints(p: AscentPath): AscentPath['points'] {
+  if (LY === ASCENT || p.id !== 'A2-floor') return p.points;
+  const st = LY.stops.find((q) => q.id === 'A2');
+  if (!st?.pad) return p.points;
+  const gx = st.pad.x0 + (A2.gateJourney.u0 + A2.gateJourney.u1) / 2;
+  return p.points.map((q, k) => (k === 0 ? ([gx, q[1], q[2]] as typeof q) : q));
+}
 function levelPaths(): LevelPath[] {
-  return OWN.paths.map((p) => ({ id: p.id, points: p.points.map(([x, y, z]) => ({ x, y, z })), width: p.width, surface: pathSurface(p), main: true }));
+  return OWN.paths.map((p) => ({ id: p.id, points: latePoints(p).map(([x, y, z]) => ({ x, y, z })), width: p.width, surface: pathSurface(p), main: true }));
 }
 /** THE ROAD'S EDGING (the user: "a clear and established path … lined with rocks to denote it"): stones on both edges
  *  of every earth road outside the arenas, every 1–2 m with irregular gaps (one in ten skipped; offset ± 0.25 m from the
@@ -1583,7 +1596,10 @@ export function groveThickets(b: LevelBuilder, g: BambooGrove): void {
 function arenaApproach(b: LevelBuilder, f: ArenaFrame, when: 'before' | 'after'): void {
   const { dx, dz } = f;
   const id = f.stop.id;
-  if (id === 'A2' && when === 'after') torii(b, -30 + dx, -16.5 + dz, 0, toriiScale(3)); // the court's south torii
+  // the court's south torii — ON THE JOURNEY on her centred gate's axis (x −20) and on the near bank's firm ground before
+  // the river (z 192: the bank's top, 29.5, runs to z 196 — at 199.5 its posts stood in the water; at 196 a post top was 0.6 m of
+  // lip slack under her gatehouse, at 192 it is 2.49 m) — World Art's front-pair mock
+  if (id === 'A2' && when === 'after') torii(b, (LY !== ASCENT ? -20 : -30) + dx, (LY !== ASCENT ? -24 : -16.5) + dz, 0, toriiScale(3));
   if (id === 'A3' && when === 'after') torii(b, 41 + dx, 110 + dz, 0, toriiScale(3), 'ronin'); // the sunken stair's torii
   // (A4's approach is today's layout's only: on the journey, leg 4's own approach is the journey coder's `journeyLeg4`)
   if (id === 'A4' && LY !== ASCENT) return;
@@ -2080,7 +2096,7 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
   };
   /** The point `s` metres along a path (negative: from its end), facing along it. */
   const along = (id: string, s: number): [number, number, number] => {
-    const pts = path(id).points;
+    const pts = latePoints(path(id));
     const seg: number[] = [];
     let total = 0;
     for (let k = 1; k < pts.length; k++) seg.push((total += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2])));
