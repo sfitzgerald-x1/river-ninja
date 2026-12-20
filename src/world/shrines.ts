@@ -191,6 +191,12 @@ export function detectionReach(e: EnemySpawn): number {
  *  the gatehouse stub's post, 20–25 m across the river, and no stand near the bridgehead escapes it). Not a general rule:
  *  an archer CAN draw before its boss engages (archer.ts); here it was measured — 0 arrows at the bridgehead and both
  *  entries before the King engages, and the reviewer's 25 s idle probe at the stand. Any other shrine: every archer counts. */
+/** NAMED MARKER SPOTS (tried first by `findShrineAt`): the Fort shrine stands on the toll road where it bends west toward the
+ *  King's fort, and its first default spot (+1.6 m east) put its stone lantern inside the road's worn 3.6 m (0.9 m off the
+ *  line) — the user: "move this lantern more to the side of the path". Its spot: the bend's OUTER (north-east) side,
+ *  ≈ 1.25 m beyond the worn edge (3.05 m off the line on both layouts), ≥ 0.7 m clear of the edge rocks on seeds 1–3, 2.9 m
+ *  from the shrine; the paving and its edge rocks unchanged. */
+export const SHRINE_MARKER_AT: Readonly<Record<string, { x: number; z: number }>> = { 'Fort shrine': { x: 36.9, z: -142.8 } };
 export const SHRINE_POST_ARCHER_EXEMPT: Readonly<Record<string, number>> = { 'Fort shrine': 1 };
 
 /** Why a shrine at (x, y, z) breaks the rules (null: it does not). `y` = the feet. `name`: the shrine's (for its named
@@ -399,7 +405,9 @@ export function findShrineAt(level: Level, phys: PhysicsWorld, ch: ChainPt[], na
     const s = chainArc(ch, q.x, q.z).s;
     const yaw = chainAt(ch, s + 1).yaw;
     let marker: { x: number; y: number; z: number; yaw: number } | null = null;
-    for (const [dx, dz] of [[1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6], [2.4, 0], [-2.4, 0]]) {
+    // (a NAMED marker spot first, where one is given — the user: the Fort shrine's lantern stood in the toll road's bend)
+    const named = SHRINE_MARKER_AT[name];
+    for (const [dx, dz] of [...(named ? [[named.x - q.x, named.z - q.z]] : []), [1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6], [2.4, 0], [-2.4, 0]]) {
       const mx = q.x + dx, mz = q.z + dz, my = phys.terrainHeight(mx, mz);
       if (phys.waterAt(mx, mz) || Math.abs(my - g) > 1 || !phys.isFree(box3(mx - 0.4, my + 0.05, mz - 0.4, mx + 0.4, my + 2.2, mz + 0.4))) continue;
       marker = { x: mx, y: my, z: mz, yaw };

@@ -111,7 +111,7 @@ for (let run = 1; run <= runs; run++) {
     await new Promise((r) => setTimeout(r, 500));
   }
   if (!shot) await page.screenshot({ path: join(out, `overlay-${tag}.png`) });
-  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, notes: window.__perf.probe.events.filter((e) => e.kind === 'note').map((e) => `${e.t.toFixed(0)} ms #${e.frame}: ${e.detail}`), rekeys: window.__perf.rekeys, census: window.__perf.census, gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
+  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, notes: window.__perf.probe.events.filter((e) => e.kind === 'note').map((e) => `${e.t.toFixed(0)} ms #${e.frame}: ${e.detail}`), rekeys: window.__perf.rekeys, census: window.__perf.census, gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, warnings: window.__perf.warnings, programKeys: window.__perf.programKeys?.(), castersSinceSpawn: window.__perf.castersSinceSpawn, keysAtSpawn: window.__perf.keysAtSpawn, allPrograms: window.__perf.probe.events.filter((e) => e.kind === 'program').map((e) => ({ frame: e.frame, t: e.t, ms: e.ms, detail: e.detail, added: e.added, net: e.net, keys: e.keys, created: e.created })), csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
   if (trace) await browser.stopTracing();
   let heapTop = null;
   if (cdp && heapOn) {
@@ -141,7 +141,9 @@ for (let run = 1; run <= runs; run++) {
     process.exitCode = 1;
   }
   const r = res.report;
-  writeFileSync(join(out, `report-${tag}.json`), JSON.stringify({ url, gpu: res.gpu, load: res.load, warm: res.warm, rekeys: res.rekeys, census: res.census, level: res.level, unlimited, ...r }, null, 1));
+  writeFileSync(join(out, `report-${tag}.json`), JSON.stringify({ url, gpu: res.gpu, load: res.load, warm: res.warm, rekeys: res.rekeys, census: res.census, programKeys: res.programKeys, keysAtSpawn: res.keysAtSpawn,
+      // a SNAPSHOT diff (spawn vs the report): casters that appeared and went away in between are not in it
+      shadowCastersSpawnToEnd: { note: 'shadow casters present at the report but not at spawn (a spawn-to-end snapshot: transient casters are missed)', list: res.castersSinceSpawn ?? [] }, allPrograms: res.allPrograms, level: res.level, unlimited, ...r }, null, 1));
   writeFileSync(join(out, `frames-${tag}.csv`), res.csv);
   const f = r.frames;
   const st = r.steady;
@@ -160,11 +162,14 @@ for (let run = 1; run <= runs; run++) {
   for (const [k, v] of Object.entries(sy)) console.log(`${k.padEnd(10)} ${fmt(v.mean, 2).padStart(6)} ${fmt(v.p95, 2).padStart(6)} ${fmt(v.p99, 2).padStart(6)} ${fmt(v.max, 1).padStart(6)}`);
   console.log(`renderer: draws mean ${fmt(r.renderer.callsMean, 0)} max ${r.renderer.callsMax}  tris mean ${fmt(r.renderer.trisMeanK, 0)}k max ${fmt(r.renderer.trisMaxK, 0)}k  programs ${r.renderer.programs}  textures ${r.renderer.textures}`);
   console.log(`heap: ${fmt(r.heap.startMB)} → ${fmt(r.heap.endMB)} MB, alloc ≈ ${fmt(r.heap.allocMBps, 2)} MB/s, GC drops ${r.heap.gcDrops}`);
-  // three's program cache growth (each new program is a compile — a first sight or a new variant): frames that grew it
-  // and programs added. The render-call attribution events of the same growth are listed, not counted.
-  const growth = r.events.filter((e) => e.kind === 'program' && (e.added ?? 0) > 0);
-  const added = growth.reduce((n, e) => n + e.added, 0);
-  console.log(`program-cache growth during the run: +${added} programs in ${growth.length} frame(s)`);
+  // programs CREATED during the run (new by identity: each is a compile — a first sight or a new variant), and the net
+  // cache growth separately (an eviction in the same frame offsets a creation). The frame events count; the render-call
+  // attribution events of the same creations (which object drew each) are listed, not counted.
+  const growth = r.events.filter((e) => e.kind === 'program' && e.net !== undefined && (e.added ?? 0) > 0);
+  const added = r.programs?.created ?? growth.reduce((n, e) => n + e.added, 0);
+  // net: the cache's size at the window's end minus just before it (eviction-only frames included), from the report
+  const net = r.programs?.net;
+  console.log(`programs created during the run: +${added} in ${growth.length} frame(s) (net program-cache change ${net === null || net === undefined ? 'unknown' : `${net >= 0 ? '+' : ''}${net}`})`);
   for (const e of r.events.filter((e) => e.kind === 'program').slice(0, 12)) console.log(`  #${e.frame} ${fmt(e.ms ?? 0)} ms frame: ${e.detail.slice(0, 220)}`);
   if (r.fight) console.log(`fight: ${JSON.stringify(r.fight)}`);
   if (r.until) console.log(`until "${r.until.query}": ${r.until.reached ? `REACHED the entry of ${r.until.section} (${fmt(r.until.entryAt, 0)} m) at frame #${r.until.frame}` : `NOT REACHED (${r.until.section}, entry ${fmt(r.until.entryAt, 0)} m)`}`);
@@ -176,6 +181,9 @@ for (let run = 1; run <= runs; run++) {
   const bySrc = new Map();
   for (const l of lf) for (const s of l.scripts) bySrc.set(`${s.src} ${s.fn} (${s.invoker})`, (bySrc.get(`${s.src} ${s.fn} (${s.invoker})`) ?? 0) + s.ms);
   for (const [k, v] of [...bySrc].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`  ${fmt(v, 0)} ms  ${k}`);
+  if (res.castersSinceSpawn?.length) console.log(`shadow casters at the end but not at spawn (snapshot; transient ones missed): ${res.castersSinceSpawn.length} — ${res.castersSinceSpawn.slice(0, 12).map((c) => `${c.name} <${c.parent}> ${c.variant}`).join(' · ')}${res.castersSinceSpawn.length > 12 ? ` … (all ${res.castersSinceSpawn.length} in report-*.json: shadowCastersSpawnToEnd)` : ''}`);
+  if (res.warnings?.length) for (const w of res.warnings) console.log(`warning: ${w}`);
+  if (lv.far) console.log(`far ground ${lv.far.variant}: ${lv.far.fields} fields, ${lv.far.verts} vertices, ${lv.far.tris} triangles, ${(lv.far.bytes / 2 ** 20).toFixed(2)} MiB of buffers, world.init ${lv.far.buildMs.toFixed(0)} ms (${lv.far.material})`);
   if (res.census) {
     const c = res.census;
     console.log(`census at the frame with the most draw calls (${c.calls} calls in all passes; ${c.at}, camera yaw ${fmt(c.yaw, 2)}): main pass ${c.draws} draws, ${fmt(c.tris / 1e6, 2)} M triangles`);
