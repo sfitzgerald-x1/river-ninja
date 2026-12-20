@@ -34,6 +34,9 @@ export type SolidSpec = Omit<Solid, 'id' | 'leg'> & { key?: string };
 export interface SquadSpec {
   key: string;
   members: Omit<EnemySpawn, 'id' | 'groupId' | 'leg'>[];
+  /** A rule this squad is EXCUSED from, by name, with the ruling's reason (never a global switch): `ford` — its trigger's
+   *  edge may come within `ambushWater` of water. */
+  waive?: { ford?: string };
 }
 
 /** A building the validator checks for completeness (body, courses, porch or marker share one group). */

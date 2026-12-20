@@ -18,11 +18,16 @@ export const LEG1_AMBUSH = {
     [52, -378],
     [54, -376],
   ] as [number, number][],
-  /** (moved from the ruled (59.0, −376.4) r 8, which put both hides INSIDE the radius and its edge 1 m from the stream at
-   *  x ≈ 66: the journey's ambush rules — hides ≥ 6 m beyond the trigger's edge and ahead of it on the road, the trigger's
-   *  edge ≥ 6 m from water — so 15 m back down the road, on its west edge: the player on the road (x ≈ 59.9) passes 3.4 m
-   *  inside it) */
-  trigger: { x: 56.5, z: -391, radius: 5 },
+  /** THE TRIGGER (the lead's ruling (A), after the enemies coder's check of e9310b9 found the first move — (56.5, −391)
+   *  r 5 — only 10.5 m from the SCOUT's post (60.5, −401), so a fight with him sprang the pair on top of it): r 3 on the
+   *  road's line at road s ≈ 48: its centre 15.2 m from the scout (edge 12.2), the hides 7.9 / 8.3 m beyond its edge and
+   *  ahead of it on the road, a walker anywhere across the 3.6 m road inside it (both edges with 1.2 m to spare). */
+  trigger: { x: 59.5, z: -385.8, radius: 3 },
+  /** THE ONE RULE THIS GROUP SKIPS, by name (the lead's ruling): no trigger catching the road's east edge keeps 6 m from
+   *  the stream here (its edge at x 66.5, 5.2 m beyond the road's east edge; a brute-force search over every centre and
+   *  radius 2.5–7 m found none) */
+  waiveFord:
+    "the ford rule exists so nobody fights in a ford; here the stream is down the 40–55° bank east of the road and the group's fight square (54, −384) is on the dry patch west of the road, ≥ 12 m from the water",
   /** its fight ground: 12 × 12 m on the cane patch's level ground between the trigger and the hides (5–9°, dry) — the bank
    *  east of the road is 40–55° and the stream */
   fight: [54, -384] as [number, number],
@@ -36,6 +41,7 @@ export function journeyLeg1Ambush(ctx: JourneyCtx): LegStructures {
   P.out.squads.push({
     key: A.key,
     members: A.hides.map(([x, z]) => ({ kind: 'ninja' as const, class: 'blade' as const, pos: { x, y: th(x, z), z }, yaw: Math.atan2(at.x - x, at.z - z), ambush: { at, radius: A.trigger.radius } })),
+    waive: { ford: A.waiveFord },
   });
   P.out.checks.fights.push({ key: A.key, x: A.fight[0], z: A.fight[1], ambush: true });
   // (the validator's walked line: the leg-1 road through the patch, from the layout)
