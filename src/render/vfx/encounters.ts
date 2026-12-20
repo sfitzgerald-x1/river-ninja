@@ -173,15 +173,20 @@ export class Encounters {
     this.decals.add(this.m, friendly ? steel : cinnabar, 0.62, Stamp.Spill);
     this.m.makeBasis(b, a, n).scale(this.scale.set(1.9 * r, 1.9 * r, 1)).setPosition(center);
     this.decals.add(this.m, smoke, 0.7, Stamp.Spill);
-    const count = Math.min(sparse ? 8 : 22, Math.ceil(8 * r + 6));
+    // A few flicks swirling with the patch's edge (not a fence of equal tongues): fewer, of varied heights, each
+    // leaning along the circle as the camera sees it.
+    const count = Math.min(sparse ? 6 : 12, Math.ceil(5 * r + 4));
+    const ar = a.dot(this.right), br = b.dot(this.right);
     for (let i = 0; i < count; i++) {
       const th = i * 2.39996 + 0.09 * Math.sin(i + t * 2);
       const phase = (0.88 * t + i * 0.607) % 1;
       const dist = r * (i % 3 ? 0.78 + 0.08 * Math.sin(i * 7) : 0.6 * (i % 7) / 7);
-      const h = (0.4 + (0.42 + 0.22 * Math.sin(i)) * Math.sin(Math.PI * phase)) * heat;
+      const tall = 0.55 + 0.45 * ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1;
+      const h = (0.34 + (0.5 + 0.22 * Math.sin(i)) * Math.sin(Math.PI * phase)) * heat * (0.6 + 0.7 * tall);
       const p = this.p.copy(center).addScaledVector(a, dist * Math.cos(th)).addScaledVector(b, dist * Math.sin(th));
       p.y += h * 0.41;
-      this.flame(p, friendly ? h * 0.74 : h, 0.34 * Math.sin(th + t * 3) - 0.16, friendly ? 0.71 : 0.98);
+      const lean = -0.95 * (-Math.sin(th) * ar + Math.cos(th) * br) + 0.12 * Math.sin(th + t * 3);
+      this.flame(p, friendly ? h * 0.74 : h, lean, friendly ? 0.71 : 0.98);
       p.y += 1.5 * phase; p.x += phase * phase * 0.55;
       if (sparse) continue;
       // Ash, not smoke puffs: dry flecks of ink drifting up and fading.

@@ -2,11 +2,14 @@ import * as T from 'three';
 import type { GameEvents, GroundSampler } from '../../core/contract';
 import { Batch, Stamp } from './ink';
 
-// Fire as pigment, not sprites (a playtester: "the fire ring sprites look fake / not matching the theme"): soot ink,
-// a vermilion wash, a muted cinnabar hot edge where the damage band is (no stock gold), and ink-edged tongues that
-// break into ash.
-const soot = new T.Color('#240f17'), red = new T.Color('#a8281a'), heat = new T.Color('#d4502e');
-const cinnabar = new T.Color('#d9472b'), ash = new T.Color('#2a1d1f'), z = new T.Vector3(0, 0, 1);
+// Fire as brushwork, not sprites (a playtester: "the fire ring sprites look fake / not matching the theme"): one loaded
+// brush dragged round the ring in a few long strokes — irregular lengths, tapered heads and tails, dry splits between
+// them, a vermilion wash bleeding into the floor — over a continuous ink base, with a thin lighter-cinnabar accent
+// exactly on the damage band, and a few flame flicks rising off the strokes (ink-edged, leaning along the ring).
+const soot = new T.Color('#240f17'), red = new T.Color('#a8281a'), heat = new T.Color('#e8693f');
+const cinnabar = new T.Color('#c83a22'), z = new T.Vector3(0, 0, 1);
+/** A fixed hash in [0, 1) (stroke lengths and flick heights; no allocation, no Rng). */
+const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const up = new T.Vector3(0, 1, 0);
 const maxEdges = 48, radialSteps = 4, quarterCap = 5;
 // A straight chord's midpoint sits inside its circle. Centre each brush on the actual damage radius.
@@ -29,6 +32,12 @@ export class FireTell {
   private duration = 0;
   private endTime?: number;
   private edges = 0;
+  // The brush strokes round the boundary, per edge: where in its stroke it lies (0 head … 1 tail), whether a stroke
+  // starts there (its wash bleeds into the floor) and which flick rises off it (0 none, 1 main, 2 small).
+  private strokeU = new Float32Array(maxEdges);
+  private strokeLen = new Uint8Array(maxEdges);
+  private strokeHead = new Uint8Array(maxEdges);
+  private flick = new Uint8Array(maxEdges);
   private points = vectors(maxEdges);
   private normals = vectors(maxEdges);
   private diameter = 0;
@@ -122,6 +131,7 @@ export class FireTell {
       }
       this.clip();
     }
+    this.strokes(a.x * 12.9898 + a.z * 78.233);
     this.owner = e.ownerId; this.remaining = this.duration = e.duration;
     this.endTime = e.startTime === undefined ? undefined : e.startTime + e.duration;
   }
@@ -225,40 +235,62 @@ export class FireTell {
       const lit = this.diameter ? 1 : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
       // The damage test is in XZ. Preserve that width on sloping ground.
       const band = this.diameter / Math.max(0.1, Math.hypot(this.across.x, this.across.z));
+      // The brush's pressure along its stroke: tapered head and tail, full in the middle; a dry split at the tail.
+      const u = this.strokeU[i], press = Math.sin(Math.PI * (0.06 + 0.88 * u)) ** 0.7;
+      const dry = u > 1 - 0.6 / this.strokeLen[i] ? 0.35 : 1;
+      // The ink base: continuous and full width, so where it burns always reads.
       this.edge(stamps, span, band ? band + 0.14 : 0.55 * pressure, soot);
       this.p.y += 0.009;
-      this.edge(stamps, span, band || 0.23 + 0.13 * lit, red);
+      // The vermilion wash: one loaded stroke, its width and load following the pressure.
+      // (A lane in its warning: a light wash; lit, the full load — its ignition reads at a glance.)
+      this.edge(stamps, span, (band || 0.23 + 0.13 * lit) * (0.55 + 0.45 * press), red, (0.5 + 0.5 * press) * dry * (band ? 1 : 0.45 + 0.55 * lit));
+      if (this.strokeHead[i] && (band || lit > 0.3)) {
+        // Where a stroke is laid down, its wash bleeds into the floor.
+        this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(len * 1.4, (band || 0.4) * 1.35, 1)).setPosition(this.p);
+        this.add(stamps, red, 0.42, Stamp.Spill, Math.hypot(len * 1.4, (band || 0.4) * 1.35) / 2);
+      }
       if (lit) {
+        // A thin lighter-cinnabar accent exactly on the damage band, continuous round the whole boundary.
         this.p.y += 0.009;
-        this.edge(stamps, span, (band ? band * (0.34 + 0.16 * flash) : (0.11 + 0.1 * flash) * lit), heat);
+        this.edge(stamps, span, band ? 0.16 + 0.22 * flash : (0.11 + 0.16 * flash) * lit, heat);
       }
-      // Brushed tongues: one per piece (one per edge when nothing is clipped), alternately a tall vermilion tongue
-      // edged in ink and a short dry ink tongue, all swept the same way along the boundary; every third breaks into
-      // an ash fleck drifting up. They stand on the exact live boundary and face the camera, just above the bands.
-      this.p.lerpVectors(a, b, (t0 + t1) / 2); this.p.y += lit ? 0.018 : 0.009;
-      const tall = i % 2 === 0;
-      const h = (0.16 + lit * (0.17 + 0.1 * Math.sin(13 * i - t * 19) + 0.23 * flash)) * (tall ? 1 : 0.62);
-      const roll = -0.55 * axis.dot(this.right);
-      this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, roll));
-      this.p.y += h * 0.36;
-      if (tall) {
-        // The ink edge first (a little wider and taller), the pigment over it.
-        this.m.compose(this.p, this.q, this.scale.set(0.38, h * 1.12, 1));
-        this.add(stamps, soot, 0.9, Stamp.Rise, Math.hypot(0.38, h * 1.12) / 2);
-        this.m.compose(this.p, this.q, this.scale.set(0.27, h, 1));
-        this.add(stamps, lit > 0.3 ? red : cinnabar, 0.86 + lit * 0.14, Stamp.Rise, Math.hypot(0.27, h) / 2);
-      } else {
-        this.m.compose(this.p, this.q, this.scale.set(0.2, h, 1));
-        this.add(stamps, soot, 0.82, Stamp.Rise, Math.hypot(0.2, h) / 2);
+      // Flame flicks rising off the strokes (one or two per stroke, not a fence): ink-edged, leaning along the ring,
+      // varied in height; a lane's only once it is lit (its warning is the bands alone).
+      const kind = this.flick[i];
+      if (kind && lit > 0.3) {
+        this.p.lerpVectors(a, b, (t0 + t1) / 2); this.p.y += 0.03;
+        const roll = -1.05 * axis.dot(this.right) + 0.12 * (hash(i) - 0.5);
+        this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, roll));
+        if (kind === 1) {
+          const h = (0.5 + 0.4 * hash(i + 7) + 0.1 * Math.sin(13 * i - t * 17)) * (0.75 + 0.25 * lit) * (1 + 0.3 * flash);
+          this.p.y += h * 0.42;
+          this.m.compose(this.p, this.q, this.scale.set(0.34, h * 1.1, 1));
+          this.add(stamps, soot, 0.9, Stamp.Rise, Math.hypot(0.34, h * 1.1) / 2);
+          this.m.compose(this.p, this.q, this.scale.set(0.24, h, 1));
+          this.add(stamps, cinnabar, 0.82, Stamp.Rise, Math.hypot(0.24, h) / 2);
+        } else {
+          const h = (0.26 + 0.18 * hash(i + 3)) * (0.75 + 0.25 * lit);
+          this.p.y += h * 0.42;
+          this.q.multiply(this.roll.setFromAxisAngle(z, 0.25));
+          this.m.compose(this.p, this.q, this.scale.set(0.14, h, 1));
+          this.add(stamps, soot, 0.8, Stamp.Rise, Math.hypot(0.14, h) / 2);
+        }
       }
-      if (lit && i % 3 === 0) {
-        // Ash: a dry fleck of ink lifting off the tongue and fading.
-        const phase = (t * 2.3 + i * 0.37) % 1;
-        this.p.y += h * (0.7 + 1.6 * phase); // straight up, over the exact boundary
-        this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, roll + 1.1 + i));
-        this.m.compose(this.p, this.q, this.scale.set(0.09, 0.035, 1));
-        this.add(stamps, ash, 0.85 * (1 - phase), Stamp.Brush, 0.05);
+    }
+  }
+
+  /** Lay the boundary's edges into a few long strokes of 3–7 edges each, from a fixed hash of the cast's place. */
+  private strokes(seed: number) {
+    for (let i = 0, k = 0; i < this.edges; k++) {
+      let len = 3 + Math.floor(hash(seed + k) * 5);
+      if (this.edges - (i + len) < 3) len = this.edges - i; // no stub at the end: the last stroke takes it
+      for (let e = 0; e < len; e++) {
+        this.strokeU[i + e] = (e + 0.5) / len; this.strokeLen[i + e] = len;
+        this.strokeHead[i + e] = e === 0 ? 1 : 0; this.flick[i + e] = 0;
       }
+      this.flick[i + Math.floor(len * 0.35)] = 1;
+      if (len >= 5) this.flick[i + Math.floor(len * 0.78)] = 2;
+      i += len;
     }
   }
 
@@ -274,9 +306,9 @@ export class FireTell {
     return 0.24;
   }
 
-  private edge(stamps: Batch, len: number, width: number, color: T.Color) {
+  private edge(stamps: Batch, len: number, width: number, color: T.Color, alpha = 1) {
     this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(len * 1.48, width, 1)).setPosition(this.p);
-    this.add(stamps, color, 1, Stamp.Brush, Math.hypot(len * 1.48, width) / 2);
+    this.add(stamps, color, alpha, Stamp.Brush, Math.hypot(len * 1.48, width) / 2);
   }
   /** Add a stamp with this piece's clip: a ring's wall wedge, or — on a flat-ended line — the end plane its painted
    *  extent (`reach` from its centre) could cross, so no pixel lies past either end. */
