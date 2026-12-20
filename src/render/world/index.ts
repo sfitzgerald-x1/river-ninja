@@ -9,6 +9,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { cemetery, cemeterySolids } from './cemetery';
+import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
 import { caneBarrier } from './forestLoop';
 import { naturalRock, outcrops, rockJoints } from './forms';
@@ -50,6 +51,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private village?: Village;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
+  private mistBed?: ReturnType<typeof shrineFog>;
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
   private formMaterial: T.ShaderMaterial | null = null;
@@ -210,6 +212,8 @@ export class InkWorldRenderer implements WorldRenderer {
       lamps.geometry.computeBoundingSphere();
       this.rubble.push(lamps);
       this.root.add(lamps);
+      this.mistBed=shrineFog(level,terrain,field,events);
+      if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {
       if(s.tag==='forest-palisade') {
@@ -428,6 +432,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.rites?.update(time, dt);
+    this.mistBed?.update(camera.position,time,dt);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
     this.updateFog?.(camera.position.y, camera.userData.overview);
@@ -466,6 +471,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.root.removeFromParent();
     this.rites?.dispose(); this.rites = undefined;
     this.rustle?.off(); this.rustle = undefined;
+    this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
     for(const pond of this.ponds) pond.dispose();
     this.ponds=[]; this.renderer=undefined;

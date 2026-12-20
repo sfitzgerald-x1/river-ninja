@@ -1,6 +1,9 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
 import { Heightfield } from '../../core/terrain';
+import { EventBus } from '../../core/events';
+import type { GameEvents } from '../../core/contract';
+import { shrineFog, shrineWeight } from './cemetery/fog';
 import { buildJourney } from '../../world/ascent/journey';
 import { cemetery, cemeteryPiece, cemeterySolids } from './cemetery';
 import { Brush } from './cemetery/brush';
@@ -13,6 +16,43 @@ describe('The Hollow Ronin — full-field memorials',()=>{
     const box={min:{x:20,y:52,z:500.25},max:{x:21.5,y:53.8,z:501.75}};
     expect(cemeterySolids([{id:1,tag:'trunk',material:'wood',box}])).toBeUndefined();
   });
+  it('fades in at the last stairs and out past the rear pass and above the valley',()=>{
+    const at=(z:number,x=41,y=55)=>shrineWeight({x,y,z});
+    expect([at(454),at(500,6),at(501),at(544),at(500,84),at(500,6,72)]).toEqual([0,1,1,0,0,0]);
+    expect(at(470)).toBeGreaterThan(at(461));
+    expect(at(470)).toBeLessThan(at(480));
+    expect(at(532)).toBeLessThan(at(524));
+  });
+  it('clears every court and gate texel before the first attack; keeps the graves misty',()=>{
+    const level=buildJourney(1), terrain=new Heightfield(level.terrain), field=new T.Texture();
+    const events=new EventBus<GameEvents>();
+    expect(shrineFog({...level,solids:[]},terrain,field)).toBeUndefined();
+    const fog=shrineFog(level,terrain,field,events)!;
+    const {mesh}=fog, {bed,peace}=mesh.material.uniforms;
+    expect(mesh.renderOrder).toBeLessThan(0); // before lamps, wards and every warning batch
+    expect(mesh.material).toMatchObject({transparent:true,depthWrite:false,depthTest:true});
+    expect(mesh.geometry.instanceCount*mesh.geometry.index!.count/3).toBeLessThan(28000);
+    const court=level.forts[2], eye={x:42,y:55,z:499};
+    const engaged={fortId:court.id,enemyId:court.bossSpawnId,name:court.name};
+    const data:Uint8Array=bed.value.image.data;
+    const index=(x:number,z:number)=>4*((x+40)/2+64*(z-450)/2);
+    // Include the linear filter's support outside the seal, and the stair landing.
+    for(let x=28;x<=64;x+=2) for(let z=488;z<=524;z+=2) expect(data[index(x,z)+1]).toBe(0);
+    for(let x=38;x<=44;x+=2) for(let z=478;z<490;z+=2) expect(data[index(x,z)+1]).toBe(0);
+    expect(data[index(10,500)+1]).toEqual(255);
+    expect(data[index(46,508)+2]).toEqual(255);
+    events.emit('bossEngaged',{...engaged,fortId:1});fog.update(eye,0,0);
+    expect(peace.value).toBe(1);
+    for(const end of ['bossDisengaged','bossDefeated'] as const) {
+      events.emit('bossEngaged',engaged);fog.update(eye,1,0);
+      expect(peace.value).toBe(0);
+      events.emit(end,engaged);fog.update(eye,2,.1);
+      expect(peace.value).toBeGreaterThan(0);expect(peace.value).toBeLessThan(1);
+    }
+    fog.off();events.emit('bossEngaged',engaged);fog.update({...eye,z:19},10,4);
+    expect(peace.value).toBe(1);expect(mesh.visible).toBe(false);
+    bed.value.dispose();mesh.geometry.dispose();mesh.material.dispose();field.dispose();
+  },30000);
   for(const seed of [1,2,3,42]) it(`seats every visible foot and top on Journey ${seed}`,()=>{
     const level=buildJourney(seed),field=new Heightfield(level.terrain);
     const pieces=cemeterySolids(level.solids)!;
