@@ -52,7 +52,15 @@ function violations(sim: Sim, player: StubPlayer, perceived: Vec3, p: Vec3): str
   const land = landingFor(ctx, p, perceived);
   for (let i = 1; i <= 30; i++) {
     const s = leapPoint(p, land, i / 30);
-    const b = bodyBox({ pos: { x: s.x, y: s.y + 0.05, z: s.z }, radius: R, height: H - 0.08 });
+    // (the slope-landing rule, re-implemented here: the body rides WALKABLE terrain under its footprint by up to the walk
+    //  slope's rise over its radius; solids, steeper terrain and higher rises are not ridden)
+    let top = -Infinity, walkable = true;
+    for (const [ox, oz] of [[R, R], [R, -R], [-R, R], [-R, -R]]) {
+      if (phys.terrain.normal(s.x + ox, s.z + oz).y < WALK_Y - 1e-9) walkable = false;
+      top = Math.max(top, phys.terrain.height(s.x + ox, s.z + oz));
+    }
+    const ride = walkable && top - s.y > 0 && top - s.y <= R * Math.tan(Math.acos(WALK_Y)) + 1e-9 ? top - s.y : 0;
+    const b = bodyBox({ pos: { x: s.x, y: s.y + ride + 0.05, z: s.z }, radius: R, height: H - 0.08 });
     if (!phys.isFree(b)) {
       out.push(`leap blocked at ${(i / 30).toFixed(2)}`);
       break;

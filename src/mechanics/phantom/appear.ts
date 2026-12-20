@@ -134,12 +134,43 @@ export function leapClear(ctx: SimContext, from: Vec3, to: Vec3, exclude: readon
   if (len / PHANTOM.leapTime > PHANTOM.leapSpeedMax + 1e-6) return false;
   const n = Math.max(2, Math.ceil(len / APPEAR.sweepStep));
   for (let i = 1; i <= n; i++) {
-    const s = leapPoint(from, to, i / n);
+    const s = rideTerrain(ctx, leapPoint(from, to, i / n));
     // every sample: body free of solids / terrain / other bodies, and the body never in a kill volume or deep water
     if (!bodyFree(ctx, s, exclude) || bodyInHazard(ctx, s)) return false;
   }
   return landingOk(ctx, to);
 }
+
+/** The most WALKABLE terrain may rise under a body's footprint corner above its feet (m): the walk slope's rise over the
+ *  body's radius (R · tan MAX_WALK_SLOPE_DEG ≈ 0.42 m). */
+export const TERRAIN_RIDE = R * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+
+/**
+ * A leap sample with its body test riding WALKABLE terrain: a body whose feet are on (or just over) a slope stands on it —
+ * the box's uphill corners are not "inside" the hill (the slope-landing fix: tested 3 cm over the ground, a landing on
+ * ground sloping more than ~4–5° put the corners in the terrain, so no phantom could arrive at, or strike, a player
+ * standing on a gentle slope). The box is lifted onto the highest terrain under its footprint when that rises at most
+ * TERRAIN_RIDE above the feet AND the terrain under every corner is walkable (within MAX_WALK_SLOPE_DEG); SOLIDS are never
+ * ridden (a kerb, a step, a wall still block), terrain rising more than that or steeper than the walk limit (a terrace's
+ * step, a bank: a leap skimming its edge) still blocks.
+ */
+function rideTerrain(ctx: SimContext, s: Vec3): Vec3 {
+  let top = -Infinity;
+  for (const [ox, oz] of RIDE_CORNERS) {
+    const x = s.x + ox * R, z = s.z + oz * R;
+    // only WALKABLE terrain is ridden: a corner over ground steeper than the walk limit (a terrace's step, a bank) is not
+    if (ctx.physics.terrain.normal(x, z).y < WALK_NORMAL_Y - 1e-9) return s;
+    top = Math.max(top, ctx.physics.terrainHeight(x, z));
+  }
+  const lift = top - s.y;
+  return lift > 0 && lift <= TERRAIN_RIDE + 1e-9 ? { x: s.x, y: top, z: s.z } : s;
+}
+const RIDE_CORNERS: readonly (readonly [number, number])[] = [
+  [1, 1],
+  [1, -1],
+  [-1, 1],
+  [-1, -1],
+];
 
 /** A leap landing: in bounds, not a hazard, standable under its centre (+ corners, slope), safe footing. */
 export function landingOk(ctx: SimContext, to: Vec3): boolean {
