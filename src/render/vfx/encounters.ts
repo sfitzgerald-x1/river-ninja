@@ -11,7 +11,7 @@ const scarlet = new T.Color('#d21e0a'), orange = new T.Color('#ff6721'), ember =
 // colour change), drawn as brushed tongues with an ink edge; ash in dry ink.
 const fireInk = new T.Color('#1d1214'), ash = new T.Color('#2a1d1f');
 /** Harmless residue: grey ink and ash, never orange (orange means it burns); a catching patch's deep red. */
-const cinder = new T.Color('#3a3739'), catchRed = new T.Color('#5a1410');
+const cinder = new T.Color('#232023'), catchRed = new T.Color('#8a1e14');
 /** Seconds a burnt-out patch leaves its grey scorch (harmless). */
 export const AFTERGLOW = 1.2;
 /** The slam's ink and rim stroke widths, and how far the ribbon shader swells a stroke of width `w`
@@ -238,7 +238,7 @@ export class Encounters {
     const n = this.axis.copy(normal).normalize(), a = this.side.copy(x).projectOnPlane(n).normalize();
     const center = this.center.copy(pos).addScaledVector(n, 0.06), b = this.cross.crossVectors(n, a);
     this.m.makeBasis(b, a, n).scale(this.scale.set(1.9 * r, 1.9 * r, 1)).setPosition(center);
-    this.decals.add(this.m, cinder, 0.55 * k, Stamp.Spill);
+    this.decals.add(this.m, cinder, 0.8 * k, Stamp.Spill);
     for (let i = 0; i < 4; i++) {
       const th = i * 1.7 + 0.4, d = r * 0.5, rise = (1 - k) * 1.2 + 0.1 * i;
       const p = this.p.copy(center).addScaledVector(a, d * Math.cos(th)).addScaledVector(b, d * Math.sin(th)); p.y += rise;

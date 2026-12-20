@@ -12,7 +12,7 @@ import { Batch, Stamp } from './ink';
 const soot = new T.Color('#240f17'), red = new T.Color('#e3310b'), heat = new T.Color('#ffbd42');
 const orange = new T.Color('#ff6721'), steam = new T.Color('#e9e4da'), z = new T.Vector3(0, 0, 1);
 /** "About to burn here": oxblood ink, never orange (orange means it burns). */
-const warnInk = new T.Color('#3a0d0b'), warnRed = new T.Color('#5a1410');
+const warnInk = new T.Color('#3a0d0b'), warnRed = new T.Color('#7a1d14');
 
 /** Water deeper than this (m) puts the Empress's fire out (`empress.ts`: no fire damage there). */
 const WET_VETO = 0.05;
@@ -372,9 +372,9 @@ export class FireTell {
         if (warning) {
           // About to burn here: the exact ground it will hurt in oxblood ink, its true edges as thin lines brightening and
           // pulsing faster toward the moment it can. No orange, no flames: nothing here burns yet.
-          const pulse = 0.72 + 0.28 * Math.sin(time * (7 + 18 * warnK)), lw = 0.07 + 0.06 * warnK, la = (0.5 + 0.5 * warnK) * pulse;
+          const pulse = 0.72 + 0.28 * Math.sin(time * (7 + 18 * warnK)), lw = 0.12 + 0.08 * warnK, la = (0.6 + 0.4 * warnK) * pulse;
           if (band) {
-            this.bandStamp(stamps, span, Math.min(hb + 0.04, room - roomSag), hb + 0.04, warnInk, 0.3 + 0.35 * warnK, 0);
+            this.bandStamp(stamps, span, Math.min(hb + 0.04, room - roomSag), hb + 0.04, warnInk, 0.55 + 0.3 * warnK, 0);
             const outer = Math.min(hb, room - roomSag) - lw / 2;
             if (outer > 0) this.lineAt(stamps, span, outer, lw, heat, la);
             this.lineAt(stamps, span, -(hb - lw / 2), lw, heat, la);
@@ -628,7 +628,7 @@ export class FireTell {
     const fill = ease(t * 1.05), depth = 0.96 * this.laneHalf * Math.max(0.12, fill);
     // Oxblood ink seeping in (a warning is never orange: orange means it burns), flaring gold just before it lights.
     this.tint.copy(warnRed).lerp(red, 0.3 * fill).lerp(heat, flash * 0.7);
-    const alpha = 0.12 + 0.3 * fill + 0.22 * flash, dx = this.lineDir.x, dz = this.lineDir.z;
+    const alpha = (this.armed ? 0.3 + 0.35 * fill : 0.12 + 0.3 * fill) + 0.22 * flash, dx = this.lineDir.x, dz = this.lineDir.z;
     this.clipStart = 0; this.clipSpan = 0;
     const sides = this.seepSides, seg = this.lineLength / sides;
     for (let sIdx = 0; sIdx < 2; sIdx++) for (let k = 0; k < sides; k++) {
