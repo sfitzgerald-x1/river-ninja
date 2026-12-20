@@ -27,6 +27,7 @@ import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { buildAscent } from './build';
 import { buildJourney } from './journey';
+import { longForm } from '../journey/mode';
 
 const T = { timeout: 1_800_000 };
 type Motor = { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number }; grounded: boolean };
@@ -85,9 +86,14 @@ function survey(level: Level, up: boolean) {
   return { odd, floor, floorHi };
 }
 
+// (CI time, the lead: by DEFAULT the journey on seed 1 — the launch level, the seed the game ships — with her walls down and
+// up, and the wedge pin; today's layout and seeds 2–3 run in the LONG FORM only, `JOURNEY_LONG=1`: the lead's gates and the
+// nightly run them)
+const CASES: [string, (s: number) => Level, number][] = [['the journey', (s) => buildJourney(s), 1]];
+if (longForm()) for (const [n, b] of [['today', (s: number) => buildAscent(s)], ['the journey', (s: number) => buildJourney(s)]] as const) for (const sd of [1, 2, 3]) if (!(n === 'the journey' && sd === 1)) CASES.push([n, b, sd]);
+
 describe("her seal box: every standable place inside it is her floor, a wall top or a plinth top", () => {
-  for (const [lname, build] of [['today', (s: number) => buildAscent(s)], ['the journey', (s: number) => buildJourney(s)]] as const)
-    for (const seed of [1, 2, 3])
+  for (const [lname, build, seed] of CASES)
       it(`${lname}, seed ${seed}`, T, () => {
         const level = build(seed);
         const f = level.forts.find((q) => q.id === 2)!;
