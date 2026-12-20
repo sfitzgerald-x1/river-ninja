@@ -101,4 +101,26 @@ canvas#overlay {
 .rn-share:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
 .rn-share[hidden] { display: none; }
 @keyframes rn-share-in { from { opacity: 0; } to { opacity: 1; } }
+/* Play again (end screen): beside the share link, the paper twin of its ink pill */
+.rn-again {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16% + 3.4em);
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 0.78em 1.7em;
+  font: 600 15px/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.05em;
+  color: #15120f;
+  background: rgba(244, 239, 227, 0.94);
+  border: 1px solid #15120f;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0;
+  animation: rn-share-in 0.4s ease-out forwards;
+}
+.rn-again:hover { background: #fff; }
+.rn-again:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
+.rn-again[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .rn-again { animation: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .rn-share { animation: none; opacity: 1; } }

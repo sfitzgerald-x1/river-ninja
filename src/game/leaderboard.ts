@@ -1,0 +1,73 @@
+// The local leaderboard (user, 2026-12-20: "when you finish the game, it should offer you the option to play again - can
+// we possibly configure a self-leaderboard that gets stored locally on the users browser? … This way they can track
+// clear times, with # of kills and # of deaths"). Owned by the captain.
+//
+// One board per level + seed in this browser's localStorage (nothing leaves the machine). Only FULL CLEARS are recorded
+// (completed with all four bosses; a practice start never reaches here: the game passes no board for it). Best first:
+// the clear time, then fewer deaths, then more kills. At most BOARD_SIZE entries are kept.
+import type { RunResult } from '../core/contract';
+import { BOSS_ORDER } from '../core/contract';
+import type { SaveStorage } from './runSave';
+
+export const BOARD_SIZE = 10;
+const BOARD_PREFIX = 'rn.board.v1';
+
+export const boardKey = (k: { level: string; seed: number }): string => `${BOARD_PREFIX}.${k.level}.${k.seed}`;
+
+/** Best first: the clear time, then fewer deaths, then more kills, then the earlier run. */
+export function compareRuns(a: RunResult, b: RunResult): number {
+  return a.time - b.time || (a.deaths ?? 0) - (b.deaths ?? 0) || b.kills - a.kills || a.at - b.at;
+}
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** A stored entry, validated (a hand-edited or corrupt entry is dropped, never shown). */
+function parseEntry(v: unknown): RunResult | null {
+  if (!v || typeof v !== 'object') return null;
+  const e = v as Record<string, unknown>;
+  if (!finite(e.time) || e.time < 0 || !finite(e.kills) || e.kills < 0 || !finite(e.at)) return null;
+  const deaths = finite(e.deaths) && e.deaths >= 0 ? Math.floor(e.deaths) : 0;
+  return { time: e.time, kills: e.kills, deaths, bosses: BOSS_ORDER.length, completed: true, at: e.at };
+}
+
+export class LocalLeaderboard {
+  constructor(
+    private readonly storage: SaveStorage | null,
+    private readonly key: string,
+  ) {}
+
+  /** The stored entries, best first. An unreadable store reads as empty. */
+  entries(): RunResult[] {
+    if (!this.storage) return [];
+    try {
+      const raw = this.storage.getItem(this.key);
+      if (!raw) return [];
+      const list = JSON.parse(raw) as unknown;
+      if (!Array.isArray(list)) return [];
+      return list.map(parseEntry).filter((e): e is RunResult => e !== null).sort(compareRuns).slice(0, BOARD_SIZE);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Record a finished run. A full clear is inserted and ranked (1-based), or null when it didn't make the top
+   *  BOARD_SIZE; anything else (a chapter end, a death) is not recorded (rank null). Returns the board after it. A store
+   *  that refuses the write (private mode, quota) still ranks the run for this screen. */
+  record(r: RunResult): { rank: number | null; entries: RunResult[] } {
+    const before = this.entries();
+    if (!r.completed || r.bosses < BOSS_ORDER.length) return { rank: null, entries: before };
+    const mine: RunResult = { time: r.time, kills: r.kills, deaths: r.deaths ?? 0, bosses: r.bosses, completed: true, at: r.at };
+    const all = [...before, mine].sort(compareRuns);
+    const idx = all.indexOf(mine);
+    const entries = all.slice(0, BOARD_SIZE);
+    const rank = idx < BOARD_SIZE ? idx + 1 : null;
+    if (rank !== null && this.storage) {
+      try {
+        this.storage.setItem(this.key, JSON.stringify(entries.map(({ time, kills, deaths, at }) => ({ time, kills, deaths, at }))));
+      } catch {
+        // storage refused: the screen still shows the rank; nothing persists
+      }
+    }
+    return { rank, entries };
+  }
+}
