@@ -37,6 +37,9 @@ export class Hearts {
   /** The next pip's kill count (null: all earned) and the last one's (the stroke fills between them). */
   private nextAt: number | null = KILL_PIPS[0];
   private prevAt = 0;
+  /** Whether the game has said where the count stands (a `maxHealthUp`: it sends one after every spawn, resume and
+   *  restore). Until then there is nothing to show. */
+  private known = false;
   private bloomSlot = -1;
   private bloomAge = 9;
   private lineAge = 9;
@@ -45,7 +48,7 @@ export class Hearts {
   private labelKey = -1;
 
   clear() {
-    this.kills = 0; this.since.clear(); this.nextAt = KILL_PIPS[0]; this.prevAt = 0;
+    this.kills = 0; this.since.clear(); this.nextAt = KILL_PIPS[0]; this.prevAt = 0; this.known = false;
     this.bloomSlot = -1; this.bloomAge = this.lineAge = 9;
   }
   attach(bus: EventBus<GameEvents>) {
@@ -56,7 +59,7 @@ export class Hearts {
     ];
   }
   up(e: GameEvents['maxHealthUp']) {
-    this.kills = Math.max(0, e.kills); this.since.clear(); this.nextAt = e.nextAt;
+    this.kills = Math.max(0, e.kills); this.since.clear(); this.nextAt = e.nextAt; this.known = true;
     const i = e.nextAt === null ? -1 : KILL_PIPS.indexOf(e.nextAt as (typeof KILL_PIPS)[number]);
     this.prevAt = i > 0 ? KILL_PIPS[i - 1] : i === 0 ? 0 : Math.min(this.kills, e.nextAt ?? this.kills);
     if (e.gained) { this.bloomSlot = pipLayout(e.maxHp).slots - 1; this.bloomAge = 0; this.lineAge = 0; }
@@ -65,9 +68,9 @@ export class Hearts {
 
   /** The run's unique kills now (the game's count, plus those seen since). */
   count() { return this.kills + this.since.size; }
-  /** Toward the next pip, 0..1; null when all are earned. */
+  /** Toward the next pip, 0..1; null when all are earned or the game hasn't said yet. */
   progress() {
-    if (this.nextAt === null) return null;
+    if (!this.known || this.nextAt === null) return null;
     return clamp((this.count() - this.prevAt) / Math.max(1, this.nextAt - this.prevAt), 0, 1);
   }
   /** The line's strength now (0 when not showing): in over 0.3 s, out over its last 0.6 s. */
