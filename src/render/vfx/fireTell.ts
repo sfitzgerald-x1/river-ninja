@@ -398,9 +398,10 @@ export class FireTell {
         if (warning) {
           // About to burn here: the exact ground it will hurt in oxblood ink, its true edges as thin lines brightening and
           // pulsing faster toward the moment it can. No orange, no flames: nothing here burns yet.
-          const pulse = 0.72 + 0.28 * Math.sin(time * (7 + 18 * warnK)), lw = 0.12 + 0.08 * warnK, la = (0.6 + 0.4 * warnK) * pulse * this.fade;
+          const pulse = 0.72 + 0.28 * Math.sin(time * (7 + 18 * warnK)), lw = 0.2 + 0.1 * warnK, la = (0.8 + 0.2 * warnK) * pulse * this.fade;
           if (band) {
-            this.bandStamp(stamps, span, Math.min(hb + 0.04, room - roomSag), hb + 0.04, warnInk, (0.55 + 0.3 * warnK) * this.fade, 0);
+            // (Deep red, not ink: it must stand off a grey stone floor at a distance — still never the fire's orange.)
+            this.bandStamp(stamps, span, Math.min(hb + 0.04, room - roomSag), hb + 0.04, warnRed, (0.7 + 0.25 * warnK) * this.fade, 0);
             const outer = Math.min(hb, room - roomSag) - lw / 2;
             if (outer > 0) this.lineAt(stamps, span, outer, lw, heat, la);
             this.lineAt(stamps, span, -(hb - lw / 2), lw, heat, la);
