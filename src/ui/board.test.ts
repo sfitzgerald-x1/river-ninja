@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import { clearTime, results, shortDate } from './run';
+import type { RunResult, RunView } from '../core/contract';
+
+/** A canvas recording each fillText with its screen position (translate / scale tracked through save / restore). */
+function paper() {
+  const texts: { s: string; x: number; y: number; style: unknown }[] = [];
+  let m = { tx: 0, ty: 0, k: 1 };
+  const stack: (typeof m)[] = [];
+  const state = { globalAlpha: 1, fillStyle: '' as unknown, strokeStyle: '' as unknown };
+  const c = new Proxy(state as Record<string, unknown>, {
+    get(t, key) {
+      if (key === 'save') return () => stack.push({ ...m });
+      if (key === 'restore') return () => { m = stack.pop() ?? m; };
+      if (key === 'translate') return (x: number, y: number) => { m.tx += m.k * x; m.ty += m.k * y; };
+      if (key === 'scale') return (sx: number) => { m.k *= sx; };
+      if (key === 'fillText') return (s: string, x: number, y: number) => texts.push({ s, x: m.tx + m.k * x, y: m.ty + m.k * y, style: t.fillStyle });
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'measureText') return (s: string) => ({ width: s.length * 9 });
+      return Reflect.get(t, key) ?? (() => {});
+    },
+    set(t, key, v) { t[key as string] = v; return true; },
+  }) as unknown as CanvasRenderingContext2D;
+  return { c, texts };
+}
+const day = new Date(2026, 11, 20, 12).getTime();
+const entry = (time: number, kills: number, deaths: number, daysAgo: number): RunResult =>
+  ({ time, kills, deaths, bosses: 4, completed: true, at: day - daysAgo * 86_400_000 });
+const others = [1302.4, 1344.9, 1391.0, 1455.7, 1502.3, 1567.8, 1611.2, 1689.5, 1744.0, 1802.6].map((t, i) => entry(t, 40 + i, i % 3, i + 2));
+const victory = (mine: RunResult, board: RunResult[], rank: number | null): RunView =>
+  ({ state: 'won', time: mine.time, kills: mine.kills, bosses: 4, deaths: mine.deaths, rank, result: mine, leaderboard: board });
+const SIZES = [[1280, 720, false], [390, 844, true]] as const;
+/** The top of the Play again pill (style.css: bottom 16% + 3.4em at 15px, ~40 px tall). */
+const pillTop = (h: number) => h * 0.84 - (51 + 40);
+
+describe('the local leaderboard on the victory screen', () => {
+  it('formats a clear time as m:ss.s and a date short', () => {
+    expect(clearTime(1385.42)).toBe('23:05.4');
+    expect(clearTime(64.96)).toBe('1:05.0');
+    expect(shortDate(day)).toBe('Dec 20');
+  });
+
+  it('a first clear: one row, highlighted, with a quiet "New best"; everything above the Play again pill', () => {
+    for (const [w, h, touch] of SIZES) {
+      const mine = entry(1385.42, 61, 0, 0), { c, texts } = paper();
+      results(c, w, h, victory(mine, [mine], 1), Infinity, 9, touch);
+      const s = texts.map(t => t.s);
+      expect(s).toContain('Your clears'); expect(s).toContain('New best');
+      for (const cell of ['1', '23:05.4', '61', '0', 'Dec 20']) expect(s).toContain(cell);
+      expect(s).not.toContain('this run');
+      const hint = texts.find(t => t.s.includes('lay again'))!;
+      for (const t of texts) if (t !== hint) expect(t.y).toBeLessThan(pillTop(h));
+      expect(texts.find(t => t.s === '23:05.4')!.style).not.toBe(texts.find(t => t.s === 'Time')!.style); // its row in red
+    }
+  });
+
+  it('a mid-board placing highlights its own row in place; no "New best" below first', () => {
+    for (const [w, h, touch] of SIZES) {
+      const mine = entry(1420.18, 57, 1, 0), board = [...others.slice(0, 3), mine, ...others.slice(3, 7)];
+      const { c, texts } = paper();
+      results(c, w, h, victory(mine, board, 4), Infinity, 0, touch);
+      const s = texts.map(t => t.s);
+      expect(s).not.toContain('New best'); expect(s).not.toContain('this run');
+      const rowY = (cell: string) => texts.find(t => t.s === cell)!.y;
+      expect(rowY('23:40.2')).toBeGreaterThan(rowY(clearTime(others[2].time)));
+      expect(rowY('23:40.2')).toBeLessThan(rowY(clearTime(others[3].time)));
+      const red = texts.find(t => t.s === '23:40.2')!.style;
+      expect(texts.find(t => t.s === clearTime(others[0].time))!.style).not.toBe(red);
+      for (const t of texts) if (!t.s.includes('lay again')) expect(t.y).toBeLessThan(pillTop(h));
+    }
+  });
+
+  it('an unranked run: the full board, then "this run" beneath it — still above the Play again pill', () => {
+    for (const [w, h, touch] of SIZES) {
+      const mine = entry(1950.73, 63, 3, 0), { c, texts } = paper();
+      results(c, w, h, victory(mine, others, null), Infinity, 0, touch);
+      const s = texts.map(t => t.s);
+      expect(s).toContain('this run'); expect(s).toContain('32:30.7');
+      for (let i = 1; i <= 10; i++) expect(s).toContain(String(i));
+      const last = texts.find(t => t.s === clearTime(others[9].time))!.y;
+      expect(texts.find(t => t.s === '32:30.7')!.y).toBeGreaterThan(last);
+      for (const t of texts) if (!t.s.includes('lay again')) expect(t.y).toBeLessThan(pillTop(h));
+    }
+  });
+
+  it('the restart hint reads with the Play again button; a victory with no board (practice) has no board', () => {
+    const { c, texts } = paper();
+    results(c, 1280, 720, { state: 'won', time: 900, kills: 30, bosses: 4, deaths: 0, rank: undefined,
+      result: { time: 900, kills: 30, bosses: 4, deaths: 0, completed: true, at: day } } as RunView, Infinity, 0, false);
+    const s = texts.map(t => t.s);
+    expect(s.some(t => t.includes('Play again'))).toBe(true);
+    expect(s).not.toContain('Your clears');
+    const tap = paper(); results(tap.c, 390, 844, victory(entry(900, 30, 0, 0), [entry(900, 30, 0, 0)], 1), Infinity, 0, true);
+    expect(tap.texts.map(t => t.s)).toContain('Tap to play again');
+  });
+});

@@ -334,16 +334,29 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   // The run's deaths: the finished result's, else the live view's. A victory with no count is a deathless one: until
   // run resume, a death ends the run.
   const deaths = score.deaths ?? run.deaths ?? (won ? 0 : undefined);
-  const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
+  // Above the share link (16 % up) and the game's Play again pill above it (on every end screen).
+  const room = Math.max(1, h * 0.84 - (w < 460 ? 150 : 112));
   if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age, best), touch);
   // A chapter: a journey run that finished at the first closed arena, every boss before it beaten (fewer than all).
   const chapter = !!run.result?.completed && score.bosses < BOSS_ORDER.length;
-  let scale = Math.min(1.55, w / 385, room / (chapter ? 486 : 446));
+  // The local leaderboard: beside the card on a wide screen, under it on a narrow one.
+  const board = run.leaderboard, rows = board ? Math.min(board.length, BOARD_ROWS) : 0;
+  const boardH = board ? boardHeight(rows, run.rank == null && !!run.result) : 0;
+  const side = !!board && w >= 900 && w / h >= 1.3, below = !!board && !side;
+  let tall = chapter ? 486 : 446;
+  let scale = Math.min(1.55, (side ? w * 0.6 : w) / 385, room / (tall + (below ? boardH + 12 : 0)));
   // The next-boss line: one line at its natural width when the screen has room for it, else two (a phone).
-  const twoLines = chapter && awaitsWidth(c, score.bosses) > (w * 0.9) / scale;
-  if (twoLines) scale = Math.min(1.55, w / 385, room / 512);
+  const twoLines = chapter && awaitsWidth(c, score.bosses) > ((side ? w * 0.6 : w) * 0.9) / scale;
+  if (twoLines) { tall = 512; scale = Math.min(1.55, (side ? w * 0.6 : w) / 385, room / (tall + (below ? boardH + 12 : 0))); }
   c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
-  c.textAlign = 'center'; c.save(); c.translate(w / 2, room / 2); c.scale(scale, scale);
+  const cx = side ? w * 0.31 : w / 2, cy = below ? room / 2 - (scale * (boardH + 12)) / 2 : room / 2;
+  if (board) {
+    if (side) {
+      const bs = Math.min(scale, (w * 0.36) / BOARD_W, room / (boardH + 20));
+      leaderboard(c, w * 0.7, room / 2 - (bs * boardH) / 2, bs, board, rows, run);
+    } else leaderboard(c, w / 2, cy + scale * (tall / 2 + 12), scale, board, rows, run);
+  }
+  c.textAlign = 'center'; c.save(); c.translate(cx, cy); c.scale(scale, scale);
   summit(c, 0, won ? -115 : -100, 1.05, won);
   if (!won) c.translate(0, 15);
   c.fillStyle = P.ink; c.font = chapter ? CHAPTER_FONT : TITLE_FONT;
@@ -377,6 +390,67 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   hint(c, w, h, 1, touch);
 }
 
+/** Rows the board shows (the game keeps ten), its design width and row pitch (px before its scale). */
+export const BOARD_ROWS = 10, BOARD_W = 350, ROW_H = 21;
+const BOARD_TITLE = 'Your clears', NEW_BEST = 'New best', THIS_RUN = 'this run';
+const BOARD_HEAD = ['#', 'Time', 'Kills', 'Deaths', 'Date'] as const;
+/** The columns' centres (design px from the board's centre). */
+const COL = [-148, -72, 8, 78, 148] as const;
+const ROW_FONT = `bold 17px ${type}`, HEAD_FONT = `italic 14px ${type}`, BOARD_TITLE_FONT = `italic bold 24px ${script}`;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** The board's height (design px) for `rows` entries, with the unranked run's own line beneath when `extra`. */
+export function boardHeight(rows: number, extra: boolean) { return 58 + rows * ROW_H + (extra ? 34 : 0); }
+/** A clear time as m:ss.s. */
+export function clearTime(seconds: number) {
+  const tenths = Math.round(seconds * 10), m = Math.floor(tenths / 600), sec = (tenths % 600) / 10;
+  return `${m}:${sec < 10 ? '0' : ''}${sec.toFixed(1)}`;
+}
+/** A short date ("Dec 20"). */
+export function shortDate(at: number) { const d = new Date(at); return `${MONTHS[d.getMonth()]} ${d.getDate()}`; }
+const count = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+/** The cells of each row, made once per board (not per frame): the game builds a new board when it changes. */
+let cellsFor: readonly RunResult[] | null = null, cellsRun: RunResult | undefined, cells: string[][] = [], runCells: string[] = [];
+function rowCells(r: RunResult, rank: string) { return [rank, clearTime(r.time), count(r.kills), String(r.deaths ?? 0), shortDate(r.at)]; }
+
+/** The local leaderboard, centred at (x, top) at `s`: its title (with "New best" for a first place), a header, the rows
+ *  (this run's highlighted), and this run's own line beneath when it didn't place. */
+function leaderboard(c: Ctx, x: number, top: number, s: number, board: readonly RunResult[], rows: number, run: RunView) {
+  if (cellsFor !== board || cellsRun !== run.result) {
+    cellsFor = board; cellsRun = run.result;
+    cells = board.slice(0, rows).map((r, i) => rowCells(r, String(i + 1)));
+    runCells = run.result ? rowCells(run.result, '—') : [];
+  }
+  const mine = run.rank ?? 0;
+  c.save(); c.translate(x, top); c.scale(s, s); c.textAlign = 'center';
+  c.fillStyle = P.ink; c.font = BOARD_TITLE_FONT; c.fillText(BOARD_TITLE, mine === 1 ? -44 : 0, 22);
+  if (mine === 1) {
+    // A quiet seal of red ink beside the title: the best clear on this browser.
+    c.font = `italic bold 19px ${script}`; c.fillStyle = P.enemyRedDark; c.fillText(NEW_BEST, 82, 22);
+    pull(c, 46, 29, 74, 2.2, P.scarfRed);
+  }
+  c.globalAlpha = 0.62; c.fillStyle = P.ink; c.font = HEAD_FONT;
+  for (let k = 0; k < 5; k++) c.fillText(BOARD_HEAD[k], COL[k], 48);
+  c.globalAlpha = 1; pull(c, -BOARD_W / 2, 54, BOARD_W, 2, P.ink);
+  c.font = ROW_FONT;
+  for (let i = 0; i < rows; i++) {
+    const y = 58 + (i + 1) * ROW_H - 5;
+    if (i + 1 === mine) {
+      c.save(); c.globalAlpha = 0.28; pull(c, -BOARD_W / 2 - 6, y - 7, BOARD_W + 12, 17, P.scarfRed); c.restore();
+      c.fillStyle = P.enemyRedDark;
+    } else { c.fillStyle = P.ink; c.globalAlpha = 0.86; }
+    for (let k = 0; k < 5; k++) c.fillText(cells[i][k], COL[k], y);
+    c.globalAlpha = 1;
+  }
+  if (run.rank == null && runCells.length) {
+    const y = 58 + rows * ROW_H + 28;
+    c.globalAlpha = 0.45; pull(c, -BOARD_W / 2 + 40, y - 21, BOARD_W - 80, 1.4, P.ink); c.globalAlpha = 1;
+    c.fillStyle = P.enemyRedDark;
+    for (let k = 1; k < 5; k++) c.fillText(runCells[k], COL[k], y);
+    c.font = `italic bold 16px ${script}`; c.fillText(THIS_RUN, COL[0] - 4, y);
+  }
+  c.restore();
+}
+
 const COMING = 'the rest of the mountain is coming';
 const TITLE_FONT = `italic bold 65px ${script}`, CHAPTER_FONT = `italic bold 52px ${script}`;
 const AWAITS_FONT = `italic bold 21px ${script}`;
@@ -406,6 +480,6 @@ function hint(c: Ctx, w: number, h: number, alpha: number, touch: boolean) {
   const s = Math.min(1.25, w / 325, h / 370); c.scale(s, s);
   c.shadowColor = P.paper; c.shadowBlur = 10 * s;
   c.fillStyle = P.ink; c.font = `bold 18px ${type}`;
-  c.fillText(touch ? 'Tap for a new run' : 'R   /   Space   /   Click    ·    New run', 0, 3, 300);
+  c.fillText(touch ? 'Tap to play again' : 'R   /   Space   /   Click    ·    Play again', 0, 3, 300);
   c.shadowBlur = 0; pull(c, -95, 14, 211, 2.7, P.scarfRed); c.restore();
 }
