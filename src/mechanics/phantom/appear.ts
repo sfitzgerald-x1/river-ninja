@@ -460,11 +460,13 @@ export function strikeReaches(ctx: SimContext, land: Vec3, target: Vec3, from?: 
   return strikeLands(ctx, land, target);
 }
 
-/** "A STRIKE EXISTS" MEANS A STRIKE THAT CAN LAND — THE ONE PREDICATE (the Lead's ruling on the boss reviewer's read):
- *  a phantom standing with its feet at `feet`, facing him, would hit a body standing at `target` with its LIVE strike —
- *  the same wedge as the strike itself (its chest, strikeRadius, strikeArcDeg, chest ± strikeHalfHeight), the same wall
- *  check (hitbox clearPath from the wedge's apex to his body), and his feet at most strikeUp (2.0 m) above its feet (the
- *  live strike enforces that too). Every "does a strike exist" answer and every tell is gated by it. */
+/** THE HIT CHECK — "a strike exists" means a strike that can land (the Lead's ruling on the boss reviewer's read): a phantom
+ *  standing with its feet at `feet`, facing him, would hit a body standing at `target` with its LIVE strike — the same
+ *  wedge as the strike itself (its chest, strikeRadius, strikeArcDeg, chest ± strikeHalfHeight), the same wall check
+ *  (hitbox clearPath from the wedge's apex to his body), and his feet at most strikeUp (2.0 m) above its feet (the live
+ *  strike enforces that too). It answers every "does a strike exist" probe (the no-free-kills clock, the ground leap's
+ *  choice). It does NOT gate a tell: the tell is gated by strikeLineAndHeight (line and height, not reach) — a mark whose
+ *  cut falls short because he moved plays its full tell and swings at the marked ground: an intentional whiff, as on main. */
 export function strikeLands(ctx: SimContext, feet: Vec3, target: Vec3): boolean {
   if (target.y - feet.y > APPEAR.strikeUp + 1e-6) return false;
   const c = { x: feet.x, y: feet.y + CHEST, z: feet.z };

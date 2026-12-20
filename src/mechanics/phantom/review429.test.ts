@@ -138,7 +138,14 @@ describe('Sol, #429', () => {
     for (let i = 0; i < 10 * 60; i++) { w.step(); place(0, 3.01, 0); }
     const held = (w.phantoms as B[]).filter((q) => !q.dead && q.perchWait).map((q) => q.id);
     down = w.sim.time;
-    for (let i = 0; i < 30 * 60; i++) { w.step(); place(0, 0.01, -1.6); w.player.health.hp = 999; }
+    let plainTicks = 0, plainCue = 0;
+    for (let i = 0; i < 30 * 60; i++) {
+      w.step(); place(0, 0.01, -1.6); w.player.health.hp = 999;
+      // (Sol r3) a PLAIN return (its mark, no attack) publishes no attack cue: the view's telegraph is never 'leap'
+      for (const q of w.phantoms as B[]) if (q.returnPlain && q.seq === 'tell') { plainTicks++; if (q.view().telegraph === 'leap') plainCue++; }
+    }
+    expect(plainTicks).toBeGreaterThan(0);
+    expect(plainCue).toBe(0);
     const stillGone = (w.phantoms as B[]).filter((q) => !q.dead && (q.seq === 'gone' || q.perchWait)).length;
     console.log(`[429] (2) held when he steps down ${held.length} (${held.join(', ')}) · returned (by mark) ${held.map((id) => `#${id} ${returnedAt.has(id) ? `+${returnedAt.get(id)!.toFixed(2)} s` : 'NO'}`).join(', ')} · still gone after 30 s ${stillGone} · hits on him after ${hitsAfter}`);
     expect(held.length).toBe(3);
@@ -208,6 +215,12 @@ describe('Sol, #429', () => {
     const c = { x: (seal.min.x + seal.max.x) / 2, z: (seal.min.z + seal.max.z) / 2 };
     const inside = { x: c.x, y: sim.physics.groundHeight(c.x, c.z, top.y).y + 0.002, z: c.z };
     for (const e of es) if (e.squad) { e.squad.center = { ...top }; e.squad.centerTime = sim.time; }
+    // (Sol r3) the FIRST door-line return's tell is validated against the target its search used: his position now
+    const firstCall = new Map<number, number>(); // escort → distance from the handed target to him, first return call
+    for (const e of es) {
+      const orig = e.startTell.bind(e);
+      e.startTell = (c: B, t: B) => { if (e.returnFort && !firstCall.has(e.id)) firstCall.set(e.id, t ? Math.hypot(t.x - p.pos.x, t.z - p.pos.z) + Math.abs(t.y - p.pos.y) : Infinity); return orig(c, t); };
+    }
     let tells = 0, returnTells = 0, badTells = 0;
     sim.events.on('enemyTelegraph', (e: B) => {
       const q = es.find((x) => x.id === e.enemyId);
@@ -222,7 +235,9 @@ describe('Sol, #429', () => {
       if (p.health.hp < 3) p.health.hp = p.health.max;
       step();
     }
-    console.log(`[429] (r2.2) escorts waiting out the close ${waiting} · tells after he dropped in ${tells} (from a door-line return ${returnTells}) · a return tell whose cut cannot land on him ${badTells}`);
+    console.log(`[429] (r2.2) escorts waiting out the close ${waiting} · tells after he dropped in ${tells} (from a door-line return ${returnTells}) · a return tell whose cut cannot land on him ${badTells} · first return's handed target off him by ${[...firstCall].map(([id, d]) => `#${id} ${d.toFixed(2)} m`).join(', ') || '-'}`);
+    expect(firstCall.size).toBeGreaterThan(0);
+    for (const d of firstCall.values()) expect(d).toBeLessThan(0.05);
     expect(waiting).toBeGreaterThan(0);
     expect(returnTells).toBeGreaterThan(0);
     expect(badTells).toBe(0);
@@ -272,5 +287,28 @@ describe('Sol, #429', () => {
     expect(cancelled).toBeGreaterThan(0);
     expect(backToHold).toBe(true);
     expect(unmarked).toBe(0);
+  });
+
+  it('(r4) a held member\u2019s FIRST return after he drops off a 3 m rock is validated against where he is (the search\u2019s target), on the same tick', () => {
+    const sp = [spawn(941, at(-2.5, 0, 6), Math.PI, 'phantom', { groupId: 9 }), spawn(942, at(2.5, 0, 6), Math.PI, 'phantom', { groupId: 9 }), spawn(943, at(0, 0, 8), Math.PI, 'phantom', { groupId: 9 })];
+    const w = setupReal(sp, { x: 0, y: 3.01, z: 0.7 }, flatLevel([solid(box3(-1, 0, -1, 1, 3, 1), 'stone', 'rock')])) as B;
+    w.player.health.max = 999;
+    w.player.health.hp = 999;
+    w.run(0.2);
+    for (const q of w.phantoms as B[]) alertOn(w, q);
+    const place = (x: number, y: number, z: number) => { Object.assign(w.player.pos, { x, y, z }); Object.assign(w.player.vel, { x: 0, y: 0, z: 0 }); };
+    for (let i = 0; i < 8 * 60; i++) { w.step(); place(0, 3.01, 0.7); }
+    const held = (w.phantoms as B[]).filter((q) => !q.dead && q.perchWait).length;
+    // every held member's FIRST return call: the target it is handed against where he stands
+    const first = new Map<number, number>();
+    for (const q of w.phantoms as B[]) {
+      const orig = q.startTell.bind(q);
+      q.startTell = (c: B, t: B) => { if (q.perchReturn && !first.has(q.id)) first.set(q.id, t ? Math.hypot(t.x - w.player.pos.x, t.z - w.player.pos.z) + Math.abs(t.y - w.player.pos.y) : Infinity); return orig(c, t); };
+    }
+    for (let i = 0; i < 8 * 60; i++) { w.step(); place(0, 0.01, 4); w.player.health.hp = 999; }
+    console.log(`[429] (r4) held ${held} · first return calls ${[...first].map(([id, d]) => `#${id} target off him ${d.toFixed(2)} m`).join(', ')}`);
+    expect(held).toBeGreaterThan(0);
+    expect(first.size).toBeGreaterThan(0);
+    for (const d of first.values()) expect(d).toBeLessThan(0.05);
   });
 });

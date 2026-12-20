@@ -2324,7 +2324,7 @@ export class PhantomActor implements EnemyActor {
   private runSequence(ctx: SimContext): void {
     const dt = ctx.dt;
     this.seqT += dt;
-    const target = this.perceivedTarget(ctx);
+    let target = this.perceivedTarget(ctx);
     switch (this.seq) {
       case 'vanish': {
         this.presence = clamp(1 - this.seqT / PHANTOM.vanishTime, 0, 1);
@@ -2367,6 +2367,7 @@ export class PhantomActor implements EnemyActor {
           // (it holds FOR HIM — searching from where he is): its knowledge of him is where he is, so its return's mark,
           // tell and leap judge the strike against him (not the stale spot it lost him at)
           this.know(him, ply.vel, ctx.time);
+          target = him; // (Sol, #429 r4) and this tick's tell (its portal or its plain return) is judged against him, now
           if (!r.chosen) {
             // (Sol, #429) no portal point — but a GROUND strike exists from where it holds (the spot it vanished from: from
             // there, or the leap from where its approach stops — the predicates its phase-out clock judged by): it
@@ -2412,6 +2413,7 @@ export class PhantomActor implements EnemyActor {
             // (Sol, #429 r2) its return was planned against THIS target: its knowledge is that target, so the tell's
             // check and its leap judge the same one (never a stale group sighting)
             if (ply && tgt !== target) this.know(tgt, ply.vel, ctx.time);
+            target = tgt; // (Sol, #429 r3) and this tick's tell is validated against that same target, on the first attempt
             this.waitingClose = false;
             this.waitFort = null;
           } else {
@@ -3105,7 +3107,8 @@ export class PhantomActor implements EnemyActor {
       // (no free kills) a phase-out is UNTARGETABLE from its first tick: presence below the lockable threshold (no new lock)
       ...(this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone') ? { presence: Math.min(this.presence, PHANTOM.hittablePresence * 0.5) } : this.presence < 1 ? { presence: this.presence } : {}),
       // the announced warning is the whole tell + leap (it ends on the strike)
-      ...(this.seq === 'tell' || this.seq === 'leap' ? { telegraph: 'leap' as const } : {}),
+      // (a PLAIN return — the mark, no attack — publishes no attack cue: Sol, #429 r3)
+      ...((this.seq === 'tell' && !this.returnPlain) || this.seq === 'leap' ? { telegraph: 'leap' as const } : {}),
       // commit cue: any hit from hittablePresence interrupts the tell, so the strike is committed only during the leap
       telegraphCommitted: !this.dead && this.seq === 'leap',
     };
