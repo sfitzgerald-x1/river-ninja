@@ -1161,7 +1161,10 @@ export interface GameEvents {
      *  (the feet's height over the terrain there, never over a box top); feet carried higher clear it: a jump, or a
      *  platform that raises them above `hurtHeight`. Such a shape lies on the terrain under each point, never at its
      *  target's feet; draw it no taller. Omitted: the existing vertical damage rules apply (the meteor's raised-top blast
-     *  keeps its own rule above). */
+     *  keeps its own rule above).
+     *  meteor: the BURN's height: after the impact, the struck footprint (`box`) burns feet within `hurtHeight` m above
+     *  the TOP's surface (`box.max.y`), not the terrain; the impact itself keeps its own rule (the footprint up to 2 m
+     *  above it). Draw the burn no taller. */
     hurtHeight?: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
    *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
