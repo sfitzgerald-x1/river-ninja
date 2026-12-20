@@ -30,6 +30,7 @@ function banks(terrain:Heightfield, court:Level['forts'][number]) {
     pool(x,z,rng.range(4.4,6.8),rng.range(1.3,1.63),.98);
     pool(x+rng.range(-3,3),z+2.1,rng.range(4,7.2),rng.range(.56,1.04),.78);
   }
+  const firstCourt=anchors.length/3;
   const {min,max}=court.bounds;
   for(const x of [min.x+3,max.x-3]) for(let z=min.z+4;z<max.z;z+=6.3)
     pool(x+rng.range(-1,1),z,5.1,rng.range(1.25,1.62),.96);
@@ -43,7 +44,7 @@ function banks(terrain:Heightfield, court:Level['forts'][number]) {
   layers.instanceCount=anchors.length/3;
   layers.setAttribute('anchor',new T.InstancedBufferAttribute(new Float32Array(anchors),3));
   layers.setAttribute('shape',new T.InstancedBufferAttribute(new Float32Array(shapes),4));
-  return layers;
+  return {layers,firstCourt};
 }
 
 const slots=48;
@@ -51,6 +52,17 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
   const boss=level.spawns.enemies.find(e=>e.boss==='hollowRonin');
   const court=boss && level.forts.find(f=>f.bossSpawnId===boss.id);
   if(!court || !level.solids.some(s=>s.tag==='haka' && s.leg===3)) return;
+  // Keep a soft break in the wash around low cover and every stair tread.
+  // Use the actual court footprints, including the plinth that extends past
+  // the inset fighting area. These static edges never consume tell slots.
+  const ledges:T.Vector4[]=[];
+  for(const {box:{min,max}} of level.solids) {
+    if(min.x<court.bounds.min.x || max.x>court.bounds.max.x ||
+       min.z<court.bounds.min.z || max.z>court.bounds.max.z) continue;
+    const rise=max.y-boss.pos.y;
+    if(rise>.1 && rise<=1.8)
+      ledges.push(new T.Vector4((min.x+max.x)/2,(min.z+max.z)/2,(max.x-min.x)/2,(max.z-min.z)/2));
+  }
   const guards=Array.from({length:slots},()=>new T.Vector4());
   // Pale marks still draw at full strength after the fog, but their paper
   // can disappear against pale mist. Keep the original paving beneath them
@@ -80,18 +92,25 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
       if(shrineWeight(e.to)>0) reserve(e.to,1.45,clock+e.duration+.4);
     }),
   ];
+  const {layers,firstCourt}=banks(terrain,court);
   const material=new T.ShaderMaterial({
     transparent:true, depthWrite:false,
     // Attenuate stored outline pressure along with the stone; don't ink
     // a hard contour on top of a translucent bank.
     blending:T.CustomBlending,blendSrc:T.SrcAlphaFactor,blendDst:T.OneMinusSrcAlphaFactor,
     blendSrcAlpha:T.ZeroFactor,blendDstAlpha:T.OneMinusSrcAlphaFactor,
-    uniforms:{field:{value:field},time:{value:0},weight:{value:0},guards:{value:guards},count:{value:0}},
+    uniforms:{field:{value:field},time:{value:0},weight:{value:0},guards:{value:guards},count:{value:0},
+      ledges:{value:ledges},edgeWeight:{value:0}},
+    defines:{LEDGES:ledges.length,FIRST_COURT:firstCourt},
     vertexShader:`
       attribute vec3 anchor;
       attribute vec4 shape;
       uniform float time,weight;
       uniform vec4 guards[${slots}];
+      #if LEDGES > 0
+        uniform vec4 ledges[LEDGES];
+        uniform float edgeWeight;
+      #endif
       uniform int count;
       varying vec4 wash;
       void main(){
@@ -121,6 +140,20 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
           float margin=g.w+.105*shape.x*along/max(.2,depth);
           clear=min(clear,max(front,smoothstep(margin,margin+1.2,miss)));
         }
+        #if LEDGES > 0
+          if(gl_InstanceID>=FIRST_COURT && edgeWeight>0.) {
+            // Bias toward the surface behind the mist. Only feather the rim:
+            // keep pigment across a broad deck and between platforms.
+            vec2 foot=cameraPosition.xz+ray.xz+.9*forward;
+            float gap=2.;
+            for(int i=0;i<LEDGES;i++) {
+              vec4 box=ledges[i];
+              vec2 d=abs(foot-box.xy)-box.zw;
+              gap=min(gap,abs(max(d.x,d.y)));
+            }
+            clear*=mix(1.,.17,edgeWeight*(1.-smoothstep(.48,1.65,gap)));
+          }
+        #endif
         wash=vec4(p,phase,weight*fade*shape.w*clear);
         gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*ray,1.);
       }`,
@@ -150,7 +183,7 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
         #include <colorspace_fragment>
       }`,
   });
-  const mesh=new T.Mesh(banks(terrain,court),material);
+  const mesh=new T.Mesh(layers,material);
   mesh.name='Sunken shrine mist'; mesh.frustumCulled=false; mesh.visible=false;
   // Ahead of additive lantern halos (0), wards (2), ground marks, portal
   // washes and tells (5–8). HUD and screen cues follow the ink composite.
@@ -166,6 +199,11 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
     u.time.value=time;
     mesh.visible=u.weight.value>0 && time>overflow;
     if(!mesh.visible) return;
+    // Court banks can spill through the broken west wall into the cemetery.
+    // Do not disturb the dense approach until the camera nears the court.
+    const {min,max}=court.bounds;
+    const outside=Math.max(min.x-eye.x,eye.x-max.x,min.z-eye.z,eye.z-max.z);
+    u.edgeWeight.value=1-T.MathUtils.smoothstep(outside,2,8);
     let n=0;
     if(actors) for(const a of actors) {
       if(a.hp<=0) continue;

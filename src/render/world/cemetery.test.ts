@@ -34,20 +34,43 @@ describe('The Hollow Ronin — full-field memorials',()=>{
     expect(mesh.material.blending).toBe(T.CustomBlending); // no foreground replay
     expect(mesh.geometry.instanceCount*mesh.geometry.index!.count/3).toBeLessThan(14000);
     const {anchor,shape}=mesh.geometry.attributes;
+    // Only the courtyard banks ease over low steps and cover. Test the full
+    // solid footprints, including the part of the plinth outside the arena.
+    const {FIRST_COURT,LEDGES}=mesh.material.defines;
+    const ledges:T.Vector4[]=mesh.material.uniforms.ledges.value;
+    const boss=level.spawns.enemies.find(e=>e.boss==='hollowRonin')!;
+    const court=level.forts.find(f=>f.bossSpawnId===boss.id)!.bounds;
+    const low=level.solids.filter(({box:{min,max},tag})=>
+      min.x>=court.min.x && max.x<=court.max.x && min.z>=court.min.z && max.z<=court.max.z &&
+      (tag==='plinth' || tag==='ronin-stair' || tag==='ronin-terrace' ||
+       tag==='grave' || (tag==='temple-wall' && max.y<53)));
+    expect(low.filter(s=>s.tag==='ronin-stair')).toHaveLength(6);
+    expect(low.filter(s=>s.tag==='ronin-terrace')).toHaveLength(3);
+    expect(low.some(s=>s.tag==='plinth')).toBe(true);
+    expect(low.filter(s=>s.tag==='grave')).toHaveLength(8);
+    expect(LEDGES).toBe(low.length);
+    for(const {box:{min,max}} of low) expect(ledges).toContainEqual(
+      new T.Vector4((min.x+max.x)/2,(min.z+max.z)/2,(max.x-min.x)/2,(max.z-min.z)/2));
     let graves=0,stairs=0,inside=0;
     for(let i=0;i<anchor.count;i++) {
       const x=anchor.getX(i),z=anchor.getZ(i);
       expect(anchor.getY(i)).toBeCloseTo(terrain.height(x,z),4);
       expect(shape.getY(i)*1.1).toBeLessThan(1.8);
+      expect(i>=Number(FIRST_COURT)).toBe(x>=court.min.x && z>=court.min.z);
       if(x<25) graves++;
       else if(z<489) stairs++;
       else if(x>30) inside++;
     }
     expect(Math.min(graves,stairs,inside)).toBeGreaterThan(0);
     const eye={x:31,y:55,z:490};
+    fog.update({...eye,x:20},.1);
+    expect(mesh.material.uniforms.edgeWeight.value).toBe(0);
+    fog.update({...eye,x:25},.2);
+    expect(mesh.material.uniforms.edgeWeight.value).toBeCloseTo(.5);
     const threats=[7.5,10,30,45].map(d=>({hp:1,pos:{x:31,y:52,z:490+d}}));
     fog.update(eye,1,[...threats,{pos:eye,hp:0},{pos:{...eye,z:130},hp:5}]);
     expect(mesh.visible).toBe(true);expect(count.value).toBe(threats.length);
+    expect(mesh.material.uniforms.edgeWeight.value).toBe(1);
     expect(guards.value[2].toArray()).toEqual([0,-2,30,1.25]);
     const a={x:46,y:52,z:515}, b={...a,z:506.2};
     const strike={ownerId:20,kind:'wispStrike' as const,a,b,radius:1.5,halfWidth:.35,duration:1.15,startTime:1};
