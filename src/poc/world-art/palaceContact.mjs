@@ -14,22 +14,27 @@ for(const seed of [1,42]) {
   const level=buildJourney(seed), physics=new PhysicsWorld(level);
   const pieces=tag=>level.solids.filter(s=>s.tag===tag && s.group===102);
   const towers=pieces('palace-tower'),crowns=pieces('palace-crown'),walks=pieces('palace-gallery');
-  const castle=walks.length>0;
-  assert.equal(towers.length,castle?4:2);
-  assert.equal(crowns.length,castle?2:0);
-  if(castle) assert.equal(walks.length,4);
+  // Rear towers and crowns ship independently of the four gallery walks.
+  // A missing crown must fail rather than silently skipping its seat check.
+  assert.equal(towers.length,4);
+  assert.equal(crowns.length,2);
+  assert.ok(walks.length===0 || walks.length===4);
+  const wings=pieces('palace-terrace');
+  assert.equal(wings.length,4);
   // A pitched lintel could pierce the crown's floor or leave the outer
   // corners hanging over air even if all drops on the top were clean.
   const roof=new Forms();
   roof.palaceCourt=true;roof.palaceCrowned=crowns.length>0;
   for(const s of level.solids) if(s.tag==='seal-lintel'||(s.tag==='gatehouse-lintel'&&s.group===102)) roof.solid(s);
+  for(const s of wings) roof.solid(s);
   const seats=roof.mesh(new T.MeshBasicMaterial()),ray=new T.Raycaster();
   ray.ray.direction.set(0,-1,0);
-  for(const {box:{min:a,max:b},id} of crowns) {
+  for(const {box:{min:a,max:b},id,tag} of [...crowns,...wings]) {
+    const y=tag==='palace-crown'?a.y:b.y;
     for(let i=0;i<=50;i++) for(let j=0;j<=20;j++) {
-      ray.ray.origin.set(a.x+(b.x-a.x)*(i+.01)/50.02,a.y+2,a.z+(b.z-a.z)*(j+.01)/20.02);
+      ray.ray.origin.set(a.x+(b.x-a.x)*(i+.01)/50.02,y+2,a.z+(b.z-a.z)*(j+.01)/20.02);
       const top=ray.intersectObject(seats,false)[0]?.point.y;
-      assert.ok(Math.abs(top-a.y)<.00005,`crown #${id} over lintel at ${top}, expected ${a.y}`);
+      assert.ok(Math.abs(top-y)<.00005,`${tag} #${id} surface at ${top}, expected ${y}`);
     }
   }
   seats.geometry.dispose();seats.material.dispose();
@@ -59,6 +64,6 @@ for(const seed of [1,42]) {
   }
   const geo=forms.geometry(),triangles=geo.index.count/3;
   assert.ok(triangles<85_000,`Journey ${seed}: ${triangles} facade triangles`);
-  console.log({seed,castle,triangles,drops,obstructed,landed,maxGap});
+  console.log({seed,galleries:walks.length,triangles,drops,obstructed,landed,maxGap});
   geo.dispose();
 }

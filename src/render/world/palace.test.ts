@@ -49,7 +49,8 @@ describe('Journey palace and sealed shrine',()=>{
     ['palace-tower',3.6,18.24,3.6,true],['palace-crown',8,4,.5,true],
     ['palace-gallery',23.5,8.9,1.28,true],['palace-gallery',2.44,8.5,28.2,true],
     ['palace-crown',7.779,4,3.099,true],['palace-wall',1.5,12.6,12.5,false],
-    ['palace-terrace',3.4,.799,1.65,false],['plinth',2.5,4.8,4,false],
+    ['palace-terrace',3.4,.799,1,false],['palace-terrace',1.3,.799,1.65,false],
+    ['plinth',2.5,4.8,3.5,false],
   ] as const)('backs every %s face and the full top (%s × %s × %s)',(tag,w,h,d,overhang)=>{
     const box=box3(0,0,0,w,h,d);
     const mesh=draw({id:327,group:102,material:'stone',tag,box});
