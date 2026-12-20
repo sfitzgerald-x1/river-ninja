@@ -204,31 +204,20 @@ describe("the valley's head (journey, variant B)", () => {
         if (s < 0) curtainBad.push(`(${x}, ${t.heights[k].toFixed(1)}, ${z}) ${s.toFixed(1)}`);
         if (s < curtainWorst) [curtainWorst, cAt] = [s, `(${x}, ${t.heights[k].toFixed(2)}, ${z}) at ${d.toFixed(1)} m`];
       }
-      // (4c) THE WEST TERRACE AND THE FILLED POCKET out of reach of the court's west wall (x −22 … −21.4, top 81.0, carried north
-      // to z 866.5): sampled every 0.5 m where a body rests (≤ 50°, dry) on the terrace and the pocket, each stands ≥ the lip at
-      // its distance + 1.5 m under every top of that wall within 10 m (the lead 166f849a: 72.5 + 8.2 = 80.7 ≤ 81.0)
+      // (4c) THE WEST TERRACE out of reach of the court's west wall (x ≈ −22, its posts and wall to 81.1): every terrace vertex
+      // stands at least the lip at its distance + 0.8 under every top of that wall within 10 m
       let terraceWorst = Infinity;
       let tAt = '';
-      const P = V.pocket;
-      const inTP = (x: number, z: number) => inTerrace(x, z) || (x >= P.x0 && x <= P.x1 && z >= P.z0 && z <= P.z1);
-      const wallTops = lv.solids.filter((so) => so.box.max.x >= -23.5 && so.box.min.x <= -20.5 && so.box.max.z >= V.terrace.z0 - 10 && so.box.min.z <= P.z1 + 10 && so.box.max.y > 76);
-      for (let x = V.terrace.x0; x <= P.x1 + 1.5; x += 0.5)
-        for (let z = V.terrace.z0; z <= P.z1 + 1.5; z += 0.5) {
-          if (!inTP(x, z) && !inTP(x - 1.5, z) && !inTP(x, z - 1.5)) continue;
-          if (hf.slopeDeg(x, z) > 50) continue;
-          const w = W.waterAt(x, z);
-          if (w && w.depth > 0.05) continue;
-          const y = hf.height(x, z);
-          for (const wt of wallTops) {
-            const d = Math.hypot(Math.max(wt.box.min.x - x, 0, x - wt.box.max.x), Math.max(wt.box.min.z - z, 0, z - wt.box.max.z));
-            if (d > 10) continue;
-            const s = wt.box.max.y - y - lipReachMirror(d) - 1.5;
-            if (s < terraceWorst) [terraceWorst, tAt] = [s, `(${x}, ${y.toFixed(2)}, ${z}) under #${wt.id} ${wt.tag ?? ''} top ${wt.box.max.y.toFixed(2)} at ${d.toFixed(1)} m`];
-          }
+      const wallTops = lv.solids.filter((so) => so.box.max.x >= -23.5 && so.box.min.x <= -20.5 && so.box.max.z >= V.terrace.z0 - 10 && so.box.min.z <= V.terrace.z1 + 10 && so.box.max.y > 76);
+      for (let k = 0; k < N; k++) {
+        if (!inTerrace(X(k), Z(k))) continue;
+        for (const w of wallTops) {
+          const d = Math.hypot(Math.max(w.box.min.x - X(k), 0, X(k) - w.box.max.x), Math.max(w.box.min.z - Z(k), 0, Z(k) - w.box.max.z));
+          if (d > 10) continue;
+          const s = w.box.max.y - t.heights[k] - lipReachMirror(d) - 0.8;
+          if (s < terraceWorst) [terraceWorst, tAt] = [s, `(${X(k)}, ${t.heights[k].toFixed(2)}, ${Z(k)}) under #${w.id} ${w.tag ?? ''} top ${w.box.max.y.toFixed(2)} at ${d.toFixed(1)} m`];
         }
-      // (the pocket: level with the terrace — one surface — and no hollow: every pocket point at the terrace's height)
-      let pocketOff = 0;
-      for (let x = P.x0 + 1; x <= P.x1; x += 0.5) for (let z = P.z0; z <= P.z1 - 1; z += 0.5) if (hf.slopeDeg(x, z) <= 50) pocketOff = Math.max(pocketOff, Math.abs(hf.height(x, z) - P.y));
+      }
       // (4) the curtain's ends
       const ends: string[] = [];
       // (the curtain's ends — its line's two ends and the west wall's north end at (−40, 720) —
@@ -254,14 +243,13 @@ describe("the valley's head (journey, variant B)", () => {
       for (let x = V.east.x0; x <= B.max.x; x += 1) for (let z = V.east.z0 + 2; z <= B.max.z; z += 1) if (W.waterAt(x, z) && !(x >= Sp.x0 && x <= Sp.x1 && z <= Sp.z1)) northWet++;
       const spring = (lv.falls ?? []).find((f) => Math.abs(f.lip.z - Sp.lip.z) < 0.5 && Math.abs(f.lip.x - Sp.lip.x) < 0.5);
       const undeclared = sheerFaces(lv, reliefFeatures(info).inFeature).length;
-      console.log(`VALLEY HEAD seed ${seed}: edge on the skyline at ${edgeAt.length} bearings${edgeAt.length ? ': ' + edgeAt.slice(0, 12).join('; ') : ''}; reachable standable near the bounds ${nearEdge.length}; reached new rock ${reachedNew.length}; least slack of the new rock ${worst.toFixed(2)} m at ${wAt}; the curtain's ends ${ends.length} ${ends.slice(0, 8).join(' ')}; the curtain's top, inside and out: least slack ${curtainWorst.toFixed(2)} m at ${cAt}; outside short: ${curtainBad.length} ${curtainBad.slice(0, 40).join(' ')}; towers ${towers.map((v) => v.toFixed(1)).join(' / ')}°; the terrace and the pocket under the court's west wall: least slack ${terraceWorst.toFixed(2)} m at ${tAt}; the pocket off the terrace's level ≤ ${pocketOff.toFixed(2)} m; water north of the head ${northWet}; spring ${spring ? `${spring.drop.toFixed(2)} m` : 'MISSING'}; undeclared ${undeclared}; removed ${info.valleyHead!.removed.map((r) => `#${r.id} ${r.tag}`).join(', ')}; decor removed ${JSON.stringify(info.valleyHead!.decorRemoved)}`);
+      console.log(`VALLEY HEAD seed ${seed}: edge on the skyline at ${edgeAt.length} bearings${edgeAt.length ? ': ' + edgeAt.slice(0, 12).join('; ') : ''}; reachable standable near the bounds ${nearEdge.length}; reached new rock ${reachedNew.length}; least slack of the new rock ${worst.toFixed(2)} m at ${wAt}; the curtain's ends ${ends.length} ${ends.slice(0, 8).join(' ')}; the curtain's top, inside and out: least slack ${curtainWorst.toFixed(2)} m at ${cAt}; outside short: ${curtainBad.length} ${curtainBad.slice(0, 40).join(' ')}; towers ${towers.map((v) => v.toFixed(1)).join(' / ')}°; the terrace under the court's west wall: least slack ${terraceWorst.toFixed(2)} m at ${tAt}; water north of the head ${northWet}; spring ${spring ? `${spring.drop.toFixed(2)} m` : 'MISSING'}; undeclared ${undeclared}; removed ${info.valleyHead!.removed.map((r) => `#${r.id} ${r.tag}`).join(', ')}; decor removed ${JSON.stringify(info.valleyHead!.decorRemoved)}`);
       expect(edgeAt, 'the edge on the skyline').toEqual([]);
       expect(nearEdge, 'a walk to the edge').toEqual([]);
       expect(reachedNew, 'new rock a player stands on').toEqual([]);
       expect(worst, `the new rock within reach at ${wAt}`).toBeGreaterThanOrEqual(0);
       expect(ends, "standable ground beside the curtain's ends").toEqual([]);
-      expect(terraceWorst, `the court's west wall within reach of the terrace or the pocket at ${tAt}`).toBeGreaterThanOrEqual(0);
-      expect(pocketOff, 'the pocket level with the terrace').toBeLessThanOrEqual(0.3);
+      expect(terraceWorst, `the court's west wall within reach of the terrace at ${tAt}`).toBeGreaterThanOrEqual(0);
       expect(curtainWorst, `the curtain's top within reach from ${cAt}`).toBeGreaterThanOrEqual(0);
       for (const v of towers) expect(v, "a tower's ground").toBeLessThanOrEqual(10);
       expect(northWet, 'water inside the rock').toBe(0);

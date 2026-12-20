@@ -30,8 +30,6 @@ export const JOURNEY_PARTS = new WeakMap<Level, { ctx: JourneyCtx; legs: LegStru
  *  roof). Off, `buildJourney` filters the `palace-crown` solids. */
 export const PALACE_CROWNS = true; // (back with World Art's façade: the front crown seats fully on the lintel)
 export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2', 'A3', 'A4'];
-/** where the Shogun court's west wall now ends (z): in the west head's rock (the valley-head pick) */
-export const A4_WEST_WALL_TO = 866.5;
 
 /**
  * THE JOURNEY: `arenas` lists the arenas built in their journey frames besides A1 (default none: the thin preview). An
@@ -140,15 +138,5 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
-  // THE SHOGUN COURT's WEST WALL CARRIED NORTH (the lead, for the valley head: the terrain coder fills the pocket west of it
-  // to the terrace's 72.5): the court's west wall (#371 on seed 1, x −22 … −21.4, top 81.0) ended at z 835, leaving the pad
-  // strip west of the hall (x −22 … −19, at 78) open on its west edge. Its OWN box runs on north, the same line and the same
-  // top (one wall, no step), into the west head's rock (z 866.5: the ground there stands at ~109, over its top). IN PLACE:
-  // the same solid, its id kept, nothing appended (anything appended after the late phase is renumbered by every new late
-  // structure).
-  {
-    const w = level.solids.find((q) => q.tag === 'temple-wall' && q.group === 104 && Math.abs(q.box.max.x + 21.4) < 1e-6 && Math.abs(q.box.max.z - 835) < 1e-6);
-    if (w) w.box = box3(w.box.min.x, w.box.min.y, w.box.min.z, w.box.max.x, w.box.max.y, A4_WEST_WALL_TO);
-  }
   return level;
 }
