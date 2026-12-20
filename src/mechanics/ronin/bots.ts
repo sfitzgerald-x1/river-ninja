@@ -24,6 +24,7 @@ import type { Player } from '../player';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, COMBAT, MOVE, RONIN } from '../shared/tuning';
 import { RONIN_ID } from './testkit';
+import { isWisp, type WispActor } from '../wisp';
 import { graveyard, roninSpawns, setupReal, at, engage, solid } from './testkit';
 import { box3 } from '../../core/math';
 
@@ -63,6 +64,9 @@ export interface RoninFight {
   pipsBy: Record<string, number>;
   /** The source of the hit that killed the player (undefined if it lived). */
   deathBy?: string;
+  /** WISPS: risen (of them free), charges started / called off by a kill / called off by his rules / landed on the
+   *  player, and how they died. Pips lost to them are pipsBy.wisp. */
+  wisps: { risen: number; free: number; charges: number; offByKill: number; offByRule: number; landed: number; deaths: Record<string, number> };
 }
 
 export function roninFight(
@@ -225,7 +229,7 @@ export function roninFight(
     if (e.attackerId === r.id) src = r.debug().attack === 'dash' ? (dashIsCounter ? 'counter' : 'drawCut') : `teleportCut${r.debug().stringIndex || ''}`;
     else {
       const k = w.phantoms.findIndex((ph) => ph.id === e.attackerId);
-      src = k >= 0 ? `phantom${k}` : 'other';
+      src = k >= 0 ? `phantom${k}` : w.sim.actors.some((a) => a.id === e.attackerId && isWisp(a)) ? 'wisp' : 'other';
     }
     if (pendAmt > 0) {
       book(src, pendAmt, pendDeath);
@@ -239,6 +243,20 @@ export function roninFight(
     pendDeath = false;
     hitSrc = null;
   };
+  // WISPS: every wisp seen in the fight (they are runtime actors, not w.enemies); his ground marks (a live string / feint)
+  const allWisps = new Set<WispActor>();
+  const wispsNow = (): WispActor[] => w.sim.actors.filter(isWisp);
+  const findFoe = (id: number): Actor | undefined => w.enemies.find((x) => x.id === id) ?? wispsNow().find((x) => x.id === id);
+  let hisMarksUntil = -Infinity;
+  let lastWispThrow = -99;
+  let wispOffByKill = 0;
+  w.sim.events.on('groundTell', (e) => {
+    if (e.ownerId === r.id && e.kind === 'cutWedge') hisMarksUntil = Math.max(hisMarksUntil, w.sim.time + e.duration);
+  });
+  w.sim.events.on('groundTellCancel', (e) => {
+    const x = wispsNow().find((q) => q.id === e.ownerId);
+    if (x && x.stats.killedBy && x.stats.killedBy !== 'dissolve') wispOffByKill++;
+  });
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
   let n = 0;
   let lastAtk = -99;
@@ -303,17 +321,28 @@ export function roninFight(
       }
       return i;
     }
-    // answer the soonest noticed tell of a living enemy
+    // answer the soonest noticed tell of a living enemy (his, a phantom's, a wisp's charge)
     const urgent = tells
       .filter((t) => {
-        const e = w.enemies.find((x) => x.id === t.enemy);
+        const e = findFoe(t.enemy);
         return !!e && e.alive() && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3;
       })
       .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
     // BERSERK (with abilities): a seen attack tell of HIS is answered with Berserk when it is ready — he deals nothing for 5 s
     if (withAbilities && urgent && urgent.enemy === r.id && ab('berserk')) return aimedAt(p, r, [], ['ability1']);
+    // WISPS (the Lead's bench rule): a wisp seen winding up its charge gets a shuriken when one is ready and his string or
+    // feint is not live (no mark of his on the ground) — the average bot with its usual reaction and 20 % misses, the
+    // skilled one always; never instead of a dodge that is due now
+    const dodgeDue = !!urgent && !berserkOn() && urgent.dur - (now - urgent.t) <= LEAD * DT && urgent.dur - (now - urgent.t) > 0;
+    if (!dodgeDue && (decentBot || kind === 'skilled') && p.hud().shuriken >= 1 && now >= hisMarksUntil && n - lastWispThrow >= 12) {
+      const target = wispsNow().filter((x) => x.alive() && x.view().anim === 'windup' && distXZ(x.pos, p.pos) < 14 && seen(`wisp${x.id}@${x.stats.charges}`)).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+      if (target) {
+        lastWispThrow = n;
+        return aimedAt(p, target, [], ['throw']);
+      }
+    }
     if (urgent && !berserkOn()) {
-      const owner = w.enemies.find((x) => x.id === urgent.enemy)!;
+      const owner = findFoe(urgent.enemy)!;
       const left = urgent.dur - (now - urgent.t);
       // (his cuts: roll SIDEWAYS — out of the 120° wedge without running 3.4 m away from the opening that follows)
       if (left <= LEAD * DT && left > 0 && p.motor.mode !== 'dodge') return aimedAt(p, owner, [urgent.kind === 'rush' || urgent.enemy === r.id ? 'left' : 'back'], ['dodge']);
@@ -415,6 +444,7 @@ export function roninFight(
     const counterOpen = (r as unknown as { counterUntil: number }).counterUntil > w.sim.time;
     const stateBefore = r.debug().state;
     w.step(pin);
+    for (const x of wispsNow()) allWisps.add(x);
     if (r.debug().state === 'dashWindup' && stateBefore !== 'dashWindup') dashIsCounter = counterOpen;
     flushSrc();
     gates?.step();
@@ -429,7 +459,19 @@ export function roninFight(
   let close = 0;
   for (let i = 1; i < hitTimes.length; i++) if (hitTimes[i] - hitTimes[i - 1] < 0.25 - 1e-6) close++;
   void RONIN_ID;
-  return { won: !r.alive(), died: !p.alive(), t, pipsLost: pips, evades: r.debug().evades, closeHits: close, hitLog, hpLeft: r.hp(), fire, uses, disengages, punishStarts, pipsBy, deathBy };
+  const ws = [...allWisps];
+  const deaths: Record<string, number> = {};
+  for (const x of ws) if (x.stats.killedBy) deaths[x.stats.killedBy] = (deaths[x.stats.killedBy] ?? 0) + 1;
+  const wisps = {
+    risen: r.coven.stats.risen,
+    free: r.coven.stats.free,
+    charges: ws.reduce((a, x) => a + x.stats.charges, 0),
+    offByKill: wispOffByKill,
+    offByRule: ws.reduce((a, x) => a + x.stats.calledOff, 0),
+    landed: ws.reduce((a, x) => a + x.stats.landed, 0),
+    deaths,
+  };
+  return { won: !r.alive(), died: !p.alive(), t, pipsLost: pips, evades: r.debug().evades, closeHits: close, hitLog, hpLeft: r.hp(), fire, uses, disengages, punishStarts, pipsBy, deathBy, wisps };
 }
 
 /**
