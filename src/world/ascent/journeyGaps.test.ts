@@ -7,7 +7,8 @@
 // 0.25 m along both outer faces and round both ends (`bodySurvey`: 16 headings, a jump, letting go, a held mantle) — never
 // stuck; and the movement coder's LOOP (hold forward into the face 1 s, then forward + jump held, jump pressed every 10 ticks,
 // dodge every 30, 11 s) every 1 m along both faces and at both ends of each rock — never HELD (the lead's measure: over the
-// last 8 s inside a 1 m disc with under 20 % of it grounded). By DEFAULT seed 1 (the loop every 2 m and at the ends); in the
+// last 8 s inside a 1 m disc with under 20 % of it grounded, AND ENCLOSED — fewer than 5 of 8 walk-out headings open from
+// his last grounded pose: the net's probe, `enclosed` / `openHeadings` from src/mechanics/player/enclosure; a man jumping at a plain wall he can walk away from is not held). By DEFAULT seed 1 (the loop every 2 m and at the ends); in the
 // LONG FORM (`JOURNEY_LONG=1`) seeds 1–3 with the loop every 1 m, and a body in every hit of the gap rule (`validateLevel`'s
 // pairs under 0.8 m: never run on the journey before; 64 hits on seed 1, only the stub held one).
 import { describe, expect, it } from 'vitest';
@@ -17,6 +18,7 @@ import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { bodySurvey } from '../bodySurvey';
+import { enclosed, openHeadings } from '../../mechanics/player/enclosure';
 import { longForm } from '../journey/mode';
 import { slotFaces } from '../relief';
 import { validateLevel } from '../validate';
@@ -24,6 +26,8 @@ import { buildJourney, JOURNEY_PARTS } from './journey';
 
 const T = { timeout: 1_800_000 };
 type Motor = { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number }; grounded: boolean };
+/** every loop that stays in the disc under 20 % grounded, with its open-heading count (printed whether held or not) */
+const candidates: string[] = [];
 const gorgeOf = (l: Level) => (JOURNEY_PARTS.get(l)!.legs.find((s) => s.leg === 3)!.checks as { gorge: { west: Box3; east: Box3 } }).gorge;
 
 /** the movement coder's loop from each start; returns the starts that end HELD */
@@ -39,6 +43,7 @@ function loopHeld(level: Level, starts: { x: number; z: number; yaw: number }[])
     for (let k = 0; k < 3; k++) sim.step(emptyInput(), FIXED_DT);
     const xs: number[] = [], zs: number[] = [];
     let grounded = 0;
+    let last: { x: number; y: number; z: number } | null = null;
     for (let k = 0; k < 660; k++) {
       const i = emptyInput();
       i.move = { x: 0, y: 1 };
@@ -46,11 +51,17 @@ function loopHeld(level: Level, starts: { x: number; z: number; yaw: number }[])
       const d = i.down as Record<string, boolean>, pr = i.pressed as Record<string, boolean>;
       if (k >= 60) { d.jump = true; if ((k - 60) % 10 === 0) pr.jump = true; if ((k - 60) % 30 === 0) d.dodge = pr.dodge = true; }
       sim.step(i, FIXED_DT);
-      if (k >= 180) { xs.push(m.pos.x); zs.push(m.pos.z); if (m.grounded) grounded++; }
+      if (k >= 180) { xs.push(m.pos.x); zs.push(m.pos.z); if (m.grounded) { grounded++; last = { ...m.pos }; } }
     }
     const cx = xs.reduce((a, b) => a + b, 0) / xs.length, cz = zs.reduce((a, b) => a + b, 0) / zs.length;
     const r = Math.max(...xs.map((x, i) => Math.hypot(x - cx, zs[i] - cz)));
-    if (r <= 0.5 && grounded / xs.length < 0.2) held.push(`from (${st.x}, ${st.z}) yaw ${st.yaw.toFixed(2)}: held within ${r.toFixed(2)} m at (${m.pos.x.toFixed(2)}, ${m.pos.y.toFixed(2)}, ${m.pos.z.toFixed(2)}), grounded ${((100 * grounded) / xs.length).toFixed(0)} %`);
+    if (r > 0.5 || grounded / xs.length >= 0.2) continue;
+    // HELD = also ENCLOSED: from his last grounded pose in the window (or the ground under him), fewer than 5 of 8 open
+    const start = last ?? { x: m.pos.x, y: sim.physics.groundHeight(m.pos.x, m.pos.z, m.pos.y + 0.1).y, z: m.pos.z };
+    const open = openHeadings(sim.physics, start);
+    const line = `from (${st.x}, ${st.z}) yaw ${st.yaw.toFixed(2)}: within ${r.toFixed(2)} m at (${m.pos.x.toFixed(2)}, ${m.pos.y.toFixed(2)}, ${m.pos.z.toFixed(2)}), grounded ${((100 * grounded) / xs.length).toFixed(0)} %, open ${open} / 8 from (${start.x.toFixed(2)}, ${start.y.toFixed(2)}, ${start.z.toFixed(2)})`;
+    candidates.push(line);
+    if (enclosed(sim.physics, start)) held.push(line);
   }
   return held;
 }
@@ -94,7 +105,8 @@ describe("the gorge beside the Ronin's court: no crease holds a body", () => {
     }
     const starts = loopStarts(g, longForm() ? 1 : 2);
     const held = loopHeld(l, starts);
-    console.log(`gorge, the loop: ${starts.length} starts, held ${held.length}${held.length ? ': ' + held.join(' | ') : ''}`);
+    console.log(`gorge, the loop: ${starts.length} starts, held ${held.length}; in the disc under 20 % grounded ${candidates.length}${candidates.length ? ': ' + candidates.join(' | ') : ''}`);
+    candidates.length = 0;
     expect(held).toEqual([]);
   });
 
@@ -114,7 +126,8 @@ describe("the gorge beside the Ronin's court: no crease holds a body", () => {
           const area = { x0: Math.min(...xs) - 0.75, x1: Math.max(...xs) + 0.75, z0: Math.min(...zs) - 0.75, z1: Math.max(...zs) + 0.75 };
           stuck.push(...bodySurvey(l, area, (area.x1 - area.x0) * (area.z1 - area.z0) > 60 ? 0.5 : 0.25).stuck.map((s) => `${m}: ${s}`));
         }
-        console.log(`seed ${seed}: ${hits.length} gap hits; stuck ${stuck.length}, held ${held.length}`);
+        console.log(`seed ${seed}: ${hits.length} gap hits; stuck ${stuck.length}, held ${held.length}; in the disc under 20 % grounded ${candidates.length}${candidates.length ? ': ' + candidates.join(' | ') : ''}`);
+        candidates.length = 0;
         expect(stuck).toEqual([]);
         expect(held).toEqual([]);
       });
