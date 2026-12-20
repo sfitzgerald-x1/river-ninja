@@ -20,7 +20,7 @@ import * as T from 'three';
 import { BODY_SIZE, FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { rightFromYaw } from '../../core/math';
-import { InkCharacterRenderer } from './index';
+import { CHARACTER_DRAW_DISTANCE, InkCharacterRenderer } from './index';
 import { Rig } from './pose';
 import { masterBlade } from './disciplines';
 import { model, joints, shellInk, shellGold, type Joint } from './model';
@@ -526,6 +526,91 @@ describe('3D character renderer', () => {
       expect(scene.children.filter((o) => o.name === 'ninja' && o.visible)).toHaveLength(2);
     } finally {
       spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('fades troops and sibling scarves through held frames, culling at 300 horizontal metres without pausing poses', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero(),
+      v: CharacterView = { ...hero(), id: 4, kind: 'ninja' };
+    const spy = vi.spyOn(Rig.prototype, 'pose');
+    let tick = 0;
+    function frame(d: number) {
+      me.pos = { x: d * 0.6, y: 500, z: d * 0.8 };
+      renderer.sync([v, me], FIXED_DT, ++tick * FIXED_DT);
+    }
+    try {
+      expect(CHARACTER_DRAW_DISTANCE).toBe(300);
+      frame(270);
+      const root = scene.getObjectByName('ninja')!,
+        scarf = scene.children.find((o) => o instanceof T.Mesh) as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+      const fade = (root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.fade;
+      expect(scarf.material.uniforms.fade).toBe(fade);
+      expect(fade.value).toBe(1);
+      frame(285);
+      expect(fade.value).toBeCloseTo(0.52, 2);
+      frame(301); // off-beat: no pose update on this tick
+      expect(fade.value).toBe(0);
+      expect(root.visible || scarf.visible || scene.userData.weaponTips.has(v.id)).toBe(false);
+      expect(spy.mock.calls.filter(([actor]) => actor === v)).toHaveLength(1);
+      frame(360);
+      expect(spy.mock.calls.filter(([actor]) => actor === v)).toHaveLength(2);
+      expect(scene.getObjectByName('player')!.visible).toBe(true);
+      frame(299);
+      expect(fade.value).toBeGreaterThan(0);
+      expect(fade.value).toBeLessThan(0.005);
+      expect(root.visible && scarf.visible).toBe(true);
+      frame(300);
+      expect(root.visible || scarf.visible).toBe(false);
+      renderer.sync([v], FIXED_DT, ++tick * FIXED_DT);
+      expect(root.visible && scarf.visible).toBe(true);
+      expect(fade.value).toBe(1);
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('keeps engaged bosses at full range through lost targets and distant portal arrivals', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero();
+    let tick = 0;
+    try {
+      for (const boss of ['shogun', 'hollowRonin', 'banditKing', 'dragonEmpress'] as const) {
+        const v: CharacterView = { ...hero(), id: 2, kind: 'shogun', boss, height: boss === 'shogun' ? 2.5 : 1.85 };
+        const frame = () => renderer.sync([me, v], FIXED_DT, ++tick * FIXED_DT);
+        v.pos.z = 900;
+        frame();
+        const root = scene.getObjectByName('shogun')!;
+        expect(root.visible).toBe(false);
+        v.awareness = 'alert';
+        frame();
+        expect(root.visible).toBe(true);
+        v.awareness = 'searching';
+        frame();
+        expect(root.visible).toBe(true);
+        // A jump to a debug section can move the player far from an
+        // already-started teleport. Even without a target, keep both ramps.
+        v.awareness = 'unaware';
+        v.anim = 'shadowStep';
+        v.presence = 0;
+        frame();
+        expect(root.visible).toBe(false);
+        v.pos.z = -800;
+        v.presence = 0.5;
+        frame();
+        expect(root.visible).toBe(true);
+        expect(root.position.z).toBe(-800);
+        const mesh = root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+        expect(mesh.material.uniforms.fade.value).toBe(1);
+        expect(mesh.material.uniforms.presence.value).toBe(0.5);
+      }
+    } finally {
       renderer.dispose();
     }
   });
