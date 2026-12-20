@@ -25,13 +25,13 @@ import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
-import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
+import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
-import { applySeparation, passesThroughBodies } from '../shared/separation';
+import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyFree, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
@@ -1340,7 +1340,10 @@ export class PhantomActor implements EnemyActor {
     // NO FREE KILLS FROM ANY HEIGHT: no valid strike of ANY kind (no appear point — its fallback —, no take-off, no
     // ground leap in reach from where it stands, nothing to close on) against a visible, engaged player for perchPhaseOut
     // continuous → it phases out (today's vanish) and holds gone until a strike exists (runSequence 'gone')
-    const engagedInSight = this.seen && distXZ(target, this.post) <= PHANTOM_AI.leash;
+    // (he is in its fight and it stands in his throw line: a clear path from his chest to its body — the test a hit uses —
+    //  not its own sight of him, which a top's edge can hide while his shurikens still reach it)
+    const ply = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const engagedInSight = !!ply && distXZ(target, this.post) <= PHANTOM_AI.leash && clearPath(ctx, { x: ply.pos.x, y: ply.pos.y + CHEST, z: ply.pos.z }, this.bounds());
     const strikeNow = !fallbackReady || closing || !!(tooClose && this.takeoff) || this.groundStrikeExists(ctx, target);
     this.noStrikeT = engagedInSight && this.grounded && !strikeNow ? this.noStrikeT + ctx.dt : 0;
     if (this.noStrikeT >= PHANTOM_AI.perchPhaseOut - 1e-9 && this.lockFree()) {
@@ -2001,16 +2004,6 @@ export class PhantomActor implements EnemyActor {
     if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
   }
 
-  /** Would a body at `feet` touch a living body (cylinders; a dodging player is passed through)? */
-  private bodyContact(ctx: SimContext, feet: Vec3): boolean {
-    for (const a of ctx.actors) {
-      if (a === this || !a.alive() || passesThroughBodies(a)) continue;
-      const b = a.bounds();
-      if (b.max.y <= feet.y || b.min.y >= feet.y + H) continue;
-      if (distXZ(a.pos, feet) < R + (b.max.x - b.min.x) / 2 + 0.01) return true;
-    }
-    return false;
-  }
 
   /**
    * One swept step along the arc: stops at the first sample that is not free of solids / terrain, would touch a body
@@ -2029,7 +2022,7 @@ export class PhantomActor implements EnemyActor {
       //  walkable terrain ridden — the plan and the leap agree)
       const prev = this.pos;
       const fromRest = prev.x === this.leapFrom.x && prev.y === this.leapFrom.y && prev.z === this.leapFrom.z;
-      if (!sweptSolidsFree(ctx, prev, s, fromRest) || !leapBodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || this.bodyContact(ctx, s)) {
+      if (!sweptSolidsFree(ctx, prev, s, fromRest) || !leapBodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || leapBodyContact(ctx, s, [this], prev, fromRest)) {
         this.leapStopped = true;
         this.vel = { x: 0, y: 0, z: 0 };
         return;

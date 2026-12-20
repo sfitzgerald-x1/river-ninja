@@ -24,7 +24,7 @@ import type { Actor, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, forwardFromYaw, Rng } from '../../core/math';
-import type { BodyContact } from '../shared/separation';
+import { passesThroughBodies, type BodyContact } from '../shared/separation';
 import { bodyBox, solidOverlaps } from '../../core/physics';
 import { groundTop, hazardAt, safeFooting } from '../enemies';
 import { inPlayerView, type PlayerCamera } from '../shared/perception';
@@ -134,13 +134,57 @@ export function leapClear(ctx: SimContext, from: Vec3, to: Vec3, exclude: readon
   if (len / PHANTOM.leapTime > PHANTOM.leapSpeedMax + 1e-6) return false;
   // the SAME path the real leap's body follows (its tick schedule and sub-steps: leapSweep), the same body rule at each
   // point, and solids swept CONTINUOUSLY along every straight sub-step between them (sweptSolidsFree)
+  // other bodies: the leap's OWN contact rule (leapBodyContact — the one the real leap stops on), plus the planner's
+  // spacing margin (leapBodyFree's grown box) on top
+  const self = exclude.filter((a) => a.kind !== 'player');
   let prev = from;
   for (const s of leapSweep(from, to)) {
-    if (!sweptSolidsFree(ctx, prev, s, prev === from) || !leapBodyFree(ctx, s, exclude) || bodyInHazard(ctx, s)) return false;
+    if (!sweptSolidsFree(ctx, prev, s, prev === from) || !leapBodyFree(ctx, s, exclude) || leapBodyContact(ctx, s, self, prev, prev === from) || bodyInHazard(ctx, s)) return false;
     prev = s;
   }
   // and the FULL body where physics will rest it at the landing — against solids and every other body, the target's too
   return landingOk(ctx, to) && landingPoseFree(ctx, to, exclude.filter((a) => a.kind !== 'player'));
+}
+
+/** THE leap's contact rule with other living bodies, shared by the planner (leapClear) and the real leap (its stop),
+ *  CONTINUOUS along one straight sub-step from `from` to `feet`: the body touches another when their heights overlap
+ *  (feet .. feet + H against its box) while their centres are closer in x / z than R + its half-width + 1 cm, at any
+ *  instant of the sub-step (a quadratic for the moving centre against the contact circle, intersected with the height
+ *  interval). Bodies in `skip`, and bodies that pass through others (a rolling player), do not count. With `fromRest`
+ *  (the leap's first sub-step) a body already touching at the take-off counts only if it still touches at its end, as
+ *  the sampled rule did. `from` omitted: the point test at `feet`. */
+export function leapBodyContact(ctx: SimContext, feet: Vec3, skip: readonly Actor[], from: Vec3 = feet, fromRest = false): boolean {
+  const dx = feet.x - from.x, dy = feet.y - from.y, dz = feet.z - from.z;
+  for (const a of ctx.actors) {
+    if (skip.includes(a) || !a.alive() || passesThroughBodies(a)) continue;
+    const b = a.bounds();
+    const C = R + (b.max.x - b.min.x) / 2 + 0.01;
+    const touchAt = (q: Vec3) => !(b.max.y <= q.y || b.min.y >= q.y + H) && Math.hypot(a.pos.x - q.x, a.pos.z - q.z) < C;
+    if (fromRest && touchAt(from)) {
+      if (touchAt(feet)) return true;
+      continue;
+    }
+    // heights: b.min.y < y(t) + H and b.max.y > y(t)
+    const ty = slabT(from.y, dy, b.min.y - H, b.max.y);
+    if (!ty) continue;
+    // x / z: |c(t) − a| < C, c(t) = from + d·t
+    const px = from.x - a.pos.x, pz = from.z - a.pos.z;
+    const A2 = dx * dx + dz * dz, B = 2 * (px * dx + pz * dz), Cq = px * px + pz * pz - C * C;
+    let t0: number, t1: number;
+    if (A2 < 1e-12) {
+      if (Cq >= 0) continue;
+      t0 = 0;
+      t1 = 1;
+    } else {
+      const disc = B * B - 4 * A2 * Cq;
+      if (disc <= 0) continue;
+      const sq = Math.sqrt(disc);
+      t0 = Math.max(0, (-B - sq) / (2 * A2));
+      t1 = Math.min(1, (-B + sq) / (2 * A2));
+    }
+    if (Math.max(t0, ty[0]) < Math.min(t1, ty[1])) return true;
+  }
+  return false;
 }
 
 /** The leap body's box against solids at `feet`, unlifted, as the real leap carries it (3 cm over the feet, 5 cm short). */
