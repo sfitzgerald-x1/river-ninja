@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Fall, River } from '../../core/contract';
 import { shelf, shelfDepth } from './falls';
+import type { Inlet } from './tributary';
 
 // In the segment's frame, s is downstream distance and u is signed metres
 // from the centreline. The inside banks meet at their angle bisector.
@@ -24,7 +25,7 @@ const grade = Math.tan(Math.PI / 18);
 /** Only swim surfaces. Heights always come from this reach, never a global
  * nearest-point lookup (a nearby plunge can be a dozen metres lower). No
  * vertical stitching, inferred falls or cap fans across invalid segments. */
-export function riverGeometry(r: River, plunge?:Fall, outlet?:Fall) {
+export function riverGeometry(r: River, plunge?:Fall, outlet?:Fall, inlet?:Inlet) {
   const positions: number[] = [], uv: number[] = [], indices: number[] = [], run:number[]=[];
   const tangents = r.points.slice(1).map((p, i) => new T.Vector2().subVectors(p, r.points[i]));
   const lengths = tangents.map(t=>t.length());
@@ -51,11 +52,13 @@ export function riverGeometry(r: River, plunge?:Fall, outlet?:Fall) {
       // each semicircle rather than stretching one scanline over 5 m.
       run.push(along+s);
     }
+    const join=i===tangents.length-1 ? inlet : undefined;
     for(const side of [-1,1]) {
       let poly=[{s:0,u:0},{s:0,u:side*start},{s:length,u:side*end},{s:length,u:0}];
       const left=Math.tan(before/2), right=Math.tan(after/2);
       poly=clip(poly,p=>p.s-left*p.u);
       poly=clip(poly,p=>length-p.s-right*p.u);
+      if(join) poly=clip(poly,p=>join.cut-p.s);
       // Both banks of an inside miter share the junction elevation. Ease
       // back into the sampled plane in a wedge, leaving the outer bank,
       // centreline and longitudinal UVs untouched. Never bridge a drop.
@@ -133,7 +136,23 @@ export function riverGeometry(r: River, plunge?:Fall, outlet?:Fall) {
     }
     if(!i && !closed) cap(plunge,false);
     if(after) fan(length,end,-Math.sign(after)*Math.PI/2,after);
-    if(i===tangents.length-1 && !closed) cap(outlet,true);
+    if(join) {
+      // Flare the open end towards the bank with two quadratic shoulders.
+      // The outer row copies the receiving water's height, not the height
+      // at the centre of the stream. No step across a sloping main reach.
+      const {cut,bank}=join, span=bank.at(-1)!.u-end;
+      const y=T.MathUtils.lerp(r.surfaceY[i],r.surfaceY[i+1],cut/length);
+      for(let k=0;k<bank.length;k++) {
+        const {s,u,y:shore}=bank[k], base=positions.length/3;
+        const t=Math.sqrt(Math.max(0,Math.abs(u)-end)/span), f=t*(2-t);
+        vertex(T.MathUtils.lerp(cut,s,f),u);
+        positions[positions.length-2]=T.MathUtils.lerp(y,shore,f);
+        vertex(s,u);
+        positions[positions.length-2]=shore;
+        if(k>1) indices.push(base-2,base-1,base);
+        if(k && k<bank.length-1) indices.push(base,base-1,base+1);
+      }
+    } else if(i===tangents.length-1 && !closed) cap(outlet,true);
     along+=length;
   }
   // Final check on the quantised GPU vertices. Even a nearly collinear
