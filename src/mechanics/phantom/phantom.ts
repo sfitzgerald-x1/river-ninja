@@ -31,7 +31,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapBodyFree, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 
@@ -69,6 +69,8 @@ const PURSUE_CFG = new WeakMap<Squad, Vec3[] | null>();
  *  woke the second) never land within PHANTOM_AI.strikeSpacing of each other — the squad's own spacing, shared. */
 const AMBUSH_SLASHES = new WeakMap<object, Map<number, number>>();
 
+/** (pursuit) each pursuing group's last strike start: when, and by whom (see PHANTOM_AI.pursueStartGap). */
+const pursueLastStart = new WeakMap<object, { t: number; by: PhantomActor }>();
 export const PHANTOM_AI = {
   wardClear: 1.0, // m: an appear spot keeps this far from its fort's boss-ward boxes (the Lead's rule for the ward check)
   tryGap: 0.4, // s between appear-point searches (PHANTOM.maxTries of them)
@@ -130,6 +132,11 @@ export const PHANTOM_AI = {
   respawnJump: 6,
   investigateCap: 25,
   strikeSpacing: 0.25, // s: the squad's slash spacing around the phantom's strike (enemies TACTICS.slashSpacing)
+  // (pursuit, the Lead's cadence ruling) the minimum gap between strike STARTS (a vanish beginning, a ground leap's tell) by
+  // DIFFERENT LIVING members of one pursuing group: a pursuing group presses at a leashed group's rhythm — "they never let
+  // go", not "they hit more often". A lone member keeps its own cooldown; a start by a member since dead does not count;
+  // it delays a start, never shortens a mark or a tell. Leashed groups and every non-pursuing phantom are untouched.
+  pursueStartGap: 2.5,
   maxHold: 2, // s a phantom may stay gone beyond unseenTime waiting for a free slash slot; then it comes back, no strike
   leash: 30, // m (horizontal) from its post: appear points and ground pursuit stay within it
   leashGrace: 2, // s beyond the leash before it walks back
@@ -1683,7 +1690,7 @@ export class PhantomActor implements EnemyActor {
         if (this.seq !== 'none') return;
       }
       const ph = ctx.player!;
-      if (this.nextTry <= 0 && this.lockFree()) {
+      if (this.nextTry <= 0 && this.lockFree() && this.startGapOk(ctx)) {
         if (!takeSearch(ctx, this.id)) return; // a throttled search neither starts nor resets the clock
         this.claimStrikeWindow(ctx);
         this.searches++;
@@ -1749,7 +1756,7 @@ export class PhantomActor implements EnemyActor {
     // a player beyond its leash is out of its reach: no portal, no ground leap (it holds the edge, facing him)
     if (!this.inReach(target)) return;
     const p = ctx.player!;
-    if (this.nextTry <= 0 && this.lockFree()) {
+    if (this.nextTry <= 0 && this.lockFree() && this.startGapOk(ctx)) {
       if (!takeSearch(ctx, this.id)) return; // S4: deferred to a later step (no seed / counter / cooldown / lock change)
       this.claimStrikeWindow(ctx);
       this.searches++;
@@ -1818,6 +1825,17 @@ export class PhantomActor implements EnemyActor {
   }
 
   /** The squad's phantom lock is free for this phantom (nobody else is sequencing). */
+  /** (pursuit) may a strike start now? Only a different LIVING member's start within pursueStartGap holds it back. */
+  private startGapOk(ctx: SimContext): boolean {
+    if (!this.pursuingNow || !this.squad) return true;
+    const last = pursueLastStart.get(this.squad);
+    if (!last || last.by === this || last.by.dead) return true;
+    return ctx.time - last.t >= PHANTOM_AI.pursueStartGap - 1e-9;
+  }
+  /** (pursuit) a strike started: the group's clock */
+  private stampStart(ctx: SimContext): void {
+    if (this.pursuingNow && this.squad) pursueLastStart.set(this.squad, { t: ctx.time, by: this });
+  }
   private lockFree(): boolean {
     return teleportLockFree(this.squad!, this.id);
   }
@@ -2012,6 +2030,7 @@ export class PhantomActor implements EnemyActor {
     // below the minimum only when no take-off point has existed for fallbackStallTime (a room too small)
     const minD = this.fallbackStall >= (this.pursueHold ? PHANTOM_AI.holdStallTime : PHANTOM_AI.fallbackStallTime) ? 0 : PHANTOM_AI.groundLeapMin;
     if (d < minD || d > PHANTOM_AI.groundLeapMax) return;
+    if (!this.startGapOk(ctx)) return;
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return;
     if (!this.claimStrikeWindow(ctx)) return;
     const sq = this.squad!;
@@ -2043,6 +2062,7 @@ export class PhantomActor implements EnemyActor {
     this.wantYaw = yawToward(this.pos, target);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
     this.noteStrike(ctx); // (its tell is published: the strike has started)
+    this.stampStart(ctx);
   }
 
   /**
@@ -2110,6 +2130,7 @@ export class PhantomActor implements EnemyActor {
   }
 
   private startVanish(ctx: SimContext, to: Vec3): void {
+    this.stampStart(ctx);
     this.squad!.leaveRing(this.id);
     this.role = 'sequence';
     this.seq = 'vanish';
@@ -2379,7 +2400,8 @@ export class PhantomActor implements EnemyActor {
     const n = Math.max(1, Math.ceil(dist3(from, next) / 0.2));
     for (let i = 1; i <= n; i++) {
       const s = { x: from.x + ((next.x - from.x) * i) / n, y: from.y + ((next.y - from.y) * i) / n, z: from.z + ((next.z - from.z) * i) / n };
-      if (!bodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || this.bodyContact(ctx, s)) {
+      // (the same body rule as the leap planner's: solids unlifted, walkable terrain ridden — the plan and the leap agree)
+      if (!leapBodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || this.bodyContact(ctx, s)) {
         this.leapStopped = true;
         this.vel = { x: 0, y: 0, z: 0 };
         return;

@@ -9,10 +9,11 @@ import { expect, it } from 'vitest';
 import type { Action, EnemySpawn } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { scriptedInput } from '../../core/input';
-import { Rng } from '../../core/math';
+import { forwardFromYaw, rightFromYaw, Rng } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { setupReal } from './testkit';
 import { IdleMeter, type IdleEvent } from './idlemeter';
+import { PHANTOM_AI } from './phantom';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
@@ -92,7 +93,8 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
     if (m.maxLone > maxLone) maxLone = m.maxLone;
     if (m.loneExcess > loneExcess) { loneExcess = m.loneExcess; loneAt = m.maxLoneAt; }
   };
-  let awakeTime = 0, strikesAt = 0, hitsLanded = 0;
+  let awakeTime = 0, strikesAt = 0, hitsLanded = 0, minStartGap = Infinity, minStartAt = '';
+  const deathTrace: string[] = [];
   const perGroup: { pips: number; len: number; n: number; deaths: number }[] = [];
   const pipsL: number[] = [], times: number[] = [];
   for (let seed = env.P_ONLY ? Number(env.P_ONLY) : 1; seed <= (env.P_ONLY ? Number(env.P_ONLY) : N); seed++) {
@@ -111,9 +113,52 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
     w.sim.events.on('ambush', (e: B) => { met.add(e.groupId); if (!order.includes(e.groupId)) { order.push(e.groupId); gStart.set(e.groupId, w.sim.time); } });
     const grpOf = new Map((w.phantoms as B[]).map((q) => [q.id, q.groupId]));
     w.sim.events.on('hit', (e: B) => {
-      if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) { const g = grpOf.get(e.attackerId)!; gPips.set(g, (gPips.get(g) ?? 0) + e.damage); hitsLanded++; }
+      if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) {
+        const g = grpOf.get(e.attackerId)!; gPips.set(g, (gPips.get(g) ?? 0) + e.damage); hitsLanded++;
+        if (env.P_HITLOG) {
+          const a = (w.phantoms as B[]).find((q) => q.id === e.attackerId);
+          const n = w.ctx().physics.terrain.normal(p.pos.x, p.pos.z);
+          console.log(`HIT t ${w.sim.time.toFixed(2)} grp ${g} #${e.attackerId} dmg ${e.damage} · him (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)}) slope ${(Math.acos(n.y) * 180 / Math.PI).toFixed(0)}° hp left ${p.hp()} anim ${p.view?.().anim} · attacker dy ${a ? (a.pos.y - p.pos.y).toFixed(2) : '?'} d ${a ? Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z).toFixed(1) : '?'} ${a?.ground ? 'ground-leap' : 'portal'} · awake ${(w.phantoms as B[]).filter((q) => !q.dead && q.awareness() !== 'unaware').map((q) => '#' + q.id).join(' ')}`);
+        }
+      }
     });
     w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) strikesAt++; });
+    // (the death trace) each attacker's last tell; each hit on him with its warning, spacing, reach and footing
+    const tellAt = new Map<number, number>();
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) tellAt.set(e.enemyId, w.sim.time); });
+    const hitRec: string[] = [];
+    let lastHitT = -Infinity;
+    const pipsAt = new Map<number, number>(); // (his pips when each group first woke)
+    w.sim.events.on('ambush', (e: B) => { if (!pipsAt.has(e.groupId)) pipsAt.set(e.groupId, p.hp()); });
+    let lastHitGrp: number | null = null;
+    w.sim.events.on('hit', (e: B) => { if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) lastHitGrp = grpOf.get(e.attackerId) ?? null; });
+    w.sim.events.on('hit', (e: B) => {
+      if (e.targetId !== p.id || !phIds.has(e.attackerId) || !(e.damage > 0)) return;
+      const a = (w.phantoms as B[]).find((q) => q.id === e.attackerId);
+      const warn = w.sim.time - (tellAt.get(e.attackerId) ?? -Infinity);
+      const since = w.sim.time - lastHitT;
+      lastHitT = w.sim.time;
+      const dy = a ? a.pos.y - p.pos.y : 0;
+      const phys = w.ctx().physics;
+      const r = rightFromYaw(Math.atan2((a?.pos.x ?? p.pos.x) - p.pos.x, (a?.pos.z ?? p.pos.z + 1) - p.pos.z));
+      const room = [1, -1].some((sd) => { const x = p.pos.x + r.x * 2 * sd, z = p.pos.z + r.z * 2 * sd; const g = phys.groundHeight(x, z, p.pos.y + 1.5).y; return Math.abs(g - p.pos.y) < 0.6 && phys.isFree({ min: { x: x - 0.35, y: g + 0.1, z: z - 0.35 }, max: { x: x + 0.35, y: g + 1.7, z: z + 0.35 } }); });
+      const ok = warn >= 0.8 - 1e-6 && since >= 0.25 && Math.abs(dy) <= 2 && room;
+      hitRec.push(`t ${w.sim.time.toFixed(2)} grp ${grpOf.get(e.attackerId)} #${e.attackerId} · tell ${Number.isFinite(warn) ? warn.toFixed(2) + ' s' : 'none'} before · ${Number.isFinite(since) ? since.toFixed(2) + ' s' : 'first'} after the last hit · attacker dy ${dy.toFixed(1)} · room to move ${room ? 'yes' : 'NO'} → ${ok ? 'dodgeable (warned)' : 'NOT a plain warned hit'}`);
+    });
+    // (the cadence ruling) strike STARTS by different LIVING members of a pursuing group: their closest gap
+    const lastStart = new Map<number, { t: number; id: number }>();
+    const startAt = (id: number) => {
+      const q = (w.phantoms as B[]).find((x) => x.id === id);
+      if (!q || !q.pursuingNow) return;
+      const prev = lastStart.get(q.groupId);
+      if (prev && prev.id !== id) {
+        const pq = (w.phantoms as B[]).find((x) => x.id === prev.id);
+        if (pq && !pq.dead && w.sim.time - prev.t < minStartGap) { minStartGap = w.sim.time - prev.t; minStartAt = `seed ${seed} t ${w.sim.time.toFixed(2)} #${prev.id} → #${id}`; }
+      }
+      lastStart.set(q.groupId, { t: w.sim.time, id });
+    };
+    w.sim.events.on('teleport', (e: B) => { if (e.phase === 'vanish' && phIds.has(e.actorId)) startAt(e.actorId); });
+    w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId) && (w.phantoms as B[]).find((x) => x.id === e.enemyId)?.ground) startAt(e.enemyId); });
     // (the no-idle measure) his landed hit on a pursuing member is an exchange going on, not an idle group
     const meter = new IdleMeter();
     // the meter's progress events: an attempt starting (a portal's vanish), an arrival (its appear), a tell, a strike, a hit
@@ -138,7 +183,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
     let prog = 0, progAt = 0, stuck = false, lastAtk = -9, lastThrow = -9, side = 1, unstickUntil = -1, lastFoe = -9;
     let route: Vec3[] | null = null, routeAt = -9, lastPos = { ...p.pos }, stillFor = 0, fightSince = -1, unreachSince = -1;
     const hp0 = p.hp();
-    let n = 0;
+    let n = 0, airStill = 0, airAt = { ...p.pos }, unsticks = 0, edgeHolds = 0;
     let lastG: number | null = null;
     for (; n < 60 * 240 && p.alive(); n++) {
       const t = w.sim.time;
@@ -171,6 +216,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
         idleEvents.splice(0),
         `seed ${seed} t ${t.toFixed(2)}: ${pur.map((q) => `#${q.id} ${q.seq} d ${Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z).toFixed(1)} role ${q.role}`).join(' | ')}`,
       );
+      if (env.P_LATE && t > Number(env.P_LATE) && Math.round(t * 60) % 60 === 0 && t < Number(env.P_LATE) + 35) console.log(`LATE t ${t.toFixed(1)} unst ${unsticks} airStill ${airStill.toFixed(1)} prog ${prog}/${endI} him (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)}) ${p.view?.().anim} g ${p.view?.().grounded} · ` + awake.map((q: B) => `#${q.id} ${q.seq}/${q.role} ${q.awareness()} d ${Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z).toFixed(1)} dy ${(q.pos.y - p.pos.y).toFixed(1)} purs ${q.pursuingNow}`).join(' | '));
       // a foe it can fight: awake, present, within 12 m, reachable (height within 2 m); one out of reach gets shurikens
       let foe: B = null, fd = Infinity;
       for (const q of awake) {
@@ -228,7 +274,16 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       if (ri >= 0) {
         rolls.splice(ri, 1);
         side = -side;
-        down.push(side > 0 ? 'right' : 'left', 'forward');
+        // (a fighter does not roll off an edge: a side whose ground 3 m out drops more than 1.2 m is refused; both → back)
+        const dropAt = (sd: number) => {
+          const f = forwardFromYaw(yaw), r = rightFromYaw(yaw), fx = f.x, fz = f.z, rx = r.x, rz = r.z;
+          const dx = (fx + sd * rx) / Math.SQRT2, dz = (fz + sd * rz) / Math.SQRT2;
+          const g = w.ctx().physics.groundHeight(p.pos.x + dx * 3, p.pos.z + dz * 3, p.pos.y + 1.5).y;
+          return p.pos.y - g > 1.2;
+        };
+        if (dropAt(side)) side = -side;
+        if (dropAt(side)) down.push('back');
+        else down.push(side > 0 ? 'right' : 'left', 'forward');
         pressed.push('dodge');
       } else if (foe && reach && fd < 2.3) {
         if (t - lastAtk > 0.3) { pressed.push('attack'); lastAtk = t; }
@@ -246,11 +301,35 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
         if (t < unstickUntil) { down.push(side > 0 ? 'right' : 'left'); if (Math.round(t * 60) % 20 === 0) pressed.push('jump'); }
         if (t >= unstickUntil && unstickUntil > 0 && t - unstickUntil < 0.05) side = -side;
       }
+      // (a fighter does not charge a foe off an edge: while fighting, no step forward when the ground 1.5 m ahead drops
+      //  more than 1.2 m — it holds and throws instead)
+      if (foe && p.view?.().grounded && down.includes('forward')) {
+        const f = forwardFromYaw(yaw);
+        const g = w.ctx().physics.groundHeight(p.pos.x + f.x * 1.5, p.pos.z + f.z * 1.5, p.pos.y + 1.5).y;
+        if (p.pos.y - g > 1.2) {
+          for (let k = down.length - 1; k >= 0; k--) if (down[k] === 'forward' || down[k] === 'left' || down[k] === 'right') down.splice(k, 1);
+          if (t - lastThrow > 0.6) { pressed.push('throw'); lastThrow = t; }
+          edgeHolds++;
+        }
+      }
+      // (a fighter stuck in the air on a face — the motor's slide / cling at one point — lets go and pushes off: back + jump)
+      if (!p.view?.().grounded && Math.hypot(p.pos.x - airAt.x, p.pos.y - airAt.y, p.pos.z - airAt.z) < 0.6) airStill += 1 / 60;
+      else { airStill = 0; airAt = { ...p.pos }; }
+      if (airStill > 1.5) {
+        down.length = 0; pressed.length = 0;
+        down.push('back');
+        if (Math.round(airStill * 60) % 30 === 0) pressed.push('jump');
+        if (airStill > 3) { airStill = 0; airAt = { ...p.pos }; unsticks++; }
+      }
       w.step(scriptedInput(down, pressed, [], yaw));
     }
     meter.finish(`seed ${seed} end`);
     keepIdle(meter);
     const dead = !p.alive();
+    if (dead) {
+      const gi = lastHitGrp !== null ? order.indexOf(lastHitGrp) + 1 : 0;
+      deathTrace.push(`seed ${seed}: died to group ${lastHitGrp} (the ${gi}${gi === 1 ? 'st' : gi === 2 ? 'nd' : gi === 3 ? 'rd' : 'th'} met) · his pips when it woke ${lastHitGrp !== null ? pipsAt.get(lastHitGrp) : '?'} · its last three hits:\n    ` + hitRec.slice(-3).join('\n    '));
+    }
     const done = !dead && !stuck && prog >= endI - 1;
     if (dead) deaths++;
     if (done) { finished++; times.push(n / 60); }
@@ -276,4 +355,10 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   // (the Lead's bound, by group size: ≤ 3.0 s between attempts while two or more live; the last ≤ its cooldown + 1.5 s)
   if (ON) expect(maxIdle).toBeLessThanOrEqual(3.0);
   if (ON) expect(loneExcess).toBeLessThanOrEqual(0);
+  // (the cadence ruling) starts by different living members of a pursuing group ≥ pursueStartGap apart, in every fight; and,
+  // given the leashed row's rate on the same groups (P_RATE_REF, strike starts / min), the pursuing rate within ±10 %
+  if (deathTrace.length) console.log('FOREST DEATHS\n  ' + deathTrace.join('\n  '));
+  console.log(`FOREST CADENCE closest strike starts by different living members of a pursuing group: ${Number.isFinite(minStartGap) ? minStartGap.toFixed(2) + ' s (' + minStartAt + ')' : '-'} · strike starts / min ${(strikesAt / Math.max(awakeTime, 1e-9) * 60).toFixed(1)}${env.P_RATE_REF ? ` against the leashed ${env.P_RATE_REF}` : ''}`);
+  if (ON) expect(minStartGap).toBeGreaterThanOrEqual(PHANTOM_AI.pursueStartGap - 1e-6);
+  if (ON && env.P_RATE_REF) expect(Math.abs((strikesAt / Math.max(awakeTime, 1e-9) * 60) / Number(env.P_RATE_REF) - 1)).toBeLessThanOrEqual(0.1);
 }, 0);

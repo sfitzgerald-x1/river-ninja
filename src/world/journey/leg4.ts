@@ -9,7 +9,7 @@ import type { Level } from '../../core/contract';
 import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TEMPLE_GATE, toriiScale } from '../ascent/kit';
-import { LEG4_JOURNEY, KIT_PHASE } from '../relief';
+import { LEG4_JOURNEY, KIT_PHASE, FOREST_LOOP_ON } from '../relief';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { LEG4_ROAD } from '../relief.draft';
 import { Parts, fallenSpan } from './kit';
@@ -17,12 +17,16 @@ import { chainArc, chainAt, chainOf } from '../shrines';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
+import { FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
 import type { JourneyCtx, LegStructures } from './types';
 
 type XZ = [number, number];
 /** the snow road through the assassin forest: every `LEG4_ROAD` path whose id starts with 'snow-road', in the layout's
  *  order (the terrain coder splits it where its width changes: `snow-road`, `snow-road-narrows-1`, `snow-road-2` …) */
 export const SNOW_ROAD_IDS = LEG4_ROAD.filter((p) => p.id.startsWith('snow-road')).map((p) => p.id);
+/** THE WHITE ASSASSINS' PURSUIT LINE (contract #406, `ambush.pursuePath`; the lead's ruling: no new path): the forest
+ *  road's drawn pieces in walking order, joined end to end — the snow road's start through the loop to the brook bridge. */
+export const FOREST_PURSUIT_PATH = ['snow-road', 'snow-road-narrows-1', 'snow-road-2', 'snow-road-narrows-2', 'snow-road-3'];
 export const LEG4_ROAD_IDS = [...SNOW_ROAD_IDS, 'brook-bridge', 'village-road', 'climb-flight-1', 'climb-landing', 'climb-flight-2', 'temple-forecourt', 'gorge-stair', 'gorge-entry', 'gorge-far'];
 const J = LEG4_JOURNEY;
 const GJ = J.gorge;
@@ -285,6 +289,19 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     }
     P.out.checks.forest = { canes: n, ambushes: fights.length };
   }
+  // THE FOREST LOOP (forestLoop.ts; the user's decision, the lead's ruling (A)): the snow road with the loop in place of
+  // `snow-road-3`; F3's hides re-placed on it (a named move, ids kept); the loop's own structure (F4, F5, the palisade, its
+  // canes and thickets, the corridor's clears) is carried on `late` below. Leg 4's own lists above are built as on main.
+  const loopRoad: Vec3[] = [];
+  for (const id of LEG4_ROAD_IDS)
+    for (const v of id === 'snow-road-3' ? LOOP_LINE.map(([x, y, z]) => ({ x, y, z })) : pts(id)) if (!loopRoad.length || Math.hypot(loopRoad[loopRoad.length - 1].x - v.x, loopRoad[loopRoad.length - 1].z - v.z) > 0.05) loopRoad.push(v);
+  const oldStretch = pts('snow-road-3').slice(1);
+  // (the loop's ground and its structure are ONE feature: with the terrain coder's loop grading switched off — `FOREST_LOOP_ON`,
+  // which `lateEdits.test` flips — leg 4 builds as on main: no loop road, F3 where it hid, no loop structure)
+  const loopOn = FOREST_LOOP_ON.on;
+  const f3 = P.out.squads.find((sq) => sq.key === 'F3');
+  const f3Move = loopOn && f3 ? relocateF3(ctx, f3, loopRoad, LEG4.forest) : null;
+  if (f3Move) P.out.checks.f3Moved = f3Move;
 
   // --------------------------------------------------------------------------------------------------- the brook
   crossingDeck(P, phys, 'brook-bridge', pts('brook-bridge'), 3);
@@ -537,5 +554,14 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   P.out.also = [{ structures: journeyLeg1Ambush(ctx), ninja: LEG1_AMBUSH.ninja, group: LEG1_AMBUSH.group }];
   // THE HOLLOW RONIN's CEMETERY (leg 3's field), applied at the very end of the build so no solid id moves (cemetery.ts)
   P.out.late = [...(P.out.late ?? []), { structures: journeyCemetery(ctx), ninja: CEMETERY.ninja, group: CEMETERY.group }];
+  // THE FOREST LOOP's own structure, after everything the build adds (no id on main moves); the validator and the walks
+  // follow the loop from here on
+  if (loopOn) {
+    P.out.late = [...(P.out.late ?? []), { structures: journeyForestLoop(ctx, P.out, loopRoad, oldStretch, { shrine: LEG4.shrines.village, along: LEG4.forest.along, lateral: LEG4.forest.lateral, spacing: LEG4.forest.spacing, shrineClear: LEG4.forest.shrineClear, fightGrade: LEG4.forest.fightGrade, cane: LEG4.forest.cane }), ninja: FOREST_LOOP.ninja, group: FOREST_LOOP.group }];
+    P.out.checks.road = loopRoad;
+  }
+  // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
+  for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
+    if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
   return P.out;
 }
