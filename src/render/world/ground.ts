@@ -28,7 +28,7 @@ function shore(data:TerrainData,rivers:readonly River[]) {
  * non-planar term is twist*u*v. On an n×n grid the maximum vertical error is
  * |twist|/(4*n²), also for triangles in a stitched subcell (bounded covariance).
  * Use dyadic steps so the coarse side of a seam can reuse every finer vertex. */
-export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[], scarp?:Uint8Array) {
+export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[], scarp?:Uint8Array, garden?:{x:number;z:number}) {
   const damp=rivers ? Array.from(shore(data,rivers)) : undefined;
   const { cols, rows, heights, cellSize, paint } = data;
   const positions: number[] = [], colors: number[] = [], index: number[] = [];
@@ -63,6 +63,15 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
       }
       ice[2*i]=255;
       ice[2*i+1]=Math.round(255*Math.min(1,Math.sqrt(nearestSq)*cellSize/5));
+    } else if(ice && garden && data.originZ+row*cellSize>garden.z+76 && Math.abs(data.originX+col*cellSize-garden.x-12)<56) {
+      // On the dry cliff behind the garden the shore-distance byte is free.
+      // Store depth below the local lip in quarter metres. The cliff rises in
+      // one cell (north, or east at the jog behind the court); interpolate
+      // from its foot to its actual, irregular top through every subdivision.
+      const north=row+1<rows ? heights[i+cols] : heights[i];
+      const east=col+1<cols ? heights[i+1] : heights[i];
+      const lip=Math.max(north,east-heights[i]>8*cellSize ? east : heights[i]);
+      ice[2*i+1]=Math.min(255,Math.round(4*(lip-heights[i])));
     }
     const tone = tones[surface] ?? tones[0];
     paintMix.push(surface===0?255:0, surface===1?255:0, surface===2?255:0, scarp?.[i]??0);

@@ -129,8 +129,9 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.toll={value:new T.Vector2(toll.x,toll.z)};
     }
     const scarps = escarpments(level, paths);
-    const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask);
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
+    const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask,
+      mountainLeg ? cherry?.pos : undefined);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
       wash.uniforms.winterCherry={value:cherry ? new T.Vector3(cherry.pos.x,cherry.pos.z,cherry.scale) : new T.Vector3()};

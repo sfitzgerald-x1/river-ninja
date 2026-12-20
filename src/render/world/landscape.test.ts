@@ -215,6 +215,27 @@ it('recesses only the distant peaks behind the marked drop and keeps the mist ou
   clouds.dispose();field.dispose();
 });
 
+it('backs both Journey summit shoulders with the existing belt beyond the playable field',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-150,-460,2,151,676,()=>0);
+  level.bounds=box3(-150,-40,-460,150,160,890);
+  const before=mountains(level);
+  level.decor.push({id:1000,seed:1,kind:'blossom',tag:'snow-sakura',leg:4,pos:{x:-3,y:69,z:773},yaw:0,scale:1});
+  const after=mountains(level), peaks=[0,0];
+  expect(after.length).toBe(before.length);
+  after.forEach((belt,k)=>{
+    const p=belt.geometry.attributes.position,q=before[k].geometry.attributes.position;
+    expect(p.count).toBe(q.count);
+    for(let i=0;i<p.count;i++) if(p.getY(i)!==q.getY(i)) {
+      if(k!==0 || p.getZ(i)<=level.bounds.max.z) throw Error('changed a ridge outside the summit backdrop');
+      const side=p.getX(i)>0 ? 1 : 0;
+      peaks[side]=Math.max(peaks[side],p.getY(i));
+    }
+  });
+  expect(Math.min(...peaks)).toBeGreaterThan(110);
+  for(const mesh of [...before,...after]) { mesh.geometry.dispose();mesh.material.dispose(); }
+});
+
 it('drapes the ends of run walls, never the central banner or landing',()=>{
   for(const alongX of [true,false]) {
     const w=alongX ? 4 : .7, d=alongX ? .7 : 4;
