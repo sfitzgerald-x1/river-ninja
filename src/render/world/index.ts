@@ -13,6 +13,7 @@ import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
+import { palaceRim } from './palaceRim';
 import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -176,6 +177,11 @@ export class InkWorldRenderer implements WorldRenderer {
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
+    if(court) {
+      const rim=palaceRim(court,terrain,paths);
+      for(const face of rim.faces) batch(face,f=>f.escarpment(face,terrain));
+      for(const bush of rim.clumps) batch(bush,f=>f.markProp(()=>f.litter(bush.leaves,true)),true);
+    }
     for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
     for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
       batch(patch,f=>{

@@ -924,6 +924,10 @@ export interface RunView {
   /** Seconds since runStart (simulation clock). */
   time: number;
   kills: number;
+  /** The run's UNIQUE kills: spawn ids counted once each (a respawned enemy re-killed and runtime actors never count).
+   *  Kill-earned heart pips are earned on this count (see GameEvents.maxHealthUp); the HUD's progress reads it. `kills`
+   *  above is the score, which carries streak weights. */
+  uniqueKills?: number;
   /** Deaths so far this run. */
   deaths?: number;
   /** Bosses defeated so far (0..4); the next boss is BOSS_ORDER[bosses]. */
@@ -933,7 +937,9 @@ export interface RunView {
   result?: RunResult;
   /** undefined while running; null when finished but unranked (death, or slower than the top entries); else 1-based. */
   rank?: number | null;
-  /** Stored leaderboard: DESCOPED for now (user) — the game leaves it absent. */
+  /** On the end screen: this browser's local leaderboard for this level + seed (completed full clears only, best first:
+   *  the clear time, then fewer deaths, then more kills; at most 10), this run included when it placed (`rank`). Absent
+   *  for a practice start or before the run ends. The HUD draws it with its time, kills and deaths columns. */
   leaderboard?: readonly RunResult[];
   /** On the end screen: an X (Twitter) post intent with this run's score and a link to the game. The game shows a
    *  "Share on X" link that opens it; the HUD may also draw the score card it describes. */
@@ -1131,6 +1137,15 @@ export interface GameEvents {
    *  seconds), then `{ closed: true }` when they become solid. `{ closed: false }` with no `closeIn` = open (also an
    *  aborted swing swinging back open). */
   gate: { fortId: number; closed: boolean; seal?: boolean; closeIn?: number };
+  /** The gate controller (src/core/gates.ts, game only) asks the PLAYER to step off a fort's gate / ward line, emitted
+   *  once per sim step while it holds: after `bossEngaged`, the gate's close has been pending for GATE_NUDGE_HOLD_S
+   *  SOLELY because the player's body overlaps the gate box or a ward box while his centre is inside the fort
+   *  (`sealInside` ?? courtyard); any other body on the line holds it as before (no nudge). `dir` is a unit horizontal
+   *  axis that carries him inward to clear floor; `minClear` is how far (m) along `dir` his body must travel to leave
+   *  the box. The PLAYER MOTOR must floor his velocity along `dir` at GATE_NUDGE_SPEED in EVERY state (grounded,
+   *  attacking, rolling, airborne, wall-running) while it receives this, with his control across `dir` free, no damage,
+   *  no stagger and no cancelled action; only a dead player is exempt. The door / veil renderers may draw the push. */
+  gateNudge: { fortId: number; actorId: number; dir: Vec3; minClear: number };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   /** An ambush springs (once per group): the tell. `pos` is the cover anchor where the ambushers hide (the centroid of
