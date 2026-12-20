@@ -387,11 +387,14 @@ export class HollowRonin implements BossActor {
     }
     return distXZ(p, this.post) <= RONIN.leash;
   }
-  /** THE LEASH's area (the Lead): the fort's whole enclosure (its bounds), not the court rectangle inset from the walls —
-   *  a player fighting along the inside of his walls, on a plinth or on a wall top inside the ring is not "gone". */
+  /** THE LEASH's area (the Lead): where the gate controller counts the player as inside — the fort's `sealInside` (the
+   *  walls' inner faces) when it has one, else its whole enclosure (its bounds); not the court rectangle inset from the
+   *  walls. A player in the band along the inside of his walls is "in"; one in a wall-gap nook, in the doorway, on a wall
+   *  top or outside is not, and all of it counts toward the same leashTime (a nook / doorway loop resets him with his
+   *  full heal instead of chipping a Ronin whose wards never rise). Read by the leash only. */
   private inRing(p: Vec3): boolean {
     if (!this.fort) return this.inArena(p);
-    const b = this.fort.bounds;
+    const b = (this.fort as { sealInside?: Box3 }).sealInside ?? this.fort.bounds;
     return p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
   }
   private arenaCentre(): Vec3 {
