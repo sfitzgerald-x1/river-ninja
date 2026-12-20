@@ -546,6 +546,20 @@ export const PHANTOM = {
   cooldown: 5, // before the next vanish; meanwhile it keeps to the squad's ring and does not melee
   fallback: 'blade' as const, // no valid appear point within cooldown + this many tries → fights as a blade until one exists
   maxTries: 3,
+  /**
+   * THE SNOW ASSASSIN (user, launch day: "can we make these assassins all white ninjas, as stronger variants of the
+   * ninjas with the phase ability?"): a phantom spawned with `ambush` (the journey's leg-4 forest; CharacterView
+   * .snowAssassin). STRONGER = TOUGHER AND MORE OFTEN, never harder-hitting or harder to read: its strike stays
+   * `strikeDamage` (three assassins must never kill from full health before the player can act), and `appearTell`,
+   * the leap, `recover` (the punish window), the 0.25 s strike spacing, the ambush leash and the found-first kill are
+   * the plain phantom's. Measured on main's forest (boss coder, four bots, seeds 1–20, health {24, 36} × cooldown
+   * {5, 3.5, 2.5}): at 36 / 2.5 the average bot loses 0.55 pips per walk (0.25 at 24 / 5), 0 deaths in every cell,
+   * worst single ambush ≤ 2 pips, the sprinter unchanged; hits to kill go from 3 light / 3 shurikens to 4 / 5.
+   */
+  snow: {
+    hp: 36,
+    cooldown: 2.5,
+  },
 } as const;
 
 /**

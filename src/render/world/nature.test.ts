@@ -58,7 +58,7 @@ it.each(['maple','summer','blossom'] as const)('grafts three %s leaders into a t
     expect(Math.hypot(pivot.x,pivot.z)).toBeLessThan(.001);
   }
   const grafts=near.instanceMatrix.array.slice();
-  for(const d of [42.01,53.99,54.01,75,88,93,129.99,130.01,310]) {
+  for(const d of [63.01,75,88,93,129.99,130.01,310]) {
     forest.update(new T.Vector3(d,0,0),130);
     expect(near.count).toBe(0);
     expect(mid.count+far.count).toBe(3);
@@ -184,17 +184,17 @@ it('uses stable variants, preserving decor yaw and scale across the two model ba
   const variants = new Map([[key, [{geometry, material}]]]);
   const forest = new Forest([{kind: 'blossom', seed: 12907970, matrix, stem}], {variants, dispose() {}});
   const [near, mid] = forest.meshes;
-  for (const distance of [0, 42, 43, 130, 131]) {
+  for (const distance of [0, 42, 43, 63, 64, 130, 131]) {
     forest.update(new T.Vector3(distance, 0, 0), 130);
-    expect(near.count).toBe(Number(distance <= 42));
-    expect(mid.count).toBe(Number(distance > 42));
+    expect(near.count).toBe(Number(distance <= 63));
+    expect(mid.count).toBe(Number(distance > 63));
     const actual = new T.Matrix4();
-    (distance <= 42 ? near : mid).getMatrixAt(0, actual);
+    (distance <= 63 ? near : mid).getMatrixAt(0, actual);
     expect(actual.elements[0]).toBeCloseTo(7.74 * Math.cos(1.2), 5);
     expect(actual.elements[2]).toBeCloseTo(-7.74 * Math.sin(1.2), 5);
   }
   stem.visible = false;
-  forest.update(new T.Vector3(55, 0, 0), 130);
+  forest.update(new T.Vector3(75, 0, 0), 130);
   expect(mid.count).toBe(0);
   near.dispose(); mid.dispose(); geometry.dispose(); material.dispose();
 });
