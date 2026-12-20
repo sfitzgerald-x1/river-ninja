@@ -281,3 +281,21 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
     }
   });
 });
+
+describe('fire tell: the moment it lights', () => {
+  it('her lane, whose tell ends the instant it lights (duration = dangerStart), still flares lit for a moment', () => {
+    const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
+    const warm = (c: T.Color) => {
+      const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+      return k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05;
+    };
+    const at = (time: number) => {
+      const t = new FireTell(), { stamps, batch } = recorder();
+      t.start({ ...lane(), duration: 0.5, dangerStart: 0.5, hurtHeight: 0.6 } as never, flatGround); t.draw(time, 0, camera, batch);
+      return stamps;
+    };
+    expect(at(0.3).filter(s => warm(s.color))).toHaveLength(0); // its warning
+    expect(at(0.55).filter(s => warm(s.color)).length).toBeGreaterThan(10); // lit, at the moment it hurts
+    expect(at(0.75)).toHaveLength(0); // then gone (its fire is the patches')
+  });
+});

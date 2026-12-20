@@ -23,6 +23,8 @@ const ease = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * 
 export const FIRE_EDGE_SLACK = 0.3;
 /** Seconds a dropped warning (its cast broken in its windup: it never lights) takes to fade out, harmless. */
 export const WARN_FADE = 0.3;
+/** Seconds an armed tell is drawn lit at the least (her lane's tell ends the instant it lights). */
+export const LIT_FLARE = 0.2;
 /** How far past its published half-width her fire is drawn. None: the drawn band IS the published one (± halfWidth);
  *  the mechanics' extra 0.3 m is a body's radius — a body touching the drawn band is hit (the Lead's ruling). Nothing
  *  lit lies outside it. */
@@ -204,8 +206,11 @@ export class FireTell {
     const ds = Math.min(Math.max(0, e.dangerStart ?? 0), e.duration * 0.98);
     this.armed = e.dangerStart !== undefined; this.warnFor = ds;
     this.hurtHeight = e.hurtHeight !== undefined && e.hurtHeight > 0 ? e.hurtHeight : Infinity;
-    this.owner = e.ownerId; this.remaining = this.duration = e.duration - ds;
-    this.endTime = e.startTime === undefined ? undefined : e.startTime + e.duration;
+    // A tell that lights for (almost) no time — her lane hurts at the instant it lights (its tell ends there) — still flares
+    // lit for LIT_FLARE s, so the moment it lights is unmistakable.
+    const flare = this.armed ? Math.max(0, LIT_FLARE - (e.duration - ds)) : 0;
+    this.owner = e.ownerId; this.remaining = this.duration = e.duration - ds + flare;
+    this.endTime = e.startTime === undefined ? undefined : e.startTime + e.duration + flare;
     this.warnUntil = e.startTime === undefined ? -Infinity : e.startTime + ds; this.warnLeft = e.startTime === undefined ? ds : 0;
     this.dropAt = NaN;
   }
