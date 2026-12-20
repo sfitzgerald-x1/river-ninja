@@ -2234,7 +2234,7 @@ export class EmpressActor implements BossActor {
     const a = { x: (box.min.x + box.max.x) / 2, y, z: (box.min.z + box.max.z) / 2 };
     this.meteor = { box, a, impactAt: ctx.time + METEOR.warn };
     this.stats.meteors++;
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn });
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn, dangerStart: METEOR.warn }); // (EMPRESS-FAIR: its impact is its danger start; the impact itself is full height)
   }
   private meteorImpact(ctx: SimContext): void {
     const m = this.meteor!;
