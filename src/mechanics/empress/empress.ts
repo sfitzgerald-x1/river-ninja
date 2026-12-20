@@ -158,6 +158,7 @@ type Act = 'dormant' | 'move' | 'dash' | 'hop' | 'rise' | 'charge' | 'cast' | 'd
 /** A fire LINE: tell (ground) until `lightAt`, then it lights (1 pip to anyone on it at that instant) and leaves discs. */
 export interface LineEffect {
   kind: 'line';
+  tellId?: number;
   a: Vec3;
   b: Vec3;
   start: number;
@@ -169,6 +170,8 @@ export interface LineEffect {
 /** A fire RING closing from EMPRESS.ring.outer to its centre over closeTime. */
 export interface RingEffect {
   kind: 'ring';
+  /** its groundTell's id (EMPRESS-FAIR: a warning that will not light is cancelled by it) */
+  tellId?: number;
   /** R1: published in its windup, not yet lit (it cannot hurt; `start` is when it lights) */
   pending?: boolean;
   /** (a meter) cast at a player she sensed unseen (the sense latch's ring) */
@@ -294,7 +297,10 @@ export class EmpressActor implements BossActor {
   /** METEOR: the camp timer (fills on a top, drains on the floor at the same rate). */
   private campT = 0;
   /** METEOR: the pending strike (the mark is drawn from its cast to `impactAt`). */
-  private meteor: { box: Box3; a: Vec3; impactAt: number } | null = null;
+  private meteor: { box: Box3; a: Vec3; impactAt: number; tellId?: number } | null = null;
+  /** EMPRESS-FAIR: her tells' ids (unique for the run) and the warnings still live (tellId → the time its danger starts) */
+  private tellSeq = 0;
+  private readonly liveTells = new Map<number, number>();
   private nextMeteorAt = -Infinity;
   /** METEOR: the struck footprint while it burns, and each body's time on it. */
   private burningTop: { box: Box3; until: number } | null = null;
@@ -639,6 +645,8 @@ export class EmpressActor implements BossActor {
 
   /** Her bolts cut out of the air, her pending lines / rings dropped, HER patches quenched (never another owner's fire). */
   private clearAll(ctx: SimContext): void {
+    // EMPRESS-FAIR: her reset, death, his death, a disengage: every warning still live will not reach its danger
+    for (const id of [...this.liveTells.keys()]) this.cancelTell(ctx, id);
     this.effects.length = 0;
     this.resolve = null; // R3: no window survives a reset / her death / his death
     this.windowUntil = -Infinity;
@@ -989,13 +997,14 @@ export class EmpressActor implements BossActor {
   private silence(ctx: SimContext): void {
     if (this.dead) return;
     this.silenced = true;
+    // EMPRESS-FAIR: his death — every warning of hers still live will not reach its danger
+    for (const id of [...this.liveTells.keys()]) this.cancelTell(ctx, id);
     this.pendingRelease = null;
     this.castQueue = [];
     this.effects.length = 0;
     for (const p of this.boltProj.values()) if (p.alive()) p.cut?.();
     this.boltProj.clear();
     this.bolts.clear();
-    void ctx;
   }
 
   /**
@@ -1019,6 +1028,12 @@ export class EmpressActor implements BossActor {
 
   private breakCast(ctx: SimContext, isCast = true): void {
     if (isCast) this.stats.breaks++;
+    // EMPRESS-FAIR: a break in a ring's windup: its warning is cancelled now (strictly before it would have lit)
+    const warned = this.pendingRelease?.ring;
+    if (warned) {
+      this.dropEffect(warned);
+      this.cancelTell(ctx, warned.tellId);
+    }
     this.dropDrift = null;
     this.airStun = false;
     this.staggerOnLanding = false;
@@ -2293,13 +2308,15 @@ export class EmpressActor implements BossActor {
       max: { x: lx ? Math.min(b.max.x, P.pos.x + METEOR.chase) : b.max.x, y, z: lz ? Math.min(b.max.z, P.pos.z + METEOR.chase) : b.max.z },
     };
     const a = { x: (box.min.x + box.max.x) / 2, y, z: (box.min.z + box.max.z) / 2 };
-    this.meteor = { box, a, impactAt: ctx.time + METEOR.warn };
+    const tellId = this.newTell(ctx, METEOR.warn);
+    this.meteor = { box, a, impactAt: ctx.time + METEOR.warn, tellId };
     this.stats.meteors++;
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn, dangerStart: METEOR.warn }); // (EMPRESS-FAIR: its impact is its danger start; the impact itself is full height)
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn, dangerStart: METEOR.warn, tellId }); // (EMPRESS-FAIR: its impact is its danger start; the impact itself is full height)
   }
   private meteorImpact(ctx: SimContext): void {
     const m = this.meteor!;
     this.meteor = null;
+    this.litTell(m.tellId);
     this.nextMeteorAt = ctx.time + METEOR.every;
     const c = { x: (this.court.min.x + this.court.max.x) / 2, z: (this.court.min.z + this.court.max.z) / 2 };
     for (const a of [...ctx.actors]) {
@@ -2924,7 +2941,18 @@ export class EmpressActor implements BossActor {
   /** B4: the release decided last step goes out now — unless the cast was broken / cancelled in between. */
   private commitRelease(ctx: SimContext): void {
     const pr = this.pendingRelease;
-    if (pr?.lightAt !== undefined && ctx.time + 1e-9 < pr.lightAt && this.act === 'charge') return; // R1: still in its windup
+    if (pr?.lightAt !== undefined && ctx.time + 1e-9 < pr.lightAt && this.act === 'charge') {
+      // R1: still in its windup. On its LAST tick before it lights it is admitted again (B3): refused, it is cancelled
+      // now — strictly before its danger — and never lights
+      if (pr.ring && ctx.time + ctx.dt + 1e-9 >= pr.lightAt && this.choose(ctx, 'ring', pr.P) !== 'ring') {
+        this.pendingRelease = null;
+        this.dropEffect(pr.ring);
+        this.cancelTell(ctx, pr.ring.tellId);
+        this.stats.refusedIgnitions++;
+        this.setAct('descend');
+      }
+      return;
+    }
     this.pendingRelease = null;
     if (!pr || this.act !== 'charge' || this.dead || !this.engaged || this.silenced) return;
     if (!ctx.player || !ctx.player.alive()) return; // he died this step: no release (the reset follows)
@@ -2941,12 +2969,7 @@ export class EmpressActor implements BossActor {
     // ring is not turned into a fan at the last moment (its band has been on the ground for the windup): refused, it
     // simply does not light
     if (pr.ring) {
-      if (this.choose(ctx, 'ring', pr.P) !== 'ring') {
-        this.dropEffect(pr.ring);
-        this.stats.refusedIgnitions++;
-        this.setAct('descend');
-        return;
-      }
+      // (admitted on its last windup tick; at the light it goes out as warned)
     } else if (pat !== 'fan' && this.choose(ctx, pat, pr.P) !== pat) pat = 'fan';
     const at = ctx.time + this.landDelay(pat, pr.P);
     if (this.mayLand('cast', at - 0.05, at + 0.05)) this.land('cast', at - 0.05, at + 0.05);
@@ -2970,7 +2993,7 @@ export class EmpressActor implements BossActor {
       const b = this.clipFrom(ctx, a, lt.b);
       const line: LineEffect = { kind: 'line', a, b, start: ctx.time, lightAt: ctx.time + EMPRESS.line.telegraph, lit: false, origin: { ...P } };
       this.effects.push(line);
-      this.groundTell(ctx, { kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: EMPRESS.line.halfWidth, duration: EMPRESS.line.telegraph, dangerStart: EMPRESS.line.telegraph, hurtHeight: EMPRESS_AI.hurtHeight });
+      line.tellId = this.groundTell(ctx, { kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: EMPRESS.line.halfWidth, duration: EMPRESS.line.telegraph, dangerStart: EMPRESS.line.telegraph, hurtHeight: EMPRESS_AI.hurtHeight });
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: (a.x + b.x) / 2, y: P.y, z: (a.z + b.z) / 2 }, kind: 'fire', duration: EMPRESS.line.telegraph });
     } else {
       // R1: the ring was published in its windup (warnRing); it lights now: the band at the starting radius may hurt from
@@ -2979,6 +3002,7 @@ export class EmpressActor implements BossActor {
       if (!ring0) this.effects.push(ring);
       ring.pending = false;
       ring.start = ctx.time;
+      this.litTell(ring.tellId);
       if (this.sensedCast) this.stats.senseRings++;
       const reach = EMPRESS.ring.thickness / 2 + 0.3;
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...ring.centre }, kind: 'fire', duration: Math.max(0, EMPRESS.ring.closeTime * (1 - reach / EMPRESS.ring.outer)) });
@@ -3007,7 +3031,7 @@ export class EmpressActor implements BossActor {
     ring.pending = true;
     this.effects.push(ring);
     this.pendingRelease = { pat: 'ring', P: { ...ring.centre }, at: ctx.time, ring, lightAt: ctx.time + W };
-    this.groundTell(ctx, { kind: 'fireRing', a: { ...ring.centre }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: W + EMPRESS.ring.closeTime, reach: ring.reach, dangerStart: W, hurtHeight: EMPRESS_AI.hurtHeight });
+    ring.tellId = this.groundTell(ctx, { kind: 'fireRing', a: { ...ring.centre }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: W + EMPRESS.ring.closeTime, reach: ring.reach, dangerStart: W, hurtHeight: EMPRESS_AI.hurtHeight });
   }
 
   private dropEffect(e: Effect): void {
@@ -3086,6 +3110,7 @@ export class EmpressActor implements BossActor {
       if (e.kind === 'line') {
         if (!e.lit && ctx.time + 1e-9 >= e.lightAt) {
           e.lit = true;
+          this.litTell(e.tellId);
           drop(e);
           this.lightLine(ctx, e);
         }
@@ -3094,7 +3119,10 @@ export class EmpressActor implements BossActor {
       // R1: a ring in its windup is a warning: it cannot hurt, and it is dropped if its staged release went away (a broken
       // or cancelled cast, a reset)
       if (e.pending) {
-        if (this.pendingRelease?.ring !== e) drop(e);
+        if (this.pendingRelease?.ring !== e) {
+          drop(e);
+          this.cancelTell(ctx, e.tellId); // a broken / cancelled cast: its warning will not light
+        }
         continue;
       }
       const r = this.ringRadius(e, ctx.time);
@@ -3136,7 +3164,9 @@ export class EmpressActor implements BossActor {
    * + FIRE.height: a top above that — a plinth's deck — is not the floor the fire is on).
    */
   private lowFire(ctx: SimContext, feet: Vec3, baseY: number): boolean {
-    const g = ctx.physics.groundHeight(feet.x, feet.z, feet.y + 0.05).y;
+    // (the TERRAIN under the feet — her floor and its low rises — never a box top: a body on a crate or a deck over her fire
+    // is not on the surface the fire lies on; the shared fire field's rule for a patch on the ground)
+    const g = ctx.physics.terrainHeight(feet.x, feet.z);
     return feet.y - g <= EMPRESS_AI.hurtHeight + 1e-6 && g >= baseY - FIRE.below && g <= baseY + FIRE.height;
   }
 
@@ -3419,9 +3449,29 @@ export class EmpressActor implements BossActor {
     return Math.min(e.reach[i], e.reach[(i + 1) % N]);
   }
 
-  private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number; reach?: number[]; dangerStart?: number; hurtHeight?: number }): void {
+  private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number; reach?: number[]; dangerStart?: number; hurtHeight?: number }): number {
     // startTime: when it was cast (sim clock), so VFX draws a contracting ring at its true radius between renders
-    ctx.events.emit('groundTell', { ownerId: this.id, ...e, startTime: ctx.time });
+    const tellId = this.newTell(ctx, e.dangerStart ?? 0);
+    ctx.events.emit('groundTell', { ownerId: this.id, ...e, startTime: ctx.time, tellId });
+    return tellId;
+  }
+  /** A new tell id, its warning live until its danger starts. */
+  private newTell(ctx: SimContext, dangerStart: number): number {
+    const id = ++this.tellSeq;
+    this.liveTells.set(id, ctx.time + dangerStart);
+    return id;
+  }
+  /** The tell reached its danger (it lit): no longer cancellable. */
+  private litTell(id: number | undefined): void {
+    if (id !== undefined) this.liveTells.delete(id);
+  }
+  /** EMPRESS-FAIR: a warning that will not reach its danger — `groundTellCancel`, once, strictly before its danger starts. */
+  private cancelTell(ctx: SimContext, id: number | undefined): void {
+    if (id === undefined) return;
+    const at = this.liveTells.get(id);
+    if (at === undefined) return;
+    this.liveTells.delete(id);
+    if (ctx.time < at - 1e-9) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: id });
   }
 
   // ---------------------------------------------------------------- squad slash spacing (every landing reserved)

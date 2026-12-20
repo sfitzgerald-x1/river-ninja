@@ -31,7 +31,7 @@ import { Health } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, COMBAT, EMPRESS, HEAVY, MOVE } from '../shared/tuning';
-import type { EmpressActor, LineEffect, RingEffect } from './empress';
+import { EMPRESS_AI, type EmpressActor, type LineEffect, type RingEffect } from './empress';
 import { court, type Court } from './testkit';
 
 const DT = FIXED_DT;
@@ -61,6 +61,9 @@ export interface FightResult {
   t: number;
   pipsLost: number;
   pipsBy: Record<string, number>;
+  /** EMPRESS-FAIR R3: her punish windows offered / attempted (the bot ran for it) / those with a sword hit landed; sword hits
+   *  in windows; offered within 12 m; pips lost while committed to a window, and in the 2 s after a window hit, by source. */
+  win: { offered: number; near: number; attempted: number; landed: number; hits: number; pipsIn: Record<string, number>; pipsAfter: Record<string, number> };
   empressHp: number;
   heaviesKilled: number;
   casts: number;
@@ -102,6 +105,11 @@ export interface FightResult {
 }
 
 export interface FightOptions {
+  /** EMPRESS-FAIR R3: the bot goes for her PUNISH WINDOW when one of her attacks resolves (default on). The average bot:
+   *  reaction as for any opening, only when it can arrive (≤ 12 m at the resolution, nothing of hers lit between), and it
+   *  hesitates 30 % of the time (no run); it swings and leaves when her two-cut may answer (half the window). The skilled
+   *  bot: every window it can reach (≤ 14.5 m), out before the two-cut. false = the old bot (the window ignored). */
+  useWindow?: boolean;
   /** THE REAL ARENA: a game level (e.g. `buildAscent(seed)` with its spawns cut to her fort's group). Her court, the
    *  player's start (inside its gate) and the rectangle the bot keeps to come from its fort record; the game's gate
    *  controller runs. Absent = the bench court (`empressCourt`). */
@@ -363,8 +371,41 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       else if (actNow === 'cutRecover' && !herCutMissed) herOpening = { ...window(now + EMPRESS.twoCut.recover), go: now + Math.max(DT, anticipate()), kind: 'cut' };
       else if (actNow === 'recover' && herOpening?.kind === 'land') herOpening.end = now + EMPRESS.levitate.landRecover; // touchdown seen: the window from it
       else if (actNow === 'recover' && herOpening?.kind === 'drop') herOpening.end = Infinity;
-      else if (actNow !== 'recover' && actNow !== 'descend') herOpening = null;
+      else if (actNow !== 'recover' && actNow !== 'descend' && herOpening?.kind !== 'window') herOpening = null;
       herActWas = actNow;
+    }
+    // EMPRESS-FAIR R3: her punish window opens as her attack resolves
+    {
+      const Ew = E as unknown as { windowOpen?: boolean; windowFrom?: number; windowUntil?: number };
+      const openNow = !!Ew.windowOpen && now < (Ew.windowUntil ?? -Infinity);
+      if (openNow && !winWas) {
+        win.offered++;
+        const dist0 = distXZ(p.pos, E.pos);
+        if (dist0 <= 12) win.near++;
+        if (useWindow) {
+          // nothing of hers lit between them (a burning patch on the straight run)
+          let lit = false;
+          for (let k = 1; k <= 10 && !lit; k++) {
+            const q = { x: p.pos.x + ((E.pos.x - p.pos.x) * k) / 11, y: floorY, z: p.pos.z + ((E.pos.z - p.pos.z) * k) / 11 };
+            if (burningAt(q)) lit = true;
+          }
+          const reach = kind === 'skilled' ? 14.5 : 12;
+          const go = !lit && dist0 <= reach && (kind === 'skilled' || rng.next() >= 0.3);
+          const from = Ew.windowFrom ?? now;
+          const W = (Ew.windowUntil ?? now) - from;
+          // he swings until her two-cut may answer (half the window), the skilled bot a little before
+          herOpening = { end: from + W * EMPRESS_AI.punish.cutAfter - (kind === 'skilled' ? 0.1 : 0), commit: go, go: now + Math.max(DT, anticipate()), kind: 'window' };
+          winCommitted = go;
+          winLandedThis = false;
+          if (go) win.attempted++;
+        }
+      }
+      if (!openNow && winWas && herOpening?.kind === 'window') {
+        herOpening = null;
+        winCommitted = false;
+      }
+      if (herOpening?.kind === 'window' && now >= herOpening.end) winCommitted = false;
+      winWas = openNow;
     }
     if (herOpening && !herOpening.told) {
       herOpening.told = true;
@@ -438,6 +479,22 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   let lastHpSeen = p.hp();
   w.sim.events.on('heal' as never, (e: { amount: number }) => void (healEv += e.amount));
   let killedBy = '';
+  const win = { offered: 0, near: 0, attempted: 0, landed: 0, hits: 0, pipsIn: {} as Record<string, number>, pipsAfter: {} as Record<string, number> };
+  let winWas = false;
+  let winCommitted = false;
+  let winLandedThis = false;
+  let lastWinHitAt = -Infinity;
+  const useWindow = o.useWindow ?? true;
+  w.sim.events.on('hit', (e) => {
+    if (e.attackerId === p.id && e.targetId === E.id && e.kind !== 'shuriken' && e.kind !== 'fire' && e.damage > 0 && herOpening?.kind === 'window' && w.sim.time < herOpening.end + 0.4) {
+      win.hits++;
+      lastWinHitAt = w.sim.time;
+      if (!winLandedThis) {
+        winLandedThis = true;
+        win.landed++;
+      }
+    }
+  });
   w.sim.events.on('hit', (e) => {
     if (e.targetId !== p.id) return;
     // a guard's hit by its ATTACK (cleave / sweep / thrust; the riposte is 'shove')
@@ -449,6 +506,8 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       by = `empress/${src}`;
     }
     pipsBy[by] = (pipsBy[by] ?? 0) + e.damage;
+    if (winCommitted && herOpening?.kind === 'window') win.pipsIn[by] = (win.pipsIn[by] ?? 0) + e.damage;
+    if (w.sim.time - lastWinHitAt <= 2) win.pipsAfter[by] = (win.pipsAfter[by] ?? 0) + e.damage;
     if (e.killed) killedBy = by;
     o.trace?.(`  HIT ${w.sim.time.toFixed(2)} ${by} dmg ${e.damage} P(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)}) E ${E.debug().act} mode ${p.motor.mode} last ${lastWhy} safe ${JSON.stringify(safeSpot())} heavyD ${Math.min(...w.heavies.filter((h) => h.alive()).map((h) => distXZ(h.pos, p.pos))).toFixed(1)}`);
   });
@@ -748,7 +807,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     // 2b. punish her when she is open
     // (an anticipated opening: he may start closing at the predicted moment even a little before it opens; he swings
     // only once it is open)
-    const open = d.act === 'recover' || d.act === 'drop' || d.act === 'stagger' || d.act === 'cutRecover' || d.act === 'flinch';
+    const open = d.act === 'recover' || d.act === 'drop' || d.act === 'stagger' || d.act === 'cutRecover' || d.act === 'flinch' || (herOpening?.kind === 'window' && now < herOpening.end);
     const guarded = heavies.some((h) => h.alive() && distXZ(h.pos, E.pos) < 4.5 && h.view().anim !== 'recover' && h.view().anim !== 'stagger');
     if ((open || d.act === 'descend') && herOpening && E.alive() && !guarded && commits(herOpening, E.pos)) {
       branch = 'punishHer';
@@ -956,6 +1015,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     t,
     pipsLost: pips,
     pipsBy,
+    win,
     empressHp: E.hp(),
     heaviesKilled: heavies.filter((h) => !h.alive()).length,
     casts: E.stats.casts.fan + E.stats.casts.line + E.stats.casts.ring,
