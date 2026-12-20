@@ -257,6 +257,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #ifdef GLADE
           uniform vec4 glade;
         #endif
+        #ifdef REAR_VALLEY
+          uniform vec2 rearValley;
+        #endif
         uniform bool rawContact;
         uniform vec4 bounds;
       #endif
@@ -1048,6 +1051,22 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           if(finish>14.5) col=mix(paperInk,col,.21);
         #endif
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
+        #ifdef REAR_VALLEY
+          // Ink the two spurs behind the closed gate. Broken vertical washes
+          // give way to brighter vapour towards the end of the heightfield.
+          float behind=rearValley.y-p.z;
+          float flank=abs(p.x-rearValley.x);
+          if(behind>0. && flank<80.) {
+            float veil=smoothstep(0.,5.,behind)*(1.-smoothstep(56.,80.,flank));
+            float rake=.37*flank+.18*behind-.097*p.y+.33*pool;
+            float flute=abs(fract(rake*.48+.052*sin(rake*3.))-.5);
+            float seam=smoothstep(.04,.23,flute+.14*grain);
+            float tone=clamp(.36+.39*seam+.31*grain+.6*pool+.21*N.y,0.,1.);
+            vec3 crag=mix(vec3(.017,.032,.039),vec3(.163,.213,.201),tone*tone);
+            float vapor=smoothstep(4.,29.,behind+5.*grain+3.*pool+.19*(44.-p.y));
+            col=mix(col,mix(crag,vec3(.66,.755,.782),.32*vapor),veil*.82);
+          }
+        #endif
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
         ${sightAlpha}
         #if NUM_POINT_LIGHTS > 0
