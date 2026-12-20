@@ -924,6 +924,10 @@ export interface RunView {
   /** Seconds since runStart (simulation clock). */
   time: number;
   kills: number;
+  /** The run's UNIQUE kills: spawn ids counted once each (a respawned enemy re-killed and runtime actors never count).
+   *  Kill-earned heart pips are earned on this count (see GameEvents.maxHealthUp); the HUD's progress reads it. `kills`
+   *  above is the score, which carries streak weights. */
+  uniqueKills?: number;
   /** Deaths so far this run. */
   deaths?: number;
   /** Bosses defeated so far (0..4); the next boss is BOSS_ORDER[bosses]. */
@@ -933,7 +937,9 @@ export interface RunView {
   result?: RunResult;
   /** undefined while running; null when finished but unranked (death, or slower than the top entries); else 1-based. */
   rank?: number | null;
-  /** Stored leaderboard: DESCOPED for now (user) — the game leaves it absent. */
+  /** On the end screen: this browser's local leaderboard for this level + seed (completed full clears only, best first:
+   *  the clear time, then fewer deaths, then more kills; at most 10), this run included when it placed (`rank`). Absent
+   *  for a practice start or before the run ends. The HUD draws it with its time, kills and deaths columns. */
   leaderboard?: readonly RunResult[];
   /** On the end screen: an X (Twitter) post intent with this run's score and a link to the game. The game shows a
    *  "Share on X" link that opens it; the HUD may also draw the score card it describes. */

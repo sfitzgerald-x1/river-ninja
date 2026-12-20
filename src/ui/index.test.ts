@@ -49,10 +49,10 @@ it('owns the run-end screen even when the legacy death flag is set, then resets 
   view.run = { state: 'dead', time: 73.75, kills: 17, bosses: 2, rank: null };
   // Brushed in first, then the score and the restart hint, all within FALLEN_IN of runEnd.
   expect(draw(0.3)).toEqual(['Fallen']);
-  expect(draw(0.7)).toEqual(['Fallen', '01:13.750', '17 kills   ·   2/4 bosses defeated', expect.stringContaining('New run')]);
+  expect(draw(0.7)).toEqual(['Fallen', '01:13.750', '17 kills   ·   2/4 bosses defeated', expect.stringContaining('Play again')]);
   const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123, deaths: 0 };
   view.run = { ...result, result, rank: null, state: 'won' };
-  expect(draw()).toEqual(['Victory', '01:39.000', '28 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
+  expect(draw()).toEqual(['Victory', '01:39.000', '28 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('Play again')]);
   bus.emit('runStart', { at: 0 });
   view.dead = false; view.run = { state: 'running', time: 0, kills: 0, bosses: 0 };
   const labels = draw(); expect(labels).toContain('00:00'); expect(labels).not.toContain('NEW ABILITY');
@@ -162,7 +162,7 @@ it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hyb
   expect(text.join('|')).not.toMatch(/click|mouse|space|shift|tab|\b[XRFEQZ]\b/i);
   // Results receive a fresh view without the now-disposed touch controls.
   delete view.touchControls;
-  expect(draw({ ...view, paused: false, run: { state, kills: 8, bosses: 2, time: 47 } }, 2)).toContain('Tap for a new run');
+  expect(draw({ ...view, paused: false, run: { state, kills: 8, bosses: 2, time: 47 } }, 2)).toContain('Tap to play again');
   expect(text.join('|')).not.toMatch(/click|space/i);
   hud.dispose();
 });
