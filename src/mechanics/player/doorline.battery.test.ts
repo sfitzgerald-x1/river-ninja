@@ -203,6 +203,9 @@ const SPOTS: { name: string; start: string; fort: number; boss: RegExp; x: numbe
   { name: 'Shogun door', ...SHO, x: 0, z: 836.25, inward: 0 },
   { name: 'Empress lip', ...EMP, x: -30, z: 216.2, inward: 0 },
   { name: 'Empress W wall top (outer half)', ...EMP, x: -36.93, z: 230, y: 33.2, inward: Math.PI / 2 },
+  // (the reviewer's note) a REAL gatehouse whose lintel top lies inside the line: her gatehouse lintel #1969 (top 42) under
+  // the ward strip over her gatehouse (y 42…44); her box is her fort's footprint, so his centre on it is inside
+  { name: 'Empress gatehouse lintel', ...EMP, x: -30, z: 216.3, y: 42.05, inward: 0 },
 ];
 
 /** THE THREE OUTCOMES (the Lead's ruling on core e5f2f5e4; no further core change):
@@ -221,7 +224,7 @@ const TAG = { A: `A: on the line, sealed within ${BOUND_A} s`, B: `B: clearance,
 /** The default form (CI time): the six that failed hardest before the core's fixes — the nook walk-back ("stand"), the roll
  *  across the Shogun's door, charge-attack spam and the roll across at the Ronin's gate, the step-back-on rhythm, her lip
  *  (where her fort has `sealInside`). The clean entries with 0 nudges are doorline.test.ts's default rows. */
-const SHORT = new Set(['Ronin nook|stand', 'Shogun door|roll back x20', 'Ronin gate|charge attack spam', 'Ronin gate|roll back x20', 'Ronin gate|rhythm wait 0.25', 'Empress lip|stand']);
+const SHORT = new Set(['Ronin nook|stand', 'Shogun door|roll back x20', 'Ronin gate|charge attack spam', 'Ronin gate|roll back x20', 'Ronin gate|rhythm wait 0.25', 'Empress lip|stand', 'Empress gatehouse lintel|stand']);
 const herBox = !!journeyLevel(1).forts.find((f) => f.id === 2)?.sealInside;
 describe('the door-line battery, journey seed 1 (outcomes A / B / C)', () => {
   for (const S of SPOTS) {
@@ -273,4 +276,40 @@ describe('the door-line battery, journey seed 1 (outcomes A / B / C)', () => {
       });
     }
   }
+  // (the reviewer's note) NUDGED OFF A HANG ONTO A NARROW LEDGE INSIDE THE LINE: from her court he runs at her west wall
+  // and jumps (a hang on its inner lip, or a mantle), climbs onto its top and steps to its OUTER half (over the fire-wall
+  // plane: on the line, centre inside her footprint box), and tries to stay there: back onto the top whenever he is
+  // carried off. Class A: every box solid within 4.0 s — the nudge carries him off the ledge, he never loops back on.
+  if (herBox) it('Empress W wall: a hang, then the narrow ledge on the line [A: sealed within 4.0 s, no loop back]', { timeout: 240_000 }, () => {
+    const r = rig(1, EMP.start, EMP.fort, EMP.boss); const w = newWatch();
+    place(r, -35.2, 230);
+    // reach the hang FIRST (she has not noticed him yet), then she engages while he hangs: the case is the climb from the
+    // hang onto the ledge with the rule running (engaging her first, the fort seals in 0.92 s before he is up)
+    for (let k = 0; k < 240 && r.p.body.mode !== 'ledgeHang'; k++) r.sim.step(inp({ yaw: -Math.PI / 2, down: ['forward', 'jump'] as Action[], pressed: r.p.body.grounded && k % 20 === 0 ? (['jump'] as Action[]) : [] }), FIXED_DT);
+    expect(r.p.body.mode, 'reached a hang on her west wall').toBe('ledgeHang');
+    engage(r);
+    const boxes: Box3[] = [...(r.f.gate ? [r.f.gate] : []), ...(r.f.wards ?? [])];
+    const t0 = r.sim.time; let sealedAt = -1, onLineT = 0, longestOn = 0, run = 0, returns = 0, wasOn = false, hangs = 1, tops = 0, lastMode = '';
+    for (let k = 0; k < Math.round(30 / FIXED_DT) && sealedAt < 0; k++) {
+      const onTop = r.p.pos.y > 32.6, g = r.p.body.grounded, mode = r.p.body.mode as string;
+      let i;
+      if (onTop && g) i = r.p.pos.x > -36.83 ? inp({ yaw: -Math.PI / 2, down: ['forward'] as Action[] }) : inp({ yaw: -Math.PI / 2 }); // to the outer half, then stay
+      else if (mode === 'ledgeHang') i = inp({ yaw: -Math.PI / 2, down: ['forward'] as Action[] }); // mantle up
+      else i = inp({ yaw: -Math.PI / 2, down: ['forward', 'jump'] as Action[], pressed: g && k % 20 === 0 ? (['jump'] as Action[]) : [] });
+      r.sim.step(i, FIXED_DT); check(r, w);
+      if (mode !== 'ledgeHang' && r.p.body.mode === 'ledgeHang') hangs++;
+      if (lastMode !== 'ground' && onTop && g) tops++;
+      lastMode = onTop && g ? 'ground' : 'x';
+      const on = boxes.some((b) => overlaps(r.p.bounds(), b));
+      if (on) { onLineT += FIXED_DT; run += FIXED_DT; longestOn = Math.max(longestOn, run); if (!wasOn) returns++; } else run = 0;
+      wasOn = on;
+      if (boxes.every((b) => r.sim.physics.dynamicSolids().some((q) => q.box === b))) sealedAt = r.sim.time - t0;
+    }
+    const m = `Empress W wall hang → ledge: ${sealedAt >= 0 ? `sealed at ${sealedAt.toFixed(2)} s` : 'NOT sealed in 30 s'}; hangs ${hangs}, times on the wall top ${tops}; on the line ${onLineT.toFixed(2)} s in ${returns} spells (longest ${longestOn.toFixed(2)} s); nudges ${r.nudges}; ended at (${r.p.pos.x.toFixed(2)}, ${r.p.pos.y.toFixed(2)}, ${r.p.pos.z.toFixed(2)})`;
+    console.log(`DOORLINE-B ${m}`);
+    expect(w.embedded, m).toBe('');
+    expect(w.outOfLevel, m).toBe(false);
+    expect(sealedAt, m).toBeGreaterThanOrEqual(0);
+    expect(sealedAt, m).toBeLessThanOrEqual(BOUND_A);
+  });
 });
