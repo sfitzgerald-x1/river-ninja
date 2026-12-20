@@ -84,7 +84,17 @@ export function landingFor(ctx: SimContext, from: Vec3, target: Vec3): Vec3 {
   const l = Math.hypot(dx, dz) || 1;
   const x = target.x + (dx / l) * APPEAR.landGap;
   const z = target.z + (dz / l) * APPEAR.landGap;
-  return groundAtLanding(ctx, x, z, Math.max(from.y, target.y) + 0.5) ?? { x, y: target.y, z };
+  const near = groundAtLanding(ctx, x, z, Math.max(from.y, target.y) + 0.5) ?? { x, y: target.y, z };
+  // LOW TOPS: a target more than the old band above the take-off is struck from BESIDE his top, on the striker's own
+  // level — the landing steps out from him toward the take-off (within the blade's reach) to the first ground no more
+  // than the old band above the take-off; the leap never climbs onto his top. None within reach: the near landing,
+  // which strikeReaches(…, from) then refuses. Within the old band: as before.
+  if (target.y - from.y <= PHANTOM.strikeHalfHeight + 1e-6 || near.y - from.y <= PHANTOM.strikeHalfHeight + 1e-6) return near;
+  for (let s = APPEAR.landGap + 0.05; s <= PHANTOM.strikeRadius + R + 1e-6; s += 0.05) {
+    const g = groundAtLanding(ctx, target.x + (dx / l) * s, target.z + (dz / l) * s, Math.max(from.y, target.y) + 0.5);
+    if (g && g.y - from.y <= PHANTOM.strikeHalfHeight + 1e-6) return g;
+  }
+  return near;
 }
 
 /** The landing surface under (x, z) at or below `fromY` (feet + 1 mm), or null when there is none. */
@@ -432,16 +442,19 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
   const land = landingFor(ctx, p, perceived);
   // the strike must be able to connect: the landing within the strike's reach of the perceived feet (and, above the old
   // band, a clear line from the landing to him: no strike up through a floor or across a top's edge)
-  if (!strikeReaches(ctx, land, perceived) || land.y > perceived.y + PHANTOM.strikeHalfHeight * 0.5) return 'leap';
+  if (!strikeReaches(ctx, land, perceived, p) || land.y > perceived.y + PHANTOM.strikeHalfHeight * 0.5) return 'leap';
   if (!leapClear(ctx, p, land, exclude)) return 'leap';
   return null;
 }
 
 /** LOW TOPS ARE NOT SHELTER: can a strike from `land` reach a target standing at `target`? His feet at most strikeUp above
- *  the landing; above the old band (strikeHalfHeight) only with a clear line — the hit's own wall rule — from the blade's
+ *  the landing (with `from`, the leap's take-off: the landing no more than the old band above it); above the old band
+ *  (strikeHalfHeight) only with a clear line — the hit's own wall rule — from the blade's
  *  apex at the landing to his body: a player back from a top's edge, or on a deck over the striker, is not reached.
  *  Within the old band: as before. */
-export function strikeReaches(ctx: SimContext, land: Vec3, target: Vec3): boolean {
+export function strikeReaches(ctx: SimContext, land: Vec3, target: Vec3, from?: Vec3): boolean {
+  // (a leap from `from` never climbs more than the old band onto his top: landingFor found no landing beside it)
+  if (from && target.y - from.y > PHANTOM.strikeHalfHeight + 1e-6 && land.y - from.y > PHANTOM.strikeHalfHeight + 1e-6) return false;
   const dy = target.y - land.y;
   if (dy > APPEAR.strikeUp + 1e-6) return false;
   if (dy <= PHANTOM.strikeHalfHeight + 1e-6) return true;

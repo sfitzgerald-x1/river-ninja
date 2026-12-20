@@ -10,6 +10,8 @@
 //   advances; a timer HELD (a recovery that waits to land first) is uncredited for up to STALL_MAX, and held longer it is
 //   frozen and the attempt ends at its last advancing frame; an interrupted one ends at the interruption. Phase changes, timers advancing
 //   outside a qualified attempt ('gone', 'limbo', churn) and other actors' events earn nothing.
+//   An attempt that reached its TELL and is then CANCELLED by the game ('cancelled': a blocked landing, a lost target) ends at
+//   the cancel, as an interruption does (the Lead's ruling on seed 16); one cancelled before any tell earns nothing.
 //   A gap is scored INCLUDING the frame that closes it (the qualifying attempt's start − the previous end).
 //   The bound is BY GROUP SIZE: while two or more members live, a gap ≤ 3.0 s; for the LAST living member, ≤ its own
 //   cooldown + 1.5 s. A change of MEMBERSHIP (a death, or a new group waking) starts a new interval (the gap so far is scored
@@ -33,11 +35,16 @@ export interface IdleMember {
   seqT: number;
   /** the cooldown left before its next attempt may start (s) */
   cooldown: number;
+  /** phased out by the no-free-kills rule (the game's own hold flag: gone, holding until a strike of any kind exists) —
+   *  it does not face him, so it does not count as seeing him. Never inferred from its phases (vanish / gone churn earns
+   *  nothing). */
+  held?: boolean;
 }
 
-/** A frame's event: what a phantom (`actorId`) did, or (`interrupt`) what the player's damaging hit did to it. */
+/** A frame's event: what a phantom (`actorId`) did, (`interrupt`) what the player's damaging hit did to it, or
+ *  (`cancelled`) the GAME cancelled its attempt (a blocked landing, a lost target — any reason but his hit or a death). */
 export interface IdleEvent {
-  kind: 'start' | 'arrive' | 'tell' | 'strike' | 'hit' | 'interrupt';
+  kind: 'start' | 'arrive' | 'tell' | 'strike' | 'hit' | 'interrupt' | 'cancelled';
   actorId: number;
 }
 
@@ -53,7 +60,7 @@ export const PENDING_MAX = PHANTOM.vanishTime + PHANTOM.unseenTime + PHANTOM_AI.
 export const STALL_MAX = 0.5;
 const DT_EPS = 1e-6;
 
-type Attempt = { startT: number; state: 'pending' | 'struck'; hit: boolean; stall: number };
+type Attempt = { startT: number; state: 'pending' | 'struck'; hit: boolean; stall: number; told: boolean };
 /** An interval closed by a boundary while attempts were undecided: judged when they resolve. */
 type Held = { lastEnd: number; until: number; size: number; loneCd: number | null; open: Set<number>; note: string };
 
@@ -148,7 +155,12 @@ export class IdleMeter {
       if (!ids.has(e.actorId) && !was.has(e.actorId)) continue;
       const a = this.att.get(e.actorId);
       if (e.kind === 'start' || e.kind === 'tell') {
-        if (!a && ids.has(e.actorId)) this.att.set(e.actorId, { startT: t, state: 'pending', hit: false, stall: 0 });
+        if (!a && ids.has(e.actorId)) this.att.set(e.actorId, { startT: t, state: 'pending', hit: false, stall: 0, told: e.kind === 'tell' });
+        else if (a && e.kind === 'tell') a.told = true;
+      } else if (e.kind === 'cancelled' && a && a.state === 'pending' && a.told) {
+        // (the Lead's ruling, seed 16) a full WARNED attempt — it reached its tell — that the game then cancelled is not
+        // idle: it ends at the cancel, like an interruption. A cancel before any tell earns nothing (abort churn).
+        this.interrupted(e.actorId, a, t, note);
       } else if ((e.kind === 'strike' || e.kind === 'hit') && a && a.state === 'pending') {
         this.score(a.startT - this.lastEnd, note); // (the gap this attempt closes, its own start frame included)
         this.qualified(e.actorId, a.startT);
@@ -211,7 +223,7 @@ export class IdleMeter {
     if (busy) this.lastEnd = t;
     // (an attempt not yet decided — pending, or struck with its timer held — holds the scoring: its time is judged when it ends)
     const pending = this.undecided().length > 0;
-    const seen = living.some((m) => m.sees);
+    const seen = living.some((m) => m.sees && !m.held);
     if (!living.length || !this.started || !seen || !playerGrounded) {
       // (the player out of their sight or off the ground: a boundary at the last frame that counted)
       if (this.counting) this.boundary(this.lastT ?? t, note, living);

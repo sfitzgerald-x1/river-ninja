@@ -97,6 +97,8 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   const deathTrace: string[] = [];
   const returns: Record<string, number> = {};
   const returnAt: string[] = [];
+  let perchOutsAll = 0;
+  const perchAt: string[] = [];
   const perGroup: { pips: number; len: number; n: number; deaths: number }[] = [];
   const pipsL: number[] = [], times: number[] = [];
   for (let seed = env.P_ONLY ? Number(env.P_ONLY) : 1; seed <= (env.P_ONLY ? Number(env.P_ONLY) : N); seed++) {
@@ -176,6 +178,8 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       idleEvents.push({ kind: e.phase === 'vanish' ? 'start' : 'arrive', actorId: e.actorId }); // (an attempt starting / an arrival)
     });
     w.sim.events.on('enemyTelegraph', (e: B) => { if (phIds.has(e.enemyId)) idleEvents.push({ kind: 'tell', actorId: e.enemyId }); });
+    // (the game cancelling an attempt — not his hit, not a death: those are the 'interrupt' and the member's removal)
+    w.sim.events.on('teleportCancelled', (e: B) => { if (phIds.has(e.actorId) && e.reason !== 'hit' && e.reason !== 'death') idleEvents.push({ kind: 'cancelled', actorId: e.actorId }); });
     w.sim.events.on('swipe', (e: B) => { if (phIds.has(e.ownerId)) idleEvents.push({ kind: 'strike', actorId: e.ownerId }); });
     w.sim.events.on('hit', (e: B) => {
       if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) idleEvents.push({ kind: 'hit', actorId: e.attackerId });
@@ -217,7 +221,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       const pur = awake.filter((q) => q.pursuingNow);
       meter.frame(
         t,
-        pur.map((q) => ({ id: q.id, seq: q.seq, seqT: q.seqT, cooldown: Math.max(0, q.untilVanish ?? 0), sees: w.ctx().physics.lineOfSight({ x: q.pos.x, y: q.pos.y + 1.1, z: q.pos.z }, { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z }) })),
+        pur.map((q) => ({ id: q.id, seq: q.seq, seqT: q.seqT, cooldown: Math.max(0, q.untilVanish ?? 0), held: !!q.perchWait, sees: w.ctx().physics.lineOfSight({ x: q.pos.x, y: q.pos.y + 1.1, z: q.pos.z }, { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z }) })),
         !!p.view?.().grounded,
         idleEvents.splice(0),
         `seed ${seed} t ${t.toFixed(2)}: ${pur.map((q) => `#${q.id} ${q.seq} d ${Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z).toFixed(1)} role ${q.role}`).join(' | ')}`,
@@ -347,6 +351,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       f.pips += gPips.get(g) ?? 0; f.len += (gEnd.get(g) ?? w.sim.time) - gStart.get(g)!; f.n++;
       if (dead && g === lastG) f.deaths++;
     });
+    { const po = (w.phantoms as B[]).reduce((n: number, q: B) => n + (q.perchOuts ?? 0), 0); perchOutsAll += po; if (po) perchAt.push(`seed ${seed}: ${po}`); }
     rows.push(`seed ${seed}: ${dead ? 'DIED' : done ? 'finished' : stuck ? `STUCK at line ${prog}/${endI} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})` : `TIMEOUT at line ${prog}/${endI}`} ${(n / 60).toFixed(1)} s · pips ${dead ? hp0 : hp0 - p.hp()} · groups met ${met.size}/${groups.length} · kills ${kills}/${spawns.length}`);
   }
   const s = [...pipsL].sort((x, y) => x - y);
@@ -360,6 +365,7 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
   if (!ON) expect(finished).toBeGreaterThanOrEqual(Math.ceil(N * 0.9));
   // (the Lead's bound, by group size: ≤ 3.0 s between attempts while two or more live; the last ≤ its cooldown + 1.5 s)
   if (deathTrace.length) console.log('FOREST DEATHS\n  ' + deathTrace.join('\n  '));
+  console.log(`FOREST PHASE-OUTS (no free kills: a member with no strike of any kind phased out): ${perchOutsAll}${perchAt.length ? ' · ' + perchAt.join(' | ') : ''}`);
   console.log(`FOREST RETURNS playerReturned: ${JSON.stringify(returns)}${returnAt.length ? ' · unstuck at ' + returnAt.slice(0, 8).join(' | ') : ''}`);
   console.log(`FOREST CADENCE closest strike starts by different living members of a pursuing group: ${Number.isFinite(minStartGap) ? minStartGap.toFixed(2) + ' s (' + minStartAt + ')' : '-'} · strike starts / min ${(strikesAt / Math.max(awakeTime, 1e-9) * 60).toFixed(1)}${env.P_RATE_REF ? ` against the leashed ${env.P_RATE_REF}` : ''}`);
   if (ON) expect(maxIdle).toBeLessThanOrEqual(3.0);

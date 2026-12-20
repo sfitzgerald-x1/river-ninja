@@ -103,8 +103,46 @@ describe('the forest bench idle meter: bounded attempts, by group size', () => {
     expect(run(() => ({ living: [mem(1), mem(2)] }), 8, false).maxGroup).toBe(0);
   });
 
+  it('the forest bench, seed 16 — F1’s last member #2200: vanish 22.23 → appears with its mark and TELL 23.08 → the GAME cancels the leap (blocked: he moved) 23.33 → next attempt 25.53, strike 27.2: a full warned attempt the game cancelled ends at the cancel (the Lead’s ruling) — within its own bound', () => {
+    // t 0 = 22.23; the lone member's cooldown (2.6 s) restarts at its vanish
+    const m = run((i) => {
+      const k = i * DT;
+      const e: IdleEvent[] = [];
+      if (i === 0) e.push(ev('start', 1));
+      if (i === N(0.85)) e.push(ev('tell', 1));
+      if (i === N(1.1)) e.push(ev('cancelled', 1));
+      if (i === N(3.3)) e.push(ev('start', 1));
+      if (i === N(3.3 + 1.65)) e.push(ev('strike', 1));
+      const seqOf = k < 0.5 ? 'vanish' : k < 0.85 ? 'gone' : k < 1.1 ? 'tell' : k < 3.3 ? 'none' : k < 3.8 ? 'vanish' : k < 4.95 ? 'leap' : k < 6.05 ? 'recover' : 'none';
+      const t0 = seqOf === 'vanish' ? (k < 3.3 ? k : k - 3.3) : seqOf === 'gone' ? k - 0.5 : seqOf === 'tell' ? k - 0.85 : seqOf === 'leap' ? k - 3.8 : seqOf === 'recover' ? k - 4.95 : 0;
+      return { living: [mem(1, seqOf, t0, seqOf === 'none' ? Math.max(0, 2.6 - k) : 0)], events: e };
+    }, 7);
+    expect(m.loneExcess).toBeLessThanOrEqual(0);
+    expect(m.maxLone).toBeLessThan(2.3);
+  });
+
+  it('the no-free-kills hold (the game\u2019s own flag): every living member phased out and holding is no gap — the stand-off on a perch', () => {
+    const held = (id: number): IdleMember => ({ ...mem(id, 'gone', 0), held: true });
+    expect(run(() => ({ living: [held(1), held(2)] }), 8).maxGroup).toBe(0);
+  });
+
   // THE ADVERSARIAL TABLE: every probe Sol has used (rounds 1–4). Each must be reported BEYOND its bound.
   const PROBES: { name: string; s: number; frames: (i: number) => Frame; beyond: (m: IdleMeter) => boolean; expect: string }[] = [
+    {
+      name: 'seed 16 ruling: an attempt CANCELLED BY THE GAME BEFORE ANY TELL, every 2 s for 10 s, two members (earns nothing: abort churn)',
+      s: 10, frames: (i) => ({ living: [mem(1, i % N(2) < N(0.4) ? 'vanish' : 'none', 0), mem(2)], events: i % N(2) === 0 ? [ev('start', 1)] : i % N(2) === N(0.3) ? [ev('cancelled', 1)] : [] }),
+      beyond: (m) => m.maxGroup > 9.9, expect: 'gap > 9.9 s',
+    },
+    {
+      name: 'tops: one member held by the no-free-kills rule, the other standing in sight doing nothing for 6 s',
+      s: 6, frames: () => ({ living: [{ ...mem(1, 'gone', 0), held: true }, mem(2)] }),
+      beyond: (m) => m.maxGroup > 5.9, expect: 'gap > 5.9 s',
+    },
+    {
+      name: 'tops: vanish / gone churn WITHOUT the hold flag for 10 s (being gone earns nothing by itself)',
+      s: 10, frames: (i) => ({ living: [mem(1, i % 30 < 15 ? 'vanish' : 'gone', 0), mem(2)] }),
+      beyond: (m) => m.maxGroup > 9.9, expect: 'gap > 9.9 s',
+    },
     {
       name: 'r2: a recovery FROZEN 6 s (timer held at 0), two members, no events',
       s: 6, frames: () => ({ living: [mem(1, 'recover', 0), mem(2)] }),
