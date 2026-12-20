@@ -54,8 +54,10 @@ function rig(at: { x: number; y?: number; z: number }) {
 }
 
 describe('LEASH-ENGAGE (lite): one area is "in"; the leash is time; her guards get no latch', () => {
-  it("the reviewer's never-inside thrower 1 m outside (−30, 30.001, 217): one engagement at most, let go by 1.0 s + a step, no damage to her after that in 20 s, the gate never needed", { timeout: 180_000 }, () => {
-    const { w, n, E, step } = rig({ x: -30, y: 30.001, z: 217 });
+  // (the reviewer's spot (−30, 217) lies INSIDE her sealInside once her fort sets it (z 216.5 … 247, her walls' inner
+  // faces): the never-inside thrower now stands just outside her door, 0.6 m past her wall line, where "outside" is true)
+  it("the never-inside thrower just outside her door (−30, 215.9), throwing at her: one engagement at most, let go by 1.0 s + a step, no damage to her after that in 20 s, the gate never needed", { timeout: 180_000 }, () => {
+    const { w, n, E, step } = rig({ x: -30, z: 215.9 });
     let hpAtLetGo = -1;
     for (let i = 0; i < 60 * 20 && w.player.alive(); i++) {
       step([], i % 24 === 0);
@@ -127,9 +129,12 @@ describe('LEASH-ENGAGE (lite): one area is "in"; the leash is time; her guards g
     // out through her door at once (back toward −z)
     const t0 = w.sim.time;
     let outAt = -1;
+    // "out" is outside her fight area: her fort's sealInside when it sets one (her walls' inner faces), else her courtyard
+    const fort = w.level.forts.find((f) => f.bossSpawnId === E.id)!;
+    const inZ = (fort.sealInside ?? fort.courtyard).min.z;
     for (let i = 0; i < 60 * 4; i++) {
       step(['back']);
-      if (outAt < 0 && w.player.pos.z < 218) outAt = w.sim.time;
+      if (outAt < 0 && w.player.pos.z < inZ) outAt = w.sim.time;
     }
     if (outAt >= 0 && n.disengaged) expect(n.letGoAt - outAt).toBeLessThanOrEqual(1.0 + 2 / 60 + 1e-6);
     void t0;
