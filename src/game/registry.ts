@@ -16,6 +16,7 @@ import { createPhantom } from '../mechanics/phantom';
 import { createHollowRonin } from '../mechanics/ronin';
 import { createDragonEmpress } from '../mechanics/empress';
 import { createPlayer } from '../mechanics/player';
+import { PLAYER } from '../mechanics/shared/tuning';
 import type { PlayerActor } from '../mechanics/shared/player';
 import { buildHudView, byClass, spawnEnemies, type EnemyFactory } from '../mechanics/shared/enemy';
 import { InkPost } from '../render/ink';
@@ -81,7 +82,7 @@ export const components = {
   createPlayer(sim: Sim, level: Level): PlayerActor {
     kit = createCombatKit();
     // autoRespawn off: the run is one life; a dead player stays down through the death beat (main.ts FALL_BEAT)
-    const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat, autoRespawn: false });
+    const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat, autoRespawn: false, maxHp: PLAYER.hearts.start }); // kill-earned heart pips: start at hearts.start (4), the max follows maxHealthUp
     sim.add(p); // player first: enemies see this step's player state
     // subscribe the player to game events now, so a playerSpawn emitted before the first fixed step is not lost
     (p as { bindEvents?: (events: Sim['events']) => void }).bindEvents?.(sim.events);
