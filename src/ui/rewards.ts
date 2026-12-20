@@ -1,5 +1,6 @@
 // The kill rewards on the HUD: the streak counter (count, tier seals, a flourish on a new tier, a quiet fade when it
 // ends), the score weight of a streak kill (×1.5 / ×2 / ×3), and the whole-pip heal brushed into the health bar.
+import { pipLayout } from './hearts';
 import type { GameEvents, HudView } from '../core/contract';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
@@ -51,7 +52,7 @@ export class Rewards {
   }
   /** `hp` / `maxHp` AFTER the heal (the view that follows it). */
   heal(e: GameEvents['heal'], view: HudView | null) {
-    const slots = 5, per = view && view.maxHp > 0 ? slots / view.maxHp : 1;
+    const slots = view ? pipLayout(view.maxHp).slots : 5, per = view && view.maxHp > 0 ? slots / view.maxHp : 1;
     const to = view ? Math.round(clamp(view.hp + e.amount, 0, view.maxHp) * per) : slots;
     this.healTo = clamp(to - 1, 0, slots - 1);
     this.healFrom = clamp(to - Math.max(1, Math.round(e.amount * per)), 0, this.healTo);
@@ -110,7 +111,7 @@ export class Rewards {
   }
   /** Inside the health bar's transform (vitality's): the healed pips brushed in, source-tinted, over 0.8 s — only those
    *  still filled now (`filled` slots of five): a hit right after the heal empties them and the brush stops there. */
-  drawHeal(c: Ctx, filled: number) {
+  drawHeal(c: Ctx, filled: number, w = 24) {
     if (this.healAge >= 0.8) return;
     const k = this.healAge / 0.8, fill = Math.min(1, k * 3), glow = 1 - k;
     c.save();
@@ -118,11 +119,11 @@ export class Rewards {
       const delay = (i - this.healFrom) * 0.12, f = clamp((fill - delay) * 1.4, 0, 1);
       if (f <= 0) continue;
       c.globalAlpha = glow; c.fillStyle = this.healTint;
-      c.fillRect(i * 24 - 1, -8, 25, 16 - 0.45 * i);
+      c.fillRect(i * w - 1, -8, w + 1, 16 - 0.45 * i);
       c.globalAlpha = 1; c.fillStyle = P.scarfRed;
-      c.fillRect(i * 24 + 1, -5, 21 * f, 9 - 0.45 * i);
+      c.fillRect(i * w + 1, -5, (w - 3) * f, 9 - 0.45 * i);
       c.globalAlpha = glow; c.fillStyle = P.eyeWhite;
-      c.fillRect(i * 24 + 1 + 21 * f - 2, -5, 2, 9 - 0.45 * i);
+      c.fillRect(i * w + 1 + (w - 3) * f - 2, -5, 2, 9 - 0.45 * i);
     }
     c.restore();
   }

@@ -19,6 +19,8 @@ import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
+import { HeartTracker } from './hearts';
+import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
@@ -167,6 +169,15 @@ function playAgain(): void {
   location.assign(`${location.pathname}?${q}${location.hash}`);
 }
 document.body.appendChild(againBtn);
+// kill-earned heart pips (user: start 4, +1 at 10 / 25 / 60 unique kills, 7 at most): the count is the run's unique kills
+// (RunTracker's counted spawn ids: a respawned enemy re-killed or a runtime actor never counts). The RunTracker's own
+// `hit` listener runs first (it subscribed first), so `uniqueKills` already includes this kill.
+const hearts = new HeartTracker(PLAYER.hearts);
+sim.events.on('hit', (e) => {
+  if (!e.killed || e.attackerId !== player.id) return;
+  const up = hearts.onKills(run.uniqueKills);
+  if (up) sim.events.emit('maxHealthUp', up);
+});
 const shareLink = document.createElement('a');
 shareLink.className = 'rn-share';
 shareLink.target = '_blank';
@@ -373,6 +384,9 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
+  // the heart max for this (re)spawn / resume / restore: set, nothing healed, no message (a restored run's counted kills
+  // came back with run.restore above)
+  sim.events.emit('maxHealthUp', hearts.sync(run.uniqueKills));
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
