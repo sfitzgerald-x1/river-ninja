@@ -57,6 +57,11 @@ export const FOREST_LOOP = {
   palisade: { wing: 3.6, thick: 0.6, lip: 6.7, slack: 1.5 },
 } as const;
 
+/** THE FOREST WALLS' footprint (the world coder's `FOREST_WALL` in src/world/ascent/forestWalls.ts, the lead's ruling (a)):
+ *  on the palisade's z, W1 from x0 to the palisade's west end, W2 + W3 from its east end to x1, each h above the highest
+ *  ground under it. Kept here so the palisade can count their tops before they are built. */
+export const FOREST_WALL = { h: 2.8, z0: 613.51, z1: 614.11, x0: -44.5, x1: 13.0 } as const;
+
 /** THE LOOP's LINE: the terrain coder's `LEG4_ROAD_LOOP` (graded late; `LEG4_ROAD_LOOPED` is the snow road with it). */
 export const LOOP_LINE: [number, number, number][] = LEG4_ROAD_LOOP.points.map(([x, y, z]) => [x, y, z]);
 
@@ -384,14 +389,24 @@ export function journeyForestLoop(
       if (Math.hypot(dx, dz) <= 10) gMax = Math.max(gMax, th(x, z));
     }
   for (let x = box0.x0; x <= box0.x1; x += 0.5) for (let z = box0.z0; z <= box0.z1; z += 0.5) gMin = Math.min(gMin, th(x, z));
-  const top = Math.round((gMax + C.palisade.lip + C.palisade.slack) * 100) / 100;
+  // THE FOREST WALLS (the world coder's, the lead's ruling (a)): built later on leg 4's `late`, butting the palisade's two end
+  // faces on its z — W1 from x −44.5 to its west end, W2 + W3 from its east end to x 13.0 — each topped at the highest ground
+  // under its footprint + 2.8 m. Their tops are standing places within 10 m, so they count here (the palisade RAISED).
+  const wallTop = (x0: number, x1: number) => {
+    let g = -Infinity;
+    for (let x = x0; x <= x1 + 1e-9; x += 0.1) for (let z = FOREST_WALL.z0; z <= FOREST_WALL.z1 + 1e-9; z += 0.1) g = Math.max(g, th(x, z));
+    return g + FOREST_WALL.h;
+  };
+  const walls = across ? [wallTop(FOREST_WALL.x0, box0.x0), wallTop(box0.x1, FOREST_WALL.x1)] : [];
+  const standMax = Math.max(gMax, ...walls);
+  const top = Math.round((standMax + C.palisade.lip + C.palisade.slack) * 100) / 100;
   // three boxes (the west wing, the road's span, the east wing), touching, one face per side, no ledge
   const thirds = across ? [box0.x0, box0.x0 + C.palisade.wing, box0.x1 - C.palisade.wing, box0.x1] : [box0.z0, box0.z0 + C.palisade.wing, box0.z1 - C.palisade.wing, box0.z1];
   for (let i = 0; i < 3; i++) {
     const b = across ? box3(thirds[i], gMin - 0.4, box0.z0, thirds[i + 1], top, box0.z1) : box3(box0.x0, gMin - 0.4, thirds[i], box0.x1, top, thirds[i + 1]);
     P.solid(b, 'wood', { tag: 'forest-palisade', key: `forest-palisade-${i}` });
   }
-  P.out.checks.palisade = { box: box3(box0.x0, gMin - 0.4, box0.z0, box0.x1, top, box0.z1), groundMax: gMax, top };
+  P.out.checks.palisade = { box: box3(box0.x0, gMin - 0.4, box0.z0, box0.x1, top, box0.z1), groundMax: gMax, wallTops: walls, top };
 
   // THE CANES along the loop's new verges (as leg 4's builder: ≈ 1.6 m along × 1.5 m across, from the road's edge + 0.8 to
   // 7.5 m out), and over the old stretch behind the palisade; off the road, the fight squares, the clearings' fights, the

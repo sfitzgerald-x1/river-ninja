@@ -11,7 +11,7 @@ import { buildJourney } from '../ascent/journey';
 import { loopParts } from './forestLoop.testkit';
 import { bodySurvey } from '../bodySurvey';
 import { chainArc, chainOf } from '../shrines';
-import { dropWithin, FOREST_LOOP, LOOP_LINE } from './forestLoop';
+import { dropWithin, FOREST_LOOP, FOREST_WALL, LOOP_LINE } from './forestLoop';
 import { LEG4_LOOP_SHELF, LEG4_ROAD } from '../relief.draft';
 import { FOREST_LOOP_ON } from '../relief';
 import { FOREST_PURSUIT_PATH, LEG4 } from './leg4';
@@ -245,7 +245,7 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
       console.log(`FOREST LOOP seed ${seed} drops (≤ ${depth} m within ${reach} m; every ambush by its marker):\n  ${lines.join('\n  ')}`);
     });
 
-    it(`seed ${seed}: the palisade — 3 solids across the old road's connector, its top out of reach (the highest ground within 10 m + ${KIT_LIP} + 1.5), ≥ 1.5 m off the loop road, no 0.5–1.4 m gap to another solid`, () => {
+    it(`seed ${seed}: the palisade — 3 solids across the old road's connector, its top out of reach (the highest standing place within 10 m — the ground and the forest walls' tops — + ${KIT_LIP} + 1.5), ≥ 1.5 m off the loop road, no 0.5–1.4 m gap to another solid`, () => {
       const P = loop.checks.palisade!;
       const pal = L.solids.filter((s) => s.tag === 'forest-palisade');
       expect(pal).toHaveLength(3);
@@ -259,13 +259,23 @@ describe('the forest loop: F4 / F5, F3 moved, the palisade, nobody stuck', () =>
           const dz = Math.max(P.box.min.z - z, 0, z - P.box.max.z);
           if (Math.hypot(dx, dz) <= 10) gMax = Math.max(gMax, hf.height(x, z));
         }
-      expect(P.top).toBeGreaterThanOrEqual(gMax + KIT_LIP + 1.5 - 0.01);
+      // THE FOREST WALLS' tops (the lead's ruling (a)): standing places within 10 m — from their footprint (each the highest
+      // ground under it + 2.8), and any wall solid actually standing there on the level (once the world coder's lands)
+      const wTop = (x0: number, x1: number) => {
+        let g = -Infinity;
+        for (let x = x0; x <= x1 + 1e-9; x += 0.1) for (let z = FOREST_WALL.z0; z <= FOREST_WALL.z1 + 1e-9; z += 0.1) g = Math.max(g, hf.height(x, z));
+        return g + FOREST_WALL.h;
+      };
+      const footprint = [wTop(FOREST_WALL.x0, P.box.min.x), wTop(P.box.max.x, FOREST_WALL.x1)];
+      const built = L.solids.filter((s) => !pal.includes(s) && s.box.max.z > FOREST_WALL.z0 - 0.05 && s.box.min.z < FOREST_WALL.z1 + 0.05 && s.box.max.x > FOREST_WALL.x0 && s.box.min.x < FOREST_WALL.x1).map((s) => s.box.max.y);
+      const stand = Math.max(gMax, ...footprint, ...built);
+      expect(P.top).toBeGreaterThanOrEqual(stand + KIT_LIP + 1.5 - 0.01);
       for (const s of pal)
         for (let x = s.box.min.x; x <= s.box.max.x + 1e-9; x += 0.25)
           for (const z of [s.box.min.z, s.box.max.z]) expect(chainArc(ch, x, z).d - FOREST_LOOP.half).toBeGreaterThanOrEqual(1.5 - 1e-6);
       const near = L.solids.filter((s) => !pal.includes(s) && s.box.max.y - s.box.min.y > 1.2 && gap(s, P.box) < 1.4);
       for (const s of near) expect(gap(s, P.box) < 0.5).toBe(true);
-      console.log(`FOREST LOOP seed ${seed}: palisade x ${P.box.min.x}…${P.box.max.x} z ${P.box.min.z.toFixed(2)}…${P.box.max.z.toFixed(2)} top ${P.top} (ground within 10 m ≤ ${gMax.toFixed(2)}: slack ${(P.top - gMax - KIT_LIP).toFixed(2)} m); ids ${pal.map((s) => s.id).join(',')}; solids within 1.4 m: ${near.map((s) => `${s.id} ${s.tag}`).join(', ') || 'none'}`);
+      console.log(`FOREST LOOP seed ${seed}: palisade x ${P.box.min.x}…${P.box.max.x} z ${P.box.min.z.toFixed(2)}…${P.box.max.z.toFixed(2)} top ${P.top} (ground within 10 m ≤ ${gMax.toFixed(2)}; the forest walls' tops ${footprint.map((t) => t.toFixed(2)).join(' / ')}${built.length ? `, built ${built.map((t) => t.toFixed(2)).join(' / ')}` : ''}: slack ${(P.top - stand - KIT_LIP).toFixed(2)} m); ids ${pal.map((s) => s.id).join(',')}; solids within 1.4 m: ${near.map((s) => `${s.id} ${s.tag}`).join(', ') || 'none'}`);
     });
 
     it(`seed ${seed}: a real body is never stuck round the palisade and on the bench's shelf${longForm() ? ', and along the whole loop' : ''}`, { timeout: 600000 }, () => {
