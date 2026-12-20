@@ -4,7 +4,9 @@
 // with neither) the ground round its posts. On the finished level (`buildJourney`), seed 1 by default, seeds 1–3 in the long
 // form.
 import { describe, expect, it } from 'vitest';
+import type { Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { longForm } from './mode';
@@ -19,7 +21,7 @@ const RANGE: number = ARCHER.maxRange;
  *  fort-archer rule holds their draw while the player is within 8 m of the King on his level). Pinned per seed at today's seen
  *  points (summed over that group's ground) so none can get worse. */
 const EXEMPT: Record<string, Record<number, number>> = {
-  '113→91': { 1: 91, 2: 91, 3: 91 },
+  '113→91': { 1: 116, 2: 116, 3: 116 }, // (re-measured with the reviewer's range fix: RANGE + POST_RADIUS from the post)
   '114→91': { 1: 57, 2: 57, 3: 57 },
   '115→91': { 1: 192, 2: 192, 3: 192 },
   // (seed 3 only: rampart archer 114 sees one point of group 13's posts — bandits 119 / 120 — exempt by name with the others)
@@ -33,39 +35,59 @@ const PENDING: Record<string, Record<number, number>> = {
   '125→3': { 1: 84, 2: 84, 3: 84 },
 };
 
+/** For every archer on the level: the points of each OTHER group's ground it sees — from anywhere in its roaming disc, within
+ *  RANGE of the point it shoots from (so a point up to RANGE + POST_RADIUS from its post can count: the reviewer's fix).
+ *  A group's ground: its declared fight squares; EVERY distinct ambush trigger disc it carries (identical triggers counted
+ *  once); or, a group with neither, the ground round its posts. Returns `archer→group` → seen points. */
+function fieldPairs(L: Level, parts = JOURNEY_PARTS.get(L)): Map<string, number> {
+  const ph = new PhysicsWorld(L);
+  const g = (x: number, z: number) => ph.groundHeight(x, z).y;
+  const P = parts;
+  const grounds = new Map<number, { name: string; pts: { x: number; z: number }[] }[]>();
+  const add = (gid: number, name: string, pts: { x: number; z: number }[]) => grounds.set(gid, [...(grounds.get(gid) ?? []), { name, pts }]);
+  const square = (cx: number, cz: number, h: number) => { const p: { x: number; z: number }[] = []; for (let dx = -h; dx <= h; dx += 1) for (let dz = -h; dz <= h; dz += 1) p.push({ x: cx + dx, z: cz + dz }); return p; };
+  for (const s of P?.legs ?? []) for (const f of s.checks.fights) { const gid = s.applied?.groups[f.key]; if (gid !== undefined) add(gid, `leg ${s.leg} ${f.key}'s fight square`, square(f.x, f.z, 6)); }
+  // (every DISTINCT trigger of a group — identical ones deduped, distinct ones never skipped: the reviewer's second fault)
+  const seenTriggers = new Set<string>();
+  for (const e of L.spawns.enemies) {
+    if (!e.ambush) continue;
+    const t = e.ambush;
+    const key = `${e.groupId}|${t.at.x.toFixed(3)}|${t.at.z.toFixed(3)}|${t.radius.toFixed(3)}`;
+    if (seenTriggers.has(key)) continue;
+    seenTriggers.add(key);
+    const pts: { x: number; z: number }[] = [];
+    for (let a = 0; a < 16; a++) for (const r of [0, t.radius / 2, t.radius]) pts.push({ x: t.at.x + Math.cos((a * Math.PI) / 8) * r, z: t.at.z + Math.sin((a * Math.PI) / 8) * r });
+    add(e.groupId, `group ${e.groupId}'s trigger at (${t.at.x.toFixed(1)}, ${t.at.z.toFixed(1)})`, pts);
+  }
+  for (const e of L.spawns.enemies) if (!grounds.has(e.groupId) || (grounds.get(e.groupId) ?? []).every((q) => q.name.startsWith('posts'))) add(e.groupId, `posts of group ${e.groupId}`, square(e.pos.x, e.pos.z, 3));
+  const pairs = new Map<string, number>();
+  for (const A of L.spawns.enemies.filter((e) => (e as { class?: string }).class === 'archer')) {
+    const disc: { x: number; y: number; z: number }[] = [];
+    for (let dx = -POST_RADIUS; dx <= POST_RADIUS; dx += 1.25) for (let dz = -POST_RADIUS; dz <= POST_RADIUS; dz += 1.25) {
+      if (dx * dx + dz * dz > POST_RADIUS * POST_RADIUS) continue;
+      const y = ph.groundHeight(A.pos.x + dx, A.pos.z + dz, A.pos.y + 0.5).y;
+      if (Math.abs(y - A.pos.y) <= 0.2) disc.push({ x: A.pos.x + dx, y: y + 1.5, z: A.pos.z + dz });
+    }
+    for (const [gid, list] of grounds) {
+      if (gid === A.groupId) continue;
+      for (const G of list) {
+        // (prefilter from the POST by RANGE + POST_RADIUS: the archer shoots from anywhere in its disc)
+        const near = G.pts.filter((p) => Math.hypot(p.x - A.pos.x, p.z - A.pos.z) <= RANGE + POST_RADIUS);
+        if (!near.length) continue;
+        const seen = near.filter((p) => disc.some((d) => Math.hypot(p.x - d.x, p.z - d.z) <= RANGE && ph.lineOfSight(d, { x: p.x, y: g(p.x, p.z) + 1.2, z: p.z }))).length;
+        if (seen) pairs.set(`${A.id}→${gid}`, (pairs.get(`${A.id}→${gid}`) ?? 0) + seen);
+      }
+    }
+  }
+  return pairs;
+}
+
 describe('every archer on the journey: its field ends at its own group\'s ground', () => {
   for (const seed of SEEDS) {
     it(`seed ${seed}: no archer sees another group's fight square, trigger disc or posts within ${RANGE} m, from anywhere in its disc`, () => {
       const L = buildJourney(seed);
-      const ph = new PhysicsWorld(L);
-      const g = (x: number, z: number) => ph.groundHeight(x, z).y;
-      const P = JOURNEY_PARTS.get(L);
-      // each group's ground, sampled every metre
-      const grounds = new Map<number, { name: string; pts: { x: number; z: number }[] }[]>();
-      const add = (gid: number, name: string, pts: { x: number; z: number }[]) => grounds.set(gid, [...(grounds.get(gid) ?? []), { name, pts }]);
-      const square = (cx: number, cz: number, h: number) => { const p: { x: number; z: number }[] = []; for (let dx = -h; dx <= h; dx += 1) for (let dz = -h; dz <= h; dz += 1) p.push({ x: cx + dx, z: cz + dz }); return p; };
-      for (const s of P?.legs ?? []) for (const f of s.checks.fights) { const gid = s.applied?.groups[f.key]; if (gid !== undefined) add(gid, `leg ${s.leg} ${f.key}'s fight square`, square(f.x, f.z, 6)); }
-      for (const e of L.spawns.enemies) if (e.ambush && !(grounds.get(e.groupId) ?? []).some((q) => q.name.endsWith('trigger'))) { const t = e.ambush; const pts: { x: number; z: number }[] = []; for (let a = 0; a < 16; a++) for (const r of [0, t.radius / 2, t.radius]) pts.push({ x: t.at.x + Math.cos((a * Math.PI) / 8) * r, z: t.at.z + Math.sin((a * Math.PI) / 8) * r }); add(e.groupId, `group ${e.groupId}'s trigger`, pts); }
-      for (const e of L.spawns.enemies) if (!grounds.has(e.groupId) || (grounds.get(e.groupId) ?? []).every((q) => q.name.startsWith('posts'))) add(e.groupId, `posts of group ${e.groupId}`, square(e.pos.x, e.pos.z, 3));
+      const pairs = fieldPairs(L);
       const out: string[] = [];
-      const pairs = new Map<string, number>(); // `archer→group`: points of that group's ground the archer sees
-      for (const A of L.spawns.enemies.filter((e) => (e as { class?: string }).class === 'archer')) {
-        const disc: { x: number; y: number; z: number }[] = [];
-        for (let dx = -POST_RADIUS; dx <= POST_RADIUS; dx += 1.25) for (let dz = -POST_RADIUS; dz <= POST_RADIUS; dz += 1.25) {
-          if (dx * dx + dz * dz > POST_RADIUS * POST_RADIUS) continue;
-          const y = ph.groundHeight(A.pos.x + dx, A.pos.z + dz, A.pos.y + 0.5).y;
-          if (Math.abs(y - A.pos.y) <= 0.2) disc.push({ x: A.pos.x + dx, y: y + 1.5, z: A.pos.z + dz });
-        }
-        for (const [gid, list] of grounds) {
-          if (gid === A.groupId) continue;
-          for (const G of list) {
-            const near = G.pts.filter((p) => Math.hypot(p.x - A.pos.x, p.z - A.pos.z) <= RANGE);
-            if (!near.length) continue;
-            const seen = near.filter((p) => disc.some((d) => Math.hypot(p.x - d.x, p.z - d.z) <= RANGE && ph.lineOfSight(d, { x: p.x, y: g(p.x, p.z) + 1.2, z: p.z }))).length;
-            if (seen) pairs.set(`${A.id}→${gid}`, (pairs.get(`${A.id}→${gid}`) ?? 0) + seen);
-          }
-        }
-      }
       for (const [k, n] of pairs) {
         const cap = (EXEMPT[k] ?? PENDING[k])?.[seed];
         if (cap === undefined) out.push(`archer ${k.replace('→', ' sees group ')}'s ground: ${n} points within ${RANGE} m`);
@@ -76,4 +98,47 @@ describe('every archer on the journey: its field ends at its own group\'s ground
       expect(out).toEqual([]);
     });
   }
+});
+
+describe('the archer-field guard itself (the reviewer\'s two faults; the original K2 → K3 overlap)', () => {
+  // a flat, empty fixture: the seed-1 level's shape with its terrain flattened at 0 and every solid, zone and river removed
+  const flat = (enemies: Level['spawns']['enemies']): Level => {
+    const L: Level = structuredClone(buildJourney(1));
+    L.terrain = terrainFromFn(-200, -200, 2, 201, 201, () => 0);
+    L.solids = [];
+    L.zones = [];
+    L.rivers = [];
+    L.spawns = { ...L.spawns, enemies };
+    return L;
+  };
+  const proto = (): Level['spawns']['enemies'][number] => structuredClone(buildJourney(1).spawns.enemies.find((e) => (e as { class?: string }).class === 'blade')!);
+  const archer = (id: number, groupId: number, x: number, z: number) => ({ ...proto(), id, groupId, class: 'archer', pos: { x, y: 0, z }, ambush: undefined }) as Level['spawns']['enemies'][number];
+  const blade = (id: number, groupId: number, x: number, z: number, at?: { x: number; z: number }) => ({ ...proto(), id, groupId, class: 'blade', pos: { x, y: 0, z }, ambush: at ? { at: { x: at.x, y: 0, z: at.z }, radius: 4 } : undefined }) as Level['spawns']['enemies'][number];
+
+  it('a point reachable only from the edge of the roaming disc is counted (every point of that ground is > RANGE from the post)', () => {
+    // group 2's posts square spans x RANGE+1 … RANGE+7: none within RANGE of the post, all within RANGE + POST_RADIUS
+    const L = flat([archer(1, 1, 0, 0), blade(2, 2, RANGE + 4, 0)]);
+    const pairs = fieldPairs(L);
+    console.log(`ARCHER FIELDS fixture (disc edge): ${[...pairs].map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}`);
+    expect(pairs.get('1→2') ?? 0).toBeGreaterThan(0);
+  });
+
+  it('a group with two DISTINCT trigger discs has both checked (the first far out of range, the second in it)', () => {
+    const L = flat([archer(1, 1, 0, 0), blade(3, 3, 0, 150, { x: 0, z: 120 }), blade(4, 3, 0, 151, { x: 20, z: 0 })]);
+    const pairs = fieldPairs(L);
+    console.log(`ARCHER FIELDS fixture (two triggers): ${[...pairs].map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}`);
+    expect(pairs.get('1→3') ?? 0).toBeGreaterThan(0);
+  });
+
+  it('the original overlap is caught: an archer put back on the storehouse ridge (K2) sees K3\'s ground', () => {
+    const L0 = buildJourney(1);
+    const L: Level = structuredClone(L0);
+    const k2 = L.spawns.enemies.find((e) => e.id === 2102)!.groupId;
+    const k3 = L.spawns.enemies.find((e) => e.id === 2105)!.groupId;
+    L.spawns.enemies.push({ ...structuredClone(L.spawns.enemies.find((e) => e.id === 2102)!), id: 9101, class: 'archer', pos: { x: 38, y: 50, z: 390.5 }, ambush: undefined } as Level['spawns']['enemies'][number]);
+    // (the clone keeps the original's structure records — its fight squares — through the original's parts)
+    const n = fieldPairs(L, JOURNEY_PARTS.get(L0)).get(`9101→${k3}`) ?? 0;
+    console.log(`ARCHER FIELDS mutation (2101 back on the ridge, group ${k2}): sees group ${k3}'s ground ${n} points`);
+    expect(n).toBeGreaterThan(150); // (the reviewer: 213 samples — K3's fight square and its trigger)
+  });
 });
