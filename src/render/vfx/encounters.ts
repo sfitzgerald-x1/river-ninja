@@ -371,6 +371,29 @@ export class Encounters {
     const len = Math.hypot(nx, ny, nz) || 1;
     g.nx = nx / len; g.ny = ny / len; g.nz = nz / len;
   }
+  /** The Empress's meteor: her dragon diving from `from` (above her) onto `to` (the raised top) over its warning,
+   *  `k` 0..1 — up over a high arc, then down, accelerating — its body trailing back along the arc and undulating.
+   *  The fan bolts' dragon (the same head and body), scaled up. */
+  meteorDragon(from: Vec3, to: Vec3, k: number) {
+    const n = 14, t = this.t, top = Math.max(from.y, to.y) + 5;
+    const at = (u: number, out: T.Vector3) => {
+      const v = 1 - u;
+      out.set(v * v * from.x + 2 * v * u * (0.55 * from.x + 0.45 * to.x) + u * u * to.x,
+        v * v * from.y + 2 * v * u * top + u * u * to.y,
+        v * v * from.z + 2 * v * u * (0.55 * from.z + 0.45 * to.z) + u * u * to.z);
+      return out;
+    };
+    const head = 0.06 + 0.94 * Math.pow(Math.min(1, Math.max(0, k)), 1.5);
+    // Undulate across the screen, perpendicular to the dive as the camera sees it.
+    this.w.set(to.x - from.x, to.y - from.y, to.z - from.z);
+    const sx = this.w.dot(this.right), sy = this.w.dot(this.up), seen = Math.hypot(sx, sy) || 1;
+    this.side.copy(this.up).multiplyScalar(sx / seen).addScaledVector(this.right, -sy / seen);
+    for (let i = 0; i < n; i++) {
+      const back = (n - 1 - i) / (n - 1), u = Math.max(0, head - back * 0.3);
+      at(u, this.spine[i]).addScaledVector(this.side, Math.sin(t * 12 - back * 7) * 0.55 * back ** 0.8);
+    }
+    this.serpent(n, 2.7, 1);
+  }
   /** Empress fire bolt: a darting dragon head leading a streaming flame body. */
   dragonBolt(pos: Vec3, vel: Vec3) {
     const dir = this.axis.copy(vel);

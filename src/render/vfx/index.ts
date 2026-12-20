@@ -9,6 +9,7 @@ import { Batch, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
+import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { FireTell } from './fireTell';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
@@ -294,7 +295,10 @@ export class InkVfx implements VfxSystem {
     return o;
   })();
   private frameDt = 0;
+  /** The Empress's meteors in flight (two at most at once). */
+  private meteors = [new MeteorTell(), new MeteorTell()];
   private clear() {
+    for (const m of this.meteors) m.active = false;
     for (const b of this.boltMarks) b.id = -1;
     this.offscreen.clear();
     this.encounters?.clear();
@@ -936,6 +940,13 @@ export class InkVfx implements VfxSystem {
       bus.on('bossDisengaged', e => this.endEncounter(e.enemyId)),
       bus.on('bossDefeated', e => this.endEncounter(e.enemyId)),
       bus.on('groundTell', e => {
+        if (e.kind === 'meteor') {
+          // Her meteor: its own slots (the mark, the dive and the impact), never a fire tell's.
+          let slot = this.meteors[0];
+          for (const m of this.meteors) if (!m.active) { slot = m; break; } else if (m.start < slot.start) slot = m;
+          slot.begin(e, this.eventTime?.() ?? this.previousTime ?? 0);
+          return;
+        }
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
         slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId));
@@ -1881,6 +1892,7 @@ export class InkVfx implements VfxSystem {
     this.cancel('swipe', id); this.masterSwipe?.clear();
   }
   private endEncounter(id: number) {
+    for (const m of this.meteors) if (m.owner === id) m.active = false;
     this.cancel('enemySwipe', id);
     this.clearWarnings(id);
     this.portals.end(id);
@@ -2212,6 +2224,25 @@ export class InkVfx implements VfxSystem {
       const caster = this.actor(w.owner);
       if (caster && caster.hp <= 0) w.remaining = 0;
       else w.draw(time, simDt, this.camera, this.stamps);
+    }
+    // Her meteors: the mark and the dragon's dive through the warning; at the blast, embers and a shake once, then the
+    // impact; then the burning top is an ordinary fire zone.
+    for (const m of this.meteors) {
+      if (!m.active) continue;
+      const k = m.progress(time), caster = this.actor(m.owner);
+      if (k < 1) {
+        if (caster && caster.hp <= 0) { m.active = false; continue; }
+        if (k >= 0) { m.drawMark(time, k, this.camera, this.stamps); this.encounters?.meteorDragon(m.from, m.a, k); }
+        continue;
+      }
+      const age = (k - 1) * m.duration;
+      if (age > METEOR_IMPACT) { m.active = false; continue; }
+      if (!m.impacted) {
+        m.impacted = true;
+        this.scatter(m.a, up, 28, 5.5, 0.22, ember, Stamp.Bead, true);
+        this.shake(0.35);
+      }
+      m.drawImpact(age, this.camera, this.stamps);
     }
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
