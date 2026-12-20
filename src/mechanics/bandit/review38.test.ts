@@ -9,7 +9,7 @@ import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { buildAscent } from '../../world/ascent';
-import { IdleMeter } from './bots';
+import { BENCH_IDLE_LIMIT, IdleMeter } from './bots';
 import { alongYaw } from './botkit';
 import { KING_AI } from './king';
 import { at, setupReal } from './kingkit';
@@ -47,7 +47,9 @@ function standOff(spot: { x: number; z: number }, secs = 15, kAt = IN_U, world =
   let lanedState = '';
   let lanedDone = false;
   let firstLane = -1;
+  let detourInStrike = 0;
   w.sim.events.on('enemyTelegraph', (e) => {
+    if (e.enemyId === k.id && k.detouring()) detourInStrike++; // a strike starts: the detour must already be over
     if (e.enemyId !== k.id || laned) return;
     const lane = w.sim.physics.lineOfSight({ ...k.pos, y: k.pos.y + 2.3 }, { ...w.player.pos, y: w.player.pos.y + 1.1 });
     if (lane) laned = { t: w.sim.time, asked: e.duration, held: 0 };
@@ -57,7 +59,9 @@ function standOff(spot: { x: number; z: number }, secs = 15, kAt = IN_U, world =
     w.step(scriptedInput([]));
     meter.update();
     const st = k.currentState();
-    if (first < 0 && st !== 'approach' && st !== 'hold' && st !== 'dormant' && st !== 'return') first = (i + 1) * FIXED_DT;
+    const striking = st !== 'approach' && st !== 'hold' && st !== 'dormant' && st !== 'return';
+    if (first < 0 && striking) first = (i + 1) * FIXED_DT;
+    if (striking && k.detouring()) detourInStrike++;
     if (firstLane < 0 && w.sim.physics.lineOfSight({ ...k.pos, y: k.pos.y + 2.3 }, { ...w.player.pos, y: w.player.pos.y + 1.1 })) firstLane = (i + 1) * FIXED_DT;
     const L = laned as { t: number; asked: number; held: number } | null;
     if (L && !lanedState) lanedState = st;
@@ -67,7 +71,7 @@ function standOff(spot: { x: number; z: number }, secs = 15, kAt = IN_U, world =
     }
   }
   meter.close();
-  return { longest: meter.longest, longestDetour: meter.longestDetour, first, firstLane, laned: laned as { t: number; asked: number; held: number } | null, detours: k.campDetours, stuns: k.wallStunCount };
+  return { longest: meter.longest, longestDetour: meter.longestDetour, first, firstLane, laned: laned as { t: number; asked: number; held: number } | null, detours: k.campDetours, stuns: k.wallStunCount, detourInStrike };
 }
 
 describe('the King never idles at an engaged player in his camp (review38)', () => {
@@ -132,6 +136,88 @@ describe('the King never idles at an engaged player in his camp (review38)', () 
     expect(r.laned!.held).toBeGreaterThanOrEqual(r.laned!.asked - 2 * FIXED_DT);
     expect(r.stuns).toBe(0);
     expect(r.longestDetour).toBeLessThanOrEqual(8.0);
+    // the detour ends when a strike starts (the captain's reviewer: detouring() was still true after the first throw tell)
+    expect(r.detourInStrike).toBe(0);
+  });
+
+  // EVERY strike start passes the detour's no-clear-lane rule — the drop-down chop included (the captain's reviewer: it
+  // started ahead of the lane check); and a strike that does start ends the detour
+  it('every strike start passes the detour lane rule: with a detour running and no lane, no chop / charge / flurry / throw starts; with a lane one starts and the detour ends', () => {
+    type Gate = { campDetouring: boolean; yaw: number; startAttack(ctx: unknown, a: 'charge' | 'flurry' | 'chop' | 'throw', at: unknown): boolean };
+    const pt = (q: { x: number; z: number }) => at(q.x, phys0.groundHeight(q.x, q.z, fort.courtyard.min.y + 2).y + 0.02, q.z);
+    const head = (k: { pos: { x: number; y: number; z: number } }) => ({ ...k.pos, y: k.pos.y + 2.3 });
+    const chest = (p: { x: number; y: number; z: number }) => ({ ...p, y: p.y + 1.1 });
+    // no lane: the west wall between them
+    {
+      const w = setupReal([{ ...lv0.spawns.enemies.find((e) => e.id === 900)!, pos: pt({ x: -7.65, z: -144.65 }), yaw: 0 }], pt({ x: -11.8, z: -144.1 }), buildAscent(1), 0, { autoRespawn: false, check: false, henchmen: false });
+      const k = w.king();
+      w.step();
+      k.notice(w.ctx(), w.player.pos, 'hit');
+      let tells = 0;
+      w.sim.events.on('enemyTelegraph', (e) => {
+        if (e.enemyId === k.id) tells++;
+      });
+      expect(w.sim.physics.lineOfSight(head(k), chest(w.player.pos))).toBe(false);
+      const g = k as unknown as Gate;
+      g.campDetouring = true;
+      g.yaw = Math.atan2(w.player.pos.x - k.pos.x, w.player.pos.z - k.pos.z); // facing it: only the lane can refuse
+      const started = (['chop', 'charge', 'flurry', 'throw'] as const).map((a) => g.startAttack(w.ctx(), a, w.player.pos));
+      console.log(`[review38] detour, no lane: starts ${JSON.stringify(started)}, tells ${tells}, still detouring ${k.detouring()}`);
+      expect(started).toEqual([false, false, false, false]);
+      expect(tells).toBe(0);
+      expect(k.detouring()).toBe(true);
+    }
+    // a lane (the open court, 10 m apart): the throw starts and the detour is over
+    {
+      const w = setupReal([{ ...lv0.spawns.enemies.find((e) => e.id === 900)!, pos: floor(0, 0), yaw: 0 }], floor(10, 0), buildAscent(1), 0, { autoRespawn: false, check: false, henchmen: false });
+      const k = w.king();
+      w.step();
+      k.notice(w.ctx(), w.player.pos, 'hit');
+      expect(w.sim.physics.lineOfSight(head(k), chest(w.player.pos))).toBe(true);
+      const g = k as unknown as Gate;
+      g.campDetouring = true;
+      g.yaw = Math.atan2(w.player.pos.x - k.pos.x, w.player.pos.z - k.pos.z);
+      const ok = g.startAttack(w.ctx(), 'throw', w.player.pos);
+      console.log(`[review38] detour, a lane: throw started ${ok}, still detouring ${k.detouring()}`);
+      expect(ok).toBe(true);
+      expect(k.detouring()).toBe(false);
+    }
+  });
+
+  // THE BENCH's IDLE METER: only PRODUCTIVE detour time is exempt from the freeze limit (the captain's reviewer: a
+  // motionless King with the detour flag set passed at 7 s). A stand-in King, motionless 7 s at an engaged player:
+  // no detour → a freeze; the flag set but standing still → STILL a freeze; the flag set and walking → the detour's 10 s.
+  it("the bench's idle meter: a motionless King fails the 6 s freeze limit with or without the detour flag; only walking a detour is exempt", () => {
+    const run = (detouring: boolean, speed: number) => {
+      const w = setupReal([], floor(8, 6), buildAscent(1), 0, { autoRespawn: false, check: false, henchmen: false });
+      const fake = {
+        id: 9999,
+        pos: floor(-4, -10),
+        vel: { x: speed, y: 0, z: 0 },
+        alive: () => true,
+        bossInfo: () => ({ engaged: true }),
+        cannotReach: () => false,
+        currentState: () => 'approach',
+        debugInfo: () => ({ attack: null }),
+        detouring: () => detouring,
+      };
+      const meter = new IdleMeter(w, fake as unknown as ConstructorParameters<typeof IdleMeter>[1]);
+      for (let i = 0; i < 7 * 60; i++) {
+        w.player.health.hp = w.player.health.max;
+        w.step(scriptedInput([]));
+        meter.update();
+      }
+      meter.close();
+      return { longest: meter.longest, longestDetour: meter.longestDetour };
+    };
+    const still = run(false, 0);
+    const flagStill = run(true, 0);
+    const flagWalking = run(true, 3);
+    console.log(`[review38] idle meter, 7 s: no detour ${still.longest.toFixed(2)} s; flag set, motionless ${flagStill.longest.toFixed(2)} s (detour ${flagStill.longestDetour.toFixed(2)} s); flag set, walking ${flagWalking.longest.toFixed(2)} s (detour ${flagWalking.longestDetour.toFixed(2)} s)`);
+    expect(still.longest).toBeGreaterThan(BENCH_IDLE_LIMIT);
+    expect(flagStill.longest).toBeGreaterThan(BENCH_IDLE_LIMIT); // the negative case: the flag alone exempts nothing
+    expect(flagWalking.longest).toBeLessThan(0.1);
+    expect(flagWalking.longestDetour).toBeGreaterThan(6.9);
   });
 
   it('open-court controls: a player standing in the open, and one circling him at 6–8 m — no detour', () => {
@@ -162,6 +248,9 @@ describe('the King never idles at an engaged player in his camp (review38)', () 
   // hall (authored world X / Z): from (-6.2, -135.6) he finds no lane to a player standing at (-8, -147.85) — a stand-off,
   // as on main. Pinned so a later change is noticed. (The attack-position build that answers it is parked on
   // rn/bandit-attackpos: it made him six wins easier.)
+  /** shurikens the player actually releases from 150 throw inputs over the minute (measured; the rest fall in the throw's
+   *  cooldown) */
+  const NOOK_RELEASES = 28;
   function nook(secs: number, throwing: boolean) {
     const pt = (q: { x: number; z: number }) => at(q.x, phys0.groundHeight(q.x, q.z, fort.courtyard.min.y + 2).y + 0.02, q.z);
     const ksp = { ...lv0.spawns.enemies.find((e) => e.id === 900)!, pos: pt({ x: -6.2, z: -135.6 }), yaw: 0 };
@@ -175,6 +264,11 @@ describe('the King never idles at an engaged player in his camp (review38)', () 
     let unwarned = 0;
     let lost = 0;
     let throws = 0;
+    let releases = 0;
+    let laneTicks = 0;
+    w.sim.events.on('throw', (e) => {
+      if (e.ownerId === w.player.id) releases++;
+    });
     w.sim.events.on('enemyTelegraph', (e) => {
       if (e.enemyId !== k.id) return;
       tells++;
@@ -192,22 +286,27 @@ describe('the King never idles at an engaged player in his camp (review38)', () 
         if (w.sim.time - lastTell > 1.5) unwarned++;
       }
       w.player.health.hp = w.player.health.max;
+      if (w.sim.physics.lineOfSight({ ...k.pos, y: k.pos.y + 2.3 }, { ...w.player.pos, y: w.player.pos.y + 1.1 })) laneTicks++;
     }
-    return { kingLost: hp0 - k.hp(), playerLost: lost, tells, unwarned, throws };
+    return { kingLost: hp0 - k.hp(), playerLost: lost, tells, unwarned, throws, releases, laneTicks };
   }
 
-  it('known limit: he finds no lane to the south-west nook (as on main) — 60 s standing there: neither side deals damage, nothing unwarned', () => {
+  it('known limit: he finds no lane to the south-west nook (as on main) — 60 s standing there: the lane stays blocked, neither side deals damage, nothing unwarned', () => {
     const r = nook(60, false);
-    console.log(`[review38] known limit, the nook standing 60 s: the player lost ${r.playerLost} pips, he lost ${r.kingLost.toFixed(1)} HP, his tells ${r.tells}, unwarned hits ${r.unwarned}`);
+    console.log(`[review38] known limit, the nook standing 60 s: the player lost ${r.playerLost} pips, he lost ${r.kingLost.toFixed(1)} HP, his tells ${r.tells}, unwarned hits ${r.unwarned}, clear-lane ticks ${r.laneTicks}`);
     expect(r.playerLost).toBe(0);
     expect(r.kingLost).toBe(0);
     expect(r.unwarned).toBe(0);
+    expect(r.laneTicks).toBe(0); // the lane stays blocked the whole minute: the stand-off is the geometry, not luck
   });
 
-  it('known limit: he finds no lane to the south-west nook (as on main) — 60 s THROWING from there: he loses nothing (no free damage)', () => {
+  it('known limit: he finds no lane to the south-west nook (as on main) — 60 s THROWING from there (150 throw inputs, 28 shurikens released): he loses nothing (no free damage), the lane stays blocked', () => {
     const r = nook(60, true);
-    console.log(`[review38] known limit, the nook throwing 60 s: ${r.throws} shurikens, he lost ${r.kingLost.toFixed(1)} HP, the player lost ${r.playerLost} pips, unwarned hits ${r.unwarned}`);
+    console.log(`[review38] known limit, the nook throwing 60 s: ${r.throws} throw inputs, ${r.releases} shurikens actually released, he lost ${r.kingLost.toFixed(1)} HP, the player lost ${r.playerLost} pips, unwarned hits ${r.unwarned}, clear-lane ticks ${r.laneTicks}`);
     expect(r.kingLost).toBe(0);
     expect(r.unwarned).toBe(0);
+    expect(r.laneTicks).toBe(0);
+    // real releases, not inputs (the throw's cooldown and ammo pass most inputs over): stated in the title
+    expect(r.releases).toBe(NOOK_RELEASES);
   });
 });

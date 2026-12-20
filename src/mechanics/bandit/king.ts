@@ -1892,6 +1892,9 @@ export class BanditKing implements BossActor {
 
   /** Squad admission (all of the attack's landing times clear of every squad-mate's), then the tell. */
   private startAttack(ctx: SimContext, a: KingAttack, at: Vec3, second = false): boolean {
+    // EVERY strike start passes the detour's rule (the captain's reviewer: the drop-down chop started ahead of the lane
+    // check): while a detour runs, nothing starts without a clear lane from his head to the player's chest
+    if (this.campDetouring && !this.laneTo(ctx, at)) return false;
     if (!this.tellAligned(at)) {
       {
         // off target: pivot onto it first (this step: no tell, no steps); re-decide after tellAimWait (a pending second
@@ -1906,6 +1909,9 @@ export class BanditKing implements BossActor {
       }
     }
     this.aimPivotT = 0;
+    // a strike starts: the detour is over (it runs until a strike starts from it) — not only once he is back in approach
+    this.campDetouring = false;
+    this.campProg = null;
     const sq = this.squad!;
     const tell = this.tellFor(a, second);
     // the landing instants as his state machine will actually reach them: each state lasts whole frames (it ends on
