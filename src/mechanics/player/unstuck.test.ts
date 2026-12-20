@@ -15,6 +15,13 @@ import { createPlayer, type Player } from './index';
 import { FOOT_HEIGHTS, FOOT_NX, FOOT_NZ, FOOT_STEP, FOOT_TREADS, FOOT_X0, FOOT_Z0 } from './stairFootFixture.data';
 import { inp, rig, type InputSpec } from './testkit';
 
+/** Journey seed 1, built ONCE for the whole file (CI on a slow runner timed out building it per case — the captain on
+ *  #408); every use gets its own copy. */
+let journey1Cache: Level | null = null;
+const journey1 = (): Level => structuredClone((journey1Cache ??= buildJourney(1)));
+/** The live-level rows' explicit timeout (CI's runner is slow; the default 30 s is not enough there). */
+const LIVE_MS = 180_000;
+
 type P = Player & { unstuckReturns: number };
 const S = (id: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, extra: Partial<Solid> = {}): Solid =>
   ({ id, box: box3(x0, y0, z0, x1, y1, z1), material: 'stone', ...extra }) as Solid;
@@ -37,7 +44,7 @@ const lv = (solids: Solid[], extra: (l: Level) => void = () => {}) => (l: Level)
  * (x −41.16…−39.44 / −36.56…−34.84, z −78.70…−77.94, y 13.34…19.48) and the shrine walls #160 / #161 running to z −78.
  */
 function stairFoot(): Level {
-  const L = buildJourney(1);
+  const L = journey1();
   const at = (x: number, z: number) => {
     const i = Math.max(0, Math.min(FOOT_NX - 1, Math.round((x - FOOT_X0) / FOOT_STEP))), j = Math.max(0, Math.min(FOOT_NZ - 1, Math.round((z - FOOT_Z0) / FOOT_STEP)));
     return FOOT_HEIGHTS[j * FOOT_NX + i];
@@ -72,7 +79,7 @@ function onLevel(L: Level, at: { x: number; y: number; z: number }, script: (k: 
 const turnAbout = (k: number): InputSpec => ({ yaw: (Math.floor(k / 18) % 4) * (Math.PI / 2), down: ['forward'] as Action[] });
 
 describe('the unstuck net: a wedged body is returned to safe ground', () => {
-  it('the user\'s spot: the Pond stairs\' foot on the journey (seed 1, airborne in a V crease) — returned within 2.5 s, no damage', () => {
+  it('the user\'s spot: the Pond stairs\' foot on the journey (seed 1, airborne in a V crease) — returned within 2.5 s, no damage', { timeout: LIVE_MS }, () => {
     const r = onLevel(stairFoot(), { x: -34.7, y: 15.51, z: -77.8 }, () => ({}), 4); // (the measured crease: airborne in place; the world coder's (−34.5, 15.81, −77.75) traps only a body ARRIVING pressed into post #438)
     expect(r.returnedAt, 'returned').toBeGreaterThan(0);
     expect(r.returnedAt).toBeLessThanOrEqual(2.5);
@@ -80,7 +87,7 @@ describe('the unstuck net: a wedged body is returned to safe ground', () => {
     expect(Math.hypot(r.p.pos.x + 34.7, r.p.pos.z + 77.8), 'moved off the crease').toBeGreaterThan(0.3);
     expect(r.p.body.grounded, 'on ground').toBe(true);
   });
-  it('every return emits GameEvents.playerReturned with its reason (unstuck, water, hazard) at the pose', () => {
+  it('every return emits GameEvents.playerReturned with its reason (unstuck, water, hazard) at the pose', { timeout: LIVE_MS }, () => {
     // unstuck
     const u = onLevel(stairFoot(), { x: -34.7, y: 15.51, z: -77.8 }, () => ({}), 0);
     const seen: { pos: { x: number; y: number; z: number }; reason: string }[] = [];
@@ -103,13 +110,13 @@ describe('the unstuck net: a wedged body is returned to safe ground', () => {
       expect(got, kind).toEqual([kind === 'deepWater' ? 'water' : 'hazard']);
     }
   });
-  it('the village flight\'s pocket (a body placed inside the gate post, grounded and boxed in) — pushing every way, returned within 2.5 s', () => {
-    const r = onLevel(buildJourney(1), { x: 24.64, y: 67.89, z: 718.3 }, turnAbout, 4);
+  it('the village flight\'s pocket (a body placed inside the gate post, grounded and boxed in) — pushing every way, returned within 2.5 s', { timeout: LIVE_MS }, () => {
+    const r = onLevel(journey1(), { x: 24.64, y: 67.89, z: 718.3 }, turnAbout, 4);
     expect(r.returnedAt, 'returned').toBeGreaterThan(0);
     expect(r.returnedAt).toBeLessThanOrEqual(2.5);
     expect(r.p.health.hp).toBe(r.hp0);
   });
-  it('today\'s great stair (buildAscent seed 1): a body placed sliding on the face west of seal post #397 — returned within 2.5 s', () => {
+  it('today\'s great stair (buildAscent seed 1): a body placed sliding on the face west of seal post #397 — returned within 2.5 s', { timeout: LIVE_MS }, () => {
     const r = onLevel(buildAscent(1), { x: 38.0, y: 53.95, z: 155.18 }, () => ({}), 4);
     // (if this body slides off by itself it is not stuck — either way it must not stay there)
     const off = Math.hypot(r.p.pos.x - 38.0, r.p.pos.z - 155.18) > 0.3 || Math.abs(r.p.pos.y - 53.95) > 0.3;
@@ -175,8 +182,8 @@ describe('the unstuck net never fires in ordinary play', () => {
 });
 
 describe('in a sealed fort the return stays inside the seal box', () => {
-  it('the Ronin\'s sealed court: last safe ground and shore outside, the return pose is inside his box', () => {
-    const L = buildJourney(1);
+  it('the Ronin\'s sealed court: last safe ground and shore outside, the return pose is inside his box', { timeout: LIVE_MS }, () => {
+    const L = journey1();
     const f = L.forts.find((q) => q.id === 3)!;
     const box = f.sealInside ?? f.courtyard;
     const sim = new Sim(L);
@@ -333,8 +340,8 @@ describe('the return moves him: the trail, ≥ 1.0 m, four quadrants', () => {
     expect((q.p as P).unstuckReturns).toBe(0);
     expect(seen).toEqual([]);
   });
-  it('the trail is kept consistent with a seal (the real GateController): sealed in, no pose outside his box; outside, none inside a sealed box', () => {
-    const L = buildJourney(1);
+  it('the trail is kept consistent with a seal (the real GateController): sealed in, no pose outside his box; outside, none inside a sealed box', { timeout: LIVE_MS }, () => {
+    const L = journey1();
     const f = L.forts.find((q) => q.id === 3)!;
     const box = f.sealInside ?? f.courtyard;
     const sim = new Sim(L);
@@ -415,7 +422,7 @@ describe('the net\'s third test: CONFINED (bouncing in place)', () => {
     for (let k = 0; k < 600; k++) r.step(mash4(k));
     expect((r.p as P).unstuckReturns).toBe(0);
   });
-  it('legitimate: hanging by choice 10 s (no escape presses), and attacking in place with all four directions: 0 returns', () => {
+  it('legitimate: hanging by choice 10 s (no escape presses), and attacking in place with all four directions: 0 returns', { timeout: LIVE_MS }, () => {
     const h = hangRig(true); h.run(600, {}); expect((h.p as P).unstuckReturns).toBe(0);
     const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([]) });
     for (let k = 0; k < 600; k++) r.step({ yaw: 0, move: [{ x: 0, y: 1 }, { x: 1, y: 0 }, { x: 0, y: -1 }, { x: -1, y: 0 }][Math.floor(k / 20) % 4], pressed: (k % 12 === 0 ? ['attack'] : []) as Action[] });
@@ -425,7 +432,7 @@ describe('the net\'s third test: CONFINED (bouncing in place)', () => {
 
 describe('(b′) a jump in a hang whose mantle is BLOCKED lets go, and that ledge is not re-grabbed until he lands / swims / moves 1 m', () => {
   function bridgeHang(x: number, z: number, yaw: number) {
-    const sim = new Sim(buildJourney(1));
+    const sim = new Sim(journey1());
     const p = createPlayer({ spawn: { x, y: 19, z }, yaw }) as P;
     sim.add(p);
     p.respawn({ x, y: sim.physics.groundHeight(x, z, 25).y, z }, sim.context(emptyInput(), FIXED_DT));
@@ -454,7 +461,7 @@ describe('(b′) a jump in a hang whose mantle is BLOCKED lets go, and that ledg
     r.step({ pressed: ['jump'] });
     expect(r.p.motor.mode).toBe('mantle');
   });
-  it('a blocked hang stays a REST while he presses nothing (10 s)', () => {
+  it('a blocked hang stays a REST while he presses nothing (10 s)', { timeout: LIVE_MS }, () => {
     const r = hangRig(true); // (a ceiling over the ledge: the mantle is blocked)
     r.run(600, {});
     expect(r.p.motor.mode).toBe('ledgeHang');
@@ -493,7 +500,7 @@ describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
     expect(p.unstuckReturns, 'once').toBe(1);
     expect(Math.hypot(to.x + 34.49, to.z + 77.8), 'moved ≥ 1.0 m').toBeGreaterThanOrEqual(1.0);
   });
-  it('the mirrored script at the WEST post #436 (the old foot, a fixture; from the west cut, facing +X): returned once by 8.1 s of mashing', () => {
+  it('the mirrored script at the WEST post #436 (the old foot, a fixture; from the west cut, facing +X): returned once by 8.1 s of mashing', { timeout: LIVE_MS }, () => {
     const sim = new Sim(stairFoot());
     const p = createPlayer({ spawn: { x: -44.2, y: 20, z: -78.4 }, yaw: Math.PI / 2 }) as P;
     sim.add(p);
@@ -536,7 +543,7 @@ describe('CONFINED off the ground: the user\'s stair-foot loop', () => {
     for (let k = 0; k < 720; k++) r.step({ yaw: Math.PI / 4, move: { x: 0, y: 1 }, down: ['jump'] as Action[], pressed: (r.p.motor.mode === 'ground' && k % 20 === 0 ? ['jump'] : []) as Action[] });
     expect((r.p as P).unstuckReturns).toBe(0);
   });
-  it('the enclosure probe: a plain wall 7 of 8 open, a 90° corner 5, the V at #438 and at #436 on main under 5, a closed 0.72 m pocket 0', () => {
+  it('the enclosure probe: a plain wall 7 of 8 open, a 90° corner 5, the V at #438 and at #436 on main under 5, a closed 0.72 m pocket 0', { timeout: LIVE_MS }, () => {
     const open = (L: Level, x: number, z: number) => {
       const sim = new Sim(L); const p = createPlayer({ spawn: { x, y: 0, z }, yaw: 0 }); sim.add(p);
       return (p as unknown as { openHeadings(ctx: unknown, s: { x: number; y: number; z: number }): number }).openHeadings(sim.context(emptyInput(), FIXED_DT), { x, y: sim.physics.groundHeight(x, z, 60).y, z });
@@ -586,9 +593,9 @@ describe('the net\'s windows start afresh on a respawn / teleport', () => {
 });
 
 describe('the reviewer\'s two should-fixes (57d47714)', () => {
-  it('with an EMPTY trail the return never rises: on the Pond cut east of the stairs, the pose is ≤ his stuck height + 0.4 and ≥ 1.0 m away', () => {
+  it('with an EMPTY trail the return never rises: on the Pond cut east of the stairs, the pose is ≤ his stuck height + 0.4 and ≥ 1.0 m away', { timeout: LIVE_MS }, () => {
     for (const [x, z] of [[-33.6, -79.3], [-33.0, -80.6], [-31.6, -79.6]] as [number, number][]) {
-      const sim = new Sim(buildJourney(1));
+      const sim = new Sim(journey1());
       const p = createPlayer({ spawn: { x, y: sim.physics.groundHeight(x, z, 40).y, z }, yaw: Math.PI / 2 }) as P;
       sim.add(p);
       for (let k = 0; k < 60; k++) sim.step(inp({ yaw: Math.PI / 2, down: ['forward'] as Action[] }), FIXED_DT);
@@ -600,8 +607,8 @@ describe('the reviewer\'s two should-fixes (57d47714)', () => {
       expect(Math.hypot(pose.x - at.x, pose.z - at.z)).toBeGreaterThanOrEqual(1.0 - 1e-6);
     }
   });
-  it('the footbridge spot (−32.15, −55.51) with ground 0.38 m under the hang: W + jump mashed 4 s — one hang, one let-go, no re-grab', () => {
-    const sim = new Sim(buildJourney(1));
+  it('the footbridge spot (−32.15, −55.51) with ground 0.38 m under the hang: W + jump mashed 4 s — one hang, one let-go, no re-grab', { timeout: LIVE_MS }, () => {
+    const sim = new Sim(journey1());
     const yaw = Math.PI / 2, x0 = -32.15, z = -55.51;
     const p = createPlayer({ spawn: { x: x0, y: sim.physics.groundHeight(x0, z, 40).y, z }, yaw }) as P;
     sim.add(p);
@@ -617,9 +624,9 @@ describe('the reviewer\'s two should-fixes (57d47714)', () => {
 });
 
 describe('the level fix (#402) from the motor\'s side, on the LIVE level', () => {
-  it('at the Pond stairs\' foot on current main the user\'s script is NOT held at either post, and the net does not fire', () => {
+  it('at the Pond stairs\' foot on current main the user\'s script is NOT held at either post, and the net does not fire', { timeout: LIVE_MS }, () => {
     for (const [x, z, yaw] of [[-31.0, -77.8, -Math.PI / 2], [-31.8, -78.4, -Math.PI / 2], [-44.2, -78.4, Math.PI / 2], [-44.2, -77.8, Math.PI / 2]] as [number, number, number][]) {
-      const sim = new Sim(buildJourney(1));
+      const sim = new Sim(journey1());
       const p = createPlayer({ spawn: { x, y: 20, z }, yaw }) as P;
       sim.add(p);
       p.respawn({ x, y: sim.physics.terrain.height(x, z) + 0.6, z }, sim.context(emptyInput(), FIXED_DT));
@@ -647,5 +654,144 @@ describe('the net and the gate nudge together', () => {
       }
       expect((r.p as P).unstuckReturns).toBe(0);
     }
+  });
+});
+
+/** Sol's review of #408 (the captain, c17188d8): five motor findings, one regression row each. */
+describe('review #408: the net never saves a death, never crosses a closed gate, never fires on a gate carry or on open ground, allocates nothing per step', () => {
+  // the closed pocket (a U one body wide, its mouth shut behind him): the first test's "boxed in" return at ≤ 2.5 s
+  const U = [S(1, -1.36, 0, -3, -0.36, 14, 1.5), S(2, 0.36, 0, -3, 1.36, 14, 1.5), S(3, -1.36, 0, 0.5, 1.36, 14, 1.5)];
+  const pushes4 = (k: number): InputSpec => ({ yaw: (Math.floor(k / 18) % 4) * (Math.PI / 2), down: ['forward'] as Action[] });
+  function shutIn(mouthTag?: string) {
+    const r = rig({ x: 0, y: 0, z: -6 }, { level: lv(U) });
+    r.run(150, { yaw: 0, down: ['forward'] });
+    r.sim.physics.setDynamicSolids([S(9, -0.36, 0, -1.2, 0.36, 14, -0.27, mouthTag ? { tag: mouthTag } : {})]);
+    return r;
+  }
+  /** The tick (1-based, after the shut) the net returns him in the untagged closed pocket. */
+  function returnTick(): number {
+    const r = shutIn();
+    for (let k = 0; k < 600; k++) { r.step(pushes4(k)); if ((r.p as P).unstuckReturns > 0) return k + 1; }
+    return -1;
+  }
+
+  it('(1) a kill volume that activates on the very tick the net would return him wins: at 1 HP he dies (no unstuck); with HP to spare it is a hazard return', () => {
+    const T = returnTick();
+    expect(T, 'the pocket returns him').toBeGreaterThan(0);
+    for (const hp of [1, 3]) {
+      const r = shutIn();
+      const seen: string[] = []; let died = 0;
+      r.sim.events.on('playerReturned', (e) => seen.push(e.reason));
+      r.sim.events.on('playerDied', () => died++);
+      for (let k = 0; k < T - 1; k++) r.step(pushes4(k));
+      expect((r.p as P).unstuckReturns, 'not yet').toBe(0);
+      r.p.health.hp = hp;
+      // the kill volume appears round him on the tick the window matures (replace level.zones: physics re-indexes it)
+      r.sim.level.zones = [{ id: 901, kind: 'killVolume', box: box3(-2, -2, -2, 2, 20, 2) } as never];
+      r.step(pushes4(T - 1));
+      expect((r.p as P).unstuckReturns, 'the net did not fire').toBe(0);
+      expect(seen.includes('unstuck'), 'no unstuck event').toBe(false);
+      if (hp === 1) { expect(r.p.alive(), 'the hazard killed him').toBe(false); expect(died).toBe(1); }
+      else expect(seen, 'the hazard returned him').toEqual(['hazard']);
+    }
+  });
+
+  it('(2a) a CLOSED GATE between him and his trail: the pocket\'s mouth tagged `gate` — the trail drops every pose beyond it, and no return goes through it', () => {
+    const r = shutIn('gate');
+    r.step({ yaw: 0 });
+    // the trail keeps nothing beyond the gate the step it closes (he walked in by those poses)
+    const trail = (r.p as unknown as { trail: { z: number }[] }).trail;
+    expect(trail.every((v) => v.z > -0.27), `no trail pose beyond the closed gate (${trail.map((v) => v.z.toFixed(2)).join(' ')})`).toBe(true);
+    const tos: { x: number; z: number }[] = [];
+    r.sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') tos.push({ x: e.pos.x, z: e.pos.z }); });
+    for (let k = 0; k < 600; k++) r.step(pushes4(k));
+    for (const to of tos) expect(to.z, `returned to (${to.x.toFixed(2)}, ${to.z.toFixed(2)}): not through the gate`).toBeGreaterThan(-0.27);
+  });
+
+  it('(2a′) the same gated pocket: never returned through its 14 m BACK or SIDE walls either (the captain, 016d446a) — with no pose in sight he stays', () => {
+    const r = shutIn('gate');
+    const tos: { x: number; y: number; z: number }[] = [];
+    r.sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') tos.push({ ...e.pos }); });
+    for (let k = 0; k < 600; k++) r.step(pushes4(k));
+    // inside the pocket nothing is ≥ 1.0 m away (it is 0.72 × 0.77 m), behind every wall is out of sight, and the spawn is
+    // beyond the closed gate: no return at all (before ab9cdcc8 + this: a ring point behind the back wall at z 2.0)
+    expect(tos.map((t) => `(${t.x.toFixed(2)}, ${t.z.toFixed(2)})`), 'no return through any wall').toEqual([]);
+    expect(Math.abs(r.p.pos.x) < 0.36 && r.p.pos.z > -0.27 && r.p.pos.z < 0.5, `still in the pocket (${r.p.pos.x.toFixed(2)}, ${r.p.pos.z.toFixed(2)})`).toBe(true);
+  });
+
+  it('(2a″) a closed one-body box (14 m walls all round), no trail: the rings round the checkpoint are all behind its walls — refused; the checkpoint pose ITSELF is where he goes', () => {
+    const box = [S(1, -1.36, 0, -1.36, -0.36, 14, 1.36), S(2, 0.36, 0, -1.36, 1.36, 14, 1.36), S(3, -0.36, 0, 0.36, 0.36, 14, 1.36), S(4, -0.36, 0, -1.36, 0.36, 14, -0.36)];
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: lv(box), settle: 2 });
+    (r.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint = { x: 6, y: 0, z: 6 };
+    let to = { x: 0, y: 0, z: 0 };
+    r.sim.events.on('playerReturned', (e) => { to = { ...e.pos }; });
+    for (let k = 0; k < 300 && (r.p as P).unstuckReturns === 0; k++) r.step(pushes4(k));
+    expect((r.p as P).unstuckReturns, 'returned').toBe(1);
+    expect(Math.hypot(to.x - 6, to.z - 6), `to the checkpoint itself, not a ring point behind the box's walls (${to.x.toFixed(2)}, ${to.z.toFixed(2)})`).toBeLessThan(0.05);
+  });
+
+  it('(2b) OUTSIDE a sealed court, a stored shore / anchor inside it is never a return pose', () => {
+    const court = box3(-3, -1, 4, 3, 8, 10);
+    const fort = { id: 7, name: 'test fort', bounds: box3(-4, -1, 3, 4, 9, 11), courtyard: court, entrances: [], bossSpawnId: -1 } as never;
+    const r = rig({ x: 0, y: 0, z: 7 }, { level: lv([], (l) => { l.forts = [fort]; l.spawns.player = { x: 0, y: 0, z: 7 }; }), settle: 4 });
+    r.run(150, { yaw: Math.PI, down: ['forward'] }); // walk out of the court, south
+    expect(r.p.pos.z, 'outside the court').toBeLessThan(2);
+    const at = { ...r.p.pos };
+    // the court seals behind him (its gate solid, the controller's tag and group), and he is boxed in where he stands
+    r.sim.physics.setDynamicSolids([
+      S(20, -3, 0, 3.5, 3, 5, 4, { tag: 'gate', group: 7 }),
+      S(21, at.x - 1.36, 0, at.z - 1.36, at.x - 0.36, 14, at.z + 1.36), S(22, at.x + 0.36, 0, at.z - 1.36, at.x + 1.36, 14, at.z + 1.36),
+      S(23, at.x - 0.36, 0, at.z + 0.36, at.x + 0.36, 14, at.z + 1.36), S(24, at.x - 0.36, 0, at.z - 1.36, at.x + 0.36, 14, at.z - 0.36),
+    ]);
+    // the stale shore, the checkpoint and the spawn all inside the sealed court; no trail
+    const body = r.p.body as unknown as { shore: { x: number; y: number; z: number } };
+    body.shore = { x: 0, y: 0, z: 7 };
+    (r.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint = { x: 0, y: 0, z: 7 };
+    (r.p as unknown as { trail: unknown[] }).trail.length = 0;
+    const tos: { x: number; z: number }[] = [];
+    r.sim.events.on('playerReturned', (e) => { if (e.reason === 'unstuck') tos.push({ x: e.pos.x, z: e.pos.z }); });
+    for (let k = 0; k < 360; k++) r.step(pushes4(k));
+    for (const to of tos) {
+      const inCourt = to.x >= court.min.x && to.x <= court.max.x && to.z >= court.min.z && to.z <= court.max.z;
+      expect(inCourt, `returned to (${to.x.toFixed(2)}, ${to.z.toFixed(2)}): never inside the sealed court`).toBe(false);
+    }
+  });
+
+  it('(3) a gate nudge that starts on the very tick a window matures: no return that tick, and every window restarts', () => {
+    const T = returnTick();
+    const r = shutIn();
+    for (let k = 0; k < T - 1; k++) r.step(pushes4(k));
+    r.sim.events.emit('gateNudge' as never, { fortId: 1, actorId: r.p.id, dir: { x: 0, y: 0, z: -1 }, minClear: 2 } as never);
+    r.step(pushes4(T - 1));
+    expect((r.p as P).unstuckReturns, 'not on the carried tick').toBe(0);
+    // the windows restarted: no return for (almost) a full window after it
+    let back = -1;
+    for (let k = T; k < T + 240 && back < 0; k++) { r.step(pushes4(k)); if ((r.p as P).unstuckReturns > 0) back = (k - T + 1) * FIXED_DT; }
+    expect(back < 0 || back >= 1.95, `the next return only after a fresh window (${back.toFixed(2)} s after the nudge)`).toBe(true);
+  });
+
+  it('(4) ordinary footwork on OPEN ground — short taps every way, stationary hops, crouch taps — 12 s each: 0 returns, though it stays inside a 1 m disc', () => {
+    const Q = [{ x: 0, y: 1 }, { x: 0, y: -1 }, { x: 1, y: 0 }, { x: -1, y: 0 }];
+    const scripts: ((k: number) => InputSpec)[] = [
+      (k) => ({ yaw: 0, move: k % 10 < 4 ? Q[Math.floor(k / 10) % 4] : { x: 0, y: 0 }, pressed: (k % 24 === 0 ? ['jump'] : []) as Action[] }), // taps + hops
+      (k) => ({ yaw: 0, move: k % 8 < 3 ? Q[Math.floor(k / 8) % 4] : { x: 0, y: 0 }, pressed: (k % 20 === 0 ? ['sneak'] : k % 45 === 0 ? ['jump'] : []) as Action[] }), // taps + crouch + hops
+      (k) => ({ yaw: 0, move: Q[Math.floor(k / 6) % 4], pressed: (k % 30 === 0 ? ['jump'] : []) as Action[] }), // wiggle every way, hopping
+    ];
+    for (const sc of scripts) {
+      const r = rig({ x: 0, y: 0, z: 0 }, { level: lv([]), settle: 4 });
+      let far = 0;
+      for (let k = 0; k < 720; k++) { r.step(sc(k)); far = Math.max(far, Math.hypot(r.p.pos.x, r.p.pos.z)); }
+      expect((r.p as P).unstuckReturns, `open ground (furthest ${far.toFixed(2)} m)`).toBe(0);
+    }
+  });
+
+  it('(6) detection allocates nothing per step: its sample ring, scratch and trail anchor are the same objects after 20 s of mashing in a pocket', () => {
+    const r = shutIn();
+    const pr = r.p as unknown as { ring: { x: Float64Array; n: number }; qtScratch: Float64Array; trailPrev: object; probeStart: object; stuckWin: { qt: Float64Array; qd: Float64Array } };
+    const before = [pr.ring, pr.ring.x, pr.qtScratch, pr.trailPrev, pr.probeStart, pr.stuckWin.qt, pr.stuckWin.qd];
+    for (let k = 0; k < 1200; k++) r.step(mash4(k));
+    const after = [pr.ring, pr.ring.x, pr.qtScratch, pr.trailPrev, pr.probeStart, pr.stuckWin.qt, pr.stuckWin.qd];
+    after.forEach((o, i) => expect(o === before[i], `buffer ${i} reused`).toBe(true));
+    expect((r.p as unknown as { tryWin?: unknown }).tryWin, 'no per-step sample arrays').toBeUndefined();
   });
 });
