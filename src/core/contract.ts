@@ -41,7 +41,12 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp';
+// 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
+//          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
+//          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
+//          light and fragile; its one attack is a marked strike ('wispStrike'); it fades out ('dissolve') when killed or
+//          when the fight ends. Characters draws a look distinct from the phantom and the Ronin.
 // 'heavy' — blue-armoured samurai foot soldier (user, 2026-12-18): heavy samurai armour, large two-handed katana (nōdachi),
 //           slow, heavy telegraphed attacks that cost 2 hearts (pips); guards fort fronts / gates. Not stealthy, not a climber.
 
@@ -298,7 +303,8 @@ export interface EnemySpawn {
    *  so a tester can finish the fight in one blow and check what follows (the power card, the shrine, the next leg).
    *  The game sets it from `?bosshp=N` (see src/game/registry.ts); boss modules honour it when present. */
   debugHp?: number;
-  /** For ninjas: their class (default 'blade'). */
+  /** For ninjas: their class (default 'blade'). Never 'wisp' in level data: wisps are runtime actors of the Hollow
+   *  Ronin's fight (the game rejects an authored wisp spawn). */
   class?: NinjaClass;
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
    *  alerted. Absent = stand / patrol as usual. */
@@ -603,7 +609,10 @@ export type AnimState =
   | 'lunge' // forward-held light: a closing thrust
   | 'backSlash' // back-held light: a retreating slash (a short hop back)
   | 'wideSlash' // side-held light: a wide arc for groups
-  | 'launched'; // a light enemy thrown into the air by a launcher (juggle window)
+  | 'launched' // a light enemy thrown into the air by a launcher (juggle window)
+  // spirits (the wisp)
+  | 'rise' // a wisp rising from its marked spot before it can act (presence ramps in)
+  | 'dissolve'; // a wisp fading out: killed, or its fight ended (no corpse)
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
@@ -1029,8 +1038,14 @@ export interface GameEvents {
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
   /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
    *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands (legacy timing). When `dangerStart`
-   *  is set, `duration` instead spans warning + lit (see `dangerStart`). */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+   *  is set, `duration` instead spans warning + lit (see `dangerStart`). Wisps (the Hollow Ronin's ghost ninjas):
+   *  'wispRise' marks the spot a wisp will rise from (a disc at `a`, `radius`) before it can act; it never hurts.
+   *  'wispStrike' is a wisp's CHARGE. It will dash from `a` to `b` (both fixed at the tell's first tick): draw the lane
+   *  a → b, 2 × `halfWidth` wide, as its PATH: the dash deals no damage. At `b` it plants and cuts: a wedge of `radius`
+   *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, lit from `dangerStart`
+   *  (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside that wedge at the cut is hit.
+   *  Cancellable (`tellId`): killing the wisp in its windup or dash calls it off (`groundTellCancel`). */
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -1116,6 +1131,10 @@ export interface GameEvents {
    *  after this event. One event = one cover patch. */
   ambush: { groupId: number; pos: Vec3; duration: number };
   playerRespawn: { pos: Vec3 };
+  /** The player was put back on his last safe ground without dying: out of deep water ('water'), from a kill volume or the
+   *  kill plane ('hazard'; the pip is reported by playerDamaged), or because he was stuck ('unstuck': a level fault; no
+   *  damage). Emitted by the player mechanics on the tick of the return; VFX draws the ink-swipe entrance at `pos`. */
+  playerReturned: { pos: Vec3; reason: 'water' | 'hazard' | 'unstuck' };
   /** The player pressed a power's key before winning it (user: the controls must show powers not yet obtained "so
    *  someone doesnt try them and get confused"). No effect in play; the HUD says how to earn it. Emitted by the player's
    *  mechanics wherever an ability press is refused because the ability is not unlocked (not for cooldown/charges). */
