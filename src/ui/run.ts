@@ -339,22 +339,24 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age, best), touch);
   // A chapter: a journey run that finished at the first closed arena, every boss before it beaten (fewer than all).
   const chapter = !!run.result?.completed && score.bosses < BOSS_ORDER.length;
-  // The local leaderboard: beside the card on a wide screen, under it on a narrow one.
-  const board = run.leaderboard, rows = board ? Math.min(board.length, BOARD_ROWS) : 0;
-  const boardH = board ? boardHeight(rows, run.rank == null && !!run.result) : 0;
-  const side = !!board && w >= 900 && w / h >= 1.3, below = !!board && !side;
+  // The local leaderboard: beside the card on a wide screen (a landscape phone too), under it on a narrow one.
+  const board = run.leaderboard, side = !!board && w / h >= 1.3, below = !!board && !side;
   let tall = chapter ? 486 : 446;
-  let scale = Math.min(1.55, (side ? w * 0.6 : w) / 385, room / (tall + (below ? boardH + 12 : 0)));
-  // The next-boss line: one line at its natural width when the screen has room for it, else two (a phone).
-  const twoLines = chapter && awaitsWidth(c, score.bosses) > ((side ? w * 0.6 : w) * 0.9) / scale;
-  if (twoLines) { tall = 512; scale = Math.min(1.55, (side ? w * 0.6 : w) / 385, room / (tall + (below ? boardH + 12 : 0))); }
+  const fit = (t: number) => {
+    const width = side ? w * 0.6 : w;
+    let s = Math.min(1.55, width / 385, room / t);
+    // The next-boss line: one line at its natural width when the screen has room for it, else two (a phone).
+    if (chapter && awaitsWidth(c, score.bosses) > (width * 0.9) / s) { tall = 512; s = Math.min(1.55, width / 385, room / 512); }
+    return s;
+  };
+  let scale = fit(tall), lay = board ? boardLayout(w, room, tall, scale, side, board.length, run) : null;
+  if (lay && below) scale = lay.cardScale;
   c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
-  const cx = side ? w * 0.31 : w / 2, cy = below ? room / 2 - (scale * (boardH + 12)) / 2 : room / 2;
-  if (board) {
-    if (side) {
-      const bs = Math.min(scale, (w * 0.36) / BOARD_W, room / (boardH + 20));
-      leaderboard(c, w * 0.7, room / 2 - (bs * boardH) / 2, bs, board, rows, run);
-    } else leaderboard(c, w / 2, cy + scale * (tall / 2 + 12), scale, board, rows, run);
+  const cx = side ? w * 0.31 : w / 2;
+  const cy = lay && below ? (room - (scale * (tall + 12) + lay.s * lay.h)) / 2 + (scale * tall) / 2 : room / 2;
+  if (board && lay) {
+    if (side) leaderboard(c, w * 0.7, room / 2 - (lay.s * lay.h) / 2, lay.s, board, lay.rows, run);
+    else leaderboard(c, w / 2, cy + scale * (tall / 2 + 12), lay.s, board, lay.rows, run);
   }
   c.textAlign = 'center'; c.save(); c.translate(cx, cy); c.scale(scale, scale);
   summit(c, 0, won ? -115 : -100, 1.05, won);
@@ -368,7 +370,7 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   if (chapter) {
     // Who waits behind the shut door, and that the climb goes on.
     c.font = AWAITS_FONT; c.fillStyle = P.ink;
-    if (twoLines) {
+    if (tall === 512) { // the next-boss line on two lines (fit() chose it)
       c.fillText(awaitsName(score.bosses), 0, 178, 360);
       c.fillText(COMING, 0, 204, 360);
       c.translate(0, 60);
@@ -398,8 +400,32 @@ const BOARD_HEAD = ['#', 'Time', 'Kills', 'Deaths', 'Date'] as const;
 const COL = [-148, -72, 8, 78, 148] as const;
 const ROW_FONT = `bold 17px ${type}`, HEAD_FONT = `italic 14px ${type}`, BOARD_TITLE_FONT = `italic bold 24px ${script}`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** The board's height (design px) for `rows` entries, with the unranked run's own line beneath when `extra`. */
+/** The board's height (design px) for `rows` entries, with this run's own line beneath when `extra`. */
 export function boardHeight(rows: number, extra: boolean) { return 58 + rows * ROW_H + (extra ? 34 : 0); }
+/** Its rows' text is never drawn smaller than this (CSS px); the compact board shows this many rows. */
+export const MIN_ROW_PX = 10, COMPACT_ROWS = 5;
+const ROW_PX = 17, MIN_CARD = 0.42;
+/** Whether this run needs its own line beneath `rows` shown entries (unranked, or placed below them). */
+const extraLine = (run: RunView, rows: number) => !!run.result && (run.rank == null || run.rank > rows);
+/** How the board fits: its rows (all, or the compact top five when all would print too small), its scale and height,
+ *  and the card's scale when they stack. Row text stays at least MIN_ROW_PX. */
+export function boardLayout(w: number, room: number, tall: number, cardScale: number, side: boolean, entries: number, run: RunView) {
+  const minS = MIN_ROW_PX / ROW_PX + 1e-3;
+  const tryRows = (rows: number) => {
+    const h = boardHeight(rows, extraLine(run, rows));
+    if (side) {
+      const s = Math.min(1.55, (w * 0.36) / BOARD_W, (room - 20) / h);
+      return { rows, h, s, cardScale, ok: s >= minS };
+    }
+    // Stacked: one scale for both when the rows read at it; else the board keeps readable rows and the card gives way.
+    const shared = Math.min(cardScale, room / (tall + 12 + h));
+    if (shared >= minS) return { rows, h, s: shared, cardScale: shared, ok: true };
+    const s = Math.min(minS, (w - 16) / BOARD_W), card = Math.min(cardScale, (room - s * h) / (tall + 12));
+    return { rows, h, s, cardScale: card, ok: card >= MIN_CARD && s >= minS };
+  };
+  const all = Math.min(entries, BOARD_ROWS), full = tryRows(all);
+  return full.ok || all <= COMPACT_ROWS ? full : tryRows(COMPACT_ROWS);
+}
 /** A clear time as m:ss.s. */
 export function clearTime(seconds: number) {
   const tenths = Math.round(seconds * 10), m = Math.floor(tenths / 600), sec = (tenths % 600) / 10;
@@ -417,8 +443,8 @@ function rowCells(r: RunResult, rank: string) { return [rank, clearTime(r.time),
 function leaderboard(c: Ctx, x: number, top: number, s: number, board: readonly RunResult[], rows: number, run: RunView) {
   if (cellsFor !== board || cellsRun !== run.result) {
     cellsFor = board; cellsRun = run.result;
-    cells = board.slice(0, rows).map((r, i) => rowCells(r, String(i + 1)));
-    runCells = run.result ? rowCells(run.result, '—') : [];
+    cells = board.slice(0, BOARD_ROWS).map((r, i) => rowCells(r, String(i + 1)));
+    runCells = run.result ? rowCells(run.result, run.rank == null ? '—' : String(run.rank)) : [];
   }
   const mine = run.rank ?? 0;
   c.save(); c.translate(x, top); c.scale(s, s); c.textAlign = 'center';
@@ -441,12 +467,14 @@ function leaderboard(c: Ctx, x: number, top: number, s: number, board: readonly 
     for (let k = 0; k < 5; k++) c.fillText(cells[i][k], COL[k], y);
     c.globalAlpha = 1;
   }
-  if (run.rank == null && runCells.length) {
+  if (runCells.length && extraLine(run, rows)) {
+    // This run beneath the shown rows: unranked ("this run"), or placed below a compact board (its own rank).
     const y = 58 + rows * ROW_H + 28;
     c.globalAlpha = 0.45; pull(c, -BOARD_W / 2 + 40, y - 21, BOARD_W - 80, 1.4, P.ink); c.globalAlpha = 1;
     c.fillStyle = P.enemyRedDark;
     for (let k = 1; k < 5; k++) c.fillText(runCells[k], COL[k], y);
-    c.font = `italic bold 16px ${script}`; c.fillText(THIS_RUN, COL[0] - 4, y);
+    if (run.rank == null) { c.font = `italic bold 16px ${script}`; c.fillText(THIS_RUN, COL[0] - 4, y); }
+    else c.fillText(runCells[0], COL[0], y);
   }
   c.restore();
 }
