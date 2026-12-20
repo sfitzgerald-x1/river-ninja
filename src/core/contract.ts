@@ -935,8 +935,11 @@ export interface FireZoneView {
    *  footprint as one; it cannot deal damage. `duration` includes the warning. Omitted: no zone-wide delay (any existing
    *  per-body grace still applies). */
   dangerStart?: number;
-  /** Low fire: metres above the TERRAIN under each point of the footprint up to which the lit zone hurts a body's FEET;
-   *  feet carried higher (a jump) clear it. Draw it no taller. Omitted: the existing vertical damage rules apply. */
+  /** Low fire: metres above the TERRAIN under a body's feet up to which the lit zone hurts it. The height is the feet's
+   *  height over the terrain at that point, never over a box top: feet carried higher clear it (a jump, or a platform
+   *  that raises them above `hurtHeight`; a lower platform does not). A low-fire zone lies on the terrain: fire on a
+   *  solid top (a meteor's burn) is its owner's own rule, not a `hurtHeight` zone. Draw it no taller. Omitted: the
+   *  existing vertical damage rules apply. */
   hurtHeight?: number;
 }
 
@@ -1061,8 +1064,9 @@ export interface GameEvents {
      *  fixed) and CANNOT hurt; it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
      *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
     dangerStart?: number;
-    /** Low fire (fireLine / fireRing): metres above the TERRAIN under each point up to which the lit shape hurts a body's
-     *  FEET; feet carried higher (a jump) clear it. Such a shape lies on the terrain under each point, never at its
+    /** Low fire (fireLine / fireRing): metres above the TERRAIN under a body's feet up to which the lit shape hurts it
+     *  (the feet's height over the terrain there, never over a box top); feet carried higher clear it: a jump, or a
+     *  platform that raises them above `hurtHeight`. Such a shape lies on the terrain under each point, never at its
      *  target's feet; draw it no taller. Omitted: the existing vertical damage rules apply (the meteor's raised-top blast
      *  keeps its own rule above). */
     hurtHeight?: number };
