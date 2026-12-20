@@ -22,17 +22,20 @@ const KILLALL = env.P_KILLALL === '1';
 const AHEAD = 25;
 
 /** A walkable route on a 0.5 m grid (±40 m around `from`) from `from` to the first
- *  cell `goal` accepts — the bench bot's way back to the line out of a pit (the run gap) it cannot climb. (0.4 m per 0.5 m
- *  cell: the motor's step height, inside MAX_WALK_SLOPE_DEG.) */
+ *  cell `goal` accepts — the bench bot's way back to the line out of a pit (the run gap) it cannot climb: up a solid's step
+ *  ≤ 0.4 m (the motor's step), up terrain ≤ the walk slope (48° of MAX_WALK_SLOPE_DEG 50°), down a drop ≤ 3 m. */
 function walkRoute(ph: B, from: Vec3, goal: (x: number, z: number, y: number) => boolean): Vec3[] | null {
   const S = 0.5, R = 80, N = 2 * R + 1;
   const gx = (i: number) => from.x + (i - R) * S, gz = (j: number) => from.z + (j - R) * S;
   const hAt = new Float64Array(N * N).fill(NaN);
+  const onSolid = new Uint8Array(N * N);
   const h = (i: number, j: number) => {
     const k = i * N + j;
-    if (Number.isNaN(hAt[k])) { const g = ph.groundHeight(gx(i), gz(j), from.y + 12); hAt[k] = Number.isFinite(g.y) ? g.y : -Infinity; }
+    if (Number.isNaN(hAt[k])) { const g = ph.groundHeight(gx(i), gz(j), from.y + 12); hAt[k] = Number.isFinite(g.y) ? g.y : -Infinity; onSolid[k] = g.solid ? 1 : 0; }
     return hAt[k];
   };
+  // the motor's climb limits: onto or along a SOLID a step of ≤ 0.4 m; on TERRAIN the walk slope (≤ 48° of 50°: ≤ 0.55 m per cell)
+  const upMax = (a: number, b: number) => (onSolid[a] || onSolid[b] ? 0.4 : Math.tan((48 * Math.PI) / 180) * S);
   const prev = new Int32Array(N * N).fill(-1);
   const q: number[] = [R * N + R];
   prev[R * N + R] = R * N + R;
@@ -47,7 +50,7 @@ function walkRoute(ph: B, from: Vec3, goal: (x: number, z: number, y: number) =>
       const a = i + di, b = j + dj;
       if (a < 0 || b < 0 || a >= N || b >= N || prev[a * N + b] >= 0) continue;
       const ya = h(a, b);
-      if (!Number.isFinite(ya) || ya - y > 0.4 || y - ya > 3) continue; // (up: the motor's step height, inside the 50° walk limit; down: a drop of ≤ 3 m)
+      if (!Number.isFinite(ya) || ya - y > upMax(k, a * N + b) || y - ya > 3) continue; // (up: the motor's limits; down: a drop of ≤ 3 m)
       // and a body fits there (the player's: radius 0.35 + a margin, 1.7 m tall)
       const bx = gx(a), bz = gz(b), r = 0.45;
       if (!ph.isFree({ min: { x: bx - r, y: ya + 0.1, z: bz - r }, max: { x: bx + r, y: ya + 1.7, z: bz + r } })) continue;
@@ -126,7 +129,6 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       if (awake.length) awakeTime += 1 / 60;
       for (const g of order) if (!gEnd.has(g) && !(w.phantoms as B[]).some((q) => q.groupId === g && !q.dead && q.awareness() !== 'unaware')) gEnd.set(g, t);
       lastG = order.length ? order[order.length - 1] : null;
-      if (awake.length) progAt = Math.max(progAt, t - 0); // (no progress expected while a group is awake)
       if (!awake.length && t - progAt > 10) {
         stuck = true;
         if (env.P_ONLY) {
@@ -178,6 +180,9 @@ it.skipIf(!RUN)('forest loop bench: the fighter finishes the loop; pursuit on vs
       // a group is awake and one was in sight lately: it holds its ground and lets them come (fights it where it comes)
       const reachNow = foe && Math.abs(foe.pos.y - p.pos.y) < 2;
       const holdGround = !foe && !givenUp && awake.length > 0 && t - lastFoe < 10;
+      // no progress is expected only while it is actually FIGHTING (a foe it can reach, or holding for one): an awake
+      // enemy it cannot reach (above it on a face) does not stop it routing back to the line
+      if ((foe && (reach || (KILLALL && reachNow))) || holdGround) progAt = t;
       // off the line with no progress (a pit it cannot climb): a walkable route back to a line point ahead of its progress
       if (!foe && !holdGround && t - progAt > 1.5 && !route && t - routeAt > 2) {
         routeAt = t;
