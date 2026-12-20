@@ -87,6 +87,11 @@ export const EMPRESS_AI = {
   ringWindup: 0.7,
   /** R1c: her burning ground does nothing for this long to a body standing in it (the shared FIRE.graceFirst is 0.35). */
   patchGrace: 0.5,
+  /** R3: THE PUNISH WINDOW. From the moment each attack RESOLVES (the ring fully closed; the line lit; the fan's bolts all
+   *  landed) she is on the ground, still and reachable for TUNE.punishWindow s: no dash, hop, levitation or walking. Her
+   *  two-cut may still answer a player standing within its reach in front of her who is NOT attacking, after cutAfter ×
+   *  the window. */
+  punish: { cutAfter: 0.5, frontDeg: 70 },
   respawnJump: 6,
   leashTime: 1.0, // s: LEASH-ENGAGE (the lead's L3) — he outside her fight area this long, continuously, and her leash lets go
   firePathCell: 0.5, // m cells of the fire-path admission (validated edges, player-wide: firepath.ts)
@@ -109,6 +114,12 @@ export const TUNE = {
   castCooldown: EMPRESS.castCooldown as number,
   openMul: 1.5, // damage × while staggered / a broken cast
   fanPatch: EMPRESS.fan.patchRadius as number,
+  /** EMPRESS-FAIR R3: seconds of her punish window after each attack resolves. 1.4 (measured, melee.test, a correct dodge
+   *  then a sprint, 20 casts per pattern): 12 m 60 / 60 landed, 14 m 52 / 60 (line 12 / 20), 10 m 59 / 60; at 0 (no window)
+   *  3 / 240; at 1.2 the line falls to 14 / 20 at 12 m; 1.6 gave 60 / 59 of 60. Her keep band 8–14 m unchanged. */
+  punishWindow: 1.4,
+  /** R4 (a): her cast cooldown left when a punish window ends is at most this (bench lever; Infinity = unchanged) */
+  afterWindowCd: Infinity as number,
 };
 const TUNE0 = { ...TUNE };
 
@@ -345,6 +356,11 @@ export class EmpressActor implements BossActor {
   private pendingRelease: { pat: Pattern; P: Vec3; at: number; ring?: RingEffect; lightAt?: number } | null = null;
   /** R1: the windup has been looked for in this charge (once per charge) */
   private windupLooked = false;
+  /** R3: the attack being waited on (it resolves at `at`, or for a fan when its bolts are all down) and the open window */
+  private resolve: { at: number; fan: boolean } | null = null;
+  private windowFrom = -Infinity;
+  private windowUntil = -Infinity;
+  private windowOpen = false;
   /** E9: his death silences her until the encounter restarts (no new fire, damage or cue of hers). */
   private silenced = false;
   /** E7: the release made this step (its bolts / effects), undone by a breaking hit or his death on the same step. */
@@ -621,6 +637,9 @@ export class EmpressActor implements BossActor {
   /** Her bolts cut out of the air, her pending lines / rings dropped, HER patches quenched (never another owner's fire). */
   private clearAll(ctx: SimContext): void {
     this.effects.length = 0;
+    this.resolve = null; // R3: no window survives a reset / her death / his death
+    this.windowUntil = -Infinity;
+    this.windowOpen = false;
     this.meteor = null;
     this.campT = 0;
     this.perchTop = null;
@@ -1073,6 +1092,7 @@ export class EmpressActor implements BossActor {
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     for (const [k, l] of this.lands) if (l.to < ctx.time) this.unland(k);
     this.updateEffects(ctx);
+    this.updateWindow(ctx);
     if (this.engaged && !this.dead) this.sendPhase(ctx);
     this.checkDropStrike(ctx);
     if (this.dead) {
@@ -2024,6 +2044,24 @@ export class EmpressActor implements BossActor {
     this.senseWalk = null;
   }
 
+  /** R3: the player is attacking (a swipe, a charge, a throw): her window's two-cut does not answer him then. */
+  private playerAttacking(ctx: SimContext): boolean {
+    const v = (ctx.player as unknown as { view?: () => { anim?: string } } | null)?.view?.();
+    return !!v && (v.anim === 'swipe' || v.anim === 'chargeWindup' || v.anim === 'chargeSpin' || v.anim === 'throw');
+  }
+
+  /** R3: open the window once the waited-on attack has resolved. */
+  private updateWindow(ctx: SimContext): void {
+    const r = this.resolve;
+    if (!r) return;
+    const done = r.fan ? this.bolts.size === 0 || ctx.time >= r.at : ctx.time >= r.at - 1e-9;
+    if (!done) return;
+    this.resolve = null;
+    this.windowFrom = ctx.time;
+    this.windowUntil = ctx.time + TUNE.punishWindow;
+    this.windowOpen = true;
+  }
+
   /** The player is phased (published stealth: untargetable / phased): lost, not gone. */
   private playerPhased(ctx: SimContext): boolean {
     const p = ctx.player;
@@ -2040,6 +2078,25 @@ export class EmpressActor implements BossActor {
       this.lostStillT += ctx.dt;
       if (this.lostStillT > this.stats.lostStillMax) this.stats.lostStillMax = this.lostStillT;
     } else this.lostStillT = 0;
+    // R3: her punish window — still and reachable; only her two-cut, after cutAfter of it, at a player in reach in front of
+    // her who is not attacking
+    if (this.windowOpen && ctx.time >= this.windowUntil - 1e-9) {
+      // R4 (a): her window over, her next pattern comes sooner
+      this.windowOpen = false;
+      this.castCd = Math.min(this.castCd, TUNE.afterWindowCd);
+    }
+    if (ctx.time < this.windowUntil - 1e-9) {
+      this.holdStill();
+      const P = this.perceived;
+      if (P) {
+        this.wantYaw = yawToward(this.pos, P);
+        const d = distXZ(this.pos, P);
+        const late = ctx.time >= this.windowFrom + (this.windowUntil - this.windowFrom) * EMPRESS_AI.punish.cutAfter - 1e-9;
+        const front = Math.abs(wrapAngle(yawToward(this.pos, P) - this.yaw)) <= (EMPRESS_AI.punish.frontDeg * Math.PI) / 180;
+        if (late && front && this.grounded && d <= EMPRESS.twoCut.range && this.cutCd <= 0 && Math.abs(P.y - this.pos.y) < 1.2 && !this.playerAttacking(ctx)) this.startCut(ctx);
+      }
+      return;
+    }
     if (!this.perceived) {
       // lost (phased / out of sight): ONE ring on his last known position, then hold the court centre, hovering low
       if (this.lastKnown && !this.lostRingDone) {
@@ -2895,6 +2952,8 @@ export class EmpressActor implements BossActor {
 
   private release(ctx: SimContext, pat: Pattern, P: Vec3, ring0?: RingEffect): void {
     this.stats.casts[pat]++;
+    // R3: the window opens when THIS attack resolves (a phase-two second pattern replaces the first's)
+    this.resolve = pat === 'ring' ? { at: ctx.time + EMPRESS.ring.closeTime, fan: false } : pat === 'line' ? { at: ctx.time + EMPRESS.line.telegraph, fan: false } : { at: ctx.time + 2.5, fan: true };
     P = this.groundAt(ctx, P); // R1b: on the ground under him
     if (pat === 'fan') {
       const contact = this.castFan(ctx, P);

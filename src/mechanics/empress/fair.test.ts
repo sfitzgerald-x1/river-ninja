@@ -285,6 +285,25 @@ describe('EMPRESS-FAIR JUMP: low fire (feet within 0.6 m of the terrain) — a h
   });
 });
 
+describe('EMPRESS-FAIR one ring, one hit', () => {
+  it('a ring gives ONE hit per cast to a body it touches: a body held IN its closing band for 1.2 s (as a walker it overtakes from behind is touched for ≈ 1.5 s) loses 1 pip, not one per tick', () => {
+    const r = rig('ring');
+    const tell = untilTell(r, 'fireRing');
+    while (r.w.sim.time < tell.t + W - 1e-9) r.w.step(inp({}));
+    let touchedFor = 0;
+    for (let i = 0; i < 60 * 1.2; i++) {
+      // held on the band's centreline as it closes (the knock of its hit would carry a real walker out sooner)
+      teleport(r, { x: tell.a.x + Math.max(0.5, ringR(tell, r.w.sim.time)), z: tell.a.z });
+      if (Math.abs(dist(r.w.player.pos, tell.a) - ringR(tell, r.w.sim.time)) <= BAND) touchedFor += 1 / 60;
+      r.w.step(inp({}));
+    }
+    const ringHits = r.hits.filter((h) => h.t >= tell.t + W - 1e-6 && h.t <= tell.t + W + EMPRESS.ring.closeTime + 1e-6);
+    console.log(`[fair] held in the closing band: touched for ${touchedFor.toFixed(2)} s, ring hits ${ringHits.length}`);
+    expect(touchedFor).toBeGreaterThan(1.0);
+    expect(ringHits.length).toBe(1);
+  });
+});
+
 describe('EMPRESS-FAIR THE MOVING PLAYER (World Art): a straight-line runner reaches the band about as it lights', () => {
   // four directions, each from a start with a clear straight run of ≥ 13 m across her court (no plinth, wall or her body
   // in the way: a runner who stops against a plinth is not the case this pins)

@@ -388,7 +388,9 @@ describe('E2: the guards take turns (R1), fire and steel never together (R2), te
       });
     }
     console.log(`R2: ${starts} guard wind-ups in 3 × 40 s; inside her fire span: ${inFire}`);
-    expect(starts).toBeGreaterThan(3);
+    // (restated for EMPRESS-FAIR: her ring's windup is fire in the air too, and her punish window holds her still, so her guards
+    // start fewer wind-ups in these 120 s — 3, was 5; the floor only keeps the test from passing vacuously)
+    expect(starts).toBeGreaterThanOrEqual(3);
     expect(inFire).toBe(0);
   });
 

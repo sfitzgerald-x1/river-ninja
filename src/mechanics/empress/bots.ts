@@ -591,6 +591,17 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
         const ring = e as RingEffect;
         const r = E.ringRadius(ring, now);
         const dd = distXZ(p.pos, ring.centre);
+        // EMPRESS-FAIR R1: in its WINDUP (a warning, not yet lit) a bot standing on its band leaves it the short way —
+        // inward when inside its radius, outward when beyond — and otherwise waits for it to light (then rolls as below)
+        if (ring.pending) {
+          const off = dd - EMPRESS.ring.outer;
+          if (Math.abs(off) <= EMPRESS.ring.thickness / 2 + 0.3 + 0.4) {
+            const away = off < 0 ? -1 : 1;
+            const keys = keysToward(E.pos, { x: ring.centre.x + ((p.pos.x - ring.centre.x) / (dd || 1)) * (EMPRESS.ring.outer + away * 3), y: floorY, z: ring.centre.z + ((p.pos.z - ring.centre.z) / (dd || 1)) * (EMPRESS.ring.outer + away * 3) });
+            if (keys.length) return at(E.pos, keys);
+          }
+          continue;
+        }
         if (dd < r && r - dd < 1.4 + 0.5 && !ring.hitIds.has(p.id) && rollOutAt < now) {
           rollOutAt = now + 0.6;
           dodgeDir = keysToward(E.pos, { x: p.pos.x + (p.pos.x - ring.centre.x) * 10 + 0.01, y: floorY, z: p.pos.z + (p.pos.z - ring.centre.z) * 10 });
