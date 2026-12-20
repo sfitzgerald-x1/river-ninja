@@ -191,7 +191,7 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
         for (let t = along ? s.min.x : s.min.z; t <= (along ? s.max.x : s.max.z) + 1e-6; t += 0.5) low = Math.min(low, along ? b.th(t, (s.min.z + s.max.z) / 2) : b.th((s.min.x + s.max.x) / 2, t));
         expect(s.min.y).toBeLessThanOrEqual(Math.min(low - 0.5, fort.courtyard.min.y + 0.5 - 3) + 1e-6);
       }
-      // THE EAST SLAB against the channel (relief channelOf her pad): its bottom is under the channel's bed − 0.5
+      // THE EAST SLAB: its bottom stays under where the channel's bed was − 0.5 (unchanged by its removal: floor − 3 is lower)
       const ch = channelOf(stop);
       const bed = stop.y - 0.05 - ch.depth;
       const east = W.filter((s) => s.min.x >= B.max.x - 1e-6);
@@ -210,7 +210,7 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
     return level;
   };
   for (const [seed, warded] of [[1, true], [2, true], [3, true], [1, false]] as [number, boolean][])
-    it(warded ? `the journey seed ${seed}: 30 tries at each side, off the decks, and 30 from the channel at its outflow — all end inside` : 'the rule bites: the same tries with NO ward get out', T, () => {
+    it(warded ? `the journey seed ${seed}: 30 tries at each side, off the decks, and 30 from the old channel's line — all end inside` : 'the rule bites: the same tries with NO ward get out', T, () => {
       const { pv, b, fort, stop } = built(ascentJourneyDraft(), seed);
       const level = solidLevel(pv, b, fort, warded);
       const B = fort.bounds;
@@ -260,8 +260,8 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
           const q = tryJump(c, dir, true, seed * 1000 + n++);
           if (!inside(q)) out.push(`deck ${d.id} #${i} → (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
         }
-      // THE CHANNEL AT ITS OUTFLOW: from the water, toward the open east side (z 18 … 30) — even tries swim (sprint, jump
-      // every 0.4 s) for 6 s; odd tries run along the water and long-jump at the ward (the water-run entry)
+      // FROM THE OLD CHANNEL's LINE (her channel is gone — the user's instruction; her floor is dry and flush there): toward
+      // the open east side (z 18 … 30) — even tries sprint and jump every 0.4 s for 6 s; odd tries long-jump at the ward
       const ch = channelOf(stop);
       let swims = 0;
       for (let i = 0; i < 30; i++) {
@@ -283,9 +283,9 @@ describe('ARENA 2 — the ward and the gatehouse', () => {
           q = tryJump(from, d, false, seed * 1000 + n);
         }
         n++;
-        if (!inside(q)) out.push(`channel #${i} → (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
+        if (!inside(q)) out.push(`floor line #${i} → (${q.x.toFixed(1)}, ${q.y.toFixed(1)}, ${q.z.toFixed(1)})`);
       }
-      console.log(`ARENA2 ward proof (journey seed ${seed}${warded ? '' : ', NO WARD'}): ${n} tries (${sides.length} sides × 30 + ${decks.length} decks × 6 + 30 from the channel, ${swims} swims), ${out.length} left the bounds${out.length ? ': ' + out.slice(0, 6).join('; ') : ''}`);
+      console.log(`ARENA2 ward proof (journey seed ${seed}${warded ? '' : ', NO WARD'}): ${n} tries (${sides.length} sides × 30 + ${decks.length} decks × 6 + 30 from the old channel's line, ${swims} sprints), ${out.length} left the bounds${out.length ? ': ' + out.slice(0, 6).join('; ') : ''}`);
       if (warded) expect(out).toEqual([]);
       else expect(out.length).toBeGreaterThan(0);
     });

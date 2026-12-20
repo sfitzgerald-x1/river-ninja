@@ -23,7 +23,7 @@ import { platform, RONIN_COLUMNS, stairs, templeGate, torii, TORII, TORII_PLACED
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
-import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
+import { inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo, clearCurtains } from '../relief';
 import type { Box3 } from '../../core/math';
@@ -1593,13 +1593,13 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   // Empress's reflecting channel (mine: still, ankle deep — fire does not burn on it)
   const water = ascentWater(tc, LY, info);
   mark('water');
-  const channel = ascentRivers(LY).channel;
-  if (ARENAS_ON.includes('A2')) tc.carveRiver(channel, { depths: channel.points.map(() => CHANNEL.depth), bankSlope: 1, bankReach: 0.2 });
+  // (HER REFLECTING CHANNEL IS GONE — the user: "theres a water region in the fire empresses temple, which doesnt make a lot
+  // of sense, we should remove that": her floor runs flush where it was, no water record, both layouts)
   const b = new LevelBuilder(opts.name ?? ASCENT_NAME, tc.toData());
   mark('composer');
   // the river split at every fall (no surface crosses a fall: a fall is a wall), the pond, the court's channel
   // (the pond's ring ends at the spill's lip: World Art's pond surface must not run past the lip over the sheet's top)
-  for (const r of [...water.reaches, trimAtLips(water.pond, water.falls), ...(ARENAS_ON.includes('A2') ? [channel] : [])]) b.river(r);
+  for (const r of [...water.reaches, trimAtLips(water.pond, water.falls)]) b.river(r);
   // the relief's own solids: the rock walls lining the cuts (kick faces), rocks at the falls' lips and on the shore
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), ascentSites());
   // the hilltop's edge behind the temple court: a kill volume under the drop (the terrain coder's templeEdge; tag
@@ -1859,7 +1859,6 @@ function buildOn(seed: number, opts: AscentOptions): Level {
     if (gorge.length) b.zone('deepWater', box3(Math.min(...gorge.map((g) => g.min.x)), Math.min(...gorge.map((g) => g.min.y)), Math.min(...gorge.map((g) => g.min.z)), Math.max(...gorge.map((g) => g.max.x)), Math.max(...gorge.map((g) => g.max.y)), Math.max(...gorge.map((g) => g.max.z))), 'boundary:edge');
   }
   void mergedDeepWater;
-  void channel;
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
   mark('zones');

@@ -25,6 +25,8 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import { reachClosure } from './closure';
 import { LINE_TOP_MARGIN, lipReach } from '../airReach';
 import { buildJourney, JOURNEY_PARTS } from './journey';
+import { buildAscent } from './build';
+import type { Box3 } from '../../core/math';
 
 const T = { timeout: 1_200_000 };
 const byBoss = (bosses: Partial<Record<BossId, EnemyFactory>>, fallback: EnemyFactory): EnemyFactory => (spawn, level, deps) => (spawn.boss ? (bosses[spawn.boss] ?? fallback) : fallback)(spawn, level, deps);
@@ -209,6 +211,67 @@ describe("the journey, HEAD 1: the Empress's court live", () => {
       });
       console.log(`journey A2 front gate, seed ${seed}: ${tops.length} protected tops; tightest lip slack ${tight.toFixed(2)} — ${at}`);
       expect(tight).toBeGreaterThanOrEqual(1.5);
+    });
+
+  for (const [lname, build] of [['today', (sd: number) => buildAscent(sd)], ['the journey', (sd: number) => buildJourney(sd)]] as const)
+    it(`${lname}: her \`sealInside\` is her walls' inner-face box — contains her courtyard, overlaps no fire wall, reaches each walled side's inner face; with the real controller a player in the band inside her west wall gets her gate closed and her fire walls up`, T, () => {
+      const level = build(1);
+      const f = level.forts.find((q) => q.id === 2)!;
+      const S = f.sealInside!;
+      expect(S).toBeTruthy();
+      const C = f.courtyard, B = f.bounds;
+      expect([S.min.x - B.min.x, S.max.x - B.max.x, S.min.z - B.min.z, S.max.z - B.max.z]).toEqual([0.5, -0.5, 0.5, 0]);
+      expect(S.min.x <= C.min.x && S.max.x >= C.max.x && S.min.z <= C.min.z && S.max.z >= C.max.z).toBe(true);
+      const wards = (f as { wards?: Box3[] }).wards ?? [];
+      expect(wards.filter((w) => w.min.x < S.max.x - 1e-6 && w.max.x > S.min.x + 1e-6 && w.min.z < S.max.z - 1e-6 && w.max.z > S.min.z + 1e-6 && w.min.y < S.max.y && w.max.y > S.min.y)).toEqual([]);
+      // its west, east and south faces are her walls' inner faces; its north face the north fire wall's inner face
+      const walls = level.solids.filter((s) => s.tag === 'temple-wall' && s.box.min.x >= B.min.x - 1e-6 && s.box.max.x <= B.max.x + 1e-6 && s.box.min.z >= B.min.z - 1e-6 && s.box.max.z <= B.max.z + 1e-6);
+      expect(walls.some((w) => Math.abs(w.box.max.x - S.min.x) < 1e-6)).toBe(true);
+      expect(walls.some((w) => Math.abs(w.box.min.x - S.max.x) < 1e-6)).toBe(true);
+      expect(walls.some((w) => Math.abs(w.box.max.z - S.min.z) < 1e-6)).toBe(true);
+      expect(wards.some((w) => Math.abs(w.min.z - S.max.z) < 1e-6)).toBe(true);
+      if (lname !== 'the journey') return;
+      // the real controller: in by her gate, engage her in her courtyard, back out into the band inside her west wall —
+      // with her `sealInside` the gate shuts and her fire walls rise; the control (the box removed) leaves the gate open
+      const walk = (withBox: boolean) => {
+        const lv = build(1);
+        const ff = lv.forts.find((q) => q.id === 2)!;
+        if (!withBox) delete (ff as { sealInside?: Box3 }).sealInside;
+        applyDebugStart(lv, resolveDebugStart(new URLSearchParams('at=A2-entry'), lv, new Sim(lv).physics as never)!);
+        const { sim, player, gates } = live(lv);
+        const g = ff.gate!;
+        const gx = (g.min.x + g.max.x) / 2;
+        const engagedAt: number[] = [];
+        sim.events.on('bossEngaged', (e) => engagedAt.push(e.fortId));
+        const bandX = S.min.x + 0.7;
+        // the moment she engages (he has just stepped into her courtyard by her gate, her gate's swing beginning), he is
+        // put in the band inside her west wall — so he stands outside her courtyard when the swing ends and re-checks
+        let moved = false;
+        const orig = sim.step.bind(sim);
+        (sim as unknown as { step: (i: unknown, d: number) => unknown }).step = (i, d) => {
+          const r = orig(i as never, d);
+          if (!moved && engagedAt.includes(2)) {
+            moved = true;
+            const m = (player as unknown as { motor: { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number } } }).motor;
+            Object.assign(m.pos, { x: bandX, z: C.min.z + 1.5 });
+            if (m.vel) Object.assign(m.vel, { x: 0, z: 0 });
+          }
+          gates.step();
+          return r;
+        };
+        driveRoute(sim, player, [{ x: player.pos.x, z: player.pos.z }, { x: gx, z: g.min.z - 2 }, { x: gx, z: C.min.z + 3 }], { legTimeout: 40, onStep: () => (moved ? 'moved into the band' : null) });
+        const inp = emptyInput();
+        for (let t = 0; t < 8 / FIXED_DT && !gates.isClosed(2); t++) sim.step(inp, FIXED_DT);
+        const inCourt = player.pos.x >= C.min.x && player.pos.x <= C.max.x && player.pos.z >= C.min.z && player.pos.z <= C.max.z;
+        console.log(`journey A2 sealInside ${withBox ? 'ON' : 'OFF (control)'}: engaged ${engagedAt.join(',') || 'none'}; player at (${player.pos.x.toFixed(2)}, ${player.pos.z.toFixed(2)}), in her courtyard ${inCourt}; gate closed ${gates.isClosed(2)}, warded ${gates.isWarded(2)}`);
+        return { inCourt, closed: gates.isClosed(2), warded: gates.isWarded(2), engaged: engagedAt.includes(2) };
+      };
+      const on = walk(true);
+      const off = walk(false);
+      expect(on.engaged && off.engaged).toBe(true);
+      expect(on.inCourt || off.inCourt).toBe(false);
+      expect(on.closed && on.warded).toBe(true);
+      expect(off.closed).toBe(false);
     });
 
   it('seed 1: NOT skipped, she still seals her court — a player who steps in engages her and her front gate goes solid', T, () => {
