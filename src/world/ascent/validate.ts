@@ -494,7 +494,10 @@ export function structureProblems(level: Level, phys: PhysicsWorld): { problems:
     for (const [i, q] of probes.entries()) {
       const covers = (o: Solid, p: { x: number; z: number }) => o.id !== sd.id && p.x >= o.box.min.x - 0.05 && p.x <= o.box.max.x + 0.05 && p.z >= o.box.min.z - 0.05 && p.z <= o.box.max.z + 0.05 && o.box.max.y >= y && o.box.min.y <= y;
       // terminated: by another solid beyond the end, by rising ground, or by an end post standing over the end
-      const solid = level.solids.some((o) => covers(o, q) || (o.tag === 'wall-post' && covers(o, inner[i])));
+      // …or by the shrine alley's mouth step (`alleyMouthSteps`): the post it was, now a step across the wall's end beyond
+      // its outer face — it stands past the end at mid-height over part of the end's width (the rest is the alley's mouth)
+      const stepEnds = (o: Solid) => o.tag === 'alley-step' && o.box.max.y >= y && o.box.min.y <= y && Math.min(o.box.max.x, b.max.x) > Math.max(o.box.min.x, b.min.x) + 0.3 && Math.min(o.box.max.z, b.max.z) > Math.max(o.box.min.z, b.min.z) - 0.4 && (alongX ? (i === 0 ? o.box.min.x < b.min.x : o.box.max.x > b.max.x) : i === 0 ? o.box.min.z < b.min.z : o.box.max.z > b.max.z);
+      const solid = level.solids.some((o) => covers(o, q) || (o.tag === 'wall-post' && covers(o, inner[i])) || stepEnds(o));
       if (!solid && phys.terrainHeight(q.x, q.z) < y) ends.push(`wall ${sd.id} (${sd.tag}) at (${((b.min.x + b.max.x) / 2).toFixed(1)}, ${((b.min.z + b.max.z) / 2).toFixed(1)}): a free end at (${q.x.toFixed(1)}, ${q.z.toFixed(1)})`);
     }
   }
@@ -505,7 +508,7 @@ export function structureProblems(level: Level, phys: PhysicsWorld): { problems:
 
 /** The solids that are walkable floors of their site (decor and sitters may rest on them): seat logs, decks, bridges,
  *  lantern plinths, stair treads. Tree trunks, boughs, rocks and crates are not. */
-export const FLOOR_TAGS = new Set(['seat', 'platform', 'bridge', 'plinth', 'deck', 'temple-step', 'gatehouse-roof']);
+export const FLOOR_TAGS = new Set(['seat', 'platform', 'bridge', 'plinth', 'deck', 'temple-step', 'gatehouse-roof', 'alley-step']);
 /** True when a declared floor's top lies within `tol` of y under (x, z) (and nothing else is the support). */
 function onDeclaredFloor(level: Level, x: number, z: number, y: number, tol: number): boolean {
   return level.solids.some((sd) => FLOOR_TAGS.has(sd.tag ?? '') && x >= sd.box.min.x - 0.05 && x <= sd.box.max.x + 0.05 && z >= sd.box.min.z - 0.05 && z <= sd.box.max.z + 0.05 && Math.abs(sd.box.max.y - y) <= tol);

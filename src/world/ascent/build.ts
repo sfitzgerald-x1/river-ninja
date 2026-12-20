@@ -310,6 +310,7 @@ function shrineAlley(b: LevelBuilder, info: ReliefInfo): void {
     wall(b, rectXZ(L.x0 - 1.6, L.z0, L.x0, L.z1), cq.wallHeight, 'plaster', { tag: 'shrine-wall', group: 1101 });
     wall(b, rectXZ(L.x1, L.z0, L.x1 + 1.6, L.z1), cq.wallHeight, 'plaster', { tag: 'shrine-wall', group: 1101 });
   }
+  // (the mouth's two lanterns: `alleyMouthSteps` stands them on the mouth steps' tops, after every scatter)
   b.decorAt('stoneLantern', L.x0 + 0.4, L.z0 - 1.2, {});
   b.decorAt('stoneLantern', L.x1 - 0.4, L.z0 - 1.2, {});
 }
@@ -377,6 +378,44 @@ function greatTree(b: LevelBuilder, x: number, z: number, scale: number): void {
   const t = plainTrunk(scale, true);
   b.grounded(rectXZ(x - t.half, z - t.half, x + t.half, z + t.half), r3(y + t.rise), 'wood', { tag: 'trunk', climbable: false, shape: 'cylinder' });
   b.decorAt('blossom', x, z, { scale, yaw: 0.6, y, tag: 'great-tree' });
+}
+
+/** THE SHRINE ALLEY's MOUTH STEPS (the user: "move the archers to be reachable"; the lead's ruling): the two wall-end posts
+ *  at the alley's south mouth — over the gate stairs' head — become STEPS, their boxes changed in place (ids kept): each a
+ *  block beside the stair's last 2 m, from 6 cm inside the treads' edge (POST_PROUD: no face coplanar with a tread's) out
+ *  past its wall's outer face, `ALLEY_STEP.top` over the alley's floor — 1.1 m over the stair cut's shoulder, 2.6–3.3 m
+ *  over the treads beside it, 2.8 m under the wall's top: tread → shoulder → step → wall top, outside the lane, landing
+ *  beside that wall's archer. Their inner faces close the cut's steep band beside the top treads (no V). Returns the
+ *  number changed (2). Retagged `alley-step` (a floor: FLOOR_TAGS). Run AFTER every scatter (no draw moves): the mouth's
+ *  lanterns move onto the steps' tops, and decor / rocks / trunks the scatter put inside a step's footprint go. */
+export const ALLEY_STEP = { top: 2.6, out: 1.8, south: 2.0, north: 1.7 } as const;
+function alleyMouthSteps(b: LevelBuilder): number {
+  const cq = LY.closeQuarters.find((c) => c.name === 'the shrine alley');
+  const gate = LY.paths.find((q) => q.id === 'gate-stairs');
+  if (!cq || !gate) return 0;
+  const L = cq.lane, floor = b.groundAt((L.x0 + L.x1) / 2, L.z0 + 1);
+  const hw = gate.width / 2 + 1; // (the treads' half-width: `stairs`)
+  const cx = (L.x0 + L.x1) / 2;
+  let n = 0;
+  for (const side of [-1, 1] as const) {
+    const wallOuter = side < 0 ? L.x0 - 1.6 : L.x1 + 1.6;
+    const post = b.solids.find((q) => q.tag === 'wall-post' && q.group === 1101 && q.box.min.z < L.z0 && q.box.max.z > L.z0 && (side < 0 ? q.box.max.x <= L.x0 + 0.1 : q.box.min.x >= L.x1 - 0.1));
+    if (!post) continue;
+    const inner = cx + side * (hw - POST_PROUD), outer = wallOuter + side * ALLEY_STEP.out;
+    post.box = box3(Math.min(inner, outer), floor - 1.5, L.z0 - ALLEY_STEP.south, Math.max(inner, outer), floor + ALLEY_STEP.top, L.z0 + ALLEY_STEP.north);
+    post.tag = 'alley-step'; // (a step, not a post: a standing place — World Art draws it as a stone stair block; a floor for its lantern)
+    post.material = 'stone';
+    const B = post.box;
+    const inside = (x: number, z: number) => x > B.min.x - 0.05 && x < B.max.x + 0.05 && z > B.min.z - 0.05 && z < B.max.z + 0.05;
+    // the mouth's lantern on that side stands on the step's top (the steps read as places, the way up)
+    const lantern = b.decor.find((d) => d.kind === 'stoneLantern' && Math.abs(d.pos.z - (L.z0 - 1.2)) < 0.01 && Math.abs(d.pos.x - (side < 0 ? L.x0 + 0.4 : L.x1 - 0.4)) < 0.01);
+    if (lantern) lantern.pos = { x: r3(wallOuter + (side * ALLEY_STEP.out) / 2), y: r3(B.max.y), z: lantern.pos.z };
+    // (what the scatter planted where the step now stands goes: its ids left unused — nothing renumbered)
+    for (let i = b.decor.length - 1; i >= 0; i--) if (b.decor[i] !== lantern && inside(b.decor[i].pos.x, b.decor[i].pos.z)) b.decor.splice(i, 1);
+    for (let i = b.solids.length - 1; i >= 0; i--) { const q = b.solids[i]; if ((q.tag === 'rock' || q.tag === 'trunk') && inside((q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2)) b.solids.splice(i, 1); }
+    n++;
+  }
+  return n;
 }
 
 // ------------------------------------------------------------------------------------------------ wall ends
@@ -871,7 +910,12 @@ const POSTS: Record<number, Post[]> = {
   4: [
     // (the alley's south end, below the wall-top post's edge: from −106 down the alley)
     { x: -40.3, z: -90.8, yaw: Math.PI, onTop: true, watch: [[-38, -106, 1.2], [-38, -112, 1.2]] },
-    { x: -35.7, z: -79.2, yaw: 0, onTop: true, watch: [[-38, -74, 1.2], [-38, -69, 1.2], [-38, -64, 1.2]] },
+    // (the east wall's SOUTH end, over the east mouth step — the user: "move the archers to be reachable": seen from the
+    // gate stairs and standing at the top of the step's way up; it stood at the north end facing the exit, unseen from the
+    // stairs. It FACES THE ALLEY (north) until alerted, its watch points on the alley's floor along the west wall's foot at head height and up the pond stairs (its own wall's edge hides the east half below it): calm, the approach stays
+    // under 124's bow alone — the lead's ruling; there is no cover from the alley's archers on the gate stairs, on main or
+    // here, and this adds none)
+    { x: -35.7, z: -90.8, yaw: 0, onTop: true, watch: [[-39.3, -86, 1.8], [-39.3, -79, 1.8], [-39.3, -72, 1.2]] },
   ],
   11: [
     { x: -24, z: 25.5, yaw: Math.PI },
@@ -1970,6 +2014,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   mark('zones');
   // the terrain coder's late ground edits, AFTER every scatter (the lead: they change nothing outside their own cells)
   runLateTerrain(b);
+  // the shrine alley's mouth steps, AFTER every scatter so no draw of it moves (`alleyMouthSteps`)
+  alleyMouthSteps(b);
   // every fall's sheet clear of what was planted or placed in its plumb footprint (the terrain coder's `clearCurtains`, the
   // user's waterfall: the reed in the whitewater) — on the journey (its ruling: today's layout pinned unchanged)
   if (LY !== ASCENT) clearCurtains(b, [...water.reaches, water.pond], water.falls);

@@ -15,7 +15,7 @@ describe('no coplanar faces (z-fighting)', () => {
     });
   it('the rule bites: an end post set flush with its wall', { timeout: 120_000 }, () => {
     const l = structuredClone(buildAscent(1));
-    const post = l.solids.find((s) => s.tag === 'wall-post')!;
+    const post = l.solids.find((s) => s.tag === 'wall-post' && s.shape !== 'cylinder')!; // (a box post: round ones have no flat face)
     const wall = l.solids.find((s) => s.id !== post.id && s.group === post.group && s.tag !== 'wall-post' && s.box.min.x <= post.box.max.x && post.box.min.x <= s.box.max.x && s.box.min.z <= post.box.max.z && post.box.min.z <= s.box.max.z)!;
     post.box = box3(post.box.min.x, wall.box.min.y, post.box.min.z, post.box.max.x, wall.box.max.y, post.box.max.z);
     expect(coplanarProblems(l).join(' ')).toMatch(new RegExp(`solids (${post.id} and ${wall.id}|${wall.id} and ${post.id}) .*coplanar y`));
