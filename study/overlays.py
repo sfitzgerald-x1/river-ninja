@@ -84,28 +84,105 @@ for x,z,l in [(28,724,'F1 H'),(36,736,'F1 B'),(6,739,'F1 B'),(20,728,'F1 B~'),(5
     A+=post(x,z,l)
 json.dump({'svg':A,'title':'VARIANT A r2 (recommended): the compact fortress on the terrain coder’s accepted ground — a layout study, nothing built','legend':['Dark red: the outer curtain (top out of reach). Brown: inner walls (rampart walks). ✕ barred gate; red zigzag: collapsed stair; yellow square: the postern.','Blue: the MAIN WAY (gate shrine → sanmon → W1 → the postern behind the barracks → W2 → the west stair → W3 → inner gate 2 → W4 → the hall door).','Orange dashed: the PARKOUR ENTRY (W1 → the gorge stair → the wall-run chain → the far deck = the upper ward → the doorway → W4). Dashed purple circles: the enemies coder’s garrison PROPOSAL (F1 gate + W1, F3 garden, F4 terrace, F5 the hall’s court, F6 the parkour arrival, U1 village; H heavy, B blade, A archer, P phantom).','Brown hatch: the terrain coder’s accepted ground. Green: the forest, option (i) (the road runs the loop; the old stretch closed); dotted: option (ii). S1–S5: the five new stairs, all wall to wall.']},open('study/overlay-A.json','w'))
 
-# ---------- VARIANT B: large (the climb inside, the river inside, a second parkour entry)
+# ---------- VARIANT B r3 (THE USER's CHOICE): the curtain at the climb's foot, the river valley walled as the east ward,
+# two parkour entries, three archer towers in front, every way in contested
 B=[]
-B+=hatch(-75,872,125,890,'#795548','TERRAIN (ask): the valley head closed; the map extended north',-70,881)
-B+=hatch(-75,834,-24,872,'#795548','')
-B.append(poly([(-40,690),(16,690)],'#b71c1c',7)); B.append(poly([(32,690),(74,690)],'#b71c1c',7)); B.append(poly([(82,690),(122,690),(122,880)],'#b71c1c',7))
-B+=[rect(15,686,33,694,'#5d4037',0.9,'#000',1), text(-38,684,'OUTER CURTAIN at z 690 (the climb inside), west rim → east rim','#b71c1c',10)]
-B+=[rect(74,687,82,693,'#1565c0',0.9,'#000',1), text(84,686,'WATER GATE (barred: the river passes, no one else)','#0d47a1',9)]
-B+=star(6,676,'Gate shrine (outside)')
-B+=[rect(14,694,34,718,'#1565c0',0.13,'#1565c0',1.2,'5 3'), wardlab(36,700,'W0 BARBICAN: the climb + landing','#0d47a1')]
-B+=[rect(-22,719,53,744,'#1565c0',0.13,'#1565c0',1.2,'5 3'), wardlab(36,736,'W1 OUTER WARD','#0d47a1')]
-B+=[rect(-22,748,38,804,'#2e7d32',0.10,'#2e7d32',1.2,'5 3'), wardlab(16,800,'W2 GARDEN WARD','#1b5e20')]
-B+=[rect(-56,760,-24,834,'#ef6c00',0.16,'#ef6c00',1.2,'5 3'), wardlab(-55,756,'W3 WEST TERRACE','#e65100')]
-B+=[rect(-22,806,22,835,'#6a1b9a',0.12,'#6a1b9a',1.2,'5 3'), wardlab(-20,810,'W4 INNER WARD','#4a148c')]
-B+=[rect(64,700,120,870,'#0277bd',0.08,'#0277bd',1.2,'5 3'), wardlab(70,850,'EAST WARD: the river court (closed to the route)','#01579b')]
-B.append(poly([(64,700),(64,870)],'#4e342e',5)); B.append(text(66,820,'inner east wall','#4e342e',8,False))
-B+=collapsed(-6,798,6,806,'grand stair COLLAPSED')
+def circle(x,z,r,col,op): return f'<circle cx="{P(x)}" cy="{Z(z)}" r="{Sd(r)}" fill="{col}" opacity="{op}" stroke="{col}" stroke-width="1" stroke-dasharray="3 3"/>'
+# terrain (the terrain coder's landing for B)
+B+=hatch(-90,676,-40,700,'#795548','TERRAIN: west rim sheer from x −40 (≥ 90)',-89,672)
+B+=hatch(112,676,140,700,'#795548','',)
+B.append(text(113,705,'TERRAIN: east rim sheer from x 112 (≥ 90)','#795548',9))
+B+=hatch(62,800,112,814,'#795548','TERRAIN: the east ward\'s head, rock at z 800',63,808)
+B+=hatch(-90,840,-44,890,'#795548','TERRAIN: the summit carried west',-88,865)
+B.append(text(-60,886,'TERRAIN: valley carried north to z 1,050 behind a ridge at z 960–1,000; side crests x ±125–130','#795548',9))
+# the forest (the user's decision: option (i))
+# forest: option (i) the road itself through the loop
+lobe=[(-8,610),(-14,609),(-30,608),(-46,606),(-54,614),(-46,626),(-28,628),(-12,624),(1,617)]
+B+=[rect(-60,598,-6,634,'#2e7d32',0.30,'#1b5e20',1.2,'4 2'), text(-78,640,'FOREST (decided): the SNOW ROAD runs the western loop (+ 86 m; road 221 m to the bridge); ambushes 3–5 on it','#1b5e20',9)]
+B.append(poly(lobe,'#c9a66b',6,'',0.95,'round')); B.append(poly(lobe,'#1b5e20',1.2,'3 2'))
+B+=[f'<text x="{P(-6)}" y="{Z(612)}" font-size="13" fill="#d50000" font-weight="bold">✕</text>', text(-3,604,'old stretch closed: bamboo palisade, no way over','#d50000',8)]
+B+=hatch(-62,606,-44,622,'#6d4c41','',)
+B.append(text(-78,596,'bench cut x −60…−44; ditch at x −38 filled (terrain)','#6d4c41',8))
+for x,z,l in [(-20,603,'ambush 3'),(-46,600,'ambush 4'),(-36,633,'ambush 5')]: B+=post(x,z,l)
+B.append(poly([(-18,578),(-34,574),(-48,584),(-50,600),(-40,614),(-26,618),(-8,610)],'#1b5e20',1.0,'1 3'))
+# archer towers' fields (30 m draw range) first, under everything
+for (tx,tz) in [(4,674),(52,672)]: B.append(circle(tx,tz,30,'#e53935',0.06))
+# the outer curtain z 679–682, x −40…112, with flanking towers (< 3.73 m wide) every ≈ 25 m
+B.append(poly([(-40,680.5),(22,680.5)],'#b71c1c',7)); B.append(poly([(30,680.5),(67,680.5)],'#b71c1c',7)); B.append(poly([(79,680.5),(112,680.5)],'#b71c1c',7))
+for tx in (-28,-4,46,82,96): B.append(rect(tx-1.75,676.5,tx+1.75,682,'#b71c1c',0.95,'#000',0.6))
+B.append(text(-86,690,'OUTER CURTAIN (top 80, out of reach)','#b71c1c',9))
+B+=[rect(22,677,30,684,'#5d4037',0.95,'#000',1), text(31,687,'G0','#3e2723',9)]
+B+=[rect(67,679,79,682,'#0d47a1',0.95,'#000',1), text(70,686,'water gate','#0d47a1',8)]
+# the three archer towers + their ways up
+for (tx,tz,n,way) in [(4,674,'T1','kick pair (S)'),(52,672,'T2','kick pair (E)')]:
+    B.append(rect(tx-1.75,tz-1.75,tx+1.75,tz+1.75,'#c62828',0.95,'#000',1))
+    B.append(text(tx-1.5,tz-5,f'{n}','#b71c1c',9))
+B.append(poly([(56.75,670.25),(56.75,673.75)],'#ff6f00',4))
+# cover on the approach
+# T1's kick pair: its south face and a timber screen 3 m south of it
+B.append(poly([(2.25,668.5),(5.75,668.5)],'#ff6f00',4))
+# THE THREE COVER PIECES on the road between the towers' fields (≥ 1.6 m, 1.5–2 m wide, ≤ 12 m apart; house A between)
+for (cx,cz,n) in [(16,663,'C1'),(31,668,'C2'),(32.4,676.5,'C3')]:
+    B.append(rect(cx-0.9,cz-0.75,cx+0.9,cz+0.75,'#3e2723',0.95,'#000',0.5)); B.append(text(cx+1.2,cz-1,n,'#3e2723',8))
+
+# W0 barbican + side yards
+B+=[rect(14,684,38,716,'#1565c0',0.13,'#1565c0',1.2,'5 3'), wardlab(15,713,'W0 BARBICAN','#0d47a1')]
+B.append(poly([(14,682),(14,698.5)],'#4e342e',4)); B.append(poly([(14,701.5),(14,718)],'#4e342e',4))
+B.append(poly([(38,682),(38,698.5)],'#4e342e',4)); B.append(poly([(38,701.5),(38,718)],'#4e342e',4))
+B+=[rect(-40,682,14,718,'#78909c',0.10,'#78909c',1,'4 3'), text(-38,714,'W0w STABLE YARD (side, optional)','#455a64',9), rect(-20,700,-8,712,'#8d6e63',0.8,'#000',0.5)]
+B+=[rect(38,682,62,718,'#0277bd',0.10,'#0277bd',1,'4 3'), text(39,714,'W0e WATER YARD','#01579b',9)]
+B.append(poly([(62,682),(62,728)],'#4e342e',4)); B.append(poly([(62,732),(62,800)],'#4e342e',4))
+B.append(text(63,733,'postern (from W1)','#4e342e',8,False))
+# east ward
+B+=[rect(62,682,112,800,'#0277bd',0.07,'#0277bd',1.2,'5 3'), wardlab(84,792,'EAST WARD: the river court (a dead end)','#01579b')]
+B+=[rect(84,712,92,722,'#8d6e63',0.8,'#000',0.5), text(93,716,'mill','#4e342e',8,False), rect(94,740,104,750,'#8d6e63',0.8,'#000',0.5), text(105,744,'granary','#4e342e',8,False)]
+B.append(poly([(66,730),(81,730)],'#795548',3)); B.append(text(82,729,'footbridge','#4e342e',8,False))
+# W1, inner wall 1, barred gate, rampart 1
+B+=[rect(-22,720,62,744,'#1565c0',0.13,'#1565c0',1.2,'5 3'), wardlab(-21,725,'W1 OUTER WARD','#0d47a1')]
 B.append(poly([(-22,738),(-8,738),(-8,745.5),(53,745.5)],'#4e342e',5))
 B+=barred(28,32,745.5)
-B.append(poly([(-24,770),(-24,782)],'#ff6f00',6)); B.append(text(-21,776,'2nd PARKOUR ENTRY: a kick pair up the west terrace wall','#e65100',9))
-park=[(28,722),(50,740),(55,748),(55,766),(55,790),(55,812),(40,820),(26,820),(8,828),(0,834)]
-B.append(poly(park,'#ff6f00',3.2,'6 3',0.95,'round'))
-main=[(6,676),(24,688),(24,700),(26,716),(8,730),(-1,742),(-1,750),(-12,760),(-20,780),(-25,792),(-36,800),(-29,812),(-23,823),(-10,826),(0,834)]
+B.append(text(3,749.5,'rampart 1 (74)','#4e342e',8,False))
+# W2 + collapsed stair + the kick pair
+B+=[rect(-22,748,38,804,'#2e7d32',0.10,'#2e7d32',1.2,'5 3'), wardlab(14,801,'W2 GARDEN WARD','#1b5e20')]
+B+=collapsed(-6,798,6,806,'grand stair COLLAPSED')
+B.append(poly([(-24,794),(-24,800)],'#ff6f00',5)); B.append(poly([(-21,794),(-21,800)],'#ff6f00',5))
+B.append(text(-20,795,'K2: THE KICK PAIR, faces 3 m apart, 68 → 73','#e65100',9))
+# W3, rampart 2, S4 + inner gate 2
+B+=[rect(-58,770,-24,830,'#ef6c00',0.16,'#ef6c00',1.2,'5 3'), wardlab(-57,766,'W3 WEST TERRACE (73)','#e65100')]
+B+=[rect(-52,790,-40,800,'#8d6e63',0.8,'#000',0.5), text(-51,788,'storehouse','#4e342e',8,False)]
+B.append(poly([(-24,770),(-24,800)],'#4e342e',4)); B.append(text(-34,782,'rampart 2 (78)','#4e342e',8,False))
+B.append(text(-44,814,'S4 73→78 → inner gate 2 (gap)','#4e342e',8,False))
+# W4 + the shrine's second zone, upper ward + 8 m landing
+B+=[rect(-22,806,22,835,'#6a1b9a',0.12,'#6a1b9a',1.2,'5 3'), wardlab(-20,809,'W4 THE HALL\'s COURT (78)','#4a148c')]
+B.append(rect(-22,827,22,833,'#ffd54f',0.35,'#e65100',1,'3 2')); B.append(text(-21,831,'Temple walk shrine: 2nd zone','#e65100',8))
+B+=[rect(22,816,60,860,'#ff6f00',0.08,'#ff6f00',1,'4 3'), text(23,856,'UPPER WARD (78)','#e65100',9)]
+B.append(circle(54,819,8,'#ff6f00',0.12)); B.append(text(46,812,'8 m: nobody','#e65100',8))
+# routes
+main=[(-6,644),(8,650),(20,660),(26,670),(26,680),(24,694),(24,706),(28,718),(20,728),(-1,742),(-1,750),(-12,760),(-20,780),(-25,792),(-30,800),(-29,810),(-22,810.5),(-10,826),(0,834)]
 B.append(poly(main,'#0d47a1',3.2,'',0.95,'round'))
-B+=star(-44,764,'Mid shrine')
-json.dump({'svg':B,'title':'VARIANT B (larger): the curtain at the climb\'s foot, the river inside behind a water gate, two parkour entries','legend':['Same key as Variant A. B walls the whole valley width (≈ 165 m of curtain, a water gate over the river) instead of asking the terrain to end the river valley; the climb becomes a barbican (W0);','the east river valley becomes a closed "east ward"; a second parkour entry climbs the west terrace wall from the garden by a kick pair. More solids, a longer fight, more to measure.']},open('study/overlay-B.json','w'))
+park=[(28,722),(46,736),(50,742),(50,752),(53,770),(54,790),(54,812),(54,819),(40,820),(26,820),(8,828),(0,834)]
+B.append(poly(park,'#ff6f00',3.2,'6 3',0.95,'round'))
+kick=[(-12,770),(-18,786),(-22.5,797),(-26,797),(-30,804),(-29,810)]
+B.append(poly(kick,'#ff6f00',3.2,'2 3',0.95,'round'))
+B+=star(-6,644,'Village shrine (no Gate shrine in B)')
+B+=star(-44,774,'Mid shrine')
+# the garrison posts (r3 proposal, the enemies coder's B table to replace these)
+# THE ENEMIES CODER's B GARRISON (pinned to r3's boxes), with the lead's rulings applied: two towers (T3 dropped), W1 six
+# (its patrol dropped), the east ward's heavy inside its door from W1 and its archer on the water gate's tower
+posts=[(4,674,'A0 A (T1)'),(52,672,'A0 A (T2)'),(14,661,'A0 B'),(29,661,'A0 B'),(35,679,'A0 B'),
+       (26,692,'W0 H'),(24,700,'W0 P'),(22,700,'W0 B'),(26,713,'W0 B'),
+       (-6,704,'yd B'),(-6,708,'yd B'),(54,694,'yd B'),(54,702,'yd B'),
+       (66,730,'E H'),(87,726,'E B'),(89,727,'E B'),(88,724,'E B'),(80,683,'E A'),
+       (28,727,'F1 H'),(36,736,'F1 B'),(20,728,'F1 B (patrol)'),(47,740,'F1 B'),(-6,745.5,'F1 A'),(30,745.5,'F1 A'),
+       (-3,771.8,'F3 B'),(-18,792,'F3 B'),(2,756,'F3 P'),
+       (-46,803,'F4 B'),(-36,806,'F4 B'),(-29,806,'F4 B'),(-36,787,'F4 B'),
+       (-16,811,'F5 H'),(-11,815,'F5 B'),(11,815,'F5 B'),(-21.7,826,'F5 A'),(20,812,'F5 A'),
+       (30,821,'F6 B'),(27,811,'F6 B'),(40,840,'F6 B')]
+for (x,z,l) in posts: B+=post(x,z,l)
+json.dump({'svg':B,'title':'VARIANT B r3 (the user\'s choice) — a layout study, nothing built','legend':[
+ 'Dark red: the outer curtain z 679–682, x −40…112, top 80 (out of reach), 3.5 m towers. G0: the main gatehouse at the climb\'s foot (4 m). Blue slab: the water gate.',
+ 'Red squares T1, T2: the two watchtowers in front (platform 70), 30 m draw ranges shaded; each climbed by a kick pair under its own parapet (T1 south, T2 east). C1–C3: cover.',
+ 'Cover on the approach: house A, the teahouse, carts, a low wall, crates. Brown lines: inner walls and ramparts (rampart 1 at 74, rampart 2 at 78).',
+ 'Blue: the MAIN WAY (Village shrine → G0 → W0 → sanmon → W1 → postern → W2 → S3 → W3 → S4 → inner gate 2 → W4 → his door).',
+ 'Orange dashed: the GORGE ENTRY (W1 → gorge stair → the chain → the upper ward → the doorway). Orange dotted: the KICK-PAIR ENTRY (K2, W2 → W3).',
+ 'Dashed purple circles: the enemies coder\'s B garrison (A0 approach, W0 barbican, yd optional yards, E east ward, F1 W1, F3 W2, F4 W3, F5 W4, F6 the upper ward). Brown hatch: the terrain coder\'s landing. Green: the forest loop (decided).']},open('study/overlay-B.json','w'))
