@@ -119,9 +119,9 @@ export function crateStack(b: LevelBuilder, r: RectXZ, height: number, group?: n
 }
 
 /** A timber watch platform: four round posts and a deck (tag 'platform') `deck` m above the ground. */
-export function platform(b: LevelBuilder, cx: number, cz: number, half: number, deck: number, group?: number): Solid {
+export function platform(b: LevelBuilder, cx: number, cz: number, half: number, deck: number, group?: number, fixedTop?: number): Solid {
   const r = rectXZ(cx - half, cz - half, cx + half, cz + half);
-  const top = b.terrainRange(r).max + deck;
+  const top = fixedTop ?? b.terrainRange(r).max + deck; // (`fixedTop`: a deck pinned to a stated height)
   for (const [px, pz] of [
     [r.x0 + 0.25, r.z0 + 0.25],
     [r.x1 - 0.25, r.z0 + 0.25],

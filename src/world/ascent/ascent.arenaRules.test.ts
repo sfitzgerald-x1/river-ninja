@@ -11,7 +11,7 @@ const ofClass = (l: Level, c: string) => l.spawns.enemies.filter((e) => e.kind =
 // (split from ascent.test.ts so vitest can run its heavy validations in parallel: CI wall time)
 
 describe('the ascent (buildAscent)', () => {
-  it('arena rules are enforced (mutations): a blocked charge lane, a dried channel, a kick face made climbable, a pocket in the graveyard, a heavy by a wall, a far watch point', T, () => {
+  it('arena rules are enforced (mutations): a blocked charge lane, water put back in her court, a kick face made climbable, a pocket in the graveyard, a heavy by a wall, a far watch point', T, () => {
     const mut = (fn: (l: Level) => void) => {
       const l = structuredClone(level);
       fn(l);
@@ -20,7 +20,8 @@ describe('the ascent (buildAscent)', () => {
     const A1 = ARENAS.find((a) => a.stop === 'A1')!;
     const lane = A1.chargeLanes[0].rect;
     expect(mut((l) => l.solids.push({ id: 99001, box: box3(lane.x0 + 6, 6, lane.z0, lane.x0 + 7.2, 7.2, lane.z1), material: 'wood', tag: 'crate' })).some((p) => /charge lane 0 is blocked/.test(p))).toBe(true);
-    expect(mut((l) => (l.rivers = l.rivers.filter((r) => !(r.flow === 0 && r.points.length === 3)))).some((p) => /ankle-deep water channel/.test(p))).toBe(true);
+    // (her court is dry: a still water record put back on her floor is caught)
+    expect(mut((l) => l.rivers.push({ points: [{ x: -34.5, y: 15.75 }, { x: -20, y: 15.75 }, { x: -5.5, y: 15.75 }], widths: [3.5, 3.5, 3.5], surfaceY: [24.3, 24.3, 24.3], flow: 0 })).some((p) => /water record\(s\) inside her court/.test(p))).toBe(true);
     const A2 = ARENAS.find((a) => a.stop === 'A2')!;
     expect(
       mut((l) => {
