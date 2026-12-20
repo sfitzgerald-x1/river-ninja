@@ -1909,9 +1909,6 @@ export class BanditKing implements BossActor {
       }
     }
     this.aimPivotT = 0;
-    // a strike starts: the detour is over (it runs until a strike starts from it) — not only once he is back in approach
-    this.campDetouring = false;
-    this.campProg = null;
     const sq = this.squad!;
     const tell = this.tellFor(a, second);
     // the landing instants as his state machine will actually reach them: each state lasts whole frames (it ends on
@@ -1941,6 +1938,10 @@ export class BanditKing implements BossActor {
     this.echoes.release(sq);
     if (!this.echoes.canAll(sq, times)) return false;
     this.echoes.reserve(sq, times);
+    // the strike is admitted: the detour is over (it runs until a strike starts from it) — not only once he is back in
+    // approach; a strike the squad's spacing refuses starts nothing and leaves the detour (and its count) as they were
+    this.campDetouring = false;
+    this.campProg = null;
     this.attack = a;
     this.stepInLeft = a === 'flurry' ? KING_AI.flurryStepIn : 0;
     this.idleT = 0;

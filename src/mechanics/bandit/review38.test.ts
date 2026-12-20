@@ -184,6 +184,38 @@ describe('the King never idles at an engaged player in his camp (review38)', () 
     }
   });
 
+  // a strike the SQUAD's spacing refuses (a squadmate's overlapping reservation) starts nothing — and so must leave the
+  // detour and its count as they were (the captain's reviewer, round 2: the reset ran before the squad's admission)
+  it("a strike the squad's spacing refuses: a clear lane, but a squadmate's overlapping reservation — no tell, the detour stays and its count is kept", () => {
+    type Gate = { campDetouring: boolean; campProg: object | null; yaw: number; squad: { join(m: unknown): void; reserveSlash(id: number, t: number): void }; startAttack(ctx: unknown, a: 'throw', at: unknown): boolean };
+    const w = setupReal([{ ...lv0.spawns.enemies.find((e) => e.id === 900)!, pos: floor(0, 0), yaw: 0 }], floor(10, 0), buildAscent(1), 0, { autoRespawn: false, check: false, henchmen: false });
+    const k = w.king();
+    w.step();
+    k.notice(w.ctx(), w.player.pos, 'hit');
+    let tells = 0;
+    w.sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId === k.id) tells++;
+    });
+    expect(w.sim.physics.lineOfSight({ ...k.pos, y: k.pos.y + 2.3 }, { ...w.player.pos, y: w.player.pos.y + 1.1 })).toBe(true);
+    const g = k as unknown as Gate;
+    // squadmates whose landings cover the next 3 s every 0.05 s: no landing time of his clears the spacing
+    for (let i = 0; i < 60; i++) {
+      const id = 7000 + i;
+      g.squad.join({ id, pos: { ...w.player.pos }, alive: () => true });
+      g.squad.reserveSlash(id, w.sim.time + i * 0.05);
+    }
+    const prog = { d: 10, t: w.sim.time, walked: 0 };
+    g.campDetouring = true;
+    g.campProg = prog;
+    g.yaw = Math.atan2(w.player.pos.x - k.pos.x, w.player.pos.z - k.pos.z);
+    const ok = g.startAttack(w.ctx(), 'throw', w.player.pos);
+    console.log(`[review38] squad refuses: throw started ${ok}, tells ${tells}, still detouring ${k.detouring()}, count kept ${g.campProg === prog}`);
+    expect(ok).toBe(false);
+    expect(tells).toBe(0);
+    expect(k.detouring()).toBe(true);
+    expect(g.campProg).toBe(prog);
+  });
+
   // THE BENCH's IDLE METER: only PRODUCTIVE detour time is exempt from the freeze limit (the captain's reviewer: a
   // motionless King with the detour flag set passed at 7 s). A stand-in King, motionless 7 s at an engaged player:
   // no detour → a freeze; the flag set but standing still → STILL a freeze; the flag set and walking → the detour's 10 s.
