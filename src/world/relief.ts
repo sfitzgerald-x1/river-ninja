@@ -7644,7 +7644,12 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (the Empress's rims: sheer behind her court — the journey only)
   if (journeyOf(L)) for (const r of EMPRESS_RIMS.rects) list.push({ kind: 'cliff', name: "the Empress's rim (sheer)", rect: { x0: r.x0 - 2, z0: r.z0 - 2, x1: r.x1 + 2, z1: r.z1 + 2 } });
   // (the cliff at her back gate's east side, once reshaped: `applyEmpressGround`)
-  if (info.empressGround) list.push({ kind: 'cliff', name: "the hill at the Empress's back gate", rect: { x0: EMPRESS_GROUND.nose.x0 - 2, z0: EMPRESS_GROUND.nose.z0 - 4, x1: EMPRESS_GROUND.nose.x1 + 4, z1: EMPRESS_GROUND.nose.z1 + 4 } });
+  if (info.empressGround) {
+    list.push({ kind: 'cliff', name: "the hill at the Empress's back gate", rect: { x0: EMPRESS_GROUND.nose.x0 - 2, z0: EMPRESS_GROUND.nose.z0 - 4, x1: EMPRESS_GROUND.nose.x1 + 4, z1: EMPRESS_GROUND.nose.z1 + 4 } });
+    // (the faces under and behind the west wing: from her north yard up to the row at 41, and from it up to the rim)
+    const B = EMPRESS_GROUND.buried;
+    list.push({ kind: 'cliff', name: "the face under the Empress's west wing", rect: { x0: B.x0 - 2, z0: B.z - 4, x1: B.x1 + 2, z1: B.z + 4 } });
+  }
   // (the valley behind the spawn's gate, once reshaped: outside play behind the closed gate — its slopes and spurs are
   // declared; the 'valley' line judges that nobody gets there)
   if (info.spawnValley) list.push({ kind: 'cliff', name: 'the valley behind the spawn gate (outside play)', rect: { x0: SPAWN_REAR.x0, z0: info.layout.bounds.z0 - 4, x1: SPAWN_REAR.x1, z1: SPAWN_REAR.z1 } });
@@ -8457,7 +8462,7 @@ export const EMPRESS_RIMS = {
   rects: [
     { x0: -62, x1: -37, z0: 248, z1: 264 },
     { x0: -37, x1: -10, z0: 258, z1: 264 },
-    { x0: -14, x1: -10, z0: 252, z1: 258 },
+    { x0: -14, x1: -10, z0: 254, z1: 258 }, // (from z 254: the row under the west wing, z 252, is no rim — `applyEmpressGround` holds it at 41, under the wing's top)
   ],
 } as const;
 export function empressRims(tc: TerrainComposer, layout: AscentLayout): number {
@@ -8707,13 +8712,15 @@ export function summitShoulder(x: number, z: number): number {
  *    with it. The hill's new cliff is ONE face from the floor up to its top between x 2 and 4 — ≥ 5 m clear of her east
  *    fire wall's outer face (x −3), no facing pair 1 … 3.5 m apart (no chimney); (0, 250) stops at 35.5 so the east wing's
  *    underside stays on ground; (2, 250), at the wing's front, is kept.
- *  - THE BURIED ROW under the west wing (z 252, x −14 … −10) comes down to 41, under the wing's top (42): its top stands
- *    free; the ground behind it is a face up to the rim.
+ *  - THE LANE east of her gallery ends 4 m earlier against the hill (its last vertices, x 0 … 2, z 240 … 242, risen to 41): the
+ *    opened floor does not join it — no way round her court before her fight.
+ *  - THE ROW under the west wing (z 252, x −14 … −10) is held at 41, under the wing's top (42) — no longer rim (the rim's
+ *    third block starts at z 254): the wing's top stands free; the ground behind it is a face up to the rim.
  *  - THE WEST RIM's CRAGS: the rim's three blocks (`EMPRESS_RIMS`) only RISE — every point stays ≥ today's 50 — into an
  *    uneven crest (ridged peaks up to ≈ 56), and every rim point within reach of the gate's standable tops (the west
  *    wing's exposed top, the east wing's, the crown over the gate) stands ≥ that top + the lip at its distance + 1.5 m.
  */
-export const EMPRESS_GROUND = { nose: { x0: -4, x1: 2, z0: 244, z1: 250 }, floor: 30.5, woken: { x: 0, z: 250, y: 35.5 }, keep: [{ x: 2, z: 250 }], buried: { x0: -14, x1: -10, z: 252, y: 41 }, slack: 1.5, cragPeak: 6 } as const;
+export const EMPRESS_GROUND = { nose: { x0: -4, x1: 2, z0: 244, z1: 250 }, floor: 30.5, woken: { x: 0, z: 250, y: 35.5 }, keep: [{ x: 2, z: 250 }], buried: { x0: -14, x1: -10, z: 252, y: 41 }, laneEnd: { at: [{ x: 0, z: 240 }, { x: 0, z: 242 }, { x: 2, z: 240 }], y: 41 }, slack: 1.5, cragPeak: 6 } as const;
 export const EMPRESS_GROUND_ON = { on: true };
 export function applyEmpressGround(b: LevelBuilder, info: ReliefInfo): number {
   if (!EMPRESS_GROUND_ON.on || !journeyOf(info.layout)) return 0;
@@ -8739,9 +8746,13 @@ export function applyEmpressGround(b: LevelBuilder, info: ReliefInfo): number {
       if (H[i] > y) set(i, y);
     }
   // the buried row under the west wing
-  for (let x: number = G.buried.x0; x <= G.buried.x1; x += cs) {
-    const i = at(x, G.buried.z);
-    if (H[i] > G.buried.y) set(i, G.buried.y);
+  for (let x: number = G.buried.x0; x <= G.buried.x1; x += cs) set(at(x, G.buried.z), G.buried.y);
+  // the lane east of her gallery (x 0 … 2, between the gallery's east face and the hill) ends 4 m earlier, against the hill
+  // risen over its last vertices: the floor now opened in front of her back gate must not join it (the world coder's
+  // closure, before her fight: the lane → the lowered floor → a wall run along her north fire wall into the west strip)
+  for (const q of G.laneEnd.at) {
+    const i = at(q.x, q.z);
+    if (H[i] < G.laneEnd.y) set(i, G.laneEnd.y);
   }
   // the gate's standable tops near the rim: the solids standing over the back gate's line (the wings, the crown, the
   // lintel, the posts) — each sampled where its top stands clear of the ground (its exposed part)
