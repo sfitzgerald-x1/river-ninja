@@ -49,6 +49,10 @@ const AMBUSH_REARM = new WeakMap<Squad, 'check' | 'exit'>();
 const AMBUSH_LEASH_AT = new WeakMap<Squad, number>();
 const AMBUSH_FAR = new WeakMap<Squad, number>();
 const AMBUSH_BY_HIT = new WeakSet<Squad>();
+/** (the door line's relocation; the captain's #407 review) ≥ min m from the player when it turns physical (picked ≥
+ *  pickMin away); at most maxMarks marks per relocation and maxPerClose relocations per pending close; re-picks at most
+ *  every retry s. */
+const RELOC = { min: 3, pickMin: 5, maxMarks: 3, maxPerClose: 3, retry: 0.25, backoff: 1.0 } as const;
 /** (across groups) every ambusher's reserved strike landing, per world: openers of two groups awake together (his own hit
  *  woke the second) never land within PHANTOM_AI.strikeSpacing of each other — the squad's own spacing, shared. */
 const AMBUSH_SLASHES = new WeakMap<object, Map<number, number>>();
@@ -988,6 +992,7 @@ export class PhantomActor implements EnemyActor {
     }
     // (the door line) its boss's fort while that fort's close is pending — null otherwise (and for a phantom with no boss)
     this.doorFort = this.doorFortNow(ctx);
+    if (!this.doorFort) this.relocCount = 0; // (relocations are bounded per pending close)
     // (the door line: THE SETTLE CHECK — the boss reviewer's reads) while the close is pending, a phantom whose BODY
     // overlaps the gate's or a ward's box (what the gate controller tests), outside any sequence, leaves it at once — to
     // the nearest standing point ≥ its radius + 0.3 m inside the line: by its own WALK (doorGoal: it arrives with its body
@@ -1447,54 +1452,37 @@ export class PhantomActor implements EnemyActor {
   }
   /** (the door line: the settle check) the point it walks to this step to leave the doorway (null: none). */
   private settleWalk: Vec3 | null = null;
-  /** (the door line: the settle check's last resort) where a relocation appears (null while none). */
+  /** (the door line: the settle check's last resort) where a relocation appears (null while none / re-picking). */
   private relocateTo: Vec3 | null = null;
-  /** (tests) every relocation: its destination's distance from the player, and whether it is the farthest-point fallback. */
+  /** A relocation is under way (gone, or its portal marked) — never an attack. */
+  private relocating = false;
+  /** The fort the relocation belongs to (kept after its gate shuts: it still appears inside that court). */
+  private relocFort: Fort | null = null;
+  /** Marks (portal appears) of this relocation, relocations of this pending close, the last re-pick try. */
+  private relocMarks = 0;
+  private relocCount = 0;
+  private relocTry = -Infinity;
+  /** (tests) every relocation mark: its destination's distance from the player when marked; and its cancellations. */
   readonly relocations: { d: number; farthest: boolean }[] = [];
+  relocCancels = 0;
   /**
-   * The settle check's LAST RESORT: an ORDINARY APPEAR at a free standing point inside the seal box ≥ 3 m from the player
-   * (the nearest such point to `to`; none → the farthest free point): vanish, then the normal 0.5 s portal tell there
-   * (teleport appear), then it stands there — no strike from that appear (its next attack is a normal sequence with its
-   * normal warning). Started only outside any sequence, so it ends none.
+   * The settle check's LAST RESORT (the captain's #407 review): an ORDINARY APPEAR inside the fort's seal box. Its
+   * destination passes, BEFORE it is marked, every check its appear does — `spotOk` with its appear filter (inside the
+   * leash, never across a closed gate), `landingOk`, clear of the line (radius + 0.3 m) — and lies ≥ relocMin from the
+   * player (no fallback nearer him). When the portal turns physical the spot and the 3 m are checked again: failed → its
+   * mark is cancelled (teleportCancelled) and a NEW in-court destination is picked (never `restoreSafely`, which searches
+   * around where it vanished: outside a sealed court). Bounded: RELOC.maxPerClose relocations per pending close; meanwhile it waits out of sight inside the
+   * court; re-picks at most every RELOC.retry s for its first RELOC.maxMarks marks, then at most one a RELOC.backoff s.
    */
   private relocate(ctx: SimContext, to: Vec3): void {
-    const f = this.doorFort!;
-    const box = f.sealInside ?? f.courtyard;
-    const p = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
-    const ok = (q: Vec3) => bodyFree(ctx, q, [this]) && !inDoorway(f, q, R, 0.3);
-    const ground = (x: number, z: number): Vec3 | null => {
-      const g = ctx.physics.groundHeight(x, z, box.max.y);
-      return Number.isFinite(g.y) && g.y >= box.min.y - 0.5 ? { x, y: g.y, z } : null;
-    };
-    let best: Vec3 | null = null;
-    let bestD = Infinity;
-    let far: Vec3 | null = null;
-    let farD = -1;
-    const start = ground(to.x, to.z);
-    if (start && ok(start) && (!p || distXZ(start, p) >= 3)) best = start;
-    else
-      for (let x = box.min.x + 0.8; x <= box.max.x - 0.8; x += 1)
-        for (let z = box.min.z + 0.8; z <= box.max.z - 0.8; z += 1) {
-          const q = ground(x, z);
-          if (!q || !ok(q)) continue;
-          const dp = p ? distXZ(q, p) : Infinity;
-          if (dp >= 3) {
-            const d = distXZ(q, to);
-            if (d < bestD) {
-              bestD = d;
-              best = q;
-            }
-          } else if (dp > farD) {
-            farD = dp;
-            far = q;
-          }
-        }
-    const dest = best ?? far;
-    if (!dest) return;
-    this.relocations.push({ d: p ? distXZ(dest, p) : Infinity, farthest: !best });
+    if (this.relocCount >= RELOC.maxPerClose) return;
+    const dest = this.pickRelocation(ctx, to);
+    if (!dest) return; // no valid point ≥ 3 m from him now: it stays (its walk keeps trying)
+    this.relocCount++;
+    this.relocMarks = 0;
+    this.relocating = true;
+    this.relocFort = this.doorFort;
     this.relocateTo = dest;
-    // it leaves the doorway AT ONCE (its body is gone from the line on this tick — the vanish's ink still plays); the
-    // ordinary part is the APPEAR: the full portal tell at the destination
     this.seq = 'gone';
     this.seqT = 0;
     this.presence = 0;
@@ -1502,6 +1490,82 @@ export class PhantomActor implements EnemyActor {
     this.releaseMelee();
     ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...dest }, duration: PHANTOM.vanishTime });
   }
+  /** A relocation destination valid NOW: in-court, the appear checks, clear of the line, ≥ `minD` from the player. */
+  private relocOk(ctx: SimContext, q: Vec3, minD: number): boolean {
+    const f = this.relocating ? this.relocFort : this.doorFort;
+    if (!f) return false;
+    const box = f.sealInside ?? f.courtyard;
+    if (q.x < box.min.x || q.x > box.max.x || q.z < box.min.z || q.z > box.max.z) return false;
+    const p = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
+    if (p && distXZ(q, p) < minD) return false;
+    return !inDoorway(f, q, R, 0.3) && this.spotOk(ctx, q, this.appearFilter(this.seqFrom ?? this.pos)) && landingOk(ctx, q);
+  }
+  /** The valid destination nearest `to` (picked with RELOC.pickMin from the player, so his approach during the tell rarely cancels it). */
+  private pickRelocation(ctx: SimContext, to: Vec3): Vec3 | null {
+    const f = this.relocating ? this.relocFort : this.doorFort;
+    if (!f) return null;
+    const box = f.sealInside ?? f.courtyard;
+    const ground = (x: number, z: number): Vec3 | null => {
+      const g = ctx.physics.groundHeight(x, z, box.max.y);
+      return Number.isFinite(g.y) && g.y >= box.min.y - 0.5 ? { x, y: g.y, z } : null;
+    };
+    const start = ground(to.x, to.z);
+    if (start && this.relocOk(ctx, start, RELOC.pickMin)) return start;
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    for (let x = box.min.x + 0.8; x <= box.max.x - 0.8; x += 1)
+      for (let z = box.min.z + 0.8; z <= box.max.z - 0.8; z += 1) {
+        const d = Math.hypot(x - to.x, z - to.z);
+        if (d >= bestD) continue;
+        const q = ground(x, z);
+        if (q && this.relocOk(ctx, q, RELOC.pickMin)) {
+          bestD = d;
+          best = q;
+        }
+      }
+    return best;
+  }
+  /** (the relocation, gone) its mark opens at a destination valid now — re-picked (rate-limited) when the old one is not. */
+  private relocAppear(ctx: SimContext, target: Vec3 | null): void {
+    let at = this.relocateTo;
+    if (!at || !this.relocOk(ctx, at, RELOC.min)) {
+      at = null;
+      this.relocateTo = null;
+      // re-picks: quick for its first marks, then at most one a backoff (bounded: no mark storm)
+      const gap = this.relocMarks >= RELOC.maxMarks ? RELOC.backoff : RELOC.retry;
+      if (ctx.time - this.relocTry >= gap - 1e-9) {
+        this.relocTry = ctx.time;
+        at = this.relocateTo = this.pickRelocation(ctx, this.seqFrom ?? this.pos);
+      }
+      if (!at) return; // waits out of sight inside the court
+    }
+    const p = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
+    this.relocMarks++;
+    this.relocations.push({ d: p ? distXZ(at, p) : Infinity, farthest: false });
+    this.pos = { ...at };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.grounded = true;
+    if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
+    this.seq = 'tell';
+    this.seqT = 0;
+    this.presence = 0;
+    ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.seqFrom! }, to: { ...at }, duration: PHANTOM.appearTell });
+  }
+  /** (the relocation, its tell) the portal turns physical: the spot and the 3 m checked again; failed → mark cancelled, re-pick. */
+  private relocPhysical(ctx: SimContext): boolean {
+    const spotBad = !this.relocOk(ctx, this.pos, 0);
+    const tooNear = !this.relocOk(ctx, this.pos, RELOC.min); // ≥ 3 m on EVERY mark
+    if (!spotBad && !tooNear) return true;
+    emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason: 'blocked' });
+    this.relocCancels++;
+    this.relocateTo = null;
+    this.relocTry = ctx.time;
+    this.seq = 'gone';
+    this.seqT = PHANTOM.unseenTime; // to the re-pick (rate-limited)
+    this.presence = 0;
+    return false;
+  }
+
   /** (the door line) a goal that would rest in the doorway — or any goal while it stands in it — is moved inward. */
   private doorGoal(ctx: SimContext, goal: Vec3): Vec3 {
     const f = this.doorFort;
@@ -1651,17 +1715,9 @@ export class PhantomActor implements EnemyActor {
       case 'gone': {
         this.presence = 0;
         if (this.seqT < PHANTOM.unseenTime - 1e-9) break;
-        if (this.relocateTo) {
-          // (the door line's relocation) an ordinary appear: the portal tell at the destination, no strike reserved
-          const at = this.relocateTo;
-          this.pos = { ...at };
-          this.vel = { x: 0, y: 0, z: 0 };
-          this.grounded = true;
-          if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
-          this.seq = 'tell';
-          this.seqT = 0;
-          this.presence = 0;
-          ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.seqFrom! }, to: { ...at }, duration: PHANTOM.appearTell });
+        if (this.relocating) {
+          // (the door line's relocation) an ordinary appear: the portal tell at a destination valid now, no strike reserved
+          this.relocAppear(ctx, target);
           break;
         }
         // the strike must land clear of every squad-mate's slash: hold the portal shut until a slot is free
@@ -1679,15 +1735,17 @@ export class PhantomActor implements EnemyActor {
         const next = this.ground ? 1 : clamp(this.seqT / PHANTOM.appearTell, 0, 1);
         // B1: the portal turns PHYSICAL at hittablePresence — revalidate it then (a gate may have closed on it, a body
         // run into it): no longer valid → back near where it vanished
-        if (!this.ground && !this.bodyPresent() && next >= PHANTOM.hittablePresence - 1e-9 && !this.spotOk(ctx, this.pos, this.appearFilter(this.seqFrom!))) {
+        if (this.relocating && !this.bodyPresent() && next >= PHANTOM.hittablePresence - 1e-9) {
+          // (the relocation) turning physical: in court, valid, ≥ 3 m from him — else its mark is cancelled and re-picked
+          if (!this.relocPhysical(ctx)) return;
+        } else if (!this.ground && !this.bodyPresent() && next >= PHANTOM.hittablePresence - 1e-9 && !this.spotOk(ctx, this.pos, this.appearFilter(this.seqFrom!))) {
           this.restoreSafely(ctx, 'blocked');
           return;
         }
         this.presence = next;
         if (target) this.wantYaw = yawToward(this.pos, target);
-        if (this.seqT >= PHANTOM.appearTell - 1e-9 && this.relocateTo) {
+        if (this.seqT >= PHANTOM.appearTell - 1e-9 && this.relocating) {
           // (the door line's relocation) it has appeared: it stands there — no strike from this appear
-          this.relocateTo = null;
           this.endSequence(ctx);
           return;
         }
@@ -1841,6 +1899,8 @@ export class PhantomActor implements EnemyActor {
   private endSequence(ctx: SimContext): void {
     void ctx;
     this.relocateTo = null;
+    this.relocating = false;
+    this.relocFort = null;
     this.seq = 'none';
     this.seqT = 0;
     this.presence = 1;
@@ -1861,6 +1921,17 @@ export class PhantomActor implements EnemyActor {
    *   leap → it brakes (no leap velocity is kept) and lands under gravity; recover → ends.
    */
   private cancelSequence(ctx: SimContext, reason: TeleportCancelReason): void {
+    if (this.relocating && reason !== 'death') {
+      // (the relocation) cancelled from outside (a hit, a let-go): its mark (if any) withdrawn; it re-appears inside the
+      // court by the same bounded path, never by `restoreSafely` around where it vanished
+      if (this.seq === 'tell') emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason });
+      this.relocCancels++;
+      this.relocateTo = null;
+      this.seq = 'gone';
+      this.seqT = PHANTOM.unseenTime;
+      this.presence = 0;
+      return;
+    }
     this.relocateTo = null;
     switch (this.seq) {
       case 'none':

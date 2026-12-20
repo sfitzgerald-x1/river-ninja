@@ -171,8 +171,73 @@ describe('the door line: a boss’s escorts never rest in his gate or ward footp
       const line = es.map((e) => `#${e.id} ${(rest.get(e.id) ?? 0).toFixed(2)} s, ${tells.get(e.id) ?? 0} tells`).join(' · ');
       console.log(`[doorline] ${name}: body in a ward / the gate — ${line}; relocations ${rel.length} (${rel.map((r) => r.d.toFixed(1) + (r.farthest ? '*' : '')).join(', ') || '-'} m from him); then inside: gate + wards solid in ${solidAt.toFixed(2)} s`);
       for (const e of es) expect(rest.get(e.id) ?? 0).toBeLessThanOrEqual(0.3);
-      for (const r of rel) if (!r.farthest) expect(r.d).toBeGreaterThanOrEqual(3);
+      for (const r of rel) expect(r.d).toBeGreaterThanOrEqual(3);
+      // (#407 #3) BOUNDED: a stationary player — at most 3 relocations per escort per pending close, at most 3 marks
+      // each, and no mark cancelled (every destination passed its appear checks before it was marked)
+      for (const e of es) {
+        expect(e.relocations.length).toBeLessThanOrEqual(3);
+        expect(e.relocCancels).toBe(0);
+      }
       expect(solidAt).toBeLessThanOrEqual(4.0);
     }, 300_000);
   }
+
+  // THE CAPTAIN's #407 REVIEW (Sol): a relocation must never turn physical within 3 m of the player (he may close in on
+  // its mark), and a blocked relocation must never come back OUTSIDE the court (restoreSafely searched around where it
+  // vanished). The player chases every relocation mark: at its appear he jumps to 1 m from it (alternately ONTO it,
+  // blocking it) — every relocation that turns physical does so ≥ 3 m from him and inside the seal box; its cancelled
+  // marks re-pick inside the court; marks stay bounded.
+  it('(#407) a player chasing every relocation mark: each relocation turns physical ≥ 3 m from him and INSIDE the court; blocked marks re-pick in court; bounded', () => {
+    const level: Level = buildJourney(1, { arenas: ['A3'] });
+    const boss = level.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+    const fort = level.forts.find((f) => f.id === boss.fortId)! as Fort;
+    const w = setupRonin(level.spawns.enemies.filter((e) => e.groupId === boss.groupId), { x: 61.7, y: 59, z: 495 }, level, Math.PI) as B;
+    const s = w.sim;
+    const gates = new GateController(s, { swing: true });
+    const p = w.player;
+    const b = w.ronin;
+    const es = w.phantoms as B[];
+    const step = (input = emptyInput()) => {
+      s.step(input, FIXED_DT);
+      gates.step();
+    };
+    step();
+    b.notice(w.ctx(), { ...p.pos }, 'hit');
+    for (const e of es) e.notice(w.ctx(), { ...p.pos }, 'group');
+    const seal = fort.sealInside ?? fort.courtyard;
+    let held = { ...p.pos, y: s.physics.groundHeight(61.7, 495, 59).y + 0.002 };
+    let n = 0;
+    s.events.on('teleport', (e: B) => {
+      const ph = es.find((q) => q.id === e.actorId);
+      if (e.phase !== 'appear' || !ph?.relocating || n >= 4) return; // (he chases its first four marks, then stands)
+      // he closes in on the mark: 1 m from it, or (every other time) ONTO it — blocking it
+      const on = n++ % 2 === 1;
+      const g = s.physics.groundHeight(e.to.x + (on ? 0 : 1), e.to.z, e.to.y + 2).y;
+      held = { x: e.to.x + (on ? 0 : 1), y: g + 0.002, z: e.to.z };
+    });
+    const physical: { d: number; inCourt: boolean }[] = [];
+    const wasPresent = new Map<number, boolean>();
+    for (let i = 0; i < 1800; i++) {
+      Object.assign(p.pos, held);
+      if (p.health.hp < 3) p.health.hp = p.health.max;
+      step(scriptedInput([], i % 120 === 18 ? ['attack'] : [], [], Math.PI));
+      for (const e of es) {
+        const present = !e.dead && e.presence >= 0.5 && e.seq === 'tell' && e.relocating;
+        if (present && !wasPresent.get(e.id)) physical.push({ d: Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z), inCourt: e.pos.x >= seal.min.x && e.pos.x <= seal.max.x && e.pos.z >= seal.min.z && e.pos.z <= seal.max.z });
+        wasPresent.set(e.id, present);
+      }
+    }
+    const marks = es.reduce((a, e) => a + e.relocations.length, 0);
+    const cancels = es.reduce((a, e) => a + e.relocCancels, 0);
+    console.log(`[doorline] #407 chase: ${es.map((e) => `#${e.id} marks ${e.relocations.length}, cancelled ${e.relocCancels}`).join(' · ')}; turned physical ${physical.length}× at ${physical.map((q) => q.d.toFixed(1) + (q.inCourt ? '' : '!OUT')).join(', ') || '-'} m`);
+    expect(marks).toBeGreaterThan(0);
+    expect(physical.length).toBeGreaterThan(0); // once he stops chasing it turns physical — in the court, ≥ 3 m from him
+    for (const q of physical) {
+      expect(q.inCourt).toBe(true);
+      expect(q.d).toBeGreaterThanOrEqual(3);
+    }
+    // bounded: 3 quick marks, then at most one a second, over the 30 s chase
+    for (const e of es) expect(e.relocations.length).toBeLessThanOrEqual(3 + 30);
+    expect(cancels).toBeGreaterThan(0); // the chase did cancel marks — and every re-pick stayed in court
+  }, 300_000);
 });
