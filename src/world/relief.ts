@@ -105,6 +105,9 @@ export interface ReliefInfo {
   water?: AscentWater;
   /** The valley behind the spawn's gate reshaped on this level (`applySpawnValley`): from then on declared. */
   spawnValley?: boolean;
+  /** The ground at the Empress's back gate reshaped on this level (`applyEmpressGround`): from then on declared. */
+  empressGroundCleared?: ReturnType<typeof clearEditedCells>;
+  empressGround?: boolean;
   /** The tors (archer posts / perches): centre, flat top height, height above the nearest path, top width. */
   tors: { x: number; z: number; top: number; above: number; w: number; step: [number, number] }[];
   /** Opener lines' natural half (plan §11.11): a runnable face beside the path and the grab ledge it leads to. */
@@ -4426,6 +4429,8 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       applyTempleSummit(b, info);
       // (and the valley behind the spawn's gate, reshaped last: see `applySpawnValley`)
       applySpawnValley(b, info);
+      // (and the ground at the Empress's back gate and her west rim, reshaped last: see `applyEmpressGround`)
+      deferLateTerrain(b, (bb) => applyEmpressGround(bb, info));
       // (and the valley's head at the top of the map, variant B: after the rocks' rounding — its cluster and gap passes read
       // the ground — see `applyValleyHead`)
       deferLateTerrain(b, (bb) => applyValleyHead(bb, info));
@@ -7655,6 +7660,13 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (the slot gorge's rim corners stand over two low sides at once — the bench and the pit — as a line's corners do)
   // (the Empress's rims: sheer behind her court — the journey only)
   if (journeyOf(L)) for (const r of EMPRESS_RIMS.rects) list.push({ kind: 'cliff', name: "the Empress's rim (sheer)", rect: { x0: r.x0 - 2, z0: r.z0 - 2, x1: r.x1 + 2, z1: r.z1 + 2 } });
+  // (the cliff at her back gate's east side, once reshaped: `applyEmpressGround`)
+  if (info.empressGround) {
+    list.push({ kind: 'cliff', name: "the hill at the Empress's back gate", rect: { x0: EMPRESS_GROUND.nose.x0 - 2, z0: EMPRESS_GROUND.nose.z0 - 4, x1: EMPRESS_GROUND.nose.x1 + 4, z1: EMPRESS_GROUND.nose.z1 + 4 } });
+    // (the faces under and behind the west wing: from her north yard up to the row at 41, and from it up to the rim)
+    const B = EMPRESS_GROUND.buried;
+    list.push({ kind: 'cliff', name: "the face under the Empress's west wing", rect: { x0: B.x0 - 2, z0: B.z - 4, x1: B.x1 + 2, z1: B.z + 4 } });
+  }
   // (the valley behind the spawn's gate, once reshaped: outside play behind the closed gate — its slopes and spurs are
   // declared; the 'valley' line judges that nobody gets there)
   if (info.spawnValley) list.push({ kind: 'cliff', name: 'the valley behind the spawn gate (outside play)', rect: { x0: SPAWN_REAR.x0, z0: info.layout.bounds.z0 - 4, x1: SPAWN_REAR.x1, z1: SPAWN_REAR.z1 } });
@@ -8478,7 +8490,7 @@ export const EMPRESS_RIMS = {
   rects: [
     { x0: -62, x1: -37, z0: 248, z1: 264 },
     { x0: -37, x1: -10, z0: 258, z1: 264 },
-    { x0: -14, x1: -10, z0: 252, z1: 258 },
+    { x0: -14, x1: -10, z0: 254, z1: 258 }, // (from z 254: the row under the west wing, z 252, is no rim — `applyEmpressGround` holds it at 41, under the wing's top)
   ],
 } as const;
 export function empressRims(tc: TerrainComposer, layout: AscentLayout): number {
@@ -8720,6 +8732,93 @@ export function summitShoulder(x: number, z: number): number {
  * and the undergrowth planted after keeps off it (`keepOut`). So everything before it is main's, id for id.
  */
 /**
+ * THE GROUND AT THE EMPRESS's BACK GATE AND HER WEST RIM (the user: "can we make the terrain to its side and the way the
+ * gate fits through the back more natural?"; the lead df785988 / a295ea8f), on the world coder's walls (its wings at 42,
+ * the back gate between them), journey only, raised LAST (no solid renumbers):
+ *  - THE NOSE AND THE SPIKE in front of the gate (x −4 … 2, z 244 … 250) come down to her floor: the front of the passage
+ *    shows the whole gate; her north-east corner's wedge (the 76–80° face inside her box against her fire walls) is gone
+ *    with it. The hill's new cliff is ONE face from the floor up to its top between x 2 and 4 — ≥ 5 m clear of her east
+ *    fire wall's outer face (x −3), no facing pair 1 … 3.5 m apart (no chimney); (0, 250) stops at 35.5 so the east wing's
+ *    underside stays on ground; (2, 250), at the wing's front, is kept.
+ *  - THE LANE east of her gallery ends 4 m earlier against the hill (its last vertices, x 0 … 2, z 240 … 242, risen to 41): the
+ *    opened floor does not join it — no way round her court before her fight.
+ *  - THE ROW under the west wing (z 252, x −14 … −10) is held at 41, under the wing's top (42) — no longer rim (the rim's
+ *    third block starts at z 254): the wing's top stands free; the ground behind it is a face up to the rim.
+ *  - THE WEST RIM's CRAGS: the rim's three blocks (`EMPRESS_RIMS`) only RISE — every point stays ≥ today's 50 — into an
+ *    uneven crest (ridged peaks up to ≈ 56), and every rim point within reach of the gate's standable tops (the west
+ *    wing's exposed top, the east wing's, the crown over the gate) stands ≥ that top + the lip at its distance + 1.5 m.
+ */
+export const EMPRESS_GROUND = { nose: { x0: -4, x1: 2, z0: 244, z1: 250 }, floor: 30.5, woken: { x: 0, z: 250, y: 35.5 }, keep: [{ x: 2, z: 250 }], buried: { x0: -14, x1: -10, z: 252, y: 41 }, laneEnd: { at: [{ x: 0, z: 240 }, { x: 0, z: 242 }, { x: 2, z: 240 }], y: 41 }, slack: 1.5, cragPeak: 6 } as const;
+export const EMPRESS_GROUND_ON = { on: true };
+export function applyEmpressGround(b: LevelBuilder, info: ReliefInfo): number {
+  if (!EMPRESS_GROUND_ON.on || !journeyOf(info.layout)) return 0;
+  info.empressGround = true;
+  const G = EMPRESS_GROUND;
+  const t = b.terrain;
+  const H = t.heights;
+  const cs = t.cellSize;
+  const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
+  let n = 0;
+  const changed = new Uint8Array(t.cols * t.rows);
+  const set = (i: number, h: number) => {
+    if (Math.abs(H[i] - h) > 1e-6) {
+      H[i] = h;
+      changed[i] = 1;
+      n++;
+    }
+  };
+  // the nose and the spike
+  for (let x: number = G.nose.x0; x <= G.nose.x1; x += cs)
+    for (let z: number = G.nose.z0; z <= G.nose.z1; z += cs) {
+      if (G.keep.some((q) => q.x === x && q.z === z)) continue;
+      const i = at(x, z);
+      const y = x === G.woken.x && z === G.woken.z ? G.woken.y : G.floor;
+      if (H[i] > y) set(i, y);
+    }
+  // the buried row under the west wing
+  for (let x: number = G.buried.x0; x <= G.buried.x1; x += cs) set(at(x, G.buried.z), G.buried.y);
+  // the lane east of her gallery (x 0 … 2, between the gallery's east face and the hill) ends 4 m earlier, against the hill
+  // risen over its last vertices: the floor now opened in front of her back gate must not join it (the world coder's
+  // closure, before her fight: the lane → the lowered floor → a wall run along her north fire wall into the west strip)
+  for (const q of G.laneEnd.at) {
+    const i = at(q.x, q.z);
+    if (H[i] < G.laneEnd.y) set(i, G.laneEnd.y);
+  }
+  // the gate's standable tops near the rim: the solids standing over the back gate's line (the wings, the crown, the
+  // lintel, the posts) — each sampled where its top stands clear of the ground (its exposed part)
+  const tops: { x: number; z: number; y: number }[] = [];
+  const hf = new Heightfield(t);
+  for (const so of b.solids) {
+    const B = so.box;
+    if (!standableTop(B) || B.max.y < 38 || B.max.x < -16 || B.min.x > 4 || B.max.z < 248 || B.min.z > 256) continue;
+    for (let x = B.min.x; x <= B.max.x + 1e-6; x += 0.5)
+      for (let z = B.min.z; z <= B.max.z + 1e-6; z += 0.5) if (hf.height(x, z) < B.max.y - 0.1) tops.push({ x: Math.min(x, B.max.x), z: Math.min(z, B.max.z), y: B.max.y });
+  }
+  // the crags: raise only, every rim point ≥ today's 50, ≥ the reach rule from the gate's tops
+  // (on the grid's own vertices: a block's edge need not fall on one)
+  const g0 = (v: number, o: number) => o + Math.ceil((v - o) / cs - 1e-9) * cs;
+  for (const r of EMPRESS_RIMS.rects)
+    for (let z = g0(r.z0, t.originZ); z <= r.z1 + 1e-9; z += cs)
+      for (let x = g0(r.x0, t.originX); x <= r.x1 + 1e-9; x += cs) {
+        const i = at(x, z);
+        if (H[i] < EMPRESS_RIMS.top - 1e-6) continue;
+        const ridge = 1 - Math.abs(valueNoise(x / 9, z / 7, 9611));
+        const peak = Math.max(0, valueNoise(x / 17, z / 13, 9613));
+        let y = EMPRESS_RIMS.top + G.cragPeak * (0.55 * ridge * ridge + 0.45 * peak);
+        for (const q of tops) {
+          const d = Math.hypot(q.x - x, q.z - z);
+          if (d > 38) continue;
+          // (judged a full cell diagonal nearer: a point inside a cell blends all four of its vertices — the ground between vertices
+          // holds the rule too)
+          y = Math.max(y, q.y + lipReachMirror(Math.max(0, d - cs * Math.SQRT2)) + G.slack);
+        }
+        if (y > H[i]) set(i, y);
+      }
+  info.empressGroundCleared = clearEditedCells(b, changed);
+  return n;
+}
+
+/**
  * THE VALLEY's HEAD, VARIANT B (the user: "the valley ends in such a way that you can go the edge … the fortress walls
  * would block going up the valley further"; the lead 2a4d74f8 / 05325640, the journey coder's B needs r3): journey only,
  * LATE — after every structure, trunk and rock has its id (the summit's and the palace's order): the main grid, the level's
@@ -8844,7 +8943,7 @@ export const VALLEY_HEAD_ON = { on: true };
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [VALLEY_HEAD_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay

@@ -137,7 +137,19 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   if (journey) {
     b.grounded(strip, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
     const backWing = rearWing(seal, strip.x1, Z(A2.pavilion.v0), Z(A2.stripWall.v1), y);
-    if (backWing) b.grounded(backWing, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
+    // (the wings' top: ONE NAMED HEIGHT, A2P.wing.h — floor + 12, the gatehouse's and the back gate's lintel's: the lead's
+    // ruling (A); at floor + 15 the west wing's top would stand 5 m under the terrain coder's rim at 50 with no gap: the
+    // rear tower's way onto the rim again — only if the rim's crest stands ≥ floor + 25.83 within reach may it go to 15)
+    if (backWing) b.grounded(backWing, y + A2P.wing.h, 'stone', { tag: 'palace-wall', group: g });
+    // THE EAST WING (World Art's axis spec): from the seal's east post's outer face (1 m outside the seal box) to x + 3, on
+    // the seal's depth — a single grounded box, top as the west wing's; appended LATE (rank 4: after everything, the
+    // galleries included) so nothing renumbers
+    if (seal) {
+      const r3 = (v: number) => Math.round(v * 1000) / 1000;
+      const r = rectXZ(r3(seal.max.x + 1), r3(seal.min.z), r3(X(A2P.wing.eastU1)), r3(seal.max.z));
+      const top = r3(y + A2P.wing.h);
+      LATE_SOLIDS.push({ box: box3(r.x0, Math.min(b.terrainRange(r).min, top) - 0.6, r.z0, r.x1, top, r.z1), material: 'stone', tag: 'palace-wall', group: g, rank: 4 });
+    }
   }
   // A PALACE, NOT A FORT (the user: "make it more of a palace like fort, since she is an empress"): structure only where it
   // costs nothing in the fight — outside her fight floor and its walls' ward line, every top out of reach (World Art dresses
@@ -189,7 +201,9 @@ export function rearWing(seal: { min: { x: number; z: number }; max: { x: number
   const x1 = seal.min.x - 1; // (the seal's west post's outer face: the assembly's posts are 1 m wide)
   if (!(x1 > pavX1 + 1) || seal.min.z < pavZ0 - 1e-6 || seal.min.z > pavZ1 + 1e-6) return null;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
-  return rectXZ(pavX1, r3(seal.min.z), r3(x1), r3(seal.min.z + 1));
+  // (the back-gate pick, World Art's axis spec: the wing runs 1.499 m further south, to z 249.9 on the journey, so the
+  // wall reads as one face with the gate in it — same x, the seal's south face line and its posts untouched)
+  return rectXZ(pavX1, r3(r3(seal.min.z) - A2P.wing.south), r3(x1), r3(seal.min.z + 1));
 }
 
 /** The palace's structure (A2P, pad-relative; World Art's agreed box list). Every top is out of reach: the crowns stand on
@@ -201,6 +215,9 @@ export const A2P = {
   crownFront: { v0: 0, v1: 0.5, h0: 12, h1: 16 }, // (v1 0.5: it seats fully on the gatehouse's lintel — World Art's façade)
   /** The back crown: on the back gate's (seal 2's) posts and lintel, the same footprint, floor + 12 … 16. */
   crownBack: { h0: 12, h1: 16 },
+  /** The BACK GATE's WINGS (World Art's axis spec): their top (floor + h) — ONE number for both; how far the west wing runs
+   *  south of the seal's south face (m); the east wing's east end (pad u: x + 3 on the journey). */
+  wing: { h: 12, south: 1.499, eastU1: 40 },
   /** Corner towers outside the south corners (u/v of their near corner's outside; 3.6 m square), top floor + 14. */
   tower: { size: 3.6, gap: 0.5, h: 14 },
   /** The forecourt before the front gate: two courses, the upper at the floor's level, the lower 0.35 m below it. */
