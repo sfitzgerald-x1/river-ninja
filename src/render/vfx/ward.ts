@@ -47,10 +47,10 @@ export function wardSheet(b: Box3, boxes: readonly Box3[] = []) {
 }
 
 const vertex = /* glsl */ `
-  attribute float aU; attribute float aV; attribute float aH;
-  varying float vU; varying float vV; varying float vH; varying vec3 vWorld;
+  attribute float aU; attribute float aV; attribute float aH; attribute float aG;
+  varying float vU; varying float vV; varying float vH; varying float vG; varying vec3 vWorld;
   void main() {
-    vU = aU; vV = aV; vH = aH;
+    vU = aU; vV = aV; vH = aH; vG = aG;
     vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
   }`;
@@ -80,18 +80,22 @@ const clearView = /* glsl */ `
 
 const fireFragment = /* glsl */ `
   uniform float uTime, uRise, uFall;
-  varying float vU; varying float vV; varying float vH; varying vec3 vWorld;
+  varying float vU; varying float vV; varying float vH; varying float vG; varying vec3 vWorld;
   ${noise}
   ${clearView}
   void main() {
-    float y = vV * vH, rise = uRise * (1. - uFall) * (1. - uFall), view = clearView(), t = uTime;
+    // Heights from the VISIBLE surface at the ward (the ground or a wall top, sampled at setup: vG above the sheet's
+    // buried foot); below it, the burning line runs on down, under the ground.
+    float y = max(0., vV * vH - vG), span = max(.5, vH - vG);
+    float rise = uRise * (1. - uFall) * (1. - uFall), view = clearView(), t = uTime;
     // Flames that lick upward to wandering heights (broad slow swells and quick licks along the ward, so no stretch
     // repeats), torn from a turbulent field that rises up the sheet and is warped sideways.
-    float tall = vH * rise * (.26 + .52 * fbm(vec2(vU * .16, t * .22)) + .3 * n2(vec2(vU * .9, t * 1.6)));
+    float tall = span * rise * (.26 + .52 * fbm(vec2(vU * .16, t * .22)) + .3 * n2(vec2(vU * .9, t * 1.6)));
     float warp = fbm(vec2(vU * .6, y * .4 - t * .9));
     float f = fbm(vec2(vU * 1.25 + (warp - .5) * 1.6, y * .75 - t * 2.4));
     float hgt = y / max(tall, .05);
-    float fire = tall > .05 ? f * 1.3 - hgt + .1 : -1.;
+    // The tongues break up right above the burning line (gaps from ~0.5 m), as they did when buried; tops unchanged.
+    float fire = tall > .05 ? f * 1.3 - max(hgt, .66 * smoothstep(.3, .55, y)) + .1 : -1.;
     // The burning line along the foot is unbroken: where it burns always reads.
     float line = (1. - smoothstep(.14, .32, y)) * step(.02, rise);
     fire = max(fire, line * .5);
@@ -121,7 +125,7 @@ const fireFragment = /* glsl */ `
     vec2 ed = fract(ec) - .5 - vec2(.35 * (h1(ci + 3.1) - .5) + .12 * sin(t * 2. + eh * 6.), .35 * (h1(ci + 7.3) - .5));
     float spark = eh > .8 ? (1. - smoothstep(.04, .09, length(ed))) * (1. - smoothstep(0., tall * 1.5 + 1.5, y)) * rise : 0.;
     float smoke = uRise * uFall * (1. - uFall) * 4.;
-    float puff = smoothstep(.5, .78, fbm(vec2(vU * .3, y * .22 - t * 1.6))) * smoke * .55 * (1. - smoothstep(0., vH, y));
+    float puff = smoothstep(.5, .78, fbm(vec2(vU * .3, y * .22 - t * 1.6))) * smoke * .55 * (1. - smoothstep(0., span, y));
     vec3 col = ink; float a = soot;
     col = mix(col, vec3(.95, .45, .12), glow / max(a + glow, 1e-3)); a += glow * (1. - a);
     col = mix(col, vec3(1., .9, .72), shim / max(a + shim, 1e-3)); a += shim * (1. - a);
@@ -211,17 +215,80 @@ function riseAt(w: Ward, time: number) {
   return 1 - (1 - k) ** 3;
 }
 
-function buildSheet(boxes: readonly Box3[]): T.BufferGeometry {
-  const pos: number[] = [], u: number[] = [], v: number[] = [], hgt: number[] = [], index: number[] = [];
+/** The visible surface's height under a ward (the ground or a wall top) at x/z, searching down from `fromY`. */
+export type WardGround = (x: number, z: number, fromY: number) => number | undefined;
+
+/** The visible surface along a ward sheet, as columns [k0, foot0, k1, foot1] (k: 0..1 along it; foot: the surface's
+ *  height above the sheet's foot) that follow it: sampled every 0.5 m; a jump of more than 0.3 m between samples (a
+ *  terrain break or a wall's end) is bisected to within 2 cm and becomes a hard break (the foot steps there, no ramp
+ *  across it); smooth stretches merge into columns of up to 4 m while a straight line stays within 0.1 m of every
+ *  sample. Setup only. */
+export function footColumns(s: { a: { x: number; z: number }; b: { x: number; z: number }; y0: number; length: number }, h: number,
+  ground: WardGround) {
+  const at = (k: number) => {
+    const x = s.a.x + (s.b.x - s.a.x) * k, z = s.a.z + (s.b.z - s.a.z) * k, y = ground(x, z, s.y0 + Math.min(h, 8));
+    return y === undefined || !Number.isFinite(y) ? 0 : Math.min(Math.max(0, y - s.y0), h * 0.9);
+  };
+  const n = Math.max(1, Math.ceil(s.length / 0.5)), ks: number[] = [], gs: number[] = [];
+  for (let i = 0; i <= n; i++) { ks.push(i / n); gs.push(at(i / n)); }
+  // Runs between hard breaks: [k, foot] points, the break split into its two sides.
+  const runs: { k: number[]; g: number[] }[] = [{ k: [ks[0]], g: [gs[0]] }];
+  const eps = 0.02 / Math.max(s.length, 1e-6);
+  for (let i = 1; i <= n; i++) {
+    if (Math.abs(gs[i] - gs[i - 1]) > 0.3) {
+      let lo = ks[i - 1], hi = ks[i], glo = gs[i - 1];
+      while (hi - lo > eps) { const mid = (lo + hi) / 2, gm = at(mid); if (Math.abs(gm - glo) <= 0.3) lo = mid; else hi = mid; }
+      // Both sides meet at one point, the foot stepping there (no sliver of sheet missing).
+      const run = runs[runs.length - 1], kb = (lo + hi) / 2;
+      run.k.push(kb); run.g.push(at(lo));
+      runs.push({ k: [kb], g: [at(hi)] });
+    }
+    const run = runs[runs.length - 1];
+    if (ks[i] > run.k[run.k.length - 1]) { run.k.push(ks[i]); run.g.push(gs[i]); }
+  }
+  const cols: [number, number, number, number][] = [];
+  const maxSpan = 4 / Math.max(s.length, 1e-6);
+  for (const { k, g } of runs) {
+    if (k.length === 1) continue;
+    let i = 0;
+    while (i < k.length - 1) {
+      let j = i + 1;
+      // Extend while the straight line i..j+1 stays within 0.1 m of every sample between.
+      while (j + 1 < k.length && k[j + 1] - k[i] <= maxSpan) {
+        let ok = true;
+        for (let m = i + 1; m <= j; m++) {
+          const t = (k[m] - k[i]) / (k[j + 1] - k[i]);
+          if (Math.abs(g[i] + (g[j + 1] - g[i]) * t - g[m]) > 0.1) { ok = false; break; }
+        }
+        if (!ok) break;
+        j++;
+      }
+      cols.push([k[i], g[i], k[j], g[j]]);
+      i = j;
+    }
+  }
+  return cols;
+}
+
+function buildSheet(boxes: readonly Box3[], ground?: WardGround): T.BufferGeometry {
+  const pos: number[] = [], u: number[] = [], v: number[] = [], hgt: number[] = [], gnd: number[] = [], index: number[] = [];
   let along = 0;
   for (const b of boxes) {
-    const s = wardSheet(b, boxes), h = s.y1 - s.y0, base = pos.length / 3;
-    // Two triangles per box (the fragment shader paints everything): along-the-ward metres in aU, 0..1 up in aV.
-    pos.push(s.a.x, s.y0, s.a.z, s.b.x, s.y0, s.b.z, s.b.x, s.y1, s.b.z, s.a.x, s.y1, s.a.z);
-    u.push(along, along + s.length, along + s.length, along);
-    v.push(0, 0, 1, 1);
-    hgt.push(h, h, h, h);
-    index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    const s = wardSheet(b, boxes), h = s.y1 - s.y0;
+    // Two triangles per column (the fragment shader paints everything): along-the-ward metres in aU, 0..1 up in aV,
+    // and in aG the visible surface's height above the sheet's foot (its box may be buried), sampled once here.
+    // Without a sampler: one column, from the box's foot.
+    const corner = (k: number, g0: number, g1: number, k1: number) => {
+      const base = pos.length / 3;
+      const x0 = s.a.x + (s.b.x - s.a.x) * k, z0 = s.a.z + (s.b.z - s.a.z) * k;
+      const x1 = s.a.x + (s.b.x - s.a.x) * k1, z1 = s.a.z + (s.b.z - s.a.z) * k1;
+      pos.push(x0, s.y0, z0, x1, s.y0, z1, x1, s.y1, z1, x0, s.y1, z0);
+      u.push(along + s.length * k, along + s.length * k1, along + s.length * k1, along + s.length * k);
+      v.push(0, 0, 1, 1); hgt.push(h, h, h, h); gnd.push(g0, g1, g1, g0);
+      index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    if (!ground) corner(0, 0, 0, 1);
+    else for (const [k0, g0, k1, g1] of footColumns(s, h, ground)) corner(k0, g0, g1, k1);
     along += s.length + 0.37; // boxes do not share tongues exactly at their seams
   }
   const g = new T.BufferGeometry();
@@ -229,6 +296,7 @@ function buildSheet(boxes: readonly Box3[]): T.BufferGeometry {
   g.setAttribute('aU', new T.Float32BufferAttribute(u, 1));
   g.setAttribute('aV', new T.Float32BufferAttribute(v, 1));
   g.setAttribute('aH', new T.Float32BufferAttribute(hgt, 1));
+  g.setAttribute('aG', new T.Float32BufferAttribute(gnd, 1));
   g.setIndex(index);
   g.computeBoundingSphere();
   return g;
@@ -239,7 +307,7 @@ export class Wards {
   constructor(private scene: T.Scene) {}
 
   /** Builds the wards of every fort whose boss raises one (and that has ward boxes). */
-  setLevel(forts: readonly Fort[], enemies: readonly EnemySpawn[]) {
+  setLevel(forts: readonly Fort[], enemies: readonly EnemySpawn[], ground?: WardGround) {
     this.disposeWards();
     for (const fort of forts) {
       const boxes = fortWards(fort);
@@ -256,7 +324,7 @@ export class Wards {
           uFocus: { value: [new T.Vector3(), new T.Vector3()] }, uFocusOn: { value: [0, 0] },
         },
       });
-      const mesh = new T.Mesh(buildSheet(boxes), material);
+      const mesh = new T.Mesh(buildSheet(boxes, ground), material);
       mesh.name = `ward-${style}-${fort.id}`; mesh.renderOrder = 2; mesh.visible = false; mesh.frustumCulled = true;
       this.scene.add(mesh);
       this.wards.push({ fortId: fort.id, bossSpawnId: fort.bossSpawnId, style, mesh,
