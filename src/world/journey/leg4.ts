@@ -37,8 +37,10 @@ export const LEG4 = {
   /** THE WATCHTOWER (the lead's ruling: a normal tower moved out of every ground's Phase reach — the terrain coder's spot
    *  `LEG4_JOURNEY.village.tower`, x 51…55.5, z 651…655.5, top 71): World Art's 4.5 m bell-tower straight on the lower
    *  terrace (62), a 7.2 m body + five 0.38 m courses (top 71.1: my 1 m sampling found the brook's floor at (48, 626) within
-   *  0.76 m of the 0.8 margin at top 71.0); the archer on the top course */
-  tower: { h: 7.2 },
+   *  0.76 m of the 0.8 margin at top 71.0); the archer on the top course. Body 7.7 m (top 71.6): on the FINISHED level
+   *  the assembly's terrain passes raise the brook's bank by up to 1.5 m on seed 1 ((46, 628)), which left 0.38 m of the
+   *  0.8 margin at 71.1; the roof line still reaches him (the lodging's ridge ≈ 68.2 + Phase's lip 6.70 = 74.9) */
+  tower: { h: 7.7 },
   shrines: {
     village: { name: 'Village shrine', x: -6, z: 644, toward: [0, 642] as XZ },
     temple: { name: 'Temple walk shrine', x: (LEG4_JOURNEY.gorge.shrine.x0 + LEG4_JOURNEY.gorge.shrine.x1) / 2, z: (LEG4_JOURNEY.gorge.shrine.z0 + LEG4_JOURNEY.gorge.shrine.z1) / 2, toward: [26, 820] as XZ },

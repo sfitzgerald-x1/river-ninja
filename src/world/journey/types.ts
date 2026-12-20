@@ -56,7 +56,7 @@ export interface LegStructures {
   routes: (Omit<ParkourRoute, 'id' | 'leg' | 'moves'> & { moves: (ParkourStep & { solidKey?: string })[] })[];
   /** Ground items to remove before adding: tree trunks + tree decor, undergrowth decor, grass / thicket zones. */
   /** `rocks`: the terrain's round scenery boulders (`rock` cylinders) whose centre lies in the box go too — fight grounds */
-  clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean; rocks?: boolean }[];
+  clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean; rocks?: boolean; /** also the terrain's 'outcrop' pieces (never a runnable face or rock work) */ outcrops?: boolean }[];
   checks: JourneyChecks;
   /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
   applied?: { solids: [number, number]; groups: Record<string, number> };

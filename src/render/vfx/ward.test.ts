@@ -6,7 +6,7 @@ import { v3, type Box3 } from '../../core/math';
 import { InkVfx } from './index';
 import { buildAscent } from '../../world/ascent/build';
 import { buildJourney } from '../../world/ascent/journey';
-import { WARD_FALL, Wards, fortWards, wardPanels, wardSheet } from './ward';
+import { WARD_FALL, Wards, footColumns, fortWards, wardPanels, wardSheet } from './ward';
 
 const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Box3 => ({ min: v3(x0, y0, z0), max: v3(x1, y1, z1) });
 /** Four perimeter boxes round a courtyard, like the arena wards. */
@@ -55,6 +55,49 @@ describe('boss wards', () => {
     }
     const s = wardSheet(box(0, 1, 0, 0.6, 9, 14));
     expect(s.length).toBeCloseTo(14); expect(s.a.x).toBeCloseTo(0.3); expect(s.y1).toBe(9);
+  });
+
+  it('anchors the fire ward\'s foot to the visible ground (its boxes may be buried), sampled once per 4 m column', () => {
+    // The Empress's ward boxes buried 3 m: their foot at y 0, the visible ground a slope from y 3 (x −10) to y 4 (x 10).
+    const ground = vi.fn((x: number) => 3 + (x + 10) / 20);
+    const wards = new Wards(new T.Scene());
+    wards.setLevel(forts, enemies, [], ground);
+    const w = wards.ward(2)!, g = w.mesh.geometry, p = g.getAttribute('position'), foot = g.getAttribute('aG');
+    // A smooth slope: columns of up to 4 m (no more than 6 per 20 m side), four corners each.
+    const boxes = fortWards(forts[0]);
+    expect(p.count % 4).toBe(0); expect(p.count).toBeLessThanOrEqual(boxes.length * 6 * 4);
+    for (let i = 0; i < p.count; i++) {
+      // The visible surface's height above the sheet's foot, at that corner: the ground there minus the box's foot.
+      expect(foot.getX(i)).toBeCloseTo(3 + (p.getX(i) + 10) / 20, 5);
+    }
+    const calls = ground.mock.calls.length;
+    wards.update(1, v3(0, 0, 0), null); wards.update(2, v3(0, 0, 0), null);
+    expect(ground.mock.calls.length).toBe(calls); // sampled at setup, never per frame
+    // Without a sampler: one column per box, its foot at the box's.
+    const plain = new Wards(new T.Scene()); plain.setLevel(forts, enemies);
+    const pf = plain.ward(2)!.mesh.geometry.getAttribute('aG');
+    for (let i = 0; i < pf.count; i++) expect(pf.getX(i)).toBe(0);
+  });
+
+  it('follows the visible ground through a 3.6 m terrain break and a bump: the foot never floats or sinks past 0.12 m', () => {
+    // A 20 m sheet buried at y 0: the ground at 0.6 m, a cliff up to 4.2 m at 7.3 m along it, a 0.5 m bump at 14 m.
+    const truth = (k: number) => { const x = 20 * k; return (x < 7.3 ? 0.6 : 4.2) + 0.5 * Math.exp(-(((x - 14) / 1.2) ** 2)); };
+    const sheet = { a: { x: 0, z: 0 }, b: { x: 20, z: 0 }, y0: 0, length: 20 };
+    const ground = vi.fn((x: number) => truth(x / 20));
+    const cols = footColumns(sheet, 10, ground);
+    const foot = (k: number) => {
+      for (const [k0, g0, k1, g1] of cols) if (k >= k0 && k <= k1) return k1 > k0 ? g0 + (g1 - g0) * (k - k0) / (k1 - k0) : g0;
+      return NaN;
+    };
+    for (let i = 0; i <= 400; i++) {
+      const k = i / 400;
+      if (Math.abs(20 * k - 7.3) < 0.03) continue; // the break itself, placed within 2 cm
+      expect(Math.abs(foot(k) - truth(k)), `at ${(20 * k).toFixed(2)} m`).toBeLessThanOrEqual(0.12);
+    }
+    // Columns tile it end to end (no gap, no overlap), and stay few on the flat.
+    expect(cols[0][0]).toBe(0); expect(cols[cols.length - 1][2]).toBe(1);
+    for (let c = 1; c < cols.length; c++) expect(cols[c][0]).toBeCloseTo(cols[c - 1][2], 12);
+    expect(cols.length).toBeLessThanOrEqual(16);
   });
 
   it('joins butt corners at both ends without overlapping straight runs or bridging openings', () => {
