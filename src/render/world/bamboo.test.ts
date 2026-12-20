@@ -4,6 +4,7 @@ import type {CharacterView} from '../../core/contract';
 import {box3} from '../../core/math';
 import {makeTestLevel} from '../../core/testLevel';
 import {buildJourney} from '../../world';
+import {Sight} from '../ink/sight';
 import {Grove} from './grove';
 import {CaneSpring} from './bamboo';
 import {Stem, StemBatches} from './stems';
@@ -246,6 +247,42 @@ it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on se
   expect(checked.size).toBe(2*grove.stems.filter(s=>s.frost).length);
   expect(excess).toBeLessThanOrEqual(0);
   for(const m of grove.meshes) {m.dispose();m.geometry.dispose();(m.material as T.Material).dispose();}
+});
+
+it('keeps warm cane geometry and packed instances byte-identical to pre-#356 in a mixed stand', async () => {
+  const level=makeTestLevel();
+  level.solids=[]; level.zones=[]; level.paths=[];
+  level.backdrop.snow={line:47,full:61};
+  level.decor=[.443,1,1].map((scale,i)=>({id:i,kind:'bamboo',pos:{x:i+1,y:6,z:1},yaw:.51,scale,seed:i,tag:'cane',leg:i===2?4:1}));
+  const sight=new Sight(), grove=new Grove(level,undefined,undefined,undefined,undefined,sight);
+  const batches=new StemBatches(grove.stems,new T.MeshBasicMaterial(),new T.Vector3(1,1,0),sight);
+  // Captured on 20661ab4 with the same fixture. Include every dry vertex
+  // stream, indices and first two placements; absent far tint meant zero.
+  const shaft='8729606e2f501e8cdaaf4b430a7c7cdaa955c53acb7dcda3e11b4abf322b71c5';
+  const crowns=['e27dcbaf8aeae1da63c4a74983019b3194ec9e72ee8daebb8bb9c6a4c68b7fe6',
+    '505a907c7bac9b8dd6cafe2a5ddd1b6ca4b69837f4b30e1299948c23e925b360'];
+  for(const [i,z] of [2,52].entries()) {
+    const eye=new T.Vector3(0,7,z);
+    grove.update(eye); batches.update(eye);
+    for(const mesh of [grove.meshes[i],batches.meshes[i]]) {
+      expect(mesh.count).toBe(3);
+      const a=mesh.geometry.attributes, bytes:number[]=[];
+      for(const attr of [a.position,a.color,a.uv,a.normal,a.fanWash,mesh.geometry.index]) {
+        if(attr) bytes.push(...new Uint8Array(attr.array.buffer,attr.array.byteOffset,attr.array.byteLength));
+      }
+      for(const attr of [mesh.instanceMatrix,mesh.instanceColor!]) {
+        const data=attr.array.subarray(0,2*attr.itemSize);
+        bytes.push(...new Uint8Array(data.buffer,data.byteOffset,data.byteLength));
+      }
+      const hash=await crypto.subtle.digest('SHA-256',new Uint8Array(bytes));
+      const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+      expect(hex,mesh.name).toBe(mesh===grove.meshes[i]?crowns[i]:shaft);
+    }
+  }
+  sight.dispose();
+  for(const mesh of [...batches.meshes,...grove.meshes]) {
+    mesh.dispose(); mesh.geometry.dispose(); (mesh.material as T.Material).dispose(); mesh.customDepthMaterial?.dispose();
+  }
 });
 
 it('loads only leg-four bamboo without splitting the distance batches', () => {
