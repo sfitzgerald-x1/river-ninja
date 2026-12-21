@@ -493,6 +493,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  and the fort that nominated it on that step (a post bidding in its fort's live volley, its gap open), else null. */
   private fortBid: number | null = null;
   private fortBidAt = -Infinity;
+  private fortGapAt = Infinity;
   /** PRESSURE (tests / bench): draws it was refused for a full budget. */
   readonly pressureStats = { waited: 0 };
   private book: ShotBook | null = null;
@@ -1868,7 +1869,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
             // archers' queue counts the fort's nominee — one per fort — so the fort competes for a turn, never bypassing k
             this.elig.admitAt = ctx.time;
             this.fortBidAt = ctx.time;
-            this.fortBid = !v.drawing && ctx.time - v.lastAt >= ARCHER_AI.fortVolleyGap - 1e-9 ? this.fortId! : null;
+            this.fortBid = this.fortId!;
+            this.fortGapAt = v.drawing ? Infinity : v.lastAt + ARCHER_AI.fortVolleyGap;
             v.bids.push({ a: this, P: { ...P }, bow: { ...bow } });
             this.role = 'hold';
             this.wantYaw = facing;
@@ -1979,6 +1981,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       admitAt: live ? this.elig.admitAt : -Infinity,
       fortBidAt: live ? this.fortBidAt : -Infinity,
       fortBid: this.fortBid,
+      fortGapAt: this.fortGapAt,
     };
   }
 
@@ -1991,7 +1994,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.elig.admitAt = ctx.time;
     // PRESSURE (1): the budget — at most PRESSURE.k archers of any group at one target; the longest-waiting takes the next
     const tgt = ctx.player ? ctx.player.id : null;
-    if (tgt !== null && !maySlot(ctx.physics, ctx.actors, this, tgt, ctx.time, ctx.dt, this.fortVolleyLive(ctx))) {
+    // (the turn it would hold: its draw, release and its longest cooldown — an engaged fort whose gap opens inside it competes)
+    const turnLen = ARCHER.drawTelegraph + ARCHER.release + ARCHER.cooldownMax * this.variance.cooldown;
+    if (tgt !== null && !maySlot(ctx.physics, ctx.actors, this, tgt, ctx.time, ctx.dt, this.fortVolleyLive(ctx), turnLen)) {
       this.pressureStats.waited++;
       return false;
     }

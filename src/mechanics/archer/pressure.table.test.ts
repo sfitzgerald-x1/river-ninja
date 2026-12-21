@@ -25,6 +25,7 @@ class Fake implements Partial<Actor> {
   coolingAt: number | null = null;
   fortBidAt = -Infinity;
   fortBid: number | null = null;
+  fortGapAt = -Infinity;
   readonly elig: Eligibility = { eligibleAt: -Infinity, eligibleSince: -Infinity, waitFor: null, admitAt: -Infinity };
   constructor(readonly id: number) {}
   alive() {
@@ -32,7 +33,7 @@ class Fake implements Partial<Actor> {
   }
   pressureFacts(): PressureFacts {
     const live = this.alive_;
-    return { shootingAt: live ? this.shootingAt : null, coolingAt: live ? this.coolingAt : null, eligibleAt: live ? this.elig.eligibleAt : -Infinity, eligibleSince: this.elig.eligibleSince, waitsFor: this.elig.waitFor, admitAt: live ? this.elig.eligibleAt : -Infinity, fortBidAt: this.fortBidAt, fortBid: this.fortBid };
+    return { shootingAt: live ? this.shootingAt : null, coolingAt: live ? this.coolingAt : null, eligibleAt: live ? this.elig.eligibleAt : -Infinity, eligibleSince: this.elig.eligibleSince, waitsFor: this.elig.waitFor, admitAt: live ? this.elig.eligibleAt : -Infinity, fortBidAt: this.fortBidAt, fortBid: this.fortBid, fortGapAt: this.fortGapAt };
   }
 }
 class Arrow {

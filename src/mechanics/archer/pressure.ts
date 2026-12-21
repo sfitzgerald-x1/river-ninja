@@ -59,10 +59,12 @@ export interface PressureFacts {
   waitsFor: number | null;
   /** sim time of the last step its own draw checks admitted a draw (only an archer that could draw blocks an award) */
   admitAt: number;
-  /** a fort post: the sim time of its last bid in its fort's LIVE volley, and the fort that nominated it then (the fort's
-   *  gap open, none of its draws under way), else null */
+  /** a fort post: the sim time of its last bid in its fort's LIVE volley and the fort it bid for (else null), and when that
+   *  fort's gap opens (its last release + the fort's gap; +∞ while one of its draws is under way). The fort is a bidder in
+   *  the shared award from the step its gap is open — not from the step after (Sol #446, third read). */
   fortBidAt: number;
   fortBid: number | null;
+  fortGapAt: number;
 }
 export interface PressureArcher extends Actor {
   pressureFacts(): PressureFacts;
@@ -139,34 +141,46 @@ export function slotHolders(world: PhysicsWorld, target: number): number[] {
  * fort's order) is judged by the same rule against everyone but its own fort's posts. While no more than k archers want a
  * target, nobody is ever refused.
  */
-export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher, target: number, now: number, dt: number, fortPost = false): boolean {
+export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher, target: number, now: number, dt: number, fortPost = false, turnLen = 0): boolean {
   if (!PRESSURE_SWITCH.budget) return true;
   const used = turns(world, actors, target, me).size;
   // ONE AWARD DECISION for field archers and fort nominees alike (Sol #446 re-read (1)): the older eligible bidders who can
-  // draw — field waiters and the other forts' nominees — come first, whatever the update order; a fort's nominee (its
-  // post, awarded by its fort's own order after the actor loop) skips only its own fort's posts
+  // draw come first, whatever the update order. A FORT bids as ONE bidder whose age is its LONGEST-WAITING bidding post's
+  // (Sol #446, third read: its fort-wait age carried into the shared award — a post's wait is bounded by its fort's own
+  // rotation, never stretched by field archers younger than the fort's queue); a fort's nominee skips its own fort's posts.
+  const waiters: { id: number; since: number; fort: number | null }[] = [];
+  const fortAge = new Map<number, { since: number; id: number }>();
+  for (const a of actors) {
+    if (!isPressureArcher(a) || !a.alive()) continue;
+    const f = a.pressureFacts();
+    // a waiter: eligible on this step (or the last, when it updates later in this step), for this target — and not already
+    // holding a turn (one that took a turn earlier this step is a holder now, counted in `used`)
+    if (f.waitsFor !== target || now - f.eligibleAt > dt + 1e-6 || f.shootingAt !== null || f.coolingAt !== null) continue;
+    // ... and one that CAN DRAW: its own draw checks admitted a draw within PRESSURE.admitHold (Sol #446 (1))
+    if (now - f.admitAt > PRESSURE.admitHold + 1e-6) continue;
+    const id = (a as { id: number }).id;
+    if (now - f.fortBidAt <= PRESSURE.admitHold + 1e-6 && f.fortBid !== null) {
+      // a post bidding in its fort's live volley: it counts only through its FORT — while the fort's gap is open, or when
+      // the turn `me` would take (its draw, release and longest cooldown: `turnLen`) would still be held as that gap opens
+      // (Sol #446, third read: a field turn taken just before the gap opens stretched every post's rotation)
+      if (now + turnLen < f.fortGapAt - 1e-9) continue; // (its fort's gap shut until after my turn: it waits on its fort)
+      const cur = fortAge.get(f.fortBid);
+      if (!cur || f.eligibleSince < cur.since - 1e-9 || (Math.abs(f.eligibleSince - cur.since) <= 1e-9 && id < cur.id)) fortAge.set(f.fortBid, { since: f.eligibleSince, id });
+      continue;
+    }
+    if (a !== me) waiters.push({ id, since: f.eligibleSince, fort: null });
+  }
   const mine = me.pressureFacts();
   const myFort = fortPost ? mine.fortBid : null;
-  let ahead = 0;
-  const nominees = new Set<number>();
-  for (const a of actors) {
-    if (a === me || !isPressureArcher(a) || !a.alive()) continue;
-    const f = a.pressureFacts();
-    // a waiter: eligible on this step (or the last, when it updates later in this step than `me`), for this target — and
-    // not already holding a turn (one that took a turn earlier this step is a holder now, counted in `used`)
-    if (f.waitsFor !== target || now - f.eligibleAt > dt + 1e-6 || f.shootingAt !== null || f.coolingAt !== null) continue;
-    // ... and one that CAN DRAW: its own draw checks admitted a draw within PRESSURE.admitHold — an archer its squad's books
-    // keep refusing keeps its age but blocks no award (Sol #446 (1): a waiter that could never draw shut a clear archer
-    // out for 576 updates); a moment's refusal (its own squad's 0.8 s spacing) keeps its precedence
-    if (now - f.admitAt > PRESSURE.admitHold + 1e-6) continue;
-    // a fort post counts only as its FORT's NOMINEE (its volley live, the fort's gap open): one per fort (Sol #446 (2));
-    // a post of a fort whose volley is not live is an ordinary waiter
-    if (now - f.fortBidAt <= dt + 1e-6) {
-      if (f.fortBid === null || nominees.has(f.fortBid)) continue; // (its fort's gap shut: it waits on its fort, not here)
-      if (myFort !== null && f.fortBid === myFort) continue; // (my own fort's posts: the fort orders them)
-      nominees.add(f.fortBid);
-    }
-    if (f.eligibleSince < mine.eligibleSince - 1e-9 || (Math.abs(f.eligibleSince - mine.eligibleSince) <= 1e-9 && a.id < me.id)) ahead++;
+  const myId = (me as { id: number }).id;
+  let my = { since: mine.eligibleSince, id: myId };
+  if (myFort !== null) {
+    const fa = fortAge.get(myFort);
+    if (fa && fa.since < my.since - 1e-9) my = fa; // (its fort's age: the fort, not this post, is the bidder)
   }
+  const older = (o: { since: number; id: number }) => o.since < my.since - 1e-9 || (Math.abs(o.since - my.since) <= 1e-9 && o.id < my.id);
+  let ahead = 0;
+  for (const w of waiters) if (older(w)) ahead++;
+  for (const [fort, fa] of fortAge) if (fort !== myFort && older(fa)) ahead++;
   return used + ahead < PRESSURE.k;
 }
