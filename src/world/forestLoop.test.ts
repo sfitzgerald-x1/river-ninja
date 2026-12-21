@@ -53,7 +53,9 @@ describe('the forest loop', () => {
       const clear: Record<string, number> = {};
       for (const [k, R] of Object.entries(CLEARINGS)) {
         let m = 0;
-        for (let x = R.x0; x <= R.x1; x += 0.5) for (let z = R.z0; z <= R.z1; z += 0.5) m = Math.max(m, hf.slopeDeg(x, z));
+        // (C4's west edge is the walker's floor's west edge: since ce9d510a the west foot's face rises 0.7 m beyond it, the
+        // lead's 3575d74d — its slope is read from a metre inside that edge)
+        for (let x = R.x0 + (k === 'C4' ? 1 : 0); x <= R.x1; x += 0.5) for (let z = R.z0; z <= R.z1; z += 0.5) m = Math.max(m, hf.slopeDeg(x, z));
         clear[k] = m;
       }
       // THE BENCH's SHELF (the lead 0abd0f28): level (≤ 4.3°) at the bench's height, no step to the bench; its back (west) a
@@ -130,7 +132,9 @@ describe('the forest loop', () => {
       // (the north-east edge joins the road and the bench: no step over 0.3 m along it)
       let joinStep = 0;
       let jAt = '';
-      for (let x = SH.x0 + 1; x <= SH.x1; x += 0.5) { const st = Math.abs(hf.height(x, SH.z1 + 0.5) - SH.y); if (st > joinStep) [joinStep, jAt] = [st, `(${x}, ${SH.z1 + 0.5})`]; }
+      // (the join with the bench along the shelf's north edge: where the bench's clearing meets it, x from C4's west edge — the
+      // shelf's north-west corner beyond the bench is the west foot's face since ce9d510a, the lead's 3575d74d)
+      for (let x = Math.max(SH.x0 + 1, CLEARINGS.C4.x0); x <= SH.x1; x += 0.5) { const st = Math.abs(hf.height(x, SH.z1 + 0.5) - SH.y); if (st > joinStep) [joinStep, jAt] = [st, `(${x}, ${SH.z1 + 0.5})`]; }
       for (let z = SH.z1 - 4; z <= SH.z1; z += 0.5) { const st = Math.abs(hf.height(SH.x1 + 0.5, z) - SH.y); if (st > joinStep) [joinStep, jAt] = [st, `(${SH.x1 + 0.5}, ${z})`]; }
       console.log(`FOREST LOOP seed ${seed}: the shelf x ${SH.x0}…${SH.x1}, z ${SH.z0}…${SH.z1} at ${SH.y}: ≤ ${shelfSlope.toFixed(1)}°, off level ≤ ${shelfOff.toFixed(2)} m; its back face ≥ ${faceMin.toFixed(1)}° (least at ${fAt}); standable beyond its faces within 10 m: least slack ${slackAbove.toFixed(2)} m at ${sAt}; the step onto it from the road and the bench ≤ ${joinStep.toFixed(2)} m at ${jAt}`);
       expect(shelfSlope, 'the shelf level').toBeLessThanOrEqual(4.3);
