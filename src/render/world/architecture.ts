@@ -56,11 +56,9 @@ export abstract class Architecture {
   protected indices: number[] = [];
   // The terrain wash needs the continuous drip line, not the sampled
   // half-metre flake grid. Measure the same triangles before rasterization.
-  hallEaves?: { roof: T.Vector2; porch: T.Vector2 };
-  private measuring?: T.Vector2;
-  protected recordRoof(start:number) {
+  hallEaves?: { ends: T.Vector2; sides: T.Vector2; porch: T.Vector2 };
+  protected recordRoof(start:number,extent?:T.Vector2) {
     const {cover,points,indices,yaw}=this,end=indices.length;
-    const extent=this.measuring;
     if(extent) for(let i=start;i<end;i++) {
       const j=indices[i]*3;
       extent.x=Math.max(extent.x,Math.abs(points[j]-this.origin.x));
@@ -83,7 +81,7 @@ export abstract class Architecture {
     this.add(band,color,0,y,z,1,1,1); band.dispose();
   }
 
-  protected roof(y:number,w:number,d:number,h:number,trim:string,skirt=false) {
+  protected roof(y:number,w:number,d:number,h:number,trim:string,skirt=false,eaves?:Architecture['hallEaves']) {
     const start=this.indices.length;
     const lip=Math.min(.21,h*.125);
     const skin=hip(w,d,h,0,1);
@@ -102,7 +100,9 @@ export abstract class Architecture {
       // Butt the gold strip against the fascia's front. Keep the full
       // rectangular roof footprint without stacking their end faces.
       this.sweep(trim,y-lip*.38,z+.0825,span+.05,lip*.21,.025,h*.23);
-      this.recordRoof(fascia);
+      // Extend each fascia pair through the continuous rectangular hip,
+      // never through the uncovered notch between perpendicular strips.
+      this.recordRoof(fascia,face%2 ? eaves?.sides : eaves?.ends);
       for(let j=0;j<n;j+=2) {
         const u=(j+.5)*2/n-1, dy=h*.23*u**4;
         const tilt=Math.atan(h*1.84*u**3/span);
@@ -204,7 +204,7 @@ export abstract class Architecture {
 
   // Bell-shaped porch gable. Two mirrored cheeks descend into a slight
   // kick at each end; the copper chrysanthemum sits over the entry bay.
-  private porch(y:number,z:number,w:number,red:boolean) {
+  private porch(y:number,z:number,w:number,red:boolean,extent?:T.Vector2) {
     const h=w*.27;
     for(const sign of [-1,1]) {
       const lift=(u:number)=>h*(.8*Math.exp(-5*u*u)+.18*u**6);
@@ -216,7 +216,7 @@ export abstract class Architecture {
         // Measure the inclined tile, not the low beam across the front.
         const start=this.indices.length;
         this.box(slate,sign*x*w*.5,y+rise+.13,z-.42,width,.24,1.46,a);
-        this.recordRoof(start);
+        this.recordRoof(start,extent);
         this.box(gold,sign*x*w*.5,y+rise+.06,z+.335,width,.055,.07,a);
       }
     }
@@ -243,18 +243,15 @@ export abstract class Architecture {
     const storey=open?Math.min(9,w*.3):h;
     const rise=Math.min(d*.34,storey*.82), eave=Math.min(2.3,storey*.36);
     const measure=open && !small ? this.hallEaves : undefined;
-    this.measuring=measure?.roof;
-    this.roof(h,w+eave*2,d+eave*2,rise,trim);
-    this.measuring=measure?.porch;
+    this.roof(h,w+eave*2,d+eave*2,rise,trim,false,measure);
     if(w>10 && !blue) {
       const yaw=this.yaw;
       for(const face of [0,Math.PI]) {
         this.yaw=yaw+face;
-        this.porch(h-.36,d*.5+eave,Math.min(w*.45,8.8),red);
+        this.porch(h-.36,d*.5+eave,Math.min(w*.45,8.8),red,measure?.porch);
       }
       this.yaw=yaw;
     }
-    this.measuring=undefined;
     if(small) return;
     const upper=h+rise*.29, width=w*.67, depth=d*.62;
     this.facade(upper,width,storey*.68,depth,red,blue);

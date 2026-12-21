@@ -31,29 +31,48 @@ it('keeps the lacquer floor within the level’s exact ceiling projection', () =
   terrain.dispose(); forms.dispose();
 });
 
-it.each(['Journey', 'Ascent'])('matches the dry strip to both porch edges on %s', layout => {
+// The half-metre flake grid cannot resolve centimetre-wide fascia gaps.
+// Cast against the actual roof triangles instead, before they are batched.
+class HallProbe extends Waymarks {
+  private readonly triangles: T.Triangle[] = [];
+  protected override recordRoof(start: number, extent?: T.Vector2) {
+    super.recordRoof(start, extent);
+    const vertex = (i: number) => new T.Vector3().fromArray(this.points, this.indices[i] * 3);
+    for (let i = start; i < this.indices.length; i += 3) {
+      this.triangles.push(new T.Triangle(vertex(i), vertex(i + 1), vertex(i + 2)));
+    }
+  }
+  underRoof(p: T.Vector2, floor: number) {
+    const ray = new T.Ray(new T.Vector3(p.x, floor, p.y), new T.Vector3(0, 1, 0));
+    const hit = new T.Vector3();
+    return this.triangles.some(({a, b, c}) => ray.intersectTriangle(a, b, c, false, hit) !== null);
+  }
+}
+
+it.each(['Journey', 'Ascent'])('matches both porches and the open fascia corners on %s', layout => {
   const level = layout === 'Journey' ? buildJourney(1) : buildAscent(1);
   const slab = level.solids.find(s => s.tag === 'temple-hall')!;
   const terrain = new T.ShaderMaterial(), props = new T.ShaderMaterial();
-  const cover: T.Box3[] = [], forms = new Waymarks(true, cover);
+  const forms = new HallProbe(true);
   forms.hallEaves = courtFloor(level, terrain, props);
   forms.solid(slab);
   const { min, max } = slab.box, x = (min.x + max.x) / 2;
   for (const side of [-1, 1]) {
     const edge = side < 0 ? min.z : max.z;
-    // Probe the flake mask independently of the uniforms. At the entrance
-    // the first 2.45 m sample is z=832.55 (Journey) or 242.55 (Ascent).
+    // The front corner is z=832.615 (Journey) or 242.615 (Ascent).
+    // Move 7 cm along either axis to land just inside one fascia.
     for (const [dx, out, finish] of [
       [.1, -.01, 'wood'], [.1, .01, 'dry'], [.1, 2.45, 'dry'],
       [.1, 2.60, 'dry'], [.1, 2.62, 'snow'], [6, 2.45, 'snow'], [6, 2.29, 'dry'],
+      [21.385, 2.385, 'snow'], [21.315, 2.385, 'dry'], [21.385, 2.315, 'dry'],
     ] as const) {
       const p = new T.Vector2(x + dx, edge + side * out);
-      const covered = cover.some(b => p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.z && p.y <= b.max.z);
+      const covered = forms.underRoof(p, min.y - 1);
       expect(covered).toBe(finish !== 'snow');
       for (const { uniforms: u } of [terrain, props]) {
         const q = new T.Vector2(Math.abs(p.x - u.hallCeiling.value.x), Math.abs(p.y - u.hallCeiling.value.z));
         const inside = (extent: T.Vector2) => q.x <= extent.x && q.y <= extent.y;
-        expect(inside(u.hallRoof.value) || inside(u.hallPorch.value)).toBe(covered);
+        expect([u.hallEnds.value, u.hallSides.value, u.hallPorch.value].some(inside)).toBe(covered);
         expect(inside(u.hallHalf.value)).toBe(finish === 'wood');
       }
     }
