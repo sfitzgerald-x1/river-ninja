@@ -9,7 +9,8 @@ import { throwShuriken } from '../shared/enemy';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { StubPlayer, type TrainingDummy } from '../shared/testing/stubs';
-import { COMBAT } from '../shared/tuning';
+import { ARCHER, COMBAT } from '../shared/tuning';
+import { CUE_SCAN_RANGE } from './playerCombat';
 import { AT, dummy, makeArena, useDepth } from './testing';
 
 const stub = (o: PlayerOptions) => new StubPlayer(o);
@@ -166,5 +167,24 @@ describe('control cues (combat.hud().affordances)', () => {
     w.step();
     expect(w.p.alive()).toBe(false);
     expect(cues(w)).toEqual([]);
+  });
+
+  it('the cue scan\'s range covers the longest reach (an archer\'s draw): a hostile winding up just inside it still gives its dodge cue; just beyond, none', () => {
+    // (the scan skips a hostile beyond CUE_SCAN_RANGE before building its view: the longest reach of anything it judges
+    //  is the archer's shot, ARCHER.maxRange + 2 = 32 m, past the 30 m lock range and the 25 m throw radius)
+    expect(CUE_SCAN_RANGE).toBe(Math.max(COMBAT.lockRange, 25, ARCHER.maxRange + 2));
+    for (const [d, on] of [
+      [CUE_SCAN_RANGE - 0.2, true],
+      [CUE_SCAN_RANGE + 0.5, false],
+    ] as const) {
+      const w = makeArena(stub, AT(-20, 0), 0, [dummy(50, AT(-20, d), { awareness: 'alert' })]);
+      const v0 = w.ds[0].view.bind(w.ds[0]);
+      w.ds[0].view = () => ({ ...v0(), telegraph: 'shoot' });
+      w.settle();
+      const c0 = chestOf(w.p);
+      const c1 = chestOf(w.ds[0]);
+      const d3 = Math.hypot(c1.x - c0.x, c1.y - c0.y, c1.z - c0.z);
+      expect(cues(w).includes('dodge'), `${d3.toFixed(2)} m`).toBe(on);
+    }
   });
 });
