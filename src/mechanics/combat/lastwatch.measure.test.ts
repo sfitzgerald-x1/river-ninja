@@ -119,6 +119,8 @@ export interface RunOut {
   heals: number;
   fair: Fair;
   reachedDoor?: boolean;
+  /** s he spent outside the court after entering it (the where guard) */
+  outsideS?: number;
   sprung: boolean;
   /** wall: s from the spring to his first stand on the top (−1: never); s he stood on it; cuts landed while on it. */
   toTop?: number;
@@ -176,6 +178,8 @@ interface RunOpts {
   door?: (p: Vec3) => boolean;
   /** print a per-run trace of each member's first arrival, its tell, his view and what he was doing (LWF lines) */
   trace?: string;
+  /** THE WHERE GUARD: the court he fights in (null: none, the journey road). */
+  court?: Court | null;
   /** standOnBlock: the tops he may stand on (x, top y, z). Default: the K8 fixture's DRESSING. */
   blocks?: Vec3[];
   /** wall: after the spring he walks to `at` (on the floor, facing the wall along `yaw`), climbs onto the wall's top
@@ -213,6 +217,8 @@ export function runOne(o: RunOpts): RunOut {
   let endAt = -1;
   let reachedDoor = false;
   let block: Vec3 | null = null;
+  const where = new WhereGuard(o.court ?? null, o.wall ? o.wall.at : null, o.policy === 'wall' && o.wall && !o.wall.stand ? 3 : 0.6);
+  let whereBlock = Infinity;
   let maxY = -Infinity;
   const samples: { t: number; yaw: number; pos: Vec3; mode: string; anim: string; atk: boolean; dodge: boolean; hp: number; mem: string }[] = [];
   let topAt = -1;
@@ -309,9 +315,16 @@ export function runOne(o: RunOpts): RunOut {
       }
     }
     if (o.wall && player.pos.y > o.wall.top - 0.15) onTopAt.push(sim.time);
+    where.step(player.pos);
+    if (block) whereBlock = Math.min(whereBlock, Math.hypot(player.pos.x - block.x, player.pos.z - block.z));
     maxY = Math.max(maxY, player.pos.y);
   }
   if (endAt < 0) endAt = sim.time;
+  // ---- THE WHERE GUARD: a scripted place he never reached fails the row
+  if (o.policy === 'wall' && o.wall?.stand) where.assertAt(`stander (seed ${o.seed})`, player.pos, 0.6, player.alive() ? 'end' : 'reached');
+  if (o.policy === 'wall' && o.wall && !o.wall.stand && springAt >= 0) where.assertAt(`climber (seed ${o.seed})`, player.pos, 1.2, 'reached');
+  if (o.policy === 'standOnBlock' && block && !(whereBlock <= 1.0)) throw new Error(`WHERE GUARD: stander on a piece (seed ${o.seed}): he came at best ${whereBlock.toFixed(2)} m from it`);
+  if (o.policy === 'wall' || o.policy === 'standOnBlock') where.assertInside(`seed ${o.seed}`);
   // ---- the measurements, from the event log
   const tells = log.filter((e) => e.type === 'enemyTelegraph' && ids.has(e.p.enemyId as number));
   const hits = log.filter((e) => e.type === 'hit' && e.p.targetId === player.id && ids.has(e.p.attackerId as number) && (e.p.damage as number) > 0);
@@ -405,6 +418,7 @@ export function runOne(o: RunOpts): RunOut {
     heals,
     fair,
     reachedDoor,
+    outsideS: where.outsideS,
     sprung: springAt >= 0,
     toTop: topAt >= 0 && springAt >= 0 ? topAt - springAt : -1,
     onTopSecs: onTopTicks * FIXED_DT,
@@ -424,6 +438,36 @@ export function runOne(o: RunOpts): RunOut {
     maxY,
     arrivalsOutside: appears.filter((e) => { const q = e.p.to as Vec3; return Math.abs(q.x) > 22 || q.z < 0 || q.z > 29; }).length,
   };
+}
+
+// ------------------------------------------------------------------------------------------------ THE WHERE GUARD
+// (the Mechanics Lead, after three harness artifacts: a stander outside the walls, a walker stuck on a screen, a "wall run
+//  on a trunk" that was the hall's face) — every row checks where the test player ended and what he touched: a scripted
+//  place he never reached THROWS (the row fails); a fighter who leaves the court is counted on the row.
+export interface Court { x0: number; x1: number; z0: number; z1: number }
+export const K8_COURT: Court = { x0: 0, x1: 44, z0: 0, z1: 29 };
+export const FC_COURT: Court = { x0: -22, x1: 22, z0: 0, z1: 29 };
+export const inCourt = (c: Court, p: { x: number; z: number }, margin = 0.6) => p.x >= c.x0 - margin && p.x <= c.x1 + margin && p.z >= c.z0 - margin && p.z <= c.z1 + margin;
+export class WhereGuard {
+  private entered = false;
+  outsideS = 0;
+  nearestToSpot = Infinity;
+  constructor(readonly court: Court | null, readonly spot: Vec3 | null = null, readonly margin = 0.6) {}
+  step(p: Vec3): void {
+    if (this.spot) this.nearestToSpot = Math.min(this.nearestToSpot, Math.hypot(p.x - this.spot.x, p.z - this.spot.z));
+    if (!this.court) return;
+    const ins = inCourt(this.court, p, this.margin);
+    if (ins) this.entered = true;
+    else if (this.entered) this.outsideS += FIXED_DT;
+  }
+  /** A scripted spot: he must END within `tol` of it (a stander) or have REACHED within `tol` of it (a climber). */
+  assertAt(what: string, end: Vec3, tol: number, mode: 'end' | 'reached'): void {
+    const d = mode === 'end' ? Math.hypot(end.x - this.spot!.x, end.z - this.spot!.z) : this.nearestToSpot;
+    if (!(d <= tol)) throw new Error(`WHERE GUARD: ${what}: he ${mode === 'end' ? 'ended' : 'came at best'} ${d.toFixed(2)} m from (${this.spot!.x.toFixed(2)}, ${this.spot!.z.toFixed(2)}) — the row would report a place he never stood on`);
+  }
+  assertInside(what: string, maxS = 1.0): void {
+    if (this.outsideS > maxS + 1e-9) throw new Error(`WHERE GUARD: ${what}: he spent ${this.outsideS.toFixed(1)} s outside the court`);
+  }
 }
 
 // ------------------------------------------------------------------------------------------------ rows
@@ -448,7 +492,8 @@ export function rowLine(name: string, rs: RunOut[]): string {
     `LW | ${name.padEnd(44)} | deaths ${deaths}/${rs.length} wins ${wins} timeouts ${tos} | pips lost median ${f1(med(lost))} worst ${Math.max(...lost)} | s median ${f1(med(secs))} | kills median ${f1(med(rs.map((r) => r.kills)))} | ` +
     `tells ${rs.reduce((a, r) => a + r.tells, 0)} cuts landed ${rs.reduce((a, r) => a + r.cuts, 0)} | gap between members' tells median ${f2(med(gaps))} min ${f2(Math.min(...gaps))} | cut → its next vanish median ${f2(med(feet))} | ` +
     `arrivals ${rs.reduce((a, r) => a + r.arrivals, 0)} (on dressing ${rs.reduce((a, r) => a + r.arrivalsOnDressing, 0)}) let-go ${rs.reduce((a, r) => a + r.letGo, 0)} phase-outs ${rs.reduce((a, r) => a + r.phaseOuts, 0)} heals ${rs.reduce((a, r) => a + r.heals, 0)} | ` +
-    `FAIR untold ${fr.u} (min tell→hit ${f2(fr.mt)} s) first cut < 1.4 s ${fr.e} (min ${f2(Math.min(...first))} s) two within 0.25 s ${fr.d} overlapping tells ${fr.o}`
+    `FAIR untold ${fr.u} (min tell→hit ${f2(fr.mt)} s) first cut < 1.4 s ${fr.e} (min ${f2(Math.min(...first))} s) two within 0.25 s ${fr.d} overlapping tells ${fr.o}` +
+    (rs.some((r) => r.outsideS !== undefined) ? ` | WHERE: left the court > 1 s in ${rs.filter((r) => (r.outsideS ?? 0) > 1).length}/${rs.length}` : '')
   );
 }
 
@@ -464,6 +509,7 @@ function courtRun(n: number, maxHp: number, hp: number, seed: number, policy: Po
     level, start: START, route, maxHp, hp, seed, policy,
     group: (sim) => sim.actors.filter((a) => (a as B).groupId === 77),
     door: policy === 'sprintStraight' || policy === 'sprintCentre' ? atDoor : undefined,
+    court: K8_COURT,
     maxTime: policy === 'standOnBlock' ? 40 : 150,
   });
 }
@@ -570,6 +616,7 @@ export function fcRun(n: number, maxHp: number, hp: number, seed: number, policy
     level, start: R.start, route: sprint ? [...R.route, FC_DOOR] : R.route, maxHp, hp, seed, policy,
     group: (sim) => sim.actors.filter((a) => (a as B).groupId === 77),
     door: sprint ? fcAtDoor : undefined,
+    court: FC_COURT,
     blocks: FC_PIECES.filter((q) => q[4] <= 1.0).map(([a, b, c, d, h]) => ({ x: (a + c) / 2, y: h, z: (b + d) / 2 })),
     wall,
     trace: ENV.LW_TRACEF ? `${entry} ${pieces ? 'pieces' : 'bare'} N${n}` : undefined,
@@ -704,6 +751,8 @@ export interface PatioOut {
   whitesSprung: boolean;
   /** stand: how far from the spot he ended (m) */
   standErr: number;
+  /** s outside the court after entering (the where guard) */
+  outsideS: number;
 }
 export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' }): PatioOut {
   const policy = o.policy ?? 'fighter';
@@ -759,6 +808,7 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
     const lastSearch = new Map<number, unknown>();
     let firstCutAt = 0;
     let inside = false;
+    const pWhere = new WhereGuard(FC_COURT, o.at ?? null);
     for (let n = 0; n < maxSteps; n++) {
       const events = log.slice(seen);
       seen = log.length;
@@ -858,8 +908,12 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
           }
         }
       if (!firstCutAt && log.some((e) => e.type === 'hit' && e.p.targetId === player.id && (e.p.damage as number) > 0)) firstCutAt = sim.time;
+      pWhere.step(player.pos);
     }
     if (endAt < 0) endAt = sim.time;
+    // THE WHERE GUARD: a stander must end on his spot (alive) or have stood within 0.6 m of it (dead); a stander stays in the court
+    if (policy === 'stand') pWhere.assertAt(`patio stander (seed ${o.seed})`, player.pos, 0.6, player.alive() ? 'end' : 'reached');
+    if (policy === 'stand') pWhere.assertInside(`patio stander (seed ${o.seed})`);
     if (o.trace === 'timeout' && !died && !all.every(isDead)) {
       const lastDmg = log.filter((e) => e.type === 'hit' && (e.p.damage as number) > 0).at(-1);
       const from = lastDmg ? lastDmg.time : 0;
@@ -912,6 +966,7 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       firstLander,
       redsAlerted: firstAlert >= 0,
       standErr: o.at ? Math.hypot(player.pos.x - o.at.x, player.pos.z - o.at.z) : 0,
+      outsideS: pWhere.outsideS,
       whitesSprung: springAt >= 0,
     };
   } finally {
@@ -965,7 +1020,7 @@ export function trunkChase(seed: number, at: [number, number]): { tells: number;
   return { tells: tells.length, maxGap, hits: log.filter((e) => e.type === 'hit' && e.p.attackerId === 960 && e.p.targetId === player.id && (e.p.damage as number) > 0).length, stallS, lostSight: lost };
 }
 /** (4) the real Player at a trunk: stand on it, grab it, spring off it (the pier's six ways, from the floor). */
-export function trunkTry(how: 'jump' | 'doubleJump' | 'runUp' | 'runUpDouble' | 'runUpKick' | 'phase', k: number, at: [number, number]): { got: boolean; maxY: number; hung: boolean; wallRan: boolean; kicked: boolean } {
+export function trunkTry(how: 'jump' | 'doubleJump' | 'runUp' | 'runUpDouble' | 'runUpKick' | 'phase', k: number, at: [number, number]): { got: boolean; maxY: number; hung: boolean; wallRan: boolean; kicked: boolean; wallElsewhere: boolean } {
   const level = forecourtLevel(true);
   const r = new Rng(7001 + k * 31 + how.length * 101);
   const off = r.range(-0.2, 0.2);
@@ -978,6 +1033,8 @@ export function trunkTry(how: 'jump' | 'doubleJump' | 'runUp' | 'runUpDouble' | 
   const jf = 2 + Math.floor(r.next() * 8);
   const j2 = jf + 8 + Math.floor(r.next() * 25);
   let got = false, hung = false, wallRan = false, kicked = false, maxY = 0, prev = '';
+  let wallElsewhere = false;
+  let maxYNear = 0;
   const modes = new Set<string>();
   for (let f = 0; f < 240; f++) {
     const m = player.motor?.mode as string;
@@ -993,15 +1050,20 @@ export function trunkTry(how: 'jump' | 'doubleJump' | 'runUp' | 'runUpDouble' | 
     sim.step(alongYaw(player, yaw, null, down as never[], pressed as never[]), FIXED_DT);
     const m2 = player.motor?.mode as string;
     if (m2 === 'ledgeHang' || m2 === 'climb') hung = true;
-    if (m2 === 'wallRun') wallRan = true;
+    // (the where guard: only within ~1 m of the stem counts — a sprint past it reaches the hall's face 15 m behind)
+    const nearStem = Math.hypot(player.pos.x - at[0], player.pos.z - at[1]) <= 0.28 + 1.0;
+    if (m2 === 'wallRun' && nearStem) wallRan = true;
+    if (m2 === 'wallRun' && !nearStem) wallElsewhere = true;
+    if (nearStem) maxYNear = Math.max(maxYNear, player.pos.y);
     if (m2 !== prev) modes.add(`${m2}@${player.pos.y.toFixed(2)}`);
-    if (prev === 'wallRun' && m2 === 'air') kicked = true;
+    if (prev === 'wallRun' && m2 === 'air' && nearStem) kicked = true;
     prev = m2;
     maxY = Math.max(maxY, player.pos.y);
     if (player.pos.y > 1.2 && m2 === 'ground' && Math.abs(player.pos.x - at[0]) < 0.4 && Math.abs(player.pos.z - at[1]) < 0.4) got = true;
   }
   if (ENV.LW_MODES && k < 2) console.log(`TM ${how} k ${k} modes ${[...modes].join(' → ')}`);
-  return { got, maxY, hung, wallRan, kicked };
+  void maxY;
+  return { got, maxY: maxYNear, hung, wallRan, kicked, wallElsewhere };
 }
 
 // ------------------------------------------------------------------------------------------------ (8) THE PIERS
@@ -1037,12 +1099,14 @@ export function pierTry(how: 'jump' | 'doubleJump' | 'runUp' | 'runUpDouble' | '
     if (f === jf) pressed.push('jump');
     if ((how === 'doubleJump' || how === 'runUpDouble' || how === 'runUpKick') && f === j2) pressed.push('jump');
     if (how === 'phase' && f === j2) pressed.push('ability3');
-    if (m === 'ledgeHang' && prev !== 'ledgeHang') { pressed.push('jump'); hung = true; }
+    // (the where guard: a hang or a height counts only within 1 m of the pier — the hall's face is 18 m behind it)
+    const nearPier = player.pos.x > 1.9 && player.pos.x < 5.3 && player.pos.z > 7.4 && player.pos.z < 12.6;
+    if (m === 'ledgeHang' && prev !== 'ledgeHang') { pressed.push('jump'); if (nearPier) hung = true; }
     // a kick: away from the face (back), then forward again for the double jump
     const yaw = how === 'runUpKick' && f > j2 && f < j2 + 10 ? Math.PI : 0;
     sim.step(alongYaw(player, yaw, null, down as never[], pressed as never[]), FIXED_DT);
     prev = m;
-    maxY = Math.max(maxY, player.pos.y);
+    if (nearPier) maxY = Math.max(maxY, player.pos.y);
     if (player.pos.y >= 5.9 && player.pos.x > 2.9 && player.pos.x < 4.3 && player.pos.z > 9.9 && player.pos.z < 11.6 && player.motor?.mode === 'ground') got = true; // (feet ON the top, standing: a hang does not count)
   }
   return { got, maxY, hung };
@@ -1266,7 +1330,7 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
       PA.leash = keep.l;
     }
     const pLine = (name: string, rs: PatioOut[]) =>
-      `FC ${name} | deaths ${rs.filter((r) => r.died).length}/${rs.length} timeouts ${rs.filter((r) => r.timedOut).length} | pips lost in all median ${f1(med(rs.map((r) => r.lost)))} worst ${Math.max(...rs.map((r) => r.lost))} | before the whites engage median ${f1(med(rs.map((r) => r.lostBefore)))} worst ${Math.max(...rs.map((r) => r.lostBefore))} | s median ${f1(med(rs.map((r) => r.secs)))} | most attacks under way at once ${Math.max(...rs.map((r) => r.maxAtOnce))} (median ${f1(med(rs.map((r) => r.maxAtOnce)))}) | landed: white cuts ${rs.reduce((a, r) => a + r.whiteCuts, 0)} red cuts ${rs.reduce((a, r) => a + r.redCuts, 0)} red throws ${rs.reduce((a, r) => a + r.redThrows, 0)}`;
+      `FC ${name} | WHERE: left the court > 1 s in ${rs.filter((r) => r.outsideS > 1).length}/${rs.length} | deaths ${rs.filter((r) => r.died).length}/${rs.length} timeouts ${rs.filter((r) => r.timedOut).length} | pips lost in all median ${f1(med(rs.map((r) => r.lost)))} worst ${Math.max(...rs.map((r) => r.lost))} | before the whites engage median ${f1(med(rs.map((r) => r.lostBefore)))} worst ${Math.max(...rs.map((r) => r.lostBefore))} | s median ${f1(med(rs.map((r) => r.secs)))} | most attacks under way at once ${Math.max(...rs.map((r) => r.maxAtOnce))} (median ${f1(med(rs.map((r) => r.maxAtOnce)))}) | landed: white cuts ${rs.reduce((a, r) => a + r.whiteCuts, 0)} red cuts ${rs.reduce((a, r) => a + r.redCuts, 0)} red throws ${rs.reduce((a, r) => a + r.redThrows, 0)}`;
     if (rows.has('p')) {
       const modes = (ENV.LW_P ?? 'P1,P2').split(',') as PatioMode[];
       for (const mode of modes)
@@ -1394,7 +1458,7 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
         set(true);
         for (const how of ['jump', 'doubleJump', 'runUp', 'runUpDouble', 'runUpKick', 'phase'] as const) {
           const t = Array.from({ length: 20 }, (_, k) => trunkTry(how, k, FC_TREES[1]));
-          console.log(`FC tr (4) THE TRUNK, ${how}: stood on it ${t.filter((q) => q.got).length}/20 | grabbed (ledge hang / climb) ${t.filter((q) => q.hung).length} | wall-ran on it ${t.filter((q) => q.wallRan).length} | sprang off a wall run ${t.filter((q) => q.kicked).length} | highest feet median ${f2(med(t.map((q) => q.maxY)))} max ${f2(Math.max(...t.map((q) => q.maxY)))} m`);
+          console.log(`FC tr (4) THE TRUNK, ${how}: stood on it ${t.filter((q) => q.got).length}/20 | grabbed (ledge hang / climb) ${t.filter((q) => q.hung).length} | wall-ran ON THE STEM (within 1 m) ${t.filter((q) => q.wallRan).length} | sprang off it ${t.filter((q) => q.kicked).length} | highest feet within 1 m of the stem median ${f2(med(t.map((q) => q.maxY)))} max ${f2(Math.max(...t.map((q) => q.maxY)))} m | (a wall run elsewhere: ${t.filter((q) => q.wallElsewhere).length}/20)`);
         }
       }
       FC_PIECE_OVR.pieces = {};
