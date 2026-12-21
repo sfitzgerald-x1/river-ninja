@@ -1166,9 +1166,9 @@ export interface FireZoneView {
   age: number;
   duration: number;
   faction: Faction;
-  /** Seconds since the zone's creation (compare with `age`). While `age < dangerStart` the zone is a WARNING: draw its
-   *  footprint as one; it cannot deal damage. `duration` includes the warning. Omitted: no zone-wide delay (any existing
-   *  per-body grace still applies). */
+  /** Scheduled activation in seconds since creation. When `lit` is omitted, draw the footprint as a warning while
+   *  `age < dangerStart`, and as burning otherwise. `duration` includes the warning. If `dangerStart` is also omitted,
+   *  there is no zone-wide delay; any per-body grace still applies. */
   dangerStart?: number;
   /** Low fire: metres above the TERRAIN under a body's feet up to which the lit zone hurts it. The height is the feet's
    *  height over the terrain at that point, never over a box top: feet carried higher clear it (a jump, or a platform
@@ -1176,6 +1176,10 @@ export interface FireZoneView {
    *  solid top (a meteor's burn) is its owner's own rule, not a `hurtHeight` zone. Draw it no taller. Omitted: the
    *  existing vertical damage rules apply. */
   hurtHeight?: number;
+  /** This frame's result of the owner's zone-wide damage-admission predicate. When present, renderers must use
+   *  it as-is: `true` means burning, `false` means warning. Do not recompute it from `age` and `dangerStart`.
+   *  When omitted, use the `dangerStart` fallback. Per-body damage rules still apply. */
+  lit?: boolean;
 }
 
 /** Player actions the HUD can teach with a contextual key cue (left-hand keys + mouse; see the controls table above). */
@@ -1455,8 +1459,9 @@ export interface GameEvents {
   maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
-    /** As FireZoneView.dangerStart / hurtHeight: seconds after this event before the zone can hurt (warning until then;
-     *  `duration` includes it), and low fire's hurt height above the terrain. Omitted: existing behaviour. */
+    /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
+     *  and low fire's hurt height above the terrain. The view's `lit`, when present, is authoritative for the current
+     *  frame. Omitted: existing behaviour. */
     dangerStart?: number;
     hurtHeight?: number };
   /** A fire zone is removed (expired, quenched by water, arena reset). */

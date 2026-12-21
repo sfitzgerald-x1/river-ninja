@@ -54,7 +54,7 @@ const unit = (v: number) => Math.max(0, Math.min(1, v));
 export const LIT_EPS = 1e-9;
 /** Seconds of a patch's grace left — 0 exactly when the mechanics count it lit. Their own `lit` (FireZoneView.lit, the
  *  predicate that admits its damage) when the snapshot carries it, read as-is; else the same test on its age. */
-export const catchingLeft = (patch: { dangerStart?: number; age: number; lit?: boolean }) => {
+export const catchingLeft = (patch: Pick<FireZoneView, 'dangerStart' | 'age' | 'lit'>) => {
   const ds = patch.dangerStart ?? 0;
   if (patch.lit !== undefined) return patch.lit ? 0 : Math.max(2 * LIT_EPS, ds - patch.age);
   return patch.age + LIT_EPS >= ds ? 0 : ds - patch.age;
@@ -143,13 +143,13 @@ export class Encounters {
           if (zone.remaining <= 0 || zone.id !== patch.id || zone.pos.distanceToSquared(patch.pos) > 1e-6) continue;
           zone.radius = patch.radius; zone.remaining = patch.duration - patch.age;
           zone.friendly = patch.faction === 'player'; zone.fresh = true; cached = true;
-          zone.catching = catchingLeft(patch as FireZoneView & { lit?: boolean });
+          zone.catching = catchingLeft(patch);
           zone.hurt = patch.hurtHeight !== undefined && patch.hurtHeight > 0 ? patch.hurtHeight : Infinity;
           break;
         }
         if (!cached) {
           this.ignite(patch.id, patch.pos, patch.radius, patch.duration - patch.age, patch.faction === 'player', sample,
-            catchingLeft(patch as FireZoneView & { lit?: boolean }), patch.hurtHeight);
+            catchingLeft(patch), patch.hurtHeight);
         }
       }
       for (const zone of this.zones) if (!zone.fresh && zone.remaining > 0) this.burnOut(zone);

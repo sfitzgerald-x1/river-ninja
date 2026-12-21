@@ -133,6 +133,44 @@ describe('combat variety', () => {
     for (let k = 1; k <= 10; k++) line.vfx.update(0.05, [herLine], 0.05 + k * 0.05);
     expect(anyGlint()).toBeGreaterThan(early * 1.5);
   });
+  it('her fan marker stays bound to its volley through her phase-two recast: a charge cue (her view still saying fan) never moves or clears it; a second volley gets its own', () => {
+    const emberC = new T.Color('#ff8121'), c = new T.Color(), m = new T.Matrix4(), at = new T.Vector3();
+    const glintAt = (stamps: T.InstancedMesh, p: T.Vector3) => {
+      for (let i = 0; i < stamps.count; i++) {
+        c.fromBufferAttribute(stamps.instanceColor!, i);
+        if (Math.abs(c.r - emberC.r) + Math.abs(c.g - emberC.g) + Math.abs(c.b - emberC.b) > 0.02) continue;
+        stamps.getMatrixAt(i, m); at.setFromMatrixPosition(m);
+        if (at.distanceTo(p) <= 0.1) return true;
+      }
+      return false;
+    };
+    const { bus, vfx, stamps } = harness();
+    const her = { ...empress('cast', 0.5), telegraph: undefined } as CharacterView;
+    vfx.update(0, [her], 0);
+    const volley = (first: number, z: number) => Array.from({ length: 5 }, (_, i) => ({ id: first + i, pos: v3(i - 2, 1.5, -9.5), vel: v3(0, 0, 9), owner: 'enemy' as const, spin: 0, stuck: false, kind: 'fireBolt' as const, z }));
+    const one = volley(80, -4), two = volley(90, -6);
+    for (const b of one) bus.emit('throw', { ownerId: 2, projectileId: b.id, pos: b.pos, vel: b.vel, kind: 'fireBolt' });
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 0, -4), kind: 'fire', duration: 0.63 });
+    const markOne = new T.Vector3(0, 0.35, -4), markTwo = new T.Vector3(0, 0.35, -6), atHer = new T.Vector3(0, 0.35, -10);
+    for (let k = 1; k <= 50; k++) {
+      if (k === 12) {
+        // Her phase-two recast: its charge cue at her, her previous view still saying 'fan' (no bolts thrown this tick).
+        her.castPattern = 'fan'; her.castPhase = 'release'; her.telegraph = 'fire';
+        vfx.update(0, [her], k / 60 - 1e-4);
+        bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 0, -10), kind: 'fire', duration: 0.9 });
+      }
+      if (k === 30) { // its release: the second volley, its own cue at its own spot
+        for (const b of two) bus.emit('throw', { ownerId: 2, projectileId: b.id, pos: b.pos, vel: b.vel, kind: 'fireBolt' });
+        bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 0, -6), kind: 'fire', duration: 0.5 });
+      }
+      const flying = [...(k <= 40 ? one : []), ...(k >= 30 && k <= 48 ? two : [])];
+      vfx.update(1 / 60, [her], k / 60, flying);
+      if (k <= 40) expect(glintAt(stamps, markOne), `volley one's marker at frame ${k}`).toBe(true); // pinned at its spot
+      expect(glintAt(stamps, atHer), `no marker at her, frame ${k}`).toBe(false); // never moved to her
+      if (k >= 31 && k <= 48) expect(glintAt(stamps, markTwo), `volley two's marker at frame ${k}`).toBe(true);
+      if (k >= 43) expect(glintAt(stamps, markOne), `frame ${k}`).toBe(false); // its own bolts landed: gone
+    }
+  });
   it('draws the dragon for the Empress’s bolts, the gold comet for the Shogun’s and the ink-and-red one for the player’s; unknown bolts keep the comet', () => {
     const player = runner('idle', 0), shogun = { ...windup('shogun'), id: 3, boss: 'shogun', anim: 'idle' } as CharacterView;
     const actors = [player, { ...empress('idle', 0), telegraph: undefined }, shogun];
@@ -395,7 +433,10 @@ describe('combat variety', () => {
     for (const [dt, time, r] of [[0, 0, 8], [0.8, 0.8, 4], [0.16, 0.8, 4], [0.72, 1.52, 0.4]]) {
       vfx.update(dt, [], time); expect(stamps.count).toBeGreaterThan(0);
       // The ink base's visible body (STROKE_BODY of its width) covers the whole 1.6 m band, its edges within the slack.
-      stamps.getMatrixAt(0, m);
+      // (its first band stroke: a ring closed in under its half-width also paints its centre disc, a blot, first)
+      const tiles = stamps.geometry.getAttribute('params');
+      let first = 0; while (first < stamps.count && tiles.getY(first) !== Stamp.Stroke) first++;
+      stamps.getMatrixAt(first, m);
       const base = Math.hypot(m.elements[4], m.elements[6]);
       expect(base * STROKE_BODY).toBeGreaterThanOrEqual(1.6 - 1e-6); expect(base).toBeLessThanOrEqual(1.6 + 2 * FIRE_EDGE_SLACK + 1e-6);
       const params = stamps.geometry.getAttribute('params');
@@ -403,6 +444,12 @@ describe('combat variety', () => {
         stamps.getMatrixAt(i, m);
         // (Each band stroke sits on the ring, offset by its own uneven reach each side.)
         if (params.getY(i) === Stamp.Stroke) expect(Math.abs(Math.hypot(m.elements[12], m.elements[14] + 6) - r)).toBeLessThan(0.4);
+        if (params.getY(i) === Stamp.Spill && groundCorners(m)) {
+          // (a blot's ink is round — its spatter and streaks lie within the tile's inscribed circle — not its quad's corners)
+          const reachOut = Math.hypot(m.elements[12], m.elements[14] + 6) + 0.5 * (122 / 128) * Math.hypot(m.elements[0], m.elements[2]);
+          expect(reachOut).toBeLessThanOrEqual(r + 0.8 + FIRE_EDGE_SLACK + 1e-6);
+          continue;
+        }
         for (const c of groundCorners(m) ?? []) {
           const d = Math.hypot(c.x, c.z + 6);
           expect(d).toBeLessThanOrEqual(r + 0.8 + FIRE_EDGE_SLACK + 1e-6);
@@ -614,7 +661,8 @@ describe('combat variety', () => {
     expect(radius()).toBeCloseTo(8 * (1 - ticks / 60 / tell.duration), 2);
     const end = startTime + tell.duration;
     vfx.update(1.5, [], end - 1 / 60); expect(radius()).toBeCloseTo(5 / 60, 2);
-    vfx.update(1 / 60, [], end); expect(stamps.count).toBe(0);
+    vfx.update(1 / 60, [], end); expect(stamps.count).toBeGreaterThan(0); // its closing tick still hurts: still painted
+    vfx.update(1 / 60, [], end + 1 / 60); expect(stamps.count).toBe(0); // damage over: gone
   });
   it('a fire lane released between renders stays visible until its own ignition time', () => {
     const { bus, vfx, stamps } = harness(); vfx.update(0, [], 7);
