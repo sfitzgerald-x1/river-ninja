@@ -1,7 +1,7 @@
 // THE FOREST WALKS (the Mechanics Lead's rows beside the fighter's forestloop.bench): a player who only TRAVELS the forest
 // road while the pursuing assassins chase him, 20 seeds, 6 pips — the journey's level, its real player (its stuck-player
 // net and hazard returns are in player.ts and always on), the five forest groups with their authored pursuit.
-//   SPRINTER, DODGING       — sprints the road; rolls sideways ~0.5 s into four tells in five.   bars: 0 deaths, worst ≤ 2 pips (054ccace on main 560882ad: median 1, worst 2)
+//   SPRINTER, DODGING       — sprints the road; rolls sideways ~0.5 s into four tells in five.   bars: 0 deaths, median ≤ 1, worst ≤ 2 (the Lead's bar; what he does today)
 //   SPRINTER, NEVER DODGING — sprints the road; never rolls.                                       bars: 0 deaths, median 2 pips
 //   RUNNER                  — runs the road (no sprint), never dodges, never fights.              bars: 0 deaths, median ≤ 1, worst ≤ 3
 // Every row: every walk ARRIVES or DIES inside its time (a walk that does neither FAILS, loudly — a runner standing in a
@@ -149,7 +149,7 @@ describe.skipIf(env.FOREST_BENCH !== '1')('THE FOREST WALKS (pursuit on; 6 pips)
       if (o.cooldownStarts.length || o.gapViolations.length || o.twoCuts.length) console.log(`WALK ${bot} CADENCE: own-cooldown ${o.cooldownStarts.join(' | ') || '-'} · start gap ${o.gapViolations.join(' | ') || '-'} · two cuts ${o.twoCuts.join(' | ') || '-'}`);
       expect(o.neither, 'a walk that neither arrives nor dies').toEqual([]);
       expect(o.deaths).toBe(0);
-      if (bot === 'sprinter') expect(Math.max(...o.pips)).toBeLessThanOrEqual(2);
+      if (bot === 'sprinter') { expect(median(o.pips)).toBeLessThanOrEqual(1); expect(Math.max(...o.pips)).toBeLessThanOrEqual(2); }
       if (bot === 'nododge') expect(median(o.pips)).toBe(2);
       if (bot === 'runner') { expect(median(o.pips)).toBeLessThanOrEqual(1); expect(Math.max(...o.pips)).toBeLessThanOrEqual(3); }
       expect(o.minWarn).toBeGreaterThanOrEqual(0.8 - 1e-6);

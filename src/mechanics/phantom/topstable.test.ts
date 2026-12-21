@@ -22,7 +22,7 @@ type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const env = (globalThis as B).process?.env ?? {};
 
 type Top = '1x1' | '2x2' | '4x4' | 'wall';
-type Out = { tells: number; hits: number; phaseOuts: number; kills: number; arrivals: number; closestArrival: number; returns: number; closestReturn: number; heldAtEnd: number; fromBelow: number };
+type Out = { tells: number; hits: number; phaseOuts: number; kills: number; arrivals: number; closestArrival: number; returns: number; closestReturn: number; heldAtEnd: number; fromBelow: number; flagged: number; flagMismatch: number };
 
 function size(top: Top): { hx: number; hz: number } {
   return top === '1x1' ? { hx: 0.5, hz: 0.5 } : top === '2x2' ? { hx: 1, hz: 1 } : top === '4x4' ? { hx: 2, hz: 2 } : { hx: 3, hz: 0.3 };
@@ -45,7 +45,7 @@ function fight(o: { top: Top; h: number; back: number; seconds?: number; throwin
   p.health.max = 999;
   p.health.hp = 999;
   const ids = new Set((w.phantoms as B[]).map((q) => q.id));
-  const out: Out = { tells: 0, hits: 0, phaseOuts: 0, kills: 0, arrivals: 0, closestArrival: Infinity, returns: 0, closestReturn: Infinity, heldAtEnd: 0, fromBelow: 0 };
+  const out: Out = { tells: 0, hits: 0, phaseOuts: 0, kills: 0, arrivals: 0, closestArrival: Infinity, returns: 0, closestReturn: Infinity, heldAtEnd: 0, fromBelow: 0, flagged: 0, flagMismatch: 0 };
   w.sim.events.on('enemyTelegraph', (e: B) => {
     if (!ids.has(e.enemyId)) return;
     out.tells++;
@@ -84,6 +84,13 @@ function fight(o: { top: Top; h: number; back: number; seconds?: number; throwin
     const here = (o.hop && Math.floor(w.sim.time / 3) % 2 === 1) || (o.stepDownAt !== undefined && w.sim.time >= o.stepDownAt) ? below : onTop;
     Object.assign(p.pos, { ...here }); // held (a knock does not carry him off)
     Object.assign(p.vel, { x: 0, y: 0, z: 0 });
+    // (the contract's `untargetable`) the view's flag matches the phase-out state tick for tick, on every member
+    for (const q of w.phantoms as B[]) {
+      const flag = q.view().untargetable === true;
+      const out_ = !q.dead && q.phaseOut && (q.seq === 'vanish' || q.seq === 'gone');
+      if (flag) out.flagged++;
+      if (flag !== out_) out.flagMismatch++;
+    }
   }
   out.phaseOuts = (w.phantoms as B[]).reduce((n, q) => n + (q.perchOuts ?? 0), 0);
   out.heldAtEnd = (w.phantoms as B[]).filter((q) => !q.dead && q.perchWait).length;
@@ -115,9 +122,10 @@ describe('tops', () => {
       const o = fight({ top, h, back: spot === 'edge' ? 0 : hz - 0.3 });
       const want = expected(top, h, spot);
       // (the oracle: a LANDED hit, or zero kills — and never a tell without a landed hit)
-      const ok = (want === 'fight' ? o.hits > 0 : o.kills === 0 && o.hits === 0) && (o.tells === 0 || o.hits > 0);
+      // (and the contract's `untargetable` matches the phase-out state tick for tick, in every cell)
+      const ok = (want === 'fight' ? o.hits > 0 : o.kills === 0 && o.hits === 0) && (o.tells === 0 || o.hits > 0) && o.flagMismatch === 0;
       if (!ok || (o.kills > 0 && o.hits === 0)) bad++;
-      lines.push(`${top.padEnd(4)} h ${h.toFixed(1).padStart(3)} ${spot.padEnd(6)} · expected ${want.padEnd(9)} ${ok ? 'ok ' : 'BAD'} · ${fmt(o)}`);
+      lines.push(`${top.padEnd(4)} h ${h.toFixed(1).padStart(3)} ${spot.padEnd(6)} · expected ${want.padEnd(9)} ${ok ? 'ok ' : 'BAD'} · ${fmt(o)} · untargetable ${o.flagged} (≠ phase-out ${o.flagMismatch})`);
     }
     console.log(`TOPS TABLE\n${lines.join('\n')}`);
     expect(bad).toBe(0);
@@ -157,8 +165,10 @@ describe('tops', () => {
     const lines: string[] = [];
     for (const top of (env.TOPS_ONLY ? [env.TOPS_ONLY] : ['2x2', 'wall']) as Top[]) for (const h of (env.TOPS_H ? [Number(env.TOPS_H)] : [2.5, 4.0, 5.5])) {
       const o = fight({ top, h, back: 0, seconds: 120 });
-      lines.push(`${top} h ${h}: ${fmt(o)}`);
+      lines.push(`${top} h ${h}: ${fmt(o)} · untargetable member-ticks ${o.flagged}, flag ≠ phase-out ${o.flagMismatch}`);
       expect(o.kills, `${top} h ${h}`).toBe(0);
+      expect(o.flagged, `${top} h ${h}`).toBeGreaterThan(0); // (they phase out — and are flagged)
+      expect(o.flagMismatch, `${top} h ${h}`).toBe(0);
     }
     console.log(`TOPS (7)\n${lines.join('\n')}`);
   });
