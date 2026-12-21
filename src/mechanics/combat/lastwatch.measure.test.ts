@@ -510,7 +510,11 @@ export const FC_OVR: { trigger?: Vec3; radius?: number; hides?: Vec3[] } = {};
 export const FC_SLIDE: { on: boolean; westGap?: number; southSlot?: number } = { on: false };
 /** LAYOUT VARIANTS of the pieces (the lead's second loose end): a piece's box replaced ([x0, z0, x1, z1, h]) or removed
  *  (null), and extra low solids. */
-export const FC_PIECE_OVR: { pieces: Record<string, [number, number, number, number, number] | null>; extra: [number, number, number, number, number][] } = { pieces: {}, extra: [] };
+export const FC_PIECE_OVR: { pieces: Record<string, [number, number, number, number, number] | null>; extra: [number, number, number, number, number][]; trunks?: [number, number][] } = { pieces: {}, extra: [] };
+/** THE PATIO's TWO SNOW-COVERED TREES (the user, approved): a tree is a 0.56 m square trunk 8 m tall tagged 'trunk' (the
+ *  game's trees), 1.5 m off each outer corner of the patio on the diagonal; the east screen at its measured 6 m (b2). */
+export const FC_TREES: [number, number][] = [[-13.5, 13.5], [13.5, 13.5]];
+export const FC_SCREEN_B2: [number, number, number, number, number] = [15.8, 9, 16.2, 15, 1.0];
 export function forecourtLevel(pieces: boolean, wallT = 0.5, extra: [number, number, number, number, number][] = []): Level {
   const { x0, x1, z0, z1, wall: H } = FC;
   const l = courtLevel(false);
@@ -540,6 +544,7 @@ export function forecourtLevel(pieces: boolean, wallT = 0.5, extra: [number, num
       solid(l, a, 0, b, c, h, d, tag);
     }
   for (const [a, b, c, d, h] of [...extra, ...FC_PIECE_OVR.extra]) solid(l, a, 0, b, c, h, d, 'extra');
+  for (const [x, z] of FC_PIECE_OVR.trunks ?? []) solid(l, x - 0.28, 0, z - 0.28, x + 0.28, 8, z + 0.28, 'trunk');
   // a slot INSIDE the leash: a 6 × 0.4 m, 2.4 m slide-off screen this many m north of the south wall (x −3…3)
   if (FC_SLIDE.southSlot !== undefined) solid(l, -3, 0, FC_SLIDE.southSlot, 3, 2.4, FC_SLIDE.southSlot + 0.4, 'trunk');
   return l;
@@ -916,6 +921,89 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
   }
 }
 
+// ------------------------------------------------------------------------------------------------ THE TREES' probes
+/** (3) a red blade chasing him round a trunk: he circles the stem (radius 1.3 m) for 20 s; its attacks and its stalls. */
+export function trunkChase(seed: number, at: [number, number]): { tells: number; maxGap: number; hits: number; stallS: number; lostSight: number } {
+  const L = forecourtLevel(true);
+  L.spawns.enemies = [{ id: 960, kind: 'ninja', class: 'blade', pos: { x: at[0], y: 0, z: at[1] - 4 }, yaw: 0, groupId: 61 }];
+  L.spawns.player = { x: at[0], y: 0, z: at[1] + 1.3 };
+  const sim = new Sim(L);
+  const player = components.createPlayer(sim, L) as unknown as Actor & B;
+  components.spawnEnemies(sim, L);
+  const red = sim.actors.find((a) => a.id === 960)!;
+  const h = player.health as { hp: number; max: number };
+  h.max = h.hp = 99;
+  for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
+  (red as B).notice(sim.context(emptyInput(), FIXED_DT), { ...player.pos }, 'group');
+  const log: BenchEvent[] = [];
+  sim.events.onAny((type, p) => log.push({ type: type as never, p: p as Record<string, unknown>, time: sim.time }));
+  const t0 = sim.time;
+  let ang = Math.PI / 2;
+  let stall = 0;
+  let stallS = 0;
+  let lost = 0;
+  let prev = { ...red.pos };
+  const dir = seed % 2 ? 1 : -1;
+  for (let n = 0; n < Math.round(20 / FIXED_DT); n++) {
+    // keep on the circle: aim at the point a little ahead round the stem
+    ang += dir * 0.06;
+    const g = { x: at[0] + Math.cos(ang) * 1.3, z: at[1] + Math.sin(ang) * 1.3 };
+    const yaw = Math.atan2(g.x - player.pos.x, g.z - player.pos.z);
+    sim.step(alongYaw(player, yaw, null, ['forward']), FIXED_DT);
+    const sp = Math.hypot(red.pos.x - prev.x, red.pos.z - prev.z) / FIXED_DT;
+    prev = { ...red.pos };
+    const d = Math.hypot(red.pos.x - player.pos.x, red.pos.z - player.pos.z);
+    stall = sp < 0.2 && d > 2.0 ? stall + FIXED_DT : 0;
+    if (stall >= 1 - 1e-9) stallS += FIXED_DT;
+    if ((red as B).awareness() !== 'alert') lost += FIXED_DT;
+  }
+  const tells = log.filter((e) => e.type === 'enemyTelegraph' && e.p.enemyId === 960).map((e) => e.time);
+  let maxGap = 0;
+  let from = t0;
+  for (const t of tells) { maxGap = Math.max(maxGap, t - from); from = t; }
+  maxGap = Math.max(maxGap, sim.time - from);
+  return { tells: tells.length, maxGap, hits: log.filter((e) => e.type === 'hit' && e.p.attackerId === 960 && e.p.targetId === player.id && (e.p.damage as number) > 0).length, stallS, lostSight: lost };
+}
+/** (4) the real Player at a trunk: stand on it, grab it, spring off it (the pier's six ways, from the floor). */
+export function trunkTry(how: 'jump' | 'doubleJump' | 'runUp' | 'runUpDouble' | 'runUpKick' | 'phase', k: number, at: [number, number]): { got: boolean; maxY: number; hung: boolean; wallRan: boolean; kicked: boolean } {
+  const level = forecourtLevel(true);
+  const r = new Rng(7001 + k * 31 + how.length * 101);
+  const off = r.range(-0.2, 0.2);
+  const d = r.range(1.0, 5.0);
+  level.spawns.player = { x: at[0] + off, y: 0, z: at[1] - 0.28 - d };
+  const sim = new Sim(level);
+  const player = components.createPlayer(sim, level) as unknown as Actor & B;
+  for (let q = 0; q < 10; q++) sim.step(emptyInput(), FIXED_DT);
+  if (how === 'phase') player.grantAbility?.('phase');
+  const jf = 2 + Math.floor(r.next() * 8);
+  const j2 = jf + 8 + Math.floor(r.next() * 25);
+  let got = false, hung = false, wallRan = false, kicked = false, maxY = 0, prev = '';
+  const modes = new Set<string>();
+  for (let f = 0; f < 240; f++) {
+    const m = player.motor?.mode as string;
+    const down: string[] = ['forward'];
+    const pressed: string[] = [];
+    if (how !== 'jump' && how !== 'doubleJump') down.push('sprint');
+    if (f >= jf) down.push('jump');
+    if (f === jf) pressed.push('jump');
+    if ((how === 'doubleJump' || how === 'runUpDouble' || how === 'runUpKick') && f === j2) pressed.push('jump');
+    if (how === 'phase' && f === j2) pressed.push('ability3');
+    if (m === 'ledgeHang' && prev !== 'ledgeHang') pressed.push('jump');
+    const yaw = how === 'runUpKick' && f > j2 && f < j2 + 10 ? Math.PI : 0;
+    sim.step(alongYaw(player, yaw, null, down as never[], pressed as never[]), FIXED_DT);
+    const m2 = player.motor?.mode as string;
+    if (m2 === 'ledgeHang' || m2 === 'climb') hung = true;
+    if (m2 === 'wallRun') wallRan = true;
+    if (m2 !== prev) modes.add(`${m2}@${player.pos.y.toFixed(2)}`);
+    if (prev === 'wallRun' && m2 === 'air') kicked = true;
+    prev = m2;
+    maxY = Math.max(maxY, player.pos.y);
+    if (player.pos.y > 1.2 && m2 === 'ground' && Math.abs(player.pos.x - at[0]) < 0.4 && Math.abs(player.pos.z - at[1]) < 0.4) got = true;
+  }
+  if (ENV.LW_MODES && k < 2) console.log(`TM ${how} k ${k} modes ${[...modes].join(' → ')}`);
+  return { got, maxY, hung, wallRan, kicked };
+}
+
 // ------------------------------------------------------------------------------------------------ (8) THE PIERS
 /** One scripted try at the east pier (x 3.0–4.2, z' 10–11.5, 6 m): does the real Player get his feet onto its top? */
 export interface PierTry { got: boolean; maxY: number; hung: boolean }
@@ -1261,6 +1349,57 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
       }
       FC_PIECE_OVR.pieces = {};
       FC_PIECE_OVR.extra = [];
+    }
+    if (rows.has('tr')) {
+      // THE TWO TREES (the east screen at 6 m, b2): (1) P1 with and without the trees, per seed; (2) the four new spots;
+      // (3) a red chasing him round a trunk; (4) the trunk itself
+      const B2 = { pieces: { 'east screen base': FC_SCREEN_B2 }, extra: [] as [number, number, number, number, number][] };
+      const set = (trees: boolean) => { FC_PIECE_OVR.pieces = { ...B2.pieces }; FC_PIECE_OVR.extra = []; FC_PIECE_OVR.trunks = trees ? [...FC_TREES] : []; };
+      if (!ENV.LW_TR || ENV.LW_TR.includes('1'))
+        for (const hp of [7, 5])
+          for (const e of ['west', 'east'] as Entry[]) {
+            set(false);
+            const base = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp }));
+            set(true);
+            const rs = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp }));
+            const moved = rs.map((r, i) => ({ seed: i + 1, a: base[i].lost, b: r.lost, da: base[i].died, db: r.died })).filter((q) => q.a !== q.b || q.da !== q.db);
+            console.log(pLine(`tr (1) P1 WITH THE TREES, enters at ${hp} / 7, ${e}`, rs) + ` || without: median ${f1(med(base.map((r) => r.lost)))} worst ${Math.max(...base.map((r) => r.lost))} deaths ${base.filter((r) => r.died).length} || seeds that moved: ${moved.map((q) => `${q.seed}: ${q.a}→${q.b}${q.db !== q.da ? (q.db ? ' DIED' : ' lived') : ''}`).join(', ') || 'none'}`);
+          }
+      if (!ENV.LW_TR || ENV.LW_TR.includes('2')) {
+        set(true);
+        const spots: [string, Vec3][] = [];
+        for (const [tx, tz] of FC_TREES) {
+          const dx = tx - 0, dz = tz - 22, l = Math.hypot(dx, dz);
+          spots.push([`behind the ${tx < 0 ? 'west' : 'east'} tree from the patio's centre (${(tx + (dx / l) * 0.9).toFixed(2)}, ${(tz + (dz / l) * 0.9).toFixed(2)})`, { x: tx + (dx / l) * 0.9, y: 0, z: tz + (dz / l) * 0.9 }]);
+          spots.push([`between the ${tx < 0 ? 'west' : 'east'} tree and (${Math.sign(tx) * 12}, 17): (${((tx + Math.sign(tx) * 12) / 2).toFixed(2)}, ${((tz + 17) / 2).toFixed(2)})`, { x: (tx + Math.sign(tx) * 12) / 2, y: 0, z: (tz + 17) / 2 }]);
+        }
+        for (const [nm, at] of spots)
+          for (const c of ['c1', 'c2'] as const) {
+            // (behind the east tree: in from the WEST — the east entry's straight line runs into the east screen)
+            const ent: Entry = at.x < 0 || nm.startsWith('behind the east') ? 'west' : 'east';
+            const rs = Array.from({ length: Number(ENV.LW_SEEDS ?? 5) }, (_, i) => patioRun({ mode: 'P1', entry: ent, seed: i + 1, hp: 7, policy: 'stand', at, hold: 60, whitesAwakeAtStart: c === 'c2', reds: c === 'c2' ? [] : PATIO_REDS }));
+            const lands: Record<string, number> = {};
+            for (const r of rs) lands[r.firstLander] = (lands[r.firstLander] ?? 0) + 1;
+            console.log(`FC tr (2) [in from the ${ent}] ${c === 'c1' ? 'ALL FIVE (P1)' : 'THE WHITES ONLY'}: stands ${nm} | first cut / longest unhurt median ${f1(med(rs.map((r) => r.unhurtMax)))} max ${f1(Math.max(...rs.map((r) => r.unhurtMax)))} s | died ${rs.filter((r) => r.died).length}/${rs.length} reds alerted ${rs.filter((r) => r.redsAlerted).length} | first to land ${Object.entries(lands).map(([k, v]) => `${k} ${v}`).join(', ')} | off the spot ≤ ${f2(Math.max(...rs.map((r) => r.standErr)))} m`);
+          }
+      }
+      if (!ENV.LW_TR || ENV.LW_TR.includes('3')) {
+        set(true);
+        for (const t of FC_TREES) {
+          const rs = Array.from({ length: SEEDS }, (_, i) => trunkChase(i + 1, t));
+          console.log(`FC tr (3) A RED CHASES HIM ROUND THE ${t[0] < 0 ? 'WEST' : 'EAST'} TRUNK, 20 s | its attack tells median ${f1(med(rs.map((r) => r.tells)))} min ${Math.min(...rs.map((r) => r.tells))} | longest gap between them median ${f1(med(rs.map((r) => r.maxGap)))} max ${f1(Math.max(...rs.map((r) => r.maxGap)))} s | hits landed median ${f1(med(rs.map((r) => r.hits)))} | stalled (≥ 1 s still, > 2 m from him) total ${f1(rs.reduce((a, r) => a + r.stallS, 0))} s over ${rs.length} runs | not alert ${f1(rs.reduce((a, r) => a + r.lostSight, 0))} s`);
+        }
+      }
+      if (!ENV.LW_TR || ENV.LW_TR.includes('4')) {
+        set(true);
+        for (const how of ['jump', 'doubleJump', 'runUp', 'runUpDouble', 'runUpKick', 'phase'] as const) {
+          const t = Array.from({ length: 20 }, (_, k) => trunkTry(how, k, FC_TREES[1]));
+          console.log(`FC tr (4) THE TRUNK, ${how}: stood on it ${t.filter((q) => q.got).length}/20 | grabbed (ledge hang / climb) ${t.filter((q) => q.hung).length} | wall-ran on it ${t.filter((q) => q.wallRan).length} | sprang off a wall run ${t.filter((q) => q.kicked).length} | highest feet median ${f2(med(t.map((q) => q.maxY)))} max ${f2(Math.max(...t.map((q) => q.maxY)))} m`);
+        }
+      }
+      FC_PIECE_OVR.pieces = {};
+      FC_PIECE_OVR.extra = [];
+      FC_PIECE_OVR.trunks = [];
     }
     if (rows.has('g3'))
       for (const e of ['west', 'east'] as Entry[]) {
