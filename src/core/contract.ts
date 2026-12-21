@@ -323,7 +323,8 @@ export interface EnemySpawn {
    *    joins the ambush only if the player attacks something else or moves away.
    *  - Hunts: groups with no `ambush.hunt` marker are unchanged by hunts. If a marked group fails hunt validation, its
    *    ambush-marked spawns use ordinary leashed ambushes without pursuit. VALID hunt groups are excluded from the
-   *    ordinary ambush and pursuit logic above (trigger, discovery's springing, pursuit and pursuit validation); see Hunt.
+   *    ordinary ambush and pursuit logic above (trigger, discovery's springing, pursuit and pursuit validation);
+   *    see Hunt.
    *  Absent = a normal spawn. */
   ambush?: {
     at: Vec3;
@@ -432,8 +433,8 @@ export interface EnemySpawn {
  *  counting arrivals not yet materialised. Telegraph starts by DIFFERENT hunters are ≥ 2.5 s apart (a lone striker
  *  keeps its own cooldown) and cut resolutions, misses included, are ≥ 0.25 s apart; every arrival and strike has
  *  its normal tell. The other woken hunters are SHADOWS: phased, no contact, no damage either way, `untargetable`.
- *  At most a few (tuning) are DRAWN, moved by the controller in a band around him, 10–16 m (tuning; `CharacterView.shadow`); the
- *  rest wait hidden at their posts, awake. A shadow becomes a striker only through an ordinary marked arrival.
+ *  At most a few (tuning) are DRAWN, moved by the controller in a band around him, 10–16 m (tuning;
+ *  `CharacterView.shadow`); the rest wait hidden at their posts, awake. A shadow becomes a striker only through an ordinary marked arrival.
  *  ARRIVALS use the ordinary search around him, out-of-view points before in-view ones, except: (1) while his XZ
  *  speed is ≥ the lead speed (8.5 m/s) the appear point is placed AHEAD along his XZ velocity by speed × the
  *  scheduled time from its search to its cut, at most the lead cap, inside the ordinary distance band (it may be in
@@ -446,14 +447,14 @@ export interface EnemySpawn {
  *  shadow at once, and those allowed to finish are demoted after they resolve; shadows are drawn only ≥ 2 m beyond
  *  every glade's edge or not drawn. When he leaves, the slots refill by ordinary marked arrivals.
  *  ENDS, judged first on each step and only for an active encounter (events received after judgment count on the next
- *  step; no hunter starts or lands a strike against a dead player), in this priority: DIED (`playerDied`); LEFT (he has been outside `bounds`
- *  continuously for 1 s); CLEARED (no member with hp remaining is still in the sim: a phased member counts as
+ *  step; no hunter starts or lands a strike against a dead player), in this priority: DIED (`playerDied`); LEFT (he
+ *  has been outside `bounds` continuously for 1 s); CLEARED (no member with hp remaining is still in the sim: a phased member counts as
  *  living, and `Actor.alive()` is not the test). An end overrides the glade rules and any attack due on that step:
  *  every pending attack is aborted as for a pursuit's end, and every AWAKE member (strikers, shadows, the woken not
  *  yet striking) goes home hidden, re-armed at its CURRENT health, asleep; the dead stay dead. Each ENCOUNTER emits
  *  `hunt` 'started' after its first successful wake (the living awake count after that wake, no `reason`) and
- *  exactly one matching 'ended' with `awake` 0 and the end's reason. There is no corridor and no no-ground clock; re-entering starts a fresh hunt. Shrine
- *  saves store no hunt state (saved kills only). */
+ *  exactly one matching 'ended' with `awake` 0 and the end's reason. There is no corridor and no no-ground clock;
+ *  re-entering starts a fresh hunt. Shrine saves store no hunt state (saved kills only). */
 export interface Hunt {
   id: number;
   /** The hunt's ground: a closed polygon in world XZ, metres (≥ 3 vertices, either winding, not self-intersecting;
@@ -495,8 +496,8 @@ export interface Hunt {
  *  VALIDATION (the level's, judged with ALL gates shut, on the combined layout): from every reachable approach to a
  *  gate and from every legal start or resume point there is a traversable route to its court's counted floor, and a
  *  retreat route back, that crosses no bar; galleries or roofs that fall inside a floor band, and spawn bodies
- *  overlapping a bar, are checked too. Layouts that fail these checks are REJECTED. No `court` or `bar` box intersects a boss fort's `courtyard`, `sealInside`, any
- *  seal or `wards` box, or its gate box grown by 10 m on every face; `groups` never include a boss's group or his
+ *  overlapping a bar, are checked too. Layouts that fail these checks are REJECTED. No `court` or `bar` box
+ *  intersects a boss fort's `courtyard`, `sealInside`, any seal or `wards` box, or its gate box grown by 10 m on every face; `groups` never include a boss's group or his
  *  escorts. */
 export interface BarredGate {
   id: number;
@@ -1388,12 +1389,12 @@ export interface GameEvents {
    *  event. One event = one cover patch. */
   ambush: { groupId: number; pos: Vec3; duration: number };
   /** A hunt began or ended (see Hunt). 'started' is emitted after the hunt's first successful wake; `awake` = its
-   *  hunters awake after that wake. 'ended' is emitted exactly once per ENCOUNTER (a re-entry starts a new one) with `awake` 0 and its `reason`: the player died,
-   *  left its bounds for 1 s, or no member with hp remaining is left. For music, the HUD and VFX. */
+   *  hunters awake after that wake. 'ended' is emitted exactly once per ENCOUNTER (a re-entry starts a new one) with
+   *  `awake` 0 and its `reason`: the player died, left its bounds for 1 s, or no member with hp remaining is left. For music, the HUD and VFX. */
   hunt: { huntId: number; state: 'started' | 'ended'; reason?: 'died' | 'left' | 'cleared'; awake: number };
   /** A barred gate lifted (see BarredGate). A LIVE lift means its court has no counted member. Emitted ONCE per gate per
-   *  run, after its collision is removed; `pos` is the centre of the union of its bar boxes; VFX lifts the bar over `liftIn` s and plays its creak;
-   *  the HUD may flash. `restored: true`: one silent snapshot for each gate opened at load, whether from a saved lift or
+   *  run, after its collision is removed; `pos` is the centre of the union of its bar boxes; VFX lifts the bar over
+   *  `liftIn` s and plays its creak; the HUD may flash. `restored: true`: one silent snapshot for each gate opened at load, whether from a saved lift or
    *  an empty restored court (draw it already open, no sound). */
   barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
   playerRespawn: { pos: Vec3 };
