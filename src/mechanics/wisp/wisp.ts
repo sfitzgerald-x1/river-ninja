@@ -263,7 +263,13 @@ let tellSeq = 1;
  *  - only edge normals of the two hulls are tried as separating axes: a conservative test (it may fail to prove a real
  *    gap, never prove a false one);
  *  - float error: ~1e-12 m at these coordinates.
- *  1 cm is ~20× the largest. STATED LIMIT: a lit tell with nothing hittable remains possible only within this 1 cm band. */
+ *  1 cm is ~20× the largest.
+ *  STATED LIMIT (the Lead's wording, e3c890cf): a lit tell with nothing hittable is possible only while the gap is under
+ *  about 1 cm. The separation test tries the hulls' edge normals, 2° apart near the arc (its 2° chords), so the nearest is
+ *  at most 1° from the true separating direction: a gap g shows at least g·cos 1° − R(1 − cos 1°) on it (R = 1.5 m, the
+ *  arc's curvature) — certainly recognised from (1 cm + R(1 − cos 1°)) / cos 1° = 10.23 mm, and possibly unrecognised just
+ *  above 10 mm (measured: a diagonal lane's gap is first recognised at 10.010 mm; the boss reviewer's probe LIT at
+ *  10.0005 mm, harmless). It errs the safe way: lit and harmless, never a lost hit. */
 export const BLOCKED_GAP = 0.01;
 /** The gate's switch (tests only: its pin compares the wisp's timeline with the gate off — main's plant). */
 export const BLOCKED_GATE = { on: true };

@@ -416,6 +416,10 @@ describe('THE FIGHT ENDS: no tell of his or his helpers is open when bossDisenga
 describe('A BLOCKED WISP: cancelled only when nothing can provably be hit', () => {
   const r = BODY_SIZE.player.radius;
   const h = BODY_SIZE.player.height;
+  /** the stated band's top: certainly recognised from (BLOCKED_GAP + R(1 − cos 1°)) / cos 1° (the separating normals at most
+   *  1° off the true direction; R the wedge's radius) */
+  const ONE = Math.PI / 180;
+  const RECOGNISED = (BLOCKED_GAP + WISP.charge.radius * (1 - Math.cos(ONE))) / Math.cos(ONE);
   const wedgeAt = (p: { x: number; y: number; z: number }, yaw: number, top = p.y + WISP.height + 0.3) => ({ ...facingWedge({ x: p.x, y: p.y + WISP.chest, z: p.z }, yaw, WISP.charge.radius, WISP.charge.halfAngleDeg * 2, 0), yMin: p.y - 0.3, yMax: top });
   /** the damage test as the oracle: a body (its box) whose box both wedges accept, on a ≤ 5 mm grid over where the two
    *  box-grown wedges can meet, at the feet heights a body could stand at to reach both bands */
@@ -466,8 +470,20 @@ describe('A BLOCKED WISP: cancelled only when nothing can provably be hit', () =
         }
       }
     console.log(`[blocked sweep] ${cases} stops: ${cancelled} cancelled (none hittable), ${lit} lit (${litEmpty} with nothing hittable, at most ${(worstBand * 100).toFixed(2)} cm beyond the touching distance; the margin ${BLOCKED_GAP * 100} cm); the decision's worst cost ${maxMs.toFixed(3)} ms`);
-    expect(worstBand).toBeLessThanOrEqual(BLOCKED_GAP + 0.011); // (lit-but-empty only within the margin's band: ≤ margin + one 1 cm step)
+    expect(worstBand).toBeLessThanOrEqual(RECOGNISED + 1e-9); // (lit-but-empty only inside the stated band)
   }, 600_000);
+  it('THE BOSS REVIEWER\'s PROBE: a diagonal lane stopped 10.0005 mm beyond touching — LIT (the gap is not proven on a normal 1° off), harmless, inside the stated band', () => {
+    const yaw = -3 * Math.PI / 4;
+    const u = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    const d = WISP.charge.radius + 2 * r * Math.SQRT2 + 0.0100005;
+    const dw = wedgeAt({ x: 0, y: 0, z: 0 }, yaw), sw = wedgeAt({ x: -u.x * d, y: 0, z: -u.z * d }, yaw, dw.yMax);
+    const apart = wedgesProvablyApart(dw, sw, r, h);
+    const hit = anyHit(dw, sw);
+    console.log(`[blocked probe] 10.0005 mm: provably apart ${apart} (lit ${!apart}), a body hittable ${hit}; the stated band up to ${(RECOGNISED * 1000).toFixed(2)} mm`);
+    expect(apart).toBe(false);
+    expect(hit).toBe(false);
+    expect(0.0100005).toBeLessThan(RECOGNISED);
+  });
   it('the decision\'s cost in its worst geometry < 0.1 ms a call (1,000 runs after 100 warm-ups each: overlapping, near the boundary, far)', () => {
     const b = { x: 0, y: 0, z: 0 };
     const yaw = -3 * Math.PI / 4;
