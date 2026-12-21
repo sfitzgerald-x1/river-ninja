@@ -38,6 +38,9 @@ export const R = EMPRESS.radius;
 export const H = EMPRESS.height;
 
 /** Empress timings / geometry not in the shared table. */
+/** R3: the player's poses that are NOT an attack (moving, traversing, a dodge, hurt, down, Berserk's flourish): every other
+ *  pose of his counts as attacking for her window's counter (by family: a new attack pose counts by default). */
+const NOT_ATTACKING: ReadonlySet<string> = new Set(['idle', 'walk', 'run', 'sprint', 'skid', 'jump', 'doubleJump', 'fall', 'land', 'crouch', 'sit', 'standUp', 'sneak', 'slide', 'wallRun', 'wallRunUp', 'wallSlide', 'wallJump', 'wallCling', 'climb', 'ledgeHang', 'mantle', 'shimmy', 'vault', 'waterSkim', 'swim', 'dodge', 'airDash', 'hurt', 'stagger', 'dead', 'knockdown', 'getUp', 'berserk', 'suspicious', 'alerted', 'launched', 'assassinated', 'finished']);
 export const EMPRESS_AI = {
   dashSub: 0.2, // m sub-steps of a dash (each checked)
   hopRange: 9, // m: a pillar top within this horizontal distance can be hopped onto
@@ -72,13 +75,29 @@ export const EMPRESS_AI = {
   senseSideR: 3.5,
   /** Sensed unseen this long, her ring answers him at his sensed position whenever her cast is ready. */
   senseRingAfter: 1.0,
+  /** THE IDLE ANSWER: she has started nothing for `after` s while she sees him within `range` m and no cast, dash or hop
+   *  is open to her (cornered, he under her cast minimum) → she goes at him and cuts (her two-cut, its normal tell) */
+  stall: { after: 1.5, range: 6, seenGrace: 0.5 },
   wake: { range: 22, halfAngleDeg: 60, upDeg: 40, downDeg: 60, eyeHeight: 1.6 }, // dormant: a sentry's cone
   poiseRegenDelay: 3,
   poiseRegen: 12,
   slashSpacing: 0.25,
   cutHalfHeight: 1.0,
   cutKnockback: 6,
-  lineHitHeight: FIRE.height, // feet this far above the ground clear a lighting line / the ring (a jump)
+  /** EMPRESS-FAIR R2 (LOW FIRE): her ring band, line and burning ground hurt a body only while its FEET are within this
+   *  of the TERRAIN under them (a held jump, apex ≈ 2.2 m, clears it; a tap jump ≈ 0.45 m does not). Her fire walls and the
+   *  meteor's impact stay full height. Published as `hurtHeight` on her tells and her patches. (The 1.8 m rule is gone.) */
+  hurtHeight: 0.6,
+  /** R1: the ring's WINDUP — the last this-many seconds of her charge: its band at the starting radius is published as a
+   *  warning (it cannot hurt) and its centre is fixed; it lights and closes at the release. `dangerStart` on its tell. */
+  ringWindup: 0.7,
+  /** R1c: her burning ground does nothing for this long to a body standing in it (the shared FIRE.graceFirst is 0.35). */
+  patchGrace: 0.5,
+  /** R3: THE PUNISH WINDOW. From the moment each attack RESOLVES (the ring fully closed; the line lit; the fan's bolts all
+   *  landed) she is on the ground, still and reachable for TUNE.punishWindow s: no dash, hop, levitation or walking. Her
+   *  two-cut may still answer a player standing within its reach in front of her who is NOT attacking, after cutAfter ×
+   *  the window. */
+  punish: { cutAfter: 0.5, frontDeg: 70, attackGrace: 0.25 },
   respawnJump: 6,
   leashTime: 1.0, // s: LEASH-ENGAGE (the lead's L3) — he outside her fight area this long, continuously, and her leash lets go
   firePathCell: 0.5, // m cells of the fire-path admission (validated edges, player-wide: firepath.ts)
@@ -101,6 +120,15 @@ export const TUNE = {
   castCooldown: EMPRESS.castCooldown as number,
   openMul: 1.5, // damage × while staggered / a broken cast
   fanPatch: EMPRESS.fan.patchRadius as number,
+  /** EMPRESS-FAIR R3: seconds of her punish window after each attack resolves. 1.4 (measured, melee.test, a correct dodge
+   *  then a sprint, 20 casts per pattern): 12 m 60 / 60 landed, 14 m 52 / 60 (line 12 / 20), 10 m 59 / 60; at 0 (no window)
+   *  3 / 240; at 1.2 the line falls to 14 / 20 at 12 m; 1.6 gave 60 / 59 of 60. Her keep band 8–14 m unchanged. */
+  punishWindow: 1.4,
+  /** R4 (a): her cast cooldown left when a punish window ends is at most this (bench lever; Infinity = unchanged) */
+  afterWindowCd: Infinity as number,
+  /** R4 (b): in phase one, the chance a cast is a LINE then a RING back to back (both tells honest: the ring's windup starts
+   *  in her cast pose after the line, as the line lights). Bench lever; 0 = off. */
+  seqChance: 0 as number,
 };
 const TUNE0 = { ...TUNE };
 
@@ -136,6 +164,7 @@ type Act = 'dormant' | 'move' | 'dash' | 'hop' | 'rise' | 'charge' | 'cast' | 'd
 /** A fire LINE: tell (ground) until `lightAt`, then it lights (1 pip to anyone on it at that instant) and leaves discs. */
 export interface LineEffect {
   kind: 'line';
+  tellId?: number;
   a: Vec3;
   b: Vec3;
   start: number;
@@ -147,6 +176,10 @@ export interface LineEffect {
 /** A fire RING closing from EMPRESS.ring.outer to its centre over closeTime. */
 export interface RingEffect {
   kind: 'ring';
+  /** its groundTell's id (EMPRESS-FAIR: a warning that will not light is cancelled by it) */
+  tellId?: number;
+  /** R1: published in its windup, not yet lit (it cannot hurt; `start` is when it lights) */
+  pending?: boolean;
   /** (a meter) cast at a player she sensed unseen (the sense latch's ring) */
   sensed?: boolean;
   centre: Vec3;
@@ -270,7 +303,12 @@ export class EmpressActor implements BossActor {
   /** METEOR: the camp timer (fills on a top, drains on the floor at the same rate). */
   private campT = 0;
   /** METEOR: the pending strike (the mark is drawn from its cast to `impactAt`). */
-  private meteor: { box: Box3; a: Vec3; impactAt: number } | null = null;
+  private meteor: { box: Box3; a: Vec3; impactAt: number; tellId?: number } | null = null;
+  /** EMPRESS-FAIR: her tells' ids (unique for the run) and the warnings still live (tellId → the time its danger starts) */
+  private tellSeq = 0;
+  private readonly liveTells = new Map<number, number>();
+  /** (tests) every settlement, in order */
+  readonly tellLog: { id: number; how: 'lit' | 'cancel' | 'lit twice' }[] = [];
   private nextMeteorAt = -Infinity;
   /** METEOR: the struck footprint while it burns, and each body's time on it. */
   private burningTop: { box: Box3; until: number } | null = null;
@@ -332,7 +370,14 @@ export class EmpressActor implements BossActor {
   private phaseSent: 0 | 1 | 2 = 0;
   /** B4: the release decided this step, committed at the start of the next update (after this step's hits resolve). */
   /** The staged release and the sim tick (ctx.time) on which it was DECIDED (E9: the break cutoff is that tick). */
-  private pendingRelease: { pat: Pattern; P: Vec3; at: number } | null = null;
+  private pendingRelease: { pat: Pattern; P: Vec3; at: number; ring?: RingEffect; lightAt?: number } | null = null;
+  /** R1: the windup has been looked for in this charge (once per charge) */
+  private windupLooked = false;
+  /** R3: the attack being waited on (it resolves at `at`, or for a fan when its bolts are all down) and the open window */
+  private resolve: { at: number; fan: boolean } | null = null;
+  private windowFrom = -Infinity;
+  private windowUntil = -Infinity;
+  private windowOpen = false;
   /** E9: his death silences her until the encounter restarts (no new fire, damage or cue of hers). */
   private silenced = false;
   /** E7: the release made this step (its bolts / effects), undone by a breaking hit or his death on the same step. */
@@ -375,7 +420,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { sensedTicks: 0, lostStillMax: 0, senseRings: 0, senseRingHits: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
+  readonly stats = { tellsDelivered: 0, tellsCancelled: 0, tellsDouble: 0, sensedTicks: 0, lostStillMax: 0, idleMax: 0, idleAnswers: 0, senseRings: 0, senseRingHits: 0, meteors: 0, meteorHits: 0, casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -608,7 +653,12 @@ export class EmpressActor implements BossActor {
 
   /** Her bolts cut out of the air, her pending lines / rings dropped, HER patches quenched (never another owner's fire). */
   private clearAll(ctx: SimContext): void {
+    // EMPRESS-FAIR: her reset, death, his death, a disengage: every warning still live will not reach its danger
+    for (const id of [...this.liveTells.keys()]) this.cancelTell(ctx, id);
     this.effects.length = 0;
+    this.resolve = null; // R3: no window survives a reset / her death / his death
+    this.windowUntil = -Infinity;
+    this.windowOpen = false;
     this.meteor = null;
     this.campT = 0;
     this.perchTop = null;
@@ -626,7 +676,9 @@ export class EmpressActor implements BossActor {
    * Light one of her patches (tracked: hers to quench). E7: a patch never reaches past a solid — its radius shrinks to the
    * nearest solid round its centre (16 directions, knee to chest height), so no burning ground lies behind a wall.
    */
-  private ignite(ctx: SimContext, pos: Vec3, radius: number): number | null {
+  /** (a meter: which of her patterns lit each patch — tests / bench) */
+  readonly patchSrc = new Map<number, string>();
+  private ignite(ctx: SimContext, pos: Vec3, radius: number, src = 'patch'): number | null {
     if (this.silenced) return null;
     let r = radius;
     for (let k = 0; k < 16 && r > 0.3; k++) {
@@ -639,8 +691,11 @@ export class EmpressActor implements BossActor {
         }
       }
     }
-    const id = this.fire!.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos, radius: r, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: this.admitBurn });
-    if (id !== null) this.myPatches.add(id);
+    const id = this.fire!.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos, radius: r, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: this.admitBurn, grace: EMPRESS_AI.patchGrace, hurtHeight: EMPRESS_AI.hurtHeight });
+    if (id !== null) {
+      this.myPatches.add(id);
+      this.patchSrc.set(id, src);
+    }
     return id;
   }
 
@@ -756,6 +811,9 @@ export class EmpressActor implements BossActor {
     }
     if (!this.dead) reg.set(this.id, this);
   }
+  private idleStillT = 0;
+  private lastPlayerAttackT = -Infinity;
+  private lastSeenT = -Infinity;
   private adopted = false;
   /**
    * EMP-RETIRE.1 (B2), owner-aware since K-RESUME: her OWN contact stamp is cleared (bandit/common clearContact — only if
@@ -957,13 +1015,15 @@ export class EmpressActor implements BossActor {
   private silence(ctx: SimContext): void {
     if (this.dead) return;
     this.silenced = true;
+    // EMPRESS-FAIR: his death — every warning of hers still live will not reach its danger
+    for (const id of [...this.liveTells.keys()]) this.cancelTell(ctx, id);
+    this.meteor = null; // its mark was cancelled: the strike is called off (no impact, no second settlement)
     this.pendingRelease = null;
     this.castQueue = [];
     this.effects.length = 0;
     for (const p of this.boltProj.values()) if (p.alive()) p.cut?.();
     this.boltProj.clear();
     this.bolts.clear();
-    void ctx;
   }
 
   /**
@@ -974,7 +1034,11 @@ export class EmpressActor implements BossActor {
    */
   private breakable(ctx: SimContext): boolean {
     if (this.act !== 'rise' && this.act !== 'charge') return false;
-    return !this.pendingRelease || ctx.time <= this.pendingRelease.at + 1e-9;
+    const pr = this.pendingRelease;
+    // EMPRESS-FAIR R1: a ring staged at its windup's start stays breakable through its windup (up to the tick before it
+    // lights): its warning was drawn, nothing lights
+    if (pr?.lightAt !== undefined) return ctx.time < pr.lightAt - 1e-9;
+    return !pr || ctx.time <= pr.at + 1e-9;
   }
 
   private levitating(): boolean {
@@ -983,6 +1047,12 @@ export class EmpressActor implements BossActor {
 
   private breakCast(ctx: SimContext, isCast = true): void {
     if (isCast) this.stats.breaks++;
+    // EMPRESS-FAIR: a break in a ring's windup: its warning is cancelled now (strictly before it would have lit)
+    const warned = this.pendingRelease?.ring;
+    if (warned) {
+      this.dropEffect(warned);
+      this.cancelTell(ctx, warned.tellId);
+    }
     this.dropDrift = null;
     this.airStun = false;
     this.staggerOnLanding = false;
@@ -1059,6 +1129,7 @@ export class EmpressActor implements BossActor {
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     for (const [k, l] of this.lands) if (l.to < ctx.time) this.unland(k);
     this.updateEffects(ctx);
+    this.updateWindow(ctx);
     if (this.engaged && !this.dead) this.sendPhase(ctx);
     this.checkDropStrike(ctx);
     if (this.dead) {
@@ -1232,6 +1303,7 @@ export class EmpressActor implements BossActor {
   private setAct(a: Act): void {
     this.act = a;
     this.actT = 0;
+    if (a === 'charge') this.windupLooked = false;
     if (a !== 'charge' && a !== 'cast') this.airCasting = false;
     if (a === 'descend') {
       this.descT = 0;
@@ -2009,6 +2081,46 @@ export class EmpressActor implements BossActor {
     this.senseWalk = null;
   }
 
+  /** R3: the player is attacking (a swipe, a charge, a throw): her window's two-cut does not answer him then. */
+  /**
+   * R3: is the player ATTACKING — any of his attack states, by FAMILY, not a list of names: every pose that is not
+   * moving, traversing, defending (a dodge), hurt or down counts (every swing and its recovery, the charge's hold and
+   * release, the heavy, the wide slash, a throw, a cast, a dive, a finisher…), so a new attack counts by default; plus a
+   * grace of attackGrace s after the last such tick (a combo's gap is not him stopping). Her window's counter answers only
+   * a player who has STOPPED attacking.
+   */
+  private playerAttacking(ctx: SimContext): boolean {
+    return ctx.time - this.lastPlayerAttackT <= EMPRESS_AI.punish.attackGrace + 1e-9;
+  }
+  /** (every step) note the player's attack state from his view */
+  private notePlayerAttack(ctx: SimContext): void {
+    const v = (ctx.player as unknown as { view?: () => { anim?: string } } | null)?.view?.();
+    if (v?.anim && !NOT_ATTACKING.has(v.anim)) this.lastPlayerAttackT = ctx.time;
+  }
+
+  /** R3: open the window once the waited-on attack has resolved. */
+  private updateWindow(ctx: SimContext): void {
+    const r = this.resolve;
+    if (!r) return;
+    const done = r.fan ? this.bolts.size === 0 || ctx.time >= r.at : ctx.time >= r.at - 1e-9;
+    if (!done) return;
+    // ... AND her feet on the floor (the reviewer: after a line she is still descending as it resolves, and her `grounded`
+    // flag reads true in the descent): 1.4 s of her STANDING ON THE FLOOR, measured, not the flag — her feet within a tick's
+    // fall of the ground under her, not descending
+    if (!this.feetOnFloor(ctx)) return;
+    this.resolve = null;
+    this.windowFrom = ctx.time;
+    this.windowUntil = ctx.time + TUNE.punishWindow;
+    this.windowOpen = true;
+  }
+
+  /** Her feet on the floor, measured: within a tick's fall (≤ 5 cm) of the ground under her, and not descending / levitating. */
+  private feetOnFloor(ctx: SimContext): boolean {
+    if (this.act === 'descend' || this.act === 'rise' || this.act === 'charge' || this.act === 'hover' || this.levH > 0) return false;
+    const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.1).y;
+    return this.pos.y - g <= 0.05 + 1e-6;
+  }
+
   /** The player is phased (published stealth: untargetable / phased): lost, not gone. */
   private playerPhased(ctx: SimContext): boolean {
     const p = ctx.player;
@@ -2020,11 +2132,31 @@ export class EmpressActor implements BossActor {
   // ---------------------------------------------------------------- the engaged loop
   private lostStillT = 0;
   private behave(ctx: SimContext): void {
+    this.notePlayerAttack(ctx);
     // (a meter: the longest she stands still, engaged, not knowing where he is — the stall the sense rule answers within 6 m)
     if (!this.perceived && Math.hypot(this.vel.x, this.vel.z) < 0.2) {
       this.lostStillT += ctx.dt;
       if (this.lostStillT > this.stats.lostStillMax) this.stats.lostStillMax = this.lostStillT;
     } else this.lostStillT = 0;
+    // R3: her punish window — still and reachable; only her two-cut, after cutAfter of it, at a player in reach in front of
+    // her who is not attacking
+    if (this.windowOpen && ctx.time >= this.windowUntil - 1e-9) {
+      // R4 (a): her window over, her next pattern comes sooner
+      this.windowOpen = false;
+      this.castCd = Math.min(this.castCd, TUNE.afterWindowCd);
+    }
+    if (ctx.time < this.windowUntil - 1e-9) {
+      this.holdStill();
+      const P = this.perceived;
+      if (P) {
+        this.wantYaw = yawToward(this.pos, P);
+        const d = distXZ(this.pos, P);
+        const late = ctx.time >= this.windowFrom + (this.windowUntil - this.windowFrom) * EMPRESS_AI.punish.cutAfter - 1e-9;
+        const front = Math.abs(wrapAngle(yawToward(this.pos, P) - this.yaw)) <= (EMPRESS_AI.punish.frontDeg * Math.PI) / 180;
+        if (late && front && this.grounded && d <= EMPRESS.twoCut.range && this.cutCd <= 0 && Math.abs(P.y - this.pos.y) < 1.2 && !this.playerAttacking(ctx)) this.startCut(ctx);
+      }
+      return;
+    }
     if (!this.perceived) {
       // lost (phased / out of sight): ONE ring on his last known position, then hold the court centre, hovering low
       if (this.lastKnown && !this.lostRingDone) {
@@ -2051,6 +2183,31 @@ export class EmpressActor implements BossActor {
     const P = this.perceived;
     const d = distXZ(this.pos, P);
     this.wantYaw = yawToward(this.pos, P);
+    // (a meter) her longest stretch STANDING STILL in her move state while she sees him: started nothing (not in a punish window)
+    // seen within the last half second: pinned in a corner her sight of him flickers (a wall's edge between eye and chest)
+    if (this.seen) this.lastSeenT = ctx.time;
+    const seenLately = this.seen || ctx.time - this.lastSeenT < EMPRESS_AI.stall.seenGrace;
+    // (the idle meter: time she stays in her move state with him (lately) seen within stall.range m — the stand-off;
+    // walking her band between casts (8–14 m out) is not idle, and neither speed nor position tells: pinned she jitters)
+    if (seenLately && this.act === 'move' && d <= EMPRESS_AI.stall.range) {
+      this.idleStillT += ctx.dt;
+      if (this.idleStillT > this.stats.idleMax) this.stats.idleMax = this.idleStillT;
+    } else this.idleStillT = 0;
+    // THE IDLE ANSWER: stall.after s in her move state with him (lately) seen within stall.range m — in that time no cast
+    // was open (he is under her minimum), no dash got her out (inside closeDash she tries one every step) and no hop —
+    // she goes at him (her ordinary walk) and cuts at her two-cut's reach, its normal tell; never a cast under her minimum.
+    // (A player she has not seen for seenGrace — behind a plinth — is the sense walk's, below, not this.)
+    if (seenLately && this.act === 'move' && this.actT >= EMPRESS_AI.stall.after && d <= EMPRESS_AI.stall.range && this.grounded && Math.abs(P.y - this.pos.y) < 1.2) {
+      if (d <= EMPRESS.twoCut.range - 0.2) {
+        if (this.cutCd <= 0 && this.startCut(ctx)) {
+          this.stats.idleAnswers++;
+          return;
+        }
+      } else {
+        this.moveTo(ctx, { x: P.x, y: this.pos.y, z: P.z }, EMPRESS.runSpeed * 0.6, EMPRESS.twoCut.range - 0.4, false);
+        return;
+      }
+    }
     // SENSED, NOT SEEN (within senseR behind a solid): she comes round to him — no dash out to a band from which the same
     // solid would hide him again (a dash out, a walk in, a dash out: the loop the sense rule alone produced); once she
     // sees him her ordinary loop takes over
@@ -2115,6 +2272,7 @@ export class EmpressActor implements BossActor {
       const patterns: Pattern[] = [];
       // an unreachable player is answered with the fan (it has the range; a line / ring needs him in her court)
       for (let i = 0; i < n; i++) patterns.push(answering ? 'fan' : this.pickPattern());
+      if (n === 1 && !answering && TUNE.seqChance > 0 && this.rng.next() < TUNE.seqChance) patterns.splice(0, 1, 'line', 'ring');
       if (this.startCast(ctx, patterns, P)) return;
     }
     if (answering) return; // she holds her ground and answers at range (no walking at a barrier)
@@ -2217,13 +2375,15 @@ export class EmpressActor implements BossActor {
       max: { x: lx ? Math.min(b.max.x, P.pos.x + METEOR.chase) : b.max.x, y, z: lz ? Math.min(b.max.z, P.pos.z + METEOR.chase) : b.max.z },
     };
     const a = { x: (box.min.x + box.max.x) / 2, y, z: (box.min.z + box.max.z) / 2 };
-    this.meteor = { box, a, impactAt: ctx.time + METEOR.warn };
+    const tellId = this.newTell(ctx, METEOR.warn);
+    this.meteor = { box, a, impactAt: ctx.time + METEOR.warn, tellId };
     this.stats.meteors++;
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn });
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn, dangerStart: METEOR.warn, hurtHeight: EMPRESS_AI.hurtHeight, tellId }); // (EMPRESS-FAIR: its impact is its danger start and is full height (2 m over the top, its own rule); `hurtHeight` is the BURN's: low fire on the struck top's surface)
   }
   private meteorImpact(ctx: SimContext): void {
     const m = this.meteor!;
     this.meteor = null;
+    this.litTell(m.tellId);
     this.nextMeteorAt = ctx.time + METEOR.every;
     const c = { x: (this.court.min.x + this.court.max.x) / 2, z: (this.court.min.z + this.court.max.z) / 2 };
     for (const a of [...ctx.actors]) {
@@ -2261,7 +2421,9 @@ export class EmpressActor implements BossActor {
     }
     for (const a of [...ctx.actors]) {
       if (a.faction === 'enemy' || !a.alive()) continue;
-      if (!this.standsOn(a, bt.box, bt.box.max.y)) {
+      // (her own zone, bound to the struck box's footprint and its top's plane: feet within hurtHeight of that top — a jump
+      // on it clears it; the floor beside or under it is never burned)
+      if (!this.standsOn(a, bt.box, bt.box.max.y, 0.12, EMPRESS_AI.hurtHeight)) {
         this.burnOn.delete(a.id);
         continue;
       }
@@ -2752,6 +2914,23 @@ export class EmpressActor implements BossActor {
       if (this.castTarget) this.wantYaw = yawToward(this.pos, this.castTarget);
       // the release is DECIDED on the step before it is due and COMMITTED at the start of the next update (B4): a hit
       // that arrives during this step — a fourth shuriken on the release frame — breaks the cast before any fire leaves
+      // R1: THE RING's WINDUP — the last ringWindup s of her charge. Looked for once: if the pattern she would release now is
+      // her ring (and nothing blocks a release), its centre is fixed, its band published as a warning, and it lights at
+      // the end of the windup. Otherwise the decision waits for the charge's end as before (a ring decided there still
+      // gets its full windup from then).
+      if (!this.pendingRelease && !this.windupLooked && this.actT >= this.charge - EMPRESS_AI.ringWindup - 1e-9) {
+        this.windupLooked = true;
+        if (this.secondHeld && !this.guardStriking(ctx) && this.castQueue.length) {
+          const aim = this.airAim(ctx);
+          const pat0 = this.castQueue[0];
+          const at = aim ? aim.P : { ...(this.castTarget ?? this.pos) };
+          const pat = aim ? (aim.under ? (this.choose(ctx, 'ring', aim.P) ?? 'fan') : (this.choose(ctx, pat0, aim.P) ?? 'fan')) : pat0;
+          if (pat === 'ring') {
+            this.castQueue.shift();
+            this.warnRing(ctx, at);
+          }
+        }
+      }
       if (!this.pendingRelease && this.actT >= this.charge - 1e-9) {
         // R2: never release while a guard's strike is about to land, or without the second token — keep charging, ≤ +0.8 s
         const late = this.actT - this.charge;
@@ -2787,7 +2966,8 @@ export class EmpressActor implements BossActor {
             at = aim.P;
             pat = aim.under ? (this.choose(ctx, 'ring', aim.P) ?? 'fan') : (this.choose(ctx, pat, aim.P) ?? 'fan');
           }
-          this.pendingRelease = { pat, P: at, at: ctx.time };
+          if (pat === 'ring') this.warnRing(ctx, at); // R1: a ring decided here gets its full windup from now
+          else this.pendingRelease = { pat, P: at, at: ctx.time };
         }
       }
     } else if (this.act === 'cast') {
@@ -2830,6 +3010,18 @@ export class EmpressActor implements BossActor {
   /** B4: the release decided last step goes out now — unless the cast was broken / cancelled in between. */
   private commitRelease(ctx: SimContext): void {
     const pr = this.pendingRelease;
+    if (pr?.lightAt !== undefined && ctx.time + 1e-9 < pr.lightAt && this.act === 'charge') {
+      // R1: still in its windup. On its LAST tick before it lights it is admitted again (B3): refused, it is cancelled
+      // now — strictly before its danger — and never lights
+      if (pr.ring && ctx.time + ctx.dt + 1e-9 >= pr.lightAt && this.choose(ctx, 'ring', pr.P) !== 'ring') {
+        this.pendingRelease = null;
+        this.dropEffect(pr.ring);
+        this.cancelTell(ctx, pr.ring.tellId);
+        this.stats.refusedIgnitions++;
+        this.setAct('descend');
+      }
+      return;
+    }
     this.pendingRelease = null;
     if (!pr || this.act !== 'charge' || this.dead || !this.engaged || this.silenced) return;
     if (!ctx.player || !ctx.player.alive()) return; // he died this step: no release (the reset follows)
@@ -2842,16 +3034,23 @@ export class EmpressActor implements BossActor {
       return;
     }
     let pat = pr.pat;
-    // B3: a line / ring is admitted again at its release against the fire and the player as they are now
-    if (pat !== 'fan' && this.choose(ctx, pat, pr.P) !== pat) pat = 'fan';
+    // B3: a line / ring is admitted again at its release against the fire and the player as they are now. R1: a WARNED
+    // ring is not turned into a fan at the last moment (its band has been on the ground for the windup): refused, it
+    // simply does not light
+    if (pr.ring) {
+      // (admitted on its last windup tick; at the light it goes out as warned)
+    } else if (pat !== 'fan' && this.choose(ctx, pat, pr.P) !== pat) pat = 'fan';
     const at = ctx.time + this.landDelay(pat, pr.P);
     if (this.mayLand('cast', at - 0.05, at + 0.05)) this.land('cast', at - 0.05, at + 0.05);
-    this.release(ctx, pat, pr.P);
+    this.release(ctx, pat, pr.P, pr.ring);
     this.setAct('cast');
   }
 
-  private release(ctx: SimContext, pat: Pattern, P: Vec3): void {
+  private release(ctx: SimContext, pat: Pattern, P: Vec3, ring0?: RingEffect): void {
     this.stats.casts[pat]++;
+    // R3: the window opens when THIS attack resolves (a phase-two second pattern replaces the first's)
+    this.resolve = pat === 'ring' ? { at: ctx.time + EMPRESS.ring.closeTime, fan: false } : pat === 'line' ? { at: ctx.time + EMPRESS.line.telegraph, fan: false } : { at: ctx.time + 2.5, fan: true };
+    P = this.groundAt(ctx, P); // R1b: on the ground under him
     if (pat === 'fan') {
       const contact = this.castFan(ctx, P);
       // (a) / E7 the danger of a fan is its bolts' arrival: a second tell, at the target, lasting until the SWEPT contact
@@ -2863,19 +3062,50 @@ export class EmpressActor implements BossActor {
       const b = this.clipFrom(ctx, a, lt.b);
       const line: LineEffect = { kind: 'line', a, b, start: ctx.time, lightAt: ctx.time + EMPRESS.line.telegraph, lit: false, origin: { ...P } };
       this.effects.push(line);
-      this.groundTell(ctx, { kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: EMPRESS.line.halfWidth, duration: EMPRESS.line.telegraph });
+      line.tellId = this.groundTell(ctx, { kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: EMPRESS.line.halfWidth, duration: EMPRESS.line.telegraph, dangerStart: EMPRESS.line.telegraph, hurtHeight: EMPRESS_AI.hurtHeight });
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: (a.x + b.x) / 2, y: P.y, z: (a.z + b.z) / 2 }, kind: 'fire', duration: EMPRESS.line.telegraph });
     } else {
-      const published = this.ringReach(ctx, P);
-      const ring: RingEffect = { kind: 'ring', centre: { ...P }, start: ctx.time, hitIds: new Set(), done: false, reach: published, sensed: this.sensedCast };
+      // R1: the ring was published in its windup (warnRing); it lights now: the band at the starting radius may hurt from
+      // this tick and closes over closeTime
+      const ring = ring0 ?? this.makeRing(ctx, P, ctx.time);
+      if (!ring0) this.effects.push(ring);
+      ring.pending = false;
+      ring.start = ctx.time;
+      this.litTell(ring.tellId);
       if (this.sensedCast) this.stats.senseRings++;
-      this.effects.push(ring);
-      // groundTell: startTime + duration = the ignition at its centre; enemyTelegraph: the time until the closing flame
-      // reaches a player standing where it was cast (its contact band: thickness / 2 + 0.3 m)
-      this.groundTell(ctx, { kind: 'fireRing', a: { ...P }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: EMPRESS.ring.closeTime, reach: published });
       const reach = EMPRESS.ring.thickness / 2 + 0.3;
-      ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...P }, kind: 'fire', duration: Math.max(0, EMPRESS.ring.closeTime * (1 - reach / EMPRESS.ring.outer)) });
+      ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...ring.centre }, kind: 'fire', duration: Math.max(0, EMPRESS.ring.closeTime * (1 - reach / EMPRESS.ring.outer)) });
     }
+  }
+
+  /** The ground point under `P` (EMPRESS-FAIR R1b: every shape of hers lives on the ground, never at his feet mid-jump). */
+  private groundAt(ctx: SimContext, P: Vec3): Vec3 {
+    return { x: P.x, y: ctx.physics.groundHeight(P.x, P.z, P.y + 0.05).y, z: P.z };
+  }
+
+  /** A ring effect centred on the ground under P that lights at `lightAt` (its published footprint from that centre). */
+  private makeRing(ctx: SimContext, P: Vec3, lightAt: number): RingEffect {
+    const c = this.groundAt(ctx, P);
+    return { kind: 'ring', centre: c, start: lightAt, hitIds: new Set(), done: false, reach: this.ringReach(ctx, c), sensed: this.sensedCast };
+  }
+
+  /**
+   * R1: THE RING's WINDUP. Its centre is fixed now (the ground under P), its band at the starting radius is published as a
+   * WARNING — the same `fireRing` tell, `dangerStart` = the windup, `duration` = windup + closing, `hurtHeight` — and it
+   * lights at the end of the windup (the staged release waits for it).
+   */
+  private warnRing(ctx: SimContext, P: Vec3): void {
+    const W = EMPRESS_AI.ringWindup;
+    const ring = this.makeRing(ctx, P, ctx.time + W);
+    ring.pending = true;
+    this.effects.push(ring);
+    this.pendingRelease = { pat: 'ring', P: { ...ring.centre }, at: ctx.time, ring, lightAt: ctx.time + W };
+    ring.tellId = this.groundTell(ctx, { kind: 'fireRing', a: { ...ring.centre }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: W + EMPRESS.ring.closeTime, reach: ring.reach, dangerStart: W, hurtHeight: EMPRESS_AI.hurtHeight });
+  }
+
+  private dropEffect(e: Effect): void {
+    const k = this.effects.indexOf(e);
+    if (k >= 0) this.effects.splice(k, 1);
   }
 
   /** The fan. Returns E7's SWEPT contact time: when the centre bolt first touches a body standing at P. */
@@ -2926,11 +3156,12 @@ export class EmpressActor implements BossActor {
       this.stats.refusedIgnitions++;
       return;
     }
-    this.ignite(ctx, disc[0].pos, disc[0].r);
+    this.ignite(ctx, disc[0].pos, disc[0].r, 'fan');
   }
 
   ringRadius(e: RingEffect, now: number): number {
-    return Math.max(0, EMPRESS.ring.outer * (1 - (now - e.start) / EMPRESS.ring.closeTime));
+    // (in its windup it sits at its starting radius)
+    return Math.max(0, Math.min(EMPRESS.ring.outer, EMPRESS.ring.outer * (1 - (now - e.start) / EMPRESS.ring.closeTime)));
   }
 
   /** Lines light at their time; rings close and burn whoever they touch (once). Independent of what she does. */
@@ -2949,7 +3180,19 @@ export class EmpressActor implements BossActor {
         if (!e.lit && ctx.time + 1e-9 >= e.lightAt) {
           e.lit = true;
           drop(e);
-          this.lightLine(ctx, e);
+          // settled by what happened: admitted → delivered (marked AT ADMISSION inside lightLine, before any damage it
+          // causes: a lethal line's synchronous playerDied → silence finds it settled); refused at ignition (a wall closed,
+          // saturated fire, no way out for him) → cancelled on this tick
+          if (!this.lightLine(ctx, e)) this.cancelTell(ctx, e.tellId);
+        }
+        continue;
+      }
+      // R1: a ring in its windup is a warning: it cannot hurt, and it is dropped if its staged release went away (a broken
+      // or cancelled cast, a reset)
+      if (e.pending) {
+        if (this.pendingRelease?.ring !== e) {
+          drop(e);
+          this.cancelTell(ctx, e.tellId); // a broken / cancelled cast: its warning will not light
         }
         continue;
       }
@@ -2958,7 +3201,7 @@ export class EmpressActor implements BossActor {
         if (a.faction === 'enemy' || !a.alive() || e.hitIds.has(a.id)) continue;
         const b = a.bounds();
         const feet = { x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 };
-        if (this.wet(ctx, feet) || feet.y > e.centre.y + EMPRESS_AI.lineHitHeight) continue;
+        if (this.wet(ctx, feet) || !this.lowFire(ctx, feet, e.centre.y)) continue; // R2: low fire, on the ground
         const d = Math.hypot(feet.x - e.centre.x, feet.z - e.centre.z);
         // E7: the closing flame reaches him only unobstructed — a sight line at chest height from its centre (cover shelters)
         const clear = () => ctx.physics.lineOfSight({ x: e.centre.x, y: e.centre.y + 1.0, z: e.centre.z }, { x: feet.x, y: feet.y + 1.0, z: feet.z });
@@ -2979,12 +3222,24 @@ export class EmpressActor implements BossActor {
         drop(e);
         const disc = this.placeable(ctx, [{ pos: { ...e.centre }, r: EMPRESS_AI.ringCentrePatch }]);
         const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
-        if (disc.length && (!P || this.admitFire(ctx, disc, P, false))) this.ignite(ctx, disc[0].pos, disc[0].r);
+        if (disc.length && (!P || this.admitFire(ctx, disc, P, false))) this.ignite(ctx, disc[0].pos, disc[0].r, 'ring');
         else this.stats.refusedIgnitions++;
       }
     }
   }
 
+
+  /**
+   * R2: LOW FIRE. A body's feet are hurt only within hurtHeight of the ground under them (sampled at the feet: the terrain,
+   * or a low rise of her floor), and only where that ground lies within the fire's own slab (its base − FIRE.below …
+   * + FIRE.height: a top above that — a plinth's deck — is not the floor the fire is on).
+   */
+  private lowFire(ctx: SimContext, feet: Vec3, baseY: number): boolean {
+    // (the TERRAIN under the feet — her floor and its low rises — never a box top: a body on a crate or a deck over her fire
+    // is not on the surface the fire lies on; the shared fire field's rule for a patch on the ground)
+    const g = ctx.physics.terrainHeight(feet.x, feet.z);
+    return feet.y - g <= EMPRESS_AI.hurtHeight + 1e-6 && g >= baseY - FIRE.below && g <= baseY + FIRE.height;
+  }
 
   private wet(ctx: SimContext, p: Vec3): boolean {
     const w = ctx.physics.waterAt(p.x, p.z);
@@ -3011,13 +3266,13 @@ export class EmpressActor implements BossActor {
     return last;
   }
 
-  private lightLine(ctx: SimContext, e: LineEffect): void {
+  private lightLine(ctx: SimContext, e: LineEffect): boolean {
     // E7: re-clipped at ignition from where it was cast through, against the solids as they are NOW (a wall that closed
     // after the tell shelters whoever stands behind it: no hit, no patch beyond it)
     if (e.origin) {
       if (!ctx.physics.isFree({ min: { x: e.origin.x - 0.05, y: e.origin.y + 0.25, z: e.origin.z - 0.05 }, max: { x: e.origin.x + 0.05, y: e.origin.y + 1.2, z: e.origin.z + 0.05 } })) {
         this.stats.refusedIgnitions++;
-        return;
+        return false;
       }
       e.a = this.clipFrom(ctx, e.origin, e.a);
       e.b = this.clipFrom(ctx, e.origin, e.b);
@@ -3036,15 +3291,17 @@ export class EmpressActor implements BossActor {
     const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
     if (!discs.length || (P && !this.admitFire(ctx, discs, P, false))) {
       this.stats.refusedIgnitions++;
-      return;
+      return false;
     }
+    // ADMITTED: delivered now, before any damage it causes (a re-entrant silence / reset / death finds it settled)
+    this.litTell(e.tellId);
     // 1 pip to anyone on it at this instant (not in water, not jumping over it); E10: a snapshot, and nothing more of it
     // once a delivery silences her (his death)
     for (const a of [...ctx.actors]) {
       if (a.faction === 'enemy' || !a.alive()) continue;
       const b = a.bounds();
       const feet = { x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 };
-      if (this.wet(ctx, feet) || feet.y > e.a.y + EMPRESS_AI.lineHitHeight) continue;
+      if (this.wet(ctx, feet) || !this.lowFire(ctx, feet, e.a.y)) continue; // R2: low fire, on the ground
       if (segDistXZ(e.a, e.b, feet) > EMPRESS.line.halfWidth + 0.3) continue;
       // E8: the damaging footprint is occluded — a clear chest-height sight line from the NEAREST point of the (clipped)
       // centreline to him (a wall along the line's flank shelters whoever stands behind it)
@@ -3052,9 +3309,10 @@ export class EmpressActor implements BossActor {
       const from = { x: n.x, y: ctx.physics.groundHeight(n.x, n.z, e.a.y + 1).y + 1.0, z: n.z };
       if (!ctx.physics.lineOfSight(from, { x: feet.x, y: feet.y + 1.0, z: feet.z })) continue;
       deliverHit(ctx, a, makeHit({ id: this.id, pos: feet }, a, { kind: 'enemyFire', damage: EMPRESS.line.damage, knockback: 2, from: { x: feet.x + 0.01, y: feet.y, z: feet.z } }));
-      if (this.silenced) return;
+      if (this.silenced) return true; // (lit: a delivery silenced her mid-way)
     }
-    for (const d of discs) this.ignite(ctx, d.pos, d.r);
+    for (const d of discs) this.ignite(ctx, d.pos, d.r, 'line');
+    return true;
   }
 
   // ---------------------------------------------------------------- melee: the two-cut
@@ -3265,9 +3523,45 @@ export class EmpressActor implements BossActor {
     return Math.min(e.reach[i], e.reach[(i + 1) % N]);
   }
 
-  private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number; reach?: number[] }): void {
+  private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number; reach?: number[]; dangerStart?: number; hurtHeight?: number }): number {
     // startTime: when it was cast (sim clock), so VFX draws a contracting ring at its true radius between renders
-    ctx.events.emit('groundTell', { ownerId: this.id, ...e, startTime: ctx.time });
+    const tellId = this.newTell(ctx, e.dangerStart ?? 0);
+    ctx.events.emit('groundTell', { ownerId: this.id, ...e, startTime: ctx.time, tellId });
+    return tellId;
+  }
+  /** A new tell id, its warning live until its danger starts. */
+  private newTell(ctx: SimContext, dangerStart: number): number {
+    const id = ++this.tellSeq;
+    this.liveTells.set(id, ctx.time + dangerStart);
+    return id;
+  }
+  /**
+   * EMPRESS-FAIR: EVERY published tell is SETTLED EXACTLY ONCE, by its state, never by the clock: `litTell` — its danger
+   * was DELIVERED (called from the one place each shape actually lights, AFTER its admission) — or `cancelTell`
+   * (`groundTellCancel`: every other way a tell stops existing — a break, a refusal at release or at ignition, her reset,
+   * death or disengage, his death, a called-off meteor). A cancel on (or after) the ignition tick is legal when nothing
+   * was delivered (the contract, #409). A second settlement of the same tell is a fault, counted (stats.tellsDouble).
+   */
+  private litTell(id: number | undefined): void {
+    if (id === undefined) return;
+    if (!this.liveTells.delete(id)) {
+      this.stats.tellsDouble++;
+      this.tellLog.push({ id, how: 'lit twice' });
+      return;
+    }
+    this.stats.tellsDelivered++;
+    this.tellLog.push({ id, how: 'lit' });
+  }
+  private cancelTell(ctx: SimContext, id: number | undefined): void {
+    if (id === undefined) return;
+    if (!this.liveTells.delete(id)) return; // already settled (a clear-all after a cancel): nothing to say twice
+    this.stats.tellsCancelled++;
+    this.tellLog.push({ id, how: 'cancel' });
+    ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: id });
+  }
+  /** (tests / bench) her tells published, delivered, cancelled, still live; settled twice */
+  tellBook(): { published: number; delivered: number; cancelled: number; live: number; double: number } {
+    return { published: this.tellSeq, delivered: this.stats.tellsDelivered, cancelled: this.stats.tellsCancelled, live: this.liveTells.size, double: this.stats.tellsDouble };
   }
 
   // ---------------------------------------------------------------- squad slash spacing (every landing reserved)

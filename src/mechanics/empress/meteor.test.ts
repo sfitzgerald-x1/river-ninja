@@ -263,6 +263,51 @@ describe('THE METEOR geometry (the reviewer\'s cases)', () => {
     }
   });
 
+  it("the struck top's burn is HER OWN zone on the top's plane (the shared field's low fire is terrain-only): standing on it burns after the 0.5 s grace; a held jump on it clears it; the floor beside it is never burned", { timeout: 180_000 }, () => {
+    const top = TOPS[1];
+    const out: string[] = [];
+    for (const mode of ['stand', 'jump', 'floor'] as const) {
+      const { w, E, tells, hits } = rig(mid(top).x, mid(top).z, top.y);
+      for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
+      const t = tells[0];
+      const impact = t.startTime + t.duration;
+      while (w.sim.time < impact + 0.05) w.step(scriptedInput([], [], [], 0));
+      // (her casts held: only the burn can touch him)
+      const hold = () => ((E as unknown as { castCd: number }).castCd = 99);
+      const at = mode === 'floor' ? { x: top.x1 + 0.6, y: w.sim.physics.groundHeight(top.x1 + 0.6, mid(top).z, 40).y, z: mid(top).z } : { x: mid(top).x, y: top.y, z: mid(top).z };
+      Object.assign(w.player.pos, at);
+      w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+      (E as unknown as { prevPlayerPos: unknown }).prevPlayerPos = { ...w.player.pos };
+      const on = w.sim.time;
+      // (her burn ticks only: a hit with one of her bolts at him is her fan — she casts at a jumper whenever he is in the air
+      // over a top, which is not this rule)
+      const burnHits: number[] = [];
+      w.sim.events.on('hit', (e) => {
+        if (e.targetId !== w.player.id || e.attackerId !== E.id || w.sim.time <= on) return;
+        const boltNear = E.boltIds().some((id) => {
+          const pr = w.sim.projectiles.find((q) => q.id === id);
+          return !!pr && Math.hypot(pr.view().pos.x - w.player.pos.x, pr.view().pos.z - w.player.pos.z) < 1.5;
+        });
+        if (!boltNear) burnHits.push(w.sim.time);
+      });
+      let k = 0;
+      while (w.sim.time < impact + METEOR.burn - 0.05) {
+        hold();
+        const grounded = (w.player as unknown as { motor: { grounded: boolean } }).motor.grounded;
+        const press = mode === 'jump' && grounded && k++ % 2 === 0;
+        w.step(scriptedInput(mode === 'jump' ? ['jump'] : [], press ? ['jump'] : [], [], 0));
+      }
+      void hits;
+      const ticks = burnHits.map((t) => ({ t }));
+      out.push(`${mode}: ${ticks.length} ticks${ticks.length ? ` (first ${(ticks[0].t - on).toFixed(2)} s)` : ''}`);
+      if (mode === 'stand') {
+        expect(ticks.length).toBeGreaterThanOrEqual(1);
+        expect(ticks[0].t - on).toBeGreaterThanOrEqual(METEOR.burnGrace - 1e-6);
+      } else expect(ticks.length, mode).toBe(0);
+    }
+    console.log(`[meteor] struck top burn: ${out.join(' · ')}`);
+  });
+
   it('a body resting on a plinth by its EDGE (centre off it, footprint on it) is marked and struck — the same footprint test for both', { timeout: 120_000 }, () => {
     const top = TOPS[1];
     // centre 0.2 m outside the plinth's east face (x1 −33), his footprint (r ≈ 0.35) over the top

@@ -44,7 +44,9 @@ describe('E10 1: a delivery that silences her ends the pass at once (no crash)',
   it("the reviewer's repro: a 1-pip player killed by the newer of two live phase-two rings — no exception, he dies, nothing of hers after", () => {
     const w = make('ring');
     w.empress.health.damage(EMPRESS.hp / 2 + 1);
-    for (let n = 0; n < 700 && !(e(w).pendingRelease && w.empress.stats.casts.ring === 1); n++) {
+    // (EMPRESS-FAIR R1: the second ring is staged at its windup's start; wait for the step before it LIGHTS)
+    const lightsNext = () => { const pr = e(w).pendingRelease; return !!pr && (pr.lightAt === undefined || w.sim.time >= pr.lightAt - 1e-9); };
+    for (let n = 0; n < 700 && !(e(w).pendingRelease && w.empress.stats.casts.ring === 1 && lightsNext()); n++) {
       w.step();
       heal(w);
     }

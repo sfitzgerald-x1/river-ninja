@@ -50,6 +50,9 @@ function trace(seed: number, wards: boolean): { lines: string[]; court: Box3 | n
   const r = fight('decent', seed, {
     berserk: true,
     maxTime: 120,
+    // (the bot that stops at her fire's edge: a bot that JUMPS her low fire (EMPRESS-FAIR's default) can carry the player
+    // past her court's edge into a ward box, where his own jump meets the ward: a different fight for him, not for her)
+    jumpFire: false,
     setup: (w) => {
       court = (w.empress as unknown as { court: Box3 }).court;
       if (wards) addWards(w);
