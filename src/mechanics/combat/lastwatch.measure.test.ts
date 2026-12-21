@@ -1,0 +1,652 @@
+// THE LAST WATCH (the Mechanics Lead's request): what a final set of white assassins in the Shogun's court costs, MEASURED.
+// A fixture court (K8): 44 × 29 m flat floor, 3 m walls all round (their tops are standing places), a 3 m entry gap in
+// the west wall near its south end, a 3 m doorway in the east wall, his 10 m door in the middle of the north side. N white
+// assassins (class 'phantom', ambush-marked, ONE group, a leashed road ambush — no `pursue`, no hunt), posted on a ring
+// across the court's middle third; the trigger at the court's centre, radius 8 m. The game's real factories
+// (components.createPlayer / spawnEnemies) and the REAL Player, with the max and current pips each row names. The fighter
+// is the enemies coder's (zz_app2): the bench's decentBot (walks in, dodges on the telegraph, cuts what stands in reach)
+// with a 0–3 frame reaction delay per seed, NO ability. Every run goes to its end (all dead, he dies, or 150 s): no
+// healing, no pinning. Rows only under MEASURE=1 (LW_ROWS picks rows: 1,2,3,4,5); one smoke fight by default.
+// Row 5 is a control on the ROAD: main's journey seed 1, the forest's F1 group (groupId 260) as authored.
+import { describe, expect, it } from 'vitest';
+import type { Actor, EnemySpawn, InputState, Level } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput, scriptedInput } from '../../core/input';
+import { box3, Rng, yawOf, type Vec3 } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { terrainFromFn } from '../../core/terrain';
+import { components } from '../../game/registry';
+import * as A from '../../world/ascent';
+import { alongYaw } from '../bandit/botkit';
+import { chestOf } from '../shared/targeting';
+import { decentBot, hintFor, type BenchEvent, type BotSense } from './bench';
+
+const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const DEADA = new Set(['dead', 'assassinated', 'finished']);
+
+// ------------------------------------------------------------------------------------------------ the court (K8)
+export const COURT = { x0: 0, x1: 44, z0: 0, z1: 29, wall: 3, gap: { z0: 2, z1: 5 }, east: { z0: 13, z1: 16 }, door: { x0: 17, x1: 27 } };
+export const CENTRE = { x: 22, y: 0, z: 14.5 };
+export const TRIGGER_RADIUS = 8;
+let sid = 80_000;
+const solid = (l: Level, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, tag = 'lastwatch') =>
+  l.solids.push({ id: sid++, box: box3(x0, y0, z0, x1, y1, z1), material: 'stone', tag });
+/** Six low pieces (2 × 1 m plinths and fallen blocks, 0.6–1.0 m high), off the court's centre axis and clear of the posts. */
+export const DRESSING: [number, number, number, number, number][] = [
+  // x0, z0, x1, z1, height
+  [11, 7, 13, 8, 1.0],
+  [11, 21, 13, 22, 0.8],
+  [31, 7, 33, 8, 0.6],
+  [31, 21, 33, 22, 1.0],
+  [16.5, 4, 17.5, 6, 0.9],
+  [26.5, 23, 27.5, 25, 0.7],
+];
+export function courtLevel(dressing: boolean): Level {
+  const { x0, x1, z0, z1, wall: H } = COURT;
+  const l: Level = {
+    name: 'the last watch (K8 fixture)',
+    bounds: box3(-60, -30, -60, 90, 60, 90),
+    terrain: terrainFromFn(-60, -60, 1, 151, 151, () => 0),
+    solids: [],
+    zones: [],
+    rivers: [],
+    decor: [],
+    spawns: { player: { x: -2, y: 0, z: 3.5 }, playerYaw: Math.PI / 2, enemies: [] },
+    forts: [],
+    checkpoints: [],
+    backdrop: { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0, y: 1, z: 0 }, fog: 0, seed: 1 },
+  };
+  // west wall with its entry gap near the south end
+  solid(l, x0 - 0.5, 0, z0 - 0.5, x0, H, COURT.gap.z0);
+  solid(l, x0 - 0.5, 0, COURT.gap.z1, x0, H, z1 + 0.5);
+  // east wall with its doorway
+  solid(l, x1, 0, z0 - 0.5, x1 + 0.5, H, COURT.east.z0);
+  solid(l, x1, 0, COURT.east.z1, x1 + 0.5, H, z1 + 0.5);
+  // south wall
+  solid(l, x0, 0, z0 - 0.5, x1, H, z0);
+  // north wall with his 10 m door
+  solid(l, x0, 0, z1, COURT.door.x0, H, z1 + 0.5);
+  solid(l, COURT.door.x1, 0, z1, x1, H, z1 + 0.5);
+  if (dressing) for (const [a, b, c, d, h] of DRESSING) solid(l, a, 0, b, c, h, d, 'dressing');
+  return l;
+}
+/** N posts on an ellipse (6 × 4 m) round the centre — inside the court's middle third — facing the centre. */
+/** `far`: the posts on the FAR (east) half of the middle third instead (x 26–29, z 10–19): none within reach of a
+ *  player who springs the trigger coming in from the west gap. */
+export function posts(n: number, far = false): EnemySpawn[] {
+  const out: EnemySpawn[] = [];
+  for (let k = 0; k < n; k++) {
+    const a = Math.PI / 4 + (k * 2 * Math.PI) / n;
+    const pos = far ? { x: k % 2 ? 26 : 29, y: 0, z: 10 + (n === 1 ? 4.5 : (9 * k) / (n - 1)) } : { x: CENTRE.x + Math.sin(a) * 6, y: 0, z: CENTRE.z + Math.cos(a) * 4 };
+    out.push({ id: 900 + k, kind: 'ninja', class: 'phantom', pos, yaw: yawOf({ x: CENTRE.x - pos.x, y: 0, z: CENTRE.z - pos.z }), groupId: 77, ambush: { at: { ...CENTRE }, radius: TRIGGER_RADIUS } });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ one run, measured
+export interface Fair {
+  /** damaging hits on him by a phantom with no telegraph of its own ≥ 0.8 s before. */
+  untold: number;
+  /** the shortest telegraph → hit time (s). */
+  minTell: number;
+  /** the first cut earlier than 1.4 s after the spring. */
+  early: number;
+  firstCutAfterSpring: number;
+  /** two cuts (different attackers) landing within 0.25 s. */
+  doubles: number;
+  /** two different members' telegraphs open at once. */
+  overlaps: number;
+}
+export interface RunOut {
+  died: boolean;
+  won: boolean;
+  timedOut: boolean;
+  lost: number;
+  secs: number;
+  kills: number;
+  tells: number;
+  cuts: number;
+  /** gaps (s) between consecutive telegraph starts of DIFFERENT members. */
+  gaps: number[];
+  /** s from a member's cut to its next vanish. */
+  onFeet: number[];
+  arrivals: number;
+  arrivalsOnDressing: number;
+  letGo: number;
+  phaseOuts: number;
+  heals: number;
+  fair: Fair;
+  reachedDoor?: boolean;
+  sprung: boolean;
+  /** wall: s from the spring to his first stand on the top (−1: never); s he stood on it; cuts landed while on it. */
+  toTop?: number;
+  onTopSecs?: number;
+  cutsOnTop?: number;
+  tellsWhileOnTop?: number;
+  /** arrivals (portal appears) 2.5 m or more above the floor */
+  arrivalsHigh?: number;
+}
+const isDead = (a: Actor) => ((a as B).isDead ? (a as B).isDead() : !a.alive());
+function senseOf(sim: Sim, player: Actor, foes: Actor[], events: BenchEvent[]): BotSense {
+  const p = player as B;
+  return {
+    t: sim.time, me: p.view(), hp: p.hud().hp, ammo: p.hud().shuriken, abilities: p.hud().abilities ?? [], prompt: p.hud().prompt,
+    enemies: foes.filter((e) => e.alive()).map((e) => (e as B).view()).filter((v: B) => !DEADA.has(v.anim)),
+    projectiles: (sim.projectiles as B[]).map((q) => q.view()).filter((v: B) => v.owner !== p.faction && !v.stuck),
+    events,
+    dist: (v) => Math.hypot(v.pos.x - player.pos.x, v.pos.z - player.pos.z),
+    chest: (v) => ({ x: v.pos.x, y: v.pos.y + 1.0, z: v.pos.z }),
+    aim: (target, down = [], pressed = [], released = []) => {
+      const from = chestOf(player);
+      const d = { x: target.x - from.x, y: target.y - from.y, z: target.z - from.z };
+      const l = Math.hypot(d.x, d.y, d.z) || 1;
+      const u = { x: d.x / l, y: d.y / l, z: d.z / l };
+      const inp = scriptedInput(down as never, pressed as never, released as never, yawOf(u));
+      inp.cameraPos = { x: from.x - u.x * 0.5, y: from.y - u.y * 0.5, z: from.z - u.z * 0.5 };
+      inp.aimDir = u;
+      inp.cameraPitch = Math.asin(Math.max(-1, Math.min(1, u.y)));
+      return inp;
+    },
+  };
+}
+
+export type Policy = 'fighter' | 'sprintStraight' | 'sprintCentre' | 'standOnBlock' | 'wall';
+interface RunOpts {
+  level: Level;
+  start: Vec3;
+  /** waypoints he walks (fighter: until a member is awake and present; again whenever none is) */
+  route: Vec3[];
+  /** the group's members (ids) */
+  group: (sim: Sim) => Actor[];
+  maxHp: number;
+  hp: number;
+  seed: number;
+  policy: Policy;
+  maxTime?: number;
+  /** remove every other enemy (the journey control) */
+  only?: (a: Actor) => boolean;
+  door?: (p: Vec3) => boolean;
+  /** standOnBlock: the tops he may stand on (x, top y, z). Default: the K8 fixture's DRESSING. */
+  blocks?: Vec3[];
+  /** wall: after the spring he walks to `at` (on the floor, facing the wall along `yaw`), climbs onto the wall's top
+   *  (height `top`) and stands there `hold` s. */
+  wall?: { at: Vec3; yaw: number; top: number; hold: number };
+}
+export function runOne(o: RunOpts): RunOut {
+  const L = o.level;
+  L.spawns.player = { ...o.start };
+  const sim = new Sim(L);
+  const player = components.createPlayer(sim, L) as unknown as Actor & B;
+  components.spawnEnemies(sim, L);
+  if (o.only) for (const a of sim.actors.filter((q) => q !== player && !o.only!(q))) sim.actors.splice(sim.actors.indexOf(a), 1);
+  for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
+  const h = player.health as { hp: number; max: number };
+  h.max = o.maxHp;
+  h.hp = o.hp;
+  const grp = o.group(sim);
+  const ids = new Set(grp.map((a) => a.id));
+  const log: BenchEvent[] = [];
+  sim.events.onAny((type, p) => log.push({ type: type as never, p: p as Record<string, unknown>, time: sim.time }));
+  if (ENV.LW_TRACE) {
+    console.log('LWT hp ' + grp.map((a) => `${a.id}:${(a as B).view().hp}/${(a as B).view().maxHp} snow ${(a as B).view().snowAssassin}`).join(' '));
+    sim.events.onAny((t, e) => {
+      if (['ambush', 'hit', 'enemyTelegraph', 'teleport', 'playerDamaged'].includes(t as string)) console.log(`LWT ${sim.time.toFixed(2)} ${t} ${JSON.stringify(e).slice(0, 170)}`);
+    });
+  }
+  const vr = new Rng(o.seed * 7919 + 17);
+  const reactFrames = Math.floor(vr.next() * 4);
+  const bot = decentBot(hintFor())(new Rng(o.seed));
+  const queued: InputState[] = [];
+  let wp = 0;
+  let seen = 0;
+  let springAt = -1;
+  let endAt = -1;
+  let reachedDoor = false;
+  let block: Vec3 | null = null;
+  let topAt = -1;
+  let onTopTicks = 0;
+  let climbF = -1;
+  let climbs = 0;
+  let prevMode = '';
+  const onTopAt: number[] = [];
+  const maxSteps = Math.round((o.maxTime ?? 150) / FIXED_DT);
+  let died = false;
+  for (let n = 0; n < maxSteps; n++) {
+    const events = log.slice(seen);
+    seen = log.length;
+    if (springAt < 0 && events.some((e) => e.type === 'ambush' && grp.some((a) => (a as B).groupId === e.p.groupId))) springAt = sim.time;
+    if (!player.alive() || events.some((e) => e.type === 'playerDied')) {
+      died = true;
+      endAt = sim.time;
+      break;
+    }
+    if (grp.every(isDead)) {
+      endAt = sim.time;
+      break;
+    }
+    if (o.door && o.door(player.pos)) {
+      reachedDoor = true;
+      endAt = sim.time;
+      break;
+    }
+    const awake = grp.filter((a) => !isDead(a) && (a as B).awareness() !== 'unaware');
+    const present = awake.filter((a) => a.alive());
+    let inp: InputState;
+    const walk = (sprint: boolean) => {
+      while (wp < o.route.length - 1 && Math.hypot(o.route[wp].x - player.pos.x, o.route[wp].z - player.pos.z) < 1.2) wp++;
+      const g = o.route[wp];
+      return alongYaw(player, Math.atan2(g.x - player.pos.x, g.z - player.pos.z), null, sprint ? ['forward', 'sprint'] : ['forward']);
+    };
+    if (o.policy === 'sprintStraight' || o.policy === 'sprintCentre') inp = walk(true);
+    else if (o.policy === 'standOnBlock') {
+      // to the nearest dressing top, then stand there (no attack, no dodge)
+      if (!block) {
+        let bd = Infinity;
+        const tops = o.blocks ?? DRESSING.map(([a, b, c, d, hh]) => ({ x: (a + c) / 2, y: hh, z: (b + d) / 2 }));
+        for (const q of tops) {
+          const dd = Math.hypot(q.x - player.pos.x, q.z - player.pos.z);
+          if (springAt >= 0 && dd < bd) { bd = dd; block = q; }
+        }
+      }
+      if (!block || springAt < 0) inp = walk(false);
+      else {
+        const d = Math.hypot(block.x - player.pos.x, block.z - player.pos.z);
+        const onTop = player.pos.y > block.y - 0.1 && d < 0.6;
+        if (onTop) inp = emptyInput();
+        else {
+          const m = player.motor?.mode;
+          inp = alongYaw(player, Math.atan2(block.x - player.pos.x, block.z - player.pos.z), null, d < 2.2 ? ['forward', 'jump'] : ['forward'], d < 2.2 && m === 'ground' ? ['jump'] : []);
+        }
+      }
+    } else if (o.policy === 'wall') {
+      const W = o.wall!;
+      const onTop = player.pos.y > W.top - 0.15 && player.motor?.mode === 'ground';
+      if (onTop) {
+        if (topAt < 0) topAt = sim.time;
+        onTopTicks++;
+        inp = emptyInput();
+        if (sim.time - topAt >= W.hold) { endAt = sim.time; break; }
+      } else if (springAt < 0) inp = walk(false);
+      else {
+        const m = player.motor?.mode as string;
+        const d = Math.hypot(W.at.x - player.pos.x, W.at.z - player.pos.z);
+        if (climbF < 0 && m === 'ground' && d > 0.4) inp = alongYaw(player, Math.atan2(W.at.x - player.pos.x, W.at.z - player.pos.z), null, ['forward']);
+        else {
+          // the climb (the movement coder's recipe): run at the face, jump on frame 3 and hold it, jump again when hanging
+          if (climbF < 0) { climbF = 0; climbs++; }
+          const down = ['forward', 'sprint'] as never[];
+          if (climbF >= 3) (down as string[]).push('jump');
+          const pressed = (climbF === 3 || (m === 'ledgeHang' && prevMode !== 'ledgeHang') ? ['jump'] : []) as never[];
+          inp = alongYaw(player, W.yaw, null, down, pressed);
+          climbF++;
+          if (climbF > 150 || (climbF > 10 && m === 'ground' && player.pos.y < 0.5)) climbF = -1; // back on the floor: walk back and try again
+        }
+        prevMode = m;
+      }
+    } else inp = present.length ? bot(senseOf(sim, player, grp, events)) : awake.length ? bot(senseOf(sim, player, grp, events)) : walk(false);
+    if (o.policy === 'wall' || o.policy === 'standOnBlock') sim.step(inp, FIXED_DT); // (a scripted climb: no reaction delay)
+    else {
+      queued.push(inp);
+      sim.step(queued.length > reactFrames ? queued.shift()! : emptyInput(), FIXED_DT);
+    }
+    if (o.wall && player.pos.y > o.wall.top - 0.15) onTopAt.push(sim.time);
+  }
+  if (endAt < 0) endAt = sim.time;
+  // ---- the measurements, from the event log
+  const tells = log.filter((e) => e.type === 'enemyTelegraph' && ids.has(e.p.enemyId as number));
+  const hits = log.filter((e) => e.type === 'hit' && e.p.targetId === player.id && ids.has(e.p.attackerId as number) && (e.p.damage as number) > 0);
+  const lost = Math.min(o.hp, log.filter((e) => e.type === 'playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0));
+  const heals = log.filter((e) => e.type === 'heal').length;
+  void climbs;
+  const fair: Fair = { untold: 0, minTell: Infinity, early: 0, firstCutAfterSpring: -1, doubles: 0, overlaps: 0 };
+  for (const hh of hits) {
+    const t = [...tells].reverse().find((e) => e.p.enemyId === hh.p.attackerId && e.time <= hh.time + 1e-9);
+    const dt = t ? hh.time - t.time : -1;
+    if (!t || dt < 0.8 - 1e-6) fair.untold++;
+    if (t) fair.minTell = Math.min(fair.minTell, dt);
+  }
+  if (hits.length && springAt >= 0) {
+    fair.firstCutAfterSpring = hits[0].time - springAt;
+    if (fair.firstCutAfterSpring < 1.4 - 1e-6) fair.early++;
+  }
+  for (let i = 1; i < hits.length; i++) if (hits[i].p.attackerId !== hits[i - 1].p.attackerId && hits[i].time - hits[i - 1].time < 0.25 - 1e-9) fair.doubles++;
+  // open telegraphs: [start, start + duration], closed early by the member's cancelled teleport or its death
+  const open: { id: number; a: number; b: number }[] = [];
+  for (const t of tells) {
+    const id = t.p.enemyId as number;
+    let b = t.time + (t.p.duration as number);
+    const cut = log.find((e) => e.time > t.time && e.time < b && ((e.type === 'teleportCancelled' && e.p.actorId === id) || (e.type === 'hit' && e.p.targetId === id && e.p.killed === true)));
+    if (cut) b = cut.time;
+    open.push({ id, a: t.time, b });
+  }
+  for (let i = 0; i < open.length; i++)
+    for (let j = i + 1; j < open.length; j++)
+      if (open[i].id !== open[j].id && open[i].a < open[j].b - 1e-9 && open[j].a < open[i].b - 1e-9) {
+        fair.overlaps++;
+        if (ENV.LW_OVL) {
+          const kind = (q: { id: number; a: number }) => tells.find((t) => t.p.enemyId === q.id && Math.abs(t.time - q.a) < 1e-9)?.p.kind;
+          const hitOf = (q: { id: number; a: number; b: number }) => hits.find((hh) => hh.p.attackerId === q.id && hh.time >= q.a && hh.time <= q.a + 1.0)?.time;
+          console.log(`LWO seed ${o.seed} #${open[i].id} ${kind(open[i])} ${open[i].a.toFixed(2)}–${open[i].b.toFixed(2)} hit ${hitOf(open[i])?.toFixed(2) ?? '-'} | #${open[j].id} ${kind(open[j])} ${open[j].a.toFixed(2)}–${open[j].b.toFixed(2)} hit ${hitOf(open[j])?.toFixed(2) ?? '-'}`);
+        }
+      }
+  const gaps: number[] = [];
+  for (let i = 1; i < tells.length; i++) if (tells[i].p.enemyId !== tells[i - 1].p.enemyId) gaps.push(tells[i].time - tells[i - 1].time);
+  const onFeet: number[] = [];
+  for (const hh of hits) {
+    const v = log.find((e) => e.time > hh.time && e.type === 'teleport' && e.p.actorId === hh.p.attackerId && e.p.phase === 'vanish');
+    if (v) onFeet.push(v.time - hh.time);
+  }
+  // (a cut that missed still ends its sequence: its next vanish after its strike) — from the swing's own 'swipe'
+  const appears = log.filter((e) => e.type === 'teleport' && e.p.phase === 'appear' && ids.has(e.p.actorId as number));
+  const arrivalsOnDressing = appears.filter((e) => ((e.p.to as Vec3)?.y ?? 0) > 0.3).length;
+  const letGo = log.filter((e) => e.type === 'ambush' && grp.some((a) => (a as B).groupId === e.p.groupId)).length - (springAt >= 0 ? 1 : 0);
+  return {
+    died,
+    won: !died && grp.every(isDead),
+    timedOut: !died && !grp.every(isDead) && !reachedDoor,
+    lost: died ? o.hp : lost,
+    secs: springAt >= 0 ? endAt - springAt : -1,
+    kills: grp.filter(isDead).length,
+    tells: tells.length,
+    cuts: hits.length,
+    gaps,
+    onFeet,
+    arrivals: appears.length,
+    arrivalsOnDressing,
+    letGo: Math.max(0, letGo),
+    phaseOuts: grp.reduce((a, q) => a + ((q as B).perchOuts ?? 0), 0),
+    heals,
+    fair,
+    reachedDoor,
+    sprung: springAt >= 0,
+    toTop: topAt >= 0 && springAt >= 0 ? topAt - springAt : -1,
+    onTopSecs: onTopTicks * FIXED_DT,
+    cutsOnTop: o.wall ? hits.filter((hh) => onTopAt.some((t) => Math.abs(t - hh.time) < FIXED_DT * 0.5)).length : undefined,
+    tellsWhileOnTop: o.wall ? tells.filter((t) => onTopAt.some((q) => Math.abs(q - t.time) < FIXED_DT * 0.5)).length : undefined,
+    arrivalsHigh: appears.filter((e) => ((e.p.to as Vec3)?.y ?? 0) >= 2.5).length,
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ rows
+const med = (a: number[]) => {
+  if (!a.length) return NaN;
+  const s = [...a].sort((x, y) => x - y);
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+const f1 = (v: number) => (Number.isFinite(v) ? v.toFixed(1) : '-');
+const f2 = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : '-');
+export function rowLine(name: string, rs: RunOut[]): string {
+  const deaths = rs.filter((r) => r.died).length;
+  const wins = rs.filter((r) => r.won).length;
+  const tos = rs.filter((r) => r.timedOut).length;
+  const lost = rs.map((r) => r.lost);
+  const secs = rs.filter((r) => r.secs >= 0).map((r) => r.secs);
+  const gaps = rs.flatMap((r) => r.gaps);
+  const feet = rs.flatMap((r) => r.onFeet);
+  const fr = rs.reduce((a, r) => ({ u: a.u + r.fair.untold, e: a.e + r.fair.early, d: a.d + r.fair.doubles, o: a.o + r.fair.overlaps, mt: Math.min(a.mt, r.fair.minTell) }), { u: 0, e: 0, d: 0, o: 0, mt: Infinity });
+  const first = rs.filter((r) => r.fair.firstCutAfterSpring >= 0).map((r) => r.fair.firstCutAfterSpring);
+  return (
+    `LW | ${name.padEnd(44)} | deaths ${deaths}/${rs.length} wins ${wins} timeouts ${tos} | pips lost median ${f1(med(lost))} worst ${Math.max(...lost)} | s median ${f1(med(secs))} | kills median ${f1(med(rs.map((r) => r.kills)))} | ` +
+    `tells ${rs.reduce((a, r) => a + r.tells, 0)} cuts landed ${rs.reduce((a, r) => a + r.cuts, 0)} | gap between members' tells median ${f2(med(gaps))} min ${f2(Math.min(...gaps))} | cut → its next vanish median ${f2(med(feet))} | ` +
+    `arrivals ${rs.reduce((a, r) => a + r.arrivals, 0)} (on dressing ${rs.reduce((a, r) => a + r.arrivalsOnDressing, 0)}) let-go ${rs.reduce((a, r) => a + r.letGo, 0)} phase-outs ${rs.reduce((a, r) => a + r.phaseOuts, 0)} heals ${rs.reduce((a, r) => a + r.heals, 0)} | ` +
+    `FAIR untold ${fr.u} (min tell→hit ${f2(fr.mt)} s) first cut < 1.4 s ${fr.e} (min ${f2(Math.min(...first))} s) two within 0.25 s ${fr.d} overlapping tells ${fr.o}`
+  );
+}
+
+const GAP_IN: Vec3 = { x: 1.5, y: 0, z: 3.5 };
+const START: Vec3 = { x: -2, y: 0, z: 3.5 };
+const DOOR: Vec3 = { x: 22, y: 0, z: 30 };
+const atDoor = (p: Vec3) => p.z >= COURT.z1 && p.x > COURT.door.x0 && p.x < COURT.door.x1;
+function courtRun(n: number, maxHp: number, hp: number, seed: number, policy: Policy, dressing: boolean, far = false): RunOut {
+  const level = courtLevel(dressing);
+  level.spawns.enemies = posts(n, far);
+  const route = policy === 'sprintStraight' ? [GAP_IN, DOOR] : policy === 'sprintCentre' ? [GAP_IN, { ...CENTRE }, DOOR] : [GAP_IN, { ...CENTRE }];
+  return runOne({
+    level, start: START, route, maxHp, hp, seed, policy,
+    group: (sim) => sim.actors.filter((a) => (a as B).groupId === 77),
+    door: policy === 'sprintStraight' || policy === 'sprintCentre' ? atDoor : undefined,
+    maxTime: policy === 'standOnBlock' ? 40 : 150,
+  });
+}
+
+
+// ------------------------------------------------------------------------------------------------ THE FORECOURT (the lead's layout)
+// /Users/scott/workspace/river-ninja-mechanics-lead/shots/upper-valley/last-watch.md, DRAFT 1, on a flat floor: the same x,
+// z' = z − 906 (z' 0 = the south wall, 29 = his hall's face). Walls 3 m (west, east, south; `wallT` thick, built outward);
+// the hall's face 8 m high with his doors x −5…5 open (the fixture's only stand-in for the hall); the west gap z' 3…6, the
+// east doorway z' 12.5…15.5. THE PIECES (solid, `pieces`): the two screens' bases, the gate's piers (6 m posts), the fallen
+// lintel (as an axis box: the draft's lies at a slant from (4.5, 9) to (9.5, 7)), the bell, five garden stones, the basin.
+// The kerb (0.3 m) and the guardian plinths are not built. The three hides; the trigger at the gate (0, 11), radius 7.
+export const FC = { x0: -22, x1: 22, z0: 0, z1: 29, wall: 3, gap: { z0: 3, z1: 6 }, east: { z0: 12.5, z1: 15.5 }, door: { x0: -5, x1: 5 } };
+export const FC_TRIGGER = { x: 0, y: 0, z: 11 };
+export const FC_TRIGGER_RADIUS = 7;
+/** [x0, z0, x1, z1, height, name] */
+export const FC_PIECES: [number, number, number, number, number, string][] = [
+  [-19, 7.8, -13, 8.2, 1.0, 'west screen base'],
+  [15.8, 9, 16.2, 17, 1.0, 'east screen base'],
+  [-4.2, 10, -3.0, 11.5, 6.0, 'gate pier W'],
+  [3.0, 10, 4.2, 11.5, 6.0, 'gate pier E'],
+  [4.5, 7.5, 9.5, 8.5, 0.9, 'fallen lintel'],
+  [-13.2, 12, -10.8, 14, 1.0, 'bell'],
+  [-8.5, 1.6, -7.5, 2.4, 0.9, 'stone 1'],
+  [-5, 3.6, -4, 4.4, 0.7, 'stone 2'],
+  [-1.5, 1.1, -0.5, 1.9, 0.5, 'stone 3'],
+  [5, 2.1, 6, 2.9, 0.8, 'stone 4'],
+  [8, 3.8, 9, 4.6, 0.6, 'stone 5'],
+  [-9.8, 22.5, -8.2, 23.5, 0.9, 'basin'],
+];
+/** The draft's three hides; a 4th and 5th are mine (the draft names three), at the court's NW and SE. */
+export const FC_HIDES: Vec3[] = [
+  { x: -12.5, y: 0, z: 15.5 },
+  { x: 14.5, y: 0, z: 17.5 },
+  { x: 2, y: 0, z: 3 },
+  { x: -17, y: 0, z: 22 },
+  { x: 18, y: 0, z: 4 },
+];
+export function forecourtLevel(pieces: boolean, wallT = 0.5, extra: [number, number, number, number, number][] = []): Level {
+  const { x0, x1, z0, z1, wall: H } = FC;
+  const l = courtLevel(false);
+  l.name = 'the last watch: the forecourt (fixture)';
+  l.solids = [];
+  solid(l, x0 - wallT, 0, z0 - wallT, x0, H, FC.gap.z0);
+  solid(l, x0 - wallT, 0, FC.gap.z1, x0, H, z1);
+  solid(l, x1, 0, z0 - wallT, x1 + wallT, H, FC.east.z0);
+  solid(l, x1, 0, FC.east.z1, x1 + wallT, H, z1);
+  solid(l, x0, 0, z0 - wallT, x1, H, z0);
+  // his hall's face (8 m), doors x −5…5
+  solid(l, x0 - wallT, 0, z1, FC.door.x0, 8, z1 + 1);
+  solid(l, FC.door.x1, 0, z1, x1 + wallT, 8, z1 + 1);
+  if (pieces) for (const [a, b, c, d, h] of FC_PIECES) solid(l, a, 0, b, c, h, d, 'piece');
+  for (const [a, b, c, d, h] of extra) solid(l, a, 0, b, c, h, d, 'extra');
+  return l;
+}
+export function fcSpawns(n: number): EnemySpawn[] {
+  return FC_HIDES.slice(0, n).map((pos, k) => ({ id: 900 + k, kind: 'ninja' as const, class: 'phantom' as const, pos: { ...pos }, yaw: yawOf({ x: FC_TRIGGER.x - pos.x, y: 0, z: FC_TRIGGER.z - pos.z }), groupId: 77, ambush: { at: { ...FC_TRIGGER }, radius: FC_TRIGGER_RADIUS } }));
+}
+export type Entry = 'west' | 'east';
+const FC_ROUTE: Record<Entry, { start: Vec3; route: Vec3[] }> = {
+  west: { start: { x: -24, y: 0, z: 4.5 }, route: [{ x: -19, y: 0, z: 4.5 }, { x: -11, y: 0, z: 6 }, { x: -2, y: 0, z: 9 }, { x: 0, y: 0, z: 13 }] },
+  east: { start: { x: 24, y: 0, z: 14 }, route: [{ x: 19, y: 0, z: 14 }, { x: 18.5, y: 0, z: 7.5 }, { x: 11, y: 0, z: 6 }, { x: 4, y: 0, z: 6.5 }, { x: 1.5, y: 0, z: 9 }, { x: 0, y: 0, z: 13 }] },
+};
+const FC_DOOR: Vec3 = { x: 0, y: 0, z: 29.8 };
+const fcAtDoor = (p: Vec3) => p.z >= FC.z1 && p.x > FC.door.x0 && p.x < FC.door.x1;
+export function fcRun(n: number, maxHp: number, hp: number, seed: number, policy: Policy, entry: Entry, pieces: boolean, wall?: RunOpts['wall'], wallT = 0.5): RunOut {
+  const level = forecourtLevel(pieces, wallT);
+  level.spawns.enemies = fcSpawns(n);
+  const R = FC_ROUTE[entry];
+  const sprint = policy === 'sprintStraight' || policy === 'sprintCentre';
+  return runOne({
+    level, start: R.start, route: sprint ? [...R.route, FC_DOOR] : R.route, maxHp, hp, seed, policy,
+    group: (sim) => sim.actors.filter((a) => (a as B).groupId === 77),
+    door: sprint ? fcAtDoor : undefined,
+    blocks: FC_PIECES.filter((q) => q[4] <= 1.0).map(([a, b, c, d, h]) => ({ x: (a + c) / 2, y: h, z: (b + d) / 2 })),
+    wall,
+    maxTime: policy === 'standOnBlock' ? 40 : policy === 'wall' ? 120 : 150,
+  });
+}
+
+// ------------------------------------------------------------------------------------------------ (8) THE PIERS
+/** One scripted try at the east pier (x 3.0–4.2, z' 10–11.5, 6 m): does the real Player get his feet onto its top? */
+export interface PierTry { got: boolean; maxY: number; hung: boolean }
+export function pierTry(how: 'jump' | 'doubleJump' | 'runUp' | 'runUpDouble' | 'runUpKick' | 'phase', from: 'floor' | 'block', k: number): PierTry {
+  // the 1.0 m piece beside it: a 1.2 × 1.5 block against the pier's south face (x 3.0–4.2, z' 8.5–10)
+  const extra: [number, number, number, number, number][] = from === 'block' ? [[3.0, 8.5, 4.2, 10, 1.0]] : [];
+  const level = forecourtLevel(true, 0.5, extra);
+  const r = new Rng(9001 + k * 31 + (from === 'block' ? 7 : 0) + how.length * 101);
+  // he faces the pier's south face (+z) from a run-up of d m (floor) or stands on the block (block), offset in x
+  const off = r.range(-0.45, 0.45);
+  const d = from === 'floor' ? r.range(1.0, 5.0) : r.range(0.2, 1.2);
+  const startZ = from === 'floor' ? 10 - d : 8.5 + 1.5 - d;
+  const start = { x: 3.6 + off, y: from === 'floor' ? 0 : 1.0, z: Math.max(from === 'floor' ? 3 : 8.6, startZ) };
+  level.spawns.player = start;
+  const sim = new Sim(level);
+  const player = components.createPlayer(sim, level) as unknown as Actor & B;
+  for (let q = 0; q < 10; q++) sim.step(emptyInput(), FIXED_DT);
+  if (how === 'phase') player.grantAbility?.('phase');
+  const jf = 2 + Math.floor(r.next() * 8); // the first jump's frame
+  const j2 = jf + 8 + Math.floor(r.next() * 25); // the second press (double jump / kick / Phase)
+  let got = false;
+  let hung = false;
+  let maxY = player.pos.y;
+  let prev = '';
+  for (let f = 0; f < 240 && !got; f++) {
+    const m = player.motor?.mode as string;
+    const down: string[] = ['forward'];
+    const pressed: string[] = [];
+    if (how !== 'jump' && how !== 'doubleJump') down.push('sprint');
+    if (f >= jf) down.push('jump');
+    if (f === jf) pressed.push('jump');
+    if ((how === 'doubleJump' || how === 'runUpDouble' || how === 'runUpKick') && f === j2) pressed.push('jump');
+    if (how === 'phase' && f === j2) pressed.push('ability3');
+    if (m === 'ledgeHang' && prev !== 'ledgeHang') { pressed.push('jump'); hung = true; }
+    // a kick: away from the face (back), then forward again for the double jump
+    const yaw = how === 'runUpKick' && f > j2 && f < j2 + 10 ? Math.PI : 0;
+    sim.step(alongYaw(player, yaw, null, down as never[], pressed as never[]), FIXED_DT);
+    prev = m;
+    maxY = Math.max(maxY, player.pos.y);
+    if (player.pos.y >= 5.9 && player.pos.x > 2.9 && player.pos.x < 4.3 && player.pos.z > 9.9 && player.pos.z < 11.6 && player.motor?.mode === 'ground') got = true; // (feet ON the top, standing: a hang does not count)
+  }
+  return { got, maxY, hung };
+}
+
+describe('THE LAST WATCH (K8 fixture)', () => {
+  it('smoke: the court builds, three assassins spring and the fighter fights one seed to its end', { timeout: 600_000 }, () => {
+    const r = courtRun(3, 7, 7, 1, 'fighter', false);
+    console.log(rowLine('smoke N 3, 7 / 7, seed 1', [r]));
+    expect(r.sprung).toBe(true);
+    expect(r.won || r.died || r.timedOut).toBe(true);
+  });
+
+  const rows = new Set((ENV.LW_ROWS ?? '1,2,3,4,5').split(','));
+  const SEEDS = Number(ENV.LW_SEEDS ?? 20);
+  const runs = (f: (seed: number) => RunOut) => Array.from({ length: SEEDS }, (_, i) => f(i + 1));
+
+  it.runIf(ENV.MEASURE === '1')('THE ROWS', { timeout: 12 * 3_600_000 }, () => {
+    if (rows.has('1') || rows.has('2'))
+      for (const n of [3, 4, 5]) {
+        if (n === 3 && !rows.has('1')) continue;
+        if (n > 3 && !rows.has('2')) continue;
+        for (const hp of [7, 4, 2]) console.log(rowLine(`(${n === 3 ? 1 : 2}) N ${n}, fighter, 7 max / ${hp}`, runs((s) => courtRun(n, 7, hp, s, 'fighter', false))));
+      }
+    if (rows.has('1b')) for (const n of [3, 4, 5]) for (const hp of [7, 4, 2]) console.log(rowLine(`(1b) N ${n}, fighter, FAR-HALF posts, 7 max / ${hp}`, runs((s) => courtRun(n, 7, hp, s, 'fighter', false, true))));
+    if (rows.has('3')) {
+      const st = runs((s) => courtRun(3, 7, 7, s, 'sprintStraight', false));
+      console.log(rowLine('(3) N 3, sprinter gap → door, straight', st) + ` | sprung ${st.filter((r) => r.sprung).length} reached the door ${st.filter((r) => r.reachedDoor).length}`);
+      const sc = runs((s) => courtRun(3, 7, 7, s, 'sprintCentre', false));
+      console.log(rowLine('(3) N 3, sprinter gap → centre → door', sc) + ` | sprung ${sc.filter((r) => r.sprung).length} reached the door ${sc.filter((r) => r.reachedDoor).length}`);
+    }
+    if (rows.has('4')) {
+      for (const hp of [7, 4, 2]) console.log(rowLine(`(4) N 3, fighter, DRESSING, 7 max / ${hp}`, runs((s) => courtRun(3, 7, hp, s, 'fighter', true))));
+      console.log(rowLine('(4) N 3, stands on a block (40 s), DRESSING, 7 / 7', runs((s) => courtRun(3, 7, 7, s, 'standOnBlock', true))));
+    }
+    if (rows.has('5')) {
+      // THE ROAD CONTROL: journey seed 1, the forest's F1 group (groupId 260) as authored; the player 15 m before its
+      // trigger on the forest road, walking it
+      const out: RunOut[] = [];
+      for (let s = 1; s <= SEEDS; s++) {
+        const L = (A.buildJourney as (seed: number) => Level)(1);
+        const g = L.spawns.enemies.filter((e) => e.groupId === 260);
+        const at = g[0].ambush!.at;
+        const path = ['snow-road', 'snow-road-narrows-1', 'snow-road-2'].flatMap((id) => (L.paths ?? []).find((p) => p.id === id)!.points); // (the road through F1's trigger)
+        let k = 0;
+        let bd = Infinity;
+        path.forEach((q, i) => {
+          const d = Math.hypot(q.x - at.x, q.z - at.z);
+          if (d < bd) { bd = d; k = i; }
+        });
+        let j = k;
+        while (j > 0 && Math.hypot(path[j].x - at.x, path[j].z - at.z) < 15) j--;
+        const start = { ...path[j], y: path[j].y + 0.05 };
+        out.push(runOne({ level: L, start, route: [...path.slice(j + 1, k + 1).map((q) => ({ ...q })), { ...at }], maxHp: 7, hp: 7, seed: s, policy: 'fighter', group: (sim) => sim.actors.filter((a) => (a as B).groupId === 260), only: (a) => (a as B).groupId === 260 }));
+      }
+      console.log(rowLine('(5) ROAD: journey seed 1, F1 (group 260), fighter 7 / 7', out));
+    }
+  });
+});
+
+describe('THE LAST WATCH (the forecourt layout)', () => {
+  const rows = new Set((ENV.LW_ROWS ?? '').split(','));
+  const SEEDS = Number(ENV.LW_SEEDS ?? 20);
+  const runs = (f: (seed: number) => RunOut) => Array.from({ length: SEEDS }, (_, i) => f(i + 1));
+  const both = (name: string, f: (e: Entry) => (seed: number) => RunOut, tail: (rs: RunOut[]) => string = () => '') => {
+    for (const e of ['west', 'east'] as Entry[]) {
+      const rs = runs(f(e));
+      console.log(rowLine(`${name}, ${e}`, rs) + tail(rs));
+    }
+  };
+  it('smoke: the forecourt builds and springs (one seed, west)', { timeout: 600_000 }, () => {
+    const r = fcRun(3, 7, 7, 1, 'fighter', 'west', true);
+    console.log(rowLine('FC smoke N 3, 7 / 7, seed 1, west', [r]));
+    expect(r.sprung).toBe(true);
+  });
+  it.runIf(ENV.MEASURE === '1')('THE FORECOURT ROWS', { timeout: 12 * 3_600_000 }, () => {
+    if (rows.has('f1') || rows.has('f2'))
+      for (const n of [3, 4, 5]) {
+        if (n === 3 && !rows.has('f1')) continue;
+        if (n > 3 && !rows.has('f2')) continue;
+        for (const hp of [7, 4, 2]) both(`FC (${n === 3 ? 1 : 2}) N ${n}, fighter, pieces, 7 / ${hp}`, (e) => (s) => fcRun(n, 7, hp, s, 'fighter', e, true));
+      }
+    if (rows.has('f3')) both('FC (3) N 3, sprinter → his doors', (e) => (s) => fcRun(3, 7, 7, s, 'sprintCentre', e, true), (rs) => ` | sprung ${rs.filter((r) => r.sprung).length} reached the doors ${rs.filter((r) => r.reachedDoor).length}`);
+    if (rows.has('f4')) {
+      for (const hp of [7, 4, 2]) both(`FC (4) N 3, fighter, BARE (no pieces), 7 / ${hp}`, (e) => (s) => fcRun(3, 7, hp, s, 'fighter', e, false));
+      both('FC (4) N 3, stands on the nearest ≤ 1 m piece (40 s), 7 / 7', (e) => (s) => fcRun(3, 7, 7, s, 'standOnBlock', e, true));
+    }
+    if (rows.has('f7'))
+      for (const t of [0.5, 1.0, 2.0]) {
+        // the west wall (22 m from the trigger) and the south wall (11 m from it), from inside the court
+        const W = { at: { x: -20.6, y: 0, z: 10 }, yaw: -Math.PI / 2, top: FC.wall, hold: 60 };
+        const S = { at: { x: -4, y: 0, z: 1.4 }, yaw: Math.PI, top: FC.wall, hold: 60 };
+        for (const [nm, wall] of [['west wall', W], ['south wall', S]] as const) {
+          const rs = runs((s) => fcRun(3, 7, 7, s, 'wall', 'west', true, wall, t));
+          console.log(rowLine(`FC (7) N 3, climbs the ${nm} (${t} m thick) and stays 60 s`, rs) + ` | on top ${rs.filter((r) => (r.toTop ?? -1) >= 0).length}/${rs.length} (to the top median ${f1(med(rs.filter((r) => (r.toTop ?? -1) >= 0).map((r) => r.toTop!)))} s) secs on top median ${f1(med(rs.map((r) => r.onTopSecs ?? 0)))} | cuts on the top ${rs.reduce((a, r) => a + (r.cutsOnTop ?? 0), 0)} tells while he stood there ${rs.reduce((a, r) => a + (r.tellsWhileOnTop ?? 0), 0)} arrivals ≥ 2.5 m up ${rs.reduce((a, r) => a + (r.arrivalsHigh ?? 0), 0)}`);
+        }
+      }
+    if (rows.has('f8'))
+      for (const from of ['floor', 'block'] as const)
+        for (const how of ['jump', 'doubleJump', 'runUp', 'runUpDouble', 'runUpKick', 'phase'] as const) {
+          const t = Array.from({ length: 20 }, (_, k) => pierTry(how, from, k));
+          console.log(`FC (8) PIER from the ${from}, ${how}: on its top ${t.filter((q) => q.got).length}/20 | highest feet median ${f2(med(t.map((q) => q.maxY)))} max ${f2(Math.max(...t.map((q) => q.maxY)))} m | hung on its edge ${t.filter((q) => q.hung).length}`);
+        }
+    if (rows.has('f5')) {
+      const out: RunOut[] = [];
+      for (let s = 1; s <= SEEDS; s++) {
+        const L = (A.buildJourney as (seed: number) => Level)(1);
+        const g = L.spawns.enemies.filter((e) => e.groupId === 260);
+        const at = g[0].ambush!.at;
+        const path = ['snow-road', 'snow-road-narrows-1', 'snow-road-2'].flatMap((id) => (L.paths ?? []).find((p) => p.id === id)!.points); // (the road through F1's trigger)
+        let k = 0;
+        let bd = Infinity;
+        path.forEach((q, i) => {
+          const d = Math.hypot(q.x - at.x, q.z - at.z);
+          if (d < bd) { bd = d; k = i; }
+        });
+        let j = k;
+        while (j > 0 && Math.hypot(path[j].x - at.x, path[j].z - at.z) < 15) j--;
+        const start = { ...path[j], y: path[j].y + 0.05 };
+        out.push(runOne({ level: L, start, route: [...path.slice(j + 1, k + 1).map((q) => ({ ...q })), { ...at }], maxHp: 7, hp: 7, seed: s, policy: 'fighter', group: (sim) => sim.actors.filter((a) => (a as B).groupId === 260), only: (a) => (a as B).groupId === 260 }));
+      }
+      console.log(rowLine('(5) ROAD: journey seed 1, F1 (group 260, pursue as authored), fighter 7 / 7', out));
+    }
+  });
+});
