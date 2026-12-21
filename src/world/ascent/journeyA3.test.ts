@@ -24,6 +24,7 @@ import { reachClosure } from './closure';
 import { buildJourney, JOURNEY_PARTS } from './journey';
 import { arenasOf } from './arenas';
 import type { Box3 } from '../../core/math';
+import { STRETCH_OF } from '../stretch';
 
 const T = { timeout: 1_200_000 };
 const byBoss = (bosses: Partial<Record<BossId, EnemyFactory>>, fallback: EnemyFactory): EnemyFactory => (spawn, level, deps) => (spawn.boss ? (bosses[spawn.boss] ?? fallback) : fallback)(spawn, level, deps);
@@ -85,8 +86,11 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       type LateOf = { late?: { structures: { applied?: { solids: [number, number] } } }[] };
       const lateRanges = (JOURNEY_PARTS.get(level)?.legs ?? []).flatMap((s) => (s as unknown as LateOf).late ?? []).map((a) => a.structures.applied?.solids).filter((r): r is [number, number] => !!r);
       const isLate = (id: number) => lateRanges.some(([a, b]) => id >= a && id < b);
+      // (on the stretched journey a POST-STRETCH job's solids come after the late ones: excused by the stretch's `replaced`
+      // record, which lists each by its job)
+      const postAdded = new Set((STRETCH_OF.get(level)?.replaced ?? []).filter((r) => r.kind === 'solid' && !r.removed).map((r) => r.id));
       const after = level.solids.filter((s) => s.id > ids[ids.length - 1]);
-      expect(after.filter((s) => !LATER.has(s.tag ?? '') && !isLate(s.id)).map((s) => `${s.id}:${s.tag}`)).toEqual([]);
+      expect(after.filter((s) => !LATER.has(s.tag ?? '') && !isLate(s.id) && !postAdded.has(s.id)).map((s) => `${s.id}:${s.tag}`)).toEqual([]);
       const a3 = arenasOf(level).find((a) => a.stop === 'A3')!;
       expect(got.every((s) => a3.decks.includes(s.id))).toBe(true);
     });
