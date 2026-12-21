@@ -75,7 +75,20 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
 /** THE ORACLE, written by hand (not the production function): is `p` in a shrine disc or another group's ambush ground? */
 function oracle(L: Level, groupId: number, fortPost: boolean, p: { x: number; y: number; z: number }): boolean {
   for (const c of L.checkpoints) if (c.shrine && Math.hypot(p.x - c.pos.x, p.z - c.pos.z) <= 15 && Math.abs(p.y - c.pos.y) <= 6) return true;
-  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
+  const hunters = new Set((L.hunts ?? []).map((h) => h.id));
+  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && !(e.ambush.hunt !== undefined && hunters.has(e.ambush.hunt)) && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
+  // a hunt's ground (a closed polygon, edges inside): crossings of a ray to +x, and the edges by distance
+  for (const h of L.hunts ?? []) {
+    const P = h.bounds;
+    let inside = false;
+    for (let i = 0; i < P.length; i++) {
+      const a = P[i], b = P[(i + 1) % P.length];
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z)) / ((b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1)));
+      if (Math.hypot(p.x - (a.x + t * (b.x - a.x)), p.z - (a.z + t * (b.z - a.z))) <= 1e-6) return true;
+      if ((a.z > p.z) !== (b.z > p.z) && p.x < a.x + ((p.z - a.z) * (b.x - a.x)) / (b.z - a.z)) inside = !inside;
+    }
+    if (inside) return true;
+  }
   return false;
 }
 
