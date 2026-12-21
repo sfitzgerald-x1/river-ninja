@@ -33,7 +33,7 @@ const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === '
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
-import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
@@ -112,7 +112,7 @@ if (saved) {
   shrineTracker.restore(saved.shrine, saved.shrines);
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
   // a pose saved on a level of another shape (a reshaped / stretched journey) is not trusted: the shrine's own position
-  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null ? resumePoseOf(saved, level) : null);
+  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null ? resumePoseOf(saved, level) : null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   resumePose = shrineTracker.last !== null ? { ...pose.pos, yaw: pt.yaw } : null;
   level.spawns.player = pose.pos;
   level.spawns.playerYaw = spawnYaw = pt.yaw;
@@ -480,7 +480,7 @@ function stepShrines(): void {
   const cp = shrineTracker.step({ pos: player.pos, alive: player.alive(), grounded: v.grounded }, inFight);
   if (!cp) return;
   const pt = resumePoint(level, cp.id, runSpawn);
-  const pose = resolveResumePose(sim.physics, pt, null);
+  const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   resumePose = { ...pose.pos, yaw: pt.yaw };
   toast(cp.name ?? 'Shrine reached');
   saveDue = true;
@@ -521,7 +521,7 @@ function respawnUnbeatenGroups(si: SimContext['input']): void {
 function resumeAfterDeath(si: SimContext['input']): void {
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
   const stored = shrineTracker.last !== null ? resumePose : null;
-  const pose = resolveResumePose(sim.physics, pt, stored);
+  const pose = resolveResumePose(sim.physics, pt, stored, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   if (shrineTracker.last !== null) resumePose = { ...pose.pos, yaw: pt.yaw };
   respawnUnbeatenGroups(si);
   spawnYaw = pt.yaw;
