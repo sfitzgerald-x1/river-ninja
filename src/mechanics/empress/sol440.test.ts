@@ -87,12 +87,14 @@ describe('SOL #440 (1): nothing of hers lands inside an opening', () => {
     }
     expect(impact, 'a meteor fell').toBeGreaterThan(0);
     let opened = -1;
+    // (the impact's own step began one tick before the time read after it: the opening may start on that step)
+    if (E.windowUntil > w.sim.time && E.windowFrom >= impact - 1 / 60 - 1e-9) opened = E.windowFrom;
     for (let i = 0; i < 3 * 60 && opened < 0; i++) {
       step();
-      if (E.windowUntil > w.sim.time && E.windowFrom >= impact - 1e-9) opened = E.windowFrom;
+      if (E.windowUntil > w.sim.time && E.windowFrom >= impact - 1 / 60 - 1e-9) opened = E.windowFrom;
     }
     console.log(`[sol440] (1) meteor: impact ${impact.toFixed(2)} s, her opening from ${opened >= 0 ? opened.toFixed(2) : '—'}`);
-    expect(opened, 'an opening after the meteor').toBeGreaterThanOrEqual(impact - 1e-9);
+    expect(opened, 'an opening after the meteor').toBeGreaterThanOrEqual(impact - 1 / 60 - 1e-9);
     expect(opened - impact, 'the opening follows the impact itself (her feet already on the floor), not a later cast').toBeLessThan(1.0);
   });
 });
@@ -252,5 +254,68 @@ describe('SOL #440 (3b): every tell she publishes with litEvent is settled by ex
       expect(lit, `${what}: some lit`).toBeGreaterThan(0);
     }
     console.log(`[sol440] (3b) ${rows.join(' · ')}`);
+  });
+});
+
+describe("SOL #440 re-read (1): the meteor's opening opens on its impact step, and no burn of hers hurts him inside it", () => {
+  it('after a meteor: no cast begins on the impact step, the opening starts at the impact, and standing back on the burning top inside the opening costs nothing', { timeout: 300_000 }, () => {
+    const { w, E, hits, place, step } = rig(PLINTH);
+    const H = E as unknown as Her & { debug(): { act: string } };
+    let impact = -1;
+    let box: Box3 | null = null;
+    for (let i = 0; i < 20 * 60 && impact < 0; i++) {
+      const m = E.meteorState();
+      if (m) box = m.box;
+      step();
+      if (m && !E.meteorState()) impact = w.sim.time;
+    }
+    expect(impact, 'a meteor fell').toBeGreaterThan(0);
+    const actAtImpact = H.debug().act;
+    const from = E.windowFrom, until = E.windowUntil;
+    // back onto the struck top's middle, held there through the opening (after the burn's own 0.5 s grace)
+    const top = { x: (box!.min.x + box!.max.x) / 2, z: (box!.min.z + box!.max.z) / 2 };
+    const n0 = hits.length;
+    const acts = new Set<string>();
+    while (w.sim.time < until - 1e-9) {
+      if (w.sim.time >= impact + 0.55) place(top, box!.max.y);
+      step();
+      acts.add(H.debug().act);
+    }
+    const burnsInside = hits.slice(n0).filter((h) => h.t < until - 1e-9 && h.kind === 'enemyFire').length;
+    console.log(`[sol440] re-read (1): impact ${impact.toFixed(3)} s, her act then '${actAtImpact}', opening ${from.toFixed(3)}–${until.toFixed(3)} s, her acts in it ${[...acts].join(',')}, burns on him inside it ${burnsInside}`);
+    expect(Math.abs(from - impact), 'the opening starts on the impact step (its step began one tick before the time read after it)').toBeLessThanOrEqual(1 / 60 + 1e-6);
+    expect(['rise', 'charge', 'cast', 'dash'].includes(actAtImpact), `no new action on the impact step (${actAtImpact})`).toBe(false);
+    expect(burnsInside, 'no burn of hers inside her opening').toBe(0);
+  });
+});
+
+describe('SOL #440 re-read (2): a resume replaces her with the same owner id — her tell ids never repeat', () => {
+  it('the real replacement (retire, remove, a fresh Empress with the same spawn): every (ownerId, tellId) is published once and settled once', { timeout: 300_000 }, async () => {
+    const { createDragonEmpress } = await import('./empress');
+    const { w, E, step } = rig();
+    const pub: string[] = [];
+    const settled = new Map<string, string[]>();
+    w.sim.events.on('groundTell', (e) => e.tellId !== undefined && pub.push(`${e.ownerId}:${e.tellId}`));
+    w.sim.events.on('groundTellLit', (e) => settled.set(`${e.ownerId}:${e.tellId}`, [...(settled.get(`${e.ownerId}:${e.tellId}`) ?? []), 'lit']));
+    w.sim.events.on('groundTellCancel', (e) => settled.set(`${e.ownerId}:${e.tellId}`, [...(settled.get(`${e.ownerId}:${e.tellId}`) ?? []), 'cancel']));
+    E.force = 'ring';
+    // her first ring's warning, then the resume replaces her mid-warning (its tell cancelled)
+    for (let i = 0; i < 20 * 60 && !pub.length; i++) step();
+    const old = w.empress as unknown as { retire(ctx: unknown): void; id: number };
+    old.retire(w.ctx());
+    w.sim.actors.splice(w.sim.actors.indexOf(w.empress as never), 1);
+    const spawn = w.sim.level.spawns.enemies.find((s) => s.id === old.id)!;
+    const fresh = createDragonEmpress({ ...spawn, pos: { ...spawn.pos } }, w.sim.level, { shuriken: w.kit.shuriken });
+    w.sim.add(fresh);
+    (fresh as unknown as { force: Pattern | null }).force = 'ring';
+    for (let i = 0; i < 2; i++) step();
+    fresh.notice(w.ctx(), { ...w.player.pos }, 'sight');
+    for (let i = 0; i < 20 * 60 && pub.length < 3; i++) step();
+    const dup = pub.filter((k, i) => pub.indexOf(k) !== i);
+    const twice = [...settled].filter(([, v]) => v.length > 1).map(([k, v]) => `${k}: ${v.join(',')}`);
+    console.log(`[sol440] re-read (2): published ${pub.join(' ')}; settled twice ${twice.join(' · ') || 'none'}`);
+    expect(pub.length, 'the successor published tells').toBeGreaterThanOrEqual(2);
+    expect(dup, 'no (ownerId, tellId) published twice').toEqual([]);
+    expect(twice, 'none settled twice').toEqual([]);
   });
 });
