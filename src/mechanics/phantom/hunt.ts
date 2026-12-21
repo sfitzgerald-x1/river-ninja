@@ -59,6 +59,8 @@ export const HUNT = {
    *  facing him: he runs into the front of the cut), within leadRings of that — always within the blade's 2 m of it */
   leadAhead: 1.5,
   leadRings: [0, 0.5] as readonly number[],
+  /** the CLOSE RING (m from him): an arrival's last resort, inside the ordinary band (his own wide top) */
+  closeRing: [2.5, 3.0, 3.5, 4.0] as readonly number[],
   /** the wake cue's `ambush.duration` (s, ≥ 0.6): the cover tell — no opening vanish before it ends */
   coverTell: 0.6,
   /** SHADOWS: drawn ones paced this far from him (m); at most drawnShadows drawn, the rest wait hidden at their posts */

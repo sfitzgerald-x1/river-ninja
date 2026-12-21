@@ -10,6 +10,7 @@ import { at, ENTRY, GLADE, huntField, huntWorld, HUNT_ID, NEST, PAIR, Puppet, tr
 import type { PhantomActor } from './phantom';
 
 const BACKSTOP = 120_000;
+type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const walkFrom = (from: Vec3, dir: Vec3, speed: number, t0 = 0) => (t: number) => {
   const l = Math.hypot(dir.x, dir.z);
   const k = Math.max(0, t + FIXED_DT - t0) * speed; // (the pose after this step's update)
@@ -437,7 +438,8 @@ describe('THE HUNT: one row per clause of the contract', () => {
       const on = busy(variant, true);
       const off = busy(variant, false);
       const first = on.traces.findIndex((t, i) => t !== off.traces[i]);
-      console.log(`[hunt on/off ${variant}] promotions ${on.promos}/${off.promos}, drawn ${on.drawn}, hunter updates ${on.upd} vs ${off.upd}, first differing step ${first}${first >= 0 ? `\n on  ${on.traces[first]}\n off ${off.traces[first]}` : ''}`);
+      const diff = first >= 0 ? on.traces[first].split('|').map((x, i) => [x, off.traces[first].split('|')[i]]).filter(([x, y]) => x !== y) : [];
+      console.log(`[hunt on/off ${variant}] promotions ${on.promos}/${off.promos}, drawn ${on.drawn}, hunter updates ${on.upd} vs ${off.upd}, first differing step ${first}${diff.map(([x, y]) => `\n on  ${x}\n off ${y}`).join('')}`);
       expect(on.promos).toBeGreaterThan(1);
       expect(on.drawn).toBe(true);
       expect(first).toBe(-1);
@@ -577,6 +579,102 @@ describe('THE HUNT: one row per clause of the contract', () => {
     expect(drawnTicks / 60).toBeGreaterThan(10);
     expect(next).toBeDefined();
     expect(next!.time - down).toBeLessThan(HUNT.startGap + 1.5);
+  }, BACKSTOP);
+  // THE REVIEWER's RE-READ OF 0c17cdd0: a refuge at legal height; the later led marks; no appear point outside the bounds
+  for (const [H, W] of [[0.5, 6.8], [1.0, 6.8], [1.5, 6.8], [1.95, 6.8], [2.0, 6.8], [0.5, 1.2], [1.0, 1.2], [1.5, 1.2], [1.95, 1.2], [2.0, 1.2]] as const)
+    it(`NO REFUGE AT A LEGAL HEIGHT: a ${W > 2 ? 'WIDE' : 'NARROW'} top (${W} m) at ${H} m — five climbs in a row, standing at its centre: a tell every climb, ${W > 2 ? 'the hunter ARRIVING ON the top' : 'cut from BELOW'}`, () => {
+      const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(8.5, 0, -30)] });
+      f.level.solids.push({ id: 9700, box: box3(-W / 2, 0, -30 - W / 2, W / 2, H, -30 + W / 2), material: 'stone', tag: 'top' } as Solid);
+      expect(huntMembership(f.level).tops.length).toBe(0); // (legal: not flagged)
+      const pl = new Puppet(at(0, 0, -45));
+      pl.hpNow = 999;
+      const cyc = 14.2, t0 = 3, run = W / 2 + 3.6;
+      pl.plan = (t) => {
+        if (t < t0) return { pos: at(0, 0, -45 + (t / t0) * 8), vel: at(0, 0, 8 / t0) };
+        const u = (t - t0) % cyc;
+        if (u < 0.6) return { pos: at(0, (u / 0.6) * H, -30 - run + (u / 0.6) * run), vel: at(0, 0, run / 0.6) };
+        if (u < 10.6) return { pos: at(0, H, -30) };
+        if (u < 11.2) return { pos: at(0, H * (1 - (u - 10.6) / 0.6), -30 - ((u - 10.6) / 0.6) * (run + 4)), vel: at(0, 0, -(run + 4) / 0.6) };
+        return { pos: at(0, 0, -34 - run + Math.min(1, (u - 11.2) / 3) * 3), vel: at(0, 0, u - 11.2 < 3 ? 1 : 0) };
+      };
+      const w = huntWorld(f.level, pl, { activation: true });
+      w.run(0.2);
+      const h = w.hunters[0];
+      h.receiveHit({ attackerId: pl.id, damage: 1, kind: 'shuriken', knockback: { x: 0, y: 0, z: 0 }, pos: { ...h.pos } } as never, w.sim.context(undefined as never, FIXED_DT));
+      w.run(t0 + 5 * cyc - w.sim.time);
+      const per: string[] = [];
+      for (let k = 0; k < 5; k++) {
+        const up0 = t0 + k * cyc + 0.6, up1 = t0 + k * cyc + 10.6;
+        const tells = w.ev('enemyTelegraph').filter((e) => e.time >= up0 && e.time <= up1 - 0.8);
+        const first = tells[0];
+        per.push(first ? `+${(first.time - up0).toFixed(1)} s at y ${(first.p.pos as Vec3).y.toFixed(1)}` : 'NONE');
+        expect(first, `climb ${k + 1}`).toBeDefined();
+        expect(first!.time - up0, `climb ${k + 1}: within the ordinary rhythm`).toBeLessThan(6);
+        // a WIDE top: answered ON it (a mark on its top) or by a cut that lands on him there; a NARROW one: from below
+        const hits = pl.hits.filter((x) => x.t >= up0 && x.t <= up1);
+        if (W > 2) expect(tells.some((e) => (e.p.pos as Vec3).y > H - 0.05) || hits.length > 0, `climb ${k + 1}: answered on the top`).toBe(true);
+        else expect(tells.every((e) => (e.p.pos as Vec3).y < 0.05), `climb ${k + 1}: from below`).toBe(true);
+      }
+      console.log(`[hunt top ${H} m × ${W} m] first tell per climb: ${per.join(' · ')}`);
+    }, BACKSTOP);
+  it('NO HIGH TOPS, the level rule\'s edge: a top 2.0 m above the ground is legal (not flagged), 2.1 m is flagged', () => {
+    for (const [H, flagged] of [[2.0, 0], [2.1, 1]] as const) {
+      const f = huntField({ spacing: 0, nest: false, pair: false });
+      f.level.solids.push({ id: 9701, box: box3(-3, 0, -33, 3, H, -27), material: 'stone', tag: 'top' } as Solid);
+      expect(huntMembership(f.level).tops.length).toBe(flagged);
+    }
+  });
+  it('THE LED MARKS, later and among several: every led mark sits where its cut will fall (≤ 2 m of the committed point) and opens in his view', () => {
+    const outs: string[] = [];
+    let led = 0, far = 0, unseen = 0, beyond = 0;
+    for (const x0 of [-2, 0, 2]) {
+      const f = huntField({ spacing: 9, glade: false });
+      const pl = new Puppet(at(x0, 0, -85));
+      pl.hpNow = 999;
+      pl.plan = walkFrom(at(x0, 0, -85), at(0, 0, 1), 11.5);
+      const w = huntWorld(f.level, pl, { activation: true });
+      const g = new HuntGround(f.level, f.hunt);
+      w.sim.events.on('enemyTelegraph', (e: B) => {
+        const sp = Math.hypot(pl.vel.x, pl.vel.z);
+        if (sp < 8.5) return;
+        const cx = pl.pos.x + pl.vel.x * 0.8, cz = pl.pos.z + pl.vel.z * 0.8;
+        if (!g.inside(cx, cz)) {
+          beyond++; // (his cut would fall beyond the bounds: no led point is legal — an ordinary mark, stated)
+          return;
+        }
+        led++;
+        const d = Math.hypot(e.pos.x - cx, e.pos.z - cz);
+        const off = Math.abs(Math.atan2(Math.sin(Math.atan2(e.pos.x - pl.pos.x, e.pos.z - pl.pos.z) - pl.yaw), Math.cos(Math.atan2(e.pos.x - pl.pos.x, e.pos.z - pl.pos.z) - pl.yaw))) * (180 / Math.PI);
+        if (d > 2.0 + 1e-6) far++;
+        if (off > 60) unseen++;
+        outs.push(`${d.toFixed(2)} m/${off.toFixed(0)}°${d > 2 ? ` [him z ${pl.pos.z.toFixed(1)}, cut z ${cz.toFixed(1)}, by #${e.enemyId}]` : ''}`);
+      });
+      w.run(15);
+    }
+    console.log(`[hunt led marks] ${led} led marks (3 runs, a spacing-9 field, 11.5 m/s): ${far} beyond 2 m of their cut, ${unseen} out of his view; ${beyond} with the cut beyond the bounds (unled) · ${outs.join(' ')}`);
+    expect(led).toBeGreaterThan(5);
+    expect(far).toBe(0);
+    expect(unseen).toBe(0);
+  }, BACKSTOP);
+  it('ARRIVALS stay inside the hunt\'s bounds: walking 1 m inside its edge facing IN (everything behind him is outside), every appear point inside', () => {
+    const f = huntField({ spacing: 0, nest: false, pair: false, glade: false, lone: [at(80, 0, -55), at(78, 0, -40)] });
+    const pl = new Puppet(at(89, 0, -60));
+    pl.hpNow = 999;
+    pl.plan = (t) => ({ ...walkFrom(at(89, 0, -60), at(0, 0, 1), 2)(t), yaw: -Math.PI / 2 });
+    const w = huntWorld(f.level, pl, { activation: true });
+    w.run(0.2);
+    for (const h of w.hunters) h.receiveHit({ attackerId: pl.id, damage: 1, kind: 'shuriken', knockback: { x: 0, y: 0, z: 0 }, pos: { ...h.pos } } as never, w.sim.context(undefined as never, FIXED_DT));
+    const g = new HuntGround(f.level, f.hunt);
+    let outside = 0, n = 0;
+    w.sim.events.on('teleport', (e: B) => {
+      if (e.phase !== 'appear') return;
+      n++;
+      if (!g.inside(e.to.x, e.to.z)) outside++;
+    });
+    w.run(40);
+    console.log(`[hunt bounds] ${n} appear points along the edge, ${outside} outside the bounds`);
+    expect(n).toBeGreaterThan(2);
+    expect(outside).toBe(0);
   }, BACKSTOP);
 });
 void HUNT_ID;

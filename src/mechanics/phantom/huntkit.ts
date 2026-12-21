@@ -207,9 +207,9 @@ export function traceOf(hs: readonly PhantomActor[]): string {
   return hs
     .map((h) => {
       const v = h.view();
-      // (yaw included: the reviewer's read of d83693bd found a DRAWN shadow's facing differing with activation — this
-      //  trace hashed position, clip, awareness, hp and presence, not the yaw, so it missed it)
-      return `${h.id}:${v.pos.x.toFixed(4)},${v.pos.y.toFixed(4)},${v.pos.z.toFixed(4)},y${v.yaw.toFixed(4)},${v.anim},${v.awareness},${v.hp},${v.presence ?? 1},${v.shadow ? 's' : ''}${v.untargetable ? 'u' : ''}${v.telegraph ?? ''}`;
+      // (yaw included at FULL precision: the reviewer's reads found a DRAWN shadow's facing differing with activation —
+      //  first by a turn, then by 4.4e-16 rad — so it is compared exactly)
+      return `${h.id}:${v.pos.x.toFixed(4)},${v.pos.y.toFixed(4)},${v.pos.z.toFixed(4)},y${v.yaw},${v.anim},${v.awareness},${v.hp},${v.presence ?? 1},${v.shadow ? 's' : ''}${v.untargetable ? 'u' : ''}${v.telegraph ?? ''}`;
     })
     .join('|');
 }

@@ -2116,8 +2116,9 @@ export class PhantomActor implements EnemyActor, Hunter {
   private appearFilter(from: Vec3 = this.pos): AppearFilter {
     const side = this.fort && this.gateClosed ? this.insideFort(from) : null;
     const door = this.doorFort; // (the door line) no appear spot / landing in the gate or a ward strip while the close is pending
-    const hg = this.hunter && this.hc ? this.hc.ground : null; // (THE HUNT) never an appear point inside a glade
-    return (q) => (this.unleashed || distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && hg.glade(q.x, q.z));
+    // (THE HUNT) never an appear point or a landing inside a glade or outside the hunt's bounds
+    const hg = this.hunter && this.hc ? this.hc.ground : null;
+    return (q) => (this.unleashed || distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && (hg.glade(q.x, q.z) || !hg.inside(q.x, q.z)));
   }
   /** (the door line) its group's boss's fort, while the boss is engaged and that fort's gate is not yet solid. */
   private doorFort: Fort | null = null;
@@ -2630,6 +2631,14 @@ export class PhantomActor implements EnemyActor, Hunter {
     let at = this.appearAt!;
     const p = ctx.player;
     const rf = this.returnFort;
+    // (THE HUNT) a LED arrival's mark opens where its cut will fall FROM NOW (a slot or gap wait since its search would
+    // otherwise leave it behind him — the reviewer's later marks): the led point for the tell and the leap; none legal
+    // (he slowed below the lead speed; beyond the bounds, in a glade) → the chosen point, as any mark. An UNLED arrival
+    // keeps its ordinary mark (a sprinter may outrun it, as on main).
+    if (this.hunter && this.huntLed && p && p.alive() && !this.returnPlain) {
+      const re = this.huntLeadMark(ctx, p, PHANTOM.appearTell + PHANTOM.leapTime);
+      if (re?.chosen) at = re.chosen.pos;
+    }
     // THE TELL GATE (the Mechanics Lead's rule, replacing #429 r1's re-plan): at the mark, against his position then, a tell
     // opens only where the strike's LINE and HEIGHT exist from the leap's own final landing (a solid came between; he
     // climbed: settled ONCE, no tell, no swing). RANGE lost by his own movement is a dodge: the mark, the full tell, the
@@ -2972,7 +2981,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (!this.dead && (this.seq === 'gone' || this.seq === 'vanish' || this.seq === 'limbo' || (this.seq === 'leap' && !this.leapStopped))) {
       // gone / dissolving / limbo: no body physics; the leap is kinematic (leapStep) until it stops
       if (this.seq !== 'leap') this.vel = { x: 0, y: 0, z: 0 };
-      if (this.seq !== 'leap') this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
+      if (this.seq !== 'leap' && !this.huntDrawnNow()) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
       return;
     }
     const rooted = this.dead || this.flourish > 0 || this.seq === 'tell' || this.seq === 'leap' || this.seq === 'recover';
@@ -3013,7 +3022,8 @@ export class PhantomActor implements EnemyActor, Hunter {
         this.vel.z = 0;
       }
     }
-    if (!this.dead && !reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
+    // (THE HUNT) a DRAWN shadow's facing is written by its controller alone (one code path: activation on = off exactly)
+    if (!this.dead && !reacting && !this.huntDrawnNow()) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
     this.vel.y = applyGravity(this.vel.y, dt);
     const pre = { ...this.pos };
     const preVy = this.vel.y; // post-gravity: the vertical-only retry starts from it, not from the rejected pass
@@ -3273,11 +3283,40 @@ export class PhantomActor implements EnemyActor, Hunter {
   private huntSearch(ctx: SimContext, p: Actor, target: Vec3, lead: number): AppearSearch {
     const seed = () => this.id * 1000 + this.searchCount++;
     const led = this.huntLeadMark(ctx, p, lead);
+    this.huntLed = !!led;
     if (led) return led;
     const r = searchAppearPoint(ctx, this, p, target, seed(), this.appearFilter());
     if (r.chosen) return r;
-    return searchAppearPoint(ctx, this, p, target, seed(), this.appearFilter(), { allowView: true });
+    const v = searchAppearPoint(ctx, this, p, target, seed(), this.appearFilter(), { allowView: true });
+    if (v.chosen) return v;
+    return this.huntCloseRing(ctx, p, target) ?? v;
   }
+  /** its arrival was LED at its search: its mark is re-placed when it opens */
+  private huntLed = false;
+  /** (4) THE CLOSE RING (the reviewer's wide top at a legal height): with no point in the ordinary band, points closer to
+   *  him — HUNT.closeRing, 16 bearings, every other appear check kept — so a hunter ARRIVES ON his top when it has room
+   *  (a top too narrow is answered from below by the ordinary search). */
+  private huntCloseRing(ctx: SimContext, p: Actor, target: Vec3): AppearSearch | null {
+    const filter = this.appearFilter();
+    const count = { n: 0 };
+    const candidates: AppearCandidate[] = [];
+    const base = Math.atan2(this.pos.x - target.x, this.pos.z - target.z);
+    for (const r of HUNT.closeRing)
+      for (let k = 0; k < 16; k++) {
+        const a = base + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 8;
+        const x = target.x + Math.sin(a) * r, z = target.z + Math.cos(a) * r;
+        for (const top of [target.y + 0.5, target.y - 0.5]) {
+          const gy = ctx.physics.groundHeight(x, z, top + 0.05).y;
+          if (!Number.isFinite(gy)) continue;
+          const pos = { x, y: gy + 0.001, z };
+          const reason = checkAppear(ctx, this, p, target, pos, count, filter, { allowView: true, atMark: true });
+          candidates.push({ pos, ok: reason === null, reason, category: 0 });
+          if (reason === null) return { perceived: { ...target }, view: playerView(p), candidates, chosen: candidates[candidates.length - 1], checks: count.n };
+        }
+      }
+    return null;
+  }
+
   /** The led mark (see huntSearch): the predicted cut point, else the nearest valid point on its rings (8 bearings each,
    *  from his travel's bearing); null below the lead speed, beyond the bounds, in a glade, or with no valid point. */
   private huntLeadMark(ctx: SimContext, p: Actor, lead: number): AppearSearch | null {
@@ -3329,6 +3368,11 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.releaseMelee();
     this.startVanish(ctx, this.pos);
     this.appearAt = null;
+  }
+  /** Its facing is its controller's alone: a phased hunter DRAWN, or a phased SHADOW home at its post (one code path for
+   *  the facing, held or updated: activation on = off exactly). */
+  private huntDrawnNow(): boolean {
+    return this.hunter && this.huntPhased() && (!!this.huntDrawn || this.huntShadow);
   }
   hunterOf(): number | null {
     return this.hunter ? this.huntNamed : null;
