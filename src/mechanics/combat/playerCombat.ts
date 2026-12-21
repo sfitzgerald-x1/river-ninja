@@ -29,7 +29,7 @@ import { AbilityState } from './abilities';
 import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { AutoAim } from './autoAim';
-import { hiddenButAlive, LockOn } from './lockOn';
+import { hiddenButAlive, LockOn, targetables, untargetableNow } from './lockOn';
 import { isCuttable, Shuriken } from './shuriken';
 
 /**
@@ -620,7 +620,7 @@ export class PlayerCombat implements PlayerCombatModule {
   /** (one predicate instance: no closure per step; T1.1 — a CHEAP body test with no view() call: an actor's own
    *  `noBodyContact` flag and its `presence` field when it keeps one (the Hollow Ronin, the phantom, the Bandit King);
    *  an actor without the field always has its body) */
-  private readonly bodied = (a: Actor): boolean => !cheapBodyless(a);
+  private readonly bodied = (a: Actor): boolean => !cheapBodyless(a) && !untargetableNow(a); // (the throw / Fire pick: bodied and targetable)
   /** A2: the sim time of the last ability-clock tick (the Player skips combat.update while hurt: the clocks catch up). */
   private abilityTime = NaN;
   /** B1: the look and stick at the last accepted attack / heavy press (what a buffered press executes with). */
@@ -1050,7 +1050,7 @@ export class PlayerCombat implements PlayerCombatModule {
     let telegraph = false;
     let lockable = 0;
     for (const o of ctx.actors) {
-      if (o === self || !o.alive() || o.faction === self.faction) continue;
+      if (o === self || !o.alive() || o.faction === self.faction || untargetableNow(o)) continue;
       const c = chestOf(o);
       const dx = c.x - me.x;
       const dz = c.z - me.z;
@@ -1079,7 +1079,7 @@ export class PlayerCombat implements PlayerCombatModule {
       } else {
         // the heavy is taught from the first encounter: an armoured (or committed-wind-up) soft / locked target within
         // HEAVY_CUE_RANGE, before the player has ever pressed it
-        const ht = this.lockLive(ctx) ?? pickSoftTarget(ctx, self, this.wantDir(ctx), HEAVY_CUE_RANGE);
+        const ht = this.lockLive(ctx) ?? this.softPick(ctx, self, this.wantDir(ctx), HEAVY_CUE_RANGE);
         if (ht && Math.hypot(ht.pos.x - motor.pos.x, ht.pos.z - motor.pos.z) <= HEAVY_CUE_RANGE && (armouredOf(ht) || ht.view().telegraphCommitted)) out.push(CUE_HEAVY);
       }
     }
@@ -1526,9 +1526,11 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   private opening(ctx: SimContext, self: PlayerActor, motor: MotorView): AssassinationTarget | null {
     if (motor.mode === 'swim') return null; // no assassination from the water (a plunge needs footing above the target)
-    if (canStartAttack(motor)) return findAssassinationTarget(ctx, self);
+    // (filtered BEFORE choosing: a phased-out phantom never hides the next opening)
+    const found = (): AssassinationTarget | null => findAssassinationTarget(targetables.of(ctx), self);
+    if (canStartAttack(motor)) return found();
     if (!ATTACHED_MODES.includes(motor.mode)) return null;
-    const o = findAssassinationTarget(ctx, self);
+    const o = found();
     return o?.kind === 'above' ? o : null;
   }
 
@@ -1726,7 +1728,7 @@ export class PlayerCombat implements PlayerCombatModule {
       return { target: need <= cap + EPS ? lt : null, yaw: yawToward(motor.pos, lt.pos) };
     }
     const want = this.wantDir(ctx);
-    const target = rhythm === 'riposte' ? (this.riposteTarget(ctx, self) ?? pickSoftTarget(ctx, self, want)) : pickSoftTarget(ctx, self, want);
+    const target = rhythm === 'riposte' ? (this.riposteTarget(ctx, self) ?? this.softPick(ctx, self, want)) : this.softPick(ctx, self, want);
     return { target, yaw: target ? yawToward(motor.pos, target.pos) : yawOf(want) };
   }
 
@@ -1739,7 +1741,8 @@ export class PlayerCombat implements PlayerCombatModule {
     PREVIEW_WORLD = ctx.physics;
     let n = 0;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a)) continue;
+      // (an untargetable actor — a phased-out phantom — is no contact: the correction never re-picks it)
+      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a) || untargetableNow(a)) continue;
       const b = PREVIEW_BODIES[n] ?? (PREVIEW_BODIES[n] = { a, box: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }, vx: 0, vz: 0 });
       const bb = a.bounds();
       b.a = a;
@@ -1924,7 +1927,7 @@ export class PlayerCombat implements PlayerCombatModule {
           mark = T;
           break;
         }
-        if (!hit || pass === 1 || !isThrowEligible(ctx, self, o, ctx.input, hit, COMBAT.throwAutoRange)) break;
+        if (!hit || pass === 1 || untargetableNow(hit) || !isThrowEligible(ctx, self, o, ctx.input, hit, COMBAT.throwAutoRange)) break;
         T = hit;
       }
     }
@@ -1952,6 +1955,12 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.previewContact(ctx, motor, target, w, committed, true) === target) return committed;
     this.aimBrokenAtRelease++;
     return releaseLed;
+  }
+
+  /** The soft target (shared pickSoftTarget) — never an UNTARGETABLE one (a phased-out phantom): ranked over the
+   *  targetable actors only (filtered before the ranking; a reused context, only when one is excluded). */
+  private softPick(ctx: SimContext, self: Actor, dir: Vec3, range?: number): Actor | null {
+    return pickSoftTarget(targetables.of(ctx), self, dir, range);
   }
 
   /** The lock target if it is alive and in the world. */
@@ -2051,7 +2060,7 @@ export class PlayerCombat implements PlayerCombatModule {
     let stepDist = 0;
     if (move === 'sprint') {
       // a target the lunge can actually bring into strike distance: out to travel + strike distance (+ body widths)
-      target = pickSoftTarget(ctx, self, heading, COMBAT.sprintAttack.travel + COMBAT.strikeDistance + 2 * BODY_SIZE.player.radius);
+      target = this.softPick(ctx, self, heading, COMBAT.sprintAttack.travel + COMBAT.strikeDistance + 2 * BODY_SIZE.player.radius);
       stepDist = target ? Math.min(COMBAT.sprintAttack.travel, Math.max(0, surfaceGap(self, target) - COMBAT.strikeDistance)) : COMBAT.sprintAttack.travel;
     }
     this.chargeArmed = false;
@@ -2124,7 +2133,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (sl < 1e-6) return null;
     const camF = forwardFromYaw(ctx.input.cameraYaw);
     const lt = this.lockLive(ctx);
-    const soft = lt ? null : pickSoftTarget(ctx, self, camF);
+    const soft = lt ? null : this.softPick(ctx, self, camF);
     const t = lt ?? soft;
     // S1 (V2.1): the stick is classified against the CAMERA (the lock's bearing when locked); soft aim applies only
     // after the verb is chosen (the soft target only decides whether a forward press is a thrust)
@@ -2152,8 +2161,8 @@ export class PlayerCombat implements PlayerCombatModule {
     const lungeTime = spec.startup + spec.active;
     const camF = forwardFromYaw(ctx.input.cameraYaw);
     const lt = this.lockLive(ctx);
-    const target = move === 'thrust' ? (lt && !this.lockUnseen ? lt : pickSoftTarget(ctx, self, camF, T.reach + T.lungeMax + 2 * BODY_SIZE.player.radius)) : null;
-    const aimAt = lt ? this.lockAimPos(lt) : (target?.pos ?? pickSoftTarget(ctx, self, camF)?.pos ?? null);
+    const target = move === 'thrust' ? (lt && !this.lockUnseen ? lt : this.softPick(ctx, self, camF, T.reach + T.lungeMax + 2 * BODY_SIZE.player.radius)) : null;
+    const aimAt = lt ? this.lockAimPos(lt) : (target?.pos ?? this.softPick(ctx, self, camF)?.pos ?? null);
     const yaw = aimAt ? yawToward(motor.pos, aimAt) : ctx.input.cameraYaw;
     const stick = moveDirWorld(ctx.input);
     let stepDist = 0;
@@ -2207,7 +2216,7 @@ export class PlayerCombat implements PlayerCombatModule {
     let best: Actor | null = null;
     let bestD = DEPTH.riposteRange;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction) continue;
+      if (a === self || !a.alive() || a.faction === self.faction || untargetableNow(a)) continue;
       const c = chestOf(a);
       const d = Math.hypot(c.x - o.x, c.z - o.z);
       // (only inside the soft cone around the camera bearing: nothing behind / beside the camera is auto-faced)
@@ -2428,7 +2437,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private launchable(ctx: SimContext, self: PlayerActor, motor: MotorView): boolean {
     const L = STROKES.launcher;
     const lt = this.lockLive(ctx);
-    const t = lt && !this.lockUnseen ? lt : pickSoftTarget(ctx, self, this.wantDir(ctx), L.radius + L.lungeMax + 2 * BODY_SIZE.player.radius);
+    const t = lt && !this.lockUnseen ? lt : this.softPick(ctx, self, this.wantDir(ctx), L.radius + L.lungeMax + 2 * BODY_SIZE.player.radius);
     if (!t || isMajorEnemy(t) || t.view().ninjaClass === 'heavy') return false;
     // V2.2 S1: the RECEIVER decides (shared optional `launchable?()`: grounded, with a body, not immune, a light class);
     // absent = it cannot be launched at all (main's blades / archers / phantoms today) → no cue
@@ -2963,6 +2972,12 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   tickClocks(ctx: SimContext): void {
     this.advanceClocks(ctx);
+    // the lock's validity in hitstun too: a target that turned untargetable is let go on this tick (no press is read)
+    if (ctx.player && this.lock.releaseUntargetable(ctx, ctx.player)) {
+      const lt = this.lock.target;
+      this.lockUnseen = !!lt && hiddenButAlive(ctx, lt);
+      this.lockSeen = lt ? chestOf(lt) : null;
+    }
     if (ctx.player && isPlayerActor(ctx.player)) this.rewards(ctx, ctx.player);
     this.lockedPresses(ctx);
     this.deniedWhileDown(ctx);
@@ -3143,7 +3158,7 @@ export class PlayerCombat implements PlayerCombatModule {
     let best: Actor | null = null;
     let bestD: number = (REWARD.finisher as { lungeRange?: number }).lungeRange ?? REWARD.finisher.range;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a)) continue;
+      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a) || untargetableNow(a)) continue;
       const c = chestOf(a);
       const dist = Math.hypot(c.x - o.x, c.z - o.z); // (horizontal: a LAUNCHED target is executed out of the air …)
       if (dist > bestD + EPS) continue;
