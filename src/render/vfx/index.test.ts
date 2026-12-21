@@ -1598,6 +1598,60 @@ describe('four-boss signals', () => {
       vfx.update(0.016, [king('idle', -8)], 0.4); // (its frame drawn)
       vfx.update(0.016, [king('idle', -8)], 0.416); expect(bristles()).toBe(0);
     });
+    // Sol on #472: his landing ring was a flat disc at the centre's height — under an uphill ramp the chop hits, and short
+    // of the published reach downhill (its XZ projection shrank). It now follows the floor in short sections.
+    describe('his landing ring on sloped ground', () => {
+      const R = 3.495;
+      /** The drawn centreline of his outer rings (the ink ring at R and the red one at 0.97 R), from each ribbon's own arc. */
+      const outer = (ribbons: T.InstancedMesh) => {
+        const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), out: T.Vector3[] = [];
+        for (let i = 0; i < ribbons.count; i++) {
+          ribbons.getMatrixAt(i, m);
+          if (Math.hypot(m.elements[0], m.elements[1], m.elements[2]) < 0.96 * R - 0.01) continue; // (its ring radius)
+          const start = params.getY(i), arc = params.getZ(i);
+          const n = Math.max(4, Math.ceil(Math.abs(arc) / (Math.PI / 90))); // (every 2°)
+          for (let k = 0; k <= n; k++) { const a = start + arc * k / n; out.push(new T.Vector3(Math.cos(a), Math.sin(a), 0).applyMatrix4(m)); }
+        }
+        return out;
+      };
+      const land = (h: (x: number, z: number) => number, grad: (x: number, z: number) => [number, number], at = v3(0, 0, 0)) => {
+        const { bus, vfx, ribbons } = harness();
+        vfx.setGroundSampler((x, z) => { const [gx, gz] = grad(x, z); const n = new T.Vector3(-gx, 1, -gz).normalize(); return { y: h(x, z), normal: { x: n.x, y: n.y, z: n.z } }; });
+        vfx.update(0, [king('idle', -6)], 0);
+        bus.emit('groundTell', { ownerId: 2, kind: 'landing', a: at, radius: R, duration: 0.75, dangerStart: 0.6, startTime: 0, tellId: 1, litEvent: true } as GameEvents['groundTell']);
+        vfx.update(0.4, [king('idle', -6)], 0.4); const warning = outer(ribbons);
+        bus.emit('groundTellLit', { ownerId: 2, tellId: 1 });
+        vfx.update(1 / 60, [king('idle', -6)], 0.6167); const lit = outer(ribbons);
+        return { warning, lit };
+      };
+      it('an UPHILL ramp (Sol\'s 0.28 · max(0, z − 1)): its uphill edge stays above the terrain on the warning and the lit frames', () => {
+        const h = (_x: number, z: number) => 0.28 * Math.max(0, z - 1);
+        const { warning, lit } = land(h, (_x, z) => [0, z > 1 ? 0.28 : 0]);
+        for (const [name, pts] of [['warning', warning], ['lit', lit]] as const) {
+          expect(pts.length, name).toBeGreaterThan(0);
+          const uphill = pts.filter(q => q.z >= 2);
+          expect(uphill.length, `${name}: its ramp side`).toBeGreaterThan(0);
+          for (const q of uphill) expect(q.y - h(q.x, q.z), `${name} at (${q.x.toFixed(2)}, ${q.z.toFixed(2)})`).toBeGreaterThan(0.02);
+          for (const q of pts) expect(q.y - h(q.x, q.z), `${name} nowhere sunk`).toBeGreaterThan(-0.15);
+          const edge = pts.filter(q => q.z > 3.3); // the edge at z 3.495 (Sol: drawn at y 0.057, the terrain 0.699)
+          expect(edge.length).toBeGreaterThan(0);
+          for (const q of edge) expect(q.y, `${name}: the uphill edge`).toBeGreaterThan(h(q.x, q.z));
+        }
+      });
+      it('a DOWNHILL slope (Sol\'s min(0, −0.38 (x + z) / √2)): the drawn edge reaches the published 3.495 m in XZ that way, on the ground', () => {
+        const k = 0.38 * Math.SQRT1_2;
+        const h = (x: number, z: number) => Math.min(0, -k * (x + z));
+        const c = v3(0.5, h(0.5, 0.5), 0.5); // he lands ON the slope (its normal tilted under him)
+        const { warning, lit } = land(h, (x, z) => x + z > 0 ? [-k, -k] : [0, 0], c);
+        for (const [name, pts] of [['warning', warning], ['lit', lit]] as const) {
+          const down = pts.filter(q => Math.abs(Math.atan2(q.z - c.z, q.x - c.x) - Math.PI / 4) < 10 * Math.PI / 180);
+          expect(down.length, `${name}: points toward the downhill bearing`).toBeGreaterThan(0);
+          const far = Math.max(...down.map(q => Math.hypot(q.x - c.x, q.z - c.z)));
+          expect(far, `${name}: its downhill reach (Sol: 3.444 m before)`).toBeGreaterThanOrEqual(R - 1e-6);
+          for (const q of down) expect(q.y - h(q.x, q.z), `${name}: on the ground downhill`).toBeGreaterThan(0.02);
+        }
+      });
+    });
   });
   it('projects a charging boss’s dust on both sides of a head-on approach', () => {
     const { bus, vfx, stamps } = harness();

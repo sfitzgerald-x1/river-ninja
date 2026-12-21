@@ -1455,6 +1455,25 @@ export class InkVfx implements VfxSystem {
   }
   private arc(s: Stroke, radius: number, start: number, sweep: number, width: number,
               lift: number, alpha: number, color: T.Color, y = 0, normal = s.normal, dir = s.dir, wet = false) {
+    if (s.held && s.type === 'dive') {
+      // The King's announced landing (Sol on #472): its ring round the published centre follows the floor it covers —
+      // short sections, each on the ground under it and tilted to its slope, their XZ reach exact (no projection shrink
+      // downhill, nothing sunk under an uphill ramp). Without a ground sampler, one flat section at the centre's height.
+      const slices = this.sample ? Math.ceil(sweep / (tau / 24)) : 1;
+      const step = sweep / slices;
+      for (let i = 0; i < slices; i++) {
+        const a = start + step * (i + 0.5);
+        const dx = radius * Math.cos(a), dz = -radius * Math.sin(a);
+        const g = this.sample?.(s.pos.x + dx, s.pos.z + dz, s.pos.y);
+        const n = g?.normal ?? up;
+        const sx = -n.x / Math.max(0.1, n.y), sz = -n.z / Math.max(0.1, n.y);
+        this.m.makeBasis(this.v.set(1, sx, 0), this.tangent.set(0, -sz, -1), up)
+          .scale(this.scale.set(radius, radius, lift));
+        this.m.setPosition(s.pos.x, (g?.y ?? s.pos.y) - sx * dx - sz * dz + 0.057 + y, s.pos.z);
+        this.ribbons!.add(this.m, color, alpha, start + i * step, step, wet ? -width : width);
+      }
+      return;
+    }
     this.tangent.crossVectors(normal, dir);
     this.m.makeBasis(dir, this.tangent, normal).scale(this.scale.set(radius, radius, lift));
     this.m.setPosition(s.pos.x + s.normal.x * y, s.pos.y + s.normal.y * y, s.pos.z + s.normal.z * y);
@@ -2162,7 +2181,7 @@ export class InkVfx implements VfxSystem {
     let s: Stroke | undefined;
     for (const k of this.strokes) if (k.life && k.type === 'dive' && k.id === e.ownerId && !k.held) { s = k; break; }
     if (!s) { s = this.stroke('dive', e.a, Infinity, e.ownerId); s.from.copy(this.actor(e.ownerId)?.pos ?? e.a); }
-    s.pos.copy(e.a); this.ground(s, 0.057);
+    s.pos.copy(e.a); // (its published centre: the ring's sections each find the floor under them, see arc)
     s.life = Infinity; s.held = true; s.age = 0; s.litAt = NaN;
     s.radius = e.radius ?? s.radius; s.power = Math.max(0.05, e.dangerStart ?? 0.6); s.portalId = e.tellId ?? -1;
     if ((this.actor(e.ownerId)?.boss ?? (e.ownerId === this.bossActor ? this.boss : undefined)) === 'banditKing') this.leaps.set(e.ownerId, s.radius);
