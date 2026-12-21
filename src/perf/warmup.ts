@@ -54,7 +54,7 @@ export interface WarmExtra {
 export type WarmRenderer = Pick<THREE.WebGLRenderer, 'compileAsync' | 'getRenderTarget' | 'setRenderTarget' | 'getActiveCubeFace' | 'getActiveMipmapLevel' | 'render'> & {
   info: { programs: unknown[] | null };
   /** (optional in the CPU tests) the shadow map: its type decides the depth material's side, as in three */
-  shadowMap?: { enabled: boolean; type: THREE.ShadowMapType; needsUpdate: boolean };
+  shadowMap?: { enabled: boolean; type: THREE.ShadowMapType; needsUpdate: boolean; autoUpdate?: boolean };
 };
 
 /** three's shadow-pass side for a caster's material (WebGLShadowMap: front ↔ back swapped, except for VSM) */
@@ -69,8 +69,15 @@ const SHADOW_SIDE: Record<number, THREE.Side> = { [THREE.FrontSide]: THREE.BackS
  * caster's OWN state, so: give each such caster a temporary depth material set exactly as three sets the shared one for
  * it, draw once, and take it away (programs are cached by their parameters, not by material, so the shared material finds
  * them). Returns the restore function; `count` = casters given one.
+ *
+ * The temporary depth materials are OWNED by `set` (a ShadowWarmSet), one per distinct depth state, and REUSED by every
+ * later warm-up: a material keeps the programs it was given, so warming again acquires nothing new and the programs'
+ * use counts stay put (Sol, #453: fresh materials per warm-up, never disposed, grew them by one per warm-up). They are
+ * not disposed after the draw on purpose: dropping a program's last user DESTROYS it, which would undo the warm-up
+ * (three's own shared depth material only acquires that program on the frame it first needs it). `set.dispose()`
+ * releases them all (the set is bounded: past `max` states a caster is skipped and counted in `stats.skipped`).
  */
-export function exposeShadowVariants(roots: readonly THREE.Object3D[], shadowType: THREE.ShadowMapType, stats = { casters: 0 }): () => void {
+export function exposeShadowVariants(roots: readonly THREE.Object3D[], shadowType: THREE.ShadowMapType, stats: { casters: number; skipped?: number } = { casters: 0 }, set: ShadowWarmSet = new ShadowWarmSet()): () => void {
   const given: THREE.Object3D[] = [];
   const restore = () => {
     for (const o of given) o.customDepthMaterial = undefined;
@@ -82,20 +89,11 @@ export function exposeShadowVariants(roots: readonly THREE.Object3D[], shadowTyp
         if (!o.castShadow || !m || Array.isArray(m) || o.customDepthMaterial) return;
         const r = o as Renderable;
         if (!(r.isMesh || r.isPoints || r.isLine)) return;
-        const d = new THREE.MeshDepthMaterial(); // as three's shared one (WebGLShadowMap: default, basic depth packing)
-        const mm = m as THREE.Material & { map?: THREE.Texture | null; alphaMap?: THREE.Texture | null; displacementMap?: THREE.Texture | null; displacementScale?: number; displacementBias?: number; wireframe?: boolean };
-        d.visible = mm.visible;
-        d.wireframe = !!mm.wireframe;
-        d.side = mm.shadowSide !== null ? mm.shadowSide : shadowType === THREE.VSMShadowMap ? mm.side : SHADOW_SIDE[mm.side];
-        d.alphaMap = mm.alphaMap ?? null;
-        d.alphaTest = mm.alphaToCoverage ? 0.5 : mm.alphaTest;
-        d.map = mm.map ?? null;
-        d.clipShadows = mm.clipShadows;
-        d.clippingPlanes = mm.clippingPlanes;
-        d.clipIntersection = mm.clipIntersection;
-        d.displacementMap = mm.displacementMap ?? null;
-        d.displacementScale = mm.displacementScale ?? 1;
-        d.displacementBias = mm.displacementBias ?? 0;
+        const d = set.depthFor(m as DepthSource, shadowType);
+        if (!d) {
+          stats.skipped = (stats.skipped ?? 0) + 1;
+          return;
+        }
         given.push(o);
         o.customDepthMaterial = d;
         stats.casters++;
@@ -105,6 +103,98 @@ export function exposeShadowVariants(roots: readonly THREE.Object3D[], shadowTyp
     throw e;
   }
   return restore;
+}
+
+type DepthSource = THREE.Material & { map?: THREE.Texture | null; alphaMap?: THREE.Texture | null; displacementMap?: THREE.Texture | null; displacementScale?: number; displacementBias?: number; wireframe?: boolean };
+
+/**
+ * The warm-up's own depth materials: one per distinct depth state (side, maps, alpha test, clipping, displacement,
+ * wireframe, visibility), created once and reused, at most `max` of them; `dispose()` releases them (and so their
+ * programs, once nothing else uses those). The game keeps one set per renderer for the run (see `warmUp`).
+ */
+export class ShadowWarmSet {
+  private readonly byKey = new Map<string, THREE.MeshDepthMaterial>();
+  private readonly ids = new WeakMap<object, number>();
+  private nextId = 1;
+  constructor(readonly max = 512) {}
+  get size(): number {
+    return this.byKey.size;
+  }
+  private id(o: object | null | undefined): number {
+    if (!o) return 0;
+    let n = this.ids.get(o);
+    if (n === undefined) this.ids.set(o, (n = this.nextId++));
+    return n;
+  }
+  /** The depth material three's shared one would be for `mm` (WebGLShadowMap.getDepthMaterial); null past `max`. */
+  depthFor(mm: DepthSource, shadowType: THREE.ShadowMapType): THREE.MeshDepthMaterial | null {
+    const side = mm.shadowSide !== null ? mm.shadowSide : shadowType === THREE.VSMShadowMap ? mm.side : SHADOW_SIDE[mm.side];
+    const alphaTest = mm.alphaToCoverage ? 0.5 : mm.alphaTest;
+    const planes = mm.clippingPlanes && mm.clippingPlanes.length ? mm.clippingPlanes : null;
+    const key = [+mm.visible, +!!mm.wireframe, side, this.id(mm.alphaMap), alphaTest, this.id(mm.map), +mm.clipShadows, this.id(planes), +mm.clipIntersection, this.id(mm.displacementMap), mm.displacementScale ?? 1, mm.displacementBias ?? 0].join('|');
+    let d = this.byKey.get(key);
+    if (d) return d;
+    if (this.byKey.size >= this.max) return null;
+    d = new THREE.MeshDepthMaterial(); // as three's shared one (WebGLShadowMap: default, basic depth packing)
+    d.visible = mm.visible;
+    d.wireframe = !!mm.wireframe;
+    d.side = side;
+    d.alphaMap = mm.alphaMap ?? null;
+    d.alphaTest = alphaTest;
+    d.map = mm.map ?? null;
+    d.clipShadows = mm.clipShadows;
+    d.clippingPlanes = mm.clippingPlanes;
+    d.clipIntersection = mm.clipIntersection;
+    d.displacementMap = mm.displacementMap ?? null;
+    d.displacementScale = mm.displacementScale ?? 1;
+    d.displacementBias = mm.displacementBias ?? 0;
+    this.byKey.set(key, d);
+    return d;
+  }
+  dispose(): void {
+    for (const d of this.byKey.values()) d.dispose();
+    this.byKey.clear();
+  }
+}
+
+/** Per renderer: the two warm sets (lit, zero-light) every warm-up on it reuses. */
+const warmSets = new WeakMap<object, { lit: ShadowWarmSet; dark: ShadowWarmSet }>();
+function setsFor(renderer: object): { lit: ShadowWarmSet; dark: ShadowWarmSet } {
+  let s = warmSets.get(renderer);
+  if (!s) warmSets.set(renderer, (s = { lit: new ShadowWarmSet(), dark: new ShadowWarmSet() }));
+  return s;
+}
+/** Release the warm-up's depth materials for `renderer` (a level teardown / renderer dispose); the next warm-up makes new ones. */
+export function disposeShadowWarmSets(renderer: object): void {
+  const s = warmSets.get(renderer);
+  if (!s) return;
+  s.lit.dispose();
+  s.dark.dispose();
+  warmSets.delete(renderer);
+}
+
+type ShadowLight = THREE.Object3D & { isLight?: boolean; shadow?: { needsUpdate: boolean; autoUpdate: boolean } };
+/** Snapshot the renderer's and every shadow-casting light's shadow update flags; returns their restore. */
+function saveShadowFlags(sm: NonNullable<WarmRenderer['shadowMap']>, scene: THREE.Object3D): { lights: ShadowLight[]; restore: () => void } {
+  const lights: ShadowLight[] = [];
+  scene.traverse((o) => {
+    const l = o as ShadowLight;
+    if (l.isLight && l.shadow) lights.push(l);
+  });
+  const smNeeds = sm.needsUpdate;
+  const smAuto = sm.autoUpdate;
+  const flags = lights.map((l) => [l.shadow!.needsUpdate, l.shadow!.autoUpdate] as const);
+  return {
+    lights,
+    restore: () => {
+      sm.needsUpdate = smNeeds;
+      if (smAuto !== undefined) sm.autoUpdate = smAuto;
+      lights.forEach((l, i) => {
+        l.shadow!.needsUpdate = flags[i][0];
+        l.shadow!.autoUpdate = flags[i][1];
+      });
+    },
+  };
 }
 
 type Renderable = THREE.Object3D & {
@@ -184,6 +274,19 @@ export function withExposure<T>(renderer: WarmRenderer, roots: readonly THREE.Ob
 export let lastWarm: WarmStats | null = null;
 
 export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[] = [], variants: readonly WarmVariant[] = []): Promise<WarmStats> {
+  // the shadow update flags (the renderer's and each light's) as the caller left them: every draw below may clear them
+  // (three resets them after a shadow pass), and the shadow-variant draws force them on; restored whatever happens
+  // (Sol, #453: a finished warm-up cleared a requested update; a failed one left a forced one set)
+  const sm0 = renderer.shadowMap;
+  const flags = sm0 ? saveShadowFlags(sm0, scene) : null;
+  try {
+    return await warmUpInner(renderer, scene, camera, draw, extra, variants, flags?.lights ?? []);
+  } finally {
+    flags?.restore();
+  }
+}
+
+async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[], variants: readonly WarmVariant[], lights: readonly ShadowLight[]): Promise<WarmStats> {
   const t0 = performance.now();
   const p0 = renderer.info.programs?.length ?? 0;
   // 1. compile: the synchronous part of compileAsync creates every program for the CURRENT target; it then waits
@@ -220,10 +323,16 @@ export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera:
   let casters = 0;
   if (sm?.enabled) {
     const cs = { casters: 0 };
-    // (a) with the light state of the frames so far
-    let undo = exposeShadowVariants([scene], sm.type, cs);
-    try {
+    const sets = setsFor(renderer);
+    // a shadow pass is drawn even where the game updates shadows on demand (the caller's flags come back after)
+    const force = () => {
       sm.needsUpdate = true;
+      for (const l of lights) l.shadow!.needsUpdate = true;
+    };
+    // (a) with the light state of the frames so far
+    let undo = exposeShadowVariants([scene], sm.type, cs, sets.lit);
+    try {
+      force();
       withExposure(renderer, [scene], draw, stats);
     } finally {
       undo();
@@ -232,14 +341,14 @@ export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera:
     //     the PREVIOUS render's light counts. After a render that saw no lights (the post's sight-through passes render
     //     the scene on layers without them) those counts are all 0, and the next shadow pass compiled zero-light depth
     //     variants mid-run (perf, 2026-12-21: on the first sight-through in the grove and on leg 3). So: one render that
-    //     sees no lights (a camera on an unused layer: nothing drawn), then the shadow-variant draw again with FRESH
-    //     depth materials (a depth material has lights = false: a used one never re-picks its program for new lights)
+    //     sees no lights (a camera on an unused layer: nothing drawn), then the shadow-variant draw again with the OTHER
+    //     set's depth materials (a depth material has lights = false: one used lit never re-picks its program for none)
     const dark = camera.clone();
     dark.layers.set(31);
     withExposure(renderer, [scene], () => renderer.render(scene, dark), stats);
-    undo = exposeShadowVariants([scene], sm.type, { casters: 0 });
+    undo = exposeShadowVariants([scene], sm.type, { casters: 0 }, sets.dark);
     try {
-      sm.needsUpdate = true;
+      force();
       withExposure(renderer, [scene], draw, stats);
     } finally {
       undo();
