@@ -22,8 +22,8 @@ afterEach(() => {
   Object.assign(HUNT_WAVES, W0);
   Object.assign(HUNT_PUNISH, P0);
 });
-const hitOf = (w: B, pl: Puppet, h: PhantomActor, pos: Vec3 = { ...h.pos }) =>
-  h.receiveHit({ attackerId: pl.id, damage: 12, kind: 'shuriken', knockback: { x: 0, y: 0, z: 0 }, pos } as never, w.sim.context(undefined as never, FIXED_DT)) as B;
+const hitOf = (w: B, pl: Puppet, h: PhantomActor, pos: Vec3 = { ...h.pos }, sourceId?: number) =>
+  h.receiveHit({ attackerId: pl.id, damage: 12, kind: 'shuriken', knockback: { x: 0, y: 0, z: 0 }, pos, ...(sourceId !== undefined ? { sourceId } : {}) } as never, w.sim.context(undefined as never, FIXED_DT)) as B;
 
 describe('(1) THE GLADE\'s TRUCE holds both ways', () => {
   // the reviewer's witness: the glade at (0, 45) r 8; a post just outside it at (0, 53.18)
@@ -72,7 +72,8 @@ describe('(1) THE GLADE\'s TRUCE holds both ways', () => {
       pl.plan = () => ({ pos: at(0, 0, GLADE.pos.z + GLADE.radius + 1.0) }); // (he walks out before it lands)
       const flight = (far.z - z0) / 38;
       w.run(flight - FIXED_DT);
-      const r = hitOf(w, pl, h, { x: 0, y: 1.0, z: z0 + 38 * (w.sim.time - t0) });
+      // (the hit names its projectile, as every projectile hit does: combat's stamp, rn/combat-hit-source)
+      const r = hitOf(w, pl, h, { x: 0, y: 1.0, z: z0 + 38 * (w.sim.time - t0) }, 4242);
       w.run(1.5);
       console.log(`[reread 1b ${from}] the hit ${r?.applied ? 'APPLIED' : 'refused'} (hp ${hp0} → ${h.hp()}); ambush ${w.ev('ambush').length}, hunt ${w.ev('hunt').length}, role ${h.huntRole()}`);
       if (from === 'inside') {

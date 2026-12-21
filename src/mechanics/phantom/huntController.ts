@@ -182,8 +182,7 @@ export class HuntController {
       // inside a glade is stamped now; for its whole flight it can target, damage or wake no hunter, wherever he is then
       const pc = this.pRef && this.pRef.alive() ? centreOf(this.pRef.bounds()) : null;
       if (pc && this.ground.glade(pc.x, pc.z) !== null) {
-        this.gladeSources.set(e.projectileId, now); // (the truce rides on the thing thrown: its id, from its release)
-        this.gladeThrows.push({ t0: now, p0: { ...e.pos }, v: { ...e.vel } });
+        this.gladeSources.add(e.projectileId); // (the truce rides on the thing thrown: its id, from its release to its end)
       }
       const sp = Math.hypot(e.vel.x, e.vel.y, e.vel.z) || 1;
       const u = { x: e.vel.x / sp, y: e.vel.y / sp, z: e.vel.z / sp };
@@ -198,33 +197,15 @@ export class HuntController {
       }
     });
   }
-  /** (THE GLADE's TRUCE from the release) his throws made inside a glade: release time, point and velocity */
-  private gladeThrows: { t0: number; p0: Vec3; v: Vec3 }[] = [];
   /** THE TRUCE RIDES ON THE THING THROWN (the Mechanics Lead's ruling on the reviewer's re-check of b8e43637): the ids of
-   *  his projectiles released with his centre inside a glade (their `throw` event's `projectileId`) → the release time */
-  private gladeSources = new Map<number, number>();
+   *  his projectiles released with his centre inside a glade (their `throw` event's `projectileId`) */
+  private gladeSources = new Set<number>();
   private pRef: Actor | null = null;
-  /** Is this hit of his (a thrown one, at `t`) one of his throws released inside a glade? Its flight is known from its
-   *  release: the hit lies on that throw's horizontal line (≤ 0.6 m off) at the distance its horizontal speed covers by
-   *  `t` (± 0.6 m). Such a hit targets, damages and wakes no hunter. */
-  gladeThrown(hit: { kind: string; pos: Vec3; thrown?: boolean; sourceId?: number }, t: number): boolean {
-    // the hit names the thing that delivered it (`sourceId`: the projectile, on its direct hit and its burst / splash):
-    // the truce is that thing's, from its release to its end — no prediction
-    if (typeof hit.sourceId === 'number') return this.gladeSources.has(hit.sourceId);
-    // (no `sourceId` on the hit: the combat coder's stamp has not landed — the release-line fallback below)
-    if (!this.gladeThrows.length) return false;
-    this.gladeThrows = this.gladeThrows.filter((g) => t - g.t0 <= 4);
-    if (hit.kind !== 'shuriken' && !hit.thrown) return false;
-    for (const g of this.gladeThrows) {
-      const vh = Math.hypot(g.v.x, g.v.z);
-      if (vh < 1e-6) continue;
-      const ux = g.v.x / vh, uz = g.v.z / vh;
-      const dx = hit.pos.x - g.p0.x, dz = hit.pos.z - g.p0.z;
-      const along = dx * ux + dz * uz;
-      const off = Math.abs(dx * uz - dz * ux);
-      if (off <= 0.6 && Math.abs(along - vh * Math.max(0, t - g.t0)) <= 0.6) return true;
-    }
-    return false;
+  /** Did this hit come from a thing he released inside a glade? Every projectile hit names its projectile (`sourceId`, the
+   *  combat coder's stamp: its direct hit and its burst / splash); a body's own blow names none and is judged by where he
+   *  stands (FOUND / touch above). No prediction. */
+  gladeThrown(hit: { sourceId?: number }): boolean {
+    return typeof hit.sourceId === 'number' && this.gladeSources.has(hit.sourceId);
   }
   /** the sim time of the last step it saw, and that step's dt: his swing / throw handlers run in the NEXT step, before it */
   private clock = 0;

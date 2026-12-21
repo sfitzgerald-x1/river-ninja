@@ -1201,7 +1201,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.huntAuthored && ctx.player && hit.attackerId === ctx.player.id) {
       const hc = this.huntCtlAuthored(ctx);
       // the GLADE's truce, and a sleeper beyond its answer leash of him while he stands outside: no damage, no wake
-      if (this.huntUntouchable || hc?.untouchable(this, ctx.player) || hc?.gladeThrown(hit as { kind: string; pos: Vec3; thrown?: boolean; sourceId?: number }, ctx.time)) return NO_HIT;
+      if (this.huntUntouchable || hc?.untouchable(this, ctx.player) || hc?.gladeThrown(hit as { sourceId?: number })) return NO_HIT;
       this.huntHitAt = ctx.time;
       // FROM OUTSIDE: a hunter he hurts while he stands outside the bounds starts no hunt — it and its group answer him
       // as main's ordinary leashed ambush (main's hit-sprung spring below, with its cue)
@@ -3489,8 +3489,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const s = this.snare;
     if (!s) return;
     this.snare = null;
-    // (#460's groundTellEnd: in the contract on today's main; cast until this branch merges it)
-    if (s.lit) ctx.events.emit('groundTellEnd' as never, { ownerId: this.id, tellId: s.tellId } as never);
+    if (s.lit) ctx.events.emit('groundTellEnd', { ownerId: this.id, tellId: s.tellId });
     else ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: s.tellId });
   }
   /** (THE SNARE) string a chain across his committed line, if every condition holds: an awake hunt with no snare yet this
@@ -3783,7 +3782,11 @@ export class PhantomActor implements EnemyActor, Hunter {
 /** (THE HUNT, the reviewer's read of c654a272 (2)) CAN A HUNTER ARRIVE for a player standing at `at`? The hunt's OWN
  *  arrival search — the ordinary rings, the in-view fallback, the close ring, the reach rule, the bounds and glades — run
  *  by an awake hunter of the level's hunt in a probe world holding only it and a still body at `at`. A pure function of
- *  the level and the position (its probe world is built once per level); a level with no hunt answers true. */
+ *  the level and the position (its probe world is built once per level); a level with no hunt answers true.
+ *  It is the CONSERVATIVE side: true means an arrival exists; FALSE means NO ARRIVAL IS GUARANTEED — the live hunt may
+ *  still reach him there (seed 1's west foot told once at 3.22 s): a live hunter re-searches with a fresh seeded jitter
+ *  each attempt, from wherever its body is, and when its searches fail it fights on foot from the ring (walking in to a
+ *  ground strike), none of which this one probe from a still body counts. So a level that passes this has no refuge. */
 export function huntArrivalExists(level: Level, at: Vec3): boolean {
   let probe = ARRIVAL_PROBES.get(level);
   if (probe === undefined) {

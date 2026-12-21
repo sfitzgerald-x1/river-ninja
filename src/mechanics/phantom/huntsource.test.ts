@@ -1,77 +1,76 @@
-// THE GLADE's TRUCE RIDES ON THE THING THROWN (the Mechanics Lead's ruling on the boss reviewer's re-check of b8e43637):
-// every damage source he creates with his centre inside a glade carries "from the glade" from its creation to its end;
-// a hunter refuses damage and wake from it. The hunter side: the controller records the `projectileId` of each throw
-// released inside a glade; a hit naming that source (`sourceId`: the projectile, on its direct hit and its burst /
-// splash) is refused — no prediction. Here the hits carry `sourceId` as the combat coder's stamp will (the exact diff is
-// with the Lead): on b8e43637 the release-line prediction let these through.
+// THE GLADE's TRUCE RIDES ON THE THING THROWN (the Mechanics Lead's ruling on the boss reviewer's re-check of b8e43637),
+// END TO END: the real player releases a REAL projectile through his own input (a throw; Ink Fire, `ability2`) with his
+// centre inside the glade, then walks out before it lands. The combat coder's stamp (rn/combat-hit-source 79dc8979) puts
+// the projectile's id on every hit it makes (`sourceId`: its direct hit and its burst / splash); the controller recorded
+// that id at the release; the hunter refuses the hit — no damage, no wake. No prediction anywhere. The control: the same
+// release made OUTSIDE the glade hurts and wakes as ever. (The reviewer's harness: its release on step 12, his aim flat.)
 import { describe, expect, it } from 'vitest';
-import type { Vec3 } from '../../core/math';
-import { FIXED_DT } from '../../core/contract';
-import { at, GLADE, huntField, huntWorld, Puppet } from './huntkit';
-import type { PhantomActor } from './phantom';
+import { scriptedInput } from '../../core/input';
+import { box3 } from '../../core/math';
+import { at, GLADE, huntField, huntWorldReal } from './huntkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const BACKSTOP = 120_000;
 const EDGE = GLADE.pos.z + GLADE.radius;
 
-/** A lone hunter at `post`; he stands `z0` (inside or outside the glade), releases a throw (`kind`) flat along +z, then
- *  steps out; the hit arrives at `hitPos` after `flight` s carrying `sourceId` (the throw's id, or another). */
-function throwAt(o: { post: Vec3; z0: number; kind: 'shuriken' | 'fireBolt'; flight: number; hit: (p0: Vec3, t: number) => { pos: Vec3; splash?: boolean }; sourceOf?: (id: number) => number }) {
-  const f = huntField({ spacing: 0, nest: false, pair: false, lone: [o.post] });
-  const pl = new Puppet(at(0, 0, o.z0));
-  pl.hpNow = 999;
-  pl.plan = () => ({ pos: { ...pl.pos } });
-  const w = huntWorld(f.level, pl, { activation: true });
-  const h = w.hunters[0] as PhantomActor;
-  w.run(0.3);
+function play(initial: number, post: number, opts: { kind?: 'throw' | 'fire'; leave?: boolean; slowExit?: boolean; exitPad?: number; x?: number; burst?: boolean } = {}) {
+  const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(opts.x ?? 0, 0, post)] });
+  // (the wall splash: a rock just behind the post's line, the bolt bursting on it beside the hunter)
+  if (opts.burst) (f.level.solids as B[]).push({ id: 99, material: 'rock', box: box3(-0.24, 0, post - 0.2, 0.24, 2, post + 0.2) });
+  const w = huntWorldReal(f.level, at(0, 0, initial), 0, { activation: true }) as B;
+  const p = w.player as B, h = w.hunters[0] as B;
+  p.health.hp = p.health.max = 120;
+  if (opts.kind === 'fire') p.combat.grantAbility('fire');
   const hp0 = h.hp();
-  const p0 = { x: 0, y: 1.2, z: o.z0 };
-  const id = 5150;
-  w.sim.events.emit('throw', { ownerId: pl.id, projectileId: id, pos: p0, vel: { x: 0, y: 0, z: 38 }, kind: o.kind } as never);
-  pl.plan = () => ({ pos: at(0, 0, EDGE + 1.0) }); // (he walks out of the glade before it lands)
-  w.run(o.flight - FIXED_DT);
-  const hh = o.hit(p0, o.flight);
-  const kind = o.kind === 'shuriken' ? 'shuriken' : 'fire';
-  const r = h.receiveHit({ attackerId: pl.id, damage: 12, kind, knockback: { x: 0, y: 0, z: 0 }, pos: hh.pos, ...(o.kind === 'fireBolt' ? { thrown: true } : {}), ...(hh.splash ? { splash: true } : {}), sourceId: o.sourceOf ? o.sourceOf(id) : id } as never, w.sim.context(undefined as never, FIXED_DT)) as B;
-  w.run(1.5);
-  return { applied: !!r?.applied, hp0, hp: h.hp(), ambush: w.ev('ambush').length, role: h.huntRole() };
+  let releases = 0, releasedInGlade = false, srcIds: number[] = [];
+  const keep = h.receiveHit.bind(h);
+  h.receiveHit = (e: B, c: B) => {
+    if (typeof e.sourceId === 'number') srcIds.push(e.sourceId);
+    return keep(e, c);
+  };
+  w.sim.events.on('throw', (e: B) => {
+    if (e.ownerId !== p.id) return;
+    releases++;
+    releasedInGlade = Math.hypot(p.pos.x - GLADE.pos.x, p.pos.z - GLADE.pos.z) <= GLADE.radius;
+  });
+  const aim = (actions: B[] = [], down: B[] = []) => {
+    const i = scriptedInput(down, actions, [], 0);
+    i.cameraPos = at(p.pos.x, p.pos.y + 1.02, p.pos.z);
+    i.aimDir = at(0, 0, 1);
+    return i;
+  };
+  for (let k = 0; k < 145; k++) {
+    if (k === 12) w.step(aim([opts.kind === 'fire' ? 'ability2' : 'throw']));
+    else if (releases && opts.leave && p.pos.z < EDGE + (opts.exitPad ?? 0.6)) w.step(aim([], opts.slowExit ? ['forward', 'sneak'] : ['forward']));
+    else w.step(aim());
+  }
+  srcIds = [...new Set(srcIds)];
+  return { releases, releasedInGlade, hp0, hp: h.hp(), ambush: w.ev('ambush').length, role: h.huntRole(), out: p.pos.z > EDGE, srcIds };
 }
 
-describe('THE TRUCE RIDES ON THE SOURCE: a hit from a thing released inside a glade neither hurts nor wakes, wherever he is when it lands', () => {
-  it('the reviewer\'s throw: post at z 82.475, released 0.18 m inside the glade, its impact 0.625 m ahead of the release line\'s prediction — refused, no wake', () => {
-    const z0 = EDGE - 0.18, post = at(0, 0, 82.475);
-    const flight = (post.z - z0) / 38;
-    const r = throwAt({ post, z0, kind: 'shuriken', flight, hit: (p0, t) => ({ pos: { x: 0, y: 1.0, z: p0.z + 38 * t + 0.625 } }) });
-    console.log(`[source] shuriken z 82.475: ${r.applied ? 'APPLIED' : 'refused'} (hp ${r.hp0} → ${r.hp}); ambush ${r.ambush}, role ${r.role}`);
-    expect(r.applied).toBe(false);
-    expect(r.hp).toBe(r.hp0);
-    expect(r.ambush).toBe(0);
-    expect(r.role).toBe('asleep');
-  }, BACKSTOP);
-  it('Ink Fire, DIRECT: a bolt released inside the glade, its direct hit after he stepped out — refused, no wake', () => {
-    const z0 = EDGE - 0.18, post = at(0, 0, 82.475);
-    const flight = (post.z - z0) / 38;
-    // (a real bolt bursts on the body's front, not where the release line predicts it at that time: 0.7 m ahead)
-    const r = throwAt({ post, z0, kind: 'fireBolt', flight: flight - 0.3, hit: (p0, t) => ({ pos: { x: 0, y: 1.0, z: p0.z + 38 * t + 0.7 } }) });
-    console.log(`[source] fire direct: ${r.applied ? 'APPLIED' : 'refused'} (hp ${r.hp0} → ${r.hp}); ambush ${r.ambush}`);
-    expect(r.applied).toBe(false);
-    expect(r.ambush).toBe(0);
-  }, BACKSTOP);
-  it('Ink Fire, SPLASH off a wall: the burst lands 3 m to the side of the line, the hunter in its radius — refused, no wake', () => {
-    const z0 = EDGE - 0.18, post = at(2.5, 0, 75);
-    const r = throwAt({ post, z0, kind: 'fireBolt', flight: 0.6, hit: () => ({ pos: { x: 3.0, y: 1.0, z: 74 }, splash: true }) });
-    console.log(`[source] fire splash: ${r.applied ? 'APPLIED' : 'refused'} (hp ${r.hp0} → ${r.hp}); ambush ${r.ambush}`);
-    expect(r.applied).toBe(false);
-    expect(r.ambush).toBe(0);
-  }, BACKSTOP);
-  it('the control: the same throw released OUTSIDE the glade, and a source the glade never stamped, hurt and wake as ever', () => {
-    const post = at(0, 0, 82.475);
-    const out = throwAt({ post, z0: EDGE + 0.5, kind: 'shuriken', flight: (post.z - EDGE - 0.5) / 38, hit: (p0, t) => ({ pos: { x: 0, y: 1.0, z: p0.z + 38 * t + 0.625 } }) });
-    const other = throwAt({ post, z0: EDGE - 0.18, kind: 'shuriken', flight: (post.z - EDGE + 0.18) / 38, hit: (p0, t) => ({ pos: { x: 0, y: 1.0, z: p0.z + 38 * t } }), sourceOf: (id) => id + 1 });
-    console.log(`[source] control: released outside ${out.applied ? 'APPLIED' : 'refused'} (ambush ${out.ambush}); another source ${other.applied ? 'APPLIED' : 'refused'} (ambush ${other.ambush})`);
-    expect(out.applied).toBe(true);
-    expect(out.ambush).toBeGreaterThan(0);
-    expect(other.applied).toBe(true);
-    expect(other.ambush).toBeGreaterThan(0);
-  }, BACKSTOP);
+describe('THE TRUCE RIDES ON THE SOURCE, END TO END: a real projectile released inside the glade neither hurts nor wakes, wherever he is when it lands', () => {
+  const cases: [string, number, number, Parameters<typeof play>[2], boolean][] = [
+    ['the reviewer\'s throw (post at z 82.475, released 0.18 m inside)', EDGE - 0.18, 82.475, { leave: true }, true],
+    ['Ink Fire, direct (post at z 75)', EDGE - 0.18, 75, { kind: 'fire', leave: true, slowExit: true, exitPad: 0.2 }, true],
+    ['Ink Fire, wall splash (a rock beside the post, the hunter 1.5 m off the line)', EDGE - 0.18, 75, { kind: 'fire', leave: true, slowExit: true, exitPad: 0.2, x: 1.5, burst: true }, true],
+    ['the control: the throw released OUTSIDE the glade', EDGE + 0.5, 82.475, {}, false],
+    ['the control: Ink Fire released OUTSIDE the glade', EDGE + 0.5, 75, { kind: 'fire' }, false],
+  ];
+  for (const [name, z0, post, opts, refused] of cases)
+    it(`${name}: ${refused ? 'refused, no wake' : 'hurts and wakes'}`, () => {
+      const r = play(z0, post, opts);
+      console.log(`[source e2e] ${name}: releases ${r.releases} (in the glade ${r.releasedInGlade}), he ${r.out ? 'outside' : 'inside'} at the end; hp ${r.hp0} → ${r.hp}; ambush ${r.ambush}; role ${r.role}; sourceIds on its hits ${r.srcIds.join(',') || '-'}`);
+      expect(r.releases).toBeGreaterThan(0);
+      expect(r.releasedInGlade).toBe(refused);
+      expect(r.srcIds.length).toBeGreaterThan(0); // (it REACHED the hunter, and named its projectile: the refusal is real)
+      if (refused) {
+        expect(r.out).toBe(true);
+        expect(r.hp).toBe(r.hp0);
+        expect(r.ambush).toBe(0);
+        expect(r.role).toBe('asleep');
+      } else {
+        expect(r.hp).toBeLessThan(r.hp0);
+        expect(r.ambush).toBeGreaterThan(0);
+      }
+    }, BACKSTOP);
 });
