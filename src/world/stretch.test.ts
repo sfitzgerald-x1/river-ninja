@@ -8,7 +8,9 @@
 //    is carried on: z ≤ its new end);
 //  - EACH STRIP IS ITS CUT ROW CARRIED NORTH (the band excepted as above);
 //  - THE CUTS: no solid across any cut used (a seed's cut moved by whole cells is recorded); the long form also builds the
-//    12 seeds and lists their cuts;
+//    12 seeds and lists their cuts — no cut moved on any;
+//  - THE GUARD: no enemy group (members, trigger, patrol, watch), fort (its own boxes and points) or checkpoint (and its
+//    zones) pulled apart across a cut — a group placed in the post-stretch phase is placed after it;
 //  - THE STRETCHED LEVEL's OWN EDGES (what a rigid move cannot prove): the far fields meet the grid — the north field's first
 //    row the grid's last, the side fields' posts on the grid's edge vertices — and each other at the north corners; from the
 //    valley head's eight eyes (moved: `jz`) the terrain's edge is the skyline on no bearing within the fog; no path-reachable
@@ -97,8 +99,15 @@ describe('the stretch', () => {
         p.min.x === q.min.x && p.min.y === q.min.y && p.max.x === q.max.x && p.max.y === q.max.y && Math.abs(p.min.z + dz(p.min.z + E) - q.min.z) < 1e-9 && Math.abs(p.max.z + dz(p.max.z - E) - q.max.z) < 1e-9;
       const rigid = (p: { min: { z: number }; max: { z: number } }) => dz(p.min.z + E) === dz(p.max.z - E);
       const stretched: string[] = [];
+      const natural = new Set(cuts.flatMap((c) => (c.naturalMoved ?? []).map((n) => Number(n.slice(1).split(' ')[0]))));
       a.solids.forEach((s, i) => {
         const q = b.solids[i];
+        if (natural.has(s.id)) {
+          // (a natural piece across a cut: moved whole by its centre's block)
+          const d = dz((s.box.min.z + s.box.max.z) / 2);
+          if (!q || q.id !== s.id || Math.abs(q.box.min.z - s.box.min.z - d) > 1e-9 || Math.abs(q.box.max.z - s.box.max.z - d) > 1e-9 || q.box.min.x !== s.box.min.x || q.box.max.y !== s.box.max.y) note(`natural #${s.id} not moved whole`);
+          return;
+        }
         if (!q || q.id !== s.id || q.tag !== s.tag || q.material !== s.material || !box(s.box, q.box)) note(`solid #${s.id} ${s.tag}`);
         else if (!rigid(s.box)) note(`solid #${s.id} ${s.tag} across a cut`);
       });
@@ -140,10 +149,12 @@ describe('the stretch', () => {
         const want = p.points.map((o) => ({ ...o, z: o.z + dz(o.z) }));
         if (own.length !== want.length || own.some((pt, i) => Math.abs(pt.x - want[i].x) > 1e-9 || Math.abs(pt.z - want[i].z) > 1e-9)) note(`path ${p.id}`);
       }
+      // (the guard: nothing pulled apart — a group, a fort, a checkpoint and its zones each within one block)
+      for (const x of rec.split) note(`the guard: ${x.kind} ${x.id} across blocks ${x.blocks.join('/')}`);
       // (the bounds)
       if (b.bounds.max.z !== a.bounds.max.z + rec.total) note(`bounds ${a.bounds.max.z} → ${b.bounds.max.z}`);
       console.log(
-        `STRETCH seed ${seed}: cuts ${cuts.map((c) => `${c.z}${c.movedFrom !== undefined ? ` (from ${c.movedFrom})` : ''} +${c.dz}${c.zonesAcross ? ` [zones across: ${c.zonesAcross.join(', ')}]` : ''}${c.groupsAcross ? ` [groups across: ${c.groupsAcross.join(', ')}]` : ''}`).join(', ')}; rows ${ta.rows} → ${tb.rows}; bounds ${a.bounds.max.z} → ${b.bounds.max.z}; ` +
+        `STRETCH seed ${seed}: cuts ${cuts.map((c) => `${c.z}${c.movedFrom !== undefined ? ` (from ${c.movedFrom})` : ''} +${c.dz}${c.naturalMoved ? ` [natural moved whole: ${c.naturalMoved.join(', ')}]` : ''}${c.zonesAcross ? ` [zones across: ${c.zonesAcross.join(', ')}]` : ''}${c.groupsAcross ? ` [groups across: ${c.groupsAcross.join(', ')}]` : ''}`).join(', ')}; rows ${ta.rows} → ${tb.rows}; bounds ${a.bounds.max.z} → ${b.bounds.max.z}; ` +
           `records: ${a.solids.length} solids, ${a.decor.length} decor, ${a.zones.length} zones, ${a.spawns.enemies.length} enemies, ${a.checkpoints.length} checkpoints, ${a.forts.length} forts; stretched across a cut: ${stretched.join(', ') || 'none'}; faults ${bad.length}${bad.length ? ': ' + bad.join('; ') : ''}`,
       );
       expect(bad).toEqual([]);
@@ -158,6 +169,8 @@ describe('the stretch', () => {
         const rec = STRETCH_OF.get(lv)!;
         out.push(`${seed}: ${rec.cuts.map((c) => `${c.z}${c.movedFrom !== undefined ? '*' : ''}`).join('/')}`);
         for (const c of rec.cuts) if (c.across?.length) bad.push(`seed ${seed} cut ${c.z}: ${c.across.join(', ')}`);
+        for (const c of rec.cuts) if (c.movedFrom !== undefined) bad.push(`seed ${seed} cut ${c.movedFrom} moved to ${c.z}`);
+        for (const x of rec.split) bad.push(`seed ${seed}: the guard: ${x.kind} ${x.id} across blocks ${x.blocks.join('/')}`);
       }
       console.log(`STRETCH 12 seeds (cut rows; * moved by whole cells): ${out.join('  ')}`);
       expect(bad).toEqual([]);
