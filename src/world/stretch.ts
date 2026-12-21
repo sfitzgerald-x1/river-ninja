@@ -4,8 +4,8 @@
 // everything north of each cut by its dz:
 //   old z ≤ 632            unchanged (byte for byte)
 //   632 < old z ≤ 676      + 44   (the forest strip, new z 632 … 676)
-//   676 < old z ≤ 720      + 70   (the green, new z 720 … 746)
-//   old z > 720            + 100  (the drill yard, new z 790 … 820)
+//   676 < old z ≤ 722      + 70   (the green, new z 720 … 746)
+//   old z > 722            + 100  (the drill yard, new z 792 … 822)
 // Inside each moved block every height, solid box and tag, decor item, zone, spawn, path, checkpoint, fort box, river and
 // fall is the old one shifted by its dz — ids unchanged. Each strip is its cut row's own cross-section carried north (floor,
 // river reach, rims): flush with both sides. A box that spans a cut (a fort's whole box, a zone over the level) stretches
@@ -28,13 +28,29 @@ export const JOURNEY_STRETCH: { on: boolean; cuts: readonly StretchCut[] } = {
   cuts: [
     { z: 632, dz: 44 },
     { z: 676, dz: 26 },
-    { z: 720, dz: 30 },
+    // (the lead's ruling 2: 722, not 720 — the sanmon's two posts stand across 720 (z 719.77 … 720.63) on every seed)
+    { z: 722, dz: 30 },
   ],
 };
 /** What the stretch did to a level: its cuts as used (a seed's cut moved by whole cells is recorded with `movedFrom`). */
 /** (`across`: solids the cut could not avoid — none on seeds 1–3; `zonesAcross`: zones that stretch with it (a level-wide one,
  *  a thicket); `groupsAcross`: enemy groups whose members or ambush marker lie on both sides — their parts move apart) */
-export type StretchRecord = { cuts: (StretchCut & { movedFrom?: number; across?: string[]; zonesAcross?: string[]; groupsAcross?: number[] })[]; total: number };
+export type StretchRecord = {
+  cuts: (StretchCut & { movedFrom?: number; across?: string[]; zonesAcross?: string[]; groupsAcross?: number[]; naturalMoved?: string[] })[];
+  /** each natural piece that lay across a cut (the lead's ruling): its id, the block that took it (0 = south of the first cut),
+   *  and whether the stretch's own clear removed it — after the move it overlapped another solid or stood within 0.5 … 1.4 m
+   *  of one (the wedge-gap rule); its id is left unused */
+  natural: { id: number; tag: string; block: number; removed: boolean }[];
+  total: number;
+  /** THE GUARD (the lead's ruling 1c): what the stretch pulled apart — an enemy group whose members (and its trigger, its
+   *  patrol and watch points) lie in different blocks; a fort or a checkpoint whose own points and boxes do. Recorded, never
+   *  thrown; `stretch.test.ts` fails on any. A group placed in the post-stretch phase is not here: it is placed after. */
+  split: { kind: 'group' | 'fort' | 'checkpoint'; id: number; blocks: number[] }[];
+  /** records a POST-STRETCH job re-placed or removed on purpose (the journey coder's F5; the forest's ground clearing its
+   *  cells): `stretch.test.ts` compares every other record with the unstretched build moved by its cut, and checks these
+   *  are listed by their job (`by`) */
+  replaced?: { kind: 'enemy' | 'zone' | 'decor' | 'solid' | 'checkpoint'; id: number; by: string; removed?: boolean }[];
+};
 export const STRETCH_OF = new WeakMap<Level, StretchRecord>();
 
 /** the dz an old z moves by, under these cuts (a z ON a cut stays: it is the strip's south edge) */
@@ -43,12 +59,33 @@ export const dzOf = (cuts: readonly StretchCut[], z: number): number => {
   for (const c of cuts) if (z > c.z + 1e-9) d += c.dz;
   return d;
 };
-/** OLD z → the stretched level's z (the level's own cuts when given; the default cuts otherwise, or 0 with the stretch off) */
+/**
+ * OLD z → the stretched journey's z: for the pins in the owners' tests and the records kept in old coordinates
+ * (`RELIEF_OF`, the layout, `LEG4_JOURNEY` …). With a level: that level's own cuts — identity on a level the stretch did not
+ * touch (today's layout, or the journey built with the stretch off). Without one: the journey's default cuts (the same on
+ * every seed checked: the 12-seed sweep), identity with the stretch switched off. A z ON a cut stays (it is the strip's south
+ * edge). `jzVec` / `jzBox` / `jzRect` for points and boxes (a box's ends map as the stretch maps them).
+ */
 export function jz(z: number, level?: Level): number {
-  const rec = level ? STRETCH_OF.get(level) : undefined;
-  if (level && !rec) return z;
-  if (!level && !JOURNEY_STRETCH.on) return z;
-  return z + dzOf(rec ? rec.cuts : JOURNEY_STRETCH.cuts, z);
+  const cuts = cutsFor(level);
+  return cuts ? z + dzOf(cuts, z) : z;
+}
+const cutsFor = (level?: Level): readonly StretchCut[] | null => {
+  if (level) return STRETCH_OF.get(level)?.cuts ?? null;
+  return JOURNEY_STRETCH.on ? JOURNEY_STRETCH.cuts : null;
+};
+export function jzVec<V extends { z: number }>(v: V, level?: Level): V {
+  return { ...v, z: jz(v.z, level) };
+}
+export function jzBox<B extends { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }>(b: B, level?: Level): B {
+  const cuts = cutsFor(level);
+  if (!cuts) return { ...b, min: { ...b.min }, max: { ...b.max } };
+  return { ...b, min: { ...b.min, z: b.min.z + dzOf(cuts, b.min.z + 1e-6) }, max: { ...b.max, z: b.max.z + dzOf(cuts, b.max.z - 1e-6) } };
+}
+export function jzRect<R extends { z0: number; z1: number }>(r: R, level?: Level): R {
+  const cuts = cutsFor(level);
+  if (!cuts) return { ...r };
+  return { ...r, z0: r.z0 + dzOf(cuts, r.z0 + 1e-6), z1: r.z1 + dzOf(cuts, r.z1 - 1e-6) };
 }
 /** a stretched level's z → the OLD z it was moved from (a z inside a strip → its cut) */
 export function unjz(z: number, cuts: readonly StretchCut[]): number {
@@ -70,8 +107,13 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
   if (!JOURNEY_STRETCH.on) return level;
   const t0 = level.terrain;
   const cs = t0.cellSize;
-  // (1) THE CUTS, per seed: a cut row must have no solid across it; else the nearest clear row within ± 10 m (whole cells)
-  const across = (z: number) => level.solids.filter((s) => s.box.min.z < z - 1e-6 && s.box.max.z > z + 1e-6);
+  // (1) THE CUTS, per seed: a cut row must have no BUILT solid across it; else the nearest clear row within ± 10 m (whole
+  // cells). A NATURAL piece across a cut (a scattered rock, a trunk: seeds 4, 6 and 10) does not move the cut — that would
+  // split a squad (seed 6: group 262) and make the seed's numbers differ from every other's — it moves whole with the block
+  // its centre lies in (its ground under it is the cut row's own, carried north): recorded as `naturalMoved`
+  // (the late edits' own rule for a natural piece: `clearEditedCells`)
+  const natural = (s: Level['solids'][number]) => s.tag === 'trunk' || (s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'));
+  const across = (z: number) => level.solids.filter((s) => !natural(s) && s.box.min.z < z - 1e-6 && s.box.max.z > z + 1e-6);
   const cuts: StretchRecord['cuts'] = [];
   let prev = -Infinity;
   for (const c of JOURNEY_STRETCH.cuts) {
@@ -95,11 +137,59 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     }
     const gs = [...span].filter(([, [a, b]]) => a < z && b > z).map(([g]) => g);
     if (gs.length) rec.groupsAcross = gs;
+    const nat = level.solids.filter((q) => natural(q) && q.box.min.z < z - 1e-6 && q.box.max.z > z + 1e-6).map((q) => `#${q.id} ${q.tag}`);
+    if (nat.length) rec.naturalMoved = nat;
     cuts.push(rec);
     prev = z;
   }
   const total = cuts.reduce((s, c) => s + c.dz, 0);
   const dz = (z: number) => dzOf(cuts, z);
+  // THE GUARD: the blocks each group's, fort's and checkpoint's own points and boxes lie in (old z)
+  const blockOf = (z: number) => cuts.filter((c) => z > c.z + 1e-9).length;
+  const split: StretchRecord['split'] = [];
+  const blocksOf = (o: unknown): Set<number> => {
+    const out = new Set<number>();
+    const seen0 = new Set<object>();
+    const go = (v: unknown, key = ''): void => {
+      if (!v || typeof v !== 'object' || seen0.has(v) || /dir|normal|facing|forward|heading/i.test(key)) return;
+      seen0.add(v);
+      if (Array.isArray(v)) return v.forEach((e) => go(e, key));
+      if (isBox(v)) {
+        out.add(blockOf(v.min.z + 1e-6));
+        out.add(blockOf(v.max.z - 1e-6));
+        return;
+      }
+      const p = v as { x?: unknown; z?: unknown };
+      if (typeof p.x === 'number' && typeof p.z === 'number') {
+        out.add(blockOf(p.z));
+        return;
+      }
+      for (const [k, e] of Object.entries(v)) go(e, k);
+    };
+    go(o);
+    return out;
+  };
+  {
+    const groups = new Map<number, unknown[]>();
+    for (const e of level.spawns.enemies) {
+      const g = groups.get(e.groupId) ?? [];
+      g.push({ pos: e.pos, at: e.ambush?.at, patrol: e.patrol, watch: e.watch });
+      groups.set(e.groupId, g);
+    }
+    for (const [id, g] of groups) {
+      const b = blocksOf(g);
+      if (b.size > 1) split.push({ kind: 'group', id, blocks: [...b].sort() });
+    }
+    // (a fort's own boxes and points, its whole box excepted — it may stretch over a strip it encloses)
+    for (const f of level.forts) {
+      const b = blocksOf(Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'bounds')));
+      if (b.size > 1) split.push({ kind: 'fort', id: f.id, blocks: [...b].sort() });
+    }
+    for (const c of level.checkpoints) {
+      const b = blocksOf({ pos: c.pos, zones: c.activateZones });
+      if (b.size > 1) split.push({ kind: 'checkpoint', id: c.id, blocks: [...b].sort() });
+    }
+  }
 
   // (2) THE GROUND: whole rows inserted — each cut row carried north over its strip
   const oldRowZ = (r: number) => t0.originZ + r * cs;
@@ -216,9 +306,39 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     }
     for (const [k, v] of Object.entries(o)) walk(v, k);
   };
+  // (a natural piece across a cut: moved whole, by its centre's block)
+  const naturals: StretchRecord['natural'] = [];
+  const movedWhole: Level['solids'] = [];
+  for (const q of level.solids)
+    if (natural(q) && cuts.some((c) => q.box.min.z < c.z - 1e-6 && q.box.max.z > c.z + 1e-6)) {
+      const zc = (q.box.min.z + q.box.max.z) / 2;
+      const d = dz(zc);
+      q.box.min.z += d;
+      q.box.max.z += d;
+      seen.add(q.box);
+      seen.add(q.box.min);
+      seen.add(q.box.max);
+      movedWhole.push(q);
+      naturals.push({ id: q.id, tag: q.tag ?? '', block: cuts.filter((c) => zc > c.z + 1e-9).length, removed: false });
+    }
   const SKIP = new Set(['terrain', 'farTerrain', 'backdrop', 'rivers', 'paths', 'bounds']);
   for (const [k, v] of Object.entries(level)) if (!SKIP.has(k)) walk(v, k);
   level.bounds.max.z += total;
+  // (THE WEDGE-GAP RULE for the pieces moved whole: one that now overlaps another solid, or stands within 0.5 … 1.4 m of one,
+  // is removed by the stretch's own clear — its id left unused)
+  for (const q of movedWhole) {
+    const bad = level.solids.some((o) => {
+      if (o === q || o.box.max.y <= q.box.min.y || o.box.min.y >= q.box.max.y) return false;
+      const gx = Math.max(0, o.box.min.x - q.box.max.x, q.box.min.x - o.box.max.x);
+      const gz = Math.max(0, o.box.min.z - q.box.max.z, q.box.min.z - o.box.max.z);
+      const g = Math.hypot(gx, gz);
+      return g === 0 || (g >= 0.5 && g <= 1.4);
+    });
+    if (bad) {
+      naturals.find((n) => n.id === q.id)!.removed = true;
+      level.solids.splice(level.solids.indexOf(q), 1);
+    }
+  }
   // (the journey's structure records — `JOURNEY_PARTS`, many of whose records ARE the level's — moved with it, each object
   // once; their context's terrain is the stretched ground. Their layout, like `RELIEF_OF`, stays in OLD coordinates: `jz`)
   if (parts) {
@@ -268,6 +388,9 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     if (info) info.farTerrain = level.farTerrain;
   }
 
-  STRETCH_OF.set(level, { cuts, total });
+  // (the build record's declared faces are queried in the stretched coordinates from now on: `reliefFeatures`)
+  const rInfo = RELIEF_OF.get(level);
+  if (rInfo) rInfo.zOld = (z) => unjz(z, cuts);
+  STRETCH_OF.set(level, { cuts, total, split, natural: naturals });
   return level;
 }
