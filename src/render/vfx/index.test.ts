@@ -433,7 +433,10 @@ describe('combat variety', () => {
     for (const [dt, time, r] of [[0, 0, 8], [0.8, 0.8, 4], [0.16, 0.8, 4], [0.72, 1.52, 0.4]]) {
       vfx.update(dt, [], time); expect(stamps.count).toBeGreaterThan(0);
       // The ink base's visible body (STROKE_BODY of its width) covers the whole 1.6 m band, its edges within the slack.
-      stamps.getMatrixAt(0, m);
+      // (its first band stroke: a ring closed in under its half-width also paints its centre disc, a blot, first)
+      const tiles = stamps.geometry.getAttribute('params');
+      let first = 0; while (first < stamps.count && tiles.getY(first) !== Stamp.Stroke) first++;
+      stamps.getMatrixAt(first, m);
       const base = Math.hypot(m.elements[4], m.elements[6]);
       expect(base * STROKE_BODY).toBeGreaterThanOrEqual(1.6 - 1e-6); expect(base).toBeLessThanOrEqual(1.6 + 2 * FIRE_EDGE_SLACK + 1e-6);
       const params = stamps.geometry.getAttribute('params');
@@ -441,6 +444,12 @@ describe('combat variety', () => {
         stamps.getMatrixAt(i, m);
         // (Each band stroke sits on the ring, offset by its own uneven reach each side.)
         if (params.getY(i) === Stamp.Stroke) expect(Math.abs(Math.hypot(m.elements[12], m.elements[14] + 6) - r)).toBeLessThan(0.4);
+        if (params.getY(i) === Stamp.Spill && groundCorners(m)) {
+          // (a blot's ink is round — its spatter and streaks lie within the tile's inscribed circle — not its quad's corners)
+          const reachOut = Math.hypot(m.elements[12], m.elements[14] + 6) + 0.5 * (122 / 128) * Math.hypot(m.elements[0], m.elements[2]);
+          expect(reachOut).toBeLessThanOrEqual(r + 0.8 + FIRE_EDGE_SLACK + 1e-6);
+          continue;
+        }
         for (const c of groundCorners(m) ?? []) {
           const d = Math.hypot(c.x, c.z + 6);
           expect(d).toBeLessThanOrEqual(r + 0.8 + FIRE_EDGE_SLACK + 1e-6);
@@ -652,7 +661,8 @@ describe('combat variety', () => {
     expect(radius()).toBeCloseTo(8 * (1 - ticks / 60 / tell.duration), 2);
     const end = startTime + tell.duration;
     vfx.update(1.5, [], end - 1 / 60); expect(radius()).toBeCloseTo(5 / 60, 2);
-    vfx.update(1 / 60, [], end); expect(stamps.count).toBe(0);
+    vfx.update(1 / 60, [], end); expect(stamps.count).toBeGreaterThan(0); // its closing tick still hurts: still painted
+    vfx.update(1 / 60, [], end + 1 / 60); expect(stamps.count).toBe(0); // damage over: gone
   });
   it('a fire lane released between renders stays visible until its own ignition time', () => {
     const { bus, vfx, stamps } = harness(); vfx.update(0, [], 7);
