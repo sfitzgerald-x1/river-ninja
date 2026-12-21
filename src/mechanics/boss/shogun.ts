@@ -23,7 +23,7 @@ import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, type AlertReason, type BossActor } from '../shared/enemy';
 import { clearPath, closestPointOnSegment, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { passesThroughBodies } from '../shared/separation';
 import { canHear, canSee } from '../shared/perception';
 import { isAmbushHit } from '../heavy/ambush';
@@ -1010,7 +1010,9 @@ export class Shogun implements BossActor {
     this.vel.z = f.z * speed + (slide?.z ?? 0) + this.push.z;
     this.blockAgainstBodies(ctx);
     this.vel.y = applyGravity(this.vel.y, dt); // semi-implicit Euler: gravity first, then move
-    const c = ctx.physics.moveAndCollide({ pos: this.pos, vel: this.vel, radius: BOSS_RADIUS, height: BOSS_HEIGHT }, dt, { wasGrounded: this.grounded });
+    const body = { pos: this.pos, vel: this.vel, radius: BOSS_RADIUS, height: BOSS_HEIGHT };
+    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded });
+    if (c.capStop) offTrunkTop(c, body, ctx, { yaw: this.yaw }); // (#470: shed off a slideTop cap; trunk tops as before)
     this.grounded = c.grounded;
     this.airTime = c.grounded ? 0 : this.airTime + dt;
     return { contacts: c, clamped: this.keepInside(before) };

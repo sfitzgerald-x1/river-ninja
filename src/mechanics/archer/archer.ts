@@ -177,7 +177,7 @@ function volleyOf(phys: object, fortId: number): FortVolley {
 function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): boolean {
   for (let i = 0; i < TRUNK_FOOT.length; i += 2) {
     const g = phys.groundHeight(x + TRUNK_FOOT[i], z + TRUNK_FOOT[i + 1], fromY);
-    if (g.solid !== null && g.solid.tag === 'trunk') return true;
+    if (g.solid !== null && (g.solid.tag === 'trunk' || g.solid.slideTop === true)) return true;
   }
   return false;
 }

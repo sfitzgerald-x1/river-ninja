@@ -2994,7 +2994,7 @@ export class PhantomActor implements EnemyActor {
       }
     }
     // a tree trunk's or a boss ward's top is never a standing place: off it at once (shared rule)
-    if (c.grounded && isUnstandableTop(c.groundSolid)) offTrunkTop(c, body, ctx, { yaw: this.yaw });
+    if (c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) offTrunkTop(c, body, ctx, { yaw: this.yaw }); // (a trunk / ward top, or core's capStop: #470)
     this.grounded = c.grounded;
     // a rejected step is a WALL to steering (a blocking contact facing the move): it deflects, follows the edge, gives up
     // on an unreachable waypoint — instead of pushing at the drop forever

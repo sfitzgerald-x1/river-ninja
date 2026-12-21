@@ -1764,7 +1764,7 @@ export class HollowRonin implements BossActor, WispHost {
       const body: Body = { pos: this.pos, vel: { x: (f.x * s) / dt, y: 0, z: (f.z * s) / dt }, radius: R, height: H };
       const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
       this.grounded = c.grounded;
-      if (c.grounded && isUnstandableTop(c.groundSolid)) {
+      if ((c.grounded && isUnstandableTop(c.groundSolid)) || c.capStop) {
         this.dashStopped = true; // (a trunk / ward top under the line: the dash ends; the slide-off follows)
         break;
       }
@@ -1877,7 +1877,7 @@ export class HollowRonin implements BossActor, WispHost {
     this.grounded = c.grounded;
     // A TRUNK / WARD TOP IS NO SUPPORT (shared rule): never grounded there, he slides off by the helper's judged exit (clear,
     // safe footing; re-probed each step) and nothing of his starts until he stands on real ground again
-    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
       this.grounded = false;
       this.topExit = true;
     } else if (this.grounded) this.topExit = false;
