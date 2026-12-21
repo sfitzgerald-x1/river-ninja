@@ -6,11 +6,58 @@ import { dist3, type Vec3 } from '../../core/math';
 import { angleTo, chestOf, lockStillValid, lockVisible, pickLockTarget } from '../shared/targeting';
 import { COMBAT, PHANTOM } from '../shared/tuning';
 
+/** CharacterView.untargetable without the allocating view(): an actor that keeps the flag (the phantom's
+ *  `untargetableNow()`, the same condition its view publishes) — a phased-out phantom is never aimed at, faced, offered
+ *  or chosen; an actor without it is always targetable. */
+export function untargetableNow(a: Actor): boolean {
+  return (a as { untargetableNow?: () => boolean }).untargetableNow?.() === true;
+}
+/**
+ * THE LOCK-ELIGIBILITY RULE (one rule for acquisition, the Q switch, the retarget and its fallback): what main already
+ * excluded — not alive, or SEEN below PHANTOM.hittablePresence (vanished, a feint) — plus UNTARGETABLE (a phased-out
+ * phantom). NOT `noBodyContact`: a visible enemy whose collision is off (the Hollow Ronin's lock window, a vaulting
+ * bandit) is lockable exactly as on main.
+ * The NEW exclusion, untargetable, is applied BEFORE the ranking (a phased-out phantom at the screen centre never hides
+ * the next candidate); main's own exclusions stay where main applies them (the ranking skips the dead; an unseen
+ * choice is refused after it), so every fight without a phased-out phantom locks byte for byte as on main.
+ */
+function lockableNow(a: Actor): boolean {
+  return !untargetableNow(a);
+}
+
+/** `ctx` itself when every actor passes `keep`, else a reused context whose actors are only those that do — so a ranking
+ *  over the actors (the shared pickers) never meets an excluded one: it is FILTERED BEFORE RANKING, not after (no
+ *  allocation unless something is excluded; the context and its list are reused). */
+export class ActorFilter {
+  private readonly buf: Actor[] = [];
+  private readonly scan = {} as SimContext;
+  constructor(private readonly keep: (a: Actor) => boolean) {}
+  of(ctx: SimContext): SimContext {
+    let all = true;
+    for (const a of ctx.actors)
+      if (!this.keep(a)) {
+        all = false;
+        break;
+      }
+    if (all) return ctx;
+    this.buf.length = 0;
+    for (const a of ctx.actors) if (this.keep(a)) this.buf.push(a);
+    Object.assign(this.scan, ctx);
+    (this.scan as { actors: Actor[] }).actors = this.buf;
+    return this.scan;
+  }
+}
+/** Every actor but the untargetable ones (the soft pick, the assassination opening, …). */
+export const targetables = new ActorFilter((a) => !untargetableNow(a));
+
 /** Q while locked switches only to a target at least this much nearer the screen centre (plan §1.3). */
 export const LOCK_SWITCH_MARGIN = (5 * Math.PI) / 180;
 
 export class LockOn {
   target: Actor | null = null;
+  /** The candidates a lock may rank: targetable and bodied (filtered BEFORE the ranking — a phased-out phantom at the
+   *  screen centre never hides the next valid candidate). */
+  private readonly lockables = new ActorFilter(lockableNow);
   private unseen = 0;
   /** A change made outside update() (drop on death / respawn) still owes its `lockOn` event. */
   private pendingEvent = false;
@@ -33,12 +80,12 @@ export class LockOn {
   /** Best replacement when the locked target dies: the screen-centre pick if it is close, else the nearest visible hostile. */
   private retarget(ctx: SimContext, self: Actor, dead: Actor): Actor | null {
     const origin = chestOf(self);
-    const pick = seenOrNull(pickLockTarget(ctx, self, ctx.input, dead));
+    const pick = seenOrNull(pickLockTarget(this.lockables.of(ctx), self, ctx.input, dead));
     if (pick && dist3(chestOf(pick), origin) <= COMBAT.lockRetargetRange) return pick;
     let best: Actor | null = null;
     let bestD: number = COMBAT.lockRetargetRange;
     for (const a of ctx.actors) {
-      if (a === self || a === dead || a.faction === self.faction || !a.alive() || !seen(a)) continue;
+      if (a === self || a === dead || a.faction === self.faction || !a.alive() || !lockableNow(a) || !seen(a)) continue; // (the same rule as the pick)
       const d = dist3(chestOf(a), origin);
       if (d <= bestD && lockVisible(ctx, self, a)) {
         bestD = d;
@@ -55,7 +102,7 @@ export class LockOn {
   switchCandidate(ctx: SimContext, self: Actor): Actor | null {
     const cur = this.target;
     if (!cur) return null;
-    const alt = seenOrNull(pickLockTarget(ctx, self, ctx.input, cur));
+    const alt = seenOrNull(pickLockTarget(this.lockables.of(ctx), self, ctx.input, cur));
     const centre = (a: Actor) => angleTo(ctx.input.cameraPos, ctx.input.aimDir, a === cur && this.heldPoint ? this.heldPoint : chestOf(a));
     return alt && centre(alt) <= centre(cur) - LOCK_SWITCH_MARGIN + 1e-9 ? alt : null;
   }
@@ -64,6 +111,15 @@ export class LockOn {
    *  current target from here too, so where the hidden body moves changes nothing. */
   heldPoint: Vec3 | null = null;
 
+  /** The HURT path (the Player calls combat's tickClocks instead of update while he is in hitstun): only the lock's
+   *  validity — a target that turned untargetable is let go here too (no press is read). Returns whether it changed. */
+  releaseUntargetable(ctx: SimContext, self: Actor): boolean {
+    const t = this.target;
+    if (!t || !t.view().untargetable) return false;
+    this.set(ctx, this.retarget(ctx, self, t));
+    return true;
+  }
+
   /** `hold`: the target is unseen (presence below PHANTOM.hittablePresence: a teleport, a feint) — the lock is KEPT and
    *  neither its range nor its loss-of-sight timer runs (a teleport never breaks it by distance). */
   update(ctx: SimContext, self: Actor, hold = false): void {
@@ -71,12 +127,19 @@ export class LockOn {
     if (this.pendingEvent && !this.target) this.set(ctx, null);
     if (ctx.input.pressed.lock) {
       const cur = this.target;
-      if (!cur) this.set(ctx, seenOrNull(pickLockTarget(ctx, self, ctx.input)));
+      if (!cur) this.set(ctx, seenOrNull(pickLockTarget(this.lockables.of(ctx), self, ctx.input)));
       else this.set(ctx, this.switchCandidate(ctx, self)); // a clearly nearer candidate, else release
       return;
     }
     const t = this.target;
     if (!t) return;
+    // UNTARGETABLE (CharacterView.untargetable: a phantom phased out with no possible strike — alive, counted, back only
+    // by an ordinary marked arrival): the lock lets go in this very update — the best other lockable enemy, else none.
+    // (An ordinary vanish — an attack portal, a teleport — is NOT this: the lock still holds through it, below.)
+    if (t.view().untargetable) {
+      this.set(ctx, this.retarget(ctx, self, t));
+      return;
+    }
     // unseen but still there (a phantom's teleport: alive() is false while it is vanished, its HP is not): the lock holds
     if (hold && hiddenButAlive(ctx, t)) return;
     // dead, or removed from the world (despawned without dying): the target is lost
@@ -110,7 +173,10 @@ export function hiddenButAlive(ctx: SimContext, t: Actor): boolean {
   return (v.presence ?? 1) < PHANTOM.hittablePresence;
 }
 
-/** Visible enough to be locked (presence ≥ PHANTOM.hittablePresence): a bodyless / vanished enemy is never a NEW lock,
- *  a switch or a retarget (an existing lock still survives an ordinary vanish). */
-const seen = (a: Actor): boolean => (a.view().presence ?? 1) >= PHANTOM.hittablePresence;
+/** Visible enough to be locked (presence ≥ PHANTOM.hittablePresence) and not untargetable: a bodyless / vanished /
+ *  phased-out enemy is never a NEW lock, a switch or a retarget (an existing lock still survives an ordinary vanish). */
+const seen = (a: Actor): boolean => {
+  const v = a.view();
+  return (v.presence ?? 1) >= PHANTOM.hittablePresence && !v.untargetable;
+};
 const seenOrNull = (a: Actor | null): Actor | null => (a && seen(a) ? a : null);
