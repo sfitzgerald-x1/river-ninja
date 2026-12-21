@@ -1357,8 +1357,10 @@ export interface Actor {
    * Actors without the method always update at full rate. Bosses and their guards do not implement it.
    * `ctx` is this step's context (the same one `update` will get), so an actor can cache per-step group checks.
    * 'hold' = this actor's CELL is held (its squad's wake test guarantees it can notice nothing this step): the Sim skips
-   * its update at ANY distance, including near the player. On its first non-'hold' step it updates with that step's
-   * ctx (no catch-up: its at-rest state must be a function of absolute time). Only read when activation is on.
+   * its update at ANY distance, including near the player. When it stops returning 'hold', normal scheduling resumes at
+   * once (full rate, thin or dormant by distance, as for `true` / `false`), and its first ACTUAL update after the hold
+   * runs with that step's dt: no catch-up on the held time (its at-rest state must be a function of absolute time).
+   * Only read when activation is on.
    */
   canSleep?(ctx?: SimContext): boolean | 'hold';
   /**

@@ -170,14 +170,22 @@ describe('Sim activation (Actor.canSleep, ACTIVATION)', () => {
     (mid as unknown as { canSleep: () => boolean | 'hold' }).canSleep = () => held.v;
     at(mid, 90);
     sim.add(near); sim.add(mid);
-    for (let i = 0; i < 20; i++) sim.step(undefined, DT);
-    expect([near.updates, mid.updates]).toEqual([0, 0]);
-    held.v = true; // the cell wakes into LISTENING: ordinary sleepy rules again
+    // prime the thin-tier actor with real updates first, so it has a last-update time the hold must forget
+    held.v = true;
     for (let i = 0; i < 8; i++) sim.step(undefined, DT);
-    expect(near.updates).toBe(8);
+    expect(mid.updates).toBe(2);
+    const nearBefore = near.updates;
+    const midBefore = mid.updates;
+    nearDts.length = 0; midDts.length = 0;
+    held.v = 'hold';
+    for (let i = 0; i < 20; i++) sim.step(undefined, DT);
+    expect([near.updates - nearBefore, mid.updates - midBefore]).toEqual([0, 0]);
+    held.v = true; // the cell wakes into LISTENING: ordinary sleepy rules again, from this step
+    for (let i = 0; i < 8; i++) sim.step(undefined, DT);
+    expect(near.updates - nearBefore).toBe(8);
     expect(nearDts.every((d) => d === DT)).toBe(true);
-    expect(mid.updates).toBe(2); // thin tier: every 4th step
-    expect(midDts[0]).toBe(DT); // no catch-up on the 20 held steps
+    expect(mid.updates - midBefore).toBe(2); // thin tier: its normal stagger, every 4th step
+    expect(midDts[0]).toBe(DT); // first ACTUAL update: one step's dt, no catch-up on the 20 held steps
   });
 
   it("'hold' is ignored when activation is off (every actor updates every step)", () => {
