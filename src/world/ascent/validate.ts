@@ -494,7 +494,10 @@ export function structureProblems(level: Level, phys: PhysicsWorld): { problems:
     for (const [i, q] of probes.entries()) {
       const covers = (o: Solid, p: { x: number; z: number }) => o.id !== sd.id && p.x >= o.box.min.x - 0.05 && p.x <= o.box.max.x + 0.05 && p.z >= o.box.min.z - 0.05 && p.z <= o.box.max.z + 0.05 && o.box.max.y >= y && o.box.min.y <= y;
       // terminated: by another solid beyond the end, by rising ground, or by an end post standing over the end
-      const solid = level.solids.some((o) => covers(o, q) || (o.tag === 'wall-post' && covers(o, inner[i])));
+      // …or by the shrine alley's mouth step (`alleyMouthSteps`): the post it was, now a step across the wall's end beyond
+      // its outer face — it stands past the end at mid-height over part of the end's width (the rest is the alley's mouth)
+      const stepEnds = (o: Solid) => o.tag === 'alley-step' && o.box.max.y >= y && o.box.min.y <= y && Math.min(o.box.max.x, b.max.x) > Math.max(o.box.min.x, b.min.x) + 0.3 && Math.min(o.box.max.z, b.max.z) > Math.max(o.box.min.z, b.min.z) - 0.4 && (alongX ? (i === 0 ? o.box.min.x < b.min.x : o.box.max.x > b.max.x) : i === 0 ? o.box.min.z < b.min.z : o.box.max.z > b.max.z);
+      const solid = level.solids.some((o) => covers(o, q) || (o.tag === 'wall-post' && covers(o, inner[i])) || stepEnds(o));
       if (!solid && phys.terrainHeight(q.x, q.z) < y) ends.push(`wall ${sd.id} (${sd.tag}) at (${((b.min.x + b.max.x) / 2).toFixed(1)}, ${((b.min.z + b.max.z) / 2).toFixed(1)}): a free end at (${q.x.toFixed(1)}, ${q.z.toFixed(1)})`);
     }
   }
@@ -505,13 +508,22 @@ export function structureProblems(level: Level, phys: PhysicsWorld): { problems:
 
 /** The solids that are walkable floors of their site (decor and sitters may rest on them): seat logs, decks, bridges,
  *  lantern plinths, stair treads. Tree trunks, boughs, rocks and crates are not. */
-export const FLOOR_TAGS = new Set(['seat', 'platform', 'bridge', 'plinth', 'deck', 'temple-step', 'gatehouse-roof']);
+export const FLOOR_TAGS = new Set(['seat', 'platform', 'bridge', 'plinth', 'deck', 'temple-step', 'gatehouse-roof', 'alley-step']);
 /** True when a declared floor's top lies within `tol` of y under (x, z) (and nothing else is the support). */
 function onDeclaredFloor(level: Level, x: number, z: number, y: number, tol: number): boolean {
   return level.solids.some((sd) => FLOOR_TAGS.has(sd.tag ?? '') && x >= sd.box.min.x - 0.05 && x <= sd.box.max.x + 0.05 && z >= sd.box.min.z - 0.05 && z <= sd.box.max.z + 0.05 && Math.abs(sd.box.max.y - y) <= tol);
 }
 /** Kinds of decor that REST on something (never hang or float): fires, lanterns, tents, route banners and chalk. */
 const RESTING = (d: { kind: string; tag?: string }) => (d.kind === 'campfire' && d.tag !== 'brazier') /* a brazier is a bowl on its own legs */ || d.kind === 'lantern' || d.kind === 'stoneLantern' || (d.kind === 'routeMarker' && d.tag !== 'flags') || (d.kind === 'house' && d.tag === 'bandit-tent');
+
+function routeMarkerHung(level: Level, d: { pos: { x: number; y: number; z: number }; tag?: string }): boolean {
+  const p = d.pos;
+  if (d.tag === 'chalk') return level.solids.some((q) => p.x >= q.box.min.x - 0.05 && p.x <= q.box.max.x + 0.05 && p.z >= q.box.min.z - 0.05 && p.z <= q.box.max.z + 0.05 && Math.abs(q.box.max.y - p.y) <= 0.1);
+  if (d.tag !== 'banner') return false;
+  const onFace = level.solids.some((q) => p.y >= q.box.min.y && p.y <= q.box.max.y && Math.max(q.box.min.x - p.x, p.x - q.box.max.x, q.box.min.z - p.z, p.z - q.box.max.z) <= 0.15 && Math.max(q.box.min.x - p.x, p.x - q.box.max.x, q.box.min.z - p.z, p.z - q.box.max.z) >= 0);
+  const overPost = level.spawns.enemies.some((e) => Math.hypot(e.pos.x - p.x, e.pos.z - p.z) <= 0.6 && p.y >= e.pos.y && p.y <= e.pos.y + 3);
+  return onFace || overPost;
+}
 
 /** Resting decor sits on the terrain or on a declared floor of its site (|y − support| ≤ 0.1 m) — never on a tree's
  *  trunk or bough, a rock, a crate, or anything else above the ground. */
@@ -522,6 +534,9 @@ export function restingProblems(level: Level, phys: PhysicsWorld): string[] {
     const t = phys.terrainHeight(d.pos.x, d.pos.z);
     const onGround = Math.abs(d.pos.y - t) <= 0.1;
     if (onGround || onDeclaredFloor(level, d.pos.x, d.pos.z, d.pos.y, 0.1)) continue;
+    // a ROUTE MARKER hangs where its line needs it: chalk on a ledge's lip (a solid's top), a banner on a wall's face or
+    // raised over an archer's post (the shrine alley's signposts: `alleySignposts`)
+    if (d.kind === 'routeMarker' && routeMarkerHung(level, d)) continue;
     const under = level.solids.find((sd) => d.pos.x >= sd.box.min.x - 0.05 && d.pos.x <= sd.box.max.x + 0.05 && d.pos.z >= sd.box.min.z - 0.05 && d.pos.z <= sd.box.max.z + 0.05 && Math.abs(sd.box.max.y - d.pos.y) <= 0.1);
     if (out.length < 8) out.push(`decor ${d.id} (${d.kind}${d.tag ? ` ${d.tag}` : ''}) at (${d.pos.x.toFixed(1)}, ${d.pos.y.toFixed(2)}, ${d.pos.z.toFixed(1)}): ${under ? `rests on solid ${under.id} (${under.tag ?? under.material}) — not a floor` : `floats ${(d.pos.y - t).toFixed(2)} m over the terrain`}`);
   }
