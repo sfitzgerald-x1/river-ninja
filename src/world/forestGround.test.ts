@@ -236,6 +236,24 @@ describe("the forest's ground (post-stretch)", () => {
       // the stair top's ridge — reads less: none may read ≤ 50°, i.e. be standable)
       if (steepest <= 50) note(`a face vertex standable (${steepest.toFixed(1)}°) at ${sAt}`);
       if (crestSide <= 50) note(`a vertex beside the crest standable (${crestSide.toFixed(1)}°) at ${csAt}`);
+      // THE WATERLINE (the movement coder on b47efeb1: the water run, on the surface, stepped a body up a 54–67° toe just above
+      // it): along both faces, every dry point within 1.2 m above the surface reads ≥ 68° — no slope there for it to climb
+      // (under the surface a body swims)
+      let waterline = 90;
+      let wlAt = '';
+      for (const cr of rec.crest) {
+        if (cr.z < 540 || cr.z > F.spur.z1 - 2) continue;
+        // (to 2 m short of the tip: the tip's own row turns the corner into the open village bank)
+        for (let dz = 0; dz < 2 && cr.z + dz <= F.spur.z1 - 2; dz += 0.5)
+          for (let x = cr.x + 1; x <= 120; x += 0.5) {
+            const z = cr.z + dz;
+            const g = hf.height(x, z);
+            if (g < F.surface || g > F.surface + 1.2) continue;
+            const deg = hf.slopeDeg(x, z);
+            if (deg < waterline) [waterline, wlAt] = [deg, `(${x}, ${g.toFixed(2)}, ${z})`];
+          }
+      }
+      if (waterline < 68) note(`the waterline at ${waterline.toFixed(1)}° at ${wlAt}`);
       if (banks) note(`${banks} points of footing behind the spur or at the east wall's foot`);
       // (3) nothing new within reach
       let reachedEast = 0;
@@ -333,7 +351,7 @@ describe("the forest's ground (post-stretch)", () => {
       console.log(
         `FOREST GROUND seed ${seed}: ${changed} vertices changed (${lowered} lowered outside the bowl / notch); removed ${rec.removed.solids.length} natural solids, ${rec.removed.decor} decor, ${rec.removed.zones.length} thickets; ` +
           `the spur's crest ${Math.min(...rec.crest.map((c) => c.y)).toFixed(1)} … ${Math.max(...rec.crest.map((c) => c.y)).toFixed(1)}, least over the forest side ${leastLip.toFixed(2)} m at ${llAt}; faces ≥ ${steepest.toFixed(1)}° (at ${sAt}), beside the crest and at the toes ≥ ${crestSide.toFixed(1)}° (at ${csAt}); ` +
-          `banks behind ${banks}; reached east of the crest ${reachedEast}; least slack of the raised ground ${worst.toFixed(2)} m at ${wAt}; the stair top's ridge ≥ ${ridgeLeast.toFixed(2)} m over the reached ground within 35 m (${rlAt}); the tarn ${deepest.toFixed(2)} m deep, banks walk out on ${banksDry}/24; ` +
+          `banks behind ${banks}; the waterline ≥ ${waterline.toFixed(1)}° (at ${wlAt}); reached east of the crest ${reachedEast}; least slack of the raised ground ${worst.toFixed(2)} m at ${wAt}; the stair top's ridge ≥ ${ridgeLeast.toFixed(2)} m over the reached ground within 35 m (${rlAt}); the tarn ${deepest.toFixed(2)} m deep, banks walk out on ${banksDry}/24; ` +
           `the outline ${out.polygon.length} points, edges: rock (least lip ${rockLip.toFixed(1)}), spur (least lip ${spurLip.toFixed(1)}), ${drops} drops, entry, village; road points outside ${roadOut}; ${notchOpen ? `the notch's slit ${slitGap.toFixed(2)} m; ` : ''}faults ${bad.length}${bad.length ? ': ' + bad.join('; ') : ''}`,
       );
       if (seed === 1) console.log(`FOREST OUTLINE seed 1: ${JSON.stringify(out.edges.map((e) => ({ k: e.kind, a: [e.from.x, e.from.z], b: [e.to.x, e.to.z], lip: e.lip })))}`);
@@ -374,8 +392,14 @@ export function beyondBounds(level: Level): { west: string[]; east: string[]; ri
   for (let z = 520; z <= 738; z += 2) for (let x = -130; x <= 88; x += 2) if (floor(x, z) && inside(x, z)) floorV.push({ x, z, y: hf.height(x, z) });
   const topNear = (x: number, z: number) => {
     let m = -Infinity;
-    for (const f of floorV) if (Math.abs(f.z - z) <= 35 && Math.hypot(f.x - x, f.z - z) <= 35) m = Math.max(m, f.y);
-    return m;
+    let near = { d: Infinity, y: -Infinity };
+    for (const f of floorV) {
+      const d = Math.hypot(f.x - x, f.z - z);
+      if (d <= 35) m = Math.max(m, f.y);
+      if (d < near.d) near = { d, y: f.y };
+    }
+    // (no floor within 35 m — the channel's south end: judged against the nearest floor's height all the same)
+    return m === -Infinity ? near.y : m;
   };
   // (a solid standing over the ground — D6's slit boxes in the notch, a wall — is no footing there; nor a gap between two
   // narrower than a body: each box widened by the body's radius)

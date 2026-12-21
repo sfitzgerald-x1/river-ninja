@@ -33,9 +33,9 @@ export const FOREST_GROUND = {
   surface: 61.6,
   /** THE CHANNEL between the two faces (the lead's ruling on the movement coder's rows: no footing at the toes, no wading
    *  round the tip): its bed brought down to `deep` m under the surface — past the swim depth (0.8) — over its whole width,
-   *  from the fall's lip (z 538: the strip up to it was a wade, the lead 3575d74d) to the spur's tip; each face's plane carried `under` m into the water, so the first dry
+   *  from the fall's lip (z 538: the strip up to it was a wade, the lead 3575d74d) to the spur's tip; each face's plane carried `under` m into the water (3.5: at 1.5 the step from the deep bed to the first dry vertex read 54–67°, and the water run stepped a body up onto it at the east wall's toe — the movement coder on b47efeb1), so the first dry
    *  vertex beside the water is already high on the face */
-  channel: { z0: 538, deep: 1.6, under: 1.5, lip: 2.5 },
+  channel: { z0: 538, deep: 1.6, under: 3.5, lip: 2.5 },
   spur: { z0: 534, z1: 678, width: 13 },
   /** from the row after the fall's lip (538) — its south end a face rising from row 536, which stays as it is — to the tip */
   wall: { z0: 538, z1: 678, x1: 128 },
@@ -176,9 +176,9 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     for (let c = col(eE); X(c) <= F.wall.x1; c++) {
       const x = X(c);
       if (x < eE) continue;
-      // (its south end a face too, rising from leg 3's ground 2 m south of its first row)
-      const south = at(x, F.wall.z0 - 2) + F.k * (z - (F.wall.z0 - 2));
-      raise(r * C + c, Math.min(F.surface + F.k * (x - eE + F.channel.under), cap, south));
+      // (its south end a sheer step down to the fall's plunge: a face rising from the plunge left a ledge at the brink
+      // beside the fall's lip)
+      raise(r * C + c, Math.min(F.surface + F.k * (x - eE + F.channel.under), cap));
     }
   }
   // THE CHANNEL: every vertex the water covers between the faces, from the fall's lip to the spur's tip, at least `deep` m
@@ -213,7 +213,9 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
         const lipBed = 61.5 - F.channel.lip;
         // (the outer 2 m each side — beyond the reach's round end, dry: the faces' feet come up there, steep beside the lip)
         if (Math.abs(X(c) - rv.x) >= rv.w / 2 - 2) {
-          raise(i, F.surface + 4);
+          // (on the faces' own planes, so the lip's corners read as the faces do)
+          const off = Math.abs(X(c) - rv.x) - rv.w / 2;
+          raise(i, F.surface + F.k * (off + F.channel.under));
           continue;
         }
         const below = Math.max(Math.min(H[i - C], H[i - 2 * C]), lipBed);
