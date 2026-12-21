@@ -18,6 +18,8 @@
 // RAISE ONLY, except the tarn's bowl, the notch and the channel's bed (deepened past the swim depth). What stands on the cells it changes goes (decor, natural rocks and
 // trunks, thickets), recorded in the stretch's `replaced` list; a structure there is reported, never moved. Nothing else moves.
 import type { Level, River, TerrainData } from '../core/contract';
+import { MAX_WALK_SLOPE_DEG } from '../core/contract';
+import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import type { StretchRecord } from './stretch';
 import { RELIEF_OF } from './ascent/build';
@@ -30,22 +32,32 @@ export const FOREST_GROUND = {
   surface: 61.6,
   /** THE CHANNEL between the two faces (the lead's ruling on the movement coder's rows: no footing at the toes, no wading
    *  round the tip): its bed brought down to `deep` m under the surface — past the swim depth (0.8) — over its whole width,
-   *  from 8 m north of the fall's lip to the spur's tip; each face's plane carried `under` m into the water, so the first dry
+   *  from the fall's lip (z 538: the strip up to it was a wade, the lead 3575d74d) to the spur's tip; each face's plane carried `under` m into the water, so the first dry
    *  vertex beside the water is already high on the face */
-  channel: { z0: 546, deep: 1.6, under: 1.5 },
+  channel: { z0: 538, deep: 1.6, under: 1.5 },
   spur: { z0: 534, z1: 678, width: 13 },
   /** from the row after the fall's lip (538) — its south end a face rising from row 536, which stays as it is — to the tip */
   wall: { z0: 538, z1: 678, x1: 128 },
   /** the stair top's east side: x from 44 to the spur, z 534 … 548 (leg 3's ground at 52 south of it) */
-  /** its north plane's foot at 65 (the lead's 8.2 m over every reached top: its crest 77 m, 9 m over the stair top's 68) */
-  ridge: { x0: 44, z0: 534, z1: 548, south: 52, north: 65 },
+  /** its planes' feet at 57 (south) and 68 (north): its crest 80–81 m — 12 m over the stair top's 68, and 9 m over the
+   *  71 m shelves on its south side (seeds 6, 7, 8, 12) that a lower crest left within a grab of it */
+  ridge: { x0: 44, z0: 534, z1: 548, south: 57, north: 68 },
   /** its surface the brook's own at its end (64.2), its bed 0.5 m under it */
   tarn: { x: 46, z: 621, r: 6, surface: 64.2, depth: 0.5, blend: 2 },
   /** the brook's dry bed east of the tarn, filled to the floor beside it */
   groove: { x0: 50, x1: 62, z0: 617, z1: 626 },
   notch: { on: false, z0: 672, z1: 676 },
+  /** THE WEST FOOT (the lead 3575d74d: the real player stood 6–17 m beyond the hunt's west edge, south of z 594): beyond
+   *  the walker's floor (the hunt's bounds: `forestWalkerFloor`, the journey coder's flood) on its west side, from the
+   *  stair top's row (z 562) to the village's (684), a face rising `k` m per m from `start` m beyond the floor's edge —
+   *  the first vertex beyond keeps the edge vertex's slope under the walk limit, so the floor (the bounds) does not move —
+   *  up to `rise` m over the highest floor within `reach` m (Phase's reach in the forest: 35 m; 8.2 m is the lip rule's
+   *  6.7 + 1.5), within `band` m of the edge; raise only */
+  westFoot: { start: 0.7, rise: 9.7, reach: 35, band: 40, z0: 562, z1: 684 },
 } as const;
 export const FOREST_NOTCH = { on: FOREST_GROUND.notch.on };
+/** (6) the west foot's switch (its test compares the build with it off: nothing inside the floor moves) */
+export const FOREST_WEST_FOOT = { on: true };
 
 export type ForestGroundRecord = {
   edited: number[];
@@ -166,18 +178,35 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
       raise(r * C + c, Math.min(F.surface + F.k * (x - eE + F.channel.under), cap, south));
     }
   }
-  // THE CHANNEL: every vertex under the water's width, from 8 m north of the fall's lip to the spur's tip, at least `deep` m
-  // under the surface — no footing in the water, no wading round the tip (the faces meet the water sheer)
-  for (let r = row(F.channel.z0); r <= row(F.spur.z1); r++) {
-    const z = Z(r);
-    const rv = R.at(z);
-    if (!rv) continue;
-    for (let c = col(rv.x - rv.w / 2); c <= col(rv.x + rv.w / 2); c++) {
-      const x = X(c);
-      if (Math.abs(x - rv.x) > rv.w / 2 + 1e-6) continue;
-      const i = r * C + c;
-      if (H[i] > F.surface - F.channel.deep) set(i, F.surface - F.channel.deep);
+  // THE CHANNEL: every vertex the water covers between the faces, from the fall's lip to the spur's tip, at least `deep` m
+  // under its surface — no footing in the water, no wading round the tip (the faces meet the water sheer); the water as the
+  // physics sees it (the reach's round end at the fall's lip included)
+  {
+    const water = new PhysicsWorld({ terrain: t, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
+    for (let r = row(F.channel.z0); r <= row(F.spur.z1); r++) {
+      const z = Z(r);
+      const rv = R.at(Math.max(z, 543.1));
+      if (!rv) continue;
+      for (let c = col(rv.x - rv.w / 2 - 4); c <= col(rv.x + rv.w / 2 + 4); c++) {
+        const x = X(c);
+        // (the vertex, or the water within a metre north of it: the fall's lip row, whose vertices sit at the reach's edge)
+        const w = water.waterAt(x, z) ?? water.waterAt(x, z + 1);
+        if (!w || w.depth <= 0.01) continue;
+        const i = r * C + c;
+        if (H[i] > w.surfaceY - F.channel.deep) set(i, w.surfaceY - F.channel.deep);
+      }
     }
+    // (the fall's lip row itself: between the faces it drops to the fall below it — the reach's round end leaves a strip of
+    // shallow water and dry bed at the brink, footing at the top of an 11.5 m fall; with the lip row down at the fall's own
+    // ground the water there is deep and the dry edge is the fall's face)
+    const rL = row(F.channel.z0);
+    const rv = R.at(543.1);
+    if (rv)
+      for (let c = col(rv.x - rv.w / 2); c <= col(rv.x + rv.w / 2); c++) {
+        const i = rL * C + c;
+        const below = Math.min(H[i - C], H[i - 2 * C]);
+        if (H[i] < F.surface + 0.5 && below < H[i]) set(i, below);
+      }
   }
   // (4) THE TARN: a bowl 0.55 m under its surface to r 4.5, its banks up to the surface at r 6, blended to the ground by r 8;
   // the brook's dry bed east of it filled to the floor beside it
@@ -212,6 +241,79 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     if (level.falls) level.falls = level.falls.filter((f) => !(Math.abs(f.lip.x - 58) < 0.6 && Math.abs(f.lip.z - 621) < 0.6));
     const tarn: River = { leg: brook?.leg, points: [{ x: T.x - 0.1, y: T.z }, { x: T.x + 0.1, y: T.z }], widths: [T.r * 2, T.r * 2], surfaceY: [T.surface, T.surface], flow: 0 };
     level.rivers.push(tarn);
+  }
+  // (6) THE WEST FOOT: the walker's floor on the ground as it now stands (the hunt's bounds are traced from the same flood
+  // after this edit; nothing it reaches is touched, and its edge vertices keep their slope), and beyond its west edge the face
+  if (FOREST_WEST_FOOT.on) {
+    const W = F.westFoot;
+    const footRaise = new Map<number, number>();
+    const base0 = Float64Array.from(H);
+    const floor = forestWalkerFloor({ ...level, terrain: t });
+    // the floor's west edge per row (the westmost reached vertex: the outline's west side) and the floor's vertices
+    const edge: { x: number; z: number; y: number }[] = [];
+    const floorV: { x: number; z: number; y: number }[] = [];
+    for (let z = W.z0; z <= W.z1 + 1e-9; z += cs) {
+      let x0 = Infinity;
+      for (let x = -130; x <= 88; x += cs)
+        if (floor(x, z)) {
+          x0 = Math.min(x0, x);
+          floorV.push({ x, z, y: H[row(z) * C + col(x)] });
+        }
+      if (x0 < Infinity) edge.push({ x: x0, z, y: H[row(z) * C + col(x0)] });
+    }
+    const westOf = new Map(edge.map((e) => [e.z, e.x]));
+    for (let r = row(W.z0); r <= row(W.z1); r++) {
+      const z = Z(r);
+      const xe = westOf.get(z);
+      if (xe === undefined) continue;
+      for (let c = col(xe - W.band); c < col(xe); c++) {
+        const x = X(c);
+        if (x >= xe - 1e-6) continue;
+        // the nearest edge point (west of it) and the highest floor within reach
+        let d = Infinity;
+        let hR = 0;
+        for (const e of edge) {
+          if (x >= e.x) continue;
+          const dd = Math.hypot(x - e.x, z - e.z);
+          if (dd < d) [d, hR] = [dd, e.y];
+        }
+        if (d > W.band) continue;
+        let top = -Infinity;
+        for (const f of floorV) if (Math.abs(f.z - z) <= W.reach && Math.hypot(f.x - x, f.z - z) <= W.reach) top = Math.max(top, f.y);
+        const i = r * C + c;
+        // (on the face, or at its top: a vertex the face would leave within 2.5 m under the top comes to the top — the
+        // triangle between them, under 50°, would be a ledge below the lip rule's 8.2 m)
+        const p = hR + F.k * (d - W.start);
+        const h = p <= top + W.rise - 2.5 ? p : top + W.rise;
+        if (h > H[i] + 0.05) footRaise.set(i, h);
+      }
+    }
+    // (no floor vertex may steepen past the walk limit — the walker's floor, and so the bounds, must not move: a raise next to
+    // the floor is lowered, halving toward the ground it rose from, until every floor vertex beside it reads ≤ 49.5°)
+    for (const [i, h] of footRaise) H[i] = h;
+    const hfw = new Heightfield(t);
+    const floorK = new Set<number>();
+    for (const f of floorV) floorK.add(row(f.z) * C + col(f.x));
+    for (let pass = 0; pass < 12; pass++) {
+      let bad = 0;
+      for (const k of floorK) {
+        if (hfw.slopeDeg(X(k % C), Z(Math.floor(k / C))) <= 49.5) continue;
+        bad++;
+        // (its 4-neighbours only: the slope reads the ground a metre either way along the grid's lines)
+        for (const j of [k - 1, k + 1, k - C, k + C]) {
+          const h = footRaise.get(j);
+          if (h === undefined || floorK.has(j)) continue;
+          const h2 = base0[j] + (H[j] - base0[j]) * 0.5;
+          H[j] = h2;
+          footRaise.set(j, h2);
+        }
+      }
+      if (!bad) break;
+    }
+    for (const [i, h] of footRaise) {
+      H[i] = base0[i];
+      if (h > base0[i] + 0.05) set(i, h);
+    }
   }
   // (paint: the faces rock)
   const hf = new Heightfield(t);
@@ -345,4 +447,63 @@ export function forestFloorOutline(level: Level, reached: (x: number, z: number)
   for (let i = E.length - 1; i > 0; i--) edges.push(E[i - 1].z >= tip ? { from: E[i], to: E[i - 1], kind: 'village' } : { from: E[i], to: E[i - 1], kind: 'spur', lip: lip(E[i], E[i - 1]) });
   edges.push({ from: E[0], to: W[0], kind: 'entry' });
   return { polygon, edges };
+}
+
+/** THE WALKER's FLOOR (the journey coder's flood, `floodFrom` in its forestHunt.ts — the hunt's bounds are its outline):
+ *  from the stair's top (22, 563), 2 m vertices of x −130 … 88, z 520 … 738, 4-neighbour, walkable (the vertex's slope ≤ the
+ *  walk limit), dry, no step over 1.2 m. */
+export function forestWalkerFloor(level: Level, x0 = 22, z0 = 563): (x: number, z: number) => boolean {
+  const hf = new Heightfield(level.terrain);
+  const water = new PhysicsWorld({ terrain: level.terrain, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
+  const X0 = -130;
+  const Z0 = 520;
+  const C = 110;
+  const R = 110;
+  const cell = (x: number, z: number) => [Math.round((x - X0) / 2), Math.round((z - Z0) / 2)] as const;
+  const ok = (c: number, r: number) => {
+    const x = X0 + c * 2;
+    const z = Z0 + r * 2;
+    return c >= 0 && r >= 0 && c < C && r < R && hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG && !water.waterAt(x, z);
+  };
+  const seen = new Uint8Array(C * R);
+  const [sc, sr] = cell(x0, z0);
+  const q: number[] = [sc + sr * C];
+  seen[sc + sr * C] = 1;
+  while (q.length) {
+    const k = q.pop()!;
+    const c = k % C;
+    const r = (k - c) / C;
+    const h = hf.height(X0 + c * 2, Z0 + r * 2);
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nc = c + dc;
+      const nr = r + dr;
+      const nk = nc + nr * C;
+      if (nc < 0 || nr < 0 || nc >= C || nr >= R || seen[nk] || !ok(nc, nr)) continue;
+      if (Math.abs(hf.height(X0 + nc * 2, Z0 + nr * 2) - h) > 1.2) continue;
+      seen[nk] = 1;
+      q.push(nk);
+    }
+  }
+  return (x: number, z: number) => {
+    const [c, r] = cell(x, z);
+    return c >= 0 && r >= 0 && c < C && r < R && !!seen[c + r * C];
+  };
+}
+
+/** Where the REAL player stands (the movement coder's rule, `motor.ts`): the terrain's normal within the walk limit (once
+ *  walking, its hysteresis: 50.74°), or a rounded lip — a steeper centre whose ground one body radius (0.35 m) uphill is
+ *  within the limit and within 0.1 m of the footprint's support (the highest of the centre and four corners ± 0.315 m). */
+export function realStandable(hf: Heightfield, x: number, z: number): boolean {
+  const lim = 50.74;
+  if (hf.slopeDeg(x, z) <= lim) return true;
+  const n = hf.normal(x, z);
+  const l = Math.hypot(n.x, n.z) || 1;
+  const ux = -n.x / l;
+  const uz = -n.z / l;
+  const qx = x + 0.35 * ux;
+  const qz = z + 0.35 * uz;
+  if (hf.slopeDeg(qx, qz) > MAX_WALK_SLOPE_DEG) return false;
+  let sup = hf.height(x, z);
+  for (const [dx, dz] of [[0.315, 0.315], [0.315, -0.315], [-0.315, 0.315], [-0.315, -0.315]]) sup = Math.max(sup, hf.height(x + dx, z + dz));
+  return Math.abs(hf.height(qx, qz) - sup) <= 0.1;
 }

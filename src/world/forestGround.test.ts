@@ -24,7 +24,7 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { lipReachPhaseMirror } from './relief';
-import { FOREST_GROUND, FOREST_GROUND_OF, FOREST_GROUND_ON, FOREST_NOTCH, forestFloorOutline } from './forestGround';
+import { FOREST_GROUND, FOREST_GROUND_OF, FOREST_GROUND_ON, FOREST_NOTCH, FOREST_WEST_FOOT, forestFloorOutline, forestWalkerFloor, realStandable } from './forestGround';
 import { STRETCH_OF } from './stretch';
 
 // (the long form: the 12 seeds)
@@ -124,7 +124,8 @@ describe("the forest's ground (post-stretch)", () => {
         changed++;
         const x = Xk(k);
         const z = Zk(k);
-        if (x < 36 || x > 128 || z < 532 || z > 688) note(`changed outside the footprint at (${x}, ${z})`);
+        // (the footprint: the spur, the wall, the ridge, the tarn — and the west foot, from the floor's west edge out 40 m)
+        if (x < -130 || x > 128 || z < 532 || z > 688 || (x < 36 && z < 560)) note(`changed outside the footprint at (${x}, ${z})`);
         if (d < 0 && !inBowl(x, z) && !inNotch(z) && !inChannel(x, z)) {
           lowered++;
           note(`lowered at (${x}, ${z}) by ${(-d).toFixed(2)}`);
@@ -334,5 +335,127 @@ describe("the forest's ground (post-stretch)", () => {
       expect(worst, `raised ground within reach at ${wAt}`).toBeGreaterThanOrEqual(0);
       expect(ridgeLeast, `the stair top's ridge over the reached ground: ${rlAt}`).toBeGreaterThanOrEqual(8.2);
       expect(bad).toEqual([]);
+    }, T);
+});
+
+// THE THREE EDGES (the lead 3575d74d): standable ground beyond the hunt's bounds — the WEST foot, the EAST channel and wall
+// (from the fall to the village bank), the stair top's RIDGE — by the REAL player's standing rule (`realStandable`; water
+// under 0.8 m over standable ground is footing), more than 1.5 m beyond the bounds and lower than the highest floor within
+// 35 m + 8.2 m (the lip rule's reach): 0. And the west foot moves nothing of the floor: with it off, the walker's floor (the
+// bounds) and every height inside it are identical.
+export function beyondBounds(level: Level): { west: string[]; east: string[]; ridge: string[]; bounds: { x: number; z: number }[] } {
+  const hf = new Heightfield(level.terrain);
+  const W = new PhysicsWorld(level);
+  const hunts = (level as Level & { hunts?: { bounds: { x: number; z: number }[] }[] }).hunts;
+  const floor = forestWalkerFloor(level);
+  const bounds = hunts?.[0]?.bounds?.length ? hunts[0].bounds : forestFloorOutline(level, floor).polygon;
+  const inside = (x: number, z: number) => {
+    let c = false;
+    for (let i = 0, j = bounds.length - 1; i < bounds.length; j = i++) if (bounds[i].z > z !== bounds[j].z > z && x < ((bounds[j].x - bounds[i].x) * (z - bounds[i].z)) / (bounds[j].z - bounds[i].z) + bounds[i].x) c = !c;
+    return c;
+  };
+  const segD = (x: number, z: number) => {
+    let m = Infinity;
+    for (let i = 0, j = bounds.length - 1; i < bounds.length; j = i++) {
+      const a = bounds[j];
+      const b = bounds[i];
+      const L2 = (b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1;
+      const u = Math.max(0, Math.min(1, ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / L2));
+      m = Math.min(m, Math.hypot(x - a.x - u * (b.x - a.x), z - a.z - u * (b.z - a.z)));
+    }
+    return m;
+  };
+  const floorV: { x: number; z: number; y: number }[] = [];
+  for (let z = 520; z <= 738; z += 2) for (let x = -130; x <= 88; x += 2) if (floor(x, z) && inside(x, z)) floorV.push({ x, z, y: hf.height(x, z) });
+  const topNear = (x: number, z: number) => {
+    let m = -Infinity;
+    for (const f of floorV) if (Math.abs(f.z - z) <= 35 && Math.hypot(f.x - x, f.z - z) <= 35) m = Math.max(m, f.y);
+    return m;
+  };
+  const foot = (x: number, z: number): { y: number } | null => {
+    const w = W.waterAt(x, z);
+    if (w && w.depth >= 0.8) return null;
+    if (!realStandable(hf, x, z)) return null;
+    return { y: w ? w.surfaceY : hf.height(x, z) };
+  };
+  const rec = FOREST_GROUND_OF.get(level);
+  const edited = new Set(rec?.edited ?? []);
+  const onRidge = (x: number, z: number) => {
+    const t = level.terrain;
+    const c = Math.floor((x - t.originX) / t.cellSize);
+    const r = Math.floor((z - t.originZ) / t.cellSize);
+    return [0, 1, t.cols, t.cols + 1].every((o) => edited.has(r * t.cols + c + o));
+  };
+  const scan = (x0: number, x1: number, z0: number, z1: number, limit = 6, only?: (x: number, z: number) => boolean) => {
+    const out: string[] = [];
+    let n = 0;
+    for (let z = z0; z <= z1 + 1e-9; z += 0.5)
+      for (let x = x0; x <= x1 + 1e-9; x += 0.5) {
+        if (inside(x, z) || segD(x, z) <= 1.5 || (only && !only(x, z))) continue;
+        const f = foot(x, z);
+        if (!f) continue;
+        const top = topNear(x, z);
+        if (top === -Infinity || f.y >= top + 8.2) continue;
+        n++;
+        if (out.length < limit) out.push(`(${x}, ${f.y.toFixed(2)}, ${z}) under ${(top + 8.2).toFixed(1)}`);
+      }
+    if (n > out.length) out.push(`… ${n} in all`);
+    return out;
+  };
+  // (west: from the floor's west edge out 40 m, the stair top's row to the village's; east: the floor's east edge to the
+  // east wall's top, the fall to the village bank; the ridge: its own cells, the stair top's east side)
+  const xw = Math.min(...bounds.map((b) => b.x));
+  const xe = Math.max(...bounds.filter((b) => b.z < 676).map((b) => b.x));
+  return {
+    // (the west from the stair top's corner to the village's: its south-west corner and its north end are the south and
+    // north edges' — the stair's retreat and the village's opening)
+    west: scan(xw - 40, Math.max(...bounds.filter((b) => b.x < 0).map((b) => b.x)), 564, 682),
+    // (south of the bounds' south edge the east is the channel's side of the spur only: west of the crest there is the stair
+    // top's floor — the south edge's retreat)
+    east: scan(xe, 128, 538, 676, 6, (x, z) => z >= 562 || x > (rec?.crest.reduce((b, c) => (Math.abs(c.z - z) < Math.abs(b.z - z) ? c : b), rec.crest[0])?.x ?? 64)),
+    ridge: scan(44, 76, 534, 548, 6, onRidge),
+    bounds,
+  };
+}
+
+describe('the three edges: no footing beyond the hunt', () => {
+  for (const seed of SEEDS)
+    it(`seed ${seed}`, () => {
+      FOREST_WEST_FOOT.on = false;
+      let off: Level;
+      try {
+        off = buildJourney(seed);
+      } finally {
+        FOREST_WEST_FOOT.on = true;
+      }
+      const on = buildJourney(seed);
+      const r = beyondBounds(on);
+      // (the floor and everything inside it: identical with the west foot off)
+      const fOff = forestWalkerFloor(off);
+      const fOn = forestWalkerFloor(on);
+      const t = on.terrain;
+      let floorDiff = 0;
+      let insideDiff = 0;
+      let raised = 0;
+      const inB = (x: number, z: number) => {
+        let c = false;
+        const P = r.bounds;
+        for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i].z > z !== P[j].z > z && x < ((P[j].x - P[i].x) * (z - P[i].z)) / (P[j].z - P[i].z) + P[i].x) c = !c;
+        return c;
+      };
+      for (let z = 520; z <= 738; z += 2) for (let x = -130; x <= 88; x += 2) if (fOff(x, z) !== fOn(x, z)) floorDiff++;
+      for (let k = 0; k < t.heights.length; k++) {
+        const d = t.heights[k] - off.terrain.heights[k];
+        if (Math.abs(d) < 1e-9) continue;
+        const x = t.originX + (k % t.cols) * t.cellSize;
+        const z = t.originZ + Math.floor(k / t.cols) * t.cellSize;
+        if (d < 0) insideDiff += 1000;
+        if (inB(x, z)) insideDiff++;
+        else raised++;
+      }
+      console.log(`THREE EDGES seed ${seed}: west ${r.west.length ? r.west.join('; ') : '0'}; east ${r.east.length ? r.east.join('; ') : '0'}; ridge ${r.ridge.length ? r.ridge.join('; ') : '0'}; the west foot raised ${raised} vertices outside the bounds, ${insideDiff} inside (or lowered), the walker's floor ${floorDiff} vertices different`);
+      expect(insideDiff, 'the west foot changed ground inside the bounds').toBe(0);
+      expect(floorDiff, "the walker's floor (the bounds) moved").toBe(0);
+      expect([...r.west, ...r.east, ...r.ridge]).toEqual([]);
     }, T);
 });
