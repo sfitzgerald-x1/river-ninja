@@ -488,10 +488,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  archers at one target shoot at k archers' rate whatever their number); a called-off draw frees it at once. */
   private slotTurn = false;
   /** PRESSURE: the last step it was ELIGIBLE as a waiter, since when continuously, and for which target. */
-  private readonly elig = { eligibleAt: -Infinity, eligibleSince: -Infinity, waitFor: null as number | null };
+  private readonly elig = { eligibleAt: -Infinity, eligibleSince: -Infinity, waitFor: null as number | null, admitAt: -Infinity };
   /** PRESSURE: the last step its own draw checks ADMITTED a draw (it could draw then: only such a waiter blocks an award),
    *  and the fort that nominated it on that step (a post bidding in its fort's live volley, its gap open), else null. */
-  private admitAt = -Infinity;
   private fortBid: number | null = null;
   private fortBidAt = -Infinity;
   /** PRESSURE (tests / bench): draws it was refused for a full budget. */
@@ -1867,7 +1866,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
             const v = volleyOf(ctx.physics, this.fortId!);
             // PRESSURE: its fort may nominate it this step (its gap open, no draw of the fort's under way): the field
             // archers' queue counts the fort's nominee — one per fort — so the fort competes for a turn, never bypassing k
-            this.admitAt = ctx.time;
+            this.elig.admitAt = ctx.time;
             this.fortBidAt = ctx.time;
             this.fortBid = !v.drawing && ctx.time - v.lastAt >= ARCHER_AI.fortVolleyGap - 1e-9 ? this.fortId! : null;
             v.bids.push({ a: this, P: { ...P }, bow: { ...bow } });
@@ -1977,7 +1976,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       eligibleAt: live ? this.elig.eligibleAt : -Infinity,
       eligibleSince: this.elig.eligibleSince,
       waitsFor: this.elig.waitFor,
-      admitAt: live ? this.admitAt : -Infinity,
+      admitAt: live ? this.elig.admitAt : -Infinity,
       fortBidAt: live ? this.fortBidAt : -Infinity,
       fortBid: this.fortBid,
     };
@@ -1989,7 +1988,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // (the zones, the answer rule, the fort's hold and the squad's books are all evaluated first, in drawAdmits and before
     // it: an archer that may not draw holds no slot and waits in no queue)
     if (!this.drawAdmits(ctx, bow, chest)) return false;
-    this.admitAt = ctx.time;
+    this.elig.admitAt = ctx.time;
     // PRESSURE (1): the budget — at most PRESSURE.k archers of any group at one target; the longest-waiting takes the next
     const tgt = ctx.player ? ctx.player.id : null;
     if (tgt !== null && !maySlot(ctx.physics, ctx.actors, this, tgt, ctx.time, ctx.dt, this.fortVolleyLive(ctx))) {
