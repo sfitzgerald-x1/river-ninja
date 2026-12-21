@@ -9,7 +9,9 @@ import {
   bindPageLifecycle,
   isPractice,
   levelKey,
+  levelShape,
   parseSave,
+  resumePoseOf,
   persistableKilled,
   saveKey,
   serializeSave,
@@ -639,5 +641,30 @@ describe('run tracker: resume mode', () => {
     expect(v.result?.deaths).toBe(2);
     expect(shareText(v.result!)).toContain('· 2 deaths');
     expect(shareText({ ...v.result!, deaths: 0 })).toContain('not one death');
+  });
+});
+
+describe('run save: level shape', () => {
+  const terrain = (originZ: number, rows: number) => ({ terrain: { originX: -150, originZ, cellSize: 2, cols: 151, rows, heights: [] } }) as unknown as Level;
+  const today = terrain(-460, 676);
+  const stretched = terrain(-460, 726); // the +100 m stretch inserts ground rows
+  const pose = { x: 3, y: 40, z: 700, yaw: 1 };
+
+  it('a pose saved on the same shape is trusted; on another shape (or with no shape) it falls back to the shrine', () => {
+    expect(levelShape(today)).not.toBe(levelShape(stretched));
+    expect(levelShape(today)).toBe(levelShape(terrain(-460, 676)));
+    expect(resumePoseOf({ pose, shape: levelShape(today) }, today)).toEqual(pose);
+    expect(resumePoseOf({ pose, shape: levelShape(today) }, stretched)).toBeNull(); // the stretch moved z > 632 by up to 100 m
+    expect(resumePoseOf({ pose }, today)).toBeNull(); // a save from before shapes were recorded
+    expect(resumePoseOf({ pose: null, shape: levelShape(today) }, today)).toBeNull();
+  });
+
+  it('the shape round-trips through parse, and a save without one still loads (ids are stable across reshapes)', () => {
+    const base = JSON.parse(serializeSave(parseSave(JSON.stringify({ v: 1, level: 'journey', seed: 1, shrine: 3, shrines: [3], pose, time: 5, kills: 2, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [7], counted: [7], spent: [], savedAt: 0 }), { level: 'journey', seed: 1 })!)) as RunSave;
+    expect(base.shape).toBeUndefined();
+    expect(base.killed).toEqual([7]);
+    const withShape = parseSave(serializeSave({ ...base, shape: levelShape(today) }), { level: 'journey', seed: 1 })!;
+    expect(withShape.shape).toBe(levelShape(today));
+    expect(parseSave(JSON.stringify({ ...base, shape: 42 }), { level: 'journey', seed: 1 })!.shape).toBeUndefined();
   });
 });
