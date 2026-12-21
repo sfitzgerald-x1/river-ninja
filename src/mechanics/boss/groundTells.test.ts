@@ -9,7 +9,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { EMPRESS } from '../shared/tuning';
 import { RONIN_AI } from '../ronin/ronin';
 import { at as rat, engage as rengage, graveyard, roninSpawns, setupReal } from '../ronin/testkit';
-import { WISP, WispActor } from '../wisp/wisp';
+import { WISP, WispActor, wedgesBodyWitness, wedgesShareABody } from '../wisp/wisp';
 import { boxInWedge, facingWedge } from '../shared/hitbox';
 import { BODY_SIZE } from '../../core/contract';
 import { RONIN } from '../shared/tuning';
@@ -327,3 +327,211 @@ describe('THE PAD (#462): the box-overlap wedge cuts publish pad = the body box\
 // it is not this branch's. Probably a tick-quantised check in its windup (intervalAllows / plannedCuts / landingClear).
 // Real hit-stop is short; kept here so it is not lost.
 it.skip('(TO TRACE) a risen wisp still charges under sustained hit-stop (every 5th step 0.4 × FIXED_DT)', () => undefined);
+
+// ORDER (the boss reviewer's read of 7a8f5e3e): a synchronous observer of `bossDisengaged` / `bossDefeated` sees ZERO open
+// tells of the boss or of any helper of his (the Ronin's wisps), on every path that ends his fight.
+function openTellWatch(w: { sim: { events: { on(t: string, f: (e: B) => void): unknown } } }, owners: (id: number) => boolean) {
+  const open = new Set<string>();
+  const seen: { ev: string; open: number }[] = [];
+  w.sim.events.on('groundTell', (e: B) => e.litEvent === true && owners(e.ownerId) && open.add(`${e.ownerId}:${e.tellId}`));
+  for (const t of ['groundTellLit', 'groundTellCancel']) w.sim.events.on(t, (e: B) => open.delete(`${e.ownerId}:${e.tellId}`));
+  for (const t of ['bossDisengaged', 'bossDefeated']) w.sim.events.on(t, () => seen.push({ ev: t, open: open.size }));
+  return { open, seen };
+}
+describe('THE FIGHT ENDS: no tell of his or his helpers is open when bossDisengaged / bossDefeated is published', () => {
+  for (const kind of ['cutWedge', 'wispStrike'] as const)
+    for (const path of ['retire', 'stand-down', 'his death', 'the player\'s death'] as const)
+      it(`the Ronin, ${kind === 'cutWedge' ? 'his wedge' : 'a wisp\'s charge'} open: ${path}`, () => {
+        const w = setupReal(roninSpawns(0), rat(0, 0, -2), graveyard(), 0);
+        const wispIds = new Set<number>();
+        w.sim.events.on('groundTell', (e: B) => (e.kind === 'wispStrike' || e.kind === 'wispRise') && wispIds.add(e.ownerId));
+        const watch = openTellWatch(w as never, (id) => id === w.ronin.id || wispIds.has(id));
+        w.run(0.05);
+        rengage(w);
+        const r = w.ronin;
+        const rh = (r as unknown as { health: { hp: number; max: number } }).health;
+        rh.hp = rh.max * 0.55;
+        if (!r.debugStartAttack('step', w.ctx())) throw new Error('no step-strike');
+        for (let i = 0; i < steps(3) && r.debug().state !== 'recover'; i++) w.step();
+        deliverHit(w.ctx(), r, makeHit(w.player, r, { kind: 'swipe' as HitInfo['kind'], damage: 500, poiseDamage: 0, heavy: false, knockback: 3 }));
+        const ph = (w.player as unknown as { health: { hp: number; max: number } }).health;
+        for (let i = 0; i < steps(60) && ![...watch.open].some((k) => (kind === 'cutWedge' ? k.startsWith(`${r.id}:`) : !k.startsWith(`${r.id}:`))); i++) {
+          ph.hp = ph.max;
+          if (kind === 'wispStrike') (r as unknown as { cooldown: number }).cooldown = 99;
+          w.step();
+        }
+        const openBefore = watch.open.size;
+        if (path === 'retire') r.retire(w.ctx());
+        else if (path === 'stand-down') (r as unknown as { disengage(c: SimContext): void }).disengage(w.ctx());
+        else if (path === 'his death') (r as unknown as { die(c: SimContext): void }).die(w.ctx()); // (his death path itself: a lethal blow lands only in his opening)
+        else kill(w as never, r);
+        for (let i = 0; i < steps(2); i++) w.step();
+        console.log(`[order ronin ${kind} ${path}] open before ${openBefore} · seen ${watch.seen.map((s) => `${s.ev}:${s.open}`).join(' ') || 'none'}`);
+        expect(openBefore).toBeGreaterThan(0);
+        expect(watch.seen.length).toBeGreaterThan(0);
+        for (const s of watch.seen) expect(s.open, `${s.ev} published with ${s.open} tell(s) open`).toBe(0);
+      }, 120_000);
+  for (const path of ['retire', 'stand-down', 'his death', 'the player\'s death'] as const)
+    it(`the Shogun, his line in its warning: ${path}`, () => {
+      const w = setupRealMaster(at(0, 0, -2), masterSpawn(at(0, 0, 6)), templeHall());
+      const watch = openTellWatch(w as never, (id) => id === MASTER_ID);
+      const priv = w.master as unknown as { debugSetPhase(c: unknown, p: number): void; debugStartAttack(k: string, c: unknown): boolean; state: string; fireCd: number; disengage(c: SimContext): void };
+      w.run(0.05);
+      engage(w);
+      pastEngageBeat(w);
+      priv.debugSetPhase(w.ctx(), 2);
+      const ph = (w.player as unknown as { health: { hp: number; max: number } }).health;
+      const until = (pred: () => boolean, sec: number) => {
+        for (let i = 0; i < steps(sec) && !pred(); i++) {
+          ph.hp = ph.max;
+          w.step();
+        }
+      };
+      until(() => priv.state === 'idle', 4);
+      priv.fireCd = 0;
+      priv.debugStartAttack('fire', w.ctx());
+      until(() => priv.state === 'idle', 4);
+      priv.fireCd = 0;
+      expect(priv.debugStartAttack('fire', w.ctx())).toBe(true);
+      until(() => watch.open.size > 0, 3);
+      const openBefore = watch.open.size;
+      if (path === 'retire') w.master.retire(w.ctx());
+      else if (path === 'stand-down') priv.disengage(w.ctx());
+      else if (path === 'his death') (w.master as unknown as { die(c: SimContext): void }).die(w.ctx()); // (his death path itself)
+      else kill(w as never, w.master);
+      for (let i = 0; i < steps(2); i++) w.step();
+      console.log(`[order shogun ${path}] open before ${openBefore} · seen ${watch.seen.map((s) => `${s.ev}:${s.open}`).join(' ') || 'none'}`);
+      expect(openBefore).toBe(1);
+      expect(watch.seen.length).toBeGreaterThan(0);
+      for (const s of watch.seen) expect(s.open, `${s.ev} published with ${s.open} tell(s) open`).toBe(0);
+    }, 120_000);
+});
+
+// A BLOCKED WISP LIGHTS NO GROUND THAT CANNOT HURT (the captain's reviewer on #464; the Lead's ruling): stopped short of b,
+// its damage needs a body inside BOTH the drawn wedge at b and its own from the stop; when none can be, its tell is
+// cancelled at the plant (never lit, never ended) and it makes no cut. Who is hit is unchanged.
+describe('A BLOCKED WISP: lit only if something there can be hit', () => {
+  const r = BODY_SIZE.player.radius;
+  const h = BODY_SIZE.player.height;
+  const wedgeAt = (x: number, z: number, yaw: number) => ({ ...facingWedge({ x, y: WISP.chest, z }, yaw, WISP.charge.radius, WISP.charge.halfAngleDeg * 2, 0), yMin: -0.3, yMax: WISP.height + 0.3 });
+  it('THE SWEEP: stopped 0 … the lane\'s length short of b, at four bearings — for every stop EXACTLY ONE of: lit and a body position is hit, or cancelled and none is', () => {
+    let lit = 0, cancelled = 0, edge = 0;
+    for (const yaw of [0, 0.37, 1.1, 2.6]) {
+      const f = { x: Math.sin(yaw), z: Math.cos(yaw) };
+      const drawn = wedgeAt(0, 0, yaw);
+      for (let d = 0; d <= WISP.charge.maxLen + 1e-9; d += 0.1) {
+        const actual = wedgeAt(-f.x * d, -f.z * d, yaw);
+        const share = wedgesShareABody(drawn, actual, r, h);
+        // LIT: its witness body is one the damage test hits in both wedges
+        if (share) {
+          const wb = wedgesBodyWitness(drawn, actual, r, h)!;
+          const box = { min: { x: wb.x - r, y: 0, z: wb.z - r }, max: { x: wb.x + r, y: h, z: wb.z + r } };
+          expect(boxInWedge(box, drawn) && boxInWedge(box, actual), `yaw ${yaw}, stopped ${d.toFixed(1)} m short: its witness`).toBe(true);
+        }
+        // every body position (its box) on a 0.04 m grid over both wedges' reach, and a ring round b and round the stop
+        let hit = false;
+        const xs: number[] = [], zs: number[] = [];
+        const lo = { x: Math.min(0, -f.x * d) - 2.6, z: Math.min(0, -f.z * d) - 2.6 }, hi = { x: Math.max(0, -f.x * d) + 2.6, z: Math.max(0, -f.z * d) + 2.6 };
+        for (let x = lo.x; x <= hi.x && !hit; x += 0.04)
+          for (let z = lo.z; z <= hi.z; z += 0.04) {
+            const box = { min: { x: x - r, y: 0, z: z - r }, max: { x: x + r, y: h, z: z + r } };
+            if (boxInWedge(box, drawn) && boxInWedge(box, actual)) {
+              hit = true;
+              break;
+            }
+          }
+        for (const c of [{ x: 0, z: 0 }, { x: -f.x * d, z: -f.z * d }])
+          for (let k = 0; k < 64 && !hit; k++)
+            for (const rr of [0.5, 1.0, 1.5, 1.9]) {
+              const x = c.x + Math.sin((k / 64) * 2 * Math.PI) * rr, z = c.z + Math.cos((k / 64) * 2 * Math.PI) * rr;
+              void xs;
+              void zs;
+              const box = { min: { x: x - r, y: 0, z: z - r }, max: { x: x + r, y: h, z: z + r } };
+              if (boxInWedge(box, drawn) && boxInWedge(box, actual)) hit = true;
+            }
+        if (share) lit++;
+        else cancelled++;
+        // CANCELLED: no body position (the grid and the rings) is hit
+        if (!share && hit) {
+          edge++;
+          console.log(`[blocked sweep] MISMATCH yaw ${yaw} d ${d.toFixed(1)}: cancelled, but a body is hit`);
+        }
+        if (!share) expect(hit, `yaw ${yaw}, stopped ${d.toFixed(1)} m short: cancelled with something hittable`).toBe(false);
+      }
+    }
+    console.log(`[blocked sweep] ${lit} lit (each with a body that can be hit), ${cancelled} cancelled (none can be), ${edge} mismatches`);
+  }, 120_000);
+
+  // in his court: a wisp's charge, its lane blocked at its midpoint by the Ronin (the reviewer's repro), by the player, by
+  // an escort, by a wall; every published tell settled once: lit (and its damage where it is today) or cancelled (and none)
+  function blocked(by: 'ronin' | 'player' | 'escort' | 'wall', shortOfB = -1) {
+    const w = setupReal(roninSpawns(by === 'escort' ? 1 : 0), rat(0, 0, -2), graveyard(), 0);
+    w.run(0.05);
+    rengage(w);
+    const ronin = w.ronin;
+    const rh = (ronin as unknown as { health: { hp: number; max: number } }).health;
+    rh.hp = rh.max * 0.55;
+    if (!ronin.debugStartAttack('step', w.ctx())) throw new Error('no step-strike');
+    for (let i = 0; i < steps(3) && ronin.debug().state !== 'recover'; i++) w.step();
+    deliverHit(w.ctx(), ronin, makeHit(w.player, ronin, { kind: 'swipe' as HitInfo['kind'], damage: 500, poiseDamage: 0, heavy: false, knockback: 3 }));
+    const ph = (w.player as unknown as { health: { hp: number; max: number } }).health;
+    let tell: B = null;
+    for (let i = 0; i < steps(60) && !tell; i++) {
+      ph.hp = ph.max;
+      (ronin as unknown as { cooldown: number }).cooldown = 99;
+      w.step();
+      tell = w.log.find((e) => e.type === 'groundTell' && e.p.kind === 'wispStrike')?.p ?? null;
+    }
+    if (!tell) throw new Error('no wisp charge');
+    const wisp = w.sim.actors.find((a) => a.id === tell.ownerId) as WispActor;
+    const seqOf = () => (wisp as unknown as { seq: string }).seq;
+    for (let i = 0; i < steps(3) && seqOf() !== 'dash'; i++) {
+      ph.hp = ph.max;
+      w.step();
+    }
+    const a = (wisp as unknown as { a: { x: number; y: number; z: number } }).a, b = tell.b ?? (wisp as unknown as { b: { x: number; y: number; z: number } }).b;
+    const L = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    const k = shortOfB < 0 ? 0.5 : 1 - shortOfB / L; // (the midpoint, or this far short of b)
+    const mid = { x: a.x + (b.x - a.x) * k, y: a.y, z: a.z + (b.z - a.z) * k };
+    const escort = by === 'escort' ? w.sim.actors.find((q) => q.id === 991)! : null;
+    if (by === 'wall') w.sim.physics.addSolid({ id: 99_999, box: { min: { x: mid.x - 0.4, y: mid.y - 1, z: mid.z - 0.4 }, max: { x: mid.x + 0.4, y: mid.y + 3, z: mid.z + 0.4 } }, material: 'rock' } as never);
+    const hold = () => {
+      if (by === 'ronin') ronin.pos = { ...mid };
+      if (by === 'player') Object.assign(w.player.pos, mid);
+      if (escort) Object.assign(escort.pos, mid);
+    };
+    const hits0 = w.log.filter((e) => e.type === 'hit' && e.p.attackerId === wisp.id).length;
+    for (let i = 0; i < steps(2.5); i++) {
+      ph.hp = ph.max;
+      hold();
+      w.step();
+    }
+    const lit = w.log.some((e) => e.type === 'groundTellLit' && e.p.ownerId === wisp.id && e.p.tellId === tell.tellId);
+    const cancelled = w.log.some((e) => e.type === 'groundTellCancel' && e.p.ownerId === wisp.id && e.p.tellId === tell.tellId);
+    const hits = w.log.filter((e) => e.type === 'hit' && e.p.attackerId === wisp.id).length - hits0;
+    const stop = (wisp as unknown as { stoppedAt: { x: number; z: number } | null }).stoppedAt;
+    const short = stop ? Math.hypot(b.x - stop.x, b.z - stop.z) : 0;
+    let share = true;
+    if (stop) share = wedgesShareABody(wedgeAt(b.x, b.z, Math.atan2(b.x - a.x, b.z - a.z)), wedgeAt(stop.x, stop.z, Math.atan2(b.x - a.x, b.z - a.z)), r, h);
+    return { lit, cancelled, hits, short, share, stopped: !!stop };
+  }
+  for (const by of ['ronin', 'player', 'escort', 'wall'] as const)
+    it(`its lane blocked at the midpoint by ${by === 'ronin' ? 'the Ronin (the reviewer\'s repro)' : by === 'player' ? 'the player himself' : by === 'escort' ? 'an escort' : 'a wall'}: settled once, lit only if something there can be hit`, () => {
+      const o = blocked(by);
+      console.log(`[blocked ${by}] stopped ${o.stopped} ${o.short.toFixed(2)} m short of b; a body can be in both wedges ${o.share}; lit ${o.lit} cancelled ${o.cancelled}; its hits ${o.hits}`);
+      expect(o.lit !== o.cancelled).toBe(true); // (settled exactly once)
+      expect(o.lit).toBe(o.share);
+      if (o.cancelled) expect(o.hits).toBe(0);
+      if (by === 'ronin') {
+        expect(o.stopped).toBe(true);
+        expect(o.cancelled).toBe(true);
+      }
+    }, 120_000);
+  it('its lane blocked by the Ronin just short of b (1.2 m): the two wedges still share a body — lit, as today', () => {
+    const o = blocked('ronin', 1.2);
+    console.log(`[blocked near b] stopped ${o.stopped} ${o.short.toFixed(2)} m short of b; a body can be in both wedges ${o.share}; lit ${o.lit} cancelled ${o.cancelled}; its hits ${o.hits}`);
+    expect(o.stopped).toBe(true);
+    expect(o.share).toBe(true);
+    expect(o.lit).toBe(true);
+  }, 120_000);
+});

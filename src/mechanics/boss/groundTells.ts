@@ -3,6 +3,11 @@
 // re-spawned on resume) continues the count, so a renderer keyed by (ownerId, tellId) never mistakes a new tell for a
 // cancelled one (the bandit reviewer's trap, passed on by the Mechanics Lead). Keyed by the sim's PhysicsWorld, as the
 // squads are: two sims in one process never share it.
+// SETTLED AT THE FIGHT'S END: every pending announced tell of an owner — the boss's and his helpers' (the Ronin's wisps)
+// — is cancelled ON THE TICK his fight ends, and BEFORE `bossDisengaged` / `bossDefeated` is published (retire, a stand-down,
+// his death; the player's death settles them inside `playerDied`'s dispatch). STATED LIMIT (the Lead's stop for this branch):
+// any other event-order point inside one tick is not a rule — a renderer may see a settle and another event of that tick
+// in either order.
 import type { SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 
