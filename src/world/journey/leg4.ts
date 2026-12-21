@@ -9,7 +9,7 @@ import type { Level } from '../../core/contract';
 import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TEMPLE_GATE, toriiScale } from '../ascent/kit';
-import { LEG4_JOURNEY, KIT_PHASE, FOREST_LOOP_ON } from '../relief';
+import { LEG4_JOURNEY, KIT_PHASE, FOREST_LOOP_ON, FORTRESS_GROUND_ON } from '../relief';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { LEG4_ROAD } from '../relief.draft';
 import { Parts, fallenSpan } from './kit';
@@ -18,6 +18,7 @@ import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
 import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
+import { FORTRESS, journeyFortress } from './fortress';
 import type { JourneyCtx, LegStructures } from './types';
 
 type XZ = [number, number];
@@ -32,6 +33,8 @@ const J = LEG4_JOURNEY;
 const GJ = J.gorge;
 
 export const LEG4 = {
+  /** the climb's checkpoint with the fortress shell (W0's floor east of flight 2's top; its zone over flight 2's top) */
+  climbCheckpoint: { at: [33.5, 713] as [number, number], zone: [22, 711, 30, 716] as [number, number, number, number], toward: [28, 718] as [number, number] },
   groupBase: 260,
   /** THE ASSASSIN FOREST (the user; the lead's plan): ambushes of phantoms on the snow road — sizes in road order; the first
    *  trigger ≥ `firstAt` m of road; member spans ≥ `spacing` m apart; hides `along` m past the trigger, `lateral` m off the
@@ -553,7 +556,19 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
 
   // no tree against anything we built
   for (const q of P.out.solids) P.clear(q.box.min.x - 2, q.box.min.z - 2, q.box.max.x + 2, q.box.max.z + 2, { trees: true, undergrowth: false, zones: false });
-  for (const [x, z, name] of [[5, 590, 'the forest clearing'], [0.5, 633, 'the brook'], [26, 684, 'the climb'], [50, 742, 'the gorge stair']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
+  for (const [x, z, name] of [[5, 590, 'the forest clearing'], [0.5, 633, 'the brook'], [26, 684, 'the climb'], [50, 742, 'the gorge stair']] as [number, number, string][]) {
+    // THE CLIMB's checkpoint MOVES WITH THE FORTRESS SHELL (the lead's ruling, a named move, id kept): from G0's inner mouth
+    // (26, 684) — 2 m from its posts — to W0's floor east of flight 2's top, ≥ 3 m clear, ≥ 10 m from every post; armed by a
+    // zone over flight 2's top (on the walker's line); facing up the road through the sanmon
+    if (name === 'the climb' && FORTRESS_GROUND_ON.on) {
+      const F = LEG4.climbCheckpoint;
+      const pos = feet(th, F.at[0], F.at[1]);
+      const zy = feet(th, (F.zone[0] + F.zone[2]) / 2, (F.zone[1] + F.zone[3]) / 2).y;
+      P.out.checkpoints.push({ pos, name, yaw: Math.round(yawOf({ x: F.toward[0] - F.at[0], y: 0, z: F.toward[1] - F.at[1] }) * 1000) / 1000, activateZones: [box3(F.zone[0], zy - 2, F.zone[1], F.zone[2], zy + 4, F.zone[3])] });
+      continue;
+    }
+    P.out.checkpoints.push({ pos: feet(th, x, z), name });
+  }
   for (const [id, name, x, z, yaw] of [
     ['leg4-forest', 'Leg 4: the assassin forest', 18, 568, -0.56],
     ['leg4-village', 'Leg 4: the village', 0, 636, 0],
@@ -572,6 +587,10 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     P.out.late = [...(P.out.late ?? []), { structures: journeyForestLoop(ctx, P.out, loopRoad, oldStretch, { shrine: LEG4.shrines.village, along: LEG4.forest.along, lateral: LEG4.forest.lateral, spacing: LEG4.forest.spacing, shrineClear: LEG4.forest.shrineClear, fightGrade: LEG4.forest.fightGrade, cane: LEG4.forest.cane }), ninja: FOREST_LOOP.ninja, group: FOREST_LOOP.group }];
     P.out.checks.road = loopRoad;
   }
+  // THE SHOGUN's FORTRESS SHELL (step 2a: the curtain, G0, the water gate, W0's and the yards' walls), after the loop: one
+  // contiguous block of appended solids (fortress.ts)
+  // (one feature with its ground: built only with the fortress ground's late edit — `FORTRESS_GROUND_ON`, as the loop with its)
+  if (FORTRESS_GROUND_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFortress(ctx), ninja: FORTRESS.ninja, group: FORTRESS.group }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });

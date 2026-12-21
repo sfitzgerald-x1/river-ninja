@@ -1,7 +1,7 @@
 // THE VALLEY's EDGES over legs 1–3 (`applyValleyEdges`, `valleyEdgePeak`; the user's study, World Art's mock; the lead
 // e17c3bf9), on the real journey build. By default seed 1; the long form (`JOURNEY_LONG=1`) seeds 1–3:
-//  - RAISE ONLY, INSIDE ITS DECLARED FOOTPRINT: against the same build with the pass off, no vertex lower, none changed outside
-//    the rim's outer faces (|x| 140 … 150, z −438 … 535);
+//  - RAISE ONLY, INSIDE ITS DECLARED FOOTPRINT: against MAIN's ground (the pass off, the far side fields as main ships them),
+//    no vertex lower, none changed outside the rim's outer faces (|x| 140 … 150, z −438 … 650);
 //  - THE CREST BROKEN: along each edge (the band's highest point per 2 m row) no run stays within 2 m for more than 20 m;
 //  - NOTHING NEW WITHIN REACH: the flood from every path reaches no vertex of the band, and every standable vertex the pass
 //    raised stands ≥ Phase's lip at its distance + 1.5 m over every reached standable vertex within 38.7 m; no reached
@@ -16,7 +16,7 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { RELIEF_OF } from './ascent/build';
 import { longForm } from './journey/mode';
-import { inValleyEdgeMask, lipReachPhaseMirror, VALLEY_EDGES, VALLEY_EDGES_ON, valleyEdgesFootprint } from './relief';
+import { FAR_SIDES, inValleyEdgeMask, lipReachPhaseMirror, VALLEY_EDGES, VALLEY_EDGES_ON, valleyEdgesFootprint } from './relief';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 2_400_000;
@@ -25,12 +25,19 @@ describe("the valley's edges over legs 1–3", () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, () => {
       const lv = buildJourney(seed);
+      // (the baseline is MAIN's ground as main builds it — the crest pass off AND the far side fields as main ships them (from
+      // z 60, at 2 m) — so anything the far fields' switch does to the playable grid counts against the footprint too:
+      // Sol's review of #437, where 4 m's seam averaging lowered 70 edge vertices by up to 9.46 m outside it)
       VALLEY_EDGES_ON.on = false;
+      const sides = { ...FAR_SIDES };
+      FAR_SIDES.z0 = 60;
+      FAR_SIDES.cell = 2;
       let off: ReturnType<typeof buildJourney>;
       try {
         off = buildJourney(seed);
       } finally {
         VALLEY_EDGES_ON.on = true;
+        Object.assign(FAR_SIDES, sides);
       }
       const info = RELIEF_OF.get(lv)!;
       const t = lv.terrain;
@@ -222,8 +229,21 @@ describe("the valley's edges over legs 1–3", () => {
         const he = new Heightfield(Fe);
         const mx0 = t.originX;
         const mx1 = t.originX + (t.cols - 1) * cs;
-        for (let z = Math.max(t.originZ, Fw.originZ); z <= t.originZ + (t.rows - 1) * cs; z += 0.25) {
-          seam = Math.max(seam, Math.abs(hf.height(mx0, z) - hw.height(mx0, z)), Math.abs(hf.height(mx1, z) - he.height(mx1, z)));
+        // (the posts: at 4 m the renderer stitches the grid's in-between edge vertices into the far mesh — the playable grid is
+        // never averaged — so the rendered seam is exact iff every field vertex on the seam sits on the grid's own vertex,
+        // and the first segment south of the grid passes through its edge vertex; at the grid's own 2 m, every 0.25 m)
+        const mz0 = t.originZ;
+        const mz1 = t.originZ + (t.rows - 1) * cs;
+        for (const [F, h, x] of [[Fw, hw, mx0], [Fe, he, mx1]] as const) {
+          if (F.cellSize > cs + 1e-9) {
+            for (let r = 0; r < F.rows; r++) {
+              const z = F.originZ + r * F.cellSize;
+              if (z < mz0 - 1e-9 || z > mz1 + 1e-9) continue;
+              if (Math.abs((z - mz0) / cs - Math.round((z - mz0) / cs)) > 1e-6) seam = Infinity;
+              seam = Math.max(seam, Math.abs(hf.height(x, z) - h.height(x, z)));
+            }
+            if (F.originZ < mz0) seam = Math.max(seam, Math.abs(hf.height(x, mz0) - h.height(x, mz0)));
+          } else for (let z = Math.max(mz0, F.originZ); z <= mz1 + 1e-9; z += 0.25) seam = Math.max(seam, Math.abs(hf.height(x, z) - h.height(x, z)));
         }
       }
       console.log(
