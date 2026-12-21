@@ -2,11 +2,10 @@ import * as T from 'three';
 import type { Decor, Level } from '../../core/contract';
 
 // Original ink painting, embroidered standard, lamp and arms. Pixel rectangles
-// exclude the gutters; the white swatch supplies untextured carved stone.
+// exclude the gutters. Two cracked-stone swatches sit below the painting.
 type Print = readonly [number, number, number, number];
 const screen: Print = [8, 8, 1536, 576], silk: Print = [1568, 8, 224, 768];
 const rack: Print = [8, 600, 352, 416], lamp: Print = [1816, 8, 216, 576];
-const stone: Print = [576, 768, 0, 0];
 
 /** One atlas and one depth-writing batch. Local origin is the foot of the
  * inside back wall. Both Ascent and Journey place the same 38 × 26 m hall. */
@@ -44,67 +43,68 @@ export function courtPanels() {
     }
   }
 
-  // Broken shrine guardians carved on the OUTSIDE of the entrance wings.
-  // Shallow stone relief, never a freestanding obstacle in the forecourt.
-  const rock = new T.IcosahedronGeometry(1), verts = rock.attributes.position;
+  // The pair flank the approach, beyond the 44 m forecourt's side walls.
+  // Turn them towards the stair. Broken paws and ears lie on the
+  // snow caps of the piers, not on the walkable floor or by the door.
+  const rock = new T.IcosahedronGeometry(1), block = new T.BoxGeometry(2, 2, 2).toNonIndexed();
   const sun = new T.Vector3(.36, .85, -.38).normalize();
   const p = new T.Vector3(), normal = new T.Vector3(), tint = new T.Color();
-  const axis = new T.Vector3(0, 0, 1), scale = new T.Vector3();
+  const scale = new T.Vector3(), rotation = new T.Euler(0, 0, 0, 'YXZ');
+  const snow = '#e8f2fa', stone = '#abb3b0', slate = '#636f73', shadow = '#282831';
   for (const side of [-1, 1]) {
-    const centre = side * 10.3;
-    const chip = (x: number, y: number, depth: number, w: number, h: number, tone = '#89928c', tilt = 0) => {
-      const light = tint.set(tone);
-      scale.set(w, h, .034);
-      for (let i = 0; i < verts.count; i++) {
-        p.fromBufferAttribute(verts, i).multiply(scale);
-        p.applyAxisAngle(axis, tilt);
-        normal.fromBufferAttribute(rock.attributes.normal, i).applyAxisAngle(axis, tilt);
-        const value = .48 + .85 * Math.max(0, normal.dot(sun));
+    const yaw = side * .86, cs = Math.cos(yaw), sn = Math.sin(yaw);
+    const chip = (x: number, y: number, z: number, w: number, h: number, d: number,
+                  tone = stone, tilt = 0, shape: T.BufferGeometry = rock) => {
+      const light = tint.set(tone), { position, normal: normals } = shape.attributes;
+      scale.set(w, h, d);
+      rotation.set(0, yaw, tilt);
+      for (let i = 0; i < position.count; i++) {
+        normal.fromBufferAttribute(normals, i).divide(scale).normalize().applyEuler(rotation);
+        p.fromBufferAttribute(position, i).multiply(scale).applyEuler(rotation);
+        const value = .36 + .92 * Math.max(0, normal.dot(sun));
         index.push(positions.length / 3);
-        positions.push(centre + x + p.x, y + p.y, -25 - depth + p.z);
-        // Project a different cracked stone wash across each whole carving.
-        uv.push(((side < 0 ? 840 : 1100) - (x + p.x) * 74) / 2048,
-          1 - (808 - (y + p.y - 3.65) * 76) / 1024);
+        positions.push(side * 25.35 + x * cs + z * sn + p.x, y + p.y, -28.4 + z * cs - x * sn + p.z);
+        // Wrap the cracks over the cheeks and the sides of the plinth.
+        uv.push(((side < 0 ? 840 : 1100) - (p.x + .48 * p.z) * 34) / 2048,
+          1 - (808 - (y + p.y - 3.5) * 39) / 1024);
         rgb.push(light.r * value, light.g * value, light.b * value);
       }
     };
-    const slate = new T.Color('#495052');
-    panel(stone, centre, 3.67, -25.038, 2.94, 4.75, 0, new T.Color('#313035'));
+    chip(0, .86, 0, 1.79, 1.98, 1.91, slate, 0, block);
+    chip(0, 2.93, 0, 1.95, .16, 2.13, shadow, 0, block);
+    chip(0, 3.14, 0, 2.04, .13, 2.23, stone, 0, block);
+    chip(0, 3.29, 0, 2.01, .045, 2.19, snow, 0, block);
+    chip(0, 3.36, .05, 1.74, .12, 1.77, slate);
+    chip(0, 4.35, .47, 1.34, 1.35, 1.45, slate);
+    chip(0, 5.03, -.25, 1.22, 1.44, 1.14);
     for (const s of [-1, 1]) {
-      panel(stone, centre+s*1.39, 3.72, -25.043, .038, 4.43, 0, new T.Color('#b98c48'));
-      panel(stone, centre, 3.72+s*2.2, -25.046, 2.8, .05, 0, new T.Color('#b98c48'));
+      chip(1.03*s, 3.99, .62, .68, .88, .99, stone, .23*s);
+      chip(.77*s, 4.34, -.65, .49, 1.15, .55, stone, .16*s);
+      if (side > 0 && s < 0) continue;
+      for (const toe of [-1, 0, 1]) chip(.86*s+.24*toe, 3.58, -1.13, .23, .26, .48);
+      chip(.58*s, 5.28, -1.01, .71, .13, .2, '#a2391f', s*.29);
     }
-    panel(stone, centre, 1.42, -25.097, 3.06, .34, 0, slate);
-    panel(stone, centre, 1.6, -25.103, 3.12, .08, 0, new T.Color('#cacdc2'));
-    chip(0, 2.98, .061, 1.27, 1.43, '#616e6b');
+    chip(0, 5.08, -1.17, .25, .26, .21, '#e1ac5d');
+    chip(.1, 4.78, 1.26, .64, .77, .57, slate, .59);
+    chip(-.16, 5.3, 1.46, .39, .61, .45, stone, -.76);
+    chip(0, 6.19, -.38, 1.26, 1.23, 1.22);
     for (const s of [-1, 1]) {
-      if (side > 0 && s < 0) {
-        chip(.57*s, 3.11, .09, .46, .47, '#858d81', .34);
-      } else {
-        chip(.66*s, 2.6, .09, .44, 1.03, '#a6a9a2', -.13*s);
-        for (const toe of [-1, 0, 1]) chip(.74*s+.21*toe, 1.78, .115, .24, .21);
+      if (s === side) chip(1.02*s, 6.97, -.35, .34, .73, .45, stone, -.45*s);
+      for (let i = 0; i < (s === side ? 4 : 2); i++) {
+        chip(s*(1.14-.05*i), 6.56-i*.39, -.46, .43, .48, .62, i%2 ? slate : '#889596');
       }
-      // One guardian has lost an ear, the other a chunk of mane.
-      if (s < 0 || side > 0) chip(1.04*s, 5.21, .07, .31, .62, '#a4a79c', -.48*s);
-      for (let i = 0; i < (side > 0 && s < 0 ? 2 : 4); i++) {
-        chip(s*(1.1-.06*i), 4.78-i*.39, .078, .37, .43, i%2 ? '#626e6b' : '#808b83');
-      }
+      chip(.47*s, 6.29, -1.38, .32, .17, .2, shadow, s*.38);
+      chip(.53*s, 6.58, -1.31, .59, .2, .28, '#ced1c5', s*.39);
+      chip(.3*s, 5.87, -1.56, .49, .36, .5, '#bac1b7');
+      chip(.42*s, 5.63, -1.78, .088, .21, .12, '#fff8d5', -.24*s);
     }
-    chip(0, 4.45, .101, 1.13, 1.18, '#949e96');
-    for (const s of [-1, 1]) {
-      chip(.46*s, 4.56, .138, .33, .15, '#282624', s*.38);
-      chip(.53*s, 4.84, .144, .57, .2, '#c6c8b9', s*.39);
-      chip(.3*s, 4.05, .14, .48, .36, '#afb5a9');
-    }
-    chip(0, 4.25, .179, .34, .19, '#3c3e3c');
-    chip(0, 3.61, .132, .62, .2, '#575e58');
-    for (const s of [-1, 1]) {
-      chip(.42*s, 3.75, .165, .095, .22, '#d9d3bc', -.24*s);
-      chip(.57*s, 3.26, .122, .67, .13, '#9b4225', s*.29);
-    }
-    chip(0, 3.03, .139, .22, .25, '#d4a758');
+    chip(0, 6.13, -1.94, .34, .19, .23, shadow);
+    chip(0, 5.49, -1.38, .64, .19, .5, slate);
+    chip(0, 7.16, -.42, .91, .23, .91, snow, -.11*side);
+    chip(-1.56*side, 3.56, -1.55, .32, .29, .42, slate, .75);
+    chip(-1.29*side, 3.47, -1.91, .25, .18, .16);
   }
-  rock.dispose();
+  rock.dispose(); block.dispose();
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
@@ -134,7 +134,7 @@ export function brazierSparks(sites: readonly Decor[]) {
   geometry.setAttribute('spark', new T.Float32BufferAttribute(ids, 3));
   geometry.setIndex(index);
   geometry.computeBoundingSphere();
-  geometry.boundingSphere!.radius += 3;
+  geometry.boundingSphere!.radius += 3.3;
   const material = new T.ShaderMaterial({
     uniforms: { time: { value: 0 } }, transparent: true, blending: T.AdditiveBlending, depthWrite: false,
     vertexShader: `
@@ -146,13 +146,13 @@ export function brazierSparks(sites: readonly Decor[]) {
         float k=spark.z, phase=dot(position.xz,vec2(.87,.41))+k*2.4;
         vec3 p=position;
         edge=spark.xy;
-        vec2 radius=vec2(1.7);
-        strength=.28+.04*sin(phase+time*8.);
+        vec2 radius=vec2(2.25);
+        strength=.39+.06*sin(phase+time*8.);
         if(k>0.) {
           float age=fract(time*(.52+.14*cos(phase))+.618*k);
-          p.y+=age*2.1;
+          p.y+=age*2.72;
           p.xz+=vec2(sin(phase+age*6.),cos(phase+age*4.))*(.15+.48*age);
-          radius=vec2(.026,.06)*(1.+.35*sin(phase));
+          radius=vec2(.045,.098)*(1.+.35*sin(phase));
           strength=sin(age*3.14159);
         }
         vec4 eye=viewMatrix*vec4(p,1.);
