@@ -62,6 +62,11 @@ export interface Band {
 
 export interface ReliefInfo {
   layout: AscentLayout;
+  /** On a STRETCHED journey (`stretch.ts`): a stretched z → the old z the record's own shapes are in (a strip's z → its cut
+   *  row). The declared features are then queried in the stretched level's coordinates. */
+  zOld?: (z: number) => number;
+  /** Faces a post-stretch edit declares (the forest's ground: its spur, wall, ridge and tarn), in the stretched coordinates. */
+  extraFeature?: (x: number, z: number) => boolean;
   /** Vertices `gradeWalk` brought down to a forest walk's grade (the far side of a line at its path's height, not its
    *  shelf's): the containment flood and the air caps count them as the far side all the same. */
   graded?: Uint8Array;
@@ -7702,7 +7707,21 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
   const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim|^the valley's head|^the east ward's west rock|^the valley's edges/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
-  return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
+  // (on a stretched journey the query is in the stretched coordinates: the shapes are read at the old z; a post-stretch edit's
+  // own faces are declared by it)
+  const zo = info.zOld ?? ((z: number) => z);
+  const extra = info.extraFeature;
+  return {
+    list,
+    inFeature: (x, z) => {
+      const q = zo(z);
+      return inRect(x, q) || onLine(x, q) || inStair(x, q) || (extra ? extra(x, z) : false);
+    },
+    ribExempt: (x, z) => {
+      const q = zo(z);
+      return inFall(x, q) || onLine(x, q) || inSlotG(x, q);
+    },
+  };
 }
 
 /** The road bench's numbers: the bench reaches 0.6 m beyond the path's edge each side; the uphill cut bank rises at 60°,

@@ -20,6 +20,7 @@
 import type { Level, River, TerrainData } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import type { StretchRecord } from './stretch';
+import { RELIEF_OF } from './ascent/build';
 
 export const FOREST_GROUND_ON = { on: true };
 export const FOREST_GROUND = {
@@ -36,7 +37,7 @@ export const FOREST_GROUND = {
   tarn: { x: 46, z: 621, r: 6, surface: 64.2, depth: 0.5, blend: 2 },
   /** the brook's dry bed east of the tarn, filled to the floor beside it */
   groove: { x0: 50, x1: 62, z0: 617, z1: 626 },
-  notch: { on: false, z0: 672, z1: 676 },
+  notch: { on: true, z0: 672, z1: 676 }, // (on: the journey coder's D6 slit boxes stand in it — the terrain coder's ask)
 } as const;
 export const FOREST_NOTCH = { on: FOREST_GROUND.notch.on };
 
@@ -242,6 +243,20 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     return false;
   });
   const spawnsOnEdited = level.spawns.enemies.filter((e) => onCell(e.pos.x, e.pos.z)).map((e) => e.id);
+  // (its faces declared: a cell any of whose corners it changed, and the cells beside them)
+  const rInfo = RELIEF_OF.get(level);
+  if (rInfo)
+    rInfo.extraFeature = (x, z) => {
+      const c = Math.floor((x - t.originX) / cs);
+      const r = Math.floor((z - t.originZ) / cs);
+      for (let dr = -1; dr <= 2; dr++)
+        for (let dc = -1; dc <= 2; dc++) {
+          const cc = c + dc;
+          const rr = r + dr;
+          if (cc >= 0 && rr >= 0 && cc < C && rr < t.rows && changed[rr * C + cc]) return true;
+        }
+      return false;
+    };
   FOREST_GROUND_OF.set(level, {
     edited: [...changed.keys()].filter((i) => changed[i]),
     crest,
