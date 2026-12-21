@@ -410,36 +410,39 @@ describe('THE HUNT: one row per clause of the contract', () => {
     expect(w.ev('ambush').length).toBe(1); // its road trigger (radius 4 at its point)
     expect(w.ev('hunt').length).toBe(0);
   }, BACKSTOP);
-  it('ACTIVATION: a busy hunt (strikers, shadows held and drawn, promotions, deaths) is IDENTICAL with activation on and off — views and events, step for step', () => {
-    const go = (activation: boolean) => {
-      const f = huntField({ spacing: 9, glade: false });
-      const pl = new Puppet(at(0, 0, -30));
-      pl.plan = (t) => (t < 2.5 ? walkFrom(at(0, 0, -30), at(0, 0, 1), 10)(t) : { pos: { x: Math.sin(t * 0.7) * 6, y: 0, z: -5 + Math.cos(t * 0.7) * 6 }, vel: { x: Math.cos(t * 0.7) * 4.2, y: 0, z: -Math.sin(t * 0.7) * 4.2 } });
-      const w = huntWorld(f.level, pl, { activation });
-      const traces: string[] = [];
-      let k = 0;
-      w.run(25, undefined, () => {
-        traces.push(traceOf(w.hunters.filter((h) => h.huntRole() !== 'asleep' || h.isDead())));
-        if (++k % 300 === 0) {
-          const s = w.hunters.find((h) => h.huntRole() === 'striker' && h.huntLiving());
-          if (s) {
-            (s as unknown as { health: { damage(n: number): unknown } }).health.damage(999);
-            (s as unknown as { die(ctx: unknown, silent: boolean): void }).die(w.sim.context(undefined as never, FIXED_DT), false);
-          }
+  // ACTIVATION, split (the Lead's CI rule: no test near 30 s): two half-length busy hunts on different paths — each with
+  // strikers, held and drawn shadows, promotions, deaths every 3 s and a hazard-return-like JUMP of his — on and off
+  const busy = (variant: 0 | 1, activation: boolean) => {
+    const f = huntField({ spacing: 9, glade: false });
+    const r = variant ? 8 : 6, w0 = variant ? -0.55 : 0.7, cz = variant ? -12 : -5, tj = variant ? 3.2 : 2.5;
+    const pl = new Puppet(at(0, 0, -30));
+    pl.plan = (t) => (t < tj ? walkFrom(at(0, 0, -30), at(0, 0, 1), 10)(t) : { pos: { x: Math.sin(t * w0) * r, y: 0, z: cz + Math.cos(t * w0) * r }, vel: { x: Math.cos(t * w0) * r * w0, y: 0, z: -Math.sin(t * w0) * r * w0 } });
+    const w = huntWorld(f.level, pl, { activation });
+    const traces: string[] = [];
+    let k = 0;
+    w.run(12.5, undefined, () => {
+      traces.push(traceOf(w.hunters.filter((h) => h.huntRole() !== 'asleep' || h.isDead())));
+      if (++k % 180 === 0) {
+        const s = w.hunters.find((h) => h.huntRole() === 'striker' && h.huntLiving());
+        if (s) {
+          (s as unknown as { health: { damage(n: number): unknown } }).health.damage(999);
+          (s as unknown as { die(ctx: unknown, silent: boolean): void }).die(w.sim.context(undefined as never, FIXED_DT), false);
         }
-      });
-      return { traces, log: w.log.map((e) => `${e.step} ${e.type} ${JSON.stringify(e.p)}`), promos: w.ctl()!.stats.promotions, upd: [...w.updates.values()].reduce((a, b) => a + b, 0) };
-    };
-    const on = go(true);
-    const off = go(false);
-    const first = on.traces.findIndex((t, i) => t !== off.traces[i]);
-    console.log(`[hunt on/off] promotions ${on.promos}/${off.promos}, hunter updates ${on.upd} vs ${off.upd}, first differing step ${first}${first >= 0 ? `\n on  ${on.traces[first]}\n off ${off.traces[first]}` : ''}`);
-    const fl = on.log.findIndex((l, i) => l !== off.log[i]);
-    if (fl >= 0) console.log(`[hunt on/off log] first differing event #${fl}:\n on  ${on.log.slice(Math.max(0, fl - 3), fl + 4).join('\n     ')}\n off ${off.log.slice(Math.max(0, fl - 3), fl + 4).join('\n     ')}`);
-    expect(on.promos).toBeGreaterThan(2);
-    expect(first).toBe(-1);
-    expect(on.log).toEqual(off.log);
-  }, BACKSTOP);
+      }
+    });
+    return { traces, log: w.log.map((e) => `${e.step} ${e.type} ${JSON.stringify(e.p)}`), promos: w.ctl()!.stats.promotions, upd: [...w.updates.values()].reduce((a, b) => a + b, 0), drawn: traces.some((t) => t.includes(',su')) };
+  };
+  for (const variant of [0, 1] as const)
+    it(`ACTIVATION (${variant ? 'a wide circle, the jump at 3.2 s' : 'a tight circle, the jump at 2.5 s'}): a busy hunt — strikers, shadows held and drawn, promotions, deaths, his jump — IDENTICAL with activation on and off, step for step`, () => {
+      const on = busy(variant, true);
+      const off = busy(variant, false);
+      const first = on.traces.findIndex((t, i) => t !== off.traces[i]);
+      console.log(`[hunt on/off ${variant}] promotions ${on.promos}/${off.promos}, drawn ${on.drawn}, hunter updates ${on.upd} vs ${off.upd}, first differing step ${first}${first >= 0 ? `\n on  ${on.traces[first]}\n off ${off.traces[first]}` : ''}`);
+      expect(on.promos).toBeGreaterThan(1);
+      expect(on.drawn).toBe(true);
+      expect(first).toBe(-1);
+      expect(on.log).toEqual(off.log);
+    }, BACKSTOP);
   it('ARRIVALS (in-view fallback): his back to the end of a dead-end niche at the bounds\' edge, looking in — only points IN his view exist: the mark opens in front of him, in view, with its full tell, and he is struck (no refuge); one out-of-view point (the niche opened at his flank) → that one is used', () => {
     const PH = 6;
     const wall = (x0: number, z0: number, x1: number, z1: number): Solid => ({ id: 9000 + Math.round(x0 * 7 + z0 * 13 + x1 * 17 + z1 * 19), box: box3(x0, 0, z0, x1, PH, z1), material: 'stone', tag: 'niche' });

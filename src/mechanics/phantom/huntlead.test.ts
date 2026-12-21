@@ -53,17 +53,17 @@ function firstStrike(answer: Answer, seed: number): { told: boolean; hit: boolea
 }
 
 describe('THE HUNT: the led leap (a stated rule)', () => {
-  it('a straight sprinter who never dodges takes the cut; a stop, a turn or a roll on the mark clears it — 20 of 20 each', () => {
-    const res: Record<Answer, { told: number; hit: number }> = { keep: { told: 0, hit: 0 }, stop: { told: 0, hit: 0 }, turn: { told: 0, hit: 0 }, roll: { told: 0, hit: 0 } };
-    for (const a of ['keep', 'stop', 'turn', 'roll'] as Answer[])
+  // (one test per answer: each well under 30 s on a loaded check server; 120 s backstop)
+  for (const a of ['keep', 'stop', 'turn', 'roll'] as Answer[])
+    it(a === 'keep' ? 'a straight sprinter who never dodges takes the cut (20 / 20)' : `a ${a.toUpperCase()} on the mark clears it (20 / 20)`, () => {
+      let told = 0, hit = 0;
       for (let s = 1; s <= 20; s++) {
         const r = firstStrike(a, s);
-        if (r.told) res[a].told++;
-        if (r.hit) res[a].hit++;
+        if (r.told) told++;
+        if (r.hit) hit++;
       }
-    console.log(`[hunt led leap] ${(['keep', 'stop', 'turn', 'roll'] as Answer[]).map((a) => `${a}: told ${res[a].told}, hit ${res[a].hit}`).join(' · ')}`);
-    for (const a of ['keep', 'stop', 'turn', 'roll'] as Answer[]) expect(res[a].told).toBe(20);
-    expect(res.keep.hit).toBeGreaterThanOrEqual(15);
-    expect([res.stop.hit, res.turn.hit, res.roll.hit]).toEqual([0, 0, 0]);
-  }, 600_000);
+      console.log(`[hunt led leap] ${a}: told ${told}, hit ${hit}`);
+      expect(told).toBe(20);
+      expect(hit).toBe(a === 'keep' ? 20 : 0);
+    }, 120_000);
 });
