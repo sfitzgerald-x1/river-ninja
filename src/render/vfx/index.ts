@@ -5,7 +5,7 @@ import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, portalFlick } from './brush';
-import { Batch, Stamp } from './ink';
+import { Batch, EVEN_RIBBON, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
@@ -1470,7 +1470,7 @@ export class InkVfx implements VfxSystem {
         this.m.makeBasis(this.v.set(1, sx, 0), this.tangent.set(0, -sz, -1), up)
           .scale(this.scale.set(radius, radius, lift));
         this.m.setPosition(s.pos.x, (g?.y ?? s.pos.y) - sx * dx - sz * dz + 0.057 + y, s.pos.z);
-        this.ribbons!.add(this.m, color, alpha, start + i * step, step, wet ? -width : width);
+        this.ribbons!.add(this.m, color, alpha, start + i * step, step, (wet ? -1 : 1) * (width + EVEN_RIBBON)); // (no taper at its joins)
       }
       return;
     }

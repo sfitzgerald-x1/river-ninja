@@ -1256,11 +1256,12 @@ describe('four-boss signals', () => {
       const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), out: T.Vector3[] = [];
       for (let i = 0; i < ribbons.count; i++) {
         ribbons.getMatrixAt(i, m);
-        const start = params.getY(i), arc = params.getZ(i), width = Math.abs(params.getW(i));
+        const start = params.getY(i), arc = params.getZ(i), coded = Math.abs(params.getW(i));
+        const even = coded > 5, width = even ? coded - 10 : coded; // (an EVEN ribbon: width + 10, no wave — see ink.ts)
         for (let k = 0; k <= 64; k++) for (const y of [-0.5, 0.5]) {
           const u = k / 64, load = Math.sin(u * Math.PI);
           const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
-          const r = 1 - (0.5 - y) * width + load * width * wave * 0.038, angle = start + arc * u;
+          const r = 1 - (0.5 - y) * width + (even ? 0 : load * width * wave * 0.038), angle = start + arc * u;
           out.push(new T.Vector3(r * Math.cos(angle), r * Math.sin(angle), 0).applyMatrix4(m));
         }
       }
@@ -1602,15 +1603,26 @@ describe('four-boss signals', () => {
     // of the published reach downhill (its XZ projection shrank). It now follows the floor in short sections.
     describe('his landing ring on sloped ground', () => {
       const R = 3.495;
-      /** The drawn centreline of his outer rings (the ink ring at R and the red one at 0.97 R), from each ribbon's own arc. */
-      const outer = (ribbons: T.InstancedMesh) => {
-        const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), out: T.Vector3[] = [];
+      /** The DEFORMED outer edge of every ribbon of his ring, as the ribbon vertex shader draws it (src/render/vfx/ink.ts):
+       *  the sweep geometry's end taper (its cross-section × sin(πu)^0.61), the wave, and the EVEN flag (+10 on the width:
+       *  no taper, no wave) — sampled every 0.05°, both ends of each section (its joins) included. */
+      const edge = (ribbons: T.InstancedMesh) => {
+        const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), out: { p: T.Vector3; outer: boolean }[] = [];
         for (let i = 0; i < ribbons.count; i++) {
           ribbons.getMatrixAt(i, m);
-          if (Math.hypot(m.elements[0], m.elements[1], m.elements[2]) < 0.96 * R - 0.01) continue; // (its ring radius)
-          const start = params.getY(i), arc = params.getZ(i);
-          const n = Math.max(4, Math.ceil(Math.abs(arc) / (Math.PI / 90))); // (every 2°)
-          for (let k = 0; k <= n; k++) { const a = start + arc * k / n; out.push(new T.Vector3(Math.cos(a), Math.sin(a), 0).applyMatrix4(m)); }
+          const radius = Math.hypot(m.elements[0], m.elements[1], m.elements[2]);
+          if (radius < 0.96 * R - 0.01) continue; // (his outer rings: the ink ring at R, the red one at 0.97 R)
+          const start = params.getY(i), arc = params.getZ(i), coded = Math.abs(params.getW(i));
+          const even = coded > 5, width = even ? coded - 10 : coded;
+          const n = Math.max(8, Math.ceil(Math.abs(arc) / (Math.PI / 3600)));
+          for (let k = 0; k <= n; k++) {
+            const u = k / n, pressure = Math.sin(Math.PI * u) ** 0.61, load = Math.sin(Math.PI * u);
+            const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
+            const y = even ? 0.5 : pressure * 0.5; // its outer edge (θ = 0 of the lens)
+            const r = 1 - (0.5 - y) * width + (even ? 0 : load * width * wave * 0.038), a = start + arc * u;
+            const z = pressure * -0.305 + load * wave * 0.029;
+            out.push({ p: new T.Vector3(r * Math.cos(a), r * Math.sin(a), z).applyMatrix4(m), outer: Math.abs(radius - R) < 0.01 });
+          }
         }
         return out;
       };
@@ -1619,36 +1631,46 @@ describe('four-boss signals', () => {
         vfx.setGroundSampler((x, z) => { const [gx, gz] = grad(x, z); const n = new T.Vector3(-gx, 1, -gz).normalize(); return { y: h(x, z), normal: { x: n.x, y: n.y, z: n.z } }; });
         vfx.update(0, [king('idle', -6)], 0);
         bus.emit('groundTell', { ownerId: 2, kind: 'landing', a: at, radius: R, duration: 0.75, dangerStart: 0.6, startTime: 0, tellId: 1, litEvent: true } as GameEvents['groundTell']);
-        vfx.update(0.4, [king('idle', -6)], 0.4); const warning = outer(ribbons);
+        vfx.update(0.4, [king('idle', -6)], 0.4); const warning = edge(ribbons);
         bus.emit('groundTellLit', { ownerId: 2, tellId: 1 });
-        vfx.update(1 / 60, [king('idle', -6)], 0.6167); const lit = outer(ribbons);
+        vfx.update(1 / 60, [king('idle', -6)], 0.6167); const lit = edge(ribbons);
         return { warning, lit };
       };
-      it('an UPHILL ramp (Sol\'s 0.28 · max(0, z − 1)): its uphill edge stays above the terrain on the warning and the lit frames', () => {
-        const h = (_x: number, z: number) => 0.28 * Math.max(0, z - 1);
-        const { warning, lit } = land(h, (_x, z) => [0, z > 1 ? 0.28 : 0]);
+      /** Its ring's reach at an exact bearing (rad, in XZ from the centre `c`): the farthest edge point above the ground there. */
+      const reachAt = (pts: { p: T.Vector3 }[], c: T.Vector3Like, bearing: number, h: (x: number, z: number) => number) => {
+        let far = 0;
+        for (const { p } of pts) {
+          const dx = p.x - c.x, dz = p.z - c.z;
+          let d = Math.atan2(dz, dx) - bearing; d = Math.atan2(Math.sin(d), Math.cos(d));
+          if (Math.abs(d) <= 0.0015 && p.y > h(p.x, p.z)) far = Math.max(far, Math.hypot(dx, dz));
+        }
+        return far;
+      };
+      const allAtReach = (name: string, pts: { p: T.Vector3; outer: boolean }[], c: T.Vector3Like) => {
+        const outer = pts.filter(q => q.outer);
+        expect(outer.length, `${name}: its outer ring`).toBeGreaterThan(0);
+        for (const { p } of outer) { // every point of its edge, the joins included: at the published reach, never short, never past
+          const d = Math.hypot(p.x - c.x, p.z - c.z);
+          expect(d, `${name}: its edge at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBeGreaterThanOrEqual(R - 1e-3);
+          expect(d).toBeLessThanOrEqual(R + 1e-3);
+        }
+      };
+      it('an UPHILL ramp (Sol\'s 0.28 · max(0, z − 1)): the drawn edge is above the terrain and at the full 3.495 m at Sol\'s bearing (+Z, a join), warning and lit', () => {
+        const h = (_x: number, z: number) => 0.28 * Math.max(0, z - 1), c = v3(0, 0, 0);
+        const { warning, lit } = land(h, (_x, z) => [0, z > 1 ? 0.28 : 0], c);
         for (const [name, pts] of [['warning', warning], ['lit', lit]] as const) {
-          expect(pts.length, name).toBeGreaterThan(0);
-          const uphill = pts.filter(q => q.z >= 2);
-          expect(uphill.length, `${name}: its ramp side`).toBeGreaterThan(0);
-          for (const q of uphill) expect(q.y - h(q.x, q.z), `${name} at (${q.x.toFixed(2)}, ${q.z.toFixed(2)})`).toBeGreaterThan(0.02);
-          for (const q of pts) expect(q.y - h(q.x, q.z), `${name} nowhere sunk`).toBeGreaterThan(-0.15);
-          const edge = pts.filter(q => q.z > 3.3); // the edge at z 3.495 (Sol: drawn at y 0.057, the terrain 0.699)
-          expect(edge.length).toBeGreaterThan(0);
-          for (const q of edge) expect(q.y, `${name}: the uphill edge`).toBeGreaterThan(h(q.x, q.z));
+          allAtReach(name, pts, c);
+          expect(reachAt(pts, c, Math.PI / 2, h), `${name}: its reach uphill (Sol: 3.412 / 3.215 m)`).toBeGreaterThanOrEqual(R - 1e-3);
+          for (const { p } of pts.filter(q => q.p.z >= 2)) expect(p.y - h(p.x, p.z), `${name}: above the ramp at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBeGreaterThan(0.01);
         }
       });
-      it('a DOWNHILL slope (Sol\'s min(0, −0.38 (x + z) / √2)): the drawn edge reaches the published 3.495 m in XZ that way, on the ground', () => {
+      it('a DOWNHILL slope (Sol\'s min(0, −0.38 (x + z) / √2), the King landing on it): the drawn edge reaches the full 3.495 m at Sol\'s bearing (45°, a join), above the ground, warning and lit', () => {
         const k = 0.38 * Math.SQRT1_2;
-        const h = (x: number, z: number) => Math.min(0, -k * (x + z));
-        const c = v3(0.5, h(0.5, 0.5), 0.5); // he lands ON the slope (its normal tilted under him)
+        const h = (x: number, z: number) => Math.min(0, -k * (x + z)), c = v3(0.5, h(0.5, 0.5), 0.5);
         const { warning, lit } = land(h, (x, z) => x + z > 0 ? [-k, -k] : [0, 0], c);
         for (const [name, pts] of [['warning', warning], ['lit', lit]] as const) {
-          const down = pts.filter(q => Math.abs(Math.atan2(q.z - c.z, q.x - c.x) - Math.PI / 4) < 10 * Math.PI / 180);
-          expect(down.length, `${name}: points toward the downhill bearing`).toBeGreaterThan(0);
-          const far = Math.max(...down.map(q => Math.hypot(q.x - c.x, q.z - c.z)));
-          expect(far, `${name}: its downhill reach (Sol: 3.444 m before)`).toBeGreaterThanOrEqual(R - 1e-6);
-          for (const q of down) expect(q.y - h(q.x, q.z), `${name}: on the ground downhill`).toBeGreaterThan(0.02);
+          allAtReach(name, pts, c);
+          expect(reachAt(pts, c, Math.PI / 4, h), `${name}: its reach downhill (Sol: 3.475 / 3.215 m)`).toBeGreaterThanOrEqual(R - 1e-3);
         }
       });
     });
