@@ -33,6 +33,58 @@ describe('plain checkpoints: activateZones arm them', () => {
       expect(ids(r), `at (${p.x}, ${p.z})`).toEqual([]);
     }
   });
+  it('the faces are INCLUSIVE: feet exactly on each of the six faces arm it; just past min.y / max.y does not', () => {
+    const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Box3 => ({ min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 } });
+    // he stands still at (10, Y, 0) on the floor; Y is his measured standing height (the motor's skin over y 0): each
+    // zone puts one face exactly through his feet
+    const probe = rig(at(10), { settle: 0, level: lvl([]) });
+    probe.run(30, {});
+    const Y = probe.p.pos.y;
+    const onFace: [string, Box3][] = [
+      ['min.x', box(10, -1, -1, 12, 1, 1)], ['max.x', box(8, -1, -1, 10, 1, 1)],
+      ['min.z', box(9, -1, 0, 11, 1, 2)], ['max.z', box(9, -1, -2, 11, 1, 0)],
+      ['min.y', box(9, Y, -1, 11, 2, 1)], ['max.y', box(9, -2, -1, 11, Y, 1)],
+    ];
+    for (const [face, zone] of onFace) {
+      const r = rig(at(10), { settle: 0, level: lvl([{ id: 19, pos: at(0), activateZones: [zone] }]) });
+      r.run(30, {});
+      expect(r.p.pos, `feet stayed put (${face})`).toEqual({ x: 10, y: Y, z: 0 });
+      expect(ids(r), `feet on ${face}`).toEqual([19]);
+    }
+    const offFace: [string, Box3][] = [
+      ['just below min.y (min.y 0.01 over his feet)', box(9, Y + 0.01, -1, 11, 2, 1)],
+      ['just above max.y (max.y 0.01 under his feet)', box(9, -2, -1, 11, Y - 0.01, 1)],
+    ];
+    for (const [lab, zone] of offFace) {
+      const r = rig(at(10), { settle: 0, level: lvl([{ id: 19, pos: at(0), activateZones: [zone] }]) });
+      r.run(30, {});
+      expect(ids(r), lab).toEqual([]);
+    }
+  });
+  it('an anchor reset while he stands in the zone (outside the radius) KEEPS the id: no second event, the reset anchor stands', () => {
+    const r = rig(at(10), { settle: 0, level: lvl([cp19]) });
+    r.run(30, {});
+    expect(ids(r)).toEqual([19]);
+    r.p.resetHazardReturnAnchors();
+    const anchor = { ...r.p.respawnPoint };
+    expect(anchor).not.toEqual(cp19.pos); // (the reset moved the anchor to where he stands)
+    r.run(120, {});
+    expect(ids(r)).toEqual([19]); // (Sol #435: was [19, 19], the anchor overwritten with cp.pos on the next tick)
+    expect(r.p.respawnPoint).toEqual(anchor);
+    expect((r.p as unknown as { checkpointId: number | null }).checkpointId).toBe(19);
+  });
+  it('an anchor reset OUTSIDE the zone and the radius clears the id: walking back into the zone arms it again (one more event)', () => {
+    const r = rig(at(10), { settle: 0, level: lvl([cp19]) });
+    r.run(30, {});
+    r.p.teleport(at(16), r.sim.context({} as never, 1 / 60));
+    r.run(5, {});
+    r.p.resetHazardReturnAnchors();
+    r.run(5, {});
+    expect((r.p as unknown as { checkpointId: number | null }).checkpointId).toBeNull();
+    for (let k = 0; k < 300 && ids(r).length < 2; k++) r.run(1, { yaw: -Math.PI / 2, down: ['forward'] });
+    expect(ids(r)).toEqual([19, 19]);
+    expect(r.p.respawnPoint).toEqual(cp19.pos);
+  });
   it('above the zone (feet over its top, airborne): not armed until the feet come down into it', () => {
     const r = rig(at(10, 0, 0), { settle: 0, level: lvl([cp19]) });
     r.p.teleport(at(10, 0, 4), r.sim.context({} as never, 1 / 60)); // feet at 4 > the zone's top 2: in the air
