@@ -1127,7 +1127,11 @@ export interface GameEvents {
    *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, scheduled to light at
    *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside
    *  that wedge at the cut is hit. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
-   *  including on the contact tick itself. */
+   *  including on the contact tick itself.
+   *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
+   *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
+   *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
+   *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
@@ -1147,8 +1151,9 @@ export interface GameEvents {
      *  only where r <= min(reach[i], reach[(i + 1) % N]) (conservative at a pillar's edge). Any N >= 4 (96 recommended: 3.75°, so a 0.5 m pillar at 3 m shadows about 2 rays). Absent =
      *  unobstructed. (fireLine needs no field: the emitter clips `b` back to the first wall along a → b.) */
     reach?: number[];
-    /** meteor (the Dragon Empress's answer to a player camping on a raised top): the top's footprint at its surface height
-     *  (box.min.y = box.max.y = the top's surface). The mark covers it from `startTime`; the blast lands at
+    /** meteor (the Dragon Empress's answer to a player camping on a raised top): the struck portion of the top, padded in
+     *  XZ by the authored body half-width (its feet-centre hurt footprint; see FIRE FOOTPRINTS above), at its surface
+     *  height (box.min.y = box.max.y = the top's surface). The mark covers it from `startTime`; the blast lands at
      *  `startTime + duration` on that footprint up to 2 m above it, never on the floor. `a` = the top's centre at its surface. */
     box?: Box3;
     /** meteor: where the dragon dives from at the cast (above her), so VFX can draw it diving from `from` onto `a`. */
@@ -1159,10 +1164,13 @@ export interface GameEvents {
     /** An id unique per owner for the run, required on any tell that may be cancelled (`groundTellCancel` names it;
      *  an owner may publish several tells in one tick, so owner + time is not a key). Absent: the tell is never cancelled. */
     tellId?: number;
-    /** TIMING WHEN SET: from `startTime` (or, if that is absent, from when the tell is first seen) the shape is a WARNING
-     *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: its band at the starting radius, the centre
-     *  fixed) and CANNOT hurt; unless cancelled (see `groundTellCancel`), it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
-     *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
+    /** Seconds from `startTime` (or, if that is absent, from when the tell is first seen) to its scheduled activation.
+     *  Until then the shape is a WARNING, drawn over all the ground it will hurt, and CANNOT hurt; `duration` then spans
+     *  warning + lit, not "time to impact". For a fireRing, warn the entire XZ disc centred at `a` out to `radius`,
+     *  clipped by `reach` where supplied; once lit, only the moving band can hurt: it contracts from `radius` to zero
+     *  while `a` stays fixed. If `litEvent` is true, the warning stays harmless until `groundTellLit` or
+     *  `groundTellCancel`; the clock never lights it. Otherwise it lights on the clock at `dangerStart` unless cancelled
+     *  (see `groundTellCancel`). Omitted (legacy): the tell lasts `duration` s and the shape lands at its end. */
     dangerStart?: number;
     /** Low fire (fireLine / fireRing): metres above the TERRAIN under a body's feet up to which the lit shape hurts it
      *  (the feet's height over the terrain there, never over a box top); feet carried higher clear it: a jump, or a
@@ -1173,14 +1181,26 @@ export interface GameEvents {
      *  footprint's surface (`box.max.y`), not the terrain. Cap the sustained flame tongues to that height; if omitted,
      *  draw the legacy uncapped burn. The impact is separate: it reaches up to 2 m above the footprint and is not capped
      *  by `hurtHeight`. */
-    hurtHeight?: number };
+    hurtHeight?: number;
+    /** ANNOUNCED lighting. Set `litEvent: true` only on a tell that includes both `tellId` and `dangerStart`. The owner
+     *  must emit exactly one settlement event for the same (`ownerId`, `tellId`): on the simulation tick it admits the
+     *  attack and the shape can first hurt, it marks the tell settled and emits `groundTellLit` BEFORE applying any
+     *  damage from it, even if it hits no target; if the attack is called off before admission, it emits
+     *  `groundTellCancel` instead, including on the scheduled activation tick. Never both, even on the same tick. A
+     *  renderer lights such a tell only on `groundTellLit`, never on a clock (render time can reach
+     *  `startTime + dangerStart` a step before the simulation settles it). False or omitted: the existing clock-driven
+     *  rendering applies. */
+    litEvent?: boolean };
+  /** The announced tell `tellId` of `ownerId` (published with `litEvent: true`) is LIT on this tick: its danger starts
+   *  now. Emitted once, before any damage from it, and never for a tell that is cancelled (see `groundTell.litEvent`). */
+  groundTellLit: { ownerId: number; tellId: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
    *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
-   *  `dangerStart` and `tellId` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),
-   *  before or on the scheduled activation tick (`dangerStart`), and only if the action it warns of was called off before
-   *  execution; never after execution, even if the attack hit no target. On receipt VFX fades the matching tell as a
-   *  harmless warning and suppresses any further lit or flash rendering of it, even if it had begun to light that tick.
-   *  `tellId` is the cancelled tell's own (unique per owner for the run). */
+   *  `tellId` and `dangerStart` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),
+   *  and only if the action it warns of was called off before execution; never after execution, even if the attack hit
+   *  no target. For an announced tell (`litEvent: true`), never emitted after `groundTellLit`. On receipt VFX fades the
+   *  matching tell as a harmless warning with no further lit or flash rendering of it, even if a clock-driven renderer
+   *  had already started lighting it. `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
