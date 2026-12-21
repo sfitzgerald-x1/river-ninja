@@ -120,6 +120,16 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const roadGone = (level.paths ?? []).filter((p) => p.leg === 4 && F.roadIds.test(p.id) && p.points.every((q) => inside(q.x, q.z) || q.z < S0.z));
   rec.removed.paths = roadGone.map((p) => p.id);
   level.paths = (level.paths ?? []).filter((p) => !roadGone.includes(p));
+  // a leg-4 road that runs on through the floor (the village road from the old bridge): trimmed to its points beyond the
+  // floor, from the exit nearest its first one (the trails are the forest's ways)
+  const exits = FOREST_DESIGN.nodes.filter((n) => n.kind === 'exit');
+  for (const p of level.paths ?? []) {
+    if (p.leg !== 4 || p.id.startsWith('brook-bridge') || !p.points.some((q) => inside(q.x, q.z)) || p.points.every((q) => inside(q.x, q.z))) continue;
+    const out = p.points.filter((q) => !inside(q.x, q.z));
+    const x = exits.reduce((b, n) => (Math.hypot(n.x - out[0].x, n.z - out[0].z) < Math.hypot(b.x - out[0].x, b.z - out[0].z) ? n : b), exits[0]);
+    p.points = [{ x: x.x, y: th(x.x, x.z), z: x.z }, ...out];
+    rec.removed.paths.push(`${p.id} (trimmed to the floor's edge)`);
+  }
 
   // (3) BUILT: the forest's own records, each with a fresh id after the last of its kind
   const next = (xs: { id: number }[]) => {
@@ -168,11 +178,21 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   // the shrine stone at D7, the fallen lantern at D8 (low tops: ≤ 0.8 m)
   const node = (id: string) => FOREST_DESIGN.nodes.find((n) => n.id === id)!;
   const D7 = node('D7');
-  const D8 = node('D8');
-  const g7 = feetY(D7.x, D7.z);
-  const g8 = feetY(D8.x, D8.z);
-  addSolid(rock(D7.x - 0.5, D7.z - 0.5, D7.x + 0.5, D7.z + 0.5, g7 - 0.3, r3(g7 + 0.6), 'shrine-stone'));
-  addSolid({ leg: 4, id: solidId(), box: box3(D8.x - 1.2, g8 - 0.2, D8.z - 0.4, D8.x + 1.2, r3(g8 + 0.8), D8.z + 0.4), material: 'stone', tag: 'fallen-lantern' });
+  // (each past its trail's end, at the clearing's far side: the trail ends on open ground)
+  const beyond = (id: string, d: number) => {
+    const n = node(id);
+    const t = FOREST_DESIGN.trails.find((q) => q.a === id || q.b === id)!;
+    const pts = t.a === id ? [...t.pts].reverse() : t.pts;
+    const [px, pz] = pts[pts.length - 2];
+    const L = Math.hypot(n.x - px, n.z - pz) || 1;
+    return { x: r3(n.x + ((n.x - px) / L) * d), z: r3(n.z + ((n.z - pz) / L) * d) };
+  };
+  const s7 = beyond('D7', 2.2);
+  const s8 = beyond('D8', 2.2);
+  const g7 = feetY(s7.x, s7.z);
+  const g8 = feetY(s8.x, s8.z);
+  addSolid(rock(s7.x - 0.5, s7.z - 0.5, s7.x + 0.5, s7.z + 0.5, g7 - 0.3, r3(g7 + 0.6), 'shrine-stone'));
+  addSolid({ leg: 4, id: solidId(), box: box3(s8.x - 1.2, g8 - 0.2, s8.z - 0.4, s8.x + 1.2, r3(g8 + 0.8), s8.z + 0.4), material: 'stone', tag: 'fallen-lantern' });
   // the ink caches (D1, D7): one pip each
   for (const d of [node('D1'), D7]) (level.pickups ??= []).push({ leg: 4, id: pickupId(), pos: { x: d.x + 1.5, y: feetY(d.x + 1.5, d.z), z: d.z }, kind: 'pip' } as Pickup);
 
