@@ -39,6 +39,8 @@ export const FOREST_HUNT = {
   trailWidth: 3.5,
   /** the posts' rules (the lead, for lone hunters) */
   post: { drop: 2, dropReach: 4, pit: 10, water: 4, stairTop: 12, gladeEdge: 15, shrine: 15, slope: 35, search: 3 },
+  /** a hunter's reach up from the ground it arrives on (the phantom's HUNT_REACH_UP): a rock top above it is retired */
+  reachUp: 2.0,
   /** a hunter's hide: a thicket this far behind it, this wide */
   hide: { behind: 3, size: 5 },
   /** the old road's forest pieces (retired: the trails replace them) */
@@ -58,7 +60,8 @@ export interface ForestHuntRecord {
   floor: { x: number; z: number }[];
   /** `buried`: bamboo OUTSIDE the bounds (within 45 m) whose base the post-stretch ground edit buried (the west foot's
    *  face, the ridge): counted in `decor` / `bamboo` too */
-  removed: { enemies: number[]; solids: number[]; decor: number; bamboo: number; buried: number; zones: number[]; paths: string[] };
+  /** `highRocks`: rocks inside the hunt's bounds retired because their top is out of the hunter's reach (the hunt's tops rule) */
+  removed: { enemies: number[]; solids: number[]; decor: number; bamboo: number; buried: number; highRocks: number[]; zones: number[]; paths: string[] };
   hunters: { id: number; group: number; kind: 'lone' | 'nest'; x: number; z: number; moved: number; hide: number }[];
   omitted: { x: number; z: number; why: string }[];
   /** the ids of omitted posts, retired on this seed only */
@@ -94,7 +97,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const cz = (b: { min: { z: number }; max: { z: number } }) => (b.min.z + b.max.z) / 2;
 
   // (2) RETIRE what the old loop built on the floor
-  const rec: ForestHuntRecord = { bounds: huntBounds, floor: bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, buried: 0, zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
+  const rec: ForestHuntRecord = { bounds: huntBounds, floor: bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, buried: 0, highRocks: [], zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
   const oldIds = new Set<number>(F.oldIds);
   const old = level.spawns.enemies.filter((e) => oldIds.has(e.id));
   // (the hunters take the forest phantoms' place in the enemy list: every other enemy keeps its index)
@@ -130,10 +133,18 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       }
     return false;
   };
+  const inHuntB = (x: number, z: number) => inPolygon(huntBounds, x, z);
+  const footLow = (b: Solid['box']) =>
+    Math.min(...[[cx(b), cz(b)], [b.min.x, b.min.z], [b.max.x, b.min.z], [b.min.x, b.max.z], [b.max.x, b.max.z]].map(([x, z]) => th(x, z)));
+  const highRock = new Set<number>();
   const retireSolid = (s: Solid) => {
     if (inside(cx(s.box), cz(s.box)) && ['forest-palisade', 'torii-post', 'stepping-stone'].includes(s.tag ?? '')) return true;
     // (a rock standing more than 2 m over the highest ground in the 1 m ring round it: a top the hunt has no answer to)
     if (inside(cx(s.box), cz(s.box)) && s.tag === 'rock' && s.box.max.y - ringTop(s.box) > 2) return true;
+    // (a rock inside the HUNT's bounds whose top the hunt cannot arrive for — the lead's ruling: the hunt's predicate is the
+    // authority; its tops rule: the top more than the hunter's reach (2.0 m) over the LOWEST terrain at its footprint's centre
+    // and corners — seed 10's #1446 / #1520 / #1441 / #1547, which the 1 m ring's highest ground had passed)
+    if (s.tag === 'rock' && inHuntB(cx(s.box), cz(s.box)) && s.box.max.y - footLow(s.box) > F.reachUp) return (highRock.add(s.id), true);
     // (a rock a trail's tread runs over: the trails are walked, nothing stands on them)
     if (s.tag === 'rock' && inside(cx(s.box), cz(s.box)) && onTread(s.box)) return true;
     // (the main river's ford stones under the spur — the terrain coder's list; a ford north of the spur's tip stays)
@@ -144,6 +155,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     rec.removed.solids.push(s.id);
     replaced('solid', s.id, 'removed');
   }
+  rec.removed.highRocks = [...highRock];
   level.solids = level.solids.filter((s) => !retireSolid(s));
   // (and bamboo just OUTSIDE the bounds that the post-stretch ground edit buried — the west foot's face rises over the old
   // loop's shelf groves: a stem whose base lies more than 2 cm under the final ground within 45 m of the bounds)
@@ -179,7 +191,9 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     replaced('zone', z.id, 'removed');
   }
   level.zones = level.zones.filter((z) => !retireZone(z));
-  const roadGone = (level.paths ?? []).filter((p) => p.leg === 4 && F.roadIds.test(p.id) && p.points.every((q) => inside(q.x, q.z) || q.z < S0.z));
+  // (a road piece wholly on the floor goes; one that runs on beyond it — up the great stair from the Hollow Ronin's exit, or on
+  // into the village — is trimmed below, never dropped: the stair's road is the way to the forest)
+  const roadGone = (level.paths ?? []).filter((p) => p.leg === 4 && F.roadIds.test(p.id) && p.points.every((q) => inside(q.x, q.z)));
   rec.removed.paths = roadGone.map((p) => p.id);
   for (const p of roadGone) replacedPath(p.id, 'removed');
   level.paths = (level.paths ?? []).filter((p) => !roadGone.includes(p));
@@ -189,8 +203,14 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   for (const p of level.paths ?? []) {
     if (p.leg !== 4 || p.id.startsWith('brook-bridge') || !p.points.some((q) => inside(q.x, q.z)) || p.points.every((q) => inside(q.x, q.z))) continue;
     const out = p.points.filter((q) => !inside(q.x, q.z));
-    const x = exits.reduce((b, n) => (Math.hypot(n.x - out[0].x, n.z - out[0].z) < Math.hypot(b.x - out[0].x, b.z - out[0].z) ? n : b), exits[0]);
-    p.points = [{ x: x.x, y: th(x.x, x.z), z: x.z }, ...out];
+    // (south of the floor: the stair's road, kept up to the forest's entry S0; north of it: from the exit nearest its first
+    // point on into the village)
+    const southPts = out.filter((q) => q.z < S0.z + 2);
+    if (southPts.length) p.points = [...southPts, { x: S0.x, y: th(S0.x, S0.z), z: S0.z }];
+    else {
+      const x = exits.reduce((b, n) => (Math.hypot(n.x - out[0].x, n.z - out[0].z) < Math.hypot(b.x - out[0].x, b.z - out[0].z) ? n : b), exits[0]);
+      p.points = [{ x: x.x, y: th(x.x, x.z), z: x.z }, ...out];
+    }
     rec.removed.paths.push(`${p.id} (trimmed to the floor's edge)`);
     replacedPath(p.id);
   }
