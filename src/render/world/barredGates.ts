@@ -199,7 +199,10 @@ export class CourtBars {
       clock.needsUpdate=true;
     }),events.on('runStart',()=>{
       for(const span of spans.values()) span.opened=false;
-      clock.array.fill(0); clock.clearUpdateRanges(); clock.needsUpdate=true;
+      // Replay may restore only some gates before the next render. Keep the
+      // full reset dirty even when a snapshot adds a smaller update range.
+      clock.array.fill(0); clock.clearUpdateRanges();
+      clock.addUpdateRange(0,clock.array.length); clock.needsUpdate=true;
     }));
   }
   update(time:number) { this.mesh.material.uniforms.now.value=time; }

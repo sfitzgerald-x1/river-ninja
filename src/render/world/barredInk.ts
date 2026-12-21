@@ -59,7 +59,7 @@ export function barMaterial(field:T.Texture) {
           mark.xy*=2./mark.w;
           if(clock.y!=0.) mark.w=-mark.w;
           p.x*=1.-.32*t;
-          p.y=mix(p.y,h-.36+mark.y*abs(mark.w)*.34,t);
+          p.y=mix(p.y,h-.08+(mark.y-1.)*abs(mark.w)*.34,t);
         }
         vec3 delta=p-part.xyz;
         vec3 world=position+vec3(dot(delta.xz,axis.yx),delta.y,dot(delta.xz,axis*vec2(-1.,1.)));

@@ -51,6 +51,7 @@ it('draws the four looks and both doorways in one opaque batch; a lift changes o
   expect(clock.array.every(n=>n===0)).toBe(true);
   bus.emit('barredGate',{gateId:14,pos,liftIn:0});
   expect(clock.getY(0)).toBe(-1);
+  expect(g.getAttribute('clock')).toHaveProperty('updateRanges.0',{start:0,count:clock.array.length});
   bars.dispose();
   bus.emit('runStart',{at:18});
   bus.emit('barredGate',{gateId:30,pos,liftIn:1});

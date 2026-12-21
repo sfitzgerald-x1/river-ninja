@@ -100,9 +100,9 @@ if(params.has('clean')) help.classList.add('hidden');
 function pose(index:number) {
   stand=index;
   const x=street[index-1]??0;
-  camera.fov=index?49:39;
+  camera.fov=index?(index===1?54:49):53;
   camera.position.set(index?x+(far?0:2.35):0, index===3&&!far?72.35:69.75,index?(far?-20:-9.7):-26);
-  camera.lookAt(x,index===3&&!far?69.98:71.27,0);
+  camera.lookAt(x,index===3&&!far?69.98:index===1?72.15:71.27,0);
   camera.updateProjectionMatrix();
 }
 function open(restored=false) {
