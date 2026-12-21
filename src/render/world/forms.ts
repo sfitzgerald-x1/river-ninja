@@ -633,6 +633,22 @@ export class Forms extends TollKit {
       }
       this.add(g, '#b1aa95', 0, h / 2, 0, 1, 1, 1);
       this.box('#d4d3c6', 0, h - .03, 0, w, .06, d);
+    } else if (s.tag==='alley-step') {
+      // Lantern plinths, not wall coping. Pale tread and dark bed return
+      // around the corner to the plaster. No tile ribs above the landing.
+      const rise=h-.38;
+      this.box('#48525a',0,rise/2,0,w-.05,rise,d-.05);
+      const rows=Math.ceil(rise/.8), pitch=rise/rows;
+      for(let i=0;i<rows;i++) {
+        const joint=w*(i%2 ? .58 : .39);
+        for(const [left,right] of [[0,joint],[joint,w]]) {
+          this.box(i%2?'#788286':'#87908e',(left+right-w)/2,(i+.5)*pitch,0,right-left-.018,pitch-.025,d);
+        }
+      }
+      this.box(ink,0,h-.33,0,w,.10,d);
+      // Limewash the riser so the cliff's dark runoff stops below it.
+      this.box(ivory,0,h-.19,0,w,.18,d);
+      this.box('#d6cebb',0,h-.05,0,w,.10,d);
     } else if (s.material === 'stone') {
       const { cap, halfTrim, end, broad } = stoneLedge(h, s.tag);
       this.box('#87909b', 0, (h-cap) * .5, 0, w, h-cap, d);
