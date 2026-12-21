@@ -1,0 +1,86 @@
+import * as T from 'three';
+import {expect,it} from 'vitest';
+import {makeTestLevel} from '../../core/testLevel';
+import {box3} from '../../core/math';
+import {Heightfield,terrainFromFn} from '../../core/terrain';
+import type {Hunt} from '../../core/contract';
+import {forestWeather,forestWeight} from '../ink/forest';
+import {huntFloor, huntWeather, plantFloor} from './forestFloor';
+import {WalkingPaths} from './paths';
+
+const p=(x:number,z:number)=>({x,y:65,z});
+function fixture() {
+  const level=makeTestLevel();
+  const hunt:Hunt={id:1,bounds:[p(-24,-24),p(20,-24),p(20,24),p(-24,24)],trails:['h'],
+    clearings:[{pos:p(0,0),radius:5,island:1.3},{pos:p(2,16),radius:4}],glades:[{pos:p(-14,10),radius:6}]};
+  level.hunts=[hunt];
+  level.terrain=terrainFromFn(-25,-25,1,51,51,x=>65+Math.max(0,x-17)*2);
+  level.paths=[{id:'h',points:[p(0,-24),p(0,0),p(2,16)],width:3.5,surface:'earth'},
+    {id:'other',points:[p(12,-10),p(12,10)],width:3.5,surface:'earth'}];
+  level.solids=[{id:1,material:'stone',box:box3(-12,65,-8,-7,69,-3)}];
+  level.decor=[{kind:'stoneLantern',id:2,scale:1,seed:1,yaw:0,pos:p(-7,0)}];
+  level.rivers=[{points:[{x:8,y:-23},{x:8,y:23}],widths:[2,2],surfaceY:[66,66],flow:0}];
+  level.zones=[{id:4,kind:'thicket',tag:'hunter-hide',box:box3(-22,65,-20,-17,68,-15)}];
+  const paths=new WalkingPaths(level.paths,level.solids,hunt);
+  return {level,paths,hunt};
+}
+
+it('allocates one cane per measured square metre without occupying trail, lamp, water, glade or rock',()=>{
+  const {level,hunt,paths}=fixture(), terrain=new Heightfield(level.terrain), before=JSON.stringify(level);
+  const {roots,area}=plantFloor(level,hunt,terrain,paths);
+  expect(area).toBeGreaterThan(1100);
+  expect(roots.length/4).toBe(Math.round(area));
+  expect(plantFloor(level,hunt,terrain,paths).roots).toEqual(roots);
+  expect(JSON.stringify(level)).toBe(before);
+  expect(huntFloor(level)).toBe(hunt);
+  let island=0,hide=0;
+  const occupied=new Set<number>();
+  for(let i=0;i<roots.length;i+=4) {
+    const x=roots[i], z=roots[i+2], d=Math.hypot(x,z);
+    if(d<=1.3) island++;
+    else if(d<=5 || paths.overlaps(x,z,.15)) throw Error(`trail at ${x} ${z}`);
+    if(Math.hypot(x+14,z-10)<=6 || Math.hypot(x-2,z-16)<=4 || Math.hypot(x+7,z)<=.85 ||
+       (x>=-12 && x<=-7 && z>=-8 && z<=-3) || (Math.abs(x-8)<=1 && Math.abs(z)<23) || terrain.slopeDeg(x,z)>35) throw Error(`blocked at ${x} ${z}`);
+    if(x>=-22 && x<=-17 && z>=-20 && z<=-15) hide++;
+    occupied.add(Math.floor(x)+256*Math.floor(z));
+  }
+  expect(occupied.size).toBe(roots.length/4);
+  expect(island).toBeGreaterThanOrEqual(4);
+  expect(hide).toBe(25);
+});
+
+it('uses snow pressure only on the named trail, stopping before the island',()=>{
+  const {level,paths}=fixture(), map=paths.texture(level.terrain)!;
+  const {width,height,data}=map.image;
+  const at=(x:number,z:number,k:number)=>data![4*(Math.floor((x+25)*width/50)+width*Math.floor((z+25)*height/50))+k];
+  expect(at(0,-10,2)).toBeGreaterThan(240);
+  expect(at(0,0,2)).toBe(0);
+  expect(at(12,0,0)).toBeGreaterThan(160);
+  expect(at(12,0,2)).toBe(0);
+  map.dispose();
+});
+
+it('clears the correct texels when a river crosses a packed snow path',()=>{
+  const {level,paths}=fixture();
+  const crossing={...level.rivers[0],points:[{x:-4,y:-10},{x:4,y:-10}]};
+  const map=paths.texture(level.terrain,[],[crossing])!;
+  const {width,height,data}=map.image;
+  const at=(z:number)=>data![4*(Math.floor(width/2)+width*Math.floor((z+25)*height/50))+2];
+  expect(at(-10)).toBe(0);
+  expect(at(-13)).toBeGreaterThan(240);
+  map.dispose();
+});
+
+it('hands precipitation back at the boundary, on cuts and before roofed columns',()=>{
+  const {level,hunt}=fixture(), scene=new T.Scene(), camera=new T.PerspectiveCamera();
+  camera.position.set(0,68,0);
+  const sample=(x:number)=>forestWeight(scene,p(x,0),camera);
+  expect(sample(0)).toBe(0);
+  level.solids=[];
+  forestWeather.set(scene,huntWeather(hunt,[],level));
+  expect([sample(-30),sample(-20),sample(0),sample(16),sample(21),sample(0)]).toEqual([0,.5,1,.5,0,1]);
+  forestWeather.set(scene,huntWeather(hunt,[box3(-1,69,-1,1,71,1)],level));
+  expect(sample(0)).toBe(0);
+  forestWeather.delete(scene);
+  expect(sample(0)).toBe(0);
+});

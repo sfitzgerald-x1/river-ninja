@@ -12,6 +12,8 @@ import { cemetery, cemeterySolids } from './cemetery';
 import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
 import { caneBarrier } from './forestLoop';
+import { huntFloor, plantFloor } from './forestFloor';
+import { forestCanes } from './forestCanes';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
@@ -46,6 +48,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
   private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
   private readonly sight=new Sight();
+  private canes?:ReturnType<typeof forestCanes>;
   private sky?: T.Mesh;
   private clouds?: ReturnType<typeof wetWash>;
   private updateFog?: ReturnType<typeof surveyFog>;
@@ -141,7 +144,11 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.glade={ value: new T.Vector4(tree.x,tree.z,fire.x,fire.z) };
     }
     Object.assign(wash.uniforms, contact(level, field));
-    const paths = new WalkingPaths(level.paths,level.solids), pathMap = paths.texture(level.terrain, level.solids, level.rivers);
+    const hunt=huntFloor(level);
+    const paths = new WalkingPaths(level.paths,level.solids,hunt);
+    const stand=hunt && plantFloor(level,hunt,terrain,paths);
+    const pathMap = paths.texture(level.terrain, level.solids, level.rivers,stand?.roots);
+    if(stand) wash.defines.CANE_FLOOR=1;
     if (pathMap) {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
@@ -379,6 +386,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stems.meshes);
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
+    if(hunt && stand) this.canes=forestCanes(level,hunt,stand.roots,scene,this.root,this.cover);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
     const joins=tributaries(level);
@@ -458,6 +466,7 @@ export class InkWorldRenderer implements WorldRenderer {
       far.visible = !near.visible;
     }
     if (this.grove?.update(camera, dt, actors, simDt)) this.stems?.update(camera.position,camera.userData.overview);
+    this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
@@ -474,6 +483,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.canes?.dispose(); this.canes=undefined;
     this.sight.dispose();
     this.forestLoad?.abort();
     this.forestLoad = undefined;

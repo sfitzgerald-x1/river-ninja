@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Decor, Level, LevelPath, River, Solid, TerrainData } from '../../core/contract';
+import type { Decor, Hunt, Level, LevelPath, River, Solid, TerrainData } from '../../core/contract';
 import { riverSample, riverSampleInto } from '../../core/physics';
 import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -77,7 +77,7 @@ class Stroke {
 
 export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
-  constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[]) {
+  constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[],private readonly hunt?:Hunt) {
     if (!paths) return;
     // The fallback palace also has an A2-floor and a matching lintel, but
     // only Journey has the leg-2 approach. Leave the older bent route alone.
@@ -140,8 +140,25 @@ export class WalkingPaths {
     }
   }
 
-  overlaps(x:number,z:number,pad:number) {
+  // The hunt samples every quarter square metre. Index the very same
+  // curved strokes we paint instead of scanning the whole valley per root.
+  localMask(pad:number) {
+    const bins=new Map<number,Stroke[]>();
     for(const s of this.strokes) {
+      for(let j=Math.floor((s.minZ-pad)/4); j<=Math.floor((s.maxZ+pad)/4); j++)
+        for(let i=Math.floor((s.minX-pad)/4); i<=Math.floor((s.maxX+pad)/4); i++) {
+          const key=i+j*65536, bin=bins.get(key);
+          if(bin) bin.push(s); else bins.set(key,[s]);
+        }
+    }
+    return (x:number,z:number)=>{
+      const bin=bins.get(Math.floor(x/4)+Math.floor(z/4)*65536);
+      return !!bin && this.overlaps(x,z,pad,bin);
+    };
+  }
+
+  overlaps(x:number,z:number,pad:number,strokes=this.strokes) {
+    for(const s of strokes) {
       if (x<s.minX-pad || x>s.maxX+pad || z<s.minZ-pad || z>s.maxZ+pad) continue;
       if (s.inset(x,z)>=-pad) return true;
     }
@@ -222,12 +239,14 @@ export class WalkingPaths {
   /** Bake only the stroke bounds, once. Max-union is independent of order
    * and of point density. Separate channels survive mip filtering at joins.
    * No terrain decal, additional draw or per-frame segment search. */
-  texture(data: TerrainData, solids: readonly Solid[] = [], rivers: readonly River[] = []) {
+  texture(data: TerrainData, solids: readonly Solid[] = [], rivers: readonly River[] = [], roots?:Float32Array) {
     const w=(data.cols-1)*data.cellSize, h=(data.rows-1)*data.cellSize;
     const width=Math.min(2048,Math.ceil(w*6)), height=Math.min(2048,Math.ceil(h*6));
     const sx=width/w, sz=height/h;
     if (!this.strokes.some(s=>s.path.surface==='earth' || s.path.surface==='stone')) return;
-    const bytes=new Uint8Array(2*width*height);
+    const channels=this.hunt ? 4 : 2;
+    const bytes=new Uint8Array(channels*width*height);
+    const trails=new Set(this.hunt?.trails);
     // Cut both channels after the entire painted union, not along the axis
     // of each approach segment. A short turn can put several older segments
     // inside the opening. Never extend the cut beyond the built width.
@@ -238,7 +257,10 @@ export class WalkingPaths {
       const x1=Math.min(width,Math.ceil((s.maxX-data.originX+.35)*sx));
       const z0=Math.max(0,Math.floor((s.minZ-data.originZ-.35)*sz));
       const z1=Math.min(height,Math.ceil((s.maxZ-data.originZ+.35)*sz));
-      const channel=surface==='earth'?0:1;
+      const channel=surface==='earth'?(trails.has(s.path.id)?2:0):1;
+      // Worn snow follows the cold earth mix; even a side branch of the
+      // maze needs the paired tread marks in pigment.ts (pressure > .86).
+      const worn=main || channel===2;
       const feather=Math.min(.34,s.radius*.24);
       for(let j=z0;j<z1;j++) for(let i=x0;i<x1;i++) {
         const x=data.originX+(i+.5)/sx, z=data.originZ+(j+.5)/sz;
@@ -246,8 +268,8 @@ export class WalkingPaths {
           const a=s.path.points[s.i-1];
           const along=(x-a.x)*s.dx+(z-a.z)*s.dz;
           if (along>=0 && along<=s.length && Math.abs((x-a.x)*s.dz-(z-a.z)*s.dx)<=s.radius) {
-            const k=2*(i+j*width);
-            bytes[k]=bytes[k+1]=0;
+            const k=channels*(i+j*width);
+            bytes.fill(0,k,k+channels);
           }
           continue;
         }
@@ -255,8 +277,8 @@ export class WalkingPaths {
         if(inset<=-feather) continue;
         const edge=T.MathUtils.smoothstep(inset,-feather,feather);
         const wear=T.MathUtils.smoothstep(inset/s.radius,.35,.93);
-        const k=2*(i+j*width)+channel;
-        bytes[k]=Math.max(bytes[k],Math.round(edge*((main?186:133)+wear*69)));
+        const k=channels*(i+j*width)+channel;
+        bytes[k]=Math.max(bytes[k],Math.round(edge*((worn?186:133)+wear*69)));
       }
     }
     // World’s steps can be wider than the walked band, and authored deck
@@ -268,7 +290,7 @@ export class WalkingPaths {
       const first=Math.max(0,Math.ceil((min.z-data.originZ)*sz-.5));
       const end=Math.min(height,Math.ceil((max.z-data.originZ)*sz-.5));
       if (right<=left) continue;
-      for(let j=first;j<end;j++) bytes.fill(0,2*(j*width+left),2*(j*width+right));
+      for(let j=first;j<end;j++) bytes.fill(0,channels*(j*width+left),channels*(j*width+right));
     }
     // A ford slab can extend onto dry land; the gaps between stones and
     // the shoulders beyond the slab can be underwater. Follow the bank,
@@ -281,14 +303,34 @@ export class WalkingPaths {
       const first=Math.max(0,Math.floor((Math.min(a.y,b.y)-r-data.originZ)*sz));
       const end=Math.min(height,Math.ceil((Math.max(a.y,b.y)+r-data.originZ)*sz));
       for(let j=first;j<end;j++) for(let i=left;i<right;i++) {
-        const k=2*(j*width+i);
-        if(!bytes[k] && !bytes[k+1]) continue;
+        const k=channels*(j*width+i);
+        if(!bytes[k] && !bytes[k+1] && (channels===2 || !bytes[k+2])) continue;
         const x=data.originX+(i+.5)/sx,z=data.originZ+(j+.5)/sz;
         const hit=riverSampleInto(river,x,z,sample);
-        if(hit && hit.dist<=hit.halfWidth && ground.height(x,z)<hit.surfaceY) bytes[k]=bytes[k+1]=0;
+        if(hit && hit.dist<=hit.halfWidth && ground.height(x,z)<hit.surfaceY) bytes.fill(0,k,k+channels);
       }
     }
-    const map=new T.DataTexture(bytes,width,height,T.RGFormat);
+    // Branches meet in the clearing, not under the sight-breaking island.
+    for(const {pos,island} of this.hunt?.clearings??[]) if(island) {
+      const cx=pos.x-data.originX, cz=pos.z-data.originZ;
+      for(let j=Math.max(0,Math.floor((cz-island)*sz));j<Math.min(height,(cz+island)*sz);j++)
+        for(let i=Math.max(0,Math.floor((cx-island)*sx));i<Math.min(width,(cx+island)*sx);i++)
+          if(((i+.5)/sx-cx)**2+((j+.5)/sz-cz)**2<=island**2) bytes[channels*(i+j*width)+2]=0;
+    }
+    // The hunt already needs the third channel; use its spare alpha for
+    // short shadows in the snow. No extra draw, sampler or decor records.
+    if(this.hunt && roots) for(let n=0;n<roots.length;n+=4) {
+      const x=roots[n]-data.originX,z=roots[n+2]-data.originZ;
+      const reach=.67+.54*roots[n+3];
+      for(let j=Math.max(0,Math.floor((z-.56)*sz));j<Math.min(height,(z+.56)*sz);j++)
+        for(let i=Math.max(0,Math.floor((x-.4)*sx));i<Math.min(width,(x+reach)*sx);i++) {
+          const u=(i+.5)/sx-x, v=(j+.5)/sz-z+.17*u;
+          const dark=Math.exp(-((u<0?12:2/(reach*reach))*u*u+9*v*v));
+          const k=4*(i+j*width)+3;
+          bytes[k]=Math.max(bytes[k],Math.round(255*dark));
+        }
+    }
+    const map=new T.DataTexture(bytes,width,height,this.hunt?T.RGBAFormat:T.RGFormat);
     map.magFilter=T.LinearFilter; map.minFilter=T.LinearMipmapLinearFilter;
     map.generateMipmaps=true; map.needsUpdate=true;
     return map;
