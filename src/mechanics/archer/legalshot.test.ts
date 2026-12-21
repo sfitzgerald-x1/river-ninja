@@ -1,12 +1,13 @@
-// AN ARCHER WITH A LEGAL SHOT SHOOTS (the lead's ruling on the shrine alley, #455) — the loops it fixes, each a fixture:
-// (1) FLEEING INTO BLINDNESS: it sees him, retreats to a point with no line of fire, turns cornered unseen, searches,
-//     returns, sees him, retreats … (0 arrows). Now a retreat only goes to a point that keeps a line of fire to his chest;
-//     with none, it holds and draws. The alley's own case: #124 and the player hanging from the east wall's south end.
-// (2) A RETREAT THAT NEVER ARRIVES (its way blocked): no more than ARCHER_AI.retreatDrawAfter s in retreat without arriving
-//     or drawing — then a legal shot is taken.
-// (3) A LOOKOUT's WATCH DWELL after two draws lost to sight is for a target it has LOST: one it sees again is drawn on.
-// (4) CORNERED beyond its jab: cornered.test.
-import { describe, expect, it } from 'vitest';
+// THE LEGAL-SHOT RULE (#467; the lead's final ruling): MOVEMENT IS MAIN's, EXACTLY; the rule may only ADD A DRAW — through
+// the one path (tryShoot → tryDraw, every gate unchanged) — at THREE decision points, and main resumes from wherever it stands:
+//   (i)   at any step of a retreat whose current point has NO line of fire to him (one started draw per retreat; `seen`
+//         replaced by knowsHim — it turns to aim): the alley's east-end hang;
+//   (ii)  cornered, beyond its jab's own reach (cornered.test);
+//   (iii) a lookout that sees him again in its watch dwell (and the village watchtower's policy pin);
+// (A retreat blocked by another body stands as main does: a stated limit, pinned identical to main below.)
+// LEGAL_SHOT.on = false IS MAIN (proved here against main 02b1f6aa's recorded table, fixture by fixture), so every named case
+// and every fuzz fixture is run both ways in the same test: the rule against main.
+import { afterEach, describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
@@ -17,86 +18,126 @@ import { Rng, yawOf } from '../../core/math';
 import MAIN_FUZZ from './legalshot.fuzz.main.json';
 import { components } from '../../game/registry';
 import { ARCHER } from '../shared/tuning';
-import { ARCHER_AI } from './archer';
+import { LEGAL_SHOT } from './archer';
 import { PRESSURE, turnsInUse } from './pressure';
 import { box3 } from '../../core/math';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, solid } from './testkit';
 
 type A = { id: number; role: string; shot: string; pos: Vec3 };
+type Legal = { legalDraws: { beforeRetreat: number; cornered: number; dwell: number } };
 /** Hold the (stub) player at `p` every step (a body hanging from a ledge does not move). */
 const holdAt = (w: ReturnType<typeof arena>, p: Vec3) => {
   Object.assign(w.player.pos, p);
   w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
   (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(9);
 };
+afterEach(() => {
+  LEGAL_SHOT.on = true;
+});
 
-describe('(1) the alley: #124 and a player hanging from the east wall\'s south end — it shoots, it does not flee into blindness', () => {
-  for (const x of [-35.9, -35.7, -35.5])
-    it(`hang at x ${x} (feet 17.68, z −92.41; journey seed 1): an arrow within 2 s, no retreat to a blind point`, { timeout: 120_000 }, () => {
-      const L = buildJourney(1);
-      const s124 = L.spawns.enemies.find((e) => e.id === 124)!;
-      const hang = { x, y: 17.68, z: -92.41 };
-      const w = arena([{ ...s124 }], { ...hang }, { level: L, player: 'stub' });
-      const a = w.archers[0] as unknown as A;
-      holdAt(w, hang);
-      w.step();
-      w.alertAll();
-      const roles = new Set<string>();
-      const t0 = w.sim.time;
-      w.run(4, w.input(), () => {
+describe("(i) the alley: #124 and a player hanging from the east wall's south end — it draws before its blind retreat", () => {
+  for (const x of [-35.9, -35.8, -35.7, -35.6, -35.5])
+    it(x > -35.55
+      ? `hang at x ${x} (feet 17.68, z −92.41; journey seed 1): head only, no line of fire to his chest from its post — a STATED LIMIT: no arrow, exactly main`
+      : `hang at x ${x} (feet 17.68, z −92.41; journey seed 1): an arrow within 2 s (main: none — it retreats out of sight)`, { timeout: 120_000 }, () => {
+      const run = (rule: boolean) => {
+        LEGAL_SHOT.on = rule;
+        const L = buildJourney(1);
+        const s124 = L.spawns.enemies.find((e) => e.id === 124)!;
+        const hang = { x, y: 17.68, z: -92.41 };
+        const w = arena([{ ...s124 }], { ...hang }, { level: L, player: 'stub' });
+        const a = w.archers[0] as unknown as A & Legal;
         holdAt(w, hang);
-        roles.add(a.role);
+        w.step();
+        w.alertAll();
+        const t0 = w.sim.time;
+        w.run(4, w.input(), () => holdAt(w, hang));
+        return { rel: w.releases(124).map((e) => e.time - t0), legal: a.legalDraws.beforeRetreat };
+      };
+      const on = run(true), off = run(false);
+      console.log(`[legalshot] (i) hang x ${x}: releases +${on.rel.map((t) => t.toFixed(2)).join(', +') || '—'} (draws before a blind retreat ${on.legal}); main +${off.rel.map((t) => t.toFixed(2)).join(', +') || '—'}`);
+      if (x > -35.55) {
+        expect(on.legal, 'no legal shot: head only').toBe(0);
+        expect(on.rel, 'exactly main').toEqual(off.rel);
+        return;
+      }
+      expect(on.rel.length, 'an arrow').toBeGreaterThan(0);
+      expect(on.rel[0], 'within 2 s').toBeLessThanOrEqual(2.0);
+    });
+});
+
+describe('a stated limit, pinned IDENTICAL TO MAIN: a retreat blocked by another body stands as main does', () => {
+  it('a 1.1 m corridor, a sentry of another group standing in it behind the archer, him 5 m in front: it stands in its blocked retreat (≈ 2.3 s) until the body moves — no draw, exactly main', { timeout: 120_000 }, () => {
+    const run = (rule: boolean) => {
+      LEGAL_SHOT.on = rule;
+      const L = flatLevel([solid(box3(-0.75, 0, -12, -0.55, 3, 2)), solid(box3(0.55, 0, -12, 0.75, 3, 2))]);
+      const w = arena([archerSpawn(10, at(0, 0, 0), 0), bladeSpawn(20, at(0, 0, -1.2), 0, { groupId: 9 })], at(0, 0, 5), { level: L, player: 'stub' });
+      const a = w.archers[0] as unknown as A & Legal & { notice(c: unknown, p: Vec3, r: string): void };
+      w.run(0.05);
+      a.notice(w.ctx(), { ...w.player.pos }, 'group'); // (the archer alone: the sentry stays unaware at its post)
+      const trace: string[] = [];
+      let stillRetreat = 0, worstStill = 0;
+      let anchor = { ...a.pos };
+      w.run(4, w.input(), () => {
+        holdAt(w, { x: 0, y: 0, z: 5 });
+        trace.push(`${a.role}/${a.shot}@${a.pos.x.toFixed(4)},${a.pos.z.toFixed(4)}`);
+        if (a.role !== 'retreat' || Math.hypot(a.pos.x - anchor.x, a.pos.z - anchor.z) > 0.25) {
+          anchor = { ...a.pos };
+          stillRetreat = 0;
+        } else stillRetreat += 1 / 60;
+        worstStill = Math.max(worstStill, stillRetreat);
       });
-      const rel = w.releases(124).map((e) => e.time - t0);
-      console.log(`[legalshot] (1) hang x ${x}: roles ${[...roles].join(',')}; releases at +${rel.map((t) => t.toFixed(2)).join(', +') || '—'}`);
-      expect(rel.length, 'an arrow').toBeGreaterThan(0);
-      expect(rel[0], 'within 2 s').toBeLessThanOrEqual(2.0);
-      expect(roles.has('search'), 'no flee-into-blindness loop (it never lost him and searched)').toBe(false);
-    });
-});
-
-describe('(2) a retreat that does not arrive: after retreatDrawAfter s without arriving or drawing, a legal shot', () => {
-  it('its way north along a 1.2 m wall top slowed by two sentries of another group standing on it: it stops and draws within retreatDrawAfter of starting its retreat', { timeout: 120_000 }, () => {
-    const L = flatLevel([solid(box3(-0.6, 0, -6, 0.6, 3, 10)), solid(box3(3, 0, -1.5, 5, 2, 1.5))]);
-    const w = arena([archerSpawn(10, at(0, 3, 0), Math.PI / 2), bladeSpawn(20, at(0, 3, 1.4), Math.PI, { groupId: 9 }), bladeSpawn(21, at(0, 3, -1.4), 0, { groupId: 9 })], at(4, 2, 0), { level: L, player: 'stub' });
-    const a = w.archers[0] as unknown as A & { notice(c: unknown, p: Vec3, r: string): void };
-    w.run(0.05);
-    a.notice(w.ctx(), { ...w.player.pos }, 'group'); // (the archer alone: the sentries stay unaware at their posts)
-    let retreatFrom = -1;
-    let drawAt = -1;
-    w.run(4, w.input(), () => {
-      holdAt(w, { x: 4, y: 2, z: 0 });
-      if (retreatFrom < 0 && a.role === 'retreat') retreatFrom = w.sim.time;
-      if (drawAt < 0 && a.shot === 'draw') drawAt = w.sim.time;
-    });
-    console.log(`[legalshot] (2) a slowed retreat: retreat from ${retreatFrom.toFixed(2)} s, first draw ${drawAt.toFixed(2)} s, at (${a.pos.x.toFixed(2)}, ${a.pos.z.toFixed(2)})`);
-    expect(retreatFrom, 'it retreats').toBeGreaterThanOrEqual(0);
-    expect(drawAt, 'it draws').toBeGreaterThan(0);
-    expect(drawAt - retreatFrom, 'within retreatDrawAfter (+ a step) of starting its retreat').toBeLessThanOrEqual(ARCHER_AI.retreatDrawAfter + 0.2);
+      return { trace: trace.join(';'), worstStill, rel: w.releases(10).length };
+    };
+    const on = run(true), off = run(false);
+    console.log(`[legalshot] blocked retreat (a stated limit): stands ${on.worstStill.toFixed(2)} s in its blocked retreat, ${on.rel} releases · main ${off.worstStill.toFixed(2)} s, ${off.rel}; identical to main ${on.trace === off.trace}`);
+    expect(off.worstStill, '(the fixture: main stands in a blocked retreat)').toBeGreaterThan(1);
+    expect(on.trace, 'per step identical to main').toBe(off.trace);
   });
 });
 
-describe("(3) a lookout's watch dwell is for a target it has LOST: one it sees again is drawn on", () => {
-  it('after two draws lost to sight, the player in plain view 15 m away: a draw within 1 s (not after the 12 s dwell)', { timeout: 120_000 }, () => {
-    const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(0, 0, 15), { level: flatLevel(), player: 'stub' });
-    const a = w.archers[0] as unknown as A & { setWatch(p: Vec3[]): void; sightAborts: number; cooldown: number };
-    a.setWatch([at(0, 0, 20)]);
+describe('the relaxed precondition (a): it never draws at a player it has NOT perceived', () => {
+  it('alerted by a squad call to a point far ahead; he stands silent 4 m behind it, never seen: no draw in 6 s', { timeout: 120_000 }, () => {
+    const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(0, 0, -4), { level: flatLevel(), player: 'stub' });
+    const a = w.archers[0] as unknown as A & Legal & { notice(c: unknown, p: Vec3, r: string): void; sinceSeen: number };
     w.run(0.05);
-    w.alertAll();
-    a.sightAborts = 2; // (two draws in a row lost to sight: the lookout's watch dwell starts on its next combat step)
-    const t0 = w.sim.time;
-    let drawAt = -1;
-    w.run(3, w.input(), () => {
-      holdAt(w, { x: 0, y: 0, z: 15 });
-      if (drawAt < 0 && a.shot === 'draw') drawAt = w.sim.time - t0;
+    a.notice(w.ctx(), at(0, 0, 25), 'group');
+    let draws = 0;
+    w.run(6, w.input(), () => {
+      holdAt(w, { x: 0, y: 0, z: -4 });
+      if (a.shot === 'draw') draws++;
     });
-    console.log(`[legalshot] (3) watch dwell (${ARCHER.watchDwell} s): first draw +${drawAt.toFixed(2)} s`);
-    expect(drawAt, 'a draw').toBeGreaterThanOrEqual(0);
-    expect(drawAt, 'within 1 s').toBeLessThanOrEqual(1.0);
+    console.log(`[legalshot] (a) never perceived: draws ${draws}, legal draws ${JSON.stringify(a.legalDraws)}, sinceSeen ${a.sinceSeen}`);
+    expect(draws, 'no draw').toBe(0);
   });
 });
 
-describe("(3) on the road: the village watchtower's lookout #2209 (journey g263) — a policy regression pin (the archer reviewer's approach policy, run closed-loop: its inputs are regenerated from the live player each step, so this is NOT its retained-input paired replay)", () => {
+describe("(iii) a lookout's watch dwell is for a target it has LOST: one it sees again is drawn on", () => {
+  it('after two draws lost to sight, the player in plain view 15 m away: a draw within 1 s (main: none in the 12 s dwell)', { timeout: 120_000 }, () => {
+    const run = (rule: boolean) => {
+      LEGAL_SHOT.on = rule;
+      const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(0, 0, 15), { level: flatLevel(), player: 'stub' });
+      const a = w.archers[0] as unknown as A & { setWatch(p: Vec3[]): void; sightAborts: number };
+      a.setWatch([at(0, 0, 20)]);
+      w.run(0.05);
+      w.alertAll();
+      a.sightAborts = 2;
+      const t0 = w.sim.time;
+      let drawAt = -1;
+      w.run(3, w.input(), () => {
+        holdAt(w, { x: 0, y: 0, z: 15 });
+        if (drawAt < 0 && a.shot === 'draw') drawAt = w.sim.time - t0;
+      });
+      return drawAt;
+    };
+    const on = run(true), off = run(false);
+    console.log(`[legalshot] (iii) watch dwell (${ARCHER.watchDwell} s): first draw +${on.toFixed(2)} s (main ${off.toFixed(2)})`);
+    expect(on, 'a draw').toBeGreaterThanOrEqual(0);
+    expect(on, 'within 1 s').toBeLessThanOrEqual(1.0);
+  });
+});
+
+describe("(iii) on the road: the village watchtower's lookout #2209 (journey g263) — a policy regression pin (the archer reviewer's approach policy, run closed-loop: its inputs are regenerated from the live player each step, so this is NOT its retained-input paired replay)", () => {
   it('the policy (17 m from it toward the nearest checkpoint, aiming at it, a shuriken every 3 s, strafing, dodging; seed 1): in its watch dwell it sees him again and draws — a full tell — where main idles out the dwell', { timeout: 300_000 }, () => {
     const original = buildJourney(1);
     const mines = original.spawns.enemies.filter((s) => s.groupId === 263 && s.class === 'archer');
@@ -154,158 +195,126 @@ describe("(3) on the road: the village watchtower's lookout #2209 (journey g263)
   });
 });
 
-describe('(5) a refused draw never freezes it (Sol on #467): it leaves its retreat or draws — never stands more than ~2 s', () => {
-  type R = A & { cooldown: number };
-  /** the longest stretch it stands still (< 0.1 m/s) in retreat / cornered with no shot of its own under way and its own
-   *  cooldown done — i.e. held by a REFUSED draw (between its own shots it is cooling down, not frozen) */
-  const frozenMeter = (w: ReturnType<typeof arena>, a: R) => {
-    let run = 0, worst = 0, drew = false;
-    let last = { ...a.pos };
-    const each = () => {
-      const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) / (1 / 60);
-      last = { ...a.pos };
-      if (a.shot !== 'none') drew = true;
-      if ((a.role === 'retreat' || a.role === 'cornered') && a.shot === 'none' && a.cooldown <= 0 && v < 0.1) run += 1 / 60;
-      else run = 0;
-      worst = Math.max(worst, run);
-    };
-    return { each, result: () => ({ worst, drew, role: a.role }) };
-  };
-  it("Sol's repro: a shrine at (0, 0, −16), he runs at it 1.5 s into the shrine's disc, then stands: it resumes its retreat", { timeout: 120_000 }, () => {
-    const L = flatLevel();
-    L.checkpoints = [{ id: 1, pos: { x: 0, y: 0, z: -16 }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
-    const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(0, 0, 6.5), { level: L });
-    const a = w.archers[0] as unknown as R;
-    w.step();
-    w.alertAll();
-    w.setCamera(Math.PI);
-    const m = frozenMeter(w, a);
-    w.run(1.5, () => w.input(['forward']), m.each);
-    w.run(32, () => w.input(), m.each);
-    const r = m.result();
-    console.log(`[legalshot] (5) shrine: longest frozen ${r.worst.toFixed(2)} s, drew ${r.drew}, ended ${r.role} at z ${a.pos.z.toFixed(2)}`);
-    expect(r.worst, 'never frozen more than ~2 s').toBeLessThanOrEqual(2.0);
-    expect(r.role !== 'retreat' || r.drew, 'it left its retreat (or drew)').toBe(true);
-  });
-  it("the budget full (two archers of other groups drawing at him by turns): it never stands frozen more than ~2 s", { timeout: 120_000 }, () => {
-    const w = arena([archerSpawn(10, at(0, 0, 0), 0), archerSpawn(20, at(-18, 0, 14), Math.PI / 2, { groupId: 7 }), archerSpawn(21, at(18, 0, 14), -Math.PI / 2, { groupId: 8 })], at(0, 0, 6.5), { level: flatLevel(), player: 'stub' });
-    const a = w.archers[0] as unknown as R;
-    w.step();
-    w.alertAll();
-    const m = frozenMeter(w, a);
-    // he keeps 6.5 m from it (inside its retreat distance) for 8 s — then stands (the spec level ends at z −80)
-    let stand: Vec3 | null = null;
-    w.run(20, () => w.input(), () => {
-      if (w.sim.time < 8) holdAt(w, { x: a.pos.x, y: 0, z: a.pos.z + 6.5 });
-      else holdAt(w, (stand ??= { ...w.player.pos }));
-      m.each();
-    });
-    const r = m.result();
-    console.log(`[legalshot] (5) budget full: longest frozen ${r.worst.toFixed(2)} s, drew ${r.drew}, ended ${r.role}; 20 / 21 released ${w.releases(20).length} / ${w.releases(21).length}`);
-    expect(r.worst, 'never frozen more than ~2 s').toBeLessThanOrEqual(2.0);
-  });
-  it("he stands in its blind down-cone (at the foot of its 1.9 m platform, 0.8 m out): it never stands frozen more than ~2 s", { timeout: 120_000 }, () => {
-    const L = flatLevel([solid(box3(-6, 0, -12, 6, 1.9, 0))]);
-    const w = arena([archerSpawn(10, at(0, 1.9, -0.6), 0)], at(0, 0, 0.8), { level: L, player: 'stub' });
-    const a = w.archers[0] as unknown as R;
-    w.step();
-    w.alertAll();
-    const m = frozenMeter(w, a);
-    w.run(20, () => w.input(), () => {
-      holdAt(w, { x: 0, y: 0, z: 0.8 });
-      m.each();
-    });
-    const r = m.result();
-    console.log(`[legalshot] (5) blind down-cone: longest frozen ${r.worst.toFixed(2)} s, drew ${r.drew}, ended ${r.role} at (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)})`);
-    expect(r.worst, 'never frozen more than ~2 s').toBeLessThanOrEqual(2.0);
-  });
-});
 
-describe("(5b) Sol's second freeze: the line-keeping search finds only a point beyond ±90° (reach 0) — main's retreat is saved and taken", () => {
-  const SOLIDS = () => [solid(box3(-0.3, 0, -1.2, 0.3, 3, -1.1)), solid(box3(0.65, 0, 1.0, 0.85, 3, 3.0)), solid(box3(-0.85, 0, 1.0, -0.65, 3, 3.0))];
-  const run = (zone: 'shrine' | 'ambush') => {
-    const L = flatLevel(SOLIDS());
-    if (zone === 'shrine') L.checkpoints = [{ id: 1, pos: { x: 0, y: 0, z: 3 }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
-    else L.spawns.enemies = [bladeSpawn(50, at(30, 0, 30), 0, { groupId: 7, ambush: { at: at(0, 0, 3), radius: 2 } })]; // another group's ambush ground (its trigger here; the blade far off, not in the fight)
-    const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(0, 0, 3), { level: L, player: 'stub' });
-    const a = w.archers[0] as unknown as A & { cooldown: number };
-    w.step();
-    w.alertAll();
-    let run = 0, worst = 0;
-    let last = { ...a.pos };
-    w.run(6, () => w.input(), () => {
-      holdAt(w, { x: 0, y: 0, z: 3 });
-      const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) * 60;
-      last = { ...a.pos };
-      // frozen = in retreat / cornered, still, no shot of its own, its cooldown done (out of retreat, holding at a target in a
-      // no-draw zone, it stands as main does)
-      if ((a.role === 'retreat' || a.role === 'cornered') && a.shot === 'none' && a.cooldown <= 0 && v < 0.1) run += 1 / 60;
-      else run = 0;
-      worst = Math.max(worst, run);
-    });
-    return { worst, z: a.pos.z, role: a.role };
-  };
-  for (const zone of ['shrine', 'ambush'] as const)
-    it(`he stands in a${zone === 'ambush' ? "nother group's ambush ground" : " shrine's disc"} 3 m in front of it, three thin solids about it: it never stands frozen over 2 s; it retreats as main does`, () => {
-      const r = run(zone);
-      console.log(`[legalshot] (5b) ${zone}: longest frozen ${r.worst.toFixed(2)} s; ended ${r.role} at z ${r.z.toFixed(2)} (main: retreats to z −10.93)`);
-      expect(r.worst, 'never frozen over 2 s').toBeLessThanOrEqual(2.0);
-      expect(r.z, 'it retreated').toBeLessThan(-5);
-    });
-});
-
-describe("(5c) Sol's third freeze: the line-keeping retreat strands it on its perch's far corner — the backstop takes main's route", () => {
-  it('a 1.9 m block, two walls hugging its top, him still at a shrine below (0.45, 0, 4.5): never frozen over ~1 s; it reaches a hold as main does', () => {
-    const L = flatLevel([solid(box3(-2.1, 0, -12.5, 2.1, 1.9, 1.6)), solid(box3(-0.45, 1.9, -2.5, 1.6, 4.5, -2.35)), solid(box3(-0.7, 1.9, 0.6, -0.55, 4.5, 3.5))]);
-    L.checkpoints = [{ id: 1, pos: { x: 0.45, y: 0, z: 4.5 }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
-    const yaw = Math.atan2(0.45, 4.5);
-    const w = arena([archerSpawn(10, at(0, 1.9, 0), yaw)], at(0.45, 0, 4.5), { level: L });
-    const a = w.archers[0] as unknown as A & { cooldown: number };
-    w.step();
-    w.alertAll();
-    let run = 0, worst = 0, holdAt_ = -1;
-    let last = { ...a.pos };
-    w.run(12, () => w.input(), () => {
-      const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) * 60;
-      last = { ...a.pos };
-      if ((a.role === 'retreat' || a.role === 'cornered') && a.shot === 'none' && a.cooldown <= 0 && v < 0.1) run += 1 / 60;
-      else run = 0;
-      worst = Math.max(worst, run);
-      if (holdAt_ < 0 && a.role === 'hold') holdAt_ = w.sim.time;
-    });
-    console.log(`[legalshot] (5c) the perch: longest frozen ${worst.toFixed(2)} s; first hold at ${holdAt_.toFixed(2)} s; ended ${a.role} at (${a.pos.x.toFixed(2)}, ${a.pos.y.toFixed(2)}, ${a.pos.z.toFixed(2)}) (main: hold at (−0.98, 1.90, −4.28) by ~2 s; 297aa7a6: cornered at (1.64, 1.90, −1.80) for 10.73 s)`);
-    expect(worst, 'never frozen over the backstop (1 s) + a step').toBeLessThanOrEqual(1.0 + 2 / 60);
-    expect(a.role, 'out of retreat / cornered').not.toBe('cornered');
+// ---------------------------------------------------------------------------------------------------------------------
+// THE NAMED CASES AGAINST MAIN (Sol's reads of #467: three freezes; the captain's two of the fourth read join when sent):
+// each run with the rule and without it (main), asserting: never idler than main (longest idle stretch ≤ max(main's, 2 s))
+// and never fewer releases than main − 1. IDLE: alert, still, no draw of its own under way, its cooldown done.
+function idleRun(w: ReturnType<typeof arena>, a: A & { cooldown: number; aware?: string }, secs: number, each: () => void = () => {}) {
+  let run = 0, worst = 0;
+  let last = { ...a.pos };
+  w.run(secs, () => w.input(), () => {
+    each();
+    const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) * 60;
+    last = { ...a.pos };
+    if ((a.aware ?? 'alert') === 'alert' && a.shot === 'none' && a.cooldown <= 0 && v < 0.1) run += 1 / 60;
+    else run = 0;
+    worst = Math.max(worst, run);
   });
+  return { worst, rel: w.releases(a.id).length, end: { ...a.pos }, role: a.role };
+}
+const NAMED: { name: string; run: (rule: boolean) => ReturnType<typeof idleRun> }[] = [
+  {
+    name: "Sol's first: a shrine at (0, 0, −16), he runs 1.5 s into its disc, then stands",
+    run: (rule) => {
+      LEGAL_SHOT.on = rule;
+      const L = flatLevel();
+      L.checkpoints = [{ id: 1, pos: { x: 0, y: 0, z: -16 }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
+      const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(0, 0, 6.5), { level: L });
+      const a = w.archers[0] as unknown as A & { cooldown: number };
+      w.step();
+      w.alertAll();
+      w.setCamera(Math.PI);
+      w.run(1.5, () => w.input(['forward']));
+      return idleRun(w, a, 30);
+    },
+  },
+  ...(['shrine', 'ambush'] as const).map((zone) => ({
+    name: `Sol's second (${zone}): him at (0, 0, 3) in the zone, three thin solids about the archer`,
+    run: (rule: boolean) => {
+      LEGAL_SHOT.on = rule;
+      const L = flatLevel([solid(box3(-0.3, 0, -1.2, 0.3, 3, -1.1)), solid(box3(0.65, 0, 1.0, 0.85, 3, 3.0)), solid(box3(-0.85, 0, 1.0, -0.65, 3, 3.0))]);
+      if (zone === 'shrine') L.checkpoints = [{ id: 1, pos: { x: 0, y: 0, z: 3 }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
+      else L.spawns.enemies = [bladeSpawn(50, at(30, 0, 30), 0, { groupId: 7, ambush: { at: at(0, 0, 3), radius: 2 } })];
+      const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(0, 0, 3), { level: L, player: 'stub' });
+      const a = w.archers[0] as unknown as A & { cooldown: number };
+      w.step();
+      w.alertAll();
+      return idleRun(w, a, 12, () => holdAt(w, { x: 0, y: 0, z: 3 }));
+    },
+  })),
+  {
+    name: "Sol's third: a 1.9 m block, two walls hugging its top, him still at a shrine below (0.45, 0, 4.5)",
+    run: (rule) => {
+      LEGAL_SHOT.on = rule;
+      const L = flatLevel([solid(box3(-2.1, 0, -12.5, 2.1, 1.9, 1.6)), solid(box3(-0.45, 1.9, -2.5, 1.6, 4.5, -2.35)), solid(box3(-0.7, 1.9, 0.6, -0.55, 4.5, 3.5))]);
+      L.checkpoints = [{ id: 1, pos: { x: 0.45, y: 0, z: 4.5 }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
+      const w = arena([archerSpawn(10, at(0, 1.9, 0), Math.atan2(0.45, 4.5))], at(0.45, 0, 4.5), { level: L });
+      const a = w.archers[0] as unknown as A & { cooldown: number };
+      w.step();
+      w.alertAll();
+      return idleRun(w, a, 12);
+    },
+  },
+  {
+    name: "Sol's fourth read (b): a 1.8 m-wide block, walls hugging its top, him (real) still at a shrine below (0.7, 0, 4.5)",
+    run: (rule) => {
+      LEGAL_SHOT.on = rule;
+      const L = flatLevel([solid(box3(-1.8, 0, -12.5, 1.8, 1.9, 1.35)), solid(box3(0.05, 1.9, -2.5, 1.95, 4.5, -2.35)), solid(box3(-0.7, 1.9, 0.6, -0.55, 4.5, 3.5))]);
+      L.checkpoints = [{ id: 1, pos: { x: 0.7, y: 0, z: 4.5 }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
+      const w = arena([archerSpawn(10, at(0, 1.9, 0), Math.atan2(0.7, 4.5))], at(0.7, 0, 4.5), { level: L });
+      const a = w.archers[0] as unknown as A & { cooldown: number };
+      w.step();
+      w.alertAll();
+      return idleRun(w, a, 12);
+    },
+  },
+  {
+    name: "Sol's fourth read (c): a 0.8 m block, a wall and a ledge on it, him walking left from (−0.84, 0, 4.7) to x −3.4 (40 s)",
+    run: (rule) => {
+      LEGAL_SHOT.on = rule;
+      const L = flatLevel([solid(box3(-2.195, 0, -12.611, 2.195, 0.815, 2.609)), solid(box3(-1.024, 0.815, -1.385, -0.694, 2.42, 1.966)), solid(box3(-0.444, 0.815, 0.832, 3.962, 3.745, 1.111))]);
+      const w = arena([archerSpawn(10, at(0, 0.815, 0), Math.atan2(-0.839, 4.715))], at(-0.839, 0, 4.715), { level: L, player: 'stub' });
+      const a = w.archers[0] as unknown as A & { cooldown: number };
+      w.step();
+      w.alertAll();
+      const t0 = w.sim.time;
+      return idleRun(w, a, 40, () => holdAt(w, { x: Math.max(-3.4, -0.839 - 2 * Math.max(0, w.sim.time - t0 - 1)), y: 0, z: 4.715 }));
+    },
+  },
+];
+describe('the named cases against main: never idler, never fewer releases than main − 1', () => {
+  for (const c of NAMED)
+    it(c.name, { timeout: 120_000 }, () => {
+      const on = c.run(true), off = c.run(false);
+      console.log(`[legalshot] named — ${c.name}: rule longest idle ${on.worst.toFixed(2)} s, ${on.rel} releases, ends ${on.role} (${on.end.x.toFixed(2)}, ${on.end.y.toFixed(2)}, ${on.end.z.toFixed(2)}) · main ${off.worst.toFixed(2)} s, ${off.rel} releases, ends ${off.role} (${off.end.x.toFixed(2)}, ${off.end.y.toFixed(2)}, ${off.end.z.toFixed(2)})`);
+      expect(on.worst, 'never idler than main').toBeLessThanOrEqual(Math.max(off.worst, 2) + 1e-6);
+      expect(on.rel, 'never fewer releases than main − 1').toBeGreaterThanOrEqual(off.rel - 1);
+    });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-// (6) THE DIFFERENTIAL FUZZ AGAINST MAIN (the lead, after two freezes): NEVER IDLER THAN MAIN, AND NEVER IDLE WITH A LEGAL
-// SHOT. FUZZ_N seeded fixtures (default 600; seeds 401–600 are PERCH fixtures, below): 400 flat ones — one archer at the origin (a random facing); the stub player 3–25 m away
-// standing, walking past, or closing to 2 m; 0–2 no-draw discs about his path (a shrine's, another group's ambush ground);
-// 0–4 thin solids within 6 m of the archer; in a third of them a FULL BUDGET (two archers of other groups 18 m from him,
-// drawing by turns). 20 s each. Measured per fixture: IDLE = aware of him (alert), not moving (< 0.1 m/s), no shot of its
-// own under way (no draw, release or jab) and its own cooldown done — held only by a refused draw (between its own shots
-// it is cooling, not idle) — except HOLDING (not in retreat or cornered) at him inside a no-draw zone: no archer has a
-// legal shot there (main and branch both stand; their retreats differ in length, so the stands do by a fraction of a
-// second) — or while the budget is full (both turns at him held by other archers: the approved budget, not its refusal). A retreat or cornered archer standing still counts whatever the reason: that is the freeze. MAIN's numbers are a RECORDED TABLE (legalshot.fuzz.main.json: this same generator run on
-// main 02b1f6aa's archer, FUZZ_RECORD=1 prints it): per fixture the branch's longest COMPLETED idle stretch ≤ max(main's
-// longest stretch, completed or terminal, + the backstop's 1 s; 2 s), its total idle ≤ main's + 2 s, and a stretch still running at the end (a terminal hold) only where main ends in one
-// too (else ≤ 2 s). The worst fixture's seed is in the failure message.
-// THE GENERATOR's WEIGHTING IS LOAD-BEARING: a first, unweighted generator (300 fixtures, the player anywhere 3–25 m,
-// zones anywhere along his path, walls anywhere within 6 m) MISSED BOTH FREEZES (07ac8174, 645166b5). It catches them
-// only with half the fixtures putting him INSIDE THE RETREAT DISTANCE (3–9 m), half the zones covering WHERE HE ENDS UP,
-// and half the walls CROWDING THE ARCHER (0.6–3.5 m). Keep those weights when changing it.
+// THE DIFFERENTIAL FUZZ AGAINST MAIN. 600 seeded fixtures (400 flat, 200 PERCH), 30 s each, every one run with the rule
+// and without it (LEGAL_SHOT.on false = main — and that it IS main is asserted: its per-fixture numbers equal the table
+// recorded on main 02b1f6aa's own archer, legalshot.fuzz.main.json; FUZZ_RECORD=1 prints a new one).
+//   FLAT (seeds 1–400): one archer at the origin (a random facing); the stub player 3–25 m away standing, walking past, or
+//   closing to 2 m; 0–2 no-draw discs about his path; 0–4 thin walls within 6 m; a full budget in a third.
+//   PERCH (401–600; Sol's third freeze): the archer 0.5–3 m up on a block, 0–3 thin walls hugging its top, the player
+//   standing still below, a no-draw zone AT HIS FEET in 70 %, a full budget in a quarter.
+// THE GENERATOR's WEIGHTING IS LOAD-BEARING: a first, unweighted generator (the player anywhere 3–25 m, zones anywhere
+// along his path, walls anywhere within 6 m) MISSED THE FIRST TWO FREEZES; it caught them only with half the fixtures
+// putting him INSIDE THE RETREAT DISTANCE (3–9 m), half the zones covering WHERE HE ENDS UP and half the walls CROWDING THE
+// ARCHER (0.6–3.5 m); the third took the perch fixtures. Keep those weights when changing it.
+// 30 s each. Asserted per fixture: IDLE (alert, still, no draw of its own, its cooldown done; holding — not in retreat or
+// cornered — at a target in a no-draw zone or under a full budget excepted: no legal shot) — STRETCH BY STRETCH, the final
+// one counted like any other: the rule's longest ≤ max(main's longest, 2 s); RELEASES ≥ main's − 1 (a silent archer is the
+// worst outcome); per step: the rule acts ONLY by starting a draw (every step its decision points fire, a draw of its own
+// starts that step), and on every retreating step not drawing its movement goal IS the value main's planRetreat returned
+// (recorded as it returns — compared directly).
 const FUZZ_ENV: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
-/** per fixture: the longest and total idle (s); main's MOVING ticks (recorded, for reference) and the branch's ticks STILL
- *  > 1 s in retreat / cornered while main from there would move, as [from, to] runs */
-type FuzzRow = { seed: number; longest: number; total: number; terminal?: number; moving?: number[][]; stillLong?: number[][] };
-const runsOf = (ticks: boolean[]) => {
-  const out: number[][] = [];
-  for (let i = 0; i < ticks.length; i++) if (ticks[i]) (out.length && out[out.length - 1][1] === i - 1 ? (out[out.length - 1][1] = i) : out.push([i, i]));
-  return out;
-};
-function fuzzFixture(seed: number): FuzzRow {
+type FuzzRow = { seed: number; longest: number; releases: number; ruleWithoutDraw?: number; goalNotMain?: number };
+function fuzzFixture(seed: number, rule: boolean): FuzzRow {
+  LEGAL_SHOT.on = rule;
   const r = new Rng(seed * 7919 + 17);
   const solids: ReturnType<typeof solid>[] = [];
   // (half the fixtures crowd the archer: thin walls 0.6–3.5 m from it, where they cut its retreats and its lines)
@@ -377,78 +386,72 @@ function fuzzFixture(seed: number): FuzzRow {
   const a = w.archers[0] as unknown as A & { cooldown: number; aware: string };
   w.step();
   w.alertAll();
-  let run = 0, longest = 0, total = 0;
+  let run = 0, longest = 0, ruleWithoutDraw = 0, goalNotMain = 0;
   let last = { ...a.pos };
-  const moving: boolean[] = [], stillLong: boolean[] = [];
-  w.run(20, () => w.input(), () => {
+  const legal = (a as unknown as Legal).legalDraws;
+  let legalSum = 0;
+  // MAIN's OWN FUNCTION, compared directly: every retreat plan the archer makes comes from main's planRetreat — recorded as
+  // it returns — and on every step it is retreating, not drawing, its movement goal IS that value
+  const ax = a as unknown as { planRetreat(c: unknown, p: Vec3): { to: Vec3 | null; reach: number }; retreatTo: Vec3 | null };
+  let lastPlan: { to: Vec3 | null; reach: number } | null = null;
+  const orig = ax.planRetreat.bind(ax);
+  ax.planRetreat = (c: unknown, p: Vec3) => (lastPlan = orig(c, p));
+  w.run(30, () => w.input(), () => {
     holdAt(w, atX(w.sim.time));
     const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) * 60;
     last = { ...a.pos };
-    // (holding — not in retreat or cornered — at a target inside a no-draw zone is no idle: there is no legal shot for any
-    // archer; a retreat or cornered archer standing still counts whatever the reason: that is the freeze)
     const inZone = (a as unknown as { inNoDrawZone(c: unknown, p: unknown): boolean }).inNoDrawZone(w.ctx(), w.player.pos);
-    // (…and holding while the budget is full — both turns at him held by other archers: waiting for a turn is the approved
-    // budget, not a refused draw of its own)
     const turns = turnsInUse(w.sim.physics, w.sim.actors, w.player.id);
     const budgetFull = turns.length >= PRESSURE.k && !turns.includes(10);
     const held = (inZone || budgetFull) && a.role !== 'retreat' && a.role !== 'cornered';
     const idle = a.aware === 'alert' && v < 0.1 && a.shot === 'none' && a.cooldown <= 0 && !held;
-    if (idle) {
-      run += 1 / 60;
-      total += 1 / 60;
-    } else {
-      longest = Math.max(longest, run); // (a COMPLETED stretch; the one still running at 20 s is the terminal hold, below)
-      run = 0;
+    // (every stretch counts, the one still running at 30 s too: no exemption for the final hold)
+    run = idle ? run + 1 / 60 : 0;
+    longest = Math.max(longest, run);
+    if (a.role === 'retreat' && a.shot === 'none' && lastPlan) {
+      const p0 = lastPlan as { to: Vec3 | null; reach: number };
+      const mainGoal = p0.to && p0.reach >= 1 ? p0.to : null;
+      if (!ax.retreatTo || !mainGoal || Math.hypot(ax.retreatTo.x - mainGoal.x, ax.retreatTo.z - mainGoal.z) > 1e-9) goalNotMain++;
     }
-    moving.push(v >= 0.1);
-    // THE INVARIANT's own test: still > 1 s (+ a step) in retreat / cornered while MAIN, FROM WHERE IT STANDS, would move on
-    // a usable retreat (main's own planner, keepLine off — the decision main's code takes at this step)
-    let mainMoves = false;
-    if (run > 1 + 1.5 / 60 && (a.role === 'retreat' || a.role === 'cornered')) {
-      const x = a as unknown as { planRetreat(c: unknown, p: Vec3, k?: boolean): { to: Vec3 | null; reach: number }; perceivedTarget(c: unknown): Vec3 | null };
-      const P = x.perceivedTarget(w.ctx());
-      const mp = P ? x.planRetreat(w.ctx(), P, false) : { to: null, reach: 0 };
-      mainMoves = !!mp.to && mp.reach >= ARCHER_AI.cornerMin;
-    }
-    stillLong.push(mainMoves);
+    // the rule acts only by starting a draw
+    const sum = legal ? legal.beforeRetreat + legal.cornered + legal.dwell : 0;
+    if (sum !== legalSum && a.shot !== 'draw') ruleWithoutDraw++;
+    if (legal && sum !== legalSum && FUZZ_ENV.FUZZ_WHO) console.log(`WHO seed ${seed} t ${w.sim.time.toFixed(2)} ${JSON.stringify(legal)}`);
+    legalSum = sum;
   });
-  return { seed, longest: +longest.toFixed(3), total: +total.toFixed(3), terminal: +run.toFixed(3), moving: runsOf(moving), stillLong: runsOf(stillLong) };
+  LEGAL_SHOT.on = true;
+  return { seed, longest: +longest.toFixed(3), releases: w.releases(10).length, ruleWithoutDraw, goalNotMain };
 }
-describe('(6) the differential fuzz against main: never idler than main, never idle with a legal shot', () => {
-  it('FUZZ_N seeded fixtures (default 600: 400 flat, 200 perches), 20 s each, against the recorded table from main 02b1f6aa', { timeout: 1_800_000 }, () => {
+describe('the differential fuzz against main: never idler, never silenter, the rule acts only by a draw', () => {
+  it('FUZZ_N seeded fixtures (default 600: 400 flat, 200 perches), 30 s each, with the rule and without it (main)', { timeout: 3_600_000 }, () => {
     const N = Number(FUZZ_ENV.FUZZ_N ?? 600);
-    const rows: FuzzRow[] = [];
-    for (let s = 1; s <= N; s++) rows.push(fuzzFixture(s));
+    const offRows: FuzzRow[] = [], onRows: FuzzRow[] = [];
+    for (let s = 1; s <= N; s++) offRows.push(fuzzFixture(s, false));
     if (FUZZ_ENV.FUZZ_RECORD) {
-      console.log(`FUZZTABLE ${JSON.stringify(rows)}`);
+      console.log(`FUZZTABLE ${JSON.stringify(offRows.map(({ ruleWithoutDraw: _r, goalNotMain: _g, ...x }) => x))}`);
       return;
     }
-    const main = new Map((MAIN_FUZZ as FuzzRow[]).map((m) => [m.seed, m]));
-    let worst: { seed: number; over: number; row: FuzzRow; main: FuzzRow } | null = null;
-    // THE INVARIANT, directly: at no step is the branch still (idle) in retreat / cornered for more than 1 s while MAIN's
-    // decision at that step, from where it stands, is to move. (Compared with main's RECORDED steps instead, the branch's
-    // one second of standing shifts every later step of main's own cycle — cornered, search, return — by that second:
-    // seed 551 reads 2.17 s of 'still while main moves' though it is main's cycle one backstop late.)
-    let worstOverlap = { seed: 0, ticks: 0 };
-    const strip = (x: FuzzRow) => ({ seed: x.seed, longest: x.longest, total: x.total });
-    for (const row of rows) {
-      const m = main.get(row.seed)!;
-      // (a stretch still running at 20 s — the TERMINAL hold — is compared as a hold, not a length: one that main ends in too
-      // is main's own hold, however soon either reaches it; one main does not end in must be within 2 s)
-      const term = (m.terminal ?? 0) > 0 ? 0 : (row.terminal ?? 0) - 2;
-      // (+ ARCHER_AI.backstopAfter: the rule's one allowed second of standing can delay main's own clocks — he was seen during
-      // it, so main's lose-sight timer in the blind corner main also reaches starts that much later: seed 465, 2.78 s against
-      // main's 2.33 s for the same corner stand)
-      const over = Math.max(row.longest - Math.max((Math.max(m.longest, m.terminal ?? 0)) + ARCHER_AI.backstopAfter, 2), row.total - (m.total + 2), term);
-      if (!worst || over > worst.over) worst = { seed: row.seed, over, row: strip(row), main: strip(m) };
-      let ticks = 0;
-      for (const [a0, a1] of row.stillLong ?? []) ticks += a1 - a0 + 1;
-      if (ticks > worstOverlap.ticks) worstOverlap = { seed: row.seed, ticks };
+    // the switch off IS main: its numbers, fixture by fixture, are main's recorded ones
+    const main = new Map((MAIN_FUZZ as unknown as FuzzRow[]).map((m) => [m.seed, m]));
+    const notMain = offRows.filter((r) => { const m = main.get(r.seed)!; return !m || m.longest !== r.longest || m.releases !== r.releases; });
+    for (let s = 1; s <= N; s++) onRows.push(fuzzFixture(s, true));
+    let worst = { seed: 0, over: -Infinity }, silent = { seed: 0, short: -Infinity }, actedWithoutDraw = 0, goalNotMain = 0;
+    for (let i = 0; i < N; i++) {
+      const r = onRows[i], m = offRows[i];
+      // stretch by stretch: the rule's longest idle stretch (the final one included) against main's longest, or 2 s
+      const over = r.longest - Math.max(m.longest, 2);
+      if (over > worst.over) worst = { seed: r.seed, over };
+      const short = m.releases - 1 - r.releases;
+      if (short > silent.short) silent = { seed: r.seed, short };
+      actedWithoutDraw += r.ruleWithoutDraw ?? 0;
+      goalNotMain += (r.goalNotMain ?? 0) + (m.goalNotMain ?? 0);
     }
-    console.log(`[legalshot] (6) the invariant: still > 1 s while main moves — worst ${(worstOverlap.ticks / 60).toFixed(2)} s (seed ${worstOverlap.seed})`);
-    expect(worstOverlap.ticks, `still > 1 s while main moves: seed ${worstOverlap.seed}, ${(worstOverlap.ticks / 60).toFixed(2)} s`).toBe(0);
-    const lMax = Math.max(...rows.map((x) => x.longest)), mMax = Math.max(...(MAIN_FUZZ as FuzzRow[]).slice(0, N).map((x) => x.longest));
-    console.log(`[legalshot] (6) fuzz ${N} fixtures: longest idle ${lMax.toFixed(2)} s (main ${mMax.toFixed(2)} s); worst margin ${worst!.over.toFixed(2)} s at seed ${worst!.seed} (branch ${JSON.stringify(worst!.row)} · main ${JSON.stringify(worst!.main)})`);
-    expect(worst!.over, `never idler than main: worst fixture seed ${worst!.seed} — branch ${JSON.stringify(worst!.row)}, main ${JSON.stringify(worst!.main)}`).toBeLessThanOrEqual(1e-9);
+    const relOn = onRows.reduce((s, r) => s + r.releases, 0), relOff = offRows.reduce((s, r) => s + r.releases, 0);
+    console.log(`[legalshot] fuzz ${N} fixtures: the switch off differs from main's table in ${notMain.length}${notMain.length ? ` (seed ${notMain[0].seed})` : ''}; worst idle margin ${worst.over.toFixed(2)} s (seed ${worst.seed}); worst release shortfall ${silent.short} (seed ${silent.seed}); releases ${relOn} with the rule against ${relOff} (main); steps the rule acted without a draw ${actedWithoutDraw}; retreating steps whose goal is not main's planRetreat value ${goalNotMain}`);
+    expect(notMain.length, `the switch off is main (seed ${notMain[0]?.seed})`).toBe(0);
+    expect(worst.over, `never idler than main: worst seed ${worst.seed}`).toBeLessThanOrEqual(1e-9);
+    expect(silent.short, `never fewer releases than main − 1: worst seed ${silent.seed}`).toBeLessThanOrEqual(0);
+    expect(actedWithoutDraw, 'the rule acts only by starting a draw').toBe(0);
+    expect(goalNotMain, "every retreating step's goal is main's planRetreat value").toBe(0);
   });
 });

@@ -16,11 +16,6 @@
 //             from him (no shots while fleeing) — unless PERCHED (≥ perchHeight above his feet), which it holds until
 //             he stands on its surface within perchBreak. CORNERED (no ≥ 1 m retreat, player within jabRange): a
 //             telegraphed dagger jab (melee token + squad slash spacing).
-//   LEGAL SHOT (the lead's rule, #467): an archer with a legal shot shoots — a retreat keeps a line of fire or is given up
-//             for a draw; a cornered archer beyond its jab draws; a slow retreat turns to shoot; a lookout's dwell draws
-//             on a target seen again. THE INVARIANT: the worst this rule can do, against main, is ONE SECOND OF STANDING —
-//             still with no draw of its own and its cooldown done for ARCHER_AI.backstopAfter while main would move, it
-//             takes main's route and main's behaviour until the threat ends (the BACKSTOP in combat()).
 //
 // It acts ONLY on perceived positions (sight, hearing, the squad's shared sightings); it shoots only while it sees.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
@@ -191,6 +186,17 @@ function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): bo
 const WALK_GT: GroundTop = { y: 0, solid: false, trunk: false, yOther: 0, otherSolid: false };
 
 /** Archer timings / geometry not in the shared tuning table (proposals for ARCHER are marked). */
+/** THE LEGAL-SHOT RULE (#467; the lead's final ruling): MOVEMENT IS MAIN's, EXACTLY — main's threat rule, retreat point,
+ *  route, states and transitions. The rule may only ADD A DRAW, through the one path (tryShoot → tryDraw, every gate
+ *  unchanged), at THREE decision points, and then main resumes from wherever it stands: (i) at any step of a retreat whose
+ *  current point has NO line of fire to him (one started draw per retreat; `seen` replaced by knowsHim — it turns to aim);
+ *  (ii) cornered, beyond its jab's own reach; (iii) a lookout seeing him again in its watch dwell ((ii), (iii): main's
+ *  `seen`). `on: false` is main, exactly.
+ *  STATED LIMITS: a body hanging directly under an archer shows only its head — no line of fire by design, nothing here
+ *  reaches it (the shrine alley's west-end hang; the east end at x −35.5 on main's alley); a retreat blocked by another
+ *  body stands as main does until the body moves (no draw: legalshot's corridor case). */
+export const LEGAL_SHOT = { on: true };
+
 export const ARCHER_AI = {
   /** FORT VOLLEY (the lead, from the fort bench: the posts are to be TAKEN and to matter around the King's fight, not
    *  decide it): while its fort's boss is ENGAGED, ONE draw at a time per fort, at least this long (s) after the fort's
@@ -271,13 +277,9 @@ export const ARCHER_AI = {
   fleeBearingsDeg: [0, 30, -30, 60, -60, 90, -90, 120, -120] as readonly number[],
   fleeHysteresis: 3, // m beyond retreatWithin before a retreat ends
   cornerMin: 1, // m: less retreat than this in every direction away = cornered
-  retreatDrawAfter: 1.5, // s: a retreat that has neither arrived nor drawn by then takes a legal shot (the lead's legal-shot rule)
-  retreatTurnFor: 0.5, // s: …the turn to take it is bounded: a shot still refused then, it resumes its retreat
-  backstopAfter: 1.0, // s: alert, still, cooldown done, its draws refused this long → main's behaviour until the threat ends
+  knowsHimFor: 0.5, // s: LEGAL SHOT (i) — before / during a blind retreat it may draw at him seen no longer than this ago (it turns to aim)
   surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
   // --- the cornered jab ---
-  jabStartSlack: 0.2, // m beyond ARCHER.jabRange a cornered archer still starts its jab (main's start test: jabRange + 0.2)
-  jabStartDy: 1.2, // m: …and within this height of its feet
   jabRadius: 1.9,
   jabArcDeg: 70,
   jabHalfHeight: 1.0,
@@ -538,16 +540,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private sightAborts = 0;
   /** A posted lookout that lost the player twice: it holds its post and watches the last-known point until then. */
   private watchLastUntil = -Infinity;
-  /** (the legal-shot rule (2)) seconds in the current retreat without arriving or drawing */
-  private retreatT = 0;
-  /** THE BACKSTOP: reverted to main's behaviour (until the threat ends); s idle with its draws refused; main's retreat point
-   *  where the rule first diverged from it; its feet on the last combat step */
-  private mainMode = false;
-  private idleRefusedT = 0;
-  private mainRoute: Vec3 | null = null;
-  private lastCombatPos: Vec3 | null = null;
-  /** (a meter, tests / bench) holds with a legal shot but a squad-mate in the lane: the longest (s) */
-  readonly laneHeld = { since: 0, at: -Infinity, max: 0 };
+  /** LEGAL SHOT: this retreat has started its one draw (i) */
+  private fleeDrew = false;
+  /** (a meter) draws the legal-shot rule added, by decision point */
+  readonly legalDraws = { beforeRetreat: 0, cornered: 0, dwell: 0 };
   /** s of knockdown immunity left (KNOCKDOWN.immunity after getting up: another leg cut only flinches). */
   private downImmune = 0;
   private hitOnce = new HitOnce();
@@ -1369,13 +1365,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     const alertish = this.aware === 'alert' || this.aware === 'searching';
     const mul = this.sitting ? ARCHER_AI.sitSenseMul : 1;
-    const vision = {
-      range: (alertish ? ARCHER.visionRangeAlert : NINJA.visionRange) * mul,
-      halfAngleDeg: this.sitting ? ARCHER_AI.sitHalfAngleDeg : NINJA.visionHalfAngleDeg,
-      upDeg: NINJA.visionUpDeg,
-      downDeg: ARCHER.visionDownDeg,
-      eyeHeight: this.sitting ? ARCHER_AI.sitEyeHeight : NINJA.eyeHeight,
-    };
+    void alertish;
+    void mul;
+    const vision = this.visionFor();
     let s: Sighting = canSee(ctx, this, p, vision);
     // lookout: a player ON a route this post covers is seen from further (the archer watches that route)
     this.onRoute = !alertish && !this.sitting && this.watch.some((w) => Math.hypot(p.pos.x - w.x, p.pos.z - w.z) <= this.lookout.watchRadius);
@@ -1749,10 +1741,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return best;
   }
 
-  /** RETREAT search: the reachable point (≤ fleeReach, in a bearing away from P) that gains the most distance — and, when
-   *  `keepLine` (it has a line of fire at him now), only a point that KEEPS a line of fire to his chest (the lead: AN ARCHER
-   *  WITH A LEGAL SHOT SHOOTS — it never flees into blindness; with no such point it does not retreat, it draws). */
-  private planRetreat(ctx: SimContext, P: Vec3, keepLine = false): { to: Vec3 | null; reach: number } {
+  /** RETREAT search: the reachable point (≤ fleeReach, in a bearing away from P) that gains the most distance. */
+  private planRetreat(ctx: SimContext, P: Vec3): { to: Vec3 | null; reach: number } {
     this.searches++;
     const away = yawOf({ x: this.pos.x - P.x, y: 0, z: this.pos.z - P.z });
     const d0 = distXZ(this.pos, P);
@@ -1767,7 +1757,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const z = this.pos.z + dir.z * len;
       const to = { x, y: this.standY(ctx.physics, x, z, this.pos.y + 0.5), z };
       const gain = distXZ(to, P) - d0;
-      const ok = len >= ARCHER_AI.cornerMin && gain >= 0.5 && (!keepLine || ctx.physics.lineOfSight(this.bowAt(to, yawToward(to, P)), this.chestAt(P)));
+      const ok = len >= ARCHER_AI.cornerMin && gain >= 0.5;
       this.candidates.push({ pos: to, ok });
       if (!ok) continue;
       if (Math.abs(b) <= 90) reach = Math.max(reach, len);
@@ -1799,110 +1789,42 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const speed = ARCHER.chaseSpeed * this.variance.speed;
     this.nextPlan -= dt;
 
-    // THE BACKSTOP — the rule's one invariant against main: THE WORST THE LEGAL-SHOT RULE CAN DO, AGAINST MAIN, IS ONE SECOND
-    // OF STANDING. The rule may only (i) add a draw where a legal shot exists and (ii) choose a different place to stand
-    // while it is actually shooting from it. Stood still with no draw of its own under way and its cooldown done for
-    // ARCHER_AI.backstopAfter (1 s), FOR ANY REASON (a gate refused the draw, the line of fire is gone), while main's decision
-    // is to MOVE on a usable route (main's retreat from here — or, where the rule took it somewhere main would not have,
-    // main's point from where it first diverged): it takes main's route and keeps main's behaviour (main's retreat, main's
-    // cornered stand) until the threat ends — he is lost or dead, it is out of his reach — or it draws again.
-    const still = this.lastCombatPos !== null && distXZ(this.pos, this.lastCombatPos) < 0.1 * dt;
-    this.lastCombatPos = { ...this.pos };
-    if (this.shot !== 'none') this.mainMode = false; // (it has drawn again)
-    if (still && this.shot === 'none' && this.cooldown <= 0) this.idleRefusedT += dt;
-    else this.idleRefusedT = 0;
-
     // RETREAT / CORNERED
     if (mayFlee && (threat || (this.fleeing && d < ARCHER.retreatWithin + ARCHER_AI.fleeHysteresis))) {
-      const usable = (q: { to: Vec3 | null; reach: number }) => !!q.to && q.reach >= ARCHER_AI.cornerMin;
-      if (!this.mainMode && this.idleRefusedT >= ARCHER_AI.backstopAfter - 1e-9 && (this.mainRoute || usable(this.planRetreat(ctx, P, false)))) {
-        this.mainMode = true; // (main would move: the backstop)
-        this.nextPlan = 0;
-      }
       if (!this.fleeing || this.nextPlan <= 0 || (this.retreatTo && distXZ(this.pos, this.retreatTo) < ARCHER_AI.arrive)) {
-        // (1) the retreat goes only to a point with a LINE OF FIRE to him (his chest, as arrows aim) — one it keeps, or one
-        // it gains; with none, an archer that has a line now does not retreat (cornered: it draws), and one that has none
-        // retreats as on main (it has no shot to keep). A plan is USABLE only with a point AND reach ≥ cornerMin (main's own
-        // test). MAIN's own plan is computed every time: where the rule first sends it elsewhere, main's point is kept
-        // (mainRoute) — the BACKSTOP's way back.
-        const mainPlan = this.planRetreat(ctx, P, false);
-        let plan: { to: Vec3 | null; reach: number };
-        if (this.mainMode) {
-          // THE BACKSTOP (above): back onto MAIN's ROUTE — first main's point from where the rule first diverged from it
-          // (where main itself went), then main's retreat from there on
-          plan = mainPlan;
-          if (this.mainRoute) {
-            plan = { to: this.mainRoute, reach: ARCHER_AI.cornerMin };
-            this.mainRoute = null;
-          }
-        } else {
-          plan = this.planRetreat(ctx, P, true);
-          if (!usable(plan)) plan = this.hasLineOfFire(ctx, P) ? { to: null, reach: 0 } : mainPlan;
-          // (main's point where the rule FIRST chooses differently — by place, not by object)
-          const differs = !plan.to || distXZ(plan.to, mainPlan.to!) > 0.05;
-          if (usable(mainPlan) && differs && !this.mainRoute) this.mainRoute = mainPlan.to;
-        }
-        this.retreatTo = usable(plan) ? plan.to : null;
+        const plan = this.planRetreat(ctx, P);
+        this.retreatTo = plan.to;
         this.nextPlan = ARCHER_AI.replan;
+        if (!plan.to || plan.reach < ARCHER_AI.cornerMin) this.retreatTo = null;
       }
       this.fleeing = true;
       if (!this.retreatTo) {
         this.role = 'cornered';
         this.wantYaw = yawToward(this.pos, P);
-        // a target inside its jab's reach (its own jab-start test, as on main) is jabbed — never drawn on
-        if (this.inJabStart(d, dy)) {
-          if (this.seen) this.tryJab(ctx);
-          return;
-        }
-        // (A body hanging directly under an archer shows only its head: no line of fire by design; nothing in this file
-        // reaches it.)
-        // MAIN's HOLDS, kept (the lead's differential fuzz, legalshot (6): main idles > 2 s in 7 of 400 fixtures and the
-        // rule matches it there; none is a legal shot refused): (a) TRULY CORNERED (no retreat of ≥ cornerMin in any away
-        // bearing) with him inside a no-draw zone within its retreat distance — no legal shot and nowhere to go (seed 35:
-        // 19.6 s; on today's layout and the journey no authored archer has a no-draw zone within 6 m at its level, so a
-        // player cannot make one); (b) HOLDING, not seeing him, NO LINE OF FIRE, its band search finding no better point
-        // than where it stands, while he walks past behind cover (seeds 81, 145, 157, 250, 252, 273: 2.2–2.8 s each).
-        // CORNERED, THE TARGET BEYOND ITS JAB (the lead's ruling): an archer that cannot retreat and has a legal shot DRAWS
-        // — every draw rule unchanged (sight and the down-cone, line of fire, squad-mates in the lane, the fort's hold, the
-        // zones, the squad's books, the budget): the same path an archer that is not cornered takes. No shot: it stands.
-        if (this.mainMode) return; // (the backstop: main's cornered archer stands)
-        this.tryShoot(ctx, P);
-        if (this.shot !== 'none') this.role = 'cornered';
+        if (this.seen && d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) this.tryJab(ctx);
+        // LEGAL SHOT (ii): cornered — standing anyway — with him beyond its jab's own reach: a legal shot is taken
+        else if (LEGAL_SHOT.on && this.tryShoot(ctx, P)) this.legalDraws.cornered++; // (main's `seen`: he is in sight)
         return;
       }
-      // (2) a retreat that keeps not arriving: after ARCHER_AI.retreatDrawAfter s without arriving or drawing, a legal shot
-      // is taken (the lead: no more than 1.5 s in retreat without either)
-      this.retreatT += dt;
-      // (never at a target inside its jab's reach: that one is jabbed once it is cornered, never drawn on). It stops and
-      // turns to him to take the shot (a retreating archer faces its way, not him: it sees him again once it turns).
-      // The turn is BOUNDED (ARCHER_AI.retreatTurnFor): a shot still refused then (a no-draw zone, the budget, its cone)
-      // and it resumes its retreat — the clause comes back only after another retreatDrawAfter of retreating.
-      if (!this.mainMode && this.retreatT >= ARCHER_AI.retreatDrawAfter - 1e-9 && !this.inJabStart(d, dy) && this.hasLineOfFire(ctx, P)) {
-        if (this.tryShoot(ctx, P)) {
-          this.retreatT = 0;
-          return;
-        }
-        if (this.retreatT < ARCHER_AI.retreatDrawAfter + ARCHER_AI.retreatTurnFor - 1e-9) {
-          this.role = 'retreat';
-          this.wantYaw = yawToward(this.pos, P);
-          return;
-        }
-        this.retreatT = 0;
+      // LEGAL SHOT (i): at ANY step of a retreat on which main's current retreat point has NO line of fire to him (it would
+      // lose him) — with a legal shot now it stops, turns and draws (one STARTED draw per retreat: a refused attempt neither
+      // counts nor pauses the retreat); main's retreat resumes from where it stands. A point that keeps a line is main's.
+      if (LEGAL_SHOT.on && !this.fleeDrew && !this.lineFrom(ctx, this.retreatTo, P) && this.tryShoot(ctx, P, true)) {
+        this.fleeDrew = true;
+        this.legalDraws.beforeRetreat++;
+        return;
       }
       this.role = 'retreat';
       const r = this.moveTo(ctx, this.retreatTo, speed, ARCHER_AI.arrive);
-      if (r === 'arrived') this.retreatT = 0;
       if (r !== 'moving') this.nextPlan = Math.min(this.nextPlan, 0.1);
       return;
     }
-    this.retreatT = 0;
-    this.mainMode = false; // (the threat ended: the backstop ends with it)
-    this.mainRoute = null;
     if (this.fleeing) {
       this.fleeing = false;
       this.retreatTo = null;
       this.nextPlan = 0;
     }
+    this.fleeDrew = false;
 
     // FLICKERING CONCEALMENT: two draws in a row lost to sight → stop redrawing from here. A posted lookout holds its
     // post and watches the last-known point (watchDwell); any other archer goes searching — it moves in on the
@@ -1931,8 +1853,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       return;
     }
     if (ctx.time < this.watchLastUntil) {
-      // (3) the dwell is for a target it has LOST: one it sees again, with a legal shot, is drawn on
-      if (this.seen && this.tryShoot(ctx, P)) return;
+      // LEGAL SHOT (iii): a lookout that sees him again during its watch dwell — standing anyway — with a legal shot draws
+      // (the dwell is for a target it has LOST)
+      if (LEGAL_SHOT.on && this.seen && this.tryShoot(ctx, P)) {
+        this.legalDraws.dwell++;
+        return;
+      }
       this.role = 'perch';
       this.wantYaw = yawToward(this.pos, P);
       return;
@@ -1974,21 +1900,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.wantYaw = yawToward(this.pos, P);
   }
 
-  /** ITS JAB's START TEST (main's, unchanged): a target within ARCHER.jabRange + ARCHER_AI.jabStartSlack (horizontal) and
-   *  ARCHER_AI.jabStartDy (vertical) of it is jabbed when it is cornered; beyond that, a cornered archer draws. */
-  private inJabStart(d: number, dy: number): boolean {
-    return d <= ARCHER.jabRange + ARCHER_AI.jabStartSlack && Math.abs(dy) < ARCHER_AI.jabStartDy;
-  }
-
-  /** A line of fire at P (where it perceives him) from where it stands now: the ray from its bow to his chest is clear. */
-  private hasLineOfFire(ctx: SimContext, P: Vec3): boolean {
-    return ctx.physics.lineOfSight(this.bowAt(this.pos, yawToward(this.pos, P)), this.chestAt(P));
-  }
-
-  /** THE DRAW at perceived target P, when it can (sight, cooldown, range, the fort's hold, line of fire, no squad-mate in
-   *  the lane, then the fort's volley bid or tryDraw's own checks): true when it drew (or bid in its fort's volley). The
-   *  one path every draw takes — the cornered archer's included. */
-  private tryShoot(ctx: SimContext, P: Vec3): boolean {
+  /** THE DRAW at perceived target P, when it can (sight, cooldown, range, the fort's hold and duel, line of fire, no squad-mate
+   *  in the lane, then the fort's volley bid or tryDraw's own gates: zones, books, the budget): true when it drew (or bid in
+   *  its fort's volley). main's shot check, unchanged — the one path every draw takes, the legal-shot rule's included. */
+  private tryShoot(ctx: SimContext, P: Vec3, legal = false): boolean {
     const Pc = this.chestAt(P);
     const facing = yawToward(this.pos, P);
     const bow = this.bowAt(this.pos, facing);
@@ -1998,19 +1913,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // PRESSURE: a target reeling from a hit is not drawn on, but it is not a lapse of the waiters' eligibility (it is his
     // state, not theirs): an archer otherwise ready keeps its waiting age through it
     if (reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
-    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
+    // (LEGAL SHOT (i) only: `seen` — the vision cone's facing and half-angle — is replaced by knowsHim: it stops, turns to aim
+    // as part of the draw; every other gate here and in tryDraw unchanged. (ii) and (iii) use main's `seen`.)
+    if ((legal ? this.knowsHim(ctx) : this.seen) && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
       // PRESSURE: ready to shoot, its lane clear of allies — it keeps its place in the queue for a turn (an archer whose lane
       // an ally blocks, or whom the zones refuse, holds no place: it could never use one; the squad's shot book refusing
       // it a moment does not cost it its place)
       // (a fort post whose fort's volley is live — its boss in his fight — takes its turn by the fort's own order instead)
-      const laneBlocked = pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear);
-      // (a meter: the longest it has held, a legal shot but for a squad-mate in the lane — the squad rule)
-      if (laneBlocked) {
-        if (this.laneHeld.at < ctx.time - ctx.dt - 1e-6) this.laneHeld.since = ctx.time;
-        this.laneHeld.at = ctx.time;
-        this.laneHeld.max = Math.max(this.laneHeld.max, ctx.time - this.laneHeld.since);
-      }
-      if (!laneBlocked) {
+      if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
         if (ctx.player && this.shot === 'none' && this.zoneAllows(ctx, false)) {
           // ELIGIBLE this step: its waiting age runs from the step it became eligible (a lapse — a blocked lane, a lost
           // sighting — resets it); the squad's shot book refusing it below does not touch it
@@ -2036,6 +1946,34 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
     }
     return false;
+  }
+
+  /** LEGAL SHOT — the one relaxed precondition, for decision point (i) ONLY (a retreat to a point with no line of fire):
+   *  instead of `seen` (which needs it FACING him — it has turned to run), it is alert to him, last saw him no more than
+   *  ARCHER_AI.knowsHimFor ago (`sinceSeen`), and would see him if it turned to him — main's own canSee (range, the down-cone,
+   *  the ray to head / chest / shins) with its yaw toward him. It can never draw at a player it has not perceived. */
+  private knowsHim(ctx: SimContext): boolean {
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (!p || this.aware !== 'alert' || this.sinceSeen > ARCHER_AI.knowsHimFor + 1e-9) return false;
+    return canSee(ctx, { pos: this.pos, yaw: yawToward(this.pos, p.pos) }, p, this.visionFor()).seen;
+  }
+
+  /** Its vision as perceive() reads it (main's numbers). */
+  private visionFor() {
+    const alertish = this.aware === 'alert' || this.aware === 'searching';
+    const mul = this.sitting ? ARCHER_AI.sitSenseMul : 1;
+    return {
+      range: (alertish ? ARCHER.visionRangeAlert : NINJA.visionRange) * mul,
+      halfAngleDeg: this.sitting ? ARCHER_AI.sitHalfAngleDeg : NINJA.visionHalfAngleDeg,
+      upDeg: NINJA.visionUpDeg,
+      downDeg: ARCHER.visionDownDeg,
+      eyeHeight: this.sitting ? ARCHER_AI.sitEyeHeight : NINJA.eyeHeight,
+    };
+  }
+
+  /** A line of fire to his chest (perceived at P) from a bow standing at `feet`. */
+  private lineFrom(ctx: SimContext, feet: Vec3, P: Vec3): boolean {
+    return ctx.physics.lineOfSight(this.bowAt(feet, yawToward(feet, P)), this.chestAt(P));
   }
 
   /**

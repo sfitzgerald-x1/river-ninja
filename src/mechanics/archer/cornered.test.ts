@@ -8,9 +8,8 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { ARCHER } from '../shared/tuning';
-import { ARCHER_AI } from './archer';
-/** its jab's start reach (main's test: jabRange + jabStartSlack): the rows sit 0.1 m inside and outside it */
-const JAB = ARCHER.jabRange + ARCHER_AI.jabStartSlack;
+/** its jab's start reach (main's own test: jabRange + 0.2 m, within 1.2 m of height): the rows sit 0.1 m inside and outside it */
+const JAB = ARCHER.jabRange + 0.2;
 import { arena, archerSpawn, at, flatLevel, solid } from './testkit';
 
 const H = 3; // the tower's and the platform's top
@@ -54,7 +53,7 @@ describe('a cornered archer: jab inside its reach, a full tell then a shot beyon
     w.run(4, w.input(), () => {
       if (r.cornered < 0 && f.a.role === 'cornered') r.cornered = w.sim.time;
       const drawing = f.a.shot === 'draw';
-      const inside = Math.hypot(w.player.pos.x, w.player.pos.z) <= JAB && Math.abs(w.player.pos.y - H) < ARCHER_AI.jabStartDy;
+      const inside = Math.hypot(w.player.pos.x, w.player.pos.z) <= JAB && Math.abs(w.player.pos.y - H) < 1.2;
       if (drawing && !wasDrawing && inside) drawsInside++;
       wasDrawing = drawing;
     });
