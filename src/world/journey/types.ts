@@ -33,7 +33,11 @@ export const GAP_DEFAULT: GapSpec = { length: 13.5, face: true };
 export type SolidSpec = Omit<Solid, 'id' | 'leg'> & { key?: string };
 export interface SquadSpec {
   key: string;
-  members: Omit<EnemySpawn, 'id' | 'groupId' | 'leg'>[];
+  /** `id`: optional, an explicit spawn id (a named move that keeps its id); otherwise the next in order */
+  members: (Omit<EnemySpawn, 'id' | 'groupId' | 'leg'> & { id?: number })[];
+  /** A rule this squad is EXCUSED from, by name, with the ruling's reason (never a global switch): `ford` — its trigger's
+   *  edge may come within `ambushWater` of water. */
+  waive?: { ford?: string };
 }
 
 /** A building the validator checks for completeness (body, courses, porch or marker share one group). */
@@ -49,6 +53,11 @@ export interface LegStructures {
   zones: Omit<Zone, 'id' | 'leg'>[];
   decor: Omit<Decor, 'id' | 'leg'>[];
   squads: SquadSpec[];
+  /** squads OMITTED on this seed (a placement with no place under the rules) — RESERVED, not spawned: `apply.ts` skips their
+   *  group number and their members' id slots at `at` (their position in `squads`' order, before the squad now there), so
+   *  every surviving enemy keeps the id and group it has when nothing is omitted (Sol's review of #428: a save's kill ids and
+   *  its heart-pip credit stay on the right enemies) */
+  omittedSquads?: { at: number; size: number; key: string }[];
   checkpoints: Omit<Checkpoint, 'id' | 'leg'>[];
   paths: Omit<LevelPath, 'leg'>[];
   sections: NonNullable<Level['sections']>;
@@ -58,8 +67,18 @@ export interface LegStructures {
   /** `rocks`: the terrain's round scenery boulders (`rock` cylinders) whose centre lies in the box go too — fight grounds */
   clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean; rocks?: boolean; /** also the terrain's 'outcrop' pieces (never a runnable face or rock work) */ outcrops?: boolean }[];
   checks: JourneyChecks;
+  /** Structures applied AFTER everything `buildJourney` adds — its own late solids and its last zone, the spawn catch —
+   *  so their ids come above every solid, zone, decor and spawn already built and nothing on main renumbers (the lead,
+   *  for the Ronin's cemetery: a leg's own structures are applied with the leg, before the assembly's 23 late solids).
+   *  `ninja` / `group`: the enemy id and squad group bases (the enemy base is raised to above every spawn if lower).
+   *  (A late structure's checkpoints are not sorted into route order: they come after the route-order renumbering.) */
+  late?: { structures: LegStructures; ninja: number; group: number }[];
   /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
   applied?: { solids: [number, number]; groups: Record<string, number> };
+  /** Structures of ANOTHER leg applied right after this one, each with an EXPLICIT ninja id and group base (so no id or group
+   *  number of anything already built moves): leg 1's two ambushers before the Bandit King (ninjas 2300 / 2301, group 300),
+   *  carried by leg 4 because only `buildJourney` applies it (today's layout cannot change). */
+  also?: { structures: LegStructures; ninja: number; group: number }[];
 }
 
 /** The validator's inputs: what each rule of `journeyProblems` checks, as the builder declared it. */
@@ -89,6 +108,19 @@ export interface JourneyChecks {
   /** the fallen bridge's first spans at a slot gorge's lips (slab + its abutment; the lead's ruling: decks flat to the lip) */
   /** leg 4's assassin forest: canes placed and ambushes built (for the tests and the report) */
   forest?: { canes: number; ambushes: number };
+  /** the forest loop's palisade across the old stretch: its box, the highest standable ground within 10 m, its top */
+  palisade?: { box: Box3; groundMax: number; top: number };
+  /** the Shogun's fortress shell's late structure: which landing of step 2 it carries (2a, 2b, 2c) */
+  fortressShell?: { step: string };
+  /** F3's hides re-placed on the forest loop (a named move, ids kept): old → new posts */
+  /** a forest ambush OMITTED on this seed (its placement found no place under the rules, either pass): which, and why — the
+   *  builder never throws for a placement; the journey's enemy count is per seed (the lead's rule) */
+  forestOmitted?: { key: string; why: string }[];
+  /** which pass of the two-pass search placed each forest-loop ambush (1: the rules as built; 2: the widened fight-square test) */
+  forestPlaced?: { key: string; pass: number }[];
+  f3Moved?: { from: { x: number; z: number }[]; to: { x: number; z: number; yaw: number }[] };
+  /** F3's fight square moved south to clear the forest loop's palisade (a named move, 12 × 12 m kept) */
+  f3FightMoved?: { from: { x: number; z: number }; to: { x: number; z: number } };
   /** a frozen lake: walkable ice (ground), its outline (x, z), the island, the garden's and the ice's heights, the island's
    *  rise over the ice (min, max), and boxes it keeps `d` m from */
   lake?: { outline: [number, number][]; island: { x: number; z: number; r: number; top?: number; gentle?: number }; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };

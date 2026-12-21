@@ -6,14 +6,15 @@
 // its gate shut under a gatehouse — so the road ends visibly at a closed door; nothing spawns beyond it. The level is
 // marked a PREVIEW (name and `preview: true`) so the shell can label the run and keep it out of best times.
 import type { Level } from '../../core/contract';
-import { box3 } from '../../core/math';
+import { box3, type Box3 } from '../../core/math';
 import { applyLeg, idsAbove } from '../journey/apply';
+import { fortressStructure, splitInnerGate2 } from './fortressKit';
 import { journeyLeg2 } from '../journey/leg2';
 import { journeyLeg3 } from '../journey/leg3';
 import { journeyLeg4 } from '../journey/leg4';
 import type { JourneyCtx, LegStructures } from '../journey/types';
-import { journeyOf, sealBoxes } from '../relief';
-import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD } from '../relief.draft';
+import { FOREST_LOOP_ON, journeyOf, sealBoxes } from '../relief';
+import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD, LEG4_ROAD_LOOPED } from '../relief.draft';
 import { ascentMainLine, buildAscent } from './build';
 import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
@@ -36,6 +37,10 @@ export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2', 'A3', 'A4'];
  * arena not built that the road reaches stands CLOSED (the Empress's court, while she is not built); nothing spawns past
  * the first arena not built.
  */
+/** Her CENTRED gate's x on the journey (the Empress front): `A2-floor` — her court's floor path, drawn from LEG2_ROAD —
+ *  starts at it (a late override: the layout's own point, which the early passes read, is kept). */
+const A2_GATE_X = (lv: Level): number | undefined => { const g = lv.forts.find((f) => f.id === 2)?.gate; return g ? (g.min.x + g.max.x) / 2 : undefined; };
+
 export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): Level {
   const arenas = [...new Set(['A1', ...(o.arenas ?? JOURNEY_ARENAS)])];
   const layout = ascentJourneyDraft();
@@ -80,8 +85,11 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
       applyLeg(lv, leg4, idsAbove(lv, 260, 2200));
       lv.paths = [
         ...(lv.paths ?? []),
-        ...LEG2_ROAD.filter((p) => !p.stairs || p.id !== 'spur').map((p) => ({ id: p.id, leg: 2 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
-        ...LEG3_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 3 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
+        ...LEG2_ROAD.filter((p) => (!p.stairs || p.id !== 'spur') && !lv.paths?.some((q) => q.id === p.id && q.surface === 'earth')).map((p) => ({ id: p.id, leg: 2 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z], k) => ({ x: p.id === 'A2-floor' && k === 0 ? A2_GATE_X(lv) ?? x : x, y, z })) })),
+        // (a route path a leg already draws ITSELF AS EARTH is not drawn twice — the journey coder's gate-path pick: leg 3
+        // draws its own 'thousand-gates' earth bed, centred on the back gate; the layout's route and its grade are unchanged.
+        // Same id AND surface: leg 3's 'stream-bridge' is the bridge's boards, and the route's earth approaches stay)
+        ...LEG3_ROAD.filter((p) => !p.stairs && !lv.paths?.some((q) => q.id === p.id && q.surface === 'earth')).map((p) => ({ id: p.id, leg: 3 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
         ...LEG4_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 4 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
       ];
       // NOTHING SPAWNS BEYOND the closed court (the lead's condition ii): leg 3's squads wait for the Empress's arena
@@ -90,6 +98,16 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
       // (a BUILT arena's own fight — its boss, guards and posts inside its fort's box — always spawns)
       const inBuilt = (e: { pos: { x: number; z: number } }) => lv.forts.some((f) => arenas.includes(`A${f.id}`) && e.pos.x >= f.bounds.min.x - 1 && e.pos.x <= f.bounds.max.x + 1 && e.pos.z >= f.bounds.min.z - 1 && e.pos.z <= f.bounds.max.z + 1);
       lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.pos.z < beyond || inBuilt(e));
+      // THE FOREST LOOP (the user's choice; the captain's approval; the terrain coder's late-graded loop): leg 4's main road
+      // is DRAWN and walked on the looped line (`LEG4_ROAD_LOOPED`: `snow-road-3` replaced by the loop) — the layout keeps
+      // LEG4_ROAD for every early pass, so nothing else moves; only those paths' points
+      // (only with the loop on: its grading, its structure and this swap are ONE feature — FOREST_LOOP_ON; off, the road stays
+      // main's `snow-road-3`: Sol's review of #416)
+      if (FOREST_LOOP_ON.on)
+        for (const q of LEG4_ROAD_LOOPED) {
+          const p = lv.paths.find((r) => r.id === q.id && r.leg === 4 && r.surface === 'earth');
+          if (p) p.points = q.points.map(([x, y, z]) => ({ x, y, z }));
+        }
       parts = { ctx, legs: [leg2, leg3, leg4] };
     },
   });
@@ -132,5 +150,24 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // solid ends at z ≥ −435.5 (the gatehouse roof's back edge; the palisade −434.3, the grate −434.2), 1 m in front of it,
   // and stands to 21.5 … 22.1, above its top. Appended last: no zone id on main moves.
   level.zones.push({ id: Math.max(0, ...level.zones.map((z) => z.id)) + 1, kind: 'killVolume', box: box3(46, -3, -460, 86, 20, -436.5), tag: 'behind the spawn gate' });
+  // INNER GATE 2 (the Shogun's fortress, Variant B: the world coder's piece): once the fortress structure rides leg 4's `late`,
+  // his court's west wall gets its 3 m gap in place (its id kept; its south piece joins the fortress's solids)
+  if (P) splitInnerGate2(level, fortressStructure(P.legs.find((s) => s.leg === 4)));
+  // THE GORGE's RUN-ROCKS, their OUTER sides widened 1.5 m (the lead's crease ruling; the journey coder's say-so): the outer
+  // faces stood proud of the 75–80° gorge walls they are built into — a V along their whole length that held a dropped body
+  // in the air and a player mashing jump (main too). 1.5 m out the ground is the flat cliff top (63–65, at or over the rocks'
+  // 63); at the south ends, where they stand in the gorge, flat floor (46 / 51 … 54) a body walks off. Done HERE, after the
+  // legs are applied (leg 3 builds them on the terrain's `slotFaces()` boxes exactly, so they still replace its stand-ins),
+  // IN PLACE — the same solids, their ids kept, nothing appended; the runnable inner faces, the tops and the ends unchanged.
+  {
+    const g = (P?.legs.find((s) => s.leg === 3)?.checks as { gorge?: { west: Box3; east: Box3 } } | undefined)?.gorge;
+    if (g) { g.west.min.x -= GORGE_OUTER; g.east.max.x += GORGE_OUTER; }
+  }
+  // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
+  // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
+  if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
   return level;
 }
+
+/** how far each gorge run-rock's outer side is widened (m): to the flat cliff top (the crease fix above) */
+export const GORGE_OUTER = 1.5;

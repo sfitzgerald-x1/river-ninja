@@ -374,3 +374,322 @@ describe('strokes: pierce / launch helpers and the numbers the design leans on',
     expect(8 + 8 + STROKES.launcher.poise).toBeGreaterThanOrEqual(HEAVY.poise);
   });
 });
+
+describe('fire field: the optional per-patch grace and low fire (hurtHeight) — absent, every patch behaves as before', () => {
+  const patchAt = (w: ReturnType<typeof world>, p: StubPlayer, extra: { grace?: number; hurtHeight?: number }) =>
+    w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: { ...p.pos }, radius: 1.5, duration: 5, hitKind: 'enemyFire', ...extra });
+  const firstTick = (extra: { grace?: number; hurtHeight?: number }, lift = 0): number => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 5) });
+    w.sim.add(p);
+    w.run(0.1);
+    const ground = p.pos.y;
+    patchAt(w, p, extra);
+    const t0 = w.sim.time;
+    let at = -1;
+    w.sim.events.on('hit', (e) => {
+      if (at < 0 && e.targetId === p.id) at = w.sim.time - t0;
+    });
+    for (let i = 0; i < 120 && at < 0; i++) {
+      if (lift) Object.assign(p.pos, { y: ground + lift });
+      w.sim.step(emptyInput(), FIXED_DT);
+      if (lift) Object.assign(p.pos, { y: ground + lift });
+      w.fire.update(w.ctx());
+    }
+    return at;
+  };
+  it('grace absent: the first tick after FIRE.graceFirst; grace 0.5: after 0.5 s; the fireZone event and the view carry dangerStart only when set', () => {
+    const a = firstTick({});
+    const b = firstTick({ grace: 0.5 });
+    expect(a).toBeGreaterThanOrEqual(FIRE.graceFirst - 1e-6);
+    expect(a).toBeLessThan(FIRE.graceFirst + 0.04);
+    expect(b).toBeGreaterThanOrEqual(0.5 - 1e-6);
+    expect(b).toBeLessThan(0.54);
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 5) });
+    w.sim.add(p);
+    const evs: GameEvents['fireZone'][] = [];
+    w.sim.events.on('fireZone', (e) => evs.push(e));
+    patchAt(w, p, {});
+    patchAt(w, p, { grace: 0.5, hurtHeight: 0.6 });
+    expect('dangerStart' in evs[0] || 'hurtHeight' in evs[0]).toBe(false);
+    expect(evs[1].dangerStart).toBe(0.5);
+    expect(evs[1].hurtHeight).toBe(0.6);
+    const v = w.fire.views();
+    expect('dangerStart' in v[0] || 'hurtHeight' in v[0]).toBe(false);
+    expect(v[1].hurtHeight).toBe(0.6);
+  });
+  it('a fresh `grace` patch never burns inside its own warning, even a body that was already burning in an older patch (Sol, #394)', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 5) });
+    w.sim.add(p);
+    w.run(0.1);
+    const old = patchAt(w, p, {})!;
+    w.run(1.0); // he is burning: his own timer is running and a tick is due again soon
+    expect(p.hp()).toBeLessThan(PLAYER.maxHp);
+    w.fire.quench(w.ctx(), old);
+    patchAt(w, p, { grace: 0.5 });
+    const t0 = w.sim.time;
+    const hp0 = p.hp();
+    let at = -1;
+    w.sim.events.on('hit', (e) => {
+      if (at < 0 && e.targetId === p.id) at = w.sim.time - t0;
+    });
+    w.run(0.45);
+    expect(p.hp()).toBe(hp0); // nothing inside the fresh patch's 0.5 s warning
+    w.run(2.0);
+    expect(at).toBeGreaterThanOrEqual(0.5 - 1e-6); // and it does burn once lit
+    expect(p.hp()).toBeLessThan(hp0);
+  });
+  it('low fire on the GROUND is measured from the terrain: a body standing on a 1 m platform over it does not burn; beside the platform, on the ground, it does (Sol, #394)', () => {
+    const lvl = makeTestLevel();
+    const probe = world(lvl);
+    const g = probe.sim.physics.terrainHeight(-15, 5);
+    lvl.solids.push({ box: { min: AT(-15.6, 4.4, g - 0.2), max: AT(-14.4, 5.6, g + 1) }, material: 'stone', tag: 'test platform' } as (typeof lvl.solids)[number]);
+    const burnsIn3s = (spawn: Vec3, expectY: number): boolean => {
+      const w = world(lvl);
+      const p = new StubPlayer({ spawn });
+      w.sim.add(p);
+      w.run(0.3);
+      expect(p.pos.y).toBeCloseTo(expectY, 1);
+      w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: AT(-15, 5, g), radius: 2.5, duration: 6, hitKind: 'enemyFire', hurtHeight: 0.6 });
+      const hp0 = p.hp();
+      w.run(3);
+      return p.hp() < hp0;
+    };
+    expect(burnsIn3s(AT(-15, 5, g + 1.02), g + 1)).toBe(false); // on the platform, 1 m over the fire
+    expect(burnsIn3s(AT(-13.4, 5, g), g)).toBe(true); // on the ground in the same patch
+  });
+  it('low fire is TERRAIN ONLY: a `hurtHeight` patch ignited 3 m up (as on a top) burns nobody at that height, and nobody on the ground under it', () => {
+    const burnsAt = (lift: number): boolean => {
+      const w = world();
+      const p = new StubPlayer({ spawn: AT(-15, 5) });
+      w.sim.add(p);
+      w.run(0.1);
+      const ground = p.pos.y;
+      w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: { ...p.pos, y: ground + 3 }, radius: 1.5, duration: 5, hitKind: 'enemyFire', hurtHeight: 0.6 });
+      const hp0 = p.hp();
+      for (let i = 0; i < 120; i++) {
+        Object.assign(p.pos, { y: ground + lift });
+        w.sim.step(emptyInput(), FIXED_DT);
+        Object.assign(p.pos, { y: ground + lift });
+        w.fire.update(w.ctx());
+      }
+      return p.hp() < hp0;
+    };
+    expect([burnsAt(3), burnsAt(0)]).toEqual([false, false]);
+  });
+  it('the warning is SIM TIME from ignition: ignite() before update() in the same step does not light a frame early (Sol, #394 round 2)', () => {
+    for (const grace of [0.5, 0.2]) {
+      const w = world();
+      const p = new StubPlayer({ spawn: AT(-15, 5) });
+      w.sim.add(p);
+      w.run(0.1);
+      let at = -1;
+      let t0 = 0;
+      w.sim.events.on('hit', (e) => {
+        if (at < 0 && e.targetId === p.id) at = w.sim.time - t0;
+      });
+      for (let i = 0; i < 120 && at < 0; i++) {
+        w.sim.step(emptyInput(), FIXED_DT);
+        if (i === 0) {
+          t0 = w.sim.time;
+          patchAt(w, p, { grace }); // ignited in this step, BEFORE this step's update
+        }
+        w.fire.update(w.ctx());
+      }
+      // a body in it from its ignition: the first tick AS IT LIGHTS: never before `grace`, and no later than one step after
+      expect(at).toBeGreaterThanOrEqual(grace - 1e-6);
+      expect(at).toBeLessThan(grace + FIXED_DT + 1e-6);
+    }
+  });
+  it('a body that walks into a patch still WARNING is not ticked before it lights, nor sooner than FIRE.graceFirst after he entered', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 5) });
+    w.sim.add(p);
+    w.run(0.1);
+    const home = { ...p.pos };
+    Object.assign(p.pos, { x: home.x + 6 }); // away
+    w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: home, radius: 1.5, duration: 5, hitKind: 'enemyFire', grace: 0.5 });
+    const t0 = w.sim.time;
+    let at = -1;
+    w.sim.events.on('hit', (e) => {
+      if (at < 0 && e.targetId === p.id) at = w.sim.time - t0;
+    });
+    let entered = -1;
+    for (let i = 0; i < 180 && at < 0; i++) {
+      const away = w.sim.time - t0 < 0.4 - 1e-9;
+      Object.assign(p.pos, away ? { x: home.x + 6 } : { x: home.x });
+      w.sim.step(emptyInput(), FIXED_DT);
+      Object.assign(p.pos, away ? { x: home.x + 6 } : { x: home.x });
+      if (!away && entered < 0) entered = w.sim.time - t0;
+      w.fire.update(w.ctx());
+    }
+    expect(entered).toBeGreaterThan(0.39);
+    expect(at).toBeGreaterThanOrEqual(entered + FIRE.graceFirst - FIXED_DT - 1e-6);
+    expect(at).toBeGreaterThanOrEqual(0.5 - 1e-6);
+  });
+  describe('Sol, #394 round 3: each `grace` patch keeps its own clock and its own list of who is inside', () => {
+    /** a world with the player settled at `home`; `hits` = seconds after `t0()` of every hit he takes */
+    const setup = () => {
+      const w = world();
+      const p = new StubPlayer({ spawn: AT(-15, 5) });
+      w.sim.add(p);
+      w.run(0.1);
+      const home = { ...p.pos };
+      let t0 = 0;
+      const hits: number[] = [];
+      w.sim.events.on('hit', (e) => {
+        if (e.targetId === p.id) hits.push(w.sim.time - t0);
+      });
+      const light = (grace: number, duration = 5) => {
+        t0 = w.sim.time;
+        return w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: home, radius: 1.5, duration, hitKind: 'enemyFire', grace })!;
+      };
+      /** one step with the player held `away` (6 m off) or at home; the field updated after the step */
+      const step = (away = false) => {
+        Object.assign(p.pos, { x: home.x + (away ? 6 : 0) });
+        w.sim.step(emptyInput(), FIXED_DT);
+        Object.assign(p.pos, { x: home.x + (away ? 6 : 0) });
+        w.fire.update(w.ctx());
+      };
+      return { w, p, home, hits, light, step, t0: () => t0 };
+    };
+    it('a body OUTSIDE at ignition that enters on the next step is not ticked as it lights: FIRE.graceFirst after its entry (grace 0.2 → ≥ 0.35 after entering)', () => {
+      const s = setup();
+      Object.assign(s.p.pos, { x: s.home.x + 6 });
+      s.light(0.2);
+      s.step(true); // still outside on the ignition's first step
+      for (let i = 0; i < 60 && !s.hits.length; i++) s.step();
+      const entered = 2 * FIXED_DT; // the first step he is found inside
+      expect(s.hits[0]).toBeGreaterThanOrEqual(entered + FIRE.graceFirst - 1e-6);
+      expect(s.hits[0]).toBeLessThan(entered + FIRE.graceFirst + FIXED_DT + 1e-6);
+    });
+    it('a body PRESENT at ignition with a one-step warning is ticked on the next step, even when the field had already updated on the ignition step', () => {
+      const s = setup();
+      s.step(); // this step's update has run
+      s.light(FIXED_DT); // lit AFTER it, the body standing in it
+      for (let i = 0; i < 30 && !s.hits.length; i++) s.step();
+      expect(s.hits[0]).toBeGreaterThanOrEqual(FIXED_DT - 1e-6);
+      expect(s.hits[0]).toBeLessThan(2 * FIXED_DT + 1e-6);
+    });
+    it('overlapping warnings of 0.5 s and 0.2 s, the body in both from their ignition: the first hit comes at 0.2 s (one patch\'s warning never delays another\'s)', () => {
+      const s = setup();
+      s.light(0.5);
+      s.light(0.2);
+      for (let i = 0; i < 60 && !s.hits.length; i++) s.step();
+      expect(s.hits[0]).toBeGreaterThanOrEqual(0.2 - 1e-6);
+      expect(s.hits[0]).toBeLessThan(0.2 + FIXED_DT + 1e-6);
+    });
+    it('the view\'s age of a `grace` patch is sim time since ignition (never a step ahead), so the view says "warning" exactly while damage does', () => {
+      const s = setup();
+      s.w.sim.step(emptyInput(), FIXED_DT);
+      const id = s.light(0.19); // lit BEFORE this step's update
+      s.w.fire.update(s.w.ctx());
+      for (let i = 0; i < 20; i++) {
+        const v = s.w.fire.views().find((x) => x.id === id)!;
+        expect(v.age).toBeCloseTo(s.w.sim.time - s.t0(), 9);
+        if (v.age < 0.19 - 1e-9) expect(s.hits.length).toBe(0); // the view says warning: nothing has burned
+        s.step();
+      }
+      expect(s.hits[0]).toBeGreaterThanOrEqual(0.19 - 1e-6);
+    });
+    it('a patch with a 0.2 s warning and ONE step of lit time ticks the body in it once before it expires', () => {
+      const s = setup();
+      s.light(0.2, 0.2 + FIXED_DT);
+      for (let i = 0; i < 40; i++) s.step();
+      expect(s.hits.length).toBe(1);
+      expect(s.hits[0]).toBeGreaterThanOrEqual(0.2 - 1e-6);
+      expect(s.w.fire.views().length).toBe(0);
+    });
+  });
+  describe('Sol, #394 round 4: the whole matrix: (plain / grace / both, in both orders) × (in it at ignition / enters in the ignition\'s own step / enters later)', () => {
+    const GRACE = 0.2;
+    const LATER = 6; // steps away before he enters
+    type Kind = 'plain' | 'grace' | 'plain+grace' | 'grace+plain';
+    type Presence = 'ignition' | 'sameStep' | 'later';
+    /** the first hit, in seconds after the ignition; the patches are lit BEFORE the first step's field update */
+    const firstHit = (kind: Kind, presence: Presence, graceDuration = 5): number => {
+      const w = world();
+      const p = new StubPlayer({ spawn: AT(-15, 5) });
+      w.sim.add(p);
+      w.run(0.1);
+      const home = { ...p.pos };
+      const place = (away: boolean) => Object.assign(p.pos, { x: home.x + (away ? 6 : 0) });
+      let t0 = 0;
+      let at = -1;
+      w.sim.events.on('hit', (e) => {
+        if (at < 0 && e.targetId === p.id) at = w.sim.time - t0;
+      });
+      const spec = { ownerId: 999, faction: 'enemy' as const, pos: home, radius: 1.5, hitKind: 'enemyFire' as const };
+      const light = (k: 'plain' | 'grace') =>
+        w.fire.ignite(w.ctx(), k === 'plain' ? { ...spec, duration: 5 } : { ...spec, duration: graceDuration, grace: GRACE });
+      place(presence !== 'ignition');
+      w.sim.step(emptyInput(), FIXED_DT);
+      place(presence !== 'ignition');
+      t0 = w.sim.time;
+      for (const k of kind.split('+') as ('plain' | 'grace')[]) light(k);
+      if (presence === 'sameStep') place(false); // crosses the edge after the ignition, before this step's update
+      w.fire.update(w.ctx());
+      for (let i = 1; i < 120 && at < 0; i++) {
+        const away = presence === 'later' && i < LATER;
+        place(away);
+        w.sim.step(emptyInput(), FIXED_DT);
+        place(away);
+        w.fire.update(w.ctx());
+      }
+      return at;
+    };
+    const entry = (presence: Presence) => (presence === 'later' ? LATER * FIXED_DT : 0);
+    const expected = (kind: Kind, presence: Presence): number => {
+      const afterEntry = entry(presence) + FIRE.graceFirst; // a plain patch, or a grace patch for a body not in it at ignition
+      if (kind === 'plain') return afterEntry;
+      return presence === 'ignition' ? GRACE : Math.max(GRACE, afterEntry);
+    };
+    for (const kind of ['plain', 'grace', 'plain+grace', 'grace+plain'] as Kind[])
+      for (const presence of ['ignition', 'sameStep', 'later'] as Presence[])
+        it(`${kind}, ${presence}: the first hit ${expected(kind, presence).toFixed(3)} s after the ignition`, () => {
+          const at = firstHit(kind, presence);
+          expect(at).toBeGreaterThanOrEqual(expected(kind, presence) - 1e-6);
+          expect(at).toBeLessThan(expected(kind, presence) + FIXED_DT + 1e-6);
+        });
+    it('a 0.2 s warning with ONE lit step, overlapping plain fire lit with it under a standing body, still gets its hit (either order)', () => {
+      for (const kind of ['plain+grace', 'grace+plain'] as Kind[]) {
+        const at = firstHit(kind, 'ignition', GRACE + FIXED_DT);
+        expect(at).toBeGreaterThanOrEqual(GRACE - 1e-6);
+        expect(at).toBeLessThan(GRACE + FIXED_DT + 1e-6);
+      }
+    });
+    it('stepping from a warning-only area into overlapping PLAIN fire does not burn on entry: FIRE.graceFirst after entering the plain fire', () => {
+      const w = world();
+      const p = new StubPlayer({ spawn: AT(-15, 5) });
+      w.sim.add(p);
+      w.run(0.1);
+      const home = { ...p.pos };
+      const hits: number[] = [];
+      const t0 = w.sim.time;
+      w.sim.events.on('hit', (e) => {
+        if (e.targetId === p.id) hits.push(w.sim.time - t0);
+      });
+      // a wide patch still warning for 3 s under him; a small plain patch 2.5 m to the side, inside the wide one
+      w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: home, radius: 5, duration: 6, hitKind: 'enemyFire', grace: 3 });
+      w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: { ...home, x: home.x + 2.5 }, radius: 1, duration: 6, hitKind: 'enemyFire' });
+      let entered = -1;
+      for (let i = 0; i < 90 && !hits.length; i++) {
+        const inPlain = i >= 12;
+        Object.assign(p.pos, { x: home.x + (inPlain ? 2.5 : 0) });
+        w.sim.step(emptyInput(), FIXED_DT);
+        Object.assign(p.pos, { x: home.x + (inPlain ? 2.5 : 0) });
+        if (inPlain && entered < 0) entered = w.sim.time - t0;
+        w.fire.update(w.ctx());
+      }
+      expect(hits[0]).toBeGreaterThanOrEqual(entered + FIRE.graceFirst - 1e-6);
+      expect(hits[0]).toBeLessThan(entered + FIRE.graceFirst + FIXED_DT + 1e-6);
+    });
+  });
+  it('hurtHeight absent: feet 1.0 m over the patch still burn (the FIRE.height slab); hurtHeight 0.6: feet 0.5 m over burn, 1.0 m over do not', () => {
+    expect(firstTick({}, 1.0)).toBeGreaterThanOrEqual(0);
+    expect(firstTick({ hurtHeight: 0.6 }, 0.5)).toBeGreaterThanOrEqual(0);
+    expect(firstTick({ hurtHeight: 0.6 }, 1.0)).toBe(-1);
+  });
+});

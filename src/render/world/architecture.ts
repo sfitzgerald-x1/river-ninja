@@ -59,6 +59,7 @@ export abstract class Architecture {
     if(cover instanceof RoofTemplate) cover.parts.push((out,matrix)=>roofStrips(out,points,indices,start,end,yaw,matrix));
     else if(cover) roofStrips(cover,points,indices,start,end,yaw);
   }
+  protected origin=new T.Vector3();
   protected yaw=0;
   protected abstract capBox(c:string,x:number,y:number,z:number,w:number,h:number,d:number):void;
   protected abstract box(c:string,x:number,y:number,z:number,w:number,h:number,d:number,tilt?:number):void;
@@ -464,7 +465,7 @@ export abstract class Architecture {
       const roof=1.12,foot=Math.max(.5,h-10.32),storey=(h-foot-roof)/2;
       // End the side galleries at the north face, including the chamfered
       // stone plinth. No skirt or trim should remain in the old tower sites.
-      const stone=castleStone(w,foot,d,r,.061,1.36);
+      const stone=castleStone(w,foot,d,r,.061,1.64);
       if(d>w) {
         const p=stone.attributes.position;
         for(let i=0;i<p.count;i++) if(p.getZ(i)>d/2) p.setZ(i,d/2);
@@ -485,7 +486,10 @@ export abstract class Architecture {
       const rise=crown ? 1.35 : last ? .97 : .78;
       this.panel(castleBays(w,step-rise,d,crown),base);
       const start=this.indices.length;
-      this.panel(walkableEave(w,d,rise,last ? .275 : .19,crown),base+step-rise);
+      // The deep rear crown meets the cliff at its northwest corner. A
+      // full drip edge puts the player's heel on rock above the tiles.
+      const reach=crown && d>1 ? .175 : last ? .275 : .19;
+      this.panel(walkableEave(w,d,rise,reach,crown),base+step-rise);
       this.recordRoof(start);
       if(!last) continue;
       for(const side of [-1,1]) for(const face of [-1,1]) {
@@ -549,27 +553,31 @@ export abstract class Architecture {
   }
 
   private keep(w:number,h:number,d:number,r:Rng) {
-    // The worship hall and the first plaster storey follow the existing
-    // pavilion exactly. Only the inaccessible silhouette rises above it.
-    const foot=h-14.2,porch=foot+6.2;
-    // The west wall's buried toe runs 12 mm under the hall. Rebate
-    // just that joint instead of doubling the foundation's bottom plane.
-    this.box(ink,0,.019,0,w,.038,d-.048);
-    this.panel(castleStone(w,foot-.038,d,r,0),.038);
-    this.panel(castleBays(w,6.2,d,true),foot);
-    this.panel(castleBays(w,h-porch,d),porch);
-    // The retired west tower starts 50 cm from the hall. Include the
-    // 9.5 cm gold fascia in that clearance; retain the deep front eaves.
-    this.roof(porch,w+.64,d+3.1,3.4,gold,true);
-    this.roof(h-1.5,w+.78,d+4,4.1,gold,true);
+    // The 22 m hall occupies the west end of a 34 m court. Treat the
+    // surplus as a lower connecting wing, saving its last 1.5 m to
+    // mirror the strip wall across the porch. Neither half moves its
+    // footing. Only the decorative eaves span the entire front.
+    const centre=this.origin.x,offset=(34-w)/2,cheek=1.5;
+    const wing=offset*2-cheek;
+    this.origin.x=centre-(w-wing)/2;
+    // The west perimeter toe runs 12 mm below the stonework.
+    this.box(ink,0,.019,0,wing,.038,d-.048);
+    this.rampart(wing,h,d,r,.038);
+    this.origin.x=centre+wing/2;
+    const hall=w-wing,foot=h-14.2,porch=foot+6.2;
+    this.panel(castleStone(hall,foot,d,r,0,1,true));
+    this.panel(castleBays(hall,6.2,d,true,cheek),foot);
+    this.panel(castleBays(hall,h-porch,d,false,cheek),porch);
+    this.origin.x=centre+offset;
+    this.roof(porch,hall+cheek+2.4,d+2.8,3.4,gold,true);
+    this.roof(h-1.5,hall+cheek+3.3,d+3,4.1,gold,true);
     this.yaw=Math.PI;
-    this.porch(porch-.21,d/2+1.48,9.6,true);
+    this.porch(porch-.21,d/2+1.02,8.1,true);
     for(const side of [-1,1]) {
-      this.gable(side*w*.326,h-1.5,d/2+1.63,6.1,2.15);
+      this.gable(side*4.16,h-1.5,d/2+1.22,4.8,1.86);
       this.box(gold,3.44*side,porch-.58,d/2+.09,.191,.193,.245);
-      // The porch already carries the innermost pair.
-      for(let i=1;i<=2;i++) this.pendant(side*(3.54+i*1.72),porch+.17,d/2+.62,1.36);
-      this.standard(side*w*.397,porch-2.86,d/2+.137,1.25,5.38);
+      this.pendant(side*4.53,porch+.17,d/2+.62,1.24);
+      this.standard(side*4.25,porch-2.86,d/2+.137,1.1,5.38);
     }
     // Shimenawa with folded paper streamers, fixed above the entrance.
     const sag=(u:number)=>porch-.58-.69*(1-u*u);
@@ -579,24 +587,149 @@ export abstract class Architecture {
       if(i%2) for(let j=0;j<3;j++) this.box(screen,u*dx*8+.068*(j%2),sag(u)-.135-j*.2,d/2+.158+j*.007,.185,.246,.046,j%2?.57:-.57);
     }
     let y=h;
-    for(const [span,depth,rise,pitch] of [[18.6,10,3.8,3.8],[15.5,8.7,4.26,3.74],[12,7,4.15,3],[8.9,5.8,4.1,3.4]]) {
-      const top=span<10;
+    for(const [span,depth,rise,pitch] of [[13,10,3.8,3.8],[11.4,8.7,4.26,3.74],[9.7,7,4.15,3],[8,5.8,4.1,3.4]]) {
+      const top=span===8;
       this.panel(castleBays(span,rise,depth,top),y);
       y+=rise;
       this.roof(y-.06,span+3.8,depth+3.7,pitch,gold,!top);
-      if(span===15.5) this.gable(0,y-.06,depth/2+1.54,8,2.51);
+      if(span===11.4) this.gable(0,y-.06,depth/2+1.54,8,2.51);
       if(top) {
         this.box(lacquer,0,y-rise+.56,depth/2+.51,span+.86,.28,1.05);
         for(const a of [1.03,1.47]) this.box(cinnabar,0,y-rise+a,depth/2+.97,span+.86,.116,.165);
-        for(let j=-7;j<=7;j++) this.box(cinnabar,j*.64,y-rise+1.12,depth/2+.97,.119,1.16,.118);
+        for(let j=-7;j<=7;j++) this.box(cinnabar,j*span/14,y-rise+1.12,depth/2+.97,.119,1.16,.118);
         this.dragons((span-depth+.1)*.49+.36,y+pitch-.06);
       }
     }
+    this.yaw=0;
+    this.origin.x=centre;
+  }
+
+  private rampart(w:number,h:number,d:number,r:Rng,base=0) {
+    const plinth=h-5.28;
+    this.panel(castleStone(w,plinth-base,d,r,0,1.64,true),base);
+    this.panel(castleBays(w,4.16,d),plinth);
+    const start=this.indices.length;
+    this.panel(walkableEave(w,d,1.12,0),h-1.12);
+    this.recordRoof(start);
+  }
+
+  // Fit the parapet into the last metres of the box. Only the drip tiles
+  // overhang; the three-metre side gates end exactly at the stone returns.
+  private parapet(w:number,h:number,d:number,outer:boolean) {
+    const rise=outer ? .58 : .32, lip=outer ? .23 : .14, wall=h-rise;
+    this.box('#f4eadd',0,wall/2,0,w,wall,d);
+    const bays=Math.ceil(w/(outer?4.3:3.3));
+    for(let j=0;j<=bays;j++) this.box('#4e3832',(j/bays-.5)*(w-.2),wall/2,0,.16,wall,d+.046);
+    for(const y of [.08,wall-.11]) this.box(ink,0,y,0,w-.024,.16,d+.065);
+    const cap=new T.BoxGeometry(w,lip,d+.25,1,1,2);
+    const p=cap.attributes.position;
+    for(let i=0;i<p.count;i++) if(p.getY(i)>0 && p.getZ(i)===0) p.setY(i,rise-lip*.73);
+    this.panel(cap,wall+lip/2,slate);
+    this.capBox(ink,0,h-lip*.27,0,w,lip*.54,.21);
+  }
+
+  /** A pair of portcullises at the slab's collision planes, not a translucent
+   * texture. Narrow iron pales continue under water. Leave the space between
+   * the two faces clear so the falls still show at an oblique angle. */
+  private waterGate(w:number,h:number,d:number) {
+    const count=Math.ceil(w/.61),pitch=w/count;
+    for(const sign of [-1,1]) {
+      this.box('#4e3832',sign*(w/2-.089),h/2,0,.178,h,d);
+      const face=sign*(d/2-.021);
+      for(let i=1;i<count;i++) this.box(ink,i*pitch-w/2,h/2,face,.072,h,.042);
+      for(let y=h-.68;y>0;y-=2.12) {
+        this.box('#4e3832',0,y,face-sign*.08,w-.34,.15,.12);
+        for(let j=2;j<count;j+=3) {
+          const x=j*pitch-w/2;
+          this.box(ink,x,y,face-sign*.05,.2,.25,.15);
+          this.add(bead,'#b28c56',x,y,face+sign*.03,.077,.077,.046);
+        }
+      }
+    }
+    this.box(ink,0,h-.22,0,w-.35,.44,d+.036);
+  }
+
+  // Journey fortress: the whole sealed line is welded into the ordinary
+  // architecture cells. Dispatch on the authored tags, never on late IDs.
+  private fortress(tag:string,w:number,h:number,d:number,r:Rng) {
+    const cedar='#823e28';
+    if(tag==='g0-gatehouse') {
+      const base=h*.12;
+      this.panel(castleStone(w,base,d,r,0,1,true));
+      this.box('#4e3832',0,(h+base)/2,0,w-.92,h-base,d);
+      for(const side of [-1,1]) {
+        const x=side*(w/2-.23);
+        this.box(cedar,x,(h+base)/2,0,.46,h-base,d+.084);
+        for(const y of [base+.14,base+.88,h-4.1]) {
+          this.box(ink,x,y,0,.45,.23,d+.12);
+          for(const f of [-1,1]) this.add(bead,'#b68842',x,y,f*(d/2+.064),.106,.106,.06);
+        }
+      }
+      return;
+    }
+    if(tag==='g0-gatehouse-lintel') {
+      // One lintel owns the entire upper storey. Front and back standards
+      // hang over the posts, not the four-metre opening. No lower roof step.
+      const span=w+4;
+      this.box(ink,0,h/2,0,w,h,d);
+      for(const yaw of [0,Math.PI]) {
+        this.yaw=yaw;
+        const z=d/2;
+        this.box(cedar,0,.39,z+.07,span,.78,.14);
+        this.box(gold,0,.15,z+.151,span,.063,.026);
+        this.box('#f4eadd',0,h*.5+.39,z+.05,span,h-.78,.10);
+        for(let i=-2;i<=2;i++) this.box(lacquer,i*(span-.29)/4,h*.5+.39,z+.114,.29,h-.78,.11);
+        // Flush black shutters, not open windows or a projecting balcony.
+        for(const y of [h-4.6,h-1.1]) this.box(lacquer,0,y,z+.127,span,.18,.088);
+        for(const side of [-1,1]) {
+          const x=side*(span-.29)/8;
+          this.box(ink,x,h-2.86,z+.12,1.27,1.91,.06);
+          for(let i=-2;i<=2;i++) this.box('#83604a',x+i*.213,h-2.86,z+.16,.078,1.72,.05);
+        }
+        for(const x of [-1,1]) {
+          this.standard(x*(w/2+1),.77,z+.245,1.16,9.02);
+          this.pendant(x*(w/2+.35),.62,z+.32,.87);
+        }
+        this.box(ink,0,.78,z+.189,1.02,1.02,.09,Math.PI/4);
+        this.add(knocker,gold,0,.78,z+.25,.91,.91,.26);
+        this.add(bead,gold,0,.78,z+.26,.41,.41,.13);
+      }
+      this.yaw=0;
+      this.panel(castleBays(span,3.1,d,true),h);
+      this.tiledHip(h+3.1,span+3.3,d+3.6,2.65,gold);
+      return;
+    }
+    if(tag==='curtain-tower') {
+      // The tower overlaps a curtain. Set the rear face distinctly proud
+      // of the curtain's batter rather than painting two coincident walls.
+      this.origin.z+=.09;
+      this.panel(castleStone(w,h-1.5,d+.18,r,.065,1.42));
+      this.panel(castleBays(w,3.3,d+.18),h-1.5);
+      this.yaw=Math.PI/2;
+      this.tiledHip(h+1.8,d+2.75,w+2.5,2.1,gold);
+      this.origin.z-=.09;
+      this.yaw=0;
+      return;
+    }
+    const outer=tag==='curtain'||tag==='water-gate', band=Math.min(outer?3:1.72,h*.42),foot=h-band;
+    if(d>w) this.yaw=Math.PI/2;
+    const span=Math.max(w,d),depth=Math.min(w,d);
+    if(tag==='water-gate') this.waterGate(span,foot,depth);
+    else this.panel(castleStone(span,foot,depth,r,outer ? .086 : .028,outer ? 1.69 : 1.02,'curtain'));
+    this.origin.y+=foot;
+    this.parapet(span,band,depth,outer);
+    this.origin.y-=foot;
     this.yaw=0;
   }
 
   protected landmark(s:Solid,w:number,h:number,d:number) {
     const r=new Rng(s.id);
+    switch(s.tag) {
+      case 'curtain': case 'curtain-tower': case 'water-gate': case 'g0-gatehouse':
+      case 'g0-gatehouse-lintel': case 'barbican-wall': case 'yard-wall':
+        this.fortress(s.tag,w,h,d,r);
+        return true;
+    }
     // Shared arena entrances are two stone jambs and a lintel, not the
     // timber gallery below. No knocker or eave may enter a leaf's sweep.
     if(s.material==='stone' && (s.tag==='gatehouse'||s.tag==='gatehouse-lintel')) {
@@ -616,7 +749,16 @@ export abstract class Architecture {
     }
     switch(s.tag) {
       case 'palace-gallery': case 'palace-tower': case 'palace-crown': this.palace(s,w,h,d,r); break;
-      case 'palace-wall': this.panel(palacePanel(w,h,d,'palace'),0,'#4e3832'); break;
+      case 'palace-wall':
+        if(this.palaceCourt && s.group===102 && d>w && w===1.5 && h>11.2) {
+          // The 1.5 m strip abuts the east cheek, 3.1 m below the
+          // pavilion cap. Match its two courses up to that lower seat.
+          this.panel(castleStone(w,h-11.1,d,r,0,1,true));
+          this.panel(castleBays(w,6.2,d,true),h-11.1);
+          this.panel(castleBays(w,4.9,d),h-4.9);
+        } else if(this.palaceCourt && s.group===102 && h>6) this.rampart(w,h,d,r);
+        else this.panel(palacePanel(w,h,d,'palace'),0,'#4e3832');
+        break;
       case 'palace-terrace': {
         const lip=Math.min(h*.4,.165);
         this.box('#64606a',0,(h-lip)/2,0,w,h-lip,d);

@@ -53,16 +53,17 @@ describe('the journey, leg 3: journeyProblems', () => {
   it("mutations: the gorge's and leg 3's rules", T, () => {
     // faces 5 m apart; a face's top at the deck + 6; a ledge on the entry face's run line; a face running 4 m past the far
     // deck; a crate beside the second face; the first phantom in company; a heavy on leg 3; the bait archer out of reach
-    const W = G.faces.find((f) => f.side === 'west')!.box;
     const Ex = G.faces.find((f) => f.side === 'east')!.box;
     has(mut((_l, s) => { s.checks.gorge!.west.min.x -= 1.8; s.checks.gorge!.west.max.x -= 1.8; }), /the gorge: faces 5\.00 m apart/);
     has(mut((_l, s) => { s.checks.gorge!.east.max.y = G.entryDeck.y + 6; }), /the gorge: the east face's top 6\.00 m/);
     has(mut((l, s) => { const w = ours(l, s).find((q) => q.tag === 'well')!; w.box = box3(Ex.min.x - 0.4, G.entryDeck.y - 0.5, 450, Ex.min.x, G.entryDeck.y + 1, 452); }), /the gorge: 1 solid\(s\) on the east face's run line/);
     has(mut((_l, s) => { s.checks.gorge!.east.max.z += 4; }), /the gorge: the east face ends at z/);
-    has(mut((l, s) => { const w = ours(l, s).find((q) => q.tag === 'well')!; w.box = box3(W.min.x - 1.5, G.entryDeck.y - 0.5, 450, W.min.x - 0.5, G.entryDeck.y + 1.5, 452); }), /standable solid\(s\) of ours beside the west face/);
+    has(mut((l, s) => { const Wg = s.checks.gorge!.west; const w = ours(l, s).find((q) => q.tag === 'well')!; w.box = box3(Wg.min.x - 1.5, G.entryDeck.y - 0.5, 450, Wg.min.x - 0.5, Wg.max.y - 7, 452); }), /standable solid\(s\) of ours beside the west face/); // (the face as built and checked — widened on the finished level; the crate's top 7 m under the face's, inside the rule's lift reach 6.65 + 0.8: the journey coder's say-so)
     has(mut((l, s) => { const k1 = l.spawns.enemies.find((e) => e.groupId === s.applied!.groups.K1)!; l.spawns.enemies.push({ ...k1, id: 9990, class: 'blade', pos: { ...k1.pos, x: k1.pos.x + 2 } }); }), /the first phantom is met in a group of 2/);
     has(mut((l, s) => { l.spawns.enemies.find((e) => e.groupId === s.applied!.groups.K2 && e.class === 'blade')!.class = 'heavy'; }), /squad K2: a heavy/);
-    has(mut((_l, s) => { s.routes = s.routes.filter((r) => r.kind !== 'shortcut'); }), /the ambush's bait is reached by no route/);
+    // (K3 is the two hidden blades alone now — the lead's ruling: its archer left; a bait archer put back in its group at the
+    // old post, with the shortcuts gone, is still caught)
+    has(mut((l, s) => { const b = l.spawns.enemies.find((e) => e.groupId === s.applied!.groups.K3)!; l.spawns.enemies.push({ ...b, id: 9991, class: 'archer', ambush: undefined, pos: { x: 48, y: 51, z: 424.6 } }); s.routes = s.routes.filter((r) => r.kind !== 'shortcut'); }), /the ambush's bait is reached by no route/);
   });
 });
 
@@ -147,8 +148,9 @@ describe('the journey, leg 3: the real player', () => {
     for (const q of base.level.solids) seen.set(key(q.box), (seen.get(key(q.box)) ?? 0) + 1);
     const dup = [...seen].filter(([, n]) => n > 1);
     expect(dup.map(([k, n]) => `${k} ×${n}: ${base.level.solids.filter((q) => key(q.box) === k).map((q) => `${q.id} ${q.material}/${q.tag}`).join(' | ')}`), 'duplicate solid boxes').toEqual([]);
-    for (const f of G.faces) {
-      const hits = base.level.solids.filter((q) => key(q.box) === key(f.box));
+    // (the faces as built and checked: unwidened on the composed leg, widened on the finished level — the journey coder's say-so)
+    for (const f of [base.structures.checks.gorge!.west, base.structures.checks.gorge!.east]) {
+      const hits = base.level.solids.filter((q) => key(q.box) === key(f));
       expect(hits).toHaveLength(1);
       expect(hits[0].material).toBe('rock');
       expect(hits[0].tag).toBe('run-rock');

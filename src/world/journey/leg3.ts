@@ -51,7 +51,12 @@ export const LEG3 = {
   waystation: { y: 43.5 },
   K1: [27, 311] as XZ,
   K2: [50, 386] as XZ,
-  K3: { ground: [36, 414.1] as XZ, at: [36, 414] as XZ, radius: 3, hides: [[40, 430.5], [48, 430.5]] as XZ[], bait: [48, 424.6] as XZ, phantom: [44, 417] as XZ },
+  /** K3 (the lead's rulings on the enemies coder's measure): THE TWO HIDDEN BLADES ALONE (ids 2105 / 2106, group 232 kept).
+   *  The phantom LEFT K3 — a lone sentry beside hairpin 1 (`sentry`, its fight square `sentryGround`; id 2107, group 233).
+   *  The archer (2104) LEFT K3 and the leg: no post on its deck is blind to the landing, flat, clear of the perch rule AND out
+   *  of the slot gorge's wall-run chain, and no flat spot on leg 3 is the highest ground within 15 m (the perch rule) for a
+   *  fair lone archer — removed, its id left unused (the lead: kill count − 1). */
+  K3: { ground: [36, 414.1] as XZ, at: [36, 414] as XZ, radius: 3, hides: [[40, 430.5], [48, 430.5]] as XZ[], ids: [2105, 2106], sentry: [-3, 401.5] as XZ, sentryGround: [-7, 401] as XZ, sentryId: 2107 },
   /** the landing's downhill STONE KERB (the lead: 0.6 m, above the step height, so a knockback stops; the full length of the
    *  fight ground's downhill edge; World Art: stone 'kerb' — masonry joints, a 7 cm coping) */
   kerb: { x0: 30, x1: 42, z: 408.05, thick: 0.3, h: 0.6 },
@@ -129,7 +134,16 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
       s -= L;
       P.clear(Math.min(a.x, b.x) - 3, Math.min(a.z, b.z) - 3, Math.max(a.x, b.x) + 3, Math.max(a.z, b.z) + 3, { trees: true, undergrowth: false, zones: false });
     }
-    P.out.paths.push({ id: 'thousand-gates-paving', points: G, width: 2.6, surface: 'stone', main: true });
+    // THE PATH CENTRED ON THE PALACE's BACK GATE (the user: "this path could still use a bit of centering to the gate"):
+    // the drawn paving and its earth bed run ON THE GATE's CENTRE LINE through the depth of the gate and its wings (z 249.9 …
+    // 254.5; the opening is seal 2's box, x −7.573 … −1.794 today), with a curved lead-in from her door and a curved lead-out
+    // to the road, each meeting the straight along it. ONLY THE DRAWN LINE MOVES: the route (the layout's thousand-gates,
+    // which the terrain grades along), the torii and the lanterns keep the route's points; each point's height is the
+    // route's own at that z (no grade change).
+    const centred = gatePathCentred(pts('thousand-gates'), ctx.seals);
+    P.out.paths.push({ id: 'thousand-gates-paving', points: [...centred, ...pts('stream-bridge').slice(1)], width: 2.6, surface: 'stone', main: true });
+    // (the earth bed under it, the same line: the assembly draws the route's own 'thousand-gates' only where no leg supplies it)
+    P.out.paths.push({ id: 'thousand-gates', points: centred, width: path('thousand-gates')!.width, surface: 'earth', main: true });
   }
   // K1: THE FIRST PHANTOM, alone in the clearing, facing the gates (seen through them from 20–30 m)
   fightGround(P, 'K1', LEG3.K1);
@@ -230,11 +244,14 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     P.out.squads.push({
       key: 'K3',
       members: [
-        { kind: 'ninja', class: 'archer', pos: feet(th, K.bait[0], K.bait[1]), yaw: Math.PI, watch: [at, feet(th, 20, 413)] },
-        ...K.hides.map(([x, z]) => ({ kind: 'ninja' as const, class: 'blade' as const, pos: feet(th, x, z), yaw: Math.PI, ambush: { at, radius: K.radius } })),
-        { kind: 'ninja', class: 'phantom', pos: feet(th, K.phantom[0], K.phantom[1]), yaw: -Math.PI / 2 },
+        ...K.hides.map(([x, z], i) => ({ id: K.ids[i], kind: 'ninja' as const, class: 'blade' as const, pos: feet(th, x, z), yaw: Math.PI, ambush: { at, radius: K.radius } })),
       ],
     });
+    // K3's PHANTOM, RE-POSTED (id 2107 kept, explicit; its own group, 233, the next — no later leg-3 group): a lone
+    // sentry beside hairpin 1 (its fight square on the flat ground west of the bend, ≤ 10°), ≥ 44 m from every other post and
+    // from K3's trigger, ≥ 35 m from every shrine, off the gorge's parkour corridor, facing the hairpin it watches
+    fightGround(P, 'K3s', LEG3.K3.sentryGround);
+    P.out.squads.push({ key: 'K3s', members: [{ id: K.sentryId, kind: 'ninja', class: 'phantom', pos: feet(th, K.sentry[0], K.sentry[1]), yaw: yawOf({ x: 6 - K.sentry[0], y: 0, z: 406 - K.sentry[1] }) }] });
   }
 
   // ------------------------------------------------------------------------------------ the lesson and the gorge
@@ -293,7 +310,9 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
       const sides: { x0: number; x1: number; lip: number; y: number; dir: 1 | -1; key: string; post: number }[] = [
         { x0: lo + 0.1, x1: eRun - 1.4, lip: Gz.entryDeck.z1, y: Gz.entryDeck.y, dir: 1, key: 'entry', post: 1.15 },
         // (the far deck is within 30 m of the Ronin's court: its posts are snapped stumps ≤ 0.6 m — no perch)
-        { x0: lo + 0.6, x1: hi - 1.3, lip: Gz.farDeck.z0, y: Gz.farDeck.y, dir: -1, key: 'far', post: 0.55 },
+        // (its west edge 1.4 m off the west run line, not 0.6: a 0.6 m gap to the run-rock's face held a body in mid-air at
+        // (12.65, 50.16, 471.35) — the lead's crease; at 1.4 m a body falls clean through. The world coder, with my say-so.)
+        { x0: lo + 1.4, x1: hi - 1.3, lip: Gz.farDeck.z0, y: Gz.farDeck.y, dir: -1, key: 'far', post: 0.55 },
       ];
       for (const b of sides) {
         const top = b.y + 0.03;
@@ -387,4 +406,42 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   ] as [string, string, number, number, number][])
     P.out.sections.push({ id, name, pos: feet(th, x, z), yaw, skip: 2 });
   return P.out;
+}
+
+/** THE BACK GATE's CENTRED LINE (the user's pick): the route's thousand-gates line with its start rebuilt to run on the
+ *  centre line of seal 2's opening (the seal box beside the route's start) through the gate's depth, `GATE_PATH_Z`, with
+ *  quadratic lead-in / lead-out curves tangent to the straight; the rest of the route unchanged. Heights: the route's,
+ *  interpolated along z. Exported for the tests. */
+export const GATE_PATH_Z = { z0: 249.9, z1: 254.5 } as const;
+export function gatePathCentred(route: Vec3[], seals: readonly { min: Vec3; max: Vec3 }[]): Vec3[] {
+  const [a, , c] = route; // the door (−11, 246), the old corner (−5, 252), the road's point past the gate (−2, 261)
+  const gate = seals.find((b) => b.min.z < GATE_PATH_Z.z1 && b.max.z > GATE_PATH_Z.z0 && b.min.x < a.x + 12 && b.max.x > a.x);
+  if (!gate || route.length < 3) return route;
+  const cx = (gate.min.x + gate.max.x) / 2;
+  const yAt = (z: number): number => {
+    for (let k = 1; k < route.length; k++) {
+      const p = route[k - 1],
+        q = route[k];
+      if ((z - p.z) * (z - q.z) <= 0 && q.z !== p.z) return p.y + ((q.y - p.y) * (z - p.z)) / (q.z - p.z);
+    }
+    return route[0].y;
+  };
+  const bez = (p0: { x: number; z: number }, p1: { x: number; z: number }, p2: { x: number; z: number }, n: number, from: number): Vec3[] => {
+    const out: Vec3[] = [];
+    for (let i = from; i <= n; i++) {
+      const t = i / n;
+      const x = (1 - t) * (1 - t) * p0.x + 2 * (1 - t) * t * p1.x + t * t * p2.x;
+      const z = (1 - t) * (1 - t) * p0.z + 2 * (1 - t) * t * p1.z + t * t * p2.z;
+      out.push({ x: +x.toFixed(3), y: +yAt(z).toFixed(3), z: +z.toFixed(3) });
+    }
+    return out;
+  };
+  const inA = { x: cx, z: GATE_PATH_Z.z0 };
+  const outB = { x: cx, z: GATE_PATH_Z.z1 };
+  return [
+    a,
+    ...bez(a, { x: cx, z: GATE_PATH_Z.z0 - 2.4 }, inA, 6, 1), // in: tangent along +z at the gate's south face
+    ...bez(outB, { x: cx, z: GATE_PATH_Z.z1 + 2.3 }, c, 6, 0), // out: tangent along +z at the north face, on to the road
+    ...route.slice(3),
+  ];
 }

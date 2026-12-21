@@ -12,6 +12,8 @@ import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
+import { WISP_STAMPS, WispTells } from './wispTells';
+import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
 import { Wards } from './ward';
@@ -55,6 +57,10 @@ const REAIM_COS = Math.cos(3 * Math.PI / 180);
 const tau = 2 * Math.PI;
 const unit = (x: number) => clamp(x, 0, 1);
 const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
+/** The ink swipe of a safety return (`playerReturned`): the spawn's entrance, shortened (s). */
+export const RETURN_SWIPE = 0.45;
+/** The owner a safety return's stroke and flecks carry (no actor id is negative), so a death can end exactly them. */
+const RETURN_OWNER = -7;
 const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
@@ -181,6 +187,10 @@ export class InkVfx implements VfxSystem {
   private cutDecals?: Batch;
   /** The Hollow Ronin's marked cuts ('cutWedge' ground tells). */
   readonly cutMarks = new CutMarks();
+  /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
+  readonly wispTells = new WispTells();
+  /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
+  readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
@@ -281,7 +291,7 @@ export class InkVfx implements VfxSystem {
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
-    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
+    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     // The top support surface for ground marks: the game's ground sampler, or a river's surface
@@ -325,7 +335,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.cutMarks.clear();
+    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -994,6 +1004,10 @@ export class InkVfx implements VfxSystem {
       // The player's death ends every encounter at once (no hold): no boss tell stays on screen through the death beat.
       // (The shrine resume, a run's start and its end clear everything: see playerRespawn, runStart, runEnd.)
       bus.on('playerDied', () => {
+        // A safety return still drawing ends with him: its swipe and its splash (the respawn draws its own entrance).
+        this.cancel('spawn', RETURN_OWNER);
+        for (const f of this.flecks) if (f.owner === RETURN_OWNER) f.life = 0;
+        this.gateNudge.clear(); // the door line's push ends with him: nothing waits under the death beat
         const pending = this.pendingEnd; this.pendingEnd = -1;
         if (pending >= 0) this.endEncounter(pending);
         if (this.bossActor >= 0) this.endEncounter(this.bossActor);
@@ -1007,6 +1021,10 @@ export class InkVfx implements VfxSystem {
           return;
         }
         if (e.kind === 'cutWedge') { this.cutMarks.start(e, this.previousTime ?? 0, this.sample); return; }
+        // Only fire takes a fire-tell slot: any other kind (the wisps' 'wispRise' / 'wispStrike', drawn later) is ignored
+        // here, so it never takes or resets a live fire warning's slot.
+        if (this.wispTells.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
+        if (e.kind !== 'fireLine' && e.kind !== 'fireRing') return;
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
         slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface);
@@ -1025,6 +1043,7 @@ export class InkVfx implements VfxSystem {
         if (!(e.dangerStart! > 0)) this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
       }),
       bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
+      bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('abilityUnlocked', e => {
         const dye = e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember;
         const bell = this.stroke('unlock', e.pos, 1.2);
@@ -1052,11 +1071,29 @@ export class InkVfx implements VfxSystem {
           this.scatter(this.p, e.dir, 8, 1.6, 0.05, ink, Stamp.Bead, true);
         }
       }),
+      // A wisp's charge called off before its cut can hurt (a shuriken or a kill in its windup or dash): its warning fades.
+      bus.on('groundTellCancel', e => this.wispTells.cancel(e.ownerId, e.tellId, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('playerSpawn', e => {
         this.cancel('spawn', -1);
         const s = this.stroke('spawn', e.pos, e.duration);
         this.ground(s, 0.035);
         s.dir.copy(forwardFromYaw(e.yaw));
+      }),
+      // A safety return (deep water, a hazard, wedged in geometry): the spawn's ink swipe at the safe spot, shorter, so he sees
+      // why he moved — and a small splash of ink where he stood (his last view), when that is somewhere else.
+      bus.on('playerReturned', e => {
+        for (const v of this.views) {
+          if (v.kind !== 'player') continue;
+          const dx = v.pos.x - e.pos.x, dz = v.pos.z - e.pos.z;
+          if (dx * dx + dz * dz > 1) {
+            this.p.set(v.pos.x, v.pos.y + 0.9, v.pos.z);
+            this.tagOwner = RETURN_OWNER; this.scatter(this.p, up, 14, 2.2, 0.09, ink, Stamp.Brush, true); this.tagOwner = -1;
+          }
+          break;
+        }
+        this.cancel('spawn', -1); this.cancel('spawn', RETURN_OWNER);
+        const s = this.stroke('spawn', e.pos, RETURN_SWIPE, RETURN_OWNER);
+        this.ground(s, 0.035);
       }),
       bus.on('teleport', e => {
         // An echo he summoned (`summonedBy`) that is struck and vanishes in the same tick dissolves in a burst of ink.
@@ -1652,7 +1689,7 @@ export class InkVfx implements VfxSystem {
         this.billboard(p, Stamp.Brush, span * 1.5, span * 0.053, 0.13, paper, 1);
         break;
       }
-      case 'spawn': this.entrance(s, t); break;
+      case 'spawn': if (s.id === RETURN_OWNER) this.tagOwner = RETURN_OWNER; this.entrance(s, t); this.tagOwner = -1; break;
       case 'appear': case 'vanish': this.portal(s, t); break;
       case 'crush': {
         const size = Math.min(1.45 + 3.51 * (1 - fade ** 4), Math.max(0, 1.18 * this.depth(s.pos) / this.portalZoom));
@@ -2327,6 +2364,8 @@ export class InkVfx implements VfxSystem {
       if (age <= METEOR_IMPACT) m.drawImpact(age, this.camera, this.stamps);
     }
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
+    if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
+    if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
     for (const a of views) if (a.anim === 'launched' && !this.launched.has(a.id)) {
@@ -2415,7 +2454,7 @@ export class InkVfx implements VfxSystem {
       if (s.age >= s.life && !liveBlade && !(s.type === 'trail' && projectiles)) {
         if (s.type === 'appear') this.portals.close(s.id, s.portalId);
         if (portal) this.portalBurst(s);
-        if (s.type === 'spawn') this.entrance(s, 1); // emit the last flecks even on a long frame
+        if (s.type === 'spawn') { if (s.id === RETURN_OWNER) this.tagOwner = RETURN_OWNER; this.entrance(s, 1); this.tagOwner = -1; } // emit the last flecks even on a long frame
         s.life = 0; continue;
       }
       if (s.type === 'mark' || s.type === 'charge' || s.type === 'tell') {

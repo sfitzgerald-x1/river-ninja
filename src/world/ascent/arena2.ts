@@ -17,6 +17,11 @@ import { bossSpawn, deck, DECK_H, DOOR_H, entranceGatehouse, fortRecord, GATEHOU
 export const A2 = {
   /** The south entrance gap (and its gate), x offsets. */
   gate: { u0: 5, u1: 9 },
+  /** ON THE JOURNEY the gate is CENTRED on the palace's façade (the user: "dragon empress castle entrance should be
+   *  centered … Line the gate on the other side of the river with the centered entrance"; World Art's front-pair mock): pad
+   *  u 15 … 19 — x −22 … −18, the façade's centre −20 — facing her down her court's centre line (her spawn u 17). Today's
+   *  layout keeps u 5 … 9. */
+  gateJourney: { u0: 15, u1: 19 },
   /** The east wall runs from the south wall to this z offset; north of it the east side is open (the channel's way out). */
   eastWallTo: 18,
   /** The strip wall: the 1.5 m of floor-level ground between the pavilion's east face and the rock spine's foot, walled from
@@ -67,14 +72,16 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   const Z = (v: number) => P.z0 + v;
   const R = (r: { u0: number; v0: number; u1: number; v1: number }) => rectXZ(X(r.u0), Z(r.v0), X(r.u1), Z(r.v1));
   const g = 102;
+  const journey = frame.layout !== ASCENT;
+  const GU = journey ? A2.gateJourney : A2.gate; // (her gate's pad u: centred on the journey)
   const line: ArenaInfo['perimeter'] = [];
   const decks: number[] = [];
   // court walls 3 m (the thousand gates' rim stands 11 m over the court: a 3 m wall top keeps it out of reach)
   const w = (r: { x0: number; z0: number; x1: number; z1: number }) => softWall(b, r, y, 3, 'stone', 'temple-wall', g, line);
   // court walls: the entrance gap (south) in its GATEHOUSE — the walls stop at the posts' outer faces (posts pad x +3 … +5
   // and +9 … +11: no wall face is coplanar with a post's or the lintel's; the posts own the door's edges)
-  w(rectXZ(P.x0, P.z0, X(A2.gate.u0) - GATEHOUSE_POST, P.z0 + 0.5));
-  w(rectXZ(X(A2.gate.u1) + GATEHOUSE_POST, P.z0, P.x1, P.z0 + 0.5));
+  w(rectXZ(P.x0, P.z0, X(GU.u0) - GATEHOUSE_POST, P.z0 + 0.5));
+  w(rectXZ(X(GU.u1) + GATEHOUSE_POST, P.z0, P.x1, P.z0 + 0.5));
   w(rectXZ(P.x0, P.z0 + 0.5, P.x0 + 0.5, P.z1));
   w(rectXZ(P.x1 - 0.5, P.z0 + 0.5, P.x1, Z(A2.eastWallTo)));
   // the vermilion pavilion closes the north-west: its body runs 12.6 m up (the drawn roof sits on it; nothing reaches it)
@@ -98,7 +105,7 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   for (const [lu, lv] of A2.lanterns) b.decorAt('stoneLantern', X(lu), Z(lv), {});
   for (const [bu, bv] of A2.banners) b.decorAt('banner', X(bu), Z(bv), { tag: 'dragon' });
   // (the south torii on the approach: build.ts `arenaApproach`)
-  const gate = box3(X(A2.gate.u0), y, P.z0, X(A2.gate.u1), y + DOOR_H, P.z0 + 0.5);
+  const gate = box3(X(GU.u0), y, P.z0, X(GU.u1), y + DOOR_H, P.z0 + 0.5);
   const court = rectXZ(P.x0 + 2, P.z0 + 2, P.x1 - 2, P.z1);
   const boss = bossSpawn(b, 'dragonEmpress', 2, X(A2.boss.u), Z(A2.boss.v), Math.PI, y);
   const seal = frame.seal; // (absolute: the relief's, on this layout)
@@ -110,7 +117,7 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     clearRadius: 8,
     chargeLanes: [],
     kickPairs: A2.kickLanes.map((l) => ({ lane: { x0: X(l.u0), z0: Z(l.v0), x1: X(l.u1), z1: Z(l.v1) }, axis: 'z' as const })),
-    entry: [X((A2.gate.u0 + A2.gate.u1) / 2), P.z0],
+    entry: [X((GU.u0 + GU.u1) / 2), P.z0],
     exit: [X(A2.exit.u), Z(A2.exit.v)],
     seal,
     perimeter: line,
@@ -132,12 +139,23 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   // (floor + 12: nothing reaches them), so the only way to the seal is through her court's north opening.
   // JOURNEY ONLY (the lead's ruling): today's layout is the launch's fallback level and has no such strip — her exterior
   // pieces stand only on the journey's frame; her ward and gatehouse stand on both, and her fight floor is identical.
-  const journey = frame.layout !== ASCENT;
   const strip = R(A2.stripWall);
   if (journey) {
     b.grounded(strip, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
     const backWing = rearWing(seal, strip.x1, Z(A2.pavilion.v0), Z(A2.stripWall.v1), y);
-    if (backWing) b.grounded(backWing, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
+    // (the wings' top: ONE NAMED HEIGHT, A2P.wing.h — floor + 12, the gatehouse's and the back gate's lintel's: the lead's
+    // ruling (A); at floor + 15 the west wing's top would stand 5 m under the terrain coder's rim at 50 with no gap: the
+    // rear tower's way onto the rim again — only if the rim's crest stands ≥ floor + 25.83 within reach may it go to 15)
+    if (backWing) b.grounded(backWing, y + A2P.wing.h, 'stone', { tag: 'palace-wall', group: g });
+    // THE EAST WING (World Art's axis spec): from the seal's east post's outer face (1 m outside the seal box) to x + 3, on
+    // the seal's depth — a single grounded box, top as the west wing's; appended LATE (rank 4: after everything, the
+    // galleries included) so nothing renumbers
+    if (seal) {
+      const r3 = (v: number) => Math.round(v * 1000) / 1000;
+      const r = rectXZ(r3(seal.max.x + 1), r3(seal.min.z), r3(X(A2P.wing.eastU1)), r3(seal.max.z));
+      const top = r3(y + A2P.wing.h);
+      LATE_SOLIDS.push({ box: box3(r.x0, Math.min(b.terrainRange(r).min, top) - 0.6, r.z0, r.x1, top, r.z1), material: 'stone', tag: 'palace-wall', group: g, rank: 4 });
+    }
   }
   // A PALACE, NOT A FORT (the user: "make it more of a palace like fort, since she is an empress"): structure only where it
   // costs nothing in the fight — outside her fight floor and its walls' ward line, every top out of reach (World Art dresses
@@ -189,7 +207,9 @@ export function rearWing(seal: { min: { x: number; z: number }; max: { x: number
   const x1 = seal.min.x - 1; // (the seal's west post's outer face: the assembly's posts are 1 m wide)
   if (!(x1 > pavX1 + 1) || seal.min.z < pavZ0 - 1e-6 || seal.min.z > pavZ1 + 1e-6) return null;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
-  return rectXZ(pavX1, r3(seal.min.z), r3(x1), r3(seal.min.z + 1));
+  // (the back-gate pick, World Art's axis spec: the wing runs 1.499 m further south, to z 249.9 on the journey, so the
+  // wall reads as one face with the gate in it — same x, the seal's south face line and its posts untouched)
+  return rectXZ(pavX1, r3(r3(seal.min.z) - A2P.wing.south), r3(x1), r3(seal.min.z + 1));
 }
 
 /** The palace's structure (A2P, pad-relative; World Art's agreed box list). Every top is out of reach: the crowns stand on
@@ -201,15 +221,20 @@ export const A2P = {
   crownFront: { v0: 0, v1: 0.5, h0: 12, h1: 16 }, // (v1 0.5: it seats fully on the gatehouse's lintel — World Art's façade)
   /** The back crown: on the back gate's (seal 2's) posts and lintel, the same footprint, floor + 12 … 16. */
   crownBack: { h0: 12, h1: 16 },
+  /** The BACK GATE's WINGS (World Art's axis spec): their top (floor + h) — ONE number for both; how far the west wing runs
+   *  south of the seal's south face (m); the east wing's east end (pad u: x + 3 on the journey). */
+  wing: { h: 12, south: 1.499, eastU1: 40 },
   /** Corner towers outside the south corners (u/v of their near corner's outside; 3.6 m square), top floor + 14. */
   tower: { size: 3.6, gap: 0.5, h: 14 },
   /** The forecourt before the front gate: two courses, the upper at the floor's level, the lower 0.35 m below it. */
   /** The forecourt before the front gate: two courses either side of the gate's approach lane (pad u 4.4 … 9.6: the
    *  journey's road), the upper at the floor's level, the lower 0.35 m below it. */
-  terrace: { wings: [{ u0: 1, u1: 4.4 }, { u0: 9.6, u1: 13 }], upperWings: [{ u0: 3.1, u1: 4.4 }, { u0: 9.6, u1: 10.9 }], upper: { v0: -2.15, v1: -0.5 }, lower: { v0: -3.15, v1: -2.15, drop: 0.35 } },
+  // (centred with her gate, + 10: World Art's front-pair mock — the approach lane pad u 14.4 … 19.6)
+  terrace: { wings: [{ u0: 11, u1: 14.4 }, { u0: 19.6, u1: 23 }], upperWings: [{ u0: 13.1, u1: 14.4 }, { u0: 19.6, u1: 20.9 }], upper: { v0: -2.15, v1: -0.5 }, lower: { v0: -3.15, v1: -2.15, drop: 0.35 } },
   /** WORLD ART's FAÇADE (the user approved it), grounded stone, pad u/v: the GALLERIES (top floor + 7.8) round her walls'
    *  outside — west, east, and the south either side of her gatehouse — and two REAR TOWERS (top floor + 17.64). */
-  gallery: { on: true as boolean, h: 15, boxes: [[-2.97, -0.53, -0.5, 27.7], [34.53, 36.97, -0.5, 27.7], [-0.5, 3, -1.82, -0.54], [11, 34.5, -1.82, -0.54]] as const },
+  // (the two SOUTH galleries split evenly either side of the centred gatehouse: 13.5 m each — x −37.5 … −24, −16 … −2.5)
+  gallery: { on: true as boolean, h: 15, boxes: [[-2.97, -0.53, -0.5, 27.7], [34.53, 36.97, -0.5, 27.7], [-0.5, 13, -1.82, -0.54], [21, 34.5, -1.82, -0.54]] as const },
   rearTower: { on: false as boolean, h: 17.64, boxes: [[-4.1, -0.5, 27.7, 31.3], [34.5, 38.1, 27.7, 31.3]] as const },
 } as const;
 

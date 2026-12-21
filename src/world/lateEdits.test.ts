@@ -1,0 +1,210 @@
+// THE LATE GROUND EDITS CHANGE NOTHING OUTSIDE THEIR OWN CELLS (the lead's rule, f0d2fb93: not a solid, not a decor item,
+// not a zone, on any seed): every level built with every late edit off (`LATE_EDITS`) and on, on BOTH paths the journey's
+// tests stand on — the finished level (`buildJourney`) and the composed legs (`composeLeg4`) — and compared: every decor
+// item, solid and zone that does not stand on a cell an edit changed (a cell any of whose four vertices moved) is identical
+// by count and position (decor: kind, tag, position, scale, yaw, leg; solids: id, material, tag, box; zones: all of it).
+// Default: seed 1; the long form (`JOURNEY_LONG=1`): seeds 1–3.
+import { describe, expect, it } from 'vitest';
+import { MAX_WALK_SLOPE_DEG, type Level } from '../core/contract';
+import { Heightfield } from '../core/terrain';
+import { buildJourney, JOURNEY_PARTS } from './ascent/journey';
+import { composeLeg4 } from './journey/compose';
+import { longForm } from './journey/mode';
+import { FORTRESS_GROUND_ON, fortressFootprint, LATE_EDITS } from './relief';
+import { RELIEF_OF } from './ascent/build';
+
+// (the forest loop's own records — its structure exists only with the loop's grading on: the journey coder's
+// `forestLoop.testkit.ts`, on its loop branch; until that lands here the glob finds nothing and no record is excluded)
+type LoopRecords = { decor: (d: Level['decor'][number]) => boolean; zone: (z: Level['zones'][number]) => boolean; solid: (so: Level['solids'][number]) => boolean; cleared: (x: number, z: number) => boolean };
+const LOOP_KIT = Object.values(import.meta.glob('./journey/forestLoop.testkit.ts', { eager: true }))[0] as { loopRecords?: (lv: Level) => LoopRecords } | undefined;
+const NO_LOOP: LoopRecords = { decor: () => false, zone: () => false, solid: () => false, cleared: () => false };
+const loopRecords = (lv: Level): LoopRecords => LOOP_KIT?.loopRecords?.(lv) ?? NO_LOOP;
+
+const SEEDS = longForm() ? [1, 2, 3] : [1];
+const withEdits = <T>(on: boolean, f: () => T): T => {
+  const was = LATE_EDITS.map((q) => q.on);
+  LATE_EDITS.forEach((q) => (q.on = on));
+  try {
+    return f();
+  } finally {
+    LATE_EDITS.forEach((q, i) => (q.on = was[i]));
+  }
+};
+function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = new Set()): { cells: number; decor: string[]; solids: string[]; zones: string[]; grounded: string[] } {
+  const t = off.terrain;
+  const ch = new Uint8Array(t.heights.length);
+  let cells = 0;
+  for (let i = 0; i < ch.length; i++)
+    if (Math.abs(t.heights[i] - on.terrain.heights[i]) > 1e-9) {
+      ch[i] = 1;
+      cells++;
+    }
+  const onCell = (x: number, z: number) => {
+    const c = Math.floor((x - t.originX) / t.cellSize);
+    const r = Math.floor((z - t.originZ) / t.cellSize);
+    return [[0, 0], [1, 0], [0, 1], [1, 1]].some(([dc, dr]) => c + dc >= 0 && r + dr >= 0 && c + dc < t.cols && r + dr < t.rows && ch[(r + dr) * t.cols + c + dc] === 1);
+  };
+  const touches = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => {
+    for (let x = b.min.x; x <= b.max.x + 1e-6; x += 0.25) for (let z = b.min.z; z <= b.max.z + 1e-6; z += 0.25) if (onCell(Math.min(x, b.max.x), Math.min(z, b.max.z))) return true;
+    return false;
+  };
+  const multiset = (xs: string[]) => {
+    const m = new Map<string, number>();
+    for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1);
+    return m;
+  };
+  const diff = (a: string[], b: string[]) => {
+    const A = multiset(a);
+    const B = multiset(b);
+    const out: string[] = [];
+    for (const [k, n] of A) for (let i = B.get(k) ?? 0; i < n; i++) out.push(`− ${k}`);
+    for (const [k, n] of B) for (let i = A.get(k) ?? 0; i < n; i++) out.push(`+ ${k}`);
+    return out;
+  };
+  // (the forest loop's own records — its structure exists only with the loop's grading on: forestLoop.testkit.ts)
+  const loopOn = loopRecords(on);
+  const dk = (lv: Level) => lv.decor.filter((d) => !onCell(d.pos.x, d.pos.z) && !loopOn.decor(d) && !loopOn.cleared(d.pos.x, d.pos.z)).map((d) => `${d.kind}|${d.tag ?? ''}|${d.pos.x.toFixed(3)},${d.pos.y.toFixed(3)},${d.pos.z.toFixed(3)}|${(d.scale ?? 1).toFixed(3)}|${(d.yaw ?? 0).toFixed(3)}|${d.leg ?? ''}`);
+  // (a solid on an edited cell may be removed — natural pieces only; a solid off them must be identical, id and all)
+  // (the fortress's openings: ONLY the solids it recorded removing from the original build are exempt — Sol's review of #426)
+  const sk = (lv: Level) => lv.solids.filter((so) => !touches(so.box) && !(lv === off && removedIds.has(so.id)) && !loopOn.solid(so)).map((so) => `#${so.id}|${so.material}|${so.tag ?? ''}|${[so.box.min.x, so.box.min.y, so.box.min.z, so.box.max.x, so.box.max.y, so.box.max.z].map((v) => v.toFixed(3)).join(',')}`);
+  const zk = (lv: Level) => lv.zones.filter((z) => !(z.kind === 'thicket' && touches(z.box)) && !loopOn.zone(z) && !loopOn.cleared((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2)).map((z) => JSON.stringify(z));
+  // (the world coder's condition: every solid on an edited cell stays as grounded as it was — its bottom no further over the
+  // lowest ground under its footprint than before the edit, and no edit raises ground further through its top; sampled every
+  // 0.25 m. A lintel spanning its posts, a wall buried in the rim behind it: as they were, not worse)
+  const hOn = new Heightfield(on.terrain);
+  const hOff = new Heightfield(off.terrain);
+  const offById = new Map(off.solids.map((q) => [q.id, q]));
+  const span = (hf: Heightfield, b: Level['solids'][number]['box']) => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let x = b.min.x; x <= b.max.x + 1e-6; x += 0.25)
+      for (let z = b.min.z; z <= b.max.z + 1e-6; z += 0.25) {
+        const y = hf.height(Math.min(x, b.max.x), Math.min(z, b.max.z));
+        lo = Math.min(lo, y);
+        hi = Math.max(hi, y);
+      }
+    return { lo, hi };
+  };
+  const grounded: string[] = [];
+  // (a LINTEL spans its posts: it is grounded on them, not on the ground under its opening — skipped when TWO solids hold it:
+  // each starting lower than its underside, reaching at least to it, and touching or overlapping it in plan within 5 cm — a
+  // lintel resting on two post tops, or one butting two full-height posts (G0's: `gatehouseSpecs`); the posts themselves are
+  // checked here)
+  const onPosts = (so: Level['solids'][number]) =>
+    /lintel$/.test(so.tag ?? '') &&
+    on.solids.filter(
+      (q) =>
+        q !== so &&
+        q.box.min.y < so.box.min.y - 0.05 &&
+        q.box.max.y >= so.box.min.y - 0.05 &&
+        q.box.max.x >= so.box.min.x - 0.05 &&
+        q.box.min.x <= so.box.max.x + 0.05 &&
+        q.box.max.z >= so.box.min.z - 0.05 &&
+        q.box.min.z <= so.box.max.z + 0.05,
+    ).length >= 2;
+  for (const so of on.solids) {
+    if (!touches(so.box) || onPosts(so)) continue;
+    const was = offById.get(so.id);
+    const a = span(hOn, so.box);
+    const b0 = was ? span(hOff, was.box) : { lo: a.lo, hi: -Infinity };
+    void b0.hi;
+    const floatOn = so.box.min.y - a.lo;
+    const floatOff = was ? was.box.min.y - b0.lo : 0;
+    // (through its top: only where its top stood clear of the old ground — its exposed, walkable part; where it was already
+    // buried in rock, more rock over it changes nothing a player touches)
+    let thruOn = -Infinity;
+    const thruOff = -Infinity;
+    for (let x = so.box.min.x; x <= so.box.max.x + 1e-6; x += 0.25)
+      for (let z = so.box.min.z; z <= so.box.max.z + 1e-6; z += 0.25) {
+        const px = Math.min(x, so.box.max.x);
+        const pz = Math.min(z, so.box.max.z);
+        if (was && hOff.height(px, pz) >= was.box.max.y - 0.05) continue;
+        // (and only where the edited ground there could be stood on: ground through a top as a FACE — steeper than the walk
+        // limit, the sheer rim behind a wall meeting it — is rock behind the structure, not a new tread over its top)
+        if (hOn.slopeDeg(px, pz) > MAX_WALK_SLOPE_DEG) continue;
+        thruOn = Math.max(thruOn, hOn.height(px, pz) - so.box.max.y);
+      }
+    if (floatOn > Math.max(0.05, floatOff + 0.05)) grounded.push(`#${so.id} ${so.material}/${so.tag ?? ''}: floats ${floatOn.toFixed(2)} m over the edited ground (was ${floatOff.toFixed(2)})`);
+    if (thruOn > Math.max(0.05, thruOff + 0.05)) grounded.push(`#${so.id} ${so.material}/${so.tag ?? ''}: the edited ground ${thruOn.toFixed(2)} m through its top (was ${thruOff.toFixed(2)})`);
+  }
+  return { cells, decor: diff(dk(off), dk(on)), solids: diff(sk(off), sk(on)), zones: diff(zk(off), zk(on)), grounded };
+}
+
+/** THE FORTRESS GROUND's REMOVALS, from EACH PATH's OWN build record (Sol's round 2 on #426: the composed preview has its own
+ *  record and its own solid ids): every solid it removed — those standing on its edited cells (`clearEditedCells`,
+ *  `info.fortressGround.removed`) and those in the shell's openings (`info.fortressGround.openings`). The comparison exempts
+ *  ONLY these deletions off the edited cells; any other solid missing there fails (the positive / negative test below). */
+type Built = { level: Level; removed: Set<number> };
+const recorded = (info: ReturnType<typeof RELIEF_OF.get> | undefined): Set<number> =>
+  new Set([...(info?.fortressGround?.removed ?? []), ...(info?.fortressGround?.openings ?? [])].map((o) => o.id));
+const PATHS = [
+  ['buildJourney', (s: number): Built => { const level = buildJourney(s); return { level, removed: recorded(RELIEF_OF.get(level)) }; }],
+  ['composeLeg4', (s: number): Built => { const c = composeLeg4(s); return { level: c.level, removed: recorded(c.preview?.info) }; }],
+] as const;
+
+describe('the fortress ground changes no vertex outside its DECLARED footprint (Sol: an overrun the derived mask cannot see)', () => {
+  // (inside it, by intent: the east gate mouth's BLEND RING grades the old ground back from the flat — e.g. (44, 700) stands
+  // 0.21–0.26 m under main's there; Sol's round 2 on #426 accepted it as the declared ring's grading: without the ring the
+  // approach's edge was a 46–51° bank)
+  for (const seed of SEEDS)
+    for (const [path, build] of PATHS)
+      it(`${path}, seed ${seed}`, () => {
+        const on = withEdits(true, () => build(seed).level);
+        // (every other late edit on, the fortress ground's alone off)
+        const off = withEdits(true, () => {
+          FORTRESS_GROUND_ON.on = false;
+          return build(seed).level;
+        });
+        const t = on.terrain;
+        const fp = fortressFootprint();
+        const outside: string[] = [];
+        let n = 0;
+        for (let i = 0; i < t.heights.length; i++) {
+          if (Math.abs(t.heights[i] - off.terrain.heights[i]) <= 1e-9) continue;
+          n++;
+          const x = t.originX + (i % t.cols) * t.cellSize;
+          const z = t.originZ + Math.floor(i / t.cols) * t.cellSize;
+          if (!fp.some((r) => x >= r.x0 - 1e-6 && x <= r.x1 + 1e-6 && z >= r.z0 - 1e-6 && z <= r.z1 + 1e-6)) outside.push(`(${x}, ${z}) ${off.terrain.heights[i].toFixed(3)} → ${t.heights[i].toFixed(3)}`);
+        }
+        console.log(`FOOTPRINT ${path} seed ${seed}: ${n} vertices changed; outside the declared footprint: ${outside.length}${outside.length ? ': ' + outside.slice(0, 8).join(' | ') : ''}`);
+        expect(n, 'the fortress ground ran').toBeGreaterThan(0);
+        expect(outside, 'a vertex changed outside the declared footprint').toEqual([]);
+      }, 2_400_000);
+});
+
+describe("the removal exemption is exactly the recorded set: a solid deleted in G0's opening FAILS unless its id is recorded", () => {
+  it('buildJourney, seed 1', () => {
+    const off = withEdits(false, () => buildJourney(1));
+    const on = withEdits(true, () => PATHS[0][1](1));
+    // (a solid standing in G0's mouth, x 22 … 30, z 674 … 688 — off every edited cell: the ground there is main's)
+    const pick = on.level.solids.find((so) => so.box.max.x >= 22 && so.box.min.x <= 30 && so.box.max.z >= 674 && so.box.min.z <= 688 && off.solids.some((q) => q.id === so.id));
+    expect(pick, "a solid in G0's mouth").toBeDefined();
+    const mutated = { ...on.level, solids: on.level.solids.filter((so) => so !== pick) };
+    // (a copy of the level keeps the original's structure records — the late structures' own solids are theirs, not the
+    // edit's: `JOURNEY_PARTS` is keyed by the level object)
+    const parts = JOURNEY_PARTS.get(on.level);
+    if (parts) JOURNEY_PARTS.set(mutated, parts);
+    const unlisted = outsideDiff(off, mutated, on.removed);
+    expect(unlisted.solids.some((l) => l.includes(`#${pick!.id}`)), `#${pick!.id} deleted, not in the record: caught`).toBe(true);
+    const listed = outsideDiff(off, mutated, new Set([...on.removed, pick!.id]));
+    expect(listed.solids, `#${pick!.id} deleted and recorded: exempt`).toEqual([]);
+    console.log(`EXEMPTION seed 1: recorded ${on.removed.size} (${[...on.removed].map((i) => '#' + i).join(' ')}); #${pick!.id} ${pick!.tag ?? pick!.material} deleted in G0's mouth: unlisted → caught, listed → exempt`);
+  }, 2_400_000);
+});
+
+describe('the late ground edits change nothing outside their own cells', () => {
+  for (const seed of SEEDS)
+    for (const [path, build] of PATHS)
+      it(`${path}, seed ${seed}`, () => {
+        const off = withEdits(false, () => build(seed).level);
+        const onB = withEdits(true, () => build(seed));
+        const on = onB.level;
+        const d = outsideDiff(off, on, onB.removed);
+        console.log(`LATE EDITS ${path} seed ${seed}: ${d.cells} cells edited; the fortress's recorded removals ${onB.removed.size}; outside them: decor ${d.decor.length}, solids ${d.solids.length}, zones ${d.zones.length}; solids on the edited cells not grounded: ${d.grounded.length}${[...d.decor, ...d.solids, ...d.zones, ...d.grounded].length ? '\n  ' + [...d.grounded, ...d.decor, ...d.solids, ...d.zones].slice(0, 12).join('\n  ') : ''}`);
+        expect(d.cells, 'the edits ran').toBeGreaterThan(0);
+        expect(d.decor, 'decor outside the edited cells').toEqual([]);
+        expect(d.solids, 'solids outside the edited cells').toEqual([]);
+        expect(d.zones, 'zones outside the edited cells').toEqual([]);
+        expect(d.grounded, 'a solid on the edited cells not grounded on them').toEqual([]);
+      }, 2_400_000);
+});

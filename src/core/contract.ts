@@ -41,7 +41,12 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp';
+// 'wisp' — a ghost ninja of the Hollow Ronin's fight (user, 2026-12-20: "wisp enemies, that are ghost ninjas - give them a
+//          bit of a unique design … They will spawn in the ronin fight and assist"). A runtime actor (never a level spawn,
+//          never counted as a kill): it RISES (marked on the ground first, AnimState 'rise') and drifts rather than walks;
+//          light and fragile; its one attack is a marked strike ('wispStrike'); it fades out ('dissolve') when killed or
+//          when the fight ends. Characters draws a look distinct from the phantom and the Ronin.
 // 'heavy' — blue-armoured samurai foot soldier (user, 2026-12-18): heavy samurai armour, large two-handed katana (nōdachi),
 //           slow, heavy telegraphed attacks that cost 2 hearts (pips); guards fort fronts / gates. Not stealthy, not a climber.
 
@@ -298,7 +303,8 @@ export interface EnemySpawn {
    *  so a tester can finish the fight in one blow and check what follows (the power card, the shrine, the next leg).
    *  The game sets it from `?bosshp=N` (see src/game/registry.ts); boss modules honour it when present. */
   debugHp?: number;
-  /** For ninjas: their class (default 'blade'). */
+  /** For ninjas: their class (default 'blade'). Never 'wisp' in level data: wisps are runtime actors of the Hollow
+   *  Ronin's fight (the game rejects an authored wisp spawn). */
   class?: NinjaClass;
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
    *  alerted. Absent = stand / patrol as usual. */
@@ -316,7 +322,67 @@ export interface EnemySpawn {
    *    it stays passive and assassinable while the player remains within 3 m, and a road trigger does not spring it; it
    *    joins the ambush only if the player attacks something else or moves away.
    *  Absent = a normal spawn. */
-  ambush?: { at: Vec3; radius: number };
+  ambush?: {
+    at: Vec3;
+    radius: number;
+    /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
+     *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
+     *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
+     *  player may be placed ahead of him along `pursuePath`; otherwise they use the ordinary search around him.
+     *  ENDS: judged once per sim step in the group's first member update, after the player's update and before any
+     *  member of the group acts that step (so an end takes precedence over a strike due on the same step), in this
+     *  order: (e) / (b) by an event received since the group's last judgment, then (a), (c), (d). An event emitted
+     *  after that judgment counts on the next step; a group that takes the slot is first judged on the step after.
+     *   (a) SHELTER: the player's bounds' centre is inside the XZ footprint of any fort's `sealInside ?? courtyard`
+     *       (the gate controller's own "inside" test); or his body box overlaps any fort's authored `gate` box in XYZ
+     *       (open or shut); or a resume shrine shelters him: alive, on the ground (his own grounded state), with no boss
+     *       engaged anywhere, with his feet within 4 m horizontally of the shrine or inside one of its `activateZones`, whether or not that
+     *       shrine was already reached;
+     *   (b) a `playerReturned` with reason 'hazard' or 'water' since the group's last judgment ('unstuck' does not end
+     *       it; swimmable water alone does not);
+     *   (c) CORRIDOR: his feet (XZ) have been farther than 25 m from the pursuit's line (`pursuePath`) for at least
+     *       3 sim seconds within the trailing 10 s of this pursuit; coming back inside does not erase time already
+     *       counted (`LevelPath.width` is not used);
+     *   (d) NO GROUND: the group keeps one clock. A completed appear-point search by a living member that returns no
+     *       point starts it if it is unset; further failures leave it running; a completed search by any living member
+     *       that returns a point, or a strike started by any living member, clears it, and on a step with both a failure
+     *       and a clearing the clearing wins; skipped or throttled searches do neither. The pursuit ends when the clock
+     *       has run 10 sim seconds. While it is set no new portal arrival starts and its members keep to the point of
+     *       the pursuit's line nearest him; a member within reach of the player may still strike from where it stands,
+     *       with its full tell;
+     *   (e) `playerDied` since the group's last judgment.
+     *  ON AN END every pending attack of the group is aborted and nothing of it starts or lands on that step or after:
+     *  a portal in its tell or already vanished is closed with `teleportCancelled`; a strike's `enemyTelegraph` is not
+     *  withdrawn by an event, its strike simply never comes; a `groundTell` still in its warning is cancelled with
+     *  `groundTellCancel` (phantoms publish none). The slot and both clocks are cleared, and the living members go
+     *  home hidden and re-armed at their CURRENT health; the dead stay dead; the death of the last member frees the
+     *  slot and re-arms nothing. `playerRespawn` never resumes a pursuit. A re-armed pursuing group's road trigger cannot spring
+     *  again until the player has been outside the trigger regions of ALL its LIVING members, each padded by 1 m,
+     *  whenever he was inside one of those padded regions when it re-armed; the same holds for a player who respawns
+     *  inside one. A non-assassination hit by the player on a hidden member still wakes the group (as today). Shrine saves do
+     *  not store pursuit state or survivors' health: a reload restores the group hidden at spawn health under the
+     *  existing saved-kill rules.
+     *  ONE PURSUIT: only a road-trigger spring acquires the slot. While a group holds it (any member alive, phased out
+     *  or not), every other `pursue` group's road trigger is suppressed, not queued, and no other group's spring of
+     *  any kind makes the holder let go. When the slot frees, the player's position is checked against the suppressed
+     *  triggers again on that step. If several groups could take the slot on one step, the lowest `groupId` takes it
+     *  and the others stay suppressed. Discovery alone only marks a member FOUND, as for any ambush. A `pursue` group
+     *  woken by anything other than its road trigger (a hit on a hidden member, a squadmate's shout, a boss) never
+     *  pursues, with or without a holder: it behaves exactly as an ambush without `pursue` woken the same way. Only a
+     *  group whose ambush-marked spawns are all phantoms, and which shares no boss's `groupId`, can pursue; any other
+     *  group with `pursue` is reported by pursuit validation and runs as a leashed ambush. A group whose members are
+     *  all FOUND can still take the slot on its road trigger (its members stay passive while found).
+     *  Absent / false = today's leashed ambush. */
+    pursue?: boolean;
+    /** The `LevelPath.id`, or the ids in walking order, whose `points` joined end to end form the line a pursuit
+     *  follows: it bounds the corridor (c) (distance to the nearest segment of any named path or of the straight joins
+     *  between consecutive paths' ends), places a pursuit's arrivals ahead of a fast-moving player along its bends,
+     *  and gives the members' waiting point while no appear point exists (d). VALID only if every ambush-marked spawn
+     *  of the `groupId` sets `pursue: true` and names the same id or list, and every id resolves to exactly one
+     *  `Level.paths` entry with at least 2 points. Pursuit validation reports any violation, and at run time a
+     *  violation makes the WHOLE group a leashed ambush. Ignored when no member of the group sets `pursue`. */
+    pursuePath?: string | string[];
+  };
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -366,9 +432,11 @@ export interface Checkpoint {
    *  4 m, alive, on the ground, not in a boss fight), a death or a page reload resumes the run here, with the timer still
    *  running and deaths counted. Plain checkpoints (absent / false) are hazard-return and debug anchors only. */
   shrine?: boolean;
-  /** Shrines only: extra boxes that also count as reaching it (the player's feet inside any box, alive, grounded, not in
-   *  a boss fight), besides the 4 m radius. For a shrine that cannot stand on the main route, e.g. the Fort shrine in the
-   *  barracks: its zones cover the gate passage and the breach mouth, so walking into the fort arms it. */
+  /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
+   *  grounded, not in a boss fight, besides the 4 m radius; e.g. the Fort shrine at the bridge's near end, whose only
+   *  activation zone covers the bridge deck, so crossing toward the fort arms it (its 4 m radius still applies too).
+   *  A PLAIN checkpoint: the player's feet inside any box (alive) arm it as his hazard-return anchor, exactly as his
+   *  checkpoint radius does, a zone hit winning over proximity; it is never saved and never a resume point. */
   activateZones?: Box3[];
   /** Facing on resume (radians). Absent = toward the next point of the main path. */
   yaw?: number;
@@ -419,6 +487,16 @@ export interface Level {
    *  so a wrong tag can cost frames but never opens a route. Absent = one piece. */
   chunks?: LevelChunk[];
   terrain: TerrainData;
+  /** Optional DRAW-ONLY ground beyond the playable area (a far ridge that hides the level's edge). Each is a heightfield
+   *  in the same shape as `terrain` (its own origin, cell size and paint). Its XZ INTERIOR lies outside both `bounds` and
+   *  `terrain`'s own footprint (which may extend past `bounds`); its edge may touch `terrain`'s mesh edge. Where they touch,
+   *  the two RENDERED surfaces must agree along the whole shared segment (no crack, no step): either the edge vertices
+   *  align one for one, or the producer stitches them (e.g. `terrain`'s edge heights linear between the far tile's
+   *  coarser vertices), verified along the segment, not only at shared samples. The ground renderer draws it like
+   *  `terrain`. Physics, AI,
+   *  scatter, zones, water, chunks, budgets' collider counts and every gameplay validator ignore it: nothing can stand on
+   *  it, and it never moves a solid or a random draw of the level it surrounds. Absent = none. */
+  farTerrain?: TerrainData[];
   solids: Solid[];
   zones: Zone[];
   rivers: River[];
@@ -444,8 +522,9 @@ export interface Level {
    *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
    *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
   sections?: { id: string; name: string; pos: Vec3; yaw: number; /** forts behind this start whose bosses are skipped (default 0) */ skip?: number }[];
-  /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance only:
-   *  physics, AI and validators never read these. Absent = none drawn. */
+  /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance:
+   *  physics never reads these. Pursuit AI reads the path(s) named by a valid `ambush.pursuePath`; pursuit validation
+   *  checks the reference and group agreement. Absent = none drawn. */
   paths?: LevelPath[];
 }
 
@@ -603,7 +682,10 @@ export type AnimState =
   | 'lunge' // forward-held light: a closing thrust
   | 'backSlash' // back-held light: a retreating slash (a short hop back)
   | 'wideSlash' // side-held light: a wide arc for groups
-  | 'launched'; // a light enemy thrown into the air by a launcher (juggle window)
+  | 'launched' // a light enemy thrown into the air by a launcher (juggle window)
+  // spirits (the wisp)
+  | 'rise' // a wisp rising from its marked spot before it can act (presence ramps in)
+  | 'dissolve'; // a wisp fading out: killed, or its fight ended (no corpse)
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
@@ -620,6 +702,11 @@ export interface CharacterView {
   snowAssassin?: boolean;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
+  /** True while the actor cannot be targeted (a phantom phased out with no possible strike: alive and counted; it
+   *  re-enters the fight only by an ordinary marked arrival, though it may rematerialize unmarked when its fight ends
+   *  — the player dies or leaves its leash). Lock-on drops / retargets it and pick never chooses it. Absent or false =
+   *  the normal targeting rules apply (ordinary teleports can still prevent a new lock). */
+  untargetable?: boolean;
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
    *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
   deathDir?: Vec3;
@@ -905,6 +992,10 @@ export interface RunView {
   /** Seconds since runStart (simulation clock). */
   time: number;
   kills: number;
+  /** The run's UNIQUE kills: spawn ids counted once each (a respawned enemy re-killed and runtime actors never count).
+   *  Kill-earned heart pips are earned on this count (see GameEvents.maxHealthUp); the HUD's progress reads it. `kills`
+   *  above is the score, which carries streak weights. */
+  uniqueKills?: number;
   /** Deaths so far this run. */
   deaths?: number;
   /** Bosses defeated so far (0..4); the next boss is BOSS_ORDER[bosses]. */
@@ -914,7 +1005,9 @@ export interface RunView {
   result?: RunResult;
   /** undefined while running; null when finished but unranked (death, or slower than the top entries); else 1-based. */
   rank?: number | null;
-  /** Stored leaderboard: DESCOPED for now (user) — the game leaves it absent. */
+  /** On the end screen: this browser's local leaderboard for this level + seed (completed full clears only, best first:
+   *  the clear time, then fewer deaths, then more kills; at most 10), this run included when it placed (`rank`). Absent
+   *  for a practice start or before the run ends. The HUD draws it with its time, kills and deaths columns. */
   leaderboard?: readonly RunResult[];
   /** On the end screen: an X (Twitter) post intent with this run's score and a link to the game. The game shows a
    *  "Share on X" link that opens it; the HUD may also draw the score card it describes. */
@@ -935,8 +1028,11 @@ export interface FireZoneView {
    *  footprint as one; it cannot deal damage. `duration` includes the warning. Omitted: no zone-wide delay (any existing
    *  per-body grace still applies). */
   dangerStart?: number;
-  /** Low fire: metres above the TERRAIN under each point of the footprint up to which the lit zone hurts a body's FEET;
-   *  feet carried higher (a jump) clear it. Draw it no taller. Omitted: the existing vertical damage rules apply. */
+  /** Low fire: metres above the TERRAIN under a body's feet up to which the lit zone hurts it. The height is the feet's
+   *  height over the terrain at that point, never over a box top: feet carried higher clear it (a jump, or a platform
+   *  that raises them above `hurtHeight`; a lower platform does not). A low-fire zone lies on the terrain: fire on a
+   *  solid top (a meteor's burn) is its owner's own rule, not a `hurtHeight` zone. Draw it no taller. Omitted: the
+   *  existing vertical damage rules apply. */
   hurtHeight?: number;
 }
 
@@ -1024,8 +1120,18 @@ export interface GameEvents {
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
   /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
    *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands (legacy timing). When `dangerStart`
-   *  is set, `duration` instead spans warning + lit (see `dangerStart`). */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+   *  is set, `duration` instead spans warning + lit (see `dangerStart`). Wisps (the Hollow Ronin's ghost ninjas):
+   *  'wispRise' marks the spot a wisp will rise from (a disc at `a`, `radius`) before it can act; it never hurts.
+   *  'wispStrike' is a wisp's CHARGE. It will dash from `a` to `b` (both fixed at the tell's first tick): draw the lane
+   *  a → b, 2 × `halfWidth` wide, as its PATH: the dash deals no damage. At `b` it plants and cuts: a wedge of `radius`
+   *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, scheduled to light at
+   *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside
+   *  that wedge at the cut is hit. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
+   *  including on the contact tick itself.
+   *  FIRE FOOTPRINTS (fireLine / fireRing / meteor): each shape is published as its FEET-CENTRE hurt footprint: a body is
+   *  hurt only when the centre of its feet is inside it. A fireLine's `halfWidth` and a fireRing band's width already
+   *  include the body's reach; a meteor's `box` is the struck top grown by the body's half-width. */
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -1057,19 +1163,34 @@ export interface GameEvents {
      *  an owner may publish several tells in one tick, so owner + time is not a key). Absent: the tell is never cancelled. */
     tellId?: number;
     /** TIMING WHEN SET: from `startTime` (or, if that is absent, from when the tell is first seen) the shape is a WARNING
-     *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: its band at the starting radius, the centre
-     *  fixed) and CANNOT hurt; it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
+     *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: the whole disc of `radius` it will sweep,
+     *  within `reach`, the centre fixed) and CANNOT hurt; unless cancelled (see `groundTellCancel`), it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
      *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
     dangerStart?: number;
-    /** Low fire (fireLine / fireRing): metres above the TERRAIN under each point up to which the lit shape hurts a body's
-     *  FEET; feet carried higher (a jump) clear it. Such a shape lies on the terrain under each point, never at its
+    /** Low fire (fireLine / fireRing): metres above the TERRAIN under a body's feet up to which the lit shape hurts it
+     *  (the feet's height over the terrain there, never over a box top); feet carried higher clear it: a jump, or a
+     *  platform that raises them above `hurtHeight`. Such a shape lies on the terrain under each point, never at its
      *  target's feet; draw it no taller. Omitted: the existing vertical damage rules apply (the meteor's raised-top blast
-     *  keeps its own rule above). */
-    hurtHeight?: number };
+     *  keeps its own rule above).
+     *  meteor: when set, `hurtHeight` is the post-impact burn's upper damage limit in metres above the struck
+     *  footprint's surface (`box.max.y`), not the terrain. Cap the sustained flame tongues to that height; if omitted,
+     *  draw the legacy uncapped burn. The impact is separate: it reaches up to 2 m above the footprint and is not capped
+     *  by `hurtHeight`. */
+    hurtHeight?: number;
+    /** When true, this tell's lighting is ANNOUNCED: its owner settles it with exactly one of `groundTellLit` (on the
+     *  step its shape is admitted and can first hurt) or `groundTellCancel`, and a renderer lights it on `groundTellLit`,
+     *  never on a clock (render time can reach `startTime + dangerStart` a step before the simulation settles it).
+     *  Requires `tellId` and `dangerStart`. Absent: light on the clock as before. */
+    litEvent?: boolean };
+  /** The tell `tellId` of `ownerId` (published with `litEvent: true`) is LIT on this tick: its danger starts now. Sent
+   *  once, never for a tell that is cancelled. */
+  groundTellLit: { ownerId: number; tellId: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
-   *  or the attack was refused at its release. Only tells published WITH `dangerStart` and `tellId` are cancellable
-   *  (legacy tells are not). Emitted at most once per tell, and only strictly before its danger starts (never on or
-   *  after the ignition tick: a tell that lit stays lit). VFX fades that warning out as harmless (no flash, nothing lit).
+   *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
+   *  `dangerStart` and `tellId` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),
+   *  before or on the scheduled activation tick (`dangerStart`), and only if the action it warns of was called off before
+   *  execution; never after execution, even if the attack hit no target. On receipt VFX fades the matching tell as a
+   *  harmless warning and suppresses any further lit or flash rendering of it, even if it had begun to light that tick.
    *  `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
@@ -1102,6 +1223,15 @@ export interface GameEvents {
    *  seconds), then `{ closed: true }` when they become solid. `{ closed: false }` with no `closeIn` = open (also an
    *  aborted swing swinging back open). */
   gate: { fortId: number; closed: boolean; seal?: boolean; closeIn?: number };
+  /** The gate controller (src/core/gates.ts, game only) asks the PLAYER to step off a fort's gate / ward line, emitted
+   *  once per sim step while it holds: after `bossEngaged`, the gate's close has been pending for GATE_NUDGE_HOLD_S
+   *  SOLELY because the player's body overlaps the gate box or a ward box while his centre is inside the fort
+   *  (`sealInside` ?? courtyard); any other body on the line holds it as before (no nudge). `dir` is a unit horizontal
+   *  axis that carries him inward to clear floor; `minClear` is how far (m) along `dir` his body must travel to leave
+   *  the box. The PLAYER MOTOR must floor his velocity along `dir` at GATE_NUDGE_SPEED in EVERY state (grounded,
+   *  attacking, rolling, airborne, wall-running) while it receives this, with his control across `dir` free, no damage,
+   *  no stagger and no cancelled action; only a dead player is exempt. The door / veil renderers may draw the push. */
+  gateNudge: { fortId: number; actorId: number; dir: Vec3; minClear: number };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   /** An ambush springs (once per group): the tell. `pos` is the cover anchor where the ambushers hide (the centroid of
@@ -1110,6 +1240,10 @@ export interface GameEvents {
    *  after this event. One event = one cover patch. */
   ambush: { groupId: number; pos: Vec3; duration: number };
   playerRespawn: { pos: Vec3 };
+  /** The player was put back on his last safe ground without dying: out of deep water ('water'), from a kill volume or the
+   *  kill plane ('hazard'; the pip is reported by playerDamaged), or because he was stuck ('unstuck': a level fault; no
+   *  damage). Emitted by the player mechanics on the tick of the return; VFX draws the ink-swipe entrance at `pos`. */
+  playerReturned: { pos: Vec3; reason: 'water' | 'hazard' | 'unstuck' };
   /** The player pressed a power's key before winning it (user: the controls must show powers not yet obtained "so
    *  someone doesnt try them and get confused"). No effect in play; the HUD says how to earn it. Emitted by the player's
    *  mechanics wherever an ability press is refused because the ability is not unlocked (not for cooldown/charges). */
@@ -1293,8 +1427,12 @@ import type * as THREE from 'three';
 /** Ink-wash world (src/render/world/**): terrain, cliffs/solids, river, foliage, sky, mountains, mist, lights. */
 export interface WorldRenderer {
   /** Build meshes for the level and add them to the scene (also lights, fog, sky). Called once per level. */
-  /** `events` (optional): the sim's event bus, for world reactions to play (shrine bells on bossDefeated, …). */
-  init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>): void;
+  /** `events` (optional): the sim's event bus, for world reactions to play (shrine bells on bossDefeated, …).
+   *  `eventTime` (optional): the sim time an in-step event belongs to (the end of that step), the same clock the
+   *  characters and VFX get from `attach`, so a world reaction to an event (e.g. the Ronin fog clearing under a
+   *  warning and releasing it on cancel) runs on exactly the clock VFX draws that warning on. Absent: use the
+   *  previous render time. */
+  init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number): void;
   /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
    *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
   update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;

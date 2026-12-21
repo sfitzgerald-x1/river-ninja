@@ -189,19 +189,30 @@ describe("the journey, HEAD 1: the Empress's court live", () => {
         const band = { x: S.min.x + 0.5 + 0.7, z: zb };
         // ON the wall's top: 'walltop' at its inner edge (centre 0.08 m in from it: the body, r 0.35, clear of the fire wall's
         // plane 0.4 m outside — inside her new box, outside the old inner-face box); 'walltopMid' at its middle (the body
-        // overlaps the fire wall's plane: the controller never makes a ward solid on a body, so the swing waits)
+        // overlaps the fire wall's plane: the controller never makes a ward solid on a body — the gate nudge walks him off it)
         const top = { x: where === 'walltopMid' ? (westWall.box.min.x + westWall.box.max.x) / 2 : westWall.box.max.x - 0.08, y: westWall.box.max.y + 0.02, z: zb };
         let stage = 0;
         let moved = false;
+        // (the moves stay under her 6 m respawn-jump threshold: from where he stands when she engages, along the band's line
+        // to the band in ≤ 5 m steps, one per tick — her gate is centred on the journey, ~15 m from her west wall)
+        const hops: { x: number; z: number }[] = [];
         const orig = sim.step.bind(sim);
         (sim as unknown as { step: (i: unknown, d: number) => unknown }).step = (i, d) => {
           const r = orig(i as never, d);
           const m = (player as unknown as { motor: { pos: { x: number; y: number; z: number }; vel?: { x: number; y: number; z: number } } }).motor;
           if (stage === 0 && engagedAt.includes(2)) {
-            stage = 1;
-            Object.assign(m.pos, band);
+            stage = 0.5;
+            const n = Math.max(1, Math.ceil(Math.hypot(band.x - m.pos.x, band.z - m.pos.z) / 5));
+            for (let k = 1; k <= n; k++) hops.push({ x: m.pos.x + ((band.x - m.pos.x) * k) / n, z: m.pos.z + ((band.z - m.pos.z) * k) / n });
+          }
+          if (stage === 0.5 && hops.length) {
+            const h = hops.shift()!;
+            Object.assign(m.pos, { x: h.x, z: h.z });
             if (m.vel) Object.assign(m.vel, { x: 0, y: 0, z: 0 });
-            if (where === 'band') moved = true;
+            if (!hops.length) {
+              stage = 1;
+              if (where === 'band') moved = true;
+            }
           } else if (stage === 1 && where !== 'band') {
             stage = 2;
             moved = true;
@@ -213,11 +224,17 @@ describe("the journey, HEAD 1: the Empress's court live", () => {
         };
         driveRoute(sim, player, [{ x: player.pos.x, z: player.pos.z }, { x: gx, z: g.min.z - 2 }, { x: gx, z: C.min.z + 3 }], { legTimeout: 40, onStep: () => (moved ? 'moved' : null) });
         const inp = emptyInput();
-        for (let t = 0; t < 8 / FIXED_DT && !gates.isClosed(2); t++) sim.step(inp, FIXED_DT);
+        let hurt = 0;
+        sim.events.on('playerDamaged', (e) => (hurt += e.amount));
+        let waited = 0;
+        for (let t = 0; t < 8 / FIXED_DT && !gates.isClosed(2); t++) { sim.step(inp, FIXED_DT); waited += FIXED_DT; }
         const inCourt = player.pos.x >= C.min.x && player.pos.x <= C.max.x && player.pos.z >= C.min.z && player.pos.z <= C.max.z;
         const onTop = Math.abs(player.pos.y - westWall.box.max.y) < 0.2 && player.pos.x >= westWall.box.min.x && player.pos.x <= westWall.box.max.x;
         console.log(`journey A2 sealInside [${box}, ${where}]: engaged ${engagedAt.join(',') || 'none'}; player at (${player.pos.x.toFixed(2)}, ${player.pos.y.toFixed(2)}, ${player.pos.z.toFixed(2)}), in her courtyard ${inCourt}, on the wall top ${onTop}; gate closed ${gates.isClosed(2)}, warded ${gates.isWarded(2)}`);
-        return { inCourt, onTop, closed: gates.isClosed(2), warded: gates.isWarded(2), engaged: engagedAt.includes(2), times: engagedAt.filter((q) => q === 2).length };
+        // (on her fire wall's plane: the body's footprint (r 0.35) overlapping the west fire wall's box)
+        const fw = (ff.wards ?? []).find((w) => w.max.x <= S.min.x + 1e-6 && w.max.z - w.min.z > 10);
+        const onPlane = !!fw && player.pos.x - 0.35 < fw.max.x && player.pos.x + 0.35 > fw.min.x && player.pos.z > fw.min.z && player.pos.z < fw.max.z;
+        return { inCourt, onTop, onPlane, waited, hurt, closed: gates.isClosed(2), warded: gates.isWarded(2), engaged: engagedAt.includes(2), times: engagedAt.filter((q) => q === 2).length };
       };
       const engagedOnce = (r: { times: number }) => r.times === 1;
       const band = walk('mine', 'band');
@@ -232,9 +249,15 @@ describe("the journey, HEAD 1: the Empress's court live", () => {
       expect(bandOff.closed).toBe(false);
       expect(top.onTop && top.closed && top.warded).toBe(true); // ON her wall's top: inside — her gate closed, her fire walls up
       expect(topInner.closed).toBe(false); // the control: with the old inner-face box he was "outside" there
-      // (a body on the wall top's outer half overlaps the fire wall's plane: the swing waits, gate open, she still engaged
-      // once — the controller's never-solid-on-a-body rule; the walls rise the moment he steps off it)
-      expect(topMid.onTop && !topMid.closed && engagedOnce(topMid)).toBe(true);
+      // (a body on the wall top's outer half overlaps the fire wall's plane. Before the gate nudge the swing waited there —
+      // gate open, she engaged once — the controller's never-solid-on-a-body rule. WITH THE GATE NUDGE (#403) he is walked
+      // inward off the line: she engages once, and within the class A / B bound (≤ 6 s) her gate closes with her fire walls
+      // up, he no longer stands on the fire wall's plane, and he takes no damage)
+      expect(engagedOnce(topMid)).toBe(true);
+      expect(topMid.closed && topMid.warded).toBe(true);
+      expect(topMid.waited).toBeLessThanOrEqual(6);
+      expect(topMid.onPlane).toBe(false);
+      expect(topMid.hurt).toBe(0);
     });
 
   it('seed 1: NOT skipped, she still seals her court — a player who steps in engages her and her front gate goes solid', T, () => {

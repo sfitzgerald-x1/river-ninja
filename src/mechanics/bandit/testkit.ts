@@ -9,6 +9,7 @@ import { Sim } from '../../core/sim';
 import { terrainFromFn } from '../../core/terrain';
 import { createCombatKit } from '../combat';
 import { createNinja } from '../enemies';
+import { createArcher } from '../archer';
 import { createPlayer } from '../player';
 import { byClass, spawnEnemies, type EnemyFactory, type ShurikenFactory } from '../shared/enemy';
 import type { PlayerActor } from '../shared/player';
@@ -67,7 +68,8 @@ function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player
   level.spawns.enemies = spawns;
   const enemies: Actor[] = [];
   const gates = new GateController(sim);
-  spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit }), ...(opts.shogun ? { shogun: opts.shogun } : {}) }, { shuriken }, (a) => {
+  // archers too (the real fort's post archers: fight(..., { camp: 'fort' }))
+  spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit, archer: createArcher }), ...(opts.shogun ? { shogun: opts.shogun } : {}) }, { shuriken }, (a) => {
     enemies.push(a);
     sim.add(a);
   });

@@ -219,7 +219,14 @@ describe('the ascent (buildAscent)', () => {
     for (const s of steps) expect(s.box.max.y - s.box.min.y).toBeGreaterThan(0.5);
     const posts = level.solids.filter((s) => s.tag === 'torii-post' || s.tag === 'ronin-post');
     const torii = level.decor.filter((d) => d.kind === 'torii');
-    expect(posts.length).toBe(torii.length * 2);
+    // every torii keeps its two round post colliders EXCEPT the POND STAIR's three (z −75.5, −70.5, −65.5 on its x −38
+    // line): they stand in the cut's steep band beside its treads, where a post made a V a sliding body lodged in (the
+    // user's stuck spot; `stairPostsOutOfSteepBands`) — the drawn torii stays; the terrain fix that lets them be solid
+    // again is parked
+    const pond = torii.filter((d) => Math.abs(d.pos.x + 38) < 0.5 && [-75.5, -70.5, -65.5].some((z) => Math.abs(d.pos.z - z) < 0.5));
+    expect(pond.length).toBe(3);
+    for (const d of pond) expect(posts.filter((p) => Math.hypot((p.box.min.x + p.box.max.x) / 2 - d.pos.x, (p.box.min.z + p.box.max.z) / 2 - d.pos.z) < 4)).toEqual([]);
+    expect(posts.length).toBe((torii.length - pond.length) * 2);
     // (no torii within 18 m of a seal or of an arena pad: a post top there is a relay — plan §11.2a)
     expect(torii.length).toBeGreaterThanOrEqual(12);
     for (const p of posts) expect(p.shape).toBe('cylinder');

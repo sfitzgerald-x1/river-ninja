@@ -1,6 +1,7 @@
 // Integrated game entry (3D). Owned by the captain. Wires every merged component together:
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
+import { PauseControl } from './pauseControl';
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { AbilityId, Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
@@ -15,10 +16,14 @@ import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav, squadsOf } from '../mechanics/enemies';
+import { rememberAuthoredZones } from '../mechanics/archer';
 import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
+import { HeartTracker } from './hearts';
+import { PLAYER } from '../mechanics/shared/tuning';
+import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
@@ -37,6 +42,9 @@ const stage = createStage();
 await bootStage('shaping the valley…', BOOT.level);
 // the prebuilt default level when the build shipped one (prebuiltLevel.ts), else built here as before
 const { level, source: levelSource } = await loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
+// the archers' no-draw zones use the AUTHORED ambush triggers (#423 review): snapshot them before a save reload or a
+// debug start prunes level.spawns.enemies (applySaveToLevel / applyDebugStart below)
+rememberAuthoredZones(level);
 Object.assign(window, { __rnLevelSource: levelSource, __rnLevelAt: performance.now() }); // load diagnostics (perf, tests)
 // the end of this build's route, if a later arena stands closed (chapter.ts); read BEFORE a debug start removes bosses
 const chapter = chapterEnd(level);
@@ -147,7 +155,34 @@ const GAME_URL = levelLink((import.meta.env.VITE_GAME_URL as string | undefined)
 // only then does the run end and the end screen fade in.
 const FALL_BEAT = 2.2;
 // a death no longer ends the run: it is counted, the clock keeps running, and the player resumes at the last shrine
-const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT, { resumeOnDeath: true });
+// the local leaderboard (user: "a self-leaderboard that gets stored locally on the users browser … track clear times,
+// with # of kills and # of deaths"): one board per level + seed; a practice start is never recorded
+const board = PRACTICE ? undefined : new LocalLeaderboard(storage, boardKey(levelKey(params)));
+const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT, { resumeOnDeath: true, board });
+// Play again (user: "when you finish the game, it should offer you the option to play again"): shown on the end screen
+// with the share link; a fresh run (the finished run's save is already closed by store.finish()).
+const againBtn = document.createElement('button');
+againBtn.className = 'rn-again';
+againBtn.type = 'button';
+againBtn.textContent = 'Play again';
+againBtn.hidden = true;
+againBtn.addEventListener('click', () => playAgain());
+/** A fresh run, never a resume: the ?newrun path (loads no save; a reader tab can't clear another tab's save, and doesn't). */
+function playAgain(): void {
+  const q = new URLSearchParams(location.search);
+  q.set('newrun', '1');
+  location.assign(`${location.pathname}?${q}${location.hash}`);
+}
+document.body.appendChild(againBtn);
+// kill-earned heart pips (user: start 4, +1 at 10 / 25 / 60 unique kills, 7 at most): the count is the run's unique kills
+// (RunTracker's counted spawn ids: a respawned enemy re-killed or a runtime actor never counts). The RunTracker's own
+// `hit` listener runs first (it subscribed first), so `uniqueKills` already includes this kill.
+const hearts = new HeartTracker(PLAYER.hearts);
+sim.events.on('hit', (e) => {
+  if (!e.killed || e.attackerId !== player.id) return;
+  const up = hearts.onKills(run.uniqueKills);
+  if (up) sim.events.emit('maxHealthUp', up);
+});
 const shareLink = document.createElement('a');
 shareLink.className = 'rn-share';
 shareLink.target = '_blank';
@@ -178,17 +213,19 @@ sim.events.on('runEnd', ({ result }) => {
   touch.dispose();
   // a NEW press after the end screen is up (the killing blow's own click / tap must not restart instantly)
   setTimeout(() => {
-    stage.canvas.addEventListener('pointerdown', () => location.reload(), { once: true });
+    stage.canvas.addEventListener('pointerdown', () => playAgain(), { once: true });
     window.addEventListener('keydown', (e) => {
-      if (RESTART_KEYS.has(e.code) && !e.repeat) location.reload();
+      if (RESTART_KEYS.has(e.code) && !e.repeat) playAgain();
     });
   }, RESTART_GUARD_MS);
 });
 cam.snap(player.pos, level.spawns.playerYaw);
 
 // --- renderers ---------------------------------------------------------------------------------
+// the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
+let stepDt = FIXED_DT;
 const world = components.createWorldRenderer();
-world.init(level, stage.scene, stage.renderer, sim.events);
+world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
 // a restored run: show the bells its beaten bosses earned (revealed, or already rung) without replaying any event
 if (saved) restoreBells(world, level, saved.beaten, saved.rung);
 sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
@@ -196,8 +233,6 @@ sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
 );
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
-// the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
-let stepDt = FIXED_DT;
 chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 const vfx = components.createVfx();
 vfx?.attach(sim.events, () => sim.time + stepDt); // same event clock as the characters: the Berserk eruption peaks on the brace frame
@@ -354,6 +389,9 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
+  // the heart max for this (re)spawn / resume / restore: set, nothing healed, no message (a restored run's counted kills
+  // came back with run.restore above)
+  sim.events.emit('maxHealthUp', hearts.sync(run.uniqueKills));
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 
@@ -522,18 +560,64 @@ function toast(text: string): void {
 // New run (pause screen): forget the saved run and start over. Practice starts have no save, so no button.
 const newRunBtn = document.createElement('button');
 newRunBtn.className = 'rn-newrun';
-newRunBtn.textContent = 'New run (forget this run)';
+newRunBtn.type = 'button';
+// user: "make this button more stylized": an ink pill with a red seal, styled in style.css (.rn-newrun)
+newRunBtn.setAttribute('aria-label', 'New run (forget this run)');
+newRunBtn.innerHTML =
+  '<span class="rn-newrun-seal" aria-hidden="true">新</span><span class="rn-newrun-label">New run</span>' +
+  '<span class="rn-newrun-note" aria-hidden="true">forget this run</span>';
 newRunBtn.hidden = true;
-newRunBtn.style.cssText =
-  'position:fixed;left:50%;bottom:14%;transform:translateX(-50%);font:16px Georgia,serif;color:#151515;background:rgba(242,238,228,.9);border:1px solid #151515;padding:6px 16px;cursor:pointer;z-index:26';
 newRunBtn.addEventListener('click', () => {
   store.clear(); // closed: the reload's pagehide must not write this run back
   location.reload();
 });
 document.body.appendChild(newRunBtn);
 
+// More games (pause screen, user: "I want to have a link back to my site's play directory here - can we add a 'More
+// games' button on the top left or right which maps to: https://play.scottfitzgerald.ai/"). Same tab: the run is saved
+// on pagehide, so coming back resumes it.
+const MORE_GAMES_URL = 'https://play.scottfitzgerald.ai/';
+const moreGamesLink = document.createElement('a');
+moreGamesLink.className = 'rn-moregames';
+moreGamesLink.href = MORE_GAMES_URL;
+moreGamesLink.innerHTML = '<span class="rn-moregames-arrow" aria-hidden="true">←</span>More games';
+moreGamesLink.hidden = true;
+document.body.appendChild(moreGamesLink);
+
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
+
+// Esc opens the menu (user: "the esc menu"; "add a subtle, esc to see menu cue on the bottom left"). With the mouse
+// captured, the browser spends Esc on releasing it (the page never sees that keypress), so losing the pointer lock
+// mid-run opens the pause sheet: one Esc, menu up. Esc / Tab / P (or clicking back into the view) resumes.
+// ONE place decides pause for the keys and the mouse lock alike (Sol, #418), whichever event arrives first:
+// - the same lifecycle guard for both: no pause before the start, after the run, through the fall or the respawn swipe;
+// - a lock change that pauses / resumes swallows the key toggle arriving with it (Esc's own keydown, a repeat, a queued
+//   P), so the two never undo each other;
+// - a menu opened by Tab / P frees the mouse so its links are clickable, and that release (like the debug picker's) is
+//   ours: it doesn't count as another pause.
+const pauseCtl = new PauseControl({
+  allowed: () => !awaitingStart && !runEnded && !run.falling && spawnT <= 0,
+  locked: () => !!document.pointerLockElement,
+  exitLock: () => document.exitPointerLock(),
+  now: () => performance.now(),
+});
+document.addEventListener('pointerlockchange', () => {
+  if (touch.active) return;
+  pauseCtl.lockChanged();
+  paused = pauseCtl.paused;
+});
+// the HUD keeps drawing a boss bar ~1 s of SIM time after disengage (its end flourish; it holds while paused): the cue
+// waits it out on the same clock, counted down in the fixed step only while the game runs (Sol, #418)
+let bossBarHold = 0;
+
+// The cue itself: a quiet ink line, bottom left, desktop only, while a run is live and the sheet is closed. Touch
+// players open the menu with the pause button under the dials (labelled by the touch layer), so no key cue there.
+const menuCue = document.createElement('div');
+menuCue.className = 'rn-menucue';
+menuCue.innerHTML = '<span class="rn-menucue-key">Esc</span><span class="rn-menucue-sep" aria-hidden="true">·</span>Menu';
+menuCue.hidden = true;
+document.body.appendChild(menuCue);
 
 // The controls are taught in-game by the HUD's contextual ink cues and listed on its pause sheet (Tab / P); the old
 // top-right banner only remains as a fallback when no HUD is wired (greybox stand-in builds).
@@ -576,8 +660,12 @@ const loop = new Loop({
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
       return;
     }
-    if (i.pressed.pause && !run.falling) paused = !paused; // no pause sheet over the fall
+    if (i.pressed.pause) { // guarded: no sheet over the start, the fall, the respawn swipe
+      pauseCtl.key();
+      paused = pauseCtl.paused;
+    }
     if (paused) return;
+    if (bossBarHold > 0) bossBarHold -= dt;
     let scale = 1;
     if (deathSlowT > 0) {
       deathSlowT -= dt;
@@ -648,6 +736,12 @@ const loop = new Loop({
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
     if (runEnded) endClock.tick(frameDt);
+    // hidden while a boss bar is drawn (and its ~1 s end flourish): under ~1070 px wide its left end reaches the cue (VFX)
+    if (hv.boss) bossBarHold = 1.2;
+    const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && bossBarHold <= 0;
+    if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
+    const showMoreGames = paused && !runEnded;
+    if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
     if (showNewRun) {
@@ -664,6 +758,7 @@ const loop = new Loop({
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
       if (endClock.shareVisible) shareLink.hidden = false;
     }
+    if (runEnded && endClock.shareVisible && againBtn.hidden) againBtn.hidden = false; // Play again: practice runs too
 
     // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
     if (sceneCompiled || !awaitingStart) {
@@ -828,6 +923,9 @@ function mountDebugMenu(): void {
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'Backquote' || e.repeat) return;
     panel.hidden = !panel.hidden;
-    if (!panel.hidden && document.pointerLockElement) document.exitPointerLock();
+    if (!panel.hidden && document.pointerLockElement) {
+      pauseCtl.ownUnlock(); // the picker's release is ours, not a pause
+      document.exitPointerLock();
+    }
   });
 }
