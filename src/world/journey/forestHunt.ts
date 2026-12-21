@@ -69,6 +69,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   if (!leg4) return;
   const hf = new Heightfield(level.terrain);
   const th = (x: number, z: number) => hf.height(x, z);
+  const replacedPath = (id: string, how?: 'removed' | 'added') => (stretch.replaced ??= []).push({ kind: 'path', id, by: F.by, ...(how === 'removed' ? { removed: true } : how === 'added' ? { added: true } : {}) });
   const replaced = (kind: 'enemy' | 'zone' | 'decor' | 'solid' | 'checkpoint', id: number, how?: 'removed' | 'added') =>
     (stretch.replaced ??= []).push({ kind, id, by: F.by, ...(how === 'removed' ? { removed: true } : how === 'added' ? { added: true } : {}) });
 
@@ -84,7 +85,17 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const rec: ForestHuntRecord = { bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, zones: [], paths: [] }, hunters: [], omitted: [], trails: [] };
   const oldIds = new Set<number>(F.oldIds);
   const old = level.spawns.enemies.filter((e) => oldIds.has(e.id));
+  // (the hunters take the forest phantoms' place in the enemy list: every other enemy keeps its index)
+  const at0 = level.spawns.enemies.findIndex((e) => oldIds.has(e.id));
   level.spawns.enemies = level.spawns.enemies.filter((e) => !oldIds.has(e.id));
+  const insertAt = at0 < 0 ? level.spawns.enemies.length : at0;
+  const hunterRecords: EnemySpawn[] = [];
+  // (F1–F5 leave the leg's record — its squads and their fight grounds — with the forest phantoms they were)
+  const F15 = /^F[1-5]$/;
+  for (const st of [leg4, ...(leg4.late ?? []).map((l) => l.structures)]) {
+    st.squads = st.squads.filter((q) => !F15.test(q.key ?? ''));
+    st.checks.fights = st.checks.fights.filter((f) => !F15.test(f.key));
+  }
   const ringTop = (b: Solid['box']) => {
     let hi = -Infinity;
     for (let x = b.min.x - 1; x <= b.max.x + 1 + 1e-9; x += 0.5)
@@ -119,6 +130,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   level.zones = level.zones.filter((z) => !retireZone(z));
   const roadGone = (level.paths ?? []).filter((p) => p.leg === 4 && F.roadIds.test(p.id) && p.points.every((q) => inside(q.x, q.z) || q.z < S0.z));
   rec.removed.paths = roadGone.map((p) => p.id);
+  for (const p of roadGone) replacedPath(p.id, 'removed');
   level.paths = (level.paths ?? []).filter((p) => !roadGone.includes(p));
   // a leg-4 road that runs on through the floor (the village road from the old bridge): trimmed to its points beyond the
   // floor, from the exit nearest its first one (the trails are the forest's ways)
@@ -129,6 +141,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     const x = exits.reduce((b, n) => (Math.hypot(n.x - out[0].x, n.z - out[0].z) < Math.hypot(b.x - out[0].x, b.z - out[0].z) ? n : b), exits[0]);
     p.points = [{ x: x.x, y: th(x.x, x.z), z: x.z }, ...out];
     rec.removed.paths.push(`${p.id} (trimmed to the floor's edge)`);
+    replacedPath(p.id);
   }
 
   // (3) BUILT: the forest's own records, each with a fresh id after the last of its kind
@@ -156,6 +169,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     const bridge = ends.includes('BS') && ends.includes('BN');
     level.paths = [...(level.paths ?? []), { leg: 4, id, points: t.pts.map(([x, z]) => ({ x, y: feetY(x, z), z })), width: F.trailWidth, surface: bridge ? 'boards' : 'earth', ...(t.lit ? { main: true } : {}) }];
     rec.trails.push(id);
+    replacedPath(id, 'added');
   }
   // the lanterns
   for (const l of FOREST_DESIGN.lanterns) addDecor({ leg: 4, id: decorId(), kind: 'stoneLantern', pos: { x: l.x, y: feetY(l.x, l.z), z: l.z }, yaw: 0, scale: 1, seed: Math.round(Math.abs(l.x * 131 + l.z * 17)) % 100_000, tag: l.lit ? 'forest-lantern-lit' : 'forest-lantern-dark' });
@@ -294,7 +308,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     const y = feetY(p.x, p.z);
     const yaw = rf(yawOf({ x: S0.x - p.x, y: 0, z: S0.z - p.z }));
     const pos = { x: rf(p.x), y, z: rf(p.z) };
-    level.spawns.enemies.push({ leg: 4, id, kind: 'ninja', class: 'phantom', pos, yaw, groupId: gOf.get(p.group)!, ambush: { at: { ...pos }, radius: 4, hunt: F.id } });
+    hunterRecords.push({ leg: 4, id, kind: 'ninja', class: 'phantom', pos, yaw, groupId: gOf.get(p.group)!, ambush: { at: { ...pos }, radius: 4, hunt: F.id } });
     replaced('enemy', id, old.some((o) => o.id === id) ? undefined : 'added');
     rec.hunters.push({ id, group: gOf.get(p.group)!, kind: p.kind, x: pos.x, z: pos.z, moved: rf(p.moved), hide: 0 });
     // its hide: a thicket 3 … 5 m from it, where the most of its 5 × 5 m box is plantable floor (off every trail and every
@@ -306,6 +320,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     rec.hunters[rec.hunters.length - 1].hide = hideShare;
     addZone({ leg: 4, id: zoneId(), kind: 'thicket', box: box3(rf(hx - F.hide.size / 2), rf(lo - 0.05), rf(hz - F.hide.size / 2), rf(hx + F.hide.size / 2), rf(hi + 3), rf(hz + F.hide.size / 2)), tag: 'hunter-hide' });
   });
+  level.spawns.enemies.splice(insertAt, 0, ...hunterRecords);
   for (const o of old) if (!usedOld.has(o.id)) replaced('enemy', o.id, 'removed');
 
   // (5) THE HUNT
@@ -325,7 +340,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
 };
 
 /** a flood of walkable, dry 2 m cells from (x, z): a step to a neighbour within the walk slope and ≤ 1.2 m of rise */
-function floodFrom(hf: Heightfield, water: PhysicsWorld, x0: number, z0: number): (x: number, z: number) => boolean {
+export function floodFrom(hf: Heightfield, water: PhysicsWorld, x0: number, z0: number): (x: number, z: number) => boolean {
   const X0 = -130;
   const Z0 = 520;
   const C = 110;
