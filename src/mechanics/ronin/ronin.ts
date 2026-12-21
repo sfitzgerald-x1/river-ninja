@@ -1453,7 +1453,7 @@ export class HollowRonin implements BossActor, WispHost {
       const next = this.findStringSpot(ctx);
       if (next) this.portal = next.pos;
     }
-    const portal = this.portal!;
+    let portal = this.portal!;
     const side = this.vanishFrom ?? this.pos;
     // revalidate EVERY portal before relocating: something may have moved into one, a gate closed, fire was lit
     if (!this.spotOk(ctx, portal, { ignore: ctx.player ?? undefined, sideRef: side })) {
@@ -1466,6 +1466,33 @@ export class HollowRonin implements BossActor, WispHost {
       this.attack = 'step';
       this.fakePortals = [];
       this.feint = null;
+    }
+    // (deck stall, the boss reviewer) a PRESSED start's marks must be in the player's view AT THE OPEN TICK (he may have
+    // moved during the vanish): the live eye ray to every mark. A feint with any hidden mark is a plain step-strike; a
+    // hidden step-strike searches again from where he stands now (the pressed filter) and opens there; none in view →
+    // NOTHING opens (no mark, no cut; the body back where it vanished; the pressed clock runs again from idle). A
+    // string's later cut that would open hidden ends the string. Ordinary (seen) cuts: unchanged (breaking line = a dodge).
+    if (this.lastStartPressed && ctx.player) {
+      if (this.feint && !this.feint.portals.every((q) => this.markSeen(ctx, q))) {
+        this.attack = 'step';
+        this.fakePortals = [];
+        this.feint = null;
+      }
+      if (!this.markSeen(ctx, portal)) {
+        if (this.stringIdx >= 2) {
+          this.endStringEarly(ctx, 'blocked');
+          return;
+        }
+        this.pressed = true;
+        const again = this.findPortal(ctx, { ...ctx.player.pos }, true);
+        this.pressed = false;
+        if (!again || !this.spotOk(ctx, again, { ignore: ctx.player, sideRef: side })) {
+          this.abortPortal(ctx, 'blocked');
+          return;
+        }
+        this.portal = again;
+        portal = again;
+      }
     }
     const tell = this.tellLen;
     this.vel = { x: 0, y: 0, z: 0 };

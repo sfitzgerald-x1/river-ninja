@@ -9,7 +9,7 @@ import type { Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { FIXED_DT } from '../../core/contract';
 import { GateController } from '../../core/gates';
-import { emptyInput } from '../../core/input';
+import { emptyInput, scriptedInput } from '../../core/input';
 import { buildJourney } from '../../world/ascent/journey';
 import { setupReal } from './testkit';
 import { RONIN_AI } from './ronin';
@@ -171,5 +171,108 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
       expect(res.every((r) => r === 'yes')).toBe(true);
     }
     expect(RONIN_AI.pressAfter).toBe(4.5);
+  });
+
+  // ---- (the boss reviewer, be4be20d) A PRESSED MARK MUST BE IN HIS VIEW AT THE TICK IT OPENS, not only when chosen: he
+  // may move during the 18-tick vanish. The live eye ray (top of his bounds − 0.15 m) to every pressed appear mark is
+  // clear, or nothing opens (the vanish ends where he stood; the next pressed start comes within 6 s).
+  type Move = { appears: number; hidden: number; aborted: number; starts: number[]; hits: number; earlyHits: number; maxGap: number };
+  /** The real Player at `ply` facing the Ronin at `him`; during every PRESSED vanish (or only the first) he moves along
+   *  `dir` (camera yaw), walking or sprinting; otherwise he stands. Ray test: raycast from his live eye (the reviewer's). */
+  function moveRun(him: Vec3, ply: Vec3, dir: number | null, opts: { sprint?: boolean; crouch?: boolean; every?: boolean; seconds?: number } = {}): Move {
+    const lv = level();
+    const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+    const face = Math.atan2(him.x - ply.x, him.z - ply.z);
+    const w = setupReal(lv.spawns.enemies.filter((e) => e.groupId === boss.groupId), ply, lv, face) as B;
+    const s = w.sim;
+    const gates = new GateController(s, { swing: true });
+    s.step(emptyInput(), FIXED_DT); gates.step();
+    for (const e of w.phantoms as B[]) e.die(w.ctx(), true);
+    const r = w.ronin, p = w.player;
+    r.notice(w.ctx(), { ...p.pos }, 'boss');
+    Object.assign(r.pos, him); Object.assign(p.pos, ply);
+    r.yaw = r.wantYaw = Math.atan2(ply.x - him.x, ply.z - him.z);
+    const out: Move = { appears: 0, hidden: 0, aborted: 0, starts: [], hits: 0, earlyHits: 0, maxGap: 0 };
+    const t0 = s.time;
+    let inVanish = false, moved = 0, sawAppear = false;
+    const tellAt: { t: number; d: number }[] = [];
+    s.events.on('enemyTelegraph', (e: B) => { if (e.enemyId === r.id) tellAt.push({ t: s.time, d: e.duration }); });
+    s.events.on('playerDamaged', () => { out.hits++; const last = tellAt[tellAt.length - 1]; if (!last || s.time - last.t < last.d - FIXED_DT - 1e-9) out.earlyHits++; });
+    s.events.on('teleport', (e: B) => {
+      if (e.actorId !== r.id || !r.lastStartPressed) return;
+      if (e.phase === 'vanish' && r.debug().state !== 'evade') { inVanish = true; sawAppear = false; }
+      if (e.phase === 'appear' && inVanish) {
+        out.appears++; sawAppear = true;
+        const b = p.bounds();
+        const eye = { x: p.pos.x, y: b.max.y - 0.15, z: p.pos.z };
+        if (s.physics.raycast(eye, { x: e.to.x, y: e.to.y + 0.3, z: e.to.z })) out.hidden++;
+      }
+    });
+    let prev = r.debug().state as string;
+    const n = Math.round((opts.seconds ?? 12) / FIXED_DT);
+    for (let i = 0; i < n; i++) {
+      const st0 = r.debug().state as string;
+      const vanishing = st0 === 'stepVanish' && r.lastStartPressed;
+      const go = dir !== null && vanishing && (opts.every || moved === 0 || inVanish && moved === 1);
+      const downs: B[] = opts.crouch ? ['sneak'] : [];
+      if (go) { downs.push('forward'); if (opts.sprint) downs.push('sprint'); }
+      s.step(scriptedInput(downs, [], [], go ? dir! : Math.atan2(r.pos.x - p.pos.x, r.pos.z - p.pos.z)), FIXED_DT);
+      gates.step();
+      p.health.hp = p.health.max;
+      const st = r.debug().state as string;
+      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) out.starts.push(s.time - t0);
+      if (prev === 'stepVanish' && st !== 'stepTell' && st !== 'stepVanish' && inVanish) { if (!sawAppear) out.aborted++; }
+      if (prev === 'stepVanish' && st !== 'stepVanish') { if (inVanish && go === false && moved === 0) moved = 1; if (inVanish) { inVanish = false; if (moved === 1 && !opts.every) moved = 2; } }
+      if (go && moved === 0) moved = 1;
+      prev = st;
+    }
+    const marks = [0, ...out.starts, opts.seconds ?? 12];
+    for (let i = 1; i < marks.length; i++) out.maxGap = Math.max(out.maxGap, marks[i] - marks[i - 1]);
+    return out;
+  }
+  const mfmt = (m: Move) => `starts ${m.starts.length} (first ${m.starts[0]?.toFixed(2) ?? '-'}) · pressed appears ${m.appears}, hidden at open ${m.hidden}, nothing opened ${m.aborted} · hits ${m.hits} (early ${m.earlyHits}) · max gap ${m.maxGap.toFixed(2)} s`;
+
+  it('the reviewer’s witness: #1973, he steps due south during the pressed vanish — the mark is in view when it opens, or nothing opens', () => {
+    const him = { x: 55.65, y: 53.603, z: 513.5 }, ply = { x: 55.6, y: 52.003, z: 504.1 };
+    for (const [label, o] of [['still', {}], ['walk', {}], ['sprint', { sprint: true }], ['crouch-walk', { crouch: true }]] as const) {
+      const m = moveRun(him, ply, label === 'still' ? null : Math.PI, o);
+      console.log(`[deck] witness ${label}: ${mfmt(m)}`);
+      expect(m.hidden).toBe(0);
+      expect(m.earlyHits).toBe(0);
+      expect(m.maxGap).toBeLessThanOrEqual(6.0);
+    }
+  });
+  it('the sweep: from every blind pair he moves in 8 directions during the pressed vanish (walk, sprint): never a hidden mark', () => {
+    const pairs: { label: string; him: Vec3; ply: Vec3 }[] = [
+      { label: 'seed 85', him: { x: 51.5, y: 56.2, z: 505.6 }, ply: { x: 51.5, y: FLOOR, z: 498.4 } },
+      { label: 'seed 85 mirror', him: { x: 51.5, y: FLOOR, z: 498.4 }, ply: { x: 51.5, y: 56.2, z: 505.6 } },
+    ];
+    for (const id of [364, 1979, 1980, 1973]) {
+      const g = blindPairs(id);
+      if (g.heOnTop) pairs.push({ label: `#${id} he on top`, him: g.heOnTop.top, ply: g.heOnTop.floor });
+    }
+    let appears = 0, aborted = 0;
+    for (const pr of pairs)
+      for (let k = 0; k < 8; k++)
+        for (const sprint of [false, true]) {
+          const m = moveRun(pr.him, pr.ply, (k * Math.PI) / 4, { sprint });
+          appears += m.appears; aborted += m.aborted;
+          if (m.hidden || m.earlyHits || m.maxGap > 6.0) console.log(`[deck] sweep FAIL ${pr.label} dir ${k * 45}° ${sprint ? 'sprint' : 'walk'}: ${mfmt(m)}`);
+          expect(m.hidden).toBe(0);
+          expect(m.earlyHits).toBe(0);
+          expect(m.maxGap).toBeLessThanOrEqual(6.0);
+        }
+    console.log(`[deck] sweep: ${pairs.length} pairs × 8 directions × walk/sprint: pressed appears ${appears} (every one in view at its open tick), nothing opened ${aborted}`);
+  });
+  it('breaking line during EVERY pressed vanish cannot hold him off: a start within 6 s, always', () => {
+    for (const [label, him, ply, dir] of [
+      ['#1973, south', { x: 55.65, y: 53.603, z: 513.5 }, { x: 55.6, y: 52.003, z: 504.1 }, Math.PI],
+      ['seed 85, west', { x: 51.5, y: 56.2, z: 505.6 }, { x: 51.5, y: FLOOR, z: 498.4 }, -Math.PI / 2],
+    ] as const) {
+      const m = moveRun(him, ply, dir, { every: true, seconds: 30 });
+      console.log(`[deck] every vanish ${label}: ${mfmt(m)}`);
+      expect(m.hidden).toBe(0);
+      expect(m.maxGap).toBeLessThanOrEqual(6.0);
+    }
   });
 });
