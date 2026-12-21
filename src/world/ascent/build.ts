@@ -6,6 +6,7 @@
 import { MAX_WALK_SLOPE_DEG, type Backdrop, type EnemySpawn, type Fort, type Level, type LevelPath, type PathSurface, type Solid } from '../../core/contract';
 import { addShrines, arenaStartOf, chainArc, quietStartProblem, type ArenaStart, chainOf, entryArc, shrineOrder, type ChainPt, type ShrineApproach } from '../shrines';
 import { pathChain } from './closure';
+import { alleySignposts } from './alleySigns';
 import { box3, clamp, Rng } from '../../core/math';
 import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -910,12 +911,7 @@ const POSTS: Record<number, Post[]> = {
   4: [
     // (the alley's south end, below the wall-top post's edge: from −106 down the alley)
     { x: -40.3, z: -90.8, yaw: Math.PI, onTop: true, watch: [[-38, -106, 1.2], [-38, -112, 1.2]] },
-    // (the east wall's SOUTH end, over the east mouth step — the user: "move the archers to be reachable": seen from the
-    // gate stairs and standing at the top of the step's way up; it stood at the north end facing the exit, unseen from the
-    // stairs. It FACES THE ALLEY (north) until alerted, its watch points on the alley's floor along the west wall's foot at head height and up the pond stairs (its own wall's edge hides the east half below it): calm, the approach stays
-    // under 124's bow alone — the lead's ruling; there is no cover from the alley's archers on the gate stairs, on main or
-    // here, and this adds none)
-    { x: -35.7, z: -90.8, yaw: 0, onTop: true, watch: [[-39.3, -86, 1.8], [-39.3, -79, 1.8], [-39.3, -72, 1.2]] },
+    { x: -35.7, z: -79.2, yaw: 0, onTop: true, watch: [[-38, -74, 1.2], [-38, -69, 1.2], [-38, -64, 1.2]] },
   ],
   11: [
     { x: -24, z: 25.5, yaw: Math.PI },
@@ -2054,6 +2050,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
       level.solids.push({ id: id++, box: box3(r3(q.box.min.x), r3(q.box.min.y), r3(q.box.min.z), r3(q.box.max.x), r3(q.box.max.y), r3(q.box.max.z)), material: q.material, tag: q.tag, group: q.group });
     }
   }
+  // the shrine alley's signposts (decor only), the level's LAST decor on today's layout (the journey adds them at its own end)
+  if (LY === ASCENT) alleySignposts(level);
   mark('finish');
   void forts;
   void BOSS_IDS;
