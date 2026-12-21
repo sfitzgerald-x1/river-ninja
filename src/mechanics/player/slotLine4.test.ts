@@ -41,6 +41,8 @@ const TOP = G.top; // 86.5
 
 const C = composeLeg4(1);
 const L: Level = C.level;
+/** The level the pinned cases run on now (its solids are in ITS coordinates: the finished level's are stretched). */
+let ACTIVE: Level = L;
 let sim = new Sim(structuredClone(L));
 const phasePlayer = (): Player => {
   const kit = createCombatKit();
@@ -53,6 +55,7 @@ sim.add(p);
  *  level (`buildJourney`, seeds 1–3 — the lead's and the captain's rule: a traversal proof runs on the finished level). */
 function useLevel(level: Level): void {
   J = (z: number) => jz(z, level);
+  ACTIVE = level;
   derive();
   sim = new Sim(structuredClone(level));
   p = phasePlayer();
@@ -260,7 +263,8 @@ function derive(): void {
   FAR_Z = G.far.z0;
   FAR_C = { x: CX, z: FAR_Z + 2 };
   LAUNCHES = launches();
-  FAR_ABUT = shiftZ(L.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > G0.far.z0 - 2)?.box ?? { min: { x: WEST_X, y: G0.pit.y, z: G0.far.z0 }, max: { x: EAST_X, y: G0.far.y } });
+  // the far abutment as the ACTIVE level has it (already in its coordinates), else the far deck's lip (an old z: shifted)
+  FAR_ABUT = ACTIVE.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > J(G0.far.z0) - 2)?.box ?? shiftZ({ min: { x: WEST_X, y: G0.pit.y, z: G0.far.z0 }, max: { x: EAST_X, y: G0.far.y } });
 }
 derive();
 interface WallTry {
