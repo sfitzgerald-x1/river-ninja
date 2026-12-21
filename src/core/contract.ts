@@ -433,8 +433,8 @@ export interface Checkpoint {
    *  running and deaths counted. Plain checkpoints (absent / false) are hazard-return and debug anchors only. */
   shrine?: boolean;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
-   *  grounded, not in a boss fight, besides the 4 m radius; e.g. the Fort shrine at the bridge's near end, armed only by a
-   *  zone over the bridge deck, so crossing toward the fort arms it.
+   *  grounded, not in a boss fight, besides the 4 m radius; e.g. the Fort shrine at the bridge's near end, whose only
+   *  activation zone covers the bridge deck, so crossing toward the fort arms it (its 4 m radius still applies too).
    *  A PLAIN checkpoint: the player's feet inside any box (alive) arm it as his hazard-return anchor, exactly as his
    *  checkpoint radius does, a zone hit winning over proximity; it is never saved and never a resume point. */
   activateZones?: Box3[];
