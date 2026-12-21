@@ -1160,7 +1160,9 @@ export class ArcherActor implements EnemyActor, SlotHolder {
   }
 
   private die(ctx: SimContext, silent: boolean): void {
+    const flying = this.arrowProj;
     this.releaseSquad();
+    this.arrowProj = flying;
     this.dead = true;
     this.assassinated = silent;
     this.shoutIn = null;
@@ -1843,11 +1845,12 @@ export class ArcherActor implements EnemyActor, SlotHolder {
     // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
     if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
-      // PRESSURE: ready to shoot — it keeps its place in the queue for a slot (not when the zones refuse it: an archer that
-      // may not draw waits for nothing)
+      // PRESSURE: ready to shoot, its lane clear of allies — it keeps its place in the queue for a turn (an archer whose lane
+      // an ally blocks, or whom the zones refuse, holds no place: it could never use one; the squad's shot book refusing
+      // it a moment does not cost it its place)
       // (a fort post whose fort's volley is live — its boss in his fight — takes its turn by the fort's own order instead)
-      if (ctx.player && this.shot === 'none' && !this.fortVolleyLive(ctx) && this.zoneAllows(ctx, false)) wantSlot(ctx.physics, this, ctx.player.id, ctx.time);
       if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
+        if (ctx.player && this.shot === 'none' && !this.fortVolleyLive(ctx) && this.zoneAllows(ctx, false)) wantSlot(ctx.physics, this, ctx.player.id, ctx.time);
         if (this.fortVolleyLive(ctx)) {
           // THE FORT VOLLEY: this post's own draw check admits a draw — it BIDS (settleVolley, once every actor has
           // updated: the post first in the fort's queue draws on this step, when the fort's gap is open) and holds its aim
@@ -1950,6 +1953,7 @@ export class ArcherActor implements EnemyActor, SlotHolder {
 
   /** PRESSURE (SlotHolder): the target of the slot it holds — a draw, a release, or an arrow still in flight — else null. */
   slotTarget(): number | null {
+    if (this.arrowProj?.alive()) return this.slotTo;
     if (this.dead || this.retired) return null;
     if (this.shot === 'draw' || this.shot === 'release' || (this.arrowProj !== null && this.arrowProj.alive())) return this.slotTo;
     if (this.slotTurn && this.cooldown > 0) return this.slotTo; // its turn's cooldown

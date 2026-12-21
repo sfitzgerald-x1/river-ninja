@@ -209,6 +209,7 @@ describe('THE VOLLEY — the turn goes only to a post that can start a draw now 
 describe('THE VOLLEY — the engagement edges (review)', () => {
   // RESTATED (its PRECONDITION only, the lead's ruling (i′)): the budget rotates the posts' turns before he engages, so two
   // posts drawing together is built with the budget raised to k = 3 inside this test; its RULE is asserted exactly as before.
+  // (This does NOT show that the precondition — two posts drawing at once — arises under k = 2: it need not.)
   it('on the step the boss engages, at most one draw under way survives (the earliest started)', () => {
     const k0 = PRESSURE.k;
     PRESSURE.k = 3;

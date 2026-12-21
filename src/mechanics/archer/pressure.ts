@@ -1,9 +1,14 @@
 // ARCHER PRESSURE (the lead's step B, a rule the user approved: "at most so many able to shoot at once") — enforced ACROSS
 // GROUPS, per simulation, keyed by the TARGET:
-//  (1) THE SHOOTER BUDGET: at most PRESSURE.k archers (any group, fort posts included) hold a draw, a release or an arrow
-//      in flight at one target. A slot is taken at the draw's start and freed when its arrow lands, misses or the draw is
-//      called off (the holder's own state is read live: nothing to leak). An archer that finds the budget full WAITS (it
-//      keeps tracking and facing); the LONGEST-WAITING archer takes the next free slot (no starvation).
+//  (1) THE SHOOTER BUDGET: at most PRESSURE.k archers (any group, fort posts included) hold a TURN at one target. A turn
+//      INCLUDES THE COOLDOWN: it runs from the draw's start through its arrow's flight and the cooldown after it (so k
+//      archers shoot at k archers' rate whatever their number); a called-off draw frees it at once. The ARROW owns the
+//      flight part: an arrow in the air keeps its claim until it is harmless (landed, missed, despawned) whatever happens
+//      to its shooter — death, removal, retirement; the shooter's death ends only the cooldown part. (The holder's own
+//      state is read live: nothing to leak.) An archer that finds the budget full WAITS (it keeps tracking and facing);
+//      the LONGEST-WAITING archer takes the next free turn. The "within three of its own cycles" bound on a wait holds for
+//      an archer that STAYS eligible (seen, in range, its lane clear): one that drops out of the queue lapses after
+//      waitStale and starts again at the back.
 // The squad's own 0.8 s shot book (shots.ts) is unchanged. (A target-keyed landing book across groups is a later step.)
 import type { PhysicsWorld } from '../../core/physics';
 

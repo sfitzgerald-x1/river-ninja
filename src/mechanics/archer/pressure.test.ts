@@ -74,11 +74,21 @@ function row(n: number, groups: 'one' | 'many' | 'fort', o: { engaged?: boolean;
   w.alertAll();
   const heal = () => (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(99);
   let maxHolders = 0;
+  let maxThreats = 0;
   let maxDrawing = 0;
+  const owner = new Map<number, number>();
+  w.sim.events.on('throw', (e) => {
+    if ((e as { kind?: string }).kind === 'arrow') owner.set((e as { projectileId: number }).projectileId, (e as { ownerId: number }).ownerId);
+  });
   while (w.sim.time < T) {
     w.step();
     heal();
     Object.assign(w.player.pos, { x: 0, y: 0, z: 0 });
+    // (the cap from PHYSICAL threats — archers drawing / releasing and the owners of arrows in the air — not the budget's books)
+    const th = new Set<number>();
+    for (const a of w.archers as unknown as { id: number; alive(): boolean; shot: string }[]) if (a.alive() && (a.shot === 'draw' || a.shot === 'release')) th.add(a.id);
+    for (const p of w.sim.projectiles as unknown as { id: number; alive(): boolean; view(): { kind: string } }[]) if (p.alive() && p.view().kind === 'arrow' && owner.has(p.id)) th.add(owner.get(p.id)!);
+    maxThreats = Math.max(maxThreats, th.size);
     maxHolders = Math.max(maxHolders, slotHolders(w.sim.physics, w.player.id).length);
     maxDrawing = Math.max(maxDrawing, w.archers.filter((a) => (a as unknown as { shot: string }).shot === 'draw').length);
   }
@@ -99,7 +109,7 @@ function row(n: number, groups: 'one' | 'many' | 'fort', o: { engaged?: boolean;
   const all = [...rel.values()].flat().sort((a, b) => a - b);
   let minRelGap = Infinity;
   for (let i = 1; i < all.length; i++) minRelGap = Math.min(minRelGap, all[i] - all[i - 1]);
-  return { perMin: (hits.length / T) * 60, loosedPerMin: (all.length / T) * 60, releases: all.length, minGap, minRelGap, worstWait, maxHolders, maxDrawing, silent: spawns.filter((s) => !rel.get(s.id)?.length).length };
+  return { perMin: (hits.length / T) * 60, loosedPerMin: (all.length / T) * 60, releases: all.length, minGap, minRelGap, worstWait, maxHolders, maxThreats, maxDrawing, silent: spawns.filter((s) => !rel.get(s.id)?.length).length };
 }
 
 describe('ARCHER PRESSURE: k = 2 archers at one target, across groups', () => {
@@ -111,6 +121,7 @@ describe('ARCHER PRESSURE: k = 2 archers at one target, across groups', () => {
       const two = 2 * rows[0].loosedPerMin;
       for (const r of rows) {
         expect(r.maxHolders, `N ${r.n}: never more than k at once`).toBeLessThanOrEqual(PRESSURE.k);
+        expect(r.maxThreats, `N ${r.n}: never more than k physical threats (drawing / releasing / an arrow in the air)`).toBeLessThanOrEqual(PRESSURE.k);
         expect(r.minGap, `N ${r.n}: landings ≥ 0.25 s apart`).toBeGreaterThanOrEqual(TACTICS.slashSpacing - 1e-9);
         expect(r.silent, `N ${r.n}: every archer looses`).toBe(0);
         expect(r.worstWait, `N ${r.n}: nobody starves (each looses within three of its own cycles, ${(3 * CYCLE).toFixed(1)} s)`).toBeLessThanOrEqual(Math.max(3, Math.ceil(r.n / PRESSURE.k)) * CYCLE + 1e-6);
@@ -130,6 +141,7 @@ describe('ARCHER PRESSURE: k = 2 archers at one target, across groups', () => {
     const r = row(2, 'fort', { field: 2 });
     console.log(`[pressure] mixed 2 posts + 2 field: loosed ${r.loosedPerMin.toFixed(1)}/min, holders ≤ ${r.maxHolders}, longest wait ${r.worstWait.toFixed(1)} s, silent ${r.silent}`);
     expect(r.maxHolders).toBeLessThanOrEqual(PRESSURE.k);
+    expect(r.maxThreats).toBeLessThanOrEqual(PRESSURE.k);
     expect(r.silent).toBe(0);
     expect(r.worstWait).toBeLessThanOrEqual(3 * CYCLE + 1e-6);
   });
