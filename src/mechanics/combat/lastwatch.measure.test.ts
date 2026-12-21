@@ -572,7 +572,7 @@ export const FC_SCREEN_B2: [number, number, number, number, number] = [15.8, 9, 
 /** THE BUILT FORECOURT (the lead, 04039661): when on, forecourtLevel is the EXPORTED court — no typed numbers. The
  *  fixture's frame: x as built, z = z − 906, y = y − 78 (the court's floor). A slide-off solid (`slideTop`) takes the tag
  *  'trunk' (this branch's motor slides off a trunk's top and never climbs it); the eighth barred gate's bar stands shut. */
-export const BUILT: { on: boolean; barSlide?: boolean; world?: boolean } = { on: false };
+export const BUILT: { on: boolean; barSlide?: boolean; world?: boolean } = { on: false, world: true };
 /** The world coder's `forecourtData(level)` dump (BUILT.world, seed 1): the court's solids, the bar and the five's posts.
  *  The approach outside the court (the west stairwell's landing) and the ground come from this branch's own export. */
 interface WorldDump { floor: number; bar: { min: Vec3; max: Vec3 }[]; posts: { group: number; class: string; x: number; z: number }[]; solids: { id: number; tag: string | null; box: { min: Vec3; max: Vec3 }; slideTop?: boolean; shape?: string }[] }
@@ -693,6 +693,12 @@ export function wayWidth(level: Level, from: [number, number], to: [number, numb
   for (const k of chain) if (clear[k] < w - 1e-6) { w = clear[k]; at = [x0 + (k % nx) * h, z0 + ((k / nx) | 0) * h]; }
   return { width: 2 * w, at };
 }
+/** the built west screen: the tall slide-off slab across the court's west half, south of the patio (any layout's) */
+export const westScreen = (l: Level) => {
+  const q = l.solids.find((x) => x.box.max.y > 2 && x.box.min.x < -17 && x.box.max.x < 0 && x.box.max.z - x.box.min.z < 1 && x.box.min.z > 5 && x.box.max.z < 10);
+  if (!q) throw new Error('the west screen was not found in the loaded court');
+  return q;
+};
 export function forecourtLevel(pieces: boolean, wallT = 0.5, extra: [number, number, number, number, number][] = []): Level {
   if (BUILT.on) return builtLevel();
   const { x0, x1, z0, z1, wall: H } = FC;
@@ -1624,8 +1630,7 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
         if (part.includes('6')) {
           // (6) THE WEST SCREEN: behind it (its south side) along its whole length and at both ends; whites only and all five
           const L0 = builtLevel();
-          const scr = L0.solids.filter((q) => q.tag === 'trunk' && q.box.max.y > 3 && q.box.min.x < -12.9 && q.box.max.x > -13.1 && q.box.min.z > 7 && q.box.max.z < 9)[0]
-            ?? L0.solids.filter((q) => q.box.min.z > 7.5 && q.box.max.z < 8.5 && q.box.min.x < -17)[0];
+          const scr = westScreen(L0);
           const sx0 = scr.box.min.x, sx1 = scr.box.max.x, sz = scr.box.min.z;
           console.log(`FC bf (6) BUILT: THE WEST SCREEN as loaded: x ${f2(sx0)}…${f2(sx1)} at z ${f2(sz + 906)}…${f2(scr.box.max.z + 906)} (stretched)`);
           const spots: [string, Vec3][] = [['west end, in the gap to the west wall', { x: (sx0 - 21.4) / 2, y: 0, z: sz + 0.3 }]];
@@ -1649,7 +1654,7 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
         if (part.includes('7')) {
           // (7) THE WAYS from the west gap to the patio, and their widths (free ground at body height; see wayWidth)
           const L0 = builtLevel();
-          const scr = L0.solids.filter((q) => q.box.min.z > 7.5 && q.box.max.z < 8.5 && q.box.min.x < -17 && q.box.max.y > 2)[0];
+          const scr = westScreen(L0);
           const sx0 = scr.box.min.x, sx1 = scr.box.max.x, zs0 = scr.box.min.z, zs1 = scr.box.max.z;
           const gap: [number, number] = [-20.6, 4.5], patio: [number, number] = [0, 16];
           const ways: [string, [number, number], [number, number], [number, number, number, number][]][] = [
