@@ -21,6 +21,7 @@ import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF
 import { FORTRESS, journeyFortress } from './fortress';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
+import { addPostStretch } from './postStretch';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -572,7 +573,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     P.out.checkpoints.push({ pos: feet(th, x, z), name });
   }
   // (THE STRETCH: "the brook" stands by its bridge, 1 m past the first cut — put back beside it after the stretch)
-  (P.out.postStretch ??= []).push(brookCheckpointAfterStretch);
+  addPostStretch(P.out, brookCheckpointAfterStretch);
   for (const [id, name, x, z, yaw] of [
     ['leg4-forest', 'Leg 4: the assassin forest', 18, 568, -0.56],
     ['leg4-village', 'Leg 4: the village', 0, 636, 0],

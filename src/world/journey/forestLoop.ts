@@ -22,6 +22,7 @@ import { Parts } from './kit';
 import { feet, fightGround } from './leg2';
 import type { JourneyCtx, LegStructures, SquadSpec } from './types';
 import type { PostStretchJob } from '../ascent/journey';
+import { addPostStretch } from './postStretch';
 import type { StretchRecord } from '../stretch';
 import { ARCHER } from '../../mechanics/shared/tuning';
 
@@ -191,7 +192,7 @@ export function journeyForestLoop(
 ): LegStructures {
   const C = FOREST_LOOP;
   // (THE STRETCH: F5's hides that its first cut carries north are re-placed after it — the post-stretch phase)
-  if (!(leg4.postStretch ?? []).includes(forestLoopAfterStretch)) (leg4.postStretch ??= []).push(forestLoopAfterStretch);
+  addPostStretch(leg4, forestLoopAfterStretch);
   // (the run gap's crease fix — six vertices at z 606, seed 1 — is invisible to the search: F4 / F5 as on main)
   const P = new Parts(beforeRunGapCrease(ctx.terrain), 4, C.group);
   const th = (x: number, z: number) => P.hf.height(x, z);
