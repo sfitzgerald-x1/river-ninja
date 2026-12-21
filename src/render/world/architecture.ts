@@ -613,8 +613,123 @@ export abstract class Architecture {
     this.recordRoof(start);
   }
 
+  // Fit the parapet into the last metres of the box. Only the drip tiles
+  // overhang; the three-metre side gates end exactly at the stone returns.
+  private parapet(w:number,h:number,d:number,outer:boolean) {
+    const rise=outer ? .58 : .32, lip=outer ? .23 : .14, wall=h-rise;
+    this.box('#f4eadd',0,wall/2,0,w,wall,d);
+    const bays=Math.ceil(w/(outer?4.3:3.3));
+    for(let j=0;j<=bays;j++) this.box('#4e3832',(j/bays-.5)*(w-.2),wall/2,0,.16,wall,d+.046);
+    for(const y of [.08,wall-.11]) this.box(ink,0,y,0,w-.024,.16,d+.065);
+    const cap=new T.BoxGeometry(w,lip,d+.25,1,1,2);
+    const p=cap.attributes.position;
+    for(let i=0;i<p.count;i++) if(p.getY(i)>0 && p.getZ(i)===0) p.setY(i,rise-lip*.73);
+    this.panel(cap,wall+lip/2,slate);
+    this.capBox(ink,0,h-lip*.27,0,w,lip*.54,.21);
+  }
+
+  /** A pair of portcullises at the slab's collision planes, not a translucent
+   * texture. Narrow iron pales continue under water. Leave the space between
+   * the two faces clear so the falls still show at an oblique angle. */
+  private waterGate(w:number,h:number,d:number) {
+    const count=Math.ceil(w/.61),pitch=w/count;
+    for(const sign of [-1,1]) {
+      this.box('#4e3832',sign*(w/2-.089),h/2,0,.178,h,d);
+      const face=sign*(d/2-.021);
+      for(let i=1;i<count;i++) this.box(ink,i*pitch-w/2,h/2,face,.072,h,.042);
+      for(let y=h-.68;y>0;y-=2.12) {
+        this.box('#4e3832',0,y,face-sign*.08,w-.34,.15,.12);
+        for(let j=2;j<count;j+=3) {
+          const x=j*pitch-w/2;
+          this.box(ink,x,y,face-sign*.05,.2,.25,.15);
+          this.add(bead,'#b28c56',x,y,face+sign*.03,.077,.077,.046);
+        }
+      }
+    }
+    this.box(ink,0,h-.22,0,w-.35,.44,d+.036);
+  }
+
+  // Journey fortress: the whole sealed line is welded into the ordinary
+  // architecture cells. Dispatch on the authored tags, never on late IDs.
+  private fortress(tag:string,w:number,h:number,d:number,r:Rng) {
+    const cedar='#823e28';
+    if(tag==='g0-gatehouse') {
+      const base=h*.12;
+      this.panel(castleStone(w,base,d,r,0,1,true));
+      this.box('#4e3832',0,(h+base)/2,0,w-.92,h-base,d);
+      for(const side of [-1,1]) {
+        const x=side*(w/2-.23);
+        this.box(cedar,x,(h+base)/2,0,.46,h-base,d+.084);
+        for(const y of [base+.14,base+.88,h-4.1]) {
+          this.box(ink,x,y,0,.45,.23,d+.12);
+          for(const f of [-1,1]) this.add(bead,'#b68842',x,y,f*(d/2+.064),.106,.106,.06);
+        }
+      }
+      return;
+    }
+    if(tag==='g0-gatehouse-lintel') {
+      // One lintel owns the entire upper storey. Front and back standards
+      // hang over the posts, not the four-metre opening. No lower roof step.
+      const span=w+4;
+      this.box(ink,0,h/2,0,w,h,d);
+      for(const yaw of [0,Math.PI]) {
+        this.yaw=yaw;
+        const z=d/2;
+        this.box(cedar,0,.39,z+.07,span,.78,.14);
+        this.box(gold,0,.15,z+.151,span,.063,.026);
+        this.box('#f4eadd',0,h*.5+.39,z+.05,span,h-.78,.10);
+        for(let i=-2;i<=2;i++) this.box(lacquer,i*(span-.29)/4,h*.5+.39,z+.114,.29,h-.78,.11);
+        // Flush black shutters, not open windows or a projecting balcony.
+        for(const y of [h-4.6,h-1.1]) this.box(lacquer,0,y,z+.127,span,.18,.088);
+        for(const side of [-1,1]) {
+          const x=side*(span-.29)/8;
+          this.box(ink,x,h-2.86,z+.12,1.27,1.91,.06);
+          for(let i=-2;i<=2;i++) this.box('#83604a',x+i*.213,h-2.86,z+.16,.078,1.72,.05);
+        }
+        for(const x of [-1,1]) {
+          this.standard(x*(w/2+1),.77,z+.245,1.16,9.02);
+          this.pendant(x*(w/2+.35),.62,z+.32,.87);
+        }
+        this.box(ink,0,.78,z+.189,1.02,1.02,.09,Math.PI/4);
+        this.add(knocker,gold,0,.78,z+.25,.91,.91,.26);
+        this.add(bead,gold,0,.78,z+.26,.41,.41,.13);
+      }
+      this.yaw=0;
+      this.panel(castleBays(span,3.1,d,true),h);
+      this.tiledHip(h+3.1,span+3.3,d+3.6,2.65,gold);
+      return;
+    }
+    if(tag==='curtain-tower') {
+      // The tower overlaps a curtain. Set the rear face distinctly proud
+      // of the curtain's batter rather than painting two coincident walls.
+      this.origin.z+=.09;
+      this.panel(castleStone(w,h-1.5,d+.18,r,.065,1.42));
+      this.panel(castleBays(w,3.3,d+.18),h-1.5);
+      this.yaw=Math.PI/2;
+      this.tiledHip(h+1.8,d+2.75,w+2.5,2.1,gold);
+      this.origin.z-=.09;
+      this.yaw=0;
+      return;
+    }
+    const outer=tag==='curtain'||tag==='water-gate', band=Math.min(outer?3:1.72,h*.42),foot=h-band;
+    if(d>w) this.yaw=Math.PI/2;
+    const span=Math.max(w,d),depth=Math.min(w,d);
+    if(tag==='water-gate') this.waterGate(span,foot,depth);
+    else this.panel(castleStone(span,foot,depth,r,outer ? .086 : .028,outer ? 1.69 : 1.02,'curtain'));
+    this.origin.y+=foot;
+    this.parapet(span,band,depth,outer);
+    this.origin.y-=foot;
+    this.yaw=0;
+  }
+
   protected landmark(s:Solid,w:number,h:number,d:number) {
     const r=new Rng(s.id);
+    switch(s.tag) {
+      case 'curtain': case 'curtain-tower': case 'water-gate': case 'g0-gatehouse':
+      case 'g0-gatehouse-lintel': case 'barbican-wall': case 'yard-wall':
+        this.fortress(s.tag,w,h,d,r);
+        return true;
+    }
     // Shared arena entrances are two stone jambs and a lintel, not the
     // timber gallery below. No knocker or eave may enter a leaf's sweep.
     if(s.material==='stone' && (s.tag==='gatehouse'||s.tag==='gatehouse-lintel')) {
