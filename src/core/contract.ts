@@ -382,7 +382,91 @@ export interface EnemySpawn {
      *  `Level.paths` entry with at least 2 points. Pursuit validation reports any violation, and at run time a
      *  violation makes the WHOLE group a leashed ambush. Ignored when no member of the group sets `pursue`. */
     pursuePath?: string | string[];
+    /** HUNTER: belongs to the `Level.hunts` entry with this id. It has no road trigger (`at` = its post, `radius` 0,
+     *  both ignored) and `pursue` / `pursuePath` are ignored. Hunt validation reports a hunter that is not a phantom,
+     *  names no existing hunt, stands outside its `bounds`, or shares a boss's `groupId`; such a spawn runs as a plain
+     *  leashed ambush. Absent = not a hunter. */
+    hunt?: number;
   };
+}
+
+/** A HUNT (the hunters' forest; user 2026-12-21): ground where dispersed hidden phantoms hunt the player BY EAR.
+ *  One controller per Hunt (src/mechanics/phantom); its members are the ambush-marked phantom spawns naming its id.
+ *  ASLEEP a hunter is hidden at its post and HELD (Actor.canSleep 'hold'): blind and deaf as any hidden ambusher; it
+ *  can be FOUND (feet within 2 m) and assassinated as today, and a hit or a body touching it wakes it at once.
+ *  NOTICE: while the player is alive with his bounds' centre inside `bounds`, a sleeping hunter NOTICES him when his
+ *  feet (XZ) come within its notice radius of its post. The radius goes by his pace (sneak < walk < run < sprint;
+ *  standing still he is not heard) and by trail (off the trails he is louder); the radii are in the phantom's
+ *  tuning (PHANTOM_AI.hunt). He is ON A TRAIL within `trailHalf` of a named path's line or inside a clearing.
+ *  Sneaking is heard only from the hunter's front half (its facing ± 90°) and only within the smallest radius.
+ *  No cone and no line test otherwise. Nothing else wakes a hunter but a hit, a touch, or
+ *  THE CALL: whenever at least one hunter is awake and fewer than 3 are striking with none waiting, the nearest
+ *  sleeping hunter within the call radius of the player is woken (preferring one ahead of his heading when he
+ *  moves). The call never wakes a hunter he has FOUND, and an assassination wakes nobody.
+ *  GROUPS: hunters sharing a `groupId` (a pair, a nest) wake together on a notice, a hit or a call of any member;
+ *  a lone hunter is its own group.
+ *  A WAKE emits `ambush` for that group (duration ≥ 0.6): a woken hunter's first attack may not begin before 0.6 s
+ *  after it, and its first cut cannot land before 1.4 s after it (today's ambush timing).
+ *  THE HUNT: every woken hunter belongs to it and has no leash inside `bounds`. At most 3 are STRIKERS at once;
+ *  strike starts by DIFFERENT living hunters are ≥ 2.5 s apart (a lone striker keeps its own cooldown) and landings
+ *  ≥ 0.25 s apart; each arrival and strike has its normal tell. The other woken hunters are SHADOWS: phased
+ *  (`presence` low, `untargetable`, no contact, no damage either way); at most a few (tuning) are DRAWN, moved by
+ *  the controller 10–16 m from him (`CharacterView.shadow`); the rest wait hidden at their posts, awake. A shadow
+ *  becomes a striker only through an ordinary marked arrival.
+ *  ARRIVALS use the ordinary search around him, except: (1) while his speed is ≥ 8.5 m/s the appear mark is placed
+ *  AHEAD along his velocity by speed × the time from its search to its cut (vanish, unseen, mark, leap), at most
+ *  the lead cap, within the ordinary distance band (it may be in his view); (2) when the ordinary search finds no
+ *  point out of his view, a point in his view may be used.
+ *  A GLADE: while his bounds' centre is inside one, no mark opens and no landing falls inside it, a mark not yet
+ *  open is withdrawn (`teleportCancelled`), and strikers become shadows at its edge + 2 m; a tell already open on a
+ *  landing outside it plays out. Leaving it, the slots refill by ordinary marked arrivals.
+ *  ENDS, judged once per step before any member acts: `playerDied`; or his bounds' centre outside `bounds` for
+ *  1 s; or no living member. On an end every pending attack is aborted as for a pursuit's end, and EVERY AWAKE
+ *  member (strikers, shadows, the woken not yet striking) goes home hidden and re-armed at its CURRENT health,
+ *  asleep. There is no corridor and no no-ground clock. Re-entering starts a fresh hunt.
+ *  A hunt is independent of the pursuit slot. Shrine saves store no hunt state (saved kills only). */
+export interface Hunt {
+  id: number;
+  /** The hunt's ground: a closed polygon in the XZ plane, metres, level coordinates (≥ 3 vertices, either winding,
+   *  not self-intersecting; the last vertex joins the first). "Inside" is tested on the player's bounds' centre. Its
+   *  edge lies ON each way in or out (a stair's top step, an opening), not beyond it. */
+  bounds: { x: number; z: number }[];
+  /** `LevelPath.id`s of its trails (each must resolve to exactly one `Level.paths` entry with ≥ 2 points). */
+  trails: string[];
+  /** Half-width of "on a trail", metres, measured in XZ from a trail's line. Absent = 2.5. */
+  trailHalf?: number;
+  /** Trail clearings (junctions, dead ends): inside one (XZ distance ≤ radius, metres) he is on a trail. Absent = none. */
+  clearings?: {
+    pos: Vec3;
+    radius: number;
+    /** A cane ISLAND at the clearing's centre, this radius in metres (junctions; typically 1.3), planted by the
+     *  renderer: bending canes with no collider. It breaks the VIEW across the clearing, never movement, and no
+     *  mechanic reads it. Absent = an open clearing. */
+    island?: number;
+  }[];
+  /** Lit rests the hunt does not enter (XZ distance ≤ radius, metres). Absent = none. */
+  glades?: { pos: Vec3; radius: number }[];
+}
+
+/** A barred gate inside a fortress: solid until its court is cleared (src/core/barredGates.ts, game only). Solid from
+ *  load for the player and enemies alike; it lifts ONCE, and stays lifted, on the first sim step where no living
+ *  AUTHORED member of `groups` (runtime actors, ids ≥ 10000, never count) has its feet inside `court`. So a member
+ *  that is dead, fell, fled, was knocked out of the court or stands on a wall top, roof or gallery does not hold it,
+ *  and the player can never be locked out by a member he cannot reach. A barred gate and its court never overlap a
+ *  boss fort's `sealInside` or courtyard, nor a boss's door box grown by 10 m; its groups never include a boss's
+ *  group or escorts; it never emits `gate` and the fort's seal controller never touches it. */
+export interface BarredGate {
+  id: number;
+  /** The bar's solid(s) while barred: one box, or the shut leaves. Removed when it lifts. */
+  bar: Box3[];
+  /** The court it locks. Its y range is the court's FLOOR band (floor − 0.5 … + 3 m): a member is counted only with its
+   *  feet inside this box. */
+  court: Box3;
+  /** The court's FLOOR groups (never a gallery's or wall top's group, never a boss's group). Several BarredGate
+   *  records may name the same `court` and `groups` (a ground gate and its wall-walk door lift together). */
+  groups: number[];
+  /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
+  liftTime?: number;
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -526,6 +610,10 @@ export interface Level {
    *  physics never reads these. Pursuit AI reads the path(s) named by a valid `ambush.pursuePath`; pursuit validation
    *  checks the reference and group agreement. Absent = none drawn. */
   paths?: LevelPath[];
+  /** Hunts (see Hunt): ground where dispersed hidden phantoms hunt the player by ear. Absent = none. */
+  hunts?: Hunt[];
+  /** Barred gates (see BarredGate): each solid until its court's floor groups are cleared. Absent = none. */
+  barredGates?: BarredGate[];
 }
 
 export type PathSurface = 'earth' | 'stone' | 'stairs' | 'boards';
@@ -707,6 +795,10 @@ export interface CharacterView {
    *  — the player dies or leaves its leash). Lock-on drops / retargets it and pick never chooses it. Absent or false =
    *  the normal targeting rules apply (ordinary teleports can still prevent a new lock). */
   untargetable?: boolean;
+  /** True while a hunter paces the player as a SHADOW of a hunt (phased, harmless, untargetable): renderers draw a
+   *  walking figure seen through the canes, not a teleport's dissolve (`presence` + `untargetable` alone mean a
+   *  phase-out that is NOT drawn). Absent or false = not a shadow. */
+  shadow?: boolean;
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
    *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
   deathDir?: Vec3;
@@ -1248,6 +1340,12 @@ export interface GameEvents {
    *  tell length in simulation seconds (≥ 0.6): ambushers emerge when it ends, and none may START a strike before 0.8 s
    *  after this event. One event = one cover patch. */
   ambush: { groupId: number; pos: Vec3; duration: number };
+  /** A hunt began (its first notice) or ended. `awake` = its hunters awake on that step (0 on an end). `reason` is set
+   *  on an end: the player died, left its bounds, or its last living member fell. For music, the HUD and VFX. */
+  hunt: { huntId: number; state: 'started' | 'ended'; reason?: 'died' | 'left' | 'cleared'; awake: number };
+  /** A barred gate lifted: its court is cleared. Emitted ONCE per gate per run; VFX lifts the bar over `liftIn` s and
+   *  plays its creak; the HUD may flash. `restored: true` when a resume opens it at load (draw it already open, no sound). */
+  barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
   playerRespawn: { pos: Vec3 };
   /** The player was put back on his last safe ground without dying: out of deep water ('water'), from a kill volume or the
    *  kill plane ('hazard'; the pip is reported by playerDamaged), or because he was stuck ('unstuck': a level fault; no
