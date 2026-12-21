@@ -52,6 +52,37 @@ export function rememberAuthoredZones(level: Level): void {
   if (!AUTHORED_TRIGGERS.has(level)) AUTHORED_TRIGGERS.set(level, triggersOf(level));
 }
 
+/** A hunt's ground: its closed XZ polygon (edges and vertices inside) and its bounding box (an O(1) reject first). */
+interface HuntGround {
+  pts: readonly { x: number; z: number }[];
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+function huntGround(h: { bounds: { x: number; z: number }[] }): HuntGround {
+  const pts = h.bounds.map((p) => ({ x: p.x, z: p.z }));
+  return { pts, minX: Math.min(...pts.map((p) => p.x)), maxX: Math.max(...pts.map((p) => p.x)), minZ: Math.min(...pts.map((p) => p.z)), maxZ: Math.max(...pts.map((p) => p.z)) };
+}
+/** Is (x, z) inside the hunt's polygon — its edges and vertices included? O(1) outside its box, else O(vertices). */
+export function inHuntGround(h: HuntGround, x: number, z: number): boolean {
+  const E = 1e-6;
+  if (x < h.minX - E || x > h.maxX + E || z < h.minZ - E || z > h.maxZ + E) return false;
+  const P = h.pts;
+  let inside = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const a = P[j], b = P[i];
+    // on the edge a → b: inside
+    const ex = b.x - a.x, ez = b.z - a.z;
+    const L2 = ex * ex + ez * ez;
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / L2)) : 0;
+    if (Math.hypot(x - (a.x + t * ex), z - (a.z + t * ez)) <= E) return true;
+    if (a.z > z !== b.z > z && x < a.x + ((z - a.z) / (b.z - a.z)) * (b.x - a.x)) inside = !inside;
+  }
+  return inside;
+}
+export { huntGround };
+
 /** FORT VOLLEY: a fort's post archers (one record per physics world and fort id): its members, the time and archer of
  *  its last release while the boss was engaged. */
 interface FortVolley {
@@ -551,7 +582,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private drawAt = -Infinity;
   /** NO-DRAW ZONES: the zones that apply to THIS archer (built once from the level on its first check) and its answer
    *  credit (hits by the player within answerFor s, each good for one draw at him in a zone) */
-  private zones: { shrines: { x: number; y: number; z: number }[]; ambush: { x: number; y: number; z: number; r: number }[] } | null = null;
+  private zones: { shrines: { x: number; y: number; z: number }[]; ambush: { x: number; y: number; z: number; r: number }[]; hunts: HuntGround[] } | null = null;
   private answerHits: number[] = [];
   private drawIsAnswer = false;
   /** FORT VOLLEY: the fort engagement this archer was alerted for (FortVolley.engageId). */
@@ -1930,7 +1961,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // the AUTHORED triggers (a save reload's pruning does not remove a living group's ground), else the spawns as they are
     if (this.fortId === undefined)
       for (const t of AUTHORED_TRIGGERS.get(ctx.level) ?? triggersOf(ctx.level)) if (t.groupId !== this.groupId) ambush.push({ x: t.x, y: t.y, z: t.z, r: t.r });
-    return (this.zones = { shrines, ambush });
+    // A HUNT's ground (the lead: a non-hunt archer never draws at a target inside a hunt's bounds — the forest's pressure
+    // is the hunt's strikers, and an arrow has no spacing against a hunter's cut). No archer is a hunt member (the
+    // contract's validation makes an archer group carrying `ambush.hunt` an ordinary ambush), so it applies to every archer.
+    const hunts = (ctx.level.hunts ?? []).filter((h) => h.bounds.length >= 3).map(huntGround);
+    return (this.zones = { shrines, ambush, hunts });
   }
   /** Is a target standing at `feet` inside one of this archer's no-draw zones? */
   inNoDrawZone(ctx: SimContext, feet: Vec3): boolean {
@@ -1938,6 +1973,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const N = ARCHER_AI.noDraw;
     for (const c of Z.shrines) if (Math.hypot(feet.x - c.x, feet.z - c.z) <= N.shrineR && Math.abs(feet.y - c.y) <= N.shrineDy) return true;
     for (const a of Z.ambush) if (Math.hypot(feet.x - a.x, feet.z - a.z) <= a.r + N.ambushMargin && Math.abs(feet.y - a.y) <= 3 + N.ambushMargin) return true;
+    for (const h of Z.hunts) if (inHuntGround(h, feet.x, feet.z)) return true;
     return false;
   }
   /** A draw at the player now: refused while he stands in a zone, unless he damaged this archer within answerFor s (one
