@@ -245,6 +245,13 @@ export class InkPost implements PostProcessor {
     renderer.render(this.resolved ? this.blit : this.screen, this.camera);
   }
 
+  /** Off-scene passes the load-time GPU warm-up must draw too (src/perf/warmup.ts `extra`): the foreground mask,
+   *  drawn only while the player is behind cover (the ghost sight), into its own target. Not warmed, its first use
+   *  compiled mid-run (perf: a new program on first sight-through in the grove and on leg 3). */
+  warmExtras(): { scene: T.Object3D; target: T.WebGLRenderTarget | null }[] {
+    return [{ scene: this.mask, target: this.foreground }];
+  }
+
   dispose() {
     nibTargets.delete(this.target);
     this.resolved?.dispose(); this.blit.material.dispose();

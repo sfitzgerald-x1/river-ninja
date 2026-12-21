@@ -10,7 +10,7 @@ import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
-import { FireTell } from './fireTell';
+import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
@@ -215,6 +215,27 @@ export class InkVfx implements VfxSystem {
   private pairCount = 0;
   private player?: CharacterView;
   private dropped = new Stroke();
+  /** A death's encounter cleanup, deferred past the frame carrying it (1: that frame not yet drawn; 2: drawn — end them). */
+  private deathEnds = new Set<number>();
+  private deathStage = 0;
+  /** Her fan's last volley (the fire bolts she threw on one event tick), and its release cue's target marker. */
+  private fanVolley = { at: NaN, owner: -1, ids: [] as number[] };
+  /** Its target markers, each bound to its own volley (a later cue never moves or clears one). */
+  private fanMarkers = Array.from({ length: 4 }, () => ({ active: false, owner: -1, born: 0, pos: new T.Vector3(), ids: [] as number[] }));
+  /** The fan's target marker: steady (a fixed size, a small pulse that never tracks the time left), at his spot on the
+   *  ground, while any bolt of its volley is still in flight (gone: landed, cut or expired); 4 s at most. */
+  private drawFanMarker(time: number, projectiles?: readonly ProjectileView[]) {
+    for (const m of this.fanMarkers) {
+      if (!m.active) continue;
+      const age = time - m.born;
+      let alive = false;
+      if (projectiles) { for (const shot of projectiles) if (!shot.stuck && m.ids.includes(shot.id)) { alive = true; break; } }
+      else for (const id of m.ids) if (this.fireBolts.has(id)) { alive = true; break; }
+      if ((!alive && age > 0.05) || age > 4) { m.active = false; continue; }
+      this.p.copy(m.pos); this.p.y += 0.35;
+      this.glint(this.p, 1.1 * (1 + 0.06 * Math.sin(time * 9)), ember);
+    }
+  }
   private camera?: T.PerspectiveCamera;
   private towardEye = new T.Vector3();
   private portalZoom = 1;
@@ -243,6 +264,8 @@ export class InkVfx implements VfxSystem {
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
+  /** The water surface's height at x/z (NaN on dry ground): a fire tell crossing water lies on it. Cast time only. */
+  private readonly waterSurface = (x: number, z: number) => (this.physics ?? this.ownPhysics)?.waterAt(x, z)?.surfaceY ?? NaN;
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
   setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
   private weatherCover: readonly Box3[] = [];
@@ -324,6 +347,8 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.deathEnds.clear(); this.deathStage = 0;
+    for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
     for (const b of this.boltMarks) b.id = -1;
@@ -772,6 +797,29 @@ export class InkVfx implements VfxSystem {
       if ((vertical * s.arc > 0) !== rising) s.arc *= -1;
     }
   }
+  /**
+   * Draw states the load-time GPU warm-up must include (src/perf/warmup.ts `variants`, passed by the game): the enemy
+   * and Shogun tip trails join the scene only on their first cut / the Shogun's first appearance, so their programs
+   * compiled mid-run (perf, 2026-12-21: on leg 3's first enemy cut and at the route's end). The enemy batch joins the
+   * scene for one warm draw, then leaves (restore copes with a partial apply); the Shogun's trail is created for good.
+   */
+  warmVariants(): { name: string; apply(): void; restore(): void }[] {
+    const undo: (() => void)[] = [];
+    return [
+      {
+        name: 'tip trails',
+        apply: () => {
+          if (this.enemySwipes) undo.push(this.enemySwipes.warmIn());
+          // the Shogun's trail is created now for good (hidden; without a master blade it draws nothing, as before): a
+          // temporary one disposed after the warm draw would release its program, and the real one compile it again
+          if (!this.masterSwipe && this.scene) this.masterSwipe = new MasterSwipe(this.scene);
+        },
+        restore: () => {
+          for (const u of undo.splice(0)) u();
+        },
+      },
+    ];
+  }
   private drawMasterSwipe(s: Stroke, t: number) {
     if (this.masterSwipe?.draw(s.id, this.camera!, s.pos, s.radius, s.age, !s.count)) { s.count = 1; return; }
     if (s.count) { s.life = 0; return; } // lost the rig mid-cut: never substitute a different trajectory
@@ -1006,9 +1054,13 @@ export class InkVfx implements VfxSystem {
         this.cancel('spawn', RETURN_OWNER);
         for (const f of this.flecks) if (f.owner === RETURN_OWNER) f.life = 0;
         this.gateNudge.clear(); // the door line's push ends with him: nothing waits under the death beat
+        // Her encounter ends with him — but AFTER the frame carrying his death is drawn: the step that killed him (its
+        // hit, a meteor's last burn, a ring's close, their groundTellEnd — all on that one step, after this event) is
+        // drawn on that frame, death or not; nothing of it is dropped before. Gone from the next frame.
         const pending = this.pendingEnd; this.pendingEnd = -1;
-        if (pending >= 0) this.endEncounter(pending);
-        if (this.bossActor >= 0) this.endEncounter(this.bossActor);
+        if (pending >= 0) this.deathEnds.add(pending);
+        if (this.bossActor >= 0) this.deathEnds.add(this.bossActor);
+        if (this.deathEnds.size) this.deathStage = 1;
       }),
       bus.on('groundTell', e => {
         if (e.kind === 'meteor') {
@@ -1025,11 +1077,31 @@ export class InkVfx implements VfxSystem {
         if (e.kind !== 'fireLine' && e.kind !== 'fireRing') return;
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
-        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId));
+        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface);
+      }),
+      // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
+      // further lit rendering, even if it had started to light) and a meteor is called off.
+      bus.on('groundTellCancel', e => {
+        const t = this.eventTime?.() ?? this.previousTime ?? 0;
+        // Authoritative whenever it arrives (#409): never inferred from the tell's age.
+        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
+        for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
+      }),
+      // ...and is painted until its owner's end (the step it can no longer hurt), never expired by a clock.
+      (bus as unknown as EventBus<GameEvents & { groundTellEnd: { ownerId: number; tellId: number } }>).on('groundTellEnd', e => {
+        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
+        for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
+      }),
+      // An announced tell (`litEvent`) lights on its owner's event, the tick its danger starts, never on a clock.
+      bus.on('groundTellLit', e => {
+        const t = this.eventTime?.() ?? this.previousTime ?? 0;
+        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t);
+        for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.lit(t);
       }),
       bus.on('fireZone', e => {
-        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample);
-        this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
+        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight);
+        // Its burst of embers only when it burns at once (a patch with a grace is drawn catching, not yet burning).
+        if (!(e.dangerStart! > 0)) this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
       }),
       bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
       bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
@@ -1209,6 +1281,10 @@ export class InkVfx implements VfxSystem {
             // Her fan bolts start ~60 cm off her offering palm: tie the release to the hand with one flick
             // (a fan's bolts share one origin and one flick).
             this.cancel('handoff', e.ownerId);
+            // (her volley this tick: a fan's release cue follows it on the same tick)
+            const now = this.eventTime?.() ?? this.previousTime ?? 0, v = this.fanVolley;
+            if (v.owner !== e.ownerId || Math.abs(v.at - now) > 1e-6) { v.ids.length = 0; v.at = now; v.owner = e.ownerId; }
+            if (v.ids.length < 16) v.ids.push(e.projectileId);
             const s = this.stroke('handoff', e.pos, 0.22, e.ownerId);
             empressPalm(thrower.pos, thrower.yaw ?? 0, s.from);
           }
@@ -1277,6 +1353,23 @@ export class InkVfx implements VfxSystem {
         }
       }),
       bus.on('enemyTelegraph', e => {
+        // Her fan's release cue (at his spot; its duration is the flight to a body standing still there, NOT the impact:
+        // running at the bolts meets them sooner — the Lead's ruling: the warning is the wind-up + the bolts' visible
+        // flight). Not a tell on her body: a steady target marker there, BOUND TO ITS VOLLEY — pinned until that volley's
+        // own bolts land or are gone, never growing toward that time; a later cue never moves or clears it. Known by the
+        // volley alone: the cue on the tick she threw her fire bolts (her charge cues — castPattern 'fan' through her
+        // whole wind-up — and her line and ring cues throw none).
+        if (e.kind === 'fire') {
+          const caster = this.actor(e.enemyId), now = this.eventTime?.() ?? this.previousTime ?? 0, v = this.fanVolley;
+          if (caster?.boss === 'dragonEmpress' && v.owner === e.enemyId && Math.abs(v.at - now) <= 1e-6 && v.ids.length > 0) {
+            let m = this.fanMarkers[0];
+            for (const k of this.fanMarkers) if (!k.active) { m = k; break; } else if (k.born < m.born) m = k;
+            m.active = true; m.owner = e.enemyId; m.born = now; m.pos.set(e.pos.x, e.pos.y, e.pos.z);
+            m.ids.length = 0; for (const id of v.ids) m.ids.push(id);
+            v.ids.length = 0; // (this volley is now its marker's)
+            return;
+          }
+        }
         this.cancel('tell', e.enemyId);
         const s = this.stroke('tell', e.pos, e.duration, e.enemyId);
         if (e.kind === 'slash') s.slash = 'pending';
@@ -1991,6 +2084,7 @@ export class InkVfx implements VfxSystem {
     this.cancel('swipe', id); this.masterSwipe?.clear();
   }
   private endEncounter(id: number) {
+    for (const m of this.fanMarkers) if (m.owner === id) m.active = false;
     for (const m of this.meteors) if (m.owner === id) m.active = false;
     this.cancel('enemySwipe', id);
     this.clearWarnings(id);
@@ -2279,6 +2373,7 @@ export class InkVfx implements VfxSystem {
   }
   update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[], fireZones?: readonly FireZoneView[]) {
     this.burstBudget = burstChecksPerFrame;
+    if (this.deathStage === 2) { for (const id of this.deathEnds) this.endEncounter(id); this.deathEnds.clear(); this.deathStage = 0; }
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;
@@ -2325,8 +2420,11 @@ export class InkVfx implements VfxSystem {
     for (const w of this.warnings) {
       if (!w.remaining) continue;
       const caster = this.actor(w.owner);
-      if (caster && caster.hp <= 0) w.remaining = 0;
-      else w.draw(time, simDt, this.camera, this.stamps);
+      if (caster && caster.hp <= 0) { w.remaining = 0; continue; }
+      // Fallback for a tell published without a `tellId` (so no `groundTellCancel` can name it): a warning whose cast was
+      // broken in its windup (she staggers, falls or flinches out of it) never lights: it fades out, harmless.
+      if (w.tellId < 0 && caster && w.warningAt(time) && (caster.anim === 'stagger' || caster.anim === 'fall' || caster.anim === 'hurt')) w.drop(time);
+      w.draw(time, simDt, this.camera, this.stamps);
     }
     // Her meteors: the mark and the dragon's dive through the warning; at the blast, embers and a shake once, then the
     // impact; then the burning top is an ordinary fire zone.
@@ -2339,7 +2437,9 @@ export class InkVfx implements VfxSystem {
         continue;
       }
       const age = (k - 1) * m.duration;
-      if (age > m.after) { m.active = false; continue; }
+      // A lit announced burn ends on its owner's event (drawn on that frame, dropped after), never on this clock: under
+      // hit-stop its last burning step can come past its nominal burnFor. (A bounded fail-safe if the event never comes.)
+      if (m.held ? !m.endSeen && age > m.after + END_FAILSAFE : age > m.after) { m.active = false; continue; }
       if (!m.impacted) {
         m.impacted = true;
         this.scatter(m.a, up, 28, 5.5, 0.22, ember, Stamp.Bead, true);
@@ -2348,6 +2448,7 @@ export class InkVfx implements VfxSystem {
       // Then the struck top burns over exactly its box (the meteor emits no fireZone).
       m.drawBurn(age, time, this.camera, this.stamps);
       if (age <= METEOR_IMPACT) m.drawImpact(age, this.camera, this.stamps);
+      if (m.endSeen) m.active = false; // (its end's own frame was drawn; the next is not)
     }
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
@@ -2390,6 +2491,7 @@ export class InkVfx implements VfxSystem {
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
     for (const b of this.boltMarks) if (b.id >= 0 && !b.seen) b.id = -1; // landed, cut or gone
+    this.drawFanMarker(time, projectiles);
     this.enemySwipes!.begin(time, player);
     this.burstFillAll(simDt);
     for (let i = 0; i < this.strokes.length; i++) {
@@ -2503,6 +2605,7 @@ export class InkVfx implements VfxSystem {
       }
     }
     this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
+    if (this.deathStage === 1) this.deathStage = 2; // (the frame carrying the death is drawn: end them before the next)
   }
 
   drawScreen(c: CanvasRenderingContext2D, w: number, h: number, _time: number, project: ScreenProjector) {

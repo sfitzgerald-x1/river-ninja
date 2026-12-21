@@ -6,7 +6,8 @@
 // frustum-passing when frustum-culled, with a visible material; a multi-material object draws once per geometry group
 // whose material is visible; each draw covers the intersection of the geometry's drawRange (and the group's range)
 // with its index / vertex count, and a draw with nothing in that range is not submitted; an InstancedMesh multiplies
-// triangles by its count and draws nothing at count 0. Shadow, reflection and post passes are not included.
+// triangles by its count and draws nothing at count 0; so does a plain InstancedBufferGeometry (its instanceCount, bounded
+// by its instanced attributes). Shadow, reflection and post passes are not included.
 import * as THREE from 'three';
 
 export interface CensusRow {
@@ -78,6 +79,23 @@ export function census(root: THREE.Object3D, camera: THREE.Camera, topPerOwner =
   pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   frustum.setFromProjectionMatrix(pv);
   const by = new Map<string, { draws: number; tris: number; meshes: { label: string; draws: number; tris: number }[] }>();
+  /** instances a plain InstancedBufferGeometry draws, as three bounds it: min(instanceCount, the instanced attributes'
+   *  count × meshPerAttribute — an InstancedBufferAttribute, or an interleaved attribute whose buffer is an
+   *  InstancedInterleavedBuffer); 1 for an ordinary geometry. (three takes the first instanced attribute it binds; with
+   *  several of different lengths the smallest is the safe bound, and they agree in practice.) */
+  const instancesOf = (g: THREE.BufferGeometry | undefined): number => {
+    const ig = g as THREE.InstancedBufferGeometry | undefined;
+    if (!ig?.isInstancedBufferGeometry) return 1;
+    let n = ig.instanceCount;
+    for (const a of Object.values(ig.attributes)) {
+      const ia = a as THREE.InstancedBufferAttribute;
+      const il = a as THREE.InterleavedBufferAttribute;
+      const data = il.isInterleavedBufferAttribute ? (il.data as THREE.InstancedInterleavedBuffer & { isInstancedInterleavedBuffer?: boolean }) : null;
+      if (ia.isInstancedBufferAttribute) n = Math.min(n, ia.count * ia.meshPerAttribute);
+      else if (data?.isInstancedInterleavedBuffer) n = Math.min(n, data.count * data.meshPerAttribute);
+    }
+    return Number.isFinite(n) ? Math.max(0, n) : 1;
+  };
   let draws = 0;
   let tris = 0;
   root.traverseVisible((o) => {
@@ -88,7 +106,8 @@ export function census(root: THREE.Object3D, camera: THREE.Camera, topPerOwner =
     if (r.frustumCulled && !(r.isSprite ? frustum.intersectsSprite(r as unknown as THREE.Sprite) : frustum.intersectsObject(r))) return;
     const { draws: groups, elements } = submitted(r);
     if (!groups) return;
-    const n = r.isInstancedMesh ? r.count! : 1;
+    const n = r.isInstancedMesh ? r.count! : instancesOf(r.geometry);
+    if (!n) return;
     const t = r.isMesh ? (elements / 3) * n : 0;
     draws += groups;
     tris += t;
@@ -99,7 +118,7 @@ export function census(root: THREE.Object3D, camera: THREE.Camera, topPerOwner =
     e.tris += t;
     const mat = Array.isArray(r.material) ? r.material.map((m) => m.type).join('+') : r.material?.type ?? '';
     const wp = new THREE.Vector3().setFromMatrixPosition(r.matrixWorld);
-    e.meshes.push({ label: `${o.name || o.type}${r.isInstancedMesh ? `×${n}` : ''} [${mat}] @(${wp.x.toFixed(0)},${wp.z.toFixed(0)})`, draws: groups, tris: t });
+    e.meshes.push({ label: `${o.name || o.type}${n !== 1 ? `×${n}` : ''} [${mat}] @(${wp.x.toFixed(0)},${wp.z.toFixed(0)})`, draws: groups, tris: t });
   });
   const rows = [...by]
     .map(([owner, e]) => ({
