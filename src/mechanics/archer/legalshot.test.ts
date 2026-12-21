@@ -19,7 +19,7 @@ import MAIN_FUZZ from './legalshot.fuzz.main.json';
 import { components } from '../../game/registry';
 import { ARCHER } from '../shared/tuning';
 import { ARCHER_AI, LEGAL_SHOT } from './archer';
-import { PRESSURE, turnsInUse } from './pressure';
+import { PRESSURE, slotHolders, turnsInUse } from './pressure';
 import { box3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, solid } from './testkit';
@@ -182,52 +182,66 @@ class EngagedFort {
   view() { return { id: this.id, kind: this.kind, pos: { ...this.pos }, vel: { ...this.vel }, yaw: 0, anim: 'idle', hp: 100, maxHp: 100, grounded: true, height: 2.4 }; }
 }
 
-describe('the clause acts ONLY on a draw that has actually started (the archer reviewer\'s second blocker on 20b76d2c: a fort volley bid the budget refuses)', () => {
-  type F = A & Legal & { fleeDrew: boolean; retreatTo: Vec3 | null; retire(c: unknown): void };
-  /** the reviewer's fixture: post 10 of fort 7 on the third-freeze perch, two field bows of other groups (2, 3: older ids,
-   *  taking the budget's two turns), him still at (0.45, 0, 4.5); `freeAt`: field bow 3 retired at that step (a turn frees) */
-  const run = (rule: boolean, freeAt = -1) => {
+describe('the clause acts ONLY on a draw that has actually started, and a refused attempt leaves NO trace (the archer reviewer\'s fort-bid blocker on 20b76d2c; Sol\'s stale-bid finding on dc027563)', () => {
+  type F = A & Legal & { fleeDrew: boolean; retreatTo: Vec3 | null; retire(c: unknown): void; cooldown: number };
+  /** the reviewer's fixture: post 10 of fort 7 on the third-freeze perch (its fort's volley live: an engaged boss that never
+   *  attacks), two field bows of other groups (2, 3: taking the budget's two turns), him still at (0.45, 0, 4.5).
+   *  `sol`: Sol's repro on dc027563 — field bow 4 (group 4) at (0, 0, 22), its cooldown 25.5/60 s; after 25 steps bow 3
+   *  is retired and he moves to (0.45, 0, 9). Per step: every archer's role / shot / position and the turns in use. */
+  const run = (rule: boolean, sol: boolean, freeAt = -1) => {
     LEGAL_SHOT.on = rule;
     const L = flatLevel([solid(box3(-2.1, 0, -12.5, 2.1, 1.9, 1.6)), solid(box3(-0.45, 1.9, -2.5, 1.6, 4.5, -2.35)), solid(box3(-0.7, 1.9, 0.6, -0.55, 4.5, 3.5))]);
-    const w = arena([archerSpawn(10, at(0, 1.9, 0), Math.atan2(0.45, 4.5), { fortId: 7 }), archerSpawn(2, at(-18, 0, 14), Math.atan2(18.45, -9.5), { groupId: 2 }), archerSpawn(3, at(18, 0, 14), Math.atan2(-17.55, -9.5), { groupId: 3 })], at(0.45, 0.001, 4.5), { level: L, player: 'real' });
+    const spawns = [archerSpawn(10, at(0, 1.9, 0), Math.atan2(0.45, 4.5), { fortId: 7 }), archerSpawn(2, at(-18, 0, 14), Math.atan2(18.45, -9.5), { groupId: 2 }), archerSpawn(3, at(18, 0, 14), Math.atan2(-17.55, -9.5), { groupId: 3 })];
+    if (sol) spawns.push(archerSpawn(4, at(0, 0, 22), Math.atan2(0.45, 9 - 22), { groupId: 4 }));
+    const w = arena(spawns, at(0.45, 0.001, 4.5), { level: L, player: 'real' });
     w.sim.add(new EngagedFort() as unknown as Parameters<typeof w.sim.add>[0]);
     w.step();
     w.alertAll();
     const a = w.archers.find((x) => x.id === 10) as unknown as F;
     const b3 = w.archers.find((x) => x.id === 3) as unknown as F;
+    if (sol) (w.archers.find((x) => x.id === 4) as unknown as F).cooldown = 25.5 / 60;
     const trace: string[] = [], bad: string[] = [];
     let old = 0, k = 0, started = 0;
-    w.run(10, w.input(), () => {
-      if (k++ === freeAt) b3.retire(w.ctx());
+    let him = { x: 0.45, y: 0.001, z: 4.5 };
+    w.run(sol ? 3 : 10, w.input(), () => {
+      k++;
+      if (k === freeAt || (sol && k === 25)) b3.retire(w.ctx());
+      if (sol && k === 25) {
+        him = { x: 0.45, y: 0.001, z: 9 };
+        holdAt(w, him);
+      }
       (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(9);
       const now = a.legalDraws?.beforeRetreat ?? 0;
       if (now > old) {
         started++;
         if (a.shot !== 'draw') bad.push(`${w.sim.time.toFixed(3)} counted with shot ${a.shot}, role ${a.role}`);
       }
-      if (a.fleeDrew && now === 0) bad.push(`${w.sim.time.toFixed(3)} fleeDrew with no started draw`);
       old = now;
-      trace.push(`${a.role}/${a.shot}@${a.pos.x.toFixed(4)},${a.pos.y.toFixed(4)},${a.pos.z.toFixed(4)}`);
+      const all = w.archers.map((x) => `${x.id}:${(x as unknown as A).role}/${(x as unknown as A).shot}@${x.pos.x.toFixed(4)},${x.pos.y.toFixed(4)},${x.pos.z.toFixed(4)}`).join(' ');
+      trace.push(`${w.sim.time.toFixed(3)} [${slotHolders(w.ctx().physics, w.player.id).sort((p, q) => p - q).join(',')}] ${all}`);
     });
     return { trace, bad, started, rel: w.releases(10).length };
   };
-  it('the reviewer\'s fixture, the bid refused for the whole retreat: nothing counted, nothing paused — post 10 per step IDENTICAL TO MAIN', { timeout: 120_000 }, () => {
-    const on = run(true), off = run(false);
-    const first = on.trace.findIndex((t, i) => t !== off.trace[i]);
-    console.log(`[legalshot] refused fort bid: counted ${on.started}, bad ${on.bad.length}, releases ${on.rel} (main ${off.rel}); first step differing from main ${first}`);
+  const firstDiff = (x: string[], y: string[]) => x.findIndex((t, i) => t !== y[i]);
+  it('the reviewer\'s fixture, its fort\'s volley live: the post does not use the clause — every archer and the turns in use per step IDENTICAL TO MAIN', { timeout: 120_000 }, () => {
+    const on = run(true, false), off = run(false, false);
+    const d = firstDiff(on.trace, off.trace);
+    console.log(`[legalshot] fort post, volley live: counted ${on.started}, releases ${on.rel} (main ${off.rel}); first step differing from main ${d}${d >= 0 ? `: ${on.trace[d]} · main ${off.trace[d]}` : ''}`);
     expect(on.bad, 'counted only on a started draw').toEqual([]);
-    expect(first, 'per step identical to main').toBe(-1);
+    expect(d, 'per step identical to main').toBe(-1);
   });
-  it('the same, a turn freed one step after its first bid (field bow 3 retired): the bid is granted — it draws then, once, counted on the step its tell begins', { timeout: 120_000 }, () => {
-    // (find the first bid's step on the refused run, then free a turn one step later)
-    const probe = run(true);
-    const off = run(false);
-    void probe;
-    const on = run(true, 25); // (its first bid is on step 24: refused; the turn frees on step 25)
-    console.log(`[legalshot] granted fort bid: counted ${on.started}, bad ${on.bad.length}, releases ${on.rel} (main ${off.rel})`);
+  it('the same with a turn freed at step 25 (bow 3 retired): still IDENTICAL TO MAIN per step — the post keeps its fort\'s order', { timeout: 120_000 }, () => {
+    const on = run(true, false, 25), off = run(false, false, 25);
+    const d = firstDiff(on.trace, off.trace);
+    console.log(`[legalshot] fort post, a turn freed: counted ${on.started}, releases ${on.rel} (main ${off.rel}); first step differing from main ${d}`);
     expect(on.bad, 'counted only on a started draw').toEqual([]);
-    expect(on.started, 'one started draw for the retreat').toBe(1);
-    expect(on.rel, 'it looses').toBeGreaterThan(0);
+    expect(d, 'per step identical to main').toBe(-1);
+  });
+  it("Sol's repro on dc027563: field bow 4 added; after 25 steps bow 3 retired and he moves to (0.45, 0, 9) — bow 4 takes the free turn as on main: the turns in use and every archer's role per step IDENTICAL TO MAIN", { timeout: 120_000 }, () => {
+    const on = run(true, true), off = run(false, true);
+    const d = firstDiff(on.trace, off.trace);
+    console.log(`[legalshot] Sol's stale bid: first step differing from main ${d}${d >= 0 ? `: ${on.trace[d]} · main ${off.trace[d]}` : ''}; at 0.450 s: ${on.trace.find((t) => t.startsWith('0.450')) ?? '—'}`);
+    expect(d, 'per step identical to main (turns in use, every role)').toBe(-1);
   });
 });
 

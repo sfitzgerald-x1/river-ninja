@@ -548,8 +548,6 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private watchLastUntil = -Infinity;
   /** LEGAL SHOT: this retreat has started its one draw (i) */
   private fleeDrew = false;
-  /** LEGAL SHOT: the decision point whose fort volley bid stands this step (counted only if the settle starts its draw) */
-  private clauseBid: 'beforeRetreat' | 'cornered' | 'dwell' | null = null;
   /** (a meter) draws the legal-shot rule added, by decision point */
   readonly legalDraws = { beforeRetreat: 0, cornered: 0, dwell: 0 };
   /** s of knockdown immunity left (KNOCKDOWN.immunity after getting up: another leg cut only flinches). */
@@ -1206,7 +1204,6 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   update(ctx: SimContext): void {
     if (this.retired || !this.admit(ctx)) return;
     this.lastCtx = ctx;
-    this.clauseBid = null; // (a bid stands for its own step's settle only)
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;
@@ -1954,26 +1951,25 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
 
   /** LEGAL SHOT — every decision point goes through here. THE CLAUSE ACTS ONLY ON A DRAW THAT HAS ACTUALLY STARTED (its own
-   *  state on this step is its draw's tell): a bid, a queued turn, a refusal by any gate or by the budget is none — the step
-   *  is then restored and runs main's code exactly as if the clause were absent (false). A fort post's volley BID (its
-   *  draw, if any, starts at the fort's settle after every actor has updated) is left standing for the settle and counted
-   *  — the one draw of a retreat spent — only when the settle actually starts it (awardDraw). */
+   *  state on this step is its draw's tell), AND A REFUSED ATTEMPT LEAVES NO TRACE: a refusal by any gate or by the budget
+   *  restores everything the attempt touched — role, facing, its eligibility / queue stamps (which the budget's maySlot
+   *  reads for every other archer) and its counters — so the step runs main's code exactly as if the clause were absent. A
+   *  fort post whose fort's volley is live does not attempt at all: its draw could only start at the fort's settle, after
+   *  this step is decided, and a standing bid is live queue state (Sol, #467): it keeps the fort's own order, as on main. */
   private clauseShoot(ctx: SimContext, P: Vec3, legal: boolean, kind: 'beforeRetreat' | 'cornered' | 'dwell'): boolean {
-    const role = this.role, wantYaw = this.wantYaw;
-    this.clauseBid = null;
-    const said = this.tryShoot(ctx, P, legal);
-    if (said && this.shot === 'draw') {
-      this.clauseCount(kind);
+    if (this.fortVolleyLive(ctx)) return false;
+    const keep = { role: this.role, wantYaw: this.wantYaw, elig: { ...this.elig }, waited: this.pressureStats.waited, refused: this.zoneStats.refused };
+    if (this.tryShoot(ctx, P, legal) && this.shot === 'draw') {
+      this.legalDraws[kind]++;
+      if (kind === 'beforeRetreat') this.fleeDrew = true;
       return true;
     }
-    if (said) this.clauseBid = kind; // (a fort volley bid: counted if the settle starts it)
-    this.role = role;
-    this.wantYaw = wantYaw;
+    this.role = keep.role;
+    this.wantYaw = keep.wantYaw;
+    Object.assign(this.elig, keep.elig);
+    this.pressureStats.waited = keep.waited;
+    this.zoneStats.refused = keep.refused;
     return false;
-  }
-  private clauseCount(kind: 'beforeRetreat' | 'cornered' | 'dwell'): void {
-    this.legalDraws[kind]++;
-    if (kind === 'beforeRetreat') this.fleeDrew = true;
   }
 
   /** LEGAL SHOT — the one relaxed precondition, for decision point (i) ONLY (a retreat to a point with no line of fire):
@@ -2442,11 +2438,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   awardDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
     // (read at the settle, from the step's final state: a hold or a duel that began later in the step than its bid)
     if (this.bossHolds(ctx) || this.inBossDuel(ctx)) return false;
-    const started = this.shot === 'none' && this.tryDraw(ctx, P, bow);
-    // (LEGAL SHOT: a decision point's bid granted — its draw's tell begins now: only now is it counted)
-    if (started && this.clauseBid && this.shot === 'draw') this.clauseCount(this.clauseBid);
-    this.clauseBid = null;
-    return started;
+    return this.shot === 'none' && this.tryDraw(ctx, P, bow);
   }
   /** HIS WHOLE FORT KNOWS: alerted (or its position refreshed) for this engagement. */
   fortAlert(ctx: SimContext, engageId: number, at: Vec3 | null): void {
