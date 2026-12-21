@@ -394,7 +394,11 @@ function greatTree(b: LevelBuilder, x: number, z: number, scale: number): void {
  *  band (49°, falling toward it) — a stair-wedge V on seeds 7, 13 and 100 (`validateAscent`'s stair rule); 1.0…1.8 validate
  *  clean on the 12 CI seeds of both layouts. 1.8 keeps the step's face beside the treads 1.8 m long (z −93.8…−92, the wall's
  *  end), so the jump from the treads lands across ± 0.5 m of where he stands (at 1.0 it was 1 m: lined up only). */
-export const ALLEY_STEP = { top: 2.6, out: 1.8, south: 1.8, north: 1.7 } as const;
+// `out` −0.05 (Sol's #455 review): the step stops at its wall's outer face (5 cm inside it: no coplanar faces) — 1.8 m past it, the east step's outer part
+// was a standing place beside the wall's outside, 16.6 m up, that neither archer could see (both lines blocked by the walls);
+// trimmed, every standing point on the east step draws a shot, and on the west step only the strip against the wall's south
+// end, under archer 124, does not (its own wall's foot: the rest the player earns at the foot of its way up)
+export const ALLEY_STEP = { top: 2.6, out: -0.05, south: 1.8, north: 1.7 } as const; // (out −0.05: 5 cm INSIDE the wall's outer face, the coplanar rule's 5 cm)
 function alleyMouthSteps(b: LevelBuilder): number {
   const cq = LY.closeQuarters.find((c) => c.name === 'the shrine alley');
   const gate = LY.paths.find((q) => q.id === 'gate-stairs');
@@ -415,7 +419,7 @@ function alleyMouthSteps(b: LevelBuilder): number {
     const inside = (x: number, z: number) => x > B.min.x - 0.05 && x < B.max.x + 0.05 && z > B.min.z - 0.05 && z < B.max.z + 0.05;
     // the mouth's lantern on that side stands on the step's top (the steps read as places, the way up)
     const lantern = b.decor.find((d) => d.kind === 'stoneLantern' && Math.abs(d.pos.z - (L.z0 - 1.2)) < 0.01 && Math.abs(d.pos.x - (side < 0 ? L.x0 + 0.4 : L.x1 - 0.4)) < 0.01);
-    if (lantern) lantern.pos = { x: r3(wallOuter + (side * ALLEY_STEP.out) / 2), y: r3(B.max.y), z: r3(B.min.z + 0.6) }; // (0.6 m in from the step's south edge: seen from the stair head)
+    if (lantern) lantern.pos = { x: r3((B.min.x + B.max.x) / 2), y: r3(B.max.y), z: r3(B.min.z + 0.6) }; // (centred on the step, 0.6 m in from its south edge: seen from the stair head)
     // (what the scatter planted where the step now stands goes: its ids left unused — nothing renumbered)
     for (let i = b.decor.length - 1; i >= 0; i--) if (b.decor[i] !== lantern && inside(b.decor[i].pos.x, b.decor[i].pos.z)) b.decor.splice(i, 1);
     for (let i = b.solids.length - 1; i >= 0; i--) { const q = b.solids[i]; if ((q.tag === 'rock' || q.tag === 'trunk') && inside((q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2)) b.solids.splice(i, 1); }
