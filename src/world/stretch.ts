@@ -389,6 +389,9 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     if (info) info.farTerrain = level.farTerrain;
   }
 
+  // (the build record's declared faces are queried in the stretched coordinates from now on: `reliefFeatures`)
+  const rInfo = RELIEF_OF.get(level);
+  if (rInfo) rInfo.zOld = (z) => unjz(z, cuts);
   const record: StretchRecord = { cuts, total, split, natural: naturals };
   STRETCH_OF.set(level, record);
   // THE FOREST's GROUND (the user's "build it as drawn"): the post-stretch terrain edit, before the legs' post-stretch jobs
