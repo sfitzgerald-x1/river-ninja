@@ -110,8 +110,17 @@ describe('the stand start wiring (Sol, #458): a refusal reaches the caller on ev
     await s.fromPrebuilt(async () => level);
     expect(s.info).toEqual({ at: '18,68,568', section: 'leg4-forest', requested: 3 });
     expect(new URLSearchParams(query()).get('skip')).toBe('3');
-    s.apply({ sections: [] }); // already applied: the build path does not re-judge it
+    s.apply(level); // the level the game built agrees: fine
     expect(s.done).toBe(true);
+  });
+  it('the build path re-judges an accepted stand: a built level that disagrees (or refuses it) is refused (Sol, #458)', async () => {
+    const { s } = page({ x: 18, z: 568, y: 68 });
+    await s.fromPrebuilt(async () => ({ sections: [{ id: 'leg4-forest', pos: { x: 18, y: 68, z: 568 }, skip: 2 }] })); // a hand-edited asset
+    expect(s.info?.requested).toBe(2);
+    expect(() => s.apply(level)).toThrow('refusing'); // the level built from the code: skip 3
+    const b = page({ x: 18, z: 568 });
+    await b.s.fromPrebuilt(async () => level);
+    expect(() => b.s.apply({ sections: [] })).toThrow('not within'); // the built level has no such section
   });
   it('an explicit ?at= with a &stand= is refused outright', () => {
     expect(atWithStandError(new URLSearchParams('at=start&hold=12&stand=18,568'), true)).toMatch('refused');
