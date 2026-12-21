@@ -17,6 +17,8 @@ import { LEG4 } from './leg4';
 import { journeyProblems } from './validate';
 import { cloneStructures, gorgeOn, lakeOn, oz, ozDeep } from './stretch.testkit';
 import { STRETCH_OF } from '../stretch';
+import { floodFrom } from './forestHunt';
+import { PhysicsWorld } from '../../core/physics';
 
 /** a heavy real-player test: on the finished level's seeds 2 and 3, the long form only (`JOURNEY_LONG=1`; see ./mode.ts) */
 const heavy = cheapOnly() ? it.skip : it;
@@ -89,6 +91,8 @@ describe('the journey, leg 4: reach (Phase)', () => {
     const top = archer.pos.y;
     const phys = new Sim(structuredClone(C.level)).physics;
     let worst = { margin: Infinity, x: 0, z: 0, g: 0 };
+    const vshrine = C.level.checkpoints.find((c) => c.shrine && /village/i.test(c.name ?? ''));
+    const walked = vshrine ? floodFrom(phys.terrain, new PhysicsWorld({ terrain: C.level.terrain, solids: [], zones: [], rivers: [...C.level.rivers] } as unknown as Level), vshrine.pos.x, vshrine.pos.z) : null;
     for (let dx = -42; dx <= 42; dx += 1)
       for (let dz = -42; dz <= 42; dz += 1) {
         const x = archer.pos.x + dx;
@@ -97,6 +101,9 @@ describe('the journey, leg 4: reach (Phase)', () => {
         const TW = J.village.tower;
         const d = Math.hypot(Math.max(0, TW.x0 - x, x - TW.x1), Math.max(0, TW.z0 - z, z - TW.z1));
         if (d > 38) continue;
+        // (ground a player REACHES only: walkable and joined to the village — the spur's crest and the east wall's rim are no
+        // ground anybody stands on)
+        if (walked && !walked(x, z)) continue;
         const g = C.level.terrain ? phys.terrain.height(x, z) : 0;
         const margin = top - (g + KIT_PHASE.lip(d));
         if (margin < worst.margin) worst = { margin, x, z, g };

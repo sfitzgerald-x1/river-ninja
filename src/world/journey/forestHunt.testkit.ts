@@ -59,8 +59,11 @@ export function grid(L: Level): Grid {
   return { x0, z0, C, R, floor, h, onTrail, glade };
 }
 /** per cell, the hunters in notice of a player there at this pace (a bitmask over the hunters' order) */
-export function masks(G: Grid, posts: { x: number; z: number; yaw?: number }[], pace: 'walk' | 'sprint' | 'sneak'): bigint[] {
-  const [on, off] = RAD[pace];
+/** `margin`: metres added to the notice radius (a route the real player follows needs clearance: the boss coder's sneak row) */
+export function masks(G: Grid, posts: { x: number; z: number; yaw?: number }[], pace: 'walk' | 'sprint' | 'sneak', margin = 0): bigint[] {
+  const [on0, off0] = RAD[pace];
+  const on = on0 + margin;
+  const off = off0 + margin;
   const out: bigint[] = new Array(G.C * G.R).fill(0n);
   for (let r = 0; r < G.R; r++)
     for (let c = 0; c < G.C; c++) {
