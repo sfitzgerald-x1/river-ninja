@@ -1,7 +1,7 @@
 // CPU-only tests of the GPU warm-up's state handling (a fake renderer records what the draw saw).
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
-import { exposeAll, warmUp, withExposure, type WarmRenderer } from './warmup';
+import { disposeShadowWarmSets, exposeAll, exposeShadowVariants, ShadowWarmSet, warmUp, withExposure, type WarmRenderer } from './warmup';
 
 function world() {
   const scene = new T.Scene();
@@ -222,8 +222,8 @@ describe('GPU warm-up state handling', () => {
     const nocast = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
     for (const m of [front, leaf, own]) m.castShadow = true;
     scene.add(front, leaf, own, nocast);
-    const seen: { front?: T.Material; leaf?: T.Material; own?: T.Material; nocast?: T.Material }[] = [];
-    const { r } = fakeRenderer(() => seen.push({ front: front.customDepthMaterial, leaf: leaf.customDepthMaterial, own: own.customDepthMaterial, nocast: nocast.customDepthMaterial }));
+    const seen: { front?: T.Material; leaf?: T.Material; own?: T.Material; nocast?: T.Material; needs: boolean }[] = [];
+    const { r } = fakeRenderer(() => seen.push({ front: front.customDepthMaterial, leaf: leaf.customDepthMaterial, own: own.customDepthMaterial, nocast: nocast.customDepthMaterial, needs: shadowMap.needsUpdate }));
     const shadowMap = { enabled: true, type: T.PCFSoftShadowMap, needsUpdate: false };
     (r as { shadowMap?: unknown }).shadowMap = shadowMap;
     const cams: T.Camera[] = [];
@@ -253,7 +253,8 @@ describe('GPU warm-up state handling', () => {
     expect(l.alphaTest).toBe(0.4);
     expect(last.own).toBe(ownDepth); // its own depth material is left alone
     expect(last.nocast).toBeUndefined();
-    expect(shadowMap.needsUpdate).toBe(true);
+    expect(last.needs).toBe(true); // the shadow-variant draws force a shadow pass…
+    expect(shadowMap.needsUpdate).toBe(false); // …and the caller's flag comes back after
     // restored: no temporary depth material stays on any caster
     expect(front.customDepthMaterial).toBeUndefined();
     expect(leaf.customDepthMaterial).toBeUndefined();
@@ -273,5 +274,161 @@ describe('GPU warm-up state handling', () => {
     };
     await expect(warmUp(r, scene, new T.PerspectiveCamera(), draw)).rejects.toThrow('shadow draw failed');
     expect(m.customDepthMaterial).toBeUndefined();
+  });
+  /** three's program bookkeeping, as far as the warm-up touches it: a material acquires a program (use count +1) the
+   *  first time it draws a caster of a given kind, and releases it (−1) when disposed (WebGLPrograms / WebGLRenderer). */
+  function programModel(casters: T.Object3D[]) {
+    const used = new Map<string, number>();
+    const held = new Map<T.Material, Set<string>>();
+    const kind = (o: T.Object3D, m: T.Material) => `${(o as T.InstancedMesh).isInstancedMesh ? 'inst' : 'mesh'}|${m.side}|${(m as T.MeshDepthMaterial).map ? 'map' : ''}`;
+    return {
+      used,
+      draw() {
+        for (const o of casters) {
+          const m = o.customDepthMaterial;
+          if (!m) continue;
+          const k = kind(o, m);
+          let h = held.get(m);
+          if (!h) {
+            held.set(m, (h = new Set()));
+            m.addEventListener('dispose', () => {
+              for (const kk of h!) used.set(kk, used.get(kk)! - 1);
+              held.delete(m);
+            });
+          }
+          if (!h.has(k)) {
+            h.add(k);
+            used.set(k, (used.get(k) ?? 0) + 1);
+          }
+        }
+      },
+      counts: () => [...used.values()].sort(),
+    };
+  }
+
+  it('a second warm-up reuses its depth materials: program use counts do not grow (Sol, #453); disposeShadowWarmSets releases them', async () => {
+    const scene = new T.Scene();
+    const box = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+    box.castShadow = true;
+    const light = new T.DirectionalLight();
+    light.castShadow = true;
+    scene.add(box, light);
+    const model = programModel([box]);
+    const mats: T.Material[] = [];
+    const { r } = fakeRenderer(() => {
+      model.draw();
+      if (box.customDepthMaterial) mats.push(box.customDepthMaterial);
+    });
+    (r as { shadowMap?: unknown }).shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: false, autoUpdate: true };
+    const cam = new T.PerspectiveCamera();
+    await warmUp(r, scene, cam, () => r.render(scene, cam));
+    const first = model.counts();
+    const firstMats = mats.splice(0);
+    expect(firstMats.length).toBe(2); // the lit and the zero-light shadow-variant draws
+    expect(new Set(firstMats).size).toBe(2);
+    await warmUp(r, scene, cam, () => r.render(scene, cam));
+    expect(mats).toEqual(firstMats); // the same two materials, in the same roles
+    expect(model.counts()).toEqual(first); // no use count grew
+    await warmUp(r, scene, cam, () => r.render(scene, cam));
+    expect(model.counts()).toEqual(first);
+    // teardown: every warm material disposed (its programs released); the next warm-up starts a new set
+    let disposed = 0;
+    for (const m of firstMats) m.addEventListener('dispose', () => disposed++);
+    disposeShadowWarmSets(r);
+    expect(disposed).toBe(2);
+    expect(model.counts().every((n) => n === 0)).toBe(true);
+    mats.length = 0;
+    await warmUp(r, scene, cam, () => r.render(scene, cam));
+    expect(mats.some((m) => firstMats.includes(m))).toBe(false);
+    expect(model.counts()).toEqual(first);
+  });
+
+  it('casters with the same depth state share one warm material; past its bound a caster is skipped, not leaked', async () => {
+    const scene = new T.Scene();
+    const tex = new T.Texture();
+    const a = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+    const b = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial()); // same depth state as a
+    const c = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial({ map: tex, alphaTest: 0.5, side: T.DoubleSide }));
+    for (const m of [a, b, c]) m.castShadow = true;
+    scene.add(a, b, c);
+    const seen: [T.Material | undefined, T.Material | undefined, T.Material | undefined][] = [];
+    const { r } = fakeRenderer(() => seen.push([a.customDepthMaterial, b.customDepthMaterial, c.customDepthMaterial]));
+    (r as { shadowMap?: unknown }).shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: false };
+    const cam = new T.PerspectiveCamera();
+    await warmUp(r, scene, cam, () => r.render(scene, cam));
+    const lit = seen.find((x) => x[0])!;
+    expect(lit[0]).toBe(lit[1]);
+    expect(lit[2]).not.toBe(lit[0]);
+    disposeShadowWarmSets(r);
+    // the bound: a set of one keeps its first state, skips (counts) the second, and disposes what it made
+    const set = new ShadowWarmSet(1);
+    const stats = { casters: 0, skipped: 0 };
+    const undo = exposeShadowVariants([scene], T.PCFShadowMap, stats, set);
+    expect(stats).toEqual({ casters: 2, skipped: 1 });
+    expect(a.customDepthMaterial).toBe(b.customDepthMaterial);
+    expect(c.customDepthMaterial).toBeUndefined();
+    const made = a.customDepthMaterial!;
+    undo();
+    let gone = 0;
+    made.addEventListener('dispose', () => gone++);
+    set.dispose();
+    expect(gone).toBe(1);
+    expect(set.size).toBe(0);
+  });
+
+  it('shadow update flags come back as the caller left them after a warm-up (renderer and every light) (Sol, #453)', async () => {
+    const scene = new T.Scene();
+    const box = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+    box.castShadow = true;
+    const sun = new T.DirectionalLight();
+    sun.castShadow = true;
+    sun.shadow.needsUpdate = true; // an update the game asked for
+    const lamp = new T.SpotLight();
+    lamp.castShadow = true;
+    lamp.shadow.autoUpdate = false; // updated on demand only, nothing asked
+    lamp.shadow.needsUpdate = false;
+    scene.add(box, sun, lamp);
+    const shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: true, autoUpdate: false };
+    const during: boolean[] = [];
+    // as three: a shadow pass runs when the map auto-updates or one is asked for, and clears what it served
+    const { r } = fakeRenderer(() => {
+      if (!(shadowMap.autoUpdate || shadowMap.needsUpdate)) return;
+      if (box.customDepthMaterial) during.push(shadowMap.needsUpdate && sun.shadow.needsUpdate && lamp.shadow.needsUpdate);
+      shadowMap.needsUpdate = false;
+      for (const l of [sun, lamp]) if (l.shadow.autoUpdate || l.shadow.needsUpdate) l.shadow.needsUpdate = false;
+    });
+    (r as { shadowMap?: unknown }).shadowMap = shadowMap;
+    const cam = new T.PerspectiveCamera();
+    await warmUp(r, scene, cam, () => r.render(scene, cam));
+    expect(during).toEqual([true, true]); // both shadow-variant draws ran a shadow pass for every light
+    expect(shadowMap.needsUpdate).toBe(true); // the requested update is still pending for the game's next frame
+    expect(shadowMap.autoUpdate).toBe(false);
+    expect(sun.shadow.needsUpdate).toBe(true);
+    expect(lamp.shadow.needsUpdate).toBe(false);
+    expect(lamp.shadow.autoUpdate).toBe(false);
+    disposeShadowWarmSets(r);
+  });
+
+  it('shadow update flags come back when a shadow-variant draw throws (Sol, #453)', async () => {
+    const scene = new T.Scene();
+    const box = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+    box.castShadow = true;
+    const sun = new T.DirectionalLight();
+    sun.castShadow = true;
+    sun.shadow.autoUpdate = false;
+    sun.shadow.needsUpdate = false;
+    scene.add(box, sun);
+    const shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: false, autoUpdate: false };
+    const { r } = fakeRenderer();
+    (r as { shadowMap?: unknown }).shadowMap = shadowMap;
+    let n = 0;
+    const draw = () => {
+      if (++n === 2) throw new Error('shadow draw failed'); // the first draw is the normal one, the second the shadow variants
+    };
+    await expect(warmUp(r, scene, new T.PerspectiveCamera(), draw)).rejects.toThrow('shadow draw failed');
+    expect(shadowMap.needsUpdate).toBe(false);
+    expect(sun.shadow.needsUpdate).toBe(false);
+    expect(box.customDepthMaterial).toBeUndefined();
+    disposeShadowWarmSets(r);
   });
 });
