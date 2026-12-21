@@ -893,9 +893,81 @@ export class PhysicsWorld {
     return { t, normal: this.terrain.normal(pt.x, pt.z), solid: null, point: pt };
   }
 
-  /** True if nothing blocks the straight line between a and b (enemy sight lines). Allocation-free. */
+  /** True if nothing blocks the straight line between a and b (enemy sight lines). Allocation-free.
+   *  Identical to `raycast(a, b) === null` (the equivalence test in src/perf/losEquivalence.test.ts holds it there), but
+   *  faster in dense places: it needs only WHETHER a solid is hit, so it visits just the grid cells along the segment
+   *  (not every cell of its bounding box) and stops at the first solid hit; only when no solid is hit does it run the
+   *  same terrain march as raycast. */
   lineOfSight(a: Vec3, b: Vec3): boolean {
-    return this.castInto(a, b, this.hitBest) === RAY_MISS;
+    if (this.anySolidOnSegment(a, b)) return false;
+    return this.castInto(a, b, this.hitBest, true) === RAY_MISS;
+  }
+
+  /** Does the segment a→b hit any solid (static or dynamic) by the same tests as castInto (the padded bounding-box
+   *  filter, then segBoxInto / segCylInto)? Visits only the grid cells the segment passes through, widened by
+   *  LOS_CELL_PAD, column by column: a hit point lies on the segment inside the solid's (closed) box, so its cell is one
+   *  the solid was inserted into and one this walk visits; the pad covers rounding at cell edges. Extra candidates are
+   *  harmless (each is still tested exactly), so the answer equals the whole-box query's. */
+  private anySolidOnSegment(from: Vec3, to: Vec3): boolean {
+    const fx = from.x;
+    const fy = from.y;
+    const fz = from.z;
+    const dx = to.x - fx;
+    const dy = to.y - fy;
+    const dz = to.z - fz;
+    const PAD = 1e-6; // castInto's broad-phase pad: the same candidate filter
+    const q = this.bRay;
+    q.min.x = Math.min(fx, to.x) - PAD;
+    q.min.y = Math.min(fy, to.y) - PAD;
+    q.min.z = Math.min(fz, to.z) - PAD;
+    q.max.x = Math.max(fx, to.x) + PAD;
+    q.max.y = Math.max(fy, to.y) + PAD;
+    q.max.z = Math.max(fz, to.z) + PAD;
+    const h = this.hit;
+    const st = ++this.stamp;
+    const P = LOS_CELL_PAD;
+    const x0 = q.min.x - P;
+    const x1 = q.max.x + P;
+    const flatX = Math.abs(dx) < 1e-12;
+    for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
+      // the segment's z extent over this column's x slab (widened by P), clipped to the segment
+      let zlo: number;
+      let zhi: number;
+      if (flatX) {
+        zlo = q.min.z;
+        zhi = q.max.z;
+      } else {
+        let ta = (Math.max(x0, cx * CELL - P) - fx) / dx;
+        let tb = (Math.min(x1, (cx + 1) * CELL + P) - fx) / dx;
+        if (ta > tb) {
+          const tt = ta;
+          ta = tb;
+          tb = tt;
+        }
+        if (ta < 0) ta = 0;
+        if (tb > 1) tb = 1;
+        if (ta > tb) continue;
+        const za = fz + dz * ta;
+        const zb = fz + dz * tb;
+        zlo = Math.min(za, zb);
+        zhi = Math.max(za, zb);
+      }
+      for (let cz = Math.floor((zlo - P) / CELL); cz <= Math.floor((zhi + P) / CELL); cz++) {
+        const arr = this.grid.get(this.key(cx, cz));
+        if (!arr) continue;
+        for (const s of arr) {
+          if (this.marks.get(s) === st) continue;
+          this.marks.set(s, st);
+          if (!solidOverlaps(s, q)) continue;
+          if (s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h)) return true;
+        }
+      }
+    }
+    for (const s of this.dynamic) {
+      if (!solidOverlaps(s, q)) continue;
+      if (s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h)) return true;
+    }
+    return false;
   }
 
   private raySolid: Solid | null = null;
@@ -916,7 +988,8 @@ export class PhysicsWorld {
    * The raycast, allocation-free: returns RAY_MISS / RAY_SOLID (hit in `out` + this.raySolid) / RAY_INSIDE (starts under
    * the terrain) / RAY_TERRAIN (t in out.t, the point in out.px, out.ny (y), out.pz).
    */
-  private castInto(from: Vec3, to: Vec3, out: SegHit): number {
+  /** `terrainOnly`: skip the solids (the caller already knows none is hit; found stays false), terrain march only. */
+  private castInto(from: Vec3, to: Vec3, out: SegHit, terrainOnly = false): number {
     const fx = from.x;
     const fy = from.y;
     const fz = from.z;
@@ -935,7 +1008,7 @@ export class PhysicsWorld {
     q.max.z = Math.max(fz, to.z) + PAD;
     let found = false;
     const h = this.hit;
-    for (const s of this.queryInto(q, this.qRay)) {
+    if (!terrainOnly) for (const s of this.queryInto(q, this.qRay)) {
       const ok = s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h);
       if (ok && (!found || h.t < out.t)) {
         found = true;
@@ -1023,6 +1096,8 @@ export class PhysicsWorld {
   }
 }
 
+/** m: how far lineOfSight's cell walk widens the segment's footprint (rounding at cell edges; far above float error). */
+const LOS_CELL_PAD = 1e-3;
 const RAY_MISS = 0;
 const RAY_SOLID = 1;
 const RAY_INSIDE = 2;

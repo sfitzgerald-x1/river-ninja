@@ -48,7 +48,10 @@ rememberAuthoredZones(level);
 Object.assign(window, { __rnLevelSource: levelSource, __rnLevelAt: performance.now() }); // load diagnostics (perf, tests)
 // the end of this build's route, if a later arena stands closed (chapter.ts); read BEFORE a debug start removes bosses
 const chapter = chapterEnd(level);
-const sim = new Sim(level);
+// activation (contract ACTIVATION, Actor.canSleep): far, unaware actors that may sleep are thinned (60–120 m) or skipped
+// (beyond 120 m); bosses, their guards, anything engaged or within 60 m update every step. Boss fights are unchanged
+// (src/perf/activationTrace.test.ts compares them step by step with it off and on).
+const sim = new Sim(level, { activation: true });
 const cam = new ThirdPersonCamera();
 const input = new Input(stage.canvas);
 // phone / tablet: floating joystick, tap-to-strike, minimal ink buttons (inactive on desktop)
