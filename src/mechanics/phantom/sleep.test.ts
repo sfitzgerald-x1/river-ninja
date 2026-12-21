@@ -20,7 +20,8 @@ const trio = () => [ambusher(701, -6, 44), ambusher(702, 6, 44), ambusher(703, 0
 afterEach(() => { TESTKIT.activation = false; });
 
 /** One run: the world with activation on or off; `script(w, tick)` acts before each step and returns the input. The
- *  record: every step, every actor's id, position (5 dp), awareness and sequence, and every event. */
+ *  record: every step, every actor's id, position (5 dp), awareness and sequence, EVERY PHANTOM'S WHOLE view() (what the
+ *  player sees: its animation clock, hit flash, presence, …), and every event. */
 function record(act: boolean, from: { x: number; z: number }, seconds: number, script: (w: B, k: number) => B) {
   TESTKIT.activation = act;
   const w = setupReal(trio(), at(from.x, 0, from.z), flatLevel(), 0) as B;
@@ -36,6 +37,10 @@ function record(act: boolean, from: { x: number; z: number }, seconds: number, s
     for (const a of w.sim.actors as B[]) {
       const s = `${a.id}:${a.pos.x.toFixed(5)},${a.pos.y.toFixed(5)},${a.pos.z.toFixed(5)}:${a.awareness?.() ?? ''}:${a.seq ?? ''};`;
       for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+    }
+    for (const q of w.phantoms as B[]) {
+      const v = JSON.stringify(q.view(), (_k, x) => (typeof x === 'number' ? Number(x.toFixed(6)) : x));
+      for (let i = 0; i < v.length; i++) h = Math.imul(h ^ v.charCodeAt(i), 16777619) >>> 0;
     }
   }
   return { hash: h.toString(16), log, slept, w };
@@ -116,5 +121,39 @@ describe('E-SLEEP: the white assassin', () => {
       console.log(`[sleep] bound seed ${seed}: ${amb.length} ambush phantoms · worst member → trigger edge (+1 m) ${worst.toFixed(1)} m < ${ACTIVATION.full} m`);
       expect(worst).toBeLessThan(ACTIVATION.full);
     }
+  });
+  it('EDGE WANDER: he wanders across the thinned band’s edge (55–70 m off) for 60 s, three seeds: every view on = off', () => {
+    for (const seed of [1, 2, 3]) {
+      let r = seed * 2654435761 >>> 0;
+      const rnd = () => ((r = (Math.imul(r, 1664525) + 1013904223) >>> 0) / 4294967296);
+      let yaw = 0, until = 0;
+      const script = (w: B, k: number) => {
+        const d = Math.hypot(w.player.pos.x - ROAD.x, w.player.pos.z - ROAD.z);
+        if (k >= until) { yaw = rnd() * Math.PI * 2; until = k + 30 + Math.floor(rnd() * 90); }
+        // keep him in the 55–70 m ring round the group: turn him back in or out when he leaves it
+        const yIn = Math.atan2(ROAD.x - w.player.pos.x, ROAD.z - w.player.pos.z);
+        const y = d > 70 ? yIn : d < 55 ? yIn + Math.PI : yaw;
+        return scriptedInput(rnd() < 0.3 ? ['forward', 'sprint'] : ['forward'], [], [], y);
+      };
+      const off = record(false, { x: 0, z: -22 }, 60, script);
+      const on = record(true, { x: 0, z: -22 }, 60, script);
+      console.log(`[sleep] edge wander seed ${seed}: hash off #${off.hash} on #${on.hash} · steps each member could sleep (on): ${JSON.stringify(on.slept)}`);
+      expect(on.hash).toBe(off.hash);
+      expect(on.log).toEqual(off.log);
+    }
+  });
+  it('a residual HIT FLASH across a quick respawn (the reviewer’s staged case): no sleep while it runs; every view on = off', () => {
+    const script = (w: B, k: number) => {
+      const a = (w.phantoms as B[])[0];
+      if (k === 30) deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }));
+      if (k === 33) w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } }); // 3 ticks later: re-hidden, flash still running
+      if (k === 34) expect(a.canSleep(w.ctx())).toBe(a.health.flash === 0);
+      return still();
+    };
+    const off = record(false, { x: 0, z: -55 }, 8, script);
+    const on = record(true, { x: 0, z: -55 }, 8, script);
+    console.log(`[sleep] flash across a respawn: hash off #${off.hash} on #${on.hash}`);
+    expect(on.hash).toBe(off.hash);
+    expect(on.log).toEqual(off.log);
   });
 });

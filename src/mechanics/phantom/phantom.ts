@@ -454,7 +454,11 @@ export class PhantomActor implements EnemyActor {
   private assassinated = false;
   private deadTime = 0;
   private anim: AnimState = 'idle';
-  private animTime = 0;
+  /** (E-SLEEP) the sim time its current animation began: the view's animTime is derived from it (identical asleep or awake). */
+  private animStart = 0;
+  /** (E-SLEEP) VIEW-ONLY clock: this step's sim time, set by update() and by canSleep() (which core's activation calls on
+   *  every enemy every step, asleep or awake), so view() reads the same time either way. Never read by gameplay. */
+  private viewClock = 0;
 
   constructor(
     spawn: EnemySpawn,
@@ -1311,6 +1315,7 @@ export class PhantomActor implements EnemyActor {
     if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     this.clock = ctx.time;
+    this.viewClock = ctx.time;
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
@@ -3061,11 +3066,13 @@ export class PhantomActor implements EnemyActor {
   }
 
   private updateAnim(dt: number): void {
+    void dt; // (E-SLEEP) the clip's time is ABSOLUTE (sim time since it began), never summed steps: a thinned or paused
+    // sleeper's first awake view shows exactly the phase it would have had at full rate
     const a = this.currentAnim();
     if (a !== this.anim) {
       this.anim = a;
-      this.animTime = 0;
-    } else this.animTime += dt;
+      this.animStart = this.clock;
+    }
   }
 
   /**
@@ -3074,11 +3081,17 @@ export class PhantomActor implements EnemyActor {
    * placed and in its squad, unaware with an empty meter, not FOUND, not marked by a hit on something else, no re-hide
    * due, no sequence (vanish / tell / leap / gone) and no reaction, on the ground, motionless (no speed, no wish), no
    * shout pending. Every other phantom (a patrol, a leashed fighter, a pursuer, a boss's escort) never sleeps.
+   * NOTHING DRAWN MAY BE RUNNING (the boss reviewer): what the player SEES of a sleeper is its view(), so every view
+   * field must hold still or be derived from absolute time: `hitFlash` (health.flash: 0), the post-hit mercy (health.invuln:
+   * 0), `presence` (exactly 1), `animProgress` (no reaction, no sequence; the flourish is not stepped while hidden),
+   * `anim` / `animTime` (absolute: see updateAnim), `pos` / `vel` / `yaw` (motionless, no turn: hidden members do not turn),
+   * `hp` (no regeneration on this class), `awareness` / `telegraph` / `untargetable` (unaware, no sequence).
    */
   atRest(): boolean {
     if (this.retired || this.dead) return true;
     if (!this.placed || !this.squad || !this.ambush) return false;
     if (this.aware !== 'unaware' || this.meter !== 0 || this.found || this.hitOther || this.rehideDue) return false;
+    if (this.health.flash !== 0 || this.health.invuln !== 0 || this.presence !== 1) return false;
     if (this.seq !== 'none' || this.react !== 'none' || !this.grounded) return false;
     if (this.vel.x !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
     return this.shoutIn === null;
@@ -3094,6 +3107,7 @@ export class PhantomActor implements EnemyActor {
    * shout, the group's spring) change these fields directly, so the very next evaluation sees them without an update.
    */
   canSleep(ctx?: SimContext): boolean {
+    if (ctx) this.viewClock = ctx.time; // (view only: core asks every step, asleep or awake)
     if (this.retired) return true;
     if (this.dead || !this.atRest()) return false;
     const sq = this.squad!;
@@ -3121,7 +3135,7 @@ export class PhantomActor implements EnemyActor {
       vel: { ...this.vel },
       yaw: this.yaw,
       anim: this.anim,
-      animTime: this.animTime,
+      animTime: this.viewClock - this.animStart, // (E-SLEEP) absolute: the same asleep or awake
       animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.progress(),
       comboIndex: 0,
       charge: 0,
