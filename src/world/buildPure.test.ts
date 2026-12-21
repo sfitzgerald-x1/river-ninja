@@ -1,0 +1,83 @@
+// A LEVEL IS A FUNCTION OF ITS SEED AND OPTIONS ONLY (the lead 1826ce64; the world coder's find on #451): the canonical level
+// is the one a FRESH process builds — what a player's page builds. Each level here is built in fresh modules (`vi.resetModules`:
+// a new process's module state), and again after other builds in one module state, in both orders; the two must be equal
+// record by record: every solid (id, tag, box), every decor record, every zone, every enemy, the checkpoints, the forts and
+// every terrain height.
+//  - default: the pair the bug showed (the journey's seed 2 after today's seed 1, the journey's seed 1 and today's seed 2), and
+//    the shipped prebuild's order (`vite.config.ts`: the journey's seed 1, then today's seed 1 — the shipped ascent asset is
+//    the level built second) both ways;
+//  - the long form: seeds 1, 2 and 3, both layouts, each after the other five in two orders.
+// (`ascent/buildOrder.test.ts` compared seed 1's solids and decor COUNTS only: it could not see this.)
+import { describe, expect, it, vi } from 'vitest';
+import type { Level } from '../core/contract';
+import { longForm } from './journey/mode';
+
+type Builds = { buildAscent: (seed?: number) => Level; buildJourney: (seed?: number) => Level };
+const fresh = async (): Promise<Builds> => {
+  vi.resetModules();
+  return { ...(await import('./ascent/build')), ...(await import('./ascent/journey')) };
+};
+type Job = { kind: 'ascent' | 'journey'; seed: number };
+const name = (j: Job) => `${j.kind === 'ascent' ? 'today' : 'the journey'} ${j.seed}`;
+const run = (m: Builds, j: Job) => (j.kind === 'ascent' ? m.buildAscent(j.seed) : m.buildJourney(j.seed));
+
+const f3 = (v: number) => v.toFixed(4);
+const bx = (b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }) => [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map(f3).join(',');
+function records(l: Level): Record<string, string[]> {
+  return {
+    solids: l.solids.map((s) => `#${s.id} ${s.tag ?? ''} ${s.material ?? ''} ${bx(s.box)}`),
+    decor: l.decor.map((d) => JSON.stringify(d)),
+    zones: l.zones.map((z) => `#${z.id} ${z.kind} ${bx(z.box)}`),
+    enemies: l.spawns.enemies.map((e) => JSON.stringify(e)),
+    checkpoints: l.checkpoints.map((c) => JSON.stringify(c)),
+    forts: (l.forts ?? []).map((f) => JSON.stringify(f)),
+    heights: [Array.from(l.terrain.heights, (h) => h.toFixed(5)).join(',')],
+  };
+}
+/** the records that differ, per kind (count and the first few) */
+function diff(a: Record<string, string[]>, b: Record<string, string[]>): string[] {
+  const out: string[] = [];
+  for (const k of Object.keys(a)) {
+    const A = a[k];
+    const B = b[k];
+    let n = Math.abs(A.length - B.length);
+    const ex: string[] = [];
+    for (let i = 0; i < Math.min(A.length, B.length); i++)
+      if (A[i] !== B[i]) {
+        n++;
+        if (ex.length < 2) ex.push(`${A[i].slice(0, 90)} → ${B[i].slice(0, 90)}`);
+      }
+    if (n) out.push(`${k}: ${n} differ (${A.length} → ${B.length})${ex.length ? ` e.g. ${ex.join(' | ')}` : ''}`);
+  }
+  return out;
+}
+
+const J = (seed: number): Job => ({ kind: 'journey', seed });
+const A = (seed: number): Job => ({ kind: 'ascent', seed });
+const CASES: { target: Job; before: Job[] }[] = longForm()
+  ? [1, 2, 3].flatMap((s) =>
+      [J(s), A(s)].flatMap((target) => {
+        const others = [1, 2, 3].flatMap((q) => [A(q), J(q)]).filter((o) => !(o.kind === target.kind && o.seed === target.seed));
+        return [{ target, before: others }, { target, before: others.slice().reverse() }];
+      }),
+    )
+  : [
+      { target: J(2), before: [A(1), J(1), A(2)] },
+      { target: J(2), before: [A(2), J(1), A(1)] },
+      { target: A(1), before: [J(1)] }, // (the shipped prebuild's order: `vite.config.ts`)
+      { target: J(1), before: [A(1)] },
+    ];
+
+describe('a level is a function of its seed and options only', () => {
+  const cold = new Map<string, Record<string, string[]>>();
+  for (const c of CASES)
+    it(`${name(c.target)} after ${c.before.map(name).join(', ')}`, { timeout: 3_600_000 }, async () => {
+      const key = name(c.target);
+      if (!cold.has(key)) cold.set(key, records(run(await fresh(), c.target)));
+      const m = await fresh();
+      for (const b of c.before) run(m, b);
+      const d = diff(cold.get(key)!, records(run(m, c.target)));
+      console.log(`BUILD ORDER ${key} after ${c.before.map(name).join(', ')}: ${d.length ? d.join('; ') : 'identical'}`);
+      expect(d).toEqual([]);
+    });
+});
