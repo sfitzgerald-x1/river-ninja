@@ -1127,7 +1127,10 @@ export interface GameEvents {
    *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, scheduled to light at
    *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside
    *  that wedge at the cut is hit. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
-   *  including on the contact tick itself. */
+   *  including on the contact tick itself.
+   *  FIRE FOOTPRINTS (fireLine / fireRing / meteor): each shape is published as its FEET-CENTRE hurt footprint: a body is
+   *  hurt only when the centre of its feet is inside it. A fireLine's `halfWidth` and a fireRing band's width already
+   *  include the body's reach; a meteor's `box` is the struck top grown by the body's half-width. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
@@ -1160,8 +1163,8 @@ export interface GameEvents {
      *  an owner may publish several tells in one tick, so owner + time is not a key). Absent: the tell is never cancelled. */
     tellId?: number;
     /** TIMING WHEN SET: from `startTime` (or, if that is absent, from when the tell is first seen) the shape is a WARNING
-     *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: its band at the starting radius, the centre
-     *  fixed) and CANNOT hurt; unless cancelled (see `groundTellCancel`), it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
+     *  for `dangerStart` s (drawn over all the ground it will hurt; a fireRing: the whole disc of `radius` it will sweep,
+     *  within `reach`, the centre fixed) and CANNOT hurt; unless cancelled (see `groundTellCancel`), it is then LIT (can hurt) until `duration` s, so here `duration` = warning + lit, not "time
      *  to impact". Omitted (legacy): the tell lasts `duration` s and the shape lands at its end, exactly as today. */
     dangerStart?: number;
     /** Low fire (fireLine / fireRing): metres above the TERRAIN under a body's feet up to which the lit shape hurts it
@@ -1173,7 +1176,15 @@ export interface GameEvents {
      *  footprint's surface (`box.max.y`), not the terrain. Cap the sustained flame tongues to that height; if omitted,
      *  draw the legacy uncapped burn. The impact is separate: it reaches up to 2 m above the footprint and is not capped
      *  by `hurtHeight`. */
-    hurtHeight?: number };
+    hurtHeight?: number;
+    /** When true, this tell's lighting is ANNOUNCED: its owner settles it with exactly one of `groundTellLit` (on the
+     *  step its shape is admitted and can first hurt) or `groundTellCancel`, and a renderer lights it on `groundTellLit`,
+     *  never on a clock (render time can reach `startTime + dangerStart` a step before the simulation settles it).
+     *  Requires `tellId` and `dangerStart`. Absent: light on the clock as before. */
+    litEvent?: boolean };
+  /** The tell `tellId` of `ownerId` (published with `litEvent: true`) is LIT on this tick: its danger starts now. Sent
+   *  once, never for a tell that is cancelled. */
+  groundTellLit: { ownerId: number; tellId: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
    *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
    *  `dangerStart` and `tellId` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),
