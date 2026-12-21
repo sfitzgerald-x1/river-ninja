@@ -37,11 +37,19 @@ export const JOURNEY_STRETCH: { on: boolean; cuts: readonly StretchCut[] } = {
  *  a thicket); `groupsAcross`: enemy groups whose members or ambush marker lie on both sides — their parts move apart) */
 export type StretchRecord = {
   cuts: (StretchCut & { movedFrom?: number; across?: string[]; zonesAcross?: string[]; groupsAcross?: number[]; naturalMoved?: string[] })[];
+  /** each natural piece that lay across a cut (the lead's ruling): its id, the block that took it (0 = south of the first cut),
+   *  and whether the stretch's own clear removed it — after the move it overlapped another solid or stood within 0.5 … 1.4 m
+   *  of one (the wedge-gap rule); its id is left unused */
+  natural: { id: number; tag: string; block: number; removed: boolean }[];
   total: number;
   /** THE GUARD (the lead's ruling 1c): what the stretch pulled apart — an enemy group whose members (and its trigger, its
    *  patrol and watch points) lie in different blocks; a fort or a checkpoint whose own points and boxes do. Recorded, never
    *  thrown; `stretch.test.ts` fails on any. A group placed in the post-stretch phase is not here: it is placed after. */
   split: { kind: 'group' | 'fort' | 'checkpoint'; id: number; blocks: number[] }[];
+  /** records a POST-STRETCH job re-placed or removed on purpose (the journey coder's F5; the forest's ground clearing its
+   *  cells): `stretch.test.ts` compares every other record with the unstretched build moved by its cut, and checks these
+   *  are listed by their job (`by`) */
+  replaced?: { kind: 'enemy' | 'zone' | 'decor' | 'solid'; id: number; by: string; removed?: boolean }[];
 };
 export const STRETCH_OF = new WeakMap<Level, StretchRecord>();
 
@@ -299,18 +307,38 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     for (const [k, v] of Object.entries(o)) walk(v, k);
   };
   // (a natural piece across a cut: moved whole, by its centre's block)
+  const naturals: StretchRecord['natural'] = [];
+  const movedWhole: Level['solids'] = [];
   for (const q of level.solids)
     if (natural(q) && cuts.some((c) => q.box.min.z < c.z - 1e-6 && q.box.max.z > c.z + 1e-6)) {
-      const d = dz((q.box.min.z + q.box.max.z) / 2);
+      const zc = (q.box.min.z + q.box.max.z) / 2;
+      const d = dz(zc);
       q.box.min.z += d;
       q.box.max.z += d;
       seen.add(q.box);
       seen.add(q.box.min);
       seen.add(q.box.max);
+      movedWhole.push(q);
+      naturals.push({ id: q.id, tag: q.tag ?? '', block: cuts.filter((c) => zc > c.z + 1e-9).length, removed: false });
     }
   const SKIP = new Set(['terrain', 'farTerrain', 'backdrop', 'rivers', 'paths', 'bounds']);
   for (const [k, v] of Object.entries(level)) if (!SKIP.has(k)) walk(v, k);
   level.bounds.max.z += total;
+  // (THE WEDGE-GAP RULE for the pieces moved whole: one that now overlaps another solid, or stands within 0.5 … 1.4 m of one,
+  // is removed by the stretch's own clear — its id left unused)
+  for (const q of movedWhole) {
+    const bad = level.solids.some((o) => {
+      if (o === q || o.box.max.y <= q.box.min.y || o.box.min.y >= q.box.max.y) return false;
+      const gx = Math.max(0, o.box.min.x - q.box.max.x, q.box.min.x - o.box.max.x);
+      const gz = Math.max(0, o.box.min.z - q.box.max.z, q.box.min.z - o.box.max.z);
+      const g = Math.hypot(gx, gz);
+      return g === 0 || (g >= 0.5 && g <= 1.4);
+    });
+    if (bad) {
+      naturals.find((n) => n.id === q.id)!.removed = true;
+      level.solids.splice(level.solids.indexOf(q), 1);
+    }
+  }
   // (the journey's structure records — `JOURNEY_PARTS`, many of whose records ARE the level's — moved with it, each object
   // once; their context's terrain is the stretched ground. Their layout, like `RELIEF_OF`, stays in OLD coordinates: `jz`)
   if (parts) {
@@ -360,6 +388,6 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     if (info) info.farTerrain = level.farTerrain;
   }
 
-  STRETCH_OF.set(level, { cuts, total, split });
+  STRETCH_OF.set(level, { cuts, total, split, natural: naturals });
   return level;
 }
