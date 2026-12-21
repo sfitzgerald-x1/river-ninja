@@ -99,6 +99,31 @@ describe('combat variety', () => {
     vfx.update(0.016, [], 0.1);
     expect(shogun.visible).toBe(false); // no master blade: it draws nothing, as before
   });
+  it('hands the falling snow to World Art\'s forest: the stock flakes fade by (1 − forestWeight), unchanged outside it; pollen keeps the altitude snow', async () => {
+    const { forestWeather } = await import('../ink/forest');
+    const { vfx, scene } = harness(), flakes = () => (scene.getObjectByName('Ink snow') as T.Mesh<T.InstancedBufferGeometry>);
+    const motes = () => (scene.getObjectByName('Ink pollen') as T.Mesh<T.InstancedBufferGeometry>);
+    const at = (y: number, z = -6) => ({ ...runner('idle', 0), pos: v3(0, y, z) } as CharacterView);
+    vfx.setLevel({ backdrop: { snow: { line: 10, full: 30 } } as Level['backdrop'] });
+    vfx.update(0.016, [at(60)], 0.1); expect(flakes().geometry.instanceCount).toBe(2000); // no forest registered: as before
+    vfx.update(0.016, [at(20)], 0.15); const pollenAt20 = motes().visible ? motes().geometry.instanceCount : 0;
+    // The forest (World Art's per-scene sampler): full inside z < -20, half by z < -10, none elsewhere.
+    const seen: { z?: number; camera: boolean }[] = [];
+    forestWeather.set(scene, { weight: 0, sample: (p, camera) => { seen.push({ z: p?.z, camera: !!camera }); return p && p.z < -20 ? 1 : p && p.z < -10 ? 0.5 : 0; } });
+    vfx.update(0.016, [at(60)], 0.2); expect(flakes().geometry.instanceCount).toBe(2000); // outside the forest: unchanged
+    vfx.update(0.016, [at(60, -15)], 0.3); expect(flakes().geometry.instanceCount).toBe(1000); // half handed over
+    vfx.update(0.016, [at(60, -25)], 0.4); expect(flakes().visible).toBe(false); // all its own: no stock flake falls twice
+    expect(seen.at(-1)).toEqual({ z: -25, camera: true }); // sampled with this frame's player and camera
+    vfx.update(0.016, [at(20, -25)], 0.5); expect(flakes().visible).toBe(false);
+    expect(motes().visible ? motes().geometry.instanceCount : 0).toBe(pollenAt20); // pollen follows the altitude snow, not the forest
+    vfx.update(0.016, [at(5, -25)], 0.6); expect(seen.at(-1)?.z).not.toBe(5); // below the snow line: no flakes, the forest not asked
+    // A broken weight changes nothing; an explicit hook replaces the default, and setForestWeight() restores it.
+    forestWeather.set(scene, { weight: 0, sample: () => NaN });
+    vfx.update(0.016, [at(60, -25)], 0.7); expect(flakes().geometry.instanceCount).toBe(2000);
+    vfx.setForestWeight(() => 1); vfx.update(0.016, [at(60)], 0.8); expect(flakes().visible).toBe(false);
+    vfx.setForestWeight(); vfx.update(0.016, [at(60, -25)], 0.9); expect(flakes().geometry.instanceCount).toBe(2000);
+    forestWeather.delete(scene);
+  });
   const empress = (anim: CharacterView['anim'], animProgress: number) => ({
     id: 2, kind: 'shogun', boss: 'dragonEmpress', anim, animProgress, telegraph: 'fire', pos: v3(0, 2.5, -10), yaw: Math.PI, hp: 9, height: 2.1,
   } as CharacterView);

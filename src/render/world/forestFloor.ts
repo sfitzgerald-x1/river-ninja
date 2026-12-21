@@ -1,0 +1,112 @@
+import * as T from 'three';
+import type { Hunt, Level } from '../../core/contract';
+import { Rng, type Box3, type Vec3 } from '../../core/math';
+import { riverSampleInto } from '../../core/physics';
+import type { Heightfield } from '../../core/terrain';
+import type { WalkingPaths } from './paths';
+
+// All records, including prebuilt levels, are already stretched.
+type Disc = { pos: Vec3; radius: number; island?: number };
+export function huntFloor(level: Level) {
+  return level.hunts?.find(h => h.bounds.length >= 3 && h.trails.length);
+}
+
+function inside(poly:Hunt['bounds'], x:number, z:number) {
+  let hit = false;
+  for (let i=0, j=poly.length-1; i<poly.length; j=i++) {
+    const a=poly[i], b=poly[j];
+    if ((a.z>z)!==(b.z>z) && x < a.x+(b.x-a.x)*(z-a.z)/(b.z-a.z)) hit=!hit;
+  }
+  return hit;
+}
+
+function limits({bounds}:Hunt) {
+  const xs=bounds.map(p=>p.x), zs=bounds.map(p=>p.z);
+  return {x0:Math.floor(Math.min(...xs)), x1:Math.ceil(Math.max(...xs)),
+    z0:Math.floor(Math.min(...zs)), z1:Math.ceil(Math.max(...zs))};
+}
+
+/** Near eaves and bridges hand the whole flake volume back to the stock
+ * roof-masked snow before it reaches cover. Keep the exchange gradual. */
+export function huntWeather(hunt:Hunt, cover:readonly Box3[], level:Level) {
+  const {x0,x1,z0,z1}=limits(hunt), poly=hunt.bounds;
+  const near=({min,max}:Box3)=>max.x>=x0-24 && min.x<=x1+24 && max.z>=z0-24 && min.z<=z1+24;
+  const roofs=cover.filter(near);
+  for(const s of level.solids) if(near(s.box)) roofs.push({min:s.box.min,max:{...s.box.max,y:s.box.min.y}});
+  return {weight:0, sample(player:Vec3|undefined, camera:T.Camera) {
+    const eye=camera.position, {x,z}=player ?? eye;
+    if(x<x0 || x>x1 || z<z0 || z>z1 || !inside(poly,x,z)) return 0;
+    let margin=64;
+    for(let i=0,j=poly.length-1;i<poly.length;j=i++) {
+      const a=poly[i], b=poly[j], dx=b.x-a.x, dz=b.z-a.z;
+      const t=T.MathUtils.clamp(((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1),0,1);
+      margin=Math.min(margin,(x-a.x-dx*t)**2+(z-a.z-dz*t)**2);
+    }
+    let weight=T.MathUtils.smoothstep(Math.sqrt(margin),0,8);
+    for(const {min,max} of roofs) {
+      if(max.y<Math.min(eye.y,player?.y??eye.y)-1 || min.y>eye.y+36) continue;
+      const dx=Math.max(min.x-eye.x,eye.x-max.x,0), dz=Math.max(min.z-eye.z,eye.z-max.z,0);
+      weight=Math.min(weight,T.MathUtils.smoothstep(dx*dx+dz*dz,12**2,16**2));
+      if(!weight) break;
+    }
+    return weight;
+  }};
+}
+
+/** One root per eligible square metre in plan. Quadrature and quota use
+ * the same cells. A running fractional remainder crosses plot boundaries,
+ * so a ragged verge isn't rounded down on every row. The most two adjacent
+ * candidates can approach each other is 1 - 2*.33 = .34 m. */
+export function plantFloor(level:Level, hunt:Hunt, terrain:Heightfield, paths:WalkingPaths) {
+  const {x0,x1,z0,z1}=limits(hunt), rng=new Rng(30517);
+  const rows:number[]=[], trail=paths.localMask(.15);
+  const discs:Disc[]=[...hunt.clearings??[],...hunt.glades??[]];
+  for(const d of level.decor) {
+    if(d.kind==='stoneLantern' || d.kind==='bamboo') discs.push({pos:d.pos,radius:d.kind==='bamboo'?.52:.65*d.scale+.2});
+  }
+  for(const p of level.pickups??[]) discs.push({pos:p.pos,radius:1});
+  const water=level.rivers.map(r=>{
+    const xs=r.points.map(p=>p.x), zs=r.points.map(p=>p.y), pad=Math.max(...r.widths)/2+.15;
+    return {r, left:Math.min(...xs)-pad, right:Math.max(...xs)+pad, south:Math.min(...zs)-pad, north:Math.max(...zs)+pad};
+  });
+  const sample={dist:0,halfWidth:0,surfaceY:0,along:0}, normal={x:0,y:0,z:0};
+  const minNormal=Math.cos(35*Math.PI/180);
+  let quarters=0;
+  for(let pz=z0;pz<z1;pz+=8) for(let px=x0;px<x1;px+=8) {
+    const endX=Math.min(px+8,x1), endZ=Math.min(pz+8,z1);
+    const solid=level.solids.filter(({box:{min,max}})=>min.x<=endX+.15 && max.x>=px-.15 && min.z<=endZ+.15 && max.z>=pz-.15);
+    const clear=discs.filter(({pos,radius})=>pos.x+radius>=px && pos.x-radius<=endX && pos.z+radius>=pz && pos.z-radius<=endZ);
+    const rivers=water.filter(b=>b.right>=px && b.left<=endX && b.north>=pz && b.south<=endZ);
+    function free(x:number,z:number) {
+      if(!inside(hunt.bounds,x,z) || !terrain.inside(x,z)) return false;
+      let island=false;
+      for(const {pos,radius,island:r} of clear) {
+        const d=(pos.x-x)**2+(pos.z-z)**2;
+        if(d>radius*radius) continue;
+        if(!r || d>r*r) return false;
+        island=true;
+      }
+      if(!island && trail(x,z)) return false;
+      for(const {box:{min,max}} of solid) if(x>=min.x-.15 && x<=max.x+.15 && z>=min.z-.15 && z<=max.z+.15) return false;
+      for(const {r} of rivers) {
+        const hit=riverSampleInto(r,x,z,sample);
+        if(hit && hit.dist<=hit.halfWidth+.15 && terrain.height(x,z)<hit.surfaceY+.08) return false;
+      }
+      return terrain.normalInto(x,z,normal).y>=minNormal;
+    }
+    for(let z=pz;z<endZ;z++) for(let x=px;x<endX;x++) {
+      let bestX=0,bestZ=0, count=0;
+      for(let j=0;j<4;j++) {
+        const u=x+.25+(j&1)*.5, v=z+.25+(j>>1)*.5;
+        if(!free(u,v)) continue;
+        if(rng.next()*++count<1) { bestX=u; bestZ=v; }
+      }
+      quarters+=count;
+      if(Math.round(quarters/4)<=rows.length/4) continue;
+      const u=x+rng.range(.17,.83), v=z+rng.range(.17,.83);
+      if(free(u,v)) { bestX=u; bestZ=v; }
+      rows.push(bestX,terrain.height(bestX,bestZ),bestZ,rng.next());
+    }
+  }
+  return {area:quarters/4, roots:new Float32Array(rows)};
+}

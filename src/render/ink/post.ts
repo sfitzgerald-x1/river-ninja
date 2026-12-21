@@ -1,6 +1,8 @@
 import * as T from 'three';
 import type { PostProcessor } from '../../core/contract';
 import { paperGrain } from './brush';
+import { forestWeather } from './forest';
+import { driftWash, forestSnow } from './forestSnow';
 import { gorgeBanks, nibTargets } from './nib';
 import { GHOST_LAYER, sceneSight } from './sight';
 
@@ -12,6 +14,9 @@ const fullscreen='varying vec2 st; void main(){ st=uv; gl_Position=vec4(position
 const composite = `
   uniform sampler2D pigment, depthMap, paper, ghost, ghostDepth, foreground;
   uniform bool hasGhost, hasFront;
+  uniform sampler2D storm;
+  uniform vec2 drift[3];
+  uniform float stormWeight, stormTime;
   uniform vec2 pixel, planes, span;
   uniform vec4 gorge;
   uniform mat4 eyeToWorld;
@@ -111,8 +116,11 @@ const composite = `
           ink=f.rgb+(1.-f.a)*ink;
         }
         color=mix(color,ink,mix(wash.a,1.,.18*contour));
+        // Reject flakes behind the nearest ghost as well as solid ink.
+        z=planes.x*planes.y/(planes.y*(1.-g)+planes.x*g);
       }
     }
+    ${driftWash}
     gl_FragColor = vec4(max(color,vec3(0.)),1.);
     #include <colorspace_fragment>
   }`;
@@ -141,8 +149,10 @@ export class InkPost implements PostProcessor {
         gl_FragColor=vec4(0.);
       }`,depthFunc:T.AlwaysDepth,
   }));
+  private snow = forestSnow();
   private quad = new T.Mesh(this.blit.geometry, new T.ShaderMaterial({
     uniforms: {
+      storm:{value:this.snow.atlas}, drift:{value:this.snow.layers}, stormTime:{value:0}, stormWeight:{value:0},
       pigment: { value: this.target.texture }, depthMap: { value: this.target.depthTexture },
       ghost:{ value:this.ghost.texture }, ghostDepth:{ value:this.ghost.depthTexture }, hasGhost:{ value:false },
       foreground:{value:this.foreground.texture},hasFront:{value:false},
@@ -177,7 +187,7 @@ export class InkPost implements PostProcessor {
     this.quad.material.uniforms.pixel.value.set(1 / w, 1 / h);
   }
 
-  render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera, _time: number) {
+  render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera, time: number) {
     const u = this.quad.material.uniforms, matrix = camera.projectionMatrix.elements;
     u.planes.value.set(camera.near, camera.far);
     u.span.value.set(2 / matrix[0], 2 / matrix[5]);
@@ -192,6 +202,11 @@ export class InkPost implements PostProcessor {
       if(sight?.active) sight.pass.value=1;
       renderer.setRenderTarget(this.target);
       renderer.render(scene, camera);
+      const weather=forestWeather.get(scene);
+      if(weather) this.snow.resize(this.target.width,this.target.height);
+      u.stormWeight.value=weather?.weight ?? 0;
+      u.stormTime.value=time;
+      this.snow.track(camera,u.stormWeight.value);
       const bank=gorgeBanks.get(scene);
       if(bank) {
         u.gorge.value.set(bank.foot.x,bank.foot.z,bank.halfWidth,bank.lip.y);
@@ -253,6 +268,7 @@ export class InkPost implements PostProcessor {
   }
 
   dispose() {
+    this.snow.atlas.dispose();
     nibTargets.delete(this.target);
     this.resolved?.dispose(); this.blit.material.dispose();
     this.foreground.dispose();this.mask.material.dispose();

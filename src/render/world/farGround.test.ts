@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
 import { buildJourney } from '../../world';
+import { jz } from '../../world/stretch';
 import { farGround, ground } from './ground';
 
 // The difference between two piecewise-linear edges is linear between
@@ -32,7 +33,7 @@ function seam(a:T.Mesh,b:T.Mesh,axis:'x'|'z',cut:number) {
 
 // A matching position array alone could hide an unused stitch vertex.
 // Follow the indexed rim and require one edge per playable interval.
-function checkRim(mesh:T.Mesh, x:number, start:number) {
+function checkRim(mesh:T.Mesh, x:number, start:number, end:number) {
   const p=mesh.geometry.attributes.position, index=mesh.geometry.index!;
   const segments:number[]=[];
   for(let i=0;i<index.count;i+=3) for(let j=0;j<3;j++) {
@@ -42,7 +43,7 @@ function checkRim(mesh:T.Mesh, x:number, start:number) {
     if(hi-lo!==2) throw Error(`Unstitched rim at ${x}: ${lo} to ${hi}`);
     segments.push(lo);
   }
-  expect(segments.sort((a,b)=>a-b)).toEqual(Array.from({length:(890-start)/2},(_,i)=>start+2*i));
+  expect(segments.sort((a,b)=>a-b)).toEqual(Array.from({length:(end-start)/2},(_,i)=>start+2*i));
 }
 
 function checkRidges(seed:number, diagnostic=false) {
@@ -72,12 +73,15 @@ function checkRidges(seed:number, diagnostic=false) {
   expect(originZ).toBeGreaterThanOrEqual(cellSize===4 ? -462 : -460);
   if(diagnostic) expect(cellSize).toBe(2);
   else expect(triangles).toBeLessThanOrEqual(83_000);
-  const intervals=(890-originZ)/cellSize;
+  const join=jz(890,level), head=level.farTerrain![0];
+  expect(head.originZ).toBe(join);
+  expect(head.originZ+(head.rows-1)*head.cellSize).toBe(jz(1050,level));
+  const intervals=(join-originZ)/cellSize;
   expect(triangles).toBe(9_520+2*intervals*(2*88/cellSize+(cellSize===4 ? 1 : 0)));
-  checkRim(west,-150,originZ);
-  checkRim(east,150,originZ);
-  const gap=Math.max(seam(floor,north,'z',890),seam(floor,west,'x',-150),seam(floor,east,'x',150),
-    seam(west,north,'z',890),seam(east,north,'z',890));
+  checkRim(west,-150,originZ,join);
+  checkRim(east,150,originZ,join);
+  const gap=Math.max(seam(floor,north,'z',join),seam(floor,west,'x',-150),seam(floor,east,'x',150),
+    seam(west,north,'z',join),seam(east,north,'z',join));
   console.log({seed,triangles,gap});
   expect(gap).toBeLessThanOrEqual(.000021);
   for(const m of meshes) m.geometry.dispose();
