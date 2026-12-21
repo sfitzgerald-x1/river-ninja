@@ -247,6 +247,93 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
     return stamps;
   };
   const radii = (s: ReturnType<typeof frame>) => s.filter(x => isGround(x.m) && x.tile === Stamp.Stroke).map(x => Math.hypot(x.m.elements[12], x.m.elements[14]));
+  // Every stamp with its wedge clip (the batch keeps only what lies in [start, start + span) round (x, z); span 0: all).
+  const clipped = (tell: object, time: number) => {
+    const st: { m: T.Matrix4; color: T.Color; tile: number; x: number; z: number; start: number; span: number }[] = [];
+    const batch = { addClipped: (m: T.Matrix4, color: T.Color, _a: number, tile: number, x: number, z: number, start: number, span: number) => {
+      st.push({ m: m.clone(), color: color.clone(), tile, x, z, start, span }); return 0; } } as unknown as Batch;
+    const t = new FireTell(); t.start(tell as never, flatGround); t.draw(time, 0, camera, batch);
+    return st;
+  };
+  const inClip = (q: { x: number; z: number; start: number; span: number }, px: number, pz: number) => {
+    if (!(q.span > 0)) return true;
+    let a = Math.atan2(pz - q.z, px - q.x) - q.start; a -= Math.floor(a / (Math.PI * 2)) * Math.PI * 2;
+    return a <= q.span + 1e-9;
+  };
+  const fillC = new T.Color('#a3241a');
+  /** Whether (x, z) lies under the solid body of a warning-fill stamp, inside its clip. */
+  const underWarning = (st: ReturnType<typeof clipped>, x: number, z: number) => st.some(q => {
+    if (!same(q.color, fillC) || !inClip(q, x, z)) return false;
+    const local = new T.Vector3(x, q.m.elements[13], z).applyMatrix4(q.m.clone().invert());
+    if (q.tile === Stamp.Spill) return Math.hypot(local.x, local.y) <= 0.4;
+    if (q.tile === Stamp.Stroke) return Math.abs(local.x) <= 0.5 && Math.abs(local.y) <= 0.5 * STROKE_BODY; // (band segments meet at their feathered ends)
+    return false;
+  });
+  /** The mechanics' reach that way: strictly between rays k and k + 1, min(reach[k], reach[k + 1]). */
+  const reachAt = (reach: number[], a: number) => {
+    const n = reach.length, k = Math.floor((((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2 / n)) % n;
+    return Math.min(reach[k], reach[(k + 1) % n]);
+  };
+  const walls = [
+    Array.from({ length: 96 }, (_, k) => (k === 0 ? 2 : 8)), // the reviewer's case: one ray of 96 at 2 m
+    Array.from({ length: 96 }, (_, k) => (k > 10 && k < 30 ? 3 : 8)),
+    Array.from({ length: 96 }, (_, k) => [8, 6.3, 5.1, 4.4, 4.0, 5.5, 7.2, 8, 8, 3.6, 3.9, 8][k % 12]),
+  ];
+  it('her ring\'s warning marks EVERY point it can reach, each way out to that way\'s own reach (a wall never unmarks its neighbours)', () => {
+    for (const reach of walls) {
+      const st = clipped({ ...armedRing, reach }, 0.35);
+      for (let r = 0.15; r <= 8.7; r += 0.25) for (let d = 0.6; d < 360; d += 1.3) {
+        const a = d * Math.PI / 180;
+        if (r > reachAt(reach, a) - 0.04) continue; // it never hurts there
+        const x = r * Math.cos(a), z = r * Math.sin(a);
+        expect(underWarning(st, x, z), `unmarked at ${r.toFixed(2)} m, ${d.toFixed(1)}° (reach ${reachAt(reach, a)})`).toBe(true);
+      }
+    }
+  });
+  it('her ring\'s warning paints nothing past a wall: every bit of its fill lies within that way\'s reach', () => {
+    for (const reach of walls) {
+      const st = clipped({ ...armedRing, reach }, 0.35).filter(q => same(q.color, fillC));
+      for (const q of st) for (let u = -0.5; u <= 0.5; u += 0.05) for (let v = -0.5; v <= 0.5; v += 0.05) {
+        if (q.tile === Stamp.Spill && Math.hypot(u, v) > 0.45) continue; // (the blot's round body)
+        if (q.tile === Stamp.Stroke && Math.abs(v) > 0.5 * STROKE_BODY) continue; // (its body; transparent beyond)
+        const p = new T.Vector3(u, v, 0).applyMatrix4(q.m);
+        if (!inClip(q, p.x, p.z)) continue;
+        const a = Math.atan2(p.z, p.x), lim = Math.max(reachAt(reach, a - 1e-4), reachAt(reach, a + 1e-4));
+        expect(Math.hypot(p.x, p.z), `past the wall at ${(a * 180 / Math.PI).toFixed(1)}°`).toBeLessThanOrEqual(lim + 0.01);
+      }
+    }
+  });
+  it('her ring\'s warning stays within the cap (192 stamps) through its whole warning, whatever the walls', () => {
+    const rays = (f: (k: number) => number) => Array.from({ length: 96 }, (_, k) => f(k));
+    for (const reach of [...walls, rays(k => (k % 2 ? 2 : 8)), rays(k => 4 + (k % 7) * 0.6), rays(k => 3 + 5 * Math.abs(Math.sin(k * 0.7))), rays(k => (k % 3 === 0 ? 4 : 8))]) {
+      let peak = 0;
+      for (let tick = 0; tick < 42; tick++) peak = Math.max(peak, clipped({ ...armedRing, reach }, tick / 60).length);
+      expect(peak).toBeLessThanOrEqual(192);
+    }
+  });
+  it('announced (litEvent + tellId) WITHOUT startTime: never lit on its own, however long; lit on lit()', () => {
+    const ann = { ...armedRing, litEvent: true, tellId: 3 } as Record<string, unknown>;
+    delete ann.startTime;
+    const t = new FireTell(); t.start(ann as never, flatGround);
+    for (let tick = 0; tick < 120; tick++) {
+      const { stamps, batch } = recorder(); t.draw(tick / 60, 1 / 60, camera, batch);
+      expect(stamps.filter(x => warm(x.color)), `tick ${tick}`).toHaveLength(0);
+    }
+    t.lit(2);
+    const { stamps, batch } = recorder(); t.draw(2 + 1 / 60, 1 / 60, camera, batch);
+    expect(stamps.filter(x => warm(x.color)).length).toBeGreaterThan(20);
+  });
+  it('announced with startTime: its whole warning footprint holds until lit(), however late; it contracts from lit()', () => {
+    const ann = { ...armedRing, litEvent: true, tellId: 3 };
+    const t = new FireTell(); t.start(ann as never, flatGround);
+    for (const time of [0.69, 1.0, 1.5]) {
+      const { stamps, batch } = recorder(); t.draw(time, 0, camera, batch);
+      const r = radii(stamps); expect(r.reduce((a, b) => a + b, 0) / r.length, `at ${time}`).toBeCloseTo(8, 0);
+    }
+    t.lit(1.5);
+    const { stamps, batch } = recorder(); t.draw(1.5 + 0.8, 0, camera, batch);
+    const r = radii(stamps); expect(r.reduce((a, b) => a + b, 0) / r.length).toBeCloseTo(4, 0); // halfway, 0.8 s after Lit
+  });
   it('announced (litEvent): the warning holds past dangerStart until lit() and lights on it; lit late, it closes late by as much; dropped, it never lights', () => {
     const ann = { ...armedRing, litEvent: true, tellId: 3 };
     const t = new FireTell();
@@ -282,19 +369,6 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
       expect(frame(armedRing, time).length).toBeLessThanOrEqual(192); // within the cap, interior included
     }
     expect(blots(frame(armedRing, 0.75))).toHaveLength(0); // lit: the warning's interior is gone
-    // Walls: rays 10–29 (37.5°–112.5°) reach only 3 m; nothing of the interior lies past 3 m that way.
-    const reach = Array.from({ length: 96 }, (_, k) => (k > 10 && k < 30 ? 3 : 8));
-    const b = blots(frame({ ...armedRing, reach }, 0.35));
-    for (const q of b) for (let j = 0; j < 24; j++) {
-      const p = new T.Vector3(0.45 * Math.cos(j * Math.PI / 12), 0.45 * Math.sin(j * Math.PI / 12), 0).applyMatrix4(q.m);
-      let a = Math.atan2(p.z, p.x); if (a < 0) a += Math.PI * 2;
-      if (a > (38 / 180) * Math.PI && a < (112 / 180) * Math.PI) expect(Math.hypot(p.x, p.z)).toBeLessThanOrEqual(3.01);
-    }
-    // ...and the open ways are still covered.
-    for (let r = 0.1; r <= 7.2; r += 0.3) for (const deg of [180, 225, 270, 315, 0]) {
-      const a = deg * Math.PI / 180, x = r * Math.cos(a), z = r * Math.sin(a);
-      expect(b.some(q => Math.hypot(q.x - x, q.z - z) <= 0.4 * q.size + 1e-6), `open way ${deg}° r ${r.toFixed(1)}`).toBe(true);
-    }
   });
   it('her ring warns at its starting radius (the exact band, oxblood, its edges brightening), with no fire, then burns and closes', () => {
     for (const time of [0.02, 0.35, 0.68]) {
