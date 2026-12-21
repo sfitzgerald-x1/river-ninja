@@ -172,7 +172,7 @@ export function berserkLive(p: Actor): boolean {
 export const RONIN_HP = RONIN.hp;
 
 /** (deck stall, Sol #445 r2) a pressed choice's visibility rule: see HollowRonin.pressView. */
-type PressView = 'mark' | 'body' | 'any';
+type PressView = 'mark' | 'dash' | 'body' | 'any';
 
 export class HollowRonin implements BossActor, WispHost {
   /** (test hook) R2 switched off */
@@ -281,6 +281,18 @@ export class HollowRonin implements BossActor, WispHost {
   private reachCheckAt = -Infinity;
   private reachCache = true;
   /** (deck stall) s idle, unseen, with the player inside the seal box, since his last attack START (RONIN_AI.pressAfter). */
+  // ================================================================ THE DECK STALL (pressed choice) — the Mechanics Lead's rule
+  // While the player is alive, engaged and inside his seal box, he never stands IDLE more than 6 s without starting an
+  // attack (the press clock runs only while he is idle: never in a tell, a recovery, a dash, a stagger or his phase change;
+  // at pressAfter 4.5 s he counts the player as seen for CHOOSING). A pressed choice, in order: (0) a portal whose GROUND MARK
+  // the player sees → the marked step-strike (never the dash); (1) the warned iai dash, its lane clear AND the player seeing
+  // him; (2) a portal where his ARRIVING BODY is in the player's view; (3) the ordinary step-strike, as a seen Ronin chooses
+  // it, only when 0–2 are all empty (else a permanent refuge). A start is re-checked at its open tick by the rule it was
+  // planned under. BLOCKERS on this rule: a pressed Ronin idle > 6 s in his real court, or a hit with no tell at all.
+  // STATED LIMITS (accepted, the Lead 2026-12-21): when no in-view spot remains at the open tick of a tier-0/2 start his
+  // vanish shows and nothing follows (the next pressed start comes within the bound); a tier-3 cut may open where the player
+  // cannot see its mark (the alternative is a refuge); start-to-start after a pressed DASH can exceed 6 s (the dash's own
+  // tell and recovery, ~2.2 s, plus the idle press) — the bound is on idle time.
   private pressT = 0;
   /** (deck stall) this step's choice is PRESSED: portal spots must show their mark to the player (`markSeen`). */
   private pressed = false;
@@ -546,7 +558,7 @@ export class HollowRonin implements BossActor, WispHost {
    *  less 0.15 m: crouched or standing) to just above the portal spot. */
   /** (deck stall, Sol #445 r2) the pressed visibility rule `view` for a portal spot q. */
   private seenFor(ctx: SimContext, q: Vec3, view: PressView): boolean {
-    return view === 'any' || (view === 'body' ? this.bodySeen(ctx, q) : this.markSeen(ctx, q));
+    return view === 'any' || (view === 'body' ? this.bodySeen(ctx, q) : this.markSeen(ctx, q)); // ('dash' opens no portal)
   }
   /** (deck stall, Sol #445 r2: the fallback's second tier) his ARRIVING BODY at q in the player's view: a clear line from
    *  his eyes to the chest of a body standing at q (a low parapet may hide the ground mark, not the man). */
@@ -556,6 +568,16 @@ export class HollowRonin implements BossActor, WispHost {
     const b = p.bounds();
     const eye = { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 };
     return ctx.physics.lineOfSight(eye, { x: q.x, y: q.y + 1.3, z: q.z });
+  }
+  /** (deck stall, the Lead's ruling on tier 1) the player can SEE HIM: a clear line from the player's eyes to his chest — a
+   *  0.6 s telegraph nobody can see is not a warning. (A clear dash lane already needs chest-to-chest sight; a crouched
+   *  player's eyes can sit below that line, so it is checked from his eyes.) */
+  private seesHim(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p) return false;
+    const b = p.bounds();
+    const eye = { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 };
+    return ctx.physics.lineOfSight(eye, { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z });
   }
   private markSeen(ctx: SimContext, q: Vec3): boolean {
     const p = ctx.player;
@@ -1298,9 +1320,12 @@ export class HollowRonin implements BossActor, WispHost {
     // (1) the warned iai dash when its lane is clear; else (2) a portal where his ARRIVING BODY is in the player's view; else
     // (3) the ordinary step-strike, as a seen Ronin would choose it (its full tell). Never idle with a strike available.
     if (!plan && this.pressed) {
-      if (d >= RONIN.iaiDash.minRange && (this.dashCooldown <= 0 || counter) && this.dashReaches(ctx, tp) && this.startDash(ctx, p)) {
-        this.counterUntil = -Infinity;
-        return;
+      if (d >= RONIN.iaiDash.minRange && (this.dashCooldown <= 0 || counter) && this.dashReaches(ctx, tp) && this.seesHim(ctx)) {
+        this.pressView = 'dash';
+        if (this.startDash(ctx, p)) {
+          this.counterUntil = -Infinity;
+          return;
+        }
       }
       for (const view of ['body', 'any'] as const) {
         this.pressView = view;
