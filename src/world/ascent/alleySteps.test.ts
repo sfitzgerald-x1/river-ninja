@@ -14,6 +14,7 @@ import { longForm } from '../journey/mode';
 import { exposure } from './alleyRoster.testkit';
 import { buildAscent } from './build';
 import { buildJourney } from './journey';
+import { structureProblems } from './validate';
 
 const T = { timeout: 6 * 3_600_000 };
 const SEEDS = longForm() ? [1, 2, 3, 4] : [1];
@@ -51,4 +52,21 @@ describe("the shrine alley's mouth steps: every standable point is damaged withi
         expect(n).toBeGreaterThan(0);
         expect(rests).toEqual([]);
       });
+});
+
+// THE FREE-END RULE's EXCEPTION IS THE ALLEY STEP's OWN (the lead's condition): a wall's end resting on an `alley-step` at any
+// height is terminated; the SAME BOX under another tag is not — the rule still reports both walls' free ends
+describe("the free-end rule: only the alley's own step pieces terminate the walls' ends at a low height", () => {
+  for (const lay of ['today', 'journey'] as const)
+    it(lay, T, () => {
+      const L: Level = lay === 'today' ? buildAscent(1) : buildJourney(1);
+      const ends = (lv: Level) => structureProblems(lv, new PhysicsWorld(lv)).problems.filter((p) => p.includes('a free end'));
+      const base = ends(L);
+      expect(base).toEqual([]);
+      const lv: Level = structuredClone(L);
+      for (const q of lv.solids) if (q.tag === 'alley-step') q.tag = 'platform';
+      const without = ends(lv);
+      console.log(`FREE END ${lay}: with the steps' kind ${base.length}; the same boxes as 'platform' ${without.length}: ${without.join(' | ')}`);
+      expect(without).toHaveLength(2);
+    });
 });
