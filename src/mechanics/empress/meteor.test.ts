@@ -178,7 +178,8 @@ describe('THE METEOR on her wall tops (0.5 m wide, +3 m)', () => {
       const stood = Math.abs(w.player.pos.y - 33.0) < 0.1;
       if (!stood) return; // (he cannot stand on it: nothing to mark — named in the report)
       expect(tells.length).toBe(1);
-      expect(Math.max(tells[0].box.max.x - tells[0].box.min.x, tells[0].box.max.z - tells[0].box.min.z)).toBeLessThanOrEqual(2 * METEOR.chase + 1e-6);
+      // (SOL #440: the published mark is the feet-centre footprint — the stretch grown by his body's half-width each side)
+      expect(Math.max(tells[0].box.max.x - tells[0].box.min.x, tells[0].box.max.z - tells[0].box.min.z)).toBeLessThanOrEqual(2 * METEOR.chase + 2 * ((w.player.bounds().max.x - w.player.bounds().min.x) / 2) + 1e-6);
       w.run(METEOR.warn + 1.8);
       expect(hits.filter((h) => h.by === E.id).length).toBeGreaterThanOrEqual(1);
       const c = E.courtRect;
@@ -192,10 +193,12 @@ describe('THE METEOR geometry (the reviewer\'s cases)', () => {
     const { w, tells } = rig(-34.25, 224.15, 34.201);
     for (let i = 0; i < 60 * 6 && !tells.length; i++) w.step(scriptedInput([], [], [], 0));
     expect(tells.length).toBe(1);
-    expect(tells[0].box.min.z).toBeCloseTo(224, 3);
-    expect(tells[0].box.max.z).toBeCloseTo(227.5, 3);
-    expect(tells[0].box.min.x).toBeCloseTo(-35.5, 3);
-    expect(tells[0].box.max.x).toBeCloseTo(-33, 3);
+    // (SOL #440: published as the feet-centre footprint — the whole plinth grown by his body's half-width)
+    const G = (w.player.bounds().max.x - w.player.bounds().min.x) / 2;
+    expect(tells[0].box.min.z).toBeCloseTo(224 - G, 3);
+    expect(tells[0].box.max.z).toBeCloseTo(227.5 + G, 3);
+    expect(tells[0].box.min.x).toBeCloseTo(-35.5 - G, 3);
+    expect(tells[0].box.max.x).toBeCloseTo(-33 + G, 3);
   });
 
   it('a sprint along her wall top from the mark\'s first tick (real input): struck, or off the wall — never clear on the wall', { timeout: 120_000 }, () => {
@@ -338,8 +341,9 @@ describe('THE METEOR on a 3 m dais-like top (a fixture: her real dais is coming 
     for (let i = 0; i < 60 * 8 && !tells.length && Math.abs(w.player.pos.y - 32.95) < 0.05; i++) w.step(scriptedInput([], [], [], 0));
     if (Math.abs(w.player.pos.y - 32.95) > 0.05) return; // (a guard's cleave knocked him off first: nothing to mark — the guards reach a 3 m top)
     expect(tells.length).toBe(1);
-    expect(tells[0].box.min.x).toBeCloseTo(-21.2, 3);
-    expect(tells[0].box.max.z).toBeCloseTo(223.2, 3);
+    const G = (w.player.bounds().max.x - w.player.bounds().min.x) / 2; // (SOL #440: the top grown by his body's half-width)
+    expect(tells[0].box.min.x).toBeCloseTo(-21.2 - G, 3);
+    expect(tells[0].box.max.z).toBeCloseTo(223.2 + G, 3);
     const impact = tells[0].startTime + tells[0].duration;
     w.run(METEOR.warn + 0.1);
     expect(hits.some((h) => h.by === w.empress.id && Math.abs(h.t - impact) < 0.05)).toBe(true);

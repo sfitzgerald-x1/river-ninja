@@ -28,6 +28,8 @@ export class MeteorTell {
   /** Its tell's id (`groundTellCancel` names it), or -1. */
   tellId = -1;
   active = false;
+  /** `litEvent`: its blast waits for its owner's `groundTellLit` (never the clock), and lands on it. */
+  announced = false; litSeen = false;
   /** The impact has been announced (the caller scatters embers and shakes once). */
   impacted = false;
   start = 0;
@@ -48,6 +50,7 @@ export class MeteorTell {
     if (e.kind !== 'meteor' || !e.box || !(e.duration > 0)) return false;
     this.owner = e.ownerId; this.active = true; this.impacted = false;
     this.tellId = e.tellId ?? -1;
+    this.announced = !!e.litEvent && this.tellId >= 0; this.litSeen = false;
     this.start = e.startTime ?? now; this.duration = e.duration; this.burnFor = Math.max(0, e.burnFor ?? 0);
     this.hurtHeight = e.hurtHeight !== undefined && e.hurtHeight > 0 ? e.hurtHeight : Infinity;
     this.a.set(e.a.x, e.a.y, e.a.z);
@@ -57,7 +60,17 @@ export class MeteorTell {
     return true;
   }
   /** Through the warning, 0..1; past 1 after the blast. */
-  progress(time: number) { return (time - this.start) / this.duration; }
+  progress(time: number) {
+    const k = (time - this.start) / this.duration;
+    // Announced: held just short of the blast until its event; once it arrives, the blast has landed.
+    return this.announced ? (this.litSeen ? Math.max(k, 1) : Math.min(k, 0.999)) : k;
+  }
+  /** Its owner's `groundTellLit`: the blast lands now (late, the burn after it starts late by as much). */
+  lit(time: number) {
+    if (!this.announced || this.litSeen || !this.active) return;
+    this.litSeen = true;
+    this.start = time - this.duration;
+  }
 
   /** The mark over the footprint, `k` 0..1 through the warning. */
   drawMark(time: number, k: number, camera: T.PerspectiveCamera, stamps: Batch) {

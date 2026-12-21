@@ -10,13 +10,16 @@ import type { Action, InputState, Level } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
+import { PhysicsWorld } from '../../core/physics';
 import { EMPRESS } from '../shared/tuning';
 import { EMPRESS_AI, type Pattern } from './empress';
 import { court } from './testkit';
 
 let base: Level;
+let ground: PhysicsWorld; // (built once: the rigs' ground heights, instead of a probe court per rig)
 beforeAll(() => {
   base = buildJourney(1, { arenas: ['A2'] });
+  ground = new PhysicsWorld(base);
 }, 120_000);
 function level(): Level {
   const her = base.spawns.enemies.find((s) => s.kind === 'shogun' && s.boss === 'dragonEmpress')!;
@@ -30,8 +33,7 @@ type Hit = { t: number; above: number; pos: Vec3 };
 type Tell = { kind: string; t: number; a: Vec3; b?: Vec3; dangerStart?: number; hurtHeight?: number; duration: number };
 function rig(pat: Pattern, at = START) {
   const L = level();
-  const probe = court({ level: L, gates: 'swing' });
-  const gy = probe.sim.physics.groundHeight(at.x, at.z, 60).y;
+  const gy = ground.groundHeight(at.x, at.z, 60).y;
   const w = court({ level: L, gates: 'swing', playerAt: { x: at.x, y: gy, z: at.z }, playerYaw: 0 });
   w.empress.force = pat;
   const hits: Hit[] = [];
@@ -365,14 +367,16 @@ describe('EMPRESS-FAIR THE MOVING PLAYER (World Art): a straight-line runner rea
     { d: { x: 0, z: 1 }, from: { x: -24, z: 219 } },
     { d: { x: 0, z: -1 }, from: { x: -24, z: 245 } },
   ];
+  // (one test per speed AND direction — each was a quarter of one 30 s+ test on a loaded CI shard — with a backstop timeout)
   for (const speed of [8.5, 12.5] as const)
-    it(`at ${speed} m/s in four directions: (a) stopping or turning back 0.3 s after the warning: not hit as it lights; (b) a held jump as he reaches the band: clears it 20 / 20; (c) no reaction: recorded`, () => {
+   for (const D of DIRS)
+    it(`at ${speed} m/s heading (${D.d.x}, ${D.d.z}): (a) stopping or turning back 0.3 s after the warning: not hit as it lights; (b) a held jump as he reaches the band: clears it 20 / 20; (c) no reaction: recorded`, { timeout: 120_000 }, () => {
       const pace = speed > 10 ? 'sprint' : 'run';
       const rows: string[] = [];
       let bHits = 0;
       let aHits = 0;
       const fails: string[] = [];
-      for (const { d: dvec, from } of DIRS) {
+      for (const { d: dvec, from } of [D]) {
         const yaw = yawTo(dvec);
         // (a) stop, and turn back
         for (const react of ['stop', 'back'] as const) {
@@ -429,7 +433,7 @@ describe('EMPRESS-FAIR THE MOVING PLAYER (World Art): a straight-line runner rea
           rows.push(`${dvec.x},${dvec.z} no reaction: ${h ? `hit ${(h.t - tell.t - W).toFixed(3)} s after the light` : 'clear'}`);
         }
       }
-      console.log(`[fair] moving ${speed} m/s: (a) hit ${aHits} of 8; (b) held jump hit ${bHits} of 80; ${rows.join(' · ')}`);
+      console.log(`[fair] moving ${speed} m/s (${D.d.x}, ${D.d.z}): (a) hit ${aHits} of 2; (b) held jump hit ${bHits} of 20; ${rows.join(' · ')}`);
       for (const f of fails) console.log(`[fair]   (b) ${f}`);
       expect(aHits).toBe(0);
       expect(bHits).toBe(0);
