@@ -15,6 +15,7 @@ import { emptyInput } from '../../core/input';
 import { Heightfield } from '../../core/terrain';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
+import { applySaveToLevel } from '../../game/runSave';
 import { createPlayer } from '../../mechanics/player';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
@@ -22,6 +23,20 @@ import { composeLeg2, composeLeg3, composeLeg4 } from './compose';
 import { dropWithin, FOREST_LOOP } from './forestLoop';
 import { longForm, setFinishedMode } from './mode';
 import { journeyProblems } from './validate';
+
+/** LEG 3's ROSTER, by spawn id (Sol's round 2 on #425): id → class, group, post (x, z; the height follows the ground). A save
+ *  keys its kills by spawn id (`applySaveToLevel`) and credits its heart pips by them: an id must never move to another enemy.
+ *  2104 (K3's archer, removed) is RETIRED: no enemy may carry it — a save from before that killed it must remove nothing. */
+const LEG3_ROSTER: Record<number, string> = {
+  2100: 'phantom g230 (27.0, 311.0)',
+  2101: 'archer g231 (38.0, 390.5)',
+  2102: 'blade g231 (50.0, 392.0)',
+  2103: 'blade g231 (44.0, 394.5)',
+  2105: 'blade g232 (40.0, 430.5)',
+  2106: 'blade g232 (48.0, 430.5)',
+  2107: 'phantom g233 (-3.0, 401.5)',
+};
+const RETIRED = [2104];
 
 const CI = [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000];
 // (JOURNEY_SEEDS=59,127 runs just those seeds — for a fix's own check)
@@ -70,6 +85,15 @@ describe('every journey seed builds, its validators clean, its forest ambushes p
         expect(probs).toEqual([]);
         expect(omitted).toEqual([]);
         expect((loop?.checks.forestPlaced ?? []).map((q) => `${q.key}:${q.pass}`)).toEqual(['F4:1', 'F5:1']);
+        // leg 3's roster, by id
+        const roster = Object.fromEntries(L.spawns.enemies.filter((e) => e.leg === 3).map((e) => [e.id, `${(e as { class?: string }).class ?? e.kind} g${e.groupId} (${e.pos.x.toFixed(1)}, ${e.pos.z.toFixed(1)})`]));
+        expect(roster).toEqual(LEG3_ROSTER);
+        for (const id of RETIRED) expect(L.spawns.enemies.some((e) => e.id === id), `retired id ${id} carried by an enemy`).toBe(false);
+        // a LEGACY save (from before K3's archer left) that killed 2104 and 2106: only 2106 goes; 2104 maps to nothing
+        const lv = structuredClone(L);
+        const removed = applySaveToLevel(lv, { beaten: [], killed: [2104, 2106], spent: [] });
+        expect(removed).toEqual([2106]);
+        expect(lv.spawns.enemies.length).toBe(L.spawns.enemies.length - 1);
       } else if (probs.length) console.log(`SEEDS ${seed} OTHER PROBLEMS (listed, not yet required): ${probs.join(' | ')}`);
       expect(rule).toEqual([]);
       // a walker on the loop road springs each placed loop group exactly once (CI: one edge; long form: both — and only on the

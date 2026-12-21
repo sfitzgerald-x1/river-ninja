@@ -61,7 +61,9 @@ describe('the journey, leg 3: journeyProblems', () => {
     has(mut((l, s) => { const Wg = s.checks.gorge!.west; const w = ours(l, s).find((q) => q.tag === 'well')!; w.box = box3(Wg.min.x - 1.5, G.entryDeck.y - 0.5, 450, Wg.min.x - 0.5, Wg.max.y - 7, 452); }), /standable solid\(s\) of ours beside the west face/); // (the face as built and checked — widened on the finished level; the crate's top 7 m under the face's, inside the rule's lift reach 6.65 + 0.8: the journey coder's say-so)
     has(mut((l, s) => { const k1 = l.spawns.enemies.find((e) => e.groupId === s.applied!.groups.K1)!; l.spawns.enemies.push({ ...k1, id: 9990, class: 'blade', pos: { ...k1.pos, x: k1.pos.x + 2 } }); }), /the first phantom is met in a group of 2/);
     has(mut((l, s) => { l.spawns.enemies.find((e) => e.groupId === s.applied!.groups.K2 && e.class === 'blade')!.class = 'heavy'; }), /squad K2: a heavy/);
-    has(mut((_l, s) => { s.routes = s.routes.filter((r) => r.kind !== 'shortcut'); }), /the ambush's bait is reached by no route/);
+    // (K3 is the two hidden blades alone now — the lead's ruling: its archer left; a bait archer put back in its group at the
+    // old post, with the shortcuts gone, is still caught)
+    has(mut((l, s) => { const b = l.spawns.enemies.find((e) => e.groupId === s.applied!.groups.K3)!; l.spawns.enemies.push({ ...b, id: 9991, class: 'archer', ambush: undefined, pos: { x: 48, y: 51, z: 424.6 } }); s.routes = s.routes.filter((r) => r.kind !== 'shortcut'); }), /the ambush's bait is reached by no route/);
   });
 });
 

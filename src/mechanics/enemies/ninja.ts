@@ -68,6 +68,12 @@ export const NINJA_AI = {
   ambushFound: 2, // m (XZ; within ambushDy vertically): a player this close to a still-hidden ambusher has FOUND it
   ambushKeep: 3, // m: a found ambusher stays passive while the player remains this close
   ambushDy: 3, // m: vertical window of the road trigger and of discovery
+  // m: an ambusher whose feet stand MORE than this above its road trigger's point rises ALERT on where the trigger found
+  // him, even unseen (the Lead's ruling on K3, narrowed to its cause): a SUSPICIOUS ninja posted above the road it guards
+  // does not get down to investigate — it walks to the lip over the point and stands there, out of sight of a player under
+  // it. 1.5 m = TACTICS.pushMaxDrop (the deepest drop a ninja is moved over without choosing it); K3's deck is 3.2 m over its
+  // trigger. Every other ambush rises exactly as before (suspicious on the road point when it has no sight).
+  ambushAlertAbove: 1.5,
   seatedHeight: 1.15, // m: the hit box top while seated and in the first half of the stand-up (S45)
   bodySightRange: 12, // m: a squad-mate's corpse in view this close is discovered
   bodyFoundRange: 2, // m (3D): the body alarm needs real arrival this close, with a clear line to the body
@@ -312,6 +318,9 @@ export class NinjaActor implements EnemyActor {
   private riseFrames = 0;
   /** Sim time of the tick it sprang on (its rise counts from the NEXT tick). */
   private springTime = -Infinity;
+  /** (the Lead's ruling: an ambush that springs knows where he is) the player's position when the road trigger sprang
+   *  this member's group; its rise ends ALERT on it. Null: rises as before (a found member, a spring by a blow). */
+  private springKnow: Vec3 | null = null;
   /** No strike may START before this sim time (the spring + NINJA_AI.ambushNoStrike). */
   private ambushStrikeAt = -Infinity;
   /** Still lying in wait (hidden, found, or in the tell): blind to sight, ordinary noise and shouts. */
@@ -715,6 +724,7 @@ export class NinjaActor implements EnemyActor {
     const lurk = this.lurking;
     if (this.ambush) {
       this.found = false;
+      this.springKnow = null;
       this.ambushStrikeAt = -Infinity;
       if (!lurk) {
         this.riseFrames = 0;
@@ -809,7 +819,7 @@ export class NinjaActor implements EnemyActor {
     if (this.lurking && hit.kind !== 'assassination') {
       this.found = false;
       this.springGroup(ctx, this);
-      if (this.lurking) this.spring(ctx, ctx.time);
+      if (this.lurking) this.spring(ctx, ctx.time, null); // (a struck member: as before — it knows from the blow)
     }
     // LAUNCHED (LAUNCH, plan §11.10): air hits deal damage; the first LAUNCH.juggleMax of them lift it again by
     // juggleVy × juggleFalloff^k; later ones only damage. It cannot act until it lands into a get-up.
@@ -2839,13 +2849,14 @@ export class NinjaActor implements EnemyActor {
       // AFTER finding it (ordered by sequence numbers, not by a time captured in a listener)
       if (sprung && this.playerHitOtherSeq > this.foundSeq) {
         this.found = false;
-        this.spring(ctx, ctx.time);
+        this.spring(ctx, ctx.time, null); // (a found member behaves as before)
       }
       return true;
     }
     if (sprung && this.lurking) {
-      // its group already sprang (it was found meanwhile, or it lay elsewhere): it joins now
-      this.spring(ctx, ctx.time);
+      // its group already sprang (it was found meanwhile, or it lay elsewhere): it joins now — knowing where the road
+      // trigger found him, if that is what sprang it
+      this.spring(ctx, ctx.time, this.squad!.ambushTarget);
       return true;
     }
     return this.inAmbush();
@@ -2858,14 +2869,21 @@ export class NinjaActor implements EnemyActor {
       this.found = true;
     } else if (this.found && !near(this.pos, NINJA_AI.ambushKeep)) this.found = false;
   }
-  /** The rise is over: a seen player is engaged; an unseen one is searched for at the road point. */
+  /** The rise is over: a seen player is engaged; for an ambusher posted ABOVE its road (NINJA_AI.ambushAlertAbove) one the
+   *  road trigger found is engaged where it found him, whatever its eyes see now; else investigated at the road point. */
   private endRise(ctx: SimContext): void {
     if (this.aware === 'alert' || this.aware === 'searching') return; // a struck member already knows where the blow came from
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const know = this.springKnow;
+    this.springKnow = null;
     const s = p ? canSee(ctx, this, p, { range: this.visionRangeNow(true), halfAngleDeg: 180, upDeg: NINJA_AI.alertUpDeg, downDeg: NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight }) : null;
     if (p && s?.seen) {
       this.meter = 1;
       this.becomeAlert(ctx, 'sight', p.pos, p.vel, KNOW.sight);
+      return;
+    }
+    if (p && know && this.ambush && this.pos.y - this.ambush.at.y > NINJA_AI.ambushAlertAbove) {
+      this.becomeAlert(ctx, 'group', know, null, KNOW.relayed);
       return;
     }
     this.becomeSuspicious(ctx, this.ambush ? this.ambush.at : this.pos, 'group');
@@ -2880,6 +2898,8 @@ export class NinjaActor implements EnemyActor {
     const sq = this.squad ?? (this.squad = squadFor(ctx.physics, this.groupId));
     if (sq.ambushAt !== null) return;
     sq.ambushAt = ctx.time;
+    // the ROAD TRIGGER firing is the detection: the player's position now is every sprung member's target
+    sq.ambushTarget = struck === null && ctx.player && ctx.player.alive() ? { ...ctx.player.pos } : null;
     // the ROSTER from the sim's actors (v5.1): every ambush-marked BLADE of the group, registered with the squad yet or
     // not; the cover patch is the centroid of all their SPAWN points (the struck / killed one included)
     const roster = ctx.actors.filter((a): a is NinjaActor => a instanceof NinjaActor && a.groupId === this.groupId && !!a.ambush && a.admission !== 'inert' && !a.retired && (a.dead || idOwner(ctx, a.id) === a));
@@ -2896,13 +2916,14 @@ export class NinjaActor implements EnemyActor {
     if (p && p.alive()) for (const m of living) if (m.lurking && m !== struck) m.updateFound(p.pos, ctx.time);
     // the latch is set either way; the cue only when someone is left to rise (v5.2: a lethal blow on a solo lurker)
     if (living.length) ctx.events.emit('ambush', { groupId: this.groupId, pos: c, duration: NINJA_AI.ambushTell });
-    for (const m of living) if (m.lurking && !m.found) m.spring(ctx, ctx.time);
+    for (const m of living) if (m.lurking && !m.found) m.spring(ctx, ctx.time, sq.ambushTarget);
   }
   /** This ambusher rises (the tell); its first strike starts no sooner than ambushNoStrike after `eventAt`. */
-  private spring(ctx: SimContext, eventAt: number): void {
+  private spring(ctx: SimContext, eventAt: number, know: Vec3 | null): void {
     if (!this.lurking || this.dead || this.admission === 'inert' || this.retired) return;
     this.lurking = false;
     this.found = false;
+    this.springKnow = know ? { ...know } : null;
     this.riseFrames = Math.max(1, Math.round(NINJA_AI.ambushTell / FIXED_DT));
     this.springTime = ctx.time;
     this.ambushStrikeAt = Math.max(eventAt, ctx.time) + NINJA_AI.ambushNoStrike;
