@@ -23,6 +23,7 @@ export interface Flight {
   pos: Vec3;
   vel: Vec3;
   time: number;
+  kind?: string;
 }
 
 export class Ears {
@@ -37,7 +38,7 @@ export class Ears {
   constructor(events: EventBus<GameEvents>) {
     events.on('throw', (e) => {
       this.owners.set(e.projectileId, { ownerId: e.ownerId, from: { ...e.pos } });
-      this.flights.push({ ownerId: e.ownerId, pos: { ...e.pos }, vel: { ...e.vel }, time: this.time });
+      this.flights.push({ ownerId: e.ownerId, pos: { ...e.pos }, vel: { ...e.vel }, time: this.time, kind: e.kind });
       if (this.flights.length > 256) this.flights.shift();
       if (this.owners.size > 512) this.owners.delete(this.owners.keys().next().value as number);
     });

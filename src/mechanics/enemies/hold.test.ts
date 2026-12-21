@@ -204,6 +204,8 @@ describe('SQUAD HOLD: the wake test', () => {
     expect(segmentHitsBox(at(0, 1, 10), at(0, 0, -5), 1, b, 0)).toBe(false); // too short
     expect(segmentHitsBox(at(0, 1, 10), at(0, 0, 5), 3, b, 0)).toBe(false); // away
     expect(segmentHitsBox(at(0, 5, 10), at(0, 0, -5), 3, b, 0)).toBe(false); // over it
-    expect(segmentHitsBox(at(0, 5, 10), at(0, 0, -5), 3, b, 4)).toBe(false); // the drop lowers the floor, not the roof
+    expect(segmentHitsBox(at(0, 5, 10), at(0, 0, -5), 3, b, 4)).toBe(true); // over it, but it can fall 4 m: the ROOF is raised
+    expect(segmentHitsBox(at(0, 5, 10), at(0, 0, -5), 3, b, 2)).toBe(false); // over it by more than it can fall
+    expect(segmentHitsBox(at(0, -1, 10), at(0, 0, -5), 3, b, 4)).toBe(false); // under it: a falling path never rises
   });
 });
