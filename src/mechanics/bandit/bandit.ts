@@ -969,6 +969,8 @@ export class BanditActor implements EnemyActor, HoldMember {
    */
   canSleep(ctx?: SimContext): boolean | 'hold' {
     if (this.left || this.retired) return true; // inert / gone: nothing of it runs
+    // the clip's clock counts this step whatever the Sim then does with it (see stepAnimClock)
+    if (ctx) this.stepAnimClock(ctx);
     // the shared rule (src/mechanics/shared/rest.ts) needs the step's context: without it, never
     if (!ctx || this.neverSleeps || !this.squad || KING_OF_SQUAD.has(this.squad)) return false; // where it stands: never
     if (!this.atRestOwn(ctx)) return false;
@@ -1006,6 +1008,13 @@ export class BanditActor implements EnemyActor, HoldMember {
   private get dormant(): boolean {
     return this.updateCount > 0;
   }
+  // ---------------------------------------------------------------- SQUAD HOLD (HoldMember)
+  // STATED LIMITS (accepted by the lead from the bandit reviewer's read of a22783ee):
+  //  - a dynamic solid (a gate leaf, a bar) moving NEAR a held grunt — not touching it — changes an internal steering
+  //    output its update would have recomputed (Steering's wall memory); nothing of its view() or its events changes;
+  //  - an already-hidden corpse's own clocks (deadTime, its finish hold) diverge from the full-rate game after the corpse
+  //    expires (it is never drawn again).
+  // Its passive drawn clock (animTime) is the same at full rate, dormant by distance and held: see stepAnimClock.
   /**
    * SQUAD HOLD (HoldMember): may this grunt be held this step — its own at-rest conditions (canSleep's, the support
    * included), its detection meter empty, its turn settled where its next update would leave it (a held guard faces
@@ -1107,7 +1116,6 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.lurking || this.riseFrames > 0) {
       this.lurk(ctx);
-      this.updateAnim(dt);
       return;
     }
     // perceive, at rest outside every sense (its wake box): nothing seen or heard
@@ -1119,7 +1127,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.sinceSeen += dt;
     this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
     this.idle(ctx);
-    this.updateAnim(dt);
+    // (the clip's clock: already counted by its canSleep this step — stepAnimClock)
   }
   /**
    * K-SLEEP.1 — RestingActor.atRest (shared rest.ts): this bandit is doing NOTHING — its own canSleep conditions without
@@ -2216,12 +2224,30 @@ export class BanditActor implements EnemyActor, HoldMember {
     return 'idle';
   }
 
+  /**
+   * The clip's clock — MAIN's full-rate clock in EVERY mode (the lead's rule: a passive drawn clock is the same at full
+   * rate, dormant by distance and held): 0 on the update its clip changes, else + each SIM STEP's own dt (hit-stop scales
+   * it), added ONCE per step by whichever sees the step first — its canSleep (asked every step with activation on,
+   * whatever tier it lands in: full, thin, dormant or held) or, with activation off, its update. A thin update's lumped
+   * dt and a held step add nothing more, so there is nothing to catch up on waking. (The phantom's shape, #448.)
+   */
+  private stepAnimClock(ctx: SimContext): void {
+    if (this.animStep === ctx.time) return;
+    this.animStep = ctx.time;
+    this.animTime += ctx.dt;
+  }
+  /** The sim time whose dt the clip clock already holds (see stepAnimClock). */
+  private animStep = NaN;
   private updateAnim(dt: number): void {
     const a = this.currentAnim();
     if (a !== this.anim) {
       this.anim = a;
       this.animTime = 0;
-    } else this.animTime += dt;
+    } else if (this.animStep !== this.now) {
+      // its update saw the step first (activation off; or a hit's pose call, dt 0): main's `+= dt`
+      this.animStep = this.now;
+      this.animTime += dt;
+    }
   }
 
   view(): CharacterView {

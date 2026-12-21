@@ -35,10 +35,12 @@ interface Run {
   rows: Record<Mode, string[][]>;
   heldSteps: number;
   heldBy: number[];
+  /** per mode, per tick: the first grunt's update() count (work actually done) */
+  updates: Record<Mode, number[]>;
 }
 
-function runThree(make: () => { spawns: EnemySpawn[]; level: Level; player: Vec3 }, steps: number, script: (i: number, w: World) => void, watchGroup: number): Run {
-  const out: Run = { rows: { full: [], thin: [], held: [] }, heldSteps: 0, heldBy: [] };
+function runThree(make: () => { spawns: EnemySpawn[]; level: Level; player: Vec3 }, steps: number, script: (i: number, w: World) => void, watchGroup: number, dtAt: (i: number) => number = () => FIXED_DT): Run {
+  const out: Run = { rows: { full: [], thin: [], held: [] }, heldSteps: 0, heldBy: [], updates: { full: [], thin: [], held: [] } };
   for (const mode of ['full', 'thin', 'held'] as Mode[]) {
     HOLD_SWITCH.on = mode === 'held';
     try {
@@ -47,8 +49,9 @@ function runThree(make: () => { spawns: EnemySpawn[]; level: Level; player: Vec3
       for (let i = 0; i < steps; i++) {
         if (w.player.alive()) (w.player as unknown as { health: { invuln: number } }).health.invuln = 5;
         script(i, w);
-        w.step(emptyInput());
+        w.step(emptyInput(), dtAt(i));
         out.rows[mode].push(w.bandits().map(snap));
+        out.updates[mode].push((w.bandits()[0] as unknown as { updateCount: number }).updateCount);
         if (mode === 'held') out.heldBy.push(squadFor(w.sim.physics, watchGroup).heldSteps);
       }
       if (mode === 'held') out.heldSteps = squadFor(w.sim.physics, watchGroup).heldSteps;
@@ -175,4 +178,42 @@ describe('SQUAD HOLD (bandit) review (3): a player projectile that can reach the
     expect(r.heldBy[t], 'woken on the throw step').toBe(r.heldBy[t - 1]);
     expectSame(r);
   });
+});
+
+// THE LEAD's RULE (the bandit reviewer's blocker on a22783ee: a camp sitter woke into a visibly different breathing pose):
+// A PASSIVE DRAWN CLOCK IS THE SAME IN ALL THREE MODES — full rate, dormant by DISTANCE, held. Each world: the player
+// first stands 150 m off (beyond ACTIVATION.dormant: the activated control sleeps by distance; the held run is held),
+// then 40 m off (the control at full rate; the held run still held), then walks in and wakes the cell; with and without
+// hit-stop steps. Every grunt's view() (anim, animTime: what the camp seat's breathing reads) identical on every tick.
+describe('SQUAD HOLD (bandit) (4): the passive drawn clock is the same at full rate, dormant by distance and held', () => {
+  const cells: Record<string, () => EnemySpawn[]> = {
+    'a camp sitter': () => [spawn(6061, at(0, 0, 0), PI, { groupId: 430, rest: 'sit' }), spawn(6062, at(3, 0, 1), PI, { groupId: 430, rest: 'sit' })],
+    'a standing guard': () => [spawn(6071, at(0, 0, 0), PI, { groupId: 431 }), spawn(6072, at(3, 0, 1), PI, { groupId: 431 })],
+    'a road lurker': () => [spawn(6081, at(0, 0, 0), PI, { groupId: 432, ambush: { at: at(0, 0, -10), radius: 3 } }), spawn(6082, at(3, 0, 0), PI, { groupId: 432, ambush: { at: at(0, 0, -10), radius: 3 } })],
+  };
+  const groups: Record<string, number> = { 'a camp sitter': 430, 'a standing guard': 431, 'a road lurker': 432 };
+  const hitStops: Record<string, (i: number) => number> = {
+    plain: () => FIXED_DT,
+    'hit-stop 0.1x': (i) => (i % 40 >= 30 ? FIXED_DT * 0.1 : FIXED_DT),
+    'hit-stop 0.5x': (i) => (i % 40 >= 30 ? FIXED_DT * 0.5 : FIXED_DT),
+  };
+  const far = Math.round(8 / FIXED_DT);
+  const mid = Math.round(12 / FIXED_DT);
+  const end = Math.round(17 / FIXED_DT);
+  for (const [cell, spawns] of Object.entries(cells))
+    for (const [hs, dtAt] of Object.entries(hitStops))
+      it(`${cell}, ${hs}: 150 m (dormant / held) → 40 m (full / held) → walked in: view() identical on every tick`, () => {
+        const make = () => ({ spawns: spawns(), level: wideFlat(), player: at(0, 0, 150) });
+        const r = runThree(make, end, (i, w) => {
+          const z = i < far ? 150 : i < mid ? 40 : Math.max(4, 40 - (36 * (i - mid)) / (3 / FIXED_DT));
+          Object.assign(w.player.pos, { x: 0, y: 0.001, z });
+        }, groups[cell], dtAt);
+        // the activated control REALLY slept by distance through the far stretch; the held run was held there
+        const slept = r.updates.thin[far - 1] - r.updates.thin[10];
+        expect(slept, 'the control slept by distance').toBeLessThan(10);
+        expect(r.heldBy[mid - 1], 'held').toBeGreaterThan(far / 2);
+        const t = (rows: string[][], k: number) => (JSON.parse(rows[k][0]) as unknown[]).at(-1) as { anim: string; animTime: number };
+        console.log(`[bandit hold clock] ${cell}, ${hs}: control updates over the far stretch ${slept}; held ${r.heldSteps} cell-steps; at tick ${mid - 1} ${t(r.rows.full, mid - 1).anim} ${t(r.rows.full, mid - 1).animTime.toFixed(4)} s in all three`);
+        expectSame(r);
+      });
 });
