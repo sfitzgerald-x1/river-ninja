@@ -180,3 +180,49 @@ describe('untargetable is filtered BEFORE every choice (Sol, #436)', () => {
     expect(lockId(w)).toBe(51);
   });
 });
+
+// SOL's ROUND 2 on #436: ONE lock-eligibility rule for acquisition, the Q switch, the retarget AND its off-screen fallback —
+// main's (alive, seen at or above PHANTOM.hittablePresence) plus `untargetable`; never `noBodyContact`
+describe('one lock-eligibility rule (Sol, #436 round 2)', () => {
+  /** Turn actor `id` bodyless (`noBodyContact`, as a vaulting bandit or the Ronin with his collision off) — still visible. */
+  const bodyless = (w: Arena, id: number) => {
+    (w.sim.actors.find((q) => q.id === id) as unknown as { noBodyContact: boolean }).noBodyContact = true;
+  };
+  it('the off-screen fallback applies the picker’s rule: a visible bodyless enemy is eligible to both (as on main), an untargetable one to neither', () => {
+    // the held #50 ahead; #702 and #703 behind the camera (off-screen: the retarget falls back to the nearest eligible)
+    const run = (flag702: 'bodyless' | 'untargetable') => {
+      const w = arena([dummy(50, AT(-20, 8), ALERT), dummy(702, AT(-20, -4), ALERT), dummy(703, AT(-20, -7), ALERT)]);
+      const u50 = switchable(w, 50);
+      if (flag702 === 'bodyless') bodyless(w, 702);
+      else switchable(w, 702).on = true;
+      w.step(look(w, -20), 2);
+      w.step(look(w, -20, ['lock']));
+      expect(lockId(w)).toBe(50);
+      u50.on = true;
+      w.step(look(w, -20));
+      return lockId(w);
+    };
+    expect(run('bodyless')).toBe(702); // (nearer, visible: lockable, as main's fallback and its Q both take it)
+    expect(run('untargetable')).toBe(703);
+    // the same rule at the screen centre: Q framed on the bodyless #702 locks it
+    const w = arena([dummy(702, AT(-20, 8), ALERT), dummy(703, AT(-16, 9), ALERT)]);
+    bodyless(w, 702);
+    w.step(look(w, -20), 2);
+    w.step(look(w, -20, ['lock']));
+    expect(lockId(w)).toBe(702);
+  });
+  it('a visible enemy with its collision off (the Ronin’s lock window) is acquired by Q, switched to and kept', () => {
+    const w = arena([dummy(50, AT(-20, 8), ALERT), dummy(51, AT(-14, 9), ALERT)]);
+    bodyless(w, 50);
+    w.step(look(w, -20), 2);
+    w.step(look(w, -20, ['lock']));
+    expect(lockId(w)).toBe(50);
+    w.step(look(w, -20), 60);
+    expect(lockId(w)).toBe(50);
+    w.step(look(w, -14, ['lock'])); // (switch to #51)
+    expect(lockId(w)).toBe(51);
+    w.step(look(w, -20), 2);
+    w.step(look(w, -20, ['lock'])); // (and back to the bodyless #50)
+    expect(lockId(w)).toBe(50);
+  });
+});

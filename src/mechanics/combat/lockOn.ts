@@ -12,11 +12,17 @@ import { COMBAT, PHANTOM } from '../shared/tuning';
 export function untargetableNow(a: Actor): boolean {
   return (a as { untargetableNow?: () => boolean }).untargetableNow?.() === true;
 }
-/** Lockable without a view: targetable and with its body (presence ≥ PHANTOM.hittablePresence when it keeps one). */
+/**
+ * THE LOCK-ELIGIBILITY RULE (one rule for acquisition, the Q switch, the retarget and its fallback): what main already
+ * excluded — not alive, or SEEN below PHANTOM.hittablePresence (vanished, a feint) — plus UNTARGETABLE (a phased-out
+ * phantom). NOT `noBodyContact`: a visible enemy whose collision is off (the Hollow Ronin's lock window, a vaulting
+ * bandit) is lockable exactly as on main.
+ * The NEW exclusion, untargetable, is applied BEFORE the ranking (a phased-out phantom at the screen centre never hides
+ * the next candidate); main's own exclusions stay where main applies them (the ranking skips the dead; an unseen
+ * choice is refused after it), so every fight without a phased-out phantom locks byte for byte as on main.
+ */
 function lockableNow(a: Actor): boolean {
-  if (untargetableNow(a)) return false;
-  const x = a as { noBodyContact?: boolean; presence?: unknown };
-  return !(x.noBodyContact === true || (typeof x.presence === 'number' && x.presence < PHANTOM.hittablePresence));
+  return !untargetableNow(a);
 }
 
 /** `ctx` itself when every actor passes `keep`, else a reused context whose actors are only those that do — so a ranking
@@ -79,7 +85,7 @@ export class LockOn {
     let best: Actor | null = null;
     let bestD: number = COMBAT.lockRetargetRange;
     for (const a of ctx.actors) {
-      if (a === self || a === dead || a.faction === self.faction || !a.alive() || !seen(a)) continue;
+      if (a === self || a === dead || a.faction === self.faction || !a.alive() || !lockableNow(a) || !seen(a)) continue; // (the same rule as the pick)
       const d = dist3(chestOf(a), origin);
       if (d <= bestD && lockVisible(ctx, self, a)) {
         bestD = d;
