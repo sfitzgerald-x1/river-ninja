@@ -132,6 +132,39 @@ describe('CORPSE HOLD: a held corpse is exactly the corpse that updated every st
     expect(y(cut + 60)).toBeLessThan(0.5);
   });
 
+  // A CORPSE IS HELD OR FULLY UPDATED (the Lead's ruling on the reviewer's read): no distance tier for a dead body
+  it('a corpse settled on a DYNAMIC slab with him 130 m off: the slab removed, it falls on the same tick in all three modes', () => {
+    const slab: Solid = { id: 9933, box: box3(-3, 0, -3, 3, 4, 3), material: 'stone' } as Solid;
+    const make = () => ({ spawns: [spawn(4661, at(0, 4, 0), PI, { groupId: 348 })], level: wideFlat(), player: at(0, 0, 130) });
+    const r = runThree(make, 330, (i, w) => {
+      if (i === 0) w.sim.physics.setDynamicSolids([slab]);
+      if (i === 1) kill(w, 4661, 'swipe'); // (killed at once: a LIVING blade 130 m off is the distance tiers' — this is the corpse's case)
+      if (i === 235) w.sim.physics.setDynamicSolids([]);
+    });
+    expectSame(r);
+    const y = (k: number) => (JSON.parse(r.rows.off[k][0]) as [number, Vec3])[1].y;
+    expect(y(234)).toBeGreaterThan(3.9);
+    expect(y(300), 'it fell (activation, hold off)').toBeLessThan(0.5);
+  });
+
+  it('killed by a shuriken from 30 m, then he sprints away: every frame of the corpse identical in all three modes', () => {
+    const make = () => ({ spawns: [spawn(4671, at(0, 0, 0), PI, { groupId: 352 })], level: wideFlat(), player: at(0, 0, 30) });
+    const r = runThree(make, 700, (i, w) => {
+      if (i === 20) kill(w, 4671, 'shuriken');
+      if (i > 20) w.player.pos = at(0, 0, Math.min(190, 30 + (i - 20) * (12.5 / 60)));
+    });
+    expectSame(r);
+  });
+
+  it('a corpse falling off a 3 m ledge with him 100 m away: it lands on the same tick in all three modes', () => {
+    const ledge: Solid = { id: 9934, box: box3(-2, 0, -2, 2, 3, 2), material: 'stone' } as Solid;
+    const make = () => ({ spawns: [spawn(4681, at(1.6, 3, 0), PI, { groupId: 353 })], level: wideFlat([ledge]), player: at(0, 0, 100) });
+    const r = runThree(make, 600, (i, w) => {
+      if (i === 30) kill(w, 4681, 'swipe', 8);
+    });
+    expectSame(r);
+  });
+
   it('the player dies and resumes at a shrine while corpses are held: every tick identical', () => {
     const make = () => ({ spawns: [spawn(4651, at(0, 0, 0), PI, { groupId: 347 }), spawn(4652, at(5, 0, 0), PI, { groupId: 347 })], level: wideFlat(), player: at(0, 0, 30) });
     const r = runThree(make, Math.round(10 / FIXED_DT), (i, w) => {
