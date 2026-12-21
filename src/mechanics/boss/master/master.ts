@@ -863,6 +863,7 @@ export class ShogunMaster implements BossActor {
 
   /** Full reset: HP, phase, poise, his fire, any portal / attack. */
   private disengage(ctx: SimContext): void {
+    this.settleLineTell(ctx, 'cancel'); // (announced tells) settled on the tick the fight ends for it
     const midTeleport = this.bodyless();
     this.cancelAttack(ctx);
     this.engaged = false;
@@ -1250,6 +1251,8 @@ export class ShogunMaster implements BossActor {
       // (style / kind) and the riposte flag — what the reactive step reads (handled on his own update)
       this.unlisten.push(ctx.events.on('swipe', (e) => e.ownerId === ctx.player?.id && (this.swingSeen = e as SwingSeen)));
       this.unlisten.push(ctx.events.on('throw', (e) => e.kind === 'fireBolt' && e.ownerId !== this.id && this.boltNotices.push({ pos: { ...e.pos }, vel: { ...e.vel } })));
+      // (announced tells) the player's death settles his pending line ON ITS TICK, not on his next update
+      this.unlisten.push(ctx.events.on('playerDied', () => this.settleLineTell(ctx, 'cancel')));
       if (this.fort) {
         const fortId = this.fort.id;
         this.unlisten.push(ctx.events.on('gate', (e) => e.fortId === fortId && (this.gateClosed = e.closed)));
