@@ -144,6 +144,17 @@ export function mountains(level: Level) {
           const crest=garden.y+36+fold+31*T.MathUtils.smoothstep(Math.abs(u),28,86);
           height=Math.max(height,shoulder*(1-Math.abs(2*f-1))*crest);
         }
+        // The last wash behind Journey's side fields. Lift only the upper
+        // parts of the three existing sky belts, never the terrain lip or
+        // the valley ends. Offset the mass of each layer from the one below.
+        if(level.farTerrain?.length) {
+          const side=T.MathUtils.smoothstep(Math.abs(px),145,191)*(1-T.MathUtils.smoothstep(pz,690,860));
+          const q=pz+.51*Math.abs(px)+64*Math.sign(px);
+          const peaks=10*Math.sin(.044*q+.55*Math.sin(.065*q))+5*Math.cos(.103*q+.013*px)
+            +3*Math.sin(q*.226+px*.17)+18*Math.sin(pz*.025+px*.041);
+          const lift=65+20*layer+peaks+.5*T.MathUtils.clamp(14+pz*.087,4,75);
+          height+=side*T.MathUtils.smoothstep(height,-4,23)**1.8*lift;
+        }
         p.setXYZ(id, px, height, pz);
         const mist = Math.exp(-Math.max(0, height) / 17) * .65;
         tint.copy(rock).lerp(mistColor, mist).toArray(colors, id * 3);
@@ -152,6 +163,8 @@ export function mountains(level: Level) {
     g.setAttribute('color', new T.BufferAttribute(colors, 3));
     g.computeVertexNormals();
     const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide, fog: false });
+    const layered=!!level.farTerrain?.length;
+    material.customProgramCacheKey=()=>layered ? `wash-${layer}` : 'mountains';
     material.onBeforeCompile = shader => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
         // At higher eye levels let distant summits dissolve into the
@@ -159,6 +172,12 @@ export function mountains(level: Level) {
         float height=smoothstep(16.,75.,cameraPosition.y);
         float haze = 1.0-exp(-length(vViewPosition)*(.00355+.00185*height));
         outgoingLight=mix(outgoingLight,vec3(.9,.9,.88),haze);
+        ${layered?`
+          vec3 world=cameraPosition-vViewPosition*mat3(viewMatrix);
+          float side=smoothstep(145.,191.,abs(world.x))*(1.-smoothstep(690.,860.,world.z));
+          float lift=world.y+13.*sin(length(vViewPosition)*.071);
+          float tint=min(.975,${(.61+.094*layer).toFixed(3)}+.36*(1.-smoothstep(87.,172.,lift)));
+          outgoingLight=mix(outgoingLight,mix(vec3(.128,.214,.29),vec3(.89,.909,.914),tint),side);` : ''}
         #include <opaque_fragment>`);
     };
     const rear=layer===0 && rearValley(level);
