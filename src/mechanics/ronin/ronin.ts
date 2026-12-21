@@ -1474,6 +1474,10 @@ export class HollowRonin implements BossActor, WispHost {
     // string's later cut that would open hidden ends the string. Ordinary (seen) cuts: unchanged (breaking line = a dodge).
     if (this.lastStartPressed && ctx.player) {
       if (this.feint && !this.feint.portals.every((q) => this.markSeen(ctx, q))) {
+        // A FORCED DOWNGRADE (stated, the boss reviewer / the Lead): it plays as ONE plain cut from the real portal —
+        // one mark, the feint's full tell (0.6 s, 36 ticks; the reservation holds), exactly one cut. Its string index
+        // stays 0, so it shows NO numeral and no string follows (an ordinary second-half step starts a string at 1):
+        // it IS a single cut and reads as one.
         this.attack = 'step';
         this.fakePortals = [];
         this.feint = null;

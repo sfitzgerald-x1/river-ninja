@@ -16,6 +16,8 @@ import { RONIN_AI } from './ronin';
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const FLOOR = 52.0;
+/** His throws landed in the two-minute break-line runs (#1973 south, seed 85 west), pinned from 80487c45's play. */
+const PINNED_LANDED: number[] = [0, 0];
 let LEVEL: Level | null = null;
 const level = (): Level => (LEVEL ??= buildJourney(1, { arenas: ['A3'] }));
 
@@ -179,7 +181,7 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
   type Move = { appears: number; hidden: number; aborted: number; starts: number[]; hits: number; earlyHits: number; maxGap: number };
   /** The real Player at `ply` facing the Ronin at `him`; during every PRESSED vanish (or only the first) he moves along
    *  `dir` (camera yaw), walking or sprinting; otherwise he stands. Ray test: raycast from his live eye (the reviewer's). */
-  function moveRun(him: Vec3, ply: Vec3, dir: number | null, opts: { sprint?: boolean; crouch?: boolean; every?: boolean; seconds?: number } = {}): Move {
+  function moveRun(him: Vec3, ply: Vec3, dir: number | null, opts: { sprint?: boolean; crouch?: boolean; every?: boolean; seconds?: number; throws?: boolean; rehide?: boolean } = {}): Move & { landed: number; pressedStarts: number[] } {
     const lv = level();
     const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
     const face = Math.atan2(him.x - ply.x, him.z - ply.z);
@@ -192,7 +194,8 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     r.notice(w.ctx(), { ...p.pos }, 'boss');
     Object.assign(r.pos, him); Object.assign(p.pos, ply);
     r.yaw = r.wantYaw = Math.atan2(ply.x - him.x, ply.z - him.z);
-    const out: Move = { appears: 0, hidden: 0, aborted: 0, starts: [], hits: 0, earlyHits: 0, maxGap: 0 };
+    const out: Move & { landed: number; pressedStarts: number[] } = { appears: 0, hidden: 0, aborted: 0, starts: [], hits: 0, earlyHits: 0, maxGap: 0, landed: 0, pressedStarts: [] };
+    s.events.on('hit', (e: B) => { if (e.attackerId === p.id && e.targetId === r.id && e.damage > 0) out.landed++; });
     const t0 = s.time;
     let inVanish = false, moved = 0, sawAppear = false;
     const tellAt: { t: number; d: number }[] = [];
@@ -216,11 +219,17 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
       const go = dir !== null && vanishing && (opts.every || moved === 0 || inVanish && moved === 1);
       const downs: B[] = opts.crouch ? ['sneak'] : [];
       if (go) { downs.push('forward'); if (opts.sprint) downs.push('sprint'); }
-      s.step(scriptedInput(downs, [], [], go ? dir! : Math.atan2(r.pos.x - p.pos.x, r.pos.z - p.pos.z)), FIXED_DT);
+      // (rehide) outside a pressed vanish he walks back to his blind spot, and only there stands and throws
+      const away = !!opts.rehide && !go && Math.hypot(p.pos.x - ply.x, p.pos.z - ply.z) > 0.6;
+      if (away) downs.push('forward');
+      // (throws) standing still, he throws at the Ronin every 0.5 s (his camera on him)
+      const thr = !!opts.throws && !go && !away && i % 30 === 0 ? ['throw' as B] : [];
+      const camYaw = go ? dir! : away ? Math.atan2(ply.x - p.pos.x, ply.z - p.pos.z) : Math.atan2(r.pos.x - p.pos.x, r.pos.z - p.pos.z);
+      s.step(scriptedInput(downs, thr, [], camYaw), FIXED_DT);
       gates.step();
       p.health.hp = p.health.max;
       const st = r.debug().state as string;
-      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) out.starts.push(s.time - t0);
+      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) { out.starts.push(s.time - t0); if (r.lastStartPressed) out.pressedStarts.push(s.time - t0); }
       if (prev === 'stepVanish' && st !== 'stepTell' && st !== 'stepVanish' && inVanish) { if (!sawAppear) out.aborted++; }
       if (prev === 'stepVanish' && st !== 'stepVanish') { if (inVanish && go === false && moved === 0) moved = 1; if (inVanish) { inVanish = false; if (moved === 1 && !opts.every) moved = 2; } }
       if (go && moved === 0) moved = 1;
@@ -274,5 +283,70 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
       expect(m.hidden).toBe(0);
       expect(m.maxGap).toBeLessThanOrEqual(6.0);
     }
+  });
+  it('breaking line during EVERY pressed vanish for TWO MINUTES, back to his blind spot between, throwing there: a start within 6 s, always; his landed throws pinned', () => {
+    // (the boss reviewer could not settle it; the Lead: not a blocker — on main the same player has him idle forever)
+    const routes = [
+      ['#1973, south', { x: 55.65, y: 53.603, z: 513.5 }, { x: 55.6, y: 52.003, z: 504.1 }, Math.PI],
+      ['seed 85, west', { x: 51.5, y: 56.2, z: 505.6 }, { x: 51.5, y: FLOOR, z: 498.4 }, -Math.PI / 2],
+    ] as const;
+    const landed: number[] = [];
+    for (const [label, him, ply, dir] of routes) {
+      const m = moveRun(him, ply, dir, { every: true, seconds: 120, throws: true, rehide: true });
+      const pg = [0, ...m.pressedStarts].reduce((g, t, i, a) => (i ? Math.max(g, t - a[i - 1]) : g), 0);
+      console.log(`[deck] 2 min ${label}: ${mfmt(m)} · pressed starts ${m.pressedStarts.length} (longest gap to one ${pg.toFixed(2)} s) · his throws landed ${m.landed} (${(m.landed / 2).toFixed(1)} a minute)`);
+      expect(m.hidden).toBe(0);
+      expect(m.earlyHits).toBe(0);
+      expect(m.maxGap).toBeLessThanOrEqual(6.0);
+      landed.push(m.landed);
+    }
+    expect(landed).toEqual(PINNED_LANDED);
+  });
+  it('a pressed FEINT downgraded at its open tick (a decoy out of his view): ONE mark, the full tell, exactly ONE cut, no numeral', () => {
+    const lv = level();
+    const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+    const him = { x: 51.5, y: 56.2, z: 505.6 }, ply = { x: 51.5, y: FLOOR, z: 498.4 };
+    const w = setupReal(lv.spawns.enemies.filter((e) => e.groupId === boss.groupId), ply, lv, 0) as B;
+    const s = w.sim;
+    const gates = new GateController(s, { swing: true });
+    s.step(emptyInput(), FIXED_DT); gates.step();
+    for (const e of w.phantoms as B[]) e.die(w.ctx(), true);
+    const r = w.ronin;
+    r.notice(w.ctx(), { ...w.player.pos }, 'boss');
+    Object.assign(r.pos, him);
+    r.phase = 2; // his second half: marked cuts (a step shows its numeral), feints possible
+    const fc = RONIN_AI.feintChance;
+    (RONIN_AI as B).feintChance = 1;
+    let forced = false, appears = 0, swipes = 0, telegraph = -1;
+    const marks: B[] = [];
+    s.events.on('teleport', (e: B) => { if (forced && e.actorId === r.id && e.phase === 'appear') appears++; });
+    s.events.on('groundTell', (e: B) => { if (forced && e.ownerId === r.id && e.kind === 'cutWedge') marks.push(e); });
+    s.events.on('enemyTelegraph', (e: B) => { if (forced && e.enemyId === r.id) telegraph = e.duration; });
+    s.events.on('swipe', (e: B) => { if (forced && e.ownerId === r.id) swipes++; });
+    try {
+      for (let i = 0; i < 12 * 60; i++) {
+        Object.assign(w.player.pos, { x: ply.x, z: ply.z }); w.player.vel.x = 0; w.player.vel.z = 0;
+        w.player.health.hp = w.player.health.max;
+        s.step(emptyInput(), FIXED_DT); gates.step();
+        if (!forced && r.debug().state === 'stepVanish' && r.lastStartPressed && r.feint) {
+          // the player "moved" during the vanish: both decoys out of his view at the open tick, the real one in it
+          const real = r.feint.portals[r.feint.realId];
+          const own = r.markSeen.bind(r);
+          r.markSeen = (c: B, q: Vec3) => (Math.hypot(q.x - real.x, q.z - real.z) < 1e-6 ? own(c, q) : false);
+          forced = true;
+        }
+        if (forced && r.debug().state === 'idle' && swipes > 0) break;
+      }
+    } finally {
+      (RONIN_AI as B).feintChance = fc;
+    }
+    console.log(`[deck] downgraded feint: forced ${forced} · appears ${appears} · cut wedges ${marks.length} (numeral ${marks.map((m) => m.index ?? 'none').join(',')}) · telegraph ${telegraph.toFixed(3)} s · cuts ${swipes}`);
+    expect(forced).toBe(true);
+    expect(appears).toBe(1);
+    expect(marks.length).toBe(1);
+    expect(marks[0].index).toBeUndefined(); // no numeral: a single cut, no string
+    expect(Math.round(telegraph * 60)).toBe(36); // the feint's full tell
+    expect(Math.round(marks[0].duration * 60)).toBe(36);
+    expect(swipes).toBe(1);
   });
 });
