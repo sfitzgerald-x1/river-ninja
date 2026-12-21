@@ -39,8 +39,6 @@ export const FOREST_HUNT = {
   trailWidth: 3.5,
   /** the posts' rules (the lead, for lone hunters) */
   post: { drop: 2, dropReach: 4, pit: 10, water: 4, stairTop: 12, gladeEdge: 15, shrine: 15, slope: 35, search: 3 },
-  /** a hunter's reach up from the ground it arrives on (the phantom's HUNT_REACH_UP): a rock top above it is retired */
-  reachUp: 2.0,
   /** a hunter's hide: a thicket this far behind it, this wide */
   hide: { behind: 3, size: 5 },
   /** the old road's forest pieces (retired: the trails replace them) */
@@ -60,8 +58,7 @@ export interface ForestHuntRecord {
   floor: { x: number; z: number }[];
   /** `buried`: bamboo OUTSIDE the bounds (within 45 m) whose base the post-stretch ground edit buried (the west foot's
    *  face, the ridge): counted in `decor` / `bamboo` too */
-  /** `highRocks`: rocks inside the hunt's bounds retired because their top is out of the hunter's reach (the hunt's tops rule) */
-  removed: { enemies: number[]; solids: number[]; decor: number; bamboo: number; buried: number; highRocks: number[]; zones: number[]; paths: string[] };
+  removed: { enemies: number[]; solids: number[]; decor: number; bamboo: number; buried: number; zones: number[]; paths: string[] };
   hunters: { id: number; group: number; kind: 'lone' | 'nest'; x: number; z: number; moved: number; hide: number }[];
   omitted: { x: number; z: number; why: string }[];
   /** the ids of omitted posts, retired on this seed only */
@@ -97,7 +94,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const cz = (b: { min: { z: number }; max: { z: number } }) => (b.min.z + b.max.z) / 2;
 
   // (2) RETIRE what the old loop built on the floor
-  const rec: ForestHuntRecord = { bounds: huntBounds, floor: bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, buried: 0, highRocks: [], zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
+  const rec: ForestHuntRecord = { bounds: huntBounds, floor: bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, buried: 0, zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
   const oldIds = new Set<number>(F.oldIds);
   const old = level.spawns.enemies.filter((e) => oldIds.has(e.id));
   // (the hunters take the forest phantoms' place in the enemy list: every other enemy keeps its index)
@@ -133,18 +130,10 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       }
     return false;
   };
-  const inHuntB = (x: number, z: number) => inPolygon(huntBounds, x, z);
-  const footLow = (b: Solid['box']) =>
-    Math.min(...[[cx(b), cz(b)], [b.min.x, b.min.z], [b.max.x, b.min.z], [b.min.x, b.max.z], [b.max.x, b.max.z]].map(([x, z]) => th(x, z)));
-  const highRock = new Set<number>();
   const retireSolid = (s: Solid) => {
     if (inside(cx(s.box), cz(s.box)) && ['forest-palisade', 'torii-post', 'stepping-stone'].includes(s.tag ?? '')) return true;
     // (a rock standing more than 2 m over the highest ground in the 1 m ring round it: a top the hunt has no answer to)
     if (inside(cx(s.box), cz(s.box)) && s.tag === 'rock' && s.box.max.y - ringTop(s.box) > 2) return true;
-    // (a rock inside the HUNT's bounds whose top the hunt cannot arrive for — the lead's ruling: the hunt's predicate is the
-    // authority; its tops rule: the top more than the hunter's reach (2.0 m) over the LOWEST terrain at its footprint's centre
-    // and corners — seed 10's #1446 / #1520 / #1441 / #1547, which the 1 m ring's highest ground had passed)
-    if (s.tag === 'rock' && inHuntB(cx(s.box), cz(s.box)) && s.box.max.y - footLow(s.box) > F.reachUp) return (highRock.add(s.id), true);
     // (a rock a trail's tread runs over: the trails are walked, nothing stands on them)
     if (s.tag === 'rock' && inside(cx(s.box), cz(s.box)) && onTread(s.box)) return true;
     // (the main river's ford stones under the spur — the terrain coder's list; a ford north of the spur's tip stays)
@@ -155,7 +144,6 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     rec.removed.solids.push(s.id);
     replaced('solid', s.id, 'removed');
   }
-  rec.removed.highRocks = [...highRock];
   level.solids = level.solids.filter((s) => !retireSolid(s));
   // (and bamboo just OUTSIDE the bounds that the post-stretch ground edit buried — the west foot's face rises over the old
   // loop's shelf groves: a stem whose base lies more than 2 cm under the final ground within 45 m of the bounds)
