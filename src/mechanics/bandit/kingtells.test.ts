@@ -10,6 +10,8 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { BANDIT_KING as K } from '../shared/tuning';
 import { CHOP_REACH, KING_AI } from './king';
 import { at, flatLevel, setupReal } from './kingkit';
+import { fight } from './bots';
+import { isKing } from './king';
 
 const kingSpawn = (): EnemySpawn => ({ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 0), yaw: 0, groupId: 9 });
 type Leap = { beginLeap(ctx: unknown, at: Vec3): void; die(ctx: unknown): void };
@@ -139,5 +141,56 @@ describe("the King's chop landing: an announced ground tell over its true reach"
     expect(kinds.filter((k) => k === 'groundTellCancel').length + kinds.filter((k) => k === 'groundTellLit').length).toBe(1);
     expect(kinds.includes('groundTellLit') && kinds.includes('groundTellCancel')).toBe(false);
     void FIXED_DT;
+  });
+
+  // THE CONTRACT's GUARANTEE (#461 'landing'): for every body the landing damages, the XZ distance of its pos from `a`
+  // at the damage check is at most `radius`. Asserted on every landing hit of his fights — default 6 fort + 6
+  // bench-court fights; KINGTELLS=full: his 60 + 60 (average 1-40, skilled 1-20, each camp)
+  it('every landing hit in his fights: hypot(target.pos - a) <= radius at the damage check', () => {
+    const full = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env.KINGTELLS === 'full';
+    const specs: ['decent' | 'skilled', number][] = full ? [...Array.from({ length: 40 }, (_, i) => ['decent', i + 1] as ['decent', number]), ...Array.from({ length: 20 }, (_, i) => ['skilled', i + 1] as ['skilled', number])] : [['decent', 1], ['decent', 2], ['decent', 3], ['decent', 4], ['skilled', 1], ['skilled', 2]];
+    let hits = 0;
+    let landings = 0;
+    let worst = 0;
+    for (const camp of ['fort', 'ascent'] as const)
+      for (const [kind, seed] of specs) {
+        let hooked = false;
+        fight(kind, seed, {
+          camp,
+          maxTime: 180,
+          audit: false,
+          onStep: (w) => {
+            if (hooked) return;
+            const k = w.sim.actors.find(isKing);
+            if (!k) return;
+            hooked = true;
+            const tells = new Map<number, { a: Vec3; radius: number }>();
+            let lit: { a: Vec3; radius: number; t: number } | null = null;
+            w.sim.events.on('groundTell', (e) => {
+              if (e.ownerId === k.id && e.kind === 'landing' && e.tellId !== undefined) tells.set(e.tellId, { a: e.a, radius: e.radius! });
+            });
+            w.sim.events.on('groundTellLit', (e) => {
+              if (e.ownerId !== k.id) return;
+              const t = tells.get(e.tellId);
+              if (t) lit = { ...t, t: w.sim.time };
+              landings++;
+            });
+            w.sim.events.on('groundTellEnd', (e) => {
+              if (e.ownerId === k.id) lit = null;
+            });
+            w.sim.events.on('hit', (e) => {
+              const L = lit as { a: Vec3; radius: number; t: number } | null;
+              if (e.attackerId !== k.id || !L || L.t !== w.sim.time) return;
+              const target = w.sim.actors.find((x) => x.id === e.targetId)!;
+              const d = Math.hypot(target.pos.x - L.a.x, target.pos.z - L.a.z);
+              hits++;
+              worst = Math.max(worst, d);
+              expect(d, `${camp} ${kind} ${seed}`).toBeLessThanOrEqual(L.radius);
+            });
+          },
+        });
+      }
+    console.log(`[kingtells] ${full ? '60 + 60' : '6 + 6'} fights: ${landings} landings lit, ${hits} landing hits, the farthest target ${worst.toFixed(3)} m from a (radius ${CHOP_REACH.toFixed(3)} m)`);
+    expect(landings).toBeGreaterThan(0);
   });
 });
