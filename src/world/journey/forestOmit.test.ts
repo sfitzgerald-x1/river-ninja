@@ -8,6 +8,9 @@ import type { Level } from '../../core/contract';
 import { applySaveToLevel } from '../../game/runSave';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { FOREST_FORCE_OMIT } from './forestLoop';
+import { FOREST_HUNT_ON } from './forestHunt';
+// (the old forest loop's own checks: run with the hunters' forest OFF — the loop as built, before the forest replaces it)
+FOREST_HUNT_ON.on = false;
 
 const T = { timeout: 600_000 };
 const withOmitted = (keys: string[], f: () => Level): Level => {

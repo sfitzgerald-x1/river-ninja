@@ -65,7 +65,7 @@ export const FOREST_GROUND = {
   tarn: { x: 46, z: 621, r: 6, surface: 64.2, depth: 0.5, blend: 2 },
   /** the brook's dry bed east of the tarn, filled to the floor beside it */
   groove: { x0: 50, x1: 62, z0: 617, z1: 626 },
-  notch: { on: false, z0: 672, z1: 676, x1: 69 },
+  notch: { on: true, z0: 672, z1: 676, x1: 69 }, // (on: the journey coder's D6 slit boxes stand in it — the terrain coder's ask)
   /** THE WEST FOOT (the lead 3575d74d: the real player stood 6–17 m beyond the hunt's west edge, south of z 594): beyond
    *  the walker's floor (the hunt's bounds: `forestWalkerFloor`, the journey coder's flood) on its west side, from the
    *  stair top's row (z 562) to the village's (684), a face rising `k` m per m from `start` m beyond the floor's edge —

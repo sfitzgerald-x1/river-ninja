@@ -9,6 +9,9 @@ import { buildJourney } from './ascent/journey';
 import { RELIEF_OF } from './ascent/build';
 import { longForm } from './journey/mode';
 import { LEG4_LOOP_CLEARINGS, LEG4_LOOP_SHELF, LEG4_ROAD_LOOP, lipReachPhaseMirror } from './relief';
+import { FOREST_GROUND_ON } from './forestGround';
+// (the retired loop never ships with the forest's ground: the world coder's say-so, via the journey coder)
+FOREST_GROUND_ON.on = false;
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const CLEARINGS: Record<string, { x0: number; x1: number; z0: number; z1: number }> = {
