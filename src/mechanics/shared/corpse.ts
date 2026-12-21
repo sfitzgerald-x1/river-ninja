@@ -6,6 +6,14 @@
 // own dt, once per step — so everything drawn of it (`view()`: its death time, its animation clock) and everything that
 // reads it (body discovery's "fresh body", a hunt's living count) is exactly what the update would have made.
 //
+// A corpse is HELD (exact) or FULLY UPDATED: a class returns false from canSleep for any corpse it cannot hold (no
+// distance tier for a dead body — a thinned or skipped corpse could hang in the air after its support went, or publish
+// a stale clock inside draw range).
+// STATED LIMITS: the "world unchanged" test reads PhysicsWorld.dynamicVersion and the level's solid COUNT; an in-place
+// edit of a static solid's box or of the terrain heightfield after the sim starts would not wake a held body (it would
+// keep its pose where its support was). No gameplay path does either: moving geometry goes through setDynamicSolids,
+// added geometry through addSolid.
+//
 // A class adopts it in a few lines:
 //   private readonly corpse = new CorpseHold();
 //   // in its dead update, around the body step:   const was = CorpseHold.pose(this); integrate(ctx); this.corpse.observe(ctx, was, this);

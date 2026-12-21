@@ -1285,7 +1285,9 @@ export class NinjaActor implements EnemyActor {
         if (this.corpse.claim(ctx)) this.corpseStep(ctx);
         return 'hold';
       }
-      return this.grounded && this.corpseExpired();
+      // a corpse is HELD (exact) or FULLY UPDATED, at any distance (the Lead's ruling on the reviewer's read): no distance
+      // tier for a dead body — one that cannot be held (unsettled, falling, its world changed) updates every step
+      return false;
     }
     if (ctx) this.squad.observe(ctx); // (core passes the step's context: ONE group read per step for the squad)
     if (!this.atRest()) return false;
