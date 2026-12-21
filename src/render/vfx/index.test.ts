@@ -1501,6 +1501,38 @@ describe('four-boss signals', () => {
       vfx.update(1 / 30, [king('dropLand', -6)], 0.6333); expect(rings(vfx), 'the landing frame').toHaveLength(1);
       vfx.update(1 / 30, [king('dropLand', -6)], 0.6667); expect(rings(vfx)).toHaveLength(0);
     });
+    it('a REPLACED King\'s first leap: the old tell cancelled (id 1), the new one (id 2) drawn once, lit on its own id, gone after its end; a late event for the old id changes nothing', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      vfx.update(0, [king('idle', -8)], 0);
+      bus.emit('groundTell', { ...landing, tellId: 1 } as GameEvents['groundTell']);
+      vfx.update(0.2, [king('idle', -7)], 0.2);
+      bus.emit('groundTellCancel', { ownerId: 2, tellId: 1 }); // the old King retired mid-leap
+      vfx.update(1 / 60, [king('idle', -7)], 0.2167); expect(rings(vfx)).toHaveLength(0);
+      // the replacement (same owner id) leaps: its tell continues the sequence
+      bus.emit('groundTell', { ...landing, tellId: 2, startTime: 1 } as GameEvents['groundTell']);
+      bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius: 3.0 });
+      vfx.update(0.3, [king('idle', -7)], 1.3); expect(rings(vfx)).toHaveLength(1);
+      bus.emit('groundTellLit', { ownerId: 2, tellId: 1 }); bus.emit('groundTellEnd' as never, { ownerId: 2, tellId: 1 } as never); // stale: ignored
+      vfx.update(1 / 60, [king('idle', -7)], 1.3167); expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeNaN();
+      bus.emit('groundTellLit', { ownerId: 2, tellId: 2 }); bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
+      bus.emit('groundTellEnd' as never, { ownerId: 2, tellId: 2 } as never);
+      vfx.update(1 / 60, [king('dropLand', -6)], 1.6); expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeGreaterThan(0);
+      expect(slams(vfx)).toBe(1);
+      vfx.update(1 / 60, [king('dropLand', -6)], 1.6167); expect(rings(vfx)).toHaveLength(0);
+    });
+    it('a takeoff under hit-stop (dangerStart 0.5917 s, under 0.6): its warning fills over the published span, lit on the event, drawn once, gone after its end', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      vfx.update(0, [king('idle', -8)], 0);
+      bus.emit('groundTell', { ...landing, dangerStart: 0.5917, duration: 0.7417 } as GameEvents['groundTell']);
+      bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius: 3.0 });
+      const warn = (vfx as unknown as { strokes: { life: number; type: string; id: number; power: number }[] }).strokes.find(k => k.life && k.type === 'dive' && k.id === 2)!;
+      expect(warn.power).toBeCloseTo(0.5917, 6); // its fill runs over the span it published, not an assumed 0.6
+      vfx.update(0.59, [king('idle', -7)], 0.59); expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeNaN();
+      impact(bus); // lit at 0.5917, the damage, its end
+      vfx.update(1 / 60, [king('dropLand', -6)], 0.6067); expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeGreaterThan(0);
+      expect(slams(vfx)).toBe(1);
+      vfx.update(1 / 60, [king('dropLand', -6)], 0.6233); expect(rings(vfx)).toHaveLength(0);
+    });
     it('announced landing cancelled in its warning: gone at once, never lit, no shock', () => {
       const { bus, vfx } = harness(); engage(bus);
       announce(bus, vfx); vfx.update(0.3, [king('idle', -7)], 0.3);
