@@ -112,6 +112,24 @@ describe('collidable ink architecture', () => {
     porch.dispose();
   });
 
+  it.each([-42.9,-35.56])('keeps the light alley tread flush to all four collision corners at X %s',x=>{
+    const box=box3(x,12.5,-94,x+2.46,16.6,-90.3);
+    const mesh=meshFor({id:1,tag:'alley-step',material:'stone',box});
+    const {position,color}=mesh.geometry.attributes;
+    const bounds=new T.Box3(new T.Vector3().copy(box.min),new T.Vector3().copy(box.max));
+    const top:T.Vector3[]=[];
+    for(let i=0;i<position.count;i++) {
+      const p=new T.Vector3().fromBufferAttribute(position,i);
+      expect(bounds.distanceToPoint(p)).toBeLessThan(.00001);
+      if(Math.abs(p.y-box.max.y)<.00001 && color.getX(i)>.6) top.push(p);
+    }
+    for(const u of [box.min.x,box.max.x]) for(const v of [box.min.z,box.max.z]) {
+      const corner=new T.Vector3(u,box.max.y,v);
+      expect(top.some(p=>p.distanceTo(corner)<.00001)).toBe(true);
+    }
+    mesh.geometry.dispose();
+  });
+
   it('keeps the stone pier foot clear of a lower return as well as its own wall',()=>{
     // An unconditional 18 mm skirt hits the return. A flush legacy post
     // also needs to clear the wall it shares its original bottom with.
