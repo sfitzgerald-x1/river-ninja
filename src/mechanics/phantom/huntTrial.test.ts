@@ -2,18 +2,19 @@
 // on-foot time after its cut (a: its 1.1 s recovery + 3 s; b: its 1.1 s recovery) — and in nothing else.
 import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
-import { HUNT_PUNISH, HUNT_STAND, HUNT_WAVES } from './hunt';
+import { HUNT_PUNISH, HUNT_SNARE, HUNT_STAND, HUNT_WAVES } from './hunt';
 import { applyHuntTrial } from './huntTrial';
 import { at, huntField, huntWorld, Puppet } from './huntkit';
 import { PHANTOM } from '../shared/tuning';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const BACKSTOP = 120_000;
-const W0 = { ...HUNT_WAVES }, P0 = { ...HUNT_PUNISH }, S0 = { ...HUNT_STAND };
+const W0 = { ...HUNT_WAVES }, P0 = { ...HUNT_PUNISH }, S0 = { ...HUNT_STAND }, N0 = { ...HUNT_SNARE };
 afterEach(() => {
   Object.assign(HUNT_WAVES, W0);
   Object.assign(HUNT_PUNISH, P0);
   Object.assign(HUNT_STAND, S0);
+  Object.assign(HUNT_SNARE, N0);
 });
 const tunables = () => JSON.stringify({ w: HUNT_WAVES, p: HUNT_PUNISH, s: HUNT_STAND });
 
@@ -70,6 +71,11 @@ describe('THE HUNT TRIAL: ?hunt=a against ?hunt=b', () => {
     expect(HUNT_STAND.after).toBe(0);
     expect(tunables()).toBe(ta.replace('"after":3', '"after":0'));
     expect(applyHuntTrial(new URLSearchParams(''))).toEqual({ option: 'a', startPips: null });
+    expect(HUNT_SNARE.on).toBe(false);
+    applyHuntTrial(new URLSearchParams('hunt=a&trip=1'));
+    expect(HUNT_SNARE.on).toBe(true);
+    applyHuntTrial(new URLSearchParams('hunt=a'));
+    expect(HUNT_SNARE.on).toBe(false);
     expect(tunables()).toBe(ta);
   });
   it('the play: a striker stands 4.1 s after its cut under a, 1.1 s under b; the two hunts are identical up to the first cut\'s recovery end', () => {
