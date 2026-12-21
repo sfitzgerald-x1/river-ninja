@@ -15,7 +15,7 @@ import { createBandit } from '../bandit';
 import { buildAscent, buildJourney } from '../../world/ascent';
 // trace hashes of the two UNCHANGED cases, recorded on main 8c1412f5 (before the alert fix)
 const PIN_300 = 'daa41d51';
-const PIN_201 = '23ca1fac';
+const PIN_201 = '74134c30'; // (group 201 is the guard 2002 + ONE ambusher 2003 — 2004 retired, the lead's ruling; re-pinned)
 import { stubShuriken } from '../shared/testing/stubs';
 import type { Action } from '../../core/contract';
 
@@ -1383,7 +1383,7 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
     expect(t0).toBeGreaterThan(0);
     expect(h.toString(16)).toBe(PIN_300);
   });
-  it('a controlled NO-SIGHT spring at group 201 is UNCHANGED (seed 1: the player put on the trigger for one tick, then 40 m back): both ambushers SUSPICIOUS; the trace equals main\'s', () => {
+  it('a controlled NO-SIGHT spring at group 201 is UNCHANGED (seed 1: the player put on the trigger for one tick, then 40 m back): its ambusher SUSPICIOUS; the trace pinned', () => {
     const L = cachedLevel('journey', 1);
     const w = setupReal(L.spawns.enemies.filter((e) => e.groupId === 201 && e.ambush), at(-1.5, 21.022, 30), L, 0, { autoRespawn: false });
     w.run(0.05);
@@ -1395,7 +1395,7 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
     for (let i = 0; i < 10 * 60; i++) {
       w.player.health.invuln = 5;
       w.step(scriptedInput(['sneak']));
-      h = traceHash(w, [2003, 2004], h);
+      h = traceHash(w, [2003], h);
       if (i === 40) for (const n of w.ninjas) expect(n.awareness(), `${n.id} after the rise`).toBe('suspicious');
     }
     expect(h.toString(16)).toBe(PIN_201);
