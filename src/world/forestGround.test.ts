@@ -12,6 +12,7 @@
 //  - NOTHING NEW WITHIN REACH: the flood from every path reaches no dry standable cell east of the spur's crest between the
 //    stair top and its tip, and every raised vertex stands ≥ Phase's lip at its distance + 1.5 m over every reached
 //    standable vertex within 35 m (the shared table's Phase rows);
+//  - THE STAIR TOP's RIDGE: its crest ≥ 8.2 m over every reached point within 35 m (the lead's preference);
 //  - THE TARN: ≤ 0.6 m deep everywhere, its banks walkable (≤ 50°, the walk limit) where they are not the brook's mouth; the brook ends in it; the reach below the old mouth and
 //    its fall gone; no deep-water zone;
 //  - THE OUTLINE (`forestFloorOutline`): a closed polygon from the stair's top step to the village's opening, every snow-road
@@ -263,6 +264,26 @@ describe("the forest's ground (post-stretch)", () => {
         }
       }
       // (a raised vertex that is part of a face's foot — within 1.5 m of the ground it rose from — is not a top)
+      // THE STAIR TOP's RIDGE over the ground that could reach it (the lead's preference: its crest ≥ 8.2 m over every reached
+      // standable point within 35 m): per column x, the ridge's crest against the highest reached point within 35 m of it
+      let ridgeLeast = Infinity;
+      let rlAt = '';
+      for (let x = F.ridge.x0; x <= 72; x += cs) {
+        let cy = -Infinity;
+        let cz = 0;
+        for (let z = F.ridge.z0; z <= F.ridge.z1; z += cs) {
+          const k = idx(x, z);
+          if (rock(k) && t.heights[k] > cy) [cy, cz] = [t.heights[k], z];
+        }
+        if (cy === -Infinity) continue;
+        let hy = -Infinity;
+        let hAt = '';
+        for (const j of reached) {
+          const d = Math.hypot(Xk(j) - x, Zk(j) - cz);
+          if (d <= 35 && Y[j] > hy) [hy, hAt] = [Y[j], `(${Xk(j)}, ${Y[j].toFixed(1)}, ${Zk(j)}) at ${d.toFixed(1)} m`];
+        }
+        if (cy - hy < ridgeLeast) [ridgeLeast, rlAt] = [cy - hy, `the crest (${x}, ${cy.toFixed(1)}, ${cz}) over ${hAt}`];
+      }
       // (4) the tarn
       const Tn = F.tarn;
       let deepest = 0;
@@ -306,11 +327,12 @@ describe("the forest's ground (post-stretch)", () => {
       console.log(
         `FOREST GROUND seed ${seed}: ${changed} vertices changed (${lowered} lowered outside the bowl / notch); removed ${rec.removed.solids.length} natural solids, ${rec.removed.decor} decor, ${rec.removed.zones.length} thickets; ` +
           `the spur's crest ${Math.min(...rec.crest.map((c) => c.y)).toFixed(1)} … ${Math.max(...rec.crest.map((c) => c.y)).toFixed(1)}, least over the forest side ${leastLip.toFixed(2)} m at ${llAt}; faces ≥ ${steepest.toFixed(1)}° (at ${sAt}), beside the crest and at the toes ≥ ${crestSide.toFixed(1)}° (at ${csAt}); ` +
-          `banks behind ${banks}; reached east of the crest ${reachedEast}; least slack of the raised ground ${worst.toFixed(2)} m at ${wAt}; the tarn ${deepest.toFixed(2)} m deep, banks walk out on ${banksDry}/24; ` +
+          `banks behind ${banks}; reached east of the crest ${reachedEast}; least slack of the raised ground ${worst.toFixed(2)} m at ${wAt}; the stair top's ridge ≥ ${ridgeLeast.toFixed(2)} m over the reached ground within 35 m (${rlAt}); the tarn ${deepest.toFixed(2)} m deep, banks walk out on ${banksDry}/24; ` +
           `the outline ${out.polygon.length} points, edges: rock (least lip ${rockLip.toFixed(1)}), spur (least lip ${spurLip.toFixed(1)}), ${drops} drops, entry, village; road points outside ${roadOut}; ${notchOpen ? `the notch's slit ${slitGap.toFixed(2)} m; ` : ''}faults ${bad.length}${bad.length ? ': ' + bad.join('; ') : ''}`,
       );
       if (seed === 1) console.log(`FOREST OUTLINE seed 1: ${JSON.stringify(out.edges.map((e) => ({ k: e.kind, a: [e.from.x, e.from.z], b: [e.to.x, e.to.z], lip: e.lip })))}`);
       expect(worst, `raised ground within reach at ${wAt}`).toBeGreaterThanOrEqual(0);
+      expect(ridgeLeast, `the stair top's ridge over the reached ground: ${rlAt}`).toBeGreaterThanOrEqual(8.2);
       expect(bad).toEqual([]);
     }, T);
 });

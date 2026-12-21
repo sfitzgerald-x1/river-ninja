@@ -56,6 +56,24 @@ export interface RunSave {
   savedAt: number;
   /** Monotonic revision of the stored record (stamped by RunStore: each write is the stored rev + 1). */
   rev?: number;
+  /** The level's SHAPE when the save was written (`levelShape`). The saved `pose` is world coordinates, so it is only
+   *  trusted on a level of the same shape; on any other (a reshaped or stretched level, or a save from before this
+   *  field existed) the resume falls back to the shrine's own position (`resumePoseOf`). Ids (shrines, spawns, pickups)
+   *  are stable across reshapes, so everything else in the save still applies. */
+  shape?: string;
+}
+
+/** A compact signature of the level's ground grid: any reshape that moves world coordinates (a stretch inserting rows,
+ *  a re-origined or re-celled terrain) changes it. */
+export function levelShape(level: Pick<Level, 'terrain'>): string {
+  const t = level.terrain;
+  return `${t.originX},${t.originZ},${t.cellSize},${t.cols}x${t.rows}`;
+}
+
+/** The saved pose to resume at, or null (resume at the shrine's own position) when the save was written on a level of
+ *  another shape, or before saves recorded their shape. */
+export function resumePoseOf(save: Pick<RunSave, 'pose' | 'shape'>, level: Pick<Level, 'terrain'>): SavedPose | null {
+  return save.pose && save.shape === levelShape(level) ? save.pose : null;
 }
 
 /** Which designed level a page loads. THE JOURNEY is the default (launch day, the user: "Launch the journey as far as
@@ -136,6 +154,7 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     spent,
     savedAt: fin(o.savedAt) ? o.savedAt : 0,
     rev: fin(o.rev) ? o.rev : 0,
+    ...(typeof o.shape === 'string' ? { shape: o.shape } : {}),
   };
 }
 

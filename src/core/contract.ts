@@ -393,8 +393,8 @@ export interface EnemySpawn {
 }
 
 /** A HUNT (the hunters' forest; user 2026-12-21): ground where dispersed hidden phantoms hunt the player BY EAR.
- *  GEOMETRY. Everything is tested in world XZ, metres: the player by his bounds' centre projected to XZ, a hunter by
- *  its post's feet. `bounds` edges and vertices count as inside; clearings and glades are closed disks.
+ *  GEOMETRY. Hunt area and notice-distance tests use world XZ metres, with the player's bounds centre and the hunter's
+ *  post projected to XZ. `bounds` edges and vertices count as inside; clearings and glades are closed disks.
  *  MEMBERSHIP. Hunt ids are unique in a level. A hunter is an authored phantom spawn whose `ambush.hunt` names the
  *  hunt. Spawns sharing a `groupId` are one GROUP (a pair, a nest); a lone hunter is its own group. A group is a HUNT
  *  GROUP only if EVERY authored spawn with that groupId is an ambush phantom naming the SAME hunt and posted inside
@@ -402,9 +402,10 @@ export interface EnemySpawn {
  *  as an ordinary leashed ambush with no pursuit. ONE controller per Hunt (src/mechanics/phantom) owns its hunt
  *  groups: only it springs or re-arms them; `ambush.at`, `radius`, `pursue`, `pursuePath` and squad alerts are
  *  ignored for them; a hunt neither takes nor releases the pursuit slot, and a pursuit never touches a hunter.
- *  ASLEEP a hunter is hidden at its post and HELD (`Actor.canSleep` 'hold'), blind and deaf. It can be FOUND and
- *  assassinated: FOUND is refreshed before wakes are checked, using the ordinary ambush discovery and retention
- *  distances, the vertical window included; a found hunter stays passive.
+ *  ASLEEP a hunter is hidden at its post and HELD (`Actor.canSleep` 'hold'). Its normal perception is off; the hunt
+ *  controller evaluates NOTICE. It can be FOUND and assassinated: FOUND is refreshed before wakes are checked, using
+ *  the ordinary ambush discovery and retention distances, including the vertical window. A found hunter stays
+ *  passive.
  *  STEP ORDER. The controller runs once per sim step, after the player's update and before any of its hunters acts,
  *  and it runs even when every hunter is held or absent. Each step, in order: ends; notices and hit / touch wakes; at
  *  most one call; the glade rules; slots, arrivals and shadows.
@@ -483,7 +484,7 @@ export interface Hunt {
  *  only) owns the `bar` boxes of the level's barred gates and nothing else; physics receives one composed
  *  dynamic-solid list. A lift never emits `gate` and never changes a boss's door, ward or seal.
  *  THE RULE. Solid from load, for the player and enemies alike. After the step's actor and projectile updates, a
- *  gate lifts ONCE, and stays lifted, on the first step where it has no COUNTED member: an authored `Level.enemies`
+ *  gate lifts ONCE, and stays lifted, on the first step where it has no COUNTED member: an authored `Level.spawns.enemies`
  *  spawn of one of `groups` that has hp remaining, is not gone from the sim, and has its feet inside the closed
  *  `court` box (its faces inclusive). Runtime actors (ids ≥ 10000) never count, nor does a boss's group or his
  *  escorts. So a member that is dead, fell, fled, was knocked out of the court or stands on a wall top, roof or
@@ -496,7 +497,8 @@ export interface Hunt {
  *  VALIDATION (the level's, judged with ALL gates shut, on the combined layout): from every reachable approach to a
  *  gate and from every legal start or resume point there is a traversable route to its court's counted floor, and a
  *  retreat route back, that crosses no bar; galleries or roofs that fall inside a floor band, and spawn bodies
- *  overlapping a bar, are checked too. Layouts that fail these checks are REJECTED. No `court` or `bar` box
+ *  overlapping a bar, are checked too. Layouts that fail these checks are REJECTED: the level's
+ *  validator reports them and the level's tests fail. A builder never throws, and at run time a gate never fails shut. No `court` or `bar` box
  *  intersects a boss fort's `courtyard`, `sealInside`, any seal or `wards` box, or its gate box grown by 10 m on every face; `groups` never include a boss's group or his
  *  escorts. */
 export interface BarredGate {
@@ -511,6 +513,9 @@ export interface BarredGate {
   groups: number[];
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
+  /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
+   *  'portcullis'. */
+  look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -1388,14 +1393,17 @@ export interface GameEvents {
    *  and its end does not oblige a hunter to emerge. No strike starts (its `enemyTelegraph`) before 0.8 s after this
    *  event. One event = one cover patch. */
   ambush: { groupId: number; pos: Vec3; duration: number };
-  /** A hunt began or ended (see Hunt). 'started' is emitted after the hunt's first successful wake; `awake` = its
-   *  hunters awake after that wake. 'ended' is emitted exactly once per ENCOUNTER (a re-entry starts a new one) with
-   *  `awake` 0 and its `reason`: the player died, left its bounds for 1 s, or no member with hp remaining is left. For music, the HUD and VFX. */
+  /** A hunt encounter began or ended (see Hunt). Each encounter emits 'started' after its first successful wake, with
+   *  the living awake count after that wake and no `reason`. It emits exactly one matching 'ended' with `awake` 0 and
+   *  the end's reason (the player died, left its bounds for 1 s, or no member with hp remaining is left). For music,
+   *  the HUD and VFX. */
   hunt: { huntId: number; state: 'started' | 'ended'; reason?: 'died' | 'left' | 'cleared'; awake: number };
-  /** A barred gate lifted (see BarredGate). A LIVE lift means its court has no counted member. Emitted ONCE per gate per
-   *  run, after its collision is removed; `pos` is the centre of the union of its bar boxes; VFX lifts the bar over
-   *  `liftIn` s and plays its creak; the HUD may flash. `restored: true`: one silent snapshot for each gate opened at load, whether from a saved lift or
-   *  an empty restored court (draw it already open, no sound). */
+  /** A barred gate lifted (see BarredGate). A live lift is emitted once per gate per run, when its court has no
+   *  counted member. Each resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved
+   *  lift or an empty restored court. Both are emitted after collision is removed, with `pos` at the centre of the union
+   *  of the bar boxes. On a live lift, the world renderer lifts the bar over `liftIn` s and VFX plays its ink-dust
+   *  burst along it; the HUD may show a quiet cue. On a snapshot, the bar is drawn already open with no effect.
+   *  (The game has no audio.) */
   barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
   playerRespawn: { pos: Vec3 };
   /** The player was put back on his last safe ground without dying: out of deep water ('water'), from a kill volume or the
