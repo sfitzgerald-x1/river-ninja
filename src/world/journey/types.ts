@@ -33,7 +33,8 @@ export const GAP_DEFAULT: GapSpec = { length: 13.5, face: true };
 export type SolidSpec = Omit<Solid, 'id' | 'leg'> & { key?: string };
 export interface SquadSpec {
   key: string;
-  members: Omit<EnemySpawn, 'id' | 'groupId' | 'leg'>[];
+  /** `id`: optional, an explicit spawn id (a named move that keeps its id); otherwise the next in order */
+  members: (Omit<EnemySpawn, 'id' | 'groupId' | 'leg'> & { id?: number })[];
   /** A rule this squad is EXCUSED from, by name, with the ruling's reason (never a global switch): `ford` — its trigger's
    *  edge may come within `ambushWater` of water. */
   waive?: { ford?: string };

@@ -89,7 +89,9 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
     reserveAt(i);
     const g = gid++;
     groupIds.set(sq.key, g);
-    for (const m of sq.members) level.spawns.enemies.push({ ...m, id: nid++, groupId: g, leg: s.leg });
+    // (a member may carry an EXPLICIT id — a named move that keeps its id when the squads around it change; the counter
+    // runs past it — and an OMITTED squad's slots are reserved by `reserveAt`: the two never meet in one leg)
+    for (const m of sq.members) { const id = (m as { id?: number }).id ?? nid; nid = Math.max(nid, id + 1); level.spawns.enemies.push({ ...m, id, groupId: g, leg: s.leg }); }
   });
   reserveAt(s.squads.length);
   s.applied = { solids: [ids.solid, sid], groups: Object.fromEntries(groupIds) };
