@@ -6,8 +6,9 @@
 //    such ground (out of the real player's reach: the stand fixture, `rn/movement-maze-fixtures`);
 //  - every walkable TERRAIN cell of the floor (1 m): some other walkable cell within 1.5 m lies no more than 2.0 m below it,
 //    or it stands ≥ 6.8 m sheer over every walkable cell within 3 m.
-// (The reading "the lowest walkable ground within 1.5 m" would flag the run gap's face tops — flush with the rim, 5.5 m over
-// the channel's floor — whose rim is ground a hunter arrives on beside them; so the rule is read as: SOME ground answers it.)
+// THE RULE IN THE LEAD's WORDS (ruled 2026-12-21): "some ground a hunter can arrive on within 1.5 m lies no more than 2.0 m
+// below the top" — the hunter arrives beside him and reaches up, or arrives on the top itself when it has room. So the run
+// gap's face tops, flush with its rim, are legal; a player on the channel's floor is answered in the channel.
 import { describe, expect, it } from 'vitest';
 import { MAX_WALK_SLOPE_DEG, type Level, type Solid } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';

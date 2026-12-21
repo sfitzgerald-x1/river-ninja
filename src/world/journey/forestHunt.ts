@@ -56,6 +56,8 @@ export interface ForestHuntRecord {
   removed: { enemies: number[]; solids: number[]; decor: number; bamboo: number; zones: number[]; paths: string[] };
   hunters: { id: number; group: number; kind: 'lone' | 'nest'; x: number; z: number; moved: number; hide: number }[];
   omitted: { x: number; z: number; why: string }[];
+  /** the ids of omitted posts, retired on this seed only */
+  retiredIds: number[];
   trails: string[];
 }
 
@@ -82,7 +84,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const cz = (b: { min: { z: number }; max: { z: number } }) => (b.min.z + b.max.z) / 2;
 
   // (2) RETIRE what the old loop built on the floor
-  const rec: ForestHuntRecord = { bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, zones: [], paths: [] }, hunters: [], omitted: [], trails: [] };
+  const rec: ForestHuntRecord = { bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
   const oldIds = new Set<number>(F.oldIds);
   const old = level.spawns.enemies.filter((e) => oldIds.has(e.id));
   // (the hunters take the forest phantoms' place in the enemy list: every other enemy keeps its index)
@@ -288,8 +290,8 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       }
     return best;
   };
-  const placed: { x: number; z: number; kind: 'lone' | 'nest'; group: number; moved: number }[] = [];
-  for (const p of FOREST_DESIGN.posts) {
+  const placed: { x: number; z: number; kind: 'lone' | 'nest'; group: number; moved: number; di: number }[] = [];
+  for (const [di, p] of FOREST_DESIGN.posts.entries()) {
     let at: { x: number; z: number } | null = why(p.x, p.z) ? null : { x: p.x, z: p.z };
     if (!at) {
       let best: { x: number; z: number; d: number } | null = null;
@@ -305,21 +307,26 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       rec.omitted.push({ x: p.x, z: p.z, why: why(p.x, p.z) ?? '?' });
       continue;
     }
-    placed.push({ ...at, kind: p.kind, group: p.group, moved: Math.hypot(at.x - p.x, at.z - p.z) });
+    placed.push({ ...at, kind: p.kind, group: p.group, moved: Math.hypot(at.x - p.x, at.z - p.z), di });
   }
-  // ids: the 15 forest phantoms' ids on the nearest new posts (nearest pairs first), the rest from `newIds` by z then x
-  const pairs: { o: EnemySpawn; i: number; d: number }[] = [];
-  placed.forEach((p, i) => old.forEach((o) => pairs.push({ o, i, d: Math.hypot(o.pos.x - p.x, o.pos.z - p.z) })));
-  pairs.sort((a, b) => a.d - b.d || a.o.id - b.o.id);
-  const idOf = new Map<number, number>();
+  // ids and groups follow the DESIGN's posts, not the ones placed: the 15 forest phantoms' ids on the nearest design posts
+  // (nearest pairs first), the rest from `newIds` in the design's order (z, then x); groups from `groups` in the design's
+  // order. An omitted post's id and group are retired on that seed only: every other hunter keeps the same id and group
+  // whatever a seed omits (a save's kills stay on the same hunters)
+  const D = FOREST_DESIGN.posts;
+  const pairs: { o: EnemySpawn; di: number; d: number }[] = [];
+  D.forEach((p, di) => old.forEach((o) => pairs.push({ o, di, d: Math.hypot(o.pos.x - p.x, o.pos.z - p.z) })));
+  pairs.sort((a, b) => a.d - b.d || a.o.id - b.o.id || a.di - b.di);
+  const idOfD = new Map<number, number>();
   const usedOld = new Set<number>();
-  for (const q of pairs) if (!idOf.has(q.i) && !usedOld.has(q.o.id)) (idOf.set(q.i, q.o.id), usedOld.add(q.o.id));
+  for (const q of pairs) if (!idOfD.has(q.di) && !usedOld.has(q.o.id)) (idOfD.set(q.di, q.o.id), usedOld.add(q.o.id));
   let nid = F.newIds;
-  placed.map((p, i) => ({ p, i })).filter((q) => !idOf.has(q.i)).sort((a, b) => a.p.z - b.p.z || a.p.x - b.p.x).forEach((q) => idOf.set(q.i, nid++));
-  // groups: one per design group, numbered from `groups` in the design's order
+  D.map((p, di) => ({ p, di })).filter((q) => !idOfD.has(q.di)).sort((a, b) => a.p.z - b.p.z || a.p.x - b.p.x).forEach((q) => idOfD.set(q.di, nid++));
   const gOf = new Map<number, number>();
   let g = F.groups;
-  for (const p of placed) if (!gOf.has(p.group)) gOf.set(p.group, g++);
+  for (const p of D) if (!gOf.has(p.group)) gOf.set(p.group, g++);
+  const idOf = new Map<number, number>(placed.map((p, i) => [i, idOfD.get(p.di)!]));
+  rec.retiredIds = D.map((_, di) => di).filter((di) => !placed.some((p) => p.di === di)).map((di) => idOfD.get(di)!);
   const rf = (v: number) => Math.round(v * 1000) / 1000;
   placed.forEach((p, i) => {
     const id = idOf.get(i)!;
@@ -339,7 +346,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     addZone({ leg: 4, id: zoneId(), kind: 'thicket', box: box3(rf(hx - F.hide.size / 2), rf(lo - 0.05), rf(hz - F.hide.size / 2), rf(hx + F.hide.size / 2), rf(hi + 3), rf(hz + F.hide.size / 2)), tag: 'hunter-hide' });
   });
   level.spawns.enemies.splice(insertAt, 0, ...hunterRecords);
-  for (const o of old) if (!usedOld.has(o.id)) replaced('enemy', o.id, 'removed');
+  for (const o of old) if (!placed.some((p) => idOfD.get(p.di) === o.id)) replaced('enemy', o.id, 'removed');
 
   // (5) THE HUNT
   level.hunts = [
