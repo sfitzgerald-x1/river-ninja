@@ -56,9 +56,10 @@ export const UNSTANDABLE_EXIT_MAX_DROP = 6;
 /** m: river water deeper than this below an exit counts as water for a class that avoids it. */
 export const UNSTANDABLE_EXIT_WATER_DEPTH = 1;
 
-/** Solids whose TOP is never a standing place for any body: tree trunks ('trunk') and boss wards ('ward'). */
-export function isUnstandableTop(s: { tag?: string } | null | undefined): boolean {
-  return s?.tag === 'trunk' || s?.tag === 'ward';
+/** Solids whose TOP is never a standing place for any body: tree trunks ('trunk'), boss wards ('ward') and any solid
+ *  flagged `slideTop` (the Mechanics Lead's ruling: a pagoda's eave, a thin wall's or screen's top, a pier, a dome). */
+export function isUnstandableTop(s: { tag?: string; slideTop?: boolean } | null | undefined): boolean {
+  return s?.tag === 'trunk' || s?.tag === 'ward' || s?.slideTop === true;
 }
 
 /** How a class leaves an un-standable top. */

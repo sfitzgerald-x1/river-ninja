@@ -279,7 +279,12 @@ const isWard = (s: Solid | null | undefined): boolean => s?.tag === 'ward';
 /** NOTREE + WARD: a tree trunk or a boss ward is collision only for parkour (the lead: "treat 'ward' like 'trunk'"):
  *  no climb, grab, mantle, vault, wall run, cling or wall jump; never a standing place on top. (A trunk also deflects
  *  like a stem; a ward is a wall: he stops at it and slides along it.) */
-const noParkour = (s: Solid | null | undefined): boolean => isTree(s) || isWard(s);
+/** SLIDE-TOP (`Solid.slideTop`, the Mechanics Lead's ruling: a pagoda's eave, a thin wall's or screen's top, a pier, a
+ *  bell's dome): its top is never a floor, support, step-up or return pose (shed like a trunk's), and its faces are never
+ *  grabbed, mantled, climbed, vaulted or wall-run; otherwise an ordinary solid: it stops him like a wall (no stem
+ *  deflection, which stays a trunk's). Read through a structural type so this merges cleanly before and after the field. */
+const isSlideTop = (s: Solid | null | undefined): boolean => (s as { slideTop?: boolean } | null | undefined)?.slideTop === true;
+const noParkour = (s: Solid | null | undefined): boolean => isTree(s) || isWard(s) || isSlideTop(s);
 
 export interface Ledge {
   top: number;
@@ -2569,7 +2574,7 @@ export class Motor implements MotorView {
   }
   /** May this wall still grant a wall run this airtime? */
   canRunOn(s: Solid, n: Vec3): boolean {
-    if (s.tag === 'trunk' || isWard(s)) return false; // never wall-run on a tree (bamboo clumps can be wider than wallRunMinWidth)
+    if (s.tag === 'trunk' || isWard(s) || isSlideTop(s)) return false; // never wall-run on a tree (or a slide-top) (bamboo clumps can be wider than wallRunMinWidth)
     const width = Math.abs(n.x) > Math.abs(n.z) ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
     if (width < MOVE.wallRunMinWidth) return false; // tree trunks / posts: no wall run, sprinting in just stops you
     return !this.sameWall(s, n) || (!this.usedRan && !this.usedJumped);
@@ -3849,7 +3854,7 @@ export class Motor implements MotorView {
     const edgeCap = this.kickBaseY + LOCAL.liftCap + STAND_HEIGHT + MOVE.ledgeReachUp + 0.05;
     const cands = ph
       .querySolids(probe)
-      .filter((o) => !this.thinStem(o) && !isWard(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS && (o.climbable || this.mode === 'climb' || o.box.max.y <= edgeCap));
+      .filter((o) => !this.thinStem(o) && !isWard(o) && !isSlideTop(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS && (o.climbable || this.mode === 'climb' || o.box.max.y <= edgeCap));
     cands.sort((a, c) => c.box.max.y - a.box.max.y);
     for (const o of cands) {
       const T = o.box.max.y;
@@ -3906,7 +3911,7 @@ export class Motor implements MotorView {
     const climbing = this.mode === 'climb';
     for (const o of ph.querySolids(probe)) {
       const b = o.box;
-      if (this.thinStem(o) || o.shape === 'cylinder' || isWard(o)) continue;
+      if (this.thinStem(o) || o.shape === 'cylinder' || isWard(o) || isSlideTop(o)) continue; // (SLIDE-TOP: never an eave to grab)
       if (b.min.y < this.pos.y + STAND_HEIGHT * 0.5 || b.min.y > top + 0.6) continue; // a slab above the chest, near the head
       const T = b.max.y;
       if (T < top - MOVE.ledgeReachDown || T > top + MOVE.overhangReach + EPS) continue;
