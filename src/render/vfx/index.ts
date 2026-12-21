@@ -1467,9 +1467,18 @@ export class InkVfx implements VfxSystem {
         const g = this.sample?.(s.pos.x + dx, s.pos.z + dz, s.pos.y);
         const n = g?.normal ?? up;
         const sx = -n.x / Math.max(0.1, n.y), sz = -n.z / Math.max(0.1, n.y);
+        // Its plane is tangent to the ground at its middle; where it spans a crease (a ramp's foot), its far end would cut
+        // into the ground (Sol: 19 mm at a join by a ramp's crease). Lift it by the largest shortfall at its two ends, its
+        // outer and inner edges, so it is never below the ground along its length.
+        let rise = 0;
+        if (g) for (const e of [start + step * i, start + step * (i + 1)]) for (const rr of [radius, radius * (1 - Math.min(1, width))]) {
+          const ex = rr * Math.cos(e), ez = -rr * Math.sin(e);
+          const ge = this.sample!(s.pos.x + ex, s.pos.z + ez, s.pos.y);
+          rise = Math.max(rise, ge.y - (g.y + sx * (ex - dx) + sz * (ez - dz)));
+        }
         this.m.makeBasis(this.v.set(1, sx, 0), this.tangent.set(0, -sz, -1), up)
           .scale(this.scale.set(radius, radius, lift));
-        this.m.setPosition(s.pos.x, (g?.y ?? s.pos.y) - sx * dx - sz * dz + 0.057 + y, s.pos.z);
+        this.m.setPosition(s.pos.x, (g?.y ?? s.pos.y) - sx * dx - sz * dz + 0.057 + y + rise, s.pos.z);
         this.ribbons!.add(this.m, color, alpha, start + i * step, step, (wet ? -1 : 1) * (width + EVEN_RIBBON)); // (no taper at its joins)
       }
       return;

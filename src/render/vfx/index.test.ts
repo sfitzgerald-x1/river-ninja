@@ -1631,7 +1631,7 @@ describe('four-boss signals', () => {
         vfx.setGroundSampler((x, z) => { const [gx, gz] = grad(x, z); const n = new T.Vector3(-gx, 1, -gz).normalize(); return { y: h(x, z), normal: { x: n.x, y: n.y, z: n.z } }; });
         vfx.update(0, [king('idle', -6)], 0);
         bus.emit('groundTell', { ownerId: 2, kind: 'landing', a: at, radius: R, duration: 0.75, dangerStart: 0.6, startTime: 0, tellId: 1, litEvent: true } as GameEvents['groundTell']);
-        vfx.update(0.4, [king('idle', -6)], 0.4); const warning = edge(ribbons);
+        vfx.update(0.4025, [king('idle', -6)], 0.4025); const warning = edge(ribbons); // (Sol's warning frame)
         bus.emit('groundTellLit', { ownerId: 2, tellId: 1 });
         vfx.update(1 / 60, [king('idle', -6)], 0.6167); const lit = edge(ribbons);
         return { warning, lit };
@@ -1662,6 +1662,9 @@ describe('four-boss signals', () => {
           allAtReach(name, pts, c);
           expect(reachAt(pts, c, Math.PI / 2, h), `${name}: its reach uphill (Sol: 3.412 / 3.215 m)`).toBeGreaterThanOrEqual(R - 1e-3);
           for (const { p } of pts.filter(q => q.p.z >= 2)) expect(p.y - h(p.x, p.z), `${name}: above the ramp at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBeGreaterThan(0.01);
+          // EVERY point of its outer rings' edges, z unrestricted — its sections spanning the ramp's crease (z 1) too (Sol:
+          // 19.4 mm under just past the 12.006° join, z ≈ 0.73): never more than 2 mm below the ground.
+          for (const { p } of pts) expect(p.y - h(p.x, p.z), `${name}: clear of the ground at (${p.x.toFixed(3)}, ${p.z.toFixed(3)})`).toBeGreaterThanOrEqual(-0.002);
         }
       });
       it('a DOWNHILL slope (Sol\'s min(0, −0.38 (x + z) / √2), the King landing on it): the drawn edge reaches the full 3.495 m at Sol\'s bearing (45°, a join), above the ground, warning and lit', () => {
