@@ -18,8 +18,8 @@ export const CHANNELS = [
   'scene', // CPU of renderer.render(scene) — culling, sorting, uniform upload, draw submission, shadow map
   'shadow', // CPU of the shadow map pass (inside 'scene')
   'post', // CPU of the post passes (post.render minus the scene render)
-  'gpuScene', // GPU time of the scene render (incl. shadow map)
-  'gpuPost', // GPU time of every post pass
+  'gpuScene', // GPU time of the whole frame's post render (scene + shadow map + every post pass); with &gpuspan=0 the scene render only
+  'gpuPost', // with &gpuspan=0 only: GPU time of the other render calls (summed per call — over-counts on ANGLE / Metal)
   'calls', // draw calls this frame (all passes)
   'tris', // triangles this frame (all passes)
   'programs', // shader programs alive

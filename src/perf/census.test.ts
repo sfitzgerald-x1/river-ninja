@@ -66,4 +66,21 @@ describe('census counts what the main pass submits', () => {
     expect(c.draws).toBe(3);
     expect(c.tris).toBe(8 + 4 + 48 * 3);
   });
+
+  it('a plain InstancedBufferGeometry (camera-facing cards) multiplies by its instance count, bounded by its attributes', () => {
+    const scene = new THREE.Scene();
+    const cards = (instanceCount: number, roots: number) => {
+      const g = new THREE.InstancedBufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
+      g.setIndex([0, 1, 2, 0, 2, 3]); // 2 triangles per card
+      g.setAttribute('root', new THREE.InstancedBufferAttribute(new Float32Array(roots * 4), 4));
+      g.instanceCount = instanceCount;
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial());
+      m.frustumCulled = false;
+      return m;
+    };
+    scene.add(cards(500, 500), cards(Infinity, 300), cards(800, 200), cards(0, 50));
+    // 500 + 300 (instanceCount Infinity: the attribute's 300) + 200 (bounded by the attribute) cards; the empty one draws nothing
+    expect(census(scene, view())).toMatchObject({ draws: 3, tris: (500 + 300 + 200) * 2 });
+  });
 });

@@ -253,11 +253,22 @@ export function instrument(probe: Probe): Captured {
   // post.render = the scene render + the post passes; the scene part is subtracted below
   let sceneInPost = 0;
   const origPost = InkPost.prototype.render;
+  // GPU time: by default ONE timer query spans the whole post render (the scene + every post pass) and lands in gpuScene;
+  // the per-render-call queries inside it are skipped (one query at a time). On ANGLE / Metal, summing one query per
+  // renderer.render() call over-counts (≈ 1.4 ms on the journey, more with each extra pass), so a build with one more
+  // post pass read ≈ 1 ms slower than it was (the cane trial, 2026-12-21). `&gpuspan=0`: the old per-call split
+  // (gpuScene = the scene render, gpuPost = the other render calls), for comparison only.
+  const gpuSpan = typeof location === 'undefined' || new URLSearchParams(location.search).get('gpuspan') !== '0';
   InkPost.prototype.render = function (this: InkPost, ...a: Parameters<InkPost['render']>) {
     sceneInPost = 0;
     cap.post = this;
+    const gpu = gpuSpan && probe.gpuBegin('gpuScene');
     const t0 = now();
-    origPost.apply(this, a);
+    try {
+      origPost.apply(this, a);
+    } finally {
+      if (gpu) probe.gpuEnd();
+    }
     probe.add('post', now() - t0 - sceneInPost);
   };
 
