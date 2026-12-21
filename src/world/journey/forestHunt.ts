@@ -53,7 +53,9 @@ export const FOREST_HUNT_ON = { on: true };
 export const FOREST_HUNT_OF = new WeakMap<Level, ForestHuntRecord>();
 export interface ForestHuntRecord {
   bounds: { x: number; z: number }[];
-  removed: { enemies: number[]; solids: number[]; decor: number; bamboo: number; zones: number[]; paths: string[] };
+  /** `buried`: bamboo OUTSIDE the bounds (within 45 m) whose base the post-stretch ground edit buried (the west foot's
+   *  face, the ridge): counted in `decor` / `bamboo` too */
+  removed: { enemies: number[]; solids: number[]; decor: number; bamboo: number; buried: number; zones: number[]; paths: string[] };
   hunters: { id: number; group: number; kind: 'lone' | 'nest'; x: number; z: number; moved: number; hide: number }[];
   omitted: { x: number; z: number; why: string }[];
   /** the ids of omitted posts, retired on this seed only */
@@ -85,7 +87,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const cz = (b: { min: { z: number }; max: { z: number } }) => (b.min.z + b.max.z) / 2;
 
   // (2) RETIRE what the old loop built on the floor
-  const rec: ForestHuntRecord = { bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
+  const rec: ForestHuntRecord = { bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, buried: 0, zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
   const oldIds = new Set<number>(F.oldIds);
   const old = level.spawns.enemies.filter((e) => oldIds.has(e.id));
   // (the hunters take the forest phantoms' place in the enemy list: every other enemy keeps its index)
@@ -136,10 +138,26 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     replaced('solid', s.id, 'removed');
   }
   level.solids = level.solids.filter((s) => !retireSolid(s));
-  const retireDecor = (d: Decor) => inside(d.pos.x, d.pos.z) && (d.kind === 'bamboo' || d.kind === 'torii' || (d.kind === 'stoneLantern' && d.tag === 'snow-road'));
+  // (and bamboo just OUTSIDE the bounds that the post-stretch ground edit buried — the west foot's face rises over the old
+  // loop's shelf groves: a stem whose base lies more than 2 cm under the final ground within 45 m of the bounds)
+  const nearBounds = (x: number, z: number) => {
+    let d = Infinity;
+    for (let i = 0; i < bounds.length; i++) {
+      const a = bounds[i];
+      const b = bounds[(i + 1) % bounds.length];
+      const L2 = (b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / L2));
+      d = Math.min(d, Math.hypot(x - (a.x + (b.x - a.x) * t), z - (a.z + (b.z - a.z) * t)));
+    }
+    return d <= 45;
+  };
+  const buried = (d: Decor) => d.kind === 'bamboo' && !inside(d.pos.x, d.pos.z) && d.pos.y < th(d.pos.x, d.pos.z) - 0.02 && nearBounds(d.pos.x, d.pos.z);
+  const retireDecor = (d: Decor) =>
+    (inside(d.pos.x, d.pos.z) && (d.kind === 'bamboo' || d.kind === 'torii' || (d.kind === 'stoneLantern' && d.tag === 'snow-road'))) || buried(d);
   for (const d of level.decor.filter(retireDecor)) {
     rec.removed.decor++;
     if (d.kind === 'bamboo') rec.removed.bamboo++;
+    if (buried(d)) rec.removed.buried++;
     replaced('decor', d.id, 'removed');
   }
   level.decor = level.decor.filter((d) => !retireDecor(d));

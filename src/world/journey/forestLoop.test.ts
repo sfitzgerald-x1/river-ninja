@@ -17,8 +17,12 @@ import { FOREST_LOOP_ON } from '../relief';
 import { FOREST_PURSUIT_PATH, LEG4 } from './leg4';
 import { longForm } from './mode';
 import { FOREST_HUNT_ON } from './forestHunt';
-// (the old forest loop's own checks: run with the hunters' forest OFF — the loop as built, before the forest replaces it)
+import { FOREST_GROUND_ON } from '../forestGround';
+// (the old forest loop's own checks: run with the hunters' forest OFF — the loop as built, before the forest replaces it —
+// and with the terrain coder's forest ground OFF too: that ground is the forest's, never the loop's (its west foot rises over
+// the loop's shelf groves; with the forest on, the forest retires them))
 FOREST_HUNT_ON.on = false;
+FOREST_GROUND_ON.on = false;
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 /** THE NO-DROP RULE's NAMED EXCEPTIONS, by group. Each pins its ONE approved trigger (position, radius, and per seed its worst
