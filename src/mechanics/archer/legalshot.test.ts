@@ -266,6 +266,10 @@ describe("(5b) Sol's second freeze: the line-keeping search finds only a point b
 // second) — or while the budget is full (both turns at him held by other archers: the approved budget, not its refusal). A retreat or cornered archer standing still counts whatever the reason: that is the freeze. MAIN's numbers are a RECORDED TABLE (legalshot.fuzz.main.json: this same generator run on
 // main 02b1f6aa's archer, FUZZ_RECORD=1 prints it): per fixture the branch's longest idle stretch ≤ max(main's, 2 s) and
 // its total idle ≤ main's + 2 s. The worst fixture's seed is in the failure message.
+// THE GENERATOR's WEIGHTING IS LOAD-BEARING: a first, unweighted generator (300 fixtures, the player anywhere 3–25 m,
+// zones anywhere along his path, walls anywhere within 6 m) MISSED BOTH FREEZES (07ac8174, 645166b5). It catches them
+// only with half the fixtures putting him INSIDE THE RETREAT DISTANCE (3–9 m), half the zones covering WHERE HE ENDS UP,
+// and half the walls CROWDING THE ARCHER (0.6–3.5 m). Keep those weights when changing it.
 const FUZZ_ENV: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 type FuzzRow = { seed: number; longest: number; total: number };
 function fuzzFixture(seed: number): FuzzRow {

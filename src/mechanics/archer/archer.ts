@@ -1828,6 +1828,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         }
         // (A body hanging directly under an archer shows only its head: no line of fire by design; nothing in this file
         // reaches it.)
+        // MAIN's HOLDS, kept (the lead's differential fuzz, legalshot (6): main idles > 2 s in 7 of 400 fixtures and the
+        // rule matches it there; none is a legal shot refused): (a) TRULY CORNERED (no retreat of ≥ cornerMin in any away
+        // bearing) with him inside a no-draw zone within its retreat distance — no legal shot and nowhere to go (seed 35:
+        // 19.6 s; on today's layout and the journey no authored archer has a no-draw zone within 6 m at its level, so a
+        // player cannot make one); (b) HOLDING, not seeing him, NO LINE OF FIRE, its band search finding no better point
+        // than where it stands, while he walks past behind cover (seeds 81, 145, 157, 250, 252, 273: 2.2–2.8 s each).
         // CORNERED, THE TARGET BEYOND ITS JAB (the lead's ruling): an archer that cannot retreat and has a legal shot DRAWS
         // — every draw rule unchanged (sight and the down-cone, line of fire, squad-mates in the lane, the fort's hold, the
         // zones, the squad's books, the budget): the same path an archer that is not cornered takes. No shot: it stands.
