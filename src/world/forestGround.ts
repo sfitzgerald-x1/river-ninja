@@ -35,7 +35,12 @@ export const FOREST_GROUND = {
    *  round the tip): its bed brought down to `deep` m under the surface — past the swim depth (0.8) — over its whole width,
    *  from the fall's lip (z 538: the strip up to it was a wade, the lead 3575d74d) to the spur's tip; each face's plane carried `under` m into the water (3.5: at 1.5 the step from the deep bed to the first dry vertex read 54–67°, and the water run stepped a body up onto it at the east wall's toe — the movement coder on b47efeb1), so the first dry
    *  vertex beside the water is already high on the face */
-  channel: { z0: 538, deep: 1.6, under: 3.5, lip: 2.5 },
+  channel: { z0: 538, deep: 1.6, under: 3.5, lip: 1.0 },
+  /** THE PLUNGE POOL below the fall (the lead's 038b3eca: nobody from the lower reach to the channel): the lower reach's bed
+   *  from z0 to the fall's foot brought down to `deep` m under its surface — no footing at the fall's foot, so no standing
+   *  jump from the pool; the fall's face stands 9.2 m over it (the lip's bed 59.2 where the upper reach's water begins over
+   *  the 50.0 surface) and no water joins the two reaches across it */
+  pool: { z0: 530, deep: 1.6 },
   spur: { z0: 534, z1: 678, width: 13 },
   /** from the row after the fall's lip (538) — its south end a face rising from row 536, which stays as it is — to the tip */
   wall: { z0: 538, z1: 678, x1: 128 },
@@ -181,6 +186,27 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
       raise(r * C + c, Math.min(F.surface + F.k * (x - eE + F.channel.under), cap));
     }
   }
+  // (2b) THE FALL's EAST FLANK (the lead's 038b3eca): south of the wall, beside the plunge pool, the old east floor stood at
+  // 62 — a ledge level with the upper reach 4 m from its brink; the wall's plane carried down to the lower reach's water,
+  // from the pool's row after its bank (z 532) to the wall's first row
+  {
+    // (the reach the fall pours into: its surface at the fall's foot, its first point in the plunge — as World Art's `receives`)
+    const fall = level.falls?.find((f) => Math.abs(f.lip.z - F.channel.z0) < 2 && f.lip.x > 66 && f.lip.x < 92);
+    const low = fall && level.rivers.find((rv) => Math.abs(fall.foot.y - rv.surfaceY[0]) <= 0.5 && Math.hypot(fall.foot.x - rv.points[0].x, fall.foot.z - rv.points[0].y) <= rv.widths[0] / 2 + 2.5);
+    if (low) {
+      const eE = low.points[0].x + low.widths[0] / 2;
+      for (let r = row(F.pool.z0 + 2); r < row(F.wall.z0); r++) {
+        const z = Z(r);
+        let cap = -Infinity;
+        for (let x = 120; x <= 136; x += cs) cap = Math.max(cap, at(x, z));
+        for (let c = col(eE); X(c) <= F.wall.x1; c++) {
+          const x = X(c);
+          if (x < eE) continue;
+          raise(r * C + c, Math.min(low.surfaceY[0] + F.k * (x - eE + F.channel.under), cap));
+        }
+      }
+    }
+  }
   // THE CHANNEL: every vertex the water covers between the faces, from the fall's lip to the spur's tip, at least `deep` m
   // under its surface — no footing in the water, no wading round the tip (the faces meet the water sheer); the water as the
   // physics sees it (the reach's round end at the fall's lip included)
@@ -202,7 +228,8 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     // (the fall's lip row itself: between the faces it drops to the fall below it — the reach's round end leaves a strip of
     // shallow water and dry bed at the brink, footing at the top of an 11.5 m fall; with the lip row down at the fall's own
     // ground the water there is deep and the dry edge is the fall's face)
-    // (to 2.5 m under the lip's surface — no lower: the drawn reach's lip vertex may stand at most 2.6 m over its bed where
+    // (to `lip` m under the lip's surface — 1.0: deep enough to swim, not stand (0.8), and as high as that allows, so the lip
+    // the lower reach must reach stands highest over it (the lead's 038b3eca); and no lower than 2.6 m: the drawn reach's lip vertex may stand at most 2.6 m over its bed where
     // the fall is a cliff cell's, World Art's `waterContact`; the dry edge the reach's round end leaves at the brink then
     // reads too steep to stand on, the fall's face a metre south of it)
     const rL = row(F.channel.z0);
@@ -221,6 +248,16 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
         const below = Math.max(Math.min(H[i - C], H[i - 2 * C]), lipBed);
         if (H[i] < F.surface + 0.5 && below < H[i]) set(i, below);
       }
+    // (5) THE PLUNGE POOL: the lower reach's water from the pool's south row to the fall's foot, deep
+    const fall = level.falls?.find((f) => Math.abs(f.lip.z - F.channel.z0) < 2 && f.lip.x > 66 && f.lip.x < 92);
+    if (fall)
+      for (let r = row(F.pool.z0); r < rL; r++)
+        for (let c = col(66); c <= col(92); c++) {
+          const w = water.waterAt(X(c), Z(r));
+          if (!w || w.depth <= 0.01 || Math.abs(w.surfaceY - fall.foot.y) > 0.6) continue;
+          const i = r * C + c;
+          if (H[i] > w.surfaceY - F.pool.deep) set(i, w.surfaceY - F.pool.deep);
+        }
   }
   // (4) THE TARN: a bowl 0.55 m under its surface to r 4.5, its banks up to the surface at r 6, blended to the ground by r 8;
   // the brook's dry bed east of it filled to the floor beside it

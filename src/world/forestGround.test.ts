@@ -115,6 +115,9 @@ describe("the forest's ground (post-stretch)", () => {
       const inNotch = (z: number) => z >= F.notch.z0 - 1e-6 && z <= F.notch.z1 + 1e-6;
       // (the channel's bed, deepened under the water between the faces)
       const inChannel = (x: number, z: number) => z >= F.channel.z0 - 1e-6 && z <= F.spur.z1 + 1e-6 && x >= 66 && x <= 90 && on.terrain.heights[Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs)] <= F.surface - F.channel.deep + 1e-6;
+      // (and the plunge pool's bed, under the lower reach below the fall)
+      const fallFoot = on.falls?.find((f) => Math.abs(f.lip.z - F.channel.z0) < 2 && f.lip.x > 66 && f.lip.x < 92)?.foot.y ?? -Infinity;
+      const inPool = (x: number, z: number) => z >= F.pool.z0 - 1e-6 && z < F.channel.z0 - 1e-6 && x >= 66 && x <= 92 && on.terrain.heights[Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs)] <= fallFoot - F.pool.deep + 1e-6;
       // (1) the footprint
       let changed = 0;
       let lowered = 0;
@@ -125,8 +128,8 @@ describe("the forest's ground (post-stretch)", () => {
         const x = Xk(k);
         const z = Zk(k);
         // (the footprint: the spur, the wall, the ridge, the tarn — and the west foot, from the floor's west edge out 40 m)
-        if (x < -130 || x > 128 || z < 532 || z > 688 || (x < 36 && z < 560)) note(`changed outside the footprint at (${x}, ${z})`);
-        if (d < 0 && !inBowl(x, z) && !inNotch(z) && !inChannel(x, z)) {
+        if (x < -130 || x > 128 || z < (x >= 66 && x <= 92 ? F.pool.z0 : 532) || z > 688 || (x < 36 && z < 560)) note(`changed outside the footprint at (${x}, ${z})`);
+        if (d < 0 && !inBowl(x, z) && !inNotch(z) && !inChannel(x, z) && !inPool(x, z)) {
           lowered++;
           note(`lowered at (${x}, ${z}) by ${(-d).toFixed(2)}`);
         }
@@ -454,6 +457,98 @@ export function beyondBounds(level: Level): { west: string[]; east: string[]; ri
     bounds,
   };
 }
+
+/** THE FALL at the channel's south end (the lead's 038b3eca: the river was a way round the forest — the upper reach's water
+ *  hung over the fall's face and he swam up it): (a) no water of the upper reach over a bed lower than 2.6 m under it within
+ *  8 m of the lip (no column to swim up; the lip row's own 2.5 m); (b) the plunge pool: no footing (water under 0.8 m) in the
+ *  lower reach within 6 m of the fall's foot, away from its shore (every point 1.5 m round it in the reach's water); (c) every
+ *  point south of the lip where a body stands, swims or water-runs, within 35 m of where the upper reach's water begins,
+ *  stands under that water's lowest bed by the shared table's lip reach with Phase at that distance + 1.5 m (8.2 m close to
+ *  it) — or higher than it plus 2 m (the ridge's and the east wall's tops: their own tests) */
+export function fallCheck(level: Level): { issues: string[]; lipBed: number; highest: string; pool: number; above: string[] } {
+  const hf = new Heightfield(level.terrain);
+  const W = new PhysicsWorld(level);
+  const F = FOREST_GROUND;
+  const fall = level.falls?.find((f) => Math.abs(f.lip.z - F.channel.z0) < 2 && f.lip.x > 66 && f.lip.x < 92);
+  if (!fall) return { issues: ["no fall at the channel's south end"], lipBed: NaN, highest: '', pool: NaN, above: [] };
+  const issues: string[] = [];
+  const upper = (w: { surfaceY: number } | null) => !!w && Math.abs(w.surfaceY - fall.lip.y) <= 0.6;
+  const lower = (w: { surfaceY: number } | null) => !!w && Math.abs(w.surfaceY - fall.foot.y) <= 0.6;
+  // (a) the upper reach's water near the lip: its lowest bed, and no deep column
+  let lipBed = Infinity;
+  const up: { x: number; z: number }[] = [];
+  for (let z = fall.lip.z - 6; z <= fall.lip.z + 8; z += 0.25)
+    for (let x = 66; x <= 94; x += 0.25) {
+      const w = W.waterAt(x, z);
+      if (!upper(w)) continue;
+      const bed = hf.height(x, z);
+      up.push({ x, z });
+      lipBed = Math.min(lipBed, bed);
+      if (w!.surfaceY - bed > 2.6 && z <= fall.lip.z + 2) issues.push(`the upper reach's water ${(w!.surfaceY - bed).toFixed(1)} m deep over the fall at (${x}, ${z})`);
+    }
+  // (b) the plunge pool
+  let pool = Infinity;
+  for (let z = fall.foot.z - 8; z <= fall.lip.z; z += 0.25)
+    for (let x = 66; x <= 94; x += 0.25) {
+      const w = W.waterAt(x, z);
+      if (!lower(w) || Math.hypot(x - fall.foot.x, z - fall.foot.z) > 6) continue;
+      if (![[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].every(([dx, dz]) => lower(W.waterAt(x + dx, z + dz)))) continue;
+      pool = Math.min(pool, w!.depth);
+      if (w!.depth < 0.8 && !issues.some((s) => s.startsWith('footing in the plunge pool'))) issues.push(`footing in the plunge pool at (${x}, ${hf.height(x, z).toFixed(2)}, ${z}): ${w!.depth.toFixed(2)} m of water`);
+    }
+  // (c) the lip rule
+  let highest = '';
+  let hy = -Infinity;
+  // (points ABOVE the lip with an open line within 35 m: not the lip rule's — a drop, not a climb — listed for the movement
+  // coder's real player)
+  const above: string[] = [];
+  let nAbove = 0;
+  for (let z = fall.lip.z - 40; z <= fall.lip.z; z += 0.5)
+    for (let x = 50; x <= 110; x += 0.5) {
+      const w = W.waterAt(x, z);
+      let y: number;
+      if (w && !upper(w)) y = w.surfaceY;
+      else if (!w && realStandable(hf, x, z)) y = hf.height(x, z);
+      else continue;
+      // (the nearest upper water he could land in on an open line: a line crossing rock higher than a jump from it rises —
+      // the table's reach at that distance + 1.5 m over its start, and 1.5 m over the lip — is no line: the spur's south
+      // end, the east wall's flank)
+      let d = Infinity;
+      for (const u of up) {
+        const du = Math.hypot(u.x - x, u.z - z);
+        if (du >= d || du > 35) continue;
+        let open = true;
+        for (let s = 0.5; s < du - 2; s += 0.5) {
+          const g = hf.height(x + ((u.x - x) * s) / du, z + ((u.z - z) * s) / du);
+          if (g > Math.max(y + lipReachPhaseMirror(du) + 1.5, lipBed + 1.5)) {
+            open = false;
+            break;
+          }
+        }
+        if (open) d = du;
+      }
+      if (d > 35) continue;
+      if (y >= lipBed) {
+        if (above.length < 4) above.push(`(${x}, ${y.toFixed(2)}, ${z}) at ${d.toFixed(1)} m`);
+        nAbove++;
+        continue;
+      }
+      const need = lipReachPhaseMirror(d) + 1.5;
+      if (y + need > hy) [hy, highest] = [y + need, `(${x}, ${y.toFixed(2)}, ${z}) at ${d.toFixed(1)} m: the lip's bed ${(lipBed - y).toFixed(2)} m over it, ${need.toFixed(2)} needed`];
+      if (y > lipBed - need && issues.filter((s) => s.startsWith('within reach')).length < 6) issues.push(`within reach of the lip (bed ${lipBed.toFixed(2)}): (${x}, ${y.toFixed(2)}, ${z}) at ${d.toFixed(1)} m`);
+    }
+  if (nAbove > above.length) above.push(`… ${nAbove} in all`);
+  return { issues, lipBed, highest, pool, above };
+}
+
+describe('the fall: no way up from the lower reach', () => {
+  for (const seed of SEEDS)
+    it(`seed ${seed}`, () => {
+      const r = fallCheck(buildJourney(seed));
+      console.log(`THE FALL seed ${seed}: the upper reach's water begins over a bed at ${r.lipBed.toFixed(2)}; the plunge pool ≥ ${r.pool.toFixed(2)} m deep; the least slack below: ${r.highest}; standable above the lip on an open line within 35 m: ${r.above.length ? r.above.join('; ') : 'none'}`);
+      expect(r.issues).toEqual([]);
+    }, T);
+});
 
 describe('the three edges: no footing beyond the hunt', () => {
   for (const seed of SEEDS)
