@@ -1056,6 +1056,10 @@ export class InkVfx implements VfxSystem {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
       }),
+      // ...and is painted until its owner's end (the step it can no longer hurt), never expired by a clock.
+      (bus as unknown as EventBus<GameEvents & { groundTellEnd: { ownerId: number; tellId: number } }>).on('groundTellEnd', e => {
+        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
+      }),
       // An announced tell (`litEvent`) lights on its owner's event, the tick its danger starts, never on a clock.
       bus.on('groundTellLit', e => {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
