@@ -229,6 +229,42 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         varying vec4 surfaceMix;
         varying vec4 grove;
         uniform sampler2D contactMap;
+        #ifdef VALLEY_RIM
+          // Broad tilted beds and narrow downward fractures intersect. Use
+          // the same pigment pores as the nearby rocks; turn the strokes
+          // along the ridge rather than projecting them down from above.
+          vec3 strata(vec3 base,vec3 pos,vec3 normal,float grain,float pool) {
+            float reach=length(cameraPosition-pos);
+            float rise=pos.y-clamp(14.+pos.z*.087,4.,75.);
+            float side=smoothstep(55.,131.,abs(pos.x));
+            float edge=smoothstep(10.,36.,rise)*smoothstep(20.,77.,reach);
+            edge*=mix(.59,.94,side)*(1.-smoothstep(752.,864.,pos.z));
+            if(edge<=0.) return base;
+            float along=pos.z+.52*pos.x;
+            float bed=pos.y+.38*along-3.*sin(.096*along);
+            vec3 drag=texture2D(field,vec2(along-.22*pos.y+.28*grain,bed*.2)*.047).rgb;
+            float crease=fract(.106*bed+.36*pool+.22*grain+.61*drag.r);
+            float lightness=.53*dot(normal,sun)+.43*normal.y+.29*pool+.28*drag.g+.18*grain;
+            vec3 value=mix(vec3(.025,.062,.098),vec3(.094,.168,.224),smoothstep(-.28,-.19,lightness));
+            value=mix(value,vec3(.22,.32,.39),smoothstep(.22,.31,lightness));
+            value=mix(value,vec3(.245,.349,.421),smoothstep(.52,.61,lightness));
+            value*=.78+.33*drag.g+.3*grain-.38*drag.b-.32*smoothstep(.84,.99,crease)*drag.g;
+            value+=vec3(.12)*smoothstep(.86,.99,crease)*smoothstep(.53,.78,drag.r);
+            float cut=along*.27+.066*pos.y+1.08*drag.r+.83*sin(.31*along+.03*pos.y)
+                     +.36*cos(.63*along)+.13*sin(pos.y*.25)+.1*grain;
+            float tooth=abs(fract(cut*.56)-.6);
+            float flake=fract(bed*.19+.14*floor(cut)+.2*grain+.22*drag.r);
+            float mark=smoothstep(.43,.71,drag.g+.6*grain+.28*tooth);
+            value*=mix(.64,1.07,smoothstep(.03,.22,tooth+.22*grain+.12*drag.g));
+            value*=.87+.18*mark-.46*smoothstep(.81,.97,flake)*mark;
+            value+=vec3(.052,.071,.086)*mark*step(.70,drag.r);
+            // Keep dark tips, dissolve the feet of the same crags into paper.
+            float vapor=1.-smoothstep(17.,62.,rise+15.*pool+6.*grain+7.*sin(along*.123));
+            float air=1.-.989*exp(-.0000053*reach*reach);
+            value=mix(value,vec3(.89,.915,.91),air+(.41*vapor+.07*side)*(1.-air));
+            return mix(base,value,edge);
+          }
+        #endif
         ${iceWash}
         #ifdef GORGE
           uniform bool inkPass;
@@ -1130,6 +1166,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           }
         #endif
         #include <fog_fragment>
+        #ifdef VALLEY_RIM
+          gl_FragColor.rgb=strata(gl_FragColor.rgb,p,normalize(n),grain,pool);
+        #endif
         #include <colorspace_fragment>
       }`,
   });

@@ -6,6 +6,7 @@ import { trunkBaseRadius } from '../../world/trunks';
 import { pack, type Sight } from '../ink/sight';
 import { plantRice, RiceCover } from './paddies';
 import { forestReach, Range, surveyView, ViewPlanes } from './range';
+import { crestPines, crestStand } from './crest';
 import { CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
 import { Forest, type Sapling, type readForest } from './nature';
@@ -260,6 +261,8 @@ export class Grove {
   private projection = new T.Matrix4();
   private previous = new T.Matrix4();
   private frustum = new ViewPlanes();
+  private readonly rim: ReturnType<typeof crestPines>;
+  private crest?: ReturnType<typeof crestStand>;
   private stands = new Map<string, Stand>();
   private horizon = new Map<Plant, T.InstancedMesh>();
   private readonly horizonMeshes: T.InstancedMesh[] = [];
@@ -268,6 +271,7 @@ export class Grove {
   readonly meshes: T.InstancedMesh[] = [];
 
   constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover, private readonly occlusion?:Sight) {
+    this.rim=crestPines(level);
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const spawn=level.spawns.player;
     const sight=fire && new T.Vector2(fire.x-spawn.x,fire.z-spawn.z);
@@ -497,6 +501,7 @@ export class Grove {
 
   install(kit: Awaited<ReturnType<typeof readForest>>) {
     this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion);
+    this.crest=crestStand(this.rim,kit);
     for (const { stem } of this.trees) stem.active = true;
     for (const [key, stand] of this.stands) {
       if (stand.kind === 'pine' || maple(stand.kind) || stand.kind === 'blossom') {
@@ -508,6 +513,8 @@ export class Grove {
     this.eye.set(Infinity, Infinity, Infinity);
     return this.forest.meshes;
   }
+
+  get crestMesh() { return this.crest?.mesh; }
 
   reflect(visitor:Parameters<Forest['reflect']>[0]) { this.forest?.reflect(visitor); }
 
@@ -547,6 +554,7 @@ export class Grove {
       stem.visible=!camera||this.frustum.intersectsSphere(stem.bounds);
     }
     this.forest?.update(this.eye, horizonDistance, survey);
+    this.crest?.update(eye,camera?this.frustum:undefined,survey);
     for (let i=0; i<this.horizonMeshes.length; i++) this.horizonMeshes[i].count = 0;
     const cardStartSq = (FADE_START*horizonDistance) ** 2;
     this.crowns.pick(this.eye,survey);
