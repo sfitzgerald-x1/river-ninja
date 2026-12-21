@@ -8884,7 +8884,10 @@ export const FAR = { cell: 4, north: { z1: 1050, ridgeZ: 980, ridgeH: 170, edgeH
  *  environment (`FAR_SIDE_Z0` = 60 | 250 | 400 | none, `FAR_SIDE_CELL` = 2 | 4) or the page's query (`?farSideZ0=…&farSideCell=…`). */
 // (the valley's edges, the user's study: the sides now run the level's whole length, from z −460 — the sakura saddle and leg 1
 // had none; 60 / 250 / 400 / none stay on the switch)
-export const FAR_SIDES: { z0: number | null; cell: 2 | 4 } = { z0: -460, cell: 2 };
+// (and at 4 m: the lead 454acaca, on perf's numbers on 08193abe — GPU at the worst view +0.07 ms against +0.29 ms at 2 m;
+// the prebuilt journey 1,078 KiB gzipped against 1,467 at 2 m — the main grid's edge columns' in-between vertices then
+// sit on their neighbours' average along the sides, so the seams stay exact)
+export const FAR_SIDES: { z0: number | null; cell: 2 | 4 } = { z0: -460, cell: 4 };
 export function farSides(): { z0: number | null; cell: 2 | 4 } {
   const g = globalThis as unknown as { process?: { env?: Record<string, string | undefined> }; location?: { search?: string } };
   let z0s = g.process?.env?.FAR_SIDE_Z0;
@@ -8909,7 +8912,9 @@ export function farFields(t: TerrainData): TerrainData[] {
   // (the sides: from z 60 — as far south as leg 4's eyes see the grid's cut within the fog's 600 m (from z 110 two bearings at 570–582 m, from z 250 three, still showed it) — to the main's last row, on the main grid's own 2 m cells — their seam column one for
   // one with the main's edge vertices)
   const scs = SW.cell;
-  const zS = Math.max(mz0, mz1 - Math.floor((mz1 - (SW.z0 ?? mz1)) / scs) * scs);
+  // (rounded outward: at 4 m from z −460 the first row would otherwise fall 2 m inside the grid's south edge, leaving its
+  //  last 2 m of side uncovered; a row south of the edge is sampled on the edge's own heights — `zc` below)
+  const zS = mz1 - Math.ceil((mz1 - Math.max(mz0, SW.z0 ?? mz1)) / scs) * scs;
   const slopeAt = (hs: number[], cols: number, rows: number, c: number) => {
     const paint = new Array<number>(cols * rows);
     for (let r = 0; r < rows; r++)
@@ -8952,6 +8957,12 @@ export function farFields(t: TerrainData): TerrainData[] {
         // by z 560, so leg 4's far ground is as the valley head built it)
         y += valleyEdgePeak(sgn, z, off);
         if (j === 0) y = s0;
+        // (a row south of the grid's edge: its seam vertex carries the edge's line on, so the field's first segment passes
+        //  through the grid's own edge vertex — no step at z −460)
+        if (j === 0 && z < mz0) {
+          const zn = z + scs;
+          y = s0 + ((s0 - main.height(xe, zn)) * (mz0 - z)) / (zn - mz0);
+        }
         // (the column order runs west → east in both fields)
         heights[r * sideCols + (sgn > 0 ? j : sideCols - 1 - j)] = y;
       }
@@ -9290,7 +9301,8 @@ export function beforeRunGapCrease(t: TerrainData): TerrainData {
 }
 /**
  * THE VALLEY's EDGES (the user: "the valley tops … look like a facade"; World Art's study, approved; the lead e17c3bf9): over
- * legs 1–3 (z −438 … 510: short of the Ronin's court's north end, where a sheer face within reach would ease) the playable rim's outer face (the grid's last 10 m, |x| 140 … 150) is RAISED — never cut — by
+ * legs 1–3 and leg 4's forest (z −438 … 650 — the lead ad16cd91: below the fortress's curtain line (z 679), its rims (x ≥ 112
+ * from z 668) and the valley head's sides (from z 660)) the playable rim's outer face (the grid's last 10 m, |x| 140 … 150) is RAISED — never cut — by
  * 5 … 15 m at the edge column, staggered side to side, so no run of crest stays within 2 m for more than about 20 m; the raise
  * falls to nothing toward the face's foot (|x| 140) as ((|x| − 138) / 12)^1.5 and fades over 24 m at both ends of the
  * stretch. Faces only get steeper; nothing reachable comes nearer (the farthest reachable ground on legs 1–3 stands at
@@ -9298,7 +9310,7 @@ export function beforeRunGapCrease(t: TerrainData): TerrainData {
  * The far side fields (`farFields`) run from z −460 and carry pointed peaks at |x| ≈ 185 … 207 behind the near crest's
  * gaps (`valleyEdgePeak`); draw only.
  */
-export const VALLEY_EDGES = { z0: -438, z1: 510, fade: 24, x0: 140, x1: 150, lo: 5, hi: 15, phase: { west: 0, east: 1.9 } } as const;
+export const VALLEY_EDGES = { z0: -438, z1: 650, fade: 24, x0: 140, x1: 150, lo: 5, hi: 15, phase: { west: 0, east: 1.9 } } as const;
 export const VALLEY_EDGES_ON = { on: true };
 /** the near crest's raise fraction (0 … 1) along a side at z: three sines (41, 17 and 9.5 m), staggered side to side */
 export function valleyEdgeFraction(sgn: 1 | -1, z: number): number {
@@ -9311,14 +9323,17 @@ const valleyEdgeFade = (z: number) => {
   return smoothstep(E.z0, E.z0 + E.fade, z) * (1 - smoothstep(E.z1 - E.fade, E.z1, z));
 };
 /** the far side fields' pointed peaks (draw only): at `off` m past the grid's edge, ≈ 35 … 57 m (|x| ≈ 185 … 207), up to
- *  ≈ 34 m — tallest where the near crest is low (behind its gaps); legs 1–3 only (faded out by z 560) */
+ *  ≈ 34 m — tallest where the near crest is low (behind its gaps); along the crest's stretch, faded out over 25 m past
+ *  its end (z 675: north of it the far ground is the valley head's) */
 export function valleyEdgePeak(sgn: 1 | -1, z: number, off: number): number {
   if (!VALLEY_EDGES_ON.on) return 0;
-  const leg = smoothstep(-460, -436, z) * (1 - smoothstep(VALLEY_EDGES.z1, 560, z));
+  const leg = smoothstep(-460, -436, z) * (1 - smoothstep(VALLEY_EDGES.z1, VALLEY_EDGES.z1 + 25, z));
   if (leg <= 0) return 0;
   const behind = 1 - valleyEdgeFraction(sgn, z);
-  const at = 46 + 8 * valueNoise(sgn * 3.3, z / 70, 9931);
-  const w = 9 + 3 * valueNoise(sgn * 5.1, z / 40, 9933);
+  // (the tip line on one of the side fields' 4 m columns — 44 m out on the west, 48 on the east — so the fields draw the
+  // tip itself at either spacing, not a sample beside it: a moving tip loses up to 22 % of its height at 4 m)
+  const at = sgn < 0 ? 44 : 48;
+  const w = 15 + 3 * valueNoise(sgn * 5.1, z / 40, 9933);
   const sharp = Math.pow(Math.max(0, 1 - Math.abs(off - at) / w), 1.6);
   const ridge = 1 - Math.abs(valueNoise(sgn * 2.7, z / 21, 9935));
   return leg * sharp * (8 + 26 * behind * ridge);
@@ -9332,10 +9347,10 @@ export function valleyEdgesFootprint(): { name: string; x0: number; x1: number; 
   ];
 }
 /** WHERE WORLD ART MAY PLACE ITS CREST PINES on the playable grid (its draw-only layer; serializable): the edge's top 6 m,
- *  |x| 144 … 150, z −430 … 505 (clear of the spawn gate's keep-out at its south end) — unreachable (`valleyEdges.test` floods every path: nothing reached there), outside
+ *  |x| 144 … 150, z −430 … 645 (clear of the spawn gate's keep-out at its south end) — unreachable (`valleyEdges.test` floods every path: nothing reached there), outside
  *  every keep-out, court, road, shrine and pinned sightline; heights read from the built level. The far fields are all
  *  placeable beyond a 12 m setback. */
-export const VALLEY_EDGE_MASK = { cell: 2, z0: -430, z1: 505, west: { x0: -150, x1: -144 }, east: { x0: 144, x1: 150 }, farSetback: 12 } as const;
+export const VALLEY_EDGE_MASK = { cell: 2, z0: -430, z1: 645, west: { x0: -150, x1: -144 }, east: { x0: 144, x1: 150 }, farSetback: 12 } as const;
 export function inValleyEdgeMask(x: number, z: number): boolean {
   const M = VALLEY_EDGE_MASK;
   if (z < M.z0 || z > M.z1) return false;
