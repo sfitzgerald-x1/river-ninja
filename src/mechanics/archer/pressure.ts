@@ -114,11 +114,16 @@ export interface Eligibility {
   eligibleAt: number;
   eligibleSince: number;
   waitFor: number | null;
+  /** the last step its own draw checks admitted a draw — WITHIN THIS eligibility period (cleared when the period restarts) */
+  admitAt: number;
 }
 /** THE QUEUE's one rule, applied by the archer on every step it is ELIGIBLE: its age runs from the step it became eligible
  *  — any step it was not (a blocked lane, a lost sighting, a shot, its cooldown) or another target restarts it. */
 export function stampEligible(e: Eligibility, now: number, dt: number, target: number): void {
-  if (e.eligibleAt < now - dt - 1e-6 || e.waitFor !== target) e.eligibleSince = now;
+  if (e.eligibleAt < now - dt - 1e-6 || e.waitFor !== target) {
+    e.eligibleSince = now;
+    e.admitAt = -Infinity; // (Sol #446 re-read (2): an admission belongs to its uninterrupted eligibility period and target)
+  }
   e.eligibleAt = now;
   e.waitFor = target;
 }
@@ -130,14 +135,18 @@ export function slotHolders(world: PhysicsWorld, target: number): number[] {
 
 /**
  * May archer `me` start a turn at `target` now? Yes when the turns in use (others') plus the eligible waiters OLDER than
- * `me` leave one free (oldest first; equal ages by id). A fort post in its fort's live volley (`fortPost`) is no waiter:
- * yes whenever fewer than k turns are in use. While no more than k archers want a target, nobody is ever refused.
+ * `me` leave one free (oldest first; equal ages by id). A fort post in its fort's live volley (`fortPost`, awarded by its
+ * fort's order) is judged by the same rule against everyone but its own fort's posts. While no more than k archers want a
+ * target, nobody is ever refused.
  */
 export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher, target: number, now: number, dt: number, fortPost = false): boolean {
   if (!PRESSURE_SWITCH.budget) return true;
   const used = turns(world, actors, target, me).size;
-  if (fortPost) return used < PRESSURE.k;
+  // ONE AWARD DECISION for field archers and fort nominees alike (Sol #446 re-read (1)): the older eligible bidders who can
+  // draw — field waiters and the other forts' nominees — come first, whatever the update order; a fort's nominee (its
+  // post, awarded by its fort's own order after the actor loop) skips only its own fort's posts
   const mine = me.pressureFacts();
+  const myFort = fortPost ? mine.fortBid : null;
   let ahead = 0;
   const nominees = new Set<number>();
   for (const a of actors) {
@@ -154,6 +163,7 @@ export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher
     // a post of a fort whose volley is not live is an ordinary waiter
     if (now - f.fortBidAt <= dt + 1e-6) {
       if (f.fortBid === null || nominees.has(f.fortBid)) continue; // (its fort's gap shut: it waits on its fort, not here)
+      if (myFort !== null && f.fortBid === myFort) continue; // (my own fort's posts: the fort orders them)
       nominees.add(f.fortBid);
     }
     if (f.eligibleSince < mine.eligibleSince - 1e-9 || (Math.abs(f.eligibleSince - mine.eligibleSince) <= 1e-9 && a.id < me.id)) ahead++;

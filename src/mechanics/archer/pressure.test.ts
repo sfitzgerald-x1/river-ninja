@@ -11,6 +11,7 @@ import { NO_HIT } from '../shared/damage';
 import { ARCHER } from '../shared/tuning';
 import { ARCHER_AI } from './archer';
 import { PRESSURE, slotHolders } from './pressure';
+import { createArcher } from './index';
 import { arena, archerSpawn, at } from './testkit';
 
 const FORT = 7;
@@ -188,5 +189,63 @@ describe('SOL #446 (1): a waiter its own squad refuses blocks nobody', () => {
     const by = (id: number) => w.releases(id).length;
     console.log(`[pressure] Sol #446 (1): releases ${spawns.map((s) => `${s.id}: ${by(s.id)}`).join(' · ')}`);
     expect(by(802), 'the clear archer of the third squad shoots').toBeGreaterThanOrEqual(1);
+  });
+});
+
+// SOL #446 re-read (1): four ENGAGED forts of one post each, and a field archer arriving late that UPDATES FIRST (the forts
+// award after the actor loop): the forts and the field archer compete in one award decision — it shoots.
+describe('SOL #446 re-read (1): engaged forts cannot starve a field archer that stays eligible', () => {
+  it('four engaged forts (one post each) + a late field archer first in the update order, 90 s: the field archer looses, never more than k threats', { timeout: 120_000 }, () => {
+    class Boss extends FakeBoss {
+      constructor(
+        readonly bid: number,
+        readonly fort: number,
+      ) {
+        super(true);
+        (this as unknown as { id: number }).id = bid;
+      }
+      bossInfo() {
+        return { ...super.bossInfo(), fortId: this.fort };
+      }
+    }
+    const spawns = [0, 1, 2, 3].map((i) => {
+      const a = (2 * Math.PI * i) / 5;
+      const p: Vec3 = at(Math.sin(a) * R, 0, Math.cos(a) * R);
+      return archerSpawn(800 + i, p, Math.atan2(-p.x, -p.z), { groupId: 20 + i, fortId: 30 + i });
+    });
+    const w = arena(spawns, at(0, 0, 0), { player: 'stub' });
+    for (let i = 0; i < 4; i++) w.sim.add(new Boss(990 + i, 30 + i) as unknown as Actor);
+    w.step();
+    w.alertAll();
+    const heal = () => (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(99);
+    for (let i = 0; i < 300; i++) {
+      w.step();
+      heal();
+      Object.assign(w.player.pos, { x: 0, y: 0, z: 0 });
+    }
+    // the late field archer, FIRST in the update order
+    const a = (2 * Math.PI * 4) / 5;
+    const p: Vec3 = at(Math.sin(a) * R, 0, Math.cos(a) * R);
+    const late = createArcher(archerSpawn(850, p, Math.atan2(-p.x, -p.z), { groupId: 40 }), w.sim.level, { shuriken: w.kit.shuriken });
+    w.sim.actors.unshift(late as unknown as Actor);
+    late.notice(w.ctx(), { ...w.player.pos }, 'group');
+    let maxThreats = 0;
+    const owner = new Map<number, number>();
+    w.sim.events.on('throw', (e) => {
+      if ((e as { kind?: string }).kind === 'arrow') owner.set((e as { projectileId: number }).projectileId, (e as { ownerId: number }).ownerId);
+    });
+    while (w.sim.time < 95) {
+      w.step();
+      heal();
+      Object.assign(w.player.pos, { x: 0, y: 0, z: 0 });
+      const th = new Set<number>();
+      for (const x of w.sim.actors as unknown as { id: number; alive(): boolean; shot?: string }[]) if (x.shot && x.alive() && (x.shot === 'draw' || x.shot === 'release')) th.add(x.id);
+      for (const q of w.sim.projectiles as unknown as { id: number; alive(): boolean; isStuck?(): boolean; view(): { kind: string } }[]) if (q.alive() && !(q.isStuck?.() ?? false) && q.view().kind === 'arrow' && owner.has(q.id)) th.add(owner.get(q.id)!);
+      maxThreats = Math.max(maxThreats, th.size);
+    }
+    const lateN = w.releases(850).length;
+    console.log(`[pressure] Sol #446 re-read (1): the late field archer ${lateN} arrows in 90 s; posts ${spawns.map((s) => w.releases(s.id).length).join(' / ')}; threats ≤ ${maxThreats}`);
+    expect(lateN, 'the late field archer looses').toBeGreaterThanOrEqual(1);
+    expect(maxThreats).toBeLessThanOrEqual(PRESSURE.k);
   });
 });

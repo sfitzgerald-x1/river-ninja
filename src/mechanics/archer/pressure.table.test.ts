@@ -23,14 +23,16 @@ class Fake implements Partial<Actor> {
   alive_ = true;
   shootingAt: number | null = null;
   coolingAt: number | null = null;
-  readonly elig: Eligibility = { eligibleAt: -Infinity, eligibleSince: -Infinity, waitFor: null };
+  fortBidAt = -Infinity;
+  fortBid: number | null = null;
+  readonly elig: Eligibility = { eligibleAt: -Infinity, eligibleSince: -Infinity, waitFor: null, admitAt: -Infinity };
   constructor(readonly id: number) {}
   alive() {
     return this.alive_;
   }
   pressureFacts(): PressureFacts {
     const live = this.alive_;
-    return { shootingAt: live ? this.shootingAt : null, coolingAt: live ? this.coolingAt : null, eligibleAt: live ? this.elig.eligibleAt : -Infinity, eligibleSince: this.elig.eligibleSince, waitsFor: this.elig.waitFor, admitAt: live ? this.elig.eligibleAt : -Infinity, fortBidAt: -Infinity, fortBid: null };
+    return { shootingAt: live ? this.shootingAt : null, coolingAt: live ? this.coolingAt : null, eligibleAt: live ? this.elig.eligibleAt : -Infinity, eligibleSince: this.elig.eligibleSince, waitsFor: this.elig.waitFor, admitAt: live ? this.elig.eligibleAt : -Infinity, fortBidAt: this.fortBidAt, fortBid: this.fortBid };
   }
 }
 class Arrow {
@@ -183,4 +185,63 @@ describe('THE PREDICATE (B): the queue — eligibility timelines × a turn freei
         if (wContinuous) expect(took).toEqual({ who: 'W', step: freeAt });
         else expect(took).toEqual({ who: 'R', step: freeAt });
       });
+});
+
+/** A stand-in whose facts read its own admission and fort bid (the re-read's cases). */
+class Bidder extends Fake {
+  pressureFacts(): PressureFacts {
+    const f = super.pressureFacts();
+    return { ...f, admitAt: this.alive_ ? this.elig.admitAt : -Infinity };
+  }
+}
+
+describe("SOL #446 re-read: one award decision; an admission belongs to its eligibility period", () => {
+  it('(1) a fort nominee and an OLDER field waiter who can draw, one turn free: the field waiter wins it, whatever the update order', () => {
+    const world = {} as PhysicsWorld;
+    const H = new Bidder(1);
+    H.shootingAt = T; // one turn held: one free
+    const F = new Bidder(10); // the field waiter, eligible since step 0
+    const P = new Bidder(20); // the fort's nominee, eligible since step 30
+    const actors = [H, F, P];
+    for (let s = 0; s <= 60; s++) {
+      const now = s * DT;
+      stampEligible(F.elig, now, DT, T);
+      F.elig.admitAt = now;
+      if (s >= 30) {
+        stampEligible(P.elig, now, DT, T);
+        P.elig.admitAt = now;
+        P.fortBidAt = now;
+        P.fortBid = 7;
+      }
+    }
+    const now = 60 * DT;
+    const fortSays = maySlot(world, acts(actors), asP(P), T, now, DT, true);
+    const fieldSays = maySlot(world, acts(actors), asP(F), T, now, DT);
+    console.log(`[pressure-table] re-read (1): the fort's nominee ${fortSays ? 'AWARDED' : 'waits'}, the older field waiter ${fieldSays ? 'awarded' : 'WAITS'}`);
+    expect(fortSays, "the fort's nominee waits behind the older field waiter").toBe(false);
+    expect(fieldSays, 'the older field waiter takes the turn').toBe(true);
+  });
+  it('(2) a waiter whose eligibility lapsed and restarted carries no admission from before the lapse: it blocks nobody until its books admit a draw again', () => {
+    const world = {} as PhysicsWorld;
+    const H = new Bidder(1);
+    H.shootingAt = T;
+    const W = new Bidder(10); // admitted until step 30, its lane blocked 31–35, eligible again from 36, its books refusing it since
+    const C = new Bidder(11); // the clear archer, eligible and admitted from step 40
+    const actors = [H, W, C];
+    let took = -1;
+    for (let s = 0; s <= 120 && took < 0; s++) {
+      const now = s * DT;
+      if (s <= 30 || s >= 36) {
+        stampEligible(W.elig, now, DT, T);
+        if (s <= 30) W.elig.admitAt = now;
+      }
+      if (s >= 40) {
+        stampEligible(C.elig, now, DT, T);
+        C.elig.admitAt = now;
+        if (maySlot(world, acts(actors), asP(C), T, now, DT)) took = s;
+      }
+    }
+    console.log(`[pressure-table] re-read (2): the clear archer takes the free turn at step ${took}`);
+    expect(took, 'the clear archer takes the free turn as soon as it is eligible').toBe(40);
+  });
 });
