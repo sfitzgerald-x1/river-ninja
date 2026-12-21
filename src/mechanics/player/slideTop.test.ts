@@ -14,7 +14,7 @@ import { createNinja } from '../enemies';
 import { createHeavy } from '../heavy';
 import { createPhantom } from '../phantom';
 import { standable } from '../phantom/appear';
-import { isUnstandableTop } from '../shared/kinematics';
+import { isUnstandableTop, placeOnGround } from '../shared/kinematics';
 import { RETURN_POSE } from '../shared/tuning';
 import { phaseKit } from './jumpkit';
 import { flatLevel } from './kickkit';
@@ -233,4 +233,25 @@ describe('SLIDE-TOP: a top no body stands on', () => {
       }
     }
   }, 300_000);
+
+  it('(1) NOT FOOTING in the motor\'s own state: dropped from 1 m onto a cap, he is never grounded on any step while over its top', () => {
+    for (const p of [PIECES[1], PIECES[3]]) {
+      const r = rig({ x: 8, y: 0, z: 8 }, { level: flatLevel([solid(p, true)]) });
+      putOn(r, 0.05, p.box.max.y + 1, 0.05);
+      let overTop = 0;
+      for (let k = 0; k < 120; k++) {
+        r.step({});
+        if (onTop(p, r.p.pos.x, r.p.pos.y, r.p.pos.z)) { overTop++; expect(r.p.body.grounded, `${p.name} tick ${k}`).toBe(false); }
+      }
+      expect(overTop).toBeGreaterThan(0); // (he did come down on it)
+      expect(r.p.body.grounded).toBe(true);
+      expect(r.p.pos.y).toBeLessThan(0.05);
+    }
+  });
+  it('(1) NOT FOOTING for a placement: placeOnGround never puts a body on a cap (the nearest point round it that is not one)', () => {
+    const r = rig({ x: 8, y: 0, z: 8 }, { level: flatLevel([solid(PIECES[1], true)]) });
+    const pos = placeOnGround(r.sim.physics, { x: 0, y: 6, z: 0 }, 0.35);
+    expect(onTop(PIECES[1], pos.x, pos.y, pos.z)).toBe(false);
+    expect((r.sim.physics.groundHeight(pos.x, pos.z, pos.y + 0.5).solid as { slideTop?: boolean } | null)?.slideTop ?? false).toBe(false);
+  });
 });

@@ -5196,7 +5196,11 @@ export class Motor implements MotorView {
         this.steepN = { ...c.groundNormal };
       } else c.grounded = true;
     }
-    if (c.grounded && noParkour(c.groundSolid)) {
+    // SLIDE-TOP (contract #470): core reports a flagged cap that holds him up as `capStop` (vertical collision, never
+    // footing: not grounded, no ground solid); a trunk's or a ward's top still arrives as ground and is rejected here
+    const capStop = (c as { capStop?: Solid | null }).capStop ?? null;
+    const shedTop: Solid | null = c.grounded && noParkour(c.groundSolid) ? c.groundSolid : capStop;
+    if (shedTop) {
       // NOTREE / WARD: a tree trunk's or a boss ward's TOP is not a standing place and never a source of height, air time or distance: he is not
       // grounded on it; the contact does not arrest his fall for free — the fall speed carries through it (gravity keeps
       // accumulating) and the height it held him up is a DEBT paid back in the air after it; and he is shed off along an
@@ -5218,7 +5222,7 @@ export class Motor implements MotorView {
         this.attachSolid = null;
         this.setMode('air');
       }
-      const dir = this.topExit(c.groundSolid!);
+      const dir = this.topExit(shedTop);
       const sp = Math.hypot(this.vel.x, this.vel.z);
       const along = sp > 1e-6 ? (this.vel.x * dir.x + this.vel.z * dir.z) / sp : 0;
       if (!(sp >= LOCAL.treeTopShove && along > 0.999)) {
