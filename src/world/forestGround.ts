@@ -122,10 +122,10 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
       if (x > eW) continue;
       let h = Math.min(F.surface + F.k * (eW - x + F.channel.under), floor0 + F.k * (x - w0));
       h = Math.min(h, floor0 + F.k * (F.spur.z1 - z)); // (the north tip)
-      if (F.notch.on || FOREST_NOTCH.on) {
-        const d = z < F.notch.z0 ? F.notch.z0 - z : z > F.notch.z1 ? z - F.notch.z1 : 0;
-        h = Math.min(h, at(x, z) + F.k * d);
-      }
+      // (D6's notch: its rows down to the floor and nothing beyond them — the rows either side keep the spur's full crest, so the
+      // notch's sides are the 2 m step from the crest to the floor (sheer); a sloped side lowered the crest beside it to 6 m over
+      // the forest floor)
+      if ((F.notch.on || FOREST_NOTCH.on) && z >= F.notch.z0 - 1e-6 && z <= F.notch.z1 + 1e-6) h = Math.min(h, at(x, z));
       const i = r * C + c;
       raise(i, h);
       if (H[i] > best.y) best = { x, y: H[i] };

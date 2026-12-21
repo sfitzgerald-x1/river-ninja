@@ -23,7 +23,7 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { lipReachPhaseMirror } from './relief';
-import { FOREST_GROUND, FOREST_GROUND_OF, FOREST_GROUND_ON, forestFloorOutline } from './forestGround';
+import { FOREST_GROUND, FOREST_GROUND_OF, FOREST_GROUND_ON, FOREST_NOTCH, forestFloorOutline } from './forestGround';
 import { STRETCH_OF } from './stretch';
 
 // (the long form: the 12 seeds)
@@ -41,7 +41,7 @@ function both(seed: number): { off: Level; on: Level } {
   return { off, on: buildJourney(seed) };
 }
 
-function flood(lv: Level) {
+function flood(lv: Level, blocked: (x: number, z: number) => boolean = () => false) {
   const t = lv.terrain;
   const cs = t.cellSize;
   const N = t.cols * t.rows;
@@ -88,6 +88,7 @@ function flood(lv: Level) {
       if (reach[b]) continue;
       const d = Math.hypot(dc, dr) * cs;
       if (Y[b] > Y[a] && (!ok[b] || (Y[b] - Y[a]) / d > tan)) continue;
+      if (blocked(X(b), Z(b))) continue;
       reach[b] = 1;
       q.push(b);
     }
@@ -130,7 +131,9 @@ describe("the forest's ground (post-stretch)", () => {
       }
       // (records outside the changed cells: identical; the removed listed)
       const sr = STRETCH_OF.get(on)!;
-      const gone = new Set((sr.replaced ?? []).filter((q) => q.by === 'the forest ground').map((q) => `${q.kind}:${q.id}`));
+      // (records a post-stretch job lists — this edit's clearing, and the journey coder's jobs' re-placed, removed and added
+      // records, in either build — are their job's to check)
+      const gone = new Set([...(sr.replaced ?? []), ...(STRETCH_OF.get(off)?.replaced ?? [])].map((q) => `${q.kind}:${q.id}`));
       const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
       const onS = new Map(on.solids.map((q) => [q.id, q]));
       for (const s of off.solids) if (!gone.has(`solid:${s.id}`) && !same(s, onS.get(s.id))) note(`solid #${s.id} ${s.tag}`);
@@ -144,11 +147,32 @@ describe("the forest's ground (post-stretch)", () => {
       // gone from the finished level, listed by the job that removed it)
       for (const st of rec.structuresOnEdited) {
         const id = Number(st.slice(1).split(' ')[0]);
-        if (on.solids.some((q) => q.id === id)) note(`a structure on changed cells still stands: ${st}`);
+        if (on.solids.some((q) => q.id === id) && !gone.has(`solid:${id}`)) note(`a structure on changed cells still stands: ${st}`);
       }
       if (rec.spawnsOnEdited.length) note(`spawns on changed cells: ${rec.spawnsOnEdited.join(', ')}`);
       // (2) the spur, row by row
-      const f = flood(on);
+      // D6's NOTCH (the journey coder's window): open only with its two `spur-slit` boxes standing in it — a slit narrower than
+      // a body (≤ 0.45 m: the lead's rule) across the spur's whole width, their tops at the crest's height. With them the
+      // notch's rows are rock to the flood (a body cannot pass the slit), and the crest's checks skip those rows: the boxes are
+      // the crest there
+      const notchOpen = FOREST_NOTCH.on;
+      const slit = on.solids.filter((q) => q.tag === 'spur-slit');
+      let slitGap = Infinity;
+      if (notchOpen) {
+        if (slit.length !== 2) note(`the notch is open with ${slit.length} slit boxes (2 needed)`);
+        else {
+          const [a1, b1] = slit[0].box.min.z < slit[1].box.min.z ? [slit[0], slit[1]] : [slit[1], slit[0]];
+          slitGap = b1.box.min.z - a1.box.max.z;
+          if (slitGap > 0.45) note(`the notch's slit ${slitGap.toFixed(2)} m wide: a body passes (≤ 0.45)`);
+          for (const q of slit) {
+            if (q.box.min.x > 58 + 1e-6 || q.box.max.x < 71 - 1e-6) note(`slit box #${q.id} does not span the spur (x ${q.box.min.x}…${q.box.max.x})`);
+            if (q.box.max.y < 78.4 - 1e-6) note(`slit box #${q.id}'s top ${q.box.max.y.toFixed(2)} under 78.4`);
+          }
+          if (a1.box.min.z > F.notch.z0 + 1e-6 || b1.box.max.z < F.notch.z1 - 1e-6) note('the slit boxes do not fill the notch');
+        }
+      }
+      const inNotchCut = (x: number, z: number) => notchOpen && inNotch(z) && x >= 56 && x <= 76;
+      const f = flood(on, inNotchCut);
       const { Y, ok, wet, reach, hf } = f;
       const idx = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
       // (the pass's own new rock: vertices it raised more than 1.5 m — its faces and its crest — not ground a body stands on)
@@ -166,7 +190,7 @@ describe("the forest's ground (post-stretch)", () => {
       // the floor, is checked by the reach rule below)
       const tipZ = F.spur.z1 - 6;
       for (const cr of rec.crest) {
-        if (cr.z < 548 || cr.z > tipZ) continue;
+        if (cr.z < 548 || cr.z > tipZ || (notchOpen && inNotch(cr.z))) continue;
         // the highest standable ground within 10 m on the forest side (dry, off the spur's own faces)
         let hmax = -Infinity;
         for (let x = cr.x - 12; x < cr.x - 1; x += 2)
@@ -211,7 +235,7 @@ describe("the forest's ground (post-stretch)", () => {
       // (3) nothing new within reach
       let reachedEast = 0;
       for (const cr of rec.crest) {
-        if (cr.z < 548 || cr.z >= F.spur.z1) continue;
+        if (cr.z < 548 || cr.z >= F.spur.z1 || (notchOpen && inNotch(cr.z))) continue;
         for (let x = cr.x; x <= 130; x += cs) {
           const k = idx(x, cr.z);
           if (reach[k] && ok[k] && !wet[k]) {
@@ -283,7 +307,7 @@ describe("the forest's ground (post-stretch)", () => {
         `FOREST GROUND seed ${seed}: ${changed} vertices changed (${lowered} lowered outside the bowl / notch); removed ${rec.removed.solids.length} natural solids, ${rec.removed.decor} decor, ${rec.removed.zones.length} thickets; ` +
           `the spur's crest ${Math.min(...rec.crest.map((c) => c.y)).toFixed(1)} … ${Math.max(...rec.crest.map((c) => c.y)).toFixed(1)}, least over the forest side ${leastLip.toFixed(2)} m at ${llAt}; faces ≥ ${steepest.toFixed(1)}° (at ${sAt}), beside the crest and at the toes ≥ ${crestSide.toFixed(1)}° (at ${csAt}); ` +
           `banks behind ${banks}; reached east of the crest ${reachedEast}; least slack of the raised ground ${worst.toFixed(2)} m at ${wAt}; the tarn ${deepest.toFixed(2)} m deep, banks walk out on ${banksDry}/24; ` +
-          `the outline ${out.polygon.length} points, edges: rock (least lip ${rockLip.toFixed(1)}), spur (least lip ${spurLip.toFixed(1)}), ${drops} drops, entry, village; road points outside ${roadOut}; faults ${bad.length}${bad.length ? ': ' + bad.join('; ') : ''}`,
+          `the outline ${out.polygon.length} points, edges: rock (least lip ${rockLip.toFixed(1)}), spur (least lip ${spurLip.toFixed(1)}), ${drops} drops, entry, village; road points outside ${roadOut}; ${notchOpen ? `the notch's slit ${slitGap.toFixed(2)} m; ` : ''}faults ${bad.length}${bad.length ? ': ' + bad.join('; ') : ''}`,
       );
       if (seed === 1) console.log(`FOREST OUTLINE seed 1: ${JSON.stringify(out.edges.map((e) => ({ k: e.kind, a: [e.from.x, e.from.z], b: [e.to.x, e.to.z], lip: e.lip })))}`);
       expect(worst, `raised ground within reach at ${wAt}`).toBeGreaterThanOrEqual(0);
