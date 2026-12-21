@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
+import { inValleyEdgeMask, VALLEY_EDGE_MASK } from '../../world/relief';
 import type { readForest } from './nature';
 import { forestReach, type ViewPlanes } from './range';
 
@@ -39,11 +40,13 @@ export function crestPines(level:Level) {
             if(i<0 || i>=cols) continue;
           }
           const x=field.data.originX+i*cellSize,y=field.vertex(i,row);
-          if(far ? sign*(x-edge)<12 : y-main.height(x-sign*12,z)<=24) continue;
+          if(far ? sign*(x-edge)<VALLEY_EDGE_MASK.farSetback : y-main.height(x-sign*12,z)<=24) continue;
           if(y-main.height(0,z)<=36 || Math.abs(field.vertex(i,row-1)-field.vertex(i,row+1))>3.8*cellSize) continue;
           if(level.forts.some(({bounds:{min,max}})=>x>min.x-20 && x<max.x+20 && z>min.z-20 && z<max.z+20)) continue;
-          const h=size*rng.range(.54,1.13);
-          rows.push({x,y,z,h,scale:h*rng.range(.84,1.47),yaw:rng.range(0,Math.PI*2)});
+          // Consume this post's random samples before masking it so a changed
+          // keep-out doesn't redistribute every subsequent grove on this side.
+          const h=size*rng.range(.54,1.13), scale=h*rng.range(.84,1.47), yaw=rng.range(0,Math.PI*2);
+          if(far || inValleyEdgeMask(x,z)) rows.push({x,y,z,h,scale,yaw});
         }
       }
     }

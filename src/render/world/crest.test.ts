@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import * as T from 'three';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world';
+import { inValleyEdgeMask, VALLEY_EDGE_MASK } from '../../world/relief';
 import { crestPines, crestStand } from './crest';
 
 it('roots separate groves on the high rim or draw-only ground, never the road or summit', () => {
@@ -17,9 +18,9 @@ it('roots separate groves on the high rim or draw-only ground, never the road or
     expect(grid.vertex((x-originX)/cellSize,(z-originZ)/cellSize)).toBe(y);
     if(grid===main) {
       expect(Math.abs(x)).toBe(150);
-      expect(z).toBeLessThan(518);
+      expect(inValleyEdgeMask(x,z), `unverified rim root: ${x}, ${z}`).toBe(true);
       expect(y-main.height(x-Math.sign(x)*12,z)).toBeGreaterThan(24);
-    } else expect(Math.abs(x)).toBeGreaterThanOrEqual(162);
+    } else expect(Math.abs(x)).toBeGreaterThanOrEqual(main.maxX+VALLEY_EDGE_MASK.farSetback);
     expect(y-main.height(0,z)).toBeGreaterThan(36);
     for(const {bounds:{min,max}} of level.forts) {
       expect(Math.max(min.x-x,x-max.x,min.z-z,z-max.z)).toBeGreaterThanOrEqual(20);
