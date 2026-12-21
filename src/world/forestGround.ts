@@ -37,7 +37,8 @@ export const FOREST_GROUND = {
   /** from the row after the fall's lip (538) — its south end a face rising from row 536, which stays as it is — to the tip */
   wall: { z0: 538, z1: 678, x1: 128 },
   /** the stair top's east side: x from 44 to the spur, z 534 … 548 (leg 3's ground at 52 south of it) */
-  ridge: { x0: 44, z0: 534, z1: 548, south: 52, north: 64 },
+  /** its north plane's foot at 65 (the lead's 8.2 m over every reached top: its crest 77 m, 9 m over the stair top's 68) */
+  ridge: { x0: 44, z0: 534, z1: 548, south: 52, north: 65 },
   /** its surface the brook's own at its end (64.2), its bed 0.5 m under it */
   tarn: { x: 46, z: 621, r: 6, surface: 64.2, depth: 0.5, blend: 2 },
   /** the brook's dry bed east of the tarn, filled to the floor beside it */
