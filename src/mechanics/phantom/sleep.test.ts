@@ -126,6 +126,20 @@ describe('E-SLEEP: the white assassin', () => {
     expect(on.hash).toBe(off.hash);
     expect(on.log).toEqual(off.log);
   });
+  it('(CORPSE HOLD, enemies coder) a member KILLED while he is near, then its corpse settling, held and expiring: every view on = off', () => {
+    // he stands 30 m off (full rate): a member dies to a lethal hit; its corpse settles and is HELD (skipped by the Sim,
+    // its own dead step advancing its clocks once per step) through its 3 s death clip and long after
+    const script = (w: B, k: number) => { if (k === 30) { const a = (w.phantoms as B[])[0]; deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 999, knockback: 0 })); } return still(); };
+    const off = record(false, { x: 0, z: 14 }, 9, script);
+    const on = record(true, { x: 0, z: 14 }, 9, script);
+    const dead = (on.w.phantoms as B[])[0];
+    expect(dead.alive()).toBe(false);
+    expect(dead.corpse.heldSteps, 'the corpse was held').toBeGreaterThan(200);
+    expect(on.updates[dead.id], 'fewer real updates with activation on').toBeLessThan(off.updates[dead.id]);
+    console.log(`[sleep] corpse: hash off #${off.hash} on #${on.hash} · corpse updates on/off ${on.updates[dead.id]}/${off.updates[dead.id]}, held ${dead.corpse.heldSteps}`);
+    expect(on.hash).toBe(off.hash);
+    expect(on.log).toEqual(off.log);
+  });
   it('a SQUAD-MATE’s alert (its shout) while he is 100 m off: on = off', () => {
     const script = (w: B, k: number) => { if (k === 30) { const a = (w.phantoms as B[])[1]; a.notice(w.ctx(), { ...w.player.pos }, 'group'); } return still(); };
     const off = record(false, { x: 0, z: -55 }, 10, script);

@@ -23,6 +23,7 @@ import { ACTIVATION, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
+import { CorpseHold } from '../shared/corpse';
 import { bodyNearby } from '../shared/rest';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
@@ -1322,6 +1323,7 @@ export class PhantomActor implements EnemyActor {
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
     if (this.retired) return;
+    if (this.dead && this.corpse.done(ctx)) return; // (CORPSE HOLD: its held step already ran this step)
     if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     this.clock = ctx.time;
@@ -1370,8 +1372,11 @@ export class PhantomActor implements EnemyActor {
     this.wish = { x: 0, z: 0 };
 
     if (this.dead) {
+      this.corpse.updated(ctx);
       this.deadTime += dt;
+      const was = CorpseHold.pose(this);
       this.integrate(ctx);
+      this.corpse.observe(ctx, was, { pos: this.pos, vel: this.vel, grounded: this.grounded }); // (CORPSE HOLD: settled?)
       this.updateAnim(dt);
       return;
     }
@@ -3122,7 +3127,13 @@ export class PhantomActor implements EnemyActor {
    * member is awake. A dead body keeps ticking (its clock); a retired instance never acts. Events (a hit, a squad-mate's
    * shout, the group's spring) change these fields directly, so the very next evaluation sees them without an update.
    */
-  canSleep(ctx?: SimContext): boolean {
+  canSleep(ctx?: SimContext): boolean | 'hold' {
+    // CORPSE HOLD (shared/corpse.ts): a settled corpse in an unchanged world, the player's life unchanged since its last
+    // step (that step's update would re-seat on his death) — skipped at any distance; its own dead step runs once
+    if (this.dead && !this.retired && !this.inert && ctx && this.squad && this.corpse.holdable(ctx) && this.playerWasAlive === (!!ctx.player && ctx.player.alive())) {
+      if (this.corpse.claim(ctx)) this.corpseStep(ctx);
+      return 'hold';
+    }
     const sleeps = this.sleepNow(ctx);
     // (view only) a step it sleeps through still runs its clip's clock, with that step's own dt — once (see animTime)
     if (sleeps && ctx && this.animStep !== ctx.time) {
@@ -3131,6 +3142,30 @@ export class PhantomActor implements EnemyActor {
     }
     return sleeps;
   }
+  /**
+   * CORPSE HOLD: a held corpse's step — its update while dead, minus the body step (settled in an unchanged world, a
+   * no-op): the same statements in the same order (its id claim, clock, world, the player-life record, timers, its
+   * death time and animation clock).
+   */
+  private corpseStep(ctx: SimContext): void {
+    if (!this.claimId(ctx)) return;
+    const dt = ctx.dt;
+    this.clock = ctx.time;
+    this.world = ctx.physics;
+    {
+      const pAlive = !!ctx.player && ctx.player.alive();
+      if (!pAlive && ctx.player) this.shoutIn = null;
+      this.playerWasAlive = pAlive;
+    }
+    this.health.tick(dt);
+    this.steer.clearOutputs();
+    this.steer.tick(dt);
+    this.wish = { x: 0, z: 0 };
+    this.deadTime += dt;
+    this.updateAnim(dt);
+  }
+  /** CORPSE HOLD (shared/corpse.ts). */
+  private readonly corpse = new CorpseHold();
   private sleepNow(ctx?: SimContext): boolean {
     if (this.retired) return true;
     if (this.dead || !this.atRest()) return false;
