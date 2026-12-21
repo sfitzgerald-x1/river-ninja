@@ -265,6 +265,7 @@ export const ARCHER_AI = {
   fleeBearingsDeg: [0, 30, -30, 60, -60, 90, -90, 120, -120] as readonly number[],
   fleeHysteresis: 3, // m beyond retreatWithin before a retreat ends
   cornerMin: 1, // m: less retreat than this in every direction away = cornered
+  retreatDrawAfter: 1.5, // s: a retreat that has neither arrived nor drawn by then takes a legal shot (the lead's legal-shot rule)
   surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
   // --- the cornered jab ---
   jabRadius: 1.9,
@@ -513,6 +514,10 @@ export class ArcherActor implements EnemyActor {
   private sightAborts = 0;
   /** A posted lookout that lost the player twice: it holds its post and watches the last-known point until then. */
   private watchLastUntil = -Infinity;
+  /** (the legal-shot rule (2)) seconds in the current retreat without arriving or drawing */
+  private retreatT = 0;
+  /** (a meter, tests / bench) holds with a legal shot but a squad-mate in the lane: the longest (s) */
+  readonly laneHeld = { since: 0, at: -Infinity, max: 0 };
   /** s of knockdown immunity left (KNOCKDOWN.immunity after getting up: another leg cut only flinches). */
   private downImmune = 0;
   private hitOnce = new HitOnce();
@@ -1712,8 +1717,10 @@ export class ArcherActor implements EnemyActor {
     return best;
   }
 
-  /** RETREAT search: the reachable point (≤ fleeReach, in a bearing away from P) that gains the most distance. */
-  private planRetreat(ctx: SimContext, P: Vec3): { to: Vec3 | null; reach: number } {
+  /** RETREAT search: the reachable point (≤ fleeReach, in a bearing away from P) that gains the most distance — and, when
+   *  `keepLine` (it has a line of fire at him now), only a point that KEEPS a line of fire to his chest (the lead: AN ARCHER
+   *  WITH A LEGAL SHOT SHOOTS — it never flees into blindness; with no such point it does not retreat, it draws). */
+  private planRetreat(ctx: SimContext, P: Vec3, keepLine = false): { to: Vec3 | null; reach: number } {
     this.searches++;
     const away = yawOf({ x: this.pos.x - P.x, y: 0, z: this.pos.z - P.z });
     const d0 = distXZ(this.pos, P);
@@ -1728,7 +1735,7 @@ export class ArcherActor implements EnemyActor {
       const z = this.pos.z + dir.z * len;
       const to = { x, y: this.standY(ctx.physics, x, z, this.pos.y + 0.5), z };
       const gain = distXZ(to, P) - d0;
-      const ok = len >= ARCHER_AI.cornerMin && gain >= 0.5;
+      const ok = len >= ARCHER_AI.cornerMin && gain >= 0.5 && (!keepLine || ctx.physics.lineOfSight(this.bowAt(to, yawToward(to, P)), this.chestAt(P)));
       this.candidates.push({ pos: to, ok });
       if (!ok) continue;
       if (Math.abs(b) <= 90) reach = Math.max(reach, len);
@@ -1763,7 +1770,11 @@ export class ArcherActor implements EnemyActor {
     // RETREAT / CORNERED
     if (mayFlee && (threat || (this.fleeing && d < ARCHER.retreatWithin + ARCHER_AI.fleeHysteresis))) {
       if (!this.fleeing || this.nextPlan <= 0 || (this.retreatTo && distXZ(this.pos, this.retreatTo) < ARCHER_AI.arrive)) {
-        const plan = this.planRetreat(ctx, P);
+        // (1) the retreat goes only to a point with a LINE OF FIRE to him (his chest, as arrows aim) — one it keeps, or one
+        // it gains; with none, an archer that has a line now does not retreat (cornered: it draws), and one that has none
+        // retreats as before (it has no shot to keep)
+        let plan = this.planRetreat(ctx, P, true);
+        if (!plan.to && !this.hasLineOfFire(ctx, P)) plan = this.planRetreat(ctx, P, false);
         this.retreatTo = plan.to;
         this.nextPlan = ARCHER_AI.replan;
         if (!plan.to || plan.reach < ARCHER_AI.cornerMin) this.retreatTo = null;
@@ -1772,14 +1783,39 @@ export class ArcherActor implements EnemyActor {
       if (!this.retreatTo) {
         this.role = 'cornered';
         this.wantYaw = yawToward(this.pos, P);
-        if (this.seen && d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) this.tryJab(ctx);
+        // a target inside its jab's reach (ARCHER.jabRange, its vertical window) is jabbed — never drawn on
+        if (d <= ARCHER.jabRange && Math.abs(dy) < 1.2) {
+          if (this.seen) this.tryJab(ctx);
+          return;
+        }
+        // CORNERED, THE TARGET BEYOND ITS JAB (the lead's ruling): an archer that cannot retreat and has a legal shot DRAWS
+        // — every draw rule unchanged (sight and the down-cone, line of fire, squad-mates in the lane, the fort's hold, the
+        // zones, the squad's books, the budget): the same path an archer that is not cornered takes. No shot: it stands.
+        this.tryShoot(ctx, P);
+        if (this.shot !== 'none') this.role = 'cornered';
+        return;
+      }
+      // (2) a retreat that keeps not arriving: after ARCHER_AI.retreatDrawAfter s without arriving or drawing, a legal shot
+      // is taken (the lead: no more than 1.5 s in retreat without either)
+      this.retreatT += dt;
+      // (never at a target inside its jab's reach: that one is jabbed once it is cornered, never drawn on). It stops and
+      // turns to him to take the shot (a retreating archer faces its way, not him: it sees him again once it turns).
+      if (this.retreatT >= ARCHER_AI.retreatDrawAfter - 1e-9 && !(d <= ARCHER.jabRange && Math.abs(dy) < 1.2) && this.hasLineOfFire(ctx, P)) {
+        if (this.tryShoot(ctx, P)) {
+          this.retreatT = 0;
+          return;
+        }
+        this.role = 'retreat';
+        this.wantYaw = yawToward(this.pos, P);
         return;
       }
       this.role = 'retreat';
       const r = this.moveTo(ctx, this.retreatTo, speed, ARCHER_AI.arrive);
+      if (r === 'arrived') this.retreatT = 0;
       if (r !== 'moving') this.nextPlan = Math.min(this.nextPlan, 0.1);
       return;
     }
+    this.retreatT = 0;
     if (this.fleeing) {
       this.fleeing = false;
       this.retreatTo = null;
@@ -1813,6 +1849,8 @@ export class ArcherActor implements EnemyActor {
       return;
     }
     if (ctx.time < this.watchLastUntil) {
+      // (3) the dwell is for a target it has LOST: one it sees again, with a legal shot, is drawn on
+      if (this.seen && this.tryShoot(ctx, P)) return;
       this.role = 'perch';
       this.wantYaw = yawToward(this.pos, P);
       return;
@@ -1823,26 +1861,7 @@ export class ArcherActor implements EnemyActor {
       return;
     }
     // SHOOT when it can
-    const Pc = this.chestAt(P);
-    const facing = yawToward(this.pos, P);
-    const bow = this.bowAt(this.pos, facing);
-    const range = dist3(bow, Pc);
-    // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
-    const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
-    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
-      if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
-        if (this.fortVolleyLive(ctx)) {
-          // THE FORT VOLLEY: this post's own draw check admits a draw — it BIDS (settleVolley, once every actor has
-          // updated: the post first in the fort's queue draws on this step, when the fort's gap is open) and holds its aim
-          if (this.drawAdmits(ctx, bow, Pc)) {
-            volleyOf(ctx.physics, this.fortId!).bids.push({ a: this, P: { ...P }, bow: { ...bow } });
-            this.role = 'hold';
-            this.wantYaw = facing;
-            return;
-          }
-        } else if (this.tryDraw(ctx, P, bow)) return;
-      } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
-    }
+    if (this.tryShoot(ctx, P)) return;
 
     // POSITION
     // a null goal (no firing point anywhere) is a CACHED result until the timer runs out — never a search every step
@@ -1870,7 +1889,46 @@ export class ArcherActor implements EnemyActor {
       if (r === 'blocked') this.nextPlan = Math.min(this.nextPlan, ARCHER_AI.replan / 2);
     }
     // it keeps its face (and its eyes) on the player while it repositions: back-pedal / sidestep
-    this.wantYaw = facing;
+    this.wantYaw = yawToward(this.pos, P);
+  }
+
+  /** A line of fire at P (where it perceives him) from where it stands now: the ray from its bow to his chest is clear. */
+  private hasLineOfFire(ctx: SimContext, P: Vec3): boolean {
+    return ctx.physics.lineOfSight(this.bowAt(this.pos, yawToward(this.pos, P)), this.chestAt(P));
+  }
+
+  /** THE DRAW at perceived target P, when it can (sight, cooldown, range, the fort's hold, line of fire, no squad-mate in
+   *  the lane, then the fort's volley bid or tryDraw's own checks): true when it drew (or bid in its fort's volley). The
+   *  one path every draw takes — the cornered archer's included. */
+  private tryShoot(ctx: SimContext, P: Vec3): boolean {
+    const Pc = this.chestAt(P);
+    const facing = yawToward(this.pos, P);
+    const bow = this.bowAt(this.pos, facing);
+    const range = dist3(bow, Pc);
+    // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
+    const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
+    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
+      const laneBlocked = pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear);
+      // (a meter: the longest it has held, a legal shot but for a squad-mate in the lane — the squad rule)
+      if (laneBlocked) {
+        if (this.laneHeld.at < ctx.time - ctx.dt - 1e-6) this.laneHeld.since = ctx.time;
+        this.laneHeld.at = ctx.time;
+        this.laneHeld.max = Math.max(this.laneHeld.max, ctx.time - this.laneHeld.since);
+      }
+      if (!laneBlocked) {
+        if (this.fortVolleyLive(ctx)) {
+          // THE FORT VOLLEY: this post's own draw check admits a draw — it BIDS (settleVolley, once every actor has
+          // updated: the post first in the fort's queue draws on this step, when the fort's gap is open) and holds its aim
+          if (this.drawAdmits(ctx, bow, Pc)) {
+            volleyOf(ctx.physics, this.fortId!).bids.push({ a: this, P: { ...P }, bow: { ...bow } });
+            this.role = 'hold';
+            this.wantYaw = facing;
+            return true;
+          }
+        } else if (this.tryDraw(ctx, P, bow)) return true;
+      } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
+    }
+    return false;
   }
 
   /**

@@ -20,7 +20,7 @@ import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shar
 import { earsFor } from './ears';
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
-import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
+import { squadFor, type Squad, type SquadMember } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
 import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
 
@@ -777,7 +777,6 @@ export class NinjaActor implements EnemyActor {
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.admit(ctx)) return NO_HIT; // a retired instance or an inert duplicate takes nothing and emits nothing
     if (this.dead) return NO_HIT;
-    this.squad?.wake(); // SQUAD HOLD: a struck member's cell is not held again before the next step's test
     this.settleSlept(ctx);
     // E-FINISH: a FINISHER is lethal whatever its health — no evade, no knockback, no launch; the blade dies on this
     // hit (the same death path, events and kill credit) and holds the 'finished' pose facing its executioner first.
@@ -987,7 +986,11 @@ export class NinjaActor implements EnemyActor {
   update(ctx: SimContext): void {
     if (!this.admit(ctx)) return;
     const dt = ctx.dt;
-    this.creditSlept(ctx);
+    // E-SLEEP.1: the time it slept (the Sim skipped it while dormant) — what this update's dt does not cover; cooldowns
+    // that would have run out meanwhile run out now (capped). Every-step and thin updates leave nothing uncovered.
+    const slept = this.lastUpdateAt === -Infinity ? 0 : ctx.time - this.lastUpdateAt - dt;
+    this.lastUpdateAt = ctx.time;
+    if (slept > 1e-6) this.elapseSlept(Math.min(slept, SLEEP.sleptCap));
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
@@ -1307,7 +1310,7 @@ export class NinjaActor implements EnemyActor {
    * O(1): field reads and the squad's counters; allocates nothing. Events (a hit, a squad-mate's relay, a fire lit)
    * change these fields directly, so the very next evaluation sees them without an update.
    */
-  canSleep(ctx?: SimContext): boolean | 'hold' {
+  canSleep(ctx?: SimContext): boolean {
     // an inert duplicate or a retired instance never acts: let the Sim skip it (it is never ticked at full rate)
     if (this.admission === 'inert' || this.retired) return true;
     if (!this.placed || !this.squad || this.neverSleeps || this.standDownPending || this.rearm) return false;
@@ -1319,126 +1322,8 @@ export class NinjaActor implements EnemyActor {
     // E-SLEEP.5: never while ANOTHER living body (any group or faction) is close enough to touch it — separation would
     // move it at full rate (shared bodyNearby; without the step's context, the squad's latest one)
     const c = ctx ?? (this.squad.lastContext as SimContext | null);
-    if (c && bodyNearby(c, this)) {
-      this.squad.wake(); // SQUAD HOLD: a body close enough to touch a member wakes its whole cell
-      return false;
-    }
-    if (!this.squad.atRest(ctx?.time)) return false;
-    // SQUAD HOLD: its whole cell is held this step (Squad.holdNow: every member ready, nothing in the wake box) — the
-    // Sim skips it at any distance; otherwise the distance tiers as before
-    if (ctx && this.meter === 0 && this.holdReady() && this.squad.holdNow(ctx)) {
-      // held this step: the Sim skips its update — its own at-rest clocks advance here instead, once
-      this.heldTick(ctx);
-      return 'hold';
-    }
-    return true;
-  }
-  /** SQUAD HOLD (HoldMember): at rest with an empty detection meter and no other body close enough to touch it. */
-  holdReady(): boolean {
-    if (this.admission === 'inert' || this.retired || this.dead) return true;
-    if (!this.placed || !this.squad || this.neverSleeps || this.standDownPending || this.rearm || this.meter !== 0) return false;
-    if (!this.atRest()) return false;
-    // its turn toward its post yaw has settled (the next update would not move it: an exponential damp reaches a fixed
-    // point) — a held guard faces exactly where an updated one would
-    if (dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, FIXED_DT) !== this.yaw) return false;
-    if (this.footingT !== 0 || this.shoutFlash !== 0) return false;
-    // (another body close enough to touch it is its own canSleep's test, every step, before it can be held)
-    // its support is terrain or a STATIC solid of the level, and no moving solid touches its body
-    const c = this.squad!.lastContext as SimContext | null;
-    return c === null || this.staticSupport(c);
-  }
-  /** Its support at its feet is terrain or one of the level's own solids (cached while it has not moved). */
-  private supportAt: Vec3 | null = null;
-  private supportStatic = false;
-  private supportVersion = NaN;
-  private supportCount = -1;
-  /** Re-checked whenever it moved, the dynamic solids changed (PhysicsWorld.dynamicVersion) or a static solid was added. */
-  private staticSupport(ctx: SimContext): boolean {
-    const p = this.pos;
-    const c = this.supportAt;
-    const v = ctx.physics.dynamicVersion();
-    const n = ctx.level.solids.length;
-    if (c && c.x === p.x && c.y === p.y && c.z === p.z && v === this.supportVersion && n === this.supportCount) return this.supportStatic;
-    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05);
-    // standing ON it (its feet at the support's top: a body whose floor just went is not "on terrain" 4 m below)
-    let ok = Math.abs(g.y - p.y) <= 0.02 && (g.solid === null || ctx.level.solids.includes(g.solid));
-    // and no moving solid touches its body (a gate leaf or bar swinging into it would push it)
-    if (ok) {
-      const b = this.bounds();
-      const m = 0.05;
-      for (const d of ctx.physics.dynamicSolids()) {
-        const q = d.box;
-        if (q.min.x < b.max.x + m && q.max.x > b.min.x - m && q.min.y < b.max.y + m && q.max.y > b.min.y - m && q.min.z < b.max.z + m && q.max.z > b.min.z - m) {
-          ok = false;
-          break;
-        }
-      }
-    }
-    this.supportStatic = ok;
-    this.supportAt = { x: p.x, y: p.y, z: p.z };
-    this.supportVersion = v;
-    this.supportCount = n;
-    return ok;
-  }
-  /**
-   * E-SLEEP.1, the opening of EVERY step a member advances (update() and the held tick share it): the time since its last
-   * step that this step's dt does not cover — skipped while dormant, or the shortfall when a hit-stop step is shorter
-   * than the one before — is credited to its cooldowns (capped); then its last-update time is this step's.
-   */
-  private creditSlept(ctx: SimContext): void {
-    const slept = this.lastUpdateAt === -Infinity ? 0 : ctx.time - this.lastUpdateAt - ctx.dt;
-    this.lastUpdateAt = ctx.time;
-    if (slept > 1e-6) this.elapseSlept(Math.min(slept, SLEEP.sleptCap));
-  }
-  /**
-   * SQUAD HOLD: the step's at-rest bookkeeping of a HELD member, run by its cell instead of update() — exactly what
-   * update() would change for a member at rest (it neither perceives anything, nor steers, nor moves: the cell's wake
-   * box guarantees it), in update()'s own order: its clocks run, its distraction feed is read (every impact is outside
-   * the box, so beyond its hearing), its last-seen clock and its animation time advance. So the member that wakes is
-   * the member that had updated every step.
-   */
-  heldTick(ctx: SimContext): void {
-    if (this.dead || this.admission === 'inert' || this.retired) return;
-    // ONCE per step (whatever asks): the clocks of a step are advanced by its update OR by this, never both
-    if (this.lastUpdateAt === ctx.time) return;
-    const dt = ctx.dt;
-    // the same step opening as update(): its uncovered time credited first (a hit-stop step SHORTER than the last one
-    // leaves time no dt covers — update() credits it to the cooldowns, so the held tick does too)
-    this.creditSlept(ctx);
-    const ears = earsFor(ctx);
-    this.earsRef = ears;
-    this.heardSeq = ears.lastSeq;
-    this.health.tick(dt);
-    this.steer.tick(dt);
-    if (this.inAmbush()) {
-      // lying in wait: update() returns after its ambush step (no other clock runs)
-      this.updateAnim(dt);
-      return;
-    }
-    this.meleeRearm = Math.max(0, this.meleeRearm - dt);
-    this.flinchImmunity = Math.max(0, this.flinchImmunity - dt);
-    this.backstepCd = Math.max(0, this.backstepCd - dt);
-    if (!this.isDown()) this.downImmunity = Math.max(0, this.downImmunity - dt);
-    this.throwCooldown = Math.max(0, this.throwCooldown - dt * (this.squad?.turtling(ctx.time) ? 2 : 1));
-    this.sinceSeen += dt; // (perception: nothing seen)
-    this.updateAnim(dt);
-  }
-  /** SQUAD HOLD (HoldMember): its post grown by its farthest sight (seated or standing) and the loudest sound it hears
-   *  (a sprint through a thicket, a landing, an impact), and its ambush trigger's circle; plus HOLD.travel. */
-  growWakeBox(box: { min: Vec3; max: Vec3 } | null): { min: Vec3; max: Vec3 } {
-    const r = Math.max(this.visionRangeNow(false), STEALTH.noiseThicketSprint, STEALTH.noiseSprint, STEALTH.noiseLand, STEALTH.noiseImpact) + HOLD.travel;
-    const b = box ?? { min: { x: Infinity, y: Infinity, z: Infinity }, max: { x: -Infinity, y: -Infinity, z: -Infinity } };
-    const add = (p: Vec3, g: number) => {
-      b.min.x = Math.min(b.min.x, p.x - g);
-      b.min.y = Math.min(b.min.y, p.y - g);
-      b.min.z = Math.min(b.min.z, p.z - g);
-      b.max.x = Math.max(b.max.x, p.x + g);
-      b.max.y = Math.max(b.max.y, p.y + g);
-      b.max.z = Math.max(b.max.z, p.z + g);
-    };
-    add(this.pos, r);
-    if (this.ambush && this.lurking) add(this.ambush.at, this.ambush.radius + NINJA_AI.ambushDy + HOLD.travel);
-    return b;
+    if (c && bodyNearby(c, this)) return false;
+    return this.squad.atRest(ctx?.time);
   }
   /**
    * E-SLEEP.5 (shared RestingActor): this blade is doing NOTHING — its own sleep conditions WITHOUT the group check, so
