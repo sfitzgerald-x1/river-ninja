@@ -637,4 +637,40 @@ describe('GPU warm-up state handling', () => {
     }
   });
 
+
+  it('an update the caller asks for WHILE the compile is pending is kept, on success and on rejection (Sol, #453)', async () => {
+    for (const which of ['renderer', 'light'] as const) {
+      for (const fail of [false, true]) {
+        const scene = new T.Scene();
+        const box = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+        box.castShadow = true;
+        const sun = new T.DirectionalLight();
+        sun.castShadow = true;
+        scene.add(box, sun);
+        const shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: false, autoUpdate: which === 'light' };
+        sun.shadow.autoUpdate = false;
+        sun.shadow.needsUpdate = false;
+        const r = shadowingRenderer(shadowMap);
+        let settle!: (ok: boolean) => void;
+        (r as { compileAsync: unknown }).compileAsync = () =>
+          new Promise<T.Object3D>((res, rej) => {
+            settle = (ok) => (ok ? res(scene) : rej(new Error('compile failed')));
+          });
+        const cam = new T.PerspectiveCamera();
+        const run = warmUp(r, scene, cam, () => r.render(scene, cam));
+        await Promise.resolve();
+        // the game asks for a shadow update while the compile is in flight
+        if (which === 'renderer') shadowMap.needsUpdate = true;
+        sun.shadow.needsUpdate = true;
+        settle(!fail);
+        if (fail) await expect(run).rejects.toThrow('compile failed');
+        else await run;
+        if (which === 'renderer') expect(shadowMap.needsUpdate).toBe(true);
+        expect(sun.shadow.needsUpdate).toBe(true);
+        expect(sun.shadow.autoUpdate).toBe(false);
+        expect(shadowMap.autoUpdate).toBe(which === 'light');
+        disposeShadowWarmSets(r);
+      }
+    }
+  });
 });
