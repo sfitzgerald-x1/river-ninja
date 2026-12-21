@@ -292,11 +292,15 @@ export class PhysicsWorld {
   /** All solids whose box overlaps `b`: statics in insertion order, then dynamic solids in list order. A new array the
    *  caller may keep. */
   querySolids(b: Box3): Solid[] {
-    return this.queryInto(b, []);
+    const out: Solid[] = [];
+    this.queryInto(b, out);
+    return out;
   }
 
   // Scratch (allocation-free steady state). Each internal call site owns its list / box: a list is valid until that
-  // site's next call; none is ever returned to a caller.
+  // site's next call; none is ever returned to a caller. The lists are COUNTED (queryInto / zoneCandidates return how
+  // many leading entries are this call's; the rest are stale): emptying an array with `length = 0` drops its backing
+  // store in V8, so every next push reallocated it (perf, 2026-12-21: ≈ 28 KiB a sim step on the journey).
   private readonly qCands: Solid[] = [];
   private readonly qGround: Solid[] = [];
   private readonly qUnder: Solid[] = [];
@@ -318,9 +322,9 @@ export class PhysicsWorld {
   private readonly under = { y: 0, solid: null as Solid | null };
   private readonly byOrder = (p: Solid, q: Solid): number => (this.order.get(p) ?? 0) - (this.order.get(q) ?? 0);
 
-  /** querySolids into `out` (cleared first); returns `out`. */
-  private queryInto(b: Box3, out: Solid[]): Solid[] {
-    out.length = 0;
+  /** querySolids into the first n entries of `out` (later entries are stale: never read them); returns n. */
+  private queryInto(b: Box3, out: Solid[]): number {
+    let n = 0;
     const st = ++this.stamp;
     for (let cx = Math.floor(b.min.x / CELL); cx <= Math.floor(b.max.x / CELL); cx++)
       for (let cz = Math.floor(b.min.z / CELL); cz <= Math.floor(b.max.z / CELL); cz++) {
@@ -329,14 +333,16 @@ export class PhysicsWorld {
         for (const s of arr) {
           if (this.marks.get(s) === st) continue;
           this.marks.set(s, st);
-          if (solidOverlaps(s, b)) out.push(s);
+          if (solidOverlaps(s, b)) out[n++] = s;
         }
       }
     // insertion sort by insertion order: allocation-free (Array#sort allocates its sort state on every call), and the
-    // candidate lists are short; long lists keep the library sort
-    if (out.length > 24) out.sort(this.byOrder);
-    else
-      for (let i = 1; i < out.length; i++) {
+    // candidate lists are short; long lists keep the library sort (over exactly the n entries)
+    if (n > 24) {
+      out.length = n;
+      out.sort(this.byOrder);
+    } else
+      for (let i = 1; i < n; i++) {
         const v = out[i];
         const k = this.order.get(v) ?? 0;
         let j = i - 1;
@@ -346,8 +352,8 @@ export class PhysicsWorld {
         }
         out[j + 1] = v;
       }
-    for (const s of this.dynamic) if (solidOverlaps(s, b)) out.push(s); // dynamic solids follow, in list order
-    return out;
+    for (const s of this.dynamic) if (solidOverlaps(s, b)) out[n++] = s; // dynamic solids follow, in list order
+    return n;
   }
 
   /** Does any solid (static or dynamic) overlap `b`? (= querySolids(b).length > 0, without building the list) */
@@ -398,7 +404,9 @@ export class PhysicsWorld {
     probe.max.x = x + 0.01;
     probe.max.y = fromY;
     probe.max.z = z + 0.01;
-    for (const s of this.queryInto(probe, this.qGround)) {
+    const q = this.qGround;
+    for (let i = 0, n = this.queryInto(probe, q); i < n; i++) {
+      const s = q[i];
       if (s.box.max.y <= fromY + EPS && s.box.max.y > best) {
         best = s.box.max.y;
         solid = s;
@@ -418,15 +426,20 @@ export class PhysicsWorld {
   zonesAt(b: Box3, kind?: ZoneKind, out: Zone[] = []): Zone[] {
     const zs = this.level.zones;
     out.length = 0;
-    for (const i of this.zoneCandidates(b)) {
-      const z = zs[i];
+    const zc = this.zoneOut;
+    for (let k = 0, n = this.zoneCandidates(b); k < n; k++) {
+      const z = zs[zc[k]];
       if ((kind === undefined || z.kind === kind) && boxesOverlap(z.box, b)) out.push(z);
     }
     return out;
   }
   inZone(b: Box3, kind: ZoneKind): boolean {
     const zs = this.level.zones;
-    for (const i of this.zoneCandidates(b)) if (zs[i].kind === kind && boxesOverlap(zs[i].box, b)) return true;
+    const zc = this.zoneOut;
+    for (let k = 0, n = this.zoneCandidates(b); k < n; k++) {
+      const i = zc[k];
+      if (zs[i].kind === kind && boxesOverlap(zs[i].box, b)) return true;
+    }
     return false;
   }
 
@@ -437,9 +450,9 @@ export class PhysicsWorld {
   private zoneStamp = 0;
   private readonly zoneOut: number[] = [];
 
-  /** Indices of zones whose grid cells the box touches, ascending (level order), each once. A scratch list, valid until
-   *  the next call (both callers iterate it at once). */
-  private zoneCandidates(b: Box3): number[] {
+  /** Indices of zones whose grid cells the box touches, ascending (level order), each once: the first n entries of the
+   *  scratch `zoneOut` (later ones stale), valid until the next call (both callers iterate it at once). Returns n. */
+  private zoneCandidates(b: Box3): number {
     const zs = this.level.zones;
     if (this.zoneGridOf !== zs || this.zoneGridLen !== zs.length) {
       this.zoneGrid.clear();
@@ -464,7 +477,7 @@ export class PhysicsWorld {
     }
     const st = ++this.zoneStamp;
     const out = this.zoneOut;
-    out.length = 0;
+    let n = 0;
     for (let cx = Math.floor(b.min.x / ZONE_CELL); cx <= Math.floor(b.max.x / ZONE_CELL); cx++)
       for (let cz = Math.floor(b.min.z / ZONE_CELL); cz <= Math.floor(b.max.z / ZONE_CELL); cz++) {
         const arr = this.zoneGrid.get(this.key(cx, cz));
@@ -472,10 +485,10 @@ export class PhysicsWorld {
         for (const i of arr) {
           if (this.zoneMarks[i] === st) continue;
           this.zoneMarks[i] = st;
-          out.push(i);
+          out[n++] = i;
         }
       }
-    for (let i = 1; i < out.length; i++) {
+    for (let i = 1; i < n; i++) {
       // insertion sort (allocation-free; candidate lists are short and nearly sorted)
       const v = out[i];
       let j = i - 1;
@@ -485,7 +498,7 @@ export class PhysicsWorld {
       }
       out[j + 1] = v;
     }
-    return out;
+    return n;
   }
 
   private readonly river = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
@@ -573,7 +586,9 @@ export class PhysicsWorld {
     probe.max.x = body.pos.x + rs;
     probe.max.y = fromY + EPS;
     probe.max.z = body.pos.z + rs;
-    for (const s of this.queryInto(probe, this.qUnder)) {
+    const q = this.qUnder;
+    for (let i = 0, n = this.queryInto(probe, q); i < n; i++) {
+      const s = q[i];
       const top = s.box.max.y;
       if (top <= fromY + EPS && top > best) {
         best = top;
@@ -589,7 +604,8 @@ export class PhysicsWorld {
 
   /** Does a solid overlapping `b` rise above `y`? (= querySolids(b).some(s => s.box.max.y > y)) */
   private anyAbove(b: Box3, y: number): boolean {
-    for (const s of this.queryInto(b, this.qProbe)) if (s.box.max.y > y) return true;
+    const q = this.qProbe;
+    for (let i = 0, n = this.queryInto(b, q); i < n; i++) if (q[i].box.max.y > y) return true;
     return false;
   }
 
@@ -602,7 +618,9 @@ export class PhysicsWorld {
     for (let pass = 0; pass < 3; pass++) {
       const bb = fillBodyBox(this.bDepen, body, body.pos.y);
       let moved = false;
-      for (const s of this.queryInto(bb, this.qDepen)) {
+      const q = this.qDepen;
+      for (let i = 0, n = this.queryInto(bb, q); i < n; i++) {
+        const s = q[i];
         if (s.shape === 'cylinder') continue; // (round stems: the sweep's radial push)
         if (s.box.max.y <= body.pos.y + EPS || s.box.min.y >= body.pos.y + body.height - EPS) continue;
         if (s.box.max.x <= bb.min.x + EPS || s.box.min.x >= bb.max.x - EPS || s.box.max.z <= bb.min.z + EPS || s.box.min.z >= bb.max.z - EPS) continue;
@@ -643,13 +661,15 @@ export class PhysicsWorld {
     let hit: Solid | null = null;
     // Resolve against the NEAREST blocking face along the move first (statics and dynamics together): resolving a
     // farther solid first could leave the body embedded in a nearer one (e.g. a closing gate in front of a wall).
-    const cands = this.queryInto(bb, this.qCands);
+    const cands = this.qCands;
+    const nc = this.queryInto(bb, cands);
     // Step-up first: if every solid the proposed footprint touches is low enough to step onto, climb straight to the
     // highest of them (a low lip in front of a higher step must not stall the body at the lip).
-    if (stepH > 0 && cands.length) {
+    if (stepH > 0 && nc) {
       let top = -Infinity;
       let allLow = true;
-      for (const s of cands) {
+      for (let i = 0; i < nc; i++) {
+        const s = cands[i];
         if (s.box.max.y <= body.pos.y + EPS) continue;
         if (s.box.max.y - body.pos.y > stepH) {
           allLow = false;
@@ -660,7 +680,7 @@ export class PhysicsWorld {
       // (falls through: the solid loop below skips tops now under the feet, and the terrain checks still apply)
       if (allLow && top > -Infinity && this.isFree(fillBodyBox(this.bFree, body, top + EPS))) body.pos.y = top + EPS;
     }
-    if (cands.length > 1) {
+    if (nc > 1) {
       // distance of each solid's ACTUAL blocking face along the move (round stems: the circle's face at this footprint)
       const other: 'x' | 'z' = ax === 'x' ? 'z' : 'x';
       const face = (sd: Solid): number => {
@@ -674,9 +694,8 @@ export class PhysicsWorld {
       };
       // stable insertion sort on precomputed keys (= Array#sort by face(p) − face(q), without its allocations)
       const keys = this.faceKeys;
-      keys.length = cands.length;
-      for (let i = 0; i < cands.length; i++) keys[i] = face(cands[i]);
-      for (let i = 1; i < cands.length; i++) {
+      for (let i = 0; i < nc; i++) keys[i] = face(cands[i]);
+      for (let i = 1; i < nc; i++) {
         const v = cands[i];
         const k = keys[i];
         let j = i - 1;
@@ -689,7 +708,8 @@ export class PhysicsWorld {
         keys[j + 1] = k;
       }
     }
-    for (const s of cands) {
+    for (let i = 0; i < nc; i++) {
+      const s = cands[i];
       // ignore solids we are standing on top of (within epsilon)
       if (s.box.max.y <= body.pos.y + EPS) continue;
       // (already inside it before the step — strictly, on every axis: not a hit along the move)
@@ -818,7 +838,9 @@ export class PhysicsWorld {
     if (d > 0) {
       // the LOWEST ceiling above the head wins (never stop at a higher one and end inside a lower neighbour)
       let ceil: Solid | null = null;
-      for (const s of this.queryInto(bb, this.qCeil)) {
+      const q = this.qCeil;
+      for (let i = 0, n = this.queryInto(bb, q); i < n; i++) {
+        const s = q[i];
         if (s.box.min.y >= prev + body.height - EPS && (!ceil || s.box.min.y < ceil.box.min.y)) ceil = s;
       }
       if (ceil) {
@@ -867,7 +889,7 @@ export class PhysicsWorld {
         p.min.z = k === 2 ? bb.max.z : bb.min.z - e;
         p.max.z = k === 2 ? bb.max.z + e : bb.min.z;
       }
-      const s = this.queryInto(p, this.qProbe)[0];
+      const s = this.queryInto(p, this.qProbe) > 0 ? this.qProbe[0] : undefined;
       if (s)
         c.walls.push({
           normal: s.shape === 'cylinder' ? radialNormal(s, body.pos.x, body.pos.z) : { x: k === 0 ? -1 : k === 1 ? 1 : 0, y: 0, z: k === 2 ? -1 : k === 3 ? 1 : 0 },
@@ -1020,7 +1042,9 @@ export class PhysicsWorld {
     q.max.z = Math.max(fz, to.z) + PAD;
     let found = false;
     const h = this.hit;
-    if (!terrainOnly) for (const s of this.queryInto(q, this.qRay)) {
+    const qr = this.qRay;
+    if (!terrainOnly) for (let i = 0, n = this.queryInto(q, qr); i < n; i++) {
+      const s = qr[i];
       const ok = s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h);
       if (ok && (!found || h.t < out.t)) {
         found = true;
