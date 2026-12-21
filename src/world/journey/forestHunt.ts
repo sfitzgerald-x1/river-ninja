@@ -54,7 +54,7 @@ export const FOREST_HUNT_OF = new WeakMap<Level, ForestHuntRecord>();
 export interface ForestHuntRecord {
   bounds: { x: number; z: number }[];
   removed: { enemies: number[]; solids: number[]; decor: number; bamboo: number; zones: number[]; paths: string[] };
-  hunters: { id: number; group: number; kind: 'lone' | 'nest'; x: number; z: number; moved: number }[];
+  hunters: { id: number; group: number; kind: 'lone' | 'nest'; x: number; z: number; moved: number; hide: number }[];
   omitted: { x: number; z: number; why: string }[];
   trails: string[];
 }
@@ -69,8 +69,8 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   if (!leg4) return;
   const hf = new Heightfield(level.terrain);
   const th = (x: number, z: number) => hf.height(x, z);
-  const replaced = (kind: 'enemy' | 'zone' | 'decor' | 'solid' | 'checkpoint', id: number, removed = false) =>
-    (stretch.replaced ??= []).push({ kind, id, by: F.by, ...(removed ? { removed: true } : {}) });
+  const replaced = (kind: 'enemy' | 'zone' | 'decor' | 'solid' | 'checkpoint', id: number, how?: 'removed' | 'added') =>
+    (stretch.replaced ??= []).push({ kind, id, by: F.by, ...(how === 'removed' ? { removed: true } : how === 'added' ? { added: true } : {}) });
 
   // (1) THE FLOOR: a flood of walkable, dry ground from the stair's top (2 m cells), its outline the terrain coder's
   const water0 = new PhysicsWorld({ terrain: level.terrain, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
@@ -85,31 +85,36 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const oldIds = new Set<number>(F.oldIds);
   const old = level.spawns.enemies.filter((e) => oldIds.has(e.id));
   level.spawns.enemies = level.spawns.enemies.filter((e) => !oldIds.has(e.id));
-  const groundAt = (b: Solid['box']) => th(cx(b), cz(b));
+  const ringTop = (b: Solid['box']) => {
+    let hi = -Infinity;
+    for (let x = b.min.x - 1; x <= b.max.x + 1 + 1e-9; x += 0.5)
+      for (let z = b.min.z - 1; z <= b.max.z + 1 + 1e-9; z += 0.5) if (x < b.min.x || x > b.max.x || z < b.min.z || z > b.max.z) hi = Math.max(hi, th(x, z));
+    return hi;
+  };
   const retireSolid = (s: Solid) => {
     if (inside(cx(s.box), cz(s.box)) && ['forest-palisade', 'torii-post', 'stepping-stone'].includes(s.tag ?? '')) return true;
-    // (a rock standing more than 2 m over its ground: a top the hunt has no answer to)
-    if (inside(cx(s.box), cz(s.box)) && s.tag === 'rock' && s.box.max.y - groundAt(s.box) > 2) return true;
+    // (a rock standing more than 2 m over the highest ground in the 1 m ring round it: a top the hunt has no answer to)
+    if (inside(cx(s.box), cz(s.box)) && s.tag === 'rock' && s.box.max.y - ringTop(s.box) > 2) return true;
     // (the main river's ford stones under the spur — the terrain coder's list; a ford north of the spur's tip stays)
     if ((s.tag === 'stepping-stone' || s.tag === 'stream-stone') && cx(s.box) > 54 && cx(s.box) < 86 && cz(s.box) > 540 && cz(s.box) < 680) return true;
     return false;
   };
   for (const s of level.solids.filter(retireSolid)) {
     rec.removed.solids.push(s.id);
-    replaced('solid', s.id, true);
+    replaced('solid', s.id, 'removed');
   }
   level.solids = level.solids.filter((s) => !retireSolid(s));
   const retireDecor = (d: Decor) => inside(d.pos.x, d.pos.z) && (d.kind === 'bamboo' || d.kind === 'torii' || (d.kind === 'stoneLantern' && d.tag === 'snow-road'));
   for (const d of level.decor.filter(retireDecor)) {
     rec.removed.decor++;
     if (d.kind === 'bamboo') rec.removed.bamboo++;
-    replaced('decor', d.id, true);
+    replaced('decor', d.id, 'removed');
   }
   level.decor = level.decor.filter((d) => !retireDecor(d));
   const retireZone = (z: Zone) => z.kind === 'thicket' && inside(cx(z.box), cz(z.box));
   for (const z of level.zones.filter(retireZone)) {
     rec.removed.zones.push(z.id);
-    replaced('zone', z.id, true);
+    replaced('zone', z.id, 'removed');
   }
   level.zones = level.zones.filter((z) => !retireZone(z));
   const roadGone = (level.paths ?? []).filter((p) => p.leg === 4 && F.roadIds.test(p.id) && p.points.every((q) => inside(q.x, q.z) || q.z < S0.z));
@@ -128,6 +133,9 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const phys = new PhysicsWorld(level);
   const feetY = (x: number, z: number) => Math.round(phys.groundHeight(x, z, th(x, z) + 3).y * 1000) / 1000;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const addDecor = (d: Decor) => (level.decor.push(d), replaced('decor', d.id, 'added'));
+  const addSolid = (q: Solid) => (level.solids.push(q), replaced('solid', q.id, 'added'));
+  const addZone = (q: Zone) => (level.zones.push(q), replaced('zone', q.id, 'added'));
 
   // the trails
   const lit = new Set<string>();
@@ -140,7 +148,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     rec.trails.push(id);
   }
   // the lanterns
-  for (const l of FOREST_DESIGN.lanterns) level.decor.push({ leg: 4, id: decorId(), kind: 'stoneLantern', pos: { x: l.x, y: feetY(l.x, l.z), z: l.z }, yaw: 0, scale: 1, seed: Math.round(Math.abs(l.x * 131 + l.z * 17)) % 100_000, tag: l.lit ? 'forest-lantern-lit' : 'forest-lantern-dark' });
+  for (const l of FOREST_DESIGN.lanterns) addDecor({ leg: 4, id: decorId(), kind: 'stoneLantern', pos: { x: l.x, y: feetY(l.x, l.z), z: l.z }, yaw: 0, scale: 1, seed: Math.round(Math.abs(l.x * 131 + l.z * 17)) % 100_000, tag: l.lit ? 'forest-lantern-lit' : 'forest-lantern-dark' });
   // the glade's checkpoint (16, "the forest clearing": moved, id kept)
   const cp16 = level.checkpoints.find((c) => c.name === 'the forest clearing' && !c.shrine);
   if (cp16) {
@@ -155,15 +163,16 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   for (let x = D6.x0; x <= D6.x1; x += 0.5) for (let z = D6.z0; z <= D6.z1; z += 0.5) floor = Math.min(floor, th(x, z));
   const zm = (D6.z0 + D6.z1) / 2;
   const rock = (x0: number, z0: number, x1: number, z1: number, y0: number, y1: number, tag: string): Solid => ({ leg: 4, id: solidId(), box: box3(x0, y0, z0, x1, y1, z1), material: 'rock', tag });
-  level.solids.push(rock(D6.x0, D6.z0, D6.x1, zm - D6.slit / 2, floor - 1, r3(crest), 'spur-slit'), rock(D6.x0, zm + D6.slit / 2, D6.x1, D6.z1, floor - 1, r3(crest), 'spur-slit'));
+  addSolid(rock(D6.x0, D6.z0, D6.x1, zm - D6.slit / 2, floor - 1, r3(crest), 'spur-slit'));
+  addSolid(rock(D6.x0, zm + D6.slit / 2, D6.x1, D6.z1, floor - 1, r3(crest), 'spur-slit'));
   // the shrine stone at D7, the fallen lantern at D8 (low tops: ≤ 0.8 m)
   const node = (id: string) => FOREST_DESIGN.nodes.find((n) => n.id === id)!;
   const D7 = node('D7');
   const D8 = node('D8');
   const g7 = feetY(D7.x, D7.z);
   const g8 = feetY(D8.x, D8.z);
-  level.solids.push(rock(D7.x - 0.5, D7.z - 0.5, D7.x + 0.5, D7.z + 0.5, g7 - 0.3, r3(g7 + 0.6), 'shrine-stone'));
-  level.solids.push({ leg: 4, id: solidId(), box: box3(D8.x - 1.2, g8 - 0.2, D8.z - 0.4, D8.x + 1.2, r3(g8 + 0.8), D8.z + 0.4), material: 'stone', tag: 'fallen-lantern' });
+  addSolid(rock(D7.x - 0.5, D7.z - 0.5, D7.x + 0.5, D7.z + 0.5, g7 - 0.3, r3(g7 + 0.6), 'shrine-stone'));
+  addSolid({ leg: 4, id: solidId(), box: box3(D8.x - 1.2, g8 - 0.2, D8.z - 0.4, D8.x + 1.2, r3(g8 + 0.8), D8.z + 0.4), material: 'stone', tag: 'fallen-lantern' });
   // the ink caches (D1, D7): one pip each
   for (const d of [node('D1'), D7]) (level.pickups ??= []).push({ leg: 4, id: pickupId(), pos: { x: d.x + 1.5, y: feetY(d.x + 1.5, d.z), z: d.z }, kind: 'pip' } as Pickup);
 
@@ -189,6 +198,43 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     const y = th(x, z);
     if (level.solids.some((s) => x > s.box.min.x - 0.4 && x < s.box.max.x + 0.4 && z > s.box.min.z - 0.4 && z < s.box.max.z + 0.4 && s.box.max.y > y + 0.2 && s.box.min.y < y + 1.8)) return 'a solid';
     return null;
+  };
+  // plantable floor: inside the outline, off every trail (its `trailHalf`) and outside every clearing and the glade
+  const halfT = F.trailHalf;
+  const plantable = (x: number, z: number) => {
+    if (!inside(x, z)) return false;
+    for (const n of FOREST_DESIGN.nodes) if (Math.hypot(n.x - x, n.z - z) <= n.r) return false;
+    for (const t of FOREST_DESIGN.trails)
+      for (let i = 0; i + 1 < t.pts.length; i++) {
+        const [ax, az] = t.pts[i];
+        const [bx, bz] = t.pts[i + 1];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+        if (Math.hypot(x - ax - u * dx, z - az - u * dz) <= halfT) return false;
+      }
+    return true;
+  };
+  const share = (cx0: number, cz0: number) => {
+    let n = 0;
+    let k = 0;
+    for (let x = cx0 - F.hide.size / 2 + 0.25; x < cx0 + F.hide.size / 2; x += 0.5)
+      for (let z = cz0 - F.hide.size / 2 + 0.25; z < cz0 + F.hide.size / 2; z += 0.5) (k++, plantable(x, z) && n++);
+    return n / k;
+  };
+  const hideSpot = (px: number, pz: number) => {
+    const back = Math.atan2(pz - S0.z, px - S0.x);
+    let best = { x: px, z: pz, s: -1, off: Infinity };
+    for (const r of [F.hide.behind, F.hide.behind + 1, F.hide.behind + 2])
+      for (let a = 0; a < 16; a++) {
+        const ang = back + (a * Math.PI) / 8;
+        const x = px + r * Math.cos(ang);
+        const z = pz + r * Math.sin(ang);
+        const sh = Math.round(share(x, z) * 100) / 100;
+        const off = Math.min(a, 16 - a) + (r - F.hide.behind) * 0.5;
+        if (sh > best.s || (sh === best.s && off < best.off)) best = { x, z, s: sh, off };
+      }
+    return best;
   };
   const placed: { x: number; z: number; kind: 'lone' | 'nest'; group: number; moved: number }[] = [];
   for (const p of FOREST_DESIGN.posts) {
@@ -229,18 +275,18 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     const yaw = rf(yawOf({ x: S0.x - p.x, y: 0, z: S0.z - p.z }));
     const pos = { x: rf(p.x), y, z: rf(p.z) };
     level.spawns.enemies.push({ leg: 4, id, kind: 'ninja', class: 'phantom', pos, yaw, groupId: gOf.get(p.group)!, ambush: { at: { ...pos }, radius: 4, hunt: F.id } });
-    replaced('enemy', id);
-    rec.hunters.push({ id, group: gOf.get(p.group)!, kind: p.kind, x: pos.x, z: pos.z, moved: rf(p.moved) });
-    // its hide: a thicket 3 m behind it (away from the entry)
-    const L = Math.hypot(S0.x - p.x, S0.z - p.z) || 1;
-    const hx = p.x - ((S0.x - p.x) / L) * F.hide.behind;
-    const hz = p.z - ((S0.z - p.z) / L) * F.hide.behind;
+    replaced('enemy', id, old.some((o) => o.id === id) ? undefined : 'added');
+    rec.hunters.push({ id, group: gOf.get(p.group)!, kind: p.kind, x: pos.x, z: pos.z, moved: rf(p.moved), hide: 0 });
+    // its hide: a thicket 3 … 5 m from it, where the most of its 5 × 5 m box is plantable floor (off every trail and every
+    // clearing: World Art plants the canes there) — straight behind it (away from the entry) when that ties
+    const { x: hx, z: hz, s: hideShare } = hideSpot(p.x, p.z);
     let lo = Infinity;
     let hi = -Infinity;
     for (let x = hx - F.hide.size / 2; x <= hx + F.hide.size / 2 + 1e-9; x += 0.5) for (let z = hz - F.hide.size / 2; z <= hz + F.hide.size / 2 + 1e-9; z += 0.5) (lo = Math.min(lo, th(x, z)), (hi = Math.max(hi, th(x, z))));
-    level.zones.push({ leg: 4, id: zoneId(), kind: 'thicket', box: box3(rf(hx - F.hide.size / 2), rf(lo - 0.05), rf(hz - F.hide.size / 2), rf(hx + F.hide.size / 2), rf(hi + 3), rf(hz + F.hide.size / 2)), tag: 'hunter-hide' });
+    rec.hunters[rec.hunters.length - 1].hide = hideShare;
+    addZone({ leg: 4, id: zoneId(), kind: 'thicket', box: box3(rf(hx - F.hide.size / 2), rf(lo - 0.05), rf(hz - F.hide.size / 2), rf(hx + F.hide.size / 2), rf(hi + 3), rf(hz + F.hide.size / 2)), tag: 'hunter-hide' });
   });
-  for (const o of old) if (!usedOld.has(o.id)) replaced('enemy', o.id, true);
+  for (const o of old) if (!usedOld.has(o.id)) replaced('enemy', o.id, 'removed');
 
   // (5) THE HUNT
   level.hunts = [
