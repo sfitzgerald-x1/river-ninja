@@ -81,8 +81,11 @@ describe("the hunters' forest on the built level", () => {
         `FOREST seed ${seed}: ${hunters.length} hunters (moved ${rec.hunters.filter((q) => q.moved > 0).length}, ≤ ${Math.max(...rec.hunters.map((q) => q.moved)).toFixed(1)} m); ` +
           `walk ${walk.len.toFixed(0)} m wakes ${walk.first45} in 45 m / ${walk.woken}; sprint ${sprint.len.toFixed(0)} m wakes ${sprint.first45} / ${sprint.woken}; ` +
           `covered ${(cov * 100).toFixed(1)} %; worst ${worst.n} within 30 m at ${worst.at}; high tops ${high.length}${high.length ? ': ' + high.join('; ') : ''}; ` +
-          `hides plantable ≥ ${Math.min(...rec.hunters.map((q) => q.hide)).toFixed(2)}; removed ${rec.removed.solids.length} solids, ${rec.removed.decor} decor (bamboo ${rec.removed.bamboo}), ${rec.removed.zones.length} thickets`,
+          `hides plantable ≥ ${Math.min(...rec.hunters.map((q) => q.hide)).toFixed(2)}; removed ${rec.removed.solids.length} solids, ${rec.removed.decor} decor (bamboo ${rec.removed.bamboo}, buried outside ${rec.removed.buried}), ${rec.removed.zones.length} thickets`,
       );
+      // (no bamboo stem left buried by the forest's ground: within 45 m of the bounds every stem's base is on the final ground)
+      const sunk = L.decor.filter((d) => d.kind === 'bamboo' && Math.abs(d.pos.x - 4) < 120 && d.pos.z > 520 && d.pos.z < 730 && d.pos.y < hf.height(d.pos.x, d.pos.z) - 0.02);
+      expect(sunk.map((d) => `#${d.id} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) ${(hf.height(d.pos.x, d.pos.z) - d.pos.y).toFixed(2)} m under`)).toEqual([]);
       expect(walk.first45).toBeGreaterThanOrEqual(1);
       expect(walk.woken).toBeGreaterThanOrEqual(3);
       expect(sprint.first45).toBeGreaterThanOrEqual(1);
