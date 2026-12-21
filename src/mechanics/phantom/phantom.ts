@@ -35,7 +35,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 import { HUNT, huntOfSpawn, isHuntMember } from './hunt';
@@ -1197,7 +1197,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.huntAuthored && ctx.player && hit.attackerId === ctx.player.id) {
       const hc = this.huntCtlAuthored(ctx);
       // the GLADE's truce, and a sleeper beyond its answer leash of him while he stands outside: no damage, no wake
-      if (this.huntUntouchable || hc?.untouchable(this, ctx.player) || hc?.gladeThrown(hit as { kind: string; pos: Vec3; thrown?: boolean }, ctx.time)) return NO_HIT;
+      if (this.huntUntouchable || hc?.untouchable(this, ctx.player) || hc?.gladeThrown(hit as { kind: string; pos: Vec3; thrown?: boolean; sourceId?: number }, ctx.time)) return NO_HIT;
       this.huntHitAt = ctx.time;
       // FROM OUTSIDE: a hunter he hurts while he stands outside the bounds starts no hunt — it and its group answer him
       // as main's ordinary leashed ambush (main's hit-sprung spring below, with its cue)
@@ -1390,6 +1390,10 @@ export class PhantomActor implements EnemyActor, Hunter {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.hunter) edgeToleranceFor(HUNT_EDGE_TOLERANCE, () => this.updateBody(ctx));
+    else this.updateBody(ctx);
+  }
+  private updateBody(ctx: SimContext): void {
     if (this.retired) return;
     if (this.hunter) this.huntTick(ctx); // (THE HUNT) its controller's step, before this hunter acts
     if (!this.claimId(ctx)) return;
@@ -3256,6 +3260,9 @@ export class PhantomActor implements EnemyActor, Hunter {
    * shout, the group's spring) change these fields directly, so the very next evaluation sees them without an update.
    */
   canSleep(ctx?: SimContext): boolean | 'hold' {
+    return this.hunter ? edgeToleranceFor(HUNT_EDGE_TOLERANCE, () => this.canSleepBody(ctx)) : this.canSleepBody(ctx);
+  }
+  private canSleepBody(ctx?: SimContext): boolean | 'hold' {
     if (this.hunter && ctx) this.huntTick(ctx); // (THE HUNT) its controller's step, before any hunter acts
     const sleeps = this.hunter ? this.huntHold(ctx) : this.sleepNow(ctx);
     // (view only) a step it sleeps through still runs its clip's clock, with that step's own dt — once (see animTime)
@@ -3494,6 +3501,9 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   /** (huntArrivalExists) its arrival search for him at `p`, as an AWAKE hunter (no lead: he is still); nothing of it kept */
   arrivalProbe(ctx: SimContext, p: Actor): boolean {
+    return edgeToleranceFor(HUNT_EDGE_TOLERANCE, () => this.arrivalProbeBody(ctx, p));
+  }
+  private arrivalProbeBody(ctx: SimContext, p: Actor): boolean {
     const role = this.hRole, count = this.searchCount, led = this.huntLed;
     this.hc ??= huntControllerFor(ctx, this.huntNamed!);
     this.hRole = 'striker';

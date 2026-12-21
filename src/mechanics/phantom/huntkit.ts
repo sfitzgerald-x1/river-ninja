@@ -42,6 +42,8 @@ export interface FieldOpts {
   glade?: boolean;
   /** every hunter's post yaw (default: facing the entry) */
   yaw?: number;
+  /** the ground's height (default flat 0) */
+  ground?: (x: number, z: number) => number;
 }
 
 /** The field: terrain on x / z −110…110; the hunt's bounds ±90; the trail straight up x = 0 from the entry (z −100) to
@@ -74,7 +76,7 @@ export function huntField(o: FieldOpts = {}): { level: Level; hunt: Hunt; spawns
   const level: Level = {
     name: 'hunt field',
     bounds: box3(-110, -30, -110, 110, 60, 110),
-    terrain: terrainFromFn(-110, -110, 1, 221, 221, () => 0),
+    terrain: terrainFromFn(-110, -110, 1, 221, 221, o.ground ?? (() => 0)),
     solids: [],
     zones: [],
     rivers: [],
