@@ -290,5 +290,13 @@ export class EnemySwipes {
     }
   }
   clear() { this.paths.clear(); this.sockets = undefined; this.cursor = 0; this.end(); }
+  /** For the load-time GPU warm-up only: put the (hidden, empty) batch in the scene for one warm draw so its program is
+   *  built before play; returns the undo. (It otherwise joins the scene on the first hostile cut, and its first draw
+   *  compiled mid-fight.) */
+  warmIn(): () => void {
+    if (this.mesh.parent) return () => undefined;
+    this.scene.add(this.mesh);
+    return () => this.mesh.removeFromParent();
+  }
   dispose() { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
 }
