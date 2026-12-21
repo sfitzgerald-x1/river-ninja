@@ -23,10 +23,13 @@ afterEach(() => { TESTKIT.activation = false; });
 /** One run: the world with activation on or off; `script(w, tick)` acts before each step and returns the input. The
  *  record: every step, every actor's id, position (5 dp), awareness and sequence, EVERY PHANTOM'S WHOLE view() (what the
  *  player sees: its animation clock, hit flash, presence, …), and every event. */
-function record(act: boolean, from: { x: number; z: number }, seconds: number, script: (w: B, k: number) => B) {
+function record(act: boolean, from: { x: number; z: number }, seconds: number, script: (w: B, k: number) => B, spawns: () => EnemySpawn[] = trio) {
   TESTKIT.activation = act;
-  const w = setupReal(trio(), at(from.x, 0, from.z), flatLevel(), 0) as B;
+  const w = setupReal(spawns(), at(from.x, 0, from.z), flatLevel(), 0) as B;
   TESTKIT.activation = false;
+  // (Sol, #448) REAL skipped updates: every call of each phantom's update(), counted
+  const updates: Record<number, number> = {};
+  for (const q of w.phantoms as B[]) { const u = q.update.bind(q); q.update = (c: B) => { updates[q.id] = (updates[q.id] ?? 0) + 1; u(c); }; }
   const log: string[] = [];
   w.sim.events.onAny((type: string, p: B) => log.push(`${w.sim.time.toFixed(4)} ${type} ${JSON.stringify(p, (_k, v) => (typeof v === 'number' ? Number(v.toFixed(5)) : v))}`));
   let h = 2166136261 >>> 0;
@@ -44,7 +47,15 @@ function record(act: boolean, from: { x: number; z: number }, seconds: number, s
       for (let i = 0; i < v.length; i++) h = Math.imul(h ^ v.charCodeAt(i), 16777619) >>> 0;
     }
   }
-  return { hash: h.toString(16), log, slept, w };
+  return { hash: h.toString(16), log, slept, updates, w };
+}
+/** (Sol, #448) sleep REALLY happened in the activation-on run: every member was updated fewer times than with it off. */
+function skipped(on: { updates: Record<number, number> }, off: { updates: Record<number, number> }, ids: number[]): string {
+  for (const id of ids) {
+    expect(on.updates[id], `member ${id} updated on`).toBeGreaterThan(0);
+    expect(on.updates[id], `member ${id}: fewer updates with activation on`).toBeLessThan(off.updates[id]);
+  }
+  return ids.map((id) => `${id} ${on.updates[id]}/${off.updates[id]}`).join(', ');
 }
 const toward = (w: B, to: { x: number; z: number }, sprint = true) => scriptedInput(sprint ? ['forward', 'sprint'] : ['forward'], [], [], Math.atan2(to.x - w.player.pos.x, to.z - w.player.pos.z));
 const still = () => scriptedInput([], [], [], 0);
@@ -95,13 +106,15 @@ describe('E-SLEEP: the white assassin', () => {
       expect(springs).toBe(1);
       expect(on.hash).toBe(off.hash);
       expect(on.log).toEqual(off.log);
-      expect(Object.values(on.slept).every((n) => n > 60)).toBe(true); // they did sleep on the way in
+      expect(Object.keys(on.slept).length).toBe(3); // (not vacuous: all three members slept on the way in)
+      expect(Object.values(on.slept).every((n) => n > 60)).toBe(true);
+      console.log(`[sleep] trigger ${label}: updates on/off ${skipped(on, off, [701, 702, 703])}`);
     });
   it('a HIT on a hidden member while he is 100 m off wakes the group on the same step: on = off', () => {
     const script = (w: B, k: number) => { if (k === 30) { const a = (w.phantoms as B[])[2]; deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 })); } return still(); };
     const off = record(false, { x: 0, z: -55 }, 10, script);
     const on = record(true, { x: 0, z: -55 }, 10, script);
-    console.log(`[sleep] hit: hash off #${off.hash} on #${on.hash}`);
+    console.log(`[sleep] hit: hash off #${off.hash} on #${on.hash} · updates on/off ${skipped(on, off, [701, 702, 703])}`);
     expect(on.hash).toBe(off.hash);
     expect(on.log).toEqual(off.log);
   });
@@ -114,7 +127,7 @@ describe('E-SLEEP: the white assassin', () => {
     expect(on.log).toEqual(off.log);
   });
   it('THE BOUND: a player inside any ambush trigger (padded 1 m) has every member of that group at full rate', () => {
-    for (const seed of [1, 2, 3]) {
+    for (const seed of ((globalThis as B).process?.env?.SLEEP_ALL_SEEDS === '1') ? [1, 2, 3] : [1]) {
       const L = buildJourney(seed);
       const amb = L.spawns.enemies.filter((e) => e.class === 'phantom' && e.ambush);
       let worst = 0;
@@ -141,7 +154,7 @@ describe('E-SLEEP: the white assassin', () => {
       };
       const off = record(false, { x: 0, z: -22 }, 60, wander());
       const on = record(true, { x: 0, z: -22 }, 60, wander());
-      console.log(`[sleep] edge wander seed ${seed}: hash off #${off.hash} on #${on.hash} · steps each member could sleep (on): ${JSON.stringify(on.slept)}`);
+      console.log(`[sleep] edge wander seed ${seed}: hash off #${off.hash} on #${on.hash} · steps each member could sleep (on): ${JSON.stringify(on.slept)} · updates on/off ${skipped(on, off, [701, 702, 703])}`);
       expect(on.hash).toBe(off.hash);
       expect(on.log).toEqual(off.log);
     }
@@ -183,5 +196,46 @@ describe('E-SLEEP: the white assassin', () => {
       console.log(`[sleep] made mid-run vs at the start, activation ${act ? 'on' : 'off'}: first differing step ${first}`);
       expect(first).toBe(-1);
     }
+  });
+  it('(Sol, #448) THE ROAD TRIGGER: a trio ~90 m beyond its trigger, he PHASES into it — the spring on the same tick, activation on = off', () => {
+    // (the flat level spans ±60 m) the trigger in one corner, radius 5; the trio ~113 m away in the other — thinned while he
+    // runs in from 30 m (~94 m from them) and while he stands at the trigger
+    const T = at(-40, 0, -40);
+    const amb = (id: number, x: number, z: number) => spawn(id, at(x, 0, z), Math.PI, 'phantom', { groupId: 7, ambush: { at: T, radius: 5 } });
+    const far = () => [amb(701, 35, 40), amb(702, 41, 40), amb(703, 38, 44)];
+    const script = (w: B, k: number) => {
+      if (k === 0) w.player.grantAbility?.('phase');
+      const d = Math.hypot(w.player.pos.x - T.x, w.player.pos.z - T.z);
+      const yaw = Math.atan2(T.x - w.player.pos.x, T.z - w.player.pos.z);
+      // sprint in from 30 m; 10 m from its centre, one Phase step (6 m) lands him inside it
+      if (d <= 10 && !w.__phased) { w.__phased = true; return scriptedInput(['forward'], ['ability3'], [], yaw); }
+      return d > 3 ? scriptedInput(['forward', 'sprint'], [], [], yaw) : still();
+    };
+    const off = record(false, { x: -40, z: -10 }, 6, script, far);
+    const on = record(true, { x: -40, z: -10 }, 6, script, far);
+    const spring = (r: { log: string[] }) => r.log.find((l) => l.includes(' ambush '))?.split(' ')[0] ?? 'none';
+    console.log(`[sleep] trigger reached by a Phase, the trio ~90 m beyond: spring off ${spring(off)} on ${spring(on)} · hash off #${off.hash} on #${on.hash} · updates on/off ${skipped(on, off, [701, 702, 703])}`);
+    expect(spring(off)).not.toBe('none');
+    expect(spring(on)).toBe(spring(off));
+    expect(on.hash).toBe(off.hash);
+    expect(on.log).toEqual(off.log);
+  });
+  it('(Sol, #448) the view’s animTime is MAIN’s summed clock, bit for bit (activation off): 0 on a clip change, else exactly the last value + FIXED_DT', () => {
+    // a plain phantom and a hidden trio, 60 s with him walking about 40 m off (clips change as the plain one patrols)
+    const w = setupReal([...trio(), spawn(710, at(20, 0, 30), Math.PI, 'phantom', { groupId: 8 })], at(0, 0, -20), flatLevel(), 0) as B;
+    const last = new Map<number, { anim: string; t: number }>();
+    let steps = 0, changes = 0;
+    for (let k = 0; k < 60 * 60; k++) {
+      w.step(scriptedInput(k % 240 < 120 ? ['forward'] : ['back'], [], [], 0));
+      for (const q of w.phantoms as B[]) {
+        const v = q.view();
+        const prev = last.get(q.id);
+        if (prev && prev.anim === v.anim) { expect(v.animTime).toBe(prev.t + 1 / 60); steps++; }
+        else if (prev) { expect(v.animTime).toBe(0); changes++; }
+        last.set(q.id, { anim: v.anim, t: v.animTime });
+      }
+    }
+    console.log(`[sleep] animTime: ${steps} steps summed exactly, ${changes} clip changes reset to 0`);
+    expect(steps).toBeGreaterThan(10000);
   });
 });

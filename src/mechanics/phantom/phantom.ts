@@ -19,7 +19,7 @@
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { ACTIVATION, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
@@ -32,7 +32,7 @@ import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../s
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
-import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
+import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
 import { APPEAR, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
@@ -43,6 +43,20 @@ const FORCED_DROP_MAX = 1.5;
 
 /** (ambush) the sim time each ambush group was last resolved (once per step for the whole group). */
 const AMBUSH_RESOLVED = new WeakMap<Squad, number>();
+/** (E-SLEEP, Sol #448) main's animation clock is `animTime = 0` on the update its clip changes, then `+= dt` each update:
+ *  after n fixed steps, n repeated additions of FIXED_DT (not n × FIXED_DT, which differs in the last bit). Cached. */
+const ANIM_SUMS: number[] = [0];
+/** (E-SLEEP, Sol #448) THE ROAD TRIGGER keeps its group awake: a hidden member does not sleep while the player's feet are
+ *  within any of its group's trigger radii + this margin (m, in plan) — the farthest he can move between two of a thinned
+ *  sleeper's updates: a Phase step (instant) plus ACTIVATION.thinEvery steps at 20 m/s, plus a metre. So the spring is
+ *  judged at full rate whatever the members' own distance from him (Sol: a trio 87–92 m from the trigger's far side). */
+const TRIGGER_WAKE_MARGIN = ABILITY.phase.distance + ACTIVATION.thinEvery * FIXED_DT * 20 + 1;
+function animSum(n: number): number {
+  if (n <= 0) return 0;
+  if (n > 1_000_000) return n * FIXED_DT; // (a clip held over 4.6 hours: the view's last bit no longer matters)
+  while (ANIM_SUMS.length <= n) ANIM_SUMS.push(ANIM_SUMS[ANIM_SUMS.length - 1] + FIXED_DT);
+  return ANIM_SUMS[n];
+}
 /** (ambush) a group re-armed by a shrine resume: 'check' until its first step, then 'exit' while a player who resumed
  *  inside its radius has not yet been beyond radius + 1 m — the road trigger cannot spring it until he has. */
 const AMBUSH_REARM = new WeakMap<Squad, 'check' | 'exit'>();
@@ -3106,7 +3120,8 @@ export class PhantomActor implements EnemyActor {
    * E-SLEEP (Actor.canSleep; core's activation thins / pauses a sleeper more than ACTIVATION.full from the player). True
    * ONLY while skipping its update cannot be noticed: it is at rest (above), its group is NOT SPRUNG and has no re-arm
    * pending (a re-arm's check / exit transitions must happen on the same step as at full rate), its group does not hold
-   * the pursuit slot, the player is alive (his death / respawn is handled in update), no other body is close enough to
+   * the pursuit slot, the player is alive (his death / respawn is handled in update), he is not within any of its group's
+   * road-trigger radii + TRIGGER_WAKE_MARGIN (so the spring is judged at full rate), no other body is close enough to
    * push it, and its squad is wholly at rest (Squad.atRest: nobody stirred, no boss in the group — so a boss's escorts
    * never sleep). While all that holds its update is a no-op: hidden, blind to noise, the group resolved by whichever
    * member is awake. A dead body keeps ticking (its clock); a retired instance never acts. Events (a hit, a squad-mate's
@@ -3121,6 +3136,13 @@ export class PhantomActor implements EnemyActor {
     const c = ctx ?? (sq.lastContext as SimContext | null);
     if (!c || !c.player || !c.player.alive() || !this.playerWasAlive) return false;
     if (PURSUE_SLOT.get(c.physics)?.sq === sq) return false;
+    // (Sol, #448) the group's ROAD TRIGGER: never asleep while he could reach it before its next update
+    // (every member's own trigger: the group springs on any of them)
+    const pp = c.player.pos;
+    for (const m of sq.members.values()) {
+      const a = m instanceof PhantomActor ? m.ambush : null;
+      if (a && Math.hypot(pp.x - a.at.x, pp.z - a.at.z) <= a.radius + TRIGGER_WAKE_MARGIN) return false;
+    }
     if (ctx) sq.observe(ctx);
     if (bodyNearby(c, this)) return false;
     return sq.atRest(ctx?.time);
@@ -3141,9 +3163,9 @@ export class PhantomActor implements EnemyActor {
       vel: { ...this.vel },
       yaw: this.yaw,
       anim: this.anim,
-      // (E-SLEEP) absolute (the same asleep or awake), in WHOLE sim ticks: (T + t) − T carries last-bit noise that
-      // depends on T, so a group made mid-fight would read differently from a fresh world's (resume2Review's parity)
-      animTime: Math.round((this.viewClock - this.animStart) / FIXED_DT) * FIXED_DT,
+      // (E-SLEEP) from WHOLE sim ticks since the clip began (the same asleep or awake, and whichever path made it), and
+      // BIT-IDENTICAL to main's summed clock with activation off (Sol, #448): n repeated additions of FIXED_DT
+      animTime: animSum(Math.round((this.viewClock - this.animStart) / FIXED_DT)),
       animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.progress(),
       comboIndex: 0,
       charge: 0,
