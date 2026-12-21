@@ -81,8 +81,15 @@ export class Sim {
     const pl = this.player;
     const end = this.time + ctx.dt; // every update this step simulates up to here
     for (const a of this.actors) {
-      const sleepy = pl !== null && a !== pl && a.faction !== 'player' && a.canSleep?.(ctx) === true;
-      if (!sleepy) {
+      const can = pl !== null && a !== pl && a.faction !== 'player' ? a.canSleep?.(ctx) : undefined;
+      if (can === 'hold') {
+        // held cell: skip at any distance; forget the last update so the first step after the hold runs with that
+        // step's dt (no catch-up), whatever tier it lands in. The dormant flag is left as it was.
+        this.lastUpdate.delete(a);
+        continue;
+      }
+      const sleepy = can === true;
+      if (!sleepy || pl === null) {
         this.dormant.delete(a);
         this.lastUpdate.set(a, end);
         a.update(ctx);
