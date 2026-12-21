@@ -8,6 +8,7 @@ import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import { KIT_PHASE, legBudgetProblems, LEG_BUDGET } from '../relief';
+import { dzOf, STRETCH_OF } from '../stretch';
 import { chainArc, chainAt, chainOf, shrineSpotProblem, type ChainPt } from '../shrines';
 import { HOUSE } from './kit';
 import type { JourneyCtx, LegStructures } from './types';
@@ -87,7 +88,22 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   const out: string[] = [];
   const hf = new Heightfield(level.terrain);
   const phys = new PhysicsWorld(level);
-  const C = s.checks;
+  // (THE STRETCH: the level and most of its records moved north at the cuts; three record shapes the transform does not
+  // recognise stay in OLD coordinates — the gorge's deck and pit extents, the lake's outline tuples, the far side's pads —
+  // so they are read here through the level's own cuts, an extent that starts ON a cut being north of it, as for a box)
+  const SR = STRETCH_OF.get(level);
+  const zLo = (z: number) => (SR ? z + dzOf(SR.cuts, z + 1e-6) : z);
+  const zHi = (z: number) => (SR ? z + dzOf(SR.cuts, z - 1e-6) : z);
+  const span = <T extends { z0: number; z1: number }>(o: T): T => ({ ...o, z0: zLo(o.z0), z1: zHi(o.z1) });
+  const C0 = s.checks;
+  const C: typeof C0 = !SR
+    ? C0
+    : {
+        ...C0,
+        ...(C0.gorge ? { gorge: { ...C0.gorge, entry: span(C0.gorge.entry), far: span(C0.gorge.far), pit: span(C0.gorge.pit) } } : {}),
+        ...(C0.lake ? { lake: { ...C0.lake, outline: C0.lake.outline.map(([x, z]) => [x, z + dzOf(SR.cuts, z)] as [number, number]) } } : {}),
+        ...(C0.farSide ? { farSide: C0.farSide.map((f) => ({ ...f, pad: span(f.pad) })) } : {}),
+      };
   const ch = chainOf(C.road);
   if (!s.applied) return ['the leg was not applied (applyLeg) to this level'];
   const [from, to] = s.applied.solids;

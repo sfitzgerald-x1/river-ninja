@@ -15,6 +15,7 @@ import { buildJourney, GORGE_OUTER, JOURNEY_PARTS } from '../ascent/journey';
 import { slotFaces } from '../relief';
 import { composeLeg4 } from './compose';
 import { longForm } from './mode';
+import { ozDeep, solidsOn, zOld } from './stretch.testkit';
 
 const T = { timeout: 600_000 };
 const REACH = 10; // m round each gorge's boxes (beyond the base kit's grab-and-jump reach from a lip)
@@ -46,7 +47,10 @@ describe('the slot gorges: every solid within reach, finished level against comp
         [3, P.legs[1]],
         [4, P.legs[2]],
       ] as const) {
-        const g = s.checks.gorge!;
+        // (THE STRETCH: the composed leg is unstretched — its boxes and ground read on the finished level through its cuts;
+        // the gorge's deck and pit extents stay in OLD coordinates in the record, its faces' boxes moved with the level)
+        const g0 = s.checks.gorge!;
+        const g = { ...g0, entry: ozDeep(g0.entry, finished), far: ozDeep(g0.far, finished), pit: ozDeep(g0.pit, finished) };
         const r: Region = {
           x0: Math.min(g.west.min.x, g.east.min.x) - REACH,
           x1: Math.max(g.west.max.x, g.east.max.x) + REACH,
@@ -63,7 +67,8 @@ describe('the slot gorges: every solid within reach, finished level against comp
           if (f) matched++;
           return !f ? q : { ...q, box: f.side === 'west' ? { min: { ...q.box.min, x: q.box.min.x - GORGE_OUTER }, max: q.box.max } : { min: q.box.min, max: { ...q.box.max, x: q.box.max.x + GORGE_OUTER } } };
         }) });
-        const a = keys(widened(composed), r);
+        const w = widened(composed);
+        const a = keys({ ...w, solids: solidsOn(w.solids, finished) }, r);
         if (leg === 3) expect(matched).toBe(2); // (if slotFaces() moves, fail — never compare unwidened boxes quietly)
         const b = keys(finished, r);
         const dropped = [...a].filter(([q, n]) => (b.get(q) ?? 0) < n).map(([q]) => q);
@@ -73,7 +78,7 @@ describe('the slot gorges: every solid within reach, finished level against comp
           maxD = 0;
         for (let x = r.x0 + REACH; x <= r.x1 - REACH; x += 0.5)
           for (let z = r.z0 + REACH - 6; z <= r.z1 - REACH + 2; z += 0.5) {
-            const d = Math.abs(finished.terrain.heights.length ? hAt(finished, x, z) - hAt(composed, x, z) : 0);
+            const d = Math.abs(finished.terrain.heights.length ? hAt(finished, x, z) - hAt(composed, x, zOld(z, finished)) : 0);
             if (d > 1e-6) cells++;
             maxD = Math.max(maxD, d);
           }
