@@ -19,7 +19,8 @@ import { palaceSolids, slots } from './stage.testkit';
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
 const T = { timeout: 3_600_000 };
 const TALL = new Set(['forecourt-screen', 'forecourt-gate-pier', 'forecourt-bell-dome', 'lantern-post', 'trunk']);
-const NAMED_ON_FLOOR = new Set(['forecourt-gate-pier', 'lantern-post', 'forecourt-lintel', 'forecourt-basin']);
+// (the west screen's east end reaches x −9.5 into the fighting floor's west edge: the lead's ruling, to hide the FORECOURT shrine)
+const NAMED_ON_FLOOR = new Set(['forecourt-gate-pier', 'lantern-post', 'forecourt-lintel', 'forecourt-basin', 'forecourt-screen']);
 
 describe('the forecourt (I-1 (v))', () => {
   for (const seed of SEEDS)
@@ -64,6 +65,27 @@ describe('the forecourt (I-1 (v))', () => {
       expect(g.look).toBe('doors');
       expect(g.groups).toEqual([513, 514]);
       expect([g.bar[0].min.x, g.bar[0].max.x, g.bar[0].min.z, g.bar[0].max.z]).toEqual([-5, 5, 934, 935]);
+      // THE FORECOURT SHRINE IS HIDDEN FROM BOTH REDS (the game's own sight test: a blade's eye, 1.55 m, to the head, chest and shins
+      // of a body at the shrine's resume point, ± the body's radius), with ≥ 0.5 m of screen beyond every line in plan
+      const sh = F.shrine, scr = F.screens[0];
+      for (const [rx, rz] of [[-8, 923], [8, 923]]) {
+        const eye = { x: rx, y: F.floor + 1.55, z: rz };
+        for (const dx of [-0.35, 0, 0.35]) for (const dz of [-0.35, 0, 0.35]) {
+          const tx = sh.x + dx, tz = sh.z + dz;
+          for (const y of [F.floor + 1.55, F.floor + 0.85, F.floor + 0.35]) expect(ph.lineOfSight(eye, { x: tx, y, z: tz }), `red (${rx}, ${rz}) sees the shrine's (${tx}, ${y}, ${tz})`).toBe(false);
+          for (const zc of [scr.z0, scr.z1]) {
+            const t = (rz - zc) / (rz - tz), xc = rx + (tx - rx) * t;
+            expect(xc, `red (${rx}, ${rz})'s line crosses the screen ${(scr.x1 - xc).toFixed(2)} m inside its east end`).toBeLessThanOrEqual(scr.x1 - 0.5 + 1e-9);
+          }
+        }
+      }
+      // THE WAYS FROM THE WEST GAP TO THE PATIO, each ≥ 5 m clear: between the west screen's east end and the gate's west pier; the
+      // gate's opening between its piers; east of the east pier to the east screen
+      const piers = pieces.filter((q) => q.tag === 'forecourt-gate-pier').sort((a, b) => a.box.min.x - b.box.min.x);
+      const eastScreen = pieces.find((q) => q.tag === 'forecourt-screen' && q.box.min.x > 0)!;
+      const ways = { 'screen ↔ west pier': piers[0].box.min.x - scr.x1, "the gate's opening": piers[1].box.min.x - piers[0].box.max.x, 'east pier ↔ east screen': eastScreen.box.min.x - piers[1].box.max.x };
+      console.log(`FORECOURT seed ${seed} WAYS: ${Object.entries(ways).map(([k, v]) => `${k} ${v.toFixed(1)} m`).join('; ')}`);
+      for (const v of Object.values(ways)) expect(v).toBeGreaterThanOrEqual(5 - 1e-9);
       // THE FIVE's POSTS REACHED ON FOOT FROM BOTH ENTRIES WITH THE BEAM DOWN (its bar a solid): the reds (∓8, 923), the whites
       // (−4, 932), (0, 931), (4, 932) — from the west gap (S4's top) and from the east doorway (the gorge way)
       const bar = g.bar[0];

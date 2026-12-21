@@ -19,7 +19,7 @@ export const FORECOURT = {
   court: { x0: -22, x1: 22, z0: 906, z1: 935 },
   patio: { x0: -12, x1: 12, z0: 921, z1: 935 },
   screens: [
-    { x0: -18.4, x1: -13, z0: 913.7, z1: 914.3, top: 81.5, tag: 'forecourt-screen' }, // (its measured east end kept; 3 m clear of the west wall)
+    { x0: -18.4, x1: -9.5, z0: 913.2, z1: 913.8, top: 81.5, tag: 'forecourt-screen' }, // (3 m clear of the west wall; its east end carried to x −9.5 and the screen 0.5 m south (the lead's ruling) so it hides the FORECOURT shrine from the east red by ≥ 0.5 m, leaving 5.3 m to the gate's west pier)
     { x0: 15.7, x1: 16.3, z0: 915, z1: 921, top: 81.5, tag: 'forecourt-screen' },
   ],
   piers: [
@@ -35,6 +35,8 @@ export const FORECOURT = {
   lanternTop: 80,
   plinths: [{ x0: -21.4, x1: -20.2, z0: 906.6, z1: 907.8 }, { x0: 20.2, x1: 21.4, z0: 906.6, z1: 907.8 }],
   trees: [{ x: 13.5, z: 922.5, seed: 502, yaw: 0.6 }, { x: -13.5, z: 922.5, seed: 529, yaw: -0.9 }],
+  /** the FORECOURT shrine's resume point (placed at I-2; the lead's ruling), hidden from both reds by the west screen */
+  shrine: { x: -19.5, z: 909.5 },
   /** the eighth barred gate (I-2's records carry ids 1 … 7) */
   gate: { id: 8, bar: { x0: -5, x1: 5, z0: 934, z1: 935, y0: 78, y1: 84 }, court: { x0: -22, x1: 22, z0: 906, z1: 934.5, y0: 77.5, y1: 81 }, groups: [513, 514] },
   /** the full heal at the doors once the five are down (the gate's `heal`, when the contract carries it) */
