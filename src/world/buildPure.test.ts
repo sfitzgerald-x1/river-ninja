@@ -1,5 +1,7 @@
 // A LEVEL IS A FUNCTION OF ITS SEED AND OPTIONS ONLY (the lead 1826ce64; the world coder's find on #451): the canonical level
-// is the one a FRESH process builds — what a player's page builds. Each level here is built in fresh modules (`vi.resetModules`:
+// is the one a FRESH process builds — what a player's page builds. (The order dependence #451 found — 621 trunks and ~11,600
+// decor records of the journey's seed 2 built after today's level — was the grove's sight-line memo in `ascent/build.ts`,
+// keyed to its layout since; NOT the landforms pool, whose reuse is zeroed defensively and held by `landforms.pool.test.ts`.) Each level here is built in fresh modules (`vi.resetModules`:
 // a new process's module state), and again after other builds in one module state, in both orders; the two must be equal
 // record by record: every solid (id, tag, box), every decor record, every zone, every enemy, the checkpoints, the forts and
 // every terrain height.
