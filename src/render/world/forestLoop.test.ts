@@ -4,6 +4,8 @@ import { buildJourney } from '../../world';
 import { huntFloor, plantFloor } from './forestFloor';
 import { WalkingPaths, trail } from './paths';
 
+// Landing dependency: main + the 100 m Journey stretch (world/stretch.ts)
+// + the hunters’ forest (2339afac, including terrain 9f9650a0), not main alone.
 // The stretched hunt has no palisade, no static cane wall and no old shelf
 // screen. Exercise the actual level supplied to the renderer, not a diagram.
 it('plants the Journey floor and junction islands without obscuring the walk or rest',()=>{
