@@ -94,7 +94,8 @@ function fieldPairs(L: Level, parts = JOURNEY_PARTS.get(L)): Map<string, number>
 
 describe('every archer on the journey: its field ends at its own group\'s ground', () => {
   for (const seed of SEEDS) {
-    it(`seed ${seed}: no archer sees another group's fight square, trigger disc or posts within ${RANGE} m, from anywhere in its disc`, () => {
+    // (each builds the real journey for its seed — a backstop timeout for a loaded CI shard)
+    it(`seed ${seed}: no archer sees another group's fight square, trigger disc or posts within ${RANGE} m, from anywhere in its disc`, { timeout: 120_000 }, () => {
       const L = buildJourney(seed);
       const pairs = fieldPairs(L);
       const out: string[] = [];
@@ -130,19 +131,25 @@ describe('every archer on the journey: its field ends at its own group\'s ground
 });
 
 describe('the archer-field guard itself (the reviewer\'s two faults; the original K2 → K3 overlap)', () => {
-  // a flat, empty fixture: the seed-1 level's shape with its terrain flattened at 0 and every solid, zone and river removed
-  const flat = (enemies: Level['spawns']['enemies']): Level => {
-    const L: Level = structuredClone(buildJourney(1));
-    L.terrain = terrainFromFn(-200, -200, 2, 201, 201, () => 0);
-    L.solids = [];
-    L.zones = [];
-    L.rivers = [];
-    L.spawns = { ...L.spawns, enemies };
-    return L;
-  };
-  const proto = (): Level['spawns']['enemies'][number] => structuredClone(buildJourney(1).spawns.enemies.find((e) => (e as { class?: string }).class === 'blade')!);
-  const archer = (id: number, groupId: number, x: number, z: number) => ({ ...proto(), id, groupId, class: 'archer', pos: { x, y: 0, z }, ambush: undefined }) as Level['spawns']['enemies'][number];
-  const blade = (id: number, groupId: number, x: number, z: number, at?: { x: number; z: number }) => ({ ...proto(), id, groupId, class: 'blade', pos: { x, y: 0, z }, ambush: at ? { at: { x: at.x, y: 0, z: at.z }, radius: 4 } : undefined }) as Level['spawns']['enemies'][number];
+  // a SMALL flat fixture built from scratch (no journey build, no clone — CI's 30 s budget on a loaded shard): flat ground at 0,
+  // 120 m across (the checks look RANGE + POST_RADIUS ≈ 32.5 m from a post), no solid, zone, river or decor — only its enemies
+  const flat = (enemies: Level['spawns']['enemies']): Level =>
+    ({
+      name: 'archer-field fixture',
+      bounds: { min: { x: -60, y: -10, z: -60 }, max: { x: 60, y: 40, z: 160 } },
+      terrain: terrainFromFn(-60, -60, 2, 61, 61, () => 0),
+      solids: [],
+      zones: [],
+      rivers: [],
+      decor: [],
+      checkpoints: [],
+      forts: [],
+      spawns: { player: { x: 0, y: 0, z: 0 }, enemies },
+    }) as unknown as Level;
+  const spawn = (id: number, groupId: number, cls: string, x: number, z: number, at?: { x: number; z: number }) =>
+    ({ id, groupId, kind: 'ninja', class: cls, pos: { x, y: 0, z }, yaw: 0, ...(at ? { ambush: { at: { x: at.x, y: 0, z: at.z }, radius: 4 } } : {}) }) as unknown as Level['spawns']['enemies'][number];
+  const archer = (id: number, groupId: number, x: number, z: number) => spawn(id, groupId, 'archer', x, z);
+  const blade = (id: number, groupId: number, x: number, z: number, at?: { x: number; z: number }) => spawn(id, groupId, 'blade', x, z, at);
 
   it('a point reachable only from the edge of the roaming disc is counted (every point of that ground is > RANGE from the post)', () => {
     // group 2's posts square spans x RANGE+1 … RANGE+7: none within RANGE of the post, all within RANGE + POST_RADIUS
@@ -159,7 +166,8 @@ describe('the archer-field guard itself (the reviewer\'s two faults; the origina
     expect(pairs.get('1→3') ?? 0).toBeGreaterThan(0);
   });
 
-  it('the original overlap is caught: an archer put back on the storehouse ridge (K2) sees K3\'s ground', () => {
+  // (this one builds the real seed-1 journey — a backstop timeout for a loaded CI shard; the global timeout untouched)
+  it('the original overlap is caught: an archer put back on the storehouse ridge (K2) sees K3\'s ground', { timeout: 120_000 }, () => {
     const L0 = buildJourney(1);
     const L: Level = structuredClone(L0);
     const k2 = L.spawns.enemies.find((e) => e.id === 2102)!.groupId;
