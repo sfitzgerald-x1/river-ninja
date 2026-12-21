@@ -6,8 +6,11 @@
 //  PHASE never carries him through a solid 1–3 m thick: he stops at the face.
 //  FIXTURE 2 — the highest top he stands on is 6.5 m (a free 2 × 2 block 60 / 60; in a trail 0.8–2 s to get up).
 //  GAPS — from a 1–2 m wide top he crosses 14 m to a far top level / +2.5 / +4.5 (sprint jump, double jump, air dash);
-//    the longest crossing without Phase is 22 m level (20 m to +2.5, 18 m to +4.5, 24 m to −2.5), never 24 m level;
-//    with Phase 28 m level (26 / 24 / 30), never 30 m (a double jump late in the fall, below the lip, buys the last 2 m).
+//    with the chains searched here (jump at the edge; double jump and dash early or late; ONE Phase press) the longest
+//    crossing without Phase is 22 m level (20 m to +2.5, 18 m to +4.5, 24 m to −2.5) and with Phase 28 m level (26 / 24 /
+//    30). These are NOT upper bounds: the shared table (MOTOR_REACH.air / airPhase, airReach.ts: a coyote take-off past
+//    the edge, presses ticked out to 110, TWO Phase air steps) reaches 24.45 m level without Phase and 34.99 m with it;
+//    containment uses that table. The "0 at 24 / 30 m" rows below mean "0 with the chains searched in this file".
 // The full tables were taken with the probes this file condenses (the techniques searched per cell, 60 tries a cell).
 import { describe, expect, it } from 'vitest';
 import type { Action, Solid } from '../../core/contract';
@@ -156,7 +159,7 @@ describe('gaps between tops', () => {
   it('the storehouse row: 14 m to a top 4.5 m higher, from a 2 m roof edge: jump + double jump + dash crosses (≥ 50 / 60)', () => {
     expect(C(2, 4.5, 14, { app: 'square', jumpAt: 0.05, chain: 'jda', late: false })).toBeGreaterThanOrEqual(50);
   });
-  it('to a level slab top (no face below its lip) from a 2 m top: 22 m crosses without Phase, 24 m never; with Phase 28 m crosses, 30 m never', () => {
+  it('to a level slab top (no face below its lip) from a 2 m top: 22 m crosses without Phase, 24 m not with these chains; with Phase 28 m crosses, 30 m not with these chains (bound: MOTOR_REACH.air / airPhase)', () => {
     expect(C(2, 0, 22, { app: 'square', jumpAt: 0.05, chain: 'jda', late: true, lv: -8 }, true)).toBeGreaterThanOrEqual(50);
     let n24 = 0; for (const t of GALL) n24 += gjits(2, 3, false).filter((j) => cross(2, 0, 24, t, j, false, true).ok).length;
     expect(n24).toBe(0);
