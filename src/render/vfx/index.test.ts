@@ -4002,6 +4002,34 @@ describe('the announced boss tells (the Shogun\'s line, the Ronin\'s marks, the 
     bus.emit('groundTellCancel', { ownerId: 41, tellId: 4 });
     for (const t of [2.6, 3.05, 3.2]) { vfx.update(0.1, [], t); expect(priv(vfx).wispTells.lit(41, t)).toBe(false); }
   });
+  // Sol on #464, the boss coder's 4ce8e176: a wisp BLOCKED short of b (6.28 m in the repro), whose cut can hurt nowhere,
+  // CANCELS its tell at the plant (its dangerStart tick): never lit, never ended, no cut. The paint side: no lit wedge on
+  // any frame, and no stale warning once its fade is done.
+  it.each([1, 2])('a BLOCKED wisp (stopped 6.28 m short), its tell cancelled at the plant, %i step(s) per frame: never lit, no stale warning', per => {
+    const { bus, vfx, scene } = harness();
+    const marks = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+    const far = { ...(strike as object), a: v3(0, 0, -3), b: v3(0, 0, -12) } as unknown as GameEvents['groundTell']; // a 9 m lane
+    const blockedAt = v3(0, 0, -12 + 6.28); // where the wisp stopped
+    vfx.update(0, [], 0); bus.emit('groundTell', far);
+    const wisp = { id: 41, kind: 'ninja', anim: 'rush', animProgress: 0, pos: v3(0, 0, -3), hp: 1, height: 1.7, yaw: Math.PI } as unknown as CharacterView;
+    let tick = 0;
+    for (tick = 1; tick <= 50; tick++) {
+      const t = tick / 60;
+      wisp.pos.z = Math.max(blockedAt.z, -3 - t * 6); // its dash, stopped short
+      if (tick % per === 0) vfx.update(per / 60, [wisp], t);
+    }
+    expect(priv(vfx).wispTells.count, 'its warning up through the windup').toBe(1);
+    // ITS PLANT (dangerStart 1.0 s, tick 60): cancelled there — no lit, no end, no hit
+    for (tick = 51; tick <= 60 + Math.ceil(60 * 1.0); tick++) {
+      const t = tick / 60;
+      if (tick === 60) bus.emit('groundTellCancel', { ownerId: 41, tellId: 3 });
+      if (tick % per !== 0) continue;
+      vfx.update(per / 60, [wisp], t);
+      expect(priv(vfx).wispTells.lit(41, t), `tick ${tick}`).toBe(false);
+    }
+    expect(priv(vfx).wispTells.count, 'no stale warning after its fade').toBe(0);
+    expect(marks.count, 'nothing of it left in the cut-mark batch').toBe(0);
+  });
   it('two steps in one frame — each lit and hurting in step 1, its caster killed in step 2: all three drawn on that frame, gone from the next', () => {
     const { bus, vfx } = harness();
     const dead = (id: number) => { const a = windup('shogun'); a.id = id; a.hp = 0; return a; };
