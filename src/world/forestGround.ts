@@ -47,7 +47,20 @@ export const FOREST_GROUND = {
   /** the stair top's east side: x from 44 to the spur, z 534 … 548 (leg 3's ground at 52 south of it) */
   /** its planes' feet at 57 (south) and 68 (north): its crest 80–81 m — 12 m over the stair top's 68, and 9 m over the
    *  71 m shelves on its south side (seeds 6, 7, 8, 12) that a lower crest left within a grab of it */
-  ridge: { x0: 44, z0: 534, z1: 548, south: 57, north: 68 },
+  /** (its west end, beside the stair, x ≤ southWest.x1: its south face rising from southWest.south — the lead's efbf7f37 (b):
+   *  a one-vertex bump of old ground at (48, 66.9, 536) stood out of the 57 plane, a standing place the static flood hopped
+   *  from onto the hillside; a 62 foot along the whole ridge left seed 12 a face point 0.1 m inside the forest floor's reach) */
+  ridge: { x0: 44, z0: 534, z1: 548, south: 57, north: 68, southWest: { x1: 50, south: 62 } },
+  /** THE SPUR's SOUTH END carried south over the north end of leg 3's hillside (the lead's efbf7f37: the hillside's 66 m
+   *  plateau stays reachable and leads nowhere): a knife from z0 to the spur's own south end, its west face rising at x0
+   *  (the plateau's west edge: nothing west of it changes — the Ronin court's low ground at (63, 52, 504) stays) from the
+   *  plateau's height on its row (its highest ground over x0 − 2 … x0 + 6), its east face from the lower reach's west
+   *  water edge, its south end a face rising from z0: its crest 80 m and up */
+  /** (z0 500, not 516: from the plateau south of 516 a Phase jump of 26 m over the lower reach, east of the knife, still
+   *  landed in the channel; from 500 every plateau node stands > 35 m from its water) */
+  /** (under 7, not the channel's 3.5: its east plane stands 7 m into the lower reach, so the two planes meet at 80 m and up
+   *  on the 2 m grid from z 506 — 3.5 left the crest's vertices at 78, 6 at 79.3 beside the pool) */
+  spurSouth: { x0: 66, z0: 500, under: 7 },
   /** its surface the brook's own at its end (64.2), its bed 0.5 m under it */
   tarn: { x: 46, z: 621, r: 6, surface: 64.2, depth: 0.5, blend: 2 },
   /** the brook's dry bed east of the tarn, filled to the floor beside it */
@@ -163,7 +176,8 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     for (let c = col(F.ridge.x0); X(c) <= eW; c++) {
       // (its west end a sheer step from the stair's side, not a third plane: two planes meet in one east-west knife; three met
       // in creases a body could stand on, seed 12)
-      const h = Math.min(F.ridge.north + F.k * (F.ridge.z1 - z), F.ridge.south + F.k * (z - F.ridge.z0));
+      const foot = X(c) <= F.ridge.southWest.x1 + 1e-6 ? F.ridge.southWest.south : F.ridge.south;
+      const h = Math.min(F.ridge.north + F.k * (F.ridge.z1 - z), foot + F.k * (z - F.ridge.z0));
       raise(r * C + c, h);
     }
   }
@@ -203,6 +217,34 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
           const x = X(c);
           if (x < eE) continue;
           raise(r * C + c, Math.min(low.surfaceY[0] + F.k * (x - eE + F.channel.under), cap));
+        }
+      }
+      // (6) THE SPUR's SOUTH END (the lead's efbf7f37): per row from z0 to the spur's first, the knife between the hillside
+      // (its west face from x0) and the lower reach (its east face from the water's west edge, `under` m into the water)
+      const lowAt = (z: number) => {
+        const P = low.points;
+        for (let k = 1; k < P.length; k++) {
+          const a = P[k - 1];
+          const b = P[k];
+          if ((z - a.y) * (z - b.y) <= 0 && a.y !== b.y) {
+            const u = (z - a.y) / (b.y - a.y);
+            return { x: a.x + u * (b.x - a.x), w: low.widths[k - 1] + u * (low.widths[k] - low.widths[k - 1]) };
+          }
+        }
+        return { x: P[0].x, w: low.widths[0] };
+      };
+      const S = F.spurSouth;
+      // (on through the spur's first rows to the fall's lip row: where the ridge's knife meets the spur's the crest stood at
+      // 80, 6.1 m over seed 7's 73.9 m shelf on the ridge's south side — the knife's planes lift it to 82 and up)
+      for (let r = row(S.z0); r <= row(F.channel.z0); r++) {
+        const z = Z(r);
+        const L = lowAt(z);
+        const eW = L.x - L.w / 2;
+        let floor0 = -Infinity;
+        for (let x = S.x0 - 2; x <= S.x0 + 6; x += cs) floor0 = Math.max(floor0, at(x, z));
+        for (let c = col(S.x0); X(c) <= eW; c++) {
+          const x = X(c);
+          raise(r * C + c, Math.min(low.surfaceY[0] + F.k * (eW - x + S.under), floor0 + F.k * (x - S.x0), floor0 + F.k * (z - S.z0)));
         }
       }
     }

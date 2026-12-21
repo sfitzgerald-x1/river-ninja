@@ -23,7 +23,7 @@ import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
-import { lipReachPhaseMirror } from './relief';
+import { lipReachMirror, lipReachPhaseMirror } from './relief';
 import { FOREST_GROUND, FOREST_GROUND_OF, FOREST_GROUND_ON, FOREST_NOTCH, FOREST_WEST_FOOT, forestFloorOutline, forestWalkerFloor, realStandable } from './forestGround';
 import { STRETCH_OF } from './stretch';
 
@@ -128,7 +128,7 @@ describe("the forest's ground (post-stretch)", () => {
         const x = Xk(k);
         const z = Zk(k);
         // (the footprint: the spur, the wall, the ridge, the tarn — and the west foot, from the floor's west edge out 40 m)
-        if (x < -130 || x > 128 || z < (x >= 66 && x <= 92 ? F.pool.z0 : 532) || z > 688 || (x < 36 && z < 560)) note(`changed outside the footprint at (${x}, ${z})`);
+        if (x < -130 || x > 128 || z < (x >= F.spurSouth.x0 && x <= 92 ? F.spurSouth.z0 : 532) || z > 688 || (x < 36 && z < 560)) note(`changed outside the footprint at (${x}, ${z})`);
         if (d < 0 && !inBowl(x, z) && !inNotch(z) && !inChannel(x, z) && !inPool(x, z)) {
           lowered++;
           note(`lowered at (${x}, ${z}) by ${(-d).toFixed(2)}`);
@@ -541,6 +541,167 @@ export function fallCheck(level: Level): { issues: string[]; lipBed: number; hig
   if (nAbove > above.length) above.push(`… ${nAbove} in all`);
   return { issues, lipBed, highest, pool, above };
 }
+
+/** THE HIGH GROUND BESIDE THE BRINK (the lead's ruling on the movement coder's rows on 0013b431: a body PLACED on the ridge's
+ *  foot, the east flank or leg 3's hillside drops or Phases over the fall's brink into the channel — closed only while that
+ *  ground is unreached): the three named regions, and a flood over leg 3's side of the stair top (z 378 … 566) with the
+ *  shared table's lip reach (base and Phase kits) from every leg-3 path point and the stair top — terrain vertices a body
+ *  stands on (or swims at), and every solid's top — must reach no cell of them; each region's least slack (how far its
+ *  lowest-reached hop falls short of the table) is reported against the rules' usual 1.5 m. A hop is open unless rock along
+ *  its line stands higher than a jump from it rises (the table's reach + 1.5 over its start, and 1.5 over its landing). */
+export const FOREST_HIGH_GROUND = [
+  // (listed, not asserted: reachable with Phase from the stair's top flight across open low ground — it must lead nowhere)
+  // (their ground 60 … 70 m: the knife over the plateau's north end is not the plateau)
+  { name: "leg 3's terrace", x0: 34, x1: 78, z0: 434, z1: 470, y: 60, y1: 70, assert: false },
+  { name: "leg 3's hillside plateau", x0: 62, x1: 78, z0: 470, z1: 531, y: 60, y1: 70, assert: false },
+  { name: "the ridge's foot", x0: 64, x1: 80, z0: 531, z1: 552, y: 62, y1: Infinity, assert: true },
+  { name: 'the east flank', x0: 84, x1: 130, z0: 529, z1: 541, y: 56, y1: Infinity, assert: true },
+  // (and what they would open: the channel's water above the fall)
+  { name: 'the channel above the fall', x0: 74, x1: 90, z0: 538, z1: 566, y: 61, y1: Infinity, assert: true },
+] as const;
+export function highGroundReached(level: Level, phase: boolean, fromHigh = false): { reached: string[]; listed: string[]; nodes: number; seeds: number; slack: string[] } {
+  const hf = new Heightfield(level.terrain);
+  const W = new PhysicsWorld(level);
+  const X0 = -10;
+  const X1 = 132;
+  const Z0 = 378;
+  const Z1 = 566;
+  const nodes: { x: number; z: number; y: number }[] = [];
+  for (let z = Z0; z <= Z1; z += 2)
+    for (let x = X0; x <= X1; x += 2) {
+      const w = W.waterAt(x, z);
+      if (w) nodes.push({ x, z, y: w.surfaceY });
+      else if (realStandable(hf, x, z)) nodes.push({ x, z, y: hf.height(x, z) });
+    }
+  for (const q of level.solids) {
+    const b = q.box;
+    if (b.max.x < X0 || b.min.x > X1 || b.max.z < Z0 || b.min.z > Z1 || b.max.y > 200 || b.max.x - b.min.x < 0.5 || b.max.z - b.min.z < 0.5) continue;
+    for (const [x, z] of [[(b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2], [b.min.x + 0.25, b.min.z + 0.25], [b.max.x - 0.25, b.min.z + 0.25], [b.min.x + 0.25, b.max.z - 0.25], [b.max.x - 0.25, b.max.z - 0.25]]) nodes.push({ x, z, y: b.max.y });
+  }
+  const reachD = phase ? 35 : 25;
+  const lip = phase ? lipReachPhaseMirror : lipReachMirror;
+  // (buckets of 8 m)
+  const B = new Map<string, number[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
+  nodes.forEach((n, i) => {
+    const k = key(n.x, n.z);
+    (B.get(k) ?? B.set(k, []).get(k)!).push(i);
+  });
+  const seen = new Uint8Array(nodes.length);
+  const from = new Int32Array(nodes.length).fill(-1);
+  const queue: number[] = [];
+  let seeds = 0;
+  const seedAt = (x: number, z: number) => {
+    let best = -1;
+    let bd = 2.5;
+    for (let i = 0; i < nodes.length; i++) {
+      const d = Math.hypot(nodes[i].x - x, nodes[i].z - z);
+      if (d < bd && Math.abs(nodes[i].y - hf.height(x, z)) < 1.5) [best, bd] = [i, d];
+    }
+    if (best >= 0 && !seen[best]) {
+      seen[best] = 1;
+      queue.push(best);
+      seeds++;
+    }
+  };
+  for (const p of level.paths ?? [])
+    for (let k = 1; k < p.points.length; k++) {
+      const a = p.points[k - 1];
+      const b = p.points[k];
+      const L = Math.hypot(b.x - a.x, b.z - a.z);
+      for (let s = 0; s <= L; s += 2) {
+        const x = a.x + ((b.x - a.x) * s) / L;
+        const z = a.z + ((b.z - a.z) * s) / L;
+        if (z >= Z0 && z <= Z1 && x >= X0 && x <= X1) seedAt(x, z);
+      }
+    }
+  seedAt(22, 563);
+  // (fromHigh: every node of the listed regions seeded too — as if reached — so the flood proves they lead nowhere)
+  if (fromHigh)
+    nodes.forEach((n, i) => {
+      if (seen[i] || !FOREST_HIGH_GROUND.some((R) => !R.assert && n.x >= R.x0 && n.x <= R.x1 && n.z >= R.z0 && n.z <= R.z1 && n.y >= R.y && n.y <= R.y1)) return;
+      seen[i] = 1;
+      queue.push(i);
+      seeds++;
+    });
+  const open = (a: { x: number; z: number; y: number }, b: { x: number; z: number; y: number }, d: number, rise: number) => {
+    const top = Math.max(a.y + rise + 1.5, b.y + 1.5);
+    for (let s = 0.5; s < d - 1.5; s += 1) if (hf.height(a.x + ((b.x - a.x) * s) / d, a.z + ((b.z - a.z) * s) / d) > top) return false;
+    return true;
+  };
+  while (queue.length) {
+    const i = queue.pop()!;
+    const a = nodes[i];
+    const r = Math.ceil(reachD / 8);
+    const bx = Math.floor(a.x / 8);
+    const bz = Math.floor(a.z / 8);
+    for (let ox = -r; ox <= r; ox++)
+      for (let oz = -r; oz <= r; oz++)
+        for (const j of B.get(`${bx + ox},${bz + oz}`) ?? []) {
+          if (seen[j]) continue;
+          const b = nodes[j];
+          const d = Math.hypot(b.x - a.x, b.z - a.z);
+          if (d > reachD) continue;
+          const rise = lip(d);
+          if (b.y - a.y > rise) continue;
+          if (!open(a, b, d, rise)) continue;
+          seen[j] = 1;
+          from[j] = i;
+          queue.push(j);
+        }
+  }
+  const reached: string[] = [];
+  const listed: string[] = [];
+  for (const R of FOREST_HIGH_GROUND) {
+    const hit = nodes.map((n, i) => i).filter((i) => seen[i] && nodes[i].x >= R.x0 && nodes[i].x <= R.x1 && nodes[i].z >= R.z0 && nodes[i].z <= R.z1 && nodes[i].y >= R.y && nodes[i].y <= R.y1);
+    if (!hit.length) continue;
+    // (the hop chain into the region, from its seed)
+    const chain: string[] = [];
+    for (let k = hit[0], n = 0; k >= 0 && n < 12; k = from[k], n++) chain.unshift(`(${nodes[k].x.toFixed(1)}, ${nodes[k].y.toFixed(1)}, ${nodes[k].z.toFixed(1)})`);
+    (R.assert ? reached : listed).push(`${R.name}: ${hit.length} reached, by ${chain.join(' → ')}`);
+  }
+  // (each region's least slack: over its nodes, the least (its height − a reached node's − the table's reach) on an open line)
+  const slack: string[] = [];
+  for (const R of FOREST_HIGH_GROUND) {
+    let least = Infinity;
+    let at = '';
+    nodes.forEach((b, j) => {
+      if (seen[j] || b.x < R.x0 || b.x > R.x1 || b.z < R.z0 || b.z > R.z1 || b.y < R.y || b.y > R.y1) return;
+      const bx = Math.floor(b.x / 8);
+      const bz = Math.floor(b.z / 8);
+      const r = Math.ceil(reachD / 8);
+      for (let ox = -r; ox <= r; ox++)
+        for (let oz = -r; oz <= r; oz++)
+          for (const i of B.get(`${bx + ox},${bz + oz}`) ?? []) {
+            if (!seen[i]) continue;
+            const a = nodes[i];
+            const d = Math.hypot(b.x - a.x, b.z - a.z);
+            if (d > reachD) continue;
+            const rise = lip(d);
+            const sl = b.y - a.y - rise;
+            if (sl >= least || !open(a, b, d, rise)) continue;
+            least = sl;
+            at = `(${b.x.toFixed(1)}, ${b.y.toFixed(1)}, ${b.z.toFixed(1)}) from (${a.x.toFixed(1)}, ${a.y.toFixed(1)}, ${a.z.toFixed(1)}) at ${d.toFixed(1)} m`;
+          }
+    });
+    slack.push(`${R.name} +${least.toFixed(2)} m at ${at}`);
+  }
+  return { reached, listed, nodes: nodes.length, seeds, slack };
+}
+
+describe('the high ground beside the brink: unreached', () => {
+  for (const seed of SEEDS)
+    it(`seed ${seed}`, () => {
+      const L = buildJourney(seed);
+      for (const phase of [false, true])
+        for (const fromHigh of [false, true]) {
+          const r = highGroundReached(L, phase, fromHigh);
+          const tag = `${phase ? 'Phase' : 'base'}${fromHigh ? ', from the hillside and terrace too' : ''}`;
+          console.log(`HIGH GROUND seed ${seed} ${tag}: ${r.seeds} seeds, ${r.nodes} nodes; asserted: ${r.reached.length ? r.reached.join('; ') : 'none reached'}; listed: ${r.listed.length ? r.listed.join('; ') : 'none reached'}; least slack: ${r.slack.join('; ')}`);
+          expect(r.reached, tag).toEqual([]);
+        }
+    }, T);
+});
 
 describe('the fall: no way up from the lower reach', () => {
   for (const seed of SEEDS)
