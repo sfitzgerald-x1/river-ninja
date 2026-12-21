@@ -5,7 +5,8 @@ import { box3 } from '../../core/math';
 import { CorpseHold, CORPSE_HOLD_SWITCH } from './corpse';
 
 function ctxOf(time: number, version = 0, solids = 0): SimContext {
-  return { time, dt: 1 / 60, physics: { dynamicVersion: () => version }, level: { solids: new Array<Solid>(solids).fill({ id: 0, box: box3(0, 0, 0, 1, 1, 1) } as Solid) } } as unknown as SimContext;
+  // a flat world at y 0 (restSupport reads the terrain, the solids under the footprint and the dynamic list)
+  return { time, dt: 1 / 60, physics: { dynamicVersion: () => version, terrainHeight: () => 0, querySolids: () => [], dynamicSolids: () => [] }, level: { solids: new Array<Solid>(solids).fill({ id: 0, box: box3(0, 0, 0, 1, 1, 1) } as Solid) } } as unknown as SimContext;
 }
 const pose = (x: number, vy = 0) => ({ pos: { x, y: 0, z: 0 }, vel: { x: 0, y: vy, z: 0 } });
 

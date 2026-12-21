@@ -50,8 +50,8 @@ function runThree(make: () => { spawns: EnemySpawn[]; level: Level; player: Vec3
   return out;
 }
 
-function expectSame(r: Run) {
-  expect(r.held, 'a corpse was actually held').toBeGreaterThan(0);
+function expectSame(r: Run, requireHeld = true) {
+  if (requireHeld) expect(r.held, 'a corpse was actually held').toBeGreaterThan(0);
   for (let i = 0; i < r.rows.full.length; i++) {
     const f = r.rows.full[i].join('|');
     if (r.rows.off[i].join('|') !== f) expect(r.rows.off[i], `tick ${i}: activation (corpse hold off) vs full rate`).toEqual(r.rows.full[i]);
@@ -172,6 +172,27 @@ describe('CORPSE HOLD: a held corpse is exactly the corpse that updated every st
       if (i === 300) w.sim.events.emit('playerDied', { pos: { ...w.player.pos } } as never);
       if (i === 360) w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } } as never);
     });
+    expectSame(r);
+  });
+});
+
+describe('RULE 1 for a CORPSE: settled only when wholly carried by static ground', () => {
+  it('a corpse lying half over a 4 m static slab\'s lip: never held, identical in all three modes', () => {
+    const slab: Solid = { id: 9951, box: box3(-3, 0, -3, 3, 4, 3), material: 'stone' } as Solid;
+    const make = () => ({ spawns: [spawn(4751, at(3.0, 4, 0), PI, { groupId: 365 })], level: wideFlat([slab]), player: at(0, 0, 30) });
+    const r = runThree(make, 300, (i, w) => {
+      if (i === 5) kill(w, 4751, 'swipe');
+    });
+    expect(r.held, 'never held').toBe(0);
+    expectSame(r, false);
+  });
+  it('a corpse wholly on the slab (every sample carried): held, identical in all three modes', () => {
+    const slab: Solid = { id: 9952, box: box3(-3, 0, -3, 3, 4, 3), material: 'stone' } as Solid;
+    const make = () => ({ spawns: [spawn(4752, at(0, 4, 0), PI, { groupId: 366 })], level: wideFlat([slab]), player: at(0, 0, 30) });
+    const r = runThree(make, 400, (i, w) => {
+      if (i === 5) kill(w, 4752, 'swipe');
+    });
+    expect(r.held, 'held once settled').toBeGreaterThan(100);
     expectSame(r);
   });
 });

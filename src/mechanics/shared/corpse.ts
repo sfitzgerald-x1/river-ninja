@@ -6,6 +6,11 @@
 // own dt, once per step — so everything drawn of it (`view()`: its death time, its animation clock) and everything that
 // reads it (body discovery's "fresh body", a hunt's living count) is exactly what the update would have made.
 //
+// SETTLED also requires the body to be wholly carried by STATIC ground (support.ts restSupport: its feet where its
+// grounding puts them, every footprint sample on static ground within a rest slope's drop, no moving solid under or
+// touching it): a body half over a lip, a rim or a slab's edge is never held. `observe` takes the class's body shape
+// (default: a ninja's).
+//
 // A corpse is HELD (exact) or FULLY UPDATED: a class returns false from canSleep for any corpse it cannot hold (no
 // distance tier for a dead body — a thinned or skipped corpse could hang in the air after its support went, or publish
 // a stale clock inside draw range).
@@ -22,7 +27,13 @@
 //   //   if (ctx && this.corpse.holdable(ctx)) { if (this.corpse.claim(ctx)) this.corpseStep(ctx); return 'hold'; }
 //   // corpseStep(ctx): its dead update minus the body step (the same code, not a copy, wherever it can be shared).
 import type { SimContext } from '../../core/contract';
-import type { Vec3 } from '../../core/math';
+import type { Box3, Vec3 } from '../../core/math';
+import { BODY_SIZE } from '../../core/contract';
+import { restSupport } from './support';
+
+function bodyBox(p: Vec3, shape: { radius: number; height: number }): Box3 {
+  return { min: { x: p.x - shape.radius, y: p.y, z: p.z - shape.radius }, max: { x: p.x + shape.radius, y: p.y + shape.height, z: p.z + shape.radius } };
+}
 
 /** Tests and benches switch corpse holding off to compare; the game leaves it on. */
 export const CORPSE_HOLD_SWITCH = { on: true };
@@ -47,7 +58,7 @@ export class CorpseHold {
 
   /** After the dead update's body step: settled iff it is grounded and the step left its position and velocity exactly
    *  as they were (the same step from the same state in the same world changes nothing again). */
-  observe(ctx: SimContext, before: Pose, after: Pose & { grounded: boolean }): void {
+  observe(ctx: SimContext, before: Pose, after: Pose & { grounded: boolean }, shape: { radius: number; height: number } = BODY_SIZE.ninja): void {
     const same =
       after.grounded &&
       before.pos.x === after.pos.x &&
@@ -55,7 +66,9 @@ export class CorpseHold {
       before.pos.z === after.pos.z &&
       before.vel.x === after.vel.x &&
       before.vel.y === after.vel.y &&
-      before.vel.z === after.vel.z;
+      before.vel.z === after.vel.z &&
+      // RULE 1 (support.ts): wholly carried by STATIC ground — a body half over an edge is never held
+      restSupport(ctx, after.pos, shape.radius, bodyBox(after.pos, shape));
     this.settled = same;
     this.settledVersion = ctx.physics.dynamicVersion();
     this.settledCount = ctx.level.solids.length;

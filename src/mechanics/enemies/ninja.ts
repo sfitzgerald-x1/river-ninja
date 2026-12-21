@@ -2,10 +2,10 @@
 // Senses the player ONLY through shared/perception (canSee / canHear) or positions communicated through notice();
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, Solid, SurfaceKind } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, box3, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
+import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby } from '../shared/rest';
@@ -22,6 +22,7 @@ import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from '
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
 import { CorpseHold } from '../shared/corpse';
+import { restSupport, WorldStamp } from '../shared/support';
 import { slashReach, swipeReach, TACTICS } from './tactics';
 import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
 
@@ -986,12 +987,22 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    this.updateBody(ctx);
+    // RULE 2 (shared/support.ts): a full update in which it ended grounded marks the world it stands in
+    if (this.fullAt === ctx.time && !this.dead && this.grounded) this.world.mark(ctx);
+  }
+  /** The world (dynamic solids, level solids) of its last full grounded update: it does not sleep by distance across a
+   *  change of it (the Lead's rule 2) — one full update per change, at any distance. */
+  private readonly world = new WorldStamp();
+  private fullAt = NaN;
+  private updateBody(ctx: SimContext): void {
     if (!this.admit(ctx)) return;
     if (this.dead && this.corpse.done(ctx)) return; // (CORPSE HOLD: its held step already ran this step)
     if (this.heldAt === ctx.time) return; // (SQUAD HOLD: its held tick already ran this step — canSleep asked outside the Sim)
     const dt = ctx.dt;
     this.creditSlept(ctx);
     this.openStep(ctx);
+    this.fullAt = ctx.time;
 
     if (this.dead) {
       this.corpse.updated(ctx);
@@ -1289,6 +1300,10 @@ export class NinjaActor implements EnemyActor {
       // tier for a dead body — one that cannot be held (unsettled, falling, its world changed) updates every step
       return false;
     }
+    // RULE 2: never asleep (by distance or held) across a change of the world under it until one full update has run
+    // grounded in the world as it is now
+    const wc = ctx ?? (this.squad.lastContext as SimContext | null);
+    if (wc && this.world.changed(wc)) return false;
     if (ctx) this.squad.observe(ctx); // (core passes the step's context: ONE group read per step for the squad)
     if (!this.atRest()) return false;
     // E-SLEEP.5: never while ANOTHER living body (any group or faction) is close enough to touch it — separation would
@@ -1334,34 +1349,10 @@ export class NinjaActor implements EnemyActor {
     const v = ctx.physics.dynamicVersion();
     const n = ctx.level.solids.length;
     if (c && c.x === p.x && c.y === p.y && c.z === p.z && v === this.supportVersion && n === this.supportCount) return this.supportStatic;
-    // the support the physics stands it on: the highest ground under its FOOTPRINT (terrain at the centre and the four
-    // corners at 0.9 R, solids under its full radius — PhysicsWorld.groundUnder's rule); a resting body on a slope
-    // stands on its uphill corner, above the ground under its centre
-    const fromY = p.y + 0.05;
-    const r9 = R * 0.9;
-    const ph = ctx.physics;
-    let top = Math.max(ph.terrainHeight(p.x, p.z), ph.terrainHeight(p.x - r9, p.z - r9), ph.terrainHeight(p.x + r9, p.z - r9), ph.terrainHeight(p.x - r9, p.z + r9), ph.terrainHeight(p.x + r9, p.z + r9));
-    let sup: Solid | null = null;
-    for (const q of ph.querySolids(box3(p.x - R, fromY - 50, p.z - R, p.x + R, fromY + 1e-6, p.z + R))) {
-      if (q.box.max.y <= fromY + 1e-6 && q.box.max.y > top) {
-        top = q.box.max.y;
-        sup = q;
-      }
-    }
-    // standing ON it (its feet at the support's top: a body whose floor just went is not "on terrain" 4 m below)
-    let ok = Math.abs(top - p.y) <= 0.02 && (sup === null || ctx.level.solids.includes(sup));
-    // and no moving solid touches its body (a gate leaf or bar swinging into it would push it)
-    if (ok) {
-      const b = this.bounds();
-      const m = 0.05;
-      for (const d of ctx.physics.dynamicSolids()) {
-        const q = d.box;
-        if (q.min.x < b.max.x + m && q.max.x > b.min.x - m && q.min.y < b.max.y + m && q.max.y > b.min.y - m && q.min.z < b.max.z + m && q.max.z > b.min.z - m) {
-          ok = false;
-          break;
-        }
-      }
-    }
+    // RULE 1 (shared/support.ts): its feet where its grounding puts them, EVERY footprint sample carried by STATIC ground
+    // within a rest slope's drop, and no moving solid under a sample or touching its body — a body with any part of its
+    // footprint over a lip, a rim or a slab's edge is not supported for a hold (the reviewer's re-read of 4a1e579a)
+    const ok = restSupport(ctx, p, R, this.bounds());
     this.supportStatic = ok;
     this.supportAt = { x: p.x, y: p.y, z: p.z };
     this.supportVersion = v;
