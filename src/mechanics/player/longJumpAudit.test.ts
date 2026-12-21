@@ -52,6 +52,13 @@ function P(L: Level): number { return Math.min(...L.solids.filter((s) => s.tag =
 /** S = the west rim plateau's south face on the line x −50: the first z south of the curtain where the ground falls below
  *  90 m (z 669 on today's main; on the stretched level the new strips carry the plateau south of the curtain). */
 function S(L: Level): number { const hf = new Heightfield(L.terrain); let z = C(L); while (z > C(L) - 120 && hf.height(-50, z - 1) > 90) z -= 1; return z; }
+/** THE PAGODA's RING (its widest thin layer: the archer's ring, top 72.77) and whether the pagoda is CAPPED above it (the
+ *  palace's I-0 (1): every pagoda layer above the ring one sheer shaft on the same footprint — no eave, no setback). */
+function ringOf(L: Level): Solid { return L.solids.filter((s) => s.tag === 'pagoda' && s.box.max.y - s.box.min.y < 0.8).reduce((a, b) => ((b.box.max.x - b.box.min.x) * (b.box.max.z - b.box.min.z) > (a.box.max.x - a.box.min.x) * (a.box.max.z - a.box.min.z) ? b : a)); }
+function capped(L: Level): boolean {
+  const r = ringOf(L); const up = L.solids.filter((s) => s.tag === 'pagoda' && s.box.min.y >= r.box.max.y - 0.01);
+  return up.length > 0 && up.every((s) => Math.abs(s.box.min.x - up[0].box.min.x) < 0.05 && Math.abs(s.box.max.x - up[0].box.max.x) < 0.05 && Math.abs(s.box.min.z - up[0].box.min.z) < 0.05 && Math.abs(s.box.max.z - up[0].box.max.z) < 0.05);
+}
 function rig(L: Level, full: boolean): { sim: Sim; p: Player } {
   const sim = new Sim(L);
   const p = createPlayer({ spawn: { x: 0, y: 100, z: 0 }, yaw: 0, combat: full ? phaseKit() : undefined });
@@ -216,7 +223,23 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   // ROUND 2 (the world coder's pair search at the shared table's distances; the Lead's c321b512)
   // (R2-A) TRUE TODAY — RESTATE WHEN THE FORTRESS INTERIOR'S FIRST LANDING CAPS THE PAGODA ABOVE ROOF 1 (these two rows must then fail):
   // the measured counts: the tiers 31–44 / 60 each (seeds 1–3); the plateau from the 93.2 tier 21–23 / 1,504 of airReach's scripts.
-  it('(R2-A) TRUE TODAY (restate when the pagoda is capped): from its first eave (72.8) a timed jump + double jump from the eave’s edge lands on the second (77.9); the higher eaves are not climbed here, only their heights asserted', () => {
+  const CAPPED = capped(shut(1));
+  // (R2-A) ON THE CAPPED PAGODA (the palace's I-0 (1), the Lead's 8fdc9829): measured 0 / 160 onto a top above the ring and
+  // 0 / 120 from the ring onto the west rim's plateau (seeds 1–3, both kits; the plateau's nearest point 53.8 m from the ring)
+  it.runIf(CAPPED)('(R2-A) the capped pagoda: no standable top above its ring, and nothing from the ring reaches the west rim’s plateau (20 tries an approach, both kits)', () => {
+    const L = shut(1); const r = ringOf(L); const ry = r.box.max.y; const pg = L.solids.filter((s) => s.tag === 'pagoda');
+    const shaft = pg.reduce((a, b) => (b.box.max.y > a.box.max.y ? b : a)); const shx = (shaft.box.min.x + shaft.box.max.x) / 2, shz = (shaft.box.min.z + shaft.box.max.z) / 2;
+    const rx = (r.box.min.x + r.box.max.x) / 2, rz = (r.box.min.z + r.box.max.z) / 2; const c = C(L), s0 = S(L);
+    const above = (x: number, y: number, z: number, g: boolean) => g && y > ry + 0.4 && pg.some((q) => x > q.box.min.x - 0.4 && x < q.box.max.x + 0.4 && z > q.box.min.z - 0.4 && z < q.box.max.z + 0.4);
+    const plateau = (x: number, y: number, z: number, g: boolean) => g && y > 90 && x > -60 && x < -38 && z > s0 - 5 && z < c + 46;
+    for (const full of [false, true]) {
+      const { sim, p } = rig(L, full); let n = 0;
+      for (const [sx, sz] of [[r.box.min.x + 0.6, rz], [r.box.max.x - 0.6, rz], [rx, r.box.min.z + 0.6], [rx, r.box.max.z - 0.6]] as [number, number][]) n += NEG(null, sim, p, sx, sz, ry + 0.7, Math.atan2(shx - sx, shz - sz), full, 20, above, undefined, [0.5, 0.3, 0.8], ry - 0.2);
+      for (const [sx, sz] of [[r.box.min.x + 0.6, rz], [rx, r.box.min.z + 0.6], [r.box.min.x + 0.6, r.box.min.z + 0.6]] as [number, number][]) n += NEG(null, sim, p, sx, sz, ry + 0.7, Math.atan2(-45 - sx, c + 36 - sz), full, 20, plateau, [-0.15, 0, 0.15], [0.5, 0.3, 0.8], ry - 0.2);
+      expect(n, full ? 'with Phase' : 'no Phase').toBe(0);
+    }
+  }, 300_000);
+  it.skipIf(CAPPED)('(R2-A) TRUE TODAY (restate when the pagoda is capped): from its first eave (72.8) a timed jump + double jump from the eave’s edge lands on the second (77.9); the higher eaves are not climbed here, only their heights asserted', () => {
     const L = shut(1); const { sim, p } = rig(L, false);
     const eaves = L.solids.filter((s) => s.tag === 'pagoda' && s.box.max.y - s.box.min.y < 0.8).sort((a, b) => a.box.max.y - b.box.max.y);
     expect(eaves.map((e) => +e.box.max.y.toFixed(1))).toEqual([72.8, 77.9, 83, 88.1, 93.2]);
