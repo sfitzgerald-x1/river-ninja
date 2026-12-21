@@ -10,6 +10,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
 import { HUNT, HUNT_PUNISH, HUNT_SNARE, HuntGround, hears, huntsOf, membershipFor, paceOfPlayer, type Hunt } from './hunt';
 import { BODY_SIZE } from '../../core/contract';
+import { ABILITY, COMBAT } from '../shared/tuning';
 /** the phantom's body half-width (a swing reaches its box) */
 const HUNT_BODY_R = BODY_SIZE.ninja.radius;
 
@@ -182,7 +183,7 @@ export class HuntController {
       // inside a glade is stamped now; for its whole flight it can target, damage or wake no hunter, wherever he is then
       const pc = this.pRef && this.pRef.alive() ? centreOf(this.pRef.bounds()) : null;
       if (pc && this.ground.glade(pc.x, pc.z) !== null) {
-        this.gladeSources.add(e.projectileId); // (the truce rides on the thing thrown: its id, from its release to its end)
+        this.gladeSources.set(e.projectileId, now); // (the truce rides on the thing thrown: its id, from its release to its end)
       }
       const sp = Math.hypot(e.vel.x, e.vel.y, e.vel.z) || 1;
       const u = { x: e.vel.x / sp, y: e.vel.y / sp, z: e.vel.z / sp };
@@ -199,13 +200,24 @@ export class HuntController {
   }
   /** THE TRUCE RIDES ON THE THING THROWN (the Mechanics Lead's ruling on the reviewer's re-check of b8e43637): the ids of
    *  his projectiles released with his centre inside a glade (their `throw` event's `projectileId`) */
-  private gladeSources = new Set<number>();
+  private gladeSources = new Map<number, number>();
+  /** the longest any projectile of his can live (s): a shuriken's life, Ink Fire's range over its speed — an id is pruned
+   *  once its projectile can no longer exist (the reviewer's re-check of fb197e4d: 512 ids were kept after all expired) */
+  private static readonly SOURCE_LIFE = Math.max(COMBAT.shurikenLife, ABILITY.fire.range / ABILITY.fire.boltSpeed) + 0.5;
+  /** (for tests) the inside-release ids still held */
+  gladeSourceCount(): number {
+    return this.gladeSources.size;
+  }
   private pRef: Actor | null = null;
   /** Did this hit come from a thing he released inside a glade? Every projectile hit names its projectile (`sourceId`, the
    *  combat coder's stamp: its direct hit and its burst / splash); a body's own blow names none and is judged by where he
    *  stands (FOUND / touch above). No prediction. */
   gladeThrown(hit: { sourceId?: number }): boolean {
     return typeof hit.sourceId === 'number' && this.gladeSources.has(hit.sourceId);
+  }
+  /** Is this hit of his judged by its SOURCE (a projectile: where it was released), not by where he stands now? */
+  bySource(hit: { sourceId?: number }): boolean {
+    return typeof hit.sourceId === 'number';
   }
   /** the sim time of the last step it saw, and that step's dt: his swing / throw handlers run in the NEXT step, before it */
   private clock = 0;
@@ -244,8 +256,10 @@ export class HuntController {
     return this.ground.inside(c.x, c.z);
   }
   /** (FROM OUTSIDE (c); the GLADE's truce) may he not target or damage hunter `h` now? */
-  untouchable(h: Hunter, p: Actor): boolean {
-    if (this.inGlade(p)) return true;
+  untouchable(h: Hunter, p: Actor, bySource = false): boolean {
+    // the glade's truce by WHERE HE STANDS — only for a hit with no source (his own blow); a projectile's hit is judged by
+    // where it was released (gladeThrown), never by where he stands when it lands (the reviewer's re-check of fb197e4d)
+    if (!bySource && this.inGlade(p)) return true;
     if (this.isInside(p) || h.huntAnswering() || h.huntRole() !== 'asleep') return false;
     const q = h.huntPosNow();
     return Math.hypot(p.pos.x - q.x, p.pos.z - q.z) > HUNT.answerRange + 1e-9;
@@ -299,6 +313,7 @@ export class HuntController {
     // before this controller's step, so a swing or throw emitted during the next step happens at this time + that dt
     this.clock = ctx.time;
     this.lastDt = ctx.dt;
+    for (const [id, t0] of this.gladeSources) if (ctx.time - t0 > HuntController.SOURCE_LIFE) this.gladeSources.delete(id);
     this.playerId = ctx.player?.id ?? -1;
     this.pRef = ctx.player ?? null;
     if (!this.listening) {

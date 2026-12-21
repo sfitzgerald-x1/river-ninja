@@ -1201,7 +1201,10 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.huntAuthored && ctx.player && hit.attackerId === ctx.player.id) {
       const hc = this.huntCtlAuthored(ctx);
       // the GLADE's truce, and a sleeper beyond its answer leash of him while he stands outside: no damage, no wake
-      if (this.huntUntouchable || hc?.untouchable(this, ctx.player) || hc?.gladeThrown(hit as { sourceId?: number })) return NO_HIT;
+      // (the truce) a projectile's hit is judged ONLY by where it was released (stamped inside a glade: refused); his own
+      // blow, with no source, by where he stands (the glade; the answer range outside the bounds)
+      const bySource = !!hc?.bySource(hit as { sourceId?: number });
+      if (bySource ? hc!.gladeThrown(hit as { sourceId?: number }) || hc!.untouchable(this, ctx.player, true) : this.huntUntouchable || hc?.untouchable(this, ctx.player)) return NO_HIT;
       this.huntHitAt = ctx.time;
       // FROM OUTSIDE: a hunter he hurts while he stands outside the bounds starts no hunt — it and its group answer him
       // as main's ordinary leashed ambush (main's hit-sprung spring below, with its cue)
