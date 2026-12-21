@@ -8,6 +8,11 @@
 // his death; the player's death settles them inside `playerDied`'s dispatch). STATED LIMIT (the Lead's stop for this branch):
 // any other event-order point inside one tick is not a rule — a renderer may see a settle and another event of that tick
 // in either order.
+// STATED LIMITS (the Lead's ruling on the boss reviewer's read of 4ce8e176; not to fix): cover ADDED after a tell is
+// published is not re-read by any of the three tells (the Shogun's line is clipped at publication, the Ronin's wedge and a
+// wisp's wedge are fixed when announced); the Ronin's mark after a STAGED displacement no natural play produces (a body
+// moved 10 m mid-tell) still lights where it was announced. A blocked wisp's tell is cancelled only when its two wedges
+// are provably apart by BLOCKED_GAP (wisp.ts): a lit tell with nothing hittable remains possible only within that band.
 import type { SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 

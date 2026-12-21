@@ -101,6 +101,8 @@ export class WispTells {
       k.dropAt = Math.max(0, ageAt(time, k.born) || 0);
     }
   }
+  /** Whether `owner` still has a strike that can cut (live, not called off). */
+  pending(owner: number) { for (const k of this.strikes) if (k.live && k.owner === owner && k.dropAt !== k.dropAt) return true; return false; }
   /** Clear one wisp's tells, or all. */
   clear(owner?: number) {
     for (const r of this.rises) if (owner === undefined || r.owner === owner) r.live = false;

@@ -9,7 +9,9 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { EMPRESS } from '../shared/tuning';
 import { RONIN_AI } from '../ronin/ronin';
 import { at as rat, engage as rengage, graveyard, roninSpawns, setupReal } from '../ronin/testkit';
-import { WISP, WispActor, wedgesBodyWitness, wedgesShareABody } from '../wisp/wisp';
+import { BLOCKED_GAP, BLOCKED_GATE, WISP, WispActor, WispCoven, wedgesProvablyApart } from '../wisp/wisp';
+import { buildJourney } from '../../world/ascent/journey';
+import type { Level } from '../../core/contract';
 import { boxInWedge, facingWedge } from '../shared/hitbox';
 import { BODY_SIZE } from '../../core/contract';
 import { RONIN } from '../shared/tuning';
@@ -407,131 +409,233 @@ describe('THE FIGHT ENDS: no tell of his or his helpers is open when bossDisenga
     }, 120_000);
 });
 
-// A BLOCKED WISP LIGHTS NO GROUND THAT CANNOT HURT (the captain's reviewer on #464; the Lead's ruling): stopped short of b,
-// its damage needs a body inside BOTH the drawn wedge at b and its own from the stop; when none can be, its tell is
-// cancelled at the plant (never lit, never ended) and it makes no cut. Who is hit is unchanged.
-describe('A BLOCKED WISP: lit only if something there can be hit', () => {
+// A BLOCKED WISP LIGHTS NO GROUND THAT CANNOT HURT — WHEN IT CAN PROVE IT (the captain's reviewer on #464; the Lead's
+// rulings on it and on the boss reviewer's read of 4ce8e176): stopped short of b, its damage needs a body inside BOTH the
+// drawn wedge at b and its own from the stop. Its tell is cancelled ONLY when the two are PROVABLY apart by BLOCKED_GAP;
+// in every other case the plant is main's (lit, the damage check, ended). No hit can be lost.
+describe('A BLOCKED WISP: cancelled only when nothing can provably be hit', () => {
   const r = BODY_SIZE.player.radius;
   const h = BODY_SIZE.player.height;
-  const wedgeAt = (x: number, z: number, yaw: number) => ({ ...facingWedge({ x, y: WISP.chest, z }, yaw, WISP.charge.radius, WISP.charge.halfAngleDeg * 2, 0), yMin: -0.3, yMax: WISP.height + 0.3 });
-  it('THE SWEEP: stopped 0 … the lane\'s length short of b, at four bearings — for every stop EXACTLY ONE of: lit and a body position is hit, or cancelled and none is', () => {
-    let lit = 0, cancelled = 0, edge = 0;
-    for (const yaw of [0, 0.37, 1.1, 2.6]) {
-      const f = { x: Math.sin(yaw), z: Math.cos(yaw) };
-      const drawn = wedgeAt(0, 0, yaw);
-      for (let d = 0; d <= WISP.charge.maxLen + 1e-9; d += 0.1) {
-        const actual = wedgeAt(-f.x * d, -f.z * d, yaw);
-        const share = wedgesShareABody(drawn, actual, r, h);
-        // LIT: its witness body is one the damage test hits in both wedges
-        if (share) {
-          const wb = wedgesBodyWitness(drawn, actual, r, h)!;
-          const box = { min: { x: wb.x - r, y: 0, z: wb.z - r }, max: { x: wb.x + r, y: h, z: wb.z + r } };
-          expect(boxInWedge(box, drawn) && boxInWedge(box, actual), `yaw ${yaw}, stopped ${d.toFixed(1)} m short: its witness`).toBe(true);
+  const wedgeAt = (p: { x: number; y: number; z: number }, yaw: number, top = p.y + WISP.height + 0.3) => ({ ...facingWedge({ x: p.x, y: p.y + WISP.chest, z: p.z }, yaw, WISP.charge.radius, WISP.charge.halfAngleDeg * 2, 0), yMin: p.y - 0.3, yMax: top });
+  /** the damage test as the oracle: a body (its box) whose box both wedges accept, on a ≤ 5 mm grid over where the two
+   *  box-grown wedges can meet, at the feet heights a body could stand at to reach both bands */
+  function anyHit(dw: B, sw: B): boolean {
+    const g = (w: B) => ({ x0: w.center.x - w.radius - r, x1: w.center.x + w.radius + r, z0: w.center.z - w.radius - r, z1: w.center.z + w.radius + r });
+    const a = g(dw), c = g(sw);
+    const x0 = Math.max(a.x0, c.x0), x1 = Math.min(a.x1, c.x1), z0 = Math.max(a.z0, c.z0), z1 = Math.min(a.z1, c.z1);
+    if (x0 > x1 || z0 > z1) return false;
+    const ys = [Math.max(dw.yMin, sw.yMin) - h + 1e-6, Math.min(dw.yMax, sw.yMax) - 1e-6, dw.yMin + 0.3, sw.yMin + 0.3];
+    for (let x = x0; x <= x1 + 1e-9; x += 0.005)
+      for (let z = z0; z <= z1 + 1e-9; z += 0.005)
+        for (const y of ys) {
+          const box = { min: { x: x - r, y, z: z - r }, max: { x: x + r, y: y + h, z: z + r } };
+          if (boxInWedge(box, dw) && boxInWedge(box, sw)) return true;
         }
-        // every body position (its box) on a 0.04 m grid over both wedges' reach, and a ring round b and round the stop
-        let hit = false;
-        const xs: number[] = [], zs: number[] = [];
-        const lo = { x: Math.min(0, -f.x * d) - 2.6, z: Math.min(0, -f.z * d) - 2.6 }, hi = { x: Math.max(0, -f.x * d) + 2.6, z: Math.max(0, -f.z * d) + 2.6 };
-        for (let x = lo.x; x <= hi.x && !hit; x += 0.04)
-          for (let z = lo.z; z <= hi.z; z += 0.04) {
-            const box = { min: { x: x - r, y: 0, z: z - r }, max: { x: x + r, y: h, z: z + r } };
-            if (boxInWedge(box, drawn) && boxInWedge(box, actual)) {
-              hit = true;
-              break;
+    return false;
+  }
+  it('THE SWEEP, the damage test the oracle: bearings incl. diagonals, stop heights ± 0.42 m, 0.01 m steps near the boundary — NEVER cancelled with something hittable; lit with nothing hittable only inside the margin\'s band', () => {
+    let cancelled = 0, lit = 0, litEmpty = 0, worstBand = 0, cases = 0;
+    let maxMs = 0;
+    for (const yaw of [0, 0.37, Math.PI / 4, 1.1, -3 * Math.PI / 4, 2.6])
+      for (const dy of [-0.42, 0, 0.42]) {
+        const u = { x: Math.sin(yaw), z: Math.cos(yaw) };
+        const edge = WISP.charge.radius + 2 * r * (Math.abs(u.x) + Math.abs(u.z)); // (where a box corner can just touch both)
+        const ds: number[] = [];
+        for (let d = 0; d <= WISP.charge.maxLen + 1e-9; d += 0.1) ds.push(d);
+        for (let d = edge - 0.15; d <= edge + 0.15 + 1e-9; d += 0.01) ds.push(d);
+        const b = { x: 0, y: 0, z: 0 };
+        const dw = wedgeAt(b, yaw);
+        for (const d of ds) {
+          cases++;
+          const stop = { x: -u.x * d, y: dy, z: -u.z * d };
+          const sw = wedgeAt(stop, yaw, dw.yMax); // (its band from the stop up to the drawn wedge's top, as cutWedges)
+          const t0 = performance.now();
+          const apart = wedgesProvablyApart(dw, sw, r, h);
+          maxMs = Math.max(maxMs, performance.now() - t0);
+          const hit = anyHit(dw, sw);
+          if (apart) {
+            cancelled++;
+            expect(hit, `yaw ${yaw.toFixed(2)} dy ${dy} stopped ${d.toFixed(3)} m short: CANCELLED WITH SOMETHING HITTABLE`).toBe(false);
+          } else {
+            lit++;
+            if (!hit) {
+              litEmpty++;
+              worstBand = Math.max(worstBand, d - edge);
             }
           }
-        for (const c of [{ x: 0, z: 0 }, { x: -f.x * d, z: -f.z * d }])
-          for (let k = 0; k < 64 && !hit; k++)
-            for (const rr of [0.5, 1.0, 1.5, 1.9]) {
-              const x = c.x + Math.sin((k / 64) * 2 * Math.PI) * rr, z = c.z + Math.cos((k / 64) * 2 * Math.PI) * rr;
-              void xs;
-              void zs;
-              const box = { min: { x: x - r, y: 0, z: z - r }, max: { x: x + r, y: h, z: z + r } };
-              if (boxInWedge(box, drawn) && boxInWedge(box, actual)) hit = true;
-            }
-        if (share) lit++;
-        else cancelled++;
-        // CANCELLED: no body position (the grid and the rings) is hit
-        if (!share && hit) {
-          edge++;
-          console.log(`[blocked sweep] MISMATCH yaw ${yaw} d ${d.toFixed(1)}: cancelled, but a body is hit`);
         }
-        if (!share) expect(hit, `yaw ${yaw}, stopped ${d.toFixed(1)} m short: cancelled with something hittable`).toBe(false);
       }
+    console.log(`[blocked sweep] ${cases} stops: ${cancelled} cancelled (none hittable), ${lit} lit (${litEmpty} with nothing hittable, at most ${(worstBand * 100).toFixed(2)} cm beyond the touching distance; the margin ${BLOCKED_GAP * 100} cm); the decision's worst cost ${maxMs.toFixed(3)} ms`);
+    expect(worstBand).toBeLessThanOrEqual(BLOCKED_GAP + 0.011); // (lit-but-empty only within the margin's band: ≤ margin + one 1 cm step)
+  }, 600_000);
+  it('the decision\'s cost in its worst geometry < 0.1 ms a call (1,000 runs after 100 warm-ups each: overlapping, near the boundary, far)', () => {
+    const b = { x: 0, y: 0, z: 0 };
+    const yaw = -3 * Math.PI / 4;
+    const edge = WISP.charge.radius + 2 * r * Math.SQRT2;
+    for (const d of [1.3, edge - 0.0004, edge + 0.005, 6.28]) {
+      const dw = wedgeAt(b, yaw), sw = wedgeAt({ x: -Math.sin(yaw) * d, y: 0, z: -Math.cos(yaw) * d }, yaw, dw.yMax);
+      const xs: number[] = [];
+      for (let k = 0; k < 1100; k++) {
+        const t0 = performance.now();
+        wedgesProvablyApart(dw, sw, r, h);
+        if (k >= 100) xs.push(performance.now() - t0);
+      }
+      xs.sort((p, q) => p - q);
+      console.log(`[blocked cost] stopped ${d.toFixed(4)} m short: median ${xs[500].toFixed(4)} ms, p95 ${xs[950].toFixed(4)} ms, p99 ${xs[990].toFixed(4)} ms, max ${xs[999].toFixed(4)} ms`);
+      // (the bound is on the WORST GEOMETRY, not on timer noise or a GC pause under a loaded suite: its median call)
+      expect(xs[500]).toBeLessThan(0.1);
     }
-    console.log(`[blocked sweep] ${lit} lit (each with a body that can be hit), ${cancelled} cancelled (none can be), ${edge} mismatches`);
   }, 120_000);
 
-  // in his court: a wisp's charge, its lane blocked at its midpoint by the Ronin (the reviewer's repro), by the player, by
-  // an escort, by a wall; every published tell settled once: lit (and its damage where it is today) or cancelled (and none)
-  function blocked(by: 'ronin' | 'player' | 'escort' | 'wall', shortOfB = -1) {
-    const w = setupReal(roninSpawns(by === 'escort' ? 1 : 0), rat(0, 0, -2), graveyard(), 0);
+  // THE REVIEWER's WALL CASE (its REPRO, live, seed-1 court): a wall stops a diagonal charge just inside the overlap
+  // boundary — the real player standing where the damage test accepts him is HIT (lit, then ended), as on 7a8f5e3e.
+  const L = buildJourney(1, { arenas: ['A3', 'A4'] } as never) as Level;
+  const rs = L.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+  const fwd = (p: B, yaw: number, k: number) => ({ x: p.x + Math.sin(yaw) * k, y: p.y, z: p.z + Math.cos(yaw) * k });
+  const put = (actor: B, p: B) => {
+    Object.assign(actor.pos, p);
+    Object.assign(actor.vel, { x: 0, y: 0, z: 0 });
+  };
+  function court() {
+    const f = L.forts.find((x) => x.id === rs.fortId)!;
+    const g = f.gate!;
+    const pos = { ...rs.pos, x: (g.min.x + g.max.x) / 2, z: g.max.z + 4, y: g.min.y + 0.03 };
+    const w = setupReal([rs], pos, L) as B;
     w.run(0.05);
     rengage(w);
-    const ronin = w.ronin;
-    const rh = (ronin as unknown as { health: { hp: number; max: number } }).health;
-    rh.hp = rh.max * 0.55;
-    if (!ronin.debugStartAttack('step', w.ctx())) throw new Error('no step-strike');
-    for (let i = 0; i < steps(3) && ronin.debug().state !== 'recover'; i++) w.step();
-    deliverHit(w.ctx(), ronin, makeHit(w.player, ronin, { kind: 'swipe' as HitInfo['kind'], damage: 500, poiseDamage: 0, heavy: false, knockback: 3 }));
-    const ph = (w.player as unknown as { health: { hp: number; max: number } }).health;
-    let tell: B = null;
-    for (let i = 0; i < steps(60) && !tell; i++) {
-      ph.hp = ph.max;
-      (ronin as unknown as { cooldown: number }).cooldown = 99;
-      w.step();
-      tell = w.log.find((e) => e.type === 'groundTell' && e.p.kind === 'wispStrike')?.p ?? null;
-    }
-    if (!tell) throw new Error('no wisp charge');
-    const wisp = w.sim.actors.find((a) => a.id === tell.ownerId) as WispActor;
-    const seqOf = () => (wisp as unknown as { seq: string }).seq;
-    for (let i = 0; i < steps(3) && seqOf() !== 'dash'; i++) {
-      ph.hp = ph.max;
-      w.step();
-    }
-    const a = (wisp as unknown as { a: { x: number; y: number; z: number } }).a, b = tell.b ?? (wisp as unknown as { b: { x: number; y: number; z: number } }).b;
-    const L = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    const k = shortOfB < 0 ? 0.5 : 1 - shortOfB / L; // (the midpoint, or this far short of b)
-    const mid = { x: a.x + (b.x - a.x) * k, y: a.y, z: a.z + (b.z - a.z) * k };
-    const escort = by === 'escort' ? w.sim.actors.find((q) => q.id === 991)! : null;
-    if (by === 'wall') w.sim.physics.addSolid({ id: 99_999, box: { min: { x: mid.x - 0.4, y: mid.y - 1, z: mid.z - 0.4 }, max: { x: mid.x + 0.4, y: mid.y + 3, z: mid.z + 0.4 } }, material: 'rock' } as never);
-    const hold = () => {
-      if (by === 'ronin') ronin.pos = { ...mid };
-      if (by === 'player') Object.assign(w.player.pos, mid);
-      if (escort) Object.assign(escort.pos, mid);
-    };
-    const hits0 = w.log.filter((e) => e.type === 'hit' && e.p.attackerId === wisp.id).length;
-    for (let i = 0; i < steps(2.5); i++) {
-      ph.hp = ph.max;
-      hold();
-      w.step();
-    }
-    const lit = w.log.some((e) => e.type === 'groundTellLit' && e.p.ownerId === wisp.id && e.p.tellId === tell.tellId);
-    const cancelled = w.log.some((e) => e.type === 'groundTellCancel' && e.p.ownerId === wisp.id && e.p.tellId === tell.tellId);
-    const hits = w.log.filter((e) => e.type === 'hit' && e.p.attackerId === wisp.id).length - hits0;
-    const stop = (wisp as unknown as { stoppedAt: { x: number; z: number } | null }).stoppedAt;
-    const short = stop ? Math.hypot(b.x - stop.x, b.z - stop.z) : 0;
-    let share = true;
-    if (stop) share = wedgesShareABody(wedgeAt(b.x, b.z, Math.atan2(b.x - a.x, b.z - a.z)), wedgeAt(stop.x, stop.z, Math.atan2(b.x - a.x, b.z - a.z)), r, h);
-    return { lit, cancelled, hits, short, share, stopped: !!stop };
+    w.player.health.hp = w.player.health.max = 1000;
+    return w;
   }
-  for (const by of ['ronin', 'player', 'escort', 'wall'] as const)
-    it(`its lane blocked at the midpoint by ${by === 'ronin' ? 'the Ronin (the reviewer\'s repro)' : by === 'player' ? 'the player himself' : by === 'escort' ? 'an escort' : 'a wall'}: settled once, lit only if something there can be hit`, () => {
-      const o = blocked(by);
-      console.log(`[blocked ${by}] stopped ${o.stopped} ${o.short.toFixed(2)} m short of b; a body can be in both wedges ${o.share}; lit ${o.lit} cancelled ${o.cancelled}; its hits ${o.hits}`);
-      expect(o.lit !== o.cancelled).toBe(true); // (settled exactly once)
-      expect(o.lit).toBe(o.share);
-      if (o.cancelled) expect(o.hits).toBe(0);
-      if (by === 'ronin') {
-        expect(o.stopped).toBe(true);
-        expect(o.cancelled).toBe(true);
+  function lane(w: B, yaw: number, len: number) {
+    const boss = w.ronin;
+    boss.cooldown = 99;
+    for (const radius of [0, 1, 2, 3, 4, 5, 6, 7])
+      for (let k = 0; k < (radius ? 16 : 1); k++) {
+        const q = fwd({ x: 49, y: 52, z: 501 }, (k * 2 * Math.PI) / 16, radius);
+        const b0 = { ...q, y: w.sim.physics.groundHeight(q.x, q.z, 53).y };
+        const a0 = fwd(b0, yaw, -len), t0 = fwd(b0, yaw, WISP.charge.short);
+        const a = { ...a0, y: w.sim.physics.groundHeight(a0.x, a0.z, 53).y }, t = { ...t0, y: w.sim.physics.groundHeight(t0.x, t0.z, 53).y };
+        if (![a.y, t.y].every((y) => Number.isFinite(y) && Math.abs(y - 52) < 0.1) || Math.abs(b0.y - 52) > 0.1) continue;
+        put(w.player, t);
+        const co = new WispCoven(boss);
+        const wp: B = new WispActor(7707, boss, a, co, null, w.player.pos);
+        if (wp.tryWindup(w.ctx())) {
+          w.sim.add(wp);
+          return { wp, g: w.log.filter((e: B) => e.type === 'groundTell' && e.p.kind === 'wispStrike' && e.p.litEvent).at(-1), boss };
+        }
+      }
+    throw new Error('no legal court lane');
+  }
+  const waits = (w: B, boss: B, fn: () => boolean, before = () => {}, n = 400) => {
+    for (let i = 0; i < n && !fn(); i++) {
+      before();
+      boss.cooldown = 99;
+      w.step();
+    }
+    expect(fn()).toBe(true);
+  };
+  function wallCase(short: number) {
+    const w = court();
+    const yaw = -3 * Math.PI / 4;
+    const D = FIXED_DT;
+    const len = short + Math.max(4, Math.ceil((WISP.charge.minLen - short + 0.35) / (D * WISP.charge.speed))) * D * WISP.charge.speed;
+    const { wp, g, boss } = lane(w, yaw, len);
+    const b = g.p.b;
+    put(boss, fwd(g.p.a, yaw + Math.PI / 2, 4));
+    waits(w, boss, () => wp.seq === 'dash');
+    const q = fwd(b, yaw, -(short - D * WISP.charge.speed));
+    waits(w, boss, () => Math.hypot(wp.pos.x - b.x, wp.pos.z - b.z) <= short + 1e-6);
+    const ph = w.sim.physics;
+    ph.setDynamicSolids([...ph.dynamicSolids(), { id: 987654, material: 'rock', box: { min: { x: q.x - 0.08, z: q.z - 0.08, y: q.y - 0.4 }, max: { x: q.x + 0.08, z: q.z + 0.08, y: q.y + 3 } } }]);
+    boss.cooldown = 99;
+    w.step();
+    expect(wp.seq).toBe('cut');
+    expect(wp.stoppedAt).not.toBeNull();
+    const stop = wp.stoppedAt;
+    const dw = wedgeAt(b, yaw), sw = wedgeAt(stop, yaw, dw.yMax);
+    // the damage test's own extremal body: its box's corner at the diagonal (the reviewer's oracle), else a sub-mm scan
+    const goal = fwd(b, yaw, -(r * Math.SQRT2 - 0.00005));
+    goal.y = Math.max(b.y, Math.max(dw.yMin, sw.yMin) - h + 1e-7);
+    const both = (p: B) => {
+      const box = { min: { x: p.x - r, y: p.y, z: p.z - r }, max: { x: p.x + r, y: p.y + h, z: p.z + r } };
+      return boxInWedge(box, dw) && boxInWedge(box, sw);
+    };
+    let oracle: B = both(goal) ? goal : null;
+    for (let ix = -30; ix <= 30 && !oracle; ix++)
+      for (let iz = -30; iz <= 30 && !oracle; iz++) {
+        const p = { x: goal.x + ix * 0.001, y: b.y, z: goal.z + iz * 0.001 };
+        if (both(p)) oracle = p;
+      }
+    if (oracle) put(w.player, oracle);
+    const hits0 = w.log.filter((e: B) => e.type === 'hit' && e.p.attackerId === wp.id && e.p.damage > 0).length;
+    waits(w, boss, () => wp.struck, () => oracle && put(w.player, oracle));
+    w.step();
+    const life = w.log.filter((e: B) => ['groundTellLit', 'groundTellEnd', 'groundTellCancel'].includes(e.type) && e.p.ownerId === wp.id && e.p.tellId === g.p.tellId).map((e: B) => e.type);
+    const hits = w.log.filter((e: B) => e.type === 'hit' && e.p.attackerId === wp.id && e.p.damage > 0).length - hits0;
+    return { short: Math.hypot(b.x - stop.x, b.z - stop.z), oracle: !!oracle, life, hits };
+  }
+  // THE PIN (the Lead's add to 2e337520): after a cancel the wisp's state timeline is tick-identical to main's — the same
+  // states, recovery end and next charge start as with the gate off (main's plant: its cut made, lit, ended)
+  it('a cancelled blocked charge: the wisp\'s state timeline after it is tick-identical to main\'s (gate off): same recovery end, same next charge start', () => {
+    const run = (gate: boolean) => {
+      BLOCKED_GATE.on = gate;
+      try {
+        const w = court();
+        const yaw = -3 * Math.PI / 4;
+        const D = FIXED_DT;
+        const short = 5.7;
+        const len = short + Math.max(4, Math.ceil((WISP.charge.minLen - short + 0.35) / (D * WISP.charge.speed))) * D * WISP.charge.speed;
+        const { wp, g, boss } = lane(w, yaw, len);
+        const b = g.p.b;
+        put(boss, fwd(g.p.a, yaw + Math.PI / 2, 4));
+        waits(w, boss, () => wp.seq === 'dash');
+        waits(w, boss, () => Math.hypot(wp.pos.x - b.x, wp.pos.z - b.z) <= short + 1e-6);
+        const q = fwd(b, yaw, -(short - D * WISP.charge.speed));
+        const ph = w.sim.physics;
+        ph.setDynamicSolids([...ph.dynamicSolids(), { id: 987654, material: 'rock', box: { min: { x: q.x - 0.08, z: q.z - 0.08, y: q.y - 0.4 }, max: { x: q.x + 0.08, z: q.z + 0.08, y: q.y + 3 } } }]);
+        const tl: string[] = [];
+        let nextCharge = -1, recoverEnd = -1, was = '';
+        for (let i = 0; i < 15 * 60 && nextCharge < 0; i++) {
+          boss.cooldown = 99;
+          w.step();
+          const v = wp.view();
+          tl.push(`${wp.seq}|${v.anim}|${v.animProgress.toFixed(6)}|${v.telegraph ?? '-'}|${v.pos.x.toFixed(5)},${v.pos.z.toFixed(5)}`);
+          if (was === 'recover' && wp.seq !== 'recover') recoverEnd = w.sim.time;
+          if (was !== 'windup' && wp.seq === 'windup' && recoverEnd > 0) nextCharge = w.sim.time;
+          was = wp.seq;
+        }
+        const life = w.log.filter((e: B) => ['groundTellLit', 'groundTellEnd', 'groundTellCancel'].includes(e.type) && e.p.ownerId === wp.id && e.p.tellId === g.p.tellId).map((e: B) => e.type);
+        const swipes = w.log.filter((e: B) => e.type === 'swipe' && e.p.ownerId === wp.id).length;
+        return { tl, recoverEnd, nextCharge, life, swipes };
+      } finally {
+        BLOCKED_GATE.on = true;
+      }
+    };
+    const on = run(true), off = run(false);
+    const first = on.tl.findIndex((x, k) => x !== off.tl[k]);
+    console.log(`[blocked timeline] gate on: ${on.life.join(' → ')}, its swipes ${on.swipes}; gate off (main): ${off.life.join(' → ')}, its swipes ${off.swipes}; recovery end ${on.recoverEnd.toFixed(4)} / ${off.recoverEnd.toFixed(4)} s; next charge ${on.nextCharge.toFixed(4)} / ${off.nextCharge.toFixed(4)} s; first differing tick ${first}`);
+    expect(on.life).toEqual(['groundTellCancel']);
+    expect(off.life).toEqual(['groundTellLit', 'groundTellEnd']);
+    expect(on.tl).toEqual(off.tl);
+    expect(on.recoverEnd).toBe(off.recoverEnd);
+    expect(on.nextCharge).toBe(off.nextCharge);
+    expect(on.recoverEnd).toBeGreaterThan(0);
+  }, 120_000);
+  const edgeDiag = WISP.charge.radius + 2 * r * Math.SQRT2;
+  for (const [label, short, want] of [['0.4 mm inside the boundary (the reviewer\'s lost hit)', edgeDiag - 0.0004, 'hit'], ['2 mm beyond it: inside the margin — main\'s plant, lit, nothing hittable', edgeDiag + 0.002, 'lit'], ['6.28 m short: provably apart — cancelled', 6.28, 'cancel']] as const)
+    it(`THE REVIEWER's WALL CASE, a diagonal charge stopped by a wall ${label}`, () => {
+      const o = wallCase(short);
+      console.log(`[blocked wall] stopped ${o.short.toFixed(5)} m short; a body the damage test accepts in both ${o.oracle}; tell ${o.life.join(' → ') || '-'}; hits ${o.hits}`);
+      if (want === 'hit') {
+        expect(o.oracle).toBe(true);
+        expect(o.life).toEqual(['groundTellLit', 'groundTellEnd']);
+        expect(o.hits).toBe(1);
+      } else if (want === 'cancel') {
+        expect(o.life).toEqual(['groundTellCancel']);
+        expect(o.hits).toBe(0);
+      } else {
+        expect(o.life).toEqual(['groundTellLit', 'groundTellEnd']);
+        expect(o.hits).toBe(0);
       }
     }, 120_000);
-  it('its lane blocked by the Ronin just short of b (1.2 m): the two wedges still share a body — lit, as today', () => {
-    const o = blocked('ronin', 1.2);
-    console.log(`[blocked near b] stopped ${o.stopped} ${o.short.toFixed(2)} m short of b; a body can be in both wedges ${o.share}; lit ${o.lit} cancelled ${o.cancelled}; its hits ${o.hits}`);
-    expect(o.stopped).toBe(true);
-    expect(o.share).toBe(true);
-    expect(o.lit).toBe(true);
-  }, 120_000);
 });

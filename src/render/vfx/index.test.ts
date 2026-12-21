@@ -4030,6 +4030,59 @@ describe('the announced boss tells (the Shogun\'s line, the Ronin\'s marks, the 
     expect(priv(vfx).wispTells.count, 'no stale warning after its fade').toBe(0);
     expect(marks.count, 'nothing of it left in the cut-mark batch').toBe(0);
   });
+  // Sol on #464 (its last round): a blocked wisp's tell is CANCELLED at the plant (no lit, no swipe, no hit), but its red
+  // rush cue stayed up 483 ms (its harmless 'attack' pose until it recovers). A cancel that leaves its owner no tell that
+  // can strike drops that owner's telegraph cue on that frame.
+  const cueOf = (vfx: InkVfx, id: number) => (vfx as unknown as { strokes: { type: string; life: number; id: number }[] }).strokes.filter(k => k.life && k.type === 'tell' && k.id === id).length;
+  const charge = (per: number, ending: 'blocked' | 'lands') => {
+    const { bus, vfx } = harness();
+    let tick = 0; vfx.attach(bus, () => tick / 60);
+    const wisp = { id: 41, kind: 'ninja', anim: 'windup', animProgress: 0, pos: v3(0, 0, -3), hp: 1, height: 1.7, telegraph: 'rush', yaw: Math.PI } as unknown as CharacterView;
+    vfx.update(0, [wisp], 0);
+    bus.emit('groundTell', strike); // its charge (dangerStart 1.0 s: its plant at tick 60)
+    bus.emit('enemyTelegraph', { enemyId: 41, pos: v3(0, 0, -9), kind: 'rush', duration: 1.0 }); // as wisp.ts publishes it
+    const seen: Record<number, number> = {};
+    for (tick = 1; tick <= 110; tick++) {
+      const anim = tick < 30 ? 'windup' : tick < 56 ? 'rush' : tick < 90 ? 'attack' : 'recover';
+      (wisp as { anim: string }).anim = anim; (wisp as { telegraph?: string }).telegraph = tick < 30 ? 'rush' : undefined;
+      if (tick === 60) {
+        if (ending === 'blocked') bus.emit('groundTellCancel', { ownerId: 41, tellId: 3 }); // stopped 5.70 m short: its cut can hurt nowhere
+        else {
+          bus.emit('groundTellLit', { ownerId: 41, tellId: 3 });
+          bus.emit('hit', { attackerId: 41, targetId: 1, pos: v3(0, 0.5, -9), damage: 1, kind: 'enemyRush', dir: v3(0, 0, 1), killed: false, heavy: false } as never);
+          bus.emit('groundTellEnd', { ownerId: 41, tellId: 3 });
+        }
+      }
+      if (tick % per !== 0 && tick !== 60) continue; // (the event's frame is always rendered)
+      vfx.update(per / 60, [wisp], tick / 60);
+      seen[tick] = cueOf(vfx, 41);
+    }
+    return seen;
+  };
+  it.each([1, 2])('a BLOCKED wisp\'s rush cue goes with its cancelled tell, %i step(s) per frame: up through its dash, gone from the cancel\'s frame', per => {
+    const seen = charge(per, 'blocked');
+    for (const t of Object.keys(seen).map(Number).filter(t => t < 60)) expect(seen[t], `tick ${t}`).toBe(1);
+    for (const t of Object.keys(seen).map(Number).filter(t => t >= 60)) expect(seen[t], `tick ${t} (its 'attack' pose until it recovers)`).toBe(0);
+  });
+  it.each([1, 2])('a wisp charge that LANDS keeps its rush cue through its contact, %i step(s) per frame: drawn on the contact frame, gone after', per => {
+    const seen = charge(per, 'lands');
+    for (const t of Object.keys(seen).map(Number).filter(t => t <= 60)) expect(seen[t], `tick ${t}`).toBe(1);
+    expect(seen[60 + per]).toBe(0);
+  });
+  it('the Ronin\'s feint: his decoys cancelled at his cut, his real mark still to strike — his cue stays until his strike', () => {
+    const { bus, vfx } = harness();
+    const ronin = windup('shogun'); ronin.telegraph = 'slash';
+    vfx.update(0, [ronin], 0);
+    bus.emit('groundTell', mark(1, 0, 0)); bus.emit('groundTell', mark(2, 1, -4)); bus.emit('groundTell', mark(3, 2, 4));
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 0, -7), kind: 'slash', duration: 0.6 });
+    vfx.update(0.4, [ronin], 0.4); expect(cueOf(vfx, 2)).toBe(1);
+    bus.emit('groundTellCancel', { ownerId: 2, tellId: 2 }); bus.emit('groundTellCancel', { ownerId: 2, tellId: 3 });
+    vfx.update(1 / 60, [ronin], 0.4167); expect(cueOf(vfx, 2), 'his real mark still to cut').toBe(1);
+    lit(bus, 2, 1); bus.emit('swipe', { ownerId: 2, pos: v3(0, 1, -7), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), radius: 2.6, arc: 2, comboIndex: 0 } as GameEvents['swipe']);
+    ronin.anim = 'attack'; ronin.telegraph = undefined;
+    vfx.update(1 / 60, [ronin], 0.4333); expect(cueOf(vfx, 2), 'his strike\'s frame').toBe(1);
+    vfx.update(1 / 60, [ronin], 0.45); expect(cueOf(vfx, 2)).toBe(0);
+  });
   it('two steps in one frame — each lit and hurting in step 1, its caster killed in step 2: all three drawn on that frame, gone from the next', () => {
     const { bus, vfx } = harness();
     const dead = (id: number) => { const a = windup('shogun'); a.id = id; a.hp = 0; return a; };
