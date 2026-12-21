@@ -407,9 +407,9 @@ export interface EnemySpawn {
  *  the ordinary ambush discovery and retention distances, including the vertical window. A found hunter stays
  *  passive.
  *  STEP ORDER. The controller runs once per sim step, after the player's update and before any of its hunters acts,
- *  and it runs even when every hunter is held or absent. Each step, in order: ends; notices and hit / touch wakes; at
+ *  and it runs even when every hunter is held or absent. Each step, in order: ends; truce expiry; notices and hit / touch wakes; at
  *  most one call; the glade rules; slots, arrivals and shadows.
- *  NOTICE. While the player is alive, inside `bounds` and in no glade, a sleeping hunter NOTICES him when he is
+ *  NOTICE. While the player is alive, inside `bounds` and not sheltered by a glade, a sleeping hunter NOTICES him when he is
  *  within its notice radius of its post. The radius goes by PACE and by TRAIL; the radii and the speed thresholds
  *  are the phantom's tuning (PHANTOM_AI.hunt): sneak < walk < run < sprint, and off the trails he is louder. Pace
  *  is read from his motor state and his horizontal speed: crouch-walking is a sneak; below the still threshold he
@@ -441,12 +441,21 @@ export interface EnemySpawn {
  *  scheduled time from its search to its cut, at most the lead cap, inside the ordinary distance band (it may be in
  *  his view); if no legal lead point exists the ordinary search is used; (2) when the ordinary search finds no
  *  point out of his view, a point in his view may be used.
- *  GLADES. No appear point and no landing is ever inside a glade. While the player is inside one: notice and the
- *  call are suspended; no new appear tell opens; every pending arrival that has not emitted `teleport` 'appear' is
- *  cancelled with `teleportCancelled` for each outstanding portal; a tell already open may finish only if its actual
- *  landing is outside every glade, and it cannot damage a player inside one; every other striker is demoted to a
- *  shadow at once, and those allowed to finish are demoted after they resolve; shadows are drawn only ≥ 2 m beyond
- *  every glade's edge or not drawn. When he leaves, the slots refill by ordinary marked arrivals.
+ *  GLADES. While the truce holds, no new appear point or landing may be chosen inside any glade of this hunt. While
+ *  the player's bounds centre is inside one, he is sheltered: FOUND is not refreshed, body contact cannot wake a
+ *  hunter, and notice and the call are suspended; no new appear tell opens; every pending arrival that has not emitted
+ *  `teleport` 'appear' is cancelled with `teleportCancelled` for each outstanding portal; an open tell may finish only
+ *  if its actual landing is outside every glade, and it cannot damage a sheltered player. Exception: a strike
+ *  telegraphed while the truce was broken resolves normally after restoration, even if it lands in a glade or hits the
+ *  sheltered player. ENDS still overrides it. Every other striker is demoted to a shadow at once, and those allowed to
+ *  finish are demoted after they resolve; shadows are drawn only ≥ 2 m beyond every glade's edge or not drawn. When he
+ *  leaves, the slots refill by ordinary marked arrivals.
+ *  While the truce is broken, all its glades are ordinary hunt ground; the normal tells and strike limits still apply.
+ *  With the truce intact, a non-projectile hit from a sheltered player cannot damage, kill, or wake a member. For
+ *  projectile hits, use `MechanicsHitInfo.sourceId` to match the `throw.projectileId` and judge shelter at release, not
+ *  at impact. A projectile released while sheltered cannot damage, kill, or wake that hunt's members with any hit
+ *  carrying that ID, including direct, burst, and splash hits, even if the truce breaks before impact. A projectile
+ *  released outside shelter does not acquire this protection when the player enters a glade or the truce returns.
  *  ENDS, judged first on each step and only for an active encounter (events received after judgment count on the next
  *  step; no hunter starts or lands a strike against a dead player), in this priority: DIED (`playerDied`); LEFT (he
  *  has been outside `bounds` continuously for 1 s); CLEARED (no member with hp remaining is still in the sim: a phased member counts as
@@ -476,7 +485,7 @@ export interface Hunt {
      *  mechanic reads it. Absent = an open clearing. */
     island?: number;
   }[];
-  /** Lit rests the hunt does not enter: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
+  /** Lit rests that shelter the player while this hunt's truce holds: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
   glades?: { pos: Vec3; radius: number }[];
 }
 
@@ -1425,13 +1434,28 @@ export interface GameEvents {
    *  the end's reason (the player died, left its bounds for 1 s, or no member with hp remaining is left). For music,
    *  the HUD and VFX. */
   hunt: { huntId: number; state: 'started' | 'ended'; reason?: 'died' | 'left' | 'cleared'; awake: number };
-  /** A hunt's GLADE TRUCE breaking and returning. Inside a glade nothing of the hunt strikes the player and nothing he does
-   *  there hurts or wakes a hunt member; but BREAKING THE TRUCE COSTS ITS SHELTER: a hit of his that damages, kills or wakes a
-   *  hunt member (by any means, wherever he stands, wherever it was released) makes every glade of that hunt ordinary hunt
-   *  ground for him until sim time `until` (4 s; each further such hit restarts it and re-emits 'broken' with the new
-   *  `until`). 'restored' is emitted when it runs out: no new strike opens on him in a glade from then on, though one whose
-   *  telegraph opened while it was broken plays out. A hit of his that is refused or deflected breaks nothing. For VFX (the
-   *  glade's lanterns gutter while broken and steady when restored) and the HUD; gameplay never reads this event. */
+  /** A hunt's GLADE TRUCE breaking and returning (the glade's lanterns gutter while broken and steady when restored).
+   *  One truce per hunt. A player hit that actually damages, kills, or wakes an authored member breaks the truce even
+   *  before `hunt` 'started'. A successful assassination counts; an attempt, a refused or deflected hit, or a wake
+   *  caused only by notice, touch, or the call does not.
+   *
+   *  Emit 'broken' once per qualifying hit, after its `hit` and any damage/kill notifications, and before any deferred
+   *  wake it causes. For a wake-only hit, emit after the resulting `ambush` and any `hunt` 'started'. Damage, kill, and
+   *  wake from the same hit count once; distinct hits in one step each emit 'broken' in resolution order, with the same
+   *  deadline. Each break sets `until` to `SimContext.time + 4` in the step that confirms the qualifying outcome. This
+   *  is an absolute simulation timestamp, on the same timeline as HUD/VFX `eventTime` but measured from the step's
+   *  start, not its end or wall time.
+   *
+   *  All glades of this hunt lose shelter together while `SimContext.time < until`; other hunts are unaffected.
+   *  Changing glades does not reset the timer. After checking ENDS and before notice or strikes, emit 'restored' once
+   *  on the first controller step at or past `until`, unless a hit has already refreshed it. Omit `until` on
+   *  'restored'. A later qualifying hit can break it again.
+   *
+   *  `hunt` 'ended' clears the timer and settles presentation for that hunt without 'restored'; do not break it again
+   *  on that ending step. `playerDied` clears all truces without 'restored', including any with no active encounter;
+   *  hits cannot break a truce while the player is dead. Otherwise an unstarted hunt's truce expires normally, even if
+   *  no members remain. Shrine saves do not store the timer. Resume starts with steady lanterns and no truce event.
+   *  For HUD/VFX only; gameplay does not read this event. */
   huntTruce: { huntId: number; state: 'broken' | 'restored'; until?: number };
   /** A barred gate lifted (see BarredGate). A live lift is emitted once per gate per run, when its court has no
    *  counted member. Each resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved
