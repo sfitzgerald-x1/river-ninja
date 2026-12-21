@@ -1414,8 +1414,12 @@ import type * as THREE from 'three';
 /** Ink-wash world (src/render/world/**): terrain, cliffs/solids, river, foliage, sky, mountains, mist, lights. */
 export interface WorldRenderer {
   /** Build meshes for the level and add them to the scene (also lights, fog, sky). Called once per level. */
-  /** `events` (optional): the sim's event bus, for world reactions to play (shrine bells on bossDefeated, …). */
-  init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>): void;
+  /** `events` (optional): the sim's event bus, for world reactions to play (shrine bells on bossDefeated, …).
+   *  `eventTime` (optional): the sim time an in-step event belongs to (the end of that step), the same clock the
+   *  characters and VFX get from `attach`, so a world reaction to an event (e.g. the Ronin fog clearing under a
+   *  warning and releasing it on cancel) runs on exactly the clock VFX draws that warning on. Absent: use the
+   *  previous render time. */
+  init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number): void;
   /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
    *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
   update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
