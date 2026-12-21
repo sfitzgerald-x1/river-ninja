@@ -211,3 +211,46 @@ describe('SOL #440 (3): a reset due on a tick resolves before any damage of hers
   });
 });
 void EMPRESS;
+
+describe('SOL #440 (3b): every tell she publishes with litEvent is settled by exactly ONE event — groundTellLit or groundTellCancel', () => {
+  it('ring, line and meteor through a 40 s fight each: published = lit + cancelled, none twice; each groundTellLit comes on the step its danger starts', { timeout: 300_000 }, () => {
+    const rows: string[] = [];
+    for (const [what, at] of [['ring', AT], ['line', AT], ['meteor', PLINTH]] as const) {
+      const { w, E, step } = rig(at);
+      if (what !== 'meteor') E.force = what;
+      const pub = new Map<number, number>(); // tellId → its danger start
+      const settled = new Map<number, string[]>();
+      const late: string[] = [];
+      w.sim.events.on('groundTell', (e) => {
+        if (e.ownerId === w.empress.id && e.litEvent && e.tellId !== undefined) pub.set(e.tellId, (e.startTime ?? w.sim.time) + (e.dangerStart ?? 0));
+      });
+      w.sim.events.on('groundTellLit', (e) => {
+        if (e.ownerId !== w.empress.id) return;
+        settled.set(e.tellId, [...(settled.get(e.tellId) ?? []), 'lit']);
+        const due = pub.get(e.tellId);
+        if (due === undefined || Math.abs(w.sim.time - due) > 1 / 60 + 1e-6) late.push(`${e.tellId}: lit at ${w.sim.time.toFixed(3)} s, its danger at ${due?.toFixed(3)}`);
+      });
+      w.sim.events.on('groundTellCancel', (e) => {
+        if (e.ownerId === w.empress.id) settled.set(e.tellId, [...(settled.get(e.tellId) ?? []), 'cancel']);
+      });
+      // a fight: he stands, is healed, and is moved off once a minute (a few resets / leash exits in it)
+      for (let i = 0; i < 40 * 60; i++) step();
+      E.force = null;
+      for (let i = 0; i < 4 * 60; i++) step();
+      let lit = 0, cancelled = 0, twice = 0, live = 0;
+      for (const id of pub.keys()) {
+        const s = settled.get(id) ?? [];
+        if (s.length > 1) twice++;
+        else if (s[0] === 'lit') lit++;
+        else if (s[0] === 'cancel') cancelled++;
+        else live++;
+      }
+      rows.push(`${what}: published ${pub.size} = lit ${lit} + cancelled ${cancelled} + live ${live}; twice ${twice}; off its danger tick ${late.length}`);
+      expect(twice, `${what}: settled twice`).toBe(0);
+      expect(late, `${what}: groundTellLit on its danger step`).toEqual([]);
+      expect(lit + cancelled + live).toBe(pub.size);
+      expect(lit, `${what}: some lit`).toBeGreaterThan(0);
+    }
+    console.log(`[sol440] (3b) ${rows.join(' · ')}`);
+  });
+});

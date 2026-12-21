@@ -2418,12 +2418,12 @@ export class EmpressActor implements BossActor {
     const hurt: Box3 = { min: { x: box.min.x - hx, y, z: box.min.z - hz }, max: { x: box.max.x + hx, y, z: box.max.z + hz } };
     this.meteor = { box, hurt, a, impactAt: ctx.time + METEOR.warn, tellId };
     this.stats.meteors++;
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...hurt.min }, max: { ...hurt.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn, dangerStart: METEOR.warn, hurtHeight: EMPRESS_AI.hurtHeight, tellId }); // (EMPRESS-FAIR: its impact is its danger start and is full height (2 m over the top, its own rule); `hurtHeight` is the BURN's: low fire on the struck top's surface)
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...hurt.min }, max: { ...hurt.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn, dangerStart: METEOR.warn, hurtHeight: EMPRESS_AI.hurtHeight, tellId, litEvent: true }); // (EMPRESS-FAIR: its impact is its danger start and is full height (2 m over the top, its own rule); `hurtHeight` is the BURN's: low fire on the struck top's surface)
   }
   private meteorImpact(ctx: SimContext): void {
     const m = this.meteor!;
     this.meteor = null;
-    this.litTell(m.tellId);
+    this.litTell(ctx, m.tellId);
     this.nextMeteorAt = ctx.time + METEOR.every;
     const c = { x: (this.court.min.x + this.court.max.x) / 2, z: (this.court.min.z + this.court.max.z) / 2 };
     for (const a of [...ctx.actors]) {
@@ -3113,7 +3113,7 @@ export class EmpressActor implements BossActor {
       if (!ring0) this.effects.push(ring);
       ring.pending = false;
       ring.start = ctx.time;
-      this.litTell(ring.tellId);
+      this.litTell(ctx, ring.tellId);
       if (this.sensedCast) this.stats.senseRings++;
       const reach = EMPRESS.ring.thickness / 2 + 0.3;
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...ring.centre }, kind: 'fire', duration: Math.max(0, EMPRESS.ring.closeTime * (1 - reach / EMPRESS.ring.outer)) });
@@ -3336,7 +3336,7 @@ export class EmpressActor implements BossActor {
       return false;
     }
     // ADMITTED: delivered now, before any damage it causes (a re-entrant silence / reset / death finds it settled)
-    this.litTell(e.tellId);
+    this.litTell(ctx, e.tellId);
     // 1 pip to anyone on it at this instant (not in water, not jumping over it); E10: a snapshot, and nothing more of it
     // once a delivery silences her (his death)
     for (const a of [...ctx.actors]) {
@@ -3568,7 +3568,7 @@ export class EmpressActor implements BossActor {
   private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number; reach?: number[]; dangerStart?: number; hurtHeight?: number }): number {
     // startTime: when it was cast (sim clock), so VFX draws a contracting ring at its true radius between renders
     const tellId = this.newTell(ctx, e.dangerStart ?? 0);
-    ctx.events.emit('groundTell', { ownerId: this.id, ...e, startTime: ctx.time, tellId });
+    ctx.events.emit('groundTell', { ownerId: this.id, ...e, startTime: ctx.time, tellId, litEvent: true });
     return tellId;
   }
   /** A new tell id, its warning live until its danger starts. */
@@ -3584,7 +3584,7 @@ export class EmpressActor implements BossActor {
    * death or disengage, his death, a called-off meteor). A cancel on (or after) the ignition tick is legal when nothing
    * was delivered (the contract, #409). A second settlement of the same tell is a fault, counted (stats.tellsDouble).
    */
-  private litTell(id: number | undefined): void {
+  private litTell(ctx: SimContext, id: number | undefined): void {
     if (id === undefined) return;
     if (!this.liveTells.delete(id)) {
       this.stats.tellsDouble++;
@@ -3593,6 +3593,8 @@ export class EmpressActor implements BossActor {
     }
     this.stats.tellsDelivered++;
     this.tellLog.push({ id, how: 'lit' });
+    // SOL #440 (3): the renderer lights it on THIS event (published with litEvent), never on its clock
+    ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: id });
   }
   private cancelTell(ctx: SimContext, id: number | undefined): void {
     if (id === undefined) return;
