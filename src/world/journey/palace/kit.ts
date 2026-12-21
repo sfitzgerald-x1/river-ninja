@@ -83,6 +83,20 @@ export class PalaceBuilder {
   slab(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, material: Solid['material'], tag: string): Solid {
     return this.solid(box3(x0, y0, z0, x1, y1, z1), material, tag);
   }
+  /** every `rock` whose centre stands in the rect and whose top is more than `over` m above the floor `floor` goes (ids unused) */
+  clearRocks(x0: number, z0: number, x1: number, z1: number, floor: number, over: number): number[] {
+    const gone: number[] = [];
+    for (let i = this.level.solids.length - 1; i >= 0; i--) {
+      const q = this.level.solids[i];
+      if (q.tag !== 'rock') continue;
+      const cx = (q.box.min.x + q.box.max.x) / 2, cz = (q.box.min.z + q.box.max.z) / 2;
+      if (cx < x0 || cx > x1 || cz < z0 || cz > z1 || q.box.max.y <= floor + over) continue;
+      this.level.solids.splice(i, 1);
+      gone.push(q.id);
+      this.record(q.id, false, 'solid', true);
+    }
+    return gone;
+  }
   /** change a built piece IN PLACE (its id, tag and material kept) */
   reshape(s: Solid, box: Box3): void {
     s.box = box;
@@ -90,10 +104,10 @@ export class PalaceBuilder {
   }
   /** a straight flight of steps from the ground at its foot up to `top`, rising toward `dir` across [a0, a1] (along) and
    *  [w0, w1] (across): one box per step, each from 0.6 m under the ground to its tread; risers ≤ LADDER.riser */
-  stair(dir: '+x' | '-x' | '+z' | '-z', a0: number, a1: number, w0: number, w1: number, top: number, tag: string): Solid[] {
+  stair(dir: '+x' | '-x' | '+z' | '-z', a0: number, a1: number, w0: number, w1: number, top: number, tag: string, footAt?: number): Solid[] {
     const alongX = dir === '+x' || dir === '-x';
     const up = dir === '+x' || dir === '+z';
-    const foot = alongX ? this.low(up ? a0 : a1 - 0.4, w0, up ? a0 + 0.4 : a1, w1) : this.low(w0, up ? a0 : a1 - 0.4, w1, up ? a0 + 0.4 : a1);
+    const foot = footAt !== undefined ? footAt : alongX ? this.low(up ? a0 : a1 - 0.4, w0, up ? a0 + 0.4 : a1, w1) : this.low(w0, up ? a0 : a1 - 0.4, w1, up ? a0 + 0.4 : a1);
     const n = Math.max(1, Math.ceil((top - foot) / LADDER.riser));
     const run = (a1 - a0) / n;
     const out: Solid[] = [];
@@ -105,7 +119,7 @@ export class PalaceBuilder {
       // (a step whose tread would stand under the ground at its own run is left out: the ground is that step)
       const [t0, t1] = up ? [s0, s1] : [s0, s1];
       const gHere = alongX ? this.ph.terrainHeight((t0 + t1) / 2, (w0 + w1) / 2) : this.ph.terrainHeight((w0 + w1) / 2, (t0 + t1) / 2);
-      if (y < gHere + 0.05) continue;
+      if (y < Math.max(gHere, footAt ?? -Infinity) + 0.05) continue;
       const box = alongX ? box3(b0, this.low(b0, w0, b1, w1) - 0.6, w0, b1, y, w1) : box3(w0, this.low(w0, b0, w1, b1) - 0.6, b0, w1, y, b1);
       out.push(this.solid(box, 'stone', tag));
     }

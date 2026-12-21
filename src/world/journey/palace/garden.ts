@@ -13,13 +13,23 @@ import { LADDER, PalaceBuilder } from './kit';
 export const GARDEN = {
   w4: { x0: -28, x1: 28, z0: 833, z1: 836.5, flights: [-19.5, 25] },
   w4Door: { z0: 833.5, z1: 835.5, head: 73.5 },
-  moat: { x0: -28, x1: -24, z0: 836, z1: 868, floor: 65, bank: [841, 860], bankX: [-25.3, -22] as [number, number] },
+  moat: { x0: -28, x1: -24, z0: 836, z1: 868, floor: 65, bank: [841, 862.75], bankX: [-25.3, -22] as [number, number] },
   east: { x0: 61.5, x1: 62.5, z0: 833, z1: 842 },
-  hall: { x0: -40, x1: -29, z0: 833, z1: 869, west: [-41, -40] as [number, number], east: [-29, -28] as [number, number], door: { z0: 849, z1: 853, head: 73 } },
+  // (the lead's ruling: a 12 × 12 clear square, x −41 … −29 by z 836.5 … 849, for the heavy's set-piece; the drawbridge's doorway
+  // north of it at z 854 … 858, where the garden's floor north of the pagoda (z > 852.75) meets the bridge's east end)
+  hall: { x0: -41, x1: -29, z0: 833, z1: 869, west: [-42, -41] as [number, number], east: [-29, -28] as [number, number], door: { z0: 854, z1: 858, head: 73 } },
   pocketNorth: { z0: 869, z1: 870 },
-  w5: { x0: -32, x1: -29, south: [833, 849] as [number, number], north: [853, 866] as [number, number], flights: [840, 860] },
+  /** W5: the hall's NORTH gallery only (the lead's ruling), with its flight; W4's door opens onto a 3 × 3.5 m LANDING at the
+   *  hall's south-east corner (filled to the floor) with ONE 3.5 m flight west along the south wall */
+  w5: { x0: -32, x1: -29, north: [858, 866] as [number, number], flight: 859.5, landing: { x0: -32, x1: -29, z0: 833, z1: 836.5 }, landingFlight: [-35.3, -32] as [number, number] },
 };
 
+/** THE HALL's ROOF (the lead's ruling): NOT A SOLID — drawn resting on the 13 m walls over the hall's south half (World Art, I-4).
+ *  Its lowest point stands ≥ the hall's highest standable top (71.9: S3's lowest treads, inside the hall) + the shared table's
+ *  Phase lip rise (6.69) + the body's height (1.7) = 80.29; it rests on the 81 walls. */
+/** THE GARDEN's COURT (I-2's `court` and the whites' `leash`): its floor from the moat's bank to the foot of the east rise */
+export const GARDEN_COURT = { x0: -22, z0: 836.5, x1: 38, z1: 900 };
+export const HALL_ROOF = { x0: -41, x1: -28, z0: 833, z1: 851, y: 80.4 };
 const ends = (b: PalaceBuilder, x: number, z0: number, z1: number, top: number) => b.low(x, z0, x + 1, z1) >= top - 0.5;
 
 export function buildGarden(level: Level): Solid[] {
@@ -45,17 +55,22 @@ export function buildGarden(level: Level): Solid[] {
   b.block(e0, D.z1, e1, H.z1, P, 'stone', 'court-wall');
   // THE BRIDGE (G5 lowered: the drawbridge's leaf is I-2's): a deck at 68 over the moat and its garden bank
   b.slab(e1, LADDER.floor - 0.6, D.z0, G.moat.x1 + 2, LADDER.floor, D.z1, 'wood', 'bridge');
-  // W5 (70.5) along the east wall either side of the doorway (the south part from the hall's south wall, at W4's door); each up
-  // from the hall's floor by a 3.5 m flight off its west side
+  // W5 (70.5): the NORTH gallery along the east wall (doorway → S3's tower), up from the hall's floor by a 3.5 m flight off its west side
   const w5 = G.w5;
-  for (const [i, [z0, z1]] of [w5.south, w5.north].entries()) {
-    const fz = w5.flights[i];
-    b.block(w5.x0, z0, w5.x1, z1, deck, 'stone', 'walk-deck');
-    b.stair('+x', w5.x0 - 3.3, w5.x0, fz, fz + 3.5, deck, 'walk-stair');
-    b.merlons(false, z0, z1, w5.x0, w5.x0 + 0.4, deck, [[fz, fz + 3.5]]);
-  }
+  b.block(w5.x0, w5.north[0], w5.x1, w5.north[1], deck, 'stone', 'walk-deck');
+  b.stair('+x', w5.x0 - 3.3, w5.x0, w5.flight, w5.flight + 3.5, deck, 'walk-stair');
+  b.merlons(false, w5.north[0], w5.north[1], w5.x0, w5.x0 + 0.4, deck, [[w5.flight, w5.flight + 3.5]]);
+  // W4's door's LANDING (3 × 3.5 m at 70.5, a solid mass to the floor: no hollow under it) and its ONE flight west along the
+  // south wall; a broken parapet on the landing's open north side
+  const Ld = w5.landing;
+  b.block(Ld.x0, Ld.z0, Ld.x1, Ld.z1, deck, 'stone', 'walk-deck');
+  b.stair('+x', w5.landingFlight[0], w5.landingFlight[1], Ld.z0, Ld.z1, deck, 'walk-stair');
+  b.merlons(true, Ld.x0, Ld.x1, Ld.z1 - 0.4, Ld.z1, deck, [], 1.2, 0.6);
 
   // W4, THE GARDEN's SOUTH RAMPART (70.5): from the hall's east wall to G3; two flights up from the garden's floor
+  // THE GARDEN's COURT ends at the foot of the gorge stair's rise (the lead's ruling: x 38); a rock inside it more than 2 m over
+  // the floor goes (the K9 mechanism: out of the white assassins' reach)
+  b.clearRocks(GARDEN_COURT.x0, GARDEN_COURT.z0, GARDEN_COURT.x1, GARDEN_COURT.z1, LADDER.floor, 2);
   const W4 = G.w4;
   b.block(W4.x0, W4.z0, W4.x1, W4.z1, deck, 'stone', 'walk-deck');
   const heads: [number, number][] = [];

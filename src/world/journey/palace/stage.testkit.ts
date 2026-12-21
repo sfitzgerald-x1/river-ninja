@@ -8,7 +8,7 @@ import { LADDER, PALACE_BY } from './kit';
 export const E = 1e-6;
 export type Rect = { x0: number; z0: number; x1: number; z1: number };
 export const centreIn = (s: Solid, r: Rect) => { const cx = (s.box.min.x + s.box.max.x) / 2, cz = (s.box.min.z + s.box.max.z) / 2; return cx > r.x0 && cx < r.x1 && cz > r.z0 && cz < r.z1; };
-export const BARRIER_TAGS = new Set(['court-wall', 'gatehouse', 'lintel', 'yard-wall', 'temple-gate-post']);
+export const BARRIER_TAGS = new Set(['court-wall', 'gatehouse', 'lintel', 'yard-wall', 'temple-gate-post', 'granary', 'stair-tower']);
 
 export function palaceSolids(L: Level): { ours: Set<number>; mine: Solid[]; added: Set<number> } {
   const recs = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.by === PALACE_BY && r.kind === 'solid' && !r.removed);

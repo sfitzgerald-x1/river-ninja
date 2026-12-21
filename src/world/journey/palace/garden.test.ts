@@ -8,7 +8,8 @@ import { createPlayer } from '../../../mechanics/player';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { longForm } from '../mode';
-import { GARDEN } from './garden';
+import { GARDEN, GARDEN_COURT, HALL_ROOF } from './garden';
+import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { arrivalList, buried, centreIn, ladder, palaceSolids, slots, waysUp } from './stage.testkit';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
@@ -54,6 +55,17 @@ describe('the garden, the moat and the hall (I-1 (iii))', () => {
         expect(p.pos.y).toBeGreaterThan(67.5);
         expect(p.pos.x).toBeGreaterThan(M.x1 + 2);
       }
+      // THE HALL's ROOF (the lead's ruling): drawn, not a solid — nothing solid in its box between the walls; its lowest point ≥ the
+      // hall's highest standable top + the shared table's Phase lip rise (6.69) + the body (1.7)
+      const R = HALL_ROOF;
+      const inRoof = L.solids.filter((q) => q.box.max.x > R.x0 + 1e-6 && q.box.min.x < R.x1 - 1 - 1e-6 && q.box.max.z > R.z0 + 1e-6 && q.box.min.z < R.z1 - 1e-6 && q.box.max.y > R.y);
+      expect(inRoof.map((q) => `#${q.id} ${q.tag}`)).toEqual([]);
+      const hallTop = Math.max(...L.solids.filter((q) => !isUnstandableTop(q) && q.box.max.x > -41 && q.box.min.x < -29 && q.box.max.z > 833 && q.box.min.z < 869 && q.box.max.y < 75).map((q) => q.box.max.y));
+      console.log(`GARDEN seed ${seed} HALL ROOF: the hall's highest standable top ${hallTop.toFixed(2)}; the roof's lowest point ${R.y} ≥ ${(hallTop + 6.69 + 1.7).toFixed(2)}`);
+      expect(R.y).toBeGreaterThanOrEqual(hallTop + 6.69 + 1.7 - 1e-6);
+      // THE GARDEN's COURT: no rock in it more than 2 m over the floor
+      const rocks = L.solids.filter((q) => q.tag === 'rock' && (q.box.min.x + q.box.max.x) / 2 > GARDEN_COURT.x0 && (q.box.min.x + q.box.max.x) / 2 < GARDEN_COURT.x1 && (q.box.min.z + q.box.max.z) / 2 > GARDEN_COURT.z0 && (q.box.min.z + q.box.max.z) / 2 < GARDEN_COURT.z1 && q.box.max.y > 70);
+      expect(rocks.map((q) => q.id)).toEqual([]);
       // THE ASSASSINS' ARRIVAL in the garden (rule (3), listed: the hunt's predicate becomes the test at I-3)
       const arr = arrivalList(L, garden, pagoda);
       console.log(`GARDEN seed ${seed} ARRIVAL: tops over 1.0 m ${arr.high.length}: ${arr.high.slice(0, 20).join(', ')} | floor cells walled on 3+ sides ${arr.boxed.length}: ${arr.boxed.slice(0, 30).join(' ')}`);

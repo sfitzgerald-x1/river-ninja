@@ -95,6 +95,9 @@ export function buildDrillYard(level: Level): Solid[] {
   const w1 = D.w1;
   for (const [x0, x1] of [w1.west, w1.east]) b.block(x0, w1.z0, x1, w1.z1, deck, 'stone', 'walk-deck');
   b.stair('-z', w1.z1, w1.z1 + 4.8, w1.ramp[0], w1.ramp[1], deck, 'rubble');
+  // (the lead's ruling on the enemies coder's arrival check: the floor pocket between the yard's west wall, W1, the ramp's west
+  // side and the stable front — x −40 … −37, z 792 … 797, walled on four sides — is filled to the deck: W1's deck carried south)
+  b.block(-40, w1.z1, w1.ramp[0], D.stable.z0, deck, 'stone', 'rubble');
   const heads: [number, number][] = [w1.ramp];
   for (const sx of w1.stairs) {
     b.stair('-z', w1.z1, w1.z1 + 3.6, sx - 1.25, sx + 1.25, deck, 'walk-stair');
