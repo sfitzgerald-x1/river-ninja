@@ -22,6 +22,12 @@ import { PhysicsWorld, riverSampleInto } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
 import { EnemySwipes, enemyCutLife } from './enemySwipes';
 
+/** World Art's forest snow weight (src/render/ink/forest.ts `forestWeight`): 0..1, 1 where its own snow fully replaces the stock flakes. */
+export type ForestWeight = (scene: T.Scene | undefined, player: Vec3 | undefined, camera: T.Camera) => number;
+/** World Art's sampler, when its forest module is in the build (it lands with the bamboo forest; until then the stock snow
+ *  is simply unchanged). Picked up optionally, so this file builds and behaves either way, whichever lands first. */
+const inkForestWeight = (Object.values(import.meta.glob('../ink/forest.ts', { eager: true }))[0] as { forestWeight?: ForestWeight } | undefined)?.forestWeight;
+
 const scuffStride = 1.1;
 
 /** Valley-wide pollen: quiet enough not to compete with combat embers on dark scenery
@@ -284,6 +290,18 @@ export class InkVfx implements VfxSystem {
   wards?: Wards;
   /** Study pages: force a snow intensity 0..1, or undefined to follow the level again. */
   setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
+  /** World Art's forest (its own one-pass snow inside the bamboo forest): 0..1 where that snow takes over, read every
+   *  frame. The stock flakes fade by (1 − weight) so nothing falls twice; outside the forest (0, or no hook) they are
+   *  unchanged, as are the snow line, the roof exclusion and the pollen (which follows the altitude snow, not this). */
+  setForestWeight(weight: ForestWeight | undefined = inkForestWeight) { this.forestWeight = weight; }
+  private forestWeight?: ForestWeight = inkForestWeight; // (0 wherever World Art registers no forest weather)
+  /** This frame's STOCK falling snow, 0..1: the altitude snow less what the forest's own snow takes over. */
+  get stockSnowIntensity() {
+    const snow = this.snowIntensity;
+    if (!(snow > 0) || !this.forestWeight || !this.camera) return snow;
+    const w = this.forestWeight(this.scene, this.player?.pos, this.camera);
+    return Number.isFinite(w) ? snow * (1 - clamp(w, 0, 1)) : snow;
+  }
   /** Study pages: force the low-valley pollen 0..1, or undefined to follow the level again. */
   setPollenIntensity(intensity?: number) { this.pollenOverride = intensity; }
   /** Pollen hangs in the air below the snow line and thins out as the snow comes in. */
@@ -2403,7 +2421,7 @@ export class InkVfx implements VfxSystem {
     this.motion(simDt);
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
     // Under a roof (the live physics' solids, else the level's) it never falls.
-    const snow = this.snowIntensity;
+    const snow = this.stockSnowIntensity;
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     this.wards?.update(time, this.player?.pos ?? null, views);
