@@ -12,6 +12,8 @@ import { CAMP, campfireBandits, campLevel, kingSpawn } from './arena';
 import { BANDIT_AI, createBanditActor, type BanditActor } from './bandit';
 import { deliverHit, makeHit } from '../shared/damage';
 import { SLEEP_BODY_CLEARANCE } from '../shared/rest';
+/** K-SLEEP: asleep this step — thinned / dormant (true) or held with its cell (SQUAD HOLD: 'hold'). */
+const asleep = (v: boolean | 'hold' | undefined): boolean => v === true || v === 'hold';
 import { at, flatLevel, setupReal, spawn } from './kingkit';
 
 // CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
@@ -43,7 +45,7 @@ describe('K-SLEEP: who sleeps', () => {
   it('the motionless and unaware sleep (seated, guards at their post, a near-trigger ambush); a patrol, a far-trigger ambusher and the camp (a fort, the King\'s henchmen) never do', () => {
     const w = scene(true);
     w.run(2);
-    const sleeps = new Map(road(w).map((b) => [b.id, b.canSleep(w.ctx())]));
+    const sleeps = new Map(road(w).map((b) => [b.id, asleep(b.canSleep(w.ctx()))]));
     expect([801, 802, 811, 812, 821, 822].map((id) => sleeps.get(id))).toEqual([true, true, true, true, true, true]);
     expect(sleeps.get(831)).toBe(false); // patrol
     expect(sleeps.get(841)).toBe(false); // its trigger is 70 m from its hide
@@ -69,7 +71,7 @@ describe('K-SLEEP: equivalence — the option changes nothing a player can notic
       // they REALLY slept: in the thin tier at most one update in ACTIVATION.thinEvery steps, in the dormant tier none
       for (const x of sleepers) expect(c1.get(x.id)! - c0.get(x.id)!, `${x.id} updates in 8 s`).toBeLessThanOrEqual(Math.ceil((8 * 60) / ACTIVATION.thinEvery) + 1);
       for (const x of sleepers) {
-        expect(x.canSleep(b.ctx())).toBe(true);
+        expect(asleep(x.canSleep(b.ctx()))).toBe(true);
         expect(distXZ(x.pos, b.player.pos)).toBeGreaterThan(ACTIVATION.full);
       }
       const walk = (t: number) => (t < 25 && z < -100 ? scriptedInput(['forward'], [], [], 0) : scriptedInput([], [], [], 0));
@@ -185,20 +187,20 @@ describe('K-SLEEP.1: a sleeper\'s world', () => {
     const w = setupReal([spawn(810, at(0, 0, 0), 0, { groupId: 91 }), spawn(811, at(12, 0, 0), 0, { groupId: 91 })], far, field(), 0, opts(true));
     w.run(0.2);
     const [a, b] = w.bandits();
-    expect(a.canSleep(w.ctx())).toBe(true);
+    expect(asleep(a.canSleep(w.ctx()))).toBe(true);
     b.notice(w.ctx(), at(12, 0, 0), 'hit');
     expect(a.canSleep(w.ctx())).toBe(false);
     w.sim.actors.splice(w.sim.actors.indexOf(b), 1);
-    expect(a.canSleep(w.ctx())).toBe(true);
+    expect(asleep(a.canSleep(w.ctx()))).toBe(true);
     w.step();
-    expect(a.canSleep(w.ctx())).toBe(true);
+    expect(asleep(a.canSleep(w.ctx()))).toBe(true);
     const fresh = createBanditActor(spawn(811, at(12, 0, 0), 0, { groupId: 91 }), w.sim.level, { shuriken: () => { throw new Error('bandits do not throw'); } });
     w.sim.add(fresh);
     expect(a.canSleep(w.ctx())).toBe(false); // not admitted yet: not at rest
     let n = 0;
     for (; n < 60 && !a.canSleep(w.ctx()); n++) w.step();
     expect(fresh.atRest()).toBe(true);
-    expect(a.canSleep(w.ctx())).toBe(true);
+    expect(asleep(a.canSleep(w.ctx()))).toBe(true);
     expect(n).toBeLessThan(60);
   });
 
@@ -234,7 +236,7 @@ describe('K-SLEEP.2: a camp at rest sleeps; what stirs wakes what it can touch',
     const lurkers = [spawn(711, at(-60, 0, 10), 0, { groupId: 94, ambush: { at: at(-60, 0, 0), radius: 2.5 } }), spawn(712, at(-60, 0, 12), 0, { groupId: 94, ambush: { at: at(-60, 0, 0), radius: 2.5 } })];
     const w = setupReal([...pair, ...lurkers, ...ring().map((s) => ({ ...s, pos: { ...s.pos, z: s.pos.z + 40 } }))], at(0, 0, -150), field(), 0, opts(true));
     w.run(1);
-    for (const b of w.bandits()) expect(b.canSleep(w.ctx()), `${b.id}`).toBe(true);
+    for (const b of w.bandits()) expect(asleep(b.canSleep(w.ctx())), `${b.id}`).toBe(true);
   });
 
   it('the real camp ring asleep 150 m from the player; a patrol of another group walks past it: exactly the sitters it comes within the clearance of wake, and every position matches full rate for 600 ticks', () => {
@@ -274,7 +276,7 @@ describe('K-SLEEP.2: a camp at rest sleeps; what stirs wakes what it can touch',
     const w = setupReal(ring(), at(60, 0, -150), field(), 0, opts(true));
     w.run(1);
     const [hit, ...rest] = ringOf(w);
-    for (const b of ringOf(w)) expect(b.canSleep(w.ctx())).toBe(true);
+    for (const b of ringOf(w)) expect(asleep(b.canSleep(w.ctx()))).toBe(true);
     deliverHit(w.ctx(), hit, makeHit(w.player, hit, { kind: 'shuriken', damage: 5, knockback: 0 }));
     w.step();
     for (const b of rest) expect(b.canSleep(w.ctx()), `${b.id}`).toBe(false);
