@@ -12,7 +12,10 @@ import { box3 } from '../../core/math';
 import { Shuriken } from '../combat/shuriken';
 import { NinjaActor } from './index';
 import type { World } from './testkit';
-import { at, setup, setupActivated, spawn, wideFlat } from './testkit';
+import { at, flatLevel, setup, setupActivated, spawn, wideFlat } from './testkit';
+import { buildJourney } from '../../world/ascent/journey';
+import { Sim } from '../../core/sim';
+import { components } from '../../game/registry';
 import { HOLD_SWITCH, squadFor } from './squad';
 
 const PI = Math.PI;
@@ -119,6 +122,56 @@ describe('SQUAD HOLD review (2): a held member never stands on a support that ca
     expect(r.heldBy[lift - 1], 'held before the lift').toBeGreaterThan(0);
     expect(r.heldBy[lift], 'still held on the lift step: nothing of the cell touches the bar').toBeGreaterThan(r.heldBy[lift - 1]);
     expectSame(r);
+  });
+});
+
+describe('SQUAD HOLD: a cell resting on a SLOPE holds (its support is the physics footprint, not the ground under its centre)', () => {
+  for (const [deg, g] of [[10, 329], [18, 349], [25, 350]] as const)
+    it(`two blades at rest on a ${deg}° slope: held, and identical to both controls on every tick`, () => {
+      const k = Math.tan((deg * Math.PI) / 180);
+      const make = () => ({
+        spawns: [spawn(4581, at(-2, 0, 0), PI, { groupId: g }), spawn(4582, at(3, 0, 1), PI, { groupId: g })],
+        level: flatLevel([], [], (x, z) => k * (0.8 * x + 0.6 * z)),
+        player: at(0, 0, 40),
+      });
+      const r = runThree(make, Math.round(8 / FIXED_DT), () => {}, g);
+      expect(r.heldSteps, 'held on the slope').toBeGreaterThan(300);
+      expectSame(r);
+    });
+  it('the journey\'s leg-1 ambushers 2300 / 2301 (a sloped cane patch) now hold while he is far', () => {
+    const L = buildJourney(1);
+    const sim = new Sim(L, { activation: true });
+    const player = components.createPlayer(sim, L);
+    components.spawnEnemies(sim, L);
+    const road = L.paths![0].points[0];
+    Object.assign(player.pos, { x: road.x, y: sim.physics.groundHeight(road.x, road.z, road.y + 2).y, z: road.z });
+    for (let i = 0; i < 600; i++) sim.step(emptyInput(), FIXED_DT);
+    const a = sim.actors.find((q) => q.id === 2300)!;
+    const b = sim.actors.find((q) => q.id === 2301)!;
+    expect(Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z), 'he is far from them').toBeGreaterThan(40);
+    expect(squadFor(sim.physics, 300).heldSteps, 'group 300 held').toBeGreaterThan(400);
+    expect(b.alive()).toBe(true);
+  });
+});
+
+describe('SQUAD HOLD: canSleep asked more than once in a step (outside the Sim) leaves every clock as one ask does', () => {
+  it('asked twice before each step, activation ON and OFF: every tick identical to the run where only the Sim asks', () => {
+    const rows: Record<string, string[][]> = {};
+    for (const [name, act, extra] of [['sim only', true, 0], ['asked twice (on)', true, 2], ['asked twice (off)', false, 2]] as const) {
+      const sp = [spawn(4591, at(0, 0, 0), PI, { groupId: 351 }), spawn(4592, at(3, 0, 0), PI, { groupId: 351 })];
+      const w = act ? setupActivated(sp, at(0, 0, 40), wideFlat()) : setup(sp, at(0, 0, 40), wideFlat());
+      const out: string[][] = [];
+      for (let i = 0; i < 400; i++) {
+        w.player.health.invuln = 5;
+        const ctx = w.sim.context(emptyInput(), FIXED_DT);
+        for (let k = 0; k < extra; k++) for (const n of w.ninjas) n.canSleep(ctx);
+        w.step(emptyInput());
+        out.push(w.ninjas.map(snap));
+      }
+      rows[name] = out;
+    }
+    expect(rows['asked twice (on)']).toEqual(rows['sim only']);
+    expect(rows['asked twice (off)']).toEqual(rows['sim only']);
   });
 });
 

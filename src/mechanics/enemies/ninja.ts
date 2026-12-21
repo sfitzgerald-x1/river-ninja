@@ -2,10 +2,10 @@
 // Senses the player ONLY through shared/perception (canSee / canHear) or positions communicated through notice();
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
+import { angleDiff, box3, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby } from '../shared/rest';
@@ -988,6 +988,7 @@ export class NinjaActor implements EnemyActor {
   update(ctx: SimContext): void {
     if (!this.admit(ctx)) return;
     if (this.dead && this.corpse.done(ctx)) return; // (CORPSE HOLD: its held step already ran this step)
+    if (this.heldAt === ctx.time) return; // (SQUAD HOLD: its held tick already ran this step — canSleep asked outside the Sim)
     const dt = ctx.dt;
     this.creditSlept(ctx);
     this.openStep(ctx);
@@ -1331,9 +1332,22 @@ export class NinjaActor implements EnemyActor {
     const v = ctx.physics.dynamicVersion();
     const n = ctx.level.solids.length;
     if (c && c.x === p.x && c.y === p.y && c.z === p.z && v === this.supportVersion && n === this.supportCount) return this.supportStatic;
-    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05);
+    // the support the physics stands it on: the highest ground under its FOOTPRINT (terrain at the centre and the four
+    // corners at 0.9 R, solids under its full radius — PhysicsWorld.groundUnder's rule); a resting body on a slope
+    // stands on its uphill corner, above the ground under its centre
+    const fromY = p.y + 0.05;
+    const r9 = R * 0.9;
+    const ph = ctx.physics;
+    let top = Math.max(ph.terrainHeight(p.x, p.z), ph.terrainHeight(p.x - r9, p.z - r9), ph.terrainHeight(p.x + r9, p.z - r9), ph.terrainHeight(p.x - r9, p.z + r9), ph.terrainHeight(p.x + r9, p.z + r9));
+    let sup: Solid | null = null;
+    for (const q of ph.querySolids(box3(p.x - R, fromY - 50, p.z - R, p.x + R, fromY + 1e-6, p.z + R))) {
+      if (q.box.max.y <= fromY + 1e-6 && q.box.max.y > top) {
+        top = q.box.max.y;
+        sup = q;
+      }
+    }
     // standing ON it (its feet at the support's top: a body whose floor just went is not "on terrain" 4 m below)
-    let ok = Math.abs(g.y - p.y) <= 0.02 && (g.solid === null || ctx.level.solids.includes(g.solid));
+    let ok = Math.abs(top - p.y) <= 0.02 && (sup === null || ctx.level.solids.includes(sup));
     // and no moving solid touches its body (a gate leaf or bar swinging into it would push it)
     if (ok) {
       const b = this.bounds();
@@ -1434,6 +1448,7 @@ export class NinjaActor implements EnemyActor {
     if (this.dead || this.admission === 'inert' || this.retired) return;
     // ONCE per step (whatever asks): the clocks of a step are advanced by its update OR by this, never both
     if (this.lastUpdateAt === ctx.time) return;
+    this.heldAt = ctx.time;
     const dt = ctx.dt;
     // the same step opening as update(): its uncovered time credited first (a hit-stop step SHORTER than the last one
     // leaves time no dt covers — update() credits it to the cooldowns, so the held tick does too)
@@ -1497,6 +1512,8 @@ export class NinjaActor implements EnemyActor {
     return true;
   }
   private neverSleeps = false;
+  /** SQUAD HOLD: the step its held tick last ran (an update asked in the same step returns at once). */
+  private heldAt = NaN;
   /** CORPSE HOLD (shared/corpse.ts). */
   private readonly corpse = new CorpseHold();
   /** Killed by a finisher: the corpse opens with the 'finished' pose (REWARD.finisher.duration). */
