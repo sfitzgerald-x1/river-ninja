@@ -1340,6 +1340,11 @@ export interface GameEvents {
   /** The announced tell `tellId` of `ownerId` (published with `litEvent: true`) is LIT on this tick: its danger starts
    *  now. Emitted once, before any damage from it, and never for a tell that is cancelled (see `groundTell.litEvent`). */
   groundTellLit: { ownerId: number; tellId: number };
+  /** The tell `tellId` of `ownerId` (published with `litEvent: true`, and lit) can no longer hurt: sent once, on the
+   *  step after which it deals no more damage (her ring: the step it closes and is dropped), never for a cancelled
+   *  tell. Renderers paint a lit announced tell until this event, never expiring it on a clock, and drop it after
+   *  the frame that carries it. */
+  groundTellEnd: { ownerId: number; tellId: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
    *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
    *  `tellId` and `dangerStart` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),

@@ -774,6 +774,29 @@ export class InkVfx implements VfxSystem {
       if ((vertical * s.arc > 0) !== rising) s.arc *= -1;
     }
   }
+  /**
+   * Draw states the load-time GPU warm-up must include (src/perf/warmup.ts `variants`, passed by the game): the enemy
+   * and Shogun tip trails join the scene only on their first cut / the Shogun's first appearance, so their programs
+   * compiled mid-run (perf, 2026-12-21: on leg 3's first enemy cut and at the route's end). The enemy batch joins the
+   * scene for one warm draw, then leaves (restore copes with a partial apply); the Shogun's trail is created for good.
+   */
+  warmVariants(): { name: string; apply(): void; restore(): void }[] {
+    const undo: (() => void)[] = [];
+    return [
+      {
+        name: 'tip trails',
+        apply: () => {
+          if (this.enemySwipes) undo.push(this.enemySwipes.warmIn());
+          // the Shogun's trail is created now for good (hidden; without a master blade it draws nothing, as before): a
+          // temporary one disposed after the warm draw would release its program, and the real one compile it again
+          if (!this.masterSwipe && this.scene) this.masterSwipe = new MasterSwipe(this.scene);
+        },
+        restore: () => {
+          for (const u of undo.splice(0)) u();
+        },
+      },
+    ];
+  }
   private drawMasterSwipe(s: Stroke, t: number) {
     if (this.masterSwipe?.draw(s.id, this.camera!, s.pos, s.radius, s.age, !s.count)) { s.count = 1; return; }
     if (s.count) { s.life = 0; return; } // lost the rig mid-cut: never substitute a different trajectory
