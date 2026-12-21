@@ -52,9 +52,11 @@ export const LEG3 = {
   wood: {
     cell: 3.3,
     maple: { d: [5, 18] as [number, number], scale: [1.1, 1.6] as [number, number] },
-    pine: { d: [12, 24] as [number, number], scale: [0.9, 1.3] as [number, number] },
+    pine: { d: [12, 20] as [number, number], scale: [0.9, 1.3] as [number, number] },
     /** the understory: shrubs ('grass' tag 'bush'), autumn scrub ('maple' tag 'shrub'), ferns ('grass' tag 'fern'), mossy stones */
     under: { d: [3.4, 11] as [number, number], cell: 2.2 },
+    /** tall autumn scrub (decor 'maple' tag 'shrub', no collider) where a tree is refused by the perch or slope rule */
+    scrub: [1.0, 1.4] as [number, number],
     /** kept clear: the slope a trunk stands on (°), water (m), the seals (the Empress's back gate), every stop's pad and annex
      *  (her court and pavilion), the clearing, K1's ambusher */
     slope: 35,
@@ -481,7 +483,7 @@ export function gatePathCentred(route: Vec3[], seals: readonly { min: Vec3; max:
  *  post tops); none on ground steeper than `slope`, by water, by the seals, in the clearing or near K1's ambusher. The
  *  understory is decor only. Seeded from the journey's seed: every seed its own wood, each stable. */
 /** the gates' wood on or off (one feature: off, leg 3 is as before it) */
-export const GATES_WOOD_ON = { on: true };
+export const GATES_WOOD_ON: { on: boolean; debug?: [number, number, string][] } = { on: true };
 export function gatesWood(
   P: Parts,
   ctx: JourneyCtx,
@@ -489,7 +491,7 @@ export function gatesWood(
   phys: PhysicsWorld,
   containAt: (x: number, z: number) => number,
   sealTop: (x: number, z: number) => number,
-): { trees: number; maples: number; pines: number; under: number } {
+): { trees: number; maples: number; pines: number; under: number; scrub: number } {
   const W = LEG3.wood;
   const th = (x: number, z: number) => P.hf.height(x, z);
   const rng = new Rng((ctx.seed * 7919 + 30331) >>> 0);
@@ -507,7 +509,8 @@ export function gatesWood(
   };
   const C = LEG3.clearing;
   const reject: Record<string, number> = {};
-  const no = (why: string) => ((reject[why] = (reject[why] ?? 0) + 1), false);
+  let at: [number, number] = [0, 0];
+  const no = (why: string) => ((reject[why] = (reject[why] ?? 0) + 1), GATES_WOOD_ON.debug?.push([at[0], at[1], why]), false);
   const kept = (x: number, z: number, tall: boolean) => {
     if (x > C.x0 - W.clearing && x < C.x1 + W.clearing && z > C.z0 - W.clearing && z < C.z1 + W.clearing) return no('clearing');
     if (tall && Math.hypot(x - LEG3.K1[0], z - LEG3.K1[1]) < W.k1) return no('K1');
@@ -530,19 +533,27 @@ export function gatesWood(
   const solids: Box3[] = [...P.out.solids.map((q) => q.box), ...ctx.ground.solids.map((q) => q.box)];
   const gapOk = (b: Box3) =>
     solids.every((o) => Math.max(o.min.x - b.max.x, b.min.x - o.max.x, o.min.z - b.max.z, b.min.z - o.max.z) >= TREE.minGap);
-  const out = { trees: 0, maples: 0, pines: 0, under: 0 };
+  const out = { trees: 0, maples: 0, pines: 0, under: 0, scrub: 0 };
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   for (let gz = z0; gz <= z1; gz += W.cell)
     for (let gx = x0; gx <= x1; gx += W.cell) {
       const x = r3(gx + rng.range(0, W.cell));
       const z = r3(gz + rng.range(0, W.cell));
       const d = dLine(x, z);
+      at = [x, z];
       const pick = rng.next();
       const maple = d >= W.maple.d[0] && d <= W.maple.d[1] && (d < W.pine.d[0] || pick < 0.7);
       const pine = !maple && d >= W.pine.d[0] && d <= W.pine.d[1];
       if (!maple && !pine) continue;
       if (!kept(x, z, true)) continue;
-      if (P.hf.slopeDeg(x, z) > W.slope) { no('slope'); continue; }
+      // (a bank refused a tree by the perch or slope rule gets TALL SCRUB instead — decor, no collider, no perch — so the
+      // tunnel's near banks read as wood where a trunk may not stand: the captain's (b), World Art 2's open near bank)
+      const scrub = () => {
+        if (P.hf.slopeDeg(x, z) > 45) return;
+        P.decor('maple', x, z, { y: th(x, z), yaw: r3(rng.range(0, Math.PI * 2)), scale: r3(rng.range(W.scrub[0], W.scrub[1])), tag: 'shrub' });
+        out.scrub++;
+      };
+      if (P.hf.slopeDeg(x, z) > W.slope) { no('slope'); scrub(); continue; }
       const kind = maple ? 'maple' : 'pine';
       const R = maple ? W.maple.scale : W.pine.scale;
       const scale = r3(rng.range(R[0], R[1]));
@@ -550,7 +561,7 @@ export function gatesWood(
       const r = trunkBaseRadius(kind, scale, seed) as number;
       const y = th(x, z);
       // (the gates' rule for a standing top: none within 30 m of a containment line whose top is < 8.2 m over it)
-      if (containAt(x, z) <= 30 + 3 && sealTop(x, z) - (y + TRUNK_COLUMN_HEIGHT) < 8.2 + 0.3) { no('containment'); continue; }
+      if (containAt(x, z) <= 30 + 3 && sealTop(x, z) - (y + TRUNK_COLUMN_HEIGHT) < 8.2 + 0.3) { no('containment'); scrub(); continue; }
       const box = box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r);
       if (!gapOk(box)) { no('gap'); continue; }
       P.decor(kind, x, z, { y, scale, seed, yaw: r3(rng.range(0, Math.PI * 2)), tag: 'gates-wood' });
