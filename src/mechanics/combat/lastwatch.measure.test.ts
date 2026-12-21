@@ -126,6 +126,10 @@ export interface RunOut {
   tellsWhileOnTop?: number;
   /** arrivals (portal appears) 2.5 m or more above the floor */
   arrivalsHigh?: number;
+  /** the longest stretch (s) from the spring with no damage to him while a member of the watch lived */
+  unhurtMax?: number;
+  /** highest feet (m) */
+  maxY?: number;
 }
 const isDead = (a: Actor) => ((a as B).isDead ? (a as B).isDead() : !a.alive());
 function senseOf(sim: Sim, player: Actor, foes: Actor[], events: BenchEvent[]): BotSense {
@@ -167,11 +171,13 @@ interface RunOpts {
   /** remove every other enemy (the journey control) */
   only?: (a: Actor) => boolean;
   door?: (p: Vec3) => boolean;
+  /** print a per-run trace of each member's first arrival, its tell, his view and what he was doing (LWF lines) */
+  trace?: string;
   /** standOnBlock: the tops he may stand on (x, top y, z). Default: the K8 fixture's DRESSING. */
   blocks?: Vec3[];
   /** wall: after the spring he walks to `at` (on the floor, facing the wall along `yaw`), climbs onto the wall's top
    *  (height `top`) and stands there `hold` s. */
-  wall?: { at: Vec3; yaw: number; top: number; hold: number };
+  wall?: { at: Vec3; yaw: number; top: number; hold: number; fromSpring?: boolean; stand?: boolean };
 }
 export function runOne(o: RunOpts): RunOut {
   const L = o.level;
@@ -204,6 +210,8 @@ export function runOne(o: RunOpts): RunOut {
   let endAt = -1;
   let reachedDoor = false;
   let block: Vec3 | null = null;
+  let maxY = -Infinity;
+  const samples: { t: number; yaw: number; pos: Vec3; mode: string; anim: string; atk: boolean; dodge: boolean; hp: number; mem: string }[] = [];
   let topAt = -1;
   let onTopTicks = 0;
   let climbF = -1;
@@ -261,17 +269,19 @@ export function runOne(o: RunOpts): RunOut {
       }
     } else if (o.policy === 'wall') {
       const W = o.wall!;
-      const onTop = player.pos.y > W.top - 0.15 && player.motor?.mode === 'ground';
+      if (W.fromSpring && springAt >= 0 && sim.time - springAt >= W.hold) { endAt = sim.time; break; }
+      const onTop = !W.stand && player.pos.y > W.top - 0.15 && player.motor?.mode === 'ground';
       if (onTop) {
         if (topAt < 0) topAt = sim.time;
         onTopTicks++;
         inp = emptyInput();
-        if (sim.time - topAt >= W.hold) { endAt = sim.time; break; }
+        if (!W.fromSpring && sim.time - topAt >= W.hold) { endAt = sim.time; break; }
       } else if (springAt < 0) inp = walk(false);
       else {
         const m = player.motor?.mode as string;
         const d = Math.hypot(W.at.x - player.pos.x, W.at.z - player.pos.z);
-        if (climbF < 0 && m === 'ground' && d > 0.4) inp = alongYaw(player, Math.atan2(W.at.x - player.pos.x, W.at.z - player.pos.z), null, ['forward']);
+        if (W.stand) inp = d > 0.25 ? alongYaw(player, Math.atan2(W.at.x - player.pos.x, W.at.z - player.pos.z), null, ['forward']) : emptyInput();
+        else if (climbF < 0 && m === 'ground' && d > 0.4) inp = alongYaw(player, Math.atan2(W.at.x - player.pos.x, W.at.z - player.pos.z), null, ['forward']);
         else {
           // the climb (the movement coder's recipe): run at the face, jump on frame 3 and hold it, jump again when hanging
           if (climbF < 0) { climbF = 0; climbs++; }
@@ -288,9 +298,15 @@ export function runOne(o: RunOpts): RunOut {
     if (o.policy === 'wall' || o.policy === 'standOnBlock') sim.step(inp, FIXED_DT); // (a scripted climb: no reaction delay)
     else {
       queued.push(inp);
-      sim.step(queued.length > reactFrames ? queued.shift()! : emptyInput(), FIXED_DT);
+      const applied = queued.length > reactFrames ? queued.shift()! : emptyInput();
+      sim.step(applied, FIXED_DT);
+      if (o.trace) {
+        const pv = player.view?.() as B;
+        samples.push({ t: sim.time, yaw: applied.cameraYaw, pos: { ...player.pos }, mode: player.motor?.mode, anim: pv?.anim, atk: !!(applied.pressed as B)?.attack, dodge: !!(applied.pressed as B)?.dodge, hp: player.hp?.() ?? 0, mem: grp.map((a) => { const d = (a as B).debug?.(); return `${a.id}:${isDead(a) ? 'DEAD' : `${d?.role}/${d?.seq}/${d?.fallback ? 'fb' : ''}`}`; }).join(' ') });
+      }
     }
     if (o.wall && player.pos.y > o.wall.top - 0.15) onTopAt.push(sim.time);
+    maxY = Math.max(maxY, player.pos.y);
   }
   if (endAt < 0) endAt = sim.time;
   // ---- the measurements, from the event log
@@ -339,6 +355,33 @@ export function runOne(o: RunOpts): RunOut {
   }
   // (a cut that missed still ends its sequence: its next vanish after its strike) — from the swing's own 'swipe'
   const appears = log.filter((e) => e.type === 'teleport' && e.p.phase === 'appear' && ids.has(e.p.actorId as number));
+  if (o.trace) {
+    const at = (t: number) => samples.find((q) => q.t >= t - 1e-9) ?? samples.at(-1);
+    const sp = springAt >= 0 ? at(springAt) : undefined;
+    const parts: string[] = [`${o.trace} seed ${o.seed} spring ${springAt.toFixed(2)} at (${sp?.pos.x.toFixed(1)},${sp?.pos.z.toFixed(1)}) ${died ? 'DIED' : 'won'} lost ${died ? o.hp : lost} end ${endAt.toFixed(2)}`];
+    for (const m of grp) {
+      const id = m.id;
+      const v = log.find((e) => e.type === 'teleport' && e.p.actorId === id && e.p.phase === 'vanish');
+      const ap = log.find((e) => e.type === 'teleport' && e.p.actorId === id && e.p.phase === 'appear');
+      const te = tells.find((e) => e.p.enemyId === id);
+      const deathHit = log.find((e) => e.type === 'hit' && e.p.targetId === id && e.p.killed === true);
+      const hitsTaken = log.filter((e) => e.type === 'hit' && e.p.targetId === id && (e.p.damage as number) > 0 && (!deathHit || e.time <= deathHit.time)).length;
+      let view = '-';
+      if (ap) {
+        const q = at(ap.time)!;
+        const to = ap.p.to as Vec3;
+        const yaw = Math.atan2(to.x - q.pos.x, to.z - q.pos.z);
+        let dy = yaw - q.yaw;
+        while (dy > Math.PI) dy -= 2 * Math.PI;
+        while (dy < -Math.PI) dy += 2 * Math.PI;
+        view = `${Math.abs(dy) <= Math.PI / 3 ? 'IN' : 'out'} ${((Math.abs(dy) * 180) / Math.PI).toFixed(0)}°, he ${q.mode}/${q.anim}${q.atk ? ' atk' : ''}${q.dodge ? ' dodge' : ''} at (${q.pos.x.toFixed(1)},${q.pos.z.toFixed(1)}) ${Math.hypot(to.x - q.pos.x, to.z - q.pos.z).toFixed(1)} m`;
+      }
+      const dAt = deathHit ? at(deathHit.time) : undefined;
+      parts.push(`#${id} vanish ${v ? v.time.toFixed(2) : '-'} appear ${ap ? `${ap.time.toFixed(2)} → (${(ap.p.to as Vec3).x.toFixed(1)},${(ap.p.to as Vec3).z.toFixed(1)})` : '-'} [${view}] tell ${te ? `${te.time.toFixed(2)} ${te.p.kind}` : '-'} died ${deathHit ? `${deathHit.time.toFixed(2)} (${hitsTaken} hits; its state before: ${samples.find((q) => q.t >= deathHit.time - 0.5)?.mem.split(' ').find((x) => x.startsWith(id + ':')) ?? '?'})` : '-'}`);
+      void dAt;
+    }
+    console.log('LWF ' + parts.join(' || '));
+  }
   const arrivalsOnDressing = appears.filter((e) => ((e.p.to as Vec3)?.y ?? 0) > 0.3).length;
   const letGo = log.filter((e) => e.type === 'ambush' && grp.some((a) => (a as B).groupId === e.p.groupId)).length - (springAt >= 0 ? 1 : 0);
   return {
@@ -365,6 +408,17 @@ export function runOne(o: RunOpts): RunOut {
     cutsOnTop: o.wall ? hits.filter((hh) => onTopAt.some((t) => Math.abs(t - hh.time) < FIXED_DT * 0.5)).length : undefined,
     tellsWhileOnTop: o.wall ? tells.filter((t) => onTopAt.some((q) => Math.abs(q - t.time) < FIXED_DT * 0.5)).length : undefined,
     arrivalsHigh: appears.filter((e) => ((e.p.to as Vec3)?.y ?? 0) >= 2.5).length,
+    unhurtMax: (() => {
+      if (springAt < 0) return -1;
+      const deaths = grp.map((a) => log.find((e) => e.type === 'hit' && e.p.targetId === a.id && e.p.killed === true)?.time ?? Infinity);
+      const allDead = Math.min(endAt, Math.max(...deaths));
+      const dmg = log.filter((e) => e.type === 'playerDamaged' && e.time >= springAt && e.time <= allDead).map((e) => e.time);
+      let best = 0;
+      let from = springAt;
+      for (const t of dmg) { best = Math.max(best, t - from); from = t; }
+      return Math.max(best, allDead - from);
+    })(),
+    maxY,
   };
 }
 
@@ -444,25 +498,46 @@ export const FC_HIDES: Vec3[] = [
   { x: -17, y: 0, z: 22 },
   { x: 18, y: 0, z: 4 },
 ];
+/** LAYOUT VARIANTS (follow-up 1): the trigger's point / radius and the hides, overriding the draft's. */
+export const FC_OVR: { trigger?: Vec3; radius?: number; hides?: Vec3[] } = {};
+/** SLIDE-OFF (follow-up 2): the court's wall tops and the piers tagged 'trunk' (the motor slides off a trunk's top), the
+ *  bell a 1.8 m slide-off dome, the screens 2.4 m slide-off solids; `westGap`: the west screen moved so this many m stay
+ *  between its west end and the west wall (draft: 3). */
+export const FC_SLIDE: { on: boolean; westGap?: number; southSlot?: number } = { on: false };
 export function forecourtLevel(pieces: boolean, wallT = 0.5, extra: [number, number, number, number, number][] = []): Level {
   const { x0, x1, z0, z1, wall: H } = FC;
   const l = courtLevel(false);
   l.name = 'the last watch: the forecourt (fixture)';
   l.solids = [];
-  solid(l, x0 - wallT, 0, z0 - wallT, x0, H, FC.gap.z0);
-  solid(l, x0 - wallT, 0, FC.gap.z1, x0, H, z1);
-  solid(l, x1, 0, z0 - wallT, x1 + wallT, H, FC.east.z0);
-  solid(l, x1, 0, FC.east.z1, x1 + wallT, H, z1);
-  solid(l, x0, 0, z0 - wallT, x1, H, z0);
+  const wt = FC_SLIDE.on ? 'trunk' : 'lastwatch';
+  solid(l, x0 - wallT, 0, z0 - wallT, x0, H, FC.gap.z0, wt);
+  solid(l, x0 - wallT, 0, FC.gap.z1, x0, H, z1, wt);
+  solid(l, x1, 0, z0 - wallT, x1 + wallT, H, FC.east.z0, wt);
+  solid(l, x1, 0, FC.east.z1, x1 + wallT, H, z1, wt);
+  solid(l, x0, 0, z0 - wallT, x1, H, z0, wt);
   // his hall's face (8 m), doors x −5…5
   solid(l, x0 - wallT, 0, z1, FC.door.x0, 8, z1 + 1);
   solid(l, FC.door.x1, 0, z1, x1 + wallT, 8, z1 + 1);
-  if (pieces) for (const [a, b, c, d, h] of FC_PIECES) solid(l, a, 0, b, c, h, d, 'piece');
+  if (pieces)
+    for (const [a0, b, c0, d, h0, name] of FC_PIECES) {
+      let [a, c, h, tag] = [a0, c0, h0, 'piece'];
+      if (FC_SLIDE.on) {
+        if (name.startsWith('gate pier')) tag = 'trunk';
+        if (name === 'bell') [h, tag] = [1.8, 'trunk'];
+        if (name.endsWith('screen base')) [h, tag] = [2.4, 'trunk'];
+        if (name === 'west screen base' && FC_SLIDE.westGap !== undefined) [a, c] = [x0 + FC_SLIDE.westGap, x0 + FC_SLIDE.westGap + 6];
+      }
+      solid(l, a, 0, b, c, h, d, tag);
+    }
   for (const [a, b, c, d, h] of extra) solid(l, a, 0, b, c, h, d, 'extra');
+  // a slot INSIDE the leash: a 6 × 0.4 m, 2.4 m slide-off screen this many m north of the south wall (x −3…3)
+  if (FC_SLIDE.southSlot !== undefined) solid(l, -3, 0, FC_SLIDE.southSlot, 3, 2.4, FC_SLIDE.southSlot + 0.4, 'trunk');
   return l;
 }
 export function fcSpawns(n: number): EnemySpawn[] {
-  return FC_HIDES.slice(0, n).map((pos, k) => ({ id: 900 + k, kind: 'ninja' as const, class: 'phantom' as const, pos: { ...pos }, yaw: yawOf({ x: FC_TRIGGER.x - pos.x, y: 0, z: FC_TRIGGER.z - pos.z }), groupId: 77, ambush: { at: { ...FC_TRIGGER }, radius: FC_TRIGGER_RADIUS } }));
+  const T = FC_OVR.trigger ?? FC_TRIGGER;
+  const hides = FC_OVR.hides ?? FC_HIDES;
+  return hides.slice(0, n).map((pos, k) => ({ id: 900 + k, kind: 'ninja' as const, class: 'phantom' as const, pos: { ...pos }, yaw: yawOf({ x: T.x - pos.x, y: 0, z: T.z - pos.z }), groupId: 77, ambush: { at: { ...T }, radius: FC_OVR.radius ?? FC_TRIGGER_RADIUS } }));
 }
 export type Entry = 'west' | 'east';
 const FC_ROUTE: Record<Entry, { start: Vec3; route: Vec3[] }> = {
@@ -482,8 +557,89 @@ export function fcRun(n: number, maxHp: number, hp: number, seed: number, policy
     door: sprint ? fcAtDoor : undefined,
     blocks: FC_PIECES.filter((q) => q[4] <= 1.0).map(([a, b, c, d, h]) => ({ x: (a + c) / 2, y: h, z: (b + d) / 2 })),
     wall,
+    trace: ENV.LW_TRACEF ? `${entry} ${pieces ? 'pieces' : 'bare'} N${n}` : undefined,
     maxTime: policy === 'standOnBlock' ? 40 : policy === 'wall' ? 120 : 150,
   });
+}
+
+// ------------------------------------------------------------------------------------------------ (follow-up 3) THE GUARD, THEN THE WATCH
+/** The enemies coder's five (z' = z − 906): a blade squad at (−13, 6), (−9, 11), (−4, 7); a heavy at (15, 14) with a
+ *  blade at (11, 17). The watch (the draft's three) is spawned the moment the last of the five dies (`armAfter` stand-in). */
+export const FC_GUARD: EnemySpawn[] = [
+  { id: 950, kind: 'ninja', class: 'blade', pos: { x: -13, y: 0, z: 6 }, yaw: Math.PI, groupId: 50 },
+  { id: 951, kind: 'ninja', class: 'blade', pos: { x: -9, y: 0, z: 11 }, yaw: Math.PI, groupId: 50 },
+  { id: 952, kind: 'ninja', class: 'blade', pos: { x: -4, y: 0, z: 7 }, yaw: Math.PI, groupId: 50 },
+  { id: 953, kind: 'ninja', class: 'heavy', pos: { x: 15, y: 0, z: 14 }, yaw: Math.PI, groupId: 51 },
+  { id: 954, kind: 'ninja', class: 'blade', pos: { x: 11, y: 0, z: 17 }, yaw: Math.PI, groupId: 51 },
+];
+export interface GWOut { died: 'guard' | 'watch' | null; lostGuard: number; lostTotal: number; secsGuard: number; secsWatch: number; timedOut: boolean; guardKilled: number; watchKilled: number; sprung: boolean }
+export function guardWatchRun(entry: Entry, seed: number, hp = 7): GWOut {
+  const L = forecourtLevel(true);
+  L.spawns.enemies = FC_GUARD.map((g) => ({ ...g, pos: { ...g.pos } }));
+  const R = FC_ROUTE[entry];
+  L.spawns.player = { ...R.start };
+  const sim = new Sim(L);
+  const player = components.createPlayer(sim, L) as unknown as Actor & B;
+  components.spawnEnemies(sim, L);
+  for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
+  const h = player.health as { hp: number; max: number };
+  h.max = 7;
+  h.hp = hp;
+  const guard = sim.actors.filter((a) => [50, 51].includes((a as B).groupId));
+  let watch: Actor[] = [];
+  const log: BenchEvent[] = [];
+  sim.events.onAny((type, p) => log.push({ type: type as never, p: p as Record<string, unknown>, time: sim.time }));
+  const reactFrames = Math.floor(new Rng(seed * 7919 + 17).next() * 4);
+  const bot = decentBot(hintFor())(new Rng(seed));
+  const queued: InputState[] = [];
+  let wp = 0;
+  let seen = 0;
+  let t0 = -1;
+  let guardEnd = -1;
+  let springAt = -1;
+  let endAt = -1;
+  let died: GWOut['died'] = null;
+  let lostGuard = -1;
+  const hp0 = player.hp();
+  for (let n = 0; n < Math.round(240 / FIXED_DT); n++) {
+    const events = log.slice(seen);
+    seen = log.length;
+    if (!player.alive()) { died = guardEnd < 0 ? 'guard' : 'watch'; endAt = sim.time; break; }
+    if (guardEnd < 0 && guard.every(isDead)) {
+      guardEnd = sim.time;
+      lostGuard = hp0 - player.hp();
+      components.spawnSome(sim, L, fcSpawns(3));
+      watch = sim.actors.filter((a) => (a as B).groupId === 77);
+    }
+    if (springAt < 0 && events.some((e) => e.type === 'ambush' && e.p.groupId === 77)) springAt = sim.time;
+    if (guardEnd >= 0 && watch.length && watch.every(isDead)) { endAt = sim.time; break; }
+    const alerted = guard.filter((a) => !isDead(a) && (a as B).awareness() !== 'unaware');
+    if (t0 < 0 && alerted.length) t0 = sim.time;
+    const foes = guardEnd < 0 ? guard.filter((a) => !isDead(a)) : watch.filter((a) => !isDead(a));
+    const awake = guardEnd < 0 ? foes : foes.filter((a) => (a as B).awareness() !== 'unaware');
+    let inp: InputState;
+    if (awake.length && (guardEnd >= 0 || alerted.length || awake.some((a) => Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) < 8))) inp = bot(senseOf(sim, player, foes, events));
+    else {
+      while (wp < R.route.length - 1 && Math.hypot(R.route[wp].x - player.pos.x, R.route[wp].z - player.pos.z) < 1.2) wp++;
+      const g = guardEnd < 0 && wp >= R.route.length - 1 ? (foes[0]?.pos ?? R.route[wp]) : R.route[wp];
+      inp = alongYaw(player, Math.atan2(g.x - player.pos.x, g.z - player.pos.z), null, ['forward']);
+    }
+    queued.push(inp);
+    sim.step(queued.length > reactFrames ? queued.shift()! : emptyInput(), FIXED_DT);
+  }
+  if (endAt < 0) endAt = sim.time;
+  const lostTotal = died ? hp0 : hp0 - player.hp();
+  return {
+    died,
+    lostGuard: died === 'guard' ? hp0 : lostGuard,
+    lostTotal,
+    secsGuard: t0 >= 0 ? (guardEnd >= 0 ? guardEnd : endAt) - t0 : -1,
+    secsWatch: guardEnd >= 0 ? endAt - guardEnd : -1,
+    timedOut: !died && !(guardEnd >= 0 && watch.length && watch.every(isDead)),
+    guardKilled: guard.filter(isDead).length,
+    watchKilled: watch.filter(isDead).length,
+    sprung: springAt >= 0,
+  };
 }
 
 // ------------------------------------------------------------------------------------------------ (8) THE PIERS
@@ -627,6 +783,75 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
         for (const how of ['jump', 'doubleJump', 'runUp', 'runUpDouble', 'runUpKick', 'phase'] as const) {
           const t = Array.from({ length: 20 }, (_, k) => pierTry(how, from, k));
           console.log(`FC (8) PIER from the ${from}, ${how}: on its top ${t.filter((q) => q.got).length}/20 | highest feet median ${f2(med(t.map((q) => q.maxY)))} max ${f2(Math.max(...t.map((q) => q.maxY)))} m | hung on its edge ${t.filter((q) => q.hung).length}`);
+        }
+    if (rows.has('g1')) {
+      // FOLLOW-UP 1: layout variants (pieces on), N 3, both entries, 7 / 7 and 7 / 2
+      const V: [string, typeof FC_OVR][] = [
+        ['draft', {}],
+        ['A trigger radius 5', { radius: 5 }],
+        ['B trigger at (0, 13)', { trigger: { x: 0, y: 0, z: 13 } }],
+        ['C hide 3 → (6, 1.5)', { hides: [FC_HIDES[0], FC_HIDES[1], { x: 6, y: 0, z: 1.5 }] }],
+        ['D hide 3 → (-2, 18)', { hides: [FC_HIDES[0], FC_HIDES[1], { x: -2, y: 0, z: 18 }] }],
+        ['E hide 1 → (-12.5, 18.5)', { hides: [{ x: -12.5, y: 0, z: 18.5 }, FC_HIDES[1], FC_HIDES[2]] }],
+      ];
+      for (const [nm, ov] of V) {
+        for (const k of Object.keys(FC_OVR)) delete (FC_OVR as B)[k];
+        Object.assign(FC_OVR, ov);
+        for (const hp of [7, 2]) both(`FC g1 [${nm}] N 3, fighter, pieces, 7 / ${hp}`, (e) => (s) => fcRun(3, 7, hp, s, 'fighter', e, true));
+      }
+      for (const k of Object.keys(FC_OVR)) delete (FC_OVR as B)[k];
+    }
+    if (rows.has('g2')) {
+      // FOLLOW-UP 2: the wall tops, the piers, the bell's dome and the screens as slide-off solids; he tries for 60 s after
+      // the spring (an idle stander once up); the slot between the west screen and the west wall; the corner behind it
+      FC_SLIDE.on = true;
+      const T = (nm: string, wall: NonNullable<RunOpts['wall']>, entry: Entry = 'west') => {
+        const rs = runs((s) => fcRun(3, 7, 7, s, 'wall', entry, true, { ...wall, hold: 60, fromSpring: true }));
+        console.log(rowLine(`FC g2 SLIDE-OFF: ${nm}`, rs) + ` | stood on the top ${rs.filter((r) => (r.toTop ?? -1) >= 0).length}/${rs.length} (s on it median ${f1(med(rs.map((r) => r.onTopSecs ?? 0)))}) highest feet median ${f2(med(rs.map((r) => r.maxY ?? 0)))} | LONGEST UNHURT while a member lives median ${f1(med(rs.map((r) => r.unhurtMax ?? -1)))} max ${f1(Math.max(...rs.map((r) => r.unhurtMax ?? -1)))} s; runs with > 6 s ${rs.filter((r) => (r.unhurtMax ?? 0) > 6).length}`);
+      };
+      T('jumps at the west wall', { at: { x: -20.6, y: 0, z: 10 }, yaw: -Math.PI / 2, top: FC.wall, hold: 60 });
+      T('jumps at the south wall', { at: { x: -4, y: 0, z: 1.4 }, yaw: Math.PI, top: FC.wall, hold: 60 });
+      T('jumps at the east wall', { at: { x: 20.6, y: 0, z: 10 }, yaw: Math.PI / 2, top: FC.wall, hold: 60 }, 'east');
+      T('jumps at the east pier', { at: { x: 3.6, y: 0, z: 8.2 }, yaw: 0, top: 6, hold: 60 });
+      T('jumps at the bell (1.8 m dome)', { at: { x: -12, y: 0, z: 10.4 }, yaw: 0, top: 1.8, hold: 60 });
+      T('jumps at the west screen (2.4 m)', { at: { x: -16, y: 0, z: 6.4 }, yaw: 0, top: 2.4, hold: 60 });
+      T('jumps at the east screen (2.4 m)', { at: { x: 14.4, y: 0, z: 13 }, yaw: Math.PI / 2, top: 2.4, hold: 60 }, 'east');
+      for (const g of [3, 1.5, 1.0, 0.8]) {
+        FC_SLIDE.westGap = g;
+        T(`stands in the ${g} m slot between the west screen and the west wall`, { at: { x: -22 + g / 2, y: 0, z: 8 }, yaw: 0, top: 99, hold: 60, stand: true });
+        T(`stands in the corner behind the west screen (${g} m slot)`, { at: { x: -22 + g + 0.6, y: 0, z: 8.75 }, yaw: 0, top: 99, hold: 60, stand: true });
+      }
+      delete FC_SLIDE.westGap;
+      FC_SLIDE.on = false;
+    }
+    if (rows.has('g5')) {
+      // where an IDLE stander goes unhurt: slots inside the leash (behind a 2.4 m screen 0.8 / 1.0 / 1.5 m off the south
+      // wall, 10.5 m from the trigger), and points across the court (the leash: 18 m from the trigger (0, 11))
+      FC_SLIDE.on = true;
+      const S = (nm: string, at: Vec3) => {
+        const rs = Array.from({ length: Number(ENV.LW_SEEDS ?? 5) }, (_, i) => fcRun(3, 7, 7, i + 1, 'wall', 'west', true, { at, yaw: 0, top: 99, hold: 60, fromSpring: true, stand: true }));
+        console.log(rowLine(`FC g5 IDLE STANDER ${nm} (${Math.hypot(at.x - FC_TRIGGER.x, at.z - FC_TRIGGER.z).toFixed(1)} m from the trigger)`, rs) + ` | LONGEST UNHURT while a member lives median ${f1(med(rs.map((r) => r.unhurtMax ?? -1)))} s; died ${rs.filter((r) => r.died).length}`);
+      };
+      for (const g of [0.8, 1.0, 1.5]) {
+        FC_SLIDE.southSlot = g;
+        S(`in a ${g} m slot behind a 2.4 m screen off the south wall`, { x: 0, y: 0, z: g / 2 });
+      }
+      delete FC_SLIDE.southSlot;
+      for (const [nm, at] of [['west margin (−20, 11)', { x: -20, y: 0, z: 11 }], ['west margin (−17, 11)', { x: -17, y: 0, z: 11 }], ['east margin (19, 11)', { x: 19, y: 0, z: 11 }], ['SW corner (−20, 1.5)', { x: -20, y: 0, z: 1.5 }], ['NW corner (−20, 27)', { x: -20, y: 0, z: 27 }], ['before the doors (0, 27.5)', { x: 0, y: 0, z: 27.5 }]] as const) S(nm, at as Vec3);
+      FC_SLIDE.on = false;
+    }
+    if (rows.has('g3'))
+      for (const e of ['west', 'east'] as Entry[]) {
+        const rs = Array.from({ length: SEEDS }, (_, i) => guardWatchRun(e, i + 1));
+        const alive = rs.filter((r) => !r.died);
+        console.log(`FC g3 GUARD THEN WATCH, 7 / 7, ${e} | deaths ${rs.filter((r) => r.died).length}/${rs.length} (in the guard ${rs.filter((r) => r.died === 'guard').length}, in the watch ${rs.filter((r) => r.died === 'watch').length}) timeouts ${rs.filter((r) => r.timedOut).length} | pips lost at the end of the guard median ${f1(med(rs.map((r) => r.lostGuard)))} worst ${Math.max(...rs.map((r) => r.lostGuard))} | at the end of the watch median ${f1(med(rs.map((r) => r.lostTotal)))} worst ${Math.max(...rs.map((r) => r.lostTotal))} | s guard median ${f1(med(rs.filter((r) => r.secsGuard >= 0).map((r) => r.secsGuard)))} watch median ${f1(med(rs.filter((r) => r.secsWatch >= 0).map((r) => r.secsWatch)))} | watch sprung ${rs.filter((r) => r.sprung).length} | survivors' pips left median ${f1(med(alive.map((r) => 7 - r.lostTotal)))} min ${Math.min(...alive.map((r) => 7 - r.lostTotal))}`);
+      }
+    if (rows.has('g4'))
+      // the fairness case on ORDINARY GROUND: an idle stander in the open court (bare) and among the pieces, N 3 / 4 / 5
+      for (const n of [3, 4, 5])
+        for (const pieces of [false, true]) {
+          const rs = runs((s) => fcRun(n, 7, 7, s, 'wall', 'west', pieces, { at: { x: 0, y: 0, z: 13 }, yaw: 0, top: 99, hold: 40, fromSpring: true, stand: true }));
+          console.log(rowLine(`FC g4 IDLE STANDER on the floor at the gate, N ${n}, ${pieces ? 'pieces' : 'bare'}`, rs));
         }
     if (rows.has('f5')) {
       const out: RunOut[] = [];
