@@ -404,7 +404,7 @@ describe('E2: the guards take turns (R1), fire and steel never together (R2), te
     const line = tells.find((t) => t.kind === 'fireLine')!;
     const ring = tells.find((t) => t.kind === 'fireRing')!;
     expect(line.duration).toBeCloseTo(EMPRESS.line.telegraph, 9);
-    expect(line.halfWidth).toBeCloseTo(EMPRESS.line.halfWidth, 9);
+    expect(line.halfWidth).toBeCloseTo(EMPRESS.line.halfWidth + 0.3, 9); // (SOL #440: published as its feet-centre hurt half-width)
     expect(line.b).toBeDefined();
     expect(ring.radius).toBeCloseTo(EMPRESS.ring.outer, 9);
     expect(ring.duration).toBeCloseTo(EMPRESS_AI.ringWindup + EMPRESS.ring.closeTime, 9);
