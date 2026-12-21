@@ -314,8 +314,7 @@ export interface DrawnBox {
   kind: 'roof' | 'paving';
   /** Finite world-space AABB in metres, with positive XZ extent and ordered Y bounds. Roofs require positive Y extent. */
   box: Box3;
-  /** Optional renderer style hint (e.g. 'palace-hall-roof', 'forecourt-patio'). An absent or unknown tag uses the
-   *  default for `kind`. */
+  /** Optional renderer style hint. An absent or unknown tag uses the default for `kind`. */
   tag?: string;
 }
 
@@ -677,11 +676,10 @@ export interface Level {
    *  downstream of lip in XZ) plus foam / mist; validators check reaches against it. Absent = none. */
   falls?: Fall[];
   decor: Decor[];
-  /** Drawn-only boxes (roofs above all reach, flush paving): see `DrawnBox`. Static authored render data. Preserve
-   *  these records in prebuilt level JSON; absence means none, not inferred geometry. Before rendering a prebuilt
-   *  asset, check the shape of any present `drawn` list and fall back to building the level if malformed. Never
-   *  serialize these records in a run save or use them to validate or select a resume pose; resume draws them from the
-   *  loaded level. */
+  /** Static authored render data. Preserve these records in prebuilt level JSON; absence means none, not inferred
+   *  geometry. Before rendering a prebuilt asset, check the shape of any present `drawn` list and fall back to building
+   *  the level if malformed. Never serialize these records in a run save or use them to validate or select a resume
+   *  pose; resume draws them from the loaded level. */
   drawn?: DrawnBox[];
   spawns: { player: Vec3; playerYaw: number; enemies: EnemySpawn[] };
   forts: Fort[];
