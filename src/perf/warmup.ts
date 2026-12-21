@@ -210,7 +210,12 @@ function saveShadowFlags(renderer: WarmRenderer, scene: THREE.Object3D, roots: r
   collect(scene, true);
   for (const r of roots) if (r !== scene) collect(r, false);
   const sm0 = renderer.shadowMap;
-  let smNeeds = sm0?.needsUpdate;
+  type ShadowMapFlags = NonNullable<WarmRenderer['shadowMap']>;
+  // each renderer map's OWN saved request: the entry map's as the caller left it; a replacement (a context restore during
+  // the compile) starts from the entry map's saved request (three carries the flags forward to it, and the warm-up may
+  // have been holding the entry map's down), never the other way
+  const mapNeeds = new Map<ShadowMapFlags, boolean>();
+  if (sm0) mapNeeds.set(sm0, sm0.needsUpdate);
   const smAuto = sm0?.autoUpdate;
   const saved = [...all].map((l) => ({ l, needs: l.shadow!.needsUpdate, auto: l.shadow!.autoUpdate }));
   const mapAuto = !!sm0 && sm0.autoUpdate !== false;
@@ -218,7 +223,9 @@ function saveShadowFlags(renderer: WarmRenderer, scene: THREE.Object3D, roots: r
   // was asked for by the caller meanwhile (e.g. while compileAsync was pending): fold it into the saved value before
   // each hold and at the restore, so a request is never dropped (Sol, #453)
   const fold = () => {
-    for (const m of new Set([renderer.shadowMap, sm0])) if (m?.needsUpdate && smNeeds !== undefined) smNeeds = true;
+    const live = renderer.shadowMap;
+    if (live && sm0 && !mapNeeds.has(live)) mapNeeds.set(live, mapNeeds.get(sm0)!); // forward only
+    for (const [m, needs] of mapNeeds) if (m.needsUpdate && !needs) mapNeeds.set(m, true);
     for (const e of saved) if (e.l.shadow!.needsUpdate) e.needs = true;
   };
   return {
@@ -235,9 +242,8 @@ function saveShadowFlags(renderer: WarmRenderer, scene: THREE.Object3D, roots: r
     },
     restore: () => {
       fold();
-      for (const m of new Set([renderer.shadowMap, sm0])) {
-        if (!m || smNeeds === undefined) continue;
-        m.needsUpdate = smNeeds;
+      for (const [m, needs] of mapNeeds) {
+        m.needsUpdate = needs;
         if (smAuto !== undefined) m.autoUpdate = smAuto;
       }
       for (const e of saved) {
