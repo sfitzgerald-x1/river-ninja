@@ -36,6 +36,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
+import { maySlot, noteArrow, stampEligible, type PressureArcher, type PressureFacts } from './pressure';
 
 /**
  * NO-DRAW ZONES — THE AUTHORED AMBUSH TRIGGERS. A save reload (src/game/runSave applySaveToLevel) and a debug start prune
@@ -393,7 +394,7 @@ function isProductionBuild(): boolean {
   return env?.PROD === true || proc?.env?.NODE_ENV === 'production';
 }
 
-export class ArcherActor implements EnemyActor {
+export class ArcherActor implements EnemyActor, PressureArcher {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
@@ -484,6 +485,20 @@ export class ArcherActor implements EnemyActor {
 
   // combat
   private squad: Squad | null = null;
+  /** PRESSURE: the target its slot (draw / release / arrow in flight) is aimed at; the world it is registered with. */
+  private slotTo: number | null = null;
+  /** PRESSURE: its slot is a TURN — held from the draw's start through the arrow's flight AND the cooldown after it (so k
+   *  archers at one target shoot at k archers' rate whatever their number); a called-off draw frees it at once. */
+  private slotTurn = false;
+  /** PRESSURE: the last step it was ELIGIBLE as a waiter, since when continuously, and for which target. */
+  private readonly elig = { eligibleAt: -Infinity, eligibleSince: -Infinity, waitFor: null as number | null, admitAt: -Infinity };
+  /** PRESSURE: the last step its own draw checks ADMITTED a draw (it could draw then: only such a waiter blocks an award),
+   *  and the fort that nominated it on that step (a post bidding in its fort's live volley, its gap open), else null. */
+  private fortBid: number | null = null;
+  private fortBidAt = -Infinity;
+  private fortGapAt = Infinity;
+  /** PRESSURE (tests / bench): draws it was refused for a full budget. */
+  readonly pressureStats = { waited: 0 };
   private book: ShotBook | null = null;
   private shot: Shot = 'none';
   private shotT = 0;
@@ -1158,7 +1173,9 @@ export class ArcherActor implements EnemyActor {
   }
 
   private die(ctx: SimContext, silent: boolean): void {
+    const flying = this.arrowProj;
     this.releaseSquad();
+    this.arrowProj = flying;
     this.dead = true;
     this.assassinated = silent;
     this.shoutIn = null;
@@ -1917,7 +1934,14 @@ export class ArcherActor implements EnemyActor {
     const range = dist3(bow, Pc);
     // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
+    // PRESSURE: a target reeling from a hit is not drawn on, but it is not a lapse of the waiters' eligibility (it is his
+    // state, not theirs): an archer otherwise ready keeps its waiting age through it
+    if (reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
     if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
+      // PRESSURE: ready to shoot, its lane clear of allies — it keeps its place in the queue for a turn (an archer whose lane
+      // an ally blocks, or whom the zones refuse, holds no place: it could never use one; the squad's shot book refusing
+      // it a moment does not cost it its place)
+      // (a fort post whose fort's volley is live — its boss in his fight — takes its turn by the fort's own order instead)
       const laneBlocked = pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear);
       // (a meter: the longest it has held, a legal shot but for a squad-mate in the lane — the squad rule)
       if (laneBlocked) {
@@ -1926,11 +1950,23 @@ export class ArcherActor implements EnemyActor {
         this.laneHeld.max = Math.max(this.laneHeld.max, ctx.time - this.laneHeld.since);
       }
       if (!laneBlocked) {
+        if (ctx.player && this.shot === 'none' && this.zoneAllows(ctx, false)) {
+          // ELIGIBLE this step: its waiting age runs from the step it became eligible (a lapse — a blocked lane, a lost
+          // sighting — resets it); the squad's shot book refusing it below does not touch it
+          stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id);
+        }
         if (this.fortVolleyLive(ctx)) {
           // THE FORT VOLLEY: this post's own draw check admits a draw — it BIDS (settleVolley, once every actor has
           // updated: the post first in the fort's queue draws on this step, when the fort's gap is open) and holds its aim
           if (this.drawAdmits(ctx, bow, Pc)) {
-            volleyOf(ctx.physics, this.fortId!).bids.push({ a: this, P: { ...P }, bow: { ...bow } });
+            const v = volleyOf(ctx.physics, this.fortId!);
+            // PRESSURE: its fort may nominate it this step (its gap open, no draw of the fort's under way): the field
+            // archers' queue counts the fort's nominee — one per fort — so the fort competes for a turn, never bypassing k
+            this.elig.admitAt = ctx.time;
+            this.fortBidAt = ctx.time;
+            this.fortBid = this.fortId!;
+            this.fortGapAt = v.drawing ? Infinity : v.lastAt + ARCHER_AI.fortVolleyGap;
+            v.bids.push({ a: this, P: { ...P }, bow: { ...bow } });
             this.role = 'hold';
             this.wantYaw = facing;
             return true;
@@ -1999,10 +2035,40 @@ export class ArcherActor implements EnemyActor {
     return this.book!.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin) && this.mayLand(win.from, win.to);
   }
 
+  /** PRESSURE: what the budget's predicate reads of it, now (its own live state; nothing registered). A dead or retired
+   *  archer is neither shooting nor cooling (its arrow in the air is read from the world's arrow records). */
+  pressureFacts(): PressureFacts {
+    const live = !this.dead && !this.retired;
+    if (this.slotTurn && !(this.cooldown > 0) && this.shot === 'none') this.slotTurn = false;
+    return {
+      shootingAt: live && (this.shot === 'draw' || this.shot === 'release') ? this.slotTo : null,
+      coolingAt: live && this.slotTurn && this.cooldown > 0 ? this.slotTo : null,
+      eligibleAt: live ? this.elig.eligibleAt : -Infinity,
+      eligibleSince: this.elig.eligibleSince,
+      waitsFor: this.elig.waitFor,
+      admitAt: live ? this.elig.admitAt : -Infinity,
+      fortBidAt: live ? this.fortBidAt : -Infinity,
+      fortBid: this.fortBid,
+      fortGapAt: this.fortGapAt,
+    };
+  }
+
   private tryDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
     const book = this.book!;
     const chest = this.chestAt(P);
+    // (the zones, the answer rule, the fort's hold and the squad's books are all evaluated first, in drawAdmits and before
+    // it: an archer that may not draw holds no slot and waits in no queue)
     if (!this.drawAdmits(ctx, bow, chest)) return false;
+    this.elig.admitAt = ctx.time;
+    // PRESSURE (1): the budget — at most PRESSURE.k archers of any group at one target; the longest-waiting takes the next
+    const tgt = ctx.player ? ctx.player.id : null;
+    // (the turn it would hold: its draw, release and its longest cooldown — an engaged fort whose gap opens inside it competes)
+    const turnLen = ARCHER.drawTelegraph + ARCHER.release + ARCHER.cooldownMax * this.variance.cooldown;
+    if (tgt !== null && !maySlot(ctx.physics, ctx.actors, this, tgt, ctx.time, ctx.dt, this.fortVolleyLive(ctx), turnLen)) {
+      this.pressureStats.waited++;
+      return false;
+    }
+    this.slotTo = tgt;
     this.drawIsAnswer = false;
     this.zoneAllows(ctx, true); // (spends an answer if he stands in a zone)
     const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
@@ -2281,6 +2347,8 @@ export class ArcherActor implements EnemyActor {
     }
     this.arrowId = proj.id;
     this.arrowProj = proj;
+    this.slotTurn = true; // (its turn runs on through the cooldown after this arrow)
+    if (this.slotTo !== null) noteArrow(ctx.physics, proj as unknown as { alive(): boolean; isStuck?(): boolean }, this, this.slotTo); // (the arrow's claim: read from the world while it can hurt)
     this.arrowTo = this.landing ? this.landing.to : ctx.time;
     if (this.landing) this.landing.key = 'arrow';
     this.shot = 'release';
@@ -2358,6 +2426,7 @@ export class ArcherActor implements EnemyActor {
   }
 
   private abortShot(reason: keyof ArcherActor['aborts']): void {
+    if (this.shot === 'draw') this.slotTurn = false; // a called-off draw frees its slot at once
     if (this.shot === 'draw') {
       this.aborts[reason]++;
       this.book?.cancel(this.id);
@@ -2550,6 +2619,7 @@ export class ArcherActor implements EnemyActor {
     }
   }
   private releaseSquad(): void {
+    this.slotTurn = false;
     this.abortShot('lost');
     this.unland(); // death / reset: every reservation of this archer is cancelled
     this.book?.cancel(this.id);
