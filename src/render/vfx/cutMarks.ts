@@ -129,6 +129,8 @@ export class CutMarks {
   ended(owner: number, tellId: number) {
     for (const k of this.marks) if (k.live && k.announced && k.owner === owner && k.tellId === tellId && k.litAt === k.litAt) k.endSeen = true;
   }
+  /** Whether `owner` still has a live mark (one that can still cut). */
+  pending(owner: number) { for (const k of this.marks) if (k.live && k.owner === owner) return true; return false; }
   /** Its `groundTellCancel` (a feint's decoy at the cut, an aborted portal, his death): gone at once, never lit. */
   cancel(owner: number, tellId: number) {
     for (const k of this.marks) if (k.live && k.owner === owner && k.tellId === tellId) k.live = false;
