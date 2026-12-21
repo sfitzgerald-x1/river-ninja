@@ -64,6 +64,22 @@ const NOT_ATTACKING: ReadonlySet<string> = new Set(['idle', 'walk', 'run', 'spri
  *  (a body's reach), so that is what they publish: the drawn warning covers every feet position the lit shape can hurt. */
 const FEET_REACH = 0.3;
 const LINE_HURT = EMPRESS.line.halfWidth + FEET_REACH;
+/** SOL #440 (fourth read; the lead's ruling): the two-cut's PUBLISHED radius stays her blade's reach (range + 0.4 = 2.8 m),
+ *  and a feet centre inside it is hurt — exactly the wedge the swipe event publishes (before: body-box overlap reached a feet
+ *  centre ≈ 0.35 m past it). Not widened: a wider cut is a harder boss. */
+const CUT_REACH = EMPRESS.twoCut.range + 0.4;
+/** A body's FEET CENTRE inside the wedge (XZ: within its radius and its arc; the height band is the body box's test). */
+function feetInWedge(a: Actor, w: Wedge): boolean {
+  const b = a.bounds();
+  const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2;
+  const dx = x - w.center.x, dz = z - w.center.z;
+  const d = Math.hypot(dx, dz);
+  if (d > w.radius + 1e-9) return false;
+  if (d < 1e-9) return true;
+  let ang = Math.atan2(dx, dz) - Math.atan2(w.dir.x, w.dir.z);
+  ang = Math.atan2(Math.sin(ang), Math.cos(ang));
+  return Math.abs(ang) <= w.arc / 2 + 1e-9;
+}
 const RING_HURT = EMPRESS.ring.thickness / 2 + FEET_REACH;
 /** SOL #440 (2): the last tell id issued per owner id, per simulation (keyed by its physics world): a successor with the
  *  same id (a resume's replacement) continues the sequence, so no (ownerId, tellId) is ever settled twice. */
@@ -364,6 +380,8 @@ export class EmpressActor implements BossActor {
   private baseY = 0;
   private levH = 0;
   private castQueue: Pattern[] = [];
+  /** (the view) the pattern she released last and its aim: published through her release pose (castPhase 'release') */
+  private shownCast: { pat: Pattern; aim: number } | null = null;
   private nextPattern = 0;
   private castsDone = 0;
   private shurikenHits = 0;
@@ -3128,6 +3146,7 @@ export class EmpressActor implements BossActor {
 
   private release(ctx: SimContext, pat: Pattern, P: Vec3, ring0?: RingEffect): void {
     this.stats.casts[pat]++;
+    this.shownCast = { pat, aim: yawOf({ x: P.x - this.pos.x, y: 0, z: P.z - this.pos.z }) };
     // R3: the window opens when THIS attack resolves (a phase-two second pattern replaces the first's)
     this.resolve = pat === 'ring' ? { at: ctx.time + EMPRESS.ring.closeTime, fan: false } : pat === 'line' ? { at: ctx.time + EMPRESS.line.telegraph, fan: false } : { at: ctx.time + 2.5, fan: true };
     P = this.groundAt(ctx, P); // R1b: on the ground under him
@@ -3427,7 +3446,10 @@ export class EmpressActor implements BossActor {
     this.cutOnce = new HitOnce();
     const w = this.cutWedge();
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, this.cutsLeft === 2 ? 20 : -20), radius: w.radius, arc: w.arc, comboIndex: 2 - this.cutsLeft, air: false });
-    for (const t of targetsInWedge(ctx, w, hostileTo('enemy'))) {
+    // SOL #440 (fourth read, class 2): THE CUT HURTS EXACTLY THE WEDGE IT PUBLISHES — a body whose FEET CENTRE is inside it
+    // (the one rule of every area of hers; the published 2.8 m kept, so she reaches ≈ 0.35 m less than body-box overlap
+    // did); the body box still has to reach the cut's height band.
+    for (const t of targetsInWedge(ctx, w, hostileTo('enemy')).filter((a) => feetInWedge(a, w))) {
       if (!this.cutOnce.first(t.id)) continue;
       if (t === ctx.player && this.openingActive(ctx.time)) continue; // (SOL #440, third read: openingActive gates every damage source of hers)
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: EMPRESS.twoCut.damage, knockback: EMPRESS_AI.cutKnockback }));
@@ -3449,7 +3471,7 @@ export class EmpressActor implements BossActor {
 
   private cutWedge(): Wedge {
     const c = { x: this.pos.x, y: this.pos.y + H * 0.6, z: this.pos.z };
-    return { ...facingWedge(c, this.yaw, EMPRESS.twoCut.range + 0.4, EMPRESS.twoCut.arcDeg, 0), yMin: c.y - EMPRESS_AI.cutHalfHeight, yMax: c.y + EMPRESS_AI.cutHalfHeight };
+    return { ...facingWedge(c, this.yaw, CUT_REACH, EMPRESS.twoCut.arcDeg, 0), yMin: c.y - EMPRESS_AI.cutHalfHeight, yMax: c.y + EMPRESS_AI.cutHalfHeight };
   }
 
   // ---------------------------------------------------------------- lost: hover at the court centre
@@ -3858,6 +3880,25 @@ export class EmpressActor implements BossActor {
     // EMP-BEAD (CharacterView.inkBeads / finishable: contract additions pending, typed through a cast until they land)
     return Object.assign(this.baseView(), { inkBeads: this.inkBeads(), finishable: false });
   }
+  /** CharacterView.castPattern / castPhase / castT / castAim (the contract's cast fields; VFX's fan target marker reads them):
+   *  her planned pattern through the rise and the charge (the staged pattern once decided), the released one through her
+   *  release pose. A ring is not one of the contract's patterns ('bolts' | 'line' | 'fan'): none is published for it. */
+  private castView(): Pick<CharacterView, 'castPattern' | 'castPhase' | 'castT' | 'castAim'> {
+    const pub = (p: Pattern | undefined): 'line' | 'fan' | undefined => (p === 'fan' || p === 'line' ? p : undefined);
+    if (this.act === 'rise' || this.act === 'charge') {
+      const pat = pub(this.pendingRelease?.pat ?? this.castQueue[0]);
+      if (!pat) return {};
+      const dur = this.act === 'rise' ? EMPRESS.levitate.rise : Math.max(FIXED_DT, this.charge);
+      const at = this.pendingRelease?.P ?? this.castTarget ?? this.perceived;
+      return { castPattern: pat, castPhase: this.act, castT: clamp(this.actT / dur, 0, 1), ...(at ? { castAim: yawOf({ x: at.x - this.pos.x, y: 0, z: at.z - this.pos.z }) } : {}) };
+    }
+    if (this.act === 'cast' && this.shownCast) {
+      const pat = pub(this.shownCast.pat);
+      if (!pat) return {};
+      return { castPattern: pat, castPhase: 'release', castT: clamp(this.actT / EMPRESS.timing.castPose, 0, 1), castAim: this.shownCast.aim };
+    }
+    return {};
+  }
   private baseView(): CharacterView {
     const cutT = this.act === 'cutTell' ? (this.cutsLeft === 2 ? this.actT : this.actT - EMPRESS.twoCut.telegraph) : 0;
     const cutDur = this.cutsLeft === 2 ? EMPRESS.twoCut.telegraph : this.cutGap();
@@ -3891,6 +3932,7 @@ export class EmpressActor implements BossActor {
       targetId: this.engaged ? this.playerId : null,
       ...(telegraph ? { telegraph } : {}),
       ...(telegraph && committed ? { telegraphCommitted: true } : {}),
+      ...this.castView(),
     };
   }
 

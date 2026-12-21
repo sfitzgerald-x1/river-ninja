@@ -110,6 +110,13 @@ const optional = (s: FireSpec): { dangerStart?: number; hurtHeight?: number } =>
   ...(s.hurtHeight !== undefined ? { hurtHeight: s.hurtHeight } : {}),
 });
 
+/** THE ONE LIT PREDICATE (the lead, #440 class 3): a `grace` patch is lit — it may hurt — from its ignition + `grace`, with
+ *  the field's 1e-9 tolerance; a patch without one is lit from its ignition. `able()` admits damage by it and `views()`
+ *  publishes it as `lit`, so what is drawn lit is exactly what can hurt. */
+export function isLit(p: { born: number; grace?: number }, time: number): boolean {
+  return p.grace === undefined || !(time + 1e-9 < p.born + p.grace);
+}
+
 const inWater = (ctx: SimContext, x: number, z: number): boolean => {
   const w = ctx.physics.waterAt(x, z);
   return !!w && w.depth > FIRE.waterDepth;
@@ -141,7 +148,7 @@ function createFireField(): FireField {
    * once; a body that entered later (even later in the ignition's own step), FIRE.graceFirst after its own entry.
    */
   const able = (ctx: SimContext, p: Patch, id: number): boolean => {
-    if (ctx.time + 1e-9 < p.born + (p.grace as number)) return false;
+    if (!isLit(p, ctx.time)) return false;
     if (p.atIgnition?.has(id)) return true;
     const entered = p.inside?.get(id);
     return entered !== undefined && ctx.time + 1e-9 >= entered + FIRE.graceFirst;
@@ -245,7 +252,9 @@ function createFireField(): FireField {
         }
       for (const id of [...burning.keys()]) if (!seen.has(id)) burning.delete(id);
     },
-    views: () => patches.map((p) => ({ id: p.id, pos: p.pos, radius: p.radius, age: p.age, duration: p.duration, faction: p.faction, ...optional(p) })),
+    // `lit` (on every zone with a `dangerStart`): THE SAME predicate that admits its damage, at the field's last step — the
+    // renderer draws it lit exactly when it can hurt (FireZoneView.lit: the contract field is the captain's; mirrored here)
+    views: () => patches.map((p) => ({ id: p.id, pos: p.pos, radius: p.radius, age: p.age, duration: p.duration, faction: p.faction, ...optional(p), ...(p.grace !== undefined ? { lit: isLit(p, lastTime) } : {}) })),
     burns: (ctx, pos, faction) => !inWater(ctx, pos.x, pos.z) && patches.some((p) => p.faction !== faction && reaches(ctx, p, pos)),
     coverage(rect, faction) {
       let n = 0;
