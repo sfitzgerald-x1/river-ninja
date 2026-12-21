@@ -47,6 +47,9 @@ const NOT_ATTACKING: ReadonlySet<string> = new Set(['idle', 'walk', 'run', 'spri
 const FEET_REACH = 0.3;
 const LINE_HURT = EMPRESS.line.halfWidth + FEET_REACH;
 const RING_HURT = EMPRESS.ring.thickness / 2 + FEET_REACH;
+/** SOL #440 (2): the last tell id issued per owner id, per simulation (keyed by its physics world): a successor with the
+ *  same id (a resume's replacement) continues the sequence, so no (ownerId, tellId) is ever settled twice. */
+const TELL_IDS = new WeakMap<object, Map<number, number>>();
 export const EMPRESS_AI = {
   dashSub: 0.2, // m sub-steps of a dash (each checked)
   hopRange: 9, // m: a pillar top within this horizontal distance can be hopped onto
@@ -2450,7 +2453,10 @@ export class EmpressActor implements BossActor {
     // ledge beside it); her own ticks, not a fire-field patch
     this.burningTop = { box: m.hurt, until: ctx.time + METEOR.burn };
     // SOL #440 (1): the meteor resolves at its impact: her opening follows (once her feet are on the floor), as after every cast
+    // — opened HERE, on the impact step, before her behaviour can choose another action this step (Sol's re-read: she began
+    // rising on the impact tick and the opening came 1.90 s later)
     this.resolve = { at: ctx.time, fan: false };
+    this.updateWindow(ctx);
     this.burnOn.clear();
   }
   private burnStep(ctx: SimContext): void {
@@ -3510,8 +3516,10 @@ export class EmpressActor implements BossActor {
    * squad landing — a guard's strike, her own cast or cut — is reserved within the squad's slash spacing of now, so no two
    * hits on him land within 0.25 s across steel, bolt and burn.
    */
+  // SOL #440 (1): no burn of hers — a fire patch or the meteor's burn — hurts him inside her opening (held back; the patch
+  // may tick him after it, by its own rules)
   private readonly admitBurn = (ctx: SimContext, victim: Actor): boolean =>
-    victim !== ctx.player || ((!this.squad || this.squad.canSlash(4_000_000 + this.id, ctx.time)) && this.gateOpen(ctx));
+    victim !== ctx.player || (!(ctx.time < this.windowUntil - 1e-9) && (!this.squad || this.squad.canSlash(4_000_000 + this.id, ctx.time)) && this.gateOpen(ctx));
 
   /** Tokens (tests / debug). */
   tokens(): { own: boolean; second: boolean } {
@@ -3573,7 +3581,12 @@ export class EmpressActor implements BossActor {
   }
   /** A new tell id, its warning live until its danger starts. */
   private newTell(ctx: SimContext, dangerStart: number): number {
-    const id = ++this.tellSeq;
+    ++this.tellSeq; // (this actor's own count, for its audit)
+    // SOL #440 (2): ids never repeat for an OWNER ID within a simulation — a resume replaces her with the same id
+    let m = TELL_IDS.get(ctx.physics);
+    if (!m) TELL_IDS.set(ctx.physics, (m = new Map()));
+    const id = (m.get(this.id) ?? 0) + 1;
+    m.set(this.id, id);
     this.liveTells.set(id, ctx.time + dangerStart);
     return id;
   }
