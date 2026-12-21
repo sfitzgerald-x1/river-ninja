@@ -1176,6 +1176,10 @@ export interface FireZoneView {
    *  solid top (a meteor's burn) is its owner's own rule, not a `hurtHeight` zone. Draw it no taller. Omitted: the
    *  existing vertical damage rules apply. */
   hurtHeight?: number;
+  /** Whether the zone can hurt THIS frame, as its owner's damage test decides it (the same predicate that admits
+   *  damage). Renderers draw a zone as burning exactly when `lit` is true and as a warning otherwise, never by
+   *  recomputing `age >= dangerStart` themselves (float tolerances differ). Omitted: derive it from `dangerStart`. */
+  lit?: boolean;
 }
 
 /** Player actions the HUD can teach with a contextual key cue (left-hand keys + mouse; see the controls table above). */
