@@ -17,7 +17,8 @@ import { ladder, palaceSolids, slots } from './stage.testkit';
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
 const T = { timeout: 3_600_000 };
 const SQ510: [number, number][] = [[-52, 882], [-52, 890], [-53, 897]];
-const SQ511: [number, number][] = [[-41, 906], [-39, 912], [-43, 914]];
+// (511 re-posted in the north alley with the second snake: proposed to the enemies coder)
+const SQ511: [number, number][] = [[-48, 916.8], [-42, 916.8], [-37.5, 916.8]];
 
 function walk(L: Level, route: [number, number][], seed: number, what: string): { ok: boolean; at: string } {
   const sim = new Sim(L);
@@ -71,7 +72,7 @@ describe('the west wing (I-1 (iv))', () => {
       console.log(`WEST WING seed ${seed}: the main way from the sanmon ${len.toFixed(0)} m`);
       expect(walk(L, way, seed, 'the main way').ok).toBe(true);
       // THE OUTWARD LANDINGS OF HIS COURT's WALLS (the lead's rule (5)): west — now S4's stairwell floor; south — the garden's floor
-      expect(walk(L, [[-25, 925], [-31, 916], [-31, 911], [-23.5, 911], [-20, 910.5], [-8, 911]], seed, 'back from the west landing').ok).toBe(true);
+      expect(walk(L, [[-30, 912], [-30, 917], [-30, 919.5], [-30, 923.5], [-29, 926], [-25, 926], [-25, 923.5], [-25, 919.5], [-25, 912], [-21.5, 910.5], [-20, 910.5], [-8, 911]], seed, 'back from the west landing').ok).toBe(true);
       expect(walk(L, [[0, 903], [-10, 860], ...WEST_WAY.slice(1)], seed, 'back from the south landing').ok).toBe(true);
     });
 });

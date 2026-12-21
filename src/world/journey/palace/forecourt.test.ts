@@ -3,7 +3,13 @@
 // the named pieces; the patio flush (drawn paving); the eighth barred gate; his hall untouched (`hallSealed` runs on its own).
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../../core/contract';
+import { FIXED_DT } from '../../../core/contract';
+import { emptyInput } from '../../../core/input';
 import { PhysicsWorld } from '../../../core/physics';
+import { Sim } from '../../../core/sim';
+import { box3 } from '../../../core/math';
+import { createPlayer } from '../../../mechanics/player';
+import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { drawnProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
@@ -56,6 +62,29 @@ describe('the forecourt (I-1 (v))', () => {
       expect(g.look).toBe('doors');
       expect(g.groups).toEqual([513, 514]);
       expect([g.bar[0].min.x, g.bar[0].max.x, g.bar[0].min.z, g.bar[0].max.z]).toEqual([-5, 5, 934, 935]);
+      // THE FIVE's POSTS REACHED ON FOOT FROM BOTH ENTRIES WITH THE BEAM DOWN (its bar a solid): the reds (∓8, 923), the whites
+      // (−4, 932), (0, 931), (4, 932) — from the west gap (S4's top) and from the east doorway (the gorge way)
+      const bar = g.bar[0];
+      L.solids.push({ id: 999999, box: box3(bar.min.x, bar.min.y, bar.min.z, bar.max.x, bar.max.y, bar.max.z), material: 'wood', tag: 'test-bar' });
+      try {
+        const posts: [number, number][] = [[-8, 923], [8, 923], [-4, 932], [0, 931], [4, 932]];
+        const entries: { name: string; way: [number, number][] }[] = [
+          { name: 'west gap', way: [[-24, 910.5], [-20, 910.5], [-8, 911], [0, 914], [0, 919]] },
+          { name: 'east doorway', way: [[25, 920], [19, 920], [19, 924.5], [14.5, 925], [8, 925]] },
+        ];
+        for (const e of entries)
+          for (const [px, pz] of posts) {
+            const sim = new Sim(L);
+            const [x0, z0] = e.way[0];
+            const p = createPlayer({ spawn: { x: x0, y: sim.physics.groundHeight(x0, z0, 80).y, z: z0 }, yaw: 0 });
+            sim.add(p);
+            for (let t = 0; t < 20; t++) sim.step(emptyInput(), FIXED_DT);
+            const r = driveRoute(sim, p, [...e.way, [px, pz]].map(([x, z]) => ({ x, z })), { legTimeout: 20 });
+            expect(`${e.name} → (${px}, ${pz}): ${r.failure ?? 'reached'}`).toBe(`${e.name} → (${px}, ${pz}): reached`);
+          }
+      } finally {
+        L.solids.pop();
+      }
       console.log(`FORECOURT seed ${seed}: ${pieces.length} pieces; K8 walls flagged ${walls.length}; tall pieces ${pieces.filter((s) => TALL.has(s.tag ?? '')).length}`);
     });
 });

@@ -55,7 +55,7 @@ export function clearK9Rocks(level: Level): number[] {
 export const MAIN_WAY: [number, number][] = [[28, 793], [26, 799.5], [-16, 799.5], [-31, 799.5], [-31.5, 816], [-34, 818], [-34, 825.8], [32, 825.8], [32, 839]];
 /** ... and on (I-1 (iv)): west across the garden north of the pagoda, over the bridge into the hall, up S3, round K6's alleys
  *  (south, west, north), through the yard to G6, up S4 and through the west gap into his court, to his door's approach */
-export const WEST_WAY: [number, number][] = [[20, 856], [-10, 856], [-22.5, 856], [-36.5, 856], [-36.5, 865], [-34.5, 878.5], [-54, 878.5], [-54, 915], [-40, 915], [-36, 913], [-31, 911], [-23.5, 911], [-20, 910.5], [-8, 911], [0, 914], [0, 926]];
+export const WEST_WAY: [number, number][] = [[20, 856], [-10, 856], [-22.5, 856], [-36.5, 856], [-36.5, 865], [-34.5, 878.5], [-54, 878.5], [-54, 892], [-37.5, 892], [-37.5, 912], [-55, 912], [-55, 916.8], [-36, 916.8], [-33, 916.8], [-30, 917], [-30, 919.5], [-30, 923.5], [-29, 926], [-25, 926], [-25, 923.5], [-25, 919.5], [-25, 912], [-21.5, 910.5], [-20, 910.5], [-8, 911], [0, 914], [0, 926]];
 
 const near = (p: { x: number; z: number }, x: number, z: number) => Math.hypot(p.x - x, p.z - z) < 0.6;
 /** replace the span strictly between the sanmon (28, 788) and (47, 837) with MAIN_WAY (y: `y(x, z)`) */

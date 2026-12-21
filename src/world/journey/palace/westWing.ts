@@ -3,13 +3,11 @@
 // OPEN. Every barrier here stands at 89.2 (the barrier network's (b): within the shared table's reach of his court's walls, 81,
 // which are standing places on main): 8.2 m over his walls, 16.7 over the terrace (72.5).
 //
-// The terrace (72.5) runs x −57 … −27, z 870 … 932 (the terrain coder's NW yard and the natural terrace). K6, the alleys:
-//   the SOUTH ALLEY z 876 … 881 (S3's exit at its east end) → the WEST ALLEY x −57 … −51 (squad 510) → the NORTH ALLEY z 913 … 917
-//   → the YARD x −45 … −34.4 (squad 511) → G6 in the stairwell's west wall. Granary G1 (x −51 … −33.4, z 881 … 893) and G3 (x −51 …
-//   −45, z 893 … 913.5, with a collapsed nook off the west alley: the reward) stand between the two squads, so no floor cell sees both
-//   (the enemies coder's rule; tested); the yard's east side is closed by a wall (x −34.4 … −33.4, z 893 … 903) so the terrace's
-//   east strip (S3's exit, the TERRACE shrine, the terrace face's landing) reaches K6 only by the south alley.
-// The NW yard (optional; x −57 … −33.4, z 918 … 932): off the north alley by a door in K6's north wall.
+// The terrace (72.5) runs x −57 … −27, z 870 … 932 (the terrain coder's NW yard and the natural terrace). K6, the alleys, snake
+// twice round four storehouses as the sheet drew them (see WEST.k6): squad 510 in the west alley, 511 in the north alley, so no
+// floor cell sees both (tested). Storehouse G5 closes the alleys from the terrace's east strip (S3's exit, the TERRACE shrine, the
+// terrace face's landing), so K6 is entered only by the south alley. The NW yard (optional; x −57 … −33.4, z 919.8 … 932): off the
+// north alley by a door in K6's north wall. S4's stairwell carries the sheet's switchback (see WEST.s4).
 import type { Level, Solid } from '../../../core/contract';
 import { box3 } from '../../../core/math';
 import { LADDER, PalaceBuilder } from './kit';
@@ -20,15 +18,23 @@ export const WEST = {
   /** S3, the roofed stair tower over the hall's north end: its passage x −37 … −32 (5 m), the flight z 864 … 870 (68 → 72.5: its top tread meets the terrace's edge; it starts 2 m into the hall, beside W5), the
    *  roof's underside 77.5 (5 m over the top tread), the blocks either side and the roof to 89.2 */
   s3: { x0: -42, x1: -28, z0: 866, z1: 876, pass: [-37, -32] as [number, number], flight: [864, 870] as [number, number], ceiling: 77.5 },
-  k6: { x0: -57, x1: -33.4, z0: 870, z1: 917.5 },
-  g1: { x0: -51, x1: -33.4, z0: 881, z1: 893 },
-  g3: { x0: -51, x1: -45, z0: 893, z1: 913.5, nook: { x0: -51, x1: -48, z0: 901, z1: 905 } },
-  yardEast: { x0: -34.4, x1: -33.4, z0: 893, z1: 903 },
+  /** K6, THE STOREHOUSE ALLEYS (the sheet's two snakes, the lead's ruling): the SOUTH ALLEY z 876 … 881 (S3's exit) → the WEST
+   *  ALLEY x −57 … −51 (squad 510; its dead end z 894 … 898 is the reward nook) → the CROSS ALLEY z 890 … 894 → the EAST ALLEY
+   *  x −39.5 … −35.5 → the RETURN ALLEY z 910 … 914, west → the CONNECTOR x −57 … −53 → the NORTH ALLEY z 914.8 … 918.8, east
+   *  (squad 511) → G6. Storehouses G1, G2, G3 and G5 and the divider between the return and north alleys stand between them. */
+  k6: { x0: -57, x1: -33.4, z0: 870, z1: 918.8 },
+  g1: { x0: -51, x1: -33.4, z0: 881, z1: 890 },
+  g2: { x0: -57, x1: -51, z0: 898, z1: 910 },
+  g3: { x0: -51, x1: -39.5, z0: 894, z1: 910 },
+  g5: { x0: -35.5, x1: -33.4, z0: 890, z1: 914.8 },
+  divider: { x0: -53, x1: -35.5, z0: 914, z1: 914.8 },
   west: { x0: -58, x1: -57, z0: 869, z1: 935 },
-  north: { z0: 917.5, z1: 918.5, door: [-55, -52] as [number, number] },
-  /** S4's stairwell: its walls x −33.4 … −22 (west wall x −33.4 … −32.6 with G6, z 911 … 915, head 77.5), z 903 … 935; its floor
-   *  filled to the terrace (72.5); the flight '+x' x −30 … −23, z 908.5 … 913.5 (72.5 → 78), its top landing to the gap */
-  s4: { x0: -33.4, x1: -22, z0: 903, z1: 935, wall: 0.8, g6: { z0: 911, z1: 915, head: 77.5 }, flight: { x0: -30, x1: -23, z0: 908.5, z1: 913.5 } },
+  north: { z0: 918.8, z1: 919.8, door: [-50, -47] as [number, number] },
+  /** S4's stairwell: its walls x −33.4 … −22 (west wall x −33.4 … −32.6 with G6 opening onto the north alley, z 914.8 … 918.8,
+   *  head 77.5), z 903 … 935; its floor filled to the terrace (72.5). THE SWITCHBACK (as drawn): flight 1 '+z' x −32.6 … −27.6,
+   *  z 919 … 924 (72.5 → 75.25), the landing x −32.6 … −22, z 924 … 928, flight 2 '−z' x −27.6 … −22, z 924 … 919 (75.25 → 78),
+   *  the top landing x −27.6 … −22, z 909 … 919 at 78.1 to the gap */
+  s4: { x0: -33.4, x1: -22, z0: 903, z1: 935, wall: 0.8, g6: { z0: 914.8, z1: 918.8, head: 77.5 }, f1: { x0: -32.6, x1: -27.6, z0: 919, z1: 924 }, landing: { z0: 924, z1: 928, y: 75.25 }, f2: { x0: -27.6, x1: -22, z0: 919, z1: 924 }, top: { z0: 909, z1: 919 } },
   /** the west gap in his court's west wall (inner gate 2: old 809 … 812 + 100) */
   gap: { z0: 909, z1: 912 },
 };
@@ -43,14 +49,10 @@ export function buildWestWing(level: Level): Solid[] {
   b.block(S3.pass[1], S3.z0, S3.x1, S3.z1, T, 'stone', 'stair-tower');
   b.stair('+z', S3.flight[0], S3.flight[1], S3.pass[0], S3.pass[1], W.terrace, 'walk-stair', LADDER.floor);
   b.slab(S3.pass[0], S3.ceiling, S3.z0, S3.pass[1], T, S3.z1, 'stone', 'stair-tower');
-  // K6: its west wall (the trough beyond), its granaries, the yard's east wall, its north wall with the NW yard's door
+  // K6: its west wall (the trough beyond), its storehouses and the divider, its north wall with the NW yard's door
   b.block(W.west.x0, W.west.z0, W.west.x1, W.west.z1, T, 'stone', 'court-wall');
-  b.block(W.g1.x0, W.g1.z0, W.g1.x1, W.g1.z1, T, 'stone', 'granary');
-  const G3 = W.g3, N = G3.nook;
-  b.block(G3.x0, G3.z0, G3.x1, N.z0, T, 'stone', 'granary');
-  b.block(N.x1, N.z0, G3.x1, N.z1, T, 'stone', 'granary');
-  b.block(G3.x0, N.z1, G3.x1, G3.z1, T, 'stone', 'granary');
-  b.block(W.yardEast.x0, W.yardEast.z0, W.yardEast.x1, W.yardEast.z1, T, 'stone', 'court-wall');
+  for (const g of [W.g1, W.g2, W.g3, W.g5]) b.block(g.x0, g.z0, g.x1, g.z1, T, 'stone', 'granary');
+  b.block(W.divider.x0, W.divider.z0, W.divider.x1, W.divider.z1, T, 'stone', 'court-wall');
   b.block(W.west.x1, W.north.z0, W.north.door[0], W.north.z1, T, 'stone', 'court-wall');
   b.block(W.north.door[1], W.north.z0, W.s4.x0, W.north.z1, T, 'stone', 'court-wall');
   b.slab(W.north.door[0], W.terrace + 3.5, W.north.z0, W.north.door[1], T, W.north.z1, 'stone', 'lintel');
@@ -63,12 +65,14 @@ export function buildWestWing(level: Level): Solid[] {
   b.block(-22, S4.z0 + 0.6, -21.3, 906, T, 'stone', 'court-wall');
   b.block(wx1, S4.z1 - 0.6, S4.x1, S4.z1, T, 'stone', 'court-wall');
   b.block(wx1, S4.z0 + 0.6, S4.x1, S4.z1 - 0.6, W.terrace, 'stone', 'stairwell-floor');
-  const F = S4.flight;
-  b.stair('+x', F.x0, F.x1, F.z0, F.z1, 78, 'walk-stair', W.terrace);
-  // the top landing and the gap's sill at 78.1: between his wall's faces the terrain falls from his court's 78 to the gutter's 69,
-  // and its steep flank stops a body walking in at exactly 78 (a wall just under the feet, uphill only); 0.1 m over it he walks
-  // in and steps down onto his floor
-  b.block(F.x1, F.z0, S4.x1, F.z1, 78.1, 'stone', 'stair-landing');
+  // THE SWITCHBACK: flight 1 north to the landing, flight 2 south from it to the top landing; the gap's sill. The top landing and
+  // the sill stand at 78.1: between his wall's faces the terrain falls from his court's 78 to the gutter's 69, and its steep flank
+  // stops a body walking in at exactly 78 (a wall just under the feet, uphill only)
+  const F1 = S4.f1, F2 = S4.f2, Ld = S4.landing;
+  b.stair('+z', F1.z0, F1.z1, F1.x0, F1.x1, Ld.y, 'walk-stair', W.terrace);
+  b.block(F1.x0, Ld.z0, S4.x1, Ld.z1, Ld.y, 'stone', 'stair-landing');
+  b.stair('-z', F2.z0, F2.z1, F2.x0, F2.x1, 78, 'walk-stair', Ld.y);
+  b.block(F2.x0, S4.top.z0, S4.x1, S4.top.z1, 78.1, 'stone', 'stair-landing');
   b.block(S4.x1, W.gap.z0, -20.8, W.gap.z1, 78.1, 'stone', 'door-sill');
   // THE WEST GAP: his court's west wall (#371 on seed 1) shortened IN PLACE to the gap's north side; its south piece a new solid
   const w = level.solids.find((q) => q.tag === 'temple-wall' && Math.abs(q.box.min.x - -22) < 1e-6 && Math.abs(q.box.max.x - -21.4) < 1e-6 && q.box.min.z < W.gap.z0 && q.box.max.z > W.gap.z1);
