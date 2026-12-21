@@ -484,7 +484,7 @@ export interface Hunt {
  *  only) owns the `bar` boxes of the level's barred gates and nothing else; physics receives one composed
  *  dynamic-solid list. A lift never emits `gate` and never changes a boss's door, ward or seal.
  *  THE RULE. Solid from load, for the player and enemies alike. After the step's actor and projectile updates, a
- *  gate lifts ONCE, and stays lifted, on the first step where it has no COUNTED member: an authored `Level.enemies`
+ *  gate lifts ONCE, and stays lifted, on the first step where it has no COUNTED member: an authored `Level.spawns.enemies`
  *  spawn of one of `groups` that has hp remaining, is not gone from the sim, and has its feet inside the closed
  *  `court` box (its faces inclusive). Runtime actors (ids ≥ 10000) never count, nor does a boss's group or his
  *  escorts. So a member that is dead, fell, fled, was knocked out of the court or stands on a wall top, roof or
@@ -513,6 +513,9 @@ export interface BarredGate {
   groups: number[];
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
+  /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
+   *  'portcullis'. */
+  look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -1163,9 +1166,9 @@ export interface FireZoneView {
   age: number;
   duration: number;
   faction: Faction;
-  /** Seconds since the zone's creation (compare with `age`). While `age < dangerStart` the zone is a WARNING: draw its
-   *  footprint as one; it cannot deal damage. `duration` includes the warning. Omitted: no zone-wide delay (any existing
-   *  per-body grace still applies). */
+  /** Scheduled activation in seconds since creation. When `lit` is omitted, draw the footprint as a warning while
+   *  `age < dangerStart`, and as burning otherwise. `duration` includes the warning. If `dangerStart` is also omitted,
+   *  there is no zone-wide delay; any per-body grace still applies. */
   dangerStart?: number;
   /** Low fire: metres above the TERRAIN under a body's feet up to which the lit zone hurts it. The height is the feet's
    *  height over the terrain at that point, never over a box top: feet carried higher clear it (a jump, or a platform
@@ -1173,6 +1176,10 @@ export interface FireZoneView {
    *  solid top (a meteor's burn) is its owner's own rule, not a `hurtHeight` zone. Draw it no taller. Omitted: the
    *  existing vertical damage rules apply. */
   hurtHeight?: number;
+  /** This frame's result of the owner's zone-wide damage-admission predicate. When present, renderers must use
+   *  it as-is: `true` means burning, `false` means warning. Do not recompute it from `age` and `dangerStart`.
+   *  When omitted, use the `dangerStart` fallback. Per-body damage rules still apply. */
+  lit?: boolean;
 }
 
 /** Player actions the HUD can teach with a contextual key cue (left-hand keys + mouse; see the controls table above). */
@@ -1264,19 +1271,37 @@ export interface GameEvents {
    *  'wispStrike' is a wisp's CHARGE. It will dash from `a` to `b` (both fixed at the tell's first tick): draw the lane
    *  a → b, 2 × `halfWidth` wide, as its PATH: the dash deals no damage. At `b` it plants and cuts: a wedge of `radius`
    *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, scheduled to light at
-   *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside
-   *  that wedge at the cut is hit. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
+   *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). At the cut, a target's
+   *  body box must overlap the unpadded wedge; draw the cut mark with `pad`. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
    *  including on the contact tick itself.
+   *  'landing' is a leaper's announced landing (e.g. the Bandit King's chop leap). Draw the XZ disc of `radius` m
+   *  centred at `a` (the landing point on its floor), without adding body padding. For every body damaged by the
+   *  landing, `Math.hypot(target.pos.x - a.x, target.pos.z - a.z) <= radius` at the damage check. Being inside the
+   *  disc does not guarantee a hit; the attack's existing damage rules still apply.
+   *  Publish with `dangerStart` (the scheduled time to touchdown), `tellId` and `litEvent: true`. On the landing
+   *  tick, emit `groundTellLit` before any damage checks, then `groundTellEnd` after all checks and damage
+   *  application on that same tick, even if no target is hit. If called off before execution, emit
+   *  `groundTellCancel` instead of either event. Renderers light only on `groundTellLit` and keep the disc lit
+   *  through the frame carrying `groundTellEnd`, then drop it (see `groundTellEnd`).
    *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
     yaw?: number;
     halfAngleDeg?: number;
+    /** Non-negative visual padding in metres for a body-overlap tell. For `cutWedge` and the cutting wedge of
+     *  `wispStrike`, publish `Math.SQRT2 * BODY_SIZE.player.radius`, the XZ half-diagonal of the player's body box.
+     *  For other body-overlap tells, use at least the greatest XZ distance from the intended target's feet centre
+     *  to its body-box corners. Draw all XZ points within `pad` of the published hurt shape (its Minkowski sum
+     *  with a disc of radius `pad`), including around the apex, sides and outer arc of a wedge.
+     *  A hit's feet centre must be inside this outline at the damage check; being inside does not guarantee a hit.
+     *  Padding changes neither the damage test nor `wispStrike`'s harmless dash lane.
+     *  Absent = 0. Omit for fire footprints, `landing`, and non-damaging tells. */
+    pad?: number;
     /** cutWedge: this cut's place in its string (1 = first). Absent = a single cut (a step-strike or a feint's portal). */
     index?: number;
     /** cutWedge: the teleport portal the mark belongs to (`teleport.portalId`; absent = the actor's single portal). */
@@ -1333,6 +1358,11 @@ export interface GameEvents {
   /** The announced tell `tellId` of `ownerId` (published with `litEvent: true`) is LIT on this tick: its danger starts
    *  now. Emitted once, before any damage from it, and never for a tell that is cancelled (see `groundTell.litEvent`). */
   groundTellLit: { ownerId: number; tellId: number };
+  /** The announced tell `tellId` of `ownerId` (`litEvent: true`) can no longer hurt. Emit exactly once after
+   *  `groundTellLit`, never for a cancelled tell. Emit on the step that retires the tell, after any damage
+   *  checks and damage application for it on that step, even if it hit no target. Renderers must keep
+   *  painting the lit tell through the frame that carries this event, then drop it. Never expire it on a clock. */
+  groundTellEnd: { ownerId: number; tellId: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
    *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
    *  `tellId` and `dangerStart` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),
@@ -1398,8 +1428,9 @@ export interface GameEvents {
   /** A barred gate lifted (see BarredGate). A live lift is emitted once per gate per run, when its court has no
    *  counted member. Each resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved
    *  lift or an empty restored court. Both are emitted after collision is removed, with `pos` at the centre of the union
-   *  of the bar boxes. On a live lift, VFX lifts the bar over `liftIn` s and plays its creak; the HUD may flash. On a
-   *  snapshot, draw it already open and play no sound. */
+   *  of the bar boxes. On a live lift, the world renderer lifts the bar over `liftIn` s and VFX plays its ink-dust
+   *  burst along it; the HUD may show a quiet cue. On a snapshot, the bar is drawn already open with no effect.
+   *  (The game has no audio.) */
   barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
   playerRespawn: { pos: Vec3 };
   /** The player was put back on his last safe ground without dying: out of deep water ('water'), from a kill volume or the
@@ -1451,8 +1482,9 @@ export interface GameEvents {
   maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
-    /** As FireZoneView.dangerStart / hurtHeight: seconds after this event before the zone can hurt (warning until then;
-     *  `duration` includes it), and low fire's hurt height above the terrain. Omitted: existing behaviour. */
+    /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
+     *  and low fire's hurt height above the terrain. The view's `lit`, when present, is authoritative for the current
+     *  frame. Omitted: existing behaviour. */
     dangerStart?: number;
     hurtHeight?: number };
   /** A fire zone is removed (expired, quenched by water, arena reset). */

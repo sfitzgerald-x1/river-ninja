@@ -194,6 +194,9 @@ function sweepGeometry() {
 
 type Kind = 'ribbons' | 'stamps' | 'decals' | 'drops';
 // Instance transforms carry the event's world basis; no CPU vertex regeneration during a sweep.
+/** Added to a clip's start to mark it exact (no pixel margin at its rays); the stamp shader decodes it. */
+export const EXACT_CLIP = 1000;
+
 export class Batch {
   readonly mesh: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial | T.ShaderMaterial[]>;
   private params: T.InstancedBufferAttribute;
@@ -227,7 +230,7 @@ export class Batch {
         ${volume ? '' : 'attribute vec4 clip; varying vec4 vClip, vRays;'}
         void main() {
           dye = vec4(instanceColor, params.x);
-          ${volume ? '' : 'vClip = clip; vRays = vec4(cos(clip.z), sin(clip.z), cos(clip.z + clip.w), sin(clip.z + clip.w));'}
+          ${volume ? '' : 'vClip = clip; float s0 = clip.z > 500. ? clip.z - 1000. : clip.z; vRays = vec4(cos(s0), sin(s0), cos(s0 + clip.w), sin(s0 + clip.w));'}
           ${drop ? `
           st = vec2(position.x+.5, uv.x);
           vec3 p = position;
@@ -271,9 +274,11 @@ export class Batch {
           ${volume ? '' : `
           // Keep only the wedge [start, start + span] about the clip centre, in XZ. Signed distances
           // to the two bounding rays (no atan), with a margin of about a pixel: a fragment that
-          // touches a boundary ray counts as outside, so nothing paints past a wall.
+          // touches a boundary ray counts as outside, so nothing paints past a wall. An EXACT clip
+          // (start encoded + 1000: wedges that tile, each side's neighbour another of them) has no
+          // margin: every pixel centre falls in exactly one wedge, so their joins leave no seam.
           vec2 rel = world.xz - vClip.xy;
-          float margin = max(fwidth(world.x), fwidth(world.z));
+          float margin = vClip.z > 500. ? 0. : max(fwidth(world.x), fwidth(world.z));
           float fromStart = vRays.x * rel.y - vRays.y * rel.x, toEnd = vRays.z * rel.y - vRays.w * rel.x;
           bool inside = vClip.w <= 3.14159265
             ? fromStart >= margin && toEnd <= -margin
@@ -349,9 +354,15 @@ export class Batch {
   }
   /** A flat stamp drawn only within [start, start + span] (radians, XZ, from +X towards +Z)
    * about (cx, cz). The clip is per fragment, so width and tilt never cross the bound. */
-  addClipped(m: T.Matrix4, color: T.Color, alpha: number, tile: number, cx: number, cz: number, start: number, span: number) {
+  /** `exact`: no pixel margin at the wedge's rays — for wedges that tile (each neighbour another such wedge), whose joins
+   *  must leave no seam. Encoded in the clip's start (+ EXACT_CLIP); the shader decodes it. */
+  addClipped(m: T.Matrix4, color: T.Color, alpha: number, tile: number, cx: number, cz: number, start: number, span: number, exact = false) {
     const i = this.add(m, color, alpha, tile);
-    if (i >= 0 && span > 0 && span < Math.PI * 2) this.clip?.setXYZW(i, cx, cz, start, span);
+    if (i >= 0 && span > 0 && span < Math.PI * 2) {
+      // (start normalised into [-2π, 2π] first, so the +1000 code never collides with a raw angle)
+      const s = start - Math.floor(start / (Math.PI * 2)) * Math.PI * 2;
+      this.clip?.setXYZW(i, cx, cz, exact ? s + EXACT_CLIP : start, span);
+    }
     return i;
   }
   flush() {

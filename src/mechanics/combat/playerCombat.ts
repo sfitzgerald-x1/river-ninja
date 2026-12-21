@@ -401,6 +401,10 @@ const TELEGRAPH_REACH: Record<NonNullable<CharacterView['telegraph']>, number> =
   rush: 10, // a charging dash-strike
   fire: 20, // a thrown fire pot
 };
+/** The farthest any hostile can matter to the cue scan (lock range, the 25 m throw / fight radius, the longest telegraph
+ *  reach): a body beyond it is skipped before its view is built (perf: the per-step view of every hostile was the
+ *  scan's largest allocation). */
+export const CUE_SCAN_RANGE = Math.max(COMBAT.lockRange, 25, ...Object.values(TELEGRAPH_REACH));
 /** A dive that has not met the ground / water / its target after this long ends (never stuck). */
 const DIVE_MAX_TIME = 3;
 /** D3: how far a moving dive target may pull the landing point away from the ring frozen at the commit (m). */
@@ -1054,6 +1058,10 @@ export class PlayerCombat implements PlayerCombatModule {
       const c = chestOf(o);
       const dx = c.x - me.x;
       const dz = c.z - me.z;
+      // beyond every range below (squared, with a 1e-6 margin): skipped without its view or Math.hypot (both allocate);
+      // anything nearer is judged exactly as before
+      const dy = c.y - me.y;
+      if (dx * dx + dy * dy + dz * dz > CUE_SCAN_RANGE * CUE_SCAN_RANGE * (1 + 1e-6)) continue;
       const h = Math.hypot(dx, dz);
       const d3 = Math.hypot(dx, c.y - me.y, dz);
       const tel = o.view().telegraph;

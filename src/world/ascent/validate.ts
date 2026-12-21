@@ -16,7 +16,7 @@ import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop, type Asce
 let VL: AscentLayout = ASCENT;
 import { inCorridor } from './relief';
 import { legBudgetProblems, reliefFeatures, sheerFaces } from '../relief';
-import { LINE_TOP_MARGIN, lipReach } from '../airReach';
+import { AIR_REACH_PHASE_MAX, LINE_TOP_MARGIN, lipContain } from '../airReach';
 import { AIR_REACH_MAX, beyondSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
 import { arenaStartOf, chainOf, quietStartProblem, shrineProblems } from '../shrines';
 import { lineProblems } from './lines';
@@ -1166,7 +1166,7 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
     // posts, the door leaves, a cut wall beside it — is either no landing (no body fits on it: the leaves under their
     // lintel) or stands higher than every surface S the closure reaches on the arena's side by the motor's measured lip
     // reach at that distance (S to T's face) + LINE_TOP_MARGIN: T.y > S.y + lipReach(d) + 0.8.
-    const lineR = AIR_REACH_MAX + 2;
+    const lineR = (cl.phaseZ < Infinity && pad.z1 > cl.phaseZ ? AIR_REACH_PHASE_MAX : AIR_REACH_MAX) + 2;
     const onLine = (bx: Box3) => Math.max(seal.min.x - bx.max.x, 0, bx.min.x - seal.max.x) <= 1 + 1e-6 && Math.max(seal.min.z - bx.max.z, 0, bx.min.z - seal.max.z) <= 1 + 1e-6 && bx.max.y > seal.min.y + 1;
     const landings = new Map<number, CNode[]>();
     cl.nodes.forEach((n) => {
@@ -1180,7 +1180,9 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
         const S = cl.nodes[i];
         if (S.solid && S.solid.id === L.id) continue;
         const d = Math.hypot(Math.max(L.box.min.x - S.x, 0, S.x - L.box.max.x), Math.max(L.box.min.z - S.z, 0, S.z - L.box.max.z));
-        const need = lipReach(d) + LINE_TOP_MARGIN;
+        // (ruling (a): the shared lip, with Phase past his bell, by the launch's height over the line's foot — the seal's floor —
+        // or the fixture where larger)
+        const need = lipContain(d, S.z > cl.phaseZ, S.y - seal.min.y) + LINE_TOP_MARGIN;
         if (!Number.isFinite(need)) continue;
         const slackV = L.box.max.y - (S.y + need);
         if (!tight || slackV < tight.slack) tight = { solid: `${L.tag ?? 'solid'} ${L.id}`, top: L.box.max.y, surface: `(${S.x.toFixed(1)}, ${S.y.toFixed(1)}, ${S.z.toFixed(1)}) ${S.solid ? `${S.solid.tag} ${S.solid.id}` : 'ground'}`, rise: L.box.max.y - S.y, dist: d, slack: slackV, from: { x: S.x, y: S.y, z: S.z }, box: L.box };
