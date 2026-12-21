@@ -76,6 +76,14 @@ export function tripPlayer(p: Actor, seconds: number): boolean {
   (p as unknown as { combat?: { interrupt?: (why: string) => void } }).combat?.interrupt?.('hurt');
   return true;
 }
+/** BREAKING THE TRUCE COSTS ITS SHELTER (the Mechanics Lead's ruling on the rim dance, be38b68a): for `breakFor` s after
+ *  any hit of his DAMAGES or WAKES a hunt member (blade, shuriken, Ink Fire and its splash, an assassination; wherever he
+ *  stands, wherever it was released), the glade gives him NO shelter — the hunt treats him as on ordinary hunt ground
+ *  (notice, the call, slots, marks and landings inside it, cuts land on him there, his releases there are not stamped),
+ *  each with its full cue and telegraph. Each further such hit restarts it. When it runs out with him inside, the shelter
+ *  returns: no NEW mark opens; a cut telegraphed while it was broken plays out and may land. A REFUSED hit of his breaks
+ *  nothing. Signalled by the `huntTruce` event (broken / restored; not yet in the contract — proposed). */
+export const HUNT_TRUCE = { breakFor: 4.0 };
 export const HUNT_STAND = { after: 3 }; // (the Lead's provisional ruling f2702cad: S = 3 s — fighting back pays in kills; nobody else's row moves)
 /** HOLD WHILE PUNISHED (the Lead's e68b6657): while he is PUNISHING a striker that stands its recovery or its stand, no
  *  OTHER hunter's telegraph may START (one already open plays out). Punishing = a sword swing of his whose wedge reaches

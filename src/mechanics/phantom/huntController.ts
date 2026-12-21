@@ -8,7 +8,7 @@
 import type { Actor, CharacterView, HitInfo, HitResult, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
-import { HUNT, HUNT_PUNISH, HUNT_SNARE, HuntGround, hears, huntsOf, membershipFor, paceOfPlayer, type Hunt } from './hunt';
+import { HUNT, HUNT_PUNISH, HUNT_SNARE, HUNT_TRUCE, HuntGround, hears, huntsOf, membershipFor, paceOfPlayer, type Hunt } from './hunt';
 import { BODY_SIZE } from '../../core/contract';
 import { ABILITY, COMBAT } from '../shared/tuning';
 /** the phantom's body half-width (a swing reaches its box) */
@@ -176,13 +176,21 @@ export class HuntController {
         this.notePunish(s, now + HUNT_PUNISH.swingActive + HUNT_PUNISH.grace);
       }
     });
+    // BREAKING THE TRUCE: his APPLIED hit on a member — it damaged or killed (a refused hit raises no `hit`) — or his
+    // assassination of one
+    ctx.events.on('hit', (e) => {
+      if (e.attackerId === this.playerId && this.memberIds.has(e.targetId) && (e.damage > 0 || e.killed)) this.breakTruce(ctx, this.eventNow);
+    });
+    ctx.events.on('assassinate', (e) => {
+      if (e.attackerId === this.playerId && this.memberIds.has(e.targetId)) this.breakTruce(ctx, this.eventNow);
+    });
     ctx.events.on('throw', (e) => {
       if (e.ownerId !== this.playerId) return;
       const now = this.eventNow;
       // THE GLADE's TRUCE carries from the RELEASE (the reviewer's read of c654a272 (1b)): a throw made with his centre
       // inside a glade is stamped now; for its whole flight it can target, damage or wake no hunter, wherever he is then
       const pc = this.pRef && this.pRef.alive() ? centreOf(this.pRef.bounds()) : null;
-      if (pc && this.ground.glade(pc.x, pc.z) !== null) {
+      if (pc && this.ground.glade(pc.x, pc.z) !== null && !this.truceBroken(now)) {
         this.gladeSources.set(e.projectileId, now); // (the truce rides on the thing thrown: its id, from its release to its end)
       }
       const sp = Math.hypot(e.vel.x, e.vel.y, e.vel.z) || 1;
@@ -259,7 +267,7 @@ export class HuntController {
   untouchable(h: Hunter, p: Actor, bySource = false): boolean {
     // the glade's truce by WHERE HE STANDS — only for a hit with no source (his own blow); a projectile's hit is judged by
     // where it was released (gladeThrown), never by where he stands when it lands (the reviewer's re-check of fb197e4d)
-    if (!bySource && this.inGlade(p)) return true;
+    if (!bySource && this.sheltered(p, this.clock)) return true;
     if (this.isInside(p) || h.huntAnswering() || h.huntRole() !== 'asleep') return false;
     const q = h.huntPosNow();
     return Math.hypot(p.pos.x - q.x, p.pos.z - q.z) > HUNT.answerRange + 1e-9;
@@ -297,6 +305,27 @@ export class HuntController {
       ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'started', awake: living.filter((h) => h.huntRole() !== 'asleep').length });
     }
   }
+  /** BREAKING THE TRUCE: until when the glade gives him no shelter (his last damaging / waking hit + HUNT_TRUCE.breakFor) */
+  private truceUntil = -Infinity;
+  private truceSignalled = false;
+  /** the ids of this hunt's members (its authored hunters), for his hits on them */
+  private memberIds = new Set<number>();
+  /** Is the truce broken at `t` (a hit of his damaged or woke a member within HUNT_TRUCE.breakFor s)? */
+  truceBroken(t: number): boolean {
+    return t < this.truceUntil - 1e-9;
+  }
+  /** Does the glade shelter him now: inside one, the truce unbroken? */
+  sheltered(p: Actor | null, t: number): boolean {
+    return this.inGlade(p) && !this.truceBroken(t);
+  }
+  private breakTruce(ctx: SimContext, t: number): void {
+    this.truceUntil = t + HUNT_TRUCE.breakFor;
+    if (!this.truceSignalled) {
+      this.truceSignalled = true;
+      // (proposed contract event; VFX: the glade's lanterns gutter while it is broken)
+      ctx.events.emit('huntTruce' as never, { huntId: this.hunt.id, state: 'broken', until: this.truceUntil } as never);
+    }
+  }
   /** Is he (his bounds' centre) inside a glade now? */
   inGlade(p: Actor | null): boolean {
     if (!p) return false;
@@ -328,6 +357,11 @@ export class HuntController {
     }
     // (FROM OUTSIDE) every AUTHORED member; those answering him as an ordinary ambush are not the hunt's until he is back
     const authored = ctx.actors.filter((a): a is Hunter => isHunter(a) && a.huntAuthoredOf() === this.hunt.id);
+    for (const h of authored) this.memberIds.add(h.id);
+    if (this.truceSignalled && !this.truceBroken(ctx.time)) {
+      this.truceSignalled = false;
+      ctx.events.emit('huntTruce' as never, { huntId: this.hunt.id, state: 'restored' } as never);
+    }
     const answering = authored.filter((h) => h.huntLiving() && h.huntAnswering());
     const hunters = authored.filter((h) => !h.huntAnswering());
     const living = hunters.filter((h) => h.huntLiving());
@@ -379,7 +413,8 @@ export class HuntController {
 
     // 2. FOUND, then NOTICES and hit / touch WAKES
     const asleep = living.filter((h) => h.huntRole() === 'asleep');
-    const gladeNow = !!c && this.ground.glade(c.x, c.z) !== null;
+    // (the glade shelters him only while the truce holds: BREAKING THE TRUCE COSTS ITS SHELTER)
+    const gladeNow = !!c && this.ground.glade(c.x, c.z) !== null && !this.truceBroken(ctx.time);
     // (THE GLADE's TRUCE, the reviewer's read of c654a272 (1a)) a man in sanctuary finds no hunter and wakes none by touch:
     // FOUND is not refreshed while his centre is inside a glade, and his body touching a hunter there wakes nothing
     if (p && !gladeNow) for (const h of asleep) h.huntRefreshFound(p);

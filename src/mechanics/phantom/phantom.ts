@@ -442,6 +442,8 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** THE LED CUT: committed when its mark opens against a fast-moving player — where he will be when it lands if he keeps
    *  the velocity he had then; the leap aims there (a stop, a turn or a roll leaves him outside it) */
   private huntAim: Vec3 | null = null;
+  /** (BREAKING THE TRUCE) its current tell opened while the truce was broken: it plays out, inside a glade or not */
+  private huntTellBroken = false;
   /** (THE SNARE, HUNT_SNARE.on) its strung chain: the published line a → b (its `tellId`), lit or not, and his feet last
    *  step (the crossing test) */
   private snare: { tellId: number; a: Vec3; b: Vec3; lit: boolean; tripped: boolean; prev: Vec3 | null } | null = null;
@@ -2176,7 +2178,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const door = this.doorFort; // (the door line) no appear spot / landing in the gate or a ward strip while the close is pending
     // (THE HUNT) never an appear point or a landing inside a glade or outside the hunt's bounds
     const hg = this.hunter && this.hc ? this.hc.ground : null;
-    return (q) => (this.unleashed || distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && (hg.glade(q.x, q.z) || !hg.inside(q.x, q.z)));
+    return (q) => (this.unleashed || distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && ((hg.glade(q.x, q.z) && !this.hc!.truceBroken(this.clock)) || !hg.inside(q.x, q.z)));
   }
   /** (the door line) its group's boss's fort, while the boss is engaged and that fort's gate is not yet solid. */
   private doorFort: Fort | null = null;
@@ -2372,6 +2374,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
     if (this.hunter) {
       this.hc?.stampTell(this, ctx.time);
+      this.huntTellBroken = !!this.hc?.truceBroken(ctx.time); // (its tell opened while the truce was broken: it plays out)
       this.huntCommitAim(ctx);
     }
     this.noteStrike(ctx); // (its tell is published: the strike has started)
@@ -2768,6 +2771,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
       if (this.hunter) {
         this.hc?.stampTell(this, ctx.time);
+        this.huntTellBroken = !!this.hc?.truceBroken(ctx.time); // (its tell opened while the truce was broken: it plays out)
         this.huntCommitAim(ctx);
       }
       this.noteStrike(ctx); // (its tell is published: the strike has started)
@@ -2902,7 +2906,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     for (const t of targetsInWedge(ctx, w, hostileTo('enemy'))) {
       // (the one predicate, live) his feet at most strikeUp (2.0 m) above its feet at contact
       if (t.pos.y - this.pos.y > APPEAR.strikeUp + 1e-6) continue;
-      if (this.hunter && t === ctx.player && this.hc?.inGlade(t)) continue; // (THE HUNT) nothing damages him inside a glade
+      if (this.hunter && t === ctx.player && this.hc?.sheltered(t, ctx.time) && !this.huntTellBroken) continue; // (THE HUNT) nothing damages him in a glade's shelter (a cut telegraphed while the truce was broken still lands)
       if (!this.hitOnce.first(t.id)) continue;
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: PHANTOM.strikeDamage, knockback: PHANTOM.strikeKnockback }));
     }
@@ -3391,7 +3395,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   /** Would a leap from `from` at `target` land inside a glade? (its own final landing) */
   private huntLandsInGlade(ctx: SimContext, from: Vec3, target: Vec3): boolean {
-    if (!this.hunter || !this.hc || !(this.hc.hunt.glades ?? []).length) return false;
+    if (!this.hunter || !this.hc || !(this.hc.hunt.glades ?? []).length || this.hc.truceBroken(ctx.time)) return false;
     const to = this.finalLanding(ctx, from, target, [this], from);
     return this.hc.ground.glade(to.x, to.z) !== null;
   }
@@ -3454,7 +3458,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (sp < PHANTOM_AI.leadMinSpeed - 1e-9 || !this.hc) return null;
     const L = Math.min(HUNT.leadCap, sp * lead);
     const cx = p.pos.x + (p.vel.x / sp) * L, cz = p.pos.z + (p.vel.z / sp) * L;
-    if (!this.hc.ground.inside(cx, cz) || this.hc.ground.glade(cx, cz)) return null;
+    if (!this.hc.ground.inside(cx, cz) || (this.hc.ground.glade(cx, cz) && !this.hc.truceBroken(ctx.time))) return null;
     const g = ctx.physics.groundHeight(cx, cz, p.pos.y + 2);
     if (!Number.isFinite(g.y)) return null;
     const C = { x: cx, y: g.y, z: cz };
@@ -3700,7 +3704,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (ground && this.seq === 'tell' && !this.ground && this.appearAt && this.lastKnown) {
       // an open tell finishes only if its actual landing is outside every glade
       const to = this.finalLanding(ctx, this.appearAt, this.lastKnown, [this], this.seqFrom ?? this.appearAt);
-      if (ground.glade(to.x, to.z)) this.cancelSequence(ctx, 'blocked');
+      if (ground.glade(to.x, to.z) && !this.huntTellBroken) this.cancelSequence(ctx, 'blocked');
     }
   }
   huntHome(ctx: SimContext): void {
