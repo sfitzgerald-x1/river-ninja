@@ -8,7 +8,7 @@ import type { Vec3 } from '../../core/math';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import type { Action } from '../../core/contract';
-import { HUNT_SNARE } from './hunt';
+import { HUNT_SNARE, HuntGround } from './hunt';
 import { at, huntField, huntWorldReal } from './huntkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -17,7 +17,7 @@ const S0 = { ...HUNT_SNARE };
 afterEach(() => Object.assign(HUNT_SNARE, S0));
 
 type Bot = 'nododge' | 'jump' | 'run' | 'roll';
-interface Out { snares: number; trips: number; tripAt: number[]; litAt: number[]; tellAt: number[]; pips: number; died: boolean; cutAfterTrip: number[]; violations: number }
+interface Out { snareHits: number; snares: number; trips: number; tripAt: number[]; litAt: number[]; tellAt: number[]; pips: number; died: boolean; cutAfterTrip: number[]; violations: number }
 
 /** A straight sprint north along x = `x` (off the trail at x 0 when |x| > 2.5), the given answer to each chain. */
 function sprint(bot: Bot, x: number, seed: number): Out {
@@ -25,7 +25,7 @@ function sprint(bot: Bot, x: number, seed: number): Out {
   const w = huntWorldReal(f.level, at(x + (seed - 2) * 0.4, 0, -95), 0, { activation: true }) as B;
   const p = w.player as B;
   const hp0 = p.hp();
-  const o: Out = { snares: 0, trips: 0, tripAt: [], litAt: [], tellAt: [], pips: 0, died: false, cutAfterTrip: [], violations: 0 };
+  const o: Out = { snareHits: 0, snares: 0, trips: 0, tripAt: [], litAt: [], tellAt: [], pips: 0, died: false, cutAfterTrip: [], violations: 0 };
   const chains = new Map<string, { t0: number; danger: number }>(); // ownerId/tellId → its tell
   const answers: { at: number; what: 'jump' | 'dodge' | 'slow'; until?: number }[] = [];
   w.sim.events.on('groundTell', (e: B) => {
@@ -41,8 +41,14 @@ function sprint(bot: Bot, x: number, seed: number): Out {
     const c = chains.get(`${e.ownerId}/${e.tellId}`);
     if (c) o.litAt.push(w.sim.time);
   });
+  const snarers = new Set<number>();
+  w.sim.events.on('groundTell', (e: B) => e.kind === 'fireLine' && snarers.add(e.ownerId));
   w.sim.events.on('hit', (e: B) => {
     if (e.targetId !== p.id || !(e.damage > 0)) return;
+    if (snarers.has(e.attackerId) && Math.abs(w.sim.time - (o.litAt[o.litAt.length - 1] ?? -99)) < HUNT_SNARE.litFor + 0.05) {
+      o.snareHits++; // (C1: the trip is a hit — counted apart from the cuts after it)
+      return;
+    }
     const tr = o.tripAt[o.tripAt.length - 1];
     if (tr !== undefined && w.sim.time - tr < 3) o.cutAfterTrip.push(w.sim.time - tr);
   });
@@ -77,6 +83,21 @@ function sprint(bot: Bot, x: number, seed: number): Out {
   return o;
 }
 
+describe('THE SNARE: the chain may cross a trail only at ≥ 30° to it (the Lead\'s ruling (b))', () => {
+  it('on the fixture\'s trail (x 0, running north): along it refused, at 20° refused, at 45° and 90° allowed; in the clearing refused; off it allowed', () => {
+    const f = huntField();
+    const g = new HuntGround(f.level, f.hunt);
+    const dir = (deg: number) => ({ x: Math.sin((deg * Math.PI) / 180), z: Math.cos((deg * Math.PI) / 180) });
+    const ok = (x: number, z: number, deg: number) => g.crossingOk(x, z, dir(deg).x, dir(deg).z, HUNT_SNARE.crossDeg);
+    expect(ok(0, -40, 0)).toBe(false);
+    expect(ok(0, -40, 20)).toBe(false);
+    expect(ok(0, -40, 45)).toBe(true);
+    expect(ok(0, -40, 90)).toBe(true);
+    expect(ok(0, 0, 90)).toBe(false); // (the clearing)
+    expect(ok(20, -40, 0)).toBe(true);
+  });
+});
+
 describe('THE SNARE (trial): strung only against a sprinter off the trails; tripped only if unanswered; never without its warning', () => {
   for (const bot of ['nododge', 'jump', 'run', 'roll'] as Bot[])
     it(`a sprint off the trail (x 20), ${bot === 'nododge' ? 'never answering' : `answering each chain by ${bot === 'run' ? 'dropping to a run' : `a ${bot}`}`}: chains strung, ${bot === 'nododge' ? 'tripped' : 'never tripped'}; 0 violations`, () => {
@@ -86,7 +107,10 @@ describe('THE SNARE (trial): strung only against a sprinter off the trails; trip
       expect(outs.reduce((s, o) => s + o.snares, 0)).toBeGreaterThan(0);
       for (const o of outs) expect(o.violations).toBe(0);
       for (const o of outs) for (const d of o.cutAfterTrip) expect(d).toBeGreaterThanOrEqual(1.4 - FIXED_DT - 1e-9);
-      if (bot === 'nododge') expect(outs.reduce((s, o) => s + o.trips, 0)).toBeGreaterThan(0);
+      if (bot === 'nododge') {
+        expect(outs.reduce((s, o) => s + o.trips, 0)).toBeGreaterThan(0);
+        for (const o of outs) expect(o.snareHits).toBe(o.trips); // (C1: every trip is a 1-pip hit)
+      }
       else expect(outs.reduce((s, o) => s + o.trips, 0)).toBe(0);
     }, BACKSTOP);
   it('a sprint ON the trail (x 0): no chain is ever strung', () => {

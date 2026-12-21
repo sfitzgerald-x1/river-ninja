@@ -113,6 +113,25 @@ export class HuntController {
   /** (THE SNARE) the wave a snare was strung in (one a wave), and the last landed trip */
   private snareWave = -1;
   private tripAt = -Infinity;
+  /** (THE SNARE, ruling (b)) since when he has sprinted off every trail, clearing and glade, inside the bounds (−1: not now) */
+  private sprintFrom = -1;
+  private lastFollow = -Infinity;
+  /** (THE SNARE) for the bench: eligible attempts (he sprinting off the trails ≥ offTrailFor s, a led arrival due), chains
+   *  strung, and each refusal by its reason */
+  readonly snareCount: { eligible: number; strung: number; refused: Record<string, number> } = { eligible: 0, strung: 0, refused: {} };
+  /** (the second ruling (b)) has he sprinted continuously for HUNT_SNARE.offTrailFor s up to `t`, and followed no trail in
+   *  that time? */
+  sprintedFor(t: number): boolean {
+    return this.sprintFrom >= 0 && t - this.sprintFrom >= HUNT_SNARE.offTrailFor - 1e-9;
+  }
+  followedWithin(t: number): boolean {
+    return t - this.lastFollow < HUNT_SNARE.offTrailFor - 1e-9;
+  }
+  /** is he FOLLOWING a trail now? */
+  following(p: Actor): boolean {
+    const sp = Math.hypot(p.vel.x, p.vel.z);
+    return sp > 1e-6 && this.ground.follows(p.pos.x, p.pos.z, p.vel.x / sp, p.vel.z / sp, HUNT_SNARE.crossDeg);
+  }
   snareOk(): boolean {
     return HUNT_SNARE.on && this.active && this.phase === 'wave' && this.snareWave !== this.stats.waves;
   }
@@ -365,6 +384,13 @@ export class HuntController {
     // 2. FOUND, then NOTICES and hit / touch WAKES
     const asleep = living.filter((h) => h.huntRole() === 'asleep');
     const gladeNow = !!c && this.ground.glade(c.x, c.z) !== null;
+    // (THE SNARE) his continuous off-trail sprint, judged every step
+    if (HUNT_SNARE.on) {
+      const sprinting = !!p && paceOfPlayer(p) === 'sprint';
+      if (!sprinting) this.sprintFrom = -1;
+      else if (this.sprintFrom < 0) this.sprintFrom = ctx.time;
+      if (p && this.following(p)) this.lastFollow = ctx.time;
+    }
     // (THE GLADE's TRUCE, the reviewer's read of c654a272 (1a)) a man in sanctuary finds no hunter and wakes none by touch:
     // FOUND is not refreshed while his centre is inside a glade, and his body touching a hunter there wakes nothing
     if (p && !gladeNow) for (const h of asleep) h.huntRefreshFound(p);

@@ -60,7 +60,30 @@ export const HUNT_WAVES = { wave: 2, lull: 22, lullTravel: 45 }; // (the Lead's 
  *  a wave; it counts as one of the wave's starts; the wave's other start, a cut, may open its telegraph `cutAfter` s
  *  after a landed trip (the start gap waived for it) so it lands no sooner than 1.4 s after the trip. Off: nothing of it
  *  runs (bit-identical). */
-export const HUNT_SNARE = { on: false, stun: 1.0, length: 5, depth: 0.6, side: 1.5, clearHeight: 0.7, litFor: 0.25, cutAfter: 0.6 };
+export const HUNT_SNARE = {
+  on: false,
+  stun: 1.0,
+  length: 5,
+  depth: 0.6,
+  side: 1.5,
+  clearHeight: 0.7,
+  litFor: 0.25,
+  cutAfter: 0.6,
+  /** (the Lead's second ruling (b)) he has sprinted continuously, and followed no trail, for at least this long (s);
+   *  FOLLOWING = on a trail's width with his direction within `crossDeg` of the trail's */
+  offTrailFor: 1.0,
+  /** (b) the chain may lie across a trail only where his line crosses it at ≥ this (degrees) */
+  crossDeg: 30,
+  /** (the Lead's second ruling (a)) the warning is the DRAWN line where he will cross it: at the tell's opening a sample
+   *  (every `sample` m) within `seenNear` m of his crossing in his ±60° cone with a clear line from his eyes to it */
+  sample: 0.5,
+  seenNear: 1.0,
+  /** (the second ruling) the chain is 4–8 m long, centred on his line or offset so that one end — either — is standable
+   *  for its snarer (tried in this order) */
+  lengths: [5, 4, 6, 7, 8],
+  /** (the Lead's ruling C1) the trip is a warned, answerable HIT costing this many pips (with its mercy i-frames) */
+  damage: 1,
+};
 /** TRIAL ONLY (the movement coder adds `PlayerActor.trip(seconds)` if the user keeps the snare): knock the player down for
  *  `seconds` — no damage, no mercy i-frames, no `playerDamaged` — through his body's hitstun (`hurt`, then its length). */
 export function tripPlayer(p: Actor, seconds: number): boolean {
@@ -222,6 +245,39 @@ export class HuntGround {
     if (!l) return false;
     for (const i of l) if (segDist(x, z, this.segs[i].a, this.segs[i].b) <= this.half + 1e-9) return true;
     return false;
+  }
+  /** (THE SNARE, the Lead's ruling (b)) may a chain lie at (x, z) for a man running along (ux, uz)? Off every trail and
+   *  clearing: yes. In a clearing: no. On a trail: only where his line CROSSES every trail segment there at ≥ `minDeg`. */
+  crossingOk(x: number, z: number, ux: number, uz: number, minDeg: number): boolean {
+    if ((this.hunt.clearings ?? []).some((cl) => inDisk(cl, x, z))) return false;
+    const l = this.buckets.get(`${Math.floor(x / HUNT.cell)},${Math.floor(z / HUNT.cell)}`);
+    if (!l) return true;
+    const cosMax = Math.cos((minDeg * Math.PI) / 180);
+    for (const i of l) {
+      const s = this.segs[i];
+      if (segDist(x, z, s.a, s.b) > this.half + 1e-9) continue;
+      const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, L = Math.hypot(dx, dz) || 1;
+      if (Math.abs((dx * ux + dz * uz) / L) > cosMax + 1e-9) return false; // (within minDeg of running along it)
+    }
+    return true;
+  }
+  /** (THE SNARE, the Lead's second ruling (b)) is a man at (x, z) running along (ux, uz) FOLLOWING a trail: on a trail's
+   *  width with his direction within `maxDeg` of that trail's there? (Crossing it at a wider angle is not following.) */
+  follows(x: number, z: number, ux: number, uz: number, maxDeg: number): boolean {
+    const l = this.buckets.get(`${Math.floor(x / HUNT.cell)},${Math.floor(z / HUNT.cell)}`);
+    if (!l) return false;
+    const cosMin = Math.cos((maxDeg * Math.PI) / 180);
+    for (const i of l) {
+      const s = this.segs[i];
+      if (segDist(x, z, s.a, s.b) > this.half + 1e-9) continue;
+      const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z, L = Math.hypot(dx, dz) || 1;
+      if (Math.abs((dx * ux + dz * uz) / L) >= cosMin - 1e-9) return true;
+    }
+    return false;
+  }
+  /** Is (x, z) inside one of the hunt's clearings? */
+  inClearing(x: number, z: number): boolean {
+    return (this.hunt.clearings ?? []).some((cl) => inDisk(cl, x, z));
   }
   /** The glade (x, z) is inside, or null. */
   glade(x: number, z: number): { pos: Vec3; radius: number } | null {
