@@ -9,7 +9,7 @@ import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Level, Solid } from '../../core/contract';
 import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import { AIR_REACH_MAX, airReach } from '../airReach';
+import { AIR_REACH_MAX, airReach, airReachContain } from '../airReach';
 import { WALL_RUN_MEASURED as WR } from '../wallReach';
 import { ASCENT, type AscentLayout } from './layout';
 
@@ -21,17 +21,32 @@ import { ASCENT, type AscentLayout } from './layout';
  *  - higher onto a SOLID's edge (the vertical budget): ≤ grab 5.98 m up within the rise-4 air reach, or a run-up / kick
  *    ladder ≤ 6.61 m up from ≤ 4 m (beside the face); nothing higher (≥ 7.5 m is never topped);
  *  - no hazard cap (air does not care what is below); thin stems (faces < 1.2 m) are only landed on (≤ 4 m up). */
-export const REACH = { up: 6.61, airRise: 4, grab: 5.98, wallAcross: 4, stem: 1.2, slack: 1.05, runMin: 0.5 } as const;
+export const REACH = { up: 6.61, upPhase: 6.69, airRise: 4, grab: 5.98, wallAcross: 4, stem: 1.2, slack: 1.05, runMin: 0.5 } as const;
 
 /** The closure's across-distance for an air edge (m): MOTOR_REACH.air 'max' × 1.05. `run` ≥ 0.5 m counts as the full
  *  run-up (the table's rows from 2 m on differ by ≤ 0.1 m; the 14 m row is the largest). */
-export function airAcross(run: number, rise: number, onto: 'solid' | 'terrain'): number {
+export function airAcross(run: number, rise: number, onto: 'solid' | 'terrain', phase = false): number {
   const ru = run >= REACH.runMin ? 14 : 0;
-  return airReach(ru, Math.min(rise, REACH.airRise), onto, 'max') * REACH.slack;
+  const r = Math.min(rise, REACH.airRise);
+  // the shared table × the slack, or (ruling (a)) the fixture's NEVER distance where it is larger — and WITH PHASE the
+  // shared Phase rows: `airReachContain` (src/world/airReach.ts)
+  if (!phase) return Math.max(airReach(ru, r, onto, 'max') * REACH.slack, airReachContain(ru, r, onto, false));
+  return Math.max(airReach(ru, r, onto, 'max'), airReachContain(ru, r, onto, true)) * REACH.slack;
 }
 
-/** The search radius (m): the longest air edge the domain's drops allow (to 12 m down). */
+/** The search radius (m): the longest air edge the domain's drops allow (to 12 m down); with Phase its own. */
 const SEARCH = airAcross(14, -12, 'solid');
+const SEARCH_PHASE = airAcross(14, -12, 'solid', true);
+
+/** WHERE THE PLAYER HAS PHASE (the shared table's rule): north of the Hollow Ronin's fort (fort 3) on both layouts — on
+ *  the journey leg 4; on today's layout after his bell (his court itself, leg 3, is judged without). The z past which a
+ *  launch uses the Phase rows (Infinity: no fort 3, or `CLOSURE_OPTS.phase` off). */
+export function phaseZ(level: Level): number {
+  if (CLOSURE_OPTS.phase === 'never') return Infinity;
+  if (CLOSURE_OPTS.phase === 'always') return -Infinity;
+  const f = level.forts.find((q) => q.id === 3);
+  return f ? f.bounds.max.z : Infinity;
+}
 export { AIR_REACH_MAX };
 const C = 1; // cell size (m)
 
@@ -48,6 +63,8 @@ export interface CNode {
   solid: Solid | null;
 }
 export interface Closure {
+  /** Launches north of this z use the Phase rows (`phaseZ`). */
+  phaseZ: number;
   nodes: CNode[];
   reached: Uint8Array;
   /** For each reached node, the node it was reached from (−1 for a start). */
@@ -80,9 +97,10 @@ export function edgeSlack(cl: Closure, si: number, ti: number): { h: number; ris
   const d = gapEdge(S, T);
   const rise = T.y - S.y;
   const onto = T.solid ? 'solid' : 'terrain';
-  const budget = T.solid ? REACH.up : REACH.airRise;
+  const ph = S.z > cl.phaseZ;
+  const budget = T.solid ? (ph ? REACH.upPhase : REACH.up) : REACH.airRise;
   const run = cl.runUpAt(si, (T.x - S.x) / (d || 1), (T.z - S.z) / (d || 1));
-  const across = rise > REACH.airRise && T.solid ? Math.max(airAcross(run, REACH.airRise, 'solid'), REACH.wallAcross) : airAcross(run, rise, onto);
+  const across = rise > REACH.airRise && T.solid ? Math.max(airAcross(run, REACH.airRise, 'solid', ph), REACH.wallAcross) : airAcross(run, rise, onto, ph);
   return { h: d - across, rise: rise - budget };
 }
 
@@ -105,7 +123,7 @@ export function gapEdge(S: { x: number; z: number }, T: { x: number; z: number; 
  */
 /** Model switches. `trunkTopsStandable`: count tree trunk tops (1.8 m stumps) as standing places — the worst case,
  *  kept as a regression until the motor's no-stand 'trunk' pick is on main. */
-export const CLOSURE_OPTS = { trunkTopsStandable: false };
+export const CLOSURE_OPTS: { trunkTopsStandable: boolean; phase: 'auto' | 'never' | 'always' } = { trunkTopsStandable: false, phase: 'auto' };
 export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: number; y: number }[], extra: Box3[] = []): Closure {
   const solids: Solid[] = [...level.solids, ...extra.map((b, i) => ({ id: 96000 + i, box: b, material: 'wood' as const, tag: 'door' }))];
   const phys = new PhysicsWorld({ ...level, solids });
@@ -182,7 +200,9 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       queue.push(i);
     }
   }
-  const R = Math.ceil(SEARCH / C);
+  const R0 = Math.ceil(SEARCH / C);
+  const RP = Math.ceil(SEARCH_PHASE / C);
+  const pz = phaseZ(level);
   /**
    * The arc from u to v clears every obstacle on the straight x/z line between them (samples every 0.25 m): the terrain
    * and every solid there except u's and v's own, their tops ≤ u.y + REACH.up (a landing higher than u lowers that
@@ -213,19 +233,28 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         if (s.box.min.y > lo + 1.7 && s.box.min.y < ceil + 1.7) ceil = Math.min(ceil, s.box.min.y - 1.7);
       }
     }
+    // A ROOF OVER THE LANDING (its underside 1.5 … 15 m over v): the arc comes down UNDER it, so wherever the line is
+    // inside that roof's footprint the body stays below its underside − 1.7 m — a hall walled to its roof is not entered
+    // by a flight over its wall (the reach table's Phase rows, ruling (a), found the gap: a 41.9 m drop from the upper
+    // gorge's run-rock (86.5) "into" the Shogun's hall under its roof, over its 86.6 east wall)
+    const kv = idx(v.x, v.z);
+    const roofsV = kv < 0 ? [] : cellSolids[kv].filter((s) => s !== u.solid && s !== v.solid && v.x >= s.box.min.x && v.x <= s.box.max.x && v.z >= s.box.min.z && v.z <= s.box.max.z && s.box.min.y > v.y + 1.5 && s.box.min.y < v.y + 15);
     for (let i = 1; i < n; i++) {
       const x = u.x + ((v.x - u.x) * i) / n;
       const z = u.z + ((v.z - u.z) * i) / n;
-      if (phys.terrain.height(x, z) > ceil) return false;
+      let cl = ceil;
+      for (const r of roofsV) if (x >= r.box.min.x && x <= r.box.max.x && z >= r.box.min.z && z <= r.box.max.z) cl = Math.min(cl, r.box.min.y - 1.7);
+      if (phys.terrain.height(x, z) > cl) return false;
       const k = idx(x, z);
       if (k < 0) continue;
       for (const s of cellSolids[k]) {
         if (s === u.solid || s === v.solid) continue;
         if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
+        if (roofsV.includes(s)) continue; // (the roof itself is passed under)
         // (a solid whose underside clears the body capped at `ceil` — the same 1.7 m as the ceiling rule above — is passed
         // UNDER, not over: a doorway's lintel; it was 2 m here, so a body that fit under a lintel by the ceiling rule was
         // still stopped by it — the Shogun's open doors were never walked through, only climbed over the roof)
-        if (s.box.max.y > ceil && s.box.min.y < ceil + 1.7 - 1e-3) return false;
+        if (s.box.max.y > cl && s.box.min.y < cl + 1.7 - 1e-3) return false;
       }
     }
     return true;
@@ -452,6 +481,10 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     const u = nodes[ui];
     const cu = Math.floor((u.x - dom.x0) / C);
     const ru = Math.floor((u.z - dom.z0) / C);
+    const ph = u.z > pz;
+    const R = ph ? RP : R0;
+    const up = ph ? REACH.upPhase : REACH.up;
+    const search = ph ? SEARCH_PHASE : SEARCH;
     for (let dr = -R; dr <= R; dr++) {
       const rr = ru + dr;
       if (rr < 0 || rr >= nz) continue;
@@ -468,19 +501,19 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
           // a climbable face is climbed from its foot, whatever its height (vines, climbable trunks)
           const climb = !!v.solid?.climbable && h <= 3 && u.y >= v.solid.box.min.y - 1 && u.y <= v.solid.box.max.y;
           if (!climb) {
-            if (dy > REACH.up) continue;
-            if (h > SEARCH) continue;
+            if (dy > up) continue;
+            if (h > search) continue;
             const stem = !!v.solid && Math.min(v.solid.box.max.x - v.solid.box.min.x, v.solid.box.max.z - v.solid.box.min.z) < REACH.stem;
             if (dy <= REACH.airRise) {
               // an air edge: the measured reach for this run-up, rise and landing
               const onto = v.solid ? 'solid' : 'terrain';
-              if (he > airAcross(14, dy, onto)) continue; // (the best case first: cheap)
-              if (he > airAcross(0, dy, onto) && he > airAcross(anyRun(ui), dy, onto)) continue;
+              if (he > airAcross(14, dy, onto, ph)) continue; // (the best case first: cheap)
+              if (he > airAcross(0, dy, onto, ph) && he > airAcross(anyRun(ui), dy, onto, ph)) continue;
             } else {
               // higher: only a solid's edge (not terrain, not a thin stem) — a ledge grab within the rise-4 air reach, or a
               // run-up / kick ladder beside it
               if (!v.solid || stem) continue;
-              const grab = dy <= REACH.grab && he <= airAcross(anyRun(ui), REACH.airRise, 'solid');
+              const grab = dy <= REACH.grab && he <= airAcross(anyRun(ui), REACH.airRise, 'solid', ph);
               if (!grab && !(he <= REACH.wallAcross)) continue;
             }
             if (!clear(u, v, Math.max(3.5, dy) + 1)) continue;
@@ -495,6 +528,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     if (k >= 0 && cellLines[k]) for (const li of cellLines[k]) wallFrom(ui, li);
   }
   return {
+    phaseZ: pz,
     nodes,
     reached,
     parent,

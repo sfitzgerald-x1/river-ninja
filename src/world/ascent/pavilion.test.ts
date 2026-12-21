@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { box3 } from '../../core/math';
-import { LINE_TOP_MARGIN, lipReach } from '../airReach';
+import { LINE_TOP_MARGIN, lipContain } from '../airReach';
 import { buildAscent } from './build';
 import { beyondSeal, reachClosure } from './closure';
 import { ASCENT } from './layout';
@@ -20,7 +20,7 @@ function pavilionSlack(l: Level): { slack: number; from: string } {
   cl.nodes.forEach((n, i) => {
     if (!cl.reached[i] || (n.x >= b.min.x && n.x <= b.max.x && n.z >= b.min.z && n.z <= b.max.z)) return;
     const d = Math.hypot(Math.max(b.min.x - n.x, 0, n.x - b.max.x), Math.max(b.min.z - n.z, 0, n.z - b.max.z));
-    const slack = b.max.y - (n.y + lipReach(d) + LINE_TOP_MARGIN);
+    const slack = b.max.y - (n.y + lipContain(d, n.z > cl.phaseZ) + LINE_TOP_MARGIN);
     if (slack < worst.slack) worst = { slack, from: `(${n.x.toFixed(1)}, ${n.y.toFixed(2)}, ${n.z.toFixed(1)}) ${d.toFixed(1)} m off` };
   });
   return worst;
