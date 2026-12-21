@@ -54,8 +54,8 @@ describe('the stretch', () => {
       for (const c of cuts) if (c.across?.length) note(`cut ${c.z} crossed by ${c.across.join(', ')}`);
       for (const c of cuts) for (const s of b.solids) if (s.box.min.z < c.z + dzOf(cuts, c.z) - E && s.box.max.z > c.z + dzOf(cuts, c.z) + c.dz + E) note(`#${s.id} spans the strip at ${c.z}`);
       // (counts and ids)
-      for (const k of ['solids', 'decor', 'zones', 'checkpoints', 'forts'] as const)
-        if (a[k].length !== b[k].length) note(`${k}: ${a[k].length} → ${b[k].length}`);
+      for (const k of ['decor', 'zones', 'checkpoints', 'forts'] as const) if (a[k].length !== b[k].length) note(`${k}: ${a[k].length} → ${b[k].length}`);
+      if (a.solids.length - rec.natural.filter((n) => n.removed).length !== b.solids.length) note(`solids: ${a.solids.length} → ${b.solids.length}`);
       if (a.spawns.enemies.length !== b.spawns.enemies.length) note(`enemies ${a.spawns.enemies.length} → ${b.spawns.enemies.length}`);
       // (the ground: row by row)
       const ta = a.terrain;
@@ -99,9 +99,15 @@ describe('the stretch', () => {
         p.min.x === q.min.x && p.min.y === q.min.y && p.max.x === q.max.x && p.max.y === q.max.y && Math.abs(p.min.z + dz(p.min.z + E) - q.min.z) < 1e-9 && Math.abs(p.max.z + dz(p.max.z - E) - q.max.z) < 1e-9;
       const rigid = (p: { min: { z: number }; max: { z: number } }) => dz(p.min.z + E) === dz(p.max.z - E);
       const stretched: string[] = [];
-      const natural = new Set(cuts.flatMap((c) => (c.naturalMoved ?? []).map((n) => Number(n.slice(1).split(' ')[0]))));
-      a.solids.forEach((s, i) => {
-        const q = b.solids[i];
+      const natural = new Set(rec.natural.map((n) => n.id));
+      const removedIds = new Set(rec.natural.filter((n) => n.removed).map((n) => n.id));
+      const bById = new Map(b.solids.map((q) => [q.id, q]));
+      a.solids.forEach((s) => {
+        const q = bById.get(s.id);
+        if (removedIds.has(s.id)) {
+          if (q) note(`natural #${s.id} recorded removed but present`);
+          return;
+        }
         if (natural.has(s.id)) {
           // (a natural piece across a cut: moved whole by its centre's block)
           const d = dz((s.box.min.z + s.box.max.z) / 2);
@@ -155,7 +161,7 @@ describe('the stretch', () => {
       if (b.bounds.max.z !== a.bounds.max.z + rec.total) note(`bounds ${a.bounds.max.z} → ${b.bounds.max.z}`);
       console.log(
         `STRETCH seed ${seed}: cuts ${cuts.map((c) => `${c.z}${c.movedFrom !== undefined ? ` (from ${c.movedFrom})` : ''} +${c.dz}${c.naturalMoved ? ` [natural moved whole: ${c.naturalMoved.join(', ')}]` : ''}${c.zonesAcross ? ` [zones across: ${c.zonesAcross.join(', ')}]` : ''}${c.groupsAcross ? ` [groups across: ${c.groupsAcross.join(', ')}]` : ''}`).join(', ')}; rows ${ta.rows} → ${tb.rows}; bounds ${a.bounds.max.z} → ${b.bounds.max.z}; ` +
-          `records: ${a.solids.length} solids, ${a.decor.length} decor, ${a.zones.length} zones, ${a.spawns.enemies.length} enemies, ${a.checkpoints.length} checkpoints, ${a.forts.length} forts; stretched across a cut: ${stretched.join(', ') || 'none'}; faults ${bad.length}${bad.length ? ': ' + bad.join('; ') : ''}`,
+          `records: ${a.solids.length} solids, ${a.decor.length} decor, ${a.zones.length} zones, ${a.spawns.enemies.length} enemies, ${a.checkpoints.length} checkpoints, ${a.forts.length} forts; stretched across a cut: ${stretched.join(', ') || 'none'}; natural pieces moved whole: ${rec.natural.map((n) => `#${n.id} ${n.tag} → block ${n.block}${n.removed ? ' (removed: the wedge-gap rule)' : ''}`).join(', ') || 'none'}; faults ${bad.length}${bad.length ? ': ' + bad.join('; ') : ''}`,
       );
       expect(bad).toEqual([]);
     }, T);
@@ -167,7 +173,7 @@ describe('the stretch', () => {
       for (let seed = 1; seed <= 12; seed++) {
         const lv = buildJourney(seed);
         const rec = STRETCH_OF.get(lv)!;
-        out.push(`${seed}: ${rec.cuts.map((c) => `${c.z}${c.movedFrom !== undefined ? '*' : ''}`).join('/')}`);
+        out.push(`${seed}: ${rec.cuts.map((c) => `${c.z}${c.movedFrom !== undefined ? '*' : ''}`).join('/')}${rec.natural.length ? ` natural ${rec.natural.map((n) => `#${n.id}→${n.block}${n.removed ? ' removed' : ''}`).join(' ')}` : ''}`);
         for (const c of rec.cuts) if (c.across?.length) bad.push(`seed ${seed} cut ${c.z}: ${c.across.join(', ')}`);
         for (const c of rec.cuts) if (c.movedFrom !== undefined) bad.push(`seed ${seed} cut ${c.movedFrom} moved to ${c.z}`);
         for (const x of rec.split) bad.push(`seed ${seed}: the guard: ${x.kind} ${x.id} across blocks ${x.blocks.join('/')}`);
