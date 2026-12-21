@@ -332,14 +332,17 @@ describe('close quarters (fixture study)', () => {
   it.runIf(ENV.MEASURE === '1' && (ENV.CQ_PART ?? 'fights') === 'fights')('THE FIGHT ROWS', { timeout: 6 * 3_600_000 }, () => {
     const seeds = Number(ENV.CQ_SEEDS ?? 20);
     const only = ENV.CQ_SPACES ? new Set(ENV.CQ_SPACES.split('|')) : null;
+    const onlyOpp = ENV.CQ_OPPS ? new Set(ENV.CQ_OPPS.split('|')) : null;
+    const pipCols = (ENV.CQ_PIPS ?? '7,5').split(',').map(Number);
     const opps = [...OPPS, WHITE];
     for (const opp of opps) {
+      if (onlyOpp && !onlyOpp.has(opp.name)) continue;
       for (const sp of SPACES) {
         if (only && !only.has(sp.name)) continue;
         if (opp === WHITE && !WHITE_SPACES.has(sp.name)) continue;
         const cols: string[] = [];
         let extra = '';
-        for (const pips of [7, 5]) {
+        for (const pips of pipCols) {
           const runs: Run[] = [];
           for (let s = 1; s <= seeds; s++) runs.push(run(sp, opp, s, null, pips));
           const deaths = runs.filter((x) => x.r.died).length;
@@ -347,7 +350,7 @@ describe('close quarters (fixture study)', () => {
           const pipsLost = med(runs.map((x) => x.r.pipsLost));
           const clear = med(runs.filter((x) => x.r.won).map((x) => x.r.clear));
           cols.push(`${pips} pips: wins ${String(wins).padStart(2)}/${seeds} deaths ${String(deaths).padStart(2)} pips lost ${pipsLost.toFixed(1)} clear ${Number.isNaN(clear) ? '   -' : clear.toFixed(1)} s`);
-          if (pips === 7) {
+          if (pips === pipCols[0]) {
             const stalled = runs.filter((x) => x.stalledS >= 3).length;
             const ticks = runs.reduce((a, x) => a + x.cam.ticks, 0);
             const under = runs.reduce((a, x) => a + x.cam.under, 0);
