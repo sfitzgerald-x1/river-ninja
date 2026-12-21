@@ -43,8 +43,8 @@ const PENDING: Record<string, Record<number, number>> = {
   '124→3': { 1: 91, 2: 91, 3: 91 },
   // (the village watchtower's archer over two hunt groups at the forest's north edge — the hunters' forest: pending the
   // lead's ruling on whether a non-hunt archer may draw into a hunt's bounds at all)
-  '2209→442': { 1: 48 },
-  '2209→445': { 1: 48 },
+  '2209→442': { 1: 48, 2: 48, 3: 48 },
+  '2209→445': { 1: 48, 2: 48, 3: 48 },
   '125→3': { 1: 84, 2: 84, 3: 84 },
 };
 

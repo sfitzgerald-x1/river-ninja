@@ -102,10 +102,28 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       for (let z = b.min.z - 1; z <= b.max.z + 1 + 1e-9; z += 0.5) if (x < b.min.x || x > b.max.x || z < b.min.z || z > b.max.z) hi = Math.max(hi, th(x, z));
     return hi;
   };
+  // a box within the trails' tread (half its width + 0.25 m) of any trail's centre line
+  const onTread = (b: Solid['box']) => {
+    const r = F.trailWidth / 2 + 0.25;
+    for (const t of FOREST_DESIGN.trails)
+      for (let i = 0; i + 1 < t.pts.length; i++) {
+        const [ax, az] = t.pts[i];
+        const [bx, bz] = t.pts[i + 1];
+        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.5));
+        for (let k = 0; k <= n; k++) {
+          const x = ax + ((bx - ax) * k) / n;
+          const z = az + ((bz - az) * k) / n;
+          if (Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z)) <= r) return true;
+        }
+      }
+    return false;
+  };
   const retireSolid = (s: Solid) => {
     if (inside(cx(s.box), cz(s.box)) && ['forest-palisade', 'torii-post', 'stepping-stone'].includes(s.tag ?? '')) return true;
     // (a rock standing more than 2 m over the highest ground in the 1 m ring round it: a top the hunt has no answer to)
     if (inside(cx(s.box), cz(s.box)) && s.tag === 'rock' && s.box.max.y - ringTop(s.box) > 2) return true;
+    // (a rock a trail's tread runs over: the trails are walked, nothing stands on them)
+    if (s.tag === 'rock' && inside(cx(s.box), cz(s.box)) && onTread(s.box)) return true;
     // (the main river's ford stones under the spur — the terrain coder's list; a ford north of the spur's tip stays)
     if ((s.tag === 'stepping-stone' || s.tag === 'stream-stone') && cx(s.box) > 54 && cx(s.box) < 86 && cz(s.box) > 540 && cz(s.box) < 680) return true;
     return false;
