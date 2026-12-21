@@ -82,7 +82,12 @@ function run(him: Vec3, ply: Vec3, opts: { sneak?: boolean; seconds?: number } =
  *  his eye→chest and eye→head lines are blocked (the stall's geometry); null when the top has none. */
 const TOPS = [348, 349, 364, 1979, 1980, 1970, 1973, 1977];
 type Pair = { top: Vec3; floor: Vec3; dist: number };
-function blindPairs(id: number): { size: string; h: number; heOnTop: Pair | null; playerOnTop: Pair | null } {
+/** Each top's blind-pair search, built ONCE per file (a grid of line tests: the slow part of these cases). */
+const BLIND = new Map<number, ReturnType<typeof searchBlindPairs>>();
+const blindPairs = (id: number) => { let g = BLIND.get(id); if (!g) BLIND.set(id, (g = searchBlindPairs(id))); return g; };
+/** A per-test backstop: every case here is well under it on a quiet machine (loaded CI shards run them one by one). */
+const BACKSTOP = 120_000;
+function searchBlindPairs(id: number): { size: string; h: number; heOnTop: Pair | null; playerOnTop: Pair | null } {
   const lv = level();
   const sol = lv.solids.find((q) => q.id === id)!;
   const b = sol.box;
@@ -139,9 +144,10 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     console.log(`[deck] seed 85 mirror, player on #349 / he below: ${fmt(m)}`);
     expectPressedRule(a, true);
     expectPressedRule(m, true);
-  });
-  it('every court top: its nearest blind pair both ways (pressed where blind; unchanged where he sees him)', () => {
-    for (const id of TOPS) {
+  }, BACKSTOP);
+  for (const id of TOPS)
+  it(`court top #${id}: its nearest blind pair both ways (pressed where blind; unchanged where he sees him)`, () => {
+    {
       const g = blindPairs(id);
       const head = `#${id} ${g.size} +${g.h.toFixed(2)} m`;
       for (const [label, pair, flip] of [['HE ON TOP', g.heOnTop, false], ['PLAYER ON TOP', g.playerOnTop, true]] as const) {
@@ -151,16 +157,17 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
         expectPressedRule(o, false); // (the line test is an estimate of his sight: the rule must hold either way)
       }
     }
-  });
+  }, BACKSTOP);
   it('the #347 plinth: a player crouched against its far face', () => {
     const o = run({ x: 35, y: FLOOR, z: 507.5 }, { x: 35, y: FLOOR, z: 492.5 }, { sneak: true });
     console.log(`[deck] #347 plinth, player crouched at its south face: ${fmt(o)}`);
     expectPressedRule(o, false);
-  });
-  it('report (the Lead’s condition 2): a player on each top (centre, edges): does he have a portal / dash?', () => {
+  }, BACKSTOP);
+  for (const id of [...TOPS, 347])
+  it(`the Lead’s condition 2, top #${id}: a player on it (centre, edges) always leaves him a portal / dash`, () => {
     const lv = level();
     const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
-    for (const id of [...TOPS, 347]) {
+    {
       const b = lv.solids.find((q) => q.id === id)!.box;
       const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
       const spots = [{ x: cx, z: cz }, { x: cx, z: b.min.z + 0.4 }, { x: cx, z: b.max.z - 0.4 }, { x: b.min.x + 0.4, z: cz }, { x: b.max.x - 0.4, z: cz }];
@@ -173,7 +180,7 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
       expect(res.every((r) => r === 'yes')).toBe(true);
     }
     expect(RONIN_AI.pressAfter).toBe(4.5);
-  });
+  }, BACKSTOP);
 
   // ---- (the boss reviewer, be4be20d) A PRESSED MARK MUST BE IN HIS VIEW AT THE TICK IT OPENS, not only when chosen: he
   // may move during the 18-tick vanish. The live eye ray (top of his bounds − 0.15 m) to every pressed appear mark is
@@ -241,38 +248,41 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
   }
   const mfmt = (m: Move) => `starts ${m.starts.length} (first ${m.starts[0]?.toFixed(2) ?? '-'}) · pressed appears ${m.appears}, hidden at open ${m.hidden}, nothing opened ${m.aborted} · hits ${m.hits} (early ${m.earlyHits}) · max gap ${m.maxGap.toFixed(2)} s`;
 
-  it('the reviewer’s witness: #1973, he steps due south during the pressed vanish — the mark is in view when it opens, or nothing opens', () => {
+  for (const [label, o] of [['still', {}], ['walk', {}], ['sprint', { sprint: true }], ['crouch-walk', { crouch: true }]] as const)
+  it(`the reviewer’s witness (${label}): #1973, he steps due south during the pressed vanish — the mark is in view when it opens, or nothing opens`, () => {
     const him = { x: 55.65, y: 53.603, z: 513.5 }, ply = { x: 55.6, y: 52.003, z: 504.1 };
-    for (const [label, o] of [['still', {}], ['walk', {}], ['sprint', { sprint: true }], ['crouch-walk', { crouch: true }]] as const) {
+    {
       const m = moveRun(him, ply, label === 'still' ? null : Math.PI, o);
       console.log(`[deck] witness ${label}: ${mfmt(m)}`);
       expect(m.hidden).toBe(0);
       expect(m.earlyHits).toBe(0);
       expect(m.maxGap).toBeLessThanOrEqual(6.0);
     }
-  });
-  it('the sweep: from every blind pair he moves in 8 directions during the pressed vanish (walk, sprint): never a hidden mark', () => {
-    const pairs: { label: string; him: Vec3; ply: Vec3 }[] = [
-      { label: 'seed 85', him: { x: 51.5, y: 56.2, z: 505.6 }, ply: { x: 51.5, y: FLOOR, z: 498.4 } },
-      { label: 'seed 85 mirror', him: { x: 51.5, y: FLOOR, z: 498.4 }, ply: { x: 51.5, y: 56.2, z: 505.6 } },
-    ];
-    for (const id of [364, 1979, 1980, 1973]) {
-      const g = blindPairs(id);
-      if (g.heOnTop) pairs.push({ label: `#${id} he on top`, him: g.heOnTop.top, ply: g.heOnTop.floor });
-    }
+  }, BACKSTOP);
+  // THE SWEEP, one test per blind pair (the seed-85 pair both ways, and #364 / #1979 / #1980 / #1973 he on top)
+  const SWEEP: { label: string; pair: () => { him: Vec3; ply: Vec3 } | null }[] = [
+    { label: 'seed 85', pair: () => ({ him: { x: 51.5, y: 56.2, z: 505.6 }, ply: { x: 51.5, y: FLOOR, z: 498.4 } }) },
+    { label: 'seed 85 mirror', pair: () => ({ him: { x: 51.5, y: FLOOR, z: 498.4 }, ply: { x: 51.5, y: 56.2, z: 505.6 } }) },
+    ...[364, 1979, 1980, 1973].map((id) => ({ label: `#${id} he on top`, pair: () => { const g = blindPairs(id).heOnTop; return g ? { him: g.top, ply: g.floor } : null; } })),
+  ];
+  for (const sw of SWEEP)
+  it(`the sweep, ${sw.label}: he moves in 8 directions during the pressed vanish (walk, sprint) — never a hidden mark`, () => {
+    const pr = sw.pair();
+    expect(pr).not.toBeNull();
     let appears = 0, aborted = 0;
-    for (const pr of pairs)
+    {
       for (let k = 0; k < 8; k++)
         for (const sprint of [false, true]) {
-          const m = moveRun(pr.him, pr.ply, (k * Math.PI) / 4, { sprint });
+          const m = moveRun(pr!.him, pr!.ply, (k * Math.PI) / 4, { sprint });
           appears += m.appears; aborted += m.aborted;
-          if (m.hidden || m.earlyHits || m.maxGap > 6.0) console.log(`[deck] sweep FAIL ${pr.label} dir ${k * 45}° ${sprint ? 'sprint' : 'walk'}: ${mfmt(m)}`);
+          if (m.hidden || m.earlyHits || m.maxGap > 6.0) console.log(`[deck] sweep FAIL ${sw.label} dir ${k * 45}° ${sprint ? 'sprint' : 'walk'}: ${mfmt(m)}`);
           expect(m.hidden).toBe(0);
           expect(m.earlyHits).toBe(0);
           expect(m.maxGap).toBeLessThanOrEqual(6.0);
         }
-    console.log(`[deck] sweep: ${pairs.length} pairs × 8 directions × walk/sprint: pressed appears ${appears} (every one in view at its open tick), nothing opened ${aborted}`);
-  });
+    }
+    console.log(`[deck] sweep ${sw.label}: 8 directions × walk/sprint: pressed appears ${appears} (every one in view at its open tick), nothing opened ${aborted}`);
+  }, BACKSTOP);
   it('breaking line during EVERY pressed vanish cannot hold him off: a start within 6 s, always', () => {
     for (const [label, him, ply, dir] of [
       ['#1973, south', { x: 55.65, y: 53.603, z: 513.5 }, { x: 55.6, y: 52.003, z: 504.1 }, Math.PI],
@@ -283,25 +293,23 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
       expect(m.hidden).toBe(0);
       expect(m.maxGap).toBeLessThanOrEqual(6.0);
     }
-  });
-  it('breaking line during EVERY pressed vanish for TWO MINUTES, back to his blind spot between, throwing there: a start within 6 s, always; his landed throws pinned', () => {
-    // (the boss reviewer could not settle it; the Lead: not a blocker — on main the same player has him idle forever)
-    const routes = [
-      ['#1973, south', { x: 55.65, y: 53.603, z: 513.5 }, { x: 55.6, y: 52.003, z: 504.1 }, Math.PI],
-      ['seed 85, west', { x: 51.5, y: 56.2, z: 505.6 }, { x: 51.5, y: FLOOR, z: 498.4 }, -Math.PI / 2],
-    ] as const;
-    const landed: number[] = [];
-    for (const [label, him, ply, dir] of routes) {
+  }, BACKSTOP);
+  // (the boss reviewer could not settle it; the Lead: not a blocker — on main the same player has him idle forever)
+  for (const [ri, [label, him, ply, dir]] of ([
+    ['#1973, south', { x: 55.65, y: 53.603, z: 513.5 }, { x: 55.6, y: 52.003, z: 504.1 }, Math.PI],
+    ['seed 85, west', { x: 51.5, y: 56.2, z: 505.6 }, { x: 51.5, y: FLOOR, z: 498.4 }, -Math.PI / 2],
+  ] as const).entries())
+  it(`breaking line during EVERY pressed vanish for TWO MINUTES (${label}), back to his blind spot between, throwing there: a start within 6 s, always; his landed throws pinned`, () => {
+    {
       const m = moveRun(him, ply, dir, { every: true, seconds: 120, throws: true, rehide: true });
       const pg = [0, ...m.pressedStarts].reduce((g, t, i, a) => (i ? Math.max(g, t - a[i - 1]) : g), 0);
       console.log(`[deck] 2 min ${label}: ${mfmt(m)} · pressed starts ${m.pressedStarts.length} (longest gap to one ${pg.toFixed(2)} s) · his throws landed ${m.landed} (${(m.landed / 2).toFixed(1)} a minute)`);
       expect(m.hidden).toBe(0);
       expect(m.earlyHits).toBe(0);
       expect(m.maxGap).toBeLessThanOrEqual(6.0);
-      landed.push(m.landed);
+      expect(m.landed).toBe(PINNED_LANDED[ri]);
     }
-    expect(landed).toEqual(PINNED_LANDED);
-  });
+  }, BACKSTOP);
   it('a pressed FEINT downgraded at its open tick (a decoy out of his view): ONE mark, the full tell, exactly ONE cut, no numeral', () => {
     const lv = level();
     const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
@@ -348,5 +356,5 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     expect(Math.round(telegraph * 60)).toBe(36); // the feint's full tell
     expect(Math.round(marks[0].duration * 60)).toBe(36);
     expect(swipes).toBe(1);
-  });
+  }, BACKSTOP);
 });
