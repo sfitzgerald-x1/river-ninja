@@ -7,16 +7,18 @@
 // (3) A LOOKOUT's WATCH DWELL after two draws lost to sight is for a target it has LOST: one it sees again is drawn on.
 // (4) CORNERED beyond its jab: cornered.test.
 import { describe, expect, it } from 'vitest';
-import type { Level } from '../../core/contract';
+import type { EnemySpawn, Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { Sim } from '../../core/sim';
 import { GateController } from '../../core/gates';
 import { emptyInput, scriptedInput } from '../../core/input';
-import { yawOf } from '../../core/math';
+import { Rng, yawOf } from '../../core/math';
+import MAIN_FUZZ from './legalshot.fuzz.main.json';
 import { components } from '../../game/registry';
 import { ARCHER } from '../shared/tuning';
 import { ARCHER_AI } from './archer';
+import { PRESSURE, turnsInUse } from './pressure';
 import { box3 } from '../../core/math';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, solid } from './testkit';
 
@@ -216,5 +218,143 @@ describe('(5) a refused draw never freezes it (Sol on #467): it leaves its retre
     const r = m.result();
     console.log(`[legalshot] (5) blind down-cone: longest frozen ${r.worst.toFixed(2)} s, drew ${r.drew}, ended ${r.role} at (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)})`);
     expect(r.worst, 'never frozen more than ~2 s').toBeLessThanOrEqual(2.0);
+  });
+});
+
+describe("(5b) Sol's second freeze: the line-keeping search finds only a point beyond ±90° (reach 0) — main's retreat is saved and taken", () => {
+  const SOLIDS = () => [solid(box3(-0.3, 0, -1.2, 0.3, 3, -1.1)), solid(box3(0.65, 0, 1.0, 0.85, 3, 3.0)), solid(box3(-0.85, 0, 1.0, -0.65, 3, 3.0))];
+  const run = (zone: 'shrine' | 'ambush') => {
+    const L = flatLevel(SOLIDS());
+    if (zone === 'shrine') L.checkpoints = [{ id: 1, pos: { x: 0, y: 0, z: 3 }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
+    else L.spawns.enemies = [bladeSpawn(50, at(30, 0, 30), 0, { groupId: 7, ambush: { at: at(0, 0, 3), radius: 2 } })]; // another group's ambush ground (its trigger here; the blade far off, not in the fight)
+    const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(0, 0, 3), { level: L, player: 'stub' });
+    const a = w.archers[0] as unknown as A & { cooldown: number };
+    w.step();
+    w.alertAll();
+    let run = 0, worst = 0;
+    let last = { ...a.pos };
+    w.run(6, () => w.input(), () => {
+      holdAt(w, { x: 0, y: 0, z: 3 });
+      const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) * 60;
+      last = { ...a.pos };
+      // frozen = in retreat / cornered, still, no shot of its own, its cooldown done (out of retreat, holding at a target in a
+      // no-draw zone, it stands as main does)
+      if ((a.role === 'retreat' || a.role === 'cornered') && a.shot === 'none' && a.cooldown <= 0 && v < 0.1) run += 1 / 60;
+      else run = 0;
+      worst = Math.max(worst, run);
+    });
+    return { worst, z: a.pos.z, role: a.role };
+  };
+  for (const zone of ['shrine', 'ambush'] as const)
+    it(`he stands in a${zone === 'ambush' ? "nother group's ambush ground" : " shrine's disc"} 3 m in front of it, three thin solids about it: it never stands frozen over 2 s; it retreats as main does`, () => {
+      const r = run(zone);
+      console.log(`[legalshot] (5b) ${zone}: longest frozen ${r.worst.toFixed(2)} s; ended ${r.role} at z ${r.z.toFixed(2)} (main: retreats to z −10.93)`);
+      expect(r.worst, 'never frozen over 2 s').toBeLessThanOrEqual(2.0);
+      expect(r.z, 'it retreated').toBeLessThan(-5);
+    });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// (6) THE DIFFERENTIAL FUZZ AGAINST MAIN (the lead, after two freezes): NEVER IDLER THAN MAIN, AND NEVER IDLE WITH A LEGAL
+// SHOT. FUZZ_N seeded flat fixtures (default 400): one archer at the origin (a random facing); the stub player 3–25 m away
+// standing, walking past, or closing to 2 m; 0–2 no-draw discs about his path (a shrine's, another group's ambush ground);
+// 0–4 thin solids within 6 m of the archer; in a third of them a FULL BUDGET (two archers of other groups 18 m from him,
+// drawing by turns). 20 s each. Measured per fixture: IDLE = aware of him (alert), not moving (< 0.1 m/s), no shot of its
+// own under way (no draw, release or jab) and its own cooldown done — held only by a refused draw (between its own shots
+// it is cooling, not idle) — except HOLDING (not in retreat or cornered) at him inside a no-draw zone: no archer has a
+// legal shot there (main and branch both stand; their retreats differ in length, so the stands do by a fraction of a
+// second) — or while the budget is full (both turns at him held by other archers: the approved budget, not its refusal). A retreat or cornered archer standing still counts whatever the reason: that is the freeze. MAIN's numbers are a RECORDED TABLE (legalshot.fuzz.main.json: this same generator run on
+// main 02b1f6aa's archer, FUZZ_RECORD=1 prints it): per fixture the branch's longest idle stretch ≤ max(main's, 2 s) and
+// its total idle ≤ main's + 2 s. The worst fixture's seed is in the failure message.
+const FUZZ_ENV: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+type FuzzRow = { seed: number; longest: number; total: number };
+function fuzzFixture(seed: number): FuzzRow {
+  const r = new Rng(seed * 7919 + 17);
+  const solids: ReturnType<typeof solid>[] = [];
+  // (half the fixtures crowd the archer: thin walls 0.6–3.5 m from it, where they cut its retreats and its lines)
+  const crowd = r.next() < 0.5;
+  const nSolid = Math.floor(r.range(0, 5));
+  for (let i = 0; i < nSolid; i++) {
+    const sr = crowd ? r.range(0.6, 3.5) : r.range(1.2, 6), sb = r.range(-Math.PI, Math.PI);
+    const cx = Math.sin(sb) * sr, cz = Math.cos(sb) * sr, len = r.range(1, 4), along = r.next() < 0.5;
+    if (Math.hypot(cx, cz) < 1.2) continue; // (not through the archer)
+    solids.push(along ? solid(box3(cx - 0.1, 0, cz - len / 2, cx + 0.1, 3, cz + len / 2)) : solid(box3(cx - len / 2, 0, cz - 0.1, cx + len / 2, 3, cz + 0.1)));
+  }
+  const L = flatLevel(solids);
+  const yaw = r.range(-Math.PI, Math.PI);
+  const kind = ['stand', 'past', 'close'][Math.floor(r.range(0, 3))];
+  // (half the fixtures put him inside its retreat distance: 3–9 m)
+  const bearing = r.range(-Math.PI, Math.PI), dist = r.next() < 0.5 ? r.range(3, 9) : r.range(3, 25);
+  const start = { x: Math.sin(bearing) * dist, y: 0, z: Math.cos(bearing) * dist };
+  // walking past: along the tangent at 1.5 m/s; closing: toward the archer at 1.5 m/s to 2 m
+  const tang = { x: Math.cos(bearing), z: -Math.sin(bearing) };
+  const at_ = (t: number) => {
+    if (kind === 'stand') return { ...start };
+    if (kind === 'past') return { x: start.x + tang.x * 1.5 * (t - 10), y: 0, z: start.z + tang.z * 1.5 * (t - 10) };
+    const k = Math.max(2, dist - 1.5 * t) / dist;
+    return { x: start.x * k, y: 0, z: start.z * k };
+  };
+  const nZone = Math.floor(r.range(0, 3));
+  const enemiesInLevel: EnemySpawn[] = [];
+  for (let i = 0; i < nZone; i++) {
+    // (half the zones cover him where he ends up: a target the archer may not draw at, inside its retreat distance)
+    const p = r.next() < 0.5 ? at_(20) : at_(r.range(0, 20));
+    const c = { x: p.x + r.range(-2, 2), y: 0, z: p.z + r.range(-2, 2) };
+    if (r.next() < 0.5) (L.checkpoints = L.checkpoints ?? []).push({ id: 100 + i, pos: c, shrine: true, name: 'shrine' } as Level['checkpoints'][number]);
+    else enemiesInLevel.push(bladeSpawn(60 + i, at(70, 0, 70), 0, { groupId: 30 + i, ambush: { at: c, radius: r.range(2, 4) } }));
+  }
+  L.spawns.enemies = enemiesInLevel;
+  const budget = r.next() < 1 / 3;
+  const spawns: EnemySpawn[] = [archerSpawn(10, at(0, 0, 0), yaw)];
+  if (budget) {
+    const p0 = at_(0);
+    spawns.push(archerSpawn(20, at(p0.x + 18, 0, p0.z), -Math.PI / 2, { groupId: 7 }), archerSpawn(21, at(p0.x - 18, 0, p0.z), Math.PI / 2, { groupId: 8 }));
+  }
+  const w = arena(spawns, at_(0), { level: L, player: 'stub' });
+  const a = w.archers[0] as unknown as A & { cooldown: number; aware: string };
+  w.step();
+  w.alertAll();
+  let run = 0, longest = 0, total = 0;
+  let last = { ...a.pos };
+  w.run(20, () => w.input(), () => {
+    holdAt(w, at_(w.sim.time));
+    const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) * 60;
+    last = { ...a.pos };
+    // (holding — not in retreat or cornered — at a target inside a no-draw zone is no idle: there is no legal shot for any
+    // archer; a retreat or cornered archer standing still counts whatever the reason: that is the freeze)
+    const inZone = (a as unknown as { inNoDrawZone(c: unknown, p: unknown): boolean }).inNoDrawZone(w.ctx(), w.player.pos);
+    // (…and holding while the budget is full — both turns at him held by other archers: waiting for a turn is the approved
+    // budget, not a refused draw of its own)
+    const turns = turnsInUse(w.sim.physics, w.sim.actors, w.player.id);
+    const budgetFull = turns.length >= PRESSURE.k && !turns.includes(10);
+    const held = (inZone || budgetFull) && a.role !== 'retreat' && a.role !== 'cornered';
+    const idle = a.aware === 'alert' && v < 0.1 && a.shot === 'none' && a.cooldown <= 0 && !held;
+    if (idle) {
+      run += 1 / 60;
+      total += 1 / 60;
+    } else run = 0;
+    longest = Math.max(longest, run);
+  });
+  return { seed, longest: +longest.toFixed(3), total: +total.toFixed(3) };
+}
+describe('(6) the differential fuzz against main: never idler than main, never idle with a legal shot', () => {
+  it('FUZZ_N seeded flat fixtures (default 400), 20 s each, against the recorded table from main 02b1f6aa', { timeout: 1_800_000 }, () => {
+    const N = Number(FUZZ_ENV.FUZZ_N ?? 400);
+    const rows: FuzzRow[] = [];
+    for (let s = 1; s <= N; s++) rows.push(fuzzFixture(s));
+    if (FUZZ_ENV.FUZZ_RECORD) {
+      console.log(`FUZZTABLE ${JSON.stringify(rows)}`);
+      return;
+    }
+    const main = new Map((MAIN_FUZZ as FuzzRow[]).map((m) => [m.seed, m]));
+    let worst: { seed: number; over: number; row: FuzzRow; main: FuzzRow } | null = null;
+    for (const row of rows) {
+      const m = main.get(row.seed)!;
+      const over = Math.max(row.longest - Math.max(m.longest, 2), row.total - (m.total + 2));
+      if (!worst || over > worst.over) worst = { seed: row.seed, over, row, main: m };
+    }
+    const lMax = Math.max(...rows.map((x) => x.longest)), mMax = Math.max(...(MAIN_FUZZ as FuzzRow[]).slice(0, N).map((x) => x.longest));
+    console.log(`[legalshot] (6) fuzz ${N} fixtures: longest idle ${lMax.toFixed(2)} s (main ${mMax.toFixed(2)} s); worst margin ${worst!.over.toFixed(2)} s at seed ${worst!.seed} (branch ${JSON.stringify(worst!.row)} · main ${JSON.stringify(worst!.main)})`);
+    expect(worst!.over, `never idler than main: worst fixture seed ${worst!.seed} — branch ${JSON.stringify(worst!.row)}, main ${JSON.stringify(worst!.main)}`).toBeLessThanOrEqual(1e-9);
   });
 });

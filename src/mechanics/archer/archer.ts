@@ -1800,16 +1800,22 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         // retreats as before (it has no shot to keep)
         // (once a hold for its shot has been refused past ARCHER_AI.refusedHoldMax — a no-draw zone, the budget, its blind
         // cone — it retreats as on main until the threat ends: a refused draw never freezes it)
-        let plan = this.fleeRefused ? { to: null, reach: 0 } : this.planRetreat(ctx, P, true);
+        // A plan is USABLE only with a point AND reach ≥ cornerMin (main's own test): a point found only at a bearing
+        // beyond ±90° has reach 0 and is never taken (Sol on #467) — so main's route is saved, and taken, whenever the
+        // line-keeping search finds nothing usable.
+        const usable = (q: { to: Vec3 | null; reach: number }) => !!q.to && q.reach >= ARCHER_AI.cornerMin;
+        let plan: { to: Vec3 | null; reach: number } = this.fleeRefused ? { to: null, reach: 0 } : this.planRetreat(ctx, P, true);
         this.retreatFallback = null;
-        if (!plan.to) {
+        if (!usable(plan)) {
           const fb = this.planRetreat(ctx, P, false);
           if (this.fleeRefused || !this.hasLineOfFire(ctx, P)) plan = fb;
-          else if (fb.to && fb.reach >= ARCHER_AI.cornerMin) this.retreatFallback = fb.to;
+          else {
+            if (usable(fb)) this.retreatFallback = fb.to;
+            plan = { to: null, reach: 0 };
+          }
         }
-        this.retreatTo = plan.to;
+        this.retreatTo = usable(plan) ? plan.to : null;
         this.nextPlan = ARCHER_AI.replan;
-        if (!plan.to || plan.reach < ARCHER_AI.cornerMin) this.retreatTo = null;
       }
       this.fleeing = true;
       if (!this.retreatTo) {
