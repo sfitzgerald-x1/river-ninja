@@ -372,9 +372,10 @@ describe("the forest's ground (post-stretch)", () => {
 export function beyondBounds(level: Level): { west: string[]; east: string[]; ridge: string[]; bounds: { x: number; z: number }[] } {
   const hf = new Heightfield(level.terrain);
   const W = new PhysicsWorld(level);
-  const hunts = (level as Level & { hunts?: { bounds: { x: number; z: number }[] }[] }).hunts;
+  // (judged against the WALKER's floor — the hunt's own bounds now run 3 m into the rock on every closed edge, the lead's
+  // closed-edge ruling (the journey coder's 5f6f5b73): its old 2 m walker polygon is this outline, traced here)
   const floor = forestWalkerFloor(level);
-  const bounds = hunts?.[0]?.bounds?.length ? hunts[0].bounds : forestFloorOutline(level, floor).polygon;
+  const bounds = forestFloorOutline(level, floor).polygon;
   const inside = (x: number, z: number) => {
     let c = false;
     for (let i = 0, j = bounds.length - 1; i < bounds.length; j = i++) if (bounds[i].z > z !== bounds[j].z > z && x < ((bounds[j].x - bounds[i].x) * (z - bounds[i].z)) / (bounds[j].z - bounds[i].z) + bounds[i].x) c = !c;
