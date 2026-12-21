@@ -951,6 +951,7 @@ export class HollowRonin implements BossActor, WispHost {
     this.pressT = 0; // (deck stall, Sol #445) a retired Ronin keeps no pressed clock
     this.pressed = false;
     this.cancelMarks(ctx); // (announced marks) none outlives him
+    this.coven.settleTells(ctx); // (announced tells) his wisps' too — BEFORE bossDisengaged (the boss reviewer's read of 7a8f5e3e)
     if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
     if (this.alive()) {
       const wasEngaged = this.engaged;
