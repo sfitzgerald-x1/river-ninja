@@ -20,7 +20,7 @@ import { box3, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
-import { forestFloorOutline } from '../forestGround';
+import { FOREST_GROUND, FOREST_GROUND_OF, forestFloorOutline } from '../forestGround';
 import { dropWithin } from './forestLoop';
 import { FOREST_DESIGN } from './forestHunt.design';
 import type { LegStructures } from './types';
@@ -52,7 +52,10 @@ export const FOREST_HUNT_ON = { on: true };
 /** what the forest built and removed, per seed (for the statement and the tests) */
 export const FOREST_HUNT_OF = new WeakMap<Level, ForestHuntRecord>();
 export interface ForestHuntRecord {
+  /** the hunt's bounds (`Level.hunts[0].bounds`: past every standable / wadeable cell, ≥ 3 m into rock or deep water) */
   bounds: { x: number; z: number }[];
+  /** the walker's floor's outline (2 m): where the posts, trails, glade and hides stand and what the forest retires */
+  floor: { x: number; z: number }[];
   /** `buried`: bamboo OUTSIDE the bounds (within 45 m) whose base the post-stretch ground edit buried (the west foot's
    *  face, the ridge): counted in `decor` / `bamboo` too */
   removed: { enemies: number[]; solids: number[]; decor: number; bamboo: number; buried: number; zones: number[]; paths: string[] };
@@ -81,13 +84,17 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const water0 = new PhysicsWorld({ terrain: level.terrain, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
   // (the bounds: a walker's floor, the shallow water he wades counted in — the tarn, the brook: the movement coder's rows)
   const reached = floodFrom(hf, water0, S0.x, S0.z, { wade: 0.8 });
+  // (`bounds` here is the walker's FLOOR — the posts, the trails, the glade, the hides and what is retired are placed on it;
+  // the HUNT's bounds (`Level.hunts[0].bounds`) run past every place a body can stand or wade between the open north and
+  // south edges, ≥ 3 m into the rock or the deep water: `huntBoundsOf` — the lead's ruling)
   const bounds = forestFloorOutline(level, reached).polygon.map((p) => ({ x: p.x, z: p.z }));
   const inside = (x: number, z: number) => inPolygon(bounds, x, z);
+  const huntBounds = huntBoundsOf(huntReach(level));
   const cx = (b: { min: { x: number }; max: { x: number } }) => (b.min.x + b.max.x) / 2;
   const cz = (b: { min: { z: number }; max: { z: number } }) => (b.min.z + b.max.z) / 2;
 
   // (2) RETIRE what the old loop built on the floor
-  const rec: ForestHuntRecord = { bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, buried: 0, zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
+  const rec: ForestHuntRecord = { bounds: huntBounds, floor: bounds, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, buried: 0, zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
   const oldIds = new Set<number>(F.oldIds);
   const old = level.spawns.enemies.filter((e) => oldIds.has(e.id));
   // (the hunters take the forest phantoms' place in the enemy list: every other enemy keeps its index)
@@ -152,8 +159,13 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     return d <= 45;
   };
   const buried = (d: Decor) => d.kind === 'bamboo' && !inside(d.pos.x, d.pos.z) && d.pos.y < th(d.pos.x, d.pos.z) - 0.02 && nearBounds(d.pos.x, d.pos.z);
+  // (bamboo decor inside the HUNT's bounds goes — World Art's canes scatter there (the lead's canes ruling); the torii and the
+  // road's lanterns by the walker's floor, as before)
+  const inHunt = (x: number, z: number) => inPolygon(huntBounds, x, z);
   const retireDecor = (d: Decor) =>
-    (inside(d.pos.x, d.pos.z) && (d.kind === 'bamboo' || d.kind === 'torii' || (d.kind === 'stoneLantern' && d.tag === 'snow-road'))) || buried(d);
+    (d.kind === 'bamboo' && inHunt(d.pos.x, d.pos.z)) ||
+    (inside(d.pos.x, d.pos.z) && (d.kind === 'torii' || (d.kind === 'stoneLantern' && d.tag === 'snow-road'))) ||
+    buried(d);
   for (const d of level.decor.filter(retireDecor)) {
     rec.removed.decor++;
     if (d.kind === 'bamboo') rec.removed.bamboo++;
@@ -470,7 +482,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     ...(level.hunts ?? []).filter((h) => h.id !== F.id),
     {
       id: F.id,
-      bounds,
+      bounds: huntBounds,
       trails: rec.trails,
       trailHalf: F.trailHalf,
       clearings: FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade').map((n) => ({ pos: { x: n.x, y: feetY(n.x, n.z), z: n.z }, radius: n.r, ...('island' in n && n.island ? { island: n.island } : {}) })),
@@ -480,6 +492,103 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   (leg4.checks as LegStructures['checks'] & { huntOmitted?: { x: number; z: number; why: string }[] }).huntOmitted = rec.omitted;
   FOREST_HUNT_OF.set(level, rec);
 };
+
+/** THE HUNT's REACH (the lead's ruling on the closed edges): every 0.5 m cell a body can stand on (terrain within the walk
+ *  slope + 1°, the motor's hysteresis and lip margin) or wade (water ≤ 0.8 m), connected to the stair top's S0 without
+ *  crossing the open edges (z 562 … 684, and the step round the spur's tip: `huntStep`), steps ≤ 1.4 m. The hunt's measures run on it (the walker's floor, the strip
+ *  along the walls' feet counted) */
+export const HUNT_REACH = { cell: 0.5, z0: 562, z1: 684, slope: MAX_WALK_SLOPE_DEG + 1, step: 1.4, wade: 0.8, x0: -130, x1: 130, margin: 4.5 };
+/** THE OPEN NORTH EDGE's STEP ROUND THE SPUR's TIP (the lead's ruling (a)): north of the tip (z > `z`) and east of the spur's
+ *  crest there (x > `x`) the ground opens straight onto the village bank — a player there has left the forest, as anywhere
+ *  on the north edge. Null without the forest's ground (no spur record) */
+export function huntStep(level: Level): { x: number; z: number } | null {
+  const crest = FOREST_GROUND_OF.get(level)?.crest;
+  if (!crest?.length) return null;
+  const z = FOREST_GROUND.spur.z1;
+  const at = crest.reduce((b, c) => (Math.abs(c.z - z) < Math.abs(b.z - z) ? c : b), crest[0]);
+  return { x: at.x, z };
+}
+export function huntReach(level: Level): { has: (x: number, z: number) => boolean; cells: { x: number; z: number }[]; step: { x: number; z: number } | null } {
+  const H = HUNT_REACH;
+  const step = huntStep(level);
+  const beyondStep = (x: number, z: number) => !!step && z > step.z && x > step.x;
+  const hf = new Heightfield(level.terrain);
+  const water = new PhysicsWorld({ terrain: level.terrain, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
+  const C = Math.round((H.x1 - H.x0) / H.cell) + 1;
+  const R = Math.round((H.z1 - H.z0) / H.cell) + 1;
+  const X = (c: number) => H.x0 + c * H.cell;
+  const Z = (r: number) => H.z0 + r * H.cell;
+  const ok = new Int8Array(C * R).fill(-1);
+  const okAt = (c: number, r: number) => {
+    const k = r * C + c;
+    if (ok[k] < 0) {
+      const x = X(c);
+      const z = Z(r);
+      const w = water.waterAt(x, z);
+      ok[k] = !beyondStep(x, z) && hf.slopeDeg(x, z) <= H.slope && (!w || w.depth <= H.wade) ? 1 : 0;
+    }
+    return ok[k] === 1;
+  };
+  const seen = new Uint8Array(C * R);
+  const sc = Math.round((S0.x - H.x0) / H.cell);
+  const sr = Math.round((Math.max(S0.z, H.z0) - H.z0) / H.cell);
+  const q: number[] = [sr * C + sc];
+  seen[sr * C + sc] = 1;
+  while (q.length) {
+    const k = q.pop()!;
+    const c = k % C;
+    const r = (k - c) / C;
+    const h = hf.height(X(c), Z(r));
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nc = c + dc;
+      const nr = r + dr;
+      if (nc < 0 || nr < 0 || nc >= C || nr >= R) continue;
+      const nk = nr * C + nc;
+      if (seen[nk] || !okAt(nc, nr) || Math.abs(hf.height(X(nc), Z(nr)) - h) > H.step) continue;
+      seen[nk] = 1;
+      q.push(nk);
+    }
+  }
+  const cells: { x: number; z: number }[] = [];
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) if (seen[r * C + c]) cells.push({ x: X(c), z: Z(r) });
+  return {
+    cells,
+    step,
+    has: (x, z) => {
+      const c = Math.round((x - H.x0) / H.cell);
+      const r = Math.round((z - H.z0) / H.cell);
+      return c >= 0 && r >= 0 && c < C && r < R && !!seen[r * C + c];
+    },
+  };
+}
+/** THE HUNT's BOUNDS from its reach: row by row (2 m) from the open south edge (z 562) to the open north edge (684), each
+ *  row's span the reach's widened by `margin` (a disc round every reached cell) — so on every closed edge the polygon runs
+ *  ≥ 3 m into the rock or the deep water; the open edges stay on their lines */
+export function huntBoundsOf(reach: { cells: { x: number; z: number }[]; step?: { x: number; z: number } | null }): { x: number; z: number }[] {
+  const H = HUNT_REACH;
+  const rows = Math.round((H.z1 - H.z0) / 2) + 1;
+  const lo = new Array<number>(rows).fill(Infinity);
+  const hi = new Array<number>(rows).fill(-Infinity);
+  for (const p of reach.cells)
+    for (let i = Math.max(0, Math.ceil((p.z - H.margin - H.z0) / 2)); i < rows && H.z0 + i * 2 <= p.z + H.margin; i++) {
+      const dz = H.z0 + i * 2 - p.z;
+      const half = Math.sqrt(Math.max(0, H.margin * H.margin - dz * dz));
+      lo[i] = Math.min(lo[i], p.x - half);
+      hi[i] = Math.max(hi[i], p.x + half);
+    }
+  const W: { x: number; z: number }[] = [];
+  const E: { x: number; z: number }[] = [];
+  for (let i = 0; i < rows; i++) {
+    if (lo[i] === Infinity) continue;
+    const z = H.z0 + i * 2;
+    // (north of the spur's tip the east side is the open edge's step, on the crest's x)
+    const east = reach.step && z > reach.step.z ? Math.min(Math.ceil(hi[i] * 2) / 2, reach.step.x) : Math.ceil(hi[i] * 2) / 2;
+    W.push({ x: Math.floor(lo[i] * 2) / 2, z });
+    E.push({ x: east, z });
+  }
+  const thin = (pts: { x: number; z: number }[]) => pts.filter((p, i) => i === 0 || i === pts.length - 1 || !(pts[i - 1].x === p.x && pts[i + 1].x === p.x));
+  return [...thin(W), ...thin(E).reverse()];
+}
 
 /** a flood of walkable, dry 2 m cells from (x, z): a step to a neighbour within the walk slope and ≤ 1.2 m of rise */
 /** `o`: the flood's reach — `slope` (deg) a cell may stand at, `step` (m) of rise between cells, `wade` (m) of water a cell may

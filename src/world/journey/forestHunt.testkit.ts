@@ -4,7 +4,7 @@
 import { expect } from 'vitest';
 import type { Level } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
-import { FOREST_HUNT, inPolygon } from './forestHunt';
+import { FOREST_HUNT, huntReach } from './forestHunt';
 
 export const RAD = { walk: [9, 12], sprint: [14, 16], sneak: [3, 3] } as const;
 
@@ -31,6 +31,9 @@ export function grid(L: Level): Grid {
   const h = new Float64Array(C * R);
   const onTrail = new Uint8Array(C * R);
   const glade = new Uint8Array(C * R);
+  // (the floor: the walker's — every cell a body stands on or wades between the open edges, the strip along the walls' feet
+  // counted (the lead's ruling); the hunt's bounds run past it into rock and deep water, which no measure counts)
+  const reach = huntReach(L);
   const trails = (L.paths ?? []).filter((p) => hunt.trails.includes(p.id));
   const half = hunt.trailHalf ?? 2.5;
   for (let r = 0; r < R; r++)
@@ -39,7 +42,7 @@ export function grid(L: Level): Grid {
       const z = z0 + r + 0.5;
       const k = r * C + c;
       h[k] = hf.height(x, z);
-      floor[k] = inPolygon(hunt.bounds, x, z) && hf.slopeDeg(x, z) <= 45 ? 1 : 0;
+      floor[k] = reach.has(x, z) ? 1 : 0;
       if (!floor[k]) continue;
       if ((hunt.glades ?? []).some((g) => Math.hypot(g.pos.x - x, g.pos.z - z) <= g.radius)) glade[k] = 1;
       let on = (hunt.clearings ?? []).some((q) => Math.hypot(q.pos.x - x, q.pos.z - z) <= q.radius) || !!glade[k];
