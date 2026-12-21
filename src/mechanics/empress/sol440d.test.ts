@@ -13,7 +13,8 @@ import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { fireField, isLit } from '../shared/fire';
 import { EMPRESS } from '../shared/tuning';
-import type { Pattern } from './empress';
+const METEOR_BURN = METEOR.burn;
+import { METEOR, type Pattern } from './empress';
 import { court } from './testkit';
 
 let base: Level;
@@ -135,3 +136,105 @@ describe("(3) the fan's target marker: her view publishes the cast fields throug
 });
 export type { Actor };
 void FIXED_DT;
+
+describe('(4) groundTellEnd: exactly one per LIT announced tell, on the step of its last possible damage; none for a cancelled one; none before its lit', () => {
+  type Rec = { lit: Map<number, number>; cancelled: Set<number>; ends: { id: number; t: number; seq: number }[]; kinds: Map<number, string>; early: number; hits: { t: number; seq: number }[] };
+  const watch = (w: ReturnType<typeof rig>['w']): Rec => {
+    const her = w.empress.id;
+    const r: Rec = { lit: new Map(), cancelled: new Set(), ends: [], kinds: new Map(), early: 0, hits: [] };
+    let seq = 0;
+    w.sim.events.on('hit', (e) => {
+      const x = e as { attackerId?: number; kind: string };
+      if (x.attackerId === her && x.kind === 'enemyFire') r.hits.push({ t: w.sim.time, seq: ++seq });
+    });
+    w.sim.events.on('groundTell', (e) => void (e.ownerId === her && e.tellId !== undefined && r.kinds.set(e.tellId, e.kind)));
+    w.sim.events.on('groundTellLit', (e) => void (e.ownerId === her && r.lit.set(e.tellId, w.sim.time)));
+    w.sim.events.on('groundTellCancel', (e) => void (e.ownerId === her && r.cancelled.add(e.tellId)));
+    w.sim.events.on('groundTellEnd', (e) => {
+      if (e.ownerId !== her) return;
+      if (!r.lit.has(e.tellId)) r.early++;
+      r.ends.push({ id: e.tellId, t: w.sim.time, seq: ++seq });
+    });
+    return r;
+  };
+  const check = (r: Rec, now: number, last: (kind: string, litT: number) => number | null) => {
+    let ok = 0;
+    for (const [id, t0] of r.lit) {
+      const kind = r.kinds.get(id)!;
+      const want = last(kind, t0);
+      const mine = r.ends.filter((e) => e.id === id);
+      if (want === null || now < want + 0.1) continue; // (still live at the run's end)
+      expect(mine.length, `${kind} ${id}: one end`).toBe(1);
+      expect(Math.abs(mine[0].t - want), `${kind} ${id}: its end on the step of its last possible damage (${want.toFixed(3)} s)`).toBeLessThanOrEqual(1e-6);
+      ok++;
+    }
+    // the ORDER on the retiring step (contract): the end after every damage check and application of hers on that step
+    for (const e of r.ends) expect(r.hits.some((h) => Math.abs(h.t - e.t) < 1e-9 && h.seq > e.seq), `end of ${e.id}: no fire hit of hers after it on its step`).toBe(false);
+    for (const id of r.cancelled) expect(r.ends.some((e) => e.id === id), `cancelled ${id}: no end`).toBe(false);
+    expect(r.early, 'no end before its lit').toBe(0);
+    return ok;
+  };
+  // the step grid: the first step START at or after `t` (steps start at multiples of FIXED_DT here)
+  const stepAtOrAfter = (t: number) => Math.ceil((t - 1e-9) / FIXED_DT) * FIXED_DT;
+  for (const pat of ['ring', 'line'] as Pattern[])
+    it(`her ${pat}s forced 25 s: each lit one ends once, on the step of its last possible damage`, { timeout: 300_000 }, () => {
+      const { w, E, step } = rig();
+      E.force = pat;
+      const r = watch(w);
+      while (w.sim.time < 25) step();
+      const ok = check(r, w.sim.time, (kind, t0) => (kind === 'fireRing' ? stepAtOrAfter(t0 + EMPRESS.ring.closeTime) : kind === 'fireLine' ? t0 : null));
+      console.log(`[sol440d] ${pat}: ${ok} lit, each ended once on time; ${r.cancelled.size} cancelled, none ended`);
+      expect(ok).toBeGreaterThan(1);
+    });
+  it("the meteor: its end on the step of its burn's last possible tick (the next step would expire it)", { timeout: 300_000 }, () => {
+    const L0 = level();
+    void L0;
+    const { w, step, place } = rig();
+    // up onto the second plinth's deck: she marks it
+    const PL = { x: -28.75, z: 225.75 };
+    let top = 0;
+    for (const s0 of w.sim.level.solids as { box: { min: Vec3; max: Vec3 } }[]) if (PL.x >= s0.box.min.x && PL.x <= s0.box.max.x && PL.z >= s0.box.min.z && PL.z <= s0.box.max.z) top = Math.max(top, s0.box.max.y);
+    const r = watch(w);
+    const stay = () => {
+      Object.assign(w.player.pos, { x: PL.x, y: top, z: PL.z });
+      w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
+    };
+    void place;
+    while (w.sim.time < 30 && ![...r.kinds.values()].includes('meteor')) {
+      stay();
+      step();
+    }
+    while (w.sim.time < 40) step();
+    const ok = check(r, w.sim.time, (kind, t0) => (kind === 'meteor' ? stepAtOrAfter(t0 + METEOR_BURN) - FIXED_DT : null));
+    console.log(`[sol440d] meteor: ${ok} lit, each ended once on its burn's last possible step`);
+    expect(ok).toBeGreaterThan(0);
+  });
+  it("hit-stop (Sol: the ring's last damaging step at 5.640 s against its nominal 5.633 s): the end comes on the step it is dropped, off the 1/60 grid", { timeout: 300_000 }, () => {
+    const { w, E, step } = rig();
+    E.force = 'ring';
+    const r = watch(w);
+    let shifted = false;
+    let dropT = -1;
+    const her = w.empress as unknown as { effects: { kind: string }[] };
+    while (w.sim.time < 12 && dropT < 0) {
+      const lit = [...r.lit.entries()].find(([id]) => r.kinds.get(id) === 'fireRing');
+      // a hit-stop-length step in the ring's closing: the step grid moves off 1/60 (as Sol's 5.640 against 5.633)
+      if (lit && !shifted && w.sim.time > lit[1] + 0.5) {
+        w.sim.step(scriptedInput([], [], [], 0), 0.007);
+        shifted = true;
+        continue;
+      }
+      const had = her.effects.some((e) => e.kind === 'ring');
+      const t = w.sim.time;
+      step();
+      if (lit && shifted && had && !her.effects.some((e) => e.kind === 'ring')) dropT = t;
+    }
+    const lit = [...r.lit.entries()].find(([id]) => r.kinds.get(id) === 'fireRing')!;
+    const end = r.ends.find((e) => e.id === lit[0]);
+    console.log(`[sol440d] hit-stop: ring lit ${lit[1].toFixed(4)}, nominal close ${(lit[1] + EMPRESS.ring.closeTime).toFixed(4)}, dropped on the step at ${dropT.toFixed(4)}, end at ${end?.t.toFixed(4)}`);
+    expect(shifted).toBe(true);
+    expect(end, 'its end').toBeTruthy();
+    expect(Math.abs(end!.t - dropT), 'the end on the step it is dropped (its last damage check)').toBeLessThanOrEqual(1e-9);
+    expect(dropT, 'that step starts at or after the nominal close').toBeGreaterThanOrEqual(lit[1] + EMPRESS.ring.closeTime - 1e-9);
+  });
+});
