@@ -8,6 +8,9 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { ARCHER } from '../shared/tuning';
+import { ARCHER_AI } from './archer';
+/** its jab's start reach (main's test: jabRange + jabStartSlack): the rows sit 0.1 m inside and outside it */
+const JAB = ARCHER.jabRange + ARCHER_AI.jabStartSlack;
 import { arena, archerSpawn, at, flatLevel, solid } from './testkit';
 
 const H = 3; // the tower's and the platform's top
@@ -42,8 +45,8 @@ function watch(f: ReturnType<typeof fixture>, secs: number) {
 }
 
 describe('a cornered archer: jab inside its reach, a full tell then a shot beyond it', () => {
-  it('target 1.5 m away (inside jab reach): it jabs, as today — no draw while he is inside its reach', () => {
-    const f = fixture(1.5);
+  it(`target ${(JAB - 0.1).toFixed(1)} m away (0.1 m inside its jab's start reach): it jabs, as on main — no draw while he is inside its reach`, () => {
+    const f = fixture(JAB - 0.1);
     const { w } = f;
     let drawsInside = 0;
     let wasDrawing = false;
@@ -51,17 +54,17 @@ describe('a cornered archer: jab inside its reach, a full tell then a shot beyon
     w.run(4, w.input(), () => {
       if (r.cornered < 0 && f.a.role === 'cornered') r.cornered = w.sim.time;
       const drawing = f.a.shot === 'draw';
-      const inside = Math.hypot(w.player.pos.x, w.player.pos.z) <= ARCHER.jabRange && Math.abs(w.player.pos.y - H) < 1.2;
+      const inside = Math.hypot(w.player.pos.x, w.player.pos.z) <= JAB && Math.abs(w.player.pos.y - H) < ARCHER_AI.jabStartDy;
       if (drawing && !wasDrawing && inside) drawsInside++;
       wasDrawing = drawing;
     });
     const tells = w.events('enemyTelegraph', (p) => p.enemyId === 10).map((e) => String(e.p.kind));
-    console.log(`[cornered] 1.5 m: cornered at ${r.cornered.toFixed(2)} s, tells ${tells.join(', ')} (a draw only after the jab knocked him out of its reach), draws begun with him inside its reach ${drawsInside}`);
+    console.log(`[cornered] ${(JAB - 0.1).toFixed(1)} m: cornered at ${r.cornered.toFixed(2)} s, tells ${tells.join(', ')} (a draw only after the jab knocked him out of its reach), draws begun with him inside its reach ${drawsInside}`);
     expect(r.cornered, 'cornered').toBeGreaterThanOrEqual(0);
     expect(tells[0], 'its first move: the jab').toBe('slash');
     expect(drawsInside, 'no draw at a target inside its jab').toBe(0);
   });
-  for (const D of [1.7, 3, 6])
+  for (const D of [+(JAB + 0.1).toFixed(2), 3, 6])
     it(`target ${D} m away, a clear line: a full ${ARCHER.drawTelegraph} s tell, then the shot, within 1.5 s of becoming cornered`, () => {
       const f = fixture(D);
       const r = watch(f, 4);

@@ -268,6 +268,8 @@ export const ARCHER_AI = {
   retreatDrawAfter: 1.5, // s: a retreat that has neither arrived nor drawn by then takes a legal shot (the lead's legal-shot rule)
   surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
   // --- the cornered jab ---
+  jabStartSlack: 0.2, // m beyond ARCHER.jabRange a cornered archer still starts its jab (main's start test: jabRange + 0.2)
+  jabStartDy: 1.2, // m: …and within this height of its feet
   jabRadius: 1.9,
   jabArcDeg: 70,
   jabHalfHeight: 1.0,
@@ -1783,11 +1785,13 @@ export class ArcherActor implements EnemyActor {
       if (!this.retreatTo) {
         this.role = 'cornered';
         this.wantYaw = yawToward(this.pos, P);
-        // a target inside its jab's reach (ARCHER.jabRange, its vertical window) is jabbed — never drawn on
-        if (d <= ARCHER.jabRange && Math.abs(dy) < 1.2) {
+        // a target inside its jab's reach (its own jab-start test, as on main) is jabbed — never drawn on
+        if (this.inJabStart(d, dy)) {
           if (this.seen) this.tryJab(ctx);
           return;
         }
+        // (A body hanging directly under an archer shows only its head: no line of fire by design; nothing in this file
+        // reaches it.)
         // CORNERED, THE TARGET BEYOND ITS JAB (the lead's ruling): an archer that cannot retreat and has a legal shot DRAWS
         // — every draw rule unchanged (sight and the down-cone, line of fire, squad-mates in the lane, the fort's hold, the
         // zones, the squad's books, the budget): the same path an archer that is not cornered takes. No shot: it stands.
@@ -1800,7 +1804,7 @@ export class ArcherActor implements EnemyActor {
       this.retreatT += dt;
       // (never at a target inside its jab's reach: that one is jabbed once it is cornered, never drawn on). It stops and
       // turns to him to take the shot (a retreating archer faces its way, not him: it sees him again once it turns).
-      if (this.retreatT >= ARCHER_AI.retreatDrawAfter - 1e-9 && !(d <= ARCHER.jabRange && Math.abs(dy) < 1.2) && this.hasLineOfFire(ctx, P)) {
+      if (this.retreatT >= ARCHER_AI.retreatDrawAfter - 1e-9 && !this.inJabStart(d, dy) && this.hasLineOfFire(ctx, P)) {
         if (this.tryShoot(ctx, P)) {
           this.retreatT = 0;
           return;
@@ -1890,6 +1894,12 @@ export class ArcherActor implements EnemyActor {
     }
     // it keeps its face (and its eyes) on the player while it repositions: back-pedal / sidestep
     this.wantYaw = yawToward(this.pos, P);
+  }
+
+  /** ITS JAB's START TEST (main's, unchanged): a target within ARCHER.jabRange + ARCHER_AI.jabStartSlack (horizontal) and
+   *  ARCHER_AI.jabStartDy (vertical) of it is jabbed when it is cornered; beyond that, a cornered archer draws. */
+  private inJabStart(d: number, dy: number): boolean {
+    return d <= ARCHER.jabRange + ARCHER_AI.jabStartSlack && Math.abs(dy) < ARCHER_AI.jabStartDy;
   }
 
   /** A line of fire at P (where it perceives him) from where it stands now: the ray from its bow to his chest is clear. */
