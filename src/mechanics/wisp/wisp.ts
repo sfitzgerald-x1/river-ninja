@@ -33,6 +33,7 @@ import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, t
 import { isUnstandableTop } from '../shared/kinematics';
 import { stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
+import { emitGroundTellEnd, LIT_FLARE } from '../boss/groundTells';
 
 const TICK = FIXED_DT;
 
@@ -572,10 +573,13 @@ export class WispActor implements Actor {
       radius: WISP.charge.radius,
       halfAngleDeg: WISP.charge.halfAngleDeg,
       yaw,
-      duration: dangerStart + TICK,
+      // ANNOUNCED (as his marks): harmless until `groundTellLit` on its contact tick (before the cut's damage), drawn lit
+      // for LIT_FLARE inside `duration`, ended by `groundTellEnd` after that tick; called off before → `groundTellCancel`
+      duration: dangerStart + LIT_FLARE,
       startTime: ctx.time,
       tellId: this.tellId,
       dangerStart,
+      litEvent: true,
     });
     this.mark(ctx, this.tellId, ctx.time + dangerStart);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.b }, kind: 'rush', duration: dangerStart });
@@ -709,7 +713,9 @@ export class WispActor implements Actor {
     if (!this.struck && ctx.time >= this.contactAt - 1e-9) {
       this.struck = true;
       this.resolveMark(this.tellId);
+      ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: this.tellId }); // (before its damage)
       this.contact(ctx);
+      emitGroundTellEnd(ctx, this.id, this.tellId); // (its one live tick is over)
       this.coven.releaseCharge(this);
     }
     const cutEnd = this.contactAt + (WISP.charge.cutTicks - WISP.charge.plantTicks) * TICK;
