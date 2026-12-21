@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../core/contract';
 import { PhysicsWorld } from '../core/physics';
 import type { Vec3 } from '../core/math';
+import { box3 } from '../core/math';
+import { terrainFromFn } from '../core/terrain';
 import { makeTestLevel } from '../core/testLevel';
 import { buildAscent, buildJourney, buildRiverValley } from '../world';
 
@@ -205,4 +207,66 @@ describe.runIf(RUN)('lineOfSight cell walk ≡ raycast === null', () => {
     console.log(`[los] ${name}: ${level.solids.length} solids (${cyl} cylinders), ${lines} lines (${blocked} blocked) incl. ${r2.tally.lines} with dynamic solids; kinds ${JSON.stringify(r1.tally.byKind)}; mismatches ${r1.bad.length + r2.bad.length}`);
     expect([...r1.bad, ...r2.bad]).toEqual([]);
   }, 600_000);
+});
+
+/** Flat terrain at y = 0 with the given solids (the numerical-edge cases need nothing else). */
+function flatWith(solids: Solid[]): Level {
+  return { ...makeTestLevel(), terrain: terrainFromFn(-60, -60, 4, 31, 31, () => 0), solids, zones: [], rivers: [] };
+}
+
+// Always on (cheap): rounding in the cylinder side test can report a hit while the line passes just OUTSIDE the
+// cylinder, by up to ~6e-8 × the distance from the start to the axis. The cell walk must still visit that cylinder.
+describe('lineOfSight ≡ raycast === null: numerical edges', () => {
+  it("#443 review repro: a 0.2 mm cylinder grazed by a 136 km line (raycast hits at x ≈ −0.0015)", () => {
+    const cyl: Solid = { id: 1, material: 'wood', shape: 'cylinder', box: box3(0, 0.5, 1.9999, 0.0002, 1.5, 2.0001) };
+    const ph = new PhysicsWorld(flatWith([cyl]));
+    const a = { x: -0.01, y: 1, z: -89215 };
+    const b = { x: 0.003, y: 1, z: 47134 };
+    const hit = ph.raycast(a, b);
+    expect(hit?.solid).toBe(cyl);
+    expect(ph.lineOfSight(a, b)).toBe(false);
+  });
+
+  // a long miss marches every 4 m terrain crossing (≈ 25k per 100 km), so the always-on set stays small; RN_LOS_EQUIV=1
+  // runs the large one
+  const WORLDS = RUN ? 8 : 6;
+  const LINES = RUN ? 25 : 50;
+  const MAX_LOG = RUN ? 5.5 : 4; // lines up to 10^MAX_LOG m
+  it(`tiny cylinders and boxes grazed by long lines, inside and beyond the cell walk range (${WORLDS * LINES} lines up to ${Math.round(10 ** MAX_LOG / 1000)} km)`, () => {
+    const r = rng(4430);
+    let lines = 0;
+    let blocked = 0;
+    const bad: string[] = [];
+    for (let w = 0; w < WORLDS; w++) {
+      // a few tiny solids (0.05–5 mm) near the origin, cylinders and boxes, on and off the 4 m grid lines
+      const solids: Solid[] = [];
+      for (let k = 0; k < 6; k++) {
+        const size = 5e-5 + r() * 5e-3;
+        const x = (r() < 0.3 ? 0 : (r() - 0.5) * 16) + (r() - 0.5) * 1e-3;
+        const z = (r() < 0.3 ? 4 * Math.round((r() - 0.5) * 4) : (r() - 0.5) * 16) + (r() - 0.5) * 1e-3;
+        solids.push({ id: k + 1, material: 'wood', shape: r() < 0.7 ? 'cylinder' : undefined, box: box3(x, 0.5, z, x + size, 1.5, z + size) } as Solid);
+      }
+      const ph = new PhysicsWorld(flatWith(solids));
+      for (let i = 0; i < LINES; i++) {
+        const s = solids[Math.floor(r() * solids.length)].box;
+        const cx = (s.min.x + s.max.x) / 2;
+        const cz = (s.min.z + s.max.z) / 2;
+        // a line through (or just beside) the solid, from far away: lengths 10 m … 300 km
+        const L = Math.pow(10, 1 + r() * (MAX_LOG - 1));
+        const ang = r() * Math.PI * 2;
+        const off = (r() - 0.5) * 1e-2;
+        const u = 0.05 + r() * 0.9; // where along the line the solid sits
+        const px = cx + Math.cos(ang) * off;
+        const pz = cz - Math.sin(ang) * off;
+        const a = { x: px - Math.sin(ang) * L * u, y: 1, z: pz - Math.cos(ang) * L * u };
+        const b = { x: px + Math.sin(ang) * L * (1 - u), y: 1 + (r() - 0.5) * 1e-3, z: pz + Math.cos(ang) * L * (1 - u) };
+        const want = ph.raycast(a, b) === null;
+        lines++;
+        if (!want) blocked++;
+        if (ph.lineOfSight(a, b) !== want && bad.length < 5) bad.push(`(${a.x}, ${a.y}, ${a.z}) → (${b.x}, ${b.y}, ${b.z}) L ${L.toFixed(0)}: lineOfSight ${!want}, raycast ${want ? 'miss' : 'hit'}`);
+      }
+    }
+    console.log(`[los] numerical edges: ${lines} lines (${blocked} blocked), mismatches ${bad.length}`);
+    expect(bad).toEqual([]);
+  }, 1_800_000);
 });

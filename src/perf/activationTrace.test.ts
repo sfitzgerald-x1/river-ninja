@@ -34,7 +34,7 @@ function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: EnemyFa
 }
 
 /** The game's wiring (src/game/main.ts + registry.ts), headless: level → Sim → debug start → gates → player → enemies → nav. */
-function world(activation: boolean, at: string | null) {
+function world(activation: boolean, at: string | null, defeat = false) {
   const level: Level = buildJourney(1);
   const sim = new Sim(level, { activation });
   if (at) {
@@ -47,6 +47,11 @@ function world(activation: boolean, at: string | null) {
   const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat, autoRespawn: false, maxHp: PLAYER.hearts.start });
   sim.add(player);
   (player as { bindEvents?: (e: Sim['events']) => void }).bindEvents?.(sim.events);
+  if (defeat) {
+    // the defeat run: the player cannot die, and every boss starts at 40 HP (the game's ?bosshp test option)
+    player.receiveHit = () => ({ applied: false, damage: 0, killed: false });
+    for (const sp of level.spawns.enemies) if (sp.kind === 'shogun') sp.debugHp = 40;
+  }
   const ninja = rejectWispSpawns(byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit }));
   const shogun = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
   spawnEnemies(level, { ninja, shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
@@ -84,16 +89,23 @@ interface Trace {
   fight: string[];
   /** per step: every other actor within ACTIVATION.full of the player (views) */
   near: Map<number, string>[];
+  /** per step: gate and seal events */
+  gates: string[];
   /** per step: every other event */
   other: string[];
 }
 
-function fight(activation: boolean, arena: string): { trace: Trace; bossName: string; bossId: number; playerHp: number; bossHp: number } {
-  const { sim, gates, player } = world(activation, arena);
+/** The animation clocks of a view: the only fields activation may change for an actor (a thinned actor's idle loop runs
+ *  on the time it was updated; it is not gameplay state). */
+const CLOCKS = new Set(['animTime', 'animProgress']);
+const gameplay = (json: string): string => JSON.stringify(JSON.parse(json, (k, v) => (CLOCKS.has(k) ? undefined : v)));
+
+function fight(activation: boolean, arena: string, defeat = false): { trace: Trace; bossName: string; bossId: number; playerHp: number; bossHp: number } {
+  const { sim, gates, player } = world(activation, arena, defeat);
   const bosses = () => sim.actors.filter((a) => a.kind === 'shogun');
   const events: [string, string][] = [];
   sim.events.onAny((type, payload) => events.push([String(type), JSON.stringify(payload)]));
-  const trace: Trace = { fight: [], near: [], other: [] };
+  const trace: Trace = { fight: [], near: [], gates: [], other: [] };
   const nearest = () => {
     let best: Actor | undefined;
     let bd = Infinity;
@@ -118,55 +130,74 @@ function fight(activation: boolean, arena: string): { trace: Trace; bossName: st
       else if (Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) <= ACTIVATION.full) near.set(a.id, JSON.stringify(a.view()));
     }
     const fe: string[] = [];
+    const ge: string[] = [];
     const oe: string[] = [];
-    for (const [t, p] of events) (t.startsWith('boss') || t.startsWith('player') || mentions(p) ? fe : oe).push(`${t} ${p}`);
+    for (const [t, p] of events) (t.startsWith('gate') || t.startsWith('seal') ? ge : t.startsWith('boss') || t.startsWith('player') || mentions(p) ? fe : oe).push(`${t} ${p}`);
     events.length = 0;
     trace.fight.push(`${f.join('|')} EV ${fe.join(';')}`);
+    trace.gates.push(ge.join(';'));
     trace.other.push(oe.join(';'));
     trace.near.push(near);
   }
   return { trace, bossName: boss0 ? `${boss0.view().boss ?? 'shogun'} #${boss0.id}` : 'none', bossId: boss0?.id ?? -1, playerHp: player.hp(), bossHp: boss0?.hp() ?? -1 };
 }
 
-/** Names of the top-level view fields that differ between two JSON views. */
-function fieldsDiffering(a: string, b: string): string {
-  const x = JSON.parse(a) as Record<string, unknown>;
-  const y = JSON.parse(b) as Record<string, unknown>;
-  return Object.keys({ ...x, ...y }).filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k])).join(', ');
+function compare(arena: string, defeat: boolean) {
+  const off = fight(false, arena, defeat);
+  const on = fight(true, arena, defeat);
+  const n = off.trace.fight.length;
+  const firstDiff = (a: string[], b: string[]) => {
+    for (let i = 0; i < n; i++) if (a[i] !== b[i]) return i;
+    return -1;
+  };
+  const fightDiff = firstDiff(off.trace.fight, on.trace.fight);
+  const gateDiff = firstDiff(off.trace.gates, on.trace.gates);
+  const otherDiff = firstDiff(off.trace.other, on.trace.other);
+  // other actors within ACTIVATION.full of the player: gameplay state (views without animation clocks) must match;
+  // clock-only differences are listed
+  let gameplayDiff = '';
+  const clockOnly = new Map<number, { from: number; steps: number }>();
+  for (let i = 0; i < n && !gameplayDiff; i++) {
+    const A = off.trace.near[i];
+    const B = on.trace.near[i];
+    for (const id of new Set([...A.keys(), ...B.keys()])) {
+      const va = A.get(id);
+      const vb = B.get(id);
+      if (va === vb) continue;
+      if (!va || !vb) {
+        gameplayDiff = `step ${i}: actor ${id} within ${ACTIVATION.full} m only with activation ${va ? 'off' : 'on'}`;
+        break;
+      }
+      if (gameplay(va) !== gameplay(vb)) {
+        gameplayDiff = `step ${i}: actor ${id}\n  off: ${gameplay(va).slice(0, 500)}\n  on:  ${gameplay(vb).slice(0, 500)}`;
+        break;
+      }
+      const c = clockOnly.get(id) ?? { from: i, steps: 0 };
+      c.steps++;
+      clockOnly.set(id, c);
+    }
+  }
+  const count = (t: string[], re: RegExp) => t.filter((l) => re.test(l)).length;
+  const defeated = count(off.trace.fight, /bossDefeated/);
+  console.log(`[activation] ${arena}${defeat ? ' DEFEAT RUN' : ''} (${off.bossName}): ${n} steps; boss + player + their events identical ${fightDiff < 0}; gate events identical ${gateDiff < 0} (${count(off.trace.gates, /gate/)} steps with gate events); other events identical ${otherDiff < 0}; nearby actors' gameplay state identical ${!gameplayDiff}; clock-only offsets: ${[...clockOnly].map(([id, c]) => `#${id} from step ${c.from} (${c.steps} steps)`).join(', ') || 'none'}; end HP player ${off.playerHp}/${on.playerHp}, boss ${off.bossHp}/${on.bossHp}; bossDefeated ${defeated}/${count(on.trace.fight, /bossDefeated/)}`);
+  if (fightDiff >= 0) console.log(`[activation]   fight off: ${off.trace.fight[fightDiff].slice(0, 600)}\n[activation]   fight on:  ${on.trace.fight[fightDiff].slice(0, 600)}`);
+  if (gateDiff >= 0) console.log(`[activation]   gates step ${gateDiff} off: ${off.trace.gates[gateDiff]}\n[activation]   on: ${on.trace.gates[gateDiff]}`);
+  if (gameplayDiff) console.log(`[activation]   ${gameplayDiff}`);
+  expect(fightDiff).toBe(-1);
+  expect(gateDiff).toBe(-1);
+  expect(otherDiff).toBe(-1);
+  expect(gameplayDiff).toBe('');
+  return { defeated };
 }
 
 describe.runIf(RUN)('activation on: boss fights unchanged', () => {
   it.each(['arena1', 'arena2', 'arena3', 'arena4'])('%s', (arena) => {
-    const off = fight(false, arena);
-    const on = fight(true, arena);
-    const n = off.trace.fight.length;
-    let fightDiff = -1;
-    for (let i = 0; i < n; i++) if (off.trace.fight[i] !== on.trace.fight[i]) ((fightDiff = i), (i = n));
-    // other actors near the player: which actors, which fields, from which step
-    const nearDiffs = new Map<number, { from: number; fields: Set<string>; steps: number }>();
-    for (let i = 0; i < n; i++) {
-      const A = off.trace.near[i];
-      const B = on.trace.near[i];
-      for (const id of new Set([...A.keys(), ...B.keys()])) {
-        const va = A.get(id);
-        const vb = B.get(id);
-        if (va === vb) continue;
-        const d = nearDiffs.get(id) ?? { from: i, fields: new Set<string>(), steps: 0 };
-        d.steps++;
-        if (va && vb) for (const f of fieldsDiffering(va, vb).split(', ')) d.fields.add(f);
-        else d.fields.add(va ? 'in range only with activation off' : 'in range only with activation on');
-        nearDiffs.set(id, d);
-      }
-    }
-    let otherDiff = -1;
-    for (let i = 0; i < n; i++) if (off.trace.other[i] !== on.trace.other[i]) ((otherDiff = i), (i = n));
-    console.log(`[activation] ${arena} (${off.bossName}): ${n} steps; boss + player + their events IDENTICAL: ${fightDiff < 0}${fightDiff >= 0 ? ` (first difference at step ${fightDiff})` : ''}; end HP player ${off.playerHp}/${on.playerHp}, boss ${off.bossHp}/${on.bossHp}; other events identical: ${otherDiff < 0}${otherDiff >= 0 ? ` (from step ${otherDiff})` : ''}; other actors within ${ACTIVATION.full} m that differ: ${nearDiffs.size}`);
-    for (const [id, d] of nearDiffs) console.log(`[activation]   actor ${id}: from step ${d.from}, ${d.steps} steps, fields: ${[...d.fields].join(', ')}`);
-    if (fightDiff >= 0) {
-      console.log(`[activation]   off: ${off.trace.fight[fightDiff].slice(0, 600)}`);
-      console.log(`[activation]   on:  ${on.trace.fight[fightDiff].slice(0, 600)}`);
-    }
-    expect(fightDiff).toBe(-1);
+    compare(arena, false);
+  }, 900_000);
+
+  it.each(['arena1', 'arena4'])('%s to the boss\'s defeat (player invulnerable, boss at 40 HP)', (arena) => {
+    const { defeated } = compare(arena, true);
+    expect(defeated).toBeGreaterThan(0);
   }, 900_000);
 
   it('step-time saving along the journey (player at each arena door and on the road)', () => {

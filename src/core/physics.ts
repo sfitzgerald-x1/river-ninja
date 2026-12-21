@@ -899,6 +899,8 @@ export class PhysicsWorld {
    *  (not every cell of its bounding box) and stops at the first solid hit; only when no solid is hit does it run the
    *  same terrain march as raycast. */
   lineOfSight(a: Vec3, b: Vec3): boolean {
+    // beyond any sight line in play, the whole-box path (raycast's own), so the cell walk's padding bound below holds
+    if (Math.abs(b.x - a.x) + Math.abs(b.z - a.z) > LOS_WALK_MAX) return this.castInto(a, b, this.hitBest) === RAY_MISS;
     if (this.anySolidOnSegment(a, b)) return false;
     return this.castInto(a, b, this.hitBest, true) === RAY_MISS;
   }
@@ -925,7 +927,12 @@ export class PhysicsWorld {
     q.max.z = Math.max(fz, to.z) + PAD;
     const h = this.hit;
     const st = ++this.stamp;
-    const P = LOS_CELL_PAD;
+    // The walk must visit every solid the exact tests can report hit. A box hit and a cylinder cap hit lie inside the
+    // solid's box up to rounding (≪ 1 mm). A cylinder SIDE hit is decided by the quadratic's discriminant, which
+    // rounding can push to ≥ 0 when the line passes just outside: by at most ≈ 6e-8 · |start − axis| (disc's absolute
+    // error ≤ ~16 eps · a · |o|², so dist² − r² ≤ ~3.5e-15 · |o|²). |o| ≤ the segment's span + the solid's size, so the
+    // pad grows with the span (1e-7 per m, a ×1.6 margin); LOS_WALK_MAX keeps it under a few mm.
+    const P = LOS_CELL_PAD + 1e-7 * (Math.abs(dx) + Math.abs(dz) + 64);
     const x0 = q.min.x - P;
     const x1 = q.max.x + P;
     const flatX = Math.abs(dx) < 1e-12;
@@ -1098,6 +1105,8 @@ export class PhysicsWorld {
 
 /** m: how far lineOfSight's cell walk widens the segment's footprint (rounding at cell edges; far above float error). */
 const LOS_CELL_PAD = 1e-3;
+/** m (|Δx| + |Δz|): longer sight lines use the whole-box path (no gameplay line comes near; keeps the walk's pad small). */
+const LOS_WALK_MAX = 4096;
 const RAY_MISS = 0;
 const RAY_SOLID = 1;
 const RAY_INSIDE = 2;
