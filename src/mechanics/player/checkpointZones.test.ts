@@ -36,18 +36,26 @@ describe('plain checkpoints: activateZones arm them', () => {
   it('the faces are INCLUSIVE: feet exactly on each of the six faces arm it; just past min.y / max.y does not', () => {
     const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Box3 => ({ min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 } });
     // he stands still at (10, Y, 0) on the floor; Y is his measured standing height (the motor's skin over y 0): each
-    // zone puts one face exactly through his feet
-    const probe = rig(at(10), { settle: 0, level: lvl([]) });
-    probe.run(30, {});
-    const Y = probe.p.pos.y;
+    // zone puts one face exactly through his feet. He SETTLES with no checkpoint installed (spawn settling passes his feet
+    // through other heights first — Sol, #435 r2: armed at y 0.010 during it, a strict `>` on min.y still passed); only
+    // then is the zone installed, and ONE step decides it, his feet exactly on the face.
+    const settled = (cps: Checkpoint[]) => {
+      const r = rig(at(10), { settle: 0, level: lvl([]) });
+      r.run(30, {});
+      const at0 = { ...r.p.pos };
+      r.sim.level.checkpoints = cps;
+      r.run(1, {});
+      return { r, at0 };
+    };
+    const Y = settled([]).at0.y;
     const onFace: [string, Box3][] = [
       ['min.x', box(10, -1, -1, 12, 1, 1)], ['max.x', box(8, -1, -1, 10, 1, 1)],
       ['min.z', box(9, -1, 0, 11, 1, 2)], ['max.z', box(9, -1, -2, 11, 1, 0)],
       ['min.y', box(9, Y, -1, 11, 2, 1)], ['max.y', box(9, -2, -1, 11, Y, 1)],
     ];
     for (const [face, zone] of onFace) {
-      const r = rig(at(10), { settle: 0, level: lvl([{ id: 19, pos: at(0), activateZones: [zone] }]) });
-      r.run(30, {});
+      const { r, at0 } = settled([{ id: 19, pos: at(0), activateZones: [zone] }]);
+      expect(at0, `settled on the face (${face})`).toEqual({ x: 10, y: Y, z: 0 });
       expect(r.p.pos, `feet stayed put (${face})`).toEqual({ x: 10, y: Y, z: 0 });
       expect(ids(r), `feet on ${face}`).toEqual([19]);
     }
@@ -56,7 +64,7 @@ describe('plain checkpoints: activateZones arm them', () => {
       ['just above max.y (max.y 0.01 under his feet)', box(9, -2, -1, 11, Y - 0.01, 1)],
     ];
     for (const [lab, zone] of offFace) {
-      const r = rig(at(10), { settle: 0, level: lvl([{ id: 19, pos: at(0), activateZones: [zone] }]) });
+      const { r } = settled([{ id: 19, pos: at(0), activateZones: [zone] }]);
       r.run(30, {});
       expect(ids(r), lab).toEqual([]);
     }
