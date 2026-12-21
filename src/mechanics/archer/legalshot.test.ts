@@ -9,6 +9,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
+import { Sim } from '../../core/sim';
+import { GateController } from '../../core/gates';
+import { emptyInput, scriptedInput } from '../../core/input';
+import { yawOf } from '../../core/math';
+import { components } from '../../game/registry';
 import { ARCHER } from '../shared/tuning';
 import { ARCHER_AI } from './archer';
 import { box3 } from '../../core/math';
@@ -85,5 +90,59 @@ describe("(3) a lookout's watch dwell is for a target it has LOST: one it sees a
     console.log(`[legalshot] (3) watch dwell (${ARCHER.watchDwell} s): first draw +${drawAt.toFixed(2)} s`);
     expect(drawAt, 'a draw').toBeGreaterThanOrEqual(0);
     expect(drawAt, 'within 1 s').toBeLessThanOrEqual(1.0);
+  });
+});
+
+describe("(3) on the road: the village watchtower's lookout #2209 (journey g263) — the archer reviewer's paired replay", () => {
+  it('the replay (17 m from it toward the nearest checkpoint, aiming at it, a shuriken every 3 s, strafing, dodging; seed 1): in its watch dwell it sees him again and draws — a full tell — where main idles out the dwell', { timeout: 300_000 }, () => {
+    const original = buildJourney(1);
+    const mines = original.spawns.enemies.filter((s) => s.groupId === 263 && s.class === 'archer');
+    const c = { x: mines[0].pos.x, y: mines[0].pos.y, z: mines[0].pos.z };
+    const nearby = original.spawns.enemies.filter((s) => s.groupId === 263 || Math.hypot(s.pos.x - c.x, s.pos.z - c.z) < 42);
+    const L = { ...original, spawns: { ...original.spawns, enemies: nearby } };
+    const sim = new Sim(L);
+    const gates = new GateController(sim, { swing: true } as never);
+    const player = components.createPlayer(sim, L) as unknown as { pos: Vec3; respawn(p: Vec3, c: unknown): void; autoRespawn: boolean; health: { heal(n: number): void } };
+    components.spawnEnemies(sim, L);
+    for (let k = 0; k < 8; k++) {
+      sim.step(emptyInput(), 1 / 60);
+      gates.step();
+    }
+    const cp = original.checkpoints.map((p) => p.pos).filter((p) => Math.hypot(p.x - c.x, p.z - c.z) > 12).sort((p, q) => Math.hypot(p.x - c.x, p.z - c.z) - Math.hypot(q.x - c.x, q.z - c.z))[0];
+    const d = Math.hypot(cp.x - c.x, cp.z - c.z);
+    const P = { x: c.x + ((cp.x - c.x) / d) * 17, y: 0, z: c.z + ((cp.z - c.z) / d) * 17 };
+    P.y = sim.physics.groundHeight(P.x, P.z, Math.max(c.y, cp.y) + 4).y + 0.001;
+    player.respawn(P, sim.context(emptyInput(), 1 / 60));
+    player.autoRespawn = false;
+    const a = sim.actors.find((x) => x.id === 2209) as unknown as { shot: string; watchLastUntil: number };
+    const draws: { t: number; dwell: boolean }[] = [];
+    const rel: number[] = [];
+    sim.events.on('enemyTelegraph', (e) => {
+      const x = e as { enemyId: number; kind: string };
+      if (x.enemyId === 2209 && x.kind === 'shoot') draws.push({ t: sim.time, dwell: a.watchLastUntil > sim.time });
+    });
+    sim.events.on('throw', (e) => {
+      const x = e as { ownerId: number; kind: string };
+      if (x.ownerId === 2209 && x.kind === 'arrow') rel.push(sim.time);
+    });
+    for (let k = 0; k < 1800; k++) {
+      const p = player.pos;
+      const from = { x: p.x, y: p.y + 1, z: p.z };
+      const dl = { x: c.x - from.x, y: c.y + 1 - from.y, z: c.z - from.z };
+      const len = Math.hypot(dl.x, dl.y, dl.z) || 1;
+      const u = { x: dl.x / len, y: dl.y / len, z: dl.z / len };
+      const down = k < 360 ? [] : k % 360 < 180 ? ['right'] : ['left'];
+      const inp = scriptedInput(down as never, (k % 240 === 200 ? ['dodge'] : k % 180 === 150 ? ['throw'] : []) as never, [], yawOf(u));
+      inp.aimDir = u;
+      inp.cameraPos = { x: from.x - u.x * 0.5, y: from.y - u.y * 0.5, z: from.z - u.z * 0.5 };
+      sim.step(inp, 1 / 60);
+      gates.step();
+      player.health.heal(100);
+    }
+    const inDwell = draws.filter((x) => x.dwell);
+    const tells = draws.map((x) => rel.find((r) => r > x.t)).map((r, i) => (r === undefined ? Infinity : r - draws[i].t));
+    console.log(`[legalshot] (3) the watchtower replay: ${draws.length} draws (${inDwell.length} in its watch dwell, first at ${inDwell[0]?.t.toFixed(2)} s), shortest tell ${Math.min(...tells.filter(Number.isFinite)).toFixed(3)} s`);
+    expect(inDwell.length, 'a draw in its watch dwell (main: none — it idles out the dwell)').toBeGreaterThan(0);
+    for (const t of tells.filter(Number.isFinite)) expect(t, 'every draw a full tell').toBeGreaterThanOrEqual(ARCHER.drawTelegraph - 1e-6);
   });
 });
