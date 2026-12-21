@@ -15,8 +15,18 @@
 //      RESET the step its lane is blocked or any other part lapses. The free turns go to the waiters oldest first.
 //      A fort post whose fort's volley is LIVE (its boss in his fight) is not a waiter: it takes a free turn by its fort's
 //      own order (ruling (i′)); before and after his fight it is an ordinary waiter.
-// STATED LIMITS: the three-cycles bound on a wait holds for an archer that STAYS eligible; an arrow's claim is read from
-// the arrow records kept here (one per loosed arrow, dropped the moment it is no longer dangerous).
+// STATED LIMITS (the archer reviewer's third read, approved with them):
+//  (a) if a waiter's lane becomes blocked on the EXACT step a turn frees, the next eligible archer draws one update
+//      (16.7 ms) later — the predicate accepts the previous step's eligibility of an archer not yet updated this step;
+//  (b) a turn INCLUDES the cooldown after an archer's own arrow; the "within three of its own cycles" bound on a wait
+//      holds only for an archer that STAYS eligible (a lapse restarts its age);
+//  (c) with more than two archers at one target, the ORDER of later shots differs from main once a shooter is killed
+//      (the reviewer's four-post row: 28 hits a minute against main's 25 over a full minute of throwing) — never more
+//      than two physical threats;
+//  (d) archers of DIFFERENT groups still miss a target reeling from another group's arrow, as on main (no squad shot
+//      book spaces arrivals across groups): the landing-book step.
+// (An arrow's claim is read from the arrow records kept here: one per loosed arrow, dropped the moment it can no longer
+// hurt.)
 // The squad's own 0.8 s shot book (shots.ts) is unchanged. (A target-keyed landing book across groups is a later step.)
 // NOTE FOR THE LANDING-BOOK STEP (rn/archer-landing-book): with archers of DIFFERENT groups at one target some arrows
 // miss a still target — one aimed while he reels from the other group's arrow (0.23–0.87 s after it) flies wide; the
