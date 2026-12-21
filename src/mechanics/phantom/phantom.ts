@@ -2703,7 +2703,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     const exclude: Actor[] = p ? [this, p] : [this];
     // (pursuit) at a FAST-MOVING player the leap aims where he will be when it lands (his velocity × the leap time): a
     // player who runs on into it is struck; one who stops, turns or rolls clears it (its mark and tell unchanged)
-    if (target && p && p.alive() && this.pursuingNow && Math.hypot(p.vel.x, p.vel.z) >= PHANTOM_AI.leadMinSpeed)
+    // (THE HUNT: an awake hunter leaps as a pursuer does)
+    if (target && p && p.alive() && this.unleashed && Math.hypot(p.vel.x, p.vel.z) >= PHANTOM_AI.leadMinSpeed)
       target = { x: target.x + p.vel.x * PHANTOM.leapTime, y: target.y, z: target.z + p.vel.z * PHANTOM.leapTime };
     const to = target ? this.finalLanding(ctx, this.pos, target, exclude, this.seqFrom ?? this.pos) : { ...this.pos };
     this.leapTo = to;
