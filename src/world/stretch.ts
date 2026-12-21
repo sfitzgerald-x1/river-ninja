@@ -19,6 +19,7 @@
 import type { Level, TerrainData } from '../core/contract';
 import { smoothstep } from '../core/math';
 import { RELIEF_OF } from './ascent/build';
+import { applyPalaceGround } from './palaceGround';
 import { farFields, VALLEY_EDGES, VALLEY_EDGES_ON, VALLEY_HEAD_EDITED, valleyEdgeFraction } from './relief';
 
 export type StretchCut = { z: number; dz: number };
@@ -391,6 +392,9 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
   // (the build record's declared faces are queried in the stretched coordinates from now on: `reliefFeatures`)
   const rInfo = RELIEF_OF.get(level);
   if (rInfo) rInfo.zOld = (z) => unjz(z, cuts);
-  STRETCH_OF.set(level, { cuts, total, split, natural: naturals });
+  const record: StretchRecord = { cuts, total, split, natural: naturals };
+  STRETCH_OF.set(level, record);
+  // THE PALACE FORTRESS's GROUND (the user's "as drawn"): the post-stretch terrain edit, before the legs' post-stretch jobs
+  applyPalaceGround(level, record);
   return level;
 }
