@@ -1087,8 +1087,8 @@ export class InkVfx implements VfxSystem {
         if (this.bossActor >= 0) this.endsAfter.add(this.bossActor);
       }),
       bus.on('groundTell', e => {
-        // A leaper's announced landing (the Bandit King's chop leap; kind read untyped until the contract has it).
-        if ((e.kind as string) === 'landing') { this.landingTell(e); return; }
+        // A leaper's announced landing (the Bandit King's chop leap).
+        if (e.kind === 'landing') { this.landingTell(e); return; }
         if (e.kind === 'meteor') {
           // Her meteor: its own slots (the mark, the dive and the impact), never a fire tell's.
           let slot = this.meteors[0];
@@ -1117,7 +1117,7 @@ export class InkVfx implements VfxSystem {
         if (ring) { ring.life = 0; if (ring.litAt === ring.litAt) this.cancel('slam', e.ownerId); }
       }),
       // ...and is painted until its owner's end (the step it can no longer hurt), never expired by a clock.
-      (bus as unknown as EventBus<GameEvents & { groundTellEnd: { ownerId: number; tellId: number } }>).on('groundTellEnd', e => {
+      bus.on('groundTellEnd', e => {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
         this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId);

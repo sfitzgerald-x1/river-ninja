@@ -71,7 +71,7 @@ export class CutMarks {
     k.half = ((e.halfAngleDeg ?? 60) * Math.PI) / 180; k.duration = Math.max(0.05, e.duration); k.born = e.startTime ?? now;
     k.tellId = e.tellId ?? -1; k.announced = !!e.litEvent && k.tellId >= 0; k.litAt = NaN; k.endSeen = k.endDone = false;
     k.danger = Math.min(k.duration, Math.max(0.05, e.dangerStart ?? k.duration));
-    k.pad = Math.max(0, (e as { pad?: number }).pad ?? 0);
+    k.pad = Math.max(0, e.pad ?? 0);
     const put = (i: number, ang: number, d: number) => {
       const x = e.a.x + Math.sin(ang) * d, z = e.a.z + Math.cos(ang) * d;
       // From above him: he may land on a step or a slope; copy at once (a sampler may reuse its result).

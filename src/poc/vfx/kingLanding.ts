@@ -55,7 +55,7 @@ const step = (dt: number) => {
   king.anim = 'jump'; king.grounded = false;
   if (mode !== 'old') {
     bus.emit('groundTell', { ownerId: 2, kind: 'landing', a: v3(0, 0, 0), radius: 3.5, duration: 0.8, dangerStart: 0.6, startTime: t0,
-      tellId: 5, litEvent: true } as unknown as GameEvents['groundTell']);
+      tellId: 5, litEvent: true } as GameEvents['groundTell']);
   }
   bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -5), to: v3(0, 0, 0), duration: 0.6, radius: 3.0 });
   const frames = Math.max(1, Math.round((mode === 'lit' ? 0.6 : after) * 60));
@@ -69,7 +69,7 @@ const step = (dt: number) => {
     king.pos.y = 0; king.pos.z = 0; king.anim = 'dropLand'; king.grounded = true;
     bus.emit('groundTellLit', { ownerId: 2, tellId: 5 });
     bus.emit('land', { id: 2, pos: v3(0, 0, 0), impact: 14 });
-    bus.emit('groundTellEnd' as never, { ownerId: 2, tellId: 5 } as never);
+    bus.emit('groundTellEnd', { ownerId: 2, tellId: 5 });
     step(1 / 60);
   }
   renderer.render(scene, camera);

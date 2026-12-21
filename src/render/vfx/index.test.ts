@@ -1451,7 +1451,7 @@ describe('four-boss signals', () => {
     });
     // HIS ANNOUNCED LANDING (the Lead's tell audit): a 'landing' groundTell at his TRUE reach (3.5 m), lit on the landing
     // tick by its event, ended by groundTellEnd. dropStart still fires on the same tick: never drawn twice.
-    const landing = { ownerId: 2, kind: 'landing', a: v3(0, 0, -6), radius: 3.5, duration: 0.8, dangerStart: 0.6, startTime: 0, tellId: 5, litEvent: true } as unknown as GameEvents['groundTell'];
+    const landing = { ownerId: 2, kind: 'landing', a: v3(0, 0, -6), radius: 3.5, duration: 0.8, dangerStart: 0.6, startTime: 0, tellId: 5, litEvent: true } as GameEvents['groundTell'];
     const announce = (bus: EventBus<GameEvents>, vfx: InkVfx) => {
       vfx.update(0, [king('idle', -8)], 0);
       bus.emit('groundTell', landing);
@@ -1464,7 +1464,7 @@ describe('four-boss signals', () => {
     const impact = (bus: EventBus<GameEvents>, end = true) => {
       bus.emit('groundTellLit', { ownerId: 2, tellId: 5 });
       bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
-      if (end) bus.emit('groundTellEnd' as never, { ownerId: 2, tellId: 5 } as never);
+      if (end) bus.emit('groundTellEnd', { ownerId: 2, tellId: 5 });
     };
     it('announced landing: one ring (dropStart adds none), held past its clock, lit at his true reach on the landing frame, gone after groundTellEnd; one shock', () => {
       const { bus, vfx, ribbons } = harness(); engage(bus);
@@ -1497,7 +1497,7 @@ describe('four-boss signals', () => {
       bus.emit('playerDied', {} as GameEvents['playerDied']);
       bus.emit('hit', { attackerId: 2, targetId: 1, pos: v3(1, 0.5, -6), damage: 1, kind: 'enemyMelee', dir: v3(0, 0, 1), killed: true, heavy: true } as never);
       bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
-      bus.emit('groundTellEnd' as never, { ownerId: 2, tellId: 5 } as never);
+      bus.emit('groundTellEnd', { ownerId: 2, tellId: 5 });
       vfx.update(1 / 30, [king('dropLand', -6)], 0.6333); expect(rings(vfx), 'the landing frame').toHaveLength(1);
       vfx.update(1 / 30, [king('dropLand', -6)], 0.6667); expect(rings(vfx)).toHaveLength(0);
     });
@@ -1512,10 +1512,10 @@ describe('four-boss signals', () => {
       bus.emit('groundTell', { ...landing, tellId: 2, startTime: 1 } as GameEvents['groundTell']);
       bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius: 3.0 });
       vfx.update(0.3, [king('idle', -7)], 1.3); expect(rings(vfx)).toHaveLength(1);
-      bus.emit('groundTellLit', { ownerId: 2, tellId: 1 }); bus.emit('groundTellEnd' as never, { ownerId: 2, tellId: 1 } as never); // stale: ignored
+      bus.emit('groundTellLit', { ownerId: 2, tellId: 1 }); bus.emit('groundTellEnd', { ownerId: 2, tellId: 1 }); // stale: ignored
       vfx.update(1 / 60, [king('idle', -7)], 1.3167); expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeNaN();
       bus.emit('groundTellLit', { ownerId: 2, tellId: 2 }); bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
-      bus.emit('groundTellEnd' as never, { ownerId: 2, tellId: 2 } as never);
+      bus.emit('groundTellEnd', { ownerId: 2, tellId: 2 });
       vfx.update(1 / 60, [king('dropLand', -6)], 1.6); expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeGreaterThan(0);
       expect(slams(vfx)).toBe(1);
       vfx.update(1 / 60, [king('dropLand', -6)], 1.6167); expect(rings(vfx)).toHaveLength(0);
@@ -3610,7 +3610,7 @@ describe('the Empress\'s meteor', () => {
     // Past its nominal burnFor (lit + 2.5): a hit-stop delayed its last burning step; it still burns, at full strength.
     vfx.update(1 / 60, [], 3.5183); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10); expect(maxWash()).toBeGreaterThan(0.4);
     // Its end, on the step it last burned: drawn on that frame, at full strength; gone on the next.
-    bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 4 } as never);
+    bus.emit('groundTellEnd', { ownerId: 7, tellId: 4 });
     vfx.update(1 / 60, [], 3.535); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10); expect(maxWash()).toBeGreaterThan(0.4);
     vfx.update(1 / 60, [], 3.5517); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
   });
@@ -3627,7 +3627,7 @@ describe('the Empress\'s meteor', () => {
     bus.emit('groundTell', { ...meteor, burnFor: 2.5, tellId: 5, litEvent: true, dangerStart: 1 });
     vfx.update(0.5, [], 0.5); vfx.update(0.5, [], 1.0); bus.emit('groundTellLit', { ownerId: 7, tellId: 5 });
     vfx.update(0.1, [], 3.3); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10);
-    lethal(bus, () => bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 5 } as never));
+    lethal(bus, () => bus.emit('groundTellEnd', { ownerId: 7, tellId: 5 }));
     vfx.update(1 / 60, [], 3.3183); expect(count(stamps, Stamp.Rise), 'the damage frame').toBeGreaterThan(10);
     vfx.update(1 / 60, [], 3.335); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
   });
@@ -3657,7 +3657,7 @@ describe('the Empress\'s meteor', () => {
     const { bus, vfx, stamps } = burning(9);
     // step 1: his death, the hit, the burn's end
     bus.emit('playerDied', {} as GameEvents['playerDied']); hitHim(bus, true);
-    bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 9 } as never);
+    bus.emit('groundTellEnd', { ownerId: 7, tellId: 9 });
     // step 2
     if (end === 'disengage') bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
     else if (end === 'defeat') bus.emit('bossDefeated', { enemyId: 7, fortId: 2, boss: 'dragonEmpress' });
@@ -3697,7 +3697,7 @@ describe('the Empress\'s meteor', () => {
     bus.emit('groundTell', { ownerId: 7, kind: 'fireRing', a: v3(0, 0, -10), radius: 8, halfWidth: 1.1, duration: 2.3, startTime: 0, dangerStart: 0.7, tellId: 8, litEvent: true });
     vfx.update(0.5, [], 0.5); bus.emit('groundTellLit', { ownerId: 7, tellId: 8 });
     vfx.update(0.2, [], 0.7); vfx.update(1.5, [], 2.2); expect(stamps.count).toBeGreaterThan(0);
-    lethal(bus, () => bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 8 } as never)); // its closing step
+    lethal(bus, () => bus.emit('groundTellEnd', { ownerId: 7, tellId: 8 })); // its closing step
     vfx.update(0.1, [], 2.3); expect(count(stamps, Stamp.Stroke), 'the closing ring on the damage frame').toBeGreaterThan(0);
     vfx.update(1 / 60, [], 2.3167); expect(count(stamps, Stamp.Stroke)).toBe(0); // (the hit's own ink burst may linger: not the ring)
   });
@@ -4057,13 +4057,13 @@ describe('the announced boss tells (the Shogun\'s line, the Ronin\'s marks, the 
   const priv = (vfx: InkVfx) => vfx as unknown as Priv;
   const line = { ownerId: 3, kind: 'fireLine', a: v3(-4, 0, -8), b: v3(4, 0, -8), halfWidth: 1, duration: 1.3, dangerStart: 1.1, startTime: 0, tellId: 1, litEvent: true } as GameEvents['groundTell'];
   const mark = (tellId: number, portalId: number, x: number) => ({ ownerId: 2, kind: 'cutWedge', a: v3(x, 0, -7), radius: 2.6, yaw: Math.PI, halfAngleDeg: 60,
-    duration: 0.8, dangerStart: 0.6, startTime: 0, tellId, portalId, litEvent: true }) as unknown as GameEvents['groundTell'];
+    duration: 0.8, dangerStart: 0.6, startTime: 0, tellId, portalId, litEvent: true }) as GameEvents['groundTell'];
   const strike = { ownerId: 41, kind: 'wispStrike', a: v3(0, 0, -3), b: v3(0, 0, -9), halfWidth: 0.35, radius: 1.5, halfAngleDeg: 20,
-    duration: 1.2, dangerStart: 1.0, startTime: 0, tellId: 3, litEvent: true } as unknown as GameEvents['groundTell'];
+    duration: 1.2, dangerStart: 1.0, startTime: 0, tellId: 3, litEvent: true } as GameEvents['groundTell'];
   const lit = (bus: EventBus<GameEvents>, ownerId: number, tellId: number, end = true) => {
     bus.emit('groundTellLit', { ownerId, tellId });
     bus.emit('hit', { attackerId: ownerId, targetId: 1, pos: v3(0, 0.5, -8), damage: 1, kind: 'enemyFire', dir: v3(0, 0, 1), killed: false, heavy: false } as never);
-    if (end) bus.emit('groundTellEnd' as never, { ownerId, tellId } as never);
+    if (end) bus.emit('groundTellEnd', { ownerId, tellId });
   };
   const lines = (vfx: InkVfx) => priv(vfx).warnings.filter(w => w.remaining && w.owner === 3);
 
@@ -4151,7 +4151,7 @@ describe('the announced boss tells (the Shogun\'s line, the Ronin\'s marks, the 
       bus.emit('groundTellLit', { ownerId: o, tellId: t });
       bus.emit('playerDied', {} as GameEvents['playerDied']);
       bus.emit('hit', { attackerId: o, targetId: 1, pos: v3(0, 0.5, -8), damage: 1, kind: 'enemyFire', dir: v3(0, 0, 1), killed: true, heavy: false } as never);
-      bus.emit('groundTellEnd' as never, { ownerId: o, tellId: t } as never);
+      bus.emit('groundTellEnd', { ownerId: o, tellId: t });
     }
     vfx.update(1 / 60, [], 1.0167);
     expect(lines(vfx)).toHaveLength(1); expect(priv(vfx).cutMarks.litCount).toBe(1); expect(priv(vfx).wispTells.lit(41, 1.0167)).toBe(true);
