@@ -2171,6 +2171,7 @@ describe('InkVfx', () => {
     expect(diameter(held)).toBeLessThan(diameter(snap));
     expect(tiles()).toEqual(locked); // nominal duration elapsed, but still winding up
     a.anim = 'attack'; a.telegraph = undefined;
+    bus.emit('swipe', { ownerId: a.id, pos: a.pos, dir: v3(0, 0, 1), planeNormal: up, radius: 1.6, arc: 2, comboIndex: 0 } as GameEvents['swipe']); // its hurting tick
     vfx.update(0, [a], 0.5); expect(tiles()).toEqual(locked); // the frame its strike lands: the seal held through it
     vfx.update(1 / 60, [a], 0.5167); expect(tiles()).toEqual([]);
   });
@@ -2194,7 +2195,7 @@ describe('InkVfx', () => {
     vfx.update(0, actors, 0); expect(seals()).toEqual([]);
   });
 
-  it.each(['ninja', 'shogun'] as const)('keeps a protected %s warning through a light hit until the strike', kind => {
+  it.each(['ninja', 'shogun'] as const)('keeps a protected %s warning through a light hit until the strike, through its frame', kind => {
     const { bus, vfx, stamps } = harness();
     const actor = windup(kind);
     if (kind === 'ninja') actor.telegraph = 'slash';
@@ -2205,7 +2206,9 @@ describe('InkVfx', () => {
     vfx.update(0.61, [actor], 0.1); expect(stamps.count).toBe(2);
     vfx.update(0.2, [actor], 0.3); expect(stamps.count).toBe(2);
     actor.telegraph = undefined; actor.anim = 'attack';
-    vfx.update(0.01, [actor], 0.31); expect(stamps.count).toBe(0);
+    bus.emit('swipe', { ownerId: 2, pos, dir: up, planeNormal: up, radius: 1.6, arc: 2, comboIndex: 0 } as GameEvents['swipe']); // its strike
+    vfx.update(0.01, [actor], 0.31); expect(stamps.count).toBe(2); // the frame its strike lands
+    vfx.update(0.01, [actor], 0.32); expect(stamps.count).toBe(0);
   });
 
   it.each(['interrupted', 'shuriken-interrupted', 'killed'] as const)('immediately clears the %s ninja’s tell amid hit particles', outcome => {
@@ -4066,6 +4069,7 @@ describe('an ordinary telegraph cue is drawn through the frame its strike lands'
     const seen: Record<number, number> = {};
     for (tick = 1; tick <= 54; tick++) {
       const over = tick >= endTick;
+      if (tick === endTick && endAnim === 'attack') bus.emit('swipe', { ownerId: 2, pos: v3(0, 1, -6), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), radius: 1.6, arc: 2, comboIndex: 0 } as GameEvents['swipe']); // its hurting tick
       (view as { anim: string }).anim = over ? endAnim : 'windup';
       (view as { telegraph?: string }).telegraph = over ? undefined : kind;
       (view as { animProgress: number }).animProgress = over ? 0.1 : Math.min(1, tick / 48);
@@ -4118,6 +4122,56 @@ describe('an ordinary telegraph cue is drawn through the frame its strike lands'
     for (tick = 1; tick <= 54; tick++) { vfx.update(dt, [view], tick * dt); seen[tick] = live(); }
     expect(seen[49]).toBe(1); expect(seen[50]).toBe(1); // its end, and one frame past it
     expect(seen[53]).toBe(0);
+  });
+  // Sol on #464: the Ronin's dash makes contact AFTER its windup ends (its cue went missing 50 ms before the hit). A
+  // travel strike (rush, leap) holds its cue until its contact (hit / deflect) or the dash ending without contact.
+  const dash = (per: number, ending: 'contact' | 'miss' | 'stagger') => {
+    const { bus, vfx } = harness();
+    const dt = 1 / 60; let tick = 0;
+    vfx.attach(bus, () => (tick + 1) * dt);
+    const live = () => (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(k => k.life && k.type === 'tell').length;
+    const ronin = { id: 2, kind: 'shogun', boss: 'hollowRonin', anim: 'windup', animProgress: 0, pos: v3(0, 0, -7), hp: 40, height: 2, telegraph: 'rush', yaw: 0 } as unknown as CharacterView;
+    vfx.update(0, [ronin], 0);
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 1, -7), kind: 'rush', duration: 0.6 }); // stamped 1/60: windup ends at tick 37
+    const windupEnd = 37, contact = 40; // the repro: the cue went missing at 0.617 s, the hit at 0.667 s
+    const seen: Record<number, number> = {};
+    for (tick = 1; tick <= 46; tick++) {
+      const dashing = tick >= windupEnd;
+      (ronin as { anim: string }).anim = !dashing ? 'windup' : ending === 'stagger' && tick >= contact ? 'stagger' : ending === 'miss' && tick >= contact ? 'recover' : 'rush';
+      (ronin as { telegraph?: string }).telegraph = dashing ? undefined : 'rush';
+      ronin.pos.z = dashing ? -7 + Math.min(tick - windupEnd, 3) * 2 : -7;
+      if (tick === contact && ending === 'contact') bus.emit('hit', { attackerId: 2, targetId: 1, pos: v3(0, 1, -1), damage: 3, kind: 'enemyRush', dir: v3(0, 0, 1), killed: false, heavy: true } as never);
+      if (tick % per !== 0 && tick !== contact) continue; // render every `per` steps (the contact's frame always)
+      vfx.update(per * dt, [ronin], tick * dt);
+      seen[tick] = live();
+    }
+    return seen;
+  };
+  it.each([1, 2])('the Ronin\'s dash (Sol\'s repro), %i step(s) per frame: its cue through the dash, drawn on the frame of its contact, gone from the next', per => {
+    const seen = dash(per, 'contact');
+    for (const t of Object.keys(seen).map(Number).filter(t => t <= 40)) expect(seen[t], `tick ${t}`).toBe(1);
+    expect(seen[40 + per]).toBe(0);
+  });
+  it.each([1, 2])('a dash that MISSES (it ends into recover), %i step(s) per frame: held through the dash, gone when it ends', per => {
+    const seen = dash(per, 'miss');
+    expect(seen[38 - (38 % per === 0 ? 0 : 1)] ?? seen[38]).toBe(1);
+    expect(seen[40]).toBe(0);
+  });
+  it.each([1, 2])('a dash broken by a STAGGER, %i step(s) per frame: gone at once, never held', per => {
+    const seen = dash(per, 'stagger');
+    expect(seen[40]).toBe(0);
+  });
+  it.each(['throw event', 'windup end'] as const)('a release (throw, shoot, fire) resolves on its %s: drawn on that frame, gone from the next (the projectile carries the danger)', how => {
+    const { bus, vfx } = harness();
+    const live = () => (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(k => k.life && k.type === 'tell').length;
+    const archer = { id: 2, kind: 'ninja', ninjaClass: 'archer', anim: 'bowDraw', animProgress: 0, pos: v3(0, 0, -9), hp: 4, height: 1.7, telegraph: 'shoot', yaw: 0 } as unknown as CharacterView;
+    vfx.update(0, [archer], 0);
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 1, -9), kind: 'shoot', duration: 0.5 });
+    vfx.update(0.3, [archer], 0.3); expect(live()).toBe(1);
+    if (how === 'throw event') bus.emit('throw', { ownerId: 2, projectileId: 77, pos: v3(0, 1.4, -9), vel: v3(0, 0, 30), kind: 'arrow' } as never);
+    else { (archer as { anim: string }).anim = 'bowRelease'; (archer as { telegraph?: string }).telegraph = undefined; }
+    vfx.update(0.2, [archer], 0.5); expect(live(), 'the release frame').toBe(1);
+    vfx.update(1 / 60, [archer], 0.5167); expect(live()).toBe(0);
   });
   it('a windup broken early (a stagger) or abandoned (idle) is not held: gone at once', () => {
     expect(run('slash', 1, 'stagger', 30)[30]).toBe(0);
