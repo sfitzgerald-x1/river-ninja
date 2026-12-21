@@ -143,7 +143,10 @@ describe("the forest's ground (post-stretch)", () => {
       for (const d of off.decor) if (!gone.has(`decor:${d.id}`) && !same(d, onD.get(d.id))) note(`decor #${d.id}`);
       const onZ = new Map(on.zones.map((q) => [q.id, q]));
       for (const z of off.zones) if (!gone.has(`zone:${z.id}`) && !same(z, onZ.get(z.id))) note(`zone #${z.id} ${z.kind}`);
-      if (!same(off.spawns, on.spawns)) note('spawns differ');
+      // (the spawns, but those a post-stretch job lists — the hunters' forest re-posts its hunters on the floor this edit shapes)
+      const listed = new Set([...(sr.replaced ?? []), ...(STRETCH_OF.get(off)?.replaced ?? [])].filter((q) => q.kind === 'enemy').map((q) => q.id));
+      const sp = (l: Level) => JSON.stringify({ ...l.spawns, enemies: l.spawns.enemies.filter((e) => !listed.has(e.id)) });
+      if (sp(off) !== sp(on)) note('spawns differ');
       if (!same(off.checkpoints, on.checkpoints)) note('checkpoints differ');
       // (a structure on a changed cell — the river's stepping-stone fords, now between two faces: the journey coder's — must be
       // gone from the finished level, listed by the job that removed it)
@@ -253,6 +256,8 @@ describe("the forest's ground (post-stretch)", () => {
       let wAt = '';
       for (const k of rec.edited) {
         if (!rock(k) || hf.slopeDeg(Xk(k), Zk(k)) > 50) continue;
+        // (a vertex inside a solid — D6's slit boxes stand in the notch's edge rock — is no top)
+        if (on.solids.some((q) => q.box.max.y > t.heights[k] + 1 && q.box.min.y < t.heights[k] + 1.8 && Xk(k) > q.box.min.x - 0.35 && Xk(k) < q.box.max.x + 0.35 && Zk(k) > q.box.min.z - 0.35 && Zk(k) < q.box.max.z + 0.35)) continue;
         if (reach[k] && ok[k]) {
           note(`a raised vertex reached at (${Xk(k)}, ${t.heights[k].toFixed(1)}, ${Zk(k)})`);
           continue;
@@ -372,7 +377,15 @@ export function beyondBounds(level: Level): { west: string[]; east: string[]; ri
     for (const f of floorV) if (Math.abs(f.z - z) <= 35 && Math.hypot(f.x - x, f.z - z) <= 35) m = Math.max(m, f.y);
     return m;
   };
+  // (a solid standing over the ground — D6's slit boxes in the notch, a wall — is no footing there; nor a gap between two
+  // narrower than a body: each box widened by the body's radius)
+  const near = level.solids.filter((q) => q.box.max.x > -140 && q.box.min.x < 132 && q.box.max.z > 530 && q.box.min.z < 692);
+  const covered = (x: number, z: number) => {
+    const g = hf.height(x, z);
+    return near.some((q) => q.box.max.y > g + 1 && q.box.min.y < g + 1.8 && x > q.box.min.x - 0.35 && x < q.box.max.x + 0.35 && z > q.box.min.z - 0.35 && z < q.box.max.z + 0.35);
+  };
   const foot = (x: number, z: number): { y: number } | null => {
+    if (covered(x, z)) return null;
     const w = W.waterAt(x, z);
     if (w && w.depth >= 0.8) return null;
     if (!realStandable(hf, x, z)) return null;
