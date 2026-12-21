@@ -314,7 +314,7 @@ describe('no valid appear point', () => {
     expect(w.events('teleport')).toHaveLength(0);
   });
 
-  it('player in a 3 × 3 m pen with chest-high walls (seen, but no line to his chest from 4.5–7.5 m): tries run out, retry every second, no teleport, no jitter', () => {
+  it('player in a 3 × 3 m pen with chest-high walls (seen, but no line to his chest from 4.5–7.5 m): tries run out; with no strike of any kind it phases out ONCE (no free kills) and holds, retrying every second — no arrival, no jitter', () => {
     const pen = [solid(box3(-2, 0, -2, 2, 1.25, -1.5)), solid(box3(-2, 0, 1.5, 2, 1.25, 2)), solid(box3(-2, 0, -1.5, -1.5, 1.25, 1.5)), solid(box3(1.5, 0, -1.5, 2, 1.25, 1.5))];
     const w = setup([spawn(101, at(0, 0, 8), Math.PI)], at(0, 0, 0), flatLevel(pen), 0);
     w.run(0.05);
@@ -326,23 +326,24 @@ describe('no valid appear point', () => {
       seqs.add(ph.debug().seq);
       if (ph.debug().search) searches.add(ph.debug().search);
     });
-    expect(w.events('teleport')).toHaveLength(0);
-    expect(ph.debug().fallback).toBe(true);
+    expect(w.events('teleport', (e) => e.phase === 'appear')).toHaveLength(0); // (no arrival)
+    expect(w.events('teleport', (e) => e.phase === 'vanish')).toHaveLength(1); // (its one vanish: the phase-out)
+    expect((ph as unknown as { perchOuts: number }).perchOuts).toBe(1);
     expect(ph.debug().search?.chosen ?? null).toBeNull();
     // PHANTOM.maxTries every tryGap, then one per fallbackRetry: ≈ 3 + (10 − 0.6 − 0.8) / 1 searches in 10 s
     expect(searches.size).toBeGreaterThanOrEqual(PHANTOM.maxTries + 6);
     expect(searches.size).toBeLessThanOrEqual(PHANTOM.maxTries + 10);
-    // no flicker: a sequence never even starts (no vanish begun and aborted); it keeps circling on the squad's ring
-    expect([...seqs]).toEqual(['none']);
+    // no flicker: the one phase-out (vanish → gone) and nothing begun and aborted
+    expect([...seqs].sort()).toEqual(['gone', 'none', 'vanish']);
   });
 
-  it('player on a 0.7 m perch 6 m up: no teleport (no landing can reach him), fallback', () => {
+  it('player on a 0.7 m perch 6 m up: no ARRIVAL (no landing can reach him); with no strike of any kind it phases out (no free kills)', () => {
     const w = setup([spawn(101, at(0, 0, 12), Math.PI)], at(0, 6.02, 0), flatLevel([solid(box3(-0.35, 0, -0.35, 0.35, 6, 0.35))]), 0);
     w.run(0.05);
     alertOn(w, w.phantoms[0]);
     w.run(6);
-    expect(w.events('teleport')).toHaveLength(0);
-    expect(w.phantoms[0].debug().fallback).toBe(true);
+    expect(w.events('teleport', (e) => e.phase === 'appear')).toHaveLength(0);
+    expect((w.phantoms[0] as unknown as { perchOuts: number }).perchOuts).toBeGreaterThan(0); // (its only vanish: the phase-out)
   });
 });
 
