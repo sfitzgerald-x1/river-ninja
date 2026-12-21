@@ -3,6 +3,7 @@ import type { Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { inValleyEdgeMask, VALLEY_EDGE_MASK } from '../../world/relief';
+import { jz, STRETCH_OF, unjz } from '../../world/stretch';
 import type { readForest } from './nature';
 import { forestReach, type ViewPlanes } from './range';
 
@@ -12,18 +13,23 @@ import { forestReach, type ViewPlanes } from './range';
 export function crestPines(level:Level) {
   const rows:{x:number;y:number;z:number;h:number;scale:number;yaw:number}[]=[];
   if(!level.farTerrain?.length) return rows;
-  const main=new Heightfield(level.terrain);
+  const main=new Heightfield(level.terrain), cuts=STRETCH_OF.get(level)?.cuts;
   for(const sign of [-1,1]) {
     const edge=sign<0 ? level.terrain.originX : main.maxX;
     const side=level.farTerrain.find(f=>sign<0 ? f.originX+(f.cols-1)*f.cellSize===edge : f.originX===edge);
-    const rng=new Rng(level.backdrop.seed ^ (sign<0?0x4811:0x7321));
+    const seed=level.backdrop.seed ^ (sign<0?0x4811:0x7321);
+    const original=new Rng(seed);
     for(const field of [main,...(side?[new Heightfield(side)]:[])]) {
       const {originZ,cellSize,cols}=field.data;
       const far=field!==main;
       // Keep negative space between groups. The distant fold can carry
       // trees past the village, but leave the summit axis and temple clear.
-      const end=Math.min(field.maxZ-10,far?755:VALLEY_EDGE_MASK.z1);
+      const end=Math.min(field.maxZ-10,jz(far?755:VALLEY_EDGE_MASK.z1,level));
+      // Extra near groups must not advance the stream used by the far
+      // field: its groves south of the first cut should stay put.
+      let rng=original;
       for(let start=originZ+21;start<end-23;start+=rng.range(31,65)) {
+        if(!far && start>=VALLEY_EDGE_MASK.z1-23 && rng===original) rng=new Rng(seed^0x91a3);
         const count=rng.int(3,7), size=rng.range(6.6,11.6);
         let lastRow=-1;
         for(let j=0;j<count;j++) {
@@ -46,7 +52,8 @@ export function crestPines(level:Level) {
           // Consume this post's random samples before masking it so a changed
           // keep-out doesn't redistribute every subsequent grove on this side.
           const h=size*rng.range(.54,1.13), scale=h*rng.range(.84,1.47), yaw=rng.range(0,Math.PI*2);
-          if(far || inValleyEdgeMask(x,z)) rows.push({x,y,z,h,scale,yaw});
+          if(rng!==original && cuts && z<=cuts[0].z) continue;
+          if(far || inValleyEdgeMask(x,cuts?unjz(z,cuts):z)) rows.push({x,y,z,h,scale,yaw});
         }
       }
     }

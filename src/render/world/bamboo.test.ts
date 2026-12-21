@@ -4,6 +4,7 @@ import type {CharacterView} from '../../core/contract';
 import {box3} from '../../core/math';
 import {makeTestLevel} from '../../core/testLevel';
 import {buildJourney} from '../../world';
+import {jz} from '../../world/stretch';
 import {Sight} from '../ink/sight';
 import {Grove} from './grove';
 import {CaneSpring} from './bamboo';
@@ -246,14 +247,16 @@ it('keeps a snow-loaded tip visible when the dry crown misses the frustum',()=>{
 });
 
 it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on seed %i', seed=>{
-  const grove=new Grove(buildJourney(seed));
+  const level=buildJourney(seed), grove=new Grove(level);
   expect(grove.fade.horizon).toBe(285);
   const crowns=grove.meshes.filter(m=>m.geometry.hasAttribute('loadedTip'));
   const point=new T.Vector3(),matrix=new T.Matrix4(),eye=new T.Vector3();
   const checked=new Set<string>();
   let excess=-Infinity;
-  for(let z=520;z<=880;z+=40) for(let x=-60;x<=60;x+=40) {
-    grove.update(eye.set(x,68,z));
+  const end=jz(880,level);
+  // Keep the same sample spacing through the inserted strips, including the last pose.
+  for(let z=520;z<end+40;z+=40) for(let x=-60;x<=60;x+=40) {
+    grove.update(eye.set(x,68,Math.min(z,end)));
     for(const mesh of crowns) {
       const tips=mesh.geometry.attributes.loadedTip;
       for(let i=0;i<mesh.count;i++) {
