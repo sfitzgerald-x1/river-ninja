@@ -36,6 +36,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
+import { joinBudget, leaveBudget, maySlot, wantSlot, type SlotHolder } from './pressure';
 
 /**
  * NO-DRAW ZONES — THE AUTHORED AMBUSH TRIGGERS. A save reload (src/game/runSave applySaveToLevel) and a debug start prune
@@ -390,7 +391,7 @@ function isProductionBuild(): boolean {
   return env?.PROD === true || proc?.env?.NODE_ENV === 'production';
 }
 
-export class ArcherActor implements EnemyActor {
+export class ArcherActor implements EnemyActor, SlotHolder {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
@@ -481,6 +482,14 @@ export class ArcherActor implements EnemyActor {
 
   // combat
   private squad: Squad | null = null;
+  /** PRESSURE: the target its slot (draw / release / arrow in flight) is aimed at; the world it is registered with. */
+  private slotTo: number | null = null;
+  /** PRESSURE: its slot is a TURN — held from the draw's start through the arrow's flight AND the cooldown after it (so k
+   *  archers at one target shoot at k archers' rate whatever their number); a called-off draw frees it at once. */
+  private slotTurn = false;
+  private budgetWorld: PhysicsWorld | null = null;
+  /** PRESSURE (tests / bench): draws it was refused for a full budget. */
+  readonly pressureStats = { waited: 0 };
   private book: ShotBook | null = null;
   private shot: Shot = 'none';
   private shotT = 0;
@@ -1207,6 +1216,10 @@ export class ArcherActor implements EnemyActor {
       this.squad = squadFor(ctx.physics, this.groupId);
       this.book = shotBookFor(this.squad);
     }
+    if (!this.budgetWorld && !this.retired) {
+      this.budgetWorld = ctx.physics;
+      joinBudget(ctx.physics, this);
+    }
     this.squad.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();
@@ -1830,6 +1843,10 @@ export class ArcherActor implements EnemyActor {
     // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
     if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
+      // PRESSURE: ready to shoot — it keeps its place in the queue for a slot (not when the zones refuse it: an archer that
+      // may not draw waits for nothing)
+      // (a fort post whose fort's volley is live — its boss in his fight — takes its turn by the fort's own order instead)
+      if (ctx.player && this.shot === 'none' && !this.fortVolleyLive(ctx) && this.zoneAllows(ctx, false)) wantSlot(ctx.physics, this, ctx.player.id, ctx.time);
       if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
         if (this.fortVolleyLive(ctx)) {
           // THE FORT VOLLEY: this post's own draw check admits a draw — it BIDS (settleVolley, once every actor has
@@ -1931,10 +1948,28 @@ export class ArcherActor implements EnemyActor {
     return this.book!.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin) && this.mayLand(win.from, win.to);
   }
 
+  /** PRESSURE (SlotHolder): the target of the slot it holds — a draw, a release, or an arrow still in flight — else null. */
+  slotTarget(): number | null {
+    if (this.dead || this.retired) return null;
+    if (this.shot === 'draw' || this.shot === 'release' || (this.arrowProj !== null && this.arrowProj.alive())) return this.slotTo;
+    if (this.slotTurn && this.cooldown > 0) return this.slotTo; // its turn's cooldown
+    this.slotTurn = false;
+    return null;
+  }
+
   private tryDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
     const book = this.book!;
     const chest = this.chestAt(P);
+    // (the zones, the answer rule, the fort's hold and the squad's books are all evaluated first, in drawAdmits and before
+    // it: an archer that may not draw holds no slot and waits in no queue)
     if (!this.drawAdmits(ctx, bow, chest)) return false;
+    // PRESSURE (1): the budget — at most PRESSURE.k archers of any group at one target; the longest-waiting takes the next
+    const tgt = ctx.player ? ctx.player.id : null;
+    if (tgt !== null && !maySlot(ctx.physics, this, tgt, ctx.time, this.fortVolleyLive(ctx))) {
+      this.pressureStats.waited++;
+      return false;
+    }
+    this.slotTo = tgt;
     this.drawIsAnswer = false;
     this.zoneAllows(ctx, true); // (spends an answer if he stands in a zone)
     const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
@@ -2213,6 +2248,7 @@ export class ArcherActor implements EnemyActor {
     }
     this.arrowId = proj.id;
     this.arrowProj = proj;
+    this.slotTurn = true; // (its turn runs on through the cooldown after this arrow)
     this.arrowTo = this.landing ? this.landing.to : ctx.time;
     if (this.landing) this.landing.key = 'arrow';
     this.shot = 'release';
@@ -2290,6 +2326,7 @@ export class ArcherActor implements EnemyActor {
   }
 
   private abortShot(reason: keyof ArcherActor['aborts']): void {
+    if (this.shot === 'draw') this.slotTurn = false; // a called-off draw frees its slot at once
     if (this.shot === 'draw') {
       this.aborts[reason]++;
       this.book?.cancel(this.id);
@@ -2353,6 +2390,8 @@ export class ArcherActor implements EnemyActor {
   retire(ctx: SimContext): void {
     if (this.retired) return;
     this.retired = true;
+    if (this.budgetWorld) leaveBudget(this.budgetWorld, this);
+    this.budgetWorld = null;
     for (const u of this.unlisten ?? []) u();
     this.unlisten = null;
     const reg = LIVE_ARCHERS.get(ctx.physics);
@@ -2482,6 +2521,7 @@ export class ArcherActor implements EnemyActor {
     }
   }
   private releaseSquad(): void {
+    this.slotTurn = false;
     this.abortShot('lost');
     this.unland(); // death / reset: every reservation of this archer is cancelled
     this.book?.cancel(this.id);
