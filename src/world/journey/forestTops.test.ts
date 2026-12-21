@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { MAX_WALK_SLOPE_DEG, type Level, type Solid } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../ascent/journey';
-import { FOREST_HUNT, inPolygon } from './forestHunt';
+import { FOREST_HUNT, huntReach, inPolygon } from './forestHunt';
 
 const REACH = 2.0;
 const SHEER = 6.8;
@@ -23,7 +23,10 @@ const T = { timeout: 1_800_000 };
 export function highTops(L: Level): { solids: { s: Solid; top: number; over: number; verdict: string }[]; bad: string[]; cells: number } {
   const hunt = L.hunts!.find((h) => h.id === FOREST_HUNT.id)!;
   const hf = new Heightfield(L.terrain);
-  const walk = (x: number, z: number) => hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG;
+  // (ground a hunter can ARRIVE on: walkable AND in the body's reach between the open edges — the hunt's bounds now run into the
+  // rock on the closed edges, where a walkable patch on the spur's knife is no ground anyone reaches: the lead's wording)
+  const reach = huntReach(L);
+  const walk = (x: number, z: number) => hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG && reach.has(x, z);
   const B = hunt.bounds;
   const xs = B.map((p) => p.x);
   const zs = B.map((p) => p.z);
