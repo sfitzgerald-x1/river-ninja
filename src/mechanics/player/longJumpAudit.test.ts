@@ -10,10 +10,10 @@
 //      hall's roof nor his court wall's top is reached.
 //  (E3) The hillside above the gorge (seed 3): the chain reaches the knife ridge's crest today (the ward is open); nothing
 //      reaches a rim, the valley head, the bounds or the shell; the two V creases it reaches are caught by the net.
-//  ROUND 2: (A) TRUE TODAY: the pagoda's tiers are climbed by a timed jump + double jump, and a Phase leap from its 93.2 tier
+//  ROUND 2: (A) TRUE TODAY: from the pagoda's first eave a timed jump + double jump lands on the second, and a Phase leap from its 93.2 tier
 //      lands on the west rim's plateau (arrival only); the plateau is not reached from outside the curtain. (C) today, after
-//      the Ronin's bell: from his gatehouse's top he drops into his open court or onto the open ground, and stands on no other
-//      top above his walls. (D) today's hillside launch by his fort is not reached. (E) a body PLACED on the shelf behind the
+//      the Ronin's bell: from his gatehouse's top a drop lands on his open court's floor, and no try stands on a top above
+//      his walls nearby (where else he lands is not asserted). (D) today's hillside launch by his fort is not reached. (E) a body PLACED on the shelf behind the
 //      crimson pavilion reaches her court's floor and the pavilion's top and makes no grounded landing above 60 m. (F) the
 //      'pocket' is a fin not reached from the ground.
 //  STRANDING (the Empress follow-up): the west low ground walks back to checkpoint 9; the basin below the fall walks
@@ -190,7 +190,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     const b = L.bounds;
     const bad = (x: number, y: number, z: number, g: boolean) => g && (y > 98 || x < b.min.x + 10 || x > b.max.x - 10 || z > b.max.z - 10 || shell.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && Math.abs(y - s.box.max.y) < 0.3));
     let n = 0;
-    for (const [x, z] of [[46, 772], [47.6, 790], [48, 808], [52.4, 795], [57.6, 795], [62, 789]] as [number, number][]) { const [h0, r] = ran(() => { let m = 0; for (let h = 0; h < 8; h++) m += tries(sim, p, x, z, 92, (h * Math.PI) / 4, true, 6, bad, [-0.4, 0.4]); return m; }); expect(r, `tries executed from (${x}, ${z})`).toBeGreaterThanOrEqual(24); n += h0; }
+    for (const [x, z] of [[46, 772], [47.6, 790], [48, 808], [52.4, 795], [57.6, 795], [62, 789]] as [number, number][]) { const [h0, r] = ran(() => { let m = 0; for (let h = 0; h < 8; h++) m += tries(sim, p, x, z, 92, (h * Math.PI) / 4, true, 6, bad, [-0.4, 0.4], undefined, -Infinity); return m; }); /* a try counts only if he stands (grounded) at its start */ expect(r, `tries executed from (${x}, ${z})`).toBeGreaterThanOrEqual(24); n += h0; }
     expect(n).toBe(0);
   }, 600_000);
   it('(E3) seed 3: the two V creases beside the run-rocks (reached only by that chain): the stuck-player net returns a body within 10 s', () => {
@@ -206,7 +206,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   // ROUND 2 (the world coder's pair search at the shared table's distances; the Lead's c321b512)
   // (R2-A) TRUE TODAY — RESTATE WHEN THE FORTRESS INTERIOR'S FIRST LANDING CAPS THE PAGODA ABOVE ROOF 1 (these two rows must then fail):
   // the measured counts: the tiers 31–44 / 60 each (seeds 1–3); the plateau from the 93.2 tier 21–23 / 1,504 of airReach's scripts.
-  it('(R2-A) TRUE TODAY (restate when the pagoda is capped): its tiers are climbed by a timed jump + double jump from the ring’s edge', () => {
+  it('(R2-A) TRUE TODAY (restate when the pagoda is capped): from its first eave (72.8) a timed jump + double jump from the eave’s edge lands on the second (77.9); the higher eaves are not climbed here, only their heights asserted', () => {
     const L = shut(1); const { sim, p } = rig(L, false);
     const eaves = L.solids.filter((s) => s.tag === 'pagoda' && s.box.max.y - s.box.min.y < 0.8).sort((a, b) => a.box.max.y - b.box.max.y);
     expect(eaves.map((e) => +e.box.max.y.toFixed(1))).toEqual([72.8, 77.9, 83, 88.1, 93.2]);
@@ -239,9 +239,9 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     for (const [x, z, yaw] of [[-33, 155, 0], [-25, 159, -0.4], [-41, 159, 0.4]] as [number, number, number][]) n += NEG(null, sim, p, x, z, 70, yaw, true, 20, (x2, y, z2, g) => g && Math.hypot(x2 + 33, z2 - 177) < 3 && y > 82.5);
     expect(n).toBe(0);
   }, 300_000);
-  it('(R2-E) a body PLACED on the shelf behind the crimson pavilion (52–54) reaches her court’s floor and the pavilion’s top, and makes no grounded landing above 60 m (movement from the shelf only; its reachability is not tested here)', () => {
+  it('(R2-E) a body PLACED on the shelf behind the crimson pavilion (52–54) reaches her court’s floor and the pavilion’s top, and makes no grounded landing above 60 m (every try starts standing on the shelf; movement from the shelf only; its reachability is not tested here)', () => {
     const L = shut(1); const { sim, p } = rig(L, false); let court = 0, high = 0, pav = 0; const pv = L.solids.find((s) => s.tag === 'crimson-pavilion')!;
-    for (let h = 0; h < 8; h++) { court += tries(sim, p, -40, 259, 56, (h * Math.PI) / 4, false, 6, (x, y, z, g) => g && x > -37 && x < -3 && z > 216 && z < 247 && y < 31); high += NEG(4, sim, p, -40, 259, 56, (h * Math.PI) / 4, false, 6, (_x, y, _z, g) => g && y > 60, undefined, undefined, 51.5); pav += tries(sim, p, -40, 259, 56, (h * Math.PI) / 4, false, 6, (x, y, z, g) => g && x > pv.box.min.x && x < pv.box.max.x && z > pv.box.min.z && z < pv.box.max.z && Math.abs(y - pv.box.max.y) < 0.3); }
+    for (let h = 0; h < 8; h++) { court += tries(sim, p, -40, 259, 56, (h * Math.PI) / 4, false, 6, (x, y, z, g) => g && x > -37 && x < -3 && z > 216 && z < 247 && y < 31, undefined, undefined, 51.5); high += NEG(4, sim, p, -40, 259, 56, (h * Math.PI) / 4, false, 6, (_x, y, _z, g) => g && y > 60, undefined, undefined, 51.5); pav += tries(sim, p, -40, 259, 56, (h * Math.PI) / 4, false, 6, (x, y, z, g) => g && x > pv.box.min.x && x < pv.box.max.x && z > pv.box.min.z && z < pv.box.max.z && Math.abs(y - pv.box.max.y) < 0.3, undefined, undefined, 51.5); }
     expect(court).toBeGreaterThan(0); expect(pav).toBeGreaterThan(0); expect(high).toBe(0);
   }, 300_000);
   it('(R2-F) the fin at (48, 535) (not a pocket): not reached from the ground round it', () => {
@@ -249,7 +249,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     for (const [x, z, yaw] of [[42, 535, Math.PI / 2], [54, 535, -Math.PI / 2], [48, 528, 0]] as [number, number, number][]) n += NEG(null, sim, p, x, z, 60, yaw, true, 20, (x2, y, z2, g) => g && Math.abs(x2 - 48) < 1.3 && z2 > 533 && z2 < 538.5 && y > 60);
     expect(n).toBe(0);
   }, 300_000);
-  it('(R2-C) today’s layout, after the Ronin’s bell: from his gatehouse’s top (58) he drops into his open court or onto the open ground round it; no other top above his walls (50.5)', () => {
+  it('(R2-C) today’s layout, after the Ronin’s bell: from his gatehouse’s top (58) a drop lands on his open court’s floor, and no try stands on any top above his walls (50.5) within x 0…110, z 60…200 (where else he lands is not asserted)', () => {
     const L = structuredClone(buildAscent(1)); L.spawns.enemies = []; const { sim, p } = rig(L, true);
     const tall = L.solids.filter((s) => s.box.max.y > 50.5 && !/gatehouse/.test(s.tag ?? '') && s.box.max.x > 0 && s.box.min.x < 110 && s.box.max.z > 60 && s.box.min.z < 200);
     const onTall = (x: number, y: number, z: number) => tall.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && Math.abs(y - s.box.max.y) < 0.3);
