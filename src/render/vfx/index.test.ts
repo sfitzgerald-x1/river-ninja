@@ -2141,7 +2141,8 @@ describe('InkVfx', () => {
       expect(m.elements[12] + m.elements[0] / 2).toBeCloseTo(pos.x + 2);
     }
     vfx.update(0.22, actors, 20.31); expect(stamps.count).toBe(3); // the frame its strike is due: held (the Lead's hold)
-    vfx.update(0.01, actors, 20.32); expect(stamps.count).toBe(1);
+    vfx.update(0.09, actors, 20.40); expect(stamps.count).toBe(3); // this frame carries a tick past its duration: still held
+    vfx.update(0.05, actors, 20.45); expect(stamps.count).toBe(1); // past the fallback
     vfx.update(0.54, actors, 20.85); expect(stamps.count).toBe(0);
   });
 
@@ -4059,6 +4060,44 @@ describe('an ordinary telegraph cue is drawn through the frame its strike lands'
     expect(seen[46]).toBe(1);
     expect(seen[48], 'the frame its strike lands').toBe(1);
     expect(seen[48 + per]).toBe(0);
+  });
+  it('a strike landing a frame AFTER its published end (mixed steps; its swipe on the hurting tick): drawn until the frame carrying the swipe, gone from the next', () => {
+    const { bus, vfx } = harness();
+    const dt = 1 / 60; let tick = 0;
+    vfx.attach(bus, () => (tick + 1) * dt);
+    const live = () => (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(k => k.life && k.type === 'tell').length;
+    const view = { id: 2, kind: 'ninja', ninjaClass: 'phantom', anim: 'windup', animProgress: 0, pos: v3(0, 0, -6), hp: 4, height: 1.7, telegraph: 'leap', yaw: 0 } as unknown as CharacterView;
+    vfx.update(0, [view], 0);
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 1, -6), kind: 'leap', duration: 0.8 }); // stamped 1/60: ends at 0.8167 (tick 49)
+    // the reviewer's case: the hit 0.8158 s after the tell opened, one tick past its end — tick 50, its swipe in that step
+    const strikeTick = 50, frames = [44, 46, 47, 49, 51, 52]; // renders of 1 and 2 steps: the strike's tick falls inside the 49 → 51 frame
+    const seen: Record<number, number> = {};
+    for (tick = 1; tick <= 52; tick++) {
+      const struck = tick >= strikeTick;
+      if (tick === strikeTick) bus.emit('swipe', { ownerId: 2, pos: v3(0, 1, -6), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), radius: 1.6, arc: 2, comboIndex: 0 } as GameEvents['swipe']);
+      (view as { anim: string }).anim = struck ? 'attack' : 'windup';
+      (view as { telegraph?: string }).telegraph = struck ? undefined : 'leap';
+      if (!frames.includes(tick)) continue;
+      const prev = frames[frames.indexOf(tick) - 1] ?? 0;
+      vfx.update((tick - prev) * dt, [view], tick * dt);
+      seen[tick] = live();
+    }
+    expect(seen[49], 'past its published end, not yet struck').toBe(1);
+    expect(seen[51], 'the frame carrying its swipe').toBe(1);
+    expect(seen[52]).toBe(0);
+  });
+  it('with no swipe and its view still winding up, the fallback holds it one frame past its duration, then drops it', () => {
+    const { bus, vfx } = harness();
+    const dt = 1 / 60; let tick = 0;
+    vfx.attach(bus, () => (tick + 1) * dt);
+    const live = () => (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(k => k.life && k.type === 'tell').length;
+    const view = { id: 2, kind: 'ninja', anim: 'windup', animProgress: 0.5, pos: v3(0, 0, -6), hp: 4, height: 1.7, telegraph: 'leap', yaw: 0 } as unknown as CharacterView;
+    vfx.update(0, [view], 0);
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 1, -6), kind: 'leap', duration: 0.8 });
+    const seen: Record<number, number> = {};
+    for (tick = 1; tick <= 54; tick++) { vfx.update(dt, [view], tick * dt); seen[tick] = live(); }
+    expect(seen[49]).toBe(1); expect(seen[50]).toBe(1); // its end, and one frame past it
+    expect(seen[53]).toBe(0);
   });
   it('a windup broken early (a stagger) or abandoned (idle) is not held: gone at once', () => {
     expect(run('slash', 1, 'stagger', 30)[30]).toBe(0);
