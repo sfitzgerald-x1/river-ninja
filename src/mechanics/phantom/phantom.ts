@@ -1916,6 +1916,11 @@ export class PhantomActor implements EnemyActor {
     if (!g || Math.abs(g.y - this.pos.y) > PHANTOM.strikeHalfHeight + 1e-6 || !bodyFree(ctx, g, [this], false)) return false;
     return this.leapLands(ctx, g, him);
   }
+  /** (the contract's CharacterView.untargetable) phased out for want of a strike: from its first tick (the vanish) to the
+   *  tick its marked return opens (endSequence / its appear clear `phaseOut`); never once dead. */
+  untargetableNow(): boolean {
+    return !this.dead && this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone');
+  }
   /** (no free kills) a return that cannot be made as chosen (no slot, its strike or its spot gone): back to holding —
    *  never an unmarked restore. */
   private backToHold(ctx: SimContext): void {
@@ -3094,6 +3099,11 @@ export class PhantomActor implements EnemyActor {
       hidden: false,
       aim: null,
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
+      // (no free kills) a phase-out is UNTARGETABLE from its first tick to the tick its marked return opens (the contract's
+      // `untargetable`: combat's lock-on drops / retargets it, pick skips it) — set ONLY then: an ordinary attack vanish, a
+      // portal step, the pursuit's hold on its line and the door line's own wait keep today's lock rule. An escort that
+      // phased out for want of a strike and is then held by the door line's wait stays flagged until its mark opens.
+      ...(this.untargetableNow() ? { untargetable: true } : {}),
       // (no free kills) a phase-out is UNTARGETABLE from its first tick: presence below the lockable threshold (no new lock)
       ...(this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone') ? { presence: Math.min(this.presence, PHANTOM.hittablePresence * 0.5) } : this.presence < 1 ? { presence: this.presence } : {}),
       // the announced warning is the whole tell + leap (it ends on the strike)

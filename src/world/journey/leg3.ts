@@ -51,7 +51,12 @@ export const LEG3 = {
   waystation: { y: 43.5 },
   K1: [27, 311] as XZ,
   K2: [50, 386] as XZ,
-  K3: { ground: [36, 414.1] as XZ, at: [36, 414] as XZ, radius: 3, hides: [[40, 430.5], [48, 430.5]] as XZ[], bait: [48, 424.6] as XZ, phantom: [44, 417] as XZ },
+  /** K3 (the lead's rulings on the enemies coder's measure): THE TWO HIDDEN BLADES ALONE (ids 2105 / 2106, group 232 kept).
+   *  The phantom LEFT K3 — a lone sentry beside hairpin 1 (`sentry`, its fight square `sentryGround`; id 2107, group 233).
+   *  The archer (2104) LEFT K3 and the leg: no post on its deck is blind to the landing, flat, clear of the perch rule AND out
+   *  of the slot gorge's wall-run chain, and no flat spot on leg 3 is the highest ground within 15 m (the perch rule) for a
+   *  fair lone archer — removed, its id left unused (the lead: kill count − 1). */
+  K3: { ground: [36, 414.1] as XZ, at: [36, 414] as XZ, radius: 3, hides: [[40, 430.5], [48, 430.5]] as XZ[], ids: [2105, 2106], sentry: [-3, 401.5] as XZ, sentryGround: [-7, 401] as XZ, sentryId: 2107 },
   /** the landing's downhill STONE KERB (the lead: 0.6 m, above the step height, so a knockback stops; the full length of the
    *  fight ground's downhill edge; World Art: stone 'kerb' — masonry joints, a 7 cm coping) */
   kerb: { x0: 30, x1: 42, z: 408.05, thick: 0.3, h: 0.6 },
@@ -239,11 +244,14 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     P.out.squads.push({
       key: 'K3',
       members: [
-        { kind: 'ninja', class: 'archer', pos: feet(th, K.bait[0], K.bait[1]), yaw: Math.PI, watch: [at, feet(th, 20, 413)] },
-        ...K.hides.map(([x, z]) => ({ kind: 'ninja' as const, class: 'blade' as const, pos: feet(th, x, z), yaw: Math.PI, ambush: { at, radius: K.radius } })),
-        { kind: 'ninja', class: 'phantom', pos: feet(th, K.phantom[0], K.phantom[1]), yaw: -Math.PI / 2 },
+        ...K.hides.map(([x, z], i) => ({ id: K.ids[i], kind: 'ninja' as const, class: 'blade' as const, pos: feet(th, x, z), yaw: Math.PI, ambush: { at, radius: K.radius } })),
       ],
     });
+    // K3's PHANTOM, RE-POSTED (id 2107 kept, explicit; its own group, 233, the next — no later leg-3 group): a lone
+    // sentry beside hairpin 1 (its fight square on the flat ground west of the bend, ≤ 10°), ≥ 44 m from every other post and
+    // from K3's trigger, ≥ 35 m from every shrine, off the gorge's parkour corridor, facing the hairpin it watches
+    fightGround(P, 'K3s', LEG3.K3.sentryGround);
+    P.out.squads.push({ key: 'K3s', members: [{ id: K.sentryId, kind: 'ninja', class: 'phantom', pos: feet(th, K.sentry[0], K.sentry[1]), yaw: yawOf({ x: 6 - K.sentry[0], y: 0, z: 406 - K.sentry[1] }) }] });
   }
 
   // ------------------------------------------------------------------------------------ the lesson and the gorge
