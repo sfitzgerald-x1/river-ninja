@@ -61,6 +61,20 @@ export interface FightResult {
   t: number;
   pipsLost: number;
   pipsBy: Record<string, number>;
+  /** EMPRESS-FAIR R3: her punish windows offered / attempted (the bot ran for it) / those with a sword hit landed; sword hits
+   *  in windows; offered within 12 m; pips lost while committed to a window, and in the 2 s after a window hit, by source. */
+  /** EMPRESS-FAIR: low-fire crossings attempted / jumped (a held jump at its edge) / ticked during the crossing */
+  fireX: { attempted: number; jumped: number; ticked: number };
+  safeAsk: { asked: number; found: number };
+  /** her longest stretch in her move state while she saw him (started nothing, outside a punish window), s */
+  idleMax: number;
+  /** her tells: published / delivered / cancelled / still live at the fight's end / settled twice (null: no book) */
+  tells: { published: number; delivered: number; cancelled: number; live: number; double: number } | null;
+  /** burn ticks by the pattern that lit the patch; seconds he stood in fire with no unburnt spot within 4 m (and with her ring lit) */
+  burnBy: Record<string, number>;
+  noWayOut: number;
+  noWayOutRing: number;
+  win: { offered: number; near: number; attempted: number; landed: number; hits: number; pipsIn: Record<string, number>; pipsAfter: Record<string, number>; why: Record<string, number> };
   empressHp: number;
   heaviesKilled: number;
   casts: number;
@@ -102,6 +116,16 @@ export interface FightResult {
 }
 
 export interface FightOptions {
+  /** EMPRESS-FAIR R3: the bot goes for her PUNISH WINDOW when one of her attacks resolves (default on). The average bot:
+   *  reaction as for any opening, only when it can arrive (≤ 12 m at the resolution, nothing of hers lit between), and it
+   *  hesitates 30 % of the time (no run); it swings and leaves when her two-cut may answer (half the window). The skilled
+   *  bot: every window it can reach (≤ 14.5 m), out before the two-cut. false = the old bot (the window ignored). */
+  useWindow?: boolean;
+  /** EMPRESS-FAIR low fire: the bot jumps her ground fire when it must cross it (a held jump; the average bot mistimes 1 in
+   *  5) and jumps out of a patch lit under it; default on. false = the old bot (it stops at fire's edge). */
+  jumpFire?: boolean;
+  /** the bot closes and cuts when she has started nothing for 3 s (an idle Empress); default on */
+  closeIdle?: boolean;
   /** THE REAL ARENA: a game level (e.g. `buildAscent(seed)` with its spawns cut to her fort's group). Her court, the
    *  player's start (inside its gate) and the rectangle the bot keeps to come from its fort record; the game's gate
    *  controller runs. Absent = the bench court (`empressCourt`). */
@@ -174,7 +198,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     startYaw = Math.atan2(inX, inZ);
   }
   const inKeep = (q: Vec3) => q.x >= keep.x0 && q.x <= keep.x1 && q.z >= keep.z0 && q.z <= keep.z1;
-  const w: Court = court({ heavies: o.heavies ?? true, playerAt: start, playerYaw: startYaw, level: o.arena, gates: !!o.arena });
+  const w: Court = court({ heavies: o.heavies ?? true, playerAt: start, playerYaw: startYaw, level: o.arena, gates: (o as { swing?: boolean }).swing ? 'swing' : !!o.arena });
   const p = w.real as Player;
   const E: EmpressActor = w.empress;
   const fire = fireField(w.sim.physics);
@@ -363,8 +387,54 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       else if (actNow === 'cutRecover' && !herCutMissed) herOpening = { ...window(now + EMPRESS.twoCut.recover), go: now + Math.max(DT, anticipate()), kind: 'cut' };
       else if (actNow === 'recover' && herOpening?.kind === 'land') herOpening.end = now + EMPRESS.levitate.landRecover; // touchdown seen: the window from it
       else if (actNow === 'recover' && herOpening?.kind === 'drop') herOpening.end = Infinity;
-      else if (actNow !== 'recover' && actNow !== 'descend') herOpening = null;
+      else if (actNow !== 'recover' && actNow !== 'descend' && herOpening?.kind !== 'window') herOpening = null;
       herActWas = actNow;
+    }
+    // EMPRESS-FAIR R3: her punish window opens as her attack resolves
+    {
+      const Ew = E as unknown as { windowOpen?: boolean; windowFrom?: number; windowUntil?: number };
+      const openNow = !!Ew.windowOpen && now < (Ew.windowUntil ?? -Infinity);
+      if (openNow && !winWas) {
+        win.offered++;
+        const dist0 = distXZ(p.pos, E.pos);
+        if (dist0 <= 12) win.near++;
+        if (useWindow) {
+          // nothing of hers lit between them (a burning patch on the straight run)
+          let lit = false;
+          for (let k = 1; k <= 10 && !lit; k++) {
+            const q = { x: p.pos.x + ((E.pos.x - p.pos.x) * k) / 11, y: floorY, z: p.pos.z + ((E.pos.z - p.pos.z) * k) / 11 };
+            if (burningAt(q)) lit = true;
+          }
+          const reach = kind === 'skilled' ? 14.5 : 12;
+          // (with the jump rule his own path through her low fire is no bar: he jumps it on the way in)
+          const fireBars = lit && !(o.jumpFire ?? true);
+          const go = !fireBars && dist0 <= reach && (kind === 'skilled' || rng.next() >= 0.3);
+          if (!go) why(dist0 > reach ? 'skip: too far' : fireBars ? 'skip: fire between' : 'skip: hesitated');
+          if (go && lit) why('fire between: jumps it');
+          winReached = false;
+          winGuarded = false;
+          winWaited = false;
+          const from = Ew.windowFrom ?? now;
+          const W = (Ew.windowUntil ?? now) - from;
+          // he swings through the window (her two-cut answers only a player in reach who is NOT attacking, after half of
+          // it: a bot that keeps swinging is not answered); the skilled bot is out a little before it closes
+          herOpening = { end: from + W - (kind === 'skilled' ? 0.15 : 0), commit: go, go: now + Math.max(DT, anticipate()), kind: 'window' };
+          winCommitted = go;
+          winLandedThis = false;
+          if (go) win.attempted++;
+        }
+      }
+      if (!openNow && winWas && herOpening?.kind === 'window') {
+        if (winCommitted && !winLandedThis) why(winReached ? (winGuarded ? 'no hit: a guard by her' : 'no hit: in reach, no hit') : winGuarded ? 'no hit: a guard by her' : winWaited ? 'no hit: waited at her fire' : 'no hit: did not arrive');
+        herOpening = null;
+        winCommitted = false;
+      }
+      if (winCommitted && herOpening?.kind === 'window') {
+        if (distXZ(p.pos, E.pos) <= 2.2) winReached = true;
+        if (heavies.some((h) => h.alive() && distXZ(h.pos, E.pos) < 4.5 && h.view().anim !== 'recover' && h.view().anim !== 'stagger')) winGuarded = true;
+      }
+      if (herOpening?.kind === 'window' && now >= herOpening.end) winCommitted = false;
+      winWas = openNow;
     }
     if (herOpening && !herOpening.told) {
       herOpening.told = true;
@@ -437,7 +507,35 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   let gained = 0;
   let lastHpSeen = p.hp();
   w.sim.events.on('heal' as never, (e: { amount: number }) => void (healEv += e.amount));
+  let crossing: { t: number; jump: boolean; ticked: boolean } | null = null;
+  let jumpHeld = false;
+  const fireX = { attempted: 0, jumped: 0, ticked: 0 };
+  /** (a guard on the bench itself) how often the bot looked for a way out of burning ground, and how often it found one */
+  const safeAsk = { asked: 0, found: 0 };
+  const burnBy: Record<string, number> = {};
+  let noWayOut = 0;
+  let noWayOutRing = 0;
   let killedBy = '';
+  const win = { offered: 0, near: 0, attempted: 0, landed: 0, hits: 0, pipsIn: {} as Record<string, number>, pipsAfter: {} as Record<string, number>, why: {} as Record<string, number> };
+  const why = (k: string) => (win.why[k] = (win.why[k] ?? 0) + 1);
+  let winReached = false;
+  let winGuarded = false;
+  let winWaited = false;
+  let winWas = false;
+  let winCommitted = false;
+  let winLandedThis = false;
+  let lastWinHitAt = -Infinity;
+  const useWindow = o.useWindow ?? true;
+  w.sim.events.on('hit', (e) => {
+    if (e.attackerId === p.id && e.targetId === E.id && e.kind !== 'shuriken' && e.kind !== 'fire' && e.damage > 0 && herOpening?.kind === 'window' && w.sim.time < herOpening.end + 0.4) {
+      win.hits++;
+      lastWinHitAt = w.sim.time;
+      if (!winLandedThis) {
+        winLandedThis = true;
+        win.landed++;
+      }
+    }
+  });
   w.sim.events.on('hit', (e) => {
     if (e.targetId !== p.id) return;
     // a guard's hit by its ATTACK (cleave / sweep / thrust; the riposte is 'shove')
@@ -449,6 +547,20 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       by = `empress/${src}`;
     }
     pipsBy[by] = (pipsBy[by] ?? 0) + e.damage;
+    if (by === 'empress/burn') {
+      // (a meter) which of her patterns lit the patch he burned in
+      const Es = E as unknown as { patchSrc?: Map<number, string> };
+      const srcs = new Set<string>();
+      for (const v of fire.views()) if (v.faction === 'enemy' && Math.hypot(p.pos.x - v.pos.x, p.pos.z - v.pos.z) <= v.radius) srcs.add(Es.patchSrc?.get(v.id) ?? '?');
+      for (const k of srcs) burnBy[k] = (burnBy[k] ?? 0) + 1;
+      if (E.effects.some((x) => x.kind === 'ring') && srcs.has('line')) burnBy['line, with a ring live'] = (burnBy['line, with a ring live'] ?? 0) + 1;
+    }
+    if (crossing && !crossing.ticked && by === 'empress/burn') {
+      crossing.ticked = true;
+      fireX.ticked++;
+    }
+    if (winCommitted && herOpening?.kind === 'window') win.pipsIn[by] = (win.pipsIn[by] ?? 0) + e.damage;
+    if (w.sim.time - lastWinHitAt <= 2) win.pipsAfter[by] = (win.pipsAfter[by] ?? 0) + e.damage;
     if (e.killed) killedBy = by;
     o.trace?.(`  HIT ${w.sim.time.toFixed(2)} ${by} dmg ${e.damage} P(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)}) E ${E.debug().act} mode ${p.motor.mode} last ${lastWhy} safe ${JSON.stringify(safeSpot())} heavyD ${Math.min(...w.heavies.filter((h) => h.alive()).map((h) => distXZ(h.pos, p.pos))).toFixed(1)}`);
   });
@@ -514,7 +626,9 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
         const a = (k / 8) * Math.PI * 2;
         const q = { x: p.pos.x + Math.sin(a) * r, y: p.pos.y, z: p.pos.z + Math.cos(a) * r };
         if (burningAt(q) || avoid?.(q)) continue;
-        if (Math.abs(q.x) > 16 || Math.abs(q.z) > 14) continue;
+        // inside the rectangle he keeps to (the bench court's, or the REAL arena's courtyard from its fort record: the old
+        // ± 16 / ± 14 about the origin refused every spot in her journey court, so he never walked out of burning ground there)
+        if (q.x < keep.x0 || q.x > keep.x1 || q.z < keep.z0 || q.z > keep.z1) continue;
         const d = r + distXZ(q, E.pos) * 0.01;
         if (d < bd) {
           bd = d;
@@ -581,7 +695,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     }
     // Berserk (production): pressed once the bot has NOTICED her opening (the punish window), when it is ready
     const bv = berserkView();
-    pressBerserk = !!o.berserk && !!bv && bv.unlocked && bv.cooldown <= 0 && !bv.active && (herOpening?.kind === 'land' || herOpening?.kind === 'drop' || herOpening?.kind === 'stagger') && commits(herOpening, E.pos) && distXZ(p.pos, E.pos) < 6;
+    pressBerserk = !!o.berserk && !!bv && bv.unlocked && bv.cooldown <= 0 && !bv.active && (herOpening?.kind === 'land' || herOpening?.kind === 'drop' || herOpening?.kind === 'stagger' || herOpening?.kind === 'window') && commits(herOpening, E.pos) && distXZ(p.pos, E.pos) < 6;
     const invincible = (bv?.active ?? 0) > 0;
     // 1. THREATS (skipped while invincible: berserk lets him stand in it)
     if (!invincible) {
@@ -591,6 +705,17 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
         const ring = e as RingEffect;
         const r = E.ringRadius(ring, now);
         const dd = distXZ(p.pos, ring.centre);
+        // EMPRESS-FAIR R1: in its WINDUP (a warning, not yet lit) a bot standing on its band leaves it the short way —
+        // inward when inside its radius, outward when beyond — and otherwise waits for it to light (then rolls as below)
+        if (ring.pending) {
+          const off = dd - EMPRESS.ring.outer;
+          if (Math.abs(off) <= EMPRESS.ring.thickness / 2 + 0.3 + 0.4) {
+            const away = off < 0 ? -1 : 1;
+            const keys = keysToward(E.pos, { x: ring.centre.x + ((p.pos.x - ring.centre.x) / (dd || 1)) * (EMPRESS.ring.outer + away * 3), y: floorY, z: ring.centre.z + ((p.pos.z - ring.centre.z) / (dd || 1)) * (EMPRESS.ring.outer + away * 3) });
+            if (keys.length) return at(E.pos, keys);
+          }
+          continue;
+        }
         if (dd < r && r - dd < 1.4 + 0.5 && !ring.hitIds.has(p.id) && rollOutAt < now) {
           rollOutAt = now + 0.6;
           dodgeDir = keysToward(E.pos, { x: p.pos.x + (p.pos.x - ring.centre.x) * 10 + 0.01, y: floorY, z: p.pos.z + (p.pos.z - ring.centre.z) * 10 });
@@ -661,6 +786,8 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       const imminent = tells.some((t) => !t.miss && t.kind !== 'fire' && now - t.t >= t.react && t.dur - (now - t.t) < 0.3 && t.dur - (now - t.t) > -0.1);
       if (burningAt(p.pos) && sees('burn') && !imminent) {
         const s = safeSpot();
+        safeAsk.asked++;
+        if (s) safeAsk.found++;
         if (s) {
           branch = 'burnOut';
           return at(E.pos, [...keysToward(E.pos, s), 'sprint']);
@@ -737,14 +864,17 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     // 2b. punish her when she is open
     // (an anticipated opening: he may start closing at the predicted moment even a little before it opens; he swings
     // only once it is open)
-    const open = d.act === 'recover' || d.act === 'drop' || d.act === 'stagger' || d.act === 'cutRecover' || d.act === 'flinch';
+    const open = d.act === 'recover' || d.act === 'drop' || d.act === 'stagger' || d.act === 'cutRecover' || d.act === 'flinch' || (herOpening?.kind === 'window' && now < herOpening.end);
     const guarded = heavies.some((h) => h.alive() && distXZ(h.pos, E.pos) < 4.5 && h.view().anim !== 'recover' && h.view().anim !== 'stagger');
     if ((open || d.act === 'descend') && herOpening && E.alive() && !guarded && commits(herOpening, E.pos)) {
       branch = 'punishHer';
       if (dE > 1.9) {
         // (2b) never INTO a drawn hit area that has not resolved: wait at its edge
         const step = { x: p.pos.x + ((E.pos.x - p.pos.x) / dE) * 1.2, y: floorY, z: p.pos.z + ((E.pos.z - p.pos.z) / dE) * 1.2 };
-        if (drawnArea(step)) return at(E.pos, []);
+        if (drawnArea(step)) {
+          if (herOpening?.kind === 'window') winWaited = true;
+          return at(E.pos, []);
+        }
         return at(E.pos, ['forward', 'sprint']);
       }
       if (!open) return at(E.pos, []);
@@ -768,6 +898,21 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       return at(E.pos, []);
     }
     holdCharge = 0;
+    // she has STARTED NOTHING for 3 s (standing in her move state — cornered, nothing she can cast at him this close):
+    // he closes and cuts, as a player would (never into a drawn area; her own two-cut is the answer he risks)
+    if ((o.closeIdle ?? true) && d.act === 'move' && (d.actT ?? 0) >= 3 && E.alive() && Math.abs(E.pos.y - p.pos.y) < 1.2 && !E.effects.length && !E.boltIds().length) {
+      const dI = distXZ(p.pos, E.pos);
+      if (dI < 9) {
+        branch = 'closeIdle';
+        if (dI > 1.9) {
+          const step = { x: p.pos.x + ((E.pos.x - p.pos.x) / dI) * 1.2, y: floorY, z: p.pos.z + ((E.pos.z - p.pos.z) / dI) * 1.2 };
+          if (!drawnArea(step)) return at(E.pos, ['forward', 'sprint']);
+        } else if (n - lastAtk >= 9) {
+          lastAtk = n;
+          return at(E.pos, [], ['attack']);
+        }
+      }
+    }
     // her fire is in the air: no swing now (a swing's recovery would eat the roll) — hold, keep the heavies off
     if (E.boltIds().length > 0 || E.effects.length > 0) {
       const nh = heavies.filter((h) => h.alive()).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
@@ -859,7 +1004,47 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       if (fireHold && !i.released.ability2) i.down.ability2 = true;
     }
     lastWhy = Object.keys(i.down).filter((k) => i.down[k as Action]).join('+') + '|' + Object.keys(i.pressed).filter((k) => i.pressed[k as Action]).join('+');
-    if (kind === 'spam' || i.pressed.dodge || p.motor.mode === 'dodge' || burningAt(p.pos)) return i;
+    if (kind === 'spam' || i.pressed.dodge || p.motor.mode === 'dodge') return i;
+    const grounded = p.motor.grounded;
+    const inFire = burningAt(p.pos);
+    // EMPRESS-FAIR LOW FIRE (the user: "you can jump over any orange colour on the ground"): her ground fire is jumpable
+    if (o.jumpFire ?? true) {
+      // a crossing ends once he is out of it, on the ground, nothing burning ahead
+      if (crossing && grounded && !inFire && w.sim.time - crossing.t > 0.3) crossing = null;
+      if (jumpHeld && !grounded) i.down.jump = true; // a held jump (clears 0.6 m)
+      if (grounded) jumpHeld = false;
+      // (2) burning ground under him (lit under him, or after a mistimed crossing): out by the shortest way, jumping
+      if (inFire) {
+        // (a meter) no way out within 4 m that does not burn — with her ring closing too?
+        if (!safeSpot()) {
+          noWayOut++;
+          if (E.effects.some((x) => x.kind === 'ring' && !(x as RingEffect).pending)) noWayOutRing++;
+        }
+        if (grounded && sees('burn')) {
+          i.pressed.jump = true;
+          i.down.jump = true;
+          jumpHeld = true;
+        }
+        return i;
+      }
+      const d0 = moveDirWorld(i);
+      if (!d0.x && !d0.z) return i;
+      const ahead0 = { x: p.pos.x + d0.x * 0.9, y: p.pos.y, z: p.pos.z + d0.z * 0.9 };
+      if (!burningAt(ahead0) || !grounded) return i;
+      // (1) crossing low fire: a held jump at its edge, with his usual miss rate (the average bot mistimes 1 in 5: he walks in)
+      if (!crossing) {
+        crossing = { t: w.sim.time, jump: kind === 'skilled' || rng.next() >= 0.2, ticked: false };
+        fireX.attempted++;
+        if (crossing.jump) fireX.jumped++;
+      }
+      if (crossing.jump) {
+        i.pressed.jump = true;
+        i.down.jump = true;
+        jumpHeld = true;
+      }
+      return i;
+    }
+    if (inFire) return i;
     const d = moveDirWorld(i);
     if (!d.x && !d.z) return i;
     const ahead = { x: p.pos.x + d.x * 0.9, y: p.pos.y, z: p.pos.z + d.z * 0.9 };
@@ -945,6 +1130,14 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     t,
     pipsLost: pips,
     pipsBy,
+    win,
+    fireX,
+    safeAsk,
+    idleMax: (E.stats as { idleMax?: number }).idleMax ?? 0,
+    tells: (E as unknown as { tellBook?: () => { published: number; delivered: number; cancelled: number; live: number; double: number } }).tellBook?.() ?? null,
+    burnBy,
+    noWayOut: noWayOut * DT,
+    noWayOutRing: noWayOutRing * DT,
     empressHp: E.hp(),
     heaviesKilled: heavies.filter((h) => !h.alive()).length,
     casts: E.stats.casts.fan + E.stats.casts.line + E.stats.casts.ring,
