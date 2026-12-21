@@ -2,6 +2,7 @@ import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { gorgeBanks } from '../ink/nib';
 import { reedBeds } from './confluence';
+import { CourtBars } from './barredGates';
 import { tributaries } from './tributary';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -59,6 +60,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private formMaterial: T.ShaderMaterial | null = null;
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
+  private bars?: CourtBars;
   private rites?: FortRites;
   private unbindCaches?: () => void;
   private sun?: T.DirectionalLight;
@@ -333,6 +335,10 @@ export class InkWorldRenderer implements WorldRenderer {
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
     if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
+    if (level.barredGates?.length) {
+      this.bars=new CourtBars(level.barredGates,field,events,eventTime);
+      this.root.add(this.bars.mesh);
+    }
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     forms.dressForest(walls,level.paths);
     forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
@@ -440,6 +446,7 @@ export class InkWorldRenderer implements WorldRenderer {
   restoreBell(fortId: number, rung: boolean) { this.rites?.restore(fortId, rung); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
+    this.bars?.update(time);
     this.rites?.update(time, dt);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
@@ -480,6 +487,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.ready = Promise.resolve();
     this.root.removeFromParent();
     this.rites?.dispose(); this.rites = undefined;
+    this.bars?.dispose(); this.bars=undefined;
     this.rustle?.off(); this.rustle = undefined;
     this.mistBed?.off(); this.mistBed = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;

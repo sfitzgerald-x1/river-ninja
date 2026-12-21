@@ -7,6 +7,9 @@
     <link rel="stylesheet" href="../src/style.css" />
   </head>
   <body>
-    <script type="module" src="../src/poc/world-art/main.ts"></script>
+    <script type="module">
+      if (new URLSearchParams(location.search).get('kit') === 'bars') import('../src/poc/world-art/barred.ts');
+      else import('../src/poc/world-art/main.ts');
+    </script>
   </body>
 </html>
