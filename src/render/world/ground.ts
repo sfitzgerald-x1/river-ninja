@@ -1,9 +1,47 @@
 import * as T from 'three';
 import type { Level, River, Solid, TerrainData } from '../../core/contract';
 
-/** Distant folds use the authored grid once, without walkable-ground
- * subdivision, contact maps, scatter, shadows or reflection proxies. */
-export function farGround(level: Pick<Level,'farTerrain'|'backdrop'>, field:T.Texture) {
+// A 4 m side skips every other post of the playable 2 m rim. Split only
+// the triangles touching that rim, never flatten the collision heightfield.
+function ridgeGeometry({cols,rows,cellSize,originX,originZ,heights}:TerrainData, main:TerrainData) {
+  const west=originX+(cols-1)*cellSize===main.originX;
+  const east=originX===main.originX+(main.cols-1)*main.cellSize;
+  const stitch=(west||east) && cellSize===2*main.cellSize;
+  const positions:number[]=[], indices:number[]=[];
+  for(let j=0;j<rows;j++) for(let i=0;i<cols;i++)
+    positions.push(originX+i*cellSize,heights[j*cols+i],originZ+j*cellSize);
+
+  for(let j=0;j<rows-1;j++) {
+    // The first interval can straddle the south boundary: its midpoint
+    // is the first playable post, not a sample outside the level.
+    let mid=-1;
+    if(stitch) {
+      const z=originZ+(j+.5)*cellSize, row=(z-main.originZ)/main.cellSize;
+      if(Number.isInteger(row) && row>=0 && row<main.rows) {
+        const col=west?0:main.cols-1;
+        mid=positions.length/3;
+        positions.push(main.originX+col*main.cellSize,main.heights[row*main.cols+col],z);
+      }
+    }
+    for(let i=0;i<cols-1;i++) {
+      const a=j*cols+i, b=a+cols, c=b+1, d=a+1;
+      // Preserve the original b–d diagonal and upward winding on both sides.
+      if(mid>=0 && east && i===0) indices.push(a,mid,d, mid,b,d);
+      else indices.push(a,b,d);
+      if(mid>=0 && west && i===cols-2) indices.push(b,c,mid, b,mid,d);
+      else indices.push(b,c,d);
+    }
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Distant folds use the authored grid without contact maps, scatter,
+ * shadows or reflection proxies. Each field remains one draw. */
+export function farGround(level: Pick<Level,'terrain'|'farTerrain'|'backdrop'>, field:T.Texture) {
   if (!level.farTerrain?.length) return [];
   const material=new T.ShaderMaterial({
     uniforms:{ ...T.UniformsUtils.clone(T.UniformsLib.fog), field:{value:field},
@@ -37,7 +75,11 @@ export function farGround(level: Pick<Level,'farTerrain'|'backdrop'>, field:T.Te
         vec3 ray=ridge-cameraPosition;
         float depth=length(ray)*fogDensity;
         float wash=1.-(.98-mist)*exp(-.71*depth*depth);
-        vec3 col=mix(tone,fogColor,wash);
+        // A lighter middle layer, with a little pigment surviving at the
+        // outer silhouette. Keep the summit wall behind the temple intact.
+        float side=smoothstep(122.,157.,abs(ridge.x));
+        vec3 middle=mix(tone,vec3(.88,.906,.918),.35+.54*wash);
+        vec3 col=mix(mix(tone,fogColor,wash),middle,side);
         // The vermilion sun prints through this last translucent wash,
         // but remains behind the opaque cliffs, pines and hall roof.
         float d=length(normalize(ray)-sun);
@@ -47,15 +89,8 @@ export function farGround(level: Pick<Level,'farTerrain'|'backdrop'>, field:T.Te
         #include <colorspace_fragment>
       }`,
   });
-  return level.farTerrain.map(({cols,rows,cellSize,originX,originZ,heights})=>{
-    const g=new T.PlaneGeometry(1,1,cols-1,rows-1);
-    for(let j=0;j<rows;j++) for(let i=0;i<cols;i++) {
-      const k=i+j*cols;
-      g.attributes.position.setXYZ(k,originX+i*cellSize,heights[k],originZ+j*cellSize);
-    }
-    g.deleteAttribute('uv');
-    g.computeVertexNormals();
-    const ridge=new T.Mesh(g,material);
+  return level.farTerrain.map(data=>{
+    const ridge=new T.Mesh(ridgeGeometry(data,level.terrain),material);
     ridge.name='Far ridge';
     ridge.renderOrder=90; // After the opaque valley, before the sky belts.
     return ridge;
