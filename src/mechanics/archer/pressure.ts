@@ -35,9 +35,12 @@
 import type { Actor } from '../../core/contract';
 import type { PhysicsWorld } from '../../core/physics';
 
-export const PRESSURE: { k: number } = {
+export const PRESSURE: { k: number; admitHold: number } = {
   /** turns (a draw → its arrow's flight → the cooldown after it) at one target at once, across all groups */
   k: 2,
+  /** s: a waiter blocks an award only if its own draw checks admitted a draw within this long (a squad's shot book that
+   *  refuses it a moment keeps its precedence; one its books keep refusing stops blocking anyone after this) */
+  admitHold: 3.0,
 };
 
 /** (bench / tests) the budget off, to measure against main. */
@@ -54,6 +57,12 @@ export interface PressureFacts {
   eligibleSince: number;
   /** the target it waits for */
   waitsFor: number | null;
+  /** sim time of the last step its own draw checks admitted a draw (only an archer that could draw blocks an award) */
+  admitAt: number;
+  /** a fort post: the sim time of its last bid in its fort's LIVE volley, and the fort that nominated it then (the fort's
+   *  gap open, none of its draws under way), else null */
+  fortBidAt: number;
+  fortBid: number | null;
 }
 export interface PressureArcher extends Actor {
   pressureFacts(): PressureFacts;
@@ -130,12 +139,23 @@ export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher
   if (fortPost) return used < PRESSURE.k;
   const mine = me.pressureFacts();
   let ahead = 0;
+  const nominees = new Set<number>();
   for (const a of actors) {
     if (a === me || !isPressureArcher(a) || !a.alive()) continue;
     const f = a.pressureFacts();
     // a waiter: eligible on this step (or the last, when it updates later in this step than `me`), for this target — and
     // not already holding a turn (one that took a turn earlier this step is a holder now, counted in `used`)
     if (f.waitsFor !== target || now - f.eligibleAt > dt + 1e-6 || f.shootingAt !== null || f.coolingAt !== null) continue;
+    // ... and one that CAN DRAW: its own draw checks admitted a draw within PRESSURE.admitHold — an archer its squad's books
+    // keep refusing keeps its age but blocks no award (Sol #446 (1): a waiter that could never draw shut a clear archer
+    // out for 576 updates); a moment's refusal (its own squad's 0.8 s spacing) keeps its precedence
+    if (now - f.admitAt > PRESSURE.admitHold + 1e-6) continue;
+    // a fort post counts only as its FORT's NOMINEE (its volley live, the fort's gap open): one per fort (Sol #446 (2));
+    // a post of a fort whose volley is not live is an ordinary waiter
+    if (now - f.fortBidAt <= dt + 1e-6) {
+      if (f.fortBid === null || nominees.has(f.fortBid)) continue; // (its fort's gap shut: it waits on its fort, not here)
+      nominees.add(f.fortBid);
+    }
     if (f.eligibleSince < mine.eligibleSince - 1e-9 || (Math.abs(f.eligibleSince - mine.eligibleSince) <= 1e-9 && a.id < me.id)) ahead++;
   }
   return used + ahead < PRESSURE.k;

@@ -30,7 +30,7 @@ class Fake implements Partial<Actor> {
   }
   pressureFacts(): PressureFacts {
     const live = this.alive_;
-    return { shootingAt: live ? this.shootingAt : null, coolingAt: live ? this.coolingAt : null, eligibleAt: live ? this.elig.eligibleAt : -Infinity, eligibleSince: this.elig.eligibleSince, waitsFor: this.elig.waitFor };
+    return { shootingAt: live ? this.shootingAt : null, coolingAt: live ? this.coolingAt : null, eligibleAt: live ? this.elig.eligibleAt : -Infinity, eligibleSince: this.elig.eligibleSince, waitsFor: this.elig.waitFor, admitAt: live ? this.elig.eligibleAt : -Infinity, fortBidAt: -Infinity, fortBid: null };
   }
 }
 class Arrow {
