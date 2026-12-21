@@ -1,5 +1,6 @@
 // THE HUNTERS' FOREST WITH THE REAL PLAYER (the Mechanics Lead's 1c17f63a): the verdicts of the movement coder's forest rows
-// on `rn/journey-forest` @ 2a3d2f2c (the routes row restated on dea2aa49), condensed. Journey seeds 1–3, with and without Phase. Every try is counted only if he
+// on `rn/journey-forest` @ 2a3d2f2c (the routes row restated on dea2aa49; sealing added on b47efeb1, the terrain coder's closed
+// west foot), condensed. Journey seeds 1–3, with and without Phase. Every try is counted only if he
 // stands at its start.
 //  (1) THE 2.0 m RULE: wherever he stands inside the hunt's bounds, his feet are at most 2.0 m over the highest ground a
 //      hunter arrives on within 1.5 m (walkable terrain, or a solid's top flush with it: the reading of `forestTops`). Tried
@@ -8,9 +9,22 @@
 //  (3) STUCK: bodies dropped round every solid in the bounds and along the run gap's channel; none is held in the air.
 //  (4) ROUTES: every forestGraph edge walks as recorded (seed 3's trail J6 → J7, which crossed 48° ground at (39.2, 606) on
 //      2a3d2f2c, goes round that band since dea2aa49).
-// NOT PINNED (findings with the journey and terrain coders, awaiting the Lead's ruling): the bounds' north and south edges
-// open across their whole width; the stands have no colliders (S0 → X1 straight 9.5 s against the lit way's 24.8 s); wadeable
-// footing back at the spur's toe in the channel (x 72.5–75, z 551–613).
+//  (5) SEALING (the Lead's ruling, bb03adfd): the WEST edge and the EAST edge are closed: from every 12 m of each, heading out
+//      with the kit's chains, he stands (on land: not swimming, not on a water run) at most 1.6 m beyond the west edge — a
+//      STATED LIMIT: 1.55 m on seed 2 at (−61.5, 67.3, 620.7), the Lead's bar being 1.5 — and at most 2.1 m beyond the east
+//      edge south of z 670 — a STATED LIMIT: there the forest floor runs on to the spur's foot 1.6–2.0 m past the bounds
+//      (x 56–61, z 577–632). Nothing in the channel behind the spur south of z 670 is land he stands on (x > 69: he swims, 1.6 m
+//      deep, or runs on the water for its 1.6 s), nor the spur's crest, the stair top's east ridge or the east wall's top (above
+//      70 m, x > 44, z 534–678).
+//      NOT PINNED (a finding with the terrain coder): just behind the spur's tip he STANDS on the east wall's toe at
+//      x 80.2–80.6, z 672.7–677.2, 61.6–61.9 m (54–65° ground just above the 61.58 surface), reached by a water run from the
+//      north-east corner; he swims or runs back north from it.
+//      OPEN BY DESIGN, NOT PINNED HERE (the movement coder's rows): the NORTH edge (z 684) across its whole width into the village
+//      green, and from the north-west corner up the slope to 72–75 m (z 687–708); the SOUTH edge (z 562): down the stair's line
+//      (x ≈ 23–41) through the gateway at x 34–41, off the plateau's west lip (x −24…4, z ≈ 542–546, a ~10 m drop to 54 m) and
+//      off its south lip (x 4…32, z ≈ 526, down to 52 m); every place south of the edge walks back to the stair top (the low
+//      ground through the cemetery and up through the stair's gateway, which stands open once that fort is cleared).
+// NOT PINNED: the stands have no colliders (S0 → X1 straight 9.5 s against the lit way's 24.8 s).
 import { describe, expect, it } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
 import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
@@ -84,6 +98,12 @@ function chain(sim: Sim, p: Player, x: number, z: number, yaw: number, back: num
   }
   return true;
 }
+/** Distance (m) from (x, z) to the bounds' polygon, 0 inside. */
+function beyond(B: { x: number; z: number }[], x: number, z: number): number {
+  if (inPolygon(B, x, z)) return 0; let bd = Infinity;
+  for (let i = 0; i < B.length; i++) { const a = B[i], b = B[(i + 1) % B.length]; const vx = b.x - a.x, vz = b.z - a.z; const t = Math.max(0, Math.min(1, ((x - a.x) * vx + (z - a.z) * vz) / (vx * vx + vz * vz))); bd = Math.min(bd, Math.hypot(a.x + vx * t - x, a.z + vz * t - z)); }
+  return bd;
+}
 const hasForest = (() => { try { return (level(1).hunts ?? []).some((h) => h.id === FOREST_HUNT.id); } catch { return false; } })();
 
 describe.skipIf(!hasForest)('the hunters\' forest with the real player (journey seeds 1–3)', () => {
@@ -115,6 +135,31 @@ describe.skipIf(!hasForest)('the hunters\' forest with the real player (journey 
         if (air >= 180 && Math.hypot(p.pos.x - a.x, p.pos.y - a.y, p.pos.z - a.z) < 0.3) held.push(`(${x}, ${z})`); }
       expect(drops).toBeGreaterThan(300);
       expect(held).toEqual([]);
+    }, 900_000);
+    it(`seed ${seed}: (5) the west and east edges are closed: nobody stands more than 1.6 m beyond the west, 2.1 m beyond the east (south of z 670), nor on land behind the spur`, () => {
+      const L = level(seed); const F = forest(L); const B = F.B; const zN = Math.max(...B.map((q) => q.z)), zS = Math.min(...B.map((q) => q.z));
+      for (const full of [false, true]) {
+        const { sim, p } = rig(L, full); let ran = 0; const worst = { W: 0, E: 0 }; const at = { W: '', E: '' }; const beyondSpur: string[] = [];
+        const see = (side: 'W' | 'E') => (x: number, y: number, z: number) => {
+          if (p.motor.mode === 'swim' || !p.body.grounded) return;
+          if ((p.motor as unknown as { skimming?: boolean }).skimming) return; // a water run, not land
+          if (x > 44 && z > 534 && z < 678 && y > 70 && beyondSpur.length < 4) beyondSpur.push(`(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}) high`);
+          if (x > 69 && z < 670 && z > 534 && beyondSpur.length < 4) beyondSpur.push(`(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}) beyond the spur`);
+          if (z <= zS || z >= (side === 'E' ? 670 : zN)) return; // the open south and north edges (and the NE corner's village bank)
+          const d = beyond(B, x, z); if (d > worst[side]) { worst[side] = d; at[side] = `(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)})`; } };
+        for (let i = 0; i < B.length; i++) { const a = B[i], b = B[(i + 1) % B.length]; if ((a.z === b.z && (a.z === zN || a.z === zS))) continue;
+          const side: 'W' | 'E' | null = Math.max(a.x, b.x) <= -44 ? 'W' : Math.min(a.x, b.x) >= 54 ? 'E' : null; if (!side) continue;
+          const len = Math.hypot(b.x - a.x, b.z - a.z);
+          for (let t = len / 2 % 12 || 6; t < len; t += 12) { const px = a.x + ((b.x - a.x) * t) / len, pz = a.z + ((b.z - a.z) * t) / len; let nx = (b.z - a.z) / len, nz = -(b.x - a.x) / len; if (!F.inB(px - nx * 2, pz - nz * 2)) { nx = -nx; nz = -nz; }
+            const sx = px - nx * 2, sz = pz - nz * 2; if (!F.inB(sx, sz) || !F.walkT(sx, sz)) continue; const yaw = Math.atan2(nx, nz);
+            for (let j = 0; j < 10; j++) if (chain(sim, p, sx, sz, yaw + ((j % 3) - 1) * 0.3, [4, 1.5, 7][j % 3], CHAINS[j % CHAINS.length], full, F.hf.height(sx - Math.sin(yaw) * [4, 1.5, 7][j % 3], sz - Math.cos(yaw) * [4, 1.5, 7][j % 3]), see(side))) ran++; } }
+        for (const [x, z] of [[44, 552], [50, 556], [54, 560]]) for (let j = 0; j < 10; j++) if (chain(sim, p, x, z, Math.PI / 2 + ((j % 3) - 1) * 0.3, [4, 1.5, 7][j % 3], CHAINS[j % CHAINS.length], full, F.hf.height(x - [4, 1.5, 7][j % 3], z), see('E'))) ran++;
+        const k = full ? 'with Phase' : 'no Phase';
+        expect(ran, `${k}: tries run from a standing start`).toBeGreaterThanOrEqual(120);
+        expect(worst.W, `${k}: the farthest beyond the west edge, at ${at.W}`).toBeLessThanOrEqual(1.6);
+        expect(worst.E, `${k}: the farthest beyond the east edge, at ${at.E}`).toBeLessThanOrEqual(2.1);
+        expect(beyondSpur, `${k}: land beyond the spur, or its crest / the ridge / the east wall's top`).toEqual([]);
+      }
     }, 900_000);
     it(`seed ${seed}: (4) every forestGraph edge walks as recorded`, () => {
       const L = level(seed); const G = forestGraph(buildJourney(seed)); /* (the graph reads the hunters' posts: the level with its enemies) */ const paths = new Map((L.paths ?? []).map((q) => [q.id, q]));
