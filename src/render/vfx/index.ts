@@ -102,6 +102,8 @@ class Stroke {
   swipeTime = NaN;
   cut?: 'sprint' | 'slide' | 'ordinary' | GameEvents['swipe']['style'];
   slash?: 'pending' | 'hit' | 'observed';
+  /** A target marker that does not count down (her fan's release cue: its duration is no impact time). */
+  marker = false;
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
   pos = new T.Vector3(); normal = new T.Vector3(); dir = new T.Vector3(); from = new T.Vector3();
   color = ink;
@@ -376,7 +378,7 @@ export class InkVfx implements VfxSystem {
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
-    s.slash = s.cut = undefined; s.portalId = 0; s.born = NaN;
+    s.slash = s.cut = undefined; s.portalId = 0; s.born = NaN; s.marker = false;
     s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
     return s;
   }
@@ -1297,6 +1299,11 @@ export class InkVfx implements VfxSystem {
         this.cancel('tell', e.enemyId);
         const s = this.stroke('tell', e.pos, e.duration, e.enemyId);
         if (e.kind === 'slash') s.slash = 'pending';
+        // Her fan's release cue (at his spot; its duration is the flight to a body standing still there, NOT the
+        // impact: running at the bolts meets them sooner — the Lead's ruling: the warning is the wind-up + the bolts'
+        // visible flight). A target marker, then: it does not grow toward that time.
+        const caster = this.actor(e.enemyId);
+        s.marker = e.kind === 'fire' && caster?.boss === 'dragonEmpress' && caster.castPattern === 'fan';
         s.color = e.kind === 'sweep' || e.kind === 'slam' || e.kind === 'thrust' ? gold : pink;
         s.power = Number(e.kind !== 'slash' && s.color === pink);
       }),
@@ -1856,7 +1863,8 @@ export class InkVfx implements VfxSystem {
         if (s.id === this.bossActor && this.feintOpen) break;
         const kind = tell?.ninjaClass;
         if (tell && (tell.telegraph === 'rush' || tell.telegraph === 'fire')) {
-          const span = 0.9 + t * t * 1.2;
+          // (a fan's release cue: a steady marker — its size never tracks the time left)
+          const span = s.marker ? 1.15 * (1 + 0.06 * Math.sin(time * 9)) : 0.9 + t * t * 1.2;
           this.glint(p.copy(s.pos), span, tell.telegraph === 'fire' ? ember : pink);
           if (tell.telegraph === 'rush') {
             this.v.set(Math.sin(tell.yaw), 0, Math.cos(tell.yaw));

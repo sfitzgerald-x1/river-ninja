@@ -87,6 +87,45 @@ describe('combat variety', () => {
   const empress = (anim: CharacterView['anim'], animProgress: number) => ({
     id: 2, kind: 'shogun', boss: 'dragonEmpress', anim, animProgress, telegraph: 'fire', pos: v3(0, 2.5, -10), yaw: Math.PI, hp: 9, height: 2.1,
   } as CharacterView);
+  it('her fan\'s release cue is a steady target marker (it never grows toward the stand-still flight time), her line\'s still counts down, and her bolt is drawn on every frame of its whole flight', () => {
+    const emberC = new T.Color('#ff8121'), c = new T.Color(), m = new T.Matrix4(), sc = new T.Vector3();
+    /** The size of the largest ember glint this frame (its outer star). */
+    const glintSize = (stamps: T.InstancedMesh) => {
+      let best = 0;
+      for (let i = 0; i < stamps.count; i++) {
+        c.fromBufferAttribute(stamps.instanceColor!, i);
+        if (Math.abs(c.r - emberC.r) + Math.abs(c.g - emberC.g) + Math.abs(c.b - emberC.b) > 0.02) continue;
+        stamps.getMatrixAt(i, m); sc.setFromMatrixColumn(m, 0); best = Math.max(best, sc.length());
+      }
+      return best;
+    };
+    const cue = (pattern: 'fan' | 'line') => {
+      const { bus, vfx, stamps } = harness();
+      const her = { ...empress('cast', 0.5), castPattern: pattern, castPhase: 'release' } as CharacterView;
+      vfx.update(0, [her], 0);
+      bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 0, -4), kind: 'fire', duration: 0.633 });
+      vfx.update(0.05, [her], 0.05); const early = glintSize(stamps);
+      for (let k = 1; k <= 10; k++) vfx.update(0.05, [her], 0.05 + k * 0.05);
+      return { early, late: glintSize(stamps) }; // at 0.55 s of its 0.633
+    };
+    const fan = cue('fan');
+    expect(fan.early).toBeGreaterThan(0);
+    expect(Math.abs(fan.late - fan.early) / fan.early).toBeLessThan(0.15); // steady: no count-down growth
+    const line = cue('line');
+    expect(line.late).toBeGreaterThan(line.early * 1.5); // her line's cue (an honest time: its lighting) still grows
+    // Her bolt in flight: drawn on every frame from its release until it lands, past the cue's 0.633 s.
+    // (a twin harness runs the same frames without it: the bolt's own stamps are the difference)
+    const live = harness(), none = harness();
+    const her = { ...empress('cast', 0.5), castPattern: 'fan', castPhase: 'release' } as CharacterView;
+    live.vfx.update(0, [her], 0); none.vfx.update(0, [her], 0);
+    const shot = { id: 77, pos: v3(0, 1.5, -9.5), vel: v3(0, 0, 9), owner: 'enemy' as const, spin: 0, stuck: false, kind: 'fireBolt' as const };
+    live.bus.emit('throw', { ownerId: 2, projectileId: 77, pos: shot.pos, vel: shot.vel, kind: 'fireBolt' });
+    for (let k = 1; k <= 54; k++) { // 0.9 s of flight
+      shot.pos = v3(0, 1.5, -9.5 + 9 * k / 60);
+      live.vfx.update(1 / 60, [her], k / 60, [shot]); none.vfx.update(1 / 60, [her], k / 60, []);
+      expect(live.stamps.count + live.drops.count, `frame ${k}`).toBeGreaterThan(none.stamps.count + none.drops.count + 3);
+    }
+  });
   it('draws the dragon for the Empress’s bolts, the gold comet for the Shogun’s and the ink-and-red one for the player’s; unknown bolts keep the comet', () => {
     const player = runner('idle', 0), shogun = { ...windup('shogun'), id: 3, boss: 'shogun', anim: 'idle' } as CharacterView;
     const actors = [player, { ...empress('idle', 0), telegraph: undefined }, shogun];
