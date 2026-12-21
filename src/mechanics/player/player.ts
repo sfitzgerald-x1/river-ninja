@@ -48,6 +48,9 @@ const UNSTUCK_S = 2.0, UNSTUCK_MOVE = 0.3, UNSTUCK_PUSH_S = 0.15, UNSTUCK_GAIN =
  *  ≥ 3 heading quadrants (UNSTUCK_PUSH_S each) and pressed jump / dodge / let-go (sneak) ≥ UNSTUCK_TRY_PRESSES times, and
  *  moved under UNSTUCK_MOVE — in ANY mode (a hang, mantle, climb, wall state, swim …). */
 const UNSTUCK_TRY_S = 3.0, UNSTUCK_TRY_PRESSES = 2;
+/** SLIDE-TOP (contract #470): on a flagged cap with EVERY exit blocked for this long (s), the validated safe return — an
+ *  unstuck return (no damage, no hurt; it does not touch any enemy or hunt state). */
+const SLIDE_TOP_BLOCK_S = 0.25;
 /** The net's THIRD test, CONFINED (the Lead, d98b8f4a): over UNSTUCK_CONF_S he pushed in ALL FOUR stick quadrants
  *  (UNSTUCK_CONF_PUSH_S each in total) and pressed jump / dodge / let-go ≥ UNSTUCK_CONF_PRESSES times, and his PLAN position
  *  never left a disc of radius UNSTUCK_CONF_R (height ignored: a wall run up and a slide back down stay in it). */
@@ -892,6 +895,7 @@ export class Player implements PlayerActor {
     // (review #408, finding 3) the step the gate carries him — the first one included — runs no test and restarts every
     // window: a nudge is the gate moving him, never a wedge
     if (this.nudgedNow) { this.ring.clear(); W.on = false; return false; }
+    if (m.slideTopBlocked >= SLIDE_TOP_BLOCK_S - 1e-9 && this.alive() && this.unstuckReturn(ctx, 'on a slide-off top, every exit blocked', m.slideTopBlocked)) return true;
     if (this.tryingAndHeld(ctx, mode)) return this.unstuckReturn(ctx, 'trying to leave, nothing moves him', UNSTUCK_TRY_S);
     if (this.confined(ctx)) return this.unstuckReturn(ctx, 'confined (bouncing in place / off the ground, enclosed)', UNSTUCK_CONF_S);
     const exempt = !this.alive() || this.spawning || this.phased || this.vanish ||
