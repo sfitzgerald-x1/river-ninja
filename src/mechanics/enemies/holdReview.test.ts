@@ -171,3 +171,55 @@ describe('SQUAD HOLD review (3): a player projectile that can reach the box wake
     expectSame(r);
   });
 });
+
+describe('SQUAD HOLD review (4): hit-stop — every clock the held tick advances matches update() on scaled steps', () => {
+  // a cell held while the game slows the step (FIXED_DT × scale, as main.ts does for hit-stop / the death slow-motion),
+  // including a FRACTIONAL first step, then woken by the player walking in: every private clock on every tick, and the
+  // tick of each blade's first throw, equal in all three worlds
+  const scales = (i: number): number => {
+    if (i >= 120 && i < 150) return 0.1;
+    if (i === 150) return 0.37; // a fractional first step of a new slow-down
+    if (i >= 151 && i < 200) return 0.5;
+    if (i >= 260 && i < 270) return 0.4;
+    return 1;
+  };
+  it('held through 0.1×, a fractional step and 0.5×, then woken: clocks and the first throw identical to both controls', () => {
+    const steps = 1300;
+    // a 5 m pillar he stands on once he comes in: out of their reach, so they THROW (perchLevel's rule)
+    const pillar = (): Solid => ({ id: 9921, box: box3(-1, 0, -13, 1, 5, -11), material: 'stone' }) as Solid;
+    const out: Record<string, { rows: string[][]; firstThrow: Record<number, number>; held: number }> = {};
+    for (const mode of ['full', 'thin', 'held'] as const) {
+      HOLD_SWITCH.on = mode === 'held';
+      try {
+        const sp = [spawn(4571, at(0, 0, 0), PI, { groupId: 328 }), spawn(4572, at(3, 0, 0), PI, { groupId: 328 })];
+        const w = mode === 'full' ? setup(sp, at(0, 0, 40), wideFlat([pillar()])) : setupActivated(sp, at(0, 0, 40), wideFlat([pillar()]));
+        // a cooldown running when the hold begins (as after an earlier fight)
+        for (const n of w.ninjas) (n as unknown as { throwCooldown: number; meleeRearm: number }).throwCooldown = 4.3;
+        const firstThrow: Record<number, number> = {};
+        w.sim.events.on('throw', (e) => {
+          if (firstThrow[e.ownerId] === undefined) firstThrow[e.ownerId] = Math.round(w.sim.time * 1e6);
+        });
+        const rows: string[][] = [];
+        for (let i = 0; i < steps; i++) {
+          w.player.health.invuln = 5;
+          // after the slow-downs he is up on the pillar 12 m in front of them (into sight and throwing range)
+          if (i >= 420) w.player.pos = at(0, 5, -12); // (in front of them: they face −z)
+          w.sim.step(emptyInput(), FIXED_DT * scales(i));
+          rows.push(w.ninjas.map(snap));
+        }
+        out[mode] = { rows, firstThrow, held: squadFor(w.sim.physics, 328).heldSteps };
+      } finally {
+        HOLD_SWITCH.on = true;
+      }
+    }
+    expect(out.held.held, 'held through the slow-down').toBeGreaterThan(150);
+    expect(Object.keys(out.full.firstThrow).length, 'a blade threw once he came in').toBeGreaterThan(0);
+    for (let i = 0; i < steps; i++) {
+      const f = out.full.rows[i].join('|');
+      if (out.thin.rows[i].join('|') !== f) expect(out.thin.rows[i], `tick ${i}: activation (hold off)`).toEqual(out.full.rows[i]);
+      if (out.held.rows[i].join('|') !== f) expect(out.held.rows[i], `tick ${i}: held`).toEqual(out.full.rows[i]);
+    }
+    expect(out.held.firstThrow).toEqual(out.full.firstThrow);
+    expect(out.thin.firstThrow).toEqual(out.full.firstThrow);
+  });
+});

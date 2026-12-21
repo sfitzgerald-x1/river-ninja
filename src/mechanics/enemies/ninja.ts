@@ -987,11 +987,7 @@ export class NinjaActor implements EnemyActor {
   update(ctx: SimContext): void {
     if (!this.admit(ctx)) return;
     const dt = ctx.dt;
-    // E-SLEEP.1: the time it slept (the Sim skipped it while dormant) — what this update's dt does not cover; cooldowns
-    // that would have run out meanwhile run out now (capped). Every-step and thin updates leave nothing uncovered.
-    const slept = this.lastUpdateAt === -Infinity ? 0 : ctx.time - this.lastUpdateAt - dt;
-    this.lastUpdateAt = ctx.time;
-    if (slept > 1e-6) this.elapseSlept(Math.min(slept, SLEEP.sleptCap));
+    this.creditSlept(ctx);
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
@@ -1385,6 +1381,16 @@ export class NinjaActor implements EnemyActor {
     return ok;
   }
   /**
+   * E-SLEEP.1, the opening of EVERY step a member advances (update() and the held tick share it): the time since its last
+   * step that this step's dt does not cover — skipped while dormant, or the shortfall when a hit-stop step is shorter
+   * than the one before — is credited to its cooldowns (capped); then its last-update time is this step's.
+   */
+  private creditSlept(ctx: SimContext): void {
+    const slept = this.lastUpdateAt === -Infinity ? 0 : ctx.time - this.lastUpdateAt - ctx.dt;
+    this.lastUpdateAt = ctx.time;
+    if (slept > 1e-6) this.elapseSlept(Math.min(slept, SLEEP.sleptCap));
+  }
+  /**
    * SQUAD HOLD: the step's at-rest bookkeeping of a HELD member, run by its cell instead of update() — exactly what
    * update() would change for a member at rest (it neither perceives anything, nor steers, nor moves: the cell's wake
    * box guarantees it), in update()'s own order: its clocks run, its distraction feed is read (every impact is outside
@@ -1396,7 +1402,9 @@ export class NinjaActor implements EnemyActor {
     // ONCE per step (whatever asks): the clocks of a step are advanced by its update OR by this, never both
     if (this.lastUpdateAt === ctx.time) return;
     const dt = ctx.dt;
-    this.lastUpdateAt = ctx.time;
+    // the same step opening as update(): its uncovered time credited first (a hit-stop step SHORTER than the last one
+    // leaves time no dt covers — update() credits it to the cooldowns, so the held tick does too)
+    this.creditSlept(ctx);
     const ears = earsFor(ctx);
     this.earsRef = ears;
     this.heardSeq = ears.lastSeq;
