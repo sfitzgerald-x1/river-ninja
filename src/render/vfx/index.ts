@@ -98,6 +98,7 @@ type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' |
  *  otherwise clear the hit's own paint before its frame. Two sets swapped, never allocated per frame. */
 const dropMeteor = (m: MeteorTell) => { m.active = false; };
 const dropTell = (w: FireTell) => { w.remaining = 0; };
+const dropStroke = (s: Stroke) => { s.life = 0; };
 class AfterFrame<T> {
   private queued = new Set<T>(); private due = new Set<T>();
   add(x: T) { this.queued.add(x); }
@@ -118,6 +119,9 @@ class Stroke {
   cut?: 'sprint' | 'slide' | 'ordinary' | GameEvents['swipe']['style'];
   slash?: 'pending' | 'hit' | 'observed';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
+  /** An announced landing's ring ('dive'): held by its tell's events, never a clock (`portalId` its tellId, `power` its
+   *  warning span); `litAt` the sim time it lit (NaN until then). */
+  held = false; litAt = NaN;
   pos = new T.Vector3(); normal = new T.Vector3(); dir = new T.Vector3(); from = new T.Vector3();
   color = ink;
 }
@@ -235,6 +239,7 @@ export class InkVfx implements VfxSystem {
   private warningsAfter = new AfterFrame<number>();
   private meteorsAfter = new AfterFrame<MeteorTell>();
   private litAfter = new AfterFrame<FireTell>();
+  private strokesAfter = new AfterFrame<Stroke>();
   /** Her fan's last volley (the fire bolts she threw on one event tick), and its release cue's target marker. */
   private fanVolley = { at: NaN, owner: -1, ids: [] as number[] };
   /** Its target markers, each bound to its own volley (a later cue never moves or clears one). */
@@ -364,7 +369,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
-    this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear();
+    this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear(); this.strokesAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
@@ -416,7 +421,7 @@ export class InkVfx implements VfxSystem {
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
-    s.slash = s.cut = undefined; s.portalId = 0; s.born = NaN;
+    s.slash = s.cut = undefined; s.portalId = 0; s.born = NaN; s.held = false; s.litAt = NaN;
     s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
     return s;
   }
@@ -478,7 +483,7 @@ export class InkVfx implements VfxSystem {
       this.clearMasterSwipe(e.targetId);
       this.cancel('mark', e.targetId); this.cancel('tell', e.targetId); this.cancel('charge', e.targetId);
       this.cancel('appear', e.targetId); this.cancel('vanish', e.targetId);
-      this.cancel('window', e.targetId); this.cancel('dive', e.targetId);
+      this.cancel('window', e.targetId); this.endLandings(e.targetId);
     } else {
       // Both events can precede the first render. The previous frame's actor view
       // can't say whether this hit broke the attack; resolve it on the next view.
@@ -732,16 +737,13 @@ export class InkVfx implements VfxSystem {
   }
   private land(e: GameEvents['land']) {
     const leap = this.leaps.get(e.id);
+    // An announced landing lays its shock at its lit event: none here (never drawn twice), and no ordinary landing ring.
+    if (leap !== undefined && this.landing(e.id)) { this.leaps.delete(e.id); return; }
     if (leap !== undefined) {
       // Only the Bandit King's own leap slams, with that leap's radius; a hop down (impact 10) just lands.
       this.leaps.delete(e.id);
       if (e.impact >= 12) {
-        this.cancel('slam', e.id);
-        const slam = this.stroke('slam', e.pos, 0.55, e.id);
-        this.ground(slam, 0.05); slam.radius = leap; slam.arc = this.rand.next() * tau;
-        // Cover per sector, once: the shock ring, cracks and dust stop short of walls and pillars.
-        this.side.crossVectors(slam.normal, slam.dir);
-        this.slamCover.compute(this.level, slam.pos, leap, slam.dir, this.side);
+        this.slamAt(e.pos, leap, e.id);
         // The shock's own dust replaces the ordinary landing ring and puffs, which would ignore cover.
         return;
       }
@@ -1057,6 +1059,8 @@ export class InkVfx implements VfxSystem {
         if (this.bossActor >= 0) this.endsAfter.add(this.bossActor);
       }),
       bus.on('groundTell', e => {
+        // A leaper's announced landing (the Bandit King's chop leap; kind read untyped until the contract has it).
+        if ((e.kind as string) === 'landing') { this.landingTell(e); return; }
         if (e.kind === 'meteor') {
           // Her meteor: its own slots (the mark, the dive and the impact), never a fire tell's.
           let slot = this.meteors[0];
@@ -1080,17 +1084,27 @@ export class InkVfx implements VfxSystem {
         // Authoritative whenever it arrives (#409): never inferred from the tell's age.
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
+        const ring = this.landing(e.ownerId, e.tellId);
+        if (ring) { ring.life = 0; if (ring.litAt === ring.litAt) this.cancel('slam', e.ownerId); }
       }),
       // ...and is painted until its owner's end (the step it can no longer hurt), never expired by a clock.
       (bus as unknown as EventBus<GameEvents & { groundTellEnd: { ownerId: number; tellId: number } }>).on('groundTellEnd', e => {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
+        const ring = this.landing(e.ownerId, e.tellId);
+        if (ring) this.strokesAfter.add(ring); // (drawn on the frame carrying its last step; gone from the next)
       }),
       // An announced tell (`litEvent`) lights on its owner's event, the tick its danger starts, never on a clock.
       bus.on('groundTellLit', e => {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.lit(t);
+        const ring = this.landing(e.ownerId, e.tellId);
+        if (ring && ring.litAt !== ring.litAt) {
+          // His landing: its ring lit at his true reach on this frame, and his ink shock starting (harmless aftermath).
+          ring.litAt = t;
+          this.slamAt(ring.pos, ring.radius, e.ownerId);
+        }
       }),
       bus.on('fireZone', e => {
         this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight);
@@ -1189,6 +1203,9 @@ export class InkVfx implements VfxSystem {
         this.cancel('stepIn', e.actorId); this.cancel('stepOut', e.actorId);
       }),
       bus.on('dropStart', e => {
+        // An announced landing already drew his ring (the tell came first on this tick): it is not drawn twice.
+        const held = this.landing(e.ownerId);
+        if (held) { held.from.copy(e.from); this.leaps.set(e.ownerId, held.radius); return; }
         this.cancel('window', e.ownerId); this.cancel('dive', e.ownerId);
         const s = this.stroke('dive', e.to, e.duration, e.ownerId);
         this.ground(s, 0.057); s.from.copy(e.from); s.radius = e.radius;
@@ -1571,7 +1588,19 @@ export class InkVfx implements VfxSystem {
   }
   private dive(s: Stroke, t: number) {
     const actor = this.actor(s.id);
-    if (actor && (actor.hp <= 0 || actor.anim === 'hurt' || actor.anim === 'dropLand')) { s.life = 0; return; }
+    if (s.held) {
+      // An announced landing: ended only by its events. Its warning fills over its published span; on its lit frame the
+      // whole disc it hurts is drawn lit — red to its true reach under the ink ring.
+      if (s.litAt === s.litAt) {
+        const r = s.radius;
+        this.arc(s, r, 0, tau, 0.16, 0.04, 1, ink);
+        this.arc(s, r * 0.97, 1.3, tau, 0.3, 0.05, 1, red, 0.02);
+        this.arc(s, r * 0.62, 2.1, tau, 0.5, 0.05, 0.85, red, 0.024);
+        this.arc(s, r * 0.25, 0.7, tau, 0.4, 0.05, 0.8, red, 0.026);
+        return;
+      }
+      t = Math.min(1, s.age / s.power);
+    } else if (actor && (actor.hp <= 0 || actor.anim === 'hurt' || actor.anim === 'dropLand')) { s.life = 0; return; }
     // Two broken brush pulls mark the actual reach on the landing plane.
     const r = s.radius, turn = t * 3.2;
     this.arc(s, r, turn, tau, 0.12, 0.04, 0.91, ink);
@@ -2069,7 +2098,36 @@ export class InkVfx implements VfxSystem {
     }
   }
 
-  private framesDrawn() { this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); this.litAfter.drawn(); }
+  /** His live announced landing ring (optionally the one with `tellId`). */
+  private landing(owner: number, tellId?: number): Stroke | undefined {
+    for (const s of this.strokes) if (s.life && s.held && s.type === 'dive' && s.id === owner && (tellId === undefined || s.portalId === tellId)) return s;
+    return undefined;
+  }
+  /** An announced landing (`groundTell` kind 'landing'): his ring round `a` at his TRUE reach, held through its warning
+   *  (no clock) until its lit event, lit on that frame, gone after its end. dropStart's ring, if it came first, is adopted. */
+  private landingTell(e: GameEvents['groundTell']) {
+    let s: Stroke | undefined;
+    for (const k of this.strokes) if (k.life && k.type === 'dive' && k.id === e.ownerId && !k.held) { s = k; break; }
+    if (!s) { s = this.stroke('dive', e.a, Infinity, e.ownerId); s.from.copy(this.actor(e.ownerId)?.pos ?? e.a); }
+    s.pos.copy(e.a); this.ground(s, 0.057);
+    s.life = Infinity; s.held = true; s.age = 0; s.litAt = NaN;
+    s.radius = e.radius ?? s.radius; s.power = Math.max(0.05, e.dangerStart ?? 0.6); s.portalId = e.tellId ?? -1;
+    if ((this.actor(e.ownerId)?.boss ?? (e.ownerId === this.bossActor ? this.boss : undefined)) === 'banditKing') this.leaps.set(e.ownerId, s.radius);
+  }
+  /** His landings end: a lit one (it may have hurt on a step of this frame) after this frame is drawn, a warning now. */
+  private endLandings(id: number) {
+    for (const s of this.strokes) if (s.life && s.type === 'dive' && s.id === id) { if (s.held && s.litAt === s.litAt) this.strokesAfter.add(s); else s.life = 0; }
+  }
+  /** His slam's ink shock: its ring, cracks and dust over `radius`, stopping short of cover (computed once). */
+  private slamAt(pos: Vec3, radius: number, id: number) {
+    this.cancel('slam', id);
+    const slam = this.stroke('slam', pos, 0.55, id);
+    this.ground(slam, 0.05); slam.radius = radius; slam.arc = this.rand.next() * tau;
+    // Cover per sector, once: the shock ring, cracks and dust stop short of walls and pillars.
+    this.side.crossVectors(slam.normal, slam.dir);
+    this.slamCover.compute(this.level, slam.pos, radius, slam.dir, this.side);
+  }
+  private framesDrawn() { this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); this.litAfter.drawn(); this.strokesAfter.drawn(); }
   private endEncounterFn = (id: number) => this.endEncounter(id);
   private clearWarningsFn = (id: number) => this.clearWarnings(id);
   private clearWarnings(id: number) {
@@ -2096,6 +2154,7 @@ export class InkVfx implements VfxSystem {
     this.masterRaging = false;
     // The fight's own marks go with it: his slam, charge scuffs, wall flash and tagged debris.
     this.cancel('slam', id); this.cancel('skid', id); this.cancel('flash', id); this.cancel('flourish', id); this.leaps.delete(id);
+    this.cancel('dive', id);
     for (const f of this.flecks) if (f.owner === id) f.life = 0;
   }
   private resetCast() { this.cast.peak = 0; this.cast.side = 0; }
@@ -2377,7 +2436,7 @@ export class InkVfx implements VfxSystem {
     this.burstBudget = burstChecksPerFrame;
     // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
     this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
-    this.meteorsAfter.run(dropMeteor); this.litAfter.run(dropTell);
+    this.meteorsAfter.run(dropMeteor); this.litAfter.run(dropTell); this.strokesAfter.run(dropStroke);
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;

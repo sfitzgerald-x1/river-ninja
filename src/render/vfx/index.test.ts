@@ -1434,6 +1434,65 @@ describe('four-boss signals', () => {
       for (let i = 1; i <= 5; i++) other.vfx.update(0.1, [shogun(-14 + i * 1.7)], i / 10);
       expect(strokesOf(other.vfx).some(s => s.life && s.type === 'skid')).toBe(false);
     });
+    // HIS ANNOUNCED LANDING (the Lead's tell audit): a 'landing' groundTell at his TRUE reach (3.5 m), lit on the landing
+    // tick by its event, ended by groundTellEnd. dropStart still fires on the same tick: never drawn twice.
+    const landing = { ownerId: 2, kind: 'landing', a: v3(0, 0, -6), radius: 3.5, duration: 0.8, dangerStart: 0.6, startTime: 0, tellId: 5, litEvent: true } as unknown as GameEvents['groundTell'];
+    const announce = (bus: EventBus<GameEvents>, vfx: InkVfx) => {
+      vfx.update(0, [king('idle', -8)], 0);
+      bus.emit('groundTell', landing);
+      bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius: 3.0 });
+    };
+    const rings = (vfx: InkVfx) => (strokesOf(vfx) as unknown as { type: string; life: number; id: number; litAt: number }[]).filter(k => k.life && k.type === 'dive' && k.id === 2);
+    const slams = (vfx: InkVfx) => strokesOf(vfx).filter(k => k.life && k.type === 'slam' && k.id === 2).length;
+    /** The furthest any ribbon paints from the landing point. */
+    const reach = (ribbons: T.InstancedMesh) => Math.max(0, ...painted(ribbons).map(q => Math.hypot(q.x, q.z + 6)));
+    const impact = (bus: EventBus<GameEvents>, end = true) => {
+      bus.emit('groundTellLit', { ownerId: 2, tellId: 5 });
+      bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
+      if (end) bus.emit('groundTellEnd' as never, { ownerId: 2, tellId: 5 } as never);
+    };
+    it('announced landing: one ring (dropStart adds none), held past its clock, lit at his true reach on the landing frame, gone after groundTellEnd; one shock', () => {
+      const { bus, vfx, ribbons } = harness(); engage(bus);
+      announce(bus, vfx);
+      expect(rings(vfx)).toHaveLength(1);
+      vfx.update(0.3, [king('idle', -7)], 0.3);
+      vfx.update(0.6, [king('idle', -6.5)], 0.9); // past its warning and its duration on the clock: still held, not lit
+      expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeNaN();
+      impact(bus); // the landing tick: lit, the damage, its end
+      vfx.update(1 / 60, [king('dropLand', -6)], 0.9167);
+      expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeGreaterThan(0);
+      const r = reach(ribbons); expect(r).toBeGreaterThan(3.3); expect(r).toBeLessThanOrEqual(3.5 + 0.12);
+      expect(slams(vfx)).toBe(1); // laid once, at the lit event (land lays none)
+      vfx.update(1 / 60, [king('dropLand', -6)], 0.9333);
+      expect(rings(vfx)).toHaveLength(0); // gone from the next frame
+    });
+    it('announced landing, two steps in one frame: lit and hurting in step 1, the King defeated in step 2: drawn on that frame, gone from the next', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      announce(bus, vfx); vfx.update(0.6, [king('idle', -7)], 0.6);
+      impact(bus, false); // step 1: lit, the damage
+      bus.emit('hit', { attackerId: 1, targetId: 2, pos: v3(0, 1, -6), damage: 99, kind: 'sword', dir: v3(0, 0, -1), killed: true, heavy: false } as never); // step 2
+      bus.emit('bossDefeated', { enemyId: 2, fortId: 1, boss: 'banditKing' });
+      vfx.update(1 / 30, [king('dropLand', -6)], 0.6333); expect(rings(vfx), 'the landing frame').toHaveLength(1);
+      vfx.update(1 / 30, [king('dropLand', -6)], 0.6667); expect(rings(vfx)).toHaveLength(0);
+    });
+    it('announced landing, LETHAL: playerDied on the landing tick, its ring still drawn on that frame, gone from the next', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      announce(bus, vfx); vfx.update(0.6, [king('idle', -7)], 0.6);
+      bus.emit('groundTellLit', { ownerId: 2, tellId: 5 });
+      bus.emit('playerDied', {} as GameEvents['playerDied']);
+      bus.emit('hit', { attackerId: 2, targetId: 1, pos: v3(1, 0.5, -6), damage: 1, kind: 'enemyMelee', dir: v3(0, 0, 1), killed: true, heavy: true } as never);
+      bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
+      bus.emit('groundTellEnd' as never, { ownerId: 2, tellId: 5 } as never);
+      vfx.update(1 / 30, [king('dropLand', -6)], 0.6333); expect(rings(vfx), 'the landing frame').toHaveLength(1);
+      vfx.update(1 / 30, [king('dropLand', -6)], 0.6667); expect(rings(vfx)).toHaveLength(0);
+    });
+    it('announced landing cancelled in its warning: gone at once, never lit, no shock', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      announce(bus, vfx); vfx.update(0.3, [king('idle', -7)], 0.3);
+      bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 });
+      vfx.update(1 / 60, [king('hurt', -7)], 0.3167);
+      expect(rings(vfx)).toHaveLength(0); expect(slams(vfx)).toBe(0);
+    });
     it('clears his slam, scuffs, wall flash and debris when he is defeated, and nobody else’s', () => {
       const { bus, vfx } = harness(); engage(bus); leap(bus, vfx);
       vfx.update(0.05, [king('idle', -6)], 0.75);
