@@ -20,6 +20,7 @@ import * as A from '../../world/ascent';
 import { alongYaw } from '../bandit/botkit';
 import { chestOf } from '../shared/targeting';
 import { decentBot, hintFor, type BenchEvent, type BotSense } from './bench';
+import { PHANTOM_AI } from '../phantom/phantom';
 
 const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -130,6 +131,8 @@ export interface RunOut {
   unhurtMax?: number;
   /** highest feet (m) */
   maxY?: number;
+  /** portal arrivals outside the forecourt's walls (|x| > 22 or z < 0 or z > 29) */
+  arrivalsOutside?: number;
 }
 const isDead = (a: Actor) => ((a as B).isDead ? (a as B).isDead() : !a.alive());
 function senseOf(sim: Sim, player: Actor, foes: Actor[], events: BenchEvent[]): BotSense {
@@ -419,6 +422,7 @@ export function runOne(o: RunOpts): RunOut {
       return Math.max(best, allDead - from);
     })(),
     maxY,
+    arrivalsOutside: appears.filter((e) => { const q = e.p.to as Vec3; return Math.abs(q.x) > 22 || q.z < 0 || q.z > 29; }).length,
   };
 }
 
@@ -572,10 +576,12 @@ export const FC_GUARD: EnemySpawn[] = [
   { id: 953, kind: 'ninja', class: 'heavy', pos: { x: 15, y: 0, z: 14 }, yaw: Math.PI, groupId: 51 },
   { id: 954, kind: 'ninja', class: 'blade', pos: { x: 11, y: 0, z: 17 }, yaw: Math.PI, groupId: 51 },
 ];
-export interface GWOut { died: 'guard' | 'watch' | null; lostGuard: number; lostTotal: number; secsGuard: number; secsWatch: number; timedOut: boolean; guardKilled: number; watchKilled: number; sprung: boolean }
-export function guardWatchRun(entry: Entry, seed: number, hp = 7): GWOut {
+/** The blade squad of three only (the lead's ruling: the heavy and its blade leave the forecourt). */
+export const FC_SQUAD3 = FC_GUARD.slice(0, 3);
+export interface GWOut { died: 'guard' | 'watch' | null; lostGuard: number; lostTotal: number; secsGuard: number; secsWatch: number; timedOut: boolean; guardKilled: number; watchKilled: number; sprung: boolean; hide3Free: boolean }
+export function guardWatchRun(entry: Entry, seed: number, hp = 7, guardSpawns: EnemySpawn[] = FC_GUARD, watchN = 3): GWOut {
   const L = forecourtLevel(true);
-  L.spawns.enemies = FC_GUARD.map((g) => ({ ...g, pos: { ...g.pos } }));
+  L.spawns.enemies = guardSpawns.map((g) => ({ ...g, pos: { ...g.pos } }));
   const R = FC_ROUTE[entry];
   L.spawns.player = { ...R.start };
   const sim = new Sim(L);
@@ -608,7 +614,7 @@ export function guardWatchRun(entry: Entry, seed: number, hp = 7): GWOut {
     if (guardEnd < 0 && guard.every(isDead)) {
       guardEnd = sim.time;
       lostGuard = hp0 - player.hp();
-      components.spawnSome(sim, L, fcSpawns(3));
+      components.spawnSome(sim, L, fcSpawns(watchN));
       watch = sim.actors.filter((a) => (a as B).groupId === 77);
     }
     if (springAt < 0 && events.some((e) => e.type === 'ambush' && e.p.groupId === 77)) springAt = sim.time;
@@ -639,6 +645,13 @@ export function guardWatchRun(entry: Entry, seed: number, hp = 7): GWOut {
     guardKilled: guard.filter(isDead).length,
     watchKilled: watch.filter(isDead).length,
     sprung: springAt >= 0,
+    // the 3rd member (hide 3): killed without ever vanishing (cut down at its hide)
+    hide3Free: (() => {
+      const m = watch.find((a) => a.id === 902);
+      if (!m || !isDead(m)) return false;
+      const dh = log.find((e) => e.type === 'hit' && e.p.targetId === 902 && e.p.killed === true);
+      return !!dh && !log.some((e) => e.type === 'teleport' && e.p.actorId === 902 && e.p.phase === 'vanish' && e.time < dh.time);
+    })(),
   };
 }
 
@@ -839,6 +852,69 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
       delete FC_SLIDE.southSlot;
       for (const [nm, at] of [['west margin (−20, 11)', { x: -20, y: 0, z: 11 }], ['west margin (−17, 11)', { x: -17, y: 0, z: 11 }], ['east margin (19, 11)', { x: 19, y: 0, z: 11 }], ['SW corner (−20, 1.5)', { x: -20, y: 0, z: 1.5 }], ['NW corner (−20, 27)', { x: -20, y: 0, z: 27 }], ['before the doors (0, 27.5)', { x: 0, y: 0, z: 27.5 }]] as const) S(nm, at as Vec3);
       FC_SLIDE.on = false;
+    }
+    const gwLine = (name: string, rs: GWOut[]) => {
+      const alive = rs.filter((r) => !r.died);
+      return `FC ${name} | deaths ${rs.filter((r) => r.died).length}/${rs.length} (in the guard ${rs.filter((r) => r.died === 'guard').length}, in the watch ${rs.filter((r) => r.died === 'watch').length}) timeouts ${rs.filter((r) => r.timedOut).length} | pips lost at the end of the guard median ${f1(med(rs.map((r) => r.lostGuard)))} worst ${Math.max(...rs.map((r) => r.lostGuard))} | at the end median ${f1(med(rs.map((r) => r.lostTotal)))} worst ${Math.max(...rs.map((r) => r.lostTotal))} | s guard median ${f1(med(rs.filter((r) => r.secsGuard >= 0).map((r) => r.secsGuard)))} watch median ${f1(med(rs.filter((r) => r.secsWatch >= 0).map((r) => r.secsWatch)))} | watch sprung ${rs.filter((r) => r.sprung).length} | survivors' pips left median ${f1(med(alive.map((r) => r.lostTotal >= 0 ? (r as B).hp0 - r.lostTotal : NaN)))} | hide 3 cut down before it ever vanished ${rs.filter((r) => r.hide3Free).length}/${rs.length}`;
+    };
+    if (rows.has('h')) {
+      // THE NEW ORDER (the lead's ruling): the blade squad of three, then the watch with the trigger at (0, 13), radius 7
+      Object.assign(FC_OVR, { trigger: { x: 0, y: 0, z: 13 } });
+      const V: [string, EnemySpawn[], number][] = [
+        ['(A) squad of 3 → watch of 3', FC_SQUAD3, 3],
+        ['(A1) squad of 3 posted apart (−13, 6) (2, 20) (14, 5) → watch of 3', [{ ...FC_SQUAD3[0] }, { ...FC_SQUAD3[1], pos: { x: 2, y: 0, z: 20 } }, { ...FC_SQUAD3[2], pos: { x: 14, y: 0, z: 5 } }], 3],
+        ['(A2) squad of 2 → watch of 3', FC_SQUAD3.slice(0, 2), 3],
+        ['(A3) squad of 3 → watch of 2', FC_SQUAD3, 2],
+      ];
+      const which = (ENV.LW_H ?? 'A,A1,A2,A3').split(',');
+      for (const [nm, g, wn] of V) {
+        const tag = nm.slice(1, nm.indexOf(')'));
+        if (!which.includes(tag)) continue;
+        for (const hp of (ENV.LW_HP ?? '7').split(',').map(Number))
+          for (const e of ['west', 'east'] as Entry[]) {
+            const rs = Array.from({ length: SEEDS }, (_, i) => ({ ...guardWatchRun(e, i + 1, hp, g, wn), hp0: hp }));
+            console.log(gwLine(`h ${nm}, enters at ${hp} / 7, ${e}`, rs));
+          }
+      }
+      for (const k of Object.keys(FC_OVR)) delete (FC_OVR as B)[k];
+    }
+    if (rows.has('h3')) {
+      // (D) hide 3's member with the trigger at (0, 13): its hide moved (layout only)
+      Object.assign(FC_OVR, { trigger: { x: 0, y: 0, z: 13 } });
+      for (const [nm, h3] of [['hide 3 as drafted (2, 3)', FC_HIDES[2]], ['hide 3 behind the fallen lintel (7, 9.4)', { x: 7, y: 0, z: 9.4 }], ['hide 3 at (9, 1.2)', { x: 9, y: 0, z: 1.2 }]] as const) {
+        FC_OVR.hides = [FC_HIDES[0], FC_HIDES[1], h3 as Vec3];
+        for (const e of ['west', 'east'] as Entry[]) {
+          const rs = Array.from({ length: SEEDS }, (_, i) => ({ ...guardWatchRun(e, i + 1, 7, FC_SQUAD3, 3), hp0: 7 }));
+          console.log(gwLine(`h3 [${nm}] squad of 3 → watch of 3, 7 / 7, ${e}`, rs));
+        }
+      }
+      for (const k of Object.keys(FC_OVR)) delete (FC_OVR as B)[k];
+    }
+    if (rows.has('hc')) {
+      // (C) THE LEASH AS THE COURT: PHANTOM_AI.ambushLeash (18 m from the trigger) and PHANTOM_AI.leash (30 m from its post)
+      // are read at run time: set to 45 m (the whole 44 × 29 court inside both), the trigger at (0, 13); restored after
+      const PA = PHANTOM_AI as unknown as { ambushLeash: number; leash: number };
+      const keep = { a: PA.ambushLeash, l: PA.leash };
+      for (const leash of (ENV.LW_LEASH ?? '45,18').split(',').map(Number)) {
+        PA.ambushLeash = leash;
+        PA.leash = Math.max(keep.l, leash);
+        Object.assign(FC_OVR, { trigger: { x: 0, y: 0, z: 13 } });
+        FC_SLIDE.on = true;
+        const S = (nm: string, at: Vec3) => {
+          const rs = Array.from({ length: Number(ENV.LW_SEEDS ?? 5) }, (_, i) => fcRun(3, 7, 7, i + 1, 'wall', 'west', true, { at, yaw: 0, top: 99, hold: 60, fromSpring: true, stand: true }));
+          console.log(rowLine(`hc LEASH ${leash} m: IDLE STANDER ${nm} (${Math.hypot(at.x, at.z - 13).toFixed(1)} m from the trigger)`, rs) + ` | LONGEST UNHURT while a member lives median ${f1(med(rs.map((r) => r.unhurtMax ?? -1)))} max ${f1(Math.max(...rs.map((r) => r.unhurtMax ?? -1)))} s; died ${rs.filter((r) => r.died).length} | arrivals outside the court ${rs.reduce((a, r) => a + (r.arrivalsOutside ?? 0), 0)}`);
+        };
+        for (const [nm, at] of [['west margin (−20, 11)', { x: -20, y: 0, z: 11 }], ['east margin (20, 11)', { x: 20, y: 0, z: 11 }], ['SW corner (−20.5, 1.5)', { x: -20.5, y: 0, z: 1.5 }], ['SE corner (20.5, 1.5)', { x: 20.5, y: 0, z: 1.5 }], ['NW corner (−20.5, 27.5)', { x: -20.5, y: 0, z: 27.5 }], ['NE corner (20.5, 27.5)', { x: 20.5, y: 0, z: 27.5 }], ['before the doors (0, 27.5)', { x: 0, y: 0, z: 27.5 }], ['IN the west gap (−22, 4.5)', { x: -22, y: 0, z: 4.5 }], ['IN the east doorway (22, 14)', { x: 22, y: 0, z: 14 }]] as const) S(nm, at as Vec3);
+        for (const g of [0.8, 1.0, 1.5]) {
+          FC_SLIDE.westGap = g;
+          S(`in the ${g} m slot between the west screen and the west wall`, { x: -22 + g / 2, y: 0, z: 8 });
+        }
+        delete FC_SLIDE.westGap;
+        FC_SLIDE.on = false;
+        for (const k of Object.keys(FC_OVR)) delete (FC_OVR as B)[k];
+      }
+      PA.ambushLeash = keep.a;
+      PA.leash = keep.l;
     }
     if (rows.has('g3'))
       for (const e of ['west', 'east'] as Entry[]) {
