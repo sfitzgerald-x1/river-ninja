@@ -283,24 +283,39 @@ export interface Decor {
 }
 
 /**
- * A DRAWN-ONLY BOX: a surface the level HAS but that no body ever touches or stands on because of it. Never read by physics,
- * AI or gameplay; a renderer draws it by `kind` and `tag`. The level's validator proves the claim that makes it safe to
- * leave out of collision:
- *  - 'roof': a roof resting on wall tops ABOVE ALL REACH (a ruined hall's half roof). No solid lies in the box, and its
- *    lowest point is above the highest standable top beneath it + the shared table's greatest rise + a body's height, so
- *    nothing a body can do brings any part of it within touch.
- *  - 'paving': a floor finish FLUSH with what it lies on (a stone patio, an indoor floor). Its top is within 2 cm of the
- *    ground or solid top beneath it over its whole footprint, so it adds no step, lip or edge: footing there is the
- *    ground's own.
- * Anything a body can touch that is not flush is a Solid, never one of these.
+ * A DRAWN-ONLY BOX: static render-only geometry (a ruined hall's half roof above all reach, a flush stone patio or
+ * indoor floor). Body collision and footing, traversal and Phase queries, chase-camera pull-in, gameplay sight/aim rays,
+ * and projectile queries all ignore it. Renderers may fade or hide a roof to keep the player visible, but must not move
+ * the camera because of it. Use a Solid if the piece is meant to provide support, obstruct movement, or block gameplay
+ * rays.
+ *
+ * The level validator checks these rules on the final assembled level:
+ * - 'roof': `box` bounds all rendered roof geometry, including eaves; `box.min.y` is its lowest permitted point. Its
+ *   interior must not intersect terrain or any Solid.box. Boundary contact with supporting walls is allowed. Wherever a
+ *   reachable actor's swept body or traversal contact volume can overlap the roof's XZ footprint, its upper bound must
+ *   be strictly below `box.min.y`. Include approaches from outside the footprint and from above, drops and chained
+ *   traversal, and both Phase air steps where available. Use each actor's full width and standing height for a
+ *   conservative bound; use a lower posture only where standing is impossible. Landing tables alone are not a
+ *   clearance proof. If clearance cannot be established, do not author it as a drawn roof.
+ * - 'paving': `box` defines the XZ footprint and `box.max.y` is the nominal finished floor height. At every point in the
+ *   footprint, including edges and seams, the highest walkable collision surface at or below `box.max.y + 0.02` must
+ *   exist and be within 0.02 m of `box.max.y`. Use the terrain heightfield or an existing solid top at that floor
+ *   layer, not an overhead storey. The support must remain in every playable state where the paving is present. Draw a
+ *   finish on the matching rendered support, with render-only depth bias if needed; do not draw a slab, underside, or
+ *   exposed sides. `box.min.y` does not define floor thickness.
  */
 export interface DrawnBox {
-  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. */
+  /** Required when `Level.chunks` is present, otherwise omitted. The whole box must fit in at least one chunk of this
+   *  leg. Per-leg and per-chunk level subsets retain it only with a containing chunk of that leg. Render it once even
+   *  if several active chunks contain it. This is ownership and culling metadata only. */
   leg?: LegId;
+  /** Stable integer unique within `Level.drawn`; not a `Solid` ID or a save key. */
   id: number;
   kind: 'roof' | 'paving';
+  /** Finite world-space AABB in metres, with positive XZ extent and ordered Y bounds. Roofs require positive Y extent. */
   box: Box3;
-  /** Which piece this is, for the renderer (e.g. 'palace-hall-roof', 'forecourt-patio'). */
+  /** Optional renderer style hint (e.g. 'palace-hall-roof', 'forecourt-patio'). An absent or unknown tag uses the
+   *  default for `kind`. */
   tag?: string;
 }
 
@@ -637,7 +652,7 @@ export interface Level {
   name: string;
   bounds: Box3; // playable volume (camera & physics clamp)
   /** Optional journey structure for budgets, culling and per-leg builds. When present, every decor item, solid, zone,
-   *  enemy spawn, river, fall, path, pickup, checkpoint and parkour route carries `leg`, and lies inside at least one
+   *  enemy spawn, river, fall, path, pickup, checkpoint, parkour route and drawn box carries `leg`, and lies inside at least one
    *  chunk of its leg. Physics, AI and gameplay validators never read `leg`; containment keeps using seals and forts,
    *  so a wrong tag can cost frames but never opens a route. Absent = one piece. */
   chunks?: LevelChunk[];
@@ -662,8 +677,11 @@ export interface Level {
    *  downstream of lip in XZ) plus foam / mist; validators check reaches against it. Absent = none. */
   falls?: Fall[];
   decor: Decor[];
-  /** Drawn-only boxes (roofs above all reach, flush paving): see `DrawnBox`. Never read by physics, AI or gameplay.
-   *  Absent = none. */
+  /** Drawn-only boxes (roofs above all reach, flush paving): see `DrawnBox`. Static authored render data. Preserve
+   *  these records in prebuilt level JSON; absence means none, not inferred geometry. Before rendering a prebuilt
+   *  asset, check the shape of any present `drawn` list and fall back to building the level if malformed. Never
+   *  serialize these records in a run save or use them to validate or select a resume pose; resume draws them from the
+   *  loaded level. */
   drawn?: DrawnBox[];
   spawns: { player: Vec3; playerYaw: number; enemies: EnemySpawn[] };
   forts: Fort[];
