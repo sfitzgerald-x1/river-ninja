@@ -4,6 +4,8 @@ import { makeTestLevel } from '../../core/testLevel';
 import { courtFloor } from './courtFloor';
 import { box3 } from '../../core/math';
 import { buildAscent } from '../../world/ascent/build';
+import { buildJourney } from '../../world';
+import { Waymarks } from './waymarks';
 import { brazierSparks, shogunCourt } from './shogunCourt';
 
 it('skips non-hall levels and does not dress ordinary campfires', () => {
@@ -11,7 +13,7 @@ it('skips non-hall levels and does not dress ordinary campfires', () => {
   expect(brazierSparks([{kind:'campfire',pos:{x:0,y:0,z:0},scale:1,seed:0,id:0,yaw:0}])).toBeUndefined();
 });
 
-it('keeps both the lacquer floor and sheltered props within the level’s exact ceiling projection', () => {
+it('keeps the lacquer floor within the level’s exact ceiling projection', () => {
   const level = makeTestLevel(), terrain = new T.ShaderMaterial(), forms = new T.ShaderMaterial();
   courtFloor(level, terrain, forms);
   expect(terrain.defines.SHOGUN_HALL).toBeUndefined();
@@ -28,6 +30,36 @@ it('keeps both the lacquer floor and sheltered props within the level’s exact 
   }
   terrain.dispose(); forms.dispose();
 });
+
+it.each(['Journey', 'Ascent'])('matches the dry strip to both porch edges on %s', layout => {
+  const level = layout === 'Journey' ? buildJourney(1) : buildAscent(1);
+  const slab = level.solids.find(s => s.tag === 'temple-hall')!;
+  const terrain = new T.ShaderMaterial(), props = new T.ShaderMaterial();
+  const cover: T.Box3[] = [], forms = new Waymarks(true, cover);
+  forms.hallEaves = courtFloor(level, terrain, props);
+  forms.solid(slab);
+  const { min, max } = slab.box, x = (min.x + max.x) / 2;
+  for (const side of [-1, 1]) {
+    const edge = side < 0 ? min.z : max.z;
+    // Probe the flake mask independently of the uniforms. At the entrance
+    // the first 2.45 m sample is z=832.55 (Journey) or 242.55 (Ascent).
+    for (const [dx, out, finish] of [
+      [.1, -.01, 'wood'], [.1, .01, 'dry'], [.1, 2.45, 'dry'],
+      [.1, 2.60, 'dry'], [.1, 2.62, 'snow'], [6, 2.45, 'snow'], [6, 2.29, 'dry'],
+    ] as const) {
+      const p = new T.Vector2(x + dx, edge + side * out);
+      const covered = cover.some(b => p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.z && p.y <= b.max.z);
+      expect(covered).toBe(finish !== 'snow');
+      for (const { uniforms: u } of [terrain, props]) {
+        const q = new T.Vector2(Math.abs(p.x - u.hallCeiling.value.x), Math.abs(p.y - u.hallCeiling.value.z));
+        const inside = (extent: T.Vector2) => q.x <= extent.x && q.y <= extent.y;
+        expect(inside(u.hallRoof.value) || inside(u.hallPorch.value)).toBe(covered);
+        expect(inside(u.hallHalf.value)).toBe(finish === 'wood');
+      }
+    }
+  }
+  terrain.dispose(); props.dispose();
+}, 120_000);
 
 it('follows a translated hall without adding obstacles or crossing a combat lane', async () => {
   const level = buildAscent(1);

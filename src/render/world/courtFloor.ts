@@ -10,21 +10,26 @@ export function courtFloor(level: Level, terrain: T.ShaderMaterial, forms: T.Sha
   const { min, max } = slab.box;
   const half = new T.Vector2((max.x - min.x) / 2, (max.z - min.z) / 2);
   const ceiling = new T.Vector3(min.x + half.x, min.y, min.z + half.y);
+  // Filled in-place as the hall is batched. Both porches share a narrow
+  // projection through the centre; don't widen the entire roof to match.
+  const roof = half.clone(), porch = new T.Vector2();
   for (const material of [terrain, forms]) {
     material.defines.SHOGUN_HALL = 1;
     material.uniforms.hallCeiling = { value: ceiling };
     material.uniforms.hallHalf = { value: half };
+    material.uniforms.hallRoof = { value: roof };
+    material.uniforms.hallPorch = { value: porch };
   }
+  return { roof, porch };
 }
 
 export const hallWash = `
 #ifdef SHOGUN_HALL
   uniform vec3 hallCeiling;
-  uniform vec2 hallHalf;
+  uniform vec2 hallHalf, hallRoof, hallPorch;
   bool sheltered(vec3 point) {
-    // Same 2.3 m overhang as Architecture.hall. Keep the strip outside
-    // the doors dry, but reserve wood for the actual ceiling footprint.
-    return point.y < hallCeiling.y && all(lessThanEqual(abs(point.xz-hallCeiling.xz),hallHalf+2.3));
+    vec2 q=abs(point.xz-hallCeiling.xz);
+    return point.y < hallCeiling.y && (all(lessThanEqual(q,hallRoof)) || all(lessThanEqual(q,hallPorch)));
   }
   #ifdef TERRAIN
     vec3 lacquer(vec3 point, float contact, float grain, float pool) {

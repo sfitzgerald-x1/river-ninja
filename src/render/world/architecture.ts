@@ -54,8 +54,18 @@ export abstract class Architecture {
   constructor(protected readonly winter=false, protected readonly cover?: T.Box3[] | RoofTemplate) {}
   protected points: number[] = [];
   protected indices: number[] = [];
+  // The terrain wash needs the continuous drip line, not the sampled
+  // half-metre flake grid. Measure the same triangles before rasterization.
+  hallEaves?: { roof: T.Vector2; porch: T.Vector2 };
+  private measuring?: T.Vector2;
   protected recordRoof(start:number) {
     const {cover,points,indices,yaw}=this,end=indices.length;
+    const extent=this.measuring;
+    if(extent) for(let i=start;i<end;i++) {
+      const j=indices[i]*3;
+      extent.x=Math.max(extent.x,Math.abs(points[j]-this.origin.x));
+      extent.y=Math.max(extent.y,Math.abs(points[j+2]-this.origin.z));
+    }
     if(cover instanceof RoofTemplate) cover.parts.push((out,matrix)=>roofStrips(out,points,indices,start,end,yaw,matrix));
     else if(cover) roofStrips(cover,points,indices,start,end,yaw);
   }
@@ -232,7 +242,10 @@ export abstract class Architecture {
     }
     const storey=open?Math.min(9,w*.3):h;
     const rise=Math.min(d*.34,storey*.82), eave=Math.min(2.3,storey*.36);
+    const measure=open && !small ? this.hallEaves : undefined;
+    this.measuring=measure?.roof;
     this.roof(h,w+eave*2,d+eave*2,rise,trim);
+    this.measuring=measure?.porch;
     if(w>10 && !blue) {
       const yaw=this.yaw;
       for(const face of [0,Math.PI]) {
@@ -241,6 +254,7 @@ export abstract class Architecture {
       }
       this.yaw=yaw;
     }
+    this.measuring=undefined;
     if(small) return;
     const upper=h+rise*.29, width=w*.67, depth=d*.62;
     this.facade(upper,width,storey*.68,depth,red,blue);

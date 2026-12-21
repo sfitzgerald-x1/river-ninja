@@ -307,8 +307,9 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
     const formMaterial = this.formMaterial = hasVillage || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     if(formMaterial) {
-      courtFloor(level, wash, formMaterial);
+      forms.hallEaves = courtFloor(level, wash, formMaterial);
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
@@ -347,7 +348,6 @@ export class InkWorldRenderer implements WorldRenderer {
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
     if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
-    const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     forms.dressForest(walls,level.paths);
     forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
     forms.palaceCrowned=walls.some(s=>s.tag==='palace-crown');
