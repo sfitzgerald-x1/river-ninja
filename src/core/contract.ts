@@ -321,6 +321,10 @@ export interface EnemySpawn {
    *  - Discovery: a player whose feet come within 2 m (XZ, same rule vertically) of a still-hidden ambusher has FOUND it:
    *    it stays passive and assassinable while the player remains within 3 m, and a road trigger does not spring it; it
    *    joins the ambush only if the player attacks something else or moves away.
+   *  - Hunts: groups with no `ambush.hunt` marker are unchanged by hunts. If a marked group fails hunt validation, its
+   *    ambush-marked spawns use ordinary leashed ambushes without pursuit. VALID hunt groups are excluded from the
+   *    ordinary ambush and pursuit logic above (trigger, discovery's springing, pursuit and pursuit validation);
+   *    see Hunt.
    *  Absent = a normal spawn. */
   ambush?: {
     at: Vec3;
@@ -398,10 +402,11 @@ export interface EnemySpawn {
  *  as an ordinary leashed ambush with no pursuit. ONE controller per Hunt (src/mechanics/phantom) owns its hunt
  *  groups: only it springs or re-arms them; `ambush.at`, `radius`, `pursue`, `pursuePath` and squad alerts are
  *  ignored for them; a hunt neither takes nor releases the pursuit slot, and a pursuit never touches a hunter.
- *  ASLEEP a hunter is hidden at its post and HELD (`Actor.canSleep` 'hold'), blind and deaf. It can be FOUND (the
- *  player's feet within 2 m, as any hidden ambusher) and assassinated; a found hunter stays passive.
+ *  ASLEEP a hunter is hidden at its post and HELD (`Actor.canSleep` 'hold'), blind and deaf. It can be FOUND and
+ *  assassinated: FOUND is refreshed before wakes are checked, using the ordinary ambush discovery and retention
+ *  distances, the vertical window included; a found hunter stays passive.
  *  STEP ORDER. The controller runs once per sim step, after the player's update and before any of its hunters acts,
- *  and it runs even when every other hunter is held. Each step, in order: ends; notices and hit / touch wakes; at
+ *  and it runs even when every hunter is held or absent. Each step, in order: ends; notices and hit / touch wakes; at
  *  most one call; the glade rules; slots, arrivals and shadows.
  *  NOTICE. While the player is alive, inside `bounds` and in no glade, a sleeping hunter NOTICES him when he is
  *  within its notice radius of its post. The radius goes by PACE and by TRAIL; the radii and the speed thresholds
@@ -413,8 +418,9 @@ export interface EnemySpawn {
  *  nearest segment of any named path (each path's own consecutive points; paths are not joined to one another), or
  *  inside a clearing.
  *  WAKES. A notice, a hit that is not an assassination, a body touching it, or the call wakes the triggering
- *  member's whole group, EXCEPT a found member: only a direct hit or touch wakes a FOUND hunter, and only that one.
- *  An assassination wakes nobody. THE CALL: at most one per step, after that step's notices and hit wakes. When at
+ *  member's whole group, EXCEPT a found member: only a direct non-assassination hit or the player's body touching it
+ *  wakes a FOUND hunter, and then only that hunter; attacking something else does not wake it. An assassination wakes
+ *  nobody. THE CALL: at most one per step, after that step's notices and hit wakes. When at
  *  least one hunter is awake and a striker slot is free with no awake hunter waiting for it, the controller wakes
  *  one sleeping hunter that is not FOUND, within the call radius of the player, chosen by: ahead of his horizontal
  *  travel first (within the tuning's angle of his XZ velocity, when he moves), then the shortest distance, then the
@@ -427,8 +433,8 @@ export interface EnemySpawn {
  *  counting arrivals not yet materialised. Telegraph starts by DIFFERENT hunters are ≥ 2.5 s apart (a lone striker
  *  keeps its own cooldown) and cut resolutions, misses included, are ≥ 0.25 s apart; every arrival and strike has
  *  its normal tell. The other woken hunters are SHADOWS: phased, no contact, no damage either way, `untargetable`.
- *  At most a few (tuning) are DRAWN, moved by the controller in a band around him (`CharacterView.shadow`); the
- *  rest wait hidden at their posts, awake. A shadow becomes a striker only through an ordinary marked arrival.
+ *  At most a few (tuning) are DRAWN, moved by the controller in a band around him, 10–16 m (tuning;
+ *  `CharacterView.shadow`); the rest wait hidden at their posts, awake. A shadow becomes a striker only through an ordinary marked arrival.
  *  ARRIVALS use the ordinary search around him, out-of-view points before in-view ones, except: (1) while his XZ
  *  speed is ≥ the lead speed (8.5 m/s) the appear point is placed AHEAD along his XZ velocity by speed × the
  *  scheduled time from its search to its cut, at most the lead cap, inside the ordinary distance band (it may be in
@@ -436,17 +442,19 @@ export interface EnemySpawn {
  *  point out of his view, a point in his view may be used.
  *  GLADES. No appear point and no landing is ever inside a glade. While the player is inside one: notice and the
  *  call are suspended; no new appear tell opens; every pending arrival that has not emitted `teleport` 'appear' is
- *  cancelled with `teleportCancelled`; a tell already open finishes only if its landing is outside every glade, and
- *  nothing of the hunt damages a player inside a glade; strikers become shadows, drawn only ≥ 2 m beyond every
- *  glade's edge or not drawn. When he leaves, the slots refill by ordinary marked arrivals.
- *  ENDS, judged first on each step, in this priority: DIED (`playerDied`); LEFT (he has been outside `bounds`
- *  continuously for 1 s); CLEARED (no member with hp remaining is still in the sim: a phased member counts as
+ *  cancelled with `teleportCancelled` for each outstanding portal; a tell already open may finish only if its actual
+ *  landing is outside every glade, and it cannot damage a player inside one; every other striker is demoted to a
+ *  shadow at once, and those allowed to finish are demoted after they resolve; shadows are drawn only ≥ 2 m beyond
+ *  every glade's edge or not drawn. When he leaves, the slots refill by ordinary marked arrivals.
+ *  ENDS, judged first on each step and only for an active encounter (events received after judgment count on the next
+ *  step; no hunter starts or lands a strike against a dead player), in this priority: DIED (`playerDied`); LEFT (he
+ *  has been outside `bounds` continuously for 1 s); CLEARED (no member with hp remaining is still in the sim: a phased member counts as
  *  living, and `Actor.alive()` is not the test). An end overrides the glade rules and any attack due on that step:
  *  every pending attack is aborted as for a pursuit's end, and every AWAKE member (strikers, shadows, the woken not
- *  yet striking) goes home hidden, re-armed at its CURRENT health, asleep; the dead stay dead. It emits ONE `hunt`
- *  'ended' with `awake` 0. `hunt` 'started' is emitted after the first successful wake of a hunt, with the awake
- *  count after that wake. There is no corridor and no no-ground clock; re-entering starts a fresh hunt. Shrine
- *  saves store no hunt state (saved kills only). */
+ *  yet striking) goes home hidden, re-armed at its CURRENT health, asleep; the dead stay dead. Each ENCOUNTER emits
+ *  `hunt` 'started' after its first successful wake (the living awake count after that wake, no `reason`) and
+ *  exactly one matching 'ended' with `awake` 0 and the end's reason. There is no corridor and no no-ground clock;
+ *  re-entering starts a fresh hunt. Shrine saves store no hunt state (saved kills only). */
 export interface Hunt {
   id: number;
   /** The hunt's ground: a closed polygon in world XZ, metres (≥ 3 vertices, either winding, not self-intersecting;
@@ -488,8 +496,8 @@ export interface Hunt {
  *  VALIDATION (the level's, judged with ALL gates shut, on the combined layout): from every reachable approach to a
  *  gate and from every legal start or resume point there is a traversable route to its court's counted floor, and a
  *  retreat route back, that crosses no bar; galleries or roofs that fall inside a floor band, and spawn bodies
- *  overlapping a bar, are reported. No `court` or `bar` box intersects a boss fort's `courtyard`, `sealInside`, any
- *  seal or `wards` box, or its gate box grown by 10 m on every face; `groups` never include a boss's group or his
+ *  overlapping a bar, are checked too. Layouts that fail these checks are REJECTED. No `court` or `bar` box
+ *  intersects a boss fort's `courtyard`, `sealInside`, any seal or `wards` box, or its gate box grown by 10 m on every face; `groups` never include a boss's group or his
  *  escorts. */
 export interface BarredGate {
   id: number;
@@ -1373,19 +1381,21 @@ export interface GameEvents {
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   /** An ambush springs: the tell, once per spring of a group (a group that is re-armed emits again when it next
-   *  springs; a hunt group emits on each wake, see Hunt). `pos` is the cover anchor where the ambushers hide (the
-   *  centroid of the sprung members' spawn positions, in the bamboo, not the road trigger point); renderers shake the
-   *  cover there. `duration` is the tell length in simulation seconds (≥ 0.6): ambushers emerge when it ends (none
-   *  begins an opening vanish before it), and none may START a strike (its `enemyTelegraph`) before 0.8 s after this
+   *  springs; a hunt group emits on each wake, see Hunt). For an ordinary ambush, `pos` is the group's cover anchor
+   *  (the centroid of its ambush-marked members' spawn positions, in the bamboo, not the road trigger point); for a
+   *  hunt wake, `pos` is the centroid of the posts of the members actually woken. Renderers shake the cover there.
+   *  `duration` is the cover tell in simulation seconds (≥ 0.6): no ambusher begins its opening vanish before it ends,
+   *  and its end does not oblige a hunter to emerge. No strike starts (its `enemyTelegraph`) before 0.8 s after this
    *  event. One event = one cover patch. */
   ambush: { groupId: number; pos: Vec3; duration: number };
   /** A hunt began or ended (see Hunt). 'started' is emitted after the hunt's first successful wake; `awake` = its
-   *  hunters awake after that wake. 'ended' is emitted ONCE per hunt with `awake` 0 and its `reason`: the player died,
-   *  left its bounds for 1 s, or no member with hp remaining is left. For music, the HUD and VFX. */
+   *  hunters awake after that wake. 'ended' is emitted exactly once per ENCOUNTER (a re-entry starts a new one) with
+   *  `awake` 0 and its `reason`: the player died, left its bounds for 1 s, or no member with hp remaining is left. For music, the HUD and VFX. */
   hunt: { huntId: number; state: 'started' | 'ended'; reason?: 'died' | 'left' | 'cleared'; awake: number };
-  /** A barred gate lifted: its court is cleared (see BarredGate). Emitted ONCE per gate per run, after its collision is
-   *  removed; `pos` is the centre of the union of its bar boxes; VFX lifts the bar over `liftIn` s and plays its creak;
-   *  the HUD may flash. `restored: true` when a resume opens it at load (draw it already open, no sound). */
+  /** A barred gate lifted (see BarredGate). A LIVE lift means its court has no counted member. Emitted ONCE per gate per
+   *  run, after its collision is removed; `pos` is the centre of the union of its bar boxes; VFX lifts the bar over
+   *  `liftIn` s and plays its creak; the HUD may flash. `restored: true`: one silent snapshot for each gate opened at load, whether from a saved lift or
+   *  an empty restored court (draw it already open, no sound). */
   barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
   playerRespawn: { pos: Vec3 };
   /** The player was put back on his last safe ground without dying: out of deep water ('water'), from a kill volume or the
