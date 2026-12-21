@@ -431,4 +431,74 @@ describe('GPU warm-up state handling', () => {
     expect(box.customDepthMaterial).toBeUndefined();
     disposeShadowWarmSets(r);
   });
+
+  /** A fake renderer whose renders behave like three's shadow pass: it runs when the map auto-updates or one is asked
+   *  for, and clears the map's flag and the flag of every light it served in the scene drawn. */
+  function shadowingRenderer(shadowMap: { enabled: boolean; type: T.ShadowMapType; needsUpdate: boolean; autoUpdate: boolean }) {
+    const { r } = fakeRenderer();
+    (r as { shadowMap?: unknown }).shadowMap = shadowMap;
+    (r as { render: unknown }).render = (sc: T.Object3D) => {
+      const sm = (r as { shadowMap: typeof shadowMap }).shadowMap;
+      if (!(sm.autoUpdate || sm.needsUpdate)) return;
+      sm.needsUpdate = false;
+      sc.traverse((o) => {
+        const l = o as T.DirectionalLight;
+        if (l.isLight && l.shadow && (l.shadow.autoUpdate || l.shadow.needsUpdate)) l.shadow.needsUpdate = false;
+      });
+    };
+    return r;
+  }
+
+  it('a shadow light in an EXTRA warm scene gets its flags back, after success and after a throw (Sol, #453)', async () => {
+    for (const fail of [false, true]) {
+      const scene = new T.Scene();
+      const box = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+      box.castShadow = true;
+      scene.add(box);
+      const mirror = new T.Scene(); // e.g. a pond's mirror scene, with its own on-demand shadow light
+      const lamp = new T.SpotLight();
+      lamp.castShadow = true;
+      lamp.shadow.autoUpdate = false;
+      lamp.shadow.needsUpdate = true; // an update its owner asked for
+      mirror.add(lamp, new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial()));
+      const shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: false, autoUpdate: true };
+      const r = shadowingRenderer(shadowMap);
+      const cam = new T.PerspectiveCamera();
+      let n = 0;
+      const draw = () => {
+        if (fail && ++n === 2) throw new Error('shadow draw failed'); // after the extra scene's draw
+        r.render(scene, cam);
+      };
+      const run = warmUp(r, scene, cam, draw, [{ scene: mirror, target: null }]);
+      if (fail) await expect(run).rejects.toThrow('shadow draw failed');
+      else await run;
+      expect(lamp.shadow.needsUpdate).toBe(true);
+      expect(lamp.shadow.autoUpdate).toBe(false);
+      disposeShadowWarmSets(r);
+    }
+  });
+
+  it('a context restore during compile (a NEW renderer.shadowMap) still ends with the caller flags on the live map (Sol, #453)', async () => {
+    const scene = new T.Scene();
+    const box = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+    box.castShadow = true;
+    scene.add(box);
+    const before = { enabled: true, type: T.PCFShadowMap, needsUpdate: true, autoUpdate: false }; // on demand, an update asked for
+    const r = shadowingRenderer(before);
+    const compile = r.compileAsync.bind(r);
+    (r as { compileAsync: unknown }).compileAsync = async (...a: Parameters<typeof r.compileAsync>) => {
+      const out = compile(...a);
+      // as three on webglcontextrestored: a new WebGLShadowMap (its defaults), the game's settings re-applied
+      (r as { shadowMap: unknown }).shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: false, autoUpdate: true };
+      return out;
+    };
+    const cam = new T.PerspectiveCamera();
+    await warmUp(r, scene, cam, () => r.render(scene, cam));
+    const live = (r as { shadowMap: typeof before }).shadowMap;
+    expect(live).not.toBe(before);
+    expect(live.needsUpdate).toBe(true); // the requested update is still pending on the map that will draw
+    expect(live.autoUpdate).toBe(false);
+    expect(before.needsUpdate).toBe(true);
+    disposeShadowWarmSets(r);
+  });
 });
