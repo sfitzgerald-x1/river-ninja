@@ -1180,7 +1180,9 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
         const S = cl.nodes[i];
         if (S.solid && S.solid.id === L.id) continue;
         const d = Math.hypot(Math.max(L.box.min.x - S.x, 0, S.x - L.box.max.x), Math.max(L.box.min.z - S.z, 0, S.z - L.box.max.z));
-        const need = lipContain(d, S.z > cl.phaseZ) + LINE_TOP_MARGIN; // (ruling (a): the shared lip, with Phase north of his fort, or the fixture where larger)
+        // (ruling (a): the shared lip, with Phase past his bell, by the launch's height over the line's foot — the seal's floor —
+        // or the fixture where larger)
+        const need = lipContain(d, S.z > cl.phaseZ, S.y - seal.min.y) + LINE_TOP_MARGIN;
         if (!Number.isFinite(need)) continue;
         const slackV = L.box.max.y - (S.y + need);
         if (!tight || slackV < tight.slack) tight = { solid: `${L.tag ?? 'solid'} ${L.id}`, top: L.box.max.y, surface: `(${S.x.toFixed(1)}, ${S.y.toFixed(1)}, ${S.z.toFixed(1)}) ${S.solid ? `${S.solid.tag} ${S.solid.id}` : 'ground'}`, rise: L.box.max.y - S.y, dist: d, slack: slackV, from: { x: S.x, y: S.y, z: S.z }, box: L.box };

@@ -38,14 +38,15 @@ export function airAcross(run: number, rise: number, onto: 'solid' | 'terrain', 
 const SEARCH = airAcross(14, -12, 'solid');
 const SEARCH_PHASE = airAcross(14, -12, 'solid', true);
 
-/** WHERE THE PLAYER HAS PHASE (the shared table's rule): north of the Hollow Ronin's fort (fort 3) on both layouts — on
- *  the journey leg 4; on today's layout after his bell (his court itself, leg 3, is judged without). The z past which a
- *  launch uses the Phase rows (Infinity: no fort 3, or `CLOSURE_OPTS.phase` off). */
+/** WHERE THE PLAYER HAS PHASE (the shared table's rule): from the Hollow Ronin's bell (fort 3's `shrine`: ringing it
+ *  unlocks Phase) on both layouts — on today's layout z 144.5, inside his fort; without a bell, his fort's north edge. The
+ *  z past which a launch uses the Phase rows (Infinity: no fort 3, or `CLOSURE_OPTS.phase` 'never'). */
 export function phaseZ(level: Level): number {
   if (CLOSURE_OPTS.phase === 'never') return Infinity;
   if (CLOSURE_OPTS.phase === 'always') return -Infinity;
   const f = level.forts.find((q) => q.id === 3);
-  return f ? f.bounds.max.z : Infinity;
+  if (!f) return Infinity;
+  return f.shrine ? f.shrine.z : f.bounds.max.z;
 }
 export { AIR_REACH_MAX };
 const C = 1; // cell size (m)
@@ -243,19 +244,37 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       const x = u.x + ((v.x - u.x) * i) / n;
       const z = u.z + ((v.z - u.z) * i) / n;
       let cl = ceil;
-      for (const r of roofsV) if (x >= r.box.min.x && x <= r.box.max.x && z >= r.box.min.z && z <= r.box.max.z) cl = Math.min(cl, r.box.min.y - 1.7);
-      if (phys.terrain.height(x, z) > cl) return false;
+      let roofed = false;
+      for (const r of roofsV) if (x >= r.box.min.x && x <= r.box.max.x && z >= r.box.min.z && z <= r.box.max.z) { cl = Math.min(cl, r.box.min.y - 1.7); roofed = true; }
+      const tH = phys.terrain.height(x, z);
+      if (tH > cl) return false;
       const k = idx(x, z);
       if (k < 0) continue;
+      if (!roofed) {
+        // (the parent's rule, unchanged: the body at the highest feet height the ceilings allow)
+        for (const s of cellSolids[k]) {
+          if (s === u.solid || s === v.solid) continue;
+          if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
+          // (a solid whose underside clears the body capped at `ceil` — the same 1.7 m as the ceiling rule above — is passed
+          // UNDER, not over: a doorway's lintel; it was 2 m here, so a body that fit under a lintel by the ceiling rule was
+          // still stopped by it — the Shogun's open doors were never walked through, only climbed over the roof)
+          if (s.box.max.y > cl && s.box.min.y < cl + 1.7 - 1e-3) return false;
+        }
+        continue;
+      }
+      // UNDER A ROOF OVER THE LANDING the roof caps the feet at its underside − 1.7, but that cap is a CEILING, not a height
+      // the body must fly at (Sol's #451 review): the body passes at ANY feet height from the ground up to the cap that no
+      // solid occupies — so a hanging beam is passed BELOW, as the real player does (an open-sided roof over a pit), while a
+      // hall walled to its roof still stops the flight (its wall fills every feet height from the ground to the cap)
+      const bans: [number, number][] = [];
       for (const s of cellSolids[k]) {
         if (s === u.solid || s === v.solid) continue;
         if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
         if (roofsV.includes(s)) continue; // (the roof itself is passed under)
-        // (a solid whose underside clears the body capped at `ceil` — the same 1.7 m as the ceiling rule above — is passed
-        // UNDER, not over: a doorway's lintel; it was 2 m here, so a body that fit under a lintel by the ceiling rule was
-        // still stopped by it — the Shogun's open doors were never walked through, only climbed over the roof)
-        if (s.box.max.y > cl && s.box.min.y < cl + 1.7 - 1e-3) return false;
+        bans.push([s.box.min.y - 1.7, s.box.max.y]);
       }
+      const fits = (f: number) => f >= tH - 1e-9 && f <= cl + 1e-9 && bans.every(([a, b]) => !(f > a + 1e-3 && f < b - 1e-3));
+      if (!fits(tH) && !fits(cl) && !bans.some(([a, b]) => fits(b) || fits(a))) return false;
     }
     return true;
   };

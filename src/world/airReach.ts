@@ -213,10 +213,12 @@ export function airReachContain(runUp: number, rise: number, onto: 'solid' | 'te
   return Math.max(shared, fx);
 }
 /** THE CONTAINMENT LIP (ruling (a)): the highest solid top (m over the launch) landed on at `dist`: the larger of the
- *  shared lip (`lipReach`; with Phase also `lipReachPhase`'s launch-0 row, height from the launch) and the fixture. */
-export function lipContain(dist: number, phase: boolean): number {
+ *  shared lip (`lipReach`; with Phase also `lipReachPhase`, whose rows are by the launch's height over the LINE'S FOOT —
+ *  `launchOverFoot`, m — and whose values are over that foot: so over the launch, value − launchOverFoot; Sol's #451
+ *  review: at 35 m a launch 2 m below the foot lands 7.24 m over itself, not the launch-0 row's 5.24) and the fixture. */
+export function lipContain(dist: number, phase: boolean, launchOverFoot = 0): number {
   let v = Math.max(lipReach(dist), fixtureLip(dist, phase));
-  if (phase) v = Math.max(v, lipReachPhase(0, dist));
+  if (phase) v = Math.max(v, lipReachPhase(launchOverFoot, dist) - launchOverFoot);
   return v;
 }
 /** The search radius a containment rule needs (m): the longest air reach at the deepest drop it judges. */
