@@ -247,6 +247,26 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
     return stamps;
   };
   const radii = (s: ReturnType<typeof frame>) => s.filter(x => isGround(x.m) && x.tile === Stamp.Stroke).map(x => Math.hypot(x.m.elements[12], x.m.elements[14]));
+  it('announced (litEvent): the warning holds past dangerStart until lit() and lights on it; lit late, it closes late by as much; dropped, it never lights', () => {
+    const ann = { ...armedRing, litEvent: true, tellId: 3 };
+    const t = new FireTell();
+    t.start(ann as never, flatGround);
+    for (const time of [0.69, 0.71, 0.9, 1.2]) {
+      const { stamps, batch } = recorder(); t.draw(time, 0, camera, batch);
+      expect(stamps.filter(x => warm(x.color)), `at ${time}`).toHaveLength(0);
+      expect(t.warningAt(time)).toBe(true);
+    }
+    t.lit(1.25);
+    { const { stamps, batch } = recorder(); t.draw(1.25, 0, camera, batch); expect(stamps.filter(x => warm(x.color)).length).toBeGreaterThan(20); }
+    { const { stamps, batch } = recorder(); t.draw(1.25 + 0.8, 0, camera, batch);
+      const r = radii(stamps); expect(r.reduce((a, b) => a + b, 0) / r.length).toBeCloseTo(4, 0); } // halfway closed 0.8 s after it lit
+    const d = new FireTell(); d.start(ann as never, flatGround);
+    d.drop(0.9, true); d.lit(1.0);
+    { const { stamps, batch } = recorder(); d.draw(1.05, 0, camera, batch); expect(stamps.filter(x => warm(x.color))).toHaveLength(0); }
+    // Without a tellId it cannot be announced: the clock, as before.
+    const c = new FireTell(); c.start({ ...armedRing, litEvent: true } as never, flatGround);
+    { const { stamps, batch } = recorder(); c.draw(0.75, 0, camera, batch); expect(stamps.filter(x => warm(x.color)).length).toBeGreaterThan(20); }
+  });
   it('her ring\'s warning covers ALL the ground it will sweep: its whole disc, inside each way\'s wall, never past one', () => {
     const fill = new T.Color('#a3241a');
     const blots = (st: ReturnType<typeof frame>) => st.filter(x => x.tile === Stamp.Spill && same(x.color, fill)).map(x => ({

@@ -1037,6 +1037,12 @@ export class InkVfx implements VfxSystem {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
       }),
+      // An announced tell (`litEvent`) lights on its owner's event, the tick its danger starts, never on a clock.
+      bus.on('groundTellLit', e => {
+        const t = this.eventTime?.() ?? this.previousTime ?? 0;
+        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t);
+        for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.lit(t);
+      }),
       bus.on('fireZone', e => {
         this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight);
         // Its burst of embers only when it burns at once (a patch with a grace is drawn catching, not yet burning).

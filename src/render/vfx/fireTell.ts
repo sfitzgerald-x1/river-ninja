@@ -66,6 +66,9 @@ export class FireTell {
   private armed = false; private warnFor = 0; private warnUntil = -Infinity; private warnLeft = 0; private hurtHeight = Infinity;
   /** A warning whose cast was broken (it will never light): it fades out, harmless, over WARN_FADE s from `dropAt`. */
   private dropAt = NaN; private fade = 1;
+  /** `litEvent` (announced lighting): it stays a warning until its owner's `groundTellLit` arrives, and lights on that
+   *  event, never on a clock. */
+  private announced = false; private litSeen = false;
   // The outline's irregularity, fixed per cast (hashed from its place): per edge, how far its ink reaches past the true
   // edge (out, and a ring's in), how wide its scarlet wash runs each side, and whether a blot sits on it.
   private padOut = new Float32Array(maxEdges); private padIn = new Float32Array(maxEdges);
@@ -218,6 +221,7 @@ export class FireTell {
     this.warnUntil = e.startTime === undefined ? -Infinity : e.startTime + ds; this.warnLeft = e.startTime === undefined ? ds : 0;
     this.dropAt = NaN;
     this.tellId = e.dangerStart !== undefined && e.tellId !== undefined ? e.tellId : -1;
+    this.announced = !!e.litEvent && this.tellId >= 0 && this.endTime !== undefined; this.litSeen = false;
   }
 
   /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
@@ -296,7 +300,16 @@ export class FireTell {
 
   /** Whether it is still a warning at `time` (it cannot hurt yet). */
   warningAt(time: number) {
-    return this.remaining > 0 && (this.dropAt === this.dropAt || (this.endTime === undefined ? this.warnLeft > 0 : time < this.warnUntil));
+    return this.remaining > 0 && (this.dropAt === this.dropAt || (this.endTime === undefined ? this.warnLeft > 0 : time < this.warnUntil || (this.announced && !this.litSeen)));
+  }
+  /** Its owner's `groundTellLit`: it lights now (from the next frame), whatever any clock says. Lit late, its burn and
+   *  closing start late by as much (the mechanics hurt from the event). Ignored once dropped. */
+  lit(time: number) {
+    if (!this.announced || this.litSeen || this.dropAt === this.dropAt) return;
+    this.litSeen = true;
+    const late = time - this.warnUntil;
+    if (late > 0 && this.endTime !== undefined) this.endTime += late;
+    this.warnUntil = -Infinity;
   }
   /** Its cast was broken in its windup: it never lights; its warning fades out, harmless (no flash). */
   /** `cancelled`: a matching `groundTellCancel`, authoritative whenever it arrives (#409) — even once lit, it fades out
@@ -322,6 +335,8 @@ export class FireTell {
       if (warnLeft <= 0) this.remaining -= simDt;
     } else {
       warnLeft = this.warnUntil - time; this.remaining = Math.min(this.duration, this.endTime - time);
+      // Announced and not yet lit: still the warning, at its brightest, however late the event (never lit on the clock).
+      if (this.announced && !this.litSeen) { warnLeft = Math.max(warnLeft, 1e-9); this.remaining = Math.max(this.remaining, 1e-6); }
     }
     if (this.remaining <= 1e-9) { this.remaining = 0; return; }
     // Before it can hurt: the warning ("about to burn here"), brightening toward the moment it can.

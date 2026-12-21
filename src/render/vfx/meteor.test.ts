@@ -63,6 +63,17 @@ describe('the meteor mark', () => {
     expect(accent(c)).toBeGreaterThan(accent(b));
     expect(glow(a) + glow(b)).toBe(0); expect(glow(c)).toBe(1);
   });
+  it('announced (litEvent): its blast waits for lit() past its duration, then lands on it; without litEvent the clock, as before', () => {
+    const t = new MeteorTell();
+    expect(t.begin({ ...meteor, litEvent: true, tellId: 4 }, 0)).toBe(true);
+    expect(t.progress(3.9)).toBeCloseTo(0.9, 6);
+    expect(t.progress(4.5)).toBeLessThan(1); // past its duration: still the warning
+    t.lit(4.6);
+    expect(t.progress(4.6)).toBeGreaterThanOrEqual(1); // the blast lands on its event
+    expect(t.progress(5.1)).toBeCloseTo(1.5, 6); // and its burn runs from there
+    const c = new MeteorTell(); c.begin(meteor, 0);
+    expect(c.progress(4)).toBeCloseTo(1, 6);
+  });
   it('is a meteor tell only, and needs its footprint', () => {
     const tell = new MeteorTell();
     expect(tell.begin({ ...meteor, kind: 'fireRing' }, 0)).toBe(false);
