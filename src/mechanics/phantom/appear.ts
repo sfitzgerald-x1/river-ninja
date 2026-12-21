@@ -393,6 +393,23 @@ export function landingOk(ctx: SimContext, to: Vec3): boolean {
   return standable(ctx, to) === null && safeFooting(ctx.physics, to, to.x, to.z);
 }
 
+/** (THE HUNT; the Mechanics Lead's ruling on the slope facts, variant b1) a HUNT MEMBER's appear point / landing footprint
+ *  tolerance follows the body's own slope limit: every footprint corner within R·√2·tan(MAX_WALK_SLOPE_DEG) of the
+ *  centre (0.59 m) — a hunter arrives on any ground a body can stand on. Every other phantom keeps APPEAR.edgeTolerance. */
+export const HUNT_EDGE_TOLERANCE = R * Math.SQRT2 * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+/** the footprint tolerance in force (APPEAR.edgeTolerance unless a hunt member's step set its own: edgeToleranceFor) */
+let edgeTolNow: number = APPEAR.edgeTolerance;
+/** Run `fn` with `tol` as the footprint tolerance of every appear / landing / standable check inside it (a hunt member's
+ *  update, canSleep and arrival probe: one constant path for the live hunt and `huntArrivalExists`); restored after. */
+export function edgeToleranceFor<T>(tol: number, fn: () => T): T {
+  const prev = edgeTolNow;
+  edgeTolNow = tol;
+  try {
+    return fn();
+  } finally {
+    edgeTolNow = prev;
+  }
+}
 /** null if a body can stand with its feet at `p` (solid top, or walkable terrain, whole footprint supported), else why not. */
 export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' | null {
   // the ground UNDER THE CENTRE (never the highest footprint sample: a corner on a ledge must not hold a body whose
@@ -400,7 +417,7 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
   const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
   if (!Number.isFinite(g.y) || p.y - g.y > 0.15 || p.y < g.y - 0.05) return 'floor';
   if (isUnstandableTop(g.solid)) return 'floor'; // (a tree trunk's or a boss ward's top: never an appear spot)
-  const tol = APPEAR.edgeTolerance;
+  const tol = edgeTolNow;
   for (const [sx, sz] of [
     [-R, -R],
     [R, -R],

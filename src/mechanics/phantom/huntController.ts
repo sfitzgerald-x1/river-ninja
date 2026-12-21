@@ -8,7 +8,7 @@
 import type { Actor, CharacterView, HitInfo, HitResult, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
-import { HUNT, HUNT_PUNISH, HuntGround, hears, huntsOf, membershipFor, paceOfPlayer, type Hunt } from './hunt';
+import { HUNT, HUNT_PUNISH, HUNT_SNARE, HuntGround, hears, huntsOf, membershipFor, paceOfPlayer, type Hunt } from './hunt';
 import { BODY_SIZE } from '../../core/contract';
 /** the phantom's body half-width (a swing reaches its box) */
 const HUNT_BODY_R = BODY_SIZE.ninja.radius;
@@ -64,6 +64,9 @@ export const isHunter = (a: Actor): a is Hunter => typeof (a as Partial<Hunter>)
 
 /** (tests) what the controller did, step by step. */
 export interface HuntStats {
+  /** (THE SNARE) chains strung, trips landed */
+  snares: number;
+  trips: number;
   waves: number;
   lulls: number;
   /** the longest lull so far (s) */
@@ -106,7 +109,21 @@ export class HuntController {
   /** every member dead and the end judged: the keeper leaves the sim */
   done = false;
   keeper: HuntKeeper | null = null;
-  readonly stats: HuntStats = { waves: 0, lulls: 0, longestLull: 0, notices: 0, calls: 0, wakes: 0, promotions: 0, ends: 0, steps: 0 };
+  readonly stats: HuntStats = { waves: 0, lulls: 0, longestLull: 0, notices: 0, calls: 0, wakes: 0, promotions: 0, ends: 0, steps: 0, snares: 0, trips: 0 };
+  /** (THE SNARE) the wave a snare was strung in (one a wave), and the last landed trip */
+  private snareWave = -1;
+  private tripAt = -Infinity;
+  snareOk(): boolean {
+    return HUNT_SNARE.on && this.active && this.phase === 'wave' && this.snareWave !== this.stats.waves;
+  }
+  noteSnare(): void {
+    this.snareWave = this.stats.waves;
+    this.stats.snares++;
+  }
+  noteTrip(t: number): void {
+    this.tripAt = t;
+    this.stats.trips++;
+  }
   /** the hunt-wide clock of telegraph starts: by whom, when */
   private lastTell: { t: number; by: Hunter } | null = null;
   /** HOLD WHILE PUNISHED: each standing striker he is punishing, until when (s) */
@@ -164,7 +181,10 @@ export class HuntController {
       // THE GLADE's TRUCE carries from the RELEASE (the reviewer's read of c654a272 (1b)): a throw made with his centre
       // inside a glade is stamped now; for its whole flight it can target, damage or wake no hunter, wherever he is then
       const pc = this.pRef && this.pRef.alive() ? centreOf(this.pRef.bounds()) : null;
-      if (pc && this.ground.glade(pc.x, pc.z) !== null) this.gladeThrows.push({ t0: now, p0: { ...e.pos }, v: { ...e.vel } });
+      if (pc && this.ground.glade(pc.x, pc.z) !== null) {
+        this.gladeSources.set(e.projectileId, now); // (the truce rides on the thing thrown: its id, from its release)
+        this.gladeThrows.push({ t0: now, p0: { ...e.pos }, v: { ...e.vel } });
+      }
       const sp = Math.hypot(e.vel.x, e.vel.y, e.vel.z) || 1;
       const u = { x: e.vel.x / sp, y: e.vel.y / sp, z: e.vel.z / sp };
       for (const s of this.standers) {
@@ -180,11 +200,18 @@ export class HuntController {
   }
   /** (THE GLADE's TRUCE from the release) his throws made inside a glade: release time, point and velocity */
   private gladeThrows: { t0: number; p0: Vec3; v: Vec3 }[] = [];
+  /** THE TRUCE RIDES ON THE THING THROWN (the Mechanics Lead's ruling on the reviewer's re-check of b8e43637): the ids of
+   *  his projectiles released with his centre inside a glade (their `throw` event's `projectileId`) → the release time */
+  private gladeSources = new Map<number, number>();
   private pRef: Actor | null = null;
   /** Is this hit of his (a thrown one, at `t`) one of his throws released inside a glade? Its flight is known from its
    *  release: the hit lies on that throw's horizontal line (≤ 0.6 m off) at the distance its horizontal speed covers by
    *  `t` (± 0.6 m). Such a hit targets, damages and wakes no hunter. */
-  gladeThrown(hit: { kind: string; pos: Vec3; thrown?: boolean }, t: number): boolean {
+  gladeThrown(hit: { kind: string; pos: Vec3; thrown?: boolean; sourceId?: number }, t: number): boolean {
+    // the hit names the thing that delivered it (`sourceId`: the projectile, on its direct hit and its burst / splash):
+    // the truce is that thing's, from its release to its end — no prediction
+    if (typeof hit.sourceId === 'number') return this.gladeSources.has(hit.sourceId);
+    // (no `sourceId` on the hit: the combat coder's stamp has not landed — the release-line fallback below)
     if (!this.gladeThrows.length) return false;
     this.gladeThrows = this.gladeThrows.filter((g) => t - g.t0 <= 4);
     if (hit.kind !== 'shuriken' && !hit.thrown) return false;
@@ -215,6 +242,8 @@ export class HuntController {
   tellGapOk(h: Hunter, t: number): boolean {
     if (this.phase === 'lull') return false; // (no telegraph starts in a lull)
     const l = this.lastTell;
+    // (THE SNARE) the first start after a landed trip may open `cutAfter` s after it (it lands ≥ 1.4 s after the trip)
+    if (HUNT_SNARE.on && l && l.by !== h && l.t <= this.tripAt + 1e-9 && t >= this.tripAt + HUNT_SNARE.cutAfter - 1e-9) return true;
     return !l || l.by === h || t - l.t >= HUNT.startGap - 1e-9;
   }
   stampTell(h: Hunter, t: number): void {
