@@ -38,6 +38,18 @@ export const R = EMPRESS.radius;
 export const H = EMPRESS.height;
 
 /** Empress timings / geometry not in the shared table. */
+// ---------------------------------------------------------------- HER FAIRNESS RULES: STATED LIMITS (#440, after Sol's third read)
+// The rules are R1–R3, E7–E14 and SOL #440 (below and at their code). What they do NOT promise, stated:
+//  (1) `openingActive(t)` gates HER damage only. Her two guards are governed by the squad's slash spacing and R2 (measured:
+//      no guard landing inside an open window in 20 real fights), not by this predicate.
+//  (2) A source of hers refused inside an opening is HELD, not dropped: a patch or the meteor's burn that comes due inside it
+//      ticks on the first step after it ends, and a lit ring band or lane that still holds his feet then can hurt him then
+//      (each was warned at its published shape).
+//  (3) The opening starts when the attack has resolved AND her feet are on the floor (measured), so a cast that leaves her
+//      airborne longer opens later; it always lasts TUNE.punishWindow (1.4 s) once open.
+//  (4) The shared fire field (shared/fire.ts) is still ticked by whichever owner updates first in a step. Her side gives the
+//      same damage in either order: her burn admission opens an opening due that step, and his respawn quenches her patches
+//      at the respawn itself. Other owners' fire is theirs.
 /** R3: the player's poses that are NOT an attack (moving, traversing, a dodge, hurt, down, Berserk's flourish): every other
  *  pose of his counts as attacking for her window's counter (by family: a new attack pose counts by default). */
 const NOT_ATTACKING: ReadonlySet<string> = new Set(['idle', 'walk', 'run', 'sprint', 'skid', 'jump', 'doubleJump', 'fall', 'land', 'crouch', 'sit', 'standUp', 'sneak', 'slide', 'wallRun', 'wallRunUp', 'wallSlide', 'wallJump', 'wallCling', 'climb', 'ledgeHang', 'mantle', 'shimmy', 'vault', 'waterSkim', 'swim', 'dodge', 'airDash', 'hurt', 'stagger', 'dead', 'knockdown', 'getUp', 'berserk', 'suspicious', 'alerted', 'launched', 'assassinated', 'finished']);
@@ -1125,7 +1137,17 @@ export class EmpressActor implements BossActor {
       if (!this.dead) this.unlisten.push(
         ctx.events.on('playerRespawn', () => {
           this.respawned = true;
-          this.standDownLatch(this.liveCtx ?? ctx);
+          const c = this.liveCtx ?? ctx;
+          // SOL #440 (third read, 2): her fight ends AT the respawn — its fire quenched now, not on her next update (the shared
+          // fire field may tick before her: another owner ticks it)
+          // (only her fire is disarmed here — the rest of her reset runs on her own update, before any damage of hers that step)
+          if (this.fire) {
+            for (const id of [...this.myPatches]) this.fire.quench(c, id);
+            this.myPatches.clear();
+          }
+          this.burningTop = null;
+          this.burnOn.clear();
+          this.standDownLatch(c);
         }),
         ctx.events.on('projectileImpact', (e) => {
           this.boltProj.delete(e.projectileId);
@@ -1152,6 +1174,7 @@ export class EmpressActor implements BossActor {
     if (this.pendingRelease && this.resetDue(ctx)) this.pendingRelease = null;
     if (this.pendingRelease) this.commitRelease(ctx);
     this.squad!.join(this);
+    this.updateWindow(ctx); // SOL #440 (third read, 1): an opening due this step is open BEFORE her fire ticks (a patch whose grace ends on its first tick is held)
     this.fire.update(ctx);
     if (this.engaged && !this.dead) this.takeToken();
     this.updateSecondToken(ctx);
@@ -2401,6 +2424,7 @@ export class EmpressActor implements BossActor {
     if (!this.perchTop || this.meteor || !P || !this.engaged || this.dead) return;
     if (this.campT < METEOR.camp - 1e-9 || ctx.time < this.nextMeteorAt - 1e-9) return;
     if (this.act !== 'move' || !this.grounded || this.levH > 0) return;
+    if (ctx.time < this.windowUntil - 1e-9) return; // SOL #440 (third read, 1): no meteor is cast inside an opening (it would land in it)
     // the mark: the top's footprint (clipped to a square round him on a long top) at its surface
     const b = this.perchTop.box;
     const y = this.perchTop.top;
@@ -2446,6 +2470,7 @@ export class EmpressActor implements BossActor {
       const tz = uz > 1e-9 ? (m.box.max.z - feet.z) / uz : uz < -1e-9 ? (m.box.min.z - feet.z) / uz : Infinity;
       const toEdge = Math.max(0, Math.min(tx, tz));
       const knock = Math.min(METEOR.knockMax, METEOR.knock + METEOR.knockPerM * toEdge);
+      if (a === ctx.player && this.openingActive(ctx.time)) continue; // (SOL #440, third read: openingActive gates every damage source of hers)
       const r = deliverHit(ctx, a, makeHit(this, a, { kind: 'enemyFire', damage: METEOR.damage, knockback: knock, lift: METEOR.lift, from, pos: { ...feet } }));
       if (r.applied) this.stats.meteorHits++;
     }
@@ -3258,7 +3283,7 @@ export class EmpressActor implements BossActor {
         // thickness never carries it past the published edge — AND with a live sight line (cover closed since shelters;
         // cover opened since never widens a live tell)
         const lim = this.reachAt(e, feet) + 1e-6;
-        if (Math.abs(d - r) <= RING_HURT && r <= lim && d <= lim && clear()) { // SOL #440 (2): feet centre in the published band
+        if (Math.abs(d - r) <= RING_HURT && r <= lim && d <= lim && !(a === ctx.player && this.openingActive(ctx.time)) && clear()) { // SOL #440 (2): feet centre in the published band; (SOL #440, third read: openingActive gates every damage source of hers)
           e.hitIds.add(a.id);
           const rr = deliverHit(ctx, a, makeHit({ id: this.id, pos: e.centre }, a, { kind: 'enemyFire', damage: EMPRESS.ring.damage, knockback: 2, from: e.centre }));
           if (e.sensed && rr.applied) this.stats.senseRingHits++;
@@ -3356,6 +3381,7 @@ export class EmpressActor implements BossActor {
       const n = segNearestXZ(e.a, e.b, feet);
       const from = { x: n.x, y: ctx.physics.groundHeight(n.x, n.z, e.a.y + 1).y + 1.0, z: n.z };
       if (!ctx.physics.lineOfSight(from, { x: feet.x, y: feet.y + 1.0, z: feet.z })) continue;
+      if (a === ctx.player && this.openingActive(ctx.time)) continue; // (SOL #440, third read: openingActive gates every damage source of hers)
       deliverHit(ctx, a, makeHit({ id: this.id, pos: feet }, a, { kind: 'enemyFire', damage: EMPRESS.line.damage, knockback: 2, from: { x: feet.x + 0.01, y: feet.y, z: feet.z } }));
       if (this.silenced) return true; // (lit: a delivery silenced her mid-way)
     }
@@ -3392,6 +3418,7 @@ export class EmpressActor implements BossActor {
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, this.cutsLeft === 2 ? 20 : -20), radius: w.radius, arc: w.arc, comboIndex: 2 - this.cutsLeft, air: false });
     for (const t of targetsInWedge(ctx, w, hostileTo('enemy'))) {
       if (!this.cutOnce.first(t.id)) continue;
+      if (t === ctx.player && this.openingActive(ctx.time)) continue; // (SOL #440, third read: openingActive gates every damage source of hers)
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: EMPRESS.twoCut.damage, knockback: EMPRESS_AI.cutKnockback }));
       if (this.silenced) {
         // E10: the cut killed him — nothing more of this strike (no second cut, no cue)
@@ -3518,8 +3545,19 @@ export class EmpressActor implements BossActor {
    */
   // SOL #440 (1): no burn of hers — a fire patch or the meteor's burn — hurts him inside her opening (held back; the patch
   // may tick him after it, by its own rules)
-  private readonly admitBurn = (ctx: SimContext, victim: Actor): boolean =>
-    victim !== ctx.player || (!(ctx.time < this.windowUntil - 1e-9) && (!this.squad || this.squad.canSlash(4_000_000 + this.id, ctx.time)) && this.gateOpen(ctx));
+  /** SOL #440 (third read): THE ONE PREDICATE — her opening is active at `t`. Every damage source of hers reads it (her
+   *  counter's cuts, the meteor's impact and burn, the lane, the ring's band, her patches): nothing of hers damages him
+   *  on any tick it is true; a grace or burn clock that comes due inside it is HELD (retried) until it ends. */
+  private openingActive(t: number): boolean {
+    return t >= this.windowFrom - 1e-9 && t < this.windowUntil - 1e-9;
+  }
+  private readonly admitBurn = (ctx: SimContext, victim: Actor): boolean => {
+    if (victim !== ctx.player) return true;
+    // the shared fire field may be ticked by another owner BEFORE her update this step: an opening due this step is opened
+    // here too (the same pre-move state her own update reads, so either order gives the same answer)
+    this.updateWindow(ctx);
+    return !this.openingActive(ctx.time) && (!this.squad || this.squad.canSlash(4_000_000 + this.id, ctx.time)) && this.gateOpen(ctx);
+  };
 
   /** Tokens (tests / debug). */
   tokens(): { own: boolean; second: boolean } {
