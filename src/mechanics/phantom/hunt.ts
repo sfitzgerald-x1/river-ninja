@@ -25,7 +25,7 @@ import type { Actor, EnemySpawn, Hunt, Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { stealthOf } from '../shared/perception';
-import { MOVE } from '../shared/tuning';
+import { MOVE, NINJA } from '../shared/tuning';
 
 export type { Hunt };
 
@@ -45,6 +45,15 @@ export const HUNT_STAND = { after: 0 };
 export const HUNT = {
   waves: HUNT_WAVES,
   stand: HUNT_STAND,
+  /** (FROM OUTSIDE (c), the Lead's 7dccedfc) the ANSWER RANGE (m from HIM): while he stands outside the bounds he may hurt
+   *  a sleeping hunter only within it — the range inside which a sprung phantom SEES him and answers at once (its alert
+   *  vision, derived: never typed, so the two cannot drift apart); beyond it his hit deflects (no damage, no wake) */
+  answerRange: NINJA.visionRangeAlert,
+  /** (FROM OUTSIDE (a)) the LET-GO LEASH (m from its POST, main's ordinary rule): an answering hunter keeps on him while he
+   *  backs off; beyond it (after main's let-go delay) it goes home hidden at its current health */
+  answerLeash: 32,
+  /** (FROM OUTSIDE (b)) a hunter he hurt this recently before a LEFT end answers him instead of going home (s) */
+  answerWindow: 3,
   /** NOTICE BY EAR (m from the hunter's post, in plan), by the player's pace, on a trail / off the trails. Sneaking is
    *  heard only within `sneak` and only from the hunter's FRONT half (its post's yaw ± 90°, the boundary included);
    *  below `stillBelow` he is not heard whatever his state. */

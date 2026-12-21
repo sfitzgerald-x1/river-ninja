@@ -39,6 +39,21 @@ export interface Hunter extends Actor {
   huntPhased(): boolean;
   /** where the controller draws it (a drawn shadow) and whom it faces, or null (undrawn) */
   huntDraw(at: Vec3 | null, him: Vec3 | null): void;
+  /** FROM OUTSIDE: its authored hunt id whatever it does now (answering or not) */
+  huntAuthoredOf(): number | null;
+  /** answering him as an ordinary leashed ambusher (its group hurt from outside the bounds) */
+  huntAnswering(): boolean;
+  /** he damaged it within HUNT.answerWindow before `t` */
+  huntHitRecently(t: number): boolean;
+  /** he may not target or damage it now (the glade's truce; asleep beyond its answer leash while he is outside) */
+  huntSetUntouchable(v: boolean): void;
+  /** it starts answering (main's ordinary leashed ambush path); `huntEndAnswer`: he came back inside — a hunter again */
+  huntBeginAnswer(ctx: SimContext): void;
+  huntEndAnswer(ctx: SimContext): void;
+  /** its post (the answer leash is measured from it) */
+  huntPost(): Vec3;
+  /** where it is now (asleep: its post) */
+  huntPosNow(): Vec3;
 }
 export const isHunter = (a: Actor): a is Hunter => typeof (a as Partial<Hunter>).hunterOf === 'function';
 
@@ -129,6 +144,51 @@ export class HuntController {
       this.stats.lulls++;
     }
   }
+  /** Is he (his bounds' centre) inside the hunt's bounds? */
+  isInside(p: Actor): boolean {
+    const c = centreOf(p.bounds());
+    return this.ground.inside(c.x, c.z);
+  }
+  /** (FROM OUTSIDE (c); the GLADE's truce) may he not target or damage hunter `h` now? */
+  untouchable(h: Hunter, p: Actor): boolean {
+    if (this.inGlade(p)) return true;
+    if (this.isInside(p) || h.huntAnswering() || h.huntRole() !== 'asleep') return false;
+    const q = h.huntPosNow();
+    return Math.hypot(p.pos.x - q.x, p.pos.z - q.z) > HUNT.answerRange + 1e-9;
+  }
+  // FROM OUTSIDE — THE STATED LIMIT (the Lead's e4438ed6): hit-and-run from outside is main's ordinary disengage: three
+  // round trips kill a hunter; nothing is ever killed by a player who stays where he threw from.
+  // FROM OUTSIDE — THE ROOF (the Lead's 9e819388): from a top no hunter can reach (more than its 2 m reach over arrivable
+  // ground) he can hit each sleeping hunter within the answer range exactly once and kill none: it waits phased and
+  // untargetable until he comes down (then it answers), or goes home hidden at its current health when he walks beyond its
+  // let-go leash — never stranded phased (main's roof-perch class).
+  /** (FROM OUTSIDE (a)) he hurt an asleep member of `groupId` from outside: its asleep members answer as main's ordinary
+   *  leashed ambush (the hit's own spring follows in its receiveHit); no hunt starts */
+  answer(ctx: SimContext, groupId: number): void {
+    for (const a of ctx.actors)
+      if (isHunter(a) && a.huntAuthoredOf() === this.hunt.id && a.groupId === groupId && a.huntLiving() && !a.huntAnswering() && a.huntRole() === 'asleep') a.huntBeginAnswer(ctx);
+  }
+  /** (FROM OUTSIDE (d)) he walked back inside while `group` answered: they rejoin the hunt as awake members — strikers while
+   *  a slot is free, else shadows (their ordinary demotion) — and the hunt starts by its ordinary rules */
+  rejoin(ctx: SimContext, group: readonly Actor[]): void {
+    const back = group.filter((a): a is Hunter => isHunter(a) && a.huntAuthoredOf() === this.hunt.id && a.huntAnswering());
+    if (!back.length) return;
+    for (const h of back) h.huntEndAnswer(ctx);
+    const living = ctx.actors.filter((a): a is Hunter => isHunter(a) && a.hunterOf() === this.hunt.id && a.huntLiving());
+    let strikers = living.filter((h) => h.huntRole() === 'striker').length;
+    for (const h of back) {
+      h.huntWake(ctx, strikers < HUNT.strikers && this.phase === 'wave' ? 'striker' : 'shadow');
+      if (h.huntRole() === 'striker') strikers++;
+      this.stats.wakes++;
+    }
+    if (!this.active) {
+      this.active = true;
+      this.phase = 'wave';
+      this.waveStarts = 0;
+      this.stats.waves++;
+      ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'started', awake: living.filter((h) => h.huntRole() !== 'asleep').length });
+    }
+  }
   /** Is he (his bounds' centre) inside a glade now? */
   inGlade(p: Actor | null): boolean {
     if (!p) return false;
@@ -151,19 +211,25 @@ export class HuntController {
       this.keeper = new HuntKeeper(ctx.nextId(), this, centreOfPoly(this.hunt.bounds));
       ctx.spawnActor(this.keeper);
     }
-    const hunters = ctx.actors.filter((a): a is Hunter => isHunter(a) && a.hunterOf() === this.hunt.id);
+    // (FROM OUTSIDE) every AUTHORED member; those answering him as an ordinary ambush are not the hunt's until he is back
+    const authored = ctx.actors.filter((a): a is Hunter => isHunter(a) && a.huntAuthoredOf() === this.hunt.id);
+    const answering = authored.filter((h) => h.huntLiving() && h.huntAnswering());
+    const hunters = authored.filter((h) => !h.huntAnswering());
     const living = hunters.filter((h) => h.huntLiving());
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     const c = p ? centreOf(p.bounds()) : null;
+    // (the glade's truce; a sleeper beyond its answer leash of him while he stands outside) what he may not touch now
+    for (const h of authored) if (h.huntLiving()) h.huntSetUntouchable(!!p && this.untouchable(h, p));
     if (p && c && !this.ground.inside(c.x, c.z)) this.outsideSince ??= ctx.time;
     else this.outsideSince = null;
 
     // 1. ENDS (an active encounter only): DIED > LEFT > CLEARED
     if (this.active) {
-      const reason = this.died || !p ? 'died' : this.outsideSince !== null && ctx.time - this.outsideSince >= HUNT.endOutside - 1e-9 ? 'left' : living.length === 0 ? 'cleared' : null;
+      const reason = this.died || !p ? 'died' : this.outsideSince !== null && ctx.time - this.outsideSince >= HUNT.endOutside - 1e-9 ? 'left' : living.length === 0 && answering.length === 0 ? 'cleared' : null;
       this.died = false;
       if (reason) {
-        for (const h of living) if (h.huntRole() !== 'asleep') h.huntHome(ctx);
+        // (FROM OUTSIDE (b)) a LEFT end: a hunter he hurt within the answer window answers him instead of going home
+        for (const h of living) if (h.huntRole() !== 'asleep') reason === 'left' && h.huntHitRecently(ctx.time) ? h.huntBeginAnswer(ctx) : h.huntHome(ctx);
         this.active = false;
         this.lastTell = null;
         this.phase = 'wave';
@@ -177,7 +243,7 @@ export class HuntController {
     }
     this.died = false;
     if (!living.length) {
-      this.done = true; // nobody left to hunt with (every member dead): the keeper leaves
+      if (!answering.length) this.done = true; // nobody left to hunt with (every member dead): the keeper leaves
       return;
     }
 

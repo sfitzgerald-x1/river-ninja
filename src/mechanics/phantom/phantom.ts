@@ -417,7 +417,17 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** the hunt its spawn names (`ambush.hunt`) */
   private readonly huntNamed: number | null;
   /** a member of a VALID hunt group (MEMBERSHIP, judged from the level's authored spawns) */
-  readonly hunter: boolean;
+  /** an authored hunt member (a valid hunt group): a HUNTER, except while its group ANSWERS from outside the bounds */
+  private readonly huntAuthored: boolean;
+  /** (FROM OUTSIDE — the Lead's ruling) its group answers a player who hurt it from outside the bounds as main's ORDINARY
+   *  LEASHED AMBUSH: no hunt, main's own spring / strike / leash / let-go code, an ANSWER LEASH from its post */
+  private huntAnswer = false;
+  /** set by its controller every step: he may not target or damage it now (the glade's truce; asleep beyond its answer
+   *  leash of him while he is outside) */
+  private huntUntouchable = false;
+  get hunter(): boolean {
+    return this.huntAuthored && !this.huntAnswer;
+  }
   /** its hunt's controller (resolved on its first step) */
   private hc: HuntController | null = null;
   private hRole: HuntRole = 'asleep';
@@ -501,7 +511,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.huntNamed = huntOfSpawn(spawn.ambush);
-    this.hunter = spawn.class === 'phantom' && isHuntMember(level, this.huntNamed, spawn.groupId);
+    this.huntAuthored = spawn.class === 'phantom' && isHuntMember(level, this.huntNamed, spawn.groupId);
     // (pursuit: the contract's `pursue` / `pursuePath` kept when the spawn carries them)
     const amb = spawn.ambush as ({ at: Vec3; radius: number; pursue?: boolean; pursuePath?: string | string[] } | undefined);
     this.ambush = amb ? { at: { ...amb.at }, radius: amb.radius, ...(amb.pursue !== undefined ? { pursue: amb.pursue } : {}), ...(amb.pursuePath !== undefined ? { pursuePath: amb.pursuePath } : {}) } : null;
@@ -727,6 +737,7 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  Dead members stay dead (a group of three with one dead re-springs with two). */
   private rehide(ctx: SimContext): void {
     this.rehideDue = false;
+    this.huntAnswer = false; // (an answering hunter goes home a sleeping hunter of the hunt again)
     this.hRole = 'asleep';
     this.huntShadow = false;
     this.huntDrawn = null;
@@ -775,8 +786,22 @@ export class PhantomActor implements EnemyActor, Hunter {
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     const group = this.livingMembers(ctx);
     if (!p || !group.length) return void AMBUSH_FAR.delete(sq);
-    const home = Math.min(...group.map((a) => distXZ(p.pos, a.ambush!.at)));
-    if (home > PHANTOM_AI.ambushLeash && !AMBUSH_BY_HIT.has(sq)) {
+    // (FROM OUTSIDE) an answering hunt group: back INSIDE → it rejoins the hunt (its sprung state cleared, no re-arm);
+    // else its ANSWER LEASH from its posts, whatever sprang it
+    const answering = group.some((a) => a.huntAnswer);
+    if (answering) {
+      const hc = this.huntCtlAuthored(ctx);
+      if (hc && hc.isInside(p)) {
+        sq.ambushAt = null;
+        AMBUSH_FAR.delete(sq);
+        AMBUSH_BY_HIT.delete(sq);
+        AMBUSH_REARM.delete(sq);
+        hc.rejoin(ctx, group);
+        return;
+      }
+    }
+    const home = Math.min(...group.map((a) => distXZ(p.pos, answering ? a.post : a.ambush!.at)));
+    if (answering ? home > HUNT.answerLeash : home > PHANTOM_AI.ambushLeash && !AMBUSH_BY_HIT.has(sq)) {
       if (!AMBUSH_FAR.has(sq)) AMBUSH_FAR.set(sq, ctx.time);
     } else AMBUSH_FAR.delete(sq);
     const far = AMBUSH_FAR.get(sq);
@@ -847,7 +872,7 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  MODE (no member sets it): PHANTOM_AI.snowPursuit, along the level's main route through its ambush point. */
   private pursuitCfg(ctx: SimContext): Vec3[] | null {
     const sq = this.squad;
-    if (!sq || !this.ambush || this.hunter) return null;
+    if (!sq || !this.ambush || this.huntAuthored) return null; // (a hunter, answering or not, never pursues)
     if (PURSUE_CFG.has(sq)) return PURSUE_CFG.get(sq)!;
     // judged from the level's AUTHORED spawns (as pursuitAuthoringErrors), never only the instantiated actors
     const authored = ctx.level.spawns.enemies.filter((e) => e.groupId === this.groupId);
@@ -1167,6 +1192,15 @@ export class PhantomActor implements EnemyActor, Hunter {
     // distance leash): two groups are awake together only when his own hit woke the second
     // (Sol r4: a hit before its first update — for a member of a group authored to PURSUE only; an unmarked ambush as before)
     if (this.ambush?.pursue && !silent && !this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (this.huntAuthored && ctx.player && hit.attackerId === ctx.player.id) {
+      const hc = this.huntCtlAuthored(ctx);
+      // the GLADE's truce, and a sleeper beyond its answer leash of him while he stands outside: no damage, no wake
+      if (this.huntUntouchable || hc?.untouchable(this, ctx.player)) return NO_HIT;
+      this.huntHitAt = ctx.time;
+      // FROM OUTSIDE: a hunter he hurts while he stands outside the bounds starts no hunt — it and its group answer him
+      // as main's ordinary leashed ambush (main's hit-sprung spring below, with its cue)
+      if (!silent && this.hunter && this.hRole === 'asleep' && hc && !hc.isInside(ctx.player)) hc.answer(ctx, this.groupId);
+    }
     if (this.hunter) {
       // (THE HUNT) a non-assassination hit on an asleep hunter: its wake is judged at the controller's next step
       if (!silent && this.hRole === 'asleep') this.huntCtl(ctx)?.queueHit(this);
@@ -1984,7 +2018,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** (the contract's CharacterView.untargetable) phased out for want of a strike: from its first tick (the vanish) to the
    *  tick its marked return opens (endSequence / its appear clear `phaseOut`); never once dead. */
   untargetableNow(): boolean {
-    return !this.dead && this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone');
+    return !this.dead && ((this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone')) || this.huntUntouchable);
   }
   /** (no free kills) a return that cannot be made as chosen (no slot, its strike or its spot gone): back to holding —
    *  never an unmarked restore. */
@@ -3249,6 +3283,56 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.hc ??= huntControllerFor(ctx, this.huntNamed!);
     return this.hc;
   }
+  /** its controller whether or not its group is answering (the answer's own bookkeeping) */
+  private huntCtlAuthored(ctx: SimContext): HuntController | null {
+    if (!this.huntAuthored) return null;
+    this.hc ??= huntControllerFor(ctx, this.huntNamed!);
+    return this.hc;
+  }
+  /** when he last damaged it (the answer window before a LEFT end) */
+  private huntHitAt = -Infinity;
+  huntHitRecently(t: number): boolean {
+    return t - this.huntHitAt <= HUNT.answerWindow + 1e-9;
+  }
+  huntSetUntouchable(v: boolean): void {
+    this.huntUntouchable = v;
+  }
+  huntAnswering(): boolean {
+    return this.huntAnswer;
+  }
+  /** (FROM OUTSIDE) it answers as an ordinary leashed ambusher: an asleep hunter is sprung by the hit that follows (main's
+   *  wakeGroup(byHit), its cue); an awake one he hurt in the answer window before a LEFT end keeps fighting, its group
+   *  marked sprung-by-hit — never a hunter's shadow or drawn pose again until it goes home or he comes back in */
+  huntBeginAnswer(ctx: SimContext): void {
+    if (this.huntAnswer || this.dead) return;
+    this.huntAnswer = true;
+    this.huntUntouchable = false;
+    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (this.hRole !== 'asleep') {
+      // (an awake striker / phased shadow of the hunt) back to an ordinary awake member: a shadow appears where it is
+      this.hRole = 'asleep'; // (not a hunter role while it answers)
+      this.huntDrawn = null;
+      if (this.huntShadow) {
+        this.huntShadow = false;
+        this.phaseOut = false;
+        this.perchWait = false;
+        this.seq = 'none';
+        this.presence = 1;
+      }
+      const sq = this.squad;
+      if (sq.ambushAt === null) {
+        sq.ambushAt = ctx.time;
+        AMBUSH_BY_HIT.add(sq);
+      }
+    }
+  }
+  /** (FROM OUTSIDE) he came back inside while it answered: it rejoins the hunt as an awake member (its controller makes
+   *  it a striker if a slot is free, else a shadow by the ordinary demotion) */
+  huntEndAnswer(ctx: SimContext): void {
+    if (!this.huntAnswer) return;
+    this.huntAnswer = false;
+    this.hc ??= huntControllerFor(ctx, this.huntNamed!);
+  }
   /** The controller's step (guarded once per sim step inside), from its canSleep and its update. */
   private huntTick(ctx: SimContext): void {
     this.huntCtl(ctx)?.step(ctx);
@@ -3388,8 +3472,14 @@ export class PhantomActor implements EnemyActor, Hunter {
   hunterOf(): number | null {
     return this.hunter ? this.huntNamed : null;
   }
+  huntAuthoredOf(): number | null {
+    return this.huntAuthored ? this.huntNamed : null;
+  }
   huntPost(): Vec3 {
     return this.post;
+  }
+  huntPosNow(): Vec3 {
+    return this.pos;
   }
   huntPostYaw(): number {
     return this.postYaw;
