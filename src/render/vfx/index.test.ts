@@ -4013,6 +4013,26 @@ describe('the announced boss tells (the Shogun\'s line, the Ronin\'s marks, the 
     vfx.update(1 / 30, views, 1.0667);
     expect(lines(vfx)).toHaveLength(0); expect(priv(vfx).cutMarks.count).toBe(0); expect(priv(vfx).wispTells.count).toBe(0);
   });
+  it.each([['death', 'before'], ['death', 'after'], ['defeat', 'before']] as const)('pending tells settled ON the fight\'s end tick (%s, cancels %s its event): nothing lights, no stale mark or strike, the cleanup runs once', (end, order) => {
+    const { bus, vfx } = harness();
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'The Hollow Ronin', fortId: 3 });
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', line); bus.emit('groundTell', mark(1, 0, 0)); bus.emit('groundTell', mark(2, 1, -4)); bus.emit('groundTell', strike);
+    vfx.update(0.5, [], 0.5);
+    expect(priv(vfx).cutMarks.count).toBe(2); expect(priv(vfx).wispTells.count).toBe(1); expect(lines(vfx)).toHaveLength(1);
+    const cancels = () => { for (const [o, t] of [[3, 1], [2, 1], [2, 2], [41, 3]]) bus.emit('groundTellCancel', { ownerId: o, tellId: t }); };
+    const fightEnd = () => end === 'death' ? bus.emit('playerDied', {} as GameEvents['playerDied']) : bus.emit('bossDefeated', { enemyId: 2, fortId: 3, boss: 'hollowRonin' });
+    if (order === 'before') { cancels(); fightEnd(); } else { fightEnd(); cancels(); }
+    vfx.update(1 / 60, [], 0.5167);
+    expect(priv(vfx).cutMarks.count, 'his marks gone at once').toBe(0);
+    for (const t of [0.5167, 1.05, 1.2]) { expect(priv(vfx).wispTells.lit(41, t)).toBe(false); for (const w of lines(vfx)) expect(w.litAt(t)).toBe(false); }
+    for (let t = 0.55; t <= 1.6; t += 0.05) vfx.update(0.05, [], t); // past every tell's duration and fade
+    expect(priv(vfx).cutMarks.count).toBe(0); expect(priv(vfx).wispTells.count).toBe(0); expect(lines(vfx)).toHaveLength(0);
+    // the cleanup ran once: a fresh fight's mark afterwards is drawn and stays
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'The Hollow Ronin', fortId: 3 });
+    bus.emit('groundTell', { ...mark(9, 0, 0), startTime: 1.6 } as GameEvents['groundTell']);
+    vfx.update(1 / 60, [], 1.6167); vfx.update(1 / 60, [], 1.6333); expect(priv(vfx).cutMarks.count).toBe(1);
+  });
   it('a LETHAL hurting tick (playerDied before the hit, the end after): all three drawn on that frame, gone from the next', () => {
     const { bus, vfx } = harness();
     bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'The Hollow Ronin', fortId: 3 });
