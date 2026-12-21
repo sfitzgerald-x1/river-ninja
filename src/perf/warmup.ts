@@ -210,30 +210,39 @@ function saveShadowFlags(renderer: WarmRenderer, scene: THREE.Object3D, roots: r
   collect(scene, true);
   for (const r of roots) if (r !== scene) collect(r, false);
   const sm0 = renderer.shadowMap;
-  const smNeeds = sm0?.needsUpdate;
+  let smNeeds = sm0?.needsUpdate;
   const smAuto = sm0?.autoUpdate;
-  const saved = [...all].map((l) => [l, l.shadow!.needsUpdate, l.shadow!.autoUpdate] as const);
+  const saved = [...all].map((l) => ({ l, needs: l.shadow!.needsUpdate, auto: l.shadow!.autoUpdate }));
   const mapAuto = !!sm0 && sm0.autoUpdate !== false;
+  // STICKY: the warm-up never raises a needsUpdate itself (three's renders only clear them), so any flag found raised
+  // was asked for by the caller meanwhile (e.g. while compileAsync was pending): fold it into the saved value before
+  // each hold and at the restore, so a request is never dropped (Sol, #453)
+  const fold = () => {
+    for (const m of new Set([renderer.shadowMap, sm0])) if (m?.needsUpdate && smNeeds !== undefined) smNeeds = true;
+    for (const e of saved) if (e.l.shadow!.needsUpdate) e.needs = true;
+  };
   return {
     lights,
     mapAuto,
     hold: () => {
+      fold();
       const m = renderer.shadowMap;
       if (m && !mapAuto) {
         m.autoUpdate = false;
         m.needsUpdate = false;
       }
-      for (const [l, , auto] of saved) if (!auto) l.shadow!.needsUpdate = false;
+      for (const e of saved) if (!e.auto) e.l.shadow!.needsUpdate = false;
     },
     restore: () => {
+      fold();
       for (const m of new Set([renderer.shadowMap, sm0])) {
         if (!m || smNeeds === undefined) continue;
         m.needsUpdate = smNeeds;
         if (smAuto !== undefined) m.autoUpdate = smAuto;
       }
-      for (const [l, needs, auto] of saved) {
-        l.shadow!.needsUpdate = needs;
-        l.shadow!.autoUpdate = auto;
+      for (const e of saved) {
+        e.l.shadow!.needsUpdate = e.needs;
+        e.l.shadow!.autoUpdate = e.auto;
       }
     },
   };
