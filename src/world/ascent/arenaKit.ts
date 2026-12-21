@@ -264,6 +264,35 @@ export function wardsOf(bounds: Box3, floorY: number, openings: Box3[] = [], flo
  *  door has no top to stand on, and the ward's split round the gate meets the posts. `court` (optional: the arena's
  *  courtyard) names the inside: there the posts stop FLUSH with the door's inner face, where the gate's leaves hang and
  *  swing in (`gateLeavesOf`); without it they also run 0.4 m beyond the inner face. Returns [post, post, lintel]. */
+/** The entrance gatehouse's footprints (as `entranceGatehouse` places them): the two posts' rects and the lintel's box. */
+export function gatehouseLayout(gate: Box3, top: number, court?: Box3): { posts: [ReturnType<typeof rectXZ>, ReturnType<typeof rectXZ>]; lintel: Box3; top: number } {
+  const thinX = gate.max.x - gate.min.x < gate.max.z - gate.min.z;
+  const POST = GATEHOUSE_POST;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const lo = thinX ? gate.min.x : gate.min.z;
+  const hi = thinX ? gate.max.x : gate.max.z;
+  const mid = (lo + hi) / 2;
+  const inward = court ? Math.sign((thinX ? (court.min.x + court.max.x) / 2 : (court.min.z + court.max.z) / 2) - mid) || 1 : 0;
+  const d0 = inward < 0 ? lo : lo - 0.4;
+  const d1 = inward > 0 ? hi : hi + 0.4;
+  const [a0, a1] = thinX ? [gate.min.z, gate.max.z] : [gate.min.x, gate.max.x];
+  const rect = (s0: number, s1: number) => (thinX ? rectXZ(d0, s0, d1, s1) : rectXZ(s0, d0, s1, d1));
+  const lintel = thinX ? box3(d0, gate.max.y, a0, d1, r3(top), a1) : box3(a0, gate.max.y, d0, a1, r3(top), d1);
+  return { posts: [rect(a0 - POST, a0), rect(a1, a1 + POST)], lintel, top: r3(top) };
+}
+
+/** The entrance gatehouse as STRUCTURE SPECS (for a journey late structure — the fortress's G0): the same three boxes as
+ *  `entranceGatehouse(…, late = true)` makes, the posts grounded 0.6 m under the lowest terrain under them (`groundMin`). */
+export function gatehouseSpecs(gate: Box3, top: number, group: number, groundMin: (x0: number, z0: number, x1: number, z1: number) => number, court?: Box3): { box: Box3; material: 'stone'; tag: string; group: number; key: string }[] {
+  const L = gatehouseLayout(gate, top, court);
+  const g = (rc: ReturnType<typeof rectXZ>) => box3(rc.x0, Math.min(groundMin(rc.x0, rc.z0, rc.x1, rc.z1), L.top) - 0.6, rc.z0, rc.x1, L.top, rc.z1);
+  return [
+    { box: g(L.posts[0]), material: 'stone', tag: 'gatehouse', group, key: 'gatehouse-post-0' },
+    { box: g(L.posts[1]), material: 'stone', tag: 'gatehouse', group, key: 'gatehouse-post-1' },
+    { box: L.lintel, material: 'stone', tag: 'gatehouse-lintel', group, key: 'gatehouse-lintel' },
+  ];
+}
+
 export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, top: number, group: number, court?: Box3, late = false): Solid[] {
   const thinX = gate.max.x - gate.min.x < gate.max.z - gate.min.z;
   const POST = GATEHOUSE_POST;
