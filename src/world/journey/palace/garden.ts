@@ -8,6 +8,7 @@
 // `slideTop` flag (a broad roof within a walk's reach is otherwise a standing place 6–7 m under the 81 walls); its north end is
 // S3's ((iv)).
 import type { Level, Solid } from '../../../core/contract';
+import { box3 } from '../../../core/math';
 import { LADDER, PalaceBuilder } from './kit';
 
 export const GARDEN = {
@@ -71,6 +72,9 @@ export function buildGarden(level: Level): Solid[] {
   // THE GARDEN's COURT ends at the foot of the gorge stair's rise (the lead's ruling: x 38); a rock inside it more than 2 m over
   // the floor goes (the K9 mechanism: out of the white assassins' reach)
   b.clearRocks(GARDEN_COURT.x0, GARDEN_COURT.z0, GARDEN_COURT.x1, GARDEN_COURT.z1, LADDER.floor, 2);
+  // THE HALL's ROOF, drawn only (`Level.drawn`, #473): between the walls' inner faces, from its lowest point up to the walls' tops
+  const R = HALL_ROOF, drawn = (level.drawn ??= []);
+  drawn.push({ id: Math.max(0, ...drawn.map((d) => d.id)) + 1, kind: 'roof', box: box3(R.x0, R.y, R.z0, R.x1 - 1, LADDER.barrierPagoda + 1.5, R.z1), tag: 'palace-hall-roof' });
   const W4 = G.w4;
   b.block(W4.x0, W4.z0, W4.x1, W4.z1, deck, 'stone', 'walk-deck');
   const heads: [number, number][] = [];

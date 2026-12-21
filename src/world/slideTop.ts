@@ -21,7 +21,14 @@ export const SLIDE_TOP_REST = 0.05;
 /** Wider flagged caps allowed by AUTHORED PIECE IDENTITY. Empty until the palace's pieces exist (the pagoda's roofs 2–5 and its
  *  finial; the forecourt bell's dome): each entry names the piece, why it is not a place to stand, and how the level's own
  *  records identify that exact piece. */
-export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean }[] = [];
+export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean }[] = [
+  {
+    name: "the forecourt bell's dome",
+    why: 'a toppled bronze bell: a round dome 2.4 m across, never flat footing (the lead\'s sheet, last-watch draft 2)',
+    // the palace's bell record, by its own tag, shape and spot (FORECOURT.bell, (−15, 919)) — not a generic tag
+    is: (s) => s.tag === 'forecourt-bell-dome' && s.shape === 'cylinder' && Math.abs((s.box.min.x + s.box.max.x) / 2 + 15) < 1e-6 && Math.abs((s.box.min.z + s.box.max.z) / 2 - 919) < 1e-6,
+  },
+];
 
 const planWidth = (s: Solid): number => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
 
@@ -43,6 +50,31 @@ export function capUnder(level: Level, p: Vec3, r: number): Solid | null {
     if (ox > 1e-9 && oz > 1e-9) return s;
   }
   return null;
+}
+
+/** THE DRAWN RECORDS' CLAIMS (`Level.drawn`, #473): a 'roof' has no solid in its box and its lowest point stands above every
+ *  reach from the standable tops and ground inside its footprint (+ the shared table's Phase lip rise 6.69 + the body 1.7); a
+ *  'paving' lies within 2 cm of the ground over its whole footprint (sampled every 0.25 m). */
+export const DRAWN_ROOF_RISE = 6.69 + BODY.player.height;
+export function drawnProblems(level: Level, ground: (x: number, z: number) => number): string[] {
+  const out: string[] = [];
+  for (const d of level.drawn ?? []) {
+    const B = d.box;
+    if (d.kind === 'roof') {
+      const inBox = level.solids.filter((s) => s.box.max.x > B.min.x + 1e-6 && s.box.min.x < B.max.x - 1e-6 && s.box.max.z > B.min.z + 1e-6 && s.box.min.z < B.max.z - 1e-6 && s.box.max.y > B.min.y + 1e-6 && s.box.min.y < B.max.y - 1e-6);
+      for (const s of inBox) out.push(`drawn ${d.id} (${d.tag ?? 'roof'}): solid ${s.id}${s.tag ? ` (${s.tag})` : ''} inside the drawn roof's box`);
+      let hi = -Infinity;
+      for (const s of level.solids) if (s.slideTop !== true && s.tag !== 'trunk' && s.box.max.y <= B.min.y && s.box.max.x > B.min.x && s.box.min.x < B.max.x && s.box.max.z > B.min.z && s.box.min.z < B.max.z) hi = Math.max(hi, s.box.max.y);
+      for (let x = B.min.x; x <= B.max.x + 1e-9; x += 0.5) for (let z = B.min.z; z <= B.max.z + 1e-9; z += 0.5) hi = Math.max(hi, ground(x, z));
+      if (B.min.y < hi + DRAWN_ROOF_RISE - 1e-6) out.push(`drawn ${d.id} (${d.tag ?? 'roof'}): its lowest point ${B.min.y.toFixed(2)} is within reach (the highest top under it ${hi.toFixed(2)} + ${DRAWN_ROOF_RISE.toFixed(2)})`);
+    } else {
+      const mid = (B.min.y + B.max.y) / 2;
+      let worst = 0;
+      for (let x = B.min.x; x <= B.max.x + 1e-9; x += 0.25) for (let z = B.min.z; z <= B.max.z + 1e-9; z += 0.25) worst = Math.max(worst, Math.abs(ground(x, z) - mid));
+      if (worst > 0.02 + 1e-9) out.push(`drawn ${d.id} (${d.tag ?? 'paving'}): ${worst.toFixed(3)} m off the ground it lies on (≤ 0.02)`);
+    }
+  }
+  return out;
 }
 
 export function slideTopProblems(level: Level): string[] {

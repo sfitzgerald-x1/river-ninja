@@ -13,6 +13,7 @@ import { buildArrowWalk } from './arrowWalk';
 import { buildDrillYard } from './drillYard';
 import { buildGarden } from './garden';
 import { buildWestWing } from './westWing';
+import { buildForecourt } from './forecourt';
 
 export { PALACE_BY };
 
@@ -53,7 +54,7 @@ export function clearK9Rocks(level: Level): number[] {
 export const MAIN_WAY: [number, number][] = [[28, 793], [26, 799.5], [-16, 799.5], [-31, 799.5], [-31.5, 816], [-34, 818], [-34, 825.8], [32, 825.8], [32, 839]];
 /** ... and on (I-1 (iv)): west across the garden north of the pagoda, over the bridge into the hall, up S3, round K6's alleys
  *  (south, west, north), through the yard to G6, up S4 and through the west gap into his court, to his door's approach */
-export const WEST_WAY: [number, number][] = [[20, 856], [-10, 856], [-22.5, 856], [-36.5, 856], [-36.5, 865], [-34.5, 878.5], [-54, 878.5], [-54, 915], [-40, 915], [-36, 913], [-31, 911], [-23.5, 911], [-20, 910.5], [-8, 911], [0, 926]];
+export const WEST_WAY: [number, number][] = [[20, 856], [-10, 856], [-22.5, 856], [-36.5, 856], [-36.5, 865], [-34.5, 878.5], [-54, 878.5], [-54, 915], [-40, 915], [-36, 913], [-31, 911], [-23.5, 911], [-20, 910.5], [-8, 911], [0, 914], [0, 926]];
 
 const near = (p: { x: number; z: number }, x: number, z: number) => Math.hypot(p.x - x, p.z - z) < 0.6;
 /** replace the span strictly between the sanmon (28, 788) and (47, 837) with MAIN_WAY (y: `y(x, z)`) */
@@ -102,9 +103,10 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.arrowWalk) buildArrowWalk(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) buildGarden(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) buildWestWing(level);
+    if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt) buildForecourt(level);
     rerouteMainWay(level, parts.legs);
   }
 };
 
 /** The I-1 stages built (tests switch a stage off to compare). */
-export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true };
+export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true };

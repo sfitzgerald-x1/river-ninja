@@ -1,0 +1,93 @@
+// I-1 (v): THE FORECOURT — the last watch before his doors (the lead's sheet `last-watch.md`, DRAFT 2, approved by the user:
+// "Build it as shown", and "add two snow covered trees on the outer corners of the patio region"). Stretched coordinates; his
+// court K8 is x −22 … 22, z 906 … 935, floor 78; his doors x −5 … 5 at z 935. Nothing here enters his hall.
+//  - THE PATIO: a `paving` drawn record, flush with the floor (no solid, no step), x −12 … 12, z 921 … 935.
+//  - Every TALL piece (the two screens, the ruined gate's piers, the bell's dome, the lantern posts) is solid to its full height
+//    with the slide-off flag; every LOW piece (the fallen lintel half, the basin, the dry garden's stones and kerb, the guardian
+//    plinths) stands ≤ 1.0 m over the floor. K8's own walls and posts take the flag in place (ids kept).
+//  - THE TWO TREES just outside the patio's front corners, at (±13.5, 922.5): the lead's (±13.5, 919.5) put the west tree in the
+//    bell (its dome reaches x −13.8) and the east one 1.86 m from the east screen (the combat coder's slot band, 1 … 3 m).
+//  - THE EIGHTH BARRED GATE: its bar in his doorway, its court the forecourt's floor, its groups the patio's five, look 'doors';
+//    `FORECOURT.heal` is its heal box (the contract's field is on its way: I-2 sets it).
+import type { BarredGate, Level, Solid } from '../../../core/contract';
+import { box3 } from '../../../core/math';
+import { trunkHalfWidth, trunkRise } from '../../metrics';
+import { PalaceBuilder } from './kit';
+
+export const FORECOURT = {
+  floor: 78,
+  court: { x0: -22, x1: 22, z0: 906, z1: 935 },
+  patio: { x0: -12, x1: 12, z0: 921, z1: 935 },
+  screens: [
+    { x0: -18.4, x1: -13, z0: 913.7, z1: 914.3, top: 81.5, tag: 'forecourt-screen' }, // (its measured east end kept; 3 m clear of the west wall)
+    { x0: 15.7, x1: 16.3, z0: 915, z1: 921, top: 81.5, tag: 'forecourt-screen' },
+  ],
+  piers: [
+    { x0: -4.2, x1: -3, z0: 916, z1: 917.5, top: 84, tag: 'forecourt-gate-pier' },
+    { x0: 3, x1: 4.2, z0: 916, z1: 917.5, top: 84, tag: 'forecourt-gate-pier' },
+  ],
+  lintel: { x0: 4.5, x1: 9.5, z0: 913.5, z1: 914.5, top: 78.9 },
+  bell: { x: -15, z: 919, r: 1.2, top: 80.2 },
+  garden: { x0: -10, x1: 10, z0: 907, z1: 911, kerb: 0.3, stones: [[-7, 909, 0.9], [-3.5, 908.4, 0.6], [0.5, 909.6, 0.8], [4, 908.5, 0.7], [7.5, 909.3, 0.9]] as [number, number, number][] },
+  basin: { x0: -10.8, x1: -9.2, z0: 930.5, z1: 931.5, top: 78.9 },
+  // (the border posts just off the paving, x ±12.3; one gate-side post a side at z 920: two would leave slots of 0.5 … 1.4 m)
+  lanterns: [[-12.3, 926], [-12.3, 930], [12.3, 926], [12.3, 930], [-3.5, 920], [3.5, 920]] as [number, number][],
+  lanternTop: 80,
+  plinths: [{ x0: -21.4, x1: -20.2, z0: 906.6, z1: 907.8 }, { x0: 20.2, x1: 21.4, z0: 906.6, z1: 907.8 }],
+  trees: [{ x: 13.5, z: 922.5, seed: 502, yaw: 0.6 }, { x: -13.5, z: 922.5, seed: 529, yaw: -0.9 }],
+  /** the eighth barred gate (I-2's records carry ids 1 … 7) */
+  gate: { id: 8, bar: { x0: -5, x1: 5, z0: 934, z1: 935, y0: 78, y1: 84 }, court: { x0: -22, x1: 22, z0: 906, z1: 934.5, y0: 77.5, y1: 81 }, groups: [513, 514] },
+  /** the full heal at the doors once the five are down (the gate's `heal`, when the contract carries it) */
+  heal: { x0: -8, x1: 8, z0: 929, z1: 934.5, y0: 77.5, y1: 81 },
+};
+
+const BELL_TAG = 'forecourt-bell-dome';
+/** the bell's dome, by its authored identity (the validator's allowlist entry): the palace's bell record at its own spot */
+export const isForecourtBell = (s: Solid): boolean => {
+  const B = FORECOURT.bell;
+  return s.tag === BELL_TAG && s.shape === 'cylinder' && Math.abs((s.box.min.x + s.box.max.x) / 2 - B.x) < 1e-6 && Math.abs((s.box.min.z + s.box.max.z) / 2 - B.z) < 1e-6;
+};
+
+export function buildForecourt(level: Level): Solid[] {
+  const F = FORECOURT;
+  const b = new PalaceBuilder(level);
+  const y0 = F.floor - 0.6;
+  const tall = (x0: number, z0: number, x1: number, z1: number, top: number, tag: string, extra: Partial<Solid> = {}) => b.solid(box3(x0, y0, z0, x1, top, z1), 'stone', tag, { slideTop: true, ...extra });
+  const low = (x0: number, z0: number, x1: number, z1: number, top: number, tag: string) => b.solid(box3(x0, y0, z0, x1, top, z1), 'stone', tag);
+  for (const s of F.screens) tall(s.x0, s.z0, s.x1, s.z1, s.top, s.tag);
+  for (const p of F.piers) tall(p.x0, p.z0, p.x1, p.z1, p.top, p.tag);
+  low(F.lintel.x0, F.lintel.z0, F.lintel.x1, F.lintel.z1, F.lintel.top, 'forecourt-lintel');
+  const B = F.bell;
+  b.solid(box3(B.x - B.r, y0, B.z - B.r, B.x + B.r, B.top, B.z + B.r), 'wood', BELL_TAG, { shape: 'cylinder', slideTop: true });
+  // the dry garden: its kerb (0.3 m) round the gravel and five stones (≤ 0.9 m)
+  const G = F.garden, k = 0.2, kt = F.floor + G.kerb;
+  low(G.x0, G.z0, G.x1, G.z0 + k, kt, 'garden-kerb');
+  low(G.x0, G.z1 - k, G.x1, G.z1, kt, 'garden-kerb');
+  low(G.x0, G.z0 + k, G.x0 + k, G.z1 - k, kt, 'garden-kerb');
+  low(G.x1 - k, G.z0 + k, G.x1, G.z1 - k, kt, 'garden-kerb');
+  for (const [x, z, h] of G.stones) low(x - 0.5, z - 0.4, x + 0.5, z + 0.4, F.floor + h, 'garden-stone');
+  low(F.basin.x0, F.basin.z0, F.basin.x1, F.basin.z1, F.basin.top, 'forecourt-basin');
+  for (const [x, z] of F.lanterns) tall(x - 0.15, z - 0.15, x + 0.15, z + 0.15, F.lanternTop, 'lantern-post');
+  for (const p of F.plinths) low(p.x0, p.z0, p.x1, p.z1, F.floor + 1, 'guardian-plinth');
+  // the two trees: an ordinary pine and its trunk (never climbed: the motor refuses a trunk; its top slides off)
+  for (const t of F.trees) {
+    const hw = trunkHalfWidth('pine', 1), rise = trunkRise('pine', 1);
+    b.solid(box3(t.x - hw, y0, t.z - hw, t.x + hw, F.floor + rise, t.z + hw), 'wood', 'trunk', { shape: 'cylinder', climbable: false });
+    b.addDecor({ kind: 'pine', pos: { x: t.x, y: F.floor, z: t.z }, yaw: t.yaw, scale: 1, seed: t.seed, tag: 'forecourt-tree' });
+  }
+  // K8's walls and posts take the flag in place (#370 … #373, the west wall's south piece, #449 … #454 on seed 1)
+  const C = F.court;
+  for (const s of level.solids)
+    if ((s.tag === 'temple-wall' || s.tag === 'wall-post') && s.box.max.y < 81.5 && s.box.max.x > C.x0 - 0.2 && s.box.min.x < C.x1 + 0.2 && s.box.max.z > C.z0 - 0.2 && s.box.min.z < C.z1 + 0.2) b.flag(s);
+  // the patio's paving replaces what stood on it (drawn stone lanterns, drawn rocks)
+  const P = F.patio;
+  b.removeDecor((d) => (d.kind === 'stoneLantern' || d.kind === 'rock') && d.pos.x > P.x0 && d.pos.x < P.x1 && d.pos.z > P.z0 && d.pos.z < P.z1);
+  // THE PATIO (paving) — the drawn record
+  const drawn = (level.drawn ??= []);
+  drawn.push({ id: Math.max(0, ...drawn.map((d) => d.id)) + 1, kind: 'paving', box: box3(P.x0, F.floor - 0.02, P.z0, P.x1, F.floor + 0.02, P.z1), tag: 'forecourt-patio' });
+  // THE EIGHTH BARRED GATE (his doors' beam)
+  const g = F.gate;
+  const gate: BarredGate = { id: g.id, bar: [box3(g.bar.x0, g.bar.y0, g.bar.z0, g.bar.x1, g.bar.y1, g.bar.z1)], court: box3(g.court.x0, g.court.y0, g.court.z0, g.court.x1, g.court.y1, g.court.z1), groups: [...g.groups], look: 'doors' };
+  (level.barredGates ??= []).push(gate);
+  return b.added;
+}

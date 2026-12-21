@@ -1,7 +1,7 @@
 // THE PALACE's KIT (fortress v2): pieces built straight into the stretched level by the palace's post-stretch job. New solids take
 // fresh ids past the last one; a built piece is changed IN PLACE (its id kept). Every record added or changed is listed in the
 // stretch's `replaced` by "the palace".
-import type { Level, Solid } from '../../../core/contract';
+import type { Decor, Level, Solid } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
@@ -73,6 +73,25 @@ export class PalaceBuilder {
     this.added.push(s);
     this.record(s.id, true);
     return s;
+  }
+  /** a BUILT solid given the slide-off flag IN PLACE (its id kept), listed in `replaced` */
+  flag(s: Solid): Solid {
+    s.slideTop = true;
+    this.record(s.id, false);
+    return s;
+  }
+  /** a new decor record (fresh id) */
+  addDecor(d: Omit<Decor, 'id'>): Decor {
+    const r: Decor = { ...d, id: Math.max(0, ...this.level.decor.map((q) => q.id)) + 1 };
+    this.level.decor.push(r);
+    this.record(r.id, true, 'decor');
+    return r;
+  }
+  /** remove every decor record matching `pred` (ids left unused) */
+  removeDecor(pred: (d: Decor) => boolean): number[] {
+    const gone: number[] = [];
+    for (let j = this.level.decor.length - 1; j >= 0; j--) if (pred(this.level.decor[j])) { gone.push(this.level.decor[j].id); this.record(this.level.decor[j].id, false, 'decor', true); this.level.decor.splice(j, 1); }
+    return gone;
   }
   /** a block standing from 0.6 m under the lowest ground of its footprint to `top` */
   block(x0: number, z0: number, x1: number, z1: number, top: number, material: Solid['material'], tag: string): Solid {

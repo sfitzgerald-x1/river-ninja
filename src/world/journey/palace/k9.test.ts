@@ -38,7 +38,7 @@ describe("K9: the seed-3 chain's first link is gone, for good", () => {
       expect(L.solids.filter((s) => s.tag === 'rock' && inR(K, centre(s).x, centre(s).z)).map((s) => s.id)).toEqual([]);
       const gone = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.by === PALACE_BY && r.removed && r.kind === 'solid').map((r) => r.id);
       // (2) every standable top in K9 within 2.0 m of the floor round it (the highest ground within 1 m: where an assassin stands)
-      const standable = (s: Solid) => !isUnstandableTop(s) && s.box.max.y - s.box.min.y > 0.05;
+      const standable = (s: Solid) => !isUnstandableTop(s) && s.slideTop !== true && s.box.max.y - s.box.min.y > 0.05; // (a slide-off cap is no standing place)
       const floorRound = (s: Solid) => {
         let m = -Infinity;
         for (let x = s.box.min.x - 1; x <= s.box.max.x + 1 + 1e-9; x += 0.5) for (let z = s.box.min.z - 1; z <= s.box.max.z + 1 + 1e-9; z += 0.5) if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) m = Math.max(m, ph.terrainHeight(x, z));
