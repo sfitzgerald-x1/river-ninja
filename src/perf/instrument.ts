@@ -253,11 +253,18 @@ export function instrument(probe: Probe): Captured {
   // post.render = the scene render + the post passes; the scene part is subtracted below
   let sceneInPost = 0;
   const origPost = InkPost.prototype.render;
+  // GPU time: by default ONE timer query spans the whole post render (the scene + every post pass) and lands in gpuScene,
+  // and no other query opens in the frame (pond reflection passes, rendered during world.update, are not in GPU time). On ANGLE / Metal, summing one query per
+  // renderer.render() call over-counts (≈ 1.4 ms on the journey, more with each extra pass), so a build with one more
+  // post pass read ≈ 1 ms slower than it was (the cane trial, 2026-12-21). `&gpuspan=0`: the old per-call split
+  // (gpuScene = the scene render, gpuPost = the other render calls), for comparison only.
+  const gpuSpan = typeof location === 'undefined' || new URLSearchParams(location.search).get('gpuspan') !== '0';
   InkPost.prototype.render = function (this: InkPost, ...a: Parameters<InkPost['render']>) {
     sceneInPost = 0;
     cap.post = this;
     const t0 = now();
-    origPost.apply(this, a);
+    if (gpuSpan) probe.gpuSpan('gpuScene', () => origPost.apply(this, a));
+    else origPost.apply(this, a);
     probe.add('post', now() - t0 - sceneInPost);
   };
 
@@ -298,11 +305,13 @@ export function instrument(probe: Probe): Captured {
       drawPrograms.beginRender(renderer.info.programs ?? []);
       const main = scene === cap.scene;
       if (main) cap.three = camera as THREE.PerspectiveCamera;
-      const gpu = probe.gpuBegin(main ? 'gpuScene' : 'gpuPost');
+      // per-call GPU queries only with &gpuspan=0; by default the post span times the frame, and the render calls outside
+      // it (pond reflections during world.update) are EXCLUDED from GPU time by design: a second query per frame is what
+      // over-counts on ANGLE / Metal. Their draws still count in calls / tris.
       const t0 = now();
-      render(scene, camera);
+      if (gpuSpan) render(scene, camera);
+      else probe.gpuSpan(main ? 'gpuScene' : 'gpuPost', () => render(scene, camera));
       const dt = now() - t0;
-      if (gpu) probe.gpuEnd();
       if (drawPrograms.created().length) attributePrograms(renderer, scene, dt);
       drawPrograms.prune(renderer.info.programs ?? []);
       if (main) {
