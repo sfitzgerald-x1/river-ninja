@@ -1533,6 +1533,23 @@ describe('four-boss signals', () => {
       expect(slams(vfx)).toBe(1);
       vfx.update(1 / 60, [king('dropLand', -6)], 0.6233); expect(rings(vfx)).toHaveLength(0);
     });
+    it.each(['before', 'after'] as const)('a cancel ON the death step (%s playerDied, as his emitter now sends it): no ring, no shock, and the deferred death cleanup runs once', order => {
+      const { bus, vfx } = harness(); engage(bus);
+      announce(bus, vfx); vfx.update(0.3, [king('idle', -7)], 0.3);
+      // one step: the player dies (a hit from elsewhere), and the King calls his pending landing off on that tick
+      if (order === 'before') bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 });
+      bus.emit('playerDied', {} as GameEvents['playerDied']);
+      if (order === 'after') bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 });
+      bus.emit('hit', { attackerId: 7, targetId: 1, pos: v3(1, 0.5, -6), damage: 1, kind: 'enemyMelee', dir: v3(0, 0, 1), killed: true, heavy: false } as never);
+      vfx.update(1 / 60, [king('idle', -7)], 0.3167); expect(rings(vfx)).toHaveLength(0); expect(slams(vfx)).toBe(0);
+      vfx.update(1 / 60, [king('idle', -7)], 0.3333); expect(rings(vfx)).toHaveLength(0); expect(slams(vfx)).toBe(0); // its deferred cleanup ran
+      // the cleanup ran once: a fresh landing afterwards (the respawned fight) is drawn and stays drawn
+      engage(bus);
+      bus.emit('groundTell', { ...landing, tellId: 6, startTime: 0.35 } as GameEvents['groundTell']);
+      vfx.update(1 / 60, [king('idle', -7)], 0.35); expect(rings(vfx)).toHaveLength(1);
+      vfx.update(1 / 60, [king('idle', -7)], 0.3667); vfx.update(1 / 60, [king('idle', -7)], 0.3833);
+      expect(rings(vfx)).toHaveLength(1); expect(rings(vfx)[0].litAt).toBeNaN();
+    });
     it('announced landing cancelled in its warning: gone at once, never lit, no shock', () => {
       const { bus, vfx } = harness(); engage(bus);
       announce(bus, vfx); vfx.update(0.3, [king('idle', -7)], 0.3);
