@@ -41,6 +41,12 @@ export const H = EMPRESS.height;
 /** R3: the player's poses that are NOT an attack (moving, traversing, a dodge, hurt, down, Berserk's flourish): every other
  *  pose of his counts as attacking for her window's counter (by family: a new attack pose counts by default). */
 const NOT_ATTACKING: ReadonlySet<string> = new Set(['idle', 'walk', 'run', 'sprint', 'skid', 'jump', 'doubleJump', 'fall', 'land', 'crouch', 'sit', 'standUp', 'sneak', 'slide', 'wallRun', 'wallRunUp', 'wallSlide', 'wallJump', 'wallCling', 'climb', 'ledgeHang', 'mantle', 'shimmy', 'vault', 'waterSkim', 'swim', 'dodge', 'airDash', 'hurt', 'stagger', 'dead', 'knockdown', 'getUp', 'berserk', 'suspicious', 'alerted', 'launched', 'assassinated', 'finished']);
+/** SOL #440 (2) — ONE RULE FOR EVERY AREA OF HERS: a body is hurt only when its FEET CENTRE is inside the shape she
+ *  PUBLISHED (its warning). The lane and the ring's band hurt a feet centre up to 0.3 m past the flame's own half-width
+ *  (a body's reach), so that is what they publish: the drawn warning covers every feet position the lit shape can hurt. */
+const FEET_REACH = 0.3;
+const LINE_HURT = EMPRESS.line.halfWidth + FEET_REACH;
+const RING_HURT = EMPRESS.ring.thickness / 2 + FEET_REACH;
 export const EMPRESS_AI = {
   dashSub: 0.2, // m sub-steps of a dash (each checked)
   hopRange: 9, // m: a pillar top within this horizontal distance can be hopped onto
@@ -303,7 +309,7 @@ export class EmpressActor implements BossActor {
   /** METEOR: the camp timer (fills on a top, drains on the floor at the same rate). */
   private campT = 0;
   /** METEOR: the pending strike (the mark is drawn from its cast to `impactAt`). */
-  private meteor: { box: Box3; a: Vec3; impactAt: number; tellId?: number } | null = null;
+  private meteor: { box: Box3; hurt: Box3; a: Vec3; impactAt: number; tellId?: number } | null = null;
   /** EMPRESS-FAIR: her tells' ids (unique for the run) and the warnings still live (tellId → the time its danger starts) */
   private tellSeq = 0;
   private readonly liveTells = new Map<number, number>();
@@ -993,6 +999,29 @@ export class EmpressActor implements BossActor {
   }
 
   /** E9: would this update reset the encounter (checked before a staged release is committed)? */
+  /** SOL #440 (3): a reset due THIS step — his death, his respawn (or a jump), the leash's time running out — resolves
+   *  FIRST, before her effects' damage pass, so nothing of a fight that is ending hurts on its last tick (its tells are
+   *  cancelled, never delivered). The later perception / leash passes then find her disengaged. */
+  private resolveDueResets(ctx: SimContext): void {
+    if (!this.engaged || this.dead) return;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (!p) {
+      this.resetFight(ctx);
+      return;
+    }
+    if (this.respawned || (!!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > EMPRESS_AI.respawnJump)) {
+      this.respawned = false;
+      this.prevPlayerPos = { ...p.pos };
+      this.resetFight(ctx);
+      return;
+    }
+    if (!this.inFight(p.pos, 0) && this.outsideT + ctx.dt > EMPRESS_AI.leashTime + 1e-9) {
+      this.outsideT = 0;
+      this.resetFight(ctx);
+      this.latched = p.id;
+      this.outsideLatch = true;
+    }
+  }
   private resetDue(ctx: SimContext): boolean {
     if (!this.engaged || this.silenced) return true;
     const p = ctx.player;
@@ -1116,6 +1145,7 @@ export class EmpressActor implements BossActor {
     this.installGate(ctx);
     // E8 / E9: the release DECIDED last tick is COMMITTED now, before anything else of hers moves — unless a reset is due
     // this step (leash, his death / respawn, the unreachable reset): resets resolve FIRST and cancel it unpublished
+    this.resolveDueResets(ctx);
     if (this.pendingRelease && this.resetDue(ctx)) this.pendingRelease = null;
     if (this.pendingRelease) this.commitRelease(ctx);
     this.squad!.join(this);
@@ -2151,7 +2181,9 @@ export class EmpressActor implements BossActor {
       if (P) {
         this.wantYaw = yawToward(this.pos, P);
         const d = distXZ(this.pos, P);
-        const late = ctx.time >= this.windowFrom + (this.windowUntil - this.windowFrom) * EMPRESS_AI.punish.cutAfter - 1e-9;
+        // SOL #440 (1): her counter's FIRST CUT lands no earlier than the opening's end (its tell starts that much before):
+        // nothing of hers lands damage inside an opening
+        const late = ctx.time >= Math.max(this.windowFrom + (this.windowUntil - this.windowFrom) * EMPRESS_AI.punish.cutAfter, this.windowUntil - EMPRESS.twoCut.telegraph) - 1e-9;
         const front = Math.abs(wrapAngle(yawToward(this.pos, P) - this.yaw)) <= (EMPRESS_AI.punish.frontDeg * Math.PI) / 180;
         if (late && front && this.grounded && d <= EMPRESS.twoCut.range && this.cutCd <= 0 && Math.abs(P.y - this.pos.y) < 1.2 && !this.playerAttacking(ctx)) this.startCut(ctx);
       }
@@ -2319,10 +2351,12 @@ export class EmpressActor implements BossActor {
 
   // ---------------------------------------------------------------- the meteor
   /** METEOR: the static top he stands on (grounded on it), ≥ minRise over her floor, inside her walls; else null. */
-  /** METEOR: does `a`'s footprint rest on (overlap) `box` in plan, with its feet at the box's top (± tolerance)? */
-  private standsOn(a: Actor, box: Box3, top: number, below = 0.12, above = 0.12): boolean {
+  /** SOL #440 (2): the meteor's hurt test — `a`'s FEET CENTRE strictly inside `box` in plan (the published, grown mark),
+   *  its feet at the top's height (± tolerance). */
+  private feetIn(a: Actor, box: Box3, top: number, below: number, above: number): boolean {
     const b = a.bounds();
-    if (b.max.x <= box.min.x || b.min.x >= box.max.x || b.max.z <= box.min.z || b.min.z >= box.max.z) return false;
+    const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2;
+    if (x <= box.min.x || x >= box.max.x || z <= box.min.z || z >= box.max.z) return false;
     return b.min.y >= top - below && b.min.y <= top + above;
   }
   /** METEOR: the static top he stands on — any part of his footprint resting on it — ≥ minRise over her floor, inside her
@@ -2376,9 +2410,15 @@ export class EmpressActor implements BossActor {
     };
     const a = { x: (box.min.x + box.max.x) / 2, y, z: (box.min.z + box.max.z) / 2 };
     const tellId = this.newTell(ctx, METEOR.warn);
-    this.meteor = { box, a, impactAt: ctx.time + METEOR.warn, tellId };
+    // SOL #440 (2): the published mark IS the feet-centre hurt footprint — the top grown by his body's half-width (a body
+    // overlapping the top in plan has its feet centre inside the grown box, exactly; the blast and the burn test the feet
+    // centre against it)
+    const hb = P.bounds();
+    const hx = (hb.max.x - hb.min.x) / 2, hz = (hb.max.z - hb.min.z) / 2;
+    const hurt: Box3 = { min: { x: box.min.x - hx, y, z: box.min.z - hz }, max: { x: box.max.x + hx, y, z: box.max.z + hz } };
+    this.meteor = { box, hurt, a, impactAt: ctx.time + METEOR.warn, tellId };
     this.stats.meteors++;
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...box.min }, max: { ...box.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn, dangerStart: METEOR.warn, hurtHeight: EMPRESS_AI.hurtHeight, tellId }); // (EMPRESS-FAIR: its impact is its danger start and is full height (2 m over the top, its own rule); `hurtHeight` is the BURN's: low fire on the struck top's surface)
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'meteor', a: { ...a }, box: { min: { ...hurt.min }, max: { ...hurt.max } }, from: { x: this.pos.x, y: this.pos.y + 6, z: this.pos.z }, duration: METEOR.warn, startTime: ctx.time, burnFor: METEOR.burn, dangerStart: METEOR.warn, hurtHeight: EMPRESS_AI.hurtHeight, tellId }); // (EMPRESS-FAIR: its impact is its danger start and is full height (2 m over the top, its own rule); `hurtHeight` is the BURN's: low fire on the struck top's surface)
   }
   private meteorImpact(ctx: SimContext): void {
     const m = this.meteor!;
@@ -2388,7 +2428,7 @@ export class EmpressActor implements BossActor {
     const c = { x: (this.court.min.x + this.court.max.x) / 2, z: (this.court.min.z + this.court.max.z) / 2 };
     for (const a of [...ctx.actors]) {
       if (a.faction === 'enemy' || !a.alive()) continue;
-      if (!this.standsOn(a, m.box, m.a.y, 0.2, METEOR.blastUp)) continue;
+      if (!this.feetIn(a, m.hurt, m.a.y, 0.2, METEOR.blastUp)) continue;
       const bb = a.bounds();
       const feet = { x: (bb.min.x + bb.max.x) / 2, y: bb.min.y, z: (bb.min.z + bb.max.z) / 2 };
       // knocked off toward her court's centre: the blow comes from the far side
@@ -2408,7 +2448,9 @@ export class EmpressActor implements BossActor {
     }
     // the struck footprint burns — exactly the marked box at its height, nothing else (not a disc: a disc reached a second
     // ledge beside it); her own ticks, not a fire-field patch
-    this.burningTop = { box: m.box, until: ctx.time + METEOR.burn };
+    this.burningTop = { box: m.hurt, until: ctx.time + METEOR.burn };
+    // SOL #440 (1): the meteor resolves at its impact: her opening follows (once her feet are on the floor), as after every cast
+    this.resolve = { at: ctx.time, fan: false };
     this.burnOn.clear();
   }
   private burnStep(ctx: SimContext): void {
@@ -2423,7 +2465,7 @@ export class EmpressActor implements BossActor {
       if (a.faction === 'enemy' || !a.alive()) continue;
       // (her own zone, bound to the struck box's footprint and its top's plane: feet within hurtHeight of that top — a jump
       // on it clears it; the floor beside or under it is never burned)
-      if (!this.standsOn(a, bt.box, bt.box.max.y, 0.12, EMPRESS_AI.hurtHeight)) {
+      if (!this.feetIn(a, bt.box, bt.box.max.y, 0.12, EMPRESS_AI.hurtHeight)) {
         this.burnOn.delete(a.id);
         continue;
       }
@@ -3062,7 +3104,7 @@ export class EmpressActor implements BossActor {
       const b = this.clipFrom(ctx, a, lt.b);
       const line: LineEffect = { kind: 'line', a, b, start: ctx.time, lightAt: ctx.time + EMPRESS.line.telegraph, lit: false, origin: { ...P } };
       this.effects.push(line);
-      line.tellId = this.groundTell(ctx, { kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: EMPRESS.line.halfWidth, duration: EMPRESS.line.telegraph, dangerStart: EMPRESS.line.telegraph, hurtHeight: EMPRESS_AI.hurtHeight });
+      line.tellId = this.groundTell(ctx, { kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: LINE_HURT, duration: EMPRESS.line.telegraph, dangerStart: EMPRESS.line.telegraph, hurtHeight: EMPRESS_AI.hurtHeight });
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: (a.x + b.x) / 2, y: P.y, z: (a.z + b.z) / 2 }, kind: 'fire', duration: EMPRESS.line.telegraph });
     } else {
       // R1: the ring was published in its windup (warnRing); it lights now: the band at the starting radius may hurt from
@@ -3100,7 +3142,7 @@ export class EmpressActor implements BossActor {
     ring.pending = true;
     this.effects.push(ring);
     this.pendingRelease = { pat: 'ring', P: { ...ring.centre }, at: ctx.time, ring, lightAt: ctx.time + W };
-    ring.tellId = this.groundTell(ctx, { kind: 'fireRing', a: { ...ring.centre }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: W + EMPRESS.ring.closeTime, reach: ring.reach, dangerStart: W, hurtHeight: EMPRESS_AI.hurtHeight });
+    ring.tellId = this.groundTell(ctx, { kind: 'fireRing', a: { ...ring.centre }, radius: EMPRESS.ring.outer, halfWidth: RING_HURT, duration: W + EMPRESS.ring.closeTime, reach: ring.reach, dangerStart: W, hurtHeight: EMPRESS_AI.hurtHeight });
   }
 
   private dropEffect(e: Effect): void {
@@ -3210,7 +3252,7 @@ export class EmpressActor implements BossActor {
         // thickness never carries it past the published edge — AND with a live sight line (cover closed since shelters;
         // cover opened since never widens a live tell)
         const lim = this.reachAt(e, feet) + 1e-6;
-        if (Math.abs(d - r) <= EMPRESS.ring.thickness / 2 + 0.3 && r <= lim && d <= lim && clear()) {
+        if (Math.abs(d - r) <= RING_HURT && r <= lim && d <= lim && clear()) { // SOL #440 (2): feet centre in the published band
           e.hitIds.add(a.id);
           const rr = deliverHit(ctx, a, makeHit({ id: this.id, pos: e.centre }, a, { kind: 'enemyFire', damage: EMPRESS.ring.damage, knockback: 2, from: e.centre }));
           if (e.sensed && rr.applied) this.stats.senseRingHits++;
@@ -3302,7 +3344,7 @@ export class EmpressActor implements BossActor {
       const b = a.bounds();
       const feet = { x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 };
       if (this.wet(ctx, feet) || !this.lowFire(ctx, feet, e.a.y)) continue; // R2: low fire, on the ground
-      if (segDistXZ(e.a, e.b, feet) > EMPRESS.line.halfWidth + 0.3) continue;
+      if (segDistXZ(e.a, e.b, feet) > LINE_HURT) continue; // SOL #440 (2): his feet centre inside exactly the published lane
       // E8: the damaging footprint is occluded — a clear chest-height sight line from the NEAREST point of the (clipped)
       // centreline to him (a wall along the line's flank shelters whoever stands behind it)
       const n = segNearestXZ(e.a, e.b, feet);
