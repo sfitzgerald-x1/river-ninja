@@ -35,7 +35,7 @@ import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
-import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
+import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -48,7 +48,10 @@ rememberAuthoredZones(level);
 Object.assign(window, { __rnLevelSource: levelSource, __rnLevelAt: performance.now() }); // load diagnostics (perf, tests)
 // the end of this build's route, if a later arena stands closed (chapter.ts); read BEFORE a debug start removes bosses
 const chapter = chapterEnd(level);
-const sim = new Sim(level);
+// activation (contract ACTIVATION, Actor.canSleep): far, unaware actors that may sleep are thinned (60–120 m) or skipped
+// (beyond 120 m); bosses, their guards, anything engaged or within 60 m update every step. Boss fights are unchanged
+// (src/perf/activationTrace.test.ts compares them step by step with it off and on).
+const sim = new Sim(level, { activation: true });
 const cam = new ThirdPersonCamera();
 const input = new Input(stage.canvas);
 // phone / tablet: floating joystick, tap-to-strike, minimal ink buttons (inactive on desktop)
@@ -108,7 +111,8 @@ if (saved) {
   for (const id of saved.spent) spentIds.add(id);
   shrineTracker.restore(saved.shrine, saved.shrines);
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
-  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null ? saved.pose : null);
+  // a pose saved on a level of another shape (a reshaped / stretched journey) is not trusted: the shrine's own position
+  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null ? resumePoseOf(saved, level) : null);
   resumePose = shrineTracker.last !== null ? { ...pose.pos, yaw: pt.yaw } : null;
   level.spawns.player = pose.pos;
   level.spawns.playerYaw = spawnYaw = pt.yaw;
@@ -437,6 +441,7 @@ function buildSave(): RunSave {
     counted: r.counted,
     spent: [...spentIds].sort((a, b) => a - b),
     savedAt: 0,
+    shape: levelShape(level),
   };
 }
 function writeSave(): void {
