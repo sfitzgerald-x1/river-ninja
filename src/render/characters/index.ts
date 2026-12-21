@@ -10,6 +10,7 @@ import type {
 import { FIXED_DT } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, smoothstep } from '../../core/math';
+import { forestScarf } from '../ink/forest';
 import { Brush, model, type Costume } from './model';
 import { butcher } from './brute';
 import { Pelt } from './pelt';
@@ -560,6 +561,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     }
   }
   init(scene: T.Scene) {
+    this.publishScarf();
     this.scene = scene;
     scene.userData.weaponTips = this.weaponTips;
     this.hearths.length = this.lamps.length = 0;
@@ -618,6 +620,15 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private clearBlade() {
     if (this.scene?.userData.masterBlade === this.masterBlade) this.scene.userData.masterBlade = undefined;
   }
+  // World reads after sync. Borrow the live chain; only change the binding
+  // when the displayed scarf changes (including the blank beat of a Step).
+  private publishedScarf?: Scarf;
+  private publishScarf(scarf?: Scarf) {
+    if (scarf === this.publishedScarf) return;
+    if (scarf) forestScarf.set(this.scene, { points: scarf.points, halfWidth: scarf.mesh.material.uniforms.width.value });
+    else if (forestScarf.get(this.scene)?.points === this.publishedScarf?.points) forestScarf.delete(this.scene);
+    this.publishedScarf = scarf;
+  }
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
@@ -626,6 +637,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.stamp++;
     if (dt > 0) this.lodFrame++;
     let player: CharacterView | undefined;
+    let scarf: Scarf | undefined;
     for (let i = 0; i < views.length; i++) {
       if (views[i].kind === 'player') {
         player = views[i];
@@ -672,6 +684,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       actor.rig.heavy?.watch(v, player);
       const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
+      if (v === player && actor.scarf?.mesh.visible) scarf = actor.scarf;
       if (v.boss === 'shogun' && actor.root.visible) {
         const { quaternion, position } = actor.root;
         const { sword, offhand } = actor.rig.parts;
@@ -704,6 +717,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         this.weaponTips.set(v.id, actor.weapon);
       else this.weaponTips.delete(v.id);
     }
+    this.publishScarf(scarf);
     if (this.actors.size > views.length) this.actors.forEach(this.retire);
   }
   syncProjectiles(ps: readonly ProjectileView[], _dt: number, time: number) {
@@ -765,6 +779,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
   }
   dispose() {
+    this.publishScarf();
     this.clearBlade();
     this.offFire?.();
     this.offStep?.();

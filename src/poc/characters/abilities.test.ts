@@ -11,18 +11,20 @@ import { spawn } from '../../mechanics/enemies/testkit';
 import { createPlayer } from '../../mechanics/player';
 import { graveyard } from '../../mechanics/ronin/testkit';
 import { InkCharacterRenderer } from '../../render/characters';
+import { forestScarf } from '../../render/ink/forest';
 import { Rig } from '../../render/characters/pose';
 import { Scarf } from '../../render/characters/scarf';
 import { brushTexture, washes } from '../../render/characters/paint';
 
 const renderer = new InkCharacterRenderer();
+const scene = new Scene();
 beforeAll(async () => {
   const fs = await import('node:' + 'fs/promises');
   vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async (url) => {
     const bytes: Uint8Array = await fs.readFile('public' + url);
     return new GLTFLoader().parseAsync(new Uint8Array(bytes).buffer, '');
   });
-  renderer.init(new Scene());
+  renderer.init(scene);
   await renderer.ready;
 });
 afterAll(() => {
@@ -79,6 +81,32 @@ function range() {
   }
   return { sim, player, actor };
 }
+
+it('shares the current world-space scarf with bamboo through movement and held Phase', () => {
+  const { player, actor } = range();
+  const v = player.view();
+  v.presence = 1;
+  renderer.sync([v], FIXED_DT, 0);
+  const live = forestScarf.get(scene)!;
+  const { mesh } = actor().scarf;
+  expect(live.halfWidth).toBe(mesh.material.uniforms.width.value);
+  for (const anim of ['walk', 'sprint', 'dodge', 'jump'] as const) {
+    v.anim = anim;
+    v.phased = anim === 'jump';
+    v.presence = v.phased ? 0.25 : 1;
+    v.grounded = !v.phased;
+    v.pos = { x: 7, y: v.phased ? 2 : 0, z: v.pos.z + 0.2 };
+    v.animTime += FIXED_DT;
+    renderer.sync([v], FIXED_DT, v.animTime);
+    expect(forestScarf.get(scene)).toBe(live);
+    expect(mesh.position.distanceTo(live.points[0])).toBeLessThan(1e-5);
+    const { position } = mesh.geometry.attributes;
+    const tip = new Vector3().fromBufferAttribute(position, position.count - 1).add(mesh.position);
+    expect(tip.distanceTo(live.points.at(-1)!)).toBeLessThan(1e-5);
+  }
+  renderer.sync([], 0, 0);
+  expect(forestScarf.has(scene)).toBe(false);
+});
 
 it.each([43, 44])('keeps a blank beat on a 30 Hz Step after missing tick %i', (start) => {
   const { sim, player, actor } = range();
@@ -245,6 +273,7 @@ it.each(rates)('plants the Step crouch at the old portal, cuts, then lands at th
       renderer.sync([v], 1 / hz, sim.time);
       if (!blink) continue;
       const { rig, root, scarf } = actor();
+      expect(forestScarf.get(scene)?.points).toBe(scarf.mesh.visible ? scarf.points : undefined);
       const head = rig.parts.hood.matrixWorld.elements[13];
       if (!root.visible) {
         expect(scarf.mesh.visible).toBe(false);
