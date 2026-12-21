@@ -1271,8 +1271,8 @@ export interface GameEvents {
    *  'wispStrike' is a wisp's CHARGE. It will dash from `a` to `b` (both fixed at the tell's first tick): draw the lane
    *  a → b, 2 × `halfWidth` wide, as its PATH: the dash deals no damage. At `b` it plants and cuts: a wedge of `radius`
    *  from `b`, facing along a → b, ± `halfAngleDeg` either side (as cutWedge): draw it as the cut, scheduled to light at
-   *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside
-   *  that wedge at the cut is hit. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
+   *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). At the cut, a target's
+   *  body box must overlap the unpadded wedge; draw the cut mark with `pad`. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
    *  including on the contact tick itself.
    *  'landing' is a leaper's announced landing (e.g. the Bandit King's chop leap). Draw the XZ disc of `radius` m
    *  centred at `a` (the landing point on its floor), without adding body padding. For every body damaged by the
@@ -1293,6 +1293,15 @@ export interface GameEvents {
      *  `halfAngleDeg` either side. */
     yaw?: number;
     halfAngleDeg?: number;
+    /** Non-negative visual padding in metres for a body-overlap tell. For `cutWedge` and the cutting wedge of
+     *  `wispStrike`, publish `Math.SQRT2 * BODY_SIZE.player.radius`, the XZ half-diagonal of the player's body box.
+     *  For other body-overlap tells, use at least the greatest XZ distance from the intended target's feet centre
+     *  to its body-box corners. Draw all XZ points within `pad` of the published hurt shape (its Minkowski sum
+     *  with a disc of radius `pad`), including around the apex, sides and outer arc of a wedge.
+     *  A hit's feet centre must be inside this outline at the damage check; being inside does not guarantee a hit.
+     *  Padding changes neither the damage test nor `wispStrike`'s harmless dash lane.
+     *  Absent = 0. Omit for fire footprints, `landing`, and non-damaging tells. */
+    pad?: number;
     /** cutWedge: this cut's place in its string (1 = first). Absent = a single cut (a step-strike or a feint's portal). */
     index?: number;
     /** cutWedge: the teleport portal the mark belongs to (`teleport.portalId`; absent = the actor's single portal). */

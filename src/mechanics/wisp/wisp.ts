@@ -33,6 +33,7 @@ import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, t
 import { isUnstandableTop } from '../shared/kinematics';
 import { stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
+import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
 
 const TICK = FIXED_DT;
 
@@ -393,6 +394,10 @@ export class WispActor implements Actor {
     for (const tellId of this.marks.keys()) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId });
     this.marks.clear();
   }
+  /** (announced tells) its pending marks cancelled now (the player's death); nothing else of it changes */
+  settleTells(ctx: SimContext): void {
+    this.cancelMarks(ctx);
+  }
   /** Its rise, marked on the ground ('wispRise') for WISP.rise.time; cancelled if it ends before it has risen. */
   publishRise(ctx: SimContext): void {
     const tellId = tellSeq++;
@@ -572,10 +577,14 @@ export class WispActor implements Actor {
       radius: WISP.charge.radius,
       halfAngleDeg: WISP.charge.halfAngleDeg,
       yaw,
-      duration: dangerStart + TICK,
+      // ANNOUNCED (as his marks): harmless until `groundTellLit` on its contact tick (before the cut's damage), drawn lit
+      // for LIT_FLARE inside `duration`, ended by `groundTellEnd` after that tick; called off before → `groundTellCancel`
+      duration: dangerStart + LIT_FLARE,
       startTime: ctx.time,
       tellId: this.tellId,
       dangerStart,
+      litEvent: true,
+      ...padField(WEDGE_PAD), // (#462) its wedge's hurt footprint, grown by the body box's half-diagonal
     });
     this.mark(ctx, this.tellId, ctx.time + dangerStart);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.b }, kind: 'rush', duration: dangerStart });
@@ -708,8 +717,11 @@ export class WispActor implements Actor {
     this.yaw = this.laneYaw;
     if (!this.struck && ctx.time >= this.contactAt - 1e-9) {
       this.struck = true;
+      const pending = this.marks.has(this.tellId); // (a tell already cancelled never lights)
       this.resolveMark(this.tellId);
+      if (pending) ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: this.tellId }); // (before its damage)
       this.contact(ctx);
+      if (pending) emitGroundTellEnd(ctx, this.id, this.tellId); // (its one live tick is over)
       this.coven.releaseCharge(this);
     }
     const cutEnd = this.contactAt + (WISP.charge.cutTicks - WISP.charge.plantTicks) * TICK;
@@ -973,6 +985,11 @@ export class WispCoven {
     return best;
   }
 
+  /** The player died: every pending announced tell of every wisp is CANCELLED on that tick (their dissolve may follow
+   *  later; their state is untouched here). */
+  settleTells(ctx: SimContext): void {
+    for (const w of this.wisps) w.settleTells(ctx);
+  }
   /** The fight is over for them (his death, a disengage, the player's death): every wisp dissolves; `reset` also
    *  forgets the fight's rises (a fresh engagement starts over). */
   end(ctx: SimContext, reset: boolean): void {

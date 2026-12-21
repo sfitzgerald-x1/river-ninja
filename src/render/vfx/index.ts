@@ -97,6 +97,8 @@ type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' |
  *  loop batches several fixed steps per render frame, so a hit in step 1 and a death, disengage or defeat in step 2 would
  *  otherwise clear the hit's own paint before its frame. Two sets swapped, never allocated per frame. */
 const dropMeteor = (m: MeteorTell) => { m.active = false; };
+/** A windup ending in one of these was broken or abandoned, not struck: its cue is not held (see strikeHeld). */
+const BROKEN_WINDUP: ReadonlySet<string> = new Set(['hurt', 'stagger', 'fall', 'knockdown', 'stun', 'idle', 'walk', 'run', 'sprint', 'dodge']);
 const dropTell = (w: FireTell) => { w.remaining = 0; };
 const dropStroke = (s: Stroke) => { s.life = 0; };
 class AfterFrame<T> {
@@ -122,6 +124,8 @@ class Stroke {
   /** An announced landing's ring ('dive'): held by its tell's events, never a clock (`portalId` its tellId, `power` its
    *  warning span); `litAt` the sim time it lit (NaN until then). */
   held = false; litAt = NaN;
+  /** A telegraph cue held through the frame carrying its strike: the sim time of that frame (NaN: not held). */
+  struckAt = NaN;
   pos = new T.Vector3(); normal = new T.Vector3(); dir = new T.Vector3(); from = new T.Vector3();
   color = ink;
 }
@@ -240,6 +244,7 @@ export class InkVfx implements VfxSystem {
   private meteorsAfter = new AfterFrame<MeteorTell>();
   private litAfter = new AfterFrame<FireTell>();
   private strokesAfter = new AfterFrame<Stroke>();
+  private tellsAfter = new AfterFrame<Stroke>();
   /** Her fan's last volley (the fire bolts she threw on one event tick), and its release cue's target marker. */
   private fanVolley = { at: NaN, owner: -1, ids: [] as number[] };
   /** Its target markers, each bound to its own volley (a later cue never moves or clears one). */
@@ -369,7 +374,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
-    this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear(); this.strokesAfter.clear();
+    this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear(); this.strokesAfter.clear(); this.tellsAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
@@ -421,7 +426,7 @@ export class InkVfx implements VfxSystem {
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
-    s.slash = s.cut = undefined; s.portalId = 0; s.born = NaN; s.held = false; s.litAt = NaN;
+    s.slash = s.cut = undefined; s.portalId = 0; s.born = NaN; s.held = false; s.litAt = NaN; s.struckAt = NaN;
     s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
     return s;
   }
@@ -1107,6 +1112,7 @@ export class InkVfx implements VfxSystem {
         // Authoritative whenever it arrives (#409): never inferred from the tell's age.
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
+        this.cutMarks.cancel(e.ownerId, e.tellId); // (the Ronin's decoys at his cut, an aborted portal: gone, never lit)
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring) { ring.life = 0; if (ring.litAt === ring.litAt) this.cancel('slam', e.ownerId); }
       }),
@@ -1114,6 +1120,7 @@ export class InkVfx implements VfxSystem {
       (bus as unknown as EventBus<GameEvents & { groundTellEnd: { ownerId: number; tellId: number } }>).on('groundTellEnd', e => {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
+        this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId);
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring) this.strokesAfter.add(ring); // (drawn on the frame carrying its last step; gone from the next)
       }),
@@ -1122,6 +1129,7 @@ export class InkVfx implements VfxSystem {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.lit(t);
+        this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t);
         const ring = this.landing(e.ownerId, e.tellId);
         if (ring && ring.litAt !== ring.litAt) {
           // His landing: its ring lit at his true reach on this frame, and his ink shock starting (harmless aftermath).
@@ -1220,7 +1228,7 @@ export class InkVfx implements VfxSystem {
         this.closePortal(e.actorId, e.portalId);
         // A cancelled portal takes its own mark with it, whatever the reason (a feint's fake, or 'blocked' / 'moved' /
         // 'phase' / 'hit'): never another portal's (absent portalId = the actor's single portal, 0).
-        this.cutMarks.clear(e.actorId, e.portalId ?? 0);
+        this.cutMarks.clear(e.actorId, e.portalId ?? 0, true); // (a lit mark ends on its own groundTellEnd)
         if (e.reason === 'feint') return;
         this.cancel('tell', e.actorId);
         this.cancel('stepIn', e.actorId); this.cancel('stepOut', e.actorId);
@@ -1238,7 +1246,11 @@ export class InkVfx implements VfxSystem {
       bus.on('swipeWindow', e => {
         this.cancel('window', e.ownerId); this.stroke('window', up, e.duration, e.ownerId);
       }),
-      bus.on('swipe', e => this.swipe(e)),
+      bus.on('swipe', e => {
+        // An enemy's swipe is published on its hurting tick: its telegraph's cue is drawn through this frame, then gone.
+        for (const k of this.strokes) if (k.life && k.type === 'tell' && k.id === e.ownerId) this.resolveTell(k);
+        this.swipe(e);
+      }),
       bus.on('chargeStart', e => {
         this.cancel('window', e.ownerId);
         this.cancel('charge', e.ownerId); this.stroke('charge', e.pos, Infinity, e.ownerId);
@@ -1987,7 +1999,8 @@ export class InkVfx implements VfxSystem {
           }
           break;
         }
-        if (tell && bladeWindup(tell) && committed(tell)) {
+        // (also on the frame its strike lands, held by strikeHeld: the snapped seal stays, it does not turn into a glint)
+        if (tell && ((bladeWindup(tell) && committed(tell)) || (s.struckAt === s.struckAt && s.count && isBlade(tell)))) {
           // Snap a split sumi circle around the glint. One compact mark, no detached particles.
           if (!s.count) { s.count = 1; s.arc = t; }
           const snap = (1 - unit((t - s.arc) / 0.16)) ** 2;
@@ -2150,7 +2163,29 @@ export class InkVfx implements VfxSystem {
     this.side.crossVectors(slam.normal, slam.dir);
     this.slamCover.compute(this.level, slam.pos, radius, slam.dir, this.side);
   }
-  private framesDrawn() { this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); this.litAfter.drawn(); this.strokesAfter.drawn(); }
+  /** The Lead's hold for an ordinary telegraph (no lit or end event): its cue is drawn until its strike RESOLVES —
+   *  its owner's `swipe` (published on the hurting tick), or its windup ending when the strike is due — through the frame
+   *  carrying that, then gone (`tellsAfter`); a strike can land a frame after the telegraph's published end under mixed
+   *  steps, so the cue is never dropped at its duration alone: the fallback holds it one frame past its duration.
+   *  `resolved`: the caller saw its windup end. A windup BROKEN (a stagger, a fall, a flinch) or abandoned (idle,
+   *  moving), or ending well before it was due, is not held. */
+  private strikeHeld(s: Stroke, actor: CharacterView | undefined, span: number, resolved: boolean): boolean {
+    if (s.struckAt === s.struckAt) return true; // resolved: drawn through its frame, then the queue drops it
+    const frame = Math.max(span, 1 / 60);
+    if (actor && actor.hp > 0 && BROKEN_WINDUP.has(actor.anim)) return false;
+    if (resolved) {
+      if (s.age < s.life - frame - 1 / 60 - 1e-6) return false; // ended early: called off
+      this.resolveTell(s);
+      return true;
+    }
+    return s.age - span <= s.life + 1 / 60 + 1e-6; // the fallback: through the frame carrying a tick past its duration
+  }
+  /** Its strike has resolved (its owner's swipe, its windup over): drawn on this frame, gone from the next. */
+  private resolveTell(s: Stroke) {
+    if (s.struckAt === s.struckAt) return;
+    s.struckAt = Infinity; this.tellsAfter.add(s);
+  }
+  private framesDrawn() { this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); this.litAfter.drawn(); this.strokesAfter.drawn(); this.tellsAfter.drawn(); }
   private endEncounterFn = (id: number) => this.endEncounter(id);
   private clearWarningsFn = (id: number) => this.clearWarnings(id);
   private clearWarnings(id: number) {
@@ -2459,7 +2494,7 @@ export class InkVfx implements VfxSystem {
     this.burstBudget = burstChecksPerFrame;
     // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
     this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
-    this.meteorsAfter.run(dropMeteor); this.litAfter.run(dropTell); this.strokesAfter.run(dropStroke);
+    this.meteorsAfter.run(dropMeteor); this.litAfter.run(dropTell); this.strokesAfter.run(dropStroke); this.tellsAfter.run(dropStroke);
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;
@@ -2506,7 +2541,8 @@ export class InkVfx implements VfxSystem {
     for (const w of this.warnings) {
       if (!w.remaining) continue;
       const caster = this.actor(w.owner);
-      if (caster && caster.hp <= 0) { w.remaining = 0; continue; }
+      // A dead caster's warning goes now; a LIT tell may have hurt on an earlier step of this frame: drawn, then gone.
+      if (caster && caster.hp <= 0) { if (w.litAt(time)) this.litAfter.add(w); else { w.remaining = 0; continue; } }
       // Fallback for a tell published without a `tellId` (so no `groundTellCancel` can name it): a warning whose cast was
       // broken in its windup (she staggers, falls or flinches out of it) never lights: it fades out, harmless.
       if (w.tellId < 0 && caster && w.warningAt(time) && (caster.anim === 'stagger' || caster.anim === 'fall' || caster.anim === 'hurt')) w.drop(time);
@@ -2615,7 +2651,8 @@ export class InkVfx implements VfxSystem {
         // A live slash above always wins, including immunity and committed attacks.
         const interrupted = s.slash === 'hit' && actor && isBlade(actor) && !actor.telegraph && !committed(actor);
         if (s.slash === 'observed' || interrupted) {
-          s.life = 0; continue;
+          // Its windup is over: the strike lands on this frame — the cue is drawn through it (the Lead's hold), then gone.
+          if (interrupted || !this.strikeHeld(s, actor, simDt, true)) { s.life = 0; continue; }
         }
         if (s.slash) s.slash = undefined; // allow legacy animation-only tells on subsequent frames
         // An event-stamped stroke ages from its own event's sim time, not the whole render interval: a Berserk that
@@ -2625,7 +2662,7 @@ export class InkVfx implements VfxSystem {
       }
       // Resolve live shots against snapshots before applying any event-only timeout:
       // even a throw without a kind can turn out to be a long-flying arrow.
-      if (s.age >= s.life && !liveBlade && !(s.type === 'trail' && projectiles)) {
+      if (s.age >= s.life && !liveBlade && !(s.type === 'trail' && projectiles) && !(s.type === 'tell' && this.strikeHeld(s, actor, simDt, false))) {
         if (s.type === 'appear') this.portals.close(s.id, s.portalId);
         if (portal) this.portalBurst(s);
         if (s.type === 'spawn') { if (s.id === RETURN_OWNER) this.tagOwner = RETURN_OWNER; this.entrance(s, 1); this.tagOwner = -1; } // emit the last flecks even on a long frame
@@ -2633,10 +2670,11 @@ export class InkVfx implements VfxSystem {
       }
       if (s.type === 'mark' || s.type === 'charge' || s.type === 'tell') {
         // Flinch immunity and armour can preserve an attack through a hit. Trust the current view.
-        if (s.type === 'tell' && !actor?.telegraph && actor?.anim !== 'windup' && actor?.anim !== 'bowDraw') {
+        const held = s.type === 'tell' && s.struckAt === s.struckAt;
+        if (s.type === 'tell' && !held && !actor?.telegraph && actor?.anim !== 'windup' && actor?.anim !== 'bowDraw' && !this.strikeHeld(s, actor, simDt, true)) {
           s.life = 0; continue;
         }
-        if ((actor && actor.hp <= 0) || (s.type === 'charge' && s.age > 0.1 && actor?.anim !== 'chargeWindup')) {
+        if ((actor && actor.hp <= 0 && !(s.type === 'tell' && (held || this.strikeHeld(s, actor, simDt, true)))) || (s.type === 'charge' && s.age > 0.1 && actor?.anim !== 'chargeWindup')) {
           s.life = 0; continue;
         }
         if (actor) {

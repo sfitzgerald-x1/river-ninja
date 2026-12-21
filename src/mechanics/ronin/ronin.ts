@@ -28,7 +28,8 @@
 // a committed strike, makes ONE step-strike at the last known position, then holds the arena centre, turning.
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
-import { BOSS_NAMES } from '../../core/contract';
+import { BOSS_NAMES, FIXED_DT } from '../../core/contract';
+import { emitGroundTellEnd, LIT_FLARE, nextTellId, padField, WEDGE_PAD } from '../boss/groundTells';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { type Body } from '../../core/physics';
@@ -619,6 +620,7 @@ export class HollowRonin implements BossActor, WispHost {
   /** A teleport went bad: cancelled at once; he waits UNSEEN (limbo) until a safe point exists — for at most unseenLimit,
    *  then the encounter resets at his post. Never untargetable for long, never collision inside geometry. */
   private enterLimbo(ctx: SimContext): void {
+    this.cancelMarks(ctx);
     this.cancelAttack(ctx, 'blocked');
     this.presence = 0;
     this.limboSince = ctx.time;
@@ -672,6 +674,7 @@ export class HollowRonin implements BossActor, WispHost {
    * stand — then exactly one `bossDisengaged`.
    */
   private disengage(ctx: SimContext, preferPost = false): void {
+    this.cancelMarks(ctx); // (announced tells) settled on the tick the fight ends for them
     const midTeleport = this.bodyless() || this.state === 'stepTell';
     this.coven.end(ctx, true); // (wisps) they dissolve; a fresh engagement starts their count over
     this.cancelAttack(ctx, 'lost');
@@ -804,6 +807,7 @@ export class HollowRonin implements BossActor, WispHost {
   }
 
   private die(ctx: SimContext): void {
+    this.cancelMarks(ctx);
     this.pressT = 0; // (deck stall, Sol #445) the pressed clock dies with him
     this.pressed = false;
     this.cancelAttack(ctx, 'death'); // his portals close; his phantoms are not touched
@@ -946,6 +950,7 @@ export class HollowRonin implements BossActor, WispHost {
     this.retired = true;
     this.pressT = 0; // (deck stall, Sol #445) a retired Ronin keeps no pressed clock
     this.pressed = false;
+    this.cancelMarks(ctx); // (announced marks) none outlives him
     if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
     if (this.alive()) {
       const wasEngaged = this.engaged;
@@ -974,6 +979,14 @@ export class HollowRonin implements BossActor, WispHost {
         const fortId = this.fort.id;
         this.unlisten.push(ctx.events.on('gate', (e) => e.fortId === fortId && (this.gateClosed = e.closed)));
       }
+      // (announced tells) the player's death settles every pending tell of his — his marks and his wisps' — ON ITS TICK,
+      // not on a next update (a held or removed owner may never get one)
+      this.unlisten.push(
+        ctx.events.on('playerDied', () => {
+          this.cancelMarks(ctx);
+          this.coven.settleTells(ctx);
+        }),
+      );
     }
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
@@ -985,6 +998,8 @@ export class HollowRonin implements BossActor, WispHost {
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
     this.stateT += dt;
+    // (announced marks) any other way out of his tell (a reset, a stagger) settles them as cancelled
+    if (this.marksPending.length && this.state !== 'stepTell') this.cancelMarks(ctx);
     if (this.state === 'dead') {
       this.deadTime += dt;
       this.integrate(ctx);
@@ -1499,6 +1514,7 @@ export class HollowRonin implements BossActor, WispHost {
    *  him): it is cancelled — never an unmarked cut — and the string ends with the opening its last LANDED cut earned
    *  (today's recovery, at that cut's multiplier), from a safe point near where that cut was made. */
   private endStringEarly(ctx: SimContext, reason: string): void {
+    this.cancelMarks(ctx);
     const at = this.safePoint(ctx, this.vanishFrom ?? this.pos) ?? this.safePoint(ctx);
     if (!at) {
       this.abortPortal(ctx, reason);
@@ -1519,9 +1535,17 @@ export class HollowRonin implements BossActor, WispHost {
     this.setState('recover');
     this.cutMul = this.lastCutEarned;
   }
-  /** The ground MARK of a cut he will make from `at` facing `yaw` (contract: groundTell 'cutWedge'). */
-  private emitMark(ctx: SimContext, at: Vec3, yaw: number, duration: number, portalId: number, index: number): void {
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'cutWedge', a: { ...at }, radius: RONIN.stepStrike.range, duration, startTime: ctx.time, yaw, halfAngleDeg: RONIN.stepStrike.arcDeg / 2, portalId, ...(index > 0 ? { index } : {}) });
+  /** The ground MARK of a cut he will make from `at` facing `yaw` (contract: groundTell 'cutWedge'), ANNOUNCED: a warning
+   *  that cannot hurt until `groundTellLit` on his cut's tick (before its damage), then `groundTellEnd` after it; a mark
+   *  whose cut never comes (a feint's decoy at the cut, an aborted portal, his death) is `groundTellCancel`led.
+   *  `dangerStart` is a LOWER BOUND on the cut's age, exact in the ordinary case: his tell counts from the step AFTER
+   *  this one (stateT), so the cut lands at age ≥ ctx.dt + tell − FIXED_DT (no step is longer than FIXED_DT). */
+  private emitMark(ctx: SimContext, at: Vec3, yaw: number, duration: number, portalId: number, index: number, real: boolean): void {
+    const tellId = nextTellId(ctx, this.id);
+    this.marksPending.push(tellId);
+    if (real) this.realMark = tellId;
+    const dangerStart = ctx.dt + duration - FIXED_DT;
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'cutWedge', a: { ...at }, radius: RONIN.stepStrike.range, duration: dangerStart + LIT_FLARE, dangerStart, tellId, litEvent: true, ...padField(WEDGE_PAD), startTime: ctx.time, yaw, halfAngleDeg: RONIN.stepStrike.arcDeg / 2, portalId, ...(index > 0 ? { index } : {}) });
   }
   /** Tests / POC: plan + commit in one (returns whether it started). */
   private tryPortalAttack(ctx: SimContext, target: Vec3, kind: Attack, preferHidden: boolean): boolean {
@@ -1600,8 +1624,8 @@ export class HollowRonin implements BossActor, WispHost {
     // locked now (the cut lands exactly where it is marked); a feint marks all three
     if (this.marked() && tgt) {
       const yawFrom = (q: Vec3) => yawToward(q, tgt.pos);
-      if (this.feint) this.feint.portals.forEach((q, k) => this.emitMark(ctx, q, yawFrom(q), tell, k, 0));
-      else this.emitMark(ctx, portal, yawFrom(portal), tell, 0, this.stringIdx);
+      if (this.feint) this.feint.portals.forEach((q, k) => this.emitMark(ctx, q, yawFrom(q), tell, k, 0, k === this.feint!.realId));
+      else this.emitMark(ctx, portal, yawFrom(portal), tell, 0, this.stringIdx, true);
       this.markedYaw = yawFrom(this.feint ? this.feint.portals[this.feint.realId] : portal);
       if (!this.feint) this.yaw = this.wantYaw = this.markedYaw;
     }
@@ -1612,6 +1636,15 @@ export class HollowRonin implements BossActor, WispHost {
   }
   /** A portal attack that cannot complete: its portals close, the body goes back where it can stand (where it vanished,
    *  else a fresh point), no strike; the lock and the reservation are released. */
+  /** Announced marks whose cut will not come: `groundTellCancel`, once each, never after their light. */
+  private cancelMarks(ctx: SimContext): void {
+    for (const id of this.marksPending) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: id });
+    this.marksPending = [];
+    this.realMark = 0;
+  }
+  /** his announced marks published and not yet settled; the one his cut lights (0: none) — publishing only */
+  private marksPending: number[] = [];
+  private realMark = 0;
   private abortPortal(ctx: SimContext, reason: string): void {
     void reason;
     this.enterLimbo(ctx); // cancelled at once; a safe point near the anchor, or a reset within unseenLimit
@@ -1624,6 +1657,12 @@ export class HollowRonin implements BossActor, WispHost {
     const top = Math.max(this.pos.y + H, this.cutTargetY + 1.2);
     const w = { ...facingWedge(c, this.yaw, RONIN.stepStrike.range, RONIN.stepStrike.arcDeg, 0), yMin: this.pos.y, yMax: top };
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 20), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
+    // (announced marks) the real mark LIGHTS before the cut's damage; the decoys never will
+    const lit = this.realMark;
+    for (const id of this.marksPending) if (id !== lit) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: id });
+    this.marksPending = [];
+    this.realMark = 0;
+    if (lit) ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: lit });
     // how the player answered the cut decides what its opening is worth (RONIN_AI.cutOpening)
     let answer: 'waited' | 'connected' | 'through' = 'waited';
     for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
@@ -1633,6 +1672,7 @@ export class HollowRonin implements BossActor, WispHost {
       // THROUGH only for a DELIBERATE dodge: the refusal's reason, as the player reports it on the result
       if (ctx.player && t.id === ctx.player.id) answer = res?.evadedBy !== undefined && DELIBERATE_EVADES.includes(res.evadedBy) ? 'through' : 'connected';
     }
+    if (lit) emitGroundTellEnd(ctx, this.id, lit); // (its one hurting tick is over)
     if (this.feint) this.feint.portals.forEach((f, k) => k !== this.feint!.realId && emitPortal(ctx, 'teleportCancelled', { actorId: this.id, pos: { ...f }, reason: 'feint' }, k));
     this.feint = null;
     this.fakePortals = [];

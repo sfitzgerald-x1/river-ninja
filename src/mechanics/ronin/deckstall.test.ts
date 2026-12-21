@@ -365,7 +365,7 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     expect(marks.length).toBe(1);
     expect(marks[0].index).toBeUndefined(); // no numeral: a single cut, no string
     expect(Math.round(telegraph * 60)).toBe(36); // the feint's full tell
-    expect(Math.round(marks[0].duration * 60)).toBe(36);
+    expect(Math.round(marks[0].dangerStart * 60)).toBe(36); // (announced: its warning; `duration` adds the lit flare)
     expect(swipes).toBe(1);
   }, BACKSTOP);
   // ---- Sol's review of #445: three regressions, each failing on d2550b53

@@ -301,7 +301,8 @@ export function roninFight(
     if (e.attackerId === p.id && e.kind === 'shuriken' && wispsNow().some((x) => x.id === e.targetId)) wispShurikenHits++;
   });
   w.sim.events.on('groundTell', (e) => {
-    if (e.ownerId === r.id && e.kind === 'cutWedge') hisMarksUntil = Math.max(hisMarksUntil, w.sim.time + e.duration);
+    // (until his cut lands: an announced mark's `duration` adds its lit flare after it)
+    if (e.ownerId === r.id && e.kind === 'cutWedge') hisMarksUntil = Math.max(hisMarksUntil, w.sim.time + (e.dangerStart ?? e.duration));
   });
   w.sim.events.on('groundTellCancel', (e) => {
     const x = wispsNow().find((q) => q.id === e.ownerId);
