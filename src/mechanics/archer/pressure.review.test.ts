@@ -13,13 +13,23 @@ import { arena, archerSpawn, at, flatLevel, solid, type Arena } from './testkit'
 
 type A = { id: number; pos: Vec3; alive(): boolean; shot: string; health: { hp: number }; retire(ctx: unknown): void };
 const heal = (w: Arena) => (w.player as unknown as { health: { heal(n: number): void } }).health.heal(100);
-/** Threats at him NOW, physically: archers drawing / releasing, and the owners of arrows still in the air. */
-function threats(w: Arena): Set<number> {
-  const s = new Set<number>();
-  for (const a of w.archers as unknown as A[]) if (a.alive() && (a.shot === 'draw' || a.shot === 'release')) s.add(a.id);
-  const owner = new Map<number, number>();
-  for (const e of w.releases()) owner.set(e.p.projectileId as number, e.p.ownerId as number);
-  for (const p of w.sim.projectiles as unknown as { id: number; alive(): boolean; view(): { kind: string } }[]) if (p.alive() && p.view().kind === 'arrow' && owner.has(p.id)) s.add(owner.get(p.id)!);
+/** The shooter INSTANCE of each arrow, recorded from the `throw` event as it happens (ids can be reused by a successor). */
+const shooters = new WeakMap<Arena, Map<number, object>>();
+function trackShooters(w: Arena): void {
+  const m = new Map<number, object>();
+  shooters.set(w, m);
+  w.sim.events.on('throw', (e) => {
+    const x = e as { kind?: string; projectileId: number; ownerId: number };
+    if (x.kind === 'arrow') m.set(x.projectileId, w.sim.actors.find((a) => a.id === x.ownerId)!);
+  });
+}
+/** Threats at him NOW, physically: archers OF THE CURRENT ACTORS drawing / releasing, and the shooters (instances) of
+ *  arrows still in the air — not stuck remnants. */
+function threats(w: Arena): Set<object> {
+  const s = new Set<object>();
+  for (const a of w.sim.actors as unknown as A[]) if ((w.archers as unknown[]).includes(a) || 'shot' in a) if (a.alive() && (a.shot === 'draw' || a.shot === 'release')) s.add(a);
+  const owner = shooters.get(w)!;
+  for (const p of w.sim.projectiles as unknown as { id: number; alive(): boolean; isStuck?(): boolean; view(): { kind: string } }[]) if (p.alive() && !(p.isStuck?.() ?? false) && p.view().kind === 'arrow' && owner.has(p.id)) s.add(owner.get(p.id)!);
   return s;
 }
 function aimAt(w: Arena, p: Vec3, press: string[] = []): InputState {
@@ -41,6 +51,7 @@ function ring(n: number) {
     return archerSpawn(100 + i, p, Math.atan2(-p.x, -p.z), { groupId: 1 + i });
   });
   const w = arena(sp, at(0, 0.001, 0), { level: flatLevel() });
+  trackShooters(w);
   w.run(0.05);
   w.alertAll();
   (w.player as unknown as { autoRespawn: boolean }).autoRespawn = false;
@@ -55,13 +66,18 @@ describe("ARCHER PRESSURE (the reviewer's read): a dead or removed shooter's arr
       const a = w.archers[0] as unknown as A;
       a.health.hp = 8;
       let max = 0;
+      let killedFlying = false;
+      let wasAlive = true;
       for (let k = 0; k < 300; k++) {
         const t = k / 60;
         w.step(aimAt(w, { ...a.pos, y: a.pos.y + 1 }, Math.abs(t - offset) < 0.008 ? ['throw'] : []));
         heal(w);
+        if (wasAlive && !a.alive()) killedFlying = [...threats(w)].includes(a); // (the precondition: killed with its arrow in the air)
+        wasAlive = a.alive();
         max = Math.max(max, threats(w).size);
       }
-      rows.push(`${offset}: max ${max}${a.alive() ? '' : ' (killed)'}`);
+      rows.push(`${offset}: max ${max}${a.alive() ? '' : ' (killed'}${killedFlying ? ', its arrow in the air)' : a.alive() ? '' : ')'}`);
+      expect(a.alive(), `throw at ${offset} s: the holder is killed`).toBe(false);
       expect(max, `throw at ${offset} s`).toBeLessThanOrEqual(PRESSURE.k);
     }
     console.log(`[pressure-review] kill a holder: ${rows.join(' · ')}`);
@@ -71,6 +87,7 @@ describe("ARCHER PRESSURE (the reviewer's read): a dead or removed shooter's arr
       const w = ring(4);
       let max = 0;
       let done = false;
+      let after = 0;
       let flewAfter = false;
       for (let k = 0; k < 600; k++) {
         w.step(emptyInput());
@@ -86,11 +103,12 @@ describe("ARCHER PRESSURE (the reviewer's read): a dead or removed shooter's arr
             done = true;
             flewAfter = (w.sim.projectiles as unknown as { id: number; alive(): boolean }[]).some((p) => p.id === pid && p.alive());
           }
-        }
+        } else after++;
         max = Math.max(max, threats(w).size);
       }
       console.log(`[pressure-review] holder ${how}: its arrow ${flewAfter ? 'flew on' : 'was cut'}; max physical threats ${max}`);
       expect(done).toBe(true);
+      expect(after, 'steps watched after the event').toBeGreaterThan(60);
       expect(max).toBeLessThanOrEqual(PRESSURE.k);
     });
 });

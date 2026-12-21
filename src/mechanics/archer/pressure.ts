@@ -1,106 +1,132 @@
 // ARCHER PRESSURE (the lead's step B, a rule the user approved: "at most so many able to shoot at once") — enforced ACROSS
-// GROUPS, per simulation, keyed by the TARGET:
-//  (1) THE SHOOTER BUDGET: at most PRESSURE.k archers (any group, fort posts included) hold a TURN at one target. A turn
-//      INCLUDES THE COOLDOWN: it runs from the draw's start through its arrow's flight and the cooldown after it (so k
-//      archers shoot at k archers' rate whatever their number); a called-off draw frees it at once. The ARROW owns the
-//      flight part: an arrow in the air keeps its claim until it is harmless (landed, missed, despawned) whatever happens
-//      to its shooter — death, removal, retirement; the shooter's death ends only the cooldown part. (The holder's own
-//      state is read live: nothing to leak.) An archer that finds the budget full WAITS (it keeps tracking and facing);
-//      the LONGEST-WAITING archer takes the next free turn. The "within three of its own cycles" bound on a wait holds for
-//      an archer that STAYS eligible (seen, in range, its lane clear): one that drops out of the queue lapses after
-//      waitStale and starts again at the back.
+// GROUPS, per simulation, keyed by the TARGET. ONE PREDICATE, DERIVED FROM THE WORLD EVERY TIME IT IS ASKED — nothing is
+// entered or left on an archer's lifecycle, so nothing can leak:
+//  (1) TURNS IN USE at a target = the distinct SHOOTERS (by instance) among
+//        · the LIVE archers of the simulation in a draw or a release at him,
+//        · the arrows in flight at him that are still DANGEROUS (alive, not a stuck remnant) — whoever or whatever their
+//          shooter now is: dead, retired, removed or replaced, an arrow keeps its claim exactly as long as it can hurt
+//          (an arrow cut by a retirement can hurt nothing and claims nothing),
+//        · the LIVE archers in the cooldown that follows their own arrow at him (a turn INCLUDES THE COOLDOWN, so k
+//          archers shoot at k archers' rate whatever their number; a shooter's death ends this part, never the flight).
+//      At most PRESSURE.k turns at one target.
+//  (2) THE QUEUE: an archer is a WAITER on a step iff it is ELIGIBLE on that step — seen, in range, its cooldown done,
+//      not in a shot, the zones and the fort's hold allowing it, its lane clear of allies. Its waiting AGE is the time
+//      since it last became eligible: kept across the squad's shot-book refusals (those are not part of eligibility),
+//      RESET the step its lane is blocked or any other part lapses. The free turns go to the waiters oldest first.
+//      A fort post whose fort's volley is LIVE (its boss in his fight) is not a waiter: it takes a free turn by its fort's
+//      own order (ruling (i′)); before and after his fight it is an ordinary waiter.
+// STATED LIMITS: the three-cycles bound on a wait holds for an archer that STAYS eligible; an arrow's claim is read from
+// the arrow records kept here (one per loosed arrow, dropped the moment it is no longer dangerous).
 // The squad's own 0.8 s shot book (shots.ts) is unchanged. (A target-keyed landing book across groups is a later step.)
-import type { PhysicsWorld } from '../../core/physics';
-
-export const PRESSURE: { k: number; waitStale: number } = {
-  /** archers that may hold a draw / release / arrow in flight at one target at once, across all groups */
-  k: 2,
-  /** s: a waiting archer that has not been ready to shoot for this long has stopped waiting (its place in the queue lapses) */
-  waitStale: 1.0,
-};
 // NOTE FOR THE LANDING-BOOK STEP (rn/archer-landing-book): with archers of DIFFERENT groups at one target some arrows
 // miss a still target — one aimed while he reels from the other group's arrow (0.23–0.87 s after it) flies wide; the
 // same with the budget off (no squad shot book spaces arrivals across groups). Spacing arrivals across groups should
 // make it vanish: measure it there (pressure.test's N-groups rows: 24–28 of 30 loosed a minute land).
+import type { Actor } from '../../core/contract';
+import type { PhysicsWorld } from '../../core/physics';
+
+export const PRESSURE: { k: number } = {
+  /** turns (a draw → its arrow's flight → the cooldown after it) at one target at once, across all groups */
+  k: 2,
+};
 
 /** (bench / tests) the budget off, to measure against main. */
 export const PRESSURE_SWITCH = { budget: true };
 
-/** What the budget needs of an archer. */
-export interface SlotHolder {
-  readonly id: number;
-  /** The target its draw / release / arrow in flight is aimed at, or null when it holds nothing. */
-  slotTarget(): number | null;
+/** What the predicate reads of an archer, NOW (its own live state; nothing is registered). */
+export interface PressureFacts {
+  /** the target of its draw / release, or null */
+  shootingAt: number | null;
+  /** the target of the cooldown that follows its own arrow, or null */
+  coolingAt: number | null;
+  /** sim time of the last step it was ELIGIBLE as a waiter (−∞ if never), and since when it has been continuously */
+  eligibleAt: number;
+  eligibleSince: number;
+  /** the target it waits for */
+  waitsFor: number | null;
 }
+export interface PressureArcher extends Actor {
+  pressureFacts(): PressureFacts;
+}
+const isPressureArcher = (a: Actor): a is PressureArcher => typeof (a as Partial<PressureArcher>).pressureFacts === 'function';
 
-interface Budget {
-  archers: Set<SlotHolder>;
-  /** target id → archer id → { since: first asked, last: last asked } */
-  waiting: Map<number, Map<number, { since: number; last: number }>>;
+/** One loosed arrow: its projectile, the shooter (instance), the target it was loosed at. */
+interface ArrowRecord {
+  proj: { alive(): boolean; isStuck?(): boolean };
+  shooter: object;
+  target: number;
 }
-const BUDGETS = new WeakMap<PhysicsWorld, Budget>();
-function budgetOf(world: PhysicsWorld): Budget {
-  let b = BUDGETS.get(world);
-  if (!b) BUDGETS.set(world, (b = { archers: new Set(), waiting: new Map() }));
-  return b;
-}
+const ARROWS = new WeakMap<PhysicsWorld, ArrowRecord[]>();
+/** The simulation's current actor list (the latest the world was asked with: a pointer, not a registry). */
+const ACTORS = new WeakMap<PhysicsWorld, Actor[]>();
 
-/** Register an archer with its simulation's budget (idempotent). */
-export function joinBudget(world: PhysicsWorld, a: SlotHolder): void {
-  budgetOf(world).archers.add(a);
+/** Record an arrow loosed at `target` by `shooter` (called at the release). */
+export function noteArrow(world: PhysicsWorld, proj: ArrowRecord['proj'], shooter: object, target: number): void {
+  let a = ARROWS.get(world);
+  if (!a) ARROWS.set(world, (a = []));
+  a.push({ proj, shooter, target });
 }
-/** Remove an archer (retired / removed): it holds nothing and waits for nothing. */
-export function leaveBudget(world: PhysicsWorld, a: SlotHolder): void {
-  const b = budgetOf(world);
-  b.archers.delete(a);
-  for (const w of b.waiting.values()) w.delete(a.id);
-}
+const dangerous = (r: ArrowRecord) => r.proj.alive() && !(r.proj.isStuck?.() ?? false);
 
-/** Archers holding a slot at `target` now (tests / debug). */
-export function slotHolders(world: PhysicsWorld, target: number): number[] {
-  return [...budgetOf(world).archers].filter((a) => a.slotTarget() === target).map((a) => a.id);
-}
-
-/**
- * Archer `me` is READY to shoot at `target` now (seen, in range, its cooldown done, nothing of the zones / the fort's hold
- * against it): it keeps (or takes) its place in the queue. Called every step it is ready, whether or not its own draw
- * checks pass this step, so a waiter blocked a moment by its squad's shot book keeps its place.
- */
-export function wantSlot(world: PhysicsWorld, me: SlotHolder, target: number, now: number): void {
-  const b = budgetOf(world);
-  let q = b.waiting.get(target);
-  if (!q) b.waiting.set(target, (q = new Map()));
-  const w = q.get(me.id);
-  if (w) w.last = now;
-  else q.set(me.id, { since: now, last: now });
-}
-
-/**
- * May archer `me` take a slot at `target` now? The free slots (k minus those held by others) go to the waiters in order
- * of their waiting: yes when the slots held by others plus the waiters AHEAD of `me` leave one free. (While no more than
- * k archers want a target, nobody is ever refused.) A yes removes `me` from the queue. A fort post in its fort's live volley
- * (`fortPost`) is never in the queue: it is admitted whenever fewer than k slots are held by others.
- */
-export function maySlot(world: PhysicsWorld, me: SlotHolder, target: number, now: number, fortPost = false): boolean {
-  if (!PRESSURE_SWITCH.budget) return true;
-  const b = budgetOf(world);
-  let held = 0;
-  for (const a of b.archers) if (a !== me && a.slotTarget() === target) held++;
-  // A FORT POST WHOSE FORT'S VOLLEY IS LIVE (its boss in his fight) counts toward k but does not queue here: it takes a
-  // free slot by its fort's own order (the volley's waiting time, its gap, its hold), which the fort has already applied
-  // when it asks. Before (and after) its boss's fight a post is an ordinary archer and queues like any other.
-  if (fortPost) return held < PRESSURE.k;
-  let q = b.waiting.get(target);
-  if (!q) b.waiting.set(target, (q = new Map()));
-  for (const [id, w] of q) if (now - w.last > PRESSURE.waitStale + 1e-9) q.delete(id);
-  let mine = q.get(me.id);
-  if (!mine) q.set(me.id, (mine = { since: now, last: now }));
-  let ahead = 0;
-  for (const [id, w] of q) if (id !== me.id && (w.since < mine.since - 1e-9 || (Math.abs(w.since - mine.since) <= 1e-9 && id < me.id))) ahead++;
-  if (held + ahead < PRESSURE.k) {
-    q.delete(me.id);
-    return true;
+/** The shooters (instances) holding a turn at `target` now, `me` excluded. */
+function turns(world: PhysicsWorld, actors: Actor[], target: number, me: object | null): Set<object> {
+  ACTORS.set(world, actors);
+  const s = new Set<object>();
+  for (const a of actors) {
+    if (a === me || !isPressureArcher(a) || !a.alive()) continue;
+    const f = a.pressureFacts();
+    if (f.shootingAt === target || f.coolingAt === target) s.add(a);
   }
-  mine.last = now;
-  return false;
+  const recs = ARROWS.get(world);
+  if (recs) {
+    for (let i = recs.length - 1; i >= 0; i--) if (!dangerous(recs[i])) recs.splice(i, 1);
+    for (const r of recs) if (r.target === target && r.shooter !== me) s.add(r.shooter);
+  }
+  return s;
+}
+
+/** The turns in use at `target` now (shooter ids), read from `actors` and the world's arrows — the predicate's own count. */
+export function turnsInUse(world: PhysicsWorld, actors: Actor[], target: number): number[] {
+  return [...turns(world, actors, target, null)].map((a) => (a as { id: number }).id);
+}
+
+/** An archer's waiting state (its own): the last step it was eligible, since when continuously, for which target. */
+export interface Eligibility {
+  eligibleAt: number;
+  eligibleSince: number;
+  waitFor: number | null;
+}
+/** THE QUEUE's one rule, applied by the archer on every step it is ELIGIBLE: its age runs from the step it became eligible
+ *  — any step it was not (a blocked lane, a lost sighting, a shot, its cooldown) or another target restarts it. */
+export function stampEligible(e: Eligibility, now: number, dt: number, target: number): void {
+  if (e.eligibleAt < now - dt - 1e-6 || e.waitFor !== target) e.eligibleSince = now;
+  e.eligibleAt = now;
+  e.waitFor = target;
+}
+
+/** (tests / debug) the turns in use at `target` now, as shooter ids — read from the world's current actors. */
+export function slotHolders(world: PhysicsWorld, target: number): number[] {
+  return [...turns(world, ACTORS.get(world) ?? [], target, null)].map((a) => (a as { id: number }).id);
+}
+
+/**
+ * May archer `me` start a turn at `target` now? Yes when the turns in use (others') plus the eligible waiters OLDER than
+ * `me` leave one free (oldest first; equal ages by id). A fort post in its fort's live volley (`fortPost`) is no waiter:
+ * yes whenever fewer than k turns are in use. While no more than k archers want a target, nobody is ever refused.
+ */
+export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher, target: number, now: number, dt: number, fortPost = false): boolean {
+  if (!PRESSURE_SWITCH.budget) return true;
+  const used = turns(world, actors, target, me).size;
+  if (fortPost) return used < PRESSURE.k;
+  const mine = me.pressureFacts();
+  let ahead = 0;
+  for (const a of actors) {
+    if (a === me || !isPressureArcher(a) || !a.alive()) continue;
+    const f = a.pressureFacts();
+    // a waiter: eligible on this step (or the last, when it updates later in this step than `me`), for this target — and
+    // not already holding a turn (one that took a turn earlier this step is a holder now, counted in `used`)
+    if (f.waitsFor !== target || now - f.eligibleAt > dt + 1e-6 || f.shootingAt !== null || f.coolingAt !== null) continue;
+    if (f.eligibleSince < mine.eligibleSince - 1e-9 || (Math.abs(f.eligibleSince - mine.eligibleSince) <= 1e-9 && a.id < me.id)) ahead++;
+  }
+  return used + ahead < PRESSURE.k;
 }

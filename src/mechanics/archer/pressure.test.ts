@@ -87,7 +87,7 @@ function row(n: number, groups: 'one' | 'many' | 'fort', o: { engaged?: boolean;
     // (the cap from PHYSICAL threats — archers drawing / releasing and the owners of arrows in the air — not the budget's books)
     const th = new Set<number>();
     for (const a of w.archers as unknown as { id: number; alive(): boolean; shot: string }[]) if (a.alive() && (a.shot === 'draw' || a.shot === 'release')) th.add(a.id);
-    for (const p of w.sim.projectiles as unknown as { id: number; alive(): boolean; view(): { kind: string } }[]) if (p.alive() && p.view().kind === 'arrow' && owner.has(p.id)) th.add(owner.get(p.id)!);
+    for (const p of w.sim.projectiles as unknown as { id: number; alive(): boolean; isStuck?(): boolean; view(): { kind: string } }[]) if (p.alive() && !(p.isStuck?.() ?? false) && p.view().kind === 'arrow' && owner.has(p.id)) th.add(owner.get(p.id)!);
     maxThreats = Math.max(maxThreats, th.size);
     maxHolders = Math.max(maxHolders, slotHolders(w.sim.physics, w.player.id).length);
     maxDrawing = Math.max(maxDrawing, w.archers.filter((a) => (a as unknown as { shot: string }).shot === 'draw').length);
