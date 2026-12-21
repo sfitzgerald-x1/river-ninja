@@ -35,7 +35,7 @@ import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
-import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
+import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -108,7 +108,8 @@ if (saved) {
   for (const id of saved.spent) spentIds.add(id);
   shrineTracker.restore(saved.shrine, saved.shrines);
   const pt = resumePoint(level, shrineTracker.last, runSpawn);
-  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null ? saved.pose : null);
+  // a pose saved on a level of another shape (a reshaped / stretched journey) is not trusted: the shrine's own position
+  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null ? resumePoseOf(saved, level) : null);
   resumePose = shrineTracker.last !== null ? { ...pose.pos, yaw: pt.yaw } : null;
   level.spawns.player = pose.pos;
   level.spawns.playerYaw = spawnYaw = pt.yaw;
@@ -437,6 +438,7 @@ function buildSave(): RunSave {
     counted: r.counted,
     spent: [...spentIds].sort((a, b) => a - b),
     savedAt: 0,
+    shape: levelShape(level),
   };
 }
 function writeSave(): void {
