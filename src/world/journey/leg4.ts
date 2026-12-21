@@ -22,6 +22,7 @@ import { FORTRESS, journeyFortress } from './fortress';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { addPostStretch } from './postStretch';
+import { palaceAfterStretch } from './palace/palace';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -606,6 +607,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
+  // THE PALACE FORTRESS (the world coder's; palace/palace.ts): registered LAST, after the leg's other post-stretch jobs
+  addPostStretch(P.out, palaceAfterStretch);
   return P.out;
 }
 
