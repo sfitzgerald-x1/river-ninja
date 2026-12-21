@@ -655,6 +655,208 @@ export function guardWatchRun(entry: Entry, seed: number, hp = 7, guardSpawns: E
   };
 }
 
+// ------------------------------------------------------------------------------------------------ THE PATIO (the user's change)
+// "a stone patio that reaches out. This is where the 3 white ninjas should be waiting and add 2 red ninjas. Upon defeating
+// the 5, the shogun's door unlocks". The patio is flush with the floor (no solid): x −12…12, z' 15…29. The court's walls,
+// piers, bell (1.8 m dome) and screens (2.4 m) are slide-off; the hides are not used. Whites at the doors facing south,
+// the two blades at the patio's front corners. The phantoms' leash and post tie are 45 m (PHANTOM_AI.ambushLeash /
+// .leash, set for the run, restored after): the whole court.
+export const PATIO = { x0: -12, x1: 12, z0: 15, z1: 29 };
+export const PATIO_WHITES: Vec3[] = [{ x: -4, y: 0, z: 26 }, { x: 0, y: 0, z: 25 }, { x: 4, y: 0, z: 26 }];
+export const PATIO_REDS: Vec3[] = [{ x: -8, y: 0, z: 17 }, { x: 8, y: 0, z: 17 }];
+const FAR: Vec3 = { x: 0, y: 0, z: 500 };
+const PATIO_TRIGGER: Vec3 = { x: 0, y: 0, z: 22 };
+const PATIO_RADIUS = 14; // covers the whole patio (its half-diagonal is 13.9 m)
+export type PatioMode = 'P1' | 'P2' | 'P3';
+export type PatioPolicy = 'fighter' | 'assassinate' | 'shuriken' | 'pull' | 'stand';
+export interface PatioOut {
+  died: boolean;
+  won: boolean;
+  timedOut: boolean;
+  lost: number;
+  /** pips lost before any white engaged (its spring; P2: its first telegraph) */
+  lostBefore: number;
+  secs: number;
+  /** the most enemies with a telegraphed strike or throw under way at once */
+  maxAtOnce: number;
+  whiteCuts: number;
+  redCuts: number;
+  redThrows: number;
+  /** probes */
+  whitesDownBeforeReds: number;
+  assassinations: number;
+  springBy: 'reds' | 'hit' | 'none';
+  shurikenHitWhite: boolean;
+  unhurtMax: number;
+  firstLander: string;
+  redsAlerted: boolean;
+  whitesSprung: boolean;
+}
+export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number }): PatioOut {
+  const policy = o.policy ?? 'fighter';
+  const reds = o.reds ?? PATIO_REDS;
+  const whites = o.whites ?? PATIO_WHITES;
+  const PA = PHANTOM_AI as unknown as { ambushLeash: number; leash: number };
+  const keep = { a: PA.ambushLeash, l: PA.leash };
+  PA.ambushLeash = 45;
+  PA.leash = 45;
+  FC_SLIDE.on = true;
+  try {
+    const L = forecourtLevel(true);
+    const amb = o.mode === 'P2' ? undefined : { at: o.whitesAwakeAtStart ? { ...PATIO_TRIGGER } : { ...FAR }, radius: o.whitesAwakeAtStart ? 60 : 0.1 };
+    L.spawns.enemies = [
+      ...reds.map((pos, k) => ({ id: 960 + k, kind: 'ninja' as const, class: 'blade' as const, pos: { ...pos }, yaw: Math.PI, groupId: 61 })),
+      ...whites.map((pos, k) => ({ id: 900 + k, kind: 'ninja' as const, class: 'phantom' as const, pos: { ...pos }, yaw: Math.PI, groupId: 77, ...(amb ? { ambush: { at: { ...amb.at }, radius: amb.radius } } : {}) })),
+    ];
+    const R = FC_ROUTE[o.entry];
+    L.spawns.player = { ...R.start };
+    const sim = new Sim(L);
+    const player = components.createPlayer(sim, L) as unknown as Actor & B;
+    components.spawnEnemies(sim, L);
+    for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
+    const h = player.health as { hp: number; max: number };
+    h.max = 7;
+    h.hp = o.hp;
+    const R5 = sim.actors.filter((a) => (a as B).groupId === 61);
+    const W = sim.actors.filter((a) => (a as B).groupId === 77);
+    const all = [...R5, ...W];
+    const log: BenchEvent[] = [];
+    sim.events.onAny((type, p) => log.push({ type: type as never, p: p as Record<string, unknown>, time: sim.time }));
+    const reactFrames = Math.floor(new Rng(o.seed * 7919 + 17).next() * 4);
+    const bot = decentBot(hintFor())(new Rng(o.seed));
+    const queued: InputState[] = [];
+    const route = [...R.route, { x: 0, y: 0, z: 20 }];
+    let wp = 0;
+    let seen = 0;
+    let armed = false;
+    let springAt = -1;
+    let springBy: PatioOut['springBy'] = 'none';
+    let firstAlert = -1;
+    let endAt = -1;
+    let died = false;
+    let redsDownAt = -1;
+    let threw = false;
+    let pulled = false;
+    let p2alerted = false;
+    const hp0 = o.hp;
+    const maxSteps = Math.round((policy === 'stand' ? (o.hold ?? 60) + 20 : 180) / FIXED_DT);
+    const awake = (a: Actor) => !isDead(a) && (a as B).awareness() !== 'unaware';
+    for (let n = 0; n < maxSteps; n++) {
+      const events = log.slice(seen);
+      seen = log.length;
+      if (!player.alive()) { died = true; endAt = sim.time; break; }
+      if (all.every(isDead)) { endAt = sim.time; break; }
+      if (firstAlert < 0 && R5.some(awake)) firstAlert = sim.time;
+      if (policy === 'stand' && firstAlert >= 0 && sim.time - firstAlert >= (o.hold ?? 60)) { endAt = sim.time; break; }
+      if (policy === 'stand' && o.whitesAwakeAtStart && sim.time >= 60 + 2) { endAt = sim.time; break; }
+      // ARM (the `armAfter` stand-in): P1 when the second red dies, P3 when the first does — the trigger moves onto the patio
+      const redsDead = R5.filter(isDead).length;
+      if (redsDownAt < 0 && redsDead === R5.length) redsDownAt = sim.time;
+      if (o.mode !== 'P2' && !armed && !o.whitesAwakeAtStart && redsDead >= (o.mode === 'P3' ? 1 : R5.length)) {
+        armed = true;
+        for (const w of W) if ((w as B).ambush) { (w as B).ambush.at = { ...PATIO_TRIGGER }; (w as B).ambush.radius = PATIO_RADIUS; }
+      }
+      // P2: the whites are alerted with the reds
+      if (o.mode === 'P2' && !p2alerted && R5.some(awake)) {
+        p2alerted = true;
+        for (const w of W) if (!isDead(w)) (w as B).notice(sim.context(emptyInput(), FIXED_DT), { ...player.pos }, 'group');
+      }
+      if (springAt < 0) {
+        const amb = events.find((e) => e.type === 'ambush' && e.p.groupId === 77);
+        if (amb) { springAt = sim.time; springBy = armed ? 'reds' : 'hit'; }
+        if (o.mode === 'P2' && events.some((e) => e.type === 'enemyTelegraph' && W.some((w) => w.id === e.p.enemyId))) { springAt = sim.time; springBy = 'reds'; }
+      }
+      const foes = all.filter((a) => !isDead(a) && (R5.includes(a) || awake(a)));
+      let inp: InputState;
+      const walkTo = (g: Vec3, sprint = false) => alongYaw(player, Math.atan2(g.x - player.pos.x, g.z - player.pos.z), null, sprint ? ['forward', 'sprint'] : ['forward']);
+      if (policy === 'stand') {
+        const d = Math.hypot(o.at!.x - player.pos.x, o.at!.z - player.pos.z);
+        inp = d > 0.25 ? walkTo(o.at!) : emptyInput();
+      } else if (policy === 'assassinate' && W.some((w) => !isDead(w) && !awake(w)) && R5.some((r) => !isDead(r))) {
+        // straight for the nearest waiting white, ignoring the reds; at 1.6 m the blade (an assassination when prompted)
+        const tgt = W.filter((w) => !isDead(w) && !awake(w)).sort((a, b) => Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) - Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z))[0];
+        const d = Math.hypot(tgt.pos.x - player.pos.x, tgt.pos.z - player.pos.z);
+        inp = d > 1.4 ? walkTo(tgt.pos, d > 4) : senseOf(sim, player, [tgt], events).aim({ x: tgt.pos.x, y: tgt.pos.y + 1, z: tgt.pos.z }, [], n % 8 === 0 ? ['attack'] : []);
+      } else if (policy === 'shuriken' && !threw) {
+        const tgt = W[1];
+        const spot = { x: 0, y: 0, z: 12 };
+        const d = Math.hypot(spot.x - player.pos.x, spot.z - player.pos.z);
+        if (d > 0.4) inp = walkTo(spot, true);
+        else {
+          inp = senseOf(sim, player, [tgt], events).aim({ x: tgt.pos.x, y: tgt.pos.y + 1, z: tgt.pos.z }, [], ['throw']);
+          threw = true;
+        }
+      } else if (policy === 'pull' && !pulled && R5.some((r) => !isDead(r))) {
+        // back off the patio to the garden (0, 3) once the reds are alerted; fight them there
+        const g = { x: 0, y: 0, z: 3 };
+        if (!R5.some(awake)) inp = walkTo({ x: 0, y: 0, z: 13 });
+        else if (Math.hypot(g.x - player.pos.x, g.z - player.pos.z) > 1.0) inp = walkTo(g, true);
+        else { pulled = true; inp = bot(senseOf(sim, player, R5.filter((r) => !isDead(r)), events)); }
+      } else if (foes.some((a) => awake(a) || Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) < 8)) inp = bot(senseOf(sim, player, foes, events));
+      else {
+        while (wp < route.length - 1 && Math.hypot(route[wp].x - player.pos.x, route[wp].z - player.pos.z) < 1.2) wp++;
+        inp = walkTo(route[wp]);
+      }
+      if (policy === 'stand') sim.step(inp, FIXED_DT);
+      else {
+        queued.push(inp);
+        sim.step(queued.length > reactFrames ? queued.shift()! : emptyInput(), FIXED_DT);
+      }
+    }
+    if (endAt < 0) endAt = sim.time;
+    const ids = new Set(all.map((a) => a.id));
+    const wIds = new Set(W.map((a) => a.id));
+    const hits = log.filter((e) => e.type === 'hit' && e.p.targetId === player.id && ids.has(e.p.attackerId as number) && (e.p.damage as number) > 0);
+    const dmg = log.filter((e) => e.type === 'playerDamaged');
+    const lost = Math.min(hp0, dmg.reduce((a, e) => a + (e.p.amount as number), 0));
+    const lostBefore = Math.min(hp0, dmg.filter((e) => springAt < 0 || e.time < springAt).reduce((a, e) => a + (e.p.amount as number), 0));
+    const tells = log.filter((e) => e.type === 'enemyTelegraph' && ids.has(e.p.enemyId as number));
+    const iv = tells.map((t) => {
+      let b = t.time + (t.p.duration as number);
+      const id = t.p.enemyId;
+      const cut = log.find((e) => e.time > t.time && e.time < b && ((e.type === 'teleportCancelled' && e.p.actorId === id) || (e.type === 'hit' && e.p.targetId === id && e.p.killed === true)));
+      if (cut) b = cut.time;
+      return { a: t.time, b, id };
+    });
+    let maxAtOnce = 0;
+    for (const q of iv) maxAtOnce = Math.max(maxAtOnce, new Set(iv.filter((r) => r.a <= q.a + 1e-9 && r.b > q.a + 1e-9).map((r) => r.id)).size);
+    const deathOf = (a: Actor) => log.find((e) => e.type === 'hit' && e.p.targetId === a.id && e.p.killed === true)?.time ?? Infinity;
+    const redsAllDown = Math.max(...R5.map(deathOf));
+    const t0 = firstAlert >= 0 ? firstAlert : 0;
+    const allDead = Math.min(endAt, Math.max(...all.map(deathOf)));
+    let best = 0;
+    let from = t0;
+    for (const e of dmg.filter((d) => d.time >= t0 && d.time <= allDead)) { best = Math.max(best, e.time - from); from = e.time; }
+    best = Math.max(best, allDead - from);
+    const fh = hits[0];
+    const firstLander = !fh ? 'none' : wIds.has(fh.p.attackerId as number) ? 'white' : fh.p.kind === 'enemyShuriken' ? 'red throw' : 'red blade';
+    return {
+      died,
+      won: !died && all.every(isDead),
+      timedOut: !died && !all.every(isDead),
+      lost: died ? hp0 : lost,
+      lostBefore: died && springAt < 0 ? hp0 : lostBefore,
+      secs: endAt - t0,
+      maxAtOnce,
+      whiteCuts: hits.filter((e) => wIds.has(e.p.attackerId as number)).length,
+      redCuts: hits.filter((e) => !wIds.has(e.p.attackerId as number) && e.p.kind !== 'enemyShuriken').length,
+      redThrows: hits.filter((e) => !wIds.has(e.p.attackerId as number) && e.p.kind === 'enemyShuriken').length,
+      whitesDownBeforeReds: W.filter((w) => deathOf(w) < redsAllDown).length,
+      assassinations: log.filter((e) => e.type === 'assassinate' && e.p.attackerId === player.id).length,
+      springBy,
+      shurikenHitWhite: log.some((e) => e.type === 'hit' && e.p.attackerId === player.id && wIds.has(e.p.targetId as number) && e.p.kind === 'shuriken'),
+      unhurtMax: best,
+      firstLander,
+      redsAlerted: firstAlert >= 0,
+      whitesSprung: springAt >= 0,
+    };
+  } finally {
+    PA.ambushLeash = keep.a;
+    PA.leash = keep.l;
+    FC_SLIDE.on = false;
+  }
+}
+
 // ------------------------------------------------------------------------------------------------ (8) THE PIERS
 /** One scripted try at the east pier (x 3.0–4.2, z' 10–11.5, 6 m): does the real Player get his feet onto its top? */
 export interface PierTry { got: boolean; maxY: number; hung: boolean }
@@ -915,6 +1117,52 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
       }
       PA.ambushLeash = keep.a;
       PA.leash = keep.l;
+    }
+    const pLine = (name: string, rs: PatioOut[]) =>
+      `FC ${name} | deaths ${rs.filter((r) => r.died).length}/${rs.length} timeouts ${rs.filter((r) => r.timedOut).length} | pips lost in all median ${f1(med(rs.map((r) => r.lost)))} worst ${Math.max(...rs.map((r) => r.lost))} | before the whites engage median ${f1(med(rs.map((r) => r.lostBefore)))} worst ${Math.max(...rs.map((r) => r.lostBefore))} | s median ${f1(med(rs.map((r) => r.secs)))} | most attacks under way at once ${Math.max(...rs.map((r) => r.maxAtOnce))} (median ${f1(med(rs.map((r) => r.maxAtOnce)))}) | landed: white cuts ${rs.reduce((a, r) => a + r.whiteCuts, 0)} red cuts ${rs.reduce((a, r) => a + r.redCuts, 0)} red throws ${rs.reduce((a, r) => a + r.redThrows, 0)}`;
+    if (rows.has('p')) {
+      const modes = (ENV.LW_P ?? 'P1,P2').split(',') as PatioMode[];
+      for (const mode of modes)
+        for (const hp of [7, 5, 3])
+          for (const e of ['west', 'east'] as Entry[]) console.log(pLine(`p ${mode}, enters at ${hp} / 7, ${e}`, Array.from({ length: SEEDS }, (_, i) => patioRun({ mode, entry: e, seed: i + 1, hp }))));
+    }
+    if (rows.has('pv')) {
+      // the single changes nearest the bar: one red; two whites
+      const mode = (ENV.LW_PV_MODE ?? 'P1') as PatioMode;
+      for (const [nm, reds, whites] of [['one red', [PATIO_REDS[0]], PATIO_WHITES], ['two whites', PATIO_REDS, [PATIO_WHITES[0], PATIO_WHITES[2]]]] as const)
+        for (const hp of [7, 5, 3])
+          for (const e of ['west', 'east'] as Entry[]) console.log(pLine(`pv ${mode} ${nm}, enters at ${hp} / 7, ${e}`, Array.from({ length: SEEDS }, (_, i) => patioRun({ mode, entry: e, seed: i + 1, hp, reds: [...reds], whites: [...whites] }))));
+    }
+    if (rows.has('pa')) {
+      // (a) the waiting whites: straight for them while the reds live (blade / assassination); a shuriken from the gate
+      for (const e of ['west', 'east'] as Entry[]) {
+        const rs = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp: 7, policy: 'assassinate' }));
+        console.log(pLine(`pa P1 GOES FOR THE WAITING WHITES, 7 / 7, ${e}`, rs) + ` | whites down before the reds: median ${f1(med(rs.map((r) => r.whitesDownBeforeReds)))} total ${rs.reduce((a, r) => a + r.whitesDownBeforeReds, 0)} | assassinations ${rs.reduce((a, r) => a + r.assassinations, 0)} | the whites sprung by: his blow ${rs.filter((r) => r.springBy === 'hit').length}, the reds' death ${rs.filter((r) => r.springBy === 'reds').length}, never ${rs.filter((r) => r.springBy === 'none').length}`);
+        const ss = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp: 7, policy: 'shuriken' }));
+        console.log(pLine(`pa P1 SHURIKEN FROM THE GATE AT A WAITING WHITE, then fights, 7 / 7, ${e}`, ss) + ` | the shuriken hit ${ss.filter((r) => r.shurikenHitWhite).length}/${ss.length} | sprung by his hit ${ss.filter((r) => r.springBy === 'hit').length}`);
+      }
+    }
+    if (rows.has('pb'))
+      for (const e of ['west', 'east'] as Entry[]) {
+        const rs = Array.from({ length: SEEDS }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp: 7, policy: 'pull' }));
+        console.log(pLine(`pb P1 PULLS THE REDS INTO THE GARDEN (0, 3), 7 / 7, ${e}`, rs) + ` | the whites sprung before the reds fell ${rs.filter((r) => r.springBy === 'hit').length}`);
+      }
+    if (rows.has('pc')) {
+      // (c) RESTS: an idle stander; c1 all five as in P1 (the whites wait until the reds fall: only the reds can reach him);
+      // c2 the whites already sprung, the reds gone
+      const spots: [string, Vec3][] = [
+        ['patio SW corner (−11.5, 15.5)', { x: -11.5, y: 0, z: 15.5 }], ['patio SE corner (11.5, 15.5)', { x: 11.5, y: 0, z: 15.5 }], ['patio NW corner (−11.5, 28.5)', { x: -11.5, y: 0, z: 28.5 }], ['patio NE corner (11.5, 28.5)', { x: 11.5, y: 0, z: 28.5 }],
+        ['patio centre (0, 22)', { x: 0, y: 0, z: 22 }], ['before the doors (0, 28.4)', { x: 0, y: 0, z: 28.4 }], ['west margin (−20, 11)', { x: -20, y: 0, z: 11 }], ['east margin (20, 11)', { x: 20, y: 0, z: 11 }],
+        ['court SW corner (−20.5, 1.5)', { x: -20.5, y: 0, z: 1.5 }], ['court SE corner (20.5, 1.5)', { x: 20.5, y: 0, z: 1.5 }], ['court NW corner (−20.5, 27.5)', { x: -20.5, y: 0, z: 27.5 }], ['court NE corner (20.5, 27.5)', { x: 20.5, y: 0, z: 27.5 }],
+        ['IN the west gap (−22, 4.5)', { x: -22, y: 0, z: 4.5 }], ['IN the east doorway (22, 14)', { x: 22, y: 0, z: 14 }], ['behind the bell (−12, 14.6)', { x: -12, y: 0, z: 14.6 }], ['behind the west screen (−20.6, 8.8)', { x: -20.6, y: 0, z: 8.8 }], ['behind the fallen lintel (7, 9.2)', { x: 7, y: 0, z: 9.2 }],
+      ];
+      for (const [nm, at] of spots)
+        for (const c of ['c1', 'c2'] as const) {
+          const rs = Array.from({ length: Number(ENV.LW_SEEDS ?? 5) }, (_, i) => patioRun({ mode: 'P1', entry: at.x < 0 ? 'west' : 'east', seed: i + 1, hp: 7, policy: 'stand', at, hold: 60, whitesAwakeAtStart: c === 'c2', reds: c === 'c2' ? [] : PATIO_REDS }));
+          const lands: Record<string, number> = {};
+          for (const r of rs) lands[r.firstLander] = (lands[r.firstLander] ?? 0) + 1;
+          console.log(`FC pc ${c === 'c1' ? 'ALL FIVE (P1)' : 'THE WHITES SPRUNG, NO REDS'}: stands at ${nm} | died ${rs.filter((r) => r.died).length}/${rs.length} | the reds alerted ${rs.filter((r) => r.redsAlerted).length} | LONGEST UNHURT while any lives median ${f1(med(rs.map((r) => r.unhurtMax)))} max ${f1(Math.max(...rs.map((r) => r.unhurtMax)))} s | first to land: ${Object.entries(lands).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+        }
     }
     if (rows.has('g3'))
       for (const e of ['west', 'east'] as Entry[]) {
