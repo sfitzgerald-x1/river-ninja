@@ -37,7 +37,7 @@ export const FOREST_GROUND = {
   tarn: { x: 46, z: 621, r: 6, surface: 64.2, depth: 0.5, blend: 2 },
   /** the brook's dry bed east of the tarn, filled to the floor beside it */
   groove: { x0: 50, x1: 62, z0: 617, z1: 626 },
-  notch: { on: false, z0: 672, z1: 676 },
+  notch: { on: true, z0: 672, z1: 676 }, // (on: the journey coder's D6 slit boxes stand in it — the terrain coder's ask)
 } as const;
 export const FOREST_NOTCH = { on: FOREST_GROUND.notch.on };
 
