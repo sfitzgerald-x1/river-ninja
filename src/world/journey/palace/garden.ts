@@ -1,0 +1,73 @@
+// I-1 (iii): THE GARDEN's WALLS AND WALKS, THE MOAT's WAYS OUT, AND THE HALL with W5 — fortress v2, stretched coordinates, every
+// gate OPEN. The garden (K5, floor 68) is closed south by its wall ((ii)), west by the hall's east wall over the moat, east by the
+// x 62 wall to the gorge's rock (86.2); W4 (70.5) is its south rampart from the hall's east wall to G3, up from the garden floor by
+// two flights, with a door into the hall onto W5. The moat (the terrain coder's dry cut, floor 65, x −28 … −24, z 836 … 868) gets
+// a flight out at each end and two flights up its garden bank. The hall (x −40 … −29, floor 68) stands between its west wall
+// (sealing the pocket beyond, whose north side gets its own wall) and its east wall (81) with the drawbridge's doorway (open, the
+// bridge down) at z 849 … 853; W5 (70.5) runs along its east wall either side of the doorway. Its half roof waits for the
+// `slideTop` flag (a broad roof within a walk's reach is otherwise a standing place 6–7 m under the 81 walls); its north end is
+// S3's ((iv)).
+import type { Level, Solid } from '../../../core/contract';
+import { LADDER, PalaceBuilder } from './kit';
+
+export const GARDEN = {
+  w4: { x0: -28, x1: 28, z0: 833, z1: 836.5, flights: [-19.5, 25] },
+  w4Door: { z0: 833.5, z1: 835.5, head: 73.5 },
+  moat: { x0: -28, x1: -24, z0: 836, z1: 868, floor: 65, bank: [841, 860], bankX: [-25.3, -22] as [number, number] },
+  east: { x0: 61.5, x1: 62.5, z0: 833, z1: 842 },
+  hall: { x0: -40, x1: -29, z0: 833, z1: 869, west: [-41, -40] as [number, number], east: [-29, -28] as [number, number], door: { z0: 849, z1: 853, head: 73 } },
+  pocketNorth: { z0: 869, z1: 870 },
+  w5: { x0: -32, x1: -29, south: [833, 849] as [number, number], north: [853, 866] as [number, number], flights: [840, 860] },
+};
+
+const ends = (b: PalaceBuilder, x: number, z0: number, z1: number, top: number) => b.low(x, z0, x + 1, z1) >= top - 0.5;
+
+export function buildGarden(level: Level): Solid[] {
+  const G = GARDEN;
+  const b = new PalaceBuilder(level);
+  const P = LADDER.barrierPagoda, S = LADDER.barrierSpine, deck = LADDER.deck;
+  const H = G.hall;
+  // THE HALL's WEST WALL (sealing the pocket), THE POCKET's NORTH WALL (from the hall's west wall to the rim), THE x 62 WALL north
+  b.block(H.west[0], H.z0, H.west[1], H.z1, P, 'stone', 'court-wall');
+  let wx = H.west[0];
+  while (wx > -66 && !ends(b, wx - 1, G.pocketNorth.z0, G.pocketNorth.z1, P)) wx -= 1;
+  b.block(wx, G.pocketNorth.z0, H.west[1], G.pocketNorth.z1, P, 'stone', 'court-wall');
+  b.block(G.east.x0, G.east.z0, G.east.x1, G.east.z1, S, 'stone', 'court-wall');
+  // THE HALL's EAST WALL (over the moat's hall-side face, down to the moat's floor) with the drawbridge's doorway (sill 68) and
+  // W4's door at its south-east corner (at the deck's height)
+  const [e0, e1] = H.east, D = H.door, w = G.w4Door;
+  b.block(e0, H.z0, e1, w.z0, P, 'stone', 'court-wall');
+  b.block(e0, w.z0, e1, w.z1, deck, 'stone', 'door-sill');
+  b.slab(e0, w.head, w.z0, e1, P, w.z1, 'stone', 'lintel');
+  b.block(e0, w.z1, e1, D.z0, P, 'stone', 'court-wall');
+  b.block(e0, D.z0, e1, D.z1, LADDER.floor, 'stone', 'door-sill');
+  b.slab(e0, D.head, D.z0, e1, P, D.z1, 'stone', 'lintel');
+  b.block(e0, D.z1, e1, H.z1, P, 'stone', 'court-wall');
+  // THE BRIDGE (G5 lowered: the drawbridge's leaf is I-2's): a deck at 68 over the moat and its garden bank
+  b.slab(e1, LADDER.floor - 0.6, D.z0, G.moat.x1 + 2, LADDER.floor, D.z1, 'wood', 'bridge');
+  // W5 (70.5) along the east wall either side of the doorway (the south part from the hall's south wall, at W4's door); each up
+  // from the hall's floor by a 3.5 m flight off its west side
+  const w5 = G.w5;
+  for (const [i, [z0, z1]] of [w5.south, w5.north].entries()) {
+    const fz = w5.flights[i];
+    b.block(w5.x0, z0, w5.x1, z1, deck, 'stone', 'walk-deck');
+    b.stair('+x', w5.x0 - 3.3, w5.x0, fz, fz + 3.5, deck, 'walk-stair');
+    b.merlons(false, z0, z1, w5.x0, w5.x0 + 0.4, deck, [[fz, fz + 3.5]]);
+  }
+
+  // W4, THE GARDEN's SOUTH RAMPART (70.5): from the hall's east wall to G3; two flights up from the garden's floor
+  const W4 = G.w4;
+  b.block(W4.x0, W4.z0, W4.x1, W4.z1, deck, 'stone', 'walk-deck');
+  const heads: [number, number][] = [];
+  for (const fx of W4.flights) {
+    b.stair('-z', W4.z1, W4.z1 + 3.3, fx - 1.5, fx + 1.5, deck, 'walk-stair');
+    heads.push([fx - 1.5, fx + 1.5]);
+  }
+  b.merlons(true, W4.x0 + 4.5, W4.x1, W4.z1 - 0.4, W4.z1, deck, heads);
+  // THE MOAT's WAYS OUT: a flight at its north end (4 m wide, to the garden's floor; its south end meets W4's face) and two flights
+  // up its garden bank
+  const M = G.moat;
+  b.stair('+z', M.z1 - 4, M.z1, M.x0, M.x1, LADDER.floor, 'walk-stair');
+  for (const bz of M.bank) b.stair('+x', M.bankX[0], M.bankX[1], bz - 1.25, bz + 1.25, LADDER.floor, 'walk-stair');
+  return b.added;
+}

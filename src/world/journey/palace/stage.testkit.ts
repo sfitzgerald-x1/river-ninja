@@ -17,9 +17,9 @@ export function palaceSolids(L: Level): { ours: Set<number>; mine: Solid[]; adde
 }
 
 /** (A) every palace barrier in `barrierArea` ≥ 8.2 m over the highest standable non-barrier top in `court` */
-export function ladder(L: Level, court: Rect, barrierArea: Rect): { highest: number; topTag: string; low: string[]; barriers: number } {
+export function ladder(L: Level, court: Rect, barrierArea: Rect, leaveOut: (s: Solid) => boolean = () => false): { highest: number; topTag: string; low: string[]; barriers: number } {
   const { ours } = palaceSolids(L);
-  const tops = L.solids.filter((s) => centreIn(s, court) && !isUnstandableTop(s) && !BARRIER_TAGS.has(s.tag ?? ''));
+  const tops = L.solids.filter((s) => centreIn(s, court) && !leaveOut(s) && !isUnstandableTop(s) && !BARRIER_TAGS.has(s.tag ?? ''));
   const highest = Math.max(...tops.map((s) => s.box.max.y));
   const barriers = L.solids.filter((s) => ours.has(s.id) && BARRIER_TAGS.has(s.tag ?? '') && s.tag !== 'lintel' && centreIn(s, barrierArea));
   return { highest, topTag: tops.find((s) => s.box.max.y === highest)?.tag ?? '?', barriers: barriers.length, low: barriers.filter((s) => s.box.max.y < highest + LADDER.margin - E).map((s) => `#${s.id} ${s.tag} ${s.box.max.y}`) };
@@ -103,11 +103,11 @@ export function slots(L: Level, mine: Solid[], near: Solid[]): string[] {
 /** THE ASSASSINS' ARRIVAL (the lead's rule (3), listed until the hunt's predicate is the test): in a court where white assassins
  *  rise, every standable top more than 1.0 m over the floor round it, and every floor cell (1 m) with walls (solids standing
  *  over 1.2 m) within 2.5 m on three or four sides */
-export function arrivalList(L: Level, court: Rect): { high: string[]; boxed: string[] } {
+export function arrivalList(L: Level, court: Rect, leaveOut: (s: Solid) => boolean = () => false): { high: string[]; boxed: string[] } {
   const ph = new PhysicsWorld(L);
   const high: string[] = [];
   for (const s of L.solids) {
-    if (!centreIn(s, court) || isUnstandableTop(s) || BARRIER_TAGS.has(s.tag ?? '')) continue;
+    if (!centreIn(s, court) || leaveOut(s) || isUnstandableTop(s) || BARRIER_TAGS.has(s.tag ?? '')) continue;
     let floor = -Infinity;
     for (let x = s.box.min.x - 1; x <= s.box.max.x + 1 + E; x += 0.5) for (let z = s.box.min.z - 1; z <= s.box.max.z + 1 + E; z += 0.5) if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) floor = Math.max(floor, ph.terrainHeight(x, z));
     if (s.box.max.y - floor > 1.0 + E) high.push(`#${s.id} ${s.tag} ${(s.box.max.y - floor).toFixed(2)} m`);

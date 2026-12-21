@@ -11,6 +11,7 @@ import type { LegStructures } from '../types';
 import { PALACE_BY } from './kit';
 import { buildArrowWalk } from './arrowWalk';
 import { buildDrillYard } from './drillYard';
+import { buildGarden } from './garden';
 
 export { PALACE_BY };
 
@@ -84,9 +85,10 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
   if (PALACE_STAGES.drillYard) {
     buildDrillYard(level);
     if (PALACE_STAGES.arrowWalk) buildArrowWalk(level);
+    if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) buildGarden(level);
     rerouteMainWay(level, parts.legs);
   }
 };
 
 /** The I-1 stages built (tests switch a stage off to compare). */
-export const PALACE_STAGES = { drillYard: true, arrowWalk: true };
+export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true };
