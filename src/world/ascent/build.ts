@@ -389,7 +389,10 @@ function greatTree(b: LevelBuilder, x: number, z: number, scale: number): void {
  *  beside that wall's archer. Their inner faces close the cut's steep band beside the top treads (no V). Returns the
  *  number changed (2). Retagged `alley-step` (a floor: FLOOR_TAGS). Run AFTER every scatter (no draw moves): the mouth's
  *  lanterns move onto the steps' tops, and decor / rocks / trunks the scatter put inside a step's footprint go. */
-export const ALLEY_STEP = { top: 2.6, out: 1.8, south: 2.0, north: 1.7 } as const;
+/** The shrine alley's mouth steps: top over the alley floor, how far past the wall's outer face, and how far south / north of
+ *  the lane's mouth. SOUTH 1.0 (was 2.0): the step's south face then stands north of the gate stairs' cut shoulder, whose steep
+ *  band (49°, falling toward a face at z −94) made a stair-wedge V on seeds 7, 13 and 100 (`validateAscent`'s stair rule). */
+export const ALLEY_STEP = { top: 2.6, out: 1.8, south: 1.0, north: 1.7 } as const;
 function alleyMouthSteps(b: LevelBuilder): number {
   const cq = LY.closeQuarters.find((c) => c.name === 'the shrine alley');
   const gate = LY.paths.find((q) => q.id === 'gate-stairs');
@@ -410,7 +413,7 @@ function alleyMouthSteps(b: LevelBuilder): number {
     const inside = (x: number, z: number) => x > B.min.x - 0.05 && x < B.max.x + 0.05 && z > B.min.z - 0.05 && z < B.max.z + 0.05;
     // the mouth's lantern on that side stands on the step's top (the steps read as places, the way up)
     const lantern = b.decor.find((d) => d.kind === 'stoneLantern' && Math.abs(d.pos.z - (L.z0 - 1.2)) < 0.01 && Math.abs(d.pos.x - (side < 0 ? L.x0 + 0.4 : L.x1 - 0.4)) < 0.01);
-    if (lantern) lantern.pos = { x: r3(wallOuter + (side * ALLEY_STEP.out) / 2), y: r3(B.max.y), z: lantern.pos.z };
+    if (lantern) lantern.pos = { x: r3(wallOuter + (side * ALLEY_STEP.out) / 2), y: r3(B.max.y), z: r3(B.min.z + 0.6) }; // (0.6 m in from the step's south edge: seen from the stair head)
     // (what the scatter planted where the step now stands goes: its ids left unused — nothing renumbered)
     for (let i = b.decor.length - 1; i >= 0; i--) if (b.decor[i] !== lantern && inside(b.decor[i].pos.x, b.decor[i].pos.z)) b.decor.splice(i, 1);
     for (let i = b.solids.length - 1; i >= 0; i--) { const q = b.solids[i]; if ((q.tag === 'rock' || q.tag === 'trunk') && inside((q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2)) b.solids.splice(i, 1); }
