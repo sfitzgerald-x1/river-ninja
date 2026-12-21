@@ -8,7 +8,10 @@
 import type { Actor, CharacterView, HitInfo, HitResult, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
-import { HUNT, HuntGround, hears, huntsOf, membershipFor, paceOfPlayer, type Hunt } from './hunt';
+import { HUNT, HUNT_PUNISH, HuntGround, hears, huntsOf, membershipFor, paceOfPlayer, type Hunt } from './hunt';
+import { BODY_SIZE } from '../../core/contract';
+/** the phantom's body half-width (a swing reaches its box) */
+const HUNT_BODY_R = BODY_SIZE.ninja.radius;
 
 export type HuntRole = 'asleep' | 'striker' | 'shadow';
 
@@ -54,6 +57,8 @@ export interface Hunter extends Actor {
   huntPost(): Vec3;
   /** where it is now (asleep: its post) */
   huntPosNow(): Vec3;
+  /** (HOLD WHILE PUNISHED) standing its recovery or its stand after a cut at `t` */
+  huntStandingAt(t: number): boolean;
 }
 export const isHunter = (a: Actor): a is Hunter => typeof (a as Partial<Hunter>).hunterOf === 'function';
 
@@ -104,6 +109,25 @@ export class HuntController {
   readonly stats: HuntStats = { waves: 0, lulls: 0, longestLull: 0, notices: 0, calls: 0, wakes: 0, promotions: 0, ends: 0, steps: 0 };
   /** the hunt-wide clock of telegraph starts: by whom, when */
   private lastTell: { t: number; by: Hunter } | null = null;
+  /** HOLD WHILE PUNISHED: each standing striker he is punishing, until when (s) */
+  private punish = new Map<Hunter, number>();
+  private playerId = -1;
+  private standers: Hunter[] = [];
+  /** May `h` START a telegraph at `now`, as far as THE HOLD goes? No while he punishes ANOTHER striker still standing. */
+  punishHeld(h: Hunter, now: number): boolean {
+    if (!HUNT_PUNISH.on) return false;
+    for (const [s, until] of this.punish) {
+      if (now >= until - 1e-9 || !s.huntLiving() || !s.huntStandingAt(now)) {
+        this.punish.delete(s);
+        continue;
+      }
+      if (s !== h) return true;
+    }
+    return false;
+  }
+  private notePunish(s: Hunter, until: number): void {
+    this.punish.set(s, Math.max(this.punish.get(s) ?? -Infinity, until));
+  }
   private stepAt = NaN;
   private outsideSince: number | null = null;
   private died = false;
@@ -120,6 +144,41 @@ export class HuntController {
   constructor(ctx: SimContext, readonly hunt: Hunt, groups: Set<number>) {
     this.ground = new HuntGround(ctx.level, hunt);
     this.groups = groups;
+    // HOLD WHILE PUNISHED: his swings and throws, judged against the strikers standing their recovery / stand now
+    ctx.events.on('swipe', (e) => {
+      if (e.ownerId !== this.playerId) return;
+      const now = this.eventNow;
+      for (const s of this.standers) {
+        if (!s.huntLiving() || !s.huntStandingAt(now)) continue;
+        const dx = s.pos.x - e.pos.x, dz = s.pos.z - e.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > e.radius + HUNT_BODY_R) continue;
+        const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dx, dz) - Math.atan2(e.dir.x, e.dir.z)), Math.cos(Math.atan2(dx, dz) - Math.atan2(e.dir.x, e.dir.z))));
+        if (d > HUNT_BODY_R && off > e.arc / 2 + Math.asin(Math.min(1, HUNT_BODY_R / d)) + 1e-9) continue;
+        this.notePunish(s, now + HUNT_PUNISH.swingActive + HUNT_PUNISH.grace);
+      }
+    });
+    ctx.events.on('throw', (e) => {
+      if (e.ownerId !== this.playerId) return;
+      const now = this.eventNow;
+      const sp = Math.hypot(e.vel.x, e.vel.y, e.vel.z) || 1;
+      const u = { x: e.vel.x / sp, y: e.vel.y / sp, z: e.vel.z / sp };
+      for (const s of this.standers) {
+        if (!s.huntLiving() || !s.huntStandingAt(now)) continue;
+        const c = { x: s.pos.x - e.pos.x, y: s.pos.y + 1.0 - e.pos.y, z: s.pos.z - e.pos.z };
+        const along = c.x * u.x + c.y * u.y + c.z * u.z;
+        if (along <= 0) continue;
+        const miss = Math.hypot(c.x - u.x * along, c.y - u.y * along, c.z - u.z * along);
+        if (miss > HUNT_PUNISH.throwLine + 1e-9) continue;
+        this.notePunish(s, now + along / sp); // (in flight to it)
+      }
+    });
+  }
+  /** the sim time of the last step it saw, and that step's dt: his swing / throw handlers run in the NEXT step, before it */
+  private clock = 0;
+  private lastDt = 0;
+  private get eventNow(): number {
+    return this.clock + this.lastDt;
   }
 
   /** A hunter's direct wake (a non-assassination hit): counted at the next step's wakes. */
@@ -201,6 +260,11 @@ export class HuntController {
     if (this.stepAt === ctx.time || this.done) return;
     this.stepAt = ctx.time;
     this.stats.steps++;
+    // (HOLD WHILE PUNISHED) the clock and the strikers his NEXT swings / throws are judged against: his update runs
+    // before this controller's step, so a swing or throw emitted during the next step happens at this time + that dt
+    this.clock = ctx.time;
+    this.lastDt = ctx.dt;
+    this.playerId = ctx.player?.id ?? -1;
     if (!this.listening) {
       this.listening = true;
       ctx.events.on('playerDied', () => {
@@ -216,6 +280,7 @@ export class HuntController {
     const answering = authored.filter((h) => h.huntLiving() && h.huntAnswering());
     const hunters = authored.filter((h) => !h.huntAnswering());
     const living = hunters.filter((h) => h.huntLiving());
+    this.standers = living;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     const c = p ? centreOf(p.bounds()) : null;
     // (the glade's truce; a sleeper beyond its answer leash of him while he stands outside) what he may not touch now

@@ -2096,7 +2096,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** (pursuit) may a strike start now? Only a different LIVING member's start within pursueStartGap holds it back. */
   private startGapOk(ctx: SimContext): boolean {
     // (THE HUNT) its tell would open vanish + unseen after this start: judged against the hunt-wide telegraph clock
-    if (this.hunter && this.hc) return this.hc.tellGapOk(this, ctx.time + PHANTOM.vanishTime + PHANTOM.unseenTime);
+    if (this.hunter && this.hc) return this.hc.tellGapOk(this, ctx.time + PHANTOM.vanishTime + PHANTOM.unseenTime) && !this.hc.punishHeld(this, ctx.time);
     if (!this.pursuingNow || !this.squad) return true;
     const last = pursueLastStart.get(this.squad);
     if (!last || last.by === this || last.by.dead) return true;
@@ -3356,7 +3356,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** May it open a telegraph now? The hunt-wide gap, and never before HUNT.noStrike after its wake cue. */
   private huntTellOk(ctx: SimContext): boolean {
     if (!this.hunter || !this.hc) return true;
-    return ctx.time >= this.huntWakeT + HUNT.noStrike - 1e-9 && this.hc.tellGapOk(this, ctx.time);
+    return ctx.time >= this.huntWakeT + HUNT.noStrike - 1e-9 && this.hc.tellGapOk(this, ctx.time) && !this.hc.punishHeld(this, ctx.time);
   }
   /** Would a leap from `from` at `target` land inside a glade? (its own final landing) */
   private huntLandsInGlade(ctx: SimContext, from: Vec3, target: Vec3): boolean {
@@ -3384,7 +3384,11 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** (THE HUNT) its STAND after a cut: its recovery, then HUNT.stand.after s more on foot, materialised and targetable —
    *  no phasing (no re-arrival, no fall back to a shadow) and no new strike from it; a lull's start does not cut it short */
   private huntStanding(ctx: SimContext): boolean {
-    return this.hunter && ctx.time < this.huntCutAt + PHANTOM.recover + HUNT.stand.after - 1e-9;
+    return this.huntStandingAt(ctx.time);
+  }
+  huntStandingAt(t: number): boolean {
+    // (and its body present: a phased one stands nothing — the hold ends the moment it phases)
+    return this.hunter && !this.dead && !this.phaseOut && this.bodyPresent() && t >= this.huntCutAt - 1e-9 && t < this.huntCutAt + PHANTOM.recover + HUNT.stand.after - 1e-9;
   }
   /** its arrival was LED at its search: its mark is re-placed when it opens */
   private huntLed = false;

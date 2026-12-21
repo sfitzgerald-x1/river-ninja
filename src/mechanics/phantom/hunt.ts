@@ -40,6 +40,13 @@ export const HUNT_WAVES = { wave: 2, lull: 22, lullTravel: 45 }; // (the Lead's 
  *  phase or strike again — the punish window the game's loop needs (the Lead's lever; sized by the bench). Mutable for
  *  the bench; default as before (0) until it is ruled. */
 export const HUNT_STAND = { after: 0 };
+/** HOLD WHILE PUNISHED (the Lead's e68b6657): while he is PUNISHING a striker that stands its recovery or its stand, no
+ *  OTHER hunter's telegraph may START (one already open plays out). Punishing = a sword swing of his whose wedge reaches
+ *  that standing striker (its active frames, `swingActive`, + `grace` after it, so the gaps inside a combo do not release
+ *  it), or a throw of his whose line passes within `throwLine` m of it while in flight. Bounded by the STRIKER: the hold
+ *  ends the moment its stand ends, it dies or it phases; a held start still counts toward the wave, the start gap is
+ *  measured from when it actually starts, and the lull clock is not stretched (a hold spends lull). Mutable: the bench. */
+export const HUNT_PUNISH = { on: true, swingActive: 0.12, grace: 0.4, throwLine: 1.0 };
 
 /** The hunt's tuning (the Lead's numbers; the contract states only the rules). Exposed as PHANTOM_AI.hunt. */
 export const HUNT = {
