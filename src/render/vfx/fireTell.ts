@@ -47,6 +47,9 @@ const chord = (phi: number, wedge: number) => {
 
 /** A lane lights all at once after a warning. A ring is already dangerous
  * while it closes. Sample terrain only when the spell is released. */
+/** Seconds past an announced ring's nominal end its paint is held when its `groundTellEnd` never comes (a fail-safe). */
+export const END_FAILSAFE = 0.25;
+
 export class FireTell {
   owner = -1;
   remaining = 0;
@@ -69,6 +72,8 @@ export class FireTell {
   /** `litEvent` (announced lighting): it stays a warning until its owner's `groundTellLit` arrives, and lights on that
    *  event, never on a clock. */
   private announced = false; private litSeen = false;
+  /** Its owner's `groundTellEnd` (the step it can no longer hurt): drawn on the frame that carries it, gone on the next. */
+  private endSeen = false; private endDone = false;
   /** The next stamp's clip is exact (no pixel margin: the warning fill's tiling wedges). */
   private clipExact = false;
   // The outline's irregularity, fixed per cast (hashed from its place): per edge, how far its ink reaches past the true
@@ -224,7 +229,7 @@ export class FireTell {
     this.dropAt = NaN;
     this.tellId = e.dangerStart !== undefined && e.tellId !== undefined ? e.tellId : -1;
     // Announced lighting keys on litEvent + tellId alone (startTime optional): never lit by a clock.
-    this.announced = !!e.litEvent && this.tellId >= 0; this.litSeen = false;
+    this.announced = !!e.litEvent && this.tellId >= 0; this.litSeen = false; this.endSeen = this.endDone = false;
   }
 
   /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
@@ -307,6 +312,8 @@ export class FireTell {
   }
   /** Its owner's `groundTellLit`: it lights now (from the next frame), whatever any clock says, and its contraction and
    *  burn start from this event (until it, its whole warning footprint holds). Ignored once dropped. */
+  /** Its owner's `groundTellEnd`: it can no longer hurt. Drawn on this frame (the one carrying that last step), gone after. */
+  ended() { if (this.announced && this.litSeen) this.endSeen = true; }
   lit(time: number) {
     if (!this.announced || this.litSeen || this.dropAt === this.dropAt) return;
     this.litSeen = true;
@@ -325,6 +332,7 @@ export class FireTell {
   }
 
   draw(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) {
+    if (this.endDone) { this.remaining = 0; return; }
     if (this.dropAt === this.dropAt) {
       // Dropped: the warning, fading, never lit.
       const fade = 1 - (time - this.dropAt) / WARN_FADE;
@@ -348,11 +356,15 @@ export class FireTell {
     if (this.remaining <= 1e-9) {
       // Its closing tick still hurts (the mechanics count the ring's last tick): a lit ring is painted THROUGH it — on
       // the frame at its end it is drawn at its last radius; past it, damage over, it is gone.
-      const closing = this.diameter > 0 && this.dropAt !== this.dropAt && this.endTime !== undefined && time <= this.endTime + 1e-6
-        && !(this.announced && !this.litSeen) && this.warnUntil - time <= 0;
+      // Announced and lit: painted until its owner says it can no longer hurt (`groundTellEnd`, the step it closes — under
+      // hit-stop its last damaging step can start after its nominal end), never expired by this clock; without that event,
+      // a bounded fail-safe past its nominal end.
+      const closing = this.diameter > 0 && this.dropAt !== this.dropAt && this.endTime !== undefined
+        && (this.announced ? this.litSeen && time <= this.endTime + END_FAILSAFE : time <= this.endTime + 1e-6 && this.warnUntil - time <= 0);
       if (!closing) { this.remaining = 0; return; }
       this.remaining = 1e-9;
     }
+    if (this.endSeen) this.endDone = true; // (its end's own frame is drawn; the next is not)
     // Before it can hurt: the warning ("about to burn here"), brightening toward the moment it can.
     const warning = warnLeft > 0, warnK = warning && this.warnFor > 0 ? T.MathUtils.clamp(1 - warnLeft / this.warnFor, 0, 1) : 1;
     // One fraction for both the geometry and the wall cutoff: a ring whose every ray reaches
@@ -790,7 +802,7 @@ export class FireTell {
     // marks the rest); where a reach cuts the band or stops the ring short (a wall; her court's own reach, = the ring's
     // radius, cuts its outer half), to that exact reach — the band's straight segments cannot follow a curved reach.
     const open = ringRadius + hb;
-    const fillTo = (j: number) => (this.pieceLimit[j] < open ? this.pieceLimit[j] : inner + 0.3);
+    this.fillMode = 0; this.fillA = open; this.fillB = inner + 0.3;
     const s0 = inner / Math.max(1, Math.round(inner / 2.4));
     let walled = false;
     for (let j = 0; j < this.pieces; j++) if (this.pieceLimit[j] < open) { walled = true; break; }
@@ -818,16 +830,33 @@ export class FireTell {
     // wide), clipped to that run's wedge: its solid body spans the wedge, its feathered ends lie outside (cut away), and
     // its far end stays inside the reach across the whole wedge (a straight end on a curved reach: shortened by cos).
     // A wall never unmarks its neighbours' ground, and nothing is painted past one.
+    this.wedgeFill(stamps, warnFill, alpha);
+  }
+  /** How far piece j is filled: the warning (mode 0) to its own reach where that cuts the band, else to just inside the
+   *  band (fillB); the closing disc (mode 1) to its own reach, or radius + half-width (fillA) where that is nearer. */
+  private fillMode = 0; private fillA = 0; private fillB = 0;
+  private fillOf(j: number) {
+    const lim = this.pieceLimit[j];
+    return this.fillMode === 0 ? (lim < this.fillA ? lim : this.fillB) : Math.min(lim, this.fillA);
+  }
+  /** Each way filled to its OWN reach (fillOf) — one flat stroke per run of pieces with the same reach (at most 10° wide),
+   *  clipped to that run's wedge: its solid body spans the wedge, its feathered ends lie outside (cut away), and its far
+   *  end stays inside the reach across the whole wedge (a straight end on a curved reach: shortened by cos). The wedges
+   *  tile the circle (exact clips: no seams); a wall never unmarks its neighbours' ground, nothing is painted past one. */
+  private wedgeFill(stamps: Batch, color: T.Color, alpha: number) {
+    const tau = Math.PI * 2;
     let first = 0;
-    for (let j = 1; j < this.pieces; j++) if (fillTo(j) !== fillTo(j - 1)) { first = j; break; }
-    const maxSpan = (10 * Math.PI) / 180;
+    for (let j = 1; j < this.pieces; j++) if (this.fillOf(j) !== this.fillOf(j - 1)) { first = j; break; }
+    // (the closing disc is short — radius + half-width — so its strokes may span 20°: their ends then stop within 3 cm
+    // of the curved reach; the warning's long strokes keep 10°)
+    const maxSpan = ((this.fillMode === 1 ? 20 : 10) * Math.PI) / 180;
     for (let n = 0; n < this.pieces; ) {
-      const j0 = (first + n) % this.pieces, L = fillTo(j0), a0 = this.pieceA0[j0];
+      const j0 = (first + n) % this.pieces, L = this.fillOf(j0), a0 = this.pieceA0[j0];
       let a1 = this.pieceA1[j0]; n++;
       while (n < this.pieces) {
         const j = (first + n) % this.pieces;
         let w = this.pieceA1[j] - a0; w -= Math.floor(w / tau) * tau;
-        if (fillTo(j) !== L || w > maxSpan) break;
+        if (this.fillOf(j) !== L || w > maxSpan) break;
         a1 = a0 + w; n++;
       }
       const half = (a1 - a0) / 2, len = (L - 0.01) * Math.cos(half), from = -0.05;
@@ -840,30 +869,17 @@ export class FireTell {
       this.along.set(c, 0, sn).projectOnPlane(this.normal).normalize(); // tile y (its solid body): out along it
       const width = (2 * (len * Math.tan(half) + 0.05)) / 0.6, height = (len - from) / STROKE_BODY;
       this.m.makeBasis(this.across, this.along, this.normal).scale(this.scale.set(width, height, 1)).setPosition(this.p);
-      // Exact: these wedges tile the circle (each neighbour another fill stroke), so their joins leave no seam.
       this.clipStart = a0; this.clipSpan = a1 - a0; this.clipExact = true;
-      this.add(stamps, warnFill, alpha, Stamp.Stroke, Math.hypot(width, height) / 2);
+      this.add(stamps, color, alpha, Stamp.Stroke, Math.hypot(width, height) / 2);
       this.clipExact = false;
     }
   }
   /** The burning disc a lit ring hurts once it has closed in under its half-width (to its very last tick). */
   private closingDisc(ringRadius: number, stamps: Batch) {
-    let reach = ringRadius + this.diameter / 2;
-    for (let j = 0; j < this.pieces; j++) reach = Math.min(reach, this.pieceLimit[j] - 0.01);
-    if (!(reach > 0.05)) return;
-    const y = this.profiles[0] + 0.05;
-    this.normal.copy(this.centreNormal);
-    this.across.set(1, 0, 0).projectOnPlane(this.normal).normalize(); this.along.crossVectors(this.normal, this.across);
-    this.clipStart = 0; this.clipSpan = 0;
-    // The blot's visible ink stays within its edge + the band's slack (0.3 m); its solid body covers its whole reach.
-    const size = 0.95 * 2 * (reach + 0.3);
-    this.p.set(this.centre.x, y, this.centre.z);
-    this.m.makeBasis(this.across, this.along, this.normal).scale(this.scale.set(size, size, 1)).setPosition(this.p);
-    this.add(stamps, soot, 0.9, Stamp.Spill, size / 2);
-    this.p.y += 0.004; this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(size * 0.82, size * 0.82, 1)).setPosition(this.p);
-    this.add(stamps, red, 0.85, Stamp.Spill, size * 0.41);
-    this.p.y += 0.004; this.m.makeBasis(this.across, this.along, this.normal).scale(this.scale.set(size * 0.4, size * 0.4, 1)).setPosition(this.p);
-    this.add(stamps, heat, 0.8, Stamp.Spill, size * 0.2);
+    // PER DIRECTION, by the mechanics' own rule (reachAt: between rays, the smaller of the two): each way out to its own
+    // reach, or to radius + half-width where that is nearer — never the whole disc capped at its shortest ray.
+    this.fillMode = 1; this.fillA = ringRadius + this.diameter / 2;
+    this.wedgeFill(stamps, red, 0.88);
   }
   /** The ground `r` out along edge `e`'s spoke: its height (in p.y) and normal; false over deep water (never burns). */
   private ground(e: number, r: number) {

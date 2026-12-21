@@ -339,9 +339,12 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
   });
   it('a lit ring is painted burning THROUGH its closing tick (the mechanics still hurt on it): its centre disc covered at its end, gone a tick later', () => {
     const red = new T.Color('#e3310b');
-    /** Burning paint over the ring's centre (within 1 m of it): a warm or scarlet stamp whose body covers it. */
-    const centreBurning = (st: ReturnType<typeof recorder>['stamps']) => st.some(x => (warm(x.color) || same(x.color, red)) && isGround(x.m)
-      && Math.hypot(x.m.elements[12], x.m.elements[14]) < 0.3 && new T.Vector3().setFromMatrixColumn(x.m, 0).length() > 1.2);
+    /** Burning paint over the disc it hurts (its centre, and round it out to 0.7 m): a scarlet stroke's body there. */
+    const centreBurning = (st: ReturnType<typeof recorder>['stamps']) => [[0.05, 0.05], [0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].every(([x, z]) => st.some(q => {
+      if (!same(q.color, red) || q.tile !== Stamp.Stroke || !isGround(q.m)) return false;
+      const local = new T.Vector3(x, q.m.elements[13], z).applyMatrix4(q.m.clone().invert());
+      return Math.abs(local.x) <= 0.3 && Math.abs(local.y) <= 0.5 * STROKE_BODY;
+    }));
     // By the clock: lit at 0.7, its end (2.3) is its closing tick.
     for (const time of [2.25, 2.3]) {
       const t = new FireTell(), { stamps, batch } = recorder();
@@ -353,8 +356,51 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
     const t = new FireTell(); t.start({ ...armedRing, litEvent: true, tellId: 9 } as never, flatGround);
     for (const time of [1, 2, 3]) t.draw(time, 0, camera, recorder().batch);
     t.lit(3.983);
+    t.ended(); // its owner's groundTellEnd, in the closing step
     { const { stamps, batch } = recorder(); t.draw(3.983 + 1.6, 0, camera, batch); expect(centreBurning(stamps), 'announced, its closing tick').toBe(true); }
     { const { stamps, batch } = recorder(); t.draw(3.983 + 1.6 + 1 / 60, 0, camera, batch); expect(stamps).toHaveLength(0); }
+  });
+  it('the reviewer\'s hit-stop repro: an announced lit ring is painted until its owner\'s groundTellEnd (never expired by this clock): still burning on the frame after a last damaging step that started past its nominal end; gone the frame after its end', () => {
+    const red = new T.Color('#e3310b');
+    const centreBurning = (st: ReturnType<typeof recorder>['stamps']) => st.some(x => (warm(x.color) || same(x.color, red)) && isGround(x.m));
+    const t = new FireTell(); t.start({ ...armedRing, litEvent: true, tellId: 9 } as never, flatGround);
+    for (const time of [1, 2, 3, 4]) t.draw(time, 0, camera, recorder().batch);
+    t.lit(4.033333); // its nominal end: 4.033333 + 1.6 = 5.633333
+    for (const time of [5.6, 5.633333, 5.64]) { const { stamps, batch } = recorder(); t.draw(time, 0, camera, batch); expect(centreBurning(stamps), `at ${time}`).toBe(true); }
+    // A hit-stop shifted the steps: the last damaging one started at 5.640; its frame is at 5.656667, its end event in it.
+    { const { stamps, batch } = recorder(); t.draw(5.656667, 0, camera, batch); expect(centreBurning(stamps), 'past its nominal end, not yet ended').toBe(true); }
+    t.ended();
+    { const { stamps, batch } = recorder(); t.draw(5.656667 + 1e-6, 0, camera, batch); expect(centreBurning(stamps), 'the frame carrying its end').toBe(true); }
+    { const { stamps, batch } = recorder(); t.draw(5.673333, 0, camera, batch); expect(stamps).toHaveLength(0); }
+    // No end event at all: a bounded fail-safe past its nominal end.
+    const f = new FireTell(); f.start({ ...armedRing, litEvent: true, tellId: 10 } as never, flatGround); f.lit(4.033333);
+    { const { stamps, batch } = recorder(); f.draw(5.633333 + 0.3, 0, camera, batch); expect(stamps).toHaveLength(0); }
+  });
+  it('the reviewer\'s wall repro: the closing disc is painted PER DIRECTION, each way out to its own reach (never capped at the shortest ray); nothing past any reach', () => {
+    const red = new T.Color('#e3310b');
+    // One short ray (0.669 m, east) and every other way open; half-width 1.1 (damage reaches radius + 1.1 on the closing tick).
+    const reach = Array.from({ length: 96 }, (_, k) => (k === 0 ? 0.669 : 8));
+    const tell = { ...armedRing, halfWidth: 1.1, reach, litEvent: true, tellId: 11 };
+    const st: { m: T.Matrix4; color: T.Color; tile: number; x: number; z: number; start: number; span: number; exact: boolean }[] = [];
+    const batch = { addClipped: (m: T.Matrix4, color: T.Color, _a: number, tile: number, x: number, z: number, start: number, span: number, exact = false) => {
+      st.push({ m: m.clone(), color: color.clone(), tile, x, z, start, span, exact }); return 0; } } as unknown as Batch;
+    const t = new FireTell(); t.start(tell as never, flatGround); t.draw(0.5, 0, camera, recorder().batch); t.lit(0.7);
+    t.draw(0.7 + 1.6, 0, camera, batch); // its closing tick
+    const painted = (x: number, z: number) => st.some(q => same(q.color, red) && inClip(q, x, z) && (() => {
+      const local = new T.Vector3(x, q.m.elements[13], z).applyMatrix4(q.m.clone().invert());
+      return q.tile === Stamp.Stroke && Math.abs(local.x) <= 0.5 && Math.abs(local.y) <= 0.5 * STROKE_BODY;
+    })());
+    expect(painted(-1.03, 0), 'his feet, 1.03 m west (open)').toBe(true);
+    for (const d of [90, 135, 180, 225, 270]) for (const r of [0.3, 0.7, 1.0, 1.05]) {
+      const a = d * Math.PI / 180; expect(painted(r * Math.cos(a), r * Math.sin(a)), `${d}° ${r} m`).toBe(true);
+    }
+    // Nothing of it past any direction's reach (the short ray's two intervals: 0.669 m).
+    for (const q of st) if (same(q.color, red) && q.tile === Stamp.Stroke) for (let u = -0.5; u <= 0.5; u += 0.05) for (let v = -0.5 * STROKE_BODY; v <= 0.5 * STROKE_BODY; v += 0.05) {
+      const p = new T.Vector3(u, v, 0).applyMatrix4(q.m);
+      if (!inClip(q, p.x, p.z)) continue;
+      const a = Math.atan2(p.z, p.x), lim = Math.max(reachAt(reach, a - 1e-4), reachAt(reach, a + 1e-4));
+      expect(Math.hypot(p.x, p.z)).toBeLessThanOrEqual(Math.min(lim, 1.1) + 0.01);
+    }
   });
   it('announced WITHOUT startTime, on long render frames (250 ms): lit on the frame after its groundTellLit, its flare anchored to the event', () => {
     const ann = { ...lane(), dangerStart: 0.5, litEvent: true, tellId: 4 } as Record<string, unknown>;

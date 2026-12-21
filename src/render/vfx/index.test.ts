@@ -448,9 +448,10 @@ describe('combat variety', () => {
     for (const [dt, time, r] of [[0, 0, 8], [0.8, 0.8, 4], [0.16, 0.8, 4], [0.72, 1.52, 0.4]]) {
       vfx.update(dt, [], time); expect(stamps.count).toBeGreaterThan(0);
       // The ink base's visible body (STROKE_BODY of its width) covers the whole 1.6 m band, its edges within the slack.
-      // (its first band stroke: a ring closed in under its half-width also paints its centre disc, a blot, first)
-      const tiles = stamps.geometry.getAttribute('params');
-      let first = 0; while (first < stamps.count && tiles.getY(first) !== Stamp.Stroke) first++;
+      // (its first ink-base stroke: a ring closed in under its half-width also paints its burning centre disc first)
+      const tiles = stamps.geometry.getAttribute('params'), ink0 = new T.Color('#240f17'), c0 = new T.Color();
+      const isBase = (i: number) => tiles.getY(i) === Stamp.Stroke && (c0.fromBufferAttribute(stamps.instanceColor!, i), Math.abs(c0.r - ink0.r) + Math.abs(c0.g - ink0.g) + Math.abs(c0.b - ink0.b) < 0.02);
+      let first = 0; while (first < stamps.count && !isBase(first)) first++;
       stamps.getMatrixAt(first, m);
       const base = Math.hypot(m.elements[4], m.elements[6]);
       expect(base * STROKE_BODY).toBeGreaterThanOrEqual(1.6 - 1e-6); expect(base).toBeLessThanOrEqual(1.6 + 2 * FIRE_EDGE_SLACK + 1e-6);
