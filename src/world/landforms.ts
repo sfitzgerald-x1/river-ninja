@@ -172,11 +172,14 @@ interface Outcrop {
 
 const STATES = new WeakMap<LandformCtx, State>();
 /** Scratch buffers reused across builds (a build is synchronous: shapeTerrain → placeRocks), so a valley build does not
- *  churn ~5 MB of typed arrays through the GC. */
+ *  churn ~5 MB of typed arrays through the GC. A REUSED BUFFER IS ZEROED, exactly as a fresh one is: a level is a function of
+ *  its seed and options only, never of what was built before it in the same process (the world coder's find on #451: a
+ *  reused, uncleared buffer moved 621 trunks and ~11,600 decor records of `buildJourney(2)` built after other levels). */
 const POOL = new Map<string, Float32Array | Float64Array | Uint8Array | Int32Array | Uint16Array>();
 function pooled<T extends Float32Array | Float64Array | Uint8Array | Int32Array | Uint16Array>(key: string, make: (n: number) => T, n: number): T {
   let b = POOL.get(key) as T | undefined;
   if (!b || b.length !== n) POOL.set(key, (b = make(n)));
+  else b.fill(0);
   return b;
 }
 /** Cumulative ms since the start of the last shapeTerrain, per stage (diagnostics). */
