@@ -18,9 +18,12 @@
 // `renderer.dispose()` the materials' dispose no longer reaches that renderer's program cache, and the programs stay.
 // (The game's renderer lives as long as the page and is never disposed.)
 //
-// FROZEN SHADOWS: the shadow-depth step only draws into LIVE shadow maps (updating every frame, or with an update
-// pending). A frozen one (autoUpdate off, nothing pending) is left untouched, so the depth variants of casters seen only
-// by frozen lights are not warmed.
+// SHADOWS: the warm-up only ever draws into shadow maps that REDRAW FROM SCRATCH EVERY FRAME (the renderer's
+// shadowMap.autoUpdate and the light's shadow.autoUpdate both on): their next frame overwrites whatever the exposed
+// draws put there. Every ON-DEMAND map (autoUpdate off, an update pending or not) is held still for the whole warm-up
+// (its pending update stays pending, for the game's own next frame), so no hidden caster can be baked into one (Sol,
+// #453). The depth variants of casters seen only by on-demand or frozen lights are therefore not warmed. (The game's
+// sun auto-updates.)
 import * as THREE from 'three';
 
 export interface WarmStats {
@@ -189,18 +192,19 @@ type ShadowLight = THREE.Object3D & { isLight?: boolean; shadow?: { needsUpdate:
  * Snapshot the shadow update flags the warm-up can touch: the renderer's shadow map's, and every shadow light's in
  * `roots` (the main scene AND the extra scenes: their draws run shadow passes too). The restore writes the saved
  * values back onto `renderer.shadowMap` AS IT IS THEN (a context loss and restore during compileAsync gives the renderer
- * a NEW shadow map: Sol, #453) and onto the map seen at the start if that is another one. Returns the main scene's
- * lights whose shadow is LIVE as the caller left it (updating every frame, or an update pending: the ones the
- * shadow-variant draws may force), whether the renderer's shadow map was live, and the restore.
+ * a NEW shadow map: Sol, #453) and onto the map seen at the start if that is another one. `hold()` stills every
+ * ON-DEMAND map for the warm-up (the renderer's map and each light whose autoUpdate is off: needsUpdate cleared, so no
+ * draw of the warm-up updates it); call it again after anything that may replace `renderer.shadowMap`. Returns the main
+ * scene's AUTO-UPDATING shadow lights, whether the renderer's map auto-updates, hold and restore.
  */
-function saveShadowFlags(renderer: WarmRenderer, scene: THREE.Object3D, roots: readonly THREE.Object3D[]): { lights: ShadowLight[]; mapLive: boolean; restore: () => void } {
+function saveShadowFlags(renderer: WarmRenderer, scene: THREE.Object3D, roots: readonly THREE.Object3D[]): { lights: ShadowLight[]; mapAuto: boolean; hold: () => void; restore: () => void } {
   const lights: ShadowLight[] = [];
   const all = new Set<ShadowLight>();
   const collect = (root: THREE.Object3D, main: boolean) =>
     root.traverse((o) => {
       const l = o as ShadowLight;
       if (!l.isLight || !l.shadow) return;
-      if (main && (l.shadow.autoUpdate || l.shadow.needsUpdate)) lights.push(l);
+      if (main && l.shadow.autoUpdate) lights.push(l);
       all.add(l);
     });
   collect(scene, true);
@@ -209,9 +213,18 @@ function saveShadowFlags(renderer: WarmRenderer, scene: THREE.Object3D, roots: r
   const smNeeds = sm0?.needsUpdate;
   const smAuto = sm0?.autoUpdate;
   const saved = [...all].map((l) => [l, l.shadow!.needsUpdate, l.shadow!.autoUpdate] as const);
+  const mapAuto = !!sm0 && sm0.autoUpdate !== false;
   return {
     lights,
-    mapLive: !!sm0 && (sm0.autoUpdate !== false || sm0.needsUpdate),
+    mapAuto,
+    hold: () => {
+      const m = renderer.shadowMap;
+      if (m && !mapAuto) {
+        m.autoUpdate = false;
+        m.needsUpdate = false;
+      }
+      for (const [l, , auto] of saved) if (!auto) l.shadow!.needsUpdate = false;
+    },
     restore: () => {
       for (const m of new Set([renderer.shadowMap, sm0])) {
         if (!m || smNeeds === undefined) continue;
@@ -303,12 +316,12 @@ export function withExposure<T>(renderer: WarmRenderer, roots: readonly THREE.Ob
 export let lastWarm: WarmStats | null = null;
 
 export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[] = [], variants: readonly WarmVariant[] = []): Promise<WarmStats> {
-  // the shadow update flags (the renderer's and each light's) as the caller left them: every draw below may clear them
-  // (three resets them after a shadow pass), and the shadow-variant draws force them on; restored whatever happens
-  // (Sol, #453: a finished warm-up cleared a requested update; a failed one left a forced one set)
+  // the shadow update flags (the renderer's and each light's) as the caller left them: every on-demand map is held
+  // still during the warm-up and every flag comes back after, whatever happens (Sol, #453)
   const flags = saveShadowFlags(renderer, scene, [scene, ...extra.map((x) => x.scene)]);
   try {
-    return await warmUpInner(renderer, scene, camera, draw, extra, variants, flags.mapLive ? flags.lights : null);
+    flags.hold();
+    return await warmUpInner(renderer, scene, camera, draw, extra, variants, flags.mapAuto ? flags.lights : null, flags.hold);
   } finally {
     flags.restore();
   }
@@ -323,14 +336,16 @@ function hasShadowLight(scene: THREE.Object3D): boolean {
   return any;
 }
 
-/** `lights`: the main scene's live shadow lights; null = the shadow map is frozen (no shadow-variant step). */
-async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[], variants: readonly WarmVariant[], lights: readonly ShadowLight[] | null): Promise<WarmStats> {
+/** `lights`: the main scene's auto-updating shadow lights; null = the renderer's map is on demand (no shadow-variant
+ *  step). `hold`: re-stills the on-demand maps (after the compile, which a context restore may give a new map). */
+async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[], variants: readonly WarmVariant[], lights: readonly ShadowLight[] | null, hold: () => void): Promise<WarmStats> {
   const t0 = performance.now();
   const p0 = renderer.info.programs?.length ?? 0;
   // 1. compile: the synchronous part of compileAsync creates every program for the CURRENT target; it then waits
   //    (without blocking the main thread where KHR_parallel_shader_compile exists) until they are linked
   const compiled = withExposure(renderer, [scene], () => renderer.compileAsync(scene, camera));
   await compiled;
+  hold();
   const p1 = renderer.info.programs?.length ?? 0;
   // 2. one real draw of everything through the game's own passes and targets (pipeline states, shadow depth,
   //    the post target's colour space)
@@ -357,26 +372,19 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
     }
   }
   // 5. shadow-depth variants (see exposeShadowVariants): one more draw with every caster on its own depth material.
-  //    ONLY into LIVE shadow maps: a forced pass re-renders a light's map with every hidden caster exposed, and a FROZEN
-  //    map (autoUpdate off, no update pending) would keep that until its owner next updates it (Sol, #453: a hidden
-  //    box's shadow stayed on the floor). So a frozen renderer map skips this step, and a frozen light is not forced:
-  //    the depth variants of casters seen only by frozen lights are NOT warmed (their first update may add programs).
-  //    A live map's contents are redrawn by the game's next frame (every frame, or by the pending update restored below).
+  //    ONLY into maps that redraw from scratch every frame (the renderer's map and the light auto-updating: see the
+  //    file header): the hidden casters exposed for these draws are gone from them on the game's next frame. On-demand
+  //    maps are held still (hold), so the step is skipped when the renderer's map is on demand or no auto-updating
+  //    light remains.
   const sm = renderer.shadowMap;
   let casters = 0;
-  const allFrozen = lights !== null && lights.length === 0 && hasShadowLight(scene);
-  if (sm?.enabled && lights !== null && !allFrozen) {
+  const noAutoLight = lights !== null && lights.length === 0 && hasShadowLight(scene);
+  if (sm?.enabled && lights !== null && !noAutoLight) {
     const cs = { casters: 0 };
     const sets = setsFor(renderer);
-    // a shadow pass is drawn for the live lights even where the game updates them on demand (flags come back after)
-    const force = () => {
-      sm.needsUpdate = true;
-      for (const l of lights) l.shadow!.needsUpdate = true;
-    };
     // (a) with the light state of the frames so far
     let undo = exposeShadowVariants([scene], sm.type, cs, sets.lit);
     try {
-      force();
       withExposure(renderer, [scene], draw, stats);
     } finally {
       undo();
@@ -392,7 +400,6 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
     withExposure(renderer, [scene], () => renderer.render(scene, dark), stats);
     undo = exposeShadowVariants([scene], sm.type, { casters: 0 }, sets.dark);
     try {
-      force();
       withExposure(renderer, [scene], draw, stats);
     } finally {
       undo();
