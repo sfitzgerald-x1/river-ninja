@@ -37,7 +37,6 @@ import { ABILITY, AMBUSH, DROP, EMPRESS, FIRE, MOVE, NINJA, REWARD } from '../sh
 export const R = EMPRESS.radius;
 export const H = EMPRESS.height;
 
-/** Empress timings / geometry not in the shared table. */
 // ---------------------------------------------------------------- HER FAIRNESS RULES: STATED LIMITS (#440, after Sol's third read)
 // The rules are R1–R3, E7–E14 and SOL #440 (below and at their code). What they do NOT promise, stated:
 //  (1) `openingActive(t)` gates HER damage only. Her two guards are governed by the squad's slash spacing and R2 (measured:
@@ -50,6 +49,13 @@ export const H = EMPRESS.height;
 //  (4) The shared fire field (shared/fire.ts) is still ticked by whichever owner updates first in a step. Her side gives the
 //      same damage in either order: her burn admission opens an opening due that step, and his respawn quenches her patches
 //      at the respawn itself. Other owners' fire is theirs.
+//  (5) PROJECTILES (her fan's bolts; the stop rule's class 2): a projectile's warning is its WIND-UP before the release
+//      (the cast cue's full duration: phase 1 rise 0.4 + charge 1.2 s, an air recast 1.2 s; phase 2 rise 0.4 + charge 1.6 s,
+//      an air recast 1.6 s, the back-to-back second 0.4 s; each + one step to the staged commit) plus its VISIBLE FLIGHT.
+//      A projectile hit is under-warned only if its wind-up was shortened, the bolt was absent from the projectile views on
+//      any tick of its flight, or it travelled faster than its published speed (EMPRESS.fan.speed, 18 m/s horizontally;
+//      its published gravity adds only its fall). The release cue's
+//      duration is the flight time to a target standing still: a player closing on a bolt meets it sooner (fan.test).
 /** R3: the player's poses that are NOT an attack (moving, traversing, a dodge, hurt, down, Berserk's flourish): every other
  *  pose of his counts as attacking for her window's counter (by family: a new attack pose counts by default). */
 const NOT_ATTACKING: ReadonlySet<string> = new Set(['idle', 'walk', 'run', 'sprint', 'skid', 'jump', 'doubleJump', 'fall', 'land', 'crouch', 'sit', 'standUp', 'sneak', 'slide', 'wallRun', 'wallRunUp', 'wallSlide', 'wallJump', 'wallCling', 'climb', 'ledgeHang', 'mantle', 'shimmy', 'vault', 'waterSkim', 'swim', 'dodge', 'airDash', 'hurt', 'stagger', 'dead', 'knockdown', 'getUp', 'berserk', 'suspicious', 'alerted', 'launched', 'assassinated', 'finished']);
@@ -62,6 +68,7 @@ const RING_HURT = EMPRESS.ring.thickness / 2 + FEET_REACH;
 /** SOL #440 (2): the last tell id issued per owner id, per simulation (keyed by its physics world): a successor with the
  *  same id (a resume's replacement) continues the sequence, so no (ownerId, tellId) is ever settled twice. */
 const TELL_IDS = new WeakMap<object, Map<number, number>>();
+/** Empress timings / geometry not in the shared table. */
 export const EMPRESS_AI = {
   dashSub: 0.2, // m sub-steps of a dash (each checked)
   hopRange: 9, // m: a pillar top within this horizontal distance can be hopped onto
@@ -3126,7 +3133,10 @@ export class EmpressActor implements BossActor {
     P = this.groundAt(ctx, P); // R1b: on the ground under him
     if (pat === 'fan') {
       const contact = this.castFan(ctx, P);
-      // (a) / E7 the danger of a fan is its bolts' arrival: a second tell, at the target, lasting until the SWEPT contact
+      // (a) / E7 the danger of a fan is its bolts' arrival: a second tell, at the target, lasting until the SWEPT contact.
+      // `duration` is the FLIGHT TIME TO A TARGET STANDING STILL where he stood at the release: a target moving toward the
+      // bolts meets them sooner (his own movement — the bolts fly at their published speed, drawn every tick). It is NOT a
+      // safe time (the stop rule's class 2 for projectiles: the warning is the wind-up before the release + the visible flight).
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...P }, kind: 'fire', duration: contact });
     } else if (pat === 'line') {
       const lt = this.lineThrough(P, ctx);
@@ -3181,7 +3191,8 @@ export class EmpressActor implements BossActor {
     if (k >= 0) this.effects.splice(k, 1);
   }
 
-  /** The fan. Returns E7's SWEPT contact time: when the centre bolt first touches a body standing at P. */
+  /** The fan. Returns E7's SWEPT contact time: when the centre bolt first touches a body STANDING STILL at P (a body moving
+   *  toward the bolts is met sooner: the flight time to a still target, not a safe time). */
   private castFan(ctx: SimContext, P: Vec3): number {
     const p = ctx.player;
     const chest = p && p.alive() && this.seen ? chestOf(p) : { x: P.x, y: P.y + 1.0, z: P.z };
