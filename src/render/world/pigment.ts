@@ -414,7 +414,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             // A broad, lighter centre and two broken foot tracks. Perturb
             // pressure, not the lookup coordinates: keep mips stable when
             // the path is viewed almost edge-on through the grove.
-            vec2 track=texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).rg;
+            // RG paths sample a zero blue channel. Only the hunt's own
+            // earth strokes acquire the grey-blue wash of compressed snow.
+            vec4 track=texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw);
+            track.r=max(track.r,track.b);
             float weight=max(track.r,track.g);
             float tooth=.63*grain+.42*(fine.r-.5)+.42*(f.g-.5);
             float verge=(1.-smoothstep(.46,.85,track.r))*smoothstep(.01,.3,track.r);
@@ -429,6 +432,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             vec3 clay=mix(vec3(.48,.289,.147),vec3(.785,.535,.304),wear*(1.-.62*scuff));
             clay*=.91+.17*tread-.33*fine.b+.41*tooth-.33*water-.3*scuff;
             clay=mix(clay,vec3(.118,.166,.053),grass*.84);
+            vec3 packedSnow=vec3(.39,.46,.52)*(.87+.32*tooth-.35*scuff-.19*tread);
+            clay=mix(clay,packedSnow,smoothstep(.015,.41,track.b));
             vec3 flags=flagstones(p.xz,fine.rg,grain);
             float mortar=apron*(1.-smoothstep(.36,.81,track.g));
             flags*=1.-mortar*vec3(.23,.26,.41)*(.69+.72*stain);
@@ -1106,6 +1111,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck+.61*sunlitRim,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
+          #if defined(CANE_FLOOR) && defined(WALKING_PATHS) && defined(TERRAIN)
+            paperInk*=1.-vec3(.53,.43,.31)*track.a*(.94+.35*grain);
+          #endif
           #if defined(DRIFT_LEDGE) && !defined(TERRAIN)
             if (finish < -3.5) {
               // Split the white crest too, or a flat disc reads as masonry
