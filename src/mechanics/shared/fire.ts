@@ -253,7 +253,7 @@ function createFireField(): FireField {
       for (const id of [...burning.keys()]) if (!seen.has(id)) burning.delete(id);
     },
     // `lit` (on every zone with a `dangerStart`): THE SAME predicate that admits its damage, at the field's last step — the
-    // renderer draws it lit exactly when it can hurt (FireZoneView.lit: the contract field is the captain's; mirrored here)
+    // renderer draws it lit exactly when it can hurt (FireZoneView.lit)
     views: () => patches.map((p) => ({ id: p.id, pos: p.pos, radius: p.radius, age: p.age, duration: p.duration, faction: p.faction, ...optional(p), ...(p.grace !== undefined ? { lit: isLit(p, lastTime) } : {}) })),
     burns: (ctx, pos, faction) => !inWater(ctx, pos.x, pos.z) && patches.some((p) => p.faction !== faction && reaches(ctx, p, pos)),
     coverage(rect, faction) {

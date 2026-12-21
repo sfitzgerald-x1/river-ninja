@@ -93,7 +93,7 @@ describe('(2) one lit predicate: the view says lit on exactly the steps a pip is
     for (let i = 0; i < 60; i++) {
       const n0 = hits.length;
       step();
-      const v = f.views().find((z) => (z as { id: number }).id === id) as (FireZoneView & { id: number; lit?: boolean }) | undefined;
+      const v = f.views().find((z) => (z as { id: number }).id === id) as (FireZoneView & { id: number }) | undefined;
       if (!v) break;
       rows.push({ t: w.sim.time, lit: v.lit, age: v.age, dangerStart: v.dangerStart, pip: hits.length > n0 });
     }
