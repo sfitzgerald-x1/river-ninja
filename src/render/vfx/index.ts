@@ -97,6 +97,7 @@ type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' |
  *  loop batches several fixed steps per render frame, so a hit in step 1 and a death, disengage or defeat in step 2 would
  *  otherwise clear the hit's own paint before its frame. Two sets swapped, never allocated per frame. */
 const dropMeteor = (m: MeteorTell) => { m.active = false; };
+const dropTell = (w: FireTell) => { w.remaining = 0; };
 class AfterFrame<T> {
   private queued = new Set<T>(); private due = new Set<T>();
   add(x: T) { this.queued.add(x); }
@@ -233,6 +234,7 @@ export class InkVfx implements VfxSystem {
   private endsAfter = new AfterFrame<number>();
   private warningsAfter = new AfterFrame<number>();
   private meteorsAfter = new AfterFrame<MeteorTell>();
+  private litAfter = new AfterFrame<FireTell>();
   /** Her fan's last volley (the fire bolts she threw on one event tick), and its release cue's target marker. */
   private fanVolley = { at: NaN, owner: -1, ids: [] as number[] };
   /** Its target markers, each bound to its own volley (a later cue never moves or clears one). */
@@ -362,7 +364,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
-    this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear();
+    this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
@@ -2067,7 +2069,7 @@ export class InkVfx implements VfxSystem {
     }
   }
 
-  private framesDrawn() { this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); }
+  private framesDrawn() { this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); this.litAfter.drawn(); }
   private endEncounterFn = (id: number) => this.endEncounter(id);
   private clearWarningsFn = (id: number) => this.clearWarnings(id);
   private clearWarnings(id: number) {
@@ -2260,7 +2262,12 @@ export class InkVfx implements VfxSystem {
     }
     if (!this.cracked) {
       this.cracked = this.roarPending = true;
-      this.clearWarnings(a.id); this.cancel('tell', a.id); // (his own rule: gone before the first cracked frame)
+      // His rule: his warnings are gone before the first cracked frame. A tell of his already LIT (past its published
+      // warning) may have hurt on an earlier step of this frame: it is drawn on this frame and gone from the next (a hit's
+      // own frame is always drawn). Telegraphs, and tells published without a warning phase, go now.
+      for (const w of this.warnings) if (w.remaining && w.owner === a.id) { if (w.litAt(time)) this.litAfter.add(w); else w.remaining = 0; }
+      this.cutMarks.clear(a.id);
+      this.cancel('tell', a.id);
       this.shatterAt = time + SHATTER_DELAY;
     }
     // His first 'alerted' after the break is the roar and push. A paused or extended kneel never cues it early.
@@ -2370,7 +2377,7 @@ export class InkVfx implements VfxSystem {
     this.burstBudget = burstChecksPerFrame;
     // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
     this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
-    this.meteorsAfter.run(dropMeteor);
+    this.meteorsAfter.run(dropMeteor); this.litAfter.run(dropTell);
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;

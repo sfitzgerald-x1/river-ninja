@@ -1129,6 +1129,38 @@ describe('four-boss signals', () => {
       expect(flecks(vfx).some(f => f.gravity < 0)).toBe(true);
     });
   });
+  // His line published the armed way (a warning phase, its light announced): what his break may keep for one frame.
+  const armedLine = (bus: EventBus<GameEvents>, ownerId: number, startTime: number) => bus.emit('groundTell', {
+    ownerId, kind: 'fireLine', a: v3(0, 0, -6), b: v3(8, 0, -6), halfWidth: 1, duration: 1.3, dangerStart: 1.1, startTime, tellId: 21, litEvent: true,
+  });
+  it('two steps in one frame — his lit line hurts the player in step 1, the player cracks him in step 2: the line drawn on that frame, gone from the next', () => {
+    // The same frames with and without his line: the difference is the line (the hit's burst and his break's shards stay).
+    const run = (withLine: boolean) => {
+      const { vfx, stamps, bus } = harness();
+      const master = windup('shogun');
+      bus.emit('bossEngaged', { enemyId: master.id, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+      vfx.update(0, [master], 0); if (withLine) armedLine(bus, master.id, 0);
+      vfx.update(1 / 30, [master], 1.0667);
+      // step 1 (t 1.1): it lights and hurts him; step 2: his armour breaks (the view after both steps)
+      if (withLine) bus.emit('groundTellLit', { ownerId: master.id, tellId: 21 });
+      bus.emit('hit', { attackerId: master.id, targetId: 1, pos: v3(4, 0.5, -6), damage: 1, kind: 'enemyFire', dir: v3(0, 0, 1), killed: false, heavy: false } as never);
+      master.armourCracked = true; master.anim = 'stagger';
+      vfx.update(1 / 30, [master], 1.1); const hitFrame = stamps.count;
+      vfx.update(1 / 30, [master], 1.1333); return { hitFrame, next: stamps.count };
+    };
+    const line = run(true), none = run(false);
+    expect(line.hitFrame - none.hitFrame, 'his line on the hit\'s frame').toBeGreaterThan(20);
+    expect(line.next, 'gone from the next frame').toBe(none.next);
+  });
+  it('his armed line cracked still in its telegraph (it never hurt) is gone before the first cracked frame (his rule)', () => {
+    const { vfx, stamps, bus } = harness();
+    const master = windup('shogun');
+    bus.emit('bossEngaged', { enemyId: master.id, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+    vfx.update(0, [master], 0); armedLine(bus, master.id, 0);
+    vfx.update(0.5, [master], 0.5); expect(stamps.count).toBeGreaterThan(0);
+    master.armourCracked = true; master.anim = 'stagger';
+    vfx.update(1 / 60, [master], 0.5167); expect(stamps.count).toBe(0);
+  });
   it('cancels only the breaking Shogun’s warnings before drawing the first cracked frame', () => {
     const { vfx, stamps, bus } = harness();
     const master = windup('shogun');
