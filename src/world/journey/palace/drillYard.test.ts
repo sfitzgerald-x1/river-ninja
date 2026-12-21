@@ -8,6 +8,7 @@ import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { DRILL_YARD } from './drillYard';
 import { LADDER, PALACE_BY } from './kit';
+import { arrivalList } from './stage.testkit';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
 const T = { timeout: 3_600_000 };
@@ -109,6 +110,9 @@ describe('the drill yard (I-1 (i))', () => {
       const kinds: Record<string, number> = {};
       for (const s of mid) kinds[s.tag ?? '?'] = (kinds[s.tag ?? '?'] ?? 0) + 1;
       console.log(`DRILL YARD seed ${seed}: tops 0.6–2.4 m over the floor ${JSON.stringify(kinds)}`);
+      // THE ASSASSINS' ARRIVAL (the lead's rule (3); listed — the hunt's predicate becomes the test with I-3's leash groups)
+      const arr = arrivalList(L, { x0: F.x0, z0: F.z0, x1: F.x1, z1: F.z1 });
+      console.log(`DRILL YARD seed ${seed} ARRIVAL: tops over 1.0 m ${arr.high.length}: ${arr.high.join(', ')} | floor cells walled on 3+ sides within 2.5 m ${arr.boxed.length}: ${arr.boxed.slice(0, 40).join(' ')}`);
       // (G) ids appended past main's (fresh), nothing renumbered: every palace id is greater than every other solid's
       const others = L.solids.filter((s) => !ours.has(s.id) || !mine.includes(s));
       const addedIds = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.by === PALACE_BY && r.added && r.kind === 'solid').map((r) => r.id as number);

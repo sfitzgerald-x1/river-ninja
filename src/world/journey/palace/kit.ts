@@ -37,9 +37,27 @@ export class PalaceBuilder {
     this.ph = new PhysicsWorld(level);
     this.next = Math.max(0, ...level.solids.map((s) => s.id)) + 1;
   }
-  private record(id: number, added: boolean): void {
+  private record(id: number, added: boolean, kind: 'solid' | 'decor' = 'solid', removed = false): void {
     const s = STRETCH_OF.get(this.level);
-    if (s) (s.replaced ??= []).push({ kind: 'solid', id, by: PALACE_BY, ...(added ? { added: true } : {}) });
+    if (s) (s.replaced ??= []).push({ kind, id, by: PALACE_BY, ...(added ? { added: true } : {}), ...(removed ? { removed: true } : {}) });
+  }
+  /** a barrier's footprint clear (the accepted mechanism, as the shell's walls do): every rock within `rocks` m of it and every
+   *  tree (its trunk and the decor standing on it) within `trees` m go; their ids are left unused */
+  clearAround(x0: number, z0: number, x1: number, z1: number, rocks = 3.5, trees = 1.5): void {
+    const L = this.level;
+    const d = (s: { box: Box3 }) => Math.hypot(Math.max(x0 - s.box.max.x, s.box.min.x - x1, 0), Math.max(z0 - s.box.max.z, s.box.min.z - z1, 0));
+    for (let i = L.solids.length - 1; i >= 0; i--) {
+      const s = L.solids[i];
+      if (this.added.includes(s)) continue;
+      const gone = (s.tag === 'rock' && d(s) < rocks) || (s.tag === 'trunk' && d(s) < trees);
+      if (!gone) continue;
+      L.solids.splice(i, 1);
+      this.record(s.id, false, 'solid', true);
+      if (s.tag === 'trunk') {
+        const cx = (s.box.min.x + s.box.max.x) / 2, cz = (s.box.min.z + s.box.max.z) / 2;
+        for (let j = L.decor.length - 1; j >= 0; j--) if (Math.hypot(L.decor[j].pos.x - cx, L.decor[j].pos.z - cz) < 0.05) { this.record(L.decor[j].id, false, 'decor', true); L.decor.splice(j, 1); }
+      }
+    }
   }
   /** the lowest ground under a footprint (every 0.25 m) */
   low(x0: number, z0: number, x1: number, z1: number): number {
@@ -58,6 +76,7 @@ export class PalaceBuilder {
   }
   /** a block standing from 0.6 m under the lowest ground of its footprint to `top` */
   block(x0: number, z0: number, x1: number, z1: number, top: number, material: Solid['material'], tag: string): Solid {
+    if (tag === 'court-wall' || tag === 'gatehouse') this.clearAround(x0, z0, x1, z1);
     return this.solid(box3(x0, this.low(x0, z0, x1, z1) - 0.6, z0, x1, top, z1), material, tag);
   }
   /** a slab hanging between two heights (a lintel, a roof) */

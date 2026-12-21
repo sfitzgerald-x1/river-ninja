@@ -17,10 +17,10 @@ export const DRILL_YARD = {
   sanmon: { x0: 24.13, x1: 31.88, z0: 787.8, z1: 790.6, lintel: 72.9 },
   w1Door: { x0: 15, x1: 17, head: 73.5, stairFoot: 22 },
   westWall: { x0: -40.5, x1: -39.5 },
-  eastWall: { x0: 61.5, x1: 62.5, z1: 823.5, spineFrom: 812, postern: { z0: 805.5, z1: 808.5, head: 71.5 } },
+  eastWall: { x0: 61.5, x1: 62.5, z1: 833, spineFrom: 812, postern: { z0: 805.5, z1: 808.5, head: 71.5 } },
   lane: { z0: 822, z1: 823.5, x0: -62, spineFrom: 29 },
   /** (its tower reaches the west wall: a 2.5 m slot between them would be a chimney to the barrier's top) */
-  gd: { x0: -39.5, x1: -31, z0: 818.5, z1: 823.5, passage: [-36, -32] as [number, number], head: 72.5 },
+  gd: { x0: -39.5, x1: -31, z0: 818.5, z1: 823.5, passage: [-36, -32] as [number, number], head: 72.5, w2Door: [819, 821] as [number, number], doorHead: 73.5 },
   w1: { z0: 788.6, z1: 792, west: [-37, 24.13] as [number, number], east: [31.88, 61.5] as [number, number], ramp: [-37, -34.5] as [number, number], stairs: [6, 50] },
   w2: { z0: 818.5, z1: 822, x0: -31, x1: 56, ramp: -28, stair: 52 },
   stable: { x0: -39.5, x1: -34, z0: 797, z1: 815, roof: 71.8, posts: [797, 801.4, 805.8, 810.2, 814.6] },
@@ -83,7 +83,12 @@ export function buildDrillYard(level: Level): Solid[] {
   // G-D's GATEHOUSE: a closed tower to 80 over its passage (open; its portcullis is I-2's)
   const G = D.gd;
   b.block(G.x0, G.z0, G.passage[0], G.z1, W, 'stone', 'gatehouse');
-  b.block(G.passage[1], G.z0, G.x1, G.z1, W, 'stone', 'gatehouse');
+  // (its east jamb carries W2's DOOR: a 2 m opening at the deck's height, z 819 … 821, onto the passage — open; barred in I-2)
+  const dz = G.w2Door;
+  b.block(G.passage[1], G.z0, G.x1, dz[0], W, 'stone', 'gatehouse');
+  b.block(G.passage[1], dz[1], G.x1, G.z1, W, 'stone', 'gatehouse');
+  b.block(G.passage[1], dz[0], G.x1, dz[1], deck, 'stone', 'door-sill'); // (the door's sill: W2's deck carried through)
+  b.slab(G.passage[1], G.doorHead, dz[0], G.x1, W, dz[1], 'stone', 'lintel');
   b.slab(G.passage[0], G.head, G.z0, G.passage[1], W, G.z1, 'stone', 'lintel');
 
   // W1, THE GATE GALLERY (70.5): west of the sanmon (its rubble ramp at x −37, its stair at x 6) and east of it (stair x 50)
