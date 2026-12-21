@@ -122,6 +122,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
+    if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
     const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
     if(court) {
       wash.defines.DRAGON_COURT=1;
@@ -402,6 +403,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const installed = readForest(signal,b,!!cherry,grove.fade).then(kit => {
       if (signal.aborted) { kit.dispose(); throw signal.reason; }
       const meshes = grove.install(kit);
+      if (grove.crestMesh) this.root.add(grove.crestMesh);
       this.forest = { meshes, dispose: kit.dispose };
       this.root.add(...meshes);
       for(const pond of this.ponds) pond.forest(grove);
