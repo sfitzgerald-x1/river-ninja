@@ -124,7 +124,13 @@ export function gapEdge(S: { x: number; z: number }, T: { x: number; z: number; 
  */
 /** Model switches. `trunkTopsStandable`: count tree trunk tops (1.8 m stumps) as standing places — the worst case,
  *  kept as a regression until the motor's no-stand 'trunk' pick is on main. */
-export const CLOSURE_OPTS: { trunkTopsStandable: boolean; phase: 'auto' | 'never' | 'always' } = { trunkTopsStandable: false, phase: 'auto' };
+/** `crouch` (Sol's #451 re-reads): THE BODY'S HEIGHTS, one rule for the whole closure — wherever the body is ON THE GROUND
+ *  (a ground or top node, a walk, a hazard test) it may be CROUCHED, CROUCH_HEIGHT (1.05 m) tall; wherever it is in the AIR (a
+ *  flight's ceilings and its free band) it stands, 1.7 m; a run-up or a wall run is a standing action (1.6 m, the parent's,
+ *  0.1 m generous: it never under-reaches). Off: the parent's heights everywhere (the first three stretches' pin). */
+export const CLOSURE_OPTS: { trunkTopsStandable: boolean; phase: 'auto' | 'never' | 'always'; crouch: boolean } = { trunkTopsStandable: false, phase: 'auto', crouch: true };
+/** the body's height ON THE GROUND (m over the feet): crouched, or the parent's standing allowance with `crouch` off */
+const groundBody = (standing: number) => (CLOSURE_OPTS.crouch ? CROUCH_HEIGHT : standing);
 export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: number; y: number }[], extra: Box3[] = []): Closure {
   const solids: Solid[] = [...level.solids, ...extra.map((b, i) => ({ id: 96000 + i, box: b, material: 'wood' as const, tag: 'door' }))];
   const phys = new PhysicsWorld({ ...level, solids });
@@ -147,7 +153,8 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     cell[k].push(nodes.length);
     nodes.push(n);
   };
-  const inHazard = (x: number, z: number, y: number) => hazards.some((h) => boxesOverlap(h.box, box3(x - 0.3, y - 0.05, z - 0.3, x + 0.3, y + 1.6, z + 0.3)));
+  const hb = groundBody(1.6); // (a hazard touches the body where it stands: crouched it is 1.05 m tall)
+  const inHazard = (x: number, z: number, y: number) => hazards.some((h) => boxesOverlap(h.box, box3(x - 0.3, y - 0.05, z - 0.3, x + 0.3, y + hb, z + 0.3)));
   for (let r = 0; r < nz; r++)
     for (let c = 0; c < nx; c++) {
       const x = dom.x0 + (c + 0.5) * C;
@@ -171,7 +178,9 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       // (the body's box clears the slope by the step height: on a 49° face its uphill corner is ~0.3 m into the ground)
       // (the node stands where the body was found to fit: the cell's centre if it fits there too, else the sample — a cell
       // half under a ward strip had its node at the centre, inside the strip)
-      const fits = (px: number, pz: number, py: number) => phys.isFree(box3(px - 0.25, py + 0.4, pz - 0.25, px + 0.25, py + 1.95, pz + 0.25));
+      // (Sol: a ground node exists wherever the CROUCHED body fits — 1.05 m; the parent asked 1.95 m, and threw away a reachable
+      // floor under a 1.65 m roof before any crossing was tested)
+      const fits = (px: number, pz: number, py: number) => phys.isFree(box3(px - 0.25, py + 0.4, pz - 0.25, px + 0.25, py + groundBody(1.95), pz + 0.25));
       if (best && !inHazard(best.x, best.z, best.y) && fits(best.x, best.z, best.y)) add(fits(x, z, best.y) ? { x, z, y: best.y, solid: null } : { x: best.x, z: best.z, y: best.y, solid: null });;
     }
   // every standable solid top: nodes over the cells it covers and at its centre
@@ -184,7 +193,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     for (let x = Math.ceil(s.box.min.x - 0.5) + 0.5; x < s.box.max.x; x += C) for (let z = Math.ceil(s.box.min.z - 0.5) + 0.5; z < s.box.max.z; z += C) pts.push([x, z]);
     for (const [x, z] of pts) {
       const hw = Math.min(0.2, w / 2 - 1e-3);
-      if (!phys.isFree(box3(x - hw, y + 0.02, z - hw, x + hw, y + 1.6, z + hw))) continue;
+      if (!phys.isFree(box3(x - hw, y + 0.02, z - hw, x + hw, y + groundBody(1.6), z + hw))) continue; // (a top a crouched body fits on)
       if (inHazard(x, z, y)) continue;
       add({ x, z, y, solid: s });
     }
@@ -223,6 +232,19 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     // body cannot rise past that underside − 1.7 m — a hall's ceiling slab caps a jump from its beams (the ARENA-LOCK
     // survey's false way out of the Shogun's hall)
     const lo = Math.max(u.y, v.y) + 0.3;
+    // CROUCHED AT THE GROUND at (x, z): the ground is the edge's own level (≥ its lower end − 0.5: a walk or a step, not a pit's
+    // floor under a flight) and no solid in the cell occupies the crouched body (ground … + CROUCH_HEIGHT); `cap`: a roof's
+    // underside over it
+    const groundLo = Math.min(u.y, v.y) - 0.5;
+    const crouchAt = (x: number, z: number, tH: number, k: number, cap: number) => {
+      if (tH < groundLo || tH + CROUCH_HEIGHT > cap + 1e-9) return false;
+      for (const s of cellSolids[k]) {
+        if (s === u.solid || s === v.solid) continue;
+        if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
+        if (s.box.max.y > tH + 1e-3 && s.box.min.y < tH + CROUCH_HEIGHT - 1e-3) return false;
+      }
+      return true;
+    };
     for (let i = 0; i <= n; i++) {
       const x = u.x + ((v.x - u.x) * i) / n;
       const z = u.z + ((v.z - u.z) * i) / n;
@@ -234,12 +256,12 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         if (s.box.min.y > lo + 1.7 && s.box.min.y < ceil + 1.7) ceil = Math.min(ceil, s.box.min.y - 1.7);
       }
     }
-    // A ROOF OVER THE LANDING (its underside 1.5 … 15 m over v): the arc comes down UNDER it, so wherever the line is
+    // A ROOF OVER THE LANDING (its underside from the crouched body's height — 1.05 m; the parent's 1.5 with `crouch` off — to 15 m over v): the arc comes down UNDER it, so wherever the line is
     // inside that roof's footprint the body stays below its underside − 1.7 m — a hall walled to its roof is not entered
     // by a flight over its wall (the reach table's Phase rows, ruling (a), found the gap: a 41.9 m drop from the upper
     // gorge's run-rock (86.5) "into" the Shogun's hall under its roof, over its 86.6 east wall)
     const kv = idx(v.x, v.z);
-    const roofsV = kv < 0 ? [] : cellSolids[kv].filter((s) => s !== u.solid && s !== v.solid && v.x >= s.box.min.x && v.x <= s.box.max.x && v.z >= s.box.min.z && v.z <= s.box.max.z && s.box.min.y > v.y + 1.5 && s.box.min.y < v.y + 15);
+    const roofsV = kv < 0 ? [] : cellSolids[kv].filter((s) => s !== u.solid && s !== v.solid && v.x >= s.box.min.x && v.x <= s.box.max.x && v.z >= s.box.min.z && v.z <= s.box.max.z && s.box.min.y > v.y + groundBody(1.5) - 1e-6 && s.box.min.y < v.y + 15);
     for (let i = 1; i < n; i++) {
       const x = u.x + ((v.x - u.x) * i) / n;
       const z = u.z + ((v.z - u.z) * i) / n;
@@ -251,19 +273,23 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       if (!roofed && tH > cl) return false;
       const k = idx(x, z);
       if (k < 0) {
-        if (roofed && tH > Math.min(ceil, roofUnder - CROUCH_HEIGHT)) return false;
+        if (roofed && tH > Math.min(ceil, roofUnder - (CLOSURE_OPTS.crouch ? CROUCH_HEIGHT : 1.7))) return false;
         continue;
       }
       if (!roofed) {
         // (the parent's rule, unchanged: the body at the highest feet height the ceilings allow)
+        let standingOk = true;
         for (const s of cellSolids[k]) {
           if (s === u.solid || s === v.solid) continue;
           if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
           // (a solid whose underside clears the body capped at `ceil` — the same 1.7 m as the ceiling rule above — is passed
           // UNDER, not over: a doorway's lintel; it was 2 m here, so a body that fit under a lintel by the ceiling rule was
           // still stopped by it — the Shogun's open doors were never walked through, only climbed over the roof)
-          if (s.box.max.y > cl && s.box.min.y < cl + 1.7 - 1e-3) return false;
+          if (s.box.max.y > cl && s.box.min.y < cl + 1.7 - 1e-3) { standingOk = false; break; }
         }
+        // (or CROUCHED AT THE GROUND, as under a roof: a doorway 1.05 … 1.7 m high is passed crouched — at the ground's own height,
+        // and only where that ground is the edge's own level (within a step down of its lower end), not a pit's floor under a flight)
+        if (!standingOk && !(CLOSURE_OPTS.crouch && crouchAt(x, z, tH, k, Infinity))) return false;
         continue;
       }
       // UNDER A ROOF OVER THE LANDING the roof caps the feet at its underside − 1.7, but that cap is a CEILING, not a height
@@ -282,7 +308,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       }
       const free = (f: number) => bans.every(([a, b]) => !(f > a + 1e-3 && f < b - 1e-3));
       const fits = (f: number) => f >= tH - 1e-9 && f <= cl + 1e-9 && free(f);
-      const crouched = tH <= Math.min(ceil, roofUnder - CROUCH_HEIGHT) + 1e-9 && bans.every(([, b, c]) => !(tH > c + 1e-3 && tH < b - 1e-3));
+      const crouched = CLOSURE_OPTS.crouch && tH <= Math.min(ceil, roofUnder - CROUCH_HEIGHT) + 1e-9 && bans.every(([, b, c]) => !(tH > c + 1e-3 && tH < b - 1e-3));
       if (!crouched && !fits(tH) && !fits(cl) && !bans.some(([a, b]) => fits(b) || fits(a))) return false;
     }
     return true;
