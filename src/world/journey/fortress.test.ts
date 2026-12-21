@@ -19,6 +19,7 @@ import { lateBlockProblems } from './lateOrder';
 import { LEG4 } from './leg4';
 import { longForm } from './mode';
 import { oz, ozDeep } from './stretch.testkit';
+import { STRETCH_OF } from '../stretch';
 
 // (JOURNEY_SEEDS=… runs those seeds — the lead's rule: the shell is proven on the 12-seed build subset before each of its SHAs)
 const PICK = ((globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}).JOURNEY_SEEDS;
@@ -35,10 +36,22 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
     const shell = L.solids.filter((s) => TAGS.test(s.tag ?? ''));
     const tag = (t: string) => shell.filter((s) => s.tag === t);
     const above = (s: Solid) => s.box.max.y - hf.height((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2);
+    // THE PALACE's records (the world coder's post-stretch job, `palace/`): its additions come after every late block, and its
+    // pieces — the reshaped north line and sanmon among them — are judged by the palace's own validator (its slots and chimneys
+    // measured from what each piece stands on): skipped here, as agreed with the world coder
+    const palaceRecs = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.by === 'the palace' && r.kind === 'solid' && !r.removed);
+    const palace = new Set(palaceRecs.map((r) => r.id as number));
+    const palaceAdded = new Set(palaceRecs.filter((r) => r.added).map((r) => r.id as number));
 
     it(`seed ${seed}: its 21 pieces, one contiguous block of late ids (nothing on main renumbers)`, () => {
       expect([tag('curtain').length, tag('curtain-tower').length, tag('g0-gatehouse').length, tag('g0-gatehouse-lintel').length, tag('water-gate').length, tag('barbican-wall').length, tag('yard-wall').length]).toEqual([3, 5, 2, 1, 1, 4, 5]);
-      expect(lateBlockProblems(L, shell)).toEqual([]);
+      const all = L.solids;
+      L.solids = all.filter((q) => !palaceAdded.has(q.id)); // (the palace's post-stretch additions follow every late block)
+      try {
+        expect(lateBlockProblems(L, shell)).toEqual([]);
+      } finally {
+        L.solids = all;
+      }
       console.log(`FORTRESS 2a seed ${seed}: ${shell.length} pieces, ids ${Math.min(...shell.map((s) => s.id))} … ${Math.max(...shell.map((s) => s.id))}`);
     });
 
@@ -124,6 +137,7 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
         return false;
       };
       for (const a of shell) for (const b of L.solids) {
+        if (palace.has(a.id) || palace.has(b.id)) continue; // (the palace's validator judges these)
         if (a === b || above(b) <= 1.2 || b.box.max.y < a.box.min.y || b.box.min.y > a.box.max.y) continue;
         const ox = Math.min(a.box.max.x, b.box.max.x) - Math.max(a.box.min.x, b.box.min.x);
         const oz = Math.min(a.box.max.z, b.box.max.z) - Math.max(a.box.min.z, b.box.min.z);

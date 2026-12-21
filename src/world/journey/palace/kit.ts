@@ -1,0 +1,106 @@
+// THE PALACE's KIT (fortress v2): pieces built straight into the stretched level by the palace's post-stretch job. New solids take
+// fresh ids past the last one; a built piece is changed IN PLACE (its id kept). Every record added or changed is listed in the
+// stretch's `replaced` by "the palace".
+import type { Level, Solid } from '../../../core/contract';
+import type { Box3 } from '../../../core/math';
+import { box3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import { STRETCH_OF } from '../../stretch';
+
+/** The palace job's name in the stretch's `replaced` record. */
+export const PALACE_BY = 'the palace';
+
+/** The ladder (fortress v2 (1)): every class the palace builds to. */
+export const LADDER = {
+  floor: 68,
+  /** wall-walk decks, and the highest any top a court's walk carries may stand (parapet) */
+  deck: 70.5,
+  parapet: 1.2,
+  /** the court-to-court barriers: 80 / 81 near the pagoda, 86.2 within reach of the gorge's spine, 89.2 by his court */
+  barrier: 80,
+  barrierPagoda: 81,
+  barrierSpine: 86.2,
+  barrierCourt: 89.2,
+  /** a barrier stands at least this far over the highest standable top of the court before it */
+  margin: 8.2,
+  /** a stair's or ramp's risers (the motor's step) and its least width */
+  riser: 0.3,
+  tread: 0.36,
+  stairWidth: 2.5,
+} as const;
+
+export class PalaceBuilder {
+  readonly ph: PhysicsWorld;
+  private next: number;
+  readonly added: Solid[] = [];
+  constructor(readonly level: Level) {
+    this.ph = new PhysicsWorld(level);
+    this.next = Math.max(0, ...level.solids.map((s) => s.id)) + 1;
+  }
+  private record(id: number, added: boolean): void {
+    const s = STRETCH_OF.get(this.level);
+    if (s) (s.replaced ??= []).push({ kind: 'solid', id, by: PALACE_BY, ...(added ? { added: true } : {}) });
+  }
+  /** the lowest ground under a footprint (every 0.25 m) */
+  low(x0: number, z0: number, x1: number, z1: number): number {
+    let m = Infinity;
+    const nx = Math.max(1, Math.ceil((x1 - x0) / 0.25)), nz = Math.max(1, Math.ceil((z1 - z0) / 0.25));
+    for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) m = Math.min(m, this.ph.terrainHeight(x0 + ((x1 - x0) * i) / nx, z0 + ((z1 - z0) * j) / nz));
+    return m;
+  }
+  /** a new solid (fresh id) */
+  solid(box: Box3, material: Solid['material'], tag: string, extra: Partial<Solid> = {}): Solid {
+    const s: Solid = { id: this.next++, box, material, tag, ...extra };
+    this.level.solids.push(s);
+    this.added.push(s);
+    this.record(s.id, true);
+    return s;
+  }
+  /** a block standing from 0.6 m under the lowest ground of its footprint to `top` */
+  block(x0: number, z0: number, x1: number, z1: number, top: number, material: Solid['material'], tag: string): Solid {
+    return this.solid(box3(x0, this.low(x0, z0, x1, z1) - 0.6, z0, x1, top, z1), material, tag);
+  }
+  /** a slab hanging between two heights (a lintel, a roof) */
+  slab(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, material: Solid['material'], tag: string): Solid {
+    return this.solid(box3(x0, y0, z0, x1, y1, z1), material, tag);
+  }
+  /** change a built piece IN PLACE (its id, tag and material kept) */
+  reshape(s: Solid, box: Box3): void {
+    s.box = box;
+    this.record(s.id, false);
+  }
+  /** a straight flight of steps from the ground at its foot up to `top`, rising toward `dir` across [a0, a1] (along) and
+   *  [w0, w1] (across): one box per step, each from 0.6 m under the ground to its tread; risers ≤ LADDER.riser */
+  stair(dir: '+x' | '-x' | '+z' | '-z', a0: number, a1: number, w0: number, w1: number, top: number, tag: string): Solid[] {
+    const alongX = dir === '+x' || dir === '-x';
+    const up = dir === '+x' || dir === '+z';
+    const foot = alongX ? this.low(up ? a0 : a1 - 0.4, w0, up ? a0 + 0.4 : a1, w1) : this.low(w0, up ? a0 : a1 - 0.4, w1, up ? a0 + 0.4 : a1);
+    const n = Math.max(1, Math.ceil((top - foot) / LADDER.riser));
+    const run = (a1 - a0) / n;
+    const out: Solid[] = [];
+    for (let k = 0; k < n; k++) {
+      const y = foot + ((top - foot) * (k + 1)) / n;
+      const s0 = up ? a0 + run * k : a1 - run * (k + 1), s1 = up ? a0 + run * (k + 1) : a1 - run * k;
+      // each step runs to the flight's high end (no undercut: one solid mass under the treads)
+      const [b0, b1] = up ? [s0, a1] : [a0, s1];
+      // (a step whose tread would stand under the ground at its own run is left out: the ground is that step)
+      const [t0, t1] = up ? [s0, s1] : [s0, s1];
+      const gHere = alongX ? this.ph.terrainHeight((t0 + t1) / 2, (w0 + w1) / 2) : this.ph.terrainHeight((w0 + w1) / 2, (t0 + t1) / 2);
+      if (y < gHere + 0.05) continue;
+      const box = alongX ? box3(b0, this.low(b0, w0, b1, w1) - 0.6, w0, b1, y, w1) : box3(w0, this.low(w0, b0, w1, b1) - 0.6, b0, w1, y, b1);
+      out.push(this.solid(box, 'stone', tag));
+    }
+    return out;
+  }
+  /** a broken parapet along one edge of a deck: merlons `len` long with `gap` between, `thick` deep, 1.2 m over the deck,
+   *  skipping any span listed in `skip` (stair heads, doors) */
+  merlons(alongX: boolean, a0: number, a1: number, w0: number, w1: number, deck: number, skip: [number, number][] = [], len = 2.5, gap = 1.5): Solid[] {
+    const out: Solid[] = [];
+    for (let a = a0; a + 0.5 <= a1; a += len + gap) {
+      const e = Math.min(a + len, a1);
+      if (skip.some(([s0, s1]) => e > s0 - 1e-6 && a < s1 + 1e-6)) continue;
+      out.push(this.slab(alongX ? a : w0, deck, alongX ? w0 : a, alongX ? e : w1, deck + LADDER.parapet, alongX ? w1 : e, 'stone', 'merlon'));
+    }
+    return out;
+  }
+}
