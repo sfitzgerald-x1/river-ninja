@@ -86,6 +86,14 @@ void main(){
     #ifdef LEAF
       sight=smoothstep(.85,2.12,gap);
     #endif
+    // A subpixel ribbon still writes isolated depth samples. The ink pass
+    // outlines each of those as a black thread. Cull the entire instance
+    // (all rings share the same sight value), including its attached sprays,
+    // before the remaining width falls below a brush stroke at 1080p.
+    float radius=mix(.054,.115,r)*sight;
+    if(sight<1. && radius*projectionMatrix[1][1]<.009*max(.1,d)) {
+      gl_Position=vec4(2.,2.,2.,1.);return;
+    }
     spread*=sight;
   }
   vec2 right=d>.001?vec2(-rel.y,rel.x)/d:vec2(1.,0.);
