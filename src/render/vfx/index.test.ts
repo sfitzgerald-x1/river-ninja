@@ -3466,6 +3466,43 @@ describe('the Empress\'s meteor', () => {
     vfx.update(1 / 60, [], 3.535); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10); expect(maxWash()).toBeGreaterThan(0.4);
     vfx.update(1 / 60, [], 3.5517); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
   });
+  // THE REAL EVENT ORDER of a lethal step (the reviewer's repro): playerDied → hit → groundTellEnd / groundTellLit, one step.
+  const lethal = (bus: EventBus<GameEvents>, then: () => void) => {
+    bus.emit('playerDied', {} as GameEvents['playerDied']);
+    bus.emit('hit', { attackerId: 7, targetId: 1, pos: v3(1, 0.5, -10), damage: 1, kind: 'enemyFire', dir: v3(0, 0, 1), killed: true, heavy: false } as never);
+    then();
+  };
+  it('a LETHAL last burn tick is still drawn on its own frame (death cleanup waits for it), then nothing', () => {
+    const { bus, vfx, stamps } = harness();
+    bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress' });
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', { ...meteor, burnFor: 2.5, tellId: 5, litEvent: true, dangerStart: 1 });
+    vfx.update(0.5, [], 0.5); vfx.update(0.5, [], 1.0); bus.emit('groundTellLit', { ownerId: 7, tellId: 5 });
+    vfx.update(0.1, [], 3.3); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10);
+    lethal(bus, () => bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 5 } as never));
+    vfx.update(1 / 60, [], 3.3183); expect(count(stamps, Stamp.Rise), 'the damage frame').toBeGreaterThan(10);
+    vfx.update(1 / 60, [], 3.335); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
+  });
+  it('a LETHAL first impact is still drawn on its own frame: its flash and embers', () => {
+    const { bus, vfx, stamps } = harness();
+    bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress' });
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', { ...meteor, burnFor: 2.5, tellId: 6, litEvent: true, dangerStart: 1 });
+    vfx.update(0.5, [], 0.5);
+    lethal(bus, () => bus.emit('groundTellLit', { ownerId: 7, tellId: 6 }));
+    vfx.update(0.02, [], 0.52); expect(count(stamps, Stamp.Star), 'the blast\'s flash on the damage frame').toBeGreaterThanOrEqual(1);
+  });
+  it('a LETHAL ring close is still drawn on its own frame (death cleanup waits for it), then nothing', () => {
+    const { bus, vfx, stamps } = harness();
+    bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress' });
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', { ownerId: 7, kind: 'fireRing', a: v3(0, 0, -10), radius: 8, halfWidth: 1.1, duration: 2.3, startTime: 0, dangerStart: 0.7, tellId: 8, litEvent: true });
+    vfx.update(0.5, [], 0.5); bus.emit('groundTellLit', { ownerId: 7, tellId: 8 });
+    vfx.update(0.2, [], 0.7); vfx.update(1.5, [], 2.2); expect(stamps.count).toBeGreaterThan(0);
+    lethal(bus, () => bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 8 } as never)); // its closing step
+    vfx.update(0.1, [], 2.3); expect(count(stamps, Stamp.Stroke), 'the closing ring on the damage frame').toBeGreaterThan(0);
+    vfx.update(1 / 60, [], 2.3167); expect(count(stamps, Stamp.Stroke)).toBe(0); // (the hit's own ink burst may linger: not the ring)
+  });
   it('is cancelled at once by her disengage (no flash or burn at the old impact time, despite the fight\'s hold)', () => {
     const { bus, vfx, stamps } = harness();
     const her = windup('shogun'); her.id = 7; her.boss = 'dragonEmpress';
@@ -3697,9 +3734,11 @@ describe('a boss flapping at a doorway', () => {
       vfx.update(0.1, [], 0.2); expect(stamps.count).toBeGreaterThan(0);
       if (held) bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
       bus.emit(event, payload as never);
-      vfx.update(0.02, [], 0.22); expect(stamps.count).toBe(0);
+      // A death's own frame is still drawn (the step that killed him: its hit, its fire), then nothing; the rest at once.
+      if (event === 'playerDied') { vfx.update(0.02, [], 0.22); expect(stamps.count).toBeGreaterThan(0); }
+      vfx.update(0.02, [], 0.24); expect(stamps.count).toBe(0);
       // Engaging again is a fresh fight; her old ring does not come back.
-      bus.emit('bossEngaged', engage); vfx.update(0.02, [], 0.24); expect(stamps.count).toBe(0);
+      bus.emit('bossEngaged', engage); vfx.update(0.02, [], 0.26); expect(stamps.count).toBe(0);
     }
   });
   it('a 1 s hold holds through 60 ticks and ends on the 61st (stamped at its step\'s end, measured on committed sim time)', () => {

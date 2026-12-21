@@ -215,6 +215,9 @@ export class InkVfx implements VfxSystem {
   private pairCount = 0;
   private player?: CharacterView;
   private dropped = new Stroke();
+  /** A death's encounter cleanup, deferred past the frame carrying it (1: that frame not yet drawn; 2: drawn — end them). */
+  private deathEnds = new Set<number>();
+  private deathStage = 0;
   /** Her fan's last volley (the fire bolts she threw on one event tick), and its release cue's target marker. */
   private fanVolley = { at: NaN, owner: -1, ids: [] as number[] };
   /** Its target markers, each bound to its own volley (a later cue never moves or clears one). */
@@ -344,6 +347,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.deathEnds.clear(); this.deathStage = 0;
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
@@ -1050,9 +1054,13 @@ export class InkVfx implements VfxSystem {
         this.cancel('spawn', RETURN_OWNER);
         for (const f of this.flecks) if (f.owner === RETURN_OWNER) f.life = 0;
         this.gateNudge.clear(); // the door line's push ends with him: nothing waits under the death beat
+        // Her encounter ends with him — but AFTER the frame carrying his death is drawn: the step that killed him (its
+        // hit, a meteor's last burn, a ring's close, their groundTellEnd — all on that one step, after this event) is
+        // drawn on that frame, death or not; nothing of it is dropped before. Gone from the next frame.
         const pending = this.pendingEnd; this.pendingEnd = -1;
-        if (pending >= 0) this.endEncounter(pending);
-        if (this.bossActor >= 0) this.endEncounter(this.bossActor);
+        if (pending >= 0) this.deathEnds.add(pending);
+        if (this.bossActor >= 0) this.deathEnds.add(this.bossActor);
+        if (this.deathEnds.size) this.deathStage = 1;
       }),
       bus.on('groundTell', e => {
         if (e.kind === 'meteor') {
@@ -2365,6 +2373,7 @@ export class InkVfx implements VfxSystem {
   }
   update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[], fireZones?: readonly FireZoneView[]) {
     this.burstBudget = burstChecksPerFrame;
+    if (this.deathStage === 2) { for (const id of this.deathEnds) this.endEncounter(id); this.deathEnds.clear(); this.deathStage = 0; }
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;
@@ -2596,6 +2605,7 @@ export class InkVfx implements VfxSystem {
       }
     }
     this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
+    if (this.deathStage === 1) this.deathStage = 2; // (the frame carrying the death is drawn: end them before the next)
   }
 
   drawScreen(c: CanvasRenderingContext2D, w: number, h: number, _time: number, project: ScreenProjector) {
