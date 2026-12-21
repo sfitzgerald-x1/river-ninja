@@ -93,8 +93,8 @@ describe("(3) a lookout's watch dwell is for a target it has LOST: one it sees a
   });
 });
 
-describe("(3) on the road: the village watchtower's lookout #2209 (journey g263) — the archer reviewer's paired replay", () => {
-  it('the replay (17 m from it toward the nearest checkpoint, aiming at it, a shuriken every 3 s, strafing, dodging; seed 1): in its watch dwell it sees him again and draws — a full tell — where main idles out the dwell', { timeout: 300_000 }, () => {
+describe("(3) on the road: the village watchtower's lookout #2209 (journey g263) — a policy regression pin (the archer reviewer's approach policy, run closed-loop: its inputs are regenerated from the live player each step, so this is NOT its retained-input paired replay)", () => {
+  it('the policy (17 m from it toward the nearest checkpoint, aiming at it, a shuriken every 3 s, strafing, dodging; seed 1): in its watch dwell it sees him again and draws — a full tell — where main idles out the dwell', { timeout: 300_000 }, () => {
     const original = buildJourney(1);
     const mines = original.spawns.enemies.filter((s) => s.groupId === 263 && s.class === 'archer');
     const c = { x: mines[0].pos.x, y: mines[0].pos.y, z: mines[0].pos.z };
@@ -140,9 +140,13 @@ describe("(3) on the road: the village watchtower's lookout #2209 (journey g263)
       player.health.heal(100);
     }
     const inDwell = draws.filter((x) => x.dwell);
-    const tells = draws.map((x) => rel.find((r) => r > x.t)).map((r, i) => (r === undefined ? Infinity : r - draws[i].t));
-    console.log(`[legalshot] (3) the watchtower replay: ${draws.length} draws (${inDwell.length} in its watch dwell, first at ${inDwell[0]?.t.toFixed(2)} s), shortest tell ${Math.min(...tells.filter(Number.isFinite)).toFixed(3)} s`);
+    // each release paired with the LATEST draw at or before it (a same-tick release is never skipped)
+    const tells = rel.map((r) => {
+      const d = draws.filter((x) => x.t <= r + 1e-9).at(-1);
+      return d ? r - d.t : -Infinity;
+    });
+    console.log(`[legalshot] (3) the watchtower policy pin: ${draws.length} draws (${inDwell.length} in its watch dwell, first at ${inDwell[0]?.t.toFixed(2)} s), shortest tell ${Math.min(...tells.filter(Number.isFinite)).toFixed(3)} s`);
     expect(inDwell.length, 'a draw in its watch dwell (main: none — it idles out the dwell)').toBeGreaterThan(0);
-    for (const t of tells.filter(Number.isFinite)) expect(t, 'every draw a full tell').toBeGreaterThanOrEqual(ARCHER.drawTelegraph - 1e-6);
+    for (const t of tells) expect(t, 'every release after its draw\'s full tell').toBeGreaterThanOrEqual(ARCHER.drawTelegraph - 1e-6);
   });
 });
