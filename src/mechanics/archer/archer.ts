@@ -1958,18 +1958,61 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  this step is decided, and a standing bid is live queue state (Sol, #467): it keeps the fort's own order, as on main. */
   private clauseShoot(ctx: SimContext, P: Vec3, legal: boolean, kind: 'beforeRetreat' | 'cornered' | 'dwell'): boolean {
     if (this.fortVolleyLive(ctx)) return false;
-    const keep = { role: this.role, wantYaw: this.wantYaw, elig: { ...this.elig }, waited: this.pressureStats.waited, refused: this.zoneStats.refused };
+    const keep = this.snapshotSelf();
     if (this.tryShoot(ctx, P, legal) && this.shot === 'draw') {
       this.legalDraws[kind]++;
       if (kind === 'beforeRetreat') this.fleeDrew = true;
       return true;
     }
-    this.role = keep.role;
-    this.wantYaw = keep.wantYaw;
-    Object.assign(this.elig, keep.elig);
-    this.pressureStats.waited = keep.waited;
-    this.zoneStats.refused = keep.refused;
+    this.restoreSelf(keep);
     return false;
+  }
+
+  /** LEGAL SHOT — THE WHOLE AI STATE of this archer, for a refused attempt to leave no trace: every own field, by value
+   *  (primitives, and references re-pointed), and the CONTENTS of every plain object / array / Map / Set it owns (copied
+   *  one level, restored IN PLACE so every holder of the object sees it back as it was): answerHits, zones, slotTurn, the
+   *  eligibility stamps, the counters, role, facing — whatever an eligibility helper writes. Not copied: the step's shared
+   *  context (lastCtx) and the shared dependencies (deps); class instances are kept by reference (no eligibility check
+   *  writes into one — legalshot's full-state test against main proves it step by step). */
+  private snapshotSelf(): [string, unknown, unknown][] {
+    const out: [string, unknown, unknown][] = [];
+    const self = this as unknown as Record<string, unknown>;
+    for (const k of Object.keys(self)) {
+      const v = self[k];
+      if (k === 'lastCtx' || k === 'deps' || v === null || typeof v !== 'object') out.push([k, v, undefined]);
+      else if (Array.isArray(v)) out.push([k, v, v.slice()]);
+      else if (v instanceof Map) out.push([k, v, new Map(v)]);
+      else if (v instanceof Set) out.push([k, v, new Set(v)]);
+      else if (Object.getPrototypeOf(v) === Object.prototype) out.push([k, v, { ...(v as object) }]);
+      else out.push([k, v, undefined]);
+    }
+    return out;
+  }
+  private restoreSelf(snap: [string, unknown, unknown][]): void {
+    const self = this as unknown as Record<string, unknown>;
+    const had = new Set<string>();
+    for (const [k, v, copy] of snap) {
+      had.add(k);
+      if (self[k] !== v) self[k] = v;
+      if (copy === undefined || Object.isFrozen(v)) continue;
+      if (Array.isArray(v)) {
+        const c = copy as unknown[];
+        if (v.length !== c.length || v.some((x, i) => x !== c[i])) v.splice(0, v.length, ...c);
+      }
+      else if (v instanceof Map) {
+        v.clear();
+        for (const [mk, mv] of copy as Map<unknown, unknown>) v.set(mk, mv);
+      } else if (v instanceof Set) {
+        v.clear();
+        for (const sv of copy as Set<unknown>) v.add(sv);
+      } else {
+        // (only what changed is written back: an object may carry getters or read-only fields it never changes)
+        const o = v as Record<string, unknown>, c = copy as Record<string, unknown>;
+        for (const ok of Object.keys(o)) if (!(ok in c)) delete o[ok];
+        for (const ok of Object.keys(c)) if (o[ok] !== c[ok]) o[ok] = c[ok];
+      }
+    }
+    for (const k of Object.keys(self)) if (!had.has(k)) delete self[k];
   }
 
   /** LEGAL SHOT — the one relaxed precondition, for decision point (i) ONLY (a retreat to a point with no line of fire):

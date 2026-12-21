@@ -21,7 +21,7 @@ import { ARCHER } from '../shared/tuning';
 import { ARCHER_AI, LEGAL_SHOT } from './archer';
 import { PRESSURE, slotHolders, turnsInUse } from './pressure';
 import { box3 } from '../../core/math';
-import { NO_HIT } from '../shared/damage';
+import { deliverHit, makeHit, NO_HIT } from '../shared/damage';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, solid } from './testkit';
 
 type A = { id: number; role: string; shot: string; pos: Vec3 };
@@ -34,7 +34,32 @@ const holdAt = (w: ReturnType<typeof arena>, p: Vec3) => {
 };
 afterEach(() => {
   LEGAL_SHOT.on = true;
+  PRESSURE.k = K0;
 });
+const K0 = PRESSURE.k;
+/** THE FULL SERIALIZED STATE of an archer: every own field (sorted), plain data in full (objects, arrays, Maps, Sets, to
+ *  depth 4), class instances by name; not compared: the step's shared context, the shared dependencies, the rule's own
+ *  meter (legalDraws), listener handles and test-installed wrappers. A refused attempt must leave it exactly main's. */
+const STATE_SKIP = new Set(['lastCtx', 'deps', 'legalDraws', 'unlisten', 'planRetreat']);
+function serState(v: unknown, d = 0): string {
+  if (v === null || v === undefined || typeof v !== 'object') return typeof v === 'number' ? String(v) : JSON.stringify(v) ?? 'undefined';
+  if (d > 4) return '…';
+  if (Array.isArray(v)) return `[${v.map((x) => serState(x, d + 1)).join(',')}]`;
+  if (v instanceof Map) return `Map[${[...v].map(([k, x]) => `${serState(k, d + 1)}:${serState(x, d + 1)}`).join(',')}]`;
+  if (v instanceof Set) return `Set[${[...v].map((x) => serState(x, d + 1)).join(',')}]`;
+  if (Object.getPrototypeOf(v) !== Object.prototype) return `<${(v as object).constructor?.name}>`;
+  return `{${Object.keys(v).sort().map((k) => `${k}:${serState((v as Record<string, unknown>)[k], d + 1)}`).join(',')}}`;
+}
+function archerState(x: unknown): string {
+  const o = x as Record<string, unknown>;
+  return Object.keys(o).sort().filter((k) => !STATE_SKIP.has(k) && typeof o[k] !== 'function').map((k) => `${k}=${serState(o[k])}`).join(';');
+}
+/** the first field two serialized states differ in (for the failure message) */
+function stateDiff(x: string, y: string): string {
+  const a = x.split(';'), b = y.split(';');
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if (a[i] !== b[i]) return `${a[i]?.slice(0, 160)} · main ${b[i]?.slice(0, 160)}`;
+  return '';
+}
 
 describe("(i) the alley: #124 and a player hanging from the east wall's south end — it draws before its blind retreat", () => {
   for (const x of [-35.9, -35.8, -35.7, -35.6, -35.5])
@@ -242,6 +267,80 @@ describe('the clause acts ONLY on a draw that has actually started, and a refuse
     const d = firstDiff(on.trace, off.trace);
     console.log(`[legalshot] Sol's stale bid: first step differing from main ${d}${d >= 0 ? `: ${on.trace[d]} · main ${off.trace[d]}` : ''}; at 0.450 s: ${on.trace.find((t) => t.startsWith('0.450')) ?? '—'}`);
     expect(d, 'per step identical to main (turns in use, every role)').toBe(-1);
+  });
+});
+
+describe("a refused attempt leaves NO trace: the archer's FULL state equals main's (Sol on #467 @ 2dc9b271)", () => {
+  /** cornered.test's tower: the archer on a 1.2 × 1.2 m top 3 m high, him on a platform of the same height `D` m away */
+  const tower = (D: number, shrine: boolean) => {
+    const solids = [solid(box3(-0.6, 0, -0.6, 0.6, 3, 0.6)), solid(box3(-1.5, 0, D - 0.5, 1.5, 3, D + 0.5))];
+    const L: Level = flatLevel(solids);
+    if (shrine) L.checkpoints = [{ id: 1, pos: { x: 0, y: 3, z: D }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
+    return L;
+  };
+  /** the same script on the switch on and off; every step's full state compared until a draw of the rule's own starts */
+  const lockstep = (script: (rule: boolean) => { w: ReturnType<typeof arena>; steps: (k: number) => boolean }) => {
+    const states: string[][] = [[], []];
+    for (const rule of [false, true]) {
+      LEGAL_SHOT.on = rule;
+      const { w, steps } = script(rule);
+      for (let k = 0; steps(k); k++) {
+        LEGAL_SHOT.on = rule;
+        w.step();
+        const a = w.archers[0] as unknown as Legal;
+        if (rule && a.legalDraws.beforeRetreat + a.legalDraws.cornered + a.legalDraws.dwell > 0) break;
+        states[rule ? 1 : 0].push(`${w.sim.time.toFixed(3)} ${archerState(w.archers[0])}`);
+      }
+      PRESSURE.k = K0;
+    }
+    const d = states[1].findIndex((st, i) => st !== states[0][i]);
+    return { d, n: states[1].length, diff: d >= 0 ? stateDiff(states[1][d], states[0][d]) : '' };
+  };
+  it("the 3 m shrine: a 1-damage shuriken lands, its cooldown held past the 3 s answer window, then cleared: the refused draw leaves answerHits and zones as main's", { timeout: 120_000 }, () => {
+    const r = lockstep(() => {
+      const w = arena([archerSpawn(10, at(0, 3, 0), 0)], at(0, 3, 3), { level: tower(3, true), player: 'stub' });
+      const a = w.archers[0] as unknown as { cooldown: number };
+      w.run(0.05);
+      w.alertAll();
+      deliverHit(w.ctx(), w.archers[0], makeHit(w.player, w.archers[0], { kind: 'shuriken', damage: 1, knockback: 0, poiseDamage: 0 }));
+      return {
+        w,
+        steps: (k) => {
+          holdAt(w, { x: 0, y: 3, z: 3 });
+          if (k < 190) a.cooldown = Math.max(a.cooldown, 0.5); // (held past the 3 s answer window, then cleared)
+          else if (k === 190) a.cooldown = 0;
+          return k < 260;
+        },
+      };
+    });
+    console.log(`[legalshot] Sol's shrine refusal: ${r.n} steps compared, first differing ${r.d}${r.diff ? ` — ${r.diff}` : ''}`);
+    expect(r.d, 'full state equals main').toBe(-1);
+  });
+  it('the same tower, no shrine: it fires at him 20 m away; in its cooldown he moves to the 3 m platform and the budget is 0 (a forced refusal): when the cooldown ends, slotTurn and every field as main', { timeout: 120_000 }, () => {
+    const r = lockstep(() => {
+      const L = flatLevel([solid(box3(-0.6, 0, -0.6, 0.6, 3, 0.6)), solid(box3(-1.5, 0, 2.5, 1.5, 3, 3.5))]);
+      const w = arena([archerSpawn(10, at(0, 3, 0), 0)], at(0, 0.001, 20), { level: L, player: 'stub' });
+      const a = w.archers[0] as unknown as { shot: string; cooldown: number };
+      w.run(0.05);
+      w.alertAll();
+      let fired = false;
+      return {
+        w,
+        steps: (k) => {
+          (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(9);
+          if (!fired) {
+            holdAt(w, { x: 0, y: 0.001, z: 20 });
+            if (w.releases(10).length > 0 && a.shot === 'none' && a.cooldown > 0) {
+              fired = true;
+              PRESSURE.k = 0;
+            }
+          } else holdAt(w, { x: 0, y: 3, z: 3 });
+          return k < 600;
+        },
+      };
+    });
+    console.log(`[legalshot] Sol's budget refusal: ${r.n} steps compared, first differing ${r.d}${r.diff ? ` — ${r.diff}` : ''}`);
+    expect(r.d, 'full state equals main').toBe(-1);
   });
 });
 
@@ -468,9 +567,12 @@ const FUZZ_ENV: Record<string, string | undefined> = (globalThis as { process?: 
 /** per archer of the fixture: its releases, its longest gap between its own releases (s), and the clause counts of the rule */
 type FuzzArcher = { id: number; n: number; gap: number; legal?: { beforeRetreat: number; cornered: number; dwell: number } };
 type FuzzRow = { seed: number; longest: number; releases: number; archers: FuzzArcher[]; ruleWithoutDraw?: number; goalNotMain?: number };
+/** the switch-off run's full archer states, step by step, for the switch-on run to compare against (until a draw of the
+ *  rule's own starts: from then on the two runs legitimately differ) */
+type StateRec = { states: string[]; compared: number; firstDiff: string | null };
 /** one full rotation of the budget for a fixture of n archers: ⌈n / K⌉ turns of a draw, its flight and the longest cooldown */
 const rotation = (n: number) => Math.ceil(n / PRESSURE.k) * (ARCHER.drawTelegraph + 0.5 + ARCHER.cooldownMax);
-function fuzzFixture(seed: number, rule: boolean): FuzzRow {
+function fuzzFixture(seed: number, rule: boolean, rec?: StateRec): FuzzRow {
   LEGAL_SHOT.on = rule;
   const r = new Rng(seed * 7919 + 17);
   const solids: ReturnType<typeof solid>[] = [];
@@ -558,6 +660,7 @@ function fuzzFixture(seed: number, rule: boolean): FuzzRow {
   let last = { ...a.pos };
   const legal = (a as unknown as Legal).legalDraws;
   let legalSum = 0;
+  let step = 0, ruleDrew = false;
   // MAIN's OWN FUNCTION, compared directly: every retreat plan the archer makes comes from main's planRetreat — recorded as
   // it returns — and on every step it is retreating, not drawing, its movement goal IS that value
   const ax = a as unknown as { planRetreat(c: unknown, p: Vec3): { to: Vec3 | null; reach: number }; retreatTo: Vec3 | null };
@@ -586,6 +689,19 @@ function fuzzFixture(seed: number, rule: boolean): FuzzRow {
     if (sum !== legalSum && a.shot !== 'draw') ruleWithoutDraw++;
     if (legal && sum !== legalSum && FUZZ_ENV.FUZZ_WHO) console.log(`WHO seed ${seed} t ${w.sim.time.toFixed(2)} ${JSON.stringify(legal)}`);
     legalSum = sum;
+    // THE FULL STATE against main's, after every step on which no draw of the rule's own has started yet (any archer's)
+    if (rec) {
+      const st = w.archers.map((x) => archerState(x)).join('|');
+      if (!rule) rec.states.push(st);
+      else {
+        if (!ruleDrew) ruleDrew = w.archers.some((x) => { const l = (x as unknown as Legal).legalDraws; return l.beforeRetreat + l.cornered + l.dwell > 0; });
+        if (!ruleDrew) {
+          rec.compared++;
+          if (rec.firstDiff === null && st !== rec.states[step]) rec.firstDiff = `seed ${seed} t ${w.sim.time.toFixed(3)}: ${stateDiff(st, rec.states[step] ?? '')}`;
+        }
+      }
+    }
+    step++;
   });
   LEGAL_SHOT.on = true;
   const archers: FuzzArcher[] = w.archers.map((x) => {
@@ -609,7 +725,16 @@ describe('the differential fuzz against main: never idler, never silenter, the r
     // the switch off IS main: its numbers, fixture by fixture, are main's recorded ones
     const main = new Map((MAIN_FUZZ as unknown as FuzzRow[]).map((m) => [m.seed, m]));
     const notMain = offRows.filter((r) => { const m = main.get(r.seed)!; return !m || m.longest !== r.longest || m.releases !== r.releases || JSON.stringify(m.archers) !== JSON.stringify(r.archers.map(({ legal: _l, ...y }) => y)); });
-    for (let s = 1; s <= N; s++) onRows.push(fuzzFixture(s, true));
+    // (each fixture: main's run records every archer's full state per step; the rule's run is compared to it)
+    let compared = 0;
+    const stateDiffs: string[] = [];
+    for (let s = 1; s <= N; s++) {
+      const rec: StateRec = { states: [], compared: 0, firstDiff: null };
+      fuzzFixture(s, false, rec);
+      onRows.push(fuzzFixture(s, true, rec));
+      compared += rec.compared;
+      if (rec.firstDiff) stateDiffs.push(rec.firstDiff);
+    }
     let worst = { seed: 0, over: -Infinity }, silent = { seed: 0, short: -Infinity }, actedWithoutDraw = 0, goalNotMain = 0;
     const silenced: string[] = [], gapOver: string[] = [], newlyLoosing: string[] = [];
     let worstGap = { seed: 0, id: 0, over: -Infinity };
@@ -637,13 +762,14 @@ describe('the differential fuzz against main: never idler, never silenter, the r
       goalNotMain += (r.goalNotMain ?? 0) + (m.goalNotMain ?? 0);
     }
     const relOn = onRows.reduce((s, r) => s + r.releases, 0), relOff = offRows.reduce((s, r) => s + r.releases, 0);
-    console.log(`[legalshot] fuzz ${N} fixtures: the switch off differs from main's table in ${notMain.length}${notMain.length ? ` (seed ${notMain[0].seed})` : ''}; worst idle margin ${worst.over.toFixed(2)} s (seed ${worst.seed}); worst release shortfall ${silent.short} (seed ${silent.seed}); releases ${relOn} with the rule against ${relOff} (main); archers silenced ${silenced.length}; worst own-gap margin over main + one rotation ${worstGap.over.toFixed(2)} s (seed ${worstGap.seed} #${worstGap.id}); archers silent on main that loose with the rule ${newlyLoosing.length}${newlyLoosing.length ? `: ${newlyLoosing.slice(0, 12).join(' · ')}` : ''}; steps the rule acted without a draw ${actedWithoutDraw}; retreating steps whose goal is not main's planRetreat value ${goalNotMain}`);
+    console.log(`[legalshot] fuzz ${N} fixtures: the switch off differs from main's table in ${notMain.length}${notMain.length ? ` (seed ${notMain[0].seed})` : ''}; worst idle margin ${worst.over.toFixed(2)} s (seed ${worst.seed}); worst release shortfall ${silent.short} (seed ${silent.seed}); releases ${relOn} with the rule against ${relOff} (main); archers silenced ${silenced.length}; worst own-gap margin over main + one rotation ${worstGap.over.toFixed(2)} s (seed ${worstGap.seed} #${worstGap.id}); archers silent on main that loose with the rule ${newlyLoosing.length}${newlyLoosing.length ? `: ${newlyLoosing.slice(0, 12).join(' · ')}` : ''}; full archer states compared with main's on ${compared} steps with no draw of the rule's started, differing in ${stateDiffs.length} fixtures${stateDiffs.length ? ` (${stateDiffs[0]})` : ''}; steps the rule acted without a draw ${actedWithoutDraw}; retreating steps whose goal is not main's planRetreat value ${goalNotMain}`);
     expect(notMain.length, `the switch off is main (seed ${notMain[0]?.seed})`).toBe(0);
     expect(worst.over, `never idler than main: worst seed ${worst.seed}`).toBeLessThanOrEqual(1e-9);
     expect(silent.short, `(b) the fixture's total releases ≥ main's − 1: worst seed ${silent.seed}`).toBeLessThanOrEqual(0);
     expect(silenced, '(a) no archer silenced where main looses').toEqual([]);
     expect(gapOver, "(a) no archer's longest gap beyond main's + one rotation of the budget").toEqual([]);
     expect(actedWithoutDraw, 'the rule acts only by starting a draw').toBe(0);
+    expect(stateDiffs, "every archer's full state is main's on every step with no draw of the rule's started").toEqual([]);
     expect(goalNotMain, "every retreating step's goal is main's planRetreat value").toBe(0);
   });
 });
