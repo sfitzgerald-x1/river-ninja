@@ -5,6 +5,7 @@
 // hunter); the run gap GS → GN a `walk`, with its fast line's recipe where its faces stand.
 import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
+import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../ascent/journey';
 import { forestGraph } from './forestGraph';
 import { longForm } from './mode';
@@ -34,6 +35,7 @@ describe("the forest's route graph", () => {
       for (const n of G.nodes.filter((q) => q.kind === 'deadEnd')) expect(G.edges.filter((e) => e.kind === 'walk' && (e.from === n.id || e.to === n.id)).length, n.id).toBe(1);
       // every walk walkable
       const phys = new PhysicsWorld(L);
+      const hf = new Heightfield(L.terrain);
       const bad: string[] = [];
       // (each trail's walk; the run gap's walk has no path — the movement coder's row walks it)
       for (const e of G.edges.filter((q) => q.kind === 'walk' && q.path)) {
@@ -48,6 +50,8 @@ describe("the forest's route graph", () => {
             const z = a.z + ((b.z - a.z) * k) / n;
             const y: number = phys.groundHeight(x, z, (prev ?? a.y) + 1.2).y;
             if (prev !== null && y - prev > 0.6) bad.push(`${e.path} rises ${(y - prev).toFixed(2)} m at (${x.toFixed(1)}, ${z.toFixed(1)})`);
+            // (the ground under an earth trail no steeper than 45°: a walker stops near the 50° limit — the movement coder's row)
+            if (p.surface === 'earth' && hf.slopeDeg(x, z) > 45) bad.push(`${e.path} on ${hf.slopeDeg(x, z).toFixed(0)}° ground at (${x.toFixed(1)}, ${z.toFixed(1)})`);
             const block = L.solids.find((s) => x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z && s.box.min.y < y + 1.6 && s.box.max.y > y + 0.6);
             if (block) bad.push(`${e.path} crosses #${block.id} ${block.tag} at (${x.toFixed(1)}, ${z.toFixed(1)})`);
             prev = y;

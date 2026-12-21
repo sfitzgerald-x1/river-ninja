@@ -77,7 +77,8 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
 
   // (1) THE FLOOR: a flood of walkable, dry ground from the stair's top (2 m cells), its outline the terrain coder's
   const water0 = new PhysicsWorld({ terrain: level.terrain, solids: [], zones: [], rivers: [...level.rivers] } as unknown as Level);
-  const reached = floodFrom(hf, water0, S0.x, S0.z);
+  // (the bounds: a walker's floor, the shallow water he wades counted in — the tarn, the brook: the movement coder's rows)
+  const reached = floodFrom(hf, water0, S0.x, S0.z, { wade: 0.8 });
   const bounds = forestFloorOutline(level, reached).polygon.map((p) => ({ x: p.x, z: p.z }));
   const inside = (x: number, z: number) => inPolygon(bounds, x, z);
   const cx = (b: { min: { x: number }; max: { x: number } }) => (b.min.x + b.max.x) / 2;
@@ -180,14 +181,112 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const addSolid = (q: Solid) => (level.solids.push(q), replaced('solid', q.id, 'added'));
   const addZone = (q: Zone) => (level.zones.push(q), replaced('zone', q.id, 'added'));
 
-  // the trails
+  // the trails — densified to 1 m where the ground under them is steeper than 40° (on a seed whose scattered ground does
+  // so: seed 3's J6 → J7, the movement coder's row), each such point moved sideways (≤ 3 m) to the nearest gentler ground
+  const walkable = (pts: readonly (readonly [number, number])[]): [number, number][] => {
+    const gentle = (x: number, z: number) => hf.slopeDeg(x, z) <= 40;
+    const steepOn = (ax: number, az: number, bx: number, bz: number) => {
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25));
+      for (let k = 0; k <= n; k++) if (!gentle(ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n)) return true;
+      return false;
+    };
+    // (an intermediate design point on steep ground is only the trail's shape: drop it, so the way round runs between gentle
+    // points)
+    pts = pts.filter((p, i) => i === 0 || i === pts.length - 1 || gentle(p[0], p[1]));
+    const out: [number, number][] = [[pts[0][0], pts[0][1]]];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, az] = pts[i];
+      const [bx, bz] = pts[i + 1];
+      if (!steepOn(ax, az, bx, bz)) {
+        out.push([bx, bz]);
+        continue;
+      }
+      // (the shortest way round over gentle ground: A* on 0.5 m cells within 12 m of the segment, then string-pulled to
+      // as few points as stay on gentle ground; a seed whose ground leaves no way keeps the segment and the graph test
+      // names it)
+      const way = gentleWay(ax, az, bx, bz);
+      if (way) for (const q of way) out.push([r3(q[0]), r3(q[1])]);
+      else out.push([bx, bz]);
+    }
+    return out;
+
+    function gentleWay(ax: number, az: number, bx: number, bz: number): [number, number][] | null {
+      const S = 0.5;
+      const PAD = 12;
+      const x0 = Math.min(ax, bx) - PAD;
+      const z0 = Math.min(az, bz) - PAD;
+      const C = Math.ceil((Math.max(ax, bx) + PAD - x0) / S) + 1;
+      const R = Math.ceil((Math.max(az, bz) + PAD - z0) / S) + 1;
+      const L = Math.hypot(bx - ax, bz - az) || 1;
+      const segD = (x: number, z: number) => {
+        const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / (L * L)));
+        return Math.hypot(x - (ax + (bx - ax) * t), z - (az + (bz - az) * t));
+      };
+      const cx = (c: number) => x0 + c * S;
+      const cz = (r: number) => z0 + r * S;
+      const ok = new Uint8Array(C * R);
+      for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) ok[r * C + c] = segD(cx(c), cz(r)) <= PAD && gentle(cx(c), cz(r)) ? 1 : 0;
+      const cell = (x: number, z: number) => Math.round((z - z0) / S) * C + Math.round((x - x0) / S);
+      const s = cell(ax, az);
+      const g = cell(bx, bz);
+      ok[s] = 1;
+      ok[g] = 1;
+      const dist = new Float64Array(C * R).fill(Infinity);
+      const prev = new Int32Array(C * R).fill(-1);
+      const done = new Uint8Array(C * R);
+      const h = (i: number) => Math.hypot(cx(i % C) - bx, cz(Math.floor(i / C)) - bz);
+      const open: { i: number; f: number }[] = [{ i: s, f: h(s) }];
+      dist[s] = 0;
+      while (open.length) {
+        let m = 0;
+        for (let k = 1; k < open.length; k++) if (open[k].f < open[m].f) m = k;
+        const { i } = open[m];
+        open[m] = open[open.length - 1];
+        open.pop();
+        if (done[i]) continue;
+        done[i] = 1;
+        if (i === g) break;
+        const c = i % C;
+        const r = Math.floor(i / C);
+        for (let dr = -1; dr <= 1; dr++)
+          for (let dc = -1; dc <= 1; dc++) {
+            if (!dr && !dc) continue;
+            const nc = c + dc;
+            const nr = r + dr;
+            if (nc < 0 || nr < 0 || nc >= C || nr >= R) continue;
+            const j = nr * C + nc;
+            if (!ok[j] || done[j]) continue;
+            if (dr && dc && !(ok[r * C + nc] && ok[nr * C + c])) continue;
+            const nd = dist[i] + S * Math.hypot(dr, dc);
+            if (nd < dist[j]) (dist[j] = nd, prev[j] = i, open.push({ i: j, f: nd + h(j) }));
+          }
+      }
+      if (!done[g]) return null;
+      const cells: [number, number][] = [];
+      for (let i = g; i !== -1; i = prev[i]) cells.push([cx(i % C), cz(Math.floor(i / C))]);
+      cells.reverse();
+      cells[0] = [ax, az];
+      cells[cells.length - 1] = [bx, bz];
+      // string-pull: from each kept point, the farthest later cell reachable over gentle ground
+      const kept: [number, number][] = [];
+      let k = 0;
+      while (k < cells.length - 1) {
+        let j = cells.length - 1;
+        while (j > k + 1 && steepOn(cells[k][0], cells[k][1], cells[j][0], cells[j][1])) j--;
+        kept.push(cells[j]);
+        k = j;
+      }
+      return kept;
+    }
+  };
+
   const lit = new Set<string>();
   for (const t of FOREST_DESIGN.trails) if (t.lit) lit.add(`${t.a}-${t.b}`);
   for (const t of FOREST_DESIGN.trails) {
     const id = `forest-trail-${t.a}-${t.b}`;
     const ends: string[] = [t.a, t.b];
     const bridge = ends.includes('BS') && ends.includes('BN');
-    level.paths = [...(level.paths ?? []), { leg: 4, id, points: t.pts.map(([x, z]) => ({ x, y: feetY(x, z), z })), width: F.trailWidth, surface: bridge ? 'boards' : 'earth', ...(t.lit ? { main: true } : {}) }];
+    level.paths = [...(level.paths ?? []), { leg: 4, id, points: walkable(t.pts).map(([x, z]) => ({ x, y: feetY(x, z), z })), width: F.trailWidth, surface: bridge ? 'boards' : 'earth', ...(t.lit ? { main: true } : {}) }];
     rec.trails.push(id);
     replacedPath(id, 'added');
   }
@@ -365,7 +464,13 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
 };
 
 /** a flood of walkable, dry 2 m cells from (x, z): a step to a neighbour within the walk slope and ≤ 1.2 m of rise */
-export function floodFrom(hf: Heightfield, water: PhysicsWorld, x0: number, z0: number): (x: number, z: number) => boolean {
+/** `o`: the flood's reach — `slope` (deg) a cell may stand at, `step` (m) of rise between cells, `wade` (m) of water a cell may
+ *  stand in (0: none). The defaults are a walker's; the hunt's BOUNDS take the real player's (the movement coder's rows: he
+ *  stands 6–17 m beyond a walker's flood on the mountain's foot, and wades the tarn) */
+export function floodFrom(hf: Heightfield, water: PhysicsWorld, x0: number, z0: number, o: { slope?: number; step?: number; wade?: number } = {}): (x: number, z: number) => boolean {
+  const SLOPE = o.slope ?? MAX_WALK_SLOPE_DEG;
+  const STEP = o.step ?? 1.2;
+  const WADE = o.wade ?? 0;
   const X0 = -130;
   const Z0 = 520;
   const C = 110;
@@ -374,7 +479,9 @@ export function floodFrom(hf: Heightfield, water: PhysicsWorld, x0: number, z0: 
   const ok = (c: number, r: number) => {
     const x = X0 + c * 2;
     const z = Z0 + r * 2;
-    return c >= 0 && r >= 0 && c < C && r < R && hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG && !water.waterAt(x, z);
+    if (!(c >= 0 && r >= 0 && c < C && r < R) || hf.slopeDeg(x, z) > SLOPE) return false;
+    const w = water.waterAt(x, z);
+    return !w || w.depth <= WADE;
   };
   const seen = new Uint8Array(C * R);
   const [sc, sr] = cell(x0, z0);
@@ -390,7 +497,7 @@ export function floodFrom(hf: Heightfield, water: PhysicsWorld, x0: number, z0: 
       const nr = r + dr;
       const nk = nc + nr * C;
       if (nc < 0 || nr < 0 || nc >= C || nr >= R || seen[nk] || !ok(nc, nr)) continue;
-      if (Math.abs(hf.height(X0 + nc * 2, Z0 + nr * 2) - h) > 1.2) continue;
+      if (Math.abs(hf.height(X0 + nc * 2, Z0 + nr * 2) - h) > STEP) continue;
       seen[nk] = 1;
       q.push(nk);
     }
