@@ -58,7 +58,12 @@ describe('every standable or wadeable cell inside the hunt is one a hunter can a
           const top = phys.groundHeight(x, z);
           if (!Number.isFinite(top.y)) continue;
           const by = crowded(x, z, top.y);
-          if (by && !stands(x, top.y, z)) {
+          // (a gap narrower than the body — TWO solids each inside the footprint by more than 0.1 m, as at the bottom of D6's
+          // 0.40 m slit — is no place to stand whatever a body placed there does: the motor does not push a body out of boxes
+          // on both sides, and no player can get in; one solid alone is the motor's own test, as before)
+          const deep =
+            L.solids.filter((so) => so.box.max.y > top.y + 0.05 && so.box.min.y < top.y + 1.7 && Math.hypot(Math.max(so.box.min.x - x, 0, x - so.box.max.x), Math.max(so.box.min.z - z, 0, z - so.box.max.z)) < R - 0.1).length >= 2;
+          if (by && (deep || !stands(x, top.y, z))) {
             skipped.push(`(${x}, ${top.y.toFixed(2)}, ${z}) by ${by.tag ?? by.material ?? 'solid'} #${by.id}`);
             continue;
           }
