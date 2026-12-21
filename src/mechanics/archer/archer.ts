@@ -267,6 +267,8 @@ export const ARCHER_AI = {
   fleeHysteresis: 3, // m beyond retreatWithin before a retreat ends
   cornerMin: 1, // m: less retreat than this in every direction away = cornered
   retreatDrawAfter: 1.5, // s: a retreat that has neither arrived nor drawn by then takes a legal shot (the lead's legal-shot rule)
+  retreatTurnFor: 0.5, // s: …the turn to take it is bounded: a shot still refused then, it resumes its retreat
+  refusedHoldMax: 1.0, // s: an archer that gave up its retreat to shoot, its shot refused this long, takes main's retreat
   surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
   // --- the cornered jab ---
   jabStartSlack: 0.2, // m beyond ARCHER.jabRange a cornered archer still starts its jab (main's start test: jabRange + 0.2)
@@ -533,6 +535,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private watchLastUntil = -Infinity;
   /** (the legal-shot rule (2)) seconds in the current retreat without arriving or drawing */
   private retreatT = 0;
+  /** (the legal-shot rule (1)) main's retreat point, given up for a shot; s held with that shot refused; that hold failed */
+  private retreatFallback: Vec3 | null = null;
+  private refusedHold = 0;
+  private fleeRefused = false;
   /** (a meter, tests / bench) holds with a legal shot but a squad-mate in the lane: the longest (s) */
   readonly laneHeld = { since: 0, at: -Infinity, max: 0 };
   /** s of knockdown immunity left (KNOCKDOWN.immunity after getting up: another leg cut only flinches). */
@@ -1792,8 +1798,15 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         // (1) the retreat goes only to a point with a LINE OF FIRE to him (his chest, as arrows aim) — one it keeps, or one
         // it gains; with none, an archer that has a line now does not retreat (cornered: it draws), and one that has none
         // retreats as before (it has no shot to keep)
-        let plan = this.planRetreat(ctx, P, true);
-        if (!plan.to && !this.hasLineOfFire(ctx, P)) plan = this.planRetreat(ctx, P, false);
+        // (once a hold for its shot has been refused past ARCHER_AI.refusedHoldMax — a no-draw zone, the budget, its blind
+        // cone — it retreats as on main until the threat ends: a refused draw never freezes it)
+        let plan = this.fleeRefused ? { to: null, reach: 0 } : this.planRetreat(ctx, P, true);
+        this.retreatFallback = null;
+        if (!plan.to) {
+          const fb = this.planRetreat(ctx, P, false);
+          if (this.fleeRefused || !this.hasLineOfFire(ctx, P)) plan = fb;
+          else if (fb.to && fb.reach >= ARCHER_AI.cornerMin) this.retreatFallback = fb.to;
+        }
         this.retreatTo = plan.to;
         this.nextPlan = ARCHER_AI.replan;
         if (!plan.to || plan.reach < ARCHER_AI.cornerMin) this.retreatTo = null;
@@ -1813,7 +1826,23 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         // — every draw rule unchanged (sight and the down-cone, line of fire, squad-mates in the lane, the fort's hold, the
         // zones, the squad's books, the budget): the same path an archer that is not cornered takes. No shot: it stands.
         this.tryShoot(ctx, P);
-        if (this.shot !== 'none') this.role = 'cornered';
+        if (this.shot !== 'none') {
+          this.role = 'cornered';
+          this.refusedHold = 0;
+          return;
+        }
+        // held for a shot that its draw rules keep refusing (not its own cooldown): after ARCHER_AI.refusedHoldMax it
+        // takes the retreat it gave up (main's), and keeps to main's retreat until the threat ends
+        if (this.retreatFallback && this.cooldown <= 0) {
+          this.refusedHold += dt;
+          if (this.refusedHold >= ARCHER_AI.refusedHoldMax - 1e-9) {
+            this.fleeRefused = true;
+            this.retreatTo = this.retreatFallback;
+            this.retreatFallback = null;
+            this.refusedHold = 0;
+            this.nextPlan = ARCHER_AI.replan;
+          }
+        }
         return;
       }
       // (2) a retreat that keeps not arriving: after ARCHER_AI.retreatDrawAfter s without arriving or drawing, a legal shot
@@ -1821,14 +1850,19 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.retreatT += dt;
       // (never at a target inside its jab's reach: that one is jabbed once it is cornered, never drawn on). It stops and
       // turns to him to take the shot (a retreating archer faces its way, not him: it sees him again once it turns).
+      // The turn is BOUNDED (ARCHER_AI.retreatTurnFor): a shot still refused then (a no-draw zone, the budget, its cone)
+      // and it resumes its retreat — the clause comes back only after another retreatDrawAfter of retreating.
       if (this.retreatT >= ARCHER_AI.retreatDrawAfter - 1e-9 && !this.inJabStart(d, dy) && this.hasLineOfFire(ctx, P)) {
         if (this.tryShoot(ctx, P)) {
           this.retreatT = 0;
           return;
         }
-        this.role = 'retreat';
-        this.wantYaw = yawToward(this.pos, P);
-        return;
+        if (this.retreatT < ARCHER_AI.retreatDrawAfter + ARCHER_AI.retreatTurnFor - 1e-9) {
+          this.role = 'retreat';
+          this.wantYaw = yawToward(this.pos, P);
+          return;
+        }
+        this.retreatT = 0;
       }
       this.role = 'retreat';
       const r = this.moveTo(ctx, this.retreatTo, speed, ARCHER_AI.arrive);
@@ -1837,6 +1871,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       return;
     }
     this.retreatT = 0;
+    this.refusedHold = 0;
+    this.fleeRefused = false;
+    this.retreatFallback = null;
     if (this.fleeing) {
       this.fleeing = false;
       this.retreatTo = null;

@@ -7,6 +7,7 @@
 // (3) A LOOKOUT's WATCH DWELL after two draws lost to sight is for a target it has LOST: one it sees again is drawn on.
 // (4) CORNERED beyond its jab: cornered.test.
 import { describe, expect, it } from 'vitest';
+import type { Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { Sim } from '../../core/sim';
@@ -148,5 +149,72 @@ describe("(3) on the road: the village watchtower's lookout #2209 (journey g263)
     console.log(`[legalshot] (3) the watchtower policy pin: ${draws.length} draws (${inDwell.length} in its watch dwell, first at ${inDwell[0]?.t.toFixed(2)} s), shortest tell ${Math.min(...tells.filter(Number.isFinite)).toFixed(3)} s`);
     expect(inDwell.length, 'a draw in its watch dwell (main: none — it idles out the dwell)').toBeGreaterThan(0);
     for (const t of tells) expect(t, 'every release after its draw\'s full tell').toBeGreaterThanOrEqual(ARCHER.drawTelegraph - 1e-6);
+  });
+});
+
+describe('(5) a refused draw never freezes it (Sol on #467): it leaves its retreat or draws — never stands more than ~2 s', () => {
+  type R = A & { cooldown: number };
+  /** the longest stretch it stands still (< 0.1 m/s) in retreat / cornered with no shot of its own under way and its own
+   *  cooldown done — i.e. held by a REFUSED draw (between its own shots it is cooling down, not frozen) */
+  const frozenMeter = (w: ReturnType<typeof arena>, a: R) => {
+    let run = 0, worst = 0, drew = false;
+    let last = { ...a.pos };
+    const each = () => {
+      const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) / (1 / 60);
+      last = { ...a.pos };
+      if (a.shot !== 'none') drew = true;
+      if ((a.role === 'retreat' || a.role === 'cornered') && a.shot === 'none' && a.cooldown <= 0 && v < 0.1) run += 1 / 60;
+      else run = 0;
+      worst = Math.max(worst, run);
+    };
+    return { each, result: () => ({ worst, drew, role: a.role }) };
+  };
+  it("Sol's repro: a shrine at (0, 0, −16), he runs at it 1.5 s into the shrine's disc, then stands: it resumes its retreat", { timeout: 120_000 }, () => {
+    const L = flatLevel();
+    L.checkpoints = [{ id: 1, pos: { x: 0, y: 0, z: -16 }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
+    const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(0, 0, 6.5), { level: L });
+    const a = w.archers[0] as unknown as R;
+    w.step();
+    w.alertAll();
+    w.setCamera(Math.PI);
+    const m = frozenMeter(w, a);
+    w.run(1.5, () => w.input(['forward']), m.each);
+    w.run(32, () => w.input(), m.each);
+    const r = m.result();
+    console.log(`[legalshot] (5) shrine: longest frozen ${r.worst.toFixed(2)} s, drew ${r.drew}, ended ${r.role} at z ${a.pos.z.toFixed(2)}`);
+    expect(r.worst, 'never frozen more than ~2 s').toBeLessThanOrEqual(2.0);
+    expect(r.role !== 'retreat' || r.drew, 'it left its retreat (or drew)').toBe(true);
+  });
+  it("the budget full (two archers of other groups drawing at him by turns): it never stands frozen more than ~2 s", { timeout: 120_000 }, () => {
+    const w = arena([archerSpawn(10, at(0, 0, 0), 0), archerSpawn(20, at(-18, 0, 14), Math.PI / 2, { groupId: 7 }), archerSpawn(21, at(18, 0, 14), -Math.PI / 2, { groupId: 8 })], at(0, 0, 6.5), { level: flatLevel(), player: 'stub' });
+    const a = w.archers[0] as unknown as R;
+    w.step();
+    w.alertAll();
+    const m = frozenMeter(w, a);
+    // he keeps 6.5 m from it (inside its retreat distance) for 8 s — then stands (the spec level ends at z −80)
+    let stand: Vec3 | null = null;
+    w.run(20, () => w.input(), () => {
+      if (w.sim.time < 8) holdAt(w, { x: a.pos.x, y: 0, z: a.pos.z + 6.5 });
+      else holdAt(w, (stand ??= { ...w.player.pos }));
+      m.each();
+    });
+    const r = m.result();
+    console.log(`[legalshot] (5) budget full: longest frozen ${r.worst.toFixed(2)} s, drew ${r.drew}, ended ${r.role}; 20 / 21 released ${w.releases(20).length} / ${w.releases(21).length}`);
+    expect(r.worst, 'never frozen more than ~2 s').toBeLessThanOrEqual(2.0);
+  });
+  it("he stands in its blind down-cone (at the foot of its 1.9 m platform, 0.8 m out): it never stands frozen more than ~2 s", { timeout: 120_000 }, () => {
+    const L = flatLevel([solid(box3(-6, 0, -12, 6, 1.9, 0))]);
+    const w = arena([archerSpawn(10, at(0, 1.9, -0.6), 0)], at(0, 0, 0.8), { level: L, player: 'stub' });
+    const a = w.archers[0] as unknown as R;
+    w.step();
+    w.alertAll();
+    const m = frozenMeter(w, a);
+    w.run(20, () => w.input(), () => {
+      holdAt(w, { x: 0, y: 0, z: 0.8 });
+      m.each();
+    });
+    const r = m.result();
+    console.log(`[legalshot] (5) blind down-cone: longest frozen ${r.worst.toFixed(2)} s, drew ${r.drew}, ended ${r.role} at (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)})`);
+    expect(r.worst, 'never frozen more than ~2 s').toBeLessThanOrEqual(2.0);
   });
 });
