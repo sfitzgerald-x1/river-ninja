@@ -158,6 +158,37 @@ describe('Sim activation (Actor.canSleep, ACTIVATION)', () => {
     expect(dts[0]).toBe(DT);
   });
 
+  it("'hold' skips the update at any distance (even 0 m); the first step after it runs with that step's dt, in any tier", () => {
+    const sim = world(true);
+    const held = { v: 'hold' as boolean | 'hold' };
+    const nearDts: number[] = [];
+    const near = stub(9, (ctx) => nearDts.push(ctx.dt));
+    (near as unknown as { canSleep: () => boolean | 'hold' }).canSleep = () => held.v;
+    at(near, 0);
+    const midDts: number[] = [];
+    const mid = stub(10, (ctx) => midDts.push(ctx.dt));
+    (mid as unknown as { canSleep: () => boolean | 'hold' }).canSleep = () => held.v;
+    at(mid, 90);
+    sim.add(near); sim.add(mid);
+    for (let i = 0; i < 20; i++) sim.step(undefined, DT);
+    expect([near.updates, mid.updates]).toEqual([0, 0]);
+    held.v = true; // the cell wakes into LISTENING: ordinary sleepy rules again
+    for (let i = 0; i < 8; i++) sim.step(undefined, DT);
+    expect(near.updates).toBe(8);
+    expect(nearDts.every((d) => d === DT)).toBe(true);
+    expect(mid.updates).toBe(2); // thin tier: every 4th step
+    expect(midDts[0]).toBe(DT); // no catch-up on the 20 held steps
+  });
+
+  it("'hold' is ignored when activation is off (every actor updates every step)", () => {
+    const sim = world(false);
+    const a = stub(11);
+    (a as unknown as { canSleep: () => 'hold' }).canSleep = () => 'hold';
+    sim.add(a);
+    for (let i = 0; i < 5; i++) sim.step(undefined, DT);
+    expect(a.updates).toBe(5);
+  });
+
   it('player-faction actors and a sim without a player are never thinned', () => {
     const sim = new Sim(makeTestLevel(), { activation: true });
     const lone = sleeper(8, 500, []);

@@ -1356,8 +1356,11 @@ export interface Actor {
    *  - its update in this state is correct for any ctx.dt up to ACTIVATION.thinEvery fixed steps.
    * Actors without the method always update at full rate. Bosses and their guards do not implement it.
    * `ctx` is this step's context (the same one `update` will get), so an actor can cache per-step group checks.
+   * 'hold' = this actor's CELL is held (its squad's wake test guarantees it can notice nothing this step): the Sim skips
+   * its update at ANY distance, including near the player. On its first non-'hold' step it updates with that step's
+   * ctx (no catch-up: its at-rest state must be a function of absolute time). Only read when activation is on.
    */
-  canSleep?(ctx?: SimContext): boolean;
+  canSleep?(ctx?: SimContext): boolean | 'hold';
   /**
    * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
    * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,
