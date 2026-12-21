@@ -1,0 +1,144 @@
+// CORPSE HOLD (shared/corpse.ts) on the blade: a settled corpse in an unchanged world is skipped by the Sim at any
+// distance, its own dead step advancing its clocks. Every case runs the same world THREE times — full rate (no
+// activation), activation with corpse holding OFF, activation with it ON — and every blade's whole state (view()
+// included: its death clock and animation clock) must be identical on every tick in all three. The player stands 30 m
+// off (core's full-rate radius), so the activated control is itself the full-rate run.
+import { describe, expect, it } from 'vitest';
+import type { EnemySpawn, Level, Solid } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { box3 } from '../../core/math';
+import { deliverHit, makeHit } from '../shared/damage';
+import { CORPSE_HOLD_SWITCH } from '../shared/corpse';
+import { NinjaActor } from './index';
+import type { World } from './testkit';
+import { at, setup, setupActivated, spawn, wideFlat } from './testkit';
+
+const PI = Math.PI;
+
+function snap(n: NinjaActor): string {
+  const r = n as unknown as Record<string, unknown>;
+  return JSON.stringify([n.id, n.pos, n.vel, n.alive(), n.debug().awareness, n.debug().action, r['deadTime'], r['meter'], r['sinceSeen'], r['throwCooldown'], (r['health'] as { invuln: number }).invuln, n.corpseExpired(), n.view()]);
+}
+
+type Mode = 'full' | 'off' | 'held';
+interface Run {
+  rows: Record<Mode, string[][]>;
+  held: number;
+}
+const heldOf = (w: World) => w.ninjas.reduce((s, n) => s + (n as unknown as { corpse: { heldSteps: number } }).corpse.heldSteps, 0);
+
+function runThree(make: () => { spawns: EnemySpawn[]; level: Level; player: Vec3 }, steps: number, script: (i: number, w: World) => void, dt: (i: number) => number = () => FIXED_DT): Run {
+  const out: Run = { rows: { full: [], off: [], held: [] }, held: 0 };
+  for (const mode of ['full', 'off', 'held'] as Mode[]) {
+    CORPSE_HOLD_SWITCH.on = mode === 'held';
+    try {
+      const m = make();
+      const w = mode === 'full' ? setup(m.spawns, m.player, m.level) : setupActivated(m.spawns, m.player, m.level);
+      for (let i = 0; i < steps; i++) {
+        w.player.health.invuln = 5;
+        script(i, w);
+        w.sim.step(emptyInput(), dt(i));
+        out.rows[mode].push(w.ninjas.map(snap));
+      }
+      if (mode === 'held') out.held = heldOf(w);
+    } finally {
+      CORPSE_HOLD_SWITCH.on = true;
+    }
+  }
+  return out;
+}
+
+function expectSame(r: Run) {
+  expect(r.held, 'a corpse was actually held').toBeGreaterThan(0);
+  for (let i = 0; i < r.rows.full.length; i++) {
+    const f = r.rows.full[i].join('|');
+    if (r.rows.off[i].join('|') !== f) expect(r.rows.off[i], `tick ${i}: activation (corpse hold off) vs full rate`).toEqual(r.rows.full[i]);
+    if (r.rows.held[i].join('|') !== f) expect(r.rows.held[i], `tick ${i}: corpse held vs full rate`).toEqual(r.rows.full[i]);
+  }
+}
+
+const kill = (w: World, id: number, kind: string, knockback = 0) => {
+  const n = w.ninjas.find((q) => q.id === id)!;
+  deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: kind as never, damage: 999, knockback }));
+};
+
+describe('CORPSE HOLD: a held corpse is exactly the corpse that updated every step', () => {
+  for (const kind of ['swipe', 'shuriken', 'assassination', 'fire'])
+    it(`killed by ${kind}: every tick identical, its mate's reaction included`, () => {
+      const make = () => ({ spawns: [spawn(4601, at(0, 0, 0), PI, { groupId: 330 }), spawn(4602, at(6, 0, 0), PI, { groupId: 330 })], level: wideFlat(), player: at(0, 0, 30) });
+      const r = runThree(make, Math.round(12 / FIXED_DT), (i, w) => {
+        if (i === 30) kill(w, 4601, kind);
+      });
+      expectSame(r);
+    });
+
+  it('killed on a 3 m ledge with knockback: it FALLS, settles below, and is held only then', () => {
+    const ledge: Solid = { id: 9931, box: box3(-2, 0, -2, 2, 3, 2), material: 'stone' } as Solid;
+    const make = () => ({ spawns: [spawn(4611, at(1.6, 3, 0), PI, { groupId: 331 })], level: wideFlat([ledge]), player: at(0, 0, 30) });
+    const r = runThree(make, Math.round(10 / FIXED_DT), (i, w) => {
+      if (i === 30) kill(w, 4611, 'swipe', 8);
+    });
+    expectSame(r);
+  });
+
+  it('a corpse DISCOVERED LATE by a patrolling mate (its fresh-body window): the discovery on the same tick', () => {
+    const make = () => ({
+      spawns: [spawn(4621, at(0, 0, 0), PI, { groupId: 332 }), spawn(4622, at(-25, 0, 3), 0, { groupId: 332, patrol: [at(-25, 0, 3), at(25, 0, 3)] })],
+      level: wideFlat(),
+      player: at(0, 0, 40),
+    });
+    const r = runThree(make, Math.round(14 / FIXED_DT), (i, w) => {
+      if (i === Math.round(2.5 / FIXED_DT)) kill(w, 4621, 'assassination');
+    });
+    expectSame(r);
+  });
+
+  it('50 corpses in one place: every tick identical', () => {
+    const make = () => ({
+      spawns: Array.from({ length: 50 }, (_, k) => spawn(4700 + k, at((k % 10) * 1.2, 0, Math.floor(k / 10) * 1.2), PI, { groupId: 333 + Math.floor(k / 5) })),
+      level: wideFlat(),
+      player: at(5, 0, 35),
+    });
+    const r = runThree(make, Math.round(8 / FIXED_DT), (i, w) => {
+      if (i >= 10 && i < 60) kill(w, 4700 + (i - 10), 'swipe');
+    });
+    expectSame(r);
+  });
+
+  it('held corpses through hit-stop steps (0.1×, a fractional step, 0.5×): every clock identical', () => {
+    const make = () => ({ spawns: [spawn(4631, at(0, 0, 0), PI, { groupId: 345 }), spawn(4632, at(5, 0, 0), PI, { groupId: 345 })], level: wideFlat(), player: at(0, 0, 30) });
+    const scale = (i: number) => (i >= 200 && i < 230 ? 0.1 : i === 230 ? 0.37 : i > 230 && i < 280 ? 0.5 : 1);
+    const r = runThree(make, 500, (i, w) => {
+      if (i === 20) kill(w, 4631, 'swipe');
+      if (i === 21) kill(w, 4632, 'swipe');
+    }, (i) => FIXED_DT * scale(i));
+    expectSame(r);
+  });
+
+  it('a corpse on a DYNAMIC slab that is removed falls on the same tick as both controls', () => {
+    const slab: Solid = { id: 9932, box: box3(-3, 0, -3, 3, 4, 3), material: 'stone' } as Solid;
+    const make = () => ({ spawns: [spawn(4641, at(0, 4, 0), PI, { groupId: 346 })], level: wideFlat(), player: at(0, 0, 30) });
+    const cut = Math.round(6 / FIXED_DT);
+    const r = runThree(make, Math.round(9 / FIXED_DT), (i, w) => {
+      if (i === 0) w.sim.physics.setDynamicSolids([slab]);
+      if (i === 20) kill(w, 4641, 'swipe');
+      if (i === cut) w.sim.physics.setDynamicSolids([]);
+    });
+    expectSame(r);
+    const y = (k: number) => (JSON.parse(r.rows.held[k][0]) as [number, Vec3])[1].y;
+    expect(y(cut - 1)).toBeGreaterThan(3.9);
+    expect(y(cut + 60)).toBeLessThan(0.5);
+  });
+
+  it('the player dies and resumes at a shrine while corpses are held: every tick identical', () => {
+    const make = () => ({ spawns: [spawn(4651, at(0, 0, 0), PI, { groupId: 347 }), spawn(4652, at(5, 0, 0), PI, { groupId: 347 })], level: wideFlat(), player: at(0, 0, 30) });
+    const r = runThree(make, Math.round(10 / FIXED_DT), (i, w) => {
+      if (i === 20) kill(w, 4651, 'swipe');
+      if (i === 300) w.sim.events.emit('playerDied', { pos: { ...w.player.pos } } as never);
+      if (i === 360) w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } } as never);
+    });
+    expectSame(r);
+  });
+});

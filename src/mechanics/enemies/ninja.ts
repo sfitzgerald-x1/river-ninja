@@ -21,6 +21,7 @@ import { earsFor } from './ears';
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
+import { CorpseHold } from '../shared/corpse';
 import { slashReach, swipeReach, TACTICS } from './tactics';
 import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
 
@@ -986,56 +987,20 @@ export class NinjaActor implements EnemyActor {
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
     if (!this.admit(ctx)) return;
+    if (this.dead && this.corpse.done(ctx)) return; // (CORPSE HOLD: its held step already ran this step)
     const dt = ctx.dt;
     this.creditSlept(ctx);
-    if (!this.placed) {
-      this.placed = true;
-      placeOnGround(ctx.physics, this.pos, R);
-    }
-    this.squad?.observe(ctx);
-    // DISTRACTION: a player projectile hitting a solid within STEALTH.noiseImpact draws an unaware / suspicious ninja to
-    // the impact point (investigate only: it never alerts on its own; alert / searching ninjas ignore it)
-    const ears = earsFor(ctx);
-    this.earsRef = ears;
-    ears.tick(ctx.time);
-    if (!this.dead && ears.lastSeq > this.heardSeq) {
-      for (const im of ears.impacts) {
-        if (im.seq <= this.heardSeq) continue;
-        if (!this.lurking && (this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact)
-          this.hearImpact(ctx, im);
-      }
-      this.heardSeq = ears.lastSeq;
-    }
-    if (this.standDownPending) {
-      // E-RESUME.1: ONE squad-level stand-down per event, before any member runs perception or ambush logic this step —
-      // the first member to update resets the squad and every pending member of it (dormant ones too); a member that
-      // already stood down this step is not reset again (one cue per ambush, never a second spring)
-      this.squad?.standDown();
-      for (const m of ctx.actors) {
-        if (!(m instanceof NinjaActor) || m.groupId !== this.groupId || !m.standDownPending) continue;
-        m.standDownPending = false;
-        if (m.alive()) m.standDown(ctx);
-      }
-      this.standDownPending = false;
-    }
-    this.health.tick(dt);
-    this.steer.clearOutputs();
-    this.steer.tick(dt);
-    this.lastGoal = null;
-    this.forceVel = null;
-    this.pincerSpot = false;
-    if (this.brakeNext) {
-      // the back-step ended last tick: zero horizontal speed (no coasting)
-      this.vel.x = 0;
-      this.vel.z = 0;
-      this.brakeNext = false;
-    }
-    this.shoutFlash = Math.max(0, this.shoutFlash - dt);
+    this.openStep(ctx);
 
     if (this.dead) {
+      this.corpse.updated(ctx);
       this.deadTime += dt;
       // E-FINISH.1: a finished corpse HOLDS its pose where it was struck (airborne too: no drift, no fall), then drops
-      if (!this.finished || this.deadTime >= REWARD.finisher.duration) this.integrate(ctx);
+      if (!this.finished || this.deadTime >= REWARD.finisher.duration) {
+        const was = CorpseHold.pose(this);
+        this.integrate(ctx);
+        this.corpse.observe(ctx, was, { pos: this.pos, vel: this.vel, grounded: this.grounded }); // (CORPSE HOLD: settled when this body step changed nothing)
+      } else this.corpse.unsettle();
       this.updateAnim(dt);
       return;
     }
@@ -1313,7 +1278,14 @@ export class NinjaActor implements EnemyActor {
     if (!this.placed || !this.squad || this.neverSleeps || this.standDownPending || this.rearm) return false;
     // a body keeps ticking until it has expired (its expiry clock runs in update: a dormant corpse would never expire
     // and could be "discovered" long after the full-rate run had removed it — E-SLEEP.1)
-    if (this.dead) return this.grounded && this.corpseExpired();
+    if (this.dead) {
+      // CORPSE HOLD: settled in an unchanged world — skipped at any distance; its own step advances its clocks, once
+      if (ctx && this.corpse.holdable(ctx)) {
+        if (this.corpse.claim(ctx)) this.corpseStep(ctx);
+        return 'hold';
+      }
+      return this.grounded && this.corpseExpired();
+    }
     if (ctx) this.squad.observe(ctx); // (core passes the step's context: ONE group read per step for the squad)
     if (!this.atRest()) return false;
     // E-SLEEP.5: never while ANOTHER living body (any group or faction) is close enough to touch it — separation would
@@ -1379,6 +1351,67 @@ export class NinjaActor implements EnemyActor {
     this.supportVersion = v;
     this.supportCount = n;
     return ok;
+  }
+  /**
+   * The opening of every update after its slept credit: placement, its squad's step context, the distraction feed, a
+   * pending squad stand-down, its timers and per-step resets. Shared by update() and a held corpse's step (CORPSE HOLD),
+   * so the two cannot diverge.
+   */
+  private openStep(ctx: SimContext): void {
+    const dt = ctx.dt;
+    if (!this.placed) {
+      this.placed = true;
+      placeOnGround(ctx.physics, this.pos, R);
+    }
+    this.squad?.observe(ctx);
+    // DISTRACTION: a player projectile hitting a solid within STEALTH.noiseImpact draws an unaware / suspicious ninja to
+    // the impact point (investigate only: it never alerts on its own; alert / searching ninjas ignore it)
+    const ears = earsFor(ctx);
+    this.earsRef = ears;
+    ears.tick(ctx.time);
+    if (!this.dead && ears.lastSeq > this.heardSeq) {
+      for (const im of ears.impacts) {
+        if (im.seq <= this.heardSeq) continue;
+        if (!this.lurking && (this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact)
+          this.hearImpact(ctx, im);
+      }
+      this.heardSeq = ears.lastSeq;
+    }
+    if (this.standDownPending) {
+      // E-RESUME.1: ONE squad-level stand-down per event, before any member runs perception or ambush logic this step —
+      // the first member to update resets the squad and every pending member of it (dormant ones too); a member that
+      // already stood down this step is not reset again (one cue per ambush, never a second spring)
+      this.squad?.standDown();
+      for (const m of ctx.actors) {
+        if (!(m instanceof NinjaActor) || m.groupId !== this.groupId || !m.standDownPending) continue;
+        m.standDownPending = false;
+        if (m.alive()) m.standDown(ctx);
+      }
+      this.standDownPending = false;
+    }
+    this.health.tick(dt);
+    this.steer.clearOutputs();
+    this.steer.tick(dt);
+    this.lastGoal = null;
+    this.forceVel = null;
+    this.pincerSpot = false;
+    if (this.brakeNext) {
+      // the back-step ended last tick: zero horizontal speed (no coasting)
+      this.vel.x = 0;
+      this.vel.z = 0;
+      this.brakeNext = false;
+    }
+    this.shoutFlash = Math.max(0, this.shoutFlash - dt);
+  }
+  /**
+   * CORPSE HOLD (shared/corpse.ts): a HELD corpse's step — exactly its dead update without the body step (which, settled
+   * in an unchanged world, would change nothing): the same opening, its death time and its animation clock.
+   */
+  private corpseStep(ctx: SimContext): void {
+    this.creditSlept(ctx);
+    this.openStep(ctx);
+    this.deadTime += ctx.dt;
+    this.updateAnim(ctx.dt);
   }
   /**
    * E-SLEEP.1, the opening of EVERY step a member advances (update() and the held tick share it): the time since its last
@@ -1464,6 +1497,8 @@ export class NinjaActor implements EnemyActor {
     return true;
   }
   private neverSleeps = false;
+  /** CORPSE HOLD (shared/corpse.ts). */
+  private readonly corpse = new CorpseHold();
   /** Killed by a finisher: the corpse opens with the 'finished' pose (REWARD.finisher.duration). */
   private finished = false;
   /** It keeps its squad's stirred set itself (Squad.atRest reads other classes' awareness() instead). */
