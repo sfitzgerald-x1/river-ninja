@@ -899,8 +899,13 @@ export class PhysicsWorld {
    *  (not every cell of its bounding box) and stops at the first solid hit; only when no solid is hit does it run the
    *  same terrain march as raycast. */
   lineOfSight(a: Vec3, b: Vec3): boolean {
-    // beyond any sight line in play, the whole-box path (raycast's own), so the cell walk's padding bound below holds
-    if (Math.abs(b.x - a.x) + Math.abs(b.z - a.z) > LOS_WALK_MAX) return this.castInto(a, b, this.hitBest) === RAY_MISS;
+    // beyond any sight line in play (long, or far from the origin, where a coordinate's own rounding outgrows the walk's
+    // pad), the whole-box path (raycast's own), so the cell walk's padding bound below holds
+    if (
+      Math.abs(b.x - a.x) + Math.abs(b.z - a.z) > LOS_WALK_MAX ||
+      Math.max(Math.abs(a.x), Math.abs(a.z), Math.abs(b.x), Math.abs(b.z)) > LOS_WALK_MAX_COORD
+    )
+      return this.castInto(a, b, this.hitBest) === RAY_MISS;
     if (this.anySolidOnSegment(a, b)) return false;
     return this.castInto(a, b, this.hitBest, true) === RAY_MISS;
   }
@@ -1107,6 +1112,9 @@ export class PhysicsWorld {
 const LOS_CELL_PAD = 1e-3;
 /** m (|Δx| + |Δz|): longer sight lines use the whole-box path (no gameplay line comes near; keeps the walk's pad small). */
 const LOS_WALK_MAX = 4096;
+/** m: sight lines with an end farther than this from the origin on x or z use the whole-box path too (at 2^20 m a
+ *  coordinate's rounding is ~1e-10 m, far below the walk's pad; every level lies within a few km). */
+const LOS_WALK_MAX_COORD = 2 ** 20;
 const RAY_MISS = 0;
 const RAY_SOLID = 1;
 const RAY_INSIDE = 2;

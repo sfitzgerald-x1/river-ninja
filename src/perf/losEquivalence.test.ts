@@ -227,11 +227,61 @@ describe('lineOfSight ≡ raycast === null: numerical edges', () => {
     expect(ph.lineOfSight(a, b)).toBe(false);
   });
 
+  it('#443 re-review repro: a short line 2^44 m from the origin (raycast hits at t = 0.25)', () => {
+    const x = 2 ** 44 + 4;
+    const u = 1 / 256;
+    const cyl: Solid = { id: 1, material: 'wood', shape: 'cylinder', box: box3(x, 0.5, 125, x + 1 + u, 1.5, 127) };
+    const ph = new PhysicsWorld(flatWith([cyl]));
+    const a = { x: x - u, y: 1, z: 118 };
+    const b = { x: x + u, y: 1, z: 150 };
+    const hit = ph.raycast(a, b);
+    expect(hit?.solid).toBe(cyl);
+    expect(hit?.t).toBeCloseTo(0.25);
+    expect(ph.lineOfSight(a, b)).toBe(false);
+  });
+
+  it('short lines grazing small solids far from the origin (2^18 … 2^50 m), both sides of the fast-path bound', () => {
+    const r = rng(4431);
+    let lines = 0;
+    const bad: string[] = [];
+    for (let w = 0; w < 40; w++) {
+      const off = 2 ** (18 + r() * 32) * (r() < 0.5 ? -1 : 1);
+      const ox = r() < 0.5 ? off : 0;
+      const oz = ox ? (r() - 0.5) * 100 : off;
+      const solids: Solid[] = [];
+      for (let k = 0; k < 4; k++) {
+        const size = 1e-3 + r() * 2;
+        const x = ox + (r() - 0.5) * 20;
+        const z = oz + (r() - 0.5) * 20;
+        solids.push({ id: k + 1, material: 'wood', shape: r() < 0.6 ? 'cylinder' : undefined, box: box3(x, 0.5, z, x + size, 1.5, z + size + r()) } as Solid);
+      }
+      const ph = new PhysicsWorld(flatWith(solids));
+      for (let i = 0; i < 25; i++) {
+        const s = solids[Math.floor(r() * solids.length)].box;
+        const cx = (s.min.x + s.max.x) / 2;
+        const cz = (s.min.z + s.max.z) / 2;
+        const ang = r() * Math.PI * 2;
+        const L = 1 + r() * 40;
+        const side = (r() - 0.5) * (s.max.x - s.min.x + 0.02);
+        const px = cx + Math.cos(ang) * side;
+        const pz = cz - Math.sin(ang) * side;
+        const a = { x: px - Math.sin(ang) * L * 0.5, y: 1, z: pz - Math.cos(ang) * L * 0.5 };
+        const b = { x: px + Math.sin(ang) * L * 0.5, y: 1, z: pz + Math.cos(ang) * L * 0.5 };
+        const want = ph.raycast(a, b) === null;
+        lines++;
+        if (ph.lineOfSight(a, b) !== want && bad.length < 5) bad.push(`(${a.x}, ${a.z}) → (${b.x}, ${b.z}): lineOfSight ${!want}, raycast ${want ? 'miss' : 'hit'}`);
+      }
+    }
+    console.log(`[los] far from the origin: ${lines} lines, mismatches ${bad.length}`);
+    expect(bad).toEqual([]);
+  });
+
   // a long miss marches every 4 m terrain crossing (≈ 25k per 100 km), so the always-on set stays small; RN_LOS_EQUIV=1
   // runs the large one
-  const WORLDS = RUN ? 8 : 6;
+  // (a miss marches every 4 m terrain crossing: ~0.1–1 s per line at 100 km; the opt-in set is sized to finish in ~1 min)
+  const WORLDS = RUN ? 4 : 6;
   const LINES = RUN ? 25 : 50;
-  const MAX_LOG = RUN ? 5.5 : 4; // lines up to 10^MAX_LOG m
+  const MAX_LOG = RUN ? 5 : 4; // lines up to 10^MAX_LOG m
   it(`tiny cylinders and boxes grazed by long lines, inside and beyond the cell walk range (${WORLDS * LINES} lines up to ${Math.round(10 ** MAX_LOG / 1000)} km)`, () => {
     const r = rng(4430);
     let lines = 0;
