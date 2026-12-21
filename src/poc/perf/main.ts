@@ -110,7 +110,7 @@ const perf = {
   keysAtSpawn: [] as string[],
   /** every program in three's cache now (type, name, cache key): to tell which variant a mid-run program was */
   programKeys: () => ((cap.renderer?.info.programs ?? []) as unknown as { type?: string; name?: string; cacheKey?: string }[]).map((p) => ({ type: p.type ?? '', name: p.name ?? '', key: p.cacheKey ?? '' })),
-  level: {} as { far?: { variant: string; fields: number; verts: number; tris: number; bytes: number; buildMs: number; material: string }; routeNotes?: string[]; standStart?: { at: string; requested: number; applied?: number }; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
+  level: {} as { far?: { variant: string; fields: number; verts: number; tris: number; bytes: number; buildMs: number; material: string }; routeNotes?: string[]; standStart?: { at: string; section: string; requested: number; applied?: number }; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
 
@@ -228,21 +228,21 @@ void (async () => {
   // (?at=…&skip=n, applied before the player and enemies exist), as real play reaches that point (src/perf/standStart.ts).
   // n needs the level: the level the game builds (the buildLevel hook below — today's case: the prebuilt asset's path is
   // relative to game.html, so this page always builds), or the prebuilt asset the game would load (fetched here too;
-  // the game's own fetch is then a cache hit). Neither → the run is refused after boot. A stand more than a corridor
-  // width off the route is refused (thrown from here: the game's boot fails before anything spawns).
+  // the game's own fetch is then a cache hit). Neither → the run is refused after boot. The count is the level's own:
+  // the authored section the stand is at (standPlan); a stand at none is refused (thrown from here: the game's boot
+  // fails before anything spawns).
   let standLevel: ((level: Level) => void) | null = null;
   if (standAt && hold > 0 && !q.has('at')) {
-    const rail = new Rail(await routeFor(levelName));
     standLevel = (level) => {
       standLevel = null;
-      const plan = standPlan(level, rail, standAt.x, standAt.z);
+      const plan = standPlan(level, standAt.x, standAt.z);
       if ('error' in plan) throw new Error(`perf: ${plan.error}`);
       const n = plan.skip;
       const search = standStartSearch(location.search, standAt, n);
       if (search === null) return;
       history.replaceState(null, '', `${location.pathname}?${search}${location.hash}`);
-      perf.level.standStart = { at: new URLSearchParams(search).get('at')!, requested: n };
-      probe.note(`stand start: at ${standAt.x}, ${standAt.z}, the first ${n} fort(s) to be beaten (the game's debug start)`);
+      perf.level.standStart = { at: new URLSearchParams(search).get('at')!, section: plan.section, requested: n };
+      probe.note(`stand start: at ${standAt.x}, ${standAt.z} (section ${plan.section}), the first ${n} fort(s) to be beaten (the game's debug start)`);
     };
     const assets = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
     const url = prebuiltAssetFor(new URLSearchParams(gatedSearch()), assets);
