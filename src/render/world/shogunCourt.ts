@@ -23,7 +23,14 @@ export function courtPanels() {
     }
     index.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
   };
-  panel(screen, 0, 4.04, -.051, 18.6, 6.97);
+  // Eight hinged leaves, sharing a continuous landscape and alternately
+  // catching the light. The folds stay within 7 cm of the back wall.
+  const leaf = 18.6 / 8, fold = .044, shade = new T.Color(.86, .83, .78);
+  for (let i = 0; i < 8; i++) {
+    const [u, v, w, h] = screen;
+    panel([u + i * w / 8, v, w / 8, h], (3.5 - i) * leaf, 4.04, -.045,
+      Math.hypot(leaf, fold), 6.97, (i % 2 ? -1 : 1) * Math.atan2(fold, leaf), i % 2 ? shade : white);
+  }
   for (const side of [-1, 1]) {
     for (let i = 0; i < 2; i++) {
       panel(silk, side * (11.22 + 3.34 * i), 4.65 + i * .54, -.067, 2.33 - i * .7, 6.63 - i * 1.24);
