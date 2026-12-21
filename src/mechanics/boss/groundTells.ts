@@ -12,7 +12,9 @@
 // published is not re-read by any of the three tells (the Shogun's line is clipped at publication, the Ronin's wedge and a
 // wisp's wedge are fixed when announced); the Ronin's mark after a STAGED displacement no natural play produces (a body
 // moved 10 m mid-tell) still lights where it was announced. A blocked wisp's tell is cancelled only when its two wedges
-// are provably apart by BLOCKED_GAP (wisp.ts): a lit tell with nothing hittable remains possible only within that band.
+// are provably apart by BLOCKED_GAP (wisp.ts): a lit tell with nothing hittable is possible only while the gap is under
+// about 1 cm — the separation test tries edge normals at most 1° off the true direction, so a gap is certainly recognised
+// from 10.23 mm ((1 cm + R(1 − cos 1°)) / cos 1°, R = 1.5 m) and may go unrecognised just above 10 mm.
 import type { SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 
