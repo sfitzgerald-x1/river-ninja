@@ -327,3 +327,82 @@ describe('THE PAD (#462): the box-overlap wedge cuts publish pad = the body box\
 // it is not this branch's. Probably a tick-quantised check in its windup (intervalAllows / plannedCuts / landingClear).
 // Real hit-stop is short; kept here so it is not lost.
 it.skip('(TO TRACE) a risen wisp still charges under sustained hit-stop (every 5th step 0.4 × FIXED_DT)', () => undefined);
+
+// ORDER (the boss reviewer's read of 7a8f5e3e): a synchronous observer of `bossDisengaged` / `bossDefeated` sees ZERO open
+// tells of the boss or of any helper of his (the Ronin's wisps), on every path that ends his fight.
+function openTellWatch(w: { sim: { events: { on(t: string, f: (e: B) => void): unknown } } }, owners: (id: number) => boolean) {
+  const open = new Set<string>();
+  const seen: { ev: string; open: number }[] = [];
+  w.sim.events.on('groundTell', (e: B) => e.litEvent === true && owners(e.ownerId) && open.add(`${e.ownerId}:${e.tellId}`));
+  for (const t of ['groundTellLit', 'groundTellCancel']) w.sim.events.on(t, (e: B) => open.delete(`${e.ownerId}:${e.tellId}`));
+  for (const t of ['bossDisengaged', 'bossDefeated']) w.sim.events.on(t, () => seen.push({ ev: t, open: open.size }));
+  return { open, seen };
+}
+describe('THE FIGHT ENDS: no tell of his or his helpers is open when bossDisengaged / bossDefeated is published', () => {
+  for (const kind of ['cutWedge', 'wispStrike'] as const)
+    for (const path of ['retire', 'stand-down', 'his death', 'the player\'s death'] as const)
+      it(`the Ronin, ${kind === 'cutWedge' ? 'his wedge' : 'a wisp\'s charge'} open: ${path}`, () => {
+        const w = setupReal(roninSpawns(0), rat(0, 0, -2), graveyard(), 0);
+        const wispIds = new Set<number>();
+        w.sim.events.on('groundTell', (e: B) => (e.kind === 'wispStrike' || e.kind === 'wispRise') && wispIds.add(e.ownerId));
+        const watch = openTellWatch(w as never, (id) => id === w.ronin.id || wispIds.has(id));
+        w.run(0.05);
+        rengage(w);
+        const r = w.ronin;
+        const rh = (r as unknown as { health: { hp: number; max: number } }).health;
+        rh.hp = rh.max * 0.55;
+        if (!r.debugStartAttack('step', w.ctx())) throw new Error('no step-strike');
+        for (let i = 0; i < steps(3) && r.debug().state !== 'recover'; i++) w.step();
+        deliverHit(w.ctx(), r, makeHit(w.player, r, { kind: 'swipe' as HitInfo['kind'], damage: 500, poiseDamage: 0, heavy: false, knockback: 3 }));
+        const ph = (w.player as unknown as { health: { hp: number; max: number } }).health;
+        for (let i = 0; i < steps(60) && ![...watch.open].some((k) => (kind === 'cutWedge' ? k.startsWith(`${r.id}:`) : !k.startsWith(`${r.id}:`))); i++) {
+          ph.hp = ph.max;
+          if (kind === 'wispStrike') (r as unknown as { cooldown: number }).cooldown = 99;
+          w.step();
+        }
+        const openBefore = watch.open.size;
+        if (path === 'retire') r.retire(w.ctx());
+        else if (path === 'stand-down') (r as unknown as { disengage(c: SimContext): void }).disengage(w.ctx());
+        else if (path === 'his death') (r as unknown as { die(c: SimContext): void }).die(w.ctx()); // (his death path itself: a lethal blow lands only in his opening)
+        else kill(w as never, r);
+        for (let i = 0; i < steps(2); i++) w.step();
+        console.log(`[order ronin ${kind} ${path}] open before ${openBefore} · seen ${watch.seen.map((s) => `${s.ev}:${s.open}`).join(' ') || 'none'}`);
+        expect(openBefore).toBeGreaterThan(0);
+        expect(watch.seen.length).toBeGreaterThan(0);
+        for (const s of watch.seen) expect(s.open, `${s.ev} published with ${s.open} tell(s) open`).toBe(0);
+      }, 120_000);
+  for (const path of ['retire', 'stand-down', 'his death', 'the player\'s death'] as const)
+    it(`the Shogun, his line in its warning: ${path}`, () => {
+      const w = setupRealMaster(at(0, 0, -2), masterSpawn(at(0, 0, 6)), templeHall());
+      const watch = openTellWatch(w as never, (id) => id === MASTER_ID);
+      const priv = w.master as unknown as { debugSetPhase(c: unknown, p: number): void; debugStartAttack(k: string, c: unknown): boolean; state: string; fireCd: number; disengage(c: SimContext): void };
+      w.run(0.05);
+      engage(w);
+      pastEngageBeat(w);
+      priv.debugSetPhase(w.ctx(), 2);
+      const ph = (w.player as unknown as { health: { hp: number; max: number } }).health;
+      const until = (pred: () => boolean, sec: number) => {
+        for (let i = 0; i < steps(sec) && !pred(); i++) {
+          ph.hp = ph.max;
+          w.step();
+        }
+      };
+      until(() => priv.state === 'idle', 4);
+      priv.fireCd = 0;
+      priv.debugStartAttack('fire', w.ctx());
+      until(() => priv.state === 'idle', 4);
+      priv.fireCd = 0;
+      expect(priv.debugStartAttack('fire', w.ctx())).toBe(true);
+      until(() => watch.open.size > 0, 3);
+      const openBefore = watch.open.size;
+      if (path === 'retire') w.master.retire(w.ctx());
+      else if (path === 'stand-down') priv.disengage(w.ctx());
+      else if (path === 'his death') (w.master as unknown as { die(c: SimContext): void }).die(w.ctx()); // (his death path itself)
+      else kill(w as never, w.master);
+      for (let i = 0; i < steps(2); i++) w.step();
+      console.log(`[order shogun ${path}] open before ${openBefore} · seen ${watch.seen.map((s) => `${s.ev}:${s.open}`).join(' ') || 'none'}`);
+      expect(openBefore).toBe(1);
+      expect(watch.seen.length).toBeGreaterThan(0);
+      for (const s of watch.seen) expect(s.open, `${s.ev} published with ${s.open} tell(s) open`).toBe(0);
+    }, 120_000);
+});
