@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { buildJourney } from '../../world';
 import { farGround, ground } from './ground';
 
@@ -30,7 +30,7 @@ function seam(a:T.Mesh,b:T.Mesh,axis:'x'|'z',cut:number) {
   return Math.max(compare(u,v),compare(v,u));
 }
 
-it.each([1,42])('carries the playable Journey grid into three draw-only distant fields, seed %i',seed=>{
+function checkRidges(seed:number, diagnostic=false) {
   const level=buildJourney(seed), field=new T.Texture();
   const floor=ground(level.terrain,new T.MeshBasicMaterial(),level.solids);
   expect(farGround({backdrop:level.backdrop},field)).toEqual([]);
@@ -54,6 +54,8 @@ it.each([1,42])('carries the playable Journey grid into three draw-only distant 
   const {originZ,cellSize}=level.farTerrain![1];
   expect([2,4]).toContain(cellSize);
   expect(originZ).toBeGreaterThanOrEqual(cellSize===4 ? -462 : -460);
+  if(diagnostic) expect(cellSize).toBe(2);
+  else expect(triangles).toBeLessThanOrEqual(83_000);
   expect(triangles).toBe(9_520+2*2*(88/cellSize)*((890-originZ)/cellSize));
   const gap=Math.max(seam(floor,north,'z',890),seam(floor,west,'x',-150),seam(floor,east,'x',150),
     seam(west,north,'z',890),seam(east,north,'z',890));
@@ -61,4 +63,15 @@ it.each([1,42])('carries the playable Journey grid into three draw-only distant 
   expect(gap).toBeLessThan(.00003);
   for(const m of meshes) m.geometry.dispose();
   north.material.dispose(); field.dispose(); floor.geometry.dispose(); floor.material.dispose();
+}
+
+it.each([1,42])('carries the playable Journey grid into three draw-only distant fields, seed %i',seed=>{
+  checkRidges(seed);
+},30_000);
+
+// FAR_SIDE_DIAGNOSTIC=2 adds the quality reference. Neither a smaller
+// generated cell nor FAR_SIDE_CELL=2 exempts the shipping tests above.
+it.runIf(import.meta.env.FAR_SIDE_DIAGNOSTIC==='2')('checks the 2 m reference seams outside the shipping budget',()=>{
+  vi.stubEnv('FAR_SIDE_CELL','2');
+  try { checkRidges(1,true); } finally { vi.unstubAllEnvs(); }
 },30_000);
