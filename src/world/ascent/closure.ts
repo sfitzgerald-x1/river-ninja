@@ -5,7 +5,7 @@
 // no way on (the player is returned); calm water is swum / run on. Checks (ascent/validate.ts): nothing beyond the HARD
 // line (the way on past the seal) is ever reached with the seals closed, and every reached top on or near the arena pad
 // is cover (≤ 0.6 m), a boss-usable deck (≤ 4.5 m) or a soft perimeter wall top (≤ 4 m).
-import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import { CROUCH_HEIGHT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Level, Solid } from '../../core/contract';
 import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -245,11 +245,15 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       const z = u.z + ((v.z - u.z) * i) / n;
       let cl = ceil;
       let roofed = false;
-      for (const r of roofsV) if (x >= r.box.min.x && x <= r.box.max.x && z >= r.box.min.z && z <= r.box.max.z) { cl = Math.min(cl, r.box.min.y - 1.7); roofed = true; }
+      let roofUnder = Infinity; // (the lowest roof underside over this sample: a crouched body fits up to it − CROUCH_HEIGHT)
+      for (const r of roofsV) if (x >= r.box.min.x && x <= r.box.max.x && z >= r.box.min.z && z <= r.box.max.z) { cl = Math.min(cl, r.box.min.y - 1.7); roofUnder = Math.min(roofUnder, r.box.min.y); roofed = true; }
       const tH = phys.terrain.height(x, z);
-      if (tH > cl) return false;
+      if (!roofed && tH > cl) return false;
       const k = idx(x, z);
-      if (k < 0) continue;
+      if (k < 0) {
+        if (roofed && tH > Math.min(ceil, roofUnder - CROUCH_HEIGHT)) return false;
+        continue;
+      }
       if (!roofed) {
         // (the parent's rule, unchanged: the body at the highest feet height the ceilings allow)
         for (const s of cellSolids[k]) {
@@ -265,16 +269,21 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       // UNDER A ROOF OVER THE LANDING the roof caps the feet at its underside − 1.7, but that cap is a CEILING, not a height
       // the body must fly at (Sol's #451 review): the body passes at ANY feet height from the ground up to the cap that no
       // solid occupies — so a hanging beam is passed BELOW, as the real player does (an open-sided roof over a pit), while a
-      // hall walled to its roof still stops the flight (its wall fills every feet height from the ground to the cap)
-      const bans: [number, number][] = [];
+      // hall walled to its roof still stops the flight (its wall fills every feet height from the ground to the cap).
+      // AND ON THE GROUND HE CROUCHES (Sol's re-read): at the ground's own height the body is CROUCH_HEIGHT tall, so a roof
+      // whose entrance leaves 1.05 … 1.7 m over the ground is passed crouched (he stands again where it is higher) — the
+      // same bans, with the crouched height, at the ground only
+      const bans: [number, number, number][] = [];
       for (const s of cellSolids[k]) {
         if (s === u.solid || s === v.solid) continue;
         if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
         if (roofsV.includes(s)) continue; // (the roof itself is passed under)
-        bans.push([s.box.min.y - 1.7, s.box.max.y]);
+        bans.push([s.box.min.y - 1.7, s.box.max.y, s.box.min.y - CROUCH_HEIGHT]);
       }
-      const fits = (f: number) => f >= tH - 1e-9 && f <= cl + 1e-9 && bans.every(([a, b]) => !(f > a + 1e-3 && f < b - 1e-3));
-      if (!fits(tH) && !fits(cl) && !bans.some(([a, b]) => fits(b) || fits(a))) return false;
+      const free = (f: number) => bans.every(([a, b]) => !(f > a + 1e-3 && f < b - 1e-3));
+      const fits = (f: number) => f >= tH - 1e-9 && f <= cl + 1e-9 && free(f);
+      const crouched = tH <= Math.min(ceil, roofUnder - CROUCH_HEIGHT) + 1e-9 && bans.every(([, b, c]) => !(tH > c + 1e-3 && tH < b - 1e-3));
+      if (!crouched && !fits(tH) && !fits(cl) && !bans.some(([a, b]) => fits(b) || fits(a))) return false;
     }
     return true;
   };

@@ -13,6 +13,7 @@ import { buildAscent } from './build';
 import { airAcross, CLOSURE_OPTS, phaseZ, REACH, reachClosure } from './closure';
 import { reachedPins } from './reachPins.testkit';
 import { buildJourney } from './journey';
+import { rig } from '../../mechanics/player/testkit';
 
 describe('the reach table', () => {
   // FIRST IN THE FILE, building in the parent script's order (today 1, journey 1, today 2, journey 2, …): `landforms.ts`'s
@@ -79,6 +80,33 @@ describe('the reach table', () => {
     expect(phaseZ(a)).toBeCloseTo(144.5, 6);
     expect(phaseZ(j)).toBe(fj.shrine ? fj.shrine.z : fj.bounds.max.z);
     console.log(`Phase from z ${phaseZ(j)} (journey; fort 3 ${fj.bounds.min.z}…${fj.bounds.max.z}) / ${phaseZ(a)} (today; fort 3 ${fa.bounds.min.z}…${fa.bounds.max.z})`);
+  });
+  it("UNDER A ROOF HE CROUCHES (Sol's re-read of #451): the real player sneaks under a roof 1.65 m over the ground and stands where it drops away; the closure reaches the same place, and not past a wall to the roof or under a roof too low to crouch under", () => {
+    // Sol's repro: one roof (underside 1.65 over the entrance), the ground falling 0.45 m from z 1 to z 4 under it
+    const height = (_x: number, z: number) => -0.45 * Math.min(1, Math.max(0, (z - 1) / 3));
+    const roof = { id: 1, box: box3(-10, 1.65, 0, 10, 1.95, 25), material: 'wood', tag: 'roof' } as Solid;
+    const mk = (solids: Solid[]): Level => ({
+      terrain: terrainFromFn(-60, -60, 1, 121, 121, height), zones: [], rivers: [], decor: [], forts: [], checkpoints: [],
+      spawns: { player: { x: 0, y: 0, z: -3.5 }, playerYaw: 0, enemies: [] }, solids,
+    }) as unknown as Level;
+    // THE REAL PLAYER: forward + sneak at yaw 0 for 240 steps, then released for 30: grounded and standing past z 4.5
+    const r = rig({ x: 0, y: 0, z: -3.5 }, { level: (l) => Object.assign(l, mk([roof]), { name: l.name, bounds: l.bounds, backdrop: l.backdrop }) });
+    r.run(240, { down: ['forward', 'sneak'], yaw: 0 });
+    r.run(30, {});
+    console.log(`CROUCH real player: (${r.p.pos.x.toFixed(3)}, ${r.p.pos.y.toFixed(3)}, ${r.p.pos.z.toFixed(3)}) grounded ${r.p.motor.grounded}`);
+    expect(r.p.motor.grounded).toBe(true);
+    expect(r.p.pos.z).toBeGreaterThanOrEqual(4.5);
+    expect(Math.abs(r.p.pos.y + 0.45)).toBeLessThan(0.01);
+    // THE CLOSURE, in Sol's domain: a reached node at z ≥ 4.5 on the ground at − 0.45
+    const reached = (L: Level) => {
+      const cl = reachClosure(L, { x0: -2, z0: -8, x1: 2, z1: 15 }, [{ x: 0, y: 0, z: -3.5 }]);
+      return cl.nodes.some((n, i) => cl.reached[i] && n.z >= 4.5 && Math.abs(n.y + 0.45) < 0.01);
+    };
+    expect(reached(mk([roof]))).toBe(true);
+    // a wall from the ground to the roof across the entrance: no way in (the sealed-wall rejection unchanged)
+    expect(reached(mk([roof, { id: 2, box: box3(-10, -1, 0, 10, 1.65, 0.5), material: 'stone', tag: 'wall' } as Solid]))).toBe(false);
+    // a roof too low to crouch under (0.9 m over the entrance's ground: under CROUCH_HEIGHT 1.05): no way in
+    expect(reached(mk([{ ...roof, box: box3(-10, 0.9, 0, 10, 1.2, 25) } as Solid]))).toBe(false);
   });
   it('an OPEN roof over the landing: the flight passes BELOW a hanging beam (Sol\'s fixture); a wall to the roof still stops it', () => {
     // a 1 m launch ledge, a 6 m pit (20 m deep: no way round or out), the landing ground beyond; an open-sided roof over the
