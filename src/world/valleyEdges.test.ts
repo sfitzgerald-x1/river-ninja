@@ -183,6 +183,23 @@ describe("the valley's edges over legs 1–3", () => {
         else if (nearReach[k]) classSteeper++;
         else classFar++;
       }
+      // (4b) THE FOREST BESIDE THE STRETCH (z 552 … 640, the lead ad16cd91): the reached vertex nearest each side's band, and
+      // the classes changed within reach there (counted inside `classNear`)
+      const forest: string[] = [];
+      for (const sgn of [-1, 1] as const) {
+        let nearest = Infinity;
+        let nAt = '';
+        for (const k of reached) {
+          if (Z(k) < 552 || Z(k) > 640) continue;
+          const d = E.x0 - sgn * X(k);
+          if (d < nearest) [nearest, nAt] = [d, `(${X(k)}, ${Y[k].toFixed(1)}, ${Z(k)})`];
+        }
+        forest.push(`${sgn < 0 ? 'west' : 'east'}: nearest reached ${nearest} m from the band's foot at ${nAt}`);
+      }
+      const forestClass = classNear.filter((l) => {
+        const m = /\((-?[\d.]+), (-?[\d.]+)\)/.exec(l);
+        return m && +m[2] >= 552 && +m[2] <= 640;
+      }).length;
       // (5) the mask
       const keep = info.keepOut ?? [];
       const maskBad: string[] = [];
@@ -213,7 +230,7 @@ describe("the valley's edges over legs 1–3", () => {
         `VALLEY EDGES seed ${seed}: ${changed} vertices raised (max ${maxUp.toFixed(2)} m), lowered ${lowered}, outside the footprint ${outside.length}; the crest's longest ≤ 2 m run: ${runs.join(', ')}; ` +
           `farthest reached |x| ${farthest} (legs 1–3); reached within 10 m of the sides ${nearSide.length}; band vertices reached ${reachedBand.length}; least slack of the raised ground ${worst.toFixed(2)} m at ${wAt}; ` +
           `walkability: within reach made walkable or sheer→steep ${classNear.length}${classNear.length ? ': ' + classNear.slice(0, 6).join(' ') : ''}, made steeper ${classSteeper}, beyond reach ${classFar}; the mask ${maskN} vertices, bad ${maskBad.length}${maskBad.length ? ': ' + maskBad.slice(0, 8).join(' ') : ''}; ` +
-          `the side fields from z ${first}, seam ${seam.toExponential(2)} m; removed ${(info.valleyEdges?.removed ?? []).map((r) => '#' + r.id).join(' ') || 'none'}, decor ${info.valleyEdges?.decor ?? 0}`,
+          `the forest (z 552 … 640): ${forest.join('; ')}, classes made walkable / eased within reach there ${forestClass}; the side fields from z ${first}, seam ${seam.toExponential(2)} m; removed ${(info.valleyEdges?.removed ?? []).map((r) => '#' + r.id).join(' ') || 'none'}, decor ${info.valleyEdges?.decor ?? 0}`,
       );
       expect(changed, 'the pass ran').toBeGreaterThan(0);
       expect(lowered, 'a vertex lowered').toBe(0);
