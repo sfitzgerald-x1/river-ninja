@@ -210,6 +210,14 @@ export interface Solid {
    * so you collide with the visible bark and not the box corners. Wall contacts report the radial normal.
    */
   shape?: 'box' | 'cylinder';
+  /** NEVER A PLACE TO STAND OR A HOLD (a pagoda's eave, a thin wall's or screen's top, a pier, a bell's dome). No body is
+   *  ever grounded, supported, stepped up or placed on its top: a body that comes down on it is shed to the side onto
+   *  footing, as off a tree trunk's top; and its faces are never grabbed, mantled, climbed or wall-run. Otherwise it is an
+   *  ordinary solid: it stops a body like a wall (none of a trunk's stem deflection) and blocks sight and projectiles.
+   *  Independent of `tag`, so a renderer still draws the piece by its own tag. Level validators allow it only where the
+   *  top does not read as footing: a piece whose exposed top is nowhere wider than 1.5 m, or a named roof or dome; never
+   *  on a broad flat top. Absent = an ordinary top. */
+  slideTop?: boolean;
 }
 
 /** Non-solid volumes that change movement, stealth or rendering. */
