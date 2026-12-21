@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildAscent, buildJourney } from '../world';
 import { Rail } from './route';
-import { standPlan, STAND_SNAP, standStartSearch } from './standStart';
+import { atWithStandError, standPlan, STAND_SNAP, StandStart, standStartSearch } from './standStart';
 
 describe('perf stand start: the forts behind a stand are the level\'s own count (its sections), else refused', () => {
   const level = { sections: [
@@ -78,3 +78,47 @@ describe('Rail', () => {
     expect([rail.distance(30, 250), rail.distance(0, 1040), rail.distance(-7, 3)]).toEqual([30, 40, 7]);
   });
 });
+
+describe('the stand start wiring (Sol, #458): a refusal reaches the caller on every path; ?at + &stand is refused', () => {
+  const level = { sections: [{ id: 'leg4-forest', pos: { x: 18, y: 68, z: 568 }, skip: 3 }] };
+  const page = (stand: { x: number; z: number; y?: number }, search = 'run=1&hold=12') => {
+    let q = search;
+    const s = new StandStart(stand, () => q, (n) => (q = n));
+    return { s, query: () => q };
+  };
+  it('prebuilt path: a refused stand REJECTS (not swallowed with fetch errors)', async () => {
+    const { s } = page({ x: 44.5, z: 235.5 });
+    await expect(s.fromPrebuilt(async () => level)).rejects.toThrow('not within');
+    expect(s.done).toBe(false);
+    expect(() => s.booted()).toThrow('refusing');
+  });
+  it('prebuilt path: a fetch / parse failure is caught; the build path then applies it, or booted() refuses', async () => {
+    const a = page({ x: 18, z: 568 });
+    await a.s.fromPrebuilt(async () => {
+      throw new Error('HTTP 404');
+    });
+    expect(a.s.done).toBe(false);
+    expect(() => a.s.booted()).toThrow('refusing');
+    a.s.apply(level); // the build path
+    expect(() => a.s.booted()).not.toThrow();
+    const b = page({ x: 44.5, z: 235.5 });
+    await b.s.fromPrebuilt(async () => null);
+    expect(() => b.s.apply(level)).toThrow('not within'); // build path: refused too
+  });
+  it('prebuilt path: an accepted stand hands the game its start once', async () => {
+    const { s, query } = page({ x: 18, z: 568, y: 68 });
+    await s.fromPrebuilt(async () => level);
+    expect(s.info).toEqual({ at: '18,68,568', section: 'leg4-forest', requested: 3 });
+    expect(new URLSearchParams(query()).get('skip')).toBe('3');
+    s.apply({ sections: [] }); // already applied: the build path does not re-judge it
+    expect(s.done).toBe(true);
+  });
+  it('an explicit ?at= with a &stand= is refused outright', () => {
+    expect(atWithStandError(new URLSearchParams('at=start&hold=12&stand=18,568'), true)).toMatch('refused');
+    expect(atWithStandError(new URLSearchParams('at=leg4-forest&hold=12'), false)).toBeNull();
+    expect(atWithStandError(new URLSearchParams('hold=12&stand=18,568'), true)).toBeNull();
+    const { s } = page({ x: 18, z: 568 }, 'at=start&hold=12&stand=18,568');
+    expect(() => s.apply(level)).toThrow('refused'); // and the wiring itself never lets one through
+  });
+});
+
