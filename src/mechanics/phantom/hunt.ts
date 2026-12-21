@@ -39,7 +39,7 @@ export const HUNT_WAVES = { wave: 2, lull: 22, lullTravel: 45 }; // (the Lead's 
 /** THE STAND (s): after its recovery a striker stays on foot, materialised and targetable, `after` s longer before it may
  *  phase or strike again — the punish window the game's loop needs (the Lead's lever; sized by the bench). Mutable for
  *  the bench; default as before (0) until it is ruled. */
-export const HUNT_STAND = { after: 0 };
+export const HUNT_STAND = { after: 3 }; // (the Lead's provisional ruling f2702cad: S = 3 s — fighting back pays in kills; nobody else's row moves)
 /** HOLD WHILE PUNISHED (the Lead's e68b6657): while he is PUNISHING a striker that stands its recovery or its stand, no
  *  OTHER hunter's telegraph may START (one already open plays out). Punishing = a sword swing of his whose wedge reaches
  *  that standing striker (its active frames, `swingActive`, + `grace` after it, so the gaps inside a combo do not release
