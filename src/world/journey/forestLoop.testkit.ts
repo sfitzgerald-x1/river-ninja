@@ -1,6 +1,7 @@
 // The forest loop's parts on a finished level (for forestLoop.test.ts and forestLoopWalk.test.ts).
 import type { Level } from '../../core/contract';
 import { JOURNEY_PARTS } from '../ascent/journey';
+import { clearRemovesDecor, clearRemovesZone } from './apply';
 import type { LegStructures } from './types';
 
 export function loopParts(L: Level): { leg4: LegStructures; loop: LegStructures } {
@@ -45,10 +46,14 @@ export function loopRecords(L: Level): {
     return false;
   };
   return {
-    decor: (d) => decor.has(key(d.kind, d.pos.x, d.pos.z)),
-    zone: (z) => zones.has(zkey(z)),
+    // (an item it ADDED, or one its clears REMOVE — by apply.ts's own rule, nothing else under a clear's box: a shell clear
+    // removes no zone, so no zone is exempted by it — Sol's review of #434)
+    decor: (d) => decor.has(key(d.kind, d.pos.x, d.pos.z)) || clearRemovesDecor(clears, d),
+    zone: (z) => zones.has(zkey(z)) || clearRemovesZone(clears, z),
     // (a solid it ADDED — its recorded id range — or one its clears REMOVE)
     solid: (s) => ranges.some(([a, b]) => s.id >= a && s.id < b) || removes(s),
-    cleared: (x, z) => clears.some((c) => x >= c.box.min.x && x <= c.box.max.x && z >= c.box.min.z && z <= c.box.max.z),
+    // (NO position-only exemption: what a clear removes is answered exactly by decor / zone / solid above — Sol's review of
+    // #434: "anything centred in a clear" hid an unrelated kill volume at (6, 680))
+    cleared: () => false,
   };
 }

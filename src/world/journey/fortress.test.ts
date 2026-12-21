@@ -12,6 +12,7 @@ import { Heightfield } from '../../core/terrain';
 import { createPlayer } from '../../mechanics/player';
 import { buildJourney } from '../ascent/journey';
 import { bodySurvey } from '../bodySurvey';
+import { loopRecords } from './forestLoop.testkit';
 import { FORTRESS } from './fortress';
 import { lateBlockProblems } from './lateOrder';
 import { LEG4 } from './leg4';
@@ -194,4 +195,19 @@ describe('the fortress shell, step 2a: the curtain, G0, the water gate, W0 and t
       expect(stuck).toEqual([]);
     });
   }
+});
+
+describe('the late structures\' exemptions are exactly what they add and remove (Sol\'s review of #434)', () => {
+  it('seed 1: no zone is exempted that a late structure neither added nor removes — the kill volume near (6, 680) among them; no position-only exemption', { timeout: 600000 }, () => {
+    const L = buildJourney(1);
+    const rec = loopRecords(L);
+    // (the shell's clears carry `zones: false`: they remove no zone; the loop's clears remove only grass / thicket)
+    const bad = L.zones.filter((z) => z.kind !== 'grass' && z.kind !== 'thicket' && rec.zone(z));
+    expect(bad.map((z) => `${z.kind} (${((z.box.min.x + z.box.max.x) / 2).toFixed(1)}, ${((z.box.min.z + z.box.max.z) / 2).toFixed(1)})`)).toEqual([]);
+    const near = L.zones.filter((z) => z.box.min.x <= 6 && z.box.max.x >= 6 && z.box.min.z <= 680 && z.box.max.z >= 680);
+    for (const z of near) expect(rec.zone(z), `${z.kind} at (6, 680) exempted`).toBe(false);
+    // (and no point is exempted by position alone)
+    for (const [x, z] of [[6, 680], [26, 684], [50, 700]] as const) expect(rec.cleared(x, z)).toBe(false);
+    console.log(`FORTRESS exemptions seed 1: ${near.length} zone(s) at (6, 680) — none exempted; ${L.zones.filter((z) => rec.zone(z)).length} zones exempted, all grass / thicket`);
+  });
 });
