@@ -1,0 +1,175 @@
+// (deck stall, Mechanics Lead e2c6c7d9 / a64fc7fb) THE HOLLOW RONIN NEVER STANDS IDLE BEFORE A PLAYER HE CANNOT SEE.
+// His attack choice needs sight; a deck's edge hid a player 7.2 m off in plan (beyond `feel`), his walk never steps off a
+// drop, and a portal existed (so the unreachable fallback never fired): on main he stood 147 s (enemies coder, seed 85).
+// PRESSED (RONIN_AI.pressAfter): idle, engaged, the unseen player inside the seal box → seen for CHOOSING only; a pressed
+// cut opens only where the player can see its mark. Every case: his real court (journey seed 1, A3), escorts dead, the
+// real Player held still.
+import { describe, expect, it } from 'vitest';
+import type { Level } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { FIXED_DT } from '../../core/contract';
+import { GateController } from '../../core/gates';
+import { emptyInput } from '../../core/input';
+import { buildJourney } from '../../world/ascent/journey';
+import { setupReal } from './testkit';
+import { RONIN_AI } from './ronin';
+type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const FLOOR = 52.0;
+let LEVEL: Level | null = null;
+const level = (): Level => (LEVEL ??= buildJourney(1, { arenas: ['A3'] }));
+
+type Out = { starts: number[]; pressed: number; pressedUnseenMark: number; maxGap: number; firstStart: number; tells: number; hits: number; earlyHits: number; unreachable: boolean; resetAt: number; endPos: Vec3 };
+
+function run(him: Vec3, ply: Vec3, opts: { sneak?: boolean; seconds?: number } = {}): Out {
+  const lv = level();
+  const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+  const w = setupReal(lv.spawns.enemies.filter((e) => e.groupId === boss.groupId), ply, lv, 0) as B;
+  const s = w.sim;
+  const gates = new GateController(s, { swing: true });
+  const input = emptyInput();
+  if (opts.sneak) input.down.sneak = true;
+  const step = () => { s.step(input, FIXED_DT); gates.step(); };
+  step();
+  for (const e of w.phantoms as B[]) e.die(w.ctx(), true);
+  const r = w.ronin;
+  r.notice(w.ctx(), { ...w.player.pos }, 'boss');
+  Object.assign(r.pos, him);
+  Object.assign(w.player.pos, ply);
+  const t0 = s.time;
+  const out: Out = { starts: [], pressed: 0, pressedUnseenMark: 0, maxGap: 0, firstStart: -1, tells: 0, hits: 0, earlyHits: 0, unreachable: false, resetAt: -1, endPos: { x: 0, y: 0, z: 0 } };
+  const tellAt: { t: number; d: number }[] = [];
+  let vanishTo: Vec3 | null = null;
+  s.events.on('teleport', (e: B) => { if (e.actorId === r.id && e.phase === 'vanish') vanishTo = { ...e.to }; });
+  s.events.on('enemyTelegraph', (e: B) => { if (e.enemyId === r.id) { out.tells++; tellAt.push({ t: s.time, d: e.duration }); } });
+  s.events.on('playerDamaged', () => {
+    out.hits++;
+    const last = tellAt[tellAt.length - 1];
+    if (!last || s.time - last.t < last.d - FIXED_DT - 1e-9) out.earlyHits++;
+  });
+  s.events.on('bossDisengaged', () => { if (out.resetAt < 0) out.resetAt = s.time - t0; });
+  let prev = r.debug().state as string;
+  const eyeOf = () => { const b = w.player.bounds(); return { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 }; };
+  const n = Math.round((opts.seconds ?? 30) / FIXED_DT);
+  for (let i = 0; i < n; i++) {
+    vanishTo = null;
+    Object.assign(w.player.pos, { x: ply.x, z: ply.z });
+    w.player.vel.x = 0; w.player.vel.z = 0;
+    w.player.health.hp = w.player.health.max;
+    step();
+    const st = r.debug().state as string;
+    if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) {
+      out.starts.push(s.time - t0);
+      if (r.lastStartPressed) {
+        out.pressed++;
+        if (st === 'stepVanish' && vanishTo && !s.physics.lineOfSight(eyeOf(), { x: (vanishTo as Vec3).x, y: (vanishTo as Vec3).y + 0.3, z: (vanishTo as Vec3).z })) out.pressedUnseenMark++;
+      }
+    }
+    if (r.debug().unreachable) out.unreachable = true;
+    prev = st;
+  }
+  const marks = [0, ...out.starts, (opts.seconds ?? 30)];
+  for (let i = 1; i < marks.length; i++) out.maxGap = Math.max(out.maxGap, marks[i] - marks[i - 1]);
+  out.firstStart = out.starts.length ? out.starts[0] : -1;
+  out.endPos = { ...r.pos };
+  return out;
+}
+
+/** The court's standable tops, and for each the nearest BLIND pair each way: his spot on the top (centre or an edge
+ *  midpoint, 0.5 m in) and a clear floor spot inside the seal beyond `feel` (> 4.8 m in plan, ≤ 12 m) from which both
+ *  his eye→chest and eye→head lines are blocked (the stall's geometry); null when the top has none. */
+const TOPS = [348, 349, 364, 1979, 1980, 1970, 1973, 1977];
+type Pair = { top: Vec3; floor: Vec3; dist: number };
+function blindPairs(id: number): { size: string; h: number; heOnTop: Pair | null; playerOnTop: Pair | null } {
+  const lv = level();
+  const sol = lv.solids.find((q) => q.id === id)!;
+  const b = sol.box;
+  const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+  const fort = lv.forts.find((f) => f.id === boss.fortId)! as B;
+  const seal = fort.sealInside ?? fort.courtyard;
+  const w = setupReal([], { x: (b.min.x + b.max.x) / 2, y: b.max.y, z: (b.min.z + b.max.z) / 2 }, lv, 0) as B;
+  const ph = w.sim.physics;
+  const clearFloor = (x: number, z: number) =>
+    x > seal.min.x + 0.6 && x < seal.max.x - 0.6 && z > seal.min.z + 0.6 && z < seal.max.z - 0.6 &&
+    [-0.4, 0, 0.4].every((dx) => [-0.4, 0, 0.4].every((dz) => Math.abs(ph.groundHeight(x + dx, z + dz, 70).y - FLOOR) < 0.25));
+  const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
+  const tops: Vec3[] = [
+    { x: cx, y: b.max.y, z: cz },
+    { x: cx, y: b.max.y, z: b.min.z + 0.5 }, { x: cx, y: b.max.y, z: b.max.z - 0.5 },
+    { x: b.min.x + 0.5, y: b.max.y, z: cz }, { x: b.max.x - 0.5, y: b.max.y, z: cz },
+  ];
+  // eye heights: his ≈ 1.95 m, a standing player's chest 1.1 / head 1.6
+  const blind = (eye: Vec3, at: Vec3) => [1.1, 1.6].every((hgt) => !ph.lineOfSight(eye, { x: at.x, y: at.y + hgt, z: at.z }));
+  let heOnTop: Pair | null = null, playerOnTop: Pair | null = null;
+  for (const t of tops)
+    for (let x = seal.min.x + 0.75; x < seal.max.x; x += 0.5)
+      for (let z = seal.min.z + 0.75; z < seal.max.z; z += 0.5) {
+        const d = Math.hypot(x - t.x, z - t.z);
+        if (d <= 4.8 || d > 12) continue;
+        if ((!heOnTop || d < heOnTop.dist) || (!playerOnTop || d < playerOnTop.dist)) {
+          if (!clearFloor(x, z)) continue;
+          const f = { x, y: FLOOR, z };
+          if ((!heOnTop || d < heOnTop.dist) && blind({ x: t.x, y: t.y + 1.95, z: t.z }, f)) heOnTop = { top: t, floor: f, dist: d };
+          if ((!playerOnTop || d < playerOnTop.dist) && blind({ x, y: FLOOR + 1.95, z }, t)) playerOnTop = { top: t, floor: f, dist: d };
+        }
+      }
+  return { size: `${(b.max.x - b.min.x).toFixed(1)}×${(b.max.z - b.min.z).toFixed(1)}`, h: b.max.y - FLOOR, heOnTop, playerOnTop };
+}
+
+const fmt = (o: Out) => `starts ${o.starts.length} (pressed ${o.pressed}, mark out of view ${o.pressedUnseenMark}) first ${o.firstStart.toFixed(2)} s · max gap ${o.maxGap.toFixed(2)} s · tells ${o.tells} hits ${o.hits} (early ${o.earlyHits}) · unreachable ${o.unreachable} reset ${o.resetAt.toFixed(1)} · ends (${o.endPos.x.toFixed(1)}, ${o.endPos.y.toFixed(2)}, ${o.endPos.z.toFixed(1)})`;
+const at = (v: Vec3) => `(${v.x.toFixed(1)}, ${v.y.toFixed(1)}, ${v.z.toFixed(1)})`;
+
+/** The never-idle rule for one case: a START within 6 s of the last (and of the start), every hit after its full tell, every
+ *  pressed mark in the player's view; `blind` cases must actually be pressed (they stood idle on main). */
+function expectPressedRule(o: Out, blind: boolean) {
+  expect(o.maxGap).toBeLessThanOrEqual(6.0);
+  expect(o.earlyHits).toBe(0);
+  expect(o.pressedUnseenMark).toBe(0);
+  if (blind) expect(o.pressed).toBeGreaterThanOrEqual(1);
+}
+
+describe('the Ronin pressed: never idle before an unseen player in his seal', () => {
+  it('the seed-85 deck stall, both ways: a pressed cut within 6 s, its mark in his view, its full tell', () => {
+    const deck = { x: 51.5, y: 56.2, z: 505.6 }, below = { x: 51.5, y: FLOOR, z: 498.4 };
+    const a = run(deck, below);
+    const m = run(below, deck);
+    console.log(`[deck] seed 85, he on #349 ${at(deck)} / player ${at(below)}: ${fmt(a)}`);
+    console.log(`[deck] seed 85 mirror, player on #349 / he below: ${fmt(m)}`);
+    expectPressedRule(a, true);
+    expectPressedRule(m, true);
+  });
+  it('every court top: its nearest blind pair both ways (pressed where blind; unchanged where he sees him)', () => {
+    for (const id of TOPS) {
+      const g = blindPairs(id);
+      const head = `#${id} ${g.size} +${g.h.toFixed(2)} m`;
+      for (const [label, pair, flip] of [['HE ON TOP', g.heOnTop, false], ['PLAYER ON TOP', g.playerOnTop, true]] as const) {
+        if (!pair) { console.log(`[deck] ${head} ${label}: no blind floor spot beyond feel`); continue; }
+        const o = flip ? run(pair.floor, pair.top) : run(pair.top, pair.floor);
+        console.log(`[deck] ${head} ${label} ${at(pair.top)} / ${at(pair.floor)} ${pair.dist.toFixed(1)} m: ${fmt(o)}`);
+        expectPressedRule(o, false); // (the line test is an estimate of his sight: the rule must hold either way)
+      }
+    }
+  });
+  it('the #347 plinth: a player crouched against its far face', () => {
+    const o = run({ x: 35, y: FLOOR, z: 507.5 }, { x: 35, y: FLOOR, z: 492.5 }, { sneak: true });
+    console.log(`[deck] #347 plinth, player crouched at its south face: ${fmt(o)}`);
+    expectPressedRule(o, false);
+  });
+  it('report (the Lead’s condition 2): a player on each top (centre, edges): does he have a portal / dash?', () => {
+    const lv = level();
+    const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+    for (const id of [...TOPS, 347]) {
+      const b = lv.solids.find((q) => q.id === id)!.box;
+      const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
+      const spots = [{ x: cx, z: cz }, { x: cx, z: b.min.z + 0.4 }, { x: cx, z: b.max.z - 0.4 }, { x: b.min.x + 0.4, z: cz }, { x: b.max.x - 0.4, z: cz }];
+      const res = spots.map((q) => {
+        const w = setupReal(lv.spawns.enemies.filter((e) => e.groupId === boss.groupId), { x: q.x, y: b.max.y, z: q.z }, lv, 0) as B;
+        w.sim.step(emptyInput(), FIXED_DT);
+        return w.ronin.reachable(w.ctx(), { ...w.player.pos }) ? 'yes' : 'NO';
+      });
+      console.log(`[deck] reach #${id} top +${(b.max.y - FLOOR).toFixed(2)} m: centre ${res[0]} · edges ${res.slice(1).join(' ')}`);
+      expect(res.every((r) => r === 'yes')).toBe(true);
+    }
+    expect(RONIN_AI.pressAfter).toBe(4.5);
+  });
+});

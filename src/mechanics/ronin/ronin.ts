@@ -57,6 +57,11 @@ export const RONIN_AI = {
   vision: { range: 22, halfAngleDeg: 80, upDeg: 50, downDeg: 60, eyeHeight: H - 0.15 },
   hold: 3.6, // m he keeps from the player while poised and waiting for his next attack
   feel: 4.6, // m (x/z): an ENGAGED player this close counts as seen whatever blocks the line (hold + 1 m; never a phased one)
+  // (deck stall, Lead e2c6c7d9 / a64fc7fb) PRESSED: idle, the player alive, engaged, not phased and his bounds' centre inside
+  // the seal box (`sealInside ?? courtyard`, the gate controller's test), unseen and unfelt this long since his last attack
+  // START: he counts the player as seen for CHOOSING only (as `feel`), and a pressed cut opens only where the player can
+  // see its mark. Nothing else changes: no new move, no cooldown, the same priority wait and attack gap.
+  pressAfter: 4.5, // s: so a pressed START lands within 6 s of the last (with the lock-priority wait and the attack gap)
   attackGap: 1.0, // s after a recovery (or an evade) before the next attack may start (1.2 before the rework)
   /** THE CUT'S OPENING (rework, the Lead's ruling: an evade opens nothing; the opening is EARNED at the cut). His recovery
    *  after a step-strike / feint cut is always RONIN.stepStrike.recover; what the player deals in it depends on how he
@@ -272,6 +277,12 @@ export class HollowRonin implements BossActor, WispHost {
   private unreachable = false;
   private reachCheckAt = -Infinity;
   private reachCache = true;
+  /** (deck stall) s idle, unseen, with the player inside the seal box, since his last attack START (RONIN_AI.pressAfter). */
+  private pressT = 0;
+  /** (deck stall) this step's choice is PRESSED: portal spots must show their mark to the player (`markSeen`). */
+  private pressed = false;
+  /** (deck stall, tests) whether his last attack START was a pressed one. */
+  lastStartPressed = false;
   private feint: { portals: Vec3[]; realId: number; pending: boolean } | null = null;
   private frame = 0;
   private priorityAt = -Infinity;
@@ -493,7 +504,9 @@ export class HollowRonin implements BossActor, WispHost {
     // (stall2) in his second half a cut is MARKED and never opens on a 'ronin-rock' top: the search itself skips those
     // spots — so the next pass (a rising cut from below the rock) is found, and reachability agrees with what he can
     // actually start (before, a rock-top portal counted as "reachable" while the marked cut refused it: he stood idle)
-    const accept = this.marked() ? (q: Vec3) => !this.onRock(ctx, q) : undefined;
+    const rock = this.marked();
+    const press = this.pressed;
+    const accept = rock || press ? (q: Vec3) => (!rock || !this.onRock(ctx, q)) && (!press || this.markSeen(ctx, q)) : undefined;
     const hit = findPortal(ctx, this.blinker(), target, preferHidden, { radii: RONIN_AI.stepRadii, exclude, spacing: RONIN_AI.feintSpacing, bands: [], passes: HollowRonin.PASSES, accept }, this.portalRejects);
     return hit && (!ctx.player || distXZ(hit, ctx.player.pos) >= gap) ? hit : null;
   }
@@ -518,6 +531,24 @@ export class HollowRonin implements BossActor, WispHost {
    */
   private reachable(ctx: SimContext, tp: Vec3): boolean {
     return this.findPortal(ctx, tp, false) !== null || this.dashReaches(ctx, tp);
+  }
+  /** (deck stall) a PRESSED cut's mark must be in the player's view: a clear line from his eyes (the top of his bounds,
+   *  less 0.15 m: crouched or standing) to just above the portal spot. */
+  private markSeen(ctx: SimContext, q: Vec3): boolean {
+    const p = ctx.player;
+    if (!p) return false;
+    const b = p.bounds();
+    const eye = { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 };
+    return ctx.physics.lineOfSight(eye, { x: q.x, y: q.y + 0.3, z: q.z });
+  }
+  /** (deck stall) the gate controller's "inside" test: the player's bounds' centre in the seal box's XZ footprint. */
+  private inSealBox(p: Actor): boolean {
+    if (!this.fort) return this.inArena(p.pos);
+    const c = (this.fort as { sealInside?: Box3 }).sealInside ?? this.fort.courtyard;
+    const b = p.bounds();
+    const x = (b.min.x + b.max.x) / 2;
+    const z = (b.min.z + b.max.z) / 2;
+    return x >= c.min.x && x <= c.max.x && z >= c.min.z && z <= c.max.z;
   }
   /** He never turns physical closer than this to the player (bodies apart). */
   private handoffGap(ctx: SimContext): number {
@@ -605,6 +636,8 @@ export class HollowRonin implements BossActor, WispHost {
     if (midTeleport) body = preferPost ? (this.safePoint(ctx, this.post) ?? this.safePoint(ctx)) : (this.safePoint(ctx) ?? this.safePoint(ctx, this.post));
     this.unreachable = false;
     this.unreachableT = 0;
+    this.pressT = 0;
+    this.pressed = false;
     this.feint = null;
     this.engaged = false;
     this.health.hp = this.health.max;
@@ -944,6 +977,7 @@ export class HollowRonin implements BossActor, WispHost {
   private perceive(ctx: SimContext): void {
     const p = ctx.player;
     this.seen = false;
+    this.pressed = false;
     if (!p || !p.alive()) return;
     const st = stealthOf(p);
     const nowLost = this.engaged && !!st.phased;
@@ -964,6 +998,19 @@ export class HollowRonin implements BossActor, WispHost {
       this.seen = true;
       this.lastKnown = { ...p.pos };
       if (!this.engaged && this.inArena(p.pos)) this.engage(ctx);
+    }
+    // (deck stall) PRESSED: the clock runs only while he is IDLE (never in a tell, a recovery, a stagger or his phase
+    // change), engaged, and the unseen player is inside the seal box; a sight / feel or an attack START restarts it.
+    // At pressAfter he counts the player as seen for CHOOSING only; the choice itself is unchanged (priority wait, the
+    // attack gap) except that a pressed cut opens only where its mark is in the player's view (findPortal's accept).
+    if (this.seen) this.pressT = 0;
+    else if (this.engaged && this.state === 'idle' && !this.topExit && this.inSealBox(p)) {
+      this.pressT += ctx.dt;
+      if (this.pressT >= RONIN_AI.pressAfter) {
+        this.pressed = true;
+        this.seen = true;
+        this.lastKnown = { ...p.pos };
+      }
     }
   }
 
@@ -1277,7 +1324,9 @@ export class HollowRonin implements BossActor, WispHost {
   /** Three COMPARABLE feint portals: valid, all within feintBand of one distance from the player, at least feintSpreadDeg
    *  apart around him, ordered by bearing. Null when no such triple exists (a plain step-strike then). */
   private feintTriple(ctx: SimContext, target: Vec3): Vec3[] | null {
-    const cands = portalCandidates(ctx, this.blinker(), target, HollowRonin.PASSES[0], this.handoffGap(ctx));
+    let cands = portalCandidates(ctx, this.blinker(), target, HollowRonin.PASSES[0], this.handoffGap(ctx));
+    // (deck stall) a PRESSED feint shows all three marks to the player, else it is a plain step-strike
+    if (this.pressed) cands = cands.filter((c) => this.markSeen(ctx, c.pos));
     const spread = (RONIN_AI.feintSpreadDeg * Math.PI) / 180;
     const sep = (a: number, b: number) => Math.abs(angleDiff(a, b));
     for (let i = 0; i < cands.length; i++)
@@ -1294,6 +1343,9 @@ export class HollowRonin implements BossActor, WispHost {
   }
   private commitPortal(ctx: SimContext, plan: PortalPlan): void {
     const sq = this.squad!;
+    this.pressT = 0; // (deck stall) an attack START
+    this.lastStartPressed = this.pressed;
+    this.pressed = false;
     this.withdrawPriority(sq);
     claimTeleportLock(sq, this.id);
     this.holdsLock = true;
@@ -1546,6 +1598,9 @@ export class HollowRonin implements BossActor, WispHost {
     const t1 = t0 + RONIN.iaiDash.time;
     if (!sq.canSlash(this.id, t0) || !sq.canSlash(this.id, t1)) return false;
     this.withdrawPriority(sq);
+    this.pressT = 0; // (deck stall) an attack START
+    this.lastStartPressed = this.pressed;
+    this.pressed = false;
     sq.reserveSlash(this.id, this.dashContactAt(ctx, p, t0));
     // the WHOLE possible contact window, so a later phantom landing is refused up front (phantom.intervalAllows; TODO:
     // Squad.reserveInterval once it is on main); the at-contact guard stays as the last resort
