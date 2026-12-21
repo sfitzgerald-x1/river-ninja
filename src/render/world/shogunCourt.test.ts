@@ -1,0 +1,51 @@
+import * as T from 'three';
+import { expect, it, vi } from 'vitest';
+import { makeTestLevel } from '../../core/testLevel';
+import { buildAscent } from '../../world/ascent/build';
+import { brazierSparks, shogunCourt } from './shogunCourt';
+
+it('skips non-hall levels and does not dress ordinary campfires', () => {
+  expect(shogunCourt(makeTestLevel())).toBeUndefined();
+  expect(brazierSparks([{kind:'campfire',pos:{x:0,y:0,z:0},scale:1,seed:0,id:0,yaw:0}])).toBeUndefined();
+});
+
+it('follows a translated hall without adding obstacles or crossing a combat lane', async () => {
+  const level = buildAscent(1);
+  const roof = level.solids.find(s => s.tag === 'temple-hall')!.box;
+  const texture = new T.Texture<HTMLImageElement>(), dispose = vi.spyOn(texture, 'dispose');
+  const load = vi.spyOn(T.TextureLoader.prototype, 'load').mockImplementation((_url, done) => {
+    queueMicrotask(() => done?.(texture));
+    return texture;
+  });
+  try {
+    for (const offset of [0, 100]) {
+      roof.min.z += offset;
+      roof.max.z += offset;
+      for (const fire of level.decor) if (fire.tag === 'brazier') fire.pos.z += offset;
+      const {panels, ready, sparks} = shogunCourt(level)!;
+      expect(panels.material.visible).toBe(false);
+      await ready;
+      expect(panels.material.visible).toBe(true);
+      expect(panels.geometry.boundingSphere!.center.z).toBeCloseTo((roof.max.z + roof.min.z)/2 - .6, 0);
+      expect(panels.material.depthWrite).toBe(true);
+      expect(panels.material.transparent).toBe(false);
+      expect(panels.geometry.groups).toHaveLength(0);
+      expect(panels.geometry.index!.count / 3).toBeLessThan(1500);
+      const p = panels.geometry.attributes.position;
+      let bad = 0;
+      for (let i=0; i<p.count; i++) {
+        const x=Math.abs(p.getX(i)), y=p.getY(i)-level.forts[3].gate!.min.y, z=p.getZ(i)-roof.max.z+1;
+        const perimeter = z >= -.07 || x >= 17.93;
+        const exterior = z < -25 && x > 5;
+        if (y < .5 || (!perimeter && !exterior && y < 5)) bad++;
+      }
+      expect(bad).toBe(0);
+      expect(sparks!.geometry.index!.count).toBe(4 * 19 * 6);
+      expect(sparks!.material.depthWrite).toBe(false);
+      expect(sparks!.material.depthTest).toBe(true);
+      sparks!.geometry.dispose(); sparks!.material.dispose();
+      panels.geometry.dispose(); panels.material.dispose();
+    }
+    expect(dispose).toHaveBeenCalledTimes(2);
+  } finally { load.mockRestore(); }
+});

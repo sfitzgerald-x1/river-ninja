@@ -36,6 +36,7 @@ import { mapleLeaves } from './leaves';
 import { tollBanks, tollCrossing } from './toll';
 import { fordShingle, litter, verge } from './verge';
 import { campfires, sakuraCamp } from './campfire';
+import { shogunCourt } from './shogunCourt';
 import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
@@ -69,7 +70,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private renderer?: T.WebGLRenderer;
   private vineMeshes: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
   private restore?: () => void;
-  /** GPU warm-up waits for this level’s forest installation; rejects on streaming failure. */
+  /** GPU warm-up waits for this level’s forest and hall decoration. */
   ready: Promise<void> = Promise.resolve();
   private forestLoad?: AbortController;
 
@@ -330,6 +331,17 @@ export class InkWorldRenderer implements WorldRenderer {
     const sites=this.village?.smoke.length?level.decor.concat(this.village.smoke):level.decor;
     this.hearth = campfires(sites,field,camp,toll?.camp);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
+    const hall = shogunCourt(level);
+    if (hall) {
+      this.root.add(hall.panels);
+      this.rubble.push(hall.panels);
+      this.ready = hall.ready;
+      if (hall.sparks) {
+        this.root.add(hall.sparks);
+        this.rubble.push(hall.sparks);
+        this.animated.push(hall.sparks.material);
+      }
+    }
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
     if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
@@ -408,7 +420,8 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...meshes);
       for(const pond of this.ponds) pond.forest(grove);
     });
-    this.ready = Promise.race([installed, cancelled]).finally(() => {
+    const assets = Promise.all([installed, this.ready]).then(() => {});
+    this.ready = Promise.race([assets, cancelled]).finally(() => {
       clearTimeout(deadline);
       if (this.forestLoad === load) this.forestLoad = undefined;
     });
