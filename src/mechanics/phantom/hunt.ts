@@ -1,169 +1,244 @@
-// THE HUNT (the hunters' forest; the user 2026-12-21: "Build it as drawn"): ground where dispersed hidden white assassins
-// hunt the player BY EAR. One controller per Hunt; its members are the ambush-marked phantom spawns naming its id.
+// THE HUNT (the hunters' forest; the user 2026-12-21: "Build it as drawn"; the contract's `Hunt`, #449): ground where
+// dispersed hidden white assassins hunt the player BY EAR. One controller per Hunt (huntController.ts); its members are
+// the ambush-marked phantom spawns naming its id.
 //
-// This file holds the hunt's pure rules — its tuning, its ground (the bounds polygon, the on-trail grid), the player's
-// pace and the notice radius — and the contract's types as a LOCAL COPY until the captain's core PR lands them
-// (`Level.hunts`, `SpawnPoint.ambush.hunt`, `GameEvents.hunt`, `CharacterView.shadow`; the Mechanics Lead's accepted
-// text, with the boss coder's seven corrections). Read through `huntsOf` / `huntOfSpawn` so the switch to the contract's
-// own fields is one edit here.
-import type { Actor, Level } from '../../core/contract';
+// This file holds the hunt's pure rules: its tuning (PHANTOM_AI.hunt), its ground (the bounds polygon, the exact
+// on-trail test, the glades), the player's pace and the notice by ear, and the authoring validation (MEMBERSHIP).
+import type { Actor, EnemySpawn, Hunt, Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { stealthOf } from '../shared/perception';
 import { MOVE } from '../shared/tuning';
 
-/** (contract, local copy) A hunt's ground and its marks. */
-export interface Hunt {
-  id: number;
-  /** The hunt's ground: a closed XZ polygon (≥ 3 points, either winding). */
-  bounds: { x: number; z: number }[];
-  /** `LevelPath.id`s of its trails. */
-  trails: string[];
-  /** Half-width of "on a trail", metres. Absent = 2.5. */
-  trailHalf?: number;
-  /** Trail clearings (junctions, dead ends): inside one he is on a trail. */
-  clearings?: { pos: Vec3; radius: number }[];
-  /** Lit rests the hunt does not enter. */
-  glades?: { pos: Vec3; radius: number }[];
-}
+export type { Hunt };
 
-/** The hunt's tuning (the Lead's numbers; the contract states only the rules). */
+/** The hunt's tuning (the Lead's numbers; the contract states only the rules). Exposed as PHANTOM_AI.hunt. */
 export const HUNT = {
   /** NOTICE BY EAR (m from the hunter's post, in plan), by the player's pace, on a trail / off the trails. Sneaking is
-   *  heard only from the hunter's FRONT half (its facing ± 90°); standing still is not heard. */
+   *  heard only within `sneak` and only from the hunter's FRONT half (its post's yaw ± 90°, the boundary included);
+   *  below `stillBelow` he is not heard whatever his state. */
   notice: {
     trail: { walk: 9, run: 11, sprint: 14 },
     off: { walk: 12, run: 14, sprint: 16 },
     sneak: 3,
     frontHalfDeg: 90,
   },
-  /** speeds (m/s) below which he counts as standing still, and the pace bands' upper edges (the player's own speeds) */
-  standBelow: 0.5,
+  /** m/s (horizontal): below this he is not heard; the pace bands' upper edges are the player's own speeds */
+  stillBelow: 0.5,
   walkUpTo: MOVE.walkSpeed + 0.25,
   runUpTo: MOVE.runSpeed + 0.25,
   trailHalf: 2.5,
-  /** THE CALL: the nearest sleeping hunter within this of him (m), preferring one within ± callAheadDeg of his heading */
+  /** THE CALL: a sleeping hunter within callRadius (m) of him; ahead of his travel = within ± callAheadDeg of his XZ
+   *  velocity (when he moves faster than stillBelow) */
   callRadius: 30,
   callAheadDeg: 60,
-  /** at most this many STRIKERS at once */
+  /** at most this many STRIKERS at once (arrivals not yet materialised included) */
   strikers: 3,
-  /** SHADOWS: paced this far from him (m); at most drawnShadows drawn, the rest wait hidden at their posts, awake */
+  /** telegraph starts by DIFFERENT hunters at least this far apart (s; a lone striker keeps its own cooldown) */
+  startGap: 2.5,
+  /** a woken hunter's first telegraph no earlier than this after the wake cue (s), its first cut no earlier than cutAfter */
+  noStrike: 0.8,
+  cutAfter: 1.4,
+  /** the wake cue's `ambush.duration` (s, ≥ 0.6): the cover tell — no opening vanish before it ends */
+  coverTell: 0.6,
+  /** SHADOWS: drawn ones paced this far from him (m); at most drawnShadows drawn, the rest wait hidden at their posts */
   shadowBand: [10, 16] as const,
   drawnShadows: 4,
-  /** THE END: his bounds' centre outside the hunt's bounds this long (s) */
+  /** drawn shadows keep at least this far beyond every glade's edge (m) */
+  gladeShadowClear: 2,
+  /** THE END: his bounds' centre outside the hunt's bounds continuously this long (s) */
   endOutside: 1,
-  /** the on-trail grid's cell (m) */
-  cell: 1,
+  /** the trail index's bucket (m) */
+  cell: 4,
 } as const;
 
-/** The hunts of a level (the contract's `Level.hunts`; read through a cast until it lands). */
+/** The hunts of a level (`Level.hunts`). */
 export function huntsOf(level: Level): readonly Hunt[] {
-  return ((level as { hunts?: Hunt[] }).hunts ?? []) as readonly Hunt[];
+  return level.hunts ?? [];
 }
-/** The hunt id an ambush spawn names (the contract's `ambush.hunt`), or null. */
+/** The hunt id an ambush spawn names (`ambush.hunt`), or null. */
 export function huntOfSpawn(ambush: unknown): number | null {
   const h = (ambush as { hunt?: unknown } | null | undefined)?.hunt;
   return typeof h === 'number' ? h : null;
 }
 
-/** Is (x, z) inside the closed polygon `poly` (either winding; on an edge counts as inside)? Even-odd rule. */
+/** Is (x, z) inside the closed polygon `poly` (either winding; edges and vertices count as inside)? Even-odd rule. */
 export function insidePolygon(poly: readonly { x: number; z: number }[], x: number, z: number): boolean {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const a = poly[i], b = poly[j];
-    // on the edge a–b?
-    const ex = b.x - a.x, ez = b.z - a.z;
-    const len2 = ex * ex + ez * ez;
-    if (len2 > 0) {
-      const t = ((x - a.x) * ex + (z - a.z) * ez) / len2;
-      if (t >= 0 && t <= 1) {
-        const px = a.x + t * ex - x, pz = a.z + t * ez - z;
-        if (px * px + pz * pz < 1e-12) return true;
-      }
-    }
+    if (segDist(x, z, a, b) < 1e-9) return true; // on an edge or a vertex
     if (a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) inside = !inside;
   }
   return inside;
 }
 
 /** Distance in plan from (x, z) to the segment a–b. */
-function segDist(x: number, z: number, a: Vec3, b: Vec3): number {
+export function segDist(x: number, z: number, a: { x: number; z: number }, b: { x: number; z: number }): number {
   const ex = b.x - a.x, ez = b.z - a.z;
   const len2 = ex * ex + ez * ez;
   const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / len2)) : 0;
   return Math.hypot(a.x + t * ex - x, a.z + t * ez - z);
 }
 
+/** Inside a closed XZ disk (distance ≤ radius). */
+export function inDisk(d: { pos: Vec3; radius: number }, x: number, z: number): boolean {
+  return Math.hypot(x - d.pos.x, z - d.pos.z) <= d.radius;
+}
+
 /**
- * "ON A TRAIL": within `trailHalf` of a named path's line, or inside a clearing. Precomputed once per hunt as a 1 m
- * grid over the bounds' box (a cell's CENTRE decides it), so the per-step test is one lookup.
+ * The hunt's ground, prepared once: "ON A TRAIL" = XZ distance ≤ `trailHalf` to the nearest segment of any named path
+ * (each path's own consecutive points; paths are not joined to one another), or inside a clearing — EXACT, with the
+ * segments bucketed by a coarse grid so a test reads a handful of them.
  */
-export class TrailGrid {
-  private readonly x0: number;
-  private readonly z0: number;
-  private readonly nx: number;
-  private readonly nz: number;
-  private readonly bits: Uint8Array;
-  constructor(level: Level, hunt: Hunt, cell: number = HUNT.cell) {
-    const xs = hunt.bounds.map((p) => p.x), zs = hunt.bounds.map((p) => p.z);
-    this.x0 = Math.floor(Math.min(...xs));
-    this.z0 = Math.floor(Math.min(...zs));
-    this.nx = Math.ceil(Math.max(...xs) - this.x0) + 1;
-    this.nz = Math.ceil(Math.max(...zs) - this.z0) + 1;
-    this.cell = cell;
-    this.bits = new Uint8Array(this.nx * this.nz);
-    const half = hunt.trailHalf ?? HUNT.trailHalf;
-    const paths = (level.paths ?? []).filter((p) => hunt.trails.includes(p.id));
-    const clear = hunt.clearings ?? [];
-    for (let i = 0; i < this.nx; i++)
-      for (let j = 0; j < this.nz; j++) {
-        const x = this.x0 + (i + 0.5) * cell, z = this.z0 + (j + 0.5) * cell;
-        let on = clear.some((c) => Math.hypot(x - c.pos.x, z - c.pos.z) <= c.radius);
-        for (const p of paths) {
-          if (on) break;
-          for (let k = 1; k < p.points.length && !on; k++) on = segDist(x, z, p.points[k - 1], p.points[k]) <= half;
+export class HuntGround {
+  readonly hunt: Hunt;
+  private readonly half: number;
+  private readonly segs: { a: Vec3; b: Vec3 }[] = [];
+  private readonly buckets = new Map<string, number[]>();
+  constructor(level: Level, hunt: Hunt) {
+    this.hunt = hunt;
+    this.half = hunt.trailHalf ?? HUNT.trailHalf;
+    for (const id of hunt.trails) {
+      const p = (level.paths ?? []).find((q) => q.id === id);
+      if (!p) continue;
+      for (let k = 1; k < p.points.length; k++) this.segs.push({ a: p.points[k - 1], b: p.points[k] });
+    }
+    const c = HUNT.cell;
+    this.segs.forEach((s, i) => {
+      const x0 = Math.floor((Math.min(s.a.x, s.b.x) - this.half) / c), x1 = Math.floor((Math.max(s.a.x, s.b.x) + this.half) / c);
+      const z0 = Math.floor((Math.min(s.a.z, s.b.z) - this.half) / c), z1 = Math.floor((Math.max(s.a.z, s.b.z) + this.half) / c);
+      for (let ix = x0; ix <= x1; ix++)
+        for (let iz = z0; iz <= z1; iz++) {
+          const k = `${ix},${iz}`;
+          const l = this.buckets.get(k);
+          if (l) l.push(i);
+          else this.buckets.set(k, [i]);
         }
-        this.bits[i * this.nz + j] = on ? 1 : 0;
-      }
+    });
   }
-  private readonly cell: number;
-  /** Is (x, z) on a trail? Outside the grid: off the trails. */
-  on(x: number, z: number): boolean {
-    const i = Math.floor((x - this.x0) / this.cell), j = Math.floor((z - this.z0) / this.cell);
-    if (i < 0 || j < 0 || i >= this.nx || j >= this.nz) return false;
-    return this.bits[i * this.nz + j] === 1;
+  /** Is (x, z) inside the hunt's bounds (edges inside)? */
+  inside(x: number, z: number): boolean {
+    return insidePolygon(this.hunt.bounds, x, z);
+  }
+  /** Is (x, z) on a trail (exact)? */
+  onTrail(x: number, z: number): boolean {
+    if ((this.hunt.clearings ?? []).some((cl) => inDisk(cl, x, z))) return true;
+    const l = this.buckets.get(`${Math.floor(x / HUNT.cell)},${Math.floor(z / HUNT.cell)}`);
+    if (!l) return false;
+    for (const i of l) if (segDist(x, z, this.segs[i].a, this.segs[i].b) <= this.half + 1e-9) return true;
+    return false;
+  }
+  /** The glade (x, z) is inside, or null. */
+  glade(x: number, z: number): { pos: Vec3; radius: number } | null {
+    return (this.hunt.glades ?? []).find((g) => inDisk(g, x, z)) ?? null;
+  }
+  /** At least `clear` metres beyond every glade's edge. */
+  clearOfGlades(x: number, z: number, clear: number): boolean {
+    return (this.hunt.glades ?? []).every((g) => Math.hypot(x - g.pos.x, z - g.pos.z) >= g.radius + clear - 1e-9);
   }
 }
 
 export type Pace = 'still' | 'sneak' | 'walk' | 'run' | 'sprint';
-/** His pace from his horizontal speed and whether he sneaks (the player's own bands: walk ≤ walkSpeed, run ≤ runSpeed). */
-export function paceOf(speed: number, sneaking: boolean): Pace {
-  if (speed < HUNT.standBelow) return 'still';
-  if (sneaking) return 'sneak';
+/** His pace from his horizontal speed and whether he crouch-walks (the player's own bands: walk ≤ walkSpeed, run ≤
+ *  runSpeed). Below the still threshold he is not heard whatever his state. */
+export function paceOf(speed: number, crouchWalking: boolean): Pace {
+  if (speed < HUNT.stillBelow) return 'still';
+  if (crouchWalking) return 'sneak';
   if (speed <= HUNT.walkUpTo) return 'walk';
   if (speed <= HUNT.runUpTo) return 'run';
   return 'sprint';
 }
-/** A player's pace now (velocity in plan; the stealth profile's `sneaking`). */
+/** A player's pace now, read from his MOTOR STATE and his horizontal speed: crouch-walking (the sneak state, on the
+ *  ground) is a sneak; airborne, sliding and rolling he is classed by horizontal speed alone. */
 export function paceOfPlayer(p: Actor): Pace {
-  return paceOf(Math.hypot(p.vel.x, p.vel.z), !!stealthOf(p).sneaking);
+  const v = (p as { view?: () => { grounded?: boolean; anim?: string } }).view?.();
+  const airborne = v?.grounded === false;
+  const moving = v?.anim === 'slide' || v?.anim === 'dodge' || v?.anim === 'roll';
+  return paceOf(Math.hypot(p.vel.x, p.vel.z), !airborne && !moving && !!stealthOf(p).sneaking);
 }
 
 /**
- * NOTICE BY EAR: does a sleeping hunter at `post` facing `yaw` hear him at `at` moving at `pace`? By pace and by
- * on / off a trail (any direction, no cone, no line); sneaking only within `sneak` and only from its front half;
- * standing still never.
+ * NOTICE BY EAR: does a sleeping hunter at `post` facing `yaw` hear him at `at` moving at `pace`? By pace and by on /
+ * off a trail (any direction, no cone, no line); sneaking only within `sneak` and only from its front half (± 90°,
+ * inclusive); standing still never.
  */
-export function hears(post: Vec3, yaw: number, at: Vec3, pace: Pace, onTrail: boolean): boolean {
+export function hears(post: Vec3, yaw: number, at: { x: number; z: number }, pace: Pace, onTrail: boolean): boolean {
   if (pace === 'still') return false;
   const dx = at.x - post.x, dz = at.z - post.z;
   const d = Math.hypot(dx, dz);
   if (pace === 'sneak') {
-    if (d > HUNT.notice.sneak) return false;
-    if (d < 1e-6) return true;
-    // the front half: the angle between its facing (yaw 0 faces +Z) and the bearing to him ≤ 90°
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    if (d > HUNT.notice.sneak + 1e-9) return false;
+    if (d < 1e-9) return true;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw); // (yaw 0 faces +Z)
     return (dx * fx + dz * fz) / d >= Math.cos((HUNT.notice.frontHalfDeg * Math.PI) / 180) - 1e-9;
   }
-  const r = (onTrail ? HUNT.notice.trail : HUNT.notice.off)[pace];
-  return d <= r;
+  return d <= (onTrail ? HUNT.notice.trail : HUNT.notice.off)[pace] + 1e-9;
+}
+
+/** A boss spawn (its `boss` set, or a shogun), as pursuit validation reads it. */
+function bossSpawn(e: EnemySpawn): boolean {
+  return !!e.boss || e.kind === 'shogun';
+}
+
+/**
+ * MEMBERSHIP (hunt validation): per hunt id, its VALID hunt groups — every authored spawn with that groupId is an ambush
+ * phantom naming the SAME hunt and posted inside its `bounds`, and the group is no boss's group or escort — and the
+ * errors for every other group naming a hunt (such a group runs as an ordinary leashed ambush, with no pursuit). Hunt
+ * ids are unique; every trail resolves to exactly one path with ≥ 2 points.
+ */
+export function huntMembership(level: Level): { groups: Map<number, Set<number>>; errors: string[] } {
+  const errors: string[] = [];
+  const hunts = huntsOf(level);
+  const byId = new Map<number, Hunt>();
+  for (const h of hunts) {
+    if (byId.has(h.id)) errors.push(`hunt ${h.id}: duplicate id`);
+    else byId.set(h.id, h);
+    if (h.bounds.length < 3) errors.push(`hunt ${h.id}: bounds need ≥ 3 vertices`);
+    for (const t of h.trails) {
+      const ps = (level.paths ?? []).filter((p) => p.id === t);
+      if (ps.length !== 1 || ps[0].points.length < 2) errors.push(`hunt ${h.id}: trail '${t}' must resolve to exactly one path with ≥ 2 points`);
+    }
+  }
+  const all = level.spawns.enemies;
+  const bossGroups = new Set(all.filter(bossSpawn).map((e) => e.groupId));
+  const groups = new Map<number, Set<number>>();
+  const named = new Map<number, number[]>(); // groupId → hunt ids its members name
+  for (const e of all) {
+    const h = huntOfSpawn(e.ambush);
+    if (h !== null) named.set(e.groupId, [...(named.get(e.groupId) ?? []), h]);
+  }
+  for (const [gid, ids] of named) {
+    const members = all.filter((e) => e.groupId === gid);
+    const hid = ids[0];
+    const hunt = byId.get(hid);
+    const why = !hunt
+      ? `names no existing hunt (${hid})`
+      : bossGroups.has(gid)
+        ? `shares a boss's groupId`
+        : members.some((e) => e.kind !== 'ninja' || e.class !== 'phantom' || !e.ambush || huntOfSpawn(e.ambush) !== hid)
+          ? `has a member that is not an ambush phantom of hunt ${hid}`
+          : members.some((e) => !insidePolygon(hunt.bounds, e.pos.x, e.pos.z))
+            ? `has a member posted outside hunt ${hid}'s bounds`
+            : null;
+    if (why) {
+      errors.push(`group ${gid} ${why}: it runs as a plain leashed ambush`);
+      continue;
+    }
+    const s = groups.get(hid) ?? new Set<number>();
+    s.add(gid);
+    groups.set(hid, s);
+  }
+  return { groups, errors };
+}
+
+const MEMBERSHIP = new WeakMap<Level, ReturnType<typeof huntMembership>>();
+/** The level's hunt membership, validated once per level object. */
+export function membershipFor(level: Level): ReturnType<typeof huntMembership> {
+  let v = MEMBERSHIP.get(level);
+  if (!v) MEMBERSHIP.set(level, (v = huntMembership(level)));
+  return v;
+}
+/** Is a spawn of `groupId` naming hunt `huntId` a member of a VALID hunt group of `level`? */
+export function isHuntMember(level: Level | null, huntId: number | null, groupId: number): boolean {
+  return !!level && huntId !== null && !!membershipFor(level).groups.get(huntId)?.has(groupId);
 }

@@ -1,0 +1,356 @@
+// THE HUNT's CONTROLLER (the contract's `Hunt`, #449; the Mechanics Lead's accepted design (a)): ONE per Hunt per sim.
+// It runs ONCE PER SIM STEP — `step(ctx)` guarded by the step's time — called FIRST by every hunter (from `canSleep`, which
+// core's activation asks every non-player actor each step before any update, and from `update`) and by its KEEPER, a
+// non-combat runtime actor (id ≥ 10000: no body, an invisible view, never sleeps) so it runs even when every hunter is
+// held or absent. The player is the sim's first actor, so it always runs after his update and before any hunter acts.
+// Each step, in order: ENDS; FOUND, NOTICES and hit / touch WAKES; at most one CALL; the GLADE rules; SLOTS and SHADOWS.
+// It sees its hunters only through `Hunter` (implemented by PhantomActor), so this file imports no actor class.
+import type { Actor, CharacterView, HitInfo, HitResult, SimContext } from '../../core/contract';
+import type { Box3, Vec3 } from '../../core/math';
+import { NO_HIT } from '../shared/damage';
+import { HUNT, HuntGround, hears, huntsOf, membershipFor, paceOfPlayer, type Hunt } from './hunt';
+
+export type HuntRole = 'asleep' | 'striker' | 'shadow';
+
+/** What the controller needs of a hunter (PhantomActor implements it). */
+export interface Hunter extends Actor {
+  readonly groupId: number;
+  /** the hunt it validly belongs to (a member of a VALID hunt group), else null */
+  hunterOf(): number | null;
+  huntPost(): Vec3;
+  huntPostYaw(): number;
+  huntRole(): HuntRole;
+  /** hp remaining and still in the sim (a phased member counts; `alive()` is not the test) */
+  huntLiving(): boolean;
+  huntFound(): boolean;
+  /** FOUND refreshed for an asleep hunter at his pose (the ordinary ambush discovery and retention distances) */
+  huntRefreshFound(p: Actor): void;
+  /** woken: alert at him with the cover tell; a striker fights, a shadow phases after its cover tell */
+  huntWake(ctx: SimContext, role: 'striker' | 'shadow'): void;
+  /** a shadow takes a striker slot: it comes back only through an ordinary marked arrival */
+  huntPromote(ctx: SimContext): void;
+  /** he is inside a glade: its pending arrival is cancelled, its open tell finishes only if its landing is outside every
+   *  glade, it is demoted to a shadow at once or after it resolves */
+  huntGlade(ctx: SimContext, ground: HuntGround): void;
+  /** the end: every pending attack aborted, home hidden at its post, re-armed at its current health, asleep */
+  huntHome(ctx: SimContext): void;
+  /** a phased shadow (drawable) */
+  huntPhased(): boolean;
+  /** where the controller draws it (a drawn shadow), or null (undrawn: hidden at its post) */
+  huntDraw(at: Vec3 | null): void;
+}
+export const isHunter = (a: Actor): a is Hunter => typeof (a as Partial<Hunter>).hunterOf === 'function';
+
+/** (tests) what the controller did, step by step. */
+export interface HuntStats {
+  notices: number;
+  calls: number;
+  wakes: number;
+  promotions: number;
+  ends: number;
+  steps: number;
+}
+
+const CONTROLLERS = new WeakMap<object, Map<number, HuntController | null>>();
+
+/** The controller of hunt `huntId` in this sim (created on first ask), or null when no valid hunt has that id. */
+export function huntControllerFor(ctx: SimContext, huntId: number): HuntController | null {
+  let m = CONTROLLERS.get(ctx.physics);
+  if (!m) CONTROLLERS.set(ctx.physics, (m = new Map()));
+  if (m.has(huntId)) return m.get(huntId)!;
+  const hunt = huntsOf(ctx.level).find((h) => h.id === huntId) ?? null;
+  const groups = membershipFor(ctx.level).groups.get(huntId);
+  const c = hunt && groups ? new HuntController(ctx, hunt, groups) : null;
+  m.set(huntId, c);
+  return c;
+}
+/** (tests) the controller of a hunt in this sim, if it exists. */
+export function existingHuntController(physics: object, huntId: number): HuntController | null {
+  return CONTROLLERS.get(physics)?.get(huntId) ?? null;
+}
+
+const centreOf = (b: Box3) => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
+const overlaps = (a: Box3, b: Box3) => a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y && a.min.z <= b.max.z && a.max.z >= b.min.z;
+const dXZ = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+
+export class HuntController {
+  readonly ground: HuntGround;
+  readonly groups: ReadonlySet<number>;
+  /** an encounter is running (from its first successful wake to its end) */
+  active = false;
+  /** every member dead and the end judged: the keeper leaves the sim */
+  done = false;
+  keeper: HuntKeeper | null = null;
+  readonly stats: HuntStats = { notices: 0, calls: 0, wakes: 0, promotions: 0, ends: 0, steps: 0 };
+  /** the hunt-wide clock of telegraph starts: by whom, when */
+  private lastTell: { t: number; by: Hunter } | null = null;
+  private stepAt = NaN;
+  private outsideSince: number | null = null;
+  private died = false;
+  private listening = false;
+  /** direct wakes received between steps (a non-assassination hit), judged at the next step */
+  private readonly queued = new Set<Hunter>();
+
+  constructor(ctx: SimContext, readonly hunt: Hunt, groups: Set<number>) {
+    this.ground = new HuntGround(ctx.level, hunt);
+    this.groups = groups;
+  }
+
+  /** A hunter's direct wake (a non-assassination hit): counted at the next step's wakes. */
+  queueHit(h: Hunter): void {
+    this.queued.add(h);
+  }
+  /** May hunter `h` open a telegraph at `t`? Starts by DIFFERENT living hunters ≥ startGap apart. */
+  tellGapOk(h: Hunter, t: number): boolean {
+    const l = this.lastTell;
+    return !l || l.by === h || !l.by.huntLiving() || t - l.t >= HUNT.startGap - 1e-9;
+  }
+  stampTell(h: Hunter, t: number): void {
+    this.lastTell = { t, by: h };
+  }
+  /** Is he (his bounds' centre) inside a glade now? */
+  inGlade(p: Actor | null): boolean {
+    if (!p) return false;
+    const c = centreOf(p.bounds());
+    return this.ground.glade(c.x, c.z) !== null;
+  }
+
+  /** THE STEP (once per sim step; whoever calls first). */
+  step(ctx: SimContext): void {
+    if (this.stepAt === ctx.time || this.done) return;
+    this.stepAt = ctx.time;
+    this.stats.steps++;
+    if (!this.listening) {
+      this.listening = true;
+      ctx.events.on('playerDied', () => {
+        this.died = true;
+      });
+    }
+    if (!this.keeper) {
+      this.keeper = new HuntKeeper(ctx.nextId(), this, centreOfPoly(this.hunt.bounds));
+      ctx.spawnActor(this.keeper);
+    }
+    const hunters = ctx.actors.filter((a): a is Hunter => isHunter(a) && a.hunterOf() === this.hunt.id);
+    const living = hunters.filter((h) => h.huntLiving());
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const c = p ? centreOf(p.bounds()) : null;
+    if (p && c && !this.ground.inside(c.x, c.z)) this.outsideSince ??= ctx.time;
+    else this.outsideSince = null;
+
+    // 1. ENDS (an active encounter only): DIED > LEFT > CLEARED
+    if (this.active) {
+      const reason = this.died || !p ? 'died' : this.outsideSince !== null && ctx.time - this.outsideSince >= HUNT.endOutside - 1e-9 ? 'left' : living.length === 0 ? 'cleared' : null;
+      this.died = false;
+      if (reason) {
+        for (const h of living) if (h.huntRole() !== 'asleep') h.huntHome(ctx);
+        this.active = false;
+        this.lastTell = null;
+        this.queued.clear();
+        this.stats.ends++;
+        ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'ended', reason, awake: 0 });
+        if (reason === 'cleared') this.done = true;
+        return;
+      }
+    }
+    this.died = false;
+    if (!living.length) {
+      this.done = true; // nobody left to hunt with (every member dead): the keeper leaves
+      return;
+    }
+
+    // 2. FOUND, then NOTICES and hit / touch WAKES
+    const asleep = living.filter((h) => h.huntRole() === 'asleep');
+    if (p) for (const h of asleep) h.huntRefreshFound(p);
+    const gladeNow = !!c && this.ground.glade(c.x, c.z) !== null;
+    const wakeGroups = new Set<number>(); // groups woken whole (their found members excepted)
+    const wakeOnly = new Set<Hunter>(); // found hunters woken alone (a direct hit or his touch)
+    if (p && c && this.ground.inside(c.x, c.z) && !gladeNow) {
+      const pace = paceOfPlayer(p);
+      const onT = this.ground.onTrail(c.x, c.z);
+      for (const h of asleep)
+        if (!h.huntFound() && hears(h.huntPost(), h.huntPostYaw(), c, pace, onT)) {
+          wakeGroups.add(h.groupId);
+          this.stats.notices++;
+        }
+    }
+    const direct = (h: Hunter) => (h.huntFound() ? wakeOnly.add(h) : wakeGroups.add(h.groupId));
+    for (const h of this.queued) if (h.huntLiving() && h.huntRole() === 'asleep') direct(h);
+    this.queued.clear();
+    if (p) {
+      const pb = p.bounds();
+      for (const h of asleep) if (overlaps(pb, h.bounds())) direct(h);
+    }
+    this.wake(ctx, living, asleep, wakeGroups, wakeOnly);
+
+    // 3. THE CALL: at most one per step
+    if (this.active && p && c && !gladeNow) {
+      const strikers = living.filter((h) => h.huntRole() === 'striker').length;
+      const waiting = living.some((h) => h.huntRole() === 'shadow');
+      if (living.some((h) => h.huntRole() !== 'asleep') && strikers < HUNT.strikers && !waiting) {
+        const v = { x: p.vel.x, z: p.vel.z };
+        const sp = Math.hypot(v.x, v.z);
+        const cands = living.filter((h) => h.huntRole() === 'asleep' && !h.huntFound() && dXZ(h.huntPost(), c) <= HUNT.callRadius + 1e-9);
+        const ahead = (h: Hunter) => {
+          if (sp < HUNT.stillBelow) return false;
+          const q = h.huntPost();
+          const dx = q.x - c.x, dz = q.z - c.z;
+          const l = Math.hypot(dx, dz);
+          return l < 1e-9 || (dx * v.x + dz * v.z) / (l * sp) >= Math.cos((HUNT.callAheadDeg * Math.PI) / 180) - 1e-9;
+        };
+        cands.sort((a, b) => Number(ahead(b)) - Number(ahead(a)) || dXZ(a.huntPost(), c) - dXZ(b.huntPost(), c) || a.id - b.id);
+        if (cands.length) {
+          this.stats.calls++;
+          this.wake(ctx, living, living.filter((h) => h.huntRole() === 'asleep'), new Set([cands[0].groupId]), new Set());
+        }
+      }
+    }
+
+    // 4. THE GLADE RULES
+    if (gladeNow) for (const h of living) if (h.huntRole() === 'striker') h.huntGlade(ctx, this.ground);
+
+    // 5. SLOTS (shadows promoted by ordinary marked arrivals) and SHADOWS (drawn in the band around him)
+    if (p && c && !gladeNow) {
+      let strikers = living.filter((h) => h.huntRole() === 'striker').length;
+      const shadows = living.filter((h) => h.huntRole() === 'shadow').sort((a, b) => dXZ(a.pos, c) - dXZ(b.pos, c) || a.id - b.id);
+      while (strikers < HUNT.strikers && shadows.length) {
+        shadows.shift()!.huntPromote(ctx);
+        this.stats.promotions++;
+        strikers++;
+      }
+    }
+    this.drawShadows(ctx, living, c);
+  }
+
+  /** Wake the given groups (all their asleep members but the FOUND) and the found hunters woken alone: ONE `ambush` cue
+   *  per woken group at the centroid of the woken posts; roles in spawn-id order — a striker while a slot is free (arrivals
+   *  not yet materialised count), else a shadow. The encounter starts with its first successful wake. */
+  private wake(ctx: SimContext, living: Hunter[], asleep: Hunter[], groups: Set<number>, only: Set<Hunter>): void {
+    const byGroup = new Map<number, Hunter[]>();
+    for (const h of asleep) {
+      if (h.huntRole() !== 'asleep') continue;
+      if ((groups.has(h.groupId) && !h.huntFound()) || only.has(h)) byGroup.set(h.groupId, [...(byGroup.get(h.groupId) ?? []), h]);
+    }
+    if (!byGroup.size) return;
+    let strikers = living.filter((h) => h.huntRole() === 'striker').length;
+    for (const g of [...byGroup.keys()].sort((a, b) => a - b)) {
+      const ms = byGroup.get(g)!.sort((a, b) => a.id - b.id);
+      const cen = { x: 0, y: 0, z: 0 };
+      for (const h of ms) {
+        const q = h.huntPost();
+        cen.x += q.x / ms.length;
+        cen.y += q.y / ms.length;
+        cen.z += q.z / ms.length;
+      }
+      ctx.events.emit('ambush', { groupId: g, pos: cen, duration: HUNT.coverTell });
+      for (const h of ms) {
+        h.huntWake(ctx, strikers < HUNT.strikers ? 'striker' : 'shadow');
+        if (h.huntRole() === 'striker') strikers++;
+        this.stats.wakes++;
+      }
+    }
+    if (!this.active) {
+      this.active = true;
+      ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'started', awake: living.filter((h) => h.huntRole() !== 'asleep').length });
+    }
+  }
+
+  /** At most `drawnShadows` phased shadows drawn, paced around him in the band (spread evenly, drifting slowly), each at
+   *  least gladeShadowClear beyond every glade's edge and inside the bounds; the rest undrawn (hidden at their posts). */
+  private drawShadows(ctx: SimContext, living: Hunter[], c: Vec3 | null): void {
+    const shadows = living.filter((h) => h.huntRole() === 'shadow' && h.huntPhased()).sort((a, b) => a.id - b.id);
+    const [r0, r1] = HUNT.shadowBand;
+    const r = (r0 + r1) / 2;
+    let drawn = 0;
+    shadows.forEach((h, i) => {
+      if (!c || drawn >= HUNT.drawnShadows) return h.huntDraw(null);
+      let at: Vec3 | null = null;
+      for (let k = 0; k < 8 && !at; k++) {
+        const a = (i * 2 * Math.PI) / HUNT.drawnShadows + ctx.time * 0.15 + (k * Math.PI) / 4;
+        const x = c.x + Math.sin(a) * r, z = c.z + Math.cos(a) * r;
+        if (!this.ground.inside(x, z) || !this.ground.clearOfGlades(x, z, HUNT.gladeShadowClear)) continue;
+        const g = ctx.physics.groundHeight(x, z, c.y + 3);
+        if (Number.isFinite(g.y)) at = { x, y: g.y, z };
+      }
+      h.huntDraw(at);
+      if (at) drawn++;
+    });
+  }
+}
+
+function centreOfPoly(poly: readonly { x: number; z: number }[]): Vec3 {
+  let x = 0, z = 0;
+  for (const q of poly) {
+    x += q.x / poly.length;
+    z += q.z / poly.length;
+  }
+  return { x, y: 0, z };
+}
+
+/** The hunt's KEEPER: a non-combat runtime actor (id ≥ 10000) that steps its controller every step, so the hunt runs even
+ *  when every hunter is held or absent. No body, no contact, never targetable, never alive (no caps count it as an
+ *  enemy), an invisible view; it never sleeps (no canSleep). It leaves the sim once its hunt is done. */
+export class HuntKeeper implements Actor {
+  readonly kind = 'ninja' as const;
+  readonly faction = 'enemy' as const;
+  readonly vel: Vec3 = { x: 0, y: 0, z: 0 };
+  readonly yaw = 0;
+  readonly noBodyContact = true;
+  constructor(
+    readonly id: number,
+    readonly controller: HuntController,
+    readonly pos: Vec3,
+  ) {}
+  bounds(): Box3 {
+    return { min: { ...this.pos }, max: { ...this.pos } };
+  }
+  alive(): boolean {
+    return false;
+  }
+  hp(): number {
+    return 0;
+  }
+  maxHp(): number {
+    return 1;
+  }
+  awareness(): 'unaware' {
+    return 'unaware';
+  }
+  gone(): boolean {
+    return this.controller.done;
+  }
+  receiveHit(_hit: HitInfo, _ctx: SimContext): HitResult {
+    return NO_HIT;
+  }
+  update(ctx: SimContext): void {
+    this.controller.step(ctx);
+  }
+  view(): CharacterView {
+    return {
+      id: this.id,
+      kind: 'ninja',
+      ninjaClass: 'phantom',
+      pos: { ...this.pos },
+      vel: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      anim: 'idle',
+      animTime: 0,
+      animProgress: 0,
+      comboIndex: 0,
+      charge: 0,
+      grounded: true,
+      wallNormal: null,
+      climbDir: null,
+      height: 0,
+      hp: 0,
+      maxHp: 1,
+      invulnerable: true,
+      hitFlash: 0,
+      awareness: 'unaware',
+      hidden: true,
+      aim: null,
+      targetId: null,
+      presence: 0,
+      untargetable: true,
+    };
+  }
+}

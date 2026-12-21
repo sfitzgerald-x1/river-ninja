@@ -417,7 +417,11 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
  * Check one appear point for a phantom (`self`, may be null) against a player perceived at `perceived`. Returns the
  * first failed check or null; `count` is bumped per check run.
  */
-export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, p: Vec3, count?: { n: number }, accept?: AppearFilter): AppearReject | null {
+/** (the hunt) `allowView`: a point in his view is not rejected — the hunt's in-view fallback and its lead (contract). */
+export interface AppearOptions {
+  allowView?: boolean;
+}
+export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, p: Vec3, count?: { n: number }, accept?: AppearFilter, opts?: AppearOptions): AppearReject | null {
   const bump = () => count && count.n++;
   const exclude: Actor[] = self ? [self, player] : [player];
   bump();
@@ -439,7 +443,7 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
   const target = { x: perceived.x, y: perceived.y + CHEST, z: perceived.z };
   if (!ctx.physics.lineOfSight(chest, target)) return 'los';
   bump();
-  if (p.y - perceived.y < PHANTOM.appearAboveMin - 1e-6 && inPlayerView(ctx, player, chest, PHANTOM.appearViewHalfDeg)) return 'view';
+  if (!opts?.allowView && p.y - perceived.y < PHANTOM.appearAboveMin - 1e-6 && inPlayerView(ctx, player, chest, PHANTOM.appearViewHalfDeg)) return 'view';
   bump();
   const land = landingFor(ctx, p, perceived);
   // the strike must be able to connect: the landing within the strike's reach of the perceived feet (and, above the old
@@ -502,7 +506,7 @@ export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): num
  * Search the appear point for `self` against `player` perceived at `perceived` (never the live position). `seed`
  * (actor id + a counter) orders equally good candidates. Deterministic.
  */
-export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter): AppearSearch {
+export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter, opts?: AppearOptions): AppearSearch {
   const view = playerView(player);
   const rng = new Rng((Math.imul(seed, 2654435761) ^ 0x9e3779b9) >>> 0);
   const count = { n: 0 };
@@ -520,7 +524,7 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
         if (seen.has(key)) continue;
         seen.add(key);
         const pos = { x, y: g.y + 0.001, z };
-        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept);
+        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept, opts);
         candidates.push({ pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) });
       }
     }
