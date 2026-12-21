@@ -210,4 +210,68 @@ describe('GPU warm-up state handling', () => {
     expect(() => withExposure(r, [w.scene], () => 1)).not.toThrow(); // second setter call is fine
     expect(state()).toEqual({ target: target0, face: 2, mip: 1 });
   });
+
+  it('shadow-depth variants: every caster draws once on its own depth material, set as three sets the shared one; restored after', async () => {
+    const scene = new T.Scene();
+    const tex = new T.Texture();
+    const front = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial({ side: T.FrontSide }));
+    const leaf = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial({ side: T.DoubleSide, map: tex, alphaTest: 0.4 }));
+    const own = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+    const ownDepth = new T.MeshDepthMaterial();
+    own.customDepthMaterial = ownDepth;
+    const nocast = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+    for (const m of [front, leaf, own]) m.castShadow = true;
+    scene.add(front, leaf, own, nocast);
+    const seen: { front?: T.Material; leaf?: T.Material; own?: T.Material; nocast?: T.Material }[] = [];
+    const { r } = fakeRenderer(() => seen.push({ front: front.customDepthMaterial, leaf: leaf.customDepthMaterial, own: own.customDepthMaterial, nocast: nocast.customDepthMaterial }));
+    const shadowMap = { enabled: true, type: T.PCFSoftShadowMap, needsUpdate: false };
+    (r as { shadowMap?: unknown }).shadowMap = shadowMap;
+    const cams: T.Camera[] = [];
+    const render = r.render.bind(r);
+    (r as { render: unknown }).render = (sc: T.Object3D, cam: T.Camera) => {
+      cams.push(cam);
+      render(sc, cam);
+    };
+    const cam = new T.PerspectiveCamera();
+    const stats = await warmUp(r, scene, cam, () => r.render(scene, cam));
+    expect(stats.shadowCasters).toBe(2);
+    // after the first shadow-variant draw: one render that sees no lights (a camera on an unused layer), then the
+    // shadow-variant draw again (zero-light depth variants: three's shadow pass reads the previous render's lights)
+    const darkAt = cams.findIndex((c) => c !== cam && c.layers.mask === (1 << 31) >>> 0);
+    expect(darkAt).toBeGreaterThan(0);
+    expect(cams.slice(darkAt + 1)).toEqual([cam]);
+    // the two shadow-variant draws use DIFFERENT depth materials (a used one would not re-pick for the zero-light state)
+    expect(seen[seen.length - 1].front).not.toBe(seen[seen.length - 3].front);
+    expect(seen[seen.length - 3].front).toBeDefined();
+    const last = seen[seen.length - 1];
+    const f = last.front as T.MeshDepthMaterial;
+    const l = last.leaf as T.MeshDepthMaterial;
+    expect(f.isMeshDepthMaterial && f.depthPacking).toBe(T.BasicDepthPacking); // three's shared depth material's packing (its program key includes it)
+    expect(f.side).toBe(T.BackSide); // three's shadow side for a front-sided material
+    expect(l.side).toBe(T.DoubleSide);
+    expect(l.map).toBe(tex);
+    expect(l.alphaTest).toBe(0.4);
+    expect(last.own).toBe(ownDepth); // its own depth material is left alone
+    expect(last.nocast).toBeUndefined();
+    expect(shadowMap.needsUpdate).toBe(true);
+    // restored: no temporary depth material stays on any caster
+    expect(front.customDepthMaterial).toBeUndefined();
+    expect(leaf.customDepthMaterial).toBeUndefined();
+    expect(own.customDepthMaterial).toBe(ownDepth);
+  });
+
+  it('shadow-depth variants are taken away when that draw throws', async () => {
+    const scene = new T.Scene();
+    const m = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+    m.castShadow = true;
+    scene.add(m);
+    let n = 0;
+    const { r } = fakeRenderer();
+    (r as { shadowMap?: unknown }).shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: false };
+    const draw = () => {
+      if (++n === 2) throw new Error('shadow draw failed'); // the first draw is the normal one, the second the shadow variants
+    };
+    await expect(warmUp(r, scene, new T.PerspectiveCamera(), draw)).rejects.toThrow('shadow draw failed');
+    expect(m.customDepthMaterial).toBeUndefined();
+  });
 });

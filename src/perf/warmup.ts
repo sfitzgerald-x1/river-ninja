@@ -11,7 +11,7 @@
 //
 // Off-scene render paths (a pond's mirror scene into its own target) are only reached through `extra`: pass each
 // { scene, target } there; anything not passed is not warmed.
-import type * as THREE from 'three';
+import * as THREE from 'three';
 
 export interface WarmStats {
   ms: number;
@@ -27,6 +27,8 @@ export interface WarmStats {
   extras: number;
   /** play-only material states drawn */
   variants: number;
+  /** shadow casters drawn once on their own depth material (exposeShadowVariants) */
+  shadowCasters: number;
 }
 
 /** A separate scene the game renders into its own target (e.g. a pond's mirror). */
@@ -51,7 +53,59 @@ export interface WarmExtra {
 /** The subset of WebGLRenderer the warm-up uses (CPU-testable with a fake). */
 export type WarmRenderer = Pick<THREE.WebGLRenderer, 'compileAsync' | 'getRenderTarget' | 'setRenderTarget' | 'getActiveCubeFace' | 'getActiveMipmapLevel' | 'render'> & {
   info: { programs: unknown[] | null };
+  /** (optional in the CPU tests) the shadow map: its type decides the depth material's side, as in three */
+  shadowMap?: { enabled: boolean; type: THREE.ShadowMapType; needsUpdate: boolean };
 };
+
+/** three's shadow-pass side for a caster's material (WebGLShadowMap: front ↔ back swapped, except for VSM) */
+const SHADOW_SIDE: Record<number, THREE.Side> = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+
+/**
+ * Shadow-depth variants. Opaque casters without their own depth material share ONE three.js MeshDepthMaterial whose
+ * side / map / alphaTest are rewritten per caster, and whose program is re-picked only when a checked flag changes
+ * (instancing, skinning, …) — so which variant gets built depends on the draw order, and culling changes that order
+ * mid-run (perf found a new depth program on first sight of the gorge deck, the grove and leg 3's barrier: 2–7 ms on a
+ * quiet machine, 178–414 ms under load). Every program three can pick for the shared material is the one for some
+ * caster's OWN state, so: give each such caster a temporary depth material set exactly as three sets the shared one for
+ * it, draw once, and take it away (programs are cached by their parameters, not by material, so the shared material finds
+ * them). Returns the restore function; `count` = casters given one.
+ */
+export function exposeShadowVariants(roots: readonly THREE.Object3D[], shadowType: THREE.ShadowMapType, stats = { casters: 0 }): () => void {
+  const given: THREE.Object3D[] = [];
+  const restore = () => {
+    for (const o of given) o.customDepthMaterial = undefined;
+  };
+  try {
+    for (const root of roots)
+      root.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (!o.castShadow || !m || Array.isArray(m) || o.customDepthMaterial) return;
+        const r = o as Renderable;
+        if (!(r.isMesh || r.isPoints || r.isLine)) return;
+        const d = new THREE.MeshDepthMaterial(); // as three's shared one (WebGLShadowMap: default, basic depth packing)
+        const mm = m as THREE.Material & { map?: THREE.Texture | null; alphaMap?: THREE.Texture | null; displacementMap?: THREE.Texture | null; displacementScale?: number; displacementBias?: number; wireframe?: boolean };
+        d.visible = mm.visible;
+        d.wireframe = !!mm.wireframe;
+        d.side = mm.shadowSide !== null ? mm.shadowSide : shadowType === THREE.VSMShadowMap ? mm.side : SHADOW_SIDE[mm.side];
+        d.alphaMap = mm.alphaMap ?? null;
+        d.alphaTest = mm.alphaToCoverage ? 0.5 : mm.alphaTest;
+        d.map = mm.map ?? null;
+        d.clipShadows = mm.clipShadows;
+        d.clippingPlanes = mm.clippingPlanes;
+        d.clipIntersection = mm.clipIntersection;
+        d.displacementMap = mm.displacementMap ?? null;
+        d.displacementScale = mm.displacementScale ?? 1;
+        d.displacementBias = mm.displacementBias ?? 0;
+        given.push(o);
+        o.customDepthMaterial = d;
+        stats.casters++;
+      });
+  } catch (e) {
+    restore();
+    throw e;
+  }
+  return restore;
+}
 
 type Renderable = THREE.Object3D & {
   isMesh?: boolean;
@@ -161,8 +215,39 @@ export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera:
       v.restore(); // (after a partial apply too)
     }
   }
+  // 5. shadow-depth variants (see exposeShadowVariants): one more draw with every caster on its own depth material
+  const sm = renderer.shadowMap;
+  let casters = 0;
+  if (sm?.enabled) {
+    const cs = { casters: 0 };
+    // (a) with the light state of the frames so far
+    let undo = exposeShadowVariants([scene], sm.type, cs);
+    try {
+      sm.needsUpdate = true;
+      withExposure(renderer, [scene], draw, stats);
+    } finally {
+      undo();
+    }
+    // (b) three runs a frame's shadow pass BEFORE it sets up that frame's lights, so the depth programs it picks carry
+    //     the PREVIOUS render's light counts. After a render that saw no lights (the post's sight-through passes render
+    //     the scene on layers without them) those counts are all 0, and the next shadow pass compiled zero-light depth
+    //     variants mid-run (perf, 2026-12-21: on the first sight-through in the grove and on leg 3). So: one render that
+    //     sees no lights (a camera on an unused layer: nothing drawn), then the shadow-variant draw again with FRESH
+    //     depth materials (a depth material has lights = false: a used one never re-picks its program for new lights)
+    const dark = camera.clone();
+    dark.layers.set(31);
+    withExposure(renderer, [scene], () => renderer.render(scene, dark), stats);
+    undo = exposeShadowVariants([scene], sm.type, { casters: 0 });
+    try {
+      sm.needsUpdate = true;
+      withExposure(renderer, [scene], draw, stats);
+    } finally {
+      undo();
+    }
+    casters = cs.casters;
+  }
   const p2 = renderer.info.programs?.length ?? 0;
-  lastWarm = { ms: performance.now() - t0, programs: p2 - p0, drawPrograms: p2 - p1, objects: stats.objects, batches: stats.batches, extras: extra.length, variants: variants.length };
+  lastWarm = { ms: performance.now() - t0, programs: p2 - p0, drawPrograms: p2 - p1, objects: stats.objects, batches: stats.batches, extras: extra.length, variants: variants.length, shadowCasters: casters };
   return lastWarm;
 }
 
