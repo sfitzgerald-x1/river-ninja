@@ -345,7 +345,14 @@ export class FireTell {
     } else {
       warnLeft = this.warnUntil - time; this.remaining = Math.min(this.duration, this.endTime - time);
     }
-    if (this.remaining <= 1e-9) { this.remaining = 0; return; }
+    if (this.remaining <= 1e-9) {
+      // Its closing tick still hurts (the mechanics count the ring's last tick): a lit ring is painted THROUGH it — on
+      // the frame at its end it is drawn at its last radius; past it, damage over, it is gone.
+      const closing = this.diameter > 0 && this.dropAt !== this.dropAt && this.endTime !== undefined && time <= this.endTime + 1e-6
+        && !(this.announced && !this.litSeen) && this.warnUntil - time <= 0;
+      if (!closing) { this.remaining = 0; return; }
+      this.remaining = 1e-9;
+    }
     // Before it can hurt: the warning ("about to burn here"), brightening toward the moment it can.
     const warning = warnLeft > 0, warnK = warning && this.warnFor > 0 ? T.MathUtils.clamp(1 - warnLeft / this.warnFor, 0, 1) : 1;
     // One fraction for both the geometry and the wall cutoff: a ring whose every ray reaches
@@ -357,6 +364,9 @@ export class FireTell {
     // A piece behind a wall stays dark until the closing ring is inside it (r <= limit, exactly).
     const ringRadius = this.diameter ? this.radius * fraction : 0;
     if (this.diameter) this.runs(ringRadius); else { this.runSpan.fill(0, 0, this.pieces); this.runStart.fill(0, 0, this.pieces); }
+    // Closed in under its own half-width, a lit ring hurts a whole disc round its centre (its band's segments shrink to
+    // nothing there): paint that disc burning, out to its radius + half-width, never past any wall's reach.
+    if (!warning && this.diameter && ringRadius < this.diameter / 2) this.closingDisc(ringRadius, stamps);
     // Each edge's live part this frame: how much of it is live, its live span, and the run (the arc between walls) it
     // lies in (rarely two). An edge is drawn WHOLE, clipped to its run's wedge (the clip is exact at the wall), so a
     // ring a wall clips costs no more than an open one; whole neighbours in one run pair into two-edge segments.
@@ -835,6 +845,25 @@ export class FireTell {
       this.add(stamps, warnFill, alpha, Stamp.Stroke, Math.hypot(width, height) / 2);
       this.clipExact = false;
     }
+  }
+  /** The burning disc a lit ring hurts once it has closed in under its half-width (to its very last tick). */
+  private closingDisc(ringRadius: number, stamps: Batch) {
+    let reach = ringRadius + this.diameter / 2;
+    for (let j = 0; j < this.pieces; j++) reach = Math.min(reach, this.pieceLimit[j] - 0.01);
+    if (!(reach > 0.05)) return;
+    const y = this.profiles[0] + 0.05;
+    this.normal.copy(this.centreNormal);
+    this.across.set(1, 0, 0).projectOnPlane(this.normal).normalize(); this.along.crossVectors(this.normal, this.across);
+    this.clipStart = 0; this.clipSpan = 0;
+    // The blot's visible ink stays within its edge + the band's slack (0.3 m); its solid body covers its whole reach.
+    const size = 0.95 * 2 * (reach + 0.3);
+    this.p.set(this.centre.x, y, this.centre.z);
+    this.m.makeBasis(this.across, this.along, this.normal).scale(this.scale.set(size, size, 1)).setPosition(this.p);
+    this.add(stamps, soot, 0.9, Stamp.Spill, size / 2);
+    this.p.y += 0.004; this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(size * 0.82, size * 0.82, 1)).setPosition(this.p);
+    this.add(stamps, red, 0.85, Stamp.Spill, size * 0.41);
+    this.p.y += 0.004; this.m.makeBasis(this.across, this.along, this.normal).scale(this.scale.set(size * 0.4, size * 0.4, 1)).setPosition(this.p);
+    this.add(stamps, heat, 0.8, Stamp.Spill, size * 0.2);
   }
   /** The ground `r` out along edge `e`'s spoke: its height (in p.y) and normal; false over deep water (never burns). */
   private ground(e: number, r: number) {

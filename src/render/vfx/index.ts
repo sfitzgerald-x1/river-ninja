@@ -217,20 +217,21 @@ export class InkVfx implements VfxSystem {
   private dropped = new Stroke();
   /** Her fan's last volley (the fire bolts she threw on one event tick), and its release cue's target marker. */
   private fanVolley = { at: NaN, owner: -1, ids: [] as number[] };
-  private fanMarker = { active: false, owner: -1, born: 0, pos: new T.Vector3(), ids: [] as number[] };
+  /** Its target markers, each bound to its own volley (a later cue never moves or clears one). */
+  private fanMarkers = Array.from({ length: 4 }, () => ({ active: false, owner: -1, born: 0, pos: new T.Vector3(), ids: [] as number[] }));
   /** The fan's target marker: steady (a fixed size, a small pulse that never tracks the time left), at his spot on the
    *  ground, while any bolt of its volley is still in flight (gone: landed, cut or expired); 4 s at most. */
   private drawFanMarker(time: number, projectiles?: readonly ProjectileView[]) {
-    const m = this.fanMarker;
-    if (!m.active) return;
-    const age = time - m.born;
-    let alive = false;
-    if (!m.ids.length) alive = age < 1.5; // (known only by castPattern: no volley to follow)
-    else if (projectiles) { for (const shot of projectiles) if (!shot.stuck && m.ids.includes(shot.id)) { alive = true; break; } }
-    else for (const id of m.ids) if (this.fireBolts.has(id)) { alive = true; break; }
-    if ((!alive && age > 0.05) || age > 4) { m.active = false; return; }
-    this.p.copy(m.pos); this.p.y += 0.35;
-    this.glint(this.p, 1.1 * (1 + 0.06 * Math.sin(time * 9)), ember);
+    for (const m of this.fanMarkers) {
+      if (!m.active) continue;
+      const age = time - m.born;
+      let alive = false;
+      if (projectiles) { for (const shot of projectiles) if (!shot.stuck && m.ids.includes(shot.id)) { alive = true; break; } }
+      else for (const id of m.ids) if (this.fireBolts.has(id)) { alive = true; break; }
+      if ((!alive && age > 0.05) || age > 4) { m.active = false; continue; }
+      this.p.copy(m.pos); this.p.y += 0.35;
+      this.glint(this.p, 1.1 * (1 + 0.06 * Math.sin(time * 9)), ember);
+    }
   }
   private camera?: T.PerspectiveCamera;
   private towardEye = new T.Vector3();
@@ -343,7 +344,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
-    this.fanMarker.active = false; this.fanVolley.ids.length = 0;
+    for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
     for (const b of this.boltMarks) b.id = -1;
@@ -1318,16 +1319,18 @@ export class InkVfx implements VfxSystem {
       bus.on('enemyTelegraph', e => {
         // Her fan's release cue (at his spot; its duration is the flight to a body standing still there, NOT the impact:
         // running at the bolts meets them sooner — the Lead's ruling: the warning is the wind-up + the bolts' visible
-        // flight). Not a tell on her body: a steady target marker there, kept through the volley's flight (until its last
-        // bolt lands or is gone), never growing toward that time. Hers when her view says castPattern 'fan', or when she
-        // threw her fire bolts on this same event tick (her line and ring cues throw none).
+        // flight). Not a tell on her body: a steady target marker there, BOUND TO ITS VOLLEY — pinned until that volley's
+        // own bolts land or are gone, never growing toward that time; a later cue never moves or clears it. Known by the
+        // volley alone: the cue on the tick she threw her fire bolts (her charge cues — castPattern 'fan' through her
+        // whole wind-up — and her line and ring cues throw none).
         if (e.kind === 'fire') {
           const caster = this.actor(e.enemyId), now = this.eventTime?.() ?? this.previousTime ?? 0, v = this.fanVolley;
-          const volley = v.owner === e.enemyId && Math.abs(v.at - now) <= 1e-6 && v.ids.length > 0;
-          if (caster?.boss === 'dragonEmpress' && (caster.castPattern === 'fan' || volley)) {
-            const m = this.fanMarker;
+          if (caster?.boss === 'dragonEmpress' && v.owner === e.enemyId && Math.abs(v.at - now) <= 1e-6 && v.ids.length > 0) {
+            let m = this.fanMarkers[0];
+            for (const k of this.fanMarkers) if (!k.active) { m = k; break; } else if (k.born < m.born) m = k;
             m.active = true; m.owner = e.enemyId; m.born = now; m.pos.set(e.pos.x, e.pos.y, e.pos.z);
-            m.ids.length = 0; if (volley) for (const id of v.ids) m.ids.push(id);
+            m.ids.length = 0; for (const id of v.ids) m.ids.push(id);
+            v.ids.length = 0; // (this volley is now its marker's)
             return;
           }
         }
@@ -2045,7 +2048,7 @@ export class InkVfx implements VfxSystem {
     this.cancel('swipe', id); this.masterSwipe?.clear();
   }
   private endEncounter(id: number) {
-    if (this.fanMarker.owner === id) this.fanMarker.active = false;
+    for (const m of this.fanMarkers) if (m.owner === id) m.active = false;
     for (const m of this.meteors) if (m.owner === id) m.active = false;
     this.cancel('enemySwipe', id);
     this.clearWarnings(id);

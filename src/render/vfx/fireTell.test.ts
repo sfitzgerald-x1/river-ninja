@@ -337,6 +337,25 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
     const { stamps, batch } = recorder(); t.draw(2 + 1 / 60, 1 / 60, camera, batch);
     expect(stamps.filter(x => warm(x.color)).length).toBeGreaterThan(20);
   });
+  it('a lit ring is painted burning THROUGH its closing tick (the mechanics still hurt on it): its centre disc covered at its end, gone a tick later', () => {
+    const red = new T.Color('#e3310b');
+    /** Burning paint over the ring's centre (within 1 m of it): a warm or scarlet stamp whose body covers it. */
+    const centreBurning = (st: ReturnType<typeof recorder>['stamps']) => st.some(x => (warm(x.color) || same(x.color, red)) && isGround(x.m)
+      && Math.hypot(x.m.elements[12], x.m.elements[14]) < 0.3 && new T.Vector3().setFromMatrixColumn(x.m, 0).length() > 1.2);
+    // By the clock: lit at 0.7, its end (2.3) is its closing tick.
+    for (const time of [2.25, 2.3]) {
+      const t = new FireTell(), { stamps, batch } = recorder();
+      t.start(armedRing as never, flatGround); t.draw(time, 0, camera, batch);
+      expect(centreBurning(stamps), `clock, at ${time}`).toBe(true);
+    }
+    { const t = new FireTell(), { stamps, batch } = recorder(); t.start(armedRing as never, flatGround); t.draw(2.3 + 1 / 60, 0, camera, batch); expect(stamps).toHaveLength(0); }
+    // Announced (the reviewer's repro: lit on its event, its closing 1.6 s later): the same.
+    const t = new FireTell(); t.start({ ...armedRing, litEvent: true, tellId: 9 } as never, flatGround);
+    for (const time of [1, 2, 3]) t.draw(time, 0, camera, recorder().batch);
+    t.lit(3.983);
+    { const { stamps, batch } = recorder(); t.draw(3.983 + 1.6, 0, camera, batch); expect(centreBurning(stamps), 'announced, its closing tick').toBe(true); }
+    { const { stamps, batch } = recorder(); t.draw(3.983 + 1.6 + 1 / 60, 0, camera, batch); expect(stamps).toHaveLength(0); }
+  });
   it('announced WITHOUT startTime, on long render frames (250 ms): lit on the frame after its groundTellLit, its flare anchored to the event', () => {
     const ann = { ...lane(), dangerStart: 0.5, litEvent: true, tellId: 4 } as Record<string, unknown>;
     delete ann.startTime;
