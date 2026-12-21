@@ -22,6 +22,7 @@ import { FORTRESS, journeyFortress } from './fortress';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { forestHuntAfterStretch } from './forestHunt';
+import { addPostStretch } from './postStretch';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -573,7 +574,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     P.out.checkpoints.push({ pos: feet(th, x, z), name });
   }
   // (THE STRETCH: "the brook" stands by its bridge, 1 m past the first cut — put back beside it after the stretch)
-  (P.out.postStretch ??= []).push(brookCheckpointAfterStretch);
+  addPostStretch(P.out, brookCheckpointAfterStretch);
   for (const [id, name, x, z, yaw] of [
     ['leg4-forest', 'Leg 4: the assassin forest', 18, 568, -0.56],
     ['leg4-village', 'Leg 4: the village', 0, 636, 0],
@@ -601,7 +602,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
   // THE HUNTERS' FOREST (the user's "build it as drawn"; the lead's fd85add8): replaces the old loop on the forest's floor, after
   // the stretch, in new coordinates — LAST of leg 4's post-stretch jobs (F5's and the brook's run first)
-  (P.out.postStretch ??= []).push(forestHuntAfterStretch);
+  addPostStretch(P.out, forestHuntAfterStretch);
   return P.out;
 }
 
