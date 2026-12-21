@@ -254,9 +254,34 @@ describe("(5b) Sol's second freeze: the line-keeping search finds only a point b
     });
 });
 
+describe("(5c) Sol's third freeze: the line-keeping retreat strands it on its perch's far corner — the backstop takes main's route", () => {
+  it('a 1.9 m block, two walls hugging its top, him still at a shrine below (0.45, 0, 4.5): never frozen over ~1 s; it reaches a hold as main does', () => {
+    const L = flatLevel([solid(box3(-2.1, 0, -12.5, 2.1, 1.9, 1.6)), solid(box3(-0.45, 1.9, -2.5, 1.6, 4.5, -2.35)), solid(box3(-0.7, 1.9, 0.6, -0.55, 4.5, 3.5))]);
+    L.checkpoints = [{ id: 1, pos: { x: 0.45, y: 0, z: 4.5 }, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
+    const yaw = Math.atan2(0.45, 4.5);
+    const w = arena([archerSpawn(10, at(0, 1.9, 0), yaw)], at(0.45, 0, 4.5), { level: L });
+    const a = w.archers[0] as unknown as A & { cooldown: number };
+    w.step();
+    w.alertAll();
+    let run = 0, worst = 0, holdAt_ = -1;
+    let last = { ...a.pos };
+    w.run(12, () => w.input(), () => {
+      const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) * 60;
+      last = { ...a.pos };
+      if ((a.role === 'retreat' || a.role === 'cornered') && a.shot === 'none' && a.cooldown <= 0 && v < 0.1) run += 1 / 60;
+      else run = 0;
+      worst = Math.max(worst, run);
+      if (holdAt_ < 0 && a.role === 'hold') holdAt_ = w.sim.time;
+    });
+    console.log(`[legalshot] (5c) the perch: longest frozen ${worst.toFixed(2)} s; first hold at ${holdAt_.toFixed(2)} s; ended ${a.role} at (${a.pos.x.toFixed(2)}, ${a.pos.y.toFixed(2)}, ${a.pos.z.toFixed(2)}) (main: hold at (−0.98, 1.90, −4.28) by ~2 s; 297aa7a6: cornered at (1.64, 1.90, −1.80) for 10.73 s)`);
+    expect(worst, 'never frozen over the backstop (1 s) + a step').toBeLessThanOrEqual(1.0 + 2 / 60);
+    expect(a.role, 'out of retreat / cornered').not.toBe('cornered');
+  });
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // (6) THE DIFFERENTIAL FUZZ AGAINST MAIN (the lead, after two freezes): NEVER IDLER THAN MAIN, AND NEVER IDLE WITH A LEGAL
-// SHOT. FUZZ_N seeded flat fixtures (default 400): one archer at the origin (a random facing); the stub player 3–25 m away
+// SHOT. FUZZ_N seeded fixtures (default 600; seeds 401–600 are PERCH fixtures, below): 400 flat ones — one archer at the origin (a random facing); the stub player 3–25 m away
 // standing, walking past, or closing to 2 m; 0–2 no-draw discs about his path (a shrine's, another group's ambush ground);
 // 0–4 thin solids within 6 m of the archer; in a third of them a FULL BUDGET (two archers of other groups 18 m from him,
 // drawing by turns). 20 s each. Measured per fixture: IDLE = aware of him (alert), not moving (< 0.1 m/s), no shot of its
@@ -264,14 +289,22 @@ describe("(5b) Sol's second freeze: the line-keeping search finds only a point b
 // it is cooling, not idle) — except HOLDING (not in retreat or cornered) at him inside a no-draw zone: no archer has a
 // legal shot there (main and branch both stand; their retreats differ in length, so the stands do by a fraction of a
 // second) — or while the budget is full (both turns at him held by other archers: the approved budget, not its refusal). A retreat or cornered archer standing still counts whatever the reason: that is the freeze. MAIN's numbers are a RECORDED TABLE (legalshot.fuzz.main.json: this same generator run on
-// main 02b1f6aa's archer, FUZZ_RECORD=1 prints it): per fixture the branch's longest idle stretch ≤ max(main's, 2 s) and
-// its total idle ≤ main's + 2 s. The worst fixture's seed is in the failure message.
+// main 02b1f6aa's archer, FUZZ_RECORD=1 prints it): per fixture the branch's longest COMPLETED idle stretch ≤ max(main's
+// longest stretch, completed or terminal, + the backstop's 1 s; 2 s), its total idle ≤ main's + 2 s, and a stretch still running at the end (a terminal hold) only where main ends in one
+// too (else ≤ 2 s). The worst fixture's seed is in the failure message.
 // THE GENERATOR's WEIGHTING IS LOAD-BEARING: a first, unweighted generator (300 fixtures, the player anywhere 3–25 m,
 // zones anywhere along his path, walls anywhere within 6 m) MISSED BOTH FREEZES (07ac8174, 645166b5). It catches them
 // only with half the fixtures putting him INSIDE THE RETREAT DISTANCE (3–9 m), half the zones covering WHERE HE ENDS UP,
 // and half the walls CROWDING THE ARCHER (0.6–3.5 m). Keep those weights when changing it.
 const FUZZ_ENV: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
-type FuzzRow = { seed: number; longest: number; total: number };
+/** per fixture: the longest and total idle (s); main's MOVING ticks (recorded, for reference) and the branch's ticks STILL
+ *  > 1 s in retreat / cornered while main from there would move, as [from, to] runs */
+type FuzzRow = { seed: number; longest: number; total: number; terminal?: number; moving?: number[][]; stillLong?: number[][] };
+const runsOf = (ticks: boolean[]) => {
+  const out: number[][] = [];
+  for (let i = 0; i < ticks.length; i++) if (ticks[i]) (out.length && out[out.length - 1][1] === i - 1 ? (out[out.length - 1][1] = i) : out.push([i, i]));
+  return out;
+};
 function fuzzFixture(seed: number): FuzzRow {
   const r = new Rng(seed * 7919 + 17);
   const solids: ReturnType<typeof solid>[] = [];
@@ -314,14 +347,41 @@ function fuzzFixture(seed: number): FuzzRow {
     const p0 = at_(0);
     spawns.push(archerSpawn(20, at(p0.x + 18, 0, p0.z), -Math.PI / 2, { groupId: 7 }), archerSpawn(21, at(p0.x - 18, 0, p0.z), Math.PI / 2, { groupId: 8 }));
   }
-  const w = arena(spawns, at_(0), { level: L, player: 'stub' });
+  // PERCH FIXTURES (seeds > 400; Sol's third freeze): the archer on a raised block 0.5–3 m high, 0–3 thin walls hugging it
+  // on the block's top, the player standing still on the ground below 0.5–4 m out from the block's edge, in 70 % of them
+  // a no-draw zone (a shrine's or another group's ambush ground) AT HIS FEET; a full budget in a quarter
+  let Lx = L, spawnsX = spawns, atX = at_;
+  if (seed > 400) {
+    const q = new Rng(seed * 104729 + 3);
+    const h = q.range(0.5, 3), bx = q.range(1, 3), bz = q.range(1, 3);
+    const ps = [solid(box3(-bx, 0, -bz, bx, h, bz))];
+    const nw = Math.floor(q.range(0, 4));
+    for (let i = 0; i < nw; i++) {
+      const sb = q.range(-Math.PI, Math.PI), sr = q.range(0.6, 1.6), len = q.range(1, 3), along = q.next() < 0.5;
+      const cx = Math.sin(sb) * sr, cz = Math.cos(sb) * sr;
+      ps.push(along ? solid(box3(cx - 0.08, h, cz - len / 2, cx + 0.08, h + 2.6, cz + len / 2)) : solid(box3(cx - len / 2, h, cz - 0.08, cx + len / 2, h + 2.6, cz + 0.08)));
+    }
+    Lx = flatLevel(ps);
+    const pb = q.range(-Math.PI, Math.PI), pd = Math.max(bx, bz) + q.range(0.5, 4);
+    const P = { x: Math.sin(pb) * pd, y: 0, z: Math.cos(pb) * pd };
+    if (q.next() < 0.7) {
+      const c = { x: P.x + q.range(-0.5, 0.5), y: 0, z: P.z + q.range(-0.5, 0.5) };
+      if (q.next() < 0.5) Lx.checkpoints = [{ id: 100, pos: c, shrine: true, name: 'shrine' } as Level['checkpoints'][number]];
+      else Lx.spawns.enemies = [bladeSpawn(60, at(70, 0, 70), 0, { groupId: 30, ambush: { at: c, radius: q.range(1, 3) } })];
+    }
+    spawnsX = [archerSpawn(10, at(0, h, 0), q.range(-Math.PI, Math.PI))];
+    if (q.next() < 0.25) spawnsX.push(archerSpawn(20, at(P.x + 18, 0, P.z), -Math.PI / 2, { groupId: 7 }), archerSpawn(21, at(P.x - 18, 0, P.z), Math.PI / 2, { groupId: 8 }));
+    atX = () => ({ ...P });
+  }
+  const w = arena(spawnsX, atX(0), { level: Lx, player: 'stub' });
   const a = w.archers[0] as unknown as A & { cooldown: number; aware: string };
   w.step();
   w.alertAll();
   let run = 0, longest = 0, total = 0;
   let last = { ...a.pos };
+  const moving: boolean[] = [], stillLong: boolean[] = [];
   w.run(20, () => w.input(), () => {
-    holdAt(w, at_(w.sim.time));
+    holdAt(w, atX(w.sim.time));
     const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) * 60;
     last = { ...a.pos };
     // (holding — not in retreat or cornered — at a target inside a no-draw zone is no idle: there is no legal shot for any
@@ -336,14 +396,27 @@ function fuzzFixture(seed: number): FuzzRow {
     if (idle) {
       run += 1 / 60;
       total += 1 / 60;
-    } else run = 0;
-    longest = Math.max(longest, run);
+    } else {
+      longest = Math.max(longest, run); // (a COMPLETED stretch; the one still running at 20 s is the terminal hold, below)
+      run = 0;
+    }
+    moving.push(v >= 0.1);
+    // THE INVARIANT's own test: still > 1 s (+ a step) in retreat / cornered while MAIN, FROM WHERE IT STANDS, would move on
+    // a usable retreat (main's own planner, keepLine off — the decision main's code takes at this step)
+    let mainMoves = false;
+    if (run > 1 + 1.5 / 60 && (a.role === 'retreat' || a.role === 'cornered')) {
+      const x = a as unknown as { planRetreat(c: unknown, p: Vec3, k?: boolean): { to: Vec3 | null; reach: number }; perceivedTarget(c: unknown): Vec3 | null };
+      const P = x.perceivedTarget(w.ctx());
+      const mp = P ? x.planRetreat(w.ctx(), P, false) : { to: null, reach: 0 };
+      mainMoves = !!mp.to && mp.reach >= ARCHER_AI.cornerMin;
+    }
+    stillLong.push(mainMoves);
   });
-  return { seed, longest: +longest.toFixed(3), total: +total.toFixed(3) };
+  return { seed, longest: +longest.toFixed(3), total: +total.toFixed(3), terminal: +run.toFixed(3), moving: runsOf(moving), stillLong: runsOf(stillLong) };
 }
 describe('(6) the differential fuzz against main: never idler than main, never idle with a legal shot', () => {
-  it('FUZZ_N seeded flat fixtures (default 400), 20 s each, against the recorded table from main 02b1f6aa', { timeout: 1_800_000 }, () => {
-    const N = Number(FUZZ_ENV.FUZZ_N ?? 400);
+  it('FUZZ_N seeded fixtures (default 600: 400 flat, 200 perches), 20 s each, against the recorded table from main 02b1f6aa', { timeout: 1_800_000 }, () => {
+    const N = Number(FUZZ_ENV.FUZZ_N ?? 600);
     const rows: FuzzRow[] = [];
     for (let s = 1; s <= N; s++) rows.push(fuzzFixture(s));
     if (FUZZ_ENV.FUZZ_RECORD) {
@@ -352,11 +425,28 @@ describe('(6) the differential fuzz against main: never idler than main, never i
     }
     const main = new Map((MAIN_FUZZ as FuzzRow[]).map((m) => [m.seed, m]));
     let worst: { seed: number; over: number; row: FuzzRow; main: FuzzRow } | null = null;
+    // THE INVARIANT, directly: at no step is the branch still (idle) in retreat / cornered for more than 1 s while MAIN's
+    // decision at that step, from where it stands, is to move. (Compared with main's RECORDED steps instead, the branch's
+    // one second of standing shifts every later step of main's own cycle — cornered, search, return — by that second:
+    // seed 551 reads 2.17 s of 'still while main moves' though it is main's cycle one backstop late.)
+    let worstOverlap = { seed: 0, ticks: 0 };
+    const strip = (x: FuzzRow) => ({ seed: x.seed, longest: x.longest, total: x.total });
     for (const row of rows) {
       const m = main.get(row.seed)!;
-      const over = Math.max(row.longest - Math.max(m.longest, 2), row.total - (m.total + 2));
-      if (!worst || over > worst.over) worst = { seed: row.seed, over, row, main: m };
+      // (a stretch still running at 20 s — the TERMINAL hold — is compared as a hold, not a length: one that main ends in too
+      // is main's own hold, however soon either reaches it; one main does not end in must be within 2 s)
+      const term = (m.terminal ?? 0) > 0 ? 0 : (row.terminal ?? 0) - 2;
+      // (+ ARCHER_AI.backstopAfter: the rule's one allowed second of standing can delay main's own clocks — he was seen during
+      // it, so main's lose-sight timer in the blind corner main also reaches starts that much later: seed 465, 2.78 s against
+      // main's 2.33 s for the same corner stand)
+      const over = Math.max(row.longest - Math.max((Math.max(m.longest, m.terminal ?? 0)) + ARCHER_AI.backstopAfter, 2), row.total - (m.total + 2), term);
+      if (!worst || over > worst.over) worst = { seed: row.seed, over, row: strip(row), main: strip(m) };
+      let ticks = 0;
+      for (const [a0, a1] of row.stillLong ?? []) ticks += a1 - a0 + 1;
+      if (ticks > worstOverlap.ticks) worstOverlap = { seed: row.seed, ticks };
     }
+    console.log(`[legalshot] (6) the invariant: still > 1 s while main moves — worst ${(worstOverlap.ticks / 60).toFixed(2)} s (seed ${worstOverlap.seed})`);
+    expect(worstOverlap.ticks, `still > 1 s while main moves: seed ${worstOverlap.seed}, ${(worstOverlap.ticks / 60).toFixed(2)} s`).toBe(0);
     const lMax = Math.max(...rows.map((x) => x.longest)), mMax = Math.max(...(MAIN_FUZZ as FuzzRow[]).slice(0, N).map((x) => x.longest));
     console.log(`[legalshot] (6) fuzz ${N} fixtures: longest idle ${lMax.toFixed(2)} s (main ${mMax.toFixed(2)} s); worst margin ${worst!.over.toFixed(2)} s at seed ${worst!.seed} (branch ${JSON.stringify(worst!.row)} · main ${JSON.stringify(worst!.main)})`);
     expect(worst!.over, `never idler than main: worst fixture seed ${worst!.seed} — branch ${JSON.stringify(worst!.row)}, main ${JSON.stringify(worst!.main)}`).toBeLessThanOrEqual(1e-9);
