@@ -67,7 +67,8 @@ export function atWithStandError(q: URLSearchParams, standGiven: boolean): strin
 
 /**
  * The stand start's wiring on the perf page, testable without one: `apply(level)` validates the stand against the level
- * (standPlan; a refusal THROWS, on every path) and, once accepted, hands the game its start query; `fromPrebuilt(load)`
+ * (standPlan; a refusal THROWS, on every path) and, once accepted, hands the game its start query — applied again to
+ * the level the game actually built, it re-judges the stand and refuses a different count; `fromPrebuilt(load)`
  * applies it to the prebuilt level the game will load, catching ONLY a failure to fetch or parse it (Sol, #458: a
  * refusal was swallowed with it, and the run booted with every boss up); `booted()` refuses a run where it was never
  * applied (the game neither built nor was the prebuilt level seen).
@@ -81,9 +82,15 @@ export class StandStart {
     private readonly setSearch: (search: string) => void,
   ) {}
   apply(level: { sections?: readonly SectionLike[] }): void {
-    if (this.done) return;
     const plan = standPlan(level, this.stand.x, this.stand.z);
     if ('error' in plan) throw new Error(`perf: ${plan.error}`);
+    if (this.done) {
+      // already accepted on another copy of the level (the prebuilt asset): the level the game actually built must agree
+      // (a prebuilt asset the game rejected, e.g. hand-edited, may have carried another count: Sol, #458)
+      if (plan.skip !== this.info!.requested || plan.section !== this.info!.section)
+        throw new Error(`perf: &stand: the level the game built puts this stand at ${plan.section} with ${plan.skip} fort(s) behind it, the level it was accepted on at ${this.info!.section} with ${this.info!.requested} — refusing`);
+      return;
+    }
     const search = standStartSearch(this.search(), this.stand, plan.skip);
     if (search === null) throw new Error(`perf: ${atWithStandError(new URLSearchParams(this.search()), true)}`);
     this.setSearch(search);
