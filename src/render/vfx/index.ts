@@ -243,6 +243,8 @@ export class InkVfx implements VfxSystem {
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
+  /** The water surface's height at x/z (NaN on dry ground): a fire tell crossing water lies on it. Cast time only. */
+  private readonly waterSurface = (x: number, z: number) => (this.physics ?? this.ownPhysics)?.waterAt(x, z)?.surfaceY ?? NaN;
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
   setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
   private weatherCover: readonly Box3[] = [];
@@ -1025,11 +1027,20 @@ export class InkVfx implements VfxSystem {
         if (e.kind !== 'fireLine' && e.kind !== 'fireRing') return;
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
-        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId));
+        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface);
+      }),
+      // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
+      // further lit rendering, even if it had started to light) and a meteor is called off.
+      bus.on('groundTellCancel', e => {
+        const t = this.eventTime?.() ?? this.previousTime ?? 0;
+        // Authoritative whenever it arrives (#409): never inferred from the tell's age.
+        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
+        for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
       }),
       bus.on('fireZone', e => {
-        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample);
-        this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
+        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight);
+        // Its burst of embers only when it burns at once (a patch with a grace is drawn catching, not yet burning).
+        if (!(e.dangerStart! > 0)) this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
       }),
       bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
       bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
@@ -2325,8 +2336,11 @@ export class InkVfx implements VfxSystem {
     for (const w of this.warnings) {
       if (!w.remaining) continue;
       const caster = this.actor(w.owner);
-      if (caster && caster.hp <= 0) w.remaining = 0;
-      else w.draw(time, simDt, this.camera, this.stamps);
+      if (caster && caster.hp <= 0) { w.remaining = 0; continue; }
+      // Fallback for a tell published without a `tellId` (so no `groundTellCancel` can name it): a warning whose cast was
+      // broken in its windup (she staggers, falls or flinches out of it) never lights: it fades out, harmless.
+      if (w.tellId < 0 && caster && w.warningAt(time) && (caster.anim === 'stagger' || caster.anim === 'fall' || caster.anim === 'hurt')) w.drop(time);
+      w.draw(time, simDt, this.camera, this.stamps);
     }
     // Her meteors: the mark and the dragon's dive through the warning; at the blast, embers and a shake once, then the
     // impact; then the burning top is an ordinary fire zone.

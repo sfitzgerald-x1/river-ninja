@@ -26,6 +26,14 @@ const mark = (k: number) => {
 };
 
 describe('the meteor mark', () => {
+  it('is a warning, never the fire\'s colours: no scarlet or orange on it until the blast (it cannot burn yet)', () => {
+    const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
+    const fire = (c: T.Color) => {
+      const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+      return k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05;
+    };
+    for (const k of [0.05, 0.3, 0.6, 0.8]) expect(mark(k).filter(s => fire(s.color)), `k ${k}`).toHaveLength(0);
+  });
   it('covers the top\'s footprint for its warning: the edge inked all round, nothing on the top past the slack', () => {
     for (const k of [0.2, 0.6, 0.95]) {
       const stamps = mark(k);
@@ -96,9 +104,32 @@ describe('the struck top burning', () => {
     for (const p of tongues) expect(outside(p.x, p.z)).toBe(0);
     expect(Math.max(...tongues.map(p => p.x)) - Math.min(...tongues.map(p => p.x))).toBeGreaterThan(3);
   });
-  it('lasts burnFor seconds, fading in and out; none without burnFor', () => {
-    const alpha = (s: ReturnType<typeof burn>) => Math.max(0, ...s.filter(x => x.tile === Stamp.Rise).map(x => x.alpha));
-    expect(alpha(burn(0.05))).toBeLessThan(alpha(burn(1)));
+  it('low fire looks low: with hurtHeight 0.6 no tongue of its burn stands taller than it hurts (the impact stays tall)', () => {
+    let tongues = 0;
+    for (const age of [0.7, 1, 1.7, 2.3]) {
+      const tell = new MeteorTell(), { stamps, batch } = recorder();
+      tell.begin({ ...meteor, burnFor: 3, hurtHeight: 0.6 }, 0); tell.drawBurn(age, 4 + age, camera, batch);
+      for (const s of stamps) {
+        if (s.tile !== Stamp.Rise) continue;
+        const h = new T.Vector3().setFromMatrixColumn(s.m, 1).length(), w = new T.Vector3().setFromMatrixColumn(s.m, 0).length();
+        if (h < 1.5 * w) continue; // a round ember (Bead shares the tile), not a tongue
+        tongues++;
+        expect(s.m.elements[13] + h / 2 - 4.7).toBeLessThanOrEqual(0.6 + 0.1);
+      }
+    }
+    expect(tongues).toBeGreaterThan(20);
+  });
+  it('catches for its 0.5 s grace after the blast (rim and a deep-red line, no warm wash, no tongues), then burns, fading out; none without burnFor', () => {
+    const tall = (x: { m: T.Matrix4 }) => new T.Vector3().setFromMatrixColumn(x.m, 1).length() > 1.5 * new T.Vector3().setFromMatrixColumn(x.m, 0).length();
+    const alpha = (s: ReturnType<typeof burn>) => Math.max(0, ...s.filter(x => x.tile === Stamp.Rise && tall(x)).map(x => x.alpha));
+    const warm = (s: ReturnType<typeof burn>) => s.filter(x => x.tile === Stamp.Stroke && !same(x.color, soot) && x.color.g > 0.15).length;
+    for (const age of [0.05, 0.3, 0.45]) {
+      const s = burn(age);
+      expect(s.filter(x => x.tile === Stamp.Rise && tall(x))).toHaveLength(0); // no tongues
+      expect(warm(s)).toBe(0); // no fire's wash (the deep-red line is not it)
+      expect(s.filter(x => x.tile === Stamp.Stroke).length).toBeGreaterThan(4); // its rim
+    }
+    expect(alpha(burn(0.6))).toBeLessThan(alpha(burn(1))); // catching fire
     expect(alpha(burn(2.8))).toBeLessThan(alpha(burn(1)));
     expect(burn(3.01)).toHaveLength(0);
     expect(burn(1, 0)).toHaveLength(0);

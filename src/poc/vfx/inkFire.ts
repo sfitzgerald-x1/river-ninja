@@ -19,6 +19,9 @@ import { InkPost } from '../../render/ink/post';
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('inkFire') ?? 'ring', after = Number(q.get('after') ?? 0.6), overhead = q.get('cam') === 'over';
+// fair=1: the ruled fire fields (#389): her ring's 0.7 s warning before its 1.6 s close, her lane's 0.5 s, her patches'
+// 0.5 s grace, and low fire (hurtHeight 0.6). burn=<s>: how long her patches burn (a short one shows its afterglow).
+const fair = q.get('fair') === '1', burn = Number(q.get('burn') ?? 4);
 const level = buildJourney(1);
 const spawn = level.spawns.enemies.find(s => s.boss === 'dragonEmpress')!;
 // Her court's water channel is being removed from the world: drop the water within her court here, as it will be.
@@ -90,19 +93,22 @@ const step = (dt: number) => { time += dt; world.update(camera, time, dt, views)
   for (let i = 0; i < 30; i++) step(1 / 60);
   if (mode === 'ring') {
     const c = ringAt;
-    bus.emit('groundTell', { ownerId: HER, kind: 'fireRing', a: c, radius: 8, halfWidth: 0.8, duration: 1.6, startTime: time });
+    bus.emit('groundTell', { ownerId: HER, kind: 'fireRing', a: c, radius: 8, halfWidth: 0.8, duration: fair ? 2.3 : 1.6, startTime: time,
+      ...(fair ? { dangerStart: 0.7, hurtHeight: 0.6 } : {}) });
   } else if (mode === 'lane') {
     // His lane from his feet through the player's spot, 9 m.
     const dx2 = player.x - shogunAt.x, dz2 = player.z - shogunAt.z, d2 = Math.hypot(dx2, dz2);
     const b = at(shogunAt.x + (dx2 / d2) * 9, shogunAt.z + (dz2 / d2) * 9);
     bus.emit('groundTell', { ownerId: 8, kind: 'fireLine', a: { ...shogunAt }, b, halfWidth: 0.9, duration: 1.0, startTime: time });
   } else if (mode === 'elane') {
-    bus.emit('groundTell', { ownerId: HER, kind: 'fireLine', a: laneStart, b: laneEnd, halfWidth: 1.4, duration: 0.5, startTime: time });
+    bus.emit('groundTell', { ownerId: HER, kind: 'fireLine', a: laneStart, b: laneEnd, halfWidth: 1.4, duration: fair ? 0.8 : 0.5, startTime: time,
+      ...(fair ? { dangerStart: 0.5, hurtHeight: 0.6 } : {}) });
   } else if (mode === 'ward') {
     if (fort) bus.emit('gate', { fortId: fort.id, closed: false, closeIn: 0.8 });
   } else if (mode === 'ground') {
     [[-1.6, 1.4], [0.4, 2.6], [2.2, 0.8], [-0.4, -1.2], [1.4, 4.2]].forEach(([ox, oz], i) =>
-      bus.emit('fireZone', { id: 900 + i, ownerId: HER, faction: 'enemy', pos: at(player.x + ox, player.z + oz), radius: 1.2, duration: 4 }));
+      bus.emit('fireZone', { id: 900 + i, ownerId: HER, faction: 'enemy', pos: at(player.x + ox, player.z + oz), radius: 1.2, duration: burn,
+        ...(fair ? { dangerStart: 0.5, hurtHeight: 0.6 } : {}) }));
   } else {
     const p = at((player.x + her.x) / 2 - 3.2, (player.z + her.z) / 2 - 0.5); // in the open, left of the posts
     // The player's Fire in flight, then its charged burst.
