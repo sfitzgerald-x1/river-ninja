@@ -196,6 +196,12 @@ describe('SQUAD HOLD (bandit) (4): the passive drawn clock is the same at full r
     plain: () => FIXED_DT,
     'hit-stop 0.1x': (i) => (i % 40 >= 30 ? FIXED_DT * 0.1 : FIXED_DT),
     'hit-stop 0.5x': (i) => (i % 40 >= 30 ? FIXED_DT * 0.5 : FIXED_DT),
+    // the enemies coder's 038a76dc case: 0.1x, a FRACTIONAL first step (0.37x) of a new slow-down, 0.5x steps, inside the
+    // far (dormant / held) stretch, then again inside the 40 m stretch (held / full)
+    'hit-stop 0.1x, 0.37x, 0.5x': (i) => {
+      const k = i % 600;
+      return FIXED_DT * (k >= 120 && k < 150 ? 0.1 : k === 150 ? 0.37 : k >= 151 && k < 200 ? 0.5 : k >= 260 && k < 270 ? 0.4 : 1);
+    },
   };
   const far = Math.round(8 / FIXED_DT);
   const mid = Math.round(12 / FIXED_DT);
