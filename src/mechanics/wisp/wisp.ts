@@ -250,40 +250,36 @@ export function wedgeIsClear(ctx: SimContext, host: WispHost, b: Vec3, yaw: numb
 
 let tellSeq = 1;
 
-/** Can ONE body (an axis-aligned XZ box of half-size `r`, `h` tall — the hit test's own shape) overlap BOTH wedges? The
- *  set of box centres whose box overlaps a wedge is the wedge grown by the box (a Minkowski sum); two such sets meet
- *  exactly when one wedge meets the other grown by twice the box. The sectors (≤ 180°) are convex polygons — their arcs
- *  at 1° chords — the grown one the hull of its vertices ± 2r; the test is a separating-axis test, plus the height bands
- *  (a body of height `h` must reach into both). */
-export function wedgesShareABody(w1: Wedge, w2: Wedge, r: number, h: number): boolean {
-  return wedgesBodyWitness(w1, w2, r, h) !== null;
-}
-/** The body (its feet centre) that the hit test itself counts inside BOTH wedges, if the geometry lets one exist: the
- *  geometric test below first (the grown wedges must overlap), then the hit test's own `boxInWedge` on a 2 cm grid over
- *  where the two grown wedges can meet — so a lit cut always has a body the damage test would hit, and a cancelled one
- *  has none (to within 2 cm: a sliver thinner than that is called harmless). */
-export function wedgesBodyWitness(w1: Wedge, w2: Wedge, r: number, h: number): { x: number; z: number } | null {
-  if (!wedgesMeet(w1, w2, r, h)) return null;
-  const ext = (w: Wedge) => ({ x0: w.center.x - w.radius - r, x1: w.center.x + w.radius + r, z0: w.center.z - w.radius - r, z1: w.center.z + w.radius + r });
-  const e1 = ext(w1), e2 = ext(w2);
-  const x0 = Math.max(e1.x0, e2.x0), x1 = Math.min(e1.x1, e2.x1), z0 = Math.max(e1.z0, e2.z0), z1 = Math.min(e1.z1, e2.z1);
-  const lo = Math.max(w1.yMin ?? w1.center.y - w1.halfHeight, w2.yMin ?? w2.center.y - w2.halfHeight) - h + 1e-3;
-  const step = 0.02;
-  for (let x = x0; x <= x1 + 1e-9; x += step)
-    for (let z = z0; z <= z1 + 1e-9; z += step) {
-      const box = { min: { x: x - r, y: lo, z: z - r }, max: { x: x + r, y: lo + h, z: z + r } };
-      if (boxInWedge(box, w1) && boxInWedge(box, w2)) return { x, z };
-    }
-  return null;
-}
-function wedgesMeet(w1: Wedge, w2: Wedge, r: number, h: number): boolean {
+/** THE BLOCKED-WISP GATE's MARGIN (m): a blocked wisp's tell is cancelled only when its two wedges are PROVABLY apart by at
+ *  least this much (the Lead's ruling on the boss reviewer's read of 4ce8e176: when in doubt it is main). Larger than every
+ *  approximation in the test, each stated with its size:
+ *  - the sectors are polygons with their arcs at 2° chords: a chord lies inside its arc by at most its sagitta,
+ *    R(1 − cos 1°) = 2.3e-4 m at R 1.5 m — on both wedges, ≤ 4.6e-4 m of gap the polygons may over-state;
+ *  - the hit test (`boxInWedge`) never accepts a box that does not touch the closed sector (its straight-edge, arc-point,
+ *    footprint-point and apex tests are each exact contacts; its angle tolerance is 1e-9 rad ≈ 1.5e-9 m at R) — so a
+ *    proven geometric gap is a proven miss;
+ *  - the body: the player's box is BODY_SIZE.player.radius in half-width in every pose (Motor.bounds), at most
+ *    BODY_SIZE.player.height tall;
+ *  - only edge normals of the two hulls are tried as separating axes: a conservative test (it may fail to prove a real
+ *    gap, never prove a false one);
+ *  - float error: ~1e-12 m at these coordinates.
+ *  1 cm is ~20× the largest. STATED LIMIT: a lit tell with nothing hittable remains possible only within this 1 cm band. */
+export const BLOCKED_GAP = 0.01;
+/** The gate's switch (tests only: its pin compares the wisp's timeline with the gate off — main's plant). */
+export const BLOCKED_GATE = { on: true };
+/** Are the two wedges PROVABLY apart for one body (an axis-aligned XZ box of half-size `r`, at most `h` tall — the hit
+ *  test's own shape)? A box overlaps a wedge exactly when its centre lies in the wedge grown by the box; two such regions
+ *  are apart exactly when one wedge is apart from the other grown by twice the box. Proven when the height bands leave
+ *  ≥ `gap` m more than a body's height between them, or a separating axis (an edge normal of either hull) shows ≥ `gap`
+ *  m of clear space. Anything else — touching, overlapping, or a gap the test cannot prove — is NOT apart. */
+export function wedgesProvablyApart(w1: Wedge, w2: Wedge, r: number, h: number, gap = BLOCKED_GAP): boolean {
   const lo1 = w1.yMin ?? w1.center.y - w1.halfHeight, hi1 = w1.yMax ?? w1.center.y + w1.halfHeight;
   const lo2 = w2.yMin ?? w2.center.y - w2.halfHeight, hi2 = w2.yMax ?? w2.center.y + w2.halfHeight;
-  if (Math.max(lo1, lo2) >= Math.min(hi1, hi2) + h - 1e-6) return false;
+  if (Math.max(lo1, lo2) - Math.min(hi1, hi2) >= h + gap) return true;
   const poly = (w: Wedge): { x: number; z: number }[] => {
     const mid = Math.atan2(w.dir.x, w.dir.z);
     const half = Math.min(w.arc, Math.PI) / 2;
-    const n = Math.max(2, Math.ceil((2 * half) / (Math.PI / 180)));
+    const n = Math.max(2, Math.ceil((2 * half) / (Math.PI / 90))); // (2° chords)
     const pts = [{ x: w.center.x, z: w.center.z }];
     for (let i = 0; i <= n; i++) {
       const a = mid - half + (2 * half * i) / n;
@@ -310,24 +306,25 @@ function wedgesMeet(w1: Wedge, w2: Wedge, r: number, h: number): boolean {
   for (const P of [a, b])
     for (let i = 0; i < P.length; i++) {
       const p = P[i], q = P[(i + 1) % P.length];
-      const nx = -(q.z - p.z), nz = q.x - p.x;
+      let nx = -(q.z - p.z), nz = q.x - p.x;
+      const L = Math.hypot(nx, nz);
+      if (L < 1e-12) continue;
+      nx /= L;
+      nz /= L;
       let amin = Infinity, amax = -Infinity, bmin = Infinity, bmax = -Infinity;
       for (const v of a) {
         const d = v.x * nx + v.z * nz;
-        amin = Math.min(amin, d);
-        amax = Math.max(amax, d);
+        if (d < amin) amin = d;
+        if (d > amax) amax = d;
       }
       for (const v of b) {
         const d = v.x * nx + v.z * nz;
-        bmin = Math.min(bmin, d);
-        bmax = Math.max(bmax, d);
+        if (d < bmin) bmin = d;
+        if (d > bmax) bmax = d;
       }
-      // (touching is not sharing: a body exactly tangent to both is a measure-zero edge, and the hit test's own float
-      //  rounding decides it either way — a share must overlap by more than a micron)
-      const L = Math.hypot(nx, nz) || 1;
-      if (amax < bmin + 1e-6 * L || bmax < amin + 1e-6 * L) return false;
+      if (bmin - amax >= gap || amin - bmax >= gap) return true;
     }
-  return true;
+  return false;
 }
 
 export class WispActor implements Actor {
@@ -363,9 +360,11 @@ export class WispActor implements Actor {
   private contactAt = 0;
   private cutStart = 0;
   private struck = false;
-  /** (the captain's reviewer on #464) its cut, from where it stopped, can hurt NOWHERE inside its published wedge: its
-   *  tell was cancelled at the plant and its contact makes no cut (as a wisp killed before its cut) */
+  /** (the captain's reviewer on #464) its cut, from where it stopped, PROVABLY hurts nowhere inside its published wedge: its
+   *  tell was cancelled at the plant and its contact makes no cut. Per charge: set at each plant. */
   private cutHarmless = false;
+  /** the tell id of the last charge whose tell was cancelled as harmless at its plant (0 = none) */
+  harmlessTellId = 0;
   private stoppedAt: Vec3 | null = null;
   /** its published marks not yet resolved (the rise; the charge): tellId → the sim time its danger would start. Every
    *  exit cancels those still before it (one place: cancelMarks) */
@@ -794,12 +793,14 @@ export class WispActor implements Actor {
     }
     if (sq) sq.reserveSlash(this.id, at);
     this.cutStart = this.tellAt + this.dangerStart - WISP.charge.plantTicks * TICK;
-    // A BLOCKED WISP LIGHTS NO GROUND THAT CANNOT HURT (the Lead's ruling, the captain's reviewer on #464): stopped short of
-    // b, its damage needs a body inside BOTH the drawn wedge at b and its own wedge from the stop; when no body position can
-    // be in both, its tell is CANCELLED here (never lit, never ended) and its contact makes no cut. Who is hit is unchanged.
+    // A BLOCKED WISP LIGHTS NO GROUND THAT CANNOT HURT (the Lead's rulings on the captain's reviewer's #464 and the boss
+    // reviewer's read of 4ce8e176): stopped short of b, its damage needs a body inside BOTH the drawn wedge at b and its
+    // own wedge from the stop. ONLY when the two are PROVABLY apart (BLOCKED_GAP) is its tell CANCELLED here (never lit,
+    // never ended) and its contact makes no cut; in every other case the plant is main's. No hit can be lost.
     const w = this.cutWedges();
-    this.cutHarmless = !!this.stoppedAt && !wedgesShareABody(w.drawn, w.actual, BODY_SIZE.player.radius, BODY_SIZE.player.height);
+    this.cutHarmless = BLOCKED_GATE.on && !!this.stoppedAt && wedgesProvablyApart(w.drawn, w.actual, BODY_SIZE.player.radius, BODY_SIZE.player.height);
     if (this.cutHarmless && this.marks.has(this.tellId)) {
+      this.harmlessTellId = this.tellId; // (before the event: its listeners read it)
       ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: this.tellId });
       this.marks.delete(this.tellId);
       this.stats.harmless++;
