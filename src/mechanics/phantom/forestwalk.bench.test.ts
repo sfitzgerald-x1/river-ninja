@@ -18,10 +18,14 @@ import { buildJourney } from '../../world/ascent/journey';
 import { LEG4_ROAD_LOOPED } from '../../world/relief.draft';
 import { attackVanish, IdleMeter, type IdleEvent } from './idlemeter';
 import { PHANTOM_AI } from './phantom';
-import { setupReal } from './testkit';
+import { setupReal, TESTKIT } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const env = (globalThis as B).process?.env ?? {};
+// (E-SLEEP) P_ACT=1: core's actor activation on (sleepers thinned / paused far from the player); HASH lines compare it
+TESTKIT.activation = env.P_ACT === '1';
+/** FNV-1a over the player's position every step: activation on must give the same walk, tick for tick. */
+const hashPos = (h: number, q: { x: number; y: number; z: number }) => { const s = `${q.x.toFixed(5)},${q.y.toFixed(5)},${q.z.toFixed(5)};`; for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 16777619) >>> 0; return h; };
 const GROUPS = [260, 261, 262, 301, 302];
 type Bot = 'sprinter' | 'nododge' | 'runner';
 
@@ -101,6 +105,7 @@ function walk(bot: Bot) {
     w.sim.events.on('swipe', (e: B) => { if (phIds.has(e.ownerId)) idleEvents.push({ kind: 'strike', actorId: e.ownerId }); });
     w.sim.events.on('hit', (e: B) => { if (e.targetId === p.id && phIds.has(e.attackerId) && e.damage > 0) idleEvents.push({ kind: 'hit', actorId: e.attackerId }); });
     let wp = 1, side = 1, n = 0;
+    let trail = 2166136261 >>> 0;
     const hp0 = p.hp();
     const LIMIT = 60 * 240;
     for (; n < LIMIT && p.alive() && wp < endI; n++) {
@@ -123,7 +128,9 @@ function walk(bot: Bot) {
       else if (bot === 'runner') down.push('forward');
       else down.push('forward', 'sprint');
       w.step(scriptedInput(down, pressed, [], yaw));
+      trail = hashPos(trail, p.pos);
     }
+    console.log(`HASH ${bot} seed ${seed} #${trail.toString(16)}`);
     meter.finish(`seed ${seed} end`);
     out.maxGroup = Math.max(out.maxGroup, meter.maxGroup);
     out.loneExcess = Math.max(out.loneExcess, meter.loneExcess);

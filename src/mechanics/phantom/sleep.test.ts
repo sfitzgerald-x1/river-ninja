@@ -1,0 +1,120 @@
+// E-SLEEP FOR THE WHITE ASSASSIN (Actor.canSleep; core's activation — Perf's prerequisite, Mechanics Lead 5b2da847).
+// Only a HIDDEN AMBUSH MEMBER lying in wait may sleep (thinned beyond ACTIVATION.full, paused beyond dormant), and only
+// while skipping its update cannot be noticed: activation ON must give the SAME world, tick for tick, as OFF — through
+// every wake: the road trigger (entered from the thinned band and from the dormant one), a hit, a squad-mate's alert.
+// A boss's escorts never sleep (Squad.atRest: a living boss in the group); every other phantom never sleeps.
+import { afterEach, describe, expect, it } from 'vitest';
+import type { EnemySpawn } from '../../core/contract';
+import { ACTIVATION } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { buildJourney } from '../../world/ascent/journey';
+import { deliverHit, makeHit } from '../shared/damage';
+import { setupReal as roninWorld } from '../ronin/testkit';
+import { at, flatLevel, setupReal, spawn, TESTKIT } from './testkit';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type B = any;
+const ROAD = at(0, 0, 40);
+const ambusher = (id: number, x: number, z: number, extra: Partial<EnemySpawn> = {}) => spawn(id, at(x, 0, z), Math.PI, 'phantom', { groupId: 7, ambush: { at: ROAD, radius: 5 }, ...extra });
+const trio = () => [ambusher(701, -6, 44), ambusher(702, 6, 44), ambusher(703, 0, 49)];
+afterEach(() => { TESTKIT.activation = false; });
+
+/** One run: the world with activation on or off; `script(w, tick)` acts before each step and returns the input. The
+ *  record: every step, every actor's id, position (5 dp), awareness and sequence, and every event. */
+function record(act: boolean, from: { x: number; z: number }, seconds: number, script: (w: B, k: number) => B) {
+  TESTKIT.activation = act;
+  const w = setupReal(trio(), at(from.x, 0, from.z), flatLevel(), 0) as B;
+  TESTKIT.activation = false;
+  const log: string[] = [];
+  w.sim.events.onAny((type: string, p: B) => log.push(`${w.sim.time.toFixed(4)} ${type} ${JSON.stringify(p, (_k, v) => (typeof v === 'number' ? Number(v.toFixed(5)) : v))}`));
+  let h = 2166136261 >>> 0;
+  const slept: Record<number, number> = {};
+  for (let k = 0; k < Math.round(seconds * 60); k++) {
+    const input = script(w, k);
+    for (const q of w.phantoms as B[]) if (q.canSleep(w.ctx())) slept[q.id] = (slept[q.id] ?? 0) + 1;
+    w.step(input);
+    for (const a of w.sim.actors as B[]) {
+      const s = `${a.id}:${a.pos.x.toFixed(5)},${a.pos.y.toFixed(5)},${a.pos.z.toFixed(5)}:${a.awareness?.() ?? ''}:${a.seq ?? ''};`;
+      for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+    }
+  }
+  return { hash: h.toString(16), log, slept, w };
+}
+const toward = (w: B, to: { x: number; z: number }, sprint = true) => scriptedInput(sprint ? ['forward', 'sprint'] : ['forward'], [], [], Math.atan2(to.x - w.player.pos.x, to.z - w.player.pos.z));
+const still = () => scriptedInput([], [], [], 0);
+
+describe('E-SLEEP: the white assassin', () => {
+  it('who sleeps: a hidden member at rest, far off — and nobody else', () => {
+    const w = setupReal([...trio(), spawn(710, at(20, 0, 40), Math.PI, 'phantom', { groupId: 8 })], at(0, 0, -55), flatLevel(), 0) as B;
+    for (let k = 0; k < 30; k++) w.step(still());
+    const ctx = w.ctx();
+    const hidden = (w.phantoms as B[]).filter((q) => q.groupId === 7);
+    const plain = (w.phantoms as B[]).find((q) => q.id === 710);
+    expect(hidden.every((q) => q.canSleep(ctx))).toBe(true);
+    expect(plain.canSleep(ctx)).toBe(false); // an unflagged phantom never sleeps
+    // a pending RE-ARM (a respawn) keeps the group awake until its check has run at full rate
+    w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } });
+    expect(hidden.some((q) => q.canSleep(ctx))).toBe(false);
+    w.step(still());
+    expect(hidden.every((q) => q.canSleep(w.ctx()))).toBe(true);
+    // the player dead: nobody sleeps (his death is handled in update)
+    w.player.health.hp = 0;
+    expect(hidden.some((q) => q.canSleep(w.ctx()))).toBe(false);
+  });
+  it('a SPRUNG group never sleeps (a hit on a hidden member springs it)', () => {
+    const w = setupReal(trio(), at(0, 0, -55), flatLevel(), 0) as B;
+    for (let k = 0; k < 10; k++) w.step(still());
+    const [a, b] = w.phantoms as B[];
+    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }));
+    expect((w.phantoms as B[]).some((q) => q.canSleep(w.ctx()))).toBe(false);
+    w.step(still());
+    expect(b.canSleep(w.ctx())).toBe(false);
+  });
+  it('a boss’s escorts never sleep: the Hollow Ronin’s phantoms in his court', () => {
+    const L = buildJourney(1, { arenas: ['A3'] });
+    const boss = L.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+    const w = roninWorld(L.spawns.enemies.filter((e) => e.groupId === boss.groupId), at(boss.pos.x, boss.pos.y, boss.pos.z - 70), L, 0) as B;
+    for (let k = 0; k < 10; k++) w.sim.step(still(), 1 / 60);
+    const esc = (w.sim.actors as B[]).filter((a) => typeof a.canSleep === 'function' && a.ninjaClass === undefined && a.view().ninjaClass === 'phantom');
+    expect(esc.length).toBeGreaterThan(0);
+    expect(esc.every((q) => q.canSleep(w.sim.context(still(), 1 / 60)) === false)).toBe(true);
+  });
+  for (const [label, from] of [['from the THINNED band (100 m)', { x: 0, z: -55 }], ['from the DORMANT band (141 m)', { x: -55, z: -55 }]] as const)
+    it(`the road trigger, entered sprinting ${label}: activation on = off, tick for tick (actors, awareness, events)`, () => {
+      const go = (w: B) => toward(w, ROAD);
+      const off = record(false, from, 22, go);
+      const on = record(true, from, 22, go);
+      const springs = off.log.filter((l) => l.includes(' ambush ')).length;
+      console.log(`[sleep] trigger ${label}: hash off #${off.hash} on #${on.hash} · ambush events ${springs} · steps each member could sleep (on): ${JSON.stringify(on.slept)}`);
+      expect(springs).toBe(1);
+      expect(on.hash).toBe(off.hash);
+      expect(on.log).toEqual(off.log);
+      expect(Object.values(on.slept).every((n) => n > 60)).toBe(true); // they did sleep on the way in
+    });
+  it('a HIT on a hidden member while he is 100 m off wakes the group on the same step: on = off', () => {
+    const script = (w: B, k: number) => { if (k === 30) { const a = (w.phantoms as B[])[2]; deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 })); } return still(); };
+    const off = record(false, { x: 0, z: -55 }, 10, script);
+    const on = record(true, { x: 0, z: -55 }, 10, script);
+    console.log(`[sleep] hit: hash off #${off.hash} on #${on.hash}`);
+    expect(on.hash).toBe(off.hash);
+    expect(on.log).toEqual(off.log);
+  });
+  it('a SQUAD-MATE’s alert (its shout) while he is 100 m off: on = off', () => {
+    const script = (w: B, k: number) => { if (k === 30) { const a = (w.phantoms as B[])[1]; a.notice(w.ctx(), { ...w.player.pos }, 'group'); } return still(); };
+    const off = record(false, { x: 0, z: -55 }, 10, script);
+    const on = record(true, { x: 0, z: -55 }, 10, script);
+    console.log(`[sleep] squad-mate: hash off #${off.hash} on #${on.hash}`);
+    expect(on.hash).toBe(off.hash);
+    expect(on.log).toEqual(off.log);
+  });
+  it('THE BOUND: a player inside any ambush trigger (padded 1 m) has every member of that group at full rate', () => {
+    for (const seed of [1, 2, 3]) {
+      const L = buildJourney(seed);
+      const amb = L.spawns.enemies.filter((e) => e.class === 'phantom' && e.ambush);
+      let worst = 0;
+      for (const m of amb) for (const t of amb) if (t.groupId === m.groupId) worst = Math.max(worst, Math.hypot(m.pos.x - t.ambush!.at.x, m.pos.z - t.ambush!.at.z) + t.ambush!.radius + 1);
+      console.log(`[sleep] bound seed ${seed}: ${amb.length} ambush phantoms · worst member → trigger edge (+1 m) ${worst.toFixed(1)} m < ${ACTIVATION.full} m`);
+      expect(worst).toBeLessThan(ACTIVATION.full);
+    }
+  });
+});

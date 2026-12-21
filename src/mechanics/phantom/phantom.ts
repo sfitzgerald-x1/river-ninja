@@ -22,6 +22,7 @@ import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, Game
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
+import { bodyNearby } from '../shared/rest';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -3067,6 +3068,43 @@ export class PhantomActor implements EnemyActor {
     } else this.animTime += dt;
   }
 
+  /**
+   * E-SLEEP (RestingActor, shared/rest.ts): this white assassin is doing NOTHING — the class's own sleep conditions
+   * without the group check (squad-mates of any class may ask it). Only a HIDDEN AMBUSH MEMBER lying in wait sleeps:
+   * placed and in its squad, unaware with an empty meter, not FOUND, not marked by a hit on something else, no re-hide
+   * due, no sequence (vanish / tell / leap / gone) and no reaction, on the ground, motionless (no speed, no wish), no
+   * shout pending. Every other phantom (a patrol, a leashed fighter, a pursuer, a boss's escort) never sleeps.
+   */
+  atRest(): boolean {
+    if (this.retired || this.dead) return true;
+    if (!this.placed || !this.squad || !this.ambush) return false;
+    if (this.aware !== 'unaware' || this.meter !== 0 || this.found || this.hitOther || this.rehideDue) return false;
+    if (this.seq !== 'none' || this.react !== 'none' || !this.grounded) return false;
+    if (this.vel.x !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
+    return this.shoutIn === null;
+  }
+  /**
+   * E-SLEEP (Actor.canSleep; core's activation thins / pauses a sleeper more than ACTIVATION.full from the player). True
+   * ONLY while skipping its update cannot be noticed: it is at rest (above), its group is NOT SPRUNG and has no re-arm
+   * pending (a re-arm's check / exit transitions must happen on the same step as at full rate), its group does not hold
+   * the pursuit slot, the player is alive (his death / respawn is handled in update), no other body is close enough to
+   * push it, and its squad is wholly at rest (Squad.atRest: nobody stirred, no boss in the group — so a boss's escorts
+   * never sleep). While all that holds its update is a no-op: hidden, blind to noise, the group resolved by whichever
+   * member is awake. A dead body keeps ticking (its clock); a retired instance never acts. Events (a hit, a squad-mate's
+   * shout, the group's spring) change these fields directly, so the very next evaluation sees them without an update.
+   */
+  canSleep(ctx?: SimContext): boolean {
+    if (this.retired) return true;
+    if (this.dead || !this.atRest()) return false;
+    const sq = this.squad!;
+    if (sq.ambushAt !== null || AMBUSH_REARM.has(sq)) return false;
+    const c = ctx ?? (sq.lastContext as SimContext | null);
+    if (!c || !c.player || !c.player.alive() || !this.playerWasAlive) return false;
+    if (PURSUE_SLOT.get(c.physics)?.sq === sq) return false;
+    if (ctx) sq.observe(ctx);
+    if (bodyNearby(c, this)) return false;
+    return sq.atRest(ctx?.time);
+  }
   view(): CharacterView {
     return {
       id: this.id,
