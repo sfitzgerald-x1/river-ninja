@@ -14,6 +14,7 @@ import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 import { RunInk, results } from './run';
 import { Rewards } from './rewards';
 import { Hearts, pipLayout } from './hearts';
+import { GateCue } from './gates';
 import { dye } from './crest';
 import { PowerCard } from './powercard';
 import { Portrait } from './portrait';
@@ -298,6 +299,8 @@ export class InkHud implements Hud {
   private rewards = new Rewards();
   /** Kill-earned heart pips: the new pip's bloom, its line, and the stroke toward the next. */
   readonly hearts = new Hearts();
+  /** A barred gate lifted: "The way is open" (live lifts only). */
+  readonly gateCue = new GateCue();
   private cues: CueQueue;
   constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
   private off: (() => void)[] = [];
@@ -317,13 +320,14 @@ export class InkHud implements Hud {
    *  the bar and the effects end on the same tick, and a pause freezes both. */
   attach(bus: EventBus<GameEvents>, simTime?: () => number, renderTime?: () => number) {
     this.simTime = simTime; this.renderTime = renderTime;
-    this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear(); this.hearts.clear();
+    this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear(); this.hearts.clear(); this.gateCue.clear();
     this.bossActor = -1; this.phaseTime = 0; this.beatTime = 0; this.clearFight();
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
       ...this.card.attach(bus),
       ...this.hearts.attach(bus),
+      ...this.gateCue.attach(bus),
       bus.on('bossEngaged', e => {
         // A hold that ran out before this event (between renders) has ended first: it is not cancelled.
         this.settleEnd(this.now());
@@ -415,6 +419,7 @@ export class InkHud implements Hud {
     this.danger.update(dt, hud);
     this.rewards.update(dt, hud);
     this.hearts.update(dt, hud.run?.uniqueKills);
+    this.gateCue.update(dt);
     this.cues.update(dt, hud);
     if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
     this.card.update(dt, hud, this.run.announcing);
@@ -484,6 +489,8 @@ export class InkHud implements Hud {
     if (v.hidden) stealth(c);
     // A pip earned: its line, under the power dials (and their locked cue) — never over a boss card or a fire warning.
     this.hearts.drawLine(c, 10, (v.hidden ? 121 : 83) + 78);
+    // A barred gate lifted: its line in the same place, or just under a pip's line when both show.
+    this.gateCue.draw(c, 10, (v.hidden ? 121 : 83) + 78 + (this.hearts.lineAlpha() > 0 ? 26 : 0));
     c.restore();
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths, v.fireCharge);
     this.rewards.draw(c, width, Math.min(scale, (width - 34) / 362));
