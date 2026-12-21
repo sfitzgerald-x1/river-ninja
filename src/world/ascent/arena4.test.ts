@@ -262,7 +262,8 @@ describe('nothing on main is renumbered', () => {
   //  when each step's south end came in to z −93.8 (`ALLEY_STEP.south` 1.8), off the gate stairs' cut shoulder's steep band)
   // (re-pinned on purpose, Sol's #455 review: the shrine alley's two mouth steps stop 5 cm inside their walls' outer faces — their
   // boxes only, ids kept)
-  const PIN: Record<number, string> = { 1: '15f06fa60da15437:942', 2: 'd0b252b753ce05fa:943', 3: 'dfe9a412e355cf0f:938' };
+  // (and again, #455's final read: the steps stand 1.0 m over the alley floor — their boxes only, ids kept)
+  const PIN: Record<number, string> = { 1: '4a999784ce810325:942', 2: '18ab1be53f2948c8:943', 3: 'd59dc64c88167c49:938' };
   // THE SKELETON (the full terrain merge): the landform rocks it drops, by MAIN's ids — dropped after placement, their ids
   // stay unused (the terrain coder's 83e1c171), so every other id still names main's solid
   const DROPPED: Record<number, number[]> = { 1: [17, 18, 27, 28, 29, 30, 956, 958, 959, 962, 963], 2: [23, 24, 27, 28, 29, 946, 947, 948], 3: [27, 28, 29, 30, 31, 32, 943, 944, 951, 952, 953, 954] };

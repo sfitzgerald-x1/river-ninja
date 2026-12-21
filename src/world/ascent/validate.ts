@@ -495,8 +495,10 @@ export function structureProblems(level: Level, phys: PhysicsWorld): { problems:
       const covers = (o: Solid, p: { x: number; z: number }) => o.id !== sd.id && p.x >= o.box.min.x - 0.05 && p.x <= o.box.max.x + 0.05 && p.z >= o.box.min.z - 0.05 && p.z <= o.box.max.z + 0.05 && o.box.max.y >= y && o.box.min.y <= y;
       // terminated: by another solid beyond the end, by rising ground, or by an end post standing over the end
       // …or by the shrine alley's mouth step (`alleyMouthSteps`): the post it was, now a step across the wall's end beyond
-      // its outer face — it stands past the end at mid-height over part of the end's width (the rest is the alley's mouth)
-      const stepEnds = (o: Solid) => o.tag === 'alley-step' && o.box.max.y >= y && o.box.min.y <= y && Math.min(o.box.max.x, b.max.x) > Math.max(o.box.min.x, b.min.x) + 0.3 && Math.min(o.box.max.z, b.max.z) > Math.max(o.box.min.z, b.min.z) - 0.4 && (alongX ? (i === 0 ? o.box.min.x < b.min.x : o.box.max.x > b.max.x) : i === 0 ? o.box.min.z < b.min.z : o.box.max.z > b.max.z);
+      // its outer face — it stands past the end over part of the end's width (the rest is the alley's mouth); since #455's
+      // final read the step stands 1.0 m over the floor, inside the bandits' reach, so the wall's end rests ON it as on a plinth
+      // (it runs 1.7 m under the wall): any height, as long as it underlies the end
+      const stepEnds = (o: Solid) => o.tag === 'alley-step' && o.box.min.y <= y && Math.min(o.box.max.x, b.max.x) > Math.max(o.box.min.x, b.min.x) + 0.3 && Math.min(o.box.max.z, b.max.z) > Math.max(o.box.min.z, b.min.z) - 0.4 && (alongX ? (i === 0 ? o.box.min.x < b.min.x : o.box.max.x > b.max.x) : i === 0 ? o.box.min.z < b.min.z : o.box.max.z > b.max.z);
       const solid = level.solids.some((o) => covers(o, q) || (o.tag === 'wall-post' && covers(o, inner[i])) || stepEnds(o));
       if (!solid && phys.terrainHeight(q.x, q.z) < y) ends.push(`wall ${sd.id} (${sd.tag}) at (${((b.min.x + b.max.x) / 2).toFixed(1)}, ${((b.min.z + b.max.z) / 2).toFixed(1)}): a free end at (${q.x.toFixed(1)}, ${q.z.toFixed(1)})`);
     }
