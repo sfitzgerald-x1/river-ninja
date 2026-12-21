@@ -269,6 +269,10 @@ export function roninFight(
     }
   });
   w.sim.events.on('groundTellCancel', (e) => {
+    // (a blocked wisp's HARMLESS cut — its tell cancelled at the plant, the captain's reviewer on #464 — the bot keeps
+    //  stepping out of it as before: it judges the danger it saw, not the paint, so its inputs do not move)
+    const x = wispsNow().find((q) => q.id === e.ownerId) as unknown as { cutHarmless?: boolean } | undefined;
+    if (x?.cutHarmless) return;
     const k = wispMarks.findIndex((m) => m.owner === e.ownerId && m.tellId === e.tellId);
     if (k >= 0) wispMarks.splice(k, 1);
   });
