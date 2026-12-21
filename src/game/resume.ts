@@ -84,6 +84,7 @@ export function validReturnPose(ph: PoseProbe, p: Vec3): Vec3 | null {
   const f = R.footprint * R.radius;
   const from = centre.y + R.maxLift + 0.05;
   const samples = [[0, 0], [f, f], [-f, f], [f, -f], [-f, -f]].map(([dx, dz]) => ph.groundHeight(p.x + dx, p.z + dz, from));
+  if (samples.some((s) => s.solid?.slideTop)) return null; // a slideTop cap is never footing (#470)
   let top = -Infinity;
   for (const s of samples) top = Math.max(top, s.y);
   if (!Number.isFinite(top) || top - centre.y > R.maxLift + 1e-6) return null; // straddles a wall / step

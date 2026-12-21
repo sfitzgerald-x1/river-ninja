@@ -542,7 +542,8 @@ export class PhysicsWorld {
     // snap down slopes / stairs
     if (!c.grounded && opts.wasGrounded && body.vel.y <= 0) {
       const g = this.groundUnder(body, body.pos.y + EPS);
-      if (g && body.pos.y - g.y <= snap && this.isFree(fillBodyBox(this.bFree, body, g.y + EPS))) {
+      // (a slide-off cap is never snapped onto — and the snap does not look through it to the floor beneath: contract #470)
+      if (g && !g.solid?.slideTop && body.pos.y - g.y <= snap && this.isFree(fillBodyBox(this.bFree, body, g.y + EPS))) {
         const normal = this.groundNormal(body, g.solid);
         body.pos.y = g.y + EPS;
         c.grounded = true;
@@ -671,7 +672,8 @@ export class PhysicsWorld {
       for (let i = 0; i < nc; i++) {
         const s = cands[i];
         if (s.box.max.y <= body.pos.y + EPS) continue;
-        if (s.box.max.y - body.pos.y > stepH) {
+        // (a slide-off cap is never stepped onto: contract #470 — it stays a plain obstacle)
+        if (s.box.max.y - body.pos.y > stepH || s.slideTop) {
           allLow = false;
           break;
         }
@@ -725,8 +727,8 @@ export class PhysicsWorld {
         return;
       }
       hit = s;
-      // try step-up
-      if (stepH > 0 && s.box.max.y - body.pos.y <= stepH) {
+      // try step-up (never onto a slide-off cap: contract #470 — it stays a plain obstacle)
+      if (stepH > 0 && !s.slideTop && s.box.max.y - body.pos.y <= stepH) {
         if (this.isFree(fillBodyBox(this.bFree, body, s.box.max.y + EPS))) {
           body.pos.y = s.box.max.y + EPS;
           hit = null;
