@@ -25,7 +25,8 @@ import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../s
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
+import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
+import { HOLD, type HoldMember } from '../enemies/squad';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
@@ -165,7 +166,7 @@ const setV = (v: Vec3, x: number, y: number, z: number): Vec3 => {
   return v;
 };
 
-export class BanditActor implements EnemyActor {
+export class BanditActor implements EnemyActor, HoldMember {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
@@ -483,6 +484,7 @@ export class BanditActor implements EnemyActor {
   // ---------------------------------------------------------------- hits: flinch, with immunity and commitment
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.admit(ctx) || this.dead) return NO_HIT;
+    this.squad?.wake(); // SQUAD HOLD: a hit member wakes its whole cell
     // in the air over the palisade: not there yet — attacks pass through silently (no deflect, no impact)
     if (this.action === 'vault') return EVADED;
     // standing down after its King's latched reset (K8a.6): a thrown hit from that player outside the arena is cut like
@@ -965,11 +967,16 @@ export class BanditActor implements EnemyActor {
    * squad; allocates nothing. Every event that wakes it (a hit, a shout, a notice) changes these fields directly, so the
    * next evaluation sees it without an update.
    */
-  canSleep(ctx?: SimContext): boolean {
+  canSleep(ctx?: SimContext): boolean | 'hold' {
     if (this.left || this.retired) return true; // inert / gone: nothing of it runs
     // the shared rule (src/mechanics/shared/rest.ts) needs the step's context: without it, never
     if (!ctx || this.neverSleeps || !this.squad || KING_OF_SQUAD.has(this.squad)) return false; // where it stands: never
-    if (!this.atRestOwn(ctx) || bodyNearby(ctx, this)) return false;
+    this.lastCtx = ctx;
+    if (!this.atRestOwn(ctx)) return false;
+    if (bodyNearby(ctx, this)) {
+      this.squad.wake(); // SQUAD HOLD: a body close enough to touch a member wakes its whole cell
+      return false;
+    }
     const sq = this.squad;
     if (sprungGroups.has(sq)) return false;
     // THE GROUP, class-agnostic and from the CURRENT sim (the same membership body discovery uses): every living member
@@ -979,9 +986,114 @@ export class BanditActor implements EnemyActor {
       if (a === this || (a as { groupId?: number }).groupId !== this.groupId) continue;
       if (a.alive()) {
         if (!memberAtRest(a)) return false;
-      } else if (hasCorpse(a) && !a.corpseExpired() && !this.bodiesSeen.has(a.id) && !(a as { isGone?: () => boolean }).isGone?.()) return false;
+      } else if (this.unseenBody(a)) return false;
     }
+    // SQUAD HOLD: its whole cell is held this step (Squad.holdNow: every member ready, nothing in the wake box) — the Sim
+    // skips it at any distance; otherwise the distance tiers as before
+    return this.dormant && this.meter === 0 && sq.holdNow(ctx) ? 'hold' : true;
+  }
+  /** A corpse of its group, fresh, that it has not seen (it is about to find it). */
+  private unseenBody(a: Actor): boolean {
+    return !a.alive() && hasCorpse(a) && a.groupId === this.groupId && !a.corpseExpired() && !this.bodiesSeen.has(a.id) && !(a as { isGone?: () => boolean }).isGone?.();
+  }
+  /** The step context its last canSleep / update saw (SQUAD HOLD: holdReady reads the actors through it). */
+  private lastCtx: SimContext | null = null;
+  /** SQUAD HOLD is offered only from its second update on (its first update admits and places it). */
+  private get dormant(): boolean {
+    return this.updateCount > 0;
+  }
+  /**
+   * SQUAD HOLD (HoldMember): may this grunt be held this step — its own at-rest conditions (canSleep's, the support
+   * included), its detection meter empty, its turn settled where its next update would leave it (a held guard faces
+   * exactly where an updated one would), its idle a fixed point (a camp rester standing at its post would sit down on
+   * its next update), no fresh body of its group unseen, its group not sprung, no other body close enough to touch it.
+   * A King's henchman (KING_OF_SQUAD) never.
+   */
+  holdReady(): boolean {
+    if (this.left || this.retired || this.dead) return true;
+    // the step's context: the squad's (Squad.holdNow observes it first), else the one its own last canSleep / heldTick saw
+    const ctx = (this.squad?.lastContext as SimContext | null | undefined) ?? this.lastCtx;
+    if (!ctx || !this.squad || this.neverSleeps || KING_OF_SQUAD.has(this.squad) || sprungGroups.has(this.squad)) return false;
+    if (this.meter !== 0 || this.topExit || !this.dormant) return false;
+    if (!this.atRestOwn(null)) return false;
+    // its footing: canSleep's static-support check (one ground query, cached while it has not moved)
+    if (!this.staticSupport(ctx)) return false;
+    if (!this.lurking) {
+      if (this.wantYaw !== this.postYaw) return false;
+      if (this.rests && !this.seated) return false;
+      if (!this.seated) {
+        const d = angleDiff(this.yaw, this.wantYaw);
+        const rate = BANDIT_AI.turnRate * FIXED_DT;
+        if (wrapAngle(this.yaw + clamp(d, -rate, rate)) !== this.yaw) return false;
+      }
+    }
+    if (bodyNearby(ctx, this)) return false;
+    for (const a of ctx.actors) if (a !== this && this.unseenBody(a)) return false;
     return true;
+  }
+  /**
+   * SQUAD HOLD (HoldMember): its post grown by everything that reaches it before the next step's test — its sight
+   * (seated or standing, unaware), the loudest sound it hears (× BANDIT.hearingMul), the body-discovery range, and a
+   * lurker's trigger circle (with its band) and found radius; plus HOLD.travel.
+   */
+  growWakeBox(box: { min: Vec3; max: Vec3 } | null): { min: Vec3; max: Vec3 } {
+    const hear = Math.max(STEALTH.noiseThicketSprint, STEALTH.noiseSprint, STEALTH.noiseLand, STEALTH.noiseImpact) * BANDIT.hearingMul + 1;
+    const r = Math.max(this.visionRange(false), hear, BANDIT_AI.bodySightRange, BANDIT_AI.ambushFoundKeep + BANDIT_AI.ambushBand) + HOLD.travel;
+    const b = box ?? { min: { x: Infinity, y: Infinity, z: Infinity }, max: { x: -Infinity, y: -Infinity, z: -Infinity } };
+    const add = (p: Vec3, g: number) => {
+      b.min.x = Math.min(b.min.x, p.x - g);
+      b.min.y = Math.min(b.min.y, p.y - g);
+      b.min.z = Math.min(b.min.z, p.z - g);
+      b.max.x = Math.max(b.max.x, p.x + g);
+      b.max.y = Math.max(b.max.y, p.y + g);
+      b.max.z = Math.max(b.max.z, p.z + g);
+    };
+    add(this.pos, r);
+    if (this.ambush && this.lurking) add(this.ambush.at, this.ambush.radius + BANDIT_AI.ambushBand + HOLD.travel);
+    return b;
+  }
+  /**
+   * SQUAD HOLD (HoldMember): the step's at-rest bookkeeping of a HELD grunt, run by its cell in place of update() —
+   * exactly what update() changes for a grunt at rest with the player outside its wake box, in update()'s order: its
+   * clock, its health and steering clocks, its wish cleared, the player's death (its stand-down), its
+   * flourish / knockdown / flinch / cooldown clocks; a lurker's trigger step (lurk: the player is outside the trigger);
+   * else its perception's bookkeeping (nothing seen or heard: the player's id and position noted, its last-seen clock)
+   * and its idle (facing its post). Its integration at rest is a fixed point (no speed, settled on static ground, its turn
+   * settled: holdReady); its animation clock runs.
+   */
+  heldTick(ctx: SimContext): void {
+    if (this.left || this.retired || this.dead) return;
+    const dt = ctx.dt;
+    this.lastCtx = ctx;
+    this.now = ctx.time;
+    // (updateCount counts update() runs — the sleep tests' measure of work: a held step is not one)
+    this.health.tick(dt);
+    this.steer.clearOutputs();
+    this.steer.tick(dt);
+    this.wish = { x: 0, z: 0 };
+    this.jumpWish = false;
+    const playerAlive = !!ctx.player && ctx.player.alive();
+    if (this.playerWasAlive && !playerAlive) this.playerDown(ctx);
+    this.playerWasAlive = playerAlive;
+    this.flourish = Math.max(0, this.flourish - dt);
+    this.kdImmune = Math.max(0, this.kdImmune - dt);
+    this.flinchImmune = Math.max(0, this.flinchImmune - dt);
+    if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
+    if (this.lurking || this.riseFrames > 0) {
+      this.lurk(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    // perceive, at rest outside every sense (its wake box): nothing seen or heard
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    this.seen = false;
+    this.heard = false;
+    this.playerId = p ? p.id : null;
+    if (p && !this.ignorePlayer?.(p.pos)) this.prevPlayerPos = { ...p.pos };
+    this.sinceSeen += dt;
+    this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
+    this.idle(ctx);
+    this.updateAnim(dt);
   }
   /**
    * K-SLEEP.1 — RestingActor.atRest (shared rest.ts): this bandit is doing NOTHING — its own canSleep conditions without
