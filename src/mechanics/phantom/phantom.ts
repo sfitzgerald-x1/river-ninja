@@ -43,20 +43,14 @@ const FORCED_DROP_MAX = 1.5;
 
 /** (ambush) the sim time each ambush group was last resolved (once per step for the whole group). */
 const AMBUSH_RESOLVED = new WeakMap<Squad, number>();
-/** (E-SLEEP, Sol #448) main's animation clock is `animTime = 0` on the update its clip changes, then `+= dt` each update:
- *  after n fixed steps, n repeated additions of FIXED_DT (not n × FIXED_DT, which differs in the last bit). Cached. */
-const ANIM_SUMS: number[] = [0];
 /** (E-SLEEP, Sol #448) THE ROAD TRIGGER keeps its group awake: a hidden member does not sleep while the player's feet are
  *  within any of its group's trigger radii + this margin (m, in plan) — the farthest he can move between two of a thinned
  *  sleeper's updates: a Phase step (instant) plus ACTIVATION.thinEvery steps at 20 m/s, plus a metre. So the spring is
  *  judged at full rate whatever the members' own distance from him (Sol: a trio 87–92 m from the trigger's far side). */
 const TRIGGER_WAKE_MARGIN = ABILITY.phase.distance + ACTIVATION.thinEvery * FIXED_DT * 20 + 1;
-function animSum(n: number): number {
-  if (n <= 0) return 0;
-  if (n > 1_000_000) return n * FIXED_DT; // (a clip held over 4.6 hours: the view's last bit no longer matters)
-  while (ANIM_SUMS.length <= n) ANIM_SUMS.push(ANIM_SUMS[ANIM_SUMS.length - 1] + FIXED_DT);
-  return ANIM_SUMS[n];
-}
+/** (E-SLEEP, Sol #448 r3) the group's LIVE roster's road triggers — the same members resolveGroup judges (ambushGroup:
+ *  flagged, same group, alive, not retired; a member just added counts at once) — gathered once per squad per step. */
+const LIVE_TRIGGERS = new WeakMap<Squad, { t: number; list: { x: number; z: number; r: number }[] }>();
 /** (ambush) a group re-armed by a shrine resume: 'check' until its first step, then 'exit' while a player who resumed
  *  inside its radius has not yet been beyond radius + 1 m — the road trigger cannot spring it until he has. */
 const AMBUSH_REARM = new WeakMap<Squad, 'check' | 'exit'>();
@@ -469,11 +463,12 @@ export class PhantomActor implements EnemyActor {
   private assassinated = false;
   private deadTime = 0;
   private anim: AnimState = 'idle';
-  /** (E-SLEEP) the sim time its current animation began: the view's animTime is derived from it (identical asleep or awake). */
-  private animStart = 0;
-  /** (E-SLEEP) VIEW-ONLY clock: this step's sim time, set by update() and by canSleep() (which core's activation calls on
-   *  every enemy every step, asleep or awake), so view() reads the same time either way. Never read by gameplay. */
-  private viewClock = 0;
+  /** The clip's time — MAIN's clock exactly: 0 on the update its clip changes, else + the step's ACTUAL dt (hit-stop
+   *  scales it). (E-SLEEP, Sol #448 r3) added ONCE PER SIM STEP by whichever sees the step first: updateAnim on an awake
+   *  step, canSleep on a step it sleeps through (core asks it every step, with that step's own dt, before any update) —
+   *  so a thinned update's summed dt is never added twice, and the view is the same asleep or awake. */
+  private animTime = 0;
+  private animStep = -Infinity;
 
   constructor(
     spawn: EnemySpawn,
@@ -1330,14 +1325,8 @@ export class PhantomActor implements EnemyActor {
     if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     this.clock = ctx.time;
-    this.viewClock = ctx.time;
     if (!this.placed) {
       this.placed = true;
-      // (E-SLEEP; the Lead's gate on resume2Review) a phantom's animation clock starts at ITS OWN first update, whatever
-      // brought it into being (the level's build, a respawn's re-arm, a resume's load, a replaced group): absolute time
-      // since then, identical asleep or awake, and identical between a fresh group and a loaded one
-      this.animStart = ctx.time;
-      this.viewClock = ctx.time;
       placeOnGround(ctx.physics, this.pos, R);
     }
     this.world = ctx.physics;
@@ -3086,12 +3075,15 @@ export class PhantomActor implements EnemyActor {
   }
 
   private updateAnim(dt: number): void {
-    void dt; // (E-SLEEP) the clip's time is ABSOLUTE (sim time since it began), never summed steps: a thinned or paused
-    // sleeper's first awake view shows exactly the phase it would have had at full rate
+    // (main: `animTime = 0` on a clip change, else `+= dt`) — the step's dt added once (see animTime)
+    if (this.animStep !== this.clock) {
+      this.animStep = this.clock;
+      this.animTime += dt;
+    }
     const a = this.currentAnim();
     if (a !== this.anim) {
       this.anim = a;
-      this.animStart = this.clock;
+      this.animTime = 0;
     }
   }
 
@@ -3128,7 +3120,15 @@ export class PhantomActor implements EnemyActor {
    * shout, the group's spring) change these fields directly, so the very next evaluation sees them without an update.
    */
   canSleep(ctx?: SimContext): boolean {
-    if (ctx) this.viewClock = ctx.time; // (view only: core asks every step, asleep or awake)
+    const sleeps = this.sleepNow(ctx);
+    // (view only) a step it sleeps through still runs its clip's clock, with that step's own dt — once (see animTime)
+    if (sleeps && ctx && this.animStep !== ctx.time) {
+      this.animStep = ctx.time;
+      this.animTime += ctx.dt;
+    }
+    return sleeps;
+  }
+  private sleepNow(ctx?: SimContext): boolean {
     if (this.retired) return true;
     if (this.dead || !this.atRest()) return false;
     const sq = this.squad!;
@@ -3137,12 +3137,14 @@ export class PhantomActor implements EnemyActor {
     if (!c || !c.player || !c.player.alive() || !this.playerWasAlive) return false;
     if (PURSUE_SLOT.get(c.physics)?.sq === sq) return false;
     // (Sol, #448) the group's ROAD TRIGGER: never asleep while he could reach it before its next update
-    // (every member's own trigger: the group springs on any of them)
-    const pp = c.player.pos;
-    for (const m of sq.members.values()) {
-      const a = m instanceof PhantomActor ? m.ambush : null;
-      if (a && Math.hypot(pp.x - a.at.x, pp.z - a.at.z) <= a.radius + TRIGGER_WAKE_MARGIN) return false;
+    // (Sol r3) every LIVE member's own trigger — the same roster resolveGroup judges (a member just added counts at once)
+    let live = LIVE_TRIGGERS.get(sq);
+    if (!live || live.t !== c.time) {
+      const list = c.actors.filter((a): a is PhantomActor => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush && a.alive() && !a.retired).map((a) => ({ x: a.ambush!.at.x, z: a.ambush!.at.z, r: a.ambush!.radius }));
+      LIVE_TRIGGERS.set(sq, (live = { t: c.time, list }));
     }
+    const pp = c.player.pos;
+    if (live.list.some((t) => Math.hypot(pp.x - t.x, pp.z - t.z) <= t.r + TRIGGER_WAKE_MARGIN)) return false;
     if (ctx) sq.observe(ctx);
     if (bodyNearby(c, this)) return false;
     return sq.atRest(ctx?.time);
@@ -3163,9 +3165,8 @@ export class PhantomActor implements EnemyActor {
       vel: { ...this.vel },
       yaw: this.yaw,
       anim: this.anim,
-      // (E-SLEEP) from WHOLE sim ticks since the clip began (the same asleep or awake, and whichever path made it), and
-      // BIT-IDENTICAL to main's summed clock with activation off (Sol, #448): n repeated additions of FIXED_DT
-      animTime: animSum(Math.round((this.viewClock - this.animStart) / FIXED_DT)),
+      // (main's clock; with activation on the same, asleep or awake — see animTime)
+      animTime: this.animTime,
       animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.progress(),
       comboIndex: 0,
       charge: 0,

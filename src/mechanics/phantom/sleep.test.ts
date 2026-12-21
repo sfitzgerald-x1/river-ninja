@@ -9,7 +9,7 @@ import { ACTIVATION } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { buildJourney } from '../../world/ascent/journey';
 import { deliverHit, makeHit } from '../shared/damage';
-import { setupReal as roninWorld } from '../ronin/testkit';
+import { roninSpawns, setupReal as roninWorld } from '../ronin/testkit';
 import { createPhantom } from './index';
 import { at, flatLevel, setupReal, spawn, TESTKIT } from './testkit';
 
@@ -87,14 +87,22 @@ describe('E-SLEEP: the white assassin', () => {
     w.step(still());
     expect(b.canSleep(w.ctx())).toBe(false);
   });
-  it('a boss’s escorts never sleep: the Hollow Ronin’s phantoms in his court', () => {
-    const L = buildJourney(1, { arenas: ['A3'] });
-    const boss = L.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
-    const w = roninWorld(L.spawns.enemies.filter((e) => e.groupId === boss.groupId), at(boss.pos.x, boss.pos.y, boss.pos.z - 70), L, 0) as B;
-    for (let k = 0; k < 10; k++) w.sim.step(still(), 1 / 60);
-    const esc = (w.sim.actors as B[]).filter((a) => typeof a.canSleep === 'function' && a.ninjaClass === undefined && a.view().ninjaClass === 'phantom');
-    expect(esc.length).toBeGreaterThan(0);
-    expect(esc.every((q) => q.canSleep(w.sim.context(still(), 1 / 60)) === false)).toBe(true);
+  it('a boss’s escorts never sleep (Sol, #448 r3: a small fixture, escorts that would otherwise be ELIGIBLE)', () => {
+    // the Hollow Ronin and two phantoms of his group, each flagged as a hidden ambusher (else eligible to sleep), the player
+    // 40 m off; the CONTROL: the same two phantoms in a group with no boss do sleep
+    const flag = (sp: EnemySpawn[]) => sp.map((e) => (e.boss ? e : { ...e, ambush: { at: at(0, 0, -30), radius: 2 } }));
+    const w = roninWorld(flag(roninSpawns(2, at(0, 0, 2))), at(0, 0, -40), undefined, 0) as B;
+    for (let k = 0; k < 20; k++) w.sim.step(still(), 1 / 60);
+    const esc = (w.sim.actors as B[]).filter((a) => typeof a.canSleep === 'function' && a.view().ninjaClass === 'phantom');
+    const c = w.sim.context(still(), 1 / 60);
+    expect(esc.length).toBe(2);
+    expect(esc.every((q) => q.atRest())).toBe(true); // at rest: only the boss in the group keeps them awake
+    expect(esc.some((q) => q.canSleep(c))).toBe(false);
+    const ctl = roninWorld(flag(roninSpawns(2, at(0, 0, 2))).filter((e) => !e.boss).map((e) => ({ ...e, groupId: 77 })), at(0, 0, -40), undefined, 0) as B;
+    for (let k = 0; k < 20; k++) ctl.sim.step(still(), 1 / 60);
+    const free = (ctl.sim.actors as B[]).filter((a) => typeof a.canSleep === 'function' && a.view().ninjaClass === 'phantom');
+    expect(free.length).toBe(2);
+    expect(free.every((q) => q.canSleep(ctl.sim.context(still(), 1 / 60)))).toBe(true);
   });
   for (const [label, from] of [['from the THINNED band (100 m)', { x: 0, z: -55 }], ['from the DORMANT band (141 m)', { x: -55, z: -55 }]] as const)
     it(`the road trigger, entered sprinting ${label}: activation on = off, tick for tick (actors, awareness, events)`, () => {
@@ -237,5 +245,35 @@ describe('E-SLEEP: the white assassin', () => {
     }
     console.log(`[sleep] animTime: ${steps} steps summed exactly, ${changes} clip changes reset to 0`);
     expect(steps).toBeGreaterThan(10000);
+  });
+  it('(Sol, #448 r3) HIT-STOP: a step of 0.4 × FIXED_DT — animTime is main’s sum of the ACTUAL dt (activation off)', () => {
+    const w = setupReal([...trio(), spawn(710, at(20, 0, 30), Math.PI, 'phantom', { groupId: 8 })], at(0, 0, -20), flatLevel(), 0) as B;
+    const last = new Map<number, { anim: string; t: number }>();
+    let checked = 0;
+    for (let k = 0; k < 240; k++) {
+      const dt = k % 40 === 17 ? 0.4 / 60 : k % 40 === 18 ? 0.25 / 60 : 1 / 60; // hit-stop steps among the fixed ones
+      w.sim.step(still(), dt);
+      for (const q of w.phantoms as B[]) {
+        const v = q.view();
+        const prev = last.get(q.id);
+        if (prev && prev.anim === v.anim) { expect(v.animTime).toBe(prev.t + dt); checked++; }
+        last.set(q.id, { anim: v.anim, t: v.animTime });
+      }
+    }
+    console.log(`[sleep] hit-stop: ${checked} view steps equal to main's sum of the actual dt`);
+    expect(checked).toBeGreaterThan(800);
+  });
+  it('(Sol, #448 r3) THE LIVE ROSTER: a distant squad-mate ADDED whose trigger covers the standing player — the group wakes on the same tick, activation on = off', () => {
+    const script = (w: B, k: number) => {
+      // at 1 s, a fourth member of group 7 is added 40 m beyond the trio, its trigger round the player's feet
+      if (k === 60) w.sim.add(createPhantom(spawn(704, at(0, 0, 56), Math.PI, 'phantom', { groupId: 7, ambush: { at: { ...w.player.pos }, radius: 5 } }), w.sim.level, {} as B) as B);
+      return still();
+    };
+    const off = record(false, { x: 0, z: -55 }, 4, script);
+    const on = record(true, { x: 0, z: -55 }, 4, script);
+    const aw = (r: { log: string[] }) => r.log.filter((l) => l.includes(' awareness ')).slice(0, 4).map((l) => l.split(' ').slice(0, 3).join(' '));
+    console.log(`[sleep] a squad-mate added: hash off #${off.hash} on #${on.hash} · first awareness events off ${JSON.stringify(aw(off))} on ${JSON.stringify(aw(on))} · updates on/off ${skipped(on, off, [701, 702, 703])}`);
+    expect(on.hash).toBe(off.hash);
+    expect(on.log).toEqual(off.log);
   });
 });
