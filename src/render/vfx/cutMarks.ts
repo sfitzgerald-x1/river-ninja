@@ -24,6 +24,8 @@ const RIM0 = RAYS * PIECES, INNER0 = RIM0 + RIM, EDGE0 = INNER0 + RIM, LINE0 = E
 const HATCH = [1, 3, 5, 7];
 /** How long a mark takes to brush in, and to lift off once its cut has landed. */
 export const CUT_IN = 0.1, CUT_OUT = 0.15;
+/** An announced mark whose events never come is dropped this long past its `duration` (fail-safe only). */
+const CUT_FAILSAFE = 0.25;
 /** The numeral bars, from his feet outward, and where the cut's pale line starts past them. */
 const BAR_FROM = 0.95, BAR_STEP = 0.2, LINE_FROM = BAR_FROM + BAR_STEP * BARS;
 const MAX = 8;
@@ -36,6 +38,9 @@ class Mark {
   live = false;
   owner = -1; portal = 0; index = 0;
   x = 0; z = 0; yaw = 0; radius = 2.6; half = Math.PI / 3; duration = 0.6; born = 0;
+  /** ANNOUNCED (`litEvent` + `tellId`): held as a warning until its `groundTellLit`, drawn LIT from then (sim time
+   *  `litAt`), drawn through the frame carrying its `groundTellEnd`, then gone; never on a clock. */
+  tellId = -1; announced = false; danger = 0.6; litAt = NaN; endSeen = false; endDone = false;
   /** Per point: x, y, z, normal x, y, z. */
   readonly pts = new Float32Array(POINTS * 6);
 }
@@ -48,6 +53,8 @@ export class CutMarks {
 
   /** Live marks (tests, budgets). */
   get count() { let n = 0; for (const k of this.marks) if (k.live) n++; return n; }
+  /** Live marks drawn lit (tests). */
+  get litCount() { let n = 0; for (const k of this.marks) if (k.live && k.litAt === k.litAt) n++; return n; }
 
   /** A new 'cutWedge' tell. `now` = the sim time to age it from when the event carries no `startTime`. */
   start(e: CutTell, now: number, sample?: GroundSampler) {
@@ -56,6 +63,8 @@ export class CutMarks {
     k.live = true; k.owner = e.ownerId; k.portal = e.portalId ?? 0; k.index = e.index ?? 0;
     k.x = e.a.x; k.z = e.a.z; k.yaw = e.yaw ?? 0; k.radius = Math.max(0.5, e.radius ?? 2.6);
     k.half = ((e.halfAngleDeg ?? 60) * Math.PI) / 180; k.duration = Math.max(0.05, e.duration); k.born = e.startTime ?? now;
+    k.tellId = e.tellId ?? -1; k.announced = !!e.litEvent && k.tellId >= 0; k.litAt = NaN; k.endSeen = k.endDone = false;
+    k.danger = Math.min(k.duration, Math.max(0.05, e.dangerStart ?? k.duration));
     const put = (i: number, ang: number, d: number) => {
       const x = e.a.x + Math.sin(ang) * d, z = e.a.z + Math.cos(ang) * d;
       // From above him: he may land on a step or a slope; copy at once (a sampler may reuse its result).
@@ -77,12 +86,25 @@ export class CutMarks {
     for (let b = 0; b < BARS; b++) put(BAR0 + b, k.yaw, BAR_FROM + BAR_STEP * b);
   }
 
-  /** Clear an actor's marks: one feint portal's (`portal` given), or all of them. */
-  clear(owner?: number, portal?: number) {
+  /** Clear an actor's marks: one feint portal's (`portal` given), or all of them. `spareLit`: a lit announced mark
+   *  stays (it may have hurt on a step of this frame; its own `groundTellEnd` retires it). */
+  clear(owner?: number, portal?: number, spareLit = false) {
     for (const k of this.marks) {
-      if (!k.live) continue;
+      if (!k.live || (spareLit && k.litAt === k.litAt)) continue;
       if (owner === undefined || (k.owner === owner && (portal === undefined || k.portal === portal))) k.live = false;
     }
+  }
+  /** Its `groundTellLit`: the cut lands now — drawn lit from this frame. */
+  light(owner: number, tellId: number, time: number) {
+    for (const k of this.marks) if (k.live && k.announced && k.owner === owner && k.tellId === tellId && k.litAt !== k.litAt) k.litAt = time;
+  }
+  /** Its `groundTellEnd`: drawn on the frame carrying it, gone after. */
+  ended(owner: number, tellId: number) {
+    for (const k of this.marks) if (k.live && k.announced && k.owner === owner && k.tellId === tellId && k.litAt === k.litAt) k.endSeen = true;
+  }
+  /** Its `groundTellCancel` (a feint's decoy at the cut, an aborted portal, his death): gone at once, never lit. */
+  cancel(owner: number, tellId: number) {
+    for (const k of this.marks) if (k.live && k.owner === owner && k.tellId === tellId) k.live = false;
   }
 
   /** Draw every live mark at sim time `time`; marks whose cut has landed lift off, then free their slot. */
@@ -90,12 +112,16 @@ export class CutMarks {
     this.decals = decals;
     for (const k of this.marks) {
       if (!k.live) continue;
-      if (dead?.(k.owner)) { k.live = false; continue; }
+      if (k.endDone) { k.live = false; continue; } // (its end's own frame was drawn)
+      const lit = k.announced && k.litAt === k.litAt;
+      if (dead?.(k.owner) && !lit) { k.live = false; continue; }
       const age = time - k.born;
-      if (age > k.duration + CUT_OUT) { k.live = false; continue; }
-      if (age < 0) continue;
-      const fade = Math.min(1, age / CUT_IN) * (age > k.duration ? 1 - (age - k.duration) / CUT_OUT : 1);
-      const ripe = Math.min(1, age / k.duration);
+      // An announced mark ends on its events (a bounded fail-safe if they never come); any other on its clock.
+      if (k.announced ? age > k.duration + CUT_FAILSAFE : age > k.duration + CUT_OUT) { k.live = false; continue; }
+      if (age < 0 && !(k.announced && age >= -2 / 60 - 1e-6)) continue;
+      const fade = Math.min(1, Math.max(0, age) / CUT_IN) * (!k.announced && age > k.duration ? 1 - (age - k.duration) / CUT_OUT : 1);
+      const ripe = lit ? 1 : Math.min(1, Math.max(0, age) / (k.announced ? k.danger : k.duration));
+      if (lit) { this.drawLit(k, time); if (k.endSeen) k.endDone = true; continue; }
       // A later cut in a string reads a little heavier.
       const weight = Math.min(1.25, 1 + 0.08 * Math.max(0, k.index - 1));
       const span = (2 * k.half * k.radius * 0.62) / RAYS;
@@ -167,6 +193,26 @@ export class CutMarks {
   private readonly at = { x: 0, y: 0, z: 0 };
 
   /** One floor stamp at point `i`, laid along the radial direction (`cross` 0) or across it (1). */
+  /** The cut LANDING (its hurting frame, then its short lit flare): the whole wedge washed solid and dark, a heavy rim,
+   *  a white cut line and a pale flash across the slice — the struck area, unlike the warning's filling wash. */
+  private drawLit(k: Mark, time: number) {
+    const flash = Math.max(0, 1 - (time - k.litAt) / 0.12);
+    const span = (2 * k.half * k.radius * 0.62) / RAYS, len = (k.radius - 0.35) / PIECES * 1.7;
+    for (let i = 0; i < RAYS; i++) for (let j = 0; j < PIECES; j++) {
+      const edge = i === 0 || i === RAYS - 1, wide = span * (1.1 + 0.9 * (j + 1) / PIECES);
+      if (edge) this.stamp(k, i * PIECES + j, 0, len, 0.24, ink, 1);
+      else {
+        this.stamp(k, i * PIECES + j, 0, len, wide, wash, 0.95);
+        this.stamp(k, i * PIECES + j, 0, len * 0.8, wide * 0.35, paperLine, 0.35 + 0.5 * flash);
+      }
+    }
+    for (let e = 0; e < 2; e++) for (let j = 0; j < PIECES; j++) this.stamp(k, EDGE0 + e * PIECES + j, 0, (k.radius - 0.35) / PIECES * 1.15, 0.09, paperLine, 0.9);
+    const rimLen = (2 * k.half * k.radius) / (RIM - 1) * 1.2;
+    for (let m = 0; m < RIM; m++) this.stamp(k, RIM0 + m, 1, rimLen, 0.26, ink, 1);
+    const innerLen = (2 * k.half * (k.radius - 0.2)) / (RIM - 1) * 1.15;
+    for (let m = 0; m < RIM; m++) this.stamp(k, INNER0 + m, 1, innerLen, 0.08, paperLine, 0.9);
+    for (let j = 0; j < LINE; j++) this.stamp(k, LINE0 + j, 0, (k.radius + 0.1 - LINE_FROM) / LINE * 1.15, 0.16, paperLine, 1);
+  }
   private stamp(k: Mark, i: number, cross: 0 | 1, length: number, width: number, color: T.Color, alpha: number) {
     if (alpha <= 0.01) return;
     const o = i * 6, pts = k.pts;

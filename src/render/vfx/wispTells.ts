@@ -25,6 +25,8 @@ const cold = new T.Color('#2f7fe0'), flash = new T.Color('#ffffff'), warnWash = 
 
 /** How long a tell brushes in; a lit cut and a cancelled warning lift off; the rise's circle is drawn round. */
 export const WISP_IN = 0.08, WISP_OUT = 0.14, WISP_DROP = 0.25, RISE_DRAW = 0.5;
+/** An announced strike whose events never come is dropped this long past its `duration` (fail-safe only). */
+const WISP_FAILSAFE = 0.25;
 
 // The rise: rim points, the four slips, seep points.
 const R_RIM = 16, R_SLIPS = 4, R_SEEP = 5, R_POINTS = R_RIM + R_SLIPS + R_SEEP;
@@ -50,6 +52,9 @@ class Strike {
   live = false; owner = -1; tellId = -1;
   bx = 0; bz = 0; yaw = 0; radius = 1.8; half = Math.PI / 3; halfWidth = 0.35;
   duration = 1.3; danger = 1; born = 0; dropAt = NaN; lane = 0;
+  /** ANNOUNCED (`litEvent` + `tellId`): lit only on its `groundTellLit` (`litAge`: its age then), drawn through the
+   *  frame carrying its `groundTellEnd`, then gone; never lit or ended on a clock. */
+  announced = false; litAge = NaN; endSeen = false; endDone = false;
   readonly pts = new Float32Array(S_POINTS * 6);
   /** Per wash point: the widest a stamp of WASH_LEN can be and stay inside the wedge (from its inner corners). */
   readonly washHalf = new Float32Array(RAYS * PIECES);
@@ -97,8 +102,19 @@ export class WispTells {
   }
   /** Whether the strike with this owner and tell is lit at `time` (tests). */
   lit(owner: number, time: number) {
-    for (const k of this.strikes) if (k.live && k.owner === owner && k.dropAt !== k.dropAt) { const a = ageAt(time, k.born); if (a >= k.danger && a <= k.duration) return true; }
+    for (const k of this.strikes) if (k.live && k.owner === owner && k.dropAt !== k.dropAt && this.isLit(k, ageAt(time, k.born))) return true;
     return false;
+  }
+  /** Its `groundTellLit` (on its contact tick, before the cut's damage): lit from this frame. */
+  light(owner: number, tellId: number, time: number) {
+    for (const k of this.strikes) if (k.live && k.announced && k.owner === owner && k.tellId === tellId && k.litAge !== k.litAge && k.dropAt !== k.dropAt) k.litAge = Math.max(0, ageAt(time, k.born) || 0);
+  }
+  /** Its `groundTellEnd`: drawn on the frame carrying it, gone after. */
+  ended(owner: number, tellId: number) {
+    for (const k of this.strikes) if (k.live && k.announced && k.owner === owner && k.tellId === tellId && k.litAge === k.litAge) k.endSeen = true;
+  }
+  private isLit(k: Strike, age: number) {
+    return k.announced ? k.litAge === k.litAge : age >= k.danger && age <= k.duration;
   }
 
   private rise(e: Tell, now: number, sample?: GroundSampler) {
@@ -122,6 +138,7 @@ export class WispTells {
     k.radius = Math.max(0.5, e.radius ?? 1.8); k.half = ((e.halfAngleDeg ?? 60) * Math.PI) / 180;
     k.halfWidth = Math.max(0.1, e.halfWidth ?? 0.35); k.duration = Math.max(0.1, e.duration);
     k.danger = Math.min(k.duration, Math.max(0, e.dangerStart ?? 0)); k.born = e.startTime ?? now; k.dropAt = NaN;
+    k.announced = !!e.litEvent && k.tellId >= 0; k.litAge = NaN; k.endSeen = k.endDone = false;
     const r = k.radius, b = e.b;
     // The wash: rays well inside the edges (each stroke's half-width inset), from near b out to inside the rim.
     // Each stamp's inner corners (nearest b) are the tightest: its half-width is held to what fits there, inside the edges.
@@ -180,20 +197,23 @@ export class WispTells {
     }
     for (const k of this.strikes) {
       if (!k.live) continue;
-      if (dead?.(k.owner) && k.dropAt !== k.dropAt) k.dropAt = Math.max(0, ageAt(time, k.born) || 0);
+      if (k.endDone) { k.live = false; continue; } // (its end's own frame was drawn)
+      // A dead caster's warning fades; a lit announced cut stays (it may have hurt on a step of this frame) until its end.
+      if (dead?.(k.owner) && k.dropAt !== k.dropAt && !(k.announced && k.litAge === k.litAge)) k.dropAt = Math.max(0, ageAt(time, k.born) || 0);
       const age = ageAt(time, k.born);
       const dropped = k.dropAt === k.dropAt;
-      if ((dropped && age > k.dropAt + WISP_DROP) || age > k.duration + WISP_OUT) { k.live = false; continue; }
+      // Announced: ended by its events (a bounded fail-safe past its duration if they never come); else on its clock.
+      if ((dropped && age > k.dropAt + WISP_DROP) || age > k.duration + (k.announced && !dropped ? WISP_FAILSAFE : WISP_OUT)) { k.live = false; continue; }
       if (!(age >= 0)) continue;
-      const fade = Math.min(1, age / WISP_IN) * (dropped ? Math.max(0, 1 - (age - k.dropAt) / WISP_DROP) : age > k.duration ? 1 - (age - k.duration) / WISP_OUT : 1);
-      const lit = !dropped && age >= k.danger;
+      const fade = Math.min(1, age / WISP_IN) * (dropped ? Math.max(0, 1 - (age - k.dropAt) / WISP_DROP) : !k.announced && age > k.duration ? 1 - (age - k.duration) / WISP_OUT : 1);
+      const lit = !dropped && this.isLit(k, age);
       const ripe = k.danger > 0 ? Math.min(1, age / k.danger) : 1;
       // The lane: faint, pale, only until the dash is done.
       const laneA = fade * (lit ? 0 : 0.22 * (1 - 0.6 * ripe));
       for (let i = 0; i < k.lane; i++) this.stamp(k.pts, W_LANE + i, NaN, NaN, 0, 0.5, k.halfWidth * 2 * 0.9, mist, laneA, k.yaw);
       // The wedge.
       const r = k.radius, span = (2 * k.half * r * 0.5) / RAYS;
-      const flashK = lit ? Math.max(0, 1 - (age - k.danger) / 0.12) : 0;
+      const flashK = lit ? Math.max(0, 1 - (age - (k.announced ? k.litAge : k.danger)) / 0.12) : 0;
       const len = (r - LIT_RIM_W - 0.3) / PIECES * WASH_LEN;
       for (let i = 0; i < RAYS; i++) for (let j = 0; j < PIECES; j++) {
         // Wide enough to meet the next ray at its outer end (so the fill is solid), never past what fits inside the wedge.
@@ -220,6 +240,7 @@ export class WispTells {
       }
       // The cut's line, sharpening toward the strike.
       for (let j = 0; j < LINE; j++) this.stamp(k.pts, W_LINE + j, k.bx, k.bz, 0, (r - 0.6) / LINE * 1.1, 0.05 + 0.05 * ripe, lit ? flash : paper, (0.4 + 0.5 * ripe) * fade);
+      if (k.endSeen) k.endDone = true; // (its end's own frame is drawn; the next is not)
     }
   }
 

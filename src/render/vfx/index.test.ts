@@ -2140,11 +2140,12 @@ describe('InkVfx', () => {
       stamps.getMatrixAt(0, m);
       expect(m.elements[12] + m.elements[0] / 2).toBeCloseTo(pos.x + 2);
     }
-    vfx.update(0.22, actors, 20.31); expect(stamps.count).toBe(1);
+    vfx.update(0.22, actors, 20.31); expect(stamps.count).toBe(3); // the frame its strike is due: held (the Lead's hold)
+    vfx.update(0.01, actors, 20.32); expect(stamps.count).toBe(1);
     vfx.update(0.54, actors, 20.85); expect(stamps.count).toBe(0);
   });
 
-  it('snaps the blade seal at one quarter, holds through a light hit and yields at the strike', () => {
+  it('snaps the blade seal at one quarter, holds through a light hit and through the frame its strike lands, then yields', () => {
     const { bus, vfx, stamps } = harness();
     const a = windup(); a.pos = v3(0, 0, -7); a.telegraph = 'slash'; a.animProgress = 0.249;
     const tiles = () => Array.from({ length: stamps.count }, (_, i) => stamps.geometry.getAttribute('params').getY(i));
@@ -2169,7 +2170,8 @@ describe('InkVfx', () => {
     expect(diameter(held)).toBeLessThan(diameter(snap));
     expect(tiles()).toEqual(locked); // nominal duration elapsed, but still winding up
     a.anim = 'attack'; a.telegraph = undefined;
-    vfx.update(0, [a], 0.5); expect(tiles()).toEqual([]);
+    vfx.update(0, [a], 0.5); expect(tiles()).toEqual(locked); // the frame its strike lands: the seal held through it
+    vfx.update(1 / 60, [a], 0.5167); expect(tiles()).toEqual([]);
   });
 
   it('uses explicit commitment over progress and never seals other squad members’ attacks', () => {
@@ -3935,5 +3937,131 @@ describe('the door line\'s push (gateNudge)', () => {
     expect(vfx.gateNudge.active(1 + 1 / 60)).toBe(1);
     bus.emit('playerDied', {} as GameEvents['playerDied']);
     expect(vfx.gateNudge.active(1 + 1 / 60)).toBe(0);
+  });
+});
+
+// The boss coder's announced tells (rn/boss-shogun-tells 4e963f23): each lights only on its groundTellLit (emitted on its
+// hurting tick before the damage), is drawn on that frame, and is gone after its groundTellEnd (same tick); a cancel
+// never lights it. Replayed in the emitters' own order.
+describe('the announced boss tells (the Shogun\'s line, the Ronin\'s marks, the wisps\' charge)', () => {
+  type Priv = { warnings: { remaining: number; owner: number; litAt(t: number): boolean }[]; cutMarks: { count: number; litCount: number }; wispTells: { count: number; lit(o: number, t: number): boolean } };
+  const priv = (vfx: InkVfx) => vfx as unknown as Priv;
+  const line = { ownerId: 3, kind: 'fireLine', a: v3(-4, 0, -8), b: v3(4, 0, -8), halfWidth: 1, duration: 1.3, dangerStart: 1.1, startTime: 0, tellId: 1, litEvent: true } as GameEvents['groundTell'];
+  const mark = (tellId: number, portalId: number, x: number) => ({ ownerId: 2, kind: 'cutWedge', a: v3(x, 0, -7), radius: 2.6, yaw: Math.PI, halfAngleDeg: 60,
+    duration: 0.8, dangerStart: 0.6, startTime: 0, tellId, portalId, litEvent: true }) as unknown as GameEvents['groundTell'];
+  const strike = { ownerId: 41, kind: 'wispStrike', a: v3(0, 0, -3), b: v3(0, 0, -9), halfWidth: 0.35, radius: 1.5, halfAngleDeg: 20,
+    duration: 1.2, dangerStart: 1.0, startTime: 0, tellId: 3, litEvent: true } as unknown as GameEvents['groundTell'];
+  const lit = (bus: EventBus<GameEvents>, ownerId: number, tellId: number, end = true) => {
+    bus.emit('groundTellLit', { ownerId, tellId });
+    bus.emit('hit', { attackerId: ownerId, targetId: 1, pos: v3(0, 0.5, -8), damage: 1, kind: 'enemyFire', dir: v3(0, 0, 1), killed: false, heavy: false } as never);
+    if (end) bus.emit('groundTellEnd' as never, { ownerId, tellId } as never);
+  };
+  const lines = (vfx: InkVfx) => priv(vfx).warnings.filter(w => w.remaining && w.owner === 3);
+
+  it('the Shogun\'s line: one tell, held past its dangerStart until its lit event, lit on its hurting frame, gone after its end', () => {
+    const { bus, vfx } = harness();
+    vfx.update(0, [], 0); bus.emit('groundTell', line);
+    vfx.update(0.5, [], 0.5); expect(lines(vfx)).toHaveLength(1);
+    vfx.update(0.65, [], 1.15); // past dangerStart on the clock: still its warning
+    expect(lines(vfx)).toHaveLength(1); expect(lines(vfx)[0].litAt(1.15)).toBe(false);
+    lit(bus, 3, 1); // its light tick: lit, the damage, its end
+    vfx.update(1 / 60, [], 1.1667); expect(lines(vfx), 'the hurting frame').toHaveLength(1); expect(lines(vfx)[0].litAt(1.1667)).toBe(true);
+    vfx.update(1 / 60, [], 1.1833); expect(lines(vfx)).toHaveLength(0);
+  });
+  it('the Shogun\'s line cancelled in its warning never lights', () => {
+    const { bus, vfx } = harness();
+    vfx.update(0, [], 0); bus.emit('groundTell', line); vfx.update(0.5, [], 0.5);
+    bus.emit('groundTellCancel', { ownerId: 3, tellId: 1 });
+    for (const t of [0.6, 1.1, 1.2]) { vfx.update(0.1, [], t); for (const w of lines(vfx)) expect(w.litAt(t)).toBe(false); }
+  });
+  it('the Ronin\'s marks: three held past dangerStart; at his cut the decoys go at once, the real mark lit on its hurting frame, gone after its end', () => {
+    const { bus, vfx } = harness();
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', mark(1, 0, 0)); bus.emit('groundTell', mark(2, 1, -4)); bus.emit('groundTell', mark(3, 2, 4));
+    vfx.update(0.7, [], 0.7); expect(priv(vfx).cutMarks.count).toBe(3); expect(priv(vfx).cutMarks.litCount).toBe(0); // past 0.6 on the clock
+    vfx.update(0.3, [], 1.0); expect(priv(vfx).cutMarks.count, 'held past its duration: no clock lift-off').toBe(3);
+    // his cut: the decoys cancelled, the real one lit before the damage and ended after it
+    bus.emit('groundTellCancel', { ownerId: 2, tellId: 2 }); bus.emit('groundTellCancel', { ownerId: 2, tellId: 3 });
+    lit(bus, 2, 1);
+    vfx.update(1 / 60, [], 1.0167); expect(priv(vfx).cutMarks.count).toBe(1); expect(priv(vfx).cutMarks.litCount, 'the hurting frame').toBe(1);
+    vfx.update(1 / 60, [], 1.0333); expect(priv(vfx).cutMarks.count).toBe(0);
+  });
+  it('the wisp\'s charge: held past dangerStart, lit only on its event, drawn on its hurting frame, gone after its end; a cancel never lights it', () => {
+    const { bus, vfx } = harness();
+    vfx.update(0, [], 0); bus.emit('groundTell', strike);
+    vfx.update(1.05, [], 1.05); expect(priv(vfx).wispTells.count).toBe(1); expect(priv(vfx).wispTells.lit(41, 1.05)).toBe(false);
+    lit(bus, 41, 3);
+    vfx.update(1 / 60, [], 1.0667); expect(priv(vfx).wispTells.lit(41, 1.0667), 'the hurting frame').toBe(true);
+    vfx.update(1 / 60, [], 1.0833); expect(priv(vfx).wispTells.count).toBe(0);
+    // another, cancelled in its windup
+    bus.emit('groundTell', { ...strike, tellId: 4, startTime: 2 } as GameEvents['groundTell']); vfx.update(0.5, [], 2.5);
+    bus.emit('groundTellCancel', { ownerId: 41, tellId: 4 });
+    for (const t of [2.6, 3.05, 3.2]) { vfx.update(0.1, [], t); expect(priv(vfx).wispTells.lit(41, t)).toBe(false); }
+  });
+  it('two steps in one frame — each lit and hurting in step 1, its caster killed in step 2: all three drawn on that frame, gone from the next', () => {
+    const { bus, vfx } = harness();
+    const dead = (id: number) => { const a = windup('shogun'); a.id = id; a.hp = 0; return a; };
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', { ...line, startTime: 0 } as GameEvents['groundTell']); bus.emit('groundTell', mark(1, 0, 0)); bus.emit('groundTell', strike);
+    vfx.update(1.0, [], 1.0);
+    lit(bus, 3, 1, true); lit(bus, 2, 1, true); lit(bus, 41, 3, true); // step 1
+    for (const id of [3, 2, 41]) bus.emit('hit', { attackerId: 1, targetId: id, pos: v3(0, 1, -8), damage: 99, kind: 'sword', dir: v3(0, 0, -1), killed: true, heavy: false } as never); // step 2
+    const views = [dead(3), dead(2), dead(41)];
+    vfx.update(1 / 30, views, 1.0333);
+    expect(lines(vfx), 'the line').toHaveLength(1); expect(priv(vfx).cutMarks.litCount, 'the mark').toBe(1); expect(priv(vfx).wispTells.lit(41, 1.0333), 'the wisp').toBe(true);
+    vfx.update(1 / 30, views, 1.0667);
+    expect(lines(vfx)).toHaveLength(0); expect(priv(vfx).cutMarks.count).toBe(0); expect(priv(vfx).wispTells.count).toBe(0);
+  });
+  it('a LETHAL hurting tick (playerDied before the hit, the end after): all three drawn on that frame, gone from the next', () => {
+    const { bus, vfx } = harness();
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'The Hollow Ronin', fortId: 3 });
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', line); bus.emit('groundTell', mark(1, 0, 0)); bus.emit('groundTell', strike);
+    vfx.update(1.0, [], 1.0);
+    for (const [o, t] of [[3, 1], [2, 1], [41, 3]]) {
+      bus.emit('groundTellLit', { ownerId: o, tellId: t });
+      bus.emit('playerDied', {} as GameEvents['playerDied']);
+      bus.emit('hit', { attackerId: o, targetId: 1, pos: v3(0, 0.5, -8), damage: 1, kind: 'enemyFire', dir: v3(0, 0, 1), killed: true, heavy: false } as never);
+      bus.emit('groundTellEnd' as never, { ownerId: o, tellId: t } as never);
+    }
+    vfx.update(1 / 60, [], 1.0167);
+    expect(lines(vfx)).toHaveLength(1); expect(priv(vfx).cutMarks.litCount).toBe(1); expect(priv(vfx).wispTells.lit(41, 1.0167)).toBe(true);
+    vfx.update(1 / 60, [], 1.0333);
+    expect(lines(vfx)).toHaveLength(0); expect(priv(vfx).cutMarks.count).toBe(0); expect(priv(vfx).wispTells.count).toBe(0);
+  });
+});
+
+// The Lead's hold for an ordinary enemyTelegraph (no lit or end event; its duration ends on the tick the strike
+// resolves): measured before it, the cue was gone on the frame the strike lands (the view leaves its windup that tick).
+describe('an ordinary telegraph cue is drawn through the frame its strike lands', () => {
+  const run = (kind: 'slash' | 'leap', per: number, endAnim = 'attack', endTick = 48) => {
+    const { bus, vfx } = harness();
+    const dt = 1 / 60; let tick = 0;
+    vfx.attach(bus, () => (tick + 1) * dt);
+    const live = () => (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(s => s.life && s.type === 'tell').length;
+    const view = { id: 2, kind: 'ninja', anim: 'windup', animProgress: 0, pos: v3(0, 0, -6), hp: 4, height: 1.7, telegraph: kind, yaw: 0 } as unknown as CharacterView;
+    vfx.update(0, [view], 0);
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 1, -6), kind, duration: 0.8 });
+    const seen: Record<number, number> = {};
+    for (tick = 1; tick <= 54; tick++) {
+      const over = tick >= endTick;
+      (view as { anim: string }).anim = over ? endAnim : 'windup';
+      (view as { telegraph?: string }).telegraph = over ? undefined : kind;
+      (view as { animProgress: number }).animProgress = over ? 0.1 : Math.min(1, tick / 48);
+      if (tick % per !== 0 && tick !== endTick) continue;
+      vfx.update(per * dt, [view], tick * dt);
+      seen[tick] = live();
+    }
+    return seen;
+  };
+  it.each([['slash', 1], ['slash', 2], ['leap', 1], ['leap', 2]] as const)('%s, %i sim step(s) per frame: drawn on the strike frame, gone from the next', (kind, per) => {
+    const seen = run(kind, per);
+    expect(seen[46]).toBe(1);
+    expect(seen[48], 'the frame its strike lands').toBe(1);
+    expect(seen[48 + per]).toBe(0);
+  });
+  it('a windup broken early (a stagger) or abandoned (idle) is not held: gone at once', () => {
+    expect(run('slash', 1, 'stagger', 30)[30]).toBe(0);
+    expect(run('leap', 1, 'idle', 30)[30]).toBe(0);
   });
 });
