@@ -499,13 +499,15 @@ export class HollowRonin implements BossActor, WispHost {
     { radii: [0.95, 1.15, 1.4], below: -0.4, above: 0.4 },
     { radii: RONIN_AI.stepRadii, below: -RONIN_AI.risingCutBelow, above: -1.0 },
   ];
-  private findPortal(ctx: SimContext, target: Vec3, preferHidden: boolean, exclude: Vec3[] = []): Vec3 | null {
+  /** `inView`: a PRESSED choice's rule (its mark in the player's view) — for pressed PLANNING and OPENING only, never for
+   *  geometric reachability (Sol, #445: a hidden mark must not make a reachable player "unreachable" and reset him). */
+  private findPortal(ctx: SimContext, target: Vec3, preferHidden: boolean, exclude: Vec3[] = [], inView = this.pressed): Vec3 | null {
     const gap = this.handoffGap(ctx);
     // (stall2) in his second half a cut is MARKED and never opens on a 'ronin-rock' top: the search itself skips those
     // spots — so the next pass (a rising cut from below the rock) is found, and reachability agrees with what he can
     // actually start (before, a rock-top portal counted as "reachable" while the marked cut refused it: he stood idle)
     const rock = this.marked();
-    const press = this.pressed;
+    const press = inView;
     const accept = rock || press ? (q: Vec3) => (!rock || !this.onRock(ctx, q)) && (!press || this.markSeen(ctx, q)) : undefined;
     const hit = findPortal(ctx, this.blinker(), target, preferHidden, { radii: RONIN_AI.stepRadii, exclude, spacing: RONIN_AI.feintSpacing, bands: [], passes: HollowRonin.PASSES, accept }, this.portalRejects);
     return hit && (!ctx.player || distXZ(hit, ctx.player.pos) >= gap) ? hit : null;
@@ -530,7 +532,7 @@ export class HollowRonin implements BossActor, WispHost {
    * below the target (step-strike or rising cut), else a valid dash lane to him. Height alone never decides it.
    */
   private reachable(ctx: SimContext, tp: Vec3): boolean {
-    return this.findPortal(ctx, tp, false) !== null || this.dashReaches(ctx, tp);
+    return this.findPortal(ctx, tp, false, [], false) !== null || this.dashReaches(ctx, tp);
   }
   /** (deck stall) a PRESSED cut's mark must be in the player's view: a clear line from his eyes (the top of his bounds,
    *  less 0.15 m: crouched or standing) to just above the portal spot. */
@@ -754,6 +756,8 @@ export class HollowRonin implements BossActor, WispHost {
   }
 
   private die(ctx: SimContext): void {
+    this.pressT = 0; // (deck stall, Sol #445) the pressed clock dies with him
+    this.pressed = false;
     this.cancelAttack(ctx, 'death'); // his portals close; his phantoms are not touched
     this.coven.end(ctx, false); // (wisps) his ghosts dissolve with him
     this.presence = 1;
@@ -892,6 +896,8 @@ export class HollowRonin implements BossActor, WispHost {
   retire(ctx: SimContext): void {
     if (this.retired) return;
     this.retired = true;
+    this.pressT = 0; // (deck stall, Sol #445) a retired Ronin keeps no pressed clock
+    this.pressed = false;
     if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
     if (this.alive()) {
       const wasEngaged = this.engaged;
@@ -1252,7 +1258,8 @@ export class HollowRonin implements BossActor, WispHost {
     // choose: the dash from range (clear line, not more often than its cooldown), else a portal attack; right after an
     // evade (the counter window) neither cooldown holds him back
     const counter = ctx.time < this.counterUntil;
-    if (d >= RONIN.iaiDash.minRange && (this.dashCooldown <= 0 || counter) && this.dashReaches(ctx, tp)) {
+    // (deck stall, Sol #445) a PRESSED choice is the marked portal step-strike only: never the iai dash
+    if (!this.pressed && d >= RONIN.iaiDash.minRange && (this.dashCooldown <= 0 || counter) && this.dashReaches(ctx, tp)) {
       if (this.startDash(ctx, p)) {
         this.counterUntil = -Infinity;
         return;

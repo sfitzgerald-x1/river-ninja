@@ -9,6 +9,7 @@ import type { Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { FIXED_DT } from '../../core/contract';
 import { GateController } from '../../core/gates';
+import { box3 } from '../../core/math';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { buildJourney } from '../../world/ascent/journey';
 import { setupReal } from './testkit';
@@ -16,6 +17,10 @@ import { RONIN_AI } from './ronin';
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const FLOOR = 52.0;
+/** (Sol, #445: CI time) a plain case runs 12 s, a moving one 7 s: each well past the first pressed start (4.52 s), and the
+ *  6 s bound is judged over the whole run (from its start to its end). */
+const RUN_S = 12;
+const MOVE_S = 7;
 /** His throws landed in the two-minute break-line runs (#1973 south, seed 85 west), pinned from 80487c45's play. */
 const PINNED_LANDED: number[] = [0, 0];
 let LEVEL: Level | null = null;
@@ -52,7 +57,7 @@ function run(him: Vec3, ply: Vec3, opts: { sneak?: boolean; seconds?: number } =
   s.events.on('bossDisengaged', () => { if (out.resetAt < 0) out.resetAt = s.time - t0; });
   let prev = r.debug().state as string;
   const eyeOf = () => { const b = w.player.bounds(); return { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 }; };
-  const n = Math.round((opts.seconds ?? 30) / FIXED_DT);
+  const n = Math.round((opts.seconds ?? RUN_S) / FIXED_DT);
   for (let i = 0; i < n; i++) {
     vanishTo = null;
     Object.assign(w.player.pos, { x: ply.x, z: ply.z });
@@ -70,7 +75,7 @@ function run(him: Vec3, ply: Vec3, opts: { sneak?: boolean; seconds?: number } =
     if (r.debug().unreachable) out.unreachable = true;
     prev = st;
   }
-  const marks = [0, ...out.starts, (opts.seconds ?? 30)];
+  const marks = [0, ...out.starts, (opts.seconds ?? RUN_S)];
   for (let i = 1; i < marks.length; i++) out.maxGap = Math.max(out.maxGap, marks[i] - marks[i - 1]);
   out.firstStart = out.starts.length ? out.starts[0] : -1;
   out.endPos = { ...r.pos };
@@ -219,7 +224,7 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
       }
     });
     let prev = r.debug().state as string;
-    const n = Math.round((opts.seconds ?? 12) / FIXED_DT);
+    const n = Math.round((opts.seconds ?? MOVE_S) / FIXED_DT);
     for (let i = 0; i < n; i++) {
       const st0 = r.debug().state as string;
       const vanishing = st0 === 'stepVanish' && r.lastStartPressed;
@@ -242,7 +247,7 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
       if (go && moved === 0) moved = 1;
       prev = st;
     }
-    const marks = [0, ...out.starts, opts.seconds ?? 12];
+    const marks = [0, ...out.starts, opts.seconds ?? MOVE_S];
     for (let i = 1; i < marks.length; i++) out.maxGap = Math.max(out.maxGap, marks[i] - marks[i - 1]);
     return out;
   }
@@ -357,4 +362,69 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     expect(Math.round(marks[0].duration * 60)).toBe(36);
     expect(swipes).toBe(1);
   }, BACKSTOP);
+  // ---- Sol's review of #445: three regressions, each failing on d2550b53
+  /** The seed-85 blind pair, escorts dead, the real Player held still; `prep` adjusts the world before the run. */
+  function blindWorld(prep?: (w: B) => void, lv: Level = level(), him = { x: 51.5, y: 56.2, z: 505.6 }, ply = { x: 51.5, y: FLOOR, z: 498.4 }) {
+    const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+    const w = setupReal(lv.spawns.enemies.filter((e) => e.groupId === boss.groupId), ply, lv, 0) as B;
+    const s = w.sim;
+    const gates = new GateController(s, { swing: true });
+    s.step(emptyInput(), FIXED_DT); gates.step();
+    for (const e of w.phantoms as B[]) e.die(w.ctx(), true);
+    const r = w.ronin;
+    r.notice(w.ctx(), { ...w.player.pos }, 'boss');
+    Object.assign(r.pos, him);
+    Object.assign(w.player.pos, ply);
+    prep?.(w);
+    const step = (input = emptyInput()) => {
+      Object.assign(w.player.pos, { x: ply.x, z: ply.z }); w.player.vel.x = 0; w.player.vel.z = 0;
+      w.player.health.hp = w.player.health.max;
+      s.step(input, FIXED_DT); gates.step();
+    };
+    return { w, r, s, step };
+  }
+  it('(Sol 1) EVERY mark hidden while he is pressed: the court is NOT unreachable — he is never reset (pressed visibility is for planning only)', () => {
+    const { w, r, s, step } = blindWorld((w) => { w.ronin.markSeen = () => false; w.ronin.health.hp = 570; });
+    let resets = 0;
+    s.events.on('bossDisengaged', () => resets++);
+    let unreachable = false;
+    for (let i = 0; i < 30 * 60; i++) { step(); if (r.debug().unreachable) unreachable = true; }
+    console.log(`[deck] all marks hidden 30 s: resets ${resets} · unreachable ${unreachable} · his hp ${r.hp()} · engaged ${r.engaged}`);
+    expect(resets).toBe(0);
+    expect(unreachable).toBe(false);
+    expect(r.hp()).toBe(570);
+    expect(r.engaged).toBe(true);
+    void w;
+  }, BACKSTOP);
+  it('(Sol 2) a hidden, unfelt player on a CLEAR DASH LANE: the pressed start is the portal step-strike, never the iai dash', () => {
+    // a 2 × 2 m thicket hides him (seen only within 2.5 m); he stands 7 m off (beyond `feel`, inside the dash's reach)
+    const base = level();
+    const spot = { x: 44, y: FLOOR, z: 491 };
+    const lv: Level = { ...base, zones: [...base.zones, { id: 990001, kind: 'thicket', box: box3(spot.x - 1, FLOOR - 0.1, spot.z - 1, spot.x + 1, FLOOR + 3, spot.z + 1), tag: 'test' }] };
+    const him = { x: 44, y: FLOOR, z: 498 };
+    const { r, step } = blindWorld(undefined, lv, him, spot);
+    let first: string | null = null, at = -1, pressed = false;
+    let prev = r.debug().state as string;
+    for (let i = 0; i < 10 * 60 && first === null; i++) {
+      // his walk-in would bring the player inside `feel` (4.6 m): he is held 7 m off until he chooses (the staged choice)
+      if (r.debug().state === 'idle') { Object.assign(r.pos, him); r.vel.x = 0; r.vel.z = 0; }
+      step();
+      const st = r.debug().state as string;
+      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) { first = st; at = i / 60; pressed = r.lastStartPressed; }
+      prev = st;
+    }
+    console.log(`[deck] hidden on a dash lane: first start ${first} at ${at.toFixed(2)} s (pressed ${pressed})`);
+    expect(pressed).toBe(true);
+    expect(first).toBe('stepVanish');
+  }, BACKSTOP);
+  for (const how of ['death', 'retirement'] as const)
+    it(`(Sol 3) his ${how} clears the pressed clock`, () => {
+      const { w, r, step } = blindWorld();
+      for (let i = 0; i < 2 * 60; i++) step();
+      const before = r.pressT;
+      if (how === 'death') r.die(w.ctx()); else r.retire(w.ctx());
+      console.log(`[deck] ${how}: pressed clock ${before.toFixed(2)} s → ${r.pressT}`);
+      expect(before).toBeGreaterThan(1.5);
+      expect(r.pressT).toBe(0);
+    }, BACKSTOP);
 });
