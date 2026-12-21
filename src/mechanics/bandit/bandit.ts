@@ -971,7 +971,6 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (this.left || this.retired) return true; // inert / gone: nothing of it runs
     // the shared rule (src/mechanics/shared/rest.ts) needs the step's context: without it, never
     if (!ctx || this.neverSleeps || !this.squad || KING_OF_SQUAD.has(this.squad)) return false; // where it stands: never
-    this.lastCtx = ctx;
     if (!this.atRestOwn(ctx)) return false;
     if (bodyNearby(ctx, this)) {
       this.squad.wake(); // SQUAD HOLD: a body close enough to touch a member wakes its whole cell
@@ -990,14 +989,19 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     // SQUAD HOLD: its whole cell is held this step (Squad.holdNow: every member ready, nothing in the wake box) — the Sim
     // skips it at any distance; otherwise the distance tiers as before
-    return this.dormant && this.meter === 0 && sq.holdNow(ctx) ? 'hold' : true;
+    if (this.dormant && this.meter === 0 && sq.holdNow(ctx)) {
+      // held: its own at-rest bookkeeping for this step, once (the Sim skips its update)
+      this.heldTick(ctx);
+      return 'hold';
+    }
+    return true;
   }
   /** A corpse of its group, fresh, that it has not seen (it is about to find it). */
   private unseenBody(a: Actor): boolean {
     return !a.alive() && hasCorpse(a) && a.groupId === this.groupId && !a.corpseExpired() && !this.bodiesSeen.has(a.id) && !(a as { isGone?: () => boolean }).isGone?.();
   }
-  /** The step context its last canSleep / update saw (SQUAD HOLD: holdReady reads the actors through it). */
-  private lastCtx: SimContext | null = null;
+  /** The sim time of its last update() or heldTick(): each step's clocks advance exactly once, by one or the other. */
+  private tickedAt = NaN;
   /** SQUAD HOLD is offered only from its second update on (its first update admits and places it). */
   private get dormant(): boolean {
     return this.updateCount > 0;
@@ -1006,18 +1010,18 @@ export class BanditActor implements EnemyActor, HoldMember {
    * SQUAD HOLD (HoldMember): may this grunt be held this step — its own at-rest conditions (canSleep's, the support
    * included), its detection meter empty, its turn settled where its next update would leave it (a held guard faces
    * exactly where an updated one would), its idle a fixed point (a camp rester standing at its post would sit down on
-   * its next update), no fresh body of its group unseen, its group not sprung, no other body close enough to touch it.
-   * A King's henchman (KING_OF_SQUAD) never.
+   * its next update), no fresh body of its group unseen, its group not sprung, its feet ON terrain or on one of the level's
+   * own solids and no dynamic solid touching its body (holdSupport). A King's henchman (KING_OF_SQUAD) never. (A body
+   * close enough to touch it is its own canSleep's test: it wakes the cell.)
    */
   holdReady(): boolean {
     if (this.left || this.retired || this.dead) return true;
-    // the step's context: the squad's (Squad.holdNow observes it first), else the one its own last canSleep / heldTick saw
-    const ctx = (this.squad?.lastContext as SimContext | null | undefined) ?? this.lastCtx;
+    // the step's context: the squad's (Squad.holdNow records it before asking any member)
+    const ctx = this.squad?.lastContext as SimContext | null | undefined;
     if (!ctx || !this.squad || this.neverSleeps || KING_OF_SQUAD.has(this.squad) || sprungGroups.has(this.squad)) return false;
     if (this.meter !== 0 || this.topExit || !this.dormant) return false;
     if (!this.atRestOwn(null)) return false;
-    // its footing: canSleep's static-support check (one ground query, cached while it has not moved)
-    if (!this.staticSupport(ctx)) return false;
+    if (!this.holdSupport(ctx)) return false;
     if (!this.lurking) {
       if (this.wantYaw !== this.postYaw) return false;
       if (this.rests && !this.seated) return false;
@@ -1027,10 +1031,31 @@ export class BanditActor implements EnemyActor, HoldMember {
         if (wrapAngle(this.yaw + clamp(d, -rate, rate)) !== this.yaw) return false;
       }
     }
-    if (bodyNearby(ctx, this)) return false;
     for (const a of ctx.actors) if (a !== this && this.unseenBody(a)) return false;
     return true;
   }
+  /**
+   * SQUAD HOLD support: its feet ON terrain or on one of the level's own solids (within 0.02 m of its top), and no
+   * dynamic solid (a gate's leaf, a lift, a bar) touching its body — a support or a wall that can change while it is held
+   * would leave it standing in the air or inside it. Re-checked whenever it moved, the dynamic solids changed
+   * (physics.dynamicVersion) or the level's solid list grew; cached otherwise.
+   */
+  private holdSupport(ctx: SimContext): boolean {
+    const p = this.pos;
+    const v = ctx.physics.dynamicVersion();
+    const n = ctx.level.solids.length;
+    const c = this.holdAt;
+    if (c && c.x === p.x && c.y === p.y && c.z === p.z && c.v === v && c.n === n) return c.ok;
+    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
+    let ok = Number.isFinite(g.y) && Math.abs(p.y - g.y) <= 0.02 && (g.solid === null || ctx.level.solids.includes(g.solid));
+    if (ok) {
+      const body = bodyBox({ pos: p, radius: R + 0.02, height: H + 0.02 });
+      for (const d of ctx.physics.dynamicSolids()) if (boxesOverlap(body, d.box)) ok = false;
+    }
+    this.holdAt = { x: p.x, y: p.y, z: p.z, v, n, ok };
+    return ok;
+  }
+  private holdAt: { x: number; y: number; z: number; v: number; n: number; ok: boolean } | null = null;
   /**
    * SQUAD HOLD (HoldMember): its post grown by everything that reaches it before the next step's test — its sight
    * (seated or standing, unaware), the loudest sound it hears (× BANDIT.hearingMul), the body-discovery range, and a
@@ -1063,8 +1088,9 @@ export class BanditActor implements EnemyActor, HoldMember {
    */
   heldTick(ctx: SimContext): void {
     if (this.left || this.retired || this.dead) return;
+    if (this.tickedAt === ctx.time) return; // once per step: its update or this, never both
+    this.tickedAt = ctx.time;
     const dt = ctx.dt;
-    this.lastCtx = ctx;
     this.now = ctx.time;
     // (updateCount counts update() runs — the sleep tests' measure of work: a held step is not one)
     this.health.tick(dt);
@@ -1180,6 +1206,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       placeOnGround(ctx.physics, this.pos, R);
     }
     this.now = ctx.time;
+    this.tickedAt = ctx.time;
     this.updateCount++;
     // GONE (despawned / fled / vault called off): fully inert — the Sim removes it after this step's actor loop.
     if (!this.admit(ctx)) return;
