@@ -10,7 +10,7 @@ import { PhantomActor } from '../phantom/phantom';
 import { classOf } from '../shared/enemy';
 import { createCombatKit } from '../combat';
 import { ArcherActor } from './archer';
-import { factory, ROSTER } from './testkit';
+import { arena, at, bladeSpawn, factory, ROSTER } from './testkit';
 
 const CTOR: Record<keyof typeof ROSTER, abstract new (...a: never[]) => unknown> = { blade: NinjaActor, archer: ArcherActor, heavy: HeavyActor, phantom: PhantomActor, bandit: BanditActor };
 
@@ -34,4 +34,26 @@ describe("the testkit's roster is the game's", () => {
       console.log(`[roster] ${name}: ${[...seen].map(([c, n]) => `${c} ${n}`).join(', ')}`);
       expect(seen.get('bandit') ?? 0, 'bandits authored (the case #455 found)').toBeGreaterThan(0);
     });
+});
+
+describe('the strict factory: an unsupported class or a boss THROWS (never a silent blade)', () => {
+  const kit = () => ({ shuriken: createCombatKit().shuriken });
+  it("a 'wisp' spawn (a class the game rejects as a level spawn) throws — through factory and arena", () => {
+    const L = buildJourney(1);
+    const wisp = { ...bladeSpawn(900, at(5, 0, 5), 0), class: 'wisp' as const };
+    expect(() => factory(wisp, L, kit())).toThrow(/class 'wisp'/);
+    expect(() => arena([wisp], at(0, 0, 0))).toThrow(/class 'wisp'/);
+  });
+  it('a boss spawn (kind shogun, boss banditKing) throws — through factory and arena', () => {
+    const L = buildJourney(1);
+    const boss = { ...bladeSpawn(901, at(5, 0, 5), 0), kind: 'shogun' as const, boss: 'banditKing' as const, fortId: 13 };
+    expect(() => factory(boss, L, kit())).toThrow(/is a boss/);
+    expect(() => arena([boss], at(0, 0, 0))).toThrow(/is a boss/);
+    // a ninja spawn carrying a `boss` field is a boss too
+    expect(() => factory({ ...bladeSpawn(902, at(5, 0, 5), 0), boss: 'banditKing' as const }, L, kit())).toThrow(/is a boss/);
+  });
+  it('class omitted: a blade (the game\'s default)', () => {
+    const L = buildJourney(1);
+    expect(factory(bladeSpawn(903, at(5, 0, 5), 0), L, kit()) instanceof NinjaActor).toBe(true);
+  });
 });
