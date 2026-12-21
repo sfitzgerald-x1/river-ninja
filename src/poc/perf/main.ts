@@ -22,8 +22,9 @@ import { BUILD_PROFILE } from '../../world/ascent/build';
 import { pickArenaBoss, StandPoint } from '../../perf/engage';
 import { KeyScript } from '../../perf/keyscript';
 import type { Level, Solid } from '../../core/contract';
-import { fortsPassed, standStartSearch } from '../../perf/standStart';
-import { gatedSearch } from '../../game/debugGate';
+import { fortsPassed, fortsSkipped, standStartSearch } from '../../perf/standStart';
+import { installMemoryStorage } from '../../perf/memoryStorage';
+import { debugAllowed, gatedSearch } from '../../game/debugGate';
 import { parsePrebuilt, prebuiltAssetFor } from '../../game/prebuiltLevel';
 
 declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
@@ -109,7 +110,7 @@ const perf = {
   keysAtSpawn: [] as string[],
   /** every program in three's cache now (type, name, cache key): to tell which variant a mid-run program was */
   programKeys: () => ((cap.renderer?.info.programs ?? []) as unknown as { type?: string; name?: string; cacheKey?: string }[]).map((p) => ({ type: p.type ?? '', name: p.name ?? '', key: p.cacheKey ?? '' })),
-  level: {} as { far?: { variant: string; fields: number; verts: number; tris: number; bytes: number; buildMs: number; material: string }; routeNotes?: string[]; standStart?: { at: string; skip: number }; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
+  level: {} as { far?: { variant: string; fields: number; verts: number; tris: number; bytes: number; buildMs: number; material: string }; routeNotes?: string[]; standStart?: { at: string; requested: number; applied?: number }; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
 
@@ -177,6 +178,13 @@ function gpuName(): string {
 void (async () => {
   // bad timing inputs fail the page before any game setup (no level build, no spawn)
   if (paramErrors.length) throw new Error(`perf: bad run inputs: ${paramErrors.join('; ')}`);
+  // a perf run never writes (or resumes) the player's saved run: the game's localStorage is an in-memory one from here
+  // (src/perf/memoryStorage.ts); a page where it cannot be swapped refuses to run
+  if (!installMemoryStorage(window)) throw new Error("perf: could not replace localStorage — refusing to run (the game would write the player's run save)");
+  // a &stand= run needs the game's debug start to beat the forts behind it: a stock build strips ?at / &skip, and the
+  // run would measure every boss alive — refuse it instead of reporting a state it did not run (Sol, #458)
+  if (standAt && hold > 0 && !q.has('at') && !debugAllowed())
+    throw new Error('perf: &stand= needs debug starts (the dev server or a build with VITE_DEBUG=1): this build ignores ?at / &skip, so the forts behind the stand would not be beaten');
   const nav = performance.timeOrigin;
   void nav;
   // (the route only when a run or the stress needs it: never on the measured load path otherwise)
@@ -230,8 +238,8 @@ void (async () => {
       const search = standStartSearch(location.search, standAt, n);
       if (search === null) return;
       history.replaceState(null, '', `${location.pathname}?${search}${location.hash}`);
-      perf.level.standStart = { at: new URLSearchParams(search).get('at')!, skip: n };
-      probe.note(`stand start: at ${standAt.x}, ${standAt.z} with the first ${n} fort(s) beaten (the game's debug start)`);
+      perf.level.standStart = { at: new URLSearchParams(search).get('at')!, requested: n };
+      probe.note(`stand start: at ${standAt.x}, ${standAt.z}, the first ${n} fort(s) to be beaten (the game's debug start)`);
     };
     const assets = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
     const url = prebuiltAssetFor(new URLSearchParams(gatedSearch()), assets);
@@ -259,12 +267,18 @@ void (async () => {
   const t0 = performance.now();
   await import('../../game/main');
   cap.bootedAt = performance.now();
-  if (standLevel) perf.warnings.push('&stand: the level was neither prebuilt here nor built by the game — the forts behind the stand were NOT skipped');
+  if (standLevel) throw new Error('perf: &stand: the level was neither prebuilt here nor built by the game — refusing to run with the forts behind the stand unbeaten');
   perf.load.moduleStartMs = t0;
   perf.load.bootedMs = cap.bootedAt;
   perf.gpu = gpuName();
   const sim = cap.sim;
   if (!sim) throw new Error('perf: the game never created a Sim');
+  // the skip the GAME applied (read back from its level: leading forts whose boss was never spawned), not the request
+  const ss = perf.level.standStart;
+  if (ss) {
+    ss.applied = fortsSkipped(sim.level);
+    if (ss.applied !== ss.requested) throw new Error(`perf: &stand asked the game to beat ${ss.requested} fort(s) but it skipped ${ss.applied} — refusing to measure the wrong state`);
+  }
   const byKind: Record<string, number> = {};
   const stress = perf.level.stress;
   for (const d of sim.level.decor) byKind[d.kind] = (byKind[d.kind] ?? 0) + 1;

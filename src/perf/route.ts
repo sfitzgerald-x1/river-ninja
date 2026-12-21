@@ -57,10 +57,14 @@ export class Rail {
     return out;
   }
 
-  /** Arc length of the route point nearest x / z (horizontal; the first such point on a tie). */
+  /** Arc length of the route point nearest x / z (horizontal; the first such point on a tie). A point nearest an END of
+   *  the route is measured on past it along the end segment's direction: beyond the last point the result exceeds
+   *  `length` (and before the first it is negative), so two points both nearest the end keep their order (Sol, #458: the
+   *  ascent's route ends at the Shogun's hall centre, and a stand past it projected to the same arc length). */
   project(x: number, z: number): number {
     let best = 0;
     let bd = Infinity;
+    let atEnd: 0 | 1 | -1 = 0;
     for (let i = 0; i + 1 < this.pts.length; i++) {
       const a = this.pts[i];
       const b = this.pts[i + 1];
@@ -74,7 +78,19 @@ export class Rail {
       if (d < bd) {
         bd = d;
         best = this.cum[i] + (this.cum[i + 1] - this.cum[i]) * t;
+        atEnd = i === this.pts.length - 2 && t === 1 ? 1 : i === 0 && t === 0 ? -1 : 0;
       }
+    }
+    if (atEnd !== 0) {
+      const n = this.pts.length;
+      const [a, b] = atEnd === 1 ? [this.pts[n - 2], this.pts[n - 1]] : [this.pts[0], this.pts[1]];
+      const ex = b.x - a.x;
+      const ez = b.z - a.z;
+      const l = Math.hypot(ex, ez);
+      const o = atEnd === 1 ? b : a;
+      const along = ((x - o.x) * ex + (z - o.z) * ez) / l;
+      if (atEnd === 1 && along > 0) return this.length + along;
+      if (atEnd === -1 && along < 0) return along;
     }
     return best;
   }
