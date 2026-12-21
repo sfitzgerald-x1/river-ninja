@@ -49,6 +49,17 @@ const unit = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Reuse the four VFX streams. A tell never competes with fading cosmetic particles
  * for a stroke slot. Embers and curls are deterministic at a given simulation time. */
+/** The mechanics' own lit test for a patch with a grace (src/mechanics/shared/fire.ts: lit once time + 1e-9 >= born + grace):
+ *  painted lit exactly when it can hurt. */
+export const LIT_EPS = 1e-9;
+/** Seconds of a patch's grace left — 0 exactly when the mechanics count it lit. Their own `lit` (FireZoneView.lit, the
+ *  predicate that admits its damage) when the snapshot carries it, read as-is; else the same test on its age. */
+export const catchingLeft = (patch: { dangerStart?: number; age: number; lit?: boolean }) => {
+  const ds = patch.dangerStart ?? 0;
+  if (patch.lit !== undefined) return patch.lit ? 0 : Math.max(2 * LIT_EPS, ds - patch.age);
+  return patch.age + LIT_EPS >= ds ? 0 : ds - patch.age;
+};
+
 export class Encounters {
   private eye = new T.Vector3(); private right = new T.Vector3(); private up = new T.Vector3();
   private axis = new T.Vector3(); private side = new T.Vector3(); private cross = new T.Vector3();
@@ -85,8 +96,10 @@ export class Encounters {
   private ground = { x: NaN, y: NaN, z: NaN, nx: 0, ny: 1, nz: 0, heights: new Float32Array(1 + MARK_SPOKES * MARK_RADII.length) };
   /** Live patches; `catching`: seconds left of its grace (`dangerStart`: it cannot hurt yet); `hurt`: how high it hurts
    *  (low fire is drawn no taller); `cool`: seconds left of a burnt-out patch's harmless grey scorch. */
-  private zones = Array.from({ length: 24 }, () => ({ id: 0, pos: new T.Vector3(), normal: new T.Vector3(),
-    radius: 0, remaining: 0, friendly: false, fresh: false, catching: 0, hurt: Infinity, cool: 0 }));
+  private zones = Array.from({ length: 24 }, () => Encounters.zone());
+  private static zone() {
+    return { id: 0, pos: new T.Vector3(), normal: new T.Vector3(), radius: 0, remaining: 0, friendly: false, fresh: false, catching: 0, hurt: Infinity, cool: 0 };
+  }
   constructor(private camera: T.PerspectiveCamera, private stamps: Batch, private ribbons: Batch, private decals: Batch) {}
 
   begin(time: number) {
@@ -104,11 +117,16 @@ export class Encounters {
     zone.remaining = 0; zone.cool = zone.friendly ? 0 : AFTERGLOW;
   }
   ignite(id: number, pos: Vec3, radius: number, duration: number, friendly: boolean, sample?: GroundSampler, dangerStart = 0, hurtHeight?: number) {
-    let slot = this.zones[0];
+    // Its own slot if live; else a free one (a burnt-out scorch only when nothing is free); else the pool GROWS: a live
+    // patch is never overwritten (every patch that can hurt is painted). It only grows, so it allocates rarely.
+    type Zone = (typeof this.zones)[number];
+    let own: Zone | undefined, free: Zone | undefined, scorch: Zone | undefined;
     for (const z of this.zones) {
-      if (z.id === id && z.remaining > 0) { slot = z; break; }
-      if (z.remaining < slot.remaining) slot = z;
+      if (z.remaining > 0) { if (z.id === id) { own = z; break; } continue; }
+      if (z.cool <= 0) free ??= z; else scorch ??= z;
     }
+    let slot = own ?? free ?? scorch;
+    if (!slot) { slot = Encounters.zone(); this.zones.push(slot); }
     const ground = sample?.(pos.x, pos.z, pos.y);
     slot.id = id; slot.remaining = duration; slot.radius = radius; slot.friendly = friendly;
     slot.pos.copy(pos); slot.normal.copy(ground?.normal ?? y); slot.fresh = true;
@@ -125,13 +143,13 @@ export class Encounters {
           if (zone.remaining <= 0 || zone.id !== patch.id || zone.pos.distanceToSquared(patch.pos) > 1e-6) continue;
           zone.radius = patch.radius; zone.remaining = patch.duration - patch.age;
           zone.friendly = patch.faction === 'player'; zone.fresh = true; cached = true;
-          zone.catching = Math.max(0, (patch.dangerStart ?? 0) - patch.age);
+          zone.catching = catchingLeft(patch as FireZoneView & { lit?: boolean });
           zone.hurt = patch.hurtHeight !== undefined && patch.hurtHeight > 0 ? patch.hurtHeight : Infinity;
           break;
         }
         if (!cached) {
           this.ignite(patch.id, patch.pos, patch.radius, patch.duration - patch.age, patch.faction === 'player', sample,
-            Math.max(0, (patch.dangerStart ?? 0) - patch.age), patch.hurtHeight);
+            catchingLeft(patch as FireZoneView & { lit?: boolean }), patch.hurtHeight);
         }
       }
       for (const zone of this.zones) if (!zone.fresh && zone.remaining > 0) this.burnOut(zone);
@@ -147,7 +165,7 @@ export class Encounters {
       if (!zone.fresh) { zone.remaining -= dt; zone.catching = Math.max(0, zone.catching - dt); }
       zone.fresh = false;
       if (zone.remaining <= 0) { this.burnOut(zone); continue; }
-      if (zone.catching > 0) this.catching(zone.pos, zone.radius, zone.normal);
+      if (zone.catching > LIT_EPS) this.catching(zone.pos, zone.radius, zone.normal);
       else this.fire(zone.pos, zone.radius, zone.normal, zone.remaining, zone.friendly, active > 4, zone.hurt);
     }
   }
