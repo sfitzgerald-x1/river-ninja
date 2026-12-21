@@ -18,6 +18,7 @@ import { isUnstandableTop } from '../shared/kinematics';
 import { RETURN_POSE } from '../shared/tuning';
 import { phaseKit } from './jumpkit';
 import { flatLevel } from './kickkit';
+import { terrainFromFn } from '../../core/terrain';
 import { rig, type Rig } from './testkit';
 
 type Piece = { name: string; box: ReturnType<typeof box3> };
@@ -119,4 +120,117 @@ describe('SLIDE-TOP: a top no body stands on', () => {
   it('a phantom\'s arrival never picks a flagged top (appear\'s `standable` refuses it as floor)', () => {
     for (const p of PIECES) { const r = rig({ x: 30, y: 0, z: 30 }, { level: flatLevel([solid(p, true)]) }); expect(standable(r.sim.context(emptyInput(), FIXED_DT), { x: 0, y: p.box.max.y, z: 0 }), p.name).toBe('floor'); }
   });
+
+  // ---------------------------------------------------------------- contract #470: the three gaps
+  /** A level on this terrain with these solids (bounds deep enough for a 30 m pit). */
+  const pitLevel = (solids: Solid[], h: (x: number, z: number) => number) => (l: Parameters<ReturnType<typeof flatLevel>>[0]): void => {
+    flatLevel(solids)(l);
+    l.terrain = terrainFromFn(-60, -60, 0.5, 241, 241, h);
+    l.bounds = { min: { x: -60, y: -80, z: -60 }, max: { x: 60, y: 60, z: 60 } };
+  };
+  const PIER = (y0 = 0): Solid => ({ id: 7101, box: box3(-0.6, y0, -0.75, 0.6, 3, 0.75), material: 'stone', slideTop: true }) as Solid;
+  const putOn = (r: Rig, x: number, y: number, z: number, yaw = 0) => { r.p.respawn({ x, y, z }, r.sim.context(emptyInput(), FIXED_DT)); (r.p.body as unknown as { yaw: number }).yaw = yaw; };
+  it('(1) NOT FOOTING: asked from above, a cap is no footing (not the floor beneath it); asked from below, the floor under an eave is', () => {
+    const eave = { id: 7102, box: box3(-3, 2.2, -3, 3, 2.6, 3), material: 'wood', slideTop: true } as Solid;
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: flatLevel([eave]) });
+    const m = r.p.body;
+    expect(m.placedSafe({ x: 0, y: 2.6, z: 0 }, r.sim.physics)).toBeNull(); // (from above: no footing — never the floor 2.6 m down)
+    const under = m.placedSafe({ x: 0, y: 0, z: 0 }, r.sim.physics);
+    expect(under).not.toBeNull();
+    expect(Math.abs(under!.y)).toBeLessThan(0.05); // (from below: the floor under the eave)
+    r.run(60);
+    expect(m.grounded).toBe(true); // he stands under it
+    expect(Math.abs(r.p.pos.y)).toBeLessThan(0.05);
+  });
+  it('(1) NOT FOOTING: placed (respawn) onto a cap he is not grounded there, no jumps are restored from it, and he is shed', () => {
+    const r = rig({ x: 8, y: 0, z: 8 }, { level: flatLevel([PIER()]) });
+    putOn(r, 0, 3, 0);
+    const m = r.p.body;
+    expect(m.airJumpAvailable).toBe(false);
+    expect(m.airDashAvailable).toBe(false);
+    let onCap = 0;
+    for (let k = 0; k < 90; k++) { r.step({}); if (m.grounded && r.p.pos.y > 2.9) onCap++; }
+    expect(onCap).toBe(0);
+    expect(r.p.pos.y).toBeLessThan(0.05);
+    expect(m.grounded).toBe(true);
+  });
+  it('(1) NOT FOOTING: touching a cap on the way down never gives back the double jump or the air dash', () => {
+    const r = rig({ x: 8, y: 0, z: 8 }, { level: flatLevel([PIER()]) });
+    putOn(r, 0.1, 6, 0.05);
+    const m = r.p.body;
+    m.airJumpAvailable = false; m.airDashAvailable = false; // (both spent)
+    let touched = false;
+    for (let k = 0; k < 120 && !m.grounded; k++) {
+      r.step({});
+      if (r.p.pos.y < 3.1 && Math.abs(r.p.pos.x) < 0.95 && Math.abs(r.p.pos.z) < 1.1) touched = true;
+      if (!m.grounded) { expect(m.airJumpAvailable).toBe(false); expect(m.airDashAvailable).toBe(false); }
+    }
+    expect(touched).toBe(true);
+    expect(r.p.pos.y).toBeLessThan(0.05); // (and on the real floor they come back)
+    expect(m.airJumpAvailable).toBe(true);
+  });
+  it('(2) THE EXIT ORDER: footing on one side only — he leaves by that side, even facing the other', () => {
+    const r = rig({ x: 8, y: 0, z: 8 }, { level: pitLevel([PIER(-30)], (x) => (x < 0.5 ? -30 : 0)) });
+    for (const [x, z] of [[0, 0], [-0.2, 0.3], [0.2, -0.3]]) {
+      putOn(r, x, 3, z, -Math.PI / 2); // (facing −x: the pit)
+      let k = 0;
+      for (; k < 120 && !(r.p.body.grounded && r.p.pos.y < 0.05); k++) r.step({});
+      expect(r.p.pos.y, `from (${x}, ${z})`).toBeGreaterThan(-0.05);
+      expect(r.p.pos.x, `from (${x}, ${z})`).toBeGreaterThan(0.6);
+      expect(k * FIXED_DT, `from (${x}, ${z}): s to the floor`).toBeLessThan(1.5);
+    }
+  });
+  it('(2) THE EXIT ORDER: over a drop on every side — he is shed and falls (never perched, never held)', () => {
+    const r = rig({ x: 8, y: 0, z: 8 }, { level: pitLevel([PIER(-30)], () => -30) });
+    r.p.body.reset({ x: 8, y: -30, z: 8 }, r.sim.physics, 0, true);
+    putOn(r, 0, 3, 0);
+    let off = -1;
+    for (let k = 0; k < 180; k++) { r.step({}); if (off < 0 && r.p.pos.y < 2) off = k; }
+    expect(off).toBeGreaterThanOrEqual(0);
+    expect(off * FIXED_DT).toBeLessThan(0.5);
+    expect(r.p.pos.y).toBeLessThan(-20);
+  });
+  it('(2) THE EXIT ORDER: boxed in by taller walls on all four sides — his validated safe return, an unstuck return (no pip lost)', () => {
+    const walls: Solid[] = [
+      { id: 7111, box: box3(-1.4, 0, -1.55, 1.4, 6, -0.95), material: 'stone' } as Solid,
+      { id: 7112, box: box3(-1.4, 0, 0.95, 1.4, 6, 1.55), material: 'stone' } as Solid,
+      { id: 7113, box: box3(-1.4, 0, -0.95, -0.8, 6, 0.95), material: 'stone' } as Solid,
+      { id: 7114, box: box3(0.8, 0, -0.95, 1.4, 6, 0.95), material: 'stone' } as Solid,
+    ];
+    const r = rig({ x: 8, y: 0, z: 8 }, { level: flatLevel([PIER(), ...walls]) });
+    r.run(30);
+    const hp = r.p.health.hp, before = r.p.unstuckReturns;
+    putOn(r, 0, 3, 0);
+    let k = 0;
+    for (; k < 120 && r.p.unstuckReturns === before; k++) r.step({});
+    expect(r.p.unstuckReturns).toBe(before + 1);
+    expect(k * FIXED_DT).toBeLessThan(0.6); // (0.25 s blocked, then the return)
+    expect(r.p.health.hp).toBe(hp);
+    expect(Math.hypot(r.p.pos.x, r.p.pos.z)).toBeGreaterThan(1.5); // (out of the box, on the floor)
+    r.run(30);
+    expect(r.p.body.grounded).toBe(true);
+    expect(r.p.pos.y).toBeLessThan(0.05);
+    expect(r.events('playerReturned').some((e) => (e as { reason: string }).reason === 'unstuck')).toBe(true);
+  });
+  it('(3) COLLISION ONLY: a flagged face — climbable or not, 6 m wide — is never climbed, grabbed, mantled, run, clung to or slid down', () => {
+    const ATT = new Set(['wallRun', 'wallSlide', 'ledgeHang', 'mantle', 'climb']);
+    for (const climbable of [false, true]) {
+      const face = { id: 7120, box: box3(-3, 0, -0.3, 3, 4, 0.3), material: 'stone', slideTop: true, ...(climbable ? { climbable: true } : {}) } as Solid;
+      const p: Piece = { name: 'face', box: face.box };
+      for (const full of [false, true]) for (const style of [...STYLES, ...(full ? ['phase' as const] : [])]) for (let j = 0; j < 20; j++) {
+        const modes = new Set<string>();
+        const r: Rig = rig({ x: (j % 3 - 1) * 0.2, y: 0, z: -8 }, { yaw: 0, combat: full ? phaseKit() : undefined, level: flatLevel([face]) });
+        let jt = -1;
+        for (let k = 0; k < 200; k++) {
+          const pr: Action[] = [];
+          if (jt < 0 && r.p.body.grounded && -0.3 - r.p.pos.z <= 1 + (j % 5) * 0.5) { jt = k; pr.push('jump'); }
+          if (jt >= 0 && style !== 'jump' && style !== 'runup' && k === jt + 10 + (j % 4) * 5) pr.push('jump');
+          r.step({ yaw: 0, down: ['forward', 'sprint', ...(!r.p.body.grounded && r.p.vel.y > 0 ? ['jump'] as Action[] : [])], pressed: pr });
+          modes.add(r.p.body.mode);
+        }
+        expect([...modes].filter((m) => ATT.has(m)), `${climbable ? 'climbable' : 'plain'} ${full ? 'Phase' : 'base'} ${style} #${j}`).toEqual([]);
+        void p;
+      }
+    }
+  }, 300_000);
 });
