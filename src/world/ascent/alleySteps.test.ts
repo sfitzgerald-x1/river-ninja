@@ -4,7 +4,8 @@
 // bandits never touched it) — the group alerted, the real Player standing still OR crouched at EVERY standable point of both
 // steps is damaged within 6 s. The steps stand 1.0 m over the alley floor (`ALLEY_STEP.top`), inside a real bandit's blade
 // (measured: a player's feet up to 1.4 m over its floor are slashed, from 1.6 m never), so the floor squad reaches him on
-// every point of them, and the archers on the east one too. Nothing of either step stands beyond its wall's outer face (Sol's
+// every point of them, and the archers on the east one too. Each step reaches 0.9 m in over the treads' outer edge
+// (`ALLEY_STEP.inward`): from the stairs a player hops NORTH onto it and the wall's own south end stops him on it. Nothing of either step stands beyond its wall's outer face (Sol's
 // spot x −34.45, z −90.7 is the terrain, ≈ 14.2, as on main).
 import { describe, expect, it } from 'vitest';
 import { CROUCH_HEIGHT, type Level } from '../../core/contract';

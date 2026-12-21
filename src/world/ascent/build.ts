@@ -398,7 +398,7 @@ function greatTree(b: LevelBuilder, x: number, z: number, scale: number): void {
 // was a standing place beside the wall's outside, 16.6 m up, that neither archer could see (both lines blocked by the walls);
 // trimmed, every standing point on the east step draws a shot, and on the west step only the strip against the wall's south
 // end, under archer 124, does not (its own wall's foot: the rest the player earns at the foot of its way up)
-export const ALLEY_STEP = { top: 1.0, out: -0.05, south: 1.8, north: 1.7 } as const; // (out −0.05: 5 cm INSIDE the wall's outer face, the coplanar rule's 5 cm)
+export const ALLEY_STEP = { top: 1.0, out: -0.05, south: 1.8, north: 1.7, inward: 0.9 } as const; // (out −0.05: 5 cm INSIDE the wall's outer face, the coplanar rule's 5 cm)
 function alleyMouthSteps(b: LevelBuilder): number {
   const cq = LY.closeQuarters.find((c) => c.name === 'the shrine alley');
   const gate = LY.paths.find((q) => q.id === 'gate-stairs');
@@ -411,7 +411,7 @@ function alleyMouthSteps(b: LevelBuilder): number {
     const wallOuter = side < 0 ? L.x0 - 1.6 : L.x1 + 1.6;
     const post = b.solids.find((q) => q.tag === 'wall-post' && q.group === 1101 && q.box.min.z < L.z0 && q.box.max.z > L.z0 && (side < 0 ? q.box.max.x <= L.x0 + 0.1 : q.box.min.x >= L.x1 - 0.1));
     if (!post) continue;
-    const inner = cx + side * (hw - POST_PROUD), outer = wallOuter + side * ALLEY_STEP.out;
+    const inner = cx + side * (hw - POST_PROUD - ALLEY_STEP.inward), outer = wallOuter + side * ALLEY_STEP.out;
     post.box = box3(Math.min(inner, outer), floor - 1.5, L.z0 - ALLEY_STEP.south, Math.max(inner, outer), floor + ALLEY_STEP.top, L.z0 + ALLEY_STEP.north);
     post.tag = 'alley-step'; // (a step, not a post: a standing place — World Art draws it as a stone stair block; a floor for its lantern)
     post.material = 'stone';
