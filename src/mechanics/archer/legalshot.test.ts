@@ -18,9 +18,10 @@ import { Rng, yawOf } from '../../core/math';
 import MAIN_FUZZ from './legalshot.fuzz.main.json';
 import { components } from '../../game/registry';
 import { ARCHER } from '../shared/tuning';
-import { LEGAL_SHOT } from './archer';
+import { ARCHER_AI, LEGAL_SHOT } from './archer';
 import { PRESSURE, turnsInUse } from './pressure';
 import { box3 } from '../../core/math';
+import { NO_HIT } from '../shared/damage';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, solid } from './testkit';
 
 type A = { id: number; role: string; shot: string; pos: Vec3 };
@@ -93,6 +94,140 @@ describe('a stated limit, pinned IDENTICAL TO MAIN: a retreat blocked by another
     console.log(`[legalshot] blocked retreat (a stated limit): stands ${on.worstStill.toFixed(2)} s in its blocked retreat, ${on.rel} releases · main ${off.worstStill.toFixed(2)} s, ${off.rel}; identical to main ${on.trace === off.trace}`);
     expect(off.worstStill, '(the fixture: main stands in a blocked retreat)').toBeGreaterThan(1);
     expect(on.trace, 'per step identical to main').toBe(off.trace);
+  });
+});
+
+describe("knowsHim rests on the archer's OWN sight, never on a relay (the archer reviewer's blocker on 20b76d2c)", () => {
+  type R = A & Legal & { notice(c: unknown, p: Vec3, r: string): void; seen: boolean };
+  /** every draw it starts: the time since ITS OWN last sighting of him (Infinity: never seen) */
+  const watchDraws = (w: ReturnType<typeof arena>, a: R) => {
+    let lastOwn = -Infinity;
+    const draws: { t: number; sinceOwn: number }[] = [];
+    w.sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId === a.id && e.kind === 'shoot') draws.push({ t: w.sim.time, sinceOwn: a.seen ? 0 : w.sim.time - lastOwn });
+    });
+    return { draws, step: () => { if (a.seen) lastOwn = w.sim.time; } };
+  };
+  const perch = () => flatLevel([solid(box3(-2.1, 0, -12.5, 2.1, 1.9, 1.6)), solid(box3(-0.45, 1.9, -2.5, 1.6, 4.5, -2.35)), solid(box3(-0.7, 1.9, 0.6, -0.55, 4.5, 3.5))]);
+  for (const relayAt of [0.4, 0.5, 1])
+    it(`the perch, facing away, a silent real player at (0.45, 0, 4.5) it has never seen: an old relay ahead, then a corrected relay of him at +${relayAt} s — no draw at a player it never saw`, { timeout: 120_000 }, () => {
+      const w = arena([archerSpawn(10, at(0, 1.9, 0), Math.PI)], at(0.45, 0.001, 4.5), { level: perch(), player: 'real' });
+      const a = w.archers[0] as unknown as R;
+      const m = watchDraws(w, a);
+      w.step();
+      m.step();
+      a.notice(w.ctx(), at(0, 0, -25), 'group');
+      const t0 = w.sim.time;
+      let relayed = false, everSeen = a.seen;
+      w.run(6, w.input(), () => {
+        if (!relayed && w.sim.time - t0 >= relayAt - 1e-9) {
+          a.notice(w.ctx(), { ...w.player.pos }, 'group');
+          relayed = true;
+        }
+        m.step();
+        everSeen ||= a.seen;
+        (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(9);
+      });
+      const unseen = m.draws.filter((d) => d.sinceOwn > ARCHER_AI.knowsHimFor + 1e-9);
+      console.log(`[legalshot] relay at +${relayAt} s: draws ${m.draws.length} (${m.draws.map((d) => `${d.t.toFixed(2)}:${d.sinceOwn === Infinity ? 'never seen' : d.sinceOwn.toFixed(2)}`).join(', ')}), ever seen ${everSeen}, legal ${JSON.stringify(a.legalDraws)}`);
+      expect(unseen, 'no draw without its own sight within knowsHimFor').toEqual([]);
+    });
+  it('the perch, facing away: it sees him on its top ahead, he drops behind it (its own sight ends), cooldown held 0.6 s; then a relay of him on EVERY step for 1 s: no draw resting on a relay', { timeout: 120_000 }, () => {
+    const ahead = { x: -1.2, y: 1.901, z: -5 }, behind = { x: 0.45, y: 0.001, z: 4.5 };
+    const w = arena([archerSpawn(10, at(0, 1.9, 0), Math.PI)], at(ahead.x, ahead.y, ahead.z), { level: perch(), player: 'stub' });
+    const a = w.archers[0] as unknown as R & { cooldown: number; role: string; knowsHim(c: unknown): boolean };
+    const m = watchDraws(w, a);
+    let lastOwn = -Infinity, knowsOnRelay = 0, relaySteps = 0;
+    w.step();
+    w.alertAll();
+    w.run(0.3, w.input(), () => { holdAt(w, ahead); m.step(); if (a.seen) lastOwn = w.sim.time; });
+    const sawIt = lastOwn > -Infinity;
+    const tBehind = w.sim.time;
+    let relayFrom = -1;
+    const roles: string[] = [];
+    w.run(3, w.input(), () => {
+      holdAt(w, behind);
+      m.step();
+      if (a.seen) lastOwn = w.sim.time;
+      if (relayFrom < 0) {
+        a.cooldown = Math.max(a.cooldown, 0.2);
+        if (w.sim.time - lastOwn >= 0.6) relayFrom = w.sim.time;
+      } else if (w.sim.time - relayFrom <= 1) {
+        a.notice(w.ctx(), { ...behind }, 'group');
+        if (roles[roles.length - 1] !== a.role) roles.push(a.role);
+        // the precondition itself, read right after the relay: it may hold only on its own sight within knowsHimFor
+        if (w.sim.time - lastOwn > ARCHER_AI.knowsHimFor + 1e-9) {
+          relaySteps++;
+          if (a.knowsHim(w.ctx())) knowsOnRelay++;
+        }
+      }
+    });
+    const onRelay = m.draws.filter((d) => relayFrom >= 0 && d.t >= relayFrom && d.t <= relayFrom + 1 && d.sinceOwn > ARCHER_AI.knowsHimFor + 1e-9);
+    console.log(`[legalshot] relays every step once its own sight is 0.6 s old: saw him first ${sawIt}; behind at ${tBehind.toFixed(2)} s, relays from ${relayFrom.toFixed(2)} s (roles ${roles.join(' → ')}); knowsHim true on ${knowsOnRelay} of ${relaySteps} relay steps with its own sight stale; draws ${m.draws.map((d) => `${d.t.toFixed(2)}:${d.sinceOwn === Infinity ? 'never' : d.sinceOwn.toFixed(2)}`).join(', ') || 'none'}`);
+    expect(sawIt, '(the fixture: it saw him first)').toBe(true);
+    expect(relayFrom, '(the fixture: its own sight went 0.6 s stale)').toBeGreaterThan(0);
+    expect(relaySteps, '(the fixture: relays land while its own sight is stale)').toBeGreaterThan(0);
+    expect(knowsOnRelay, 'a relay never makes knowsHim hold').toBe(0);
+    expect(onRelay, 'no draw resting on a relay').toEqual([]);
+  });
+});
+
+/** an engaged boss of fort 7 that never attacks: the fort's volley is live */
+class EngagedFort {
+  id = 990; kind = 'shogun' as const; faction = 'enemy' as const; pos = at(60, 0, 60); vel = at(0, 0, 0); yaw = 0;
+  alive() { return true; } hp() { return 100; } maxHp() { return 100; } awareness() { return 'alert' as const; }
+  receiveHit() { return NO_HIT; } update() {} notice() {}
+  bossInfo() { return { name: 'External fort engagement', fortId: 7, engaged: true, phase: 1, boss: 'banditKing' as const }; }
+  holdsAllies() { return false; } bounds() { return box3(59.5, 0, 59.5, 60.5, 2.4, 60.5); }
+  view() { return { id: this.id, kind: this.kind, pos: { ...this.pos }, vel: { ...this.vel }, yaw: 0, anim: 'idle', hp: 100, maxHp: 100, grounded: true, height: 2.4 }; }
+}
+
+describe('the clause acts ONLY on a draw that has actually started (the archer reviewer\'s second blocker on 20b76d2c: a fort volley bid the budget refuses)', () => {
+  type F = A & Legal & { fleeDrew: boolean; retreatTo: Vec3 | null; retire(c: unknown): void };
+  /** the reviewer's fixture: post 10 of fort 7 on the third-freeze perch, two field bows of other groups (2, 3: older ids,
+   *  taking the budget's two turns), him still at (0.45, 0, 4.5); `freeAt`: field bow 3 retired at that step (a turn frees) */
+  const run = (rule: boolean, freeAt = -1) => {
+    LEGAL_SHOT.on = rule;
+    const L = flatLevel([solid(box3(-2.1, 0, -12.5, 2.1, 1.9, 1.6)), solid(box3(-0.45, 1.9, -2.5, 1.6, 4.5, -2.35)), solid(box3(-0.7, 1.9, 0.6, -0.55, 4.5, 3.5))]);
+    const w = arena([archerSpawn(10, at(0, 1.9, 0), Math.atan2(0.45, 4.5), { fortId: 7 }), archerSpawn(2, at(-18, 0, 14), Math.atan2(18.45, -9.5), { groupId: 2 }), archerSpawn(3, at(18, 0, 14), Math.atan2(-17.55, -9.5), { groupId: 3 })], at(0.45, 0.001, 4.5), { level: L, player: 'real' });
+    w.sim.add(new EngagedFort() as unknown as Parameters<typeof w.sim.add>[0]);
+    w.step();
+    w.alertAll();
+    const a = w.archers.find((x) => x.id === 10) as unknown as F;
+    const b3 = w.archers.find((x) => x.id === 3) as unknown as F;
+    const trace: string[] = [], bad: string[] = [];
+    let old = 0, k = 0, started = 0;
+    w.run(10, w.input(), () => {
+      if (k++ === freeAt) b3.retire(w.ctx());
+      (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(9);
+      const now = a.legalDraws?.beforeRetreat ?? 0;
+      if (now > old) {
+        started++;
+        if (a.shot !== 'draw') bad.push(`${w.sim.time.toFixed(3)} counted with shot ${a.shot}, role ${a.role}`);
+      }
+      if (a.fleeDrew && now === 0) bad.push(`${w.sim.time.toFixed(3)} fleeDrew with no started draw`);
+      old = now;
+      trace.push(`${a.role}/${a.shot}@${a.pos.x.toFixed(4)},${a.pos.y.toFixed(4)},${a.pos.z.toFixed(4)}`);
+    });
+    return { trace, bad, started, rel: w.releases(10).length };
+  };
+  it('the reviewer\'s fixture, the bid refused for the whole retreat: nothing counted, nothing paused — post 10 per step IDENTICAL TO MAIN', { timeout: 120_000 }, () => {
+    const on = run(true), off = run(false);
+    const first = on.trace.findIndex((t, i) => t !== off.trace[i]);
+    console.log(`[legalshot] refused fort bid: counted ${on.started}, bad ${on.bad.length}, releases ${on.rel} (main ${off.rel}); first step differing from main ${first}`);
+    expect(on.bad, 'counted only on a started draw').toEqual([]);
+    expect(first, 'per step identical to main').toBe(-1);
+  });
+  it('the same, a turn freed one step after its first bid (field bow 3 retired): the bid is granted — it draws then, once, counted on the step its tell begins', { timeout: 120_000 }, () => {
+    // (find the first bid's step on the refused run, then free a turn one step later)
+    const probe = run(true);
+    const off = run(false);
+    void probe;
+    const on = run(true, 25); // (its first bid is on step 24: refused; the turn frees on step 25)
+    console.log(`[legalshot] granted fort bid: counted ${on.started}, bad ${on.bad.length}, releases ${on.rel} (main ${off.rel})`);
+    expect(on.bad, 'counted only on a started draw').toEqual([]);
+    expect(on.started, 'one started draw for the retreat').toBe(1);
+    expect(on.rel, 'it looses').toBeGreaterThan(0);
   });
 });
 
@@ -307,12 +442,20 @@ describe('the named cases against main: never idler, never fewer releases than m
 // ARCHER (0.6–3.5 m); the third took the perch fixtures. Keep those weights when changing it.
 // 30 s each. Asserted per fixture: IDLE (alert, still, no draw of its own, its cooldown done; holding — not in retreat or
 // cornered — at a target in a no-draw zone or under a full budget excepted: no legal shot) — STRETCH BY STRETCH, the final
-// one counted like any other: the rule's longest ≤ max(main's longest, 2 s); RELEASES ≥ main's − 1 (a silent archer is the
-// worst outcome); per step: the rule acts ONLY by starting a draw (every step its decision points fire, a draw of its own
+// one counted like any other: the rule's longest ≤ max(main's longest, 2 s); RELEASES, per archer of the fixture (#10 and
+// the budget's two others): (a) every archer looses wherever main's does, its longest gap between its own releases ≤ main's
+// + one rotation of the budget (⌈n / K⌉ × (draw + 0.5 s flight + the longest cooldown)); (b) the fixture's total ≥ main's
+// − 1 (a silent archer is the worst outcome); (c) listed, not failed: an archer silent on main that looses with the rule;
+// a quarter of the fixtures make #10 a post of an engaged fort under a full budget (its bids refused: the per-step checks
+// below must see a bid that is not a started draw); per step: the rule acts ONLY by starting a draw (every step its decision points fire, a draw of its own
 // starts that step), and on every retreating step not drawing its movement goal IS the value main's planRetreat returned
 // (recorded as it returns — compared directly).
 const FUZZ_ENV: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
-type FuzzRow = { seed: number; longest: number; releases: number; ruleWithoutDraw?: number; goalNotMain?: number };
+/** per archer of the fixture: its releases, its longest gap between its own releases (s), and the clause counts of the rule */
+type FuzzArcher = { id: number; n: number; gap: number; legal?: { beforeRetreat: number; cornered: number; dwell: number } };
+type FuzzRow = { seed: number; longest: number; releases: number; archers: FuzzArcher[]; ruleWithoutDraw?: number; goalNotMain?: number };
+/** one full rotation of the budget for a fixture of n archers: ⌈n / K⌉ turns of a draw, its flight and the longest cooldown */
+const rotation = (n: number) => Math.ceil(n / PRESSURE.k) * (ARCHER.drawTelegraph + 0.5 + ARCHER.cooldownMax);
 function fuzzFixture(seed: number, rule: boolean): FuzzRow {
   LEGAL_SHOT.on = rule;
   const r = new Rng(seed * 7919 + 17);
@@ -382,8 +525,19 @@ function fuzzFixture(seed: number, rule: boolean): FuzzRow {
     if (q.next() < 0.25) spawnsX.push(archerSpawn(20, at(P.x + 18, 0, P.z), -Math.PI / 2, { groupId: 7 }), archerSpawn(21, at(P.x - 18, 0, P.z), Math.PI / 2, { groupId: 8 }));
     atX = () => ({ ...P });
   }
+  // FORT FIXTURES (a quarter, by their own stream so the rest of each fixture is unchanged): #10 a post of fort 7 whose
+  // volley is live (an engaged boss that never attacks) under a full budget (two field bows of other groups)
+  const fortQ = new Rng(seed * 6007 + 11).next() < 0.25;
+  if (fortQ) {
+    spawnsX = spawnsX.map((sp) => (sp.id === 10 ? { ...sp, fortId: 7 } : sp));
+    if (!spawnsX.some((sp) => sp.id === 20)) {
+      const p0 = atX(0);
+      spawnsX = [...spawnsX, archerSpawn(20, at(p0.x + 18, 0, p0.z), -Math.PI / 2, { groupId: 7 }), archerSpawn(21, at(p0.x - 18, 0, p0.z), Math.PI / 2, { groupId: 8 })];
+    }
+  }
   const w = arena(spawnsX, atX(0), { level: Lx, player: 'stub' });
-  const a = w.archers[0] as unknown as A & { cooldown: number; aware: string };
+  if (fortQ) w.sim.add(new EngagedFort() as unknown as Parameters<typeof w.sim.add>[0]);
+  const a = w.archers.find((x) => x.id === 10) as unknown as A & { cooldown: number; aware: string };
   w.step();
   w.alertAll();
   let run = 0, longest = 0, ruleWithoutDraw = 0, goalNotMain = 0;
@@ -420,7 +574,14 @@ function fuzzFixture(seed: number, rule: boolean): FuzzRow {
     legalSum = sum;
   });
   LEGAL_SHOT.on = true;
-  return { seed, longest: +longest.toFixed(3), releases: w.releases(10).length, ruleWithoutDraw, goalNotMain };
+  const archers: FuzzArcher[] = w.archers.map((x) => {
+    const t = w.releases(x.id).map((e) => e.time);
+    let gap = 0;
+    for (let i = 1; i < t.length; i++) gap = Math.max(gap, t[i] - t[i - 1]);
+    const lg = (x as unknown as Legal).legalDraws;
+    return { id: x.id, n: t.length, gap: +gap.toFixed(3), ...(rule ? { legal: { ...lg } } : {}) };
+  });
+  return { seed, longest: +longest.toFixed(3), releases: archers.reduce((s2, x) => s2 + x.n, 0), archers, ruleWithoutDraw, goalNotMain };
 }
 describe('the differential fuzz against main: never idler, never silenter, the rule acts only by a draw', () => {
   it('FUZZ_N seeded fixtures (default 600: 400 flat, 200 perches), 30 s each, with the rule and without it (main)', { timeout: 3_600_000 }, () => {
@@ -428,29 +589,46 @@ describe('the differential fuzz against main: never idler, never silenter, the r
     const offRows: FuzzRow[] = [], onRows: FuzzRow[] = [];
     for (let s = 1; s <= N; s++) offRows.push(fuzzFixture(s, false));
     if (FUZZ_ENV.FUZZ_RECORD) {
-      console.log(`FUZZTABLE ${JSON.stringify(offRows.map(({ ruleWithoutDraw: _r, goalNotMain: _g, ...x }) => x))}`);
+      console.log(`FUZZTABLE ${JSON.stringify(offRows.map(({ ruleWithoutDraw: _r, goalNotMain: _g, ...x }) => ({ ...x, archers: x.archers.map(({ legal: _l, ...y }) => y) })))}`);
       return;
     }
     // the switch off IS main: its numbers, fixture by fixture, are main's recorded ones
     const main = new Map((MAIN_FUZZ as unknown as FuzzRow[]).map((m) => [m.seed, m]));
-    const notMain = offRows.filter((r) => { const m = main.get(r.seed)!; return !m || m.longest !== r.longest || m.releases !== r.releases; });
+    const notMain = offRows.filter((r) => { const m = main.get(r.seed)!; return !m || m.longest !== r.longest || m.releases !== r.releases || JSON.stringify(m.archers) !== JSON.stringify(r.archers.map(({ legal: _l, ...y }) => y)); });
     for (let s = 1; s <= N; s++) onRows.push(fuzzFixture(s, true));
     let worst = { seed: 0, over: -Infinity }, silent = { seed: 0, short: -Infinity }, actedWithoutDraw = 0, goalNotMain = 0;
+    const silenced: string[] = [], gapOver: string[] = [], newlyLoosing: string[] = [];
+    let worstGap = { seed: 0, id: 0, over: -Infinity };
     for (let i = 0; i < N; i++) {
       const r = onRows[i], m = offRows[i];
       // stretch by stretch: the rule's longest idle stretch (the final one included) against main's longest, or 2 s
       const over = r.longest - Math.max(m.longest, 2);
       if (over > worst.over) worst = { seed: r.seed, over };
+      // (b) the fixture's TOTAL releases ≥ main's − 1 per 30 s
       const short = m.releases - 1 - r.releases;
       if (short > silent.short) silent = { seed: r.seed, short };
+      // (a) EVERY archer: releases > 0 wherever main's > 0; its longest gap ≤ main's + one rotation of the budget
+      for (const ma of m.archers) {
+        const ra = r.archers.find((x) => x.id === ma.id)!;
+        if (ma.n > 0 && ra.n === 0) silenced.push(`seed ${r.seed} #${ma.id} (main ${ma.n})`);
+        if (ma.n > 0 && ra.n > 0) {
+          const over = ra.gap - (ma.gap + rotation(m.archers.length));
+          if (over > worstGap.over) worstGap = { seed: r.seed, id: ma.id, over };
+          if (over > 1e-9) gapOver.push(`seed ${r.seed} #${ma.id} gap ${ra.gap} vs main ${ma.gap}`);
+        }
+        // (c) listed, not failed: an archer silent on main that looses with the rule, and the clause that fired
+        if (ma.n === 0 && ra.n > 0) newlyLoosing.push(`seed ${r.seed} #${ma.id} ${ra.n} (${Object.entries(ra.legal ?? {}).filter(([, v]) => v > 0).map(([k, v]) => `${k} ${v}`).join(', ') || 'no clause: main\'s own draw'})`);
+      }
       actedWithoutDraw += r.ruleWithoutDraw ?? 0;
       goalNotMain += (r.goalNotMain ?? 0) + (m.goalNotMain ?? 0);
     }
     const relOn = onRows.reduce((s, r) => s + r.releases, 0), relOff = offRows.reduce((s, r) => s + r.releases, 0);
-    console.log(`[legalshot] fuzz ${N} fixtures: the switch off differs from main's table in ${notMain.length}${notMain.length ? ` (seed ${notMain[0].seed})` : ''}; worst idle margin ${worst.over.toFixed(2)} s (seed ${worst.seed}); worst release shortfall ${silent.short} (seed ${silent.seed}); releases ${relOn} with the rule against ${relOff} (main); steps the rule acted without a draw ${actedWithoutDraw}; retreating steps whose goal is not main's planRetreat value ${goalNotMain}`);
+    console.log(`[legalshot] fuzz ${N} fixtures: the switch off differs from main's table in ${notMain.length}${notMain.length ? ` (seed ${notMain[0].seed})` : ''}; worst idle margin ${worst.over.toFixed(2)} s (seed ${worst.seed}); worst release shortfall ${silent.short} (seed ${silent.seed}); releases ${relOn} with the rule against ${relOff} (main); archers silenced ${silenced.length}; worst own-gap margin over main + one rotation ${worstGap.over.toFixed(2)} s (seed ${worstGap.seed} #${worstGap.id}); archers silent on main that loose with the rule ${newlyLoosing.length}${newlyLoosing.length ? `: ${newlyLoosing.slice(0, 12).join(' · ')}` : ''}; steps the rule acted without a draw ${actedWithoutDraw}; retreating steps whose goal is not main's planRetreat value ${goalNotMain}`);
     expect(notMain.length, `the switch off is main (seed ${notMain[0]?.seed})`).toBe(0);
     expect(worst.over, `never idler than main: worst seed ${worst.seed}`).toBeLessThanOrEqual(1e-9);
-    expect(silent.short, `never fewer releases than main − 1: worst seed ${silent.seed}`).toBeLessThanOrEqual(0);
+    expect(silent.short, `(b) the fixture's total releases ≥ main's − 1: worst seed ${silent.seed}`).toBeLessThanOrEqual(0);
+    expect(silenced, '(a) no archer silenced where main looses').toEqual([]);
+    expect(gapOver, "(a) no archer's longest gap beyond main's + one rotation of the budget").toEqual([]);
     expect(actedWithoutDraw, 'the rule acts only by starting a draw').toBe(0);
     expect(goalNotMain, "every retreating step's goal is main's planRetreat value").toBe(0);
   });

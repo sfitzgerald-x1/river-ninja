@@ -440,6 +440,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private seen = false;
   private heard = false;
   private sinceSeen = Infinity;
+  /** LEGAL SHOT (i) — s since THIS archer's own sight of him (its real facing, main's `seen` path); never reset by a relay,
+   *  a notice, a shout or a hit. Read by knowsHim ALONE: everything main reads stays on `sinceSeen`. */
+  private sinceOwnSight = Infinity;
   private lastKnown: Vec3 | null = null;
   private lastKnownVel: Vec3 = { x: 0, y: 0, z: 0 };
   private lastKnownTime = -Infinity;
@@ -542,6 +545,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private watchLastUntil = -Infinity;
   /** LEGAL SHOT: this retreat has started its one draw (i) */
   private fleeDrew = false;
+  /** LEGAL SHOT: the decision point whose fort volley bid stands this step (counted only if the settle starts its draw) */
+  private clauseBid: 'beforeRetreat' | 'cornered' | 'dwell' | null = null;
   /** (a meter) draws the legal-shot rule added, by decision point */
   readonly legalDraws = { beforeRetreat: 0, cornered: 0, dwell: 0 };
   /** s of knockdown immunity left (KNOCKDOWN.immunity after getting up: another leg cut only flinches). */
@@ -1198,6 +1203,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   update(ctx: SimContext): void {
     if (this.retired || !this.admit(ctx)) return;
     this.lastCtx = ctx;
+    this.clauseBid = null; // (a bid stands for its own step's settle only)
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;
@@ -1342,6 +1348,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.playerId = p ? p.id : null;
     if (!p) {
       this.sinceSeen += dt;
+      this.sinceOwnSight += dt;
       if (this.shot !== 'none') this.abortShot('lost');
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
       if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
@@ -1381,6 +1388,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
       this.sinceSeen = 0;
+      this.sinceOwnSight = 0;
       this.know(p.pos, p.vel, ctx.time);
       // a climber's steady vertical motion is perceived and led too (a jumper's ballistic arc is not)
       const an = p.view().anim;
@@ -1392,6 +1400,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       if (this.aware === 'alert') this.squad?.share(p.pos, ctx.time, 3);
     } else {
       this.sinceSeen += dt;
+      this.sinceOwnSight += dt;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
     }
     switch (this.aware) {
@@ -1803,17 +1812,13 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         this.wantYaw = yawToward(this.pos, P);
         if (this.seen && d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) this.tryJab(ctx);
         // LEGAL SHOT (ii): cornered — standing anyway — with him beyond its jab's own reach: a legal shot is taken
-        else if (LEGAL_SHOT.on && this.tryShoot(ctx, P)) this.legalDraws.cornered++; // (main's `seen`: he is in sight)
+        else if (LEGAL_SHOT.on) this.clauseShoot(ctx, P, false, 'cornered'); // (main's `seen`: he is in sight)
         return;
       }
       // LEGAL SHOT (i): at ANY step of a retreat on which main's current retreat point has NO line of fire to him (it would
       // lose him) — with a legal shot now it stops, turns and draws (one STARTED draw per retreat: a refused attempt neither
       // counts nor pauses the retreat); main's retreat resumes from where it stands. A point that keeps a line is main's.
-      if (LEGAL_SHOT.on && !this.fleeDrew && !this.lineFrom(ctx, this.retreatTo, P) && this.tryShoot(ctx, P, true)) {
-        this.fleeDrew = true;
-        this.legalDraws.beforeRetreat++;
-        return;
-      }
+      if (LEGAL_SHOT.on && !this.fleeDrew && !this.lineFrom(ctx, this.retreatTo, P) && this.clauseShoot(ctx, P, true, 'beforeRetreat')) return;
       this.role = 'retreat';
       const r = this.moveTo(ctx, this.retreatTo, speed, ARCHER_AI.arrive);
       if (r !== 'moving') this.nextPlan = Math.min(this.nextPlan, 0.1);
@@ -1855,10 +1860,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (ctx.time < this.watchLastUntil) {
       // LEGAL SHOT (iii): a lookout that sees him again during its watch dwell — standing anyway — with a legal shot draws
       // (the dwell is for a target it has LOST)
-      if (LEGAL_SHOT.on && this.seen && this.tryShoot(ctx, P)) {
-        this.legalDraws.dwell++;
-        return;
-      }
+      if (LEGAL_SHOT.on && this.seen && this.clauseShoot(ctx, P, false, 'dwell')) return;
       this.role = 'perch';
       this.wantYaw = yawToward(this.pos, P);
       return;
@@ -1948,13 +1950,36 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return false;
   }
 
+  /** LEGAL SHOT — every decision point goes through here. THE CLAUSE ACTS ONLY ON A DRAW THAT HAS ACTUALLY STARTED (its own
+   *  state on this step is its draw's tell): a bid, a queued turn, a refusal by any gate or by the budget is none — the step
+   *  is then restored and runs main's code exactly as if the clause were absent (false). A fort post's volley BID (its
+   *  draw, if any, starts at the fort's settle after every actor has updated) is left standing for the settle and counted
+   *  — the one draw of a retreat spent — only when the settle actually starts it (awardDraw). */
+  private clauseShoot(ctx: SimContext, P: Vec3, legal: boolean, kind: 'beforeRetreat' | 'cornered' | 'dwell'): boolean {
+    const role = this.role, wantYaw = this.wantYaw;
+    this.clauseBid = null;
+    const said = this.tryShoot(ctx, P, legal);
+    if (said && this.shot === 'draw') {
+      this.clauseCount(kind);
+      return true;
+    }
+    if (said) this.clauseBid = kind; // (a fort volley bid: counted if the settle starts it)
+    this.role = role;
+    this.wantYaw = wantYaw;
+    return false;
+  }
+  private clauseCount(kind: 'beforeRetreat' | 'cornered' | 'dwell'): void {
+    this.legalDraws[kind]++;
+    if (kind === 'beforeRetreat') this.fleeDrew = true;
+  }
+
   /** LEGAL SHOT — the one relaxed precondition, for decision point (i) ONLY (a retreat to a point with no line of fire):
    *  instead of `seen` (which needs it FACING him — it has turned to run), it is alert to him, last saw him no more than
-   *  ARCHER_AI.knowsHimFor ago (`sinceSeen`), and would see him if it turned to him — main's own canSee (range, the down-cone,
+   *  ARCHER_AI.knowsHimFor ago BY ITS OWN SIGHT (`sinceOwnSight`: never a relay), and would see him if it turned to him — main's own canSee (range, the down-cone,
    *  the ray to head / chest / shins) with its yaw toward him. It can never draw at a player it has not perceived. */
   private knowsHim(ctx: SimContext): boolean {
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
-    if (!p || this.aware !== 'alert' || this.sinceSeen > ARCHER_AI.knowsHimFor + 1e-9) return false;
+    if (!p || this.aware !== 'alert' || this.sinceOwnSight > ARCHER_AI.knowsHimFor + 1e-9) return false;
     return canSee(ctx, { pos: this.pos, yaw: yawToward(this.pos, p.pos) }, p, this.visionFor()).seen;
   }
 
@@ -2414,7 +2439,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   awardDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
     // (read at the settle, from the step's final state: a hold or a duel that began later in the step than its bid)
     if (this.bossHolds(ctx) || this.inBossDuel(ctx)) return false;
-    return this.shot === 'none' && this.tryDraw(ctx, P, bow);
+    const started = this.shot === 'none' && this.tryDraw(ctx, P, bow);
+    // (LEGAL SHOT: a decision point's bid granted — its draw's tell begins now: only now is it counted)
+    if (started && this.clauseBid && this.shot === 'draw') this.clauseCount(this.clauseBid);
+    this.clauseBid = null;
+    return started;
   }
   /** HIS WHOLE FORT KNOWS: alerted (or its position refreshed) for this engagement. */
   fortAlert(ctx: SimContext, engageId: number, at: Vec3 | null): void {
