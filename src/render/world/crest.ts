@@ -22,7 +22,7 @@ export function crestPines(level:Level) {
       const far=field!==main;
       // Keep negative space between groups. The distant fold can carry
       // trees past the village, but leave the summit axis and temple clear.
-      const end=Math.min(field.maxZ-10,far?755:518);
+      const end=Math.min(field.maxZ-10,far?755:VALLEY_EDGE_MASK.z1);
       for(let start=originZ+21;start<end-23;start+=rng.range(31,65)) {
         const count=rng.int(3,7), size=rng.range(6.6,11.6);
         let lastRow=-1;

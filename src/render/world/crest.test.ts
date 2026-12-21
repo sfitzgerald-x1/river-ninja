@@ -27,6 +27,7 @@ it('roots separate groves on the high rim or draw-only ground, never the road or
     }
   }
   for(const sign of [-1,1]) {
+    expect(rows.some(p=>p.x===sign*main.maxX && p.z>=568 && p.z<=VALLEY_EDGE_MASK.z1)).toBe(true);
     const zs=rows.filter(p=>sign*p.x>0).map(p=>p.z).sort((a,b)=>a-b);
     const gaps=zs.slice(1).map((z,i)=>z-zs[i]);
     expect(gaps.filter(d=>d>18).length).toBeGreaterThan(5);

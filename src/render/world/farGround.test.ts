@@ -49,12 +49,11 @@ it.each([1,42])('carries the playable Journey grid into three draw-only distant 
     }
     triangles+=m.geometry.index!.count/3;
   }
-  // Each side gains 260 rows at 2 m when the two strips extend south
-  // from z=60 to z=-460. Keep the old cap for the old footprint; no
-  // material split, hidden subdivision or extra skirt in either case.
+  // Align both side grids to the north seam. At 4 m the first row is
+  // 2 m south of the playable edge, giving 39,264 triangles in total.
   const {originZ,cellSize}=level.farTerrain![1];
-  expect(originZ).toBeGreaterThanOrEqual(-460);
   expect([2,4]).toContain(cellSize);
+  expect(originZ).toBeGreaterThanOrEqual(cellSize===4 ? -462 : -460);
   expect(triangles).toBe(9_520+2*2*(88/cellSize)*((890-originZ)/cellSize));
   const gap=Math.max(seam(floor,north,'z',890),seam(floor,west,'x',-150),seam(floor,east,'x',150),
     seam(west,north,'z',890),seam(east,north,'z',890));
