@@ -1274,11 +1274,20 @@ export interface GameEvents {
    *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside
    *  that wedge at the cut is hit. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
    *  including on the contact tick itself.
+   *  'landing' is a leaper's announced landing (e.g. the Bandit King's chop leap). Draw the XZ disc of `radius` m
+   *  centred at `a` (the landing point on its floor), without adding body padding. For every body damaged by the
+   *  landing, `Math.hypot(target.pos.x - a.x, target.pos.z - a.z) <= radius` at the damage check. Being inside the
+   *  disc does not guarantee a hit; the attack's existing damage rules still apply.
+   *  Publish with `dangerStart` (the scheduled time to touchdown), `tellId` and `litEvent: true`. On the landing
+   *  tick, emit `groundTellLit` before any damage checks, then `groundTellEnd` after all checks and damage
+   *  application on that same tick, even if no target is hit. If called off before execution, emit
+   *  `groundTellCancel` instead of either event. Renderers light only on `groundTellLit` and keep the disc lit
+   *  through the frame carrying `groundTellEnd`, then drop it (see `groundTellEnd`).
    *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -1340,6 +1349,11 @@ export interface GameEvents {
   /** The announced tell `tellId` of `ownerId` (published with `litEvent: true`) is LIT on this tick: its danger starts
    *  now. Emitted once, before any damage from it, and never for a tell that is cancelled (see `groundTell.litEvent`). */
   groundTellLit: { ownerId: number; tellId: number };
+  /** The announced tell `tellId` of `ownerId` (`litEvent: true`) can no longer hurt. Emit exactly once after
+   *  `groundTellLit`, never for a cancelled tell. Emit on the step that retires the tell, after any damage
+   *  checks and damage application for it on that step, even if it hit no target. Renderers must keep
+   *  painting the lit tell through the frame that carries this event, then drop it. Never expire it on a clock. */
+  groundTellEnd: { ownerId: number; tellId: number };
   /** A ground tell published with `groundTell` will NOT reach its danger: its owner was interrupted during the warning,
    *  or the attack was refused at its release, or the owner ended before executing it. Only tells published with both
    *  `tellId` and `dangerStart` are cancellable (legacy tells are not). Emitted at most once per (`ownerId`, `tellId`),

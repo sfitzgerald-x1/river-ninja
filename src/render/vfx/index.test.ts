@@ -84,6 +84,21 @@ describe('combat variety', () => {
     vfx.setSnowIntensity(0.3); vfx.update(0.016, [at(5)], 0.5); expect(flakes().geometry.instanceCount).toBe(600);
     vfx.dispose(); expect(scene.getObjectByName('Ink snow')).toBeUndefined();
   });
+  it('warmVariants (the load-time GPU warm-up, perf): the enemy tip trails join the scene for one warm draw and leave; the Shogun\'s trail is made for good and draws nothing without his blade', () => {
+    const { vfx, scene } = harness();
+    expect(scene.getObjectByName('Enemy tip trails')).toBeUndefined(); // (joins only on the first hostile cut)
+    const [tips] = vfx.warmVariants();
+    tips.apply();
+    expect(scene.getObjectByName('Enemy tip trails')).toBeDefined(); // in the scene for the warm draw
+    expect(scene.getObjectByName('Shogun tip trail')).toBeDefined();
+    tips.restore();
+    expect(scene.getObjectByName('Enemy tip trails')).toBeUndefined(); // gone again: scene children as before
+    const shogun = scene.getObjectByName('Shogun tip trail') as T.Mesh;
+    expect(shogun).toBeDefined(); // kept (a disposed one would release its program)
+    tips.restore(); // (restore twice: harmless)
+    vfx.update(0.016, [], 0.1);
+    expect(shogun.visible).toBe(false); // no master blade: it draws nothing, as before
+  });
   const empress = (anim: CharacterView['anim'], animProgress: number) => ({
     id: 2, kind: 'shogun', boss: 'dragonEmpress', anim, animProgress, telegraph: 'fire', pos: v3(0, 2.5, -10), yaw: Math.PI, hp: 9, height: 2.1,
   } as CharacterView);
