@@ -49,7 +49,7 @@ export type StretchRecord = {
   /** records a POST-STRETCH job re-placed or removed on purpose (the journey coder's F5; the forest's ground clearing its
    *  cells): `stretch.test.ts` compares every other record with the unstretched build moved by its cut, and checks these
    *  are listed by their job (`by`) */
-  replaced?: { kind: 'enemy' | 'zone' | 'decor' | 'solid'; id: number; by: string; removed?: boolean }[];
+  replaced?: { kind: 'enemy' | 'zone' | 'decor' | 'solid' | 'checkpoint'; id: number; by: string; removed?: boolean }[];
 };
 export const STRETCH_OF = new WeakMap<Level, StretchRecord>();
 

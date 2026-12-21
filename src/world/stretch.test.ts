@@ -145,6 +145,7 @@ describe('the stretch', () => {
       });
       if (!v(a.spawns.player, b.spawns.player)) note('the player spawn');
       a.checkpoints.forEach((c, i) => {
+        if (re.has(`checkpoint:${c.id}`)) return;
         const q = b.checkpoints[i];
         if (!q || q.id !== c.id || !v(c.pos, q.pos)) note(`checkpoint #${c.id}`);
       });
