@@ -35,3 +35,15 @@ export function standStartSearch(search: string, stand: { x: number; z: number; 
   q.set('skip', String(n));
   return q.toString();
 }
+
+/** How many of the level's forts, in order, the game actually skipped: the leading forts whose boss was never spawned
+ *  (read back after boot, so the report shows what the run measured, not what it asked for). */
+export function fortsSkipped(level: Pick<Level, 'forts' | 'spawns'>): number {
+  const spawned = new Set(level.spawns.enemies.map((e) => e.id));
+  let n = 0;
+  for (const f of level.forts) {
+    if (spawned.has(f.bossSpawnId)) break;
+    n++;
+  }
+  return n;
+}
