@@ -6,58 +6,35 @@
 // How: the game's own fort skip, the debug start (`?at=x,y,z&skip=n`, src/game/debugStart.ts), applied by the game
 // before the player and enemies exist: each skipped fort's whole garrison is not spawned and its exit seal opens — what
 // beating it leaves behind (the save path, runSave.applySaveToLevel, removes the same garrisons and opens the same
-// seals; a debug start is also never saved, so a perf run never touches the player's run save). The perf page works out
-// n from the level and the route before the game reads its URL. Routes (?run without &stand) start where the game
+// seals; a debug start is also never saved, so a perf run never touches the player's run save). The perf page takes n
+// from the level's own sections (standPlan) before the game reads its URL. Routes (?run without &stand) start where the game
 // starts (or at an `?at=` section, which already skips its own forts) and are left alone.
 import type { Level } from '../core/contract';
-import type { Rail } from './route';
 
-type FortGeom = Pick<Level['forts'][number], 'bounds' | 'courtyard' | 'gate' | 'entrances' | 'seal'>;
-const mid = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
+/** How close (m, horizontal) a stand must be to an authored section to take that section's fort count. */
+export const STAND_SNAP = 6;
 
-/** Has a stand at x / z PASSED this fort, judged from the fort itself (Sol, #458: a projection onto the route put an
- *  off-centre stand behind the Shogun's hall back onto its approach)? The fort's way through runs from its entrance
- *  (the gate, else the first entrance, else the courtyard centre) to its exit seal; a stand is past it when it lies
- *  beyond the plane through the exit seal across that direction. A fort with no exit seal (the run's last hall) is
- *  passed beyond its far wall: the plane across the same direction through the farthest corner of its bounds. A stand
- *  inside the fort's bounds is never past it (a stand in an arena measures that fight). */
-export function fortPassed(f: FortGeom, x: number, z: number): boolean {
-  const b = f.bounds;
-  if (x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z) return false;
-  const door = f.gate ?? f.entrances[0];
-  const from = door ? mid(door) : mid(f.courtyard);
-  const exit = f.seal?.length ? mid(f.seal[0]) : null;
-  const to = exit ?? mid(f.courtyard);
-  let nx = to.x - from.x;
-  let nz = to.z - from.z;
-  const l = Math.hypot(nx, nz);
-  if (l < 1e-6) return false; // no direction through the fort: never judged passed
-  nx /= l;
-  nz /= l;
-  if (exit) return (x - exit.x) * nx + (z - exit.z) * nz > 0;
-  let far = -Infinity;
-  for (const cx of [b.min.x, b.max.x]) for (const cz of [b.min.z, b.max.z]) far = Math.max(far, (cx - to.x) * nx + (cz - to.z) * nz);
-  return (x - to.x) * nx + (z - to.z) * nz > far;
-}
+type SectionLike = { id: string; pos: { x: number; z: number }; skip?: number };
 
-/** Number of the level's forts, in order, a stand at x / z has passed (fortPassed): the leading run of passed forts
- *  (bossN needs bosses 1…N−1 beaten; the first fort not passed ends the count). */
-export function fortsPassed(level: { forts: readonly FortGeom[] }, x: number, z: number): number {
-  let n = 0;
-  while (n < level.forts.length && fortPassed(level.forts[n], x, z)) n++;
-  return n;
-}
-
-/** How far (m) a stand may be from the route and still be judged: wider than any fort (≤ 44 m across), so a stand in
- *  or beside a fort on the way is accepted; anything farther is off the way the run goes and is refused (fail closed:
- *  which forts it has "passed" means nothing out there). */
-export const STAND_CORRIDOR = 60;
-
-/** The stand start for a stand at x / z: the forts it has passed, or why it is refused. */
-export function standPlan(level: { forts: readonly FortGeom[] }, rail: Pick<Rail, 'distance'>, x: number, z: number): { skip: number } | { error: string } {
-  const off = rail.distance(x, z);
-  if (off > STAND_CORRIDOR) return { error: `&stand=${x},${z} is ${off.toFixed(0)} m from the route (more than ${STAND_CORRIDOR} m): which forts it has passed is undefined — refusing` };
-  return { skip: fortsPassed(level, x, z) };
+/**
+ * The stand start for a stand at x / z, from what the LEVEL says, never from geometry (Sol, #458: a projection onto the
+ * route, then an entrance-to-seal plane, each counted a fort passed for a stand that was not past it). The level's own
+ * authored sections (Level.sections: the game's `?at=<id>` starts) each carry the number of forts behind them
+ * (`skip`, authored by the world coder, the very count the game's debug start applies for that section). A stand is
+ * accepted only within STAND_SNAP m of a section, and takes that section's count; with no section that near, or with
+ * two that near that disagree, it is refused (fail closed: the count cannot be established). Name the pose by its
+ * section: stand at or beside one (e.g. leg4-forest (18, 568) for the assassin forest).
+ */
+export function standPlan(level: { sections?: readonly SectionLike[] }, x: number, z: number): { skip: number; section: string } | { error: string } {
+  const secs = (level.sections ?? []).map((s) => ({ s, d: Math.hypot(s.pos.x - x, s.pos.z - z) })).sort((p, q) => p.d - q.d);
+  const near = secs.filter((e) => e.d <= STAND_SNAP);
+  if (!near.length) {
+    const list = secs.slice(0, 3).map((e) => `${e.s.id} (${e.s.pos.x.toFixed(1)}, ${e.s.pos.z.toFixed(1)}; ${e.d.toFixed(0)} m)`).join(', ');
+    return { error: `&stand=${x},${z} is not within ${STAND_SNAP} m of any of the level's sections, so the forts behind it are unknown — refusing. Nearest: ${list || 'none'}` };
+  }
+  const skips = new Set(near.map((e) => e.s.skip ?? 0));
+  if (skips.size > 1) return { error: `&stand=${x},${z}: the sections within ${STAND_SNAP} m disagree on the forts behind them (${near.map((e) => `${e.s.id}: ${e.s.skip ?? 0}`).join(', ')}) — refusing` };
+  return { skip: near[0].s.skip ?? 0, section: near[0].s.id };
 }
 
 /** The page query that starts the run AT the stand point with the first `n` forts beaten (the game's debug start), or
