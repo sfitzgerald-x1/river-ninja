@@ -58,10 +58,11 @@ describe('the stretch', () => {
       // (counts and ids)
       for (const k of ['checkpoints', 'forts'] as const) if (a[k].length !== b[k].length) note(`${k}: ${a[k].length} → ${b[k].length}`);
       const removedBy = (kind: string) => (rec.replaced ?? []).filter((q) => q.kind === kind && q.removed).length;
-      if (a.decor.length - removedBy('decor') !== b.decor.length) note(`decor: ${a.decor.length} → ${b.decor.length}`);
-      if (a.zones.length - removedBy('zone') !== b.zones.length) note(`zones: ${a.zones.length} → ${b.zones.length}`);
-      if (a.solids.length - rec.natural.filter((n) => n.removed).length - removedBy('solid') !== b.solids.length) note(`solids: ${a.solids.length} → ${b.solids.length}`);
-      if (a.spawns.enemies.length - (rec.replaced ?? []).filter((q) => q.kind === 'enemy' && q.removed).length !== b.spawns.enemies.length) note(`enemies ${a.spawns.enemies.length} → ${b.spawns.enemies.length}`);
+      const addedBy = (kind: string) => (rec.replaced ?? []).filter((q) => q.kind === kind && q.added).length;
+      if (a.decor.length - removedBy('decor') + addedBy('decor') !== b.decor.length) note(`decor: ${a.decor.length} → ${b.decor.length}`);
+      if (a.zones.length - removedBy('zone') + addedBy('zone') !== b.zones.length) note(`zones: ${a.zones.length} → ${b.zones.length}`);
+      if (a.solids.length - rec.natural.filter((n) => n.removed).length - removedBy('solid') + addedBy('solid') !== b.solids.length) note(`solids: ${a.solids.length} → ${b.solids.length}`);
+      if (a.spawns.enemies.length - (rec.replaced ?? []).filter((q) => q.kind === 'enemy' && q.removed).length + addedBy('enemy') !== b.spawns.enemies.length) note(`enemies ${a.spawns.enemies.length} → ${b.spawns.enemies.length}`);
       // (the ground: row by row)
       const ta = a.terrain;
       const tb = b.terrain;
