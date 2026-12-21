@@ -15,12 +15,11 @@ import { Sim } from '../../core/sim';
 import { buildJourney } from '../../world/ascent/journey';
 import { createCombatKit } from '../combat/kit';
 import { decentBot, type BenchEvent, type BotSense } from '../combat/bench';
-import { createNinja } from '../enemies';
-import { createPhantom } from '../phantom';
 import { createPlayer } from '../player';
-import { byClass, spawnEnemies } from '../shared/enemy';
+import { spawnEnemies } from '../shared/enemy';
 import { chestOf } from '../shared/targeting';
-import { ARCHER_AI, createArcher } from './index';
+import { ARCHER_AI } from './index';
+import { factory } from './testkit';
 
 const ENV: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const K3_TRIGGER = { x: 36, y: 47.8, z: 414 };
@@ -46,7 +45,9 @@ function run(row: 'i' | 'ii', seed: number, levelSeed: number): Row {
   const player = createPlayer({ spawn: { x: start.x, y: gy, z: start.z }, yaw: 0, combat: kit.combat, autoRespawn: false });
   sim.add(player);
   (player as { bindEvents?: (e: Sim['events']) => void }).bindEvents?.(sim.events);
-  const enemies = spawnEnemies(L, { ninja: byClass({ blade: createNinja, archer: createArcher, phantom: createPhantom }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+  // THE GAME's ROSTER (the testkit's strict factory: every authored class by its own constructor — #455: bandits and heavies came out as
+  // blades through the old three-class factory)
+  const enemies = spawnEnemies(L, { ninja: factory }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   const archer = enemies.find((e) => e.id === 2101) as unknown as { zoneStats: { refused: number; answers: number }; aborts: Record<string, number>; debug(): { role?: string }; inNoDrawZone(c: unknown, p: Vec3): boolean } | undefined;
   if (ENV.ZONES === '0') Object.assign(ARCHER_AI.noDraw, { shrineR: -1e9, ambushMargin: -1e9 }); // (both rules off: main's archer)
   else if (ENV.MARGIN) (ARCHER_AI.noDraw as { ambushMargin: number }).ambushMargin = Number(ENV.MARGIN);

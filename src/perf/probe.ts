@@ -18,8 +18,8 @@ export const CHANNELS = [
   'scene', // CPU of renderer.render(scene) — culling, sorting, uniform upload, draw submission, shadow map
   'shadow', // CPU of the shadow map pass (inside 'scene')
   'post', // CPU of the post passes (post.render minus the scene render)
-  'gpuScene', // GPU time of the scene render (incl. shadow map)
-  'gpuPost', // GPU time of every post pass
+  'gpuScene', // GPU time of the whole frame's post render (scene + shadow map + every post pass); with &gpuspan=0 the scene render only
+  'gpuPost', // with &gpuspan=0 only: GPU time of the other render calls (summed per call — over-counts on ANGLE / Metal)
   'calls', // draw calls this frame (all passes)
   'tris', // triangles this frame (all passes)
   'programs', // shader programs alive
@@ -203,6 +203,15 @@ export class Probe {
     this.active = { q, frame: this.count, ch: CH[ch] };
     return true;
   }
+  /** Run `fn` inside a GPU span for `ch` (when one can open), closing it even if `fn` throws. */
+  gpuSpan<T>(ch: 'gpuScene' | 'gpuPost', fn: () => T): T {
+    const open = this.gpuBegin(ch);
+    try {
+      return fn();
+    } finally {
+      if (open) this.gpuEnd();
+    }
+  }
   gpuEnd(): void {
     const gl = this.gl;
     if (!gl || !this.ext || !this.active) return;
@@ -213,7 +222,17 @@ export class Probe {
   private pollGpu(): void {
     const gl = this.gl;
     if (!gl || !this.ext || !this.pending.length) return;
-    const disjoint = gl.getParameter(this.ext.GPU_DISJOINT_EXT);
+    // A disjoint (GPU reset, power-state or clock change) invalidates EVERY query in flight, finished or not; reading the
+    // flag clears it, so a query still pending now would be published as valid on a later poll. Drop them all.
+    if (gl.getParameter(this.ext.GPU_DISJOINT_EXT)) {
+      for (const p of this.pending) {
+        this.gpuDisjoint++;
+        if (gl.getQueryParameter(p.q, gl.QUERY_RESULT_AVAILABLE)) this.pool.push(p.q);
+        else gl.deleteQuery(p.q); // its result may still land: never reuse it
+      }
+      this.pending.length = 0;
+      return;
+    }
     let w = 0;
     for (let r = 0; r < this.pending.length; r++) {
       const p = this.pending[r];
@@ -222,8 +241,7 @@ export class Probe {
         continue;
       }
       const ns = gl.getQueryParameter(p.q, gl.QUERY_RESULT) as number;
-      if (disjoint) this.gpuDisjoint++;
-      else if (this.count - p.frame < this.capacity) this.data[p.ch][p.frame % this.capacity] += ns / 1e6;
+      if (this.count - p.frame < this.capacity) this.data[p.ch][p.frame % this.capacity] += ns / 1e6;
       this.pool.push(p.q);
     }
     this.pending.length = w;

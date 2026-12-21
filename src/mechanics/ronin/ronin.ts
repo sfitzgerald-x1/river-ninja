@@ -28,7 +28,8 @@
 // a committed strike, makes ONE step-strike at the last known position, then holds the arena centre, turning.
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
-import { BOSS_NAMES } from '../../core/contract';
+import { BOSS_NAMES, FIXED_DT } from '../../core/contract';
+import { emitGroundTellEnd, LIT_FLARE, nextTellId, padField, WEDGE_PAD } from '../boss/groundTells';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { type Body } from '../../core/physics';
@@ -57,6 +58,11 @@ export const RONIN_AI = {
   vision: { range: 22, halfAngleDeg: 80, upDeg: 50, downDeg: 60, eyeHeight: H - 0.15 },
   hold: 3.6, // m he keeps from the player while poised and waiting for his next attack
   feel: 4.6, // m (x/z): an ENGAGED player this close counts as seen whatever blocks the line (hold + 1 m; never a phased one)
+  // (deck stall, Lead e2c6c7d9 / a64fc7fb) PRESSED: idle, the player alive, engaged, not phased and his bounds' centre inside
+  // the seal box (`sealInside ?? courtyard`, the gate controller's test), unseen and unfelt this long since his last attack
+  // START: he counts the player as seen for CHOOSING only (as `feel`), and a pressed cut opens only where the player can
+  // see its mark. Nothing else changes: no new move, no cooldown, the same priority wait and attack gap.
+  pressAfter: 4.5, // s: so a pressed START lands within 6 s of the last (with the lock-priority wait and the attack gap)
   attackGap: 1.0, // s after a recovery (or an evade) before the next attack may start (1.2 before the rework)
   /** THE CUT'S OPENING (rework, the Lead's ruling: an evade opens nothing; the opening is EARNED at the cut). His recovery
    *  after a step-strike / feint cut is always RONIN.stepStrike.recover; what the player deals in it depends on how he
@@ -166,6 +172,9 @@ export function berserkLive(p: Actor): boolean {
 /** HIS HEALTH: shared RONIN.hp as is (620, the rework's final number, measured in shared tuning; his own × 1.4 is gone). */
 export const RONIN_HP = RONIN.hp;
 
+/** (deck stall, Sol #445 r2) a pressed choice's visibility rule: see HollowRonin.pressView. */
+type PressView = 'mark' | 'dash' | 'body' | 'any';
+
 export class HollowRonin implements BossActor, WispHost {
   /** (test hook) R2 switched off */
   static r2Off = false;
@@ -272,6 +281,33 @@ export class HollowRonin implements BossActor, WispHost {
   private unreachable = false;
   private reachCheckAt = -Infinity;
   private reachCache = true;
+  /** (deck stall) s idle, unseen, with the player inside the seal box, since his last attack START (RONIN_AI.pressAfter). */
+  // ================================================================ THE DECK STALL (pressed choice) — the Mechanics Lead's rule
+  // THE BOUND: inside his seal, a pressed Ronin starts within 6 s of IDLE time NOT COUNTING ticks on which an escort holds
+  // the teleport lock; he starts on the FIRST tick the lock is free (while pressed his priority claim on the lock never
+  // lapses: no escort takes it ahead of him). The press clock runs only while he is idle — never in a tell, a recovery, a
+  // dash, a stagger or his phase change; at pressAfter 4.5 s he counts the player as seen for CHOOSING. The longest one
+  // escort holds the lock: its whole sequence, vanish 0.35 + unseen 0.5 + its slash-slot wait ≤ maxHold 2.0 + its tell 0.5
+  // + leap 0.3 + recover 1.1 = 4.75 s (recover runs on only while it falls): the stated worst case on the wall clock is
+  // 4.5 + 4.75 s + one tick. A pressed choice, in order: (0) a portal whose GROUND MARK
+  // the player sees → the marked step-strike (never the dash); (1) the warned iai dash, its lane clear AND the player seeing
+  // him; (2) a portal where his ARRIVING BODY is in the player's view; (3) the ordinary step-strike, as a seen Ronin chooses
+  // it, only when 0–2 are all empty (else a permanent refuge). A start is re-checked at its open tick by the rule it was
+  // planned under. BLOCKERS on this rule: a pressed Ronin idle > 6 s in his real court, or a hit with no tell at all.
+  // STATED LIMITS (accepted, the Lead 2026-12-21): when no in-view spot remains at the open tick of a tier-0/2 start his
+  // vanish shows and nothing follows (the next pressed start comes within the bound); a tier-3 cut may open where the player
+  // cannot see its mark (the alternative is a refuge); start-to-start after a pressed DASH can exceed 6 s (the dash's own
+  // tell and recovery, ~2.2 s, plus the idle press) — the bound is on idle time.
+  private pressT = 0;
+  /** (deck stall) this step's choice is PRESSED: portal spots must show their mark to the player (`markSeen`). */
+  private pressed = false;
+  /** (deck stall, tests) whether his last attack START was a pressed one. */
+  lastStartPressed = false;
+  /** (deck stall, Sol #445 r2) the visibility rule of this pressed choice — the bounded fallback's tier: 'mark' (its ground
+   *  mark in the player's view), 'body' (his arriving body — the chest at that spot — in view), 'any' (the ordinary choice);
+   *  and the rule the last pressed START was planned under (its open-tick re-check judges by the same rule). */
+  private pressView: PressView = 'mark';
+  lastPressView: PressView = 'mark';
   private feint: { portals: Vec3[]; realId: number; pending: boolean } | null = null;
   private frame = 0;
   private priorityAt = -Infinity;
@@ -488,12 +524,16 @@ export class HollowRonin implements BossActor, WispHost {
     { radii: [0.95, 1.15, 1.4], below: -0.4, above: 0.4 },
     { radii: RONIN_AI.stepRadii, below: -RONIN_AI.risingCutBelow, above: -1.0 },
   ];
-  private findPortal(ctx: SimContext, target: Vec3, preferHidden: boolean, exclude: Vec3[] = []): Vec3 | null {
+  /** `inView`: a PRESSED choice's rule (its mark in the player's view) — for pressed PLANNING and OPENING only, never for
+   *  geometric reachability (Sol, #445: a hidden mark must not make a reachable player "unreachable" and reset him). */
+  private findPortal(ctx: SimContext, target: Vec3, preferHidden: boolean, exclude: Vec3[] = [], inView: PressView | false = this.pressed ? this.pressView : false): Vec3 | null {
     const gap = this.handoffGap(ctx);
     // (stall2) in his second half a cut is MARKED and never opens on a 'ronin-rock' top: the search itself skips those
     // spots — so the next pass (a rising cut from below the rock) is found, and reachability agrees with what he can
     // actually start (before, a rock-top portal counted as "reachable" while the marked cut refused it: he stood idle)
-    const accept = this.marked() ? (q: Vec3) => !this.onRock(ctx, q) : undefined;
+    const rock = this.marked();
+    const press = inView === 'any' ? false : inView;
+    const accept = rock || press ? (q: Vec3) => (!rock || !this.onRock(ctx, q)) && (!press || this.seenFor(ctx, q, press)) : undefined;
     const hit = findPortal(ctx, this.blinker(), target, preferHidden, { radii: RONIN_AI.stepRadii, exclude, spacing: RONIN_AI.feintSpacing, bands: [], passes: HollowRonin.PASSES, accept }, this.portalRejects);
     return hit && (!ctx.player || distXZ(hit, ctx.player.pos) >= gap) ? hit : null;
   }
@@ -517,7 +557,48 @@ export class HollowRonin implements BossActor, WispHost {
    * below the target (step-strike or rising cut), else a valid dash lane to him. Height alone never decides it.
    */
   private reachable(ctx: SimContext, tp: Vec3): boolean {
-    return this.findPortal(ctx, tp, false) !== null || this.dashReaches(ctx, tp);
+    return this.findPortal(ctx, tp, false, [], false) !== null || this.dashReaches(ctx, tp);
+  }
+  /** (deck stall) a PRESSED cut's mark must be in the player's view: a clear line from his eyes (the top of his bounds,
+   *  less 0.15 m: crouched or standing) to just above the portal spot. */
+  /** (deck stall, Sol #445 r2) the pressed visibility rule `view` for a portal spot q. */
+  private seenFor(ctx: SimContext, q: Vec3, view: PressView): boolean {
+    return view === 'any' || (view === 'body' ? this.bodySeen(ctx, q) : this.markSeen(ctx, q)); // ('dash' opens no portal)
+  }
+  /** (deck stall, Sol #445 r2: the fallback's second tier) his ARRIVING BODY at q in the player's view: a clear line from
+   *  his eyes to the chest of a body standing at q (a low parapet may hide the ground mark, not the man). */
+  private bodySeen(ctx: SimContext, q: Vec3): boolean {
+    const p = ctx.player;
+    if (!p) return false;
+    const b = p.bounds();
+    const eye = { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 };
+    return ctx.physics.lineOfSight(eye, { x: q.x, y: q.y + 1.3, z: q.z });
+  }
+  /** (deck stall, the Lead's ruling on tier 1) the player can SEE HIM: a clear line from the player's eyes to his chest — a
+   *  0.6 s telegraph nobody can see is not a warning. (A clear dash lane already needs chest-to-chest sight; a crouched
+   *  player's eyes can sit below that line, so it is checked from his eyes.) */
+  private seesHim(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p) return false;
+    const b = p.bounds();
+    const eye = { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 };
+    return ctx.physics.lineOfSight(eye, { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z });
+  }
+  private markSeen(ctx: SimContext, q: Vec3): boolean {
+    const p = ctx.player;
+    if (!p) return false;
+    const b = p.bounds();
+    const eye = { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 };
+    return ctx.physics.lineOfSight(eye, { x: q.x, y: q.y + 0.3, z: q.z });
+  }
+  /** (deck stall) the gate controller's "inside" test: the player's bounds' centre in the seal box's XZ footprint. */
+  private inSealBox(p: Actor): boolean {
+    if (!this.fort) return this.inArena(p.pos);
+    const c = (this.fort as { sealInside?: Box3 }).sealInside ?? this.fort.courtyard;
+    const b = p.bounds();
+    const x = (b.min.x + b.max.x) / 2;
+    const z = (b.min.z + b.max.z) / 2;
+    return x >= c.min.x && x <= c.max.x && z >= c.min.z && z <= c.max.z;
   }
   /** He never turns physical closer than this to the player (bodies apart). */
   private handoffGap(ctx: SimContext): number {
@@ -539,6 +620,7 @@ export class HollowRonin implements BossActor, WispHost {
   /** A teleport went bad: cancelled at once; he waits UNSEEN (limbo) until a safe point exists — for at most unseenLimit,
    *  then the encounter resets at his post. Never untargetable for long, never collision inside geometry. */
   private enterLimbo(ctx: SimContext): void {
+    this.cancelMarks(ctx);
     this.cancelAttack(ctx, 'blocked');
     this.presence = 0;
     this.limboSince = ctx.time;
@@ -592,6 +674,7 @@ export class HollowRonin implements BossActor, WispHost {
    * stand — then exactly one `bossDisengaged`.
    */
   private disengage(ctx: SimContext, preferPost = false): void {
+    this.cancelMarks(ctx); // (announced tells) settled on the tick the fight ends for them
     const midTeleport = this.bodyless() || this.state === 'stepTell';
     this.coven.end(ctx, true); // (wisps) they dissolve; a fresh engagement starts their count over
     this.cancelAttack(ctx, 'lost');
@@ -605,6 +688,9 @@ export class HollowRonin implements BossActor, WispHost {
     if (midTeleport) body = preferPost ? (this.safePoint(ctx, this.post) ?? this.safePoint(ctx)) : (this.safePoint(ctx) ?? this.safePoint(ctx, this.post));
     this.unreachable = false;
     this.unreachableT = 0;
+    this.pressT = 0;
+    this.pressed = false;
+    this.pressView = 'mark';
     this.feint = null;
     this.engaged = false;
     this.health.hp = this.health.max;
@@ -721,6 +807,9 @@ export class HollowRonin implements BossActor, WispHost {
   }
 
   private die(ctx: SimContext): void {
+    this.cancelMarks(ctx);
+    this.pressT = 0; // (deck stall, Sol #445) the pressed clock dies with him
+    this.pressed = false;
     this.cancelAttack(ctx, 'death'); // his portals close; his phantoms are not touched
     this.coven.end(ctx, false); // (wisps) his ghosts dissolve with him
     this.presence = 1;
@@ -859,6 +948,10 @@ export class HollowRonin implements BossActor, WispHost {
   retire(ctx: SimContext): void {
     if (this.retired) return;
     this.retired = true;
+    this.pressT = 0; // (deck stall, Sol #445) a retired Ronin keeps no pressed clock
+    this.pressed = false;
+    this.cancelMarks(ctx); // (announced marks) none outlives him
+    this.coven.settleTells(ctx); // (announced tells) his wisps' too — BEFORE bossDisengaged (the boss reviewer's read of 7a8f5e3e)
     if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
     if (this.alive()) {
       const wasEngaged = this.engaged;
@@ -887,6 +980,14 @@ export class HollowRonin implements BossActor, WispHost {
         const fortId = this.fort.id;
         this.unlisten.push(ctx.events.on('gate', (e) => e.fortId === fortId && (this.gateClosed = e.closed)));
       }
+      // (announced tells) the player's death settles every pending tell of his — his marks and his wisps' — ON ITS TICK,
+      // not on a next update (a held or removed owner may never get one)
+      this.unlisten.push(
+        ctx.events.on('playerDied', () => {
+          this.cancelMarks(ctx);
+          this.coven.settleTells(ctx);
+        }),
+      );
     }
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
@@ -898,6 +999,8 @@ export class HollowRonin implements BossActor, WispHost {
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
     this.stateT += dt;
+    // (announced marks) any other way out of his tell (a reset, a stagger) settles them as cancelled
+    if (this.marksPending.length && this.state !== 'stepTell') this.cancelMarks(ctx);
     if (this.state === 'dead') {
       this.deadTime += dt;
       this.integrate(ctx);
@@ -944,6 +1047,7 @@ export class HollowRonin implements BossActor, WispHost {
   private perceive(ctx: SimContext): void {
     const p = ctx.player;
     this.seen = false;
+    this.pressed = false;
     if (!p || !p.alive()) return;
     const st = stealthOf(p);
     const nowLost = this.engaged && !!st.phased;
@@ -964,6 +1068,19 @@ export class HollowRonin implements BossActor, WispHost {
       this.seen = true;
       this.lastKnown = { ...p.pos };
       if (!this.engaged && this.inArena(p.pos)) this.engage(ctx);
+    }
+    // (deck stall) PRESSED: the clock runs only while he is IDLE (never in a tell, a recovery, a stagger or his phase
+    // change), engaged, and the unseen player is inside the seal box; a sight / feel or an attack START restarts it.
+    // At pressAfter he counts the player as seen for CHOOSING only; the choice itself is unchanged (priority wait, the
+    // attack gap) except that a pressed cut opens only where its mark is in the player's view (findPortal's accept).
+    if (this.seen) this.pressT = 0;
+    else if (this.engaged && this.state === 'idle' && !this.topExit && this.inSealBox(p)) {
+      this.pressT += ctx.dt;
+      if (this.pressT >= RONIN_AI.pressAfter) {
+        this.pressed = true;
+        this.seen = true;
+        this.lastKnown = { ...p.pos };
+      }
     }
   }
 
@@ -1205,7 +1322,8 @@ export class HollowRonin implements BossActor, WispHost {
     // choose: the dash from range (clear line, not more often than its cooldown), else a portal attack; right after an
     // evade (the counter window) neither cooldown holds him back
     const counter = ctx.time < this.counterUntil;
-    if (d >= RONIN.iaiDash.minRange && (this.dashCooldown <= 0 || counter) && this.dashReaches(ctx, tp)) {
+    // (deck stall, Sol #445) a PRESSED choice is the marked portal step-strike only: never the iai dash
+    if (!this.pressed && d >= RONIN.iaiDash.minRange && (this.dashCooldown <= 0 || counter) && this.dashReaches(ctx, tp)) {
       if (this.startDash(ctx, p)) {
         this.counterUntil = -Infinity;
         return;
@@ -1216,8 +1334,29 @@ export class HollowRonin implements BossActor, WispHost {
       this.withdrawPriority(sq);
       return;
     }
+    // (Sol, #445 r3) the tiers are RECOMPUTED on every planning attempt (a plan held back by the lock or the priority wait
+    // never carries its tier into a later attempt); the tier is stored only when an attack STARTS (lastPressView)
+    if (this.pressed) this.pressView = 'mark';
     const kind: Attack = this.phase >= 2 && this.rng.chance(RONIN_AI.feintChance) ? 'feint' : 'step';
-    const plan = this.planPortal(ctx, tp, kind, true);
+    let plan = this.planPortal(ctx, tp, kind, true);
+    // (deck stall, Sol #445 r2) THE BOUNDED FALLBACK: pressed, with no portal whose ground mark he can see, he still acts —
+    // (1) the warned iai dash when its lane is clear; else (2) a portal where his ARRIVING BODY is in the player's view; else
+    // (3) the ordinary step-strike, as a seen Ronin would choose it (its full tell). Never idle with a strike available.
+    if (!plan && this.pressed) {
+      if (d >= RONIN.iaiDash.minRange && (this.dashCooldown <= 0 || counter) && this.dashReaches(ctx, tp) && this.seesHim(ctx)) {
+        this.pressView = 'dash';
+        if (this.startDash(ctx, p)) {
+          this.counterUntil = -Infinity;
+          return;
+        }
+      }
+      for (const view of ['body', 'any'] as const) {
+        this.pressView = view;
+        plan = this.planPortal(ctx, tp, 'step', true);
+        if (plan) break;
+      }
+      if (!plan) this.pressView = 'mark';
+    }
     if (!plan) {
       // no portal right now: no priority claimed (his phantoms keep fighting); the reachability clock decides the rest
       this.withdrawPriority(sq);
@@ -1226,6 +1365,14 @@ export class HollowRonin implements BossActor, WispHost {
     if (teleportLockFree(sq, this.id, false)) {
       this.commitPortal(ctx, plan);
       this.counterUntil = -Infinity;
+      return;
+    }
+    // (deck stall, the Lead's ruling on #445) PRESSED and waiting on an escort's lock: his priority claim HOLDS until he gets
+    // the lock (no priorityMax, no backoff) — no escort may take it ahead of him; one already inside its sequence finishes.
+    // Only while pressed: ordinary fights keep the claim's limits below, tick for tick.
+    if (this.pressed) {
+      if (this.priorityAt === -Infinity) this.priorityAt = ctx.time;
+      wantTeleportLock(sq, this.id, true);
       return;
     }
     // a viable portal, but a phantom holds the lock: PRIORITY, for at most priorityMax, then back off
@@ -1277,7 +1424,9 @@ export class HollowRonin implements BossActor, WispHost {
   /** Three COMPARABLE feint portals: valid, all within feintBand of one distance from the player, at least feintSpreadDeg
    *  apart around him, ordered by bearing. Null when no such triple exists (a plain step-strike then). */
   private feintTriple(ctx: SimContext, target: Vec3): Vec3[] | null {
-    const cands = portalCandidates(ctx, this.blinker(), target, HollowRonin.PASSES[0], this.handoffGap(ctx));
+    let cands = portalCandidates(ctx, this.blinker(), target, HollowRonin.PASSES[0], this.handoffGap(ctx));
+    // (deck stall) a PRESSED feint shows all three marks to the player, else it is a plain step-strike
+    if (this.pressed) cands = cands.filter((c) => this.seenFor(ctx, c.pos, this.pressView));
     const spread = (RONIN_AI.feintSpreadDeg * Math.PI) / 180;
     const sep = (a: number, b: number) => Math.abs(angleDiff(a, b));
     for (let i = 0; i < cands.length; i++)
@@ -1294,6 +1443,11 @@ export class HollowRonin implements BossActor, WispHost {
   }
   private commitPortal(ctx: SimContext, plan: PortalPlan): void {
     const sq = this.squad!;
+    this.pressT = 0; // (deck stall) an attack START
+    this.lastStartPressed = this.pressed;
+    this.lastPressView = this.pressView;
+    this.pressView = 'mark';
+    this.pressed = false;
     this.withdrawPriority(sq);
     claimTeleportLock(sq, this.id);
     this.holdsLock = true;
@@ -1361,6 +1515,7 @@ export class HollowRonin implements BossActor, WispHost {
    *  him): it is cancelled — never an unmarked cut — and the string ends with the opening its last LANDED cut earned
    *  (today's recovery, at that cut's multiplier), from a safe point near where that cut was made. */
   private endStringEarly(ctx: SimContext, reason: string): void {
+    this.cancelMarks(ctx);
     const at = this.safePoint(ctx, this.vanishFrom ?? this.pos) ?? this.safePoint(ctx);
     if (!at) {
       this.abortPortal(ctx, reason);
@@ -1381,9 +1536,17 @@ export class HollowRonin implements BossActor, WispHost {
     this.setState('recover');
     this.cutMul = this.lastCutEarned;
   }
-  /** The ground MARK of a cut he will make from `at` facing `yaw` (contract: groundTell 'cutWedge'). */
-  private emitMark(ctx: SimContext, at: Vec3, yaw: number, duration: number, portalId: number, index: number): void {
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'cutWedge', a: { ...at }, radius: RONIN.stepStrike.range, duration, startTime: ctx.time, yaw, halfAngleDeg: RONIN.stepStrike.arcDeg / 2, portalId, ...(index > 0 ? { index } : {}) });
+  /** The ground MARK of a cut he will make from `at` facing `yaw` (contract: groundTell 'cutWedge'), ANNOUNCED: a warning
+   *  that cannot hurt until `groundTellLit` on his cut's tick (before its damage), then `groundTellEnd` after it; a mark
+   *  whose cut never comes (a feint's decoy at the cut, an aborted portal, his death) is `groundTellCancel`led.
+   *  `dangerStart` is a LOWER BOUND on the cut's age, exact in the ordinary case: his tell counts from the step AFTER
+   *  this one (stateT), so the cut lands at age ≥ ctx.dt + tell − FIXED_DT (no step is longer than FIXED_DT). */
+  private emitMark(ctx: SimContext, at: Vec3, yaw: number, duration: number, portalId: number, index: number, real: boolean): void {
+    const tellId = nextTellId(ctx, this.id);
+    this.marksPending.push(tellId);
+    if (real) this.realMark = tellId;
+    const dangerStart = ctx.dt + duration - FIXED_DT;
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'cutWedge', a: { ...at }, radius: RONIN.stepStrike.range, duration: dangerStart + LIT_FLARE, dangerStart, tellId, litEvent: true, ...padField(WEDGE_PAD), startTime: ctx.time, yaw, halfAngleDeg: RONIN.stepStrike.arcDeg / 2, portalId, ...(index > 0 ? { index } : {}) });
   }
   /** Tests / POC: plan + commit in one (returns whether it started). */
   private tryPortalAttack(ctx: SimContext, target: Vec3, kind: Attack, preferHidden: boolean): boolean {
@@ -1401,7 +1564,7 @@ export class HollowRonin implements BossActor, WispHost {
       const next = this.findStringSpot(ctx);
       if (next) this.portal = next.pos;
     }
-    const portal = this.portal!;
+    let portal = this.portal!;
     const side = this.vanishFrom ?? this.pos;
     // revalidate EVERY portal before relocating: something may have moved into one, a gate closed, fire was lit
     if (!this.spotOk(ctx, portal, { ignore: ctx.player ?? undefined, sideRef: side })) {
@@ -1414,6 +1577,36 @@ export class HollowRonin implements BossActor, WispHost {
       this.attack = 'step';
       this.fakePortals = [];
       this.feint = null;
+    }
+    // (deck stall, the boss reviewer) a PRESSED start's marks must be in the player's view AT THE OPEN TICK (he may have
+    // moved during the vanish): the live eye ray to every mark. A feint with any hidden mark is a plain step-strike; a
+    // hidden step-strike searches again from where he stands now (the pressed filter) and opens there; none in view →
+    // NOTHING opens (no mark, no cut; the body back where it vanished; the pressed clock runs again from idle). A
+    // string's later cut that would open hidden ends the string. Ordinary (seen) cuts: unchanged (breaking line = a dodge).
+    if (this.lastStartPressed && ctx.player) {
+      const view = this.lastPressView;
+      if (this.feint && !this.feint.portals.every((q) => this.seenFor(ctx, q, view))) {
+        // A FORCED DOWNGRADE (stated, the boss reviewer / the Lead): it plays as ONE plain cut from the real portal —
+        // one mark, the feint's full tell (0.6 s, 36 ticks; the reservation holds), exactly one cut. Its string index
+        // stays 0, so it shows NO numeral and no string follows (an ordinary second-half step starts a string at 1):
+        // it IS a single cut and reads as one.
+        this.attack = 'step';
+        this.fakePortals = [];
+        this.feint = null;
+      }
+      if (!this.seenFor(ctx, portal, view)) {
+        if (this.stringIdx >= 2) {
+          this.endStringEarly(ctx, 'blocked');
+          return;
+        }
+        const again = this.findPortal(ctx, { ...ctx.player.pos }, true, [], view);
+        if (!again || !this.spotOk(ctx, again, { ignore: ctx.player, sideRef: side })) {
+          this.abortPortal(ctx, 'blocked');
+          return;
+        }
+        this.portal = again;
+        portal = again;
+      }
     }
     const tell = this.tellLen;
     this.vel = { x: 0, y: 0, z: 0 };
@@ -1432,8 +1625,8 @@ export class HollowRonin implements BossActor, WispHost {
     // locked now (the cut lands exactly where it is marked); a feint marks all three
     if (this.marked() && tgt) {
       const yawFrom = (q: Vec3) => yawToward(q, tgt.pos);
-      if (this.feint) this.feint.portals.forEach((q, k) => this.emitMark(ctx, q, yawFrom(q), tell, k, 0));
-      else this.emitMark(ctx, portal, yawFrom(portal), tell, 0, this.stringIdx);
+      if (this.feint) this.feint.portals.forEach((q, k) => this.emitMark(ctx, q, yawFrom(q), tell, k, 0, k === this.feint!.realId));
+      else this.emitMark(ctx, portal, yawFrom(portal), tell, 0, this.stringIdx, true);
       this.markedYaw = yawFrom(this.feint ? this.feint.portals[this.feint.realId] : portal);
       if (!this.feint) this.yaw = this.wantYaw = this.markedYaw;
     }
@@ -1444,6 +1637,15 @@ export class HollowRonin implements BossActor, WispHost {
   }
   /** A portal attack that cannot complete: its portals close, the body goes back where it can stand (where it vanished,
    *  else a fresh point), no strike; the lock and the reservation are released. */
+  /** Announced marks whose cut will not come: `groundTellCancel`, once each, never after their light. */
+  private cancelMarks(ctx: SimContext): void {
+    for (const id of this.marksPending) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: id });
+    this.marksPending = [];
+    this.realMark = 0;
+  }
+  /** his announced marks published and not yet settled; the one his cut lights (0: none) — publishing only */
+  private marksPending: number[] = [];
+  private realMark = 0;
   private abortPortal(ctx: SimContext, reason: string): void {
     void reason;
     this.enterLimbo(ctx); // cancelled at once; a safe point near the anchor, or a reset within unseenLimit
@@ -1456,6 +1658,12 @@ export class HollowRonin implements BossActor, WispHost {
     const top = Math.max(this.pos.y + H, this.cutTargetY + 1.2);
     const w = { ...facingWedge(c, this.yaw, RONIN.stepStrike.range, RONIN.stepStrike.arcDeg, 0), yMin: this.pos.y, yMax: top };
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 20), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
+    // (announced marks) the real mark LIGHTS before the cut's damage; the decoys never will
+    const lit = this.realMark;
+    for (const id of this.marksPending) if (id !== lit) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: id });
+    this.marksPending = [];
+    this.realMark = 0;
+    if (lit) ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: lit });
     // how the player answered the cut decides what its opening is worth (RONIN_AI.cutOpening)
     let answer: 'waited' | 'connected' | 'through' = 'waited';
     for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
@@ -1465,6 +1673,7 @@ export class HollowRonin implements BossActor, WispHost {
       // THROUGH only for a DELIBERATE dodge: the refusal's reason, as the player reports it on the result
       if (ctx.player && t.id === ctx.player.id) answer = res?.evadedBy !== undefined && DELIBERATE_EVADES.includes(res.evadedBy) ? 'through' : 'connected';
     }
+    if (lit) emitGroundTellEnd(ctx, this.id, lit); // (its one hurting tick is over)
     if (this.feint) this.feint.portals.forEach((f, k) => k !== this.feint!.realId && emitPortal(ctx, 'teleportCancelled', { actorId: this.id, pos: { ...f }, reason: 'feint' }, k));
     this.feint = null;
     this.fakePortals = [];
@@ -1546,6 +1755,11 @@ export class HollowRonin implements BossActor, WispHost {
     const t1 = t0 + RONIN.iaiDash.time;
     if (!sq.canSlash(this.id, t0) || !sq.canSlash(this.id, t1)) return false;
     this.withdrawPriority(sq);
+    this.pressT = 0; // (deck stall) an attack START
+    this.lastStartPressed = this.pressed;
+    this.lastPressView = this.pressView;
+    this.pressView = 'mark';
+    this.pressed = false;
     sq.reserveSlash(this.id, this.dashContactAt(ctx, p, t0));
     // the WHOLE possible contact window, so a later phantom landing is refused up front (phantom.intervalAllows; TODO:
     // Squad.reserveInterval once it is on main); the at-contact guard stays as the last resort

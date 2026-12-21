@@ -28,8 +28,11 @@ export function spawn(id: number, pos: Vec3, yaw: number, cls: NinjaClass = 'pha
 
 const factory = byClass({ blade: createNinja, phantom: createPhantom });
 
+/** (E-SLEEP benches) run the testkit's worlds with core's actor activation on (`new Sim(level, { activation })`). */
+export const TESTKIT = { activation: false };
+
 function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player: P, shuriken: ShurikenFactory) {
-  const sim = new Sim(level);
+  const sim = new Sim(level, { activation: TESTKIT.activation });
   const log: Logged[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   sim.add(player); // player FIRST

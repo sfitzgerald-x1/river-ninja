@@ -33,6 +33,7 @@ import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, t
 import { isUnstandableTop } from '../shared/kinematics';
 import { stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
+import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
 
 const TICK = FIXED_DT;
 
@@ -249,6 +250,89 @@ export function wedgeIsClear(ctx: SimContext, host: WispHost, b: Vec3, yaw: numb
 
 let tellSeq = 1;
 
+/** THE BLOCKED-WISP GATE's MARGIN (m): a blocked wisp's tell is cancelled only when its two wedges are PROVABLY apart by at
+ *  least this much (the Lead's ruling on the boss reviewer's read of 4ce8e176: when in doubt it is main). Larger than every
+ *  approximation in the test, each stated with its size:
+ *  - the sectors are polygons with their arcs at 2° chords: a chord lies inside its arc by at most its sagitta,
+ *    R(1 − cos 1°) = 2.3e-4 m at R 1.5 m — on both wedges, ≤ 4.6e-4 m of gap the polygons may over-state;
+ *  - the hit test (`boxInWedge`) never accepts a box that does not touch the closed sector (its straight-edge, arc-point,
+ *    footprint-point and apex tests are each exact contacts; its angle tolerance is 1e-9 rad ≈ 1.5e-9 m at R) — so a
+ *    proven geometric gap is a proven miss;
+ *  - the body: the player's box is BODY_SIZE.player.radius in half-width in every pose (Motor.bounds), at most
+ *    BODY_SIZE.player.height tall;
+ *  - only edge normals of the two hulls are tried as separating axes: a conservative test (it may fail to prove a real
+ *    gap, never prove a false one);
+ *  - float error: ~1e-12 m at these coordinates.
+ *  1 cm is ~20× the largest.
+ *  STATED LIMIT (the Lead's wording, e3c890cf): a lit tell with nothing hittable is possible only while the gap is under
+ *  about 1 cm. The separation test tries the hulls' edge normals, 2° apart near the arc (its 2° chords), so the nearest is
+ *  at most 1° from the true separating direction: a gap g shows at least g·cos 1° − R(1 − cos 1°) on it (R = 1.5 m, the
+ *  arc's curvature) — certainly recognised from (1 cm + R(1 − cos 1°)) / cos 1° = 10.23 mm, and possibly unrecognised just
+ *  above 10 mm (measured: a diagonal lane's gap is first recognised at 10.010 mm; the boss reviewer's probe LIT at
+ *  10.0005 mm, harmless). It errs the safe way: lit and harmless, never a lost hit. */
+export const BLOCKED_GAP = 0.01;
+/** The gate's switch (tests only: its pin compares the wisp's timeline with the gate off — main's plant). */
+export const BLOCKED_GATE = { on: true };
+/** Are the two wedges PROVABLY apart for one body (an axis-aligned XZ box of half-size `r`, at most `h` tall — the hit
+ *  test's own shape)? A box overlaps a wedge exactly when its centre lies in the wedge grown by the box; two such regions
+ *  are apart exactly when one wedge is apart from the other grown by twice the box. Proven when the height bands leave
+ *  ≥ `gap` m more than a body's height between them, or a separating axis (an edge normal of either hull) shows ≥ `gap`
+ *  m of clear space. Anything else — touching, overlapping, or a gap the test cannot prove — is NOT apart. */
+export function wedgesProvablyApart(w1: Wedge, w2: Wedge, r: number, h: number, gap = BLOCKED_GAP): boolean {
+  const lo1 = w1.yMin ?? w1.center.y - w1.halfHeight, hi1 = w1.yMax ?? w1.center.y + w1.halfHeight;
+  const lo2 = w2.yMin ?? w2.center.y - w2.halfHeight, hi2 = w2.yMax ?? w2.center.y + w2.halfHeight;
+  if (Math.max(lo1, lo2) - Math.min(hi1, hi2) >= h + gap) return true;
+  const poly = (w: Wedge): { x: number; z: number }[] => {
+    const mid = Math.atan2(w.dir.x, w.dir.z);
+    const half = Math.min(w.arc, Math.PI) / 2;
+    const n = Math.max(2, Math.ceil((2 * half) / (Math.PI / 90))); // (2° chords)
+    const pts = [{ x: w.center.x, z: w.center.z }];
+    for (let i = 0; i <= n; i++) {
+      const a = mid - half + (2 * half * i) / n;
+      pts.push({ x: w.center.x + Math.sin(a) * w.radius, z: w.center.z + Math.cos(a) * w.radius });
+    }
+    return pts;
+  };
+  const hull = (ps: { x: number; z: number }[]): { x: number; z: number }[] => {
+    const p = [...ps].sort((a, b) => a.x - b.x || a.z - b.z);
+    const cross = (o: { x: number; z: number }, a: { x: number; z: number }, b: { x: number; z: number }) => (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
+    const lower: typeof p = [], upper: typeof p = [];
+    for (const q of p) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
+      lower.push(q);
+    }
+    for (const q of [...p].reverse()) {
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop();
+      upper.push(q);
+    }
+    return lower.slice(0, -1).concat(upper.slice(0, -1));
+  };
+  const a = hull(poly(w1).flatMap((q) => [{ x: q.x - 2 * r, z: q.z - 2 * r }, { x: q.x + 2 * r, z: q.z - 2 * r }, { x: q.x - 2 * r, z: q.z + 2 * r }, { x: q.x + 2 * r, z: q.z + 2 * r }]));
+  const b = hull(poly(w2));
+  for (const P of [a, b])
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i], q = P[(i + 1) % P.length];
+      let nx = -(q.z - p.z), nz = q.x - p.x;
+      const L = Math.hypot(nx, nz);
+      if (L < 1e-12) continue;
+      nx /= L;
+      nz /= L;
+      let amin = Infinity, amax = -Infinity, bmin = Infinity, bmax = -Infinity;
+      for (const v of a) {
+        const d = v.x * nx + v.z * nz;
+        if (d < amin) amin = d;
+        if (d > amax) amax = d;
+      }
+      for (const v of b) {
+        const d = v.x * nx + v.z * nz;
+        if (d < bmin) bmin = d;
+        if (d > bmax) bmax = d;
+      }
+      if (bmin - amax >= gap || amin - bmax >= gap) return true;
+    }
+  return false;
+}
+
 export class WispActor implements Actor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
@@ -282,6 +366,11 @@ export class WispActor implements Actor {
   private contactAt = 0;
   private cutStart = 0;
   private struck = false;
+  /** (the captain's reviewer on #464) its cut, from where it stopped, PROVABLY hurts nowhere inside its published wedge: its
+   *  tell was cancelled at the plant and its contact makes no cut. Per charge: set at each plant. */
+  private cutHarmless = false;
+  /** the tell id of the last charge whose tell was cancelled as harmless at its plant (0 = none) */
+  harmlessTellId = 0;
   private stoppedAt: Vec3 | null = null;
   /** its published marks not yet resolved (the rise; the charge): tellId → the sim time its danger would start. Every
    *  exit cancels those still before it (one place: cancelMarks) */
@@ -289,7 +378,7 @@ export class WispActor implements Actor {
   private lastMarkAt = -Infinity;
   private now = 0;
   /** Counters (bench / tests). */
-  readonly stats = { charges: 0, calledOff: 0, landed: 0, cuts: 0, inWedge: 0, evaded: 0, killedBy: null as null | 'sword' | 'shuriken' | 'other' | 'dissolve' };
+  readonly stats = { charges: 0, calledOff: 0, harmless: 0, landed: 0, cuts: 0, inWedge: 0, evaded: 0, killedBy: null as null | 'sword' | 'shuriken' | 'other' | 'dissolve' };
 
   constructor(
     readonly id: number,
@@ -392,6 +481,10 @@ export class WispActor implements Actor {
   private cancelMarks(ctx: SimContext): void {
     for (const tellId of this.marks.keys()) ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId });
     this.marks.clear();
+  }
+  /** (announced tells) its pending marks cancelled now (the player's death); nothing else of it changes */
+  settleTells(ctx: SimContext): void {
+    this.cancelMarks(ctx);
   }
   /** Its rise, marked on the ground ('wispRise') for WISP.rise.time; cancelled if it ends before it has risen. */
   publishRise(ctx: SimContext): void {
@@ -572,10 +665,14 @@ export class WispActor implements Actor {
       radius: WISP.charge.radius,
       halfAngleDeg: WISP.charge.halfAngleDeg,
       yaw,
-      duration: dangerStart + TICK,
+      // ANNOUNCED (as his marks): harmless until `groundTellLit` on its contact tick (before the cut's damage), drawn lit
+      // for LIT_FLARE inside `duration`, ended by `groundTellEnd` after that tick; called off before → `groundTellCancel`
+      duration: dangerStart + LIT_FLARE,
       startTime: ctx.time,
       tellId: this.tellId,
       dangerStart,
+      litEvent: true,
+      ...padField(WEDGE_PAD), // (#462) its wedge's hurt footprint, grown by the body box's half-diagonal
     });
     this.mark(ctx, this.tellId, ctx.time + dangerStart);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.b }, kind: 'rush', duration: dangerStart });
@@ -702,14 +799,38 @@ export class WispActor implements Actor {
     }
     if (sq) sq.reserveSlash(this.id, at);
     this.cutStart = this.tellAt + this.dangerStart - WISP.charge.plantTicks * TICK;
+    // A BLOCKED WISP LIGHTS NO GROUND THAT CANNOT HURT (the Lead's rulings on the captain's reviewer's #464 and the boss
+    // reviewer's read of 4ce8e176): stopped short of b, its damage needs a body inside BOTH the drawn wedge at b and its
+    // own wedge from the stop. ONLY when the two are PROVABLY apart (BLOCKED_GAP) is its tell CANCELLED here (never lit,
+    // never ended) and its contact makes no cut; in every other case the plant is main's. No hit can be lost.
+    const w = this.cutWedges();
+    this.cutHarmless = BLOCKED_GATE.on && !!this.stoppedAt && wedgesProvablyApart(w.drawn, w.actual, BODY_SIZE.player.radius, BODY_SIZE.player.height);
+    if (this.cutHarmless && this.marks.has(this.tellId)) {
+      this.harmlessTellId = this.tellId; // (before the event: its listeners read it)
+      ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: this.tellId });
+      this.marks.delete(this.tellId);
+      this.stats.harmless++;
+    }
     this.setSeq('cut');
+  }
+  /** The cut's two wedges: the DRAWN one (from b, as published) and the one from where it actually is (its stop, else b). */
+  private cutWedges(): { drawn: Wedge; actual: Wedge } {
+    const b = this.b!;
+    const top = b.y + WISP.height + 0.3;
+    const drawn: Wedge = { ...facingWedge({ x: b.x, y: b.y + WISP.chest, z: b.z }, this.laneYaw, WISP.charge.radius, WISP.charge.halfAngleDeg * 2, 0), yMin: b.y - 0.3, yMax: top };
+    const from = this.stoppedAt ?? b;
+    const actual: Wedge = { ...facingWedge({ x: from.x, y: from.y + WISP.chest, z: from.z }, this.laneYaw, WISP.charge.radius, WISP.charge.halfAngleDeg * 2, 0), yMin: from.y - 0.3, yMax: top };
+    return { drawn, actual };
   }
   private runCut(ctx: SimContext): void {
     this.yaw = this.laneYaw;
     if (!this.struck && ctx.time >= this.contactAt - 1e-9) {
       this.struck = true;
+      const pending = this.marks.has(this.tellId); // (a tell already cancelled never lights)
       this.resolveMark(this.tellId);
-      this.contact(ctx);
+      if (pending) ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: this.tellId }); // (before its damage)
+      if (!this.cutHarmless) this.contact(ctx); // (a harmless cut — its tell cancelled at the plant — makes none)
+      if (pending) emitGroundTellEnd(ctx, this.id, this.tellId); // (its one live tick is over)
       this.coven.releaseCharge(this);
     }
     const cutEnd = this.contactAt + (WISP.charge.cutTicks - WISP.charge.plantTicks) * TICK;
@@ -723,11 +844,7 @@ export class WispActor implements Actor {
   /** The cut's one live tick: a body inside the DRAWN wedge (from b) — and, after a stop short of b, inside the stop's
    *  wedge too (never beyond the drawn one) — takes 1 pip through deliverHit. */
   private contact(ctx: SimContext): void {
-    const b = this.b!;
-    const top = b.y + WISP.height + 0.3;
-    const drawn: Wedge = { ...facingWedge({ x: b.x, y: b.y + WISP.chest, z: b.z }, this.laneYaw, WISP.charge.radius, WISP.charge.halfAngleDeg * 2, 0), yMin: b.y - 0.3, yMax: top };
-    const from = this.stoppedAt ?? b;
-    const actual: Wedge = { ...facingWedge({ x: from.x, y: from.y + WISP.chest, z: from.z }, this.laneYaw, WISP.charge.radius, WISP.charge.halfAngleDeg * 2, 0), yMin: from.y - 0.3, yMax: top };
+    const { drawn, actual } = this.cutWedges();
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...actual.center }, dir: { ...actual.dir }, planeNormal: swipePlaneNormal(actual.dir, 15), radius: actual.radius, arc: actual.arc, comboIndex: 0, air: false });
     this.stats.cuts++;
     for (const t of targetsInWedge(ctx, drawn, hostileTo(this.faction))) {
@@ -973,6 +1090,11 @@ export class WispCoven {
     return best;
   }
 
+  /** The player died: every pending announced tell of every wisp is CANCELLED on that tick (their dissolve may follow
+   *  later; their state is untouched here). */
+  settleTells(ctx: SimContext): void {
+    for (const w of this.wisps) w.settleTells(ctx);
+  }
   /** The fight is over for them (his death, a disengage, the player's death): every wisp dissolves; `reset` also
    *  forgets the fight's rises (a fresh engagement starts over). */
   end(ctx: SimContext, reset: boolean): void {
