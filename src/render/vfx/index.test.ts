@@ -3849,3 +3849,39 @@ describe('the door line\'s push (gateNudge)', () => {
     expect(vfx.gateNudge.active(1 + 1 / 60)).toBe(0);
   });
 });
+
+// The forest hunt's arrivals may open on ground up to the body's slope limit (~50°; on main never above ~41°). A
+// hunter's arrival (teleport 'appear') draws an upright seam (camera-facing) and two ink rings at its foot; the rings
+// must lie on the slope — not sunk into its uphill side, not floating off its downhill one — at their full size.
+describe('an arrival mark on a steep slope', () => {
+  it.each([[0], [45], [50]])('at %i°: the foot rings lie in the slope\'s plane, just above it, at full size (four uphill bearings)', deg => {
+    const th = deg * Math.PI / 180;
+    for (const bearing of [0, Math.PI / 2, Math.PI, 2.3]) {
+      const { bus, vfx, ribbons } = harness();
+      const ux = Math.sin(bearing), uz = Math.cos(bearing); // uphill
+      const foot = v3(0, 0, -8);
+      const n = new T.Vector3(-Math.tan(th) * ux, 1, -Math.tan(th) * uz).normalize();
+      vfx.setGroundSampler((x, z) => ({ y: foot.y + Math.tan(th) * ((x - foot.x) * ux + (z - foot.z) * uz), normal: { x: n.x, y: n.y, z: n.z } }));
+      vfx.update(0, [], 0);
+      bus.emit('teleport', { actorId: 7, phase: 'appear', from: v3(6, 0, -14), to: foot, duration: 0.8 });
+      const m = new T.Matrix4(), c0 = new T.Vector3(), c1 = new T.Vector3(), c2 = new T.Vector3(), o = new T.Vector3(), q = new T.Vector3();
+      let rings = 0;
+      for (const t of [0.2, 0.4, 0.6, 0.75]) {
+        vfx.update(0.05, [], t);
+        for (let i = 0; i < ribbons.count; i++) {
+          ribbons.getMatrixAt(i, m); m.extractBasis(c0, c1, c2); o.setFromMatrixPosition(m);
+          rings++;
+          expect(c0.length(), 'full size (as on flat ground)').toBeGreaterThan(0.19);
+          for (let k = 0; k < 24; k++) {
+            const a = k / 24 * Math.PI * 2;
+            q.copy(o).addScaledVector(c0, Math.cos(a)).addScaledVector(c1, Math.sin(a));
+            const d = q.sub(new T.Vector3(foot.x, foot.y, foot.z)).dot(n); // height above the slope, along its normal
+            expect(d, `${deg}° bearing ${bearing.toFixed(2)}: ring point ${k}`).toBeGreaterThan(0.02);
+            expect(d).toBeLessThan(0.15);
+          }
+        }
+      }
+      expect(rings, 'its rings drawn').toBeGreaterThan(0);
+    }
+  });
+});

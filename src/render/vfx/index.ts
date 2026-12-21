@@ -195,6 +195,7 @@ export class InkVfx implements VfxSystem {
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
   private sample?: GroundSampler;
+  private foot = new T.Vector3();
   private snow?: Snow;
   private pollen?: Pollen;
   private pollenOverride?: number;
@@ -1177,6 +1178,7 @@ export class InkVfx implements VfxSystem {
           this.scatter(pos, this.v, 35, 2.8, 0.09, ink, Stamp.Brush, true); return;
         }
         const s = this.stroke(e.phase, pos, Math.max(0.01, e.duration), e.actorId);
+        this.ground(s, 0, pos.y); // its foot rings lie on the ground it opens on, however steep (a hunt arrival: up to ~50°)
         s.portalId = e.portalId ?? 0;
         if (this.master(e.actorId)) s.color = masterGold;
         else if ((actor?.boss ?? (e.actorId === this.bossActor ? this.boss : undefined)) === 'hollowRonin') s.color = roninInk;
@@ -1486,8 +1488,12 @@ export class InkVfx implements VfxSystem {
       this.billboard(p, Stamp.Brush, len * 0.72, width * 0.07, 1.31, paper, alpha);
     }
     const ring = pressure * T.MathUtils.smoothstep(this.depth(s.pos), 1.45, 3.6);
-    this.arc(s, 0.19 + pressure * 0.74, t * 5, tau * reach, 0.39, 0.16, ring, body, -1);
-    this.arc(s, 0.22 + pressure * 0.84, t * 6 + 2, 4.5 * reach, 0.11, 0.14, ring, body, -0.95);
+    // The whirl at its foot: in the ground's own plane (its normal, sampled at the opening), just above it — on a slope
+    // a level ring would sink into the uphill side and float off the downhill one. (The seam stays upright above it.)
+    this.foot.copy(s.pos); s.pos.y -= 1.05;
+    this.arc(s, 0.19 + pressure * 0.74, t * 5, tau * reach, 0.39, 0.16, ring, body, 0.05);
+    this.arc(s, 0.22 + pressure * 0.84, t * 6 + 2, 4.5 * reach, 0.11, 0.14, ring, body, 0.1);
+    s.pos.copy(this.foot);
     // Pull in flecks on disappearance; spit them out of the growing tear on return.
     while (s.count < t * 63) {
       const i = s.count++, side = i % 2 ? -1 : 1;
