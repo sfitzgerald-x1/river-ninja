@@ -380,3 +380,23 @@ describe('the no-drop rule\'s waivers cannot be borrowed (Sol\'s round 2 on #416
     expect(P.some((p) => /group 302: trigger \(59\.50, -385\.80\)/.test(p))).toBe(true);
   });
 });
+
+describe('every forest-loop height is grounded on the FINAL terrain (Sol\'s round 2 on #424: the run gap\'s crease fix)', () => {
+  // (the placement search reads the ground before the crease fix to CHOOSE its spots; every emitted Y — canes, posts, triggers —
+  // stands on the final ground, ±1 cm, on seeds 1–3)
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: every loop decor item, post and trigger at the final ground's height (±1 cm)`, { timeout: 600000 }, () => {
+      const L = buildJourney(seed);
+      const { loop } = loopParts(L);
+      const hf = new Heightfield(L.terrain);
+      const off: string[] = [];
+      for (const d of loop.decor) if (Math.abs(d.pos.y - hf.height(d.pos.x, d.pos.z)) > 0.01) off.push(`${d.kind} (${d.pos.x}, ${d.pos.z}) at ${d.pos.y} — ground ${hf.height(d.pos.x, d.pos.z).toFixed(3)}`);
+      for (const sq of loop.squads)
+        for (const m of sq.members) {
+          if (Math.abs(m.pos.y - hf.height(m.pos.x, m.pos.z)) > 0.01) off.push(`${sq.key} post (${m.pos.x.toFixed(2)}, ${m.pos.z.toFixed(2)}) at ${m.pos.y.toFixed(3)}`);
+          if (m.ambush && Math.abs(m.ambush.at.y - hf.height(m.ambush.at.x, m.ambush.at.z)) > 0.01) off.push(`${sq.key} trigger at ${m.ambush.at.y.toFixed(3)}`);
+        }
+      console.log(`FOREST LOOP seed ${seed}: ${loop.decor.length} decor, ${loop.squads.reduce((a, s) => a + s.members.length, 0)} posts on the final ground; off: ${off.length}`);
+      expect(off).toEqual([]);
+    });
+});

@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav, squadsOf } from '../mechanics/enemies';
+import { rememberAuthoredZones } from '../mechanics/archer';
 import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
@@ -41,6 +42,9 @@ const stage = createStage();
 await bootStage('shaping the valley…', BOOT.level);
 // the prebuilt default level when the build shipped one (prebuiltLevel.ts), else built here as before
 const { level, source: levelSource } = await loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
+// the archers' no-draw zones use the AUTHORED ambush triggers (#423 review): snapshot them before a save reload or a
+// debug start prunes level.spawns.enemies (applySaveToLevel / applyDebugStart below)
+rememberAuthoredZones(level);
 Object.assign(window, { __rnLevelSource: levelSource, __rnLevelAt: performance.now() }); // load diagnostics (perf, tests)
 // the end of this build's route, if a later arena stands closed (chapter.ts); read BEFORE a debug start removes bosses
 const chapter = chapterEnd(level);
@@ -218,8 +222,10 @@ sim.events.on('runEnd', ({ result }) => {
 cam.snap(player.pos, level.spawns.playerYaw);
 
 // --- renderers ---------------------------------------------------------------------------------
+// the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
+let stepDt = FIXED_DT;
 const world = components.createWorldRenderer();
-world.init(level, stage.scene, stage.renderer, sim.events);
+world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
 // a restored run: show the bells its beaten bosses earned (revealed, or already rung) without replaying any event
 if (saved) restoreBells(world, level, saved.beaten, saved.rung);
 sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
@@ -227,8 +233,6 @@ sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
 );
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
-// the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
-let stepDt = FIXED_DT;
 chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 const vfx = components.createVfx();
 vfx?.attach(sim.events, () => sim.time + stepDt); // same event clock as the characters: the Berserk eruption peaks on the brace frame

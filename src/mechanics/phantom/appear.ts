@@ -28,6 +28,7 @@ import { passesThroughBodies, type BodyContact } from '../shared/separation';
 import { bodyBox, solidOverlaps } from '../../core/physics';
 import { groundTop, hazardAt, safeFooting } from '../enemies';
 import { inPlayerView, type PlayerCamera } from '../shared/perception';
+import { boxInWedge, clearPath, facingWedge } from '../shared/hitbox';
 import { PHANTOM } from '../shared/tuning';
 
 export const R = BODY_SIZE.ninja.radius;
@@ -38,7 +39,8 @@ export const APPEAR = {
   bearings: 16,
   radii: [PHANTOM.appearDistMin, (PHANTOM.appearDistMin * 2 + PHANTOM.appearDistMax) / 3, (PHANTOM.appearDistMin + PHANTOM.appearDistMax * 2) / 3, PHANTOM.appearDistMax] as readonly number[],
   topReach: 6, // m above the perceived feet: roofs / wall tops / ledges are candidates up to this height
-  dropMax: 1.0, // m below the perceived feet at most (a leap UP into a strike is fine, a portal down a slope is not)
+  dropMax: 2.0, // m: the appear point at most this far below the perceived feet (= strikeUp: low tops are not shelter)
+  strikeUp: 2.0, // m: the strike reaches a target whose feet are up to this far above its landing (the wedge's own reach)
   edgeTolerance: 0.3, // m: every footprint corner within this of the centre surface (no hanging over an edge)
   bodyMargin: 0.2, // m kept from other living bodies
   landGap: 1.1, // m: the leap lands this far short of the perceived player (strike radius 2 reaches)
@@ -82,7 +84,19 @@ export function landingFor(ctx: SimContext, from: Vec3, target: Vec3): Vec3 {
   const l = Math.hypot(dx, dz) || 1;
   const x = target.x + (dx / l) * APPEAR.landGap;
   const z = target.z + (dz / l) * APPEAR.landGap;
-  return groundAtLanding(ctx, x, z, Math.max(from.y, target.y) + 0.5) ?? { x, y: target.y, z };
+  const near = groundAtLanding(ctx, x, z, Math.max(from.y, target.y) + 0.5) ?? { x, y: target.y, z };
+  // LOW TOPS: a target more than the old band above the take-off is struck from BESIDE his top, on the striker's own
+  // level — the landing steps out from him toward the take-off (within the blade's reach) to the first ground no more
+  // than the old band above the take-off from which the strike LANDS (strikeLands); the leap never climbs onto his top.
+  // None within reach: the near landing,
+  // which strikeReaches(…, from) then refuses. Within the old band: as before.
+  if (target.y - from.y <= PHANTOM.strikeHalfHeight + 1e-6 || near.y - from.y <= PHANTOM.strikeHalfHeight + 1e-6) return near;
+  for (let s = APPEAR.landGap + 0.05; s <= PHANTOM.strikeRadius + R + 1e-6; s += 0.05) {
+    const g = groundAtLanding(ctx, target.x + (dx / l) * s, target.z + (dz / l) * s, Math.max(from.y, target.y) + 0.5);
+    // (the first landing beside his top from which the strike LANDS: the one predicate)
+    if (g && g.y - from.y <= PHANTOM.strikeHalfHeight + 1e-6 && strikeLands(ctx, g, target)) return g;
+  }
+  return near;
 }
 
 /** The landing surface under (x, z) at or below `fromY` (feet + 1 mm), or null when there is none. */
@@ -428,10 +442,50 @@ export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor &
   if (p.y - perceived.y < PHANTOM.appearAboveMin - 1e-6 && inPlayerView(ctx, player, chest, PHANTOM.appearViewHalfDeg)) return 'view';
   bump();
   const land = landingFor(ctx, p, perceived);
-  // the strike must be able to connect: the landing within the strike's height band of the perceived feet
-  if (land.y < perceived.y - PHANTOM.strikeHalfHeight || land.y > perceived.y + PHANTOM.strikeHalfHeight * 0.5) return 'leap';
+  // the strike must be able to connect: the landing within the strike's reach of the perceived feet (and, above the old
+  // band, a clear line from the landing to him: no strike up through a floor or across a top's edge)
+  if (!strikeReaches(ctx, land, perceived, p) || land.y > perceived.y + PHANTOM.strikeHalfHeight * 0.5) return 'leap';
   if (!leapClear(ctx, p, land, exclude)) return 'leap';
   return null;
+}
+
+/** LOW TOPS ARE NOT SHELTER: can a strike from `land` reach a target standing at `target`? His feet at most strikeUp above
+ *  the landing (with `from`, the leap's take-off: the landing no more than the old band above it); above the old band
+ *  (strikeHalfHeight) only with a clear line — the hit's own wall rule — from the blade's
+ *  apex at the landing to his body: a player back from a top's edge, or on a deck over the striker, is not reached.
+ *  Within the old band: as before. */
+export function strikeReaches(ctx: SimContext, land: Vec3, target: Vec3, from?: Vec3): boolean {
+  // (a leap from `from` never climbs more than the old band onto his top: landingFor found no landing beside it)
+  if (from && target.y - from.y > PHANTOM.strikeHalfHeight + 1e-6 && land.y - from.y > PHANTOM.strikeHalfHeight + 1e-6) return false;
+  return strikeLands(ctx, land, target);
+}
+
+/** THE HIT CHECK — "a strike exists" means a strike that can land (the Lead's ruling on the boss reviewer's read): a phantom
+ *  standing with its feet at `feet`, facing him, would hit a body standing at `target` with its LIVE strike — the same
+ *  wedge as the strike itself (its chest, strikeRadius, strikeArcDeg, chest ± strikeHalfHeight), the same wall check
+ *  (hitbox clearPath from the wedge's apex to his body), and his feet at most strikeUp (2.0 m) above its feet (the live
+ *  strike enforces that too). It answers every "does a strike exist" probe (the no-free-kills clock, the ground leap's
+ *  choice). It does NOT gate a tell: the tell is gated by strikeLineAndHeight (line and height, not reach) — a mark whose
+ *  cut falls short because he moved plays its full tell and swings at the marked ground: an intentional whiff, as on main. */
+export function strikeLands(ctx: SimContext, feet: Vec3, target: Vec3): boolean {
+  if (target.y - feet.y > APPEAR.strikeUp + 1e-6) return false;
+  const c = { x: feet.x, y: feet.y + CHEST, z: feet.z };
+  const yaw = Math.atan2(target.x - feet.x, target.z - feet.z);
+  const w = { ...facingWedge(c, yaw, PHANTOM.strikeRadius, PHANTOM.strikeArcDeg, 0), yMin: c.y - PHANTOM.strikeHalfHeight, yMax: c.y + PHANTOM.strikeHalfHeight };
+  const b = bodyBox({ pos: target, radius: R, height: H });
+  return boxInWedge(b, w) && clearPath(ctx, c, b);
+}
+
+/** THE STRIKE's STRUCTURE from `feet` at `target` — its HEIGHT (his feet ≤ APPEAR.strikeUp above) and, where he is
+ *  within the blade's reach, its LINE (the blade's clear path from the chest to his body: the live hit's wall check) —
+ *  WITHOUT its reach. The tell gate (the Mechanics Lead's rule): a tell opens only where line and height exist; RANGE lost
+ *  by his own movement is a dodge (main's whiff) — and beyond the blade's reach distance governs: a solid between a short
+ *  landing and him decides nothing the whiff has not already decided. */
+export function strikeLineAndHeight(ctx: SimContext, feet: Vec3, target: Vec3): boolean {
+  if (target.y - feet.y > APPEAR.strikeUp + 1e-6) return false;
+  if (Math.hypot(target.x - feet.x, target.z - feet.z) > PHANTOM.strikeRadius + R + 1e-6) return true;
+  const c = { x: feet.x, y: feet.y + CHEST, z: feet.z };
+  return clearPath(ctx, c, bodyBox({ pos: target, radius: R, height: H }));
 }
 
 /** 0 above-and-behind, 1 behind, 2 flank, 3 other (occluded in front / above in front). */

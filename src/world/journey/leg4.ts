@@ -17,7 +17,7 @@ import { chainArc, chainAt, chainOf } from '../shrines';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
-import { FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
+import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
 import type { JourneyCtx, LegStructures } from './types';
 
 type XZ = [number, number];
@@ -300,8 +300,20 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // which `lateEdits.test` flips — leg 4 builds as on main: no loop road, F3 where it hid, no loop structure)
   const loopOn = FOREST_LOOP_ON.on;
   const f3 = P.out.squads.find((sq) => sq.key === 'F3');
-  const f3Move = loopOn && f3 ? relocateF3(ctx, f3, loopRoad, LEG4.forest) : null;
+  const f3Move = loopOn && f3 && !FOREST_FORCE_OMIT.keys.has('F3') ? relocateF3(ctx, f3, loopRoad, LEG4.forest) : null;
   if (f3Move) P.out.checks.f3Moved = f3Move;
+  else if (loopOn && f3) {
+    // (F3's hides have no place beside the loop on this seed under the rules: F3 is OMITTED here and recorded — never placed in
+    // breach of a rule, never thrown; the journey's enemy count is then this seed's)
+    // (its group number and id slots RESERVED at its place — every later enemy keeps its id; its fight record goes with it and
+    // the forest's ambush count drops by one; the clears its square made stay: the ground there reads as before)
+    const at = P.out.squads.indexOf(f3);
+    P.out.squads.splice(at, 1);
+    (P.out.omittedSquads ??= []).push({ at, size: f3.members.length, key: 'F3' });
+    P.out.checks.fights = P.out.checks.fights.filter((f) => f.key !== 'F3');
+    if (P.out.checks.forest) P.out.checks.forest = { ...P.out.checks.forest, ambushes: P.out.checks.forest.ambushes - 1 };
+    (P.out.checks.forestOmitted ??= []).push({ key: 'F3', why: "no place for its hides beside the loop under the rules" });
+  }
 
   // --------------------------------------------------------------------------------------------------- the brook
   crossingDeck(P, phys, 'brook-bridge', pts('brook-bridge'), 3);

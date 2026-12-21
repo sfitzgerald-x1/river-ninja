@@ -181,8 +181,7 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   // (62, 386) it leaves the shelf at once: cottage A in the corner below the first wedge, cottage B the shelf's south-west)
   P.house('cottage A', 'farm-thatch', 59, 368.7, 6, 5, 3.65, '-x');
   P.house('cottage B', 'farm-tile', 32.6, 369.3, 5, 6, 3.65, '+x');
-  // (the roof line stays a route over the tea house and the storehouse; it carries no archer since K2's left the leg — the lead)
-  P.out.checks.roofLines.push({ name: "the tea house's roof line", houses: ['tea house', 'storehouse'] });
+  P.out.checks.roofLines.push({ name: "the tea house's roof line", houses: ['tea house', 'storehouse'], archerOn: 'storehouse' });
   P.solid(box3(43.15, LEG3.waystation.y - 0.3, 371.15, 44.85, LEG3.waystation.y + 2.55, 372.85), 'stone', { tag: 'well', key: 'well' });
   torii(P, 46.5, 366, yawOf({ x: 3, y: 0, z: 8 }), toriiScale(3.6));
   // the kitchen garden behind the tea house: tall-grass rows, a low fence on its south edge
@@ -204,17 +203,17 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   P.decor('stoneLantern', 51.4, 367.2, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
   P.decor('campfire', 42.8, 395.2, { scale: 0.9 });
   shrine(P, th, LEG3.shrines.village);
-  // K2: a patrol at the shelf's north end, one resting by a fire — all ≥ 30 m from the Waystation shrine. ITS ARCHER (2101, on
-  // the storehouse ridge) LEFT THE LEG (the lead's rule: an archer's field ends at its own group's ground — from the ridge it saw
-  // 70 % of K3's ground and its trigger; no post near K2 sees its ground and none of K3's under the perch rule without standing
-  // in the Waystation shrine's 15 m): its id left unused; the blades keep 2102 / 2103 (explicit) and group 231
+  // K2: the archer on the storehouse ridge (the roof line's payoff), a patrol at the shelf's north end, one resting by a
+  // fire — all ≥ 30 m from the Waystation shrine
   {
+    const ridge = P.ridge(P.out.checks.buildings.find((b) => b.name === 'storehouse')!);
     fightGround(P, 'K2', LEG3.K2);
     P.out.squads.push({
       key: 'K2',
       members: [
-        { id: 2102, kind: 'ninja', class: 'blade', pos: feet(th, 50, 392), yaw: Math.PI / 2, patrol: [feet(th, 50, 392), feet(th, 58, 393)] },
-        { id: 2103, kind: 'ninja', class: 'blade', pos: feet(th, 44, 394.5), yaw: yawOf({ x: -1.2, y: 0, z: 0.7 }), rest: 'sit' },
+        { kind: 'ninja', class: 'archer', pos: { x: ridge.x, y: ridge.y, z: ridge.z }, yaw: yawOf({ x: 52 - ridge.x, y: 0, z: 392 - ridge.z }), watch: [feet(th, 49, 372), feet(th, 58, 392)] },
+        { kind: 'ninja', class: 'blade', pos: feet(th, 50, 392), yaw: Math.PI / 2, patrol: [feet(th, 50, 392), feet(th, 58, 393)] },
+        { kind: 'ninja', class: 'blade', pos: feet(th, 44, 394.5), yaw: yawOf({ x: -1.2, y: 0, z: 0.7 }), rest: 'sit' },
       ],
     });
   }

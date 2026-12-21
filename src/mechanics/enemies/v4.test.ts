@@ -1,8 +1,8 @@
 // Enemies v4 (plan §11.3): reactions to the player's new base moves — the SLIDE ATTACK's leg cut ('legSweep': a blade is
 // knocked down per shared KNOCKDOWN) and the SPRINT ATTACK ('sprintSlash': a push along the attacker's heading) — and
 // PHASE (an untargetable, phased player: lost like a broken line of sight; a phased attacker may assassinate).
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { EnemySpawn, HitKind, Solid } from '../../core/contract';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { EnemySpawn, HitKind, Level, Solid } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { box3, boxesOverlap as boxesOverlapT, distXZ } from '../../core/math';
@@ -12,7 +12,10 @@ import { NINJA_AI, NinjaActor, Squad, squadFor } from './index';
 import { slashReach, TACTICS } from './tactics';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
 import { createBandit } from '../bandit';
-import { buildJourney } from '../../world/ascent';
+import { buildAscent, buildJourney } from '../../world/ascent';
+// trace hashes of the two UNCHANGED cases, recorded on main 8c1412f5 (before the alert fix)
+const PIN_300 = 'daa41d51';
+const PIN_201 = '23ca1fac';
 import { stubShuriken } from '../shared/testing/stubs';
 import type { Action } from '../../core/contract';
 
@@ -1155,7 +1158,27 @@ describe('launched — the launcher throws a grounded light blade into the air (
 });
 
 // ------------------------------------------------------------------------------------- AMBUSH (EnemySpawn.ambush)
-describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group springs; bandit reference)', () => {
+// the real levels these ambush tests read, built ONCE per seed (a journey build costs seconds on CI); a test that changed
+// a cached level's solids would invalidate the next one, so the cache refuses one whose solid count moved
+const levelCache = new Map<string, { L: Level; solids: number }>();
+const cachedLevel = (kind: 'journey' | 'ascent', seed: number): Level => {
+  const key = `${kind}:${seed}`;
+  let c = levelCache.get(key);
+  if (!c) {
+    const L = kind === 'journey' ? buildJourney(seed) : buildAscent(seed);
+    c = { L, solids: L.solids.length };
+    levelCache.set(key, c);
+  }
+  if (c.L.solids.length !== c.solids) throw new Error(`cached level ${key} was mutated`);
+  return c.L;
+};
+describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group springs; bandit reference)', { timeout: 120_000 }, () => {
+  beforeAll(() => {
+    for (const seed of [1, 2, 3]) {
+      cachedLevel('journey', seed);
+      cachedLevel('ascent', seed);
+    }
+  }, 120_000);
   const road = { at: at(0, 0, 0), radius: 3 };
   const amb = (id: number, x: number, z: number, extra: Partial<EnemySpawn> = {}) => spawn(id, at(x, 0, z), PI, { groupId: 30, ambush: road, ...extra });
   const world = (spawns = [amb(900, -4, 6), amb(901, 4, 6), amb(902, 0, 8)]) => {
@@ -1209,8 +1232,12 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
     w.run(0.5);
     expect(w.events('ambush')).toHaveLength(1); // once
   });
-  it('AN AMBUSH THAT SPRINGS KNOWS WHERE HE IS (the Lead ruling): after the rise an UNSEEN player is engaged ALERT on where the road trigger found him', () => {
-    const w = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel([solid(box3(-6, 0, 3.6, -2, 3, 4))])); // a wall between it and the road
+  // THE NARROWED RULE (NINJA_AI.ambushAlertAbove): only an ambusher posted MORE than 1.5 m above its road trigger's point
+  // rises ALERT on where the trigger found him when it cannot see him; one at road level rises as on main — suspicious,
+  // investigating the road point.
+  const unseenSpring = (postY: number) => {
+    const ledge = postY > 0 ? [solid(box3(-6, 0, 4.4, -2, postY, 8))] : [];
+    const w = setup([spawn(900, at(-4, postY, 6), PI, { groupId: 30, ambush: road })], at(0, 0, -20), flatLevel([solid(box3(-6, 0, 3.6, -2, postY + 3, 4)), ...ledge])); // a wall between it and the road
     w.run(0.05);
     const n = w.ninjas[0];
     w.player.pos = at(0, 0, -2.5);
@@ -1218,8 +1245,19 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
     w.player.pos = at(0, 0, -12); // he walked on, out of sight
     for (let i = 0; i < 60 && n.inAmbush(); i++) w.step();
     expect(n.inAmbush()).toBe(false);
+    return n;
+  };
+  it('an ambusher posted ABOVE its road (3.2 m, as K3) rises ALERT on where the road trigger found an UNSEEN player', () => {
+    const n = unseenSpring(3.2);
     expect(n.awareness()).toBe('alert');
     expect(distXZ((n['lastKnown'] as Vec3 | null) ?? at(99, 0, 99), at(0, 0, -2.5))).toBeLessThan(0.01);
+  });
+  it('an ambusher at ROAD LEVEL (and one only 1.4 m up) rises as on main: an UNSEEN player leaves it SUSPICIOUS, investigating the road point', () => {
+    for (const y of [0, 1.4]) {
+      const n = unseenSpring(y);
+      expect(n.awareness(), `post ${y} m`).toBe('suspicious');
+      expect(distXZ((n['stim'] as Vec3 | null) ?? at(99, 0, 99), road.at), `post ${y} m`).toBeLessThan(0.01);
+    }
   });
   // the K3 case (the review of e0b2ef0): THE REAL K3 — the journey's leg-3 terrace, its two hidden blades 2105 / 2106
   // alone (as on rn/journey-k3: no archer, no sentry), the REAL player, journey seeds 1–3. Three inputs: the reviewer's
@@ -1228,7 +1266,7 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
   // descend and BOTH start a strike within the bound (12 / 12 / 6 s): an ambush knows only where he was at the spring;
   // one who ducked under the deck is searched for and found.
   const k3Real = (seed: number) => {
-    const L = buildJourney(seed);
+    const L = cachedLevel('journey', seed);
     const blades = L.spawns.enemies.filter((e) => e.id === 2105 || e.id === 2106);
     const w = setupReal(blades, at(36, 47.85, 409.5), L, 0);
     w.run(0.05);
@@ -1267,7 +1305,7 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
       }
     });
   it('the valid ESCAPE stays one (real terrace, seed 1, inputs only): he runs into the trigger, sprints back over the low south edge and crouches behind the lower bank — both blades SEARCH the captured spring point (3.7 s), go unaware (8.7 s), take their POSTS as their goal, and never telegraph or strike', () => {
-    const level = buildJourney(1);
+    const level = cachedLevel('journey', 1);
     const w = setupReal(level.spawns.enemies.filter((e) => e.id === 2105 || e.id === 2106), at(36, 47.802, 409.5), level, 0, { autoRespawn: false });
     let t0 = -1;
     let spring: Vec3 | null = null;
@@ -1306,6 +1344,61 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
       expect(s.unaware).toBeCloseTo(8.7, 1);
       expect(s.returnAt).toBeGreaterThanOrEqual(s.unaware); // they START returning (a blade that dropped off the deck cannot walk back up to its post)
     }
+  });
+  // THE NARROWED RULE, everywhere else: (a) the list — on the journey (seeds 1–3) only group 232 (K3's deck, 3.2 m over its
+  // trigger) has a BLADE ambusher posted more than NINJA_AI.ambushAlertAbove over its trigger; today's layout has none
+  // (its ambushes are bandits, with their own rise). (b) the captain's reviewer's group-300 repro and (c) a controlled
+  // no-sight spring at group 201 are trace-identical to main (8c1412f5: hashes recorded there).
+  const bladeAbove = (L: Level) => [...new Set(L.spawns.enemies.filter((e) => e.ambush && e.kind === 'ninja' && (e.class ?? 'blade') === 'blade' && e.pos.y - e.ambush.at.y > NINJA_AI.ambushAlertAbove).map((e) => e.groupId))].sort();
+  it('the list: only group 232 (K3) qualifies on the journey (seeds 1–3); nothing on today\'s layout', () => {
+    for (const seed of [1, 2, 3]) {
+      expect(bladeAbove(cachedLevel('journey', seed)), `journey ${seed}`).toEqual([232]);
+      expect(bladeAbove(cachedLevel('ascent', seed)), `ascent ${seed}`).toEqual([]);
+    }
+  });
+  const traceHash = (w: ReturnType<typeof setupReal>, ids: number[], h: number) => {
+    let s = `${Math.round(w.player.pos.x * 1e4)},${Math.round(w.player.pos.y * 1e4)},${Math.round(w.player.pos.z * 1e4)}`;
+    for (const n of w.ninjas.filter((q) => ids.includes(q.id))) s += `|${n.id}:${Math.round(n.pos.x * 1e4)},${Math.round(n.pos.y * 1e4)},${Math.round(n.pos.z * 1e4)}:${n.awareness()}:${n.debug().action}`;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h;
+  };
+  it("the reviewer's GROUP-300 repro is UNCHANGED (seed 1: sprints into the trigger from (59.5, −381.3), jumps west, crouches): both blades stay SUSPICIOUS; the trace equals main's", () => {
+    const L = cachedLevel('journey', 1);
+    const w = setupReal(L.spawns.enemies.filter((e) => e.groupId === 300), at(59.5, 0, -381.3), L, 0, { autoRespawn: false });
+    w.player.pos.y = w.sim.physics.groundHeight(59.5, -381.3, 10).y;
+    let t0 = -1;
+    w.sim.events.on('ambush', () => (t0 = w.sim.time));
+    let h = 2166136261;
+    for (let i = 0; i < 12 * 60; i++) {
+      const age = t0 < 0 ? -1 : w.sim.time - t0;
+      const cmd = age < 0 ? scriptedInput(['forward', 'sprint'], [], [], PI) : age < 1e-9 ? scriptedInput(['forward'], ['jump'], [], -PI / 2) : age < 0.4 ? scriptedInput(['forward'], [], [], -PI / 2) : scriptedInput(['sneak']);
+      w.player.health.invuln = 5;
+      w.step(cmd);
+      h = traceHash(w, [2300, 2301], h);
+      if (age > 0.7 && age < 0.72) for (const n of w.ninjas) expect(n.awareness(), `${n.id} after the rise`).toBe('suspicious');
+    }
+    expect(t0).toBeGreaterThan(0);
+    expect(h.toString(16)).toBe(PIN_300);
+  });
+  it('a controlled NO-SIGHT spring at group 201 is UNCHANGED (seed 1: the player put on the trigger for one tick, then 40 m back): both ambushers SUSPICIOUS; the trace equals main\'s', () => {
+    const L = cachedLevel('journey', 1);
+    const w = setupReal(L.spawns.enemies.filter((e) => e.groupId === 201 && e.ambush), at(-1.5, 21.022, 30), L, 0, { autoRespawn: false });
+    w.run(0.05);
+    Object.assign(w.player.pos, at(-1.5, 21.022, 57));
+    w.step();
+    expect(w.events('ambush')).toHaveLength(1);
+    Object.assign(w.player.pos, at(-1.5, w.sim.physics.groundHeight(-1.5, 17, 30).y, 17));
+    let h = 2166136261;
+    for (let i = 0; i < 10 * 60; i++) {
+      w.player.health.invuln = 5;
+      w.step(scriptedInput(['sneak']));
+      h = traceHash(w, [2003, 2004], h);
+      if (i === 40) for (const n of w.ninjas) expect(n.awareness(), `${n.id} after the rise`).toBe('suspicious');
+    }
+    expect(h.toString(16)).toBe(PIN_201);
   });
   it('a sprung ambush whose road trigger did NOT fire (a struck lurker) rises as before: the struck one knows from the blow; an UNSEEN mate is suspicious at the road point', () => {
     const w = setup([amb(900, -4, 6), amb(901, 4, 6, { pos: at(4, 0, 6) })], at(0, 0, -20), flatLevel([solid(box3(2, 0, 3.6, 6, 3, 4))])); // a wall before 901
