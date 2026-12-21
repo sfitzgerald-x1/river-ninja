@@ -427,6 +427,9 @@ export class PhantomActor implements EnemyActor, Hunter {
   private huntDrawn: Vec3 | null = null;
   /** the wake cue's time (no telegraph before HUNT.noStrike after it) */
   private huntWakeT = -Infinity;
+  /** THE LED CUT: committed when its mark opens against a fast-moving player — where he will be when it lands if he keeps
+   *  the velocity he had then; the leap aims there (a stop, a turn or a roll leaves him outside it) */
+  private huntAim: Vec3 | null = null;
 
   // the teleport sequence
   private squad: Squad | null = null;
@@ -2306,7 +2309,10 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.hitOnce = new HitOnce();
     this.wantYaw = yawToward(this.pos, target);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
-    if (this.hunter) this.hc?.stampTell(this, ctx.time);
+    if (this.hunter) {
+      this.hc?.stampTell(this, ctx.time);
+      this.huntCommitAim(ctx);
+    }
     this.noteStrike(ctx); // (its tell is published: the strike has started)
     this.stampStart(ctx);
   }
@@ -2681,7 +2687,10 @@ export class PhantomActor implements EnemyActor, Hunter {
     }
     if (!this.returnPlain) {
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
-      if (this.hunter) this.hc?.stampTell(this, ctx.time);
+      if (this.hunter) {
+        this.hc?.stampTell(this, ctx.time);
+        this.huntCommitAim(ctx);
+      }
       this.noteStrike(ctx); // (its tell is published: the strike has started)
     }
   }
@@ -2703,9 +2712,11 @@ export class PhantomActor implements EnemyActor, Hunter {
     const exclude: Actor[] = p ? [this, p] : [this];
     // (pursuit) at a FAST-MOVING player the leap aims where he will be when it lands (his velocity × the leap time): a
     // player who runs on into it is struck; one who stops, turns or rolls clears it (its mark and tell unchanged)
-    // (THE HUNT: an awake hunter leaps as a pursuer does)
-    if (target && p && p.alive() && this.unleashed && Math.hypot(p.vel.x, p.vel.z) >= PHANTOM_AI.leadMinSpeed)
+    if (target && p && p.alive() && this.pursuingNow && Math.hypot(p.vel.x, p.vel.z) >= PHANTOM_AI.leadMinSpeed)
       target = { x: target.x + p.vel.x * PHANTOM.leapTime, y: target.y, z: target.z + p.vel.z * PHANTOM.leapTime };
+    // (THE HUNT: the LED CUT) committed at its mark: where he would be had he kept that velocity
+    if (target && this.hunter && this.huntAim) target = { x: this.huntAim.x, y: target.y, z: this.huntAim.z };
+    this.huntAim = null;
     const to = target ? this.finalLanding(ctx, this.pos, target, exclude, this.seqFrom ?? this.pos) : { ...this.pos };
     this.leapTo = to;
     if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
@@ -3257,7 +3268,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     const seed = () => this.id * 1000 + this.searchCount++;
     const lead = this.huntLead(ctx, p);
     if (lead) {
-      const r = searchAppearPoint(ctx, this, p, lead, seed(), this.appearFilter(), { allowView: true });
+      // ranked by his travel reversed: the preferred "behind" is AHEAD of the lead point, so a runner meets the cut
+      const r = searchAppearPoint(ctx, this, p, lead, seed(), this.appearFilter(), { allowView: true, rankYaw: Math.atan2(-p.vel.x, -p.vel.z) });
       if (r.chosen) return r;
     }
     const r = searchAppearPoint(ctx, this, p, target, seed(), this.appearFilter());
@@ -3273,6 +3285,14 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (!this.hc.ground.inside(x, z) || this.hc.ground.glade(x, z)) return null;
     const g = ctx.physics.groundHeight(x, z, p.pos.y + 2);
     return Number.isFinite(g.y) ? { x, y: g.y, z } : null;
+  }
+  /** THE LED CUT's aim, committed when its mark opens: against a player at or above the lead speed, where he will be when
+   *  it lands if he keeps his velocity (tell + leap); else none (the ordinary aim at launch). */
+  private huntCommitAim(ctx: SimContext): void {
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const sp = p ? Math.hypot(p.vel.x, p.vel.z) : 0;
+    const T = PHANTOM.appearTell + PHANTOM.leapTime;
+    this.huntAim = p && sp >= PHANTOM_AI.leadMinSpeed - 1e-9 ? { x: p.pos.x + p.vel.x * T, y: p.pos.y, z: p.pos.z + p.vel.z * T } : null;
   }
   /** Into a SHADOW: today's vanish, then gone and held — phased, harmless, untargetable, no search of its own. */
   private huntPhaseOut(ctx: SimContext): void {

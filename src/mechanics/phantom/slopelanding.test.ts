@@ -55,14 +55,24 @@ describe('phantoms can hit a player standing on a slope (the slope-landing fix)'
     expect(TERRAIN_RIDE).toBeLessThan(0.45);
   });
 
-  it('the forest’s real dead cell (journey seed 1, (−8.4, 620.4), 9° woods beside group 262): a leashed group arrives by portal and hits a player standing there', () => {
+  it('the forest’s real dead cell (journey seed 1, (−8.4, 620.4), 9° woods): a leashed group arrives by portal and hits a player standing there', () => {
     // (on main before the fix: 8 strikes started in 16 s, 0 portal arrivals, 0 hits — every leap shortened to nothing)
+    // Self-contained (the journey coder's forest re-posts the old group 262 as hunters): three PLAIN leashed phantoms 6 m
+    // around the same real cell, on the journey's own terrain — and the cell's premise (a ≥ 7° slope) asserted, so a ground
+    // change that removes the case says so instead of passing vacuously.
     const L = buildJourney(1) as B;
-    L.spawns.enemies = L.spawns.enemies.map((e: B) => (e.ambush?.pursue ? { ...e, ambush: { at: e.ambush.at, radius: e.ambush.radius } } : e));
-    const g = L.spawns.enemies.filter((e: B) => e.class === 'phantom' && e.groupId === 262);
-    expect(g.length).toBeGreaterThan(0);
     const ground = (x: number, z: number) => setupReal([], at(x, 80, z), L).sim.physics.groundHeight(x, z, 90).y;
     const y = ground(-8.4, 620.4);
+    const slope = Math.max(...[0, 1, 2, 3].map((k) => {
+      const a = (k * Math.PI) / 4, d = 1;
+      return (Math.abs(ground(-8.4 + Math.sin(a) * d, 620.4 + Math.cos(a) * d) - ground(-8.4 - Math.sin(a) * d, 620.4 - Math.cos(a) * d)) / (2 * d));
+    }));
+    expect(Math.atan(slope) * (180 / Math.PI), 'the cell still slopes like the woods it was found in').toBeGreaterThanOrEqual(7);
+    const g = [0, 1, 2].map((k) => {
+      const a = (k * 2 * Math.PI) / 3 + 0.4;
+      const x = -8.4 + Math.sin(a) * 6, z = 620.4 + Math.cos(a) * 6;
+      return spawn(9262 + k, at(x, ground(x, z), z), a + Math.PI, 'phantom', { groupId: 9262 });
+    });
     const w = setupReal(g, at(-8.4, y + 0.01, 620.4), L) as B;
     w.player.health.max = 999;
     w.player.health.hp = 999;

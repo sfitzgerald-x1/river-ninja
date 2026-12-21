@@ -2,6 +2,13 @@
 // dispersed hidden white assassins hunt the player BY EAR. One controller per Hunt (huntController.ts); its members are
 // the ambush-marked phantom spawns naming its id.
 //
+// STATED RULES (beyond the contract's text; the Mechanics Lead's rulings, each with its test):
+//   - THE LED CUT (accepted on 5c0e2184; huntlead.test.ts): against a player at or above the lead speed (8.5 m/s) the
+//     arrival's mark is placed AHEAD along his travel (the lead's search ranked by his travel: just beyond the lead
+//     point, so a runner meets it), and the cut's aim is COMMITTED when the mark opens — where he will be when it lands
+//     if he keeps the velocity he had then. A straight sprinter who never dodges takes it (20 / 20); a STOP, a TURN or a
+//     ROLL on the mark clears it (20 / 20 each). Marks and tells unchanged; every other phantom unchanged.
+//
 // This file holds the hunt's pure rules: its tuning (PHANTOM_AI.hunt), its ground (the bounds polygon, the exact
 // on-trail test, the glades), the player's pace and the notice by ear, and the authoring validation (MEMBERSHIP).
 import type { Actor, EnemySpawn, Hunt, Level } from '../../core/contract';

@@ -2,6 +2,8 @@
 // ONE ROW PER CLAUSE of the contract's `Hunt` doc (#449), each named by its clause.
 import { describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../core/math';
+import { box3 } from '../../core/math';
+import type { Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { HUNT, hears, HuntGround, paceOfPlayer } from './hunt';
 import { at, ENTRY, GLADE, huntField, huntWorld, HUNT_ID, NEST, PAIR, Puppet, traceOf } from './huntkit';
@@ -437,6 +439,38 @@ describe('THE HUNT: one row per clause of the contract', () => {
     expect(on.promos).toBeGreaterThan(2);
     expect(first).toBe(-1);
     expect(on.log).toEqual(off.log);
+  }, BACKSTOP);
+  it('ARRIVALS (in-view fallback): his back to the end of a dead-end niche at the bounds\' edge, looking in — only points IN his view exist: the mark opens in front of him, in view, with its full tell, and he is struck (no refuge); one out-of-view point (the niche opened at his flank) → that one is used', () => {
+    const PH = 6;
+    const wall = (x0: number, z0: number, x1: number, z1: number): Solid => ({ id: 9000 + Math.round(x0 * 7 + z0 * 13 + x1 * 17 + z1 * 19), box: box3(x0, 0, z0, x1, PH, z1), material: 'stone', tag: 'niche' });
+    const run = (openFlank: boolean) => {
+      const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(0, 0, 70)] });
+      // the niche: 2.6 m wide, 4 m deep, its back at the bounds' edge (z 90); he stands at its back, facing −Z (in)
+      f.level.solids.push(wall(-1.8, 89.6, 1.8, 90.4), wall(1.3, 86, 1.8, 90));
+      if (!openFlank) f.level.solids.push(wall(-1.8, 86, -1.3, 90));
+      const pl = new Puppet(at(0, 0, 89));
+      pl.plan = () => ({ pos: at(0, 0, 89), yaw: Math.PI });
+      const w = huntWorld(f.level, pl, { activation: true });
+      w.run(0.1);
+      const h = w.hunters[0];
+      h.receiveHit({ attackerId: pl.id, damage: 1, kind: 'shuriken', knockback: { x: 0, y: 0, z: 0 }, pos: { ...h.pos } } as never, w.sim.context(undefined as never, FIXED_DT));
+      w.run(10, undefined, () => pl.hits.length > 0 && !openFlank);
+      const ap = w.ev('teleport', (p) => p.actorId === h.id && p.phase === 'appear')[0];
+      const tell = w.ev('enemyTelegraph', (p) => p.enemyId === h.id)[0];
+      const to = ap?.p.to as Vec3 | undefined;
+      const off = to ? Math.abs(((Math.atan2(to.x - 0, to.z - 89) - Math.PI + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) * (180 / Math.PI) : NaN;
+      return { to, off, tell, hit: pl.hits[0]?.t ?? -1, wake: w.ev('ambush')[0]?.time ?? -1 };
+    };
+    const closed = run(false);
+    const open = run(true);
+    console.log(`[hunt in-view] niche closed: mark ${closed.to ? `(${closed.to.x.toFixed(1)}, ${closed.to.z.toFixed(1)})` : '-'} ${closed.off.toFixed(0)}° off his view, tell ${closed.tell?.p.duration}, struck ${closed.hit >= 0 ? (closed.hit - closed.wake).toFixed(2) + ' s after the wake' : 'never'} · flank open: mark ${open.to ? `(${open.to.x.toFixed(1)}, ${open.to.z.toFixed(1)})` : '-'} ${open.off.toFixed(0)}° off`);
+    expect(closed.to).toBeDefined();
+    expect(closed.off).toBeLessThan(60); // in his view
+    expect(closed.tell.p.duration as number).toBeCloseTo(0.8, 6); // its full tell
+    expect(closed.hit).toBeGreaterThan(0);
+    expect(closed.hit - closed.wake).toBeLessThan(4); // within the hunt's ordinary rhythm
+    expect(open.to).toBeDefined();
+    expect(open.off).toBeGreaterThanOrEqual(60); // the out-of-view point is used
   }, BACKSTOP);
 });
 void HUNT_ID;
