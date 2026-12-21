@@ -11,6 +11,12 @@
 //
 // Off-scene render paths (a pond's mirror scene into its own target) are only reached through `extra`: pass each
 // { scene, target } there; anything not passed is not warmed.
+//
+// LIFETIME: the shadow-variant step keeps its depth materials (two ShadowWarmSets per renderer, lit and zero-light,
+// at most 2 × 512 MeshDepthMaterials) for as long as the renderer lives, so a later warm-up reuses them and acquires no
+// program. Whoever disposes a renderer that was warmed must call `disposeShadowWarmSets(renderer)` FIRST: after
+// `renderer.dispose()` the materials' dispose no longer reaches that renderer's program cache, and the programs stay.
+// (The game's renderer lives as long as the page and is never disposed.)
 import * as THREE from 'three';
 
 export interface WarmStats {
@@ -164,7 +170,8 @@ function setsFor(renderer: object): { lit: ShadowWarmSet; dark: ShadowWarmSet } 
   if (!s) warmSets.set(renderer, (s = { lit: new ShadowWarmSet(), dark: new ShadowWarmSet() }));
   return s;
 }
-/** Release the warm-up's depth materials for `renderer` (a level teardown / renderer dispose); the next warm-up makes new ones. */
+/** Release the warm-up's depth materials for `renderer`; the next warm-up makes new ones. Call it BEFORE `renderer.dispose()` (after it, the
+ *  programs these materials hold are no longer released: see the file header). */
 export function disposeShadowWarmSets(renderer: object): void {
   const s = warmSets.get(renderer);
   if (!s) return;
@@ -174,25 +181,41 @@ export function disposeShadowWarmSets(renderer: object): void {
 }
 
 type ShadowLight = THREE.Object3D & { isLight?: boolean; shadow?: { needsUpdate: boolean; autoUpdate: boolean } };
-/** Snapshot the renderer's and every shadow-casting light's shadow update flags; returns their restore. */
-function saveShadowFlags(sm: NonNullable<WarmRenderer['shadowMap']>, scene: THREE.Object3D): { lights: ShadowLight[]; restore: () => void } {
+/**
+ * Snapshot the shadow update flags the warm-up can touch: the renderer's shadow map's, and every shadow light's in
+ * `roots` (the main scene AND the extra scenes: their draws run shadow passes too). The restore writes the saved
+ * values back onto `renderer.shadowMap` AS IT IS THEN (a context loss and restore during compileAsync gives the renderer
+ * a NEW shadow map: Sol, #453) and onto the map seen at the start if that is another one. Returns the main scene's
+ * lights (the ones the shadow-variant draws force) and the restore.
+ */
+function saveShadowFlags(renderer: WarmRenderer, scene: THREE.Object3D, roots: readonly THREE.Object3D[]): { lights: ShadowLight[]; restore: () => void } {
   const lights: ShadowLight[] = [];
-  scene.traverse((o) => {
-    const l = o as ShadowLight;
-    if (l.isLight && l.shadow) lights.push(l);
-  });
-  const smNeeds = sm.needsUpdate;
-  const smAuto = sm.autoUpdate;
-  const flags = lights.map((l) => [l.shadow!.needsUpdate, l.shadow!.autoUpdate] as const);
+  const all = new Set<ShadowLight>();
+  const collect = (root: THREE.Object3D, main: boolean) =>
+    root.traverse((o) => {
+      const l = o as ShadowLight;
+      if (!l.isLight || !l.shadow) return;
+      if (main) lights.push(l);
+      all.add(l);
+    });
+  collect(scene, true);
+  for (const r of roots) if (r !== scene) collect(r, false);
+  const sm0 = renderer.shadowMap;
+  const smNeeds = sm0?.needsUpdate;
+  const smAuto = sm0?.autoUpdate;
+  const saved = [...all].map((l) => [l, l.shadow!.needsUpdate, l.shadow!.autoUpdate] as const);
   return {
     lights,
     restore: () => {
-      sm.needsUpdate = smNeeds;
-      if (smAuto !== undefined) sm.autoUpdate = smAuto;
-      lights.forEach((l, i) => {
-        l.shadow!.needsUpdate = flags[i][0];
-        l.shadow!.autoUpdate = flags[i][1];
-      });
+      for (const m of new Set([renderer.shadowMap, sm0])) {
+        if (!m || smNeeds === undefined) continue;
+        m.needsUpdate = smNeeds;
+        if (smAuto !== undefined) m.autoUpdate = smAuto;
+      }
+      for (const [l, needs, auto] of saved) {
+        l.shadow!.needsUpdate = needs;
+        l.shadow!.autoUpdate = auto;
+      }
     },
   };
 }
@@ -277,12 +300,11 @@ export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera:
   // the shadow update flags (the renderer's and each light's) as the caller left them: every draw below may clear them
   // (three resets them after a shadow pass), and the shadow-variant draws force them on; restored whatever happens
   // (Sol, #453: a finished warm-up cleared a requested update; a failed one left a forced one set)
-  const sm0 = renderer.shadowMap;
-  const flags = sm0 ? saveShadowFlags(sm0, scene) : null;
+  const flags = saveShadowFlags(renderer, scene, [scene, ...extra.map((x) => x.scene)]);
   try {
-    return await warmUpInner(renderer, scene, camera, draw, extra, variants, flags?.lights ?? []);
+    return await warmUpInner(renderer, scene, camera, draw, extra, variants, flags.lights);
   } finally {
-    flags?.restore();
+    flags.restore();
   }
 }
 
