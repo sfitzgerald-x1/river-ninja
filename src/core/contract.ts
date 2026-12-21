@@ -484,7 +484,7 @@ export interface Hunt {
  *  only) owns the `bar` boxes of the level's barred gates and nothing else; physics receives one composed
  *  dynamic-solid list. A lift never emits `gate` and never changes a boss's door, ward or seal.
  *  THE RULE. Solid from load, for the player and enemies alike. After the step's actor and projectile updates, a
- *  gate lifts ONCE, and stays lifted, on the first step where it has no COUNTED member: an authored `Level.enemies`
+ *  gate lifts ONCE, and stays lifted, on the first step where it has no COUNTED member: an authored `Level.spawns.enemies`
  *  spawn of one of `groups` that has hp remaining, is not gone from the sim, and has its feet inside the closed
  *  `court` box (its faces inclusive). Runtime actors (ids ≥ 10000) never count, nor does a boss's group or his
  *  escorts. So a member that is dead, fell, fled, was knocked out of the court or stands on a wall top, roof or
@@ -513,6 +513,9 @@ export interface BarredGate {
   groups: number[];
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
+  /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
+   *  'portcullis'. */
+  look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -1398,8 +1401,9 @@ export interface GameEvents {
   /** A barred gate lifted (see BarredGate). A live lift is emitted once per gate per run, when its court has no
    *  counted member. Each resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved
    *  lift or an empty restored court. Both are emitted after collision is removed, with `pos` at the centre of the union
-   *  of the bar boxes. On a live lift, VFX lifts the bar over `liftIn` s and plays its creak; the HUD may flash. On a
-   *  snapshot, draw it already open and play no sound. */
+   *  of the bar boxes. On a live lift, the world renderer lifts the bar over `liftIn` s and VFX plays its ink-dust
+   *  burst along it; the HUD may show a quiet cue. On a snapshot, the bar is drawn already open with no effect.
+   *  (The game has no audio.) */
   barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
   playerRespawn: { pos: Vec3 };
   /** The player was put back on his last safe ground without dying: out of deep water ('water'), from a kill volume or the
