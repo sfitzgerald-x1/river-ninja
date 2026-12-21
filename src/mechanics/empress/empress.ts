@@ -351,11 +351,13 @@ export class EmpressActor implements BossActor {
   /** EMPRESS-FAIR: her tells' ids (unique for the run) and the warnings still live (tellId → the time its danger starts) */
   private tellSeq = 0;
   private readonly liveTells = new Map<number, number>();
+  /** (groundTellEnd) the tells that were lit: only these may end */
+  private readonly litTells = new Set<number>();
   /** (tests) every settlement, in order */
   readonly tellLog: { id: number; how: 'lit' | 'cancel' | 'lit twice' }[] = [];
   private nextMeteorAt = -Infinity;
   /** METEOR: the struck footprint while it burns, and each body's time on it. */
-  private burningTop: { box: Box3; until: number } | null = null;
+  private burningTop: { box: Box3; until: number; tellId?: number } | null = null;
   private readonly burnOn = new Map<number, { next: number }>();
 
   private act: Act = 'dormant';
@@ -701,6 +703,8 @@ export class EmpressActor implements BossActor {
   private clearAll(ctx: SimContext): void {
     // EMPRESS-FAIR: her reset, death, his death, a disengage: every warning still live will not reach its danger
     for (const id of [...this.liveTells.keys()]) this.cancelTell(ctx, id);
+    // ... and every LIT ring still closing stops hurting now: its end
+    for (const e of this.effects) if (e.kind === 'ring' && !e.pending) this.endRing(ctx, e);
     this.effects.length = 0;
     this.resolve = null; // R3: no window survives a reset / her death / his death
     this.windowUntil = -Infinity;
@@ -708,6 +712,7 @@ export class EmpressActor implements BossActor {
     this.meteor = null;
     this.campT = 0;
     this.perchTop = null;
+    if (this.burningTop) this.endTell(ctx, this.burningTop.tellId);
     this.burningTop = null;
     this.burnOn.clear();
     for (const k of [...this.lands.keys()]) this.unland(k);
@@ -1170,6 +1175,7 @@ export class EmpressActor implements BossActor {
             for (const id of [...this.myPatches]) this.fire.quench(c, id);
             this.myPatches.clear();
           }
+          if (this.burningTop) this.endTell(c, this.burningTop.tellId);
           this.burningTop = null;
           this.burnOn.clear();
           this.standDownLatch(c);
@@ -2501,7 +2507,7 @@ export class EmpressActor implements BossActor {
     }
     // the struck footprint burns — exactly the marked box at its height, nothing else (not a disc: a disc reached a second
     // ledge beside it); her own ticks, not a fire-field patch
-    this.burningTop = { box: m.hurt, until: ctx.time + METEOR.burn };
+    this.burningTop = { box: m.hurt, until: ctx.time + METEOR.burn, tellId: m.tellId };
     // SOL #440 (1): the meteor resolves at its impact: her opening follows (once her feet are on the floor), as after every cast
     // — opened HERE, on the impact step, before her behaviour can choose another action this step (Sol's re-read: she began
     // rising on the impact tick and the opening came 1.90 s later)
@@ -2513,6 +2519,7 @@ export class EmpressActor implements BossActor {
     const bt = this.burningTop;
     if (!bt) return;
     if (ctx.time >= bt.until - 1e-9) {
+      this.endTell(ctx, bt.tellId); // (already ended on the step before, when that step knew it was the last)
       this.burningTop = null;
       this.burnOn.clear();
       return;
@@ -2532,6 +2539,14 @@ export class EmpressActor implements BossActor {
       st.next = ctx.time + 1.0;
       const bb = a.bounds();
       deliverHit(ctx, a, makeHit(this, a, { kind: 'enemyFire', damage: 1, knockback: 0, pos: { x: (bb.min.x + bb.max.x) / 2, y: bb.min.y, z: (bb.min.z + bb.max.z) / 2 } }));
+    }
+    // the next step (at ctx.time + ctx.dt: the sim advances by this step's own dt) expires it: THIS was its last possible
+    // tick — its end now, after this step's damage check
+    // (and it is RETIRED on this step, after its damage checks: the next step would only expire it, with no check)
+    if (this.burningTop === bt && ctx.time + ctx.dt >= bt.until - 1e-9) {
+      this.endTell(ctx, bt.tellId);
+      this.burningTop = null;
+      this.burnOn.clear();
     }
   }
   /** METEOR (tests / bench): the pending mark, the camp timer. */
@@ -3210,6 +3225,23 @@ export class EmpressActor implements BossActor {
     if (k >= 0) this.effects.splice(k, 1);
   }
 
+  /** A LIT ring's end (VFX: its paint ends on the step it can no longer hurt — never on a renderer clock): `groundTellEnd`,
+   *  once per lit ring (never for a cancelled one: a warning that never lit is settled by groundTellCancel). The event is
+   *  the captain's contract line (pending): emitted through a cast until it lands. */
+  private readonly endedTells = new Set<number>();
+  private endRing(ctx: SimContext, e: RingEffect): void {
+    this.endTell(ctx, e.tellId);
+  }
+  /** `groundTellEnd` (contract): once per LIT announced tell, on the step after which it deals no more damage — her ring
+   *  (the step it closes and is dropped), her line (its ignition step: it hurts only then; its discs are fire-field zones of
+   *  their own), the meteor (the step its burn's last tick is possible) and any of them cleared by her reset, death or his
+   *  respawn. Never for a cancelled tell (never lit), never twice. */
+  private endTell(ctx: SimContext, tellId: number | undefined): void {
+    if (tellId === undefined || this.endedTells.has(tellId) || !this.litTells.has(tellId)) return;
+    this.endedTells.add(tellId);
+    ctx.events.emit('groundTellEnd', { ownerId: this.id, tellId });
+  }
+
   /** The fan. Returns E7's SWEPT contact time: when the centre bolt first touches a body STANDING STILL at P (a body moving
    *  toward the bolts is met sooner: the flight time to a still target, not a safe time). */
   private castFan(ctx: SimContext, P: Vec3): number {
@@ -3323,6 +3355,7 @@ export class EmpressActor implements BossActor {
       // it ignites at its centre exactly startTime + closeTime (groundTell), admitted again then (B3)
       if (ctx.time + 1e-9 >= e.start + EMPRESS.ring.closeTime) {
         drop(e);
+        this.endRing(ctx, e); // (after this step's damage check: the step its paint may end on)
         const disc = this.placeable(ctx, [{ pos: { ...e.centre }, r: EMPRESS_AI.ringCentrePatch }]);
         const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
         if (disc.length && (!P || this.admitFire(ctx, disc, P, false))) this.ignite(ctx, disc[0].pos, disc[0].r, 'ring');
@@ -3413,9 +3446,13 @@ export class EmpressActor implements BossActor {
       if (!ctx.physics.lineOfSight(from, { x: feet.x, y: feet.y + 1.0, z: feet.z })) continue;
       if (a === ctx.player && this.openingActive(ctx.time)) continue; // (SOL #440, third read: openingActive gates every damage source of hers)
       deliverHit(ctx, a, makeHit({ id: this.id, pos: feet }, a, { kind: 'enemyFire', damage: EMPRESS.line.damage, knockback: 2, from: { x: feet.x + 0.01, y: feet.y, z: feet.z } }));
-      if (this.silenced) return true; // (lit: a delivery silenced her mid-way)
+      if (this.silenced) {
+        this.endTell(ctx, e.tellId); // (lit and over: a delivery silenced her mid-way)
+        return true;
+      }
     }
     for (const d of discs) this.ignite(ctx, d.pos, d.r, 'line');
+    this.endTell(ctx, e.tellId); // a line hurts only on its ignition step: its end is that step (its discs are fire zones of their own)
     return true;
   }
 
@@ -3676,6 +3713,7 @@ export class EmpressActor implements BossActor {
       return;
     }
     this.stats.tellsDelivered++;
+    this.litTells.add(id);
     this.tellLog.push({ id, how: 'lit' });
     // SOL #440 (3): the renderer lights it on THIS event (published with litEvent), never on its clock
     ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: id });

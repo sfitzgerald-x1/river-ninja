@@ -84,11 +84,20 @@ describe('InkPost targets', () => {
     const items=[{object:excluded[0],material:additive},{object:excluded[1],material:overlay},
       {object:excluded[2],material:opaque},{object:mixed,material:alpha}];
     const slots=post['frontObjects'];
-    let passes=0;
+    const extras=post.warmExtras();
+    expect(extras).toHaveLength(1);
+    const [mask]=extras;
+    let target:T.WebGLRenderTarget|null=null;
+    let passes=0,maskDraws=0;
     const renderer={
       shadowMap:{autoUpdate:true},autoClear:true,
-      renderLists:{get:()=>({transparent:items})},getRenderTarget:()=>null,setRenderTarget:()=>{},
+      renderLists:{get:()=>({transparent:items})},getRenderTarget:()=>target,
+      setRenderTarget:(next:T.WebGLRenderTarget|null)=>{target=next;},
       render:(object:T.Object3D)=>{
+        if(object===mask.scene) {
+          expect(target).toBe(mask.target);
+          maskDraws++;
+        }
         if(object!==scene || renderer.autoClear) return;
         passes++;
         expect(excluded.some(o=>o.layers.test(camera.layers))).toBe(false);
@@ -103,6 +112,7 @@ describe('InkPost targets', () => {
     items.pop();frame();
     items.splice(4);frame();
     expect(passes).toBe(2);
+    expect(maskDraws).toBe(passes);
     expect(post['frontObjects']).toBe(slots);
     expect(slots).toEqual([null,null]);
     expect([spray,mist,...excluded].every(o=>o.layers.mask===1)).toBe(true);
