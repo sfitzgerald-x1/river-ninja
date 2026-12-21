@@ -79,15 +79,20 @@ export function census(root: THREE.Object3D, camera: THREE.Camera, topPerOwner =
   pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   frustum.setFromProjectionMatrix(pv);
   const by = new Map<string, { draws: number; tris: number; meshes: { label: string; draws: number; tris: number }[] }>();
-  /** instances a plain InstancedBufferGeometry draws: min(instanceCount, every instanced attribute's count ÷ its
-   *  meshPerAttribute), as three bounds it; 1 for an ordinary geometry */
+  /** instances a plain InstancedBufferGeometry draws, as three bounds it: min(instanceCount, the instanced attributes'
+   *  count × meshPerAttribute — an InstancedBufferAttribute, or an interleaved attribute whose buffer is an
+   *  InstancedInterleavedBuffer); 1 for an ordinary geometry. (three takes the first instanced attribute it binds; with
+   *  several of different lengths the smallest is the safe bound, and they agree in practice.) */
   const instancesOf = (g: THREE.BufferGeometry | undefined): number => {
     const ig = g as THREE.InstancedBufferGeometry | undefined;
     if (!ig?.isInstancedBufferGeometry) return 1;
     let n = ig.instanceCount;
     for (const a of Object.values(ig.attributes)) {
       const ia = a as THREE.InstancedBufferAttribute;
-      if (ia.isInstancedBufferAttribute) n = Math.min(n, Math.floor(ia.count / (ia.meshPerAttribute || 1)));
+      const il = a as THREE.InterleavedBufferAttribute;
+      const data = il.isInterleavedBufferAttribute ? (il.data as THREE.InstancedInterleavedBuffer & { isInstancedInterleavedBuffer?: boolean }) : null;
+      if (ia.isInstancedBufferAttribute) n = Math.min(n, ia.count * ia.meshPerAttribute);
+      else if (data?.isInstancedInterleavedBuffer) n = Math.min(n, data.count * data.meshPerAttribute);
     }
     return Number.isFinite(n) ? Math.max(0, n) : 1;
   };
