@@ -1,15 +1,19 @@
 // THE HUNT on the fixture field (huntkit.ts): the controller's PINS first (the Lead's (i)–(iii) and the step order), then
 // ONE ROW PER CLAUSE of the contract's `Hunt` doc (#449), each named by its clause.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../core/math';
 import { box3 } from '../../core/math';
 import type { Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import { HUNT, hears, HuntGround, huntMembership, paceOfPlayer } from './hunt';
+import { HUNT, HUNT_WAVES, hears, HuntGround, huntMembership, paceOfPlayer } from './hunt';
 import { at, ENTRY, GLADE, huntField, huntWorld, HUNT_ID, NEST, PAIR, Puppet, traceOf } from './huntkit';
 import type { PhantomActor } from './phantom';
 
 const BACKSTOP = 120_000;
+// One endless wave: the clause rows that the waves deliberately suspend in a lull (promotions, the call) test the clause
+const WAVES0 = { ...HUNT_WAVES };
+const noWaves = () => Object.assign(HUNT_WAVES, { wave: 1e9 });
+afterEach(() => Object.assign(HUNT_WAVES, WAVES0));
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const walkFrom = (from: Vec3, dir: Vec3, speed: number, t0 = 0) => (t: number) => {
   const l = Math.hypot(dir.x, dir.z);
@@ -311,6 +315,7 @@ describe('THE HUNT: one row per clause of the contract', () => {
     }
   }, BACKSTOP);
   it('PROMOTION: a striker killed → its slot refilled by a shadow, ONLY through an ordinary marked arrival (its `appear` before its telegraph; `shadow` clears when the mark opens)', () => {
+    noWaves(); // (the clause itself: a lull suspends promotions and the call — huntwaves.test.ts)
     const f = huntField({ spacing: 9, glade: false });
     const pl = new Puppet(at(0, 0, -30));
     pl.plan = walkFrom(at(0, 0, -30), at(0, 0, 1), 10);
@@ -352,6 +357,7 @@ describe('THE HUNT: one row per clause of the contract', () => {
     expect(to.z - atSearch!.z).toBeGreaterThan(4); // ahead of where he was when it started
   }, BACKSTOP);
   it('GLADES: stepping in — pending arrivals cancelled (`teleportCancelled`), strikers become shadows, no new mark, no damage inside, shadows ≥ 2 m beyond its edge; leaving refills the slots by marked arrivals', () => {
+    noWaves(); // (the clause itself: a lull suspends promotions and the call — huntwaves.test.ts)
     const f = huntField({ spacing: 9 });
     const pl = new Puppet(at(0, 0, 20));
     pl.plan = walkFrom(at(0, 0, 20), at(0, 0, 1), 10);
@@ -638,8 +644,9 @@ describe('THE HUNT: one row per clause of the contract', () => {
         const sp = Math.hypot(pl.vel.x, pl.vel.z);
         if (sp < 8.5) return;
         const cx = pl.pos.x + pl.vel.x * 0.8, cz = pl.pos.z + pl.vel.z * 0.8;
-        if (!g.inside(cx, cz)) {
-          beyond++; // (his cut would fall beyond the bounds: no led point is legal — an ordinary mark, stated)
+        const ux = pl.vel.x / sp, uz = pl.vel.z / sp;
+        if (!g.inside(cx, cz) || !g.inside(cx + ux * 2, cz + uz * 2)) {
+          beyond++; // (his cut falls beyond or within 2 m of the bounds' edge: no led point is legal — an ordinary mark, stated)
           return;
         }
         led++;

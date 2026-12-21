@@ -8,6 +8,7 @@
 //     point, so a runner meets it), and the cut's aim is COMMITTED when the mark opens — where he will be when it lands
 //     if he keeps the velocity he had then. A straight sprinter who never dodges takes it (20 / 20); a STOP, a TURN or a
 //     ROLL on the mark clears it (20 / 20 each). Marks and tells unchanged; every other phantom unchanged.
+//   - WAVES AND LULLS (HUNT_WAVES, above; huntfield's wave rows): stalked, struck, stalked — never continuous pressure.
 //   - NO HIGH TOPS (the Lead's ruling on the boss reviewer's 6 m platform): a hunt assumes its bounds hold no standable
 //     top beyond the phantom's reach (APPEAR.strikeUp, 2.0 m above the ground round it) — the level's to keep; hunt
 //     validation (`huntMembership().tops`) reports one, never throws. Meanwhile a striker with no strike of any kind
@@ -24,8 +25,16 @@ import { MOVE } from '../shared/tuning';
 
 export type { Hunt };
 
+/** WAVES AND LULLS (the Mechanics Lead's ruling on the real forest's rows): the pack attacks in a WAVE of up to `wave`
+ *  telegraph starts (hunt-wide ≥ startGap apart; a cancelled or missed attempt and a killed teller count), then FALLS
+ *  BACK — every striker a shadow, no telegraph starts — for a LULL that ends after `lull` s or once he has travelled
+ *  `lullTravel` m (XZ) since the wave's last start, whichever first; then the next wave by ordinary marked arrivals.
+ *  Mutable for the sizing bench; the chosen cell is the shipped default. */
+export const HUNT_WAVES = { wave: 3, lull: 8, lullTravel: 30 };
+
 /** The hunt's tuning (the Lead's numbers; the contract states only the rules). Exposed as PHANTOM_AI.hunt. */
 export const HUNT = {
+  waves: HUNT_WAVES,
   /** NOTICE BY EAR (m from the hunter's post, in plan), by the player's pace, on a trail / off the trails. Sneaking is
    *  heard only within `sneak` and only from the hunter's FRONT half (its post's yaw ± 90°, the boundary included);
    *  below `stillBelow` he is not heard whatever his state. */

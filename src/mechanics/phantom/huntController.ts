@@ -29,9 +29,10 @@ export interface Hunter extends Actor {
   huntWake(ctx: SimContext, role: 'striker' | 'shadow'): void;
   /** a shadow takes a striker slot: it comes back only through an ordinary marked arrival */
   huntPromote(ctx: SimContext): void;
-  /** he is inside a glade: its pending arrival is cancelled, its open tell finishes only if its landing is outside every
-   *  glade, it is demoted to a shadow at once or after it resolves */
-  huntGlade(ctx: SimContext, ground: HuntGround): void;
+  /** it FALLS BACK to a shadow — he is inside a glade (`glade` given: its open tell finishes only if its landing is
+   *  outside every glade) or a lull began (null): its pending arrival is cancelled, it is demoted at once, and a tell
+   *  allowed to finish phases after it resolves */
+  huntFallBack(ctx: SimContext, glade: HuntGround | null): void;
   /** the end: every pending attack aborted, home hidden at its post, re-armed at its current health, asleep */
   huntHome(ctx: SimContext): void;
   /** a phased shadow (drawable) */
@@ -43,6 +44,10 @@ export const isHunter = (a: Actor): a is Hunter => typeof (a as Partial<Hunter>)
 
 /** (tests) what the controller did, step by step. */
 export interface HuntStats {
+  waves: number;
+  lulls: number;
+  /** the longest lull so far (s) */
+  longestLull: number;
   notices: number;
   calls: number;
   wakes: number;
@@ -81,13 +86,19 @@ export class HuntController {
   /** every member dead and the end judged: the keeper leaves the sim */
   done = false;
   keeper: HuntKeeper | null = null;
-  readonly stats: HuntStats = { notices: 0, calls: 0, wakes: 0, promotions: 0, ends: 0, steps: 0 };
+  readonly stats: HuntStats = { waves: 0, lulls: 0, longestLull: 0, notices: 0, calls: 0, wakes: 0, promotions: 0, ends: 0, steps: 0 };
   /** the hunt-wide clock of telegraph starts: by whom, when */
   private lastTell: { t: number; by: Hunter } | null = null;
   private stepAt = NaN;
   private outsideSince: number | null = null;
   private died = false;
   private listening = false;
+  /** WAVES AND LULLS: the phase, the starts of this wave, when the lull began and his travel since */
+  phase: 'wave' | 'lull' = 'wave';
+  waveStarts = 0;
+  private lullFrom = 0;
+  private lullTravel = 0;
+  private lastXZ: { x: number; z: number } | null = null;
   /** direct wakes received between steps (a non-assassination hit), judged at the next step */
   private readonly queued = new Set<Hunter>();
 
@@ -103,11 +114,20 @@ export class HuntController {
   /** May hunter `h` open a telegraph at `t`? Starts by DIFFERENT hunters ≥ startGap apart — measured from the START,
    *  whatever became of its hunter since (killed in its tell, it still counts: the reviewer's read of d83693bd). */
   tellGapOk(h: Hunter, t: number): boolean {
+    if (this.phase === 'lull') return false; // (no telegraph starts in a lull)
     const l = this.lastTell;
     return !l || l.by === h || t - l.t >= HUNT.startGap - 1e-9;
   }
   stampTell(h: Hunter, t: number): void {
     this.lastTell = { t, by: h };
+    if (!this.active) return;
+    if (++this.waveStarts >= HUNT.waves.wave) {
+      // the wave's last start: the pack falls back (strikers judged on the next step, before any hunter acts)
+      this.phase = 'lull';
+      this.lullFrom = t;
+      this.lullTravel = 0;
+      this.stats.lulls++;
+    }
   }
   /** Is he (his bounds' centre) inside a glade now? */
   inGlade(p: Actor | null): boolean {
@@ -146,6 +166,8 @@ export class HuntController {
         for (const h of living) if (h.huntRole() !== 'asleep') h.huntHome(ctx);
         this.active = false;
         this.lastTell = null;
+        this.phase = 'wave';
+        this.waveStarts = 0;
         this.queued.clear();
         this.stats.ends++;
         ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'ended', reason, awake: 0 });
@@ -157,6 +179,20 @@ export class HuntController {
     if (!living.length) {
       this.done = true; // nobody left to hunt with (every member dead): the keeper leaves
       return;
+    }
+
+    // (WAVES) his XZ travel during a lull; the lull ends on its time or his travel — the next wave fills by marked arrivals
+    if (c) {
+      // (a jump of more than 1 m in one step — a respawn, a hazard return — is not travel)
+      const d = this.lastXZ ? Math.hypot(c.x - this.lastXZ.x, c.z - this.lastXZ.z) : 0;
+      if (this.phase === 'lull' && d <= 1) this.lullTravel += d;
+      this.lastXZ = { x: c.x, z: c.z };
+    }
+    if (this.phase === 'lull' && (ctx.time - this.lullFrom >= HUNT.waves.lull - 1e-9 || this.lullTravel >= HUNT.waves.lullTravel - 1e-9)) {
+      this.stats.longestLull = Math.max(this.stats.longestLull, ctx.time - this.lullFrom);
+      this.phase = 'wave';
+      this.waveStarts = 0;
+      this.stats.waves++;
     }
 
     // 2. FOUND, then NOTICES and hit / touch WAKES
@@ -184,7 +220,7 @@ export class HuntController {
     this.wake(ctx, living, asleep, wakeGroups, wakeOnly);
 
     // 3. THE CALL: at most one per step
-    if (this.active && p && c && !gladeNow) {
+    if (this.active && p && c && !gladeNow && this.phase === 'wave') {
       const strikers = living.filter((h) => h.huntRole() === 'striker').length;
       const waiting = living.some((h) => h.huntRole() === 'shadow');
       if (living.some((h) => h.huntRole() !== 'asleep') && strikers < HUNT.strikers && !waiting) {
@@ -207,10 +243,12 @@ export class HuntController {
     }
 
     // 4. THE GLADE RULES
-    if (gladeNow) for (const h of living) if (h.huntRole() === 'striker') h.huntGlade(ctx, this.ground);
+    if (gladeNow) for (const h of living) if (h.huntRole() === 'striker') h.huntFallBack(ctx, this.ground);
+    // (WAVES) a lull: every striker falls back to a shadow
+    if (this.phase === 'lull') for (const h of living) if (h.huntRole() === 'striker') h.huntFallBack(ctx, null);
 
     // 5. SLOTS (shadows promoted by ordinary marked arrivals) and SHADOWS (drawn in the band around him)
-    if (p && c && !gladeNow) {
+    if (p && c && !gladeNow && this.phase === 'wave') {
       let strikers = living.filter((h) => h.huntRole() === 'striker').length;
       const shadows = living.filter((h) => h.huntRole() === 'shadow').sort((a, b) => dXZ(a.pos, c) - dXZ(b.pos, c) || a.id - b.id);
       while (strikers < HUNT.strikers && shadows.length) {
@@ -244,13 +282,16 @@ export class HuntController {
       }
       ctx.events.emit('ambush', { groupId: g, pos: cen, duration: HUNT.coverTell });
       for (const h of ms) {
-        h.huntWake(ctx, strikers < HUNT.strikers ? 'striker' : 'shadow');
+        h.huntWake(ctx, strikers < HUNT.strikers && this.phase === 'wave' ? 'striker' : 'shadow');
         if (h.huntRole() === 'striker') strikers++;
         this.stats.wakes++;
       }
     }
     if (!this.active) {
       this.active = true;
+      this.phase = 'wave';
+      this.waveStarts = 0;
+      this.stats.waves++;
       ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'started', awake: living.filter((h) => h.huntRole() !== 'asleep').length });
     }
   }

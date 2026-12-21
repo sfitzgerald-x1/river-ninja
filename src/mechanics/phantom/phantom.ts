@@ -3418,7 +3418,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.perchRetryAt = ctx.time;
     this.seqT = PHANTOM.unseenTime;
   }
-  huntGlade(ctx: SimContext, ground: HuntGround): void {
+  huntFallBack(ctx: SimContext, ground: HuntGround | null): void {
     this.hRole = 'shadow'; // (demoted at once for the slots; a tell allowed to finish phases after it resolves)
     if ((this.seq === 'vanish' || this.seq === 'gone') && !this.huntShadow) {
       // a pending arrival that has not appeared: cancelled ('teleportCancelled' for its portal); it stays gone, a shadow
@@ -3432,7 +3432,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.appearAt = null;
       return;
     }
-    if (this.seq === 'tell' && !this.ground && this.appearAt && this.lastKnown) {
+    if (ground && this.seq === 'tell' && !this.ground && this.appearAt && this.lastKnown) {
       // an open tell finishes only if its actual landing is outside every glade
       const to = this.finalLanding(ctx, this.appearAt, this.lastKnown, [this], this.seqFrom ?? this.appearAt);
       if (ground.glade(to.x, to.z)) this.cancelSequence(ctx, 'blocked');
