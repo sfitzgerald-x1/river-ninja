@@ -46,7 +46,10 @@ import { maySlot, noteArrow, stampEligible, type PressureArcher, type PressureFa
  * (tests, POC pages: nothing prunes them) falls back to its spawns as they are.
  */
 const AUTHORED_TRIGGERS = new WeakMap<Level, readonly { groupId: number; x: number; y: number; z: number; r: number }[]>();
-const triggersOf = (L: Level) => L.spawns.enemies.filter((e) => e.ambush).map((e) => ({ groupId: e.groupId, ...e.ambush!.at, r: e.ambush!.radius }));
+// (a HUNTER's `ambush.at` is no trigger — only its hunt's controller springs it (contract: Hunt): its group's ground is
+// the hunt's `bounds`, a no-draw zone of its own, so hunters add no ambush zone round their posts)
+const isHunter = (L: Level, e: Level['spawns']['enemies'][number]) => e.ambush?.hunt !== undefined && (L.hunts ?? []).some((h) => h.id === e.ambush!.hunt);
+const triggersOf = (L: Level) => L.spawns.enemies.filter((e) => e.ambush && !isHunter(L, e)).map((e) => ({ groupId: e.groupId, ...e.ambush!.at, r: e.ambush!.radius }));
 /** Snapshot `level`'s authored ambush triggers (idempotent: a second call keeps the first snapshot). */
 export function rememberAuthoredZones(level: Level): void {
   if (!AUTHORED_TRIGGERS.has(level)) AUTHORED_TRIGGERS.set(level, triggersOf(level));

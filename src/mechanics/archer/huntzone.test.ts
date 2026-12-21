@@ -115,6 +115,24 @@ describe("A HUNT's GROUND: no archer draws at a target inside it — stand, walk
     expect(s.w.sim.time - g.eligibleAt, 'eligible again once he is out').toBeLessThanOrEqual(2 / 60);
     expect(g.eligibleSince, 'its age starts at the step-out, not before').toBeGreaterThanOrEqual(out - 1e-9);
   });
+  it("a HUNTER's post adds no ambush zone (only its hunt's controller springs it; its ground is the hunt's bounds): a target 5 m outside the forest beside a hunter's post is drawn on", () => {
+    const L = forest();
+    // a hunter of hunt 1 posted on the forest's south edge (its `ambush.at` is no trigger in a valid hunt)
+    L.spawns.enemies = [{ id: 60, kind: 'ninja', pos: { x: -7, y: 0, z: 11 }, yaw: 0, groupId: 9, ambush: { at: { x: -7, y: 0, z: 11 }, radius: 4, hunt: 1 } } as never];
+    const w = arena([archerSpawn(10, at(0, 6, 0), 0)], at(-7, 0, 5), { level: L, player: 'stub' });
+    w.run(0.05);
+    w.alertAll();
+    w.run(6);
+    expect(draws(w), '5 m outside the forest, 6 m from a hunter: drawn on').toBeGreaterThan(0);
+    // the same spawn WITHOUT the hunt marker is an ordinary ambush: its ground (radius 4 + 13 m) is a no-draw zone there
+    const L2 = forest();
+    L2.spawns.enemies = [{ id: 60, kind: 'ninja', pos: { x: -7, y: 0, z: 11 }, yaw: 0, groupId: 9, ambush: { at: { x: -7, y: 0, z: 11 }, radius: 4 } } as never];
+    const w2 = arena([archerSpawn(10, at(0, 6, 0), 0)], at(-7, 0, 5), { level: L2, player: 'stub' });
+    w2.run(0.05);
+    w2.alertAll();
+    w2.run(6);
+    expect(draws(w2), 'an ordinary ambush there: refused').toBe(0);
+  });
   it('no hunts on the level: nothing changes (the same fixture without `hunts`: it draws at the middle of the forest)', () => {
     const L = forest();
     delete L.hunts;
