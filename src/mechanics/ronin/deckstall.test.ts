@@ -12,6 +12,7 @@ import { GateController } from '../../core/gates';
 import { box3 } from '../../core/math';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { buildJourney } from '../../world/ascent/journey';
+import { claimTeleportLock, releaseTeleportLock } from '../phantom';
 import { setupReal } from './testkit';
 import { RONIN_AI } from './ronin';
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -193,7 +194,7 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
   type Move = { appears: number; hidden: number; aborted: number; starts: number[]; hits: number; earlyHits: number; maxGap: number };
   /** The real Player at `ply` facing the Ronin at `him`; during every PRESSED vanish (or only the first) he moves along
    *  `dir` (camera yaw), walking or sprinting; otherwise he stands. Ray test: raycast from his live eye (the reviewer's). */
-  function moveRun(him: Vec3, ply: Vec3, dir: number | null, opts: { sprint?: boolean; crouch?: boolean; every?: boolean; seconds?: number; throws?: boolean; rehide?: boolean } = {}): Move & { landed: number; pressedStarts: number[] } {
+  function moveRun(him: Vec3, ply: Vec3, dir: number | null, opts: { sprint?: boolean; crouch?: boolean; every?: boolean; seconds?: number; throws?: boolean; rehide?: boolean } = {}): Move & { landed: number; pressedStarts: number[]; tiers: Record<string, number> } {
     const lv = level();
     const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
     const face = Math.atan2(him.x - ply.x, him.z - ply.z);
@@ -206,7 +207,7 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     r.notice(w.ctx(), { ...p.pos }, 'boss');
     Object.assign(r.pos, him); Object.assign(p.pos, ply);
     r.yaw = r.wantYaw = Math.atan2(ply.x - him.x, ply.z - him.z);
-    const out: Move & { landed: number; pressedStarts: number[] } = { appears: 0, hidden: 0, aborted: 0, starts: [], hits: 0, earlyHits: 0, maxGap: 0, landed: 0, pressedStarts: [] };
+    const out: Move & { landed: number; pressedStarts: number[]; tiers: Record<string, number> } = { appears: 0, hidden: 0, aborted: 0, starts: [], hits: 0, earlyHits: 0, maxGap: 0, landed: 0, pressedStarts: [], tiers: {} };
     s.events.on('hit', (e: B) => { if (e.attackerId === p.id && e.targetId === r.id && e.damage > 0) out.landed++; });
     const t0 = s.time;
     let inVanish = false, moved = 0, sawAppear = false;
@@ -220,7 +221,9 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
         out.appears++; sawAppear = true;
         const b = p.bounds();
         const eye = { x: p.pos.x, y: b.max.y - 0.15, z: p.pos.z };
-        if (s.physics.raycast(eye, { x: e.to.x, y: e.to.y + 0.3, z: e.to.z })) out.hidden++;
+        // judged by the rule the start was planned under: tier 0 its ground mark, tier 2 his arriving body (tier 3: none)
+        const view = r.lastPressView as string;
+        if (view !== 'any' && s.physics.raycast(eye, { x: e.to.x, y: e.to.y + (view === 'body' ? 1.3 : 0.3), z: e.to.z })) out.hidden++;
       }
     });
     let prev = r.debug().state as string;
@@ -241,7 +244,7 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
       gates.step();
       p.health.hp = p.health.max;
       const st = r.debug().state as string;
-      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) { out.starts.push(s.time - t0); if (r.lastStartPressed) out.pressedStarts.push(s.time - t0); }
+      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) { out.starts.push(s.time - t0); if (r.lastStartPressed) { out.pressedStarts.push(s.time - t0); out.tiers[r.lastPressView] = (out.tiers[r.lastPressView] ?? 0) + 1; } }
       if (prev === 'stepVanish' && st !== 'stepTell' && st !== 'stepVanish' && inVanish) { if (!sawAppear) out.aborted++; }
       if (prev === 'stepVanish' && st !== 'stepVanish') { if (inVanish && go === false && moved === 0) moved = 1; if (inVanish) { inVanish = false; if (moved === 1 && !opts.every) moved = 2; } }
       if (go && moved === 0) moved = 1;
@@ -275,18 +278,21 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     const pr = sw.pair();
     expect(pr).not.toBeNull();
     let appears = 0, aborted = 0;
+    const tiers: Record<string, number> = {};
     {
       for (let k = 0; k < 8; k++)
         for (const sprint of [false, true]) {
           const m = moveRun(pr!.him, pr!.ply, (k * Math.PI) / 4, { sprint });
           appears += m.appears; aborted += m.aborted;
+          for (const [t, n] of Object.entries(m.tiers)) tiers[t] = (tiers[t] ?? 0) + n;
           if (m.hidden || m.earlyHits || m.maxGap > 6.0) console.log(`[deck] sweep FAIL ${sw.label} dir ${k * 45}° ${sprint ? 'sprint' : 'walk'}: ${mfmt(m)}`);
           expect(m.hidden).toBe(0);
           expect(m.earlyHits).toBe(0);
           expect(m.maxGap).toBeLessThanOrEqual(6.0);
         }
     }
-    console.log(`[deck] sweep ${sw.label}: 8 directions × walk/sprint: pressed appears ${appears} (every one in view at its open tick), nothing opened ${aborted}`);
+    console.log(`[deck] sweep ${sw.label}: 8 directions × walk/sprint: pressed appears ${appears} (every one in view at its open tick), nothing opened ${aborted} · pressed starts by tier: 0 mark ${tiers.mark ?? 0} · 1 dash ${tiers.dash ?? 0} · 2 body ${tiers.body ?? 0} · 3 any ${tiers.any ?? 0}`);
+    expect(tiers.any ?? 0).toBe(0); // in his real court the last tier never fires
   }, BACKSTOP);
   it('breaking line during EVERY pressed vanish cannot hold him off: a start within 6 s, always', () => {
     for (const [label, him, ply, dir] of [
@@ -445,7 +451,7 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     }
     return out;
   }
-  it('(Sol r2, a) every ground mark rejected, a clear dash lane: he DASHES within the bound — never idle', () => {
+  it('(Sol r2, a) every ground mark rejected, a clear dash lane: he DASHES — ≤ 6 s IDLE before each start (the press clock stops in tells, recoveries and dashes)', () => {
     const base = level();
     const spot = { x: 44, y: FLOOR, z: 491 };
     const lv: Level = { ...base, zones: [...base.zones, { id: 990001, kind: 'thicket', box: box3(spot.x - 1, FLOOR - 0.1, spot.z - 1, spot.x + 1, FLOOR + 3, spot.z + 1), tag: 'test' }] };
@@ -457,11 +463,12 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     expect(out.length).toBeGreaterThan(0);
     expect(out[0].pressed).toBe(true);
     expect(out[0].st).toBe('dashWindup');
+    expect(out[0].view).toBe('dash');
     expect(out[0].t).toBeLessThanOrEqual(6);
     expect(Math.max(...out.map((o) => o.idle))).toBeLessThanOrEqual(6);
     expect(out.length).toBeGreaterThanOrEqual(2); // and again: never idle with a strike available
   }, BACKSTOP);
-  it('(Sol r2, b) the seed-85 pair, a LOW PARAPET round the crouched player (real sight lines): he still starts within the bound, and the body that arrives is in his view', () => {
+  it('(Sol r2, b) the seed-85 pair, a LOW PARAPET round the crouched player (real sight lines): ≤ 6 s IDLE before each start, and the body that arrives is in his view', () => {
     // a ring of 0.2 m walls 0.8 m from him, their tops just under his crouched eyes: every ground mark beyond is hidden from
     // him; a body's chest above it is not
     const ply = { x: 51.5, y: FLOOR, z: 498.4 };
@@ -492,5 +499,115 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     expect(Math.max(...out.map((o) => o.idle))).toBeLessThanOrEqual(6);
     expect(opened).toBeGreaterThan(0);
     expect(hiddenBody).toBe(0);
+  }, BACKSTOP);
+  // ---- THE TABLE (the Lead's ruling on #445): the pressed choice's predicate, one row per tier — its precondition, what he
+  // starts, what the player sees at the open tick — and the two negatives
+  it('THE TABLE: a pressed choice by tier (0 mark · 1 dash · 2 body · 3 any) and its negatives', () => {
+    const thicketLevel = () => {
+      const base = level();
+      return { ...base, zones: [...base.zones, { id: 990001, kind: 'thicket', box: box3(43, FLOOR - 0.1, 490, 45, FLOOR + 3, 492), tag: 'test' }] } as Level;
+    };
+    const parapetLevel = (top: number) => {
+      const base = level();
+      const c = { x: 51.5, z: 498.4 };
+      const ring: [number, number, number, number][] = [[-1, 0.8, 1, 1.0], [-1, -1.0, 1, -0.8], [0.8, -1, 1.0, 1], [-1.0, -1, -0.8, 1]];
+      return { ...base, solids: [...base.solids, ...ring.map(([x0, z0, x1, z1], k) => ({ id: 990100 + k, box: box3(c.x + x0, FLOOR, c.z + z0, c.x + x1, top, c.z + z1), material: 'stone' as const, tag: 'test-parapet' }))] } as Level;
+    };
+    const SEED85 = { him: { x: 51.5, y: 56.2, z: 505.6 }, ply: { x: 51.5, y: FLOOR, z: 498.4 } };
+    const LANE = { him: { x: 44, y: FLOOR, z: 498 }, ply: { x: 44, y: FLOOR, z: 491 } };
+    type Row = { tier: string; pre: string; lv: () => Level; pair: { him: Vec3; ply: Vec3 }; stub?: (r: B) => void; crouch?: boolean; holdHim?: boolean; want: { st: string; view: string } };
+    const rows: Row[] = [
+      { tier: '0', pre: 'a portal whose ground mark he sees', lv: level, pair: SEED85, want: { st: 'stepVanish', view: 'mark' } },
+      { tier: '1', pre: 'no visible mark; a clear dash lane; he is in the player’s view', lv: thicketLevel, pair: LANE, holdHim: true, stub: (r) => { r.markSeen = () => false; }, want: { st: 'dashWindup', view: 'dash' } },
+      { tier: '2', pre: 'no visible mark; no dash (he on the deck); his arriving body in view (a parapet under the crouched eyes)', lv: () => parapetLevel(52.85), pair: SEED85, crouch: true, want: { st: 'stepVanish', view: 'body' } },
+      { tier: '3', pre: 'no visible mark, no dash, no body in view', lv: level, pair: SEED85, stub: (r) => { r.markSeen = () => false; r.bodySeen = () => false; }, want: { st: 'stepVanish', view: 'any' } },
+      { tier: '¬1', pre: 'NEGATIVE: a visible mark AND a clear dash lane → never the dash', lv: thicketLevel, pair: LANE, holdHim: true, want: { st: 'stepVanish', view: 'mark' } },
+      { tier: '¬1b', pre: 'no visible mark, a clear lane, but the player cannot see him → tier 1 skipped (body)', lv: thicketLevel, pair: LANE, holdHim: true, stub: (r) => { r.markSeen = () => false; r.seesHim = () => false; }, want: { st: 'stepVanish', view: 'body' } },
+      { tier: '¬3', pre: 'NEGATIVE: tier 3 never while tier 1 or 2 exists (marks hidden, lane clear)', lv: thicketLevel, pair: LANE, holdHim: true, stub: (r) => { r.markSeen = () => false; r.seesHim = () => false; r.dashReaches = () => false; }, want: { st: 'stepVanish', view: 'body' } },
+    ];
+    const lines: string[] = [];
+    for (const row of rows) {
+      const { w, r, s, step } = blindWorld((w) => row.stub?.(w.ronin), row.lv(), row.pair.him, row.pair.ply);
+      const eyeNow = () => { const b = w.player.bounds(); return { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 }; };
+      let sees = '';
+      s.events.on('teleport', (e: B) => {
+        if (e.actorId !== r.id || e.phase !== 'appear' || !r.lastStartPressed || sees) return;
+        const mark = s.physics.lineOfSight(eyeNow(), { x: e.to.x, y: e.to.y + 0.3, z: e.to.z });
+        const body = s.physics.lineOfSight(eyeNow(), { x: e.to.x, y: e.to.y + 1.3, z: e.to.z });
+        sees = `mark ${mark ? 'seen' : 'hidden'}, body ${body ? 'seen' : 'hidden'}`;
+      });
+      const input = () => scriptedInput(row.crouch ? ['sneak'] : [], [], [], Math.atan2(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z));
+      let first: { st: string; view: string; t: number } | null = null;
+      let prev = r.debug().state as string;
+      for (let i = 0; i < 8 * 60 && !(first && sees); i++) {
+        if (row.holdHim && r.debug().state === 'idle') { Object.assign(r.pos, row.pair.him); r.vel.x = 0; r.vel.z = 0; }
+        step(input());
+        const st = r.debug().state as string;
+        if (!first && st !== prev && (st === 'stepVanish' || st === 'dashWindup') && r.lastStartPressed) {
+          first = { st, view: r.lastPressView, t: i / 60 };
+          if (st === 'dashWindup') sees = `he ${s.physics.lineOfSight(eyeNow(), { x: r.pos.x, y: r.pos.y + 1.0, z: r.pos.z }) ? 'seen' : 'hidden'} at the dash's start`;
+        }
+        prev = st;
+      }
+      lines.push(`  tier ${row.tier.padEnd(3)} | ${row.pre} | starts ${first?.st ?? 'NOTHING'} (${first?.view ?? '-'}) at ${first ? first.t.toFixed(2) : '-'} s | at the open tick: ${sees || '-'}`);
+      expect(first, row.pre).not.toBeNull();
+      expect(first!.st, row.pre).toBe(row.want.st);
+      expect(first!.view, row.pre).toBe(row.want.view);
+      if (row.want.view === 'mark') expect(sees).toContain('mark seen');
+      if (row.want.view === 'body') expect(sees).toContain('body seen');
+      if (row.want.view === 'dash') expect(sees).toContain('he seen');
+    }
+    console.log(`[deck] THE TABLE (pressed choice):\n${lines.join('\n')}`);
+  }, BACKSTOP);
+  // ---- Sol's third read of #445: two regressions, each failing on 355fe263
+  it('(Sol r3, 1) a clear dash lane, a 1.12 m parapet round the CROUCHED player: no dash wind-up he cannot see — tier 1 is skipped', () => {
+    const base = level();
+    const c = { x: 44, z: 491 };
+    const ring: [number, number, number, number][] = [[-1, 0.8, 1, 1.0], [-1, -1.0, 1, -0.8], [0.8, -1, 1.0, 1], [-1.0, -1, -0.8, 1]];
+    const lv = { ...base, solids: [...base.solids, ...ring.map(([x0, z0, x1, z1], k) => ({ id: 990200 + k, box: box3(c.x + x0, FLOOR, c.z + z0, c.x + x1, FLOOR + 1.12, c.z + z1), material: 'stone' as const, tag: 'test-parapet' }))] } as Level;
+    const him = { x: 44, y: FLOOR, z: 498 };
+    const { w, r, s, step } = blindWorld(undefined, lv, him, { x: c.x, y: FLOOR, z: c.z });
+    const eyeNow = () => { const b = w.player.bounds(); return { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 }; };
+    let unseenDash = 0, dashes = 0;
+    const out: string[] = [];
+    let prev = r.debug().state as string;
+    for (let i = 0; i < 8 * 60; i++) {
+      if (r.debug().state === 'idle') { Object.assign(r.pos, him); r.vel.x = 0; r.vel.z = 0; }
+      step(scriptedInput(['sneak'], [], [], Math.atan2(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z)));
+      const st = r.debug().state as string;
+      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) {
+        out.push(`${st}@${(i / 60).toFixed(2)}${r.lastStartPressed ? `/${r.lastPressView}` : ''}`);
+        if (st === 'dashWindup') { dashes++; if (!s.physics.lineOfSight(eyeNow(), { x: r.pos.x, y: r.pos.y + 1.0, z: r.pos.z })) unseenDash++; }
+      }
+      prev = st;
+    }
+    console.log(`[deck] (Sol r3, 1) parapet 1.12 m round the crouched player on the dash lane: ${out.join(' ') || 'no start'} · dashes ${dashes}, unseen at their start ${unseenDash}`);
+    expect(unseenDash).toBe(0);
+    expect(out.length).toBeGreaterThan(0);
+  }, BACKSTOP);
+  it('(Sol r3, 2) a plan held back by the lock does not keep its tier: covered, then a body comes into view — it opens on the BODY tier, not the last-resort one', () => {
+    const { w, r, step } = blindWorld((w) => { w.ronin.markSeen = () => false; w.ronin.bodySeen = () => false; });
+    const sq = r.squad;
+    // someone else holds the lock — a stand-in squad member that is sequencing — so his plan waits
+    const standIn = { id: 990999, alive: () => true, sequencing: () => true };
+    sq.members.set(990999, standIn);
+    claimTeleportLock(sq, 990999);
+    for (let i = 0; i < 6 * 60; i++) step();
+    const waited = r.pressView;
+    // the cover opens on one side: an arriving body is in view now; the lock clears
+    delete r.bodySeen;
+    releaseTeleportLock(sq, 990999);
+    sq.members.delete(990999);
+    let first: string | null = null;
+    let prev = r.debug().state as string;
+    for (let i = 0; i < 4 * 60 && !first; i++) {
+      step();
+      const st = r.debug().state as string;
+      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup') && r.lastStartPressed) first = `${st}/${r.lastPressView}`;
+      prev = st;
+    }
+    console.log(`[deck] (Sol r3, 2) planned while the lock was held on tier '${waited}', then the body came into view: first start ${first}`);
+    expect(first).toBe('stepVanish/body');
+    void w;
   }, BACKSTOP);
 });
