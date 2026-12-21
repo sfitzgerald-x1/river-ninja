@@ -67,6 +67,9 @@ export interface ReliefInfo {
   zOld?: (z: number) => number;
   /** Faces a post-stretch edit declares (the forest's ground: its spur, wall, ridge and tarn), in the stretched coordinates. */
   extraFeature?: (x: number, z: number) => boolean;
+  /** The cliff roughening's raised vertices (`roughenCliffs`), in the build's coordinates: buttress feet brought up to their
+   *  face's top, and the broken skyline's lifts (by how much) — for the build rules' twin checks (`buildRuleTwins`). */
+  cliffRaised?: { x: number; z: number; kind: 'buttress' | 'lift'; lift: number }[];
   /** Vertices `gradeWalk` brought down to a forest walk's grade (the far side of a line at its path's height, not its
    *  shelf's): the containment flood and the air caps count them as the far side all the same. */
   graded?: Uint8Array;
@@ -3719,7 +3722,7 @@ export function roughenCliffs(tc: TerrainComposer, info: ReliefInfo, water: read
   const n2 = (x: number, z: number, sd: number) => clamp((valueNoise(x / 7, z / 7, sd) * 0.65 + valueNoise(x / 3.2, z / 3.2, sd + 1) * 0.35 - 0.3) / 0.55, 0, 1);
   // a buttress top must be out of reach of everything round it: every vertex within the longest hop (22 m) stands
   // either ≥ 8.2 m below the top or at / above it (a buttress is part of a true wall, never a relay up a stepped one)
-  const KB = Math.ceil(22 / cs);
+  const KB = Math.ceil(BUILD_REACH.hop / cs);
   const wallTop = (i: number, top: number): boolean => {
     const c0 = i % C;
     const r0 = Math.floor(i / C);
@@ -3727,7 +3730,7 @@ export function roughenCliffs(tc: TerrainComposer, info: ReliefInfo, water: read
       for (let dc = -KB; dc <= KB; dc++) {
         const rr = r0 + dr;
         const cc = c0 + dc;
-        if (rr < 0 || rr >= R || cc < 0 || cc >= C || (dr * dr + dc * dc) * cs * cs > 484) continue;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C || (dr * dr + dc * dc) * cs * cs > BUILD_REACH.hop ** 2) continue;
         const h = H[rr * C + cc];
         if (h < top - 0.05 && top - h < 8.2) return false;
       }
@@ -3737,7 +3740,7 @@ export function roughenCliffs(tc: TerrainComposer, info: ReliefInfo, water: read
   let buttress = 0;
   const raisedDir = new Int32Array(C * R).fill(0);
   for (let i = 0; i < C * R; i++) {
-    if (keep[i] || info.containD[i] <= 22) continue;
+    if (keep[i] || info.containD[i] <= BUILD_REACH.hop) continue;
     let best = -1;
     for (const j of nb(i)) if (H[j] - H[i] >= 6 && (best < 0 || H[j] > H[best])) best = j;
     if (best < 0) continue;
@@ -3758,7 +3761,7 @@ export function roughenCliffs(tc: TerrainComposer, info: ReliefInfo, water: read
     const d = raisedDir[i];
     if (!d) continue;
     const f = i - d; // the vertex in front (away from the face)
-    if (f < 0 || f >= C * R || keep[f] || raisedDir[f] || info.containD[f] <= 22) continue;
+    if (f < 0 || f >= C * R || keep[f] || raisedDir[f] || info.containD[f] <= BUILD_REACH.hop) continue;
     if (Math.abs((f % C) - (i % C)) > 1) continue;
     if (H[i] - H[f] < 6 || n2(vx(f), vz(f), 4711) < 0.7) continue;
     if (nb(f).some((j) => j !== i && H[j] > H[f] + 0.05)) continue;
@@ -3808,18 +3811,23 @@ export function roughenCliffs(tc: TerrainComposer, info: ReliefInfo, water: read
     // vertex keeps ≥ 8.2 m over it after the raise (a raised plateau must not become a relay up the stepped walls)
     const c0 = i % C;
     const r0 = Math.floor(i / C);
-    const K = Math.ceil(22 / cs);
+    const K = Math.ceil(BUILD_REACH.hop / cs);
     for (let dr = -K; dr <= K && r > 0.05; dr++)
       for (let dc = -K; dc <= K; dc++) {
         const rr = r0 + dr;
         const cc = c0 + dc;
-        if (rr < 0 || rr >= R || cc < 0 || cc >= C || (dr * dr + dc * dc) * cs * cs > 484) continue;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C || (dr * dr + dc * dc) * cs * cs > BUILD_REACH.hop ** 2) continue;
         const g = H[rr * C + cc] - H[i];
         if (g >= 8.2) r = Math.min(r, g - 8.2);
       }
     if (r > 0.05) lift[i] = r;
   }
   const mark = new Uint8Array(C * R);
+  const raisedRec: NonNullable<ReliefInfo['cliffRaised']> = [];
+  for (let i = 0; i < C * R; i++) if (raisedDir[i]) raisedRec.push({ x: vx(i), z: vz(i), kind: 'buttress', lift: 0 });
+  for (const f of deep) raisedRec.push({ x: vx(f), z: vz(f), kind: 'buttress', lift: 0 });
+  for (let i = 0; i < C * R; i++) if (lift[i] > 0) raisedRec.push({ x: vx(i), z: vz(i), kind: 'lift', lift: lift[i] });
+  info.cliffRaised = raisedRec;
   for (let i = 0; i < C * R; i++)
     if (lift[i] > 0) {
       H[i] += lift[i];
@@ -4466,7 +4474,7 @@ export type BiomeKind = 'bamboo' | 'sakura' | 'summer' | 'cedar' | 'pine' | 'map
 export interface Biome {
   kind: BiomeKind;
   density: number;
-  /** Plant nothing climbable here (no tree ≥ the climb height): within a perch's reach (CONTAIN.dropH + 2 = 22 m) of a
+  /** Plant nothing climbable here (no tree ≥ the climb height): within a perch's reach (BUILD_REACH.perchDrop + 2 = 22 m) of a
    *  containment line, within 8 m of an arena pad, and on sheer rock beside a path (kind 'rock' there = shrubs, ferns,
    *  hanging grass on a cut's faces and lips). */
   noClimbable: boolean;
@@ -4558,7 +4566,7 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     const slope = hf.slopeDeg(x, z);
     // sheer rock: bare far from the paths; beside a path (a cut's faces and lips) shrubs, ferns and hanging grass —
     // dense, never climbable (noClimbable: true)
-    if (slope > 52) return info.pathD[i] < 8 ? { kind: 'rock', density: 0.6, noClimbable: true } : { kind: 'rock', density: 0.15, noClimbable: info.containD[i] < CONTAIN.dropH + 2 };
+    if (slope > 52) return info.pathD[i] < 8 ? { kind: 'rock', density: 0.6, noClimbable: true } : { kind: 'rock', density: 0.15, noClimbable: info.containD[i] < BUILD_REACH.perchDrop + 2 };
     const y = hf.height(x, z);
     const moist = rv ? 1 - smoothstep(rv.halfWidth + 2, rv.halfWidth + 24, rv.dist) : 0;
     const shelfY = info.shelf(x, z);
@@ -4629,7 +4637,7 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     if (info.pathD[i] < 8 && kind !== 'meadow') dens = Math.max(dens, 0.7);
     const nearArena = layout.stops.some((q) => q.boss && q.pad && x > q.pad.x0 - 8 && x < q.pad.x1 + 8 && z > q.pad.z0 - 8 && z < q.pad.z1 + 8);
     // the tight valley's walls are hard lines: nothing climbable within 22 m of their lips and their ends
-    const nearValley = !!info.tight && z <= info.tight.revealZ + 22 && info.tight.inStretch(x, Math.min(z, info.tight.revealZ));
+    const nearValley = !!info.tight && z <= info.tight.revealZ + BUILD_REACH.hop && info.tight.inStretch(x, Math.min(z, info.tight.revealZ));
     // (a trunk near a hard line is a relay only on its LOW side — the arena's: on the shelf above, beyond the lip's 4 m,
     // the season's trees stand and show over the escarpment)
     const lowSide = info.arenaGroups.includes(info.shelfIndex(x, z));
@@ -4637,7 +4645,7 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     // trunk's top is a ledge within a long jump's grab from the cut floor: the lip rule; none there)
     const sY = info.shelf(x, z);
     const lowFloor = Math.max(-Infinity, ...arenaYs.filter((ay) => ay < sY - 0.5));
-    const nearLine = info.containD[i] < (lowSide ? CONTAIN.dropH + 2 : 4) || (!lowSide && info.containD[i] < 26 && y + 2.5 - lowFloor < 12);
+    const nearLine = info.containD[i] < (lowSide ? BUILD_REACH.perchDrop + 2 : 4) || (!lowSide && info.containD[i] < 26 && y + 2.5 - lowFloor < 12);
     return { kind, density: clamp(dens * sight, 0, 1), noClimbable: nearLine || nearArena || nearValley || lowWall };
   };
 }
@@ -5809,10 +5817,25 @@ export type { AscentPath };
 // ---------------------------------------------------------------------------------------------- containment (v3)
 /** The real motor's reach budget (captain's rule): from the last STANDABLE surface no jump / double jump / air dash /
  *  run-up / kick chain tops more than CAP m; horizontally a sprint + double jump + air dash carries ≤ REACH_H m. */
-export const CONTAIN = { cap: 7.5, reachH: 14, rule: 8, near: 12, levelH: 18, levelRise: 2, dropH: 20 } as const;
-// (mirrors MOTOR_REACH on main, src/mechanics/shared/motorReach.ts: a top is reachable from a stood surface when it is
-// ≤ cap higher within reachH m, or ≤ levelRise higher within levelH m (sprint + double jump + air dash: 18.0–18.6 m at
-// 0…+2 m), or lower within dropH m (19.9 m at −2 m))
+export const CONTAIN = { cap: 7.5, reachH: 14, rule: 8, near: 12, levelRise: 2 } as const;
+// (THE KICK-CHAIN BUDGET — the captain's rule, not a row of the motor's table: a top ≤ cap higher within reachH m. The
+// motor's own rows — ≤ levelRise higher, and lower — are the SHARED table's, per kit: `reachHop`)
+/** The containment hop's reach per kit (the lead's ruling on the long-jump audit): ≤ `levelRise` higher within `levelH`
+ *  m and lower within `dropH` m, read from the motor's air table (`AIR_MIRROR` / `AIR_PHASE_MIRROR`, pinned to
+ *  src/mechanics/shared/motorReach.ts by `reach.rules.test.ts`) — never less than the kick chain's own `reachH`. */
+export function reachHop(kit: ReachKit): { cap: number; reachH: number; levelRise: number; levelH: number; dropH: number } {
+  return {
+    cap: CONTAIN.cap,
+    reachH: CONTAIN.reachH,
+    levelRise: CONTAIN.levelRise,
+    levelH: Math.max(CONTAIN.reachH, kit.airAny(CONTAIN.levelRise, 'solid')),
+    dropH: Math.max(CONTAIN.reachH, kit.airAny(-2, 'solid')),
+  };
+}
+/** THE BUILD's RADII (kept as built: widening them moves ground, so only a confirmed finding does, in its own change).
+ *  Sized to the motor's longest hop before the shared table — 22 m — and its perch drop (20 m). Each rule has a TWIN
+ *  CHECK at the kit's reach (`buildRuleTwins`) judging the built level. */
+export const BUILD_REACH = { hop: 22, perchDrop: 20 } as const;
 
 export interface ContainmentResult {
   /** the reach kit the line was judged with ('phase' where the player has Phase) */
@@ -6084,9 +6107,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   }
   const arenas = layout.stops.filter((s) => s.boss);
   const out: ContainmentResult[] = [];
-  const RC = Math.ceil(CONTAIN.dropH / cs);
-  const disk: [number, number, number][] = [];
-  for (let dr = -RC; dr <= RC; dr++) for (let dc = -RC; dc <= RC; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= CONTAIN.dropH) disk.push([dr, dc, Math.hypot(dr, dc) * cs]);
+  // (the hop's disk and limits are the kit's: `reachHop`, set with the kit before each flood)
+  let disk: [number, number, number][] = [];
+  let HOP = reachHop(KIT_BASE);
   const NC = Math.ceil(CONTAIN.near / cs);
   const near: [number, number][] = [];
   for (let dr = -NC; dr <= NC; dr++) for (let dc = -NC; dc <= NC; dc++) if (Math.hypot(dr, dc) * cs <= CONTAIN.near) near.push([dr, dc]);
@@ -6101,6 +6124,10 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   let airDisk: [number, number, number][] = [];
   const setKit = (k: ReachKit) => {
     K = k;
+    HOP = reachHop(K);
+    const RC = Math.ceil(HOP.dropH / cs);
+    disk = [];
+    for (let dr = -RC; dr <= RC; dr++) for (let dc = -RC; dc <= RC; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= HOP.dropH) disk.push([dr, dc, Math.hypot(dr, dc) * cs]);
     const AIR_RAD = K.airMax + 2 + cs * Math.SQRT2;
     const AR = Math.ceil(AIR_RAD / cs);
     airDisk = [];
@@ -6317,7 +6344,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         }
         continue;
       }
-      const top = g[i] + CONTAIN.cap;
+      const top = g[i] + HOP.cap;
       for (const [dr, dc, dist] of disk) {
         const rr = r + dr;
         const cc = c + dc;
@@ -6327,7 +6354,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         const near1 = Math.abs(dr) <= 1 && Math.abs(dc) <= 1;
         const hj = Number.isNaN(water[j]) ? g[j] : water[j];
         // the reach by distance: ≤ cap higher within reachH, ≤ levelRise higher within levelH, lower within dropH
-        const lim = dist <= CONTAIN.reachH ? top : dist <= CONTAIN.levelH ? g[i] + CONTAIN.levelRise : g[i];
+        const lim = dist <= HOP.reachH ? top : dist <= HOP.levelH ? g[i] + HOP.levelRise : g[i];
         if (!(hj <= lim || (near1 && climb[j]))) continue;
         // (onto bare TERRAIN the motor lands < 4 m up — its measured air table: "never at + 4 m"; the 7.5 m budget is
         // a solid's edge, grabbed — so a hop up a hillside from ledge to ledge tops out under 4 m)
@@ -11079,3 +11106,230 @@ export function fortBluff(tc: TerrainComposer, layout: AscentLayout, info?: Reli
   return n;
 }
 
+
+// ---------------------------------------------------------------------------------------------- the build rules' twins
+/** One finding of a build rule's twin check (the lead's ruling on the long-jump audit): where the built level holds
+ *  something the rule, judged at the kit's reach instead of the build's radius (`BUILD_REACH`), would not have allowed. */
+export interface ReachFinding {
+  rule: 'buttress top' | 'up-gap wall' | 'planting' | 'tight valley line';
+  kit: 'base' | 'phase';
+  /** the launch: where the player stands (a vertex below a buttress top; a lifted vertex; a climbable trunk's top) */
+  launch: { x: number; y: number; z: number };
+  /** the target the rule keeps out of reach (the top; the higher wall; the containment line) */
+  target: { x: number; y: number; z: number };
+  /** horizontal distance launch → target (m); `beyondBuild`: farther than the build rule's own radius */
+  dist: number;
+  beyondBuild: boolean;
+  /** the launch's own reachability as a terrain flood from the paths sees it: on foot; only by a hop chain without Phase;
+   *  only by one with Phase; not reached (solids — rocks, roofs — are not launches in this flood: an estimate) */
+  launchReach: 'foot' | 'chain' | 'phase' | 'none';
+  /** trunk solid's id (planting / tight valley line) */
+  id?: number;
+  /** the motor's table allows launch → target at all (the kit's air reach at the rise covers the distance, or its lip
+   *  reach at the distance covers the rise): the ones the movement coder tries first */
+  plausible: boolean;
+}
+
+/** THE TWIN CHECKS of the build rules sized to `BUILD_REACH`: each judges the BUILT level at the kit's reach of the leg the
+ *  place is on (`kitForLeg`). `toLevelZ` maps a build z to the level's (the stretched journey: `jz`); the build record's
+ *  own grids are read at the build's z (`info.zOld`). */
+export function buildRuleTwins(level: Level, layout: AscentLayout, info: ReliefInfo, toLevelZ: (z: number) => number = (z) => z): ReachFinding[] {
+  const t = level.terrain;
+  const hf = new Heightfield(t);
+  const cs = t.cellSize;
+  const C = t.cols;
+  const R = t.rows;
+  const H = t.heights;
+  const legs = ascentLegs(layout);
+  const zOld = info.zOld ?? ((z: number) => z);
+  const kitAt = (zBuild: number) => kitForLeg(legOfZ(legs, zBuild));
+  const G = info.grid;
+  const containAt = (x: number, zBuild: number) => {
+    const c = Math.round((x - G.originX) / G.cellSize);
+    const r = Math.round((zBuild - G.originZ) / G.cellSize);
+    return c < 0 || r < 0 || c >= G.cols || r >= G.rows ? 1e6 : info.containD[r * G.cols + c];
+  };
+  const vi = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
+  const X = (k: number) => t.originX + (k % C) * cs;
+  const Z = (k: number) => t.originZ + Math.floor(k / C) * cs;
+  const reach = launchReach(level);
+  const out: ReachFinding[] = [];
+  // (beyond the build rule's radius: the rule kept out what stood strictly within it)
+  const push = (f: Omit<ReachFinding, 'launchReach' | 'beyondBuild' | 'plausible'>, launchK: number, radius: number) => {
+    const K = f.kit === 'phase' ? KIT_PHASE : KIT_BASE;
+    const rise = f.target.y - f.launch.y;
+    const d = Math.hypot(f.target.x - f.launch.x, f.target.z - f.launch.z);
+    const plausible = (rise <= 4 && K.airAny(rise, 'solid') >= d - cs) || (d <= K.lipMax && K.lip(d) >= rise);
+    out.push({ ...f, beyondBuild: f.dist >= radius - 1e-6, launchReach: reach(launchK), plausible });
+  };
+  // (the containment lines' vertices on the build's grid: the nearest one is a planting finding's target — its upper side)
+  const lineV: number[] = [];
+  for (let i = 0; i < info.containD.length; i++) if (info.containD[i] === 0) lineV.push(i);
+  const nearestLine = (x: number, zBuild: number) => {
+    let best = -1;
+    let bd = Infinity;
+    for (const i of lineV) {
+      const d = Math.hypot(G.originX + (i % G.cols) * G.cellSize - x, G.originZ + Math.floor(i / G.cols) * G.cellSize - zBuild);
+      if (d < bd) [bd, best] = [d, i];
+    }
+    if (best < 0) return null;
+    const lx = G.originX + (best % G.cols) * G.cellSize;
+    const lzB = G.originZ + Math.floor(best / G.cols) * G.cellSize;
+    const lz = toLevelZ(lzB);
+    // (the line's UPPER side: the highest ground within 4 m of its vertex — the step's top, not its foot)
+    let top = { x: lx, y: -Infinity, z: lz };
+    for (let dx = -4; dx <= 4; dx += 2)
+      for (let dz = -4; dz <= 4; dz += 2) {
+        if (Math.hypot(dx, dz) > 4.01) continue;
+        const y = hf.height(lx + dx, lz + dz);
+        if (y > top.y) top = { x: lx + dx, y, z: lz + dz };
+      }
+    return top;
+  };
+  // (1) BUTTRESS TOPS and (2) THE UP-GAP WALLS: the cliff roughening's raised vertices
+  for (const rc of info.cliffRaised ?? []) {
+    const zN = toLevelZ(rc.z);
+    const i = vi(rc.x, zN);
+    if (i < 0 || i >= H.length) continue;
+    const K = kitAt(rc.z);
+    const rad = K.airAny(0, 'solid');
+    const T = H[i];
+    const RK = Math.ceil(rad / cs);
+    const r0 = Math.floor(i / C);
+    const c0 = i % C;
+    let worst: { j: number; d: number } | null = null;
+    for (let dr = -RK; dr <= RK; dr++)
+      for (let dc = -RK; dc <= RK; dc++) {
+        const rr = r0 + dr;
+        const cc = c0 + dc;
+        const d = Math.hypot(dr, dc) * cs;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C || d > rad || (!dr && !dc)) continue;
+        const j = rr * C + cc;
+        const bad = rc.kind === 'buttress' ? H[j] < T - 0.05 && T - H[j] < 8.2 : H[j] - (T - rc.lift) >= 8.2 && H[j] - T < 8.2;
+        if (bad && (!worst || d < worst.d)) worst = { j, d };
+      }
+    if (!worst) continue;
+    const j = worst.j;
+    if (rc.kind === 'buttress')
+      push({ rule: 'buttress top', kit: K.name, launch: { x: X(j), y: H[j], z: Z(j) }, target: { x: rc.x, y: T, z: zN }, dist: worst.d }, j, BUILD_REACH.hop);
+    else push({ rule: 'up-gap wall', kit: K.name, launch: { x: rc.x, y: T, z: zN }, target: { x: X(j), y: H[j], z: Z(j) }, dist: worst.d }, i, BUILD_REACH.hop);
+  }
+  // (3) PLANTING and (4) THE TIGHT VALLEY's LINES: every climbable trunk
+  for (const s of level.solids) {
+    if (s.tag !== 'trunk') continue;
+    const x = (s.box.min.x + s.box.max.x) / 2;
+    const zN = (s.box.min.z + s.box.max.z) / 2;
+    const zB = zOld(zN);
+    const K = kitAt(zB);
+    const rad = K.airAny(-2, 'solid') + 2;
+    const k = vi(x, zN);
+    const top = { x, y: s.box.max.y, z: zN };
+    const lowSide = info.arenaGroups.includes(info.shelfIndex(x, zB));
+    const cd = containAt(x, zB);
+    if (lowSide && cd < rad) push({ rule: 'planting', kit: K.name, launch: top, target: nearestLine(x, zB) ?? { x, y: hf.height(x, zN), z: zN }, dist: cd, id: s.id }, k, BUILD_REACH.perchDrop + 2);
+    const tv = info.tight;
+    if (tv && zB <= tv.revealZ + rad && tv.inStretch(x, Math.min(zB, tv.revealZ))) {
+      // (the target: the valley's wall — the highest ground within the kit's level reach of the trunk)
+      const lr = K.airAny(0, 'solid');
+      let wall = { x, y: -Infinity, z: zN };
+      for (let dx = -lr; dx <= lr; dx += cs)
+        for (let dz = -lr; dz <= lr; dz += cs) {
+          if (Math.hypot(dx, dz) > lr) continue;
+          const y = hf.height(x + dx, zN + dz);
+          if (y > wall.y) wall = { x: x + dx, y, z: zN + dz };
+        }
+      const d = Math.max(0, zB - tv.revealZ);
+      push({ rule: 'tight valley line', kit: K.name, launch: top, target: wall, dist: d, id: s.id }, k, BUILD_REACH.hop);
+    }
+  }
+  return out;
+}
+
+/** The launch's reachability (an estimate, terrain only): a walk flood from the level's paths; then hops per kit
+ *  (`reachHop`: ≤ cap higher within reachH, ≤ levelRise higher within levelH, lower within dropH; nothing on the way over
+ *  the hop's top) without Phase, then with. */
+export function launchReach(level: Level): (k: number) => 'foot' | 'chain' | 'phase' | 'none' {
+  const t = level.terrain;
+  const cs = t.cellSize;
+  const C = t.cols;
+  const R = t.rows;
+  const N = C * R;
+  const H = t.heights;
+  const hf = new Heightfield(t);
+  const X = (k: number) => t.originX + (k % C) * cs;
+  const Z = (k: number) => t.originZ + Math.floor(k / C) * cs;
+  const tan = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+  const ok = new Uint8Array(N);
+  for (let k = 0; k < N; k++) ok[k] = hf.slopeDeg(X(k), Z(k)) <= MAX_WALK_SLOPE_DEG ? 1 : 0;
+  const foot = new Uint8Array(N);
+  const q: number[] = [];
+  for (const p of level.paths ?? [])
+    for (const pt of p.points) {
+      const k = Math.round((pt.z - t.originZ) / cs) * C + Math.round((pt.x - t.originX) / cs);
+      if (k >= 0 && k < N && !foot[k] && Math.abs(H[k] - pt.y) <= 1.5) {
+        foot[k] = 1;
+        q.push(k);
+      }
+    }
+  const walk = (seen: Uint8Array, queue: number[]) => {
+    for (let h = 0; h < queue.length; h++) {
+      const a = queue[h];
+      if (!ok[a]) continue;
+      const c = a % C;
+      const r = Math.floor(a / C);
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const nc = c + dc;
+        const nr = r + dr;
+        if (nc < 0 || nr < 0 || nc >= C || nr >= R) continue;
+        const b = nr * C + nc;
+        if (seen[b]) continue;
+        if (H[b] > H[a] && (!ok[b] || (H[b] - H[a]) / (Math.hypot(dc, dr) * cs) > tan)) continue;
+        seen[b] = 1;
+        queue.push(b);
+      }
+    }
+  };
+  walk(foot, q);
+  const hopFlood = (start: Uint8Array, kit: ReachKit): Uint8Array => {
+    const HOP = reachHop(kit);
+    const seen = Uint8Array.from(start);
+    const queue: number[] = [];
+    for (let k = 0; k < N; k++) if (seen[k]) queue.push(k);
+    const RC = Math.ceil(HOP.dropH / cs);
+    const disk: [number, number, number][] = [];
+    for (let dr = -RC; dr <= RC; dr++) for (let dc = -RC; dc <= RC; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= HOP.dropH) disk.push([dr, dc, Math.hypot(dr, dc) * cs]);
+    for (let h = 0; h < queue.length; h++) {
+      const a = queue[h];
+      if (!ok[a]) continue;
+      const r = Math.floor(a / C);
+      const c = a % C;
+      const top = H[a] + HOP.cap;
+      for (const [dr, dc, d] of disk) {
+        const rr = r + dr;
+        const cc = c + dc;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+        const b = rr * C + cc;
+        if (seen[b] || !ok[b]) continue;
+        const lim = d <= HOP.reachH ? top : d <= HOP.levelH ? H[a] + HOP.levelRise : H[a];
+        if (H[b] > lim) continue;
+        const steps = Math.max(Math.abs(dr), Math.abs(dc));
+        let clear = true;
+        for (let m = 1; m < steps && clear; m++) if (H[(r + Math.round((dr * m) / steps)) * C + c + Math.round((dc * m) / steps)] > Math.max(top, H[b]) + 0.5) clear = false;
+        if (!clear) continue;
+        seen[b] = 1;
+        queue.push(b);
+      }
+    }
+    return seen;
+  };
+  let chain: Uint8Array | null = null;
+  let phase: Uint8Array | null = null;
+  return (k) => {
+    if (k < 0 || k >= N) return 'none';
+    if (foot[k]) return 'foot';
+    chain ??= hopFlood(foot, KIT_BASE);
+    if (chain[k]) return 'chain';
+    phase ??= hopFlood(chain, KIT_PHASE);
+    return phase[k] ? 'phase' : 'none';
+  };
+}
