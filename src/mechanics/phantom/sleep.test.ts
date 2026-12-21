@@ -124,10 +124,12 @@ describe('E-SLEEP: the white assassin', () => {
   });
   it('EDGE WANDER: he wanders across the thinned band’s edge (55–70 m off) for 60 s, three seeds: every view on = off', () => {
     for (const seed of [1, 2, 3]) {
+      // a FRESH wander (its own RNG) for each run: the same path on and off
+      const wander = () => {
       let r = seed * 2654435761 >>> 0;
       const rnd = () => ((r = (Math.imul(r, 1664525) + 1013904223) >>> 0) / 4294967296);
       let yaw = 0, until = 0;
-      const script = (w: B, k: number) => {
+      return (w: B, k: number) => {
         const d = Math.hypot(w.player.pos.x - ROAD.x, w.player.pos.z - ROAD.z);
         if (k >= until) { yaw = rnd() * Math.PI * 2; until = k + 30 + Math.floor(rnd() * 90); }
         // keep him in the 55–70 m ring round the group: turn him back in or out when he leaves it
@@ -135,8 +137,9 @@ describe('E-SLEEP: the white assassin', () => {
         const y = d > 70 ? yIn : d < 55 ? yIn + Math.PI : yaw;
         return scriptedInput(rnd() < 0.3 ? ['forward', 'sprint'] : ['forward'], [], [], y);
       };
-      const off = record(false, { x: 0, z: -22 }, 60, script);
-      const on = record(true, { x: 0, z: -22 }, 60, script);
+      };
+      const off = record(false, { x: 0, z: -22 }, 60, wander());
+      const on = record(true, { x: 0, z: -22 }, 60, wander());
       console.log(`[sleep] edge wander seed ${seed}: hash off #${off.hash} on #${on.hash} · steps each member could sleep (on): ${JSON.stringify(on.slept)}`);
       expect(on.hash).toBe(off.hash);
       expect(on.log).toEqual(off.log);
