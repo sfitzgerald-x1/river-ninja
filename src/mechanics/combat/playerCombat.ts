@@ -29,7 +29,7 @@ import { AbilityState } from './abilities';
 import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { AutoAim } from './autoAim';
-import { hiddenButAlive, LockOn } from './lockOn';
+import { hiddenButAlive, LockOn, targetables, untargetableNow } from './lockOn';
 import { isCuttable, Shuriken } from './shuriken';
 
 /**
@@ -481,13 +481,6 @@ function segT(o: Vec3, d: Vec3, b: Box3): number {
 }
 /** T1.1: `bodyless` without the allocating view(): the actor's `noBodyContact` flag, and its `presence` FIELD when it
  *  keeps one (the Hollow Ronin, the phantom and the Bandit King do; an actor without one always has its body). */
-/** CharacterView.untargetable without the allocating view(): an actor that keeps the flag (the phantom's
- *  `untargetableNow()`, the same condition its view publishes) — a phased-out phantom is never aimed at, faced, offered
- *  or chosen; an actor without it is always targetable. */
-export function untargetableNow(a: Actor): boolean {
-  return (a as { untargetableNow?: () => boolean }).untargetableNow?.() === true;
-}
-
 export function cheapBodyless(a: Actor): boolean {
   const x = a as { noBodyContact?: boolean; presence?: unknown };
   return x.noBodyContact === true || (typeof x.presence === 'number' && x.presence < PHANTOM.hittablePresence);
@@ -1533,10 +1526,8 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   private opening(ctx: SimContext, self: PlayerActor, motor: MotorView): AssassinationTarget | null {
     if (motor.mode === 'swim') return null; // no assassination from the water (a plunge needs footing above the target)
-    const found = (): AssassinationTarget | null => {
-      const o = findAssassinationTarget(ctx, self);
-      return o && untargetableNow(o.target) ? null : o; // (never a phased-out phantom)
-    };
+    // (filtered BEFORE choosing: a phased-out phantom never hides the next opening)
+    const found = (): AssassinationTarget | null => findAssassinationTarget(targetables.of(ctx), self);
     if (canStartAttack(motor)) return found();
     if (!ATTACHED_MODES.includes(motor.mode)) return null;
     const o = found();
@@ -1750,7 +1741,8 @@ export class PlayerCombat implements PlayerCombatModule {
     PREVIEW_WORLD = ctx.physics;
     let n = 0;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a)) continue;
+      // (an untargetable actor — a phased-out phantom — is no contact: the correction never re-picks it)
+      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a) || untargetableNow(a)) continue;
       const b = PREVIEW_BODIES[n] ?? (PREVIEW_BODIES[n] = { a, box: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }, vx: 0, vz: 0 });
       const bb = a.bounds();
       b.a = a;
@@ -1935,7 +1927,7 @@ export class PlayerCombat implements PlayerCombatModule {
           mark = T;
           break;
         }
-        if (!hit || pass === 1 || !isThrowEligible(ctx, self, o, ctx.input, hit, COMBAT.throwAutoRange)) break;
+        if (!hit || pass === 1 || untargetableNow(hit) || !isThrowEligible(ctx, self, o, ctx.input, hit, COMBAT.throwAutoRange)) break;
         T = hit;
       }
     }
@@ -1965,12 +1957,10 @@ export class PlayerCombat implements PlayerCombatModule {
     return releaseLed;
   }
 
-  /** The soft target (shared pickSoftTarget) — never an UNTARGETABLE one (a phased-out phantom): picked again without it
-   *  (rare: a filtered context only then). */
+  /** The soft target (shared pickSoftTarget) — never an UNTARGETABLE one (a phased-out phantom): ranked over the
+   *  targetable actors only (filtered before the ranking; a reused context, only when one is excluded). */
   private softPick(ctx: SimContext, self: Actor, dir: Vec3, range?: number): Actor | null {
-    const t = pickSoftTarget(ctx, self, dir, range);
-    if (!t || !untargetableNow(t)) return t;
-    return pickSoftTarget({ ...ctx, actors: ctx.actors.filter((a) => !untargetableNow(a)) }, self, dir, range);
+    return pickSoftTarget(targetables.of(ctx), self, dir, range);
   }
 
   /** The lock target if it is alive and in the world. */
@@ -2982,6 +2972,12 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   tickClocks(ctx: SimContext): void {
     this.advanceClocks(ctx);
+    // the lock's validity in hitstun too: a target that turned untargetable is let go on this tick (no press is read)
+    if (ctx.player && this.lock.releaseUntargetable(ctx, ctx.player)) {
+      const lt = this.lock.target;
+      this.lockUnseen = !!lt && hiddenButAlive(ctx, lt);
+      this.lockSeen = lt ? chestOf(lt) : null;
+    }
     if (ctx.player && isPlayerActor(ctx.player)) this.rewards(ctx, ctx.player);
     this.lockedPresses(ctx);
     this.deniedWhileDown(ctx);

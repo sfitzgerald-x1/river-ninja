@@ -3,11 +3,15 @@
 // in the same update, or drops; no new lock, switch or retarget ever lands on one. Real Player, real inputs; stub enemies
 // whose view is switched to `untargetable` (the real phantom: phantomlock.test.ts).
 import { describe, expect, it } from 'vitest';
-import type { Actor, CharacterView, InputState } from '../../core/contract';
+import type { Action, Actor, CharacterView, InputState } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
 import { createPlayer } from '../player';
+import { deliverHit, makeHit } from '../shared/damage';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
-import { AT, dummy, makeArena } from './testing';
+import { AT, dummy, makeArena, useDepth } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
 type Arena = ReturnType<typeof makeArena>;
@@ -30,12 +34,13 @@ const look = (w: Arena, x: number, pressed: string[] = []): InputState => {
   i.cameraYaw = Math.atan2(dx, dz);
   return i;
 };
-/** Make actor `id`'s view carry `untargetable` while `flag.on`. */
+/** Make actor `id` untargetable while `flag.on`: its view's flag and its own `untargetableNow()` (as the phantom has). */
 const switchable = (w: Arena, id: number) => {
-  const a = w.sim.actors.find((q) => q.id === id) as Actor & { view(): CharacterView };
+  const a = w.sim.actors.find((q) => q.id === id) as Actor & { view(): CharacterView; untargetableNow?: () => boolean };
   const flag = { on: false };
   const v0 = a.view.bind(a);
   a.view = () => (flag.on ? { ...v0(), untargetable: true } : v0());
+  a.untargetableNow = () => flag.on;
   return flag;
 };
 const lockId = (w: Arena) => (w.kit.combat as unknown as { lock: { target: Actor | null } }).lock.target?.id ?? null;
@@ -106,5 +111,72 @@ describe('a held lock lets go of an untargetable target', () => {
     w.step(look(w, -20), 120);
     expect(lockId(w)).toBe(50);
     expect(w.events('lockOn')).toHaveLength(0);
+  });
+});
+
+// SOL's REVIEW of #436 (four gaps, each pinned here: every one fails on e2e55919)
+describe('untargetable is filtered BEFORE every choice (Sol, #436)', () => {
+  useDepth({ throwAuto: true });
+  const angle = (a: Vec3, b: Vec3) => Math.acos(Math.max(-1, Math.min(1, (a.x * b.x + a.y * b.y + a.z * b.z) / ((Math.hypot(a.x, a.y, a.z) || 1) * (Math.hypot(b.x, b.y, b.z) || 1)))));
+  const toward = (from: Vec3, to: Vec3) => ({ x: to.x - from.x, y: to.y - from.y, z: to.z - from.z });
+  for (const weapon of ['shuriken', 'fire'] as const)
+    it(`1. ${weapon}: the first-contact correction never re-picks a phased-out member standing in front of the valid enemy`, () => {
+      const w = arena([dummy(50, AT(-20, 4), ALERT), dummy(51, AT(-20, 9), ALERT)]);
+      if (weapon === 'fire') w.kit.combat.grantAbility!('fire');
+      const u = switchable(w, 50);
+      u.on = true;
+      w.step(look(w, -20), 3);
+      const n0 = w.events('throw').length;
+      w.step(look(w, -20, [weapon === 'fire' ? 'ability2' : 'throw']));
+      w.step(look(w, -20), 30);
+      const th = w.events('throw').slice(n0).at(0) as { pos: Vec3; vel: Vec3 } | undefined;
+      expect(th, 'a projectile left').toBeTruthy();
+      const d51 = angle(th!.vel, toward(th!.pos, chestOf(w.ds.find((d) => d.id === 51)!)));
+      const pick = (w.kit.combat as unknown as { wAim: Record<string, { T: Actor | null }> }).wAim[weapon].T;
+      expect(pick?.id, 'the corrected pick').toBe(51);
+      expect((d51 * 180) / Math.PI).toBeLessThan(8);
+    });
+  it('2. Q: a phased-out member at the screen centre never hides the next valid candidate — a fresh Q acquires it; a Q switch reaches it', () => {
+    const w = arena([dummy(50, AT(-20, 9), ALERT), dummy(51, AT(-18.6, 9), ALERT), dummy(52, AT(-12, 9), ALERT)]);
+    const u = switchable(w, 50);
+    u.on = true;
+    w.step(look(w, -20), 2);
+    w.step(look(w, -20, ['lock']));
+    expect(lockId(w)).toBe(51);
+    // switching: locked on #52 far right; the camera centred on the flagged #50 with #51 beside it — Q switches to #51
+    w.step(look(w, -20, ['lock'])); // (release)
+    w.step(look(w, -12), 2);
+    w.step(look(w, -12, ['lock']));
+    expect(lockId(w)).toBe(52);
+    w.step(look(w, -20), 2);
+    w.step(look(w, -20, ['lock']));
+    expect(lockId(w)).toBe(51);
+  });
+  it('3. the assassination prompt: phasing out the nearer of two openings offers the second', () => {
+    const w = arena([dummy(50, AT(-20, 1.8), { hp: 30, awareness: 'unaware', yaw: 0 }), dummy(51, AT(-19.2, 2.0), { hp: 30, awareness: 'unaware', yaw: 0 })]);
+    w.step(w.input(['sneak' as Action]), 10);
+    expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+    const u = switchable(w, 50);
+    u.on = true;
+    w.step(w.input(['sneak' as Action]));
+    expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+    w.clear();
+    w.step(w.input(['sneak' as Action], ['attack' as Action]));
+    w.step(w.input(['sneak' as Action]), 60);
+    expect(w.events('assassinate').map((e) => e.targetId)).toEqual([51]);
+  });
+  it('4. in HITSTUN (the Player runs tickClocks, not update) the held lock lets go of a target that turned untargetable', () => {
+    const w = arena([dummy(50, AT(-20, 8), ALERT), dummy(51, AT(-17, 9), ALERT)]);
+    const u = switchable(w, 50);
+    w.step(look(w, -20), 2);
+    w.step(look(w, -20, ['lock']));
+    expect(lockId(w)).toBe(50);
+    deliverHit(w.sim.context(emptyInput(), FIXED_DT), w.p, makeHit({ id: 999, pos: AT(-20, 1) }, w.p, { kind: 'swipe', damage: 1, knockback: 4, heavy: true, poiseDamage: 50 }));
+    w.step(look(w, -20));
+    expect(w.m.mode).toBe('hurt');
+    u.on = true;
+    w.step(look(w, -20));
+    expect(w.m.mode).toBe('hurt');
+    expect(lockId(w)).toBe(51);
   });
 });
