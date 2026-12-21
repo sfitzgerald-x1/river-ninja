@@ -1,5 +1,5 @@
 // Test helpers for the archer specs (imported by *.test.ts and the POC only — never by game code).
-import type { Action, EnemySpawn, GameEvents, InputState, Level, Solid } from '../../core/contract';
+import type { Action, EnemySpawn, GameEvents, InputState, Level, NinjaClass, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
@@ -11,7 +11,8 @@ import { createNinja, NinjaActor } from '../enemies';
 import { createHeavy } from '../heavy';
 import { createPhantom } from '../phantom';
 import { createPlayer } from '../player';
-import { byClass, type EnemyActor } from '../shared/enemy';
+import { createBandit } from '../bandit';
+import { byClass, type EnemyActor, type EnemyFactory } from '../shared/enemy';
 import type { PlayerActor } from '../shared/player';
 import { StubPlayer } from '../shared/testing/stubs';
 import { ArcherActor, createArcher } from './archer';
@@ -26,7 +27,12 @@ export const at = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
 export const archerSpawn = (id: number, pos: Vec3, yaw: number, extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', pos, yaw, groupId: 1, class: 'archer', ...extra });
 export const bladeSpawn = (id: number, pos: Vec3, yaw: number, extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', pos, yaw, groupId: 1, ...extra });
 
-export const factory = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom });
+/** THE GAME's ROSTER (src/game/registry.ts enemyFactories: byClass over every class a level may author). A Record over every
+ *  authored class — the type fails to compile if a new NinjaClass is added without its constructor here, so a class can no
+ *  longer fall back to a blade ninja unseen (#455: authored bandits came out as blades). ('wisp' is never a level spawn:
+ *  the game rejects one.) */
+export const ROSTER: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit };
+export const factory = byClass(ROSTER);
 
 let nextSolid = 7000;
 export const solid = (b: Box3, material: Solid['material'] = 'stone', extra: Partial<Solid> = {}): Solid => ({ id: nextSolid++, box: b, material, ...extra });
