@@ -20,6 +20,7 @@
 import type { Level, River, TerrainData } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import type { StretchRecord } from './stretch';
+import { RELIEF_OF } from './ascent/build';
 
 export const FOREST_GROUND_ON = { on: true };
 export const FOREST_GROUND = {
@@ -242,6 +243,20 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     return false;
   });
   const spawnsOnEdited = level.spawns.enemies.filter((e) => onCell(e.pos.x, e.pos.z)).map((e) => e.id);
+  // (its faces declared: a cell any of whose corners it changed, and the cells beside them)
+  const rInfo = RELIEF_OF.get(level);
+  if (rInfo)
+    rInfo.extraFeature = (x, z) => {
+      const c = Math.floor((x - t.originX) / cs);
+      const r = Math.floor((z - t.originZ) / cs);
+      for (let dr = -1; dr <= 2; dr++)
+        for (let dc = -1; dc <= 2; dc++) {
+          const cc = c + dc;
+          const rr = r + dr;
+          if (cc >= 0 && rr >= 0 && cc < C && rr < t.rows && changed[rr * C + cc]) return true;
+        }
+      return false;
+    };
   FOREST_GROUND_OF.set(level, {
     edited: [...changed.keys()].filter((i) => changed[i]),
     crest,
