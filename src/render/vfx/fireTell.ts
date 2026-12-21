@@ -69,6 +69,8 @@ export class FireTell {
   /** `litEvent` (announced lighting): it stays a warning until its owner's `groundTellLit` arrives, and lights on that
    *  event, never on a clock. */
   private announced = false; private litSeen = false;
+  /** The next stamp's clip is exact (no pixel margin: the warning fill's tiling wedges). */
+  private clipExact = false;
   // The outline's irregularity, fixed per cast (hashed from its place): per edge, how far its ink reaches past the true
   // edge (out, and a ring's in), how wide its scarlet wash runs each side, and whether a blot sits on it.
   private padOut = new Float32Array(maxEdges); private padIn = new Float32Array(maxEdges);
@@ -308,7 +310,9 @@ export class FireTell {
   lit(time: number) {
     if (!this.announced || this.litSeen || this.dropAt === this.dropAt) return;
     this.litSeen = true;
-    if (this.endTime !== undefined) this.endTime = time + this.duration;
+    // Its lit life is anchored to the event's own time (with or without a startTime): however long the render frame
+    // that carries it, the frame after shows it lit for what is left of its flare.
+    this.endTime = time + this.duration;
     this.warnUntil = -Infinity; this.warnLeft = 0; this.remaining = this.duration;
   }
   /** Its cast was broken in its windup: it never lights; its warning fades out, harmless (no flash). */
@@ -826,8 +830,10 @@ export class FireTell {
       this.along.set(c, 0, sn).projectOnPlane(this.normal).normalize(); // tile y (its solid body): out along it
       const width = (2 * (len * Math.tan(half) + 0.05)) / 0.6, height = (len - from) / STROKE_BODY;
       this.m.makeBasis(this.across, this.along, this.normal).scale(this.scale.set(width, height, 1)).setPosition(this.p);
-      this.clipStart = a0; this.clipSpan = a1 - a0;
+      // Exact: these wedges tile the circle (each neighbour another fill stroke), so their joins leave no seam.
+      this.clipStart = a0; this.clipSpan = a1 - a0; this.clipExact = true;
       this.add(stamps, warnFill, alpha, Stamp.Stroke, Math.hypot(width, height) / 2);
+      this.clipExact = false;
     }
   }
   /** The ground `r` out along edge `e`'s spoke: its height (in p.y) and normal; false over deep water (never burns). */
@@ -850,6 +856,6 @@ export class FireTell {
         start = Math.atan2(s * this.lineDir.z, s * this.lineDir.x) - Math.PI / 2; span = Math.PI;
       } else span = 0;
     }
-    stamps.addClipped(this.m, color, alpha, tile, x, z, start, span);
+    stamps.addClipped(this.m, color, alpha, tile, x, z, start, span, this.clipExact && !this.flatEnds);
   }
 }
