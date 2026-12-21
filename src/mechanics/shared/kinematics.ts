@@ -42,7 +42,21 @@ export function jumpArc(speed: number, jumpHeld = true, dt = FIXED_DT): { apex: 
  * above the feet) is above the feet, the feet move onto it (+1 cm). Feet in the air are left alone.
  * Mutates and returns `pos`.
  */
+/** A slideTop cap (`Solid.slideTop`, contract #470) — read structurally so this merges before and after the field. */
+const isCap = (s: { tag?: string; slideTop?: boolean } | null | undefined): boolean => s?.slideTop === true;
+
 export function placeOnGround(physics: PhysicsWorld, pos: Vec3, radius = 0.9, reach = 1.5): Vec3 {
+  // (#470: never placed on a slideTop cap — the nearest point on rings 0.5–3 m round it whose surface is not one)
+  if (isCap(physics.groundHeight(pos.x, pos.z, pos.y + reach).solid)) {
+    search: for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) {
+      const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const x = pos.x + Math.cos(a) * r, z = pos.z + Math.sin(a) * r;
+        if (!isCap(physics.groundHeight(x, z, pos.y + reach).solid)) { pos.x = x; pos.z = z; break search; }
+      }
+    }
+  }
   let top = physics.groundHeight(pos.x, pos.z, pos.y + reach).y;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) top = Math.max(top, physics.terrainHeight(pos.x + sx * radius, pos.z + sz * radius));
   if (top > pos.y - 0.01) pos.y = top + 0.01;
@@ -56,9 +70,10 @@ export const UNSTANDABLE_EXIT_MAX_DROP = 6;
 /** m: river water deeper than this below an exit counts as water for a class that avoids it. */
 export const UNSTANDABLE_EXIT_WATER_DEPTH = 1;
 
-/** Solids whose TOP is never a standing place for any body: tree trunks ('trunk') and boss wards ('ward'). */
-export function isUnstandableTop(s: { tag?: string } | null | undefined): boolean {
-  return s?.tag === 'trunk' || s?.tag === 'ward';
+/** Solids whose TOP is never a standing place for any body: tree trunks ('trunk'), boss wards ('ward') and any solid
+ *  flagged `slideTop` (the Mechanics Lead's ruling: a pagoda's eave, a thin wall's or screen's top, a pier, a dome). */
+export function isUnstandableTop(s: { tag?: string; slideTop?: boolean } | null | undefined): boolean {
+  return s?.tag === 'trunk' || s?.tag === 'ward' || s?.slideTop === true;
 }
 
 /** How a class leaves an un-standable top. */
@@ -215,8 +230,10 @@ export function offTrunkTop(
   ctx: { physics: PhysicsWorld; time?: number },
   opts?: TopExitOptions,
 ): boolean {
-  const s = result.groundSolid;
-  if (!result.grounded || s === null || !isUnstandableTop(s)) return false;
+  // (a trunk's or a ward's top arrives as ground; a slideTop cap as core's `capStop` — collision, never footing: #470)
+  const cap = (result as { capStop?: Solid | null }).capStop ?? null;
+  const s = result.grounded && result.groundSolid !== null && isUnstandableTop(result.groundSolid) ? result.groundSolid : cap;
+  if (s === null) return false;
   const phys = ctx.physics;
   const maxDrop = opts?.maxDrop ?? UNSTANDABLE_EXIT_MAX_DROP;
   const avoidWater = opts?.avoidWater ?? true;
