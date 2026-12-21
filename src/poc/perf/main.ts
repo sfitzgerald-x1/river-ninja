@@ -22,7 +22,7 @@ import { BUILD_PROFILE } from '../../world/ascent/build';
 import { pickArenaBoss, StandPoint } from '../../perf/engage';
 import { KeyScript } from '../../perf/keyscript';
 import type { Level, Solid } from '../../core/contract';
-import { fortsPassed, fortsSkipped, standStartSearch } from '../../perf/standStart';
+import { fortsSkipped, standPlan, standStartSearch } from '../../perf/standStart';
 import { installMemoryStorage } from '../../perf/memoryStorage';
 import { debugAllowed, gatedSearch } from '../../game/debugGate';
 import { parsePrebuilt, prebuiltAssetFor } from '../../game/prebuiltLevel';
@@ -228,13 +228,16 @@ void (async () => {
   // (?at=…&skip=n, applied before the player and enemies exist), as real play reaches that point (src/perf/standStart.ts).
   // n needs the level: the level the game builds (the buildLevel hook below — today's case: the prebuilt asset's path is
   // relative to game.html, so this page always builds), or the prebuilt asset the game would load (fetched here too;
-  // the game's own fetch is then a cache hit). Neither → a warning, and the run measures the unskipped state.
+  // the game's own fetch is then a cache hit). Neither → the run is refused after boot. A stand more than a corridor
+  // width off the route is refused (thrown from here: the game's boot fails before anything spawns).
   let standLevel: ((level: Level) => void) | null = null;
   if (standAt && hold > 0 && !q.has('at')) {
     const rail = new Rail(await routeFor(levelName));
     standLevel = (level) => {
       standLevel = null;
-      const n = fortsPassed(level, rail, standAt.x, standAt.z);
+      const plan = standPlan(level, rail, standAt.x, standAt.z);
+      if ('error' in plan) throw new Error(`perf: ${plan.error}`);
+      const n = plan.skip;
       const search = standStartSearch(location.search, standAt, n);
       if (search === null) return;
       history.replaceState(null, '', `${location.pathname}?${search}${location.hash}`);
