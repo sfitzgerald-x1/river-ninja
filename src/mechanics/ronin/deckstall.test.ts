@@ -12,7 +12,7 @@ import { GateController } from '../../core/gates';
 import { box3 } from '../../core/math';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { buildJourney } from '../../world/ascent/journey';
-import { claimTeleportLock, releaseTeleportLock } from '../phantom';
+import { claimTeleportLock, releaseTeleportLock, teleportLockFree, teleportLockHolder } from '../phantom';
 import { setupReal } from './testkit';
 import { RONIN_AI } from './ronin';
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -609,5 +609,99 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
     console.log(`[deck] (Sol r3, 2) planned while the lock was held on tier '${waited}', then the body came into view: first start ${first}`);
     expect(first).toBe('stepVanish/body');
     void w;
+  }, BACKSTOP);
+  // ---- the Lead's ruling on #445 (the reviewer's live-escort case): the bound NOT COUNTING ticks an escort holds the lock
+  /** The seed-85 pair with his THREE ESCORTS ALIVE (they fight the player meanwhile): `warm` ticks of the fight before he is
+   *  set on his spot. Per pressed start: idle seconds not counting escort-lock ticks; how many ticks after the first
+   *  lock-free tick (while pressed) he started; escorts that TOOK the lock while he was pressed (passed over). */
+  function escortRun(him: Vec3, ply: Vec3, opts: { crouch?: boolean; warm?: number; secs?: number } = {}) {
+    const lv = level();
+    const boss = lv.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+    const w = setupReal(lv.spawns.enemies.filter((e) => e.groupId === boss.groupId), ply, lv, 0) as B;
+    const s = w.sim;
+    const gates = new GateController(s, { swing: true });
+    const r = w.ronin, p = w.player;
+    const sq = () => r.squad;
+    const pin = () => { Object.assign(p.pos, { x: ply.x, z: ply.z }); p.vel.x = 0; p.vel.z = 0; p.health.hp = p.health.max; };
+    const input = () => scriptedInput(opts.crouch ? ['sneak'] : [], [], [], Math.atan2(r.pos.x - p.pos.x, r.pos.z - p.pos.z));
+    s.step(emptyInput(), FIXED_DT); gates.step();
+    r.notice(w.ctx(), { ...p.pos }, 'boss');
+    Object.assign(r.pos, him); Object.assign(p.pos, ply);
+    for (let i = 0; i < (opts.warm ?? 0); i++) { pin(); s.step(input(), FIXED_DT); gates.step(); if (r.debug().state === 'idle') Object.assign(r.pos, him); }
+    const out = { pressedStarts: 0, worstIdle: 0, worstDelay: 0, passedOver: 0, escortTicks: 0, worstWall: 0 };
+    let idle = 0, held = 0, wall = 0, firstFree = -1, prev = r.debug().state as string;
+    for (let i = 0; i < (opts.secs ?? 12) * 60; i++) {
+      pin();
+      const wasPressed = r.pressed && r.debug().state === 'idle';
+      const before = sq() ? teleportLockHolder(sq()) : null;
+      s.step(input(), FIXED_DT); gates.step();
+      const st = r.debug().state as string;
+      const holder = sq() ? teleportLockHolder(sq()) : null;
+      const escortHolds = !!sq() && !teleportLockFree(sq(), r.id, false);
+      if (wasPressed && holder !== null && holder !== r.id && holder !== before) out.passedOver++;
+      if (st === 'idle') { idle += FIXED_DT; wall += FIXED_DT; if (escortHolds) { held += FIXED_DT; out.escortTicks++; } }
+      if (r.pressed && !escortHolds && firstFree < 0) firstFree = i;
+      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) {
+        if (r.lastStartPressed) {
+          out.pressedStarts++;
+          out.worstIdle = Math.max(out.worstIdle, idle - held);
+          out.worstWall = Math.max(out.worstWall, wall);
+          if (firstFree >= 0) out.worstDelay = Math.max(out.worstDelay, i - firstFree);
+        }
+        idle = 0; held = 0; wall = 0; firstFree = -1;
+      }
+      if (st === 'idle' && prev !== 'idle') { idle = 0; held = 0; wall = 0; firstFree = -1; }
+      prev = st;
+    }
+    return out;
+  }
+  for (const [label, him, ply] of [
+    ['seed 85 (he on the deck)', { x: 51.5, y: 56.2, z: 505.6 }, { x: 51.5, y: FLOOR, z: 498.4 }],
+    ['seed 85 mirror (the player on the deck)', { x: 51.5, y: FLOOR, z: 498.4 }, { x: 51.5, y: 56.2, z: 505.6 }],
+  ] as const)
+    for (const crouch of [false, true])
+      it(`ESCORTS ALIVE, ${label}, ${crouch ? 'crouching' : 'standing'}: ≤ 6 s IDLE before each pressed start NOT COUNTING ticks an escort holds the teleport lock; he starts on the FIRST lock-free tick`, () => {
+        const o = escortRun(him, ply, { crouch });
+        console.log(`[deck] escorts alive, ${label}, ${crouch ? 'crouching' : 'standing'}: pressed starts ${o.pressedStarts} · worst idle (escort-lock ticks not counted) ${o.worstIdle.toFixed(2)} s · worst wall-clock idle ${o.worstWall.toFixed(2)} s · escort-held idle ticks ${o.escortTicks} · ticks after the first free one ${o.worstDelay} · passed over ${o.passedOver}`);
+        expect(o.pressedStarts).toBeGreaterThan(0);
+        expect(o.worstIdle).toBeLessThanOrEqual(6);
+        expect(o.worstDelay).toBeLessThanOrEqual(1);
+        expect(o.passedOver).toBe(0);
+      }, BACKSTOP);
+  it('ESCORTS ACTIVELY STRIKING, 20 seeds (staggered fights): while pressed he is NEVER passed over by a second lock', () => {
+    let worstIdle = 0, worstWall = 0, worstDelay = 0, passed = 0, starts = 0, held = 0;
+    for (let k = 1; k <= 20; k++) {
+      const o = escortRun({ x: 51.5, y: 56.2, z: 505.6 }, { x: 51.5, y: FLOOR, z: 498.4 }, { warm: 17 * k, secs: 6.5 });
+      worstIdle = Math.max(worstIdle, o.worstIdle); worstWall = Math.max(worstWall, o.worstWall); worstDelay = Math.max(worstDelay, o.worstDelay);
+      passed += o.passedOver; starts += o.pressedStarts; held += o.escortTicks;
+    }
+    console.log(`[deck] escorts striking, 20 seeds: pressed starts ${starts} · escort-held idle ticks ${held} · passed over ${passed} · worst idle (not counting escort-lock ticks) ${worstIdle.toFixed(2)} s · worst wall-clock idle ${worstWall.toFixed(2)} s · worst ticks after the first free one ${worstDelay}`);
+    expect(starts).toBeGreaterThan(0);
+    expect(passed).toBe(0);
+    expect(worstIdle).toBeLessThanOrEqual(6);
+    expect(worstDelay).toBeLessThanOrEqual(1);
+  }, BACKSTOP);
+  it('THREE ESCORTS QUEUED: one holds the lock 1.1 s (past his claim’s 0.5 s, into its old 1 s back-off), another asks for it every tick — while he is pressed no escort takes it ahead of him; he gets it on the first free tick', () => {
+    const { r, step } = blindWorld();
+    const sq = r.squad;
+    // escort A (a stand-in, sequencing) takes the lock just before he is pressed (4.40 s; pressed at 4.50 s) and holds it
+    // to 5.50 s — past his claim's priorityMax (0.5 s) and inside the old back-off (1 s); escort B asks for it every tick
+    // the way an escort does (respecting priority) and takes it whenever it may
+    const A = { id: 990801, alive: () => true, sequencing: () => aHolds };
+    const B = { id: 990802, alive: () => true, sequencing: () => bHolds };
+    let aHolds = false, bHolds = false, aUntil = -1, bTook = -1, his = -1, freedAt = -1;
+    sq.members.set(A.id, A); sq.members.set(B.id, B);
+    for (let i = 0; i < 9 * 60 && his < 0; i++) {
+      if (i === 264) { aHolds = true; aUntil = 330; claimTeleportLock(sq, A.id); }
+      if (aHolds && i >= aUntil) { aHolds = false; releaseTeleportLock(sq, A.id); freedAt = i; }
+      if (aUntil >= 0 && !aHolds && !bHolds && teleportLockFree(sq, B.id, true)) { bHolds = true; bTook = i; claimTeleportLock(sq, B.id); }
+      const before = r.debug().state;
+      step();
+      if (before !== 'stepVanish' && r.debug().state === 'stepVanish') his = i;
+    }
+    console.log(`[deck] three escorts queued: A held the lock until tick ${freedAt}; B took it ${bTook >= 0 ? `at tick ${bTook}` : 'never'}; he started at tick ${his} (${his - freedAt} after it freed)`);
+    expect(bTook).toBe(-1);
+    expect(his).toBeGreaterThanOrEqual(freedAt);
+    expect(his - freedAt).toBeLessThanOrEqual(1);
   }, BACKSTOP);
 });
