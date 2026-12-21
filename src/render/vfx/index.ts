@@ -92,6 +92,20 @@ const rageEps = 1e-6;
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
 type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+/** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
+ *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
+ *  loop batches several fixed steps per render frame, so a hit in step 1 and a death, disengage or defeat in step 2 would
+ *  otherwise clear the hit's own paint before its frame. Two sets swapped, never allocated per frame. */
+const dropMeteor = (m: MeteorTell) => { m.active = false; };
+class AfterFrame<T> {
+  private queued = new Set<T>(); private due = new Set<T>();
+  add(x: T) { this.queued.add(x); }
+  /** That frame is drawn: what was queued before it is due at the next frame's start. */
+  drawn() { const d = this.due; d.clear(); this.due = this.queued; this.queued = d; }
+  run(fn: (x: T) => void) { for (const x of this.due) fn(x); this.due.clear(); }
+  clear() { this.queued.clear(); this.due.clear(); }
+}
+
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
@@ -215,9 +229,10 @@ export class InkVfx implements VfxSystem {
   private pairCount = 0;
   private player?: CharacterView;
   private dropped = new Stroke();
-  /** A death's encounter cleanup, deferred past the frame carrying it (1: that frame not yet drawn; 2: drawn — end them). */
-  private deathEnds = new Set<number>();
-  private deathStage = 0;
+  /** Encounter ends, her fire tells' clears and her meteors' drops, each deferred past the frame carrying its step. */
+  private endsAfter = new AfterFrame<number>();
+  private warningsAfter = new AfterFrame<number>();
+  private meteorsAfter = new AfterFrame<MeteorTell>();
   /** Her fan's last volley (the fire bolts she threw on one event tick), and its release cue's target marker. */
   private fanVolley = { at: NaN, owner: -1, ids: [] as number[] };
   /** Its target markers, each bound to its own volley (a later cue never moves or clears one). */
@@ -347,7 +362,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
-    this.deathEnds.clear(); this.deathStage = 0;
+    this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
@@ -457,7 +472,7 @@ export class InkVfx implements VfxSystem {
   private hit(e: GameEvents['hit']) {
     const actor = this.actor(e.targetId);
     if (e.killed) {
-      this.clearWarnings(e.targetId);
+      this.warningsAfter.add(e.targetId); // (her fire may have hurt in an earlier step of this frame: drawn first)
       this.clearMasterSwipe(e.targetId);
       this.cancel('mark', e.targetId); this.cancel('tell', e.targetId); this.cancel('charge', e.targetId);
       this.cancel('appear', e.targetId); this.cancel('vanish', e.targetId);
@@ -989,7 +1004,7 @@ export class InkVfx implements VfxSystem {
       bus.on('bossEngaged', e => {
         // A hold that ran out before this event (between renders) has ended first: it is not cancelled.
         if (this.pendingEnd >= 0 && (this.eventTime?.() ?? this.previousTime ?? 0) - this.pendingAt >= DISENGAGE_HOLD - 1e-9) {
-          const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id);
+          const id = this.pendingEnd; this.pendingEnd = -1; this.endsAfter.add(id);
         }
         // A boss flapping at a doorway (engaged / disengaged every half second): his fight never ended and his held tells
         // stay, but he may have started over (the King re-engages at full health): his phase marks go.
@@ -999,7 +1014,7 @@ export class InkVfx implements VfxSystem {
           this.cancel('flourish', e.enemyId);
           return;
         }
-        if (this.pendingEnd >= 0) { this.endEncounter(this.pendingEnd); this.pendingEnd = -1; }
+        if (this.pendingEnd >= 0) { this.endsAfter.add(this.pendingEnd); this.pendingEnd = -1; }
         this.boss = e.boss; this.bossActor = e.enemyId; this.exposedAt = undefined;
         this.rushing = false; this.bossFoot.setScalar(NaN);
       }),
@@ -1018,12 +1033,13 @@ export class InkVfx implements VfxSystem {
       bus.on('bossDisengaged', e => {
         // Her meteor is cleared at once by the mechanics on disengage: its mark, dive, impact and burn go now (the hold
         // below is for the fight's other marks, and the HUD's bar and card).
-        for (const m of this.meteors) if (m.owner === e.enemyId) m.active = false;
-        if (e.enemyId !== this.bossActor) { this.endEncounter(e.enemyId); return; }
+        // (After the frame carrying this step is drawn: an earlier step of the same frame may have been its lethal burn.)
+        for (const m of this.meteors) if (m.active && m.owner === e.enemyId) this.meteorsAfter.add(m);
+        if (e.enemyId !== this.bossActor) { this.endsAfter.add(e.enemyId); return; }
         // Stamped on the sim clock (the event's own time), the same clock `update` measures the hold on: a pause freezes it.
         if (this.pendingEnd !== e.enemyId) { this.pendingEnd = e.enemyId; this.pendingAt = this.eventTime?.() ?? this.previousTime ?? 0; }
       }),
-      bus.on('bossDefeated', e => { if (this.pendingEnd === e.enemyId) this.pendingEnd = -1; this.endEncounter(e.enemyId); }),
+      bus.on('bossDefeated', e => { if (this.pendingEnd === e.enemyId) this.pendingEnd = -1; this.endsAfter.add(e.enemyId); }),
       // The player's death ends every encounter at once (no hold): no boss tell stays on screen through the death beat.
       // (The shrine resume, a run's start and its end clear everything: see playerRespawn, runStart, runEnd.)
       bus.on('playerDied', () => {
@@ -1035,9 +1051,8 @@ export class InkVfx implements VfxSystem {
         // hit, a meteor's last burn, a ring's close, their groundTellEnd — all on that one step, after this event) is
         // drawn on that frame, death or not; nothing of it is dropped before. Gone from the next frame.
         const pending = this.pendingEnd; this.pendingEnd = -1;
-        if (pending >= 0) this.deathEnds.add(pending);
-        if (this.bossActor >= 0) this.deathEnds.add(this.bossActor);
-        if (this.deathEnds.size) this.deathStage = 1;
+        if (pending >= 0) this.endsAfter.add(pending);
+        if (this.bossActor >= 0) this.endsAfter.add(this.bossActor);
       }),
       bus.on('groundTell', e => {
         if (e.kind === 'meteor') {
@@ -2052,6 +2067,9 @@ export class InkVfx implements VfxSystem {
     }
   }
 
+  private framesDrawn() { this.endsAfter.drawn(); this.warningsAfter.drawn(); this.meteorsAfter.drawn(); }
+  private endEncounterFn = (id: number) => this.endEncounter(id);
+  private clearWarningsFn = (id: number) => this.clearWarnings(id);
   private clearWarnings(id: number) {
     for (const w of this.warnings) if (w.owner === id) w.remaining = 0;
     this.cutMarks.clear(id);
@@ -2242,7 +2260,7 @@ export class InkVfx implements VfxSystem {
     }
     if (!this.cracked) {
       this.cracked = this.roarPending = true;
-      this.clearWarnings(a.id); this.cancel('tell', a.id);
+      this.clearWarnings(a.id); this.cancel('tell', a.id); // (his own rule: gone before the first cracked frame)
       this.shatterAt = time + SHATTER_DELAY;
     }
     // His first 'alerted' after the break is the roar and push. A paused or extended kneel never cues it early.
@@ -2350,7 +2368,9 @@ export class InkVfx implements VfxSystem {
   }
   update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[], fireZones?: readonly FireZoneView[]) {
     this.burstBudget = burstChecksPerFrame;
-    if (this.deathStage === 2) { for (const id of this.deathEnds) this.endEncounter(id); this.deathEnds.clear(); this.deathStage = 0; }
+    // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
+    this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
+    this.meteorsAfter.run(dropMeteor);
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;
@@ -2367,7 +2387,7 @@ export class InkVfx implements VfxSystem {
     this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.trauma ** 2);
     this.perfect = unit(this.perfect - dt * 2.6); this.damage = unit(this.damage - dt * 3.5); this.finish = unit(this.finish - dt * 2.58);
     this.rage = 0; this.rageKick = 0; // set again by a live activation stroke, on its own sim-time age
-    if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) return;
+    if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) { this.framesDrawn(); return; }
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
     if (this.cutDecals) this.cutDecals.mesh.count = 0;
     // The game may have just moved or turned the camera (applyCamera sets only position and
@@ -2582,7 +2602,7 @@ export class InkVfx implements VfxSystem {
       }
     }
     this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
-    if (this.deathStage === 1) this.deathStage = 2; // (the frame carrying the death is drawn: end them before the next)
+    this.framesDrawn(); // (the frame carrying their steps is drawn: they end before the next)
   }
 
   drawScreen(c: CanvasRenderingContext2D, w: number, h: number, _time: number, project: ScreenProjector) {

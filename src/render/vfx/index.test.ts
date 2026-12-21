@@ -695,7 +695,8 @@ describe('combat variety', () => {
     const start = () => bus.emit('groundTell', { ownerId: 2, kind, radius: 3, a: point, b: v3(4, 1, -6), halfWidth: 0.8, duration: 1 });
     start(); vfx.update(0.1, [a], 0.1); a.anim = 'stagger'; vfx.update(0.15, [a], 0.25); expect(stamps.count).toBeGreaterThan(0);
     a.hp = 0; vfx.update(0, [a], 0.25); expect(stamps.count).toBe(0);
-    start(); bus.emit('bossDisengaged', { enemyId: 2, fortId: 1 }); vfx.update(0, [], 0.25); expect(stamps.count).toBe(0);
+    // (A clear on an event waits for the frame carrying its step to be drawn: gone from the next.)
+    start(); bus.emit('bossDisengaged', { enemyId: 2, fortId: 1 }); vfx.update(0, [], 0.25); vfx.update(0, [], 0.25); expect(stamps.count).toBe(0);
     start(); bus.emit('playerRespawn', { pos: point }); vfx.update(0, [], 0.25); expect(stamps.count).toBe(0);
   });
 });
@@ -1146,7 +1147,7 @@ describe('four-boss signals', () => {
     master.armourCracked = false; vfx.update(0.016, [master], 1.048);
     line(99); master.armourCracked = true; vfx.update(0.016, [master], 1.064);
     expect(stamps.count).toBeGreaterThan(0);
-    bus.emit('bossDisengaged', { enemyId: 99, fortId: 1 }); vfx.update(0, [master], 1.064);
+    bus.emit('bossDisengaged', { enemyId: 99, fortId: 1 }); vfx.update(0, [master], 1.064); vfx.update(0, [master], 1.064); // (its frame, then gone)
     expect(stamps.count).toBe(0);
   });
   it('disengaging mid-shatter clears the shockwave, flash, shards and pending roar', () => {
@@ -1415,6 +1416,7 @@ describe('four-boss signals', () => {
       expect(flecks.filter(f => f.life && f.owner === 2).length).toBeGreaterThan(60);
       const theirs = flecks.filter(f => f.life && f.owner === -1).length;
       bus.emit('bossDefeated', { enemyId: 2, fortId: 1, boss: 'banditKing' });
+      vfx.update(0.001, [], 0.901); vfx.update(0.001, [], 0.902); // (its frame drawn, then gone)
       expect(strokes.some(s => s.life && s.id === 2 && ['slam', 'skid', 'flash'].includes(s.type))).toBe(false);
       expect(flecks.some(f => f.life && f.owner === 2)).toBe(false);
       expect(flecks.filter(f => f.life && f.owner === -1).length).toBe(theirs);
@@ -1438,7 +1440,8 @@ describe('four-boss signals', () => {
       bus.emit('bossPhase', { enemyId: 2, fortId: 1, phase: 3, boss: 'banditKing' });
       vfx.update(0.016, [king('idle', -8)], 0.3); expect(bristles()).toBeGreaterThan(15);
       bus.emit('bossDefeated', { enemyId: 2, fortId: 1, boss: 'banditKing' });
-      vfx.update(0.016, [king('idle', -8)], 0.4); expect(bristles()).toBe(0);
+      vfx.update(0.016, [king('idle', -8)], 0.4); // (its frame drawn)
+      vfx.update(0.016, [king('idle', -8)], 0.416); expect(bristles()).toBe(0);
     });
   });
   it('projects a charging boss’s dust on both sides of a head-on approach', () => {
@@ -2666,7 +2669,7 @@ describe('the Shogun (final master)', () => {
     const { frame, mesh, bus, ribbons, vfx, scene } = rigged();
     bus.emit('swipe', swipe); bus.emit('swipe', { ...swipe, ownerId: 1 }); frame(0.02);
     expect(mesh.visible).toBe(true); expect(ribbons.count).toBe(4);
-    bus.emit('bossDefeated', { enemyId: 2, fortId: 4 }); frame(0.04);
+    bus.emit('bossDefeated', { enemyId: 2, fortId: 4 }); frame(0.04); frame(0.06); // (its frame drawn, then gone)
     expect(mesh.visible).toBe(false); expect(ribbons.count).toBe(4);
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
@@ -2733,7 +2736,9 @@ describe('the Shogun (final master)', () => {
       ribbons.getMatrixAt(i, m);
       expect(Math.hypot(m.elements[12] - 3, m.elements[14] + 5)).toBeLessThan(1e-3); expect(m.elements[13]).toBeLessThan(0.2);
     }
-    bus.emit('bossDefeated', { enemyId: 2, fortId: 4, boss: 'shogun' }); expect(flourish(vfx)).toBe(0);
+    bus.emit('bossDefeated', { enemyId: 2, fortId: 4, boss: 'shogun' });
+    vfx.update(0.01, [master({ pos: v3(3, 2, -5) })], 1.21); vfx.update(0.01, [master({ pos: v3(3, 2, -5) })], 1.22); // (its frame, then gone)
+    expect(flourish(vfx)).toBe(0);
   });
   it('rings his shadow-step opening in lacquer and gold on the floor, drained from the published time left', () => {
     const { bus, vfx, ribbons } = harness(); engage(bus);
@@ -3477,6 +3482,56 @@ describe('the Empress\'s meteor', () => {
     lethal(bus, () => bus.emit('groundTellLit', { ownerId: 7, tellId: 6 }));
     vfx.update(0.02, [], 0.52); expect(count(stamps, Stamp.Star), 'the blast\'s flash on the damage frame').toBeGreaterThanOrEqual(1);
   });
+  // MULTI-STEP FRAMES (the loop batches fixed steps, src/core/loop.ts): a hit in step 1 and a disengage, defeat or death in
+  // step 2, all before one render. The hit's frame is drawn in full; the cleanup runs from the next frame.
+  const burning = (tellId: number) => {
+    const h = harness();
+    h.bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress' });
+    h.vfx.update(0, [], 0);
+    h.bus.emit('groundTell', { ...meteor, burnFor: 2.5, tellId, litEvent: true, dangerStart: 1 });
+    h.vfx.update(0.5, [], 0.5); h.vfx.update(0.5, [], 1.0); h.bus.emit('groundTellLit', { ownerId: 7, tellId });
+    h.vfx.update(0.1, [], 3.3); expect(count(h.stamps, Stamp.Rise)).toBeGreaterThan(10);
+    return h;
+  };
+  const hitHim = (bus: EventBus<GameEvents>, killed: boolean) =>
+    bus.emit('hit', { attackerId: 7, targetId: 1, pos: v3(1, 0.5, -10), damage: 1, kind: 'enemyFire', dir: v3(0, 0, 1), killed, heavy: false } as never);
+  it.each(['disengage', 'defeat', 'her death'] as const)('two steps in one frame — the lethal last burn tick in step 1, %s in step 2: its frame drawn, then gone', end => {
+    const { bus, vfx, stamps } = burning(9);
+    // step 1: his death, the hit, the burn's end
+    bus.emit('playerDied', {} as GameEvents['playerDied']); hitHim(bus, true);
+    bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 9 } as never);
+    // step 2
+    if (end === 'disengage') bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
+    else if (end === 'defeat') bus.emit('bossDefeated', { enemyId: 7, fortId: 2, boss: 'dragonEmpress' });
+    else bus.emit('hit', { attackerId: 1, targetId: 7, pos: v3(0, 1, -12), damage: 9, kind: 'sword', dir: v3(0, 0, -1), killed: true, heavy: false } as never);
+    vfx.update(1 / 30, [], 3.3333); expect(count(stamps, Stamp.Rise), 'the damage frame').toBeGreaterThan(10);
+    vfx.update(1 / 30, [], 3.3667); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
+  });
+  it('two steps in one frame — a surviving burn hit in step 1, her disengage in step 2: the burn is drawn on that frame, gone from the next', () => {
+    const { bus, vfx, stamps } = burning(10);
+    hitHim(bus, false); // step 1
+    bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 }); // step 2 (the mechanics purge her fire here)
+    vfx.update(1 / 30, [], 3.3333); expect(count(stamps, Stamp.Rise), 'the hit\'s frame').toBeGreaterThan(10);
+    vfx.update(1 / 30, [], 3.3667); expect(count(stamps, Stamp.Rise)).toBe(0);
+  });
+  it('two steps in one frame — a lit ring hits him in step 1, she is killed in step 2: the ring drawn on that frame, gone from the next', () => {
+    const { bus, vfx, stamps } = harness();
+    bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress' });
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', { ownerId: 7, kind: 'fireRing', a: v3(0, 0, -10), radius: 8, halfWidth: 1.1, duration: 2.3, startTime: 0, dangerStart: 0.7, tellId: 11, litEvent: true });
+    vfx.update(0.5, [], 0.5); bus.emit('groundTellLit', { ownerId: 7, tellId: 11 }); vfx.update(0.5, [], 1.0);
+    hitHim(bus, false); // step 1
+    bus.emit('hit', { attackerId: 1, targetId: 7, pos: v3(0, 1, -12), damage: 9, kind: 'sword', dir: v3(0, 0, -1), killed: true, heavy: false } as never); // step 2
+    bus.emit('bossDefeated', { enemyId: 7, fortId: 2, boss: 'dragonEmpress' });
+    vfx.update(1 / 30, [], 1.0333); expect(count(stamps, Stamp.Stroke), 'the hit\'s frame').toBeGreaterThan(0);
+    vfx.update(1 / 30, [], 1.0667); expect(count(stamps, Stamp.Stroke)).toBe(0);
+  });
+  it('a cleanup queued in the NEXT frame\'s steps waits for that frame too (a death between two renders, then a disengage before the next)', () => {
+    const { bus, vfx, stamps } = burning(12);
+    bus.emit('playerDied', {} as GameEvents['playerDied']); hitHim(bus, true); // frame A's steps
+    vfx.update(1 / 30, [], 3.3333); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10); // frame A: drawn
+    vfx.update(1 / 30, [], 3.3667); expect(count(stamps, Stamp.Rise)).toBe(0); // frame B: gone
+  });
   it('a LETHAL ring close is still drawn on its own frame (death cleanup waits for it), then nothing', () => {
     const { bus, vfx, stamps } = harness();
     bus.emit('bossEngaged', { enemyId: 7, fortId: 2, name: 'The Dragon Empress' });
@@ -3495,7 +3550,7 @@ describe('the Empress\'s meteor', () => {
     vfx.update(0, [her], 0); bus.emit('groundTell', { ...meteor, burnFor: 2 }); vfx.update(0.5, [her], 0.5);
     expect(count(stamps, Stamp.Stroke)).toBeGreaterThan(20);
     bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
-    vfx.update(0.02, [her], 0.52); expect(count(stamps, Stamp.Stroke)).toBe(0); // the mark and the dive gone now
+    vfx.update(0.02, [her], 0.52); vfx.update(0.02, [her], 0.54); expect(count(stamps, Stamp.Stroke)).toBe(0); // the mark and the dive gone (after its own frame)
     vfx.update(0.53, [her], 1.05); vfx.update(0.45, [her], 1.5);
     expect(count(stamps, Stamp.Star) + count(stamps, Stamp.Rise)).toBe(0); // no flash, no burn
   });
@@ -3688,7 +3743,7 @@ describe('the Hollow Ronin’s marked cuts', () => {
 describe('a boss flapping at a doorway', () => {
   const ring = { ownerId: 7, kind: 'fireRing' as const, radius: 8, halfWidth: 0.8, a: v3(0, 0, 0), duration: 1.6 };
   const engage = { enemyId: 7, fortId: 2, name: 'The Dragon Empress', boss: 'dragonEmpress' as const };
-  it('keeps her fire ring through engage/disengage flaps; a disengage that holds 1 s ends it; a defeat at once', () => {
+  it('keeps her fire ring through engage/disengage flaps; a disengage that holds 1 s ends it; a defeat after its own frame', () => {
     const { bus, vfx, stamps } = harness();
     bus.emit('bossEngaged', engage); vfx.update(1 / 60, [], 0.1);
     bus.emit('groundTell', { ...ring, startTime: 0.1 });
@@ -3708,6 +3763,7 @@ describe('a boss flapping at a doorway', () => {
     bus.emit('bossEngaged', engage); bus.emit('groundTell', { ...ring, startTime: time, duration: 3 });
     time += 0.1; vfx.update(0.1, [], time); expect(stamps.count).toBeGreaterThan(0);
     bus.emit('bossDefeated', { enemyId: 7, fortId: 2, boss: 'dragonEmpress' });
+    time += 0.02; vfx.update(0.02, [], time); // (the frame carrying it drawn)
     time += 0.02; vfx.update(0.02, [], time); expect(stamps.count).toBe(0);
   });
   it.each(['playerDied', 'playerRespawn', 'runStart', 'runEnd'] as const)('%s ends her encounter at once, held or not: no ring through the death beat', event => {
@@ -3780,7 +3836,7 @@ describe('a boss flapping at a doorway', () => {
     bus.emit('bossDisengaged', { enemyId: 7, fortId: 2 });
     sim = 1 + DISENGAGE_HOLD + 0.05; // the deadline passes inside a step, with no render between
     bus.emit('bossEngaged', engage);
-    vfx.update(0, [], sim); expect(stamps.count).toBe(0); // her old ring is gone, not kept by the late re-engage
+    vfx.update(0, [], sim); vfx.update(0, [], sim + 1 / 60); expect(stamps.count).toBe(0); // her old ring is gone (after its frame), not kept by the late re-engage
   });
 });
 
