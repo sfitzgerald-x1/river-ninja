@@ -24,11 +24,12 @@ type Leap = { beginLeap(ctx: unknown, at: Vec3): void; die(ctx: unknown): void }
 function leap(offset: Vec3 | null, mid?: (i: number, w: ReturnType<typeof setupReal>) => void, o: { dtAt?: (i: number) => number; takeoff?: number } = {}) {
   const w = setupReal([kingSpawn()], at(0, 0, 30), flatLevel(), 0, { henchmen: false, autoRespawn: false });
   const k = w.king();
+  // the log subscribes BEFORE his first update (he subscribes to playerDied there): a listener's order is the emit order
+  const log: { type: string; t: number; p: Record<string, unknown> }[] = [];
+  for (const type of ['groundTell', 'groundTellLit', 'groundTellEnd', 'groundTellCancel', 'dropStart', 'hit', 'playerDied', 'bossDisengaged'] as const)
+    (w.sim.events.on as (t: string, f: (p: Record<string, unknown>) => void) => void)(type, (p) => log.push({ type, t: w.sim.time, p }));
   w.step();
   k.notice(w.ctx(), w.player.pos, 'hit');
-  const log: { type: string; t: number; p: Record<string, unknown> }[] = [];
-  for (const type of ['groundTell', 'groundTellLit', 'groundTellEnd', 'groundTellCancel', 'dropStart', 'hit'] as const)
-    (w.sim.events.on as (t: string, f: (p: Record<string, unknown>) => void) => void)(type, (p) => log.push({ type, t: w.sim.time, p }));
   // the leap begins INSIDE his update (as his chop's tell ends it in a fight): at the end of the next step's update
   const ku = k as unknown as { update(ctx: unknown): void };
   const orig = ku.update.bind(k);
@@ -212,6 +213,38 @@ describe("the King's chop landing: an announced ground tell over its true reach"
     expect(kinds.includes('groundTellLit') && kinds.includes('groundTellCancel')).toBe(false);
     void FIXED_DT;
   });
+
+  // THE LEAD's RULE (relayed by the boss reviewer's finding on the Ronin): a pending announced tell is SETTLED ON THE
+  // TICK the fight ends — at the player's death (whoever killed him, whenever in the step) and before bossDisengaged —
+  // not on its owner's next update
+  for (const how of ['killed between steps', 'killed by another hand inside the step, after his update'] as const)
+    it(`the player dies mid-leap (${how}): groundTellCancel follows playerDied at once, on the same tick, before bossDisengaged`, () => {
+      const r = leap(null, (i, w) => {
+        if (i !== 10) return;
+        if (how === 'killed between steps') {
+          deliverHit(w.ctx(), w.player, makeHit(w.king(), w.player, { kind: 'enemySlash', damage: 999, knockback: 0 })); // the player emits playerDied
+        } else {
+          // another attacker's kill lands later in the step, after his update
+          const ku = w.king() as unknown as { update(ctx: unknown): void };
+          const orig = ku.update.bind(w.king());
+          ku.update = (ctx: unknown) => {
+            orig(ctx);
+            ku.update = orig;
+            deliverHit(w.ctx(), w.player, makeHit(w.king(), w.player, { kind: 'enemySlash', damage: 999, knockback: 0 }));
+          };
+        }
+      });
+      const types = r.log.map((e) => e.type);
+      const died = types.indexOf('playerDied');
+      const cancel = types.indexOf('groundTellCancel');
+      const dis = types.indexOf('bossDisengaged');
+      console.log(`[kingtells] player ${how}: playerDied at ${r.log[died]?.t.toFixed(4)}, groundTellCancel at ${r.log[cancel]?.t.toFixed(4)}, bossDisengaged ${dis < 0 ? 'none' : 'at ' + r.log[dis].t.toFixed(4)}`);
+      expect(died).toBeGreaterThanOrEqual(0);
+      expect(cancel, 'the cancel follows playerDied at once').toBe(died + 1);
+      expect(r.log[cancel].t).toBe(r.log[died].t);
+      if (dis >= 0) expect(dis).toBeGreaterThan(cancel);
+      expect(types.filter((t) => t === 'groundTellCancel' || t === 'groundTellLit').length).toBe(1);
+    });
 
   // THE CONTRACT's GUARANTEE (#461 'landing'): for every body the landing damages, the XZ distance of its pos from `a`
   // at the damage check is at most `radius`. Asserted on every landing hit of his fights — default 6 fort + 6

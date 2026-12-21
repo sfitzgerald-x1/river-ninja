@@ -491,10 +491,12 @@ export class BanditKing implements BossActor {
     if (this.retired) return;
     // only the King who still OWNS the encounter opens its gate (a late retire of a replaced King changes nothing)
     const owns = !!this.squad && KING_OF_SQUAD.get(this.squad) === this;
+    this.cancelChopTell(); // settled before the fight's end is announced
+    this.offPlayerDied?.();
+    this.offPlayerDied = null;
     if (this.engaged && owns) ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
     this.abortAttack();
     this.cutCleavers();
-    this.cancelChopTell();
     const sq = this.squad;
     if (sq) {
       if (sq.members.get(this.id) === this) purgeClaims(sq, this.id);
@@ -742,6 +744,7 @@ export class BanditKing implements BossActor {
 
   /** The fight is over for now (player dead / gone beyond the leash): reset everything and walk home. */
   private disengage(ctx: SimContext): void {
+    this.cancelChopTell(); // a pending announced tell is settled before the fight's end is announced
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
     this.abortAttack();
     this.health.reset();
@@ -840,6 +843,9 @@ export class BanditKing implements BossActor {
       placeOnGround(ctx.physics, this.pos, KING_R);
     }
     if (!this.admit(ctx)) return;
+    // the player's death settles his pending announced tell ON THAT TICK (the lead's rule), whoever killed him and
+    // whenever in the step: not on his own next update
+    if (!this.offPlayerDied) this.offPlayerDied = ctx.events.on('playerDied', () => this.cancelChopTell());
     // the group's King — alive or fallen, while he is in the sim — keeps it: a later King of his id or group added
     // since his admission is rejected before it is ever touched (no second bossDefeated from a duplicate)
     for (const a of ctx.actors) if (a !== this && isKing(a) && (a.id === this.id || a.groupId === this.groupId) && eligibleOwner(a)) a.rejectDuplicate(ctx, this.id);
@@ -2647,6 +2653,7 @@ export class BanditKing implements BossActor {
   }
   /** The chop landing's announced tell while it is pending (between its warning and its landing). */
   private chopTell: { id: number; events: SimContext['events'] } | null = null;
+  private offPlayerDied: (() => void) | null = null;
   /** Settle the pending chop tell as CALLED OFF (the leap ended before its landing: he died, was retired or reset). */
   private cancelChopTell(): void {
     const t = this.chopTell;
