@@ -1177,7 +1177,10 @@ export interface FightOpts {
   /** CLOSE QUARTERS (fixture studies): add the space's solids to the level before the sim is built. */
   level?: (l: Level) => void;
   /** CLOSE QUARTERS: the first squad's spawn points (absolute x / z), instead of the ring. */
-  place?: (k: number) => { x: number; z: number };
+  place?: (k: number) => { x: number; z: number; y?: number };
+  /** CLOSE QUARTERS: when an enemy counts as down for the clear (default `!alive()`); a phantom is not alive() while it
+   *  is vanished, so a study of phantoms passes `isDead`. */
+  down?: (e: EnemyActor) => boolean;
   /** CLOSE QUARTERS: called after every fight step (measurements only: nothing here may change the fight). */
   onStep?: (s: { sim: Sim; player: PlayerActor; enemies: EnemyActor[]; input: InputState }) => void;
 }
@@ -1265,7 +1268,7 @@ export function fight(o: FightOpts): FightResult {
       const jr = o.vary ? 0.75 * Math.sqrt(vrng.next()) : 0;
       const ja = o.vary ? vrng.next() * 2 * Math.PI : 0;
       const placed = w === 0 && o.place ? o.place(k) : null;
-      const pos = placed ? { x: placed.x + Math.sin(ja) * jr, y: 0, z: placed.z + Math.cos(ja) * jr } : { x: at.x + Math.sin(a) * radius + Math.sin(ja) * jr, y: 0, z: at.z + Math.cos(a) * radius + Math.cos(ja) * jr };
+      const pos = placed ? { x: placed.x + Math.sin(ja) * jr, y: placed.y ?? 0, z: placed.z + Math.cos(ja) * jr } : { x: at.x + Math.sin(a) * radius + Math.sin(ja) * jr, y: 0, z: at.z + Math.cos(a) * radius + Math.cos(ja) * jr };
       const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos, yaw: w === 0 && o.campYaw !== undefined ? o.campYaw : placed ? yawOf({ x: px - pos.x, y: 0, z: cz - pos.z }) : a + Math.PI, groupId: 10 + w };
       const make = o.enemyAt ? o.enemyAt(k) : o.enemy;
       const e = make(spawn, level, { shuriken: kit.shuriken });
@@ -1331,7 +1334,7 @@ export function fight(o: FightOpts): FightResult {
       if (pr && !promptWas) promptsShown++;
       promptWas = pr;
     }
-    const living = wave.filter((e) => e.alive());
+    const living = wave.filter((e) => (o.down ? !o.down(e) : e.alive()));
     if (!living.length) {
       if (waveNo + 1 >= waves) {
         clear = sim.time - alertAt;
@@ -1385,7 +1388,7 @@ export function fight(o: FightOpts): FightResult {
     sim.step(lastApplied, FIXED_DT);
     o.onStep?.({ sim, player, enemies: wave, input: lastApplied });
   }
-  if (!died && clear < 0 && !enemies.some((e) => e.alive())) clear = sim.time - alertAt;
+  if (!died && clear < 0 && !enemies.some((e) => (o.down ? !o.down(e) : e.alive()))) clear = sim.time - alertAt;
   // (A10: a few more steps so combat books the LAST kill — the streak, the spill, a heal — the clear time is taken)
   if (!died) for (let i = 0; i < 3; i++) sim.step(emptyInput(), FIXED_DT);
   const pid = player.id;
