@@ -427,4 +427,70 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
       expect(before).toBeGreaterThan(1.5);
       expect(r.pressT).toBe(0);
     }, BACKSTOP);
+  // ---- Sol's re-read of #445 (r2): NO VISIBLE MARK AT PLANNING TIME — the bounded fallback (dash, else a portal where his
+  // arriving body is in view, else the ordinary step-strike). Separate from losing sight of a mark during a vanish.
+  /** Starts over `secs` with what each was: the state it entered, pressed or not, and the rule it was planned under. */
+  function starts(r: B, step: (i?: B) => void, secs: number, input?: () => B) {
+    // `idle`: how long he stood idle before this start (the bound is on IDLE time: the press clock never runs in a tell, a
+    // recovery or a dash — condition 4)
+    const out: { t: number; st: string; pressed: boolean; view: string; idle: number }[] = [];
+    let prev = r.debug().state as string;
+    let idleSince = 0;
+    for (let i = 0; i < secs * 60; i++) {
+      step(input?.());
+      const st = r.debug().state as string;
+      if (st !== prev && st === 'idle') idleSince = i / 60;
+      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) out.push({ t: i / 60, st, pressed: r.lastStartPressed, view: r.lastPressView, idle: i / 60 - idleSince });
+      prev = st;
+    }
+    return out;
+  }
+  it('(Sol r2, a) every ground mark rejected, a clear dash lane: he DASHES within the bound — never idle', () => {
+    const base = level();
+    const spot = { x: 44, y: FLOOR, z: 491 };
+    const lv: Level = { ...base, zones: [...base.zones, { id: 990001, kind: 'thicket', box: box3(spot.x - 1, FLOOR - 0.1, spot.z - 1, spot.x + 1, FLOOR + 3, spot.z + 1), tag: 'test' }] };
+    const him = { x: 44, y: FLOOR, z: 498 };
+    const { r, step } = blindWorld((w) => { w.ronin.markSeen = () => false; }, lv, him, spot);
+    const hold = () => { if (r.debug().state === 'idle') { Object.assign(r.pos, him); r.vel.x = 0; r.vel.z = 0; } };
+    const out = starts(r, (i) => { hold(); step(i); }, 12);
+    console.log(`[deck] marks rejected, dash lane clear: ${out.map((o) => `${o.st}@${o.t.toFixed(2)} (idle ${o.idle.toFixed(2)} s)${o.pressed ? ` pressed/${o.view}` : ''}`).join(' ')}`);
+    expect(out.length).toBeGreaterThan(0);
+    expect(out[0].pressed).toBe(true);
+    expect(out[0].st).toBe('dashWindup');
+    expect(out[0].t).toBeLessThanOrEqual(6);
+    expect(Math.max(...out.map((o) => o.idle))).toBeLessThanOrEqual(6);
+    expect(out.length).toBeGreaterThanOrEqual(2); // and again: never idle with a strike available
+  }, BACKSTOP);
+  it('(Sol r2, b) the seed-85 pair, a LOW PARAPET round the crouched player (real sight lines): he still starts within the bound, and the body that arrives is in his view', () => {
+    // a ring of 0.2 m walls 0.8 m from him, their tops just under his crouched eyes: every ground mark beyond is hidden from
+    // him; a body's chest above it is not
+    const ply = { x: 51.5, y: FLOOR, z: 498.4 };
+    const probe = blindWorld(undefined, level(), undefined, ply);
+    probe.step(scriptedInput(['sneak'], [], [], 0));
+    probe.step(scriptedInput(['sneak'], [], [], 0));
+    const eye = probe.w.player.bounds().max.y - 0.15;
+    const top = eye - 0.05;
+    const base = level();
+    const ring: [number, number, number, number][] = [[-1, 0.8, 1, 1.0], [-1, -1.0, 1, -0.8], [0.8, -1, 1.0, 1], [-1.0, -1, -0.8, 1]];
+    const lv: Level = { ...base, solids: [...base.solids, ...ring.map(([x0, z0, x1, z1], k) => ({ id: 990100 + k, box: box3(ply.x + x0, FLOOR, ply.z + z0, ply.x + x1, top, ply.z + z1), material: 'stone' as const, tag: 'test-parapet' }))] };
+    const { w, r, step } = blindWorld(undefined, lv, undefined, ply);
+    const crouched = () => scriptedInput(['sneak'], [], [], Math.atan2(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z));
+    // at the open tick of every pressed portal: his chest-height body at the mark in the player's view
+    const eyeNow = () => { const b = w.player.bounds(); return { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 }; };
+    let opened = 0, hiddenBody = 0, hiddenMarks = 0;
+    w.sim.events.on('teleport', (e: B) => {
+      if (e.actorId !== r.id || e.phase !== 'appear' || !r.lastStartPressed) return;
+      opened++;
+      if (!w.sim.physics.lineOfSight(eyeNow(), { x: e.to.x, y: e.to.y + 1.3, z: e.to.z })) hiddenBody++;
+      if (!w.sim.physics.lineOfSight(eyeNow(), { x: e.to.x, y: e.to.y + 0.3, z: e.to.z })) hiddenMarks++;
+    });
+    const out = starts(r, step, 8, crouched);
+    console.log(`[deck] parapet round the crouched player (eye ${eye.toFixed(2)} m, wall top ${top.toFixed(2)} m): ${out.map((o) => `${o.st}@${o.t.toFixed(2)} (idle ${o.idle.toFixed(2)} s)${o.pressed ? ` pressed/${o.view}` : ''}`).join(' ')} · pressed opens ${opened} (ground mark hidden ${hiddenMarks}, body hidden ${hiddenBody})`);
+    expect(out.length).toBeGreaterThan(0);
+    expect(out[0].pressed).toBe(true);
+    expect(out[0].t).toBeLessThanOrEqual(6);
+    expect(Math.max(...out.map((o) => o.idle))).toBeLessThanOrEqual(6);
+    expect(opened).toBeGreaterThan(0);
+    expect(hiddenBody).toBe(0);
+  }, BACKSTOP);
 });
