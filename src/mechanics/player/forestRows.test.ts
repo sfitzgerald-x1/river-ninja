@@ -1,14 +1,13 @@
 // THE HUNTERS' FOREST WITH THE REAL PLAYER (the Mechanics Lead's 1c17f63a): the verdicts of the movement coder's forest rows
-// on `rn/journey-forest` @ 2a3d2f2c, condensed. Journey seeds 1–3, with and without Phase. Every try is counted only if he
+// on `rn/journey-forest` @ 2a3d2f2c (the routes row restated on dea2aa49), condensed. Journey seeds 1–3, with and without Phase. Every try is counted only if he
 // stands at its start.
 //  (1) THE 2.0 m RULE: wherever he stands inside the hunt's bounds, his feet are at most 2.0 m over the highest ground a
 //      hunter arrives on within 1.5 m (walkable terrain, or a solid's top flush with it: the reading of `forestTops`). Tried
 //      from every solid in the bounds whose top stands more than 2.0 m over that ground (D6's slit boxes) and from every node
 //      of the design. The full rows (2,672–2,812 tries a seed and kit, and the fuzzer) read at most 1.86 m.
 //  (3) STUCK: bodies dropped round every solid in the bounds and along the run gap's channel; none is held in the air.
-//  (4) ROUTES: every forestGraph edge walks as recorded — TRUE TODAY BUT ONE: seed 3's trail J6 → J7 crosses 48° ground at
-//      (39.2, 606) and a walker stops there (sent to the journey coder; the row asserts it still fails, so it must be
-//      restated when the trail is fixed).
+//  (4) ROUTES: every forestGraph edge walks as recorded (seed 3's trail J6 → J7, which crossed 48° ground at (39.2, 606) on
+//      2a3d2f2c, goes round that band since dea2aa49).
 // NOT PINNED (findings with the journey and terrain coders, awaiting the Lead's ruling): the bounds' north and south edges
 // open across their whole width; the stands have no colliders (S0 → X1 straight 9.5 s against the lit way's 24.8 s); wadeable
 // footing back at the spur's toe in the channel (x 72.5–75, z 551–613).
@@ -117,7 +116,7 @@ describe.skipIf(!hasForest)('the hunters\' forest with the real player (journey 
       expect(drops).toBeGreaterThan(300);
       expect(held).toEqual([]);
     }, 900_000);
-    it(`seed ${seed}: (4) every forestGraph edge walks as recorded${seed === 3 ? ' — TRUE TODAY BUT ONE: J6 → J7 (48° at (39.2, 606)) still stops; restate when fixed' : ''}`, () => {
+    it(`seed ${seed}: (4) every forestGraph edge walks as recorded`, () => {
       const L = level(seed); const G = forestGraph(buildJourney(seed)); /* (the graph reads the hunters' posts: the level with its enemies) */ const paths = new Map((L.paths ?? []).map((q) => [q.id, q]));
       const { sim, p } = rig(L, false); const pos = new Map(G.nodes.map((nd) => [nd.id, nd.pos]));
       const failed: string[] = [];
@@ -126,7 +125,7 @@ describe.skipIf(!hasForest)('the hunters\' forest with the real player (journey 
         p.respawn({ x: a.x, y: sim.physics.groundHeight(a.x, a.z, a.y + 3).y, z: a.z }, sim.context(emptyInput(), FIXED_DT));
         if (!driveRoute(sim, p, pts, { legTimeout: 30 }).ok) failed.push(`${e.from} → ${e.to}`); }
       expect(G.edges.length).toBe(134);
-      expect(failed).toEqual(seed === 3 ? ['J6 → J7'] : []);
+      expect(failed).toEqual([]);
     }, 900_000);
   }
 });
