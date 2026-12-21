@@ -102,3 +102,124 @@ export function lipReach(dist: number): number {
   for (let k = i; k < LIP.rise.length; k++) top = Math.max(top, LIP.rise[k]);
   return top;
 }
+
+// ------------------------------------------------------------------------------------------------ WITH PHASE
+// MIRROR of shared `MOTOR_REACH.airPhase` / `airReachPhase` and `MOTOR_REACH.lipPhase` / `lipReachPhase`
+// (src/mechanics/shared/motorReach.ts on main; movement a5df12c: best of 400, exact inputs). THE SOURCE OF TRUTH FOR
+// CONTAINMENT where the player has Phase (the lead's ruling (a)): held equal by src/poc/world/airReach.test.ts.
+export const AIR_PHASE = {
+  rise: [-4, -2, -1, 0, 1, 2, 3, 3.5, 4],
+  maxSolid: [37.91, 36.45, 35.82, 34.99, 34.78, 33.95, 32.9, 32.28, 31.06],
+  comfortSolid: [26.4, 30.2, 29.8, 28.8, 29.3, 28.8, 23.2, 23.2, 21.2],
+  maxTerrain: [36.84, 35.8, 34.95, 34.14, 33.19, 31.45, 26.38, 25.77, 0],
+  comfortTerrain: [30.9, 29.9, 29.3, 28.8, 28.3, 21.3, 20.6, 19.7, 0],
+} as const;
+export const LIP_PHASE = {
+  launch: [-4, -2, 0, 2, 4, 6],
+  dist: [0, 5, 10, 15, 20, 25, 30, 35],
+  top: [
+    [1.24, 5.29, 5.87, 5.24, 5.24, 5.24, 5.24, -Infinity],
+    [3.24, 5.24, 5.24, 5.24, 5.24, 5.24, 5.24, 5.24],
+    [5.24, 6.69, 6.69, 6.11, 6.57, 5.05, 5.24, 5.24],
+    [7.24, 8.69, 8.69, 8.11, 8.57, 7.05, 6.13, 2.9],
+    [9.24, 10.69, 10.69, 10.11, 10.57, 9.05, 8.13, 4.9],
+    [11.24, 12.69, 12.69, 12.11, 12.57, 11.05, 10.13, 6.9],
+  ],
+} as const;
+/** Air reach with Phase (the shared lookup, copied exactly). */
+export function airReachPhase(rise: number, onto: 'solid' | 'terrain', mode: 'max' | 'comfort'): number {
+  const A = AIR_PHASE;
+  const t = onto === 'solid' ? (mode === 'max' ? A.maxSolid : A.comfortSolid) : mode === 'max' ? A.maxTerrain : A.comfortTerrain;
+  const R = A.rise;
+  if (rise > R[R.length - 1] + 1e-9) return 0;
+  if (rise < R[0] - 1e-9) return mode === 'comfort' ? t[0] : t[0] + ((t[0] - t[1]) / (R[1] - R[0])) * (R[0] - rise);
+  let j = 0;
+  if (mode === 'max') {
+    for (let k = 0; k < R.length; k++) if (R[k] <= rise + 1e-9) j = k;
+  } else {
+    j = R.findIndex((r) => r >= rise - 1e-9);
+  }
+  if (mode === 'comfort') {
+    let lo: number = t[j];
+    for (let k = 0; k < j; k++) lo = Math.min(lo, t[k]);
+    return lo;
+  }
+  let v: number = t[j];
+  for (let k = j; k < t.length; k++) v = Math.max(v, t[k]);
+  return v;
+}
+/** Lip reach with Phase (the shared lookup, copied exactly): m above the LINE's FOOT from a launch `launch` m above it. */
+export function lipReachPhase(launch: number, dist: number): number {
+  const L = LIP_PHASE;
+  if (dist >= 40) return -Infinity;
+  const n = L.launch.length;
+  let hi = L.launch.findIndex((h) => h >= launch - 1e-9);
+  let extra = 0;
+  if (hi < 0) {
+    hi = n - 1;
+    extra = launch - L.launch[hi];
+  }
+  let lo = hi;
+  if (extra === 0 && hi > 0 && L.launch[hi] > launch + 1e-9) lo = hi - 1;
+  let i = 0;
+  for (let k = 0; k < L.dist.length; k++) if (L.dist[k] <= Math.max(0, dist) + 1e-9) i = k;
+  let top = -Infinity;
+  for (let r = lo; r <= hi; r++) for (let k = i; k < L.dist.length; k++) top = Math.max(top, L.top[r][k]);
+  return top + extra;
+}
+
+// ------------------------------------------------------------------------------------------------ THE FIXTURE TABLE
+/** The movement coder's top-to-top gap table (rn/movement-maze-fixtures @ 15c9633e, `mazeFixtures.test.ts`; real Player,
+ *  competent = ≥ 50 of 60, never = 0 of 60), by the far top's rise over the launch top. Used (the lead's ruling (a)) for
+ *  "crossed" verdicts and the layout's own parkour lines (competent), and folded into containment where it exceeds the
+ *  shared table (never). Rows the fixture did not measure (− 7, − 12.3 without Phase) are its nearest measured trend. A top
+ *  ≥ 7 m above the launch top is never reached; 6.5 m above: up to 6 m away (10 m with Phase). */
+export const GAP_FIXTURE = {
+  rise: [-12.3, -7, -2.5, 0, 2.5, 4.5, 6.5, 7],
+  never: { base: [30, 28, 26, 24, 22, 20, 7, 0], phase: [36, 34, 32, 30, 28, 26, 11, 0] },
+  competent: { base: [28, 26, 24, 22, 20, 18, 6, 0], phase: [34, 32, 30, 28, 26, 24, 10, 0] },
+} as const;
+const interp = (x: number, X: readonly number[], Y: readonly number[]) => {
+  if (x <= X[0]) return Y[0];
+  for (let k = 1; k < X.length; k++) if (x <= X[k]) return Y[k - 1] + ((Y[k] - Y[k - 1]) * (x - X[k - 1])) / (X[k] - X[k - 1]);
+  return Y[Y.length - 1];
+};
+/** The fixture's NEVER distance (m) onto a solid top `rise` m above the launch (linear between its rows; 0 at ≥ 7 m). */
+export function fixtureNever(rise: number, phase: boolean): number {
+  if (rise >= 7) return 0;
+  return interp(rise, GAP_FIXTURE.rise, phase ? GAP_FIXTURE.never.phase : GAP_FIXTURE.never.base);
+}
+/** The fixture's COMPETENT distance (m): the "crossed" verdict and the layout's parkour lines. */
+export function fixtureCompetent(rise: number, phase: boolean): number {
+  if (rise >= 7) return 0;
+  return interp(rise, GAP_FIXTURE.rise, phase ? GAP_FIXTURE.competent.phase : GAP_FIXTURE.competent.base);
+}
+/** The fixture's highest top (m over the launch) reached at `dist` m: its rows inverted (6.5 m out to 6 m / 10 m with
+ *  Phase; linear between rows beyond; −Infinity past the last). */
+export function fixtureLip(dist: number, phase: boolean): number {
+  const R = GAP_FIXTURE.rise;
+  const N = phase ? GAP_FIXTURE.never.phase : GAP_FIXTURE.never.base;
+  if (dist <= N[R.length - 2]) return R[R.length - 2];
+  for (let k = R.length - 2; k > 0; k--) if (dist <= N[k - 1]) return R[k - 1] + ((R[k] - R[k - 1]) * (N[k - 1] - dist)) / (N[k - 1] - N[k]);
+  return -Infinity;
+}
+
+// ------------------------------------------------------------------------------------------------ FOR CONTAINMENT
+/** THE CONTAINMENT AIR REACH (the lead's ruling (a)): the larger of the shared table (best of 400: `airReach` without
+ *  Phase, `airReachPhase` with it) and the fixture's NEVER distance (onto a solid, from a run-up ≥ 2 m) at this rise. */
+export function airReachContain(runUp: number, rise: number, onto: 'solid' | 'terrain', phase: boolean): number {
+  const shared = phase ? Math.max(airReachPhase(rise, onto, 'max'), airReach(runUp, rise, onto, 'max')) : airReach(runUp, rise, onto, 'max');
+  const fx = onto === 'solid' && runUp >= 2 ? fixtureNever(rise, phase) : 0;
+  return Math.max(shared, fx);
+}
+/** THE CONTAINMENT LIP (ruling (a)): the highest solid top (m over the launch) landed on at `dist`: the larger of the
+ *  shared lip (`lipReach`; with Phase also `lipReachPhase`, whose rows are by the launch's height over the LINE'S FOOT —
+ *  `launchOverFoot`, m — and whose values are over that foot: so over the launch, value − launchOverFoot; Sol's #451
+ *  review: at 35 m a launch 2 m below the foot lands 7.24 m over itself, not the launch-0 row's 5.24) and the fixture. */
+export function lipContain(dist: number, phase: boolean, launchOverFoot = 0): number {
+  let v = Math.max(lipReach(dist), fixtureLip(dist, phase));
+  if (phase) v = Math.max(v, lipReachPhase(launchOverFoot, dist) - launchOverFoot);
+  return v;
+}
+/** The search radius a containment rule needs (m): the longest air reach at the deepest drop it judges. */
+export const AIR_REACH_PHASE_MAX = 37.91;
