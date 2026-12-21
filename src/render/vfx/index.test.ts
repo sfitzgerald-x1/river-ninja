@@ -11,15 +11,33 @@ import { terrainFromFn } from '../../core/terrain';
 import { DISENGAGE_HOLD, InkVfx } from './index';
 import { BurstMask } from './cover';
 import { PALETTE as P } from '../../core/palette';
-import { Stamp } from './ink';
+import { Stamp, STROKE_BODY } from './ink';
+import { FIRE_EDGE_SLACK } from './fireTell';
 /** A lit 48-edge fire ring may use no more stamps than main's (three bands and a tongue per edge). */
 const LIT_RING_MAX = 48 * 4;
-/** The brush-tile stamps drawn (the ring's bands, plus none else on a bare harness). */
+/** The band stamps drawn (the stroke-body tile: the ring's ink base, wash and accent; its torn-edge teeth are the brush
+ *  tile, its head bleeds the spill). */
 const brushBands = (stamps: T.InstancedMesh) => {
   const params = stamps.geometry.getAttribute('params'); let n = 0;
-  for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Brush) n++;
+  for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Stroke) n++;
   return n;
 };
+/** The XZ corners of a stamp laid on the ground (null for a camera-facing one: flicks, embers, steam). */
+const groundCorners = (m: T.Matrix4) => {
+  const z = new T.Vector3().setFromMatrixColumn(m, 2).normalize();
+  if (Math.abs(z.y) < 0.9) return null;
+  return [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([u, v]) => new T.Vector3(u, v, 0).applyMatrix4(m));
+};
+/** The stamp shader's clip on a ring's wall wedge (same maths as ink.ts: signed distances to its two rays). */
+const survivesClip = (clip: T.BufferAttribute, i: number, x: number, z: number, margin = 1e-4) => {
+  const start = clip.getZ(i), span = clip.getW(i);
+  if (!(span > 0)) return true;
+  const rx = x - clip.getX(i), rz = z - clip.getY(i), end = start + span;
+  const fromStart = Math.cos(start) * rz - Math.sin(start) * rx, toEnd = Math.cos(end) * rz - Math.sin(end) * rx;
+  return span <= Math.PI ? fromStart >= margin && toEnd <= -margin : !(toEnd > -margin && fromStart < margin);
+};
+/** A full unclipped 48-edge ring: 24 two-edge segments × (ink base, wash, accent). */
+const FULL_RING_BANDS = 24 * 3;
 
 const pos = v3(3, 2, 1);
 const up = v3(0, 1, 0);
@@ -304,31 +322,44 @@ describe('combat variety', () => {
     vfx.setGroundSampler(sample);
     bus.emit('groundTell', { ownerId: 2, kind: 'fireLine', a: point, b: v3(8, 0, -6), halfWidth: 1.1, duration: 1 });
     const count = sample.mock.calls.length; vfx.update(0, [], 0);
-    const m = new T.Matrix4(), bounds = new T.Box3();
-    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); bounds.expandByPoint(new T.Vector3().setFromMatrixPosition(m)); }
-    expect(bounds.min.x).toBeCloseTo(-1.1, 1); expect(bounds.max.x).toBeCloseTo(9.1, 1);
+    const m = new T.Matrix4(), bounds = new T.Box3(), off = (x: number, z: number) => Math.hypot(x - T.MathUtils.clamp(x, 0, 8), z + 6);
+    let onEdge = 0;
     for (let i = 0; i < stamps.count; i++) {
-      stamps.getMatrixAt(i, m);
-      const x = m.elements[12], z = m.elements[14];
-      expect(Math.hypot(x - T.MathUtils.clamp(x, 0, 8), z + 6)).toBeCloseTo(1.1, 1);
+      stamps.getMatrixAt(i, m); bounds.expandByPoint(new T.Vector3().setFromMatrixPosition(m));
+      // Its outline traces the lane's edge (1.1 m out: a body touching it is hit); nothing on the ground reaches past its slack.
+      if (Math.abs(off(m.elements[12], m.elements[14]) - 1.1) < 0.3) onEdge++;
+      for (const c of groundCorners(m) ?? []) expect(off(c.x, c.z)).toBeLessThanOrEqual(1.1 + FIRE_EDGE_SLACK + 1e-6);
     }
-    expect(bounds.min.z).toBeCloseTo(-7.1); expect(bounds.max.z).toBeCloseTo(-4.9);
+    expect(onEdge).toBeGreaterThan(stamps.count / 2);
+    expect(bounds.min.x).toBeGreaterThan(-1.1 - FIRE_EDGE_SLACK); expect(bounds.min.x).toBeLessThan(-0.7);
+    expect(bounds.max.x).toBeLessThan(9.1 + FIRE_EDGE_SLACK); expect(bounds.max.x).toBeGreaterThan(8.7);
+    expect(bounds.min.z).toBeGreaterThan(-7.1 - FIRE_EDGE_SLACK); expect(bounds.max.z).toBeLessThan(-4.9 + FIRE_EDGE_SLACK);
     expect(bounds.max.y - bounds.min.y).toBeGreaterThan(1.5);
     const early = stamps.count; vfx.update(0.8, [], 0.8); expect(stamps.count).toBeGreaterThan(early);
     const late = stamps.count; vfx.update(0.5, [], 0.8); expect(stamps.count).toBe(late);
     vfx.update(0.21, [], 1.01); expect(stamps.count).toBe(0); expect(sample).toHaveBeenCalledTimes(count);
   });
-  it('paints a 1.6 m hot band contracting from 8 to 4 m halfway through the cast, without resampling', () => {
+  it('paints its 1.6 m hot band (a body touching it is hit) contracting from 8 to 4 m halfway through the cast, without resampling', () => {
     const { vfx, stamps, bus } = harness();
     const sample = vi.fn(() => ({ y: 0, normal: up })); vfx.setGroundSampler(sample);
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
     const calls = sample.mock.calls.length, m = new T.Matrix4();
     for (const [dt, time, r] of [[0, 0, 8], [0.8, 0.8, 4], [0.16, 0.8, 4], [0.72, 1.52, 0.4]]) {
       vfx.update(dt, [], time); expect(stamps.count).toBeGreaterThan(0);
-      stamps.getMatrixAt(0, m); expect(Math.hypot(m.elements[4], m.elements[6])).toBeCloseTo(1.6 + 0.14); // the ink base spans the band
+      // The ink base's visible body (STROKE_BODY of its width) covers the whole 1.6 m band, its edges within the slack.
+      stamps.getMatrixAt(0, m);
+      const base = Math.hypot(m.elements[4], m.elements[6]);
+      expect(base * STROKE_BODY).toBeGreaterThanOrEqual(1.6 - 1e-6); expect(base).toBeLessThanOrEqual(1.6 + 2 * FIRE_EDGE_SLACK + 1e-6);
+      const params = stamps.geometry.getAttribute('params');
       for (let i = 0; i < stamps.count; i++) {
         stamps.getMatrixAt(i, m);
-        expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(r, 1);
+        // (Each band stroke sits on the ring, offset by its own uneven reach each side.)
+        if (params.getY(i) === Stamp.Stroke) expect(Math.abs(Math.hypot(m.elements[12], m.elements[14] + 6) - r)).toBeLessThan(0.4);
+        for (const c of groundCorners(m) ?? []) {
+          const d = Math.hypot(c.x, c.z + 6);
+          expect(d).toBeLessThanOrEqual(r + 0.8 + FIRE_EDGE_SLACK + 1e-6);
+          expect(d).toBeGreaterThanOrEqual(r - 0.8 - FIRE_EDGE_SLACK - 1e-6);
+        }
       }
     }
     expect(sample).toHaveBeenCalledTimes(calls);
@@ -343,14 +374,26 @@ describe('combat variety', () => {
       stamps.getMatrixAt(i, m);
       return (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
     });
+    // A stamp DRAWS in the wedge when its centre there survives the shader's wall clip (edges are drawn whole and
+    // clipped exactly at the wall).
+    const clip = stamps.geometry.getAttribute('clip') as T.BufferAttribute;
+    // (Ground stamps: the band, its teeth and bleeds. Its embers gather near the centre, inside the wall.)
+    const drawnIn = (lo: number, hi: number) => angles().filter((a, i) => {
+      stamps.getMatrixAt(i, m);
+      return a > lo && a < hi && groundCorners(m) !== null && survivesClip(clip, i, m.elements[12], m.elements[14]);
+    });
     vfx.update(0, [], 0);
-    expect(angles().filter(a => a > 2 && a < 43)).toHaveLength(0);
-    expect(angles().filter(a => a > 50)).not.toHaveLength(0);
+    expect(drawnIn(2, 43)).toHaveLength(0);
+    expect(drawnIn(50, 360)).not.toHaveLength(0);
     // Halfway (4 m) the wedge is still behind the wall; at 0.8 m, inside it, the full ring is live.
-    vfx.update(0.8, [], 0.8); expect(angles().filter(a => a > 2 && a < 43)).toHaveLength(0);
-    vfx.update(0.64, [], 1.44); expect(angles().filter(a => a > 2 && a < 43)).not.toHaveLength(0);
-    // Every drawn stamp is still on the exact ring.
-    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(0.8, 1); }
+    vfx.update(0.8, [], 0.8); expect(drawnIn(2, 43)).toHaveLength(0);
+    vfx.update(0.64, [], 1.44); expect(drawnIn(2, 43)).not.toHaveLength(0);
+    // Every band stamp is still on the exact ring.
+    const params = stamps.geometry.getAttribute('params');
+    for (let i = 0; i < stamps.count; i++) {
+      if (params.getY(i) !== Stamp.Stroke) continue;
+      stamps.getMatrixAt(i, m); expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(0.8, 0);
+    }
   });
   describe('fire ring reach', () => {
     const angle = (m: T.Matrix4) => (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
@@ -367,14 +410,26 @@ describe('combat variety', () => {
       const { stamps } = ring(Array.from({ length: 96 }, (_, i) => (i === 2 ? 3 : 8)));
       const all = angles(stamps);
       expect(all.filter(a => a > 4 && a < 11)).toHaveLength(0);
-      expect(all.filter(a => a > 0.5 && a < 3.75)).not.toHaveLength(0); // the clear arc before
-      expect(all.filter(a => a > 11.25 && a < 15)).not.toHaveLength(0); // and after, in the same edges
+      // The clear arc before: its edge (0°–7.5°) is drawn whole, centred at its midpoint, and clipped to the clear part.
+      expect(all.filter(a => a > 0.5 && a < 3.8)).not.toHaveLength(0);
+      expect(all.filter(a => a > 11.2 && a < 15)).not.toHaveLength(0); // and after (that edge too drawn whole from its midpoint, clipped)
     });
     it('keeps the last edge live at the 47-ray seam when only ray 1 is blocked', () => {
       const { stamps } = ring(Array.from({ length: 47 }, (_, i) => (i === 1 ? 3 : 8)));
-      const all = angles(stamps);
-      expect(all.filter(a => a > 353)).not.toHaveLength(0);
-      expect(all.filter(a => a > 0.5 && a < 15)).toHaveLength(0); // rays 0–2 bracket the blocked arcs
+      const clip = stamps.geometry.getAttribute('clip') as T.BufferAttribute, m = new T.Matrix4();
+      // Whether any ground stamp paints the ring at this angle (its quad covers the point and the wall clip keeps it).
+      const painted = (deg: number) => {
+        const a = deg * Math.PI / 180, x = point.x + 8 * Math.cos(a), z = point.z + 8 * Math.sin(a);
+        for (let i = 0; i < stamps.count; i++) {
+          stamps.getMatrixAt(i, m);
+          if (!groundCorners(m)) continue;
+          const local = new T.Vector3(x, m.elements[13], z).applyMatrix4(m.clone().invert());
+          if (Math.abs(local.x) <= 0.5 && Math.abs(local.y) <= 0.5 && survivesClip(clip, i, x, z)) return true;
+        }
+        return false;
+      };
+      expect(painted(356)).toBe(true); // the last edge is live
+      for (const deg of [1, 4, 8, 12, 14.5]) expect(painted(deg), `${deg}°`).toBe(false); // rays 0–2 bracket the blocked arcs
     });
     // Emulates the stamp shader's clip on a 9 × 9 grid over every quad (brushes, tilted bands and
     // camera-facing flames alike): no surviving fragment may fall inside a dark sector. Same maths
@@ -443,14 +498,14 @@ describe('combat variety', () => {
           expect(clip.getW(i)).toBe(0);
           if (params.getY(i) === Stamp.Rise) { stamps.getMatrixAt(i, m); widths.add(Number(axis.setFromMatrixColumn(m, 0).length().toFixed(4))); }
         }
-        // A ring: a small ink flick and a cinnabar flick over its ink edge. A lane still in its warning: bands only.
-        expect([...widths].sort()).toEqual(tell.kind === 'fireRing' ? [0.14, 0.24, 0.34] : []);
+        // A ring: flame tongues of uneven widths (short licks, a few tall ones, each over its ink edge). A lane in its warning: none.
+        if (tell.kind === 'fireRing') expect(widths.size).toBeGreaterThan(8); else expect(widths.size).toBe(0);
       }
     });
     it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {
       const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
       bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0, reach: Array.from({ length: 96 }, () => 3.2) });
-      vfx.update(0.016, [], 0); expect(brushBands(stamps)).toBe(48 * 3);
+      vfx.update(0.016, [], 0); expect(brushBands(stamps)).toBe(FULL_RING_BANDS);
     });
     it('lights a blocked arc exactly when the ring reaches it, not a hair before', () => {
       // Radius 8 closing over 1.6 s: 4 m at exactly 0.8 s. Wall at 4 m everywhere.
@@ -459,22 +514,31 @@ describe('combat variety', () => {
       expect(ring(wall, 0.8 - 1e-7).stamps.count).toBe(0); // r = 4.0000005 m: no tolerance band
     });
   });
-  it('draws a lit ring as a few brush strokes: three bands per edge, one or two flicks per stroke, no more stamps than before', () => {
+  it('draws a lit ring as a few brush strokes: three bands per edge, uneven tongues on its rim, no more stamps than before', () => {
     const { vfx, stamps, bus } = harness();
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
     vfx.update(0, [], 0);
-    expect(brushBands(stamps)).toBe(48 * 3); // ink base, vermilion wash, cinnabar accent: continuous round the ring
-    expect(stamps.count).toBeLessThanOrEqual(LIT_RING_MAX);
-    // Flicks, not a fence: far fewer flame stamps than edges.
+    expect(brushBands(stamps)).toBe(FULL_RING_BANDS); // ink base, scarlet wash, gold accent: long segments round the ring
+    // Torn edges: one dry-brush tooth per segment.
     const params = stamps.geometry.getAttribute('params');
+    let teeth = 0; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Brush) teeth++;
+    expect(teeth).toBe(24);
+    expect(stamps.count).toBeLessThanOrEqual(LIT_RING_MAX);
+    // Tongues on the rim at uneven spacing, not a fence: fewer than one per edge (each an ink edge and a flame, the tall
+    // ones a gold core).
     let flames = 0; for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Rise) flames++;
-    expect(flames).toBeGreaterThan(8); expect(flames).toBeLessThanOrEqual(30);
-    // The game's fire palette (the user reverted the colour change): its scarlet wash and gold accent are back.
+    expect(flames).toBeGreaterThan(12); expect(flames).toBeLessThanOrEqual(64);
+    // The game's fire palette (the user reverted the colour change): its gold heat and its scarlet-to-orange washes are back.
     const color = stamps.geometry.getAttribute('instanceColor') ?? (stamps as unknown as { instanceColor: T.InstancedBufferAttribute }).instanceColor;
-    const c = new T.Color(), gold = new T.Color('#ffbd42'), scarlet = new T.Color('#e3310b');
-    const near = (x: T.Color) => Math.abs(c.r - x.r) + Math.abs(c.g - x.g) + Math.abs(c.b - x.b) < 0.02;
+    const c = new T.Color(), gold = new T.Color('#ffbd42'), scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
     let golds = 0, scarlets = 0;
-    for (let i = 0; i < stamps.count; i++) { c.fromBufferAttribute(color as T.BufferAttribute, i); if (near(gold)) golds++; if (near(scarlet)) scarlets++; }
+    for (let i = 0; i < stamps.count; i++) {
+      c.fromBufferAttribute(color as T.BufferAttribute, i);
+      if (Math.abs(c.r - gold.r) + Math.abs(c.g - gold.g) + Math.abs(c.b - gold.b) < 0.02) golds++;
+      // On the scarlet → orange line (each wash its own tone along it).
+      const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = new T.Color().copy(scarlet).lerp(orange, k);
+      if (k >= -0.02 && k <= 1.02 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.02) scarlets++;
+    }
     expect(golds).toBeGreaterThan(20); expect(scarlets).toBeGreaterThan(20);
   });
   it.each([1, 3, 6])('ages only %i ticks of a 100 ms render gap after the ring is released', ticks => {
@@ -485,8 +549,16 @@ describe('combat variety', () => {
     bus.emit('groundTell', tell);
     const radius = () => {
       expect(stamps.count).toBeGreaterThan(0);
-      const m = new T.Matrix4(); stamps.getMatrixAt(1, m);
-      return Math.hypot(m.elements[12] - point.x, m.elements[14] - point.z);
+      // Its gold accent lies centred on the ring's line (the ink and wash each reach their own way to either side).
+      const m = new T.Matrix4(), c = new T.Color(), gold = new T.Color('#ffbd42'), params = stamps.geometry.getAttribute('params');
+      const color = stamps.instanceColor!;
+      for (let i = 0; i < stamps.count; i++) {
+        c.fromBufferAttribute(color, i);
+        if (params.getY(i) !== Stamp.Stroke || Math.abs(c.r - gold.r) + Math.abs(c.g - gold.g) + Math.abs(c.b - gold.b) > 0.02) continue;
+        stamps.getMatrixAt(i, m);
+        return Math.hypot(m.elements[12] - point.x, m.elements[14] - point.z);
+      }
+      return NaN;
     };
     vfx.update(0.1, [], time);
     expect(radius()).toBeCloseTo(8 * (1 - ticks / 60 / tell.duration), 2);
@@ -671,6 +743,102 @@ describe('arena signals', () => {
 });
 
 describe('four-boss signals', () => {
+  it('her ring broken out of its windup never lights: its warning fades out, harmless (no fire colours, no flash)', () => {
+    const run = (broken: boolean) => {
+      const { bus, vfx, stamps } = harness();
+      const her = windup('shogun'); her.id = 2; her.boss = 'dragonEmpress'; her.anim = 'levitate'; her.pos = v3(0, 0, -12);
+      const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721'), c = new T.Color();
+      const warm = () => {
+        let n = 0;
+        for (let i = 0; i < stamps.count; i++) {
+          c.fromBufferAttribute(stamps.instanceColor!, i);
+          const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+          if (k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05) n++;
+        }
+        return n;
+      };
+      vfx.update(0, [her], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', a: v3(0, 0, -6), radius: 8, halfWidth: 0.8, duration: 2.3, startTime: 0, dangerStart: 0.7, hurtHeight: 0.6 });
+      vfx.update(0.3, [her], 0.3);
+      expect(stamps.count).toBeGreaterThan(20); expect(warm()).toBe(0); // its warning
+      if (broken) her.anim = 'stagger';
+      vfx.update(0.1, [her], 0.4);
+      vfx.update(0.35, [her], 0.75); // past its dangerStart
+      return { warm: warm(), count: stamps.count };
+    };
+    expect(run(false).warm).toBeGreaterThan(20); // a clean cast lights
+    const dropped = run(true);
+    expect(dropped.warm).toBe(0); expect(dropped.count).toBe(0); // broken: faded out, never lit
+  });
+  it('groundTellCancel is authoritative whenever it arrives: before, on or after ignition the ring fades out harmless; another id changes nothing', () => {
+    type Case = 'none' | 'cancel' | 'other' | 'late' | 'ignition' | 'staggerWithId';
+    const run = (mode: Case) => {
+      const { bus, vfx, stamps } = harness();
+      const her = windup('shogun'); her.id = 2; her.boss = 'dragonEmpress'; her.anim = 'levitate'; her.pos = v3(0, 0, -12);
+      const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721'), c = new T.Color();
+      const warm = () => {
+        let n = 0;
+        for (let i = 0; i < stamps.count; i++) {
+          c.fromBufferAttribute(stamps.instanceColor!, i);
+          const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+          if (k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05) n++;
+        }
+        return n;
+      };
+      vfx.update(0, [her], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', a: v3(0, 0, -6), radius: 8, halfWidth: 0.8, duration: 2.3, startTime: 0,
+        dangerStart: 0.7, hurtHeight: 0.6, tellId: 5 });
+      vfx.update(0.4, [her], 0.4);
+      expect(warm()).toBe(0); // its warning
+      if (mode === 'cancel') bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 });
+      if (mode === 'other') bus.emit('groundTellCancel', { ownerId: 2, tellId: 6 });
+      if (mode === 'staggerWithId') her.anim = 'stagger'; // a tell with an id waits for its cancel; a stagger alone is not one
+      if (mode === 'ignition') {
+        vfx.update(0.3, [her], 0.7); // its ignition tick: it may already have lit this frame
+        bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 }); vfx.update(1 / 60, [her], 0.7 + 1 / 60);
+        expect(warm()).toBe(0); // from the next frame on: nothing lit
+      }
+      vfx.update(0.35, [her], 0.75); // past its dangerStart
+      if (mode === 'late') { expect(warm()).toBeGreaterThan(20); bus.emit('groundTellCancel', { ownerId: 2, tellId: 5 }); vfx.update(0.05, [her], 0.8); }
+      return { warm: warm(), count: stamps.count };
+    };
+    expect(run('none').warm).toBeGreaterThan(20);
+    const cancelled = run('cancel');
+    expect(cancelled.warm).toBe(0); expect(cancelled.count).toBe(0); // faded out, never lit
+    expect(run('other').warm).toBeGreaterThan(20);
+    expect(run('late').warm).toBe(0); // lit, then cancelled: no further lit rendering
+    expect(run('ignition').warm).toBe(0);
+    expect(run('staggerWithId').warm).toBeGreaterThan(20);
+  });
+  it('a patch with a grace is drawn catching (no flames), then burning no taller than it hurts, then a harmless grey scorch', () => {
+    const { bus, vfx, stamps, ribbons, scene } = harness();
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const color = () => stamps.instanceColor!, c = new T.Color(), scarlet = new T.Color('#d21e0a'), ember = new T.Color('#ffce59');
+    const params = () => stamps.geometry.getAttribute('params');
+    // A flame: a Rise stamp standing taller than it is wide (Bead shares its tile: embers are round).
+    const m4 = new T.Matrix4();
+    const isFlame = (i: number) => { if (params().getY(i) !== Stamp.Rise) return false; stamps.getMatrixAt(i, m4); return new T.Vector3().setFromMatrixColumn(m4, 1).length() > 1.5 * new T.Vector3().setFromMatrixColumn(m4, 0).length(); };
+    const flames = () => { let n = 0; for (let i = 0; i < stamps.count; i++) if (isFlame(i)) n++; return n; };
+    const tops = () => { const out: number[] = []; for (let i = 0; i < stamps.count; i++) if (isFlame(i)) { stamps.getMatrixAt(i, m4); out.push(m4.elements[13] + new T.Vector3().setFromMatrixColumn(m4, 1).length() / 2); } return out; };
+    const burning = () => { let n = 0; for (let i = 0; i < stamps.count; i++) { c.fromBufferAttribute(color(), i); if (Math.abs(c.r - scarlet.r) + Math.abs(c.g - scarlet.g) + Math.abs(c.b - scarlet.b) < 0.03) n++; } return n; };
+    const zone = { id: 6, pos: v3(0, 0, -6), duration: 3, radius: 1.5, faction: 'enemy' as const, dangerStart: 0.5, hurtHeight: 0.6 };
+    vfx.update(0, [], 0);
+    bus.emit('fireZone', { ...zone, ownerId: 9 });
+    vfx.update(0.2, [], 0.2);
+    expect(flames()).toBe(0); expect(burning()).toBe(0); // catching: not burning yet
+    expect(ribbons.count).toBeGreaterThan(0); // its rim and deep-red line
+    for (let k = 0; k < 6; k++) vfx.update(0.1, [], 0.4 + 0.1 * k);
+    expect(flames()).toBeGreaterThan(4);
+    for (const top of tops()) expect(top).toBeLessThanOrEqual(0.6 + 0.1); // low fire looks low
+    bus.emit('fireZoneEnd', { id: 6 });
+    vfx.update(0.1, [], 1.1);
+    expect(burning() + flames()).toBe(0); // no fire's colours, no flames: harmless
+    expect(ribbons.count).toBe(0); // no rim
+    expect(decals.count).toBeGreaterThan(0); // its grey scorch
+    for (let k = 0; k < 14; k++) vfx.update(0.1, [], 1.2 + 0.1 * k);
+    expect(decals.count + stamps.count).toBe(0); // gone
+    void ember;
+  });
   it('uses authoritative fire snapshots over events and clears on arena reset', () => {
     const { bus, vfx, ribbons } = harness();
     const zone = { id: 5, pos: v3(1, 0, -5), duration: 4, radius: 2, faction: 'enemy' as const, age: 1 };
@@ -1969,7 +2137,7 @@ describe('ground sampler reuse', () => {
     const profiles = (tell as unknown as { profiles: Float32Array | number[] }).profiles;
     // Every ray's first profile point is the CENTRE's sample (x = 5 → y 0.5, normal x −0.5), not the last spoke's.
     for (let i = 0; i < 48; i++) {
-      const j = i * 5 * 4;
+      const j = i * 9 * 4; // eight radial steps (1 m on an 8 m ring) plus the centre
       expect(profiles[j]).toBeCloseTo(0.5, 6);
       expect(profiles[j + 1]).toBeCloseTo(-0.5, 6);
     }
@@ -3099,6 +3267,21 @@ describe('the Empress\'s meteor', () => {
     from: v3(-4, 6, -16), duration: 1, startTime: 0 };
   const params = (s: T.InstancedMesh) => s.geometry.getAttribute('params');
   const count = (s: T.InstancedMesh, tile: number) => { let n = 0; for (let i = 0; i < s.count; i++) if (params(s).getY(i) === tile) n++; return n; };
+  it('groundTellCancel calls the meteor off whenever it arrives: before the blast no flash or embers; after it, nothing more drawn', () => {
+    const blast = (cancelAt: number | null) => {
+      const { bus, vfx, stamps } = harness();
+      vfx.update(0, [], 0);
+      bus.emit('groundTell', { ...meteor, tellId: 3 });
+      vfx.update(0.5, [], 0.5);
+      if (cancelAt !== null && cancelAt < 1) bus.emit('groundTellCancel', { ownerId: 7, tellId: 3 });
+      vfx.update(0.52, [], 1.02);
+      if (cancelAt !== null && cancelAt >= 1) { bus.emit('groundTellCancel', { ownerId: 7, tellId: 3 }); vfx.update(0.02, [], 1.04); }
+      return count(stamps, Stamp.Star);
+    };
+    expect(blast(null)).toBeGreaterThanOrEqual(1);
+    expect(blast(0.5)).toBe(0);
+    expect(blast(1.02)).toBe(0);
+  });
   it('draws its own mark and the dragon\'s dive (not a fire tell), then the blast\'s embers and impact, then nothing', () => {
     const { bus, vfx, stamps } = harness();
     vfx.update(0, [], 0);

@@ -1,0 +1,316 @@
+import { describe, expect, it } from 'vitest';
+import * as T from 'three';
+import { FIRE_EDGE_SLACK, FIRE_GRACE, FireTell } from './fireTell';
+import { Stamp, STROKE_BODY } from './ink';
+import type { Batch } from './ink';
+
+/** A batch that records every stamp (its matrix, colour, alpha and tile). */
+function recorder() {
+  const stamps: { m: T.Matrix4; color: T.Color; alpha: number; tile: number }[] = [];
+  const batch = { addClipped: (m: T.Matrix4, color: T.Color, alpha: number, tile: number) => { stamps.push({ m: m.clone(), color: color.clone(), alpha, tile }); return 0; } };
+  return { stamps, batch: batch as unknown as Batch };
+}
+const camera = new T.PerspectiveCamera();
+const flatGround = () => ({ y: 0, normal: { x: 0, y: 1, z: 0 } });
+const isGround = (m: T.Matrix4) => Math.abs(new T.Vector3().setFromMatrixColumn(m, 2).normalize().y) > 0.9;
+const corners = (m: T.Matrix4) => [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([u, v]) => new T.Vector3(u, v, 0).applyMatrix4(m));
+const soot = new T.Color('#240f17');
+const same = (a: T.Color, b: T.Color) => Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) < 0.02;
+/** Whether ground point (x, z) lies under the visible body of an ink-base stamp (its middle STROKE_BODY across). */
+const covered = (bases: T.Matrix4[], x: number, z: number) => bases.some(m => {
+  const local = new T.Vector3(x, new T.Vector3().setFromMatrixPosition(m).y, z).applyMatrix4(m.clone().invert());
+  return Math.abs(local.x) <= 0.5 && Math.abs(local.y) <= 0.5 * STROKE_BODY;
+});
+
+const ring = (extra: object = {}) => ({ ownerId: 7, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: { x: 0, y: 0, z: 0 }, duration: 1.6, startTime: 0, ...extra });
+const lane = (extra: object = {}) => ({ ownerId: 7, kind: 'fireLine', a: { x: 0, y: 0, z: 0 }, b: { x: 0, y: 0, z: 26 }, halfWidth: 1.4, duration: 0.5, startTime: 0, ...extra });
+const segOff = (x: number, z: number) => Math.hypot(x, z - Math.min(26, Math.max(0, z)));
+/** Her band's drawn edges: the published half-widths (a body, 0.3 m in radius, touching them is hit). */
+const LANE_EDGE = 1.4 + FIRE_GRACE, RING_HALF = 0.8 + FIRE_GRACE;
+
+describe('fire tell: ragged but honest edges', () => {
+  it('her lane is drawn to its edge (1.4 m): its whole edge is inked, nothing past it by more than the slack', () => {
+    for (const time of [0.02, 0.2, 0.35, 0.48]) {
+      const tell = new FireTell(), { stamps, batch } = recorder();
+      tell.start(lane() as never, flatGround);
+      tell.draw(time, 0, camera, batch);
+      for (const s of stamps) if (isGround(s.m)) for (const c of corners(s.m)) expect(segOff(c.x, c.z)).toBeLessThanOrEqual(LANE_EDGE + FIRE_EDGE_SLACK + 1e-6);
+      const bases = stamps.filter(s => s.tile === Stamp.Stroke && same(s.color, soot)).map(s => s.m);
+      // Its edge (1.4 m from its axis, round both caps) lies under the ink base all the way round.
+      for (let k = 0; k < 60; k++) {
+        const z = 0.5 + 25 * k / 59;
+        expect(covered(bases, LANE_EDGE, z) && covered(bases, -LANE_EDGE, z), `side at z ${z.toFixed(1)}`).toBe(true);
+      }
+      for (let k = 0; k <= 12; k++) {
+        const a = Math.PI * k / 12;
+        expect(covered(bases, LANE_EDGE * Math.cos(a), -LANE_EDGE * Math.sin(a)), `cap A ${k}`).toBe(true);
+        expect(covered(bases, LANE_EDGE * Math.cos(a), 26 + LANE_EDGE * Math.sin(a)), `cap B ${k}`).toBe(true);
+      }
+    }
+  });
+  it('her ring: its band (±0.8 m of its line) is inked edge to edge as it closes, nothing past the slack', () => {
+    for (const time of [0, 0.4, 0.8, 1.2]) {
+      const tell = new FireTell(), { stamps, batch } = recorder();
+      tell.start(ring() as never, flatGround);
+      tell.draw(time, 0, camera, batch);
+      const r = 8 * (1 - time / 1.6);
+      for (const s of stamps) if (isGround(s.m)) for (const c of corners(s.m)) {
+        const d = Math.hypot(c.x, c.z);
+        expect(d).toBeLessThanOrEqual(r + RING_HALF + FIRE_EDGE_SLACK + 1e-6);
+      }
+      const bases = stamps.filter(s => s.tile === Stamp.Stroke && same(s.color, soot)).map(s => s.m);
+      for (let k = 0; k < 96; k++) {
+        const a = 2 * Math.PI * k / 96;
+        for (const d of [r - RING_HALF, r, r + RING_HALF]) if (d > 0.3) expect(covered(bases, d * Math.cos(a), d * Math.sin(a)), `r ${d.toFixed(2)} at ${k}`).toBe(true);
+      }
+    }
+  });
+  it('its border wanders: the edge is not a perfect circle (the ink base\'s reach varies round it and over time)', () => {
+    const reach = (time: number) => {
+      const tell = new FireTell(), { stamps, batch } = recorder();
+      tell.start(ring() as never, flatGround); tell.draw(time, 0, camera, batch);
+      return stamps.filter(s => s.tile === Stamp.Stroke && same(s.color, soot)).map(s => new T.Vector3().setFromMatrixColumn(s.m, 1).length());
+    };
+    const a = reach(0.1), b = reach(0.6);
+    expect(Math.max(...a) - Math.min(...a)).toBeGreaterThan(0.08);
+    expect(a.some((w, i) => Math.abs(w - b[i]) > 0.02)).toBe(true);
+  });
+  it('from overhead the outline is irregular: the ink\'s reach past the true edge, the wash\'s width and a lane\'s caps vary', () => {
+    const tell = new FireTell(), { stamps, batch } = recorder();
+    tell.start(ring() as never, flatGround); tell.draw(0.4, 0, camera, batch);
+    const r = 8 * (1 - 0.4 / 1.6), scarlet = new T.Color('#e3310b');
+    const outer = (pick: (s: (typeof stamps)[number]) => boolean) => stamps.filter(s => isGround(s.m) && s.tile === Stamp.Stroke && pick(s)).map(s => {
+      const c = new T.Vector3().setFromMatrixPosition(s.m), w = new T.Vector3().setFromMatrixColumn(s.m, 1).length();
+      return Math.hypot(c.x, c.z) + w / 2 - (r + RING_HALF);
+    });
+    const wash = outer(s => same(s.color, scarlet));
+    // The dark outline as it shows, direction by direction (48 bins round the ring): how far its visible ink reaches past
+    // the true edge — a base stroke's opaque body (STROKE_BODY of its width), a tooth's tip, a blot's splash. It wanders
+    // within the slack instead of tracing a circle.
+    const bins = new Array(48).fill(-Infinity);
+    for (const s of stamps) if (isGround(s.m) && same(s.color, soot)) {
+      const c = new T.Vector3().setFromMatrixPosition(s.m), d = Math.hypot(c.x, c.z);
+      const w = new T.Vector3().setFromMatrixColumn(s.m, 1).length(), l = new T.Vector3().setFromMatrixColumn(s.m, 0).length();
+      const reach = s.tile === Stamp.Stroke ? d + 0.5 * STROKE_BODY * w : s.tile === Stamp.Spill ? d + 0.4 * Math.max(w, l)
+        : Math.max(...corners(s.m).map(p => Math.hypot(p.x, p.z)));
+      const k = Math.floor(((Math.atan2(c.z, c.x) / (2 * Math.PI) + 1) % 1) * 48);
+      bins[k] = Math.max(bins[k], reach - (r + RING_HALF));
+    }
+    expect(Math.max(...bins) - Math.min(...bins)).toBeGreaterThan(0.1);
+    expect(Math.max(...wash) - Math.min(...wash)).toBeGreaterThan(0.25 * RING_HALF); // the scarlet runs unevenly inside the band
+    expect(stamps.filter(s => s.tile === Stamp.Spill && same(s.color, soot)).length).toBeGreaterThan(2); // blots
+    // A lane's caps are not semicircles: how far the ink reaches past the true edge varies round each cap.
+    const lt = new FireTell(), l = recorder();
+    lt.start(lane() as never, flatGround); lt.draw(0.45, 0, camera, l.batch);
+    for (const inCap of [(z: number) => z < 0, (z: number) => z > 26]) {
+      const reach = l.stamps.filter(s => isGround(s.m) && s.tile === Stamp.Stroke && same(s.color, soot)).map(s => {
+        const c = new T.Vector3().setFromMatrixPosition(s.m), w = new T.Vector3().setFromMatrixColumn(s.m, 1).length();
+        return { z: c.z, out: segOff(c.x, c.z) + w / 2 - LANE_EDGE };
+      }).filter(x => inCap(x.z) && x.out > -0.5).map(x => x.out);
+      expect(reach.length).toBeGreaterThan(4);
+      expect(Math.max(...reach) - Math.min(...reach)).toBeGreaterThan(0.1);
+    }
+  });
+  it('her ring stops at each sector\'s reach: in a sector a wall cuts at 4 m, nothing paints past 4 m', () => {
+    // 96 rays; rays 20..39 reach 4.0 m (between two rays the limit is the smaller): the sector 20..40 is limited to 4.
+    const reach = Array.from({ length: 96 }, (_, k) => (k >= 20 && k < 40 ? 4 : 8));
+    for (const time of [0.85, 0.95, 1.05, 1.2]) {
+      const tell = new FireTell(), { stamps, batch } = recorder();
+      tell.start(ring({ reach }) as never, flatGround); tell.draw(time, 0, camera, batch);
+      let inSector = 0;
+      for (const s of stamps) {
+        if (!isGround(s.m)) continue;
+        const c = new T.Vector3().setFromMatrixPosition(s.m);
+        const ang = ((Math.atan2(c.z, c.x) / (2 * Math.PI) + 1) % 1) * 96;
+        if (ang < 23 || ang > 37) continue; // well inside it (the GPU clips stamps at the sector's sides)
+        inSector++;
+        for (const p of corners(s.m)) expect(Math.hypot(p.x, p.z), `t ${time}`).toBeLessThanOrEqual(4 + 1e-6);
+      }
+      expect(inSector).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('fire tell: cost', () => {
+  it('a ring that walls clip costs no more than the cap (192 stamps), whatever the walls', () => {
+    const rays = (f: (k: number) => number) => Array.from({ length: 96 }, (_, k) => f(k));
+    for (const reach of [undefined, rays(k => (k > 10 && k < 30 ? 3 : 8)), rays(k => (k % 12 < 2 ? 3 + (k % 5) : 8)),
+      rays(k => 3 + 5 * Math.abs(Math.sin(k * 0.7))), rays(k => (k % 2 ? 2 : 8))]) {
+      let peak = 0;
+      for (let tick = 0; tick < 96; tick++) {
+        const tell = new FireTell(), { stamps, batch } = recorder();
+        tell.start(ring(reach ? { reach } : {}) as never, flatGround); tell.draw(tick / 60, 0, camera, batch);
+        peak = Math.max(peak, stamps.length);
+      }
+      expect(peak).toBeLessThanOrEqual(192);
+    }
+  });
+  it('one ring drawn on every tick as it closes (walls cutting in and clearing) stays within the cap on every frame', () => {
+    const rays = (f: (k: number) => number) => Array.from({ length: 96 }, (_, k) => f(k));
+    for (const reach of [rays(k => (k > 10 && k < 30 ? 3 : 8)), rays(k => (k % 12 < 2 ? 3 + (k % 5) : 8)),
+      rays(k => 3 + 5 * Math.abs(Math.sin(k * 0.7))), rays(k => (k % 2 ? 2 : 8)), rays(k => (k < 48 ? 5 : 8)),
+      // Walls that split edges, so a piece is dark while its neighbour is live, then all clear (a stale run doubled them).
+      rays(k => (k % 3 === 0 ? 4 : 8)), rays(k => 4 + (k % 7) * 0.6),
+      rays(k => [8, 6.3, 5.1, 4.4, 4.0, 5.5, 7.2, 8, 8, 3.6, 3.9, 8][k % 12])]) {
+      const tell = new FireTell();
+      tell.start(ring({ reach }) as never, flatGround);
+      let peak = 0;
+      for (let tick = 0; tick < 96; tick++) {
+        const { stamps, batch } = recorder();
+        tell.draw(tick / 60, 0, camera, batch);
+        peak = Math.max(peak, stamps.length);
+      }
+      expect(peak).toBeLessThanOrEqual(192);
+    }
+  });
+});
+
+describe('fire tell: deep water', () => {
+  // Water 0.4 m deep for x > 2 (her fire does no damage in water deeper than 5 cm); a 1 cm film for x < -6.
+  const water = (x: number) => (x > 2 ? 0.4 : x < -6 ? 0.01 : NaN);
+  const gold = new T.Color('#ffbd42'), scarlet = new T.Color('#e3310b');
+  const burning = (s: { color: T.Color }) => same(s.color, gold) || same(s.color, scarlet);
+  it('her ring draws no burning band over deep water (a dark broken line and steam), and burns on a shallow film', () => {
+    const tell = new FireTell(), { stamps, batch } = recorder();
+    tell.start(ring({ radius: 8 }) as never, flatGround, false, water); tell.draw(0.2, 0, camera, batch);
+    const at = (s: { m: T.Matrix4 }) => new T.Vector3().setFromMatrixPosition(s.m);
+    expect(stamps.filter(s => burning(s) && at(s).x > 3.2)).toHaveLength(0);
+    expect(stamps.filter(s => s.tile === Stamp.Mist && at(s).x > 2)).not.toHaveLength(0); // steam
+    expect(stamps.filter(s => burning(s) && at(s).x < -6.5)).not.toHaveLength(0); // a film is not deep: it burns
+  });
+  it('her lane over deep water is quenched; the Shogun\'s flat-ended lane (no wet veto) still burns there', () => {
+    const across = (flat: boolean) => {
+      const tell = new FireTell(), { stamps, batch } = recorder();
+      tell.start({ ownerId: 7, kind: 'fireLine', a: { x: -10, y: 0, z: 0 }, b: { x: 12, y: 0, z: 0 }, halfWidth: 1, duration: 0.5, startTime: 0 } as never, flatGround, flat, water);
+      tell.draw(0.45, 0, camera, batch);
+      return stamps.filter(s => burning(s) && new T.Vector3().setFromMatrixPosition(s.m).x > 4).length;
+    };
+    expect(across(false)).toBe(0);
+    expect(across(true)).toBeGreaterThan(5);
+  });
+});
+
+describe('fire tell: her lane\'s seep and water', () => {
+  it('no seep is laid across a narrow deep channel that runs between two dry edge samples', () => {
+    const water = (_x: number, zz: number) => (zz > 11.5 && zz < 12.3 ? 0.4 : NaN);
+    const tell = new FireTell(), { stamps, batch } = recorder();
+    tell.start(lane() as never, flatGround, false, water); tell.draw(0.4, 0, camera, batch);
+    const seeps = stamps.filter(s => s.tile === Stamp.Stroke && isGround(s.m)).filter(s => {
+      const c = new T.Vector3().setFromMatrixPosition(s.m);
+      return segOff(c.x, c.z) < LANE_EDGE - 0.35; // well inside the lane: the seep, not the edge strokes
+    });
+    expect(seeps.length).toBeGreaterThan(4);
+    for (const s of seeps) {
+      const zs = corners(s.m).map(p => p.z);
+      expect(Math.max(...zs) < 11.5 || Math.min(...zs) > 12.3, `seep over z ${Math.min(...zs).toFixed(1)}..${Math.max(...zs).toFixed(1)}`).toBe(true);
+    }
+  });
+});
+
+describe('fire tell: her lane\'s warning builds', () => {
+  it('ink seeps in from its edges toward the axis, embers gather, and it brightens just before it lights', () => {
+    const frame = (time: number) => {
+      const tell = new FireTell(), { stamps, batch } = recorder();
+      tell.start(lane() as never, flatGround); tell.draw(time, 0, camera, batch);
+      return stamps;
+    };
+    // The seep: band stamps lying inside the lane (centre well in from its edge); how far in they reach.
+    // (Mid-lane: its ends light first.)
+    const seepDepth = (stamps: ReturnType<typeof frame>) => Math.max(0, ...stamps.filter(s => s.tile === Stamp.Stroke).map(s => {
+      const p = new T.Vector3().setFromMatrixPosition(s.m), half = new T.Vector3().setFromMatrixColumn(s.m, 1).length() / 2;
+      if (p.z < 8 || p.z > 18) return 0;
+      const inward = LANE_EDGE - segOff(p.x, p.z);
+      return inward > 0.1 ? inward + half : 0;
+    }));
+    const early = frame(0.03), mid = frame(0.25), late = frame(0.47);
+    expect(seepDepth(mid)).toBeGreaterThan(seepDepth(early) + 0.3);
+    const embers = (s: ReturnType<typeof frame>) => s.filter(x => x.tile === Stamp.Bead).length;
+    expect(embers(late)).toBeGreaterThan(embers(early));
+    // Brighter at the end: the gold accent is wider just before ignition.
+    const accent = (s: ReturnType<typeof frame>) => Math.max(0, ...s.filter(x => same(x.color, new T.Color('#ffbd42')) && x.tile === Stamp.Stroke)
+      .map(x => new T.Vector3().setFromMatrixColumn(x.m, 1).length()));
+    expect(accent(late)).toBeGreaterThan(accent(mid));
+  });
+});
+
+describe('fire tell: warning before it can hurt, then lit (dangerStart); low fire looks low (hurtHeight)', () => {
+  const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
+  const warm = (c: T.Color) => {
+    // On the scarlet → orange line: the colour of fire that burns.
+    const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+    return k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05;
+  };
+  const armedRing = { ...ring(), duration: 2.3, dangerStart: 0.7, hurtHeight: 0.6 };
+  const frame = (tell: object, time: number) => {
+    const t = new FireTell(), { stamps, batch } = recorder();
+    t.start(tell as never, flatGround); t.draw(time, 0, camera, batch);
+    return stamps;
+  };
+  const radii = (s: ReturnType<typeof frame>) => s.filter(x => isGround(x.m) && x.tile === Stamp.Stroke).map(x => Math.hypot(x.m.elements[12], x.m.elements[14]));
+  it('her ring warns at its starting radius (the exact band, oxblood, its edges brightening), with no fire, then burns and closes', () => {
+    for (const time of [0.02, 0.35, 0.68]) {
+      const s = frame(armedRing, time);
+      expect(s.filter(x => x.tile === Stamp.Rise)).toHaveLength(0); // no flames
+      expect(s.filter(x => warm(x.color))).toHaveLength(0); // no fire's orange
+      const r = radii(s);
+      expect(r.length).toBeGreaterThan(40);
+      for (const d of r) expect(Math.abs(d - 8)).toBeLessThan(1.25); // on the band it will burn, at 8 m
+    }
+    const lit = frame(armedRing, 0.75);
+    expect(lit.filter(x => warm(x.color)).length).toBeGreaterThan(20); // lit: it burns
+    const mid = radii(frame(armedRing, 0.7 + 0.8));
+    expect(mid.reduce((a, b) => a + b, 0) / mid.length).toBeCloseTo(4, 0); // closing over the 1.6 s after its warning
+  });
+  it('her lane warns (oxblood seeping in, no fire) until its dangerStart, then is lit', () => {
+    const armed = { ...lane(), duration: 0.9, dangerStart: 0.5, hurtHeight: 0.6 };
+    const warn = frame(armed, 0.3);
+    expect(warn.filter(x => x.tile === Stamp.Rise)).toHaveLength(0);
+    expect(warn.filter(x => warm(x.color))).toHaveLength(0);
+    expect(frame(armed, 0.6).filter(x => warm(x.color)).length).toBeGreaterThan(20);
+  });
+  it('low fire: no flame on her ring or lane stands taller than it hurts (0.6 m)', () => {
+    for (const [tell, times] of [[armedRing, [0.8, 1.2, 1.8, 2.2]], [{ ...lane(), duration: 0.9, dangerStart: 0.5, hurtHeight: 0.6 }, [0.6, 0.8]]] as const) {
+      let flames = 0;
+      for (const time of times) for (const x of frame(tell, time)) {
+        if (x.tile !== Stamp.Rise) continue;
+        flames++;
+        const top = x.m.elements[13] + new T.Vector3().setFromMatrixColumn(x.m, 1).length() / 2;
+        expect(top).toBeLessThanOrEqual(0.6 + 0.1);
+      }
+      expect(flames).toBeGreaterThan(4);
+    }
+  });
+});
+
+describe('fire tell: the moment it lights', () => {
+  it('a tell lights at dangerStart exactly, never before (what is drawn lit is what hurts)', () => {
+    const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
+    const warm = (c: T.Color) => {
+      const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+      return k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05;
+    };
+    for (const tell of [{ ...lane(), duration: 0.9, dangerStart: 0.5, hurtHeight: 0.6 }, { ...ring(), duration: 2.3, dangerStart: 0.7, hurtHeight: 0.6 }]) {
+      const at = (time: number) => { const t = new FireTell(), { stamps, batch } = recorder(); t.start(tell as never, flatGround); t.draw(time, 0, camera, batch); return stamps.filter(s => warm(s.color)).length; };
+      expect(at(tell.dangerStart - 0.001)).toBe(0);
+      expect(at(tell.dangerStart)).toBeGreaterThan(10);
+    }
+  });
+  it('her lane, whose tell ends the instant it lights (duration = dangerStart), still flares lit for a moment', () => {
+    const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721');
+    const warm = (c: T.Color) => {
+      const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+      return k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05;
+    };
+    const at = (time: number) => {
+      const t = new FireTell(), { stamps, batch } = recorder();
+      t.start({ ...lane(), duration: 0.5, dangerStart: 0.5, hurtHeight: 0.6 } as never, flatGround); t.draw(time, 0, camera, batch);
+      return stamps;
+    };
+    expect(at(0.3).filter(s => warm(s.color))).toHaveLength(0); // its warning
+    // Lit at dangerStart EXACTLY (it was clamped to 98 % of duration: lit 10 ms before it could hurt).
+    for (const early of [0.49, 0.499]) expect(at(early).filter(s => warm(s.color)), `at ${early}`).toHaveLength(0);
+    expect(at(0.5).filter(s => warm(s.color)).length).toBeGreaterThan(10);
+    expect(at(0.55).filter(s => warm(s.color)).length).toBeGreaterThan(10); // lit, at the moment it hurts
+    expect(at(0.75)).toHaveLength(0); // then gone (its fire is the patches')
+  });
+});

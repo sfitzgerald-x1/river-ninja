@@ -953,7 +953,12 @@ export const EMPRESS = {
   // seeds 1–40 gave 24 / 21 / 18 wins at 300 / 330 / 360, about 3 of 40 per 30 health. Her phase and bead thresholds are
   // fractions of her max, so this is the only number. (Earlier, with main's old guards on 20 seeds: 300 → decent 55 %,
   // skilled 85 % in 74 s; 330 → decent 40 %.)
-  hp: 330,
+  // 330 → 480 with the FAIRNESS build (the user's choice, (a)): a warned, jumpable ring and lane, a real opening after each
+  // cast, and a bench bot that walks out of her fire (the old bot never did in her real court, so every row above was
+  // taken against a player standing in fire). Measured at the centred front gate, 6 pips, the average bot, 120 seeded
+  // fights: main at 330 → 87 of 120; the fairness build at 330 → 98; sized on seeds 1–40 at 390 / 450 / 510 → 28 / 24 / 22;
+  // at 480 → 69 of 120 (her band 66–72), median win ≈ 85 s.
+  hp: 480,
   damageTakenMul: 1,
   poise: 70,
   staggerTime: 1.5,
