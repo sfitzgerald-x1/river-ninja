@@ -46,6 +46,10 @@ export type StretchRecord = {
    *  patrol and watch points) lie in different blocks; a fort or a checkpoint whose own points and boxes do. Recorded, never
    *  thrown; `stretch.test.ts` fails on any. A group placed in the post-stretch phase is not here: it is placed after. */
   split: { kind: 'group' | 'fort' | 'checkpoint'; id: number; blocks: number[] }[];
+  /** records a POST-STRETCH job re-placed or removed on purpose (the journey coder's F5; the forest's ground clearing its
+   *  cells): `stretch.test.ts` compares every other record with the unstretched build moved by its cut, and checks these
+   *  are listed by their job (`by`) */
+  replaced?: { kind: 'enemy' | 'zone' | 'decor' | 'solid'; id: number; by: string; removed?: boolean }[];
 };
 export const STRETCH_OF = new WeakMap<Level, StretchRecord>();
 

@@ -46,6 +46,8 @@ describe('the stretch', () => {
       expect(rec, 'the stretch record').toBeTruthy();
       const cuts = rec.cuts;
       const dz = (z: number) => dzOf(cuts, z);
+      // (records a post-stretch job re-placed or removed on purpose: listed by their job; not compared here)
+      const re = new Set((rec.replaced ?? []).map((q) => `${q.kind}:${q.id}`));
       const E = 1e-6;
       const z0 = cuts[0].z;
       const bad: string[] = [];
@@ -54,9 +56,12 @@ describe('the stretch', () => {
       for (const c of cuts) if (c.across?.length) note(`cut ${c.z} crossed by ${c.across.join(', ')}`);
       for (const c of cuts) for (const s of b.solids) if (s.box.min.z < c.z + dzOf(cuts, c.z) - E && s.box.max.z > c.z + dzOf(cuts, c.z) + c.dz + E) note(`#${s.id} spans the strip at ${c.z}`);
       // (counts and ids)
-      for (const k of ['decor', 'zones', 'checkpoints', 'forts'] as const) if (a[k].length !== b[k].length) note(`${k}: ${a[k].length} → ${b[k].length}`);
-      if (a.solids.length - rec.natural.filter((n) => n.removed).length !== b.solids.length) note(`solids: ${a.solids.length} → ${b.solids.length}`);
-      if (a.spawns.enemies.length !== b.spawns.enemies.length) note(`enemies ${a.spawns.enemies.length} → ${b.spawns.enemies.length}`);
+      for (const k of ['checkpoints', 'forts'] as const) if (a[k].length !== b[k].length) note(`${k}: ${a[k].length} → ${b[k].length}`);
+      const removedBy = (kind: string) => (rec.replaced ?? []).filter((q) => q.kind === kind && q.removed).length;
+      if (a.decor.length - removedBy('decor') !== b.decor.length) note(`decor: ${a.decor.length} → ${b.decor.length}`);
+      if (a.zones.length - removedBy('zone') !== b.zones.length) note(`zones: ${a.zones.length} → ${b.zones.length}`);
+      if (a.solids.length - rec.natural.filter((n) => n.removed).length - removedBy('solid') !== b.solids.length) note(`solids: ${a.solids.length} → ${b.solids.length}`);
+      if (a.spawns.enemies.length - (rec.replaced ?? []).filter((q) => q.kind === 'enemy' && q.removed).length !== b.spawns.enemies.length) note(`enemies ${a.spawns.enemies.length} → ${b.spawns.enemies.length}`);
       // (the ground: row by row)
       const ta = a.terrain;
       const tb = b.terrain;
@@ -104,6 +109,7 @@ describe('the stretch', () => {
       const bById = new Map(b.solids.map((q) => [q.id, q]));
       a.solids.forEach((s) => {
         const q = bById.get(s.id);
+        if (re.has(`solid:${s.id}`)) return;
         if (removedIds.has(s.id)) {
           if (q) note(`natural #${s.id} recorded removed but present`);
           return;
@@ -117,17 +123,24 @@ describe('the stretch', () => {
         if (!q || q.id !== s.id || q.tag !== s.tag || q.material !== s.material || !box(s.box, q.box)) note(`solid #${s.id} ${s.tag}`);
         else if (!rigid(s.box)) note(`solid #${s.id} ${s.tag} across a cut`);
       });
-      a.decor.forEach((d, i) => {
-        const q = b.decor[i];
+      // (records a post-stretch job re-placed or removed on purpose — listed by their job — are not compared: their job checks them)
+      const bDecor = new Map(b.decor.map((q) => [q.id, q]));
+      const bZones = new Map(b.zones.map((q) => [q.id, q]));
+      const bEnemies = new Map(b.spawns.enemies.map((q) => [q.id, q]));
+      a.decor.forEach((d) => {
+        if (re.has(`decor:${d.id}`)) return;
+        const q = bDecor.get(d.id);
         if (!q || q.id !== d.id || q.kind !== d.kind || q.scale !== d.scale || q.yaw !== d.yaw || !v(d.pos, q.pos)) note(`decor #${d.id} ${d.kind}`);
       });
-      a.zones.forEach((z, i) => {
-        const q = b.zones[i];
+      a.zones.forEach((z) => {
+        if (re.has(`zone:${z.id}`)) return;
+        const q = bZones.get(z.id);
         if (!q || q.id !== z.id || q.kind !== z.kind || !box(z.box, q.box)) note(`zone #${z.id} ${z.kind}`);
         else if (!rigid(z.box)) stretched.push(`zone #${z.id} ${z.kind}${z.tag ? ' ' + z.tag : ''}`);
       });
-      a.spawns.enemies.forEach((e, i) => {
-        const q = b.spawns.enemies[i];
+      a.spawns.enemies.forEach((e) => {
+        if (re.has(`enemy:${e.id}`)) return;
+        const q = bEnemies.get(e.id);
         if (!q || q.id !== e.id || !v(e.pos, q.pos)) note(`enemy #${e.id}`);
       });
       if (!v(a.spawns.player, b.spawns.player)) note('the player spawn');
