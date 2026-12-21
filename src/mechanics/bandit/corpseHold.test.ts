@@ -36,11 +36,13 @@ interface Run {
   rows: Record<Mode, string[][]>;
   held: number;
   heldBy: number[];
+  /** the held run, per tick: every bandit's update() count */
+  updates: number[][];
 }
 const heldOf = (w: World) => w.bandits().reduce((s, b) => s + (b as unknown as { corpse: { heldSteps: number } }).corpse.heldSteps, 0);
 
 function runThree(make: () => { spawns: EnemySpawn[]; level: Level; player: Vec3 }, steps: number, script: (i: number, w: World) => void, dt: (i: number) => number = () => FIXED_DT): Run {
-  const out: Run = { rows: { full: [], off: [], held: [] }, held: 0, heldBy: [] };
+  const out: Run = { rows: { full: [], off: [], held: [] }, held: 0, heldBy: [], updates: [] };
   for (const mode of ['full', 'off', 'held'] as Mode[]) {
     CORPSE_HOLD_SWITCH.on = mode === 'held';
     try {
@@ -51,7 +53,10 @@ function runThree(make: () => { spawns: EnemySpawn[]; level: Level; player: Vec3
         script(i, w);
         w.step(emptyInput(), dt(i));
         out.rows[mode].push(w.bandits().map(snap));
-        if (mode === 'held') out.heldBy.push(heldOf(w));
+        if (mode === 'held') {
+          out.heldBy.push(heldOf(w));
+          out.updates.push(w.bandits().map((b) => (b as unknown as { updateCount: number }).updateCount));
+        }
       }
       if (mode === 'held') out.held = heldOf(w);
     } finally {
@@ -236,6 +241,29 @@ describe('CORPSE HOLD (bandit): a held corpse is exactly the corpse that updated
     });
     const y = (k: number) => (JSON.parse(r.rows.full[k][0]) as [number, boolean, boolean, number, number, Vec3])[5].y;
     expect(Math.abs(y(899) - 1)).toBeLessThan(0.05);
+    expectSame(r);
+  });
+
+  // the lead (708e8823): a WHOLE group's corpses hold once the last member is dead — nothing at the group level keeps
+  // them awake. A camp of three killed one by one, the player standing 20 m off: from 5 s after the last kill, over the
+  // next 10 s, every corpse is held (no update() runs) and its view matches the full-rate game on every tick
+  it('a camp of three killed one by one, the player 20 m off: 5 s after the last kill all three corpses hold (≈ 0 updates in 10 s), views identical', () => {
+    const make = () => ({
+      spawns: [spawn(7601, at(0, 0, 0), PI, { groupId: 540, rest: 'sit' }), spawn(7602, at(3, 0, 1), PI, { groupId: 540, rest: 'sit' }), spawn(7603, at(-3, 0, 1), PI, { groupId: 540 })],
+      level: wideFlat(),
+      player: at(0, 0, 20),
+    });
+    const last = 150;
+    const from = last + 300;
+    const to = from + 600;
+    const r = runThree(make, to + 1, (i, w) => {
+      if (i === 30) kill(w, 7601, 'shuriken');
+      if (i === 90) kill(w, 7602, 'shuriken');
+      if (i === last) kill(w, 7603, 'swipe');
+    });
+    const ups = r.updates[to].map((n, k) => n - r.updates[from][k]);
+    console.log(`[corpse camp] updates per corpse over the 10 s from 5 s after the last kill: ${ups.join(', ')} (of 600 steps)`);
+    for (const n of ups) expect(n).toBeLessThanOrEqual(1);
     expectSame(r);
   });
 });
