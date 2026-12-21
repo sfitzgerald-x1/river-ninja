@@ -8,7 +8,9 @@ import { BODY_SIZE, FIXED_DT, type EnemySpawn } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { BANDIT_KING as K } from '../shared/tuning';
-import { CHOP_REACH, KING_AI } from './king';
+import { CHOP_REACH, KING_AI, withBanditKing, type BanditKing } from './king';
+import { createShogun } from '../boss';
+import { createCombatKit } from '../combat';
 import { at, flatLevel, setupReal } from './kingkit';
 import { fight } from './bots';
 import { isKing } from './king';
@@ -16,8 +18,10 @@ import { isKing } from './king';
 const kingSpawn = (): EnemySpawn => ({ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 0), yaw: 0, groupId: 9 });
 type Leap = { beginLeap(ctx: unknown, at: Vec3): void; die(ctx: unknown): void };
 
-/** He leaps at a point 8 m ahead; the player stands at `offset` from the published landing point (null: far away). */
-function leap(offset: Vec3 | null, mid?: (i: number, w: ReturnType<typeof setupReal>) => void) {
+/** He leaps at a point 8 m ahead; the player stands at `offset` from the published landing point (null: far away).
+ *  `dtAt(i)`: the dt of step i (hit-stop: smaller steps; default FIXED_DT); `takeoff`: the step whose update ends in
+ *  the takeoff (default 0, the first). */
+function leap(offset: Vec3 | null, mid?: (i: number, w: ReturnType<typeof setupReal>) => void, o: { dtAt?: (i: number) => number; takeoff?: number } = {}) {
   const w = setupReal([kingSpawn()], at(0, 0, 30), flatLevel(), 0, { henchmen: false, autoRespawn: false });
   const k = w.king();
   w.step();
@@ -28,19 +32,19 @@ function leap(offset: Vec3 | null, mid?: (i: number, w: ReturnType<typeof setupR
   // the leap begins INSIDE his update (as his chop's tell ends it in a fight): at the end of the next step's update
   const ku = k as unknown as { update(ctx: unknown): void };
   const orig = ku.update.bind(k);
-  let armed = true;
+  let calls = 0;
+  const takeoff = o.takeoff ?? 0;
   ku.update = (ctx: unknown) => {
     orig(ctx);
-    if (armed) {
-      armed = false;
-      (k as unknown as Leap).beginLeap(ctx, at(0, 0, 8));
-    }
+    if (calls++ === takeoff) (k as unknown as Leap).beginLeap(ctx, at(0, 0, 8));
   };
-  w.step();
+  const dtAt = o.dtAt ?? (() => FIXED_DT);
+  let step = 0;
+  while (!log.some((e) => e.type === 'groundTell') && step < takeoff + 1) w.step(undefined, dtAt(step++));
   const tell = log.find((e) => e.type === 'groundTell');
   const a = tell ? (tell.p.a as Vec3) : null;
   let hitAtFeet = -1;
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 120; i++) {
     if (a && offset) {
       Object.assign(w.player.pos, { x: a.x + offset.x, y: 0.001, z: a.z + offset.z });
       Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
@@ -48,7 +52,7 @@ function leap(offset: Vec3 | null, mid?: (i: number, w: ReturnType<typeof setupR
     w.player.health.hp = w.player.health.max;
     mid?.(i, w);
     const n = log.length;
-    w.step();
+    w.step(undefined, dtAt(step++));
     for (const e of log.slice(n)) if (e.type === 'hit' && e.p.attackerId === k.id && e.p.targetId === w.player.id && a) hitAtFeet = Math.hypot(w.player.pos.x - a.x, w.player.pos.z - a.z);
   }
   return { log, tell, a, hitAtFeet, k, w };
@@ -67,8 +71,8 @@ describe("the King's chop landing: an announced ground tell over its true reach"
     const p = tell.p as { kind: string; radius: number; duration: number; startTime: number; tellId: number; dangerStart: number; litEvent: boolean };
     expect(p.kind).toBe('landing');
     expect(p.radius).toBe(CHOP_REACH);
-    expect(p.dangerStart).toBe(KING_AI.leapFlight);
-    expect(p.duration).toBeCloseTo(KING_AI.leapFlight + KING_AI.chopLit, 9);
+    expect(p.dangerStart).toBeCloseTo(KING_AI.leapFlight, 9);
+    expect(p.duration).toBeCloseTo(p.dangerStart + KING_AI.chopLit, 9);
     expect(p.litEvent).toBe(true);
     // the same tick as dropStart, which stays as it was
     const drop = r.log.find((e) => e.type === 'dropStart')!;
@@ -84,8 +88,74 @@ describe("the King's chop landing: an announced ground tell over its true reach"
     // the hurt tick lies inside the published lit life [startTime + dangerStart, startTime + duration)
     const age = hit.t - p.startTime;
     console.log(`[kingtells] published at ${p.startTime.toFixed(4)} s; lit and hurt at age ${age.toFixed(4)} s; lit life ${p.dangerStart}–${p.duration.toFixed(2)} s`);
-    expect(age).toBeGreaterThanOrEqual(p.dangerStart - 1e-9);
+    expect(Math.abs(age - p.dangerStart)).toBeLessThan(1e-9); // exact in the plain case
     expect(age).toBeLessThan(p.duration);
+  });
+
+  // HIT-STOP (the reviewer's case: a Rush hit-stop at takeoff lit and hurt at age 0.5917 against a published 0.6000):
+  // dangerStart is a LOWER BOUND on the hurting age in every case, exact in the plain one; the hit's tick is untouched
+  it('dangerStart bounds the hurting age from below under hit-stop at takeoff, in flight, across its whole length; exact when plain', () => {
+    const lit = (r: ReturnType<typeof leap>) => {
+      const t = r.log.find((e) => e.type === 'groundTellLit');
+      const p = r.tell!.p as { startTime: number; dangerStart: number; duration: number };
+      return { age: t ? t.t - p.startTime : NaN, ds: p.dangerStart, dur: p.duration };
+    };
+    const rows: string[] = [];
+    // plain
+    const plain = lit(leap({ x: 0, y: 0, z: 1 }));
+    expect(Math.abs(plain.age - plain.ds)).toBeLessThan(1e-9);
+    rows.push(`plain: lit at ${plain.age.toFixed(4)} s, dangerStart ${plain.ds.toFixed(4)}`);
+    // a hit-stop of 8 steps at 0.1 x starting at step 10; the takeoff swept from step 4 to step 20 (before, inside, after)
+    for (const scale of [0.1, 0.5]) {
+      let worstGap = Infinity;
+      let exact = 0;
+      for (let tk = 4; tk <= 20; tk++) {
+        const dtAt = (i: number) => (i >= 10 && i < 18 ? FIXED_DT * scale : FIXED_DT);
+        const r = lit(leap({ x: 0, y: 0, z: 1 }, undefined, { dtAt, takeoff: tk }));
+        expect(r.age, `scale ${scale}, takeoff ${tk}`).toBeGreaterThanOrEqual(r.ds - 1e-9);
+        expect(r.age).toBeLessThan(r.dur);
+        worstGap = Math.min(worstGap, r.age - r.ds);
+        if (Math.abs(r.age - r.ds) < 1e-9) exact++;
+      }
+      rows.push(`hit-stop x${scale} (8 steps), takeoff swept over 17 steps: lit age - dangerStart >= ${worstGap.toFixed(4)} s, exact in ${exact}`);
+    }
+    // the reviewer's case: takeoff on a hit-stop step (0.5 x), the flight at full rate
+    const rv = lit(leap({ x: 0, y: 0, z: 1 }, undefined, { dtAt: (i) => (i === 0 ? FIXED_DT * 0.5 : FIXED_DT), takeoff: 0 }));
+    expect(Math.abs(rv.age - rv.ds)).toBeLessThan(1e-9);
+    rows.push(`takeoff on a 0.5 x hit-stop step: lit at ${rv.age.toFixed(4)} s, dangerStart ${rv.ds.toFixed(4)} (was published 0.6000)`);
+    console.log(`[kingtells] ${rows.join(' | ')}`);
+  });
+
+  // TELL IDS UNIQUE PER OWNER ID FOR THE RUN (the reviewer: a replaced King reused (900, 1)): kept per sim, by owner id
+  it('a King replaced mid-leap under the same id continues the id count; two sims in one process do not share it', () => {
+    const w = setupReal([kingSpawn()], at(0, 0, 30), flatLevel(), 0, { henchmen: false, autoRespawn: false });
+    const ids: number[] = [];
+    w.sim.events.on('groundTell', (e) => {
+      if (e.ownerId === 900 && e.tellId !== undefined) ids.push(e.tellId);
+    });
+    const settle: string[] = [];
+    for (const t of ['groundTellLit', 'groundTellCancel'] as const) w.sim.events.on(t, (e) => settle.push(`${t}:${e.ownerId}/${e.tellId}`));
+    const old = w.king();
+    w.step();
+    old.notice(w.ctx(), w.player.pos, 'hit');
+    (old as unknown as Leap).beginLeap(w.ctx(), at(0, 0, 8));
+    for (let i = 0; i < 10; i++) w.step();
+    // the real replacement path: retire, remove, a fresh King under the same id added (the run resume's re-spawn)
+    old.retire(w.ctx());
+    w.sim.actors.splice(w.sim.actors.indexOf(old), 1);
+    const fresh = withBanditKing(createShogun, { henchmen: false })(kingSpawn(), w.sim.level, { shuriken: createCombatKit().shuriken }) as BanditKing;
+    w.sim.add(fresh);
+    w.step();
+    fresh.notice(w.ctx(), w.player.pos, 'hit');
+    (fresh as unknown as Leap).beginLeap(w.ctx(), at(0, 0, 8));
+    for (let i = 0; i < 60; i++) w.step();
+    console.log(`[kingtells] replaced mid-leap: tell ids ${ids.join(', ')}; settled ${settle.join(', ')}`);
+    expect(ids.length).toBe(2);
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(settle).toEqual([`groundTellCancel:900/${ids[0]}`, `groundTellLit:900/${ids[1]}`]);
+    // a second sim in the same process starts its own count
+    const r2 = leap({ x: 0, y: 0, z: 1 });
+    expect((r2.tell!.p as { tellId: number }).tellId).toBe(1);
   });
 
   it('a sweep of bearings and distances: every hit has its feet inside the published disc, and the disc is tight', () => {

@@ -23,7 +23,7 @@
 //   position once, then searches round it until he perceives him again.
 //   He is MAJOR: never assassinated; an unaware King takes the shared AMBUSH on the first hit from behind / above.
 import type { Actor, AnimState, Awareness, BossId, CharacterView, EnemySpawn, Fort, HitInfo, Level, ProjectileLike, SimContext } from '../../core/contract';
-import { BODY_SIZE, BOSS_NAMES } from '../../core/contract';
+import { BODY_SIZE, BOSS_NAMES, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
@@ -53,6 +53,19 @@ const CHEST = 1.6;
  * half-diagonal beyond it (the box's corner): K.chop.radius + the player's radius x sqrt 2 (3.0 + 0.495 m).
  */
 export const CHOP_REACH = BANDIT_KING.chop.radius + BODY_SIZE.player.radius * Math.SQRT2;
+/**
+ * groundTell ids, unique per OWNER ID for the run (contract: renderers key tells by (ownerId, tellId)): a King replaced
+ * under the same id (the run resume's re-spawn) continues his predecessor's count. Scoped to the sim — keyed by its
+ * PhysicsWorld, as the squads are — so two sims in one process never share it.
+ */
+const TELL_IDS = new WeakMap<object, Map<number, number>>();
+function nextTellId(world: object, ownerId: number): number {
+  let m = TELL_IDS.get(world);
+  if (!m) TELL_IDS.set(world, (m = new Map()));
+  const n = (m.get(ownerId) ?? 0) + 1;
+  m.set(ownerId, n);
+  return n;
+}
 export const KING_AI = {
   // --- K2 (review of 0282290) ---
   waveGap: 4, // s between two owed waves (a double crossing in one hit)
@@ -2611,24 +2624,29 @@ export class BanditKing implements BossActor {
     // the landing as an ANNOUNCED ground tell (contract groundTell.litEvent): warned over the true reach from this tick,
     // lit by groundTellLit on the landing tick before its damage, retired by groundTellEnd after it; called off
     // (groundTellCancel) if the leap ends any other way
-    const tellId = ++this.tellSeq;
+    const tellId = nextTellId(ctx.physics, this.id);
     this.chopTell = { id: tellId, events: ctx.events };
+    // dangerStart from the leap's ACTUAL schedule, not the constant: his flight clock starts counting on the NEXT step
+    // (this step's dt is already spent: stateTime advances at the top of update), and he lands on the first step whose
+    // count reaches leapFlight. So the landing's age is this step's dt + the flight - the landing step's dt; no step is
+    // longer than FIXED_DT, so dt + leapFlight - FIXED_DT is a lower bound in every case (hit-stop at takeoff included)
+    // and exact in the ordinary one (dt = FIXED_DT at both ends). The hit itself is unchanged.
+    const dangerStart = ctx.dt + KING_AI.leapFlight - FIXED_DT;
     ctx.events.emit('groundTell', {
       ownerId: this.id,
       kind: 'landing',
       a: { ...land },
       radius: CHOP_REACH,
-      duration: KING_AI.leapFlight + KING_AI.chopLit,
+      duration: dangerStart + KING_AI.chopLit,
       startTime: ctx.time,
       tellId,
-      dangerStart: KING_AI.leapFlight,
+      dangerStart,
       litEvent: true,
     });
     ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
   }
   /** The chop landing's announced tell while it is pending (between its warning and its landing). */
   private chopTell: { id: number; events: SimContext['events'] } | null = null;
-  private tellSeq = 0;
   /** Settle the pending chop tell as CALLED OFF (the leap ended before its landing: he died, was retired or reset). */
   private cancelChopTell(): void {
     const t = this.chopTell;
