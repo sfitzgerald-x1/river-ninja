@@ -78,6 +78,7 @@ export const KING_AI = {
   deadSpotsMax: 64, // a bound 10 s of movement cannot reach (a check completes at most every reachCheckEvery: ≤ 20 in deadSpotMemory)
   warmRadius: 80, // m round his post the ground planner's grids are sampled while he waits (no hitch at his first chase)
   warmBudget: 60, // cells a step (≈ 1.4 ms at the measured 23 µs a cell on the real ascent)
+  warmStartRange: 300, // m from his post the player must be before the warm starts (≈ 9 000 cells a grid at 1.5 m: both grids in ≈ 5 s; a sprint covers 300 m in > 20 s)
   waterStop: 0.15, // m: OPEN CAMP — water at least this deep ahead ends a charge / a step-in (no stun: his recovery)
   wadeFrom: 0.2, // m: OPEN CAMP — he walks at pursuit.wadeMul in water at least this deep (deeper than wadeDepth: refused)
   // perception
@@ -882,7 +883,9 @@ export class BanditKing implements BossActor {
     }
     // OPEN CAMP: while he waits at his post the ground planner's grids (his body's and his henchmen's) round his camp are
     // sampled a little each step, so his first chase never pays for them in one frame
-    if (this.state === 'dormant' && !KING_TEST.legacyCamp) this.warmGrids(ctx);
+    // (only once the player is within warmStartRange of his post: warming from the run's first step cost 0.7 ms a step on
+    // average and 2–3.4 ms spikes while the player was still 700 m away — perf, 2026-12-21; both grids take ≈ 5 s)
+    if (this.state === 'dormant' && !KING_TEST.legacyCamp && this.playerWithin(ctx, KING_AI.warmStartRange)) this.warmGrids(ctx);
     let kinematic = false;
     switch (this.state) {
       case 'dormant':
@@ -1365,6 +1368,11 @@ export class BanditKing implements BossActor {
   private planner: GroundPlanner | null = null;
   private henchPlanner: GroundPlanner | null = null;
   private warmed = false;
+  /** The player (alive) within `range` m of his post, horizontally. */
+  private playerWithin(ctx: SimContext, range: number): boolean {
+    const p = ctx.player;
+    return !!p && p.alive() && Math.hypot(p.pos.x - this.post.x, p.pos.z - this.post.z) <= range;
+  }
   private warmGrids(ctx: SimContext): void {
     if (this.warmed) return;
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
