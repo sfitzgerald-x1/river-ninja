@@ -307,6 +307,28 @@ export interface Decor {
   tag?: string;
 }
 
+/**
+ * A DRAWN-ONLY BOX: a surface the level HAS but that no body ever touches or stands on because of it. Never read by physics,
+ * AI or gameplay; a renderer draws it by `kind` and `tag`. The level's validator proves the claim that makes it safe to
+ * leave out of collision:
+ *  - 'roof': a roof resting on wall tops ABOVE ALL REACH (a ruined hall's half roof). No solid lies in the box, and its
+ *    lowest point is above the highest standable top beneath it + the shared table's greatest rise + a body's height, so
+ *    nothing a body can do brings any part of it within touch.
+ *  - 'paving': a floor finish FLUSH with what it lies on (a stone patio, an indoor floor). Its top is within 2 cm of the
+ *    ground or solid top beneath it over its whole footprint, so it adds no step, lip or edge: footing there is the
+ *    ground's own.
+ * Anything a body can touch that is not flush is a Solid, never one of these.
+ */
+export interface DrawnBox {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. */
+  leg?: LegId;
+  id: number;
+  kind: 'roof' | 'paving';
+  box: Box3;
+  /** Which piece this is, for the renderer (e.g. 'palace-hall-roof', 'forecourt-patio'). */
+  tag?: string;
+}
+
 export interface EnemySpawn {
   /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
    *  gameplay validators. */
@@ -665,6 +687,9 @@ export interface Level {
    *  downstream of lip in XZ) plus foam / mist; validators check reaches against it. Absent = none. */
   falls?: Fall[];
   decor: Decor[];
+  /** Drawn-only boxes (roofs above all reach, flush paving): see `DrawnBox`. Never read by physics, AI or gameplay.
+   *  Absent = none. */
+  drawn?: DrawnBox[];
   spawns: { player: Vec3; playerYaw: number; enemies: EnemySpawn[] };
   forts: Fort[];
   checkpoints: Checkpoint[];
