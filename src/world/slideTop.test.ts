@@ -54,7 +54,7 @@ describe('slide-off caps: no authored anchor on one; the fence', () => {
     const wide: Solid = { id: 902, box: box3(0, 0, 0, 1.6, 1, 4), material: 'stone', tag: 'pagoda', slideTop: true };
     const ok: Solid = { id: 903, box: box3(10, 0, 0, 11.5, 1, 4), material: 'stone', tag: 'pier', slideTop: true };
     expect(slideTopProblems(level([wide, ok], {}))).toEqual([expect.stringContaining('solid 902')]);
-    expect(SLIDE_TOP_ALLOWLIST.map((a) => a.name)).toEqual(["the forecourt bell's dome"]);
+    expect(SLIDE_TOP_ALLOWLIST.map((a) => a.name)).toEqual(["the pagoda's roof 2", "the pagoda's roof 3", "the pagoda's roof 4", "the pagoda's roof 5", "the pagoda's finial", "the forecourt bell's dome"]);
     SLIDE_TOP_ALLOWLIST.push({ name: 'test roof', why: 'a pitched roof detail', is: (s) => s.id === 902 });
     try { expect(slideTopProblems(level([wide, ok], {}))).toEqual([]); } finally { SLIDE_TOP_ALLOWLIST.pop(); }
   });

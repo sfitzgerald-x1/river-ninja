@@ -8,7 +8,8 @@ import { PhysicsWorld } from '../../../core/physics';
 import { STRETCH_OF } from '../../stretch';
 import type { LegStructures } from '../types';
 
-import { PALACE_BY } from './kit';
+import { PALACE_BY, PalaceBuilder } from './kit';
+import { pagodaRoofs } from '../../slideTop';
 import { buildArrowWalk } from './arrowWalk';
 import { buildDrillYard } from './drillYard';
 import { buildGarden } from './garden';
@@ -94,10 +95,19 @@ export function rerouteMainWay(level: Level, legs: LegStructures[]): void {
   }
 }
 
+/** THE PAGODA (the user kept main's pagoda; the lead's ruling): its records are main's, and its roofs above the archer's ring —
+ *  roofs 2–5 and the finial — take the slide-off flag in place (ids kept), so no top above the ring is a standing place. */
+export function flagPagoda(level: Level): number[] {
+  const b = new PalaceBuilder(level);
+  const roofs = pagodaRoofs(level);
+  return roofs.length === 6 ? roofs.slice(1).map((s) => b.flag(s).id) : [];
+}
+
 export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
   // (authored in STRETCHED coordinates only: with the stretch off — a comparison build — the palace is not built)
   if (!stretch) return;
   clearK9Rocks(level);
+  if (PALACE_STAGES.pagoda) flagPagoda(level);
   if (PALACE_STAGES.drillYard) {
     buildDrillYard(level);
     if (PALACE_STAGES.arrowWalk) buildArrowWalk(level);
@@ -109,4 +119,4 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
 };
 
 /** The I-1 stages built (tests switch a stage off to compare). */
-export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true };
+export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true };

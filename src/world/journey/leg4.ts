@@ -32,9 +32,6 @@ export const SNOW_ROAD_IDS = LEG4_ROAD.filter((p) => p.id.startsWith('snow-road'
 /** THE WHITE ASSASSINS' PURSUIT LINE (contract #406, `ambush.pursuePath`; the lead's ruling: no new path): the forest
  *  road's drawn pieces in walking order, joined end to end — the snow road's start through the loop to the brook bridge. */
 export const FOREST_PURSUIT_PATH = ['snow-road', 'snow-road-narrows-1', 'snow-road-2', 'snow-road-narrows-2', 'snow-road-3'];
-/** The pagoda's cap (the palace fortress, I-0): on, its upper storeys are one sheer shaft (tests switch it off to compare). */
-export const PAGODA_CAP = { on: true };
-
 export const LEG4_ROAD_IDS = [...SNOW_ROAD_IDS, 'brook-bridge', 'village-road', 'climb-flight-1', 'climb-landing', 'climb-flight-2', 'temple-forecourt', 'gorge-stair', 'gorge-entry', 'gorge-far'];
 const J = LEG4_JOURNEY;
 const GJ = J.gorge;
@@ -454,18 +451,14 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     P.decor('pagoda', Pg.x, Pg.z, { y: gy, yaw: 0, scale: 1.6, tag: 'landmark' });
     for (let i = 0; i < Pg.storeys; i++) {
       const base = gy + Pg.tier * i;
-      // THE PAGODA's CAP (the palace fortress, I-0; fortress v2 sheet (6)): above the archer's ring (storey 0's eave) every
-      // storey, eave and the finial take storey 1's WALL footprint — one sheer shaft from the ring to the finial's top, with no
-      // setback or eave to stand on (World Art paints the upper eaves on). Ids and keys kept; storey 0 and its eave untouched.
-      const k = PAGODA_CAP.on && i > 0 ? 1 : i;
-      const wx = (Pg.wall[0] - Pg.shrink[0] * k) / 2;
-      const wz = (Pg.wall[1] - Pg.shrink[1] * k) / 2;
-      const ex = PAGODA_CAP.on && i > 0 ? wx : (Pg.eave[0] - Pg.shrink[0] * i) / 2;
-      const ez = PAGODA_CAP.on && i > 0 ? wz : (Pg.eave[1] - Pg.shrink[1] * i) / 2;
+      const wx = (Pg.wall[0] - Pg.shrink[0] * i) / 2;
+      const wz = (Pg.wall[1] - Pg.shrink[1] * i) / 2;
+      const ex = (Pg.eave[0] - Pg.shrink[0] * i) / 2;
+      const ez = (Pg.eave[1] - Pg.shrink[1] * i) / 2;
       // the storey's walls (from the eave below's top, so no gap under them), then its eave ledge
       P.solid(box3(Pg.x - wx, i === 0 ? g.min - 0.6 : base - (Pg.tier - Pg.eaveTop), Pg.z - wz, Pg.x + wx, base + Pg.wallTop, Pg.z + wz), 'wood', { tag: 'pagoda', key: `pagoda-storey-${i}` });
       P.solid(box3(Pg.x - ex, base + Pg.wallTop, Pg.z - ez, Pg.x + ex, base + Pg.eaveTop, Pg.z + ez), 'roof', { tag: 'pagoda', key: `pagoda-eave-${i}` });
-      if (i === Pg.storeys - 1) { const c = PAGODA_CAP.on ? 1 : 0.6; P.solid(box3(Pg.x - wx * c, base + Pg.eaveTop, Pg.z - wz * c, Pg.x + wx * c, base + Pg.eaveTop + Pg.cap, Pg.z + wz * c), 'roof', { tag: 'pagoda', key: 'pagoda-cap' }); }
+      if (i === Pg.storeys - 1) P.solid(box3(Pg.x - wx * 0.6, base + Pg.eaveTop, Pg.z - wz * 0.6, Pg.x + wx * 0.6, base + Pg.eaveTop + Pg.cap, Pg.z + wz * 0.6), 'roof', { tag: 'pagoda', key: 'pagoda-cap' });
     }
     // THE FROZEN LAKE: its outline and island for the terrain coder's basin and ice paint; the ground's undergrowth and trees
     // cleared off the ice (scanlines, 1 m); the island's sakura — decor + its trunk column, as the finished level's every tree

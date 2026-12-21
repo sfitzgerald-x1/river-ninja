@@ -21,7 +21,23 @@ export const SLIDE_TOP_REST = 0.05;
 /** Wider flagged caps allowed by AUTHORED PIECE IDENTITY. Empty until the palace's pieces exist (the pagoda's roofs 2–5 and its
  *  finial; the forecourt bell's dome): each entry names the piece, why it is not a place to stand, and how the level's own
  *  records identify that exact piece. */
+/** Leg 4's pagoda's roofs (its `pagoda` pieces of material 'roof'), lowest first: [0] is roof 1, the archer's ring (a floor); [1] …
+ *  [4] are roofs 2–5 (the eaves at 77.9 / 83.0 / 88.1 / 93.3 on seed 1) and [5] the finial. */
+export function pagodaRoofs(level: Level): Solid[] {
+  return level.solids.filter((q) => q.tag === 'pagoda' && q.material === 'roof').sort((a, b) => a.box.max.y - b.box.max.y);
+}
+const pagodaRoof = (k: number, name: string) => ({
+  name,
+  why: "a pagoda's pitched roof above its archer's ring: drawn as a sloping eave, never flat footing (the user kept main's pagoda; the lead's ruling)",
+  is: (s: Solid, level: Level) => pagodaRoofs(level).length === 6 && pagodaRoofs(level)[k] === s,
+});
+
 export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean }[] = [
+  pagodaRoof(1, "the pagoda's roof 2"),
+  pagodaRoof(2, "the pagoda's roof 3"),
+  pagodaRoof(3, "the pagoda's roof 4"),
+  pagodaRoof(4, "the pagoda's roof 5"),
+  pagodaRoof(5, "the pagoda's finial"),
   {
     name: "the forecourt bell's dome",
     why: 'a toppled bronze bell: a round dome 2.4 m across, never flat footing (the lead\'s sheet, last-watch draft 2)',
