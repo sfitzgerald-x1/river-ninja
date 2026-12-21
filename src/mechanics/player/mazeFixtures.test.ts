@@ -6,8 +6,8 @@
 //  PHASE never carries him through a solid 1–3 m thick: he stops at the face.
 //  FIXTURE 2 — the highest top he stands on is 6.5 m (a free 2 × 2 block 60 / 60; in a trail 0.8–2 s to get up).
 //  GAPS — from a 1–2 m wide top he crosses 14 m to a far top level / +2.5 / +4.5 (sprint jump, double jump, air dash);
-//    the longest crossing without Phase is 20 m level (18 m to +2.5, 16 m to +4.5, 22 m to \u22122.5), never 22 m level;
-//    with Phase 26 m level (24 / 22 / 26), never 28 m.
+//    the longest crossing without Phase is 22 m level (20 m to +2.5, 18 m to +4.5, 24 m to −2.5), never 24 m level;
+//    with Phase 28 m level (26 / 24 / 30), never 30 m (a double jump late in the fall, below the lip, buys the last 2 m).
 // The full tables were taken with the probes this file condenses (the techniques searched per cell, 60 tries a cell).
 import { describe, expect, it } from 'vitest';
 import type { Action, Solid } from '../../core/contract';
@@ -78,8 +78,9 @@ function jits(n: number, seed: number, sloppy: boolean) { let s = seed; const r 
 
 const Y0 = 20;
 const G = (id: number, x0: number, y1: number, z0: number, x1: number, z1: number, y0 = 0): Solid => ({ id, box: box3(x0, y0, z0, x1, y1, z1), material: 'stone' } as Solid);
-type GTech = { app: 'square' | 'turn'; jumpAt: number; chain: 'j' | 'jd' | 'ja' | 'jda' | 'jad'; late: boolean; ph?: boolean };
+type GTech = { app: 'square' | 'turn'; jumpAt: number; chain: 'j' | 'jd' | 'ja' | 'jda' | 'jad'; late: boolean; ph?: boolean; lv?: number };
 const GTECHS: GTech[] = []; for (const app of ['square', 'turn'] as const) for (const jumpAt of [0.05, 0.3, 0.6]) for (const chain of ['j', 'jd', 'ja', 'jda', 'jad'] as const) for (const late of [false, true]) { if (late && chain === 'j') continue; GTECHS.push({ app, jumpAt, chain, late }); }
+const GALL: GTech[] = GTECHS.flatMap((q) => [q, { ...q, late: true, lv: -5 }, { ...q, late: true, lv: -8 }]);
 function cross(wT: number, dh: number, gap: number, t: GTech, j: { dx: number; dt: number; da: number }, phase: boolean, slab = false): { ok: boolean; t: number } {
   // launch wall: z −wT…0, top Y0; far wall: z gap…gap+3, top Y0+dh; both 40 m long along x
   const L = [G(1, -20, Y0, -wT, 20, 0), slab ? G(2, -20, Y0 + dh, gap, 20, gap + 3, Y0 + dh - 0.5) : G(2, -20, Y0 + dh, gap, 20, gap + 3)];
@@ -98,7 +99,7 @@ function cross(wT: number, dh: number, gap: number, t: GTech, j: { dx: number; d
     if (!jumped && turned && m.grounded && (toEdge <= t.jumpAt + j.dt || (sq && i > 120))) { spec = J(true); jumped = true; }
     else if (jumped) {
       const wantD = t.chain.includes('d'), wantA = t.chain.includes('a'); const dFirst = t.chain === 'jd' || t.chain === 'jda';
-      const djNow = r.p.vel.y < (t.late ? -2 : 0.5), aNow = r.p.vel.y < (t.late ? -1.5 : 0.3);
+      const djNow = r.p.vel.y < (t.lv ?? (t.late ? -2 : 0.5)), aNow = r.p.vel.y < (t.lv !== undefined ? t.lv + 0.5 : t.late ? -1.5 : 0.3);
       if (m.mode === 'ledgeHang') spec = J(true);
       else if (wantD && !dj && m.mode === 'air' && djNow && (dFirst || dash || !wantA)) { spec = J(true); dj = true; }
       else if (wantA && !dash && m.mode === 'air' && aNow && (!dFirst || dj || !wantD)) { spec = { ...base, pressed: ['dodge'], down: ['forward', 'sprint', 'dodge'] }; dash = true; }
@@ -155,12 +156,12 @@ describe('gaps between tops', () => {
   it('the storehouse row: 14 m to a top 4.5 m higher, from a 2 m roof edge: jump + double jump + dash crosses (≥ 50 / 60)', () => {
     expect(C(2, 4.5, 14, { app: 'square', jumpAt: 0.05, chain: 'jda', late: false })).toBeGreaterThanOrEqual(50);
   });
-  it('to a level slab top (no face below its lip) from a 2 m top: 20 m crosses without Phase; 22 m never; with Phase 26 m crosses, 28 m never', () => {
-    expect(C(2, 0, 20, { app: 'square', jumpAt: 0.05, chain: 'jda', late: true }, true)).toBeGreaterThanOrEqual(50);
-    let n22 = 0; for (const t of GTECHS) n22 += gjits(3, 3, false).filter((j) => cross(2, 0, 22, t, j, false, true).ok).length;
-    expect(n22).toBe(0);
-    expect(gjits(60, 11, false).filter((j) => cross(2, 0, 26, { app: 'square', jumpAt: 0.05, chain: 'jda', late: true, ph: true }, j, true, true).ok).length).toBeGreaterThanOrEqual(50);
-    let n28 = 0; for (const t of [...GTECHS, ...GTECHS.map((q) => ({ ...q, ph: true }))]) n28 += gjits(3, 3, false).filter((j) => cross(2, 0, 28, t, j, true, true).ok).length;
-    expect(n28).toBe(0);
-  }, 240_000);
+  it('to a level slab top (no face below its lip) from a 2 m top: 22 m crosses without Phase, 24 m never; with Phase 28 m crosses, 30 m never', () => {
+    expect(C(2, 0, 22, { app: 'square', jumpAt: 0.05, chain: 'jda', late: true, lv: -8 }, true)).toBeGreaterThanOrEqual(50);
+    let n24 = 0; for (const t of GALL) n24 += gjits(2, 3, false).filter((j) => cross(2, 0, 24, t, j, false, true).ok).length;
+    expect(n24).toBe(0);
+    expect(gjits(60, 11, false).filter((j) => cross(2, 0, 28, { app: 'square', jumpAt: 0.05, chain: 'jda', late: true, lv: -8, ph: true }, j, true, true).ok).length).toBeGreaterThanOrEqual(50);
+    let n30 = 0; for (const t of [...GALL, ...GALL.map((q) => ({ ...q, ph: true }))]) n30 += gjits(2, 3, false).filter((j) => cross(2, 0, 30, t, j, true, true).ok).length;
+    expect(n30).toBe(0);
+  }, 300_000);
 });
