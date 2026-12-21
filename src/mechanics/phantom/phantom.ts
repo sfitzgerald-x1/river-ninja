@@ -1516,6 +1516,12 @@ export class PhantomActor implements EnemyActor, Hunter {
       if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
       return;
     }
+    if (this.hunter && this.huntShadow && this.seq === 'gone') {
+      // (THE HUNT) a phased SHADOW perceives nothing (a held one is not even updated): only its pose of him is kept, so
+      // its promotion acts the same with activation on and off — his jumps meanwhile (a hazard return) never abort it
+      this.prevPlayerPos = { ...p.pos };
+      return;
+    }
     const jumped = !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > PHANTOM_AI.respawnJump;
     this.prevPlayerPos = { ...p.pos };
     if (this.respawned || jumped) {
@@ -3309,11 +3315,15 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.huntWakeT = ctx.time;
     this.found = false;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    this.prevPlayerPos = p ? { ...p.pos } : null; // (asleep it perceived nothing: no stale pose reads as a respawn jump)
     this.becomeAlert(ctx, 'group', p ? { ...p.pos } : { ...this.post }, p ? p.vel : null);
     this.untilVanish = Math.max(this.untilVanish, HUNT.coverTell); // (no opening vanish before the cover tell ends)
   }
   huntPromote(ctx: SimContext): void {
     this.hRole = 'striker';
+    // (a HELD shadow perceived nothing while held: its last pose of him is refreshed, so his travel meanwhile is not read
+    //  as a respawn jump — the same with activation on and off)
+    this.prevPlayerPos = ctx.player && ctx.player.alive() ? { ...ctx.player.pos } : null;
     if (!this.huntShadow) return; // (still in its cover tell: it simply fights)
     // phased: its next step searches around him — the ordinary marked arrival (the gone clock set, whatever it held)
     this.huntShadow = false;

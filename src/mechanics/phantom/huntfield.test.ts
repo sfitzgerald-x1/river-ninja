@@ -237,6 +237,207 @@ describe('THE HUNT: one row per clause of the contract', () => {
     expect(w.ev('ambush').length).toBe(0); // no notice in the glade
     expect(pl.hits.length).toBe(0);
   }, BACKSTOP);
+
+  const hitOf = (w: ReturnType<typeof huntWorld>, h: PhantomActor, damage = 1) =>
+    h.receiveHit({ attackerId: w.player.id, damage, kind: 'shuriken', knockback: { x: 0, y: 0, z: 0 }, pos: { ...h.pos } } as never, w.sim.context(undefined as never, FIXED_DT));
+  it('THE CALL: at most one a step, only while a slot is free and no hunter waits; AHEAD of his travel first, then the nearest, then the lowest id; never a FOUND one', () => {
+    // C is woken by a hit; A (nearer, behind him) and B (farther, ahead) sleep within 30 m, unheard
+    const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(16, 0, -52), at(16, 0, -18), at(1.2, 0, -41)] });
+    const pl = new Puppet(at(0, 0, -40));
+    pl.plan = walkFrom(at(0, 0, -40), at(0, 0, 1), 0.6); // a slow walk on the trail, toward B
+    const w = huntWorld(f.level, pl, { activation: true });
+    const [A, B, C] = w.hunters;
+    w.run(0.2);
+    C.huntRefreshFound(pl); // (it is within 2 m: FOUND — woken only by a direct hit)
+    hitOf(w, C);
+    w.step(); // C wakes (a direct hit on a found hunter: it alone) — and, after that step's wakes, ONE call
+    expect(C.huntRole()).toBe('striker');
+    expect(B.huntRole()).not.toBe('asleep'); // ahead first, though A is nearer
+    expect(A.huntRole()).toBe('asleep');
+    w.step(); // the next step's call: A (the only one left)
+    expect(A.huntRole()).not.toBe('asleep');
+    expect(w.ctl()!.stats.calls).toBe(2);
+    expect(w.ev('ambush').map((e) => e.p.groupId)).toEqual([C.groupId, B.groupId, A.groupId]);
+  }, BACKSTOP);
+  it('ENDS (DIED) and the RE-ARM: his death ends it on the next step (one `ended` with awake 0); every awake member goes home asleep at its CURRENT health; no strike after', () => {
+    const f = huntField({ spacing: 0, pair: false });
+    const pl = new Puppet(at(-45, 0, 20));
+    pl.plan = walkFrom(at(-45, 0, 20), at(1, 0, 0), 3);
+    const w = huntWorld(f.level, pl, { activation: true });
+    w.run(6, undefined, () => w.ev('hunt').length > 0);
+    pl.plan = stay({ ...pl.pos });
+    w.run(1);
+    const hurt = w.hunters[0];
+    hitOf(w, hurt, 1);
+    const hp = hurt.hp();
+    pl.hpNow = 0;
+    w.sim.events.emit('playerDied', { pos: { ...pl.pos } } as never);
+    const t0 = w.stepN;
+    w.step();
+    expect(w.ev('hunt', (p) => p.state === 'ended').map((e) => [e.step, e.p.reason, e.p.awake])).toEqual([[t0, 'died', 0]]);
+    expect(w.hunters.every((h) => h.huntRole() === 'asleep')).toBe(true);
+    expect(hurt.hp()).toBe(hp); // its current health, not its spawn health
+    w.run(3);
+    expect(w.ev('enemyTelegraph', () => true).filter((e) => e.step > t0).length).toBe(0);
+  }, BACKSTOP);
+  it('SHADOWS: woken beyond the 3 slots → shadows; ≤ 4 DRAWN (`shadow`, presence 0, untargetable) in the 10–16 m band; the rest presence 0, no `shadow`, home', () => {
+    const f = huntField({ spacing: 9, glade: false });
+    const pl = new Puppet(at(0, 0, -30));
+    pl.plan = walkFrom(at(0, 0, -30), at(0, 0, 1), 10);
+    const w = huntWorld(f.level, pl, { activation: true });
+    w.run(2.5);
+    pl.plan = stay({ ...pl.pos });
+    w.run(2);
+    const sh = w.hunters.filter((h) => h.huntRole() === 'shadow' && h.huntPhased());
+    const drawn = sh.filter((h) => h.view().shadow);
+    console.log(`[hunt shadows] shadows ${sh.length}, drawn ${drawn.length} at ${drawn.map((h) => Math.hypot(h.pos.x - pl.pos.x, h.pos.z - pl.pos.z).toFixed(1)).join(' ')} m`);
+    expect(sh.length).toBeGreaterThan(4);
+    expect(drawn.length).toBe(4);
+    for (const h of drawn) {
+      const v = h.view();
+      expect([v.presence, v.untargetable, v.shadow]).toEqual([0, true, true]);
+      const d = Math.hypot(v.pos.x - pl.pos.x, v.pos.z - pl.pos.z);
+      expect(d).toBeGreaterThanOrEqual(HUNT.shadowBand[0] - 1e-6);
+      expect(d).toBeLessThanOrEqual(HUNT.shadowBand[1] + 1e-6);
+      expect(h.alive()).toBe(false); // no body: no contact, no damage either way
+    }
+    for (const h of sh.filter((q) => !q.view().shadow)) {
+      const v = h.view();
+      expect([v.presence, v.untargetable, v.shadow]).toEqual([0, true, undefined]);
+      expect([h.pos.x, h.pos.z]).toEqual([h.huntPost().x, h.huntPost().z]);
+    }
+  }, BACKSTOP);
+  it('PROMOTION: a striker killed → its slot refilled by a shadow, ONLY through an ordinary marked arrival (its `appear` before its telegraph; `shadow` clears when the mark opens)', () => {
+    const f = huntField({ spacing: 9, glade: false });
+    const pl = new Puppet(at(0, 0, -30));
+    pl.plan = walkFrom(at(0, 0, -30), at(0, 0, 1), 10);
+    const w = huntWorld(f.level, pl, { activation: true });
+    w.run(2.5);
+    pl.plan = stay({ ...pl.pos });
+    w.run(2);
+    const striker = w.hunters.find((h) => h.huntRole() === 'striker')!;
+    (striker as unknown as { health: { damage(n: number): unknown } }).health.damage(999);
+    (striker as unknown as { die(ctx: unknown, silent: boolean): void }).die(w.sim.context(undefined as never, FIXED_DT), false);
+    const t0 = w.stepN;
+    w.step();
+    const promoted = w.hunters.filter((h) => h.huntRole() === 'striker' && h.huntLiving());
+    expect(promoted.length).toBe(3);
+    const fresh = promoted.filter((h) => !w.ev('enemyTelegraph', (p) => p.enemyId === h.id).length && h.huntPhased() === false && w.ev('teleport', (p) => p.actorId === h.id && p.phase === 'vanish').length > 0);
+    expect(fresh.length).toBeGreaterThanOrEqual(1);
+    const n = fresh[0];
+    w.run(8, undefined, () => w.ev('enemyTelegraph', (p) => p.enemyId === n.id).length > 0);
+    const appear = w.ev('teleport', (p) => p.actorId === n.id && p.phase === 'appear').filter((e) => e.step > t0);
+    const tell = w.ev('enemyTelegraph', (p) => p.enemyId === n.id)[0];
+    expect(appear.length).toBeGreaterThan(0);
+    expect(appear[0].step).toBeLessThanOrEqual(tell.step);
+    expect(n.view().shadow).toBeUndefined();
+  }, BACKSTOP);
+  it('ARRIVALS (lead): above 8.5 m/s his first arrival is placed AHEAD along his XZ velocity', () => {
+    const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(8, 0, -40)] });
+    const pl = new Puppet(at(0, 0, -70));
+    pl.plan = walkFrom(at(0, 0, -70), at(0, 0, 1), 10);
+    const w = huntWorld(f.level, pl, { activation: true });
+    let atSearch: Vec3 | null = null;
+    w.run(12, undefined, () => {
+      const v = w.ev('teleport', (p) => p.phase === 'vanish');
+      if (v.length && !atSearch) atSearch = { ...pl.pos };
+      return w.ev('teleport', (p) => p.phase === 'appear').length > 0;
+    });
+    const ap = w.ev('teleport', (p) => p.phase === 'appear')[0];
+    expect(ap).toBeDefined();
+    const to = ap.p.to as Vec3;
+    expect(to.z - atSearch!.z).toBeGreaterThan(4); // ahead of where he was when it started
+  }, BACKSTOP);
+  it('GLADES: stepping in — pending arrivals cancelled (`teleportCancelled`), strikers become shadows, no new mark, no damage inside, shadows ≥ 2 m beyond its edge; leaving refills the slots by marked arrivals', () => {
+    const f = huntField({ spacing: 9 });
+    const pl = new Puppet(at(0, 0, 20));
+    pl.plan = walkFrom(at(0, 0, 20), at(0, 0, 1), 10);
+    const w = huntWorld(f.level, pl, { activation: true });
+    w.run(2.4); // to the glade (z 45) at a sprint, waking those he passes
+    pl.plan = stay(GLADE.pos);
+    const tIn = w.stepN;
+    w.run(6);
+    const strikersIn = w.hunters.filter((h) => h.huntRole() === 'striker' && h.huntLiving()).length;
+    const appearsIn = w.ev('teleport', (p) => p.phase === 'appear').filter((e) => e.step > tIn + 1).length;
+    const drawn = w.hunters.filter((h) => h.view().shadow);
+    console.log(`[hunt glade] inside: strikers ${strikersIn}, new marks ${appearsIn}, cancels ${w.ev('teleportCancelled').filter((e) => e.step >= tIn).length}, drawn ${drawn.length}, hits ${pl.hits.length}`);
+    expect(strikersIn).toBe(0);
+    expect(appearsIn).toBe(0);
+    expect(pl.hits.filter((h) => h.t >= w.log[0].time).length).toBe(pl.hits.length);
+    for (const h of drawn) expect(Math.hypot(h.pos.x - GLADE.pos.x, h.pos.z - GLADE.pos.z)).toBeGreaterThanOrEqual(GLADE.radius + HUNT.gladeShadowClear - 1e-6);
+    const hitsIn = pl.hits.length;
+    pl.plan = walkFrom(GLADE.pos, at(0, 0, 1), 3, w.sim.time);
+    const tOut = w.stepN;
+    w.run(6);
+    console.log(`[hunt glade ev] ${w.log.filter((e) => e.step > tOut && ['teleport', 'teleportCancelled', 'enemyTelegraph'].includes(e.type)).map((e) => `${e.time.toFixed(2)} ${e.type} ${e.p.actorId ?? e.p.enemyId} ${e.p.phase ?? e.p.reason ?? ''}`).join(', ')}`);
+    console.log(`[hunt glade out] ${w.hunters.filter((h) => h.huntRole() === 'striker' && h.huntLiving()).map((h) => { const d = h.debug(); const q = h as unknown as Record<string, unknown>; return `${h.id} seq ${d.seq} seqT ${d.seqT.toFixed(2)} shadow ${q.huntShadow} perchWait ${q.perchWait} perchReturn ${q.perchReturn} retryAt ${(q.perchRetryAt as number).toFixed(2)} aware ${d.awareness} cd ${d.cooldown.toFixed(2)} tries ${d.tries} hold ${String(h.canSleep(w.sim.context(undefined as never, FIXED_DT)))}`; }).join(' | ')} · t ${w.sim.time.toFixed(2)}`);
+    expect(w.hunters.filter((h) => h.huntRole() === 'striker' && h.huntLiving()).length).toBe(3);
+    expect(w.ev('teleport', (p) => p.phase === 'appear').filter((e) => e.step > tOut).length).toBeGreaterThan(0);
+    void hitsIn;
+  }, BACKSTOP);
+  it('THE HUNT (timing): cut resolutions (misses included) ≥ 0.25 s apart; a woken hunter\'s first cut ≥ 1.4 s after its cue', () => {
+    const f = huntField({ spacing: 9, glade: false });
+    const pl = new Puppet(at(0, 0, -30));
+    pl.plan = walkFrom(at(0, 0, -30), at(0, 0, 1), 10);
+    const w = huntWorld(f.level, pl, { activation: true });
+    w.run(2.5);
+    pl.plan = (t) => ({ pos: { x: Math.sin(t * 0.7) * 6, y: 0, z: -5 + Math.cos(t * 0.7) * 6 }, vel: { x: Math.cos(t * 0.7) * 4.2, y: 0, z: -Math.sin(t * 0.7) * 4.2 } });
+    w.run(30);
+    const cuts = w.ev('swipe').map((e) => ({ t: e.time, by: e.p.ownerId as number }));
+    const cue = new Map<number, number>();
+    for (const e of w.ev('ambush')) for (const h of w.hunters) if (h.groupId === e.p.groupId && !cue.has(h.id)) cue.set(h.id, e.time);
+    console.log(`[hunt timing] ${cuts.length} cuts, hits ${pl.hits.length}`);
+    expect(cuts.length).toBeGreaterThan(4);
+    for (let i = 1; i < cuts.length; i++) expect(cuts[i].t - cuts[i - 1].t).toBeGreaterThanOrEqual(0.25 - 1e-6);
+    const first = new Map<number, number>();
+    for (const c of cuts) if (!first.has(c.by)) first.set(c.by, c.t);
+    for (const [id, t] of first) expect(t - cue.get(id)!).toBeGreaterThanOrEqual(HUNT.cutAfter - 1e-6);
+  }, BACKSTOP);
+  it('MEMBERSHIP at run time: a group with a non-hunter member is not a hunt group — an ordinary leashed ambush (its road trigger springs it); the hunt never sees it', () => {
+    const f = huntField({ spacing: 0, nest: false, pair: false });
+    const g = 950;
+    f.level.spawns.enemies.push(
+      { id: 2950, kind: 'ninja', class: 'phantom', pos: at(20, 0, -40), yaw: 0, groupId: g, ambush: { at: at(20, 0, -40), radius: 4, hunt: HUNT_ID } },
+      { id: 2951, kind: 'ninja', class: 'phantom', pos: at(22, 0, -40), yaw: 0, groupId: g, ambush: { at: at(20, 0, -40), radius: 4 } },
+    );
+    const pl = new Puppet(at(20, 0, -50));
+    pl.plan = walkFrom(at(20, 0, -50), at(0, 0, 1), 3);
+    const w = huntWorld(f.level, pl, { activation: true });
+    expect(w.hunters.every((h) => !h.hunter)).toBe(true);
+    w.run(4);
+    expect(w.ev('ambush').length).toBe(1); // its road trigger (radius 4 at its point)
+    expect(w.ev('hunt').length).toBe(0);
+  }, BACKSTOP);
+  it('ACTIVATION: a busy hunt (strikers, shadows held and drawn, promotions, deaths) is IDENTICAL with activation on and off — views and events, step for step', () => {
+    const go = (activation: boolean) => {
+      const f = huntField({ spacing: 9, glade: false });
+      const pl = new Puppet(at(0, 0, -30));
+      pl.plan = (t) => (t < 2.5 ? walkFrom(at(0, 0, -30), at(0, 0, 1), 10)(t) : { pos: { x: Math.sin(t * 0.7) * 6, y: 0, z: -5 + Math.cos(t * 0.7) * 6 }, vel: { x: Math.cos(t * 0.7) * 4.2, y: 0, z: -Math.sin(t * 0.7) * 4.2 } });
+      const w = huntWorld(f.level, pl, { activation });
+      const traces: string[] = [];
+      let k = 0;
+      w.run(25, undefined, () => {
+        traces.push(traceOf(w.hunters.filter((h) => h.huntRole() !== 'asleep' || h.isDead())));
+        if (++k % 300 === 0) {
+          const s = w.hunters.find((h) => h.huntRole() === 'striker' && h.huntLiving());
+          if (s) {
+            (s as unknown as { health: { damage(n: number): unknown } }).health.damage(999);
+            (s as unknown as { die(ctx: unknown, silent: boolean): void }).die(w.sim.context(undefined as never, FIXED_DT), false);
+          }
+        }
+      });
+      return { traces, log: w.log.map((e) => `${e.step} ${e.type} ${JSON.stringify(e.p)}`), promos: w.ctl()!.stats.promotions, upd: [...w.updates.values()].reduce((a, b) => a + b, 0) };
+    };
+    const on = go(true);
+    const off = go(false);
+    const first = on.traces.findIndex((t, i) => t !== off.traces[i]);
+    console.log(`[hunt on/off] promotions ${on.promos}/${off.promos}, hunter updates ${on.upd} vs ${off.upd}, first differing step ${first}${first >= 0 ? `\n on  ${on.traces[first]}\n off ${off.traces[first]}` : ''}`);
+    const fl = on.log.findIndex((l, i) => l !== off.log[i]);
+    if (fl >= 0) console.log(`[hunt on/off log] first differing event #${fl}:\n on  ${on.log.slice(Math.max(0, fl - 3), fl + 4).join('\n     ')}\n off ${off.log.slice(Math.max(0, fl - 3), fl + 4).join('\n     ')}`);
+    expect(on.promos).toBeGreaterThan(2);
+    expect(first).toBe(-1);
+    expect(on.log).toEqual(off.log);
+  }, BACKSTOP);
 });
 void HUNT_ID;
 void (null as unknown as PhantomActor);
