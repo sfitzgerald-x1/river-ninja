@@ -161,6 +161,7 @@ describe('the stretch', () => {
       });
       // (paths: their own vertices moved; the vertices inserted at the cuts lie on the cuts' two edges)
       for (const p of a.paths ?? []) {
+        if (re.has(`path:${p.id}`)) continue; // (a path a post-stretch job removed or re-drew)
         const q = (b.paths ?? []).find((r) => r.id === p.id && r.surface === p.surface && r.leg === p.leg);
         if (!q) {
           note(`path ${p.id}`);
