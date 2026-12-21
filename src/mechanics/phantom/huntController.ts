@@ -161,6 +161,10 @@ export class HuntController {
     ctx.events.on('throw', (e) => {
       if (e.ownerId !== this.playerId) return;
       const now = this.eventNow;
+      // THE GLADE's TRUCE carries from the RELEASE (the reviewer's read of c654a272 (1b)): a throw made with his centre
+      // inside a glade is stamped now; for its whole flight it can target, damage or wake no hunter, wherever he is then
+      const pc = this.pRef && this.pRef.alive() ? centreOf(this.pRef.bounds()) : null;
+      if (pc && this.ground.glade(pc.x, pc.z) !== null) this.gladeThrows.push({ t0: now, p0: { ...e.pos }, v: { ...e.vel } });
       const sp = Math.hypot(e.vel.x, e.vel.y, e.vel.z) || 1;
       const u = { x: e.vel.x / sp, y: e.vel.y / sp, z: e.vel.z / sp };
       for (const s of this.standers) {
@@ -173,6 +177,27 @@ export class HuntController {
         this.notePunish(s, now + along / sp); // (in flight to it)
       }
     });
+  }
+  /** (THE GLADE's TRUCE from the release) his throws made inside a glade: release time, point and velocity */
+  private gladeThrows: { t0: number; p0: Vec3; v: Vec3 }[] = [];
+  private pRef: Actor | null = null;
+  /** Is this hit of his (a thrown one, at `t`) one of his throws released inside a glade? Its flight is known from its
+   *  release: the hit lies on that throw's horizontal line (≤ 0.6 m off) at the distance its horizontal speed covers by
+   *  `t` (± 0.6 m). Such a hit targets, damages and wakes no hunter. */
+  gladeThrown(hit: { kind: string; pos: Vec3; thrown?: boolean }, t: number): boolean {
+    if (!this.gladeThrows.length) return false;
+    this.gladeThrows = this.gladeThrows.filter((g) => t - g.t0 <= 4);
+    if (hit.kind !== 'shuriken' && !hit.thrown) return false;
+    for (const g of this.gladeThrows) {
+      const vh = Math.hypot(g.v.x, g.v.z);
+      if (vh < 1e-6) continue;
+      const ux = g.v.x / vh, uz = g.v.z / vh;
+      const dx = hit.pos.x - g.p0.x, dz = hit.pos.z - g.p0.z;
+      const along = dx * ux + dz * uz;
+      const off = Math.abs(dx * uz - dz * ux);
+      if (off <= 0.6 && Math.abs(along - vh * Math.max(0, t - g.t0)) <= 0.6) return true;
+    }
+    return false;
   }
   /** the sim time of the last step it saw, and that step's dt: his swing / throw handlers run in the NEXT step, before it */
   private clock = 0;
@@ -265,6 +290,7 @@ export class HuntController {
     this.clock = ctx.time;
     this.lastDt = ctx.dt;
     this.playerId = ctx.player?.id ?? -1;
+    this.pRef = ctx.player ?? null;
     if (!this.listening) {
       this.listening = true;
       ctx.events.on('playerDied', () => {
@@ -328,8 +354,10 @@ export class HuntController {
 
     // 2. FOUND, then NOTICES and hit / touch WAKES
     const asleep = living.filter((h) => h.huntRole() === 'asleep');
-    if (p) for (const h of asleep) h.huntRefreshFound(p);
     const gladeNow = !!c && this.ground.glade(c.x, c.z) !== null;
+    // (THE GLADE's TRUCE, the reviewer's read of c654a272 (1a)) a man in sanctuary finds no hunter and wakes none by touch:
+    // FOUND is not refreshed while his centre is inside a glade, and his body touching a hunter there wakes nothing
+    if (p && !gladeNow) for (const h of asleep) h.huntRefreshFound(p);
     const wakeGroups = new Set<number>(); // groups woken whole (their found members excepted)
     const wakeOnly = new Set<Hunter>(); // found hunters woken alone (a direct hit or his touch)
     if (p && c && this.ground.inside(c.x, c.z) && !gladeNow) {
@@ -344,7 +372,7 @@ export class HuntController {
     const direct = (h: Hunter) => (h.huntFound() ? wakeOnly.add(h) : wakeGroups.add(h.groupId));
     for (const h of this.queued) if (h.huntLiving() && h.huntRole() === 'asleep') direct(h);
     this.queued.clear();
-    if (p) {
+    if (p && !gladeNow) {
       const pb = p.bounds();
       for (const h of asleep) if (overlaps(pb, h.bounds())) direct(h);
     }

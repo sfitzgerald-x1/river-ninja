@@ -18,12 +18,22 @@
 //     validation (`huntMembership().tops`) reports one, never throws. Meanwhile a striker with no strike of any kind
 //     phases out and PACES AS A DRAWN SHADOW in the band, its held search bringing it back by a marked arrival the moment
 //     a strike exists again.
+//   - A WALLED HOLLOW (the reviewer's read of c654a272 (2)): a walled hollow no hunter can arrive in is a level fault the
+//     report names (`huntMembership(level, { grid, arrival: huntArrivalExists }).unanswerable`; the level's test asserts
+//     none). Meanwhile the hunt waits as on a high top: no tell while he is in it, a marked arrival the moment one exists
+//     (huntreread's hollow row: within 2 s of his climbing out), never an end, a reset or an idle beyond that.
+//   - THE GLADE's TRUCE both ways (the reviewer's read of c654a272 (1)): while his centre is inside a glade nothing wakes
+//     or hurts a hunter — no FOUND, no touch wake — and a throw released there carries the truce for its whole flight.
+//   - THE REST SPOT (the reviewer's read of c654a272 (3)): a hunter asleep is at its rest spot (`huntRestSpot`: its
+//     authored post snapped to the ground as at its placement), unmoved — bit-equal on every path home, activation on or off.
 //
 // This file holds the hunt's pure rules: its tuning (PHANTOM_AI.hunt), its ground (the bounds polygon, the exact
 // on-trail test, the glades), the player's pace and the notice by ear, and the authoring validation (MEMBERSHIP).
 import type { Actor, EnemySpawn, Hunt, Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
+import { PhysicsWorld } from '../../core/physics';
+import { isUnstandableTop } from '../shared/kinematics';
 import { stealthOf } from '../shared/perception';
 import { MOVE, NINJA } from '../shared/tuning';
 
@@ -244,9 +254,13 @@ function bossSpawn(e: EnemySpawn): boolean {
  * errors for every other group naming a hunt (such a group runs as an ordinary leashed ambush, with no pursuit). Hunt
  * ids are unique; every trail resolves to exactly one path with ≥ 2 points.
  */
-export function huntMembership(level: Level): { groups: Map<number, Set<number>>; errors: string[]; tops: string[] } {
+/** (huntMembership's UNANSWERABLE report) a probe: can a hunter of the level's hunt ARRIVE for a player standing at `at`
+ *  (its own arrival search: every ring, the close ring, the reach rule)? Supplied by the phantom (`huntArrivalExists`). */
+export type HuntArrivalProbe = (level: Level, at: Vec3) => boolean;
+export function huntMembership(level: Level, opts: { grid?: number; arrival?: HuntArrivalProbe } = {}): { groups: Map<number, Set<number>>; errors: string[]; tops: string[]; unanswerable: string[] } {
   const errors: string[] = [];
   const tops: string[] = [];
+  const unanswerable: string[] = [];
   const hunts = huntsOf(level);
   const byId = new Map<number, Hunt>();
   for (const h of hunts) {
@@ -301,7 +315,25 @@ export function huntMembership(level: Level): { groups: Map<number, Set<number>>
       if (b.max.y - ground > HUNT_REACH_UP + 1e-6) tops.push(`hunt ${h.id}: solid ${so.id} top ${(b.max.y - ground).toFixed(2)} m above the ground at (${cx.toFixed(1)}, ${cz.toFixed(1)}) — beyond the phantom's reach (${HUNT_REACH_UP} m)`);
     }
   }
-  return { groups, errors, tops };
+  // UNANSWERABLE (the reviewer's read of c654a272 (2)): standable places inside a hunt's bounds (outside its glades), on a
+  // `grid` m grid, where the hunt's OWN arrival search finds no appear point for a player standing there — a walled hollow
+  // no hunter can arrive in is a level fault this names. Only with a probe (the phantom's); reported, never thrown.
+  if (opts.arrival && hunts.length) {
+    const g = opts.grid ?? 1;
+    const phys = new PhysicsWorld(level);
+    for (const h of hunts) {
+      const xs = h.bounds.map((q) => q.x), zs = h.bounds.map((q) => q.z);
+      for (let x = Math.ceil(Math.min(...xs) / g) * g; x <= Math.max(...xs); x += g)
+        for (let z = Math.ceil(Math.min(...zs) / g) * g; z <= Math.max(...zs); z += g) {
+          if (!insidePolygon(h.bounds, x, z)) continue;
+          if ((h.glades ?? []).some((gl) => Math.hypot(x - gl.pos.x, z - gl.pos.z) <= gl.radius)) continue;
+          const top = phys.groundHeight(x, z);
+          if (!Number.isFinite(top.y) || isUnstandableTop(top.solid as { tag?: string } | null)) continue;
+          if (!opts.arrival(level, { x, y: top.y, z })) unanswerable.push(`hunt ${h.id}: no hunter can arrive for a player standing at (${x.toFixed(1)}, ${top.y.toFixed(2)}, ${z.toFixed(1)})`);
+        }
+    }
+  }
+  return { groups, errors, tops, unanswerable };
 }
 /** The phantom's reach up (APPEAR.strikeUp: a cut lands on feet at most this above its own). */
 export const HUNT_REACH_UP = 2.0;

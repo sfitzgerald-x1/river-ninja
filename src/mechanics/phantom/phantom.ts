@@ -19,10 +19,12 @@
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
-import { ACTIVATION, FIXED_DT } from '../../core/contract';
+import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import { Sim } from '../../core/sim';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
-import { bodyBox, type Body } from '../../core/physics';
+import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { bodyNearby } from '../shared/rest';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
@@ -1195,7 +1197,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.huntAuthored && ctx.player && hit.attackerId === ctx.player.id) {
       const hc = this.huntCtlAuthored(ctx);
       // the GLADE's truce, and a sleeper beyond its answer leash of him while he stands outside: no damage, no wake
-      if (this.huntUntouchable || hc?.untouchable(this, ctx.player)) return NO_HIT;
+      if (this.huntUntouchable || hc?.untouchable(this, ctx.player) || hc?.gladeThrown(hit as { kind: string; pos: Vec3; thrown?: boolean }, ctx.time)) return NO_HIT;
       this.huntHitAt = ctx.time;
       // FROM OUTSIDE: a hunter he hurts while he stands outside the bounds starts no hunt — it and its group answer him
       // as main's ordinary leashed ambush (main's hit-sprung spring below, with its cue)
@@ -1396,6 +1398,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
+      // (THE HUNT, the reviewer's read of c654a272 (3)) a hunter's REST SPOT is ONE function of the level and its authored
+      // post — that post snapped to the ground as at its placement — used on every path it comes home by
+      if (this.huntAuthored) this.post = huntRestSpot(ctx.physics, this.post);
     }
     this.world = ctx.physics;
     if (!this.dead && !this.unlisten)
@@ -1472,8 +1477,13 @@ export class PhantomActor implements EnemyActor, Hunter {
     // EnemySpawn.ambush: hidden and passive until its group springs (no perception, no behaviour)
     this.ensureAmbushListeners(ctx);
     if (this.hunter ? this.hRole === 'asleep' : this.ambush && this.ambushTick(ctx)) {
-      // (THE HUNT) asleep: hidden at its post — its normal perception is off; its controller evaluates notice
-      this.integrate(ctx);
+      // (THE HUNT) asleep: hidden at its post — its normal perception is off; its controller evaluates notice. Its body
+      // is AT its rest spot (no integration: a held sleeper and an updated one are bit-equal, whichever path re-armed it)
+      if (this.hunter) {
+        this.pos = { ...this.post };
+        this.vel = { x: 0, y: 0, z: 0 };
+        this.grounded = true;
+      } else this.integrate(ctx);
       this.updateAnim(dt);
       return;
     }
@@ -3482,6 +3492,19 @@ export class PhantomActor implements EnemyActor, Hunter {
   huntPost(): Vec3 {
     return this.post;
   }
+  /** (huntArrivalExists) its arrival search for him at `p`, as an AWAKE hunter (no lead: he is still); nothing of it kept */
+  arrivalProbe(ctx: SimContext, p: Actor): boolean {
+    const role = this.hRole, count = this.searchCount, led = this.huntLed;
+    this.hc ??= huntControllerFor(ctx, this.huntNamed!);
+    this.hRole = 'striker';
+    try {
+      return !!this.huntSearch(ctx, p, p.pos, PHANTOM.appearTell + PHANTOM.leapTime).chosen;
+    } finally {
+      this.hRole = role;
+      this.searchCount = count;
+      this.huntLed = led;
+    }
+  }
   huntPosNow(): Vec3 {
     return this.pos;
   }
@@ -3622,6 +3645,41 @@ export class PhantomActor implements EnemyActor, Hunter {
 }
 
 /** EnemyFactory for phantoms (wire it as byClass({ …, phantom: createPhantom })). Actor id = spawn.id. */
+/** (THE HUNT, the reviewer's read of c654a272 (2)) CAN A HUNTER ARRIVE for a player standing at `at`? The hunt's OWN
+ *  arrival search — the ordinary rings, the in-view fallback, the close ring, the reach rule, the bounds and glades — run
+ *  by an awake hunter of the level's hunt in a probe world holding only it and a still body at `at`. A pure function of
+ *  the level and the position (its probe world is built once per level); a level with no hunt answers true. */
+export function huntArrivalExists(level: Level, at: Vec3): boolean {
+  let probe = ARRIVAL_PROBES.get(level);
+  if (probe === undefined) {
+    const spawn = level.spawns.enemies.find((e) => e.class === 'phantom' && isHuntMember(level, huntOfSpawn(e.ambush), e.groupId));
+    if (!spawn) probe = null;
+    else {
+      const sim = new Sim(level);
+      const ph = new PhantomActor(spawn, {} as EnemyDeps, level);
+      const pos = { ...at };
+      const body = {
+        id: 1, kind: 'player', faction: 'player', pos, vel: { x: 0, y: 0, z: 0 }, yaw: 0,
+        bounds: () => bodyBox({ pos, radius: BODY_SIZE.player.radius, height: BODY_SIZE.player.height }),
+        alive: () => true, hp: () => 1, maxHp: () => 1, update: () => undefined, receiveHit: () => NO_HIT,
+      } as unknown as Actor;
+      sim.add(body);
+      sim.add(ph);
+      probe = { sim, ph, body };
+    }
+    ARRIVAL_PROBES.set(level, probe);
+  }
+  if (!probe) return true;
+  Object.assign(probe.body.pos, at);
+  return probe.ph.arrivalProbe(probe.sim.context(emptyInput(), FIXED_DT), probe.body);
+}
+const ARRIVAL_PROBES = new WeakMap<Level, { sim: Sim; ph: PhantomActor; body: Actor } | null>();
+/** (THE HUNT) a hunter's REST SPOT: its authored post snapped to the ground exactly as at its placement — one function of
+ *  the level and the post, on every path a hunter comes home by (placed, held or updated, a shadow, a striker, one
+ *  answering outside). */
+export function huntRestSpot(physics: PhysicsWorld, post: Vec3): Vec3 {
+  return placeOnGround(physics, { ...post }, R);
+}
 export const createPhantom = (spawn: EnemySpawn, level: Level, deps: EnemyDeps): PhantomActor => new PhantomActor(spawn, deps, level);
 
 export const isPhantom = (a: Actor): a is PhantomActor => a instanceof PhantomActor;
