@@ -1129,10 +1129,19 @@ export function riverSample(r: River, x: number, z: number): { dist: number; hal
 
 /** riverSample into `out` (returned), or null: no per-segment result objects. */
 export function riverSampleInto<T extends { dist: number; halfWidth: number; surfaceY: number; along: number }>(r: River, x: number, z: number, out: T): T | null {
-  // nearest segment tracked in scalars (one result object per call at most; was one per closer segment), distances by
-  // the engine's Math.hypot, exactly as main, so equidistant segments tie-break as before on every engine
+  // nearest segment tracked in scalars (one result object per call at most; was one per closer segment). The winner is
+  // the segment main's loop picks with the engine's Math.hypot and a strict `<` (equidistant segments: the first), but
+  // the builtin (a boxed result: ~860 KiB per sim step on the journey, 22 rivers / 450 segments per waterAt) is called
+  // only where squared distances cannot decide: Math.hypot is within a few ulps (~1e-15) of the true length, so a
+  // squared distance more than 1e-9 relatively larger / smaller orders the hypot values the same way. Near a tie, and
+  // outside the normal range (squares near underflow / overflow, NaN), both lengths come from the builtin, as in main;
+  // the winner's length is the builtin's.
   let found = false;
-  let bDist = 0;
+  let bDist = 0; // the builtin's length of the best segment, valid when bKnown
+  let bKnown = false;
+  let bdx = 0;
+  let bdz = 0;
+  let bD2 = 0;
   let bHalf = 0;
   let bSurf = 0;
   let bAlong = 0;
@@ -1146,10 +1155,32 @@ export function riverSampleInto<T extends { dist: number; halfWidth: number; sur
     const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / l2));
     const px = a.x + ex * t;
     const pz = a.y + ez * t;
-    const dist = Math.hypot(x - px, z - pz); // the engine builtin, exactly as main (see hypot2)
-    if (!found || dist < bDist) {
+    const dx = x - px;
+    const dz = z - pz;
+    const d2 = dx * dx + dz * dz;
+    let better: boolean;
+    let known = false; // whether `dist` below holds this segment's builtin length
+    let dist = 0;
+    if (!found) better = true;
+    else if (bD2 > 1e-200 && bD2 < 1e300 && d2 > bD2 * (1 + 1e-9)) better = false; // clearly farther
+    else if (bD2 > 1e-200 && bD2 < 1e300 && d2 > 1e-200 && d2 < bD2 * (1 - 1e-9)) better = true; // clearly nearer
+    else {
+      // a near-tie (or out of range): main's own comparison, on the builtin's lengths
+      if (!bKnown) {
+        bDist = Math.hypot(bdx, bdz);
+        bKnown = true;
+      }
+      dist = Math.hypot(dx, dz);
+      known = true;
+      better = dist < bDist;
+    }
+    if (better) {
       found = true;
+      bKnown = known;
       bDist = dist;
+      bdx = dx;
+      bdz = dz;
+      bD2 = d2;
       bHalf = (r.widths[i] + (r.widths[i + 1] - r.widths[i]) * t) / 2;
       bSurf = r.surfaceY[i] + (r.surfaceY[i + 1] - r.surfaceY[i]) * t;
       bAlong = acc + Math.sqrt(l2) * t;
@@ -1157,7 +1188,7 @@ export function riverSampleInto<T extends { dist: number; halfWidth: number; sur
     acc += Math.sqrt(l2);
   }
   if (!found) return null;
-  out.dist = bDist;
+  out.dist = bKnown ? bDist : Math.hypot(bdx, bdz);
   out.halfWidth = bHalf;
   out.surfaceY = bSurf;
   out.along = bAlong;
