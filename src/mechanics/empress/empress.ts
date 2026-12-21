@@ -39,8 +39,13 @@ export const H = EMPRESS.height;
 
 // ---------------------------------------------------------------- HER FAIRNESS RULES: STATED LIMITS (#440, after Sol's third read)
 // The rules are R1–R3, E7–E14 and SOL #440 (below and at their code). What they do NOT promise, stated:
-//  (1) `openingActive(t)` gates HER damage only. Her two guards are governed by the squad's slash spacing and R2 (measured:
-//      no guard landing inside an open window in 20 real fights), not by this predicate.
+//  (1) THE OPENING IS HERS ALONE (the lead's ruling, #440 @ efb57bf0). Class 1 of the stop rule reads: no damage from the
+//      Empress's OWN sources (her counter, meteor, fan, lane, ring, patches and burns) reaches the player while one of her
+//      openings is active — `openingActive(t)` gates exactly those. Her guards are separate enemies: a guard's hit during her
+//      opening is NOT a class-1 fault provided (i) it has the guard's own full tell, (ii) it keeps the encounter's contact
+//      spacing against her attacks and the other guard (her hit gate), and (iii) nothing of HERS lands inside the opening.
+//      Guards are NOT gated on `openingActive` (that would raise her win rate — her guards cause about 30 of 106 deaths
+//      over 240 fights — and change the fight the user chose 480 for). Pinned both ways in opening.table.test.
 //  (2) A source of hers refused inside an opening is HELD, not dropped: a patch or the meteor's burn that comes due inside it
 //      ticks on the first step after it ends, and a lit ring band or lane that still holds his feet then can hurt him then
 //      (each was warned at its published shape).

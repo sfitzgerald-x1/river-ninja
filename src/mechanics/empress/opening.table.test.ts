@@ -13,7 +13,7 @@ import { buildJourney } from '../../world/ascent/journey';
 import { fireField } from '../shared/fire';
 import { EMPRESS } from '../shared/tuning';
 import type { Pattern } from './empress';
-import { court } from './testkit';
+import { court, ninjaFactory } from './testkit';
 
 let base: Level;
 beforeAll(() => {
@@ -275,3 +275,59 @@ describe('SOL #440 third read — the shared fire field ticked before or after h
   });
 });
 export type { Actor };
+
+// THE OPENING IS HERS ALONE (the lead's ruling, #440 @ efb57bf0): a GUARD's fully telegraphed hit during her opening lands
+// (guards are separate enemies, not gated on openingActive); nothing of HERS lands inside it.
+describe('the opening is hers alone: a guard may hit during it (full tell), she may not', () => {
+  it("her meteor's opening: a guard's SWEEP, started in it with its own full 0.7 s tell, lands inside it; nothing of hers does", { timeout: 300_000 }, () => {
+    // her court with her alone (her guards would fight him on the way to her cast); one of her own guards (its spawn from
+    // the level: her group) is added once her opening is open
+    // (the meteor's opening: her cast ones keep her second melee token through them — her fire's tail, 1.5 s — so no guard
+    // can START a strike inside those; one begun before still lands, under the same rule)
+    const { w, E } = openingOf('meteor');
+    type G = { id: number; pos: Vec3; yaw: number; startAttack(ctx: SimContext, id: string, p: Actor): boolean };
+    const gs = base.spawns.enemies.find((s) => s.kind !== 'shogun' && s.class === 'heavy' && s.groupId === base.spawns.enemies.find((q) => q.kind === 'shogun' && q.boss === 'dragonEmpress')!.groupId)!;
+    expect(gs, 'a guard spawn of her group').toBeTruthy();
+    const tells: { id: number; t: number; d: number }[] = [];
+    w.sim.events.on('enemyTelegraph', (e) => void tells.push({ id: e.enemyId, t: w.sim.time, d: e.duration }));
+    const hits: { t: number; by: number }[] = [];
+    w.sim.events.on('hit', (e) => {
+      const x = e as { targetId: number; attackerId?: number; damage: number };
+      if (x.targetId === w.player.id && x.damage > 0 && x.attackerId !== undefined) hits.push({ t: w.sim.time, by: x.attackerId });
+    });
+    const heal = () => (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
+    const P = w.player as unknown as { receiveHit: Actor['receiveHit'] };
+    const real = P.receiveHit.bind(P);
+    const from = E.windowFrom, until = E.windowUntil;
+    expect(until - w.sim.time, 'inside her opening, with room for the sweep').toBeGreaterThan(1.0);
+    // her guard, beside her (2.5 m to her right), facing the player's side; it joins her squad on its first update
+    const r = { x: Math.cos(E.yaw), z: -Math.sin(E.yaw) };
+    const g = ninjaFactory({ ...gs, pos: { x: E.pos.x + r.x * 2.5, y: E.pos.y, z: E.pos.z + r.z * 2.5 }, yaw: E.yaw }, w.sim.level, { shuriken: w.kit.shuriken }) as unknown as G & Actor;
+    w.sim.add(g);
+    w.step(scriptedInput([], [], [], 0));
+    const at2 = () => {
+      const f = { x: Math.sin(g.yaw), z: Math.cos(g.yaw) };
+      const q = { x: g.pos.x + f.x * 2.0, z: g.pos.z + f.z * 2.0 };
+      Object.assign(w.player.pos, { x: q.x, y: w.sim.physics.groundHeight(q.x, q.z, 60).y, z: q.z });
+      (E as unknown as { prevPlayerPos: unknown }).prevPlayerPos = { ...w.player.pos };
+    };
+    P.receiveHit = real;
+    at2();
+    let started = -1;
+    const n0 = hits.length;
+    while (w.sim.time < until - 1e-9) {
+      at2();
+      if (started < 0 && g.startAttack(w.ctx(), 'sweep', w.player)) started = w.sim.time;
+      w.step(scriptedInput([], [], [], 0));
+      heal();
+    }
+    const inside = hits.slice(n0).filter((h) => h.t >= from - 1e-9 && h.t < until - 1e-9);
+    const guardHit = inside.find((h) => h.by === g.id);
+    console.log(`[opening-table] her opening ${from.toFixed(3)}–${until.toFixed(3)} s: guard ${g.id}'s sweep started ${started.toFixed(3)} s, hit at ${guardHit ? guardHit.t.toFixed(3) : '—'} s; hits of hers inside ${inside.filter((h) => h.by === w.empress.id).length}`);
+    expect(started, "the guard's sweep started inside her opening").toBeGreaterThanOrEqual(from - 1e-9);
+    expect(guardHit, "the guard's hit lands inside her opening").toBeTruthy();
+    const tell = [...tells].reverse().find((t) => t.id === g.id && t.t <= guardHit!.t + 1e-9)!;
+    expect(guardHit!.t - tell.t, 'after its own full tell').toBeGreaterThanOrEqual(tell.d - 1e-6);
+    expect(inside.filter((h) => h.by === w.empress.id), 'nothing of hers inside her opening').toEqual([]);
+  });
+});
