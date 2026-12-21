@@ -1425,6 +1425,14 @@ export interface GameEvents {
    *  the end's reason (the player died, left its bounds for 1 s, or no member with hp remaining is left). For music,
    *  the HUD and VFX. */
   hunt: { huntId: number; state: 'started' | 'ended'; reason?: 'died' | 'left' | 'cleared'; awake: number };
+  /** A hunt's GLADE TRUCE breaking and returning. Inside a glade nothing of the hunt strikes the player and nothing he does
+   *  there hurts or wakes a hunt member; but BREAKING THE TRUCE COSTS ITS SHELTER: a hit of his that damages, kills or wakes a
+   *  hunt member (by any means, wherever he stands, wherever it was released) makes every glade of that hunt ordinary hunt
+   *  ground for him until sim time `until` (4 s; each further such hit restarts it and re-emits 'broken' with the new
+   *  `until`). 'restored' is emitted when it runs out: no new strike opens on him in a glade from then on, though one whose
+   *  telegraph opened while it was broken plays out. A hit of his that is refused or deflected breaks nothing. For VFX (the
+   *  glade's lanterns gutter while broken and steady when restored) and the HUD; gameplay never reads this event. */
+  huntTruce: { huntId: number; state: 'broken' | 'restored'; until?: number };
   /** A barred gate lifted (see BarredGate). A live lift is emitted once per gate per run, when its court has no
    *  counted member. Each resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved
    *  lift or an empty restored court. Both are emitted after collision is removed, with `pos` at the centre of the union
