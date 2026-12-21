@@ -8879,14 +8879,15 @@ export const VALLEY_HEAD = {
 export const FAR = { cell: 4, north: { z1: 1050, ridgeZ: 980, ridgeH: 170, edgeH: 130, peaks: [{ x: -95, h: 38, w: 22 }, { x: 10, h: 30, w: 26 }, { x: 105, h: 40, w: 20 }] }, side: { width: 88, crestAt: 40, over: 32, fall: 45, z0: 60 } } as const;
 /** THE SIDE FAR FIELDS' SWITCH (the lead d61934c1: perf measures the variants from one SHA; the default is as built):
  *  `z0` the sides' southern start (60 as built; 250; 400; null = no side fields, the north ridge only); `cell` their spacing
- *  (2 m on the main grid's own rows as built; 4 m — then the main grid's edge columns' in-between vertices go on their
- *  neighbours' average over the sides' length, a late edit at the map's edge). Overrides, read at build time: the
+ *  (2 m on the main grid's own rows; 4 m on every other one, the renderer stitching the grid's in-between edge vertices into
+ *  the far mesh's seam — the playable grid is never changed for them). Overrides, read at build time: the
  *  environment (`FAR_SIDE_Z0` = 60 | 250 | 400 | none, `FAR_SIDE_CELL` = 2 | 4) or the page's query (`?farSideZ0=…&farSideCell=…`). */
 // (the valley's edges, the user's study: the sides now run the level's whole length, from z −460 — the sakura saddle and leg 1
 // had none; 60 / 250 / 400 / none stay on the switch)
 // (and at 4 m: the lead 454acaca, on perf's numbers on 08193abe — GPU at the worst view +0.07 ms against +0.29 ms at 2 m;
-// the prebuilt journey 1,078 KiB gzipped against 1,467 at 2 m — the main grid's edge columns' in-between vertices then
-// sit on their neighbours' average along the sides, so the seams stay exact)
+// the prebuilt journey 1,078 KiB gzipped against 1,467 at 2 m. The side fields' seam column is the grid's edge on every
+// 4 m row; the grid's in-between 2 m edge vertices are stitched into the far mesh by the renderer — the playable grid is
+// never averaged for them)
 export const FAR_SIDES: { z0: number | null; cell: 2 | 4 } = { z0: -460, cell: 4 };
 export function farSides(): { z0: number | null; cell: 2 | 4 } {
   const g = globalThis as unknown as { process?: { env?: Record<string, string | undefined> }; location?: { search?: string } };
@@ -9576,18 +9577,9 @@ export function applyValleyHead(b: LevelBuilder, info: ReliefInfo): number {
   {
     const r = t.rows - 1;
     for (let c = 1; c < t.cols - 1; c += 2) set(r * t.cols + c, (H[r * t.cols + c - 1] + H[r * t.cols + c + 1]) / 2);
-    // (the side fields on the main grid's own 2 m rows need no averaging — nothing south of z 660 moves; at 4 m (a perf
-    // variant, not the default) the main's edge columns' in-between vertices go on their neighbours' average over the sides'
-    // length)
-    const SW = farSides();
-    if (SW.z0 !== null && SW.cell === 4)
-      for (const c of [0, t.cols - 1])
-        for (let k = r - 1; k >= 0; k--) {
-          const z = t.originZ + k * cs;
-          if (z < SW.z0 - 4) break;
-          if ((r - k) % 2 === 0) continue;
-          set(k * t.cols + c, (H[(k - 1) * t.cols + c] + H[(k + 1) * t.cols + c]) / 2);
-        }
+    // (the side columns are NEVER averaged — the playable ground is collision: Sol's review of #437. At 4 m the side fields
+    // share the grid's edge vertices on their own 4 m rows exactly; the renderer stitches the grid's in-between 2 m knots
+    // into the far mesh's seam (World Art's `ground.ts`), so no height of the playable grid moves for the far fields)
   }
   // the river: its record north of the head cut in place; the spring's reach on the notch and its fall into the pool
   const W = info.water;
