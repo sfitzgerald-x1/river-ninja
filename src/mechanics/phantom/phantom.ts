@@ -1444,7 +1444,8 @@ export class PhantomActor implements EnemyActor, Hunter {
       return;
     }
     // (THE HUNT) a shadow not yet phased (its cover tell; a demoted striker that has resolved): phase as soon as it is free
-    if (this.hunter && this.hRole === 'shadow' && !this.huntShadow && this.seq === 'none' && this.react === 'none' && ctx.time >= this.huntWakeT + HUNT.coverTell - 1e-9) this.huntPhaseOut(ctx);
+    // (and never inside its ordinary RECOVERY after a cut, even one a hit cut short: a lull never shortens the punish window)
+    if (this.hunter && this.hRole === 'shadow' && !this.huntShadow && this.seq === 'none' && this.react === 'none' && ctx.time >= this.huntWakeT + HUNT.coverTell - 1e-9 && ctx.time >= this.huntCutAt + PHANTOM.recover - 1e-9) this.huntPhaseOut(ctx);
     this.flourish = Math.max(0, this.flourish - dt);
     if (this.aware === 'alert' && this.seq === 'none') {
       // the first-vanish delay / cooldown and the search retry run from the moment it is alert (flourish included)
@@ -2608,6 +2609,7 @@ export class PhantomActor implements EnemyActor, Hunter {
           this.vel = { x: 0, y: Math.min(0, this.vel.y), z: 0 };
           this.seq = 'recover';
           this.seqT = 0;
+          this.huntCutAt = ctx.time; // (THE HUNT) its cut resolved: it stands its full recovery before it may phase
         }
         break;
       }
@@ -3291,6 +3293,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (v.chosen) return v;
     return this.huntCloseRing(ctx, p, target) ?? v;
   }
+  /** (THE HUNT) when its last cut resolved (its leap ended): the full recovery runs from here before it may phase */
+  private huntCutAt = -Infinity;
   /** its arrival was LED at its search: its mark is re-placed when it opens */
   private huntLed = false;
   /** (4) THE CLOSE RING (the reviewer's wide top at a legal height): with no point in the ordinary band, points closer to

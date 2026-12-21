@@ -9,6 +9,9 @@
 //     if he keeps the velocity he had then. A straight sprinter who never dodges takes it (20 / 20); a STOP, a TURN or a
 //     ROLL on the mark clears it (20 / 20 each). Marks and tells unchanged; every other phantom unchanged.
 //   - WAVES AND LULLS (HUNT_WAVES, above; huntfield's wave rows): stalked, struck, stalked — never continuous pressure.
+//   - THE PUNISH WINDOW (the Lead's rule): AFTER ITS CUT RESOLVES, HIT OR MISS, A HUNTER STANDS ITS FULL ORDINARY RECOVERY
+//     (PHANTOM.recover), materialised and targetable, before it may phase to a shadow — a lull or a wave's end never
+//     shortens it, nor does a hit that ends the recovery early (huntwaves' window rows).
 //   - NO HIGH TOPS (the Lead's ruling on the boss reviewer's 6 m platform): a hunt assumes its bounds hold no standable
 //     top beyond the phantom's reach (APPEAR.strikeUp, 2.0 m above the ground round it) — the level's to keep; hunt
 //     validation (`huntMembership().tops`) reports one, never throws. Meanwhile a striker with no strike of any kind

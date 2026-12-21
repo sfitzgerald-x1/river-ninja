@@ -8,6 +8,7 @@ import { FIXED_DT } from '../../core/contract';
 import { HUNT_WAVES } from './hunt';
 import { at, huntField, huntWorld, Puppet } from './huntkit';
 import type { PhantomActor } from './phantom';
+import { PHANTOM } from '../shared/tuning';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const BACKSTOP = 120_000;
@@ -128,6 +129,42 @@ describe('THE HUNT: waves and lulls', () => {
     expect(r.lulls.length).toBeGreaterThanOrEqual(1);
     for (const l of r.lulls) expect(Math.abs(l.to - l.from - 8)).toBeLessThanOrEqual(FIXED_DT + 1e-9);
   }, BACKSTOP);
+  for (const hitAt of [-1, 0.1, 0.3])
+    it(`THE PUNISH WINDOW: after its cut resolves a hunter stands its FULL recovery (${PHANTOM.recover} s), materialised and targetable, before it phases — the wave's end${hitAt >= 0 ? ` and a hit ${hitAt} s into the recovery` : ''} never shortening it`, () => {
+      HUNT_WAVES.wave = 1; // (every start ends its wave: the striker's cut always resolves inside a lull)
+      HUNT_WAVES.lull = 8;
+      HUNT_WAVES.lullTravel = 1e9;
+      const f = huntField({ spacing: 9, glade: false });
+      const pl = new Puppet(at(0, 0, -30));
+      pl.hpNow = 999;
+      pl.plan = circle(6, 0.7, -10);
+      const w = huntWorld(f.level, pl, { activation: true });
+      const prev = new Map<number, string>();
+      const open = new Map<number, number>();
+      const hitDone = new Set<number>();
+      const wins: number[] = [];
+      w.run(40, undefined, () => {
+        for (const h of w.hunters) {
+          const sq = (h as B).debug().seq as string, was = prev.get(h.id);
+          prev.set(h.id, sq);
+          if (was === 'leap' && sq === 'recover' && !h.isDead()) open.set(h.id, w.sim.time); // (a cut resolved: not a leap called off)
+          const t0 = open.get(h.id);
+          if (t0 === undefined) continue;
+          if (hitAt >= 0 && !hitDone.has(h.id) && w.sim.time - t0 >= hitAt) {
+            hitDone.add(h.id);
+            h.receiveHit({ attackerId: pl.id, damage: 1, kind: 'slash', knockback: { x: 0, y: 0, z: 0 }, pos: { ...pl.pos } } as never, w.sim.context(undefined as never, FIXED_DT));
+          }
+          const v = h.view() as B;
+          if (h.isDead() || !(v.presence === undefined || v.presence >= 1) || v.untargetable) {
+            wins.push(w.sim.time - t0);
+            open.delete(h.id);
+          }
+        }
+      });
+      console.log(`[hunt punish window${hitAt >= 0 ? ` hit at ${hitAt}` : ''}] ${wins.length} cuts: hittable ${wins.map((x) => x.toFixed(2)).join(' ')} s`);
+      expect(wins.length).toBeGreaterThan(1);
+      for (const x of wins) expect(x).toBeGreaterThanOrEqual(PHANTOM.recover - FIXED_DT - 1e-9);
+    }, BACKSTOP);
   it('A WAVE COUNTS STARTS: a teller killed in its tell still counts (the wave ends on its start, not its cut)', () => {
     HUNT_WAVES.wave = 2;
     HUNT_WAVES.lull = 8;
