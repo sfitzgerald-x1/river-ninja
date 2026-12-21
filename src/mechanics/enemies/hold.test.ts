@@ -7,7 +7,8 @@ import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
-import { NinjaActor } from './index';
+import { createNinja, NinjaActor } from './index';
+import { stubShuriken } from '../shared/testing/stubs';
 import type { World } from './testkit';
 import { at, setup, setupActivated, spawn, trackUpdates, wideFlat } from './testkit';
 import { HOLD_SWITCH, inBox, segmentHitsBox, squadFor } from './squad';
@@ -171,6 +172,19 @@ describe('SQUAD HOLD: the wake test', () => {
     w.sim.events.emit('throw', { ownerId: w.player.id, projectileId: 77102, pos: { x: 0, y: 1.4, z: 60 }, vel: { x: 0, y: 0, z: -20 } });
     w.step(emptyInput());
     expect(sq.holdNow(w.ctx()), 'thrown at it: awake').toBe(false);
+  });
+
+  it('a member joining a held cell grows its wake box to cover the newcomer', () => {
+    const w = setupActivated([spawn(4401, at(0, 0, 0), PI, { groupId: 314 })], at(0, 0, 90), wideFlat());
+    w.run(3);
+    const sq = squadFor(w.sim.physics, 314);
+    expect(sq.holdNow(w.ctx())).toBe(true);
+    const before = sq.wakeBox!.max.x;
+    const extra = createNinja(spawn(4402, at(40, 0, 0), PI, { groupId: 314 }), w.sim.level, { shuriken: stubShuriken }) as NinjaActor;
+    w.sim.add(extra);
+    w.run(3);
+    expect(sq.wakeBox).not.toBeNull();
+    expect(sq.wakeBox!.max.x).toBeGreaterThan(before + 30);
   });
 
   it('a hit on a member wakes its cell', () => {

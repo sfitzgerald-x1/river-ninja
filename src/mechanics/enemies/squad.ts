@@ -87,6 +87,8 @@ export class Squad {
   private heldAt = NaN;
   private heldVal = false;
   private wakeNext = false;
+  /** The membership size the wake box was built for. */
+  private boxMembers = -1;
   /** The cell's wake box while held (world AABB), null when awake. */
   wakeBox: { min: Vec3; max: Vec3 } | null = null;
   private computeHeld(ctx: SimContext): boolean {
@@ -97,8 +99,9 @@ export class Squad {
     }
     if (!this.atRest(ctx.time)) return false;
     // every living member ready (and the box built from them the first time)
-    let box = this.wakeBox;
-    const build = box === null;
+    // (rebuilt whenever the membership changed: a member joining a held cell is inside the box it is tested against)
+    const build = this.wakeBox === null || this.boxMembers !== this.members.size;
+    let box = build ? null : this.wakeBox;
     for (const m of this.members.values()) {
       if (!m.alive()) continue;
       const h = m as unknown as Partial<HoldMember>;
@@ -107,6 +110,7 @@ export class Squad {
     }
     if (!box) return false; // no living member: nothing to hold (the Sim's own tiers apply)
     this.wakeBox = box;
+    this.boxMembers = this.members.size;
     const p = ctx.player;
     if (p && p.alive() && inBox(p.pos, box, 0)) return false;
     const ears = earsFor(ctx);
