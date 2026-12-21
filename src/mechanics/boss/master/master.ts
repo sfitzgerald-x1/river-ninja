@@ -51,6 +51,7 @@ import { canSee, stealthOf } from '../../shared/perception';
 import { applySeparation, passesThroughBodies } from '../../shared/separation';
 import { yawToward } from '../../shared/targeting';
 import { ABILITY, AMBUSH, COMBAT, EMPRESS, FIRE, MOVE, NINJA, SHOGUN_MASTER as M } from '../../shared/tuning';
+import { emitGroundTellEnd, LIT_FLARE as LINE_LIT_FLARE, nextTellId } from '../groundTells';
 import { DEPTH, swipeTiming, type SwipeEventExtra } from '../../combat/depth';
 /** The player's swing as combat's `swipe` event publishes it (+ depth's extra: the riposte flag; sprint / slide: `kind`). */
 type SwingSeen = GameEvents['swipe'] & Partial<SwipeEventExtra> & { kind?: string };
@@ -533,6 +534,9 @@ export class ShogunMaster implements BossActor {
   private casts = 0;
   /** P2: the line being drawn (its floor tell) — lit when the release ends */
   private castLine: { a: Vec3; b: Vec3 } | null = null;
+  /** GROUND TELLS (the contract's announced lighting): the line tell published and not yet settled (lit or cancelled) —
+   *  publishing only: no fight state reads it. Its id comes from the per-owner counter (groundTells.ts). */
+  private lineTellPending = 0;
   private lineTellAt = 0;
   /** P2: the fan's / line's aim (yaw) and reach (m) as the release will use them — tracked through the charge, fixed at
    *  the release (the view's castAim / castReach) */
@@ -3051,7 +3055,7 @@ export class ShogunMaster implements BossActor {
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: M.fire.charge });
   }
   private breakCast(ctx: SimContext): void {
-    void ctx;
+    this.settleLineTell(ctx, 'cancel'); // (P2) a line still being drawn never lights
     this.attack = null;
     this.huntAims = null;
     this.boltsLeft = 0;
@@ -3256,12 +3260,20 @@ export class ShogunMaster implements BossActor {
     this.castReachM = [distXZ(a, b)];
     this.castAimFixed = true;
     this.lineTellAt = ctx.time;
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: L.halfWidth, duration: L.telegraph, startTime: ctx.time });
+    // (announced lighting) a warning of L.telegraph s that cannot hurt, then a short LIT flare drawn inside `duration`;
+    // it lights only on `groundTellLit` (emitted on the light tick before its damage) and ends on `groundTellEnd`
+    this.settleLineTell(ctx, 'cancel'); // (a tell left unsettled never outlives the next)
+    const tellId = nextTellId(ctx, this.id);
+    this.lineTellPending = tellId;
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: L.halfWidth, duration: L.telegraph + LINE_LIT_FLARE, dangerStart: L.telegraph, startTime: ctx.time, tellId, litEvent: true });
   }
   /** The line LIGHTS: EMPRESS.line.damage to the player within its half-width on the ground (a jump of FIRE.height
    *  clears it), and burning ground along it (each disc through the cap and the way-out check). */
   private lightLine(ctx: SimContext, ln: { a: Vec3; b: Vec3 }): void {
     const L = EMPRESS.line;
+    const tellId = this.lineTellPending;
+    this.lineTellPending = 0;
+    if (tellId) ctx.events.emit('groundTellLit', { ownerId: this.id, tellId }); // (before any damage from it)
     const p = this.bodyOf(ctx); // (physical: the lit line against the player's body)
     const abx = ln.b.x - ln.a.x;
     const abz = ln.b.z - ln.a.z;
@@ -3286,6 +3298,16 @@ export class ShogunMaster implements BossActor {
       const u = (span * i) / n / len;
       this.ignite(ctx, { x: ln.a.x + abx * u, y: ln.a.y + 0.1, z: ln.a.z + abz * u }, r);
     }
+    // (#460) its one hurting tick is over: the lit line is drawn through this frame, then dropped
+    if (tellId) emitGroundTellEnd(ctx, this.id, tellId);
+  }
+  /** A published line tell not yet lit is CANCELLED (its attack called off before its light: a broken cast, a hit, his
+   *  death or retirement, a reset): `groundTellCancel`, once, never after `groundTellLit`. */
+  private settleLineTell(ctx: SimContext, how: 'cancel'): void {
+    void how;
+    if (!this.lineTellPending) return;
+    ctx.events.emit('groundTellCancel', { ownerId: this.id, tellId: this.lineTellPending });
+    this.lineTellPending = 0;
   }
   /** (castAim / castReach) while a fan or line is charging: what its release would use NOW (the fan: from his chest at the
    *  player he sees, its reach where the bolts meet the floor; the line: along his facing, clipped to the first wall) */
@@ -3535,6 +3557,7 @@ export class ShogunMaster implements BossActor {
 
   // ---------------------------------------------------------------- cancel
   private cancelAttack(ctx: SimContext): void {
+    this.settleLineTell(ctx, 'cancel'); // (a line still in its warning never lights)
     this.clearEchoes(); // (P3) nothing of a cancelled vanish stays
     this.vanishHold = 0;
     if (this.state === 'stepVanish' || (this.state === 'stepTell' && this.presence < 1)) {
