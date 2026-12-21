@@ -56,7 +56,7 @@ export abstract class Architecture {
   protected indices: number[] = [];
   // The terrain wash needs the continuous drip line, not the sampled
   // half-metre flake grid. Measure the same triangles before rasterization.
-  hallEaves?: { ends: T.Vector2; sides: T.Vector2; porch: T.Vector2 };
+  hallEaves?: { ends: T.Vector2; sides: T.Vector2; porch: T.Vector2; gilt: T.Vector2 };
   protected recordRoof(start:number,extent?:T.Vector2) {
     const {cover,points,indices,yaw}=this,end=indices.length;
     if(extent) for(let i=start;i<end;i++) {
@@ -204,7 +204,7 @@ export abstract class Architecture {
 
   // Bell-shaped porch gable. Two mirrored cheeks descend into a slight
   // kick at each end; the copper chrysanthemum sits over the entry bay.
-  private porch(y:number,z:number,w:number,red:boolean,extent?:T.Vector2) {
+  private porch(y:number,z:number,w:number,red:boolean,eaves?:Architecture['hallEaves']) {
     const h=w*.27;
     for(const sign of [-1,1]) {
       const lift=(u:number)=>h*(.8*Math.exp(-5*u*u)+.18*u**6);
@@ -213,11 +213,14 @@ export abstract class Architecture {
         const a=sign*Math.atan(24*(lift((i+1)/12)-lift(i/12))/w);
         const width=w/24/Math.cos(a)+.014;
         this.box(red?'#ae3222':ink,sign*x*w*.5,y+rise*.5,z,w/24+.01,rise+.14,.37);
-        // Measure the inclined tile, not the low beam across the front.
+        // The thinner gilt lip projects farther forward but not as wide
+        // as the tilted slate. Keep its footprint independent at the tips.
         const start=this.indices.length;
         this.box(slate,sign*x*w*.5,y+rise+.13,z-.42,width,.24,1.46,a);
-        this.recordRoof(start,extent);
+        this.recordRoof(start,eaves?.porch);
+        const lip=this.indices.length;
         this.box(gold,sign*x*w*.5,y+rise+.06,z+.335,width,.055,.07,a);
+        this.recordRoof(lip,eaves?.gilt);
       }
     }
     this.box(red?cinnabar:lacquer,0,y-.079,z,w+.15,.18,.55);
@@ -248,7 +251,7 @@ export abstract class Architecture {
       const yaw=this.yaw;
       for(const face of [0,Math.PI]) {
         this.yaw=yaw+face;
-        this.porch(h-.36,d*.5+eave,Math.min(w*.45,8.8),red,measure?.porch);
+        this.porch(h-.36,d*.5+eave,Math.min(w*.45,8.8),red,measure);
       }
       this.yaw=yaw;
     }

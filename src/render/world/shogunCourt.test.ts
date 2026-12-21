@@ -63,7 +63,8 @@ it.each(['Journey', 'Ascent'])('matches both porches and the open fascia corners
     // Move 7 cm along either axis to land just inside one fascia.
     for (const [dx, out, finish] of [
       [.1, -.01, 'wood'], [.1, .01, 'dry'], [.1, 2.45, 'dry'],
-      [.1, 2.60, 'dry'], [.1, 2.62, 'snow'], [6, 2.45, 'snow'], [6, 2.29, 'dry'],
+      [.1, 2.60, 'dry'], [.1, 2.62, 'dry'], [.1, 2.64, 'dry'], [.1, 2.69, 'snow'],
+      [4.44, 2.60, 'dry'], [4.44, 2.64, 'snow'], [6, 2.45, 'snow'], [6, 2.29, 'dry'],
       [21.385, 2.385, 'snow'], [21.315, 2.385, 'dry'], [21.385, 2.315, 'dry'],
     ] as const) {
       const p = new T.Vector2(x + dx, edge + side * out);
@@ -72,7 +73,7 @@ it.each(['Journey', 'Ascent'])('matches both porches and the open fascia corners
       for (const { uniforms: u } of [terrain, props]) {
         const q = new T.Vector2(Math.abs(p.x - u.hallCeiling.value.x), Math.abs(p.y - u.hallCeiling.value.z));
         const inside = (extent: T.Vector2) => q.x <= extent.x && q.y <= extent.y;
-        expect([u.hallEnds.value, u.hallSides.value, u.hallPorch.value].some(inside)).toBe(covered);
+        expect([u.hallEnds.value, u.hallSides.value, u.hallPorch.value, u.hallGilt.value].some(inside)).toBe(covered);
         expect(inside(u.hallHalf.value)).toBe(finish === 'wood');
       }
     }
