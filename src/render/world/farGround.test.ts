@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
+import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world';
-import { jz } from '../../world/stretch';
 import { farGround, ground } from './ground';
 
 // The difference between two piecewise-linear edges is linear between
@@ -73,11 +73,17 @@ function checkRidges(seed:number, diagnostic=false) {
   expect(originZ).toBeGreaterThanOrEqual(cellSize===4 ? -462 : -460);
   if(diagnostic) expect(cellSize).toBe(2);
   else expect(triangles).toBeLessThanOrEqual(83_000);
-  const join=jz(890,level), head=level.farTerrain![0];
+  // The stretch lengthens both sides but only translates the 160 m north field.
+  // Use the playable bounds, not the far meshes under test, to locate the join.
+  const {maxZ:join,maxX}=new Heightfield(level.terrain), head=level.farTerrain![0];
+  const sideWidth=88, northDepth=160, northWidth=maxX-level.terrain.originX+2*sideWidth;
   expect(head.originZ).toBe(join);
-  expect(head.originZ+(head.rows-1)*head.cellSize).toBe(jz(1050,level));
+  expect(head.cellSize).toBe(4);
+  expect((head.rows-1)*head.cellSize).toBe(northDepth);
+  const northTriangles=2*(northWidth/head.cellSize)*(northDepth/head.cellSize);
   const intervals=(join-originZ)/cellSize;
-  expect(triangles).toBe(9_520+2*intervals*(2*88/cellSize+(cellSize===4 ? 1 : 0)));
+  const sideTriangles=intervals*(2*sideWidth/cellSize+(cellSize===4 ? 1 : 0));
+  expect(triangles).toBe(northTriangles+2*sideTriangles);
   checkRim(west,-150,originZ,join);
   checkRim(east,150,originZ,join);
   const gap=Math.max(seam(floor,north,'z',join),seam(floor,west,'x',-150),seam(floor,east,'x',150),
