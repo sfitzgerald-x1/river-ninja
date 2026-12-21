@@ -393,14 +393,14 @@ describe('GPU warm-up state handling', () => {
     // as three: a shadow pass runs when the map auto-updates or one is asked for, and clears what it served
     const { r } = fakeRenderer(() => {
       if (!(shadowMap.autoUpdate || shadowMap.needsUpdate)) return;
-      if (box.customDepthMaterial) during.push(shadowMap.needsUpdate && sun.shadow.needsUpdate && lamp.shadow.needsUpdate);
+      if (box.customDepthMaterial) during.push(shadowMap.needsUpdate && sun.shadow.needsUpdate && !lamp.shadow.needsUpdate);
       shadowMap.needsUpdate = false;
       for (const l of [sun, lamp]) if (l.shadow.autoUpdate || l.shadow.needsUpdate) l.shadow.needsUpdate = false;
     });
     (r as { shadowMap?: unknown }).shadowMap = shadowMap;
     const cam = new T.PerspectiveCamera();
     await warmUp(r, scene, cam, () => r.render(scene, cam));
-    expect(during).toEqual([true, true]); // both shadow-variant draws ran a shadow pass for every light
+    expect(during).toEqual([true, true]); // both shadow-variant draws forced the live light (pending update), never the frozen lamp
     expect(shadowMap.needsUpdate).toBe(true); // the requested update is still pending for the game's next frame
     expect(shadowMap.autoUpdate).toBe(false);
     expect(sun.shadow.needsUpdate).toBe(true);
@@ -416,9 +416,9 @@ describe('GPU warm-up state handling', () => {
     const sun = new T.DirectionalLight();
     sun.castShadow = true;
     sun.shadow.autoUpdate = false;
-    sun.shadow.needsUpdate = false;
+    sun.shadow.needsUpdate = true; // on demand, an update pending (live: the shadow-variant step runs)
     scene.add(box, sun);
-    const shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: false, autoUpdate: false };
+    const shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: true, autoUpdate: false };
     const { r } = fakeRenderer();
     (r as { shadowMap?: unknown }).shadowMap = shadowMap;
     let n = 0;
@@ -426,8 +426,10 @@ describe('GPU warm-up state handling', () => {
       if (++n === 2) throw new Error('shadow draw failed'); // the first draw is the normal one, the second the shadow variants
     };
     await expect(warmUp(r, scene, new T.PerspectiveCamera(), draw)).rejects.toThrow('shadow draw failed');
-    expect(shadowMap.needsUpdate).toBe(false);
-    expect(sun.shadow.needsUpdate).toBe(false);
+    expect(shadowMap.needsUpdate).toBe(true);
+    expect(shadowMap.autoUpdate).toBe(false);
+    expect(sun.shadow.needsUpdate).toBe(true);
+    expect(sun.shadow.autoUpdate).toBe(false);
     expect(box.customDepthMaterial).toBeUndefined();
     disposeShadowWarmSets(r);
   });
@@ -499,6 +501,94 @@ describe('GPU warm-up state handling', () => {
     expect(live.needsUpdate).toBe(true); // the requested update is still pending on the map that will draw
     expect(live.autoUpdate).toBe(false);
     expect(before.needsUpdate).toBe(true);
+    disposeShadowWarmSets(r);
+  });
+
+  /** As three's shadow pass, with each light's map CONTENTS modelled: a pass runs when the renderer's map is live
+   *  (autoUpdate, or an update pending), and redraws each live light's map with the casters visible at that moment. */
+  function bakingRenderer(shadowMap: { enabled: boolean; type: T.ShadowMapType; needsUpdate: boolean; autoUpdate: boolean }) {
+    const baked = new Map<T.Light, string[]>();
+    const { r } = fakeRenderer();
+    (r as { shadowMap?: unknown }).shadowMap = shadowMap;
+    (r as { render: unknown }).render = (sc: T.Object3D) => {
+      if (!(shadowMap.autoUpdate || shadowMap.needsUpdate)) return;
+      shadowMap.needsUpdate = false;
+      const lights: T.DirectionalLight[] = [];
+      sc.traverse((o) => {
+        if ((o as T.Light).isLight && (o as T.DirectionalLight).shadow) lights.push(o as T.DirectionalLight);
+      });
+      for (const l of lights) {
+        if (!(l.shadow.autoUpdate || l.shadow.needsUpdate)) continue;
+        const casters: string[] = [];
+        sc.traverseVisible((o) => {
+          if (o.castShadow && (o as T.Mesh).isMesh) casters.push(o.name);
+        });
+        baked.set(l, casters.sort());
+        l.shadow.needsUpdate = false;
+      }
+    };
+    return { r, baked };
+  }
+
+  it('a FROZEN shadow map keeps its contents: no hidden caster is baked into it by the warm-up (Sol, #453)', async () => {
+    for (const mapFrozen of [true, false]) {
+      for (const fail of [false, true]) {
+        const scene = new T.Scene();
+        const floor = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+        floor.name = 'floor';
+        floor.castShadow = true;
+        const box = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+        box.name = 'box';
+        box.castShadow = true;
+        box.visible = false; // hidden: its shadow must never show
+        const sun = new T.DirectionalLight();
+        sun.castShadow = true;
+        scene.add(floor, box, sun);
+        const shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: false, autoUpdate: true };
+        const { r, baked } = bakingRenderer(shadowMap);
+        const cam = new T.PerspectiveCamera();
+        r.render(scene, cam); // the game's frame: the sun's map holds the floor only
+        expect(baked.get(sun)).toEqual(['floor']);
+        // then the caller freezes the sun's shadow (and, in one case, the whole map)
+        sun.shadow.autoUpdate = false;
+        sun.shadow.needsUpdate = false;
+        if (mapFrozen) shadowMap.autoUpdate = false;
+        let n = 0;
+        const draw = () => {
+          if (fail && ++n === 2) throw new Error('draw failed');
+          r.render(scene, cam);
+        };
+        await warmUp(r, scene, cam, draw).catch(() => undefined);
+        r.render(scene, cam); // the next game frame
+        expect(baked.get(sun)).toEqual(['floor']); // unchanged: no hidden box in the frozen map
+        expect(box.visible).toBe(false);
+        disposeShadowWarmSets(r);
+      }
+    }
+  });
+
+  it('a LIVE shadow map is still warmed, and the game frame after redraws it without the hidden caster', async () => {
+    const scene = new T.Scene();
+    const box = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+    box.name = 'box';
+    box.castShadow = true;
+    box.visible = false;
+    const floor = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+    floor.name = 'floor';
+    floor.castShadow = true;
+    const sun = new T.DirectionalLight();
+    sun.castShadow = true;
+    sun.shadow.autoUpdate = false;
+    sun.shadow.needsUpdate = true; // on demand, an update pending: live
+    scene.add(floor, box, sun);
+    const shadowMap = { enabled: true, type: T.PCFShadowMap, needsUpdate: false, autoUpdate: true };
+    const { r, baked } = bakingRenderer(shadowMap);
+    const cam = new T.PerspectiveCamera();
+    const stats = await warmUp(r, scene, cam, () => r.render(scene, cam));
+    expect(stats.shadowCasters).toBe(2); // warmed (the hidden box exposed for it)
+    expect(sun.shadow.needsUpdate).toBe(true); // the pending update is back…
+    r.render(scene, cam);
+    expect(baked.get(sun)).toEqual(['floor']); // …so the next frame redraws the map as the game sees it
     disposeShadowWarmSets(r);
   });
 });
