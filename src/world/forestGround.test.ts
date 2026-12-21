@@ -1,0 +1,338 @@
+// THE FOREST's GROUND (`forestGround.ts`; the user's "build it as drawn", the lead c17f0960), on the stretched journey, by
+// default seed 1, the long form (`JOURNEY_LONG=1`) the 12 seeds — against the same stretched build with
+// only this edit off:
+//  - THE FOOTPRINT: no vertex changed outside x 36 … 128, z 532 … 688; raise only outside the tarn's bowl and D6's notch;
+//    every record outside the changed cells identical (solids, decor, zones, spawns, checkpoints), the removed listed;
+//  - THE SPUR: on every row (the stair top's ridge to 6 m short of the tip) its crest ≥ 8.2 m over the highest REACHED
+//    standable ground within 10 m on the forest side; its faces' planes 71.6°, no vertex of them standable (> 50°; the least
+//    readings reported: a knife's top and its toes on the 2 m grid read lower than its planes);
+//  - NO FOOTING BEHIND IT (the lead's ruling): between its crest and the east wall's top, below the rim, no point — every
+//    0.5 m — of dry ground under the walk limit or of water shallower than the swim depth (0.8 m) over it: the faces meet
+//    the water sheer, the channel past the swim depth from the fall to the tip;
+//  - NOTHING NEW WITHIN REACH: the flood from every path reaches no dry standable cell east of the spur's crest between the
+//    stair top and its tip, and every raised vertex stands ≥ Phase's lip at its distance + 1.5 m over every reached
+//    standable vertex within 35 m (the shared table's Phase rows);
+//  - THE STAIR TOP's RIDGE: its crest ≥ 8.2 m over every reached point within 35 m (the lead's preference);
+//  - THE TARN: ≤ 0.6 m deep everywhere, its banks walkable (≤ 50°, the walk limit) where they are not the brook's mouth; the brook ends in it; the reach below the old mouth and
+//    its fall gone; no deep-water zone;
+//  - THE OUTLINE (`forestFloorOutline`): a closed polygon from the stair's top step to the village's opening, every snow-road
+//    point between them inside it; its edges listed with their lips.
+import { describe, expect, it } from 'vitest';
+import type { Level } from '../core/contract';
+import { Heightfield } from '../core/terrain';
+import { PhysicsWorld } from '../core/physics';
+import { buildJourney } from './ascent/journey';
+import { longForm } from './journey/mode';
+import { lipReachPhaseMirror } from './relief';
+import { FOREST_GROUND, FOREST_GROUND_OF, FOREST_GROUND_ON, FOREST_NOTCH, forestFloorOutline } from './forestGround';
+import { STRETCH_OF } from './stretch';
+
+// (the long form: the 12 seeds)
+const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
+const T = 2_400_000;
+
+function both(seed: number): { off: Level; on: Level } {
+  FOREST_GROUND_ON.on = false;
+  let off: Level;
+  try {
+    off = buildJourney(seed);
+  } finally {
+    FOREST_GROUND_ON.on = true;
+  }
+  return { off, on: buildJourney(seed) };
+}
+
+function flood(lv: Level, blocked: (x: number, z: number) => boolean = () => false) {
+  const t = lv.terrain;
+  const cs = t.cellSize;
+  const N = t.cols * t.rows;
+  const hf = new Heightfield(t);
+  const W = new PhysicsWorld(lv);
+  const X = (k: number) => t.originX + (k % t.cols) * cs;
+  const Z = (k: number) => t.originZ + Math.floor(k / t.cols) * cs;
+  const tan = Math.tan((50 * Math.PI) / 180);
+  const Y = new Float32Array(N);
+  const ok = new Uint8Array(N);
+  const wet = new Uint8Array(N);
+  for (let k = 0; k < N; k++) {
+    const w = W.waterAt(X(k), Z(k));
+    wet[k] = w && w.depth > 0.05 ? 1 : 0;
+    Y[k] = wet[k] ? w!.surfaceY : t.heights[k];
+    ok[k] = wet[k] || hf.slopeDeg(X(k), Z(k)) <= 50 ? 1 : 0;
+  }
+  const reach = new Uint8Array(N);
+  const q: number[] = [];
+  for (const p of lv.paths ?? [])
+    for (let i = 1; i < p.points.length; i++) {
+      const a = p.points[i - 1];
+      const b = p.points[i];
+      const L = Math.hypot(b.x - a.x, b.z - a.z);
+      for (let s = 0; s <= L; s += 1) {
+        const u = L ? s / L : 0;
+        const k = Math.round((a.z + (b.z - a.z) * u - t.originZ) / cs) * t.cols + Math.round((a.x + (b.x - a.x) * u - t.originX) / cs);
+        if (k >= 0 && k < N && !reach[k] && Math.abs(Y[k] - (a.y + (b.y - a.y) * u)) <= 1) {
+          reach[k] = 1;
+          q.push(k);
+        }
+      }
+    }
+  for (let i = 0; i < q.length; i++) {
+    const a = q[i];
+    if (!ok[a]) continue;
+    const c = a % t.cols;
+    const r = Math.floor(a / t.cols);
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const nc = c + dc;
+      const nr = r + dr;
+      if (nc < 0 || nr < 0 || nc >= t.cols || nr >= t.rows) continue;
+      const b = nr * t.cols + nc;
+      if (reach[b]) continue;
+      const d = Math.hypot(dc, dr) * cs;
+      if (Y[b] > Y[a] && (!ok[b] || (Y[b] - Y[a]) / d > tan)) continue;
+      if (blocked(X(b), Z(b))) continue;
+      reach[b] = 1;
+      q.push(b);
+    }
+  }
+  return { X, Z, Y, ok, wet, reach, hf, W, N };
+}
+
+describe("the forest's ground (post-stretch)", () => {
+  for (const seed of SEEDS)
+    it(`seed ${seed}`, () => {
+      const { off, on } = both(seed);
+      const rec = FOREST_GROUND_OF.get(on)!;
+      expect(rec, 'the record').toBeTruthy();
+      const t = on.terrain;
+      const cs = t.cellSize;
+      const C = t.cols;
+      const bad: string[] = [];
+      const note = (s: string) => bad.length < 40 && bad.push(s);
+      const Xk = (k: number) => t.originX + (k % C) * cs;
+      const Zk = (k: number) => t.originZ + Math.floor(k / C) * cs;
+      const F = FOREST_GROUND;
+      const inBowl = (x: number, z: number) => Math.hypot(x - F.tarn.x, z - F.tarn.z) <= F.tarn.r + F.tarn.blend + 1e-6;
+      const inNotch = (z: number) => z >= F.notch.z0 - 1e-6 && z <= F.notch.z1 + 1e-6;
+      // (the channel's bed, deepened under the water between the faces)
+      const inChannel = (x: number, z: number) => z >= F.channel.z0 - 1e-6 && z <= F.spur.z1 + 1e-6 && x >= 66 && x <= 90 && on.terrain.heights[Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs)] <= F.surface - F.channel.deep + 1e-6;
+      // (1) the footprint
+      let changed = 0;
+      let lowered = 0;
+      for (let k = 0; k < t.heights.length; k++) {
+        const d = t.heights[k] - off.terrain.heights[k];
+        if (Math.abs(d) <= 1e-9) continue;
+        changed++;
+        const x = Xk(k);
+        const z = Zk(k);
+        if (x < 36 || x > 128 || z < 532 || z > 688) note(`changed outside the footprint at (${x}, ${z})`);
+        if (d < 0 && !inBowl(x, z) && !inNotch(z) && !inChannel(x, z)) {
+          lowered++;
+          note(`lowered at (${x}, ${z}) by ${(-d).toFixed(2)}`);
+        }
+      }
+      // (records outside the changed cells: identical; the removed listed)
+      const sr = STRETCH_OF.get(on)!;
+      // (records a post-stretch job lists — this edit's clearing, and the journey coder's jobs' re-placed, removed and added
+      // records, in either build — are their job's to check)
+      const gone = new Set([...(sr.replaced ?? []), ...(STRETCH_OF.get(off)?.replaced ?? [])].map((q) => `${q.kind}:${q.id}`));
+      const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+      const onS = new Map(on.solids.map((q) => [q.id, q]));
+      for (const s of off.solids) if (!gone.has(`solid:${s.id}`) && !same(s, onS.get(s.id))) note(`solid #${s.id} ${s.tag}`);
+      const onD = new Map(on.decor.map((q) => [q.id, q]));
+      for (const d of off.decor) if (!gone.has(`decor:${d.id}`) && !same(d, onD.get(d.id))) note(`decor #${d.id}`);
+      const onZ = new Map(on.zones.map((q) => [q.id, q]));
+      for (const z of off.zones) if (!gone.has(`zone:${z.id}`) && !same(z, onZ.get(z.id))) note(`zone #${z.id} ${z.kind}`);
+      if (!same(off.spawns, on.spawns)) note('spawns differ');
+      if (!same(off.checkpoints, on.checkpoints)) note('checkpoints differ');
+      // (a structure on a changed cell — the river's stepping-stone fords, now between two faces: the journey coder's — must be
+      // gone from the finished level, listed by the job that removed it)
+      for (const st of rec.structuresOnEdited) {
+        const id = Number(st.slice(1).split(' ')[0]);
+        if (on.solids.some((q) => q.id === id) && !gone.has(`solid:${id}`)) note(`a structure on changed cells still stands: ${st}`);
+      }
+      if (rec.spawnsOnEdited.length) note(`spawns on changed cells: ${rec.spawnsOnEdited.join(', ')}`);
+      // (2) the spur, row by row
+      // D6's NOTCH (the journey coder's window): open only with its two `spur-slit` boxes standing in it — a slit narrower than
+      // a body (≤ 0.45 m: the lead's rule) across the spur's whole width, their tops at the crest's height. With them the
+      // notch's rows are rock to the flood (a body cannot pass the slit), and the crest's checks skip those rows: the boxes are
+      // the crest there
+      const notchOpen = FOREST_NOTCH.on;
+      const slit = on.solids.filter((q) => q.tag === 'spur-slit');
+      let slitGap = Infinity;
+      if (notchOpen) {
+        if (slit.length !== 2) note(`the notch is open with ${slit.length} slit boxes (2 needed)`);
+        else {
+          const [a1, b1] = slit[0].box.min.z < slit[1].box.min.z ? [slit[0], slit[1]] : [slit[1], slit[0]];
+          slitGap = b1.box.min.z - a1.box.max.z;
+          if (slitGap > 0.45) note(`the notch's slit ${slitGap.toFixed(2)} m wide: a body passes (≤ 0.45)`);
+          for (const q of slit) {
+            if (q.box.min.x > 58 + 1e-6 || q.box.max.x < 71 - 1e-6) note(`slit box #${q.id} does not span the spur (x ${q.box.min.x}…${q.box.max.x})`);
+            if (q.box.max.y < 78.4 - 1e-6) note(`slit box #${q.id}'s top ${q.box.max.y.toFixed(2)} under 78.4`);
+          }
+          if (a1.box.min.z > F.notch.z0 + 1e-6 || b1.box.max.z < F.notch.z1 - 1e-6) note('the slit boxes do not fill the notch');
+        }
+      }
+      const inNotchCut = (x: number, z: number) => notchOpen && inNotch(z) && x >= 56 && x <= 76;
+      const f = flood(on, inNotchCut);
+      const { Y, ok, wet, reach, hf } = f;
+      const idx = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
+      // (the pass's own new rock: vertices it raised more than 1.5 m — its faces and its crest — not ground a body stands on)
+      const G = F.groove;
+      const fill = (x: number, z: number) => inBowl(x, z) || (x >= G.x0 && x <= G.x1 && z >= G.z0 && z <= G.z1);
+      const rock = (k: number) => t.heights[k] > off.terrain.heights[k] + 1.5 && !fill(Xk(k), Zk(k));
+      let leastLip = Infinity;
+      let llAt = '';
+      let steepest = 90;
+      let sAt = '';
+      let crestSide = 90;
+      let csAt = '';
+      let banks = 0;
+      // (the spur's rows from the stair top's ridge to 6 m short of its tip — the tip's own face, rising south 3 m per m from
+      // the floor, is checked by the reach rule below)
+      const tipZ = F.spur.z1 - 6;
+      for (const cr of rec.crest) {
+        if (cr.z < 548 || cr.z > tipZ || (notchOpen && inNotch(cr.z))) continue;
+        // the highest standable ground within 10 m on the forest side (dry, off the spur's own faces)
+        let hmax = -Infinity;
+        for (let x = cr.x - 12; x < cr.x - 1; x += 2)
+          for (let z = cr.z - 10; z <= cr.z + 10; z += 2) {
+            const k = idx(x, z);
+            if (Math.hypot(x - cr.x, z - cr.z) > 10 || wet[k] || !reach[k] || hf.slopeDeg(x, z) > 50) continue;
+            hmax = Math.max(hmax, t.heights[k]);
+          }
+        const lip = cr.y - hmax;
+        if (lip < leastLip) [leastLip, llAt] = [lip, `(${cr.x}, ${cr.y.toFixed(1)}, ${cr.z}) over ${hmax.toFixed(1)}`];
+        // the faces: the knife's planes rise 3 m per m (71.6°); every vertex of the new rock on this row (raised > 1.5 m) reads
+        // > 50° (not standable) — the least reading off the crest line and the toes, and on them, reported
+        for (let x = cr.x - 16; x <= cr.x + 16; x += cs) {
+          const k = idx(x, cr.z);
+          if (!rock(k) || x === cr.x) continue;
+          const deg = hf.slopeDeg(x, cr.z);
+          // (and a face's toe — raised under 3 m over the floor it rises from — where the difference straddles the floor)
+          if (Math.abs(x - cr.x) <= cs || t.heights[k] < off.terrain.heights[k] + 3) {
+            if (deg < crestSide) [crestSide, csAt] = [deg, `(${x}, ${t.heights[k].toFixed(1)}, ${cr.z})`];
+            continue;
+          }
+          if (deg < steepest) [steepest, sAt] = [deg, `(${x}, ${t.heights[k].toFixed(1)}, ${cr.z})`];
+        }
+        // no footing behind it (the lead's ruling): between the crest and the east wall's top, below the rim, no point where a
+        // body stands — dry ground under the walk limit, or water shallower than the swim depth (0.8 m) over such ground —
+        // sampled every 0.5 m across the row
+        for (let x = cr.x + 1; x <= 120; x += 0.5) {
+          const w = f.W.waterAt(x, cr.z);
+          const g = hf.height(x, cr.z);
+          if (g >= 80 || hf.slopeDeg(x, cr.z) > 50) continue;
+          if (w && w.depth >= 0.8) continue;
+          banks++;
+          if (banks <= 6) note(`footing behind the spur at (${x}, ${g.toFixed(2)}, ${cr.z})${w ? ` under ${w.depth.toFixed(2)} m of water` : ''}`);
+        }
+      }
+      if (leastLip < 8.2) note(`the spur's crest only ${leastLip.toFixed(2)} m over the forest side at ${llAt}`);
+      // (the planes are 3 m per m, 71.6°, by construction; on the 2 m grid a vertex where two planes meet — the spur's foot on
+      // the stair top's ridge — reads less: none may read ≤ 50°, i.e. be standable)
+      if (steepest <= 50) note(`a face vertex standable (${steepest.toFixed(1)}°) at ${sAt}`);
+      if (crestSide <= 50) note(`a vertex beside the crest standable (${crestSide.toFixed(1)}°) at ${csAt}`);
+      if (banks) note(`${banks} points of footing behind the spur or at the east wall's foot`);
+      // (3) nothing new within reach
+      let reachedEast = 0;
+      for (const cr of rec.crest) {
+        if (cr.z < 548 || cr.z >= F.spur.z1 || (notchOpen && inNotch(cr.z))) continue;
+        for (let x = cr.x; x <= 130; x += cs) {
+          const k = idx(x, cr.z);
+          if (reach[k] && ok[k] && !wet[k]) {
+            reachedEast++;
+            note(`reached east of the crest at (${x}, ${t.heights[k].toFixed(2)}, ${cr.z})`);
+          }
+        }
+      }
+      if (reachedEast) note(`${reachedEast} reached dry cells east of the spur's crest`);
+      const reached: number[] = [];
+      for (let k = 0; k < f.N; k++) if (reach[k] && ok[k] && Zk(k) >= 520 && Zk(k) <= 700 && Xk(k) >= 0) reached.push(k);
+      let worst = Infinity;
+      let wAt = '';
+      for (const k of rec.edited) {
+        if (!rock(k) || hf.slopeDeg(Xk(k), Zk(k)) > 50) continue;
+        if (reach[k] && ok[k]) {
+          note(`a raised vertex reached at (${Xk(k)}, ${t.heights[k].toFixed(1)}, ${Zk(k)})`);
+          continue;
+        }
+        for (const j of reached) {
+          const d = Math.hypot(Xk(j) - Xk(k), Zk(j) - Zk(k));
+          if (d > 35) continue;
+          const s = t.heights[k] - Y[j] - lipReachPhaseMirror(d) - 1.5;
+          if (s < worst) [worst, wAt] = [s, `(${Xk(k)}, ${t.heights[k].toFixed(1)}, ${Zk(k)}) over (${Xk(j)}, ${Y[j].toFixed(1)}, ${Zk(j)}) at ${d.toFixed(1)} m`];
+        }
+      }
+      // (a raised vertex that is part of a face's foot — within 1.5 m of the ground it rose from — is not a top)
+      // THE STAIR TOP's RIDGE over the ground that could reach it (the lead's preference: its crest ≥ 8.2 m over every reached
+      // standable point within 35 m): per column x, the ridge's crest against the highest reached point within 35 m of it
+      let ridgeLeast = Infinity;
+      let rlAt = '';
+      for (let x = F.ridge.x0; x <= 72; x += cs) {
+        let cy = -Infinity;
+        let cz = 0;
+        for (let z = F.ridge.z0; z <= F.ridge.z1; z += cs) {
+          const k = idx(x, z);
+          if (rock(k) && t.heights[k] > cy) [cy, cz] = [t.heights[k], z];
+        }
+        if (cy === -Infinity) continue;
+        let hy = -Infinity;
+        let hAt = '';
+        for (const j of reached) {
+          const d = Math.hypot(Xk(j) - x, Zk(j) - cz);
+          if (d <= 35 && Y[j] > hy) [hy, hAt] = [Y[j], `(${Xk(j)}, ${Y[j].toFixed(1)}, ${Zk(j)}) at ${d.toFixed(1)} m`];
+        }
+        if (cy - hy < ridgeLeast) [ridgeLeast, rlAt] = [cy - hy, `the crest (${x}, ${cy.toFixed(1)}, ${cz}) over ${hAt}`];
+      }
+      // (4) the tarn
+      const Tn = F.tarn;
+      let deepest = 0;
+      // (the tarn's own water: within 5.5 m of its centre — the brook's channel coming in at its west edge is the brook's)
+      for (let x = Tn.x - Tn.r; x <= Tn.x + Tn.r; x += 0.5)
+        for (let z = Tn.z - Tn.r; z <= Tn.z + Tn.r; z += 0.5) {
+          if (Math.hypot(x - Tn.x, z - Tn.z) > 5.5) continue;
+          const w = f.W.waterAt(x, z);
+          if (w) deepest = Math.max(deepest, w.depth);
+        }
+      if (deepest > 0.6) note(`the tarn ${deepest.toFixed(2)} m deep`);
+      let banksDry = 0;
+      for (let a = 0; a < 360; a += 15) {
+        const x = Tn.x + (Tn.r + 1) * Math.cos((a * Math.PI) / 180);
+        const z = Tn.z + (Tn.r + 1) * Math.sin((a * Math.PI) / 180);
+        // (a bearing where the brook comes in is water: fine; a dry bank must be walkable)
+        if (f.W.waterAt(x, z) || hf.slopeDeg(x, z) <= 50) banksDry++;
+        else note(`the tarn's bank at ${a}° not walkable (${hf.slopeDeg(x, z).toFixed(1)}°)`);
+      }
+      if (on.rivers.some((rv) => rv.points.every((p) => p.x > 58 && p.x < 76 && Math.abs(p.y - 621) < 0.6))) note('the reach below the old mouth is still there');
+      if ((on.falls ?? []).some((q) => Math.abs(q.lip.x - 58) < 0.6 && Math.abs(q.lip.z - 621) < 0.6)) note("the brook's mouth fall is still there");
+      if (on.zones.some((q) => q.kind === 'deepWater' && q.box.max.x > Tn.x - Tn.r && q.box.min.x < Tn.x + Tn.r && q.box.max.z > Tn.z - Tn.r && q.box.min.z < Tn.z + Tn.r)) note('a deep-water zone on the tarn');
+      // (5) the outline
+      const out = forestFloorOutline(on, (x, z) => {
+        const k = idx(x, z);
+        return !!reach[k] && !!ok[k] && !wet[k];
+      });
+      const inside = (x: number, z: number) => {
+        let c = false;
+        const P = out.polygon;
+        for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i].z > z !== P[j].z > z && x < ((P[j].x - P[i].x) * (z - P[i].z)) / (P[j].z - P[i].z) + P[i].x) c = !c;
+        return c;
+      };
+      let roadOut = 0;
+      for (const p of on.paths ?? []) if (/^snow-road|brook-bridge|village-road/.test(p.id)) for (const pt of p.points) if (pt.z > 563 && pt.z < 683 && !inside(pt.x, pt.z)) roadOut++;
+      if (roadOut) note(`${roadOut} road points outside the outline`);
+      const lips = out.edges.filter((e) => e.lip !== undefined);
+      const rockLip = Math.min(...lips.filter((e) => e.kind === 'rock').map((e) => e.lip!));
+      const drops = lips.filter((e) => e.kind === 'drop').length;
+      const spurLip = Math.min(...lips.filter((e) => e.kind === 'spur').map((e) => e.lip!));
+      console.log(
+        `FOREST GROUND seed ${seed}: ${changed} vertices changed (${lowered} lowered outside the bowl / notch); removed ${rec.removed.solids.length} natural solids, ${rec.removed.decor} decor, ${rec.removed.zones.length} thickets; ` +
+          `the spur's crest ${Math.min(...rec.crest.map((c) => c.y)).toFixed(1)} … ${Math.max(...rec.crest.map((c) => c.y)).toFixed(1)}, least over the forest side ${leastLip.toFixed(2)} m at ${llAt}; faces ≥ ${steepest.toFixed(1)}° (at ${sAt}), beside the crest and at the toes ≥ ${crestSide.toFixed(1)}° (at ${csAt}); ` +
+          `banks behind ${banks}; reached east of the crest ${reachedEast}; least slack of the raised ground ${worst.toFixed(2)} m at ${wAt}; the stair top's ridge ≥ ${ridgeLeast.toFixed(2)} m over the reached ground within 35 m (${rlAt}); the tarn ${deepest.toFixed(2)} m deep, banks walk out on ${banksDry}/24; ` +
+          `the outline ${out.polygon.length} points, edges: rock (least lip ${rockLip.toFixed(1)}), spur (least lip ${spurLip.toFixed(1)}), ${drops} drops, entry, village; road points outside ${roadOut}; ${notchOpen ? `the notch's slit ${slitGap.toFixed(2)} m; ` : ''}faults ${bad.length}${bad.length ? ': ' + bad.join('; ') : ''}`,
+      );
+      if (seed === 1) console.log(`FOREST OUTLINE seed 1: ${JSON.stringify(out.edges.map((e) => ({ k: e.kind, a: [e.from.x, e.from.z], b: [e.to.x, e.to.z], lip: e.lip })))}`);
+      expect(worst, `raised ground within reach at ${wAt}`).toBeGreaterThanOrEqual(0);
+      expect(ridgeLeast, `the stair top's ridge over the reached ground: ${rlAt}`).toBeGreaterThanOrEqual(8.2);
+      expect(bad).toEqual([]);
+    }, T);
+});

@@ -111,9 +111,12 @@ export const REVEAL_CLEARING = { z0: SPAWN_GROVE.zEnd - 20, bank: 6 } as const;
  *  opening frame needs to pass OVER the bamboo: to the great sakura's crown and the fire's smoke column. The bamboo along
  *  them is drawn shorter (a height band, never a cleared strip). */
 export const SPAWN_CAMERA = { x: 62.39, y: 13.1, z: -431.3 } as const;
-let SIGHT_TARGETS: { x: number; y: number; z: number }[] | null = null;
+// (memoised PER LAYOUT: the targets read the layout's camp stop — a memo kept across layouts gave a journey built after
+// today's level today's sight lines, and moved its spawn grove's canes and trunks)
+let SIGHT_TARGETS: { ly: AscentLayout; t: { x: number; y: number; z: number }[] } | null = null;
 export function sightTargets(): { x: number; y: number; z: number }[] {
-  return (SIGHT_TARGETS ??= sightTargetsOf());
+  if (!SIGHT_TARGETS || SIGHT_TARGETS.ly !== LY) SIGHT_TARGETS = { ly: LY, t: sightTargetsOf() };
+  return SIGHT_TARGETS.t;
 }
 function sightTargetsOf(): { x: number; y: number; z: number }[] {
   const t = GREAT_TREES.sakura;
