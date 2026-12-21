@@ -718,6 +718,74 @@ describe('the fall: no way up from the lower reach', () => {
     }, T);
 });
 
+/** THE APRONS (the lead's e348aa44: the hunt's arrival test found standable bands 1.4–5.4 m over the floor where no hunter
+ *  can arrive — its appear point must be within −2 … +6 m of his feet, near level): inside the hunt's bounds (the walker's
+ *  floor's outline without a hunt), no terrain point a body stands on (≤ 52°, the motor's 50.74 with the river side's margin;
+ *  not in water ≥ 0.8 m deep) and steeper than 31° stands more than 2.0 m over the nearest point ≤ 31° and lower than it
+ *  within 8 m (the movement coder's measure: "above the nearest flatter, lower floor within 8 m"), sampled every 1 m —
+ *  unless a point ≤ 31° within 8 m stands within −2 … +6 m of it (a hunter's appear window: the run gap's rims, level with
+ *  the floor beyond them over the gap's channel), or it is out of reach (8.2 m or more over the highest walker's floor
+ *  within 35 m: the faces' tops the bounds take in, 3 m into the rock). */
+export function apronsAbove(level: Level): { cells: string[]; n: number } {
+  const hf = new Heightfield(level.terrain);
+  const W = new PhysicsWorld(level);
+  const hunts = (level as Level & { hunts?: { bounds: { x: number; z: number }[] }[] }).hunts;
+  const B = hunts?.[0]?.bounds?.length ? hunts[0].bounds : forestFloorOutline(level, forestWalkerFloor(level)).polygon;
+  const inside = (x: number, z: number) => {
+    let c = false;
+    for (let i = 0, j = B.length - 1; i < B.length; j = i++) if (B[i].z > z !== B[j].z > z && x < ((B[j].x - B[i].x) * (z - B[i].z)) / (B[j].z - B[i].z) + B[i].x) c = !c;
+    return c;
+  };
+  const xs = B.map((b) => b.x);
+  const zs = B.map((b) => b.z);
+  const floor = forestWalkerFloor(level);
+  const floorV: { x: number; z: number; y: number }[] = [];
+  for (let z = 520; z <= 738; z += 2) for (let x = -130; x <= 88; x += 2) if (floor(x, z)) floorV.push({ x, z, y: hf.height(x, z) });
+  const topNear = (x: number, z: number) => {
+    let m = -Infinity;
+    for (const f of floorV) if (Math.abs(f.z - z) <= 35 && Math.hypot(f.x - x, f.z - z) <= 35) m = Math.max(m, f.y);
+    return m;
+  };
+  const cells: string[] = [];
+  let n = 0;
+  for (let z = Math.ceil(Math.min(...zs)); z <= Math.max(...zs); z += 1)
+    for (let x = Math.ceil(Math.min(...xs)); x <= Math.max(...xs); x += 1) {
+      if (!inside(x, z)) continue;
+      const s = hf.slopeDeg(x, z);
+      if (s > 52 || s <= 31) continue;
+      const w = W.waterAt(x, z);
+      if (w && w.depth >= 0.8) continue;
+      const y = hf.height(x, z);
+      let dh = Infinity;
+      let dBest = Infinity;
+      let window = false;
+      for (let dz = -8; dz <= 8; dz += 0.5)
+        for (let dx = -8; dx <= 8; dx += 0.5) {
+          const d2 = dx * dx + dz * dz;
+          if (d2 > 64) continue;
+          if (hf.slopeDeg(x + dx, z + dz) > 31) continue;
+          const g = hf.height(x + dx, z + dz);
+          if (g >= y - 2 && g <= y + 6) window = true;
+          if (g >= y || d2 >= dBest) continue;
+          [dBest, dh] = [d2, y - g];
+        }
+      if (dh <= 2.0 || dh === Infinity || window) continue;
+      if (y >= topNear(x, z) + 8.2) continue;
+      n++;
+      if (cells.length < 8) cells.push(`(${x}, ${y.toFixed(2)}, ${z}) at ${s.toFixed(0)}°, ${dh.toFixed(2)} m over the floor ${Math.sqrt(dBest).toFixed(1)} m away`);
+    }
+  return { cells, n };
+}
+
+describe("the aprons: every standable point within a hunter's arrival", () => {
+  for (const seed of SEEDS)
+    it(`seed ${seed}`, () => {
+      const r = apronsAbove(buildJourney(seed));
+      console.log(`APRONS seed ${seed}: ${r.n} points${r.n ? `: ${r.cells.join('; ')}` : ''}`);
+      expect(r.cells).toEqual([]);
+    }, T);
+});
+
 describe('the three edges: no footing beyond the hunt', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, () => {
@@ -730,11 +798,15 @@ describe('the three edges: no footing beyond the hunt', () => {
       }
       const on = buildJourney(seed);
       const r = beyondBounds(on);
-      // (the floor and everything inside it: identical with the west foot off)
+      // (the FLAT floor — the walker's floor's vertices ≤ 31°, with the west foot off — and everything on it: identical with it
+      // on; the walker's floor's apron west of it (38–51°, the lead's e348aa44) is the face's now, so the walker's floor
+      // itself does move there: counted, not asserted)
       const fOff = forestWalkerFloor(off);
       const fOn = forestWalkerFloor(on);
+      const hOff = new Heightfield(off.terrain);
       const t = on.terrain;
       let floorDiff = 0;
+      let flatLost = 0;
       let insideDiff = 0;
       let raised = 0;
       const inB = (x: number, z: number) => {
@@ -743,7 +815,22 @@ describe('the three edges: no footing beyond the hunt', () => {
         for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i].z > z !== P[j].z > z && x < ((P[j].x - P[i].x) * (z - P[i].z)) / (P[j].z - P[i].z) + P[i].x) c = !c;
         return c;
       };
-      for (let z = 520; z <= 738; z += 2) for (let x = -130; x <= 88; x += 2) if (fOff(x, z) !== fOn(x, z)) floorDiff++;
+      for (let z = 520; z <= 738; z += 2)
+        for (let x = -130; x <= 88; x += 2) {
+          if (fOff(x, z) !== fOn(x, z)) floorDiff++;
+          // (the forest's floor: to its north edge, z 684 — north of it the village's ground, open, reached from the village)
+          if (z <= 684 && fOff(x, z) && !fOn(x, z) && hOff.slopeDeg(x, z) <= 31) flatLost++;
+        }
+      // (the hunt's records are placed after this edit, on its ground — the journey coder's post-stretch jobs: a hunter whose
+      // post stood on the apron moves to the flat floor beside it. Listed, not asserted: the journey coder's own tests judge
+      // them; the trails' design points are fixed)
+      const huntOn: string[] = [];
+      const offE = new Map(off.spawns.enemies.map((e) => [e.id, e]));
+      for (const e of on.spawns.enemies) {
+        const o = offE.get(e.id);
+        const d = o ? Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) : Infinity;
+        if (d > 0.01) huntOn.push(`enemy ${e.id} ${d === Infinity ? 'new' : `${d.toFixed(1)} m`}`);
+      }
       for (let k = 0; k < t.heights.length; k++) {
         const d = t.heights[k] - off.terrain.heights[k];
         if (Math.abs(d) < 1e-9) continue;
@@ -753,9 +840,9 @@ describe('the three edges: no footing beyond the hunt', () => {
         if (inB(x, z)) insideDiff++;
         else raised++;
       }
-      console.log(`THREE EDGES seed ${seed}: west ${r.west.length ? r.west.join('; ') : '0'}; east ${r.east.length ? r.east.join('; ') : '0'}; ridge ${r.ridge.length ? r.ridge.join('; ') : '0'}; the west foot raised ${raised} vertices outside the bounds, ${insideDiff} inside (or lowered), the walker's floor ${floorDiff} vertices different`);
-      expect(insideDiff, 'the west foot changed ground inside the bounds').toBe(0);
-      expect(floorDiff, "the walker's floor (the bounds) moved").toBe(0);
+      console.log(`THREE EDGES seed ${seed}: west ${r.west.length ? r.west.join('; ') : '0'}; east ${r.east.length ? r.east.join('; ') : '0'}; ridge ${r.ridge.length ? r.ridge.join('; ') : '0'}; the west foot raised ${raised} vertices outside the walker's floor, ${insideDiff} inside it (or lowered); the walker's floor ${floorDiff} vertices different (its apron), ${flatLost} of its flat floor lost; enemies moved: ${huntOn.length ? huntOn.join(', ') : 'none'}`);
+      expect(insideDiff, "the west foot changed ground inside the walker's floor").toBe(0);
+      expect(flatLost, "the walker's flat floor (≤ 31°) moved").toBe(0);
       expect([...r.west, ...r.east, ...r.ridge]).toEqual([]);
     }, T);
 });

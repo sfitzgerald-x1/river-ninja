@@ -23,7 +23,7 @@ import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import type { StretchRecord } from './stretch';
 import { RELIEF_OF } from './ascent/build';
-import { LEG4_LOOP_CLEARINGS, LEG4_LOOP_SHELF } from './relief';
+import { LEG4_LOOP_CLEARINGS, LEG4_LOOP_SHELF, LEG4_ROAD_LOOP } from './relief';
 
 export const FOREST_GROUND_ON = { on: true };
 export const FOREST_GROUND = {
@@ -72,7 +72,11 @@ export const FOREST_GROUND = {
    *  the first vertex beyond keeps the edge vertex's slope under the walk limit, so the floor (the bounds) does not move —
    *  up to `rise` m over the highest floor within `reach` m (Phase's reach in the forest: 35 m; 8.2 m is the lip rule's
    *  6.7 + 1.5), within `band` m of the edge; raise only */
-  westFoot: { start: 0.7, rise: 9.7, reach: 35, band: 40, z0: 562, z1: 684 },
+  /** (`flat`: the face rises from the FLAT floor's west edge — the westmost vertex, going in from the walker's floor's edge,
+   *  that reads ≤ `flat`° — not from the walker's floor's own edge: the walker's floor's west rows ran up a 38–51° apron
+   *  1.4–5.4 m over the flat floor, where a body stands and no hunter can arrive (the lead's e348aa44: the hunt's arrival
+   *  test). The apron is the face now; the flat floor, and everything on it, is untouched) */
+  westFoot: { start: 0.7, rise: 9.7, reach: 35, band: 40, z0: 562, z1: 684, flat: 31, low: 1.5 },
 } as const;
 export const FOREST_NOTCH = { on: FOREST_GROUND.notch.on };
 /** (6) the west foot's switch (its test compares the build with it off: nothing inside the floor moves) */
@@ -342,7 +346,9 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     const footRaise = new Map<number, number>();
     const base0 = Float64Array.from(H);
     const floor = forestWalkerFloor({ ...level, terrain: t });
-    // the floor's west edge per row (the westmost reached vertex: the outline's west side) and the floor's vertices
+    // the FLAT floor's west edge per row (from the walker's floor's westmost vertex, in to the first that reads ≤ `flat`°)
+    // and the floor's vertices
+    const hf0 = new Heightfield(t);
     const edge: { x: number; z: number; y: number }[] = [];
     const floorV: { x: number; z: number; y: number }[] = [];
     for (let z = W.z0; z <= W.z1 + 1e-9; z += cs) {
@@ -352,9 +358,29 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
           x0 = Math.min(x0, x);
           floorV.push({ x, z, y: H[row(z) * C + col(x)] });
         }
-      if (x0 < Infinity) edge.push({ x: x0, z, y: H[row(z) * C + col(x0)] });
+      if (x0 === Infinity) continue;
+      let xf = x0;
+      for (let x = x0; x <= x0 + 16 + 1e-9; x += cs)
+        if (floor(x, z) && hf0.slopeDeg(x, z) <= W.flat) {
+          xf = x;
+          break;
+        }
+      edge.push({ x: xf, z, y: H[row(z) * C + col(xf)] });
     }
     const westOf = new Map(edge.map((e) => [e.z, e.x]));
+    const loopRoadD = (x: number, z: number) => {
+      let m = Infinity;
+      const P = LEG4_ROAD_LOOP.points;
+      for (let k = 1; k < P.length; k++) {
+        const [ax, , az] = P[k - 1];
+        const [bx, , bz] = P[k];
+        const ex = bx - ax;
+        const ez = bz - az;
+        const u = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+        m = Math.min(m, Math.hypot(ax + ex * u - x, az + ez * u - z));
+      }
+      return m;
+    };
     for (let r = row(W.z0); r <= row(W.z1); r++) {
       const z = Z(r);
       const xe = westOf.get(z);
@@ -365,6 +391,11 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
         // (the forest loop's graded ground — the bench's shelf and its clearings — stays level as graded: its edge beyond the
         // walker's floor is its own back face's foot, which reads steep)
         if ([LEG4_LOOP_SHELF, ...Object.values(LEG4_LOOP_CLEARINGS)].some((q) => x >= q.x0 - 1e-6 && x <= q.x1 + 1e-6 && z >= q.z0 - 1e-6 && z <= q.z1 + 1e-6)) continue;
+        // (nor the loop's road and its shoulders: graded across ≤ 10°, as built)
+        if (loopRoadD(x, z) <= LEG4_ROAD_LOOP.width / 2 + 2.5) continue;
+        // (a vertex of the walker's floor west of the flat edge but no more than `low` m over it is the floor's own: a
+        // body there stands within a hunter's reach — left as it is)
+        if (floor(x, z) && H[r * C + c] <= (edge.find((e) => Math.abs(e.z - z) < 1e-6)?.y ?? Infinity) + W.low) continue;
         // the nearest edge point (west of it) and the highest floor within reach
         let d = Infinity;
         let hR = 0;
@@ -388,8 +419,9 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     // the floor is lowered, halving toward the ground it rose from, until every floor vertex beside it reads ≤ 49.5°)
     for (const [i, h] of footRaise) H[i] = h;
     const hfw = new Heightfield(t);
+    // (the FLAT floor's vertices: those from its west edge in — the apron west of it is the face's)
     const floorK = new Set<number>();
-    for (const f of floorV) floorK.add(row(f.z) * C + col(f.x));
+    for (const f of floorV) if (f.x >= (westOf.get(f.z) ?? -Infinity) - 1e-6) floorK.add(row(f.z) * C + col(f.x));
     for (let pass = 0; pass < 12; pass++) {
       let bad = 0;
       for (const k of floorK) {
