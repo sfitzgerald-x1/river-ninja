@@ -1274,11 +1274,15 @@ export interface GameEvents {
    *  `dangerStart` unless cancelled (the windup + the dash + the plant: nothing can hurt before it). ONLY a body inside
    *  that wedge at the cut is hit. Killing the wisp before it executes the cut calls off the tell (`groundTellCancel`),
    *  including on the contact tick itself.
-   *  'landing' is a leaper's announced landing (e.g. the Bandit King's chop leap): the disc of `radius` m round `a`
-   *  (the landing point, on its floor) that the landing can hurt. `radius` is the TRUE reach: every body the landing
-   *  hurts has the centre of its feet inside the disc (a body inside it may still be missed). Published with
-   *  `dangerStart`, `tellId` and `litEvent: true`: `groundTellLit` on the landing tick before its damage,
-   *  `groundTellEnd` after it.
+   *  'landing' is a leaper's announced landing (e.g. the Bandit King's chop leap). Draw the XZ disc of `radius` m
+   *  centred at `a` (the landing point on its floor), without adding body padding. For every body damaged by the
+   *  landing, `Math.hypot(target.pos.x - a.x, target.pos.z - a.z) <= radius` at the damage check. Being inside the
+   *  disc does not guarantee a hit; the attack's existing damage rules still apply.
+   *  Publish with `dangerStart` (the scheduled time to touchdown), `tellId` and `litEvent: true`. On the landing
+   *  tick, emit `groundTellLit` before any damage checks, then `groundTellEnd` after all checks and damage
+   *  application on that same tick, even if no target is hit. If called off before execution, emit
+   *  `groundTellCancel` instead of either event. Renderers light only on `groundTellLit` and keep the disc lit
+   *  through the frame carrying `groundTellEnd`, then drop it (see `groundTellEnd`).
    *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
