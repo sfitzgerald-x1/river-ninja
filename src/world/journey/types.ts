@@ -33,7 +33,8 @@ export const GAP_DEFAULT: GapSpec = { length: 13.5, face: true };
 export type SolidSpec = Omit<Solid, 'id' | 'leg'> & { key?: string };
 export interface SquadSpec {
   key: string;
-  members: Omit<EnemySpawn, 'id' | 'groupId' | 'leg'>[];
+  /** `id`: optional, an explicit spawn id (a named move that keeps its id); otherwise the next in order */
+  members: (Omit<EnemySpawn, 'id' | 'groupId' | 'leg'> & { id?: number })[];
   /** A rule this squad is EXCUSED from, by name, with the ruling's reason (never a global switch): `ford` — its trigger's
    *  edge may come within `ambushWater` of water. */
   waive?: { ford?: string };
@@ -109,6 +110,8 @@ export interface JourneyChecks {
   forest?: { canes: number; ambushes: number };
   /** the forest loop's palisade across the old stretch: its box, the highest standable ground within 10 m, its top */
   palisade?: { box: Box3; groundMax: number; top: number };
+  /** the Shogun's fortress shell's late structure: which landing of step 2 it carries (2a, 2b, 2c) */
+  fortressShell?: { step: string };
   /** F3's hides re-placed on the forest loop (a named move, ids kept): old → new posts */
   /** a forest ambush OMITTED on this seed (its placement found no place under the rules, either pass): which, and why — the
    *  builder never throws for a placement; the journey's enemy count is per seed (the lead's rule) */

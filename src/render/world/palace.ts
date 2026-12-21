@@ -99,7 +99,7 @@ export function palacePanel(w:number,h:number,d:number,kind:'shrine'|'palace'|'l
 
 /** Splayed ishigaki skirt. Use the same corner slope on adjacent faces.
  * The joints have dark, chamfered arrises; no missing mortar at the seams. */
-export function castleStone(w:number,h:number,d:number,rng:Rng,flare=.092,blockScale=1,flush=false) {
+export function castleStone(w:number,h:number,d:number,rng:Rng,flare=.092,blockScale=1,flush:boolean|'curtain'=false) {
   const m=new Panels(), rows=Math.ceil(h/(.78*blockScale));
   const shades=['#747780','#82827d','#757979','#666e79','#59646e','#848882'];
   for(let f=0;f<4;f++) {
@@ -107,16 +107,22 @@ export function castleStone(w:number,h:number,d:number,rng:Rng,flare=.092,blockS
     const width=f%2?d:w,z=(f%2?w:d)/2;
     const at=(u:number,y:number,p=0)=>{
       const offset=flare*(1-y/h);
+      // The shell's battered faces broaden only across their thickness.
+      // The end returns meet gate openings and must stay exactly plumb.
+      if(flush==='curtain') return f%2 ? m.point(u*(width/2+offset),y,z) : m.point(u*width/2,y,z+offset+p);
       return m.point(u*(width/2+offset),y,z+offset+p);
     };
     for(let j=0;j<rows;j++) {
       const a=h*j/rows,b=h*(j+1)/rows, n=Math.max(2,Math.ceil(width/(1.55*blockScale)))+j%2;
       let l=-1;
       for(let i=1;i<=n;i++) {
-        const r=i===n?1:2*i/n-1+rng.range(-.33,.33)/n,p=flush ? 0 : rng.range(.008,.027);
+        const r=i===n?1:2*i/n-1+rng.range(-.33,.33)/n,p=flush===true ? 0 : rng.range(.008,.027);
         const v=[at(l,a),at(r,a),at(r,b),at(l,b)];
         const bevel=.098/n;
-        const s=[at(l+bevel,a+.039,p),at(r-bevel,a+.03,p),at(r-bevel,b-.04,p),at(l+bevel,b-.03,p)];
+        const s=flush==='curtain' ? [
+          at(l+bevel*rng.range(.45,1.9),a+rng.range(.02,.12),p),at(r-bevel*rng.range(.5,2),a+rng.range(.02,.09),p),
+          at(r-bevel*rng.range(.5,2.4),b-rng.range(.03,.12),p),at(l+bevel*rng.range(.6,2.3),b-rng.range(.02,.12),p),
+        ] : [at(l+bevel,a+.039,p),at(r-bevel,a+.03,p),at(r-bevel,b-.04,p),at(l+bevel,b-.03,p)];
         const stone=j<4?rng.pick(['#596143','#70744a','#474e39','#4c554a']):rng.pick(shades);
         m.quad(stone,s[0],s[1],s[2],s[3]);
         for(let k=0;k<4;k++)m.quad(k===2?'#929591':'#383e49',v[k],v[(k+1)%4],s[(k+1)%4],s[k]);
@@ -124,6 +130,6 @@ export function castleStone(w:number,h:number,d:number,rng:Rng,flare=.092,blockS
       }
     }
   }
-  m.lid(ink,w+2*flare,d+2*flare,0,true); m.lid(tile,w,d,h);
+  m.lid(ink,flush==='curtain'?w:w+2*flare,d+2*flare,0,true); m.lid(tile,w,d,h);
   return m.geometry();
 }

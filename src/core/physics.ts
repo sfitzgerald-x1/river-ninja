@@ -893,9 +893,93 @@ export class PhysicsWorld {
     return { t, normal: this.terrain.normal(pt.x, pt.z), solid: null, point: pt };
   }
 
-  /** True if nothing blocks the straight line between a and b (enemy sight lines). Allocation-free. */
+  /** True if nothing blocks the straight line between a and b (enemy sight lines). Allocation-free.
+   *  Identical to `raycast(a, b) === null` (the equivalence test in src/perf/losEquivalence.test.ts holds it there), but
+   *  faster in dense places: it needs only WHETHER a solid is hit, so it visits just the grid cells along the segment
+   *  (not every cell of its bounding box) and stops at the first solid hit; only when no solid is hit does it run the
+   *  same terrain march as raycast. */
   lineOfSight(a: Vec3, b: Vec3): boolean {
-    return this.castInto(a, b, this.hitBest) === RAY_MISS;
+    // beyond any sight line in play (long, or far from the origin, where a coordinate's own rounding outgrows the walk's
+    // pad), the whole-box path (raycast's own), so the cell walk's padding bound below holds
+    if (
+      Math.abs(b.x - a.x) + Math.abs(b.z - a.z) > LOS_WALK_MAX ||
+      Math.max(Math.abs(a.x), Math.abs(a.z), Math.abs(b.x), Math.abs(b.z)) > LOS_WALK_MAX_COORD
+    )
+      return this.castInto(a, b, this.hitBest) === RAY_MISS;
+    if (this.anySolidOnSegment(a, b)) return false;
+    return this.castInto(a, b, this.hitBest, true) === RAY_MISS;
+  }
+
+  /** Does the segment a→b hit any solid (static or dynamic) by the same tests as castInto (the padded bounding-box
+   *  filter, then segBoxInto / segCylInto)? Visits only the grid cells the segment passes through, widened by
+   *  LOS_CELL_PAD, column by column: a hit point lies on the segment inside the solid's (closed) box, so its cell is one
+   *  the solid was inserted into and one this walk visits; the pad covers rounding at cell edges. Extra candidates are
+   *  harmless (each is still tested exactly), so the answer equals the whole-box query's. */
+  private anySolidOnSegment(from: Vec3, to: Vec3): boolean {
+    const fx = from.x;
+    const fy = from.y;
+    const fz = from.z;
+    const dx = to.x - fx;
+    const dy = to.y - fy;
+    const dz = to.z - fz;
+    const PAD = 1e-6; // castInto's broad-phase pad: the same candidate filter
+    const q = this.bRay;
+    q.min.x = Math.min(fx, to.x) - PAD;
+    q.min.y = Math.min(fy, to.y) - PAD;
+    q.min.z = Math.min(fz, to.z) - PAD;
+    q.max.x = Math.max(fx, to.x) + PAD;
+    q.max.y = Math.max(fy, to.y) + PAD;
+    q.max.z = Math.max(fz, to.z) + PAD;
+    const h = this.hit;
+    const st = ++this.stamp;
+    // The walk must visit every solid the exact tests can report hit. A box hit and a cylinder cap hit lie inside the
+    // solid's box up to rounding (≪ 1 mm). A cylinder SIDE hit is decided by the quadratic's discriminant, which
+    // rounding can push to ≥ 0 when the line passes just outside: by at most ≈ 6e-8 · |start − axis| (disc's absolute
+    // error ≤ ~16 eps · a · |o|², so dist² − r² ≤ ~3.5e-15 · |o|²). |o| ≤ the segment's span + the solid's size, so the
+    // pad grows with the span (1e-7 per m, a ×1.6 margin); LOS_WALK_MAX keeps it under a few mm.
+    const P = LOS_CELL_PAD + 1e-7 * (Math.abs(dx) + Math.abs(dz) + 64);
+    const x0 = q.min.x - P;
+    const x1 = q.max.x + P;
+    const flatX = Math.abs(dx) < 1e-12;
+    for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
+      // the segment's z extent over this column's x slab (widened by P), clipped to the segment
+      let zlo: number;
+      let zhi: number;
+      if (flatX) {
+        zlo = q.min.z;
+        zhi = q.max.z;
+      } else {
+        let ta = (Math.max(x0, cx * CELL - P) - fx) / dx;
+        let tb = (Math.min(x1, (cx + 1) * CELL + P) - fx) / dx;
+        if (ta > tb) {
+          const tt = ta;
+          ta = tb;
+          tb = tt;
+        }
+        if (ta < 0) ta = 0;
+        if (tb > 1) tb = 1;
+        if (ta > tb) continue;
+        const za = fz + dz * ta;
+        const zb = fz + dz * tb;
+        zlo = Math.min(za, zb);
+        zhi = Math.max(za, zb);
+      }
+      for (let cz = Math.floor((zlo - P) / CELL); cz <= Math.floor((zhi + P) / CELL); cz++) {
+        const arr = this.grid.get(this.key(cx, cz));
+        if (!arr) continue;
+        for (const s of arr) {
+          if (this.marks.get(s) === st) continue;
+          this.marks.set(s, st);
+          if (!solidOverlaps(s, q)) continue;
+          if (s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h)) return true;
+        }
+      }
+    }
+    for (const s of this.dynamic) {
+      if (!solidOverlaps(s, q)) continue;
+      if (s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h)) return true;
+    }
+    return false;
   }
 
   private raySolid: Solid | null = null;
@@ -916,7 +1000,8 @@ export class PhysicsWorld {
    * The raycast, allocation-free: returns RAY_MISS / RAY_SOLID (hit in `out` + this.raySolid) / RAY_INSIDE (starts under
    * the terrain) / RAY_TERRAIN (t in out.t, the point in out.px, out.ny (y), out.pz).
    */
-  private castInto(from: Vec3, to: Vec3, out: SegHit): number {
+  /** `terrainOnly`: skip the solids (the caller already knows none is hit; found stays false), terrain march only. */
+  private castInto(from: Vec3, to: Vec3, out: SegHit, terrainOnly = false): number {
     const fx = from.x;
     const fy = from.y;
     const fz = from.z;
@@ -935,7 +1020,7 @@ export class PhysicsWorld {
     q.max.z = Math.max(fz, to.z) + PAD;
     let found = false;
     const h = this.hit;
-    for (const s of this.queryInto(q, this.qRay)) {
+    if (!terrainOnly) for (const s of this.queryInto(q, this.qRay)) {
       const ok = s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h);
       if (ok && (!found || h.t < out.t)) {
         found = true;
@@ -1023,6 +1108,13 @@ export class PhysicsWorld {
   }
 }
 
+/** m: how far lineOfSight's cell walk widens the segment's footprint (rounding at cell edges; far above float error). */
+const LOS_CELL_PAD = 1e-3;
+/** m (|Δx| + |Δz|): longer sight lines use the whole-box path (no gameplay line comes near; keeps the walk's pad small). */
+const LOS_WALK_MAX = 4096;
+/** m: sight lines with an end farther than this from the origin on x or z use the whole-box path too (at 2^20 m a
+ *  coordinate's rounding is ~1e-10 m, far below the walk's pad; every level lies within a few km). */
+const LOS_WALK_MAX_COORD = 2 ** 20;
 const RAY_MISS = 0;
 const RAY_SOLID = 1;
 const RAY_INSIDE = 2;
@@ -1037,10 +1129,19 @@ export function riverSample(r: River, x: number, z: number): { dist: number; hal
 
 /** riverSample into `out` (returned), or null: no per-segment result objects. */
 export function riverSampleInto<T extends { dist: number; halfWidth: number; surfaceY: number; along: number }>(r: River, x: number, z: number, out: T): T | null {
-  // nearest segment tracked in scalars (one result object per call at most; was one per closer segment), distances by
-  // the engine's Math.hypot, exactly as main, so equidistant segments tie-break as before on every engine
+  // nearest segment tracked in scalars (one result object per call at most; was one per closer segment). The winner is
+  // the segment main's loop picks with the engine's Math.hypot and a strict `<` (equidistant segments: the first), but
+  // the builtin (a boxed result: ~860 KiB per sim step on the journey, 22 rivers / 450 segments per waterAt) is called
+  // only where squared distances cannot decide: Math.hypot is within a few ulps (~1e-15) of the true length, so a
+  // squared distance more than 1e-9 relatively larger / smaller orders the hypot values the same way. Near a tie, and
+  // outside the normal range (squares near underflow / overflow, NaN), both lengths come from the builtin, as in main;
+  // the winner's length is the builtin's.
   let found = false;
-  let bDist = 0;
+  let bDist = 0; // the builtin's length of the best segment, valid when bKnown
+  let bKnown = false;
+  let bdx = 0;
+  let bdz = 0;
+  let bD2 = 0;
   let bHalf = 0;
   let bSurf = 0;
   let bAlong = 0;
@@ -1054,10 +1155,32 @@ export function riverSampleInto<T extends { dist: number; halfWidth: number; sur
     const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / l2));
     const px = a.x + ex * t;
     const pz = a.y + ez * t;
-    const dist = Math.hypot(x - px, z - pz); // the engine builtin, exactly as main (see hypot2)
-    if (!found || dist < bDist) {
+    const dx = x - px;
+    const dz = z - pz;
+    const d2 = dx * dx + dz * dz;
+    let better: boolean;
+    let known = false; // whether `dist` below holds this segment's builtin length
+    let dist = 0;
+    if (!found) better = true;
+    else if (bD2 > 1e-200 && bD2 < 1e300 && d2 > bD2 * (1 + 1e-9)) better = false; // clearly farther
+    else if (bD2 > 1e-200 && bD2 < 1e300 && d2 > 1e-200 && d2 < bD2 * (1 - 1e-9)) better = true; // clearly nearer
+    else {
+      // a near-tie (or out of range): main's own comparison, on the builtin's lengths
+      if (!bKnown) {
+        bDist = Math.hypot(bdx, bdz);
+        bKnown = true;
+      }
+      dist = Math.hypot(dx, dz);
+      known = true;
+      better = dist < bDist;
+    }
+    if (better) {
       found = true;
+      bKnown = known;
       bDist = dist;
+      bdx = dx;
+      bdz = dz;
+      bD2 = d2;
       bHalf = (r.widths[i] + (r.widths[i + 1] - r.widths[i]) * t) / 2;
       bSurf = r.surfaceY[i] + (r.surfaceY[i + 1] - r.surfaceY[i]) * t;
       bAlong = acc + Math.sqrt(l2) * t;
@@ -1065,7 +1188,7 @@ export function riverSampleInto<T extends { dist: number; halfWidth: number; sur
     acc += Math.sqrt(l2);
   }
   if (!found) return null;
-  out.dist = bDist;
+  out.dist = bKnown ? bDist : Math.hypot(bdx, bdz);
   out.halfWidth = bHalf;
   out.surfaceY = bSurf;
   out.along = bAlong;

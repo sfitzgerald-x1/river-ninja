@@ -9,6 +9,7 @@ import { alleySignposts } from './alleySigns';
 import type { Level } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import { applyLeg, idsAbove } from '../journey/apply';
+import { fortressStructure, splitInnerGate2 } from './fortressKit';
 import { journeyLeg2 } from '../journey/leg2';
 import { journeyLeg3 } from '../journey/leg3';
 import { journeyLeg4 } from '../journey/leg4';
@@ -150,6 +151,9 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // solid ends at z ≥ −435.5 (the gatehouse roof's back edge; the palisade −434.3, the grate −434.2), 1 m in front of it,
   // and stands to 21.5 … 22.1, above its top. Appended last: no zone id on main moves.
   level.zones.push({ id: Math.max(0, ...level.zones.map((z) => z.id)) + 1, kind: 'killVolume', box: box3(46, -3, -460, 86, 20, -436.5), tag: 'behind the spawn gate' });
+  // INNER GATE 2 (the Shogun's fortress, Variant B: the world coder's piece): once the fortress structure rides leg 4's `late`,
+  // his court's west wall gets its 3 m gap in place (its id kept; its south piece joins the fortress's solids)
+  if (P) splitInnerGate2(level, fortressStructure(P.legs.find((s) => s.leg === 4)));
   // THE GORGE's RUN-ROCKS, their OUTER sides widened 1.5 m (the lead's crease ruling; the journey coder's say-so): the outer
   // faces stood proud of the 75–80° gorge walls they are built into — a V along their whole length that held a dropped body
   // in the air and a player mashing jump (main too). 1.5 m out the ground is the flat cliff top (63–65, at or over the rocks'

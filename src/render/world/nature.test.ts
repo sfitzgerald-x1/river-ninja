@@ -172,6 +172,33 @@ it('never swaps the island cherry or ordinary cherries for unrelated fans at the
   for(const m of forest.meshes)m.dispose(); geometry.dispose();material.dispose();
 });
 
+it('isolates near bark shadow programs during warm-up and releases them with their source material', () => {
+  const geometry = new T.BoxGeometry();
+  geometry.computeBoundingSphere();
+  const map = new T.Texture();
+  const bark = new T.MeshLambertMaterial({ map, shadowSide: T.DoubleSide });
+  const leaf = new T.MeshLambertMaterial({ map, alphaTest: .33, shadowSide: T.DoubleSide });
+  const parts = [{ geometry, material: bark }, { geometry, material: leaf }];
+  const trees = (['blossom', 'pine'] as const).map((kind, id) => ({
+    kind, seed: 42, matrix: new T.Matrix4(),
+    stem: new Stem({ id, tag: 'trunk', material: 'wood', box: box3(-.3, 0, -.3, .3, 5, .3) }),
+  }));
+  const variants = new Map(trees.map(t => [cultivar(t.kind, t.seed, 8.6), parts]));
+  const forest = new Forest(trees, { variants, dispose() {} });
+  // Warm-up sees these batches even before their first visible frame.
+  const casters = forest.meshes.filter(m => m.castShadow && m.material === bark);
+  expect(casters).toHaveLength(2);
+  const depth = casters[0].customDepthMaterial;
+  expect(depth).toBeInstanceOf(T.MeshDepthMaterial);
+  expect(casters[1].customDepthMaterial).toBe(depth);
+  for (const m of forest.meshes) if (!m.castShadow || m.material === leaf) expect(m.customDepthMaterial).toBeUndefined();
+  let disposed = 0;
+  depth!.addEventListener('dispose', () => disposed++);
+  for (const m of forest.meshes) m.dispose();
+  bark.dispose(); leaf.dispose(); geometry.dispose(); map.dispose();
+  expect(disposed).toBe(1);
+});
+
 it('uses stable variants, preserving decor yaw and scale across the two model batches', () => {
   const stem = new Stem({id: 12, tag: 'trunk', material: 'wood', box: box3(-.3, 0, -.3, .3, 5, .3)});
   const matrix = new T.Matrix4().makeRotationY(1.2).scale(new T.Vector3(.9, .9, .9));

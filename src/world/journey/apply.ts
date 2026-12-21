@@ -9,6 +9,19 @@ const UNDERGROWTH = new Set(['grass', 'reeds', 'rock']);
 /** Ground items a clear never removes: the paddies' rice and anything a structure placed. */
 const KEEP_TAGS = new Set(['paddy']);
 const inXZ = (b: Box3, x: number, z: number) => x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z;
+type Clear = LegStructures['clear'][number];
+/** Does one of these clears REMOVE this decor item? (the single rule applyLeg uses — tests read it to exempt exactly what a
+ *  clear removes, nothing else under its box) */
+export function clearRemovesDecor(clears: readonly Clear[], d: Level['decor'][number]): boolean {
+  if (d.tag && KEEP_TAGS.has(d.tag)) return false;
+  if (TREE_DECOR.has(d.kind)) return clears.some((c) => c.trees && inXZ(c.box, d.pos.x, d.pos.z));
+  if (UNDERGROWTH.has(d.kind)) return clears.some((c) => c.undergrowth && inXZ(c.box, d.pos.x, d.pos.z));
+  return false;
+}
+/** Does one of these clears REMOVE this zone? (grass and thicket only, under a clear with `zones`) */
+export function clearRemovesZone(clears: readonly Clear[], z: Level['zones'][number]): boolean {
+  return (z.kind === 'grass' || z.kind === 'thicket') && !(z.tag && KEEP_TAGS.has(z.tag)) && clears.some((c) => c.zones && boxesOverlap(c.box, z.box));
+}
 
 export interface Applied {
   solidIds: Map<string, number>;
@@ -20,8 +33,6 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
   const removed: Applied['removed'] = { trunks: 0, decor: 0, zones: 0, replaced: 0, rocks: 0 };
   if (s.clear.length) {
     const trees = s.clear.filter((c) => c.trees);
-    const under = s.clear.filter((c) => c.undergrowth);
-    const zones = s.clear.filter((c) => c.zones);
     const rocks = s.clear.filter((c) => c.rocks);
     const outcrops = s.clear.filter((c) => c.outcrops);
     const n0 = level.solids.length;
@@ -45,15 +56,10 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
       });
     removed.rocks = r0 - level.solids.length;
     const d0 = level.decor.length;
-    level.decor = level.decor.filter((d) => {
-      if (d.tag && KEEP_TAGS.has(d.tag)) return true;
-      if (TREE_DECOR.has(d.kind)) return !trees.some((c) => inXZ(c.box, d.pos.x, d.pos.z));
-      if (UNDERGROWTH.has(d.kind)) return !under.some((c) => inXZ(c.box, d.pos.x, d.pos.z));
-      return true;
-    });
+    level.decor = level.decor.filter((d) => !clearRemovesDecor(s.clear, d));
     removed.decor = d0 - level.decor.length;
     const z0 = level.zones.length;
-    level.zones = level.zones.filter((z) => !((z.kind === 'grass' || z.kind === 'thicket') && !(z.tag && KEEP_TAGS.has(z.tag)) && zones.some((c) => boxesOverlap(c.box, z.box))));
+    level.zones = level.zones.filter((z) => !clearRemovesZone(s.clear, z));
     removed.zones = z0 - level.zones.length;
   }
   const solidIds = new Map<string, number>();
@@ -89,7 +95,9 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
     reserveAt(i);
     const g = gid++;
     groupIds.set(sq.key, g);
-    for (const m of sq.members) level.spawns.enemies.push({ ...m, id: nid++, groupId: g, leg: s.leg });
+    // (a member may carry an EXPLICIT id — a named move that keeps its id when the squads around it change; the counter
+    // runs past it — and an OMITTED squad's slots are reserved by `reserveAt`: the two never meet in one leg)
+    for (const m of sq.members) { const id = (m as { id?: number }).id ?? nid; nid = Math.max(nid, id + 1); level.spawns.enemies.push({ ...m, id, groupId: g, leg: s.leg }); }
   });
   reserveAt(s.squads.length);
   s.applied = { solids: [ids.solid, sid], groups: Object.fromEntries(groupIds) };

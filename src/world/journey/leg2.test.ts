@@ -31,7 +31,7 @@ describe('the journey, leg 2 (draft)', () => {
   it('the squads: blades and archers, one heavy (the road north), every member on the leg', () => {
     const all = C.level.spawns.enemies.filter((e) => e.leg === 2 && e.id >= 2000);
     const by = (c: string) => all.filter((e) => (e.class ?? 'blade') === c).length;
-    expect(all.length).toBe(11);
+    expect(all.length).toBe(10); // (J1 is the guard and one hidden blade: its second ambusher 2004 retired — the lead)
     expect(by('heavy')).toBe(1);
     expect(by('archer')).toBe(1);
     expect(new Set(all.map((e) => e.groupId)).size).toBe(4);

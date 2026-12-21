@@ -81,9 +81,22 @@ describe("the valley's head (journey, variant B)", () => {
       for (let x = mx0; x <= mx1 + 1e-9; x += 0.25) seam(hf.height(x, mz1), hn.height(x, mz1), `north (${x}, ${mz1})`);
       // (the side fields: leg 4's length, from their own first row)
       if (hw && he) {
-        for (let z = Math.max(mz0, Fw.originZ); z <= mz1 + 1e-9; z += 0.25) {
-          seam(hf.height(mx0, z), hw.height(mx0, z), `west (${mx0}, ${z})`);
-          seam(hf.height(mx1, z), he.height(mx1, z), `east (${mx1}, ${z})`);
+        // (the sides' seams: where a side field is coarser than the grid (4 m on its 2 m), the renderer stitches the grid's
+        // in-between edge vertices into the far mesh (World Art's `ground.ts`; Sol's review of #437 — the playable grid is
+        // collision and is never averaged for them), so the rendered surfaces agree iff the field's own seam vertices — its
+        // posts — sit on the grid's; at the field's own spacing they are compared every 0.25 m as before)
+        for (const [F, h, x, nm] of [[Fw, hw, mx0, 'west'], [Fe, he, mx1, 'east']] as const) {
+          if (F.cellSize > cs + 1e-9) {
+            for (let r = 0; r < F.rows; r++) {
+              const z = F.originZ + r * F.cellSize;
+              if (z < mz0 - 1e-9 || z > mz1 + 1e-9) continue;
+              expect(Math.abs((z - mz0) / cs - Math.round((z - mz0) / cs)), `${nm} post (${x}, ${z}) off the grid's rows`).toBeLessThan(1e-6);
+              seam(hf.height(x, z), h.height(x, z), `${nm} post (${x}, ${z})`);
+            }
+            // (a first row south of the grid's edge: the field's first segment passes through the grid's own edge vertex)
+            if (F.originZ < mz0) seam(hf.height(x, mz0), h.height(x, mz0), `${nm} at the grid's south edge (${x}, ${mz0})`);
+          } else
+            for (let z = Math.max(mz0, F.originZ); z <= mz1 + 1e-9; z += 0.25) seam(hf.height(x, z), h.height(x, z), `${nm} (${x}, ${z})`);
         }
         for (let x = Fn.originX; x <= mx0 + 1e-9; x += 0.25) seam(hw.height(x, mz1), hn.height(x, mz1), `north-west corner (${x}, ${mz1})`);
         for (let x = mx1; x <= Fn.originX + (Fn.cols - 1) * Fn.cellSize + 1e-9; x += 0.25) seam(he.height(x, mz1), hn.height(x, mz1), `north-east corner (${x}, ${mz1})`);

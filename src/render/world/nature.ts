@@ -298,6 +298,9 @@ export class Forest {
       groups.get(key)!.push({ matrix: transform, anchor: matrix, stem, kind });
     }
     if(leaders.length) groups.set('Leader',leaders);
+    // Three already isolates alpha-tested leaves. Keep mapped bark off its shared
+    // opaque depth material so warm-up can't inherit an untextured caster's program.
+    const barkDepth = new Map<T.Material, T.MeshDepthMaterial>();
     for (const [key, rows] of groups) {
       const parts = kit.variants.get(key)!;
       const batch = (tier:'near'|'mid'|'far') => parts.map(({ geometry, material, reduced }) => {
@@ -308,6 +311,16 @@ export class Forest {
         if(tier==='near'&&material.alphaTest) sight?.instances(mesh,rows.filter(row=>!row.stem.collidable).map(row=>row.matrix));
         mesh.visible = false; mesh.count = 0;
         mesh.castShadow = mesh.receiveShadow = tier==='near';
+        if (mesh.castShadow && !material.alphaTest) {
+          let depth = barkDepth.get(material);
+          if (!depth) {
+            // WebGLShadowMap copies the source map and shadow side before drawing.
+            depth = new T.MeshDepthMaterial();
+            barkDepth.set(material, depth);
+            material.addEventListener('dispose', depth.dispose.bind(depth));
+          }
+          mesh.customDepthMaterial = depth;
+        }
         mesh.frustumCulled = false;
         this.meshes.push(mesh);
         return mesh;

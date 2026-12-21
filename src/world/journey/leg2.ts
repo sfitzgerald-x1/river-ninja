@@ -33,7 +33,11 @@ export const LEG2 = {
   spur: { x: -30.5, z0: 175, z1: 184, y0: 24.4, y1: 29.5, width: 3.6 },
   ford: { from: [-18, 31] as XZ, to: [-10, 50] as XZ, upstream: 3 },
   /** J1: the bait on the road past the ford, the trigger on the far bank's fight ground, the two hides ahead of it. */
-  J1: { ground: [2, 62.4] as XZ, bait: [-5.5, 55.5] as XZ, at: [-1.5, 57] as XZ, radius: 3.5, hides: [[6.5, 64], [-5, 66.5]] as XZ[] },
+  /** J1 (group 201, by the ford before the Hamlet shrine): the visible guard (2002) and ONE hidden blade (2003) — the lead's
+   *  ruling on the enemies coder's measure (the full group cost a median 3 pips of 5; guard + 2003: median 2, 0 deaths, 2003
+   *  rising almost straight ahead of a player fighting the guard). The second ambusher (2004, the hide at (−5, 66.5)) is
+   *  REMOVED and its id RETIRED; its tall grass stays as scenery (`hides` keeps both; `ambushers` names the hides still held). */
+  J1: { ground: [2, 62.4] as XZ, bait: [-5.5, 55.5] as XZ, at: [-1.5, 57] as XZ, radius: 3.5, hides: [[6.5, 64], [-5, 66.5]] as XZ[], ambushers: [0] },
   fights: { J2: [29.4, 103.4], J3: [-8, 145], F0: [-66.6, -53.5] } as Record<string, XZ>,
   /** The court's entrance gate and keep-out (the world coder, A2 in pad terms: gate x +5…+9 on the south edge; wards
    *  0.4 m outside the fort box; ≥ 1.5 m outside the ward line). */
@@ -130,7 +134,7 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
       key: 'J1',
       members: [
         { kind: 'ninja', class: 'blade', pos: feet(th, J.bait[0], J.bait[1]), yaw: yawOf({ x: 3, y: 0, z: 5 }) },
-        ...J.hides.map(([x, z]) => ({ kind: 'ninja' as const, class: 'blade' as const, pos: feet(th, x, z), yaw: yawOf({ x: at.x - x, y: 0, z: at.z - z }), ambush: { at, radius: J.radius } })),
+        ...J.ambushers.map((i) => J.hides[i]).map(([x, z]) => ({ kind: 'ninja' as const, class: 'blade' as const, pos: feet(th, x, z), yaw: yawOf({ x: at.x - x, y: 0, z: at.z - z }), ambush: { at, radius: J.radius } })),
       ],
     });
   }
@@ -167,7 +171,8 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
   P.out.squads.push({
     key: 'J2',
     members: [
-      { kind: 'ninja', class: 'blade', pos: feet(th, 28, 106), yaw: Math.PI / 2, patrol: [feet(th, 28, 106), feet(th, 37, 106), feet(th, 37, 113), feet(th, 28, 113)] },
+      // (2005 EXPLICIT: J1's retired 2004 stays unused — every id after it keeps its own; Sol's rule for a retired id)
+      { id: 2005, kind: 'ninja', class: 'blade', pos: feet(th, 28, 106), yaw: Math.PI / 2, patrol: [feet(th, 28, 106), feet(th, 37, 106), feet(th, 37, 113), feet(th, 28, 113)] },
       { kind: 'ninja', class: 'blade', pos: feet(th, 35, 116.2), yaw: Math.PI },
       { kind: 'ninja', class: 'blade', pos: feet(th, 37.8, 101.8), yaw: yawOf({ x: 36.5 - 37.8, y: 0, z: 102.5 - 101.8 }), rest: 'sit' },
       { kind: 'ninja', class: 'archer', pos: { x: ridge.x, y: ridge.y, z: ridge.z }, yaw: yawOf({ x: 30 - ridge.x, y: 0, z: 104 - ridge.z }), watch: [feet(th, 30, 104), feet(th, 2, 106)] },
