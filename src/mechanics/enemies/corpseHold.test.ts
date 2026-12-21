@@ -13,7 +13,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { CORPSE_HOLD_SWITCH } from '../shared/corpse';
 import { NinjaActor } from './index';
 import type { World } from './testkit';
-import { at, setup, setupActivated, spawn, wideFlat } from './testkit';
+import { at, flatLevel, setup, setupActivated, spawn, wideFlat } from './testkit';
 
 const PI = Math.PI;
 
@@ -186,7 +186,37 @@ describe('RULE 1 for a CORPSE: settled only when wholly carried by static ground
     expect(r.held, 'never held').toBe(0);
     expectSame(r, false);
   });
-  it('a corpse wholly on the slab (every sample carried): held, identical in all three modes', () => {
+  it('a corpse with 1 cm of its footprint over air (0.34 m from the edge): never held, identical in all three modes', () => {
+    const slab: Solid = { id: 9953, box: box3(-3, 0, -3, 3, 4, 3), material: 'stone' } as Solid;
+    const make = () => ({ spawns: [spawn(4753, at(2.66, 4, 0), PI, { groupId: 367 })], level: wideFlat([slab]), player: at(0, 0, 30) });
+    const r = runThree(make, 300, (i, w) => {
+      if (i === 5) kill(w, 4753, 'swipe');
+    });
+    expect(r.held, 'never held').toBe(0);
+    expectSame(r, false);
+  });
+  it('a corpse over a 10 cm gap between two slabs: never held, identical in all three modes', () => {
+    const a: Solid = { id: 9954, box: box3(-3, 0, -3, 0.1, 4, 3), material: 'stone' } as Solid;
+    const b: Solid = { id: 9955, box: box3(0.2, 0, -3, 3, 4, 3), material: 'stone' } as Solid;
+    const make = () => ({ spawns: [spawn(4754, at(0, 4, 0), PI, { groupId: 368 })], level: wideFlat([a, b]), player: at(0, 0, 30) });
+    const r = runThree(make, 300, (i, w) => {
+      if (i === 5) kill(w, 4754, 'swipe');
+    });
+    expect(r.held, 'never held').toBe(0);
+    expectSame(r, false);
+  });
+  it('a still corpse on a 49° terrain slope: held once still (no slope arithmetic), identical in all three modes', () => {
+    const k = Math.tan((49 * Math.PI) / 180);
+    const make = () => ({ spawns: [spawn(4755, at(0, 0, 0), PI, { groupId: 369 })], level: flatLevel([], [], (x) => k * x), player: at(0, 0, 30) });
+    const r = runThree(make, 600, (i, w) => {
+      if (i === 5) kill(w, 4755, 'swipe');
+    });
+    const still = r.rows.full.length - 1;
+    void still;
+    expect(r.held, 'held once still').toBeGreaterThan(0);
+    expectSame(r);
+  });
+  it('a corpse wholly on the slab (its whole square covered): held, identical in all three modes', () => {
     const slab: Solid = { id: 9952, box: box3(-3, 0, -3, 3, 4, 3), material: 'stone' } as Solid;
     const make = () => ({ spawns: [spawn(4752, at(0, 4, 0), PI, { groupId: 366 })], level: wideFlat([slab]), player: at(0, 0, 30) });
     const r = runThree(make, 400, (i, w) => {

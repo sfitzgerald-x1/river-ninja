@@ -110,7 +110,7 @@ describe('SQUAD HOLD review (2): a held member never stands on a support that ca
     expect(y(r.rows.held, cut + 30)).toBeLessThan(0.5); // it fell
   });
 
-  it('a held cell BESIDE (not on) a bar that lifts: ONE full update on the lift (rule 2: the world changed), then held again; identical to both controls', () => {
+  it('a held cell BESIDE (not on) a bar that lifts: the change does not touch it (still supported, its box free) — it stays held, no update; identical to both controls', () => {
     const bar0: Solid = { id: 9902, box: box3(5, 0, -4, 6, 3, 4), material: 'wood' } as Solid;
     const bar1: Solid = { id: 9902, box: box3(5, 3.2, -4, 6, 6.2, 4), material: 'wood' } as Solid;
     const make = () => ({ spawns: [spawn(4531, at(0, 0, 0), PI, { groupId: 324 }), spawn(4532, at(2, 0, 1), PI, { groupId: 324 })], level: wideFlat(), player: at(0, 0, 40) });
@@ -120,8 +120,7 @@ describe('SQUAD HOLD review (2): a held member never stands on a support that ca
       if (i === lift) w.sim.physics.setDynamicSolids([bar1]);
     }, 324);
     expect(r.heldBy[lift - 1], 'held before the lift').toBeGreaterThan(0);
-    expect(r.heldBy[lift], 'not held on the lift step: one full update in the changed world (rule 2)').toBe(r.heldBy[lift - 1]);
-    expect(r.heldSteps, 'held again after it').toBeGreaterThan(r.heldBy[lift] + 100);
+    expect(r.heldBy[lift], 'still held on the lift step: the change did not touch the cell').toBeGreaterThan(r.heldBy[lift - 1]);
     expectSame(r);
   });
 });
@@ -305,8 +304,26 @@ describe('RULE 1: a member is supported for a hold only if EVERY footprint sampl
     expect(r.heldSteps, 'never held: on a dynamic slab, then on a rim with its footprint over the drop').toBe(0);
     expectSame(r);
   });
-  it('a blade swept across a slab\'s lip in 0.05 m steps: held only while every sample is on the slab', () => {
-    const r9 = 0.35 * 0.9;
+  for (const [name, solids, x, y] of [
+    ['1 cm of its footprint over air (centred 0.34 m from a slab\'s edge)', [{ id: 9945, box: box3(-3, 0, -3, 3, 4, 3), material: 'stone' }], 2.66, 4],
+    ['a 10 cm gap between two slabs under it', [{ id: 9946, box: box3(-3, 0, -3, 0.1, 4, 3), material: 'stone' }, { id: 9947, box: box3(0.2, 0, -3, 3, 4, 3), material: 'stone' }], 0, 4], // (centred at 0: the gap x 0.10…0.20 lies between the old sample columns)
+    ['a 0.20 m step under it', [{ id: 9948, box: box3(-3, 0, -3, 0, 4, 3), material: 'stone' }, { id: 9949, box: box3(0, 0, -3, 3, 3.8, 3), material: 'stone' }], 0, 4],
+  ] as const)
+    it(`${name}: never held, identical to both controls`, () => {
+      const make = () => ({ spawns: [spawn(4704, at(x, y, 0), PI, { groupId: 364 })], level: wideFlat(solids as unknown as Solid[]), player: at(0, 0, 40) });
+      const r = runThree(make, 240, () => {}, 364);
+      expect(r.heldSteps, 'never held').toBe(0);
+      expectSame(r);
+    });
+  it('a flush seam between two slabs: held, identical to both controls', () => {
+    const seam = [{ id: 9950, box: box3(-3, 0, -3, 0, 4, 3), material: 'stone' }, { id: 9951, box: box3(0, 0, -3, 3, 4, 3), material: 'stone' }] as unknown as Solid[];
+    const make = () => ({ spawns: [spawn(4705, at(0, 4, 0), PI, { groupId: 367 })], level: wideFlat(seam), player: at(0, 0, 40) });
+    const r = runThree(make, 240, () => {}, 367);
+    expect(r.heldSteps, 'held').toBeGreaterThan(100);
+    expectSame(r);
+  });
+  it('a blade swept across a slab\'s lip in 0.05 m steps: held only while its whole footprint square is on the slab', () => {
+    const r9 = 0.35;
     for (let k = 0; k <= 20; k++) {
       const x = 2.4 + k * 0.05;
       const w = setupActivated([spawn(4710 + k, at(x, 4, 0), PI, { groupId: 370 + k })], at(0, 0, 40), wideFlat([slab()]));
@@ -315,7 +332,7 @@ describe('RULE 1: a member is supported for a hold only if EVERY footprint sampl
         w.step(emptyInput());
       }
       const n = w.ninjas[0];
-      // carried: on the slab with every sample on it, or (off it) on the flat ground with every sample clear of it
+      // carried: on the slab with the whole square on it, or (off it) on the flat ground with the square clear of it
       const carried = Math.abs(n.pos.y - 4) < 0.02 ? n.pos.x + r9 <= 3 + 1e-9 : Math.abs(n.pos.y) < 0.02 && n.pos.x - r9 >= 3 - 1e-9;
       const held = squadFor(w.sim.physics, 370 + k).heldSteps;
       expect(held > 0, `x ${x.toFixed(2)} (at ${n.pos.x.toFixed(3)}, ${n.pos.y.toFixed(3)}): carried ${carried}, held ${held}`).toBe(carried);

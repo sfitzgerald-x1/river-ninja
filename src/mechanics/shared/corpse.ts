@@ -6,9 +6,9 @@
 // own dt, once per step — so everything drawn of it (`view()`: its death time, its animation clock) and everything that
 // reads it (body discovery's "fresh body", a hunt's living count) is exactly what the update would have made.
 //
-// SETTLED also requires the body to be wholly carried by STATIC ground (support.ts restSupport: its feet where its
-// grounding puts them, every footprint sample on static ground within a rest slope's drop, no moving solid under or
-// touching it): a body half over a lip, a rim or a slab's edge is never held. `observe` takes the class's body shape
+// SETTLED also requires the body's footprint square to be SUPPORTED exactly (support.ts: wholly covered by static solid
+// tops at its feet, or on terrain alone; nothing dynamic under or touching it): a body over an edge, a gap or a step, or
+// part on a slab and part on terrain, is never held. `observe` takes the class's body shape
 // (default: a ninja's).
 //
 // A corpse is HELD (exact) or FULLY UPDATED: a class returns false from canSleep for any corpse it cannot hold (no
@@ -29,10 +29,18 @@
 import type { SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { BODY_SIZE } from '../../core/contract';
-import { restSupport } from './support';
+import { SupportCache } from './support';
+import type { SupportKind } from './support';
 
+const bodyScratch: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 function bodyBox(p: Vec3, shape: { radius: number; height: number }): Box3 {
-  return { min: { x: p.x - shape.radius, y: p.y, z: p.z - shape.radius }, max: { x: p.x + shape.radius, y: p.y + shape.height, z: p.z + shape.radius } };
+  bodyScratch.min.x = p.x - shape.radius;
+  bodyScratch.min.y = p.y;
+  bodyScratch.min.z = p.z - shape.radius;
+  bodyScratch.max.x = p.x + shape.radius;
+  bodyScratch.max.y = p.y + shape.height;
+  bodyScratch.max.z = p.z + shape.radius;
+  return bodyScratch;
 }
 
 /** Tests and benches switch corpse holding off to compare; the game leaves it on. */
@@ -44,6 +52,12 @@ interface Pose {
 }
 
 export class CorpseHold {
+  /** RULE 1's verdict, cached on (position, world stamp): a refused, still corpse does not query again. */
+  private readonly support = new SupportCache();
+  /** The last support verdict of a still body (tests, meters: 'mixed' bodies are counted). */
+  supportKind(): SupportKind {
+    return this.support.last();
+  }
   private settled = false;
   private settledVersion = NaN;
   private settledCount = -1;
@@ -68,7 +82,7 @@ export class CorpseHold {
       before.vel.y === after.vel.y &&
       before.vel.z === after.vel.z &&
       // RULE 1 (support.ts): wholly carried by STATIC ground — a body half over an edge is never held
-      restSupport(ctx, after.pos, shape.radius, bodyBox(after.pos, shape));
+      this.support.ok(ctx, after.pos, shape.radius, bodyBox(after.pos, shape));
     this.settled = same;
     this.settledVersion = ctx.physics.dynamicVersion();
     this.settledCount = ctx.level.solids.length;

@@ -6,7 +6,7 @@ import { box3 } from '../../core/math';
 import type { Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { flatLevel } from '../enemies/testkit';
-import { restSupport, WorldStamp } from './support';
+import { restSupport, SupportCache, supportKind, WorldStamp } from './support';
 
 const R = 0.35;
 const H = 1.7;
@@ -17,37 +17,72 @@ function ctxWith(solids: Solid[], height?: (x: number, z: number) => number): { 
 }
 const slab = (): Solid => ({ id: 1, box: box3(-3, 0, -3, 3, 4, 3), material: 'stone' }) as Solid;
 
-describe('restSupport (rule 1)', () => {
-  it('flat ground and a slab\'s middle: supported; feet off their grounding by more than 0.02 m: not', () => {
+const kindAt = (ctx: SimContext, x: number, y: number, z = 0) => supportKind(ctx, { x, y, z }, R, body({ x, y, z }));
+const top = (id: number, x0: number, x1: number, h: number, z0 = -3, z1 = 3): Solid => ({ id, box: box3(x0, 0, z0, x1, h, z1), material: 'stone' }) as Solid;
+
+describe('supportKind (rule 1): exact from the geometry — the footprint square covered by static tops, or terrain alone', () => {
+  it('flat ground: terrain; a slab\'s middle: solids; feet 3 cm off their ground: none', () => {
     const { ctx } = ctxWith([slab()]);
-    expect(restSupport(ctx, { x: 10, y: 0, z: 0 }, R, body({ x: 10, y: 0, z: 0 }))).toBe(true);
-    expect(restSupport(ctx, { x: 0, y: 4, z: 0 }, R, body({ x: 0, y: 4, z: 0 }))).toBe(true);
-    expect(restSupport(ctx, { x: 10, y: 0.03, z: 0 }, R, body({ x: 10, y: 0.03, z: 0 }))).toBe(false);
+    expect(kindAt(ctx, 10, 0)).toBe('terrain');
+    expect(kindAt(ctx, 0, 4)).toBe('solids');
+    expect(kindAt(ctx, 10, 0.03)).toBe('none');
   });
-  it('every footprint sample must be carried: held to the lip minus 0.9 R, never past it', () => {
+  it('flush to the edge (square edge = slab edge): covered; 1 mm over: not; 1 cm over (the reviewer\'s 0.34 m): not', () => {
     const { ctx } = ctxWith([slab()]);
-    const at = (x: number) => restSupport(ctx, { x, y: 4, z: 0 }, R, body({ x, y: 4, z: 0 }));
-    expect(at(3 - 0.9 * R)).toBe(true);
-    expect(at(3 - 0.9 * R + 0.01)).toBe(false);
-    expect(at(3)).toBe(false);
-    expect(at(3.1)).toBe(false);
+    expect(kindAt(ctx, 3 - R, 4)).toBe('solids');
+    expect(kindAt(ctx, 3 - R + 0.0011, 4)).toBe('none');
+    expect(kindAt(ctx, 3 - 0.34, 4)).toBe('none');
+    expect(kindAt(ctx, 3, 4)).toBe('none');
   });
-  it('slopes of 10, 18, 25° are supported (the slope bound is core\'s MAX_WALK_SLOPE_DEG)', () => {
-    for (const deg of [10, 18, 25]) {
-      const k = Math.tan((deg * Math.PI) / 180);
-      const h = (x: number, z: number) => k * x;
-      const { ctx } = ctxWith([], h);
-      // its grounding stands it on the uphill corner (the highest of the centre and four corners at 0.9 R)
-      const y = Math.max(h(0, 0), h(0.9 * R, 0));
-      expect(restSupport(ctx, { x: 0, y, z: 0 }, R, body({ x: 0, y, z: 0 })), `${deg}°`).toBe(true);
+  it('a 10 cm gap between two slabs under the square (between any sample columns): not supported', () => {
+    const { ctx } = ctxWith([top(11, -3, 0.1, 4), top(12, 0.2, 3, 4)]);
+    expect(kindAt(ctx, 0, 4)).toBe('none'); // the gap x 0.10…0.20 between sample columns
+  });
+  it('a flush seam between two slabs: covered', () => {
+    const { ctx } = ctxWith([top(13, -3, 0, 4), top(14, 0, 3, 4, -3, 0), top(15, 0, 3, 4, 0, 3)]);
+    expect(kindAt(ctx, 0, 4)).toBe('solids');
+  });
+  it('a 0.20 m step under the square: not supported (the lower top is outside the 2 cm band)', () => {
+    const { ctx } = ctxWith([top(16, -3, 0, 4), top(17, 0, 3, 3.8)]);
+    expect(kindAt(ctx, 0, 4)).toBe('none');
+  });
+  it('a 49° terrain slope: terrain (no slope arithmetic: grounded is the whole test)', () => {
+    const k = Math.tan((49 * Math.PI) / 180);
+    const h = (x: number) => k * x;
+    const { ctx } = ctxWith([], (x) => h(x));
+    const y = Math.max(h(0), h(0.9 * R));
+    expect(kindAt(ctx, 0, y)).toBe('terrain');
+  });
+  it('part slab, part flush terrain: mixed (not supported)', () => {
+    // a slab whose top is flush with the y 0 terrain, under half the square
+    const flat: Solid = { id: 19, box: box3(-3, -1, -3, 0, 0, 3), material: 'stone' } as Solid;
+    const c2 = ctxWith([flat]);
+    expect(kindAt(c2.ctx, 0, 0)).toBe('mixed');
+    expect(restSupport(c2.ctx, { x: 0, y: 0, z: 0 }, R, body({ x: 0, y: 0, z: 0 }))).toBe(false);
+  });
+  it('a movable deck beside a fixed floor: 2.5 cm off the square refuses it; 6 cm does not', () => {
+    for (const [gap, want] of [[0.025, 'none'], [0.06, 'solids']] as const) {
+      const { ctx, sim } = ctxWith([top(20, -3, R, 1)]);
+      sim.physics.setDynamicSolids([{ id: 21, box: box3(R + gap, 0, -3, 3, 1, 3), material: 'wood' } as Solid]);
+      expect(kindAt(ctx, 0, 1), `deck ${gap * 100} cm beside`).toBe(want);
     }
   });
-  it('a dynamic solid under a sample, or touching the body, is never support', () => {
+  it('a dynamic top under the square, or touching the body: none', () => {
     const { ctx, sim } = ctxWith([]);
-    sim.physics.setDynamicSolids([{ id: 2, box: box3(-3, 0, -3, 3, 4, 3), material: 'wood' } as Solid]);
-    expect(restSupport(ctx, { x: 0, y: 4, z: 0 }, R, body({ x: 0, y: 4, z: 0 })), 'on it').toBe(false);
-    expect(restSupport(ctx, { x: 3.38, y: 0, z: 0 }, R, body({ x: 3.38, y: 0, z: 0 })), 'touching it').toBe(false);
-    expect(restSupport(ctx, { x: 4, y: 0, z: 0 }, R, body({ x: 4, y: 0, z: 0 })), 'clear of it').toBe(true);
+    sim.physics.setDynamicSolids([{ id: 22, box: box3(-3, 0, -3, 3, 4, 3), material: 'wood' } as Solid]);
+    expect(kindAt(ctx, 0, 4), 'on it').toBe('none');
+    expect(kindAt(ctx, 3 + R + 0.03, 0), 'touching it').toBe('none');
+    expect(kindAt(ctx, 4, 0), 'clear of it').toBe('terrain');
+  });
+  it('SupportCache: a refused, stationary body does not query again until it moves or the world changes', () => {
+    const { ctx, sim } = ctxWith([slab()]);
+    const c = new SupportCache();
+    const p = { x: 3, y: 4, z: 0 };
+    for (let i = 0; i < 50; i++) expect(c.ok(ctx, p, R, body(p))).toBe(false);
+    expect(c.checks).toBe(1);
+    sim.physics.setDynamicSolids([]);
+    c.ok(ctx, p, R, body(p));
+    expect(c.checks).toBe(2);
   });
 });
 

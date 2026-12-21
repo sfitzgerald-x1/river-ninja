@@ -22,7 +22,7 @@ import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from '
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
 import { CorpseHold } from '../shared/corpse';
-import { restSupport, WorldStamp } from '../shared/support';
+import { bodyFree, SupportCache, WorldStamp } from '../shared/support';
 import { slashReach, swipeReach, TACTICS } from './tactics';
 import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
 
@@ -1303,7 +1303,12 @@ export class NinjaActor implements EnemyActor {
     // RULE 2: never asleep (by distance or held) across a change of the world under it until one full update has run
     // grounded in the world as it is now
     const wc = ctx ?? (this.squad.lastContext as SimContext | null);
-    if (wc && this.world.changed(wc)) return false;
+    if (wc && this.world.changed(wc)) {
+      // a change the body is untouched by (still exactly supported, its box free) is not visible in it: re-mark, no update;
+      // one it is touched by takes one full update at any distance
+      if (this.grounded && this.staticSupport(wc) && bodyFree(wc, this.bounds())) this.world.mark(wc);
+      else return false;
+    }
     if (ctx) this.squad.observe(ctx); // (core passes the step's context: ONE group read per step for the squad)
     if (!this.atRest()) return false;
     // E-SLEEP.5: never while ANOTHER living body (any group or faction) is close enough to touch it — separation would
@@ -1337,27 +1342,11 @@ export class NinjaActor implements EnemyActor {
     const c = this.squad!.lastContext as SimContext | null;
     return c === null || this.staticSupport(c);
   }
-  /** Its support at its feet is terrain or one of the level's own solids (cached while it has not moved). */
-  private supportAt: Vec3 | null = null;
-  private supportStatic = false;
-  private supportVersion = NaN;
-  private supportCount = -1;
-  /** Re-checked whenever it moved, the dynamic solids changed (PhysicsWorld.dynamicVersion) or a static solid was added. */
+  /** RULE 1 (shared/support.ts): its footprint square wholly covered by static solid tops at its feet, or on terrain
+   *  alone; nothing dynamic under or touching it. The verdict is cached on (position, world stamp). */
+  private readonly support = new SupportCache();
   private staticSupport(ctx: SimContext): boolean {
-    const p = this.pos;
-    const c = this.supportAt;
-    const v = ctx.physics.dynamicVersion();
-    const n = ctx.level.solids.length;
-    if (c && c.x === p.x && c.y === p.y && c.z === p.z && v === this.supportVersion && n === this.supportCount) return this.supportStatic;
-    // RULE 1 (shared/support.ts): its feet where its grounding puts them, EVERY footprint sample carried by STATIC ground
-    // within a rest slope's drop, and no moving solid under a sample or touching its body — a body with any part of its
-    // footprint over a lip, a rim or a slab's edge is not supported for a hold (the reviewer's re-read of 4a1e579a)
-    const ok = restSupport(ctx, p, R, this.bounds());
-    this.supportStatic = ok;
-    this.supportAt = { x: p.x, y: p.y, z: p.z };
-    this.supportVersion = v;
-    this.supportCount = n;
-    return ok;
+    return this.support.ok(ctx, this.pos, R, this.bounds());
   }
   /**
    * The opening of every update after its slept credit: placement, its squad's step context, the distraction feed, a
