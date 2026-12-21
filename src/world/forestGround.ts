@@ -23,6 +23,7 @@ import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import type { StretchRecord } from './stretch';
 import { RELIEF_OF } from './ascent/build';
+import { LEG4_LOOP_CLEARINGS, LEG4_LOOP_SHELF } from './relief';
 
 export const FOREST_GROUND_ON = { on: true };
 export const FOREST_GROUND = {
@@ -34,7 +35,7 @@ export const FOREST_GROUND = {
    *  round the tip): its bed brought down to `deep` m under the surface — past the swim depth (0.8) — over its whole width,
    *  from the fall's lip (z 538: the strip up to it was a wade, the lead 3575d74d) to the spur's tip; each face's plane carried `under` m into the water, so the first dry
    *  vertex beside the water is already high on the face */
-  channel: { z0: 538, deep: 1.6, under: 1.5 },
+  channel: { z0: 538, deep: 1.6, under: 1.5, lip: 2.5 },
   spur: { z0: 534, z1: 678, width: 13 },
   /** from the row after the fall's lip (538) — its south end a face rising from row 536, which stays as it is — to the tip */
   wall: { z0: 538, z1: 678, x1: 128 },
@@ -201,12 +202,21 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     // (the fall's lip row itself: between the faces it drops to the fall below it — the reach's round end leaves a strip of
     // shallow water and dry bed at the brink, footing at the top of an 11.5 m fall; with the lip row down at the fall's own
     // ground the water there is deep and the dry edge is the fall's face)
+    // (to 2.5 m under the lip's surface — no lower: the drawn reach's lip vertex may stand at most 2.6 m over its bed where
+    // the fall is a cliff cell's, World Art's `waterContact`; the dry edge the reach's round end leaves at the brink then
+    // reads too steep to stand on, the fall's face a metre south of it)
     const rL = row(F.channel.z0);
     const rv = R.at(543.1);
     if (rv)
       for (let c = col(rv.x - rv.w / 2); c <= col(rv.x + rv.w / 2); c++) {
         const i = rL * C + c;
-        const below = Math.min(H[i - C], H[i - 2 * C]);
+        const lipBed = 61.5 - F.channel.lip;
+        // (the outer 2 m each side — beyond the reach's round end, dry: the faces' feet come up there, steep beside the lip)
+        if (Math.abs(X(c) - rv.x) >= rv.w / 2 - 2) {
+          raise(i, F.surface + 4);
+          continue;
+        }
+        const below = Math.max(Math.min(H[i - C], H[i - 2 * C]), lipBed);
         if (H[i] < F.surface + 0.5 && below < H[i]) set(i, below);
       }
   }
@@ -271,6 +281,9 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
       for (let c = col(xe - W.band); c < col(xe); c++) {
         const x = X(c);
         if (x >= xe - 1e-6) continue;
+        // (the forest loop's graded ground — the bench's shelf and its clearings — stays level as graded: its edge beyond the
+        // walker's floor is its own back face's foot, which reads steep)
+        if ([LEG4_LOOP_SHELF, ...Object.values(LEG4_LOOP_CLEARINGS)].some((q) => x >= q.x0 - 1e-6 && x <= q.x1 + 1e-6 && z >= q.z0 - 1e-6 && z <= q.z1 + 1e-6)) continue;
         // the nearest edge point (west of it) and the highest floor within reach
         let d = Infinity;
         let hR = 0;
