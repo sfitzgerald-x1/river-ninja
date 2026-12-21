@@ -14,7 +14,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, box3, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { GroundPlanner, isPartial, PENDING } from './groundPath';
@@ -1064,8 +1064,22 @@ export class BanditActor implements EnemyActor, HoldMember {
     const n = ctx.level.solids.length;
     const c = this.holdAt;
     if (c && c.x === p.x && c.y === p.y && c.z === p.z && c.v === v && c.n === n) return c.ok;
-    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
-    let ok = Number.isFinite(g.y) && Math.abs(p.y - g.y) <= 0.02 && (g.solid === null || ctx.level.solids.includes(g.solid));
+    // the support the physics stands it on: the highest ground under its FOOTPRINT (terrain at the centre and the four
+    // corners at 0.9 R, solids under its full radius — PhysicsWorld.groundUnder's rule): a body resting on a slope
+    // stands on its uphill corner, above the ground under its centre (the enemies coder's 4a1e579a, the same rule)
+    const fromY = p.y + 0.05;
+    const r9 = R * 0.9;
+    const ph = ctx.physics;
+    let top = Math.max(ph.terrainHeight(p.x, p.z), ph.terrainHeight(p.x - r9, p.z - r9), ph.terrainHeight(p.x + r9, p.z - r9), ph.terrainHeight(p.x - r9, p.z + r9), ph.terrainHeight(p.x + r9, p.z + r9));
+    let sup: Solid | null = null;
+    for (const q of ph.querySolids(box3(p.x - R, fromY - 50, p.z - R, p.x + R, fromY + 1e-6, p.z + R))) {
+      if (q.box.max.y <= fromY + 1e-6 && q.box.max.y > top) {
+        top = q.box.max.y;
+        sup = q;
+      }
+    }
+    // standing ON it (its feet at the support's top), on terrain or one of the level's own solids
+    let ok = Number.isFinite(top) && Math.abs(p.y - top) <= 0.02 && (sup === null || ctx.level.solids.includes(sup));
     if (ok) {
       const body = bodyBox({ pos: p, radius: R + 0.02, height: H + 0.02 });
       for (const d of ctx.physics.dynamicSolids()) if (boxesOverlap(body, d.box)) ok = false;
@@ -1074,6 +1088,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     return ok;
   }
   private holdAt: { x: number; y: number; z: number; v: number; n: number; ok: boolean } | null = null;
+  /** SQUAD HOLD: the step its held tick last ran (an update asked in the same step returns at once). */
+  private heldAt = NaN;
   /**
    * SQUAD HOLD (HoldMember): its post grown by everything that reaches it before the next step's test — its sight
    * (seated or standing, unaware), the loudest sound it hears (× BANDIT.hearingMul), the body-discovery range, and a
@@ -1108,6 +1124,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (this.left || this.retired || this.dead) return;
     if (this.tickedAt === ctx.time) return; // once per step: its update or this, never both
     this.tickedAt = ctx.time;
+    this.heldAt = ctx.time;
     const dt = ctx.dt;
     this.now = ctx.time;
     // (updateCount counts update() runs — the sleep tests' measure of work: a held step is not one)
@@ -1250,6 +1267,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private readonly corpse = new CorpseHold();
   update(ctx: SimContext): void {
     if (this.dead && this.corpse.done(ctx)) return; // (CORPSE HOLD: its held step already ran this step)
+    if (this.heldAt === ctx.time) return; // (SQUAD HOLD: its held tick already ran this step — canSleep asked outside the Sim)
     const dt = ctx.dt;
     this.updateCount++;
     // GONE (despawned / fled / vault called off): fully inert — the Sim removes it after this step's actor loop.

@@ -223,3 +223,44 @@ describe('SQUAD HOLD (bandit) (4): the passive drawn clock is the same at full r
         expectSame(r);
       });
 });
+
+// the enemies coder's 4a1e579a, the same two fixes for the grunt: (a) a held member's support is the highest ground under
+// its FOOTPRINT (the physics' groundUnder rule), not under its centre — a grunt resting on a slope stands on its uphill
+// corner, above the ground under its centre, so it could never hold; (b) canSleep asked outside the Sim (or twice) runs
+// its held tick: its update in the same step must then return at once, or its clocks advance twice
+describe('SQUAD HOLD (bandit) (5): a cell on a SLOPE holds; canSleep asked twice never advances a clock twice', () => {
+  for (const [deg, g] of [[10, 440], [18, 441], [25, 442]] as const)
+    it(`two grunts at rest on a ${deg}° slope (a guard and a sitter): held, identical to both controls on every tick`, () => {
+      const k = Math.tan((deg * Math.PI) / 180);
+      const make = () => ({
+        spawns: [spawn(6091, at(-2, 0, 0), PI, { groupId: g }), spawn(6092, at(3, 0, 1), PI, { groupId: g, rest: 'sit' })],
+        level: flatLevel([], [], (x, z) => k * (0.8 * x + 0.6 * z)),
+        player: at(0, 0, 40),
+      });
+      const r = runThree(make, Math.round(8 / FIXED_DT), (_i, w) => {
+        Object.assign(w.player.pos, { x: 0, y: w.sim.physics.groundHeight(0, 40, 100).y, z: 40 });
+      }, g);
+      expect(r.heldSteps, 'held on the slope').toBeGreaterThan(300);
+      expectSame(r);
+    });
+
+  for (const act of [true, false])
+    it(`canSleep asked twice before every step (activation ${act ? 'on' : 'off'}): every grunt's state as when only the Sim asks`, () => {
+      const make = () => ({ spawns: [spawn(6101, at(0, 0, 0), PI, { groupId: 445 }), spawn(6102, at(3, 0, 1), PI, { groupId: 445, rest: 'sit' })], level: wideFlat(), player: at(0, 0, 40) });
+      const rows = (ask: boolean) => {
+        const m = make();
+        const w = setup(m.spawns, m.player, m.level, 0, { activation: act, check: false });
+        const out: string[][] = [];
+        for (let i = 0; i < Math.round(6 / FIXED_DT); i++) {
+          if (i === 240) Object.assign(w.player.pos, at(0, 0, 6)); // he walks in: the cell wakes
+          if (ask) for (let n = 0; n < 2; n++) for (const b of w.bandits()) b.canSleep(w.ctx());
+          w.step(emptyInput());
+          out.push(w.bandits().map(snap));
+        }
+        return out;
+      };
+      const base = rows(false);
+      const asked = rows(true);
+      for (let i = 0; i < base.length; i++) if (asked[i].join('|') !== base[i].join('|')) expect(asked[i], `tick ${i}`).toEqual(base[i]);
+    });
+});
