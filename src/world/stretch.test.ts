@@ -23,9 +23,13 @@ import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { VALLEY_EDGES } from './relief';
 import { dzOf, jz, JOURNEY_STRETCH, STRETCH_OF } from './stretch';
+import { PALACE_GROUND_ON } from './palaceGround';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 2_400_000;
+
+// (the stretch alone: the palace fortress's ground — the post-stretch edit — is off here; `palaceGround.test.ts` checks it)
+PALACE_GROUND_ON.on = false;
 
 function both(seed: number): { a: Level; b: Level } {
   JOURNEY_STRETCH.on = false;
