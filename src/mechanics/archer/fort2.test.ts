@@ -13,6 +13,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { box3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
 import { ARCHER_AI } from './archer';
+import { PRESSURE, slotHolders } from './pressure';
 import { archerSpawn, arena, at, flatLevel, solid } from './testkit';
 
 const FORT = 7;
@@ -68,6 +69,7 @@ function chase(engaged: boolean, seconds = 90) {
   w.step();
   w.alertAll();
   let maxDrawing = 0;
+  let maxHolders = 0;
   for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
     const ang = (i * FIXED_DT * 6) / 9;
     const p = w.player.pos as Vec3;
@@ -75,9 +77,10 @@ function chase(engaged: boolean, seconds = 90) {
     p.z = -Math.cos(ang) * 9;
     w.step();
     maxDrawing = Math.max(maxDrawing, w.archers.filter((a) => (a as unknown as { shot: string }).shot === 'draw').length);
+    maxHolders = Math.max(maxHolders, slotHolders(w.sim.physics, w.player.id).length);
   }
   const rel = w.releases().map((e) => ({ t: e.time, by: e.p.ownerId as number }));
-  return { w, rel, maxDrawing };
+  return { w, rel, maxDrawing, maxHolders };
 }
 const gaps = (rel: { t: number }[]) => rel.slice(1).map((r, k) => r.t - rel[k].t);
 
@@ -100,11 +103,14 @@ describe('THE FORT VOLLEY (the boss engaged)', () => {
     expect(w.archers.filter((a) => (by[a.id] ?? 0) > 0).length).toBeGreaterThanOrEqual(2);
     expect(repeats).toBeLessThanOrEqual(Math.floor(rel.length / 4));
   });
-  it('(d) before he engages (and after): no fort limit — draws overlap and releases come closer than the gap', () => {
-    const { rel, maxDrawing } = chase(false);
+  // RESTATED for the archer budget (the lead's ruling (i′)): "draws overlap" is gone — before he engages the budget queues
+  // the posts like any archers and rotates their turns, so two draws no longer start together; there is still no FORT limit.
+  it('(d) before he engages (and after): no fort limit; at most k hold a turn at once; releases come closer together than the fort\'s gap', () => {
+    const { rel, maxDrawing, maxHolders } = chase(false);
     const g = gaps(rel);
-    console.log(`[volley] not engaged: ${rel.length} releases in 90 s, min gap ${Math.min(...g).toFixed(2)} s, most drawing at once ${maxDrawing}`);
-    expect(maxDrawing).toBeGreaterThanOrEqual(2);
+    console.log(`[volley] not engaged: ${rel.length} releases in 90 s, min gap ${Math.min(...g).toFixed(2)} s, most drawing at once ${maxDrawing}, most holding a turn ${maxHolders}`);
+    expect(maxHolders).toBeLessThanOrEqual(PRESSURE.k);
+    expect(maxDrawing).toBeLessThanOrEqual(PRESSURE.k);
     expect(Math.min(...g)).toBeLessThan(ARCHER_AI.fortVolleyGap);
   });
 });
@@ -201,7 +207,13 @@ describe('THE VOLLEY — the turn goes only to a post that can start a draw now 
 });
 
 describe('THE VOLLEY — the engagement edges (review)', () => {
+  // RESTATED (its PRECONDITION only, the lead's ruling (i′)): the budget rotates the posts' turns before he engages, so two
+  // posts drawing together is built with the budget raised to k = 3 inside this test; its RULE is asserted exactly as before.
+  // (This does NOT show that the precondition — two posts drawing at once — arises under k = 2: it need not.)
   it('on the step the boss engages, at most one draw under way survives (the earliest started)', () => {
+    const k0 = PRESSURE.k;
+    PRESSURE.k = 3;
+    try {
     const { w, boss } = posted(POSTS, at(0, 0, -9), false);
     // the player circles 9 m round the court (as the chase) until two posts are drawing together (no fort limit yet)
     for (let i = 0; i < Math.round(90 / FIXED_DT) && drawing(w) < 2; i++) {
@@ -219,6 +231,9 @@ describe('THE VOLLEY — the engagement edges (review)', () => {
     expect(drawing(w)).toBe(1);
     expect(w.archers.find((a) => (a as unknown as { shot: string }).shot === 'draw')!.id).toBe(earliest);
     expect(w.archers.reduce((n, a) => n + a.aborts.volley, 0)).toBe(started.length - 1);
+    } finally {
+      PRESSURE.k = k0;
+    }
   });
   it('after he disengages (or dies, or resets) the next engagement starts clean: no wait on the old fight', () => {
     const { w, boss } = posted(POSTS, at(0, 0, -9), true);

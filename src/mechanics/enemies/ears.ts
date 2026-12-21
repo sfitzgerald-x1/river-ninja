@@ -17,15 +17,29 @@ export interface Impact {
   from: Vec3 | null;
 }
 
+/** A projectile launched (the 'throw' event): its launch pose, for the held cells' wake test (Squad.held). */
+export interface Flight {
+  ownerId: number;
+  pos: Vec3;
+  vel: Vec3;
+  time: number;
+  kind?: string;
+}
+
 export class Ears {
   private readonly owners = new Map<number, { ownerId: number; from: Vec3 }>();
   readonly impacts: Impact[] = [];
+  /** Launches of the last few seconds (SQUAD HOLD: a held cell wakes when one's flight line crosses its wake box).
+   *  Stamped with the sim time of the step that heard them (`time`, as `tick` keeps it). */
+  readonly flights: Flight[] = [];
   private seq = 0;
   private time = 0;
 
   constructor(events: EventBus<GameEvents>) {
     events.on('throw', (e) => {
       this.owners.set(e.projectileId, { ownerId: e.ownerId, from: { ...e.pos } });
+      this.flights.push({ ownerId: e.ownerId, pos: { ...e.pos }, vel: { ...e.vel }, time: this.time, kind: e.kind });
+      if (this.flights.length > 256) this.flights.shift();
       if (this.owners.size > 512) this.owners.delete(this.owners.keys().next().value as number);
     });
     events.on('projectileImpact', (e) => {
@@ -44,12 +58,16 @@ export class Ears {
     if (time - this.time > FIXED_DT * 1.5) for (const im of this.impacts) if (im.time === this.time) im.time = time - FIXED_DT;
     this.time = time;
     while (this.impacts.length && time - this.impacts[0].time > 1) this.impacts.shift();
+    while (this.flights.length && time - this.flights[0].time > FLIGHT_KEEP) this.flights.shift();
   }
 
   get lastSeq(): number {
     return this.seq;
   }
 }
+
+/** s a launch is kept for the wake test: longer than any player projectile flies (a shuriken's 2 s life, Fire's 1.5 s). */
+export const FLIGHT_KEEP = 3;
 
 const registry = new WeakMap<PhysicsWorld, Ears>();
 /** The distraction feed of this context's simulation (created, and subscribed, on first use). */
