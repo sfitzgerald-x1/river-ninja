@@ -176,13 +176,14 @@ export class HuntController {
         this.notePunish(s, now + HUNT_PUNISH.swingActive + HUNT_PUNISH.grace);
       }
     });
-    // BREAKING THE TRUCE: his APPLIED hit on a member — it damaged or killed (a refused hit raises no `hit`) — or his
-    // assassination of one
+    // BREAKING THE TRUCE (the contract's #474 wording): each APPLIED hit of his on an authored member that damages or kills
+    // it breaks it at once, after that hit's `hit` (an assassination is a hit like any: it breaks only if it lands — a
+    // refused or failed attempt raises no `hit`); a hit that only WAKES (applied, no damage) breaks it at the controller's
+    // next step, after the wake's `ambush` / 'started'
     ctx.events.on('hit', (e) => {
-      if (e.attackerId === this.playerId && this.memberIds.has(e.targetId) && (e.damage > 0 || e.killed)) this.breakTruce(ctx, this.eventNow);
-    });
-    ctx.events.on('assassinate', (e) => {
-      if (e.attackerId === this.playerId && this.memberIds.has(e.targetId)) this.breakTruce(ctx, this.eventNow);
+      if (e.attackerId !== this.playerId || !this.memberIds.has(e.targetId)) return;
+      if (e.damage > 0 || e.killed) this.breakTruce(ctx, this.eventNow);
+      else this.wakeBreaks.add(e.targetId);
     });
     ctx.events.on('throw', (e) => {
       if (e.ownerId !== this.playerId) return;
@@ -308,6 +309,8 @@ export class HuntController {
   /** BREAKING THE TRUCE: until when the glade gives him no shelter (his last damaging / waking hit + HUNT_TRUCE.breakFor) */
   private truceUntil = -Infinity;
   private truceSignalled = false;
+  /** members hit by him with no damage this step: if that hit wakes them, the wake breaks the truce */
+  private readonly wakeBreaks = new Set<number>();
   /** the ids of this hunt's members (its authored hunters), for his hits on them */
   private memberIds = new Set<number>();
   /** Is the truce broken at `t` (a hit of his damaged or woke a member within HUNT_TRUCE.breakFor s)? */
@@ -320,11 +323,15 @@ export class HuntController {
   }
   private breakTruce(ctx: SimContext, t: number): void {
     this.truceUntil = t + HUNT_TRUCE.breakFor;
-    if (!this.truceSignalled) {
-      this.truceSignalled = true;
-      // (proposed contract event; VFX: the glade's lanterns gutter while it is broken)
-      ctx.events.emit('huntTruce' as never, { huntId: this.hunt.id, state: 'broken', until: this.truceUntil } as never);
-    }
+    this.truceSignalled = true;
+    // ONE 'broken' PER QUALIFYING HIT, each with its new `until` (the contract's #474; the lanterns' timing follows it)
+    ctx.events.emit('huntTruce' as never, { huntId: this.hunt.id, state: 'broken', until: this.truceUntil } as never);
+  }
+  /** the hunt's END and his death clear a broken truce WITHOUT a 'restored' (nothing is saved: a resume starts steady) */
+  private clearTruce(): void {
+    this.truceUntil = -Infinity;
+    this.truceSignalled = false;
+    this.wakeBreaks.clear();
   }
   /** Is he (his bounds' centre) inside a glade now? */
   inGlade(p: Actor | null): boolean {
@@ -349,6 +356,7 @@ export class HuntController {
       this.listening = true;
       ctx.events.on('playerDied', () => {
         this.died = true;
+        this.clearTruce();
       });
     }
     if (!this.keeper) {
@@ -358,10 +366,6 @@ export class HuntController {
     // (FROM OUTSIDE) every AUTHORED member; those answering him as an ordinary ambush are not the hunt's until he is back
     const authored = ctx.actors.filter((a): a is Hunter => isHunter(a) && a.huntAuthoredOf() === this.hunt.id);
     for (const h of authored) this.memberIds.add(h.id);
-    if (this.truceSignalled && !this.truceBroken(ctx.time)) {
-      this.truceSignalled = false;
-      ctx.events.emit('huntTruce' as never, { huntId: this.hunt.id, state: 'restored' } as never);
-    }
     const answering = authored.filter((h) => h.huntLiving() && h.huntAnswering());
     const hunters = authored.filter((h) => !h.huntAnswering());
     const living = hunters.filter((h) => h.huntLiving());
@@ -387,11 +391,17 @@ export class HuntController {
         this.queued.clear();
         this.stats.ends++;
         ctx.events.emit('hunt', { huntId: this.hunt.id, state: 'ended', reason, awake: 0 });
+        this.clearTruce();
         if (reason === 'cleared') this.done = true;
         return;
       }
     }
     this.died = false;
+    // BREAKING THE TRUCE: 'restored' on the first step at or past `until` — after the END checks, before notice and strikes
+    if (this.truceSignalled && !this.truceBroken(ctx.time)) {
+      this.truceSignalled = false;
+      ctx.events.emit('huntTruce' as never, { huntId: this.hunt.id, state: 'restored' } as never);
+    }
     if (!living.length) {
       if (!answering.length) this.done = true; // nobody left to hunt with (every member dead): the keeper leaves
       return;
@@ -430,13 +440,20 @@ export class HuntController {
         }
     }
     const direct = (h: Hunter) => (h.huntFound() ? wakeOnly.add(h) : wakeGroups.add(h.groupId));
-    for (const h of this.queued) if (h.huntLiving() && h.huntRole() === 'asleep') direct(h);
+    const hitWoken = new Set<number>(); // (BREAKING THE TRUCE) members a no-damage hit of his wakes now
+    for (const h of this.queued)
+      if (h.huntLiving() && h.huntRole() === 'asleep') {
+        direct(h);
+        if (this.wakeBreaks.has(h.id)) hitWoken.add(h.id);
+      }
     this.queued.clear();
+    this.wakeBreaks.clear();
     if (p && !gladeNow) {
       const pb = p.bounds();
       for (const h of asleep) if (overlaps(pb, h.bounds())) direct(h);
     }
     this.wake(ctx, living, asleep, wakeGroups, wakeOnly);
+    for (const id of hitWoken) if (living.some((h) => h.id === id && h.huntRole() !== 'asleep')) this.breakTruce(ctx, ctx.time); // (after its `ambush` / 'started')
 
     // 3. THE CALL: at most one per step
     if (this.active && p && c && !gladeNow && this.phase === 'wave') {
