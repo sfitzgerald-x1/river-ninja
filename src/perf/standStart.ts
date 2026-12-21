@@ -58,3 +58,48 @@ export function fortsSkipped(level: Pick<Level, 'forts' | 'spawns'>): number {
   }
   return n;
 }
+
+/** An explicit ?at= start together with a &stand= is refused (Sol, #458): the start decides which forts are beaten,
+ *  so a stand elsewhere would be measured in a state no run reaches (at=start&stand=<leg 4> kept every boss up). */
+export function atWithStandError(q: URLSearchParams, standGiven: boolean): string | null {
+  return standGiven && q.has('at') ? `&stand= with an explicit ?at=${q.get('at')} is refused: the start decides which forts are beaten, not the stand — drop ?at= (the stand's own section decides)` : null;
+}
+
+/**
+ * The stand start's wiring on the perf page, testable without one: `apply(level)` validates the stand against the level
+ * (standPlan; a refusal THROWS, on every path) and, once accepted, hands the game its start query; `fromPrebuilt(load)`
+ * applies it to the prebuilt level the game will load, catching ONLY a failure to fetch or parse it (Sol, #458: a
+ * refusal was swallowed with it, and the run booted with every boss up); `booted()` refuses a run where it was never
+ * applied (the game neither built nor was the prebuilt level seen).
+ */
+export class StandStart {
+  done = false;
+  info: { at: string; section: string; requested: number } | null = null;
+  constructor(
+    private readonly stand: { x: number; z: number; y?: number },
+    private readonly search: () => string,
+    private readonly setSearch: (search: string) => void,
+  ) {}
+  apply(level: { sections?: readonly SectionLike[] }): void {
+    if (this.done) return;
+    const plan = standPlan(level, this.stand.x, this.stand.z);
+    if ('error' in plan) throw new Error(`perf: ${plan.error}`);
+    const search = standStartSearch(this.search(), this.stand, plan.skip);
+    if (search === null) throw new Error(`perf: ${atWithStandError(new URLSearchParams(this.search()), true)}`);
+    this.setSearch(search);
+    this.info = { at: new URLSearchParams(search).get('at')!, section: plan.section, requested: plan.skip };
+    this.done = true;
+  }
+  async fromPrebuilt(load: () => Promise<{ sections?: readonly SectionLike[] } | null>): Promise<void> {
+    let level: { sections?: readonly SectionLike[] } | null = null;
+    try {
+      level = await load();
+    } catch {
+      level = null; // fetch / parse failed: the build path (or booted()) decides
+    }
+    if (level) this.apply(level); // a refusal reaches the caller
+  }
+  booted(): void {
+    if (!this.done) throw new Error('perf: &stand: the level was neither prebuilt here nor built by the game — refusing to run with the forts behind the stand unbeaten');
+  }
+}

@@ -21,8 +21,8 @@ import type * as THREE from 'three';
 import { BUILD_PROFILE } from '../../world/ascent/build';
 import { pickArenaBoss, StandPoint } from '../../perf/engage';
 import { KeyScript } from '../../perf/keyscript';
-import type { Level, Solid } from '../../core/contract';
-import { fortsSkipped, standPlan, standStartSearch } from '../../perf/standStart';
+import type { Solid } from '../../core/contract';
+import { atWithStandError, fortsSkipped, StandStart } from '../../perf/standStart';
 import { installMemoryStorage } from '../../perf/memoryStorage';
 import { debugAllowed, gatedSearch } from '../../game/debugGate';
 import { parsePrebuilt, prebuiltAssetFor } from '../../game/prebuiltLevel';
@@ -224,36 +224,22 @@ void (async () => {
       probe.note(`far ground ${far}: ${fields} fields drawn, ${tris} triangles, ${(bytes / 2 ** 20).toFixed(2)} MiB`);
     };
   }
-  // &stand= (hold): start AT the stand with every fort the route has passed beaten, through the game's own debug start
-  // (?at=…&skip=n, applied before the player and enemies exist), as real play reaches that point (src/perf/standStart.ts).
-  // n needs the level: the level the game builds (the buildLevel hook below — today's case: the prebuilt asset's path is
-  // relative to game.html, so this page always builds), or the prebuilt asset the game would load (fetched here too;
-  // the game's own fetch is then a cache hit). Neither → the run is refused after boot. The count is the level's own:
-  // the authored section the stand is at (standPlan); a stand at none is refused (thrown from here: the game's boot
-  // fails before anything spawns).
-  let standLevel: ((level: Level) => void) | null = null;
-  if (standAt && hold > 0 && !q.has('at')) {
-    standLevel = (level) => {
-      standLevel = null;
-      const plan = standPlan(level, standAt.x, standAt.z);
-      if ('error' in plan) throw new Error(`perf: ${plan.error}`);
-      const n = plan.skip;
-      const search = standStartSearch(location.search, standAt, n);
-      if (search === null) return;
-      history.replaceState(null, '', `${location.pathname}?${search}${location.hash}`);
-      perf.level.standStart = { at: new URLSearchParams(search).get('at')!, section: plan.section, requested: n };
-      probe.note(`stand start: at ${standAt.x}, ${standAt.z} (section ${plan.section}), the first ${n} fort(s) to be beaten (the game's debug start)`);
-    };
+  // &stand= (hold): start AT the stand with the forts behind it beaten, through the game's own debug start (?at=…&skip=n,
+  // applied before the player and enemies exist), as real play reaches that point. The count is the level's own: the
+  // authored section the stand is at (src/perf/standStart.ts). It is judged on the prebuilt level the game will load
+  // (fetched here too) and on the level the game builds (the buildLevel hook below); a refusal throws on either path,
+  // and a run where neither was seen is refused after boot. ?at= together with &stand= is refused outright.
+  const atStand = hold > 0 ? atWithStandError(q, !!standAt) : null;
+  if (atStand) throw new Error(`perf: ${atStand}`);
+  const standStart = standAt && hold > 0 ? new StandStart(standAt, () => location.search, (search) => history.replaceState(null, '', `${location.pathname}?${search}${location.hash}`)) : null;
+  if (standStart) {
     const assets = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
     const url = prebuiltAssetFor(new URLSearchParams(gatedSearch()), assets);
-    if (url) {
-      try {
+    if (url)
+      await standStart.fromPrebuilt(async () => {
         const res = await fetch(url);
-        if (res.ok) standLevel(parsePrebuilt(await res.text()));
-      } catch {
-        // (the buildLevel hook applies it if the game builds instead)
-      }
-    }
+        return res.ok ? parsePrebuilt(await res.text()) : null;
+      });
   }
   // time the level build on the real load path (the registry's buildLevel, called by the game entry)
   const { components } = await import('../../game/registry');
@@ -262,7 +248,7 @@ void (async () => {
     const tb = performance.now();
     const level = buildLevel();
     perf.load.buildLevelMs = performance.now() - tb;
-    standLevel?.(level);
+    standStart?.apply(level); // (a refusal throws out of the game's boot, before anything spawns)
     for (const [k, v] of Object.entries(BUILD_PROFILE)) perf.load[`build:${k}`] = v;
     probe.note(`buildLevel ${perf.load.buildLevelMs.toFixed(0)} ms`);
     return level;
@@ -270,7 +256,11 @@ void (async () => {
   const t0 = performance.now();
   await import('../../game/main');
   cap.bootedAt = performance.now();
-  if (standLevel) throw new Error('perf: &stand: the level was neither prebuilt here nor built by the game — refusing to run with the forts behind the stand unbeaten');
+  if (standStart) {
+    standStart.booted();
+    perf.level.standStart = { ...standStart.info! };
+    probe.note(`stand start: at ${standAt!.x}, ${standAt!.z} (section ${standStart.info!.section}), the first ${standStart.info!.requested} fort(s) beaten (the game's debug start)`);
+  }
   perf.load.moduleStartMs = t0;
   perf.load.bootedMs = cap.bootedAt;
   perf.gpu = gpuName();
