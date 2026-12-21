@@ -770,6 +770,38 @@ describe('four-boss signals', () => {
     const dropped = run(true);
     expect(dropped.warm).toBe(0); expect(dropped.count).toBe(0); // broken: faded out, never lit
   });
+  it('an announced ring (litEvent) lights on its groundTellLit, never on the clock: past dangerStart it is still the warning; another id changes nothing', () => {
+    const run = (mode: 'none' | 'lit' | 'other' | 'clock') => {
+      const { bus, vfx, stamps } = harness();
+      const her = windup('shogun'); her.id = 2; her.boss = 'dragonEmpress'; her.anim = 'levitate'; her.pos = v3(0, 0, -12);
+      const scarlet = new T.Color('#e3310b'), orange = new T.Color('#ff6721'), c = new T.Color();
+      const warm = () => {
+        let n = 0;
+        for (let i = 0; i < stamps.count; i++) {
+          c.fromBufferAttribute(stamps.instanceColor!, i);
+          const k = (c.g - scarlet.g) / (orange.g - scarlet.g), on = scarlet.clone().lerp(orange, Math.min(1, Math.max(0, k)));
+          if (k >= -0.05 && k <= 1.05 && Math.abs(c.r - on.r) + Math.abs(c.g - on.g) + Math.abs(c.b - on.b) < 0.05) n++;
+        }
+        return n;
+      };
+      vfx.update(0, [her], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', a: v3(0, 0, -6), radius: 8, halfWidth: 0.8, duration: 2.3, startTime: 0,
+        dangerStart: 0.7, hurtHeight: 0.6, tellId: 5, ...(mode === 'clock' ? {} : { litEvent: true }) });
+      vfx.update(0.4, [her], 0.4);
+      vfx.update(0.35, [her], 0.75); // past its dangerStart on the clock
+      const before = warm();
+      if (mode === 'lit') bus.emit('groundTellLit', { ownerId: 2, tellId: 5 });
+      if (mode === 'other') bus.emit('groundTellLit', { ownerId: 2, tellId: 6 });
+      vfx.update(1 / 60, [her], 0.75 + 1 / 60);
+      return { before, after: warm() };
+    };
+    expect(run('clock').before).toBeGreaterThan(20); // without litEvent: the clock, as before
+    const lit = run('lit');
+    expect(lit.before).toBe(0); // announced: still the warning past dangerStart, until its event
+    expect(lit.after).toBeGreaterThan(20); // lit on its event
+    expect(run('other').after).toBe(0); // another tell's event changes nothing
+    expect(run('none').after).toBe(0);
+  });
   it('groundTellCancel is authoritative whenever it arrives: before, on or after ignition the ring fades out harmless; another id changes nothing', () => {
     type Case = 'none' | 'cancel' | 'other' | 'late' | 'ignition' | 'staggerWithId';
     const run = (mode: Case) => {

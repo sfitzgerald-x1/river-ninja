@@ -247,6 +247,55 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
     return stamps;
   };
   const radii = (s: ReturnType<typeof frame>) => s.filter(x => isGround(x.m) && x.tile === Stamp.Stroke).map(x => Math.hypot(x.m.elements[12], x.m.elements[14]));
+  it('announced (litEvent): the warning holds past dangerStart until lit() and lights on it; lit late, it closes late by as much; dropped, it never lights', () => {
+    const ann = { ...armedRing, litEvent: true, tellId: 3 };
+    const t = new FireTell();
+    t.start(ann as never, flatGround);
+    for (const time of [0.69, 0.71, 0.9, 1.2]) {
+      const { stamps, batch } = recorder(); t.draw(time, 0, camera, batch);
+      expect(stamps.filter(x => warm(x.color)), `at ${time}`).toHaveLength(0);
+      expect(t.warningAt(time)).toBe(true);
+    }
+    t.lit(1.25);
+    { const { stamps, batch } = recorder(); t.draw(1.25, 0, camera, batch); expect(stamps.filter(x => warm(x.color)).length).toBeGreaterThan(20); }
+    { const { stamps, batch } = recorder(); t.draw(1.25 + 0.8, 0, camera, batch);
+      const r = radii(stamps); expect(r.reduce((a, b) => a + b, 0) / r.length).toBeCloseTo(4, 0); } // halfway closed 0.8 s after it lit
+    const d = new FireTell(); d.start(ann as never, flatGround);
+    d.drop(0.9, true); d.lit(1.0);
+    { const { stamps, batch } = recorder(); d.draw(1.05, 0, camera, batch); expect(stamps.filter(x => warm(x.color))).toHaveLength(0); }
+    // Without a tellId it cannot be announced: the clock, as before.
+    const c = new FireTell(); c.start({ ...armedRing, litEvent: true } as never, flatGround);
+    { const { stamps, batch } = recorder(); c.draw(0.75, 0, camera, batch); expect(stamps.filter(x => warm(x.color)).length).toBeGreaterThan(20); }
+  });
+  it('her ring\'s warning covers ALL the ground it will sweep: its whole disc, inside each way\'s wall, never past one', () => {
+    const fill = new T.Color('#a3241a');
+    const blots = (st: ReturnType<typeof frame>) => st.filter(x => x.tile === Stamp.Spill && same(x.color, fill)).map(x => ({
+      x: x.m.elements[12], z: x.m.elements[14], size: new T.Vector3().setFromMatrixColumn(x.m, 0).length(), m: x.m }));
+    for (const time of [0.02, 0.35, 0.68]) {
+      const b = blots(frame(armedRing, time));
+      expect(b.length).toBeGreaterThan(10);
+      // Every point of the disc inside the band (to 7.2 m) lies under a blot's solid body (within 0.4 of its size).
+      for (let r = 0.1; r <= 7.2; r += 0.3) for (let k = 0; k < 64; k++) {
+        const a = k * Math.PI * 2 / 64, x = r * Math.cos(a), z = r * Math.sin(a);
+        expect(b.some(q => Math.hypot(q.x - x, q.z - z) <= 0.4 * q.size + 1e-6), `uncovered at r ${r.toFixed(1)}, ${k}`).toBe(true);
+      }
+      expect(frame(armedRing, time).length).toBeLessThanOrEqual(192); // within the cap, interior included
+    }
+    expect(blots(frame(armedRing, 0.75))).toHaveLength(0); // lit: the warning's interior is gone
+    // Walls: rays 10–29 (37.5°–112.5°) reach only 3 m; nothing of the interior lies past 3 m that way.
+    const reach = Array.from({ length: 96 }, (_, k) => (k > 10 && k < 30 ? 3 : 8));
+    const b = blots(frame({ ...armedRing, reach }, 0.35));
+    for (const q of b) for (let j = 0; j < 24; j++) {
+      const p = new T.Vector3(0.45 * Math.cos(j * Math.PI / 12), 0.45 * Math.sin(j * Math.PI / 12), 0).applyMatrix4(q.m);
+      let a = Math.atan2(p.z, p.x); if (a < 0) a += Math.PI * 2;
+      if (a > (38 / 180) * Math.PI && a < (112 / 180) * Math.PI) expect(Math.hypot(p.x, p.z)).toBeLessThanOrEqual(3.01);
+    }
+    // ...and the open ways are still covered.
+    for (let r = 0.1; r <= 7.2; r += 0.3) for (const deg of [180, 225, 270, 315, 0]) {
+      const a = deg * Math.PI / 180, x = r * Math.cos(a), z = r * Math.sin(a);
+      expect(b.some(q => Math.hypot(q.x - x, q.z - z) <= 0.4 * q.size + 1e-6), `open way ${deg}° r ${r.toFixed(1)}`).toBe(true);
+    }
+  });
   it('her ring warns at its starting radius (the exact band, oxblood, its edges brightening), with no fire, then burns and closes', () => {
     for (const time of [0.02, 0.35, 0.68]) {
       const s = frame(armedRing, time);

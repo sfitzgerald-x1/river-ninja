@@ -66,6 +66,9 @@ export class FireTell {
   private armed = false; private warnFor = 0; private warnUntil = -Infinity; private warnLeft = 0; private hurtHeight = Infinity;
   /** A warning whose cast was broken (it will never light): it fades out, harmless, over WARN_FADE s from `dropAt`. */
   private dropAt = NaN; private fade = 1;
+  /** `litEvent` (announced lighting): it stays a warning until its owner's `groundTellLit` arrives, and lights on that
+   *  event, never on a clock. */
+  private announced = false; private litSeen = false;
   // The outline's irregularity, fixed per cast (hashed from its place): per edge, how far its ink reaches past the true
   // edge (out, and a ring's in), how wide its scarlet wash runs each side, and whether a blot sits on it.
   private padOut = new Float32Array(maxEdges); private padIn = new Float32Array(maxEdges);
@@ -115,6 +118,8 @@ export class FireTell {
   // Where the boundary crosses water it lies ON the surface (drawn over it, the danger band reads there too); those
   // steps are marked wet, and no flame flick rises from an edge over water.
   private wetSteps = new Uint8Array(maxEdges * (radialSteps + 1));
+  /** A ring: per edge, the nearest wall limit over its pieces (the farthest from its centre it ever hurts that way). */
+  private edgeMin = new Float64Array(maxEdges);
   private submerged = new Uint8Array(maxEdges);
   private spoke = vectors(maxEdges);
   private p = new T.Vector3(); private along = new T.Vector3();
@@ -216,6 +221,7 @@ export class FireTell {
     this.warnUntil = e.startTime === undefined ? -Infinity : e.startTime + ds; this.warnLeft = e.startTime === undefined ? ds : 0;
     this.dropAt = NaN;
     this.tellId = e.dangerStart !== undefined && e.tellId !== undefined ? e.tellId : -1;
+    this.announced = !!e.litEvent && this.tellId >= 0 && this.endTime !== undefined; this.litSeen = false;
   }
 
   /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
@@ -245,6 +251,8 @@ export class FireTell {
         this.piece(i, chord(from - a0, wedge), chord(to - a0, wedge), Math.min(clear(k), clear(k + 1)), from, to);
       }
     }
+    this.edgeMin.fill(Infinity, 0, this.edges);
+    for (let j = 0; j < this.pieces; j++) this.edgeMin[this.pieceEdge[j]] = Math.min(this.edgeMin[this.pieceEdge[j]], this.pieceLimit[j]);
   }
   private piece(edge: number, t0: number, t1: number, limit: number, a0: number, a1: number) {
     const j = this.pieces - 1;
@@ -292,7 +300,16 @@ export class FireTell {
 
   /** Whether it is still a warning at `time` (it cannot hurt yet). */
   warningAt(time: number) {
-    return this.remaining > 0 && (this.dropAt === this.dropAt || (this.endTime === undefined ? this.warnLeft > 0 : time < this.warnUntil));
+    return this.remaining > 0 && (this.dropAt === this.dropAt || (this.endTime === undefined ? this.warnLeft > 0 : time < this.warnUntil || (this.announced && !this.litSeen)));
+  }
+  /** Its owner's `groundTellLit`: it lights now (from the next frame), whatever any clock says. Lit late, its burn and
+   *  closing start late by as much (the mechanics hurt from the event). Ignored once dropped. */
+  lit(time: number) {
+    if (!this.announced || this.litSeen || this.dropAt === this.dropAt) return;
+    this.litSeen = true;
+    const late = time - this.warnUntil;
+    if (late > 0 && this.endTime !== undefined) this.endTime += late;
+    this.warnUntil = -Infinity;
   }
   /** Its cast was broken in its windup: it never lights; its warning fades out, harmless (no flash). */
   /** `cancelled`: a matching `groundTellCancel`, authoritative whenever it arrives (#409) — even once lit, it fades out
@@ -318,6 +335,8 @@ export class FireTell {
       if (warnLeft <= 0) this.remaining -= simDt;
     } else {
       warnLeft = this.warnUntil - time; this.remaining = Math.min(this.duration, this.endTime - time);
+      // Announced and not yet lit: still the warning, at its brightest, however late the event (never lit on the clock).
+      if (this.announced && !this.litSeen) { warnLeft = Math.max(warnLeft, 1e-9); this.remaining = Math.max(this.remaining, 1e-6); }
     }
     if (this.remaining <= 1e-9) { this.remaining = 0; return; }
     // Before it can hurt: the warning ("about to burn here"), brightening toward the moment it can.
@@ -346,6 +365,8 @@ export class FireTell {
       // A second run only where this piece lies in a DIFFERENT bounded run (unbounded runs are all one).
       if (n === 1 && (span !== this.runA1[i] || (span > 0 && start !== this.runA0[i]))) { this.runB0[i] = start; this.runB1[i] = span; this.edgeRuns[i] = 2; }
     }
+    // A ring's warning also covers the ground it will SWEEP as it closes: its whole interior, inside each way's wall.
+    if (warning && this.diameter) this.interior(stamps, ringRadius, this.diameter / 2, warnK);
     for (let i = 0; i < this.edges; i++) {
       const runs = this.edgeRuns[i];
       if (!runs) continue;
@@ -741,6 +762,39 @@ export class FireTell {
   }
   /** Add a stamp with this piece's clip: a ring's wall wedge, or — on a flat-ended line — the end plane its painted
    *  extent (`reach` from its centre) could cross, so no pixel lies past either end. */
+  /** A ring's warning over the disc it will sweep (inside its band, inside each way's wall limit): soft crimson blots,
+   *  lighter than the band, in rings round its centre. Each blot lies wholly within the swept ground; none over deep water. */
+  private interior(stamps: Batch, ringRadius: number, hb: number, warnK: number) {
+    const inner = ringRadius - hb;
+    if (inner < 0.6) return;
+    // Rings of soft blots, spaced so every point of the disc lies within 0.4 of a blot's size from its centre (the
+    // blot's solid body): ring spacing s0, blots 1.5 s0 across, at most 0.6 s0 apart along each ring.
+    const K = Math.max(1, Math.round(inner / 2.4)), s0 = inner / K, alpha = (0.2 + 0.14 * warnK) * this.fade;
+    const wedge = Math.PI * 2 / this.edges;
+    this.clipStart = 0; this.clipSpan = 0;
+    for (let k = 0; k < K; k++) {
+      const r = s0 * (k + 0.5), n = k === 0 ? 5 : Math.ceil((2 * Math.PI * r) / (0.6 * s0));
+      for (let q = 0; q < n; q++) {
+        const ang = ((q + 0.5 * (k % 2)) / n) * Math.PI * 2;
+        let size = 1.5 * s0, at = r;
+        // The nearest wall over every way this blot spans: it never paints where the ring never sweeps.
+        const w = Math.asin(Math.min(1, size / 2 / r));
+        let lim = Infinity;
+        for (let e = Math.floor((ang - w) / wedge); e <= Math.floor((ang + w) / wedge); e++) lim = Math.min(lim, this.edgeMin[((e % this.edges) + this.edges) % this.edges]);
+        const over = at + size / 2 - (lim - 0.01);
+        if (over > 0) { size -= over; at -= over / 2; if (size < 0.3) continue; }
+        const e = Math.floor(ang / wedge) % this.edges;
+        const step = Math.min(radialSteps, Math.round((at / this.radius) * radialSteps)), k4 = e * (radialSteps + 1) + step;
+        if (this.wetSteps[k4] === 2) continue; // deep water never burns
+        this.normal.set(this.profiles[k4 * 4 + 1], this.profiles[k4 * 4 + 2], this.profiles[k4 * 4 + 3]);
+        this.p.set(this.centre.x + Math.cos(ang) * at, this.profiles[k4 * 4] + 0.045, this.centre.z + Math.sin(ang) * at);
+        this.across.set(-Math.sin(ang), 0, Math.cos(ang)).projectOnPlane(this.normal).normalize();
+        this.along.crossVectors(this.normal, this.across);
+        this.m.makeBasis(this.across, this.along, this.normal).scale(this.scale.set(size, size, 1)).setPosition(this.p);
+        this.add(stamps, warnFill, alpha, Stamp.Spill, size / 2);
+      }
+    }
+  }
   private add(stamps: Batch, color: T.Color, alpha: number, tile: number, reach: number) {
     let x = this.centre.x, z = this.centre.z, start = this.clipStart, span = this.clipSpan;
     if (this.flatEnds) {
