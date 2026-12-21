@@ -17,6 +17,7 @@ import type { UpdateTrack } from './testkit';
 import { at, setup, setupActivated, setupReal, spawn, trackUpdates, wideFlat } from './testkit';
 import { scriptedInput } from '../../core/input';
 import { earsFor } from './ears';
+import { HOLD_SWITCH } from './squad';
 import { createArcher } from '../archer';
 import { createHeavy } from '../heavy';
 import { createShogun } from '../boss';
@@ -96,7 +97,16 @@ describe('E-SLEEP (b): an approaching player — full rate before 60 m, detectio
   const speeds: Record<Mode, number> = { walk: 3, sprint: 12.5, phase: 5 };
   const noise: Record<Mode, number> = { walk: 3, sprint: 10, phase: 0 };
   /** One approach: the player moves in a straight line from 130 m to `stopAt` and stays there. */
-  const approach = (seed: number, mode: Mode, activation: boolean) => {
+  const approach = (seed: number, mode: Mode, activation: boolean, hold = false) => {
+    // the DISTANCE TIERS are what (b) proves: squad holding (Squad.holdNow) off unless asked for
+    HOLD_SWITCH.on = hold;
+    try {
+      return approach0(seed, mode, activation);
+    } finally {
+      HOLD_SWITCH.on = true;
+    }
+  };
+  const approach0 = (seed: number, mode: Mode, activation: boolean) => {
     const rng = new Rng(seed * 7919 + 13);
     const behind = mode === 'sprint' && rng.next() < 0.5; // a sprint from behind is detected by NOISE only
     const guardYaw = rng.range(-PI, PI);
@@ -160,6 +170,14 @@ describe('E-SLEEP (b): an approaching player — full rate before 60 m, detectio
         expect(Math.abs(lag), `seed ${seed}: detection tick ${b.detected} vs ${a.detected}`).toBeLessThanOrEqual(4);
       }
       if (LOG) console.log(`[sleep b] ${mode}: worst detection lag ${worst} ticks over 20 approaches (${noiseOnly} by noise only, from behind)`);
+    });
+  for (const mode of ['walk', 'sprint', 'phase'] as Mode[])
+    it(`SQUAD HOLD — ${mode}: 20 seeded approaches from 130 m with the cell HELD: detected on the SAME tick as the full-rate run`, () => {
+      for (let seed = 1; seed <= 20; seed++) {
+        const a = approach(seed, mode, false);
+        const b = approach(seed, mode, true, true);
+        expect(b.detected, `seed ${seed}: detection tick ${b.detected} vs ${a.detected}`).toBe(a.detected);
+      }
     });
 });
 

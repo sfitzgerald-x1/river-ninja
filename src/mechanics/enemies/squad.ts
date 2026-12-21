@@ -4,7 +4,8 @@
 import type { Vec3 } from '../../core/math';
 import { angleDiff, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import type { Actor } from '../../core/contract';
+import type { Actor, SimContext } from '../../core/contract';
+import { earsFor, FLIGHT_KEEP } from './ears';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { isBossActor } from '../shared/enemy';
@@ -53,6 +54,69 @@ export class Squad {
   readonly slots = new Map<number, Vec3>();
 
   constructor(readonly groupId: number) {}
+
+  // ---------------------------------------------------------------- the CELL (squad-held dormancy)
+  /**
+   * HELD (Actor.canSleep 'hold', `holdNow`): the core Sim skips a held member's update at ANY distance. A cell is held on a step
+   * when every living member is ready to be held (a blade: at rest, meter empty, nothing touching it; any other class:
+   * HOLD.otherClasses rules) and nothing that could reach a member is inside the cell's WAKE BOX: the player's centre,
+   * a player projectile's flight line, a fresh impact noise. Evaluated once per step (cached on the step's time, so
+   * every member of the cell gets the same answer that step: a woken cell updates ALL its members that step, in the
+   * Sim's actor order). The box is built when the cell is first held and dropped on every wake.
+   */
+  holdNow(ctx: SimContext): boolean {
+    if (ctx.time === this.heldAt) return this.heldVal;
+    this.heldAt = ctx.time;
+    this.heldVal = this.computeHeld(ctx);
+    if (!this.heldVal) this.wakeBox = null;
+    else {
+      this.heldSteps++;
+      // every living member's at-rest bookkeeping for this step (its clocks, its animation time): what update() would
+      // have changed, so the member that wakes is the member that updated every step
+      for (const m of this.members.values()) if (m.alive()) (m as unknown as Partial<HoldMember>).heldTick?.(ctx);
+    }
+    return this.heldVal;
+  }
+  /** Wake the cell now (a member was hit or touched, an alarm): no member is held again before the next step's test. */
+  wake(): void {
+    this.wakeBox = null;
+    this.wakeNext = true;
+  }
+  /** Steps on which this cell was held (tests, the caps meter). */
+  heldSteps = 0;
+  private heldAt = NaN;
+  private heldVal = false;
+  private wakeNext = false;
+  /** The cell's wake box while held (world AABB), null when awake. */
+  wakeBox: { min: Vec3; max: Vec3 } | null = null;
+  private computeHeld(ctx: SimContext): boolean {
+    if (!HOLD_SWITCH.on) return false;
+    if (this.wakeNext) {
+      this.wakeNext = false;
+      return false;
+    }
+    if (!this.atRest(ctx.time)) return false;
+    // every living member ready (and the box built from them the first time)
+    let box = this.wakeBox;
+    const build = box === null;
+    for (const m of this.members.values()) {
+      if (!m.alive()) continue;
+      const h = m as unknown as Partial<HoldMember>;
+      if (typeof h.holdReady !== 'function' || !h.holdReady()) return false;
+      if (build) box = h.growWakeBox!(box);
+    }
+    if (!box) return false; // no living member: nothing to hold (the Sim's own tiers apply)
+    this.wakeBox = box;
+    const p = ctx.player;
+    if (p && p.alive() && inBox(p.pos, box, 0)) return false;
+    const ears = earsFor(ctx);
+    ears.tick(ctx.time);
+    for (const im of ears.impacts) if (inBox(im.pos, box, 0)) return false;
+    if (p)
+      for (const f of ears.flights)
+        if (f.ownerId === p.id && ctx.time - f.time <= FLIGHT_KEEP && segmentHitsBox(f.pos, f.vel, FLIGHT_KEEP, box, HOLD.flightDrop)) return false;
+    return true;
+  }
 
   join(m: SquadMember): void {
     const prev = this.members.get(m.id);
@@ -756,4 +820,55 @@ export function squadFor(world: PhysicsWorld, groupId: number): Squad {
 /** Every squad of a simulation (debug draw, tests). */
 export function squadsOf(world: PhysicsWorld): Squad[] {
   return [...(registry.get(world)?.values() ?? [])];
+}
+
+
+/** SQUAD HOLD: what a member of a holdable cell publishes (the blade; other classes adopt it on their branches). */
+export interface HoldMember {
+  /** May this member be held this step (at rest, nothing pending, its detection meter empty)? */
+  holdReady(): boolean;
+  /** Grow `box` (null = empty) by everything that could reach this member before the next step's test: its post grown
+   *  by its farthest detection (sight, hearing) and anything that springs it (an ambush trigger), plus HOLD.travel. */
+  growWakeBox(box: { min: Vec3; max: Vec3 } | null): { min: Vec3; max: Vec3 };
+  /** The step's at-rest bookkeeping while held (its clocks and animation time), in place of update(). */
+  heldTick(ctx: SimContext): void;
+}
+
+/** Benches and tests switch squad holding off to compare (identity (a)); the game leaves it on. */
+export const HOLD_SWITCH = { on: true };
+
+export const HOLD = {
+  /** m added to every reach: the farthest the player's centre moves in one fixed step (a dash, an air dash, Phase's
+   *  blink are all < 0.7 m per step) plus room — a held cell is woken at least one step before anything can notice. */
+  travel: 2.5,
+  /** m the wake box is lowered by for the flight test: a thrown projectile's fall over its life. */
+  flightDrop: 8,
+} as const;
+
+/** Is `p` inside `b` grown by `g` on every side? */
+export function inBox(p: Vec3, b: { min: Vec3; max: Vec3 }, g: number): boolean {
+  return p.x >= b.min.x - g && p.x <= b.max.x + g && p.y >= b.min.y - g && p.y <= b.max.y + g && p.z >= b.min.z - g && p.z <= b.max.z + g;
+}
+
+/** Does the straight flight from `p0` with velocity `v` over `t` seconds cross `b` (its floor lowered by `drop`)? Slab test. */
+export function segmentHitsBox(p0: Vec3, v: Vec3, t: number, b: { min: Vec3; max: Vec3 }, drop: number): boolean {
+  let t0 = 0;
+  let t1 = t;
+  const lo = [b.min.x, b.min.y - drop, b.min.z];
+  const hi = [b.max.x, b.max.y, b.max.z];
+  const o = [p0.x, p0.y, p0.z];
+  const d = [v.x, v.y, v.z];
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-9) {
+      if (o[i] < lo[i] || o[i] > hi[i]) return false;
+      continue;
+    }
+    let a = (lo[i] - o[i]) / d[i];
+    let c = (hi[i] - o[i]) / d[i];
+    if (a > c) [a, c] = [c, a];
+    t0 = Math.max(t0, a);
+    t1 = Math.min(t1, c);
+    if (t0 > t1) return false;
+  }
+  return true;
 }
