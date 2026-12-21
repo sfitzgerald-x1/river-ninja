@@ -10,6 +10,7 @@ import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { Heightfield } from '../../core/terrain';
 import { createPlayer } from '../../mechanics/player';
+import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney } from '../ascent/journey';
 import { bodySurvey } from '../bodySurvey';
 import { loopRecords } from './forestLoop.testkit';
@@ -210,4 +211,57 @@ describe('the late structures\' exemptions are exactly what they add and remove 
     for (const [x, z] of [[6, 680], [26, 684], [50, 700]] as const) expect(rec.cleared(x, z)).toBe(false);
     console.log(`FORTRESS exemptions seed 1: ${near.length} zone(s) at (6, 680) — none exempted; ${L.zones.filter((z) => rec.zone(z)).length} zones exempted, all grass / thicket`);
   });
+});
+
+describe("checkpoint 19 'the climb' arms by its zone over flight 2's top — through the player's own checkpoint path (Sol's review of #434, #435)", () => {
+  const T = { timeout: 600_000 };
+  for (const seed of [1, 2, 3])
+    for (const x of [23, 26, 29])
+      it(`seed ${seed}: a real player walking up flight 2 at x ${x} arms it once on entering the zone; it becomes his respawn point and hazard-return anchor; with his own trail unusable a fall returns him at it`, T, () => {
+        const L = buildJourney(seed);
+        const cp = L.checkpoints.find((c) => c.name === 'the climb')!;
+        expect(cp.shrine ?? false).toBe(false);
+        expect(cp.activateZones?.length).toBe(1);
+        const lv: Level = structuredClone(L);
+        lv.spawns.enemies = [];
+        // (a small kill volume on W0's landing, off every walking line (x 15…18, z 694…698) — for part (c) only)
+        const kvY = new Sim(structuredClone(L)).physics.groundHeight(16.5, 696).y;
+        lv.zones.push({ id: 99_999, kind: 'killVolume', box: { min: { x: 15, y: kvY - 1, z: 694 }, max: { x: 18, y: kvY + 3, z: 698 } } } as Level['zones'][number]);
+        const sim = new Sim(lv);
+        const start = { x, y: sim.physics.groundHeight(x, 702).y, z: 702 };
+        const p = createPlayer({ spawn: start, yaw: 0 });
+        sim.add(p);
+        const events: number[] = [];
+        sim.events.on('checkpoint', (e) => events.push(e.id));
+        for (let t = 0; t < 30; t++) sim.step(emptyInput(), FIXED_DT);
+        const r = driveRoute(sim, p, [{ x, z: 702 }, { x, z: 709 }, { x, z: 714.5 }], { legTimeout: 20 });
+        for (let t = 0; t < 30; t++) sim.step(emptyInput(), FIXED_DT);
+        console.log(`FORTRESS cp19 seed ${seed} x ${x}: ${r.legs} legs (failure ${r.failure}); checkpoint events ${events.join(', ') || 'none'}; at (${p.body.pos.x.toFixed(2)}, ${p.body.pos.y.toFixed(2)}, ${p.body.pos.z.toFixed(2)})`);
+        // (a) armed once, by the zone — the walker never comes within the 3 m radius of its pose (33.5, 713)
+        expect(events).toEqual([cp.id]);
+        // (b) the respawn point and the motor's hazard-return anchor are its own pose
+        expect(p.respawnPoint).toEqual(cp.pos);
+        expect((p.body as unknown as { checkpoint?: unknown }).checkpoint).toEqual(cp.pos);
+        // (c) the hazard return's search tries the shore and the last safe ground first, then this anchor: with his own
+        // trail unusable (moved off the map), a fall into the kill plane returns him at checkpoint 19
+        const back: { x: number; y: number; z: number }[] = [];
+        sim.events.on('playerReturned', (e) => back.push(e.pos));
+        // (his feet put straight into the kill volume — `teleport` would reset his trail)
+        const body = p.body as unknown as { pos: { x: number; y: number; z: number }; shore: unknown; lastSafe: unknown };
+        const off = { x: 1e5, y: 0, z: 1e5 };
+        body.pos.x = 16.5;
+        body.pos.z = 696;
+        body.pos.y = kvY;
+        body.shore = { ...off };
+        body.lastSafe = { ...off };
+        for (let t = 0; t < 10 && !back.length; t++) {
+          body.shore = { ...off };
+          body.lastSafe = { ...off };
+          sim.step(emptyInput(), FIXED_DT);
+        }
+        expect(back.length).toBe(1);
+        const d = Math.hypot(back[0].x - cp.pos.x, back[0].z - cp.pos.z);
+        console.log(`FORTRESS cp19 seed ${seed} x ${x}: a fall with no trail returns him at (${back[0].x.toFixed(2)}, ${back[0].y.toFixed(2)}, ${back[0].z.toFixed(2)}), ${d.toFixed(2)} m from checkpoint 19`);
+        expect(d).toBeLessThanOrEqual(1.5);
+      });
 });
