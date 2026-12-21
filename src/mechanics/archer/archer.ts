@@ -194,7 +194,10 @@ const WALK_GT: GroundTop = { y: 0, solid: false, trunk: false, yOther: 0, otherS
  *  `seen`). `on: false` is main, exactly.
  *  STATED LIMITS: a body hanging directly under an archer shows only its head — no line of fire by design, nothing here
  *  reaches it (the shrine alley's west-end hang; the east end at x −35.5 on main's alley); a retreat blocked by another
- *  body stands as main does until the body moves (no draw: legalshot's corridor case). */
+ *  body stands as main does until the body moves (no draw: legalshot's corridor case); a player who grabs the same spot
+ *  again after its arrow has knocked him off is answered only when it sees him again — while it runs main's loop out of
+ *  sight (retreat, cornered, search, back to its post) or stands in guard facing away it has no shot (on main's alley no
+ *  second arrow within 40 s at a still hang; the steps' build at x −35.9, cornered with him in sight, every 3.1–3.9 s). */
 export const LEGAL_SHOT = { on: true };
 
 export const ARCHER_AI = {
