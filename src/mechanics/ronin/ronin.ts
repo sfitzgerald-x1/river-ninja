@@ -29,7 +29,7 @@
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
 import { BOSS_NAMES, FIXED_DT } from '../../core/contract';
-import { emitGroundTellEnd, LIT_FLARE, nextTellId } from '../boss/groundTells';
+import { emitGroundTellEnd, LIT_FLARE, nextTellId, padField, WEDGE_PAD } from '../boss/groundTells';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { type Body } from '../../core/physics';
@@ -674,6 +674,7 @@ export class HollowRonin implements BossActor, WispHost {
    * stand — then exactly one `bossDisengaged`.
    */
   private disengage(ctx: SimContext, preferPost = false): void {
+    this.cancelMarks(ctx); // (announced tells) settled on the tick the fight ends for them
     const midTeleport = this.bodyless() || this.state === 'stepTell';
     this.coven.end(ctx, true); // (wisps) they dissolve; a fresh engagement starts their count over
     this.cancelAttack(ctx, 'lost');
@@ -978,6 +979,14 @@ export class HollowRonin implements BossActor, WispHost {
         const fortId = this.fort.id;
         this.unlisten.push(ctx.events.on('gate', (e) => e.fortId === fortId && (this.gateClosed = e.closed)));
       }
+      // (announced tells) the player's death settles every pending tell of his — his marks and his wisps' — ON ITS TICK,
+      // not on a next update (a held or removed owner may never get one)
+      this.unlisten.push(
+        ctx.events.on('playerDied', () => {
+          this.cancelMarks(ctx);
+          this.coven.settleTells(ctx);
+        }),
+      );
     }
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
@@ -1536,7 +1545,7 @@ export class HollowRonin implements BossActor, WispHost {
     this.marksPending.push(tellId);
     if (real) this.realMark = tellId;
     const dangerStart = ctx.dt + duration - FIXED_DT;
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'cutWedge', a: { ...at }, radius: RONIN.stepStrike.range, duration: dangerStart + LIT_FLARE, dangerStart, tellId, litEvent: true, startTime: ctx.time, yaw, halfAngleDeg: RONIN.stepStrike.arcDeg / 2, portalId, ...(index > 0 ? { index } : {}) });
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'cutWedge', a: { ...at }, radius: RONIN.stepStrike.range, duration: dangerStart + LIT_FLARE, dangerStart, tellId, litEvent: true, ...padField(WEDGE_PAD), startTime: ctx.time, yaw, halfAngleDeg: RONIN.stepStrike.arcDeg / 2, portalId, ...(index > 0 ? { index } : {}) });
   }
   /** Tests / POC: plan + commit in one (returns whether it started). */
   private tryPortalAttack(ctx: SimContext, target: Vec3, kind: Attack, preferHidden: boolean): boolean {

@@ -213,8 +213,9 @@ function counts(w:Rig) {
   const map=(w.sim.events as unknown as {handlers:Map<string,Set<unknown>>}).handlers;
   return Object.fromEntries([...map].filter(([,s])=>s.size).map(([k,s])=>[k,s.size] as const).sort());
 }
-// (footwork) the master's handlers: playerDamaged, throw, gate, and the player's `swipe` (the reactive step reads combat's event)
-const specs: [Kind,number,number][] = [['master',0,4],['master',1,4],['ronin',0,1],['ronin',1,2],['legacy',0,0]];
+// (footwork) the master's handlers: playerDamaged, throw, gate, and the player's `swipe` (the reactive step reads combat's event);
+// (announced tells) + `playerDied` on the master and the Ronin: a pending tell is settled on the tick he dies
+const specs: [Kind,number,number][] = [['master',0,5],['master',1,4],['ronin',0,2],['ronin',1,2],['legacy',0,0]];
 for(const [kind,index,n] of specs) test(`${kind}[${index}] uninstalls ${n} bus handlers and is idempotent`,()=>{
   const w=rig(kind,far,false);
   w.step(); // baseline includes the Player's handlers and the gate controller
