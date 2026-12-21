@@ -16,6 +16,7 @@ import { Sim } from '../../core/sim';
 import { applyDebugStart, resolveDebugStart } from '../../game/debugStart';
 import { components } from '../../game/registry';
 import { buildJourney } from '../../world/ascent/journey';
+import { jz } from '../../world/stretch'; // the stretch: an OLD z (as pinned here) → the journey's z
 import { createPlayer, type Player } from './index';
 import { phaseKit } from './jumpkit';
 import { inp } from './testkit';
@@ -168,7 +169,7 @@ const RON = { start: 'at=boss3&skip=2', fort: 3, boss: /Ronin/, inPt: [46, 505] 
 const EMP = { start: 'at=boss2&skip=1', fort: 2, boss: /Empress/, inPt: [-20, 232] as [number, number] };
 /** Her gate's centre x, found from her fort's gate box (the façade moved it: x −30 before rn/world-empress-front, −20 after). */
 const EMP_GX = ((): number => { const f = journeyLevel(1).forts.find((q) => q.id === 2)!; return (f.gate!.min.x + f.gate!.max.x) / 2; })();
-const SHO = { start: 'at=boss4&skip=3', fort: 4, boss: /Shogun/, inPt: [0, 848] as [number, number] };
+const SHO = { start: 'at=boss4&skip=3', fort: 4, boss: /Shogun/, inPt: [0, jz(848)] as [number, number] };
 void GATE_NUDGE_SPEED; void assertRule; void hold; void stepIn; void STAY; void HOLD; void SEEDS;
 
 type How = string;
@@ -233,7 +234,7 @@ const SPOTS: { name: string; start: string; fort: number; boss: RegExp; x: numbe
   { name: 'Ronin gate', ...RON, x: 41, z: 489.8, inward: 0 },
   { name: 'Ronin nook', ...RON, x: 30.8, z: 501.5, inward: Math.PI / 2 },
   { name: 'Ronin wall top', ...RON, x: 30.3, z: 495, y: 55.05, inward: Math.PI / 2 }, // his west wall's top (55.0); z 512 is a gap
-  { name: 'Shogun door', ...SHO, x: 0, z: 836.25, inward: 0 },
+  { name: 'Shogun door', ...SHO, x: 0, z: jz(836.25), inward: 0 },
   { name: 'Empress lip', ...EMP, x: EMP_GX, z: 216.2, inward: 0 },
   { name: 'Empress W wall top (outer half)', ...EMP, x: -36.93, z: 230, y: 33.2, inward: Math.PI / 2 },
   // (the reviewer's note) a REAL gatehouse whose lintel top lies inside the line: her gatehouse lintel (tag

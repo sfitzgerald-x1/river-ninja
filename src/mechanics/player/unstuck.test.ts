@@ -11,6 +11,7 @@ import { terrainFromFn } from '../../core/terrain';
 import { GateController } from '../../core/gates';
 import { buildAscent } from '../../world/ascent/build';
 import { buildJourney } from '../../world/ascent/journey';
+import { jz } from '../../world/stretch'; // the stretch: an OLD z (as pinned here) → the journey's z
 import { createPlayer, type Player } from './index';
 import { FOOT_HEIGHTS, FOOT_NX, FOOT_NZ, FOOT_STEP, FOOT_TREADS, FOOT_X0, FOOT_Z0 } from './stairFootFixture.data';
 import { inp, rig, type InputSpec } from './testkit';
@@ -111,7 +112,7 @@ describe('the unstuck net: a wedged body is returned to safe ground', () => {
     }
   });
   it('the village flight\'s pocket (a body placed inside the gate post, grounded and boxed in) — pushing every way, returned within 2.5 s', { timeout: LIVE_MS }, () => {
-    const r = onLevel(journey1(), { x: 24.64, y: 67.89, z: 718.3 }, turnAbout, 4);
+    const r = onLevel(journey1(), { x: 24.64, y: 67.89, z: jz(718.3) }, turnAbout, 4);
     expect(r.returnedAt, 'returned').toBeGreaterThan(0);
     expect(r.returnedAt).toBeLessThanOrEqual(2.5);
     expect(r.p.health.hp).toBe(r.hp0);
