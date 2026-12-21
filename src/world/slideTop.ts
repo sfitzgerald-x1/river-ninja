@@ -11,6 +11,8 @@
 //      ring and its finial; the bell's dome) — never by tag or material, and never a flat deck, walk or perch.
 import type { Level, Solid } from '../core/contract';
 import type { Vec3 } from '../core/math';
+import { box3 } from '../core/math';
+import type { PhysicsWorld } from '../core/physics';
 import { BODY } from './metrics';
 
 /** The fence's widest flagged cap (shorter plan dimension, m). */
@@ -118,5 +120,53 @@ export function slideTopProblems(level: Level): string[] {
     e.patrol?.forEach((q, i) => check(`${e.kind} ${e.id} patrol[${i}]`, q, r));
   }
   for (const f of level.forts) if (f.shrine) check(`fort ${f.id} shrine bell`, f.shrine, BODY.player.radius);
+  return out;
+}
+
+/** EVERY AUTHORED CAP HAS A WAY OFF (the lead, after the captain's reviewer stranded an enemy on a boxed cap): from every point of a
+ *  flagged top where a body stands (its footprint free over it), a body's footprint slides off it by a CLEAR sideways path — one of
+ *  eight directions, the body (the player's footprint + 0.1 m a side, 1.7 m tall, just over the top) free of every solid all the way
+ *  until its footprint has cleared the cap — and lands on a standable top that is no cap (terrain or a plain solid, outside a kill
+ *  or deep-water zone), or on a LOWER cap that itself has a way off. One report per cap, naming the first point with no way off. */
+export function capExitProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  const caps = level.solids.filter((s) => s.slideTop === true).sort((a, b) => a.box.max.y - b.box.max.y);
+  if (!caps.length) return out;
+  const r = BODY.player.radius + 0.1, h = BODY.player.height;
+  const ok = new Map<Solid, boolean>();
+  const hazard = (x: number, y: number, z: number) => level.zones.some((zn) => (zn.kind === 'killVolume' || zn.kind === 'deepWater') && x >= zn.box.min.x && x <= zn.box.max.x && z >= zn.box.min.z && z <= zn.box.max.z && y >= zn.box.min.y - 0.5 && y <= zn.box.max.y);
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [Math.SQRT1_2, Math.SQRT1_2], [Math.SQRT1_2, -Math.SQRT1_2], [-Math.SQRT1_2, Math.SQRT1_2], [-Math.SQRT1_2, -Math.SQRT1_2]];
+  for (const c of caps) {
+    const B = c.box, top = B.max.y;
+    const free = (x: number, z: number) => phys.isFree(box3(x - r, top + 0.02, z - r, x + r, top + 0.02 + h, z + r));
+    const nx = Math.max(1, Math.ceil((B.max.x - B.min.x) / 0.25)), nz = Math.max(1, Math.ceil((B.max.z - B.min.z) / 0.25));
+    let bad: string | null = null, points = 0;
+    for (let i = 0; i <= nx && !bad; i++)
+      for (let j = 0; j <= nz && !bad; j++) {
+        const x = B.min.x + ((B.max.x - B.min.x) * i) / nx, z = B.min.z + ((B.max.z - B.min.z) * j) / nz;
+        if (!free(x, z)) continue; // (no body stands here: covered by what rests on the cap)
+        points++;
+        let off = false;
+        for (const [dx, dz] of dirs) {
+          // the distance until the footprint (half-width r − 0.1) has cleared the cap's top
+          const need = (dx > 0 ? (B.max.x - x) / dx : dx < 0 ? (B.min.x - x) / dx : Infinity);
+          const needZ = (dz > 0 ? (B.max.z - z) / dz : dz < 0 ? (B.min.z - z) / dz : Infinity);
+          const D = Math.min(need, needZ) + (BODY.player.radius + 0.02) / Math.max(Math.abs(dx), Math.abs(dz));
+          let clear = true;
+          for (let t = 0.1; t <= D + 1e-9 && clear; t += 0.1) clear = free(x + dx * t, z + dz * t);
+          if (!clear || !free(x + dx * D, z + dz * D)) continue;
+          const lx = x + dx * D, lz = z + dz * D;
+          const g = phys.groundHeight(lx, lz, top);
+          if (hazard(lx, g.y, lz)) continue;
+          const under = level.solids.find((q) => q !== c && q.slideTop === true && Math.abs(q.box.max.y - g.y) < 0.01 && lx + BODY.player.radius > q.box.min.x && lx - BODY.player.radius < q.box.max.x && lz + BODY.player.radius > q.box.min.z && lz - BODY.player.radius < q.box.max.z);
+          if (under && !(under.box.max.y < top - 1e-6 && ok.get(under))) continue;
+          off = true;
+          break;
+        }
+        if (!off) bad = `(${x.toFixed(2)}, ${z.toFixed(2)})`;
+      }
+    ok.set(c, !bad);
+    if (bad) out.push(`solid ${c.id}${c.tag ? ` (${c.tag})` : ''}: a body on its slide-off top at ${bad} has no clear way off (${points} points tried)`);
+  }
   return out;
 }

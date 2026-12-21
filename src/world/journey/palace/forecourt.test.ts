@@ -11,7 +11,7 @@ import { box3 } from '../../../core/math';
 import { createPlayer } from '../../../mechanics/player';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
-import { drawnProblems, slideTopProblems } from '../../slideTop';
+import { capExitProblems, drawnProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
 import { FORECOURT } from './forecourt';
 import { palaceSolids, slots } from './stage.testkit';
@@ -39,6 +39,8 @@ describe('the forecourt (I-1 (v))', () => {
       expect(pieces.filter((s) => TALL.has(s.tag ?? '') && s.tag !== 'trunk' && s.slideTop !== true).map((s) => s.id)).toEqual([]);
       // THE FENCE and no anchor on a cap (the level's own validator rows)
       expect(slideTopProblems(L)).toEqual([]);
+      // EVERY CAP HAS A WAY OFF (the screens, the piers, the bell, the posts, his court's walls and posts; the pagoda's roofs)
+      expect(capExitProblems(L, new PhysicsWorld(L))).toEqual([]);
       // TALL PIECES FLUSH TO A WALL OR ≥ 3 m CLEAR OF IT (the lead's slot rule)
       const gap = (a: Solid, b: Solid) => Math.hypot(Math.max(a.box.min.x - b.box.max.x, b.box.min.x - a.box.max.x, 0), Math.max(a.box.min.z - b.box.max.z, b.box.min.z - a.box.max.z, 0));
       const wallish = L.solids.filter((s) => s.tag === 'temple-wall' && s.box.max.z > C.z0 - 1 && s.box.min.z < C.z1 + 1.5 && s.box.max.x > C.x0 - 1 && s.box.min.x < C.x1 + 1);

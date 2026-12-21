@@ -91,3 +91,28 @@ export function buildForecourt(level: Level): Solid[] {
   (level.barredGates ??= []).push(gate);
   return b.added;
 }
+
+/** THE FORECOURT AS BUILT, for the combat coder's last-watch fixture (the lead: measure its rows on what is built, not on typed
+ *  coordinates): every solid standing in his court or on its walls (box, tag, the slide-off flag, its shape), the eighth gate's bar,
+ *  the patio and the heal box, the two entries, and the five's posts (the enemies coder's garrison pin: the reds of group 513 at the
+ *  patio's front corners, the whites of group 514 at the doors; placed at I-3). Stretched coordinates. */
+export function forecourtData(level: Level) {
+  const F = FORECOURT, C = F.court;
+  const solids = level.solids
+    .filter((s) => s.box.max.x > C.x0 - 0.8 && s.box.min.x < C.x1 + 0.8 && s.box.max.z > C.z0 - 0.8 && s.box.min.z < C.z1 + 1.2 && s.box.max.y > F.floor - 0.5)
+    .map((s) => ({ id: s.id, tag: s.tag ?? '', box: s.box, ...(s.slideTop ? { slideTop: true } : {}), ...(s.shape ? { shape: s.shape } : {}) }));
+  const gate = (level.barredGates ?? []).find((g) => g.id === F.gate.id);
+  return {
+    floor: F.floor,
+    court: C,
+    patio: F.patio,
+    heal: F.heal,
+    bar: gate?.bar ?? [],
+    entries: { westGap: { x: -21.4, z0: 909, z1: 912 }, eastDoorway: { x: 21.4, z0: 917.5, z1: 922.5 } },
+    posts: [
+      { group: 513, class: 'blade', x: -8, z: 923 }, { group: 513, class: 'blade', x: 8, z: 923 },
+      { group: 514, class: 'phantom', x: -4, z: 932 }, { group: 514, class: 'phantom', x: 0, z: 931 }, { group: 514, class: 'phantom', x: 4, z: 932 },
+    ],
+    solids,
+  };
+}

@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import type { Checkpoint, EnemySpawn, Level, Solid } from '../core/contract';
 import { box3 } from '../core/math';
 import { buildAscent } from './ascent/build';
-import { capUnder, SLIDE_TOP_ALLOWLIST, slideTopProblems } from './slideTop';
+import { PhysicsWorld } from '../core/physics';
+import { capExitProblems, capUnder, SLIDE_TOP_ALLOWLIST, slideTopProblems } from './slideTop';
 import { validateLevel } from './validate';
 
 /** a 1.4 m square cap, 3 m tall, at (0, 0) */
@@ -58,6 +59,23 @@ describe('slide-off caps: no authored anchor on one; the fence', () => {
     SLIDE_TOP_ALLOWLIST.push({ name: 'test roof', why: 'a pitched roof detail', is: (s) => s.id === 902 });
     try { expect(slideTopProblems(level([wide, ok], {}))).toEqual([]); } finally { SLIDE_TOP_ALLOWLIST.pop(); }
   });
+  it('every cap has a way off: a flagged pier boxed on all four sides by taller walls is reported; one open side passes', () => {
+    const L = buildAscent(1);
+    const x = 0, z = 0, y = 300; // (in the air over the level's floor: only these pieces there)
+    const base = L.solids.length;
+    const pier: Solid = { id: 990001, box: box3(x - 0.7, y - 3, z - 0.7, x + 0.7, y, z + 0.7), material: 'stone', tag: 'pier', slideTop: true };
+    const wall = (id: number, x0: number, z0: number, x1: number, z1: number): Solid => ({ id, box: box3(x0, y - 3, z0, x1, y + 3, z1), material: 'stone', tag: 'wall' });
+    // four walls 0.3 m off its faces, 3 m over its top: no body fits beside it — boxed
+    const ring = [wall(990002, -1.3, -1.3, 1.3, -1.0), wall(990003, -1.3, 1.0, 1.3, 1.3), wall(990004, -1.3, -1.0, -1.0, 1.0), wall(990005, 1.0, -1.0, 1.3, 1.0)];
+    L.solids.push(pier, ...ring);
+    try {
+      expect(capExitProblems(L, new PhysicsWorld(L)).filter((q) => q.includes('990001'))).toEqual([expect.stringContaining('no clear way off')]);
+      L.solids.splice(L.solids.indexOf(ring[3]), 1); // open the east side
+      expect(capExitProblems(L, new PhysicsWorld(L)).filter((q) => q.includes('990001'))).toEqual([]);
+    } finally {
+      L.solids.length = base;
+    }
+  }, 600_000);
   it('validateLevel reports it: today\'s level unchanged has none; a checkpoint moved onto a flagged pier is rejected', { timeout: 600_000 }, () => {
     const L = buildAscent(1);
     expect(validateLevel(L).filter((q) => q.includes('slide-off'))).toEqual([]);
