@@ -18,6 +18,7 @@ import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFrom
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { GroundPlanner, isPartial, PENDING } from './groundPath';
+import { CorpseHold } from '../shared/corpse';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -971,6 +972,12 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (this.left || this.retired) return true; // inert / gone: nothing of it runs
     // the clip's clock counts this step whatever the Sim then does with it (see stepAnimClock)
     if (ctx) this.stepAnimClock(ctx);
+    // CORPSE HOLD: a corpse settled in an unchanged world is skipped at any distance; its own step advances its clocks,
+    // once per step (a King's henchman's corpse too: a corpse's group does not matter)
+    if (this.dead && ctx && this.admitted && this.placed && this.corpse.holdable(ctx)) {
+      if (this.corpse.claim(ctx)) this.corpseStep(ctx);
+      return 'hold';
+    }
     // the shared rule (src/mechanics/shared/rest.ts) needs the step's context: without it, never
     if (!ctx || this.neverSleeps || !this.squad || KING_OF_SQUAD.has(this.squad)) return false; // where it stands: never
     if (!this.atRestOwn(ctx)) return false;
@@ -991,7 +998,9 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     // SQUAD HOLD: its whole cell is held this step (Squad.holdNow: every member ready, nothing in the wake box) — the Sim
     // skips it at any distance; otherwise the distance tiers as before
-    if (this.dormant && this.meter === 0 && sq.holdNow(ctx)) {
+    // (a corpse is held only by CORPSE HOLD above — never by its squad's hold, whose held step does not run a corpse's
+    // clocks: that removes the old stated limit "an already-hidden corpse's clocks diverge after it expires")
+    if (!this.dead && this.dormant && this.meter === 0 && sq.holdNow(ctx)) {
       // held: its own at-rest bookkeeping for this step, once (the Sim skips its update)
       this.heldTick(ctx);
       return 'hold';
@@ -1012,8 +1021,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   // STATED LIMITS (accepted by the lead from the bandit reviewer's read of a22783ee):
   //  - a dynamic solid (a gate leaf, a bar) moving NEAR a held grunt — not touching it — changes an internal steering
   //    output its update would have recomputed (Steering's wall memory); nothing of its view() or its events changes;
-  //  - an already-hidden corpse's own clocks (deadTime, its finish hold) diverge from the full-rate game after the corpse
-  //    expires (it is never drawn again).
+  //  (the earlier limit "an already-hidden corpse's clocks diverge after it expires" is gone: a corpse is held only by
+  //  CORPSE HOLD, whose step runs its clocks — see canSleep)
   // Its passive drawn clock (animTime) is the same at full rate, dormant by distance and held: see stepAnimClock.
   /**
    * SQUAD HOLD (HoldMember): may this grunt be held this step — its own at-rest conditions (canSleep's, the support
@@ -1207,7 +1216,11 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
 
   // ---------------------------------------------------------------- update
-  update(ctx: SimContext): void {
+  /**
+   * The opening of every update: placement, the step's clock, admission (false: gone — fully inert), its squad, its
+   * timers and per-step resets. Shared by update() and a held corpse's step (CORPSE HOLD), so the two cannot diverge.
+   */
+  private openStep(ctx: SimContext): boolean {
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;
@@ -1215,21 +1228,45 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     this.now = ctx.time;
     this.tickedAt = ctx.time;
-    this.updateCount++;
-    // GONE (despawned / fled / vault called off): fully inert — the Sim removes it after this step's actor loop.
-    if (!this.admit(ctx)) return;
+    if (!this.admit(ctx)) return false;
     this.squad!.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
     this.jumpWish = false;
+    return true;
+  }
+  /**
+   * CORPSE HOLD (shared/corpse.ts): a HELD corpse's step — exactly its dead update without the body step (which, settled
+   * in an unchanged world, would change nothing): the same opening (its hit flash, its squad), its death time and its
+   * animation clock. A finisher's held pose is never held (no body step: CorpseHold.unsettle), so finishedHold is 0 here.
+   */
+  private corpseStep(ctx: SimContext): void {
+    if (!this.openStep(ctx)) return;
+    this.deadTime += ctx.dt;
+    this.updateAnim(ctx.dt);
+  }
+  private readonly corpse = new CorpseHold();
+  update(ctx: SimContext): void {
+    if (this.dead && this.corpse.done(ctx)) return; // (CORPSE HOLD: its held step already ran this step)
+    const dt = ctx.dt;
+    this.updateCount++;
+    // GONE (despawned / fled / vault called off): fully inert — the Sim removes it after this step's actor loop.
+    if (!this.openStep(ctx)) return;
     if (this.dead) {
+      this.corpse.updated(ctx);
       this.deadTime += dt;
       // K-FINISH: an executed bandit holds the 'finished' pose IN PLACE (an airborne one too: no fall, no drift) for
       // REWARD.finisher.duration, then drops like any corpse
-      if (this.finishedHold > 0) this.finishedHold = Math.max(0, this.finishedHold - dt);
-      else if (!this.left) this.integrate(ctx);
+      if (this.finishedHold > 0) {
+        this.finishedHold = Math.max(0, this.finishedHold - dt);
+        this.corpse.unsettle(); // (CORPSE HOLD: no body step this step — settledness unknown)
+      } else if (!this.left) {
+        const was = CorpseHold.pose(this);
+        this.integrate(ctx);
+        this.corpse.observe(ctx, was, { pos: this.pos, vel: this.vel, grounded: this.grounded }); // settled when this body step changed nothing
+      }
       this.updateAnim(dt);
       return;
     }
