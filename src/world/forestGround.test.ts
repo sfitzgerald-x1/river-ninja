@@ -369,13 +369,18 @@ describe("the forest's ground (post-stretch)", () => {
 // under 0.8 m over standable ground is footing), more than 1.5 m beyond the bounds and lower than the highest floor within
 // 35 m + 8.2 m (the lip rule's reach): 0. And the west foot moves nothing of the floor: with it off, the walker's floor (the
 // bounds) and every height inside it are identical.
-export function beyondBounds(level: Level): { west: string[]; east: string[]; ridge: string[]; bounds: { x: number; z: number }[] } {
+export function beyondBounds(level: Level): { west: string[]; east: string[]; ridge: string[]; bounds: { x: number; z: number }[]; floorPoly: { x: number; z: number }[] } {
   const hf = new Heightfield(level.terrain);
   const W = new PhysicsWorld(level);
-  // (judged against the WALKER's floor — the hunt's own bounds now run 3 m into the rock on every closed edge, the lead's
-  // closed-edge ruling (the journey coder's 5f6f5b73): its old 2 m walker polygon is this outline, traced here)
+  // (judged against the HUNT's own bounds, `Level.hunts[0].bounds` — since the journey coder's 2339afac they run 3 m into the
+  // rock on every closed edge, the lead's closed-edge ruling: no footing may lie beyond them; without a hunt, the walker's
+  // floor's outline. The open north edge's step round the spur's tip (north of z 678, east of the crest) is beyond the east
+  // scan's end, z 676: the village bank, open. The west foot's own check — nothing it changes inside — reads the walker's
+  // floor, `floorPoly`: the bounds now take in the face it raises)
   const floor = forestWalkerFloor(level);
-  const bounds = forestFloorOutline(level, floor).polygon;
+  const floorPoly = forestFloorOutline(level, floor).polygon;
+  const hunts = (level as Level & { hunts?: { bounds: { x: number; z: number }[] }[] }).hunts;
+  const bounds = hunts?.[0]?.bounds?.length ? hunts[0].bounds : floorPoly;
   const inside = (x: number, z: number) => {
     let c = false;
     for (let i = 0, j = bounds.length - 1; i < bounds.length; j = i++) if (bounds[i].z > z !== bounds[j].z > z && x < ((bounds[j].x - bounds[i].x) * (z - bounds[i].z)) / (bounds[j].z - bounds[i].z) + bounds[i].x) c = !c;
@@ -456,6 +461,7 @@ export function beyondBounds(level: Level): { west: string[]; east: string[]; ri
     east: scan(xe, 128, 538, 676, 6, (x, z) => z >= 562 || x > (rec?.crest.reduce((b, c) => (Math.abs(c.z - z) < Math.abs(b.z - z) ? c : b), rec.crest[0])?.x ?? 64)),
     ridge: scan(44, 76, 534, 548, 6, onRidge),
     bounds,
+    floorPoly,
   };
 }
 
@@ -733,7 +739,7 @@ describe('the three edges: no footing beyond the hunt', () => {
       let raised = 0;
       const inB = (x: number, z: number) => {
         let c = false;
-        const P = r.bounds;
+        const P = r.floorPoly;
         for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i].z > z !== P[j].z > z && x < ((P[j].x - P[i].x) * (z - P[i].z)) / (P[j].z - P[i].z) + P[i].x) c = !c;
         return c;
       };
