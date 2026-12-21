@@ -329,6 +329,8 @@ export class FireTell {
   /** `cancelled`: a matching `groundTellCancel`, authoritative whenever it arrives (#409) — even once lit, it fades out
    *  as a harmless warning with no further lit or flash rendering. Without it (the stagger inference, for a tell with no
    *  tellId) only a warning is dropped. */
+  /** Whether it was dropped (cancelled or broken): it fades and never lights. */
+  get dropped() { return this.dropAt === this.dropAt; }
   drop(time: number, cancelled = false) {
     if (this.dropAt === this.dropAt || (!cancelled && !this.warningAt(time))) return;
     this.dropAt = time; this.warnUntil = Infinity; this.warnLeft = Infinity;

@@ -1119,6 +1119,11 @@ export class InkVfx implements VfxSystem {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
         this.cutMarks.cancel(e.ownerId, e.tellId); // (the Ronin's decoys at his cut, an aborted portal: gone, never lit)
+        this.wispTells.cancel(e.ownerId, e.tellId, t);
+        // Its strike will never resolve (no lit, no swipe, no hit): its owner's held telegraph cue goes with it, on this
+        // frame (Sol on #464: a blocked wisp's rush cue stayed up 483 ms after its cancel) — unless the owner still has a
+        // tell that can strike (the Ronin's feint: his decoys cancelled, his real mark cuts).
+        if (!this.tellPending(e.ownerId)) for (const k of this.strokes) if (k.life && k.type === 'tell' && k.id === e.ownerId) k.life = 0;
       }),
       // ...and is painted until its owner's end (the step it can no longer hurt), never expired by a clock.
       (bus as unknown as EventBus<GameEvents & { groundTellEnd: { ownerId: number; tellId: number } }>).on('groundTellEnd', e => {
@@ -1168,7 +1173,6 @@ export class InkVfx implements VfxSystem {
         }
       }),
       // A wisp's charge called off before its cut can hurt (a shuriken or a kill in its windup or dash): its warning fades.
-      bus.on('groundTellCancel', e => this.wispTells.cancel(e.ownerId, e.tellId, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('playerSpawn', e => {
         this.cancel('spawn', -1);
         const s = this.stroke('spawn', e.pos, e.duration);
@@ -2144,6 +2148,12 @@ export class InkVfx implements VfxSystem {
       return true;
     }
     return s.age <= s.life + STRIKE_CAP; // melee / travel striking (a swing's active window, a dash, a leap): until it resolves
+  }
+  /** Whether `owner` still has an announced ground tell that can strike (live and not cancelled). */
+  private tellPending(owner: number) {
+    for (const w of this.warnings) if (w.remaining && w.owner === owner && !w.dropped) return true;
+    for (const m of this.meteors) if (m.active && m.owner === owner) return true;
+    return this.cutMarks.pending(owner) || this.wispTells.pending(owner);
   }
   /** The tells of `owner` whose strike has resolved (a contact, its swipe, its release). */
   private resolveTells(owner: number) {
