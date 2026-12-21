@@ -10,7 +10,7 @@ import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
-import { FireTell } from './fireTell';
+import { END_FAILSAFE, FireTell } from './fireTell';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { GateNudge } from './gateNudge';
@@ -1059,6 +1059,7 @@ export class InkVfx implements VfxSystem {
       // ...and is painted until its owner's end (the step it can no longer hurt), never expired by a clock.
       (bus as unknown as EventBus<GameEvents & { groundTellEnd: { ownerId: number; tellId: number } }>).on('groundTellEnd', e => {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
+        for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
       }),
       // An announced tell (`litEvent`) lights on its owner's event, the tick its danger starts, never on a clock.
       bus.on('groundTellLit', e => {
@@ -2404,7 +2405,9 @@ export class InkVfx implements VfxSystem {
         continue;
       }
       const age = (k - 1) * m.duration;
-      if (age > m.after) { m.active = false; continue; }
+      // A lit announced burn ends on its owner's event (drawn on that frame, dropped after), never on this clock: under
+      // hit-stop its last burning step can come past its nominal burnFor. (A bounded fail-safe if the event never comes.)
+      if (m.held ? !m.endSeen && age > m.after + END_FAILSAFE : age > m.after) { m.active = false; continue; }
       if (!m.impacted) {
         m.impacted = true;
         this.scatter(m.a, up, 28, 5.5, 0.22, ember, Stamp.Bead, true);
@@ -2413,6 +2416,7 @@ export class InkVfx implements VfxSystem {
       // Then the struck top burns over exactly its box (the meteor emits no fireZone).
       m.drawBurn(age, time, this.camera, this.stamps);
       if (age <= METEOR_IMPACT) m.drawImpact(age, this.camera, this.stamps);
+      if (m.endSeen) m.active = false; // (its end's own frame was drawn; the next is not)
     }
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);

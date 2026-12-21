@@ -30,6 +30,11 @@ export class MeteorTell {
   active = false;
   /** `litEvent`: its blast waits for its owner's `groundTellLit` (never the clock), and lands on it. */
   announced = false; litSeen = false;
+  /** Its owner's `groundTellEnd`: its burn can no longer hurt (drawn on the frame carrying it, dropped after). */
+  endSeen = false;
+  /** A lit announced burn is held at full strength until its end event — never faded on a clock while it can hurt. */
+  get held() { return this.announced && this.litSeen; }
+  ended() { if (this.held) this.endSeen = true; }
   /** The impact has been announced (the caller scatters embers and shakes once). */
   impacted = false;
   start = 0;
@@ -50,7 +55,7 @@ export class MeteorTell {
     if (e.kind !== 'meteor' || !e.box || !(e.duration > 0)) return false;
     this.owner = e.ownerId; this.active = true; this.impacted = false;
     this.tellId = e.tellId ?? -1;
-    this.announced = !!e.litEvent && this.tellId >= 0; this.litSeen = false;
+    this.announced = !!e.litEvent && this.tellId >= 0; this.litSeen = false; this.endSeen = false;
     this.start = e.startTime ?? now; this.duration = e.duration; this.burnFor = Math.max(0, e.burnFor ?? 0);
     this.hurtHeight = e.hurtHeight !== undefined && e.hurtHeight > 0 ? e.hurtHeight : Infinity;
     this.a.set(e.a.x, e.a.y, e.a.z);
@@ -163,7 +168,9 @@ export class MeteorTell {
    *  0.1 m past it), a warm wash laid in rows across it (a rectangle, not a disc), flickering tongues with ember cores
    *  spread over it, and embers rising. Fades in under the impact, out over its last 0.6 s. */
   drawBurn(age: number, time: number, camera: T.PerspectiveCamera, stamps: Batch) {
-    if (!(age < this.burnFor)) return;
+    // (held: burning at full strength past its nominal burnFor until its end event; else faded out on the clock)
+    if (!this.held && !(age < this.burnFor)) return;
+    if (!(this.burnFor > 0)) return;
     const w = this.x1 - this.x0, d = this.z1 - this.z0, cx = (this.x0 + this.x1) / 2, cz = (this.z0 + this.z1) / 2, y = this.y + 0.04;
     if (age < METEOR_BURN_GRACE) {
       // Catching (its grace: it cannot burn a body yet): a dark rim, a pulsing deep-red line just inside it, embers
@@ -178,7 +185,7 @@ export class MeteorTell {
       }
       return;
     }
-    const alpha = Math.min(1, (age - METEOR_BURN_GRACE) / 0.25) * Math.min(1, (this.burnFor - age) / 0.6);
+    const alpha = Math.min(1, (age - METEOR_BURN_GRACE) / 0.25) * (this.held ? 1 : Math.min(1, (this.burnFor - age) / 0.6));
     const longX = w >= d, len = longX ? w : d, span = longX ? d : w;
     // The warm wash, in rows across the box's short side, inset 0.1 m.
     const rows = Math.max(1, Math.ceil(len / 1.5)), row = len / rows;
