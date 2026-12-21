@@ -15,7 +15,7 @@
 //       fall and the reach below the fall removed); no deep-water zone;
 //   (5) D6's NOTCH (the journey coder's window: off until its two rock boxes land — `FOREST_GROUND.notch.on`): a 4 m cut
 //       through the spur at z 672 … 676 down to the strip's floor, sheer both sides.
-// RAISE ONLY, except the tarn's bowl and the notch. What stands on the cells it changes goes (decor, natural rocks and
+// RAISE ONLY, except the tarn's bowl, the notch and the channel's bed (deepened past the swim depth). What stands on the cells it changes goes (decor, natural rocks and
 // trunks, thickets), recorded in the stretch's `replaced` list; a structure there is reported, never moved. Nothing else moves.
 import type { Level, River, TerrainData } from '../core/contract';
 import { Heightfield } from '../core/terrain';
@@ -28,6 +28,11 @@ export const FOREST_GROUND = {
   k: 3,
   /** the river's surface along the spur (it falls 61.50 … 61.58 m over the stretch: the faces start from 61.6) */
   surface: 61.6,
+  /** THE CHANNEL between the two faces (the lead's ruling on the movement coder's rows: no footing at the toes, no wading
+   *  round the tip): its bed brought down to `deep` m under the surface — past the swim depth (0.8) — over its whole width,
+   *  from 8 m north of the fall's lip to the spur's tip; each face's plane carried `under` m into the water, so the first dry
+   *  vertex beside the water is already high on the face */
+  channel: { z0: 546, deep: 1.6, under: 1.5 },
   spur: { z0: 534, z1: 678, width: 13 },
   /** from the row after the fall's lip (538) — its south end a face rising from row 536, which stays as it is — to the tip */
   wall: { z0: 538, z1: 678, x1: 128 },
@@ -115,7 +120,7 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
     for (let c = col(w0) - 1; c <= col(eW); c++) {
       const x = X(c);
       if (x > eW) continue;
-      let h = Math.min(F.surface + F.k * (eW - x), floor0 + F.k * (x - w0));
+      let h = Math.min(F.surface + F.k * (eW - x + F.channel.under), floor0 + F.k * (x - w0));
       h = Math.min(h, floor0 + F.k * (F.spur.z1 - z)); // (the north tip)
       if (F.notch.on || FOREST_NOTCH.on) {
         const d = z < F.notch.z0 ? F.notch.z0 - z : z > F.notch.z1 ? z - F.notch.z1 : 0;
@@ -157,7 +162,20 @@ export function applyForestGround(level: Level, rec: StretchRecord): void {
       if (x < eE) continue;
       // (its south end a face too, rising from leg 3's ground 2 m south of its first row)
       const south = at(x, F.wall.z0 - 2) + F.k * (z - (F.wall.z0 - 2));
-      raise(r * C + c, Math.min(F.surface + F.k * (x - eE), cap, south));
+      raise(r * C + c, Math.min(F.surface + F.k * (x - eE + F.channel.under), cap, south));
+    }
+  }
+  // THE CHANNEL: every vertex under the water's width, from 8 m north of the fall's lip to the spur's tip, at least `deep` m
+  // under the surface — no footing in the water, no wading round the tip (the faces meet the water sheer)
+  for (let r = row(F.channel.z0); r <= row(F.spur.z1); r++) {
+    const z = Z(r);
+    const rv = R.at(z);
+    if (!rv) continue;
+    for (let c = col(rv.x - rv.w / 2); c <= col(rv.x + rv.w / 2); c++) {
+      const x = X(c);
+      if (Math.abs(x - rv.x) > rv.w / 2 + 1e-6) continue;
+      const i = r * C + c;
+      if (H[i] > F.surface - F.channel.deep) set(i, F.surface - F.channel.deep);
     }
   }
   // (4) THE TARN: a bowl 0.55 m under its surface to r 4.5, its banks up to the surface at r 6, blended to the ground by r 8;
