@@ -390,9 +390,11 @@ function greatTree(b: LevelBuilder, x: number, z: number, scale: number): void {
  *  number changed (2). Retagged `alley-step` (a floor: FLOOR_TAGS). Run AFTER every scatter (no draw moves): the mouth's
  *  lanterns move onto the steps' tops, and decor / rocks / trunks the scatter put inside a step's footprint go. */
 /** The shrine alley's mouth steps: top over the alley floor, how far past the wall's outer face, and how far south / north of
- *  the lane's mouth. SOUTH 1.0 (was 2.0): the step's south face then stands north of the gate stairs' cut shoulder, whose steep
- *  band (49°, falling toward a face at z −94) made a stair-wedge V on seeds 7, 13 and 100 (`validateAscent`'s stair rule). */
-export const ALLEY_STEP = { top: 2.6, out: 1.8, south: 1.0, north: 1.7 } as const;
+ *  the lane's mouth. SOUTH 1.8 (was 2.0): at 2.0 (z −94) the step's south face stood in the gate stairs' cut shoulder's steep
+ *  band (49°, falling toward it) — a stair-wedge V on seeds 7, 13 and 100 (`validateAscent`'s stair rule); 1.0…1.8 validate
+ *  clean on the 12 CI seeds of both layouts. 1.8 keeps the step's face beside the treads 1.8 m long (z −93.8…−92, the wall's
+ *  end), so the jump from the treads lands across ± 0.5 m of where he stands (at 1.0 it was 1 m: lined up only). */
+export const ALLEY_STEP = { top: 2.6, out: 1.8, south: 1.8, north: 1.7 } as const;
 function alleyMouthSteps(b: LevelBuilder): number {
   const cq = LY.closeQuarters.find((c) => c.name === 'the shrine alley');
   const gate = LY.paths.find((q) => q.id === 'gate-stairs');
