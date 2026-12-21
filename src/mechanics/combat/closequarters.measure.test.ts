@@ -120,7 +120,7 @@ const corridorPosted = (W: number): Space => ({
     solid(l, -W / 2 - 0.5, 0, 23, W / 2 + 0.5, wallH(ceil), 23.5);
     roof(l, ceil, -W / 2 - 0.5, 3, W / 2 + 0.5, 23.5);
   },
-  place: (k, n) => (n === 1 ? { x: 0, z: 9 } : n === 2 ? [{ x: -W / 4, z: 9 }, { x: W / 4, z: 9.5 }][k] : [{ x: -W / 4, z: 9 }, { x: W / 4, z: 10 }, { x: 0, z: 18 }][k]),
+  place: (k, n) => (n === 1 ? { x: 0, z: 9 } : n === 2 ? [{ x: 0, z: 9 }, { x: 0, z: 16 }][k] : [{ x: -W / 4, z: 9 }, { x: W / 4, z: 10 }, { x: 0, z: 18 }][k]),
 });
 /** A veranda D deep with a 1.2 m rail and a 3 m DROP on its open side (the ground beyond the rail 3 m lower). */
 const verandaDrop = (D: number): Space => ({
@@ -133,7 +133,7 @@ const verandaDrop = (D: number): Space => ({
     solid(l, edge, -3, -30, edge + 0.25, 0, 30); // (the veranda's edge face down to the ground below)
     roof(l, ceil, -D / 2 - 0.5, -30, edge, 30);
   },
-  place: corridor(D).place,
+  place: (k, n) => (n === 2 ? [{ x: 0, z: 4.5 }, { x: 0, z: 12 }][k] : corridor(D).place(k, n)),
 });
 const OPEN: Space = { name: 'open (control)', build: () => {}, place: (k, n) => ({ x: Math.sin((k * 2 * Math.PI) / n) * 4, z: Math.cos((k * 2 * Math.PI) / n) * 4 }) };
 
@@ -152,6 +152,9 @@ const OPPS: Opp[] = [
 ];
 /** Two white assassins (the phantom class): only in the spaces the lead named (corridors 4 / 5 / 6, the 12 × 12 hall)
  *  and the open control. */
+/** THE HEAVY's COMPANY (the lead's extra rows): a heavy with one thrower, a heavy with one blade. */
+const HEAVY_THROWER: Opp = { name: 'heavy + 1 thrower', size: 2, at: (k) => (k === 0 ? HEAVY : ARCHER) };
+const HEAVY_BLADE: Opp = { name: 'heavy + 1 blade', size: 2, at: (k) => (k === 0 ? HEAVY : NINJA) };
 const WHITE: Opp = { name: '2 white assassins', size: 2, at: () => PHANTOM };
 const WHITE_SPACES = new Set(['open (control)', 'corridor 4 m', 'corridor 5 m', 'corridor 6 m', 'room 12×12']);
 
@@ -173,7 +176,7 @@ interface Run {
   /** Ticks with both blades alive: both within 2.5 m of him / one / none (do they queue?). */
   queue: { both: number; one: number; ticks: number };
   /** Went over the veranda's rail (feet more than 1 m below its floor): him / any of them. */
-  over: { him: boolean; them: number };
+  over: { him: boolean; them: number; himBack: boolean; themBack: number; themDead: number };
   /** White assassins: arrivals (teleport appear), cancelled marks, phase-outs, and the valid points of each search. */
   white: { arrivals: number; cancels: number; phaseOuts: number; okPoints: number[] };
 }
@@ -182,7 +185,9 @@ const HALF_V = (30 * Math.PI) / 180;
 function run(space: Space, opp: Opp, seed: number, ceil: number | null, pips = 5): Run {
   const arrows = { loosed: 0, onHim: 0, onAllies: 0 };
   const queue = { both: 0, one: 0, ticks: 0 };
-  const over = { him: false, them: 0 };
+  const over = { him: false, them: 0, himBack: false, themBack: 0, themDead: 0 };
+  let lastEnemies: { id: number; pos: Vec3; alive(): boolean }[] = [];
+  let lastPlayerY = 0;
   const overIds = new Set<number>();
   const white = { arrivals: 0, cancels: 0, phaseOuts: 0, okPoints: [] as number[] };
   const lastSearch = new Map<number, unknown>();
@@ -216,7 +221,8 @@ function run(space: Space, opp: Opp, seed: number, ceil: number | null, pips = 5
         subscribed = true;
         enemyIds = enemies.map((e) => e.id);
         phantoms = enemies.filter((e) => typeof (e as unknown as { perchOuts?: number }).perchOuts === 'number') as unknown as typeof phantoms;
-        const thrower = opp.size === 3 && opp.at(2) === ARCHER ? enemies[2]?.id : undefined;
+        const ti = [...Array(opp.size).keys()].find((k) => opp.at(k) === ARCHER);
+        const thrower = ti === undefined ? undefined : enemies[ti]?.id;
         const ev = (sim as unknown as { events: { onAny(f: (t: string, p: Record<string, unknown>) => void): void } }).events;
         ev.onAny((t, p) => {
           if (thrower !== undefined && t === 'throw' && p.ownerId === thrower) arrows.loosed++;
@@ -236,6 +242,8 @@ function run(space: Space, opp: Opp, seed: number, ceil: number | null, pips = 5
         }
       }
       if (player.pos.y < -1) over.him = true;
+      lastEnemies = enemies;
+      lastPlayerY = player.pos.y;
       for (const e of enemies) if (e.pos.y < -1 && !overIds.has(e.id)) {
         overIds.add(e.id);
         over.them++;
@@ -312,6 +320,11 @@ function run(space: Space, opp: Opp, seed: number, ceil: number | null, pips = 5
     },
   } as Parameters<typeof fight>[0]);
   for (const q of phantoms) white.phaseOuts += q.perchOuts;
+  over.himBack = over.him && lastPlayerY > -1;
+  for (const e of lastEnemies) if (overIds.has(e.id)) {
+    if ((e as unknown as { isDead?: () => boolean }).isDead?.() ?? !e.alive()) over.themDead++;
+    else if (e.pos.y > -1) over.themBack++;
+  }
   return { r, stalledS: stalled, cam: c, arrows, queue, over, white };
 }
 
@@ -334,7 +347,7 @@ describe('close quarters (fixture study)', () => {
     const only = ENV.CQ_SPACES ? new Set(ENV.CQ_SPACES.split('|')) : null;
     const onlyOpp = ENV.CQ_OPPS ? new Set(ENV.CQ_OPPS.split('|')) : null;
     const pipCols = (ENV.CQ_PIPS ?? '7,5').split(',').map(Number);
-    const opps = [...OPPS, WHITE];
+    const opps = [...OPPS, WHITE, HEAVY_THROWER, HEAVY_BLADE];
     for (const opp of opps) {
       if (onlyOpp && !onlyOpp.has(opp.name)) continue;
       for (const sp of SPACES) {
@@ -361,7 +374,12 @@ describe('close quarters (fixture study)', () => {
             if (ar.l) extra += ` | arrows ${ar.l}: on him ${ar.h}, on its own ${ar.f}`;
             const q = runs.reduce((a, x) => ({ b: a.b + x.queue.both, o: a.o + x.queue.one, t: a.t + x.queue.ticks }), { b: 0, o: 0, t: 0 });
             if (q.t) extra += ` | both blades on him ${pct(q.b, q.t)}, one ${pct(q.o, q.t)}`;
-            if (sp.name.includes('drop')) extra += ` | over the rail: him ${runs.filter((x) => x.over.him).length}/${seeds}, them ${runs.reduce((a, x) => a + x.over.them, 0)}`;
+            if (sp.name.includes('drop')) {
+              const outc = (x: Run) => (x.r.won ? 'won' : x.r.died ? 'died' : 'timed out');
+              const him = runs.map((x, i) => (x.over.him ? `seed ${i + 1}: ${outc(x)}, ${x.over.himBack ? 'back up' : 'still below'}` : '')).filter(Boolean);
+              const them = runs.reduce((a, x) => ({ n: a.n + x.over.them, b: a.b + x.over.themBack, d: a.d + x.over.themDead }), { n: 0, b: 0, d: 0 });
+              extra += ` | over the rail: him ${him.length}/${seeds} [${him.join('; ')}], them ${them.n} (back up ${them.b}, killed ${them.d}, still below alive ${them.n - them.b - them.d})`;
+            }
             if (opp === WHITE) {
               const ok = runs.flatMap((x) => x.white.okPoints);
               extra += ` | arrivals ${runs.reduce((a, x) => a + x.white.arrivals, 0)}, cancelled ${runs.reduce((a, x) => a + x.white.cancels, 0)}, phase-outs ${runs.reduce((a, x) => a + x.white.phaseOuts, 0)}, valid points per search median ${med(ok).toFixed(0)} (searches ${ok.length}, with 0 valid ${ok.filter((n) => n === 0).length})`;
