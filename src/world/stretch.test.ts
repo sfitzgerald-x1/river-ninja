@@ -23,6 +23,10 @@ import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { VALLEY_EDGES } from './relief';
 import { dzOf, jz, JOURNEY_STRETCH, STRETCH_OF } from './stretch';
+import { FOREST_GROUND_ON } from './forestGround';
+
+// (the stretch alone: the forest's ground — the post-stretch edit — is off here; `forestGround.test.ts` checks it)
+FOREST_GROUND_ON.on = false;
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 2_400_000;
