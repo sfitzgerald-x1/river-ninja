@@ -282,9 +282,13 @@ export class HollowRonin implements BossActor, WispHost {
   private reachCache = true;
   /** (deck stall) s idle, unseen, with the player inside the seal box, since his last attack START (RONIN_AI.pressAfter). */
   // ================================================================ THE DECK STALL (pressed choice) — the Mechanics Lead's rule
-  // While the player is alive, engaged and inside his seal box, he never stands IDLE more than 6 s without starting an
-  // attack (the press clock runs only while he is idle: never in a tell, a recovery, a dash, a stagger or his phase change;
-  // at pressAfter 4.5 s he counts the player as seen for CHOOSING). A pressed choice, in order: (0) a portal whose GROUND MARK
+  // THE BOUND: inside his seal, a pressed Ronin starts within 6 s of IDLE time NOT COUNTING ticks on which an escort holds
+  // the teleport lock; he starts on the FIRST tick the lock is free (while pressed his priority claim on the lock never
+  // lapses: no escort takes it ahead of him). The press clock runs only while he is idle — never in a tell, a recovery, a
+  // dash, a stagger or his phase change; at pressAfter 4.5 s he counts the player as seen for CHOOSING. The longest one
+  // escort holds the lock: its whole sequence, vanish 0.35 + unseen 0.5 + its slash-slot wait ≤ maxHold 2.0 + its tell 0.5
+  // + leap 0.3 + recover 1.1 = 4.75 s (recover runs on only while it falls): the stated worst case on the wall clock is
+  // 4.5 + 4.75 s + one tick. A pressed choice, in order: (0) a portal whose GROUND MARK
   // the player sees → the marked step-strike (never the dash); (1) the warned iai dash, its lane clear AND the player seeing
   // him; (2) a portal where his ARRIVING BODY is in the player's view; (3) the ordinary step-strike, as a seen Ronin chooses
   // it, only when 0–2 are all empty (else a permanent refuge). A start is re-checked at its open tick by the rule it was
@@ -1345,6 +1349,14 @@ export class HollowRonin implements BossActor, WispHost {
     if (teleportLockFree(sq, this.id, false)) {
       this.commitPortal(ctx, plan);
       this.counterUntil = -Infinity;
+      return;
+    }
+    // (deck stall, the Lead's ruling on #445) PRESSED and waiting on an escort's lock: his priority claim HOLDS until he gets
+    // the lock (no priorityMax, no backoff) — no escort may take it ahead of him; one already inside its sequence finishes.
+    // Only while pressed: ordinary fights keep the claim's limits below, tick for tick.
+    if (this.pressed) {
+      if (this.priorityAt === -Infinity) this.priorityAt = ctx.time;
+      wantTeleportLock(sq, this.id, true);
       return;
     }
     // a viable portal, but a phantom holds the lock: PRIORITY, for at most priorityMax, then back off
