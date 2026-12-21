@@ -188,4 +188,54 @@ describe('CORPSE HOLD (bandit): a held corpse is exactly the corpse that updated
     });
     expectSame(r);
   });
+
+  // the lead's ruling (the reviewer's read, relayed by the enemies coder's 6974b6d6): a corpse is held exactly or fully
+  // updated at ANY distance — no distance fallback for a dead body (a slab removed under a corpse 130 m off left it
+  // hanging 4 m up for 94 ticks; a corpse killed from 30 m crossed the renderer's cutoff two ticks late)
+  it('a corpse settled on a dynamic slab, the player 130 m off: the slab is removed and it falls on the same tick', () => {
+    const slab: Solid = { id: 9961, box: box3(-3, 0, -3, 3, 4, 3), material: 'stone' } as Solid;
+    const make = () => ({ spawns: [spawn(7501, at(0, 4, 0), PI, { groupId: 530 }), spawn(7502, at(10, 0, 0), PI, { groupId: 530 })], level: wideFlat(), player: at(0, 0, 30) });
+    const r = runThree(make, 900, (i, w) => {
+      if (i === 0) w.sim.physics.setDynamicSolids([slab]);
+      if (i === 30) {
+        kill(w, 7501, 'swipe');
+        kill(w, 7502, 'swipe'); // its mate too: a living, alerted mate would keep the group awake
+      }
+      if (i === 300) Object.assign(w.player.pos, at(0, 0, 130)); // he walks off: beyond the dormant range
+      if (i === 600) w.sim.physics.setDynamicSolids([]);
+    });
+    const y = (k: number) => (JSON.parse(r.rows.full[k][0]) as [number, boolean, boolean, number, number, Vec3])[5].y;
+    expect(y(599)).toBeGreaterThan(3.9);
+    expect(y(899)).toBeLessThan(0.1);
+    expectSame(r);
+  });
+
+  it('a corpse killed from 30 m, then the player sprints away beyond the dormant range: its death clock (the renderer cutoff) identical', () => {
+    const make = () => ({ spawns: [spawn(7511, at(0, 0, 0), PI, { groupId: 531 }), spawn(7512, at(4, 0, 0), PI, { groupId: 531 })], level: wideFlat(), player: at(0, 0, 30) });
+    const r = runThree(make, 900, (i, w) => {
+      if (i === 30) {
+        kill(w, 7511, 'shuriken');
+        kill(w, 7512, 'shuriken');
+      }
+      if (i > 30) Object.assign(w.player.pos, at(0, 0, Math.min(170, 30 + (i - 30) * 0.15))); // 9 m/s away
+    });
+    expectSame(r);
+  });
+
+  it('a corpse dropping off a dynamic ledge 100 m away (the thin tier): it falls on the same tick, held only once settled', () => {
+    const ledge: Solid = { id: 9962, box: box3(-3, 0, -3, 3, 3, 3), material: 'stone' } as Solid;
+    const make = () => ({ spawns: [spawn(7521, at(0, 3, 0), PI, { groupId: 532 }), spawn(7522, at(12, 0, 0), PI, { groupId: 532 })], level: wideFlat(), player: at(0, 0, 30) });
+    const r = runThree(make, 900, (i, w) => {
+      if (i === 0) w.sim.physics.setDynamicSolids([ledge]);
+      if (i === 30) {
+        kill(w, 7521, 'swipe');
+        kill(w, 7522, 'swipe');
+      }
+      if (i === 200) Object.assign(w.player.pos, at(0, 0, 100));
+      if (i === 400) w.sim.physics.setDynamicSolids([{ ...ledge, box: box3(-3, 0, -3, 3, 1, 3) }]); // it sinks to 1 m
+    });
+    const y = (k: number) => (JSON.parse(r.rows.full[k][0]) as [number, boolean, boolean, number, number, Vec3])[5].y;
+    expect(Math.abs(y(899) - 1)).toBeLessThan(0.05);
+    expectSame(r);
+  });
 });

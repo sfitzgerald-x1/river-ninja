@@ -978,6 +978,9 @@ export class BanditActor implements EnemyActor, HoldMember {
       if (this.corpse.claim(ctx)) this.corpseStep(ctx);
       return 'hold';
     }
+    // (the lead's ruling on the corpse-hold read: a corpse is HELD, exactly, or fully UPDATED — at any distance: no
+    // distance fallback for a dead body; an unsettled one, or one whose world changed, updates every step)
+    if (this.dead) return false;
     // the shared rule (src/mechanics/shared/rest.ts) needs the step's context: without it, never
     if (!ctx || this.neverSleeps || !this.squad || KING_OF_SQUAD.has(this.squad)) return false; // where it stands: never
     if (!this.atRestOwn(ctx)) return false;
