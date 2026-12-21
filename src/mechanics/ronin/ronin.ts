@@ -1314,6 +1314,9 @@ export class HollowRonin implements BossActor, WispHost {
       this.withdrawPriority(sq);
       return;
     }
+    // (Sol, #445 r3) the tiers are RECOMPUTED on every planning attempt (a plan held back by the lock or the priority wait
+    // never carries its tier into a later attempt); the tier is stored only when an attack STARTS (lastPressView)
+    if (this.pressed) this.pressView = 'mark';
     const kind: Attack = this.phase >= 2 && this.rng.chance(RONIN_AI.feintChance) ? 'feint' : 'step';
     let plan = this.planPortal(ctx, tp, kind, true);
     // (deck stall, Sol #445 r2) THE BOUNDED FALLBACK: pressed, with no portal whose ground mark he can see, he still acts —

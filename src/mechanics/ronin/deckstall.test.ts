@@ -12,6 +12,7 @@ import { GateController } from '../../core/gates';
 import { box3 } from '../../core/math';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { buildJourney } from '../../world/ascent/journey';
+import { claimTeleportLock, releaseTeleportLock } from '../phantom';
 import { setupReal } from './testkit';
 import { RONIN_AI } from './ronin';
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -557,5 +558,56 @@ describe('the Ronin pressed: never idle before an unseen player in his seal', ()
       if (row.want.view === 'dash') expect(sees).toContain('he seen');
     }
     console.log(`[deck] THE TABLE (pressed choice):\n${lines.join('\n')}`);
+  }, BACKSTOP);
+  // ---- Sol's third read of #445: two regressions, each failing on 355fe263
+  it('(Sol r3, 1) a clear dash lane, a 1.12 m parapet round the CROUCHED player: no dash wind-up he cannot see — tier 1 is skipped', () => {
+    const base = level();
+    const c = { x: 44, z: 491 };
+    const ring: [number, number, number, number][] = [[-1, 0.8, 1, 1.0], [-1, -1.0, 1, -0.8], [0.8, -1, 1.0, 1], [-1.0, -1, -0.8, 1]];
+    const lv = { ...base, solids: [...base.solids, ...ring.map(([x0, z0, x1, z1], k) => ({ id: 990200 + k, box: box3(c.x + x0, FLOOR, c.z + z0, c.x + x1, FLOOR + 1.12, c.z + z1), material: 'stone' as const, tag: 'test-parapet' }))] } as Level;
+    const him = { x: 44, y: FLOOR, z: 498 };
+    const { w, r, s, step } = blindWorld(undefined, lv, him, { x: c.x, y: FLOOR, z: c.z });
+    const eyeNow = () => { const b = w.player.bounds(); return { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 }; };
+    let unseenDash = 0, dashes = 0;
+    const out: string[] = [];
+    let prev = r.debug().state as string;
+    for (let i = 0; i < 8 * 60; i++) {
+      if (r.debug().state === 'idle') { Object.assign(r.pos, him); r.vel.x = 0; r.vel.z = 0; }
+      step(scriptedInput(['sneak'], [], [], Math.atan2(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z)));
+      const st = r.debug().state as string;
+      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup')) {
+        out.push(`${st}@${(i / 60).toFixed(2)}${r.lastStartPressed ? `/${r.lastPressView}` : ''}`);
+        if (st === 'dashWindup') { dashes++; if (!s.physics.lineOfSight(eyeNow(), { x: r.pos.x, y: r.pos.y + 1.0, z: r.pos.z })) unseenDash++; }
+      }
+      prev = st;
+    }
+    console.log(`[deck] (Sol r3, 1) parapet 1.12 m round the crouched player on the dash lane: ${out.join(' ') || 'no start'} · dashes ${dashes}, unseen at their start ${unseenDash}`);
+    expect(unseenDash).toBe(0);
+    expect(out.length).toBeGreaterThan(0);
+  }, BACKSTOP);
+  it('(Sol r3, 2) a plan held back by the lock does not keep its tier: covered, then a body comes into view — it opens on the BODY tier, not the last-resort one', () => {
+    const { w, r, step } = blindWorld((w) => { w.ronin.markSeen = () => false; w.ronin.bodySeen = () => false; });
+    const sq = r.squad;
+    // someone else holds the lock — a stand-in squad member that is sequencing — so his plan waits
+    const standIn = { id: 990999, alive: () => true, sequencing: () => true };
+    sq.members.set(990999, standIn);
+    claimTeleportLock(sq, 990999);
+    for (let i = 0; i < 6 * 60; i++) step();
+    const waited = r.pressView;
+    // the cover opens on one side: an arriving body is in view now; the lock clears
+    delete r.bodySeen;
+    releaseTeleportLock(sq, 990999);
+    sq.members.delete(990999);
+    let first: string | null = null;
+    let prev = r.debug().state as string;
+    for (let i = 0; i < 4 * 60 && !first; i++) {
+      step();
+      const st = r.debug().state as string;
+      if (st !== prev && (st === 'stepVanish' || st === 'dashWindup') && r.lastStartPressed) first = `${st}/${r.lastPressView}`;
+      prev = st;
+    }
+    console.log(`[deck] (Sol r3, 2) planned while the lock was held on tier '${waited}', then the body came into view: first start ${first}`);
+    expect(first).toBe('stepVanish/body');
+    void w;
   }, BACKSTOP);
 });
