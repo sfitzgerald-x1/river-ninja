@@ -249,3 +249,57 @@ describe('SOL #446 re-read (1): engaged forts cannot starve a field archer that 
     expect(maxThreats).toBeLessThanOrEqual(PRESSURE.k);
   });
 });
+
+// SOL #446, third read: ONE engaged fort with THREE posts + THREE field archers (six bows, a design-producible arrangement):
+// a post continuously eligible must draw within three of its fort's own cycles (its gap + its draw), whatever the actor
+// order — the fort's wait age is carried into the shared award. Never more than k threats.
+describe("SOL #446 third read: an engaged fort's post is never stretched past three fort cycles by field archers", () => {
+  for (const order of ['forward', 'reverse'] as const)
+    it(`3 posts (boss engaged) + 3 field archers of 3 groups, ${order} actor order, 120 s: every post's eligible wait ≤ 3 fort cycles, ≤ k threats`, { timeout: 120_000 }, () => {
+      const n = 3;
+      const field = 3;
+      const spawns = Array.from({ length: n + field }, (_, i) => {
+        const a = (2 * Math.PI * i) / (n + field);
+        const p: Vec3 = at(Math.sin(a) * R, 0, Math.cos(a) * R);
+        return archerSpawn(870 + i, p, Math.atan2(-p.x, -p.z), i < n ? { groupId: 2, fortId: FORT } : { groupId: 20 + i });
+      });
+      const w = arena(spawns, at(0, 0, 0), { player: 'stub' });
+      w.sim.add(new FakeBoss(true) as unknown as Actor);
+      if (order === 'reverse') w.sim.actors.reverse();
+      w.step();
+      w.alertAll();
+      const heal = () => (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(99);
+      type P = { id: number; alive(): boolean; shot: string; pressureFacts(): { eligibleSince: number; eligibleAt: number } };
+      const posts = w.archers.filter((a) => (a as unknown as { id: number }).id < 870 + n) as unknown as P[];
+      const worst = new Map<number, number>();
+      const owner = new Map<number, number>();
+      w.sim.events.on('throw', (e) => {
+        if ((e as { kind?: string }).kind === 'arrow') owner.set((e as { projectileId: number }).projectileId, (e as { ownerId: number }).ownerId);
+      });
+      let maxThreats = 0;
+      const wasDrawing = new Map<number, boolean>();
+      while (w.sim.time < 120) {
+        w.step();
+        heal();
+        Object.assign(w.player.pos, { x: 0, y: 0, z: 0 });
+        const now = w.sim.time;
+        for (const p of posts) {
+          const f = p.pressureFacts();
+          const drawing = p.shot === 'draw';
+          // its continuous eligible wait: from the step it became eligible to its draw (or to now, while still waiting)
+          if (drawing && !wasDrawing.get(p.id)) worst.set(p.id, Math.max(worst.get(p.id) ?? 0, now - f.eligibleSince));
+          else if (!drawing && now - f.eligibleAt <= 2 / 60) worst.set(p.id, Math.max(worst.get(p.id) ?? 0, now - f.eligibleSince));
+          wasDrawing.set(p.id, drawing);
+        }
+        const th = new Set<number>();
+        for (const a of w.archers as unknown as { id: number; alive(): boolean; shot: string }[]) if (a.alive() && (a.shot === 'draw' || a.shot === 'release')) th.add(a.id);
+        for (const q of w.sim.projectiles as unknown as { id: number; alive(): boolean; isStuck?(): boolean; view(): { kind: string } }[]) if (q.alive() && !(q.isStuck?.() ?? false) && q.view().kind === 'arrow' && owner.has(q.id)) th.add(owner.get(q.id)!);
+        maxThreats = Math.max(maxThreats, th.size);
+      }
+      const fortCycle = ARCHER_AI.fortVolleyGap + ARCHER.drawTelegraph;
+      const rel = posts.map((p) => w.releases(p.id).length);
+      console.log(`[pressure] Sol #446 third read (${order}): posts' longest eligible waits ${posts.map((p) => (worst.get(p.id) ?? 0).toFixed(2)).join(' / ')} s (bound ${(3 * fortCycle).toFixed(2)} s); post releases ${rel.join(' / ')}; field releases ${spawns.slice(n).map((s) => w.releases(s.id).length).join(' / ')}; threats ≤ ${maxThreats}`);
+      for (const p of posts) expect(worst.get(p.id) ?? 0, `post ${p.id}: its eligible wait`).toBeLessThanOrEqual(3 * fortCycle + 1e-6);
+      expect(maxThreats).toBeLessThanOrEqual(PRESSURE.k);
+    });
+});
