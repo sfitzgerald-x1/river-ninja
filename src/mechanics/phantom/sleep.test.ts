@@ -276,4 +276,33 @@ describe('E-SLEEP: the white assassin', () => {
     expect(on.hash).toBe(off.hash);
     expect(on.log).toEqual(off.log);
   });
+  it('(Sol, #448 r4) TWO SQUADS: B’s spring re-hides A after A has updated — A does not sleep on a stale clip; activation on = off', () => {
+    // A (group 7, added first, so it updates first) posted in the far corner (50, 50); B (group 8) with its trigger near the
+    // player in the other corner. A is woken by a squad-mate's alert while he is ~100 m off; then he walks into B's trigger:
+    // B's spring makes A let go (re-hidden) AFTER A's update that tick, while A still shows its 'alerted' clip; A's members
+    // stay beyond the full band (> 60 m)
+    const T_B = at(-45, 0, -45);
+    const two = () => [
+      spawn(701, at(46, 0, 50), Math.PI, 'phantom', { groupId: 7, ambush: { at: at(50, 0, 40), radius: 3 } }),
+      spawn(702, at(54, 0, 50), Math.PI, 'phantom', { groupId: 7, ambush: { at: at(50, 0, 40), radius: 3 } }),
+      spawn(703, at(50, 0, 54), Math.PI, 'phantom', { groupId: 7, ambush: { at: at(50, 0, 40), radius: 3 } }),
+      spawn(801, at(-48, 0, -52), 0, 'phantom', { groupId: 8, ambush: { at: T_B, radius: 4 } }),
+      spawn(802, at(-42, 0, -52), 0, 'phantom', { groupId: 8, ambush: { at: T_B, radius: 4 } }),
+    ];
+    const script = (w: B, k: number) => {
+      if (k === 20) { const a = (w.phantoms as B[]).find((q) => q.id === 701); a.notice(w.ctx(), { ...w.player.pos }, 'group'); }
+      // (A's 'alerted' flourish lasts 0.4 s: he steps into B's trigger — 0.05 m beyond its edge — on the tick A wakes)
+      if (k < 20) return still();
+      const d = Math.hypot(w.player.pos.x - T_B.x, w.player.pos.z - T_B.z);
+      return d > 1 ? scriptedInput(['forward'], [], [], Math.atan2(T_B.x - w.player.pos.x, T_B.z - w.player.pos.z)) : still();
+    };
+    const off = record(false, { x: -45, z: -40.95 }, 6, script, two);
+    const on = record(true, { x: -45, z: -40.95 }, 6, script, two);
+    const ev = (r: { log: string[] }, s: string) => r.log.filter((l) => l.includes(s)).length;
+    console.log(`[sleep] two squads: hash off #${off.hash} on #${on.hash} · ambush cues off ${ev(off, ' ambush ')} on ${ev(on, ' ambush ')} · A updates on/off ${[701, 702, 703].map((id) => `${id} ${on.updates[id]}/${off.updates[id]}`).join(', ')}`);
+    expect(ev(off, ' ambush ')).toBeGreaterThanOrEqual(2); // A woken, then B sprang (releasing A)
+    expect(on.hash).toBe(off.hash);
+    expect(on.log).toEqual(off.log);
+    expect([701, 702, 703].every((id) => on.updates[id] < off.updates[id])).toBe(true); // A really slept after
+  });
 });

@@ -3104,6 +3104,9 @@ export class PhantomActor implements EnemyActor {
     if (!this.placed || !this.squad || !this.ambush) return false;
     if (this.aware !== 'unaware' || this.meter !== 0 || this.found || this.hitOther || this.rehideDue) return false;
     if (this.health.flash !== 0 || this.health.invuln !== 0 || this.presence !== 1) return false;
+    // (Sol, #448 r4) its PUBLISHED clip matches its state: a member re-hidden by a later-updating squad's spring (after its
+    // own update) still shows its last clip ('alerted') until one full update resets it — it does not sleep before that
+    if (this.anim !== this.currentAnim()) return false;
     if (this.seq !== 'none' || this.react !== 'none' || !this.grounded) return false;
     if (this.vel.x !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
     return this.shoutIn === null;
