@@ -513,6 +513,15 @@ function onDeclaredFloor(level: Level, x: number, z: number, y: number, tol: num
 /** Kinds of decor that REST on something (never hang or float): fires, lanterns, tents, route banners and chalk. */
 const RESTING = (d: { kind: string; tag?: string }) => (d.kind === 'campfire' && d.tag !== 'brazier') /* a brazier is a bowl on its own legs */ || d.kind === 'lantern' || d.kind === 'stoneLantern' || (d.kind === 'routeMarker' && d.tag !== 'flags') || (d.kind === 'house' && d.tag === 'bandit-tent');
 
+function routeMarkerHung(level: Level, d: { pos: { x: number; y: number; z: number }; tag?: string }): boolean {
+  const p = d.pos;
+  if (d.tag === 'chalk') return level.solids.some((q) => p.x >= q.box.min.x - 0.05 && p.x <= q.box.max.x + 0.05 && p.z >= q.box.min.z - 0.05 && p.z <= q.box.max.z + 0.05 && Math.abs(q.box.max.y - p.y) <= 0.1);
+  if (d.tag !== 'banner') return false;
+  const onFace = level.solids.some((q) => p.y >= q.box.min.y && p.y <= q.box.max.y && Math.max(q.box.min.x - p.x, p.x - q.box.max.x, q.box.min.z - p.z, p.z - q.box.max.z) <= 0.15 && Math.max(q.box.min.x - p.x, p.x - q.box.max.x, q.box.min.z - p.z, p.z - q.box.max.z) >= 0);
+  const overPost = level.spawns.enemies.some((e) => Math.hypot(e.pos.x - p.x, e.pos.z - p.z) <= 0.6 && p.y >= e.pos.y && p.y <= e.pos.y + 3);
+  return onFace || overPost;
+}
+
 /** Resting decor sits on the terrain or on a declared floor of its site (|y − support| ≤ 0.1 m) — never on a tree's
  *  trunk or bough, a rock, a crate, or anything else above the ground. */
 export function restingProblems(level: Level, phys: PhysicsWorld): string[] {
@@ -522,6 +531,9 @@ export function restingProblems(level: Level, phys: PhysicsWorld): string[] {
     const t = phys.terrainHeight(d.pos.x, d.pos.z);
     const onGround = Math.abs(d.pos.y - t) <= 0.1;
     if (onGround || onDeclaredFloor(level, d.pos.x, d.pos.z, d.pos.y, 0.1)) continue;
+    // a ROUTE MARKER hangs where its line needs it: chalk on a ledge's lip (a solid's top), a banner on a wall's face or
+    // raised over an archer's post (the shrine alley's signposts: `alleySignposts`)
+    if (d.kind === 'routeMarker' && routeMarkerHung(level, d)) continue;
     const under = level.solids.find((sd) => d.pos.x >= sd.box.min.x - 0.05 && d.pos.x <= sd.box.max.x + 0.05 && d.pos.z >= sd.box.min.z - 0.05 && d.pos.z <= sd.box.max.z + 0.05 && Math.abs(sd.box.max.y - d.pos.y) <= 0.1);
     if (out.length < 8) out.push(`decor ${d.id} (${d.kind}${d.tag ? ` ${d.tag}` : ''}) at (${d.pos.x.toFixed(1)}, ${d.pos.y.toFixed(2)}, ${d.pos.z.toFixed(1)}): ${under ? `rests on solid ${under.id} (${under.tag ?? under.material}) — not a floor` : `floats ${(d.pos.y - t).toFixed(2)} m over the terrain`}`);
   }

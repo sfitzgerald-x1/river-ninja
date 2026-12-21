@@ -6,6 +6,7 @@
 import { MAX_WALK_SLOPE_DEG, type Backdrop, type EnemySpawn, type Fort, type Level, type LevelPath, type PathSurface, type Solid } from '../../core/contract';
 import { addShrines, arenaStartOf, chainArc, quietStartProblem, type ArenaStart, chainOf, entryArc, shrineOrder, type ChainPt, type ShrineApproach } from '../shrines';
 import { pathChain } from './closure';
+import { alleySignposts } from './alleySigns';
 import { box3, clamp, Rng } from '../../core/math';
 import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -2008,6 +2009,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
       level.solids.push({ id: id++, box: box3(r3(q.box.min.x), r3(q.box.min.y), r3(q.box.min.z), r3(q.box.max.x), r3(q.box.max.y), r3(q.box.max.z)), material: q.material, tag: q.tag, group: q.group });
     }
   }
+  // the shrine alley's signposts (decor only), the level's LAST decor on today's layout (the journey adds them at its own end)
+  if (LY === ASCENT) alleySignposts(level);
   mark('finish');
   void forts;
   void BOSS_IDS;
