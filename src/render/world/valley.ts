@@ -66,9 +66,10 @@ export function courtWash(level:Level,geometry:T.BufferGeometry) {
  * No vines across the climb faces, no roots in the gate or on the paving. */
 export function undergrowth(level:Level,ground:Heightfield,paths:WalkingPaths,scarps:Scarp[],at:ReturnType<typeof canopyPrint>) {
   const patches:{x:number;y:number;z:number;leaves:T.BufferGeometry;tall:boolean}[]=[];
+  // Do not grow snowy wall ferns through the boards of the enclosed hall.
   const openings=level.forts.flatMap(f=>[...(f.gate?[f.gate]:[]),...(f.seal??[])]);
   for(const zone of level.zones) if(zone.kind==='climb') openings.push(zone.box);
-  for(const s of level.solids) if(s.tag==='stairs'||s.climbable||s.tag?.startsWith('gate')||s.tag==='seal'||s.tag==='runnable') openings.push(s.box);
+  for(const s of level.solids) if(s.tag==='temple-hall'||s.tag==='stairs'||s.climbable||s.tag?.startsWith('gate')||s.tag==='seal'||s.tag==='runnable') openings.push(s.box);
   const blocked=(x:number,z:number,pad:number)=>paths.overlaps(x,z,pad)||
     openings.some(({min,max})=>x>=min.x-pad&&x<=max.x+pad&&z>=min.z-pad&&z<=max.z+pad);
   function patch(x:number,z:number,nx:number,nz:number,r:Rng,lip:boolean) {

@@ -1,12 +1,32 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
 import { makeTestLevel } from '../../core/testLevel';
+import { courtFloor } from './courtFloor';
+import { box3 } from '../../core/math';
 import { buildAscent } from '../../world/ascent/build';
 import { brazierSparks, shogunCourt } from './shogunCourt';
 
 it('skips non-hall levels and does not dress ordinary campfires', () => {
   expect(shogunCourt(makeTestLevel())).toBeUndefined();
   expect(brazierSparks([{kind:'campfire',pos:{x:0,y:0,z:0},scale:1,seed:0,id:0,yaw:0}])).toBeUndefined();
+});
+
+it('keeps both the lacquer floor and sheltered props within the level’s exact ceiling projection', () => {
+  const level = makeTestLevel(), terrain = new T.ShaderMaterial(), forms = new T.ShaderMaterial();
+  courtFloor(level, terrain, forms);
+  expect(terrain.defines.SHOGUN_HALL).toBeUndefined();
+  const box = box3(3, 86.6, 835, 41, 87.2, 861);
+  level.solids.push({id: 9000, material: 'roof', tag: 'temple-hall', box});
+  for (const offset of [0, 100]) {
+    box.min.z += offset; box.max.z += offset;
+    courtFloor(level, terrain, forms);
+    for (const material of [terrain, forms]) {
+      expect(material.defines.SHOGUN_HALL).toBe(1);
+      expect(material.uniforms.hallCeiling.value.toArray()).toEqual([22, 86.6, 848 + offset]);
+      expect(material.uniforms.hallHalf.value.toArray()).toEqual([19, 13]);
+    }
+  }
+  terrain.dispose(); forms.dispose();
 });
 
 it('follows a translated hall without adding obstacles or crossing a combat lane', async () => {

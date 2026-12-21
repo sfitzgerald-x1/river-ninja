@@ -37,6 +37,7 @@ import { tollBanks, tollCrossing } from './toll';
 import { fordShingle, litter, verge } from './verge';
 import { campfires, sakuraCamp } from './campfire';
 import { shogunCourt } from './shogunCourt';
+import { courtFloor } from './courtFloor';
 import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
@@ -307,6 +308,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
     const formMaterial = this.formMaterial = hasVillage || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     if(formMaterial) {
+      courtFloor(level, wash, formMaterial);
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
