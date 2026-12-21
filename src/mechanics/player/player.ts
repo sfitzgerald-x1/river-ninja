@@ -69,6 +69,10 @@ const UNSTUCK_TRAIL_STEP = 0.75, UNSTUCK_TRAIL_N = 12, UNSTUCK_RETURN_MIN = 1.0;
 /** A refused hit: `EVADED` (no deflect spark) with its reason (shared HitResultEx.evadedBy). */
 const refused = (by: EvadeReason): HitResultEx => ({ ...EVADED, evadedBy: by });
 
+/** His feet inside a checkpoint's activate zone (bounds inclusive). */
+const feetInBox = (p: Vec3, b: Box3): boolean =>
+  p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z;
+
 export class Player implements PlayerActor {
   readonly id: number;
   readonly kind = 'player' as const;
@@ -1263,14 +1267,21 @@ export class Player implements PlayerActor {
    * CHANGES (P-SHRINE: two plain checkpoints in range used to alternate and emit both every tick). Shrines
    * (`Checkpoint.shrine`) are resume points for the game shell, not checkpoints: never healed at, never an event, never
    * a respawn / hazard-return pose.
+   * ZONES: a plain checkpoint's `activateZones` also count as reaching it — his feet inside any box (bounds inclusive),
+   * under the same condition as the radius (alive: this runs only while he is). A zone hit WINS over proximity (the
+   * first zoned checkpoint in level order, ahead of any in radius); the checkpoint stays plain — the respawn point and
+   * hazard-return anchor at its own `pos`, never saved, never a resume point. A checkpoint without zones is unchanged.
    */
   private checkpoints(ctx: SimContext): void {
     let near: Checkpoint | null = null;
     let best = Infinity;
+    const feet = this.body.pos;
     for (const cp of ctx.level.checkpoints) {
       if (cp.shrine) continue;
-      const d = distXZ(cp.pos, this.body.pos);
-      if (d > PLAYER.checkpointRadius || Math.abs(cp.pos.y - this.body.pos.y) > PLAYER.checkpointRadius) continue;
+      const zoned = !!cp.activateZones?.some((b) => feetInBox(feet, b));
+      // (a zone hit ranks −1: ahead of every radius hit, and the first zoned one keeps it)
+      const d = zoned ? -1 : distXZ(cp.pos, feet);
+      if (!zoned && (d > PLAYER.checkpointRadius || Math.abs(cp.pos.y - feet.y) > PLAYER.checkpointRadius)) continue;
       if (d < best) {
         best = d;
         near = cp;
