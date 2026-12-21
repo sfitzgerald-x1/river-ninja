@@ -19,6 +19,7 @@
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
@@ -1318,6 +1319,11 @@ export class PhantomActor implements EnemyActor {
     this.viewClock = ctx.time;
     if (!this.placed) {
       this.placed = true;
+      // (E-SLEEP; the Lead's gate on resume2Review) a phantom's animation clock starts at ITS OWN first update, whatever
+      // brought it into being (the level's build, a respawn's re-arm, a resume's load, a replaced group): absolute time
+      // since then, identical asleep or awake, and identical between a fresh group and a loaded one
+      this.animStart = ctx.time;
+      this.viewClock = ctx.time;
       placeOnGround(ctx.physics, this.pos, R);
     }
     this.world = ctx.physics;
@@ -3135,7 +3141,9 @@ export class PhantomActor implements EnemyActor {
       vel: { ...this.vel },
       yaw: this.yaw,
       anim: this.anim,
-      animTime: this.viewClock - this.animStart, // (E-SLEEP) absolute: the same asleep or awake
+      // (E-SLEEP) absolute (the same asleep or awake), in WHOLE sim ticks: (T + t) − T carries last-bit noise that
+      // depends on T, so a group made mid-fight would read differently from a fresh world's (resume2Review's parity)
+      animTime: Math.round((this.viewClock - this.animStart) / FIXED_DT) * FIXED_DT,
       animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.progress(),
       comboIndex: 0,
       charge: 0,

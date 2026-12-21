@@ -10,6 +10,7 @@ import { scriptedInput } from '../../core/input';
 import { buildJourney } from '../../world/ascent/journey';
 import { deliverHit, makeHit } from '../shared/damage';
 import { setupReal as roninWorld } from '../ronin/testkit';
+import { createPhantom } from './index';
 import { at, flatLevel, setupReal, spawn, TESTKIT } from './testkit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -158,5 +159,29 @@ describe('E-SLEEP: the white assassin', () => {
     console.log(`[sleep] flash across a respawn: hash off #${off.hash} on #${on.hash}`);
     expect(on.hash).toBe(off.hash);
     expect(on.log).toEqual(off.log);
+  });
+  it('a group made MID-RUN matches one made at the start, view for view (the Lead’s gate on resume2Review), activation off and on', () => {
+    // the same hidden trio, (A) built with the world, (B) added to a world already 10 s old: every step after its first,
+    // each member's whole view() (ids aside) must be identical — its animation clock counts from ITS first update
+    const views = (act: boolean, late: boolean) => {
+      TESTKIT.activation = act;
+      const w = setupReal(late ? [] : trio(), at(0, 0, -55), flatLevel(), 0) as B;
+      TESTKIT.activation = false;
+      for (let k = 0; late && k < 600; k++) w.step(still());
+      const ms: B[] = late ? trio().map((sp) => createPhantom(sp, w.sim.level, {} as B) as B) : (w.phantoms as B[]);
+      if (late) for (const m of ms) w.sim.add(m);
+      const out: string[] = [];
+      for (let k = 0; k < 300; k++) {
+        w.step(still());
+        out.push(ms.map((m) => JSON.stringify({ ...m.view(), id: 0 })).join('|')); // EXACT numbers, as resume2Review compares
+      }
+      return out;
+    };
+    for (const act of [false, true]) {
+      const a = views(act, false), b = views(act, true);
+      const first = a.findIndex((x, i) => x !== b[i]);
+      console.log(`[sleep] made mid-run vs at the start, activation ${act ? 'on' : 'off'}: first differing step ${first}`);
+      expect(first).toBe(-1);
+    }
   });
 });
