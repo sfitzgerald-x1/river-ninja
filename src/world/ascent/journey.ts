@@ -16,6 +16,7 @@ import type { JourneyCtx, LegStructures } from '../journey/types';
 import { FOREST_LOOP_ON, journeyOf, sealBoxes } from '../relief';
 import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD, LEG4_ROAD_LOOPED } from '../relief.draft';
 import { ascentMainLine, buildAscent } from './build';
+import { stretchJourney } from '../stretch';
 import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
 
@@ -166,7 +167,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
-  return level;
+  // THE STRETCH (the user's + 100 m; the terrain coder's `stretch.ts`): the finished level, moved north of three cuts — LAST
+  return stretchJourney(level, P ?? undefined);
 }
 
 /** how far each gorge run-rock's outer side is widened (m): to the flat cliff top (the crease fix above) */

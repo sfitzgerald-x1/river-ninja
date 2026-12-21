@@ -17,6 +17,11 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { RELIEF_OF } from './ascent/build';
 import { inSummitStrip, inTempleSummit, lipReachMirror, lipReachPhaseMirror, reliefFeatures, sheerFaces, VALLEY_HEAD, VALLEY_HEAD_EDITED } from './relief';
+import { JOURNEY_STRETCH } from './stretch';
+
+// (the valley head are proven in the OLD coordinates, on the unstretched build: the stretch moves each block rigidly —
+// `stretch.test.ts` proves it record by record — and checks the stretched level's own far fields, sight lines and edges)
+JOURNEY_STRETCH.on = false;
 
 const EYES: [string, number, number, number][] = [
   ['the Temple walk shrine', 56, 79.7, 847],
