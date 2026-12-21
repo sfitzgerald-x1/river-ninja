@@ -1284,6 +1284,12 @@ export interface GameEvents {
      *  `halfAngleDeg` either side. */
     yaw?: number;
     halfAngleDeg?: number;
+    /** Body padding of the hurt footprint, m (cutWedge, wispStrike's wedge, and any tell whose damage is a body
+     *  OVERLAP rather than a feet-centre test). The ground on which a body can be hit is the published XZ shape grown
+     *  by `pad` m on every side (its Minkowski sum with a disc of radius `pad`). Renderers draw the GROWN shape, so
+     *  the mark covers all the ground on which a body is hit. Absent = 0: the published shape is already the
+     *  feet-centre footprint (fire footprints, 'landing'). */
+    pad?: number;
     /** cutWedge: this cut's place in its string (1 = first). Absent = a single cut (a step-strike or a feint's portal). */
     index?: number;
     /** cutWedge: the teleport portal the mark belongs to (`teleport.portalId`; absent = the actor's single portal). */
