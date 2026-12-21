@@ -11,7 +11,8 @@
 //   - WAVES AND LULLS (HUNT_WAVES, above; huntfield's wave rows): stalked, struck, stalked — never continuous pressure.
 //   - THE PUNISH WINDOW (the Lead's rule): AFTER ITS CUT RESOLVES, HIT OR MISS, A HUNTER STANDS ITS FULL ORDINARY RECOVERY
 //     (PHANTOM.recover), materialised and targetable, before it may phase to a shadow — a lull or a wave's end never
-//     shortens it, nor does a hit that ends the recovery early (huntwaves' window rows).
+//     shortens it, nor does a hit that ends the recovery early (huntwaves' window rows); then HUNT_STAND.after more on
+//     foot (no phasing, no new strike from it).
 //   - NO HIGH TOPS (the Lead's ruling on the boss reviewer's 6 m platform): a hunt assumes its bounds hold no standable
 //     top beyond the phantom's reach (APPEAR.strikeUp, 2.0 m above the ground round it) — the level's to keep; hunt
 //     validation (`huntMembership().tops`) reports one, never throws. Meanwhile a striker with no strike of any kind
@@ -33,11 +34,17 @@ export type { Hunt };
  *  BACK — every striker a shadow, no telegraph starts — for a LULL that ends after `lull` s or once he has travelled
  *  `lullTravel` m (XZ) since the wave's last start, whichever first; then the next wave by ordinary marked arrivals.
  *  Mutable for the sizing bench; the chosen cell is the shipped default. */
-export const HUNT_WAVES = { wave: 3, lull: 8, lullTravel: 30 };
+export const HUNT_WAVES = { wave: 2, lull: 22, lullTravel: 45 }; // (the Lead's provisional cell, table B)
+
+/** THE STAND (s): after its recovery a striker stays on foot, materialised and targetable, `after` s longer before it may
+ *  phase or strike again — the punish window the game's loop needs (the Lead's lever; sized by the bench). Mutable for
+ *  the bench; default as before (0) until it is ruled. */
+export const HUNT_STAND = { after: 0 };
 
 /** The hunt's tuning (the Lead's numbers; the contract states only the rules). Exposed as PHANTOM_AI.hunt. */
 export const HUNT = {
   waves: HUNT_WAVES,
+  stand: HUNT_STAND,
   /** NOTICE BY EAR (m from the hunter's post, in plan), by the player's pace, on a trail / off the trails. Sneaking is
    *  heard only within `sneak` and only from the hunter's FRONT half (its post's yaw ± 90°, the boundary included);
    *  below `stillBelow` he is not heard whatever his state. */

@@ -420,6 +420,7 @@ describe('THE HUNT: one row per clause of the contract', () => {
   // ACTIVATION, split (the Lead's CI rule: no test near 30 s): two half-length busy hunts on different paths — each with
   // strikers, held and drawn shadows, promotions, deaths every 3 s and a hazard-return-like JUMP of his — on and off
   const busy = (variant: 0 | 1, activation: boolean) => {
+    noWaves(); // (the activation clause: a busy hunt's every state, without a lull's long quiet)
     const f = huntField({ spacing: 9, glade: false });
     const r = variant ? 8 : 6, w0 = variant ? -0.55 : 0.7, cz = variant ? -12 : -5, tj = variant ? 3.2 : 2.5;
     const pl = new Puppet(at(0, 0, -30));
@@ -589,6 +590,7 @@ describe('THE HUNT: one row per clause of the contract', () => {
   // THE REVIEWER's RE-READ OF 0c17cdd0: a refuge at legal height; the later led marks; no appear point outside the bounds
   for (const [H, W] of [[0.5, 6.8], [1.0, 6.8], [1.5, 6.8], [1.95, 6.8], [2.0, 6.8], [0.5, 1.2], [1.0, 1.2], [1.5, 1.2], [1.95, 1.2], [2.0, 1.2]] as const)
     it(`NO REFUGE AT A LEGAL HEIGHT: a ${W > 2 ? 'WIDE' : 'NARROW'} top (${W} m) at ${H} m — five climbs in a row, standing at its centre: a tell every climb, ${W > 2 ? 'the hunter ARRIVING ON the top' : 'cut from BELOW'}`, () => {
+      noWaves(); // (the height clause: a lull's quiet is not a refuge — huntwaves.test.ts)
       const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(8.5, 0, -30)] });
       f.level.solids.push({ id: 9700, box: box3(-W / 2, 0, -30 - W / 2, W / 2, H, -30 + W / 2), material: 'stone', tag: 'top' } as Solid);
       expect(huntMembership(f.level).tops.length).toBe(0); // (legal: not flagged)

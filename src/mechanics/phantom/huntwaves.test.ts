@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../core/math';
 import { FIXED_DT } from '../../core/contract';
-import { HUNT_WAVES } from './hunt';
+import { HUNT_STAND, HUNT_WAVES } from './hunt';
 import { at, huntField, huntWorld, Puppet } from './huntkit';
 import type { PhantomActor } from './phantom';
 import { PHANTOM } from '../shared/tuning';
@@ -165,6 +165,48 @@ describe('THE HUNT: waves and lulls', () => {
       expect(wins.length).toBeGreaterThan(1);
       for (const x of wins) expect(x).toBeGreaterThanOrEqual(PHANTOM.recover - FIXED_DT - 1e-9);
     }, BACKSTOP);
+  it('THE STAND (HUNT_STAND.after 1.5 s): after its recovery a hunter stays on foot, hittable, 1.5 s more — a lull cannot cut it short — and starts NO strike from it', () => {
+    HUNT_WAVES.wave = 1;
+    HUNT_WAVES.lull = 8;
+    HUNT_WAVES.lullTravel = 1e9;
+    const S0 = HUNT_STAND.after;
+    HUNT_STAND.after = 1.5;
+    try {
+      const f = huntField({ spacing: 9, glade: false });
+      const pl = new Puppet(at(0, 0, -30));
+      pl.hpNow = 999;
+      pl.plan = circle(6, 0.7, -10);
+      const w = huntWorld(f.level, pl, { activation: true });
+      const prev = new Map<number, string>();
+      const open = new Map<number, number>();
+      const wins: number[] = [];
+      const early: string[] = [];
+      w.sim.events.on('enemyTelegraph', (e: B) => {
+        const t0 = open.get(e.enemyId);
+        if (t0 !== undefined && w.sim.time < t0 + PHANTOM.recover + 1.5 - 1e-9) early.push(`#${e.enemyId} ${(w.sim.time - t0).toFixed(2)} s after its cut`);
+      });
+      w.run(40, undefined, () => {
+        for (const h of w.hunters) {
+          const sq = (h as B).debug().seq as string, was = prev.get(h.id);
+          prev.set(h.id, sq);
+          if (was === 'leap' && sq === 'recover' && !h.isDead()) open.set(h.id, w.sim.time);
+          const t0 = open.get(h.id);
+          if (t0 === undefined) continue;
+          const v = h.view() as B;
+          if (h.isDead() || !(v.presence === undefined || v.presence >= 1) || v.untargetable) {
+            wins.push(w.sim.time - t0);
+            open.delete(h.id);
+          }
+        }
+      });
+      console.log(`[hunt stand 1.5] ${wins.length} cuts: hittable ${wins.map((x) => x.toFixed(2)).join(' ')} s · strikes inside a stand: ${early.length}`);
+      expect(wins.length).toBeGreaterThan(1);
+      for (const x of wins) expect(x).toBeGreaterThanOrEqual(PHANTOM.recover + 1.5 - FIXED_DT - 1e-9);
+      expect(early).toEqual([]);
+    } finally {
+      HUNT_STAND.after = S0;
+    }
+  }, BACKSTOP);
   it('A WAVE COUNTS STARTS: a teller killed in its tell still counts (the wave ends on its start, not its cut)', () => {
     HUNT_WAVES.wave = 2;
     HUNT_WAVES.lull = 8;

@@ -1445,7 +1445,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     }
     // (THE HUNT) a shadow not yet phased (its cover tell; a demoted striker that has resolved): phase as soon as it is free
     // (and never inside its ordinary RECOVERY after a cut, even one a hit cut short: a lull never shortens the punish window)
-    if (this.hunter && this.hRole === 'shadow' && !this.huntShadow && this.seq === 'none' && this.react === 'none' && ctx.time >= this.huntWakeT + HUNT.coverTell - 1e-9 && ctx.time >= this.huntCutAt + PHANTOM.recover - 1e-9) this.huntPhaseOut(ctx);
+    if (this.hunter && this.hRole === 'shadow' && !this.huntShadow && this.seq === 'none' && this.react === 'none' && ctx.time >= this.huntWakeT + HUNT.coverTell - 1e-9 && !this.huntStanding(ctx)) this.huntPhaseOut(ctx);
     this.flourish = Math.max(0, this.flourish - dt);
     if (this.aware === 'alert' && this.seq === 'none') {
       // the first-vanish delay / cooldown and the search retry run from the moment it is alert (flourish included)
@@ -1797,6 +1797,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       // (no free kills) holding with no strike of any kind — no portal point (the hold's own premise), not closing on him,
       // no take-off, no ground leap in reach — it does not stand in his throw line: the same clock as in combat
       if (this.noFreeKills(ctx, target, holdClosing || !!(tooClose && this.takeoff) || (near && this.groundStrikeExists(ctx, target)))) return;
+      if (this.huntStanding(ctx)) return; // (THE HUNT) its stand after a cut: no new strike from it
       if (this.untilVanish > 0 || !this.grounded || !this.inReach(target)) return;
       if (near && distXZ(this.pos, target) <= PHANTOM_AI.groundLeapMax) {
         this.tryGroundLeap(ctx, target); // (no portal arrival while the clock is set; a strike from where it stands may)
@@ -1871,6 +1872,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // (he is in its fight and it stands in his throw line: a clear path from his chest to its body — the test a hit uses —
     //  not its own sight of him, which a top's edge can hide while his shurikens still reach it)
     if (this.noFreeKills(ctx, target, !fallbackReady || closing || !!(tooClose && this.takeoff) || this.groundStrikeExists(ctx, target))) return;
+    if (this.huntStanding(ctx)) return; // (THE HUNT) its stand after a cut: no new strike from it
     if (this.untilVanish > 0 || !this.grounded) return;
     // a player beyond its leash is out of its reach: no portal, no ground leap (it holds the edge, facing him)
     if (!this.inReach(target)) return;
@@ -3295,6 +3297,11 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   /** (THE HUNT) when its last cut resolved (its leap ended): the full recovery runs from here before it may phase */
   private huntCutAt = -Infinity;
+  /** (THE HUNT) its STAND after a cut: its recovery, then HUNT.stand.after s more on foot, materialised and targetable —
+   *  no phasing (no re-arrival, no fall back to a shadow) and no new strike from it; a lull's start does not cut it short */
+  private huntStanding(ctx: SimContext): boolean {
+    return this.hunter && ctx.time < this.huntCutAt + PHANTOM.recover + HUNT.stand.after - 1e-9;
+  }
   /** its arrival was LED at its search: its mark is re-placed when it opens */
   private huntLed = false;
   /** (4) THE CLOSE RING (the reviewer's wide top at a legal height): with no point in the ordinary band, points closer to
