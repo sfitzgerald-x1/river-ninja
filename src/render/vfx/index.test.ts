@@ -30,7 +30,9 @@ const groundCorners = (m: T.Matrix4) => {
 };
 /** The stamp shader's clip on a ring's wall wedge (same maths as ink.ts: signed distances to its two rays). */
 const survivesClip = (clip: T.BufferAttribute, i: number, x: number, z: number, margin = 1e-4) => {
-  const start = clip.getZ(i), span = clip.getW(i);
+  // (an exact clip — start + 1000 — has no margin)
+  const exact = clip.getZ(i) > 500, start = exact ? clip.getZ(i) - 1000 : clip.getZ(i), span = clip.getW(i);
+  if (exact) margin = 0;
   if (!(span > 0)) return true;
   const rx = x - clip.getX(i), rz = z - clip.getY(i), end = start + span;
   const fromStart = Math.cos(start) * rz - Math.sin(start) * rx, toEnd = Math.cos(end) * rz - Math.sin(end) * rx;

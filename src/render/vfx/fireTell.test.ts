@@ -249,16 +249,20 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
   const radii = (s: ReturnType<typeof frame>) => s.filter(x => isGround(x.m) && x.tile === Stamp.Stroke).map(x => Math.hypot(x.m.elements[12], x.m.elements[14]));
   // Every stamp with its wedge clip (the batch keeps only what lies in [start, start + span) round (x, z); span 0: all).
   const clipped = (tell: object, time: number) => {
-    const st: { m: T.Matrix4; color: T.Color; tile: number; x: number; z: number; start: number; span: number }[] = [];
-    const batch = { addClipped: (m: T.Matrix4, color: T.Color, _a: number, tile: number, x: number, z: number, start: number, span: number) => {
-      st.push({ m: m.clone(), color: color.clone(), tile, x, z, start, span }); return 0; } } as unknown as Batch;
+    const st: { m: T.Matrix4; color: T.Color; tile: number; x: number; z: number; start: number; span: number; exact: boolean }[] = [];
+    const batch = { addClipped: (m: T.Matrix4, color: T.Color, _a: number, tile: number, x: number, z: number, start: number, span: number, exact = false) => {
+      st.push({ m: m.clone(), color: color.clone(), tile, x, z, start, span, exact }); return 0; } } as unknown as Batch;
     const t = new FireTell(); t.start(tell as never, flatGround); t.draw(time, 0, camera, batch);
     return st;
   };
-  const inClip = (q: { x: number; z: number; start: number; span: number }, px: number, pz: number) => {
-    if (!(q.span > 0)) return true;
-    let a = Math.atan2(pz - q.z, px - q.x) - q.start; a -= Math.floor(a / (Math.PI * 2)) * Math.PI * 2;
-    return a <= q.span + 1e-9;
+  /** THE STAMP SHADER'S OWN PREDICATE (ink.ts): signed distances to the wedge's two rays, with its pixel margin — here
+   *  2 cm, about a pixel of the ground from the chase camera — on both, unless the clip is exact (none). */
+  const PIXEL = 0.02;
+  const inClip = (q: { x: number; z: number; start: number; span: number; exact?: boolean }, px: number, pz: number) => {
+    if (!(q.span > 0) || q.span >= Math.PI * 2) return true;
+    const rx = px - q.x, rz = pz - q.z, m = q.exact ? 0 : PIXEL;
+    const fromStart = Math.cos(q.start) * rz - Math.sin(q.start) * rx, toEnd = Math.cos(q.start + q.span) * rz - Math.sin(q.start + q.span) * rx;
+    return q.span <= Math.PI ? fromStart >= m && toEnd <= -m : !(toEnd > -m && fromStart < m);
   };
   const fillC = new T.Color('#a3241a');
   /** Whether (x, z) lies under the solid body of a warning-fill stamp, inside its clip. */
@@ -288,6 +292,16 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
         const x = r * Math.cos(a), z = r * Math.sin(a);
         expect(underWarning(st, x, z), `unmarked at ${r.toFixed(2)} m, ${d.toFixed(1)}° (reach ${reachAt(reach, a)})`).toBe(true);
       }
+    }
+  });
+  it('her ring\'s warning leaves no seam at its fill strokes\' joins under the real shader (its pixel margin): every reach 8 m', () => {
+    const reach = Array.from({ length: 96 }, () => 8);
+    const st = clipped({ ...armedRing, reach }, 0.35);
+    const joins = [...new Set(st.filter(q => q.tile === Stamp.Stroke && same(q.color, fillC) && q.span > 0 && q.span < Math.PI).map(q => +q.start.toFixed(6)))];
+    expect(joins.length).toBeGreaterThan(20);
+    for (const j of joins) for (const r of [1, 2, 4, 6, 7.5]) for (const off of [-0.1, -0.02, 0.02, 0.1]) {
+      const a = j + (off * Math.PI) / 180, x = r * Math.cos(a), z = r * Math.sin(a);
+      expect(underWarning(st, x, z), `seam at ${(j * 180 / Math.PI).toFixed(2)}° ${off > 0 ? '+' : ''}${off}°, ${r} m`).toBe(true);
     }
   });
   it('her ring\'s warning paints nothing past a wall: every bit of its fill lies within that way\'s reach', () => {
@@ -322,6 +336,18 @@ describe('fire tell: warning before it can hurt, then lit (dangerStart); low fir
     t.lit(2);
     const { stamps, batch } = recorder(); t.draw(2 + 1 / 60, 1 / 60, camera, batch);
     expect(stamps.filter(x => warm(x.color)).length).toBeGreaterThan(20);
+  });
+  it('announced WITHOUT startTime, on long render frames (250 ms): lit on the frame after its groundTellLit, its flare anchored to the event', () => {
+    const ann = { ...lane(), dangerStart: 0.5, litEvent: true, tellId: 4 } as Record<string, unknown>;
+    delete ann.startTime;
+    const t = new FireTell(); t.start(ann as never, flatGround);
+    for (const time of [0, 0.25, 0.5, 0.75]) {
+      const { stamps, batch } = recorder(); t.draw(time, time ? 0.25 : 0, camera, batch);
+      expect(stamps.filter(x => warm(x.color)), `at ${time}`).toHaveLength(0);
+    }
+    t.lit(1.0); // at the END of the next 250 ms interval
+    const { stamps, batch } = recorder(); t.draw(1.0, 0.25, camera, batch);
+    expect(stamps.filter(x => warm(x.color)).length).toBeGreaterThan(10); // that frame shows it lit
   });
   it('announced with startTime: its whole warning footprint holds until lit(), however late; it contracts from lit()', () => {
     const ann = { ...armedRing, litEvent: true, tellId: 3 };
