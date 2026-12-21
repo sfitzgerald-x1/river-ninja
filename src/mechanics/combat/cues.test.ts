@@ -187,4 +187,35 @@ describe('control cues (combat.hud().affordances)', () => {
       expect(cues(w).includes('dodge'), `${d3.toFixed(2)} m`).toBe(on);
     }
   });
+
+  it('the cue scan builds NO view of a hostile beyond CUE_SCAN_RANGE (the prefilter itself: the telegraph range alone would also drop it, but only after its view)', () => {
+    // a dummy winding up a shot 0.5 m beyond the range: its view() is counted only while combat's affordances runs
+    const w = makeArena(stub, AT(-20, 0), 0, [dummy(50, AT(-20, CUE_SCAN_RANGE + 0.5), { awareness: 'alert' })]);
+    const d = w.ds[0];
+    const v0 = d.view.bind(d);
+    let inside = false;
+    let calls = 0;
+    d.view = () => {
+      // (only the scan's own view calls: made directly by affordances — the drop check it calls, dropReady → bodyless,
+      //  reads bodies under him for its own reasons)
+      if (inside && /PlayerCombat\.affordances/.test((new Error().stack ?? '').split('\n')[2] ?? '')) calls++;
+      return { ...v0(), telegraph: 'shoot' };
+    };
+    const combat = w.kit.combat as unknown as { affordances: (...a: unknown[]) => unknown };
+    const orig = combat.affordances;
+    let scans = 0;
+    combat.affordances = function (this: unknown, ...a: unknown[]) {
+      inside = true;
+      scans++;
+      try {
+        return orig.apply(this, a);
+      } finally {
+        inside = false;
+      }
+    };
+    w.settle();
+    w.step(emptyInput(), 10);
+    expect(scans).toBeGreaterThan(0);
+    expect(calls, `view() calls made by ${scans} cue scans`).toBe(0);
+  });
 });
