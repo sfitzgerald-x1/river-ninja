@@ -87,7 +87,7 @@ test('retire on the Ronin mid-evade (vanished) is the full teardown: his handler
   const before = handlers(w.sim);
   const dis = w.events('bossDisengaged').length;
   r.retire(w.ctx());
-  expect(before - handlers(w.sim)).toBe(1); // gate
+  expect(before - handlers(w.sim)).toBe(2); // gate, and playerDied (announced tells: settled on the tick he dies)
   expect(w.events('bossDisengaged').length).toBe(dis + 1);
   const g = r.gateClosed;
   w.sim.events.emit('gate', { fortId: w.fort, closed: !g });
