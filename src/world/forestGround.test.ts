@@ -5,8 +5,10 @@
 //    every record outside the changed cells identical (solids, decor, zones, spawns, checkpoints), the removed listed;
 //  - THE SPUR: on every row (the stair top's ridge to 6 m short of the tip) its crest ≥ 8.2 m over the highest REACHED
 //    standable ground within 10 m on the forest side; its faces' planes 71.6°, no vertex of them standable (> 50°; the least
-//    readings reported: a knife's top and its toes on the 2 m grid read lower than its planes); no dry standable ground between its crest and the east wall's
-//    foot (no bank behind it), none on the east wall below the rim;
+//    readings reported: a knife's top and its toes on the 2 m grid read lower than its planes);
+//  - NO FOOTING BEHIND IT (the lead's ruling): between its crest and the east wall's top, below the rim, no point — every
+//    0.5 m — of dry ground under the walk limit or of water shallower than the swim depth (0.8 m) over it: the faces meet
+//    the water sheer, the channel past the swim depth from the fall to the tip;
 //  - NOTHING NEW WITHIN REACH: the flood from every path reaches no dry standable cell east of the spur's crest between the
 //    stair top and its tip, and every raised vertex stands ≥ Phase's lip at its distance + 1.5 m over every reached
 //    standable vertex within 35 m (the shared table's Phase rows);
@@ -109,6 +111,8 @@ describe("the forest's ground (post-stretch)", () => {
       const F = FOREST_GROUND;
       const inBowl = (x: number, z: number) => Math.hypot(x - F.tarn.x, z - F.tarn.z) <= F.tarn.r + F.tarn.blend + 1e-6;
       const inNotch = (z: number) => z >= F.notch.z0 - 1e-6 && z <= F.notch.z1 + 1e-6;
+      // (the channel's bed, deepened under the water between the faces)
+      const inChannel = (x: number, z: number) => z >= F.channel.z0 - 1e-6 && z <= F.spur.z1 + 1e-6 && x >= 66 && x <= 90 && on.terrain.heights[Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs)] <= F.surface - F.channel.deep + 1e-6;
       // (1) the footprint
       let changed = 0;
       let lowered = 0;
@@ -119,7 +123,7 @@ describe("the forest's ground (post-stretch)", () => {
         const x = Xk(k);
         const z = Zk(k);
         if (x < 36 || x > 128 || z < 532 || z > 688) note(`changed outside the footprint at (${x}, ${z})`);
-        if (d < 0 && !inBowl(x, z) && !inNotch(z)) {
+        if (d < 0 && !inBowl(x, z) && !inNotch(z) && !inChannel(x, z)) {
           lowered++;
           note(`lowered at (${x}, ${z}) by ${(-d).toFixed(2)}`);
         }
@@ -186,13 +190,16 @@ describe("the forest's ground (post-stretch)", () => {
           }
           if (deg < steepest) [steepest, sAt] = [deg, `(${x}, ${t.heights[k].toFixed(1)}, ${cr.z})`];
         }
-        // no bank behind it: dry standable vertices between the crest and the east wall's top, below the rim
-        for (let x = cr.x + cs; x <= 120; x += cs) {
-          const k = idx(x, cr.z);
-          if (!wet[k] && hf.slopeDeg(x, cr.z) <= 50 && t.heights[k] < 80) {
-            banks++;
-            note(`a bank at (${x}, ${t.heights[k].toFixed(2)}, ${cr.z})`);
-          }
+        // no footing behind it (the lead's ruling): between the crest and the east wall's top, below the rim, no point where a
+        // body stands — dry ground under the walk limit, or water shallower than the swim depth (0.8 m) over such ground —
+        // sampled every 0.5 m across the row
+        for (let x = cr.x + 1; x <= 120; x += 0.5) {
+          const w = f.W.waterAt(x, cr.z);
+          const g = hf.height(x, cr.z);
+          if (g >= 80 || hf.slopeDeg(x, cr.z) > 50) continue;
+          if (w && w.depth >= 0.8) continue;
+          banks++;
+          if (banks <= 6) note(`footing behind the spur at (${x}, ${g.toFixed(2)}, ${cr.z})${w ? ` under ${w.depth.toFixed(2)} m of water` : ''}`);
         }
       }
       if (leastLip < 8.2) note(`the spur's crest only ${leastLip.toFixed(2)} m over the forest side at ${llAt}`);
@@ -200,7 +207,7 @@ describe("the forest's ground (post-stretch)", () => {
       // the stair top's ridge — reads less: none may read ≤ 50°, i.e. be standable)
       if (steepest <= 50) note(`a face vertex standable (${steepest.toFixed(1)}°) at ${sAt}`);
       if (crestSide <= 50) note(`a vertex beside the crest standable (${crestSide.toFixed(1)}°) at ${csAt}`);
-      if (banks) note(`${banks} dry standable vertices behind the spur or on the east wall`);
+      if (banks) note(`${banks} points of footing behind the spur or at the east wall's foot`);
       // (3) nothing new within reach
       let reachedEast = 0;
       for (const cr of rec.crest) {
