@@ -11,6 +11,7 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { PALACE_GROUND, PALACE_GROUND_OF, PALACE_GROUND_ON, palaceRectVertex } from './palaceGround';
+import { STRETCH_OF } from './stretch';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 2_400_000;
@@ -63,15 +64,30 @@ describe('the palace fortress ground (post-stretch)', () => {
         if (R && off.terrain.heights[k] <= PALACE_GROUND.rim && Math.abs(t.heights[k] - R.y) > 1e-6) note(`${R.name} at (${x}, ${z}) reads ${t.heights[k].toFixed(2)}, not ${R.y}`);
         if (R && off.terrain.heights[k] > PALACE_GROUND.rim && Math.abs(d) > 1e-9) note(`the rim at (${x}, ${z}) changed`);
       }
-      // (2) the records
+      // (2) the records — but those the palace's own post-stretch job added or reshaped (the stretch's `replaced`, by 'the
+      // palace': the world coder's pieces stand from under the ground they sit on, so they follow it — their geometry is the
+      // palace validator's to judge)
+      const palaceOwn = (kind: string) => new Set((STRETCH_OF.get(on)?.replaced ?? []).filter((q) => q.by === 'the palace' && q.kind === kind).map((q) => q.id));
+      const ownSolid = palaceOwn('solid');
+      const ownDecor = palaceOwn('decor');
+      const own = { zones: palaceOwn('zone'), checkpoints: palaceOwn('checkpoint'), paths: palaceOwn('path') } as const;
+      const mine = (L: Level) => ({
+        solids: L.solids.filter((s) => !ownSolid.has(s.id)),
+        decor: L.decor.filter((d) => !ownDecor.has(d.id)),
+        zones: L.zones.filter((q) => !own.zones.has(q.id)),
+        checkpoints: L.checkpoints.filter((q) => !own.checkpoints.has(q.id)),
+        paths: (L.paths ?? []).filter((q) => !own.paths.has(q.id)),
+      });
+      const offM = mine(off);
+      const onM = mine(on);
       const onCell = (x: number, z: number) => {
         const c = Math.floor((x - t.originX) / cs);
         const r = Math.floor((z - t.originZ) / cs);
         return [[0, 0], [1, 0], [0, 1], [1, 1]].some(([dc, dr]) => rec.edited.includes((r + dr) * C + c + dc));
       };
       const removed = new Set(rec.removed.solids);
-      const onById = new Map(on.solids.map((s) => [s.id, s]));
-      for (const s of off.solids) {
+      const onById = new Map(onM.solids.map((s) => [s.id, s]));
+      for (const s of offM.solids) {
         const q = onById.get(s.id);
         if (removed.has(s.id)) {
           if (q) note(`solid #${s.id} recorded removed but still stands`);
@@ -80,18 +96,22 @@ describe('the palace fortress ground (post-stretch)', () => {
         if (!q) note(`solid #${s.id} ${s.tag ?? ''} missing`);
         else if (JSON.stringify(q) !== JSON.stringify(s)) note(`solid #${s.id} ${s.tag ?? ''} changed`);
       }
-      if (on.solids.length !== off.solids.length - removed.size) note('a solid added');
-      const onDecor = new Set(on.decor.map((d) => JSON.stringify(d)));
+      if (onM.solids.length !== offM.solids.length - removed.size) note('a solid added');
+      const onDecor = new Set(onM.decor.map((d) => JSON.stringify(d)));
       let decorGone = 0;
-      for (const d of off.decor)
+      for (const d of offM.decor)
         if (!onDecor.has(JSON.stringify(d))) {
           decorGone++;
           if (!onCell(d.pos.x, d.pos.z)) note(`decor #${d.id} off the changed cells missing`);
         }
       if (decorGone !== rec.removed.decor) note(`decor removed ${decorGone}, recorded ${rec.removed.decor}`);
-      if (on.decor.length !== off.decor.length - decorGone) note('decor added');
-      for (const k of ['zones', 'checkpoints', 'rivers', 'paths', 'forts'] as const) if (JSON.stringify(on[k]) !== JSON.stringify(off[k])) note(`${k} differ`);
-      if (JSON.stringify(on.spawns) !== JSON.stringify(off.spawns)) note('spawns differ');
+      if (onM.decor.length !== offM.decor.length - decorGone) note('decor added');
+      for (const k of ['zones', 'checkpoints', 'paths'] as const) if (JSON.stringify(onM[k]) !== JSON.stringify(offM[k])) note(`${k} differ`);
+      for (const k of ['rivers', 'forts'] as const) if (JSON.stringify(on[k]) !== JSON.stringify(off[k])) note(`${k} differ`);
+      // (spawns: the palace's own, by 'the palace', aside)
+      const ownEnemy = palaceOwn('enemy');
+      const sp = (L: Level) => JSON.stringify({ ...L.spawns, enemies: L.spawns.enemies.filter((e) => !ownEnemy.has(e.id)) });
+      if (sp(on) !== sp(off)) note('spawns differ');
       // (south of the fortress: the terrain identical)
       for (let k = 0; k < t.heights.length; k++) if (Zk(k) < 786 && t.heights[k] !== off.terrain.heights[k]) note(`south of the fortress at (${Xk(k)}, ${Zk(k)})`);
       // (3) the moat
