@@ -1330,7 +1330,12 @@ export class NinjaActor implements EnemyActor {
     if (!this.squad.atRest(ctx?.time)) return false;
     // SQUAD HOLD: its whole cell is held this step (Squad.holdNow: every member ready, nothing in the wake box) — the
     // Sim skips it at any distance; otherwise the distance tiers as before
-    return ctx && this.meter === 0 && this.squad.holdNow(ctx) ? 'hold' : true;
+    if (ctx && this.meter === 0 && this.holdReady() && this.squad.holdNow(ctx)) {
+      // held this step: the Sim skips its update — its own at-rest clocks advance here instead, once
+      this.heldTick(ctx);
+      return 'hold';
+    }
+    return true;
   }
   /** SQUAD HOLD (HoldMember): at rest with an empty detection meter and no other body close enough to touch it. */
   holdReady(): boolean {
@@ -1340,7 +1345,44 @@ export class NinjaActor implements EnemyActor {
     // its turn toward its post yaw has settled (the next update would not move it: an exponential damp reaches a fixed
     // point) — a held guard faces exactly where an updated one would
     if (dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, FIXED_DT) !== this.yaw) return false;
-    return this.footingT === 0 && this.shoutFlash === 0;
+    if (this.footingT !== 0 || this.shoutFlash !== 0) return false;
+    // (another body close enough to touch it is its own canSleep's test, every step, before it can be held)
+    // its support is terrain or a STATIC solid of the level, and no moving solid touches its body
+    const c = this.squad!.lastContext as SimContext | null;
+    return c === null || this.staticSupport(c);
+  }
+  /** Its support at its feet is terrain or one of the level's own solids (cached while it has not moved). */
+  private supportAt: Vec3 | null = null;
+  private supportStatic = false;
+  private supportVersion = NaN;
+  private supportCount = -1;
+  /** Re-checked whenever it moved, the dynamic solids changed (PhysicsWorld.dynamicVersion) or a static solid was added. */
+  private staticSupport(ctx: SimContext): boolean {
+    const p = this.pos;
+    const c = this.supportAt;
+    const v = ctx.physics.dynamicVersion();
+    const n = ctx.level.solids.length;
+    if (c && c.x === p.x && c.y === p.y && c.z === p.z && v === this.supportVersion && n === this.supportCount) return this.supportStatic;
+    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05);
+    // standing ON it (its feet at the support's top: a body whose floor just went is not "on terrain" 4 m below)
+    let ok = Math.abs(g.y - p.y) <= 0.02 && (g.solid === null || ctx.level.solids.includes(g.solid));
+    // and no moving solid touches its body (a gate leaf or bar swinging into it would push it)
+    if (ok) {
+      const b = this.bounds();
+      const m = 0.05;
+      for (const d of ctx.physics.dynamicSolids()) {
+        const q = d.box;
+        if (q.min.x < b.max.x + m && q.max.x > b.min.x - m && q.min.y < b.max.y + m && q.max.y > b.min.y - m && q.min.z < b.max.z + m && q.max.z > b.min.z - m) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    this.supportStatic = ok;
+    this.supportAt = { x: p.x, y: p.y, z: p.z };
+    this.supportVersion = v;
+    this.supportCount = n;
+    return ok;
   }
   /**
    * SQUAD HOLD: the step's at-rest bookkeeping of a HELD member, run by its cell instead of update() — exactly what
@@ -1351,6 +1393,8 @@ export class NinjaActor implements EnemyActor {
    */
   heldTick(ctx: SimContext): void {
     if (this.dead || this.admission === 'inert' || this.retired) return;
+    // ONCE per step (whatever asks): the clocks of a step are advanced by its update OR by this, never both
+    if (this.lastUpdateAt === ctx.time) return;
     const dt = ctx.dt;
     this.lastUpdateAt = ctx.time;
     const ears = earsFor(ctx);

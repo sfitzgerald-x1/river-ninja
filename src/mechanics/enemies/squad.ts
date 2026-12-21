@@ -10,7 +10,7 @@ import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { isBossActor } from '../shared/enemy';
 import { memberAtRest } from '../shared/rest';
-import { NINJA } from '../shared/tuning';
+import { COMBAT, NINJA } from '../shared/tuning';
 import { PURSUIT } from './nav';
 import { hazardAt, innerSupport, STEER } from './steer';
 import { ringRadius, TACTICS } from './tactics';
@@ -67,20 +67,20 @@ export class Squad {
   holdNow(ctx: SimContext): boolean {
     if (ctx.time === this.heldAt) return this.heldVal;
     this.heldAt = ctx.time;
+    // the step's context for every member's holdReady / heldTick (whichever class asks first): `lastContext` is THIS step's
+    this.observe(ctx);
     this.heldVal = this.computeHeld(ctx);
     if (!this.heldVal) this.wakeBox = null;
-    else {
-      this.heldSteps++;
-      // every living member's at-rest bookkeeping for this step (its clocks, its animation time): what update() would
-      // have changed, so the member that wakes is the member that updated every step
-      for (const m of this.members.values()) if (m.alive()) (m as unknown as Partial<HoldMember>).heldTick?.(ctx);
-    }
+    else this.heldSteps++;
+    // (the decision advances nobody's clocks: each member that the Sim skips runs its OWN held tick, from its own
+    // canSleep, once per step — never a mate's)
     return this.heldVal;
   }
   /** Wake the cell now (a member was hit or touched, an alarm): no member is held again before the next step's test. */
   wake(): void {
     this.wakeBox = null;
     this.wakeNext = true;
+    this.heldVal = false; // members asked later in THIS step are not held either
   }
   /** Steps on which this cell was held (tests, the caps meter). */
   heldSteps = 0;
@@ -98,6 +98,10 @@ export class Squad {
       return false;
     }
     if (!this.atRest(ctx.time)) return false;
+    // (the WORLD under a held member — a gate, a bar, a seal moving — is each member's own holdReady: its support and
+    // its body are re-checked whenever the solids change)
+    // a class that cannot be held in the cell: nothing to decide (checked before any member's own test)
+    for (const m of this.members.values()) if (m.alive() && typeof (m as unknown as Partial<HoldMember>).holdReady !== 'function') return false;
     // every living member ready (and the box built from them the first time)
     // (rebuilt whenever the membership changed: a member joining a held cell is inside the box it is tested against)
     const build = this.wakeBox === null || this.boxMembers !== this.members.size;
@@ -118,7 +122,7 @@ export class Squad {
     for (const im of ears.impacts) if (inBox(im.pos, box, 0)) return false;
     if (p)
       for (const f of ears.flights)
-        if (f.ownerId === p.id && ctx.time - f.time <= FLIGHT_KEEP && segmentHitsBox(f.pos, f.vel, FLIGHT_KEEP, box, HOLD.flightDrop)) return false;
+        if (f.ownerId === p.id && ctx.time - f.time <= FLIGHT_KEEP && segmentHitsBox(f.pos, f.vel, FLIGHT_KEEP, box, f.kind === 'fireBolt' ? 0 : HOLD.flightFall)) return false;
     return true;
   }
 
@@ -834,7 +838,8 @@ export interface HoldMember {
   /** Grow `box` (null = empty) by everything that could reach this member before the next step's test: its post grown
    *  by its farthest detection (sight, hearing) and anything that springs it (an ambush trigger), plus HOLD.travel. */
   growWakeBox(box: { min: Vec3; max: Vec3 } | null): { min: Vec3; max: Vec3 };
-  /** The step's at-rest bookkeeping while held (its clocks and animation time), in place of update(). */
+  /** The step's at-rest bookkeeping while held (its clocks and animation time), in place of update(): called by the
+   *  member ITSELF from its canSleep when that returns 'hold' (the Sim then skips its update), at most once per step. */
   heldTick(ctx: SimContext): void;
 }
 
@@ -845,8 +850,10 @@ export const HOLD = {
   /** m added to every reach: the farthest the player's centre moves in one fixed step (a dash, an air dash, Phase's
    *  blink are all < 0.7 m per step) plus room — a held cell is woken at least one step before anything can notice. */
   travel: 2.5,
-  /** m the wake box is lowered by for the flight test: a thrown projectile's fall over its life. */
-  flightDrop: 8,
+  /** m the wake box is RAISED by for the flight test: a player projectile flies at or below its launch ray (flat, then
+   *  falling under the shuriken's gravity), and falls at most this far below it within FLIGHT_KEEP — so a lobbed throw
+   *  whose ray passes over the box but whose path curves into it still wakes the cell at the throw. */
+  flightFall: 0.5 * COMBAT.shurikenGravity * Math.max(0, FLIGHT_KEEP - COMBAT.shurikenFlatTime) ** 2,
 } as const;
 
 /** Is `p` inside `b` grown by `g` on every side? */
@@ -854,12 +861,13 @@ export function inBox(p: Vec3, b: { min: Vec3; max: Vec3 }, g: number): boolean 
   return p.x >= b.min.x - g && p.x <= b.max.x + g && p.y >= b.min.y - g && p.y <= b.max.y + g && p.z >= b.min.z - g && p.z <= b.max.z + g;
 }
 
-/** Does the straight flight from `p0` with velocity `v` over `t` seconds cross `b` (its floor lowered by `drop`)? Slab test. */
-export function segmentHitsBox(p0: Vec3, v: Vec3, t: number, b: { min: Vec3; max: Vec3 }, drop: number): boolean {
+/** Can a projectile launched from `p0` with velocity `v`, flying at or below that ray and at most `fall` below it, be inside
+ *  `b` within `t` seconds? (the ray against the box with its ROOF raised by `fall`: a slab test) */
+export function segmentHitsBox(p0: Vec3, v: Vec3, t: number, b: { min: Vec3; max: Vec3 }, fall: number): boolean {
   let t0 = 0;
   let t1 = t;
-  const lo = [b.min.x, b.min.y - drop, b.min.z];
-  const hi = [b.max.x, b.max.y, b.max.z];
+  const lo = [b.min.x, b.min.y, b.min.z];
+  const hi = [b.max.x, b.max.y + fall, b.max.z];
   const o = [p0.x, p0.y, p0.z];
   const d = [v.x, v.y, v.z];
   for (let i = 0; i < 3; i++) {
