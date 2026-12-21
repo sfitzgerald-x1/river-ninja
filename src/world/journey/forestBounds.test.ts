@@ -7,6 +7,8 @@
 //    foot, the east side along the spur and its channel, the stair top's ridge) — the polygon runs into the rock or the deep
 //    water;
 //  - the open edges stay on their lines (the polygon's southernmost and northernmost vertices at z 562 and 684);
+//  - THE GLADE (the lead's rule from the boss reviewer's read): no hunter's post within 3 m of a glade's edge (the phantom's
+//    "found" radius 2 m + 1 m), no `hunter-hide` thicket overlapping a glade — the smallest gap printed;
 //  - THE STEP (the lead's ruling (a)): north of the spur's tip (z > 678) and east of its crest there, the ground opens straight
 //    onto the village bank — the open north edge steps round the tip (stated per seed: x = the crest's, z 678 … 684). A body
 //    cell beyond it passes only if it reaches the village bank (z ≥ 684) without passing through the forest's cells (a pocket
@@ -160,5 +162,22 @@ describe("the hunt's bounds run past every place a body can stand or wade (the l
       expect(step).not.toBeNull();
       expect(B.some((p) => p.x === step!.x && p.z === Z1)).toBe(true);
       expect(south.slice(0, 20).map((p) => `(${p.x}, ${p.z}) ${hf.height(p.x, p.z).toFixed(1)}`)).toEqual([]);
+      // THE GLADE IS CLEAR OF EVERY HUNTER's REACH TO BE FOUND (the lead's rule, from the boss reviewer's read): no post within
+      // the phantom's "found" radius (2 m) + 1 m of any glade's edge, and no `hunter-hide` thicket overlapping a glade
+      const glades = hunt.glades ?? [];
+      let gap = Infinity;
+      let gapAt = '';
+      for (const g of glades)
+        for (const q of posts) {
+          const d = Math.hypot(q.x - g.pos.x, q.z - g.pos.z) - g.radius;
+          if (d < gap) (gap = d), (gapAt = `#${q.id}`);
+        }
+      const hides = L.zones.filter((z) => z.tag === 'hunter-hide');
+      const overlap = hides.filter((z) =>
+        glades.some((g) => Math.hypot(Math.max(z.box.min.x - g.pos.x, 0, g.pos.x - z.box.max.x), Math.max(z.box.min.z - g.pos.z, 0, g.pos.z - z.box.max.z)) < g.radius),
+      );
+      console.log(`GLADE seed ${seed}: the smallest gap from a post to a glade's edge ${gap.toFixed(2)} m (${gapAt}); hides overlapping a glade ${overlap.length} of ${hides.length}`);
+      expect(gap).toBeGreaterThanOrEqual(3);
+      expect(overlap.map((z) => `#${z.id}`)).toEqual([]);
     });
 });
