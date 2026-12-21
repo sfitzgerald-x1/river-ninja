@@ -1174,6 +1174,12 @@ export interface FightOpts {
   startHp?: number;
   /** A10 SNEAK: every guard of the first squad faces this yaw (a camp looking away from the approach). */
   campYaw?: number;
+  /** CLOSE QUARTERS (fixture studies): add the space's solids to the level before the sim is built. */
+  level?: (l: Level) => void;
+  /** CLOSE QUARTERS: the first squad's spawn points (absolute x / z), instead of the ring. */
+  place?: (k: number) => { x: number; z: number };
+  /** CLOSE QUARTERS: called after every fight step (measurements only: nothing here may change the fight). */
+  onStep?: (s: { sim: Sim; player: PlayerActor; enemies: EnemyActor[]; input: InputState }) => void;
 }
 
 export interface FightResult {
@@ -1231,6 +1237,7 @@ export function fight(o: FightOpts): FightResult {
   const radius = o.radius ?? 4;
   const ground = o.ground ?? 'range';
   const level = ground === 'flat' ? flatArena() : makeTestLevel();
+  o.level?.(level);
   const [cx, cz] = ground === 'flat' ? [0, 0] : [-10, 10];
   const px = cx + (o.offset ?? 0);
   if (o.pillar) level.solids.push({ id: 9990, box: box3(px - 0.7, 0, cz - 0.7, px + 0.7, o.pillar, cz + 0.7), material: 'stone' });
@@ -1257,7 +1264,9 @@ export function fight(o: FightOpts): FightResult {
       // (vary: a point in a 0.75 m disc around the ring slot, from the seed)
       const jr = o.vary ? 0.75 * Math.sqrt(vrng.next()) : 0;
       const ja = o.vary ? vrng.next() * 2 * Math.PI : 0;
-      const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos: { x: at.x + Math.sin(a) * radius + Math.sin(ja) * jr, y: 0, z: at.z + Math.cos(a) * radius + Math.cos(ja) * jr }, yaw: w === 0 && o.campYaw !== undefined ? o.campYaw : a + Math.PI, groupId: 10 + w };
+      const placed = w === 0 && o.place ? o.place(k) : null;
+      const pos = placed ? { x: placed.x + Math.sin(ja) * jr, y: 0, z: placed.z + Math.cos(ja) * jr } : { x: at.x + Math.sin(a) * radius + Math.sin(ja) * jr, y: 0, z: at.z + Math.cos(a) * radius + Math.cos(ja) * jr };
+      const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos, yaw: w === 0 && o.campYaw !== undefined ? o.campYaw : placed ? yawOf({ x: px - pos.x, y: 0, z: cz - pos.z }) : a + Math.PI, groupId: 10 + w };
       const make = o.enemyAt ? o.enemyAt(k) : o.enemy;
       const e = make(spawn, level, { shuriken: kit.shuriken });
       enemies.push(e);
@@ -1374,6 +1383,7 @@ export function fight(o: FightOpts): FightResult {
     queued.push(bot(sense));
     lastApplied = queued.length > reactFrames ? queued.shift()! : emptyInput();
     sim.step(lastApplied, FIXED_DT);
+    o.onStep?.({ sim, player, enemies: wave, input: lastApplied });
   }
   if (!died && clear < 0 && !enemies.some((e) => e.alive())) clear = sim.time - alertAt;
   // (A10: a few more steps so combat books the LAST kill — the streak, the spill, a heal — the clear time is taken)
