@@ -329,6 +329,22 @@ export interface EnemySpawn {
   ambush?: {
     at: Vec3;
     radius: number;
+    /** ARMED BY OTHER GROUPS (a fortress court's second beat: "the white assassins rise once the squad is down"). The
+     *  road trigger (`at`, `radius`) is live only once NO member of any of these authored groups is alive; a dead,
+     *  retired or gone member is not alive, and a group none of whose members exists counts as dead. Until then the
+     *  group lies in wait exactly as before its trigger fires and a crossing of the trigger does nothing; a blow on a
+     *  hidden member still springs the group as today. A player already inside the trigger when the last such member
+     *  dies springs it on that step. Judged from the actors each step, so a resume needs nothing saved: road enemies
+     *  killed stay killed. Every ambush-marked spawn of one groupId names the same list. Never set together with
+     *  `hunt` (a hunt wakes by ear). Absent = live from the start. */
+    armAfter?: number[];
+    /** THE GROUP's GROUND (a court's ambush; never with `pursue` or `hunt`). A leashed group ordinarily lets go once the
+     *  player has been farther than its class's leash distance from `at` for 1 s, and each member is tied to a distance
+     *  from its own post. With `leash` set, both are replaced by this box (XZ; y ignored): the group lets go only once
+     *  his feet have been OUTSIDE it for 1 s, and no member is tied to its post while he is inside it. So no standing
+     *  place inside the box is beyond the group's reach. Level validators keep it inside one court and clear of every
+     *  fort's `sealInside ?? courtyard`. Absent = the class's distances (today). */
+    leash?: Box3;
     /** PURSUIT (the white assassins). A group whose ROAD trigger springs it while no other group is pursuing takes the
      *  one pursuit slot: its living members then have no distance leash from `at` or their posts and follow the player
      *  by their own portal sequences, each arrival and strike with its normal tell. A pursuit's arrivals at a fast-moving
