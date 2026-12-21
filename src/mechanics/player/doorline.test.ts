@@ -383,3 +383,45 @@ for (const seed of SEEDS) {
     });
   });
 }
+
+// (the Lead's tops ruling, row 9) THE RONIN's ESCORTS AND A RAISED DECK: he stands on a court deck 4.2 m over his court's
+// floor (seed 1, (49.07, 56.20, 501.0) — the top the skilled reference bot climbs) and throws at the nearest escort for 20 s.
+// The deck is big enough for an escort to ARRIVE on: they fight him there (it is no shelter), and his throws kill none for
+// free. (The journey has no 4.7 m temple-wall surface a player can stand on: the boss reviewer's check; my earlier count
+// listed solids inside the seal box's footprint, not standable tops — retracted.)
+describe('tops (9): the Ronin\u2019s escorts while he stands on a 4.2 m court deck they can arrive on', () => {
+  const run9 = (held: boolean) => {
+    const r = rig(1, RON.start, RON.fort, RON.boss);
+    const top = { x: 49.07, y: 56.2, z: 501.0 };
+    place(r, top.x, top.z, top.y);
+    engage(r);
+    const esc = r.sim.actors.filter((a) => (a.constructor?.name ?? '') === 'PhantomActor') as unknown as { id: number; pos: { x: number; z: number }; alive: () => boolean; perchOuts?: number }[];
+    const ids = new Set(esc.map((e) => e.id));
+    let hitsOn = 0, kills = 0, tells = 0, escHits = 0;
+    r.sim.events.on('hit', (e) => {
+      if (e.attackerId === r.p.id && ids.has(e.targetId) && e.damage > 0) { hitsOn++; if (e.killed) kills++; }
+      if (e.targetId === r.p.id && ids.has(e.attackerId) && e.damage > 0) escHits++;
+    });
+    r.sim.events.on('enemyTelegraph', (e) => { if (ids.has(e.enemyId)) tells++; });
+    let lastThrow = -9, onTop = 0;
+    const N = Math.round(20 / FIXED_DT);
+    for (let k = 0; k < N; k++) {
+      const live = esc.filter((e) => e.alive());
+      const near = live.sort((a, b) => Math.hypot(a.pos.x - r.p.pos.x, a.pos.z - r.p.pos.z) - Math.hypot(b.pos.x - r.p.pos.x, b.pos.z - r.p.pos.z))[0];
+      const yaw = near ? Math.atan2(near.pos.x - r.p.pos.x, near.pos.z - r.p.pos.z) : 0;
+      const t = r.sim.time;
+      const pressed: Action[] = t - lastThrow > 0.35 ? ['throw'] : [];
+      if (pressed.length) lastThrow = t;
+      r.sim.step(inp({ yaw, pressed }), FIXED_DT);
+      if (held) { Object.assign(r.p.pos, top); Object.assign(r.p.vel, { x: 0, y: 0, z: 0 }); } // (held: a knock does not carry him off)
+      if (Math.abs(r.p.pos.y - top.y) < 0.3) onTop++;
+    }
+    const phaseOuts = esc.reduce((n, e) => n + (e.perchOuts ?? 0), 0);
+    console.log(`[tops 9] ${held ? 'HELD on the top' : 'free'}: on the top ${(onTop * FIXED_DT).toFixed(1)} s of 20 · his hits on escorts ${hitsOn}, kills ${kills} · escort tells ${tells}, hits on him ${escHits} · escort phase-outs ${phaseOuts} · all damage to him (the Ronin included) ${r.hits}`);
+    return { kills, phaseOuts };
+  };
+  it('his throws kill no escort, free (the Ronin knocks him off) or HELD on the deck (the escorts arrive and fight him there)', () => {
+    expect(run9(false).kills).toBe(0);
+    expect(run9(true).kills).toBe(0);
+  });
+});
