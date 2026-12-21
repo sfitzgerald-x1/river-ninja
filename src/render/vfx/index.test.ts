@@ -3451,6 +3451,21 @@ describe('the Empress\'s meteor', () => {
     vfx.update(0.2, [], 3.1); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
     expect(zones).not.toHaveBeenCalled();
   });
+  it('the reviewer\'s repro: a lit announced burn is held at full strength until its owner\'s groundTellEnd (never faded on the clock while it can hurt), drawn on that frame, gone after', () => {
+    const { bus, vfx, stamps } = harness();
+    const maxWash = () => { let a = 0; for (let i = 0; i < stamps.count; i++) if (params(stamps).getY(i) === Stamp.Stroke) a = Math.max(a, params(stamps).getX(i)); return a; };
+    vfx.update(0, [], 0);
+    bus.emit('groundTell', { ...meteor, burnFor: 2.5, tellId: 4, litEvent: true, dangerStart: 1 });
+    vfx.update(0.5, [], 0.5);
+    vfx.update(0.5, [], 1.0); bus.emit('groundTellLit', { ownerId: 7, tellId: 4 }); // the blast
+    for (const t of [2.0, 3.0, 3.4833]) { vfx.update(0.1, [], t); expect(count(stamps, Stamp.Rise), `at ${t}`).toBeGreaterThan(10); }
+    // Past its nominal burnFor (lit + 2.5): a hit-stop delayed its last burning step; it still burns, at full strength.
+    vfx.update(1 / 60, [], 3.5183); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10); expect(maxWash()).toBeGreaterThan(0.4);
+    // Its end, on the step it last burned: drawn on that frame, at full strength; gone on the next.
+    bus.emit('groundTellEnd' as never, { ownerId: 7, tellId: 4 } as never);
+    vfx.update(1 / 60, [], 3.535); expect(count(stamps, Stamp.Rise)).toBeGreaterThan(10); expect(maxWash()).toBeGreaterThan(0.4);
+    vfx.update(1 / 60, [], 3.5517); expect(count(stamps, Stamp.Rise) + count(stamps, Stamp.Stroke)).toBe(0);
+  });
   it('is cancelled at once by her disengage (no flash or burn at the old impact time, despite the fight\'s hold)', () => {
     const { bus, vfx, stamps } = harness();
     const her = windup('shogun'); her.id = 7; her.boss = 'dragonEmpress';
