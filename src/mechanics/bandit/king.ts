@@ -491,10 +491,10 @@ export class BanditKing implements BossActor {
     if (this.retired) return;
     // only the King who still OWNS the encounter opens its gate (a late retire of a replaced King changes nothing)
     const owns = !!this.squad && KING_OF_SQUAD.get(this.squad) === this;
+    this.cancelChopTell(); // settled before the fight's end is announced
     if (this.engaged && owns) ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
     this.abortAttack();
     this.cutCleavers();
-    this.cancelChopTell();
     const sq = this.squad;
     if (sq) {
       if (sq.members.get(this.id) === this) purgeClaims(sq, this.id);
@@ -742,6 +742,7 @@ export class BanditKing implements BossActor {
 
   /** The fight is over for now (player dead / gone beyond the leash): reset everything and walk home. */
   private disengage(ctx: SimContext): void {
+    this.cancelChopTell(); // a pending announced tell is settled before the fight's end is announced
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
     this.abortAttack();
     this.health.reset();
@@ -2626,6 +2627,10 @@ export class BanditKing implements BossActor {
     // (groundTellCancel) if the leap ends any other way
     const tellId = nextTellId(ctx.physics, this.id);
     this.chopTell = { id: tellId, events: ctx.events };
+    // the player's death settles it ON THAT TICK (the lead's rule), whoever killed him and whenever in the step — not on
+    // his own next update. A bus handler only while the tell is pending (K-RESUME: no handler outlives it)
+    this.dropTellWatch();
+    this.offPlayerDied = ctx.events.on('playerDied', () => this.cancelChopTell());
     // dangerStart from the leap's ACTUAL schedule, not the constant: his flight clock starts counting on the NEXT step
     // (this step's dt is already spent: stateTime advances at the top of update), and he lands on the first step whose
     // count reaches leapFlight. So the landing's age is this step's dt + the flight - the landing step's dt; no step is
@@ -2647,8 +2652,15 @@ export class BanditKing implements BossActor {
   }
   /** The chop landing's announced tell while it is pending (between its warning and its landing). */
   private chopTell: { id: number; events: SimContext['events'] } | null = null;
+  private offPlayerDied: (() => void) | null = null;
   /** Settle the pending chop tell as CALLED OFF (the leap ended before its landing: he died, was retired or reset). */
+  /** Drop the playerDied handler a pending tell holds (see beginLeap). */
+  private dropTellWatch(): void {
+    this.offPlayerDied?.();
+    this.offPlayerDied = null;
+  }
   private cancelChopTell(): void {
+    this.dropTellWatch();
     const t = this.chopTell;
     if (!t) return;
     this.chopTell = null;
@@ -2676,6 +2688,7 @@ export class BanditKing implements BossActor {
     // the announced tell: LIT on this tick, before any damage from it
     const tell = this.chopTell;
     this.chopTell = null;
+    this.dropTellWatch();
     if (tell) ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: tell.id });
     const hit = targetsInRing(ctx, b, K.chop.radius / 2, K.chop.radius, KING_AI.leapBand, hostileTo(this.faction));
     for (const t of hit) {
