@@ -57,6 +57,28 @@ export class Rail {
     return out;
   }
 
+  /** Arc length of the route point nearest x / z (horizontal; the first such point on a tie). */
+  project(x: number, z: number): number {
+    let best = 0;
+    let bd = Infinity;
+    for (let i = 0; i + 1 < this.pts.length; i++) {
+      const a = this.pts[i];
+      const b = this.pts[i + 1];
+      const ex = b.x - a.x;
+      const ez = b.z - a.z;
+      const l2 = ex * ex + ez * ez;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / l2)) : 0;
+      const dx = x - (a.x + ex * t);
+      const dz = z - (a.z + ez * t);
+      const d = dx * dx + dz * dz;
+      if (d < bd) {
+        bd = d;
+        best = this.cum[i] + (this.cum[i + 1] - this.cum[i]) * t;
+      }
+    }
+    return best;
+  }
+
   /** Position plus a heading smoothed by looking `ahead` metres down the route. */
   sample(s: number, ahead = 6): RailSample {
     const p = this.point(s);

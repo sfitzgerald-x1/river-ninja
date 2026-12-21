@@ -21,7 +21,12 @@ import type * as THREE from 'three';
 import { BUILD_PROFILE } from '../../world/ascent/build';
 import { pickArenaBoss, StandPoint } from '../../perf/engage';
 import { KeyScript } from '../../perf/keyscript';
-import type { Solid } from '../../core/contract';
+import type { Level, Solid } from '../../core/contract';
+import { fortsPassed, standStartSearch } from '../../perf/standStart';
+import { gatedSearch } from '../../game/debugGate';
+import { parsePrebuilt, prebuiltAssetFor } from '../../game/prebuiltLevel';
+
+declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 import { InkCharacterRenderer } from '../../render/characters';
 
 const q = new URLSearchParams(location.search);
@@ -104,7 +109,7 @@ const perf = {
   keysAtSpawn: [] as string[],
   /** every program in three's cache now (type, name, cache key): to tell which variant a mid-run program was */
   programKeys: () => ((cap.renderer?.info.programs ?? []) as unknown as { type?: string; name?: string; cacheKey?: string }[]).map((p) => ({ type: p.type ?? '', name: p.name ?? '', key: p.cacheKey ?? '' })),
-  level: {} as { far?: { variant: string; fields: number; verts: number; tris: number; bytes: number; buildMs: number; material: string }; routeNotes?: string[]; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
+  level: {} as { far?: { variant: string; fields: number; verts: number; tris: number; bytes: number; buildMs: number; material: string }; routeNotes?: string[]; standStart?: { at: string; skip: number }; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
 
@@ -211,6 +216,34 @@ void (async () => {
       probe.note(`far ground ${far}: ${fields} fields drawn, ${tris} triangles, ${(bytes / 2 ** 20).toFixed(2)} MiB`);
     };
   }
+  // &stand= (hold): start AT the stand with every fort the route has passed beaten, through the game's own debug start
+  // (?at=…&skip=n, applied before the player and enemies exist), as real play reaches that point (src/perf/standStart.ts).
+  // n needs the level: the level the game builds (the buildLevel hook below — today's case: the prebuilt asset's path is
+  // relative to game.html, so this page always builds), or the prebuilt asset the game would load (fetched here too;
+  // the game's own fetch is then a cache hit). Neither → a warning, and the run measures the unskipped state.
+  let standLevel: ((level: Level) => void) | null = null;
+  if (standAt && hold > 0 && !q.has('at')) {
+    const rail = new Rail(await routeFor(levelName));
+    standLevel = (level) => {
+      standLevel = null;
+      const n = fortsPassed(level, rail, standAt.x, standAt.z);
+      const search = standStartSearch(location.search, standAt, n);
+      if (search === null) return;
+      history.replaceState(null, '', `${location.pathname}?${search}${location.hash}`);
+      perf.level.standStart = { at: new URLSearchParams(search).get('at')!, skip: n };
+      probe.note(`stand start: at ${standAt.x}, ${standAt.z} with the first ${n} fort(s) beaten (the game's debug start)`);
+    };
+    const assets = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
+    const url = prebuiltAssetFor(new URLSearchParams(gatedSearch()), assets);
+    if (url) {
+      try {
+        const res = await fetch(url);
+        if (res.ok) standLevel(parsePrebuilt(await res.text()));
+      } catch {
+        // (the buildLevel hook applies it if the game builds instead)
+      }
+    }
+  }
   // time the level build on the real load path (the registry's buildLevel, called by the game entry)
   const { components } = await import('../../game/registry');
   const buildLevel = components.buildLevel;
@@ -218,6 +251,7 @@ void (async () => {
     const tb = performance.now();
     const level = buildLevel();
     perf.load.buildLevelMs = performance.now() - tb;
+    standLevel?.(level);
     for (const [k, v] of Object.entries(BUILD_PROFILE)) perf.load[`build:${k}`] = v;
     probe.note(`buildLevel ${perf.load.buildLevelMs.toFixed(0)} ms`);
     return level;
@@ -225,6 +259,7 @@ void (async () => {
   const t0 = performance.now();
   await import('../../game/main');
   cap.bootedAt = performance.now();
+  if (standLevel) perf.warnings.push('&stand: the level was neither prebuilt here nor built by the game — the forts behind the stand were NOT skipped');
   perf.load.moduleStartMs = t0;
   perf.load.bootedMs = cap.bootedAt;
   perf.gpu = gpuName();
