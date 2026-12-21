@@ -420,16 +420,16 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
 /** (the hunt) `allowView`: a point in his view is not rejected — the hunt's in-view fallback and its lead (contract). */
 export interface AppearOptions {
   allowView?: boolean;
-  /** (the hunt's lead) rank and order the candidates by this yaw instead of his view's: its "behind" is then AHEAD of
-   *  the lead point along his travel, so a runner meets the cut and one who stops or turns leaves it short */
-  rankYaw?: number;
+  /** (the hunt's LED MARK) the point is placed AT the predicted cut point (`perceived`): the ordinary distance band is
+   *  not applied; every other check is */
+  atMark?: boolean;
 }
 export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, p: Vec3, count?: { n: number }, accept?: AppearFilter, opts?: AppearOptions): AppearReject | null {
   const bump = () => count && count.n++;
   const exclude: Actor[] = self ? [self, player] : [player];
   bump();
   const d = Math.hypot(p.x - perceived.x, p.z - perceived.z);
-  if (d < PHANTOM.appearDistMin - 1e-6 || d > PHANTOM.appearDistMax + 1e-6 || p.y - perceived.y > APPEAR.topReach + 1e-6 || perceived.y - p.y > APPEAR.dropMax + 1e-6) return 'dist';
+  if ((!opts?.atMark && (d < PHANTOM.appearDistMin - 1e-6 || d > PHANTOM.appearDistMax + 1e-6)) || p.y - perceived.y > APPEAR.topReach + 1e-6 || perceived.y - p.y > APPEAR.dropMax + 1e-6) return 'dist';
   if (accept && !accept(p)) return 'leash';
   if (!inBounds(ctx, p)) return 'bounds';
   bump();
@@ -511,13 +511,12 @@ export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): num
  */
 export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter, opts?: AppearOptions): AppearSearch {
   const view = playerView(player);
-  const rank = opts?.rankYaw !== undefined ? { yaw: opts.rankYaw } : view;
   const rng = new Rng((Math.imul(seed, 2654435761) ^ 0x9e3779b9) >>> 0);
   const count = { n: 0 };
   const candidates: AppearCandidate[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < APPEAR.bearings; i++) {
-    const f = forwardFromYaw(rank.yaw + Math.PI + (i * 2 * Math.PI) / APPEAR.bearings); // start straight behind the view
+    const f = forwardFromYaw(view.yaw + Math.PI + (i * 2 * Math.PI) / APPEAR.bearings); // start straight behind the view
     for (const r of APPEAR.radii) {
       const x = perceived.x + f.x * r;
       const z = perceived.z + f.z * r;
@@ -529,7 +528,7 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
         seen.add(key);
         const pos = { x, y: g.y + 0.001, z };
         const reason = checkAppear(ctx, self, player, perceived, pos, count, accept, opts);
-        candidates.push({ pos, ok: reason === null, reason, category: categoryOf(pos, perceived, rank) });
+        candidates.push({ pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) });
       }
     }
   }

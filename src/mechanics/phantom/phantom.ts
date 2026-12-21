@@ -33,7 +33,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { APPEAR, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
 import { HUNT, huntOfSpawn, isHuntMember } from './hunt';
@@ -855,7 +855,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     const fld = amb.map((e) => e.ambush as { pursue?: boolean; pursuePath?: string | string[] });
     let cfg: Vec3[] | null = null;
     // a pursuing group is phantom-only and shares no boss's groupId (the contract's boss: `boss` set, or kind 'shogun')
-    const eligible = !authored.some(isBossSpawn) && amb.every((e) => e.class === 'phantom');
+    // (THE HUNT, MEMBERSHIP) a group any of whose spawns names a hunt never pursues: valid, its controller owns it; invalid,
+    // it is an ordinary LEASHED ambush
+    const eligible = !authored.some(isBossSpawn) && amb.every((e) => e.class === 'phantom') && !authored.some((e) => huntOfSpawn(e.ambush) !== null);
     if (!eligible) cfg = null;
     else if (fld.some((f) => f.pursue)) {
       const key = (f: { pursuePath?: string | string[] }) => JSON.stringify(pathIds(f.pursuePath));
@@ -1743,7 +1745,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       const inFight = !!pl && (this.hunter || distXZ(pl.pos, this.post) <= PHANTOM_AI.leash) && !this.strikeExistsAgainst(ctx, pl.pos, false);
       const exposed = inFight && clearPath(ctx, { x: pl!.pos.x, y: pl!.pos.y + CHEST, z: pl!.pos.z }, this.bounds());
       if (!inFight) this.noStrikeT = 0;
-      else if (exposed && this.grounded) this.noStrikeT += ctx.dt;
+      else if ((exposed || this.hunter) && this.grounded) this.noStrikeT += ctx.dt;
       const due = (this.noStrikeT >= PHANTOM_AI.perchPhaseOut - 1e-9 || (this.struckUnanswered && inFight)) && this.grounded && this.lockFree();
       if (due && this.strikeExistsAgainst(ctx, pl!.pos)) {
         this.noStrikeT = 0; // (a portal exists after all: no phase-out)
@@ -1878,7 +1880,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.searches++;
       // (pursuit) EVERY arrival at a fast-moving player is led ahead of him along its path (the Lead's ruling)
       const lead = this.pursuingNow ? this.leadPoint(ctx, p) : null;
-      let search = this.hunter ? this.huntSearch(ctx, p, target) : lead ? searchAppearPoint(ctx, this, p, lead, this.id * 1000 + this.searchCount++, this.appearFilter()) : null;
+      let search = this.hunter ? this.huntSearch(ctx, p, target, PHANTOM.vanishTime + PHANTOM.unseenTime + PHANTOM.appearTell + PHANTOM.leapTime) : lead ? searchAppearPoint(ctx, this, p, lead, this.id * 1000 + this.searchCount++, this.appearFilter()) : null;
       if (lead && search?.chosen) PURSUE_LED.add(this.squad!);
       if (!search?.chosen && !this.hunter) search = searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter());
       search ??= searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter());
@@ -1929,7 +1931,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const engaged = !!ply && (this.hunter || distXZ(target, this.post) <= PHANTOM_AI.leash);
     if (!engaged || strikeNow) this.noStrikeT = 0;
     // (it runs while it stands in his sight — its eyes on him — or in his throw line; it pauses only while neither)
-    else if (this.grounded && (this.seen || clearPath(ctx, { x: ply!.pos.x, y: ply!.pos.y + CHEST, z: ply!.pos.z }, this.bounds()))) this.noStrikeT += ctx.dt;
+    else if (this.grounded && (this.hunter || this.seen || clearPath(ctx, { x: ply!.pos.x, y: ply!.pos.y + CHEST, z: ply!.pos.z }, this.bounds()))) this.noStrikeT += ctx.dt;
     // (struck by him with no answer: the hit's own verdict — no portal point found by its probe search, no take-off, no
     //  ground strike — needs no wait for its own searches to run out; a strike that exists NOW still cancels it)
     const struck = this.struckUnanswered && engaged && !this.strikeExistsAgainst(ctx, target, false);
@@ -2434,7 +2436,8 @@ export class PhantomActor implements EnemyActor, Hunter {
           if (ctx.time < this.perchRetryAt - 1e-9 || !takeSearch(ctx, this.id)) break;
           this.perchRetryAt = ctx.time + PHANTOM_AI.fallbackRetry;
           this.searches++;
-          const r = this.hunter ? this.huntSearch(ctx, ply, him) : searchAppearPoint(ctx, this, ply, him, this.id * 1000 + this.searchCount++, this.appearFilter());
+          // (a held search: its tell opens as soon as its slot allows — the lead is the tell and the leap)
+          const r = this.hunter ? this.huntSearch(ctx, ply, him, PHANTOM.appearTell + PHANTOM.leapTime) : searchAppearPoint(ctx, this, ply, him, this.id * 1000 + this.searchCount++, this.appearFilter());
           this.noteSearch(ctx, !!r.chosen); // (a held search IS a completed appear-point search: the pursuit's rule (d))
           this.lastSearch = r;
           // (it holds FOR HIM — searching from where he is): its knowledge of him is where he is, so its return's mark,
@@ -2508,7 +2511,9 @@ export class PhantomActor implements EnemyActor, Hunter {
         }
         // the strike must land clear of every squad-mate's slash: hold the portal shut until a slot is free
         if (this.huntTellOk(ctx) && this.reserveStrike(ctx.time + PHANTOM.appearTell + PHANTOM.leapTime)) this.startTell(ctx, target);
-        else if (this.seqT >= PHANTOM.unseenTime + PHANTOM_AI.maxHold - 1e-9) {
+        // (THE HUNT) a hunter's wait also covers the hunt-wide 2.5 s gap: several strikers vanish together, one tells,
+        // the others tell as the gap opens — never a wasted attempt timed out for want of it
+        else if (this.seqT >= PHANTOM.unseenTime + PHANTOM_AI.maxHold + (this.hunter ? HUNT.startGap : 0) - 1e-9) {
           if (this.returnFort) this.rewait(ctx, this.returnFort);
           else if (this.perchReturn) this.backToHold(ctx); // (no free kills) no slash slot for its return: back to holding
           else this.restoreSafely(ctx, 'timeout');
@@ -3261,30 +3266,48 @@ export class PhantomActor implements EnemyActor, Hunter {
     const to = this.finalLanding(ctx, from, target, [this], from);
     return this.hc.ground.glade(to.x, to.z) !== null;
   }
-  /** THE HUNT's ARRIVALS: (1) above the lead speed, the appear point AHEAD along his XZ velocity (speed × the scheduled
-   *  search → cut time, at most the lead cap; it may be in his view); else, or with no legal lead point, the ordinary
-   *  search; (2) none out of his view: a point in his view. */
-  private huntSearch(ctx: SimContext, p: Actor, target: Vec3): AppearSearch {
+  /** THE HUNT's ARRIVALS: (1) at or above the lead speed, THE LED MARK — the appear point AT his predicted cut point
+   *  (his position + his XZ velocity × `lead` s, the scheduled time from this search to its cut, at most HUNT.leadCap), or
+   *  within HUNT.leadRings of it, so mark and landing agree at every led speed and a runner who holds course meets the
+   *  cut; with no valid led point, (2) the ordinary search; (3) none out of his view: a point in his view. */
+  private huntSearch(ctx: SimContext, p: Actor, target: Vec3, lead: number): AppearSearch {
     const seed = () => this.id * 1000 + this.searchCount++;
-    const lead = this.huntLead(ctx, p);
-    if (lead) {
-      // ranked by his travel reversed: the preferred "behind" is AHEAD of the lead point, so a runner meets the cut
-      const r = searchAppearPoint(ctx, this, p, lead, seed(), this.appearFilter(), { allowView: true, rankYaw: Math.atan2(-p.vel.x, -p.vel.z) });
-      if (r.chosen) return r;
-    }
+    const led = this.huntLeadMark(ctx, p, lead);
+    if (led) return led;
     const r = searchAppearPoint(ctx, this, p, target, seed(), this.appearFilter());
     if (r.chosen) return r;
     return searchAppearPoint(ctx, this, p, target, seed(), this.appearFilter(), { allowView: true });
   }
-  /** The lead point: his XZ velocity × (vanish + unseen + tell + leap), ≤ leadCap, inside the hunt and in no glade. */
-  private huntLead(ctx: SimContext, p: Actor): Vec3 | null {
+  /** The led mark (see huntSearch): the predicted cut point, else the nearest valid point on its rings (8 bearings each,
+   *  from his travel's bearing); null below the lead speed, beyond the bounds, in a glade, or with no valid point. */
+  private huntLeadMark(ctx: SimContext, p: Actor, lead: number): AppearSearch | null {
     const sp = Math.hypot(p.vel.x, p.vel.z);
     if (sp < PHANTOM_AI.leadMinSpeed - 1e-9 || !this.hc) return null;
-    const L = Math.min(PHANTOM_AI.leadCap, sp * (PHANTOM.vanishTime + PHANTOM.unseenTime + PHANTOM.appearTell + PHANTOM.leapTime));
-    const x = p.pos.x + (p.vel.x / sp) * L, z = p.pos.z + (p.vel.z / sp) * L;
-    if (!this.hc.ground.inside(x, z) || this.hc.ground.glade(x, z)) return null;
-    const g = ctx.physics.groundHeight(x, z, p.pos.y + 2);
-    return Number.isFinite(g.y) ? { x, y: g.y, z } : null;
+    const L = Math.min(HUNT.leadCap, sp * lead);
+    const cx = p.pos.x + (p.vel.x / sp) * L, cz = p.pos.z + (p.vel.z / sp) * L;
+    if (!this.hc.ground.inside(cx, cz) || this.hc.ground.glade(cx, cz)) return null;
+    const g = ctx.physics.groundHeight(cx, cz, p.pos.y + 2);
+    if (!Number.isFinite(g.y)) return null;
+    const C = { x: cx, y: g.y, z: cz };
+    const ux = p.vel.x / sp, uz = p.vel.z / sp;
+    const M = { x: cx + ux * HUNT.leadAhead, z: cz + uz * HUNT.leadAhead }; // (ahead of the committed point)
+    const filter = this.appearFilter();
+    const count = { n: 0 };
+    const candidates: AppearCandidate[] = [];
+    const base = Math.atan2(p.vel.x, p.vel.z);
+    for (const r of HUNT.leadRings) {
+      for (let k = 0; k < (r === 0 ? 1 : 8); k++) {
+        const a = base + (k * Math.PI) / 4;
+        const x = M.x + Math.sin(a) * r, z = M.z + Math.cos(a) * r;
+        const gy = ctx.physics.groundHeight(x, z, C.y + 1.5).y;
+        if (!Number.isFinite(gy)) continue;
+        const pos = { x, y: gy + 0.001, z };
+        const reason = checkAppear(ctx, this, p, C, pos, count, filter, { allowView: true, atMark: true });
+        candidates.push({ pos, ok: reason === null, reason, category: 0 });
+        if (reason === null) return { perceived: { ...C }, view: playerView(p), candidates, chosen: candidates[candidates.length - 1], checks: count.n };
+      }
+    }
+    return null;
   }
   /** THE LED CUT's aim, committed when its mark opens: against a player at or above the lead speed, where he will be when
    *  it lands if he keeps his velocity (tell + leap); else none (the ordinary aim at launch). */
@@ -3379,12 +3402,23 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.perchReturn = false;
     this.rehide(ctx); // home hidden at its post, its CURRENT health, asleep
   }
+  /** Phased and drawable: a SHADOW, or a STRIKER phased out for want of any strike (it paces in the band while it holds,
+   *  its held search bringing it back by a marked arrival). */
   huntPhased(): boolean {
-    return this.huntShadow && this.seq === 'gone';
+    return this.seq === 'gone' && (this.huntShadow || (this.hRole === 'striker' && this.perchWait && this.phaseOut));
   }
-  huntDraw(at: Vec3 | null): void {
+  /** The controller's draw: its position AND its facing (toward him) — a pure function of the two, written every step,
+   *  so a held shadow and an updated one look the same (activation on = off). Undrawn: a shadow home at its post, facing
+   *  its post's way; a phased-out striker where it is. */
+  huntDraw(at: Vec3 | null, him: Vec3 | null): void {
     this.huntDrawn = at ? { ...at } : null;
-    this.pos = at ? { ...at } : { ...this.post };
+    if (at) {
+      this.pos = { ...at };
+      this.yaw = this.wantYaw = him ? Math.atan2(him.x - at.x, him.z - at.z) : this.yaw;
+    } else if (this.huntShadow) {
+      this.pos = { ...this.post };
+      this.yaw = this.wantYaw = this.postYaw;
+    }
   }
 
   view(): CharacterView {
@@ -3393,7 +3427,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       kind: 'ninja',
       ninjaClass: 'phantom',
       // (THE HUNT) a DRAWN shadow: presence 0, untargetable (below), and `shadow` — a walking silhouette
-      ...(this.hunter && this.huntShadow && this.huntDrawn && this.seq === 'gone' ? { shadow: true } : {}),
+      ...(this.hunter && this.huntDrawn && this.huntPhased() ? { shadow: true } : {}),
       // the white snow assassin (user 2026-12-19): every phantom SPAWNED WITH `ambush`, for its whole life — hidden,
       // sprung, phasing, let go and re-armed, after a shrine resume, dead (`ambush` is set once from the spawn and never
       // cleared). Keyed on `ambush` because the journey's only phantom ambushers are leg 4's nine in the snowy bamboo

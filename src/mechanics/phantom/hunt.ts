@@ -8,11 +8,17 @@
 //     point, so a runner meets it), and the cut's aim is COMMITTED when the mark opens — where he will be when it lands
 //     if he keeps the velocity he had then. A straight sprinter who never dodges takes it (20 / 20); a STOP, a TURN or a
 //     ROLL on the mark clears it (20 / 20 each). Marks and tells unchanged; every other phantom unchanged.
+//   - NO HIGH TOPS (the Lead's ruling on the boss reviewer's 6 m platform): a hunt assumes its bounds hold no standable
+//     top beyond the phantom's reach (APPEAR.strikeUp, 2.0 m above the ground round it) — the level's to keep; hunt
+//     validation (`huntMembership().tops`) reports one, never throws. Meanwhile a striker with no strike of any kind
+//     phases out and PACES AS A DRAWN SHADOW in the band, its held search bringing it back by a marked arrival the moment
+//     a strike exists again.
 //
 // This file holds the hunt's pure rules: its tuning (PHANTOM_AI.hunt), its ground (the bounds polygon, the exact
 // on-trail test, the glades), the player's pace and the notice by ear, and the authoring validation (MEMBERSHIP).
 import type { Actor, EnemySpawn, Hunt, Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
+import { Heightfield } from '../../core/terrain';
 import { stealthOf } from '../shared/perception';
 import { MOVE } from '../shared/tuning';
 
@@ -45,6 +51,14 @@ export const HUNT = {
   /** a woken hunter's first telegraph no earlier than this after the wake cue (s), its first cut no earlier than cutAfter */
   noStrike: 0.8,
   cutAfter: 1.4,
+  /** THE LED MARK (m): the lead's cap — the predicted cut point at most this far ahead of him (a sprint's 12.5 m/s × the
+   *  1.65 s from an ordinary vanish to its cut is 20.6 m; the pursuit's 14 m would leave every led speed above 8.5 m/s
+   *  short) — and the rings searched round that point when it is not itself a valid appear point */
+  leadCap: 21,
+  /** the led mark stands this far AHEAD of the committed point along his travel (its leap lands `landGap` short of him,
+   *  facing him: he runs into the front of the cut), within leadRings of that — always within the blade's 2 m of it */
+  leadAhead: 1.5,
+  leadRings: [0, 0.5] as readonly number[],
   /** the wake cue's `ambush.duration` (s, ≥ 0.6): the cover tell — no opening vanish before it ends */
   coverTell: 0.6,
   /** SHADOWS: drawn ones paced this far from him (m); at most drawnShadows drawn, the rest wait hidden at their posts */
@@ -193,8 +207,9 @@ function bossSpawn(e: EnemySpawn): boolean {
  * errors for every other group naming a hunt (such a group runs as an ordinary leashed ambush, with no pursuit). Hunt
  * ids are unique; every trail resolves to exactly one path with ≥ 2 points.
  */
-export function huntMembership(level: Level): { groups: Map<number, Set<number>>; errors: string[] } {
+export function huntMembership(level: Level): { groups: Map<number, Set<number>>; errors: string[]; tops: string[] } {
   const errors: string[] = [];
+  const tops: string[] = [];
   const hunts = huntsOf(level);
   const byId = new Map<number, Hunt>();
   for (const h of hunts) {
@@ -235,8 +250,24 @@ export function huntMembership(level: Level): { groups: Map<number, Set<number>>
     s.add(gid);
     groups.set(hid, s);
   }
-  return { groups, errors };
+  // NO HIGH TOPS: a solid whose top (≥ 0.5 × 0.5 m, a body can stand on it) lies inside a hunt's bounds more than the
+  // phantom's reach above the terrain round it (its footprint's corners and centre: the lowest) — reported, never thrown
+  if (hunts.length && level.terrain) {
+    const hf = new Heightfield(level.terrain);
+    for (const so of level.solids ?? []) {
+      const b = so.box;
+      if (b.max.x - b.min.x < 0.5 || b.max.z - b.min.z < 0.5) continue;
+      const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
+      const h = hunts.find((q) => insidePolygon(q.bounds, cx, cz));
+      if (!h) continue;
+      const ground = Math.min(...[[cx, cz], [b.min.x, b.min.z], [b.max.x, b.min.z], [b.min.x, b.max.z], [b.max.x, b.max.z]].map(([x, z]) => hf.height(x, z)));
+      if (b.max.y - ground > HUNT_REACH_UP + 1e-6) tops.push(`hunt ${h.id}: solid ${so.id} top ${(b.max.y - ground).toFixed(2)} m above the ground at (${cx.toFixed(1)}, ${cz.toFixed(1)}) — beyond the phantom's reach (${HUNT_REACH_UP} m)`);
+    }
+  }
+  return { groups, errors, tops };
 }
+/** The phantom's reach up (APPEAR.strikeUp: a cut lands on feet at most this above its own). */
+export const HUNT_REACH_UP = 2.0;
 
 const MEMBERSHIP = new WeakMap<Level, ReturnType<typeof huntMembership>>();
 /** The level's hunt membership, validated once per level object. */

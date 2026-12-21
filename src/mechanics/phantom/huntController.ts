@@ -36,8 +36,8 @@ export interface Hunter extends Actor {
   huntHome(ctx: SimContext): void;
   /** a phased shadow (drawable) */
   huntPhased(): boolean;
-  /** where the controller draws it (a drawn shadow), or null (undrawn: hidden at its post) */
-  huntDraw(at: Vec3 | null): void;
+  /** where the controller draws it (a drawn shadow) and whom it faces, or null (undrawn) */
+  huntDraw(at: Vec3 | null, him: Vec3 | null): void;
 }
 export const isHunter = (a: Actor): a is Hunter => typeof (a as Partial<Hunter>).hunterOf === 'function';
 
@@ -100,10 +100,11 @@ export class HuntController {
   queueHit(h: Hunter): void {
     this.queued.add(h);
   }
-  /** May hunter `h` open a telegraph at `t`? Starts by DIFFERENT living hunters ≥ startGap apart. */
+  /** May hunter `h` open a telegraph at `t`? Starts by DIFFERENT hunters ≥ startGap apart — measured from the START,
+   *  whatever became of its hunter since (killed in its tell, it still counts: the reviewer's read of d83693bd). */
   tellGapOk(h: Hunter, t: number): boolean {
     const l = this.lastTell;
-    return !l || l.by === h || !l.by.huntLiving() || t - l.t >= HUNT.startGap - 1e-9;
+    return !l || l.by === h || t - l.t >= HUNT.startGap - 1e-9;
   }
   stampTell(h: Hunter, t: number): void {
     this.lastTell = { t, by: h };
@@ -257,12 +258,13 @@ export class HuntController {
   /** At most `drawnShadows` phased shadows drawn, paced around him in the band (spread evenly, drifting slowly), each at
    *  least gladeShadowClear beyond every glade's edge and inside the bounds; the rest undrawn (hidden at their posts). */
   private drawShadows(ctx: SimContext, living: Hunter[], c: Vec3 | null): void {
-    const shadows = living.filter((h) => h.huntRole() === 'shadow' && h.huntPhased()).sort((a, b) => a.id - b.id);
+    // (phased SHADOWS, and STRIKERS phased out for want of a strike: they too pace in the band while they hold)
+    const shadows = living.filter((h) => h.huntPhased()).sort((a, b) => Number(b.huntRole() === 'striker') - Number(a.huntRole() === 'striker') || a.id - b.id);
     const [r0, r1] = HUNT.shadowBand;
     const r = (r0 + r1) / 2;
     let drawn = 0;
     shadows.forEach((h, i) => {
-      if (!c || drawn >= HUNT.drawnShadows) return h.huntDraw(null);
+      if (!c || drawn >= HUNT.drawnShadows) return h.huntDraw(null, c);
       let at: Vec3 | null = null;
       for (let k = 0; k < 8 && !at; k++) {
         const a = (i * 2 * Math.PI) / HUNT.drawnShadows + ctx.time * 0.15 + (k * Math.PI) / 4;
@@ -271,7 +273,7 @@ export class HuntController {
         const g = ctx.physics.groundHeight(x, z, c.y + 3);
         if (Number.isFinite(g.y)) at = { x, y: g.y, z };
       }
-      h.huntDraw(at);
+      h.huntDraw(at, c);
       if (at) drawn++;
     });
   }

@@ -5,7 +5,7 @@ import type { Vec3 } from '../../core/math';
 import { box3 } from '../../core/math';
 import type { Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import { HUNT, hears, HuntGround, paceOfPlayer } from './hunt';
+import { HUNT, hears, HuntGround, huntMembership, paceOfPlayer } from './hunt';
 import { at, ENTRY, GLADE, huntField, huntWorld, HUNT_ID, NEST, PAIR, Puppet, traceOf } from './huntkit';
 import type { PhantomActor } from './phantom';
 
@@ -474,6 +474,109 @@ describe('THE HUNT: one row per clause of the contract', () => {
     expect(closed.hit - closed.wake).toBeLessThan(4); // within the hunt's ordinary rhythm
     expect(open.to).toBeDefined();
     expect(open.off).toBeGreaterThanOrEqual(60); // the out-of-view point is used
+  }, BACKSTOP);
+  const kill = (w: ReturnType<typeof huntWorld>, h: PhantomActor) => {
+    (h as unknown as { health: { damage(n: number): unknown } }).health.damage(999);
+    (h as unknown as { die(ctx: unknown, silent: boolean): void }).die(w.sim.context(undefined as never, FIXED_DT), false);
+  };
+  for (const k of [0, 10, 25, 40])
+    it(`THE HUNT (the 2.5 s gap, from the START): the first teller killed ${k} ticks into its tell — the next telegraph by another hunter ≥ 2.5 s after the first`, () => {
+      const f = huntField({ spacing: 9, glade: false });
+      const pl = new Puppet(at(0, 0, -30));
+      pl.plan = walkFrom(at(0, 0, -30), at(0, 0, 1), 10);
+      const w = huntWorld(f.level, pl, { activation: true });
+      w.run(2.5);
+      pl.plan = stay({ ...pl.pos });
+      let first: { step: number; time: number; by: number } | null = null;
+      w.run(12, undefined, () => {
+        if (!first) {
+          const t = w.ev('enemyTelegraph')[0];
+          if (t) first = { step: t.step, time: t.time, by: t.p.enemyId as number };
+        }
+        if (first && w.stepN - 1 === first.step + k) kill(w, w.hunters.find((h) => h.id === first!.by)!);
+        return !!first && w.sim.time > first.time + 6;
+      });
+      expect(first).not.toBeNull();
+      const next = w.ev('enemyTelegraph').find((e) => e.p.enemyId !== first!.by && e.step > first!.step);
+      console.log(`[hunt gap] killed ${k} ticks into its tell: next other telegraph ${next ? `${next.step - first!.step} ticks after` : 'none in 5 s'}`);
+      expect(next).toBeDefined(); // (the others tell as the gap opens: none wasted its attempt)
+      expect(next!.step - first!.step).toBeGreaterThanOrEqual(150);
+    }, BACKSTOP);
+  it('THE HUNT (the 2.5 s gap, the rule itself): a start by a hunter KILLED since still holds every other hunter\'s telegraph until 2.5 s after it (the reviewer\'s case: another started 67 ticks later)', () => {
+    const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(10, 0, -40), at(-10, 0, -40)] });
+    const pl = new Puppet(at(0, 0, -50));
+    pl.plan = stay(at(0, 0, -50));
+    const w = huntWorld(f.level, pl, { activation: true });
+    w.run(0.2);
+    const [A, B] = w.hunters;
+    const c = w.ctl()!;
+    const t = w.sim.time;
+    c.stampTell(A, t);
+    kill(w, A);
+    w.step();
+    expect(c.tellGapOk(B, t + 67 / 60)).toBe(false);
+    expect(c.tellGapOk(B, t + HUNT.startGap - 1 / 60)).toBe(false);
+    expect(c.tellGapOk(B, t + HUNT.startGap)).toBe(true);
+    expect(c.tellGapOk(A, t + 0.1)).toBe(true); // (its own cooldown governs its own next start)
+  }, BACKSTOP);
+  for (const kind of ['a non-phantom in the group', 'two hunts named', 'a post outside the bounds', "a boss's group"] as const)
+    it(`MEMBERSHIP (invalid: ${kind}): an ordinary LEASHED ambush with no pursuit — sprung by its road trigger, it lets go once he is beyond the leash; the hunt never sees it`, () => {
+      const f = huntField({ spacing: 0, nest: false, pair: false });
+      const P = kind === 'a post outside the bounds' ? at(95, 0, -40) : at(20, 0, -40);
+      const amb = (hunt: number) => ({ at: { ...P }, radius: 4, hunt, pursue: true, pursuePath: 'hf-trail' }) as never;
+      const g = 960;
+      const en = f.level.spawns.enemies;
+      en.push({ id: 2960, kind: 'ninja', class: 'phantom', pos: at(P.x, 0, P.z - 2), yaw: 0, groupId: g, ambush: amb(HUNT_ID) });
+      if (kind === 'a non-phantom in the group') en.push({ id: 2961, kind: 'ninja', class: 'blade', pos: at(P.x + 2, 0, P.z - 2), yaw: 0, groupId: g });
+      else en.push({ id: 2961, kind: 'ninja', class: 'phantom', pos: at(P.x + 2, 0, P.z - 2), yaw: 0, groupId: g, ambush: amb(kind === 'two hunts named' ? 2 : HUNT_ID) });
+      if (kind === 'two hunts named') f.level.hunts!.push({ id: 2, bounds: [{ x: 100, z: 100 }, { x: 105, z: 100 }, { x: 105, z: 105 }], trails: [] });
+      if (kind === "a boss's group") en.push({ id: 2962, kind: 'shogun', pos: at(P.x - 2, 0, P.z - 2), yaw: 0, groupId: g } as never);
+      const pl = new Puppet(at(P.x, 0, P.z + 10));
+      pl.plan = walkFrom(at(P.x, 0, P.z + 10), at(0, 0, -1), 3); // into its trigger from the far side (never within 2 m: not FOUND)
+      const w = huntWorld(f.level, pl, { activation: true, skip: new Set([2962]) });
+      const grp = w.hunters.filter((h) => h.groupId === g && h.view().ninjaClass === 'phantom');
+      expect(grp.every((h) => !h.hunter)).toBe(true);
+      w.run(3, undefined, () => grp.some((h) => h.awareness() !== 'unaware'));
+      expect(grp.some((h) => h.awareness() !== 'unaware')).toBe(true); // sprung by its road trigger
+      const t0 = w.sim.time;
+      pl.plan = walkFrom({ ...pl.pos }, at(0, 0, 1), 10, w.sim.time); // away, beyond the 18 m leash
+      w.run(8, undefined, () => grp.every((h) => h.awareness() === 'unaware'));
+      console.log(`[hunt invalid] ${kind}: let go ${grp.every((h) => h.awareness() === 'unaware') ? `${(w.sim.time - t0).toFixed(2)} s after he ran` : 'NEVER (it pursued)'}`);
+      expect(grp.every((h) => h.awareness() === 'unaware')).toBe(true);
+      expect(w.ev('hunt').length).toBe(0);
+    }, BACKSTOP);
+  it('NO HIGH TOPS (the reviewer\'s 6 m platform): a striker with no strike PACES AS A DRAWN SHADOW in the band while he stands up there; he steps down → the hunt strikes again within its ordinary rhythm; validation reports the top', () => {
+    const f = huntField({ spacing: 0, nest: false, pair: false, lone: [at(9, 0, -30)] });
+    f.level.solids.push({ id: 9600, box: box3(-2, 0, -32, 2, 6, -28), material: 'stone', tag: 'platform' } as Solid);
+    const tops = huntMembership(f.level).tops;
+    expect(tops.length).toBe(1);
+    const pl = new Puppet(at(0, 0, -45));
+    pl.plan = walkFrom(at(0, 0, -45), at(0, 0, 1), 3);
+    const w = huntWorld(f.level, pl, { activation: true });
+    w.run(6, undefined, () => w.ev('ambush').length > 0 && pl.pos.z > -34);
+    // he climbs onto the platform (1 s), stands 20 s, steps down beside it (1 s)
+    const t0 = w.sim.time;
+    const foot = { ...pl.pos };
+    pl.plan = (t) => {
+      const u = t - t0;
+      const y = u < 1 ? 6 * u : u < 21 ? 6 : u < 22 ? 6 * (22 - u) : 0;
+      const z = u < 1 ? foot.z + (-30 - foot.z) * u : u < 21 ? -30 : u < 22 ? -30 - 3 * (u - 21) : -33;
+      return { pos: { x: 0, y, z }, vel: { x: 0, y: 0, z: 0 } };
+    };
+    let drawnTicks = 0;
+    const h = w.hunters[0];
+    w.run(22, undefined, () => {
+      if (h.view().shadow && w.sim.time > t0 + 4) drawnTicks++;
+    });
+    const up = w.ev('enemyTelegraph').filter((e) => e.time > t0 + 1.5 && e.time <= t0 + 21);
+    const down = t0 + 22;
+    w.run(8, undefined, () => w.ev('enemyTelegraph').some((e) => e.time > down));
+    const next = w.ev('enemyTelegraph').find((e) => e.time > down);
+    console.log(`[hunt high top] tells while up ${up.length}; drawn as a shadow ${(drawnTicks / 60).toFixed(1)} s of the 17 s after 4 s; next tell ${next ? `${(next.time - down).toFixed(2)} s after he is down` : 'NONE'} · ${tops[0]}`);
+    expect(up.length).toBe(0);
+    expect(drawnTicks / 60).toBeGreaterThan(10);
+    expect(next).toBeDefined();
+    expect(next!.time - down).toBeLessThan(HUNT.startGap + 1.5);
   }, BACKSTOP);
 });
 void HUNT_ID;
