@@ -5,7 +5,12 @@
 // THE ONE NAMED EXCEPTION: the strip of the WEST step against its wall's south end, directly under archer 124 — that archer's
 // own foot, below its down-cone, the rest the player earns at the foot of its way up (the lead's archer rule 1); on main the
 // wall post and the stair head beside it were unseen by both as well. It is pinned by place: within 1.6 m south of the west
-// wall's end and within 1 m (x) of archer 124. Sol's repro spot (x −34.45, z −90.7, y 16.60: the east step's old outer
+// wall's end and within 1 m (x) of archer 124. NOT A REFUGE (the lead's ruling, measured with the archer harness: the three
+// bandits and both archers alerted, a real player standing still 30 s, both layouts, seed 1): on the strip (−40.75, 16.60,
+// −92.6), 2.6 m over the alley floor, the first hit comes at 9.4 s and 5 land in 30 s, all the floor squad's thrown
+// shurikens (no blade reaches up, no bandit gets onto the step, no archer draws); on main's blind foot, the alley floor under
+// 124 (−39.1, 14.0, −91.0), the first comes at 0.87 s and 17 land in 30 s (13 slashes, 4 shurikens). Slower pressure, never
+// none: the foot of the way up, from which the next move is the climb. Sol's repro spot (x −34.45, z −90.7, y 16.60: the east step's old outer
 // part, beside the wall's outside) is no standing place at all now.
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
