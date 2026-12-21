@@ -673,4 +673,37 @@ describe('GPU warm-up state handling', () => {
       }
     }
   });
+
+  it('a replacement map own request stays its own (never copied back to the retired map); an entry request carries forward (Sol, #453)', async () => {
+    for (const entryPending of [false, true]) {
+      for (const fail of [false, true]) {
+        const scene = new T.Scene();
+        const box = new T.Mesh(new T.BoxGeometry(), new T.MeshLambertMaterial());
+        box.castShadow = true;
+        const sun = new T.DirectionalLight();
+        sun.castShadow = true;
+        scene.add(box, sun);
+        const original = { enabled: true, type: T.PCFShadowMap, needsUpdate: entryPending, autoUpdate: false }; // on demand
+        const r = shadowingRenderer(original);
+        let settle!: (ok: boolean) => void;
+        (r as { compileAsync: unknown }).compileAsync = () =>
+          new Promise<T.Object3D>((res, rej) => {
+            settle = (ok) => (ok ? res(scene) : rej(new Error('compile failed')));
+          });
+        const cam = new T.PerspectiveCamera();
+        const run = warmUp(r, scene, cam, () => r.render(scene, cam));
+        await Promise.resolve();
+        // a context restore mid-compile: a new map (as three's, the flags carried forward from the held original)
+        const replacement = { enabled: true, type: T.PCFShadowMap, needsUpdate: original.needsUpdate, autoUpdate: original.autoUpdate };
+        (r as { shadowMap: unknown }).shadowMap = replacement;
+        if (!entryPending) replacement.needsUpdate = true; // the game asks the NEW map only
+        settle(!fail);
+        if (fail) await expect(run).rejects.toThrow('compile failed');
+        else await run;
+        expect([original.needsUpdate, replacement.needsUpdate]).toEqual(entryPending ? [true, true] : [false, true]);
+        expect(replacement.autoUpdate).toBe(false);
+        disposeShadowWarmSets(r);
+      }
+    }
+  });
 });
