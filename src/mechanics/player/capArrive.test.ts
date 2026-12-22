@@ -90,7 +90,7 @@ describe("#470 round 7, Sol's (3): scripted enemy landings — a 0.5 mm chip ins
       const w = kingWorld([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 0), yaw: 0, groupId: 9 } as EnemySpawn], at(0, 0, 30), banditFlat(), 0, { henchmen: false, autoRespawn: false });
       const k = w.king();
       const log: { type: string; p: Record<string, unknown> }[] = [];
-      for (const type of ['land', 'hit', 'groundTell', 'groundTellLit'] as const) (w.sim.events.on as (t: string, f: (p: Record<string, unknown>) => void) => void)(type, (p) => log.push({ type, p }));
+      for (const type of ['land', 'hit', 'groundTell', 'groundTellLit', 'groundTellEnd', 'groundTellCancel'] as const) (w.sim.events.on as (t: string, f: (p: Record<string, unknown>) => void) => void)(type, (p) => log.push({ type, p }));
       w.step();
       k.notice(w.ctx(), w.player.pos, 'hit');
       priv(k).beginLeap(w.ctx(), at(0, 0, 8));
@@ -98,22 +98,60 @@ describe("#470 round 7, Sol's (3): scripted enemy landings — a 0.5 mm chip ins
       expect(b).toBeTruthy();
       w.step(); // (airborne)
       w.sim.physics.addSolid(chip(b.x, b.y, b.z, 0.0005, flagged));
+      const tellId = log.find((e) => e.type === 'groundTell' && e.p.ownerId === k.id)?.p.tellId;
+      expect(tellId).toBeDefined();
+      const states: string[] = [];
       for (let i = 0; i < 150; i++) {
         Object.assign(w.player.pos, { x: b.x + 2.2, y: 0.001, z: b.z }); // (inside the chop's ring)
         w.player.health.hp = w.player.health.max;
         w.step();
+        states.push(priv(k).state as unknown as string);
       }
+      const ofTell = (type: string) => log.filter((e) => e.type === type && e.p.tellId === tellId).length;
       const lands = log.filter((e) => e.type === 'land' && e.p.id === k.id).length;
       const hits = log.filter((e) => e.type === 'hit' && e.p.attackerId === k.id && e.p.targetId === w.player.id).length;
       if (flagged) {
         expect(lands).toBe(0);
         expect(hits).toBe(0);
-        expect(log.some((e) => e.type === 'groundTellLit')).toBe(false);
+        // its tell: called off EXACTLY once, never lit, never ended (kingtells' shape for a leap that ends another way)
+        expect(ofTell('groundTellCancel')).toBe(1);
+        expect(ofTell('groundTellLit')).toBe(0);
+        expect(ofTell('groundTellEnd')).toBe(0);
+        // after it: his chop's recover, then back to his ordinary pick, no tell left open
+        const firstAfter = states.findIndex((st) => st !== 'leap');
+        expect(states[firstAfter]).toBe('recover');
+        expect(states.slice(firstAfter).some((st) => st !== 'recover' && st !== 'leap')).toBe(true);
+        expect(priv(k).chopTell).toBeNull();
         expect(restsOnCap(w.sim.physics, k.pos, k.vel, KING_R, KING_H)).toBe(false);
       } else {
         expect(lands).toBeGreaterThan(0);
         expect(hits).toBeGreaterThan(0);
       }
+    }, 60_000);
+  for (const flagged of [true, false])
+    it(`the Bandit King's HOP down off a perch toward his post${flagged ? ': no `land`, no tell published, on to `return`, never at rest on the cap' : ' (twin): lands'}`, () => {
+      const w = kingWorld([{ id: 901, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 0), yaw: 0, groupId: 9 } as EnemySpawn], at(0, 0, 30), banditFlat(), 0, { henchmen: false, autoRespawn: false });
+      const k = w.king();
+      const log: { type: string; p: Record<string, unknown> }[] = [];
+      for (const type of ['land', 'hit', 'groundTell', 'groundTellLit', 'groundTellEnd', 'groundTellCancel'] as const) (w.sim.events.on as (t: string, f: (p: Record<string, unknown>) => void) => void)(type, (p) => log.push({ type, p }));
+      w.step();
+      // the hop as walkHome starts it (no tell; a leap flagged `hop`), from where he stands to 4 m on
+      const to = at(0, 0, 4);
+      Object.assign(k as unknown as Record<string, unknown>, { hop: true, leapFrom: { ...k.pos }, leapTo: { ...to } });
+      priv(k).setState('leap', 0.5);
+      w.step(); // (airborne)
+      w.sim.physics.addSolid(chip(to.x, to.y, to.z, 0.0005, flagged));
+      const states: string[] = [];
+      for (let i = 0; i < 90; i++) { w.step(); states.push(priv(k).state as unknown as string); }
+      const lands = log.filter((e) => e.type === 'land' && e.p.id === k.id).length;
+      const tells = log.filter((e) => e.type.startsWith('groundTell') && e.p.ownerId === k.id).length;
+      expect(tells).toBe(0); // (a hop publishes no tell, flagged or not)
+      if (flagged) {
+        expect(lands).toBe(0);
+        expect(states[states.findIndex((st) => st !== 'leap')]).toBe('return');
+        expect(priv(k).chopTell).toBeNull();
+        expect(restsOnCap(w.sim.physics, k.pos, k.vel, KING_R, KING_H)).toBe(false);
+      } else expect(lands).toBe(1);
     }, 60_000);
   for (const flagged of [true, false])
     it(`a henchman's vault${flagged ? ': no `land`, never at rest on the cap' : ' (twin): lands'}`, () => {
@@ -124,12 +162,15 @@ describe("#470 round 7, Sol's (3): scripted enemy landings — a 0.5 mm chip ins
       r.run(30);
       const lands: unknown[] = [];
       r.sim.events.on('land', (p) => { if (p.id === bd.id) lands.push(p); });
+      const tells: unknown[] = [];
+      for (const type of ['groundTell', 'groundTellLit', 'groundTellEnd', 'groundTellCancel'] as const) r.sim.events.on(type, (p) => { if ((p as { ownerId?: number }).ownerId === bd.id) tells.push(p); });
       const to = { x: 0, y: 0, z: 3 };
       priv(bd).vaultIn(r.sim.context(emptyInput(), FIXED_DT), { ...bd.pos }, to, 0.8, { x: 0, y: 0, z: 20 });
       r.run(2);
       const dest = (priv(bd).vaultTo as unknown as Vec3) ?? to;
       r.sim.physics.addSolid(chip(dest.x, dest.y, dest.z, 0.0005, flagged));
       r.run(150);
+      expect(tells.length).toBe(0); // (a vault publishes no tell: nothing to settle when it is refused)
       if (flagged) {
         expect(lands.length).toBe(0);
         expect(restsOnCap(r.sim.physics, bd.pos, bd.vel, 0.35, 1.7)).toBe(false);
@@ -141,11 +182,14 @@ describe("#470 round 7, Sol's (3): scripted enemy landings — a 0.5 mm chip ins
       c.step();
       const lands: unknown[] = [];
       c.sim.events.on('land', (p) => { if (p.id === c.empress.id) lands.push(p); });
+      const tells: unknown[] = [];
+      for (const type of ['groundTell', 'groundTellLit', 'groundTellEnd', 'groundTellCancel'] as const) c.sim.events.on(type, (p) => { if ((p as { ownerId?: number }).ownerId === c.empress.id) tells.push(p); });
       const to = { x: -4, y: 3, z: 10 };
       expect(priv(c.empress).startHop(to)).toBe(true);
       c.step();
       c.sim.physics.addSolid(chip(to.x, to.y, to.z, 0.0005, flagged));
       c.run(3);
+      expect(tells.length).toBe(0); // (a hop publishes no tell: nothing to settle when it is refused)
       if (flagged) {
         expect(lands.length).toBe(0);
         expect(restsOnCap(c.sim.physics, c.empress.pos, c.empress.vel, ER, EH)).toBe(false);
@@ -157,6 +201,8 @@ describe("#470 round 7, Sol's (3): scripted enemy landings — a 0.5 mm chip ins
       const ph = w.sim.actors.find((a) => isPhantom(a))!;
       const hits: unknown[] = [];
       w.sim.events.on('hit', (p) => { if (p.attackerId === ph.id && p.targetId === w.player.id) hits.push(p); });
+      const lands: unknown[] = [];
+      w.sim.events.on('land', (p) => { if (p.id === ph.id) lands.push(p); });
       w.sim.step(emptyInput(), FIXED_DT);
       const ctx = w.sim.context(emptyInput(), FIXED_DT);
       priv(ph).startLeap(ctx, { ...w.player.pos });
@@ -164,9 +210,15 @@ describe("#470 round 7, Sol's (3): scripted enemy landings — a 0.5 mm chip ins
       w.sim.step(emptyInput(), FIXED_DT);
       w.sim.physics.addSolid(chip(to.x, to.y, to.z, 0.0005, flagged));
       expect(landingPoseFree(w.sim.context(emptyInput(), FIXED_DT), to, [ph])).toBe(!flagged);
-      for (let i = 0; i < 180; i++) w.sim.step(emptyInput(), FIXED_DT);
+      let aimed = 0;
+      for (let i = 0; i < 180; i++) {
+        w.sim.step(emptyInput(), FIXED_DT);
+        if ((ph as unknown as { view(): { strikeAim?: unknown } }).view().strikeAim) aimed++;
+      }
       if (flagged) {
         expect(hits.length).toBe(0);
+        expect(lands.length).toBe(0);
+        expect(aimed).toBe(0); // (no cut drawn from the blocked landing, on that tick or after)
         expect(restsOnCap(w.sim.physics, ph.pos, ph.vel, PH_R, PH_H)).toBe(false);
       }
     }, 60_000);
