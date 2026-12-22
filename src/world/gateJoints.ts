@@ -95,6 +95,8 @@ export function bestFit(box: Box3, solids: readonly Solid[], ground: (x: number,
   return good(b) > good(a) || (good(b) === good(a) && least(b) > least(a)) ? b : a;
 }
 
+/** m: his body's width */
+const BODY_WIDE = 0.7;
 /** WHAT STANDS BEHIND A ROUND POST beside a door, a seal or a bar: a post is a frame only where the wall beyond it runs into it: its end lies inside
  *  the post over at least 25 cm of the wall's thickness, the rule's first half (the lead, a235cc20). (A wall that ends at a round post's box touches it along a line: the palace's gate 1.) Told where that
  *  is missing over 15 cm of the bar's height and more. */
@@ -110,17 +112,32 @@ export function roundFrameProblems(level: Level, ground: (x: number, z: number) 
       for (const post of beside.filter((s) => s.shape === 'cylinder')) {
         const cw = (post.box.min[w] + post.box.max[w]) / 2, ct = (post.box.min[t] + post.box.max[t]) / 2, rad = Math.min(post.box.max.x - post.box.min.x, post.box.max.z - post.box.min.z) / 2;
         if ((cw - edge) * sign < 0 || Math.abs(cw - edge) > rad + 0.3) continue; // (it stands beside the bar's end)
+        // DOES A FLAT PIECE GO ON BEHIND THE POST at height y: itself, or by flat pieces that meet face to face over 25 cm, to a body's width past the
+        // post's far side, or into the ground there
+        const far = cw + sign * (rad + BODY_WIDE), round = level.solids.filter((s) => s.shape !== 'cylinder' && near(post.box, s.box, 3));
+        const goesOn = (s: Solid, y: number): boolean => {
+          const line = [s], end = (q: Solid) => (sign > 0 ? q.box.max[w] : q.box.min[w]);
+          for (let n = 0; n < line.length; n++) {
+            const q = line[n], e = end(q);
+            if ((e - far) * sign >= -1e-6 || ((e - cw) * sign > 0 && ground(w === 'x' ? e : (q.box.min.x + q.box.max.x) / 2, w === 'x' ? (q.box.min.z + q.box.max.z) / 2 : e) > y)) return true;
+            for (const r of round)
+              if (!line.includes(r) && r.box.min.y <= y && r.box.max.y >= y && r.box.min[w] <= q.box.max[w] + JOINT.touch && r.box.max[w] >= q.box.min[w] - JOINT.touch && Math.min(r.box.max[t], q.box.max[t]) - Math.max(r.box.min[t], q.box.min[t]) >= JOINT.contact - 1e-6) line.push(r);
+          }
+          return false;
+        };
         let run = 0, worst = 0;
         for (let y = B.min.y + JOINT.step / 2; y < Math.min(B.max.y, post.box.max.y); y += JOINT.step) {
           // (a flat frame at the bar's own end at this height: the post is not what closes it. It must close the joint itself: touch the bar's
-          //  end over 25 cm of its depth, and not lie wholly inside the post: a 4 cm sliver in there closed nothing (Sol on #527))
-          const own = flat.filter((s) => s.box.min.y <= y && s.box.max.y >= y && ![[s.box.min.x, s.box.min.z], [s.box.max.x, s.box.min.z], [s.box.min.x, s.box.max.z], [s.box.max.x, s.box.max.z]].every(([x, z]) => Math.hypot((w === 'x' ? x : z) - cw, (w === 'x' ? z : x) - ct) < rad));
+          //  end over 25 cm of its depth, and GO ON past the post into the wall (Sol on #527: a 4 cm sliver inside the post, then a plate that
+          //  stuck out of it and ended short of the wall, 0.95 m open behind them))
+          const own = flat.filter((s) => s.box.min.y <= y && s.box.max.y >= y && goesOn(s, y));
           let met = 0;
           for (let u = B.min[t] + 0.005; u < B.max[t]; u += 0.01) if (own.some((s) => u > s.box.min[t] && u < s.box.max[t] && edge + sign * JOINT.touch / 2 > s.box.min[w] && edge + sign * JOINT.touch / 2 < s.box.max[w])) met += 0.01;
           let shut = met >= JOINT.contact - 1e-6 || ground(cw + sign * rad, ct) > y;
           for (const q of shut ? [] : level.solids) {
             if (q === post || q.shape === 'cylinder' || q.box.min.y > y || q.box.max.y < y || q.box.max[t] < ct - rad || q.box.min[t] > ct + rad) continue;
             if (sign > 0 ? q.box.min[w] > cw + rad || q.box.max[w] < cw + rad : q.box.max[w] < cw - rad || q.box.min[w] > cw - rad) continue;
+            if (!goesOn(q, y)) continue;
             let deep = 0;
             for (let z = Math.max(q.box.min[t], ct - rad); z <= Math.min(q.box.max[t], ct + rad) && !shut; z += 0.005) {
               const chord = Math.sqrt(Math.max(0, rad * rad - (z - ct) ** 2)), face = cw + sign * chord; // (the post's skin on the far side there)

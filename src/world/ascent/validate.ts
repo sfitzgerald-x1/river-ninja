@@ -1271,6 +1271,26 @@ export function wayPatches(ways: OrderPoint[]): WayPatch[] {
  *  near side, reached without ever leaving it, with a legal hop over the seal's line, whatever the search found first; `patches`: the
  *  same, as patches of touching places. */
 export interface OrderStage { from: string; past: number; /** which seals stand open and which shut */ state: string; kit: Power[]; reached: string | null; route: OrderPoint[]; crosses: number; ways: OrderPoint[]; patches: WayPatch[]; seconds: number; surfaces: number }
+/** Does his BODY, 0.70 m wide, pass straight from a to b (at most a few metres), knee to shoulder over the higher of the two? His line may lie up to half
+ *  a metre to either side of theirs: the places are a metre apart, a doorway between them need not stand on their grid. */
+export function bodyPasses(ph: PhysicsWorld, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): boolean {
+  const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz), y = Math.max(a.y, b.y) + 0.5, R = 0.349;
+  if (d < 1e-6) return true;
+  const n = Math.max(2, Math.ceil(d / 0.1)), px = -dz / d, pz = dx / d;
+  for (let k = 0; k <= 20; k++) {
+    const o = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.05;
+    let free = true;
+    for (let i = 1; i < n && free; i++) {
+      // (in the first and last 0.3 m he is still turning in or out)
+      const t = i / n;
+      if (t * d < 0.3 || (1 - t) * d < 0.3) continue;
+      const x = a.x + dx * t + px * o, z = a.z + dz * t + pz * o;
+      free = ph.isFree(box3(x - R, y, z - R, x + R, y + 1, z + R));
+    }
+    if (free) return true;
+  }
+  return false;
+}
 /** Where he comes ON FOOT from the points `from`: steps to a neighbouring place at most 0.45 m up or 1.2 m down, his body free of every solid on the way
  *  (`Closure.walkFrom` looks at the heights only, and walks through a thin wall). By index. */
 export function footFrom(cl: Closure, ph: PhysicsWorld, from: readonly { x: number; y: number; z: number }[]): number[] {
@@ -1280,11 +1300,11 @@ export function footFrom(cl: Closure, ph: PhysicsWorld, from: readonly { x: numb
   for (const f of from) for (const i of at.get(key(f.x, f.z)) ?? []) if (Math.abs(cl.nodes[i].y - f.y) < 1.5 && !seen.has(i)) (seen.add(i), q.push(i));
   while (q.length) {
     const u = cl.nodes[q.pop()!];
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const j of at.get(key(u.x + dx, u.z + dz)) ?? []) {
+    // (two metres too: in a doorway hardly wider than he is there may be no place on the grid at all)
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (const j of at.get(key(u.x + dx, u.z + dz)) ?? []) {
       const v = cl.nodes[j], dy = v.y - u.y;
       if (seen.has(j) || dy > 0.45 || dy < -1.2) continue;
-      const y = Math.max(u.y, v.y) + 0.5, free = (t: number) => { const x = u.x + (v.x - u.x) * t, z = u.z + (v.z - u.z) * t; return ph.isFree(box3(x - 0.25, y, z - 0.25, x + 0.25, y + 1, z + 0.25)); };
-      if (!(dx && dz ? free(0.35) && free(0.65) : free(0.5))) continue;
+      if (!bodyPasses(ph, u, v)) continue;
       seen.add(j);
       q.push(j);
     }
@@ -1348,10 +1368,12 @@ export function ascentOrder(level: Level, grant?: Power[]): { problems: string[]
     let crosses = -1;
     let ways: OrderPoint[] = [];
     let patches: WayPatch[] = [];
+    // (a place beside the road counts only where he can step over to it: not one behind a wall that runs along it (Sol on #527))
     // … and off the road whatever he walks to from it, beyond the seal's line: judged after the road itself
-    const beyond = footFrom(cl, new PhysicsWorld({ ...level, solids: [...level.solids, ...seals.map((box, i): Solid => ({ id: 97000 + i, box, material: 'wood', tag: 'seal' }))] }), past).filter((i) => cl.reached[i] && !short(cl.nodes[i])).map((i) => cl.nodes[i]);
+    const shut = new PhysicsWorld({ ...level, solids: [...level.solids, ...seals.map((box, i): Solid => ({ id: 97000 + i, box, material: 'wood', tag: 'seal' }))] });
+    const beyond = footFrom(cl, shut, past).filter((i) => cl.reached[i] && !short(cl.nodes[i])).map((i) => cl.nodes[i]);
     for (const [p, on] of [...past.map((q) => [q, true] as const), ...beyond.slice(0, 1).map((q) => [q, false] as const)]) {
-      const n = on ? cl.reachedIn({ x0: p.x - 1.5, z0: p.z - 1.5, x1: p.x + 1.5, z1: p.z + 1.5 }).find((q) => q.y >= p.y - 2) : (p as CNode);
+      const n = on ? cl.reachedIn({ x0: p.x - 1.5, z0: p.z - 1.5, x1: p.x + 1.5, z1: p.z + 1.5 }).find((q) => q.y >= p.y - 2 && bodyPasses(shut, q, p)) : (p as CNode);
       if (n) {
         route = cl.route(cl.nodes.indexOf(n)).map(point);
         const over = route.findIndex((q, i) => i > 0 && !short(q) && short(route[i - 1]));

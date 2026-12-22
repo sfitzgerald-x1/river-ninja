@@ -108,6 +108,14 @@ describe('gate, seal and door joints', () => {
     expect(roundFrameProblems(plus(box3(-0.45, -1, -0.02, -0.41, 8, 0.02)), () => -9).length).toBe(2);
     expect(roundFrameProblems(plus(box3(-0.55, -1, -0.24, -0.1, 8, 0.26)), () => -9).length).toBe(2);
     expect(roundFrameProblems(plus(box3(-2, -1, -0.7, -0.1, 8, 0.7)), () => -9).length).toBe(1);
+    // (… and only where it goes on into the wall. Sol's plate: it closes the joint and ends inside the post or just behind it, the wall 0.95 m further off)
+    const short = (x0: number, more: Solid[] = []) => { const l = at(0.1); l.solids[2] = S(3, box3(-6, -1, -0.7, -1.8, 8, 0.1)); return { ...l, solids: [...l.solids, S(5, box3(x0, -1, -0.24, -0.1, 8, 0.26)), ...more] } as Level; };
+    expect(roundFrameProblems(short(-0.8), () => -9)).toEqual([expect.stringContaining('low side')]);
+    expect(roundFrameProblems(short(-1), () => -9)).toEqual([expect.stringContaining('low side')]);
+    expect(roundFrameProblems(short(-1.8), () => -9)).toEqual([]); // (the plate reaches the wall, face to face over 34 cm)
+    expect(roundFrameProblems(short(-1, [S(6, box3(-1.85, -1, -0.24, -0.95, 8, 0.26))]), () => -9)).toEqual([]); // (by a second plate)
+    expect(roundFrameProblems(short(-1, [S(6, box3(-1.4, -1, -0.24, -0.95, 8, 0.26))]), () => -9).length).toBe(1); // (that ends short of it, 0.4 m open)
+    expect(roundFrameProblems(short(-1, [S(6, box3(-1.85, -1, 0.1, -0.95, 8, 0.26))]), () => -9).length).toBe(1); // (that meets the first over 16 cm only)
   });
 
   it('a round post resized into a block is told; a square one, and a real block, are not', () => {
