@@ -38,6 +38,17 @@ describe('the camera in a dense wood', () => {
     expect(lens(trunk(-3, 0.4, { tag: 'post' }))).toBeLessThan(4);
   });
 
+  it('stops at a slim trunk the renderer cannot melt, and only at that one', () => {
+    const grave = trunk(-3);
+    const physics = new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, () => 0), solids: [grave, trunk(-1.5, 0.4, { id: 2 })], zones: [], rivers: [], bounds: box3(-50, -10, -50, 50, 50, 50) } as unknown as Level);
+    const cam = new ThirdPersonCamera();
+    cam.snap(FEET, 0);
+    cam.follow(FEET, 1 / 60, physics, { shoulderOffset: 0, solidTrunks: new Set([grave]) });
+    const d = Math.hypot(cam.position.x - cam.target.x, cam.position.y - cam.target.y, cam.position.z - cam.target.z);
+    expect(d).toBeLessThan(2.6);
+    expect(d).toBeGreaterThan(2);
+  });
+
   it('only the camera passes them: sight lines and other rays still hit a trunk', () => {
     const t = trunk(-3);
     expect(cameraPasses(t)).toBe(true);

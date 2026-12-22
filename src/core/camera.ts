@@ -27,6 +27,8 @@ export interface FollowOptions {
   k?: number;
   /** Auto-rotate yaw toward the target's velocity when the player hasn't moved the mouse recently. */
   autoYaw?: { yaw: number; weight: number } | null;
+  /** Slim trunks that stop the camera all the same, because the renderer can't melt them (drawn as part of something else). */
+  solidTrunks?: ReadonlySet<Solid>;
 }
 
 /** Widest tree trunk (m, across) the camera looks past. */
@@ -91,7 +93,7 @@ export class ThirdPersonCamera implements CameraRig {
     let dist = this.distance;
     if (physics) {
       const ideal = { x: target.x - fwd.x * dist, y: target.y - fwd.y * dist, z: target.z - fwd.z * dist };
-      const hit = physics.raycast(target, ideal, cameraPasses);
+      const hit = physics.raycast(target, ideal, (s) => cameraPasses(s) && !opts.solidTrunks?.has(s));
       if (hit) dist = Math.max(this.minDistance * 0.5, hit.t * dist - 0.3);
     }
     // pull in fast, ease out slow
