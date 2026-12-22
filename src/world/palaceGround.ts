@@ -7,7 +7,9 @@
 //   (3) THE HALL           level 68    x −40 … −28, z 833 … 869
 //   (4) THE DRY MOAT       floor 65    x −28 … −24, z 836 … 869  (a plain box cut: the world coder builds its steps and its
 //                                                                  stepped bank as solids)
-//   (5) THE NW YARD        level 72.5  x −58 … −45, z 918 … 932
+//   (5) THE NW YARD        level 72.5  x −58 … −45, z 918 … 932, and on to the rock in the north and the stairwell's wall in the east (x −34,
+//                          z 920 … 935): the ground dropped 3.5 m there before the rock rose, a groove he slid into and stuck in (World
+//                          Construction's trace: 23 times); the column under the wall (x −32) just below it, or a groove opened beside it
 //   (6) THE STABLE's COVERED PASSAGE   67.5  x −39.5 … −34, z 797 … 815 (inside the drill yard: its roof's underside 71.5)
 // THE GRID: a rect's vertices are the 2 m grid's vertices inside it, set to its height (not those within a metre of it:
 // that took the terrace's own first row, z 870, down from 72.5 under the hall's and the moat's north ends). The blend is the
@@ -29,6 +31,8 @@ export const PALACE_GROUND = {
     { name: 'the hall', x0: -40, x1: -28, z0: 833, z1: 869, y: 68 },
     { name: 'the dry moat', x0: -28, x1: -24, z0: 836, z1: 869, y: 65 },
     { name: 'the NW yard', x0: -58, x1: -45, z0: 918, z1: 932, y: 72.5 },
+    { name: "the NW yard's north strip", x0: -58, x1: -33.4, z0: 920, z1: 935, y: 72.5 },
+    { name: "under the stairwell's west wall", x0: -32.6, x1: -31.4, z0: 920, z1: 935, y: 72.4 },
     // (the lead's fd3aa209: the stable's covered passage needs a 4 m ceiling under a roof whose underside is 71.5 — the
     // drill yard's strip there 0.5 m lower; its 2 m blend cells at both ends and along its sides a 14° ramp, never a step)
     { name: "the stable's covered passage", x0: -39.5, x1: -34, z0: 797, z1: 815, y: 67.5 },
