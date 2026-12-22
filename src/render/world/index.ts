@@ -17,6 +17,7 @@ import { bridgeBorders } from './gateBridge';
 import { caneBarrier } from './forestLoop';
 import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
+import { trodden } from './trodden';
 import { forestReeds } from './forestReeds';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
@@ -172,6 +173,7 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const h of snow && 'plots' in snow ? snow.plots : level.hunts!)
         for(const {x,z} of h.bounds) apron.expandByPoint(new T.Vector2(x,z));
       wash.uniforms.caneBounds={value:new T.Vector4(apron.min.x,apron.min.y,apron.max.x,apron.max.y)};
+      if (snow && pathMap) wash.uniforms.oldPrints={value:trodden(level.paths ?? [],snow.trails,apron)};
       if(!spill) withNib(wash);
     }
     if (pathMap) {

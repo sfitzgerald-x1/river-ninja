@@ -305,8 +305,7 @@ export class WalkingPaths {
       const z0=Math.max(0,Math.floor((s.minZ-data.originZ-.35)*sz));
       const z1=Math.min(height,Math.ceil((s.maxZ-data.originZ+.35)*sz));
       const channel=surface==='earth'?(trails.has(s.path.id)?2:0):1;
-      // Worn snow follows the cold earth mix; even a side branch of the
-      // maze needs the paired tread marks in pigment.ts (pressure > .86).
+      // Keep one pressure scale through the snow, including side branches.
       const worn=main || channel===2;
       const feather=Math.min(.34,s.radius*.24);
       for(let j=z0;j<z1;j++) for(let i=x0;i<x1;i++) {
