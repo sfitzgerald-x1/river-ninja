@@ -174,9 +174,9 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     const groups = new Map<number, unknown[]>();
     for (const e of level.spawns.enemies) {
       const g = groups.get(e.groupId) ?? [];
-      // (AN ENEMY MOVES AS ONE BODY — every point it carries by its post's dz, the lead's ruling on Sol's #481 finding 3 —
-      // so a group is pulled apart only when its members' POSTS lie in different blocks)
-      g.push({ pos: e.pos });
+      // (an enemy's OWN points move with its post, so they cannot part from it; its ambush's trigger moves with the road it
+      // stands on, so a group is pulled apart when its members' posts and their trigger lie in different blocks)
+      g.push({ pos: e.pos, at: e.ambush?.at });
       groups.set(e.groupId, g);
     }
     for (const [id, g] of groups) {
@@ -324,8 +324,10 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
       movedWhole.push(q);
       naturals.push({ id: q.id, tag: q.tag ?? '', block: cuts.filter((c) => zc > c.z + 1e-9).length, removed: false });
     }
-  // (AN ENEMY MOVES AS ONE BODY: its post, every watch, patrol and rest point, its ambush's trigger, pursuit path and leash —
-  // every point and box it carries — by ITS POST's block dz; a watch point is part of the archer, not of the ground under it)
+  // (AN ENEMY MOVES AS ONE BODY: its post, every watch, patrol and rest point and its leash — every point and box of its own —
+  // by ITS POST's block dz; a watch point is part of the archer, not of the ground under it. Its ambush's TRIGGER is not its
+  // own: it is a place on the ROAD, one object shared by the group, and moves with the ground it stands on — the lead's
+  // corrected ruling; carried by the first hide's post, F5's went 44 m off its road and never sprang)
   const isEnemy = (o: unknown): o is { pos: V3 } =>
     !!o && typeof o === 'object' && isV3((o as { pos?: unknown }).pos) && ['groupId', 'class', 'ambush', 'watch', 'patrol'].some((k) => k in (o as object));
   const moveBody = (o: unknown, d: number, key = ''): void => {
@@ -346,7 +348,14 @@ export function stretchJourney(level: Level, parts?: { ctx: { terrain: TerrainDa
     if (!o || typeof o !== 'object' || isDir(key)) return;
     if (Array.isArray(o)) return o.forEach((e) => moveEnemies(e, key));
     if (seen.has(o)) return;
-    if (isEnemy(o)) return moveBody(o, dz(o.pos.z));
+    if (isEnemy(o)) {
+      const at = (o as { ambush?: { at?: V3 } }).ambush?.at;
+      if (at && !seen.has(at)) {
+        seen.add(at);
+        at.z += dz(at.z);
+      }
+      return moveBody(o, dz(o.pos.z));
+    }
     for (const [k, v] of Object.entries(o)) if (v && typeof v === 'object') moveEnemies(v, k);
   };
   moveEnemies(level.spawns.enemies);

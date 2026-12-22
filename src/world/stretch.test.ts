@@ -368,6 +368,11 @@ function shift<T>(o: T, d: number, key = ''): T {
   for (const [k, v] of Object.entries(p)) r[k] = k === 'z' && point ? (v as number) + d : shift(v, k === 'min' || k === 'max' ? d : d, k);
   return r as T;
 }
+/** an enemy moved by the stretch's rule: its own points by ITS POST's dz, its ambush's trigger by the trigger's own */
+function shiftEnemy(e: Level['spawns']['enemies'][number], D: (z: number) => number): Level['spawns']['enemies'][number] {
+  const r = shift(e, D(e.pos.z));
+  return e.ambush?.at ? { ...r, ambush: { ...r.ambush!, at: shift(e.ambush.at, D(e.ambush.at.z)) } } : r;
+}
 /** the blocks (old z) a record's own points and boxes lie in */
 function blocksOfRec(o: unknown, cuts: { z: number }[]): Set<number> {
   const out = new Set<number>();
@@ -450,6 +455,10 @@ describe("the stretch's one rule: every field of the level classified; every rec
           const SB = B as Level['spawns'];
           if (canon(shift(SA.player, D(SA.player.z))) !== canon(SB.player) || SA.playerYaw !== SB.playerYaw) note('the player spawn moved');
           const byId = new Map(SB.enemies.map((e) => [e.id, e]));
+          // (a group whose trigger and members lie in different blocks: a NAMED split — its job stands its members by the
+          // trigger again, `stretch.triggers.test.ts`)
+          const across = new Set(SA.enemies.filter((e) => e.ambush?.at && D(e.ambush.at.z) !== D(e.pos.z)).map((e) => e.groupId));
+          for (const g of across) named.push(`group ${g} split from its trigger`);
           for (const e of SA.enemies) {
             if (re.has(`enemy:${e.id}`)) continue;
             const q = byId.get(e.id);
@@ -457,8 +466,8 @@ describe("the stretch's one rule: every field of the level classified; every rec
               note(`enemy ${e.id}: DELETED`);
               continue;
             }
-            // (AN ENEMY MOVES AS ONE BODY: every point it carries by its post's dz)
-            if (canon(shift(e, D(e.pos.z))) !== canon(q)) note(`enemy ${e.id}: not moved as one body by its post's block`);
+            // (AN ENEMY MOVES AS ONE BODY: every point of its own by its post's dz; its trigger with the road)
+            if (canon(shiftEnemy(e, D)) !== canon(q)) note(`enemy ${e.id}: not moved as one body by its post's block`);
           }
         } else if (cls === 'lines' || cls === 'rivers') {
           // (a line split at each cut: its old vertices each moved by its own block, new ones only on a cut or its strip's end)
@@ -478,19 +487,21 @@ describe("the stretch's one rule: every field of the level classified; every rec
     }, T);
 });
 
-describe('an enemy moves as one body: every point it carries minus its post equals main’s (12 seeds in the long form)', () => {
+describe('an enemy moves as one body: every point of its own minus its post equals main’s, its trigger moves with its road (12 seeds in the long form)', () => {
   for (const seed of SEEDS12)
     it(`seed ${seed}`, () => {
       const { a, b } = both(seed);
       const rec = STRETCH_OF.get(b)!;
       const re = new Set((rec.replaced ?? []).filter((q) => q.kind === 'enemy').map((q) => q.id));
-      const rel = (e: Level['spawns']['enemies'][number]) => canon(shift({ ...e, pos: undefined }, -e.pos.z));
+      const rel = (e: Level['spawns']['enemies'][number]) => canon(shift({ ...e, pos: undefined, ambush: e.ambush && { ...e.ambush, at: undefined } }, -e.pos.z));
       const bad: string[] = [];
       const byId = new Map(b.spawns.enemies.map((e) => [e.id, e]));
       for (const e of a.spawns.enemies) {
         if (re.has(e.id)) continue;
         const q = byId.get(e.id);
         if (q && rel(e) !== rel(q)) bad.push(`#${e.id} ${e.class ?? e.kind}`);
+        const at = e.ambush?.at;
+        if (q && at && canon(q.ambush?.at) !== canon(shift(at, dzOf(rec.cuts, at.z)))) bad.push(`#${e.id}: its trigger left its road`);
       }
       expect(bad, 'enemies whose points moved apart from their post').toEqual([]);
     }, T);
