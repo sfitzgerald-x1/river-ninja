@@ -2,7 +2,7 @@
 // The interface the world coder's assembly calls (proposed in PLAN-leg2.md): a pure function per leg returns what the
 // leg adds and what ground items it clears; `applyLeg` stamps ids and `leg` onto a Level.
 import type { Checkpoint, Decor, EnemySpawn, Fall, Level, LegId, LevelPath, ParkourRoute, ParkourStep, River, Solid, TerrainData, Zone } from '../../core/contract';
-import type { Box3 } from '../../core/math';
+import type { Box3, Vec3 } from '../../core/math';
 import type { AscentLayout } from '../ascent/layout';
 import type { PostStretchJob } from '../ascent/journey';
 
@@ -64,6 +64,9 @@ export interface LegStructures {
    *  stretch's record (undefined with the stretch off) — whatever lives in a strip or straddles a cut is placed there */
   postStretch?: PostStretchJob[];
   checkpoints: Omit<Checkpoint, 'id' | 'leg'>[];
+  /** Ink caches. `id` is fixed for good, from 100 up and unique in the whole journey: the save keeps the ids of the spent ones
+   *  (RunSave.spent), so a counted id would empty the wrong cache when one is added. An id used twice is an error. */
+  pickups?: { id: number; pos: Vec3 }[];
   paths: Omit<LevelPath, 'leg'>[];
   sections: NonNullable<Level['sections']>;
   /** Authored platforming lines (ParkourRoute without ids; a move's `solidKey` names one of our solids). */
