@@ -306,6 +306,9 @@ export class FireTell {
     for (let i = 0; i < this.edges; i++) this.quench[i] = this.deep[i] && this.deep[(i + 1) % this.edges] ? 1 : 0;
   }
 
+  /** Lit at `time` with a published warning phase (`dangerStart`): past its warning, so it may have hurt on a step of
+   *  this frame. (A tell published without one cannot say when it hurts: never counted lit here.) */
+  litAt(time: number) { return this.remaining > 0 && this.armed && !this.warningAt(time); }
   /** Whether it is still a warning at `time` (it cannot hurt yet). */
   warningAt(time: number) {
     return this.remaining > 0 && (this.dropAt === this.dropAt || (this.announced && !this.litSeen) || (this.endTime === undefined ? this.warnLeft > 0 : time < this.warnUntil));
@@ -326,6 +329,8 @@ export class FireTell {
   /** `cancelled`: a matching `groundTellCancel`, authoritative whenever it arrives (#409) — even once lit, it fades out
    *  as a harmless warning with no further lit or flash rendering. Without it (the stagger inference, for a tell with no
    *  tellId) only a warning is dropped. */
+  /** Whether it was dropped (cancelled or broken): it fades and never lights. */
+  get dropped() { return this.dropAt === this.dropAt; }
   drop(time: number, cancelled = false) {
     if (this.dropAt === this.dropAt || (!cancelled && !this.warningAt(time))) return;
     this.dropAt = time; this.warnUntil = Infinity; this.warnLeft = Infinity;
