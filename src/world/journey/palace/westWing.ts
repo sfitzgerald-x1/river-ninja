@@ -87,9 +87,10 @@ export function buildWestWing(level: Level): Solid[] {
 
 /** THE LAST STAIR's PARTITION: a thin wall outside the top landing's west and south edges and flight 2's west side, up to the middle
  *  landing. Those faces stood 5.6 m over the well's floor: one jump and a pull-up took him past the stair's whole fight (closed: the
- *  captain's request and the lead's ruling 6007cd9f). No hold (`slideTop`), its top level with his court's walls:
- *  the bank by the south piece stands at 75.75, and a double jump lifts his feet 3.83. Built last (`palace.ts`), so no other piece's id moves. */
-export const STAIR_PARTITION = { thick: 0.3, top: 81 };
+ *  captain's request and the lead's ruling 6007cd9f). No hold (`slideTop`). Its height is the real player's
+ *  (the walk test: 500 tries from each start): from flight 1 he cleared 79.6 and 81 with an attack in the air (the
+ *  spin's old lift), and without one his feet came within 6 cm of 81; nothing cleared 82.3. Built last (`palace.ts`), so no other piece's id moves. */
+export const STAIR_PARTITION = { thick: 0.3, top: 82.3 };
 export function partitionStair(level: Level): void {
   const b = new PalaceBuilder(level), S4 = WEST.s4, x = S4.f2.x0, z = S4.top.z0, P = STAIR_PARTITION;
   b.block(x - P.thick, z - P.thick, x, S4.f2.z1, P.top, 'stone', 'stair-partition').slideTop = true;
