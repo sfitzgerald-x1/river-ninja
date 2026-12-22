@@ -270,4 +270,19 @@ describe('a resume drops every projectile in flight', () => {
     sim.step(emptyInput(), 1 / 60);
     expect(updates).toBe(1);
   });
+
+  it('a real shuriken in flight is CUT (dead to every holder of a reference), not just forgotten', async () => {
+    const { Sim } = await import('../core/sim');
+    const { makeTestLevel } = await import('../core/testLevel');
+    const { Shuriken } = await import('../mechanics/combat/shuriken');
+    const { dropInFlightProjectiles } = await import('./resume');
+    const sim = new Sim(makeTestLevel());
+    const s = new Shuriken(sim.nextId(), { ownerId: 1, faction: 'player', pos: { x: 0, y: 5, z: 0 }, vel: { x: 0, y: 0, z: 20 }, damage: 1, hitKind: 'shuriken' } as never);
+    sim.projectiles.push(s);
+    const heldElsewhere = [s]; // the combat kit / the archers' pressure registry keep their own references
+    expect(s.alive()).toBe(true);
+    dropInFlightProjectiles(sim);
+    expect(sim.projectiles.length).toBe(0);
+    expect(heldElsewhere.filter((p) => p.alive()).length).toBe(0); // pruned by any holder on its next update
+  });
 });
