@@ -91,8 +91,8 @@ export const GARRISON: readonly GarrisonPost[] = [
   { id: 3037, space: 'K8', group: 514, class: 'phantom', at: [4, 78, 932], yaw: S },
   // 516 — about the ward's middle, out of the forecourt's fight: no line to its patio through the east entry (x 21.4 … 22, z 917.5 …
   // 922.5), no cell of it in sight within 16.5 m, and beyond hearing (the pin's doorway and south-west corner looked straight in)
-  { id: 3038, space: 'K9', group: 516, class: 'blade', at: [41.5, 78, 928.5], yaw: S },
-  { id: 3039, space: 'K9', group: 516, class: 'blade', at: [35.5, 78, 934.5], yaw: S },
+  { id: 3038, space: 'K9', group: 516, class: 'blade', at: [44, 78, 931], yaw: S },
+  { id: 3039, space: 'K9', group: 516, class: 'blade', at: [33, 78, 941], yaw: S },
   { id: 3040, space: 'K9', group: 516, class: 'blade', at: [40, 78, 940], yaw: S },
   { id: 3041, space: 'K9', group: 516, class: 'blade', at: [36.5, 78, 930.5], yaw: S },
   // 517 — whites: rise once 516 is dead
