@@ -61,6 +61,38 @@ describe('denseDepth: one answer to "is he in it, and how deep"', () => {
     expect(at(HUNT_GROWTH_TOP - 0.1)).toBeGreaterThan(0);
     expect(at(HUNT_GROWTH_TOP)).toBe(0);
   });
+  it('THE BOUNDARIES (contract text): a corridor, a clearing and a glade are closed, their edges clear', () => {
+    const c = flat((L) => {
+      L.paths = [{ id: 'a', points: [{ x: -30, y: 0, z: 0 }, { x: 30, y: 0, z: 0 }], width: 3, surface: 'earth' }];
+      L.hunts = [{ id: 1, bounds: [{ x: -40, z: -40 }, { x: 40, z: -40 }, { x: 40, z: 40 }, { x: -40, z: 40 }], trails: ['a'], clearings: [{ pos: { x: 0, y: 0, z: 20 }, radius: 4 }], glades: [{ pos: { x: 0, y: 0, z: -20 }, radius: 4 }], denseOffTrail: true } as unknown as Hunt];
+    });
+    const at = (x: number, z: number, y = 0) => denseDepth(c, { x, y, z });
+    expect(at(0, 2.5)).toBe(0);
+    expect(at(0, 2.6)).toBeCloseTo(0.1);
+    expect(at(0, 16)).toBe(0);
+    expect(at(0, 15.9)).toBeCloseTo(0.1);
+    expect(at(0, -16)).toBe(0);
+    expect(at(0, -15.9)).toBeCloseTo(0.1);
+    expect(at(0, -20)).toBe(0); // (a glade is geometry: nothing here reads the truce)
+    expect(at(20, 30)).toBe(DENSE_MAX_DEPTH);
+    expect(at(20, 30, HUNT_GROWTH_TOP)).toBe(0);
+    expect(at(20, 30, HUNT_GROWTH_TOP - 1e-6)).toBe(DENSE_MAX_DEPTH);
+    // a separate dense thicket over the glade still slows; where two sources overlap the greater depth counts
+    c.level.zones = [{ id: 1, kind: 'thicket', box: box3(-3, 0, -22, 3, 6, -10), dense: true } as Zone];
+    expect(at(0, -20)).toBeCloseTo(2);
+    expect(at(0, -13)).toBeCloseTo(3);
+  });
+  it('THE BOUNDARIES of a dense thicket: strictly inside the footprint, its floor in, its top out', () => {
+    const c = flat((L) => { L.zones = [{ id: 1, kind: 'thicket', box: box3(0, 1, 0, 20, 6, 30), dense: true } as Zone]; });
+    const at = (x: number, y: number, z: number) => denseDepth(c, { x, y, z });
+    expect(at(0, 1, 15)).toBe(0);
+    expect(at(20, 1, 15)).toBe(0);
+    expect(at(0.01, 1, 15)).toBeGreaterThan(0);
+    expect(at(10, 1, 15)).toBe(DENSE_MAX_DEPTH);
+    expect(at(10, 0.999, 15)).toBe(0);
+    expect(at(10, 5.999, 15)).toBe(DENSE_MAX_DEPTH);
+    expect(at(10, 6, 15)).toBe(0);
+  });
   it('its cost', () => {
     const c = forest(true), none = flat(() => {}), pos = { x: 0, y: 0, z: 0 };
     for (const [n, w] of [['in a flagged forest', c], ['on a level with none', none]] as const) {

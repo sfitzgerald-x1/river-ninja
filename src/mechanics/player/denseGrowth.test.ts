@@ -2,7 +2,7 @@
 // growth's top; nothing he does moves him along faster than the run while it lasts, timings and protection whole. The bar over a
 // 60 m strip: 4.7 m/s for any moves without Phase, 5.6 with it (its one exception: 3.3 m, once every 4 s). LONG=1: ten times the tries.
 import { describe, expect, it } from 'vitest';
-import type { Action } from '../../core/contract';
+import type { Action, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3 } from '../../core/math';
@@ -11,8 +11,10 @@ import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import { createCombatKit } from '../combat';
 import { MOVE } from '../shared/tuning';
+import { DENSE_FULL_DEPTH, denseSpeed } from '../shared/growth';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { createPlayer, type Player } from './index';
+import { DENSE_MODES } from './motor';
 import { phaseKit } from './jumpkit';
 import { inp } from './testkit';
 
@@ -23,7 +25,7 @@ const PHASED = 5.6;
 const HEIGHT = 6;
 /** The clock starts this far in: the sprint he brings in has gone, so a time is his speed IN the growth. */
 const LEAD = 14;
-function world(kind: 'dense' | 'thicket' | null, phase = false): { sim: Sim; p: Player } {
+function world(kind: 'dense' | 'thicket' | null, phase = false, edit: (L: Level) => void = () => {}): { sim: Sim; p: Player } {
   const L = makeTestLevel();
   L.solids.length = 0;
   L.spawns.enemies = [];
@@ -31,6 +33,7 @@ function world(kind: 'dense' | 'thicket' | null, phase = false): { sim: Sim; p: 
   for (const k of ['rivers', 'forts', 'checkpoints']) if (Array.isArray(loose[k])) loose[k] = [];
   L.terrain = terrainFromFn(-30, -40, 2, 31, 101, () => 0);
   L.zones = kind ? [{ id: 1, kind: 'thicket' as const, box: box3(-20, -1, 0, 20, HEIGHT, LEAD + STRIP + 8), ...(kind === 'dense' ? { dense: true } : {}) }] : [];
+  edit(L);
   const sim = new Sim(L);
   const p = createPlayer({ spawn: { x: 0, y: 0, z: -12 }, yaw: 0, combat: phase ? phaseKit() : createCombatKit().combat });
   sim.add(p);
@@ -132,6 +135,60 @@ describe('dense growth slows him', () => {
     expect(inside.safe).toEqual(out.safe);
     expect(inside.k).toBe(out.k);
     expect(into.d).toBeCloseTo(out.d, 2);
+  });
+  it('a sprint never starts in it: from a stand, the sprint keys give the run allowed at that depth, no more', () => {
+    for (const depth of [0.2, 1, 3]) {
+      const w = world('dense');
+      // (along the strip's near side, so his depth stays the same)
+      w.p.respawn({ x: -14, y: 0, z: depth }, w.sim.context(emptyInput(), FIXED_DT));
+      (w.p.body as unknown as { yaw: number }).yaw = Math.PI / 2;
+      const allowed = denseSpeed(MOVE.runSpeed, MOVE.dense.run, depth);
+      let top = 0;
+      for (let k = 0; k < 150; k++) { w.sim.step(inp({ yaw: Math.PI / 2, down: ['forward', 'sprint'] }), FIXED_DT); expect(w.p.pos.z).toBeCloseTo(depth, 3); top = Math.max(top, speed(w.p)); }
+      console.log(`DENSE sprint pressed at ${depth} m: ${top.toFixed(2)} m/s, a run there ${allowed.toFixed(2)}`);
+      expect(top).toBeLessThanOrEqual(allowed + 1e-6);
+      expect(top).toBeGreaterThan(allowed - 0.1);
+    }
+  });
+  it('a sprint carried in fades along the edge too: skimming 0.5 m deep ends at the run allowed there', () => {
+    const w = world('dense');
+    w.p.respawn({ x: -19, y: 0, z: -6 }, w.sim.context(emptyInput(), FIXED_DT));
+    const v: number[] = [];
+    for (let k = 0; k < 320 && w.p.pos.x < 15; k++) { const yaw = w.p.pos.z < 0.45 ? 0.9 : Math.PI / 2; w.sim.step(inp({ yaw, down: ['forward', 'sprint'] }), FIXED_DT); if (w.p.pos.z > 0) v.push(speed(w.p)); }
+    console.log(`DENSE skimming the edge: in at ${v[0].toFixed(1)}, after 0.5 s ${v[30].toFixed(1)}, 1 s ${v[60].toFixed(1)}, end ${v.at(-1)!.toFixed(1)} m/s`);
+    expect(v[0]).toBeGreaterThan(11);
+    for (let k = 0; k + 6 < v.length; k++) expect(v[k] - v[k + 6]).toBeLessThanOrEqual(1.0 + 1e-9);
+    expect(v.at(-1)!).toBeLessThan(MOVE.runSpeed);
+  });
+  it('the contract\'s two lists: limited like running, and not touched', () => {
+    expect([...DENSE_MODES].sort()).toEqual(['air', 'ground', 'slide', 'swim', 'wallRun']);
+    // a hit's knockback is the same inside as outside, to the step
+    const struck = (kind: 'dense' | null) => { const w = world(kind); put(w, 30); const z0 = w.p.pos.z; (w.p.body as unknown as { hurt(k: { x: number; y: number; z: number }, heavy: boolean): void }).hurt({ x: 2, y: 6, z: 14 }, true); const out: string[] = []; for (let k = 0; k < 60 && w.p.motor.mode === 'hurt'; k++) { w.sim.step(inp({}), FIXED_DT); if (w.p.motor.mode === 'hurt') out.push(`${w.p.pos.x.toFixed(6)},${w.p.pos.y.toFixed(6)},${(w.p.pos.z - z0).toFixed(6)}`); } return out; };
+    expect(struck('dense').length).toBeGreaterThan(5);
+    expect(struck('dense')).toEqual(struck(null));
+    // a ledge pulled over and a face climbed take as long and rise as fast
+    const up = (kind: 'dense' | null, climbable: boolean) => { const w = world(kind, false, (L) => L.solids.push({ id: 9, box: box3(-6, -1, 30, 6, climbable ? 9 : 3.6, 36), material: 'stone', ...(climbable ? { climbable: true } : {}) } as Solid)); put(w, 28.9); const ys: number[] = []; let mantle = 0, top = 0; for (let k = 0; k < 200; k++) { const j = k === 4 || (w.p.motor.mode === 'ledgeHang' && !climbable); w.sim.step(inp({ down: ['forward', ...(j || w.p.vel.y > 0 ? (['jump'] as Action[]) : [])], pressed: j ? ['jump'] : [] }), FIXED_DT); if (w.p.motor.mode === 'mantle') mantle++; if (w.p.motor.grounded) top = Math.max(top, w.p.pos.y); if (w.p.motor.mode === 'climb') ys.push(w.p.vel.y); } return { mantle, climb: Math.max(0, ...ys), top }; };
+    const ledge = up('dense', false), ledgeOut = up(null, false), face = up('dense', true), faceOut = up(null, true);
+    console.log(`DENSE a ledge: ${ledge.mantle} ticks inside, ${ledgeOut.mantle} outside; a climb: ${face.climb.toFixed(2)} m/s inside, ${faceOut.climb.toFixed(2)} outside`);
+    expect(ledge.mantle).toBeGreaterThan(0);
+    expect(ledge.mantle).toBe(ledgeOut.mantle);
+    expect(ledge.top).toBeGreaterThan(3.5);
+    expect(face.climb).toBeGreaterThan(1);
+    expect(face.climb).toBe(faceOut.climb);
+    // a wall run carried in from outside is held like a run
+    const wall = (kind: 'dense' | null) => { const w = world(kind, false, (L) => L.solids.push({ id: 9, box: box3(1.2, -1, -6, 2.4, 9, 60), material: 'stone' } as Solid)); w.p.respawn({ x: -3, y: 0, z: -9 }, w.sim.context(emptyInput(), FIXED_DT)); let ran = 0, last = 0; for (let k = 0; k < 200; k++) { w.sim.step(inp({ yaw: 0.45, down: ['forward', 'sprint', ...(k === 30 ? (['jump'] as Action[]) : [])], pressed: k === 30 ? ['jump'] : [] }), FIXED_DT); if (w.p.motor.mode === 'wallRun') { ran++; last = speed(w.p); } } return { ran, last }; };
+    const a = wall('dense'), b = wall(null);
+    console.log(`DENSE a wall run: ends at ${a.last.toFixed(1)} m/s inside (${a.ran} ticks), ${b.last.toFixed(1)} outside (${b.ran})`);
+    expect(a.ran).toBeGreaterThan(0);
+    expect(a.last).toBeLessThan(b.last);
+  });
+  it('a Phase step begun part of the way in is shortened by that depth', () => {
+    const w = world('dense', true);
+    w.p.respawn({ x: -12, y: 0, z: 1 }, w.sim.context(emptyInput(), FIXED_DT));
+    const x = w.p.pos.x;
+    for (let k = 0; k < 4; k++) w.sim.step(inp({ yaw: Math.PI / 2 }), FIXED_DT);
+    w.sim.step(inp({ yaw: Math.PI / 2, down: ['forward', 'ability3'], pressed: ['ability3'] }), FIXED_DT);
+    expect(Math.abs(w.p.pos.x - x - (6 + (3.3 - 6) * (1 / DENSE_FULL_DEPTH)))).toBeLessThan(0.2);
   });
   it('Phase in the growth: a 3.3 m step, the next one not before 4 s', () => {
     const w = world('dense', true);

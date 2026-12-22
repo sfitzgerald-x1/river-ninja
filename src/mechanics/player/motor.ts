@@ -102,6 +102,8 @@ export const LOCAL = {
   denseIn: 0.4,
   denseOut: 0.2,
   denseMaxDecel: 9.8,
+  /** … and (s) the fading of a sprint carried in from outside, so that skimming along the edge is no way to keep one. */
+  denseSprintOut: 1,
   /** m: the assassination snapTo is refused beyond this ground-plane distance (v4.1); upward, above
    *  COMBAT.assassinLevelTolerance (a behind assassination legitimately snaps a victim's step higher). */
   snapMaxDist: 4.5,
@@ -263,8 +265,9 @@ export function sameFace(a: FaceKey, b: FaceKey): boolean {
   return a.nx * b.nx + a.nz * b.nz > FACE_SAME_COS && Math.abs(a.c - b.c) < 0.15 && a.lo - FACE_GAP < b.hi && b.lo - FACE_GAP < a.hi;
 }
 
-/** The modes whose travel is his own: the growth slows these, never a scripted distance. */
-const DENSE_MODES: readonly MotorMode[] = ['ground', 'air', 'slide', 'wallRun', 'swim'];
+/** Limited like running (contract: Zone.dense), and a combat drive in any of them. Not here = untouched: knockback, mantles,
+ *  vaults, ledge moves and climbs. Rolls and air dashes are held by where they began. */
+export const DENSE_MODES: readonly MotorMode[] = ['ground', 'air', 'slide', 'wallRun', 'swim'];
 
 /** The motor's global horizontal speed cap (m/s): max(sprint + 1.5, the slide / long-jump maximum). */
 export const SPEED_CAP = Math.max(MOVE.sprintSpeed + 1.5, MOVE.slideMaxSpeed);
@@ -703,6 +706,7 @@ export class Motor implements MotorView {
     this.denseV = Infinity;
     this.denseK = 0;
     this.denseAt = 0;
+    this.denseSprint = 0;
     this.denseBurst = 0;
     this.sinceDensePhase = Infinity;
     this.vel.x = this.vel.y = this.vel.z = 0;
@@ -2152,22 +2156,32 @@ export class Motor implements MotorView {
   private denseBurst = 0;
   /** Seconds since the last Phase step begun in the growth. */
   private sinceDensePhase = Infinity;
+  /** The ceiling of a sprint he carried in from outside, fading to his run (0: none — a sprint never starts in here). */
+  private denseSprint = 0;
   private updateDense(): void {
     const dt = this.ctx.dt;
+    const was = this.denseAt;
     const at = (this.denseAt = denseShare(denseDepth(this.ctx, this.pos)));
     if (at === 0 && this.denseV === Infinity) return;
+    const run = MOVE.runSpeed;
+    const speed = this.speedXZ();
+    if (at > 0 && was === 0) this.denseSprint = this.sprintHeld && speed > run ? MOVE.sprintSpeed : 0;
+    if (this.denseSprint > 0) {
+      this.denseSprint = run + (this.denseSprint - run) * Math.exp(-dt / LOCAL.denseSprintOut);
+      if (at === 0 || !this.sprintHeld || speed <= run || this.denseSprint < run + 0.1) this.denseSprint = 0;
+    }
+    // (the sprint keys give a run in here; no release brake)
+    if (at > 0 && this.denseSprint === 0) this.sprintHeld = false;
     this.denseK += (at - this.denseK) * (1 - Math.exp(-dt / (at > this.denseK ? LOCAL.denseIn : LOCAL.denseOut)));
-    // (his run here, or a sprint shortened by the depth; back to the global cap in the clear)
-    const target = at > 0 ? lerp(MOVE.sprintSpeed, MOVE.dense.run, at) : SPEED_CAP;
-    const from = this.denseV === Infinity ? Math.max(target, this.speedXZ()) : this.denseV > target ? Math.max(target, Math.min(this.denseV, this.speedXZ())) : this.denseV;
+    // (his run at this depth, or the sprint he carried in; back to the global cap in the clear)
+    const target = at > 0 ? lerp(Math.max(run, this.denseSprint), MOVE.dense.run, at) : SPEED_CAP;
+    const from = this.denseV === Infinity ? Math.max(target, speed) : this.denseV > target ? Math.max(target, Math.min(this.denseV, speed)) : this.denseV;
     const eased = target + (from - target) * Math.exp(-dt / (from > target ? LOCAL.denseIn : LOCAL.denseOut));
     this.denseV = Math.max(eased, from - LOCAL.denseMaxDecel * dt);
     if (at === 0 && this.denseV > SPEED_CAP - 0.1) {
       this.denseV = Infinity;
       this.denseK = 0;
     }
-    // no sprint in it: once it holds him below a run, the sprint keys give a run (no release brake)
-    if (at > 0 && this.sprintHeld && this.denseV < MOVE.runSpeed) this.sprintHeld = false;
   }
   /** A scripted speed in the growth: never above his run there (whole at full depth). */
   private burstSpeed(v: number, at: number): number {
