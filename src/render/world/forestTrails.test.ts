@@ -49,7 +49,7 @@ for(const seed of [1,2,3]) it(`seed ${seed}: no cane on a trail or leaning over 
   const map=paths.texture(level.terrain,level.solids,level.rivers,roots)!, {width,height,data}=map.image, t=level.terrain;
   const at=(x:number,z:number)=>data![4*(Math.floor((x-t.originX)*width/((t.cols-1)*t.cellSize))+
     width*Math.floor((z-t.originZ)*height/((t.rows-1)*t.cellSize)))+2];
-  const decks=level.solids.filter(s=>s.tag==='bridge').map(s=>s.box);
+  const decks=level.solids.filter(s=>s.tag==='bridge'||s.tag==='bridge-span').map(s=>s.box);
   let junctions=0;
   const cut:string[]=[];
   for(const {pos,radius} of hunt.clearings!) {
