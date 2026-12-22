@@ -164,7 +164,8 @@ describe('the Shogun on the palace level', () => {
   for (const kind of ['decent', 'skilled'] as const)
     for (const [label, abilities] of [['no powers', NONE], ['all three powers', ALL]] as const)
       it.runIf(ROWS)(`${kind}, ${label}: ${N} fights at 7 hearts`, { timeout: 3_000_000 }, () => {
-        const rows = [];
+        type F = ReturnType<typeof fight>;
+        const rows: { seed: number; f: F['f']; x: F['x']; r: F['x']['r']; clean: boolean; nudges: number; end: ReturnType<typeof after> }[] = [];
         for (let seed = FROM; seed < FROM + N; seed++) {
           const { f, x } = fight(kind, seed, abilities), r = x.r;
           const end = after(r, 1), over = r.w.log.filter((e) => e.time >= r.engagedAt);
