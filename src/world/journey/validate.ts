@@ -4,6 +4,7 @@
 // sight lines, the fair ambush, the archer reachable by the roof line, no spawn on a trunk); faces; no perch over an
 // archer post or a boss court. Each rule returns readable lines; an empty list is a clean leg.
 import type { Level, Solid } from '../../core/contract';
+import { inPalaceMoatCut } from '../palaceGround';
 import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
@@ -753,6 +754,9 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
         for (let t = 0; t <= 1; t += 0.5 / L) for (let o = -3; o < 3; o += 0.5) {
           const px = ax + (bx - ax) * t + nx * o;
           const pz = az + (bz - az) * t + nz * o;
+          // (the palace's dry moat: its garden-side face is the garden's edge, not the lake's shore — the terrain coder's
+          // `inPalaceMoatCut`, agreed with the journey coder)
+          if (inPalaceMoatCut(px, pz) || inPalaceMoatCut(px + nx * 0.5, pz + nz * 0.5)) continue;
           steep = Math.max(steep, Math.abs(hf.height(px + nx * 0.5, pz + nz * 0.5) - hf.height(px, pz)) / 0.5);
         }
       }

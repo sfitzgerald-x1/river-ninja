@@ -67,17 +67,20 @@ describe('the palace fortress ground (post-stretch)', () => {
       // (2) the records — but those the palace's own post-stretch job added or reshaped (the stretch's `replaced`, by 'the
       // palace': the world coder's pieces stand from under the ground they sit on, so they follow it — their geometry is the
       // palace validator's to judge)
-      const palaceOwn = (kind: string) => new Set((STRETCH_OF.get(on)?.replaced ?? []).filter((q) => q.by === 'the palace' && q.kind === kind).map((q) => q.id));
-      const ownSolid = palaceOwn('solid');
-      const ownDecor = palaceOwn('decor');
-      const own = { zones: palaceOwn('zone'), checkpoints: palaceOwn('checkpoint'), paths: palaceOwn('path') } as const;
-      const mine = (L: Level) => ({
-        solids: L.solids.filter((s) => !ownSolid.has(s.id)),
-        decor: L.decor.filter((d) => !ownDecor.has(d.id)),
-        zones: L.zones.filter((q) => !own.zones.has(q.id)),
-        checkpoints: L.checkpoints.filter((q) => !own.checkpoints.has(q.id)),
-        paths: (L.paths ?? []).filter((q) => !own.paths.has(q.id)),
-      });
+      // (each build by ITS OWN list: the palace's piece count follows the ground — a step whose tread the ground would bury is
+      // left out — so the two builds' palace pieces carry different ids, the world coder's report on 98d78a4c)
+      const palaceOwn = (L: Level, kind: string) => new Set((STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.by === 'the palace' && q.kind === kind).map((q) => q.id));
+      const mine = (L: Level) => {
+        const own = (kind: string) => palaceOwn(L, kind);
+        const [so, de, zo, ck, pa] = [own('solid'), own('decor'), own('zone'), own('checkpoint'), own('path')];
+        return {
+          solids: L.solids.filter((s) => !so.has(s.id)),
+          decor: L.decor.filter((d) => !de.has(d.id)),
+          zones: L.zones.filter((q) => !zo.has(q.id)),
+          checkpoints: L.checkpoints.filter((q) => !ck.has(q.id)),
+          paths: (L.paths ?? []).filter((q) => !pa.has(q.id)),
+        };
+      };
       const offM = mine(off);
       const onM = mine(on);
       const onCell = (x: number, z: number) => {
@@ -109,8 +112,10 @@ describe('the palace fortress ground (post-stretch)', () => {
       for (const k of ['zones', 'checkpoints', 'paths'] as const) if (JSON.stringify(onM[k]) !== JSON.stringify(offM[k])) note(`${k} differ`);
       for (const k of ['rivers', 'forts'] as const) if (JSON.stringify(on[k]) !== JSON.stringify(off[k])) note(`${k} differ`);
       // (spawns: the palace's own, by 'the palace', aside)
-      const ownEnemy = palaceOwn('enemy');
-      const sp = (L: Level) => JSON.stringify({ ...L.spawns, enemies: L.spawns.enemies.filter((e) => !ownEnemy.has(e.id)) });
+      const sp = (L: Level) => {
+        const ownEnemy = palaceOwn(L, 'enemy');
+        return JSON.stringify({ ...L.spawns, enemies: L.spawns.enemies.filter((e) => !ownEnemy.has(e.id)) });
+      };
       if (sp(on) !== sp(off)) note('spawns differ');
       // (south of the fortress: the terrain identical)
       for (let k = 0; k < t.heights.length; k++) if (Zk(k) < 786 && t.heights[k] !== off.terrain.heights[k]) note(`south of the fortress at (${Xk(k)}, ${Zk(k)})`);
@@ -129,6 +134,19 @@ describe('the palace fortress ground (post-stretch)', () => {
           if (Math.abs(hf.height(x, z) - 65) > 1e-6) off65++;
         }
       if (wet) note(`${wet} moat points under water`);
+      // (dry is the level's property: no water and no lake ice — paint 5, the frozen lake's — anywhere in the moat's cut, its
+      // floor and both faces, x −30 … −22)
+      let cutWet = 0;
+      let cutIce = 0;
+      for (let z = M.z0 - 2; z <= M.z1 + 2; z += 0.5) for (let x = M.x0 - 2; x <= M.x1 + 2; x += 0.5) if (W.waterAt(x, z)) cutWet++;
+      if (t.paint)
+        for (let k = 0; k < t.heights.length; k++) {
+          const x = Xk(k);
+          const z = Zk(k);
+          if (x >= M.x0 - 2 - 1e-6 && x <= M.x1 + 2 + 1e-6 && z >= M.z0 - 2 - 1e-6 && z <= M.z1 + 2 + 1e-6 && t.paint[k] === 5) cutIce++;
+        }
+      if (cutWet) note(`${cutWet} points of the moat's cut under water`);
+      if (cutIce) note(`${cutIce} vertices of the moat's cut painted lake ice`);
       if (off65) note(`${off65} moat points off its 65 floor`);
       console.log(
         `PALACE GROUND seed ${seed}: ${changed} vertices changed (${lowest.toFixed(2)} … +${highest.toFixed(2)} m); removed ${rec.removed.solids.length} natural solids [${rec.removed.solids.join(' ')}], ${rec.removed.decor} decor; ` +

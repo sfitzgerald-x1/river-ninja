@@ -8,6 +8,7 @@
 //   (4) THE DRY MOAT       floor 65    x −28 … −24, z 836 … 869  (a plain box cut: the world coder builds its steps and its
 //                                                                  stepped bank as solids)
 //   (5) THE NW YARD        level 72.5  x −58 … −45, z 918 … 932
+//   (6) THE STABLE's COVERED PASSAGE   67.5  x −39.5 … −34, z 797 … 815 (inside the drill yard: its roof's underside 71.5)
 // THE GRID: a rect's vertices are the 2 m grid's vertices inside it, set to its height (not those within a metre of it:
 // that took the terrace's own first row, z 870, down from 72.5 under the hall's and the moat's north ends). The blend is the
 // 2 m cell beside each rect's edge: no vertex outside the rects changes. Where two rects share a vertex the
@@ -27,6 +28,9 @@ export const PALACE_GROUND = {
     { name: 'the hall', x0: -40, x1: -28, z0: 833, z1: 869, y: 68 },
     { name: 'the dry moat', x0: -28, x1: -24, z0: 836, z1: 869, y: 65 },
     { name: 'the NW yard', x0: -58, x1: -45, z0: 918, z1: 932, y: 72.5 },
+    // (the lead's fd3aa209: the stable's covered passage needs a 4 m ceiling under a roof whose underside is 71.5 — the
+    // drill yard's strip there 0.5 m lower; its 2 m blend cells at both ends and along its sides a 14° ramp, never a step)
+    { name: "the stable's covered passage", x0: -39.5, x1: -34, z0: 797, z1: 815, y: 67.5 },
   ],
   /** a rect's vertices: within `snap` m of it (0: inside it) */
   snap: 0,
@@ -47,6 +51,15 @@ export const PALACE_GROUND_OF = new WeakMap<Level, PalaceGroundRecord>();
 export function palaceRectVertex(rect: (typeof PALACE_GROUND.rects)[number], x: number, z: number): boolean {
   const s = PALACE_GROUND.snap + 1e-6;
   return x >= rect.x0 - s && x <= rect.x1 + s && z >= rect.z0 - s && z <= rect.z1 + s;
+}
+
+/** THE DRY MOAT's CUT: its floor's rect and its two faces (the 2 m cells either side, x −30 … −22) — for a validator that
+ *  samples the ground near it (the frozen lake's shore rule: the moat's garden-side face is the garden's edge, not the
+ *  lake's shore) */
+export function inPalaceMoatCut(x: number, z: number): boolean {
+  if (!PALACE_GROUND_ON.on) return false;
+  const M = PALACE_GROUND.rects.find((r) => r.name === 'the dry moat')!;
+  return x >= M.x0 - 2 - 1e-6 && x <= M.x1 + 2 + 1e-6 && z >= M.z0 - 2 - 1e-6 && z <= M.z1 + 2 + 1e-6;
 }
 
 export function applyPalaceGround(level: Level, rec: StretchRecord): void {
