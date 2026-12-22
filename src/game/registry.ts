@@ -64,6 +64,24 @@ export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: 
   return (spawn, level, deps) => (spawn.boss ? (bosses[spawn.boss] ?? fallback) : fallback)(spawn, level, deps);
 }
 
+/**
+ * TEST LINK ONLY (the captain's yes, 2026-12-22): `?at=<place>&berserker=1` puts the Berserker 12 m in front of a practice
+ * start in the real level; `berserker=pair` two of them, `berserker=bandits` one with two bandits. Every other group with a
+ * member within 45 m is left out, so the fight is his. Off without BOTH parameters; `at` is a debug parameter, so the
+ * deployed site ignores this (debugGate.ts), and a practice start is never a scored run. No level places him.
+ */
+export function berserkerTrial(level: Level, q: URLSearchParams): EnemySpawn[] | null {
+  const kind = q.get('berserker');
+  if (!q.has('at') || (kind !== '1' && kind !== 'pair' && kind !== 'bandits')) return null;
+  const p = level.spawns.player;
+  const yaw = level.spawns.playerYaw;
+  const spot = (ahead: number, side: number) => ({ x: p.x + Math.sin(yaw) * ahead - Math.cos(yaw) * side, y: p.y, z: p.z + Math.cos(yaw) * ahead + Math.sin(yaw) * side });
+  const make = (id: number, cls: 'berserker' | 'bandit', ahead: number, side: number): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: spot(ahead, side), yaw: yaw + Math.PI, groupId: 9700 });
+  const his = kind === 'pair' ? [make(9701, 'berserker', 12, -3), make(9702, 'berserker', 12, 3)] : [make(9701, 'berserker', 12, 0), ...(kind === 'bandits' ? [make(9711, 'bandit', 11, -4), make(9712, 'bandit', 11, 4)] : [])];
+  const near = new Set(level.spawns.enemies.filter((e) => Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < 45).map((e) => e.groupId));
+  return [...level.spawns.enemies.filter((e) => !near.has(e.groupId)), ...his];
+}
+
 function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
   // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
   const ninja = rejectWispSpawns(byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker }));
@@ -91,6 +109,7 @@ export const components = {
     return p;
   },
   spawnEnemies(sim: Sim, level: Level): void {
+    level.spawns.enemies = berserkerTrial(level, new URLSearchParams(gatedSearch())) ?? level.spawns.enemies;
     spawnEnemies(level, enemyFactories(), { shuriken: kit.shuriken }, (a) => sim.add(a));
   },
   /** Spawn just `spawns` (a fort group coming back fresh on a resume), exactly as at load. */

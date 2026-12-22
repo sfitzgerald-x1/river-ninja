@@ -45,6 +45,7 @@ describe('his three attacks', () => {
     const { w, b } = startAt(attack, d);
     const keep = immortal(w);
     expect(w.events('enemyTelegraph')[0].p).toMatchObject({ enemyId: 701, kind, duration: tell });
+    w.step(); // (the view is refreshed by his update)
     expect(b.view()).toMatchObject({ ninjaClass: 'berserker', anim: 'windup', telegraph: kind, height: 1.9, radius: 0.42 });
     expect(until(w, () => b.debug().action !== 'tell', 2, keep)).toBeCloseTo(tell, 1);
     until(w, () => b.debug().action === 'recover', 3, keep);
@@ -145,13 +146,89 @@ describe('his three attacks', () => {
     const b = w.berserkers()[0];
     w.step();
     alert(w, b);
+    // a player who keeps opening the gap: at the end of each opening he stands 2, 4 or 7 m off (never a jump over 6 m)
     let n = 0;
-    // a player who jumps between near and far
-    w.run(60, () => immortal(w, at(0, 0, Math.floor(n++ / 150) % 2 ? 6 : -6))());
+    let was = '';
+    w.run(60, () => {
+      const now = b.debug().action;
+      const d = [2, 4, 7][n % 3];
+      if (was === 'recover' && now !== 'recover') {
+        n++;
+        // in front of him, turned back toward the middle when he nears the edge of the ground
+        const yaw = Math.hypot(b.pos.x, b.pos.z) > 25 ? Math.atan2(-b.pos.x, -b.pos.z) : b.yaw;
+        b.yaw = yaw;
+        immortal(w, at(b.pos.x + Math.sin(yaw) * d, 0, b.pos.z + Math.cos(yaw) * d))();
+      } else immortal(w)();
+      was = now;
+    });
+    expect(b.stats.rush + b.stats.chop + b.stats.combo).toBeGreaterThanOrEqual(15); // one about every 3 to 4 s
+    console.log(`[berserker] 60 s of openings: ${JSON.stringify(b.stats)}`);
     expect(Math.min(b.stats.rush, b.stats.chop, b.stats.combo)).toBeGreaterThan(1);
     const first = w.events('enemyTelegraph').filter((e) => (e.p.duration as number) > 0.4).map((e) => e.p.kind);
     for (let i = 2; i < first.length; i++) expect(first[i] === first[i - 1] && first[i] === first[i - 2]).toBe(false);
   });
+});
+
+describe('the spring back (measured option)', () => {
+  const table = B as unknown as { springBack: number };
+  const on = (f: () => void) => () => {
+    const was = table.springBack;
+    table.springBack = 6;
+    try {
+      f();
+    } finally {
+      table.springBack = was;
+    }
+  };
+  it('after two close attacks he springs back in sight, then rushes with the full warning; at most once in 8 s', on(() => {
+    const w = setup([spawn(701, at(0, 0, 2.5))], at(0, 0, 0));
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    const springs: number[] = [];
+    let after: string | null = null;
+    w.run(30, () => {
+      const before = b.stats.springs;
+      immortal(w)();
+      if (springs.length < before) springs.push(w.sim.time);
+      if (springs.length === 1 && after === null && b.debug().action === 'tell') after = b.debug().attack;
+    });
+    expect(springs.length).toBeGreaterThanOrEqual(2);
+    expect(after).toBe('rush');
+    for (let i = 1; i < springs.length; i++) expect(springs[i] - springs[i - 1]).toBeGreaterThanOrEqual(B.springEvery - 0.1);
+    for (const e of w.events('enemyTelegraph', (p) => p.kind === 'rush')) expect(e.p.duration).toBe(B.rush.telegraph);
+  }));
+  it('he likes the side that puts a trunk behind the player: who steps aside sees him run into it', on(() => {
+    // the trunk stands off to one side, behind the player only as seen from part of the ring he may spring to
+    const w = setup([spawn(701, at(0, 0, 2.5))], at(0, 0, 0), flat([solid(-1.6, 0, -3.2, -0.7, 9, -2.3, { tag: 'trunk', shape: 'cylinder' })]));
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    until(w, () => b.stats.springs > 0, 20, immortal(w, at(0, 0, 0)));
+    until(w, () => b.debug().action === 'rush', 5, immortal(w, at(0, 0, 0)));
+    const yaw = b.yaw;
+    Object.assign(w.player.pos, at(Math.cos(yaw) * 2.5, 0, -Math.sin(yaw) * 2.5)); // one step aside
+    until(w, () => b.debug().action === 'stun' || b.debug().action === 'recover', 2);
+    expect(b.debug().action).toBe('stun');
+  }));
+
+  it('with no room, a drop, water, a thicket or a gate behind him he does not spring', on(() => {
+    const box = [solid(-2, 0, -1.5, -1.6, 4, 5), solid(1.6, 0, -1.5, 2, 4, 5), solid(-2, 0, 4.6, 2, 4, 5), solid(-2, 0, -1.9, 2, 4, -1.5)];
+    const island = flat([], [], (x, z) => (Math.hypot(x, z - 1) > 4.5 ? -8 : 0));
+    const moat = flat([], [zone('deepWater', -20, -2, 5, 20, 0.5, 20), zone('deepWater', -20, -2, -20, 20, 0.5, -4), zone('deepWater', -20, -2, -20, -4, 0.5, 20), zone('deepWater', 4, -2, -20, 20, 0.5, 20)]);
+    const cane = flat([], [zone('thicket', -20, -2, 4.5, 20, 4, 20), zone('thicket', -20, -2, -20, 20, 4, -3.5), zone('thicket', -20, -2, -20, -3.5, 4, 20), zone('thicket', 3.5, -2, -20, 20, 4, 20)]);
+    const gated = flat();
+    gated.forts = [{ id: 1, name: 'g', bounds: solid(-30, 0, -30, 30, 5, 30).box, courtyard: solid(-30, 0, -30, 30, 5, 30).box, entrances: [], bossSpawnId: -1, gate: solid(-30, 0, -30, 30, 5, 30).box } as never];
+    for (const level of [flat(box), island, moat, cane, gated]) {
+      const w = setup([spawn(701, at(0, 0, 2.5))], at(0, 0, 0), level);
+      const b = w.berserkers()[0];
+      w.step();
+      alert(w, b);
+      w.run(20, immortal(w, at(0, 0, 0)));
+      expect(b.stats.springs).toBe(0);
+      expect(b.stats.combo + b.stats.chop).toBeGreaterThan(2);
+    }
+  }));
 });
 
 describe('the pair', () => {
@@ -232,6 +309,23 @@ describe('ground', () => {
     expect(hidden * FIXED_DT).toBeGreaterThan(2);
   });
 
+  it('guarding a barred court he never leaves it, whatever the player does, and hides from one he cannot reach', () => {
+    const level = flat([solid(-1, 0, 4, 1, 4, 5)]);
+    const court = solid(-7, -0.5, -7, 7, 3, 7).box;
+    level.barredGates = [{ id: 1, bar: [], court, groups: [71] }];
+    const w = setup([spawn(701, at(0, 0, 2))], at(0, 0, -4), level);
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    let t = 0;
+    const spots = [at(0, 0, -4), at(5.5, 0, 5.5), at(9, 0, 0), at(-6.5, 0, -6.5), at(0, 0, -12)];
+    w.run(75, () => {
+      immortal(w, spots[Math.floor(t++ / 900) % spots.length])();
+      expect(Math.max(Math.abs(b.pos.x), Math.abs(b.pos.z))).toBeLessThanOrEqual(7);
+    });
+    expect(b.stats.rush + b.stats.chop + b.stats.combo).toBeGreaterThan(5);
+  });
+
   it('he starts no attack at a player on a shrine', () => {
     const level = flat();
     level.checkpoints = [{ id: 1, pos: at(0, 0, 0), radius: 4, shrine: true } as never];
@@ -264,12 +358,24 @@ describe('the basics', () => {
     expect(w.events('awareness').map((e) => e.p.level)).toContain('searching');
   });
 
+  it('in a fight he keeps track of a player who slips behind him and stands still', () => {
+    const w = setup([spawn(701, at(0, 0, 6))], at(0, 0, 0));
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    until(w, () => b.debug().action === 'recover', 6, immortal(w));
+    const f = { x: Math.sin(b.yaw), z: Math.cos(b.yaw) };
+    const spot = at(b.pos.x - f.x * 3, 0, b.pos.z - f.z * 3);
+    w.run(3, immortal(w, spot));
+    expect(b.awareness()).toBe('alert');
+    expect(w.events('enemyTelegraph').length).toBeGreaterThan(1);
+  });
+
   it('a finisher executes him only when he is down or staggered at half health or less', () => {
     const w = setup([spawn(701, at(0, 0, 5))], at(0, 0, 0));
     const b = w.berserkers()[0];
     w.step();
     alert(w, b);
-    w.run(0.5, immortal(w));
     b.receiveHit(hitOf(w, { kind: 'legSweep' }), w.ctx());
     expect(b.debug().action).toBe('down');
     expect(b.finishable()).toBe(false);

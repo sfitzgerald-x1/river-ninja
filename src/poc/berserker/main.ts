@@ -1,7 +1,7 @@
 // POC: THE BERSERKER on the REAL game stack (createPlayer + createCombatKit, VFX and HUD) in greybox test grounds.
 // Scenes: (1) one alone in a 12 × 12 m clearing, (2) a pair in a pillared hall, (3) one with two bandits on open ground.
 // The player starts as at the sakura wood: 4 hearts, no powers. All POC keys are left-hand keys (user rule).
-// ?scene=1|2|3 · ?hp=80 · ?chop=1 (the two numbers still being measured) · screenshots: ?at=x,z ?yaw=deg ?force=rush|chop|combo ?freeze=s
+// ?scene=1|2|3 · ?hp=80 · ?chop=1 (the two numbers still being measured) · screenshots: ?at=x,z ?yaw=deg ?look=deg (camera only) ?force=rush|chop|combo ?freeze=s
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -20,6 +20,7 @@ import { createCombatKit } from '../../mechanics/combat';
 import { createNinja } from '../../mechanics/enemies';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { buildHudView, byClass, spawnEnemies } from '../../mechanics/shared/enemy';
+import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 
@@ -47,6 +48,9 @@ const input = new Input(stage.canvas);
 input.camera = cam;
 const chars = new GreyboxCharacters();
 chars.init(stage.scene);
+const ink = new InkCharacterRenderer();
+ink.init(stage.scene);
+let greybox = params.has('greybox');
 const vfx = new InkVfx();
 vfx.init(stage.scene, stage.camera);
 const hud = new InkHud();
@@ -55,7 +59,7 @@ let world: GreyboxWorld | null = null;
 let level: Level;
 let sim: Sim;
 let player: Player;
-let debug = true;
+let debug = false; // F1
 let slowMo = false;
 let paused = false;
 let frozen = false;
@@ -95,7 +99,7 @@ function reset(): void {
   log.length = 0;
   forced = frozen = paused = over = false;
   startedAt = 0;
-  cam.snap(player.pos, yaw);
+  cam.snap(player.pos, num('look') !== null ? (num('look')! * Math.PI) / 180 : yaw);
   sim.events.on('timeScale', (e: GameEvents['timeScale']) => {
     slowScale = e.scale;
     slowT = e.duration;
@@ -129,16 +133,19 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyG') {
     slowMo = !slowMo;
     return say(slowMo ? 'slow motion × 0.2' : 'normal speed');
+  } else if (e.code === 'KeyB') {
+    greybox = !greybox;
+    return;
   } else if (e.code !== 'KeyZ') return;
   reset();
 });
 
 pocOverlay('The Berserker', [
-  `Real player and combat, 4 hearts, no powers; plain test ground and figures (his own model is being made). Click the view to capture the mouse; Esc releases it.`,
+  `Real player, combat, bodies and warnings on plain test ground, 4 hearts, no powers. The real sakura glade: game.html?at=56,-269&yaw=0&berserker=1 (or pair, or bandits). Click the view to capture the mouse; Esc releases it.`,
   `He has ${BERSERKER.hp} health and teaches the Bandit King's moves. RUSH: sidestep or roll; bait him into a wall, trunk or pillar and he is stunned ${BERSERKER.rush.wallStun} s. LEAPING CHOP (${table.chop.damage} heart${table.chop.damage === 1 ? '' : 's'}): get out of the ring. TWO-SWING COMBO: back off or roll. After every one he is wide open: hit him then.`,
   'He cannot be assassinated; hit him first while he is unaware and that blow does double damage. The pair take turns: one attacks, the other waits.',
   'W A S D move · Space jump · Shift: tap = dodge roll, hold = sprint · C / Ctrl: sneak · Left click: attack (hold, release = charge spin) · Right click: heavy stroke · E: shuriken · Q: lock-on',
-  'Test keys: 1 alone · 2 pair · 3 with two bandits · T next · Z reset · G slow motion · Tab pause · F1 debug drawing',
+  'Test keys: 1 alone · 2 pair · 3 with two bandits · T next · Z reset · G slow motion · Tab pause · B plain figures · F1 debug text and drawing',
 ]);
 
 // ---------------------------------------------------------------- debug drawing: his lane, landing ring and swing
@@ -229,8 +236,10 @@ const loop = new Loop({
     if (me) cam.follow(me.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
     const projectiles = sim.projectiles.map((p) => p.view());
-    chars.sync(views);
-    chars.syncProjectiles(projectiles);
+    chars.sync(greybox ? views : []);
+    chars.syncProjectiles(greybox ? projectiles : []);
+    ink.sync(greybox ? [] : views, frameDt, sim.time);
+    ink.syncProjectiles(greybox ? [] : projectiles, frameDt, sim.time);
     vfx.update(frameDt, views, sim.time, projectiles, []);
     drawFx();
     hud.update(frameDt, buildHudView(sim.actors, player, paused));

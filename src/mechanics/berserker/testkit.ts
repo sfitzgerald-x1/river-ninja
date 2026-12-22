@@ -1,5 +1,5 @@
 // Test helpers for the Berserker's specs and bench (imported by *.test.ts only).
-import type { Actor, EnemySpawn, GameEvents, InputState, Level, Solid, Zone } from '../../core/contract';
+import type { AbilityId, Actor, EnemySpawn, GameEvents, InputState, Level, Solid, Zone } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, type Vec3 } from '../../core/math';
@@ -43,11 +43,12 @@ export function flat(solids: Solid[] = [], zones: Zone[] = [], height: (x: numbe
 }
 
 /** `real`: the real player and combat kit; else the stub player (it stands where it is put). */
-export function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = flat(), opts: { real?: boolean; hearts?: number; activation?: boolean } = {}) {
+export function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = flat(), opts: { real?: boolean; hearts?: number; activation?: boolean; powers?: AbilityId[] } = {}) {
   const sim = new Sim(level, { activation: opts.activation ?? false });
   const log: Logged[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as unknown as Record<string, unknown>, time: sim.time }));
   const kit = createCombatKit();
+  for (const id of opts.powers ?? []) kit.combat.grantAbility?.(id);
   const player = opts.real ? createPlayer({ spawn: playerAt, yaw: 0, combat: kit.combat, autoRespawn: false, maxHp: opts.hearts ?? 4 }) : new StubPlayer({ spawn: playerAt, yaw: 0 });
   sim.add(player);
   spawnEnemies({ ...level, spawns: { ...level.spawns, enemies: spawns } }, { ninja: byClass({ blade: createNinja, bandit: createBandit, berserker: createBerserker }) }, { shuriken: opts.real ? kit.shuriken : stubShuriken }, (a) => sim.add(a));

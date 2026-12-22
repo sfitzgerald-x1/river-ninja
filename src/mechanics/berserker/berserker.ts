@@ -5,6 +5,9 @@
 //   COMBO  'slash' tell → two cleaver swings, the second after a short re-tell → recovery
 // He overcommits: a light hit never stops a started attack, a heavy one only in the first commitFrac of its tell, and
 // EVERY attack ends in an opening nothing cuts short.
+// HIS ROUND: he opens with a rush when he has the distance, never makes the same move twice running, and after two attacks
+// in the player's face SPRINGS BACK (no strike) to rush again — to the side that puts a trunk or wall behind the player.
+// A BARRED COURT that names his group (Level.barredGates) is never left: its gate counts only who stands in it.
 // THE PAIR: one attack at a time (mayOpen): the other waits at pair.ringMin–ringMax, out of the arc behind the player.
 // With any squad he takes a melee token, the squad's slash spacing and its contact gate, like everyone.
 // GROUND: he may always step off what he could jump onto (AI.maxDrop > the steerer's jump), "in reach" counts height, and
@@ -13,18 +16,18 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxContains, clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isProduction, noteContact, purgeStale, releaseId, SlashEchoes, standable, supportedAt } from '../bandit/common';
 import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { shotBookFor } from '../archer/shots';
 import { isAmbushHit } from '../heavy/ambush';
-import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { armourMul, deliverHit, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf } from '../shared/perception';
+import { assassinationOpening, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
@@ -92,6 +95,8 @@ export class BerserkerActor implements EnemyActor {
   private retired = false;
   private left = false;
   private neverSleeps = false;
+  /** The barred court he guards (its gate opens when no member of his group stands in it): he never leaves it. */
+  private court: Box3 | null = null;
   private placed = false;
   private grounded = false;
   private topExit = false;
@@ -149,6 +154,9 @@ export class BerserkerActor implements EnemyActor {
   private noReachSince: number | null = null;
   private coveredAt = -Infinity;
   private cover: { spot: Vec3; until: number } | null = null;
+  /** When he may spring back again; and, after one, until when his rush waits to be seen (null: no rush owed). */
+  private springAt = -Infinity;
+  private rushOwed: number | null = null;
   private flinchImmune = 0;
   private kdImmune = 0;
 
@@ -168,7 +176,7 @@ export class BerserkerActor implements EnemyActor {
   private animStep = NaN;
   private footT = 0;
   /** Bench counters. */
-  readonly stats = { rush: 0, chop: 0, combo: 0, wallStuns: 0, hops: 0 };
+  readonly stats = { rush: 0, chop: 0, combo: 0, wallStuns: 0, hops: 0, springs: 0 };
 
   constructor(spawn: EnemySpawn) {
     this.id = spawn.id;
@@ -249,6 +257,7 @@ export class BerserkerActor implements EnemyActor {
     const sq = squadFor(ctx.physics, this.groupId);
     purgeStale(sq, ctx.actors);
     this.neverSleeps = (ctx.level.forts ?? []).some((f) => boxContains(f.courtyard, this.post));
+    this.court = (ctx.level.barredGates ?? []).find((g) => g.groups.includes(this.groupId) && boxContains(g.court, this.post))?.court ?? null;
     this.squad = sq;
     sq.join(this);
     return (this.admitted = true);
@@ -363,6 +372,7 @@ export class BerserkerActor implements EnemyActor {
     this.lastKnown = null;
     this.lastKnownTime = -Infinity;
     this.history = [];
+    this.rushOwed = null;
     const own = this.mine();
     if (own) own.center = null;
     this.becomeUnaware(ctx);
@@ -392,7 +402,8 @@ export class BerserkerActor implements EnemyActor {
     });
     const noise = stealthOf(p).noiseRadius * B.hearingMul * (this.seated ? AI.sitHearingMul : 1);
     this.heard = noise > 0 && dist3(p.pos, this.pos) <= noise;
-    if (sight.seen) {
+    const felt = this.aware === 'alert' && dist3(p.pos, this.pos) <= AI.feel && !isPhased(p) && !stealthOf(p).untargetable;
+    if (sight.seen || felt) {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(sight, p, NINJA) * dt);
       this.sinceSeen = 0;
@@ -472,7 +483,8 @@ export class BerserkerActor implements EnemyActor {
     const silent = hit.kind === 'assassination';
     if (silent && this.major) return NO_HIT;
     const ambushed = !silent && this.aware === 'unaware' && isAmbushHit(ctx, this, hit);
-    const mul = (this.action === 'stun' ? B.stunDamageMul : 1) * (ambushed ? AMBUSH.damageMul : 1);
+    const open = this.isOpen() || this.action === 'down' || this.action === 'getUp' || ambushed;
+    const mul = (this.action === 'stun' ? B.stunDamageMul : open ? 1 : armourMul(hit, B.guardedTakenMul)) * (ambushed ? AMBUSH.damageMul : 1);
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage * mul);
     if (byPlayer && r.damage > 0 && p.alive()) this.squad?.noteHurt(ctx.time);
     if (r.killed) {
@@ -662,11 +674,20 @@ export class BerserkerActor implements EnemyActor {
     const dy = at.y - this.pos.y;
     const want = yawToward(this.pos, at);
     const shrine = this.atShrine(ctx, at);
-    if (this.takeCover(ctx, at, shrine || dy > B.leapMaxRise)) return;
+    // a player outside his court beyond his reach is out of it too
+    const outside = !this.inCourt(at.x, at.z, B.combo.range);
+    if (this.takeCover(ctx, at, shrine || outside || dy > B.leapMaxRise)) return;
     const partners = this.partners(ctx);
     const myTurn = !shrine && this.mayOpen(ctx, partners);
     if (myTurn && this.decideIn <= 0 && this.grounded && !this.topExit) {
-      const a = this.choose(ctx, at, d, dy);
+      if (B.springBack > 0 && ctx.time >= this.springAt && d < 4 && Math.abs(dy) <= AI.sameLevel && this.history.length >= 2 && !this.history.includes('rush') && this.spring(ctx, at)) return;
+      // the rush after a spring back starts only while he is on the player's screen
+      const shown = this.rushOwed === null || this.onScreen(ctx);
+      if (!shown && ctx.time < this.rushOwed!) {
+        this.wantYaw = want;
+        return;
+      }
+      const a = this.choose(ctx, at, d, dy, shown);
       if (a) {
         this.wantYaw = want;
         if (Math.abs(angleDiff(this.yaw, want)) > deg(AI.aimDeg)) return; // he turns first: no tell off target
@@ -752,16 +773,22 @@ export class BerserkerActor implements EnemyActor {
     if (d < 9) this.wantYaw = yawToward(this.pos, at);
   }
 
-  private choose(ctx: SimContext, at: Vec3, d: number, dy: number): BerserkerAttack | null {
-    const spent = (a: BerserkerAttack) => this.history.length >= 2 && this.history[0] === a && this.history[1] === a;
+  private onScreen(ctx: SimContext): boolean {
+    return !!ctx.player && inPlayerView(ctx, ctx.player as Actor & { yaw?: number }, { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, 42);
+  }
+  private choose(ctx: SimContext, at: Vec3, d: number, dy: number, mayRush: boolean): BerserkerAttack | null {
+    const spent = (a: BerserkerAttack) => this.history[0] === a && (B.neverTwice || this.history[1] === a);
     const level = Math.abs(dy) <= AI.sameLevel;
     const clear = ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: at.x, y: at.y + 1.0, z: at.z });
-    if (level && d <= B.combo.start && clear && !spent('combo')) return 'combo';
+    if (level && d <= B.combo.start && clear && !spent('combo') && this.rushOwed === null) return 'combo';
     const opts: BerserkerAttack[] = [];
     // the chop: a gap, a target above or below, or right in his face once the combo is spent
     const near = !level || spent('combo') ? 0 : B.chop.minRange;
     if (this.seen && d >= near && d <= B.chop.maxRange && !spent('chop') && this.chopLanding(ctx, at)) opts.push('chop');
-    if (level && clear && d >= B.rush.minRange && d <= B.rush.maxRange && !spent('rush') && this.laneClear(ctx, at)) opts.push('rush', 'rush');
+    if (mayRush && level && clear && d >= (this.rushOwed !== null ? B.springRushMin : B.rush.minRange) && d <= B.rush.maxRange && !spent('rush') && this.laneClear(ctx, at)) opts.push('rush', 'rush');
+    // THE LESSON: a rush he can make comes first, until it is one of his last two attacks (so it opens every fight begun
+    // from a distance, whatever his id's dice say)
+    if (opts.includes('rush') && !this.history.includes('rush')) return 'rush';
     if (opts.length) return opts[Math.min(opts.length - 1, Math.floor(this.rng.next() * opts.length))];
     return level && d <= B.combo.start && clear ? 'combo' : null;
   }
@@ -807,6 +834,7 @@ export class BerserkerActor implements EnemyActor {
     this.echoes.reserve(sq, times);
     book?.reserve(this.id, times[0], last);
     this.attack = a;
+    this.rushOwed = null;
     this.stats[a]++;
     this.once = new HitOnce();
     this.swingIdx = 0;
@@ -985,16 +1013,18 @@ export class BerserkerActor implements EnemyActor {
   private arc(f: number, apex: number): Vec3 {
     return arcPoint(this.leapFrom!, this.leapTo!, f, apex);
   }
-  private arcClear(ctx: SimContext, to: Vec3, apex: number): boolean {
-    for (let k = 1; k <= 20; k++) {
-      const p = arcPoint(this.pos, to, k / 20, apex);
+  /** Every frame of a leap lasting `flight` s, and halfway between them, clear of solids with his whole body. */
+  private arcClear(ctx: SimContext, to: Vec3, apex: number, flight: number): boolean {
+    const n = Math.ceil(flight / FIXED_DT) * 2;
+    for (let k = 1; k <= n; k++) {
+      const p = arcPoint(this.pos, to, k / n, apex);
       if (!ctx.physics.isFree(bodyBox({ pos: { x: p.x, y: p.y + 0.05, z: p.z }, radius: R, height: H - 0.05 }))) return false;
     }
     return true;
   }
   private landable(ctx: SimContext, x: number, z: number, y: number): Vec3 | null {
     const s = standable(ctx.physics, x, z, y, R, H);
-    return s && s.y - this.pos.y <= B.leapMaxRise && this.pos.y - s.y <= B.leapMaxDrop && !this.tooDeep(ctx, s.x, s.z, s.y) ? s : null;
+    return s && this.inCourt(s.x, s.z) && s.y - this.pos.y <= B.leapMaxRise && this.pos.y - s.y <= B.leapMaxDrop && !this.tooDeep(ctx, s.x, s.z, s.y) ? s : null;
   }
   /** Where a chop at `at` lands: at the player's own feet, else short of him on the same line; null when nothing will do. */
   private chopLanding(ctx: SimContext, at: Vec3): Vec3 | null {
@@ -1004,7 +1034,7 @@ export class BerserkerActor implements EnemyActor {
       if (back > 0 && back > d - 0.5) break;
       const f = d > 1e-3 ? 1 - back / d : 1;
       const s = this.landable(ctx, this.pos.x + (at.x - this.pos.x) * f, this.pos.z + (at.z - this.pos.z) * f, g);
-      if (s && Math.abs(s.y - g) <= 0.6 && this.arcClear(ctx, s, B.chop.apex)) return s;
+      if (s && Math.abs(s.y - g) <= 0.6 && this.arcClear(ctx, s, B.chop.apex, B.chop.flight)) return s;
     }
     return null;
   }
@@ -1070,6 +1100,51 @@ export class BerserkerActor implements EnemyActor {
     ctx.events.emit('shake', { trauma: 0.4 });
     this.endStrike(ctx, 'recover', B.chop.recover);
   }
+  /** Ground he never springs onto: thick growth, or in a fort's gate (on the way or at the end). */
+  private barredGround(ctx: SimContext, to: Vec3): boolean {
+    for (let k = 1; k <= 4; k++) {
+      const p = { x: this.pos.x + ((to.x - this.pos.x) * k) / 4, y: to.y, z: this.pos.z + ((to.z - this.pos.z) * k) / 4 };
+      const body = bodyBox({ pos: p, radius: R, height: H });
+      if (ctx.physics.inZone(body, 'thicket') || (ctx.level.forts ?? []).some((f) => f.gate && boxesOverlap(body, f.gate))) return true;
+    }
+    return false;
+  }
+  /** Spring back from a player in his face to rushing distance (no strike), still facing him; false when nowhere is clear. */
+  private spring(ctx: SimContext, at: Vec3): boolean {
+    const away = yawToward(at, this.pos);
+    let to: Vec3 | null = null;
+    for (const turn of [0, 25, -25, 50, -50, 75, -75]) {
+      const y = away + deg(turn);
+      const x = at.x + Math.sin(y) * B.springBack;
+      const z = at.z + Math.cos(y) * B.springBack;
+      const spot = this.landable(ctx, x, z, this.pos.y);
+      if (!spot || Math.abs(spot.y - this.pos.y) > AI.sameLevel || !this.arcClear(ctx, spot, AI.hopApex, AI.hopFlight)) continue;
+      if (ctx.actors.some((o) => o !== this && o.alive() && distXZ(o.pos, spot) < R + 0.6 && Math.abs(o.pos.y - spot.y) < H)) continue;
+      if (this.barredGround(ctx, spot)) continue;
+      // he likes the side from which something hard stands behind the player: who steps aside sees him run into it
+      const stun = this.runsIntoWall(ctx, spot, at);
+      if (!to || stun) to = spot;
+      if (stun) break;
+    }
+    if (!to) return false;
+    this.springAt = ctx.time + B.springEvery;
+    this.rushOwed = ctx.time + AI.hopFlight + B.springWait;
+    this.stats.springs++;
+    this.leapFrom = { ...this.pos };
+    this.leapTo = to;
+    this.yaw = this.wantYaw = yawToward(to, at);
+    this.setAction('hop', AI.hopFlight);
+    ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
+    return true;
+  }
+  /** Would a rush from `from` through a player at `at` who steps aside end on a face tall enough to stun him? */
+  private runsIntoWall(ctx: SimContext, from: Vec3, at: Vec3): boolean {
+    const d = distXZ(from, at);
+    if (d < 1) return false;
+    const k = (B.rush.maxDistance + R) / d;
+    const hit = ctx.physics.raycast({ x: from.x, y: from.y + 1, z: from.z }, { x: from.x + (at.x - from.x) * k, y: from.y + 1, z: from.z + (at.z - from.z) * k });
+    return !!hit?.solid && hit.solid.box.max.y - from.y >= AI.rushWall && hit.t * (B.rush.maxDistance + R) > d + R;
+  }
   /** Leap down toward `goal` from a place walking cannot leave: the landing nearest the goal, clear of every body. */
   private hopDown(ctx: SimContext, goal: Vec3): boolean {
     if (ctx.time < this.hopTryAt || !this.grounded) return false;
@@ -1088,7 +1163,7 @@ export class BerserkerActor implements EnemyActor {
         if (d >= bestD) continue;
         const spot = this.landable(ctx, x, z, g);
         if (!spot || ctx.actors.some((o) => o !== this && o.alive() && distXZ(o.pos, spot) < R + 0.6 && Math.abs(o.pos.y - spot.y) < H)) continue;
-        if (!this.arcClear(ctx, spot, AI.hopApex)) continue;
+        if (!this.arcClear(ctx, spot, AI.hopApex, AI.hopFlight)) continue;
         best = spot;
         bestD = d;
       }
@@ -1107,12 +1182,21 @@ export class BerserkerActor implements EnemyActor {
     const w = ctx.physics.waterAt(x, z);
     return !!w && w.surfaceY - Math.max(y, w.surfaceY - w.depth) > AI.wade;
   }
+  /** Is x / z inside his court with his whole body, `beyond` m of grace added? (true for one with no court) */
+  private inCourt(x: number, z: number, beyond = 0): boolean {
+    const c = this.court;
+    const m = R - beyond;
+    return !c || (x >= c.min.x + m && x <= c.max.x - m && z >= c.min.z + m && z <= c.max.z - m);
+  }
   private supported(ctx: SimContext, from: Vec3, x: number, z: number, maxDrop: number): boolean {
+    if (!this.inCourt(x, z) && this.inCourt(from.x, from.z)) return false; // (one outside it may always walk back in)
     if (!supportedAt(ctx.physics, from, x, z, R, H, maxDrop)) return false;
     return !this.tooDeep(ctx, x, z, ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05).y);
   }
   /** Walk to `goal` (height counts): straight, by a planned route when he is stuck or cannot see it, or by a leap down. */
   private go(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
+    const c = this.court;
+    if (c && !this.inCourt(goal.x, goal.z)) goal = { x: clamp(goal.x, c.min.x + R + 0.1, c.max.x - R - 0.1), y: goal.y, z: clamp(goal.z, c.min.z + R + 0.1, c.max.z - R - 0.1) };
     const d = distXZ(this.pos, goal);
     if (d <= arrive && Math.abs(goal.y - this.pos.y) <= 1.2) {
       this.prog = null;

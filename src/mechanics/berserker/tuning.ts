@@ -1,5 +1,7 @@
-// THE BERSERKER's numbers (ninja class 'berserker'). The lead accepted them on 2026-12-22, except
-// `hp` and `chop.damage`, which the duel's measured rows decide (80 or 110; 1 or 2 hearts). Units: metres, seconds, m/s, hearts for damage to the player.
+// THE BERSERKER's numbers (ninja class 'berserker'). The mechanics lead set them on 2026-12-22 from
+// measured fights (measure.test.ts). The chop costs 1 heart, not the King's 2: at 2 the pair killed a 5-heart player 3 to 7
+// times in 80 at every health from 190 to 230. One set of numbers for every berserker in the game.
+// Units: metres, seconds, m/s, hearts for damage to the player.
 // He teaches the Bandit King: the same three close questions (rush, leaping chop, cleaver combo) with the same tell kinds,
 // each a little smaller, and every one ends in an opening. Compare BANDIT_KING in shared/tuning.ts.
 
@@ -7,7 +9,9 @@ export const BERSERKER = {
   radius: 0.42,
   height: 1.9,
   bodyWeight: 2, // a bandit or the player gives way to him more than he does to them
-  hp: 110, // bandit 50, blade 40, King 380
+  // SET BY THE LEAD, 2026-12-22 (the user: "he should have a good bit of health"): the highest at which the pair still loses
+  // at most 1 fight in 50 at 5 hearts. At 110 the duel was over in 6 s. Bandit 50, blade 40, King 380
+  hp: 230,
   /** Never assassinated (shared isMajorEnemy); an unaware one takes the shared AMBUSH instead. The lead decides. */
   major: true,
   walkSpeed: 3.2,
@@ -16,9 +20,11 @@ export const BERSERKER = {
   turnRate: 10,
   visionRange: 18,
   hearingMul: 0.9,
-  rush: { telegraph: 0.65, speed: 15, maxDistance: 10, contactMargin: 0.1, damage: 1, recover: 1.1, wallStun: 1.5, minRange: 4.5, maxRange: 11, turnRate: 0.8, knockback: 11 },
-  chop: { telegraph: 0.75, flight: 0.55, radius: 2.2, damage: 2, recover: 1.2, minRange: 3.2, maxRange: 8, apex: 1.9, band: 0.9, knockback: 9 },
+  rush: { telegraph: 0.65, speed: 15, maxDistance: 10, contactMargin: 0.1, damage: 1, recover: 1.4, wallStun: 1.5, minRange: 4.5, maxRange: 11, turnRate: 0.8, knockback: 11 },
+  chop: { telegraph: 0.75, flight: 0.55, radius: 2.2, damage: 1, recover: 1.2, minRange: 3.2, maxRange: 8, apex: 1.9, band: 0.9, knockback: 9 },
   combo: { telegraph: 0.5, active: 0.1, gap: 0.42, swings: 2, range: 1.7, arcDeg: 140, damage: 1, recover: 0.9, start: 2.8, stepIn: 1.1, stepSpeed: 5.5, stand: 1.35, knockback: 7 },
+  /** Damage taken OUTSIDE his openings (the King's is 0.5). 1 = none taken off: measured, not needed at 230 health. */
+  guardedTakenMul: 1,
   /** Damage taken in a wall stun (the King's stunDamageMul). */
   stunDamageMul: 1.5,
   /** A HEAVY hit stops a tell only within this first fraction of it; a light hit never does. */
@@ -29,6 +35,15 @@ export const BERSERKER = {
   pushFlinch: 8, // m/s of knockback that always moves him between attacks
   /** The finisher executes him only while staggered, stunned or down, at or below this fraction of his health. */
   finishHpFrac: 0.5,
+  /** true: never the same move twice running (rush, combo, chop, back to the rush); false: never three times.
+   *  The lead: yes; it is what makes him run through his whole lesson. */
+  neverTwice: true,
+  /** After two attacks without a rush, at a player in his face, he springs back this far (m) to rush him; 0 = never.
+   *  The lead and the captain: yes; without it he rushed once a fight. */
+  springBack: 6,
+  springEvery: 8, // s between two of them, so it reads as his habit and not as running away
+  springRushMin: 2, // m: the rush he sprang back for starts even at a player who has closed in this near (else rush.minRange)
+  springWait: 2, // s the rush after it waits for him to be on the player's screen; then he comes on without it
   decideMin: 0.3,
   decideMax: 0.6,
   /** Leaves a block, or reaches a target above him: the highest he leaps, and the deepest he leaps down. */
@@ -67,6 +82,7 @@ export const BERSERKER_AI = {
   eyeHeight: 1.7,
   seatedHeight: 1.25,
   hitRevealRange: 4,
+  feel: 4, // m: in a fight he always knows a player this close (the King's), unless that player is phased
   respawnJump: 6,
   bodySightRange: 12,
   bodyFoundRange: 2,
