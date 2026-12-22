@@ -398,8 +398,10 @@ export interface EnemySpawn {
      *  At each road-trigger check, the prerequisites are clear if no actor corresponding to an authored spawn in any
      *  listed group is still in the sim with HP above zero and neither retired nor gone. Hidden, sleeping, and
      *  phased-out actors with HP count; runtime reinforcements do not. A listed group with no such actor is clear,
-     *  including when all its spawns were removed by save restoration. This is not the barred gate's counted-floor
-     *  test: a living member outside its court still blocks arming.
+     *  including when all its spawns were removed by save restoration. When this group also sets `leash`, a
+     *  listed member counts only while its feet are inside that rectangle, so one knocked out of the court alive does not
+     *  block arming (else the group would never rise, and would hold its court's barred gate shut). Without `leash`, a
+     *  living member blocks arming wherever it is.
      *
      *  On the first check that sees the prerequisites clear, test the player's current feet against the normal road
      *  triggers; a player already inside needs no new crossing. A death, retirement, or removal after that check is
@@ -610,7 +612,9 @@ export interface Hunt {
  *  retreat route back, that crosses no bar; galleries or roofs that fall inside a floor band, and spawn bodies
  *  overlapping a bar, are checked too. Layouts that fail these checks are REJECTED: the level's
  *  validator reports them and the level's tests fail. A builder never throws, and at run time a gate never fails shut. No `court` or `bar` box
- *  intersects a boss fort's `courtyard`, `sealInside`, any seal or `wards` box, or its gate box grown by 10 m on every face; `groups` never include a boss's group or his
+ *  intersects a boss fort's `courtyard`, `sealInside`, any seal or `wards` box, or its gate box grown by 10 m on every face.
+ *  Only the gate with `heal` is exempt from the 10 m gate-box exclusion, and only at its matched Shogun doorway: the barred
+ *  gate and the boss fight door remain independent. `groups` never include a boss's group or his
  *  escorts. */
 export interface BarredGate {
   id: number;
@@ -627,12 +631,19 @@ export interface BarredGate {
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
    *  'portcullis'. */
   look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
-  /** A FULL HEAL at this gate (the user: "before the shogun, and only the shogun, you should get a full heal"): a closed
-   *  box at the threshold, outside the boss's `courtyard`. While this gate is lifted (live or restored) and no boss fight is
-   *  engaged, a living, grounded player whose feet are inside it and whose hp is below his current max is set to that max;
-   *  the step then emits `gateHeal`. At full hp nothing happens and nothing is emitted. It raises no max, restores no
-   *  ability charge, is not saved, and is not used up: it only ever sets full, so a second visit gains nothing extra.
-   *  Absent = none. At most one gate in a level has it. */
+  /** A FULL HEAL at this gate (the user: "before the shogun, and only the shogun, you should get a full heal"). Absent = none.
+   *  At most one gate per level may have it. The level validator must verify that it guards the exterior approach to the
+   *  Shogun's fight door: its bar matches or abuts that opening, and the fort's `bossSpawnId` resolves to a spawn with
+   *  `kind: 'shogun'` and `boss` equal to `'shogun'` or absent. `heal` is a closed box across the grounded approach, outside
+   *  `sealInside ?? courtyard`, with walkable floor at its XZ centre.
+   *  On each normal fixed step, after actors, projectiles, pickups, bells and barred-gate lifts, check the player's feet: if
+   *  the bar is already open, the Shogun is alive, no boss fight is in progress (`BossFights.inFight`), and the player is
+   *  alive, grounded, inside the box and below his current max HP, heal him to that max and emit `gateHeal`. A live lift on
+   *  that step emits `barredGate` first; the heal does not wait for the lift animation or need a fresh entry. At full HP, do
+   *  nothing. It repeats if he takes damage and qualifies again.
+   *  A load restores the open gate, not a heal: do not check during load or spawn-in; the same rule applies once normal play
+   *  resumes, after the max-HP sync. Death never heals or re-bars the gate; a shrine respawn still does its normal full
+   *  restore, with no `gateHeal`. It changes HP only: no max increase, no ammo or ability refill, nothing in the save. */
   heal?: Box3;
 }
 
@@ -1620,8 +1631,10 @@ export interface GameEvents {
    *  burst along it; the HUD may show a quiet cue. On a snapshot, the bar is drawn already open with no effect.
    *  (The game has no audio.) */
   barredGate: { gateId: number; pos: Vec3; liftIn: number; restored?: boolean };
-  /** The full heal at a barred gate's threshold (`BarredGate.heal`): `amount` = whole pips restored (≥ 1; never emitted at
-   *  full hp), `pos` = the centre of the heal box at its floor. For VFX, audio and the HUD; no `heal` event goes with it. */
+  /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
+   *  pips actually restored (≥ 1); `pos` = the heal box's XZ centre at its walkable floor, not its lower face. VFX, audio and
+   *  the HUD play the threshold's heal from this event alone, never from `barredGate` or a restored snapshot. No companion
+   *  `heal`, `maxHealthUp` or `abilityUnlocked` event. */
   gateHeal: { gateId: number; pos: Vec3; amount: number };
   playerRespawn: { pos: Vec3 };
   /** The player was put back on his last safe ground without dying: out of deep water ('water'), from a kill volume or the
