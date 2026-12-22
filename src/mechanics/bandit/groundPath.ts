@@ -116,10 +116,27 @@ class Store {
   }
 }
 const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
-/** How many home-route planners use each motor store (released at 0). */
-const homeUsers = new WeakMap<Store, number>();
+/** motorWalks' scratch objects (filled and read within one call). */
+const MW_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+const MW_FROM: Vec3 = { x: 0, y: 0, z: 0 };
+/** The home route's clearance beside its legs on terrain (the body's radius plus this margin, each side). */
+export const HOME_CLEARANCE = { margin: 0.6 };
 /** The shared per-step sampling budget of a PhysicsWorld: [time of the step, units spent]. */
 const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number }>();
+/** The HOME planner's own per-step budget (a home search never spends the chase planners'). */
+const homeBudgets = new WeakMap<PhysicsWorld, { t: number; spent: number }>();
+/** The world's ONE home-route planner (and so its one store), made on first use and kept with the world. */
+const homePlanners = new WeakMap<PhysicsWorld, Map<string, GroundPlanner>>();
+/** RETURN: the world's home-route planner for a body (motor-faithful legs, its own store and budget) — one per world and
+ *  shape, shared by every bandit walking home; a bandit drops its reference, never the planner. */
+export function homePlannerFor(phys: PhysicsWorld, radius: number, height: number, maxDrop: number): GroundPlanner {
+  let m = homePlanners.get(phys);
+  if (!m) homePlanners.set(phys, (m = new Map()));
+  const k = `${radius}:${height}:${maxDrop}`;
+  let p = m.get(k);
+  if (!p) m.set(k, (p = new GroundPlanner(phys, radius, height, maxDrop, Infinity, true)));
+  return p;
+}
 const key = (i: number, j: number) => i * 1_000_003 + j;
 /** m: the body-fit box starts this far above his step-up limit (MOVE.stepHeight): the physics' own 1 mm (he climbs
  *  0.401 m and stops at 0.402 m), so a riser of exactly MOVE.stepHeight is not refused by rounding. No more. */
@@ -203,11 +220,9 @@ export class GroundPlanner {
     if (!byShape) stores.set(phys, (byShape = new Map()));
     // (a home-route planner has its OWN store: its legs are judged by the motor's rules, cached one direction at a time)
     const k = `${radius}:${height}:${maxDrop}:${maxWade}${motorDescent ? ':motor' : ''}`;
-    this.storeKey = k;
     let st = byShape.get(k);
     if (!st) byShape.set(k, (st = new Store(phys)));
     this.store = st;
-    if (motorDescent) homeUsers.set(st, (homeUsers.get(st) ?? 0) + 1);
   }
   /**
    * Keep the grid valid for the solids it stands on: when the physics' DYNAMIC solids change (core bumps
@@ -267,8 +282,9 @@ export class GroundPlanner {
   /** Spend `units` of this step's shared sampling budget; false = none left (the query returns PENDING). */
   private spend(units: number): boolean {
     if (this.now === null) return true;
-    let b = budgets.get(this.phys);
-    if (!b) budgets.set(this.phys, (b = { t: this.now, spent: 0 }));
+    const map = this.motorDescent ? homeBudgets : budgets;
+    let b = map.get(this.phys);
+    if (!b) map.set(this.phys, (b = { t: this.now, spent: 0 }));
     if (b.t !== this.now) {
       b.t = this.now;
       b.spent = 0;
@@ -400,31 +416,51 @@ export class GroundPlanner {
       const x = a.x + ux * t;
       const z = a.z + uz * t;
       const ahead = Math.min(0.5, len - (t - 0.25));
-      if (ahead > 1e-3 && !this.phys.isFree(bodyBox({ pos: { x: cx + ux * ahead, y: cy + MOVE.stepHeight + 0.02, z: cz + uz * ahead }, radius: this.radius * 0.9, height: this.height - MOVE.stepHeight - 0.05 })))
-        return false;
-      if (!supportedAt(this.phys, { x: cx, y: cy, z: cz }, x, z, this.radius, this.height, this.maxDrop)) return false;
+      if (ahead > 1e-3) {
+        // (bodyBox's arithmetic, into a scratch box: no allocation per sample)
+        const r = this.radius * 0.9;
+        const px = cx + ux * ahead;
+        const py = cy + MOVE.stepHeight + 0.02;
+        const pz = cz + uz * ahead;
+        const bx = MW_BOX;
+        bx.min.x = px - r;
+        bx.min.y = py;
+        bx.min.z = pz - r;
+        bx.max.x = px + r;
+        bx.max.y = py + (this.height - MOVE.stepHeight - 0.05);
+        bx.max.z = pz + r;
+        if (!this.phys.isFree(bx)) return false;
+      }
+      MW_FROM.x = cx;
+      MW_FROM.y = cy;
+      MW_FROM.z = cz;
+      if (!supportedAt(this.phys, MW_FROM, x, z, this.radius, this.height, this.maxDrop)) return false;
       const g = this.phys.groundHeight(x, z, cy + MOVE.stepHeight + 0.05);
       if (!Number.isFinite(g.y)) return false;
+      // CLEARANCE (the lead's ruling): on terrain the motor slides a body sideways off a leg that runs beside a rim — a
+      // route it cannot stay on. Every point HOME_CLEARANCE m to either side of the line (the body's radius plus a
+      // margin) must be ground the body could step onto from here (supportedAt): an uphill side passes, a rim fails.
+      // (Over a solid's flat top nothing slides: a bridge or a deck is walked down its middle as before.)
+      if (!g.solid) {
+        const w = this.radius + HOME_CLEARANCE.margin;
+        for (const sd of [-1, 1]) {
+          const ox = x - uz * w * sd;
+          const oz = z + ux * w * sd;
+          const og = this.phys.groundHeight(ox, oz, g.y + MOVE.stepHeight + 0.05);
+          if (og.solid) continue;
+          MW_FROM.x = x;
+          MW_FROM.y = g.y;
+          MW_FROM.z = z;
+          if (!supportedAt(this.phys, MW_FROM, ox, oz, this.radius, this.height, this.maxDrop)) return false;
+        }
+      }
       cx = x;
       cz = z;
       cy = g.y;
     }
     return true;
   }
-  /** A home-route planner gives its store back (the last one out releases it: the grid exists only while bandits walk
-   *  home). */
-  release(): void {
-    if (!this.motorDescent || this.released) return;
-    this.released = true;
-    const byShape = stores.get(this.phys);
-    const k = this.storeKey;
-    const left = (homeUsers.get(this.store) ?? 1) - 1;
-    if (left <= 0) {
-      homeUsers.delete(this.store);
-      if (byShape && byShape.get(k) === this.store) byShape.delete(k);
-    } else homeUsers.set(this.store, left);
-  }
-  private released = false;
+
   /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
    *  step above his feet is found, and the last one is `b`'s (no riser on the way taller than his step). */
   private climbs(a: Cell, b: Cell): boolean {
@@ -453,7 +489,6 @@ export class GroundPlanner {
     const n = this.store.index(ai, aj);
     return n < 0 || (this.store.eKnown[n] & (1 << d)) !== 0;
   }
-  private readonly storeKey: string;
   private passable(a: Cell, b: Cell, ai: number | null, aj: number, d: number): boolean {
     const S = this.store;
     const na = ai === null ? -1 : S.index(ai, aj);

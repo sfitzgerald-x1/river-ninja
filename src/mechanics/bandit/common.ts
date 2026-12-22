@@ -49,8 +49,20 @@ export function waterAtNear(phys: PhysicsWorld, x: number, z: number): ReturnTyp
 }
 
 /** Is a body of `radius` / `height` with its feet at `feet` inside (or dipping into) a hazard zone? */
+/** Scratch objects (filled and read within one call; never kept): no allocation in the hot footing checks. */
+const HZ_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+const SA_DIR: Vec3 = { x: 0, y: 0, z: 0 };
+const SA_FEET: Vec3 = { x: 0, y: 0, z: 0 };
 export function hazardFor(phys: PhysicsWorld, feet: Vec3, radius: number, height: number, margin = 0): boolean {
-  const b = bodyBox({ pos: { x: feet.x, y: feet.y - 0.5, z: feet.z }, radius: radius + margin, height: height + 0.5 });
+  // (bodyBox's arithmetic, into a scratch box)
+  const r = radius + margin;
+  const b = HZ_BOX;
+  b.min.x = feet.x - r;
+  b.min.y = feet.y - 0.5;
+  b.min.z = feet.z - r;
+  b.max.x = feet.x + r;
+  b.max.y = feet.y - 0.5 + (height + 0.5);
+  b.max.z = feet.z + r;
   for (const k of HAZARDS) if (phys.inZone(b, k)) return true;
   return false;
 }
@@ -68,10 +80,16 @@ export function supportedAt(phys: PhysicsWorld, from: Vec3, x: number, z: number
   // a steep (unwalkable) terrain descent is measured in full, not step by step (a slope is a drop too)
   const l = Math.hypot(x - from.x, z - from.z);
   if (l > 1e-4 && !g.solid && from.y - g.y > MOVE.stepHeight * 0.1) {
-    const bottom = steepDescentBottom(phys, x, z, { x: (x - from.x) / l, y: 0, z: (z - from.z) / l }, from.y + MOVE.stepHeight + 0.05);
+    SA_DIR.x = (x - from.x) / l;
+    SA_DIR.y = 0;
+    SA_DIR.z = (z - from.z) / l;
+    const bottom = steepDescentBottom(phys, x, z, SA_DIR, from.y + MOVE.stepHeight + 0.05);
     if (from.y - bottom > maxDrop + tol) return false;
   }
-  return !hazardFor(phys, { x, y: g.y, z }, radius, height);
+  SA_FEET.x = x;
+  SA_FEET.y = g.y;
+  SA_FEET.z = z;
+  return !hazardFor(phys, SA_FEET, radius, height);
 }
 
 /** Free standing spot for a body at x/z near height `nearY`: the ground there, or null (solid / hazard / no room). */

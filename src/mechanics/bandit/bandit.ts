@@ -17,7 +17,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
-import { GroundPlanner, isPartial, PENDING } from './groundPath';
+import { GroundPlanner, homePlannerFor, isPartial, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -83,6 +83,15 @@ function homeSearchTurn(ctx: SimContext, id: number): boolean {
   t.granted = true;
   t.queue.shift();
   return true;
+}
+
+/** Distance (XZ) from `p` to the segment a→b. */
+function offLine(p: Vec3, a: Vec3, b: Vec3): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const l2 = dx * dx + dz * dz;
+  const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2)) : 0;
+  return Math.hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t));
 }
 
 export const BANDIT_AI = {
@@ -153,7 +162,10 @@ export const BANDIT_AI = {
   // drop this far (or climb homeUnstuckRise) to the nearest floor within homeUnstuckReach m, once per back-off cycle
   homeUnstuckRise: 1.5,
   homeUnstuckReach: 3,
+  homeRouteFirst: 20, // m from home beyond which it walks the home route from the first step
+  homeUnstuckPlayer: 6, // m: no unstuck step with the player this near (nor in its sight)
   homeLegBan: 30, // s a route leg it stalled on stays out of its planner
+  homeOffLeg: 0.5, // m off the line of its home leg: it re-plans from where it stands
 } as const;
 
 /** Its swing as the shared table defines it (attackPhase durations). */
@@ -425,6 +437,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    // RETURN: the walk home (its route, its unstuck step and drop allowance) ends the step it becomes aware — before it
+    // moves: a chase never reads a home route
+    if (level !== 'unaware') this.endHome();
     this.steer.resetEpisode();
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
   }
@@ -520,6 +535,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   // ---------------------------------------------------------------- hits: flinch, with immunity and commitment
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.admit(ctx) || this.dead) return NO_HIT;
+    // a hit ends an unstuck step and its drop allowance at once (the knockback is the ordinary motor's)
+    if (this.home?.unstuck) this.home.unstuck = null;
     this.squad?.wake(); // SQUAD HOLD: a hit member wakes its whole cell
     // in the air over the palisade: not there yet — attacks pass through silently (no deflect, no impact)
     if (this.action === 'vault') return EVADED;
@@ -604,6 +621,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.mine()?.cancelSlash(this.id);
     this.endAction();
     this.dead = true;
+    this.endHome();
     this.assassinated = silent;
     this.seated = false;
     this.shoutIn = null;
@@ -862,6 +880,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.mine()?.members.delete(this.id); // S4: a body that left is no squad member
     this.endAction();
     this.dead = true;
+    this.endHome();
     this.left = true;
     this.deadTime = NINJA.corpseTime;
     this.vel = { x: 0, y: 0, z: 0 };
@@ -1216,6 +1235,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   rejectDuplicate(_ctx: SimContext, _ownerId?: number): void {
     if (this.left || this.retired || this.admitted) return;
     this.dead = true;
+    this.endHome();
     this.left = true;
     duplicateFound('bandit', this.id, this.groupId);
   }
@@ -1224,6 +1244,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (this.admitted && this.squad) return true;
     if (!this.admitted && !admitId(ctx, this)) {
       this.dead = true;
+      this.endHome();
       this.left = true;
       duplicateFound('bandit', this.id, this.groupId);
       return false;
@@ -1575,11 +1596,13 @@ export class BanditActor implements EnemyActor, HoldMember {
       }
       const goal = this.route[this.routeIdx];
       // (its patrol legs walk by the same RETURN rules: straight as before; the route when it stalls)
-      if (this.walkHome(ctx, goal, 0.4) === 'arrived') {
+      // (a patroller far off its route walks back by the home route; along its patrol it steers straight, as on main)
+      let off = Infinity;
+      for (const q of this.route) off = Math.min(off, distXZ(q, this.pos));
+      if (this.walkHome(ctx, goal, 0.4, off > BANDIT_AI.homeRouteFirst) === 'arrived') {
         this.home = null;
-        this.homePlanner?.release();
-        this.homePlanner = null;
-        this.plan = null;
+                this.homePlanner = null;
+        this.homePlan = null;
         this.routeIdx = (this.routeIdx + 1) % this.route.length;
         this.routePause = BANDIT_AI.patrolPause;
         this.steer.resetEpisode();
@@ -1591,12 +1614,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.walkHome(ctx);
       return;
     }
-    if (this.home) {
-      this.home = null;
-      this.homePlanner?.release();
-      this.homePlanner = null;
-      this.plan = null;
-    }
+    if (this.home) this.endHome();
     this.wantYaw = this.postYaw;
     // RE-ARM (the enemies coder's rule, shared terms): an ambush group that sprang and lost him re-arms once every living
     // member is unaware and back at its post — all at once
@@ -1622,15 +1640,14 @@ export class BanditActor implements EnemyActor, HoldMember {
    */
   /** RETURN: walk to `target` (its post; a patroller's current patrol point) — straight, by the home route when that
    *  stalls, the unstuck step and the back-off when there is none. 'arrived' within `arrive` m. */
-  private walkHome(ctx: SimContext, target: Vec3 = this.post, arrive = 0.3): 'arrived' | 'walking' {
+  private walkHome(ctx: SimContext, target: Vec3 = this.post, arrive = 0.3, routeFirst = true): 'arrived' | 'walking' {
     const now = ctx.time;
     const d = distXZ(this.pos, target);
     let h = this.home;
     if (h && distXZ(h.target, target) > 0.1) {
       // a new target (a patroller's next point): a fresh walk
-      this.homePlanner?.release();
-      this.homePlanner = null;
-      this.plan = null;
+            this.homePlanner = null;
+      this.homePlan = null;
       h = this.home = null;
     }
     if (!h) h = this.home = { target: { ...target }, best: d, t: now, planUntil: -Infinity, pauseUntil: -Infinity, backoff: BANDIT_AI.homeBackoff, unstuckTried: false, unstuck: null, unstuckFailedAt: null, anchor: { ...this.pos }, legT: now };
@@ -1654,10 +1671,12 @@ export class BanditActor implements EnemyActor, HoldMember {
         return 'walking';
       }
       h.unstuck = null;
+      h.forceUnstuck = false;
+      h.lastStallAt = null;
       h.planUntil = now + BANDIT_AI.homePlanFor;
       h.t = now;
       h.best = d;
-      this.plan = null;
+      this.homePlan = null;
       this.edge = null;
       this.steer.resetEpisode();
     }
@@ -1666,8 +1685,14 @@ export class BanditActor implements EnemyActor, HoldMember {
       h.t = now;
     }
     const stalled = now - h.t >= BANDIT_AI.homeStall;
+    // FAR FROM HOME (more than homeRouteFirst m: it lost him out there): the home route from the first step — straight
+    // steering across open ground is what walked it onto a rim it then slid off; near its post it steers straight, as
+    // on main
+    // (the King's group walks back under his management exactly as on main: no route-first, no forced unstuck)
+    const kingGroup = !!this.squad && KING_OF_SQUAD.has(this.squad);
+    const far = routeFirst && !kingGroup && d > BANDIT_AI.homeRouteFirst;
     let goal: Vec3 = target;
-    if (stalled || now < h.planUntil) {
+    if (stalled || far || now < h.planUntil) {
       if (stalled && now >= h.planUntil) {
         h.planUntil = now + BANDIT_AI.homePlanFor;
         h.t = now;
@@ -1681,22 +1706,44 @@ export class BanditActor implements EnemyActor, HoldMember {
       if (distXZ(this.pos, h.anchor) > 0.5) {
         h.anchor = { ...this.pos };
         h.legT = now;
-      } else if (now - h.legT >= BANDIT_AI.homeStall && this.plan?.path?.length) {
+      } else if (now - h.legT >= BANDIT_AI.homeStall && this.homePlan?.path?.length) {
         h.legT = now;
         const c = 1.5;
         const si = Math.round(this.pos.x / c);
         const sj = Math.round(this.pos.z / c);
-        const next = this.plan.path.find((q) => {
+        const next = this.homePlan.path.find((q) => {
           const di = Math.round(q.x / c) - si;
           const dj = Math.round(q.z / c) - sj;
           return (di || dj) && Math.abs(di) <= 1 && Math.abs(dj) <= 1;
         });
         if (next && this.homePlanner) this.homePlanner.excludeLeg(this.pos, next, now + BANDIT_AI.homeLegBan);
-        this.plan = null;
+        this.homePlan = null;
+        // a SECOND stall on a route leg where it stalled before: the route's first legs are no way out from here (under a
+        // deck, wading in a river's shallows, the grid's floor is not its feet's): the unstuck step, though a route exists
+        if (!kingGroup && h.lastStallAt && distXZ(this.pos, h.lastStallAt) < 0.5) {
+          h.forceUnstuck = true;
+          h.unstuckTried = false;
+        }
+        h.lastStallAt = { ...this.pos };
       }
-      const wp = this.routeWaypoint(ctx, target, Infinity, true, true);
+      let wp = h.forceUnstuck ? null : this.routeWaypoint(ctx, target, Infinity, true, true);
+      // OFF ITS LEG (the lead's ruling): slid or pushed more than 0.5 m off the line it walks, it re-plans from where it
+      // stands rather than pressing on toward a waypoint across ground the route kept away from
+      if (wp) {
+        if (!h.legTo || distXZ(h.legTo, wp) > 1e-6) {
+          h.legFrom = { ...this.pos };
+          h.legTo = { ...wp };
+        } else if (offLine(this.pos, h.legFrom!, h.legTo) > BANDIT_AI.homeOffLeg) {
+          this.homePlan = null;
+          h.legTo = null;
+          wp = null;
+          h.planUntil = Math.max(h.planUntil, now + BANDIT_AI.homePlanFor);
+          this.wantYaw = yawToward(this.pos, target);
+          return 'walking';
+        }
+      }
       if (wp) goal = wp;
-      else if (this.plan && this.plan.at === -Infinity) {
+      else if (this.homePlan && this.homePlan.at === -Infinity) {
         // the route home is still being searched (the planners' shared per-step budget): it waits for it, facing home
         h.planUntil = Math.max(h.planUntil, now + BANDIT_AI.homePlanFor);
         this.wantYaw = yawToward(this.pos, target);
@@ -1706,13 +1753,27 @@ export class BanditActor implements EnemyActor, HoldMember {
         // back-off cycle, the UNSTUCK step — straight to the nearest floor within reach a drop or a scramble away (off a
         // barricade's top, up off a cliff face), then a fresh route from there; else a back-off
         if (!h.unstuckTried) {
-          h.unstuckTried = true;
-          const to = this.unstuckSpot(ctx);
+          const to = h.unstuckCand ?? this.unstuckSpot(ctx);
           if (to) {
-            h.unstuck = { to, until: now + 2, start: now, from: { ...this.pos } };
-            this.plan = null;
-            return 'walking';
-          }
+            // only a destination it can walk home FROM (the home planner asked before it steps; its turn, its budget)
+            this.wantYaw = yawToward(this.pos, target);
+            if (!homeSearchTurn(ctx, this.id)) {
+              h.unstuckCand = to;
+              return 'walking';
+            }
+            const r = homePlannerFor(ctx.physics, R, H, BANDIT_AI.maxDrop).path(to, target, Infinity, now);
+            if (r === PENDING) {
+              h.unstuckCand = to;
+              return 'walking';
+            }
+            h.unstuckCand = null;
+            h.unstuckTried = true;
+            if (Array.isArray(r)) {
+              h.unstuck = { to, until: now + 2, start: now, from: { ...this.pos } };
+              this.homePlan = null;
+              return 'walking';
+            }
+          } else h.unstuckTried = true;
         }
         this.homeBackOff(now, h);
         return 'walking';
@@ -1723,7 +1784,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (r === 'arrived' && goal !== target) {
       // a waypoint reached: the route is walked past it (routeWaypoint drops only a FIRST point within 1 m — a route that
       // bends round a point it passed 1.3 m off would hand the same reached waypoint back for good)
-      const path = this.plan?.path;
+      const path = this.homePlan?.path;
       if (path) {
         const at = path.indexOf(goal);
         if (at >= 0 && at < path.length - 1) path.splice(0, at + 1);
@@ -1731,18 +1792,29 @@ export class BanditActor implements EnemyActor, HoldMember {
       return 'walking';
     }
     if (r === 'moving') return 'walking';
-    // the steerer gave up: the planner's route next; if the planner's route gave up too, a back-off
-    if (now < h.planUntil) this.homeBackOff(now, h);
-    else {
+    // the steerer gave up: the planner's route next; if the planner's route gave up too, the unstuck step once (a route
+    // whose first leg its steering refuses — under a deck, in a river's shallows), then a back-off
+    if (now < h.planUntil) {
+      if (!kingGroup && !h.unstuckTried && !h.forceUnstuck) {
+        h.forceUnstuck = true;
+        this.homePlan = null;
+      } else this.homeBackOff(now, h);
+    } else {
       h.planUntil = now + BANDIT_AI.homePlanFor;
       h.t = now;
       h.best = d;
     }
     return 'walking';
   }
+  /** RETURN over: its home state, route and planner reference dropped (arrival, awareness, death). */
+  private endHome(): void {
+    this.home = null;
+    this.homePlan = null;
+    this.homePlanner = null;
+  }
   /** The deepest drop its motor allows now: BANDIT_AI.maxDrop; homeUnstuckDrop during an UNSTUCK step (its point). */
   private dropNow(): number {
-    return this.home?.unstuck ? BANDIT_AI.homeUnstuckDrop : BANDIT_AI.maxDrop;
+    return this.home?.unstuck && this.aware === 'unaware' && this.action === 'none' ? BANDIT_AI.homeUnstuckDrop : BANDIT_AI.maxDrop;
   }
   /**
    * RE-ARM (the enemies coder's maybeRearmSquad, the same terms for a bandit ambush group): checked by an ambusher standing
@@ -1756,6 +1828,18 @@ export class BanditActor implements EnemyActor, HoldMember {
     const sq = this.squad;
     if (!sq || !sprungGroups.has(sq)) return;
     if (sq.melee.size > 0 || sq.throwers.size > 0) return;
+    // NEVER IN FRONT OF HIM: not while he stands inside the trigger (any member's), nor while he can see any living
+    // member hide (a clear line from his eyes to its chest within its unaware sight range); he walks in on ordinary
+    // unaware bandits at their posts, who notice him by the ordinary rules
+    const p = ctx.player;
+    if (p && p.alive()) {
+      for (const a of ctx.actors) {
+        if (!(a instanceof BanditActor) || a.groupId !== this.groupId || !a.alive()) continue;
+        const am = a.ambush;
+        if (am && distXZ(p.pos, am.at) <= am.radius && Math.abs(p.pos.y - am.at.y) <= BANDIT_AI.ambushBand) return;
+        if (distXZ(p.pos, a.pos) <= a.visionRange(false) && ctx.physics.lineOfSight({ x: p.pos.x, y: p.pos.y + 1.6, z: p.pos.z }, { x: a.pos.x, y: a.pos.y + 1.2, z: a.pos.z })) return;
+      }
+    }
     const living: BanditActor[] = [];
     const dead: Actor[] = [];
     for (const a of ctx.actors) {
@@ -1784,44 +1868,66 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** UNSTUCK: the nearest planner floor within homeUnstuckReach m (not its own cell), at most homeUnstuckDrop below its
    *  feet or homeUnstuckRise above them; null when there is none. */
   private unstuckSpot(ctx: SimContext): Vec3 | null {
-    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop);
+    // never in front of him: with the player within 6 m or in its sight, no unstuck step (it notices him by the ordinary
+    // rules instead)
+    const p = ctx.player;
+    if (p && p.alive()) {
+      const dp = distXZ(p.pos, this.pos);
+      if (dp <= BANDIT_AI.homeUnstuckPlayer) return null;
+      if (dp <= this.visionRange(false) && ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + BANDIT_AI.eyeHeight, z: this.pos.z }, { x: p.pos.x, y: p.pos.y + 1.2, z: p.pos.z })) return null;
+    }
+    const planner = homePlannerFor(ctx.physics, R, H, BANDIT_AI.maxDrop);
     const c = 1.5;
     const ci = Math.round(this.pos.x / c);
     const cj = Math.round(this.pos.z / c);
-    const n = Math.ceil(BANDIT_AI.homeUnstuckReach / c);
+    const own = planner.cell(ci, cj);
+    // its own cell's floor is not under its feet (a deck above it — wading under a bridge): the planner cannot see where
+    // it stands; the step out may be to the bank beyond the deck's edge, and is looked for twice as far
+    // (a floor BELOW its feet is a perch — the drop off it is the step; only a floor ABOVE them hides where it stands)
+    const hidden = own.y - this.pos.y > MOVE.stepHeight;
+    const ownOk = own.ok && !hidden;
+    const reach = hidden ? 2 * BANDIT_AI.homeUnstuckReach : BANDIT_AI.homeUnstuckReach;
+    const n = Math.ceil(reach / c);
     let best: Vec3 | null = null;
     let bestD = Infinity;
     for (let di = -n; di <= n; di++)
       for (let dj = -n; dj <= n; dj++) {
         if (!di && !dj) continue;
-        const q = this.planner.cell(ci + di, cj + dj);
+        const q = planner.cell(ci + di, cj + dj);
         if (!q.ok) continue;
         const dy = q.y - this.pos.y;
         if (dy < -BANDIT_AI.homeUnstuckDrop || dy > BANDIT_AI.homeUnstuckRise) continue;
+        // (a drop or a scramble: a floor within a step of its feet is the patch it already stands on — unless where it stands
+        // is no floor to the planner at all: wading in a river's shallows, the nearest dry floor is the step out)
+        if (ownOk && Math.abs(dy) <= MOVE.stepHeight) continue;
         const dd = Math.hypot(q.x - this.pos.x, q.z - this.pos.z);
-        if (dd > BANDIT_AI.homeUnstuckReach || dd >= bestD) continue;
+        if (dd > reach || dd >= bestD) continue;
+        // the ordinary body clearance from every other actor
+        let taken = false;
+        for (const a of ctx.actors) if (a !== this && a.alive() && distXZ(a.pos, q) < 2 * R + 0.1 && Math.abs(a.pos.y - q.y) < H) taken = true;
+        if (taken) continue;
         best = { x: q.x, y: q.y, z: q.z };
         bestD = dd;
       }
     return best;
   }
-  private homeBackOff(now: number, h: { pauseUntil: number; backoff: number; planUntil: number; t: number; best: number; unstuckTried: boolean }): void {
+  private homeBackOff(now: number, h: { pauseUntil: number; backoff: number; planUntil: number; t: number; best: number; unstuckTried: boolean; forceUnstuck?: boolean }): void {
     h.unstuckTried = false; // a fresh cycle after the pause: the unstuck step may be tried again
+    h.forceUnstuck = false;
     h.pauseUntil = now + h.backoff;
     h.backoff = Math.min(BANDIT_AI.homeBackoffMax, h.backoff * 2);
     // the retry after the pause asks the route first (straight steering already failed from here: no seconds of
     // "moving" without moving), then the unstuck step
     h.planUntil = h.pauseUntil + BANDIT_AI.homePlanFor;
     h.t = h.pauseUntil;
-    this.plan = null;
-    this.homePlanner?.release();
-    this.homePlanner = null; // released in back-off (a fresh one, and a fresh search, when it tries again)
+    this.homePlan = null;
+        this.homePlanner = null; // released in back-off (a fresh one, and a fresh search, when it tries again)
     this.edge = null;
     this.steer.resetEpisode();
     this.wish = { x: 0, z: 0 };
   }
   /** RETURN state (null at its post). */
-  private home: { target: Vec3; best: number; t: number; planUntil: number; pauseUntil: number; backoff: number; unstuckTried: boolean; unstuck: { to: Vec3; until: number; start: number; from: Vec3 } | null; unstuckFailedAt: Vec3 | null; anchor: Vec3; legT: number } | null = null;
+  private home: { target: Vec3; best: number; t: number; planUntil: number; pauseUntil: number; backoff: number; unstuckTried: boolean; unstuck: { to: Vec3; until: number; start: number; from: Vec3 } | null; unstuckCand?: Vec3 | null; forceUnstuck?: boolean; lastStallAt?: Vec3 | null; unstuckFailedAt: Vec3 | null; anchor: Vec3; legT: number; legFrom?: Vec3; legTo?: Vec3 | null } | null = null;
   private lookAround(dt: number): void {
     this.lookT += dt;
     if (this.lookT >= BANDIT_AI.lookSweep) {
@@ -2003,33 +2109,44 @@ export class BanditActor implements EnemyActor, HoldMember {
   private planner: GroundPlanner | null = null;
   /** RETURN: its home-route planner (motor-faithful descents; the cell store shared) — only while it walks home. */
   private homePlanner: GroundPlanner | null = null;
+  /** RETURN: its home route (never the chase's `plan`) and the home planner generation it was made in. */
+  private homePlan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
+  private homePlanGen = -1;
   private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
   /** The ground planner's next waypoint toward `goal` (replanned every second or when the goal moved 3 m; no route:
    *  retried after 2 s), about 4 m ahead; null without a route. */
   private planGen = 0;
   private routeWaypoint(ctx: SimContext, goal: Vec3, replanEvery = 1, avoidExcluded = false, home = false): Vec3 | null {
-    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop);
-    const planner = home ? (this.homePlanner ??= new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop, Infinity, true)) : this.planner;
+    if (!home && !this.planner) this.planner = new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop);
+    // (a HOME route lives in its own fields, from its own planner: a chase never reads it, and the home planner's searches
+    // spend their own budget — the chase planners are not touched, in behaviour as in code)
+    const planner = home ? (this.homePlanner ??= homePlannerFor(ctx.physics, R, H, BANDIT_AI.maxDrop)) : this.planner!;
+    const setPlan = (v: { goal: Vec3; path: Vec3[] | null; at: number } | null) => (home ? (this.homePlan = v) : (this.plan = v));
     // a gate or seal opened or closed since this route was made: it is void
     const g = planner.sync();
-    if (g !== this.planGen) {
+    if (home) {
+      if (g !== this.homePlanGen) {
+        this.homePlanGen = g;
+        this.homePlan = null;
+      }
+    } else if (g !== this.planGen) {
       this.planGen = g;
       this.plan = null;
     }
-    const p0 = this.plan;
+    const p0 = home ? this.homePlan : this.plan;
     const wait = p0 && !p0.path ? 2 : replanEvery;
     const due = !p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3);
     // (a home search waits its turn — one per step in the world — as a search under way: PENDING)
     if (due && home && !homeSearchTurn(ctx, this.id)) {
-      if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
+      if (!p0) setPlan({ goal: { ...goal }, path: null, at: -Infinity });
     } else if (due) {
       const r = planner.path(this.pos, goal, Infinity, ctx.time, avoidExcluded);
       // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
       if (r === PENDING) {
-        if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
-      } else this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+        if (!p0) setPlan({ goal: { ...goal }, path: null, at: -Infinity });
+      } else setPlan({ goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time });
     }
-    const path = this.plan?.path;
+    const path = (home ? this.homePlan : this.plan)?.path;
     if (!path || !path.length) return null;
     while (path.length > 1 && distXZ(this.pos, path[0]) < 1.0) path.shift();
     // (a home route's legs were each judged by its motor's own rules: it is walked leg by leg, no shortcut across ground

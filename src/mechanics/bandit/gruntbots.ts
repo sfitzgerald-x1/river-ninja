@@ -9,10 +9,10 @@
 // grunt it sees COMMIT, a perfect dodge's riposte) waits a seeded 0–3 frame delay from the cue's first visible frame,
 // one roll per occurrence, cleared when the cue ends (botkit Cues); the rolls come from their own seeded stream.
 //   jumpmash   — the aimed masher that also JUMPS on every tell it sees (B-BAND: jumping answers one swing, not a pack)
-import type { Action, Actor, InputState } from '../../core/contract';
+import type { Action, Actor, EnemySpawn, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { distXZ, Rng } from '../../core/math';
+import { distXZ, Rng, type Vec3 } from '../../core/math';
 import type { Player } from '../player';
 import { DEPTH } from '../combat/depth';
 import { BANDIT, MOVE } from '../shared/tuning';
@@ -25,6 +25,8 @@ export type GruntBot = 'facing' | 'aimed' | 'deliberate' | 'jumpmash';
 
 export interface PackResult {
   won: boolean;
+  /** Bandits of the pack dead at the end. */
+  kills: number;
   died: boolean;
   t: number;
   pipsLost: number;
@@ -33,17 +35,28 @@ export interface PackResult {
 }
 
 /** One fight of `kind` against `n` alerted bandits on a seeded layout (ring 3.5–6 m round the player). */
-export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30, trace?: (line: string) => void, onTick?: (doing: string, w: ReturnType<typeof setupReal>, p: Player) => void): PackResult {
+/** An AMBUSH instead of an alerted ring (RETURN's kiting measurement): its spawns and level, the player's start, and an
+ *  approach script — the input each step until it answers null (the ambush has sprung), then the bot fights. */
+export interface PackAmbush {
+  spawns: EnemySpawn[];
+  level: Level;
+  playerAt: Vec3;
+  approach: (w: ReturnType<typeof setupReal>, p: Player) => InputState | null;
+}
+
+export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30, trace?: (line: string) => void, onTick?: (doing: string, w: ReturnType<typeof setupReal>, p: Player) => void, ambush?: PackAmbush): PackResult {
   const rng = new Rng(0x9a7 + seed * 7919 + n * 31);
-  const spawns = Array.from({ length: n }, (_, k) => {
-    const a = rng.range(0, Math.PI * 2);
-    const d = rng.range(3.5, 6);
-    return spawn(301 + k, at(Math.sin(a) * d, 0, Math.cos(a) * d), a + Math.PI);
-  });
-  const w = setupReal(spawns, at(0, 0, 0), flatLevel(), 0);
+  const spawns = ambush
+    ? ambush.spawns
+    : Array.from({ length: n }, (_, k) => {
+        const a = rng.range(0, Math.PI * 2);
+        const d = rng.range(3.5, 6);
+        return spawn(301 + k, at(Math.sin(a) * d, 0, Math.cos(a) * d), a + Math.PI);
+      });
+  const w = setupReal(spawns, ambush ? ambush.playerAt : at(0, 0, 0), ambush ? ambush.level : flatLevel(), 0);
   const p = w.player as unknown as Player;
   w.step();
-  for (const b of w.bandits()) b.notice(w.ctx(), p.pos, 'group');
+  if (!ambush) for (const b of w.bandits()) b.notice(w.ctx(), p.pos, 'group');
   let pips = 0;
   w.sim.events.on('playerDamaged', (e) => (pips += e.amount));
   // the deliberate bot's reaction rolls (own stream: the layout above keeps its seed): a seeded 0–3 frame delay
@@ -200,8 +213,11 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30,
     return aimedAt(p, t, []);
   };
   let t = 0;
+  let approaching = !!ambush;
   for (let k = 0; k < Math.round(maxTime / DT) && p.alive() && living().length > 0; k++) {
-    w.step(policy());
+    const pre = approaching ? ambush!.approach(w, p) : null;
+    if (approaching && !pre) approaching = false;
+    w.step(pre ?? policy());
     t += DT;
     onTick?.(doing, w, p);
     if (trace)
@@ -214,5 +230,5 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30,
       }
   }
   void isBandit;
-  return { won: living().length === 0 && p.alive(), died: !p.alive(), t, pipsLost: pips, perfectDodges: perfects };
+  return { won: living().length === 0 && p.alive(), kills: w.bandits().filter((b) => !b.alive()).length, died: !p.alive(), t, pipsLost: pips, perfectDodges: perfects };
 }
