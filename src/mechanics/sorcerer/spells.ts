@@ -29,6 +29,9 @@ export const SORCERER = {
   drift: 2.4, // m/s between casts, while the distance suits him
   fly: 9, // m/s backing away or closing up: a little faster than the player's run (8.5), slower than his sprint (12.5), and what a throw leads in full (COMBAT.throwLeadSpeedCap)
   dart: { within: 8, speed: 18, reach: 13, every: 0.8 }, // a player this near (m) is left behind in one committed dart, past him if there is no room behind; s between darts
+  sidestep: false as boolean, // VARIANT (the Lead's, off until measured): outside his charge he darts aside from a shuriken thrown at him from more than sideFrom m; charging he cannot
+  sideFrom: 8,
+  side: 4.5, // m of that dart
   leash: 22, // m from his post: his own ground (see `Ground` in flight.ts for the lines he never crosses)
   // --- his rhythm ---
   charge: 1.2, // the tell, as long as the Empress's
@@ -41,7 +44,7 @@ export const SORCERER = {
   shaken: 2.0, // s at least from a hit to his next charge
   shove: 6, // m/s
   // --- spells ---
-  fan: { bolts: 3, spreadDeg: 40, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1 },
+  fan: { bolts: 3, spreadDeg: 40, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, lead: 0.5 }, // lead: the share of the player's SEEN speed the middle bolt is aimed ahead by, as the archers' arrows are (ARCHER.lead): holding one course is hit, turning or stopping is not
   ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
   patch: { radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6 },
   // --- fairness ---
@@ -182,9 +185,10 @@ export class Fire {
   }
 
   // ---- the fan
-  castFan(ctx: SimContext, from: Vec3, chest: Vec3, deps: EnemyDeps): Bolt[] {
+  castFan(ctx: SimContext, from: Vec3, chest: Vec3, going: Vec3, deps: EnemyDeps): Bolt[] {
     const F = SORCERER.fan;
-    const shot = solveShot(from, chest, BOLT);
+    const t = solveShot(from, chest, BOLT).flight * F.lead;
+    const shot = solveShot(from, { x: chest.x + going.x * t, y: chest.y, z: chest.z + going.z * t }, BOLT);
     const flat = Math.hypot(shot.dir.x, shot.dir.z);
     const mid = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z });
     const out: Bolt[] = [];

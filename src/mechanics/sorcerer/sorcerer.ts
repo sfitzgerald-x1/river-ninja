@@ -111,6 +111,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private side: 1 | -1;
   private dartUntil = -Infinity;
   private dartAt = -Infinity;
+  /** a shuriken the player has just thrown at him: the way it flies */
+  private incoming: { x: number; z: number } | null = null;
   private trail: Vec3[] = [];
   /** m his feet are above the ground under him: 0 standing at his post, SORCERER.height in a fight */
   private lift = 0;
@@ -174,7 +176,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { fan: 0, ring: 0 }, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, diedAt: NaN };
+  readonly stats = { casts: { fan: 0, ring: 0 }, broken: 0, calledOff: 0, darts: 0, sidesteps: 0, alertAt: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -309,7 +311,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         if (e.ownerId === this.playerId) this.dive = { ...e.from };
       }),
       ctx.events.on('throw', (e) => {
-        if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
+        if (e.ownerId !== this.playerId || (e.kind ?? 'shuriken') !== 'shuriken') return;
+        this.playerShots.add(e.projectileId);
+        if (SORCERER.sidestep) this.watchThrow(e.pos, e.vel);
       }),
       ctx.events.on('projectileImpact', (e) => {
         this.fire.onImpact(now(), e.projectileId, e.pos, e.onEntity);
@@ -616,6 +620,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     if (this.struck && (this.struckT += dt) >= this.struckFor - 1e-9) this.struck = null;
     if (this.act !== 'none') this.stepCast(ctx);
+    if (this.struck || this.act === 'charge' || this.aware !== 'alert') this.incoming = null;
     if (!this.struck && this.act === 'charge') {
       // charging he hangs almost still, unless the player comes on: then he gives ground as he charges
       const P = this.target(ctx);
@@ -630,6 +635,39 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
 
   // ---------------------------------------------------------------- his casts
+  /** Is this throw meant for him (it would pass within 3 m), and from far enough away to be seen coming? */
+  private watchThrow(from: Vec3, vel: Vec3): void {
+    const c = chestOf(this);
+    const d = { x: c.x - from.x, y: c.y - from.y, z: c.z - from.z };
+    const v = Math.hypot(vel.x, vel.y, vel.z) || 1;
+    const along = (d.x * vel.x + d.y * vel.y + d.z * vel.z) / v;
+    const wide = Math.sqrt(Math.max(0, d.x * d.x + d.y * d.y + d.z * d.z - along * along));
+    const flat = Math.hypot(vel.x, vel.z) || 1;
+    if (along > SORCERER.sideFrom && wide < 3) this.incoming = { x: vel.x / flat, z: vel.z / flat };
+  }
+  /** The sidestep: one short dart across the throw's path, to whichever side has room. */
+  private stepAside(ctx: SimContext): boolean {
+    const t = this.incoming;
+    this.incoming = null;
+    if (!t || !this.seen || ctx.time < this.dartAt || this.lift < SORCERER.height - 1) return false;
+    for (const side of [this.side, -this.side as 1 | -1]) {
+      const dir = { x: t.z * side, z: -t.x * side };
+      if (this.ground!.reach(ctx, this.pos, dir, SORCERER.side) < SORCERER.side - 1e-6) continue;
+      this.side = side;
+      this.dartFor(ctx, dir, SORCERER.side);
+      this.stats.sidesteps++;
+      return true;
+    }
+    return false;
+  }
+  private dartFor(ctx: SimContext, dir: { x: number; z: number }, len: number): void {
+    const D = SORCERER.dart;
+    this.dartUntil = ctx.time + len / D.speed;
+    this.dartAt = this.dartUntil + D.every;
+    this.vel.x = dir.x * D.speed;
+    this.vel.z = dir.z * D.speed;
+    this.go(dir, D.speed);
+  }
   private stepCast(ctx: SimContext): void {
     this.actT += ctx.dt;
     if (this.act === 'cast') {
@@ -654,7 +692,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.stats.casts.ring++;
     } else if (spell === 'fan' && p && p.alive() && this.sinceSeen <= NINJA.trackGrace && this.castAt) {
       const chest = this.seen ? chestOf(p) : { x: this.castAt.x, y: this.castAt.y + 1, z: this.castAt.z };
-      for (const b of this.fire.castFan(ctx, { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chest, this.deps)) noteArrow(ctx.physics, b, this, p.id);
+      for (const b of this.fire.castFan(ctx, { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chest, this.lastKnownVel, this.deps)) noteArrow(ctx.physics, b, this, p.id);
       this.stats.casts.fan++;
     } else {
       this.stats.calledOff++; // the player is out of his sight: nothing leaves his hand
@@ -737,6 +775,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const P = this.target(ctx);
     if (!P) return;
     this.wantYaw = yawToward(this.pos, P);
+    if (this.incoming && this.stepAside(ctx)) return;
     if (this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none' && this.tryCast(ctx, P)) return;
     this.keepAway(ctx, P);
   }
@@ -812,12 +851,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       far = len;
     }
     if (!best) return false;
-    this.dartUntil = ctx.time + far / D.speed;
-    this.dartAt = this.dartUntil + D.every;
+    this.dartFor(ctx, best, far);
     this.stats.darts++;
-    this.vel.x = best.x * D.speed;
-    this.vel.z = best.z * D.speed;
-    this.go(best, D.speed);
     return true;
   }
   /** Fly toward `to` as directly as his ground allows; true when there, or when no nearer point can be flown to. */

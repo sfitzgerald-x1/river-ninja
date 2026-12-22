@@ -2,7 +2,7 @@
 // greybox range. Scenes: 1 one sorcerer · 2 the same sorcerer with two red ninjas. N starts the scene again, T changes it.
 // He is drawn by the characters renderer; ?chars=grey (or B) shows the simple stand-in made here instead.
 // ?ground=journey: the same two scenes on the real ground of the journey.
-// URL options (screenshots): ?scene=1|2 · ?alert=1 · ?freeze=charge|ring|fan|hit|fall · ?view=side · ?near=1 · ?turn=1 · ?debug=1 · ?hp=500
+// URL options (screenshots): ?scene=1|2 · ?alert=1 · ?freeze=charge|ring|fan|hit|fall · ?view=side · ?chase=run|sprint · ?near=1 · ?turn=1 · ?debug=1 · ?hp=500
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -22,7 +22,7 @@ import { createPlayer } from '../../mechanics/player';
 import { buildHudView, byClass, spawnEnemies, type EnemyActor } from '../../mechanics/shared/enemy';
 import { fireField } from '../../mechanics/shared/fire';
 import { PLAYER } from '../../mechanics/shared/tuning';
-import { createSorcerer, isSorcerer } from '../../mechanics/sorcerer';
+import { createSorcerer, Ground, isSorcerer } from '../../mechanics/sorcerer';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkPost } from '../../render/ink';
 import { InkVfx } from '../../render/vfx';
@@ -35,9 +35,24 @@ const stage = createStage();
 // ?ground=journey: the REAL ground of the journey, drawn as in the game, with his spawns alone on it (this page only: he is
 // placed in no level). SPOT: open road after the first boss with room for his flight (`Ground`).
 const REAL = params.get('ground') === 'journey';
-const SPOT = { x: -25, z: 10, yaw: (18 * Math.PI) / 180 }; // the forest road of leg 2, 79 m from the nearest shrine
+const SPOT = { x: -25, z: 10 }; // the forest road of leg 2, 79 m from the nearest shrine
 const level = REAL ? buildJourney(1) : makeTestLevel();
-const YAW = REAL ? SPOT.yaw : 0;
+const sim = new Sim(level);
+/** Where the player starts from: the longest way over open, dry, level ground from his post (the sorcerer's own test). */
+const YAW = (() => {
+  if (!REAL) return 0;
+  const post = { x: SPOT.x, y: sim.physics.terrainHeight(SPOT.x, SPOT.z), z: SPOT.z };
+  const g = new Ground(level, post);
+  const c = sim.context(emptyInput(), FIXED_DT);
+  let best = 0;
+  let most = -1;
+  for (let i = 0; i < 48; i++) {
+    const a = (i * Math.PI) / 24;
+    const l = g.reach(c, post, { x: Math.sin(a), z: Math.cos(a) }, 21.5);
+    if (l > most) [best, most] = [a, l];
+  }
+  return best + Math.PI; // (he looks back along it at the post)
+})();
 const O = REAL ? { x: SPOT.x, z: SPOT.z } : { x: -34, z: 22 };
 /** `ahead` m past his post along the way the player looks, `left` m aside */
 const place = (ahead: number, left = 0) => {
@@ -45,7 +60,7 @@ const place = (ahead: number, left = 0) => {
   const z = O.z + Math.cos(YAW) * ahead - Math.sin(YAW) * left;
   return { x, y: 0, z };
 };
-const START = place(params.get('near') === '1' ? -16 : -22); // (?near=1: a screenshot need not wait for the approach)
+const START = place(params.get('near') === '1' ? -16 : -21); // (?near=1: a screenshot need not wait for the approach)
 const S = (id: number, ahead: number, left: number, cls: EnemySpawn['class']): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: place(ahead, left), yaw: YAW + Math.PI, groupId: 20 });
 const SCENES: { name: string; spawns: EnemySpawn[] }[] = [
   { name: '1: one sorcerer', spawns: [S(501, 0, 0, 'sorcerer')] },
@@ -53,7 +68,6 @@ const SCENES: { name: string; spawns: EnemySpawn[] }[] = [
 ];
 let scene = params.get('scene') === '2' ? 1 : 0;
 
-const sim = new Sim(level);
 for (const q of [START, ...SCENES.flatMap((c) => c.spawns.map((e) => e.pos))]) q.y = sim.physics.groundHeight(q.x, q.z, sim.physics.terrainHeight(q.x, q.z) + 1).y;
 const kit = createCombatKit();
 const player = createPlayer({ spawn: START, yaw: YAW, combat: kit.combat, maxHp: Number(params.get('hp')) || PLAYER.hearts.start });
@@ -153,6 +167,7 @@ const standIn = new StandIn();
 let debug = params.get('debug') === '1';
 let frozen = false;
 const freeze = params.get('freeze');
+const chase = params.get('chase'); // run | sprint
 let alertPending = params.get('alert') === '1';
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
@@ -212,7 +227,17 @@ pocOverlay('The Sorcerer', [
 const prev = new Map<number, Vec3>();
 const loop = new Loop({
   step(dt) {
+    if (chase) {
+      // (to watch: the camera on him, running straight at him all the time)
+      const h = enemies.find(isSorcerer);
+      if (h?.alive()) cam.yaw = Math.atan2(h.pos.x - player.pos.x, h.pos.z - player.pos.z);
+    }
     const i = input.sample(dt);
+    if (chase && !frozen) {
+      i.down.forward = true;
+      i.move = { x: 0, y: 1 };
+      if (chase === 'sprint') i.down.sprint = true;
+    }
     if (i.pressed.debug) debug = !debug;
     if (alertPending && sim.time > 0.3) {
       alertPending = false;
@@ -229,7 +254,7 @@ const loop = new Loop({
     const d = enemies.find(isSorcerer)?.debug();
     if (!freeze || !d) return;
     if (freeze === 'charge' && d.act === 'charge' && d.actT > 0.8) frozen = true;
-    if (freeze === 'hit' && d.struck && d.lift > 5) frozen = true;
+    if (freeze === 'hit' && enemies.some((e) => isSorcerer(e) && e.view().anim === 'hurt' && e.view().animProgress > 0.3)) frozen = true;
     if (freeze === 'fall' && enemies.some((e) => isSorcerer(e) && e.isDead() && e.pos.y > 1 && e.pos.y < 5)) frozen = true;
     if (freeze === 'ring' && d.act === 'charge' && d.spell === 'ring' && d.actT > 0.8) frozen = true;
     if (freeze === 'fan' && d.act === 'cast' && d.actT > 0.3) frozen = true;
@@ -253,8 +278,9 @@ const loop = new Loop({
     const him = views.find((v) => v.ninjaClass === 'sorcerer');
     if (params.get('view') === 'side' && him) {
       const mid = { x: (him.pos.x + player.pos.x) / 2, z: (him.pos.z + player.pos.z) / 2 };
-      stage.camera.position.set(mid.x + 15, 5, mid.z);
-      stage.camera.lookAt(mid.x, 4, mid.z);
+      const y = sim.physics.terrainHeight(mid.x, mid.z);
+      stage.camera.position.set(mid.x + 15 * Math.cos(YAW), y + 5, mid.z - 15 * Math.sin(YAW));
+      stage.camera.lookAt(mid.x, y + 4, mid.z);
     }
     const k = trauma * trauma * 0.35;
     const vs = vfx.shakeOffset();

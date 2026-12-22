@@ -14,6 +14,10 @@ export type Tier = 'decent' | 'skilled';
 export interface SorcererBotOptions {
   /** 'him': throws at him whenever nobody is on top of him; 'reds': the men on the ground first; 'never': does not throw */
   first: 'him' | 'reds' | 'never';
+  /** throws only while he charges (a player who has learned the sidestep) */
+  wait?: boolean;
+  /** a player who never throws and answers a fan by turning round instead of rolling; between fans he circles */
+  circle?: 'steady' | 'turns';
   /** s between throws, whatever he holds (one per refill: COMBAT.shurikenRegen) */
   every?: number;
   /** counted over all fights: seconds alive with him alive, and of those with an empty hand */
@@ -48,6 +52,9 @@ export const sorcererBot =
     let fan: { from: number; until: number; side: 1 | -1; rolled: boolean } | null = null;
     const zones = new Map<number, { pos: Vec3; r: number; from: number }>();
     let throwAt = -1;
+    let charge: { from: number } | null = null;
+    let way: 1 | -1 = 1;
+    let turnAt = Infinity;
     let dry = 0;
     return (s) => {
       for (const e of s.events) {
@@ -74,6 +81,21 @@ export const sorcererBot =
       }
       const look = him ? s.chest(him) : near ? s.chest(near) : null;
       if (!look) return emptyInput();
+      if (him?.castPhase === 'charge') {
+        if (!charge) {
+          const r = T.tell(rng);
+          charge = { from: r.miss ? Infinity : s.t + r.react };
+        }
+      } else charge = null;
+      if (o.circle) {
+        // (he keeps one direction; 'turns': he reverses, a reaction after each fan has left)
+        if (o.circle === 'turns' && s.events.some((e) => e.type === 'throw' && e.p.kind === 'fireBolt')) turnAt = Math.min(turnAt, fan ? fan.from : Infinity);
+        if (s.t >= turnAt) {
+          way = -way as 1 | -1;
+          turnAt = Infinity;
+        }
+        return strafe(s, look, yawFrom(me, look) + (way * Math.PI) / 2);
+      }
       // 1. out of the marked ring, and off burning ground
       if (ring && s.t > ring.until) ring = null;
       const under = ring && s.t >= ring.from && distXZ(me, ring.at) < SORCERER.ring.outer + 0.3 ? ring.at : ([...zones.values()].find((z) => s.t >= z.from && distXZ(me, z.pos) < z.r + 0.2)?.pos ?? null);
@@ -87,7 +109,7 @@ export const sorcererBot =
       if (near && (!him || o.first === 'reds' || s.dist(near) < 4.5)) return melee({ ...s, enemies: others });
       if (!him) return emptyInput();
       // 4. him: throw, at a person's pace, with a person's aim
-      if (o.first !== 'never' && s.ammo > 0 && s.t >= throwAt && s.dist(him) < 22) {
+      if (o.first !== 'never' && s.ammo > 0 && s.t >= throwAt && s.dist(him) < 22 && (!o.wait || (charge && s.t >= charge.from))) {
         throwAt = s.t + (o.every ?? T.gap(rng));
         const off = ((rng.next() * 2 - 1) * T.aimDeg * Math.PI) / 180;
         const c = Math.cos(off);

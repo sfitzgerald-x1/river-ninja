@@ -339,6 +339,20 @@ describe('the fan', () => {
     expect(((Math.max(...yaw) - Math.min(...yaw)) * 180) / Math.PI).toBeCloseTo(SORCERER.fan.spreadDeg, 0);
     expect(w.events('playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0)).toBe(1);
   });
+  // (a player who holds one course is hit; one who turns as the bolts leave, or stands and steps aside, is not)
+  it('leads a steady runner by half his seen speed: circling is no shelter, turning back as it leaves him is', () => {
+    const lost = (play: (t: number, w: Arena) => string[]) => {
+      const w = watcher({}, 16);
+      w.run(30, (t) => facing(w, play(t, w)));
+      return { hearts: w.events('playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0), fans: w.sorcerers[0].stats.casts.fan };
+    };
+    const steady = lost(() => ['left']);
+    // turns round 0.25 s after each fan leaves him
+    const turner = lost((t, w) => (w.events('throw', (p) => p.ownerId === 301).filter((_, k) => k % 3 === 0).filter((e) => t - e.time >= 0.25).length % 2 ? ['right'] : ['left']));
+    console.log(`[sorcerer] 30 s of circling him: ${steady.hearts} hearts lost to ${steady.fans} fans; turning back 0.25 s after each fan: ${turner.hearts} to ${turner.fans}`);
+    expect(steady.hearts).toBeGreaterThanOrEqual(2);
+    expect(turner.hearts).toBeLessThan(steady.hearts);
+  });
   // the Lead's row: through the game's camera, no fan begins while any of him is off the player's screen
   for (const [name, play] of [
     ['a player who looks at him and stands', (w: Arena) => facing(w)],

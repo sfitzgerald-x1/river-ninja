@@ -1,16 +1,18 @@
 // The sorcerer's measured fights (real player, real combat kit, the shared bench). A small subset always runs; MEASURE=1
 // prints the full tables the Mechanics Lead's targets are read from. Run it alone, with --maxWorkers=1. Shurikens only: no
 // ability is unlocked (before the Empress the player has no fire).
-//   alone, a decent player: dead within 20 s, ≤ 1 heart at the median · never throwing: ≥ 3 hearts in 30 s
-//   with two reds or two bandits: 0 deaths in 60 at full hearts, ≤ 1 in 50 two hearts down, ≤ 3 hearts at the median
+// THE BAR (the Lead, fixed before the runs; a decent player): alone: 0 deaths in 60 at 5 hearts and at 3, ≤ 1 heart at the
+//   median, ≥ 2 casts at the median, 10–20 s, dead before any cast in ≤ 1 of 5 · never throwing and keeping one direction:
+//   ≥ 3 hearts in 30 s; turning in answer to each fan: ≤ 1 · with two reds / two bandits, either order: 0 deaths in 60 at 5,
+//   ≤ 1 in 50 at 3 (on 80), ≤ 3 hearts at the median, more than the pair alone costs · an empty hand never > 4 s
 import { describe, expect, it, vi } from 'vitest';
 import { createBandit } from '../bandit';
 import { fight, type EnemyMaker, type FightResult } from '../combat/bench';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
-import { COMBAT, PLAYER } from '../shared/tuning';
+import { PLAYER } from '../shared/tuning';
 import { ignoringBot, sorcererBot, type SorcererBotOptions, type Tier } from './bots';
-import { createSorcerer, type SorcererActor } from './index';
+import { createSorcerer, SORCERER, type SorcererActor } from './index';
 
 vi.setConfig({ testTimeout: 3_600_000 });
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
@@ -23,11 +25,11 @@ interface Row {
   him: SorcererActor[];
   hand: NonNullable<SorcererBotOptions['hand']>;
 }
-function cohort(tier: Tier | 'stand' | 'walk', mates: Mates, n: number, o: { first?: SorcererBotOptions['first']; every?: number; hearts?: number; maxTime?: number } = {}): Row {
+function cohort(tier: Tier | 'stand' | 'walk', mates: Mates, n: number, o: { first?: SorcererBotOptions['first']; every?: number; wait?: boolean; circle?: SorcererBotOptions['circle']; hearts?: number; maxTime?: number } = {}): Row {
   const him: SorcererActor[] = [];
   const hand = { total: 0, empty: 0, longest: 0 };
   const mate: EnemyMaker = mates === 'bandits' ? createBandit : createNinja;
-  const bot = tier === 'stand' || tier === 'walk' ? ignoringBot(tier === 'walk') : sorcererBot(tier, { first: o.first ?? 'him', every: o.every, hand });
+  const bot = tier === 'stand' || tier === 'walk' ? ignoringBot(tier === 'walk') : sorcererBot(tier, { first: o.first ?? 'him', every: o.every, wait: o.wait, circle: o.circle, hand });
   const rs = Array.from({ length: n }, (_, k) =>
     fight({
       player: createPlayer,
@@ -74,21 +76,30 @@ describe('the sorcerer, measured', () => {
     expect(Math.min(...b.rs.map((r) => r.pipsLost))).toBeGreaterThanOrEqual(2);
   });
 
-  it.runIf(MEASURE)('alone', () => {
-    for (const tier of ['decent', 'skilled'] as const) print(`alone, ${tier}`, cohort(tier, 'none', 60));
-    print('alone, decent, one shuriken per refill (2.5 s)', cohort('decent', 'none', 40, { every: COMBAT.shurikenRegen }));
-    print('alone, decent, dodging but never throwing, 30 s', cohort('decent', 'none', 40, { first: 'never', maxTime: 30 }));
-    for (const how of ['stand', 'walk'] as const) print(`alone, ignored 30 s (${how})`, cohort(how, 'none', 20, { maxTime: 30 }));
-  });
-
-  for (const mates of ['reds', 'bandits'] as const)
-    it.runIf(MEASURE)(`with two ${mates}`, () => {
-      for (const first of ['him', 'reds'] as const) {
-        const who = first === 'him' ? 'him first' : 'the men on the ground first';
-        print(`two ${mates}, decent, ${who}, full hearts`, cohort('decent', mates, 60, { first }));
-        print(`two ${mates}, decent, ${who}, two hearts down`, cohort('decent', mates, 50, { first, hearts: FULL - 2 }), FULL - 2);
+  const flag = SORCERER as { sidestep: boolean };
+  for (const sidestep of [false, true])
+    it.runIf(MEASURE)(sidestep ? 'VARIANT B: the fan leads, and he sidesteps throws outside his charge' : 'VARIANT A: the fan leads', () => {
+      flag.sidestep = sidestep;
+      try {
+        const V = sidestep ? 'B' : 'A';
+        const plays: [string, { wait?: boolean }][] = sidestep ? [['throws at will', {}], ['waits for the charge', { wait: true }]] : [['throws at will', {}]];
+        for (const [how, o] of plays) {
+          print(`${V} alone, decent, ${how}, 5 hearts`, cohort('decent', 'none', 60, o));
+          print(`${V} alone, decent, ${how}, 3 hearts`, cohort('decent', 'none', 60, { ...o, hearts: 3 }), 3);
+          print(`${V} alone, skilled, ${how}`, cohort('skilled', 'none', 40, o));
+          for (const mates of ['reds', 'bandits'] as const)
+            for (const first of ['him', 'reds'] as const) {
+              const who = `${first === 'him' ? 'him' : 'the pair'} first, ${how}`;
+              print(`${V} two ${mates}, decent, ${who}, 5 hearts`, cohort('decent', mates, 60, { ...o, first }));
+              print(`${V} two ${mates}, decent, ${who}, 3 hearts`, cohort('decent', mates, 80, { ...o, first, hearts: 3 }), 3);
+            }
+        }
+        if (sidestep) return;
+        for (const circle of ['steady', 'turns'] as const) print(`never throws, circles 30 s (${circle})`, cohort('decent', 'none', 40, { first: 'never', circle, maxTime: 30 }));
+        print('never throws, rolls from each fan, 30 s', cohort('decent', 'none', 40, { first: 'never', maxTime: 30 }));
+      } finally {
+        flag.sidestep = false;
       }
-      print(`two ${mates}, skilled, him first, full hearts`, cohort('skilled', mates, 20));
     });
   // (the same two men without him: what he adds)
   it.runIf(MEASURE)('the same camps without him', () => {
