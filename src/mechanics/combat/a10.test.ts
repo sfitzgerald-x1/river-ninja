@@ -112,6 +112,25 @@ describe('A10 THE FINISHER', () => {
     dieAndResume(false);
     expect(attempt()).toEqual([]);
   });
+  it('the `Finish` prompt never outlives its enemy: gone at once when forgetKills names it (another id leaves it), and with the player\'s death', () => {
+    const w = arena([dummy(50, AT(-20, 1.6), { hp: 80, ...ALERT })]);
+    markFinishable(w.ds[0], w);
+    w.step(view(w), 2);
+    expect(hud(w).prompt).toBe('Finish');
+    // no update between the call and the look: what the HUD would show during the spawn-in
+    w.kit.combat.forgetKills([51]);
+    expect(hud(w).prompt).toBe('Finish');
+    w.kit.combat.forgetKills([50]);
+    expect(hud(w).prompt).toBeNull();
+    // and by the death alone
+    markFinishable(w.ds[0], w);
+    w.step(view(w), 2);
+    expect(hud(w).prompt).toBe('Finish');
+    deliverHit(w.sim.context(emptyInput(), FIXED_DT), w.p, makeHit({ id: 999, pos: { x: w.p.pos.x, y: 0, z: w.p.pos.z + 1 } }, w.p, { kind: 'enemySlash', damage: 99, knockback: 1, heavy: false }));
+    w.step(view(w));
+    expect(w.p.alive()).toBe(false);
+    expect(hud(w).prompt).toBeNull();
+  });
   it("the prompt shows on a finishable enemy in front within range; the attack button executes it (kind 'finisher', lethal) and heals a whole pip", () => {
     const w = arena([dummy(50, AT(-20, 1.6), { hp: 80, ...ALERT })]);
     hurt(w, 2);

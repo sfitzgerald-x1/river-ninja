@@ -884,6 +884,35 @@ describe('a gate with keepers who stand far apart', () => {
     expect([again.backs.length, again.shut(), again.released]).toEqual([PUT_BACK_TRIES, false, [101]]);
   });
 
+  it('stranded alive on a block, with no room at his post: the first failed try still counts at the second, and he is let go (Sol)', () => {
+    const UP = { x: 9.5, y: 6, z: 21.5 };
+    const r = wide(GATE, undefined, [101], () => false);
+    Object.assign(r.man(101).pos, UP);
+    r.run(STRANDED_S + 0.5);
+    expect([r.backs.length, r.shut()]).toEqual([1, true]);
+    r.run(STRANDED_S - 1); // (far longer than SETTLED_S)
+    expect([r.backs.length, r.shut()]).toEqual([1, true]);
+    r.run(LIFT_CLEAR_S + 1.5);
+    expect([r.backs.length, r.shut(), r.released]).toEqual([PUT_BACK_TRIES, false, [101]]);
+  });
+
+  it('home again after a failed try, or with a way home: that try no longer counts', () => {
+    const UP = { x: 9.5, y: 6, z: 21.5 };
+    for (const [free, seconds] of [[POSTS[0], 1], [{ x: 14, y: 0, z: -30 }, STRANDED_S + 1]] as const) {
+      const r = wide(GATE, undefined, [101], () => false);
+      Object.assign(r.man(101).pos, UP);
+      r.run(STRANDED_S + 0.5);
+      expect(r.backs.length).toBe(1);
+      Object.assign(r.man(101).pos, free);
+      r.run(seconds);
+      Object.assign(r.man(101).pos, UP);
+      r.run(STRANDED_S + LIFT_CLEAR_S + 1);
+      expect([r.backs.length, r.shut()]).toEqual([2, true]); // (the first of two again)
+      r.run(STRANDED_S + LIFT_CLEAR_S + 1);
+      expect([r.backs.length, r.shut(), r.released]).toEqual([3, false, [101]]);
+    }
+  });
+
   it('the way home: over a step, a slope and one jump; not down from a block, nor up a sheer terrace', () => {
     const ph = wide().sim.physics;
     expect(canWalkToPost(ph, { x: 14, y: 0, z: -30 }, POSTS[0])).toBe(true);

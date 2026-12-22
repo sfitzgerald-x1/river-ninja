@@ -51,7 +51,10 @@ it('draws the outer fortress wall, its towers, gatehouse and water gate exactly 
   const drawn=courtCourses(L.solids);
   expect(drawn.some(s=>s.tag===FORTRESS_CAP.tag)).toBe(false);
   expect(drawn.filter(s=>capped.has(s.id))).toEqual(bare.solids.filter(s=>capped.has(s.id)));
-  expect(drawn).toEqual(courtCourses(bare.solids));
+  // (a piece built after the strips, the gorge's corner stone, has its number moved on by exactly their count: they lie in one block)
+  const ids=caps.map(s=>s.id).sort((a,b)=>a-b),last=ids[ids.length-1];
+  expect(ids).toEqual(ids.map((_,i)=>ids[0]+i));
+  expect(drawn.map(s=>s.id>last?{...s,id:s.id-ids.length}:s)).toEqual(courtCourses(bare.solids));
   // (the level itself keeps its strips)
   expect(L.solids.filter(s=>s.tag===FORTRESS_CAP.tag)).toEqual(caps);
 },300_000);

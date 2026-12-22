@@ -9,12 +9,14 @@ import { box3, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
 import { forgetSquads, prepareNav } from '../mechanics/enemies';
+import { forgetWhites } from '../mechanics/phantom';
 import type { Player } from '../mechanics/player';
 import { fireField } from '../mechanics/shared/fire';
 import { REWARD } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world';
 import { GateKeepers, HIDDEN_S } from './gateKeepers';
 import { Pickups } from './pickups';
+import { RunTracker } from './run';
 import { components } from './registry';
 import { ShrineTracker, dropInFlightProjectiles, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose } from './resume';
 import { applySaveToLevel, fortGroups, parseSave, serializeSave, type RunSave } from './runSave';
@@ -91,7 +93,7 @@ function page(saved: RunSave | null = null, level = makeLevel()) {
   const rewind = () => {
     fallen = [];
     const back = resetWorld<SimContext, Actor>(sim, point, spawns, groups, beaten, [], ctx(), {
-      forget: () => { forgetSquads(sim.physics); dropInFlightProjectiles(sim); fireField(sim.physics).clear(ctx()); keepers.forget(); },
+      forget: () => { forgetSquads(sim.physics); forgetWhites(sim.physics); dropInFlightProjectiles(sim); fireField(sim.physics).clear(ctx()); keepers.forget(); },
       shut: (o) => barred.reset(o),
       refill: (s) => pickups.reset(s),
       spawn: (s) => components.spawnSome(sim, level, s),
@@ -436,5 +438,36 @@ describe('the real journey', () => {
     p.run();
     step = performance.now() - step;
     console.log(`REBUILD ${all.length} enemies: ${ms.map((n) => n.toFixed(1)).join(', ')} ms; the first step after it ${step.toFixed(1)} ms`);
+  });
+
+  it('a stealth kill, a death, the same stealth kill again: healed both times, and he counts once (the lead)', { timeout: 240_000 }, () => {
+    const level = buildJourney(1), physics = new Sim(level).physics;
+    // a blade on his own, on level ground, with room behind him
+    const behind = (e: EnemySpawn): Vec3 => ({ x: e.pos.x - Math.sin(e.yaw) * 1.8, y: e.pos.y, z: e.pos.z - Math.cos(e.yaw) * 1.8 });
+    const near = (e: EnemySpawn, m: number) => level.spawns.enemies.some((o) => o !== e && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < m && Math.abs(o.pos.y - e.pos.y) < 8);
+    const alone = level.spawns.enemies.find((e) => {
+      const b = behind(e);
+      return e.kind === 'ninja' && (e.class ?? 'blade') === 'blade' && !e.ambush && !near(e, 12) && Math.abs(physics.groundHeight(b.x, b.z, b.y + 0.5).y - e.pos.y) < 0.15
+        && physics.lineOfSight({ ...b, y: b.y + 1 }, { ...e.pos, y: e.pos.y + 1 }) && physics.isFree(box3(b.x - 0.4, b.y + 0.2, b.z - 0.4, b.x + 0.4, b.y + 1.8, b.z + 0.4));
+    })!;
+    expect(alone, 'a blade standing alone').toBeDefined();
+    const p = page(null, level), heals: GameEvents['heal'][] = [];
+    const count = new RunTracker(p.sim.events, () => p.player.id, () => '', () => 0, 0, { resumeOnDeath: true });
+    count.start();
+    p.sim.events.on('heal', (e) => heals.push(e));
+    for (const life of [1, 2]) {
+      const him = p.enemy(alone.id)!;
+      expect([him.hp(), him.awareness()], `life ${life}`).toEqual([him.maxHp(), 'unaware']);
+      p.run(0.5);
+      p.strike(p.player, 2);
+      p.player.teleport(behind({ ...alone, pos: him.pos, yaw: him.yaw }), p.sim.context(emptyInput(), FIXED_DT), him.yaw);
+      const held = (n: number, pressed: Action[] = []) => { for (let i = 0; i < n; i++) p.sim.step(scriptedInput(['sneak'], pressed), FIXED_DT); };
+      held(15);
+      held(1, ['attack']);
+      held(120);
+      expect(him.hp(), `life ${life}: enemy ${alone.id}`).toBe(0);
+      expect([heals.filter((e) => e.source === 'assassination').length, count.uniqueKills], `life ${life}`).toEqual([life, 1]);
+      if (life === 1) p.die();
+    }
   });
 });

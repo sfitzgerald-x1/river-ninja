@@ -937,10 +937,11 @@ export interface Checkpoint {
   /** A MINI-BOSS'S EXIT (Fort.id): a resume point nobody walks to. It is reached in the step this fort's boss falls, whether or
    *  not the player outlives him, and never otherwise; from then on a death or a reload resumes the run here, as at a shrine
    *  (`yaw`, `name`, the resume-pose rules). It never heals: the fall does. `shrine` is absent, so no shrine rule, shelter or
-   *  drawing applies; it is also an ordinary plain checkpoint. Level rules: inside its own boss's arena or past its seal, never
-   *  in another boss's arena, and listed among the checkpoints where it comes on the route; a valid place to stand, clear of
-   *  every door's swing; nobody who can still be alive then within 24 m with a clear line to it (36 m for one who sees farther
-   *  than 16 m), and in no ambush's trigger. At most one per fort, never the Shogun's. */
+   *  drawing applies; it is no plain checkpoint either: coming near it does nothing, and it is never a hazard-return anchor.
+   *  Level rules: inside its own boss's arena or past its seal, never in another boss's arena, and listed among the
+   *  checkpoints where it comes on the route; a valid place to stand, clear of every door's swing; nobody who can still be
+   *  alive then within 24 m with a clear line to it (36 m for one who sees farther than 16 m), and in no ambush's trigger.
+   *  At most one per fort, never the Shogun's. */
   bossExit?: number;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
    *  grounded, not in a boss fight, besides its reach by distance (see `shrine`); a zone needs no line of sight, so it must lie
