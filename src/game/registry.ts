@@ -15,6 +15,7 @@ import { createNinja } from '../mechanics/enemies';
 import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
 import { createHollowRonin } from '../mechanics/ronin';
+import { createWanderer } from '../mechanics/wanderer';
 import { createDragonEmpress } from '../mechanics/empress';
 import { createPlayer } from '../mechanics/player';
 import { PLAYER } from '../mechanics/shared/tuning';
@@ -65,7 +66,7 @@ export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: 
 
 function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
   // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
-  const ninja = rejectWispSpawns(byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit }));
+  const ninja = rejectWispSpawns(byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, wanderer: createWanderer }));
   // boss: 'shogun' is the redesigned master swordsman (#98, model #133); spawns without a boss id keep the old Shogun
   const bosses = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
   const hp = debugBossHp(gatedSearch());
