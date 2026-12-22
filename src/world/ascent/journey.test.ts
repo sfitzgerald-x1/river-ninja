@@ -59,7 +59,10 @@ describe('the thin journey (preview)', () => {
       expect(f4.seal ?? []).toEqual([]);
       expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
       // the checkpoints in route order: ids 1 … n, mine first (south of the cut)
-      expect(l.checkpoints.map((c) => c.id)).toEqual(l.checkpoints.map((_, i) => i + 1));
+      // (the three exits, `Checkpoint.bossExit`, stand among them with fixed ids of their own: journey/bossExits.ts)
+      const walked = l.checkpoints.filter((c) => c.bossExit === undefined);
+      expect(walked.map((c) => c.id)).toEqual(walked.map((_, i) => i + 1));
+      expect(l.checkpoints.filter((c) => c.bossExit !== undefined).map((c) => [c.id, c.bossExit])).toEqual([[91, 1], [92, 2], [93, 3]]);
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
       expect(l.checkpoints.slice(0, k).every((c) => c.pos.z < JOURNEY_CUT)).toBe(true);
       expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', 'Temple walk shrine']);
