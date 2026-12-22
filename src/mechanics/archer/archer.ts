@@ -1976,30 +1976,34 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
 
   /** LEGAL SHOT — every decision point goes through here. THE CLAUSE ACTS ONLY ON A DRAW THAT HAS ACTUALLY STARTED (its own
-   *  state on this step is its draw's tell), AND THE ATTEMPT IS READ-ONLY BY CONSTRUCTION (pressure READ_ONLY): its
-   *  eligibility stamped on a copy, the budget's arrow / actor records not pruned or noted, no other archer's spent turn
-   *  cleared, the squad's ledger read without pruning (canSlashReadOnly), the zones and answers read without caching or
-   *  dropping, no counter bumped — written only when a draw starts. A refusal by any gate or by the budget leaves the step
-   *  exactly main's, with no snapshot and no restore (legalshot's full-state test against main proves it step by step). A
+   *  state on this step is its draw's tell). IT DECIDES READ-ONLY, THEN COMMITS THROUGH MAIN's OWN PATH: the question
+   *  (pressure READ_ONLY on) stamps its eligibility on a copy, neither prunes nor notes the budget's arrow / actor
+   *  records, clears no other archer's spent turn, reads the squad's ledger without pruning (canSlashReadOnly) and the
+   *  zones and answers without caching or dropping, bumps no counter, and tryDraw answers before any write; a yes is
+   *  started by main's tryShoot itself with the switch off. So a refusal leaves the step exactly main's, and a started
+   *  draw is main's draw from the same state at the relaxed facing (legalshot proves both, step by step). A
    *  fort post whose fort's volley is live does not attempt at all: its draw could only start at the fort's settle, after
    *  this step is decided, and a standing bid is live queue state (Sol, #467): it keeps the fort's own order, as on main. */
   private clauseShoot(ctx: SimContext, P: Vec3, legal: boolean, kind: 'beforeRetreat' | 'cornered' | 'dwell'): boolean {
     if (this.fortVolleyLive(ctx)) return false;
-    // THE ATTEMPT IS READ-ONLY (pressure READ_ONLY): nothing — its own state, the other archers', the budget's records, the
-    // squad's ledger — is written unless a draw starts
+    // 1. DECIDE, READ-ONLY (pressure READ_ONLY): would main's tryShoot start a draw from this exact state, at this decision
+    //    point's facing? Asked with the switch on, nothing written — its own state, the other archers', the budget's
+    //    records, the squad's ledger — and tryDraw answers before any write of a draw's
     READ_ONLY.on = true;
-    let started = false;
+    let would = false;
     try {
-      started = this.tryShoot(ctx, P, legal) && this.shot === 'draw';
+      would = this.tryShoot(ctx, P, legal);
     } finally {
       READ_ONLY.on = false;
     }
-    if (started) {
-      this.legalDraws[kind]++;
-      if (kind === 'beforeRetreat') this.fleeDrew = true;
-      return true;
-    }
-    return false;
+    if (!would) return false;
+    // 2. COMMIT THROUGH MAIN's OWN PATH, the switch off: main's tryShoot starts the draw, making every write a started draw
+    //    makes (its eligibility, the zones, the budget's records, the spent turn, the slot, the answer, the counters) in
+    //    main's order; the rule writes only its own bookkeeping (legalDraws, fleeDrew)
+    if (!(this.tryShoot(ctx, P, legal) && this.shot === 'draw')) return false; // (cannot happen: the same question, asked twice)
+    this.legalDraws[kind]++;
+    if (kind === 'beforeRetreat') this.fleeDrew = true;
+    return true;
   }
 
 
@@ -2128,7 +2132,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       if (!READ_ONLY.on) this.pressureStats.waited++;
       return false;
     }
-    if (elig !== this.elig) Object.assign(this.elig, elig); // (a draw starts: its eligibility as stamped)
+    // (READ-ONLY — a decision point's question — the answer is yes, and nothing is written: the draw is started by the
+    // same call with the switch off)
+    if (READ_ONLY.on) return true;
     this.slotTo = tgt;
     this.drawIsAnswer = false;
     this.zoneAllows(ctx, true); // (spends an answer if he stands in a zone)

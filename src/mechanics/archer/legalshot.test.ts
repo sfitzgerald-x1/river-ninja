@@ -9,6 +9,7 @@
 // and every fuzz fixture is run both ways in the same test: the rule against main.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { Sim } from '../../core/sim';
@@ -35,6 +36,8 @@ const holdAt = (w: ReturnType<typeof arena>, p: Vec3) => {
   w.player.vel.x = w.player.vel.y = w.player.vel.z = 0;
   (w.player as unknown as { health?: { heal(n: number): void } }).health?.heal(9);
 };
+let JOURNEY1: Level | null = null;
+const journey1 = (): Level => (JOURNEY1 ??= buildJourney(1));
 afterEach(() => {
   LEGAL_SHOT.on = true;
   PRESSURE.k = K0;
@@ -117,7 +120,7 @@ describe("(i) the alley: #124 and a player hanging from the east wall's south en
       : `hang at x ${x} (feet 17.68, z −92.41; journey seed 1): an arrow within 2 s (main: none — it retreats out of sight)`, { timeout: 120_000 }, () => {
       const run = (rule: boolean) => {
         LEGAL_SHOT.on = rule;
-        const L = buildJourney(1);
+        const L = journey1(); // (built once per file: each run's Sim reads it; nothing here writes it)
         const s124 = L.spawns.enemies.find((e) => e.id === 124)!;
         const hang = { x, y: 17.68, z: -92.41 };
         const w = arena([{ ...s124 }], { ...hang }, { level: L, player: 'stub' });
@@ -469,7 +472,7 @@ describe("a refused attempt leaves NO trace: the archer's FULL state equals main
 });
 
 describe('the shared state is enumerated from the archer module itself', () => {
-  it('every module-level structure of its sources is in the full-state table (compared, or exempt by name with the reason)', () => {
+  it('every module-level structure of its sources is in the full-state table (compared, or exempt by name with the reason)', { timeout: 30_000 }, () => {
     const found: string[] = [];
     for (const [f, src] of Object.entries(SOURCES)) {
       if (f.endsWith('.test.ts') || /kit/.test(f)) continue;
@@ -524,7 +527,7 @@ describe("(iii) a lookout's watch dwell is for a target it has LOST: one it sees
 
 describe("(iii) on the road: the village watchtower's lookout #2209 (journey g263) — a policy regression pin (the archer reviewer's approach policy, run closed-loop: its inputs are regenerated from the live player each step, so this is NOT its retained-input paired replay)", () => {
   it('the policy (17 m from it toward the nearest checkpoint, aiming at it, a shuriken every 3 s, strafing, dodging; seed 1): in its watch dwell it sees him again and draws — a full tell — where main idles out the dwell', { timeout: 300_000 }, () => {
-    const original = buildJourney(1);
+    const original = journey1(); // (built once per file; read only)
     const mines = original.spawns.enemies.filter((s) => s.groupId === 263 && s.class === 'archer');
     const c = { x: mines[0].pos.x, y: mines[0].pos.y, z: mines[0].pos.z };
     const nearby = original.spawns.enemies.filter((s) => s.groupId === 263 || Math.hypot(s.pos.x - c.x, s.pos.z - c.z) < 42);
@@ -727,7 +730,28 @@ function observe<T>(w: ReturnType<typeof arena>, read: () => T): T {
   else PRESSURE_SHARED.ACTORS.delete(w.sim.physics);
   return out;
 }
-function fuzzFixture(seed: number, rule: boolean, rec?: StateRec): FuzzRow {
+/** THE STARTED-DRAW TWIN (the lead's test): two identical worlds stepped in lockstep with the rule on; on a step where an
+ *  archer of the first starts a draw of the rule's own, that archer in the second starts it by main's tryShoot called
+ *  directly (the switch off, at the decision point's relaxed facing). Every step, both worlds' full state — every archer
+ *  and every shared structure — must be identical (the rule's bookkeeping, legalDraws, is not compared). */
+type TwinRec = { drawSteps: number; steps: number; firstDiff: string | null };
+/** THE CI SAMPLE AND THE FULL RUN (the lead's ruling for CI, whose runner is 2.2–2.6× slower than this machine): by default
+ *  a fixed, seeded subset — the fuzz: every 25th original / perch scene (1–600: flat scenes, perches, forts, shrines,
+ *  zones, second archers, early hits, budget scenes), every 4th refusal scene (602, 606 … 698) and 418, 488, 546 (perch
+ *  and budget scenes that leaked on both old heads): 52 scenes; the twin: the six scenes 115, 407, 418, 496, 501, 518
+ *  (draws by clauses (i) and (ii), one with eight). LEFT OUT by the sample: the other 648 fuzz scenes and the other 694
+ *  twin scenes — and with them most of the rule's 41 started draws and most of the refusal-leak scenes. THE SAMPLE STILL
+ *  FAILS: the fuzz on 2dc9b271 in 15 of its 52 scenes and on 3ee3f9af in 9; the twin on d2840e76 in all 6. LEGALSHOT=full
+ *  runs all 700 of both (what proves the property; ~18 min the fuzz, ~13 min the twin here). */
+const FULL = FUZZ_ENV.LEGALSHOT === 'full';
+const FUZZ_SAMPLE = [...Array.from({ length: 24 }, (_, i) => 25 * (i + 1)), ...Array.from({ length: 25 }, (_, i) => 602 + 4 * i), 418, 488, 546].sort((x, y) => x - y);
+const TWIN_SAMPLE = [115, 407, 418, 496, 501, 518];
+const seedsOf = (sample: number[]) => {
+  if (!FULL) return sample;
+  const N = Number(FUZZ_ENV.FUZZ_N ?? 700), S0 = Number(FUZZ_ENV.FUZZ_FROM ?? 1); // (FUZZ_FROM / FUZZ_N: debugging aids)
+  return Array.from({ length: N - S0 + 1 }, (_, i) => S0 + i);
+};
+function fuzzFixture(seed: number, rule: boolean, rec?: StateRec, twin?: TwinRec): FuzzRow {
   LEGAL_SHOT.on = rule;
   const r = new Rng(seed * 7919 + 17);
   const solids: ReturnType<typeof solid>[] = [];
@@ -845,6 +869,14 @@ function fuzzFixture(seed: number, rule: boolean, rec?: StateRec): FuzzRow {
   const a = w.archers.find((x) => x.id === 10) as unknown as A & { cooldown: number; aware: string };
   w.step();
   w.alertAll();
+  // (the twin: the same world again)
+  const w2 = twin ? arena(spawnsX, atX(0), { level: Lx, player: 'stub' }) : null;
+  if (w2 && fortQ) w2.sim.add(new EngagedFort() as unknown as Parameters<typeof w2.sim.add>[0]);
+  const a2 = w2 ? (w2.archers.find((x) => x.id === 10) as unknown as A) : null;
+  if (w2) {
+    w2.step();
+    w2.alertAll();
+  }
   let run = 0, longest = 0, ruleWithoutDraw = 0, goalNotMain = 0;
   let last = { ...a.pos };
   const legal = (a as unknown as Legal).legalDraws;
@@ -856,21 +888,33 @@ function fuzzFixture(seed: number, rule: boolean, rec?: StateRec): FuzzRow {
   let lastPlan: { to: Vec3 | null; reach: number } | null = null;
   const orig = ax.planRetreat.bind(ax);
   ax.planRetreat = (c: unknown, p: Vec3) => (lastPlan = orig(c, p));
-  let hitDone = false, zeroFrom = Infinity;
   const p00 = atX(0), d00 = Math.hypot(p00.x, p00.z) || 1;
   const far = famFar ?? { x: (p00.x / d00) * 15, y: 0, z: (p00.z / d00) * 15 };
   const near = famNear ?? (seed > 400 ? p00 : { x: (p00.x / d00) * 4, y: 0, z: (p00.z / d00) * 4 });
-  w.run(30, () => w.input(), () => {
-    if (zeroQ && zeroFrom === Infinity && w.releases(10).length > 0) {
-      zeroFrom = w.sim.time;
-      if (famHit) deliverHit(w.ctx(), a as never, makeHit(w.player, a as never, { kind: 'shuriken', damage: 1, knockback: 0, poiseDamage: 0 }));
-    }
-    holdAt(w, zeroQ ? (zeroFrom === Infinity ? far : near) : atX(w.sim.time));
-    if (!hitDone && w.sim.time >= hitAt) {
-      hitDone = true;
-      deliverHit(w.ctx(), a as never, makeHit(w.player, a as never, { kind: 'shuriken', damage: 1, knockback: 0, poiseDamage: 0 }));
-    }
-    PRESSURE.k = w.sim.time >= zeroFrom ? 0 : K0;
+  /** the fixture's script for one world, run after each of its steps (its own clock, its own #10); `k` is the budget it
+   *  sets for its next step */
+  const driver = (W: ReturnType<typeof arena>, A0: unknown) => {
+    let hitDone = false, zeroFrom = Infinity;
+    const d = { k: K0, run: () => {} };
+    d.run = () => {
+      if (zeroQ && zeroFrom === Infinity && W.releases(10).length > 0) {
+        zeroFrom = W.sim.time;
+        if (famHit) deliverHit(W.ctx(), A0 as never, makeHit(W.player, A0 as never, { kind: 'shuriken', damage: 1, knockback: 0, poiseDamage: 0 }));
+      }
+      holdAt(W, zeroQ ? (zeroFrom === Infinity ? far : near) : atX(W.sim.time));
+      if (!hitDone && W.sim.time >= hitAt) {
+        hitDone = true;
+        deliverHit(W.ctx(), A0 as never, makeHit(W.player, A0 as never, { kind: 'shuriken', damage: 1, knockback: 0, poiseDamage: 0 }));
+      }
+      d.k = PRESSURE.k = W.sim.time >= zeroFrom ? 0 : K0;
+    };
+    return d;
+  };
+  const drive = driver(w, a);
+  const drive2 = w2 ? driver(w2, a2) : null;
+  const legalOf = (x: unknown) => { const l = (x as Legal).legalDraws; return l.beforeRetreat + l.cornered + l.dwell; };
+  const each = () => {
+    drive.run();
     const v = Math.hypot(a.pos.x - last.x, a.pos.z - last.z) * 60;
     last = { ...a.pos };
     // (THE OBSERVER WRITES NOTHING: these two reads cache an archer's zones, prune the budget's arrow records, note its
@@ -909,7 +953,45 @@ function fuzzFixture(seed: number, rule: boolean, rec?: StateRec): FuzzRow {
       }
     }
     step++;
-  });
+  };
+  if (!w2) w.run(30, () => w.input(), each);
+  else {
+    // THE TWIN, in lockstep: world 1 steps (the rule as built); the archers that started a draw of the rule's own on it
+    // start theirs in world 2 by main's tryShoot directly, the switch off, at the decision point's facing
+    for (let i = 0, n = Math.round(30 / FIXED_DT); i < n; i++) {
+      const before = new Map(w.archers.map((x) => [x.id, legalOf(x)]));
+      PRESSURE.k = drive.k;
+      w.step(w.input());
+      each();
+      const drew = new Set(w.archers.filter((x) => legalOf(x) > before.get(x.id)!).map((x) => x.id));
+      const patched: Record<string, unknown>[] = [];
+      for (const x of w2!.archers) {
+        if (!drew.has(x.id)) continue;
+        const o = x as unknown as Record<string, unknown> & { fortVolleyLive(c: unknown): boolean; tryShoot(c: unknown, p: Vec3, l: boolean): boolean; shot: string; fleeDrew: boolean; legalDraws: Record<string, number> };
+        o.clauseShoot = function (c: unknown, P: Vec3, l: boolean, kind: string): boolean {
+          if (o.fortVolleyLive(c)) return false;
+          const ok = o.tryShoot(c, P, l) && o.shot === 'draw';
+          if (ok) {
+            o.legalDraws[kind]++;
+            if (kind === 'beforeRetreat') o.fleeDrew = true;
+          }
+          return ok;
+        };
+        patched.push(o);
+      }
+      PRESSURE.k = drive2!.k;
+      w2!.step(w2!.input());
+      drive2!.run();
+      for (const o of patched) delete o.clauseShoot;
+      if (drew.size) twin!.drawSteps++;
+      twin!.steps++;
+      if (twin!.firstDiff === null) {
+        const s1 = w.archers.map((x) => archerState(x)).join('|') + '||' + sharedState(w);
+        const s2 = w2!.archers.map((x) => archerState(x)).join('|') + '||' + sharedState(w2!);
+        if (s1 !== s2) twin!.firstDiff = `seed ${seed} t ${w.sim.time.toFixed(3)}${drew.size ? ` (a rule's draw by #${[...drew].join(', #')})` : ''}: ${stateDiff(s1, s2)}`;
+      }
+    }
+  }
   LEGAL_SHOT.on = true;
   PRESSURE.k = K0;
   const archers: FuzzArcher[] = w.archers.map((x) => {
@@ -921,29 +1003,49 @@ function fuzzFixture(seed: number, rule: boolean, rec?: StateRec): FuzzRow {
   });
   return { seed, longest: +longest.toFixed(3), releases: archers.reduce((s2, x) => s2 + x.n, 0), archers, ruleWithoutDraw, goalNotMain };
 }
+describe("a draw the rule starts IS main's draw from the same state (the lead's ruling on d2840e76: decide read-only, commit through main's own path)", () => {
+  it(`${FULL ? 'every fuzz fixture (700)' : 'the CI sample (6 fixtures; LEGALSHOT=full: all 700)'}, twin worlds in lockstep: where the rule starts a draw, the twin starts it by main\'s tryShoot directly at the relaxed facing — full state of every archer and every shared structure identical on every step`, { timeout: FULL ? 3_600_000 : 120_000 }, () => {
+    const t: TwinRec = { drawSteps: 0, steps: 0, firstDiff: null };
+    const diffs: string[] = [];
+    for (const s2 of seedsOf(TWIN_SAMPLE)) {
+      t.firstDiff = null;
+      const d0 = t.drawSteps;
+      fuzzFixture(s2, true, undefined, t);
+      if (t.firstDiff) diffs.push(t.firstDiff);
+      if (FUZZ_ENV.FUZZ_LIST) console.log(`TWINLIST seed ${s2} draws ${t.drawSteps - d0} diff ${t.firstDiff ? 1 : 0}`);
+    }
+    console.log(`[legalshot] started-draw twin: ${t.steps} steps, ${t.drawSteps} with a draw of the rule's own; fixtures differing ${diffs.length}${diffs.length ? ` (${diffs[0]})` : ''}; READ_ONLY left on ${READ_ONLY.on}`);
+    expect(t.drawSteps, '(the fixtures start draws of the rule\'s own)').toBeGreaterThan(0);
+    expect(diffs, "a draw the rule starts is main's draw: every archer's and every shared structure's state identical").toEqual([]);
+    expect(READ_ONLY.on, 'READ_ONLY off after every attempt').toBe(false);
+  });
+});
+
 describe('the differential fuzz against main: never idler, never silenter, the rule acts only by a draw', () => {
-  it('FUZZ_N seeded fixtures (default 700: 400 flat, 200 perches, 100 refusal fixtures), 30 s each, with the rule and without it (main)', { timeout: 3_600_000 }, () => {
-    const N = Number(FUZZ_ENV.FUZZ_N ?? 700);
-    const S0 = Number(FUZZ_ENV.FUZZ_FROM ?? 1); // (a debugging aid: start from this seed)
+  it(`${FULL ? 'all 700 seeded fixtures' : 'the CI sample of 52 seeded fixtures (LEGALSHOT=full: all 700)'} (400 flat, 200 perches, 100 refusal fixtures), 30 s each, with the rule and without it (main)`, { timeout: FULL ? 3_600_000 : 300_000 }, () => {
+    const SEEDS = FUZZ_ENV.FUZZ_RECORD ? seedsOf(Array.from({ length: 700 }, (_, i) => i + 1)) : seedsOf(FUZZ_SAMPLE);
+    const N = SEEDS.length;
     const offRows: FuzzRow[] = [], onRows: FuzzRow[] = [];
-    for (let s = S0; s <= N; s++) offRows.push(fuzzFixture(s, false));
     if (FUZZ_ENV.FUZZ_RECORD) {
+      for (const s of SEEDS) offRows.push(fuzzFixture(s, false));
       console.log(`FUZZTABLE ${JSON.stringify(offRows.map(({ ruleWithoutDraw: _r, goalNotMain: _g, ...x }) => ({ ...x, archers: x.archers.map(({ legal: _l, ...y }) => y) })))}`);
       return;
+    }
+    // (each fixture: main's run — the switch off — records every archer's full state per step; the rule's run is compared
+    // to it)
+    let compared = 0;
+    const stateDiffs: string[] = [];
+    for (const s of SEEDS) {
+      const rec: StateRec = { states: [], compared: 0, firstDiff: null };
+      offRows.push(fuzzFixture(s, false, rec));
+      onRows.push(fuzzFixture(s, true, rec));
+      compared += rec.compared;
+      if (rec.firstDiff) stateDiffs.push(rec.firstDiff);
+      if (FUZZ_ENV.FUZZ_LIST) console.log(`FUZZLIST seed ${s} draws ${JSON.stringify(onRows[onRows.length - 1].archers.map((x) => x.legal))} diff ${rec.firstDiff ? 1 : 0}`);
     }
     // the switch off IS main: its numbers, fixture by fixture, are main's recorded ones
     const main = new Map((MAIN_FUZZ as unknown as FuzzRow[]).map((m) => [m.seed, m]));
     const notMain = offRows.filter((r) => { const m = main.get(r.seed)!; return !m || m.longest !== r.longest || m.releases !== r.releases || JSON.stringify(m.archers) !== JSON.stringify(r.archers.map(({ legal: _l, ...y }) => y)); });
-    // (each fixture: main's run records every archer's full state per step; the rule's run is compared to it)
-    let compared = 0;
-    const stateDiffs: string[] = [];
-    for (let s = S0; s <= N; s++) {
-      const rec: StateRec = { states: [], compared: 0, firstDiff: null };
-      fuzzFixture(s, false, rec);
-      onRows.push(fuzzFixture(s, true, rec));
-      compared += rec.compared;
-      if (rec.firstDiff) stateDiffs.push(rec.firstDiff);
-    }
     let worst = { seed: 0, over: -Infinity }, silent = { seed: 0, short: -Infinity }, actedWithoutDraw = 0, goalNotMain = 0;
     const silenced: string[] = [], gapOver: string[] = [], newlyLoosing: string[] = [];
     let worstGap = { seed: 0, id: 0, over: -Infinity };
