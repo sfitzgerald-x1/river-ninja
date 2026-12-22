@@ -6,7 +6,7 @@
 // more, 1.6 m bark to bark, trunks nobody stands on or climbs; ferns beside the road, so the way ahead reads; dense growth
 // (`Zone.dense`) everywhere off the road. The road is TOWN_ROAD (summerRoad.ts); the wood keeps off it.
 import type { Level } from '../../core/contract';
-import { box3, Rng } from '../../core/math';
+import { box3, Rng, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { Parts } from './kit';
@@ -17,6 +17,29 @@ import type { JourneyCtx, LegStructures } from './types';
 /** Off: the right bank as it is (the village's own switch is SUMMER_TOWN_ON; the wood needs the village) */
 export const SUMMER_WOOD_ON = { on: false };
 
+/** THE LEFT PATH (the user, 2026-12-22: "summer maze needs to have a split path that goes across the river, so you can choose either
+ *  route, but it will converge back with the main route"): off the road at the red gate, over a footbridge, through a wood of its own on
+ *  the far bank, and back by stepping stones up the river under the town's wall, to the road at (-48.6, 97.5). */
+export const LEFT_PATH: readonly (readonly [number, number])[] = [
+  [-29.3, -9], [-28.4, -9], [-27.4, -9], [-26.5, -9], [-25.5, -9], [-24.6, -9], [-24, -8.9], [-23.5, -8.8], [-22.9, -8.6], [-22.5, -8.2],
+  [-22.1, -7.8], [-21.7, -7.3], [-21.5, -6.8], [-21.4, -6.3], [-21.3, -5.7], [-21.3, -4.7], [-21.3, -3.7], [-21.3, -2.7], [-21.3, -1.7],
+  [-21.3, -0.7], [-21.3, 0.3], [-21.2, 0.9], [-21, 1.5], [-20.7, 2], [-20.3, 2.4], [-19.8, 2.7], [-19.2, 2.9], [-18.6, 3], [-17.6, 3], [-16.6, 3],
+  [-15.6, 3], [-14.6, 3], [-13.6, 3], [-12.6, 3], [-11.6, 3], [-10.6, 3], [-9.6, 3], [-8.6, 3], [-7.6, 3], [-6.6, 3], [-5.6, 3], [-4.6, 3],
+  [-3.6, 3], [-2.6, 3], [-1.6, 3], [-0.6, 3], [0.4, 3], [1, 3.1], [1.6, 3.2], [2.2, 3.6], [2.7, 4], [3.1, 4.5], [3.4, 5], [3.5, 5.6], [3.7, 6.6],
+  [3.9, 7.6], [4, 8.5], [4.2, 9.5], [4.3, 10.5], [4.5, 11.4], [4.6, 12.4], [4.8, 13.4], [4.9, 14.3], [5.1, 15.3], [5.2, 16.3], [5.4, 17.2],
+  [5.5, 18.2], [5.7, 19.2], [5.8, 20.1], [5.6, 21.1], [5.4, 22.1], [5.1, 23.1], [4.8, 24], [4.5, 24.9], [4.1, 25.9], [3.6, 26.8], [3.2, 27.6],
+  [2.7, 28.5], [2.3, 29.4], [1.9, 30.4], [1.6, 31.3], [1.3, 32.3], [1.3, 33.2], [1.3, 34.2], [1.4, 35.2], [1.5, 36.2], [1.7, 37.2], [1.8, 38.2],
+  [2, 39.2], [2.4, 40.1], [2.8, 41], [3.4, 41.9], [3.9, 42.7], [4.5, 43.5], [5.1, 44.3], [5.6, 45.1], [6.2, 46], [6.6, 46.9], [7, 47.8], [7.2, 48.8],
+  [7.3, 49.8], [7.5, 50.8], [7.6, 51.8], [7.6, 52.8], [7.6, 53.8], [7.4, 54.7], [7, 55.7], [6.5, 56.5], [6, 57.3], [5.3, 58.1], [4.7, 58.9],
+  [4, 59.6], [3.4, 60.4], [2.7, 61.1], [1.9, 61.7], [1.1, 62.3], [0.2, 62.8], [-0.7, 63.2], [-1.6, 63.6], [-2.5, 64], [-3.4, 64.4], [-4.3, 64.8],
+  [-5.3, 65.2], [-6.2, 65.7], [-7.1, 66.1], [-8, 66.5], [-8.9, 66.9], [-9.8, 67.4], [-10.7, 67.8], [-11.6, 68.3], [-12.4, 68.7], [-13.3, 69.2],
+  [-14.2, 69.6], [-15.1, 70], [-16, 70.5], [-16.9, 70.9], [-17.9, 71.3], [-18.8, 71.6], [-19.7, 72], [-20.6, 72.4], [-21.6, 72.8], [-22.5, 73.2],
+  [-23.4, 73.5], [-24.3, 74], [-25.2, 74.4], [-26.1, 74.9], [-26.9, 75.5], [-27.7, 76.1], [-28.4, 76.8], [-29.2, 77.4], [-29.9, 78.1], [-30.7, 78.7],
+  [-31.4, 79.4], [-32, 80.2], [-32.6, 81], [-33, 81.9], [-33.3, 82.9], [-33.6, 83.8], [-33.8, 84.8], [-34.1, 85.8], [-34.3, 86.7], [-34.6, 87.7],
+  [-34.9, 88.6], [-35.2, 89.6], [-35.5, 90.5], [-35.9, 91.5], [-36.2, 92.4], [-36.7, 93.3], [-37.1, 94.2], [-37.7, 95], [-38.4, 95.7], [-39.1, 96.4],
+  [-39.9, 97], [-40.8, 97.6], [-41.7, 98], [-42.6, 98.2], [-43.6, 98.3], [-44.6, 98.3], [-45.6, 98.2], [-46.6, 98.2], [-47.6, 98.1], [-48.6, 98],
+];
+
 export const SUMMER_WOOD = {
   z0: -12,
   z1: 136,
@@ -24,21 +47,35 @@ export const SUMMER_WOOD = {
   hill: [[-12, -58], [8, -56], [14, -52], [30, -54], [46, -59], [60, -59.5], [72, -63.5], [84, -65.5], [96, -67.5], [108, -67.5], [120, -69.5], [132, -71.5], [136, -71.5]],
   /** ... to this far from the water (the slow growth goes on 3 m over it: without that, the shore was a free way past every camp) */
   bank: 0.6,
+  /** the far bank's wood: from its shore to the foot of the hill [z, x], south of the town's wall, on ground no higher than `top` */
+  far: { z1: 81.5, top: 28, hill: [[-12, 27], [0, 28], [10, 24], [20, 20], [30, 19], [40, 20], [46, 24], [52, 30], [58, 34], [64, 42], [70, 50], [76, 54], [82, 56]] },
+  /** its dead end, with a find: one more shuriken for the rest of the run (the user, 2026-12-22); the pickup lies at its last point */
+  find: [[5, 59], [16, 63], [28, 66], [38, 71]],
+  /** THE FOOTBRIDGE (the user: "make sure the bridge aligns with both sides of the path and looks stylish"): along z 3, the path dead
+   *  straight on its line past both ends, its deck as wide as the path and flush with the ground at x[0] and x[1]; a low arch walked on
+   *  treads. Railings and posts stand outside the deck and are slide-off. Its drawing reads the solids (`fork-bridge-*`) */
+  bridge: { x: [-16.5, -2], z: 3, width: 3.2, crown: 0.6, tread: 0.5, thick: 0.35, rail: { off: 0.1, thick: 0.2, h: 0.9 }, post: { side: 0.3, h: 1.5 } },
+  /** the stones up the river: radius, spacing, height over the water */
+  stones: { r: 0.8, every: 1.35, over: 0.25, z0: 70 },
+  /** a lantern at the mouth of each path */
+  lamps: [[-32.6, -5.6], [-25.2, -12]],
   /** clearings [x, z, radius]: the three camps, the two shrines */
-  clear: [[-44, 54, 5.5], [-42.5, 87, 5.5], [-60, 131.5, 5], [-58.5, 115.5, 4], [-24.5, -4, 4]],
+  clear: [[-41.5, 11.5, 5.5], [-44, 54, 5.5], [-60, 131.5, 5], [-58.5, 115.5, 4], [-24.5, -4, 4], [6.8, 40, 4.2], [38, 71, 3]],
   /** THE CAMPS on the road's long lanes, one fight each, out of each other's sight: bandits, bandits, and three reds before the bridge.
    *  Groups 210, 211, 212 (`late` in leg4.ts); an id is never used again */
   camps: [
-    { key: 'wood camp 1', of: 'bandit', fire: [-44.3, 50.3], who: [[2040, -47, 51], [2041, -41.6, 50.6], [2042, -44, 57.4]] },
-    { key: 'wood camp 2', of: 'bandit', fire: [-44.5, 87.2], who: [[2043, -44.4, 84.2], [2044, -44.6, 90.2], [2045, -46.6, 87.2]] },
+    { key: 'wood camp 1', of: 'bandit', fire: [-37.4, 8.4], who: [[2043, -44.6, 9], [2044, -38.2, 13.6], [2045, -44.4, 14.4]] },
+    { key: 'wood camp 2', of: 'bandit', fire: [-44.3, 50.3], who: [[2040, -47, 51], [2041, -41.6, 50.6], [2042, -44, 57.4]] },
     { key: 'bridge guard', of: 'blade', fire: [-61.9, 127.9], who: [[2046, -63.5, 131], [2047, -62.7, 134], [2048, -55, 132.8]] },
   ],
+  /** from the split he sees the footbridge: no trunk in this wedge of the near bank [from, bearings in degrees from +z toward +x], low growth only */
+  sight: { from: [-29.3, -9], a0: 42, a1: 72, x1: -14 },
   /** the open bank before the bridge */
   view: { x0: -63, x1: -46, z0: 121 },
   /** the way to the falls camp, off the first bend: open ground, a narrower path */
   falls: [[-34, 1], [-46, -3], [-58, -10], [-66, -20]],
   /** THE REED BEDS [z0, z1] across the river, from the wood to the town's wall: without them, wading up the middle passed every camp */
-  reeds: { beds: [[94, 106], [109, 120]], cell: 1.1 },
+  reeds: { beds: [[101, 108], [111, 120]], cell: 1.1 },
   /** the slow shallows, shown (World Art 2): waist-high tufts, staggered from the bank out to where the slow growth ends, the water in
    *  sight between them, no gap wide enough to look like a safe lane */
   fringe: { out: 3.4, cell: 1.25, scale: [0.65, 0.95] },
@@ -51,26 +88,34 @@ export const SUMMER_WOOD = {
 /** THE SLOW BOXES [x0, z0, x1, z1], overlapping on purpose (the growth's depth counts inside each box alone). Chosen greedily over a
  *  1 m grid of the wood: every cell stands 2.5 m deep in one of them, or as deep as the wood is there. */
 export const SUMMER_WOOD_DENSE: readonly (readonly [number, number, number, number])[] = [
-  [-62, 22, -31, 48], [-73, 73, -50, 96], [-31, 1, -12, 17], [-61, 0, -44, 48], [-54, 102, -41, 121], [-20, -13, -12, 25], [-49, 60, -26, 69],
-  [-48, -13, -32, -6], [-74, 78, -66, 136], [-39, 57, -30, 78], [-71, 67, -57, 99], [-61, -3, -50, 53], [-62, 23, -28, 40], [-35, 4, -12, 16],
-  [-35, 55, -24, 64], [-73, 74, -49, 95], [-20, -13, -14, 36], [-49, 100, -39, 115], [-43, 60, -28, 73], [-44, -13, -33, -4], [-78, 119, -63, 127],
-  [-23, 0, -12, 21], [-62, 18, -39, 48], [-40, 21, -34, 50], [-62, 25, -26, 34], [-27, -13, -12, -9], [-53, 60, -25, 66], [-38, 56, -33, 83],
-  [-78, 114, -65, 130], [-73, 72, -52, 97], [-56, 103, -39, 112], [-61, -2, -48, 50], [-37, 6, -12, 14], [-73, 75, -47, 83], [-61, -5, -53, 54],
-  [-23, 38, -17, 47], [-62, 22, -30, 46], [-69, 60, -59, 100], [-21, 32, -15, 42], [-41, 59, -29, 75], [-53, -13, -32, -9], [-25, 44, -19, 52],
-  [-21, -2, -12, 25], [-61, 14, -42, 48], [-72, 70, -55, 98], [-76, 90, -62, 103], [-59, 106, -39, 111], [-29, 52, -22, 59], [-65, 0, -42, 5],
-  [-41, -13, -34, -3], [-52, 59, -47, 67], [-26, 1, -12, 19], [-46, 98, -42, 126], [-73, 77, -45, 82], [-26, 47, -20, 54], [-61, -6, -55, 56],
-  [-44, 96, -38, 107], [-38, 7, -12, 13], [-45, 60, -27, 71], [-62, 20, -36, 48], [-62, 24, -27, 37], [-32, 54, -23, 62], [-24, 41, -18, 49],
-  [-68, 44, -65, 109], [-23, -13, -12, -8], [-63, -1, -45, 12], [-70, 64, -58, 99], [-65, 0, -43, 8], [-73, 74, -48, 85], [-63, 26, -25, 31],
-  [-75, 89, -48, 94], [-41, 21, -33, 49], [-51, -13, -32, -8], [-29, 1, -12, 18], [-32, 2, -12, 17], [-51, 60, -26, 68], [-27, 50, -21, 57],
-  [-51, 101, -40, 119], [-22, 36, -16, 44], [-63, 26, -57, 59], [-68, 44, -61, 102], [-46, -13, -33, -5], [-69, 60, -63, 104], [-62, 23, -29, 42],
-  [-61, -8, -58, 63], [-61, 16, -41, 48], [-22, 0, -12, 23], [-36, 5, -12, 15], [-60, 107, -39, 111], [-58, 105, -39, 111], [-21, -13, -12, -6],
-  [-40, 58, -30, 76], [-42, 94, -37, 100], [-61, -4, -51, 53], [-38, 56, -31, 80], [-47, 60, -27, 70], [-30, 0, -26, 17], [-61, 12, -43, 48],
-  [-78, 118, -64, 128], [-47, 99, -39, 115], [-61, -7, -56, 57], [-38, -13, -35, -2], [-45, 97, -38, 107], [-80, 133, -65, 136],
-  [-54, -13, -32, -10], [-55, 118, -41, 121], [-74, 78, -44, 81], [-62, 18, -49, 51], [-67, 41, -54, 55], [-28, 51, -21, 57], [-72, 69, -64, 105],
-  [-30, 53, -22, 59], [-66, 38, -60, 101], [-66, 38, -47, 49], [-40, 92, -37, 100], [-66, 38, -52, 54], [-73, 76, -46, 82], [-43, 95, -37, 100],
-  [-33, 3, -12, 16], [-72, 69, -56, 98], [-57, 104, -39, 111], [-72, 71, -54, 97], [-61, 17, -40, 48], [-44, 60, -28, 72], [-41, 22, -32, 49],
-  [-62, 19, -38, 48], [-55, 103, -39, 113], [-49, -13, -32, -7], [-42, 60, -29, 74], [-24, 1, -12, 20], [-20, -13, -13, 31], [-41, 93, -37, 100],
-  [-38, 56, -32, 82], [-37, 56, -33, 85], [-46, 98, -40, 119],
+  [12, -13, 28, 60], [-62, 22, -31, 48], [-10, 70, 33, 83], [-73, 73, -50, 96], [-7, -13, 36, 0], [-21, 75, 63, 83], [-10, 26, -1, 61],
+  [-54, 102, -41, 121], [8, -13, 28, 35], [-35, 6, -11, 16], [-61, -2, -48, 50], [-49, 60, -26, 69], [-2, 66, 22, 83], [-8, 6, 1, 27],
+  [-48, -13, -32, -6], [-13, 42, 1, 60], [22, 50, 37, 63], [-74, 78, -66, 136], [-19, -13, -10, 0], [42, 67, 56, 83], [-71, 67, -57, 99],
+  [-73, 77, -45, 91], [10, 43, 31, 59], [-41, 59, -30, 75], [-20, 6, -14, 36], [-62, 23, -28, 40], [-62, 18, -39, 48], [-32, 2, -23, 17],
+  [-38, 56, -24, 64], [-16, 50, -6, 63], [33, 58, 44, 67], [-61, -3, -50, 53], [-6, 68, 29, 83], [-51, 101, -39, 115], [6, -13, 34, 8],
+  [-14, 45, 3, 57], [-22, 6, -12, 23], [-14, 72, 35, 83], [-8, 9, 2, 25], [2, 64, 14, 83], [-44, -13, -33, -4], [-78, 119, -63, 127],
+  [-65, -1, -45, 7], [-39, 57, -33, 78], [-40, 21, -34, 50], [-62, 25, -26, 34], [-53, 60, -25, 66], [-29, 5, -20, 18], [-18, 55, -10, 65],
+  [-73, 74, -48, 94], [-78, 114, -65, 130], [-73, 72, -52, 97], [-74, 78, -44, 89], [-43, 60, -28, 73], [-56, 103, -39, 112], [6, 27, 28, 35],
+  [-24, 76, 63, 83], [-61, -5, -53, 54], [18, 53, 40, 62], [-23, 38, -17, 47], [-32, 54, -23, 62], [-62, 22, -30, 46], [-69, 60, -59, 100],
+  [-15, 49, 5, 55], [-21, 32, -15, 42], [0, 65, 18, 83], [-4, 67, 26, 83], [7, -13, 32, 14], [-65, 0, -42, 5], [-53, -13, -32, -9],
+  [-19, 74, 37, 83], [-25, 44, -19, 52], [-35, 4, -22, 16], [29, 54, 41, 65], [-12, 37, -3, 62], [4, 63, 12, 83], [-72, 70, -55, 98],
+  [-76, 90, -62, 103], [-59, 106, -39, 111], [-20, 59, -14, 67], [-8, 16, 3, 23], [-61, 13, -47, 49], [-26, 6, -11, 19], [-41, -13, -34, -3],
+  [-52, 59, -47, 67], [1, -13, 36, 1], [41, 63, 50, 70], [-9, 20, 0, 29], [-28, 51, -22, 59], [-26, 47, -20, 54], [-31, 1, -24, 17],
+  [-61, -6, -55, 56], [-8, 69, 31, 83], [-73, 76, -46, 92], [-45, 60, -27, 71], [-62, 20, -36, 48], [-62, 24, -27, 37], [-24, 41, -18, 49],
+  [-38, 56, -35, 81], [-68, 44, -65, 109], [10, -13, 28, 37], [4, 31, 28, 35], [-27, 78, 64, 83], [-61, 17, -43, 48], [-15, 47, 4, 56],
+  [-40, 58, -31, 76], [15, 56, 42, 61], [26, 53, 40, 64], [-35, 55, -27, 71], [-70, 64, -58, 99], [-64, -1, -47, 10], [-12, 71, 34, 83],
+  [39, 74, 62, 83], [-36, 5, -20, 10], [-63, 26, -25, 31], [-17, 73, 35, 83], [-41, 21, -33, 49], [-51, -13, -32, -8], [-74, 79, -43, 84],
+  [7, 24, 28, 35], [-13, 44, 2, 59], [-19, 57, -12, 66], [-21, 6, -12, 25], [-51, 60, -26, 68], [-21, 62, -16, 68], [-17, 52, -8, 64],
+  [-22, 36, -16, 44], [-63, 26, -57, 59], [-21, -13, -10, -10], [-46, 101, -42, 126], [39, 59, 45, 68], [-68, 44, -61, 102], [-46, -13, -33, -5],
+  [-69, 60, -63, 104], [-62, 23, -29, 42], [-61, -8, -58, 63], [-29, 52, -23, 62], [5, 62, 9, 83], [31, 50, 37, 66], [-60, 107, -39, 111],
+  [11, 41, 30, 59], [-61, 15, -46, 48], [-65, 0, -43, 6], [-12, 40, 0, 60], [-61, -4, -51, 53], [4, -13, 36, 2], [41, 72, 61, 83],
+  [-73, 75, -47, 93], [-47, 60, -27, 70], [-24, 6, -11, 20], [-57, 104, -39, 111], [5, 29, 28, 35], [-30, 0, -26, 17], [11, -13, 28, 39],
+  [-78, 118, -64, 128], [-27, 50, -21, 57], [-61, -7, -56, 57], [-9, 20, -1, 61], [42, 65, 53, 83], [9, 44, 32, 47], [-38, -13, -35, -2],
+  [-80, 133, -65, 136], [-54, -13, -32, -10], [-55, 118, -41, 121], [-42, 60, -29, 74], [-23, 66, -18, 69], [-62, 18, -49, 51], [-67, 41, -54, 55],
+  [-72, 69, -64, 105], [-30, 53, -22, 59], [-66, 38, -60, 101], [-75, 84, -49, 95], [-66, 38, -52, 54], [-33, 3, -23, 16], [-65, -1, -46, 8],
+  [-72, 69, -56, 98], [5, -13, 36, 3], [-61, 16, -45, 48], [-72, 71, -54, 97], [-58, 105, -39, 111], [-44, 60, -28, 72], [-41, 22, -32, 49],
+  [-62, 19, -38, 48], [-23, 6, -12, 21], [9, -13, 28, 36], [-55, 103, -39, 113], [-49, -13, -32, -7], [-11, 31, -6, 63], [-54, 102, -40, 119],
+  [-38, 56, -32, 77], [-20, 6, -13, 31], [-25, 77, 63, 83], [-20, -13, -10, -9], [-38, 56, -34, 79], [-23, 66, -20, 70],
 ];
 
 type XZ = readonly [number, number];
@@ -100,6 +145,19 @@ export function woodAt(x: number, z: number): boolean {
   return !W.clear.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r);
 }
 
+/** the far bank's wood on the plan (its shore and its ground are the planting's to check) */
+export function farWoodAt(x: number, z: number): boolean {
+  const W = SUMMER_WOOD;
+  if (z < W.z0 || z > W.far.z1) return false;
+  const H = W.far.hill;
+  let k = 1;
+  while (k < H.length - 1 && H[k][0] < z) k++;
+  const [a, b] = [H[k - 1], H[k]];
+  if (x > a[1] + ((b[1] - a[1]) * (z - a[0])) / (b[0] - a[0])) return false;
+  if (segD(x, z, W.find) < 1.8) return false;
+  return !W.clear.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r);
+}
+
 /** The wood and its camps, a late structure of its own (after the village: `town` is what that has built). */
 export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStructures {
   const W = SUMMER_WOOD;
@@ -108,28 +166,39 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   const phys = new PhysicsWorld({ name: 'summer-wood', terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
   // (the right bank: the river's wet side is the wood's end)
   const river = ctx.ground.rivers.flatMap((r) => (r.widths[0] >= 8 ? r.points.map((p, k) => [p.x, p.y, r.widths[k] / 2] as const) : [])).filter(([x, z]) => x > -75 && x < 10 && z > -20 && z < 170).sort((a, b) => a[1] - b[1]);
-  const shore = (z: number) => {
+  const across = (z: number, side: 1 | -1) => {
     let i = 1;
     while (i < river.length - 1 && river[i][1] < z) i++;
     const [a, b] = [river[i - 1], river[i]];
     const t = Math.max(0, Math.min(1, (z - a[1]) / (b[1] - a[1] || 1)));
-    return a[0] - a[2] + (b[0] - b[2] - a[0] + a[2]) * t;
+    return a[0] + side * a[2] + (b[0] + side * b[2] - a[0] - side * a[2]) * t;
   };
-  const grows = (x: number, z: number) => woodAt(x, z) && x < shore(z) - W.bank;
+  const shore = (z: number) => across(z, -1);
+  const farShore = (z: number) => across(z, 1);
+  const near = (x: number, z: number) => woodAt(x, z) && x < shore(z) - W.bank;
+  const far = (x: number, z: number) => farWoodAt(x, z) && x > farShore(z) + W.bank && th(x, z) < W.far.top;
+  const grows = (x: number, z: number) => near(x, z) || far(x, z);
   const wet = (x: number, z: number, m: number) => [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].some(([dx, dz]) => !!phys.waterAt(x + dx, z + dz));
-  const off = (x: number, z: number) => segD(x, z, OUTSIDE);
+  const off = (x: number, z: number) => Math.min(segD(x, z, OUTSIDE), segD(x, z, LEFT_PATH));
+  const hides = (x: number, z: number) => {
+    const a = (Math.atan2(x - W.sight.from[0], z - W.sight.from[1]) * 180) / Math.PI;
+    return a > W.sight.a0 && a < W.sight.a1 && x < W.sight.x1;
+  };
   const slope = (x: number, z: number) => (Math.atan(Math.hypot(th(x + 1, z) - th(x - 1, z), th(x, z + 1) - th(x, z - 1)) / 2) * 180) / Math.PI;
-  const solids = [...ctx.ground.solids, ...town.solids].filter((s) => s.box.max.x > -95 && s.box.min.x < -10 && s.box.max.z > 0 && s.box.min.z < 150);
+  const solids = [...ctx.ground.solids, ...town.solids].filter((s) => s.box.max.x > -95 && s.box.min.x < 62 && s.box.max.z > -25 && s.box.min.z < 150);
 
   // ---- the trees: thrown over the plan alone, in an order drawn from the seed; then each is kept or dropped on its own ground
-  const rng = new Rng((Math.imul(ctx.seed, 73856093) ^ 0x50a3e) >>> 0 || 1);
   const throws: { x: number; z: number; k: number; seed: number; b: number }[] = [];
-  for (let z = W.z0; z < W.z1; z += 0.9)
-    for (let x = -73; x < -10; x += 0.9) {
+  for (const [salt, x0, x1, z1, here] of [[0x50a3e, -73, -10, W.z1, near], [0x71c5b, -34, 58, W.far.z1, far]] as const) {
+   const rng = new Rng((Math.imul(ctx.seed, 73856093) ^ salt) >>> 0 || 1);
+   const from = throws.length;
+   for (let z = W.z0; z < z1; z += 0.9)
+    for (let x = x0; x < x1; x += 0.9) {
       const t = { x: r3(x + rng.range(0, 0.9)), z: r3(z + rng.range(0, 0.9)), k: rng.next(), seed: rng.int(1, 1 << 30), b: rng.next() };
-      if (grows(t.x, t.z) && off(t.x, t.z) > W.tree.road) throws.push(t);
+      if (here(t.x, t.z) && off(t.x, t.z) > W.tree.road && !hides(t.x, t.z)) throws.push(t);
     }
-  throws.sort((p, q) => p.k - q.k);
+   throws.splice(from, Infinity, ...throws.slice(from).sort((p, q) => p.k - q.k));
+  }
   const kept: [number, number, number][] = [];
   for (const t of throws) {
     const { x, z } = t;
@@ -149,7 +218,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   // ---- the undergrowth (drawn only): bushes and ferns; beside the road ferns alone, so the way ahead reads
   const C = W.under.cell;
   for (let j = Math.floor(W.z0 / C); j * C < W.z1; j++)
-    for (let i = Math.floor(-73 / C); i * C < -10; i++) {
+    for (let i = Math.floor(-73 / C); i * C < 58; i++) {
       const q = new Rng((Math.imul(ctx.seed, 73856093) ^ Math.imul(i * 7 + 7919, 19349663) ^ Math.imul(j, 83492791)) >>> 0 || 1);
       const x = r3((i + q.next()) * C);
       const z = r3((j + q.next()) * C);
@@ -172,16 +241,68 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     return [Math.floor(a), z0, Math.ceil(b), z1] as const;
   });
   const Q = W.fringe;
-  for (let j = 0; W.z0 + j * Q.cell < W.view.z0; j++)
-    for (let i = 0; i * Q.cell < Q.out; i++) {
-      const q = new Rng((Math.imul(ctx.seed, 73856093) ^ Math.imul(i * 7 + 15485863, 19349663) ^ Math.imul(j, 83492791)) >>> 0 || 1);
-      const z = r3(W.z0 + (j + q.next()) * Q.cell);
-      const x = r3(shore(z) + (i + (j % 2 ? 0.5 : 0) + q.range(0, 0.6)) * Q.cell);
-      const free = W.clear.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r + 0.7) || off(x, z) < 2.6; // (as the slow boxes keep off)
-      if (free || x > shore(z) + Q.out || !phys.waterAt(x, z) || beds.some(([, z0, , z1]) => z > z0 && z < z1)) continue;
-      P.decor('reeds', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(q.range(Q.scale[0], Q.scale[1])), tag: 'summer-reeds' });
-    }
+  for (const side of [-1, 1] as const)
+    for (let j = 0; W.z0 + j * Q.cell < (side < 0 ? W.view.z0 : W.far.z1); j++)
+      for (let i = 0; i * Q.cell < Q.out; i++) {
+        const q = new Rng((Math.imul(ctx.seed, 73856093) ^ Math.imul(i * 7 + (side < 0 ? 15485863 : 32452843), 19349663) ^ Math.imul(j, 83492791)) >>> 0 || 1);
+        const z = r3(W.z0 + (j + q.next()) * Q.cell);
+        const into = (i + (j % 2 ? 0.5 : 0) + q.range(0, 0.6)) * Q.cell;
+        const x = r3(across(z, side) - side * into);
+        const free = W.clear.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r + 0.7) || off(x, z) < 2.6; // (as the slow boxes keep off)
+        if (free || into > Q.out || !phys.waterAt(x, z) || beds.some(([, z0, , z1]) => z > z0 && z < z1)) continue;
+        P.decor('reeds', x, z, { yaw: r3(q.range(0, Math.PI * 2)), scale: r3(q.range(Q.scale[0], Q.scale[1])), tag: 'summer-reeds' });
+      }
   P.out.paths.push({ id: 'falls-trail', points: W.falls.map(([x, z]) => ({ x, y: r3(th(x, z)), z })), width: 2.4, surface: 'earth' });
+
+  // ---- the left path: drawn, its footbridge, its stones up the river, a lantern at the mouth of each way
+  const L = LEFT_PATH.map(([x, z]) => ({ x, y: r3(th(x, z)), z }));
+  const G = W.bridge;
+  const [h0, h1] = [th(G.x[0], G.z), th(G.x[1], G.z)];
+  const arch = (x: number) => {
+    const u = (x - G.x[0]) / (G.x[1] - G.x[0]);
+    return h0 + (h1 - h0) * u + G.crown * Math.sin(Math.PI * u);
+  };
+  const [d0, d1] = [G.z - G.width / 2, G.z + G.width / 2];
+  P.clear(-23, -6.5, -14.5, 1.5, { trees: true, undergrowth: false, zones: false }); // (an older trunk in the sight line too)
+  P.clear(G.x[0] - 2.5, d0 - 1.6, G.x[1] + 2.5, d1 + 1.6, { trees: true, undergrowth: true, zones: true, rocks: true });
+  const n = Math.round((G.x[1] - G.x[0]) / G.tread);
+  for (let k = 0; k < n; k++) {
+    const xa = G.x[0] + k * G.tread;
+    const t = r3(arch(G.x[0] + ((G.x[1] - G.x[0]) * k) / (n - 1))); // (the first and the last lie exactly level with the ground)
+    P.solid(box3(xa, t - G.thick, d0, xa + G.tread, t, d1), 'wood', { tag: 'fork-bridge-deck', key: `fork-bridge-tread-${k}` });
+  }
+  for (const [i, z] of [d0 - G.rail.off, d1 + G.rail.off].entries()) {
+    const [r, q] = [G.rail.thick / 2, G.post.side / 2];
+    for (let xa: number = G.x[0], k = 0; xa < G.x[1] - 1e-6; xa += G.tread * 2, k++) {
+      const xb = Math.min(xa + G.tread * 2, G.x[1]);
+      P.solid(box3(xa, Math.min(arch(xa), arch(xb)) - G.thick, z - r, xb, Math.max(arch(xa), arch(xb)) + G.rail.h, z + r), 'wood', { tag: 'fork-bridge-rail', key: `fork-bridge-rail-${i}-${k}` }).slideTop = true;
+    }
+    // (outside the deck: a post never narrows the way)
+    const zo = i ? d1 + q : d0 - q;
+    for (const [j, x] of G.x.entries()) P.solid(box3(x - q, arch(x) - 0.5, zo - q, x + q, arch(x) + G.post.h, zo + q), 'wood', { tag: 'fork-bridge-post', key: `fork-bridge-post-${i}-${j}` }).slideTop = true;
+  }
+  const boxes: Box3[] = [];
+  let since: number = W.stones.every;
+  for (let k = 1; k < LEFT_PATH.length; k++) {
+    const [[ax, az], [bx, bz]] = [LEFT_PATH[k - 1], LEFT_PATH[k]];
+    const len = Math.hypot(bx - ax, bz - az);
+    for (let t = 0; t < len; t += 0.05) {
+      since += 0.05;
+      const [x, z] = [ax + ((bx - ax) * t) / len, az + ((bz - az) * t) / len];
+      const w = z > W.stones.z0 ? phys.waterAt(x, z) : null;
+      if (!w || since < W.stones.every) continue;
+      since = 0;
+      const [r, q] = [W.stones.r, P.range(x - W.stones.r, z - W.stones.r, x + W.stones.r, z + W.stones.r)];
+      boxes.push(P.solid(box3(x - r, q.min - 0.4, z - r, x + r, w.surfaceY + W.stones.over, z + r), 'rock', { tag: 'stepping-stone', shape: 'cylinder', key: `fork-stone-${boxes.length}` }).box);
+    }
+  }
+  P.out.checks.stones.push({ name: 'the stones under the town wall', boxes });
+  P.out.paths.push({ id: 'left-path', points: L, width: 3.2, surface: 'earth' });
+  P.out.paths.push({ id: 'left-find', points: W.find.map(([x, z]) => ({ x, y: r3(th(x, z)), z })), width: 2, surface: 'earth' });
+  for (const [x, z] of W.lamps) P.decor('stoneLantern', x, z, { tag: 'village-lamp' });
+  // the find's place: mossy stones and a small old lantern half behind one of them, a hint and no lamp (the find itself glints)
+  P.decor('stoneLantern', 40.6, 72.4, { scale: 0.6, tag: 'village-lamp' });
+  for (const [x, z, k] of [[39.8, 71.9, 0.8], [38.6, 73, 0.6], [36.4, 72.6, 0.5]]) P.decor('rock', x, z, { scale: k });
 
   // ---- the slow ground
   const rocks = solids.filter((s) => s.material === 'rock' && s.tag !== 'stepping-stone');

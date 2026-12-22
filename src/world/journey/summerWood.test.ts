@@ -12,7 +12,7 @@ import { RING_GROUND_ON } from '../ringGround';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
 import { TOWN_ROAD } from './summerRoad';
 import { SUMMER_TOWN_ON } from './summerTown';
-import { SUMMER_WOOD, SUMMER_WOOD_DENSE, SUMMER_WOOD_ON } from './summerWood';
+import { LEFT_PATH, SUMMER_WOOD, SUMMER_WOOD_DENSE, SUMMER_WOOD_ON } from './summerWood';
 
 const OUT = TOWN_ROAD.slice(0, TOWN_ROAD.findIndex(([x, z]) => x > -58 && z > 130));
 const far = (x: number, z: number) => Math.min(...OUT.map(([a, b]) => Math.hypot(a - x, b - z)));
@@ -49,15 +49,15 @@ for (const seed of [1, 8])
       SUMMER_TOWN_ON.on = SUMMER_WOOD_ON.on = FALLS_HILL_ON.on = RING_GROUND_ON.on = true;
       const l = buildJourney(seed);
       const sim = new Sim(l);
-      const trunks = l.solids.filter((s) => s.tag === 'trunk' && s.slideTop && s.box.max.z > SUMMER_WOOD.z0 && s.box.min.z < SUMMER_WOOD.z1 && s.box.min.x < -10 && s.box.max.x > -75)
+      const trunks = l.solids.filter((s) => s.tag === 'trunk' && s.slideTop && s.box.max.z > SUMMER_WOOD.z0 && s.box.min.z < SUMMER_WOOD.z1 && s.box.min.x < 60 && s.box.max.x > -75)
         .map((s) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, r: (s.box.max.x - s.box.min.x) / 2 }));
       const tight = trunks.filter((a, i) => trunks.some((b, j) => j > i && Math.hypot(a.x - b.x, a.z - b.z) - a.r - b.r < 1.55));
       const depth = (x: number, z: number) => denseDepth(sim, { x, y: sim.physics.groundHeight(x, z).y, z });
-      const onRoad = OUT.filter(([x, z]) => depth(x, z) > 0);
+      const onRoad = [...OUT, ...LEFT_PATH].filter(([x, z]) => depth(x, z) > 0);
       const zones = l.zones.filter((z) => z.tag === 'summer-wood');
       const low = zones.filter((z) => { for (let x = z.box.min.x; x <= z.box.max.x; x++) for (let q = z.box.min.z; q <= z.box.max.z; q++) if (z.box.max.y - sim.physics.terrainHeight(x, q) < 7.99) return true; return false; });
       const shrines = l.checkpoints.filter((c) => c.shrine && c.pos.z > -20 && c.pos.z < 140 && depth(c.pos.x, c.pos.z) > 0);
-      const map = quickMap(sim, { x0: -95, z0: -20, x1: 30, z1: 145 });
+      const map = quickMap(sim, { x0: -95, z0: -20, x1: 62, z1: 145 });
       const from = OUT.find(([, z]) => z > -9)!;
       const to = OUT[OUT.length - 1];
       const road = quickWay(map, from, to, { blocked: (x, z) => far(x, z) > 3 });
@@ -66,20 +66,43 @@ for (const seed of [1, 8])
       // the true times, from the red gate to the bridge's foot: the trail; the quickest line that leaves it for the wood; and up the river
       const ends = (x: number, z: number, m: number) => Math.hypot(x - from[0], z - from[1]) < m || Math.hypot(x - to[0], z - to[1]) < m;
       const wet = (x: number, z: number) => !!sim.physics.waterAt(x, z);
+      const left = (x: number, z: number) => Math.min(...LEFT_PATH.map(([a, b]) => Math.hypot(a - x, b - z)));
+      const end = LEFT_PATH[LEFT_PATH.length - 1];
+      const join = OUT.reduce((b, [x, z], k) => (Math.hypot(x - end[0], z - end[1]) < Math.hypot(OUT[b][0] - end[0], OUT[b][1] - end[1]) ? k : b), 0);
       const lines = {
         trail: OUT.filter(([, z], k) => OUT.indexOf(from) <= k && z > -9.5),
         wood: quickWay(map, from, to, { blocked: (x, z) => !ends(x, z, 6) && (far(x, z) < 2.6 && Math.abs(x - from[0] - ((to[0] - from[0]) * (z - from[1])) / (to[1] - from[1])) > 6 || wet(x, z)) })?.path ?? null,
-        river: quickWay(map, from, to, { blocked: (x, z) => !ends(x, z, 6) && !wet(x, z) && z > 45 && z < 128 })?.path ?? null,
+        // (the left path: off the road at the red gate, over the bridge and the stones, back to the road at its end)
+        left: [...LEFT_PATH, ...OUT.filter(([x, z], k) => k > join && (x || z))],
+        'the far bank, off its path': quickWay(map, from, to, { blocked: (x, z) => !ends(x, z, 6) && (left(x, z) < 2.6 || (far(x, z) < 2.6 && z < 90 && z > -4)) && !(wet(x, z) && z < 90) })?.path ?? null,
+        river: quickWay(map, from, to, { blocked: (x, z) => !ends(x, z, 6) && !wet(x, z) && z > 20 && z < 72 })?.path ?? null, // (up the river, then by the stones or as he likes)
+        "the search's own": any?.path ?? null,
       };
       const bare = structuredClone(l);
       bare.spawns.enemies = [];
       const run = Object.fromEntries(Object.entries(lines).map(([k, v]) => [k, v ? sprint(bare, v.filter((_, i) => i % 3 === 0 || i === v.length - 1)) : { t: NaN, failed: 'no way on foot' }]));
       console.log(`SUMMER WOOD real player, seed ${seed}: ${Object.entries(run).map(([k, v]) => `${k} ${v.failed ? `not there: ${v.failed}` : `${v.t.toFixed(1)} s`}`).join('; ')}`);
+      const stones = l.solids.filter((q) => q.tag === 'stepping-stone' && q.box.min.x < -24 && q.box.min.x > -46 && q.box.min.z > 68 && q.box.max.z < 102);
+      const treads = l.solids.filter((q) => q.tag === 'fork-bridge-deck').sort((p, q) => p.box.min.x - q.box.min.x);
+      const steps = treads.slice(1).map((q, k) => Math.abs(q.box.max.y - treads[k].box.max.y));
+      const gaps = stones.slice(1).map((q, k) => Math.hypot(q.box.min.x - stones[k].box.min.x, q.box.min.z - stones[k].box.min.z));
+      const banks = [treads[0], treads[treads.length - 1]].flatMap((q, k) => [1.5, 3, 4.5].map((z) => q.box.max.y - sim.physics.terrainHeight(k ? q.box.max.x + 0.1 : q.box.min.x - 0.1, z)));
+      console.log(`SUMMER WOOD crossings, seed ${seed}: ${stones.length} stones, widest spacing ${Math.max(...gaps).toFixed(2)} m, tops ${Math.min(...stones.map((q) => q.box.max.y)).toFixed(2)}..${Math.max(...stones.map((q) => q.box.max.y)).toFixed(2)}; footbridge ${treads.length} treads, highest step ${Math.max(...steps).toFixed(3)} m, at the ends ${banks.map((v) => v.toFixed(2)).join(' ')}, top ${Math.max(...treads.map((q) => q.box.max.y)).toFixed(2)}; far bank ${trunks.filter((q) => q.x > -30 && q.z < 82 && q.x > -4 - q.z * 0.33).length} trunks`);
+      expect(Math.max(...gaps)).toBeLessThan(1.7);
+      expect(Math.max(...stones.map((q) => q.box.max.y))).toBeLessThan(24.5);
+      // THE FOOTBRIDGE: no step at either end, none on it, and the path runs straight on past both ends
+      expect(treads.length).toBe(29);
+      const inSight = l.solids.filter((q) => q.tag === 'trunk' || q.tag === 'tree').map((q) => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2]).filter(([x, z]) => x < -14 && x > -29 && z > -9 && z < 3 && Math.abs((Math.atan2(x + 29.3, z + 9) * 180) / Math.PI - 57) < 14);
+      expect(inSight, 'trunks between the split and the footbridge').toEqual([]);
+      expect(Math.max(...banks.map(Math.abs))).toBeLessThan(0.12);
+      expect(Math.max(...steps)).toBeLessThan(0.12);
+      expect(LEFT_PATH.filter(([x, z]) => x > -18 && x < 0.3 && z > 0 && z < 8).every(([, z]) => z === 3)).toBe(true);
       expect(zones.length).toBe(SUMMER_WOOD_DENSE.length + SUMMER_WOOD.reeds.beds.length);
       expect(trunks.length).toBeGreaterThan(120);
       expect(tight).toEqual([]);
       expect(onRoad).toEqual([]);
       expect(low.map((z) => z.id)).toEqual([]);
+      console.log(`SUMMER WOOD checkpoints, seed ${seed}: ` + l.checkpoints.filter((c) => c.pos.z > -140 && c.pos.z < 330).map((c) => `${c.shrine ? 'SHRINE' : 'checkpoint'} ${c.id} '${c.name}' (${c.pos.x.toFixed(1)}, ${c.pos.z.toFixed(1)})`).join('; '));
       expect(shrines.map((c) => c.name)).toEqual([]);
       // the camps: nobody within 16 m of a shrine, on open level ground, off the slow growth, and no camp in another's sight
       const foes = l.spawns.enemies.filter((e) => e.id >= 2040 && e.id <= 2049);
@@ -96,7 +119,10 @@ for (const seed of [1, 8])
       expect(foes.map((e) => e.groupId)).toEqual([210, 210, 210, 211, 211, 211, 212, 212, 212]);
       expect(bad).toEqual([]);
       expect(run.trail.failed, 'the trail').toBeNull();
-      for (const k of ['wood', 'river']) if (!run[k].failed) expect(run[k].t, `${k} against the trail's ${run.trail.t.toFixed(1)} s`).toBeGreaterThan(run.trail.t);
+      expect(run.left.failed, 'the left path').toBeNull();
+      expect(run.left.t / run.trail.t, `left ${run.left.t.toFixed(1)} s against right ${run.trail.t.toFixed(1)} s`).toBeLessThan(1.15);
+      expect(run.trail.t / run.left.t).toBeLessThan(1.15);
+      for (const k of ['wood', 'the far bank, off its path', 'river', "the search's own"]) if (!run[k].failed) expect(run[k].t, `${k} against the trail's ${run.trail.t.toFixed(1)} s`).toBeGreaterThan(run.trail.t);
       expect(road, 'the road itself is open').not.toBeNull();
       expect(any!.secs, `a way quicker than the road (${road!.secs.toFixed(1)} s): ${wayText(any)}`).toBeGreaterThan(road!.secs - 0.5); // (the search sprints through water: he wades at 7.5 m/s; the real player's lines above decide)
     }, 600_000);
