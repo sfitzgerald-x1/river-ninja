@@ -11,6 +11,7 @@ import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
 import { buildJourney } from '../ascent/journey';
 import { FAR_BANK, FAR_BANK_DENSE, FAR_BANK_ON, farBankTrail } from './farBank';
 import { longForm } from './mode';
+import { quickMap, quickWay, wayText } from './quickWay.testkit';
 
 type XZ = readonly [number, number];
 const T = 1_800_000;
@@ -33,20 +34,26 @@ const seg = (x: number, z: number, p: readonly XZ[]) => {
   }
   return d;
 };
-/** the real player holds forward and sprint along `pts`, no enemies: seconds, or where he stuck */
-function sprint(L: Level, pts: readonly XZ[]): { t: number; stuck: string | null } {
+/** the real player holds forward and sprint along `pts`, no enemies: seconds, and why he did not arrive (null: he did). He does not
+ *  come back to life, and being put back (water, a hazard, unstuck) ends the run: neither may pass as a slow way round */
+function sprint(L: Level, pts: readonly XZ[]): { t: number; failed: string | null } {
   const sim = new Sim(L);
   const [x, z] = pts[0];
-  const p = createPlayer({ spawn: { x, y: sim.physics.groundHeight(x, z).y, z }, yaw: Math.atan2(pts[1][0] - x, pts[1][1] - z) });
+  const p = createPlayer({ spawn: { x, y: sim.physics.groundHeight(x, z).y, z }, yaw: Math.atan2(pts[1][0] - x, pts[1][1] - z), autoRespawn: false });
   sim.add(p);
+  let failed: string | null = null;
+  const at = () => `at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}), before point ${i} of ${pts.length - 1}`;
+  sim.events.on('playerDied', () => { failed ??= `died ${at()}`; });
+  sim.events.on('playerReturned', (e) => { failed ??= `put back (${e.reason}) ${at()}`; });
   let i = 1;
   let leg = 0;
   let n = 0;
-  for (; i < pts.length && n < 60 * 180; n++) {
+  for (; i < pts.length && !failed; n++) {
+    if (n >= 60 * 180) { failed = `not there after 180 s ${at()}`; break; }
     const dx = pts[i][0] - p.pos.x;
     const dz = pts[i][1] - p.pos.z;
     if (Math.hypot(dx, dz) < 1.8) { i++; leg = 0; continue; }
-    if (++leg > 60 * 12) return { t: n * FIXED_DT, stuck: `(${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) before point ${i}` };
+    if (++leg > 60 * 12) { failed = `stuck 12 s ${at()}`; break; }
     const inp = emptyInput();
     inp.cameraYaw = Math.atan2(dx, dz);
     inp.move = { x: 0, y: 1 };
@@ -57,7 +64,7 @@ function sprint(L: Level, pts: readonly XZ[]): { t: number; stuck: string | null
     if (leg % 180 > 120) inp.move = { x: leg % 360 > 180 ? 0.8 : -0.8, y: 0.6 };
     sim.step(inp, FIXED_DT);
   }
-  return { t: n * FIXED_DT, stuck: null };
+  return { t: n * FIXED_DT, failed };
 }
 
 /** the journey without the far bank, and with it */
@@ -150,22 +157,89 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
       expect(seams).toEqual([]);
     }, T);
 
+    it('no gap: the QUICKEST way round on the map, wherever it runs, is slower than the road; a slit cut through the growth is caught', () => {
+      const area = { x0: -50, z0: 255, x1: 131, z1: 436 };
+      const start = ROAD[0];
+      /** where the ways round come back to the road, and that point's index in ROAD */
+      const outs: [string, XZ, number][] = [['the bridge', [36, 346], 6], ['the crossing', [60, 400], 12], ['past the crossing', [14, 402], 14]];
+      // (beside the road is the road: 12 m of it along the gates, where the slow ground starts, 4 m after the bridge; free at both ends)
+      const gates = ROAD.slice(0, 8);
+      // (and the waystation's yard, its guards' own ground: a way through it is a way through their fight)
+      const yard = (x: number, z: number) => x > 36 && x < 62 && z > 352 && z < 398;
+      const onRoad = (to: XZ) => (x: number, z: number) => (seg(x, z, gates) < 12 || seg(x, z, ROAD) < 4 || yard(x, z)) && Math.hypot(x - start[0], z - start[1]) > 13 && Math.hypot(x - to[0], z - to[1]) > 13;
+      const map = quickMap(sim, area);
+      const rows: string[] = [];
+      const bad: string[] = [];
+      const road = new Map<string, number>();
+      for (const [name, to] of outs) {
+        const by = quickWay(map, start, to, { blocked: (x, z) => seg(x, z, ROAD) > 4 });
+        const way = quickWay(map, start, to, { blocked: onRoad(to) });
+        expect(by, `the road to ${name}, on the map`).not.toBeNull();
+        road.set(name, by!.secs);
+        rows.push(`${name}: the road ${by!.secs.toFixed(1)} s; round it ${wayText(way)}`);
+        if (way && way.secs <= by!.secs) bad.push(rows[rows.length - 1]);
+      }
+      // the far side of the river, its trail open: the trail, a slit, or bends cut through the growth, whichever is quickest
+      const top = ROAD[WAYS[0].out];
+      const nearSide = (x: number, z: number) => x < 66 && z > 298 && z < 408;
+      const byRoad = quickWay(map, start, top, { blocked: (x, z) => seg(x, z, ROAD) > 4 })!;
+      const far = quickWay(map, start, top, { blocked: nearSide });
+      rows.push(`the far side, to the top: the road ${byRoad.secs.toFixed(1)} s; round it ${wayText(far)}`);
+      if (far && far.secs <= byRoad.secs) bad.push(rows[rows.length - 1]);
+      console.log(`FAR BANK quickest ways on the map, seed ${seed}:\n  ${rows.join('\n  ')}`);
+      expect(bad).toEqual([]);
+      // the check itself: a slit a metre wide, up the hillside or up the far bank and across the trail, makes a quicker way
+      const cut = (inSlit: (x: number, z: number) => boolean) => quickMap(sim, area, { depth: (x, z) => (inSlit(x, z) ? 0 : depth(x, z)) });
+      const hill = quickWay(cut((x, z) => Math.abs(x - 6) < 0.8 && z > 286 && z < 400), start, [14, 402], { blocked: onRoad([14, 402]) });
+      expect(hill!.secs, `a slit up the hillside: ${wayText(hill)}`).toBeLessThan(road.get('past the crossing')!);
+      const whole = quickWay(map, [70, 290], [92, 418])!;
+      const slit = quickWay(cut((x, z) => Math.abs(x - (76 + (z - 290) * 0.12)) < 0.8), [70, 290], [92, 418])!;
+      expect(slit.secs, `a slit up the far bank: ${wayText(slit)}; without it ${wayText(whole)}`).toBeLessThan(whole.secs - 0.5);
+    }, T);
+
+    it('nobody is held at the old rocks in the far bank (x 88-92, z 392-403): pressed into them, he can always move off', () => {
+      const held: string[] = [];
+      for (const side of [-1, 1])
+        for (let z = 393; z <= 402; z += 1.5) {
+          const rock = 91.4 - (z - 392.7) * 0.27;
+          const from = { x: rock + side * 1.9, z };
+          let off8 = 0;
+          for (let k = 0; k < 8; k++) {
+            const s8 = new Sim(on);
+            const p = createPlayer({ spawn: { x: from.x, y: s8.physics.groundHeight(from.x, from.z).y, z: from.z }, yaw: (-side * Math.PI) / 2, autoRespawn: false });
+            s8.add(p);
+            const go = (yaw: number, n: number) => { for (let i = 0; i < n; i++) { const inp = emptyInput(); inp.cameraYaw = yaw; inp.move = { x: 0, y: 1 }; inp.down.forward = true; s8.step(inp, FIXED_DT); } };
+            go((-side * Math.PI) / 2, 120);
+            const at = { ...p.pos };
+            go((k * Math.PI) / 4, 60);
+            if (Math.hypot(p.pos.x - at.x, p.pos.z - at.z) > 2) off8++;
+          }
+          // (two at the tightest, the far side at z 402; three or more everywhere else. Two is enough: the rule is that nobody is held)
+          if (off8 < 2) held.push(`${side < 0 ? 'river' : 'far'} side, z ${z}: only ${off8} of 8 directions`);
+        }
+      expect(held).toEqual([]);
+    }, T);
+
     it('THE REAL PLAYER: sprinting, the growth slows every way round (≥ 2 s) and each is slower than the road to the same place; the trail is not slowed', () => {
       const rows: string[] = [];
       const bad: string[] = [];
+      const failed: string[] = [];
       for (const w of WAYS) {
         const road = sprint(on, ROAD.slice(0, w.out + 1));
         const was = sprint(off, w.pts);
         const now = sprint(on, w.pts);
-        rows.push(`${w.name}: ${was.t.toFixed(1)}${was.stuck ? ' stuck ' + was.stuck : ''} → ${now.t.toFixed(1)} s${now.stuck ? ' stuck ' + now.stuck : ''}; the road ${road.t.toFixed(1)} s`);
+        rows.push(`${w.name}: ${was.t.toFixed(1)} → ${now.t.toFixed(1)} s; the road ${road.t.toFixed(1)} s`);
+        // (he arrives, alive and never put back, by the road, by the way as it was and as it is: only then do the times mean anything)
+        for (const [k, r] of [['the road beside it', road], ['before the growth', was], ['now', now]] as const) if (r.failed) failed.push(`${w.name}, ${k}: ${r.failed}`);
         // (slower than the road, and truly slowed: the gates' own wood was the slower way before anything was built)
         if (now.t <= road.t || now.t < was.t + 2) bad.push(w.name);
       }
       const trail = sprint(on, farBankTrail()[0].filter((_, i) => i % 3 === 0));
-      rows.push(`the trail: ${trail.t.toFixed(1)} s${trail.stuck ? ' stuck ' + trail.stuck : ''}`);
+      rows.push(`the trail: ${trail.t.toFixed(1)} s`);
+      if (trail.failed) failed.push(`the trail: ${trail.failed}`);
       console.log(`FAR BANK ways round, seed ${seed}:\n  ${rows.join('\n  ')}`);
-      expect(bad).toEqual([]);
-      expect(trail.stuck).toBeNull();
+      expect(failed, 'a run that did not arrive').toEqual([]);
+      expect(bad, 'not slower than the road, or not slowed').toEqual([]);
       expect(trail.t).toBeLessThan(30);
     }, T);
   });
