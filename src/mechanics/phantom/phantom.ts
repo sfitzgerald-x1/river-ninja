@@ -725,6 +725,7 @@ export class PhantomActor implements EnemyActor {
         if (g && ok(g)) at = g;
       }
     this.rising = true;
+    (this.postAt = ctx.time + PHANTOM_AI.withdrawnMax), (this.refused = 0); // (blocked, or nowhere to rise: it is away from now, never for ever)
     if (!at) return this.backToHold(ctx);
     this.seqFrom = { ...at };
     this.appearAt = at;
@@ -819,7 +820,8 @@ export class PhantomActor implements EnemyActor {
   /** A shrine resume: back to hidden at its post, its group's latch cleared — the ambush springs again with its tell.
    *  Dead members stay dead (a group of three with one dead re-springs with two). */
   private rehide(ctx: SimContext): void {
-    this.holding = false;
+    this.holding = this.footReturn = false;
+    this.closeLeft = 0; // (its closing time ends with its group's fight: a fresh rise has none)
     this.rehideDue = false;
     this.respawned = false;
     if (this.unseenNow) this.seq = 'none'; // (already out of sight: no portal to call off)
@@ -2243,7 +2245,9 @@ export class PhantomActor implements EnemyActor {
    *  whole court has none its post in his line (it comes back whole there), so that the wait is bounded wherever he stands. Null: none
    *  of them is free now. */
   private postReturn(ctx: SimContext, him: Vec3): Vec3 | null {
-    const eye = { x: him.x, y: him.y + CHEST, z: him.z }, ok = (q: Vec3) => this.postOk(ctx, q, him);
+    // (never where a mate has announced its own: only one of the two portals could open there)
+    const taken = this.livingMembers(ctx).filter((m) => m !== this && m.appearAt && m.seq !== 'none').map((m) => m.appearAt!);
+    const eye = { x: him.x, y: him.y + CHEST, z: him.z }, ok = (q: Vec3) => taken.every((c) => distXZ(q, c) >= 2 * R + 0.5) && this.postOk(ctx, q, him);
     const hidden = (q: Vec3) => !clearPath(ctx, eye, { min: { x: q.x - R, y: q.y, z: q.z - R }, max: { x: q.x + R, y: q.y + H, z: q.z + R } });
     const from = (step: typeof this.returnStep, q: Vec3) => ((this.returnStep = step), { ...q });
     this.returnStep = null;
@@ -2763,7 +2767,7 @@ export class PhantomActor implements EnemyActor {
               this.seqT = PHANTOM.unseenTime;
             } else if (postDue) {
               // (a court's white: withdrawnMax without a place: back at its post by the same plain marked return, its cue first)
-              this.postAt = ctx.time + PHANTOM_AI.withdrawnMax; // (the post taken or blocked now: tried again then)
+              this.postAt = ctx.time + PHANTOM_AI.withdrawnMin; // (nothing free now, or called off at its portal: tried again then)
               const at = this.postReturn(ctx, him);
               if (at) {
                 this.footReturn = true;

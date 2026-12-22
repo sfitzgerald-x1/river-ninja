@@ -65,6 +65,39 @@ const watch = (w: B) => {
 const back = (h: B) => h.alive() && !h.withdrawn() && h.seq === 'none' && !h.view().untargetable;
 
 describe('NEVER FOR EVER (the Captain): with no arrival spot at all a court’s white comes back on foot', () => {
+  // (the final review, on 65a3d877: a first rise that was blocked went into its hold without the clock, and stayed away for good)
+  for (const nowhere of [false, true])
+    it(`ITS VERY FIRST PORTAL ${nowhere ? 'finds nowhere to open' : 'is blocked: he phases onto its mark before it is solid'}, then he rests where no strike reaches him: it is back within 33 s all the same, the gate shut, no heart back`, () => {
+      const w = court([spawn(142, at(0, 0, 6), 0, 'phantom', { groupId: 14, ambush: { at: at(0, 0, 0), radius: 14, leash: COURT, unseen: true } })], true);
+      const gates = new BarredGates(w.sim, { warn: () => undefined }), h = w.phantoms[0] as B;
+      const real = h.spotOk;
+      if (nowhere) h.spotOk = () => false;
+      // (a mark opens at least 4.5 m from him and is solid 0.23 s later: too soon for a sprint, not for one phase step onto it)
+      let marked = 0;
+      stand(w, 0, 0, 1.4);
+      for (let i = 0; i < 600 && !h.perchWait; i++) {
+        if (!nowhere && h.appearAt) marked++;
+        stand(w, 0, 0.001, marked > 5 ? 5.7 : 1.4);
+        w.step();
+      }
+      h.spotOk = real;
+      expect(h.perchWait, 'its first rise was refused and it holds').toBe(true);
+      expect(marked > 0).toBe(!nowhere);
+      expect([h.perchOuts, h.bodyPresent()], 'it has never withdrawn from a fight, and never stood there').toEqual([0, false]);
+      const t0 = w.sim.time, { cues, opens } = watch(w);
+      let came = Infinity;
+      for (let i = 0; i < 45 * 60 && came === Infinity; i++) {
+        up(w);
+        w.step();
+        gates.step();
+        expect(gates.isOpen(3)).toBe(false);
+        if (back(h)) came = w.sim.time - t0;
+      }
+      console.log(`[first] ${nowhere ? 'nowhere to rise' : 'mark blocked'}: back after ${came.toFixed(2)} s; cues ${cues.length}, portals ${opens.length}`);
+      expect(came).toBeLessThanOrEqual(33);
+      expect(opens[opens.length - 1].t - cues[cues.length - 1].t).toBeGreaterThanOrEqual(0.8 - 1e-6);
+      expect(regenSuppressed(w.ctx(), w.player) || anyEngaged(w.ctx(), w.player)).toBe(true);
+    });
   it('no spot anywhere near him, he inside, the gate shut: each stands in the court again 31.3 s after withdrawing (31.6 at most), cue at least 0.8 s before its portal; the gate still shut, no heart back', () => {
     const w = court(trio(), true), gates = new BarredGates(w.sim, { warn: () => undefined });
     shut(w);
@@ -108,7 +141,7 @@ describe('NEVER FOR EVER (the Captain): with no arrival spot at all a court’s 
     expect(gates.isOpen(3)).toBe(false);
   }, 120_000);
 
-  it('no place to stand on foot when its time comes, its post blocked too: it stays away, and tries again 30 s later', () => {
+  it('no place to stand on foot when its time comes, its post blocked too: it stays away, and tries again every 3 s (withdrawnMin)', () => {
     const w = court([trio()[1]]), h = w.phantoms[0];
     shut(w);
     const { cues } = watch(w);
@@ -122,8 +155,8 @@ describe('NEVER FOR EVER (the Captain): with no arrival spot at all a court’s 
     h.postOk = find;
     let t = 0;
     for (; t < 40 && !back(h); t += 1 / 60) run(w, 1 / 60, () => up(w));
-    expect(w.sim.time - t0).toBeGreaterThanOrEqual(60);
-    expect(w.sim.time - t0).toBeLessThanOrEqual(61.6);
+    expect(w.sim.time - t0).toBeGreaterThanOrEqual(40);
+    expect(w.sim.time - t0).toBeLessThanOrEqual(44.8);
   }, 60_000);
 
   it('EVERY return cancelled (a place keeps turning up at its cue and is gone as the portal opens): the 30 s run on, and it is back on foot within 33 s', () => {
