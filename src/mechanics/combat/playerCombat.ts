@@ -3340,6 +3340,12 @@ export class PlayerCombat implements PlayerCombatModule {
     return { level, progress, holding: c.holding };
   }
 
+  /** Would a fresh directional Phase press commit at once `steps` fixed steps from now, if nothing else is pressed? (The
+   *  Player's forecast for CharacterView.crossingReady; the motor's own rules — air steps, geometry — are its to judge.) */
+  phasePressIn(steps: number): boolean {
+    return this.action === null && !this.casting && !this.throwing && this.ab.stepReady() && this.clock + (steps + 1) * FIXED_DT >= this.lastStepAt + ABILITY.phase.stepLockout - EPS;
+  }
+
   /** A9: may a Phase step be sent now (the motor's stepLockout since the last committed step)? */
   private stepLockoutOver(): boolean {
     return this.clock >= this.lastStepAt + ABILITY.phase.stepLockout - EPS;

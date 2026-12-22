@@ -378,8 +378,11 @@ export class Batch {
   flush() {
     this.mesh.visible = this.mesh.count > 0;
     if (!this.mesh.visible) return;
-    this.mesh.instanceMatrix.needsUpdate = this.mesh.instanceColor!.needsUpdate = this.params.needsUpdate = true;
-    if (this.clip) this.clip.needsUpdate = true;
+    // Only the strokes in use are sent to the GPU, so a roomy buffer costs nothing on an ordinary frame.
+    for (const a of [this.mesh.instanceMatrix, this.mesh.instanceColor!, this.params, this.clip]) {
+      if (!a || !this.mesh.count) continue;
+      a.clearUpdateRanges(); a.addUpdateRange(0, this.mesh.count * a.itemSize); a.needsUpdate = true;
+    }
   }
   dispose() {
     this.mesh.removeFromParent(); this.mesh.dispose();
