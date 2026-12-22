@@ -550,6 +550,7 @@ if (DEBUG_UI)
     save: () => buildSave(),
     stored: () => new RunStore(storage, levelKey(params), false).load(),
     role: () => store.role,
+    events: sim.events,
   };
 
 // a brief game-side toast (shrine names); the ink HUD has no slot for it yet
