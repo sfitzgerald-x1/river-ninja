@@ -1,21 +1,26 @@
 // HE RESTS UP ON A WALL OR A ROOF OF THE GARDEN WHERE ITS WHITES CANNOT REACH HIM (the combat coder's rests, on the built palace): they lose
 // him and give up their search. He is still in their court: they withdraw and come back, none stands about unaware, no heart comes back, and
 // their gate stays shut.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { BarredGates } from '../../core/barredGates';
 import { ThirdPersonCamera } from '../../core/camera';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { buildJourney } from '../../world/ascent/journey';
 import { deliverHit, makeHit } from '../shared/damage';
+import { HEALTH_RULES } from '../player/player';
 import { regenSuppressed } from '../shared/engagement';
 import { box3 } from '../../core/math';
-import { at, setupReal, solid, TESTKIT } from './testkit';
+import { at as flat, setupReal, solid, TESTKIT, upOf } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const ACT = TESTKIT.activation;
+// (hearts by waiting are off in the game, REWARD.regenByWaiting: these rows keep it right that a court's whites hold them back, so it is on here)
+const WAITING = { ...HEALTH_RULES };
+beforeAll(() => void Object.assign(HEALTH_RULES, { regenByWaiting: true }));
+afterAll(() => void Object.assign(HEALTH_RULES, { regenByWaiting: false }, WAITING));
 afterEach(() => void (TESTKIT.activation = ACT));
-const L = buildJourney(1), WHITES = L.spawns.enemies.filter((e) => e.groupId === 507);
+const L = buildJourney(1), UP = upOf(L), at = (x: number, y: number, z: number) => flat(x, y + UP, z), WHITES = L.spawns.enemies.filter((e) => e.groupId === 507);
 
 function rest(q: B, yaw: number, awake = true) {
   const w = setupReal(WHITES, { ...q, y: q.y + 0.02 }, L, yaw) as B, p = w.player, cam = new ThirdPersonCamera();
@@ -38,7 +43,7 @@ function rest(q: B, yaw: number, awake = true) {
   w.phantoms[0].notice(w.ctx(), { ...p.pos }, 'group');
   for (let k = 0; k < 215 * 60; k++) {
     step();
-    if (Math.hypot(p.pos.x - q.x, p.pos.z - q.z) > 0.5 || Math.abs(p.pos.y - q.y) > 0.8) (Object.assign(p.pos, q, { y: q.y + 0.02 }), Object.assign(p.vel, at(0, 0, 0)));
+    if (Math.hypot(p.pos.x - q.x, p.pos.z - q.z) > 0.5 || Math.abs(p.pos.y - q.y) > 0.8) (Object.assign(p.pos, q, { y: q.y + 0.02 }), Object.assign(p.vel, flat(0, 0, 0)));
     back += Math.max(0, p.health.hp - hp);
     hp = p.health.hp;
     if (w.phantoms.every((h: B) => h.awareness() === 'unaware')) unaware += FIXED_DT;
@@ -70,7 +75,7 @@ describe('a rest in the garden is no way out of its court', () => {
     w.step();
     h.notice(w.ctx(), { ...p.pos }, 'group');
     for (let k = 0; k < 1200 && !(h.alive() && h.seq === 'none' && h.awareness() === 'alert' && !h.withdrawn()); k++) w.step();
-    Object.assign(h.pos, at(4.8, 70.5, 834.9)), Object.assign(h.vel, at(0, 0, 0));
+    Object.assign(h.pos, at(4.8, 70.5, 834.9)), Object.assign(h.vel, flat(0, 0, 0));
     if (hidden) p.stealth = () => ({ sneaking: true, hidden: true, hiddenRange: 0.1, noiseRadius: 0 });
     h.becomeSearching(w.ctx());
     h.lastKnown = { ...h.pos };
@@ -79,7 +84,7 @@ describe('a rest in the garden is no way out of its court', () => {
     const t0 = w.sim.time;
     for (let k = 0; k < 60 * 60; k++) {
       if (gone === Infinity && unaware === Infinity) (h.yaw = h.wantYaw = Math.PI / 2); // (its back stays to him until it gives up)
-      Object.assign(p.pos, outside && k > 30 ? at(4.1, 70.52, 760) : him), Object.assign(p.vel, at(0, 0, 0));
+      Object.assign(p.pos, outside && k > 30 ? at(4.1, 70.52, 760) : him), Object.assign(p.vel, flat(0, 0, 0));
       w.step();
       if (h.awareness() === 'unaware') unaware = Math.min(unaware, w.sim.time - t0);
       if (h.withdrawn()) gone = Math.min(gone, w.sim.time - t0);
@@ -110,10 +115,10 @@ describe('a rest in the garden is no way out of its court', () => {
         Object.assign(p.health, { max: 999, hp: 500 });
         let hide = 'open';
         p.stealth = () => ({ sneaking: hide !== 'open', hidden: hide !== 'open', hiddenRange: 0.1, noiseRadius: 0, untargetable: hide === 'phase', phased: hide === 'phase' });
-        Object.assign(h.pos, at(4.8, 70.5, 834.9)), Object.assign(h.vel, at(0, 0, 0));
+        Object.assign(h.pos, at(4.8, 70.5, 834.9)), Object.assign(h.vel, flat(0, 0, 0));
         h.becomeSearching(w.ctx());
         Object.assign(h, { lastKnown: { ...h.pos }, flourish: 0 });
-        const step = (how = 'open', yaw = BACK) => ((hide = how), (h.yaw = h.wantYaw = yaw), Object.assign(p.pos, him), Object.assign(p.vel, at(0, 0, 0)), w.step(), h.withdrawn() as boolean);
+        const step = (how = 'open', yaw = BACK) => ((hide = how), (h.yaw = h.wantYaw = yaw), Object.assign(p.pos, him), Object.assign(p.vel, flat(0, 0, 0)), w.step(), h.withdrawn() as boolean);
         const until = (n: number, how?: (k: number) => string) => {
           for (let k = 1; k <= n; k++) if (step(how?.(k))) return k;
           return 0;
@@ -161,7 +166,7 @@ describe('a rest in the garden is no way out of its court', () => {
     let heart = -1, free = -1;
     for (let k = 0; k < 90 * 60 && heart < 0; k++) {
       Object.assign(w.player.pos, at(0, 70.501, 829)); // (south of its box, which ends at z 833)
-      Object.assign(w.player.vel, at(0, 0, 0));
+      Object.assign(w.player.vel, flat(0, 0, 0));
       w.step();
       if (free < 0 && !held(w)) free = w.sim.time - t0;
       if (w.player.health.hp > 500) heart = w.sim.time - t0;

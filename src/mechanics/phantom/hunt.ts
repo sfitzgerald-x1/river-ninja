@@ -46,6 +46,21 @@ export type { Hunt };
  *  `lullTravel` m (XZ) since the wave's last start, whichever first; then the next wave by ordinary marked arrivals.
  *  Mutable for the sizing bench; the chosen cell is the shipped default. */
 export const HUNT_WAVES = { wave: 2, lull: 22, lullTravel: 45 }; // (the user's pick, 2026-12-22: option A)
+/** THE LULL BY WHERE HE STANDS (the Mechanics Lead, 2026-12-22; both 1 = off, until the bench has measured them): on each step of a
+ *  lull its seconds and its metres (`travel` false: only its seconds) count at 1 / factor —
+ *   - `lit`: on a LIT trail of the hunt's (its band, or a clearing the lit way runs through): 2 = the lull lasts twice as long there;
+ *   - `dense`: at FULL DEPTH in dense growth (shared/growth) and NOTICED: an awake hunter sees or hears him from where it stands, or a
+ *     sleeper hears him, now or within `noticed` s: 0.5 = half as long. Nobody notices him: the ordinary lull.
+ *  Never reset by a change of ground. Mutable: the bench. */
+export const HUNT_LULL = { lit: 1, dense: 1, noticed: 1.0, travel: true };
+/** THE HUNT PAUSES FOR OTHER ENEMIES (the Mechanics Lead, 2026-12-22): camps, a lone blue or ronin — every enemy POSTED inside the
+ *  bounds that is not the hunt's own (no `ambush.hunt`). While a living one is alert and he is within `near` m of ITS POST no wave opens:
+ *  as in a lull, a warning that has begun runs its course and every other hunter is a shadow. The next wave comes no sooner than `rest` s
+ *  after that ends (a fixed time: neither his travel nor HUNT_LULL shortens it), the ordinary lull since the last wave's last start being
+ *  over as well. Those still alert then count with the strikers: never more than `onHim` together. A sleeper he hits while there is no room
+ *  wakes and OWES him its strike: it waits as a shadow, out of his reach, first into the room; the debt lapses with the hunt, or after
+ *  `lapse` s in which no hunter noticed him. BACK FROM A DEATH he is left alone for `resume` s: no wave, no warning (0: the bench). `on` false: the bench. */
+export const HUNT_PAUSE = { on: true, near: 30, rest: 8, onHim: 5, lapse: 60, resume: 8 };
 
 /** BREAKING THE TRUCE COSTS ITS SHELTER (the Mechanics Lead's ruling on the rim dance, be38b68a): for `breakFor` s after
  *  any hit of his DAMAGES or WAKES a hunt member (blade, shuriken, Ink Fire and its splash, an assassination; wherever he
