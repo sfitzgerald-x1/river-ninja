@@ -74,7 +74,7 @@ export interface LegStructures {
    *  (A late structure's checkpoints are not sorted into route order: they come after the route-order renumbering.) */
   late?: { structures: LegStructures; ninja: number; group: number }[];
   /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
-  applied?: { solids: [number, number]; groups: Record<string, number> };
+  applied?: { solids: [number, number]; decor: [number, number]; groups: Record<string, number> };
   /** Structures of ANOTHER leg applied right after this one, each with an EXPLICIT ninja id and group base (so no id or group
    *  number of anything already built moves): leg 1's two ambushers before the Bandit King (ninjas 2300 / 2301, group 300),
    *  carried by leg 4 because only `buildJourney` applies it (today's layout cannot change). */
