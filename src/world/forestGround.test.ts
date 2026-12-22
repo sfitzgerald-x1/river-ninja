@@ -22,25 +22,51 @@ import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
+import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { longForm } from './journey/mode';
 import { lipReachMirror, lipReachPhaseMirror } from './relief';
-import { FOREST_GROUND, FOREST_GROUND_OF, FOREST_GROUND_ON, FOREST_NOTCH, FOREST_WEST_FOOT, forestFloorOutline, forestWalkerFloor, realStandable } from './forestGround';
+import { FOREST_GROUND, FOREST_GROUND_OF, FOREST_GROUND_ON, FOREST_NOTCH, FOREST_WEST_FOOT, forestFloorOutline, forestWalkerFloor, NEW_VALLEY, realStandable } from './forestGround';
 import { FOREST_RUN_GAP_OF } from './forestRunGap';
+import { NORTH_LIFT } from './northLift';
 import { STRETCH_OF } from './stretch';
 
 // (the long form: the 12 seeds)
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const T = 2_400_000;
 
+// THE TWO MAPS. The spur, the ridge, the tarn and the hunt's three closed edges are the forest's ground WITHOUT the new valley
+// (`newValley.ts`: the cliff, the climb, the gorge): those rows build with it switched off — which also holds the switch to giving
+// that ground back whole. The rows true on any map (the old fall, the aprons) build the level as it ships; the new valley's own
+// edges are `northLift.reach.test.ts`'s and `valleyGorge.test.ts`'s.
+function oldValley<T>(build: () => T): T {
+  const was = [NEW_VALLEY.on, NORTH_LIFT.on];
+  NEW_VALLEY.on = NORTH_LIFT.on = false;
+  try {
+    return build();
+  } finally {
+    [NEW_VALLEY.on, NORTH_LIFT.on] = was;
+  }
+}
+
+// (without the hunters' forest: its trails are laid for the new valley and climb where the old one has a wall; and
+// without the notch in the spur, which stands open only with the hunt's two slit boxes in it)
 function both(seed: number): { off: Level; on: Level } {
-  FOREST_GROUND_ON.on = false;
+  const notches = [FOREST_NOTCH, FOREST_GROUND.notch] as { on: boolean }[];
+  const were = notches.map((q) => q.on);
+  FOREST_GROUND_ON.on = FOREST_HUNT_ON.on = false;
+  for (const q of notches) q.on = false;
   let off: Level;
   try {
     off = buildJourney(seed);
   } finally {
     FOREST_GROUND_ON.on = true;
   }
-  return { off, on: buildJourney(seed) };
+  try {
+    return { off, on: buildJourney(seed) };
+  } finally {
+    FOREST_HUNT_ON.on = true;
+    notches.forEach((q, k) => (q.on = were[k]));
+  }
 }
 
 function flood(lv: Level, blocked: (x: number, z: number) => boolean = () => false) {
@@ -101,7 +127,7 @@ function flood(lv: Level, blocked: (x: number, z: number) => boolean = () => fal
 describe("the forest's ground (post-stretch)", () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, () => {
-      const { off, on } = both(seed);
+      const { off, on } = oldValley(() => both(seed));
       const rec = FOREST_GROUND_OF.get(on)!;
       expect(rec, 'the record').toBeTruthy();
       const t = on.terrain;
@@ -164,7 +190,7 @@ describe("the forest's ground (post-stretch)", () => {
       // a body (≤ 0.45 m: the lead's rule) across the spur's whole width, their tops at the crest's height. With them the
       // notch's rows are rock to the flood (a body cannot pass the slit), and the crest's checks skip those rows: the boxes are
       // the crest there
-      const notchOpen = FOREST_NOTCH.on;
+      const notchOpen = on.solids.some((q) => q.tag === 'spur-slit');
       const slit = on.solids.filter((q) => q.tag === 'spur-slit');
       let slitGap = Infinity;
       if (notchOpen) {
@@ -702,7 +728,7 @@ export function highGroundReached(level: Level, phase: boolean, fromHigh = false
 describe('the high ground beside the brink: unreached', () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, () => {
-      const L = buildJourney(seed);
+      const L = oldValley(() => buildJourney(seed));
       for (const phase of [false, true])
         for (const fromHigh of [false, true]) {
           const r = highGroundReached(L, phase, fromHigh);
@@ -796,11 +822,11 @@ describe('the three edges: no footing beyond the hunt', () => {
       FOREST_WEST_FOOT.on = false;
       let off: Level;
       try {
-        off = buildJourney(seed);
+        off = oldValley(() => buildJourney(seed));
       } finally {
         FOREST_WEST_FOOT.on = true;
       }
-      const on = buildJourney(seed);
+      const on = oldValley(() => buildJourney(seed));
       const r = beyondBounds(on);
       // (the FLAT floor — the walker's floor's vertices ≤ 31°, with the west foot off — and everything on it: identical with it
       // on; the walker's floor's apron west of it (38–51°, the lead's e348aa44) is the face's now, so the walker's floor

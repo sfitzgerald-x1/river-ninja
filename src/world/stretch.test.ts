@@ -21,10 +21,25 @@ import { PhysicsWorld } from '../core/physics';
 import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { dzOf, jz, JOURNEY_STRETCH, STRETCH_OF } from './stretch';
-import { FOREST_GROUND_ON } from './forestGround';
+import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
+import { NORTH_LIFT } from './northLift';
+import { FOREST_HUNT_ON } from './journey/forestHunt';
 
 // (the stretch alone: the forest's ground — the post-stretch edit — is off here; `forestGround.test.ts` checks it)
 FOREST_GROUND_ON.on = false;
+// (and without THE NEW VALLEY, `newValley.ts`: a later step on the stretched level, which raises everything north of its cliff by
+// 12 m on purpose; `northLift.test.ts` holds it to exactly that. Two groups build the level AS PLAYED too, below: its own edges
+// and the prebuilt parity — the journey coder's condition)
+// (and without THE HUNTERS' FOREST: it removes, adds and re-draws paths, enemies and rocks on purpose — the journey coder)
+NEW_VALLEY.on = NORTH_LIFT.on = FOREST_HUNT_ON.on = false;
+function asPlayed<R>(on: boolean, run: () => R): R {
+  if (on) FOREST_GROUND_ON.on = NEW_VALLEY.on = NORTH_LIFT.on = FOREST_HUNT_ON.on = true;
+  try {
+    return run();
+  } finally {
+    FOREST_GROUND_ON.on = NEW_VALLEY.on = NORTH_LIFT.on = FOREST_HUNT_ON.on = false;
+  }
+}
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 2_400_000;
@@ -221,9 +236,9 @@ function sampler(fields: readonly TerrainData[]): (x: number, z: number) => numb
 }
 
 describe("the stretched level's own edges", () => {
-  for (const seed of SEEDS)
-    it(`seed ${seed}`, () => {
-      const lv = buildJourney(seed);
+  for (const [seed, valley] of [...SEEDS.map((q) => [q, false] as const), ...SEEDS.map((q) => [q, true] as const)])
+    it(`seed ${seed}${valley ? ', as played (the new valley on)' : ''}`, () => {
+      const lv = asPlayed(valley, () => buildJourney(seed));
       const t = lv.terrain;
       const cs = t.cellSize;
       const N = t.cols * t.rows;
@@ -470,9 +485,17 @@ describe("the stretch's one rule: every field of the level classified; every rec
           const As = A as { id?: string; points: { x: number; y: number; z?: number }[] }[];
           const Bs = B as typeof As;
           for (let i = 0; i < As.length; i++) {
+            // (a path by its id — the n-th of that id: some legs share one, `brook-bridge` — a river, which has none, by its place)
+            const nth = As.slice(0, i).filter((l) => l.id === As[i].id).length;
+            const q = As[i].id === undefined ? Bs[i] : Bs.filter((l) => l.id === As[i].id)[nth];
+            if (cls === 'lines' && re.has(`path:${As[i].id}`)) continue; // (re-drawn by a later job, on record)
+            if (!q) {
+              note(`${k} ${As[i].id ?? i}: DELETED`);
+              continue;
+            }
             const zOf = (p: { y: number; z?: number }) => (cls === 'rivers' ? p.y : (p.z as number));
             const old = As[i].points.map((p) => (cls === 'rivers' ? { ...p, y: p.y + D(p.y) } : { ...p, z: (p.z as number) + D(p.z as number) }));
-            const kept = Bs[i].points.filter((p) => !onCut(zOf(p)) || old.some((o) => Math.abs(zOf(o) - zOf(p)) < 1e-6 && Math.abs(o.x - p.x) < 1e-6));
+            const kept = q.points.filter((p) => !onCut(zOf(p)) || old.some((o) => Math.abs(zOf(o) - zOf(p)) < 1e-6 && Math.abs(o.x - p.x) < 1e-6));
             if (canon(kept) !== canon(old)) note(`${k} ${As[i].id ?? i}: an old vertex not moved by its block`);
           }
         }
@@ -529,9 +552,9 @@ describe("Sol's review of #481: the seven assertions (rows by owner: the far fie
 });
 
 describe('prebuilt parity: parsePrebuilt(prebuiltJson(level)) is the fresh level in every classified field', () => {
-  for (const seed of SEEDS3)
-    it(`seed ${seed}`, () => {
-      const { b } = both(seed);
+  for (const [seed, valley] of [...SEEDS3.map((q) => [q, false] as const), ...SEEDS3.map((q) => [q, true] as const)])
+    it(`seed ${seed}${valley ? ', as played (the new valley on)' : ''}`, () => {
+      const { b } = asPlayed(valley, () => both(seed));
       const p = parsePrebuilt(prebuiltJson(b)) as unknown as Record<string, unknown>;
       const f = b as unknown as Record<string, unknown>;
       const lost = Object.keys(LEVEL_FIELDS).filter((k) => f[k] !== undefined && canon(p[k]) !== canon(f[k]));
@@ -540,9 +563,9 @@ describe('prebuilt parity: parsePrebuilt(prebuiltJson(level)) is the fresh level
     }, T);
   // (the stretch's own record travels with the prebuilt file — the captain's `rn/core-stretch-prebuilt`: the parser restores
   // `STRETCH_OF` for the parsed level, the crest's only side-channel read)
-  for (const seed of SEEDS3)
-    it(`seed ${seed}: STRETCH_OF's record survives (the captain's prebuilt file)`, () => {
-      const { b } = both(seed);
+  for (const [seed, valley] of [...SEEDS3.map((q) => [q, false] as const), ...SEEDS3.map((q) => [q, true] as const)])
+    it(`seed ${seed}${valley ? ', as played (the new valley on)' : ''}: STRETCH_OF's record survives (the captain's prebuilt file)`, () => {
+      const { b } = asPlayed(valley, () => both(seed));
       expect(canon(STRETCH_OF.get(parsePrebuilt(prebuiltJson(b))))).toBe(canon(STRETCH_OF.get(b)));
     }, T);
 });
