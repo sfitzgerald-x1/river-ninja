@@ -4,8 +4,8 @@
 //  - three houses gone, two kept under new names, the shed on level ground; nothing stands in the rock face's strip; no gap that
 //    holds a body; no roof within reach of the fortress wall's top;
 //  - THE ARCHER (2209) on his board: both watch points in range and in view from anywhere on it (36 m and 50.7 m from the old
-//    tower, beyond his 30 m); once the rock face stands, no line to the landing, the lookout, blue 3's ground or the ronin's
-//    straight (PENDING until then: only the rock hides them);
+//    tower, beyond his 30 m); once the rock face stands, no line to the landing, the lookout, or the ronin's ground
+//    (PENDING until then: only the rock hides them); blue 3 and camp 4 out of his range;
 //  - the real player walks the road from the torii to the gate, and in and out of the paddock.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, type Solid } from '../../core/contract';
@@ -20,7 +20,7 @@ import { buildJourney } from '../ascent/journey';
 import { KIT_PHASE } from '../relief';
 import { STRETCH_OF } from '../stretch';
 import { longForm } from './mode';
-import { STABLES, STABLES_COVER, STABLES_OF, STABLES_ON, groundAt } from './stables';
+import { STABLES, STABLES_ARCHER, STABLES_OF, STABLES_ON, groundAt } from './stables';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 1_800_000;
@@ -79,6 +79,8 @@ for (const seed of SEEDS)
       expect(new Set(now.solids.map((s) => s.id)).size).toBe(now.solids.length);
       expect(now.terrain).toEqual(was.terrain);
       expect(now.paths).toEqual(was.paths);
+      const lamps = now.decor.filter((d) => d.kind === 'stoneLantern' && Math.abs(d.pos.x - 25) < 6 && Math.abs(d.pos.z - 711) < 6).map((d) => [d.pos.x, d.pos.z]);
+      expect(lamps, 'the lantern off the road').toEqual([STABLES.lantern.to]);
     });
 
     it('the houses: three gone, two kept under new names, the shed whole and on level ground', () => {
@@ -144,15 +146,14 @@ for (const seed of SEEDS)
       expect(Math.hypot(shrine.pos.x - e.pos.x, shrine.pos.z - e.pos.z)).toBeGreaterThan(ARCHER.maxRange);
     });
 
-    it('the archer has no line to the landing, the lookout, blue 3\'s ground or the ronin\'s straight (the rock face hides them)', () => {
+    it('the archer has no line to the landing, the lookout or the ronin\'s ground (the rock face hides them); blue 3 and camp 4 are out of range', () => {
       // (the rock is there when the ground on its line stands well over the yard)
       const rock = Math.min(...[0.2, 0.4, 0.6, 0.8].map((t) => h(58 - 46 * t, 703 - 19 * t))) > h(28, 711) + 6;
       const ph = new PhysicsWorld(now);
       const spots: [string, { x: number; z: number }[]][] = [
         ['the landing', [[60, 691], [56, 691], [52, 691], [60, 695], [60, 687], [64, 691]].map(([x, z]) => ({ x, z }))],
         ['the lookout', [44, 48, 52, 56].flatMap((x) => [660, 665, 670, 675, 680].map((z) => ({ x, z })))],
-        ["blue 3's ground", [-4, 0, 4].flatMap((dx) => [-4, 0, 4].map((dz) => ({ x: 37 + dx, z: 677 + dz })))],
-        ["the ronin's straight", [9, 12, 15, 18, 21, 24, 27, 30].map((x) => ({ x, z: 669.5 }))],
+        ["the ronin's ground", [-3, 0, 3].flatMap((dx) => [-3, 0, 3].map((dz) => ({ x: 34.5 + dx, z: 678 + dz })))],
       ];
       const seen: string[] = [];
       for (const eye of eyes(ph)) for (const [name, pts] of spots) for (const p of pts) for (const up of [0.3, 1.2, 1.7, 3.5]) {
@@ -161,18 +162,14 @@ for (const seed of SEEDS)
       const uniq = [...new Set(seen)];
       console.log(`STABLES seed ${seed}: ${rock ? 'with the rock face' : "PENDING World Terrain's rock face"}: the archer sees ${uniq.length} of those points${uniq.length ? `: ${uniq.slice(0, 6).join('; ')}` : ''}`);
       if (rock) expect(uniq).toEqual([]);
+      // (blue 3 and camp 4 stand west of the rock's end, in the open: out of his range, from anywhere he can stand)
+      for (const [name, x, z] of [['blue 3', 8, 669.9], ['the ronin', 34.5, 678], ['camp 4', -35, 677]] as const) expect(Math.hypot(x - R.archer.x, z - R.archer.z) - 2.5, name).toBeGreaterThan(ARCHER.maxRange);
     });
 
     it('the cover beside the trail: no place to stand, and a crouching player behind it is hidden from the enemy it is for', () => {
-      STABLES_COVER.on = true;
-      let L: Level;
-      try {
-        L = make(seed, true);
-      } finally {
-        STABLES_COVER.on = false;
-      }
+      const L = now;
       const ph = new PhysicsWorld(L);
-      const g = groundAt(L);
+      const g = h;
       const foes: [number, number][][] = [[[34.5, 678]], [[8, 669.9]], [[-35, 677], [-35, 671]]];
       STABLES.cover.forEach(([tag, x0, z0, x1, z1], i) => {
         const c = { x: (x0 + x1) / 2, z: (z0 + z1) / 2 };
@@ -189,6 +186,18 @@ for (const seed of SEEDS)
           for (const up of [0.3, 0.6, 1]) expect(ph.lineOfSight(eye, { ...p, y: g(p.x, p.z) + up }), `${tag} ${i} from (${fx}, ${fz}), ${up} m up`).toBe(false);
         }
       });
+    }, T);
+
+    it('the archer switched off: he is gone and nothing else has changed', () => {
+      STABLES_ARCHER.on = false;
+      let L: Level;
+      try {
+        L = make(seed, true);
+      } finally {
+        STABLES_ARCHER.on = true;
+      }
+      expect(L.spawns.enemies).toEqual(now.spawns.enemies.filter((e) => e.id !== STABLES.archer));
+      for (const k of Object.keys(now) as (keyof Level)[]) if (k !== 'spawns') expect(L[k], `Level.${k}`).toEqual(now[k]);
     }, T);
 
     it('the names the player sees', () => {
