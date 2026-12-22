@@ -20,8 +20,9 @@ import { Parts } from './kit';
 import type { LegStructures } from './types';
 
 export const STABLES_ON = { on: true };
-/** the cover pieces beside the trail (below): OFF until the forest owner says go — the map they belong to is not approved yet */
-export const STABLES_COVER = { on: false };
+/** the archer on the barn. OFF: he is not in the level at all (the forest owner: rather no archer than one who sees the landing);
+ *  the board stays, and nothing else changes */
+export const STABLES_ARCHER = { on: true };
 const BY = 'the stables';
 
 export const STABLES = {
@@ -54,6 +55,8 @@ export const STABLES = {
   ] as [string, number, number, number, number, number, boolean][],
   /** the snow reeds that stood before the teahouse: the stalls open there */
   reeds: { x0: 35, x1: 37.5, z0: 703.5, z1: 720.5 },
+  /** the stone lantern that stood 0.7 m from the middle of the road: to the road's east edge */
+  lantern: { from: [24, 712] as [number, number], to: [27.2, 710] as [number, number] },
   names: { shrine: ['Village shrine', 'Stables shrine'], section: ['leg4-village', 'Leg 4: the stables'] },
 } as const;
 
@@ -107,12 +110,18 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   const Q = S.paddock;
   const shedRect = { x0: S.shed.at[0] - 4.5, x1: S.shed.at[0] + 4.5, z0: S.shed.at[1] - 4.5, z1: S.shed.at[1] + 4.5 };
   const onRails = (p: { x: number; z: number }, m: number) => within(p, Q, m) && !within(p, { x0: Q.x0 + 2 * m, x1: Q.x1 - 2 * m, z0: Q.z0 + 2 * m, z1: Q.z1 - 2 * m }, m);
-  const cover = STABLES_COVER.on ? S.cover : [];
-  const cleared = (p: { x: number; z: number }, m: number) => within(p, S.yard, m) || within(p, shedRect, m) || onRails(p, m) || cover.some(([, x0, z0, x1, z1]) => within(p, { x0, x1, z0, z1 }, m));
+  const cleared = (p: { x: number; z: number }, m: number) => within(p, S.yard, m) || within(p, shedRect, m) || onRails(p, m) || S.cover.some(([, x0, z0, x1, z1]) => within(p, { x0, x1, z0, z1 }, m));
   const natural = (s: Solid) => s.tag === 'trunk' || (s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'));
   removed.push(...drop(level.solids.filter((s) => natural(s) && cleared(mid(s.box), 1.5))));
   dropDecor((d) => ['pine', 'bamboo', 'grass', 'reeds', 'rock', 'maple', 'blossom'].includes(d.kind) && (cleared(d.pos, 0.6) || within(d.pos, S.reeds)));
   level.zones = level.zones.filter((z) => !(z.kind === 'grass' && within(mid(z.box), S.reeds)) || !replaced.push({ kind: 'zone', id: z.id, by: BY, removed: true }));
+
+  for (const d of level.decor)
+    if (d.kind === 'stoneLantern' && Math.hypot(d.pos.x - S.lantern.from[0], d.pos.z - S.lantern.from[1]) < 0.3) {
+      const [x, z] = S.lantern.to;
+      d.pos = { x, y: P.hf.height(x, z), z };
+      replaced.push({ kind: 'decor', id: d.id, by: BY });
+    }
 
   // 3. WHAT IS NEW
   const shedGround = P.range(S.shed.at[0] - 3, S.shed.at[1] - 3, S.shed.at[0] + 3, S.shed.at[1] + 3);
@@ -140,7 +149,7 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   rail(Q.x1 - Q.thick, Q.z0 + Q.thick, Q.x1 - Q.thick, Q.gate[0]);
   rail(Q.x1 - Q.thick, Q.gate[1], Q.x1 - Q.thick, Q.z1 - Q.thick);
   for (const [tag, x0, z0, x1, z1, h] of S.props) low(tag, x0, z0, x1, z1, h);
-  for (const [tag, x0, z0, x1, z1, h, round] of cover) {
+  for (const [tag, x0, z0, x1, z1, h, round] of S.cover) {
     low(tag, x0, z0, x1, z1, h);
     const s = P.out.solids[P.out.solids.length - 1];
     s.slideTop = true;
@@ -172,7 +181,11 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
     const w = archer.watch ?? [];
     const look = { x: w.reduce((m, p) => m + p.x, 0) / (w.length || 1), z: w.reduce((m, p) => m + p.z, 0) / (w.length || 1) };
     for (const e of [archer, member]) if (e) (e.pos = { ...pos }), (e.yaw = yawOf({ x: look.x - pos.x, y: 0, z: look.z - pos.z }));
-    replaced.push({ kind: 'enemy', id: S.archer, by: BY });
+    replaced.push({ kind: 'enemy', id: S.archer, by: BY, ...(STABLES_ARCHER.on ? {} : { removed: true }) });
+    if (!STABLES_ARCHER.on) {
+      level.spawns.enemies = level.spawns.enemies.filter((e) => e !== archer);
+      if (leg4) leg4.squads = leg4.squads.filter((q) => q.key !== 'tower');
+    }
   }
 
   // 5. THE NAMES THE PLAYER SEES
