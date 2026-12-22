@@ -73,8 +73,8 @@ export class Village {
   private spin=new T.Matrix4();
   private turning:T.Matrix4[]=[];
 
-  constructor(level:Level,material:T.ShaderMaterial,rice=plantRice(level).stamps,sight?:Sight) {
-    const solids=level.solids.filter(s=>villageSolid(s)&&!passRock(s)), markers=level.decor.filter(d=>d.tag==='village-front');
+  constructor(level:Level,material:T.ShaderMaterial,rice=plantRice(level).stamps,sight?:Sight,stable?:ReadonlySet<Solid>) {
+    const solids=level.solids.filter(s=>villageSolid(s)&&!passRock(s)&&!stable?.has(s)), markers=level.decor.filter(d=>d.tag==='village-front');
     const banners=level.decor.filter(d=>d.kind==='routeMarker'&&d.tag==='banner'&&(d.leg===3||d.leg===4));
     for(const face of runFaces(level.solids)) if(passRock(face)) solids.push(face);
     const houses=new Map<string,{yaw:number;straw:boolean}>();
@@ -85,6 +85,14 @@ export class Village {
     const props=new Map<string,Occluder[]>();
     const furnishings=new Set<T.BufferGeometry>();
     let proxies=0;
+    // Stables have their own painted mesh, but their roofs and walls still
+    // use the hamlet's cheap shared box shadows, including off-camera ones.
+    if(stable) for(const s of stable) if(s.group!==undefined) {
+      const box=new T.Box3(new T.Vector3().copy(s.box.min),new T.Vector3().copy(s.box.max)),p=center(s);
+      const transform=new T.Matrix4().makeScale(...box.getSize(new T.Vector3()).toArray()).setPosition(p);
+      this.range.add({key:'',transform,caster:true,bound:box.getBoundingSphere(new T.Sphere())},p.x,p.z);
+      proxies++;
+    }
     // Bake the fixed facades and furnishings of each hamlet together. Keep
     // repeated courses, rice and the moving wheel independently instanced.
     const facade=(shape:string|T.BufferGeometry,m:T.Matrix4,leg=0,caster=false,decor?:Decor)=>{
