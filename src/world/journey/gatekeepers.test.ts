@@ -88,6 +88,38 @@ for (const seed of [1, 2, 3])
       }
     });
 
+    it("no red stands in the ronin's lane: 2 m off every line from his post across the floor, and off the floor itself", () => {
+      const F = G.floor, [rx, rz] = G.posts.ronin.at;
+      for (const [who, p] of posts.filter(([w]) => w.startsWith('red'))) {
+        const [x, z] = p.at;
+        expect(x < F.x0 || x > F.x1 || z < F.z0 || z > F.z1, `${who} off the floor`).toBe(true);
+        let d = Infinity;
+        for (let a = F.x0; a <= F.x1 + 1e-9; a += 0.5) for (let c = F.z0; c <= F.z1 + 1e-9; c += 0.4) {
+          const t = Math.max(0, Math.min(1, ((x - rx) * (a - rx) + (z - rz) * (c - rz)) / ((a - rx) ** 2 + (c - rz) ** 2 || 1)));
+          d = Math.min(d, Math.hypot(rx + (a - rx) * t - x, rz + (c - rz) * t - z));
+        }
+        console.log(`KEEPERS seed ${seed}: ${who} ${d.toFixed(1)} m off the nearest line from the ronin across his floor; ${Math.hypot(x - shrine.x, z - shrine.z).toFixed(1)} m from the shrine`);
+        expect(d, who).toBeGreaterThan(2);
+      }
+    });
+
+    it('the straights from the ronin: how far he can run and strike in every direction on clear, level ground (the lead: about 18 m)', () => {
+      const [rx, rz] = G.posts.ronin.at;
+      const free = (x: number, z: number) => !ph.groundHeight(x, z).solid && hf.slopeDeg(x, z) <= 12 && !ph.waterAt(x, z) && ph.isFree({ min: { x: x - 0.5, y: hf.height(x, z) + 0.3, z: z - 0.5 }, max: { x: x + 0.5, y: hf.height(x, z) + 1.9, z: z + 0.5 } });
+      const run = (x0: number, z0: number, a: number) => { let d = 0; for (; d < 45; d += 0.5) if (!free(x0 + Math.sin(a) * d, z0 + Math.cos(a) * d)) break; return d; };
+      const from: { deg: number; d: number }[] = [];
+      for (let deg = 0; deg < 360; deg += 5) from.push({ deg, d: run(rx, rz, (deg * Math.PI) / 180) });
+      // (and the longest straight anywhere across his floor)
+      let best = { d: 0, x: 0, z: 0, deg: 0 };
+      for (let x = G.floor.x0; x <= G.floor.x1; x += 1) for (let z = G.floor.z0; z <= G.floor.z1; z += 1) for (let deg = 0; deg < 180; deg += 5) {
+        const a = (deg * Math.PI) / 180, d = run(x, z, a) + run(x, z, a + Math.PI);
+        if (d > best.d) best = { d, x, z, deg };
+      }
+      const top = [...from].sort((p, q) => q.d - p.d);
+      console.log(`KEEPERS seed ${seed}: straights from the ronin's post: ${from.filter((_, i) => i % 3 === 0).map((q) => `${q.deg}° ${q.d.toFixed(0)}`).join(', ')}; the longest ${top.slice(0, 4).map((q) => `${q.deg}° ${q.d.toFixed(1)} m`).join(', ')}; directions of 18 m and more: ${from.filter((q) => q.d >= 18).length} of 72; the longest across his floor ${best.d.toFixed(1)} m through (${best.x}, ${best.z}) at ${best.deg}° (0° = to the gate, 90° = to the rock)`);
+      expect(top[0].d).toBeGreaterThanOrEqual(18);
+    });
+
     it('the ink cache: open ground, 16 m from every post, and in view all the way up the road to the gate', () => {
       const [x, z] = G.cache.at;
       const p = (L.pickups ?? []).filter((q) => Math.hypot(q.pos.x - x, q.pos.z - z) < 0.1);
