@@ -226,11 +226,12 @@ describe('a heavy without `ambush`', () => {
     // (these pins are about the HEAVY: his scripted opponent swings blindly, so he swings by the pick the values were taken with. By today's,
     //  the closest enemy in reach, the same keys land 13 and 10 blows on the heavies in the second and third fight, not 2 and 3.)
     let got: string[];
+    const was = AUTO.on;
     AUTO.on = false;
     try {
       got = [1, 2, 3].map(ordinary);
     } finally {
-      AUTO.on = true;
+      AUTO.on = was;
     }
     for (const g of got) console.log(`[today] ${g}`);
     expect(got).toEqual(TODAY);
