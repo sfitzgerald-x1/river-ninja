@@ -872,8 +872,9 @@ export const REWARD = {
   // (shared `regenSuppressed`). Ordinary squad fights still stop it. The two ink beads per boss stay as built.
   regenInBossFights: true,
   regen: { delay: 15, interval: 60, engageRadius: 60 }, // engageRadius (m, in plan): an ordinary hostile that has noticed something counts as engaged only within this distance of the player — a squad alerted by a body 300 m away is not his fight (measured: it delayed his next pip by 75 s). Bosses count by their own fight state at any distance.
-  // PLAIN CHECKPOINTS NEVER HEAL (they healed to full within PLAYER.checkpointRadius on every tick): they stay the
-  // hazard-return fallback and debug anchors. Full restores: a shrine bell after a boss, and a resume after a death.
+  // PLAIN CHECKPOINTS NEVER HEAL: they stay the hazard-return fallback and debug anchors. Full restores: each SHRINE the
+  // first time he reaches it in a run (the game shell; once per shrine per run, kept through death and reload), a boss's
+  // fall, and a resume after a death.
   checkpointHeals: false,
 } as const;
 

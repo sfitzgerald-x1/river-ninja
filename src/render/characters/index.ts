@@ -169,7 +169,7 @@ class ActorInk {
     // A held pose can translate, but a turn needs the live neck socket
     // and scarf history. Even straight movement can drag planted feet.
     const straight = v.yaw === this.lastYaw;
-    const planted = this.kind === 'shogun' || this.variant === 'heavy';
+    const planted = this.kind === 'shogun' || this.variant === 'heavy' || this.variant === 'berserker';
     if (
       dt > 0 &&
       offBeat &&
@@ -250,7 +250,7 @@ class ActorInk {
     line.bindMode = T.DetachedBindMode;
     line.bind(skin.skeleton, skin.bindMatrix);
     line.boundingSphere = skin.boundingSphere;
-    const red = kind === 'ninja' && variant !== 'heavy' && variant !== 'bandit';
+    const red = kind === 'ninja' && variant !== 'heavy' && variant !== 'bandit' && variant !== 'berserker';
     const skinInk = paint(this.wash, this.rig.matrices, false, red);
     skinInk.defines.BASE_SKIN = 1;
     skin.material = skinInk;
@@ -336,6 +336,7 @@ class ActorInk {
       this.variant !== 'dragonEmpress' &&
       this.variant !== 'heavy' &&
       this.variant !== 'banditKing' &&
+      this.variant !== 'berserker' &&
       this.variant !== 'bandit';
     this.root.visible = present && this.coverage > 0;
     if (this.scarf) this.scarf.mesh.visible = this.root.visible && scarf;
@@ -652,11 +653,22 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private offStep?: () => void;
   private offHit?: () => void;
   private offSwipe?: () => void;
+  private offRespawn?: () => void;
   attach(events: EventBus<GameEvents>, eventTime?: () => number) {
     this.offFire?.();
     this.offStep?.();
     this.offHit?.();
     this.offSwipe?.();
+    this.offRespawn?.();
+    // Unbeaten groups can be replaced between syncs with the same spawn IDs.
+    this.offRespawn = events.on('playerRespawn', () => {
+      for (const [id, actor] of this.actors) {
+        if (actor.variant !== 'berserker') continue;
+        actor.dispose();
+        this.actors.delete(id);
+        this.weaponTips.delete(id);
+      }
+    });
     // The game can give us the exact end of this step, even when scaled.
     // Event-only viewers assume the first fixed tick since their last pose.
     this.offHit = events.on('hit', (e) => {
@@ -839,6 +851,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offStep?.();
     this.offHit?.();
     this.offSwipe?.();
+    this.offRespawn?.();
     this.weaponTips.clear();
     if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
     this.actors.forEach((a) => a.dispose());
