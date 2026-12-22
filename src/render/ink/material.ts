@@ -120,7 +120,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         // Keep the original rest-space wash and full-sized landmark trees.
         float reach=max(1.,length(instanceMatrix[0].xyz)/float(INK_CROWN_WIDTH));
         float range=distance(cameraPosition,instanceMatrix[3].xyz)/reach;
-        transformed=mix(transformed,crownTarget,smoothstep(51.,float(INK_CROWN_END),range));
+        transformed=mix(transformed,crownTarget,smoothstep(.55*float(INK_CROWN_END),float(INK_CROWN_END),range));
       #endif`);
     if(material.userData.sight) {
       shader.uniforms.sightPass=material.userData.sight;

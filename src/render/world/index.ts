@@ -311,7 +311,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.leaves = mapleLeaves(level, paths, camp);
       this.root.add(this.leaves.mesh);
     }
-    const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
+    const hasRites = level.forts.some(f => f.seal?.length);
     const formMaterial = this.formMaterial = hasVillage || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     if(formMaterial) {
@@ -356,8 +356,7 @@ export class InkWorldRenderer implements WorldRenderer {
         this.animated.push(hall.sparks.material);
       }
     }
-    if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
-    if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
+    if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     forms.dressForest(walls,level.paths);
     forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
@@ -463,10 +462,9 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
-  restoreBell(fortId: number, rung: boolean) { this.rites?.restore(fortId, rung); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
-    this.rites?.update(time, dt);
+    this.rites?.update(dt);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
@@ -506,7 +504,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.forestLoad = undefined;
     this.ready = Promise.resolve();
     this.root.removeFromParent();
-    this.rites?.dispose(); this.rites = undefined;
+    this.rites = undefined;
     this.villageGates?.dispose(); this.villageGates = undefined;
     this.rustle?.off(); this.rustle = undefined;
     this.mistBed?.off(); this.mistBed = undefined;

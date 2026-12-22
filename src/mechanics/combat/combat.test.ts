@@ -235,28 +235,39 @@ describe('shadow swipe', () => {
     const airTotal = COMBAT.airSwipe.startup + COMBAT.airSwipe.active + COMBAT.airSwipe.recovery;
     expect(w.directives[6].anim!.progress).toBeCloseTo((6 * FIXED_DT) / airTotal, 5);
 
-    // two per airtime: finish both air swipes, then a third press while still airborne and idle does nothing. Launched
-    // up at 12 m/s (apex ≈ 2.2 m: below the drop attack's 2.5 m, so every press is an air swipe); swinging at air, so
-    // the whiff cost is switched off to fit both swipes in one airtime
-    const savedWhiff = DEPTH.whiffCost;
-    DEPTH.whiffCost = false;
-    const v = arena(AT(-20, 0), 0);
-    v.settle();
-    v.p.vel.y = 12;
-    v.step();
-    for (let k = 0; k < 2; k++) {
-      v.tap('attack');
-      let n = 0;
-      while (v.kit.combat.phase() !== 'idle' && n++ < 60) v.step();
+    // two per airtime: finish both air swipes, then a third press while still airborne and idle does nothing. His airtime comes
+    // from the swipes themselves: each one hits and bounces him back up, so without the limit he could stay up on one enemy
+    // for ever (he never has the drop attack's 2.5 m of air under him, so every press is an air swipe)
+    const thirdPress = () => {
+      const t = arena(AT(-20, 0, 1.6), 0, [dummy(50, AT(-20, 1.5), { hp: 9999 })]);
+      t.step();
+      for (let k = 0; k < 2; k++) {
+        t.tap('attack');
+        let n = 0;
+        while (t.kit.combat.phase() !== 'idle' && n++ < 60) t.step();
+      }
+      expect(t.events('swipe')).toHaveLength(2);
+      expect(t.events('hit')).toHaveLength(2);
+      expect(t.p.grounded).toBe(false);
+      expect(t.kit.combat.phase()).toBe('idle');
+      t.tap('attack');
+      t.step(emptyInput(), 3);
+      expect(t.p.grounded).toBe(false);
+      return t;
+    };
+    const v = thirdPress();
+    expect(v.kit.combat.phase()).toBe('idle');
+    expect(v.events('swipe')).toHaveLength(2);
+    // (the control: with the limit at three the same third press is a swipe, so it is the limit that stops it)
+    const limit = COMBAT.airSwipe as { perAirtime: number };
+    const two = limit.perAirtime;
+    expect(two).toBe(2);
+    limit.perAirtime = 3;
+    try {
+      expect(thirdPress().events('swipe')).toHaveLength(3);
+    } finally {
+      limit.perAirtime = two;
     }
-    expect(v.events('swipe')).toHaveLength(2);
-    expect(v.p.grounded).toBe(false);
-    expect(v.kit.combat.phase()).toBe('idle');
-    v.tap('attack');
-    v.step(emptyInput(), 3);
-    expect(v.p.grounded).toBe(false);
-    expect(v.kit.combat.phase()).toBe('idle');
-    expect(v.events('swipe')).toHaveLength(2);
     // landing restores them
     let n = 0;
     while (!v.p.grounded && n++ < 200) v.step();
@@ -267,7 +278,6 @@ describe('shadow swipe', () => {
     expect(v.p.grounded).toBe(false);
     v.tap('attack');
     expect(v.events('swipe')).toHaveLength(3);
-    DEPTH.whiffCost = savedWhiff;
   });
 
   it('walls block melee: neither swipe nor spin hits a dummy behind the shaft wall', () => {

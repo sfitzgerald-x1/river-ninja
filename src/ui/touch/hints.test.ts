@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { encounter, tapPrompt } from './hints';
 
 it('replaces desktop bindings with a single actionable touch prompt', () => {
-  expect(tapPrompt({ prompt: '[F / Click] Strike the bell' })).toBe('Walk to the bell');
-  expect(tapPrompt({ prompt: 'Shrine' })).toBe('Walk to the bell');
   expect(tapPrompt({ prompt: 'Left click — Assassinate' })).toBe('Tap — Assassinate');
   expect(tapPrompt({ prompt: 'Assassinate', affordances: ['plunge'] })).toBe('Tap — Plunge');
   expect(tapPrompt({ prompt: 'Click — Finish' })).toBeNull();

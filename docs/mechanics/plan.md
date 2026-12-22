@@ -817,12 +817,13 @@ river, a pond with an island and a large tree would be cool."
   everything reset (abilities too). A completed run shows its time and kills on the end screen with a Share-on-X
   action (the game owns it); there is no stored ranking.
 - No checkpoints in a run. Hazards (deep water, kill plane) still cost one pip and return the player to safe ground.
-- After each of the three mini-bosses a SHRINE BELL appears at that arena's `Fort.shrine`: interacting (E) grants that boss's
-  ability and restores HP and shurikens to full. That is the only heal besides the existing out-of-combat regen.
+- The moment each of the three mini-bosses falls, the player has that boss's ability, with HP and shurikens restored to
+  full. There is no bell: a power that had to be fetched afterwards could be missed, and every later fight is tuned for a
+  player who has it. If he dies in the same step he keeps the ability and isn't healed. The Shogun gives nothing.
 - Bosses are fought in order; each arena's torii gate seals while its boss is engaged and opens on its defeat (the
   fort-gate mechanism). The path beyond an arena is sealed until that boss is dead. Bosses reset if the player leaves
   alive (leash) — but the sealed gate makes that rare.
-- PRACTICE mode (pause menu): shrine bells are checkpoints, death respawns at the last one; never ranked.
+- PRACTICE mode (pause menu): resume shrines are checkpoints, death respawns at the last one; never ranked.
 - Targets for a full run: a skilled player 9–12 min; pure travel at a sprint ≈ 1 min; no single boss over 3 min.
 
 ### 11.2 The ascent (layout; structures owns `src/world/ascent/layout.ts`, terrain builds the relief to it)
@@ -1379,7 +1380,7 @@ ended by any attack or by damage. A step adds distance, never height (35.0 m lev
 launch + 6.7 m, holding farther out: `MOTOR_REACH.airPhase` / `lipPhase`), is REFUSED while the player is attached to
 or lifted by geometry (mantle, ledge, climb, wall run, cling, vault — an interrupted mantle crossed an 8.2 m gate in
 review), never changes which jumps he has, and never ends in boundary water or over fire. Phase exists only on leg 4
-(the Ronin's bell): only leg 4's containment uses the Phase tables. Fire: a tap is one bolt; holding 1 s charges up to
+(the Ronin's fall): only leg 4's containment uses the Phase tables. Fire: a tap is one bolt; holding 1 s charges up to
 three levels for a larger burst. Berserk: 5 s invincible, attack rate doubled (throws and Fire's charge included).
 
 **Kills pay; waiting does not.** User: "partial pips sound confusing … make this healing more worth the risk" · "I
@@ -1402,7 +1403,7 @@ health". Whole pips only.
  - *Regeneration.* One pip per 60 s after 15 s both unhurt and unengaged (255 s from one pip to full). Engaged = a boss
    whose own fight is active (`bossInfo().engaged`; bosses report 'alert' while merely waiting at their post), or any
    other hostile within 60 m that reports an awareness other than 'unaware'. Plain checkpoints never heal. Full
-   restores: a shrine bell after a boss, and a resume.
+   restores: the moment a mini-boss falls, and a resume.
 
 **Enemies sleep only invisibly.** Core stops updating a distant actor whose `canSleep(ctx)` is true. A class may sleep
 only when (1) it is itself at rest — unaware, motionless at its post, nothing in flight, no timer whose expiry acts on

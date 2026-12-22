@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
+import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world';
 import { farGround, ground } from './ground';
 
@@ -32,7 +33,7 @@ function seam(a:T.Mesh,b:T.Mesh,axis:'x'|'z',cut:number) {
 
 // A matching position array alone could hide an unused stitch vertex.
 // Follow the indexed rim and require one edge per playable interval.
-function checkRim(mesh:T.Mesh, x:number, start:number) {
+function checkRim(mesh:T.Mesh, x:number, start:number, end:number) {
   const p=mesh.geometry.attributes.position, index=mesh.geometry.index!;
   const segments:number[]=[];
   for(let i=0;i<index.count;i+=3) for(let j=0;j<3;j++) {
@@ -42,7 +43,7 @@ function checkRim(mesh:T.Mesh, x:number, start:number) {
     if(hi-lo!==2) throw Error(`Unstitched rim at ${x}: ${lo} to ${hi}`);
     segments.push(lo);
   }
-  expect(segments.sort((a,b)=>a-b)).toEqual(Array.from({length:(890-start)/2},(_,i)=>start+2*i));
+  expect(segments.sort((a,b)=>a-b)).toEqual(Array.from({length:(end-start)/2},(_,i)=>start+2*i));
 }
 
 function checkRidges(seed:number, diagnostic=false) {
@@ -72,12 +73,21 @@ function checkRidges(seed:number, diagnostic=false) {
   expect(originZ).toBeGreaterThanOrEqual(cellSize===4 ? -462 : -460);
   if(diagnostic) expect(cellSize).toBe(2);
   else expect(triangles).toBeLessThanOrEqual(83_000);
-  const intervals=(890-originZ)/cellSize;
-  expect(triangles).toBe(9_520+2*intervals*(2*88/cellSize+(cellSize===4 ? 1 : 0)));
-  checkRim(west,-150,originZ);
-  checkRim(east,150,originZ);
-  const gap=Math.max(seam(floor,north,'z',890),seam(floor,west,'x',-150),seam(floor,east,'x',150),
-    seam(west,north,'z',890),seam(east,north,'z',890));
+  // The stretch lengthens both sides but only translates the 160 m north field.
+  // Use the playable bounds, not the far meshes under test, to locate the join.
+  const {maxZ:join,maxX}=new Heightfield(level.terrain), head=level.farTerrain![0];
+  const sideWidth=88, northDepth=160, northWidth=maxX-level.terrain.originX+2*sideWidth;
+  expect(head.originZ).toBe(join);
+  expect(head.cellSize).toBe(4);
+  expect((head.rows-1)*head.cellSize).toBe(northDepth);
+  const northTriangles=2*(northWidth/head.cellSize)*(northDepth/head.cellSize);
+  const intervals=(join-originZ)/cellSize;
+  const sideTriangles=intervals*(2*sideWidth/cellSize+(cellSize===4 ? 1 : 0));
+  expect(triangles).toBe(northTriangles+2*sideTriangles);
+  checkRim(west,-150,originZ,join);
+  checkRim(east,150,originZ,join);
+  const gap=Math.max(seam(floor,north,'z',join),seam(floor,west,'x',-150),seam(floor,east,'x',150),
+    seam(west,north,'z',join),seam(east,north,'z',join));
   console.log({seed,triangles,gap});
   expect(gap).toBeLessThanOrEqual(.000021);
   for(const m of meshes) m.geometry.dispose();
