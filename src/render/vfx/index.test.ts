@@ -84,6 +84,42 @@ describe('combat variety', () => {
     vfx.setSnowIntensity(0.3); vfx.update(0.016, [at(5)], 0.5); expect(flakes().geometry.instanceCount).toBe(600);
     vfx.dispose(); expect(scene.getObjectByName('Ink snow')).toBeUndefined();
   });
+  // The forest snow hand-over (World Art's bamboo forest has its own one-pass snow): the stock flakes fade by
+  // (1 − forestWeight). World Art's sampler is picked up when its module is in the build; until then it is injected here.
+  it('hands the falling snow to the forest: the stock flakes fade by (1 − weight), unchanged outside it; pollen keeps the altitude snow', () => {
+    const { vfx, scene } = harness(), flakes = () => (scene.getObjectByName('Ink snow') as T.Mesh<T.InstancedBufferGeometry>);
+    const motes = () => (scene.getObjectByName('Ink pollen') as T.Mesh<T.InstancedBufferGeometry>);
+    const at = (y: number, z = -6) => ({ ...runner('idle', 0), pos: v3(0, y, z) } as CharacterView);
+    vfx.setLevel({ backdrop: { snow: { line: 10, full: 30 } } as Level['backdrop'] });
+    vfx.setForestWeight(undefined);
+    vfx.update(0.016, [at(60)], 0.1); expect(flakes().geometry.instanceCount).toBe(2000); // no forest: as before
+    vfx.update(0.016, [at(20)], 0.15); const pollenAt20 = motes().visible ? motes().geometry.instanceCount : 0;
+    // A forest: full inside z < -20, half by z < -10, none elsewhere.
+    const seen: { z?: number; camera: boolean }[] = [];
+    vfx.setForestWeight((sc, p, camera) => { seen.push({ z: p?.z, camera: !!camera && sc === scene }); return p && p.z < -20 ? 1 : p && p.z < -10 ? 0.5 : 0; });
+    vfx.update(0.016, [at(60)], 0.2); expect(flakes().geometry.instanceCount).toBe(2000); // outside the forest: unchanged
+    vfx.update(0.016, [at(60, -15)], 0.3); expect(flakes().geometry.instanceCount).toBe(1000); // half handed over
+    vfx.update(0.016, [at(60, -25)], 0.4); expect(flakes().visible).toBe(false); // all its own: no stock flake falls twice
+    expect(seen.at(-1)).toEqual({ z: -25, camera: true }); // sampled with this scene, this frame's player and camera
+    vfx.update(0.016, [at(20, -25)], 0.5); expect(flakes().visible).toBe(false);
+    expect(motes().visible ? motes().geometry.instanceCount : 0).toBe(pollenAt20); // pollen follows the altitude snow, not the forest
+    vfx.update(0.016, [at(5, -25)], 0.6); expect(seen.at(-1)?.z).not.toBe(5); // below the snow line: no flakes, the forest not asked
+    vfx.setForestWeight(() => NaN); vfx.update(0.016, [at(60, -25)], 0.7); expect(flakes().geometry.instanceCount).toBe(2000); // broken: ignored
+  });
+  // With World Art's module in the build (it lands with the forest), its real per-scene registry drives the default.
+  const forestModule = Object.values(import.meta.glob('../ink/forest.ts', { eager: true }))[0] as { forestWeather?: WeakMap<T.Scene, { weight: number; sample: (p: Vec3 | undefined, camera: T.Camera) => number }> } | undefined;
+  it.skipIf(!forestModule?.forestWeather)('with World Art\'s forest module: its registered per-scene sampler is the default, and setForestWeight() restores it', () => {
+    const forestWeather = forestModule!.forestWeather!;
+    const { vfx, scene } = harness(), flakes = () => (scene.getObjectByName('Ink snow') as T.Mesh<T.InstancedBufferGeometry>);
+    const at = (y: number, z = -6) => ({ ...runner('idle', 0), pos: v3(0, y, z) } as CharacterView);
+    vfx.setLevel({ backdrop: { snow: { line: 10, full: 30 } } as Level['backdrop'] });
+    vfx.update(0.016, [at(60)], 0.1); expect(flakes().geometry.instanceCount).toBe(2000); // none registered
+    forestWeather.set(scene, { weight: 0, sample: p => p && p.z < -20 ? 1 : p && p.z < -10 ? 0.5 : 0 });
+    vfx.update(0.016, [at(60, -15)], 0.2); expect(flakes().geometry.instanceCount).toBe(1000);
+    vfx.setForestWeight(() => 0); vfx.update(0.016, [at(60, -25)], 0.3); expect(flakes().geometry.instanceCount).toBe(2000); // overridden
+    vfx.setForestWeight(); vfx.update(0.016, [at(60, -25)], 0.4); expect(flakes().visible).toBe(false); // restored
+    forestWeather.delete(scene);
+  });
   it('warmVariants (the load-time GPU warm-up, perf): the enemy tip trails join the scene for one warm draw and leave; the Shogun\'s trail is made for good and draws nothing without his blade', () => {
     const { vfx, scene } = harness();
     expect(scene.getObjectByName('Enemy tip trails')).toBeUndefined(); // (joins only on the first hostile cut)
