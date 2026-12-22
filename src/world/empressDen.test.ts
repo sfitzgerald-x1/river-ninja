@@ -51,11 +51,15 @@ describe("the den's clearing", () => {
     for (let x = D.x - 28; x <= D.x + 28; x += 0.125)
       for (let z = D.z - 28; z <= D.z + 28; z += 0.125) {
         const y = b.height(x, z);
-        if (y < 31.5 || Math.hypot(x - D.x, z - D.z) > 28 || !stands(b, x, z) || (stands(a, x, z) && y <= a.height(x, z) + 0.3)) continue;
+        // (the foot of the cliff is no step: with half his width on it his feet are at most 1.75 m over the floor)
+        if (y < D.y + 1.75 || Math.hypot(x - D.x, z - D.z) > 28 || !stands(b, x, z) || (stands(a, x, z) && y <= a.height(x, z) + 0.3)) continue;
+        // (nor is the cliff's old top edge: ground that did not move, a hand's breadth from where he could stand before, at the same height)
+        const edge = Math.abs(y - a.height(x, z)) < 0.01 && [0, 0.125, -0.125, 0.25, -0.25].some((u) => [0, 0.125, -0.125, 0.25, -0.25].some((v) => Math.abs(a.height(x + u, z + v) - y) < 0.3 && stands(a, x + u, z + v)));
+        if (edge) continue;
         if (fresh++ < 8) bad.push(`a new place to stand at (${x}, ${y.toFixed(1)}, ${z})`);
       }
     const ph = new PhysicsWorld(on);
-    for (let x = D.bank + 2; x <= D.x + 22; x += 1) for (let z = D.z - 22; z <= D.z + 22; z += 1) if (Math.abs(b.height(x, z) - a.height(x, z)) > 0.01 && ph.waterAt({ x, y: b.height(x, z), z })) bad.push(`water on the clearing at (${x}, ${z})`);
+    for (let x = D.bank + 2; x <= D.x + 22; x += 1) for (let z = D.z - 22; z <= D.z + 22; z += 1) if (Math.abs(b.height(x, z) - a.height(x, z)) > 0.01 && (ph.waterAt(x, z)?.surfaceY ?? -Infinity) > b.height(x, z)) bad.push(`water on the clearing at (${x}, ${z})`);
     const has = new Map(on.solids.map((s) => [s.id, s]));
     const gone = off.solids.filter((s) => !has.has(s.id));
     const ids = new Set(off.solids.map((s) => s.id));
@@ -65,7 +69,7 @@ describe("the den's clearing", () => {
     if (added.length || other.length) bad.push(`ids moved: ${added.length} new, ${other.length} mean another piece`);
     if (LAST.cleared?.structures.length) bad.push(`built pieces on it: ${LAST.cleared.structures.join(', ')}`);
     for (const e of on.spawns.enemies) if (Math.hypot(e.pos.x - D.x, e.pos.z - D.z) < 22 && Math.abs(e.pos.y - b.height(e.pos.x, e.pos.z)) > 0.6) bad.push(`an enemy at (${e.pos.x.toFixed(0)}, ${e.pos.z.toFixed(0)}) is not on the ground`);
-    console.log(`DEN seed ${seed}: ${cells} vertices, down ≤ ${down.toFixed(1)}, up ≤ ${up.toFixed(1)}; steepest within 13 m, off the bank, ${steep.toFixed(1)}°; new places to stand over 31.5: ${fresh}; ${gone.length} trees and rocks and ${LAST.cleared?.decor ?? 0} plants gone`);
+    console.log(`DEN seed ${seed}: ${cells} vertices, down ≤ ${down.toFixed(1)}, up ≤ ${up.toFixed(1)}; steepest within 13 m, off the bank, ${steep.toFixed(1)}°; new places to stand over the cliff's foot: ${fresh}; ${gone.length} trees and rocks and ${LAST.cleared?.decor ?? 0} plants gone`);
     expect(bad.slice(0, 20)).toEqual([]);
   }, 600_000);
 });
