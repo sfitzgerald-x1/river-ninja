@@ -37,8 +37,11 @@ export interface FollowOptions {
 
 /** Drawn beams with no solid behind them. */
 export interface Headroom {
-  /** Metres to lower a lens that would hang at (x, y, z); 0 for none. */
-  drop(x: number, y: number, z: number): number;
+  /** Could a lens on his far zoom, from feet at (x, z), come near them at all? (one distance) */
+  near(x: number, z: number): boolean;
+  /** Metres to lower a lens that would hang at (x, y, z): under the beams at `over` 0, over them (negative: lifted) at 1,
+   *  between the two as it glides; 0 for none. */
+  drop(x: number, y: number, z: number, over: number): number;
   /** Height of (x, y, z) over the foot of the gates nearest to it. */
   above(x: number, y: number, z: number): number;
 }
@@ -52,17 +55,20 @@ export const SLIM_TRUNK_M = 2;
  * (src/render/world/foliageFade.ts). Everything else, a bole over 2 m across included, still stops the camera.
  */
 export function cameraPasses(s: Solid): boolean {
+  // (the solid beams of the gates whose tops he runs along: `tunnelHeadroom` keeps the lens clear of them; stopping at them too
+  //  would throw it at his back whenever he climbs up or drops off)
+  if (s.tag === 'torii-top') return true;
   if (s.tag !== 'trunk' || s.material !== 'wood') return false;
   const { min, max } = s.box;
   return max.x - min.x <= SLIM_TRUNK_M && max.z - min.z <= SLIM_TRUNK_M;
 }
 
 /** The thousand gates (render/world/architecture.ts draws them; at scale 1): the lowest beam's underside over the ground,
- *  and half the width of the widest beam. */
-const GATE = { beam: 3.62, half: 3.62 } as const;
+ *  half the width of the widest beam, and the top of the upper one: its middle, and how much its tips sweep up. */
+const GATE = { beam: 3.62, half: 3.62, top: 5.08, tips: 0.69 } as const;
 /** How far under that beam the lens stays (m; clear of the rope and its paper strips too), and the distance from a gate (m,
  *  on the ground) within which it is wholly under, and beyond which nothing changes. */
-const UNDER = { clear: 0.9, near: 1.2, far: 5 } as const;
+const UNDER = { clear: 0.9, near: 1.2, far: 5, above: 0.6 } as const;
 /** His feet this high over a gate's foot (m): he is on top of the gates (they are 4.76 m high; a double jump from the road
  *  reaches 3.83), and this low: under them again. `glide`: s the lens takes from one side of the beams to the other. */
 const OVER = { on: 4.4, off: 3.9, glide: 0.4 } as const;
@@ -76,6 +82,10 @@ const OVER = { on: 4.4, off: 3.9, glide: 0.4 } as const;
 export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
   const gates = decor.filter((d) => d.kind === 'torii' && d.tag === 'tunnel').map((d) => ({ x: d.pos.x, z: d.pos.z, c: Math.cos(d.yaw), s: Math.sin(d.yaw), foot: d.pos.y, half: GATE.half * d.scale, top: d.pos.y + GATE.beam * d.scale - UNDER.clear }));
   if (!gates.length) return null;
+  const cx = gates.reduce((a, g) => a + g.x, 0) / gates.length, cz = gates.reduce((a, g) => a + g.z, 0) / gates.length;
+  // (12: the camera's farthest zoom, its shoulder with it)
+  const reach = Math.max(...gates.map((g) => Math.hypot(g.x - cx, g.z - cz) + g.half)) + UNDER.far + 12.5;
+  const near = (x: number, z: number): boolean => Math.hypot(x - cx, z - cz) < reach;
   const above = (x: number, y: number, z: number): number => {
     let d2 = Infinity, sum = 0, all = 0;
     for (const g of gates) d2 = Math.min(d2, (x - g.x) ** 2 + (z - g.z) ** 2);
@@ -86,21 +96,24 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
     }
     return y - sum / all;
   };
-  const drop = (x: number, y: number, z: number): number => {
-    let near = 0, sum = 0, all = 0;
+  const drop = (x: number, y: number, z: number, over: number): number => {
+    let most = 0, low = 0, high = 0, all = 0;
     for (const g of gates) {
       const dx = x - g.x, dz = z - g.z;
-      const across = Math.max(0, Math.abs(dx * g.c - dz * g.s) - g.half), along = dx * g.s + dz * g.c;
-      const d = Math.hypot(across, along);
+      const u = Math.abs(dx * g.c - dz * g.s), along = dx * g.s + dz * g.c;
+      const d = Math.hypot(Math.max(0, u - g.half), along);
       if (d >= UNDER.far) continue;
       const w = 1 - smoothstep(UNDER.near, UNDER.far, d);
-      near = Math.max(near, w);
-      sum += w * g.top;
+      most = Math.max(most, w);
+      low += w * g.top;
+      high += w * (g.foot + (GATE.top + GATE.tips * Math.min(1, u / g.half) ** 4) * (g.half / GATE.half) + UNDER.above);
       all += w;
     }
-    return all > 0 ? Math.max(0, y - sum / all) * near : 0;
+    if (all === 0) return 0;
+    const s = smoothstep(0, 1, over);
+    return (Math.max(0, y - low / all) * (1 - s) - Math.max(0, high / all - y) * s) * most;
   };
-  return { drop, above };
+  return { near, drop, above };
 }
 
 export class ThirdPersonCamera implements CameraRig {
@@ -155,12 +168,13 @@ export class ThirdPersonCamera implements CameraRig {
     let dist = this.distance;
     const ideal = { x: target.x - fwd.x * dist, y: target.y - fwd.y * dist, z: target.z - fwd.z * dist };
     let drop = 0;
-    if (opts.headroom) {
+    if (opts.headroom && !opts.headroom.near(feet.x, feet.z)) this.over = null;
+    else if (opts.headroom) {
       const up = opts.headroom.above(feet.x, feet.y, feet.z);
       this.onGates = up > (this.onGates ? OVER.off : OVER.on);
       const goal = this.onGates ? 1 : 0, step = dt / OVER.glide;
       this.over = this.over === null ? goal : clamp(goal, this.over - step, this.over + step);
-      drop = opts.headroom.drop(ideal.x, ideal.y, ideal.z) * (1 - smoothstep(0, 1, this.over));
+      drop = opts.headroom.drop(ideal.x, ideal.y, ideal.z, this.over);
     }
     ideal.y -= drop;
     if (physics) {
@@ -172,7 +186,7 @@ export class ThirdPersonCamera implements CameraRig {
     this.target = { x: target.x, y: target.y, z: target.z };
     this.position = {
       x: target.x - fwd.x * this.currentDist,
-      y: target.y - fwd.y * this.currentDist - (drop > 0 ? (drop * this.currentDist) / this.distance : 0),
+      y: target.y - fwd.y * this.currentDist - (drop !== 0 ? (drop * this.currentDist) / this.distance : 0),
       z: target.z - fwd.z * this.currentDist,
     };
   }

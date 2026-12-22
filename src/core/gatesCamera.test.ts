@@ -20,6 +20,6 @@ it("the camera's beam height is the lowest beam the thousand gates are drawn wit
   }
   expect(rope, 'the rope and its paper strips').toBeLessThan(lowest);
   // under a gate, however high the lens would hang, it is brought down to 0.9 m below that beam
-  const limit = 20 - tunnelHeadroom([gate])!.drop(0, 20, 0);
+  const limit = 20 - tunnelHeadroom([gate])!.drop(0, 20, 0, 0);
   expect(lowest - limit, `the lowest beam is drawn at ${lowest.toFixed(3)} m: set GATE.beam in core/camera.ts to it`).toBeCloseTo(0.9, 2);
 });

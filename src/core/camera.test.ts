@@ -20,6 +20,11 @@ function reach(solids: Solid[], passes?: (s: Solid) => boolean): number {
 }
 
 describe('the camera in a dense wood', () => {
+  it('looks past the solid beams of the gates, which it keeps clear of by itself, and past nothing else built there', () => {
+    expect(lens(at(-3, 0.35, { tag: 'torii-top' }))).toBeCloseTo(6.5, 6);
+    expect(lens(at(-3, 0.35, { tag: 'torii-post' }))).toBeLessThan(3);
+  });
+
   it('looks past slim trunks, however many stand in the line, and even with the lens inside one', () => {
     expect(lens()).toBeCloseTo(6.5, 6);
     expect(lens(trunk(-0.8))).toBeCloseTo(6.5, 6);
@@ -151,5 +156,17 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
     expect(steps(climb)).toBeLessThan(0.45);
     const hop = film(Array.from({ length: 80 }, (_, i) => ({ x: 0, y: rise(20) + Math.max(0, 3.83 - 3.83 * ((i - 40) / 32) ** 2), z: 20 })));
     for (const q of hop) expect(q.over).toBeLessThan(3.02);
+  });
+
+  it('on top it keeps clear of the beams from above too, however he looks and zooms', () => {
+    for (const at of [0, 2.09]) for (const yaw of [0, Math.PI]) for (const pitch of [-0.25, 0, 0.2, 0.375, 0.6, 0.75]) for (const zoom of [3, 5, 6.5, 6.88, 9, 12]) {
+      const cam = new ThirdPersonCamera(), f = { x: at, y: top(20), z: 20 };
+      cam.pitch = pitch;
+      cam.distance = zoom;
+      cam.snap(f, yaw);
+      for (let i = 0; i < 30; i++) cam.follow(f, 1 / 60, null, { headroom: room });
+      const q = cam.position;
+      for (const g of gates) if (Math.abs(q.z - g.pos.z) < 0.4) expect(q.y - g.pos.y, `x ${at}, yaw ${yaw}, pitch ${pitch}, zoom ${zoom}`).toBeGreaterThan(5.08 + 0.45);
+    }
   });
 });
