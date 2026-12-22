@@ -10,7 +10,7 @@ import { rig } from '../../../mechanics/player/testkit';
 import { buildJourney } from '../../ascent/journey';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { longForm } from '../mode';
-import { COPING, COPINGS_OF, copable } from './copings';
+import { COPING, COPINGS_OF, copable, GATE1_CAPS_OF } from './copings';
 import { LADDER } from './kit';
 import { PALACE_STAGES } from './palace';
 
@@ -19,16 +19,19 @@ const T = 1_800_000;
 function built(seed: number, on: boolean): Level {
   PALACE_STAGES.copings = on;
   PALACE_STAGES.hallRoof = false; // (the hall's roof changes six posts of its own: `hallRoof.test.ts`)
+  PALACE_STAGES.gate1Tops = false; // (and gate 1's top five pieces: `gate1Top.test.ts`)
   try {
     return buildJourney(seed);
   } finally {
     PALACE_STAGES.copings = true;
     PALACE_STAGES.hallRoof = true;
+    PALACE_STAGES.gate1Tops = true;
   }
 }
 const pairs = (L: Level): { wall: Solid; cap: Solid }[] => {
   const by = new Map(L.solids.map((s) => [s.id, s]));
-  return [...COPINGS_OF.get(L)!].map(([c, w]) => ({ cap: by.get(c)!, wall: by.get(w)! }));
+  // (gate 1's lintel and posts: gate1Top.test.ts)
+  return [...COPINGS_OF.get(L)!].filter(([c]) => !GATE1_CAPS_OF.get(L)?.has(c)).map(([c, w]) => ({ cap: by.get(c)!, wall: by.get(w)! }));
 };
 const name = (q: { wall: Solid }) => `#${q.wall.id} ${q.wall.tag} x ${q.wall.box.min.x.toFixed(1)}…${q.wall.box.max.x.toFixed(1)} z ${q.wall.box.min.z.toFixed(1)}…${q.wall.box.max.z.toFixed(1)}`;
 
@@ -210,10 +213,10 @@ for (const seed of SEEDS)
   });
 
 describe('the thick gatehouse tops', () => {
-  it('five of them stand over the walls beside them (81 and 86.8); of the other high barriers only the sanmon’s lintel is wide enough to stand on, and that is out of reach', () => {
+  it('five of them stand over the walls beside them (81 and 86.8); of the other high barriers only the sanmon’s lintel is as wide, and that ends in a slide-off piece (gate1Top.test.ts)', () => {
     // (#2313 on seed 1, 2.8 m deep, stays at 80: 8.5 m over the highest top he can stand on within 40 m, yard wall #2167 at 71.5; the palace
     //  owner, by the lead's 8.2 m)
-    const sanmon = (s: Solid) => s.tag === 'lintel' && s.box.min.x <= 24.98 && s.box.max.x >= 31.02 && s.box.min.z === 787.8 && s.box.max.z === 790.6 && s.box.max.y === 80; // (24.98 … 31.02, or on over the round posts beside it to the yard wall's ends)
+    const sanmon = (s: Solid) => s.tag === 'lintel' && s.box.min.x <= 24.98 && s.box.max.x >= 31.02 && s.box.min.z === 787.8 && s.box.max.z === 790.6 && s.box.max.y === 79.7; // (24.98 … 31.02, or on over the round posts beside it to the yard wall's ends)
     const L = buildJourney(1);
     const thick = L.solids.filter((s) => ['court-wall', 'yard-wall', 'gatehouse', 'lintel'].includes(s.tag ?? '') && s.box.min.z >= 780 && s.box.max.y > 79.5 && !s.slideTop && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) > 1.5 && !sanmon(s));
     expect(L.solids.filter(sanmon).length).toBe(1);
