@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { BarredGates, STALL_ALERT_S } from '../../core/barredGates';
 import { box3 } from '../../core/math';
+import { AUTO } from '../combat/autoTarget';
 import { deliverHit, makeHit } from '../shared/damage';
 import { AMBUSH, HEAVY } from '../shared/tuning';
 import { HEAVY_AI } from './heavy';
@@ -222,7 +223,15 @@ function ordinary(seed: number): string {
 }
 describe('a heavy without `ambush`', () => {
   it('fights exactly as before the rule: three pinned fights', () => {
-    const got = [1, 2, 3].map(ordinary);
+    // (these pins are about the HEAVY: his scripted opponent swings blindly, so he swings by the pick the values were taken with. By today's,
+    //  the closest enemy in reach, the same keys land 13 and 10 blows on the heavies in the second and third fight, not 2 and 3.)
+    let got: string[];
+    AUTO.on = false;
+    try {
+      got = [1, 2, 3].map(ordinary);
+    } finally {
+      AUTO.on = true;
+    }
     for (const g of got) console.log(`[today] ${g}`);
     expect(got).toEqual(TODAY);
   }, 60_000);
