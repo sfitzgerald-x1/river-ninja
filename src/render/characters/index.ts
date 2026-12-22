@@ -167,7 +167,7 @@ class ActorInk {
     // A held pose can translate, but a turn needs the live neck socket
     // and scarf history. Even straight movement can drag planted feet.
     const straight = v.yaw === this.lastYaw;
-    const planted = this.kind === 'shogun' || this.variant === 'heavy' || this.variant === 'berserker';
+    const planted = this.kind === 'shogun' || this.variant === 'heavy' || this.variant === 'berserker' || this.variant === 'lieutenant';
     if (
       dt > 0 &&
       offBeat &&
@@ -248,7 +248,7 @@ class ActorInk {
     line.bindMode = T.DetachedBindMode;
     line.bind(skin.skeleton, skin.bindMatrix);
     line.boundingSphere = skin.boundingSphere;
-    const red = kind === 'ninja' && variant !== 'heavy' && variant !== 'bandit' && variant !== 'berserker';
+    const red = kind === 'ninja' && variant !== 'heavy' && variant !== 'bandit' && variant !== 'berserker' && variant !== 'lieutenant';
     const skinInk = paint(this.wash, this.rig.matrices, false, red);
     skinInk.defines.BASE_SKIN = 1;
     skin.material = skinInk;
@@ -330,6 +330,7 @@ class ActorInk {
       this.variant !== 'heavy' &&
       this.variant !== 'banditKing' &&
       this.variant !== 'berserker' &&
+      this.variant !== 'lieutenant' &&
       this.variant !== 'bandit';
     this.root.visible = present && this.coverage > 0;
     if (this.scarf) this.scarf.mesh.visible = this.root.visible && scarf;
@@ -654,7 +655,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     // Unbeaten groups can be replaced between syncs with the same spawn IDs.
     this.offRespawn = events.on('playerRespawn', () => {
       for (const [id, actor] of this.actors) {
-        if (actor.variant !== 'berserker') continue;
+        if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant') continue;
         actor.dispose();
         this.actors.delete(id);
         this.weaponTips.delete(id);
