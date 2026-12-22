@@ -105,6 +105,8 @@ describe("the palace fortress's garrison (seed 1)", () => {
   it("the white assassins' groups: 502, 507, 514, 517 only; every member the same; armed by groups that exist; each leash within its court and clear of the forts; every member inside its leash", T, () => {
     const court: Record<number, string> = { 502: 'KD', 507: 'K5', 514: 'K8', 517: 'K9' };
     expect([...new Set(ours.filter((e) => e.ambush).map((e) => e.groupId))].sort()).toEqual([502, 507, 514, 517]);
+    // (not there until they rise: every member of the three courts' groups; his doors' three, and everyone else on the level, are)
+    expect(L.spawns.enemies.filter((e) => e.ambush?.unseen).map((e) => e.id)).toEqual(ours.filter((e) => [502, 507, 517].includes(e.groupId)).map((e) => e.id));
     const bad: string[] = [];
     for (const [g, id] of Object.entries(court)) {
       const es = ours.filter((e) => e.groupId === +g), a = es[0].ambush!, r = RISERS[+g];
