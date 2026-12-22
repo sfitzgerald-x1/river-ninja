@@ -5,6 +5,9 @@ import { windAt } from '../vfx/wind';
 import { common, peel, type Washes } from './paint';
 import { bodyRadius, masterScale } from './dimensions';
 
+// Shared scratch only: sampling at time zero on each new spawn would
+// rewind VFX's bounded wind history during a long run.
+const airSample = { x: 0, z: 0, speed: 0, gust: 0, driftX: 0, driftZ: 0 };
 const count = 27;
 const ribbonCount = 2 * count - 1;
 const nodes = () => Array.from({ length: count }, () => new T.Vector3());
@@ -17,7 +20,6 @@ export class Scarf {
   still = false;
   private quietTime = 0;
   private lastYaw = 0;
-  private air = windAt(0);
   private drift = new T.Vector3();
   private parkedDrift = new T.Vector3();
   readonly points = nodes();
@@ -257,7 +259,7 @@ export class Scarf {
       : 0;
     const drift = this.drift.set(0, 0, 0);
     if (follow) {
-      const air = windAt(time, this.air);
+      const air = windAt(time, airSample);
       // Resolve the air against the wearer's back. Wind from behind
       // slides off the shoulder, never through the face or drawing arm.
       // Directly behind, let it drape instead of snapping between sides.
