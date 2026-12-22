@@ -216,7 +216,7 @@ export class Rig {
   private disciplines?: Disciplines;
   private templeCuts?: TempleCuts;
   private swipeCue?: GameEvents['swipe'];
-  private readonly wanderer?: Wanderer;
+  readonly wanderer?: Wanderer;
   readonly ronin?: Ronin;
   readonly silks?: Silks;
   readonly motion?: Motion;
@@ -1098,6 +1098,7 @@ export class Rig {
   }
   releaseFootLocks() {
     this.contacts.releaseFootLocks();
+    this.wanderer?.steps.reset();
   }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     if (this.wisp) {
@@ -1211,7 +1212,7 @@ export class Rig {
     // The displayed swing carries through the first recoil sample via
     // UpperBlend. Catch the blade over the shoulder, then lower it again.
     const kick = a === 'recoil' ? 1 - smoothstep(0.4, 1, v.animProgress) : 0;
-    if (kick) this.tilt(-0.34 * kick, 0.15 * kick);
+    if (kick && !this.wanderer) this.tilt(-0.34 * kick, 0.15 * kick);
     if (dive) {
       const lean = a === 'dropAttack' ? 1 - smoothstep(0.5, 1, v.animProgress) : 0;
       this.tilt(0.48 * lean, 0.24 * lean);
@@ -1396,7 +1397,7 @@ export class Rig {
     // The loose weapon follows the falling wrist, never the guard solver.
     if (a === 'finished') this.fold(v);
     // A finisher refreshes the wrist subtree, including the steel socket.
-    this.wanderer?.pose(v, this, this.contacts);
+    this.wanderer?.pose(v, this, this.contacts, dt, time);
     const fitting = swept && (a !== 'launched' || this.closing >= 0);
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);

@@ -3,6 +3,7 @@ import type { CharacterView } from '../../core/contract';
 import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 import type { Rig } from './pose';
+import { WandererSteps } from './wandererSteps';
 
 const up = new T.Vector3(0, 1, 0),
   xAxis = new T.Vector3(1, 0, 0);
@@ -24,19 +25,69 @@ export class Wanderer {
   private pitch = new T.Quaternion();
   private turn = new T.Matrix4();
 
+  readonly parry = new T.Vector3();
+  private readonly catchFrom = new T.Vector3();
+  private seq = -1;
+  private age = 0;
+
+  // A second blow can interrupt the return or even the first catch. Start
+  // from that deflection rather than restarting the guard clip at zero.
+  private deflect(v: CharacterView & { parry?: { side: 'left' | 'right' | 'high'; seq: number } }, dt: number) {
+    const hit = v.parry;
+    if (!hit || v.guardBroken || v.anim === 'stagger') {
+      this.seq = -1;
+      this.parry.setScalar(0);
+      return;
+    }
+    if (hit.seq !== this.seq) {
+      this.catchFrom.copy(this.parry);
+      this.seq = hit.seq;
+      this.age = 0;
+    } else this.age += dt;
+    const t = smoothstep(0, 0.081, this.age);
+    const side = hit.side === 'left' ? 1 : hit.side === 'right' ? -1 : 0;
+    this.parry.set(side, side ? 0 : 1, 1).lerp(this.catchFrom, 1 - t)
+      .multiplyScalar(1 - smoothstep(0.093, 0.24, this.age));
+  }
+
+  readonly steps = new WandererSteps();
+  private readonly lastPos = new T.Vector3();
+  private lastTime?: number;
+  discontinuous = false;
+
+  private shuffle(v: CharacterView) {
+    return (v.awareness === 'alert' || v.guard === 'deflect') &&
+      (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'run' || v.anim === 'recoil');
+  }
+
   planted(v: CharacterView) {
-    return v.footwork === 'backstep' || (v.anim === 'idle' && v.awareness === 'alert') || braced(v);
+    return this.shuffle(v) || v.footwork === 'backstep' || v.footwork === 'hop' || braced(v);
   }
 
   clip(v: CharacterView) {
     const a = v.anim;
     if (a === 'windup' && v.telegraph === 'throw') return 'OverhandThrow';
+    if (this.shuffle(v)) return 'Idle_Loop';
     if (a === 'windup' || a === 'rush' || a === 'recover' || a === 'attack' || a === 'recoil' || a === 'alerted')
       return 'Idle_Loop';
     if (a === 'stagger') return 'Hit_Chest';
   }
 
-  pose(v: CharacterView, r: Rig, contacts: Contacts) {
+  pose(v: CharacterView, r: Rig, contacts: Contacts, dt: number, time?: number) {
+    this.discontinuous = dt > 0.15 || this.lastPos.distanceToSquared(v.pos) > 0.62 ** 2 ||
+      (time !== undefined && this.lastTime !== undefined && (time < this.lastTime || time - this.lastTime > 0.15));
+    this.lastPos.copy(v.pos);
+    this.lastTime = time;
+    if (this.discontinuous) {
+      this.seq = -1;
+      this.parry.setScalar(0);
+      this.steps.reset();
+    }
+    this.deflect(v, dt);
+    const walk = this.shuffle(v) && v.grounded && v.footwork !== 'hop' && !(braced(v) && v.footwork === 'backstep');
+    if (walk) this.steps.update(v, dt, braced(v));
+    else this.steps.reset();
+    const { x: side, y: high, z: catchWeight } = this.parry;
     const a = v.anim,
       p = v.animProgress;
     const { hood, arrow, bow, sword, armL, armR, handL, handR, hips } = r.parts;
@@ -62,17 +113,18 @@ export class Wanderer {
     const throwing = a === 'throw' || (a === 'windup' && v.telegraph === 'throw');
     const brace = braced(v);
     const step = v.footworkT ?? 0;
-    const hop = a === 'jump' && v.footwork === 'hop';
+    const hop = v.footwork === 'hop';
     // The 0.25 s skid catches the blow early, then digs in. Position and
     // the separate retreat leap's height are entirely actor motion.
     const back = v.footwork !== 'backstep' ? 0 : brace
       ? smoothstep(0, 0.24, step) * (1 - smoothstep(0.24, 1, step))
       : Math.sin(Math.PI * step);
-    const recoil = a === 'recoil' ? 1 - smoothstep(0.05, 1, p) : 0;
-    const guard = v.guard === 'deflect' || a === 'recoil';
+    const recoil = a === 'recoil' && this.seq < 0 ? 1 - smoothstep(0.05, 1, p) : 0;
+    const guard = v.guard === 'deflect' || a === 'recoil' || this.seq >= 0;
     const stagger = a === 'stagger' ? 1 - smoothstep(0.5, 1, p) : 0;
     const open = a === 'recover' ? 1 - smoothstep(0.48, 1, p) : 0;
-    const load = settle ? smoothstep(0, 0.63, p) : 0;
+    const lock = (v as CharacterView & { commitAt?: number }).commitAt ?? 0.61;
+    const load = settle ? (v.telegraphCommitted ? 1 : smoothstep(0.09, Math.max(0.1, lock), p)) : 0;
     // Reconstruct the draw entirely from the view, including the first frame
     // after a character enters the camera mid-recovery.
     const travel = a === 'rush' ? p : a === 'recover' ? 1 : 0;
@@ -86,35 +138,40 @@ export class Wanderer {
     const drive = Math.sin(Math.PI * cut) * slash;
     const loadGuard = guard && close ? slash : 0;
     const press = brace ? 1 - 0.52 * loadGuard : 0;
-    const lean = 0.22 * low + 0.16 * open + 0.085 * slash - 0.14 * stagger + press * (0.29 - 0.17 * back);
+    const lean = 0.22 * low + 0.26 * wind + 0.16 * open + 0.085 * slash - 0.14 * stagger + press * (0.29 - 0.17 * back);
     const ready = this.planted(v) || a === 'recoil' || settle || close || a === 'attack' || a === 'recover';
     if (hop || (v.grounded && (ready || low || slash || stagger))) {
       const spread = ready ? (1 - low) * (1 - slash) : 0;
-      const walk = brace && a === 'walk' && !v.footwork;
-      if (walk) {
-        // Preserve the gait's lift and stride while widening his track.
-        this.left.setFromMatrixPosition(r.parts.footL.parent!.matrixWorld);
-        this.right.setFromMatrixPosition(r.parts.footR.parent!.matrixWorld);
-      }
-      const tuck = hop ? Math.sin(Math.PI * step) : 0;
+      const tuck = hop ? Math.sin(Math.PI * step) * (a === 'jump' ? 1 : 0.43) : 0;
+      r.scene.position.x += 0.16 * this.steps.sway;
+      r.scene.position.y += 0.11 * this.steps.lift - 0.128 * wind + 0.067 * high;
+      r.scene.position.x += 0.102 * side;
       r.scene.position.y -= 0.205 * low + 0.101 * slash + 0.08 * stagger + 0.089 * back + 0.074 * spread + 0.166 * press;
-      r.scene.position.z += 0.11 * drive + 0.084 * pass * draw - 0.07 * back - 0.94 * lean;
+      r.scene.position.z += 0.11 * drive + 0.084 * pass * draw - 0.07 * back - 0.94 * lean + 0.18 * wind;
       r.scene.rotateX(lean);
-      r.scene.rotateY(0.37 * wind - 0.43 * pass * draw + 0.29 * slash * (1 - 2 * cut));
+      r.scene.rotateY(0.67 * side - 0.36 * high - 0.43 * pass * draw + 0.29 * slash * (1 - 2 * cut));
       r.scene.updateMatrixWorld(true);
+      // Remove the idle clip's diagonal even mid-breath. The chest normal
+      // and leading sandal now point down the exact line supplied by yaw.
+      if (wind) {
+        this.axis.setFromMatrixPosition(r.parts.upperL.matrixWorld)
+          .sub(this.goal.setFromMatrixPosition(r.parts.upperR.matrixWorld));
+        r.scene.rotateOnWorldAxis(up, wind * Math.atan2(this.axis.z, this.axis.x));
+        r.scene.updateMatrixWorld(true);
+      }
       for (let i = 0; i < 2; i++) {
         const s = i ? 1 : -1,
           ankle = (i ? r.parts.footL : r.parts.footR).parent!;
-        this.rot.setFromAxisAngle(up, 0.4 * s).multiply(this.pitch.setFromAxisAngle(xAxis, 2.106));
         this.goal.set(
           s * (0.19 + 0.121 * low + 0.066 * slash + 0.121 * spread + 0.155 * press - 0.11 * tuck),
           0.105 + (i ? 0.19 : 0.38) * tuck,
-          -s * (0.1 + 0.214 * low + 0.1 * slash + 0.088 * back + 0.135 * press) - 0.25 * tuck,
+          -s * (0.1 + 0.214 * low + 0.1 * slash + 0.088 * back + 0.135 * press) - 0.25 * tuck + (i ? -0.115 : 0.298) * wind,
         );
-        if (walk) {
-          const foot = i ? this.left : this.right;
-          this.goal.set(s * 0.34, Math.max(0.105, foot.y), foot.z);
-        }
+        const yaw = walk ? this.steps.ankle(i, v, this.goal) : 0.4 * s * (i ? 1 : 1 - wind);
+        const yieldFoot = Math.max(0, s * side) + (i ? high : 0);
+        this.goal.z -= 0.187 * yieldFoot;
+        this.goal.y += 0.063 * Math.sin(yieldFoot * Math.PI);
+        this.rot.setFromAxisAngle(up, yaw + 0.28 * s * yieldFoot).multiply(this.pitch.setFromAxisAngle(xAxis, 2.106));
         contacts.solve(ankle, this.goal, true, this.pole.set(s * 1.11, 0.1, 1), this.rot);
       }
     }
@@ -122,34 +179,41 @@ export class Wanderer {
     if (!throwing && a !== 'hurt') {
       this.goal.setFromMatrixPosition(hat);
       hat
-        .makeRotationZ(0.139 + 0.072 * wind - 0.211 * stagger)
-        .multiply(this.turn.makeRotationX(0.111 + 0.123 * wind + 0.153 * open - 0.25 * stagger))
+        .makeRotationZ(0.139 + 0.072 * wind - 0.211 * stagger - 0.17 * this.steps.sway)
+        .multiply(this.turn.makeRotationX(0.111 + 0.34 * wind + 0.153 * open - 0.25 * stagger))
         .scale(this.axis.setScalar(0.442))
         .setPosition(this.goal);
     }
     const waist = hips.matrixWorld.elements[13];
     // Left fist on the mouth of the saya. Measure the final fist after IK,
     // including any reach clamp on the underlying throw or walk clip.
-    this.goal.set(0.304 + 0.083 * pass * draw, waist + 0.088 + 0.049 * low, 0.119 + 0.155 * wind - 0.124 * pass * draw);
+    this.goal.set(0.304 + 0.083 * pass * draw + 0.223 * wind, waist + 0.088 + 0.049 * low, 0.119 - 0.012 * wind - 0.124 * pass * draw);
     if (brace) this.left.copy(this.goal); // The belt holds the saya while both hands are on the sword.
     else {
       contacts.solve(handL, this.goal, false, this.pole.set(0.91, -0.38, -1));
       this.left.set(0, 0.359, 0).applyMatrix4(armL.matrixWorld);
     }
     saya
-      .makeRotationY(2.61 - 0.36 * low - 0.23 * pass * draw)
-      .multiply(this.turn.makeRotationX(0.234 + 0.122 * pass * draw));
+      .makeRotationY(2.61 - 0.36 * low + 0.17 * wind - 0.23 * pass * draw)
+      .multiply(this.turn.makeRotationX(0.234 - 0.60 * wind + 0.122 * pass * draw));
     this.axis.setFromMatrixColumn(saya, 2);
     this.left.addScaledVector(this.axis, -0.234 * reach);
     saya.scale(this.goal.setScalar(reach)).setPosition(this.left);
     const quiet = v.awareness === 'unaware' && !guard && (a === 'idle' || a === 'walk' || a === 'suspicious');
-    const sheath = throwing || quiet ? 1 : settle ? smoothstep(0, 0.43, p) : pass * (1 - draw);
+    const sheath = throwing || quiet ? 1 : settle ? smoothstep(0, 0.18, p) : pass * (1 - draw);
+    // Draw a hand's breadth of steel. Only the exposed part is rendered;
+    // keep its width and the guard's position as the edge leaves the throat.
+    const reveal = 0.28 * wind * sheath;
+    this.left.addScaledVector(this.axis, -reveal * reach);
     if (!quiet && !throwing && a !== 'hurt') {
       this.goal.set(-0.393 - 0.133 * stagger, waist + 0.09 + 0.35 * stagger, 0.272 - 0.54 * stagger);
       if (guard) {
         if (brace) this.goal.set(-0.061, waist + 0.236 + 0.09 * back, 0.499 - 0.122 * back - 0.08 * recoil);
         else this.goal.set(-0.21, waist + 0.19 + 0.062 * recoil, 0.386 - 0.127 * recoil);
         if (loadGuard) this.goal.lerp(this.right.set(0.136, waist + 0.31, 0.362), loadGuard);
+        this.goal.x += 0.51 * side - 0.106 * high;
+        this.goal.y += 0.062 * catchWeight + 0.792 * high;
+        this.goal.z += 0.07 * catchWeight - 0.128 * high;
       } else if (slash)
         this.goal.lerp(
           this.right.set(0.176 - 0.667 * cut, waist + 0.25 + 0.049 * (1 - cut), 0.299 + 0.307 * drive),
@@ -168,6 +232,8 @@ export class Wanderer {
       // Chamber the counter in front instead of exposing the flank.
       bearing += (1.12 - bearing) * loadGuard;
       pitch += (-0.3 - pitch) * loadGuard;
+      bearing += 1.41 * side + 1.42 * high - bearing * catchWeight;
+      pitch += -0.21 * catchWeight - 0.025 * high - pitch * catchWeight;
     } else if (slash) {
       bearing += (2.08 - 2.69 * cut) * slash;
       pitch -= slash * (0.48 - 0.32 * cut);
@@ -185,7 +251,7 @@ export class Wanderer {
       this.goal.set(0, 0, -0.157).applyMatrix4(handle);
       contacts.solve(handL, this.goal, false, this.pole.set(1, -0.38, -0.6));
     }
-    if (sheath === 1) handle.copy(saya);
+    if (sheath === 1) handle.copy(saya).setPosition(this.left);
     else if (sheath > 0) {
       this.rot.setFromRotationMatrix(this.turn.extractRotation(handle));
       this.rot.slerp(this.pitch.setFromRotationMatrix(this.turn.extractRotation(saya)), sheath);
@@ -193,7 +259,10 @@ export class Wanderer {
     }
     r.drawn = sheath < 1;
     steel.copy(handle);
-    if (sheath > 0)
-      steel.multiply(this.turn.makeTranslation(0, 0, 0.155 * sheath)).scale(this.axis.setScalar(1 - sheath));
+    if (sheath > 0) {
+      const length = 1 - sheath + reveal;
+      steel.multiply(this.turn.makeTranslation(0, 0, 0.155 * (1 - length)))
+        .scale(this.axis.set(length ? 1 : 0, length ? 1 : 0, length));
+    }
   }
 }
