@@ -140,9 +140,11 @@ interface Gate {
   /** How often running he was put back, and when last; the keepers let go after that. */
   back: Map<number, { tries: number; at: number }>;
   released: Set<number>;
+  /** Whom it waited for at the last `step`: nobody else holds it. Null before the first. */
+  holders: readonly Actor[] | null;
 }
-/** What the game's HUD side reads of a keepers' gate. `ids`: all its keepers, those who fell before a reload included. */
-export type KeepersGate = Readonly<Pick<Gate, 'def' | 'ids' | 'open'>> & { readonly released: ReadonlySet<number> };
+/** What the game's HUD side reads of a gate. `ids`: all its members, those who fell before a reload included. */
+export type GateFacts = Readonly<Pick<Gate, 'def' | 'ids' | 'open' | 'holders'>> & { readonly released: ReadonlySet<number> };
 
 /** The authored spawns a gate waits for: its `groups`, minus every boss, boss group and escort. */
 export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<BarredGate, 'groups'>): Set<number> {
@@ -368,6 +370,7 @@ export class BarredGates {
       still: new Map(),
       back: new Map(),
       released: new Set(),
+      holders: null,
     }));
     // until composeWith(): the bars are the whole dynamic list (a resume pose is validated against them at boot)
     this.recompose = () => sim.physics.setDynamicSolids(this.bars.slice());
@@ -409,9 +412,9 @@ export class BarredGates {
     return this.gates.some((g) => g.def.id === gateId && g.open);
   }
 
-  /** The gates with keepers, open or shut. */
-  keeperGates(): readonly KeepersGate[] {
-    return this.gates.filter((g) => g.def.keepers);
+  /** Every gate, open or shut. */
+  facts(): readonly GateFacts[] {
+    return this.gates;
   }
 
   /** Lifted gate ids, ascending (RunSave.opened). */
@@ -435,6 +438,7 @@ export class BarredGates {
         shut.push(g.def.id);
       }
       g.clearSince = null;
+      g.holders = null; // (nobody has been counted yet)
       g.stall = g.idle = g.called = g.sinceAlert = 0;
       g.lowHp = Infinity;
       for (const m of [g.lost, g.away, g.still, g.back, g.released]) m.clear();
@@ -466,6 +470,7 @@ export class BarredGates {
     for (const g of this.gates) {
       if (g.open) continue;
       const holders = g.def.keepers ? this.keepers(g) : this.counted(g);
+      g.holders = holders;
       const stalled = !g.def.keepers && this.stalled(g, dt, holders); // (also while nobody counts: a member hopping over the edge can't slow it)
       if (!holders.length) {
         g.clearSince ??= now;
@@ -662,6 +667,7 @@ export class BarredGates {
 
   private lift(g: Gate): void {
     g.open = true;
+    g.holders = [];
     this.rebuild(); // the collision goes first, then the event
     this.emit(g, false);
   }

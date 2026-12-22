@@ -833,7 +833,7 @@ describe('a gate with keepers who stand far apart', () => {
     expect([none.backs.length, none.shut()]).toEqual([1, true]);
     none.run(OUT_S + LIFT_CLEAR_S + 0.5);
     expect([none.backs.length, none.shut(), none.released]).toEqual([PUT_BACK_TRIES, false, [101]]);
-    expect([...none.barred.keeperGates()[0].released]).toEqual([101]);
+    expect([...none.barred.facts()[0].released]).toEqual([101]);
     const again = wide(GATE, undefined, [101]); // lost again at once, each time
     for (let k = 0; k < PUT_BACK_TRIES + 1; k++) {
       expect(again.shut()).toBe(true);
@@ -860,7 +860,7 @@ describe('a gate with keepers who stand far apart', () => {
     const dead = wide(GATE, [], []);
     dead.barred.restore();
     expect([dead.shut(), dead.lifts()]).toEqual([false, 1]);
-    expect(dead.barred.keeperGates().map((g) => [g.def.id, g.ids.size, g.open])).toEqual([[7, 3, true]]);
+    expect(dead.barred.facts().map((g) => [g.def.id, g.ids.size, g.open])).toEqual([[7, 3, true]]);
   });
 
   it('level faults: a hidden keeper, a white assassin, one posted outside the court', () => {

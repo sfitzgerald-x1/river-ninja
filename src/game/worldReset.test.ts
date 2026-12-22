@@ -62,7 +62,7 @@ function page(saved: RunSave | null = null, level = makeLevel()) {
   components.spawnEnemies(sim, level);
   prepareNav(sim.physics);
   const spawns = level.spawns.enemies.map((e) => ({ ...e }));
-  const keepers = new GateKeepers(barred.keeperGates(), () => sim.actors, sim.physics, saved?.reached);
+  const keepers = new GateKeepers(barred.facts(), () => sim.actors, sim.physics, saved?.reached);
   if (saved) barred.restore();
   let point: WorldPoint = { ...pointOf(saved), opened: barred.openedIds() }, due = false;
   const killed = new Set<number>(point.killed), spent = new Set<number>(point.spent);
@@ -179,6 +179,21 @@ describe('a death takes the world back to the last save point, exactly as a relo
   it('a court cleared and its gate open, the next shrine not reached: shut, with the court full', { timeout: 120_000 }, () => {
     const p = bothWays(nothing, (q) => { q.kill(301, 302); q.run(LIFT); expect(q.barred.isOpen(8)).toBe(true); });
     expect([p.barred.isOpen(8), p.living()]).toEqual([false, ALL]);
+  });
+
+  it('the line at a court’s gate after a death: the right number from the first step, never "0 left"', { timeout: 120_000 }, () => {
+    const p = page();
+    const line = () => { const l = p.keepers.view([]); return l && [l.gateId, l.says, l.open]; };
+    p.go(SHRINE);
+    p.go(v(0, 90));
+    expect(line()).toEqual([8, { kind: 'all', left: 2 }, false]);
+    p.kill(301, 302);
+    p.run(LIFT);
+    expect(line()).toEqual([8, { kind: 'all', left: 0 }, true]);
+    p.die();
+    expect(line()).toBeNull(); // (before anybody has been counted, and he is at the shrine)
+    p.go(v(0, 90));
+    expect(line()).toEqual([8, { kind: 'all', left: 2 }, false]);
   });
 
   it('an ink cache used since is back; one used before is not', { timeout: 120_000 }, () => {
