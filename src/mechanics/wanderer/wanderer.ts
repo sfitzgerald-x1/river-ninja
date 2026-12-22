@@ -202,6 +202,8 @@ export class WandererActor implements EnemyActor {
   private foot: { kind: 'circle' | 'in' | 'out' | 'rest'; left: number; side: 1 | -1 } = { kind: 'rest', left: 0, side: 1 };
   private hop: { t: number; x: number; z: number } | null = null;
   private hopReady = 0;
+  /** The player is BERSERK and he has seen it: where it found him, whether his one break is spent, … */
+  private fury: { from: Vec3; side: 1 | -1; broke: boolean; pinned: number; leapReady: number } | null = null;
   /** The player's stroke under way comes from above (or straight at the head). */
   private strokeHigh = false;
   /** Head-on blows he has turned aside in a row: left, right, high in turn (a bounce restarts the player's combo, so his combo
@@ -587,6 +589,7 @@ export class WandererActor implements EnemyActor {
       this.wantYaw = yawToward(this.pos, p.pos);
       return this.block(ctx, p, false);
     }
+    if (this.fury && byPlayer && p.alive() && hit.kind !== 'assassination' && !this.isOpen() && !this.striking() && !(this.telling() && this.committed())) return this.furyHit(ctx, hit, p);
     const breaker = WandererActor.breaks(hit);
     const unseen = byPlayer && !isBurnTick(hit) && (isThrownHit(hit) ? this.ghostShots.has((hit as MechanicsHitInfo).sourceId ?? -1) : this.ghost > 0);
     if (unseen && W.unseen.rung === 2 && this.braced > 0 && this.aware === 'alert' && !this.isOpen()) {
@@ -636,6 +639,7 @@ export class WandererActor implements EnemyActor {
     }
     // a strike in progress, a stagger, the ground: damage only
     if (this.action === 'stagger') return this.openBlow(ctx, p, done, breaker ? W.leap.heavyBlows : 1);
+    if (this.fury && (this.action === 'down' || this.action === 'getUp')) return this.openBlow(ctx, p, done, breaker ? W.leap.heavyBlows : 1);
     if (this.striking() || this.action === 'down' || this.action === 'getUp') return done;
     const opening = !this.shielded() && (this.action === 'spent' || this.action === 'cutRecover');
     const front = byPlayer && this.fromFront(hit, p);
@@ -672,7 +676,42 @@ export class WandererActor implements EnemyActor {
     this.ready();
     this.braced = W.guard.bracedMax;
     if (broke) this.broken = false;
-    this.startLeap(ctx, p.pos);
+    if (this.fury) {
+      this.fury.broke = true;
+      this.furyLeap(ctx, p.pos, false);
+    } else this.startLeap(ctx, p.pos);
+    return done;
+  }
+  /** A blow of a BERSERK player. Front and sides: turned aside, whatever it is. From behind, or a heavy when he has no free step
+   *  left (once a Berserk): it hurts him in full, breaks nothing open, and he leaps clear facing the player. */
+  private furyHit(ctx: SimContext, hit: HitInfo, p: Actor): HitResultEx {
+    const f = this.fury!;
+    const k = hit.knockback;
+    const thrown = isThrownHit(hit) || hit.kind === 'fire';
+    const from = thrown && Math.hypot(k.x, k.z) > 1e-6 ? Math.atan2(-k.x, -k.z) : yawToward(this.pos, p.pos);
+    const covered = this.guard() === 'deflect' && Math.abs(angleDiff(this.yaw, from)) <= deg(W.fury.arcDeg);
+    // (by a heavy stroke only: a charged spin does up to 40 and is parried like the rest)
+    const corner = f.pinned > 0 && !f.broke && !thrown && (hit.kind === 'heavy' || (hit.kind === 'swipe' && hit.heavy));
+    if (covered && isBurnTick(hit)) return NO_HIT;
+    if (covered && !corner) return this.block(ctx, p, hit.kind !== 'fire' && !isThrownHit(hit));
+    const r = this.health.damage(hit.damage);
+    if (r.damage > 0) this.squad?.noteHurt(ctx.time);
+    if (r.killed) {
+      this.die(false, hit);
+      return { applied: true, damage: r.damage, killed: true };
+    }
+    const done: HitResultEx = { applied: true, damage: r.damage, killed: false };
+    if (isBurnTick(hit)) return done;
+    if (corner) this.stats.breaks++;
+    f.broke = true;
+    this.dropAttack();
+    this.struck = false;
+    this.blocks = [];
+    this.answer = false;
+    this.braced = W.guard.bracedMax;
+    this.wantYaw = yawToward(this.pos, p.pos);
+    f.leapReady = 0;
+    this.furyLeap(ctx, p.pos, corner);
     return done;
   }
   private react(_ctx: SimContext, hit: HitInfo, to: 'down' | 'stagger' | 'hurt', len: number): void {
@@ -692,7 +731,7 @@ export class WandererActor implements EnemyActor {
     this.know(p.pos, ctx.time);
     this.sinceSeen = 0;
     if (this.shielded()) this.ready();
-    if (this.noAnswer > 0) blade = false;
+    if (this.noAnswer > 0 || this.fury) blade = false;
     this.blocks = this.blocks.filter((t) => ctx.time - t <= W.guard.answerWithin + 1e-9);
     if (blade) this.blocks.push(ctx.time); // (shurikens knocked away from afar are no reason to walk in and cut)
     if (this.blocks.length >= W.guard.answerCount) {
@@ -701,7 +740,8 @@ export class WandererActor implements EnemyActor {
       this.decideIn = 0;
     }
     // (a blow that meets the guarded wind-up of his answer glances off and does not hold the answer up)
-    if (this.action !== 'cutTell' && this.action !== 'leap' && this.action !== 'skid') {
+    // (while the player is berserk he parries on the move)
+    if (this.action !== 'cutTell' && this.action !== 'leap' && this.action !== 'skid' && !this.fury) {
       this.setAction('block', W.guard.jolt);
       this.animTime = 0; // each block plays its jolt from the start
     }
@@ -774,6 +814,7 @@ export class WandererActor implements EnemyActor {
     this.throwReady = Math.max(0, this.throwReady - dt);
     this.boltReady = Math.max(0, this.boltReady - dt);
     this.perceive(ctx);
+    this.watchFury(ctx);
     this.trackLeaving(ctx);
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     this.dodgeBolt(ctx);
@@ -888,6 +929,10 @@ export class WandererActor implements EnemyActor {
       this.cover = { from: { ...at }, until: ctx.time + W.cover.memory, spot: null, next: 0, bad: [], clear: 0 };
       this.mine()?.release(this.id);
       this.keepCover(ctx);
+      return;
+    }
+    if (this.fury) {
+      this.giveGround(ctx, at, d);
       return;
     }
     const fighting = !this.answer && !this.challenged && this.mateFighting(ctx, at);
@@ -1182,6 +1227,112 @@ export class WandererActor implements EnemyActor {
     }
     return true;
   }
+  /** Ground he may use, room for his body and no thick growth, `far` m along `v`. */
+  private freeStep(ctx: SimContext, v: { x: number; z: number }, far: number): boolean {
+    const x = this.pos.x + v.x * far;
+    const z = this.pos.z + v.z * far;
+    if (!this.supported(ctx, this.pos, x, z, AI.laneDrop)) return false;
+    const y = ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight + 0.05).y;
+    return ctx.physics.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight, z }, radius: R, height: H - MOVE.stepHeight })) && !this.overgrown(ctx, { x, y, z });
+  }
+  /** Does he see a BERSERK player? It begins and ends with the player's own state (CharacterView.berserk). */
+  private watchFury(ctx: SimContext): void {
+    const p = ctx.player;
+    const on = !!p && p.alive() && this.aware === 'alert' && this.sinceSeen <= W.fury.seen && distXZ(p.pos, this.pos) <= AI.visionRangeAlert
+      && (p as unknown as { view?: () => { berserk?: boolean } }).view?.().berserk === true;
+    if (on && !this.fury) {
+      this.fury = { from: { ...this.pos }, side: this.rng.chance(0.5) ? 1 : -1, broke: false, pinned: 0, leapReady: 0 };
+      this.blocks = [];
+      this.answer = this.challenged = this.standing = false;
+      if (this.telling() && !this.committed()) this.dropAttack(); // a warning that cannot matter is taken back
+    } else if (!on && this.fury) {
+      this.fury = null;
+      this.noAnswer = 0;
+      this.drawsInARow = 0;
+      this.throwReady = Math.max(this.throwReady, W.fury.backMin);
+      this.decideIn = W.fury.backMin + this.rng.next() * (W.fury.backMax - W.fury.backMin);
+    }
+  }
+  /** Still on his ground, or on his way back to it. */
+  private onGround(x: number, z: number): boolean {
+    const o = this.fury!.from;
+    const there = Math.hypot(x - o.x, z - o.z);
+    return there <= W.fury.ground || there < distXZ(this.pos, o) - 1e-6;
+  }
+  private giveGround(ctx: SimContext, at: Vec3, d: number): void {
+    const F = W.fury;
+    const f = this.fury!;
+    this.waiting = true;
+    this.standing = false;
+    this.mine()?.releaseMelee(this.id);
+    this.wantYaw = yawToward(this.pos, at);
+    f.leapReady -= ctx.dt;
+    if (this.hop) {
+      this.wish = { x: this.hop.x, z: this.hop.z };
+      return;
+    }
+    if (!this.grounded || this.topExit) return;
+    const back = yawToward(at, this.pos);
+    const far = d > F.keep + 1;
+    let v: { x: number; z: number } | null = null;
+    // straight back first, then more and more aside; at his distance he only circles
+    for (const o of far ? [90, -90] : [0, 30, -30, 60, -60, 90, -90]) {
+      const q = forwardFromYaw(back + deg(o * f.side));
+      if (!this.onGround(this.pos.x + q.x * F.look, this.pos.z + q.z * F.look) || !this.freeStep(ctx, q, F.look)) continue;
+      v = { x: q.x, z: q.z };
+      if (o < 0) f.side = f.side === 1 ? -1 : 1; // that way it is free: he keeps to it
+      break;
+    }
+    f.pinned = v || far ? 0 : f.pinned + ctx.dt;
+    if (f.leapReady <= 0 && (f.pinned >= F.pinned || (v && d < F.leap.within)) && this.furyLeap(ctx, at, !v)) return;
+    if (!v) return; // he stands and parries
+    if (d < F.hop.within && this.hopReady <= 0 && this.freeStep(ctx, v, 1.6) && this.onGround(this.pos.x + v.x * 1.6, this.pos.z + v.z * 1.6)) {
+      this.hop = { t: 0, x: v.x * F.hop.speed, z: v.z * F.hop.speed };
+      this.hopReady = F.hop.cooldown;
+      this.vel = { x: this.hop.x, y: W.foot.hop.up, z: this.hop.z };
+      this.wish = { x: this.hop.x, z: this.hop.z };
+      return;
+    }
+    const sp = walkerSpeed(ctx, this.pos, far ? W.foot.speed : F.speed);
+    this.wish = { x: v.x * sp, z: v.z * sp };
+  }
+  /** The big leap while the player is berserk: away from him, or (boxed in) past him into the open. Ground judged as for every leap. */
+  private furyLeap(ctx: SimContext, at: Vec3, past: boolean): boolean {
+    const L = W.leap;
+    const f = this.fury!;
+    if (!this.grounded || f.leapReady > 0) return false;
+    const d = distXZ(this.pos, at);
+    const away = yawToward(at, this.pos);
+    const plan = (yaw: number, want: number, min: number) => {
+      let run = this.planLane(ctx, yaw, want, AI.laneDrop);
+      const q = forwardFromYaw(yaw);
+      while (run >= min && !this.onGround(this.pos.x + q.x * run, this.pos.z + q.z * run)) run -= 0.25;
+      return run >= min ? run : 0;
+    };
+    let best = { yaw: away, run: 0 };
+    if (!past)
+      for (const o of [0, 30, -30, 60, -60, 90, -90]) {
+        const yaw = wrapAngle(away + deg(o * f.side));
+        const run = plan(yaw, clamp(L.toGap - d, L.minDist, L.maxDist), L.minDist);
+        if (run > best.run + 0.3) best = { yaw, run };
+      }
+    if (best.run === 0)
+      for (const o of [40, -40, 60, -60, 25, -25]) {
+        const yaw = wrapAngle(away + Math.PI + deg(o * f.side));
+        const run = plan(yaw, d + W.fury.leap.beyond, d + 1);
+        if (run > best.run + 0.3) best = { yaw, run };
+      }
+    if (best.run === 0) return false;
+    f.leapReady = W.fury.leap.cooldown;
+    f.pinned = 0;
+    this.stepYaw = best.yaw;
+    this.stepRun = best.run;
+    this.laneFrom = { ...this.pos };
+    this.yaw = this.wantYaw = yawToward(this.pos, at);
+    this.setAction('leap', L.time);
+    ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
+    return true;
+  }
   /** Between attacks, on guard: he never stands for long. His face stays on the player. */
   private lightFeet(ctx: SimContext, at: Vec3, d: number): void {
     const F = W.foot;
@@ -1201,13 +1352,7 @@ export class WandererActor implements EnemyActor {
       const l = Math.hypot(x, z);
       return { x: x / l, z: z / l };
     };
-    const room = (v: { x: number; z: number }, far: number = F.look) => {
-      const x = this.pos.x + v.x * far;
-      const z = this.pos.z + v.z * far;
-      if (!this.supported(ctx, this.pos, x, z, AI.laneDrop)) return false;
-      const y = ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight + 0.05).y;
-      return ctx.physics.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight, z }, radius: R, height: H - MOVE.stepHeight })) && !this.overgrown(ctx, { x, y, z });
-    };
+    const room = (v: { x: number; z: number }, far: number = F.look) => this.freeStep(ctx, v, far);
     this.foot.left -= ctx.dt;
     if (this.foot.left <= 0 || (this.foot.kind !== 'rest' && !room(dir(this.foot.kind, this.foot.side)))) {
       // a player close by: a light hop back, slantwise when he can
@@ -1824,7 +1969,7 @@ export class WandererActor implements EnemyActor {
     if (!this.dead && turns) {
       const p = ctx.player;
       const near = this.aware === 'alert' && !!p && distXZ(p.pos, this.pos) < W.guard.near;
-      const rate = this.action === 'cutTell' ? 3 : near ? W.guard.turnRate : W.turnRate;
+      const rate = this.action === 'cutTell' ? 3 : this.fury ? W.fury.turnRate : near ? W.guard.turnRate : W.turnRate;
       this.yaw = wrapAngle(this.yaw + clamp(angleDiff(this.yaw, this.wantYaw), -rate * dt, rate * dt));
     }
     this.vel.y = applyGravity(this.vel.y, dt);

@@ -1,7 +1,7 @@
 // THE RONIN's measured fights. A short check always runs; the tables run with RONIN_BENCH=1 (N fights a row).
 import { describe, expect, it } from 'vitest';
 import type { AbilityId } from '../../core/contract';
-import { fight, summary, type FightOptions } from './bench';
+import { fight, summary, type FightOptions, fury, furySummary } from './bench';
 import { WANDERER, WANDERER_ROW } from './index';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
@@ -172,5 +172,21 @@ describe('measured fights', () => {
     add('reds, 6 hearts', { who: 'reader' }, 4 * n, 'reds');
     Object.assign(WANDERER_ROW, restore);
     console.log(out.join('\n'));
+  }, 3_600_000);
+});
+
+/** One Berserk (the lead's cap): RONIN_FURY=<fights a row>. */
+describe.runIf(!!env.RONIN_FURY)('the player is berserk', () => {
+  it('one Berserk costs him at most 40 health, 25 at the median', () => {
+    const n = Number(env.RONIN_FURY);
+    const over: string[] = [];
+    for (const g of ['open', 'clearing', 'wall', 'corner', 'opening'] as const)
+      for (const s of ['lights', 'heavies', 'mix', 'spin', 'sprint', 'drop', 'fire', 'all'] as const) {
+        const rows = Array.from({ length: n }, (_, k) => fury(k + 1, s, g));
+        console.log(furySummary(`${g} ${s}`, rows));
+        const hurt = rows.map((r) => r.hurt).sort((a, b) => a - b);
+        if (hurt[n - 1] > 40 || hurt[Math.floor(n / 2)] > 25) over.push(`${g} ${s}: ${hurt[Math.floor(n / 2)]} / ${hurt[n - 1]}`);
+      }
+    expect(over).toEqual([]);
   }, 3_600_000);
 });

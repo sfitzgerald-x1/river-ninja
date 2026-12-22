@@ -1114,6 +1114,89 @@ describe('the basics', () => {
     console.log(`parries of a player who only swings: ${sides.join(' ')}`);
     expect(new Set(sides).size).toBe(3);
   });
+  describe('the player is berserk: he gives ground and parries', () => {
+    const rage = (at: Vec3, level?: Level) => {
+      const w = mk([ronin(50, P(0, 0), Math.PI)], at, level);
+      w.player.grantAbility?.('berserk');
+      const r = w.r[0];
+      w.alertAll();
+      return { w, r };
+    };
+    const press = (w: ReturnType<typeof rage>['w']) => {
+      let n = 0;
+      expect(until(w, () => w.player.view().berserk === true, 2, () => (n++ % 4 === 1 ? w.input(['ability1'], ['ability1']) : w.input()))).toBe(true);
+    };
+    it('takes back a settle whose line is not fixed, starts nothing while it runs, and warns again 0.5 to 2 s after it', () => {
+      const { w, r } = rage(P(0, -7));
+      expect(until(w, () => act(r) === 'drawTell', 6)).toBe(true);
+      press(w);
+      w.run(0.05);
+      expect(act(r)).not.toBe('drawTell');
+      let steps = 0;
+      for (; w.player.view().berserk === true && steps < 420; steps++) {
+        expect(act(r).endsWith('Tell'), act(r)).toBe(false);
+        w.step();
+      }
+      expect(steps).toBeGreaterThan(200);
+      const t = w.sim.time;
+      expect(until(w, () => act(r).endsWith('Tell'), 4)).toBe(true);
+      expect(w.sim.time - t).toBeGreaterThanOrEqual(0.49);
+      expect(w.sim.time - t).toBeLessThanOrEqual(2);
+    });
+    it('turns light and heavy blows aside from the front, a new parry each; from behind one hurts in full, breaks nothing, and he leaps clear facing the player', () => {
+      const { w, r } = rage(P(0, -3));
+      press(w);
+      w.run(0.1);
+      let seq = -1;
+      for (const [kind, o] of [['swipe', {}], ['heavy', { heavy: true, pierce: true }], ['spin', { heavy: true }], ['heavy', { heavy: true, pierce: true }]] as const) {
+        expect(until(w, () => r.guard() === 'deflect', 2)).toBe(true);
+        Object.assign(w.player.pos, { x: r.pos.x + Math.sin(r.yaw) * 1.6, z: r.pos.z + Math.cos(r.yaw) * 1.6 });
+        const hp = r.hp();
+        strike(w, r, kind, o);
+        expect(r.hp(), kind).toBe(hp);
+        expect(r.view().parry!.seq, kind).toBeGreaterThan(seq);
+        seq = r.view().parry!.seq;
+        w.run(0.1);
+      }
+      expect(r.stats.breaks).toBe(0);
+      expect(until(w, () => act(r) === 'none' && r.view().grounded !== false, 2)).toBe(true);
+      Object.assign(w.player.pos, { x: r.pos.x - Math.sin(r.yaw) * 1.4, z: r.pos.z - Math.cos(r.yaw) * 1.4 });
+      const hp = r.hp();
+      strike(w, r, 'heavy', { heavy: true, pierce: true });
+      expect(r.hp()).toBeLessThan(hp);
+      expect(act(r)).not.toBe('stagger');
+      w.run(0.1);
+      expect(Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos)))).toBeLessThan(0.3);
+    });
+    it('in a corner a heavy breaks through once a Berserk, a spin never', () => {
+      const { w, r } = rage(P(-1.6, -1.6), flatLevel([solid(box3(-12, 0, 0.6, 12, 5, 1.4)), solid(box3(0.6, 0, -12, 1.4, 5, 2))]));
+      manyHearts(w);
+      expect(until(w, () => r.guard() === 'deflect', 3)).toBe(true); // (past his start as he notices the player)
+      press(w);
+      let hurt = 0;
+      let spins = 0;
+      let k = 0;
+      for (let n = 0; w.player.view().berserk === true && n < 420; n++) {
+        w.step();
+        // held in the corner: put back whenever he gets out, the player on him
+        if (act(r) !== 'none') continue;
+        r.pos.x = 0.15;
+        r.pos.z = 0.15;
+        Object.assign(w.player.pos, { x: -0.9, z: -0.9 });
+        if (++k % 12) continue;
+        const hp = r.hp();
+        const spin = k % 24 !== 0;
+        strike(w, r, spin ? 'spin' : 'heavy', { heavy: true, pierce: true });
+        if (spin) {
+          spins++;
+          expect(r.hp(), 'a spin').toBe(hp);
+        } else if (r.hp() < hp) hurt++;
+      }
+      expect(spins).toBeGreaterThan(2);
+      expect(hurt).toBe(1);
+      expect(r.hp()).toBeGreaterThanOrEqual(r.maxHp() - 40);
+    });
+  });
   it('unaware: he can be assassinated, and his guard is down', () => {
     const w = mk([ronin(50, P(0, 20), 0)], P(0, 0));
     w.run(0.5);

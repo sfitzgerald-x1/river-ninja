@@ -278,3 +278,133 @@ export function summary(name: string, rows: FightRow[]): string {
   const br = rows.map((r) => r.firstBreak).filter(Number.isFinite);
   return `${name.padEnd(44)} deaths ${sum((r) => +r.died)}/${n} won ${sum((r) => +r.won)} · lost median ${at(rows.map((r) => r.lost), 0.5)} worst ${at(rows.map((r) => r.lost), 1)} · win time median ${at(times, 0.5).toFixed(1)} (${at(times, 0.1).toFixed(0)}–${at(times, 0.9).toFixed(0)}, worst ${at(times, 1).toFixed(0)}) s · hearts by him ${per((r) => r.byHim)} others ${per((r) => r.byOthers)} · alive at 20 s ${sum((r) => +r.alive20)}/${n} · first break takes ${(100 * at(br, 0.5)).toFixed(0)} % (p90 ${(100 * at(br, 0.9)).toFixed(0)}) · draws median ${at(rows.map((r) => r.draws), 0.5)} · per fight: draws ${per((r) => r.draws)} (hit him ${per((r) => r.drawHits)}, punished ${per((r) => r.punished)}) cuts ${per((r) => r.cuts)} blocks ${per((r) => r.blocks)} = ${((100 * sum((r) => r.blockRate)) / n).toFixed(0)} % breaks ${per((r) => r.breaks)} heavies ${per((r) => r.heavies)} throws ${per((r) => r.thrown)} (landed ${per((r) => r.thrownHits)}) · openings median ${at(open, 0.5).toFixed(2)} s (${at(open, 0.1).toFixed(2)}–${at(open, 0.9).toFixed(2)}) · opens with ${(['draw', 'cut', 'throw', 'none'] as const).map((k) => [k, rows.filter((r) => r.first === k).length] as const).filter(([, c]) => c).map(([k, c]) => `${k} ${c}`).join(', ')} at ${at(rows.map((r) => r.firstAt).filter(Number.isFinite), 0.5).toFixed(1)} s`;
 }
+
+// ---------------------------------------------------------------- one Berserk, from its first step to its last
+export type FuryStroke = 'lights' | 'heavies' | 'mix' | 'spin' | 'sprint' | 'drop' | 'fire' | 'all';
+export interface FuryRow {
+  hurt: number;
+  parried: number;
+  landed: number;
+  /** m, the farthest he got from where the Berserk found him; and 5 s after it ended */
+  strayed: number;
+  after: number;
+  /** s from the end to his next warning (NaN: none within 6 s) */
+  next: number;
+  /** s, the longest he stood pinned */
+  pinned: number;
+  began: number;
+  /** between the end and his next warning: s he stood still (< 0.4 m/s) in one go, and the share of steps he moved */
+  idle: number;
+  moving: number;
+  /** … and why he had not begun yet, by steps: d too short for a draw and too long for a cut, no lane, not on screen */
+  why: Record<string, number>;
+}
+/** A player on him for a whole Berserk: always running at him, always swinging. */
+export function fury(seed: number, stroke: FuryStroke, ground: 'open' | 'clearing' | 'wall' | 'corner' | 'opening'): FuryRow {
+  Object.assign(WANDERER_ROW, { hp: 110, drawDamage: 1 });
+  const level = ground === 'open' || ground === 'opening' ? flatLevel() : ground === 'clearing' ? clearing() : flatLevel(ground === 'wall' ? [solid(box3(-12, 0, 1.2, 12, 5, 2))] : [solid(box3(-12, 0, 1.2, 12, 5, 2)), solid(box3(1.2, 0, -12, 2, 5, 2))]);
+  const turn = seed * 2.399963;
+  const w = arena([{ id: 100 + seed * 7, kind: 'ninja', class: 'wanderer', pos: { x: 0, y: 0, z: 0 }, yaw: Math.PI, groupId: 9 }], { x: Math.sin(turn) * 0.8, y: 0.01, z: (ground === 'opening' ? -7 : -3.6) - (seed % 4) * 0.4 }, { level });
+  const r = w.enemies[0] as WandererActor;
+  const health = (w.player as unknown as { health: { hp: number; max: number } }).health;
+  health.hp = health.max = ground === 'opening' ? 99 : 6;
+  for (const a of ['berserk', 'fire'] as const) w.player.grantAbility?.(a);
+  w.run(0.1);
+  w.alertAll();
+  const eye = new GameEye(w.sim.physics, w.player, 0);
+  const row: FuryRow = { hurt: 0, parried: 0, landed: 0, strayed: 0, after: NaN, next: NaN, pinned: 0, began: NaN, idle: 0, moving: NaN, why: {} };
+  let stood = 0;
+  let moved = 0;
+  let count = 0;
+  let home: Vec3 | null = null;
+  let hp = 0;
+  let ended = NaN;
+  let still = 0;
+  let k = 0;
+  let aside = false;
+  let last = { ...r.pos };
+  const t0 = w.sim.time;
+  while (w.sim.time - t0 < 25 && r.alive()) {
+    k++;
+    const on = w.player.view().berserk === true;
+    const now = w.sim.time;
+    if (on && !home) {
+      home = { ...r.pos };
+      hp = r.hp();
+      row.began = now - t0;
+    }
+    if (home && !on && Number.isNaN(ended)) {
+      ended = now;
+      row.hurt = hp - r.hp();
+    }
+    if (home && on) {
+      row.strayed = Math.max(row.strayed, Math.hypot(r.pos.x - home.x, r.pos.z - home.z));
+      still = Math.hypot(r.pos.x - last.x, r.pos.z - last.z) < 0.4 ? still + FIXED_DT : ((last = { ...r.pos }), 0);
+      row.pinned = Math.max(row.pinned, still);
+    }
+    if (!Number.isNaN(ended)) {
+      if (Number.isNaN(row.next) && r.debug().action.endsWith('Tell')) row.next = now - ended;
+      if (Number.isNaN(row.next)) {
+        const go = Math.hypot(r.vel.x, r.vel.z) >= 0.4;
+        stood = go ? 0 : stood + FIXED_DT;
+        row.idle = Math.max(row.idle, stood);
+        count++;
+        if (go) moved++;
+        row.moving = moved / count;
+        if (now - ended > 0.9) {
+          const q = r as unknown as { laneTo(c: unknown, a: Vec3): unknown; wholeInView(c: unknown): boolean };
+          const gap = Math.hypot(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z);
+          const c = w.ctx();
+          const y = r.debug().action !== 'none' ? r.debug().action : gap < WANDERER.draw.minRange && gap > WANDERER.cut.start ? 'between the two ranges' : !q.laneTo(c, w.player.pos) ? 'no lane' : !q.wholeInView(c) ? 'not on screen' : 'other';
+          row.why[y] = (row.why[y] ?? 0) + 1;
+        }
+      }
+      if (now - ended >= 5) {
+        row.after = Math.hypot(r.pos.x - home!.x, r.pos.z - home!.z);
+        break;
+      }
+    }
+    const d = Math.hypot(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z);
+    const face = yawToward(w.player.pos, r.pos);
+    let i = scriptedInput([], [], [], face);
+    // 'opening': he steps out of the draw (put aside), and presses Berserk at the back that is turned to him
+    if (!home && ground === 'opening' && !aside && r.debug().action === 'lunge') {
+      aside = true;
+      w.player.pos.x += Math.cos(r.yaw) * 2.6;
+      w.player.pos.z -= Math.sin(r.yaw) * 2.6;
+    }
+    if (!home && ground === 'opening' && !r.isOpen()) {
+      if (r.debug().action === 'none') aside = false;
+    } else if (!home) i = scriptedInput([], k % (ground === 'opening' ? 2 : 10) === 0 ? ['ability1'] : [], [], face);
+    else if (on) {
+      const s = stroke === 'all' ? (['heavies', 'lights', 'fire', 'heavies', 'spin'] as const)[Math.floor((now - t0) / 0.7 + seed) % 5] : stroke;
+      const near = d < (s === 'heavies' ? 2.6 : 2.2);
+      const tap = (a: 'attack' | 'heavy' | 'ability2', every: number) => scriptedInput(d > 1.4 ? ['forward', ...(s === 'sprint' ? ['sprint' as never] : [])] : [], k % every === 0 ? [a] : [], [], face);
+      if (s === 'lights') i = tap('attack', near ? 5 : 1e9);
+      else if (s === 'heavies') i = tap('heavy', near ? 5 : 1e9);
+      else if (s === 'mix') i = tap(Math.floor(k / 30) % 2 ? 'heavy' : 'attack', near ? 5 : 1e9);
+      else if (s === 'sprint') i = tap('attack', d < 3.2 ? 6 : 1e9);
+      else if (s === 'fire') i = tap('ability2', 5);
+      else if (s === 'drop') i = scriptedInput(['forward'], [...(w.player.view().grounded !== false && k % 12 === 0 ? ['jump' as const] : []), ...(k % 12 === 9 ? ['attack' as const] : [])], [], face);
+      else if (s === 'spin') {
+        const c = k % 50; // held for a charge, let go
+        i = scriptedInput([...(d > 1.4 ? ['forward' as const] : []), ...(c < 40 ? ['attack' as const] : [])], c === 0 ? ['attack'] : [], c === 40 ? ['attack'] : [], face);
+      }
+    }
+    const seen = w.log.length;
+    w.sim.step(eye.see(i), FIXED_DT);
+    if (home && on)
+      for (const e of w.log.slice(seen)) {
+        const p = e.p as { targetId?: number; damage?: number };
+        if (p.targetId !== r.id) continue;
+        if (e.type === 'deflect') row.parried++;
+        if (e.type === 'hit' && (p.damage ?? 0) > 0) row.landed++;
+      }
+  }
+  if (!r.alive()) row.hurt = Math.max(row.hurt, hp);
+  return row;
+}
+export function furySummary(name: string, rows: FuryRow[]): string {
+  const m = (f: (r: FuryRow) => number, q: number) => at(rows.map(f).filter(Number.isFinite), q);
+  return `${name.padEnd(22)} hurt ${m((r) => r.hurt, 0.5).toFixed(0)} (worst ${m((r) => r.hurt, 1).toFixed(0)}) · landed ${m((r) => r.landed, 0.5)} (worst ${m((r) => r.landed, 1)}), none in ${rows.filter((r) => r.landed === 0).length}/${rows.length} · parried ${m((r) => r.parried, 0.5)} · strayed at most ${m((r) => r.strayed, 1).toFixed(1)} m, 5 s after ${m((r) => r.after, 1).toFixed(1)} m · stood ${m((r) => r.pinned, 1).toFixed(1)} s at most · next warning ${m((r) => r.next, 0).toFixed(1)}–${m((r) => r.next, 1).toFixed(1)} s, none in ${rows.filter((r) => !Number.isFinite(r.next)).length}, later than 2 s: ${rows.filter((r) => !(r.next <= 2)).map((r) => `${r.next.toFixed(1)} s (moving ${(100 * r.moving).toFixed(0)} %, stood ${r.idle.toFixed(1)} s; ${Object.entries(r.why).map(([k, v]) => `${k} ${(v / 60).toFixed(1)} s`).join(', ')})`).join(' | ') || 'none'} · 40 or more in ${rows.filter((r) => r.hurt >= 40).length} · landed on average ${(rows.reduce((a, r) => a + r.landed, 0) / rows.length).toFixed(1)} · Berserk not seen in ${rows.filter((r) => !Number.isFinite(r.began)).length}`;
+}

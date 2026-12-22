@@ -72,6 +72,24 @@ export const WANDERER = {
     hop: { within: 6.2, back: 4.4, chance: 0.5, speed: 5.2, up: 3.4, cooldown: 2.2 }, // light: back or slantwise from a player nearer than `back`, else aside; the 5.5 m leap is `leap`
     look: 0.7, // m ahead: ground, room and growth
   },
+  /** THE PLAYER IS BERSERK (the user: "he should back off and parry while I'm berserk"): he starts nothing, turns every blow from the
+   *  front and the sides aside, heavy ones and Fire too, and gives ground, but keeps to his ground. What still hurts him: an
+   *  opening he was already in, a blow from behind, and ONE heavy when he has no free step left. The lead's cap: in one Berserk
+   *  at most 40 of his health at worst, 25 at the median. */
+  fury: {
+    arcDeg: 110, // half-angle his parries cover
+    turnRate: 12,
+    speed: 6, // m/s back and aside (the player runs 8.5: he can be caught)
+    keep: 4.5, // m he wants between them
+    ground: 5.5, // m: he stays this close to where the Berserk found him
+    look: 0.9,
+    hop: { within: 3, speed: 6.5, cooldown: 0.9 },
+    leap: { within: 2.3, cooldown: 1.5, beyond: 3 }, // the big leap: away, or past the player when he is boxed in
+    pinned: 0.3, // s without a free step before he leaps past the player
+    seen: 1.5, // s out of sight for which he still believes in it
+    backMin: 0.5, // s after it ends before his next warning …
+    backMax: 0.9,
+  },
   /** s he searches after losing the player before he stands down (reds: 5). ITS PURPOSE (the lead's ruling): he does not stand
    *  down while a Phase that began in his sight could still be running, so waiting it out behind him never makes him
    *  assassinable: NINJA.trackGrace + loseSightTime + this > ABILITY.phase.invisible (3.1 + 8 > 10). A test reads both. */
