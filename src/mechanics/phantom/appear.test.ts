@@ -11,13 +11,25 @@ import { Sim } from '../../core/sim';
 import { buildRiverValley } from '../../world';
 import { inPlayerView } from '../shared/perception';
 import { StubPlayer } from '../shared/testing/stubs';
-import { PHANTOM } from '../shared/tuning';
+import { MOVE, PHANTOM } from '../shared/tuning';
 import { APPEAR, landingFor, leapPoint, searchAppearPoint, type AppearSearch } from './appear';
 import { flatLevel, solid, zone } from './testkit';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 const WALK_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+
+/** Does physics leave a body put with its feet at `p` where it is (1 s of gravity, 2 cm)? The floor rule since the arrival and
+ *  the landing are judged at the RESTED pose (rested.test.ts): on a slope or a step the feet stand on the highest support
+ *  under the footprint, above the ground under the centre — it asks physics, not the code under test. */
+function staysPut(phys: Sim['physics'], p: Vec3): boolean {
+  const pos = { ...p }, body = { pos, vel: { x: 0, y: 0, z: 0 }, radius: R, height: H };
+  for (let n = 0; n < 60; n++) {
+    body.vel.y -= 20 * FIXED_DT;
+    phys.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+  }
+  return Math.hypot(pos.x - p.x, pos.y - p.y, pos.z - p.z) <= 0.02;
+}
 
 /** INDEPENDENT validity checker: returns the list of violated rules (empty = valid). */
 function violations(sim: Sim, player: StubPlayer, perceived: Vec3, p: Vec3): string[] {
@@ -28,7 +40,7 @@ function violations(sim: Sim, player: StubPlayer, perceived: Vec3, p: Vec3): str
   if (d < PHANTOM.appearDistMin - 1e-6 || d > PHANTOM.appearDistMax + 1e-6) out.push(`distance ${d.toFixed(2)}`);
   // standable: support right under the feet, the whole footprint supported, walkable if terrain
   const g = phys.groundHeight(p.x, p.z, p.y + 0.2);
-  if (p.y - g.y > 0.15 || p.y < g.y - 0.05) out.push(`no floor (feet ${p.y.toFixed(2)}, ground ${g.y.toFixed(2)})`);
+  if (p.y - g.y > MOVE.stepHeight + 0.01 || p.y < g.y - 0.05 || !staysPut(phys, p)) out.push(`no floor (feet ${p.y.toFixed(2)}, ground ${g.y.toFixed(2)})`);
   for (const [sx, sz] of [
     [-R, -R],
     [R, -R],
@@ -81,7 +93,7 @@ function violations(sim: Sim, player: StubPlayer, perceived: Vec3, p: Vec3): str
   const lb = sim.level.bounds;
   for (const q of [p, land]) if (q.x - R < lb.min.x || q.x + R > lb.max.x || q.z - R < lb.min.z || q.z + R > lb.max.z) out.push('outside level.bounds');
   const lg = phys.groundHeight(land.x, land.z, land.y + 0.3);
-  if (Math.abs(lg.y - land.y) > 0.2) out.push('landing not on the ground');
+  if (Math.abs(lg.y - land.y) > MOVE.stepHeight + 0.01 || !staysPut(phys, land)) out.push('landing not on the ground');
   if (phys.inZone(bodyBox({ pos: { x: land.x, y: land.y - 0.4, z: land.z }, radius: R, height: H + 0.4 }), 'deepWater')) out.push('landing in water');
   return out;
 }

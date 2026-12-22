@@ -1,0 +1,66 @@
+// EDITION 2, THE PALACE, for a run saved on edition 1 (the captain's row for #508): whichever of the old map's shrines he had last reached,
+// "Continue" puts him at a shrine he can stand at, with every gate of the palace shut, its whole garrison alive, and the dead of the
+// unchanged parts still dead.
+import { describe, expect, it } from 'vitest';
+import type { Level } from '../core/contract';
+import { FIXED_DT } from '../core/contract';
+import { BarredGates } from '../core/barredGates';
+import { emptyInput } from '../core/input';
+import { Sim } from '../core/sim';
+import { buildJourney } from '../world';
+import { components } from './registry';
+import { MAP_EDITIONS, carryOver, unseenEditions } from './mapEdition';
+import old from './mapRosters/edition1.json';
+import { pastUnbeatenBoss, previousShrinePos, resolveResumePose, resumePoint, searchReturnPose, shrinesOf } from './resume';
+import { applySaveToLevel, type RunSave } from './runSave';
+
+const T = { timeout: 600_000 };
+const BUILT: Level = buildJourney(1);
+/** the shrines edition 1 had, in the order he reached them */
+const OLD_SHRINES = [1, 3, 8, 10, 13, 15, 18, 21];
+const was = old as unknown as [number, string, number, number, number, number][];
+const EDITION = MAP_EDITIONS.find((e) => e.edition === 2)!;
+const bosses = [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }] as RunSave['beaten'];
+/** a run of edition 1 past the Hollow Ronin, everybody on the way killed */
+const save = (shrine: number): RunSave =>
+  ({ v: 1, level: 'journey', seed: 1, shrine, shrines: OLD_SHRINES.slice(0, OLD_SHRINES.indexOf(shrine) + 1), pose: null, time: 900, kills: 40, deaths: 3, bosses: 3, beaten: bosses, rung: [], abilities: ['berserk', 'fire', 'phase'], killed: was.map((r) => r[0]).filter((id) => id !== 903), counted: [], spent: [], savedAt: 0 }) as RunSave;
+
+describe('a run of edition 1 continues in the palace', () => {
+  it('the edition names every enemy group edition 1 did not have, and the one it lost', () => {
+    const before = new Set(was.map((r) => r[2])), now = new Set(BUILT.spawns.enemies.map((e) => e.groupId));
+    const news = [...now].filter((g) => !before.has(g)), gone = [...before].filter((g) => !now.has(g));
+    expect([...news, ...gone].filter((g) => !EDITION.changed.groups!.includes(g))).toEqual([]);
+  });
+  it.each([18, 21])('last shrine %i: he stands at it, no gate is open, the garrison lives', T, (id) => {
+    const L = structuredClone(BUILT), sim = new Sim(L, { activation: true }), s0 = save(id);
+    const barred = new BarredGates(sim, { opened: s0.opened ?? [], warn: () => {}, error: () => {} }); // (as the page: the bars are solid before he is placed)
+    const start = { pos: { ...L.spawns.player }, yaw: 0 };
+    const s = carryOver(s0, unseenEditions(s0, MAP_EDITIONS), L, {
+      standable: (q) => searchReturnPose(sim.physics, resumePoint(L, q, start).pos) !== null,
+      pastBoss: (q, b) => pastUnbeatenBoss(L, resumePoint(L, q, start).pos, b),
+    });
+    expect(s.shrine, 'his shrine').toBe(id);
+    applySaveToLevel(L, s);
+    const pt = resumePoint(L, s.shrine, start), pose = resolveResumePose(sim.physics, pt, null, start.pos, previousShrinePos(L, pt.shrineId));
+    const at = shrinesOf(L).find((c) => c.id === id)!.pos;
+    expect(Math.hypot(pose.pos.x - at.x, pose.pos.z - at.z), 'beside his shrine').toBeLessThan(4);
+    expect(sim.physics.isFree({ min: { x: pose.pos.x - 0.35, y: pose.pos.y + 0.1, z: pose.pos.z - 0.35 }, max: { x: pose.pos.x + 0.35, y: pose.pos.y + 1.7, z: pose.pos.z + 0.35 } }), 'room to stand').toBe(true);
+    L.spawns.player = { ...pose.pos };
+    const player = components.createPlayer(sim, L);
+    components.spawnEnemies(sim, L);
+    barred.restore();
+    expect(barred.openedIds(), 'gates open at load').toEqual([]);
+    for (let k = 0; k < 5 / FIXED_DT; k++) {
+      player.restore?.(sim.step(emptyInput(), FIXED_DT));
+      barred.step();
+    }
+    expect(barred.openedIds(), 'gates open after 5 s').toEqual([]);
+    const alive = new Set(sim.actors.filter((a) => a.hp() > 0).map((a) => a.id));
+    const garrison = BUILT.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
+    expect(garrison.length).toBe(48);
+    expect(garrison.filter((e) => !alive.has(e.id)).map((e) => e.id), 'dead who should be alive').toEqual([]);
+    // (and nobody he killed on the unchanged road stands again)
+    const road = BUILT.spawns.enemies.filter((e) => !EDITION.changed.groups!.includes(e.groupId) && s0.killed.includes(e.id));
+    expect(road.filter((e) => alive.has(e.id)).map((e) => e.id), 'alive who should be dead').toEqual([]);
+  });
+});

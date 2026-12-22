@@ -49,6 +49,9 @@ export class Squad {
   /** Where a member noticed or heard him in dense growth, when that is what sprang the ambush (else null): the group looks
    *  for an unseen player there instead of at its road point. */
   ambushSpot: Vec3 | null = null;
+  /** THE RESERVE (EnemySpawn.reserve): the last alarm's record — when the first of the group went alert, who holds back, whether
+   *  any other member has fought in it and one still is after him, whether they have joined, and the step it was last judged on (once per step for all). */
+  reserve: { since: number; held: Set<number>; fought: boolean; on: boolean; joined: boolean; at: number } | null = null;
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
   readonly throwers = new Set<number>();
   /** Ids committed to an up manoeuvre toward the player: the squad's PURSUIT.maxInTransit (two) climb tokens, the third token type. */

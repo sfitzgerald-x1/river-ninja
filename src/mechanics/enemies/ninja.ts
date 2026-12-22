@@ -42,6 +42,17 @@ export const NINJA_AI = {
   respawnJump: 6, // m: the perceived player moving this far in one step is a respawn / teleport (target lost)
   investigateCap: 25, // s: hard cap on walking to one investigation / search goal
   returnCap: 40, // s: hard cap on walking back to one post / patrol point
+  // GUARD BOX (EnemySpawn.guardBox: a guard who stays on his own ground; the Lead's rules). A player beyond the box and out
+  // of reach from inside it: he is faced from the edge for guardEdgeHold, then the blade walks home; guardLapse later he is
+  // no longer noticed, in plain view or not (a noticed player does not heal). It throws at him out there only within
+  // guardAnswer of being hurt by him.
+  guardEdgeHold: 4, // s
+  guardLapse: 8, // s
+  guardAnswer: 3, // s
+  // THE RESERVE (EnemySpawn.reserve; the Lead's rules): what ends the holding back besides the seconds and the others' death
+  reserveNear: 4, // m (XZ) from one that holds back (nor is one this near him chosen) …
+  reserveBand: 3, // m: … within this height
+  reserveMiss: 2, // m: the player's projectile strikes a solid this close to one's body
   giveUpTime: 6, // s of walking without net progress before an investigation / search / return gives up
   netProgress: 0.5, // m the distance to a travel goal must shrink to count as progress
   unreachableTime: 2, // s without progress toward the player → hold and throw
@@ -278,6 +289,10 @@ function manoeuvringIn(ctx: SimContext): NinjaActor[] {
   return c.list;
 }
 
+/** GUARD BOX helpers: XZ only, edges inside. */
+const insideBox = (p: Vec3, b: Box3): boolean => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
+const clampToBox = (p: Vec3, b: Box3): Vec3 => ({ x: clamp(p.x, b.min.x, b.max.x), y: p.y, z: clamp(p.z, b.min.z, b.max.z) });
+
 export class NinjaActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
@@ -316,6 +331,19 @@ export class NinjaActor implements EnemyActor {
   /** EnemySpawn.ambush: lies in wait in cover (contract), passive until its group springs. */
   readonly ambush: { at: Vec3; radius: number } | null;
   readonly spawnPos: Vec3;
+  /** EnemySpawn.guardBox (else null: every rule below is off). */
+  private readonly guardBox: Box3 | null;
+  /** EnemySpawn.reserve (else null: nothing of the reserve's rules runs). */
+  private readonly reserve: { hold: number; joinAfter: number } | null;
+  /** s he has been noticed while beyond the box and out of reach. */
+  private guardOut = 0;
+  /** Noticed out there for long enough: he is ignored until he comes in, comes within reach, hurts it, or is lost to it. */
+  private guardIgnores = false;
+  private guardUnseen = 0;
+  /** It has let him go (however): a squad-mate's word about a player none of them can reach never wakes it again. */
+  private guardLetGo = false;
+  /** Sim time he last hurt it. */
+  private guardHurtAt = -Infinity;
   /** Lying in wait (not yet sprung): still and crouched, blind to sight, ordinary noise and its group's shouts. */
   private lurking: boolean;
   /** The player FOUND it (within ambushFound; kept while within ambushKeep): passive, and the opening. */
@@ -504,6 +532,8 @@ export class NinjaActor implements EnemyActor {
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.spawnPos = { ...spawn.pos };
+    this.guardBox = spawn.guardBox ?? null;
+    this.reserve = spawn.reserve ?? null;
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rests = spawn.rest === 'sit';
     this.seated = this.rests;
@@ -659,6 +689,9 @@ export class NinjaActor implements EnemyActor {
     this.meter = 1;
     this.sinceSeen = Math.min(this.sinceSeen, 0);
     if (this.aware === 'alert') return;
+    if (this.reserve !== null) this.chooseReserve(ctx, at);
+    this.guardIgnores = false;
+    if (reason !== 'group') this.guardLetGo = false;
     this.alertAt = ctx.time;
     // S49: an alert ends any distraction scan / glance for good (the 30 s scan cooldown stays: no retrigger at once)
     this.scanT = 0;
@@ -690,6 +723,14 @@ export class NinjaActor implements EnemyActor {
   }
 
   private becomeUnaware(ctx: SimContext): void {
+    if (this.guardBox !== null && (this.aware === 'alert' || this.aware === 'searching')) {
+      this.guardLetGo = true;
+      // (given up by its search before the clock ran out: a player it last knew of out there is let go all the same)
+      if (this.lastKnown && !this.guardReaches(ctx, this.lastKnown, true)) {
+        this.guardIgnores = true;
+        this.guardUnseen = 0;
+      }
+    }
     this.releaseTokens();
     this.bodyAt = null;
     this.bodyOf = null;
@@ -744,6 +785,8 @@ export class NinjaActor implements EnemyActor {
       }
     }
     this.becomeUnaware(ctx);
+    this.guardLetGo = this.guardIgnores = false; // (a new encounter)
+    this.guardOut = 0;
     this.meter = 0;
     if (lurk) this.returning = false; // (still in its hide)
     else if (this.rearm) this.seated = false;
@@ -759,7 +802,9 @@ export class NinjaActor implements EnemyActor {
     if (this.dead) return;
     // the squad may already share a fresher (or better) observation than the one being shouted: use that instead
     const sq = this.squad;
-    if (sq?.center && (sq.centerTime > observedAt || (sq.centerTime === observedAt && sq.centerRank > KNOW.relayed))) {
+    const fresher = !!sq?.center && (sq.centerTime > observedAt || (sq.centerTime === observedAt && sq.centerRank > KNOW.relayed));
+    if (this.guardDeaf(ctx, fresher ? sq!.center! : at)) return;
+    if (sq?.center && fresher) {
       this.becomeAlert(ctx, 'group', sq.center, null, sq.centerRank, sq.centerTime);
       return;
     }
@@ -770,6 +815,7 @@ export class NinjaActor implements EnemyActor {
     if (!this.admit(ctx)) return;
     if (this.dead) return;
     if (this.lurking && reason !== 'hit') return; // lying in wait: deaf to shouts and stirs
+    if (reason === 'group' && this.guardDeaf(ctx, at)) return;
     if (reason === 'group' || reason === 'hit' || reason === 'boss') {
       this.becomeAlert(ctx, reason, at, null, reason === 'hit' ? KNOW.hit : KNOW.relayed);
       return;
@@ -805,6 +851,7 @@ export class NinjaActor implements EnemyActor {
       if (ctx.player && hit.attackerId === ctx.player.id && r.damage > 0) this.squad?.noteHurt(ctx.time);
       this.die({ ...hit, knockback: { x: 0, y: 0, z: 0 } }, false, ctx.time);
       this.squad?.release(this.id); // its tokens and ring slot, on this very tick
+      this.struckInReserve();
       this.finished = true;
       if (by) this.yaw = this.wantYaw = yawToward(this.pos, by.pos);
       this.vel = { x: 0, y: 0, z: 0 };
@@ -819,6 +866,13 @@ export class NinjaActor implements EnemyActor {
     const canLaunch = launchOf(hit) > 0 && this.launchable();
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     const fromPlayer = !!ctx.player && hit.attackerId === ctx.player.id;
+    if (fromPlayer && r.damage > 0 && this.guardBox !== null) {
+      this.guardHurtAt = ctx.time;
+      this.guardOut = 0;
+      this.guardIgnores = false;
+      this.guardLetGo = false;
+    }
+    if (fromPlayer && !silent) this.struckInReserve();
     if (fromPlayer && r.damage > 0) this.squad?.noteHurt(ctx.time); // anti-turtle: any applied damage, lethal too (S29)
     if (r.killed) {
       const wasLurking = this.lurking;
@@ -997,6 +1051,123 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.guardBox === null) return this.step(ctx);
+    const from = { ...this.pos };
+    this.step(ctx);
+    this.keepInBox(ctx, this.guardBox, from);
+  }
+  /** GUARD BOX, the edge: a step that began inside and would end outside (a walk, a lunge, a push, a knockback, a launch,
+   *  a climb) is stopped there as by a wall. It never overrides physics: with no free place at the edge or where the step
+   *  began, the body stays where physics put it. A body already outside is never moved: it walks back (comeBack). */
+  private keepInBox(ctx: SimContext, box: Box3, from: Vec3): void {
+    if (!insideBox(from, box) || insideBox(this.pos, box)) return;
+    const free = (at: Vec3) => ctx.physics.isFree(bodyBox({ pos: { x: at.x, y: at.y + 0.02, z: at.z }, radius: R, height: H }));
+    const q = clampToBox(this.pos, box);
+    const at = [q, { x: from.x, y: this.pos.y, z: from.z }, from].find(free);
+    if (!at) return;
+    if (q.x !== this.pos.x) this.vel.x = 0;
+    if (q.z !== this.pos.z) this.vel.z = 0;
+    this.lungeLeft = 0;
+    this.pos.x = at.x;
+    this.pos.y = at.y;
+    this.pos.z = at.z;
+  }
+  /** Is it off its own ground (knocked or pushed out where physics left no free place inside)? */
+  private guardOff(): boolean {
+    return this.guardBox !== null && !insideBox(this.pos, this.guardBox);
+  }
+  /** Can it fight a player at `at` without leaving its box: he is inside it, or (`near`) a slash lands on him from the edge
+   *  or from where it stands: the slash's reach, its height limit and a clear line. His height is the ground under him. */
+  private guardReaches(ctx: SimContext, at: Vec3, near: boolean): boolean {
+    const box = this.guardBox;
+    if (box === null || insideBox(at, box)) return true;
+    const e = clampToBox(at, box);
+    if (!near || distXZ(at, e) > slashReach()) return false;
+    const phys = ctx.physics;
+    const him = { x: at.x, y: phys.groundHeight(at.x, at.z, at.y + 0.1).y, z: at.z };
+    const lands = (f: Vec3) => Math.abs(him.y - f.y) <= NINJA_AI.meleeLevel && phys.lineOfSight({ x: f.x, y: f.y + H * 0.6, z: f.z }, { x: him.x, y: him.y + H * 0.6, z: him.z });
+    if (lands({ x: e.x, y: phys.groundHeight(e.x, e.z, him.y + NINJA_AI.meleeLevel).y, z: e.z })) return true;
+    return insideBox(this.pos, box) && distXZ(this.pos, at) <= slashReach() && lands(this.pos);
+  }
+  /** GUARD BOX, every throw start: at a player off its ground (or from off it) only within guardAnswer of being hurt by him. */
+  private guardMayThrow(ctx: SimContext, p: Actor): boolean {
+    const box = this.guardBox;
+    return box === null || ctx.time - this.guardHurtAt <= NINJA_AI.guardAnswer || (insideBox(p.pos, box) && insideBox(this.pos, box));
+  }
+  /** GUARD BOX: a squad-mate's word about a player none of them can act on neither wakes one that let him go nor restarts
+   *  the clock of one still watching for him. */
+  private guardDeaf(ctx: SimContext, at: Vec3): boolean {
+    if (this.guardBox === null || this.guardReaches(ctx, at, true)) return false;
+    return this.guardIgnores || this.guardLetGo || this.aware === 'alert' || this.aware === 'searching';
+  }
+  /** GUARD BOX, being noticed: judged on what it perceives. Returns true while he is to be ignored out there. */
+  private guardNotice(ctx: SimContext, p: Actor, seen: boolean, heard: boolean): boolean {
+    const felt = seen || heard;
+    const at = felt ? p.pos : this.lastKnown;
+    const reach = !!at && this.guardReaches(ctx, at, seen);
+    if (felt && reach) this.guardLetGo = false;
+    if (this.guardIgnores) {
+      // (lost to it only as seen from its post: its own walk home behind a wall is not him going away)
+      this.guardUnseen = felt || this.returning ? 0 : this.guardUnseen + ctx.dt;
+      if ((felt && reach) || this.guardUnseen >= NINJA.trackGrace + NINJA.loseSightTime) this.guardIgnores = false;
+      return this.guardIgnores;
+    }
+    if (this.aware === 'unaware' || !at || reach) this.guardOut = 0;
+    else if ((this.guardOut += ctx.dt) >= NINJA_AI.guardEdgeHold + NINJA_AI.guardLapse && this.action === 'none') {
+      this.guardOut = 0;
+      this.guardIgnores = true;
+      this.guardUnseen = 0;
+      // (its fallen mates are known by now: no new alarm from them on the way home)
+      if (this.squad) {
+        for (const m of this.squad.members.values()) if (m !== this && !m.alive()) this.bodiesSeen.add(m);
+        for (const m of this.squad.corpses) this.bodiesSeen.add(m);
+      }
+      this.clearRoute();
+      this.shoutIn = null;
+      this.becomeUnaware(ctx);
+    }
+    return this.guardIgnores;
+  }
+  /** GUARD BOX: the throw back at a player off its ground who hurt it a moment ago. True if one began. */
+  private guardThrowBack(ctx: SimContext): boolean {
+    const squad = this.squad!;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const shot = !!p && this.seen && this.grounded && this.footingT <= 0 && ctx.time - this.guardHurtAt <= NINJA_AI.guardAnswer && distXZ(this.pos, p.pos) <= NINJA.throwRangeMax && ctx.physics.lineOfSight(chestOf(this), chestOf(p));
+    if (shot && this.throwCooldown <= 0 && (squad.throwers.has(this.id) || squad.requestThrow(this.id))) {
+      this.role = 'throw';
+      this.startThrow(ctx, p!);
+      return true;
+    }
+    squad.releaseThrow(this.id);
+    this.throwHold = 0;
+    return false;
+  }
+  /** GUARD BOX, off its ground: it walks home by a path and fights nobody (but the throw back) until it is inside. */
+  private comeBack(ctx: SimContext): void {
+    const squad = this.squad!;
+    squad.releaseMelee(this.id);
+    squad.leaveRing(this.id);
+    this.role = 'return';
+    if (this.aware === 'unaware') this.returning = true;
+    if (this.guardThrowBack(ctx)) return;
+    if (this.mySurface(ctx) !== this.postSurface(ctx) && this.pursue(ctx, this.post, true)) return;
+    // (to the place nearest its post that is well inside: beside the edge, "near the post" may still be outside)
+    const b = this.guardBox!, m = Math.min(0.2, (b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2);
+    const goal = { x: clamp(this.post.x, b.min.x + m, b.max.x - m), y: this.post.y, z: clamp(this.post.z, b.min.z + m, b.max.z - m) };
+    if (this.travel(ctx, goal, NINJA.investigateSpeed, m / 4, NINJA_AI.returnCap) === 'stuck') this.steer.resetEpisode();
+  }
+  /** GUARD BOX, the edge: a player beyond its reach is faced from the nearest point inside, then from its post. */
+  private holdGround(ctx: SimContext, at: Vec3): void {
+    const squad = this.squad!;
+    squad.releaseMelee(this.id);
+    squad.leaveRing(this.id);
+    this.clearRoute();
+    this.role = 'hold';
+    if (this.guardThrowBack(ctx)) return;
+    const goal = this.guardOut < NINJA_AI.guardEdgeHold ? at : this.post;
+    if (this.moveTo(ctx, goal, this.guardOut < NINJA_AI.guardEdgeHold ? NINJA.chaseSpeed : NINJA.patrolSpeed, 0.3) !== 'moving') this.wantYaw = yawToward(this.pos, at);
+  }
+  private step(ctx: SimContext): void {
     if (!this.admit(ctx)) return;
     this.settleTurn(ctx);
     this.askPlace(ctx);
@@ -1087,7 +1258,10 @@ export class NinjaActor implements EnemyActor {
     // the sprint push is resolved BEFORE this step's action, so a strike starting now queries from the pushed pose
     // and its lunge composes with the push (v4.1 S4b)
     this.applyPush(ctx);
+    // GUARD BOX: pushed off its ground in the middle of an attack, it ends there (but the throw back it is owed)
+    if (this.guardOff() && (this.action === 'windup' || this.action === 'strike' || (this.action === 'throwWindup' && !(ctx.player && this.guardMayThrow(ctx, ctx.player))))) this.interruptAction();
     if (this.action !== 'none') this.runAction(ctx);
+    else if (this.guardOff() && this.grounded && !this.dead) this.comeBack(ctx);
     else if (this.flourish > 0) {
       this.role = 'none';
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
@@ -1105,10 +1279,12 @@ export class NinjaActor implements EnemyActor {
           this.investigate(ctx);
           break;
         case 'alert':
-          this.combat(ctx);
+          if (this.reserve !== null && this.holdsBack(ctx)) this.standReady(ctx);
+          else this.combat(ctx);
           break;
         case 'searching':
-          this.search(ctx);
+          if (this.reserve !== null && this.holdsBack(ctx)) this.standReady(ctx);
+          else this.search(ctx);
           break;
       }
     }
@@ -1239,6 +1415,10 @@ export class NinjaActor implements EnemyActor {
     const s = canSee(ctx, this, p, vision);
     this.sighting = s;
     this.heard = canHear(this.pos, p) && !edgeBetween(ctx, this, p);
+    if (this.guardBox !== null && this.guardNotice(ctx, p, s.seen, this.heard)) {
+      s.seen = false;
+      this.heard = false;
+    }
     // the teleport fallback (no event): only across CONSECUTIVE PERCEIVED samples — an unperceived player's movement
     // (a phased walk, a hidden shadow step) never reaches this blade (v4.1 S5a)
     if (s.seen || this.heard) {
@@ -1467,7 +1647,7 @@ export class NinjaActor implements EnemyActor {
     // PATROLS NEVER SLEEP (E-SLEEP.1): a thinned or frozen patrol is somewhere else when the player arrives — only the
     // motionless sleep (idle guards, seated resters, blades standing at their post)
     if (this.patrolRoute !== null) return false;
-    if (this.aware !== 'unaware' || this.action !== 'none' || !this.grounded) return false;
+    if (this.aware !== 'unaware' || this.action !== 'none' || !this.grounded || this.guardIgnores) return false;
     // E-SLEEP.3: only once it has STOPPED — no residual speed, no movement requested (a frozen coast would be noticed)
     if (this.vel.x !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
     if (this.push !== null || this.forceVel !== null || this.brakeNext || this.lungeLeft > 0) return false;
@@ -1826,6 +2006,7 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- behaviours
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, capDirect = false): SteerResult {
+    if (this.guardBox !== null && !this.guardOff()) goal = clampToBox(goal, this.guardBox);
     speed = walkerSpeed(ctx, this.pos, speed); // (thick bamboo slows it as it slows him)
     this.lastGoal = { ...goal };
     // a walker never steps toward a squad-mate in a kinematic manoeuvre (it cannot yield): wait a step
@@ -2023,6 +2204,78 @@ export class NinjaActor implements EnemyActor {
     this.stride = 0;
   }
 
+  // ---------------------------------------------------------------- the reserve (EnemySpawn.reserve)
+  /** Going alert: the first of its group to do so (no other is alert or searching) chooses who holds back in this alarm; at
+   *  least two always attack. */
+  private chooseReserve(ctx: SimContext, at: Vec3 | null): void {
+    const sq = this.squad;
+    if (!sq) return;
+    const mates: NinjaActor[] = [];
+    for (const m of sq.members.values()) if (m instanceof NinjaActor && m.reserve !== null && m.alive()) mates.push(m);
+    if (this.aware === 'searching' || (sq.reserve && mates.some((m) => m !== this && (m.aware === 'alert' || m.aware === 'searching')))) return; // (the same alarm)
+    const him = ctx.player && ctx.player.alive() ? ctx.player.pos : (at ?? this.pos);
+    const far = (m: NinjaActor) => distXZ(m.pos, him);
+    // (one he has just struck is in the middle of its flinch or its fall)
+    const may = mates.filter((m) => m.action === 'none' && far(m) > NINJA_AI.reserveNear);
+    may.sort((a, b) => far(b) - far(a) || a.id - b.id);
+    sq.reserve = { since: ctx.time, held: new Set(may.slice(0, Math.max(0, Math.min(this.reserve!.hold, mates.length - 2))).map((m) => m.id)), fought: false, on: false, joined: false, at: NaN };
+  }
+  /** Struck by him while chosen to hold back: they join, though the shout may not have reached it yet. (Chosen in an alarm that is
+   *  over: the next one makes a fresh record.) */
+  private struckInReserve(): void {
+    const r = this.reserve !== null ? this.squad?.reserve : null;
+    if (r?.held.has(this.id)) r.joined = true;
+  }
+  /** Alert or searching: does it still hold back? Judged once per step for all of them, so they join on the same step. */
+  private holdsBack(ctx: SimContext): boolean {
+    const r = this.squad!.reserve;
+    if (!r || !r.held.has(this.id)) return false;
+    if (r.joined || r.at === ctx.time) return !r.joined;
+    r.at = ctx.time;
+    const held: NinjaActor[] = [];
+    let others = 0; // the other living members …
+    let on = 0; // … and those of them that have not let him go
+    for (const m of this.squad!.members.values()) {
+      if (!m.alive()) continue;
+      if (m instanceof NinjaActor && r.held.has(m.id)) held.push(m);
+      else {
+        others++;
+        if (!(m instanceof NinjaActor) || m.aware !== 'unaware') on++;
+      }
+    }
+    r.on = on > 0;
+    if (r.on) r.fought = true;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    // (two attack while two live: the nearest to him takes the place of one that fell)
+    held.sort((a, b) => (p ? distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos) : 0) || a.id - b.id);
+    for (; others < 2 && held.length; others++, on++) r.held.delete(held.shift()!.id);
+    const near = (m: NinjaActor) => !!p && distXZ(p.pos, m.pos) <= NINJA_AI.reserveNear && Math.abs(p.pos.y - m.pos.y) <= NINJA_AI.reserveBand;
+    const missed = (m: NinjaActor) =>
+      !!p && earsFor(ctx).impacts.some((im) => im.ownerId === p.id && im.time >= r.since && Math.hypot(distXZ(im.pos, m.pos), im.pos.y - clamp(im.pos.y, m.pos.y, m.pos.y + H)) <= NINJA_AI.reserveMiss);
+    if (ctx.time - r.since >= this.reserve!.joinAfter || held.some((m) => near(m) || missed(m))) r.joined = true;
+    else if (r.fought && on === 0) this.becomeUnaware(ctx); // the others have let him go: home with them
+    return r.held.has(this.id) && !r.joined;
+  }
+  /** Holding back: at its post, facing him, with no token and no route; it looks for him from there and gives up as usual. */
+  private standReady(ctx: SimContext): void {
+    if (this.aware === 'unaware') return;
+    this.squad!.release(this.id);
+    this.clearRoute();
+    this.throwHold = 0;
+    this.role = 'hold';
+    if (!this.seen && this.squad!.center) this.know(this.squad!.center, null, this.squad!.centerTime, this.squad!.centerRank);
+    const walks = distXZ(this.pos, this.post) > 0.3 && this.moveTo(ctx, this.post, NINJA.patrolSpeed, 0.25) === 'moving';
+    if (!walks && this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+    // (it does not give him up by its own clock while the others are after him; where he is it has from them)
+    if (this.squad!.reserve?.on) this.searchT = 0;
+    else if (this.aware === 'searching' && (this.searchT += ctx.dt) >= NINJA.searchTime) this.becomeUnaware(ctx);
+  }
+  /** One of its alarm's reserve, alert or searching: 'holding' / 'joined' (tests, debug); else null. */
+  reserveState(): 'holding' | 'joined' | null {
+    const r = this.reserve !== null && !this.dead && (this.aware === 'alert' || this.aware === 'searching') ? this.squad?.reserve : null;
+    return r?.held.has(this.id) ? (r.joined ? 'joined' : 'holding') : null;
+  }
+
   private combat(ctx: SimContext): void {
     const squad = this.squad!;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
@@ -2041,6 +2294,7 @@ export class NinjaActor implements EnemyActor {
 
     // PURSUIT (v3): the player is on a surface walking does not reach — follow by nav links
     const aim = target ?? (p ? this.lastKnown : null);
+    if (this.guardBox !== null && aim && !this.guardReaches(ctx, aim, this.seen)) return this.holdGround(ctx, aim);
     if (aim && this.pursue(ctx, aim)) return;
     // footing: a ninja that just arrived (on the player's surface) needs PURSUIT.footing before it may attack
     if (this.footingT > 0) {
@@ -2072,7 +2326,7 @@ export class NinjaActor implements EnemyActor {
     const dxz = distXZ(this.pos, target);
     const dy = target.y - this.pos.y;
     const inMelee = dxz <= NINJA.meleeRange && Math.abs(dy) <= NINJA_AI.meleeLevel;
-    const clearShot = !!p && this.seen && ctx.physics.lineOfSight(chestOf(this), chestOf(p));
+    const clearShot = !!p && this.seen && ctx.physics.lineOfSight(chestOf(this), chestOf(p)) && this.guardMayThrow(ctx, p);
 
     // role: keep a held token; else melee, else the throw token, else the ring (tokens are mutually exclusive)
     let role: NinjaRole;
@@ -2196,6 +2450,10 @@ export class NinjaActor implements EnemyActor {
    */
   private pursue(ctx: SimContext, aim: Vec3, home = false): boolean {
     if (!PURSUIT.enabled) return false;
+    if (this.guardBox !== null && !insideBox(aim, this.guardBox)) {
+      this.clearRoute();
+      return false; // (no climb or drop after a player who is off its ground)
+    }
     // far away (beyond PURSUIT.planRadius): plain chase on the ground first — no route search across the valley
     if (!home && distXZ(this.pos, aim) > PURSUIT.planRadius) {
       this.clearRoute();
@@ -2303,7 +2561,15 @@ export class NinjaActor implements EnemyActor {
       return false;
     }
     if (link.kind === 'walk') {
-      const r = this.moveTo(ctx, link.end, NINJA.chaseSpeed, 0.2);
+      let r = this.moveTo(ctx, link.end, NINJA.chaseSpeed, 0.2);
+      // GUARD BOX, going home: at the link's end but still borne by the step it came from, the link is not done — counting it
+      // so plans it again for ever, standing still. It goes on the same way until its body is off that step (the approach
+      // watchdog keeps running meanwhile).
+      if (home && this.guardBox !== null && r === 'arrived' && this.mySurface(ctx) !== link.to) {
+        const len = distXZ(link.start, link.end);
+        const k = len > 1e-3 ? (R + 0.1) / len : 0;
+        r = this.moveTo(ctx, { x: link.end.x + (link.end.x - link.start.x) * k, y: link.end.y, z: link.end.z + (link.end.z - link.start.z) * k }, NINJA.patrolSpeed, 0.02);
+      }
       if (r === 'arrived' || this.mySurface(ctx) === link.to) this.linkDone(ctx);
       else if (r === 'blocked') this.rejectLink(ctx, link);
       return true;
@@ -2419,6 +2685,10 @@ export class NinjaActor implements EnemyActor {
 
   /** Commit to a manoeuvre (the hop / grab / climb / drop starts now; the commitment is visible and audible). */
   private commitLink(ctx: SimContext, link: NavLink, home: boolean): void {
+    if (this.guardBox !== null && !this.guardOff() && !(insideBox(link.start, this.guardBox) && insideBox(link.end, this.guardBox))) {
+      this.rejectLink(ctx, link); // (a way that leads off its ground)
+      return;
+    }
     this.apprT = 0;
     this.apprBest = Infinity;
     if (link.kind !== 'walk' && link.kind !== 'drop') this.squad?.linkUse.set(link.id, { start: { ...link.start }, time: ctx.time });
