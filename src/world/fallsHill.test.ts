@@ -1,5 +1,5 @@
 // The hillside by the falls camp (fallsHill.ts): off, the level is what it was; on, only its own cells change and no id moves;
-// and nobody gets from the camp onto the high ground by the Mechanics Lead's rule (a 35 m leap, an 8.5 m climb), counted
+// and nobody gets from the camp onto the high ground by the Mechanics Lead's rule (a 40 m leap, an 8.5 m climb), counted
 // generously: a grid vertex is a place to stand if ANY ground touching it is under 50°, water counts at its surface, and so
 // does the top of every solid left standing (the hut's roof, rocks, trunks). The real player's tries are the Movement Audit's.
 //   HILL_SEEDS=1,2,… picks the seeds (default 1; the long form: all 12). HILL_BASE=<dir> also compares each level, switch off,
@@ -25,7 +25,7 @@ const saved = async (seed: number): Promise<string | null> => {
 };
 
 /** Where he can get to from `start`: the highest reached ground in the gorge and on the high ground east of the cliff. */
-function climb(level: Level, up: number, reach = 35, start: [number, number] = [-30, 0]): { gorge: number; high: number; camp: number } {
+function climb(level: Level, up: number, reach = 40, start: [number, number] = [-30, 0]): { gorge: number; high: number; camp: number } {
   const t = level.terrain;
   const cs = t.cellSize;
   const X0 = t.originX;
