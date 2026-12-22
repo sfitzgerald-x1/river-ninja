@@ -10,8 +10,10 @@
 //      hall's roof nor his court wall's top is reached.
 //  (E3) The hillside above the gorge (seed 3): the chain reaches the knife ridge's crest today (the ward is open); nothing
 //      reaches a rim, the valley head, the bounds or the shell; the two V creases it reaches are caught by the net.
-//  ROUND 2: (A) TRUE TODAY: from the pagoda's first eave a timed jump + double jump lands on the second, and a Phase leap from its 93.2 tier
-//      lands on the west rim's plateau (arrival only); the plateau is not reached from outside the curtain. (C) today, after
+//  ROUND 2: (A) where the pagoda stands open above roof 1 (main's today): from its first eave a timed jump + double jump lands
+//      on the second, and a Phase leap from its 93.2 tier lands on the west rim's plateau (arrival only); where it is CLOSED
+//      above its ring (capped, or roofs 2–5 and the finial flagged slideTop: the palace), no standable top above the ring and
+//      nothing from the ring reaches the plateau. Either way the plateau is not reached from outside the curtain. (C) today, after
 //      the Ronin's bell: from his gatehouse's top a drop lands on his open court's floor, and no try stands on a top above
 //      his walls nearby (where else he lands is not asserted). (D) today's hillside launch by his fort is not reached. (E) a body PLACED on the shelf behind the
 //      crimson pavilion reaches her court's floor and the pavilion's top and makes no grounded landing above 60 m. (F) the
@@ -52,6 +54,24 @@ function P(L: Level): number { return Math.min(...L.solids.filter((s) => s.tag =
 /** S = the west rim plateau's south face on the line x −50: the first z south of the curtain where the ground falls below
  *  90 m (z 669 on today's main; on the stretched level the new strips carry the plateau south of the curtain). */
 function S(L: Level): number { const hf = new Heightfield(L.terrain); let z = C(L); while (z > C(L) - 120 && hf.height(-50, z - 1) > 90) z -= 1; return z; }
+/** THE PAGODA's RING (its widest thin layer: the archer's ring, top 72.77) and whether the pagoda is CAPPED above it (the
+ *  palace's I-0 (1): every pagoda layer above the ring one sheer shaft on the same footprint — no eave, no setback). */
+function ringOf(L: Level): Solid { return L.solids.filter((s) => s.tag === 'pagoda' && s.box.max.y - s.box.min.y < 0.8).reduce((a, b) => ((b.box.max.x - b.box.min.x) * (b.box.max.z - b.box.min.z) > (a.box.max.x - a.box.min.x) * (a.box.max.z - a.box.min.z) ? b : a)); }
+function capped(L: Level): boolean {
+  const r = ringOf(L); const up = L.solids.filter((s) => s.tag === 'pagoda' && s.box.min.y >= r.box.max.y - 0.01);
+  return up.length > 0 && up.every((s) => Math.abs(s.box.min.x - up[0].box.min.x) < 0.05 && Math.abs(s.box.max.x - up[0].box.max.x) < 0.05 && Math.abs(s.box.min.z - up[0].box.min.z) < 0.05 && Math.abs(s.box.max.z - up[0].box.max.z) < 0.05);
+}
+/** Is the pagoda CLOSED above its ring: capped (one sheer shaft), or main's five tiers with every exposed top above the ring
+ *  — its eaves (thin layers) and its finial (the highest layer) — flagged `slideTop` (the palace, c0855b78: the user kept
+ *  main's look; the Lead's (a)). Read structurally: it merges before and after the contract field. */
+function closedAbove(L: Level): boolean {
+  if (capped(L)) return true;
+  const r = ringOf(L); const up = L.solids.filter((s) => s.tag === 'pagoda' && s.box.min.y >= r.box.max.y - 0.01);
+  if (!up.length) return false;
+  const finial = up.reduce((a, b) => (b.box.max.y > a.box.max.y ? b : a));
+  const tops = up.filter((s) => s === finial || s.box.max.y - s.box.min.y < 0.8);
+  return tops.every((s) => (s as { slideTop?: boolean }).slideTop === true);
+}
 function rig(L: Level, full: boolean): { sim: Sim; p: Player } {
   const sim = new Sim(L);
   const p = createPlayer({ spawn: { x: 0, y: 100, z: 0 }, yaw: 0, combat: full ? phaseKit() : undefined });
@@ -214,9 +234,28 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     }
   }, 120_000);
   // ROUND 2 (the world coder's pair search at the shared table's distances; the Lead's c321b512)
-  // (R2-A) TRUE TODAY — RESTATE WHEN THE FORTRESS INTERIOR'S FIRST LANDING CAPS THE PAGODA ABOVE ROOF 1 (these two rows must then fail):
+  // (R2-A) TRUE TODAY — where the pagoda stands open above roof 1 (main's today); skipped where it is closed above its ring:
   // the measured counts: the tiers 31–44 / 60 each (seeds 1–3); the plateau from the 93.2 tier 21–23 / 1,504 of airReach's scripts.
-  it('(R2-A) TRUE TODAY (restate when the pagoda is capped): from its first eave (72.8) a timed jump + double jump from the eave’s edge lands on the second (77.9); the higher eaves are not climbed here, only their heights asserted', () => {
+  const CLOSED = closedAbove(shut(1));
+  // (R2-A) ON A PAGODA CLOSED ABOVE ITS RING: capped (the palace's I-0 (1), the Lead's 8fdc9829: measured 0 / 160 onto a top
+  // above the ring, 0 / 120 from the ring onto the west rim's plateau), or main's with roofs 2–5 and the finial flagged
+  // `slideTop` (c0855b78, the Lead's (a): measured 0 stands and 0 grabs above the ring in 1,728 / 3,456 climbs a seed and
+  // kit from the floor and the ring; 0 / 40 from the ring's edges onto the garden's south wall line, its lintel and the
+  // west rim's plateau; seeds 1–3, both kits)
+  it.runIf(CLOSED)('(R2-A) the pagoda closed above its ring (capped, or its roofs 2–5 and finial flagged slideTop): no standable top above its ring, and nothing from the ring reaches the west rim’s plateau (20 tries an approach, both kits)', () => {
+    const L = shut(1); const r = ringOf(L); const ry = r.box.max.y; const pg = L.solids.filter((s) => s.tag === 'pagoda');
+    const shaft = pg.reduce((a, b) => (b.box.max.y > a.box.max.y ? b : a)); const shx = (shaft.box.min.x + shaft.box.max.x) / 2, shz = (shaft.box.min.z + shaft.box.max.z) / 2;
+    const rx = (r.box.min.x + r.box.max.x) / 2, rz = (r.box.min.z + r.box.max.z) / 2; const c = C(L), s0 = S(L);
+    const above = (x: number, y: number, z: number, g: boolean) => g && y > ry + 0.4 && pg.some((q) => x > q.box.min.x - 0.4 && x < q.box.max.x + 0.4 && z > q.box.min.z - 0.4 && z < q.box.max.z + 0.4);
+    const plateau = (x: number, y: number, z: number, g: boolean) => g && y > 90 && x > -60 && x < -38 && z > s0 - 5 && z < c + 46;
+    for (const full of [false, true]) {
+      const { sim, p } = rig(L, full); let n = 0;
+      for (const [sx, sz] of [[r.box.min.x + 0.6, rz], [r.box.max.x - 0.6, rz], [rx, r.box.min.z + 0.6], [rx, r.box.max.z - 0.6]] as [number, number][]) n += NEG(null, sim, p, sx, sz, ry + 0.7, Math.atan2(shx - sx, shz - sz), full, 20, above, undefined, [0.5, 0.3, 0.8], ry - 0.2);
+      for (const [sx, sz] of [[r.box.min.x + 0.6, rz], [rx, r.box.min.z + 0.6], [r.box.min.x + 0.6, r.box.min.z + 0.6]] as [number, number][]) n += NEG(null, sim, p, sx, sz, ry + 0.7, Math.atan2(-45 - sx, c + 36 - sz), full, 20, plateau, [-0.15, 0, 0.15], [0.5, 0.3, 0.8], ry - 0.2);
+      expect(n, full ? 'with Phase' : 'no Phase').toBe(0);
+    }
+  }, 300_000);
+  it.skipIf(CLOSED)('(R2-A) TRUE TODAY (skipped where the pagoda is closed above its ring): from its first eave (72.8) a timed jump + double jump from the eave’s edge lands on the second (77.9); the higher eaves are not climbed here, only their heights asserted', () => {
     const L = shut(1); const { sim, p } = rig(L, false);
     const eaves = L.solids.filter((s) => s.tag === 'pagoda' && s.box.max.y - s.box.min.y < 0.8).sort((a, b) => a.box.max.y - b.box.max.y);
     expect(eaves.map((e) => +e.box.max.y.toFixed(1))).toEqual([72.8, 77.9, 83, 88.1, 93.2]);
@@ -227,7 +266,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
       if (got) ok++; }
     expect(ok).toBeGreaterThanOrEqual(3);
   }, 120_000);
-  it('(R2-A) TRUE TODAY (restate when the pagoda is capped): from its 93.2 tier, with Phase, a leap lands on the west rim’s plateau (31–40 m; arrival only — where the plateau leads is not asserted here)', () => {
+  it.skipIf(CLOSED)('(R2-A) TRUE TODAY (skipped where the pagoda is closed above its ring: no 93.2 tier to stand on): from its 93.2 tier, with Phase, a leap lands on the west rim’s plateau (31–40 m; arrival only — where the plateau leads is not asserted here)', () => {
     const L = shut(1); const c = C(L); const { sim, p } = rig(L, true); const lx = -21.7, lz = P(L) + 3.0, top = 93.2; const yaw = Math.atan2(-42 - lx, c + 39 - lz);
     const dx = Math.sin(yaw), dz = Math.cos(yaw); let e = 0; for (; e < 6; e += 0.05) if (sim.physics.groundHeight(lx + dx * e, lz + dz * e, top + 1).y < top - 0.5) break;
     place(sim, p, lx + dx * (e - 2.36), lz + dz * (e - 2.36), top + 1, yaw);
