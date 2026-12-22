@@ -39,7 +39,7 @@ import { ThresholdHeal } from './threshold';
 import { GateKeepers } from './gateKeepers';
 import { BossPowers } from './bossPowers';
 import { CrossingHints, footing, pursued } from './crossingHints';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, pastUnbeatenBoss, previousShrinePos, healAtShrine, replaceGroups, resolveResumePose, resumePlayer, resumePoint, searchReturnPose, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { carryOver, currentEdition, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
@@ -519,7 +519,8 @@ function stepShrines(): void {
   const pt = resumePoint(level, cp.id, runSpawn);
   const pose = resolveResumePose(sim.physics, pt, null, runSpawn.pos, previousShrinePos(level, pt.shrineId));
   resumePose = { ...pose.pos, yaw: pt.yaw };
-  toast(cp.name ?? 'Shrine reached');
+  const healed = healAtShrine(player, sim.events) > 0; // the first reach of each shrine in a run
+  toast(`${cp.name ?? 'Shrine reached'}${healed ? ' · hearts restored' : ''}`);
   saveDue = true;
 }
 
