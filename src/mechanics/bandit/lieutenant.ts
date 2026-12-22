@@ -9,19 +9,31 @@
 //   THE CLEAVER SWING  the bandit's own.
 // His men start no swing while he guards, winds the reaping swing up or recovers from it, and the three never show two
 // warnings at once (bandit.ts LEADER_OF_SQUAD). After an attack he steps back and leaves them their turn.
+//   A PLAYER ON A PERCH he cannot reach: his guard stays up toward him for as long as it lasts, his men line up behind him or
+//                      behind something solid a few steps away, and nothing begins until the player has landed.
+//
+// FOR LEVEL AUTHORS (the Mechanics Lead's rules):
+//   - placed with two ordinary bandits of his own group;
+//   - no place within 26 m of his ground that a player can stand on and he cannot walk to (a shuriken finds its target up to
+//     24 m away, COMBAT.throwAutoRange; it flies on farther, with nobody aimed at);
+//   - a stair steeper than about 31 degrees, or with odd treads, counts as NO way up for him (groundPath.ts GRID.maxRise: 0.9 m
+//     between cells 1.5 m apart): he holds his guard at its foot instead of climbing;
+//   - no wall within a step of where his men line up, 1.5 m behind him, seen from any height a player can stand on: in 20
+//     one-minute stands a man lost up to 32 health there, elsewhere at most 24;
+//   - 1.90 m of headroom wherever he is to walk.
 import type { Actor, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
-import { angleDiff, clamp, distXZ, forwardFromYaw, type Box3, type Vec3 } from '../../core/math';
+import { angleDiff, clamp, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
 
 import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import type { EnemyDeps } from '../shared/enemy';
 import { facingWedge, type Wedge } from '../shared/hitbox';
 import { yawToward } from '../shared/targeting';
 import { BANDIT } from '../shared/tuning';
-import { BoundsMemo } from './common';
-import { BANDIT_AI, BanditActor, H, LEADER_OF_SQUAD, R, type SquadLeader } from './bandit';
+import { GRID, GroundPlanner, isPartial, PENDING } from './groundPath';
+import { BANDIT_AI, BanditActor, LEADER_OF_SQUAD, R, type SquadLeader } from './bandit';
 
 export const LIEUTENANT = {
-  hp: 90, // the lead's start; measured at 90 / 110 / 130
+  hp: 130, // the lead's choice from 90 / 110 / 130, at the maze's 4 hearts: the only one at which a reader sees the guard twice
   height: 1.9, // m, his drawn height (his men: 1.7)
   swingRadius: 2.4, // his ordinary swing reaches as far as his own long cleaver, not the bandit's 1.6 (Characters measures the tip)
   reap: {
@@ -55,12 +67,23 @@ export const LIEUTENANT = {
   stepBack: 4.2, // m he falls back to while it is their turn
   crowd: 2.2, // m: a player who stays this close on him gets the guard instead
   finishHpFrac: 0.5,
-  // the order of his attacks (measured variants; the approved design is false / 0.5 / false)
+  /** A PLAYER ON A PERCH they cannot reach (more than BANDIT_AI.overhead up, no way to walk there): he raises his guard
+   *  toward him for as long as it lasts (nobody is in reach to read it) and falls back until it covers the men behind him. */
+  perch: {
+    on: true, // (off only to measure what it cures)
+    hurry: 4.5, // m/s, getting there
+    slope: 0.45, // he stands back this far that a throw at the second man behind him falls no steeper
+    near: 7, // m, at least (nearer, a few steps sideways up there open the line past him)…
+    far: 12, // …and at most
+    lost: 4, // s without a sight of him: over
+    hop: 1.5, // s up there without standing (a jump is no perch, a wall he hangs on is)
+  },
+  // the order of his attacks (the lead's choice from lieutenant.measure.test.ts's rows)
   opensWithReap: false,
   reapChance: 0.5, // that the reaping swing follows ONE ordinary swing (after two it always does)
-  answers: false, // a broken guard is answered: out of the stagger he attacks at once, without raising it again first
+  answers: true, // a broken guard is answered: out of the stagger he attacks at once, without raising it again first
   answerWithin: 0.6, // s he tries to
-  menFirst: 0, // s at the start of the fight that belong to his men: he hangs back (a player close on him meets the guard)
+  menFirst: 4, // s at the start of the fight that belong to his men: he hangs back (a player close on him meets the guard)
   drawnAny: false, // two bounces draw whichever attack is next, not always the ordinary swing
 } as const;
 
@@ -76,6 +99,7 @@ export function breaksGuard(hit: HitInfo): boolean {
 
 export class LieutenantActor extends BanditActor implements SquadLeader {
   override readonly health = new Health(LIEUTENANT.hp);
+  protected override readonly stand = LIEUTENANT.height;
   /** Shared isMajorEnemy: a stealth strike is never a kill. */
   readonly major = true;
   private reaping = false;
@@ -88,17 +112,15 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private broken = false;
   private yieldUntil = -Infinity;
   private opened = false;
-  /** Seconds left in which he answers his broken guard. */
+  private siege: Vec3 | null = null;
+  private siegeSeen = -Infinity;
+  private siegeAsk = -Infinity;
+  private upT = 0;
+  private wayUp: GroundPlanner | null = null;
+  /** Seconds left in which he answers his broken guard. They run from the end of his stagger (or fall), whatever the player does. */
   private answer = 0;
   /** Bench counters. */
-  readonly stats = { guards: 0, breaks: 0, bounces: 0, reaps: 0, swings: 0 };
-
-  /** 1.9 m while he stands (seated or down: a bandit's low body). His walking still fits through what a bandit's does. */
-  override bounds(): Box3 {
-    const b = super.bounds();
-    return b.max.y - b.min.y < H - 1e-6 ? b : this.tall.get(this.pos, R, LIEUTENANT.height);
-  }
-  private readonly tall = new BoundsMemo();
+  readonly stats = { guards: 0, breaks: 0, bounces: 0, reaps: 0, swings: 0, sieges: 0 };
 
   // ---------------------------------------------------------------- the guard
   guardLevel(): 'deflect' | 'open' {
@@ -117,6 +139,79 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.guardUp = false;
     this.guardAgain = ctx.time + LIEUTENANT.guard.again;
   }
+  besieged(): Readonly<Vec3> | null {
+    return this.siege;
+  }
+  /** Is there no way to walk to `at`? (null: not known yet) Asked from up there DOWN to him, with drops no deeper than the
+   *  rises a body walks: the same ways both ways, and a perch's few cells are searched at once where his whole ground is not. */
+  private noWayTo(ctx: SimContext, at: Vec3): boolean | null {
+    this.wayUp ??= new GroundPlanner(ctx.physics, R, this.stand, GRID.maxRise);
+    // (the question stands until it is answered, however they move meanwhile: a new one would start the search over)
+    const q = (this.ask ??= { at: { ...at }, me: { ...this.pos } });
+    const r = this.wayUp.path(q.at, q.me, 1, ctx.time);
+    if (r === PENDING) return null;
+    this.ask = null;
+    if (isPartial(r)) return distXZ(this.pos, at) < 8; // (none proven: near by he takes it as none, farther off he goes and sees)
+    if (r === null) return true;
+    // a way comes down from HIS height to this one's, step by step (one at the rim over one at its foot are neighbours in
+    // plan: the planner calls that arrived)
+    let y = q.at.y;
+    for (const p of [...r, q.me]) {
+      if (Math.abs(y - p.y) > GRID.maxRise + 0.1) return true;
+      y = p.y;
+    }
+    return false;
+  }
+  private ask: { at: Vec3; me: Vec3 } | null = null;
+  /** The perch: begins once the player STANDS out of reach with no way up to him; ends when he has landed within reach, a way
+   *  up is found, or he is lost. */
+  private watchPerch(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null): void {
+    if (!LIEUTENANT.perch.on) return;
+    if (!t) {
+      if (this.siege && ctx.time - this.siegeSeen > LIEUTENANT.perch.lost) this.siege = null;
+      return;
+    }
+    const up = t.at.y - this.pos.y > BANDIT_AI.overhead;
+    this.upT = up ? this.upT + ctx.dt : 0;
+    if (!up && !this.siege) return;
+    const stands = t.actor.view().grounded;
+    if (this.siege) {
+      this.siegeSeen = ctx.time;
+      this.siege = { ...t.at };
+      if (!up && stands) this.siege = null;
+      else if (up && stands && ctx.time >= this.siegeAsk) {
+        const none = this.noWayTo(ctx, t.at);
+        if (none !== null) this.siegeAsk = ctx.time + 2;
+        if (none === false) this.siege = null;
+      }
+      return;
+    }
+    if ((!stands && this.upT < LIEUTENANT.perch.hop) || ctx.time < this.siegeAsk) return;
+    const none = this.noWayTo(ctx, t.at);
+    if (none === null) return;
+    this.siegeAsk = ctx.time + 1;
+    if (!none) return;
+    this.siege = { ...t.at };
+    this.siegeSeen = ctx.time;
+    this.stats.sieges++;
+  }
+  /** Guard up toward the perch, men behind him: nothing begins until the player has landed. */
+  private holdPerch(ctx: SimContext, at: Readonly<Vec3>): void {
+    const S = LIEUTENANT.perch;
+    this.releaseMelee();
+    this.answer = 0;
+    this.guardUp = true;
+    this.guardT = 0;
+    this.bounced = [];
+    // his men keep knowing where the player is, behind cover too
+    for (const m of this.squad!.members.values()) if (m instanceof BanditActor && m !== this && m.alive()) m.relay(ctx, at, this.siegeSeen);
+    const d = distXZ(this.pos, at);
+    const back = clamp((at.y - this.pos.y + 0.2) / S.slope, S.near, S.far);
+    const l = Math.max(d, 1e-3);
+    if (d < back - 0.3) this.moveTo(ctx, { x: this.pos.x + ((this.pos.x - at.x) / l) * 2, y: this.pos.y, z: this.pos.z + ((this.pos.z - at.z) / l) * 2 }, d < back - 1.5 ? LIEUTENANT.perch.hurry : BANDIT.walkSpeed, 0.2);
+    else if (d > back + 4) this.moveTo(ctx, { x: at.x, y: this.pos.y, z: at.z }, LIEUTENANT.guard.walkIn, back);
+    this.wantYaw = yawToward(this.pos, at);
+  }
   /** SquadLeader: his men hold back now. */
   holds(): boolean {
     return this.guardLevel() === 'deflect' || (this.reaping && (this.action === 'windup' || this.action === 'active' || this.action === 'recover'));
@@ -126,7 +221,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const p = ctx.player;
     const his = !!p && hit.attackerId === p.id;
     if (his && this.guardLevel() === 'deflect' && this.inFront(p.pos) && hit.kind !== 'assassination' && (hit.kind !== 'fire' || breaksGuard(hit))) {
-      if (!breaksGuard(hit)) {
+      if (!breaksGuard(hit) || (this.siege && hit.kind === 'fire')) {
         this.squad?.wake();
         this.becomeAlert(ctx, 'hit', { ...p.pos });
         this.stats.bounces++;
@@ -168,8 +263,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
 
   // ---------------------------------------------------------------- update
   override update(ctx: SimContext): void {
+    const reeling = this.action === 'stagger' || this.action === 'down' || this.action === 'getUp';
     super.update(ctx);
+    if (!reeling && this.answer > 0) this.answer = Math.max(0, this.answer - ctx.dt);
     if (this.squad && LEADER_OF_SQUAD.get(this.squad) !== this) LEADER_OF_SQUAD.set(this.squad, this);
+    if (this.aware !== 'alert' || this.dead) this.siege = null;
     if (this.action !== 'none' || this.aware !== 'alert' || this.dead) this.lower(ctx);
     if (this.action !== 'stagger') this.broken = false;
     if (this.action !== 'windup' && this.action !== 'active' && this.action !== 'recover') this.reaping = false;
@@ -188,9 +286,13 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       this.opened = true;
       if (LIEUTENANT.menFirst > 0) this.yieldUntil = Math.max(this.yieldUntil, ctx.time + LIEUTENANT.menFirst);
     }
+    this.watchPerch(ctx, t);
+    if (this.siege) {
+      this.holdPerch(ctx, this.siege);
+      return;
+    }
     // HIS ANSWER to a broken guard: the next attack, before any new guard
     if (this.answer > 0 && t && level && !this.guardUp) {
-      this.answer -= ctx.dt;
       this.wantYaw = yawToward(this.pos, t.at);
       if (this.attack(ctx, t.actor, t.at, d, false)) {
         this.answer = 0;
@@ -336,7 +438,6 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     return {
       ...v,
       ninjaClass: 'lieutenant',
-      height: v.height < H - 1e-6 ? v.height : LIEUTENANT.height,
       // which swing is running, through its warning, cut and recovery: 0 the ordinary one, 1 the reaping swing
       comboIndex: this.reaping ? 1 : 0,
       ...(this.reaping && this.action === 'windup' ? { telegraph: 'sweep' as const } : {}),
