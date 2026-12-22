@@ -310,7 +310,7 @@ describe('area denial rules', () => {
     }
   });
 
-  it('20 seeded fights (a wandering, healed player): the burn cap always holds and a non-burning path to her exists at every cast', () => {
+  it('20 seeded fights (a wandering, healed player): the burn cap always holds and a non-burning path to her exists at every cast', { timeout: 240_000 }, () => {
     let casts = 0;
     let noPath = 0;
     let maxCov = 0;

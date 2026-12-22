@@ -19,7 +19,7 @@
 //            within the strike's height band of the perceived feet (so the strike can connect)
 // Preference: category 0 above-and-behind, 1 behind, 2 flank, 3 other out-of-view (occluded in front / above in front);
 // within a category a deterministic seeded jitter (actor id + search counter) — no Math.random.
-import { isUnstandableTop } from '../shared/kinematics';
+import { arriveOnCap, isUnstandableTop, onCapAt } from '../shared/kinematics';
 import type { Actor, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
@@ -322,6 +322,7 @@ export function landingPoseFree(ctx: SimContext, to: Vec3, self: readonly Actor[
   // (3 cm over the feet) and the supported pose, and physics would push the landed body sideways out of it
   if (ctx.physics.querySolids(bodyBox({ pos: { x: to.x, y: to.y + 0.001, z: to.z }, radius: R, height: H })).length) return false;
   const y = Math.max(to.y, supportAt(ctx, to));
+  if (arriveOnCap(ctx.physics, to.x, y, to.z, R, H)) return false; // (#470 gate B: the landing pose on a slideTop cap — checked at the planner AND at the landing)
   const b = bodyBox({ pos: { x: to.x, y: y + 0.001, z: to.z }, radius: R, height: H });
   if (ctx.physics.querySolids(b).length) return false;
   for (const a of ctx.actors) if (a.alive() && !(a as BodyContact).noBodyContact && !self.includes(a) && boxesOverlap(a.bounds(), b)) return false;
@@ -400,6 +401,7 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
   const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
   if (!Number.isFinite(g.y) || p.y - g.y > 0.15 || p.y < g.y - 0.05) return 'floor';
   if (isUnstandableTop(g.solid)) return 'floor'; // (a tree trunk's or a boss ward's top: never an appear spot)
+  if (onCapAt(ctx.physics, p.x, g.y, p.z, R, BODY_SIZE.ninja.height)) return 'floor'; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
   const tol = APPEAR.edgeTolerance;
   for (const [sx, sz] of [
     [-R, -R],

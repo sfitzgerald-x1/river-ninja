@@ -94,7 +94,7 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
       const ctx = step(g);
       if (!g.run.takeResume()) continue;
       const pt = resumePoint(level, g.shrines.last, runSpawn(level));
-      const pose = resolveResumePose(g.sim.physics, pt, null);
+      const pose = resolveResumePose(g.sim.physics, pt, null, level.spawns.player);
       resumePlayer(g.player, pose.pos, ctx);
       resumed = true;
       expect(pt).toMatchObject({ shrineId: SHRINE.id, yaw: SHRINE.yaw, name: SHRINE.name });
@@ -137,7 +137,7 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
     const tracker = new ShrineTracker(shrinesOf(level2));
     tracker.restore(saved.shrine, saved.shrines);
     const pt = resumePoint(level2, tracker.last, spawn);
-    const pose = resolveResumePose(new Sim(level2).physics, pt, saved.pose);
+    const pose = resolveResumePose(new Sim(level2).physics, pt, saved.pose, spawn.pos);
     level2.spawns.player = pose.pos;
     level2.spawns.playerYaw = pt.yaw;
     const g2 = boot(level2);
@@ -167,7 +167,7 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
       if (g.run.takeResume()) ctx = c;
     }
     const pt = resumePoint(level, g.shrines.last, runSpawn(level));
-    resumePlayer(g.player, resolveResumePose(g.sim.physics, pt, null).pos, ctx!);
+    resumePlayer(g.player, resolveResumePose(g.sim.physics, pt, null, level.spawns.player).pos, ctx!);
     expect(dist(g.player.respawnPoint, SHRINE.pos)).toBeLessThan(0.5); // (the respawn point follows the resume)
     for (let i = 0; i < 70; i++) step(g); // the spawn-in
     // walk sideways (camera-relative right = −X at yaw 0) into the pit
