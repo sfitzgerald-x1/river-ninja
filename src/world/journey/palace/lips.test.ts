@@ -39,10 +39,11 @@ describe('no proud lip on the palace’s pieces', () => {
           for (let z = b.min.z - d; z <= b.max.z + d; z += 0.05) { at(b.min.x - d, z); at(b.max.x + d, z); }
         }
       }
-      // BY NAME: the hall's drawbridge deck stands 1–2 mm proud of the garden's ground at one corner of its east end; its height is
-      // the hall's and the bridge's own floor (the hall's fights are measured on it), and no arrival of 52,812 in the garden met it
+      // BY NAME, EXACTLY THESE TEN (the lead's ruling): the hall's drawbridge deck stands 1–2 mm proud of the garden's ground at one
+      // corner of its east end. Its height is the hall's own floor (the hall's fights are measured on it), and no arrival of 52,812 in
+      // the garden met it. OUT when arrivals ask the physics where a body rests: from then on this count must be 0
       const known = (q: string) => /^#\d+ bridge \(top 68\.000, 0\.[12] cm proud\)/.test(q);
-      expect(bad.filter(known).length, 'the drawbridge’s corner').toBeLessThanOrEqual(10);
+      expect(bad.filter(known).length, 'the drawbridge’s corner').toBe(10);
       const all = bad.length;
       bad.splice(0, bad.length, ...bad.filter((q) => !known(q)));
       const byPiece = new Map<string, number>();
