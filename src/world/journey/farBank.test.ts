@@ -10,6 +10,7 @@ import { denseDepth } from '../../mechanics/shared/growth';
 import { CLOSURE_OPTS, reachClosure } from '../ascent/closure';
 import { buildJourney } from '../ascent/journey';
 import { FAR_BANK, FAR_BANK_DENSE, FAR_BANK_ON, farBankTrail } from './farBank';
+import { expectCaught, lateOwn, within, without, type LateOwn } from './latePieces.testkit';
 import { longForm } from './mode';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
 
@@ -67,6 +68,7 @@ function sprint(L: Level, pts: readonly XZ[]): { t: number; failed: string | nul
   return { t: n * FIXED_DT, failed };
 }
 
+const farBankOwn = (on: Level) => lateOwn(on, (s) => s.checks.farBank !== undefined, 'far-bank');
 /** the journey without the far bank, and with it */
 function both(seed: number): [Level, Level] {
   FAR_BANK_ON.on = false;
@@ -84,20 +86,26 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     let off: Level;
     let on: Level;
     let sim: Sim;
+    let own: LateOwn;
     beforeAll(() => {
       [off, on] = both(seed);
+      own = farBankOwn(on);
       sim = new Sim(on);
     }, T);
-    const added = <K extends 'solids' | 'zones' | 'decor'>(k: K) => on[k].slice(off[k].length) as Level[K];
+    // (its own pieces by the ids it was given: the next wood is built after it — latePieces.testkit.ts)
+    const added = <K extends 'solids' | 'zones' | 'decor'>(k: K) => (on[k] as { id: number }[]).filter((q) => within(q, own[k])) as Level[K];
     const depth = (x: number, z: number) => denseDepth(sim, { x, y: sim.physics.groundHeight(x, z).y, z });
 
     it('only adds: every solid, zone, decor item and enemy without it stays, in its place', () => {
-      expect(on.solids.slice(0, off.solids.length)).toEqual(off.solids);
-      expect(on.zones.slice(0, off.zones.length)).toEqual(off.zones);
-      expect(on.decor.slice(0, off.decor.length)).toEqual(off.decor);
-      expect(on.spawns.enemies.slice(0, off.spawns.enemies.length)).toEqual(off.spawns.enemies);
+      expect(without(on.solids, own.solids)).toEqual(off.solids);
+      expect(without(on.zones, own.zones)).toEqual(off.zones);
+      expect(without(on.decor, own.decor)).toEqual(off.decor);
+      const reds = new Set(own.planted.squads.flatMap((q) => q.members.map((m) => (m as { id?: number }).id)));
+      expect(on.spawns.enemies.filter((e) => !reds.has(e.id))).toEqual(off.spawns.enemies);
       expect(on.terrain).toEqual(off.terrain);
     });
+
+    it('stands as planted: one of its trunks deleted, moved or made lower is caught', () => expectCaught(on, own));
 
     it('a body passes between any two trunks (≥ 1.6 m), and none can be climbed or stood on', () => {
       const trunks = added('solids');
@@ -281,7 +289,8 @@ describe('the reach round forts 1–3 only shrinks, each lost cell at a new trun
         const cl = reachClosure(L, dom, starts, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
         return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
       };
-      const trunks = on.solids.slice(off.solids.length);
+      const ids = farBankOwn(on).solids;
+      const trunks = on.solids.filter((q) => within(q, ids));
       const was = { ...CLOSURE_OPTS };
       CLOSURE_OPTS.phase = 'never';
       try {
