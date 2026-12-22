@@ -1,18 +1,17 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
-import { BODY_SIZE, type GameEvents } from '../../core/contract';
-import { EventBus } from '../../core/events';
+import { BODY_SIZE } from '../../core/contract';
 import { GateController } from '../../core/gates';
 import { box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { ascent } from '../../poc/world-art/ascent';
-import { ExitSeal, FortRites } from './shrine';
+import { bellMarker, ExitSeal, FortRites } from './shrine';
 
 const material = new T.MeshBasicMaterial();
 const level = ascent(), camp = level.forts[0];
 const second = { ...camp, id: 14, shrine: {x:21, y:12, z:3}, seal: [box3(1, 12, 1, 1.6, 20, 7)] };
 
-describe('exit seals and shrine bells', () => {
+describe('exit seals', () => {
   it.each([box3(-3, 0, 10, 3, 4.5, 10.6), box3(5, 72, -7, 5.6, 80, -3)])(
     'fits all six faces of a seal, with a blocked central sightline on either axis', box => {
       const {barrier, charms} = new ExitSeal(box, material);
@@ -136,7 +135,7 @@ describe('exit seals and shrine bells', () => {
   it('keeps two exits sealed across a retreat, then clears both with their physics, exactly once', () => {
     const sim = new Sim({...level, forts:[second, camp]});
     const controller = new GateController(sim);
-    const root = new T.Group(), art = new FortRites(root, sim.level, material, sim.events);
+    const root = new T.Group(), art = new FortRites(root, sim.level, material);
     sim.events.on('gate', e => { if (e.seal) art.open(e.fortId); });
     const exits = art.seals.get(camp.id)!;
     expect(exits).toHaveLength(2);
@@ -154,75 +153,24 @@ describe('exit seals and shrine bells', () => {
     expect(controller.isClosed(camp.id)).toBe(true); match(true);
     sim.events.emit('bossDisengaged', boss);
     expect(controller.isClosed(camp.id)).toBe(false); match(true);
-    expect(art.bells.get(camp.id)!.bell.visible).toBe(false);
     sim.events.emit('bossDefeated', boss); match(false);
-    expect(art.bells.get(camp.id)!.light.visible).toBe(true);
     expect(art.seals.get(second.id)![0].barrier.visible).toBe(true);
-    expect(art.bells.get(second.id)!.bell.visible).toBe(false);
     for (const exit of exits) expect(exit.charms.visible).toBe(true);
     const initial = exits[0].charms.instanceMatrix.array.slice();
-    art.update(.4,.4); art.open(camp.id);
+    art.update(.4); art.open(camp.id);
     expect(exits[0].charms.instanceMatrix.array).not.toEqual(initial);
-    art.update(.9,.5); art.open(camp.id); match(false);
+    art.update(.5); art.open(camp.id); match(false);
     for (const exit of exits) expect(exit.charms.visible).toBe(false);
-    art.dispose();
   });
 
-  it('anchors the empty frame and revealed bell to the VFX point, and retires only the claimed glow', () => {
-    const events = new EventBus<GameEvents>();
-    const art = new FortRites(new T.Group(), {forts:[camp,second], decor:level.decor}, material, events);
-    const {frame, bell, light} = art.bells.get(camp.id)!;
-    expect(frame.visible).toBe(true); expect(bell.visible).toBe(false); expect(light.visible).toBe(false);
-    for (const part of [frame,bell]) {
-      expect(part.position.distanceTo(new T.Vector3().copy(camp.shrine!))).toBe(0);
-      expect(part.rotation.y).toBeCloseTo(level.decor.find(d => d.tag === 'shrine-bell')!.yaw);
-      expect(part.geometry.attributes.position.array.every(Number.isFinite)).toBe(true);
-    }
-    expect(new T.Box3().setFromObject(frame).min.y).toBeCloseTo(camp.shrine!.y);
-    events.emit('bossDefeated',{fortId:camp.id, enemyId:camp.bossSpawnId});
-    expect(bell.visible).toBe(true); expect(light.visible).toBe(true);
-    events.emit('abilityUnlocked', {id:'fire', pos:second.shrine});
-    expect(light.visible).toBe(true);
-    events.emit('abilityUnlocked', {id:'berserk', pos:camp.shrine!});
-    art.open(camp.id); // late seal notification cannot relight a claimed bell
-    expect(light.visible).toBe(false); expect(bell.visible).toBe(true);
-    art.dispose();
-  });
-
-  it.each([false, true])('restores a saved bell silently without opening its seal (rung: %s)', rung => {
-    const events = new EventBus<GameEvents>();
-    const art = new FortRites(new T.Group(), level, material, events);
-    const {bell, light} = art.bells.get(camp.id)!;
-    let emitted = 0;
-    events.onAny(() => emitted++);
-    art.restore(-1, rung);
-    expect(bell.visible).toBe(false);
-    art.restore(camp.id, rung);
-    art.restore(camp.id, rung);
-    expect(emitted).toBe(0);
-    expect(bell.visible).toBe(true);
-    expect(light.visible).toBe(!rung);
-    expect(art.seals.get(camp.id)![0].barrier.visible).toBe(true);
-
-    events.emit('bossDefeated', {fortId:camp.id, enemyId:camp.bossSpawnId});
-    expect(light.visible).toBe(!rung);
-    events.emit('abilityUnlocked', {id:'berserk', pos:camp.shrine!});
-    art.restore(camp.id, rung); // A late restore cannot undo a live claim.
-    expect(light.visible).toBe(false);
-    expect(emitted).toBe(2);
-    art.dispose();
-  });
-
-  it('drops subscriptions on unload and supports levels without an event bus', () => {
-    const events = new EventBus<GameEvents>();
-    const old = new FortRites(new T.Group(),level,material,events);
-    old.dispose();
-    events.emit('bossDefeated',{fortId:camp.id,enemyId:camp.bossSpawnId});
-    events.emit('abilityUnlocked',{id:'berserk',pos:camp.shrine!});
-    expect(old.bells.get(camp.id)!.bell.visible).toBe(false);
-    const current = new FortRites(new T.Group(),level,material);
-    current.open(-1); current.open(camp.id);
-    expect(current.bells.get(camp.id)!.bell.visible).toBe(true);
-    current.dispose();
+  it('draws no bell: nothing stands at Fort.shrine, whatever falls', () => {
+    const root = new T.Group();
+    new FortRites(root, {forts:[camp,second]}, material);
+    const near = new T.Box3().setFromCenterAndSize(new T.Vector3().copy(camp.shrine!), new T.Vector3(2.4,6,2.4));
+    root.updateMatrixWorld(true);
+    expect(root.children.map(o => o.name).filter(n => /shrine|bell/.test(n))).toEqual([]);
+    for (const o of root.children) if (o.visible) expect(new T.Box3().setFromObject(o).intersectsBox(near)).toBe(false);
+    // its marker stays in the level data, and the ordinary lantern pass skips it by this test
+    expect(level.decor.filter(bellMarker).length).toBeGreaterThan(0);
   });
 });
