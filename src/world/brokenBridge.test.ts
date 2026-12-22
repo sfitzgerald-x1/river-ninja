@@ -6,13 +6,13 @@
 //    its end, never through it;
 //  - HE GETS ACROSS BOTH WAYS without Phase, by a sprint, a double jump and a dash: the way on is open, and nothing stands
 //    in the gap: no spray, no record of a crossing that needs a power;
-//  - A FALL puts him back on the half he left, at most 10 m from its end, facing the gap, unhurt: by a walk off the end, a short jump, and a
-//    full sprint.
+//  - WHAT IS LEFT IN THE GAP: two pieces under the decks, no gap between tops over 3 m;
+//  - A FALL puts him back on the half he LEFT, at most 10 m from its end, unhurt, within 3 s: off the half and off each piece he has
+//    jumped to, on ahead and to both sides, going either way. Never on a piece, never over on the other half.
 import { describe, expect, it } from 'vitest';
 import type { Action } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput } from '../core/input';
-import { forwardFromYaw } from '../core/math';
 import { Sim } from '../core/sim';
 import { createPlayer } from '../mechanics/player';
 import { inp } from '../mechanics/player/testkit';
@@ -39,12 +39,17 @@ describe('the broken bridge', () => {
       if (EAST - b.east.end !== B.reach || b.east.end - b.west.end !== B.gap) say(`the gap runs x ${b.west.end} … ${b.east.end}`);
       if (Math.max(b.steps.west, b.steps.east) > 0.3) say(`steps of ${b.steps.west.toFixed(2)} / ${b.steps.east.toFixed(2)} m onto the halves`);
       if (mine.length !== 4 || mine.some((s) => s.box.max.y !== b.top)) say(`${mine.length} pieces, not all level`);
-      const others = L.solids.filter((s) => !mine.includes(s) && s.box.max.x > b.rims.west + 0.1 && s.box.min.x < EAST - 0.1 && s.box.max.z > 686 && s.box.min.z < 698);
+      // (what stands in the gap: under the decks, wide enough to land on, no gap over 3 m and none a body wedges in)
+      const tops = [[b.east.end, b.east.end], ...b.pieces.map((q) => [q.box.max.x, q.box.min.x]), [b.west.end, b.west.end]];
+      const gaps = tops.slice(1).map((q, k) => tops[k][1] - q[0]);
+      if (b.pieces.length !== 2 || b.pieces.some((q) => q.box.max.y >= b.top || q.box.max.x - q.box.min.x < 3 || q.box.max.z - q.box.min.z < 3)) say('the pieces in the gap are too high or too small');
+      if (gaps.some((g) => g < 1.5 || g > 3)) say(`gaps of ${gaps.map((g) => g.toFixed(1)).join(', ')} m`);
+      const others = L.solids.filter((s) => !mine.includes(s) && !b.pieces.some((q) => q.solid === s.id) && s.box.max.x > b.rims.west + 0.1 && s.box.min.x < EAST - 0.1 && s.box.max.z > 686 && s.box.min.z < 698);
       const listed = STRETCH_OF.get(L)!.replaced!.filter((q) => q.kind === 'solid' && q.added && q.by === 'the bridges').map((q) => q.id);
-      if (b.solids.some((id) => !listed.includes(id)) || !FOREST_BRIDGES_OF.get(L)!.every((q) => listed.includes(q.solid))) say(`not all pieces are in the stretch's list: ${listed.join(', ')}`);
+      if ([...b.solids, ...b.pieces.map((q) => q.solid)].some((id) => !listed.includes(id)) || !FOREST_BRIDGES_OF.get(L)!.every((q) => listed.includes(q.solid))) say(`not all pieces are in the stretch's list: ${listed.join(', ')}`);
       if (others.length) say(`beside it stands ${others.map((s) => `${s.tag} #${s.id}`).join(', ')}`);
       {
-        const M = { ...L, zones: [...L.zones], decor: [...L.decor], solids: L.solids.filter((s) => !b.solids.includes(s.id)) };
+        const M = { ...L, zones: [...L.zones], decor: [...L.decor], solids: L.solids.filter((s) => !b.solids.includes(s.id) && !b.pieces.some((q) => q.solid === s.id)) };
         const other = addBrokenBridge(M, { east: EAST }, { ...B, reach: 6, gap: 20.5 });
         if (other.east.end !== EAST - 6 || other.west.end !== EAST - 26.5 || other.top !== b.top || other.west.bank !== b.west.bank || other.east.bank !== b.east.bank) say('other lengths move more than the two ends');
         expect(() => addBrokenBridge(M, { east: EAST }, { ...B, gap: 40 })).toThrow(/past the west one/);
@@ -116,33 +121,47 @@ describe('the broken bridge', () => {
           if (tally['double jump + dash'] < 3) say(`going ${name} along z ${691 + dz}: ${tally['double jump + dash']} of 3 across by a double jump and a dash`);
           over.push(`${name} z ${691 + dz}: ${Object.entries(tally).map(([m, n]) => `${m} ${n}/3`).join(', ')}`);
         }
-        // THE FALLS
-        for (const what of ['a walk off the end', 'one short jump', 'a full sprint off the end'] as const) {
-          // (the sprint is held to the last: on the water he would run on, over any zone that stops under the surface)
-          const jump = what === 'one short jump';
-          const sprint = what.startsWith('a full sprint');
-          put(sprint ? start : half.end - dir * 7, 691, 30);
-          const hp = p.hp();
-          let ticks = 0;
-          let off = 0;
-          for (let k = 0; k < 900 && !returned.length; k++) {
-            const leap = jump && out() > -1;
-            sim.step(inp({ yaw, down: leap ? [] : sprint ? ['forward', 'sprint'] : ['forward'], pressed: leap && !off ? ['jump'] : [] }), FIXED_DT);
-            if (leap) off = 1;
-            if (out() > 0) ticks++;
+        // THE FALLS: from the half and from each piece he has jumped to, to every side: back on the half he LEFT, near its end
+        const stops = dir < 0 ? b.pieces : [...b.pieces].reverse();
+        for (let onto = 0; onto <= stops.length; onto++)
+          for (const [what, turn] of [['on ahead', 0], ['off its left', Math.PI / 2], ['off its right', -Math.PI / 2]] as const) {
+            const name2 = `going ${name}, ${onto ? `piece ${onto}` : 'the half'}, ${what}`;
+            put(half.end - dir * 3, 691, 30);
+            const hp = p.hp();
+            const run = (down: Action[], pressed: Action[] = [], y = yaw) => sim.step(inp({ yaw: y, down, pressed }), FIXED_DT);
+            // (from top to top: a jump at the edge, and he lets go over the middle of the next)
+            for (let i = 0; i < onto; i++) {
+              const edge = i ? (dir < 0 ? stops[i - 1].box.min.x : stops[i - 1].box.max.x) : half.end;
+              const { min, max } = stops[i].box;
+              let jumped = false;
+              for (let k = 0; k < 240; k++) {
+                const go = (p.pos.x - (min.x + max.x) / 2) * dir < 0;
+                const leap = !jumped && p.motor.grounded && (edge - p.pos.x) * dir < 0.5;
+                run(go ? (jumped || leap ? ['forward', 'jump'] : ['forward']) : [], leap ? ['jump'] : []);
+                if (leap) jumped = true;
+                else if (jumped && p.motor.grounded) break;
+              }
+              for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
+              if (Math.abs(p.pos.y - max.y) > 0.1 || p.pos.x < min.x - 0.3 || p.pos.x > max.x + 0.3) say(`${name2}: he is not on piece ${i + 1} but at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)})`);
+            }
+            if (!onto && !turn) for (let k = 0; k < 90 && out() < -0.6; k++) run(['forward']);
+            returned.length = 0;
+            let ticks = 0;
+            for (let k = 0; k < 420 && !returned.length; k++) {
+              run(['forward'], [], yaw + turn);
+              if (!p.motor.grounded) ticks++;
+            }
+            if (!returned.length) {
+              say(`${name2}: no return, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+              continue;
+            }
+            for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
+            const back = -out();
+            if (back < 0 || back > 10 || Math.abs(p.pos.y - b.top) > 0.1) say(`${name2}: put back at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}), ${back.toFixed(1)} m from the end`);
+            if (p.hp() !== hp) say(`${name2}: it cost him ${hp - p.hp()}`);
+            if (ticks > 180) say(`${name2}: ${(ticks / 60).toFixed(1)} s until he was back`);
+            falls.push(`${onto || 'half'} ${what} ${back.toFixed(1)} m, ${(ticks / 60).toFixed(1)} s`);
           }
-          if (!returned.length) {
-            say(`going ${name}, ${what}: no return, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)})`);
-            continue;
-          }
-          for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
-          const back = -out();
-          if (back < 0 || back > 10 || Math.abs(p.pos.y - b.top) > 0.1) say(`going ${name}, ${what}: put back ${back.toFixed(1)} m from the end, at height ${p.pos.y.toFixed(1)}`);
-          if (forwardFromYaw(p.yaw).x * dir < 0.7) say(`going ${name}, ${what}: put back facing away`);
-          if (p.hp() !== hp) say(`going ${name}, ${what}: it cost him ${hp - p.hp()}`);
-          if (ticks > 180) say(`going ${name}, ${what}: ${(ticks / 60).toFixed(1)} s until he was back`);
-          falls.push(`${name}, ${what} → ${back.toFixed(1)} m from the end after ${(ticks / 60).toFixed(1)} s`);
-        }
       }
       console.log(
         `BROKEN BRIDGE seed ${seed}: west half x ${b.west.bank} … ${b.west.end}, gap ${B.gap} m, east half x ${b.east.end} … ${b.east.bank}, top ${b.top}, ${b.steps.west.toFixed(2)} / ${b.steps.east.toFixed(2)} m over the banks; ` +
