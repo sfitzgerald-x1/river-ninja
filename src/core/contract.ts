@@ -408,6 +408,10 @@ export interface EnemySpawn {
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
    *  alerted. Absent = stand / patrol as usual. */
   rest?: 'sit';
+  /** Class 'sorcerer' only, ignored by every other class: the middle of the ground he FIGHTS over, when he waits somewhere
+   *  else (above a roof across a brook). His leash, his own bank and his no-cast rules are measured from here; `pos` stays the
+   *  place where he waits and returns to, and may then hang in the air. Absent = `pos`, exactly as before. */
+  fightAt?: Vec3;
   /** Archer posts: points on the routes this post covers (a guarded vine's foot / centre, stepping stones). An unaware
    *  archer scans them in turn and sees a player within ARCHER.watchRadius of one out to ARCHER.watchRange. Absent = none. */
   watch?: Vec3[];

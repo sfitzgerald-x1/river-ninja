@@ -77,7 +77,7 @@ describe('the gorge above the cliff', () => {
         if (z >= G.z0 && z < G.z1 && (!mid || Math.abs(mid.surfaceY - R.water) > 0.01)) note(`no water at the middle, z ${z}`);
       }
       // (what is built there is the fortress wall's, no more)
-      for (const s of R.standing) if (!/^(curtain|curtain-tower|water-gate) #/.test(s)) note(`stands in the gorge: ${s}`);
+      for (const s of R.standing) if (!/^(curtain|curtain-tower|fortress-coping|water-gate) #/.test(s)) note(`stands in the gorge: ${s}`);
 
       // THE BRIDGE's BANKS: flat to its ends, at one height, and walked onto from both sides
       for (let z = G.bank.z0; z <= G.bank.z1; z += 0.5)
@@ -110,7 +110,7 @@ describe('the gorge above the cliff', () => {
 
       // NOTHING HANGS OVER IT OR STANDS IN IT but the crossing's own decks (the lead: an old ford's stepping stones were a way across on
       // seeds 9, 11 and 12): any solid reaching in over the cut, rim to rim, from the cliff's line to the fortress wall's face
-      const OWN = /^(bridge-span|bridge-pillar|bridge-crumble|curtain|curtain-tower|water-gate|gorge-rib|gorge-cap)$/;
+      const OWN = /^(bridge-span|bridge-pillar|bridge-crumble|curtain|curtain-tower|fortress-coping|water-gate|gorge-rib|gorge-cap)$/;
       for (const q of level.solids) {
         const { min, max } = q.box;
         if (max.z <= G.z0 + 0.5 || min.z >= G.z1 + 0.9 || OWN.test(q.tag ?? '')) continue;

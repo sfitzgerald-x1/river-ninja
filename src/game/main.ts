@@ -923,9 +923,9 @@ function withCappedCompile<R>(fn: () => R): R {
 }
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
-bootStage('waking the ninja…', BOOT.models);
+bootStage('grinding the ink…', BOOT.models);
 void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
-  .then(() => bootStage('grinding ink…', BOOT.warm))
+  .then(() => bootStage('summoning the ninja…', BOOT.warm))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
   // material variants a fight switches into later (the cleaver's thrown material, Phase's translucent body): perf found

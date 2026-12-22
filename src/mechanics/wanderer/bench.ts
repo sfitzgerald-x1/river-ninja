@@ -37,9 +37,10 @@ export const guardBreaker =
     };
   };
 
-/** 'phase': reads him, and whenever Phase is ready vanishes, gets behind him and cuts. 'phaseWait': vanishes and waits behind him
+/** 'runner' / 'sprinter': straight away from him, never looking back. 'turner': runs off for 1.5 s, turns, punishes his arrival as a
+ *  reader does, and runs off again. 'phase': reads him, and whenever Phase is ready vanishes, gets behind him and cuts. 'phaseWait': vanishes and waits behind him
  *  to assassinate him once he has given up. */
-export type Fighter = 'reader' | 'lights' | 'masher' | 'heavies' | 'runner' | 'phase' | 'phaseWait' | 'never';
+export type Fighter = 'reader' | 'lights' | 'masher' | 'heavies' | 'runner' | 'phase' | 'phaseWait' | 'never' | 'sprinter' | 'turner';
 /** Nothing but heavy strokes, never a dodge: the other button to mash. */
 const heavyMash: BotMaker = (rng) => {
   const bot = spamBot(rng);
@@ -59,6 +60,8 @@ export interface FightOptions {
   hearts: number;
   /** hearts already lost at the start */
   down?: number;
+  /** shurikens in hand at the start (default: all he can carry); they come back with time, as in the game */
+  shurikens?: number;
   powers?: AbilityId[];
   /** Berserk (5 s invincible, attacks twice as fast): as soon as it is ready beside him, or only into an opening of his */
   berserk?: 'ready' | 'opening';
@@ -79,6 +82,8 @@ export interface FightRow {
   died: boolean;
   time: number;
   lost: number;
+  /** hearts left at the end (0: he died) */
+  left: number;
   blocks: number;
   /** of the player's blows that met him, the share he blocked */
   blockRate: number;
@@ -115,7 +120,7 @@ export function fight(o: FightOptions): FightRow {
   const S = (id: number, cls: 'wanderer' | 'blade', x: number, z: number): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: { x, y: 0, z }, yaw: Math.PI, groupId: 9 });
   // (an enemy's id decides his random choices: a fresh one every fight, or a whole row opens the same way)
   const id = 100 + o.seed * 7;
-  const w = arena(o.scene === 'reds only' ? [S(id, 'wanderer', 0, 70), S(id + 1, 'blade', -3, 4.5), S(id + 2, 'blade', 3, 4.5)] : o.scene === 'alone' ? [S(id, 'wanderer', 0, 5 + jitter.z)] : [S(id, 'wanderer', 0, 6), S(id + 1, 'blade', -3, 4.5), S(id + 2, 'blade', 3, 4.5)], start, { level: o.who === 'runner' ? flatLevel() : clearing() });
+  const w = arena(o.scene === 'reds only' ? [S(id, 'wanderer', 0, 70), S(id + 1, 'blade', -3, 4.5), S(id + 2, 'blade', 3, 4.5)] : o.scene === 'alone' ? [S(id, 'wanderer', 0, 5 + jitter.z)] : [S(id, 'wanderer', 0, 6), S(id + 1, 'blade', -3, 4.5), S(id + 2, 'blade', 3, 4.5)], start, { level: o.who === 'runner' || o.who === 'sprinter' || o.who === 'turner' ? flatLevel() : clearing() });
   const health = (w.player as unknown as { health: { hp: number; max: number } }).health;
   health.max = o.hearts;
   health.hp = o.hearts - (o.down ?? 0);
@@ -125,6 +130,8 @@ export function fight(o: FightOptions): FightRow {
   w.run(0.1);
   w.alertAll();
   if (o.scene === 'reds only') r.retire(w.ctx()); // (the baseline: he is out of it)
+  // (after the first steps: being placed in the level may fill his hand)
+  if (o.shurikens !== undefined) (w.player as unknown as { combat: { ammo: number } }).combat.ammo = o.shurikens;
   const eye = new GameEye(w.sim.physics, w.player, 0);
   // the cut: he waits for the blow. The draw: he answers the LANE, which shows once his line is fixed, 0.25 s ± 0.04 later —
   // not a guess from where the settle began (he keeps walking meanwhile, so the blade arrives sooner than that)
@@ -137,7 +144,7 @@ export function fight(o: FightOptions): FightRow {
     windupWithin: (v) => (v.ninjaClass === 'wanderer' && v.telegraph === 'rush' ? 12 : 3.2),
     blowAt: (k) => (k.view.telegraph === 'rush' ? k.shownAt + k.duration + (k.distance - 1) / 26 : k.shownAt + k.duration),
   });
-  const row: FightRow = { won: false, died: false, time: 0, lost: 0, blocks: 0, blockRate: 0, breaks: 0, heavies: 0, draws: 0, punished: 0, drawHits: 0, cuts: 0, thrown: 0, thrownHits: 0, openings: [], first: 'none', firstAt: NaN, firstBreak: NaN, alive20: true, byHim: 0, byOthers: 0, fires: 0, fireHurt: 0 };
+  const row: FightRow = { won: false, died: false, time: 0, lost: 0, left: 0, blocks: 0, blockRate: 0, breaks: 0, heavies: 0, draws: 0, punished: 0, drawHits: 0, cuts: 0, thrown: 0, thrownHits: 0, openings: [], first: 'none', firstAt: NaN, firstBreak: NaN, alive20: true, byHim: 0, byOthers: 0, fires: 0, fireHurt: 0 };
   // the Phase routes: at once, then as soon as it is ready again (10 s after it ends)
   let phaseAt = 0;
   let wasPhased = false;
@@ -182,6 +189,9 @@ export function fight(o: FightOptions): FightRow {
   let hitThisOpening = false;
   let hpBefore = r.hp();
   const t0 = w.sim.time;
+  let turnedAt = -Infinity;
+  let offAt = 0;
+  let punishedThen = 0;
   const away = Math.atan2(start.x, start.z - 5); // a runner's heading: from where they all stood, kept
   while (w.sim.time - t0 < (o.seconds ?? 90)) {
     const events = w.log.slice(seen);
@@ -226,9 +236,23 @@ export function fight(o: FightOptions): FightRow {
     // the recovery of his cut keeps the 'attack' pose; to the player's eye it is a recovery
     const sense = senseFor(w.sim, w.player, w.enemies, events);
     sense.enemies = sense.enemies.map((v) => (v.ninjaClass === 'wanderer' && v.attackPhase === 'recovery' ? { ...v, anim: 'recover' as const } : v));
-    const act = o.who === 'runner' ? scriptedInput(['forward'], [], [], away) : (unseen() ?? bot.decide(sense));
+    let act = o.who === 'runner' ? scriptedInput(['forward'], [], [], away) : o.who === 'sprinter' ? scriptedInput(['forward', 'sprint'], [], [], away) : (unseen() ?? bot.decide(sense));
+    if (o.who === 'turner') {
+      const now = w.sim.time - t0;
+      if (offAt >= 0) {
+        // off, away from him (round toward the middle when the ground ends)
+        const p = w.player.pos;
+        const out = Math.hypot(p.x, p.z) > 24 ? Math.atan2(-p.x, -p.z) : yawToward(r.pos, p);
+        act = scriptedInput(['forward'], [], [], out);
+        if (now - offAt >= 1.5) {
+          offAt = -1;
+          turnedAt = now;
+          punishedThen = landed;
+        }
+      } else if ((landed >= punishedThen + 2 && !r.attacking()) || now - turnedAt > 6) offAt = now;
+    }
     // (a player who reads him does not run on into a draw he sees being settled: he stands, and rolls out of the lane)
-    if (act && (o.who === 'reader' || o.who === 'lights' || (o.who.startsWith('phase') && !stealthOf(w.player).phased)) && r.debug().action === 'drawTell' && !act.pressed.dodge) {
+    if (act && (o.who === 'reader' || o.who === 'lights' || (o.who === 'turner' && offAt < 0) || (o.who.startsWith('phase') && !stealthOf(w.player).phased)) && r.debug().action === 'drawTell' && !act.pressed.dodge) {
       act.move = { x: 0, y: 0 };
       act.down.forward = act.down.attack = act.down.heavy = act.pressed.attack = act.pressed.heavy = false;
     }
@@ -258,6 +282,7 @@ export function fight(o: FightOptions): FightRow {
   }
   row.time = w.sim.time - t0;
   row.lost = begin - Math.max(0, w.player.hp());
+  row.left = row.died ? 0 : Math.max(0, w.player.hp());
   row.blocks = r.stats.blocks;
   row.blockRate = r.stats.blocks / Math.max(1, r.stats.blocks + landed);
   row.breaks = r.stats.breaks;

@@ -58,9 +58,10 @@ export function copeWalls(level: Level, which: (s: Solid) => boolean = () => tru
 export const GATE1 = { x0: 24.13, x1: 31.88, z0: 787.8, z1: 790.6, top: 80 };
 /** each cap's id → its piece's */
 export const GATE1_CAPS_OF = new WeakMap<Level, Map<number, number>>();
-export function gate1Tops(level: Level): Solid[] {
+/** (`dy`: how far the finished level has been raised since, `northLift.ts`; while the palace is built, not at all) */
+export function gate1Tops(level: Level, dy = 0): Solid[] {
   const G = GATE1, e = 0.05;
-  return level.solids.filter((s) => (s.tag === 'lintel' || s.tag === 'temple-gate-post') && !s.slideTop && s.box.min.x >= G.x0 - e && s.box.max.x <= G.x1 + e && s.box.min.z >= G.z0 - e && s.box.max.z <= G.z1 + e && Math.abs(s.box.max.y - G.top) < 1e-6);
+  return level.solids.filter((s) => (s.tag === 'lintel' || s.tag === 'temple-gate-post') && !s.slideTop && s.box.min.x >= G.x0 - e && s.box.max.x <= G.x1 + e && s.box.min.z >= G.z0 - e && s.box.max.z <= G.z1 + e && Math.abs(s.box.max.y - G.top - dy) < 1e-6);
 }
 export function capGate1(level: Level): void {
   const tops = gate1Tops(level);

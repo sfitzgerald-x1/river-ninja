@@ -10,7 +10,7 @@ import { Heightfield } from '../../core/terrain';
 import type { StretchRecord } from '../stretch';
 
 /** THE FOUR AND THEIR GATE are on the level. OFF: the yard alone, exactly as it was before them (`addGatekeepers` does nothing). */
-export const GATEKEEPERS_ON = { on: false };
+export const GATEKEEPERS_ON = { on: true };
 const BY = 'the gatekeepers';
 
 export const GATEKEEPERS = {

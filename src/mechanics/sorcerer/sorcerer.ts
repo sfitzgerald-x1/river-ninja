@@ -8,6 +8,8 @@
 //     when he gets near; CHARGE (1.2 s, the tell) → the spell leaves him → at least 2.5 s of drifting → …
 //   ANY hit throws him about in the air (0.55 s, 0.9 s if heavy), breaks a charge (its warning is taken back) and keeps him
 //     from the next for 2.0 s. He never comes down until he is killed: then he falls out of the sky.
+//   With EnemySpawn.fightAt he WAITS in one place (it may hang in the air, above a roof) and FIGHTS over another: roused he glides
+//     across (flight.ts `Crossing`), casting nothing on the way; calm again he glides back.
 //
 // Aloft, no sword reaches him from the ground and he cannot be assassinated, felled or executed; a dive from higher up
 // strikes him in passing. Before he takes off he is a light enemy like any other. The player's shurikens refill all through a fight (COMBAT.shurikenRegen), so he can always be hit.
@@ -33,7 +35,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { clamp, damp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
+import { approach, clamp, damp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { ARCHER_AI, shotBookFor } from '../archer';
 import { maySlot, noteArrow, stampEligible, type Eligibility, type PressureArcher, type PressureFacts } from '../archer/pressure';
@@ -46,7 +48,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { bodyNearby } from '../shared/rest';
 import { chestOf, yawToward } from '../shared/targeting';
 import { DROP, KNOCKDOWN, NINJA, REWARD, STEALTH } from '../shared/tuning';
-import { FLIGHT, Ground } from './flight';
+import { Crossing, FLIGHT, Ground } from './flight';
 import { Fire, inGlade, nearShrine, PALM, SORCERER, terrainUnder, wholeOnScreen, type Spell } from './spells';
 
 const R = BODY_SIZE.ninja.radius;
@@ -68,6 +70,7 @@ export const SORCERER_AI = {
   lookSweepDeg: 60,
   patrolPause: 1.5,
   alertFlourish: 0.4,
+  crossFrom: 3, // m he rises, when he waits on the ground, before he sets off across
   crumb: 1.5, // m between the points of the way he came, kept so that he can always fly home
   answerFor: 3, // s: a player who struck him from a shrine may be answered once
 } as const;
@@ -129,6 +132,21 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** m his feet are above the ground under him: 0 standing at his post, SORCERER.height in a fight */
   private lift = 0;
   private readonly rests: boolean;
+
+  // waiting in one place, fighting over another (EnemySpawn.fightAt)
+  /** the middle of his fighting ground, or null when that is his post */
+  private fightAt: Vec3 | null;
+  /** his post hangs in the air */
+  private perched = false;
+  /** the way between his post and his fighting ground; null when his post lies in it */
+  private way: Crossing | null = null;
+  /** he has come to the way's end and flies freely over his ground */
+  private crossed = false;
+  /** m of the way behind him, and m/s along it (less than 0: homeward) */
+  private over = 0;
+  private pace = 0;
+  /** where the player last had something under his feet, or was in the water */
+  private stood: Vec3 | null = null;
 
   // senses
   private aware: Awareness = 'unaware';
@@ -201,6 +219,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.fortId = spawn.fortId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
+    this.fightAt = spawn.fightAt ? { ...spawn.fightAt } : null;
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.route = spawn.patrol && spawn.patrol.length > 1 ? spawn.patrol.map((p) => ({ ...p })) : null;
     this.rests = spawn.rest === 'sit' && !this.route;
@@ -281,6 +300,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.dead || !this.ground || this.route || this.fire.live()) return false;
     if (this.aware !== 'unaware' || this.meter > 0 || this.act !== 'none' || this.struck || this.trail.length) return false;
     if (this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0) return false;
+    if ((this.way || this.perched) && (this.crossed || this.over > 0 || this.pos.y !== this.calmY())) return false;
     if (this.restLeft > 0 || this.slotLeft > 0 || this.flourish > 0 || this.shoutIn !== null || this.noiseAt) return false;
     return Math.abs(wrapAngle(this.yaw - this.wantYaw)) <= 1e-9;
   }
@@ -312,10 +332,17 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.admission = 'admitted';
     this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
-    this.ground = new Ground(ctx.level, this.post);
-    this.lift = SORCERER.calmAloft ? SORCERER.height : 0;
-    this.post.y = this.floor(ctx, this.post.x, this.post.z);
-    this.pos.y = this.post.y + this.lift;
+    if (this.fightAt) {
+      this.perched = this.post.y > ctx.physics.terrainHeight(this.post.x, this.post.z) + FLIGHT.low;
+      if (!this.perched && distXZ(this.fightAt, this.post) < 1e-6) this.fightAt = null; // (he fights where he stands: as without it)
+    }
+    this.ground = new Ground(ctx.level, this.fightAt ?? this.post);
+    this.lift = SORCERER.calmAloft || this.perched ? SORCERER.height : 0;
+    if (!this.perched) {
+      this.post.y = this.floor(ctx, this.post.x, this.post.z);
+      this.pos.y = this.post.y + this.lift;
+    }
+    if (this.fightAt) this.way = this.wayOver(ctx, this.fightAt);
     const now = () => this.lastCtx ?? ctx;
     this.unlisten = [
       ctx.events.on('playerDied', () => this.standDown(now())),
@@ -541,7 +568,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     else if (!this.struck || this.struck === 'hurt') this.strike('hurt', NINJA.hurtTime, false);
     const k = hit.knockback;
     const l = Math.hypot(k.x, k.z);
-    if (l > 1e-3) {
+    // (where he waits in the air and on his way across nothing pushes him aside)
+    if (l > 1e-3 && !this.onWay() && !this.hangs()) {
       this.vel.x = (k.x / l) * SORCERER.shove;
       this.vel.z = (k.z / l) * SORCERER.shove;
     }
@@ -640,6 +668,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     if (this.struck && (this.struckT += dt) >= this.struckFor - 1e-9) this.struck = null;
     if (this.act !== 'none') this.stepCast(ctx);
+    if (this.fightAt) this.watchFooting(ctx);
+    if (this.onWay()) {
+      this.glide(ctx);
+      this.updateAnim(dt);
+      return;
+    }
     if (!this.struck && this.act === 'charge') {
       // charging he hangs almost still, unless the player comes on: then he gives ground as he charges
       const P = this.target(ctx);
@@ -722,11 +756,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     };
     if (!this.seen) return no('sight');
     if (this.lift < (SORCERER.early && Number.isNaN(this.stats.chargeAt) ? 0.3 : SORCERER.height - 1)) return no('taking off');
+    // (come across, he settles at his fighting height first)
+    if ((this.way || this.perched) && Math.abs(this.pos.y - this.floor(ctx, this.pos.x, this.pos.z) - this.raised - SORCERER.height) > 1) return no('height');
     if (distXZ(this.pos, P) > SORCERER.castRange) return no('range');
     if (this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId)) return no('the boss holds');
     if (inGlade(ctx.level, P)) return no('glade');
     this.answers = this.answers.filter((t) => ctx.time - t <= SORCERER_AI.answerFor);
-    const sheltered = nearShrine(ctx.level, P, ARCHER_AI.noDraw.shrineR, ARCHER_AI.noDraw.shrineDy) || distXZ(P, this.post) > SORCERER.leash;
+    const sheltered = nearShrine(ctx.level, P, ARCHER_AI.noDraw.shrineR, ARCHER_AI.noDraw.shrineDy) || distXZ(P, this.fightAt ?? this.post) > SORCERER.leash
+      || (this.fightAt !== null && this.offHisBank(ctx, P));
     if (sheltered && !this.answers.length) return no('shrine, or off his ground');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
     const pick = this.pickSpell(ctx, P);
@@ -764,6 +801,102 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     return true;
   }
 
+  // ---------------------------------------------------------------- waiting here, fighting there (EnemySpawn.fightAt)
+  /** The way from his post to his fighting ground, or null when his post already lies in it. */
+  private wayOver(ctx: SimContext, to: Vec3): Crossing | null {
+    const G = this.ground!;
+    if (G.at(ctx, this.post.x, this.post.z) !== null) return null;
+    const up = this.perched ? 0 : SORCERER.calmAloft ? SORCERER.height : SORCERER_AI.crossFrom;
+    const e = G.entry(ctx, this.post, to);
+    if (distXZ(e, this.post) < 1e-6) return null;
+    return new Crossing(ctx, { x: this.post.x, y: this.post.y + up, z: this.post.z }, { x: e.x, y: this.floor(ctx, e.x, e.z) + SORCERER.height, z: e.z });
+  }
+  /** Between his post and his fighting ground, or still waiting at the start of that way: it alone moves him. */
+  private onWay(): boolean {
+    return this.way !== null && !this.crossed;
+  }
+  /** Waiting in the air at a post that lies in his fighting ground. */
+  private hangs(): boolean {
+    return this.perched && !this.way && !this.trail.length && (this.aware === 'unaware' || this.aware === 'suspicious');
+  }
+  /** The height of his feet while he waits at his post. */
+  private calmY(): number {
+    return this.perched || !SORCERER.calmAloft ? this.post.y : this.post.y + SORCERER.height;
+  }
+  private watchFooting(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!p?.alive()) return;
+    const w = ctx.physics.waterAt(p.pos.x, p.pos.z);
+    if (p.view().grounded || (w && p.pos.y < w.surfaceY)) this.stood = { ...p.pos };
+  }
+  /** The far bank, and whatever stands over the water (a bridge, a stepping stone), are not his: judged by where the player last
+   *  stood, so that a jump on the bridge is still on the bridge. Down in the water itself the player is fair game. */
+  private offHisBank(ctx: SimContext, P: Vec3): boolean {
+    const q = this.stood ?? P;
+    const r = BODY_SIZE.player.radius;
+    if (ctx.physics.waterAt(q.x, q.z)) {
+      const under = ctx.physics.querySolids({ min: { x: q.x - r, y: q.y - 0.1, z: q.z - r }, max: { x: q.x + r, y: q.y + 0.02, z: q.z + r } });
+      if (under.some((s) => Math.abs(s.box.max.y - q.y) < 0.1)) return true;
+    }
+    return this.ground!.across(ctx, q.x, q.z);
+  }
+  /** One step on his way: across when he is roused, home when he is calm, still while he is struck or only looks. */
+  private glide(ctx: SimContext): void {
+    const dt = ctx.dt;
+    const W = this.way!;
+    if (!this.struck) {
+      if (this.aware === 'unaware') this.wantYaw = this.over > 0 ? yawToward(W.end, W.from) : this.postYaw;
+      else if (this.aware === 'suspicious') this.investigate(ctx, false);
+      else {
+        this.wantYaw = yawToward(this.pos, this.target(ctx) ?? W.end);
+        if (this.aware === 'searching' && this.stateT >= NINJA.searchTime) this.becomeUnaware(ctx);
+      }
+    }
+    const out = this.aware === 'alert' || this.aware === 'searching';
+    if (out) this.waiting = 'crossing';
+    const still = this.struck !== null || this.aware === 'suspicious' || (out && this.over === 0 && this.pos.y < W.from.y);
+    this.pace = approach(this.pace, still ? 0 : out ? SORCERER.cross : -SORCERER.cross, SORCERER_AI.accel * dt);
+    // (homeward he slows down in time to stop exactly at his place)
+    if (this.pace < 0) this.pace = Math.max(this.pace, -Math.sqrt(2 * SORCERER_AI.accel * this.over));
+    const was = { ...this.pos };
+    const behind = this.over;
+    this.over = clamp(behind + (this.pace * dt) / Math.hypot(1, W.slope(behind)), 0, W.len);
+    if (this.over === 0) this.pace = 0;
+    const to = W.at(this.over);
+    this.pos.x = to.x;
+    this.pos.z = to.z;
+    // (over his post itself: up to the way's height before he sets off, down to his place when he is back)
+    if (this.over > 0) this.climbTo(to.y, SORCERER.takeOff * dt, SORCERER.takeOff * dt);
+    else if (this.struck !== 'stagger' && this.struck !== 'down') this.climbTo(out ? W.from.y : this.calmY(), SORCERER.takeOff * dt, SORCERER_AI.climb * dt);
+    // never into anything solid, whatever has been put in his way since (a gate, a seal): he waits before it
+    if ((this.over !== behind || this.pos.y !== was.y) && (out || this.over > 0) && this.inSolid(ctx, this.pos) && !this.inSolid(ctx, was)) {
+      Object.assign(this.pos, was);
+      this.over = behind;
+      this.pace = 0;
+    }
+    this.vel = { x: (this.pos.x - was.x) / dt, y: (this.pos.y - was.y) / dt, z: (this.pos.z - was.z) / dt };
+    const rose = W.from.y - this.post.y;
+    this.lift = this.perched ? SORCERER.height : this.over > 0 ? rose + ((SORCERER.height - rose) * this.over) / W.len : this.pos.y - this.post.y;
+    if (out && this.over >= W.len) {
+      // over his own ground: from here he flies as he always does, and comes back to this point to go home
+      this.crossed = true;
+      this.lift = SORCERER.height;
+      this.raised = 0;
+      this.trail = [{ ...W.end }];
+    }
+    this.turn(dt);
+  }
+  private inSolid(ctx: SimContext, pos: Vec3): boolean {
+    return ctx.physics.querySolids(bodyBox({ pos, radius: R, height: H })).length > 0;
+  }
+  /** His feet toward the height `y`, by at most `up` or `down` m; the m he rose. */
+  private climbTo(y: number, up: number, down: number): number {
+    const d = y - this.pos.y;
+    const rise = clamp(d, -down, up);
+    this.pos.y = rise === d ? y : this.pos.y + rise;
+    return rise;
+  }
+
   // ---------------------------------------------------------------- where he flies
   private go(dir: { x: number; z: number } | null, speed: number): void {
     this.heading = dir;
@@ -781,6 +914,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private sees(ctx: SimContext, x: number, z: number, P: Vec3): boolean {
     return ctx.physics.lineOfSight({ x, y: this.floor(ctx, x, z) + SORCERER.height + PALM, z }, { x: P.x, y: P.y + 1, z: P.z });
   }
+  /** TWO OF HIM KEEP APART: how much too near x / z is to another living sorcerer (m; 0 = far enough, or he is alone). */
+  private crowd(ctx: SimContext, x: number, z: number): number {
+    let most = 0;
+    if (SORCERER.apart > 0) for (const a of ctx.actors) if (a !== this && a instanceof SorcererActor && a.alive() && !a.retired) most = Math.max(most, SORCERER.apart - Math.hypot(x - a.pos.x, z - a.pos.z));
+    return most;
+  }
   /**
    * KEEPING HIS DISTANCE. While the distance suits him he drifts sideways at walking pace. Too near, too far or without a
    * clear line, he takes the bearing that mends it best. A player who gets under him is left behind in one committed DART:
@@ -795,6 +934,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (d < S.dart.within && this.act !== 'charge' && ctx.time >= this.dartAt && this.dart(ctx, P, d)) return;
     const clear = this.sees(ctx, this.pos.x, this.pos.z, P);
     if (d >= S.keepMin && d <= S.keepMax && clear) {
+      // (crowded by the other one, he drifts to the side that leads away from him)
+      if (this.crowd(ctx, this.pos.x, this.pos.z) > 0) {
+        const t = { x: (this.pos.z - P.z) / d, z: -(this.pos.x - P.x) / d };
+        this.side = this.crowd(ctx, this.pos.x + t.x, this.pos.z + t.z) <= this.crowd(ctx, this.pos.x - t.x, this.pos.z - t.z) ? 1 : -1;
+      }
       // (cut off by the screen's edge, and farther off he would not be: there, so that his cast can be seen)
       const out = { x: (this.pos.x - P.x) / d, z: (this.pos.z - P.z) / d };
       const more = S.keepMax - 0.3 - d;
@@ -811,7 +955,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.planAt = ctx.time + SORCERER_AI.replan;
     const cost = (x: number, z: number): number => {
       const q = Math.hypot(x - P.x, z - P.z);
-      return (q < S.keepMin ? (S.keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8);
+      return (q < S.keepMin ? (S.keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8) + this.crowd(ctx, x, z) * 1.5;
     };
     let best: { x: number; z: number } | null = null;
     let least = Infinity;
@@ -846,7 +990,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       // (round him rather than over his head, when there is a choice)
       const t = clamp((P.x - this.pos.x) * f.x + (P.z - this.pos.z) * f.z, 0, len);
       const pass = Math.hypot(this.pos.x + f.x * t - P.x, this.pos.z + f.z * t - P.z);
-      const v = Math.hypot(x - P.x, z - P.z) - (d > 2.5 && pass < 2.5 ? 12 : 0) - (this.sees(ctx, x, z, P) ? 0 : 6);
+      const v = Math.hypot(x - P.x, z - P.z) - (d > 2.5 && pass < 2.5 ? 12 : 0) - (this.sees(ctx, x, z, P) ? 0 : 6) - this.crowd(ctx, x, z);
       if (v <= most) continue;
       most = v;
       best = { x: f.x, z: f.z };
@@ -886,8 +1030,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       return;
     }
     if (!this.arrived) {
-      // (standing at his post he only turns and looks; aloft he goes to see)
-      if (!this.aloft() || this.flyTo(ctx, at, NINJA.investigateSpeed, 6)) {
+      // (standing at his post, or hanging there, he only turns and looks; aloft he goes to see)
+      if (this.onWay() || this.hangs() || !this.aloft() || this.flyTo(ctx, at, NINJA.investigateSpeed, 6)) {
         this.arrived = true;
         this.lookT = 0;
         this.lookBase = yawToward(this.pos, at);
@@ -902,7 +1046,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private idle(ctx: SimContext): void {
     // home: straight there when the way is open, else back along the way he came (every point of it was flown)
     if (this.trail.length) {
-      if (this.ground!.open(ctx, this.pos, this.post)) this.trail.length = 1;
+      const home = this.way?.end ?? this.post; // (from the way's end he glides home)
+      if (this.ground!.open(ctx, this.pos, home)) this.trail.length = 1;
       const to = this.trail[this.trail.length - 1];
       const d = distXZ(this.pos, to);
       const last = this.trail.length === 1;
@@ -914,11 +1059,17 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       }
       this.trail.pop();
       if (!last) return;
-      this.pos.x = this.post.x;
-      this.pos.z = this.post.z;
+      this.pos.x = home.x;
+      this.pos.z = home.z;
       this.vel.x = this.vel.z = 0;
+      if (this.way) {
+        this.crossed = false;
+        this.over = this.way.len;
+        this.pace = 0;
+        return;
+      }
     }
-    if (!this.route) {
+    if (!this.route || this.perched) {
       this.wantYaw = this.postYaw;
       return;
     }
@@ -952,10 +1103,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       } else this.vel.x = this.vel.z = 0;
     }
     // up into the air when he is roused, down again only at his post; the ground under him is followed smoothly
-    const up = SORCERER.calmAloft || this.aware === 'alert' || this.aware === 'searching' || this.trail.length > 0;
+    const up = SORCERER.calmAloft || this.perched || this.way !== null || this.aware === 'alert' || this.aware === 'searching' || this.trail.length > 0;
     const floored = this.struck === 'stagger' || this.struck === 'down';
     if (!floored) this.lift = clamp(this.lift + (up ? SORCERER.takeOff : -SORCERER_AI.climb) * dt, 0, SORCERER.height);
-    this.level(ctx);
+    if (this.hangs()) this.vel.y = this.climbTo(this.post.y, SORCERER.takeOff * dt, SORCERER_AI.climb * dt) / dt;
+    else this.level(ctx);
+    this.turn(dt);
+  }
+  private turn(dt: number): void {
     this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
     if (this.aware === 'unaware' && Math.abs(wrapAngle(this.yaw - this.wantYaw)) < 1e-3) this.yaw = this.wantYaw;
   }
@@ -999,7 +1154,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.vel.y = applyGravity(this.vel.y, ctx.dt);
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: false, stepHeight: 0, snapDown: 0 });
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { home: this.post })) return;
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { home: this.fightAt ?? this.post })) return;
     // (over water he comes to rest on the surface, where the player can see that he is dead)
     const w = ctx.physics.waterAt(this.pos.x, this.pos.z);
     const afloat = !!w && w.depth > 0.3 && this.pos.y <= w.surfaceY;

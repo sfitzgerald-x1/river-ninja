@@ -24,7 +24,7 @@
 // only if the body stands on that surface (its expected height) before it starts.
 import { describe, expect, it } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { Heightfield } from '../../core/terrain';
@@ -157,6 +157,10 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   // the palace's fortress interior (its flagged forecourt marks that build): the east ward is shut to a walker from the entry
   //  court there; open on main's today
   const INTERIOR = K8_FLAGGED;
+  // the slot gorge's rim RAISED (the palace, `palaceRim.ts`: 88–90 m before, 7 m and more higher now): the hillside rows' starts are out of
+  // reach there. The rows of the old rim run where it stands as it did; where it is raised, their own rows say what holds instead
+  const RIM_STARTS: [number, number][] = [[45.3, -64], [47.6, -49], [43, -69], [46, -63], [47.6, -45], [48, -27], [62, -46]];
+  const RIM_RAISED = ((L: Level) => new Heightfield(L.terrain).height(46, F(L) - 63) > 94)(shut(3));
   it('(A) his hall with the door shut: nothing gets onto the roof or out, with or without Phase', () => {
     for (const full of [false, true]) {
       const L = shut(1); const f = F(L); const { sim, p } = rig(L, full);
@@ -248,7 +252,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
   // the ward is open to a walker from the entry court. TO BE CLOSED WHEN THE FORTRESS INTERIOR SHUTS THE EAST WARD: the weak
   // spots are forecourt rock #30 / #26 (a scatter rock a body can mantle beside the run-rocks) and the east ridge's plug 4 m
   // from #1944's top.
-  it('(E3) seed 3: from the hill above the gorge the knife ridge’s crest IS reached (with Phase); the east ward is open to a walker from the entry court TODAY and shut where the fortress interior is built', () => {
+  it.skipIf(RIM_RAISED)('(E3) seed 3: from the hill above the gorge the knife ridge’s crest IS reached (with Phase); the east ward is open to a walker from the entry court TODAY and shut where the fortress interior is built', () => {
     const f = F(shut(3)); const { sim, p } = rig(shut(3), true); let n = 0;
     for (const [x, z] of [[45.3, f - 64], [47.6, f - 49], [43, f - 69]] as [number, number][]) n += tries(sim, p, x, z, 92 + U, Math.PI / 2, true, 40, (x2, y, z2, g) => g && y > 84 + U && x2 > 64 && x2 < 75 && z2 > f - 97 && z2 < f - 55, [-0.4, 0.4]);
     expect(n).toBeGreaterThan(0);
@@ -256,7 +260,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     // the east ward: open to a walker from the entry court TODAY; SHUT where the fortress interior is built (the palace)
     expect(walk(w.sim, w.p, [{ x: 60, z: f - 97 }, { x: 70, z: f - 98 }, { x: 80, z: f - 98 }, { x: 80, z: f - 70 }])).toBe(!INTERIOR);
   }, 300_000);
-  it('(E3) seed 3: from the hill, the run-rock tops and the east ridge nothing reaches a rim, the valley head’s rock, the bounds, the curtain, a tower, G0 or the water gate', () => {
+  it.skipIf(RIM_RAISED)('(E3) seed 3: from the hill, the run-rock tops and the east ridge nothing reaches a rim, the valley head’s rock, the bounds, the curtain, a tower, G0 or the water gate', () => {
     const L = shut(3); const { sim, p } = rig(L, true);
     const shell = L.solids.filter((s) => /^(curtain|curtain-tower|g0-gatehouse|g0-gatehouse-lintel|water-gate|gorge-rib)$/.test(s.tag ?? ''));
     for (const t of ['curtain', 'curtain-tower', ...(U ? ['gorge-rib'] : [])]) expect(shell.some((s) => s.tag === t), `the shell has its ${t}`).toBe(true);
@@ -266,7 +270,35 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
     for (const [x, z] of [[46, F(L) - 63], [47.6, F(L) - 45], [48, F(L) - 27], [52.4, F(L) - 40], [57.6, F(L) - 40], [62, F(L) - 46]] as [number, number][]) { const [h0, r] = ran(() => { let m = 0; for (let h = 0; h < 8; h++) m += tries(sim, p, x, z, 92 + U, (h * Math.PI) / 4, true, 6, bad, [-0.4, 0.4], undefined, -Infinity); return m; }); /* a try counts only if he stands (grounded) at its start */ expect(r, `tries executed from (${x}, ${z})`).toBeGreaterThanOrEqual(24); n += h0; }
     expect(n).toBe(0);
   }, 600_000);
-  it('(E3) seed 3: the two V creases beside the run-rocks (reached only by that chain): the stuck-player net returns a body within 10 s', () => {
+  it.runIf(RIM_RAISED)('(E3) seed 3, WHERE THE GORGE’s RIM IS RAISED (the palace): nobody gets to the hillside rows’ starts any more — from the run-rock tops, with Phase, no foothold on the rim, the knife ridge’s crest, the shell or the bounds; the east ward is shut to a walker', () => {
+    const L = shut(3), f = F(L), hf = new Heightfield(L.terrain), { sim, p } = rig(L, true);
+    // the old starts: the ground there is over anything he reaches from the rocks (his feet at most 90.3 m in 60,000 tries, `palaceRim.test.ts`), or too steep
+    for (const [x, dz] of RIM_STARTS) expect(hf.height(x, f + dz) > 91.5 || hf.normal(x, f + dz).y < Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180), `(${x}, ${f + dz}): ${hf.height(x, f + dz).toFixed(1)} m`).toBe(true);
+    const shell = L.solids.filter((s) => /^(curtain|curtain-tower|g0-gatehouse|g0-gatehouse-lintel|water-gate)$/.test(s.tag ?? '')), b = L.bounds;
+    expect(shell.length).toBeGreaterThan(0);
+    const bad = (x: number, y: number, z: number, g: boolean) => g && (y > 87.5 || (y > 84 && x > 64) || x < b.min.x + 10 || x > b.max.x - 10 || z > b.max.z - 10 || shell.some((s) => x > s.box.min.x - 0.3 && x < s.box.max.x + 0.3 && z > s.box.min.z - 0.3 && z < s.box.max.z + 0.3 && Math.abs(y - s.box.max.y) < 0.3));
+    let n = 0;
+    // (from each run-rock itself, near both its ends and in its middle; it is 1.2 m wide: a long run-up along it, a short one across)
+    const rocks = L.solids.filter((q) => q.tag === 'run-rock' && q.box.min.x > 45 && q.box.max.x < 65 && q.box.max.z > f - 80);
+    expect(rocks.length).toBe(2);
+    for (const { box: q } of rocks) for (const z of [q.min.z + 2, (q.min.z + q.max.z) / 2, q.max.z - 2]) for (let h = 0; h < 8; h++) n += NEG(4, sim, p, (q.min.x + q.max.x) / 2, z, 88, (h * Math.PI) / 4, true, 20, bad, [0, h % 4 ? 0.4 : 0.05], h % 4 ? [0.45, 0.3, 0.4] : [4, 1.5, 1], 86.2);
+    expect(n).toBe(0);
+    const w = rig(shut(3), false); place(w.sim, w.p, 50, f - 95, 70);
+    expect(walk(w.sim, w.p, [{ x: 60, z: f - 97 }, { x: 70, z: f - 98 }, { x: 80, z: f - 98 }, { x: 80, z: f - 70 }])).toBe(!INTERIOR);
+  }, 600_000);
+  it.runIf(RIM_RAISED)('(E3) seed 3, WHERE THE CRACKS BESIDE THE RUN-ROCKS ARE FILLED (the palace): a body put into the two old V creases is on its feet within 10 s, and stays free', () => {
+    const f3 = F(shut(3)); for (const [x, y, z] of [[51.6, 76.3 + U, f3 - 51.9], [58.6, 79.0 + U, f3 - 27.4]] as [number, number, number][]) {
+      const sim = new Sim(shut(3)), p = createPlayer({ spawn: { x, y, z }, yaw: 0, combat: phaseKit() }); sim.add(p);
+      expect(sim.physics.groundHeight(x, z, 88).y, `(${x}, ${z}) is filled to the rocks’ top`).toBeGreaterThan(86);
+      p.respawn({ x, y, z }, sim.context(emptyInput(), FIXED_DT)); let at = -1;
+      for (let k = 0; k < 600 && at < 0; k++) { sim.step(inp({}), FIXED_DT); if (p.motor.grounded) at = k * FIXED_DT; }
+      expect(at, `(${x}, ${z})`).toBeGreaterThanOrEqual(0);
+      const from = { ...p.pos };
+      for (let k = 0; k < 60; k++) sim.step(inp({ yaw: 0, down: ['forward'] }), FIXED_DT);
+      expect(Math.hypot(p.pos.x - from.x, p.pos.z - from.z), `(${x}, ${z}): he walks on from (${from.x.toFixed(1)}, ${from.y.toFixed(1)}, ${from.z.toFixed(1)})`).toBeGreaterThan(1);
+    }
+  }, 120_000);
+  it.skipIf(RIM_RAISED)('(E3) seed 3: the two V creases beside the run-rocks (reached only by that chain): the stuck-player net returns a body within 10 s', () => {
     const f3 = F(shut(3)); for (const [x, y, z] of [[51.6, 76.3 + U, f3 - 51.9], [58.6, 79.0 + U, f3 - 27.4]] as [number, number, number][]) {
       const sim = new Sim(shut(3)); const p = createPlayer({ spawn: { x, y, z }, yaw: 0, combat: phaseKit() }); sim.add(p);
       p.respawn({ x, y, z }, sim.context(emptyInput(), FIXED_DT)); let at = -1;
