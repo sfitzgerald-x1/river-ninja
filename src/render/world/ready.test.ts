@@ -112,12 +112,31 @@ it('opens both great cherries from bole through every streamed branch and blosso
     camera.lookAt(x,y+1.5,player.pos.z);
     world.update(camera,1,1/60,[player]);
     const seen={bole:0,branch:0,blossom:0};
+    // Wide trunks can retain detailed bark even when their crowns are far.
+    // Count each placement once across both live LODs, not the whole near batch.
+    const boles=new Set<typeof tree>(), matrix=new T.Matrix4();
     scene.traverseVisible(mesh=>{
-      if(!(mesh instanceof T.InstancedMesh) || !mesh.count || !mesh.name.endsWith('-near')) return;
-      const bole=mesh.name==='bark-near';
-      if(!bole && !mesh.name.startsWith('CherryBlossom_')) return;
+      if(!(mesh instanceof T.InstancedMesh) || !mesh.count) return;
+      const bole=mesh.name==='bark-near' || mesh.name==='bark-far';
       const material=mesh.material as T.Material;
-      seen[bole?'bole':material.alphaTest?'blossom':'branch']+=mesh.count;
+      if(bole) {
+        for(let i=0;i<mesh.count;i++) {
+          mesh.getMatrixAt(i,matrix);
+          const m=matrix.elements;
+          const owner=trees.find(({pos})=>Math.hypot(m[12]-pos.x,m[14]-pos.z)<.002);
+          expect(owner,mesh.name).toBeDefined();
+          expect(boles.has(owner!),`duplicate bark at ${m[12]}, ${m[14]}`).toBe(false);
+          boles.add(owner!);
+          if(owner===tree) {
+            expect(mesh.name).toBe('bark-near');
+            seen.bole++;
+          }
+        }
+        if(mesh.name==='bark-far') return;
+      } else {
+        if(!mesh.name.startsWith('CherryBlossom_') || !mesh.name.endsWith('-near')) return;
+        seen[material.alphaTest?'blossom':'branch']+=mesh.count;
+      }
       expect(material.defines?.INK_TREE_DOOR,mesh.name).toBe(1);
       const source=bole ? material as T.ShaderMaterial : T.ShaderLib.lambert;
       const shader={vertexShader:source.vertexShader,fragmentShader:source.fragmentShader,uniforms:{...source.uniforms}};
