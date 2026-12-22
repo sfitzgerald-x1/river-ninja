@@ -86,14 +86,15 @@ const STEPS: [number, number][] = [];
 for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) if ((r || c) && Math.abs(r) + Math.abs(c) !== 4 && !(Math.abs(r) === 2 && !c) && !(Math.abs(c) === 2 && !r)) STEPS.push([r, c]);
 
 /** the quickest way from `from` to within `reach` m of `to` that never enters `blocked`; null when there is none on foot */
-export function quickWay(m: QuickMap, from: XZ, to: XZ, o: { blocked?: (x: number, z: number) => boolean; reach?: number } = {}): QuickWay | null {
+export function quickWay(m: QuickMap, from: XZ, to: XZ, o: { blocked?: (x: number, z: number) => boolean; reach?: number; pace?: number } = {}): QuickWay | null {
   const { cols, rows, cell, bounds: b } = m;
   const reach = o.reach ?? 2.5;
   const px = (i: number) => b.x0 + ((i % cols) + 0.5) * cell;
   const pz = (i: number) => b.z0 + (Math.floor(i / cols) + 0.5) * cell;
   const shut = new Uint8Array(m.solid);
   if (o.blocked) for (let i = 0; i < shut.length; i++) if (!shut[i] && o.blocked(px(i), pz(i))) shut[i] = 1;
-  const pace = (i: number) => SPRINT + (IN_GROWTH - SPRINT) * Math.min(1, m.depth[i] / FULL_DEPTH);
+  const top = o.pace ?? SPRINT; // m/s on clear ground: his sprint, or a slower pace the test asks for (not under the growth's own 4.7)
+  const pace = (i: number) => top + (IN_GROWTH - top) * Math.min(1, m.depth[i] / FULL_DEPTH);
   const best = new Float64Array(cols * rows).fill(Infinity);
   const back = new Int32Array(cols * rows).fill(-1);
   // (a binary heap of [seconds, cell]; an entry that has been bettered since is skipped)
