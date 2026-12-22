@@ -6,6 +6,7 @@ import type { GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { PALETTE as P } from '../core/palette';
 import { HeartTracker } from '../game/hearts';
+import { PLAYER } from '../mechanics/shared/tuning';
 
 /** A canvas recording its text and the pip sockets (ink rects at the sockets' 0.81 alpha) in the bar's own space. */
 function paper() {
@@ -121,7 +122,7 @@ describe('kill-earned heart pips', () => {
 
 // The thresholds are the game's (10 / 25 / 60 today, 14 / 36 / 75 as the mazes land): the HUD reads both ends of the step
 // from `maxHealthUp`, `nextAt` and `prevAt`, and holds no number of its own.
-describe.each([[[10, 25, 60]], [[14, 36, 75]]])('the kill counter follows the game\'s thresholds %j', steps => {
+describe.each([[[...PLAYER.hearts.kills]], [[14, 36, 75]]])('the kill counter follows the game\'s thresholds %j', steps => {
   const [a, b, c] = steps;
   /** The game's own event at `kills`, from its own rule. */
   const at = (kills: number, gained = false) => { const t = new HeartTracker({ start: 4, max: 7, kills: steps }); if (!gained) return t.sync(kills); t.sync(kills - 1); return t.onKills(kills)!; };

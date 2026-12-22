@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { EventBus } from '../core/events';
 import type { GameEvents } from '../core/contract';
+import { PLAYER } from '../mechanics/shared/tuning';
 import { HeartTracker, nextPipAt, pipsForKills, type HeartsConfig } from './hearts';
 import { RUNTIME_ID_BASE, RunTracker } from './run';
 
-const CFG: HeartsConfig = { start: 4, max: 7, kills: [10, 25, 60] };
+/** The game's own table, never a copy; the numbers expected below are written out, so changing the table shows here. */
+const CFG: HeartsConfig = PLAYER.hearts;
 
 describe('heart pips from unique kills (user: start 4, +1 at 10 / 25 / 60, 7 at most)', () => {
   it('maps kill counts to pips and the next threshold', () => {
