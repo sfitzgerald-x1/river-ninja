@@ -12,6 +12,7 @@ import { addStables } from './journey/stables';
 import { NORTH_LIFT, northLift, valleyBanks } from './northLift';
 import { gorgeEast, VALLEY_GORGE, valleyGorge } from './valleyGorge';
 import { valleyRock } from './valleyRock';
+import { snowRocks } from './snowRocks';
 
 export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => {
   // (without the stretch there is no such valley: every step here is placed on the stretched ground — the one gate for them all)
@@ -29,4 +30,5 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   if (VALLEY_GORGE.on) addBrokenBridge(level, { east: gorgeEast(VALLEY_GORGE.bridge.z) });
   valleyRock(level, stretch);
   addStables(level, parts, stretch);
+  snowRocks(level, stretch); // (the lookout at the cliff's edge, on the finished ground)
 };
