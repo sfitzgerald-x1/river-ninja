@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Checkpoint, EnemySpawn, Level } from '../core/contract';
 import { applySaveToLevel, levelShape, parseSave, serializeSave, RunStore, saveKey, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
-import { MAP_EDITIONS, carryOver, currentEdition, editionsOf, unseenEditions, type MapEdition, type RouteFacts } from './mapEdition';
+import { MAP_EDITIONS, carryOver, currentEdition, editionsOf, unseenEditions, type MapEdition } from './mapEdition';
+import type { RouteFacts } from './resume';
 import { buildJourney } from '../world';
 import { pastUnbeatenBoss, resumePoint, shrinesOf } from './resume';
 import { RunTracker } from './run';
@@ -43,7 +44,8 @@ describe('which runs are asked', () => {
     expect(unseenEditions(save({ edition: 2 }), EDITIONS).map((e) => e.news)).toEqual(['A bamboo valley.']);
     expect(unseenEditions(save({ edition: 3 }), EDITIONS)).toEqual([]);
     expect(unseenEditions(null, EDITIONS)).toEqual([]); // no run, a practice start, after a victory: the store loads none
-    expect(unseenEditions(save(), MAP_EDITIONS)).toEqual([]); // nobody is asked until the captain adds an edition
+    expect(unseenEditions(save(), MAP_EDITIONS.slice(0, 1))).toEqual([]); // (a map with one edition asks nobody)
+    expect(unseenEditions(save(), MAP_EDITIONS).map((e) => e.edition)).toEqual([2]); // the palace
   });
   it('the editions are numbered 1, 2, 3 …, and each after the first says what is new', () => {
     MAP_EDITIONS.forEach((e, i) => expect([e.edition, !!e.news]).toEqual([i + 1, i > 0]));
@@ -102,11 +104,12 @@ describe('Continue', () => {
 
 describe('the real journey', () => {
   it('no shrine a player can have reached counts as past a boss he has not beaten, and every later one does', () => {
+    const PALACE = ['Sanmon shrine', 'Garden gate shrine', 'Terrace shrine', 'Forecourt shrine'];
     const l = buildJourney(1);
     const past = (beaten: number) => shrinesOf(l).filter((c) => pastUnbeatenBoss(l, c.pos, l.forts.slice(0, beaten).map((f) => ({ fortId: f.id })))).map((c) => c.name);
-    expect(past(0)).toEqual(['Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', 'Temple walk shrine']); // the King
-    expect(past(1)).toEqual(['Waystation shrine', 'Gorge shrine', 'Village shrine', 'Temple walk shrine']); // the Empress
-    expect(past(2)).toEqual(['Village shrine', 'Temple walk shrine']); // the Ronin
+    expect(past(0)).toEqual(['Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', ...PALACE, 'Temple walk shrine']); // the King
+    expect(past(1)).toEqual(['Waystation shrine', 'Gorge shrine', 'Village shrine', ...PALACE, 'Temple walk shrine']); // the Empress
+    expect(past(2)).toEqual(['Village shrine', ...PALACE, 'Temple walk shrine']); // the Ronin
     expect([past(3), past(4)]).toEqual([[], []]); // (no shrine stands past the Shogun)
   }, 120_000);
 });

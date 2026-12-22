@@ -10,7 +10,8 @@ import { terrainFromFn } from '../core/terrain';
 import { createCombatKit } from '../mechanics/combat';
 import { createPlayer } from '../mechanics/player';
 import { BossPowers } from './bossPowers';
-import { BossFights, ShrineTracker, healAtShrine, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, standsFor } from './resume';
+import { carryOver } from './mapEdition';
+import { BossFights, ShrineTracker, healAtShrine, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, reachedToday, resumeAt, retiredTo, routeFacts } from './resume';
 import { RunTracker } from './run';
 import { applySaveToLevel, parseSave, serializeSave, type BeatenFort, type RunSave } from './runSave';
 import { bossExitProblems } from './shrineBarriers';
@@ -39,7 +40,7 @@ function page(saved: RunSave | null = null, lv = level()) {
   if (saved) {
     applySaveToLevel(lv, saved);
     for (const b of saved.beaten) { beaten.push(b); fights.defeat(b.fortId); }
-    tracker.restore(standsFor(lv, saved.shrine), saved.shrines, saved.beaten);
+    tracker.restore(resumeAt(lv, saved, routeFacts(lv, new Sim(lv).physics)), reachedToday(lv, saved.shrines), saved.beaten);
   }
   const point = () => resumePoint(lv, tracker.last, runSpawn);
   const sim = new Sim(lv);
@@ -169,8 +170,113 @@ describe('a save at a shrine that is gone', () => {
   it('the shrine behind an arena retired in favour of its exit; null and an unknown id mean the start of the run', () => {
     expect(page(at(6, [{ fortId: 1, boss: 'banditKing' }]), level([BEFORE, EXIT], { retiredShrines: [{ id: 6, to: 5 }] })).tracker.last).toBe(EXIT.id);
     expect(page(at(6), level([BEFORE], { retiredShrines: [{ id: 6, to: null }] })).tracker.last).toBeNull();
-    expect(standsFor(level([BEFORE]), 77)).toBeNull();
-    expect(standsFor(level([BEFORE], { retiredShrines: [{ id: 6, to: 7 }, { id: 7, to: 6 }] }), 6)).toBeNull(); // (a circle ends)
+    expect(retiredTo(level([BEFORE]), 77)).toBeUndefined();
+    expect(retiredTo(level([BEFORE], { retiredShrines: [{ id: 6, to: 7 }, { id: 7, to: 6 }] }), 6)).toBeUndefined(); // (a circle ends)
+  });
+});
+
+describe('one choice of the resume point', () => {
+  const two = (): Level => {
+    const lv = level([BEFORE, EXIT, { ...EXIT, id: 8, bossExit: 2, pos: { x: 0, y: 0, z: 62 } }, NEXT]);
+    lv.forts.push({ ...lv.forts[0], id: 2, courtyard: box3(-18, 0, 34, 18, 6, 56), bossSpawnId: 901 });
+    return lv;
+  };
+
+  it('a step: the last on the route of all it reached, whatever the order; an earlier shrine is reached and heals, but does not take the exit’s place', () => {
+    const g = page();
+    g.hurt(1);
+    g.go({ ...BEFORE.pos });
+    g.step(() => g.fall()); // the boss falls (from afar, by burning ground) as he comes to the shrine
+    expect([g.tracker.last, g.tracker.reached().sort(), g.save().shrine]).toEqual([EXIT.id, [BEFORE.id, EXIT.id], EXIT.id]);
+    for (const order of [[1, 2], [2, 1]]) {
+      const t = new ShrineTracker(resumePointsOf(two()));
+      for (const f of order) t.fell(f);
+      t.step({ pos: { x: 90, y: 0, z: 0 }, alive: false, grounded: true }, false); // (also in the step of his own death)
+      expect([order, t.last]).toEqual([order, 8]);
+    }
+    // the step after: the latest reached counts again, wherever it lies
+    const t = new ShrineTracker(resumePointsOf(level()));
+    t.fell(1);
+    t.step({ pos: { x: 90, y: 0, z: 0 }, alive: true, grounded: true }, false);
+    expect(t.step({ pos: { ...BEFORE.pos }, alive: true, grounded: true }, false)?.id).toBe(BEFORE.id);
+    expect(t.last).toBe(BEFORE.id);
+  });
+
+  it('a load: never an exit he has not earned, by the table or by a damaged save; he still earns it by the fall', () => {
+    const lv = () => level([BEFORE, EXIT], { retiredShrines: [{ id: 6, to: 5 }] });
+    const run: RunSave = { ...page().save(), shrine: 6, shrines: [BEFORE.id, 6] };
+    for (const s of [run, { ...run, shrine: EXIT.id, shrines: [BEFORE.id, EXIT.id] }]) {
+      const g = page(s, lv());
+      expect([g.tracker.last, g.tracker.reached().includes(EXIT.id)]).toEqual([BEFORE.id, false]);
+      g.step(() => g.fall());
+      expect(g.tracker.last).toBe(EXIT.id);
+    }
+    expect(page({ ...run, shrines: [6] }, lv()).tracker.last).toBeNull(); // nothing else reached: the start
+    expect(page({ ...run, beaten: [{ fortId: 1, boss: 'banditKing' }] }, lv()).tracker.last).toBe(EXIT.id);
+  });
+
+  it('with and without a big update since: the same point, also where the table says the start', () => {
+    const route = { standable: () => true, pastBoss: () => false }, news = [{ edition: 2, news: '', changed: {} }];
+    for (const [table, beaten, want] of [
+      [[{ id: 6, to: null }], [], null], [[{ id: 6, to: 7 }, { id: 7, to: null }], [], null], [[{ id: 6, to: 5 }], [], BEFORE.id],
+      [[{ id: 6, to: 5 }], [{ fortId: 1 }], EXIT.id], [[], [], BEFORE.id], [[{ id: 6, to: 4 }], [], BEFORE.id],
+    ] as const) {
+      const lv = level([BEFORE, EXIT], { retiredShrines: [...table] });
+      const s: RunSave = { ...page().save(), shrine: 6, shrines: [BEFORE.id, 6], beaten: [...beaten] };
+      expect([resumeAt(lv, s, route), carryOver(s, news, lv, route).shrine], JSON.stringify(table)).toEqual([want, want]);
+    }
+  });
+
+  it('a plain reload, "Continue", and the reload after it: one choice, never past a living boss, and nothing moves him afterwards (Sol)', () => {
+    const news = [{ edition: 2, news: '', changed: {} }], one = { fortId: 1, boss: 'banditKing' as const }, other = { fortId: 2, boss: 'dragonEmpress' as const };
+    const EXIT2 = 8, PAST2 = NEXT.id;
+    const lv = (table: { id: number; to: number | null }[] = []) => {
+      const l = two();
+      l.retiredShrines = table;
+      l.spawns.enemies.push({ id: 901, kind: 'shogun', boss: 'dragonEmpress', pos: { x: 0, y: 0, z: 45 }, yaw: 0, groupId: 91, fortId: 2 });
+      return l;
+    };
+    const base = page().save();
+    for (const [what, s, table, want] of [
+      // an unknown last shrine, and one reached once that lies past a living boss
+      ['unknown shrine', { shrine: 77, shrines: [BEFORE.id, PAST2, 77], beaten: [] }, [], BEFORE.id],
+      ['his own shrine past a living boss', { shrine: PAST2, shrines: [BEFORE.id, PAST2], beaten: [] }, [], BEFORE.id],
+      // boss 2 beaten before exits existed, boss 1 alive: not to exit 2
+      ['boss 2 beaten, boss 1 alive', { shrine: BEFORE.id, shrines: [BEFORE.id], beaten: [other] }, [], BEFORE.id],
+      ['both beaten before exits existed', { shrine: BEFORE.id, shrines: [BEFORE.id], beaten: [one, other] }, [], EXIT2],
+      ['boss 1 beaten before exits existed, no shrine yet', { shrine: null, shrines: [], beaten: [one] }, [], EXIT.id],
+      // the table says the start: no exit takes its place
+      ['the start by the table', { shrine: 77, shrines: [77], beaten: [one] }, [{ id: 77, to: null }], null],
+      // an exit he has known and left for an earlier shrine: he stays there
+      ['back at an earlier shrine', { shrine: BEFORE.id, shrines: [EXIT.id, BEFORE.id], beaten: [one] }, [], BEFORE.id],
+    ] as const) {
+      const run = { ...base, ...s, shrines: [...s.shrines], beaten: [...s.beaten] } as RunSave;
+      const plain = page(run, lv([...table]));
+      expect(plain.tracker.last, `${what}: reload`).toBe(want);
+      expect(page(plain.save(), lv([...table])).tracker.last, `${what}: reloaded again`).toBe(want);
+      const l = lv([...table]);
+      const carried = carryOver(run, news, l, routeFacts(l, new Sim(l).physics));
+      expect(carried.shrine, `${what}: Continue`).toBe(want);
+      const on = page(carried, lv([...table]));
+      expect(on.tracker.last, `${what}: Continue, then boot`).toBe(want);
+      expect(page(on.save(), lv([...table])).tracker.last, `${what}: and reloaded`).toBe(want);
+    }
+  });
+
+  it('a man who joined a fort after he was killed: with its boss alive he stands again, with the boss beaten he is gone; he never counts twice', () => {
+    const lv = () => { const l = level(); l.spawns.enemies.push({ id: 119, kind: 'ninja', pos: { x: 5, y: 0, z: 5 }, yaw: 0, groupId: 13, fortId: 1 }, { id: 200, kind: 'ninja', pos: { x: 9, y: 0, z: 60 }, yaw: 0, groupId: 20 }); return l; };
+    const old = (beaten: BeatenFort[]): RunSave => ({ ...page().save(), killed: [119, 200], counted: [119, 200], beaten });
+    const alive = lv();
+    applySaveToLevel(alive, old([]));
+    expect(alive.spawns.enemies.map((e) => e.id)).toEqual([900, 119]);
+    const beaten = lv();
+    applySaveToLevel(beaten, old([{ fortId: 1, boss: 'banditKing' }]));
+    expect(beaten.spawns.enemies.map((e) => e.id)).toEqual([]);
+    expect(page(old([]), lv()).save().counted).toEqual([119, 200]);
+  });
+
+  it('what stands for a retired shrine counts as reached, also when it was not his last', () => {
+    expect(reachedToday(level([BEFORE, NEXT], { retiredShrines: [{ id: 70, to: 4 }, { id: 71, to: null }] }), [70, 71, 6])).toEqual([70, 4, 71, 6]);
   });
 });
 
@@ -186,6 +292,11 @@ describe('the level check for exits', () => {
     expect(problems({ shrine: true }).join()).toContain('a shrine too');
     expect(problems({}, { solids: [{ id: 1, box: box3(-4, 0, 21, 4, 3, 29), material: 'stone' }] as Level['solids'] }).join()).toContain('no valid resume pose');
     expect(bossExitProblems(level([EXIT, { ...EXIT, id: 8 }])).join()).toContain('another exit');
+    const later = { ...level().forts[0], id: 2, courtyard: box3(-18, 0, 34, 18, 6, 56), bossSpawnId: -1 };
+    expect(problems({ pos: { x: 0, y: 0, z: 60 } }, { forts: [...level().forts, later] }).join()).toContain("beyond fort 2's arena");
+    expect(bossExitProblems(level([EXIT, BEFORE, NEXT])).join()).toContain('wrong side of resume point 4');
+    expect(bossExitProblems(level([BEFORE, NEXT, EXIT])).join()).toContain('wrong side of resume point 6');
+    expect(bossExitProblems(level(undefined, { retiredShrines: [{ id: 70, to: 71 }, { id: 71, to: null }] }))).toEqual([]); // a chain may end at the start
   });
 
   it('a door’s swing, an enemy who sees it, a boss who is no mini-boss, a bad table', () => {

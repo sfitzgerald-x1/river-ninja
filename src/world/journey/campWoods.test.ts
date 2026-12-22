@@ -12,6 +12,7 @@ import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { LEG_BUDGET, legBudgetProblems } from '../relief';
 import { CAMP_WOODS, CAMP_WOODS_ON, inCampWoods } from './campWoods';
 import { longForm } from './mode';
+import { expectCaught, lateOwn, within, without } from './latePieces.testkit';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 1_800_000;
@@ -40,8 +41,9 @@ function build(seed: number) {
     CAMP_WOODS_ON.on = true;
   }
   const on = buildJourney(seed);
-  const n = { solids: off.solids.length, decor: off.decor.length, zones: off.zones.length };
-  return { off, on, n, trunks: on.solids.slice(n.solids), plants: on.decor.slice(n.decor), growth: on.zones.slice(n.zones) };
+  // (its own pieces by the ids it was given, not by being last: other plantings are built after it — latePieces.testkit.ts)
+  const ids = lateOwn(on, (q) => q.decor.some((d) => d.tag === 'camp-woods'), 'camp woods');
+  return { off, on, ids, trunks: on.solids.filter((q) => within(q, ids.solids)), plants: on.decor.filter((q) => within(q, ids.decor)), growth: on.zones.filter((q) => within(q, ids.zones)) };
 }
 
 for (const seed of SEEDS)
@@ -52,13 +54,15 @@ for (const seed of SEEDS)
     }, T);
 
     it('only adds: everything already built is as it was, ids and all, and no enemy joins', () => {
-      expect(b.on.solids.slice(0, b.n.solids)).toEqual(b.off.solids);
-      expect(b.on.decor.slice(0, b.n.decor)).toEqual(b.off.decor);
-      expect(b.on.zones.slice(0, b.n.zones)).toEqual(b.off.zones);
+      expect(without(b.on.solids, b.ids.solids)).toEqual(b.off.solids);
+      expect(without(b.on.decor, b.ids.decor)).toEqual(b.off.decor);
+      expect(without(b.on.zones, b.ids.zones)).toEqual(b.off.zones);
       expect(b.on.spawns).toEqual(b.off.spawns);
       expect(b.on.checkpoints).toEqual(b.off.checkpoints);
       expect([...b.on.terrain.heights]).toEqual([...b.off.terrain.heights]);
     }, T);
+
+    it('stands as planted: one of its trunks deleted, moved or made lower is caught', () => expectCaught(b.on, b.ids));
 
     it('stays inside the budgets, and is a wood', () => {
       const canes = b.plants.filter((d) => d.kind === 'bamboo').length;

@@ -42,5 +42,10 @@ describe('the journey’s resume points across its updates', () => {
     expect(faults([p(1, -50), p(4, 130)], [{ id: 9, to: 1 }])).toBe(''); // none is left in it: the earlier one
     expect(faults([p(1, -50)], [{ id: 9, to: null }])).toContain('though earlier points remain');
     expect(faults([p(9, 60)])).toBe('');
+    // to an exit: only from beyond that boss's arena, where nobody stands who has not beaten him
+    const exit: Checkpoint = { id: 5, pos: { x: 0, y: 0, z: 30 }, bossExit: 1 };
+    expect(faults([exit], [{ id: 9, to: 5 }])).toBe('');
+    was[0].pos.z = 5;
+    expect(faults([exit], [{ id: 9, to: 5 }])).toContain('need not have earned');
   });
 });
