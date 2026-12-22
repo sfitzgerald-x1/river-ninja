@@ -43,16 +43,18 @@ export interface Headroom {
   above(x: number, y: number, z: number): number;
 }
 
-/** Widest tree trunk (m, across) the camera looks past. */
+/** Widest tree trunk (m, across) the camera looks past; a duel's tree (`Solid.cameraTag`) at any width. */
 export const SLIM_TRUNK_M = 2;
 
 /**
  * May the camera pass this solid where the renderer melts trees (`FollowOptions.passes`)? Slim tree trunks only: in a
  * dense wood one always stands between the lens and the player, and stopping at it jams the lens at his back. The renderer melts the trunks in that line
- * (src/render/world/foliageFade.ts). Everything else, a bole over 2 m across included, still stops the camera.
+ * (src/render/world/foliageFade.ts). Everything else, a bole over 2 m across included, still stops the camera,
+ * except the one great tree men fight around (`cameraTag: 'duel-tree'`): the renderer melts that one too.
  */
 export function cameraPasses(s: Solid): boolean {
   if (s.tag !== 'trunk' || s.material !== 'wood') return false;
+  if (s.cameraTag === 'duel-tree') return true;
   const { min, max } = s.box;
   return max.x - min.x <= SLIM_TRUNK_M && max.z - min.z <= SLIM_TRUNK_M;
 }
