@@ -7,6 +7,7 @@ import { crescent, streak } from '../render/vfx/brush';
 import { PortalWarnings } from '../render/vfx/portals';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
+import { CrossingHint } from './crossingHint';
 import { usesTouchControls } from './touch/hints';
 import { flashDenied } from './touch';
 import { Danger } from './danger';
@@ -297,6 +298,8 @@ export class InkHud implements Hud {
   private run = new RunInk();
   private rewards = new Rewards();
   /** Kill-earned heart pips: the new pip's bloom, its line, and the stroke toward the next. */
+  /** The line at a crossing that needs a power. */
+  private crossingHint = new CrossingHint();
   readonly hearts = new Hearts();
   private cues: CueQueue;
   constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
@@ -322,7 +325,7 @@ export class InkHud implements Hud {
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
-      ...this.card.attach(bus),
+      ...this.card.attach(bus), ...this.crossingHint.attach(bus),
       ...this.hearts.attach(bus),
       bus.on('bossEngaged', e => {
         // A hold that ran out before this event (between renders) has ended first: it is not cancelled.
@@ -404,7 +407,7 @@ export class InkHud implements Hud {
     this.pair = Math.max(0, this.pair - dt / 0.58);
     this.focus = Math.max(0, this.focus - dt * 4);
     if (!hud.paused) {
-      this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt); this.beatTime = Math.max(0, this.beatTime - dt);
+      this.crossingHint.update(dt); this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt); this.beatTime = Math.max(0, this.beatTime - dt);
     }
     // A two-stage boss's armour breaking: the bars crack and change over from that moment.
     const stage = hud.boss?.stage;
@@ -529,7 +532,9 @@ export class InkHud implements Hud {
       : v.boss ?? (this.pendingEnd >= 0 && this.lastBossFor === this.pendingEnd ? this.lastBoss : null);
     if (boss) bossBar(c, width, height, boss, this.phase, this.phaseTime, this.crack, v.mouseLocked === undefined);
     // Touch has its own contextual prompts. Desktop lessons can still be queued (or inferred from abilities).
-    if (!this.run.touch) drawCues(c, width, height, this.cues, v);
+    // At a crossing that needs a power its line has the captions' place (no enemy is near him then).
+    if (!this.run.touch && !this.crossingHint.showing) drawCues(c, width, height, this.cues, v);
+    this.crossingHint.draw(c, width, height, this.run.touch);
     c.restore();
   }
 }
