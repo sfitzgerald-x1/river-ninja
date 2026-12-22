@@ -114,6 +114,11 @@ interface Field {
   yr: Float32Array;
 }
 let fieldMemo: Field | null = null;
+/** Forget the corridor field (each build calls it first: the field is the layout's, and a layout edited in place between two builds
+ *  — the same object, new numbers — must not read the last build's; Sol on #475). */
+export function resetCorridorField(): void {
+  fieldMemo = null;
+}
 function corridorField(L: AscentLayout = ASCENT): Field {
   if (fieldMemo && L === ASCENT) return fieldMemo;
   const n = GRID.cols * GRID.rows;
