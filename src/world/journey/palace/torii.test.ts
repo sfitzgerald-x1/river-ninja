@@ -1,5 +1,5 @@
 // THE BROKEN TORII IS SOLID WHERE IT IS DRAWN (`breakTorii`; the final review's find: air was solid over the snapped west post, and the
-// crossbeam and the cap could be passed through). Seeds 1–3: the solids against the drawing itself; every built id kept; nobody comes to
+// crossbeam and the cap could be passed through). Seeds 1–3: the solids against the drawing itself; what is built before it keeps its ids; nobody comes to
 // rest on it, let fall on it from 1.2 m (the shared drop test); nobody gets up by it; and on the floor
 // the reds' fight goes step for step as without it, and the whites may arrive at exactly the same places. (WHICH of those they take can
 // differ: their search looks at every top up to 6 m over the floor, so the crossbeam's, never allowed, costs it one more random draw.)
@@ -39,13 +39,15 @@ const show = (p: { x: number; y: number; z: number }) => `(${p.x.toFixed(2)}, ${
 
 for (const seed of SEEDS)
   describe(`the broken torii, seed ${seed}`, () => {
-    it('stands last and moves no id; all of it slides off, inside the fence, with a way off; the picture is the same', T, () => {
-      const L = built(seed, true), was = built(seed, false), n = was.solids.length;
-      expect(L.solids.slice(0, n).map((s) => s.id)).toEqual(was.solids.map((s) => s.id));
-      const changed = L.solids.slice(0, n).filter((s, i) => JSON.stringify(s) !== JSON.stringify(was.solids[i]));
-      expect(changed.map((s) => [s.tag, s.box.max.y])).toEqual([['forecourt-gate-pier', F.torii.post]]);
-      const mine = L.solids.slice(n);
-      expect(mine.map((s) => s.tag)).toEqual(Array(1 + F.torii.cap.pieces.length).fill(TORII_TAG));
+    it('moves no id of what is built before it, and changes nothing else but the west post; all of it slides off, inside the fence, with a way off; the picture is the same', T, () => {
+      const L = built(seed, true), was = built(seed, false), mine = L.solids.filter((s) => s.tag === TORII_TAG), others = L.solids.filter((s) => s.tag !== TORII_TAG);
+      expect(mine.length).toBe(1 + F.torii.cap.pieces.length);
+      // (the copings and what else is built after it take later ids, their pieces are the same)
+      const first = L.solids.indexOf(mine[0]), bare = (s: Solid) => JSON.stringify({ ...s, id: 0 });
+      expect(first).toBeGreaterThan(2000);
+      expect(L.solids.slice(0, first).map((s) => s.id)).toEqual(was.solids.slice(0, first).map((s) => s.id));
+      expect(others.length).toBe(was.solids.length);
+      expect(others.filter((s, i) => bare(s) !== bare(was.solids[i])).map((s) => [s.tag, s.box.max.y])).toEqual([['forecourt-gate-pier', F.torii.post]]);
       expect(pieces(L).every((s) => s.slideTop === true)).toBe(true);
       expect(slideTopProblems(L)).toEqual([]);
       expect(capExitProblems(L, new PhysicsWorld(L))).toEqual([]);
