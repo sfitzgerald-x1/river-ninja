@@ -4,18 +4,20 @@
 //
 // Nothing is emulated: `hiddenRange` by his gait and the noise of a run or a roll are the real player's own (player.ts).
 import { describe, expect, it } from 'vitest';
-import type { EnemySpawn, InputState, Level, Zone } from '../../core/contract';
+import type { EnemySpawn, InputState, Level, Solid, Zone } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
 import { createHeavy } from '../heavy';
 import { denseDepth } from '../shared/growth';
-import { canSee, concealment, movementNoise, springsWaiting, stealthOf, walkerSpeed } from '../shared/perception';
+import { canHear, canSee, concealment, movementNoise, springsWaiting, stealthOf, walkerSpeed } from '../shared/perception';
 import { stubShuriken } from '../shared/testing/stubs';
 import { HEAVY, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import type { NinjaActor } from './index';
 import { at, flatLevel, setupReal, spawn, zone, type World } from './testkit';
 
 const PI = Math.PI;
+/** (`Level.growths` — cap/core-growth: its row goes in when the contract is on main and growth.ts reads it) */
+const GROWTHS = (_square: { x: number; z: number }[]): [string, () => Level][] => [];
 const strip = (dense: boolean): Level => flatLevel([], [{ ...zone('thicket', box3(-30, -1, -30, 30, 8, 30)), ...(dense ? { dense: true } : {}) } as Zone]);
 
 /** (the player publishes his own half: player.ts) */
@@ -79,6 +81,63 @@ describe('a waiting red ambush in dense growth', () => {
       expect(distXZ(away.stim!, spot), 'it looks where he was').toBeLessThan(0.5);
       expect(distXZ(away.stim!, road)).toBeGreaterThan(5);
     } else expect(ninja(w, 3111).awareness(), 'or it still saw him as it rose').toBe('alert');
+  });
+  // ——— the reviewer's findings on cd12be09 ———
+  it('a sneaker starting right in front of its face (1.95 m) is noticed at once: standing that close to it does not hide him', () => {
+    for (const [deg, r, notices] of [[0, 1.95, true], [0, 2.2, true], [45, 1.95, true], [49, 2.2, true], [51, 2.2, false], [90, 1.95, false], [180, 1.95, false], [180, 1.7, false]] as const) {
+      const a = (deg * PI) / 180, w = build([waiting(3114, 0, 0)], at(r * Math.sin(a), 0, r * Math.cos(a)), true, PI);
+      for (let i = 0; i < 150; i++) w.step(scriptedInput(['sneak']));
+      expect(sprung(w), `${deg} degrees, ${r} m`).toBe(notices ? 1 : 0);
+      expect(ninja(w, 3114).awareness() !== 'unaware', `${deg} degrees, ${r} m`).toBe(notices);
+    }
+  });
+  it('found from behind it stays passive there; circled round to its front it notices him, inside 50 degrees and not before', () => {
+    const w = build([waiting(3115, 0, 0)], at(0, 0, -4), true), n = ninja(w, 3115);
+    const go = (q: Vec3) => { for (let i = 0; i < 300 && distXZ(w.player.pos, q) > 0.04 && !sprung(w); i++) w.step(toward(w, q, 'sneak')); };
+    go(at(0, 0, -1.7));
+    for (let i = 0; i < 60; i++) w.step(scriptedInput(['sneak']));
+    expect((n as unknown as { found: boolean }).found, 'he has found it').toBe(true);
+    expect(sprung(w), 'and stands behind it unnoticed').toBe(0);
+    for (let deg = 170; deg >= 0 && !sprung(w); deg -= 5) go(at(2.2 * Math.sin((deg * PI) / 180), 0, 2.2 * Math.cos((deg * PI) / 180)));
+    expect(sprung(w)).toBe(1);
+    const bearing = Math.abs(Math.atan2(w.player.pos.x - n.pos.x, w.player.pos.z - n.pos.z)) * (180 / PI);
+    expect(bearing).toBeGreaterThan(44);
+    expect(bearing).toBeLessThanOrEqual(50.5);
+  });
+  it('its mates sprung by something else, one he had found joins them the moment it sees him itself', () => {
+    const w = build([waiting(3116, 0, 0), waiting(3117, 12, 0)], at(0, 0, -1.7), true), n = ninja(w, 3116);
+    for (let i = 0; i < 30; i++) w.step(scriptedInput(['sneak']));
+    ninja(w, 3117).notice(w.ctx(), at(12, 0, 3), 'hit'); // (a blow springs the group: the found one stays the opening)
+    (ninja(w, 3117) as unknown as { springGroup(c: unknown, s: unknown): void }).springGroup(w.ctx(), null);
+    for (let i = 0; i < 30; i++) w.step(scriptedInput(['sneak']));
+    expect(n.awareness(), 'found, he behind it: passive').toBe('unaware');
+    for (let deg = 170; deg >= 0 && n.awareness() === 'unaware'; deg -= 5) {
+      const q = at(2.2 * Math.sin((deg * PI) / 180), 0, 2.2 * Math.cos((deg * PI) / 180));
+      for (let i = 0; i < 300 && distXZ(w.player.pos, q) > 0.04 && n.awareness() === 'unaware'; i++) w.step(toward(w, q, 'sneak'));
+    }
+    expect(n.awareness()).not.toBe('unaware');
+    expect(sprung(w), 'one cue').toBe(1);
+  });
+  it('a runner heard on the very step he enters the road circle is looked for where he was HEARD, not at the road point', () => {
+    const wallAt = { id: 9, box: box3(-4, 0, -30, -2, 4, 30), material: 'stone' } as Solid; // (they hear him through it; they do not see him)
+    const level = () => { const l = strip(true); return { ...l, solids: [...l.solids, wallAt] }; };
+    const from = at(-10, 0, -14), runs = (w: World) => w.step(scriptedInput(['forward']));
+    // the first place he is audible at, with no group to spring
+    const c = setupReal([], from, level(), 0) as unknown as World;
+    let heardAt: Vec3 | null = null;
+    for (let i = 0; i < 300 && !heardAt; i++) {
+      runs(c);
+      if (canHear(at(0, 0, 0), c.player)) heardAt = { ...c.player.pos };
+    }
+    expect(heardAt).not.toBeNull();
+    const road = at(heardAt!.x, 0, heardAt!.z + 5);
+    const w = setupReal([waiting(3118, 0, 0, 0, { ambush: { at: road, radius: 5.025 } })], from, level(), 0) as unknown as World;
+    for (let i = 0; i < 300 && !sprung(w); i++) runs(w);
+    expect(sprung(w)).toBe(1);
+    expect(distXZ(w.player.pos, road), 'he is in the circle on that step').toBeLessThanOrEqual(5.025);
+    const stim = (ninja(w, 3118) as unknown as { stim: Vec3 }).stim;
+    expect(distXZ(stim, w.player.pos), 'it goes where it heard him').toBeLessThan(0.3);
+    expect(distXZ(stim, road)).toBeGreaterThan(4);
   });
   it('unseen when it has risen, it is SUSPICIOUS at the spot (the player taken out of sight during the rise)', () => {
     const road = at(0, 0, -8);
@@ -248,4 +307,80 @@ describe('with no dense growth every rule is today\'s', () => {
     expect(movementNoise(2.6, false, true, MOVE.runSpeed, MOVE.walkSpeed, true)).toBe(STEALTH.noiseWalk);
     expect(movementNoise(2.0, true, true, MOVE.runSpeed, MOVE.walkSpeed, true)).toBe(0);
   });
+  it('a red keeping pace with a runner is not taken for stuck; one held up by a wall still is', () => {
+    const chase = (walled: boolean) => {
+      const l = flatLevel(walled ? [{ id: 9, box: box3(-40, 0, 2, 40, 6, 3), material: 'stone' } as Solid] : [], [{ ...zone('thicket', box3(-90, -1, -90, 90, 9, 90)), dense: true } as Zone]);
+      const w = setupReal([spawn(3190, at(0, 0, -60), 0, { groupId: 33 })], at(0, 0, walled ? 6 : -54), l, 0) as unknown as World;
+      const n = ninja(w, 3190) as unknown as { unreachable: boolean; pos: Vec3 };
+      if (walled) Object.assign(n.pos, at(0, n.pos.y, 0));
+      let gaveUp = -1, fastest = 0;
+      for (let i = 0; i < 12 * 60; i++) {
+        w.player.health.hp = w.player.health.max;
+        ninja(w, 3190).notice(w.ctx(), { ...w.player.pos }, 'group');
+        const z = n.pos.z;
+        w.step(walled ? scriptedInput() : scriptedInput(['forward']));
+        fastest = Math.max(fastest, (n.pos.z - z) * 60);
+        if (gaveUp < 0 && n.unreachable) gaveUp = w.sim.time;
+      }
+      return { gaveUp, fastest, gap: distXZ(n.pos, w.player.pos) };
+    };
+    const open = chase(false);
+    expect(open.fastest, 'it runs, at his pace').toBeGreaterThan(4.4);
+    expect(open.gaveUp, 'never marked unreachable in 12 s').toBe(-1);
+    expect(chase(true).gaveUp, 'a wall between them: it gives up as before').toBeGreaterThan(0);
+  });
+});
+
+// THE GROUND's SHAPE STANDS ALONE (the Mechanics Lead): everything above asks growth.ts denseDepth and nothing else, so
+// growth with no 'thicket' zone under it hides, wakes and slows exactly alike.
+describe('dense growth with no thicket zone under it', () => {
+  const square = [{ x: -60, z: -60 }, { x: 60, z: -60 }, { x: 60, z: 60 }, { x: -60, z: 60 }];
+  const grounds: [string, () => Level][] = [
+    ['a flagged thicket', () => flatLevel([], [{ ...zone('thicket', box3(-60, -1, -60, 60, 8, 60)), dense: true } as Zone])],
+    ["a hunt's ground off its trails", () => ({ ...flatLevel([]), hunts: [{ id: 1, bounds: square, trails: [], denseOffTrail: true }] }) as unknown as Level],
+    ...GROWTHS(square),
+  ];
+  const on = (l: Level, sp: EnemySpawn[], p: Vec3, yaw = 0) => setupReal(sp, p, l, yaw) as unknown as World;
+  for (const [name, ground] of grounds) {
+    it(`${name}: noticed at 2.5, 6 and 12 m by his gait`, () => {
+      for (const [gait, far] of [['sneak', 2.5], ['walk', 6], ['run', 12]] as const) {
+        const w = on(ground(), [spawn(3201, at(0, 0, 0), 0, { groupId: 35 })], at(0, 0, 18), PI);
+        let d = Infinity;
+        for (let i = 0; i < 900 && !(ninja(w, 3201) as unknown as { seen: boolean }).seen; i++) {
+          w.step(toward(w, at(0, 0, 0), gait));
+          d = distXZ(w.player.pos, ninja(w, 3201).pos);
+        }
+        expect(d, gait).toBeLessThanOrEqual(far + 0.01);
+        expect(d, gait).toBeGreaterThan(far - 0.35);
+      }
+    });
+    it(`${name}: a sneaker passes behind a waiting ambush and kills from behind, its mate unaware; a runner springs it`, () => {
+      const w = on(ground(), [waiting(3211, 0, 0), waiting(3212, 7, 8)], at(-7, 0, -3), PI / 2);
+      for (let i = 0; i < 700 && w.player.pos.x < -0.3; i++) w.step(toward(w, at(0, 0, -3), 'sneak'));
+      expect(sprung(w)).toBe(0);
+      for (let i = 0; i < 300 && distXZ(w.player.pos, ninja(w, 3211).pos) > 1.8; i++) w.step(toward(w, ninja(w, 3211).pos, 'sneak'));
+      w.step(toward(w, ninja(w, 3211).pos, 'sneak', ['attack']));
+      for (let i = 0; i < 60; i++) w.step(scriptedInput(['sneak']));
+      expect(ninja(w, 3211).alive()).toBe(false);
+      expect(sprung(w)).toBe(0);
+      expect(ninja(w, 3212).awareness()).toBe('unaware');
+      const r = on(ground(), [waiting(3213, 0, 0, 0, { ambush: { at: at(0, 0, 40), radius: 2 } })], at(0, 0, -18));
+      for (let i = 0; i < 300 && !sprung(r); i++) r.step(toward(r, at(0, 0, 30), 'run'));
+      expect(sprung(r)).toBe(1);
+      expect(distXZ(r.player.pos, ninja(r, 3213).pos)).toBeGreaterThan(11);
+    });
+    it(`${name}: a chasing red runs no faster than he does`, () => {
+      const w = on(ground(), [spawn(3221, at(0, 0, -50), 0, { groupId: 36 })], at(0, 0, -44)), n = ninja(w, 3221);
+      let top = 0;
+      for (let i = 0; i < 480; i++) {
+        w.player.health.hp = w.player.health.max;
+        n.notice(w.ctx(), { ...w.player.pos }, 'group');
+        const z = n.pos.z;
+        w.step(scriptedInput(['forward']));
+        if (i > 60) top = Math.max(top, (n.pos.z - z) * 60);
+      }
+      expect(top).toBeGreaterThan(MOVE.dense.run - 0.4);
+      expect(top).toBeLessThan(MOVE.dense.run + 0.1);
+    });
+  }
 });

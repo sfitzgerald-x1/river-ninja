@@ -14,7 +14,7 @@ import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge,
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, springsWaiting, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth } from '../shared/growth';
 import { chestOf, yawToward } from '../shared/targeting';
 import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
@@ -473,6 +473,9 @@ export class NinjaActor implements EnemyActor {
   private aim: Vec3 | null = null;
   private progressRef = Infinity;
   private noProgress = 0;
+  /** Dense growth (trackProgress): its place at the last call, and the ground it has made toward him since it last counted. */
+  private strideFrom: Vec3 | null = null;
+  private stride = 0;
   private unreachable = false;
   private unreachableT = 0;
 
@@ -2003,6 +2006,8 @@ export class NinjaActor implements EnemyActor {
   private resetProgress(): void {
     this.progressRef = Infinity;
     this.noProgress = 0;
+    this.strideFrom = null;
+    this.stride = 0;
   }
 
   private combat(ctx: SimContext): void {
@@ -2038,7 +2043,7 @@ export class NinjaActor implements EnemyActor {
       const lk = this.lastKnown;
       this.role = 'chase';
       if (!lk) return;
-      this.trackProgress(ctx, Math.hypot(distXZ(this.pos, lk), lk.y - this.pos.y), distXZ(this.pos, lk), lk.y - this.pos.y, true);
+      this.trackProgress(ctx, Math.hypot(distXZ(this.pos, lk), lk.y - this.pos.y), distXZ(this.pos, lk), lk.y - this.pos.y, true, lk);
       this.moveTo(ctx, lk, NINJA.chaseSpeed, 0.8);
       return;
     }
@@ -2066,7 +2071,7 @@ export class NinjaActor implements EnemyActor {
         squad.releaseMelee(this.id);
         return;
       }
-      this.trackProgress(ctx, Math.hypot(dxz, dy), dxz, dy, !inMelee);
+      this.trackProgress(ctx, Math.hypot(dxz, dy), dxz, dy, !inMelee, target);
       const lead = squad.leadAttacker();
       if (TACTICS.pincer && lead && lead.id !== this.id) {
         this.pincerMelee(ctx, target, lead.pos, dxz, dy);
@@ -2918,7 +2923,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   /** Progress bookkeeping toward the player; flips `unreachable` after NINJA_AI.unreachableTime without progress. */
-  private trackProgress(ctx: SimContext, dist: number, dxz: number, dy: number, wantsCloser: boolean): void {
+  private trackProgress(ctx: SimContext, dist: number, dxz: number, dy: number, wantsCloser: boolean, him: Vec3): void {
     if (!wantsCloser) {
       this.resetProgress();
       return;
@@ -2928,6 +2933,16 @@ export class NinjaActor implements EnemyActor {
       this.progressRef = dist;
       this.noProgress = 0;
     } else this.noProgress += ctx.dt * (overhead ? NINJA_AI.overheadRate : 1);
+    // in DENSE growth it is held to his own pace: keeping up with him is progress although the gap does not shrink. The
+    // ground it makes TOWARD him counts, so one held up by a wall, or pacing along it, still gives up.
+    if (!overhead && denseDepth(ctx, this.pos) > 0) {
+      if (this.strideFrom && dxz > 1e-3) this.stride += ((this.pos.x - this.strideFrom.x) * (him.x - this.pos.x) + (this.pos.z - this.strideFrom.z) * (him.z - this.pos.z)) / dxz;
+      this.strideFrom = { ...this.pos };
+      if (this.stride >= NINJA_AI.progressStep) {
+        this.stride = 0;
+        this.noProgress = 0;
+      }
+    } else this.strideFrom = null;
     if (this.noProgress >= NINJA_AI.unreachableTime) {
       this.unreachable = true;
       this.unreachableT = 0;
@@ -2965,9 +2980,11 @@ export class NinjaActor implements EnemyActor {
       const inside = distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= NINJA_AI.ambushDy;
       // in DENSE growth his gait decides (perception.ts springsWaiting, every class's rule); anywhere else, the circle alone
       const cause = denseDepth(ctx, p.pos) > 0 ? springsWaiting(ctx, p, inside, this.stillWaiting(ctx, p.pos)) : inside ? 'circle' : null;
-      if (cause) this.springGroup(ctx, null, cause !== 'circle');
+      if (cause) this.springGroup(ctx, null, cause);
     }
     const sprung = this.squad!.ambushAt !== null;
+    // (its mates are up already, and now it senses him itself: being found does not hold it back)
+    if (sprung && this.found && sensesWaiting(ctx, p, this)) this.found = false;
     if (this.found) {
       // found: passive (the opening) while he stays close — unless the ambush is on and he has hit something else
       // AFTER finding it (ordered by sequence numbers, not by a time captured in a listener)
@@ -2985,14 +3002,14 @@ export class NinjaActor implements EnemyActor {
     }
     return this.inAmbush();
   }
-  /** The group's blades still lying in wait and not found, every one's discovery refreshed for his position first (so the
+  /** The group's blades still lying in wait, found or not, every one's discovery refreshed for his position first (so the
    *  answer does not depend on update order). */
   private stillWaiting(ctx: SimContext, pp: Vec3): NinjaActor[] {
     const out: NinjaActor[] = [];
     for (const a of ctx.actors) {
       if (!(a instanceof NinjaActor) || a.groupId !== this.groupId || !a.lurking || a.dead || a.retired || a.admission === 'inert') continue;
       a.updateFound(pp, ctx.time);
-      if (!a.found) out.push(a);
+      out.push(a);
     }
     return out;
   }
@@ -3027,10 +3044,12 @@ export class NinjaActor implements EnemyActor {
    * The group springs (once): every lurking ambush-marked member — except one the player has FOUND (it joins later) —
    * rises; ONE `ambush` event for the cover patch (the centroid of the ambushers' spawns); no strike starts before
    * ambushNoStrike after it. Discovery is evaluated for the WHOLE group against the player's pose now, before anyone
-   * springs (the outcome never depends on update order; a tie goes to discovery). `atHim`: a member noticed or heard him in
-   * dense growth, perhaps far from the road point: an unseen player is then looked for at that spot.
+   * springs (the outcome never depends on update order; a tie goes to discovery). `cause` 'noticed' / 'heard': a member
+   * sensed him in dense growth, perhaps far from the road point: an unseen player is then looked for at that spot, and a
+   * member that sensed him rises although he had found it.
    */
-  private springGroup(ctx: SimContext, struck: NinjaActor | null, atHim = false): void {
+  private springGroup(ctx: SimContext, struck: NinjaActor | null, cause: SpringCause = 'circle'): void {
+    const atHim = cause !== 'circle';
     const sq = this.squad ?? (this.squad = squadFor(ctx.physics, this.groupId));
     if (sq.ambushAt !== null) return;
     sq.ambushAt = ctx.time;
@@ -3051,7 +3070,10 @@ export class NinjaActor implements EnemyActor {
     const living = roster.filter((m) => !m.dead);
     // ONE group-level discovery pass against his pose NOW, before anyone springs (order-independent)
     const p = ctx.player;
-    if (p && p.alive()) for (const m of living) if (m.lurking && m !== struck) m.updateFound(p.pos, ctx.time);
+    if (p && p.alive()) for (const m of living) if (m.lurking && m !== struck) {
+      m.updateFound(p.pos, ctx.time);
+      if (atHim && sensesWaiting(ctx, p, m)) m.found = false;
+    }
     // the latch is set either way; the cue only when someone is left to rise (v5.2: a lethal blow on a solo lurker)
     if (living.length) ctx.events.emit('ambush', { groupId: this.groupId, pos: c, duration: NINJA_AI.ambushTell });
     for (const m of living) if (m.lurking && !m.found) m.spring(ctx, ctx.time, sq.ambushTarget);

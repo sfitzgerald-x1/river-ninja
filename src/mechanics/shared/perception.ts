@@ -166,9 +166,10 @@ export function detectionRate(s: Sighting, target: Actor, p: { detectTimeNear: n
   return (stealthOf(target).sneaking ? STEALTH.sneakDetectMul : 1) / time;
 }
 
-/** Does a listener at `listenerPos` (feet) hear `source` this step? Noise radius only — walls do not block sound. */
-export function canHear(listenerPos: Vec3, source: Actor): boolean {
-  const r = stealthOf(source).noiseRadius;
+/** Does a listener at `listenerPos` (feet) hear `source` this step? Noise radius only — walls do not block sound.
+ *  `hearing`: the listener's share of that radius (a class that hears less well). */
+export function canHear(listenerPos: Vec3, source: Actor, hearing = 1): boolean {
+  const r = stealthOf(source).noiseRadius * hearing;
   if (r <= 0) return false;
   const c = boxCenter(source.bounds());
   return Math.hypot(c.x - listenerPos.x, c.y - listenerPos.y - 1, c.z - listenerPos.z) <= r;
@@ -200,23 +201,27 @@ const WAITING_EYES: VisionParams = { range: NINJA.visionRange, halfAngleDeg: NIN
 /** Why a waiting group springs on this step: he is in its road circle ('circle': exactly the rule without dense growth);
  *  a member saw him sneaking in dense growth ('noticed'); or one heard him run or roll in it ('heard'). */
 export type SpringCause = 'circle' | 'noticed' | 'heard';
+/** Does this ONE waiting enemy notice him itself while he is in dense growth: a sneaker in front of it (noticesSneaker), or
+ *  a run or a roll it hears (`hearing`: the class's share of a noise's radius)? That he has "found" it (stood close beside
+ *  it) does not blind or deafen it: from behind he stays unseen, and silent, by the same rule. */
+export function sensesWaiting(ctx: SimContext, player: Actor, w: { pos: Vec3; yaw: number }, hearing = 1): boolean {
+  if (denseDepth(ctx, player.pos) <= 0) return false;
+  if (quietInDense(ctx, player)) return noticesSneaker(ctx, w, player);
+  return stealthOf(player).noiseRadius >= STEALTH.dense.noiseRun && canHear(w.pos, player, hearing);
+}
 /**
  * THE decision for a waiting group's road trigger, every class. `inside` = his feet are in the circle (the class's own
- * test). `waiting` = the group's living members still lying in wait and NOT found: refresh every member's `found` for his
- * position first, so the answer cannot depend on the order members update in. With no dense growth where he stands it is
- * exactly `inside`. Re-arm and "he must leave first" rules stay the caller's, on the plain circle.
- * After 'noticed' or 'heard' the group begins at the spot he was at, not at its road point (it still has to see or hear
- * him to attack).
+ * test). `waiting` = the group's living members still lying in wait, found or not. With no dense growth where he stands it
+ * is exactly `inside`. Re-arm and "he must leave first" rules stay the caller's, on the plain circle.
+ * What a member senses comes before the circle: heard on the very step he enters it, he was HEARD. After 'noticed' or
+ * 'heard' the group begins at the spot he was at, not at its road point (it still has to see or hear him to attack), and
+ * every member that senses him (sensesWaiting) rises, one he had found too.
  */
-export function springsWaiting(ctx: SimContext, player: Actor, inside: boolean, waiting: Iterable<{ pos: Vec3; yaw: number }>): SpringCause | null {
+export function springsWaiting(ctx: SimContext, player: Actor, inside: boolean, waiting: Iterable<{ pos: Vec3; yaw: number }>, hearing = 1): SpringCause | null {
   if (denseDepth(ctx, player.pos) <= 0) return inside ? 'circle' : null;
-  if (quietInDense(ctx, player)) {
-    for (const w of waiting) if (noticesSneaker(ctx, w, player)) return 'noticed';
-    return null;
-  }
-  if (inside) return 'circle';
-  if (stealthOf(player).noiseRadius >= STEALTH.dense.noiseRun) for (const w of waiting) if (canHear(w.pos, player)) return 'heard';
-  return null;
+  const quiet = quietInDense(ctx, player);
+  for (const w of waiting) if (sensesWaiting(ctx, player, w, hearing)) return quiet ? 'noticed' : 'heard';
+  return inside && !quiet ? 'circle' : null;
 }
 
 // ---------------------------------------------------------------------------
