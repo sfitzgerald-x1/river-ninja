@@ -29,7 +29,7 @@ it.each(['cedar','pine','maple','summer','blossom','bamboo'])('pairs all %s stud
   expect(crowns.length).toBeGreaterThan(0);
   for(const m of crowns) {
     const material=m.material as T.Material;
-    expect(!!material.defines?.INK_TREE_DOOR).toBe(kind!=='bamboo');
+    expect(material.defines?.INK_TREE_DOOR).toBe(1);
     expect(m.customDepthMaterial?.defines?.INK_TREE_DOOR).toBeUndefined();
   }
   if(kind==='blossom') expect(level.decor.filter(d=>d.kind==='maple')).toHaveLength(0);

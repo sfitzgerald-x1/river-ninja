@@ -87,6 +87,50 @@ it('shares wash uniforms but keeps ordinary, instanced and instance-coloured pro
   expect(dispose).toHaveBeenCalledTimes(3);
 });
 
+it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passes or shadow holes',async leg=>{
+  const level=makeTestLevel(),scene=new T.Scene();
+  level.solids=[]; level.paths=[]; level.zones=[]; level.forts=[]; level.rivers=[];
+  level.backdrop.snow={line:47,full:61};
+  level.decor=[{kind:'bamboo',id:1,pos:{x:.08,y:0,z:0},yaw:.4,scale:1,seed:1,tag:'cane',leg}];
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  await world.ready;
+  const camera=new T.PerspectiveCamera(60,1.6,.1,500);
+  camera.position.set(0,2,-5); camera.lookAt(0,1,1);
+  const player={id:1,kind:'player',height:1.8,hp:1,pos:{x:0,y:0,z:.5},vel:{x:0,y:0,z:6}} as CharacterView;
+  world.update(camera,1,1/60,[player]);
+  const seen:string[]=[];
+  scene.traverse(mesh=>{
+    if(!(mesh instanceof T.InstancedMesh) || !/^(canes-|bamboo-)/.test(mesh.name)) return;
+    const material=mesh.material as T.Material;
+    // A distant silhouette cannot enter the camera corridor.
+    if(mesh.name==='bamboo-horizon') {
+      expect(material.defines?.INK_HORIZON_CARD).toBe(1);
+      expect(material.defines?.INK_TREE_DOOR).toBeUndefined();
+      expect(mesh.count).toBe(0);
+      return;
+    }
+    if(mesh.name==='canes-shadow') {
+      expect(mesh.customDepthMaterial?.defines?.INK_TREE_DOOR).toBeUndefined();
+      expect(mesh.count).toBe(1);
+      return;
+    }
+    seen.push(mesh.name);
+    const shaft=mesh.name.startsWith('canes-');
+    expect(mesh.userData.sightSlots).toBeUndefined();
+    expect(material.defines?.INK_TREE_DOOR).toBe(1);
+    const source=shaft ? material as T.ShaderMaterial : T.ShaderLib.lambert;
+    const shader={vertexShader:source.vertexShader,fragmentShader:source.fragmentShader,uniforms:{...source.uniforms}};
+    material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
+    expect(shader.fragmentShader).toContain(shaft?'abs(finish-6.5)<1. && treeCoverage(p-cameraPosition)':'treeCoverage(-vViewPosition');
+    expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(0,1.08,.5,1));
+    if(mesh.name.endsWith('-near')) {
+      expect(mesh.count).toBe(1);
+      expect(mesh.instanceColor?.getZ(0)??0).toBe(leg===4?1:0);
+    }
+  });
+  expect(seen).toHaveLength(4);
+});
+
 it('opens both great cherries from bole through every streamed branch and blossom between the lens and player',async()=>{
   const journey=buildJourney(1), level=makeTestLevel(), scene=new T.Scene();
   // Keep the two actual placements, their columns and the camp fire (it selects

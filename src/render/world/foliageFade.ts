@@ -11,17 +11,16 @@ export const BRUSH = { start: 21, end: 30, far: 96 } as const;
 // A card takes exactly the screen samples that its detailed crown gives up.
 const shaderMain = /void main\s*\(\s*\)\s*\{/;
 const screenDoor = `
-  flat varying vec2 vGroveBand;
   float groveThreshold() {
     const mat4 ranks = mat4(0.,12.,3.,15., 8.,4.,11.,7., 2.,14.,1.,13., 10.,6.,9.,5.);
     ivec2 pixel = ivec2(gl_FragCoord.xy) & 3;
     return (ranks[pixel.x][pixel.y]+.5)/16.;
   }`;
 
-// The fragment position is after the trunk's fluting / branch morph. Open
-// just that part of the tree, not its whole height or neighbouring forks.
-// Reuse the colour shader's position; no new varyings or instance streams.
-const treeDoor = `
+// Shared by the grove and custom cane shaders. Use the position after
+// bending or morphing, so just the obstructing part of a stem opens.
+// No CPU occlusion checks, extra passes or per-instance fade stream.
+export const treeSight = screenDoor + `
   uniform vec4 groveChest;
   float treeCoverage(vec3 ray) {
     vec3 toBody=groveChest.xyz-cameraPosition;
@@ -109,12 +108,12 @@ export class FoliageFade {
       }
       const tree=material.defines?.INK_TREE_DOOR;
       if(tree) shader.uniforms.groveChest=this.chest;
-      shader.fragmentShader = screenDoor + (tree ? treeDoor : '') + '\n' + shader.fragmentShader.replace(shaderMain, `$&
+      shader.fragmentShader = 'flat varying vec2 vGroveBand;\n' + (tree ? treeSight : screenDoor) + '\n' + shader.fragmentShader.replace(shaderMain, `$&
         #ifdef INK_TREE_DOOR
-          // Finish 6 is hardwood/conifer; 7 is bamboo. The welded wash
-          // also shades props, so never punch through the rest of it.
+          // Finish 6 is wood, 7 bamboo, 7.25 a snow-loaded cane.
+          // p includes the spring bend. Never cut other welded props.
           #ifdef WELDED
-            if (groveChest.w>0. && abs(finish-6.)<.5 && treeCoverage(p-cameraPosition)<groveThreshold()) discard;
+            if (groveChest.w>0. && abs(finish-6.5)<1. && treeCoverage(p-cameraPosition)<groveThreshold()) discard;
           #else
             if (groveChest.w>0. && treeCoverage(-vViewPosition*mat3(viewMatrix))<groveThreshold()) discard;
           #endif

@@ -299,7 +299,7 @@ it('pins warm crowns and near shafts to pre-#356 and the reduced far index in a 
   level.backdrop.snow={line:47,full:61};
   level.decor=[.443,1,1].map((scale,i)=>({id:i,kind:'bamboo',pos:{x:i+1,y:6,z:1},yaw:.51,scale,seed:i,tag:'cane',leg:i===2?4:1}));
   const sight=new Sight(), grove=new Grove(level,undefined,undefined,undefined,undefined,sight);
-  const batches=new StemBatches(grove.stems,new T.MeshBasicMaterial(),new T.Vector3(1,1,0),sight);
+  const batches=new StemBatches(grove.stems,new T.MeshBasicMaterial(),new T.Vector3(1,1,0));
   // Captured on 20661ab4 with the same fixture. Include every dry vertex
   // stream, indices and first two placements; absent far tint meant zero.
   // Only the distant shaft's index changed: 8 sides and six profile rings.
