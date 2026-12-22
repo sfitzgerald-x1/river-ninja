@@ -20,9 +20,12 @@ export const BERSERKER = {
   turnRate: 10,
   visionRange: 18,
   hearingMul: 0.9,
-  rush: { telegraph: 0.65, speed: 15, maxDistance: 10, contactMargin: 0.1, damage: 1, recover: 1.4, wallStun: 1.5, minRange: 4.5, maxRange: 11, turnRate: 0.8, knockback: 11 },
+  rush: { telegraph: 0.65, speed: 15, maxDistance: 10, contactMargin: 0.1, damage: 1, recover: 1.4, wallStun: 1.5, minRange: 4.5, maxRange: 11, turnRate: 0.6, lock: 0, knockback: 11 },
   chop: { telegraph: 0.75, flight: 0.55, radius: 2.2, damage: 1, recover: 1.2, minRange: 3.2, maxRange: 8, apex: 1.9, band: 0.9, knockback: 9 },
   combo: { telegraph: 0.5, active: 0.1, gap: 0.42, swings: 2, range: 1.7, arcDeg: 140, damage: 1, recover: 0.9, start: 2.8, stepIn: 1.1, stepSpeed: 5.5, stand: 1.35, knockback: 7 },
+  // rush.turnRate and rush.lock are the KING'S: he turns onto the player for his whole wind-up and fixes his line only as he
+  // starts to run (lock 0). The lead: "a lesson that is wrong for its exam is worse than a slightly harder lesson". (lock =
+  // s before the run at which the line would be fixed: measured at 0.3 for the user's choice, not chosen.)
   /** Damage taken OUTSIDE his openings (the King's is 0.5). 1 = none taken off: measured, not needed at 230 health. */
   guardedTakenMul: 1,
   /** Damage taken in a wall stun (the King's stunDamageMul). */

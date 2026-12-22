@@ -150,11 +150,11 @@ const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 
 const add = (rs: Record<string, number>[]) => rs.reduce<Record<string, number>>((o, r) => (Object.entries(r).forEach(([k, v]) => (o[k] = (o[k] ?? 0) + v)), o), {});
 
 /** One row: `duel hp=190 chop=1 guard=0.5 pace=0.8,1.2 spring=6 twice=never rec=1.4 hearts=4 bot=spam n=40`; what it leaves out is the game's. */
-const BASE = { hp: BERSERKER.hp as number, guard: BERSERKER.guardedTakenMul as number, chop: BERSERKER.chop.damage as number, lo: BERSERKER.decideMin as number, hi: BERSERKER.decideMax as number, spring: BERSERKER.springBack as number, twice: BERSERKER.neverTwice as boolean, rec: BERSERKER.rush.recover as number };
+const BASE = { hp: BERSERKER.hp as number, guard: BERSERKER.guardedTakenMul as number, chop: BERSERKER.chop.damage as number, lo: BERSERKER.decideMin as number, hi: BERSERKER.decideMax as number, spring: BERSERKER.springBack as number, twice: BERSERKER.neverTwice as boolean, rec: BERSERKER.rush.recover as number, lock: BERSERKER.rush.lock as number, turn: BERSERKER.rush.turnRate as number };
 function measure(spec: string): string {
   const [name, ...rest] = spec.trim().split(/\s+/);
   const o = Object.fromEntries(rest.map((x) => x.split('='))) as Record<string, string | undefined>;
-  const table = BERSERKER as unknown as { hp: number; guardedTakenMul: number; chop: { damage: number }; decideMin: number; decideMax: number; springBack: number; neverTwice: boolean; rush: { recover: number } };
+  const table = BERSERKER as unknown as { hp: number; guardedTakenMul: number; chop: { damage: number }; decideMin: number; decideMax: number; springBack: number; neverTwice: boolean; rush: { recover: number; lock: number; turnRate: number } };
   table.hp = Number(o.hp ?? BASE.hp);
   table.guardedTakenMul = Number(o.guard ?? BASE.guard);
   table.chop.damage = Number(o.chop ?? BASE.chop);
@@ -162,6 +162,8 @@ function measure(spec: string): string {
   table.springBack = Number(o.spring ?? BASE.spring);
   table.neverTwice = o.twice ? o.twice === 'never' : BASE.twice;
   table.rush.recover = Number(o.rec ?? BASE.rec);
+  table.rush.lock = Number(o.lock ?? BASE.lock);
+  table.rush.turnRate = Number(o.turn ?? BASE.turn);
   const row = { ...ROWS[name], ...(o.hearts ? { hearts: Number(o.hearts) } : {}) };
   const n = Number(o.n ?? 60);
   const rs = Array.from({ length: n }, (_, k) => fight(row, (o.bot ?? 'fighter') as BotKind, k + 1, o.power === 'berserk'));

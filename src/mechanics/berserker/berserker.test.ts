@@ -2,9 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import type { HitInfo } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import { distXZ, type Vec3 } from '../../core/math';
+import { angleDiff, distXZ, type Vec3 } from '../../core/math';
 import { findAssassinationTarget, isMajorEnemy } from '../shared/perception';
-import { AMBUSH, KNOCKDOWN } from '../shared/tuning';
+import { AMBUSH, BANDIT_KING, KNOCKDOWN } from '../shared/tuning';
 import { arenaLevel, arenaSpawns } from './arena';
 import { BERSERKER as B, type BerserkerAttack } from './index';
 import { alert, at, flat, setup, solid, spawn, zone, type World } from './testkit';
@@ -82,6 +82,141 @@ describe('his three attacks', () => {
     until(w, () => b.debug().action === 'recover');
     expect(w.events('hit', (p) => p.targetId === w.player.id)).toEqual([]);
     expect(Math.abs(b.pos.x)).toBeLessThan(0.3);
+  });
+
+  it('he turns with the player until he runs, as the King does; the lane published then holds every place he can hurt', () => {
+    const inside = (t: Record<string, unknown>, p: { x: number; z: number }) => {
+      const a = t.a as Vec3;
+      const b = t.b as Vec3;
+      const l = Math.hypot(b.x - a.x, b.z - a.z);
+      const u = { x: (b.x - a.x) / l, z: (b.z - a.z) / l };
+      const along = (p.x - a.x) * u.x + (p.z - a.z) * u.z;
+      return along >= -1e-6 && along <= l + 1e-6 && Math.abs((p.x - a.x) * u.z - (p.z - a.z) * u.x) <= (t.halfWidth as number) + 1e-6;
+    };
+    // open ground, a trunk he glances off, a wall, a lip; the player darts sideways as the line is fixed
+    const grounds = [flat(), flat([solid(0.3, 0, 1, 1.2, 9, 1.9, { tag: 'trunk', shape: 'cylinder' })]), flat([solid(-4, 0, -3, 4, 4, -2)]), flat([], [], (_x, z) => (z < -1 ? -8 : 0))];
+    for (const [k, level] of grounds.entries())
+      for (const dart of [-6, 0, 6]) {
+        const { w, b } = startAt('rush', 7, level);
+        const aim = b.yaw;
+        let shown: ReturnType<typeof b.view>['rushAim'];
+        until(w, () => w.events('groundTell').length > 0, 1, () => {
+          immortal(w)();
+          w.player.pos.x += dart * FIXED_DT;
+          shown = b.view().rushAim ?? shown;
+        });
+        if (dart) expect(Math.abs(angleDiff(aim, b.yaw))).toBeGreaterThan(0.2);
+        expect(Math.abs(angleDiff(aim, b.yaw))).toBeLessThanOrEqual(BANDIT_KING.charge.turnRate * (B.rush.telegraph + 2 * FIXED_DT));
+        const tell = w.events('groundTell')[0];
+        const yaw = b.yaw;
+        expect(tell.p).toMatchObject({ kind: 'rushLane', litEvent: true });
+        // the lane shown while he still turned swings into exactly this one, then goes
+        expect(distXZ(shown!.a, tell.p.a as Vec3)).toBeLessThan(0.05);
+        expect(distXZ(shown!.b, tell.p.b as Vec3)).toBeLessThan(0.6);
+        expect(b.view().rushAim).toBeUndefined();
+        expect(tell.time - w.events('enemyTelegraph')[0].time).toBeCloseTo(B.rush.telegraph - B.rush.lock, 1);
+        const each = () => {
+          immortal(w)();
+          w.player.pos.x += dart * FIXED_DT;
+          expect(inside(tell.p, b.pos)).toBe(true);
+          expect(b.yaw).toBe(yaw);
+        };
+        until(w, () => b.debug().action === 'recover' || b.debug().action === 'stun', 3, each);
+        const order = w.log.filter((e) => e.type.startsWith('groundTell') || (e.type === 'hit' && e.p.targetId === w.player.id)).map((e) => e.type);
+        expect(order.filter((x) => x !== 'hit')).toEqual(['groundTell', 'groundTellLit', 'groundTellEnd']);
+        if (order.includes('hit')) expect(order.indexOf('hit')).toBe(2);
+        expect(Math.abs(w.events('groundTellLit')[0].time - tell.time - (tell.p.dangerStart as number)), `ground ${k}`).toBeLessThan(1.5 * FIXED_DT);
+        if (dart === 0 && k === 0) expect(order).toContain('hit');
+      }
+  });
+
+  it('a trunk he only clips with a shoulder stuns him too, as it would the King', () => {
+    for (const off of [0, 0.35, 0.65]) {
+      const { w, b } = startAt('rush', 7, flat([solid(off - 0.45, 0, -2.5, off + 0.45, 9, -1.6, { tag: 'trunk', shape: 'cylinder' })]));
+      until(w, () => b.debug().action === 'rush', 2, immortal(w));
+      Object.assign(w.player.pos, at(-4, 0, 0));
+      until(w, () => b.debug().action !== 'rush', 2);
+      expect(b.debug().action, `trunk ${off} m off his line`).toBe('stun');
+    }
+  });
+
+  it('losing sight of the player mid-warning: the lane stays, he runs at the last place he saw him, and only who stands there is hit', () => {
+    for (const stepsAside of [false, true]) {
+      const { w, b } = startAt('rush', 7, flat(stepsAside ? [solid(1, 0, 1.5, 5, 4, 2)] : []));
+      const start = w.sim.time;
+      let steps = 0;
+      let lanes = 0;
+      let blind = 0;
+      const each = () => {
+        const gone = w.sim.time - start >= 0.3;
+        immortal(w, stepsAside && gone ? at(2, 0, 0) : at(0, 0, 0))();
+        // (unseen where he stands: as if he had turned invisible)
+        if (gone && !stepsAside) (w.player as { stealth(): object }).stealth = () => ({ sneaking: false, hidden: true, noiseRadius: 0, phased: true, untargetable: true });
+        if (b.debug().action === 'tell') {
+          steps++;
+          if (b.view().rushAim) lanes++;
+          if (gone) blind++;
+        }
+      };
+      w.step();
+      until(w, () => b.debug().action === 'rush', 2, each);
+      expect(blind).toBeGreaterThan(15);
+      expect(lanes).toBe(steps);
+      expect(Math.abs(angleDiff(b.yaw, Math.PI))).toBeLessThan(0.1); // at 0, 0: where he last saw him
+      until(w, () => b.debug().action !== 'rush', 2, each);
+      expect(w.events('hit', (p) => p.targetId === w.player.id).length).toBe(stepsAside ? 0 : 1);
+    }
+  });
+
+  it('he never starts a warning at a player he has neither seen nor heard for 0.6 s', () => {
+    const w = setup([spawn(701, at(0, 0, 9))], at(0, 0, 0));
+    const b = w.berserkers()[0];
+    w.step();
+    alert(w, b);
+    (w.player as { stealth(): object }).stealth = () => ({ sneaking: false, hidden: true, noiseRadius: 0, phased: true, untargetable: true });
+    const t0 = w.sim.time;
+    w.run(12, immortal(w, at(0, 0, 0)));
+    expect(w.events('enemyTelegraph').filter((e) => e.time - t0 > 0.6 + 2 * FIXED_DT)).toEqual([]);
+    expect(b.awareness()).not.toBe('alert');
+  });
+
+  it('thick growth: he never rushes or leaps into it or out of it, and a rush past the player ends at its edge', () => {
+    const cane = zone('thicket', -20, -2, -20, 20, 4, -2);
+    // the growth begins 2 m behind the player: the run ends before it
+    const { w, b } = startAt('rush', 6, flat([], [cane]));
+    until(w, () => b.debug().action === 'recover', 3, immortal(w));
+    expect(b.pos.z).toBeGreaterThan(-2);
+    // the player stands in it, then the berserker does: walking and swinging only
+    for (const [his, hers] of [[at(0, 0, 4), at(0, 0, -4)], [at(0, 0, -9), at(0, 0, 0)]] as const) {
+      const w2 = setup([spawn(701, his, Math.atan2(hers.x - his.x, hers.z - his.z))], hers, flat([], [cane]));
+      const b2 = w2.berserkers()[0];
+      w2.step();
+      alert(w2, b2);
+      w2.run(12, () => {
+        immortal(w2, hers)();
+        const d = b2.debug();
+        if (d.attack === 'rush' || d.attack === 'chop') {
+          expect(b2.pos.z).toBeGreaterThan(-2);
+          expect(hers.z).toBeGreaterThan(-2);
+        }
+      });
+      expect(b2.stats.combo).toBeGreaterThan(0);
+    }
+  });
+
+  it('a heavy hit early in the warning leaves no lane on the ground; he starts no rush across a shrine', () => {
+    const { w, b } = startAt('rush', 7);
+    w.run(0.2, immortal(w));
+    b.receiveHit(hitOf(w, { heavy: true }), w.ctx());
+    w.run(0.5, immortal(w));
+    expect(w.log.filter((e) => e.type.startsWith('groundTell'))).toEqual([]);
+    const level = flat();
+    level.checkpoints = [{ id: 1, pos: at(0, 0, 3), radius: 4, shrine: true } as never];
+    const w2 = setup([spawn(701, at(0, 0, 8))], at(0, 0, -1.5), level);
+    w2.step();
+    alert(w2, w2.berserkers()[0]);
+    w2.run(1.5, immortal(w2, at(0, 0, -1.5)));
+    expect(w2.events('enemyTelegraph', (p) => p.kind === 'rush')).toEqual([]);
   });
 
   it('a wall stuns him, and he takes half as much again while stunned', () => {

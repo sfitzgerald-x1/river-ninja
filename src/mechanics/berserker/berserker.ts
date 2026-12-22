@@ -145,7 +145,12 @@ export class BerserkerActor implements EnemyActor {
   private rushFrom: Vec3 | null = null;
   private leapFrom: Vec3 | null = null;
   private leapTo: Vec3 | null = null;
-  private chopTell: { id: number; events: SimContext['events']; off: () => void } | null = null;
+  /** The announced ground warning of the attack under way: the chop's landing, or the rush's lane once its line is fixed. */
+  private groundWarning: { id: number; events: SimContext['events']; off: () => void; lit: boolean } | null = null;
+  /** While his aim still turns: the ground he would cover if he ran on this step (view().rushAim). */
+  private rushAim: { a: Vec3; b: Vec3; halfWidth: number } | null = null;
+  /** The rush's line is fixed (as he starts to run; rush.lock s earlier if set): he neither turns nor gives way. */
+  private locked = false;
   private decideIn = 0;
   private waiting = false;
   /** Sim time his last strike ended (the partner's turn starts pair.gap later). */
@@ -573,6 +578,12 @@ export class BerserkerActor implements EnemyActor {
       this.health.damage(this.health.hp);
       this.die(false, null);
     }
+    // after this step's turn, so it is where he aims NOW
+    this.rushAim = null;
+    if (this.action === 'tell' && this.attack === 'rush' && !this.locked && !this.dead) {
+      const { a, b, halfWidth } = this.laneAlong(ctx, this.yaw);
+      this.rushAim = { a, b, halfWidth };
+    }
     this.refreshAnim();
     this.tickAnim(ctx.time, dt);
   }
@@ -795,6 +806,8 @@ export class BerserkerActor implements EnemyActor {
   /** The first 3 m of the lane walkable, and no other enemy standing in it. */
   private laneClear(ctx: SimContext, at: Vec3): boolean {
     const f = forwardFromYaw(yawToward(this.pos, at));
+    // no thick growth between them (beyond him the run ends at its edge)
+    for (let s = 0, d = distXZ(this.pos, at); s <= d + 0.5; s += 0.5) if (this.inGrowth(ctx, this.pos.x + f.x * s, this.pos.y, this.pos.z + f.z * s)) return false;
     const from = { ...this.pos };
     for (let s = 0.5; s <= 3; s += 0.5) {
       const x = this.pos.x + f.x * s;
@@ -806,6 +819,9 @@ export class BerserkerActor implements EnemyActor {
       from.y = y;
       from.z = z;
     }
+    // nor across a resume shrine's ground
+    const end = { x: this.pos.x + f.x * B.rush.maxDistance, y: this.pos.y, z: this.pos.z + f.z * B.rush.maxDistance };
+    if ((ctx.level.checkpoints ?? []).some((c) => c.shrine && segmentDistXZ(this.pos, end, c.pos) <= B.shrine && Math.abs(c.pos.y - this.pos.y) <= 3)) return false;
     for (const o of ctx.actors) {
       if (o === this || !o.alive() || o.faction !== this.faction || Math.abs(o.pos.y - this.pos.y) > H) continue;
       const dx = o.pos.x - this.pos.x;
@@ -839,6 +855,7 @@ export class BerserkerActor implements EnemyActor {
     this.once = new HitOnce();
     this.swingIdx = 0;
     this.stepLeft = a === 'combo' ? B.combo.stepIn : 0;
+    this.locked = false;
     this.prog = null;
     this.wantYaw = yawToward(this.pos, at);
     this.setAction('tell', tell);
@@ -856,13 +873,12 @@ export class BerserkerActor implements EnemyActor {
     switch (this.action) {
       case 'tell':
       case 'retell':
-        if (at) this.wantYaw = yawToward(this.pos, at);
+        if (at && !this.locked) this.wantYaw = yawToward(this.pos, at);
+        if (this.attack === 'rush' && !this.locked && this.actionT >= this.actionLen - B.rush.lock - 1e-9) this.fixLane(ctx);
         if (this.attack === 'combo' && at) this.stepIn(ctx, at);
         if (!done) break;
         this.attackYaw = this.yaw;
         if (this.attack === 'rush') {
-          this.rushLeft = B.rush.maxDistance;
-          this.rushFrom = { ...this.pos };
           this.setAction('rush', B.rush.maxDistance / B.rush.speed);
         } else if (this.attack === 'chop') this.takeOff(ctx, at ?? this.pos);
         else {
@@ -913,7 +929,7 @@ export class BerserkerActor implements EnemyActor {
   /** An attack cut short (a heavy hit, death, a lost target): everything it holds goes back. */
   private dropAttack(): void {
     if (this.striking()) this.strikeEnd = this.now;
-    this.cancelChopTell();
+    this.settleWarning();
     this.releaseClaims();
     if (this.action !== 'none' && this.action !== 'down' && this.action !== 'getUp') this.setAction('none', 0);
     this.attack = null;
@@ -928,7 +944,10 @@ export class BerserkerActor implements EnemyActor {
     shotBookFor(own).cancel(this.id);
   }
   private setAction(a: BerserkerAction, len: number): void {
-    if (this.action === 'leap' && a !== 'leap') this.cancelChopTell();
+    if (a !== 'rush' && a !== 'leap') {
+      this.settleWarning();
+      this.locked = false;
+    }
     this.action = a;
     this.actionT = 0;
     this.actionLen = len;
@@ -969,7 +988,56 @@ export class BerserkerActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- RUSH
+  /**
+   * His line is fixed (as he starts to run, like the King's): from here he neither turns nor is shoved, and the lane published now is
+   * exactly the ground the run can hurt — his body and the player's at the sides and both ends (contract 'rushLane').
+   */
+  private fixLane(ctx: SimContext): void {
+    this.locked = true;
+    this.attackYaw = this.wantYaw = this.yaw;
+    this.vel = { x: 0, y: this.vel.y, z: 0 };
+    const lane = this.laneAlong(ctx, this.yaw);
+    this.rushLeft = lane.run;
+    this.rushFrom = { ...this.pos };
+    // the run's first step comes one step after the tell's last
+    const dangerStart = (Math.max(0, Math.ceil((this.actionLen - this.actionT - 1e-9) / ctx.dt)) + 1) * ctx.dt;
+    const tellId = this.openWarning(ctx);
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'rushLane', a: lane.a, b: lane.b, halfWidth: lane.halfWidth, startTime: ctx.time, dangerStart, duration: dangerStart + this.rushLeft / B.rush.speed + ctx.dt, tellId, litEvent: true });
+  }
+  /**
+   * The ground a rush along `yaw` from here would hurt: how far he would get (`run`: to a lip, water or thick growth, or a
+   * hand's breadth into whatever stops him) and its rectangle, his body and the player's included. ONE function for the lane
+   * he will be held to and for the one shown while he still turns (view().rushAim), so the two never disagree.
+   */
+  private laneAlong(ctx: SimContext, yaw: number): { a: Vec3; b: Vec3; halfWidth: number; run: number } {
+    const f = forwardFromYaw(yaw);
+    let len = 0;
+    const at = { ...this.pos };
+    while (len < B.rush.maxDistance - 1e-9) {
+      const x = this.pos.x + f.x * (len + 0.1);
+      const z = this.pos.z + f.z * (len + 0.1);
+      if (!this.supported(ctx, at, x, z, AI.rushDrop) || this.inGrowth(ctx, x, at.y, z)) break;
+      const y = Math.max(ctx.physics.groundHeight(x, z, at.y + MOVE.stepHeight + 0.05).y, at.y - AI.rushDrop);
+      if (!ctx.physics.isFree(bodyBox({ pos: { x, y: y + 0.05, z }, radius: R * 0.98, height: H - 0.1 }))) {
+        len += 0.5;
+        break;
+      }
+      at.x = x;
+      at.y = y;
+      at.z = z;
+      len += 0.1;
+    }
+    const run = Math.min(len, B.rush.maxDistance);
+    const halfWidth = R + B.rush.contactMargin + BODY_SIZE.player.radius;
+    return {
+      a: { x: this.pos.x - f.x * halfWidth, y: this.pos.y, z: this.pos.z - f.z * halfWidth },
+      b: { x: this.pos.x + f.x * (run + halfWidth), y: at.y, z: this.pos.z + f.z * (run + halfWidth) },
+      halfWidth,
+      run,
+    };
+  }
   private runRush(ctx: SimContext): void {
+    this.lightWarning(); // he can hurt from his first step on
     const f = forwardFromYaw(this.attackYaw);
     const step = Math.min(B.rush.speed * ctx.dt, this.rushLeft);
     if (step <= 1e-6 || !this.supported(ctx, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step, AI.rushDrop)) {
@@ -981,6 +1049,9 @@ export class BerserkerActor implements EnemyActor {
     const c = ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
     this.rushLeft -= step;
+    // he never slides out of his lane: a glance off something hard ends the run where he last stood on the line
+    const aside = Math.abs((this.pos.x - start.x) * f.z - (this.pos.z - start.z) * f.x);
+    if (aside > 0.02) this.pos = { ...start };
     this.vel = { x: (this.pos.x - start.x) / ctx.dt, y: 0, z: (this.pos.z - start.z) / ctx.dt };
     // BODY CONTACT: his footprint swept along this step (the King's rule)
     const reach = R + B.rush.contactMargin;
@@ -999,7 +1070,8 @@ export class BerserkerActor implements EnemyActor {
     if (this.dead || this.action !== 'rush') return;
     const went = (this.pos.x - start.x) * f.x + (this.pos.z - start.z) * f.z;
     if (went >= step * 0.5) return;
-    const wall = c.walls.find((w) => w.normal.x * f.x + w.normal.z * f.z < -0.5);
+    // whatever tall thing stops him stuns him, square on or clipped at a shoulder (the King's rule)
+    const wall = c.walls.find((w) => w.normal.x * f.x + w.normal.z * f.z < -0.05);
     const top = !wall ? -Infinity : wall.solid ? wall.solid.box.max.y : ctx.physics.terrainHeight(this.pos.x + f.x * (R + 1), this.pos.z + f.z * (R + 1));
     if (wall && top - this.pos.y >= AI.rushWall) {
       this.stats.wallStuns++;
@@ -1028,13 +1100,14 @@ export class BerserkerActor implements EnemyActor {
   }
   /** Where a chop at `at` lands: at the player's own feet, else short of him on the same line; null when nothing will do. */
   private chopLanding(ctx: SimContext, at: Vec3): Vec3 | null {
+    if (this.inGrowth(ctx, this.pos.x, this.pos.y, this.pos.z)) return null;
     const g = ctx.physics.groundHeight(at.x, at.z, at.y + 0.3).y; // under him, if he is in the air
     const d = distXZ(this.pos, at);
     for (const back of [0, 0.7, 1.4]) {
       if (back > 0 && back > d - 0.5) break;
       const f = d > 1e-3 ? 1 - back / d : 1;
       const s = this.landable(ctx, this.pos.x + (at.x - this.pos.x) * f, this.pos.z + (at.z - this.pos.z) * f, g);
-      if (s && Math.abs(s.y - g) <= 0.6 && this.arcClear(ctx, s, B.chop.apex, B.chop.flight)) return s;
+      if (s && Math.abs(s.y - g) <= 0.6 && !this.inGrowth(ctx, s.x, s.y, s.z) && this.arcClear(ctx, s, B.chop.apex, B.chop.flight)) return s;
     }
     return null;
   }
@@ -1051,19 +1124,33 @@ export class BerserkerActor implements EnemyActor {
     if (distXZ(this.pos, land) > 0.1) this.yaw = this.attackYaw = this.wantYaw = yawToward(this.pos, land);
     this.setAction('leap', B.chop.flight);
     ctx.events.emit('dropStart', { ownerId: this.id, from: { ...this.pos }, to: { ...land }, duration: B.chop.flight, radius: B.chop.radius });
-    const id = nextTellId(ctx.physics, this.id);
-    this.chopTell = { id, events: ctx.events, off: ctx.events.on('playerDied', () => this.cancelChopTell()) };
+    const id = this.openWarning(ctx);
     // (the flight's clock starts on the next step: the King's lower bound for the landing tick)
     const dangerStart = ctx.dt + B.chop.flight - FIXED_DT;
     ctx.events.emit('groundTell', { ownerId: this.id, kind: 'landing', a: { ...land }, radius: BERSERKER_CHOP_REACH, duration: dangerStart + AI.chopLit, startTime: ctx.time, tellId: id, dangerStart, litEvent: true });
     ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
   }
-  private cancelChopTell(): void {
-    const t = this.chopTell;
-    if (!t) return;
-    this.chopTell = null;
-    t.off();
-    t.events.emit('groundTellCancel', { ownerId: this.id, tellId: t.id });
+  /** Open this attack's announced ground warning; it is called off on the very tick the player dies. */
+  private openWarning(ctx: SimContext): number {
+    this.settleWarning();
+    const id = nextTellId(ctx.physics, this.id);
+    this.groundWarning = { id, events: ctx.events, off: ctx.events.on('playerDied', () => this.settleWarning()), lit: false };
+    return id;
+  }
+  /** The tick it can first hurt, before any damage check. */
+  private lightWarning(): void {
+    const g = this.groundWarning;
+    if (!g || g.lit) return;
+    g.lit = true;
+    g.events.emit('groundTellLit', { ownerId: this.id, tellId: g.id });
+  }
+  /** Retire it once: called off if it never lit, ended if it did. */
+  private settleWarning(): void {
+    const g = this.groundWarning;
+    if (!g) return;
+    this.groundWarning = null;
+    g.off();
+    g.events.emit(g.lit ? 'groundTellEnd' : 'groundTellCancel', { ownerId: this.id, tellId: g.id });
   }
   private runLeap(ctx: SimContext, done: boolean): void {
     const chop = this.action === 'leap';
@@ -1090,15 +1177,17 @@ export class BerserkerActor implements EnemyActor {
       this.setAction('standUp', AI.hopRecover);
       return;
     }
-    const tell = this.chopTell;
-    this.chopTell = null;
-    tell?.off();
-    if (tell) ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: tell.id });
+    this.lightWarning();
     for (const t of targetsInRing(ctx, at, B.chop.radius / 2, B.chop.radius, B.chop.band, hostileTo(this.faction)))
       if (this.contact(ctx, t)) deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: B.chop.damage, heavy: true, knockback: B.chop.knockback, from: at }));
-    if (tell) ctx.events.emit('groundTellEnd', { ownerId: this.id, tellId: tell.id });
+    this.settleWarning();
     ctx.events.emit('shake', { trauma: 0.4 });
     this.endStrike(ctx, 'recover', B.chop.recover);
+  }
+  /** Is a body of his at x / z (feet `y`) in thick growth? He neither rushes nor leaps from it or into it. (Every thicket for
+   *  now; the shared dense-growth rule replaces this when it lands.) */
+  private inGrowth(ctx: SimContext, x: number, y: number, z: number): boolean {
+    return ctx.physics.inZone(bodyBox({ pos: { x, y: y + 0.05, z }, radius: R, height: H }), 'thicket');
   }
   /** Ground he never springs onto: thick growth, or in a fort's gate (on the way or at the end). */
   private barredGround(ctx: SimContext, to: Vec3): boolean {
@@ -1120,7 +1209,7 @@ export class BerserkerActor implements EnemyActor {
       const spot = this.landable(ctx, x, z, this.pos.y);
       if (!spot || Math.abs(spot.y - this.pos.y) > AI.sameLevel || !this.arcClear(ctx, spot, AI.hopApex, AI.hopFlight)) continue;
       if (ctx.actors.some((o) => o !== this && o.alive() && distXZ(o.pos, spot) < R + 0.6 && Math.abs(o.pos.y - spot.y) < H)) continue;
-      if (this.barredGround(ctx, spot)) continue;
+      if (this.barredGround(ctx, spot) || this.atShrine(ctx, spot)) continue;
       // he likes the side from which something hard stands behind the player: who steps aside sees him run into it
       const stun = this.runsIntoWall(ctx, spot, at);
       if (!to || stun) to = spot;
@@ -1274,7 +1363,7 @@ export class BerserkerActor implements EnemyActor {
       if (!rooted && this.jumpWish && this.grounded && this.vel.y <= 0) this.vel.y = NINJA.jumpSpeed;
     }
     const drop = this.pushing ? AI.pushDrop : AI.maxDrop;
-    if (!this.dead && !this.topExit) applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
+    if (!this.dead && !this.topExit && !this.locked) applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
     // never a step off a deeper drop or into deep water (one already there is never held)
     if (!this.topExit && (this.vel.x !== 0 || this.vel.z !== 0) && !this.supported(ctx, this.pos, this.pos.x + this.vel.x * dt, this.pos.z + this.vel.z * dt, drop) && this.supported(ctx, this.pos, this.pos.x, this.pos.z, drop)) {
       const l = Math.hypot(this.vel.x, this.vel.z);
@@ -1282,7 +1371,7 @@ export class BerserkerActor implements EnemyActor {
       this.vel.x = this.vel.z = 0;
       this.pushing = false;
     }
-    if (!this.dead && !this.seated && (this.action === 'none' || stepping)) {
+    if (!this.dead && !this.seated && !this.locked && (this.action === 'none' || stepping)) {
       const rate = !stepping ? B.turnRate : this.attack === 'rush' ? B.rush.turnRate : this.attack === 'chop' ? AI.chopTurn : AI.comboTurn;
       this.yaw = wrapAngle(this.yaw + clamp(angleDiff(this.yaw, this.wantYaw), -rate * dt, rate * dt));
     }
@@ -1389,6 +1478,7 @@ export class BerserkerActor implements EnemyActor {
       ...(this.left ? { presence: 0 } : {}),
       ...(tell ? { telegraph: this.tellKind(), ...(committed ? { telegraphCommitted: true } : {}) } : {}),
       ...(phase ? { attackPhase: phase } : {}),
+      ...(this.rushAim ? { rushAim: { ...this.rushAim } } : {}),
     };
   }
 
