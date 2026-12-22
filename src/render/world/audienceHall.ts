@@ -156,12 +156,27 @@ class Hall {
   }
 }
 
-export function audienceHall(level: Level, field: Heightfield) {
+export function audienceHall(level: Level, field: Heightfield, ground: T.BufferGeometry) {
   const roof = level.drawn?.find(d => d.kind === 'roof' && d.tag === 'palace-hall-roof');
   if (!roof) return;
   const { min, max } = roof.box;
   const x = (min.x + max.x) / 2, z = (min.z + max.z) / 2;
   const w = max.x - min.x, d = max.z - min.z;
+  // At the foot of the walls the bilinear surface bends. The coarser snow
+  // triangles can cut through the boards there by up to ground.ts's 49 mm
+  // tolerance. Recess the underpaint, never the boards or the heightfield.
+  // Only touch the original row-major posts: their neighbours lie inside
+  // the supporting walls or under the roof. Stop a cell short of open snow.
+  const { cellSize, cols, originX, originZ } = field.data;
+  const p = ground.attributes.position;
+  const first = Math.ceil((min.x - originX) / cellSize);
+  const last = Math.floor((max.x - originX) / cellSize);
+  for (let j = Math.ceil((min.z - originZ) / cellSize); originZ + (j + 1) * cellSize <= max.z; ++j) {
+    for (let i = first; i <= last; ++i) {
+      const k = j * cols + i;
+      p.setY(k, p.getY(k) - .05);
+    }
+  }
   const art = new Hall();
   art.box(soot, x, min.y + .57, z, w, .46, d);
   for (let i = 0; i < 10; ++i) art.box(umber, x, min.y + .18, min.z + .27 + i * 1.91, w, .36, .29);

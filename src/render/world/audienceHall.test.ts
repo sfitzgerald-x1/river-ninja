@@ -4,6 +4,7 @@ import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
 import { RoofMask } from '../vfx/snow';
 import { audienceHall } from './audienceHall';
+import { ground } from './ground';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -17,9 +18,12 @@ it('dresses the real hall in one opaque draw, with a flush, sheltered floor and 
     onLoad?.(atlas);
     return atlas;
   });
-  expect(audienceHall({ ...level, drawn: [] }, field)).toBeUndefined();
+  const snow = ground(level.terrain, new T.MeshBasicMaterial(), level.solids);
+  const pos = snow.geometry.attributes.position;
+  const oldY = Float32Array.from({ length: pos.count }, (_, i) => pos.getY(i));
+  expect(audienceHall({ ...level, drawn: [] }, field, snow.geometry)).toBeUndefined();
   expect(load).not.toHaveBeenCalled();
-  const { mesh, ready, cover } = audienceHall(level, field)!;
+  const { mesh, ready, cover } = audienceHall(level, field, snow.geometry)!;
   await ready;
   expect(snapshot() === before).toBe(true);
   expect(load).toHaveBeenCalledTimes(1);
@@ -34,6 +38,18 @@ it('dresses the real hall in one opaque draw, with a flush, sheltered floor and 
   expect(g.index!.count).toBeGreaterThan(0);
   expect(g.attributes.uv.array.every(Number.isFinite)).toBe(true);
   const roof = level.drawn!.find(d => d.tag === 'palace-hall-roof')!.box;
+  // Only snow under the drawing is recessed; not the physics or the open court.
+  let recessed = 0;
+  for (let i = 0; i < pos.count; ++i) {
+    if (oldY[i] === pos.getY(i)) continue;
+    const x = pos.getX(i), z = pos.getZ(i);
+    expect(x >= roof.min.x && x <= roof.max.x && z >= roof.min.z && z < roof.max.z).toBe(true);
+    expect(oldY[i] - pos.getY(i)).toBeCloseTo(.05, 4);
+    expect(field.height(x, z)).toBeCloseTo(oldY[i], 4);
+    ++recessed;
+  }
+  expect(recessed).toBeGreaterThan(0);
+  snow.geometry.dispose(); snow.material.dispose();
   const supports = [...level.solids.map(s => s.box), roof]
     .filter(b => b.max.x >= -42 && b.min.x <= -28 && b.max.z >= 832 && b.min.z <= 871)
     .map(b => new T.Box3(new T.Vector3().copy(b.min), new T.Vector3().copy(b.max)));

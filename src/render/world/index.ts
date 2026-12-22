@@ -174,6 +174,7 @@ export class InkWorldRenderer implements WorldRenderer {
       paint?.forEach((id,i)=>{if(id===5) line=Math.min(line,heights[i]);});
       wash.uniforms.islandY={value:new T.Vector2(line,Math.max(.1,(cherry?.pos.y??line)-line))};
     }
+    const audience = audienceHall(level, terrain, floor.geometry);
     const underpaint=courtWash(level,floor.geometry);
     for (const tile of terrainTiles(floor, 80)) {
       tile.receiveShadow = true;
@@ -365,7 +366,6 @@ export class InkWorldRenderer implements WorldRenderer {
       this.rubble.push(yard.mesh);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
     }
-    const audience = audienceHall(level, terrain);
     if (audience) {
       this.root.add(audience.mesh);
       this.rubble.push(audience.mesh);
