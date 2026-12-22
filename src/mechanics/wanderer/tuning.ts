@@ -65,12 +65,40 @@ export const WANDERER = {
     braced: 0.75, // of it while braced
     ringMin: 3.8, // m he likes to keep …
     ringMax: 5.8,
-    circleMin: 0.45, // s before he changes what he does
-    circleMax: 1.05,
-    turnBack: 0.45, // chance that the next circle goes the other way
-    half: { chance: 0.35, speed: 4, time: 0.2 }, // a half step in or out
+    // THE WALK IS FLUID (the user: "the way he walks is a bit of a crab walk"): long paths, and every change of them is walked as a
+    // curve at full pace, never a snap from left to right
+    circleMin: 1.4, // s before he changes what he does
+    circleMax: 2.6,
+    turnBack: 0.3, // chance that the next circle goes the other way
+    bend: 3.5, // rad/s his path turns at most (200° a second)
+    slip: { chance: 0.35, time: 0.6 }, // circling closer or wider for a moment
     hop: { within: 6.2, back: 4.4, chance: 0.5, speed: 5.2, up: 3.4, cooldown: 2.2 }, // light: back or slantwise from a player nearer than `back`, else aside; the 5.5 m leap is `leap`
     look: 0.7, // m ahead: ground, room and growth
+  },
+  /** THE CHASE (the user: "he should be able to chase you with a sprint if you try to run away"): the lead's numbers. The player has
+   *  been leaving for flee.after s and is more than `from` m off. He stays at his heels, `behind` m, and is
+   *  on him the moment he slows down or turns (the captain). Where his ground has the room (he gains 4 m a second on a player who
+   *  runs: some 50 m of it) he CUTS HIM OFF: he passes `side` m beside him, brakes `ahead` m in front of him and gives his full
+   *  sign there. One who sprints is only kept up with. */
+  chase: {
+    on: true as boolean, // (false in the rows that show the duel does not change)
+    speed: 12.5, // the player's own sprint, never faster
+    from: 7,
+    side: 2.6, // m beside the player as he passes (never nearer than 1.5)
+    ahead: 9, // m in front of him where he brakes: the runner comes on while he does
+    behind: 4, // m he keeps behind one he cannot overtake
+    outrun: 10.5, // m/s: a player leaving faster than this is not overtaken
+    brake: 0.3, // s
+    unseen: 0.6, // s without seeing the player and the sprint is over …
+    near: 8, // … except this close beside him
+    worth: 5, // m of his ground still ahead, or he does not set off
+    // HIS GROUND: never farther from his post, nor nearer to a post of another living group. There he stops, faces the player for
+    // `edge` s, and walks home; a player beyond it is one he cannot answer (as on a shrine's ground)
+    limit: 30,
+    others: 16,
+    edge: 1.5,
+    home: 5, // m/s back to his post; while he still sees the player he goes backwards, his eyes on him:
+    homeWatching: 3.6,
   },
   /** THE PLAYER IS BERSERK (the user: "he should back off and parry while I'm berserk"): he starts nothing, turns every blow from the
    *  front and the sides aside, heavy ones and Fire too, and gives ground, but keeps to his ground. What still hurts him: an

@@ -10,12 +10,15 @@ import { WANDERER as W, WANDERER_AI as AI } from './tuning';
  *  not noticed: at 30 m a shuriken and Fire still hit him, at 33 m a charged Fire does, at 36 m nothing. */
 export const RONIN_POST_CLEAR = 36;
 
-/** Every ronin post (patrol points too) that stands in clear line of a resume shrine's ground, nearer than RONIN_POST_CLEAR. */
+/** Every ronin post (patrol points too) outside the ground its level drew for him, or in clear line of a resume shrine's ground, nearer than RONIN_POST_CLEAR. */
 export function roninPostProblems(level: Level, phys: PhysicsWorld = new PhysicsWorld(level)): string[] {
   const out: string[] = [];
   const shrines = (level.checkpoints ?? []).filter((c) => c.shrine === true);
   for (const s of level.spawns.enemies) {
     if (s.kind !== 'ninja' || s.class !== 'wanderer') continue;
+    if (s.ground)
+      for (const post of [s.pos, ...(s.patrol ?? [])])
+        if (!s.ground.some((b) => post.x >= b.min.x && post.x <= b.max.x && post.z >= b.min.z && post.z <= b.max.z)) out.push(`ronin ${s.id}: post (${post.x.toFixed(1)}, ${post.z.toFixed(1)}) lies outside his own ground (EnemySpawn.ground)`);
     for (const post of [s.pos, ...(s.patrol ?? [])])
       for (const c of shrines) {
         const d = Math.hypot(post.x - c.pos.x, post.z - c.pos.z);

@@ -54,6 +54,7 @@ export type WandererAction =
   | 'cut'
   | 'cutRecover'
   | 'leap' // the jump back that ends an exchange
+  | 'brake' // out of the sprint
   | 'skid' // braced, struck by a breaker
   | 'throwTell'
   | 'throwRelease'
@@ -199,9 +200,18 @@ export class WandererActor implements EnemyActor {
   private escapeThrows = 0;
   private throwAtPerch = false;
   /** LIGHT FEET: what they are doing between attacks. */
-  private foot: { kind: 'circle' | 'in' | 'out' | 'rest'; left: number; side: 1 | -1 } = { kind: 'rest', left: 0, side: 1 };
+  private foot: { kind: 'circle' | 'closer' | 'wider' | 'in' | 'out' | 'rest'; left: number; side: 1 | -1 } = { kind: 'rest', left: 0, side: 1 };
+  /** The way his feet go (his face stays on the player): it bends, it never snaps. Null = standing. */
+  private path: number | null = null;
   private hop: { t: number; x: number; z: number } | null = null;
   private hopReady = 0;
+  /** SPRINTING after a player who runs away: the side he passes on, since when he has not seen him. */
+  private chase: { side: 1 | -1; blind: number } | null = null;
+  private brakeFrom = { x: 0, z: 0 };
+  /** The boxes the level gave him (EnemySpawn.ground); null = chase.limit round his post. */
+  private readonly ground: readonly Box3[] | null;
+  /** Posts of the other groups of this level (their spawn ids), looked up once. */
+  private otherPosts: { id: number; x: number; z: number }[] | null = null;
   /** The player is BERSERK and he has seen it: where it found him, whether his one break is spent, … */
   private fury: { from: Vec3; side: 1 | -1; broke: boolean; pinned: number; leapReady: number } | null = null;
   /** The player's stroke under way comes from above (or straight at the head). */
@@ -222,7 +232,7 @@ export class WandererActor implements EnemyActor {
   private animStep = NaN;
   private footT = 0;
   /** Bench counters: attacks started, blocks, guard breaks, and the length of each opening (s). */
-  readonly stats = { draws: 0, cuts: 0, throws: 0, blocks: 0, breaks: 0, openings: [] as number[] };
+  readonly stats = { draws: 0, chases: 0, cuts: 0, throws: 0, blocks: 0, breaks: 0, openings: [] as number[] };
   private openT = 0;
 
   constructor(
@@ -233,6 +243,7 @@ export class WandererActor implements EnemyActor {
     this.groupId = spawn.groupId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
+    this.ground = spawn.ground?.length ? spawn.ground.map((b) => ({ min: { ...b.min }, max: { ...b.max } })) : null;
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.patrol = spawn.patrol && spawn.patrol.length > 1 ? spawn.patrol.map((p) => ({ ...p })) : null;
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x1a1d0) >>> 0);
@@ -294,7 +305,7 @@ export class WandererActor implements EnemyActor {
   }
   /** What a light blow from the front meets now. */
   guard(): 'deflect' | 'open' {
-    if (!this.alive() || this.aware !== 'alert' || this.flourish > 0 || (!this.grounded && this.action !== 'leap' && !this.hop)) return 'open';
+    if (!this.alive() || this.aware !== 'alert' || this.flourish > 0 || (!this.grounded && this.action !== 'leap' && !this.hop) || this.chase) return 'open';
     // between attacks, stepping back out of one — and behind the blade as he winds up his ANSWER to a masher
     return this.action === 'none' || this.action === 'block' || this.action === 'leap' || this.action === 'skid' || this.shielded() || (this.action === 'cutTell' && this.answering) ? 'deflect' : 'open';
   }
@@ -435,6 +446,7 @@ export class WandererActor implements EnemyActor {
   }
   private becomeUnaware(ctx: SimContext): void {
     if (this.telling()) this.dropAttack();
+    this.chase = null;
     this.mine()?.release(this.id);
     this.meter = 0;
     this.stim = null;
@@ -623,6 +635,7 @@ export class WandererActor implements EnemyActor {
     if (!p || !p.alive()) return done;
     this.becomeAlert(ctx, 'hit', byPlayer && distXZ(p.pos, this.pos) <= AI.hitRevealRange ? p.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
     if (isBurnTick(hit)) return done;
+    if (byPlayer && !this.cover && this.offGround(ctx, p.pos) && (isThrownHit(hit) || hit.kind === 'fire')) this.cover = { from: { ...p.pos }, until: ctx.time + W.cover.memory, spot: null, next: 0, bad: [], clear: 0 };
     if (unseen) {
       this.ghost = 0;
       // (into a stagger, on the ground, in a strike already under way: it only hurts)
@@ -818,6 +831,7 @@ export class WandererActor implements EnemyActor {
     this.trackLeaving(ctx);
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     this.dodgeBolt(ctx);
+    if (this.action !== 'none' || this.fury || this.hop) this.path = null;
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
@@ -919,13 +933,15 @@ export class WandererActor implements EnemyActor {
     const at = this.target(ctx);
     if (!at) {
       this.mine()?.release(this.id);
-      if (this.lastKnown) this.go(ctx, this.lastKnown, W.chaseSpeed, 0.8);
+      if (this.lastKnown && this.offGround(ctx, this.lastKnown)) this.letGo(ctx, this.lastKnown);
+      else if (this.lastKnown) this.go(ctx, this.lastKnown, W.chaseSpeed, 0.8);
       return;
     }
     const d = distXZ(this.pos, at);
     const level = Math.abs(at.y - this.pos.y) <= AI.sameLevel;
     this.helplessFor = this.seen && this.helpless(ctx, at) ? this.helplessFor + ctx.dt : 0;
-    if (this.helplessFor >= W.cover.after) {
+    if (this.helplessFor >= (this.beyond(ctx, at) ? W.chase.edge : W.cover.after)) {
+      this.chase = null;
       this.cover = { from: { ...at }, until: ctx.time + W.cover.memory, spot: null, next: 0, bad: [], clear: 0 };
       this.mine()?.release(this.id);
       this.keepCover(ctx);
@@ -935,6 +951,7 @@ export class WandererActor implements EnemyActor {
       this.giveGround(ctx, at, d);
       return;
     }
+    if ((this.chase || (!this.standing && !this.mateFighting(ctx, at))) && this.partners(ctx).every((o) => !o.attacking()) && this.runChase(ctx, at, d)) return;
     const fighting = !this.answer && !this.challenged && this.mateFighting(ctx, at);
     // (by the ground under the player: his jump does not call the ronin in)
     const spot = fighting && Math.abs(ctx.physics.groundHeight(at.x, at.z, at.y + 0.3).y - this.pos.y) <= AI.sameLevel ? this.standSpot(ctx, at, d) : null;
@@ -991,13 +1008,114 @@ export class WandererActor implements EnemyActor {
 
   /** He has no answer to a player there: no attack of his may start on it, or it is out of his reach and no throw is allowed. */
   private helpless(ctx: SimContext, at: Vec3): boolean {
-    return this.onShrine(ctx, at) || (this.sheltered(ctx, at) && (this.unreachable > 0 || this.tooHigh(ctx, at)));
+    return this.beyond(ctx, at) || this.onShrine(ctx, at) || (this.sheltered(ctx, at) && (this.unreachable > 0 || this.tooHigh(ctx, at)));
   }
   /** An enemy that cannot answer does not stand exposed: out of sight of the player's place, else out of range of it, and there
    *  he waits. False: the cover is over (time is up, or he sees the player where he can fight him). */
+  /** Off HIS GROUND: out of his boxes, or without any past the limit from his post, or too near a post of another living group. */
+  private offGround(ctx: SimContext, q: Vec3): boolean {
+    const C = W.chase;
+    if (!C.on) return false;
+    if (this.ground ? !this.ground.some((b) => q.x >= b.min.x && q.x <= b.max.x && q.z >= b.min.z && q.z <= b.max.z) : distXZ(this.post, q) > C.limit) return true;
+    this.otherPosts ??= ctx.level.spawns.enemies.filter((e) => e.groupId !== this.groupId && (this.ground !== null || distXZ(e.pos, this.post) < C.limit + C.others)).map((e) => ({ id: e.id, x: e.pos.x, z: e.pos.z }));
+    for (const o of this.otherPosts) {
+      if (Math.hypot(o.x - q.x, o.z - q.z) >= C.others) continue;
+      // (a post that near his own bounds nothing: he may always stand at home)
+      if (Math.hypot(o.x - this.post.x, o.z - this.post.z) <= C.others) continue;
+      if (ctx.actors.some((a) => a.id === o.id && a.alive())) return true;
+    }
+    return false;
+  }
+  /** The player stands beyond his ground: he cannot go after him. */
+  private beyond(ctx: SimContext, at: Vec3): boolean {
+    return this.offGround(ctx, at) && distXZ(this.pos, at) > W.cut.start;
+  }
+  private toward(at: Vec3, m: number): Vec3 {
+    const d = Math.max(1e-6, distXZ(this.pos, at));
+    return { x: this.pos.x + ((at.x - this.pos.x) / d) * m, y: this.pos.y, z: this.pos.z + ((at.z - this.pos.z) / d) * m };
+  }
+  /** SPRINT after a player who is running away: past him and round in front of him if he only runs, at his heels if he sprints. */
+  private runChase(ctx: SimContext, at: Vec3, d: number): boolean {
+    const C = W.chase;
+    const p = ctx.player!;
+    if (!this.chase) {
+      if (!C.on || !this.seen || this.leavingFor < W.flee.after - 1e-9 || d <= C.from || this.offGround(ctx, this.toward(at, C.worth)) || this.onShrine(ctx, at) || !this.grounded || this.topExit) return false;
+      const f = Math.hypot(p.vel.x, p.vel.z);
+      const lat = f > 1e-3 ? ((this.pos.x - at.x) * p.vel.z - (this.pos.z - at.z) * p.vel.x) / f : 1;
+      this.chase = { side: lat >= 0 ? 1 : -1, blind: 0 };
+      this.stats.chases++;
+      this.hop = null;
+      this.mine()?.releaseMelee(this.id);
+    }
+    const c = this.chase;
+    // (close beside a player he can hear running he knows where he is without looking: he looks where he runs)
+    if (!this.seen && !isPhased(p) && distXZ(this.pos, p.pos) < C.near && ctx.physics.lineOfSight(chestOf(this), chestOf(p))) {
+      this.know(p.pos, ctx.time);
+      this.sinceSeen = 0;
+      at = p.pos;
+      d = distXZ(this.pos, at);
+      c.blind = 0;
+    } else c.blind = this.seen ? 0 : c.blind + ctx.dt;
+    const v = Math.hypot(p.vel.x, p.vel.z);
+    const next = { x: this.pos.x + this.vel.x * C.brake, y: this.pos.y, z: this.pos.z + this.vel.z * C.brake };
+    const f = v > 1e-3 ? { x: p.vel.x / v, z: p.vel.z / v } : { x: (at.x - this.pos.x) / Math.max(d, 1e-6), z: (at.z - this.pos.z) / Math.max(d, 1e-6) };
+    const rel = { x: this.pos.x - at.x, z: this.pos.z - at.z };
+    const along = rel.x * f.x + rel.z * f.z;
+    const lat = rel.x * f.z - rel.z * f.x;
+    // (in front of him the runner looks at him anyway: only from behind does it mean he has turned round)
+    if (c.blind > C.unseen || this.offGround(ctx, next) || this.onShrine(ctx, at) || (d <= W.draw.maxRange && (v < 2 || (along < -0.5 && this.facesMe(p)))) || along >= C.ahead) return this.brake();
+    const beside = (m: number, s: number): Vec3 => {
+      const x = at.x + f.x * m + f.z * s;
+      const z = at.z + f.z * m - f.x * s;
+      return { x, y: ctx.physics.groundHeight(x, z, at.y + 1.5).y, z };
+    };
+    const usable = (g: Vec3) => !this.offGround(ctx, g) && Math.abs(g.y - at.y) <= AI.maxDrop && this.supported(ctx, g, g.x, g.z, AI.laneDrop) && this.goodSpot(ctx, g, []);
+    let goal: Vec3 | null = null;
+    // is there room to get round in front of him before the edge? Where he will be by then, and the place beyond it
+    const meet = v < C.speed - 1 ? (C.ahead - along) / (C.speed - v) : Infinity;
+    if (v <= C.outrun && v > 2 && !this.offGround(ctx, beside(v * meet + C.ahead, 0)))
+      for (const s of [c.side, -c.side] as (1 | -1)[]) {
+        // (he changes sides only while he is still behind the player)
+        if (s !== c.side && along > -3) break;
+        const g = beside(Math.max(along + 6, 0), s * C.side);
+        if (!usable(g) || !usable(beside(C.ahead, s * C.side))) continue;
+        c.side = s;
+        goal = g;
+        break;
+      }
+    // never through him: too close beside him he bears off first
+    if (goal && Math.abs(along) < 2.5 && lat * c.side < 1.9) goal = beside(along + 2, c.side * (C.side + 2));
+    const speed = C.speed / this.variance.speed;
+    if (goal) this.go(ctx, goal, speed, 0.3);
+    else if (d > C.behind + 0.5) this.go(ctx, at, d > C.behind + 3 || v > W.chaseSpeed ? speed : W.chaseSpeed, C.behind);
+    else this.go(ctx, at, Math.min(speed, v / this.variance.speed), 1.5);
+    return true;
+  }
+  private brake(): boolean {
+    this.brakeFrom = { x: this.vel.x, z: this.vel.z };
+    this.chase = null;
+    this.path = null;
+    this.setAction('brake', W.chase.brake);
+    return true;
+  }
+  /** The player got away over the edge of his ground: he looks after him for chase.edge s, then goes home. */
+  private letGo(ctx: SimContext, at: Vec3): void {
+    this.wantYaw = yawToward(this.pos, at);
+    if ((this.helplessFor += ctx.dt) < W.chase.edge) return;
+    this.cover = { from: { ...at }, until: ctx.time + W.cover.memory, spot: null, next: 0, bad: [], clear: 0 };
+  }
   private keepCover(ctx: SimContext): boolean {
     const c = this.cover!;
     const p = ctx.player;
+    // the player is beyond his ground: he goes home, and what is thrown after him he strikes down
+    if (this.offGround(ctx, c.from) && !(this.aware === 'alert' && this.seen && p && !this.offGround(ctx, p.pos))) {
+      if (this.aware === 'alert' && this.seen && p) c.from = { ...p.pos };
+      const watching = this.aware === 'alert' && this.seen;
+      if (distXZ(this.pos, this.post) > 0.6) this.go(ctx, this.post, watching ? W.chase.homeWatching : W.chase.home, 0.4);
+      if (watching || distXZ(this.pos, this.post) <= 0.6) this.wantYaw = yawToward(this.pos, c.from);
+      if (ctx.time >= c.until) this.cover = null;
+      return this.cover !== null;
+    }
     if (this.aware === 'alert' && this.seen && p) {
       if (this.helpless(ctx, p.pos)) {
         c.from = { ...p.pos };
@@ -1232,6 +1350,7 @@ export class WandererActor implements EnemyActor {
     const x = this.pos.x + v.x * far;
     const z = this.pos.z + v.z * far;
     if (!this.supported(ctx, this.pos, x, z, AI.laneDrop)) return false;
+    if (this.offGround(ctx, { x, y: this.pos.y, z }) && !this.offGround(ctx, this.pos)) return false;
     const y = ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight + 0.05).y;
     return ctx.physics.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight, z }, radius: R, height: H - MOVE.stepHeight })) && !this.overgrown(ctx, { x, y, z });
   }
@@ -1343,10 +1462,11 @@ export class WandererActor implements EnemyActor {
     }
     if (!this.grounded || d < 1e-3) return;
     const out = { x: (this.pos.x - at.x) / d, z: (this.pos.z - at.z) / d };
-    const dir = (k: 'circle' | 'in' | 'out' | 'rest', side: number) => {
+    type Way = 'circle' | 'closer' | 'wider' | 'in' | 'out' | 'rest';
+    const dir = (k: Way, side: number) => {
       if (k === 'in') return { x: -out.x, z: -out.z };
       if (k === 'out') return { x: out.x, z: out.z };
-      const pull = clamp((clamp(d, F.ringMin, F.ringMax) - d) * 0.6, -0.6, 0.6);
+      const pull = k === 'closer' ? -0.7 : k === 'wider' ? 0.7 : clamp((clamp(d, F.ringMin, F.ringMax) - d) * 0.6, -0.6, 0.6);
       const x = out.z * side + out.x * pull;
       const z = -out.x * side + out.z * pull;
       const l = Math.hypot(x, z);
@@ -1377,15 +1497,34 @@ export class WandererActor implements EnemyActor {
         const a = ctx.input.aimDir;
         side = out.z * a.x - out.x * a.z >= 0 ? 1 : -1;
       }
-      const slip = this.foot.kind === 'circle' && this.rng.chance(F.half.chance);
-      const first = d > F.ringMax ? 'in' : d < F.ringMin ? 'out' : slip ? (this.rng.chance(0.5) ? 'in' : 'out') : 'circle';
-      const next = ([[first, side], ['circle', side], ['circle', -side], ['out', side], ['in', side]] as ['circle' | 'in' | 'out', 1 | -1][]).find(([k, s]) => room(dir(k, s)));
+      const slip = this.foot.kind === 'circle' && this.rng.chance(F.slip.chance);
+      const first: Way = d > F.ringMax ? 'closer' : d < F.ringMin ? 'wider' : slip ? (this.rng.chance(0.5) ? 'closer' : 'wider') : 'circle';
+      const next = ([[first, side], ['circle', side], ['circle', -side], ['out', side], ['in', side]] as [Way, 1 | -1][]).find(([k, s]) => room(dir(k, s)));
       if (!next) this.foot = { kind: 'rest', left: 0.15, side };
-      else this.foot = { kind: next[0], side: next[1], left: next[0] === 'circle' ? F.circleMin + this.rng.next() * (F.circleMax - F.circleMin) : F.half.time };
+      else this.foot = { kind: next[0], side: next[1], left: next[0] === 'circle' ? F.circleMin + this.rng.next() * (F.circleMax - F.circleMin) : F.slip.time };
     }
-    if (this.foot.kind === 'rest') return;
-    const v = dir(this.foot.kind, this.foot.side);
-    const sp = walkerSpeed(ctx, this.pos, (this.foot.kind === 'circle' ? F.speed : F.half.speed) * (this.braced > 0 ? F.braced : 1));
+    if (this.foot.kind === 'rest') {
+      this.path = null;
+      return;
+    }
+    // the path bends toward the way he wants, at full pace; a turn right round goes by the outside, away from the player
+    const goal = dir(this.foot.kind, this.foot.side);
+    const want = Math.atan2(goal.x, goal.z);
+    const was = this.path ?? (Math.hypot(this.vel.x, this.vel.z) > 1.5 ? Math.atan2(this.vel.x, this.vel.z) : want);
+    let turn = angleDiff(was, want);
+    if (Math.abs(turn) > 2) {
+      const viaOut = angleDiff(was, Math.atan2(out.x, out.z));
+      if (Math.sign(viaOut) !== Math.sign(turn)) turn = Math.sign(viaOut) * (2 * Math.PI - Math.abs(turn));
+    }
+    let way = wrapAngle(was + clamp(turn, -F.bend * ctx.dt, F.bend * ctx.dt));
+    let v = { x: Math.sin(way), z: Math.cos(way) };
+    // (no room on the curve: he takes the way he knows is free)
+    if (!room(v)) {
+      way = want;
+      v = goal;
+    }
+    this.path = way;
+    const sp = walkerSpeed(ctx, this.pos, F.speed * (this.braced > 0 ? F.braced : 1));
     this.wish = { x: v.x * sp, z: v.z * sp };
   }
   private choose(ctx: SimContext, at: Vec3, d: number, partners: WandererActor[]): 'draw' | 'cut' | null {
@@ -1470,6 +1609,7 @@ export class WandererActor implements EnemyActor {
   }
   /** His body does not run there: a thicket, or dense growth at full depth (its edge band slows and hides nobody). */
   private barred(ctx: SimContext, at: Vec3): boolean {
+    if (this.offGround(ctx, at) && !this.offGround(ctx, this.pos)) return true;
     const b = bodyBox({ pos: at, radius: R, height: H });
     return denseTouched(ctx.physics, b) ? denseDepth(ctx, at) >= DENSE_FULL_DEPTH - R : ctx.physics.inZone(b, 'thicket');
   }
@@ -1636,6 +1776,15 @@ export class WandererActor implements EnemyActor {
         this.runSkid(at);
         if (done) this.setAction('none', 0);
         break;
+      case 'brake': {
+        const k = Math.max(0, 1 - this.actionT / this.actionLen);
+        this.wish = { x: this.brakeFrom.x * k, z: this.brakeFrom.z * k };
+        if (at) this.wantYaw = yawToward(this.pos, at);
+        if (!done) break;
+        this.setAction('none', 0);
+        this.decideIn = Math.min(this.decideIn, 0);
+        break;
+      }
       case 'throwTell':
         if (!this.throwHolds(ctx)) {
           this.dropAttack();
@@ -1697,6 +1846,7 @@ export class WandererActor implements EnemyActor {
     this.broken = false;
   }
   private setAction(a: WandererAction, len: number): void {
+    if (a !== 'none') this.chase = null;
     this.openBlows = 0;
     this.action = a;
     this.actionT = 0;
@@ -1906,6 +2056,15 @@ export class WandererActor implements EnemyActor {
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, wp, v, wp === goal ? arrive : 0.3, ctx.dt);
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
     this.jumpWish = this.steer.jump;
+    // the edge of his ground: he stops at it, whatever he is after
+    const w = Math.hypot(this.wish.x, this.wish.z);
+    if (w > 0.1) {
+      const q = (m: number) => ({ x: this.pos.x + (this.wish.x / w) * m, y: this.pos.y, z: this.pos.z + (this.wish.z / w) * m });
+      if (this.offGround(ctx, q(0.5 + w * 0.12)) && (!this.offGround(ctx, this.pos) || distXZ(q(0.5), this.post) > distXZ(this.pos, this.post))) {
+        this.wish = { x: 0, z: 0 };
+        this.jumpWish = false;
+      }
+    }
     if (Math.hypot(this.wish.x, this.wish.z) > 0.1) this.wantYaw = Math.atan2(this.wish.x, this.wish.z);
     return wp !== goal && r === 'arrived' ? 'moving' : r;
   }
@@ -1934,7 +2093,7 @@ export class WandererActor implements EnemyActor {
 
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
-    const stepping = this.action === 'cutTell' || this.action === 'skid';
+    const stepping = this.action === 'cutTell' || this.action === 'skid' || this.action === 'brake';
     const rooted = this.dead || this.flourish > 0 || (this.action !== 'none' && !stepping);
     if (this.pushing) {
       const sp = Math.hypot(this.vel.x, this.vel.z);
@@ -1969,11 +2128,20 @@ export class WandererActor implements EnemyActor {
     if (!this.dead && turns) {
       const p = ctx.player;
       const near = this.aware === 'alert' && !!p && distXZ(p.pos, this.pos) < W.guard.near;
-      const rate = this.action === 'cutTell' ? 3 : this.fury ? W.fury.turnRate : near ? W.guard.turnRate : W.turnRate;
+      const rate = this.action === 'cutTell' ? 3 : this.action === 'brake' ? 16 : this.fury ? W.fury.turnRate : near ? W.guard.turnRate : W.turnRate;
       this.yaw = wrapAngle(this.yaw + clamp(angleDiff(this.yaw, this.wantYaw), -rate * dt, rate * dt));
     }
     this.vel.y = applyGravity(this.vel.y, dt);
     const before = { ...this.pos };
+    // THE EDGE OF HIS GROUND holds whatever moves him, a blow included: no step over it
+    if (!this.dead && !this.offGround(ctx, this.pos)) {
+      const k = dt * 1.5;
+      if (this.offGround(ctx, { x: this.pos.x + this.vel.x * k, y: this.pos.y, z: this.pos.z + this.vel.z * k })) {
+        if (!this.offGround(ctx, { x: this.pos.x + this.vel.x * k, y: this.pos.y, z: this.pos.z })) this.vel.z = 0;
+        else if (!this.offGround(ctx, { x: this.pos.x, y: this.pos.y, z: this.pos.z + this.vel.z * k })) this.vel.x = 0;
+        else this.vel.x = this.vel.z = 0;
+      }
+    }
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const opts = { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown };
     const vy = this.vel.y;
@@ -2028,11 +2196,14 @@ export class WandererActor implements EnemyActor {
         return 'jump';
       case 'none':
       case 'skid':
+      case 'brake':
         break;
     }
     if (this.flourish > 0) return 'alerted';
     if (!this.grounded && !this.hop) return this.vel.y > 0 ? 'jump' : 'fall';
     const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (this.action === 'brake') return 'skid';
+    if (this.chase && sp > W.chaseSpeed + 0.5) return 'sprint';
     if (sp > 4.6 && this.action !== 'skid') return 'run';
     if (sp > 0.3) return 'walk';
     return this.aware === 'suspicious' || this.aware === 'searching' ? 'suspicious' : 'idle';
