@@ -9,6 +9,7 @@ import { Sim } from '../../core/sim';
 import { inp } from '../../mechanics/player/testkit';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { capDrops, DROP_FROM, realPlayer, RETURN_SHARE, type RealPlayer } from '../realTries.testkit';
+import { EMPRESS_DEN_ON } from '../empressDen';
 import { legBudgetProblems } from '../relief';
 import { slideTopProblems } from '../slideTop';
 import * as den from './den';
@@ -41,8 +42,11 @@ const TREES = ['maple', 'pine', 'blossom', 'bamboo'];
 
 function build(seed: number, on: boolean): Level {
   const was = DEN_ON.on;
+  // (its ground is level in both: World Terrain's clearing, empressDen.ts, comes with the den and has a test of its own)
+  const ground = EMPRESS_DEN_ON.on;
   DEN_ON.on = on;
-  try { return buildJourney(seed); } finally { DEN_ON.on = was; }
+  EMPRESS_DEN_ON.on = true;
+  try { return buildJourney(seed); } finally { DEN_ON.on = was; EMPRESS_DEN_ON.on = ground; }
 }
 
 it('it is off by default, and then the level is built without the call', () => {
@@ -142,7 +146,8 @@ for (const seed of SEEDS)
       const R = rec();
       const fresh = [...R.again, ...R.more].map((q): P2 => [q.x, q.z]);
       expect(R.more.length).toBeLessThanOrEqual(DEN.more);
-      expect(plants.filter((d) => d.tag === EMPRESS_WOODS_TAG).length).toBe(fresh.length + R.greened.length);
+      expect(plants.filter((d) => d.tag === EMPRESS_WOODS_TAG).length).toBe(fresh.length + R.greened.length + R.rim.length);
+      expect(R.rim.length, 'the two trees at the edge').toBe(DEN.rim.at.length);
       const bad: string[] = [];
       for (const p of fresh) {
         if (empressOpen(...p)) bad.push(`${at(p)} in the open ground`);
@@ -183,6 +188,23 @@ for (const seed of SEEDS)
         else if (beyond < 9) bad.push(`${s.tag ?? s.material} ${s.id} ${at(mid(s))}: ${beyond.toFixed(1)} m from the well's side`);
       }
       expect(bad).toEqual([]);
+    }, T);
+
+    it('THE LEVEL RING (the lead, three may be up at once): under 10° for 12 m from the trunk on three quarters of the way round, nowhere under 9; the three posts on level ground', () => {
+      const wide: number[] = [];
+      for (let k = 0; k < 72; k++) {
+        const [s, c] = [Math.sin((k * Math.PI) / 36), Math.cos((k * Math.PI) / 36)];
+        // (toward the well the room begins behind it)
+        const from = Math.abs(WELL[0] - TREE[0]) * s > 0 && Math.abs(c) * (WELL[0] - TREE[0]) < HEART_WELL.body.r ? WELL[0] - TREE[0] + HEART_WELL.body.r : DEN.tree.r;
+        let r = from;
+        while (r < 18 && ph.terrain.slopeDeg(TREE[0] + r * s, TREE[1] + r * c) < 10) r += 0.25;
+        wide.push(Math.round((r - from) * 10) / 10);
+      }
+      const n = wide.filter((w) => w >= 12).length, low = Math.min(...wide);
+      console.log(`DEN seed ${seed}, the level ring: 12 m and more on ${n} of 72 directions; the least ${low} m at ${wide.indexOf(low) * 5}° (0° = +z, 90° = +x); every 15°: ${wide.filter((_, k) => k % 3 === 0).join(' ')}`);
+      for (const [who, p] of [['ronin', [71, 248]], ['sorcerer', [66, 237]], ['berserker', [52.5, 252.5]]] as [string, P2][]) expect(ph.terrain.slopeDeg(...p), `${who}: ${at(p)}`).toBeLessThan(10);
+      expect(n).toBeGreaterThanOrEqual(54);
+      expect(low).toBeGreaterThanOrEqual(9);
     }, T);
 
     // THE DROP TEST, each part with a player of his own on the finished level

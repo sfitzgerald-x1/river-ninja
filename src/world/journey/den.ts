@@ -26,6 +26,9 @@ export const DEN = {
   /** the well at its foot (heartWell.ts), 4.5 m east of the trunk's middle: 1.85 m free between trunk and body (`HEART_WELL.gap`: the
    *  least). `yaw`: its open side to the trail's end */
   well: { at: [66.5, 248] as P2, yaw: -2.37 },
+  /** two ordinary summer trees at the clearing's edge, for the berserker's rush to end against (the lead, 2026-12-22). `keep`: m from the
+   *  great tree's middle to their bark, so that the ring round it stays free; `shift`: so far at most they give way to what stands there */
+  rim: { at: [[48.5, 254.6], [58, 262.5]] as P2[], look: { scale: 1, seed: 48, yaw: 0 }, keep: 13.6, shift: 2.5 },
   /** a tree, not scrub: over this scale (the planted maples begin at 0.75, the legs' scrub ends at 0.45) */
   grown: 0.7,
   /** the lane: a maple within `near` m of the glade's middle stands under the great crown and hides nothing of it */
@@ -111,10 +114,23 @@ export function journeyDen(ctx: JourneyCtx, late: readonly SolidSpec[] = []): Le
     if (was.slideTop) s.slideTop = true;
   }
 
+  // (the two trees at the clearing's edge: on the nearest place to their own with room for a body on every side)
+  const rim: { x: number; z: number }[] = [];
+  for (const [x0, z0] of D.rim.at) {
+    const r = trunkBaseRadius('maple', D.rim.look.scale, D.rim.look.seed) as number;
+    const free = ([x, z]: P2) => apart([x, z], T) - r >= D.rim.keep && [...ground.solids, ...late].every(({ box: b }) => Math.max(b.min.x - x, x - b.max.x, b.min.z - z, z - b.max.z) >= r + W.tree.gap);
+    const spots: P2[] = [];
+    for (let i = -10; i <= 10; i++) for (let j = -10; j <= 10; j++) spots.push([r3(x0 + i / 4), r3(z0 + j / 4)]);
+    const at = spots.filter((q) => apart(q, [x0, z0]) <= D.rim.shift && free(q)).sort((a, b) => apart(a, [x0, z0]) - apart(b, [x0, z0]))[0];
+    if (!at) continue;
+    summerTree(P, ...at, D.rim.look);
+    rim.push({ x: at[0], z: at[1] });
+  }
+
   // 4. a summer tree for each maple taken, by the wood's own rules, on the nearest place that keeps them (what is taken stands in no way)
   const gone = new Set<Solid>([...taken.flatMap((d) => trunkOf(d) ?? []), ...boulders]);
   const G = empressGround({ ...ctx, ground: { ...ground, solids: ground.solids.filter((s) => !gone.has(s)) } }, [...late, ...P.out.solids]);
-  const wood: P2[] = [...lateTrunks];
+  const wood: P2[] = [...lateTrunks, ...rim.map((q): P2 => [q.x, q.z])];
   const again: { of: number; x: number; z: number; off: number }[] = [];
   const noPlace: number[] = [];
   for (const d of taken) {
@@ -169,7 +185,7 @@ export function journeyDen(ctx: JourneyCtx, late: readonly SolidSpec[] = []): Le
     counts: { maples: taken.length, boulders: boulders.length, again: again.length, greened: autumn.length, more: more.length },
     maples: taken.map(named),
     boulders: boulders.map((s) => ({ id: s.id, x: r3(mid(s)[0]), z: r3(mid(s)[1]) })),
-    again, noPlace,
+    again, noPlace, rim,
     greened: autumn.map(named),
     more,
   };

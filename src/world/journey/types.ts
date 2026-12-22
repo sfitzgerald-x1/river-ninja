@@ -144,6 +144,8 @@ export interface JourneyChecks {
     /** the summer tree planted for each maple taken (`of`: its id; `off`: m from it), and the maples no place was found for */
     again: { of: number; x: number; z: number; off: number }[];
     noPlace: number[];
+    /** the two ordinary trees at the clearing's edge */
+    rim: { x: number; z: number }[];
     /** autumn maples round the great tree, put back as summer trees where they stood */
     greened: { id: number; trunk?: number; x: number; z: number }[];
     /** further trees in the open meadow (`room`: m to the nearest tree when it was planted) */
