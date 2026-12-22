@@ -1,8 +1,10 @@
 // LEG 3's LESSON IS GONE AND NOTHING ELSE MOVED (./lesson.ts; the user: "Remove them"): the finished journey with the removal
-// on against the same build with it off, record by record —
+// on against the same build with it off (which is the level before the removal, record for record: its route too), record by record —
 //  - exactly two solids (its faces) and three decor items (two banners, the flag line) are missing, their ids unused; every other
-//    solid, zone, enemy, checkpoint, path, fort, river and section is identical, id and all; decor too, but for what stood in the dip,
-//    lifted with the ground;
+//    solid, zone, enemy, checkpoint, path, fort, river and section is identical, id and all; decor too, but for the brush that
+//    stood in the dip, which stands on the new ground (the only heights that may change);
+//  - the `lesson` route is missing and no other route changed, its number neither (Sol on #490: in the composed preview the two
+//    gorge routes had slid down by one);
 //  - the terrain differs only inside the lesson's bench, only upward, and there it is level with the bench: no hole, no lip;
 //  - the real player walks, runs and sprints across the place, both ways, corner to corner, and in from the road and out,
 //    without leaving the ground.
@@ -13,16 +15,27 @@ import { Sim } from '../../core/sim';
 import { Heightfield } from '../../core/terrain';
 import { createPlayer } from '../../mechanics/player';
 import { buildJourney } from '../ascent/journey';
+import { composeLeg3 } from './compose';
 import { LESSON_GONE, LESSON_PLACE } from './lesson';
 
 const B = LESSON_PLACE.bench;
-const build = (on: boolean, seed: number): Level => {
+const build = (on: boolean, seed: number, make: (seed: number) => Level = buildJourney): Level => {
   LESSON_GONE.on = on;
   try {
-    return buildJourney(seed);
+    return make(seed);
   } finally {
     LESSON_GONE.on = true;
   }
+};
+/** every route but the lesson's as it was, in its order, under its own number; the lesson's own number unused. (Only the composed
+ *  preview lists the legs' routes; the finished journey never listed this one.) */
+const routesKept = (was: Level, now: Level, listed: boolean) => {
+  const lesson = (was.routes ?? []).filter((r) => r.kind === 'lesson');
+  expect(lesson.length, 'the lesson in the level before').toBe(listed ? 1 : 0);
+  expect(now.routes).toEqual((was.routes ?? []).filter((r) => r.kind !== 'lesson'));
+  if (!listed) return;
+  expect((now.routes ?? []).some((r) => r.id === lesson[0].id), 'its number is not used again').toBe(false);
+  expect((now.routes ?? []).some((r) => r.id > lesson[0].id), 'routes numbered after it').toBe(true);
 };
 describe("leg 3's lesson is gone, its dip level, and nothing else moved", () => {
   for (const seed of [1, 2, 3])
@@ -35,17 +48,21 @@ describe("leg 3's lesson is gone, its dip level, and nothing else moved", () => 
       expect(now.solids).toEqual(was.solids.filter((s) => ids.has(s.id)));
       const dids = new Set(now.decor.map((d) => d.id));
       expect(was.decor.filter((d) => !dids.has(d.id)).map((d) => `${d.kind}:${d.tag}`)).toEqual(['routeMarker:banner', 'routeMarker:banner', 'routeMarker:flags']);
+      routesKept(was, now, false);
+      if (seed === 1) routesKept(build(false, seed, (q) => composeLeg3(q).level), build(true, seed, (q) => composeLeg3(q).level), true);
       const a = new Heightfield(was.terrain);
       const b = new Heightfield(now.terrain);
       const lift = (x: number, z: number) => b.height(x, z) - a.height(x, z);
       const wasDecor = was.decor.filter((d) => dids.has(d.id));
       const lifted = wasDecor.filter((d) => lift(d.pos.x, d.pos.z) > 1e-6);
+      expect(lifted.length, 'brush stood in the dip').toBeGreaterThan(0);
+      expect(now.decor.filter((d, i) => d.pos.y !== wasDecor[i].pos.y && !lifted.includes(wasDecor[i])).map((d) => d.id), 'a height changed off the fill').toEqual([]);
       now.decor.forEach((d, i) => {
         const w = wasDecor[i];
         const y = w.pos.y + Math.max(0, lift(w.pos.x, w.pos.z));
         if (d.id !== w.id || Math.abs(d.pos.y - y) > 1e-6) expect({ ...d }, `decor ${w.id}`).toEqual({ ...w, pos: { ...w.pos, y } });
       });
-      for (const k of Object.keys(was) as (keyof Level)[]) if (!['solids', 'decor', 'terrain'].includes(k)) expect(now[k], `Level.${k}`).toEqual(was[k]);
+      for (const k of Object.keys(was) as (keyof Level)[]) if (!['solids', 'decor', 'terrain', 'routes'].includes(k)) expect(now[k], `Level.${k}`).toEqual(was[k]);
       // the ground: inside the bench only, up only, level with it
       const t = now.terrain;
       let raised = 0;

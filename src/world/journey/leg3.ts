@@ -282,16 +282,28 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   }
 
   // ------------------------------------------------------------------------------------ the gorge
-  // (where the lesson stood — ./lesson.ts: its pieces are still reserved here, for the build's passes and the ids, and taken
-  // off at the very end; the clear stays, so no rock or outcrop comes in their place)
+  // (where the lesson stood — ./lesson.ts: its pieces and its route are still built here, exactly as they were, for the build's
+  // passes and the numbering, and taken off at the very end; the clear stays, so no rock or outcrop comes in their place)
   {
     const Q = LESSON_PLACE;
-    const n0 = { solids: P.out.solids.length, decor: P.out.decor.length };
+    const n0 = { solids: P.out.solids.length, decor: P.out.decor.length, routes: P.out.routes.length };
     for (const [name, z0, z1] of [['lesson-south', Q.south - Q.thick, Q.south], ['lesson-north', Q.north, Q.north + Q.thick]] as [string, number, number][])
       P.solid(box3(Q.x0, P.range(Q.x0, z0, Q.x1, z1).min - 0.6, z0, Q.x1, Q.top, z1), 'rock', { tag: 'run-rock', key: name });
     P.clear(Q.x0 - 0.5, Q.south - Q.thick - 0.5, Q.x1 + 0.5, Q.north + Q.thick + 0.5, { trees: false, undergrowth: false, zones: false, rocks: true, outcrops: true });
-    for (const [x, z, tag] of [[26.5, Q.north - 0.05, 'banner'], [Q.x0 + 2, Q.south + 0.05, 'banner'], [26, (Q.south + Q.north) / 2, 'flags']] as [number, number, string][]) P.decor('routeMarker', x, z, { tag });
-    P.out.gone = { solids: P.out.solids.slice(n0.solids), decor: P.out.decor.slice(n0.decor) };
+    P.decor('routeMarker', Q.kickX, Q.north - 0.05, { y: Q.deck + 0.6, yaw: Math.PI, tag: 'banner' });
+    P.decor('routeMarker', Q.x0 + 2, Q.south + 0.05, { y: Q.deck + 0.6, yaw: 0, tag: 'banner' });
+    P.decor('routeMarker', Q.flagsX, (Q.south + Q.north) / 2, { y: Q.deck + 2.4, yaw: 0, scale: Q.north - Q.south, tag: 'flags' });
+    P.out.routes.push({
+      kind: 'lesson',
+      start: { x: Q.x1 + 5, y: Q.deck, z: Q.south - 1.2 },
+      end: { x: Q.landX, y: Q.deck, z: Q.south + 0.5 },
+      moves: [
+        { move: 'wallRun', at: { x: Q.kickX, y: Q.deck + 0.8, z: Q.north - 0.4 }, solidKey: 'lesson-north' },
+        { move: 'wallKick', at: { x: Q.x0 + 1, y: Q.deck + 0.8, z: Q.south + 0.4 }, solidKey: 'lesson-south' },
+      ],
+      par: 2,
+    });
+    P.out.gone = { solids: P.out.solids.slice(n0.solids), decor: P.out.decor.slice(n0.decor), routes: P.out.routes.slice(n0.routes) };
   }
   {
     const Gz = LEG3_GORGE;
