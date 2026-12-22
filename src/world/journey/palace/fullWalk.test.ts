@@ -82,7 +82,12 @@ const PHANTOM_SRC = raw(import.meta.glob('../../../mechanics/phantom/phantom.ts'
 type HealStepper = { step(player: unknown, s: { grounded: boolean; spawning: boolean; inFight: boolean; beaten: ReadonlySet<number> }): number };
 const THRESHOLD = Object.values(import.meta.glob('../../../game/threshold.ts', { eager: true }))[0] as { ThresholdHeal?: new (level: Level, bus: unknown, ground: unknown) => HealStepper } | undefined;
 
+// (the last stair's final squad: the heavy waiting at the landing's far end, all three on guard boxes, and enemies who read them)
+const GUARDS_SRC = Object.values(import.meta.glob(['../../../mechanics/enemies/*.ts', '../../../mechanics/heavy/*.ts', '../../../mechanics/shared/*.ts', '!../../../**/*.test.ts'], { query: '?raw', import: 'default', eager: true })).map(String);
+const STAIR_SQUAD = [3030, 3031, 3032];
+
 const PIECES = {
+  'the last stair’s final squad (the waiting heavy, the guard boxes and the code that keeps them)': STAIR_SQUAD.every((id) => BUILT.spawns.enemies.some((e) => e.id === id && !!e.guardBox)) && BUILT.spawns.enemies.some((e) => e.id === 3030 && e.pos.z > 930 && !!e.ambush) && GUARDS_SRC.some((t) => /\bguardBox\b/.test(t)),
   'the garrison (rn/palace-garrison)': palaceSpawns(BUILT).length > 0,
   'the gates (rn/palace-gates)': COURTS.every((c) => (BUILT.barredGates ?? []).some((g) => g.id === c.id)),
   'the shrines (rn/palace-shrines)': SHRINES.every((s) => !!shrineAt(BUILT, s)),
@@ -93,6 +98,7 @@ const PIECES = {
   'the rising groups (rn/palace-phantom)': /\barmAfter\b/.test(PHANTOM_SRC),
 } as const;
 type Piece = keyof typeof PIECES;
+const STAIR: Piece = 'the last stair’s final squad (the waiting heavy, the guard boxes and the code that keeps them)';
 const GARRISON: Piece = 'the garrison (rn/palace-garrison)', GATES: Piece = 'the gates (rn/palace-gates)', SHRINE: Piece = 'the shrines (rn/palace-shrines)', HEAL: Piece = 'the full heal (rn/palace-shrines)', RISE: Piece = 'the rising groups (rn/palace-phantom)', WIDE: Piece = 'the forecourt’s trigger over its whole floor (514’s radius 31 m)', WALL: Piece = 'the forecourt out to the hall’s wall (gate 8’s court and 514’s leash to z 934.7)', UNSEEN: Piece = 'the unseen whites (rn/palace-phantom, rn/palace-boxes)';
 function step(name: string, needs: Piece[], fn: () => void): void {
   const missing = needs.filter((p) => !PIECES[p]);
@@ -714,6 +720,142 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     expect(wall.length, 'the wall across the strip').toBeGreaterThan(0);
     L.solids = L.solids.filter((q) => !wall.includes(q));
     expect(skipRun(L, SKIP_ROUTES.east, 0).past).toBe('K5');
+  });
+
+  // THE LEDGE IN THE LAST STAIRWELL, A NAMED ROUTE (the lead's ruling 5e35f923): from its floor (72.5) he runs east, jumps once and pulls
+  // himself onto the top landing (78.1), past the stair and its squad. It stays, for as long as the landing is where it leads. (No enemies
+  // here and the gate controller is not stepped, or a level without enemies would lift every gate; Phase is not granted.)
+  const LEDGE = { x: -31.5, y: 72.5, top: 78.1, zs: [910, 912, 914, 916, 918], jumps: [6, 14], hold: 9 };
+  const east = (n: number, jump: number): InputState => {
+    const i = emptyInput();
+    i.cameraYaw = Math.PI / 2;
+    i.aimDir = { x: 1, y: 0, z: 0 };
+    i.move = { x: 0, y: 1 };
+    i.down.forward = i.down.sprint = true;
+    i.held.sprint = 1;
+    if (n === jump) i.pressed.jump = true;
+    if (n >= jump && n < jump + LEDGE.hold) i.down.jump = true;
+    return i;
+  };
+  const alone = (o: { doorsOpen?: boolean } = {}) => {
+    const L = copy();
+    L.spawns.enemies = [];
+    // (only gate 8 is left on it, or none; and it is not restored: a gate with nobody to count lifts on a restore)
+    L.barredGates = o.doorsOpen ? [] : [gateOf(L, 8)];
+    const sim = new Sim(L);
+    if (!o.doorsOpen) new BarredGates(sim, { warn: () => {} });
+    return { L, sim };
+  };
+  const climb = (w: ReturnType<typeof alone>, z: number, jump: number): { p: Player; secs: number } => {
+    w.L.spawns.player = { x: LEDGE.x, y: LEDGE.y + 0.02, z };
+    w.L.spawns.playerYaw = Math.PI / 2;
+    w.sim.actors = [];
+    const p = components.createPlayer(w.sim, w.L) as unknown as Player;
+    if (!w.sim.actors.includes(p as unknown as Actor)) w.sim.add(p as unknown as Actor);
+    for (let n = 0; n < 6; n++) w.sim.step(emptyInput(), FIXED_DT);
+    for (let n = 0; n < 150; n++) {
+      w.sim.step(east(n, jump), FIXED_DT);
+      if (p.motor.grounded && p.pos.y > LEDGE.top - 0.1) return { p, secs: (n + 1) * FIXED_DT };
+    }
+    return { p, secs: -1 };
+  };
+  step('the ledge in the last stairwell: one jump from the floor onto the top landing, and from there onto nothing but the landing, the stair, the alley and the forecourt', [GATES], () => {
+    const w = alone(), secs: number[] = [], bad = new Set<string>(), seen = { landing: 0, stairwell: 0, forecourt: 0, alley: 0 };
+    for (const z of LEDGE.zs) for (const jump of LEDGE.jumps) {
+      const c = climb(w, z, jump);
+      expect(c.secs, `from z ${z}, jumping on step ${jump}: he is at ${at(c.p.pos)}`).toBeGreaterThan(0);
+      expect(Math.abs(c.p.pos.x - -27.2), `on the landing at ${at(c.p.pos)}`).toBeLessThan(0.6);
+      expect(Math.abs(c.p.pos.y - LEDGE.top)).toBeLessThan(0.05);
+      secs.push(c.secs);
+    }
+    // (how forgiving it is, for the record: a step more or less can miss the edge)
+    const works = Array.from({ length: 21 }, (_, k) => k + 2).map((jump) => [jump, LEDGE.zs.filter((z) => climb(w, z, jump).secs > 0).length]);
+    // on from there for 5 s, in 16 headings, walking, jumping and double-jumping: every place his feet then stand on
+    for (const z of [910, 914, 917]) for (let d = 0; d < 16; d++) for (const how of [0, 1, 2]) {
+      const { p } = climb(w, z, 14), yaw = (d * Math.PI) / 8;
+      let j = -99;
+      for (let n = 0; n < 300; n++) {
+        const press = how > 0 && p.motor.grounded && n - j > 20, second = how === 2 && n === j + 16, i = emptyInput();
+        if (press) j = n;
+        i.cameraYaw = yaw;
+        i.aimDir = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+        i.move = { x: 0, y: 1 };
+        i.down.forward = i.down.sprint = true;
+        if (press || second) i.pressed.jump = true;
+        if (n - j < 14 || second) i.down.jump = true;
+        w.sim.step(i, FIXED_DT);
+        const q = p.pos;
+        if (!p.motor.grounded) { if (q.z > 935.5) bad.add(`past his doors at ${at(q)}`); continue; }
+        // (79.0: the tops of the forecourt's low plinths; the walls stand far higher)
+        if (q.x < -33.4 && q.x > -57 && Math.abs(q.y - 72.5) < 0.2 && q.z < 933) { seen.alley++; continue; } // (back out by G6, and the yard off the alley)
+        if (q.y > 79.1 || q.z > 935.5 || q.z < 903.4 || q.x < -33.4 || q.x > 22.6) bad.add(`${at(q)}, from z ${z}, heading ${d * 22.5}°, ${['walking', 'jumping', 'double-jumping'][how]}`);
+        else if (q.x > -21) seen.forecourt++;
+        else if (q.y > 77.95) seen.landing++;
+        else seen.stairwell++;
+      }
+    }
+    expect([...bad].slice(0, 8), 'somewhere else').toEqual([]);
+    expect(Math.min(seen.landing, seen.stairwell, seen.forecourt), `the places he does come to: ${JSON.stringify(seen)}`).toBeGreaterThan(0);
+    // …and straight to the doors: barred, they stop him; lifted, the same walk goes in (or this would prove nothing)
+    const doors = (doorsOpen: boolean) => {
+      const v = alone({ doorsOpen }), { p } = climb(v, 911, 14);
+      driveRoute(v.sim, p, [{ x: p.pos.x, z: p.pos.z }, { x: -25, z: 910.5 }, { x: -20.6, z: 910.5 }, { x: -8, z: 922 }, { x: 0, z: 931 }, { x: 0, z: 941 }], { legTimeout: 6 });
+      return p.pos.z;
+    };
+    const shut = doors(false), open = doors(true);
+    console.log(`WALK LEDGE: up in ${secs.length} of ${secs.length}, ${Math.min(...secs).toFixed(2)} to ${Math.max(...secs).toFixed(2)} s after he sets off (jumping on step: ${works.map(([j, n]) => `${j}: ${n}/${LEDGE.zs.length}`).join(', ')}); then only the landing, the stairwell, the alley and the forecourt; on to the doors: z ${shut.toFixed(1)} barred, ${open.toFixed(1)} lifted`);
+    expect(shut, 'past the barred doors').toBeLessThan(935.5);
+    expect(open, 'through the lifted doors').toBeGreaterThan(938);
+  });
+
+  // …AND ARRIVING THERE IS FAIR, AND THE SQUAD LETS HIM GO: 20 climbs with its three as they stand and 20 with them awake and told where
+  // he is. (A blow on the run up, before he hangs, may cost him the climb: that is their fight; the try is counted and made again.) Nothing
+  // strikes him from the moment he hangs on the edge until he has had 0.5 s on his feet. Then he goes out by the west gap
+  // to the forecourt's shrine: from his leaving their ground until none of them knows of him any more is about 12 s (accepted by the lead)
+  step('the ledge past the last stair’s squad: not struck as he arrives, 20 of 20, and forgotten once he has gone on', [GARRISON, GATES, STAIR], () => {
+    for (const awake of [false, true]) {
+      const struck: string[] = [], missed: string[] = [], forgot: number[] = [], before: number[] = [];
+      const stopped: string[] = [];
+      let knew = 0;
+      for (let k = 0; forgot.length < 20 && k < 40; k++) {
+        const L = copy(), ids = new Set(STAIR_SQUAD), z = LEDGE.zs[k % 5], jump = LEDGE.jumps[k % 2];
+        const run = start(L, { x: LEDGE.x, y: LEDGE.y + 0.02, z }, Math.PI / 2, { spawns: L.spawns.enemies.filter((e) => ids.has(e.id)), opened: (L.barredGates ?? []).map((g) => g.id) });
+        const squad = (run.sim.actors as Body[]).filter((a) => ids.has(a.id)), box = L.spawns.enemies.find((e) => e.id === 3031)!.guardBox!;
+        expect(squad.length).toBe(3);
+        const tell = () => { for (const a of squad) (a as unknown as { notice?(c: unknown, p: Vec3, why: string): void }).notice?.(run.sim.context(emptyInput(), FIXED_DT), { ...run.player.pos }, 'sight'); };
+        const hits: number[] = [];
+        let by = '';
+        run.sim.events.on('hit', (e) => void (e.targetId === run.player.id && e.damage > 0 && (by ||= `${e.attackerId}`)));
+        run.sim.events.on('playerDamaged', (e) => void (e.amount > 0 && hits.push(run.sim.time)));
+        wait(run, 0.2 + (k % 4) * 0.15);
+        if (awake) tell();
+        let hang = -1, up = -1;
+        for (let n = 0; n < 150 && up < 0; n++) {
+          run.sim.step(east(n, jump), FIXED_DT);
+          const m = run.player.motor.mode as string;
+          if (hang < 0 && (m === 'ledgeHang' || m === 'mantle')) { hang = run.sim.time; if (squad.some((a) => a.awareness() !== 'unaware')) knew++; }
+          if (run.player.motor.grounded && run.player.pos.y > LEDGE.top - 0.1) up = run.sim.time;
+        }
+        if (up < 0) { (hits.length && hang < 0 ? stopped : missed).push(`try ${k + 1} from z ${z}, jumping on step ${jump}: at ${at(run.player.pos)}, struck by ${by || 'nobody'}`); continue; }
+        wait(run, 0.5);
+        before.push(hits.filter((t) => t < hang).length);
+        const now = hits.filter((t) => t >= hang && t <= up + 0.5 + 1e-6);
+        if (now.length) struck.push(`run ${k + 1} from z ${z}: ${now.map((t) => `${(t - up).toFixed(2)} s from standing`).join(', ')}`);
+        if (awake) tell();
+        let left = -1;
+        const seeLeave = () => { if (left < 0 && run.player.pos.x > box.max.x) left = run.sim.time; return null; };
+        driveRoute(run.sim, run.player, [{ x: run.player.pos.x, z: run.player.pos.z }, { x: -25, z: 910.5 }, { x: -20.6, z: 910.5 }, { x: FORECOURT.shrine.x, z: FORECOURT.shrine.z }], { legTimeout: 6, arrive: 0.5, onStep: seeLeave });
+        expect(left, `run ${k + 1}: he never left their ground: ${at(run.player.pos)}`).toBeGreaterThanOrEqual(0);
+        const quiet = wait(run, 40, () => squad.every((a) => a.hp() <= 0 || a.awareness() === 'unaware'));
+        forgot.push(quiet ? run.sim.time - left : Infinity);
+      }
+      const o = [...forgot].sort((a, b) => a - b);
+      console.log(`WALK LEDGE SQUAD ${awake ? 'awake' : 'as they stand'}: ${forgot.length} climbs (they knew of him in ${knew}), ${stopped.length} more stopped by a blow on the run up${stopped.length ? ` (${stopped.join('; ')})` : ''}; struck as he arrives in ${struck.length}; struck on the run up in ${before.filter((n) => n > 0).length}; none aware of him ${o.length ? `${o[Math.floor(o.length / 2)].toFixed(1)} s (median), ${o[o.length - 1].toFixed(1)} s (longest)` : '-'} after he leaves their ground`);
+      expect(missed, 'he did not get up, unstruck').toEqual([]);
+      expect(forgot.length, 'climbs').toBe(20);
+      expect(struck, 'struck as he arrives').toEqual([]);
+      expect(o[o.length - 1], 'seconds until the last of them forgets him').toBeLessThanOrEqual(15);
+    }
   });
 
   // PRESSED AGAINST THE HALL's WALL: his feet reach z ≈ 934.65 there. The second red dies while he pushes at it: the whites rise, and they
