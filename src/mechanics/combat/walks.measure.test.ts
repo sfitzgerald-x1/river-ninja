@@ -76,9 +76,9 @@ function footing(ph: PhysicsWorld, L: Level, p: Vec3): string {
 interface Cut { t: number; kind: string; tell: number; tellDur: number; cue: number; cueDur: number; at: Vec3; from: Vec3; sinceRoll: number }
 interface Run { roseAt: number; readyAt: number; cuts: Cut[]; tells: number; arrivals: { t: number; to: Vec3; on: string; dy: number }[]; badStands: string[]; badSteps: number; letGo: number; end: Vec3; offMax: number; errAtReady: number; minGapTells: number }
 
-type Plan = { kind: 'stand'; at: Vec3; yaw: number; route?: Vec3[] } | { kind: 'dodge'; at: Vec3; yaw: number; xLo: number; xHi: number };
+type Plan = { kind: 'stand'; at: Vec3; yaw: number; route?: Vec3[]; snap?: Vec3 } | { kind: 'dodge'; at: Vec3; yaw: number; xLo: number; xHi: number };
 
-function run(c: CourtSpec, plan: Plan, seconds: number, trace?: (line: string) => void, onSearch?: (q: B) => void): Run {
+function run(c: CourtSpec, plan: Plan, seconds: number, trace?: (line: string) => void, onSearch?: (q: B) => void, onStep?: (W: B[]) => void): Run {
   const L0 = levelFor(c);
   const start = plan.kind === 'stand' && plan.route ? plan.route[0] : plan.at;
   const L: Level = { ...L0, spawns: { ...L0.spawns, player: { ...start }, playerYaw: plan.yaw } };
@@ -134,7 +134,7 @@ function run(c: CourtSpec, plan: Plan, seconds: number, trace?: (line: string) =
     if (plan.kind === 'stand' && plan.route && out.readyAt < 0) {
       const g = plan.route[wp];
       const d = Math.hypot(g.x - player.pos.x, g.z - player.pos.z);
-      if (d < (wp === plan.route.length - 1 ? 0.22 : 0.5)) { if (++wp >= plan.route.length) { out.readyAt = t; out.errAtReady = d; } }
+      if (d < (wp === plan.route.length - 1 ? 0.22 : 0.5)) { if (++wp >= plan.route.length) { out.readyAt = t; out.errAtReady = d; if (plan.snap) { Object.assign(player.pos, plan.snap); if (player.body?.pos) Object.assign(player.body.pos, plan.snap); } } }
       else inp = scriptedInput(['forward'], [], [], Math.atan2(g.x - player.pos.x, g.z - player.pos.z));
     } else if (plan.kind === 'dodge') {
       const due = queue.findIndex((q) => q <= t + 1e-9);
@@ -153,6 +153,7 @@ function run(c: CourtSpec, plan: Plan, seconds: number, trace?: (line: string) =
     cam.follow(player.pos, FIXED_DT, ph);
     inp.cameraPos = { ...cam.position };
     sim.step(inp, FIXED_DT);
+    if (onStep && out.readyAt >= 0 && out.roseAt >= 0) onStep(W);
     if (onSearch) for (const w of W) {
       const q = w.debug().search;
       if (q && q !== seenSearch.get(w.id)) { seenSearch.set(w.id, q); onSearch(q); }
@@ -327,6 +328,73 @@ describe('the whites on the wall-walks', () => {
         for (const k of ['slow', 'ok'] as const) {
           const tot = Object.values(tally[k]).reduce((a, b) => a + b, 0);
           console.log(`WR ${nm}: ${n[k]} stands ${k === 'slow' ? 'NOT struck within 6 s' : 'struck within 6 s'}: ${searches[k]} searches, ${found[k]} found a point; ${tot} positions: ${Object.entries(tally[k]).sort((a, b) => b[1] - a[1]).map(([w, v]) => `${w} ${v} (${((100 * v) / tot).toFixed(0)}%)`).join(', ')}`);
+        }
+      }
+    }
+    if (parts.includes('S') || parts.includes('M')) {
+      // WHY THE TOPS ARE SLOW, on the level's own whites (unseen until they rise): he walks 6 m along the deck to his place
+      // (a group that finds him in its box on its first step stays down until he has moved 4 m). Per stand: did they rise,
+      // is he in their box, how the time to the first cut (or 20 s) divides between what each white is doing, the searches.
+      type Spot = [string, CourtSpec, (i: number) => [number, number], number, { from: (i: number) => [number, number]; y: number; put?: Vec3[]; snap?: Vec3 }?];
+      // THE DRY MOAT (the palace owner: a garden fight stood still for 45 s with him on its north stair and both whites on the bank)
+      const lane = (i: number) => { const z = spread(838, 862)(i); return z > 852.5 && z < 859.5 ? (i % 2 ? 852 : 860) : z; }; // (clear of the bridge's deck)
+      const north = (z: number) => (z > 850 ? z - 6 : z + 6);
+      const LOGGED: [number, number] = [-23.6, 866.8];
+      const MOAT: Spot[] = [
+        ['the moat, as logged (−23.6, 866.8)', GARDEN, () => [-25, 866.8], 0, { from: () => [-26, 860], y: 67.4, snap: { x: LOGGED[0], y: 66.02, z: LOGGED[1] } }],
+        ['the moat, as logged, both whites put where they stood', GARDEN, () => [-25, 866.8], 0, { from: () => [-26, 860], y: 67.4, snap: { x: LOGGED[0], y: 66.02, z: LOGGED[1] }, put: [{ x: -21.5, y: 68, z: 869.2 }, { x: -21.2, y: 67.9, z: 865.7 }] }],
+        ['the moat’s floor', GARDEN, (i) => [-26, lane(i)], 0, { from: (i) => [-26, north(lane(i))], y: 66.5 }],
+        ['the moat’s north stair', GARDEN, (i) => [-26, spread(864.3, 867.7)(i)], 0, { from: () => [-26, 859.8], y: 69 }],
+        ['the bank’s stair at z 841', GARDEN, (i) => [spread(-25.1, -22.3)(i), 841], 0, { from: () => [-26, 847.5], y: 69 }],
+        ['the bank’s stair at z 862.75', GARDEN, (i) => [spread(-25.1, -22.3)(i), 862.75], 0, { from: () => [-26, 851], y: 69 }],
+      ];
+      const TOPS: Spot[] = [['W1 top, east of the sanmon', YARD, (i) => [spread(33, 60.5)(i), 790], 47], ['W4 top, by its south wall', GARDEN, (i) => [spread(-27, 27)(i), 833.4], 0], ['W4 top, mid-deck', GARDEN, (i) => [spread(-27, 27)(i), 834.9], 0]];
+      if (parts.includes('M')) {
+        // what the ground is there: heights round the north stair, '*' = no room for his body
+        const ph = new PhysicsWorld(levelFor(GARDEN));
+        const g = (x: number, z: number, from: number) => { const y = ph.groundHeight(x, z, from).y; return `${y.toFixed(1)}${ph.isFree({ min: { x: x - R, y: y + 0.42, z: z - R }, max: { x: x + R, y: y + H, z: z + R } }) ? '' : '*'}`; };
+        for (const z of [860, 862.75, 864, 865, 866, 866.8, 867.5, 868.5, 870, 872]) console.log(`WS GROUND z ${z}: ${[-28.5, -27.5, -26.5, -25.5, -24.5, -24, -23.6, -23.2, -22.5, -21.5, -20.5, -19].map((x) => `${x}:${g(x, z, 69)}`).join('  ')}`);
+      }
+      for (const [nm, c, at, midX, own] of [...(parts.includes('S') ? TOPS : []), ...(parts.includes('M') ? MOAT : [])]) {
+        const agg = { slow: { n: 0, searches: 0, found: 0, share: {} as Record<string, number>, why: {} as Record<string, number> }, ok: { n: 0, searches: 0, found: 0, share: {} as Record<string, number>, why: {} as Record<string, number> } };
+        const firsts: string[] = [];
+        let neverRose = 0, outBox = 0;
+        for (let i = 0; i < N; i++) {
+          const [x, z] = at(i);
+          const from = own ? feetAt(c, ...own.from(i), 66.5) : feetAt(c, x + (x > midX ? -6 : 6), z), to = feetAt(c, x, z, own?.y ?? 72);
+          let put = !own?.put, still = 0, longest = 0;
+          const mine: B[] = [];
+          const share: Record<string, number> = {};
+          // (the bank's stairs are entered from the moat's floor, square on)
+          const via = nm.includes('bank') ? [feetAt(c, -26, z, 66.5)] : [];
+          const r = run(c, { kind: 'stand', at: to, yaw: yaws(i), route: [from, ...via, to], ...(own?.snap ? { snap: own.snap } : {}) }, own ? 45 : 20, undefined, (q) => mine.push(q), (W) => {
+            if (!put && W.every((w) => w.awareness() === 'alert' && w.debug().seq === 'none' && (w.view().presence ?? 1) > 0.99)) { put = true; W.forEach((w, k) => { w.pos = { ...own!.put![k] }; w.vel = { x: 0, y: 0, z: 0 }; }); }
+            still = put && W.every((w) => w.debug().seq === 'none') ? still + FIXED_DT : 0;
+            longest = Math.max(longest, still);
+            const busy = W.filter((w) => w.hp() > 0 && w.debug().holdsStrike).length;
+            for (const w of W) {
+              const d = w.debug();
+              const k = `${w.awareness()}/${d.role}/${d.seq}${own && d.fallback ? '/FALLBACK' : ''}${own && d.takeoff ? '/take-off' : ''}${own && d.cooldown > 0 && d.seq === 'none' ? '/cooling' : ''}${w.view().untargetable ? '/PHASED OUT' : ''}${d.seq === 'none' && busy && !d.holdsStrike ? '/other strikes' : ''}`;
+              share[k] = (share[k] ?? 0) + 1;
+            }
+          });
+          if (r.roseAt < 0) neverRose++;
+          const b = c.leash;
+          if (r.end.x < b.min.x || r.end.x > b.max.x || r.end.z < b.min.z || r.end.z > b.max.z) outBox++;
+          const t0 = Math.max(r.readyAt, r.roseAt);
+          const cut = r.cuts.find((q) => q.t >= t0);
+          const first = r.roseAt >= 0 && r.readyAt >= 0 && cut ? cut.t - t0 : Infinity;
+          firsts.push(`${nm.includes('floor') || nm.includes('north stair') ? f(z, 0) : f(x, own ? 1 : 0)}:${r.readyAt < 0 ? 'NOT THERE' : r.roseAt < 0 ? 'NEVER ROSE' : f(first)}${own ? `(idle ${f(longest)}${own.snap && i < 4 ? `, he at ${f(r.end.x, 2)}, ${f(r.end.y, 2)}, ${f(r.end.z, 2)}` : ''})` : ''}`);
+          const g = agg[first <= 6 ? 'ok' : 'slow'];
+          g.n++;
+          g.searches += mine.length;
+          for (const q of mine) { if (q.chosen) g.found++; for (const cand of q.candidates) { const why = cand.reason ?? 'accepted'; g.why[why] = (g.why[why] ?? 0) + 1; } }
+          for (const [k, v] of Object.entries(share)) g.share[k] = (g.share[k] ?? 0) + v;
+        }
+        console.log(`WS ${nm}: never rose ${neverRose}/${N}; stood outside their box ${outBox}/${N}; first cut by ${nm.includes('floor') || nm.includes('north stair') ? 'place' : 'x'}: ${firsts.join(' ')}`);
+        for (const k of ['slow', 'ok'] as const) {
+          const g = agg[k], top = (o: Record<string, number>, m: number) => { const t = Object.values(o).reduce((a, b) => a + b, 0); return Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, m).map(([w, v]) => `${w} ${((100 * v) / t).toFixed(0)}%`).join(', '); };
+          console.log(`WS ${nm}: ${g.n} stands ${k === 'slow' ? 'NOT struck within 6 s' : 'struck within 6 s'}: ${g.searches} searches, ${g.found} found; the whites' time: ${top(g.share, 9)} | refusals: ${top(g.why, 9)}`);
         }
       }
     }

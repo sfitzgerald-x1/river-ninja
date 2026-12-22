@@ -14,6 +14,8 @@ import { FIXED_DT } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, Rng, yawOf, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { ThresholdHeal } from '../../game/threshold';
 import { Sim } from '../../core/sim';
 import { terrainFromFn } from '../../core/terrain';
 import { components } from '../../game/registry';
@@ -618,7 +620,7 @@ export function builtAmbush(): NonNullable<EnemySpawn['ambush']> {
   const dn = (v: Vec3): Vec3 => ({ x: v.x, y: v.y - EXPORTED.floor, z: v.z - 906 });
   const max = dn(b.max);
   if (ENV.LW_ZMAX) max.z = Number(ENV.LW_ZMAX) - 906; // (a trial of the leash's north edge)
-  return { at: dn(q.at), radius: q.radius, armAfter: [61], leash: { min: dn(b.min), max } };
+  return { at: dn(q.at), radius: ENV.LW_R ? Number(ENV.LW_R) : q.radius, armAfter: [61], leash: { min: dn(b.min), max } }; // (LW_R: a trial of the trigger's radius)
 }
 export function builtLevel(): Level {
   const E = EXPORTED;
@@ -950,6 +952,7 @@ export interface PatioOut {
   lostAtClear: number;
   nearWard: number;
   endZ: number;
+  roseAt: number;
   redsDownAt: number;
   /** where he stood when a red first became alert */
   alertPos: { x: number; z: number } | null;
@@ -965,6 +968,83 @@ export interface PatioOut {
   beforeS: number;
 }
 export interface SpringInfo { t: number; kind: string; thrown: boolean; he: { x: number; z: number }; white: { x: number; z: number } | null; whiteOffPost: number; apart: number; sinceContact: number; redsAlive: number; reds: { x: number; z: number; maxZ: number; postZ: number }[] }
+/** THE TRIGGER'S REACH: he stands at `at` when the second red falls; how long until the whites rise (Infinity: not in 6 s).
+ *  The reds stand inert at their posts until then (their update is off), so it is the place that is tested, not a fight; he
+ *  walks 5 m or more to it (a group that finds him in its box on its first step waits until he has moved 4 m). */
+export function riseRun(at: Vec3, radius: number): { after: number; before: boolean; off: number; end: Vec3; from: Vec3 } {
+  const keep = FC_SLIDE.on;
+  FC_SLIDE.on = true;
+  try {
+    const L = forecourtLevel(true);
+    const amb = { ...builtAmbush(), radius };
+    const posts = builtPosts();
+    L.spawns.enemies = [
+      ...posts.reds.map((pos, k) => ({ id: 960 + k, kind: 'ninja' as const, class: 'blade' as const, pos: { ...pos }, yaw: Math.PI, groupId: 61 })),
+      ...posts.whites.map((pos, k) => ({ id: 900 + k, kind: 'ninja' as const, class: 'phantom' as const, pos: { ...pos }, yaw: Math.PI, groupId: 77, ambush: { ...amb, at: { ...amb.at } } })),
+    ];
+    const probe = new PhysicsWorld(L);
+    const free = (x: number, z: number) => { const y = probe.groundHeight(x, z, 1.2).y; return Math.abs(y - at.y) < 0.3 && inCourt(FC_COURT, { x, y, z }, 0) && probe.isFree({ min: { x: x - 0.4, y: y + 0.05, z: z - 0.4 }, max: { x: x + 0.4, y: y + 1.7, z: z + 0.4 } }); };
+    let start: Vec3 | null = null;
+    for (const r of [5, 5.5, 6, 7]) for (let k = 0; k < 32 && !start; k++) {
+      const a = (k * Math.PI) / 16, x = at.x + Math.sin(a) * r, z = at.z + Math.cos(a) * r;
+      let ok = true;
+      for (let t = 0.6; t <= r && ok; t += 0.25) ok = free(at.x + Math.sin(a) * t, at.z + Math.cos(a) * t);
+      if (ok && free(x, z)) start = { x, y: probe.groundHeight(x, z, 1.2).y + 0.02, z };
+    }
+    if (!start) throw new Error(`no straight way to (${at.x}, ${at.z})`);
+    L.spawns.player = start;
+    const sim = new Sim(L);
+    const player = components.createPlayer(sim, L) as unknown as Actor & B;
+    components.spawnEnemies(sim, L);
+    player.health.max = player.health.hp = 999;
+    const reds = sim.actors.filter((a) => (a as B).groupId === 61) as B[];
+    for (const r of reds) r.update = () => {};
+    let rose = -1;
+    sim.events.on('ambush', (e) => { if (e.groupId === 77 && rose < 0) rose = sim.time; });
+    let there = -1, felled = -1, stood = { ...player.pos };
+    for (let n = 0; n < 60 * 14; n++) {
+      const dx = at.x - player.pos.x, dz = at.z - player.pos.z, d = Math.hypot(dx, dz);
+      if (there < 0 && d < 0.2) there = sim.time;
+      if (there >= 0 && felled < 0 && sim.time - there >= 1) { for (const r of reds) r.health.hp = 0; felled = sim.time; stood = { ...player.pos }; if (Math.hypot(at.x - stood.x, at.z - stood.z) > 0.6) throw new Error(`he slid off to (${stood.x.toFixed(2)}, ${(stood.z + 906).toFixed(2)}) before the reds fell`); }
+      if (felled >= 0 && (rose >= 0 || sim.time - felled > 6)) break;
+      const go = d > 1.5 || (d > 0.2 && n % 4 === 0);
+      sim.step(go ? alongYaw(player, Math.atan2(dx, dz), null, ['forward']) : scriptedInput([], [], [], 0), FIXED_DT);
+    }
+    if (felled < 0) throw new Error(`he never stood at (${at.x}, ${at.z}): ended (${player.pos.x.toFixed(2)}, ${player.pos.z.toFixed(2)})`);
+    return { after: rose >= 0 ? rose - felled : Infinity, before: rose >= 0 && rose < felled, off: Math.hypot(at.x - player.pos.x, at.z - player.pos.z), end: { ...stood }, from: start };
+  } finally {
+    FC_SLIDE.on = keep;
+  }
+}
+/** RESUMED AT THE SHRINE with the reds already dead and the whites alive: does his rest wake them, and after how many metres
+ *  toward the patio do they rise? */
+export function shrineRest(radius: number): { roseInRest: boolean; roseAfterM: number; at: Vec3 } {
+  const keep = FC_SLIDE.on;
+  FC_SLIDE.on = true;
+  try {
+    const L = forecourtLevel(true), sh = shrineAt(), amb = { ...builtAmbush(), radius };
+    L.spawns.enemies = builtPosts().whites.map((pos, k) => ({ id: 900 + k, kind: 'ninja' as const, class: 'phantom' as const, pos: { ...pos }, yaw: Math.PI, groupId: 77, ambush: { ...amb, at: { ...amb.at } } }));
+    L.spawns.player = { x: sh.x, y: 0, z: sh.z };
+    const sim = new Sim(L);
+    const player = components.createPlayer(sim, L) as unknown as Actor & B;
+    components.spawnEnemies(sim, L);
+    player.health.max = player.health.hp = 999;
+    let rose = -1;
+    sim.events.on('ambush', () => { if (rose < 0) rose = sim.time; });
+    for (let n = 0; n < 600; n++) sim.step(scriptedInput([], [], [], 0), FIXED_DT);
+    const roseInRest = rose >= 0;
+    const way: Vec3[] = [{ x: -11, y: 0, z: 6 }, { x: -7.5, y: 0, z: 8.5 }, { x: 0, y: 0, z: 13 }];
+    let w = 0;
+    for (let n = 0; n < 900 && rose < 0 && w < way.length; n++) {
+      const g = way[w];
+      if (Math.hypot(g.x - player.pos.x, g.z - player.pos.z) < 0.7) { w++; continue; }
+      sim.step(alongYaw(player, Math.atan2(g.x - player.pos.x, g.z - player.pos.z), null, ['forward']), FIXED_DT);
+    }
+    return { roseInRest, roseAfterM: rose >= 0 ? Math.hypot(player.pos.x - sh.x, player.pos.z - sh.z) : Infinity, at: { ...player.pos } };
+  } finally {
+    FC_SLIDE.on = keep;
+  }
+}
 export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits' | 'outside'; idle?: number; alertReds?: boolean; noThrowNorth?: boolean; walkOnly?: boolean; back?: Vec3 }): PatioOut {
   const policy = o.policy ?? 'fighter';
   const reds = o.reds ?? (BUILT.on ? builtPosts().reds : PATIO_REDS);
@@ -1301,6 +1381,7 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       throwsDropped,
       alertPos,
       maxAwake,
+      roseAt: (log.find((e) => (e.type as string) === 'ambush' && e.p.groupId === 77)?.time ?? -1),
       redsDownAt,
       standErr: o.at ? Math.hypot(player.pos.x - o.at.x, player.pos.z - o.at.z) : 0,
       outsideS: pWhere.outsideS,
@@ -1669,7 +1750,7 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
       PA.leash = keep.l;
     }
     const pLine = (name: string, rs: PatioOut[]) =>
-      `FC ${name} | WHERE: never entered ${rs.filter((r) => !r.entered).length}/${rs.length}, entered after max ${f1(Math.max(...rs.map((r) => r.beforeS)))} s, left the court > 1 s in ${rs.filter((r) => r.outsideS > 1).length}/${rs.length} | deaths ${rs.filter((r) => r.died).length}/${rs.length} timeouts ${rs.filter((r) => r.timedOut).length} | pips lost in all median ${f1(med(rs.map((r) => r.lost)))} worst ${Math.max(...rs.map((r) => r.lost))} | before the whites engage median ${f1(med(rs.map((r) => r.lostBefore)))} worst ${Math.max(...rs.map((r) => r.lostBefore))} | s median ${f1(med(rs.map((r) => r.secs)))} | most attacks under way at once ${Math.max(...rs.map((r) => r.maxAtOnce))} (median ${f1(med(rs.map((r) => r.maxAtOnce)))}) | landed: white cuts ${rs.reduce((a, r) => a + r.whiteCuts, 0)} red cuts ${rs.reduce((a, r) => a + r.redCuts, 0)} red throws ${rs.reduce((a, r) => a + r.redThrows, 0)}`;
+      `FC ${name} | WHERE: never entered ${rs.filter((r) => !r.entered).length}/${rs.length}, entered after max ${f1(Math.max(...rs.map((r) => r.beforeS)))} s, left the court > 1 s in ${rs.filter((r) => r.outsideS > 1).length}/${rs.length} | deaths ${rs.filter((r) => r.died).length}/${rs.length} timeouts ${rs.filter((r) => r.timedOut).length} | rose after the second red fell ${(() => { const q = rs.filter((r) => r.roseAt >= 0 && r.redsDownAt >= 0).map((r) => r.roseAt - r.redsDownAt); return q.length ? `${q.length}/${rs.length} fights, ${Math.min(...q).toFixed(2)}…${Math.max(...q).toFixed(2)} s` : 'never'; })()} | pips lost in all median ${f1(med(rs.map((r) => r.lost)))} worst ${Math.max(...rs.map((r) => r.lost))} | before the whites engage median ${f1(med(rs.map((r) => r.lostBefore)))} worst ${Math.max(...rs.map((r) => r.lostBefore))} | s median ${f1(med(rs.map((r) => r.secs)))} | most attacks under way at once ${Math.max(...rs.map((r) => r.maxAtOnce))} (median ${f1(med(rs.map((r) => r.maxAtOnce)))}) | landed: white cuts ${rs.reduce((a, r) => a + r.whiteCuts, 0)} red cuts ${rs.reduce((a, r) => a + r.redCuts, 0)} red throws ${rs.reduce((a, r) => a + r.redThrows, 0)}`;
     if (rows.has('p')) {
       const modes = (ENV.LW_P ?? 'P1,P2').split(',') as PatioMode[];
       for (const mode of modes)
@@ -1777,6 +1858,47 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
       } finally {
         BUILT.on = false;
         useWard(false);
+      }
+    }
+    if (rows.has('r')) {
+      // THE WHITES' TRIGGER (the palace owner, f139eec4): 14 m as built, 19 m, and the number that covers the court
+      BUILT.on = true;
+      try {
+        FC_SLIDE.on = true;
+        const L = forecourtLevel(true), ph = new PhysicsWorld(L), c = builtAmbush();
+        FC_SLIDE.on = false;
+        let far = 0, farAt = '', n = 0;
+        const outside: Record<number, number> = { 14: 0, 19: 0, 23: 0, 31: 0 };
+        for (let x = -22; x <= 22 + 1e-9; x += 0.1) for (let z = 0; z <= 28.7 + 1e-9; z += 0.1) {
+          const y = ph.groundHeight(x, z, 1.2).y;
+          if (y > 1.1 || !ph.isFree({ min: { x: x - 0.35, y: y + 0.05, z: z - 0.35 }, max: { x: x + 0.35, y: y + 1.7, z: z + 0.35 } })) continue;
+          n++;
+          const d = Math.hypot(x - c.at.x, z - c.at.z);
+          for (const r of [14, 19, 23, 31]) if (d > r) outside[r]++;
+          if (d > far) { far = d; farAt = `(${x.toFixed(1)}, ${(z + 906).toFixed(1)})`; }
+        }
+        console.log(`FC r SCAN of the court on a 0.1 m grid: ${n} standing places; outside the circle: ${Object.entries(outside).map(([r, k]) => `${r} m ${((100 * k) / n).toFixed(1)}%`).join(', ')}; the farthest is ${far.toFixed(2)} m, at ${farAt}`);
+        const SPOTS: [string, number, number][] = [['the hall wall, east end', 17, 28.6], ['the hall wall, west end', -17, 28.6], ['the NE corner', 21.0, 27.9], ['the NW corner', -20.9, 28.0], ['the patio', 0, 20], ['the gate', 0, 10.7], ['just inside the east doorway', 21, 14], ['the east margin', 20, 11], ['the west margin', -20, 11], ['behind the bell', -16.6, 12], ['behind the west screen', -14.7, 6.3], ['the forecourt shrine', -20, 3.75], ['the garden', 0, 3], ['by the SE plinth', 20, 2.5], ['by the SW plinth', -19.5, 1.6], ['south wall, middle', 10, 1]];
+        for (const [nm, x, z] of SPOTS) {
+          const out: string[] = [];
+          for (const r of [14, 19, 31]) {
+            try { const q = riseRun({ x, y: 0, z }, r); out.push(`${r} m: ${q.before ? 'ROSE BEFORE THE REDS FELL' : Number.isFinite(q.after) ? `rose after ${q.after.toFixed(2)} s` : 'NOT IN 6 s'} (stood at ${q.end.x.toFixed(1)}, ${(q.end.z + 906).toFixed(2)}, ${Math.hypot(q.end.x - c.at.x, q.end.z - c.at.z).toFixed(1)} m)`); } catch (err) { out.push(`${r} m: [${(err as Error).message}]`); }
+          }
+          console.log(`FC r ${nm} (${x}, ${z + 906}), ${Math.hypot(x - c.at.x, z - c.at.z).toFixed(1)} m from the centre | ${out.join(' | ')}`);
+        }
+        for (const r of [14, 19, 31]) { const q = shrineRest(r); console.log(`FC r RESUMES AT THE SHRINE, reds dead, whites alive, trigger ${r} m: woke them in 10 s of rest: ${q.roseInRest}; walking to the patio they rise ${Number.isFinite(q.roseAfterM) ? `${q.roseAfterM.toFixed(1)} m from the shrine, at (${q.at.x.toFixed(1)}, ${(q.at.z + 906).toFixed(1)})` : 'NEVER'}`); }
+        // the heal at the doors, by the game's own controller: against the wall, beside the doors
+        for (const z1 of [28.5, 28.7]) {
+          const fns: ((e: B) => void)[] = [];
+          const bus = { on: (_: string, f: (e: B) => void) => { fns.push(f); return () => {}; }, emit: () => {} };
+          const lv = { barredGates: [{ id: 8, heal: box3(-12, -0.5, 23, 12, 3, z1) }], forts: [{ id: 1, bossSpawnId: 1, courtyard: box3(-18, 0, 30, 18, 8, 54) }], spawns: { enemies: [{ id: 1, kind: 'shogun' }] } };
+          const heal = new ThresholdHeal(lv as B, bus as B, ph);
+          for (const f of fns) f({ gateId: 8 });
+          const got = [-11.8, -8, -5.4, 5.4, 8, 11.8].map((x) => { let hp = 3; const pl = { pos: { x, y: 0, z: 28.64 }, alive: () => true, hp: () => hp, maxHp: () => 7, heal: (k: number) => { hp += k; return k; } }; heal.step(pl as B, { spawning: false, grounded: true, inFight: false, beaten: new Set<number>() } as B); return hp; });
+          console.log(`FC r THE HEAL, box to z ${(z1 + 906).toFixed(1)}, he stands against the wall at z 934.64 with 3 of 7 (x ±11.8, ±8, ±5.4): hearts after one step ${got.join(' ')}`);
+        }
+      } finally {
+        BUILT.on = false;
       }
     }
     if (rows.has('bv')) {
