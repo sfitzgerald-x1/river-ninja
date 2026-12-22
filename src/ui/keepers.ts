@@ -11,7 +11,15 @@ import { streak } from '../render/vfx/brush';
 type Ctx = CanvasRenderingContext2D;
 type Keepers = NonNullable<HudView['keepers']>;
 export const OPEN_LINE = 'The gate is open';
-export const keeperLine = (k: Pick<Keepers, 'total' | 'fallen' | 'open'>) => (k.open ? OPEN_LINE : k.total === 1 ? 'Defeat the gatekeeper' : `Defeat the gatekeepers: ${k.fallen} of ${k.total}`);
+/** The line, in the one or two parts it may be broken into on a narrow screen. Every gate that enemies keep shut says what opens it (the user). */
+export function gateLine(k: Pick<Keepers, 'total' | 'fallen' | 'open' | 'says'>): [string, string?] {
+  if (k.open) return [OPEN_LINE];
+  if (k.says?.kind === 'all') return ['Defeat all enemies', `to open the gate: ${k.says.left} left`];
+  if (k.says?.kind === 'boss') return [`Defeat ${k.says.name}`, 'to open the gate'];
+  return [k.total === 1 ? 'Defeat the gatekeeper' : `Defeat the gatekeepers: ${k.fallen} of ${k.total}`];
+}
+/** The longer lines may shrink to this much of their size to keep to one row. */
+const LEAST = 0.72;
 const FADE = 0.2, COUNT = 0.55;
 /** The "!" or "?" over an enemy who notices him (the VFX's 'mark'): how long it shows, and how far it reaches up the screen from
  *  0.45 m over his head at most (px). His seal hangs above it for that long, then settles back. */
@@ -20,6 +28,8 @@ const NOTICE = 1.32, NOTICE_UP = 46, SETTLE = 0.25;
 const SEAL = 36, EDGE = 28;
 /** One seal: `at` = its x (over a head) or its place round the edge; `hx`, `hy` = where its keeper is (his head; or his bearing). */
 interface Seal { at: number; y: number; hx: number; hy: number }
+/** One more has fallen since `was`. */
+const fewer = (k: Keepers, was: Keepers) => (k.says?.kind === 'all' && was.says?.kind === 'all' ? k.says.left < was.says.left : k.fallen > was.fallen);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** Moves seals that would overlap just far enough apart, both by the same amount. `short`: how much further apart two must be. */
 function apart(seals: Seal[], short: (a: Seal, b: Seal) => number, diff: (d: number) => number, keep: (at: number) => number) {
@@ -71,7 +81,7 @@ export class KeeperMarks {
   update(dt: number, k: Keepers | null | undefined) {
     const d = Math.max(0, dt); this.clock += d; this.count += d;
     if (k) {
-      if (this.last?.gateId === k.gateId && (k.fallen > this.last.fallen || (k.open && !this.last.open))) this.count = 0;
+      if (this.last?.gateId === k.gateId && (fewer(k, this.last) || (k.open && !this.last.open))) this.count = 0;
       this.last = { ...k };
     }
     this.alpha = clamp(this.alpha + (k ? d : -d) / FADE, 0, 1); if (!k && !this.alpha) this.last = undefined;
@@ -107,18 +117,21 @@ export class KeeperMarks {
       for (const m of edge) { const p = place(m.at); c.save(); c.translate(p.x, p.y); c.scale(s, s); pointed(c, 9, m.hx); c.restore(); }
     }
     const k = this.last; if (!k || this.alpha <= 0) return;
-    const text = keeperLine(k), size = 23; c.save(); c.font = `italic bold ${size}px ${type}`; c.textAlign = 'left';
-    const wide = c.measureText(text)?.width ?? 11 * text.length, all = wide + 38;
+    const parts = gateLine(k), long = parts.length > 1, size = 23; c.save(); c.font = `italic bold ${size}px ${type}`; c.textAlign = 'left';
+    const measure = (t: string) => c.measureText(t)?.width ?? 11 * t.length; let rows = [parts.join(' ')], wide = measure(rows[0]), all = wide + 38;
     // At the top between his health and the clock (on touch, the menu buttons); if it does not fit there, on a row of its own
-    // beneath them, left of touch's action buttons.
-    const from = 17 + 262 * top, to = Math.min(w - from, room.bar - 8), first = to - from > all * Math.min(top, (w - 24) / (all * 1.25)), y = first ? 40 * top : 214 * top;
-    const end = first || room.top > y + 30 * top ? w : Math.min(w, room.left - 6), fit = Math.min(top, (end - 24) / (all * 1.25));
+    // beneath them, left of touch's action buttons. The longer lines shrink a little first; there, they may break in two.
+    const from = 17 + 262 * top, to = Math.min(w - from, room.bar - 8), full = Math.min(top, (w - 24) / (all * 1.25)), strip = (to - from) / all;
+    const first = strip > full * (long ? LEAST : 1), y = first ? 40 * top : 214 * top;
+    const end = first || room.top > y + 30 * top ? w : Math.min(w, room.left - 6), fits = (n: number) => Math.min(top, (end - 24) / (n * 1.25));
+    if (long && !first && fits(all) < top * LEAST) { rows = parts as string[]; wide = Math.max(...rows.map(measure)); all = wide + 38; }
+    const fit = first ? Math.min(full, strip) : fits(all), two = rows.length > 1;
     c.translate(first ? (from + to) / 2 : end / 2, y - (1 - this.alpha) * 6); c.scale(fit, fit); c.translate(-all / 2, 0); c.globalAlpha = this.alpha;
-    c.save(); c.translate(-0.15 * all - 26, 0); c.globalAlpha = this.alpha * 0.9; streak(c, 1.3 * all + 52, 42, P.paper, 611); c.restore(); // (a brush's ends run dry: the words lie on its full middle)
-    c.save(); c.translate(12, 0); seal(c, 12, k.open); c.restore();
-    c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 4; c.strokeText(text, 38, 8); c.fillStyle = P.ink; c.fillText(text, 38, 8);
+    c.save(); c.translate(-0.15 * all - 26, two ? 13 : 0); c.globalAlpha = this.alpha * 0.9; streak(c, 1.3 * all + 52, two ? 76 : 42, P.paper, 611); c.restore(); // (a brush's ends run dry: the words lie on its full middle)
+    c.save(); c.translate(12, two ? 13 : 0); seal(c, 12, k.open); c.restore();
+    c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 4; c.fillStyle = P.ink; rows.forEach((t, i) => { c.strokeText(t, 38, 8 + 27 * i); c.fillText(t, 38, 8 + 27 * i); });
     // One more has fallen: a red stroke is pulled under the line, then stays thin.
-    const beat = 1 - Math.min(1, this.count / COUNT); c.translate(34, 21); streak(c, (wide + 8) * (beat > 0 ? 1 - beat ** 3 : 1), 3.4 + 5 * beat, P.scarfRed, 213); c.restore();
+    const beat = 1 - Math.min(1, this.count / COUNT); c.translate(34, two ? 48 : 21); streak(c, (wide + 8) * (beat > 0 ? 1 - beat ** 3 : 1), 3.4 + 5 * beat, P.scarfRed, 213); c.restore();
   }
 }
 /** A red seal in ink on a pale ring (so it stands on blossom, leaves, snow and dark stone alike), with a torii; `open`: only its outline is left. */

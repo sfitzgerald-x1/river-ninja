@@ -23,16 +23,16 @@ function view(yaw = 0, pitch = -0.25, me = v3(10, 2, -5)) {
 /** The real HUD: its words, and where each red disc and each red point is drawn on the screen. */
 function rig() {
   const hud = new InkHud('test.keepers'), bus = new EventBus<GameEvents>(); hud.attach(bus);
-  const show = (k: Keepers | null | undefined, eye = view(), dt = 0.3, o: Partial<HudView> = {}) => {
-    const words: string[] = [], discs: { x: number; y: number; r: number }[] = [], tips: { x: number; y: number; own: number }[] = []; let m = new DOMMatrixLike(), stack: DOMMatrixLike[] = [], fill = '', path: { x: number; y: number }[] = [], arc: { x: number; y: number; r: number } | undefined;
+  const show = (k: Keepers | null | undefined, eye = view(), dt = 0.3, o: Partial<HudView> = {}, w = W, h = H) => {
+    const rows: { t: string; x: number; y: number; end: number; size: number }[] = [], words: string[] = [], discs: { x: number; y: number; r: number }[] = [], tips: { x: number; y: number; own: number }[] = []; let m = new DOMMatrixLike(), stack: DOMMatrixLike[] = [], fill = '', path: { x: number; y: number }[] = [], arc: { x: number; y: number; r: number } | undefined;
     const own: Record<string, unknown> = { save: () => stack.push(m.copy()), restore: () => { m = stack.pop() ?? m; }, translate: (x: number, y: number) => m.move(x, y), scale: (x: number, y: number) => m.grow(x, y), rotate: (a: number) => m.turn(a), transform: () => {}, beginPath: () => { path = []; arc = undefined; },
       moveTo: (x: number, y: number) => path.push(m.at(x, y)), lineTo: (x: number, y: number) => path.push(m.at(x, y)), arc: (x: number, y: number, r: number) => { arc = { ...m.at(x, y), r: r * Math.hypot(m.a, m.b) }; },
-      fill: () => { if (fill !== P.scarfRed) return; if (arc) discs.push(arc); else if (path.length === 3) tips.push({ ...path[1], own: discs.length }); }, fillText: (t: string) => words.push(t), measureText: (t: string) => ({ width: 11 * t.length }) };
+      fill: () => { if (fill !== P.scarfRed) return; if (arc) discs.push(arc); else if (path.length === 3) tips.push({ ...path[1], own: discs.length }); }, fillText: (t: string, x = 0, y = 0) => { words.push(t); const a = m.at(x, y), b = m.at(x + 10.6 * t.length, y); rows.push({ t, x: a.x, y: a.y, end: b.x, size: 23 * Math.hypot(m.a, m.b) }); }, measureText: (t: string) => ({ width: 10.6 * t.length }) };
     const c = new Proxy(own, { get: (t, q) => (q in t ? t[q as string] : /^create/.test(String(q)) ? () => ({ addColorStop() {} }) : () => {}), set: (_t, q, x) => { if (q === 'fillStyle') fill = x; return true; } }) as unknown as CanvasRenderingContext2D;
     const v = { hp: 4, maxHp: 4, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null, paused: false, dead: false, lockOn: null, player: { id: 1, kind: 'player', pos: eye.me, vel: v3(), anim: 'idle', hp: 4, grounded: true }, ...(k === undefined ? {} : { keepers: k }), ...o } as unknown as HudView;
-    hud.update(dt, v); hud.draw(c, W, H, 0, eye.project);
+    hud.update(dt, v); hud.draw(c, w, h, 0, eye.project);
     // (each pointed seal: its tip, then its own disc)
-    return { words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
+    return { rows: rows.filter(q => /gate|Defeat/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
   };
   return { show, bus };
 }
@@ -54,6 +54,30 @@ describe('the gatekeepers', () => {
     const lift = { gateId: 1, pos: v3(0, 3, 0), liftIn: 1.2 }, a = rig(), e = view(); a.show(keepers({ fallen: 2, living: [{ id: 5, pos: e.at(8, 0) }] }), e); a.bus.emit('barredGate', lift);
     for (let i = 0; i < 40; i++) { const { words } = a.show(keepers({ fallen: 3, open: true }), e, 0.1); expect(words).toContain(OPEN_LINE); expect(words).not.toContain(GATE_LINE); } expect(a.show(null, e).words).not.toContain(GATE_LINE);
     const b = rig(); b.bus.emit('barredGate', lift); expect(b.show(null, e).words).toContain(GATE_LINE);
+  });
+  const court = (left: number, living: Keepers['living'] = []) => keepers({ total: 12, fallen: 12 - left, living, says: { kind: 'all', left } }), boss = (name: string) => keepers({ gateId: -3, total: 1, says: { kind: 'boss', name } });
+  it('a court: how many are left, counted at once; only the very last one gets a seal, and only when the game names him; then the gate is open', () => {
+    const { show } = rig(), e = view(), him = [{ id: 9, pos: e.at(9, 1) }]; let r = show(court(12), e); expect(r.words).toContain('Defeat all enemies to open the gate: 12 left'); expect(r.marks).toHaveLength(0);
+    r = show(court(1), e, 1 / 60); expect(r.words).toContain('Defeat all enemies to open the gate: 1 left'); expect(r.marks).toHaveLength(0); // (still hidden: no mark gives him away)
+    r = show(court(1, him), e, 1 / 60); expect(r.marks).toHaveLength(1); r = show({ ...court(0), open: true }, e, 1 / 60); expect(r.words).toContain(OPEN_LINE); expect(r.words.join()).not.toContain('Defeat'); expect(r.marks).toHaveLength(0);
+  });
+  it('a boss: his own name, no seal', () => { const { show } = rig(), r = show(boss('the Bandit King')); expect(r.words).toContain('Defeat the Bandit King to open the gate'); expect(r.marks).toHaveLength(0); });
+  it('every line fits every screen: clear of his health, the clock and touch’s buttons, and large enough to read', () => {
+    const el = (left: number, top: number, s = 48) => ({ getBoundingClientRect: () => ({ left, top, width: s, height: s, right: left + s, bottom: top + s }) });
+    // (as touch lies there: the action buttons at the lower right; the menu buttons beside the clock when the phone lies on its side, else below it)
+    const screens: [number, number, ReturnType<typeof el>[] | null, ReturnType<typeof el>[]][] = [[1280, 720, null, []], [1920, 1080, null, []], [844, 390, [el(650, 148), el(704, 186)], [el(580, 4), el(630, 4)]], [740, 360, [el(546, 118), el(600, 156)], [el(476, 4), el(526, 4)]], [568, 320, [el(385, 137), el(440, 137)], [el(304, 4), el(354, 4)]], [390, 844, [el(196, 639), el(250, 639)], [el(283, 90), el(333, 90)]], [360, 640, [el(170, 440), el(225, 440)], [el(253, 90), el(303, 90)]]];
+    try {
+      for (const [w, h, buttons, menu] of screens) for (const k of [court(50), court(7), boss('the Dragon Empress'), boss('the Bandit King'), keepers({ total: 3 })]) {
+        vi.stubGlobal('document', { querySelectorAll: (q: string) => (q.includes('pause') ? menu : buttons ?? []) });
+        const { rows } = rig().show(k, view(), 0.3, (buttons ? { touchControls: true } : {}) as Partial<HudView>, w, h), at = `${w}x${h} "${rows.map(q => q.t).join(' / ')}"`; expect(rows.length, at).toBeGreaterThan(0); expect(rows.length, at).toBeLessThan(3);
+        const top = Math.min(1.3, Math.max(0.78, Math.min(h / 660, w / 480)));
+        for (const q of rows) {
+          const x0 = q.x - 38 * q.size / 23, up = q.y - q.size, down = q.y + 0.4 * q.size; expect(x0, at).toBeGreaterThanOrEqual(0); expect(q.end, at).toBeLessThanOrEqual(w); expect(q.size, at).toBeGreaterThan(k.says ? 12.4 : 10);
+          if (up < 100 * top) { expect(x0, at).toBeGreaterThanOrEqual(17 + 262 * top - 1); expect(q.end, at).toBeLessThanOrEqual(w - (17 + 262 * top) + 1); }
+          for (const b of [...menu, ...(buttons ?? [])]) { const c = b.getBoundingClientRect(); expect(q.end > c.left && x0 < c.right && down > c.top && up < c.bottom, `${at} on a button at ${c.left},${c.top}`).toBe(false); }
+        }
+      }
+    } finally { vi.unstubAllGlobals(); }
   });
   it('without the field, or with null, nothing at all is drawn', () => {
     const { show } = rig(); for (const k of [undefined, null]) { const r = show(k); expect(r.line).toBeUndefined(); expect(r.marks).toHaveLength(0); }

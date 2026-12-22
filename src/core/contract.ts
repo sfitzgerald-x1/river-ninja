@@ -1478,22 +1478,32 @@ export interface HudView {
   /** Ink Fire held to charge (only while R is held): the level the release would cast, progress 0..1 toward the next
    *  level (1 at the top level the charges allow), and whether R is still held. */
   fireCharge?: { level: 1 | 2 | 3; progress: number; holding: boolean };
-  /** The gatekeepers of a barred gate that has them (`BarredGate.keepers`). The HUD and touch draw from this alone.
-   *  REACHED = he was alive within 20 m of the shut bar with a clear line from his eyes to it, or touched it. Latched per
-   *  gate for the run and saved with it: a death or a reload keeps it, a new run starts without. Present while he is alive,
-   *  has reached the gate, the gate is shut and he is in its area: over its `court`'s XZ, or within 30 m of the bar. Of
-   *  several, the nearest.
-   *  THE LINE: "Defeat the gatekeeper" when `total` is 1, else "Defeat the gatekeepers: `fallen` of `total`".
+  /** WHAT OPENS THE SHUT GATE BEFORE HIM (the user: "either tell you that there are gatekeepers (and add targets to them) or that
+   *  you must clear all enemies to open the gates"). One line at a time, for the nearest gate that has one; the HUD and touch
+   *  draw from this alone.
+   *  A BARRED GATE is REACHED once he was alive within 20 m of the shut bar with a clear line from his eyes to it, or touched it.
+   *  Latched per gate for the run and saved with it: a death or a reload keeps it, a new run starts without. Present while he is
+   *  alive, has reached the gate, the gate is shut and he is in its area: over its `court`'s XZ, or within 30 m of the bar.
+   *  THE LINE, by `says`: absent = its gatekeepers (`BarredGate.keepers`): "Defeat the gatekeeper" when `total` is 1, else "Defeat
+   *  the gatekeepers: `fallen` of `total`"; 'all' = a court without keepers: "Defeat all enemies to open the gate: `left` left",
+   *  `left` being exactly those the gate waits for in this step; 'boss' = an undefeated mini-boss's `Fort.seal`, with `name` as it
+   *  reads after "Defeat" ("the Bandit King"): only within 8 m of the seal, in sight of it or touching it, never while a boss is
+   *  engaged, and not remembered.
    *  THE MARKS: one over each of `living`, also through walls and trees; an arrow at the screen's edge for one out of view.
+   *  Keepers: all who live. 'boss': none. 'all': only the last one, so that nobody has to search the court for him: at once if
+   *  he is in plain sight; one who still lies in hiding keeps his ambush until he has been the only one left for 10 s (counted
+   *  afresh once anybody else counts again); never one without a body. `left` is never 0 while the gate is shut.
    *  `open`: for 3 s after a live lift that happens while this is present, `living` is empty and the line says that the gate
    *  is open. A lift restored at a load shows nothing. Absent or null = draw nothing. */
   keepers?: {
+    /** BarredGate.id; for 'boss' minus the fort's id. */
     gateId: number;
-    /** All its keepers, those who fell before a reload included. */
+    says?: { kind: 'all'; left: number } | { kind: 'boss'; name: string };
+    /** All its keepers (or members), those who fell before a reload included. */
     total: number;
     /** Those with no HP left, gone from the sim or released: up by one in the step one falls. */
     fallen: number;
-    /** The others, by ascending id. `pos` = the top of the head, interpolated for this frame like the characters. */
+    /** The others who are marked, by ascending id. `pos` = the top of the head, interpolated for this frame like the characters. */
     living: { id: number; pos: Vec3 }[];
     open: boolean;
   } | null;
