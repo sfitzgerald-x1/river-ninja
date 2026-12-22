@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { Checkpoint, Level } from '../core/contract';
-import { box3 } from '../core/math';
+import type { Checkpoint, Level, Solid } from '../core/contract';
+import { FIXED_DT } from '../core/contract';
+import { scriptedInput } from '../core/input';
+import { box3, type Box3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
+import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
-import { BossFights, SHRINE_RADIUS, ShrineTracker, groupActorIds, replaceGroups, retireGroups, type RetiringActor, resolveResumePose, resumePoint, resumeYaw, shrinesOf, validReturnPose } from './resume';
+import { createPlayer } from '../mechanics/player';
+import { BossFights, SHRINE_CHEST, SHRINE_DY, SHRINE_RADIUS, ShrineTracker, groupActorIds, replaceGroups, retireGroups, type RetiringActor, resolveResumePose, resumePoint, resumeYaw, shrinesOf, validReturnPose } from './resume';
 
 /** Flat ground at y 0 (x, z in −40..40), a kill volume pit at x 10..20, a 3 m crate at x −10. */
 function flatLevel(checkpoints: Checkpoint[] = []): Level {
@@ -133,6 +137,123 @@ describe('shrine reach', () => {
     expect(t.last).toBe(3);
     expect(t.step(at(22), false)).toBeNull(); // once
     expect(t.step(at(98), false)).toBeNull(); // the 4 m rule at the shrine itself: already seen
+  });
+
+  // (the user's rule for a resume point: a death never puts him past a barrier he hasn't passed)
+  const stand = (x: number, y = 0) => ({ pos: { x, y, z: 0 }, alive: true, grounded: true });
+  const stone = (id: number, box: Box3, tag = 'wall'): Solid => ({ id, box, material: 'stone', tag });
+  const world = (solids: Solid[] = []) => new PhysicsWorld({ ...flatLevel(shrines), solids });
+
+  it('never through a wall, from either side; over a knee-high one, and round its end, it counts', () => {
+    const wall = world([stone(1, box3(1.5, 0, -6, 2, 4, 6))]);
+    expect(new ShrineTracker(shrines).step(stand(3), false)?.id).toBe(1); // (the old rule: distance alone)
+    expect(new ShrineTracker(shrines, wall).step(stand(3), false)).toBeNull();
+    expect(new ShrineTracker(shrines, wall).step(stand(-3), false)?.id).toBe(1);
+    expect(new ShrineTracker(shrines, world([stone(1, box3(1.5, 0, -6, 2, 0.6, 6))])).step(stand(3), false)?.id).toBe(1);
+    expect(new ShrineTracker(shrines, world([stone(1, box3(1.5, 0, 0.5, 2, 4, 6))])).step(stand(3), false)?.id).toBe(1);
+  });
+
+  it('a trunk, a chest-high prop or a rise in the ground between them never hides it', () => {
+    const trunk: Solid = { id: 1, box: box3(2, 0, -0.5, 3, 9, 0.5), material: 'wood', tag: 'trunk', shape: 'cylinder' };
+    expect(new ShrineTracker(shrines, world([trunk])).step(stand(3.6), false)?.id).toBe(1);
+    expect(new ShrineTracker(shrines, world([stone(1, box3(2, 0, -3, 3, 1.5, 3), 'crate')])).step(stand(3.6), false)?.id).toBe(1);
+    // a ridge across the way, both feet at its foot, its crest over his head: he walks over it (40°), or he can't (70°)
+    const ridge = (h: number) => new PhysicsWorld({ ...flatLevel(shrines), solids: [], terrain: terrainFromFn(-40, -40, 0.25, 321, 321, (x) => Math.max(0, h - (Math.abs(x - 2) * h) / 2)) } as Level);
+    expect(ridge(1.8).lineOfSight({ x: 4, y: 1.6, z: 0 }, { x: 0, y: 1.6, z: 0 })).toBe(false); // (it does block a straight look)
+    expect(new ShrineTracker(shrines, ridge(1.8)).step(stand(4), false)?.id).toBe(1);
+    expect(new ShrineTracker(shrines, ridge(5.5)).step(stand(4), false)).toBeNull();
+  });
+
+  it('the lanes to a side never reach round a thin wall he leans on, at any angle, on his side or the shrine\u2019s', () => {
+    const leaks: string[] = [];
+    for (let deg = -75; deg <= 75; deg += 5)
+      for (const x of [0.4, 2, 3.4]) {
+        // a wall 3 cm thick and 4 m high through (x, 0), turned by `deg`, built of short posts so that it is really thin
+        const a = (deg * Math.PI) / 180, posts: Solid[] = [];
+        for (let t = -14; t <= 14; t += 0.02) posts.push(stone(posts.length + 1, box3(x + Math.sin(a) * t - 0.015, 0, Math.cos(a) * t - 0.015, x + Math.sin(a) * t + 0.015, 4, Math.cos(a) * t + 0.015)));
+        const ph = world(posts);
+        for (const px of [x + 0.36 / Math.cos(a), 3.9]) if ((px - x) * Math.cos(a) >= 0.35 && px <= 4 && new ShrineTracker(shrines, ph).step(stand(px), false)) leaks.push(`wall at ${x} m turned ${deg}°, he at ${px.toFixed(2)}`);
+      }
+    expect(leaks).toEqual([]);
+  });
+
+  for (const [what, solid] of [
+    ['a trunk', { id: 1, box: box3(2.5, 0, -0.5, 3.5, 9, 0.5), material: 'wood', tag: 'trunk', shape: 'cylinder' }],
+    ['a crate', { id: 1, box: box3(2.9, 0, -2, 3.5, 1.3, 2), material: 'wood', tag: 'crate' }],
+  ] as [string, Solid][])
+    it(`the REAL player sprinting past, ${what} between the shrine and his road the whole way, takes it`, () => {
+      const level = { ...flatLevel(shrines), solids: [solid], zones: [] } as Level, sim = new Sim(level);
+      const p = createPlayer({ spawn: { x: 3.95, y: 0, z: -14 }, yaw: 0 }); // (the road runs along z, 3.95 m off)
+      sim.add(p);
+      const t = new ShrineTracker(shrines, sim.physics);
+      let near = 0, hidden = 0, got = 0, fastest = 0;
+      for (let i = 0; i < 180; i++) {
+        const input = scriptedInput(['forward', 'sprint'], i === 0 ? ['sprint'] : []);
+        input.held.sprint = 1;
+        sim.step(input, FIXED_DT);
+        if (t.step({ pos: p.pos, alive: p.alive(), grounded: p.view().grounded }, false)) got++;
+        if (Math.hypot(p.pos.x, p.pos.z) > SHRINE_RADIUS) continue;
+        near++;
+        fastest = Math.max(fastest, Math.hypot(p.motor.vel.x, p.motor.vel.z));
+        if (!sim.physics.lineOfSight({ ...p.pos, y: p.pos.y + SHRINE_CHEST }, { x: 0, y: SHRINE_CHEST, z: 0 })) hidden++;
+      }
+      expect(near).toBeGreaterThan(1);
+      expect(hidden, 'steps hidden from a straight look').toBe(near); // (the one-line rule missed the shrine altogether)
+      expect(fastest).toBeGreaterThan(12);
+      expect(got).toBe(1);
+    });
+
+  it('the REAL player who jumps into its reach takes it the moment he lands there', () => {
+    let landed = 0;
+    for (let from = -16; from <= -4; from += 0.5) {
+      const level = { ...flatLevel(shrines), solids: [], zones: [] } as Level, sim = new Sim(level), p = createPlayer({ spawn: { x: 1.5, y: 0, z: -24 }, yaw: 0 });
+      sim.add(p);
+      const t = new ShrineTracker(shrines, sim.physics);
+      let jumped = false, entered: boolean | null = null, first = -1, got = -1;
+      for (let i = 0; i < 260; i++) {
+        const jump: boolean = !jumped && p.pos.z >= from;
+        const input = scriptedInput(['forward', 'sprint'], [...(i === 0 ? (['sprint'] as const) : []), ...(jump ? (['jump'] as const) : [])]);
+        input.held.sprint = 1;
+        jumped ||= jump;
+        sim.step(input, FIXED_DT);
+        const on = p.view().grounded, near = Math.hypot(p.pos.x, p.pos.z) <= SHRINE_RADIUS;
+        if (near && entered === null) entered = on;
+        if (near && on && first < 0) first = i;
+        if (t.step({ pos: p.pos, alive: p.alive(), grounded: on }, false)) got = i;
+      }
+      if (entered !== false || first < 0) continue; // (he ran in, or flew right over it)
+      landed++;
+      expect(got, `jump from z ${from}`).toBe(first);
+    }
+    expect(landed).toBeGreaterThan(3);
+  });
+
+  it('never through a shut gate (a dynamic solid); the same step after it opens, it counts', () => {
+    const ph = world();
+    const t = new ShrineTracker(shrines, ph);
+    ph.setDynamicSolids([stone(900_001, box3(1.5, 0, -6, 2, 4, 6), 'gate')]);
+    expect(t.step(stand(3), false)).toBeNull();
+    ph.setDynamicSolids([]);
+    expect(t.step(stand(3), false)?.id).toBe(1);
+  });
+
+  it('never from another floor: less than 2 m above or below, and not through a slab', () => {
+    const open = world();
+    for (const y of [SHRINE_DY, -SHRINE_DY, 5.5, -5.5]) expect(new ShrineTracker(shrines, open).step(stand(3, y), false), `${y} m`).toBeNull();
+    const lifted = (y: number) => [{ ...shrines[0], pos: { x: 0, y, z: 0 } }];
+    expect(new ShrineTracker(shrines, open).step(stand(3, SHRINE_DY - 0.1), false)?.id).toBe(1); // above it
+    expect(new ShrineTracker(lifted(SHRINE_DY - 0.1), open).step(stand(3), false)?.id).toBe(1); // below it, in plain sight
+    expect(new ShrineTracker(lifted(SHRINE_DY), open).step(stand(3), false)).toBeNull();
+    // on a deck 1.9 m up, he stands under its edge
+    expect(new ShrineTracker(lifted(1.9), world([stone(1, box3(-2, 1.6, -6, 6, 1.9, 6))])).step(stand(3), false)).toBeNull();
+  });
+
+  it('activateZones need no line and no height: they count as they did', () => {
+    const zoned = [{ ...shrines[0], activateZones: [box3(2.5, -1, -1, 3.5, 6, 1)] }];
+    const ph = world([stone(1, box3(1.5, 0, -6, 2, 4, 6))]);
+    expect(new ShrineTracker(zoned, ph).step(stand(3), false)?.id).toBe(1);
+    expect(new ShrineTracker(zoned, ph).step(stand(3, 5), false)?.id).toBe(1);
+    expect(new ShrineTracker(zoned, ph).step(stand(3.8), false)).toBeNull(); // just outside the zone: the wall holds
   });
 
   it('boss fight: an engaged boss, or standing in the courtyard of a living boss', () => {
