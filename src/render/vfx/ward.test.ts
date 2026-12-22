@@ -127,6 +127,9 @@ describe('boss wards', () => {
     const lo = { x: Math.min(...boxes.map(b => b.min.x)), z: Math.min(...boxes.map(b => b.min.z)) };
     const hi = { x: Math.max(...boxes.map(b => b.max.x)), z: Math.max(...boxes.map(b => b.max.z)) };
     const inside = (x: number, y: number, z: number) => [...boxes, ...solids].some(o => x > o.min.x && x < o.max.x && z > o.min.z && z < o.max.z && y > o.min.y && y < o.max.y);
+    // On the joint of two pieces that touch (the coping's two stones) a point is strictly inside neither, and still in stone: it
+    // is covered if there is stone 1 mm away on BOTH sides of it. An outer edge, or a gap, is not.
+    const covered = (x: number, y: number, z: number) => inside(x, y, z) || ([[1e-3, 0, 0], [0, 1e-3, 0], [0, 0, 1e-3]] as const).some(([i, j, k]) => inside(x - i, y - j, z - k) && inside(x + i, y + j, z + k));
     const near = (x: number, y: number, z: number) => panels.some(p => {
       const ax = Math.min(p.a.x, p.b.x), bx = Math.max(p.a.x, p.b.x), az = Math.min(p.a.z, p.b.z), bz = Math.max(p.a.z, p.b.z);
       const dx = Math.max(ax - x, 0, x - bx), dz = Math.max(az - z, 0, z - bz), dy = Math.max(p.y0 - y, 0, y - p.y1);
@@ -141,7 +144,7 @@ describe('boss wards', () => {
         if ((side > 0 && c >= hi[n] - 1e-3) || (side < 0 && c <= lo[n] + 1e-3)) continue;
         for (let tt = b.min[t] + 0.1; tt < b.max[t]; tt += 0.2) for (let y = b.min.y + 0.1; y < b.max.y; y += 0.2) {
           const px = n === 'x' ? c + side * 0.02 : tt, pz = n === 'x' ? tt : c + side * 0.02;
-          if (inside(px, y, pz)) continue;
+          if (covered(px, y, pz)) continue;
           // Under a parallel cap standing in front of this face: the wall's face, not the ward's.
           const wall = n !== long && boxes.some(o => o !== b && (o.max.x - o.min.x >= o.max.z - o.min.z ? 'x' : 'z') === long
             && ((side > 0 ? o.max[n] : o.min[n]) - c) * side > 1e-3 && ((side > 0 ? o.max[n] : o.min[n]) - c) * side <= 1.001
@@ -155,6 +158,14 @@ describe('boss wards', () => {
     }
     return { panels, reachable, missed };
   }
+
+  it('a joint between two touching stones counts as stone; a gap between them, or their outer edge, does not', () => {
+    // A ward's end face at x 0 with stone against it: two pieces over it, meeting at z 0.5, where a sample falls.
+    const ward = [box(-4, 0, 0, 0, 1, 1), box(-9, 0, 0, -8, 1, 9), box(4, 0, 0, 5, 1, 9)], stone = (gap: number, top = 1) => [box(0, 0, -1, 1, top, 0.5 - gap), box(0, 0, 0.5 + gap, 1, top, 2)];
+    const at = (solids: Box3[]) => reachability(ward, solids).reachable, open = at([]);
+    expect(at(stone(0))).toBe(at([box(0, 0, -1, 1, 1, 2)])); expect(at(stone(0))).toBeLessThan(open); // (touching: as one stone)
+    expect(at(stone(0.002))).toBeGreaterThan(at(stone(0))); expect(at(stone(0, 0.5))).toBeGreaterThan(at(stone(0))); // (4 mm apart; or only half as high)
+  });
 
   it('HEAD 2 (World Art’s prototype boxes): every face a player inside meets carries the veil, corners closed', () => {
     const F = 49, ring = [
