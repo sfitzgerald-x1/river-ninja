@@ -576,6 +576,8 @@ export class PhysicsWorld {
     const r = body.radius * 0.9;
     let best = -Infinity;
     let solid: Solid | null = null;
+    let capTop = -Infinity;
+    let cap: Solid | null = null;
     // terrain: sample centre + 4 corners, use centre normal
     const t = this.terrain;
     const th = Math.max(t.height(body.pos.x, body.pos.z), t.height(body.pos.x - r, body.pos.z - r), t.height(body.pos.x + r, body.pos.z - r), t.height(body.pos.x - r, body.pos.z + r), t.height(body.pos.x + r, body.pos.z + r));
@@ -596,13 +598,17 @@ export class PhysicsWorld {
       const s = q[i];
       const top = s.box.max.y;
       if (top > fromY + EPS) continue;
+      if (s.slideTop === true && top > capTop) {
+        capTop = top;
+        cap = s;
+      }
       if (top > best) {
         best = top;
         solid = s;
-      } else if (s.slideTop === true && solid && solid.slideTop !== true && top >= best - EPS) {
-        solid = s; // (level with the deck beside it: the footprint is on the cap, whichever the level lists first)
       }
     }
+    // a slideTop cap level with the highest solid under the footprint: the body is on the cap, whatever the level's order
+    if (cap && solid && capTop >= best - EPS) solid = cap;
     if (best === -Infinity) return null;
     const out = this.under;
     out.y = best;
