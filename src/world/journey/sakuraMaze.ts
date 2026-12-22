@@ -470,14 +470,17 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     for (const [a, b, r] of rounds) { const m = Math.hypot(a - x, b - z) - r; if (m < d) [d, to] = [m, [a, b]]; }
     return Math.atan2(to[0] - x, to[1] - z);
   };
-  const cherry = (px: number, pz: number, scale: number, first: boolean) => {
+  /** … and how high each one's solid trunk stands over its foot */
+  const tops: number[] = [];
+  const cherry = (px: number, pz: number, scale: number, first: boolean, top = 1.8) => {
     const [x, z] = [mm(px), mm(pz)];
     const seed = rng.int(1, 1 << 30);
     const r = trunkRadius(first, scale, seed);
     const y = h(x, z);
     cherries.push([x, z]);
+    tops.push(top);
     P.decor('blossom', x, z, { y, scale, seed, yaw: faces(x, z), tag: first ? 'sakura-trail' : 'sakura-wall' });
-    const s = P.solid(box3(x - r, y - 0.6, z - r, x + r, y + 1.8, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' });
+    const s = P.solid(box3(x - r, y - 0.6, z - r, x + r, y + top, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' });
     Object.assign(s, { climbable: false, slideTop: true }); // (its top is inside the drawn tree: never a place to stand or a hold)
     standing.push(s.box);
   };
@@ -534,18 +537,21 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   for (const from of men('camp2')) for (const to of [...men('hollow'), S.caches.gate]) {
     const run = Math.hypot(to[0] - from[0], to[1] - from[1]), [ux, uz] = [(to[0] - from[0]) / run, (to[1] - from[1]) / run];
     const [ya, yb] = [h(...from) + 1.55, h(...to) + (to === S.caches.gate ? 1.2 : 1.55)];
-    const meets = (x: number, z: number) => {
+    const meets = (x: number, z: number, top: number) => {
       const s = (x - from[0]) * ux + (z - from[1]) * uz, over = ya + ((yb - ya) * s) / run - h(x, z);
-      return s > 0.5 && s < run - 0.5 && segD(x, z, from, to) < 0.3 && over > -0.4 && over < 1.65;
+      return s > 0.5 && s < run - 0.5 && segD(x, z, from, to) < 0.3 && over > -0.4 && over < top - 0.15;
     };
-    if (cherries.some(([x, z]) => meets(x, z))) continue;
-    let best: [number, P2] | null = null;
-    for (let t = 0.1; t < 0.91; t += 0.01) for (const off of [0, -0.12, 0.12, -0.24, 0.24]) {
-      const [x, z] = [from[0] + ux * run * t - uz * off, from[1] + uz * run * t + ux * off], room = Math.min(...cherries.map(([a, b]) => Math.hypot(a - x, b - z)));
-      if (!meets(x, z) || room < 2.3 || edge(x, z) < S.cherry.near || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || behindFight(x, z) || !clearOf(x, z, 0.8) || spoilsWatch(x, z) || byFace(x, z)) continue;
-      if (!best || room > best[0]) best = [room, [x, z]];
+    if (cherries.some(([x, z], i) => meets(x, z, tops[i]))) continue;
+    // (where the ground dips between them the line runs over a common trunk, on seeds 5 and 11: there a taller one, still inside the drawn tree)
+    for (const top of [1.8, 2.2]) {
+      let best: [number, P2] | null = null;
+      for (let t = 0.1; t < 0.91; t += 0.01) for (const off of [0, -0.12, 0.12, -0.24, 0.24]) {
+        const [x, z] = [from[0] + ux * run * t - uz * off, from[1] + uz * run * t + ux * off], room = Math.min(...cherries.map(([a, b]) => Math.hypot(a - x, b - z)));
+        if (!meets(x, z, top) || room < 2.3 || edge(x, z) < S.cherry.near || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || behindFight(x, z) || !clearOf(x, z, 0.8) || spoilsWatch(x, z) || byFace(x, z)) continue;
+        if (!best || room > best[0]) best = [room, [x, z]];
+      }
+      if (best) { cherry(best[1][0], best[1][1], 1.1, edge(...best[1]) < S.cherry.first, top); break; }
     }
-    if (best) cherry(best[1][0], best[1][1], 1.1, edge(...best[1]) < S.cherry.first);
   }
   for (const [x, z] of points(0.8)) {
     const e = edge(x, z);

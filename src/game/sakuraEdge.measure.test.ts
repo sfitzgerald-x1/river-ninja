@@ -105,8 +105,11 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the edge of the bandits' g
   // ---------------------------------------------------------------- the player and the men
   const player = (sim: Sim, q: Vec3, yaw: number) => components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: { x: q.x, y: q.y + 0.01, z: q.z }, playerYaw: yaw } });
   type Player = ReturnType<typeof player>;
+  /** THE BAR (the Lead, 2ed2db0f): the edge is no worse than the same men without a ground of their own. `without`: what they do with the box taken off */
+  let boxed = true;
+  const without = <T,>(f: () => T): T => { boxed = false; try { return f(); } finally { boxed = true; } };
   const spawn = (sim: Sim, ids: readonly number[]) => {
-    components.spawnSome(sim, level, level.spawns.enemies.filter((e) => ids.includes(e.id)));
+    components.spawnSome(sim, level, level.spawns.enemies.filter((e) => ids.includes(e.id)).map((e) => { if (boxed) return e; const { guardBox: _, ...free } = e; return free; }));
     const men = sim.actors.filter((a) => ids.includes(a.id)) as unknown as Man[];
     if (men.length !== ids.length) throw new Error(`${men.length} of ${ids.join(', ')} are on the level`);
     return men;
@@ -253,9 +256,11 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the edge of the bandits' g
     const p = player(sim, at(c, -out), yawTo(at(c, -out), goal)), men = spawn(sim, g.ids), hp = (p as unknown as Held).health;
     let wasIn = false, wasNear = false, inAt = -Infinity, nearAt = -Infinity, hops = 0, stuck = 0, swings = 0, strokes = 0, lost = 0, thrown = 0, next = 0.1, roused = -1;
     const early: string[] = [], fromLine: string[] = [], over = new Map<number, number>(), frozen = { t: 0, text: '' }, resting = { t: 0, text: '' };
+    const swung = new Set<number>();
     const clock = new Map<number, { at: Vec3; t: number; rest: number }>(men.map((m) => [m.id, { at: { ...m.pos }, t: 0, rest: 0 }]));
     sim.events.on('enemyTelegraph', (e) => {
       swings++;
+      swung.add(e.enemyId);
       // (an event carries its own step's time, one behind the clock read after that step)
       const late = 1.5 * FIXED_DT, line = `${e.enemyId}, seed ${seed}, t ${sim.time.toFixed(2)}`;
       if (sim.time - nearAt < quiet - late) early.push(`${line}: ${(sim.time - nearAt).toFixed(2)} s after he came within reach`);
@@ -301,7 +306,7 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the edge of the bandits' g
         if (k.rest > resting.t) Object.assign(resting, { t: k.rest, text: say });
       }
     }
-    return { hops, stuck, roused, swings, strokes, lost, early, fromLine, over, frozen, resting, fell: men.filter((m) => !m.alive()).length };
+    return { hops, stuck, roused, swings, strokes, lost, early, fromLine, over, frozen, resting, fell: men.filter((m) => !m.alive()).length, silent: men.filter((m) => !m.alive() && !swung.has(m.id)).length };
   };
 
   // ---------------------------------------------------------------- 4: fought inside
@@ -389,13 +394,15 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the edge of the bandits' g
       expect(bad).toEqual([]);
     }, T);
 
-    it('2: the stand: nobody dies there without an answer', () => {
+    it('2: the stand: no more of them die without an answer than without a ground', () => {
       const { list } = placesOf(g), r = stands(g, g.ids, 901), bad = faults(g, r);
       list.forEach((q, n) => { const l = r.filter((s) => s.pl === q); console.log(`EDGE 2 ${g.name} | place ${n + 1}: ${tell(q)} | ${l.length} stands${l.length ? ` | ${tellStands(l)}` : ''}`); });
       console.log(`EDGE 2 ${g.name} | all ${r.length} stands: throws ${sum(r.map((q) => q.throws))}, hits ${sum(r.map((q) => q.hits))}, fell ${sum(r.map((q) => q.fallen.length))} of ${r.length * g.ids.length}, WITHOUT AN ANSWER ${bad.length}, he was moved ${most(r.map((q) => q.drift)).toFixed(1)} m at most`);
       if (g.archer) { const w = stands(g, [...g.ids, g.archer], 901); console.log(`EDGE 2 ${g.name}, WITH THE ARCHER ${g.archer} | ${w.length} stands | ${tellStands(w)} | bandits without an answer: ${faults(g, w).length} (not asked of this line)`); }
+      const bare = without(() => stands(g, g.ids, 901)), worse = faults(g, bare).length;
+      console.log(`EDGE 2 ${g.name}, THE SAME MEN WITHOUT A GROUND | hits ${sum(bare.map((q) => q.hits))}, fell ${sum(bare.map((q) => q.fallen.length))} of ${bare.length * g.ids.length}, without an answer ${worse} (with it ${bad.length})`);
       expect(sum(r.map((q) => q.hits)), 'he never hit one: this shows nothing').toBeGreaterThan(0);
-      expect(bad).toEqual([]);
+      expect(bad.length, bad.join('; ')).toBeLessThanOrEqual(worse);
     }, T);
 
     it('3: hopping the edge', () => {
@@ -406,6 +413,9 @@ describe.runIf(env.MEASURE === '1')("the sakura maze: the edge of the bandits' g
       console.log(`EDGE 3 ${g.name} | ${list.length} crossings | he stepped in ${sum(r.map((q) => q.hops))} times (fewest in a run ${Math.min(...r.map((q) => q.hops))}, found no way ${sum(r.map((q) => q.stuck))}), struck ${sum(r.map((q) => q.strokes))} times | they noticed him in ${r.filter((q) => q.roused >= 0).length}/${RUNS} | fell ${sum(r.map((q) => q.fell))} of ${RUNS * g.ids.length} | swings begun ${sum(r.map((q) => q.swings))}, hearts they took ${sum(r.map((q) => q.lost))}`);
       console.log(`EDGE 3 ${g.name} | swings begun within ${ROW.hop.quiet} s of his coming within reach: ${early.length}${some(early)} | … of his crossing the line itself: ${line.length}${some(line)}`);
       console.log(`EDGE 3 ${g.name} | longest a man stood still, he inside: ${worst.t.toFixed(1)} s (${worst.text || 'nobody'}) | at his post, not noticing him: ${rest.t.toFixed(1)} s (${rest.text || 'nobody'}) | farthest over the edge: ${over.map((q) => `${q.id} ${Math.max(0, q.m).toFixed(2)} m`).join(', ')}`);
+      const bare = without(() => seeds((n) => hop(g, list, n), 301)), [mine, theirs] = [r, bare].map((l) => sum(l.map((q) => q.silent)));
+      console.log(`EDGE 3 ${g.name} | died without ever having begun a swing: ${mine} of ${RUNS * g.ids.length}; the same men without a ground: ${theirs} (fell in all ${sum(bare.map((q) => q.fell))}, swings ${sum(bare.map((q) => q.swings))})`);
+      expect.soft(mine, 'more than without a ground of their own').toBeLessThanOrEqual(theirs);
       expect.soft(sum(r.map((q) => q.swings)), 'nobody ever swung: the quiet moment is not shown').toBeGreaterThan(0);
       // THE HALF SECOND IS COUNTED FROM WHERE THEIR BLADES REACH HIM, 1.95 m outside the line: there `guardOut` ends and `guardQuiet` begins (guardBox.test.ts
       // counts so too). Counted from the line it is a stricter rule than the bandit's own: printed above, not asked
