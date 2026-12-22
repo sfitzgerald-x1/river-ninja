@@ -431,7 +431,8 @@ export interface EnemySpawn {
      *  outside on every simulation step, even while the road trigger is suppressed: it still counts until it has
      *  spent 1 simulation second outside, and re-entry resets the timer immediately. In a matched barred court, a
      *  member the gate has excluded as embedded or off reachable floor also stops blocking the ambush. Without
-     *  `leash`, there is no spatial exclusion.
+     *  `leash`, there is no spatial exclusion. Without a matched gate, a member embedded in a solid for 5 simulation
+     *  seconds stops blocking too.
      *
      *  On the first check with no prerequisite holding, test the player's current feet against the normal road
      *  trigger; no fresh crossing is required. For a group counted by a barred gate, no wake may bypass a held
@@ -1656,7 +1657,11 @@ export interface GameEvents {
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   /** An ambush springs: the tell, once per spring of a group (a group that is re-armed emits again when it next
-   *  springs; a hunt group emits on each wake, see Hunt). For an ordinary ambush, `pos` is the group's cover anchor
+   *  springs; a hunt group emits on each wake, see Hunt) AND once per return of a court's withdrawn member: a white
+   *  assassin of a group with `leash` that withdrew for want of a place emits it again before each return, with `pos`
+   *  where it will arrive; the return's portal opens at least 0.8 s later. That place is chosen with the cue and never
+   *  re-chosen: if it stops being valid the return is called off and the member stays withdrawn. A return is not a new
+   *  spring: no reader may arm, count or reset anything on it. For an ordinary ambush, `pos` is the group's cover anchor
    *  (the centroid of its ambush-marked members' spawn positions, in the bamboo, not the road trigger point); for a
    *  hunt wake, `pos` is the centroid of the posts of the members actually woken. Renderers shake the cover there.
    *  `duration` is the cover tell in simulation seconds (≥ 0.6): no ambusher begins its opening vanish before it ends,
