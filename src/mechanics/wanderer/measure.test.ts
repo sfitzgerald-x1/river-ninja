@@ -81,6 +81,52 @@ describe('measured fights', () => {
     console.log(said.join('\n'));
   }, 180_000);
 
+  // WHERE HE STANDS (the autumn wood, leg 3): 6 hearts, Berserk and Fire, no Phase. Reported, not asserted, until the lead has ruled
+  it.runIf(env.RONIN_POWERS === '1')('the keeper of the autumn gate: Berserk and Fire', () => {
+    const mid = (x: number[]) => [...x].sort((a, b) => a - b)[Math.floor(x.length / 2)];
+    const G = WANDERER.guard as unknown as { stopsFire: boolean };
+    const live = G.stopsFire;
+    const out: string[] = [];
+    type More = Partial<FightOptions>;
+    const run = (more: More, n = 20) => rows({ scene: 'alone', hearts: 6, who: 'reader', hp: restore.hp, slash: restore.drawDamage, powers: TWO, seconds: 90, ...more }, n);
+    const say = (name: string, q: ReturnType<typeof run>, ref?: { time: number; lost: number }) => {
+      const time = mid(q.map((r) => r.time));
+      const lost = mid(q.map((r) => r.lost));
+      const beats = ref && q.filter((r) => r.won).length > q.length / 2 && time < ref.time && lost < ref.lost;
+      const sorted = q.filter((r) => r.won).map((r) => r.time).sort((a, b) => a - b);
+      out.push(`${name.padEnd(58)} ${time.toFixed(1)} s (won in ${sorted.length ? `${sorted[0].toFixed(0)}-${sorted[sorted.length - 1].toFixed(0)}` : '-'}), lost ${lost} (worst ${Math.max(...q.map((r) => r.lost))}), won ${q.filter((r) => r.won).length}, died ${q.filter((r) => r.died).length} of ${q.length} · breaks ${(q.reduce((a, r) => a + r.breaks, 0) / q.length).toFixed(1)} · Fire ${(q.reduce((a, r) => a + r.fires, 0) / q.length).toFixed(1)} thrown, ${(q.reduce((a, r) => a + r.fireHurt, 0) / q.length).toFixed(0)} health${beats ? '   <-- BOTH quicker and cheaper' : ''}`);
+      return { time, lost };
+    };
+    const none = say('reads him, no powers', run({ powers: [] }));
+    say('reads him, owns both, uses neither', run({}));
+    const ref = say('READS HIM, uses both in his openings (the reference)', run({ berserk: 'opening', fire: 'opening' }));
+    say('reads him, Berserk in his openings', run({ berserk: 'opening' }), none);
+    say('reads him, Berserk at once', run({ berserk: 'ready' }), ref);
+    say('heavies only, no powers', run({ who: 'heavies', powers: [] }), none);
+    say('heavies only, Berserk at once', run({ who: 'heavies', berserk: 'ready' }), ref);
+    say('mashes light, Berserk at once', run({ who: 'masher', berserk: 'ready' }), ref);
+    say('never dodges (light, heavy at his guard), no powers', run({ who: 'never', powers: [] }), none);
+    say('never dodges, Berserk and Fire whenever ready', run({ who: 'never', berserk: 'ready', fire: 'ready' }), ref);
+    try {
+      for (const stops of [true, false]) {
+        G.stopsFire = stops;
+        const how = stops ? 'guard stops Fire' : 'Fire breaks guard';
+        say(`${how}: reads him, Fire at his braced front`, run({ fire: 'braced' }), ref);
+        say(`${how}: reads him, Fire in his openings`, run({ fire: 'opening' }), ref);
+        say(`${how}: Fire from range, backing away, nothing else`, run({ who: 'never', fire: 'range' }), ref);
+        say(`${how}: taps Fire from range and whenever ready, then closes`, run({ fire: 'ready' }), ref);
+      }
+    } finally {
+      G.stopsFire = live;
+    }
+    say('KEEPER 60 fights, 6 hearts: owns both, uses neither', run({}, 60));
+    say('KEEPER 60 fights, 6 hearts: uses both in his openings', run({ berserk: 'opening', fire: 'opening' }, 60));
+    say('KEEPER 60 fights, 4 hearts left: owns both, uses neither', run({ down: 2 }, 60));
+    say('KEEPER 60 fights, 4 hearts left: uses both in his openings', run({ down: 2, berserk: 'opening', fire: 'opening' }, 60));
+    Object.assign(WANDERER_ROW, restore);
+    console.log(out.join('\n'));
+  }, 600_000);
+
   it.runIf(env.RONIN_BENCH === '1')('the tables', () => {
     const out: string[] = [];
     const t = Date.now();

@@ -6,8 +6,9 @@ import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { WANDERER as W, WANDERER_AI as AI } from './tuning';
 
-/** m between a shrine and a post of his in clear line of it. */
-export const RONIN_POST_CLEAR = 30;
+/** m between a shrine and a post of his in clear line of it. MEASURED, thrown from the near edge of its ground at a ronin who has
+ *  not noticed: at 30 m a shuriken and Fire still hit him, at 33 m a charged Fire does, at 36 m nothing. */
+export const RONIN_POST_CLEAR = 36;
 
 /** Every ronin post (patrol points too) that stands in clear line of a resume shrine's ground, nearer than RONIN_POST_CLEAR. */
 export function roninPostProblems(level: Level, phys: PhysicsWorld = new PhysicsWorld(level)): string[] {

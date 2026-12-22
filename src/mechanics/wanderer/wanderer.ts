@@ -5,7 +5,7 @@
 // him is measured inside its bar. Where he is meant to fight he needs a straight of 15 m or more, at least 5 m wide, free of
 // growth at FULL DEPTH (more than DENSE_FULL_DEPTH = 2.5 m in from a trail, a clearing or an edge): no part of the lane his
 // draw can hurt (2.4 m wide, through the player) may reach it. The band before that is no hindrance to him.
-// NO POST within 30 m in clear line of a resume shrine, and no place within reach of his ground that he can neither reach nor
+// NO POST within 36 m in clear line of a resume shrine, and no place within reach of his ground that he can neither reach nor
 // throw at (he throws at nobody within 15 m of a shrine, nor in a hunt's lantern glade): there he can only take cover.
 //   DRAW SLASH  'rush' tell (the settle) → the line is fixed → a straight lunge that cuts as he passes → 'recover', his back
 //               to the player and the guard down: the opening
@@ -593,6 +593,7 @@ export class WandererActor implements EnemyActor {
     const legs = hit.kind === 'legSweep';
     const guarded = byPlayer && this.guard() === 'deflect' && this.fromFront(hit, p);
     if (guarded && !breaker && !legs && (hit.kind === 'swipe' || hit.kind === 'shuriken')) return this.block(ctx, p, hit.kind === 'swipe');
+    if (guarded && W.guard.stopsFire && !unseen && hit.kind === 'fire') return isBurnTick(hit) ? NO_HIT : this.block(ctx, p, false);
 
     const silent = hit.kind === 'assassination';
     const held = breaker && this.braced > 0 && byPlayer && this.fromFront(hit, p) && !this.isOpen() ? W.guard.bracedMul : 1;
@@ -950,7 +951,11 @@ export class WandererActor implements EnemyActor {
       c.spot = this.coverSpot(ctx, c.from, c.bad);
     }
     if (c.spot && distXZ(this.pos, c.spot) > 0.5) this.go(ctx, c.spot, W.chaseSpeed, 0.4);
-    else this.wantYaw = yawToward(this.pos, c.from);
+    else {
+      // he keeps his eyes on that place; steps close by turn him to them (a player who walks up to him is met)
+      const heard = this.lastKnown && ctx.time - this.lastKnownTime < 1.5 && distXZ(this.lastKnown, c.from) > AI.shrineClear;
+      this.wantYaw = yawToward(this.pos, heard ? this.lastKnown! : c.from);
+    }
     return true;
   }
   /** Is a body at `g` safe from a player at `from`, wherever on that footing (±1.5 m) he stands: out of sight, or of range? */
@@ -1454,9 +1459,20 @@ export class WandererActor implements EnemyActor {
 
   // ---------------------------------------------------------------- DRAW SLASH
   /** The line is fixed: from here he cannot turn. False (called off) when he could no longer get past the player on it. */
-  private lockLane(ctx: SimContext, at: Vec3 | null): boolean {
+  /** The run he would fix on this step, or null (he would call the draw off). */
+  private laneNow(ctx: SimContext, at: Vec3 | null): { yaw: number; length: number } | null {
     const lane = at && Math.abs(at.y - this.pos.y) <= AI.sameLevel ? this.laneTo(ctx, at) : null;
-    if (!lane || lane.length > W.draw.maxRange + 2 + W.draw.past) {
+    return lane && lane.length <= W.draw.maxRange + 2 + W.draw.past ? lane : null;
+  }
+  /** The lane as it is shown (`rushLane`). */
+  private laneOnGround(ctx: SimContext, o: Vec3, yaw: number, length: number): { a: Vec3; b: Vec3; halfWidth: number } {
+    const { from, to, halfWidth } = this.laneRect(o, yaw, length);
+    const ground = (q: Vec3) => ({ x: q.x, y: ctx.physics.groundHeight(q.x, q.z, this.pos.y + 1).y, z: q.z });
+    return { a: ground(from), b: ground(to), halfWidth };
+  }
+  private lockLane(ctx: SimContext, at: Vec3 | null): boolean {
+    const lane = this.laneNow(ctx, at);
+    if (!lane) {
       this.dropAttack();
       this.decideIn = 0.3;
       return false;
@@ -1467,22 +1483,23 @@ export class WandererActor implements EnemyActor {
     this.lanePass = distXZ(this.pos, at!);
     this.laneFrom = { ...this.pos };
     this.yaw = this.wantYaw = lane.yaw;
-    const { from, to, halfWidth } = this.hurtLane();
-    const ground = (q: Vec3) => ({ x: q.x, y: ctx.physics.groundHeight(q.x, q.z, this.pos.y + 1).y, z: q.z });
+    const { a, b, halfWidth } = this.laneOnGround(ctx, this.pos, lane.yaw, lane.length);
     const id = nextTellId(ctx.physics, this.id);
     const dangerStart = this.actionLen - this.actionT;
     this.laneTell = { id, events: ctx.events, lit: false };
-    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'rushLane', a: ground(from), b: ground(to), halfWidth, dangerStart, duration: dangerStart + this.laneLen / W.draw.speed, startTime: ctx.time, tellId: id, litEvent: true });
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'rushLane', a, b, halfWidth, dangerStart, duration: dangerStart + this.laneLen / W.draw.speed, startTime: ctx.time, tellId: id, litEvent: true });
     return true;
   }
   /** The locked lane as the ground a target's FEET must be on to be hit (its body included): what is published. */
   hurtLane(): { from: Vec3; to: Vec3; halfWidth: number } {
-    const f = forwardFromYaw(this.attackYaw);
-    const r = rightFromYaw(this.attackYaw);
-    const o = this.laneFrom ?? this.pos;
+    return this.laneRect(this.laneFrom ?? this.pos, this.attackYaw, this.laneLen);
+  }
+  private laneRect(o: Vec3, yaw: number, length: number): { from: Vec3; to: Vec3; halfWidth: number } {
+    const f = forwardFromYaw(yaw);
+    const r = rightFromYaw(yaw);
     const body = BODY_SIZE.player.radius;
     const p = (s: number) => ({ x: o.x + r.x * W.draw.bodyOffset + f.x * s, y: o.y, z: o.z + r.z * W.draw.bodyOffset + f.z * s });
-    return { from: p(-body), to: p(this.laneLen + W.draw.lead + body), halfWidth: W.draw.halfWidth + body };
+    return { from: p(-body), to: p(length + W.draw.lead + body), halfWidth: W.draw.halfWidth + body };
   }
   /** The published lane is over: cancelled before it was lit, ended after. */
   private closeLane(): void {

@@ -39,7 +39,7 @@ export const guardBreaker =
 
 /** 'phase': reads him, and whenever Phase is ready vanishes, gets behind him and cuts. 'phaseWait': vanishes and waits behind him
  *  to assassinate him once he has given up. */
-export type Fighter = 'reader' | 'lights' | 'masher' | 'heavies' | 'runner' | 'phase' | 'phaseWait';
+export type Fighter = 'reader' | 'lights' | 'masher' | 'heavies' | 'runner' | 'phase' | 'phaseWait' | 'never';
 /** Nothing but heavy strokes, never a dodge: the other button to mash. */
 const heavyMash: BotMaker = (rng) => {
   const bot = spamBot(rng);
@@ -60,6 +60,10 @@ export interface FightOptions {
   /** hearts already lost at the start */
   down?: number;
   powers?: AbilityId[];
+  /** Berserk (5 s invincible, attacks twice as fast): as soon as it is ready beside him, or only into an opening of his */
+  berserk?: 'ready' | 'opening';
+  /** Fire taps: whenever ready; into his openings; at his braced front; or from range while backing away (nothing else) */
+  fire?: 'ready' | 'opening' | 'braced' | 'range';
   /** who 'phase': the stroke that ends each Phase, from where, and Fire thrown right after it */
   phase?: { verb: 'heavy' | 'attack' | 'ability2'; from: 'front' | 'behind'; thenFire?: boolean };
   who: Fighter;
@@ -89,6 +93,9 @@ export interface FightRow {
   /** his first attack of the fight, and when it began (s) */
   /** from full health: what the first guard break and its whole stagger took, as a share of his health */
   firstBreak: number;
+  /** Fire thrown, and what Fire took from him */
+  fires: number;
+  fireHurt: number;
   /** hearts the ronin took, and the others */
   byHim: number;
   byOthers: number;
@@ -120,20 +127,21 @@ export function fight(o: FightOptions): FightRow {
   // the cut: he waits for the blow. The draw: he answers the LANE, which shows once his line is fixed, 0.25 s ± 0.04 later —
   // not a guess from where the settle began (he keeps walking meanwhile, so the blade arrives sooner than that)
   const cut = beforeBlow(0.15, 'in');
-  const notice: Notice = o.who === 'masher' || o.who === 'heavies' ? () => null : (k) => (rushing(k.id) ? { at: k.shownAt + WANDERER.draw.lockAt + 0.25 + (k.u * 2 - 1) * 0.04, way: o.way ?? 'left' } : cut(k));
+  const notice: Notice = o.who === 'masher' || o.who === 'heavies' || o.who === 'never' ? () => null : (k) => (rushing(k.id) ? { at: k.shownAt + WANDERER.draw.lockAt + 0.25 + (k.u * 2 - 1) * 0.04, way: o.way ?? 'left' } : cut(k));
   const rushing = (id: number) => id === r.id && (r.debug().action === 'drawTell' || r.debug().action === 'lunge');
-  const swords = o.who === 'masher' ? spamBot : o.who === 'heavies' ? heavyMash : o.who === 'lights' ? decentBot(hintFor()) : guardBreaker(decentBot(hintFor()));
+  const swords = o.who === 'masher' ? spamBot : o.who === 'heavies' ? heavyMash : o.who === 'never' ? guardBreaker(spamBot) : o.who === 'lights' ? decentBot(hintFor()) : guardBreaker(decentBot(hintFor()));
   const bot = fighterBot({
     eye, seed: o.seed, physics: w.sim.physics, view: viewOf(w.enemies), notice, swords,
     windupWithin: (v) => (v.ninjaClass === 'wanderer' && v.telegraph === 'rush' ? 12 : 3.2),
     blowAt: (k) => (k.view.telegraph === 'rush' ? k.shownAt + k.duration + (k.distance - 1) / 26 : k.shownAt + k.duration),
   });
-  const row: FightRow = { won: false, died: false, time: 0, lost: 0, blocks: 0, blockRate: 0, breaks: 0, heavies: 0, draws: 0, punished: 0, drawHits: 0, cuts: 0, thrown: 0, thrownHits: 0, openings: [], first: 'none', firstAt: NaN, firstBreak: NaN, alive20: true, byHim: 0, byOthers: 0 };
+  const row: FightRow = { won: false, died: false, time: 0, lost: 0, blocks: 0, blockRate: 0, breaks: 0, heavies: 0, draws: 0, punished: 0, drawHits: 0, cuts: 0, thrown: 0, thrownHits: 0, openings: [], first: 'none', firstAt: NaN, firstBreak: NaN, alive20: true, byHim: 0, byOthers: 0, fires: 0, fireHurt: 0 };
   // the Phase routes: at once, then as soon as it is ready again (10 s after it ends)
   let phaseAt = 0;
   let wasPhased = false;
   let tick = 0;
   let fireUntil = 0;
+  let lastFire = -Infinity;
   const unseen = (): InputState | null => {
     if (o.who !== 'phase' && o.who !== 'phaseWait') return null;
     tick++;
@@ -181,6 +189,7 @@ export function fight(o: FightOptions): FightRow {
       if (e.type === 'swipe' && p.ownerId === w.player.id && p.style === 'heavy') row.heavies++;
       if (e.type === 'hit' && p.targetId === r.id) {
         landed++;
+        if (p.kind === 'fire') row.fireHurt += p.damage ?? 0;
         if (r.debug().action === 'spent' && !hitThisOpening) {
           hitThisOpening = true;
           row.punished++;
@@ -220,6 +229,27 @@ export function fight(o: FightOptions): FightRow {
     if (act && (o.who === 'reader' || o.who === 'lights' || (o.who.startsWith('phase') && !stealthOf(w.player).phased)) && r.debug().action === 'drawTell' && !act.pressed.dodge) {
       act.move = { x: 0, y: 0 };
       act.down.forward = act.down.attack = act.down.heavy = act.pressed.attack = act.pressed.heavy = false;
+    }
+    if (act && (o.berserk || o.fire)) {
+      const d = Math.hypot(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z);
+      const face = yawToward(w.player.pos, r.pos);
+      const ab = (id: AbilityId) => sense.abilities?.find((a) => a.id === id);
+      const now = w.sim.time - t0;
+      const b = ab('berserk');
+      const press = (a: 'ability1' | 'ability2') => void (act!.pressed[a] = act!.down[a] = true);
+      if (o.berserk && b?.unlocked && b.cooldown <= 1e-6 && !(b.active && b.active > 0) && (o.berserk === 'ready' ? d < 5 : r.isOpen() && d < 3)) press('ability1');
+      if (o.fire === 'range') {
+        const back = scriptedInput(d < 14 ? ['forward'] : [], [], [], d < 14 ? face + Math.PI : face);
+        Object.assign(act, back);
+        if (now - lastFire > 0.45 && d >= 6) act.cameraYaw = face; // (turns to throw)
+      }
+      const when = o.fire === 'ready' || o.fire === 'range' ? d < 24 && (o.fire !== 'range' || d >= 6) : o.fire === 'opening' ? r.isOpen() : o.fire === 'braced' ? r.view().stance === 'planted' && r.guard() === 'deflect' : false;
+      if (o.fire && when && (ab('fire')?.charges ?? 0) >= 1 && now - lastFire > 0.55) {
+        lastFire = now;
+        row.fires++;
+        press('ability2');
+        act.pressed.attack = act.down.attack = act.pressed.heavy = act.down.heavy = false;
+      }
     }
     const input = eye.see(act);
     w.sim.step(input, FIXED_DT);

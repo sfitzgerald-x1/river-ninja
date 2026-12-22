@@ -36,6 +36,8 @@ export const WANDERER = {
   /** THE GUARD: up only between attacks while he is fighting; a light swing or a shuriken from the front is stopped. */
   guard: {
     arcDeg: 60, // half-angle about his facing
+    stopsFire: false, // a direct Fire hit BREAKS his guard (the exchange's one break). True: a raised guard stops it from the front, burst
+    // included, like a shuriken. The lead decides on the measured Fire routes (measure.test.ts, the keeper's rows)
     jolt: 0.2, // s of the block pose
     answerCount: 2, // blocks …
     answerWithin: 1.2, // … inside this many s make him answer with the cut (which drops the guard)

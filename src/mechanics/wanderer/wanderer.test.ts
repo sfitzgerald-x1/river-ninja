@@ -912,8 +912,11 @@ describe('the basics', () => {
         w.player.grantAbility?.('fire');
         const what = `${verb} from ${from} degrees off his front`;
         until(w, () => stealthOf(w.player).phased === true, 1, () => w.input(['ability3'], ['ability3']));
-        // (put there: the way round him is the bench's business)
-        w.run(2.4); // his last attack at where he lost the player is over
+        // (put there: the way round him is the bench's business; out of the way of his last attack at where he lost the player,
+        // for a player who is hit is invisible no longer)
+        Object.assign(w.player.pos, { x: r.pos.x + 12, z: r.pos.z });
+        w.run(2.4);
+        expect(stealthOf(w.player).phased, what).toBe(true);
         const a = r.yaw + (from * Math.PI) / 180;
         const at = verb === 'heavy' || verb === 'attack' ? 1.5 : 4;
         Object.assign(w.player.pos, { x: r.pos.x + Math.sin(a) * at, y: r.pos.y, z: r.pos.z + Math.cos(a) * at });
