@@ -269,6 +269,35 @@ it('turns blows left, right and high without snapping when a second blow lands',
   rig.dispose();
 });
 
+it.each([30, 60, 120])('continues stepping back at 6 m/s through six parries per second at %i Hz', (hz) => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const pos = new Vector3(), vel = new Vector3(0, 0, -6);
+  const prev = [new Vector3(), new Vector3()], raised = [0, 0];
+  const sides = ['left', 'right', 'high'] as const;
+  let previousTip: Vector3 | undefined;
+  for (let i = 0; i < hz; i++) {
+    pos.addScaledVector(vel, 1 / hz);
+    const seq = Math.floor(i * 6 / hz);
+    const hit = { guard: 'deflect', pos, vel, parry: { seq, side: sides[seq % 3] } } as const;
+    const { tip } = sample(rig, 'run', i / hz, hit, 1 / hz);
+    if (previousTip && i % (hz / 6) === 0) {
+      expect(rig.wanderer!.parry.z).toBeGreaterThan(0.3);
+      expect(tip.distanceTo(previousTip)).toBeLessThan(0.04);
+    }
+    previousTip = tip;
+    let slip = Infinity;
+    for (const [n, foot] of [rig.parts.footR, rig.parts.footL].entries()) {
+      const ankle = new Vector3().setFromMatrixPosition(foot.parent!.matrixWorld).add(pos);
+      if (ankle.y > 0.15) raised[n]++;
+      slip = Math.min(slip, Math.hypot(ankle.x - prev[n].x, ankle.z - prev[n].z));
+      prev[n].copy(ankle);
+    }
+    if (i) expect(slip).toBeLessThan(0.001);
+  }
+  expect(Math.min(...raised)).toBeGreaterThan(hz / 6);
+  rig.dispose();
+});
+
 it('parries during a counter wind-up, then clears the edge on a guard break', () => {
   const rig = new Rig(library, 'ninja', 'wanderer');
   const light = new WandererLight();

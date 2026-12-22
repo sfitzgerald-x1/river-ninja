@@ -29,6 +29,7 @@ export class Wanderer {
   private readonly catchFrom = new T.Vector3();
   private seq = -1;
   private age = 0;
+  private yieldWeight = 1;
 
   // A second blow can interrupt the return or even the first catch. Start
   // from that deflection rather than restarting the guard clip at zero.
@@ -87,6 +88,11 @@ export class Wanderer {
     const walk = this.shuffle(v) && v.grounded && v.footwork !== 'hop' && !(braced(v) && v.footwork === 'backstep');
     if (walk) this.steps.update(v, dt, braced(v));
     else this.steps.reset();
+    // A stationary catch gives ground on one foot. In retreat the shuffle
+    // already does that: adding a second step drags the support sandal.
+    const yieldTarget = walk && (this.steps.lift > 0.001 || v.vel.x*v.vel.x + v.vel.z*v.vel.z > 0.01) ? 0 : 1;
+    if (!this.parry.z) this.yieldWeight = yieldTarget;
+    else this.yieldWeight += (yieldTarget - this.yieldWeight) * Math.min(1, dt * 20);
     const { x: side, y: high, z: catchWeight } = this.parry;
     const a = v.anim,
       p = v.animProgress;
@@ -168,7 +174,7 @@ export class Wanderer {
           -s * (0.1 + 0.214 * low + 0.1 * slash + 0.088 * back + 0.135 * press) - 0.25 * tuck + (i ? -0.115 : 0.298) * wind,
         );
         const yaw = walk ? this.steps.ankle(i, v, this.goal) : 0.4 * s * (i ? 1 : 1 - wind);
-        const yieldFoot = Math.max(0, s * side) + (i ? high : 0);
+        const yieldFoot = this.yieldWeight * (Math.max(0, s * side) + (i ? high : 0));
         this.goal.z -= 0.187 * yieldFoot;
         this.goal.y += 0.063 * Math.sin(yieldFoot * Math.PI);
         this.rot.setFromAxisAngle(up, yaw + 0.28 * s * yieldFoot).multiply(this.pitch.setFromAxisAngle(xAxis, 2.106));
