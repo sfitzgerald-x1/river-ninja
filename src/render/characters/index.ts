@@ -223,9 +223,10 @@ class ActorInk {
         mat.uniforms.hearth = hearth;
       }
     }
-    // The hanfu supplies its own face, neck, hands and slippers. The
-    // skeleton remains live, but the heavy fighter's skin would pierce it.
-    if (variant !== 'dragonEmpress') this.root.add(skin, line);
+    // The hanfu and travelling kimono include their own hands and shoes.
+    // Keep the UAL skeleton live without drawing the underlying mannequin.
+    if (variant === 'wanderer') this.coats[0].defines.WANDERER = 1;
+    else if (variant !== 'dragonEmpress') this.root.add(skin, line);
     this.scarf = new Scarf(
       this.wash,
       kind === 'player' || variant === 'dragonEmpress',
@@ -241,7 +242,7 @@ class ActorInk {
         m.uniforms.omen = omen;
       }
     }
-    this.traces = new Traces(brush, red);
+    this.traces = new Traces(brush, red && variant !== 'wanderer');
     this.root.add(this.traces.mesh);
     if (kind !== 'shogun') {
       this.toes = new ToeInk();
@@ -288,6 +289,7 @@ class ActorInk {
   private visibility(v: CharacterView, present: boolean, silk: number) {
     const scarf =
       silk > 0 &&
+      this.variant !== 'wanderer' &&
       this.variant !== 'hollowRonin' &&
       this.variant !== 'dragonEmpress' &&
       this.variant !== 'heavy' &&
