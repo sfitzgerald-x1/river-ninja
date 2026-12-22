@@ -1,5 +1,6 @@
 // The hunting fire dragon: ONE dragon of fire a boss casts. It coils on the spot (its warning), then flies low over the
-// ground after the player for a few seconds; one hit and it bursts. It leaves no fire behind (it never touches fireField).
+// ground after the player for a few seconds; one hit and it bursts, and water puts it out. It leaves no
+// fire behind (it never touches fireField).
 // It knows nothing about its caster: the owner says when a hit is allowed (`mayHurt`) and ends it (`end`).
 //
 // WHY IT STRIKES: near him (`strikeRange`) it slows down and turns almost on the spot, like a snake. Without that, one
@@ -16,6 +17,7 @@ import { angleDiff, box3, clamp, distXZ, forwardFromYaw, lerp, wrapAngle, yawOf 
 import { deliverHit, makeHit, type MechanicsHitInfo } from './damage';
 import { stealthOf } from './perception';
 import { isPlayerActor } from './player';
+import { FIRE, HUNT_DRAGON, MOVE } from './tuning';
 
 export interface HuntDragonNumbers {
   /** s: it coils where it was born, moves nowhere, hurts nobody. */
@@ -42,29 +44,21 @@ export interface HuntDragonNumbers {
   /** m: never born nearer than this to the player. The CASTER keeps this rule when it picks `at`; the dragon does not check it. */
   minBirth: number;
 }
-export const HUNT_DRAGON: Readonly<HuntDragonNumbers> = Object.freeze({
-  coil: 0.9,
-  hunt: 3.5,
-  speed: 10.5,
-  turnRadius: 7,
-  strikeRange: 5,
-  strikeSpeed: 8,
-  strikeTurnRadius: 0.7,
-  length: 3,
-  halfWidth: 1.2,
-  hurtHeight: 3.0,
-  damage: 1,
-  minBirth: 10,
-});
 
-export type HuntDragonEnd = 'hit' | 'berserk' | 'wall' | 'time' | 'owner';
+// (the numbers live in tuning.ts, with what each one answers)
+export { HUNT_DRAGON };
+
+/** 'water': the ground under its head lay under water (over a deck or a bridge it flies on). */
+export type HuntDragonEnd = 'hit' | 'berserk' | 'wall' | 'water' | 'time' | 'owner';
 
 export interface HuntDragonSpec {
   ownerId: number;
   /** Where it is born (on the ground). */
   at: Vec3;
   yaw: number;
-  /** Asked just before a hit on `victim`: may its owner's fire hurt him on this step? false = not now, asked again next step. */
+  /** May its owner's fire hurt `victim` on this step? false = not now, asked again next step.
+   *  A PURE QUESTION: it is asked on every step he is inside the shape, also on steps where the hit is then rolled through,
+   *  so asking must not count as a hit (start no cooldown here). That a hit landed the owner learns from `endedBy() === 'hit'`. */
   mayHurt: (ctx: SimContext, victim: Actor) => boolean;
   numbers?: Partial<HuntDragonNumbers>;
 }
@@ -164,7 +158,8 @@ export class HuntDragon {
     const speed = this.striking ? n.strikeSpeed : n.speed;
     const most = (speed / (this.striking ? n.strikeTurnRadius : n.turnRadius)) * ctx.dt;
     this.yaw = wrapAngle(this.yaw + clamp(angleDiff(this.yaw, wish), -most, most));
-    if (!this.fly(ctx, speed * ctx.dt)) return this.burst('wall');
+    const stopped = this.fly(ctx, speed * ctx.dt);
+    if (stopped) return this.burst(stopped);
     this.trim();
     this.touch(ctx);
   }
@@ -192,8 +187,11 @@ export class HuntDragon {
     this.ended ??= by;
   }
 
-  /** Move the head `dist` along its heading, on the ground. false = something stands in its way. */
-  private fly(ctx: SimContext, dist: number): boolean {
+  /** Move the head `dist` along its heading, on the ground. Returns what ended it on the way, or null. */
+  private fly(ctx: SimContext, dist: number): 'wall' | 'water' | null {
+    const at = this.path[0];
+    // born on water: only its first step has to ask, every later start was asked as the end of a sub-step
+    if (this.path.length === 1 && underWater(ctx, at.x, at.z, at.y + HEAD_RISE)) return 'water';
     const f = forwardFromYaw(this.yaw);
     const steps = Math.max(1, Math.ceil(dist / SUB_STEP - EPS));
     const d = dist / steps;
@@ -201,16 +199,18 @@ export class HuntDragon {
       const from = this.path[0];
       const x = from.x + f.x * d;
       const z = from.z + f.z * d;
-      let y = ctx.physics.groundHeight(x, z, from.y + HEAD_RISE).y;
-      if (y - from.y > HEAD_RISE + EPS) return false; // (terrain is reported however high it is)
+      const ground = ctx.physics.groundHeight(x, z, from.y + HEAD_RISE).y;
+      let y = ground;
+      if (y - from.y > HEAD_RISE + EPS) return 'wall'; // (terrain is reported however high it is)
       if (!this.headFits(ctx, x, y, z)) {
         // off a ledge: the ledge behind it still stands in the box at the lower ground, so it glides on at its height first
-        if (y >= from.y || !this.headFits(ctx, x, from.y, z)) return false;
+        if (y >= from.y || !this.headFits(ctx, x, from.y, z)) return 'wall';
         y = from.y;
       }
+      if (inWater(ctx, x, z, ground)) return 'water'; // (the ground, not `y`: gliding off a bank it is over the river already)
       this.path.unshift({ x, y, z });
     }
-    return true;
+    return null;
   }
 
   private headFits(ctx: SimContext, x: number, y: number, z: number): boolean {
@@ -251,7 +251,7 @@ export class HuntDragon {
         this.evaders.delete(a.id); // out of its shape: the next touch starts afresh
         continue;
       }
-      if (unseen(a) || !this.reaches(ctx, near, a) || !this.spec.mayHurt(ctx, a)) continue;
+      if (unseen(a) || standsInWater(ctx, a) || !this.reaches(ctx, near, a) || !this.spec.mayHurt(ctx, a)) continue;
       if (!this.alive()) return; // (its owner ended it while answering)
       this.hurt(ctx, a);
       if (!this.alive()) return;
@@ -314,13 +314,32 @@ function unseen(a: Actor): boolean {
   return s.phased === true || s.untargetable === true;
 }
 
+/** Does ground at height `ground` lie under enough water to put fire out? `waterAt().depth` is measured from the riverbed
+ *  and knows no deck, so the depth is taken from the ground itself; without a deck it is the very test of fire.ts. */
+function inWater(ctx: SimContext, x: number, z: number, ground: number): boolean {
+  const w = ctx.physics.waterAt(x, z);
+  return !!w && w.surfaceY - ground > FIRE.waterDepth;
+}
+
+/** The same, for the highest ground at or below `fromY`. */
+const underWater = (ctx: SimContext, x: number, z: number, fromY: number): boolean => inWater(ctx, x, z, ctx.physics.groundHeight(x, z, fromY).y);
+
+/** As fire.ts asks it for a body: at the middle of his feet. The ground under them counts, not their height: a jump out of
+ *  the water stays safe, a man on a bridge does not stand in the river. */
+function standsInWater(ctx: SimContext, a: Actor): boolean {
+  const b = a.bounds();
+  return underWater(ctx, (b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2, b.min.y);
+}
+
 // ---------------------------------------------------------------------------
 // May it be cast here? Room to run.
 // ---------------------------------------------------------------------------
 /** What a running player can cross: samples every `every` m, his body (radius, from / to above the ground), a step up,
- *  a drop, and water (m deep over the floor he runs on, so a deck over a river is floor). The body starts above a step he
- *  can take: his front reaches it before his feet are up, and would end the run there. */
-const RUN = { every: 0.5, radius: 0.35, from: 0.5, to: 1.6, stepUp: 0.45, drop: 1, water: 0.4 };
+ *  a drop, and water (m deep over the floor he runs on, so a deck over a river is floor). The step is the motor's own: he
+ *  walks up that much and no more. The body starts just above it: his front reaches a step he can take before his feet are
+ *  up, and would end the run there. Only 1 mm above (core's contact tolerance), or a step between the two would be neither
+ *  floor nor wall and he would run through it. */
+const RUN = { every: 0.5, radius: 0.35, from: MOVE.stepHeight + 0.001, to: 1.6, stepUp: MOVE.stepHeight, drop: 1, water: 0.4 };
 const RAYS = 24;
 const MAX_RUN = 12;
 /** A way out leads within this of straight away from the threat, and two of them are further apart than `APART`. */
@@ -367,7 +386,8 @@ function runnable(ctx: SimContext, p: Vec3, y: number): boolean {
 }
 
 /** The design's rule: at least two directions with `need` m (12) of clear floor, both leading away from `threat` (within
- *  100° of straight away from it), and more than 60° apart. */
+ *  100° of straight away from it), and more than 60° apart.
+ *  It knows walls, drops, water and kill zones, but NOT fire or guards: the caster's `inside` must refuse both. */
 export function twoWaysOut(ctx: SimContext, from: Vec3, threat: Vec3, o: { need?: number; inside?: (p: Vec3) => boolean } = {}): boolean {
   const need = o.need ?? MAX_RUN;
   const runs = clearRuns(ctx, from, { rays: RAYS, max: need, inside: o.inside });
