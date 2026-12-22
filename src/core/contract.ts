@@ -257,8 +257,9 @@ export interface Zone {
   tag?: string;
   /** True on a 'thicket' opts it into DENSE GROWTH. Measure from the actor's feet (`Actor.pos`):
    *  positive depth requires feet strictly inside the XZ footprint and `box.min.y <= y < box.max.y`.
-   *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. Where
-   *  sources overlap, use the greatest depth, never add them. False or absent adds no dense-growth
+   *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. The
+   *  effects below apply to the greatest depth from any `Zone.dense`, `Hunt.denseOffTrail`, or
+   *  `Level.growths` source; never add them. False or absent adds no dense-growth
    *  effect and leaves existing thicket concealment, rustle and reveal rules unchanged.
    *
    *  Dense growth limits the player's sneak, walk and run, and all his horizontal travel below its top:
@@ -503,6 +504,34 @@ export interface EnemySpawn {
      *  `radius`, `pursue` and `pursuePath` are ignored: only the hunt's controller springs it. Absent = not a hunter. */
     hunt?: number;
   };
+}
+
+/** Dense growth with winding trails through it and nobody hunting in it: ground where the maze is the growth itself (see
+ *  `Level.growths`). It places the growth and nothing else; what dense growth does is defined at `Zone.dense`.
+ *  A dense-growth source with exactly the geometry of `Hunt.denseOffTrail`, read by the same code: use the actor's feet
+ *  in XZ; growth is everything inside `bounds`, outside the closed trail corridors (nearest named path segment at
+ *  distance <= `trailHalf`) and outside the closed clearing disks. Feet at or above terrain height + 8 m are clear of
+ *  it, measured from the terrain and not from a solid. Depth is the least of the horizontal distances to the polygon
+ *  boundary, the corridor edges and the clearing edges, capped at 4 m; zero means no effect.
+ *  Use only consecutive XZ segments of each named path; do not join separate paths or use `LevelPath.width`. Empty
+ *  `trails` means no corridor exclusion. A clearing may straddle `bounds`, even if its centre is outside; it clears only
+ *  the part of this source inside the disk. Compute each source independently: a trail or clearing in `Growth` does not
+ *  clear an overlapping dense thicket or any other source. Where sources overlap, the greatest depth counts, never the sum.
+ *  It starts no encounter, emits no event, shelters nobody and draws nothing: the level plants what the player sees.
+ *  Ground that is hunted uses `Hunt.denseOffTrail` instead; never author the same ground as both. */
+export interface Growth {
+  /** Unique among `Level.growths`. */
+  id: number;
+  /** A closed polygon in world XZ, metres, under the same rules as `Hunt.bounds`. */
+  bounds: { x: number; z: number }[];
+  /** `LevelPath.id`s of the trails through it (each must resolve to exactly one `Level.paths` entry with >= 2 points).
+   *  Empty = growth with no trail. */
+  trails: string[];
+  /** Half-width of "on a trail", metres. Absent = 2.5, as for a hunt. */
+  trailHalf?: number;
+  /** Clear ground off the trails (camps, courts, shrines, junctions): closed XZ disks (distance <= radius, metres).
+   *  Absent = none. */
+  clearings?: { pos: Vec3; radius: number }[];
 }
 
 /** A HUNT (the hunters' forest; user 2026-12-21): ground where dispersed hidden phantoms hunt the player BY EAR.
@@ -854,6 +883,8 @@ export interface Level {
   paths?: LevelPath[];
   /** Hunts (see Hunt): ground where dispersed hidden phantoms hunt the player by ear. Absent = none. */
   hunts?: Hunt[];
+  /** Dense growth with trails through it and no hunters (see Growth). Absent = none. */
+  growths?: Growth[];
   /** Crossings that need a power (see Crossing). Absent = none. */
   crossings?: Crossing[];
   /** Barred gates (see BarredGate): each solid until its court's floor groups are cleared. Absent = none. */
