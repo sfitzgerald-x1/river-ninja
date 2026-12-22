@@ -56,8 +56,13 @@ const CAM_MAX = 9.5; // (m from his feet: the rig's 6.5 + its shoulder height + 
 const MAP = (() => {
   const level = buildJourney(1) as Level;
   const hunt = level.hunts!.find((h) => h.id === FOREST_HUNT.id)!;
-  const node = (id: string) => FOREST_DESIGN.nodes.find((n) => n.id === id)!;
   const hunters = level.spawns.enemies.filter((e) => (e.ambush as B)?.hunt === FOREST_HUNT.id);
+  // (a place this block names must be on the map — unless the forest has no hunters yet: then nothing below is run)
+  const node = (id: string) => {
+    const n = FOREST_DESIGN.nodes.find((q) => q.id === id) ?? (hunters.length ? undefined : FOREST_DESIGN.nodes[0]);
+    if (!n) throw new Error(`huntforestlive: the forest has ${hunters.length} hunters but no node ${id}: this file's MAP block must be redrawn for it`);
+    return n;
+  };
   const glade = hunt.glades![0];
   // the lit trail, entry to exit, along its drawn lines
   const trail: { x: number; z: number }[] = [];
@@ -575,7 +580,11 @@ afterAll(() => {
   console.log(`[forest TOTAL] ${total.runs} runs, ${total.ticks} ticks, ${total.cuts} cuts, ${total.hits} hits on him, least warning ${total.minLead} ticks · longest untargetable hold ${longestTail} ticks (0 is the rule) · ${JSON.stringify(total.counts)} · violations ${all.length} ${JSON.stringify(Object.fromEntries('abcdefg'.split('').map((k) => [k, all.filter((s) => s.includes(`(${k})`)).length])))}`);
 });
 
-describe("THE FOREST LIVE DRIVER: the real player on the real hunters' forest", () => {
+if (!HUNTERS.length)
+  it('NOTHING TO PLAY YET: this forest places no hunters (FOREST_DESIGN.posts is empty), so the live driver is skipped; it runs again as soon as there are some', () => {
+    expect(FOREST_DESIGN.posts.length).toBe(0);
+  });
+describe.skipIf(!HUNTERS.length)("THE FOREST LIVE DRIVER: the real player on the real hunters' forest", () => {
   it('the ground: the south entry stands inside the hunt, every hunter is here, and nothing in its bounds is bamboo a body can touch', () => {
     const g = GROUND.groundHeight(S0.x, S0.z);
     expect(inHunt(S0)).toBe(true);
