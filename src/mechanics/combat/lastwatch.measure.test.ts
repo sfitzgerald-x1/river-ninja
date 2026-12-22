@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import type { Actor, BarredGate, EnemySpawn, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
+import { BarredGates } from '../../core/barredGates';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, Rng, yawOf, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -23,8 +24,9 @@ import * as A from '../../world/ascent';
 import { alongYaw } from '../bandit/botkit';
 import { chestOf } from '../shared/targeting';
 import { decentBot, hintFor, type BenchEvent, type BotSense } from './bench';
-import { everyStrike, fighterBot, GameEye, onLaunch, senseFor, viewOf, type StrikeLog } from './fighter';
+import { everyStrike, fighterBot, GameEye, onLaunch, onSeenLeap, senseFor, viewOf, type StrikeLog } from './fighter';
 import { PHANTOM_AI } from '../phantom/phantom';
+import { sees } from '../phantom/seen.testkit';
 // THE BUILT FORECOURT, exported from the level itself (rn/world-palace 2b328959, buildJourney(1)): every solid within
 // x −23.5…23.5, z 904.5…936.5 (its tag, shape, slide-off flag, box) and the ground heights round it (1 m grid)
 import FORECOURT_RAW from './lastwatch.forecourt.json?raw';
@@ -1090,7 +1092,7 @@ export function shrineRest(radius: number): { roseInRest: boolean; roseAfterM: n
     FC_SLIDE.on = keep;
   }
 }
-export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits' | 'outside'; idle?: number; alertReds?: boolean; noThrowNorth?: boolean; walkOnly?: boolean; back?: Vec3; fighter?: 'warning' | 'leap' }): PatioOut {
+export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: number; policy?: PatioPolicy; at?: Vec3; reds?: Vec3[]; whites?: Vec3[]; whitesAwakeAtStart?: boolean; hold?: number; trace?: 'timeout' | 'search' | 'members' | 'hits' | 'outside'; idle?: number; alertReds?: boolean; noThrowNorth?: boolean; walkOnly?: boolean; back?: Vec3; fighter?: 'warning' | 'leap' | 'seen'; sightGate?: boolean; gates?: boolean }): PatioOut {
   const policy = o.policy ?? 'fighter';
   const reds = o.reds ?? (BUILT.on ? builtPosts().reds : PATIO_REDS);
   const whites = o.whites ?? (BUILT.on ? builtPosts().whites : PATIO_WHITES);
@@ -1131,6 +1133,8 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
     const wardSeen = new Map<number, string>();
     const log: BenchEvent[] = [];
     sim.events.onAny((type, p) => log.push({ type: type as never, p: p as Record<string, unknown>, time: sim.time }));
+    // (the game's own gate controller, as main.ts wires it: its stall alert calls the last members to him after 90 s)
+    const barred = o.gates ? new BarredGates(sim) : null;
     const reactFrames = Math.floor(new Rng(o.seed * 7919 + 17).next() * 4);
     // A PLAYER WHO DOES NOTHING STILL HAS A CAMERA: the whites' arrival search refuses a point he can see, judged from it. An
     // emptyInput() leaves it at (0, 0, 0) — in this frame the middle of the court's south wall, looking north — so every
@@ -1149,7 +1153,7 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
     const oldBot = decentBot(hintFor())(new Rng(o.seed));
     // THE SHARED FIGHTER (fighter.ts), when asked for: the game's camera on every step, and an answer to portal strikes
     const eye = o.fighter ? new GameEye(sim.physics, player, Math.atan2(0 - player.pos.x, 22 - player.pos.z)) : null;
-    const shared = eye ? fighterBot({ eye, seed: o.seed, physics: sim.physics, view: viewOf(sim.actors.filter((a) => a.faction === 'enemy')), notice: o.fighter === 'leap' ? onLaunch : everyStrike }) : null;
+    const shared = eye ? fighterBot({ eye, seed: o.seed, physics: sim.physics, view: viewOf(sim.actors.filter((a) => a.faction === 'enemy')), notice: o.fighter === 'leap' ? onLaunch : o.fighter === 'seen' ? onSeenLeap(sees) : everyStrike, ...(o.sightGate ? { sightGate: true } : {}) }) : null;
     const IDLE = emptyInput();
     const bot = (s: BotSense): InputState => (shared ? shared.decide(s) ?? IDLE : oldBot(s));
     const sense = shared ? senseFor : senseOf;
@@ -1313,13 +1317,14 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
         applied = queued.length > reactFrames ? queued.shift()! : IDLE;
         if (eye) applied = eye.see(applied === IDLE ? null : applied);
         sim.step(applied, FIXED_DT);
+        barred?.step();
       }
       if (o.trace === 'outside' && n % 10 === 0 && !inCourt(FC_COURT, player.pos, 0.6)) {
         const near = all.filter((a) => !isDead(a)).map((a) => `${a.id}@(${a.pos.x.toFixed(1)},${(a.pos.z + 906).toFixed(1)})`).join(' ');
         const hurt = log.filter((e) => e.type === 'hit' && e.p.targetId === player.id && e.time > sim.time - 0.5).map((e) => `hit by ${e.p.attackerId} ${e.p.kind}`).join(', ');
         console.log(`PO ${sim.time.toFixed(2)} he OUTSIDE at (${player.pos.x.toFixed(2)}, ${player.pos.y.toFixed(2)}, ${(player.pos.z + 906).toFixed(2)}) ${player.motor?.mode} | ${hurt} | alive ${near}`);
       }
-      if (o.trace === 'timeout' && n % 30 === 0) {
+      if ((o.trace === 'timeout' || (o.trace === 'timeoutfine' && sim.time > 96 && sim.time < 112)) && n % 30 === 0) {
         // every 0.5 s: him (pos, mode, anim, what the bot pressed / held), each red and each white
         const pv = player.view?.() as B;
         const pr = Object.entries((applied.pressed ?? {}) as Record<string, boolean>).filter(([, v]) => v).map(([k]) => k).join('+');
@@ -1371,6 +1376,10 @@ export function patioRun(o: { mode: PatioMode; entry: Entry; seed: number; hp: n
       for (const e of log) if (e.type === 'hit' && e.p.targetId === player.id) console.log(`PH seed ${o.seed} ${e.time.toFixed(2)} s ${who(e.p.attackerId as number)} ${e.p.attackerId} ${e.p.kind} dmg ${e.p.damage}`);
       for (const e of log) if (e.type === 'hit' && e.p.attackerId === player.id && e.p.killed) console.log(`PH seed ${o.seed} ${e.time.toFixed(2)} s he KILLS ${who(e.p.targetId as number)} ${e.p.targetId}`);
       console.log(`PH seed ${o.seed} end ${sim.time.toFixed(2)} died ${died} hp ${player.hp?.()}`);
+    }
+    if (o.trace === 'timeoutfine') {
+      for (const line of trace) console.log('PF   ' + line);
+      console.log(`PF seed ${o.seed} events 96…112 s: ${log.filter((e) => e.time > 96 && e.time < 112 && ['awareness', 'teleport', 'enemyTelegraph', 'teleportCancelled', 'hit'].includes(e.type as string)).map((e) => `${e.time.toFixed(2)} ${e.type} ${e.p.level ?? e.p.phase ?? e.p.kind ?? ''}`).join('; ')}`);
     }
     if (o.trace === 'timeout' && !died && !all.every(isDead)) {
       const lastDmg = log.filter((e) => e.type === 'hit' && (e.p.damage as number) > 0).at(-1);
@@ -1956,6 +1965,22 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
         BUILT.on = false;
       }
     }
+    if (rows.has('st')) {
+      // THE FIGHTS THAT DO NOT END: back at the shrine with the reds dead, the judged fighter; each unfinished one again, traced
+      BUILT.on = true;
+      try {
+        const o = (seed: number) => ({ mode: 'P1' as const, entry: 'shrine' as Entry, seed, hp: 7, fighter: 'leap' as const, reds: [] });
+        const open = (ENV.LW_STLIST ? ENV.LW_STLIST.split(',').map(Number) : Array.from({ length: Number(ENV.LW_ST ?? 60) }, (_, i) => i + 1)).filter((seed) => patioRun(o(seed)).timedOut);
+        console.log(`FC st unfinished seeds: ${open.join(' ')}`);
+        for (const seed of open.slice(0, Number(ENV.LW_STN ?? 99))) patioRun({ ...o(seed), trace: ENV.LW_STFINE ? 'timeoutfine' : 'timeout' });
+        for (const seed of open) { const r = patioRun({ ...o(seed), gates: true, trace: 'timeoutfine' }); console.log(`FC st seed ${seed} with the game's gate controller: ${r.timedOut ? 'UNFINISHED' : r.died ? 'died' : 'won'} at ${f1(r.secs)} s, hearts lost ${r.lost}`); }
+        // the same fighter, but he goes only for an enemy he can see (or saw within the last second)
+        const seeing = Array.from({ length: Number(ENV.LW_ST ?? 60) }, (_, i) => patioRun({ ...o(i + 1), sightGate: true }));
+        console.log(`FC st the same fights, he fights only what he can see: unfinished ${seeing.flatMap((r, i) => (r.timedOut ? [i + 1] : [])).join(' ') || 'none'}; died ${seeing.filter((r) => r.died).length}; hearts lost median ${f1(med(seeing.map((r) => r.lost)))} worst ${Math.max(...seeing.map((r) => r.lost))}; longest ${f1(Math.max(...seeing.map((r) => r.secs)))} s, median ${f1(med(seeing.map((r) => r.secs)))} s`);
+      } finally {
+        BUILT.on = false;
+      }
+    }
     if (rows.has('r4')) {
       // THE LEAD's FOUR CHECKS for group 514's trigger at 31 m (via the palace owner)
       BUILT.on = true;
@@ -1999,12 +2024,12 @@ describe('THE LAST WATCH (the forecourt layout)', () => {
       BUILT.on = true;
       try {
         console.log(`FC nf source: ${EXPORTED.source} | the whites' ambush ${JSON.stringify(builtAmbush())}`);
-        for (const fighter of (ENV.LW_NF ?? 'leap,warning').split(',') as ('leap' | 'warning')[])
+        for (const fighter of (ENV.LW_NF ?? 'leap,warning').split(',') as ('leap' | 'warning' | 'seen')[])
           for (const [e, hp, k] of [['west', 7, 60], ['east', 7, 60], ['shrine', 7, 60], ['west', 5, 80], ['east', 5, 80], ['shrine', 5, 80]] as [Entry, number, number][]) {
-            const rs = Array.from({ length: ENV.LW_SEEDS ? SEEDS : k }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp, fighter }));
+            const rs = Array.from({ length: ENV.LW_SEEDS ? SEEDS : k }, (_, i) => patioRun({ mode: 'P1', entry: e, seed: i + 1, hp, fighter, gates: true, ...(ENV.LW_NFGATE ? { sightGate: true } : {}) }));
             const st = rs.flatMap((r) => r.strikes), split = (kind: string) => { const q = st.filter((x) => x.kind === kind), h = q.filter((x) => x.hitAt !== null), why: Record<string, number> = {}; for (const x of h) why[x.why ?? '?'] = (why[x.why ?? '?'] ?? 0) + 1; return `${h.length} of ${q.length} ${kind} strikes landed ${JSON.stringify(why)}`; };
             const died = rs.flatMap((r, i) => (r.died ? [i + 1] : []));
-            console.log(pLine(`nf rolls on the ${fighter}, ${e}, ${hp} / 7`, rs) + ` | EARLY SPRINGS ${rs.filter((r) => r.spring).length}/${rs.length} | ${split('portal')}; ${split('windup')} | camera at most ${f1(Math.max(...rs.map((r) => r.eyeFar)))} m${died.length ? ` | DIED: seeds ${died.join(' ')}` : ''}`);
+            console.log(pLine(`nf rolls on the ${fighter}${ENV.LW_NFGATE ? ', fights only what he can see' : ''}, ${e}, ${hp} / 7`, rs) + ` | EARLY SPRINGS ${rs.filter((r) => r.spring).length}/${rs.length} | ${split('portal')}; ${split('windup')} | camera at most ${f1(Math.max(...rs.map((r) => r.eyeFar)))} m${died.length ? ` | DIED: seeds ${died.join(' ')}` : ''}`);
           }
       } finally {
         BUILT.on = false;

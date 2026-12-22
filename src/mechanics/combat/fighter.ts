@@ -19,7 +19,7 @@ import { Rng, yawOf, type Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { MOVE, PHANTOM } from '../shared/tuning';
 import { chestOf } from '../shared/targeting';
-import { decentBot, hintFor, type BenchEvent, type BotSense, type RhythmHint } from './bench';
+import { decentBot, hintFor, type BenchEvent, type BotMaker, type BotSense, type RhythmHint } from './bench';
 
 /** m from his shoulder point (feet + 1.5 m): the camera sits 6.5 m behind it and lags a sprinter by about 1 m more. */
 export const EYE_GUARD = 9;
@@ -123,6 +123,9 @@ export const everyStrike: Notice = (s) => ({ at: s.shownAt + REACT(s.u), way: 'i
 /** The same reaction, to what threatens him: a wind-up as it starts, a portal's strike as the white LEAPS out of it. */
 export const onLaunch: Notice = (s) => ({ at: (s.launchesAt ?? s.shownAt) + REACT(s.u), way: 'in' });
 
+/** The player who WAITS FOR THE BLOW: he has seen the warning for 0.25 s at least and rolls `lead` s before it lands (the length
+ *  the enemy's own `enemyTelegraph` gives), ± 0.04. For long tells: a heavy's, a boss's. */
+export const beforeBlow = (lead = 0.15, way: RollWay = 'in'): Notice => (s) => ({ at: Math.max(s.shownAt + 0.25, s.landsAt - lead + (s.u * 2 - 1) * 0.04), way });
 /** onLaunch, for what he can SEE: from the leap on (a wind-up: from its start) `sees` is asked on every step, and he rolls
  *  0.25 s ± 0.04 after the first step that says yes; a strike he never sees he never answers. One per fight (it remembers). */
 export function onSeenLeap(sees: (s: StrikeNow) => boolean): Notice {
@@ -143,9 +146,17 @@ export interface FighterOptions {
   /** any enemy's view by id, those inside a portal too (`sense.enemies` leaves them out until they have a body) */
   view(id: number): CharacterView | null;
   notice?: Notice;
+  /** an ordinary wind-up is a strike against him when it starts within this distance, m (default 3.2, decentBot's; a boss's rush
+   *  starts farther off) */
+  windupWithin?: number | ((v: CharacterView) => number);
+  /** when that wind-up's blow arrives, sim s (default: when its warning ends). For one that must cross the ground first: a
+   *  charge's `shownAt + duration + (distance − reach) / speed` */
+  blowAt?: (w: { view: CharacterView; shownAt: number; duration: number; distance: number }) => number;
   /** the share of strikes he does not answer at all (default 0.2, decentBot's) */
   miss?: number;
   hint?: RhythmHint;
+  /** his attacks (default `decentBot(hint)`: light swings only, which a guard throws back; `withHeavyPlay(…)` answers one) */
+  swords?: BotMaker;
   /** OPTION (off): he goes for an enemy only while nothing solid is between them, or was not in the last second */
   sightGate?: boolean;
 }
@@ -166,7 +177,7 @@ interface Open extends StrikeLog { launchesAt: number | null; arrival: Vec3 | nu
 
 export function fighterBot(o: FighterOptions): { decide(s: BotSense): InputState | null; strikes: StrikeLog[] } {
   const notice = o.notice ?? everyStrike, miss = o.miss ?? 0.2;
-  const swords = decentBot(o.hint ?? hintFor())(new Rng(o.seed));
+  const swords = (o.swords ?? decentBot(o.hint ?? hintFor()))(new Rng(o.seed));
   // (a stream of its own, two numbers a strike whatever the model answers: every model meets the same jitter and misses)
   const dice = new Rng(o.seed * 6151 + 29);
   const strikes: Open[] = [];
@@ -202,8 +213,12 @@ export function fighterBot(o: FighterOptions): { decide(s: BotSense): InputState
         }
       }
       for (const n of s.enemies) {
-        // (a wind-up: decentBot's rule — it starts within 3.2 m; its length from the warning's own event)
-        if (n.anim === 'windup' && prev.get(n.id) !== 'windup' && s.dist(n) < 3.2) { const w = told.get(n.id); open(n.id, 'windup', s.t, w && s.t - w.t < 0.1 ? w.duration - (s.t - w.t) : 0.5, null); }
+        // (a wind-up: decentBot's rule — it starts within `windupWithin`; its length from the warning's own event)
+        const within = typeof o.windupWithin === 'function' ? o.windupWithin(n) : (o.windupWithin ?? 3.2);
+        if (n.anim === 'windup' && prev.get(n.id) !== 'windup' && s.dist(n) < within) {
+          const w = told.get(n.id), duration = w && s.t - w.t < 0.1 ? w.duration - (s.t - w.t) : 0.5;
+          open(n.id, 'windup', s.t, o.blowAt ? o.blowAt({ view: n, shownAt: s.t, duration, distance: s.dist(n) }) - s.t : duration, null);
+        }
         prev.set(n.id, n.anim);
       }
       // who he fights: decentBot's sense, with the wind-ups renamed so that only `notice` answers them (still a threat to it)

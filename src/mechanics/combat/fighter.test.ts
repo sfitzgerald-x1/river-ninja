@@ -6,7 +6,7 @@ import { emptyInput } from '../../core/input';
 import { Rng } from '../../core/math';
 import { alertOn, at, flatLevel, setupReal, spawn } from '../phantom/testkit';
 import { decentBot, hintFor } from './bench';
-import { EYE_GUARD, everyStrike, fighterBot, GameEye, onLaunch, onSeenLeap, senseFor, viewOf, type Notice, type StrikeLog, type StrikeNow } from './fighter';
+import { beforeBlow, EYE_GUARD, everyStrike, fighterBot, GameEye, onLaunch, onSeenLeap, senseFor, viewOf, type Notice, type StrikeLog, type StrikeNow } from './fighter';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -108,6 +108,34 @@ describe('the shared fighter', () => {
     expect(late({ ...q, t: 0.55 })).toBeNull();
     expect(late({ ...q, t: 0.6 })!.at).toBeCloseTo(0.85, 6);
     expect(late({ ...q, t: 0.7 })!.at).toBeCloseTo(0.85, 6);
+  });
+
+  it('beforeBlow: he waits, and against a lone white hardly a portal strike lands', () => {
+    const r = landed(SEEDS, beforeBlow());
+    expect(r.n).toBeGreaterThan(10);
+    expect(r.hit / r.n).toBeLessThan(0.15);
+    for (const k of r.all) if (k.askedAt !== null) expect(k.askedAt - k.shownAt).toBeGreaterThanOrEqual(0.25 - 1e-6);
+  });
+
+  it('a wind-up from afar is answered when `windupWithin` takes it in, and `blowAt` says when it arrives', () => {
+    const w = setupReal([], at(0, 0.01, 0), flatLevel()) as B;
+    const far = { ...w.player.view(), id: 77, kind: 'ninja', anim: 'idle', pos: at(0, 0, 8) } as B;
+    const go = (o: object) => {
+      const seen: StrikeNow[] = [];
+      const bot = fighterBot({ eye: new GameEye(w.sim.physics, w.player, 0), seed: 1, miss: 0, physics: w.sim.physics, view: () => far, notice: (s) => { seen.push(s); return null; }, ...o });
+      for (let k = 0; k < 6; k++) {
+        const s = { ...senseFor(w.sim, w.player, [], k === 2 ? [{ type: 'enemyTelegraph', p: { enemyId: 77, duration: 0.75, kind: 'rush' }, time: 1 + k / 60 }] as B : []), t: 1 + k / 60 };
+        bot.decide({ ...s, enemies: [{ ...far, anim: k < 2 ? 'idle' : 'windup' }] });
+      }
+      return seen;
+    };
+    expect(go({})).toEqual([]);
+    expect(go({ windupWithin: (v: B) => (v.id === 78 ? 12 : 3.2) })).toEqual([]);
+    const s = go({ windupWithin: (v: B) => (v.id === 77 ? 12 : 3.2) });
+    expect(s.length).toBe(4);
+    expect(s[0].landsAt - s[0].shownAt).toBeCloseTo(0.75, 5);
+    const c = go({ windupWithin: 12, blowAt: (q: B) => q.shownAt + q.duration + (q.distance - 1) / 26 });
+    expect(c[0].landsAt - c[0].shownAt).toBeCloseTo(0.75 + 7 / 26, 5);
   });
 
   it('a camera left behind fails the run', () => {
