@@ -791,7 +791,7 @@ const loop = new Loop({
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
     if (showNewRun) {
       // Centred in the gap the pause sheet leaves for it. Whole px, so the strings compare equal: written only on change.
-      const top = `${Math.round(pauseLayout(stage.width, stage.height, touch.active).newRunY)}px`;
+      const top = `${Math.round(pauseLayout(stage.width, stage.height, touch.active, hv.secrets).newRunY)}px`;
       if (newRunBtn.style.top !== top) newRunBtn.style.top = top;
     }
     if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
