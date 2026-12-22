@@ -138,6 +138,24 @@ describe('the hint at a crossing', () => {
     expect(stood.take()).toEqual(['7:1']);
   });
 
+  it('walking off the bank just beside the near ground, twice, counts nothing', () => {
+    const r = rig();
+    for (let i = 0; i < 2; i++) {
+      r.p.pos = { x: 3.8, y: 0, z: -0.1 }; // 0.8 m beside `near`, never in it
+      r.p.grounded = true;
+      r.step();
+      r.p.pos = { x: 3.8, y: -1, z: 1 };
+      r.p.grounded = false;
+      r.step();
+      r.bus.emit('playerReturned', { pos: { x: 3.8, y: 0, z: -1 }, reason: 'water' });
+      r.step();
+    }
+    r.put(-5);
+    expect(r.take()).toEqual(['7:1']); // the line, no ghost
+    r.fall();
+    expect(r.take()).toEqual(['7:0', '7:0 first', '7:1']); // his first fall here
+  });
+
   it('crossed ids of another map do nothing here and survive every save; when their crossing is back, it is still crossed', () => {
     const base = { v: 1, level: 'ascent', seed: 3, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0 } as unknown as RunSave;
     const reload = (s: RunSave) => parseSave(serializeSave(s), { level: 'ascent', seed: 3 })!;

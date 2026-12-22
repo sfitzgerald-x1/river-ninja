@@ -39,7 +39,8 @@ interface State {
 
 /** Is `p` in the box, or within `m` metres of it on the plan? */
 const inside = (p: Vec3, b: Box3, m = 0): boolean => p.x >= b.min.x - m && p.x <= b.max.x + m && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z - m && p.z <= b.max.z + m;
-/** Running off a sheer edge he still counts as standing with his middle past it (a body's radius and one step's travel, m). */
+/** Running off a sheer edge he still counts as standing with his middle past it (a body's radius and one step's travel, m).
+ *  This only carries on from standing inside `near`: ground beside it is not the near side. */
 const EDGE = 1;
 
 /** What the player's motor says of his feet. A run across water is "grounded" to the motor but is no ground: whoever sprints
@@ -90,8 +91,8 @@ export class CrossingHints {
     for (const c of this.all) {
       const near = p.alive && p.grounded && inside(p.pos, c.def.near);
       if (!p.alive || p.swimming) c.from = 'no';
-      else if (p.grounded) c.from = inside(p.pos, c.def.near, EDGE) ? 'near' : 'no';
-      else if (c.from === 'near') c.from = 'flight';
+      else if (p.grounded) c.from = near || (c.from === 'near' && inside(p.pos, c.def.near, EDGE)) ? 'near' : 'no';
+      else if (c.from === 'near') c.from = 'flight'; // (a take-off and a return within one step are not seen: one fall more)
       // on the ground past it, however he got there (a step through, the rim beside the landing, a start or a resume)
       if (p.alive && p.grounded && (inside(p.pos, c.def.landing) || c.def.beyond?.some((b) => inside(p.pos, b)))) {
         news ||= !c.crossed;
