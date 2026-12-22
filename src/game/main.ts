@@ -3,9 +3,9 @@
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
 import { cemeterySolids } from '../render/world/cemetery';
-import { ThirdPersonCamera } from '../core/camera';
+import { ThirdPersonCamera, cameraPasses } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
+import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
@@ -56,6 +56,7 @@ const sim = new Sim(level, { activation: true });
 const cam = new ThirdPersonCamera();
 /** The cemetery's three old trees are drawn as part of the graves and never fade: they stop the camera like a wall. */
 const graveTrees = cemeterySolids(level.solids);
+const lensPasses = (s: Solid): boolean => cameraPasses(s) && !graveTrees?.has(s);
 const input = new Input(stage.canvas);
 // phone / tablet: floating joystick, tap-to-strike, minimal ink buttons (inactive on desktop)
 const touch = createTouchControls(input, stage.canvas);
@@ -717,7 +718,7 @@ const loop = new Loop({
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv), solidTrunks: graveTrees });
+    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv), passes: lensPasses });
     stage.applyCamera(cam);
 
     const dt = paused || runEnded ? 0 : frameDt;
