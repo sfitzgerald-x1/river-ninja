@@ -55,7 +55,8 @@ describe("the valley's bridges", () => {
       };
       for (const b of built) {
         const { min, max } = b.box;
-        const step = Math.max(max.y - b.banks[0], max.y - b.banks[1]);
+        const banks = [min.x - 0.3, max.x + 0.3].map((x) => phys.terrainHeight(x, (min.z + max.z) / 2));
+        const step = Math.max(...banks.map((q) => max.y - q));
         if (step > BANK_STEP) bad.push(`${b.id}: ${step.toFixed(2)} m down to a bank`);
         const times: string[] = [];
         for (const dir of [1, -1])
@@ -86,7 +87,7 @@ describe("the valley's bridges", () => {
             if (k >= 900) bad.push(`${b.id}: from the water at z ${z} he does not get out ${dir > 0 ? 'east' : 'west'} (at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}))`);
           }
         const w = phys.waterAt(mid, (min.z + max.z) / 2);
-        console.log(`BRIDGE seed ${seed} ${b.id}: x ${min.x} … ${max.x}, z ${min.z} … ${max.z}, top ${max.y.toFixed(2)} over water at ${w?.surfaceY.toFixed(2)} (${w?.depth.toFixed(2)} m deep); banks ${b.banks.map((q) => q.toFixed(2)).join(' / ')}; crossings ${times.join(', ')} s; faults ${bad.length}${bad.length ? ': ' + bad.join('; ') : ''}`);
+        console.log(`BRIDGE seed ${seed} ${b.id}: x ${min.x} … ${max.x}, z ${min.z} … ${max.z}, top ${max.y.toFixed(2)} over water at ${w?.surfaceY.toFixed(2)} (${w?.depth.toFixed(2)} m deep); banks ${banks.map((q) => q.toFixed(2)).join(' / ')}; crossings ${times.join(', ')} s; faults ${bad.length}${bad.length ? ': ' + bad.join('; ') : ''}`);
       }
       expect(bad).toEqual([]);
     });
