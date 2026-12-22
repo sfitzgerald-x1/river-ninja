@@ -54,7 +54,7 @@ function shut(w: B) {
   return t;
 }
 
-afterEach(() => void (COURT_RETURN.hidden = false));
+afterEach(() => void (COURT_RETURN.hidden = true));
 /** every cue, and every portal opened by one of them with what it is */
 const watch = (w: B) => {
   const cues: B[] = [], opens: B[] = [];
@@ -64,8 +64,8 @@ const watch = (w: B) => {
 };
 const back = (h: B) => h.alive() && !h.withdrawn() && h.seq === 'none' && !h.view().untargetable;
 
-describe('NEVER FOR EVER (the Captain): with no arrival spot at all a court’s white comes back at its post', () => {
-  it('no spot anywhere near him, he inside, the gate shut: each stands at its post 31.3 s after withdrawing (31.6 at most), cue at least 0.8 s before its portal; the gate still shut, no heart back', () => {
+describe('NEVER FOR EVER (the Captain): with no arrival spot at all a court’s white comes back on foot', () => {
+  it('no spot anywhere near him, he inside, the gate shut: each stands in the court again 31.3 s after withdrawing (31.6 at most), cue at least 0.8 s before its portal; the gate still shut, no heart back', () => {
     const w = court(trio(), true), gates = new BarredGates(w.sim, { warn: () => undefined });
     shut(w);
     const { cues, opens } = watch(w);
@@ -74,16 +74,16 @@ describe('NEVER FOR EVER (the Captain): with no arrival spot at all a court’s 
     run(w, 34, () => up(w), () => {
       gates.step();
       if (!regenSuppressed(w.ctx(), w.player)) free++;
-      for (const h of w.phantoms as B[]) if (!at0.has(h.id) && back(h) && Math.hypot(h.pos.x - h.post.x, h.pos.z - h.post.z) < 0.05) at0.set(h.id, w.sim.time - off.get(h.id)!);
+      for (const h of w.phantoms as B[]) if (!at0.has(h.id) && back(h)) at0.set(h.id, w.sim.time - off.get(h.id)!);
     });
-    console.log(`[post] back at their posts ${[...at0].map(([id, q]) => `#${id} ${q.toFixed(2)} s`).join(' ')} after withdrawing; steps he could heal ${free}`);
+    console.log(`[post] back on foot (${(w.phantoms as B[]).map((h) => h.returnStep).join(', ')}) ${[...at0].map(([id, q]) => `#${id} ${q.toFixed(2)} s`).join(' ')} after withdrawing; steps he could heal ${free}`);
     expect(at0.size).toBe(3);
     for (const q of at0.values()) expect(q).toBeLessThanOrEqual(31.6);
     for (const o of opens) expect(cues.some((c) => c.x === o.x && c.z === o.z && o.t - c.t >= 0.8 - 1e-9 && o.t - c.t < 2), `#${o.id} announced`).toBe(true);
     expect([gates.isOpen(3), free]).toEqual([false, 0]);
   }, 120_000);
 
-  it('he rests up there 130 s: each comes back, he can hit it then, none is in his clear line for over 2.5 s in any 9 s; the gate stays shut', () => {
+  it('he rests up there 130 s: each comes back out of his sight and holds there, none in his clear line for over 1.5 s in all; the gate stays shut', () => {
     const w = court(trio(), true), gates = new BarredGates(w.sim, { warn: () => undefined });
     shut(w);
     const inLine = new Map<number, number[]>(), most = new Map<number, number>(), shows = new Map<number, number>(), was = new Map<number, boolean>();
@@ -103,26 +103,30 @@ describe('NEVER FOR EVER (the Captain): with no arrival spot at all a court’s 
     console.log(`[post] resting 130 s: returns ${[...shows].map(([id, q]) => `#${id} ×${q}`).join(' ')}; the most in his line in any 9 s ${[...most].map(([id, q]) => `#${id} ${q.toFixed(2)} s`).join(' ')}; in all ${(total / 60).toFixed(1)} s`);
     for (const q of most.values()) expect(q).toBeLessThanOrEqual(2.5); // (the sweep's limit)
     for (const id of [141, 142, 143]) expect(shows.get(id) ?? 0).toBeGreaterThanOrEqual(1);
-    expect(total, 'he can hit them then').toBeGreaterThan(30);
+    expect(total / 60).toBeLessThanOrEqual(1.5);
+    expect((w.phantoms as B[]).every((h) => h.alive() && !h.withdrawn()), 'on their feet in the court').toBe(true);
     expect(gates.isOpen(3)).toBe(false);
   }, 120_000);
 
-  it('the post blocked when its time comes: it stays away, and tries again 30 s later', () => {
+  it('no place to stand on foot when its time comes, its post blocked too: it stays away, and tries again 30 s later', () => {
     const w = court([trio()[1]]), h = w.phantoms[0];
     shut(w);
     const { cues } = watch(w);
     const t0 = away.get(h.id)!, q = { ...h.post };
     w.sim.physics.setDynamicSolids([solid(box3(q.x - 1, 0, q.z - 1, q.x + 1, 12, q.z + 1))]); // (no place on its top either)
+    const find = h.postOk;
+    h.postOk = () => false; // (nor anywhere else)
     run(w, 40, () => up(w));
     expect([cues.length, h.withdrawn()]).toEqual([0, true]);
     w.sim.physics.setDynamicSolids([]);
+    h.postOk = find;
     let t = 0;
     for (; t < 40 && !back(h); t += 1 / 60) run(w, 1 / 60, () => up(w));
     expect(w.sim.time - t0).toBeGreaterThanOrEqual(60);
     expect(w.sim.time - t0).toBeLessThanOrEqual(61.6);
   }, 60_000);
 
-  it('EVERY return cancelled (a place keeps turning up at its cue and is gone as the portal opens): the 30 s run on, and it is back at its post within 33 s', () => {
+  it('EVERY return cancelled (a place keeps turning up at its cue and is gone as the portal opens): the 30 s run on, and it is back on foot within 33 s', () => {
     const w = court([trio()[1]], true), h = w.phantoms[0], gates = new BarredGates(w.sim, { warn: () => undefined });
     shut(w);
     const { cues, opens } = watch(w), t0 = away.get(h.id)!;
@@ -134,12 +138,12 @@ describe('NEVER FOR EVER (the Captain): with no arrival spot at all a court’s 
     console.log(`[post] every return cancelled: ${cues.length} cues, ${opens.length} portals; back ${(w.sim.time - t0).toFixed(2)} s after withdrawing, ${Math.hypot(h.pos.x - h.post.x, h.pos.z - h.post.z).toFixed(2)} m from its post`);
     expect(cues.length).toBeGreaterThan(4);
     expect(opens.length).toBe(1);
-    expect(Math.hypot(h.pos.x - h.post.x, h.pos.z - h.post.z)).toBeLessThan(0.05);
+    expect(h.returnStep).not.toBeNull();
     expect(w.sim.time - t0).toBeLessThanOrEqual(33);
     expect(gates.isOpen(3)).toBe(false);
   }, 60_000);
 
-  it('he waits for it at its post and NO strike of any kind exists: standing ON it, it does not come; 3 m beside it, past its blade’s reach, it comes, is in his clear line for at most 1.6 s (its portal’s 0.5 s, then 1.0 s), and is gone again', () => {
+  it('he waits for it at its post and NO strike of any kind exists: standing on it or 3 m beside it, it comes out of his sight, is in his clear line for at most 1.6 s (its portal’s 0.5 s, then 1.0 s), and strikes nobody', () => {
     for (const beside of [0, 3]) {
       const w = court([trio()[1]]), h = w.phantoms[0], hits: number[] = [], tells: number[] = [];
       shut(w);
@@ -152,27 +156,72 @@ describe('NEVER FOR EVER (the Captain): with no arrival spot at all a court’s 
         if (h.alive() && clearPath(w.ctx(), { x: w.player.pos.x, y: w.player.pos.y + 0.9, z: w.player.pos.z }, h.bounds())) line += 1 / 60;
       });
       console.log(`[post] no strike at all, he ${beside ? `${beside} m beside` : 'on'} its post: cues ${cues.length}, portals ${opens.length}, cuts ${hits.length}, in his line ${line.toFixed(2)} s, withdrawn again ${h.withdrawn()}`);
-      expect([cues.length > 0, opens.length > 0, tells.length, hits.length, h.withdrawn()]).toEqual([!!beside, !!beside, 0, 0, true]);
+      expect([cues.length > 0, opens.length > 0, tells.length, hits.length]).toEqual([true, true, 0, 0]);
       expect(line).toBeLessThanOrEqual(1.6);
     }
   }, 60_000);
 
-  it('COURT_RETURN.hidden (off): with it on, a post in his clear line gives way to a place on its floor that is not', () => {
-    expect(COURT_RETURN.hidden).toBe(false);
+  it('a post in his clear line gives way to a place on its floor that is not (COURT_RETURN.hidden), and it keeps its wounds', () => {
+    expect(COURT_RETURN.hidden).toBe(true);
     for (const hidden of [false, true]) {
       COURT_RETURN.hidden = hidden;
       const w = court([trio()[1]]), h = w.phantoms[0];
       shut(w);
       const { opens } = watch(w);
       const t0 = away.get(h.id)!;
+      h.health.hp = 10;
       for (let k = 0; k < 40 * 60 && !opens.length; k++) run(w, 1 / 60, () => up(w));
-      expect(opens.length).toBe(1);
+      expect([opens.length, h.hp()]).toEqual([1, 10]);
       expect(opens[0].t - t0).toBeLessThanOrEqual(31.1);
       const o = opens[0], seen = clearPath(w.ctx(), { x: w.player.pos.x, y: w.player.pos.y + 0.9, z: w.player.pos.z }, box3(o.x - 0.35, o.y, o.z - 0.35, o.x + 0.35, o.y + 1.7, o.z + 0.35));
       console.log(`[post] hidden ${hidden}: back at (${o.x.toFixed(1)}, ${o.y.toFixed(1)}, ${o.z.toFixed(1)}), ${seen ? 'in' : 'out of'} his line`);
       expect(seen).toBe(!hidden);
       expect(Math.hypot(o.x - h.post.x, o.z - h.post.z) < 0.05).toBe(!hidden);
     }
+  }, 60_000);
+
+  it('back out of his sight and with no strike on him it holds its place; he comes down: it strikes him within 9 s; he steps to where he sees it: it is gone within 2 s', () => {
+    for (const how of ['down', 'sees']) {
+      const w = court([trio()[1]]), h = w.phantoms[0];
+      shut(w);
+      for (let k = 0; k < 40 * 60 && !back(h); k++) run(w, 1 / 60, () => up(w));
+      const q = { ...h.pos }, tells: number[] = [];
+      let line = 0;
+      run(w, 20, () => up(w), () => clearPath(w.ctx(), { x: w.player.pos.x, y: w.player.pos.y + 0.9, z: w.player.pos.z }, h.bounds()) && (line += 1 / 60));
+      expect([back(h), Math.hypot(h.pos.x - q.x, h.pos.z - q.z) < 0.1, line]).toEqual([true, true, 0]);
+      w.sim.events.on('enemyTelegraph', () => tells.push(w.sim.time));
+      const t0 = w.sim.time;
+      let gone = -1;
+      if (how === 'down') {
+        run(w, 9, () => stand(w, 0, 0, -5));
+        console.log(`[post] held 20 s at (${q.x.toFixed(1)}, ${q.z.toFixed(1)}); he comes down: its warning after ${(tells[0] - t0).toFixed(2)} s`);
+        expect(tells.length).toBeGreaterThan(0);
+      } else {
+        h.appearFilter = () => () => false; // (and still no strike of any kind)
+        for (let k = 0; k < 6 * 60 && gone < 0; k++) run(w, 1 / 60, () => stand(w, q.x, q.y + 3.2, q.z + 3), () => h.withdrawn() && gone < 0 && (gone = w.sim.time - t0));
+        console.log(`[post] he sees it there: gone after ${gone.toFixed(2)} s`);
+        expect(gone).toBeGreaterThan(0);
+        expect(gone).toBeLessThanOrEqual(2);
+      }
+    }
+  }, 60_000);
+
+  it('no place out of his line in its whole court: its post, in his line, no later than any other return, and it comes back whole: a hit at each never adds up', () => {
+    const w = court([trio()[1]]), h = w.phantoms[0], find = h.postReturn;
+    shut(w);
+    const { cues, opens } = watch(w), t0 = away.get(h.id)!, q = h.post;
+    // (its court for that one question: the open ground right about its post)
+    h.postReturn = function (ctx: B, him: B) {
+      Object.defineProperty(this, 'courtBox', { configurable: true, get: () => box3(q.x - 0.9, q.y - 1, q.z - 0.9, q.x + 0.9, q.y + 3, q.z + 0.9) });
+      const r = find.call(this, ctx, him);
+      delete this.courtBox;
+      return r;
+    };
+    h.health.hp = 10;
+    for (let k = 0; k < 40 * 60 && !opens.length; k++) run(w, 1 / 60, () => up(w));
+    console.log(`[post] nowhere to hide: ${h.returnStep}, ${cues.length} cue, back ${(opens[0].t - t0).toFixed(2)} s after withdrawing, hp ${h.hp()}`);
+    expect([h.returnStep, opens[0].x, opens[0].z, h.hp()]).toEqual(['last', q.x, q.z, h.maxHp()]);
+    expect(opens[0].t - t0).toBeLessThanOrEqual(31.1);
   }, 60_000);
 });
 

@@ -20,14 +20,17 @@ import { REWARD } from './tuning';
  */
 /** A court's white assassin WITHDRAWN for want of a place to strike him from (phantom `withdrawn()`): it has no body, so it is not
  *  alive(), and its place is its post, wherever he stands in the court — but it is hunting him, so it counts as an engaged enemy at
- *  any distance until its group lets him go: he wins no hearts back by resting where they cannot reach him. */
+ *  any distance until its group lets him go: he wins no hearts back by resting where they cannot reach him. The same for one that has
+ *  given up its search and stands there unaware while he is still in its court (phantom `courtAwake()`). */
 const withdrawn = (a: Actor): boolean => (a as { withdrawn?(): boolean }).withdrawn?.() === true;
+const courtAwake = (ctx: SimContext, a: Actor): boolean => (a as { courtAwake?(ctx: SimContext): boolean }).courtAwake?.(ctx) === true;
 const R2 = REWARD.regen.engageRadius * REWARD.regen.engageRadius;
 
 export function anyEngaged(ctx: SimContext, player: Actor): boolean {
   for (const a of ctx.actors) {
     const away = withdrawn(a);
     if (a === player || a.faction === player.faction || (!away && !a.alive())) continue;
+    if (courtAwake(ctx, a)) return true;
     if (isBossActor(a)) {
       if (a.bossInfo().engaged) return true;
       continue;
@@ -64,6 +67,10 @@ export function regenSuppressed(ctx: SimContext, player: Actor): boolean {
       continue;
     }
     if (ordinary) continue;
+    if (courtAwake(ctx, a)) {
+      ordinary = true;
+      continue;
+    }
     const dx = a.pos.x - player.pos.x;
     const dz = a.pos.z - player.pos.z;
     if (!away && dx * dx + dz * dz > R2) continue;
