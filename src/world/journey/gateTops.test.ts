@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { FIXED_DT, type Action, type Level } from '../../core/contract';
+import { Rng } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { createPlayer } from '../../mechanics/player';
+import { inp } from '../../mechanics/player/testkit';
+import { buildJourney } from '../ascent/journey';
+import { GATE_TOPS, GATE_TOPS_ON, gateTopsRow } from './gateTops';
+
+describe('the run on the gate tops', () => {
+  const build = (on: boolean) => { GATE_TOPS_ON.on = on; try { return buildJourney(1); } finally { GATE_TOPS_ON.on = true; } };
+  const [on, off] = [build(true), build(false)];
+  const row = gateTopsRow();
+  const mid = (q: Level['solids'][number]) => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];
+  const gone = <Q extends { id: number }>(a: readonly Q[], b: readonly Q[]) => { const ids = new Set(b.map((q) => q.id)); return a.filter((q) => !ids.has(q.id)); };
+  const fresh = gone(on.solids, off.solids);
+
+  it('every gate of the row stands where the beams are: the five old ones as leg 3 built them, seven new ones', () => {
+    const torii = on.decor.filter((d) => d.kind === 'torii' && d.tag === 'tunnel');
+    for (const g of row) {
+      const t = torii.filter((d) => Math.hypot(d.pos.x - g.x, d.pos.z - g.z) < 0.005 && Math.abs(d.yaw - g.yaw) < 0.002 && d.scale === 1);
+      expect(t.length, `the gate at (${g.x}, ${g.z})`).toBe(1);
+    }
+    expect(gone(torii, off.decor).length).toBe(7);
+    expect(gone(off.decor, on.decor).filter((d) => d.kind === 'torii')).toEqual([]);
+  });
+
+  it('it only adds, but for trees and plants where a gate or a crate stands; no enemy moves', () => {
+    const lost = gone(off.solids, on.solids);
+    console.log(`TOPS adds ${fresh.length} solids (${JSON.stringify(fresh.reduce((m, q) => ({ ...m, [q.tag!]: (m[q.tag!] ?? 0) + 1 }), {} as Record<string, number>))}), takes ${lost.length} trunks and ${gone(off.decor, on.decor).length} plants`);
+    expect(lost.filter((q) => q.tag !== 'trunk')).toEqual([]);
+    const now = new Map(on.solids.map((q) => [q.id, q]));
+    for (const q of off.solids) if (now.has(q.id)) expect(now.get(q.id)).toEqual(q);
+    expect(on.spawns.enemies).toEqual(off.spawns.enemies);
+    expect(on.zones).toEqual(off.zones);
+  });
+
+  const L = on;
+  const beams = row.map((g) => ({ ...g, y: L.decor.find((d) => d.kind === 'torii' && Math.hypot(d.pos.x - g.x, d.pos.z - g.z) < 0.005)!.pos.y + GATE_TOPS.beam.top }));
+  const start = (x: number, y: number, z: number, yaw: number) => { const sim = new Sim(L); const p = createPlayer({ spawn: { x, y, z }, yaw, autoRespawn: false }); sim.add(p); return { sim, p }; };
+  const onTop = (p: { pos: { y: number; z: number } }) => { const g = beams.reduce((b, q) => (Math.abs(q.z - p.pos.z) < Math.abs(b.z - p.pos.z) ? q : b)); return p.pos.y > g.y - 0.6; };
+  /** down the row with forward held, a hand's wander; jumping at the gap, or all the way; `aims`: he sees the end, and from 7 m before it
+   *  runs on and stops there instead of jumping past it */
+  const along = (keys: Action[], jump: 'gap' | 'hop', aims = false, n = 60) => {
+    const rng = new Rng(5);
+    const last = beams.at(-1)!;
+    const [f, e] = [beams[0], beams[6]];
+    const yaw0 = Math.atan2(e.x - f.x, e.z - f.z);
+    let done = 0; let hurt = 0; let fell = 0;
+    const where: Record<string, number> = {};
+    for (let k = 0; k < n; k++) {
+      const { sim, p } = start(f.x + rng.range(-0.4, 0.4), f.y + 0.03, f.z + rng.range(-0.1, 0.1), yaw0);
+      for (let t = 0; t < 20; t++) sim.step(inp({}), FIXED_DT);
+      const hp = p.health; let wait = rng.int(0, 20); let was = true; let late = rng.int(0, 5);
+      for (let t = 0; t < 900; t++) {
+        const g = p.motor.grounded;
+        if (g && !was) wait = rng.int(1, 12);
+        was = g;
+        if (g && Math.hypot(last.x - p.pos.x, last.z - p.pos.z) < 1 && onTop(p)) { done++; break; }
+        if (!onTop(p) && p.pos.y < beams.at(-1)!.y - 3.2) { for (let i = 0; i < 90; i++) sim.step(inp({}), FIXED_DT); fell++; if (p.health < hp) hurt++; const w = p.pos.z < last.z - 0.4 ? 'past the end' : `gate ${beams.findIndex((q) => q.z < p.pos.z) + 1}`; where[w] = (where[w] ?? 0) + 1; break; }
+        const ahead = beams.filter((q) => q.z < p.pos.z - 0.1);
+        const aim = ahead[Math.min(2, ahead.length - 1)] ?? last;
+        const gap = ahead.length ? Math.hypot(ahead[0].x - p.pos.x, ahead[0].z - p.pos.z) : 9;
+        const near = Math.hypot(last.x - p.pos.x, last.z - p.pos.z);
+        const press = g && (gap > 2.3 && gap < 8 ? (jump === 'hop' ? wait-- <= 0 : late-- <= 0) : jump === 'hop' && !(aims && near < 7) && wait-- <= 0);
+        const go = !(aims && near < 0.6);
+        sim.step(inp({ yaw: Math.atan2(aim.x - p.pos.x, aim.z - p.pos.z) + rng.range(-0.04, 0.04), down: go ? keys : [], pressed: press ? ['jump'] : [] }), FIXED_DT);
+      }
+    }
+    return { done: done / n, fell, hurt, where: JSON.stringify(where) };
+  };
+
+  it('THE REAL PLAYER: running it takes one jump; hopping all the way works about every other time; a miss never costs a heart', () => {
+    const run = along(['forward', 'jump'], 'gap');
+    const sprint = along(['forward', 'sprint', 'jump'], 'gap');
+    const blind = along(['forward', 'jump'], 'hop');
+    const hop = along(['forward', 'jump'], 'hop', true);
+    console.log(`TOPS run ${run.done.toFixed(2)}, sprint ${sprint.done.toFixed(2)}, hopping and stopping at the end ${hop.done.toFixed(2)} ${hop.where}, hopping on past it ${blind.done.toFixed(2)} ${blind.where}; falls ${run.fell + sprint.fell + hop.fell + blind.fell}, hurt ${run.hurt + sprint.hurt + hop.hurt + blind.hurt}`);
+    expect(run.done).toBeGreaterThanOrEqual(0.9);
+    expect(sprint.done).toBeGreaterThanOrEqual(0.7);
+    expect(hop.done).toBeGreaterThanOrEqual(0.4);
+    expect(run.hurt + sprint.hurt + hop.hurt + blind.hurt).toBe(0);
+  });
+
+  it('the way up: by the crates, and hardly anywhere else', () => {
+    const rng = new Rng(9);
+    const crates = fresh.filter((q) => q.tag === 'crate').map((q) => ({ x: mid(q)[0], z: mid(q)[1], y: q.box.max.y })).sort((a, b) => a.y - b.y);
+    const f = beams[0];
+    const lip = { x: f.x + Math.cos(f.yaw) * 2.4, z: f.z - Math.sin(f.yaw) * 2.4, y: f.y };
+    const plan = [crates[0], crates.at(-1)!, lip];
+    let up = 0;
+    for (let k = 0; k < 60; k++) {
+      const [x, z] = [f.x + rng.range(-1, 1), f.z + rng.range(3, 6)];
+      const { sim, p } = start(x, new Sim(L).physics.groundHeight(x, z).y, z, 0);
+      let i = 0; let wait = rng.int(2, 12);
+      for (let t = 0; t < 900; t++) {
+        const c = plan[i]; const d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z);
+        if (p.motor.grounded && p.pos.y > c.y - 0.12 && d < 0.8) { if (++i === plan.length) { up++; break; } wait = rng.int(3, 20); continue; }
+        const jump = p.motor.grounded && d < 2.4 && wait-- <= 0;
+        if (jump) wait = rng.int(6, 20);
+        sim.step(inp({ yaw: Math.atan2(c.x - p.pos.x, c.z - p.pos.z), down: d > 0.15 ? ['forward', 'jump'] : ['jump'], pressed: jump || (!p.motor.grounded && p.vel.y < 1 && p.pos.y < c.y - 0.6 && rng.chance(0.1)) ? ['jump'] : [] }), FIXED_DT);
+      }
+    }
+    console.log(`TOPS up by the crates ${up} of 60`);
+    expect(up).toBeGreaterThanOrEqual(33);
+  });
+
+  it('nobody stands within 16 m of the find\'s beam; the knight\'s clearing is 26 m and more from every beam', () => {
+    const find = beams.at(-1)!;
+    expect(Math.min(...on.spawns.enemies.map((e) => Math.hypot(e.pos.x - find.x, e.pos.z - find.z)))).toBeGreaterThan(16);
+    for (const b of beams) expect(Math.hypot(Math.max(20 - b.x, 0, b.x - 34), Math.max(304 - b.z, 0, b.z - 318))).toBeGreaterThan(26);
+  });
+}, 600_000);

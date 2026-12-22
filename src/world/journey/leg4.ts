@@ -18,6 +18,7 @@ import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_FORK_ON, journeyGatesFork } from './gatesFork';
+import { GATE_TOPS_ON, journeyGateTops } from './gateTops';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
 import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
@@ -610,6 +611,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFarBank(ctx, [...(P.out.late ?? []).map((a) => a.structures), wood]), ninja: FAR_BANK.ninja, group: FAR_BANK.group }];
   // THE FORK IN THE THOUSAND GATES (leg 3's; gatesFork.ts): it leads into the far bank's trail, so it follows it
   if (GATES_FORK_ON.on && FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesFork(ctx), ninja: 0, group: 0 }];
+  // THE RUN ON THE GATE TOPS between the red bridge and the waystation (gateTops.ts)
+  if (GATE_TOPS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGateTops(ctx), ninja: 0, group: 0 }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
