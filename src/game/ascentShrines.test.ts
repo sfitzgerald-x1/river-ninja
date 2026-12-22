@@ -57,8 +57,8 @@ describe('resume shrines on the real ascent (seed 1)', () => {
     const ph = new Sim(level).physics;
     for (const c of s) {
       const pt = resumePoint(level, c.id, { pos: level.spawns.player, yaw: level.spawns.playerYaw });
-      const pose = resolveResumePose(ph, pt, null);
-      expect(pose.source, c.name).not.toBe('authored'); // validates at (or right around) the shrine
+      const pose = resolveResumePose(ph, pt, null, level.spawns.player);
+      expect(pose.source, c.name).toBe('point'); // validates at (or right around) the shrine
       expect(validReturnPose(ph, pose.pos), c.name).not.toBeNull();
       expect(dist(pose.pos, c.pos), c.name).toBeLessThan(3);
       expect(new BossFights().inFight(c.pos, level.forts, () => true), c.name).toBe(false);
@@ -99,7 +99,7 @@ describe('resume shrines on the real ascent (seed 1)', () => {
       if (!g.run.takeResume()) continue;
       const pt = resumePoint(level, g.shrines.last, { pos: level.spawns.player, yaw: level.spawns.playerYaw });
       expect(pt).toMatchObject({ shrineId: pond.id, name: 'Pond shrine' });
-      resumePlayer(g.player, resolveResumePose(g.sim.physics, pt, null).pos, ctx);
+      resumePlayer(g.player, resolveResumePose(g.sim.physics, pt, null, level.spawns.player).pos, ctx);
       resumed = true;
     }
     expect(resumed).toBe(true);
@@ -126,7 +126,7 @@ describe('resume shrines on the real ascent (seed 1)', () => {
     const tracker = new ShrineTracker(shrinesOf(level2));
     tracker.restore(saved.shrine, saved.shrines);
     const pt2 = resumePoint(level2, tracker.last, { pos: level2.spawns.player, yaw: level2.spawns.playerYaw });
-    const pose2 = resolveResumePose(new Sim(level2).physics, pt2, saved.pose);
+    const pose2 = resolveResumePose(new Sim(level2).physics, pt2, saved.pose, level2.spawns.player);
     level2.spawns.player = pose2.pos;
     level2.spawns.playerYaw = pt2.yaw;
     const g2 = boot(level2);

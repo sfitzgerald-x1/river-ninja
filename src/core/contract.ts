@@ -210,6 +210,31 @@ export interface Solid {
    * so you collide with the visible bark and not the box corners. Wall contacts report the radial normal.
    */
   shape?: 'box' | 'cylinder';
+  /** NEVER A PLACE TO STAND OR A HOLD (a pagoda's eave, a thin wall's or screen's top, a pier, a bell's dome).
+   *  Collision-only for traversal. When true, the cap is not footing for any actor (player or enemy).
+   *  Do not step or snap onto it, count it as footprint support, grant grounded state or refresh air
+   *  moves from it, or accept it as a spawn, respawn, resume, AI standing, landing, blink or appear
+   *  destination. A geometric surface query may still return the cap and its Solid; callers looking
+   *  for footing must reject it, not treat the collider as transparent.
+   *
+   *  On descending contact, move the actor sideways along a collision-free path until its full
+   *  footprint clears the cap. Prefer safe footing; if a clear exit has no footing, continue the
+   *  fall. If every exit is blocked, use the actor's validated safe-return pose (or its validated
+   *  spawn/checkpoint if that pose is invalid). Do not leave it perched, retry indefinitely, or
+   *  move it through the cap or a neighboring wall.
+   *
+   *  No parkour may use this solid: no ledge grab, mantle, vault, climb, cling, wall slide, wall kick
+   *  or wall-run, even if climbable is set. Keep ordinary collision, wall contacts (including radial
+   *  cylinder normals), sight and projectile blocking. Do not apply the movement motor's extra
+   *  trunk/thin-stem deflection. The flag does not change rendering; false or absent preserves
+   *  existing shape and tag behavior, including trunk and ward restrictions.
+   *
+   *  Validation: use the shorter full X/Z cap dimension for a box, or the cap diameter for a
+   *  cylinder; it must be <= 1.5 m. Wider caps are allowed only for explicit entries in the level
+   *  validator's allowlist of collision proxies for non-flat roof or dome details (including
+   *  finials), keyed by authored piece identity. A generic tag or material does not qualify;
+   *  never allowlist a flat deck, walk, or perch. */
+  slideTop?: boolean;
 }
 
 /** Non-solid volumes that change movement, stealth or rendering. */
@@ -230,6 +255,22 @@ export interface Zone {
   kind: ZoneKind;
   box: Box3;
   tag?: string;
+  /** True on a 'thicket' opts it into DENSE GROWTH. Measure from the actor's feet (`Actor.pos`):
+   *  positive depth requires feet strictly inside the XZ footprint and `box.min.y <= y < box.max.y`.
+   *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. Where
+   *  sources overlap, use the greatest depth, never add them. False or absent adds no dense-growth
+   *  effect and leaves existing thicket concealment, rustle and reveal rules unchanged.
+   *
+   *  Dense growth limits the player's sneak, walk and run, and all his horizontal travel below its top:
+   *  on the ground, in the air, sliding, wall-running, swimming and during combat drives. The limits
+   *  blend in by depth, reaching full effect at 2.5 m (`src/mechanics/shared/growth.ts`, `MOVE.dense`).
+   *  At positive depth a sprint cannot start: sprint input requests a run. Sprint momentum carried in
+   *  from outside eases down rather than stopping at the edge. Rolls and air dashes use the depth at
+   *  launch for their whole length, without changing timing or protection. A Phase step begun at
+   *  positive depth uses the depth-blended distance and the dense cooldown. Vertical motion, knockback,
+   *  and mantles, vaults, ledge moves and climbs are unchanged.
+   *  Every other rule that keys on dense growth (walking enemies' speed, perception) uses this same depth. */
+  dense?: boolean;
 }
 
 /**
@@ -562,6 +603,18 @@ export interface Hunt {
      *  mechanic reads it. Absent = an open clearing. */
     island?: number;
   }[];
+  /** True adds a dense-growth source (see `Zone.dense`). Use the actor's feet in XZ: inside `bounds`,
+   *  outside the closed trail corridors (nearest named path segment at distance <= `trailHalf`, default
+   *  2.5 m), and outside the closed clearing and glade disks. Feet at or above terrain height + 8 m
+   *  are clear of this source; measure from the terrain, not from a solid or platform.
+   *  Inside the growth, depth is the least of the horizontal distances to the polygon boundary,
+   *  trail corridor edges, and clearing or glade edges, capped at 4 m. Zero depth means no effect;
+   *  a clearing's cane `island` is visual only. These exclusions apply only to this hunt's source:
+   *  a separate dense thicket can still slow movement there.
+   *  Glades remain clear of this source even if the truce breaks, and shelter is unchanged (see GLADES).
+   *  The flag only places the growth; what dense growth does is defined at `Zone.dense`.
+   *  False or absent adds no hunt growth. */
+  denseOffTrail?: boolean;
   /** Lit rests that shelter the player while this hunt's truce holds: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
   glades?: { pos: Vec3; radius: number }[];
 }
