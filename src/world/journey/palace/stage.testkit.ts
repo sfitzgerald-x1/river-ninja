@@ -3,6 +3,7 @@ import type { Level, Solid } from '../../../core/contract';
 import { PhysicsWorld } from '../../../core/physics';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { STRETCH_OF } from '../../stretch';
+import { COPING } from './copings';
 import { LADDER, PALACE_BY } from './kit';
 
 export const E = 1e-6;
@@ -16,13 +17,21 @@ export function palaceSolids(L: Level): { ours: Set<number>; mine: Solid[]; adde
   return { ours, mine: L.solids.filter((s) => ours.has(s.id)), added: new Set(recs.filter((r) => r.added).map((r) => r.id as number)) };
 }
 
+/** a barrier's height with its coping: the slide-off piece that lies on the whole of its top is part of the wall (`copings.ts`: the edge
+ *  under it gives no hold), so the wall ends where the coping does; any other wall ends at its own top */
+export function barrierTop(L: Level, s: Solid): number {
+  const B = s.box;
+  const cap = L.solids.find((q) => q.tag === COPING.tag && q.slideTop === true && Math.abs(q.box.min.y - B.max.y) < E && q.box.min.x === B.min.x && q.box.max.x === B.max.x && q.box.min.z === B.min.z && q.box.max.z === B.max.z);
+  return cap ? cap.box.max.y : B.max.y;
+}
+
 /** (A) every palace barrier in `barrierArea` ≥ 8.2 m over the highest standable non-barrier top in `court` */
 export function ladder(L: Level, court: Rect, barrierArea: Rect, leaveOut: (s: Solid) => boolean = () => false): { highest: number; topTag: string; low: string[]; barriers: number } {
   const { ours } = palaceSolids(L);
   const tops = L.solids.filter((s) => centreIn(s, court) && !leaveOut(s) && !isUnstandableTop(s) && !BARRIER_TAGS.has(s.tag ?? ''));
   const highest = Math.max(...tops.map((s) => s.box.max.y));
   const barriers = L.solids.filter((s) => ours.has(s.id) && BARRIER_TAGS.has(s.tag ?? '') && s.tag !== 'lintel' && centreIn(s, barrierArea));
-  return { highest, topTag: tops.find((s) => s.box.max.y === highest)?.tag ?? '?', barriers: barriers.length, low: barriers.filter((s) => s.box.max.y < highest + LADDER.margin - E).map((s) => `#${s.id} ${s.tag} ${s.box.max.y}`) };
+  return { highest, topTag: tops.find((s) => s.box.max.y === highest)?.tag ?? '?', barriers: barriers.length, low: barriers.filter((s) => barrierTop(L, s) < highest + LADDER.margin - E).map((s) => `#${s.id} ${s.tag} ${s.box.max.y}`) };
 }
 
 /** (C) a deck meets ≥ 1 flight (≥ 2 m wide, its top at the deck) and no point of the deck lies > 30 m along it from one */

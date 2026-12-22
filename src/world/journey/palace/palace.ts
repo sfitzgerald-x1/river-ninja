@@ -147,8 +147,7 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.garrison) placeGarrison(level);
     if (PALACE_STAGES.shrines) placeShrines(level);
     // (last of all: no built id moves, and every wall stands as it will)
-    // (ONE WALL FIRST, for World Art's picture: the garden's south wall, x −62 … 24)
-    if (PALACE_STAGES.copings) copeWalls(level, (w) => w.tag === 'court-wall' && w.box.min.x === -62 && w.box.min.z === 831.5);
+    if (PALACE_STAGES.copings) copeWalls(level);
   }
 };
 
