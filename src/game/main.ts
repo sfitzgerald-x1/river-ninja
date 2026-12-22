@@ -34,6 +34,7 @@ const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === '
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
+import { ThresholdHeal } from './threshold';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
@@ -141,6 +142,8 @@ const pickups = Pickups.of(level);
 // shrine bells: each mini-boss's bell arms when it falls; ringing it unlocks that boss's ability and fully restores
 // the player. A practice start is granted the abilities of the bosses it skipped.
 const bells = new ShrineBells(level, sim.events);
+// the full heal at the Shogun's doors (BarredGate.heal): it hears every lift, so it is built before barred.restore()
+const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
 if (debugStart) bells.skip(debugStart.fortsBefore, player as BellPlayer);
 if (saved) {
   bells.restore(saved.beaten, saved.rung);
@@ -481,11 +484,13 @@ store.onConflict = () => {
 };
 store.acquire().catch(() => undefined); // (never rejects: every lock failure turns read-only with the notice)
 
+const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
+const inBossFight = () => fights.inFight(player.pos, level.forts, hasBoss);
+
 /** Reach check, once per step: a living, grounded player within 4 m of a shrine, outside any boss fight. */
 function stepShrines(): void {
   const v = player.view();
-  const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
-  const inFight = fights.inFight(player.pos, level.forts, hasBoss);
+  const inFight = inBossFight();
   const cp = shrineTracker.step({ pos: player.pos, alive: player.alive(), grounded: v.grounded }, inFight);
   if (!cp) return;
   const pt = resumePoint(level, cp.id, runSpawn);
@@ -712,6 +717,8 @@ const loop = new Loop({
     if (run.takeResume()) resumeAfterDeath(si);
     gates.step();
     barred?.step(); // after the resume, so it judges the roster as it now stands
+    // after the gates' lifts (`barredGate` is emitted before `gateHeal`); never in a spawn-in or the death beat
+    thresholdHeal.step(player, { grounded: player.view().grounded, spawning: spawnT > 0 || run.falling, inFight: inBossFight(), beaten: fights.beaten });
     if (saveDue) {
       saveDue = false;
       writeSave();
