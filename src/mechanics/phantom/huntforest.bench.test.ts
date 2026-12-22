@@ -118,6 +118,8 @@ if (SNARE && env.P_SREARM) (SNARE as B).rearm = Number(env.P_SREARM);
 /** (THE CHAIN's sight) at each chain's stringing, a clear line to where he will cross it from his HEAD and from the game's camera */
 const CHAINSIGHT = { n: 0, head: 0, cam: 0 };
 /** a chain's ground tell: its own kind since #479 (it was a 'fireLine' before: a runner listening for that alone hears none) */
+/** he is AT a junction within this of its centre (m): its clearing is 4.5 m in radius */
+const JUNCTION_NEAR = 8;
 const isChain = (e: { kind: string }) => e.kind === 'chain' || e.kind === 'fireLine';
 const TUMBLES = { n: 0, hitsInHold: 0 };
 if (SNARE && env.P_STUN) SNARE.stun = Number(env.P_STUN);
@@ -169,6 +171,10 @@ interface Out {
   chainsHeard: number;
   cutTellsOpened: number;
   cutTellsHeard: number;
+  /** how far from him, and is he within JUNCTION_NEAR m of a junction's centre: NOTICE — the nearest hunter woken on a step
+   *  the hunt counted a notice (not a mate's call); WAKE — every hunter woken, called ones too; OPEN — each cut's mark as it
+   *  opens (where the hunter appears) */
+  far: { what: 'notice' | 'wake' | 'open'; d: number; near: boolean }[];
   /** (THE CAMERA GUARD) steps whose camera stood more than CAM_GUARD m from his shoulder point; the farthest (m) */
   camFar: number;
   camMax: number;
@@ -311,7 +317,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
   const tellAt = new Map<number, number>();
   const cuts = new Map<number, number>();
   const rolls: number[] = [];
-  const o: Out = { chainPips: 0, cutPips: 0, chainLit: 0, chainCrossed: 0, chainRefused: 0, chainsHeard: 0, cutTellsOpened: 0, cutTellsHeard: 0, shelteredTells: 0, camFar: 0, camMax: 0, snareCount: null, hitsWhileDown: 0, snares: 0, trips: 0, cutsAfterTrip: 0, tripViolations: 0, pips: 0, died: false, arrived: false, t: 0, woken: 0, firstCut: '-', unwarned: 0, multiCut: 0, maxUpdating: 0, asleepUpdating: 0, tells: 0, assassinated: false, trace: 2166136261, killed: 0, waves: 0, longestLull: 0, stillTell: -1, stillDeath: -1, glade: false, walked: 0, overCap: '', maxCorpses: 0, startPips: 0, hearts: 0, windows: [], windowKills: 0, pipFrom: { target: 0, sameWave: 0, nextWave: 0, off: 0 } };
+  const o: Out = { chainPips: 0, cutPips: 0, chainLit: 0, chainCrossed: 0, chainRefused: 0, chainsHeard: 0, cutTellsOpened: 0, cutTellsHeard: 0, far: [], shelteredTells: 0, camFar: 0, camMax: 0, snareCount: null, hitsWhileDown: 0, snares: 0, trips: 0, cutsAfterTrip: 0, tripViolations: 0, pips: 0, died: false, arrived: false, t: 0, woken: 0, firstCut: '-', unwarned: 0, multiCut: 0, maxUpdating: 0, asleepUpdating: 0, tells: 0, assassinated: false, trace: 2166136261, killed: 0, waves: 0, longestLull: 0, stillTell: -1, stillDeath: -1, glade: false, walked: 0, overCap: '', maxCorpses: 0, startPips: 0, hearts: 0, windows: [], windowKills: 0, pipFrom: { target: 0, sameWave: 0, nextWave: 0, off: 0 } };
   const glade = hunt?.glades?.[0] ?? null;
   let restFrom = -1, rested = false;
   const rollsOn = bot === 'sprintroll' ? 1 : bot === 'fighter' || bot === 'punisher' || bot === 'passer' || (bot === 'lost' || bot === 'lostp') ? 0.8 : 0;
@@ -349,6 +355,9 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     if (c) c.over = true;
   });
   const rolledAt = new Set<string>();
+  const junctions = LOOP ? [] : forestGraph(L).nodes.filter((q) => q.kind === 'junction').map((q) => q.pos);
+  const nearJunction = () => junctions.some((q) => Math.hypot(q.x - p.pos.x, q.z - p.pos.z) <= JUNCTION_NEAR);
+  let notices0 = 0;
   const takes = p.receiveHit.bind(p);
   p.receiveHit = (hit: B, c: B) => {
     const h = (w.hunters as B[]).find((q) => q.id === hit.attackerId), snare = h?.snare;
@@ -696,7 +705,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     const cpx = p.pos.x, cpz = p.pos.z;
     const wasTelling = new Set((w.hunters as B[]).filter((h) => h.seq === 'tell').map((h) => h.id));
     w.step(inp);
-    if (!LOOP) for (const h of w.hunters as B[]) if (h.seq === 'tell' && !wasTelling.has(h.id) && !h.returnPlain && !h.snare) o.cutTellsOpened++;
+    if (!LOOP) for (const h of w.hunters as B[]) if (h.seq === 'tell' && !wasTelling.has(h.id) && !h.returnPlain && !h.snare) o.cutTellsOpened++, o.far.push({ what: 'open', d: Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z), near: nearJunction() });
     for (const [k, c] of taut) {
       if (c.lit && !c.crossed && crosses(cpx, cpz, p.pos.x, p.pos.z, c)) (c.crossed = true), o.chainCrossed++;
       if (c.over) taut.delete(k);
@@ -782,6 +791,11 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
         openWin.delete(h.id);
       }
     }
+    const noticesNow = (w.ctl() as B)?.stats?.notices ?? 0;
+    const freshly = LOOP ? [] : (w.hunters as PhantomActor[]).filter((h) => h.huntRole() !== 'asleep' && !woken.has(h.id)).map((h) => Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z));
+    for (const d of freshly) o.far.push({ what: 'wake', d, near: nearJunction() });
+    if (freshly.length && noticesNow > notices0) o.far.push({ what: 'notice', d: Math.min(...freshly), near: nearJunction() });
+    notices0 = noticesNow;
     for (const h of w.hunters as PhantomActor[]) if ((LOOP ? h.awareness() !== 'unaware' : h.huntRole() !== 'asleep') && !woken.has(h.id)) {
       woken.add(h.id);
       if (bot === 'sneak' && env.P_WAKELOG) {
@@ -856,6 +870,11 @@ describe.runIf(RUN)('THE HUNT on the real forest (journey seed 1, 48 hunters, th
         console.log(`[forest chain] ${bot} · seed ${SEED} · chain ${SNARE?.on ? `on, ${SNARE.damage} pip(s), re-arm ${(SNARE as B).rearm} s` : 'off'} · ${runs} runs | alive ${outs.filter((q) => !q.died).length} | pips lost median ${median(pips)}, ${Math.min(...pips)}–${Math.max(...pips)} | to chains median ${median(outs.map((q) => q.chainPips))}, ${Math.min(...outs.map((q) => q.chainPips))}–${Math.max(...outs.map((q) => q.chainPips))} (${sum((q) => q.chainPips)} in all) | to cuts median ${median(outs.map((q) => q.cutPips))}, ${Math.min(...outs.map((q) => q.cutPips))}–${Math.max(...outs.map((q) => q.cutPips))} (${sum((q) => q.cutPips)} in all) | chains strung ${sum((q) => q.snares)}, taut ${sum((q) => q.chainLit)}, crossed taut ${sum((q) => q.chainCrossed)}, trips ${sum((q) => q.trips)}, hits refused ${sum((q) => q.chainRefused)} | crossing time median ${median(outs.map((q) => q.t)).toFixed(1)} s, ${Math.min(...outs.map((q) => q.t)).toFixed(1)}–${Math.max(...outs.map((q) => q.t)).toFixed(1)}`);
         // every pip accounted for by a hit that took it (a killing blow may count more than he had left)
         for (const q of outs) expect(q.died ? q.pips <= q.chainPips + q.cutPips : q.pips === q.chainPips + q.cutPips, `pips ${q.pips} = chains ${q.chainPips} + cuts ${q.cutPips}`).toBe(true);
+        const far = (what: string, near: boolean) => {
+          const d = outs.flatMap((q) => q.far.filter((f) => f.what === what && f.near === near).map((f) => f.d));
+          return d.length ? `${d.length}, median ${median(d).toFixed(1)} m (${Math.min(...d).toFixed(1)}–${Math.max(...d).toFixed(1)})` : 'none';
+        };
+        console.log(`[forest far] ${bot} · seed ${SEED}, how far from him, AT a junction (≤ ${JUNCTION_NEAR} m of its centre) / elsewhere: noticed ${far('notice', true)} / ${far('notice', false)} · woken, called ones too ${far('wake', true)} / ${far('wake', false)} · cuts opened ${far('open', true)} / ${far('open', false)}`);
         // THE HEARING GUARD: a bot deaf to a warning measures nothing — its row FAILS, it never reports a zero
         console.log(`[forest hearing] ${bot}: chains strung by the hunt ${sum((q) => q.snares)}, heard by the bot ${sum((q) => q.chainsHeard)} · cuts' marks opened by the hunters ${sum((q) => q.cutTellsOpened)}, warnings heard by the bot ${sum((q) => q.cutTellsHeard)}`);
         if (!LOOP) for (const q of outs) expect([q.chainsHeard, q.cutTellsHeard], 'the bot heard every chain strung and every cut opened').toEqual([q.snares, q.cutTellsOpened]);
