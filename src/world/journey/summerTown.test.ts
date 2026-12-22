@@ -7,7 +7,8 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../ascent/journey';
 import { lateBlockProblems } from './lateOrder';
-import { bridgeTop, SUMMER_TOWN, SUMMER_TOWN_ON, TOWN_TOWERS, type TownGate } from './summerTown';
+import { bridgeTop, FALLS_CHERRIES, SUMMER_TOWN, SUMMER_TOWN_ON, tallBoulder, TOWN_TOWERS, type TownGate } from './summerTown';
+import { FALLS_HILL_ON } from '../fallsHill';
 
 const build = (on: boolean, seed = 1, shut: TownGate[] = []): Level => {
   SUMMER_TOWN_ON.on = on;
@@ -152,6 +153,39 @@ describe('the walled village (rough version)', () => {
       expect(d < 0.5 || d > 1.4, `${a.tag} and ${b.tag}: ${d.toFixed(2)} m apart`).toBe(true);
     }
   }, 60_000);
+
+  it('no tree on the bank between the last bend and the bridge', () => {
+    const V = SUMMER_TOWN.view;
+    const inView = (x: number, z: number) => x > V.x0 && x < V.x1 && z > V.z0 && z < V.z1;
+    const l = build(true);
+    expect(l.solids.filter((s) => s.tag === 'trunk' && inView((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2))).toEqual([]);
+    expect(build(false).solids.filter((s) => s.tag === 'trunk' && inView((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)).length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('no boulder beside the ring is a step over it (seeds 1, 3, 9: the scatter differs)', () => {
+    let was = 0;
+    for (const seed of [1, 3, 9]) {
+      was += build(false, seed).solids.filter(tallBoulder).length;
+      expect(build(true, seed).solids.filter(tallBoulder).map((s) => s.id), `seed ${seed}`).toEqual([]);
+    }
+    expect(was).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('cherry trees at the falls cliff: only with the cliff, on the checked spots, none beside a standing trunk (six on seed 1)', () => {
+    const near = (l: Level) => l.decor.filter((d) => d.kind === 'blossom' && FALLS_CHERRIES.some(([x, z]) => Math.hypot(d.pos.x - x, d.pos.z - z) < 0.01)).map((d) => [d.pos.x, d.pos.z]);
+    const off = build(true);
+    FALLS_HILL_ON.on = true;
+    const on = build(true);
+    FALLS_HILL_ON.on = false;
+    expect(near(off)).toEqual([]);
+    expect(near(on)).toEqual([[-84, -46], [-86, -52], [-82, -58], [-84, -64], [-86, -70], [-78, -16]]);
+    const trunks = on.solids.filter((s) => s.tag === 'trunk').map((s) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, top: s.box.max.y }));
+    for (const [x, z] of near(on)) {
+      const around = trunks.filter((t) => Math.hypot(t.x - x, t.z - z) < 2.5);
+      expect(around.length, `(${x}, ${z})`).toBe(1); // (its own)
+      expect(around[0].top - on.terrain.heights[Math.round((z - on.terrain.originZ) / on.terrain.cellSize) * on.terrain.cols + Math.round((x - on.terrain.originX) / on.terrain.cellSize)]).toBeLessThanOrEqual(2.6);
+    }
+  }, 120_000);
 
   it('town pieces are found by the helper (tags are what the renderer reads)', () => {
     const t = new Set(town(build(true, 1, ['main', 'exit'])).map((s) => s.tag));

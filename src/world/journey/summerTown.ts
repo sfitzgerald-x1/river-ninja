@@ -18,8 +18,10 @@
 //  - applied as a LATE structure of leg 4 (the journey coder's say-so), behind `SUMMER_TOWN_ON`, off by default: with the
 //    switch off nothing is built and no id moves.
 import { box3, type Box3 } from '../../core/math';
-import type { SolidMaterial } from '../../core/contract';
+import type { Solid, SolidMaterial } from '../../core/contract';
 import { Parts } from './kit';
+import { FALLS_HILL_ON } from '../fallsHill';
+import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
 
 /** Off: the village as on main. */
@@ -46,6 +48,11 @@ export const SUMMER_TOWN = {
   /** the wall's foot under the lowest ground below it */
   foot: 0.8,
   river: { east: -49.4, west: -38.4, z: 147 },
+  /** the wall's rule: nothing he can stand on within `reach` m of the ring is higher than `foothold` (8.2 m under its top) */
+  foothold: 24.5,
+  reach: 36,
+  /** the open bank before the bridge, from the trail's last bend (World Art 2: a tree there hid the bridge and the gate) */
+  view: { x0: -62, z0: 122, x1: -47, z1: 136 },
   /** the arched timber bridge (World Art 2's version A; agreed 2026-12-22): a ramp from x −58 (`foot`) to −52, an arch rising
    *  `crown` to x −40, level (`top`) through the gate to x −33. Nothing he can stand on is higher than y 24.5 */
   bridge: {
@@ -59,6 +66,10 @@ export const SUMMER_TOWN = {
   /** ground cleared of trunks, rocks and outcrops this far each side of the wall (a rock beside it would be a step up it) */
   clear: 6,
 } as const;
+
+/** The cherry trees at the foot of the falls cliff [x, z]: south of the fall, then north of it. The hillside coder checked these
+ *  spots only: send it any other first. */
+export const FALLS_CHERRIES: readonly (readonly [number, number])[] = [[-84, -46], [-86, -52], [-82, -58], [-84, -64], [-86, -70], [-78, -16], [-76, -12], [-78, -8], [-76, -2]];
 
 /** The bridge's walking height at x (World Art 2 draws the same line). */
 export function bridgeTop(x: number): number {
@@ -90,6 +101,16 @@ export function townRuns(): { key: string; run: [number, number, number, number]
     { key: 'north', run: [E.x, 161, 14, 161], top },
     { key: 'north-end', run: [14, 161, 36, 161], top },
   ];
+}
+
+/** A loose boulder on low ground that would be a step over the ring: its top over `SUMMER_TOWN.foothold`, within `reach` of it. */
+export function tallBoulder(q: Pick<Solid, 'tag' | 'shape' | 'box'>): boolean {
+  const S = SUMMER_TOWN;
+  if (q.tag !== 'rock' || q.shape !== 'cylinder' || q.box.max.y <= S.foothold || q.box.min.y > S.foothold) return false;
+  // (upriver past the grate and the exit wall, at the big fall: nobody is there who has not come through)
+  if ((q.box.min.x + q.box.max.x) / 2 < S.exit.x && (q.box.min.z + q.box.max.z) / 2 > S.river.z) return false;
+  const gap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, b0 - a1, a0 - b1);
+  return townRuns().some(({ run: [x0, z0, x1, z1] }) => Math.hypot(gap(q.box.min.x, q.box.max.x, Math.min(x0, x1), Math.max(x0, x1)), gap(q.box.min.z, q.box.max.z, Math.min(z0, z1), Math.max(z0, z1))) <= S.reach);
 }
 
 /** The towers' centres (corners and gates). */
@@ -201,6 +222,8 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
       slide(box3(x - r, low(x - r, B.pier.z0, x + r, B.pier.z1) - S.foot, B.pier.z0, x + r, bridgeTop(x) - B.thick, B.pier.z1), 'wood', 'town-bridge-pier', `town-bridge-pier-${i}`);
     }
     P.clear(B.ramp - 3, z0 - 2, B.x1 + 5, z1 + 2, { trees: true, undergrowth: true, zones: true, rocks: true });
+    // the first sight of the bridge and the gate, as he comes round the last bend: no tree on the bank in front of them
+    P.clear(S.view.x0, S.view.z0, S.view.x1, S.view.z1, { trees: true, undergrowth: false, zones: false });
   }
 
   // ------------------------------------------------------------------------------------------------ the gateways
@@ -215,5 +238,31 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     if (S.shut.has('main')) slide(box3(M.x - 0.25, S.bridge.top, M.z0, M.x + 0.25, M.head, M.z1), 'wood', 'town-gate-bar', 'town-main-bar');
     if (S.shut.has('exit')) slide(box3(E.x - 0.25, low(E.x - 0.25, E.z0, E.x + 0.25, E.z1) - 0.2, E.z0, E.x + 0.25, E.head, E.z1), 'wood', 'town-gate-bar', 'town-exit-bar');
   }
+  // ------------------------------------------------------------------------------------------------ boulders beside the ring
+  // A boulder is standing ground: one whose top is over `foothold` within `reach` of the ring is a step onto or over its wall
+  // (on some seeds the scatter leaves one south of the south wall). Those go; every lower one stays
+  for (const q of ctx.ground.solids) {
+    if (!tallBoulder(q)) continue;
+    const x = (q.box.min.x + q.box.max.x) / 2;
+    const z = (q.box.min.z + q.box.max.z) / 2;
+    P.clear(x - 0.05, z - 0.05, x + 0.05, z + 0.05, { trees: false, undergrowth: false, zones: false, rocks: true });
+  }
+
+  // ------------------------------------------------------------------------------------------------ cherries at the falls cliff
+  // The hillside's new cliff looked bare where the blossom slope was (the captain): a few ordinary cherry trees along its foot,
+  // on spots its coder checked as footholds on all 12 seeds. Only with that cliff (`FALLS_HILL_ON`); none beside a standing trunk
+  if (FALLS_HILL_ON.on) {
+    const trunks = ctx.ground.solids.filter((q) => q.tag === 'trunk').map((q) => ({ x: (q.box.min.x + q.box.max.x) / 2, z: (q.box.min.z + q.box.max.z) / 2 }));
+    for (const [k, [x, z]] of FALLS_CHERRIES.entries()) {
+      if (trunks.some((t) => Math.hypot(t.x - x, t.z - z) < 2.5)) continue;
+      const seed = 5901 + k * 37;
+      const scale = 1.05 + 0.07 * ((k * 5) % 4);
+      const y = P.range(x - 0.2, z - 0.2, x + 0.2, z + 0.2).min;
+      const r = trunkBaseRadius('blossom', scale, seed)!;
+      P.decor('blossom', x, z, { y, scale, seed, yaw: k * 1.7 });
+      P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder', key: `falls-cherry-${k}` });
+    }
+  }
+
   return P.out;
 }
