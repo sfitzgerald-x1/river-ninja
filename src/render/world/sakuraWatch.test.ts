@@ -1,9 +1,20 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildJourney } from '../../world/ascent/journey';
+import { SAKURA_MAZE_ON } from '../../world/journey/sakuraMaze';
+import { SAKURA_GROUND_ON } from '../../world/sakuraGround';
 import { sakuraWatch } from './sakuraWatch';
 
-const camp=buildJourney(1).solids.filter(s=>s.tag?.startsWith('camp-watch-'));
+function campFixture() {
+  const was=[SAKURA_MAZE_ON.on,SAKURA_GROUND_ON.on];
+  try {
+    SAKURA_MAZE_ON.on=SAKURA_GROUND_ON.on=true;
+    return buildJourney(1).solids.filter(s=>s.tag?.startsWith('camp-watch-'));
+  } finally {
+    [SAKURA_MAZE_ON.on,SAKURA_GROUND_ON.on]=was;
+  }
+}
+const camp=campFixture();
 const material=new T.MeshBasicMaterial();
 const pieces=camp.map(s=>({s,m:new T.Mesh(sakuraWatch(s),material)}));
 const deck=camp.find(s=>s.tag==='camp-watch-floor')!.box;
