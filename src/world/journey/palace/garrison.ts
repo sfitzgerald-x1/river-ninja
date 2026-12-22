@@ -47,8 +47,8 @@ export const GARRISON: readonly GarrisonPost[] = [
   // 504 — W3's gallery over the lane (not counted by the gate)
   { id: 3012, space: 'W3', group: 504, class: 'archer', at: [-12, 70.5, 830.5], yaw: S, walk: true },
   { id: 3013, space: 'W3', group: 504, class: 'archer', at: [23.1, 70.5, 830.5], yaw: S, walk: true },
-  // 505 — the pagoda's ring, over the garden (not counted by the gate)
-  { id: 3014, space: 'K5', group: 505, class: 'archer', at: [-17, 72.8, 848.5], yaw: N, walk: true },
+  // 505 — the pagoda's ring, its north side, over the garden (the pin's z 848.5 is inside its second tier; not counted by the gate)
+  { id: 3014, space: 'K5', group: 505, class: 'archer', at: [-17, 72.77, 854], yaw: N, walk: true },
   // 506 — the island's flat top, facing the east bridge
   { id: 3015, space: 'K5', group: 506, class: 'blade', at: [-10, 69, 871], yaw: E },
   { id: 3016, space: 'K5', group: 506, class: 'blade', at: [-4, 69, 871], yaw: E },
@@ -70,10 +70,10 @@ export const GARRISON: readonly GarrisonPost[] = [
   { id: 3027, space: 'K6', group: 511, class: 'blade', at: [-48, 72.5, 916.8], yaw: W },
   { id: 3028, space: 'K6', group: 511, class: 'blade', at: [-42, 72.5, 916.8], yaw: W },
   { id: 3029, space: 'K6', group: 511, class: 'blade', at: [-37.5, 72.5, 916.8], yaw: W },
-  // 512 — S4's switchback: the heavy on its landing, a blade on each flight
+  // 512 — S4's switchback: the heavy on its landing, a blade on the first flight and one at the foot of the second (≥ 16 m from the FORECOURT shrine; it faces the first flight's head)
   { id: 3030, space: 'K7', group: 512, class: 'heavy', at: [-27.3, 75.25, 926], yaw: S },
   { id: 3031, space: 'K7', group: 512, class: 'blade', at: [-30.1, 74.15, 921.5], yaw: S },
-  { id: 3032, space: 'K7', group: 512, class: 'blade', at: [-24.8, 76.9, 921.5], yaw: N },
+  { id: 3032, space: 'K7', group: 512, class: 'blade', at: [-23.6, 75.25, 926], yaw: -2.13 },
   // 513 — the reds, at the ruined gate
   { id: 3033, space: 'K8', group: 513, class: 'blade', at: [-6, 78, 918], yaw: S },
   { id: 3034, space: 'K8', group: 513, class: 'blade', at: [6, 78, 918], yaw: S },
@@ -103,9 +103,9 @@ export const GARRISON: readonly GarrisonPost[] = [
 /** The white assassins' four groups: each rises the step its court's first squad is dead (`armAfter`), wherever he stands on the
  *  court's floor (`radius` covers it), and is held to that floor (`leash`). */
 export const RISERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter: number[]; leash: Box3 }>> = {
-  502: { at: [11, 68, 805.25], radius: 53, armAfter: [501], leash: box3(-40, 67.5, 792, 62, 71, 818.5) },
+  502: { at: [11, 68, 805.25], radius: 53, armAfter: [501], leash: box3(-39.5, 67.5, 792, 61.5, 71, 818.5) },
   507: { at: [8, 68, 868.25], radius: 44, armAfter: [506], leash: box3(-22, 67.5, 836.5, 38, 71, 900) },
-  514: { at: [0, 78, 928], radius: 14, armAfter: [513], leash: box3(-22, 77.5, 906, 22, 81, 935) },
+  514: { at: [0, 78, 928], radius: 14, armAfter: [513], leash: box3(-22, 77.5, 906, 22, 81, 934.5) },
   517: { at: [41, 78, 935], radius: 27, armAfter: [516], leash: box3(22, 77.5, 916, 60, 81, 954) },
 };
 
