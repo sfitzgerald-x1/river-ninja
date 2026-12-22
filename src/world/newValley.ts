@@ -7,6 +7,7 @@
 import type { PostStretchJob } from './ascent/journey';
 import { addBrokenBridge, addForestBridges, FOREST_BRIDGES, FOREST_BRIDGES_OF } from './forestBridges';
 import { openForestBrook } from './forestBrook';
+import { joinGorgeRiver } from './gorgeRiver';
 import { addStables } from './journey/stables';
 import { NORTH_LIFT, northLift, valleyBanks } from './northLift';
 import { gorgeEast, VALLEY_GORGE, valleyGorge } from './valleyGorge';
@@ -23,6 +24,7 @@ export const newValleyAfterStretch: PostStretchJob = (level, parts, stretch) => 
   // (the bridges' record keeps its banks as plain numbers: the lifted one's go up with it)
   for (const b of FOREST_BRIDGES_OF.get(level) ?? []) if (b.box.min.z >= NORTH_LIFT.z) b.banks = [b.banks[0] + NORTH_LIFT.dy, b.banks[1] + NORTH_LIFT.dy];
   valleyGorge(level, stretch);
+  joinGorgeRiver(level);
   // (the broken bridge, on the finished rims)
   if (VALLEY_GORGE.on) addBrokenBridge(level, { east: gorgeEast(VALLEY_GORGE.bridge.z) });
   valleyRock(level, stretch);
