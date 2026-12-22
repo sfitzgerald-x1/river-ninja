@@ -605,7 +605,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (CAMP_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampWoods(ctx), ninja: 0, group: 0 }];
   // THE SAKURA MAZE (leg 1's: the user's "sakura tree maze that then switches back to the bandit arena"), after everything: no id
   // moves; its last step is `finishSakuraMaze` (sakuraMaze.ts)
-  if (SAKURA_MAZE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeySakuraMaze(ctx), ninja: SAKURA_MAZE.camps.camp1.ids[0], group: SAKURA_MAZE.camps.camp1.group }];
+  if (SAKURA_MAZE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeySakuraMaze(ctx), ninja: SAKURA_MAZE.camps.lieutenant.ids[0], group: SAKURA_MAZE.camps.lieutenant.group }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });

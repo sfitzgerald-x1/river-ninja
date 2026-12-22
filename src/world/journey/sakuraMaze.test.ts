@@ -1,6 +1,5 @@
 // The sakura maze before the Bandit King (sakuraMaze.ts): switched off it changes nothing; switched on, what it plants keeps to
-// its own rules. What needs its GROUND (the barrier's crests, the court, the sight lines, the camps' fights) is proved with
-// `sakuraGround.ts` on.
+// its own rules. How it stands in the valley, wall and keepers, is proved in sakuraMaze.built.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { buildJourney } from '../ascent/journey';
@@ -28,7 +27,7 @@ describe('the sakura maze', () => {
     expect(now.size, 'an id used twice').toBe(on.solids.length - (own.solids[1] - own.solids[0]));
     const gone = off.solids.filter((s) => !now.has(s.id)), had = new Set(off.solids.map((s) => s.id));
     console.log(`SAKURA MAZE seed 1 removes: ${JSON.stringify(gone.reduce((m: Record<string, number>, s) => ({ ...m, [s.tag ?? s.material]: (m[s.tag ?? s.material] ?? 0) + 1 }), {}))}`);
-    expect(gone.filter((s) => s.tag !== 'trunk')).toEqual([]);
+    expect(gone.filter((s) => s.tag !== 'trunk' && s.tag !== 'rock' && s.tag !== 'outcrop')).toEqual([]); // (loose boulders on the trail or beside the wall go too)
     expect([...now.keys()].filter((id) => !had.has(id)), 'a piece nobody planted').toEqual([]);
     for (const s of off.solids) if (now.has(s.id)) expect(now.get(s.id)!.box).toEqual(s.box);
     const foes = new Map(on.spawns.enemies.map((e) => [e.id, e]));
@@ -37,14 +36,12 @@ describe('the sakura maze', () => {
 
   it('stands as planted: one of its trunks deleted, moved or made lower is caught', () => expectCaught(on, own));
 
-  it('adds seven bandits in three groups, the keeper alone in the gate’s court', () => {
+  it('adds eight men in five groups: three keepers with a group each, the lieutenant’s two men in another', () => {
     const had = new Set(off.spawns.enemies.map((e) => e.id));
     const added = on.spawns.enemies.filter((e) => !had.has(e.id));
-    expect(added.map((e) => [e.id, e.groupId])).toEqual([[2500, 340], [2501, 340], [2502, 340], [2503, 341], [2504, 341], [2505, 341], [2506, 342]]);
-    const gate = on.barredGates!.find((g) => g.groups.includes(S.camps.keeper.group))!;
-    const inside = on.spawns.enemies.filter((e) => e.pos.x >= gate.court.min.x && e.pos.x <= gate.court.max.x && e.pos.z >= gate.court.min.z && e.pos.z <= gate.court.max.z);
-    expect(inside.map((e) => e.id)).toEqual([2506]);
-    expect(gate.groups).toEqual([342]);
+    expect(added.map((e) => [e.id, e.groupId]).sort((a, b) => a[0]! - b[0]!)).toEqual([[2500, 340], [2501, 343], [2502, 343], [2503, 341], [2504, 341], [2505, 341], [2506, 342], [2507, 344]]);
+    const gate = on.barredGates!.find((g) => g.groups.includes(S.camps.berserker.group))!;
+    expect([...gate.groups].sort()).toEqual([340, 342, 344]);
   });
 
   it('keeps every trunk off the trail, and big ones off the insides of its bends', () => {
@@ -73,7 +70,7 @@ describe('the sakura maze', () => {
   });
 
   it('shows the keeper and his gate clear of the player’s own back from the last bend', () => {
-    const trail = sakuraTrail(), [post] = S.camps.keeper.men;
+    const trail = sakuraTrail(), [post] = S.camps.berserker.men;
     for (let i = 3; i < trail.length - 3; i++) {
       const p = trail[i], away = d2(p, post.at);
       if (p[1] > -136 || away < 8 || away > 20) continue;
