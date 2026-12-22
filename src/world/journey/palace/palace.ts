@@ -81,9 +81,27 @@ function reroute<P extends { x: number; z: number }>(points: P[], make: (x: numb
   return [...points.slice(0, i + 1), ...way.map(([x, z]) => make(x, z)), ...points.slice(j)];
 }
 
+/** The floor the way runs on at each of its points, where floors lie over each other too (S4's stair over its well, a passage under its
+ *  roof): walked from the sanmon in 0.1 m steps, a player's feet wide, each step onto the highest floor at most a stair's rise up. */
+function wayFloors(ph: PhysicsWorld, way: readonly [number, number][]): Map<string, number> {
+  const out = new Map<string, number>(), R = 0.34, RISE = 0.6;
+  const floor = (x: number, z: number, y: number) => {
+    let top = ph.groundHeight(x, z, y + RISE).y;
+    for (const dx of [-R, R]) for (const dz of [-R, R]) top = Math.max(top, ph.groundHeight(x + dx, z + dz, y + RISE).y);
+    return top;
+  };
+  let [x, z] = way[0], y = floor(x, z, ph.terrainHeight(x, z) + 0.4);
+  for (const [tx, tz] of way) {
+    const n = Math.max(1, Math.ceil(Math.hypot(tx - x, tz - z) / 0.1)), x0 = x, z0 = z;
+    for (let i = 1; i <= n; i++) y = floor((x = x0 + ((tx - x0) * i) / n), (z = z0 + ((tz - z0) * i) / n), y);
+    out.set(`${tx},${tz}`, Math.round(y * 1000) / 1000);
+  }
+  return out;
+}
+
 export function rerouteMainWay(level: Level, legs: LegStructures[]): void {
-  const ph = new PhysicsWorld(level);
-  const y = (x: number, z: number) => Math.round(ph.groundHeight(x, z, ph.terrainHeight(x, z) + 1).y * 1000) / 1000;
+  const floors = wayFloors(new PhysicsWorld(level), [[28, 788], ...MAIN_WAY, ...WEST_WAY, [0, 934]]);
+  const y = (x: number, z: number) => floors.get(`${x},${z}`)!;
   for (const leg of legs) {
     const road = (leg.checks as { road?: { x: number; y: number; z: number }[] }).road;
     const west = PALACE_STAGES.westWing && PALACE_STAGES.garden;
