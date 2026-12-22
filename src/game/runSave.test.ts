@@ -348,7 +348,7 @@ describe('run save', () => {
       const get = mem.getItem.bind(mem);
       mem.getItem = () => { throw new Error('blocked'); };
       expect(await session(mem)).toMatchObject({ ...readOnly, saved: null });
-      expect(await session(mem, 's1abc-9')).toMatchObject({ ...readOnly, fresh: true }); // the card's Start fresh
+      expect(await session(mem, 's1abc-9')).toMatchObject({ ...readOnly, fresh: false, saved: null }); // the card's Start fresh
       // it fails only once the page asks for the lock
       mem.getItem = get;
       const n = new RunStore(mem, KEY, false, new FakeLocks());
@@ -372,6 +372,39 @@ describe('run save', () => {
       mem.map.set(AT, 'second');
       expect([store.write(fresh0({ time: 12 })), store.clear(false), store.finish()]).toEqual([false, false, false]);
       expect([mem.map.get(AT), mem.map.get(ASIDE)]).toEqual(['second', 'first']);
+    });
+
+    it('any single read failing, each in turn: the newer save another tab wrote keeps every byte', async () => {
+      /** Another tab saves 901 s after this page read 500 s and before it has the lock; its `fail`-th read fails. */
+      const race = async (kind: 'card' | 'resume', fail: number) => {
+        const mem = stored();
+        const card = new RunStore(mem, KEY, false, new FakeLocks());
+        card.load();
+        let reads = 0;
+        const flaky: SaveStorage = {
+          getItem: (k) => {
+            if (++reads === fail) throw new Error('blocked');
+            return mem.getItem(k);
+          },
+          setItem: (k, v) => mem.setItem(k, v),
+          removeItem: (k) => mem.removeItem(k),
+        };
+        const n = new RunStore(flaky, KEY, false, new FakeLocks());
+        if (kind === 'resume' || !n.openNewRun(card.freshRequest())) n.load();
+        const newer = serializeSave(sample({ time: 901, rev: 7 }));
+        mem.map.set(AT, newer);
+        await n.acquire();
+        n.write(fresh0());
+        n.clear(false);
+        n.finish();
+        expect(mem.map.get(AT), `${kind}, read ${fail} of ${reads} failing`).toBe(newer);
+        return reads;
+      };
+      for (const kind of ['card', 'resume'] as const) {
+        const reads = await race(kind, 0); // (none fails)
+        expect(reads).toBeGreaterThanOrEqual(2);
+        for (let fail = 1; fail <= reads + 3; fail++) await race(kind, fail);
+      }
     });
 
     it('one unreadable record is backed up, once, before the first write or clear; then the page saves as usual', async () => {
