@@ -11044,9 +11044,11 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
  */
 export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
-  // (decor: 27,000, was 22,000 — Performance, 2026-12-22, for leg 3's far bank, the bandit camp's woods and the sakura maze. It
-  // protects LOAD TIME and memory, not frame time. Interim: Performance owes one figure for the whole map, palace and valley included)
-  map: { decor: 27000, canes: 6000, solids: 3500, zones: 500 },
+  // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
+  // LOAD TIME and memory, not frame time)
+  // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
+  // crowding in one spot is what costs during play. Need more? Bring a load measurement)
+  map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
 } as const;
 
 /** The budget's breaches (empty when every leg and the map fit). Trees: maple, pine, blossom (not shrub-tagged scrub). */
