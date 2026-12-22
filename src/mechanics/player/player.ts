@@ -639,6 +639,7 @@ export class Player implements PlayerActor {
     // 3. motor (a dead player is exempt from the door-line nudge: the dead branch above returned)
     m.gateNudge = nudge && this.alive() ? nudge : null;
     const before = { ...m.pos };
+    if (ctx.level.crossings) this.crossing.before(m);
     const res = m.step(ctx, ctx.input, d);
     if (m.gateNudge && this.alive()) m.nudgeDisplace(ctx, before);
     m.gateNudge = null;

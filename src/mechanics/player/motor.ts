@@ -412,6 +412,8 @@ export class Motor implements MotorView {
   private driven = false;
   /** The SLIDE ATTACK holds the slide's low profile (crouched, no jump) until its directive ends. */
   private slideAtk = false;
+  /** Times he has been put somewhere (reset: a respawn, a return, any other placement) instead of moving there. */
+  placements = 0;
   airJumpAvailable = true;
   airDashAvailable = true;
   /** v5.1: Phase steps left in this AIRBORNE period (PHASE_V51.airSteps; refilled exactly where the air dash is). */
@@ -712,6 +714,7 @@ export class Motor implements MotorView {
    */
   /** `settled`: `pos` is an already validated, settled pose (a hazard return) — placed as is, no second ground placement. */
   reset(pos: Vec3, physics: SimContext['physics'] | null, yaw = this.yaw, settled = false): void {
+    this.placements++;
     this.clearKeyboard(); // (a respawn / teleport forgets the keyboard history)
     // (#470 gate B: a reset / return / respawn pose on a slideTop cap is RELOCATED to the nearest pose off it — he is never
     //  left at such a pose; none within 3 m: put there ungrounded, and the shed takes him on the first step)
