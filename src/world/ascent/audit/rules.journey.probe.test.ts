@@ -3,10 +3,7 @@
 // reads (a finding of such a rule is a FALSE-ALARM CANDIDATE until read by hand).
 // The rules run from a COPY of ascent/validate.ts made when this runs (never committed, never stale): its private rules exported,
 // `VL` settable, and `beyondSeal` re-made on the layout being validated (main's always walks today's path).
-// AUDIT_RULES=1 SEEDS=1 [ONLY=arenaProblems,ascentClosure] AUDIT_OUT=<dir> npx vitest run --maxWorkers=1 <this file>
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// AUDIT_RULES=1 SEEDS=1 [STRETCH=1] [ONLY=arenaProblems,ascentClosure] AUDIT_OUT=<dir> npx vitest run --maxWorkers=1 <this file>
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Level } from '../../../core/contract';
 import { PhysicsWorld } from '../../../core/physics';
@@ -20,15 +17,16 @@ import { arenasOf, classOfSpawn, OPEN_FORTS } from '../arenas';
 import { ascentShrineApproaches, GROVES, RELIEF_OF } from '../build';
 import { pathChain } from '../closure';
 import { buildJourney } from '../journey';
+import { JOURNEY_STRETCH } from '../../stretch';
 import { lineProblems } from '../lines';
+import { env, files, HERE } from './node';
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const GEN = resolve(HERE, '.gen');
-const SRC = readFileSync(resolve(HERE, '../validate.ts'), 'utf8');
+const GEN = `${HERE}/.gen`;
+const SRC = files.readFileSync(`${HERE}/../validate.ts`, 'utf8');
 const PRIVATE = ['arenaProblems', 'heavyProblems', 'watchProblems', 'spawnProblems'];
 async function copyOfRules(): Promise<B> {
-  let s = SRC.replace(/from '\.\.\/\.\.\/core\//g, "from '../../../../core/").replace(/from '\.\.\//g, "from '../../../").replace(/from '\.\//g, "from '../../");
+  let s = SRC.replace(/from '(\.\.?)\//g, (_, d: string) => (d === '.' ? "from '../../" : "from '../../../"));
   // (from rn/world-stretch-pins on, `beyondSeal(seal, level)` walks the level's own chain: nothing to re-make there)
   const ownChain = SRC.includes('probesAtSeal');
   if (!ownChain) s = s.replace('beyondSeal, edgeSlack, pathChain,', 'chainArc, edgeSlack, pathChain,');
@@ -45,9 +43,9 @@ function beyondSeal(seal: Box3): { x: number; y: number; z: number }[] {
 `;
   const priv = PRIVATE.filter((n) => !new RegExp(`^export function ${n}\\(`, 'm').test(SRC));
   s += `\nexport const setLayout = (l: AscentLayout): void => { VL = l; };\n${priv.length ? `export { ${priv.join(', ')} };\n` : ''}`;
-  mkdirSync(GEN, { recursive: true });
-  writeFileSync(resolve(GEN, 'validate.copy.ts'), s);
-  return import(/* @vite-ignore */ resolve(GEN, 'validate.copy.ts'));
+  files.mkdirSync(GEN, { recursive: true });
+  files.writeFileSync(`${GEN}/validate.copy.ts`, s);
+  return import(/* @vite-ignore */ `${GEN}/validate.copy.ts`);
 }
 /** which of today's-layout data a rule's own source reads (its body, to the next top-level declaration) */
 function todayData(fn: string): string[] {
@@ -59,15 +57,19 @@ function todayData(fn: string): string[] {
   return ['ASCENT', 'LEGS', 'legAt(', 'PATH_BASE', 'STRUCTURE_SITES', 'SPAWN_GATE', 'inCorridor(', 'GROVES', 'pathChain('].filter((t) => body.includes(t));
 }
 
-describe.skipIf(!process.env.AUDIT_RULES)('PROBE: the validateAscent rules on the journey, one by one', () => {
-  afterAll(() => rmSync(GEN, { recursive: true, force: true }));
-  for (const seed of (process.env.SEEDS ?? '1').split(',').map(Number))
+describe.skipIf(!env.AUDIT_RULES)('PROBE: the validateAscent rules on the journey, one by one', () => {
+  afterAll(() => files.rmSync(GEN, { recursive: true, force: true }));
+  for (const seed of (env.SEEDS ?? '1').split(',').map(Number))
     it(`seed ${seed}`, { timeout: 7_200_000 }, async () => {
       const V = await copyOfRules();
-      const OUT = process.env.AUDIT_OUT ?? '/tmp';
-      mkdirSync(OUT, { recursive: true });
+      const OUT = env.AUDIT_OUT ?? '/tmp';
+      files.mkdirSync(OUT, { recursive: true });
       const t0 = performance.now();
+      // STRETCH=0 (the default here): the journey as main has it, whose layout is `ascentJourneyDraft()`; STRETCH=1: + 100 m (the
+      // rules that read the LAYOUT then read the unstretched one: more false alarms)
+      JOURNEY_STRETCH.on = env.STRETCH === '1';
       const L: Level = buildJourney(seed);
+      JOURNEY_STRETCH.on = true;
       const layout = ascentJourneyDraft();
       V.setLayout(layout);
       const phys = new PhysicsWorld({ ...L, solids: L.solids.slice() });
@@ -119,7 +121,7 @@ describe.skipIf(!process.env.AUDIT_RULES)('PROBE: the validateAscent rules on th
       ];
       void curtainProblems;
       // (`ascentOrder` is order.journey.probe.test.ts)
-      const only = process.env.ONLY?.split(',');
+      const only = env.ONLY?.split(',');
       const rows: B[] = [];
       for (const [name, visits, run] of rules) {
         if (only && !only.includes(name)) continue;
@@ -129,7 +131,7 @@ describe.skipIf(!process.env.AUDIT_RULES)('PROBE: the validateAscent rules on th
         const today = todayData(name);
         const row = { seed, rule: name, visits, found: found.length, today, threw, seconds: +((performance.now() - t) / 1000).toFixed(1), findings: found };
         rows.push(row);
-        writeFileSync(`${OUT}/rules-s${seed}.json`, JSON.stringify(rows, null, 1));
+        files.writeFileSync(`${OUT}/rules-s${seed}.json`, JSON.stringify(rows, null, 1));
         console.log(`RULES s${seed} ${name}: ${threw ? `THREW ${threw}` : `${found.length} finding(s)`}; looked at ${visits}; ${today.length ? `false-alarm candidate (reads ${today.join(', ')})` : "reads no today's-layout data itself"}; ${row.seconds} s${found.slice(0, 3).map((q) => `\n      ${q.slice(0, 220)}`).join('')}`);
       }
       console.log(`RULES s${seed} total ${((performance.now() - t0) / 1000).toFixed(0)} s`);

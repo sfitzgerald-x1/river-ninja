@@ -1,4 +1,63 @@
-# Coverage of the level checks — BY READING ONLY (base 903d627d)
+# Coverage of the level checks
+
+**Measured since (journey, the +100 m stretch off = the level as main has it). The table further down is the first pass, by reading.**
+
+## `ascentOrder`, by the journey's own path and bounds (order.journey.probe.test.ts, seeds 1, 2, 3 alike)
+| Seal | Probe points made / over standing ground | Reached | Control: same points, seal open | Main's check: points / over standing ground |
+|---|---|---|---|---|
+| 1 the King | 20 / 20 | 0 | 20 | 20 / 20 |
+| 2 the Empress | 20 / 20 | 0 | 20 | 3 / 0 |
+| 3 the Ronin | 20 / 20 | 0 | 20 | 0 / 0 |
+
+Also 0 reached of the whole path up to the next seal (218, 223, 213 standing points) and of the drawn road (315, 326, 303).
+
+## `lineProblems` (lines.journey.probe.test.ts, seeds 1, 2, 3)
+0 routes, 0 moves, 0 seal tests on the journey AND on `buildAscent`: NOT CHECKED on either. On the journey the legs' routes are added by
+`opts.extend` (build.ts L1996) and overwritten by `attachLines` (L2005) with the ascent's own list, which is empty (`buildLines` builds none).
+
+## The `validateAscent` rules on the journey (rules.journey.probe.test.ts, seed 1): 37 s, build included
+| Rule | Looked at | Findings |
+|---|---|---|
+| `arenaProblems` | 4 arenas | 10 |
+| `ascentClosure` | 3 sealed arenas | 4 |
+| `sectionQuietProblems` | 28 debug starts | 1 |
+| `heavyProblems` | 5 heavies | 0 |
+| `watchProblems` | 8 archers, 8 with watch points | 6 |
+| `gateLeafProblems` | 3 gates | 0 |
+| `roofProblems` | 2 roofed solids | 1 |
+| `coplanarProblems` | 2073 solids | 71 |
+| `validateLevel` | 2073 solids, 73 enemies, 21 checkpoints | 153 |
+| `ascentSealProblems` | 2 of 3 seals (it skips a fort with no gate) | 1 |
+| `shrineProblems` | 8 shrines, 2 approaches | 9 |
+| `shrineResumeProblems` | 8 shrines | 0 |
+| `lineProblems` | 0 routes | 0 |
+| `spawnProblems` | 1 spawn | 1 |
+| `grovePathProblems` | 1 groves | 0 |
+| `campfireProblems` | 9 campfires | 0 |
+| `restingProblems` | 19061 decor | 8 |
+| `validateWater` | 22 rivers, 11 falls | 0 |
+| `validateRocks` | 1297 rocks | 7 |
+| `reliefShapeProblems` | relief info true | 0 |
+| `legProblems` | 19061 decor | 9 |
+| `pathShapeProblems` | today's paths only (takes no level) | 0 |
+| `sectionProblems` | 28 sections | 18 |
+| `pathWaterProblems` | 54 paths | 5 |
+| `bridgeProblems` | 7 bridge decks | 0 |
+| `crossingProblems` | 54 paths | 0 |
+| `waterZoneProblems` | 285 zones | 2 |
+| `pathCoverProblems` | 54 paths | 8 |
+| `structureProblems` | 2073 solids | 8 |
+| `boundaryZoneProblems` | 285 zones | 0 |
+| `ascentWaterRunProblems` | 22 rivers | 1 |
+| `pondMouthProblems` | the pond | 0 |
+| `wetRockProblems` | 2073 solids | 0 |
+| `curtainThrough` | 11 falls | 0 |
+| `teachingHeavyProblems` | 1 lone heavy | 0 |
+| `fortProblems` | 4 forts | 0 |
+| `legBudgetProblems` | 2073 solids | 0 |
+| `stairWedgeProblems` | 230 treads | 0 |
+
+# First pass, by reading (base 903d627d)
 
 No count below was taken by running. "Settled" = the code or the test's own asserts fix the number. "To count" = needs the
 counting probe. Forts on both layouts: 1 the King (open, no gate), 2 the Empress, 3 the Ronin, 4 the Shogun (roofed, no seal).

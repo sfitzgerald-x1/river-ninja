@@ -1,16 +1,16 @@
 // PROBE (arena audit, fact-finding; not a gate): the Hollow Ronin's shrine on the journey — the two arena rules it fails,
 // re-run here with their REASONS (validate.ts `arenaProblems` is not exported; these are copies of its two rows), per seed.
 // Run: SEEDS=1,2,3 npx vitest run --maxWorkers=1 src/world/ascent/audit/roninShrine.static.probe.test.ts
-import { mkdirSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../../core/contract';
 import { box3, boxContainsXZ } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { arenasOf } from '../arenas';
 import { buildJourney } from '../journey';
+import { env, files } from './node';
 
-const SEEDS = (process.env.SEEDS ?? '1,2,3').split(',').map(Number);
-const OUT = process.env.AUDIT_OUT ?? '/tmp';
+const SEEDS = (env.SEEDS ?? '1,2,3').split(',').map(Number);
+const OUT = env.AUDIT_OUT ?? '/tmp';
 const T = { timeout: 1_200_000 };
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -63,8 +63,8 @@ describe("PROBE: the Ronin's shrine, the two failing rows with reasons", () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, T, () => {
       const F = facts(buildJourney(seed));
-      mkdirSync(OUT, { recursive: true });
-      writeFileSync(`${OUT}/static-s${seed}.json`, JSON.stringify(F, null, 1));
+      files.mkdirSync(OUT, { recursive: true });
+      files.writeFileSync(`${OUT}/static-s${seed}.json`, JSON.stringify(F, null, 1));
       const bad = F.decks.filter((d) => !d.usable);
       console.log(`AUDIT seed ${seed}: decks listed ${F.decks.length}, not usable ${bad.length} [${bad.map((d) => d.id).join(',')}], dead-end cells ${F.cells.length} [${F.cells.map((q) => `(${q.x},${q.z})`).join(' ')}]`);
       expect(F.decks.length).toBeGreaterThan(0);

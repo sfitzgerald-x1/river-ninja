@@ -5,7 +5,6 @@
 //   standable  of those, the ones with a standing surface the hit rule would accept (reached or not). 0 = NOT CHECKED
 //   control    with THIS seal open and the start just before it, how many of them are reached. 0 = NOT CHECKED (blind)
 // AUDIT_ORDER=1 SEEDS=1 AUDIT_OUT=<dir> npx vitest run --maxWorkers=1 <this file>
-import { appendFileSync, mkdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
@@ -13,6 +12,7 @@ import { ascentJourneyDraft } from '../../relief.draft';
 import { chainArc, pathChain, reachClosure, type Closure } from '../closure';
 import { buildJourney } from '../journey';
 import { ASCENT } from '../layout';
+import { env, files } from './node';
 
 type P = { x: number; y: number; z: number };
 const f1 = (v: number) => v.toFixed(1);
@@ -126,17 +126,17 @@ export function orderStages(level: Level) {
   } };
 }
 
-describe.skipIf(!process.env.AUDIT_ORDER)('PROBE: the whole-map order on the journey, by its own path and bounds', () => {
-  for (const seed of (process.env.SEEDS ?? '1').split(',').map(Number))
+describe.skipIf(!env.AUDIT_ORDER)('PROBE: the whole-map order on the journey, by its own path and bounds', () => {
+  for (const seed of (env.SEEDS ?? '1').split(',').map(Number))
     it(`seed ${seed}`, { timeout: 3_600_000 }, () => {
-      const OUT = process.env.AUDIT_OUT ?? '/tmp';
-      mkdirSync(OUT, { recursive: true });
+      const OUT = env.AUDIT_OUT ?? '/tmp';
+      files.mkdirSync(OUT, { recursive: true });
       const O = orderStages(buildJourney(seed));
       console.log(`ORDER s${seed}: bounds x ${O.B.x0}…${O.B.x1}, z ${O.B.z0}…${O.B.z1} (main uses z ${ASCENT.bounds.z0}…${ASCENT.bounds.z1}); sealed forts ${O.forts.map((f) => f.id).join(',')}`);
       let n = 0;
       for (const row of O.run()) {
         n++;
-        appendFileSync(`${OUT}/order.ndjson`, JSON.stringify({ seed, ...row }) + '\n');
+        files.appendFileSync(`${OUT}/order.ndjson`, JSON.stringify({ seed, ...row }) + '\n');
         console.log(`ORDER s${seed} ${JSON.stringify(row)}`);
       }
       expect(n).toBe(O.forts.length);

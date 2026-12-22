@@ -9,6 +9,7 @@ import { buildAscent } from '../build';
 import { buildJourney } from '../journey';
 import { ASCENT, type AscentLayout } from '../layout';
 import { lineProblems, linesOf } from '../lines';
+import { env } from './node';
 
 function report(name: string, level: Level, layout: AscentLayout) {
   const routes = level.routes ?? [];
@@ -30,8 +31,8 @@ function report(name: string, level: Level, layout: AscentLayout) {
   const p = lineProblems(level, new PhysicsWorld(level), layout);
   console.log(`LINES ${name}   problems ${p.length}${p.length ? `:\n${p.map((q) => `LINES ${name}     ${q}`).join('\n')}` : ''}`);
 }
-describe.skipIf(!process.env.AUDIT_LINES)('PROBE: the line rules, what they visit', () => {
-  for (const seed of (process.env.SEEDS ?? '1').split(',').map(Number))
+describe.skipIf(!env.AUDIT_LINES)('PROBE: the line rules, what they visit', () => {
+  for (const seed of (env.SEEDS ?? '1').split(',').map(Number))
     it(`seed ${seed}`, { timeout: 3_600_000 }, () => {
       report(`journey s${seed}`, buildJourney(seed), ascentJourneyDraft());
       report(`today s${seed}`, buildAscent(seed), ASCENT);

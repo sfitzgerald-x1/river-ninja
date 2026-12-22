@@ -1,5 +1,5 @@
---- a/src/world/ascent/arena3.ts	2026-12-21 22:43:43
-+++ b/src/world/ascent/arena3.ts	2026-12-21 22:43:43
+--- a/src/world/ascent/arena3.ts	2026-12-21 23:14:52
++++ b/src/world/ascent/arena3.ts	2026-12-21 23:14:52
 @@ -26,6 +26,7 @@
    const R = (x0: number, z0: number, x1: number, z1: number) => rectXZ(X(x0), Z(z0), X(x1), Z(z1));
    const line: ArenaInfo['perimeter'] = [];
@@ -25,9 +25,9 @@
      roofed: false,
    });
    const fort: FortWithLeaves = fortRecord(b, 3, "The Hollow Ronin's sunken shrine", court, y, [gate, box3(X(31), y, Z(148.4), X(61), y + 3, Z(149))], boss.id, gate, [box3(X(30), y - 1, Z(117), X(62), y + DECK_H + 1, Z(149))], seal ? [seal] : [], { x: X(46.5), z: Z(144.5) });
---- a/src/world/ascent/arenaKit.ts	2026-12-21 22:43:43
-+++ b/src/world/ascent/arenaKit.ts	2026-12-21 22:43:43
-@@ -50,6 +50,9 @@
+--- a/src/world/ascent/arenaKit.ts	2026-12-21 23:14:52
++++ b/src/world/ascent/arenaKit.ts	2026-12-21 23:14:52
+@@ -53,6 +53,9 @@
    perimeter: { x0: number; z0: number; x1: number; z1: number }[];
    /** The decks (raised boss-usable tops 2.6–4.5 m, ≥ 2 × 2 m; the kick pairs' blocks are decks too). */
    decks: number[];
@@ -37,9 +37,60 @@
    /** A roofed arena (the hall): its pillar rows run to the ceiling. */
    roofed: boolean;
    /** The OPEN fort (A1, the King's ruined fort; the user: "you leave only by winning" does NOT apply here — he chases):
---- a/src/world/ascent/journeyA3.test.ts	2026-12-21 22:43:43
-+++ b/src/world/ascent/journeyA3.test.ts	2026-12-21 22:43:43
-@@ -70,7 +70,7 @@
+--- a/src/world/ascent/arenaRecords.test.ts	2026-12-21 23:14:52
++++ b/src/world/ascent/arenaRecords.test.ts	2026-12-21 23:14:52
+@@ -35,16 +35,10 @@
+   }
+ }
+ /**
+- * KNOWN FAILURES, OPEN, PINNED EXACTLY (the lead's ruling 1 on 8e7f45fe; the follow-up branch: `rn/world-ronin-shrine-arena`): the
+- * Hollow Ronin's shrine on the journey fails two arena rules, on main as here — found when the arena rules first ran on the journey.
+- * They are the level's, not the stretch's: identical with it off and on, and the same on all 12 seeds (his decks' ids start at
+- * another number per seed; which decks and which cells do not change). Nobody grows or shrinks this list unnoticed.
+- *  - 9 of his 14 listed decks are not boss-usable (≥ 2 × 2 m, 3 m headroom): his first deck's id + the offset, by tag;
+- *  - 12 of 561 standable cells of his court are dead ends (every open way within one 90° sector), by position in the UNSTRETCHED z.
++ * THE RONIN's TWO KNOWN FAILURES, CLOSED (they were 9 of 14 listed decks not boss-usable and 12 dead-end cells): the pieces too
++ * small for a boss deck are listed as `tops`, and a dead end is judged on the floor as he fights on it (his wards and gate up,
++ * stairs walked). Pinned: 5 decks, 6 tops, no dead end among his 561 standable cells.
+  */
+-const A3_DECKS: [number, string][] = [[0, 'ronin-stair'], [1, 'ronin-stair'], [3, 'ronin-stair'], [4, 'ronin-stair'], [5, 'ronin-stair'], [6, 'ronin-terrace'], [7, 'ronin-stair'], [8, 'ronin-rock'], [9, 'ronin-rock']];
+-const A3_FIRST: Record<number, number> = { 1: 1971, 2: 1958, 3: 1962, 5: 1979, 7: 1972, 10: 2014, 13: 1963, 20: 2007, 22: 1990, 42: 1968, 100: 1984, 1000: 1969 };
+-const A3_CELLS: [number, number][] = [[33.5, 518.5], [33.5, 519.5], [34.5, 518.5], [34.5, 519.5], [35.5, 518.5], [35.5, 519.5], [56.5, 518.5], [57.5, 518.5], [57.5, 519.5], [58.5, 518.5], [58.5, 519.5], [59.5, 492.5]];
+ 
+ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
+   for (const seed of SEEDS)
+@@ -74,22 +68,18 @@
+         if (q.seal) expect(f.seal).toContain(q.seal);
+       });
+       expect(dzOf(cuts, A[3].entry[1])).toBe(100);
+-      // THE ARENA RULES ON THE JOURNEY, stretched and not: the known A3 rows and no other
++      // THE ARENA RULES ON THE JOURNEY, stretched and not: no row
+       for (const [name, l] of [['stretched', b], ['unstretched', a]] as const) {
+         keepArenas(l, arenasOf(l));
+         const p = problems(l);
+         console.log(`ARENAS seed ${seed} ${name}: ${p.length} rows, ${p.filter((q) => !q.startsWith('arena A3')).length} outside A3`);
+         expect(p.filter((q) => !q.startsWith('arena A3')), name).toEqual([]);
+-        // THE KNOWN A3 ROWS, exactly: which decks, which cells (moved by his block's dz), how many cells were tested
++        // HIS COURT: the decks, the tops, the cells tested
+         const a3 = arenasOf(l).find((q) => q.stop === 'A3')!, f3 = l.forts.find((f) => f.id === 3)!;
+-        const bad = p.flatMap((q) => { const m = /deck (\d+) \(([^)]*)\) is not boss-usable/.exec(q); return m ? [[Number(m[1]), m[2]]] : []; });
+-        expect(bad, name).toEqual(A3_DECKS.map(([k, tag]) => [A3_FIRST[seed] + k, tag]));
+-        const dead = deadEndCells(f3, a3.floorY, new PhysicsWorld(l));
+-        const d3 = l === b ? dzOf(cuts, A[2].entry[1]) : 0;
+-        expect(dead.cells.map((q) => [q.x, q.z]), name).toEqual(A3_CELLS.map(([x, z]) => [x, z + d3]));
+-        expect([a3.decks.length, dead.tested], name).toEqual([14, 561]);
+-        // (and nothing else of his fails: the 9 deck rows and the one dead-end row)
+-        expect(p.length, name).toBe(A3_DECKS.length + 1);
++        const dead = deadEndCells(l, f3, a3.floorY);
++        expect(dead.cells, name).toEqual([]);
++        expect([a3.decks.length, a3.tops?.length, dead.tested], name).toEqual([5, 6, 561]);
++        expect(p, name).toEqual([]);
+       }
+     });
+ 
+--- a/src/world/ascent/journeyA3.test.ts	2026-12-21 23:14:52
++++ b/src/world/ascent/journeyA3.test.ts	2026-12-21 23:14:52
+@@ -82,7 +82,7 @@
  
  describe("the journey, HEAD 2: the Ronin's court live", () => {
    for (const seed of [1, 2, 3])
@@ -48,9 +99,9 @@
        const level = buildJourney(seed);
        const got = level.solids.filter((s) => /^ronin-(terrace|stair|rock)$|^torii-beam$/.test(s.tag ?? ''));
        expect(got.map((s) => [s.tag, r3(s.box.min.x), r3(s.box.min.y), r3(s.box.min.z), r3(s.box.max.x), r3(s.box.max.y), r3(s.box.max.z)])).toEqual(PIECES);
-@@ -88,7 +88,11 @@
+@@ -103,7 +103,11 @@
        const after = level.solids.filter((s) => s.id > ids[ids.length - 1]);
-       expect(after.filter((s) => !LATER.has(s.tag ?? '') && !isLate(s.id)).map((s) => `${s.id}:${s.tag}`)).toEqual([]);
+       expect(after.filter((s) => !LATER.has(s.tag ?? '') && !isLate(s.id) && !postAdded.has(s.id)).map((s) => `${s.id}:${s.tag}`)).toEqual([]);
        const a3 = arenasOf(level).find((a) => a.stop === 'A3')!;
 -      expect(got.every((s) => a3.decks.includes(s.id))).toBe(true);
 +      // the two terraces of 2 x 2 m or more are decks; the smaller raised pieces are `tops`; the three 0.4 m steps are neither (cover)
@@ -61,41 +112,61 @@
      });
  
    for (const seed of [1, 2, 3])
---- a/src/world/ascent/validate.ts	2026-12-21 22:43:43
-+++ b/src/world/ascent/validate.ts	2026-12-21 22:43:43
-@@ -356,6 +356,21 @@
+--- a/src/world/ascent/validate.ts	2026-12-21 23:14:52
++++ b/src/world/ascent/validate.ts	2026-12-21 23:14:52
+@@ -210,10 +210,25 @@
+   return out;
+ }
+ 
+-/** A court's DEAD ENDS: every standable 1 m cell whose open ways (8 directions, 4 m, inside the court or into an entrance) all lie
+- *  within one 90° sector — a pocket you can only back out of — and how many cells were tested. */
+-export function deadEndCells(f: Fort, y: number, phys: PhysicsWorld): { cells: { x: number; z: number }[]; tested: number } {
++/** A court's DEAD ENDS: every standable 1 m cell whose open ways (8 directions, 4 m) all lie within one 90° sector — a pocket you
++ *  can only back out of — and how many cells were tested. The floor is taken AS THE BOSS FIGHTS ON IT, his wards and his gate
++ *  standing: a way is shut by what a body meets, not by the courtyard's edge; and a way a body WALKS for 4 m (up a stair onto a
++ *  terrace too) is open. */
++export function deadEndCells(level: Level, f: Fort, y: number): { cells: { x: number; z: number }[]; tested: number } {
+   const c = f.courtyard;
++  const shut = [...(f.wards ?? []), ...(f.gate ? [f.gate] : [])];
++  const phys = new PhysicsWorld({ ...level, solids: [...level.solids, ...shut.map((b, i) => ({ id: 91000 + i, box: b, material: 'stone' as const }))] });
++  const walks = (x: number, z: number, ax: number, az: number): boolean => {
++    let g = phys.groundHeight(x, z, y + 0.45).y;
++    for (let t = 0.25; t <= 4 + 1e-9; t += 0.25) {
++      const px = x + ax * t;
++      const pz = z + az * t;
++      const ny = phys.groundHeight(px, pz, g + 0.45).y;
++      if (Math.abs(ny - g) > 0.45 + 1e-6 || !phys.isFree(box3(px - 0.35, ny + 0.45, pz - 0.35, px + 0.35, ny + 1.7, pz + 0.35))) return false;
++      g = ny;
++    }
++    return true;
++  };
+   const cells: { x: number; z: number }[] = [];
+   let tested = 0;
+   for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
+@@ -222,10 +237,9 @@
+       tested++;
+       const dirs: number[] = [];
+       for (let k = 0; k < 8; k++) {
+-        const tx = x + Math.sin((k * Math.PI) / 4) * 4;
+-        const tz = z + Math.cos((k * Math.PI) / 4) * 4;
+-        if (!boxContainsXZ(c, tx, tz) && !f.entrances.some((e) => boxContainsXZ(e, tx, tz))) continue;
+-        if (!phys.raycast({ x, y: y + 1, z }, { x: tx, y: y + 1, z: tz })) dirs.push(k);
++        const ax = Math.sin((k * Math.PI) / 4);
++        const az = Math.cos((k * Math.PI) / 4);
++        if (!phys.raycast({ x, y: y + 1, z }, { x: x + ax * 4, y: y + 1, z: z + az * 4 }) || walks(x, z, ax, az)) dirs.push(k);
+       }
+       if (dirs.length <= 1 || (dirs.length === 2 && ((dirs[1] - dirs[0]) % 8 === 1 || (dirs[0] - dirs[1] + 8) % 8 === 1))) cells.push({ x, z });
+     }
+@@ -396,7 +410,7 @@
      }
      // --- the Ronin's graveyard: no dead-end corner — no standable cell whose open ways (8 directions, 4 m) all lie within one 90° sector
      if (A.boss === 'hollowRonin') {
-+      // the floor AS HE FIGHTS ON IT: his wards and his gate stand (a way is shut by what a body meets, not by the courtyard's edge)
-+      const shut = [...(f.wards ?? []), ...(f.gate ? [f.gate] : [])];
-+      const fight = new PhysicsWorld({ ...level, solids: [...level.solids, ...shut.map((b, i) => ({ id: 91000 + i, box: b, material: 'stone' as const }))] });
-+      // a way a body WALKS for 4 m (up a stair onto a terrace too), step by step
-+      const walks = (x: number, z: number, ax: number, az: number): boolean => {
-+        let g = fight.groundHeight(x, z, y + 0.45).y;
-+        for (let t = 0.25; t <= 4 + 1e-9; t += 0.25) {
-+          const px = x + ax * t;
-+          const pz = z + az * t;
-+          const ny = fight.groundHeight(px, pz, g + 0.45).y;
-+          if (Math.abs(ny - g) > 0.45 + 1e-6 || !fight.isFree(box3(px - 0.35, ny + 0.45, pz - 0.35, px + 0.35, ny + 1.7, pz + 0.35))) return false;
-+          g = ny;
-+        }
-+        return true;
-+      };
-       let dead = 0;
-       let first = '';
-       for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
-@@ -367,8 +382,7 @@
-             const az = Math.cos((k * Math.PI) / 4);
-             const tx = x + ax * 4;
-             const tz = z + az * 4;
--            if (!boxContainsXZ(c, tx, tz) && !f.entrances.some((e) => boxContainsXZ(e, tx, tz))) continue;
--            if (!phys.raycast({ x, y: y + 1, z }, { x: tx, y: y + 1, z: tz })) dirs.push(k);
-+            if (!fight.raycast({ x, y: y + 1, z }, { x: tx, y: y + 1, z: tz }) || walks(x, z, ax, az)) dirs.push(k);
-           }
-           // a dead end: the open ways all lie within one 90° sector (a pocket you can only back out of)
-           const pocket = dirs.length === 0 || (dirs.length === 1) || (dirs.length === 2 && ((dirs[1] - dirs[0]) % 8 === 1 || (dirs[0] - dirs[1] + 8) % 8 === 1));
-@@ -1133,7 +1147,7 @@
+-      const { cells, tested } = deadEndCells(f, y, phys);
++      const { cells, tested } = deadEndCells(level, f, y);
+       if (cells.length) out.push(`${at}: ${cells.length} dead-end cell(s), first at (${cells[0].x.toFixed(1)}, ${cells[0].z.toFixed(1)})`);
+       if (!tested) out.push(`${at}: the dead-end check found no cell to test`);
+     }
+@@ -1155,7 +1169,7 @@
        if (A.open) { if (onPad(n)) highestOnPad = Math.max(highestOnPad, h); continue; } // the open fort: its perches are ruled (fortProblems), the HARD line is proven above
        if (onPad(n)) {
          highestOnPad = Math.max(highestOnPad, h);
