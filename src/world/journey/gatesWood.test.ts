@@ -81,7 +81,7 @@ for (const seed of SEEDS)
       expect(b.trunks.filter((s) => deg(mid(s)) > SLOPE).map((s) => `#${s.id} ${at(mid(s))} ${deg(mid(s)).toFixed(2)}°`)).toEqual([]);
     });
 
-    it('no climb, no slot of 0.5–1.4 m, ≥ 2 m from a gate post and from a containment line (the lead 1)', () => {
+    it('no climb, over 1.4 m from every tall piece (no slot), ≥ 2 m from a gate post and from a containment line (the lead 1)', () => {
       expect(b.trunks.filter((s) => s.tag !== 'trunk' || s.climbable !== false).map((s) => s.id), 'a trunk the motor may take').toEqual([]);
       const phys = new PhysicsWorld(b.on);
       const slots: string[] = [];
@@ -91,11 +91,11 @@ for (const seed of SEEDS)
           if (o === s) continue;
           const g = gap(s.box, o.box);
           if (o.tag === 'torii-post' && g < 2 - 1e-6) posts.push(`#${s.id}↔#${o.id} ${g.toFixed(2)}`);
-          if (g < 0.5 || g > 1.4) continue;
+          if (g > 1.4) continue; // (nor nearer than a slot: a body passes on every side of every trunk)
           const tall = o.box.max.y - phys.terrain.height(mid(o).x, mid(o).z) > 1.2;
           if (tall && Math.min(s.box.max.y, o.box.max.y) > Math.max(s.box.min.y, o.box.min.y)) slots.push(`#${s.id}↔#${o.id} ${o.tag} ${g.toFixed(2)}`);
         }
-      expect(slots, 'a slot of 0.5–1.4 m').toEqual([]);
+      expect(slots, 'a trunk within 1.4 m of a piece over 1.2 m tall').toEqual([]);
       expect(posts, 'a trunk under 2 m from a gate post').toEqual([]);
       const { containD, grid: g } = b.parts.ctx.info;
       const clampI = (v: number, n: number) => Math.max(0, Math.min(n - 1, Math.round(v)));
