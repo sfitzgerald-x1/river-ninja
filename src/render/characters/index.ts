@@ -65,6 +65,7 @@ class ActorInk {
   private neck = new T.Vector3();
   private ghost = 0;
   private spawnThrough = -Infinity;
+  private recoveringCover = false;
   private previousPresence = 0;
   private blinking = false;
   private coats: T.ShaderMaterial[];
@@ -315,10 +316,11 @@ class ActorInk {
     // Phase already crossfades each layer's alpha. Don't punch a second set
     // of holes in it on the way to cover. If we came from stippled ink
     // (spawn, Berserk or a dodge), restore those pixels at the wash rate.
-    this.wash.fade.value =
-      v.hidden && this.wash.stealth.value > 0
-        ? Math.min(1, this.wash.fade.value + (1 - hiddenFade) * dt / coverSeconds)
-        : fade;
+    // Both uncovered and washed ink end opaque. If we leave cover before
+    // that recovery finishes, keep filling pixels even as the dye reverses.
+    const recover = (v.hidden && this.wash.stealth.value > 0) || (this.recoveringCover && fade === 1);
+    this.wash.fade.value = recover ? Math.min(1, this.wash.fade.value + (1 - hiddenFade) * dt / coverSeconds) : fade;
+    this.recoveringCover = recover && this.wash.fade.value < 1;
     return scarf;
   }
   private update(v: CharacterView, dt: number, time: number, clothDt: number) {
@@ -361,11 +363,14 @@ class ActorInk {
       this.wash.ghost.value = smoothstep(0, 1, this.ghost);
       // Spawn reports Hidden for the whole first fully present sim step.
       // Several render frames can sample that same step on bare ground.
-      if (entering) this.spawnThrough = Infinity;
+      // A missed zero can make the first respawn sample look like a blink
+      // to the portal effect. Arm on partial presence, not its direction.
+      if (presence < 1 && !imprint && v.anim !== 'shadowStep') this.spawnThrough = Infinity;
       else if (this.spawnThrough === Infinity) this.spawnThrough = time;
       const cover =
-        time > this.spawnThrough && !heldPhase && presence === 1 && !v.berserk &&
+        time !== this.spawnThrough && !heldPhase && presence === 1 && !v.berserk &&
         !fallen && v.anim !== 'finisher' && v.anim !== 'shadowStep';
+      if (!cover) this.recoveringCover = false;
       const ink = this.wash.stealth;
       ink.value = cover ? clamp(ink.value + (v.hidden ? dt : -dt) / coverSeconds, 0, 1) : 0;
       // Depth stipple becomes a field of black edges under the ink pass.

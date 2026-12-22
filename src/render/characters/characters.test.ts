@@ -5399,7 +5399,10 @@ describe('3D character renderer', () => {
       // The terminal spawn step omits presence. Even a second render of
       // that step must stay unpainted, whether or not cover follows.
       for (const hidden of [false, true]) {
-        for (const presence of [0, 0.45, 0.95, undefined]) {
+        // On respawn the previous body was solid. A double sim step can
+        // skip zero entirely, so the renderer sees an apparent blink.
+        sample({ anim: 'dead', hidden: false });
+        for (const presence of [hidden ? 0 : 0.045, 0.45, 0.95, undefined]) {
           sample({ presence });
           expect(ink.value).toBe(0);
           expect(scene.getObjectByName('player')!.visible).toBe(presence !== 0);
@@ -5419,8 +5422,13 @@ describe('3D character renderer', () => {
         expect(ink.value).toBe(0);
         expect(fade.value).toBe(hidden ? 0.48 : 1);
       }
-      expect(sample({}).stealth).toBe(ink);
-      expect(ink.value).toBeCloseTo(1 / 9);
+      // Leave two frames into the handover. Dye reverses to zero in two
+      // more frames, but pixel recovery must continue for all nine.
+      for (let i = 1; i <= 10; i++) {
+        expect(sample({ hidden: i <= 2 }).stealth).toBe(ink);
+        expect(ink.value).toBeCloseTo(Math.max(0, Math.min(i, 4 - i)) / 9);
+        expect(fade.value).toBeCloseTo(Math.min(1, 0.48 + 0.52 * i / 9));
+      }
       for (const mesh of layers) expect(mesh.visible && mesh.parent !== null).toBe(true);
     } finally {
       renderer.dispose();
