@@ -2,7 +2,7 @@
 //  - THE WAY, by a real player walking (forward held, steered from point to point, never jumping): the forest's start → across
 //    the river → up the climb → back across → the village;
 //  - THE CLIFF: at every point of it but the climb, its edge stands over the highest ground walked to within 35 m of its foot
-//    (the lead's rule: 8.5 m at the least), and nothing south of it that a body stands on rises toward it;
+//    (the lead's rule: 9.5 m at the least), and nothing south of it that a body stands on rises toward it;
 //  - THE LIFT: against the same journey with only this step off, every record north of the line differs by exactly the lift.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level } from '../core/contract';
@@ -80,7 +80,7 @@ describe('the new valley', () => {
         if (!worst[k] || e.y - e.top < worst[k].m) worst[k] = { m: e.y - e.top, x: e.x, face: e.y - e.foot };
       }
       console.log(`CLIFF seed ${seed}: ${Object.entries(worst).map(([k, v]) => `${k} ≥ ${v.m.toFixed(2)} m over the highest within 35 m (x ${v.x}, its face ${v.face.toFixed(1)} m)`).join('; ')}; zones and boxes across the line: ${R.spanning.join(', ') || 'none'}`);
-      for (const [k, v] of Object.entries(worst)) expect(v.m, `${k}, x ${v.x}`).toBeGreaterThanOrEqual(8.5);
+      for (const [k, v] of Object.entries(worst)) expect(v.m, `${k}, x ${v.x}`).toBeGreaterThanOrEqual(9.5);
     }, T);
 
   // THE LIFT ITSELF, on a finished level (the whole journey built without it, a copy of it lifted): every number of every
@@ -157,7 +157,7 @@ describe('the new valley', () => {
         for (const g of gone) {
           const o = g as unknown as { pos?: { x: number; z: number }; box?: { min: { x: number; z: number }; max: { x: number; z: number } } };
           const [x, zz] = o.pos ? [o.pos.x, o.pos.z] : [(o.box!.min.x + o.box!.max.x) / 2, (o.box!.min.z + o.box!.max.z) / 2];
-          if (zz < NORTH_LIFT.westEnd.corner.z0 - 2 || zz > NORTH_LIFT.climb.z1 + 2 || x < NORTH_LIFT.westEnd.rib.x1 - 2 || x > 138) note(`${k} ${g.id} at (${x.toFixed(0)}, ${zz.toFixed(0)}) gone`);
+          if (zz < NORTH_LIFT.westEnd.corner.z0 - 2 || zz > NORTH_LIFT.climb.z1 + 2 || x < NORTH_LIFT.westEnd.rib.x1 - 2 || x > NORTH_LIFT.eastFoot.x1 + 2) note(`${k} ${g.id} at (${x.toFixed(0)}, ${zz.toFixed(0)}) gone`);
         }
         for (const x of xs) if (m.has(x.id)) cmp(x, m.get(x.id), `${k} ${x.id}`, k === 'enemy' ? (x as unknown as { pos: { z: number } }).pos.z : null);
         return gone.length;
