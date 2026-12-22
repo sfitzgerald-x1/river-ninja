@@ -2,7 +2,7 @@
 // is not there at all — not drawn, not hit, not found, not locked, no body — yet it holds its gate; it rises through its
 // portal at its post, or beside it, and its first cut comes after that with its own full warning.
 import { describe, expect, it } from 'vitest';
-import { BarredGates, STALL_S } from '../../core/barredGates';
+import { BarredGates, STALL_ALERT_S } from '../../core/barredGates';
 import type { EnemySpawn, HitKind, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -111,7 +111,7 @@ describe('ambush.unseen: not there until they rise', () => {
     by(w, 131).retire(w.ctx());
     w.sim.actors.splice(w.sim.actors.indexOf(by(w, 131)), 1);
     let bad = 0;
-    w.run(Math.min(20, STALL_S), undefined, () => {
+    w.run(Math.min(20, STALL_ALERT_S), undefined, () => {
       gates.step();
       heal(w);
       if (gates.isOpen(3) || !absent(by(w, 141)) || !absent(by(w, 142))) bad++;
