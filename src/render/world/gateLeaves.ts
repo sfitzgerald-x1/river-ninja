@@ -33,6 +33,34 @@ function fit(ground: Heightfield, x: number, z: number, r: number, y: number, tr
   return { x: -dx, y: 1, z: -dz };
 }
 
+/** Short drifts where the flowering wood meets the trail. Use the same
+ * conforming cards and wind slots as the gate walk, with no second draw. */
+export function cherryDrifts(level:Level,ground:Heightfield) {
+  const clusters:{pos:Vec3;buf:Float32Array}[]=[];
+  const road=level.paths?.find(p=>p.id==='sakura-maze');
+  if(!road || !level.decor.some(d=>d.kind==='blossom' && d.tag===road.id)) return clusters;
+  const path=trail(road),rng=new Rng(6457),m=new T.Matrix4();
+  let run=0;
+  for(let i=1;i<path.length;i++) {
+    const a=path[i-1],b=path[i],len=a.distanceTo(b);
+    if(!len) continue;
+    run+=len;
+    const dx=(b.x-a.x)/len,dz=(b.z-a.z)/len,buf:number[]=[];
+    const gust=Math.sin(.91*run+.83*Math.sin(.56*run));
+    for(let j=rng.next();j<len*(32+29*gust);j++) {
+      const side=rng.chance(.5+.35*Math.sin(.41*run))?1:-1;
+      const along=rng.range(0,len),across=side*(road.width*.5+.19*gust+.67*(rng.next()-rng.next()));
+      const x=a.x+dx*along+dz*across,z=a.z+dz*along-dx*across;
+      const y=ground.height(x,z),r=rng.range(.038,.081),n=fit(ground,x,z,r,y);
+      if(!n || Math.hypot(n.x,n.z)>.6) continue;
+      m.set(r,rng.next(),rng.range(.33,.95),x, 0,n.x,n.y,y+.01, n.z,0,0,z, 1,0,1,1);
+      buf.push(...m.elements);
+    }
+    if(buf.length) clusters.push({pos:{x:a.x,y:ground.height(a.x,a.z),z:a.z},buf:new Float32Array(buf)});
+  }
+  return clusters;
+}
+
 /** Local wind and windrows share the prewarmed maple-wind instance buffer. */
 export function gateLeaves(level: Level, ground: Heightfield) {
   const clusters: { pos: Vec3; buf: Float32Array }[] = [];

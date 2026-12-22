@@ -125,6 +125,17 @@ export class InkWorldRenderer implements WorldRenderer {
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
+    if (level.paths?.some(p=>p.id==='sakura-maze')) {
+      wash.defines.SAKURA_MAZE=1;
+      const wood=new T.Box2();
+      for(const d of level.decor) if(d.kind==='blossom' && d.tag==='sakura-maze') {
+        const {x,z}=d.pos,r=6*d.scale;
+        wood.expandByPoint(new T.Vector2(x-r,z-r));
+        wood.expandByPoint(new T.Vector2(x+1+r,z+r));
+      }
+      wash.uniforms.cherryWood={value:wood.isEmpty()?new T.Vector4(1,1,0,0):
+        new T.Vector4(wood.min.x,wood.min.y,wood.max.x,wood.max.y)};
+    }
     const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
     if(court) {
       wash.defines.DRAGON_COURT=1;
