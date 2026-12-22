@@ -29,6 +29,10 @@ describe('stage1HpMul: the palace’s Shogun', () => {
     }
   });
 
+  it('at least 1 HP however small the factor; one that is not a finite positive number is ignored', () => {
+    for (const [mul, pool] of [[1e-6, 1], [Infinity, 340], [NaN, 340], [0, 340], [-2, 340]] as const) expect(fight({ stage1HpMul: mul }).m.maxHp(), `${mul}`).toBe(pool);
+  });
+
   it('the damage from full health to the armour break: 374 against 340; the break empties the pool and nothing carries over', () => {
     const dealt = (mul?: number) => {
       const f = fight(mul ? { stage1HpMul: mul } : {});

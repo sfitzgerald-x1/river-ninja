@@ -1,0 +1,230 @@
+// A COURT's WHITES WITHDRAW (`ambush.leash` groups; the Mechanics Lead's ruling for the palace): with no place to arrive at him
+// from, a risen white goes out of sight, untouchable, still hunting him — its gate waits for it and he wins no hearts back — and
+// comes back only from a real place, by a marked arrival, announced by the `ambush` cue, not before 3 s.
+import { describe, expect, it } from 'vitest';
+import { BarredGates, holdsCourt } from '../../core/barredGates';
+import type { EnemySpawn, Level } from '../../core/contract';
+import { box3 } from '../../core/math';
+import { deliverHit, makeHit } from '../shared/damage';
+import { clearPath } from '../shared/hitbox';
+import { anyEngaged, regenSuppressed } from '../shared/engagement';
+import { PHANTOM_AI } from './phantom';
+import { at, flatLevel, setup as rawSetup, solid, spawn } from './testkit';
+
+type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Amb = NonNullable<EnemySpawn['ambush']>;
+const COURT = box3(-40, -1, -10, 40, 8, 10);
+/** a 2 × 2 m pillar, 3.5 m high, in the court: from the ground nothing of theirs reaches him on it, and his throws reach them */
+const TOP = 3.5;
+const trio = (amb: Partial<Amb> = {}) => [[141, -4], [142, 0], [143, 4]].map(([id, x]) => spawn(id, at(x, 0, 6), 0, 'phantom', { groupId: 14, ambush: { at: at(0, 0, 0), radius: 14, leash: COURT, ...amb } }));
+function court(spawns: EnemySpawn[], gate = false) {
+  const l = flatLevel([solid(box3(-1, 0, -1, 1, TOP, 1))]) as Level;
+  l.spawns = { ...l.spawns, enemies: spawns };
+  if (gate) l.barredGates = [{ id: 3, bar: [box3(-41, 0, -10.5, -39, 4, -10)], court: box3(-40, -0.5, -10, 40, 3, 10), groups: [14] }];
+  const w = rawSetup(spawns, at(0, 0, -58), l) as B;
+  w.step();
+  return w;
+}
+const stand = (w: B, x: number, y: number, z: number) => (Object.assign(w.player.pos, { x, y, z }), Object.assign(w.player.vel, at(0, 0, 0)), (w.player.health.hp = 5));
+const up = (w: B) => stand(w, 0.6, TOP + 0.001, 0);
+const run = (w: B, s: number, hold: () => void, each?: () => void) => {
+  for (let i = 0; i < Math.round(s * 60); i++) (hold(), w.step(), each?.());
+};
+/** when each one now withdrawn withdrew */
+const away = new Map<number, number>();
+const note = (w: B) => (w.phantoms as B[]).forEach((h) => h.withdrawn() && !away.has(h.id) && away.set(h.id, w.sim.time));
+/** (shut) s each of them stood in his throwing line meanwhile */
+const open = new Map<number, number>();
+/** risen and fighting on the ground, then he is on the pillar until every one of them has withdrawn; how long that took */
+function shut(w: B) {
+  run(w, 4, () => stand(w, 0, 0, -5));
+  expect(w.phantoms.every((h: B) => h.awareness() !== 'unaware')).toBe(true);
+  // (one at the pillar's foot, out of his sight and of his throws, is in no hurry: what counts is how long he could have hit it)
+  let t = 0;
+  open.clear();
+  away.clear();
+  for (; t < 60 && !w.phantoms.every((h: B) => h.withdrawn()); t += 1 / 60) {
+    run(w, 1 / 60, () => up(w), () => note(w));
+    for (const h of w.phantoms as B[]) if (h.alive() && clearPath(w.ctx(), { x: w.player.pos.x, y: w.player.pos.y + 0.9, z: w.player.pos.z }, h.bounds())) open.set(h.id, (open.get(h.id) ?? 0) + 1 / 60);
+  }
+  expect(w.phantoms.every((h: B) => h.withdrawn()), 'all withdrawn').toBe(true);
+  run(w, 0.9, () => up(w)); // (the last one's vanish, 0.35 s, and its 0.5 s unseen play out: from then its place is its post)
+  return t;
+}
+
+describe('a court’s whites withdraw', () => {
+  it('no place to strike him from: all away soon, and for 130 s — the gate calling them every 10 s — none flickers, is hit, or opens its gate', () => {
+    const w = court(trio(), true), gates = new BarredGates(w.sim, { warn: () => undefined });
+    const t = shut(w), from = w.log.length;
+    let seen = 0, hits = 0, lost = 0;
+    run(w, 130, () => up(w), () => {
+      gates.step();
+      for (const h of w.phantoms as B[]) {
+        if (!h.withdrawn() || h.view().presence > 0 || !h.view().untargetable || !h.noBodyContact) seen++;
+        if (deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'shuriken', damage: 9, knockback: 0 })).applied) hits++;
+        if (Math.hypot(h.pos.x - h.post.x, h.pos.y - h.post.y, h.pos.z - h.post.z) > 1e-9 || !holdsCourt(w.sim, w.sim.level.barredGates[0].court, h)) lost++;
+      }
+    });
+    const after = w.log.slice(from).filter((e: B) => e.type === 'ambush' || (e.type === 'teleport' && e.p.phase === 'appear'));
+    console.log(`[withdrawn] all three away ${t.toFixed(1)} s after he climbed; in 130 s: ticks one showed ${seen}, hits ${hits}, off its gate’s floor ${lost}, cues and arrivals ${after.length}`);
+    console.log(`[withdrawn] s in his throwing line before that: ${[...open].map(([id, q]) => `#${id} ${q.toFixed(2)}`).join(' ')}`);
+    for (const q of open.values()) expect(q).toBeLessThan(PHANTOM_AI.perchPhaseOut + 0.5);
+    expect([seen, hits, lost, after.length]).toEqual([0, 0, 0, 0]);
+    expect(gates.isOpen(3)).toBe(false);
+  }, 120_000);
+
+  it('a place again: each comes back by a marked arrival, its cue at least 0.8 s before, never within 3 s of withdrawing, and strikes with its full warning', () => {
+    const w = court(trio());
+    shut(w);
+    const back: string[] = [];
+    const leaves: B[] = []; // (every cue with its place: an arrival answers to the one played where it opens)
+    let cuts = 0;
+    const tell = new Map<number, number>();
+    w.sim.events.on('ambush', (e: B) => leaves.push({ t: w.sim.time, ...e.pos }));
+    w.sim.events.on('teleport', (e: B) => {
+      if (e.phase !== 'appear' || !away.has(e.actorId)) return;
+      const mine = leaves.filter((c) => Math.hypot(c.x - e.to.x, c.z - e.to.z) < 1e-6).pop();
+      expect(mine, `#${e.actorId} came back with no cue at its place`).toBeDefined();
+      const cue = mine.t;
+      const gone = w.sim.time - away.get(e.actorId)!;
+      away.delete(e.actorId);
+      back.push(`#${e.actorId} after ${gone.toFixed(2)} s, cue ${(w.sim.time - cue).toFixed(2)} s before`);
+      expect(gone).toBeGreaterThanOrEqual(PHANTOM_AI.withdrawnMin - 0.05);
+      expect(w.sim.time - cue).toBeGreaterThanOrEqual(PHANTOM_AI.ambushNoStrike - 1e-6);
+    });
+    w.sim.events.on('enemyTelegraph', (e: B) => tell.set(e.enemyId, w.sim.time));
+    w.sim.events.on('swipe', (e: B) => e.ownerId !== w.player.id && (cuts++, expect(w.sim.time - tell.get(e.ownerId)!).toBeGreaterThanOrEqual(0.8 - 0.02)));
+    // (up and down: they go and come back again and again)
+    for (let n = 0; n < 4; n++) (run(w, 9, () => stand(w, 0, 0, -5), () => note(w)), run(w, 9, () => up(w), () => note(w)));
+    console.log(`[withdrawn] ${back.length} returns: ${back.slice(0, 6).join(' · ')}; ${cuts} cuts`);
+    // every return announced was made: no leaves for an arrival that could not open
+    const opened = w.events('teleport', (e: B) => e.phase === 'appear');
+    const idle = leaves.filter((c) => c.t < w.sim.time - 1.5 && !opened.some((e: B) => Math.hypot(e.p.to.x - c.x, e.p.to.z - c.z) < 1e-6));
+    console.log(`[withdrawn] ${leaves.length} cues, ${idle.length} without an arrival`);
+    expect(idle.length).toBe(0);
+    expect(back.length).toBeGreaterThan(3);
+    expect(cuts).toBeGreaterThan(3);
+  }, 120_000);
+
+  it('THE CUE’s PLACE IS FIXED: the portal opens where the cue played, or not at all: blocked meanwhile, it stays away 3 s more', () => {
+    const w = court([trio()[1]]), h = w.phantoms[0];
+    shut(w);
+    const cue: B[] = [], open: B[] = [];
+    w.sim.events.on('ambush', (e: B) => cue.push({ t: w.sim.time, ...e.pos }));
+    w.sim.events.on('teleport', (e: B) => e.phase === 'appear' && open.push({ t: w.sim.time, ...e.to }));
+    const down = () => stand(w, 0, 0, -5);
+    for (let k = 0; k < 900 && !cue.length; k++) run(w, 1 / 60, down);
+    expect(cue.length).toBe(1);
+    // (a block drops on the place)
+    w.sim.physics.setDynamicSolids([solid(box3(cue[0].x - 0.6, 0, cue[0].z - 0.6, cue[0].x + 0.6, 3, cue[0].z + 0.6))]);
+    run(w, 1.2, down);
+    expect(open.length, 'nobody came there, nor anywhere else').toBe(0);
+    expect(h.withdrawn()).toBe(true);
+    for (let k = 0; k < 1200 && !open.length; k++) run(w, 1 / 60, down);
+    expect(cue.length).toBe(2);
+    expect(cue[1].t - cue[0].t).toBeGreaterThanOrEqual(PHANTOM_AI.withdrawnMin);
+    expect([open[0].x, open[0].z]).toEqual([cue[1].x, cue[1].z]);
+  }, 60_000);
+
+  it('a long jump of his (put back on the bank after the moat) brings none back unannounced', () => {
+    const w = court(trio());
+    shut(w);
+    const n = w.log.length;
+    let cue = -Infinity;
+    w.sim.events.on('ambush', () => (cue = w.sim.time));
+    let shown = 0;
+    run(w, 6, () => stand(w, 8, 0, -6), () => (w.phantoms as B[]).forEach((h) => (h.alive() && w.sim.time - cue > 30 ? shown++ : undefined)));
+    expect(shown).toBe(0);
+    expect(w.log.slice(n).filter((e: B) => e.type === 'teleportCancelled')).toEqual([]);
+  }, 60_000);
+
+  it('an ordinary fight on the open floor: they strike, and none withdraws in 60 s', () => {
+    const w = court(trio());
+    let away = 0, cuts = 0;
+    w.sim.events.on('swipe', (e: B) => e.ownerId !== w.player.id && cuts++);
+    run(w, 60, () => stand(w, 12, 0, 0), () => (w.phantoms as B[]).forEach((h) => h.withdrawn() && away++));
+    console.log(`[withdrawn] open floor, 60 s: ${cuts} cuts, ${away} steps withdrawn`);
+    expect(cuts).toBeGreaterThan(8);
+    expect(away).toBe(0);
+  }, 60_000);
+
+  it('`withdrawn()` is false for one that has not risen (hidden in sight, or unseen), for one fighting, and once the group lets him go', () => {
+    for (const unseen of [false, true]) {
+      const w = court(trio(unseen ? { unseen: true } : {}));
+      const none = () => expect((w.phantoms as B[]).some((h) => h.withdrawn())).toBe(false);
+      run(w, 5, () => stand(w, 0, 0, -58), none);
+      run(w, 8, () => stand(w, 0, 0, -5), none);
+      shut(w);
+      run(w, 2, () => stand(w, 0, 0, -58));
+      run(w, 5, () => stand(w, 0, 0, -58), none);
+    }
+  }, 120_000);
+
+  it('hearts: withdrawn ones count as engaged wherever he is in the court; let go, they do not', () => {
+    const w = court(trio());
+    shut(w);
+    for (const x of [0.6, 39]) {
+      stand(w, x, x === 39 ? 0 : TOP + 0.001, 0);
+      expect((w.phantoms as B[]).some((h) => h.alive())).toBe(false);
+      expect(anyEngaged(w.ctx(), w.player)).toBe(true);
+      expect(regenSuppressed(w.ctx(), w.player)).toBe(true);
+    }
+    run(w, 3, () => stand(w, 0, 0, -58));
+    expect(anyEngaged(w.ctx(), w.player)).toBe(false);
+    expect(regenSuppressed(w.ctx(), w.player)).toBe(false);
+  }, 60_000);
+
+  it('a white without a court’s box (a road ambusher, an ordinary one) never reports it', () => {
+    for (const s of [trio({ leash: undefined }), [spawn(141, at(0, 0, 6), 0)]]) {
+      const w = court(s);
+      run(w, 2, () => stand(w, 0, 0, -5));
+      run(w, 12, () => up(w), () => expect((w.phantoms as B[]).some((h) => h.withdrawn())).toBe(false));
+    }
+  }, 60_000);
+});
+
+describe('the court rules’ final text (contract: armAfter, leash)', () => {
+  const RED = 13;
+  const tied = { armAfter: [RED] };
+  const red = (x: number, z: number) => spawn(131, at(x, 0, z), 0, 'blade', { groupId: RED });
+  const woke = (w: B) => w.events('ambush', (p: B) => p.groupId === 14).length;
+
+  it('while a squad holds down a group its gate counts, no shout, boss or stray hit wakes it; his own hit on one of them does', () => {
+    for (const gate of [true, false])
+      for (const reason of ['group', 'boss', 'hit'] as const) {
+        const w = court([...trio(tied), red(8, -4)], gate);
+        run(w, 0.2, () => stand(w, 0, 0, -58));
+        w.phantoms[0].notice(w.ctx(), at(0, 0, 0), reason);
+        // (a group no gate counts: only its road trigger is held back)
+        expect(woke(w), `${reason}, ${gate ? 'gated' : 'no gate'}`).toBe(gate ? 0 : 1);
+        if (!gate) continue;
+        deliverHit(w.ctx(), w.phantoms[0], makeHit(w.player, w.phantoms[0], { kind: 'shuriken', damage: 1, knockback: 0 }));
+        expect(woke(w), 'his own hit').toBe(1);
+      }
+  });
+
+  it('a prerequisite’s second outside the court runs also while the re-arm holds the trigger down', () => {
+    const w = court([...trio(tied), red(8, -4)], true), r = w.enemies.find((e: B) => e.id === 131);
+    // (he resumes inside the trigger: it is held down until he has left it or gone 4 m; the red leaves the court meanwhile)
+    const out = () => (Object.assign(r.pos, at(30, 0, 30)), Object.assign(r.vel, at(0, 0, 0)));
+    run(w, 0.2, () => (stand(w, 0, 0, -5), Object.assign(r.pos, at(8, 0, -4))));
+    w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } } as B);
+    run(w, 1.2, () => (stand(w, 0, 0, -5), out()));
+    expect(woke(w), 'not 4 m from where he resumed').toBe(0);
+    run(w, 0.1, () => (stand(w, 4, 0, -5), out()));
+    expect(woke(w), 'exactly 4 m, the red a second outside already').toBe(1);
+  });
+
+  it('without a gate, a squad member stuck in a solid blocks for 4.9 s and no longer at 5; one that comes out before blocks again', () => {
+    const go = (outAt: number, seconds: number) => {
+      const w = court([...trio(tied), red(8, -4)]), r = w.enemies.find((e: B) => e.id === 131);
+      const pin = (x: number, z: number) => (Object.assign(r.pos, at(x, 0, z)), Object.assign(r.vel, at(0, 0, 0)));
+      let k = 0;
+      run(w, seconds, () => (stand(w, 0, 0, -5), k++ / 60 >= outAt ? pin(8, -4) : pin(0, 0))); // (0, 0): inside the pillar)
+      return woke(w);
+    };
+    expect(go(Infinity, 4.9)).toBe(0);
+    expect(go(Infinity, 5.1)).toBe(1);
+    expect(go(4.5, 9), 'out at 4.5 s').toBe(0);
+  });
+});
