@@ -108,10 +108,11 @@ export const GARRISON: readonly GarrisonPost[] = [
 
 /** The white assassins' four groups: each rises the step its court's first squad is dead (`armAfter`), wherever he stands on the
  *  court's floor (`radius` covers it; 514's covers his doors' half), and is held to that floor (`leash`; 507's runs on west over the
- *  drawbridge's approach, so a last red killed from there still raises them). */
+ *  drawbridge's approach. 502's takes in wall-walk W1 over its south side and 507's W4 over its own: a last red killed from any of
+ *  them still raises the whites). */
 export const RISERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter: number[]; leash: Box3 }>> = {
-  502: { at: [11, 68, 805.25], radius: 53, armAfter: [501], leash: box3(-39.5, 67.5, 792, 61.5, 71, 818.5) },
-  507: { at: [8, 68, 868.25], radius: 44, armAfter: [506], leash: box3(-28, 67.5, 836.5, 38, 71, 900) },
+  502: { at: [11, 68, 805.25], radius: 53, armAfter: [501], leash: box3(-39.5, 67.5, 788.6, 61.5, 71, 818.5) },
+  507: { at: [8, 68, 868.25], radius: 44, armAfter: [506], leash: box3(-28, 67.5, 833, 38, 71, 900) },
   514: { at: [0, 78, 928], radius: 14, armAfter: [513], leash: box3(-22, 77.5, 906, 22, 81, 934.5) },
   517: { at: [41, 78, 935], radius: 27, armAfter: [516], leash: box3(22, 77.5, 916, 60, 81, 954) },
 };
