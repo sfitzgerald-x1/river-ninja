@@ -89,6 +89,15 @@ function stand(g: BarredGate, p: Vec3, yaw: number, seconds = 60): Stand {
   return { lifted: null, alive: [], up, off };
 }
 
+/** a standing place 0.3 to 1 m past the garden court's east edge, open to it */
+function eastOfGarden(): Vec3 {
+  const c = COURTS.find((g) => g.id === 4)!.court;
+  for (let z = 845; z < 895; z += 0.5) for (const d of [0.5, 0.8, 0.3]) {
+    const x = c.max.x + d, y = ph.groundHeight(x, z, c.min.y + 3).y;
+    if (y > c.min.y && y < c.max.y && ph.isFree({ min: { x: x - 0.35, y: y + 0.1, z: z - 0.35 }, max: { x: x + 0.35, y: y + 1.75, z: z + 0.35 } }) && ph.lineOfSight({ x, y: y + 0.9, z }, { x: c.max.x, y: y + 0.9, z })) return { x, y, z };
+  }
+  throw new Error("no place past the garden's east edge");
+}
 /** one member of `g`, held at `at` (nobody hits anybody: a member that strikes from there fails the row), the player on the court's floor */
 function held(g: BarredGate, id: number, at: Vec3, seconds: number): { lifted: number | null; hits: number; him: Vec3 } {
   const M = structuredClone(L), c = g.court, floor = c.min.y + 0.5, eye = { x: at.x, y: at.y + 1.4, z: at.z };
@@ -143,7 +152,7 @@ describe('no gate opens with its whites alive, wherever he stands and they follo
     const bars = new PhysicsWorld(L), bad: string[] = [];
     bars.setDynamicSolids((L.barredGates ?? []).flatMap((g) => g.bar).map((box, i): Solid => ({ id: 910_000 + i, box, material: 'wood', tag: 'gate', slideTop: true })));
     for (const g of COURTS) {
-      const c = g.court, ways = courtFloor(bars, { min: { x: c.min.x - EDGE_M, y: c.min.y - 12, z: c.min.z - EDGE_M }, max: { x: c.max.x + EDGE_M, y: c.max.y + 12, z: c.max.z + EDGE_M } }, c.min.y + 0.5);
+      const c = g.court, ways = courtFloor(bars, { min: { x: c.min.x - EDGE_M, y: c.min.y - 12, z: c.min.z - EDGE_M }, max: { x: c.max.x + EDGE_M, y: c.max.y + 12, z: c.max.z + EDGE_M } }, c.min.y + 0.5, 1.6); // (as the gates' own `ways`: one plain jump of 1.6 m)
       const posts = L.spawns.enemies.filter((e) => memberIds(L, g).has(e.id)), floor = new Set(posts.flatMap((e) => [...ways(e.pos)]));
       const none = new Map<string, { n: number; at: string }>(), all = new Map<string, number>();
       for (const { p, kind } of perches(g, 1)) {
@@ -154,14 +163,14 @@ describe('no gate opens with its whites alive, wherever he stands and they follo
       }
       console.log(`HOLD ways gate ${g.id}: ${[...all].map(([k, n]) => `${k} ${n - (none.get(k)?.n ?? 0)}/${n}`).join(', ')}`);
       for (const [k, v] of none) console.log(`  no way on foot: ${k}, ${v.n} places, e.g. ${v.at}`);
-      for (const [k, v] of none) if (/walk|stair|bridge|rubble|ground/.test(k)) bad.push(`gate ${g.id}: ${k}, ${v.n} places, e.g. ${v.at}`);
+      for (const [k, v] of none) bad.push(`gate ${g.id}: ${k}, ${v.n} places, e.g. ${v.at}`);
     }
     expect(bad).toEqual([]);
   });
   it('a member on a deck or in a doorway up to 3 m over the edge still holds its gate (120 s, nobody hits anybody)', T, () => {
     const gate = (id: number) => (L.barredGates ?? []).find((g) => g.id === id)!, first = (g: BarredGate) => [...memberIds(L, g)][0];
     const at: [number, string, Vec3, number?][] = [[2, "W2's deck, a white", { x: 13.25, y: 70.5, z: 821 }, 3007], [2, "W2's deck, a red", { x: -6.75, y: 70.5, z: 821 }],
-      [1, 'south', { x: 26.25, y: 63.33, z: 751.75 }], [1, 'west', { x: 13.75, y: 70, z: 781.75 }], [3, 'south opening', { x: -32.75, y: 68, z: 823.25 }], [4, 'north', { x: -5.25, y: 68, z: 900.75 }],
+      [1, 'south', { x: 26.25, y: 63.33, z: 751.75 }], [1, 'west', { x: 13.75, y: 70, z: 781.75 }], [3, 'south opening', { x: -32.75, y: 68, z: 823.25 }], [4, 'north', { x: -5.25, y: 68, z: 900.75 }], [4, 'east', eastOfGarden()],
       [6, 'south', { x: -52.75, y: 72.5, z: 875.25 }], [6, 'east', { x: -32.25, y: 72.5, z: 889.75 }], [8, 'west gap', { x: -22.75, y: 78.1, z: 911.25 }], [8, 'east doorway', { x: 22.75, y: 78, z: 918 }]];
     const bad: string[] = [];
     for (const [id, name, p, who] of at) {
