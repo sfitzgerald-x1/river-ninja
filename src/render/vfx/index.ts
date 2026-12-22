@@ -396,6 +396,7 @@ export class InkVfx implements VfxSystem {
       if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
     }
     clearWhites();
+    for (const e of level.spawns?.enemies ?? []) if (e.class === 'phantom' && !this.roninSquads.has(e.groupId)) noteWhite(e.id, true);
     this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? [], (level.solids ?? []).map(o => o.box), this.wardGround);
   }
   /** Boss wards along the arena edges (fire for the Empress, an ink veil for the Ronin), raised with the gate. */
@@ -2676,7 +2677,7 @@ export class InkVfx implements VfxSystem {
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;
     noteBodies(views);
-    if (WHITE_AMBUSH.on) for (const v of views) noteWhite(v.id, v.arrivesInView === true); // (it says so itself: silent only because he sees it come)
+    if (WHITE_AMBUSH.on) for (const v of views) noteWhite(v.id, v.ninjaClass === 'phantom' && v.summonedBy === undefined && !this.spirit(v.id));
     this.huntMarks.follow(this.actorFn);
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;

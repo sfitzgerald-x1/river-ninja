@@ -2781,8 +2781,6 @@ export class PhantomActor implements EnemyActor, Hunter {
     const minD = this.fallbackStall >= this.stallTime ? 0 : PHANTOM_AI.groundLeapMin;
     if (d < minD || d > PHANTOM_AI.groundLeapMax) return;
     if (!this.startGapOk(ctx) || !this.huntTellOk(ctx)) return;
-    // (WHITE_ARRIVAL) its warning is not drawn: it strikes on foot only from where he sees it stand
-    if (this.arrivesInView && ctx.player?.alive() && arrivalRank(ctx, ctx.player, this.pos) === null) return;
     if (this.huntLandsInGlade(ctx, this.pos, target)) return; // (THE HUNT) no landing inside a glade
     // (low tops) the line to him: within the old height band main's chest-to-chest sight line; above it the hit's own wall
     // rule (strikeReaches from where it stands) — the same test its no-strike clock counts
@@ -3215,8 +3213,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // no member saw or heard him or had within NOTICED_WITHIN (one out of notice never gets an arrival that knows where he is): the
     // ordinary abort. WHERE it appears is the truth: its place is chosen again, once, round where he really is and by what his camera
     // shows (since it vanished he has turned, or walked past the first choice), never moved after. No search left this step: it waits
-    // for one. (A court's white: its cue has played at its place; the court's own check below.) Nothing valid in view: no
-    // strike, for any of them (the Lead: silent only where he sees it come; its warnings are not drawn, `arrivesInView`).
+    // for one. (A court's white: its cue has played at its place; the court's own check below.) Nothing valid in view: a hunter does not strike; any other's first choice stands.
     if (this.arrivesInView && p && p.alive() && !rf && !this.returnPlain) {
       if (!this.strikeNoticed) {
         WHITE_ARRIVAL.kept.lost++;
@@ -3245,8 +3242,6 @@ export class PhantomActor implements EnemyActor, Hunter {
             this.backToHold(ctx);
             return;
           }
-          this.abortSequence(ctx); // (a road's white: called off as any strike whose point is gone; it tries again)
-          return;
         }
       }
     }
@@ -4312,7 +4307,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       // summoned echoes (not PhantomActors) never publish it.
       // TODO: move this to a spawn field (e.g. EnemySpawn.variant) if a non-snow phantom ambush is ever placed.
       ...(this.ambush ? { snowAssassin: true } : {}),
-      ...(this.arrivesInView ? { arrivesInView: true as const } : {}), // (only then may its warnings go undrawn)
+      ...(this.arrivesInView ? { arrivesInView: true as const } : {}),
       pos: { ...this.pos },
       vel: { ...this.vel },
       yaw: this.yaw,
