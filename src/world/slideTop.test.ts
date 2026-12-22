@@ -54,9 +54,14 @@ describe('slide-off caps: no authored anchor on one; the fence', () => {
     const wide: Solid = { id: 902, box: box3(0, 0, 0, 1.6, 1, 4), material: 'stone', tag: 'pagoda', slideTop: true };
     const ok: Solid = { id: 903, box: box3(10, 0, 0, 11.5, 1, 4), material: 'stone', tag: 'pier', slideTop: true };
     expect(slideTopProblems(level([wide, ok], {}))).toEqual([expect.stringContaining('solid 902')]);
-    expect(SLIDE_TOP_ALLOWLIST).toEqual([]);
+    // (every name on the list, pinned: a new one is a decision, not a side effect)
+    expect(SLIDE_TOP_ALLOWLIST.map((q) => q.name)).toEqual([
+      "the stables' hay barn: its roof's courses (journey/stables.ts)",
+      "the stables' long stable: its roof's courses (journey/stables.ts)",
+      "the stables' smith's shed: its roof's courses (journey/stables.ts)",
+    ]);
     SLIDE_TOP_ALLOWLIST.push({ name: 'test roof', why: 'a pitched roof detail', is: (s) => s.id === 902 });
-    try { expect(slideTopProblems(level([wide, ok], {}))).toEqual([]); } finally { SLIDE_TOP_ALLOWLIST.length = 0; }
+    try { expect(slideTopProblems(level([wide, ok], {}))).toEqual([]); } finally { SLIDE_TOP_ALLOWLIST.pop(); }
   });
   it('validateLevel reports it: today\'s level unchanged has none; a checkpoint moved onto a flagged pier is rejected', { timeout: 600_000 }, () => {
     const L = buildAscent(1);

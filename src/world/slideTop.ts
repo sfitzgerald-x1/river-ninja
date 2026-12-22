@@ -21,7 +21,13 @@ export const SLIDE_TOP_REST = 0.05;
 /** Wider flagged caps allowed by AUTHORED PIECE IDENTITY. Empty until the palace's pieces exist (the pagoda's roofs 2–5 and its
  *  finial; the forecourt bell's dome): each entry names the piece, why it is not a place to stand, and how the level's own
  *  records identify that exact piece. */
-export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean }[] = [];
+export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, level: Level) => boolean }[] = [
+  ...([['stable-barn', 'hay barn'], ['stable-long', 'long stable'], ['stable-shed', "smith's shed"]] as const).map(([tag, what]) => ({
+    name: `the stables' ${what}: its roof's courses (journey/stables.ts)`,
+    why: 'a stepped roof with no flat of its own: a course shows a tread of under 1 m at the sides and 0.28 m at the ends, its ridge is under 1.2 m wide',
+    is: (s: Solid, level: Level) => s.tag === 'village-roof' && s.group !== undefined && level.solids.some((q) => q.tag === tag && q.group === s.group && q.leg === s.leg),
+  })),
+];
 
 const planWidth = (s: Solid): number => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
 

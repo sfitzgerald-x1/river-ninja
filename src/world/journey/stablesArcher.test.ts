@@ -18,8 +18,10 @@ const LAND = { x: 57, z: 691 };
 /** the trail from the landing to the ronin (the trail coder's map v9) */
 const TRAIL: [number, number][] = [[57, 691], [50, 689], [44.5, 686], [40, 681], [36.5, 676.5]];
 
+// (AT REST while the archer is out: the four gatekeepers hold the yard instead (gatekeepers.ts), the barn has moved and its roof is no
+// place to stand. Back with him: STABLES_ARCHER.on)
 for (const seed of SEEDS)
-  describe(`the archer on the barn, seed ${seed}`, () => {
+  describe.skipIf(!STABLES_ARCHER.on)(`the archer on the barn, seed ${seed}`, () => {
     let L: Level;
     let h: (x: number, z: number) => number;
     const shipped = STABLES_ARCHER.on;

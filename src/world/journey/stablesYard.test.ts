@@ -29,8 +29,10 @@ const Y = STABLES.yard;
 /** dodges the arrows he sees coming, this often (the rest hit him unless they miss) */
 const DODGES = 0.7;
 
+// (AT REST while the archer is out: the four gatekeepers hold the yard instead (gatekeepers.ts), the barn has moved and its roof is no
+// place to stand. Back with him: STABLES_ARCHER.on)
 for (const seed of SEEDS)
-  describe(`the barn's archer and the yard, seed ${seed}`, () => {
+  describe.skipIf(!STABLES_ARCHER.on)(`the barn's archer and the yard, seed ${seed}`, () => {
     let L: Level;
     let h: (x: number, z: number) => number;
     let post: { x: number; y: number; z: number };

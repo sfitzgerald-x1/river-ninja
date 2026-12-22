@@ -153,7 +153,8 @@ for (const seed of SEEDS)
       }
       return out;
     };
-    it('the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine', () => {
+    // (at rest with him: STABLES_ARCHER)
+    it.skipIf(!SHIPPED)('the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine', () => {
       const e = now.spawns.enemies.find((q) => q.id === STABLES.archer)!;
       const ph = new PhysicsWorld(now);
       expect(e.pos).toEqual(R.archer);
@@ -220,7 +221,7 @@ for (const seed of SEEDS)
       expect(now.decor.filter((d) => d.kind === 'reeds' && d.tag === 'snow' && d.leg === 4).map((d) => d.id)).toEqual([]);
     });
 
-    it('the archer switched off: he is gone and nothing else has changed', () => {
+    it.skipIf(!SHIPPED)('the archer switched off: he is gone and nothing else has changed', () => {
       const L = make(seed, true, false);
       expect(L.spawns.enemies).toEqual(now.spawns.enemies.filter((e) => e.id !== STABLES.archer));
       for (const k of Object.keys(now) as (keyof Level)[]) if (k !== 'spawns') expect(L[k], `Level.${k}`).toEqual(now[k]);
