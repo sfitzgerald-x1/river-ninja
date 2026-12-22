@@ -21,11 +21,15 @@ const SEAL = 36, EDGE = 28;
 /** One seal: `at` = its x (over a head) or its place round the edge; `hx`, `hy` = where its keeper is (his head; or his bearing). */
 interface Seal { at: number; y: number; hx: number; hy: number }
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-/** Moves seals that would overlap just far enough apart, both by the same amount. */
-function apart(seals: Seal[], need: (a: Seal, b: Seal) => number, diff: (d: number) => number) {
-  for (let pass = 0; pass < 12; pass++) for (let i = 0; i < seals.length; i++) for (let j = i + 1; j < seals.length; j++) {
-    const a = seals[i], b = seals[j], d = diff(b.at - a.at), short = need(a, b) - Math.abs(d); if (short <= 1e-6) continue;
-    const by = (d < 0 ? -short : short) / 2; a.at -= by; b.at += by;
+/** Moves seals that would overlap just far enough apart, both by the same amount. `short`: how much further apart two must be. */
+function apart(seals: Seal[], short: (a: Seal, b: Seal) => number, diff: (d: number) => number, keep: (at: number) => number) {
+  for (let pass = 0; pass < 40; pass++) {
+    let moved = false;
+    for (let i = 0; i < seals.length; i++) for (let j = i + 1; j < seals.length; j++) {
+      const a = seals[i], b = seals[j], by = short(a, b); if (by <= 1e-4) continue;
+      const k = diff(b.at - a.at) < 0 ? -by / 2 : by / 2; a.at = keep(a.at - k); b.at = keep(b.at + k); moved = true;
+    }
+    if (!moved) return;
   }
 }
 const type = '"Iowan Old Style", Georgia, serif';
@@ -33,7 +37,7 @@ const type = '"Iowan Old Style", Georgia, serif';
 /** Where the camera looks over the ground, from the projection alone: what lies behind the camera projects mirrored, so its own
  *  projection says nothing. Two short steps from the player (always in view) give the camera's right; `ahead` is square to it. */
 export function bearing(project: ScreenProjector, from: Vec3, to: Vec3): number {
-  const o = project(from), ox = o.x, oy = o.y, x = project({ x: from.x + 0.25, y: from.y, z: from.z }), ax = x.x - ox, ay = x.y - oy, z = project({ x: from.x, y: from.y, z: from.z + 0.25 }), bx = z.x - ox, by = z.y - oy;
+  const o = project(from), ox = o.x, oy = o.y, x = project({ x: from.x + 0.02, y: from.y, z: from.z }), ax = x.x - ox, ay = x.y - oy, z = project({ x: from.x, y: from.y, z: from.z + 0.02 }), bx = z.x - ox, by = z.y - oy;
   const n = Math.hypot(ax, bx) || 1, rx = ax / n, rz = bx / n; let fx = -rz, fz = rx; if (fx * ay + fz * by > 0) { fx = -fx; fz = -fz; } // (ahead runs up the screen)
   const dx = to.x - from.x, dz = to.z - from.z; return Math.atan2(-(dx * fx + dz * fz), dx * rx + dz * rz); // (as on the screen: 0 right, π/2 down = behind him)
 }
@@ -90,13 +94,16 @@ export class KeeperMarks {
         } else if (player) { const a = bearing(project, player, pos); edge.push({ at: a, y: 0, hx: a, hy: 0 }); }
       }
       // Keepers in line with each other: their seals stand side by side, so that three never look like two.
-      apart(over, (a, b) => Math.sqrt(Math.max(0, (SEAL * s) ** 2 - (a.y - b.y) ** 2)), d => d);
+      const inside = (x: number) => clamp(x, 18 * s, w - 18 * s); for (const m of over) m.at = inside(m.at);
+      apart(over, (a, b) => Math.sqrt(Math.max(0, (SEAL * s) ** 2 - (a.y - b.y) ** 2)) - Math.abs(b.at - a.at), d => d, inside);
       for (const m of over) { c.save(); c.translate(m.at, m.y); c.scale(s, s); pointed(c, 13, m.at === m.hx ? Math.PI / 2 : Math.atan2(Math.max(1, m.hy - m.y), m.hx - m.at)); c.restore(); }
       // At the screen's edge, where the eye looks for them: nearly its whole rectangle, above the captions at the foot; its upper
       // corners rounder, clear of his health and the clock. On touch, drawn in to stop short of the buttons.
       const rx = w / 2 - 30 * s, clear = 24 * s;
       const place = (a: number) => { const u = Math.cos(a), v = Math.sin(a), n = v < 0 ? 3 : 8, q = (Math.abs(u) ** n + Math.abs(v) ** n) ** (-1 / n), x = u * q * rx, y = v * q * (h / 2 - (v < 0 ? 92 : 100) * s), k = reach(x, y, room.left - clear - w / 2, room.top - clear - h / 2); return { x: w / 2 + x * k, y: h / 2 + y * k }; };
-      apart(edge, (a, b) => { const m = a.at + wrap(b.at - a.at) / 2, p = place(m - 0.02), q = place(m + 0.02); return EDGE * s / Math.max(60, Math.hypot(q.x - p.x, q.y - p.y) / 0.04); }, wrap);
+      // (by their true distance on the screen: the way round the buttons has a corner)
+      const speed = (a: number) => { const p = place(a - 0.004), q = place(a + 0.004); return Math.max(60, Math.hypot(q.x - p.x, q.y - p.y) / 0.008); };
+      apart(edge, (a, b) => { const p = place(a.at), q = place(b.at), d = Math.hypot(q.x - p.x, q.y - p.y); return d < EDGE * s - 0.05 ? (EDGE * s - d) / Math.min(speed(a.at), speed(b.at)) : 0; }, wrap, a => a);
       for (const m of edge) { const p = place(m.at); c.save(); c.translate(p.x, p.y); c.scale(s, s); pointed(c, 9, m.hx); c.restore(); }
     }
     const k = this.last; if (!k || this.alpha <= 0) return;

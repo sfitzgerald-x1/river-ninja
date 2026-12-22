@@ -422,6 +422,7 @@ export class InkHud implements Hud {
     this.danger.update(dt, hud); if (!hud.paused) this.keepers.update(dt, hud.keepers);
     this.rewards.update(dt, hud);
     this.hearts.update(dt, hud.run?.uniqueKills);
+    if (hud.keepers?.open) this.gateCue.clear(); // (a gate with keepers says so itself, in their own line)
     this.gateCue.update(dt);
     this.cues.update(dt, hud);
     if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
