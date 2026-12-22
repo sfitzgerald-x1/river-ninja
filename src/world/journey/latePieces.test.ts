@@ -21,4 +21,16 @@ it('a planting north of a cut stands as planted, and one of its pieces changed, 
   const north = rows.filter((r) => r.solids > 0 && r.moved > 1 && !r.faults.length);
   expect(north.length, 'plantings north of a cut that stand as planted').toBeGreaterThan(0);
   for (const r of north) expectCaught(on, r.own);
+  // (Sol's review of 36990d176: a spread copy of the level lost its stretch record, so north of a cut every check "caught" something.
+  // Now the copy is refused, and the record is what the comparison rests on: a piece put back where it stood BEFORE the stretch is a fault)
+  expect(() => lateFaults({ ...on }, north[0].own)).toThrow(/copy/);
+  const p = north[0].own.planted.solids[0];
+  const b = on.solids.find((q) => q.id === p.id)!.box;
+  const was = [b.min.z, b.max.z];
+  [b.min.z, b.max.z] = [p.box.min.z, p.box.max.z];
+  try {
+    expect(lateFaults(on, north[0].own)).toEqual([expect.stringContaining(`solid ${p.id} `)]);
+  } finally {
+    [b.min.z, b.max.z] = was;
+  }
 }, 300_000);
