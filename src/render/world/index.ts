@@ -32,6 +32,7 @@ import { drillYard } from './drillYard';
 import { audienceHall } from './audienceHall';
 import { kingWall } from './kingWall';
 import { sakuraWatch } from './sakuraWatch';
+import { caveRock, caveCandle } from './cave';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -266,6 +267,10 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
       if (rampart?.parts.has(s)) continue;
       if (s.tag?.startsWith('camp-watch-')) { batch(s.box.min, f=>f.litter(sakuraWatch(s))); continue; }
+      if(s.tag==='cave-roof'||s.tag==='cave-side'||s.tag==='cave-boulder'||s.tag==='cave-stone') {
+        batch(s.box.min,f=>f.litter(caveRock(s,walls)));
+        continue;
+      }
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -296,6 +301,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(d.pos,f=>f.cherry(d,radius,terrain,d===camp?.tree),true);
       }
       if (d.kind==='routeMarker') {
+        if(d.tag==='cave-candle') batch(d.pos,f=>caveCandle(f,d));
         if (d.scale>0 && (d.tag==='banner' || d.tag==='flags' || d.tag==='chalk')) batch(d.pos, f=>f.marker(d, walls));
         continue;
       }
