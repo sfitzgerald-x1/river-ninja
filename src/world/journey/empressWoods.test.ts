@@ -7,6 +7,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { denseDepth, denseShare } from '../../mechanics/shared/growth';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { legBudgetProblems } from '../relief';
+import { inShort, levelDiff } from '../featureOnly.testkit';
 import { EMPRESS_WOODS, EMPRESS_WOODS_ON, EMPRESS_WOODS_TAG, empressOpen, inCrownLane } from './empressWoods';
 import { lateFaults, lateOwn, within, without } from './latePieces.testkit';
 import { longForm } from './mode';
@@ -42,8 +43,14 @@ for (const seed of SEEDS)
       expect(without(b.on.decor, b.own.decor)).toEqual(b.off.decor);
       expect(without(b.on.zones, b.own.zones)).toEqual(b.off.zones);
       expect(lateFaults(b.on, b.own)).toEqual([]);
-      for (const k of ['spawns', 'checkpoints', 'forts', 'paths'] as const) expect(b.on[k]).toEqual(b.off[k]);
-      expect([...b.on.terrain.heights]).toEqual([...b.off.terrain.heights]);
+      // (and EVERY field of the level, without rounding, any added later too: with its own pieces taken out it is the level without the woods — Sol)
+      const bare: Level = { ...b.on, solids: without(b.on.solids, b.own.solids), decor: without(b.on.decor, b.own.decor), zones: without(b.on.zones, b.own.zones) };
+      expect(inShort(levelDiff(b.off, bare))).toEqual([]);
+      // its own: trunks and plants with its tags or leg 2's undergrowth, dense growth; nothing else
+      const kinds = (v: { kind?: string; tag?: string }[]) => [...new Set(v.map((q) => `${q.kind ?? ''} ${q.tag ?? ''}`.trim()))].sort();
+      console.log(`EMPRESS WOODS seed ${seed} own: solids ${kinds(b.trunks).join(', ')}; decor ${kinds(b.plants).join(', ')}; zones ${kinds(b.growth).join(', ')}`);
+      expect(kinds(b.trunks)).toEqual(['trunk']);
+      expect(kinds(b.plants)).toEqual(['grass fern', 'grass shrub', `maple summer summer-wood ${EMPRESS_WOODS_TAG}`]);
       expect(legBudgetProblems(b.on)).toEqual(legBudgetProblems(b.off));
       expect(trees.length).toBeGreaterThan(150); // (the approved look: 160 … 169 on seeds 1–3)
       expect(trees.length).toBe(b.trunks.length);
