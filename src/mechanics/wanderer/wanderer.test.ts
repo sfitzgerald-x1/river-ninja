@@ -119,6 +119,31 @@ describe('the draw slash', () => {
       expect(w.r[0].alive()).toBe(true);
     });
 
+  /** A maze of dense growth (Level.growths) with one trail along z through it. */
+  const maze = (trailHalf: number): Level => ({
+    ...flatLevel(),
+    paths: [{ id: 'trail', points: [P(0, -30), P(0, 30)], width: 4, surface: 'earth' }],
+    growths: [{ id: 1, bounds: [{ x: -30, z: -30 }, { x: 30, z: -30 }, { x: 30, z: 30 }, { x: -30, z: 30 }], trails: ['trail'], trailHalf }],
+  });
+  it('in a maze of growth: draws along a clear trail, never into, out of or through the growth, and walks slower in it', () => {
+    const draws = (from: Vec3, to: Vec3, half: number) => {
+      const w = mk([ronin(50, from, yawToward(from, to))], to, maze(half));
+      manyHearts(w);
+      w.alertAll();
+      let fastest = 0;
+      let begun = 0;
+      w.run(1.5, undefined, () => {
+        if (act(w.r[0]) === 'drawTell') begun = 1;
+        else if (act(w.r[0]) === 'none') fastest = Math.max(fastest, Math.hypot(w.r[0].vel.x, w.r[0].vel.z));
+      });
+      return { begun, fastest };
+    };
+    expect(draws(P(0, 8), P(0, 0), 2.5).begun, 'along the trail').toBe(1);
+    expect(draws(P(8, 4), P(0, 0), 2.5).begun, 'out of the growth').toBe(0);
+    expect(draws(P(0, 4), P(7, 0), 2.5).begun, 'into the growth').toBe(0);
+    expect(draws(P(12, 14), P(12, 0), 2.5).fastest, 'deep in it').toBeLessThanOrEqual(4.7 + 0.05);
+  });
+
   it('a drop behind the player shortens his slide: he never goes over the edge', () => {
     // a 3 m platform; the player stands 2 m from its edge
     const w = mk([ronin(50, P(0, 8, 3))], P(0, 0, 3), flatLevel([solid(box3(-10, 0, -2, 10, 3, 12))]));
@@ -309,23 +334,34 @@ describe('the guard', () => {
   });
 
   it('a player hit by every attack still finds his front breakable before each next one', () => {
-    const w = guarding(3);
-    manyHearts(w);
-    const r = w.r[0];
-    r.health.hp = r.health.max = 9999;
-    strike(w, r, 'heavy', { heavy: true, pierce: true });
+    let least = Infinity;
     let landed = 0;
-    let open = false; // the plain guard was up since his last attack
-    let was = false;
-    w.run(40, undefined, () => {
-      const now = r.attacking();
-      if (now && !was && landed > 0) expect(open, 'no way in between two attacks').toBe(true);
-      if (now) open = false;
-      if (!now && was) landed = hurts(w).length;
-      was = now;
-      if (r.guard() === 'deflect' && r.view().stance === 'guard') open = true;
-    });
-    expect(landed).toBeGreaterThan(3);
+    for (const id of [50, 57, 64, 71, 78]) {
+      const w = mk([ronin(id, P(0, 3))], P(0, 0));
+      manyHearts(w);
+      const r = w.r[0];
+      r.health.hp = r.health.max = 9999;
+      w.alertAll();
+      expect(until(w, () => r.guard() === 'deflect', 3)).toBe(true);
+      strike(w, r, 'heavy', { heavy: true, pierce: true });
+      let open = 0; // s of plain guard since his last attack
+      let was = false;
+      let first = true;
+      w.run(40, undefined, () => {
+        const now = r.attacking();
+        if (now && !was) {
+          if (!first) least = Math.min(least, open);
+          first = false;
+          open = 0;
+        }
+        was = now;
+        if (r.guard() === 'deflect' && r.view().stance === 'guard') open += 1 / 60;
+      });
+      landed += hurts(w).length;
+    }
+    console.log(`his front is breakable for at least ${least.toFixed(2)} s between two attacks (${landed} landed)`);
+    expect(landed).toBeGreaterThan(15);
+    expect(least).toBeGreaterThan(0.75);
   });
 
   it('does not cover his back, and is down in every tell, strike and recovery', () => {
@@ -506,6 +542,23 @@ describe('the shuriken for a runner', () => {
       expect(threw).toBeGreaterThan(0);
       expect(hurts(w).filter((h) => h.p.kind === 'enemyShuriken').length > 0, turns ? 'turned' : 'straight on').toBe(!turns);
     }
+  });
+  it('a runner who changes direction 0.3 s after the throw is never hit: 20 of 20', () => {
+    let thrown = 0;
+    for (let k = 0; k < 20; k++) {
+      const w = mk([ronin(50 + k * 7, P((k % 5) - 2, 10 + (k % 4)))], P(0, 0));
+      manyHearts(w);
+      w.alertAll();
+      let threw = -1;
+      const turn = k % 2 ? 'right' : 'left';
+      w.run(8, () => w.input(threw >= 0 && w.sim.time - threw >= 0.3 ? [turn] : ['back']), () => {
+        if (threw < 0 && w.events('throw', (p) => p.ownerId === w.r[0].id).length) threw = w.sim.time;
+        return threw >= 0 && w.sim.time - threw > 2;
+      });
+      if (threw >= 0) thrown++;
+      expect(hurts(w).filter((h) => h.p.kind === 'enemyShuriken'), `run ${k}`).toHaveLength(0);
+    }
+    expect(thrown).toBe(20);
   });
   it('never at a player who stands, comes at him, or circles him', () => {
     expect(chase((v) => v.input([])).r[0].stats.throws).toBe(0);

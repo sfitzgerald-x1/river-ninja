@@ -1,4 +1,8 @@
 // THE RONIN (ninja class 'wanderer'): a lone duelist, an ordinary enemy (the Hollow Ronin is a boss: src/mechanics/ronin).
+// PLACEMENT, FOR LEVEL AUTHORS (the mechanics lead's ruling, 2026-12-22): PLACE HIM ALONE, as a duel. Never in a group with red
+// ninjas, anywhere: with two of them he adds 5 deaths in 240 to a player two hearts down, over the bar of 1 in 50. Never with
+// a heavy, a sorcerer or a berserker, nor where an archer has a clear shot at the same ground. This stands until a squad with
+// him is measured inside its bar. He draws only on open ground: give him a straight of 15 m or more, 3 m wide, clear of growth.
 //   DRAW SLASH  'rush' tell (the settle) → the line is fixed → a straight lunge that cuts as he passes → 'recover', his back
 //               to the player and the guard down: the opening
 //   CUT         'slash' tell → one swing → recovery (anim 'attack', attackPhase 'recovery') → perhaps a step back
@@ -23,7 +27,8 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx, typ
 import { classVariance, hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf } from '../shared/perception';
+import { denseDepth, denseSpeed, denseTouched } from '../shared/growth';
+import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
 import { chestOf, leadPoint, yawToward } from '../shared/targeting';
@@ -933,7 +938,7 @@ export class WandererActor implements EnemyActor {
     return found;
   }
   private goodSpot(ctx: SimContext, g: Vec3, paths: readonly [Vec3, Vec3][]): boolean {
-    if (this.inThicket(ctx, g) || this.dense(ctx, g)) return false;
+    if (this.overgrown(ctx, g)) return false;
     if (!ctx.physics.isFree(bodyBox({ pos: { x: g.x, y: g.y + MOVE.stepHeight, z: g.z }, radius: R * 0.95, height: H - MOVE.stepHeight }))) return false;
     for (const [a, b] of paths) {
       const dx = b.x - a.x;
@@ -1015,7 +1020,7 @@ export class WandererActor implements EnemyActor {
   private planLane(ctx: SimContext, yaw: number, want: number, maxDrop: number): number {
     const f = forwardFromYaw(yaw);
     let from = { ...this.pos };
-    if (this.inThicket(ctx, from)) return 0;
+    if (this.overgrown(ctx, from)) return 0;
     let ok = 0;
     for (let s = Math.min(AI.laneStep, want); ; s = Math.min(s + AI.laneStep, want)) {
       const x = this.pos.x + f.x * s;
@@ -1023,7 +1028,7 @@ export class WandererActor implements EnemyActor {
       if (!this.supported(ctx, from, x, z, maxDrop)) return ok;
       const y = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05).y;
       const next = { x, y, z };
-      if (this.inThicket(ctx, next)) return ok;
+      if (this.overgrown(ctx, next)) return ok;
       // (solids, live gates included; the ground itself was judged above)
       const box = bodyBox({ pos: { x, y: Math.max(y, from.y) + MOVE.stepHeight, z }, radius: R, height: H - MOVE.stepHeight });
       if (!ctx.physics.isFree(box)) return ok;
@@ -1032,13 +1037,10 @@ export class WandererActor implements EnemyActor {
       if (s >= want - 1e-9) return ok;
     }
   }
-  private inThicket(ctx: SimContext, at: Vec3): boolean {
-    return ctx.physics.inZone(bodyBox({ pos: at, radius: R, height: H }), 'thicket');
-  }
-  /** Inside a thicket marked as dense growth (contract Zone.dense), by the feet. */
-  private dense(ctx: SimContext, at: Vec3): boolean {
-    for (const z of ctx.level.zones) if (z.kind === 'thicket' && z.dense && at.x > z.box.min.x && at.x < z.box.max.x && at.z > z.box.min.z && at.z < z.box.max.z && at.y >= z.box.min.y && at.y < z.box.max.y) return true;
-    return false;
+  /** Any part of his body at `at` would be in a thicket or in dense growth of any kind (a zone, a hunt's, Level.growths). */
+  private overgrown(ctx: SimContext, at: Vec3): boolean {
+    const b = bodyBox({ pos: at, radius: R, height: H });
+    return ctx.physics.inZone(b, 'thicket') || denseTouched(ctx.physics, b);
   }
 
   // ---------------------------------------------------------------- the SHURIKEN for a runner
@@ -1051,7 +1053,7 @@ export class WandererActor implements EnemyActor {
       return;
     }
     const d = distXZ(this.pos, p.pos);
-    const run = this.dense(ctx, p.pos) ? W.flee.denseRun : MOVE.runSpeed;
+    const run = denseSpeed(MOVE.runSpeed, MOVE.dense.run, denseDepth(ctx, p.pos));
     this.leavingFor = this.awaySpeed(p, d) >= W.flee.speedFrac * run - 1e-6 && !this.facesMe(p) ? this.leavingFor + ctx.dt : 0;
     if (d < W.flee.endWithin || (this.facesMe(p) && d <= W.draw.maxRange)) this.escapeThrows = 0;
   }
@@ -1457,7 +1459,7 @@ export class WandererActor implements EnemyActor {
       this.prog = null;
       return 'arrived';
     }
-    const v = speed * this.variance.speed;
+    const v = walkerSpeed(ctx, this.pos, speed * this.variance.speed); // (dense growth slows him as it slows the player)
     if (hazardFor(ctx.physics, this.pos, R, H) && d > 1e-3) {
       // knocked into a hazard: the steerer refuses every way, so straight out
       this.wish = { x: ((goal.x - this.pos.x) / d) * v, z: ((goal.z - this.pos.z) / d) * v };

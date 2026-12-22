@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AbilityId } from '../../core/contract';
 import { fight, summary, type FightOptions } from './bench';
-import { WANDERER, WANDERER_ROW } from './index';
+import { WANDERER_ROW } from './index';
 
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const N = Number(env.RONIN_N ?? 60);
@@ -19,6 +19,30 @@ describe('measured fights', () => {
     expect(r.reduce((a, q) => a + q.breaks, 0)).toBeGreaterThan(0);
     expect(r.reduce((a, q) => a + q.draws, 0)).toBeGreaterThan(0);
   }, 60000);
+
+  // THE LEAD'S BAR (2026-12-22): mashing must not be the better way to fight him than reading him
+  it('no way of fighting him is both quicker and cheaper in hearts than reading him; none takes 60 s; a masher never kills him, nor dies', () => {
+    const n = 20;
+    const mid = (x: number[]) => [...x].sort((a, b) => a - b)[Math.floor(x.length / 2)];
+    const of = (who: FightOptions['who'], more: Partial<FightOptions> = {}) => rows({ scene: 'alone', hearts: 6, who, hp: restore.hp, slash: restore.drawDamage, ...more }, n);
+    const reader = of('reader');
+    const best = { time: mid(reader.map((r) => r.time)), lost: mid(reader.map((r) => r.lost)) };
+    expect(reader.every((r) => r.won)).toBe(true);
+    const said = [`reader ${best.time.toFixed(1)} s, ${best.lost}`];
+    for (const who of ['heavies', 'lights'] as const) {
+      const q = of(who, { hearts: 99 });
+      const it = { time: mid(q.map((r) => r.time)), lost: mid(q.map((r) => r.lost)) };
+      said.push(`${who} ${it.time.toFixed(1)} s, ${it.lost}, slowest ${Math.max(...q.map((r) => r.time)).toFixed(0)} s`);
+      expect(it.time < best.time && it.lost <= best.lost, `${who}: quicker and no dearer`).toBe(false);
+      expect(q.every((r) => r.won && r.time < 60), who).toBe(true);
+    }
+    const masher = of('masher', { seconds: 30 });
+    said.push(`masher loses ${mid(masher.map((r) => r.lost))}`);
+    Object.assign(WANDERER_ROW, restore);
+    console.log(said.join(' · '));
+    expect(masher.some((r) => r.won || r.died)).toBe(false);
+    expect(mid(masher.map((r) => r.lost))).toBeGreaterThanOrEqual(2);
+  }, 120_000);
 
   it.runIf(env.RONIN_BENCH === '1')('the tables', () => {
     const out: string[] = [];
@@ -56,16 +80,6 @@ describe('measured fights', () => {
     add('two reds without him, 2 down', { who: 'reader', down: 2 }, 4 * n, 'reds only');
     add('reds, 2 down', { who: 'reader', down: 2 }, 4 * n, 'reds');
     add('reds, 6 hearts', { who: 'reader' }, 4 * n, 'reds');
-    const G = WANDERER.guard as unknown as { bracedMax: number };
-    const was = G.bracedMax;
-    for (const [hp, brace] of [[110, 4.5], [120, 4], [120, 4.5], [130, 4]]) {
-      G.bracedMax = brace;
-      const row = `(info) ${hp} health, brace ${brace} s:`;
-      for (const who of ['reader', 'heavies', 'lights'] as const) add(`${row} ${who}`, { who, hp });
-      add(`${row} masher`, { who: 'masher', seconds: 30, hp });
-      add(`${row} reds, 2 down`, { who: 'reader', down: 2, hp }, 4 * n, 'reds');
-    }
-    G.bracedMax = was;
     Object.assign(WANDERER_ROW, restore);
     console.log(out.join('\n'));
   }, 3_600_000);

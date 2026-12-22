@@ -54,7 +54,6 @@ export const WANDERER = {
   /** SHURIKEN: at a player who is leaving (at most `perEscape`), or one who stands where he cannot get to. */
   flee: {
     speedFrac: 0.8, // of the run speed allowed where the player is, away from him …
-    denseRun: 4.7, // m/s: a run in dense growth
     after: 0.6, // … for this long
     minRange: 9,
     maxRange: 20,
