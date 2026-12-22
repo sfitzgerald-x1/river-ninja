@@ -206,7 +206,7 @@ interface Out {
   offTrail: { steps: number; off: number };
   /** (P_SEE) strikes he was dealt: seen by b's rule; first seen after his roll was due; chest in clear view ≥ 0.1 s; never in
    *  the frame; in the frame but never clear; and his pips by strikes seen / unseen */
-  see: { strikes: number; seen: number; late: number; chest: number; outOfFrame: number; hidden: number; pipsSeen: number; pipsUnseen: number; looks: number; himOff: number; beforeLaunch: number; hitBy: Record<'early' | 'late' | 'noTime' | 'dice' | 'refused' | 'never' | 'covered', number>; chestIn: number; chestSolid: number; chestCane: number; chestStem: number; hitLeads: number[]; shows: number[][]; spots: { k: number; deg: number; m: number; f: number; on: number }[]; openShown: number; openCaned: number; openCanedUnseen: number; diced: number; tiers: Record<string, { n: number; caned: number; unseenAtLaunch: number; hits: number; never: number; noTime: number }>; offHits: { n: number; never: number; noTime: number }; fell: string[]; kept: { why: 'no perceived position' | 'no search left' | 'nothing in view round it'; off: number; real: boolean }[] };
+  see: { strikes: number; seen: number; late: number; chest: number; outOfFrame: number; hidden: number; pipsSeen: number; pipsUnseen: number; looks: number; himOff: number; beforeLaunch: number; hitBy: Record<'early' | 'late' | 'noTime' | 'dice' | 'refused' | 'never' | 'covered', number>; chestIn: number; chestSolid: number; chestCane: number; chestStem: number; hitLeads: number[]; shows: number[][]; spots: { k: number; deg: number; m: number; f: number; on: number }[]; openShown: number; openCaned: number; openCanedUnseen: number; diced: number; tiers: Record<string, { n: number; caned: number; unseenAtLaunch: number; hits: number; never: number; noTime: number }>; offHits: { n: number; never: number; noTime: number }; fell: string[]; frame: { hit: 'never' | 'noTime' | ''; in0: boolean; inRead: boolean; ever: boolean; stays: boolean; better: boolean; free: number }[]; kept: { why: 'no perceived position' | 'no search left' | 'nothing in view round it'; off: number; real: boolean }[] };
   start: { x: number; z: number };
   /** (THE CAMERA GUARD) steps whose camera stood more than CAM_GUARD m from his shoulder point; the farthest (m) */
   camFar: number;
@@ -444,7 +444,7 @@ function drawnCaneBlocks(g: CaneGrid, eye: Vec3, q: Vec3, chest: Vec3, body: Vec
   }
   return false;
 }
-interface Strike { id: number; t0: number; rollAt: number; at: Vec3; framed: boolean; clear: boolean; seen: boolean; seenLate: boolean; chestRun: number; chestLong: boolean; pips: number; seenAt: number; plan: number; rolledAt: number; open?: 'shown' | 'caned' | 'off'; dice?: boolean; tier?: string; off?: boolean; why?: string }
+interface Strike { id: number; t0: number; rollAt: number; at: Vec3; framed: boolean; clear: boolean; seen: boolean; seenLate: boolean; chestRun: number; chestLong: boolean; pips: number; seenAt: number; plan: number; rolledAt: number; open?: 'shown' | 'caned' | 'off'; dice?: boolean; tier?: string; in0?: boolean; inRead?: boolean; ever?: boolean; stays?: boolean; better?: boolean; free?: number; off?: boolean; why?: string }
 
 function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
   const L = level();
@@ -555,7 +555,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
   const tellAt = new Map<number, number>();
   const cuts = new Map<number, number>();
   const rolls: number[] = [];
-  const o: Out = { chainPips: 0, cutPips: 0, chainLit: 0, chainCrossed: 0, chainRefused: 0, chainsHeard: 0, cutTellsOpened: 0, cutTellsHeard: 0, far: [], killedAs: [], offTrail: { steps: 0, off: 0 }, see: { strikes: 0, seen: 0, late: 0, chest: 0, outOfFrame: 0, hidden: 0, pipsSeen: 0, pipsUnseen: 0, looks: 0, himOff: 0, beforeLaunch: 0, hitBy: { early: 0, late: 0, noTime: 0, dice: 0, refused: 0, never: 0, covered: 0 }, chestIn: 0, chestSolid: 0, chestCane: 0, chestStem: 0, hitLeads: [], shows: [[], [], []], spots: [], openShown: 0, openCaned: 0, openCanedUnseen: 0, diced: 0, tiers: {}, offHits: { n: 0, never: 0, noTime: 0 }, fell: [], kept: [] }, start: { x: 0, z: 0 }, shelteredTells: 0, camFar: 0, camMax: 0, snareCount: null, hitsWhileDown: 0, snares: 0, trips: 0, cutsAfterTrip: 0, tripViolations: 0, pips: 0, died: false, arrived: false, t: 0, woken: 0, firstCut: '-', unwarned: 0, multiCut: 0, maxUpdating: 0, asleepUpdating: 0, tells: 0, assassinated: false, trace: 2166136261, killed: 0, waves: 0, longestLull: 0, stillTell: -1, stillDeath: -1, glade: false, walked: 0, overCap: '', maxCorpses: 0, startPips: 0, hearts: 0, windows: [], windowKills: 0, pipFrom: { target: 0, sameWave: 0, nextWave: 0, off: 0 } };
+  const o: Out = { chainPips: 0, cutPips: 0, chainLit: 0, chainCrossed: 0, chainRefused: 0, chainsHeard: 0, cutTellsOpened: 0, cutTellsHeard: 0, far: [], killedAs: [], offTrail: { steps: 0, off: 0 }, see: { strikes: 0, seen: 0, late: 0, chest: 0, outOfFrame: 0, hidden: 0, pipsSeen: 0, pipsUnseen: 0, looks: 0, himOff: 0, beforeLaunch: 0, hitBy: { early: 0, late: 0, noTime: 0, dice: 0, refused: 0, never: 0, covered: 0 }, chestIn: 0, chestSolid: 0, chestCane: 0, chestStem: 0, hitLeads: [], shows: [[], [], []], spots: [], openShown: 0, openCaned: 0, openCanedUnseen: 0, diced: 0, tiers: {}, offHits: { n: 0, never: 0, noTime: 0 }, fell: [], frame: [], kept: [] }, start: { x: 0, z: 0 }, shelteredTells: 0, camFar: 0, camMax: 0, snareCount: null, hitsWhileDown: 0, snares: 0, trips: 0, cutsAfterTrip: 0, tripViolations: 0, pips: 0, died: false, arrived: false, t: 0, woken: 0, firstCut: '-', unwarned: 0, multiCut: 0, maxUpdating: 0, asleepUpdating: 0, tells: 0, assassinated: false, trace: 2166136261, killed: 0, waves: 0, longestLull: 0, stillTell: -1, stillDeath: -1, glade: false, walked: 0, overCap: '', maxCorpses: 0, startPips: 0, hearts: 0, windows: [], windowKills: 0, pipFrom: { target: 0, sameWave: 0, nextWave: 0, off: 0 } };
   const glade = hunt?.glades?.[0] ?? null;
   let restFrom = -1, rested = false;
   // (P_SEE) the strikes open on him, and what of each he has seen
@@ -567,6 +567,7 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
   const strikes = new Map<number, Strike>();
   const closeStrike = (s: Strike) => {
     strikes.delete(s.id);
+    if (s.in0 !== undefined) o.see.frame.push({ hit: s.pips && (s.why === 'never' || s.why === 'noTime') ? s.why : '', in0: s.in0, inRead: !!s.inRead, ever: !!s.ever, stays: !!s.stays, better: !!s.better, free: s.free ?? 0 });
     if (s.seen) o.see.seen++;
     else if (!s.framed) o.see.outOfFrame++;
     else o.see.hidden++;
@@ -597,6 +598,28 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
     if (s.dice) return 'dice';
     if (s.plan < 0) return 'never';
     return s.plan > t - FIXED_DT ? 'noTime' : 'refused';
+  };
+  // DOES HE STAY IN THE FRAME? (the Lead's question.) Asked as each strike opens and again when he can be read (P_READ, else 0.2 s in): is any point of
+  // his body in the frame with no solid or ground before it (the canes left out)? And would the place still be so READ + REACT later (0.45 s: 0.2 s
+  // to read him, 0.25 s to react), the runner and his camera carried on at his present velocity, his heading unchanged?
+  const READ_AT = READ || 0.2, STAY = READ_AT + REACT;
+  const shows = (eye: SightEye, feet: Vec3): boolean => sees({ enemy: { pos: feet, presence: 1 }, eye, clear: (q) => !w.sim.physics.raycast(eye.pos, q) });
+  const later = (eye: SightEye): SightEye => ({ ...eye, pos: { x: eye.pos.x + p.vel.x * STAY, y: eye.pos.y, z: eye.pos.z + p.vel.z * STAY } });
+  /** the places of the in-view ring round where he REALLY is that the arrival's rules allow now, and how many still show then */
+  const places = (h: B, eye: SightEye): { free: number; stay: number } => {
+    const A = APPEARMOD as B, ctx = w.sim.context(lastInput, FIXED_DT), yaw = A.playerView(p).yaw, count = { n: 0 }, accept = h.appearFilter(), then = later(eye);
+    let free = 0, stay = 0;
+    for (let i = 0; i < 2 * A.APPEAR.bearings; i++)
+      for (const d of A.APPEAR.radii) {
+        const a = yaw + (i * Math.PI) / A.APPEAR.bearings, x = p.pos.x + Math.sin(a) * d, z = p.pos.z + Math.cos(a) * d;
+        const g = w.sim.physics.groundHeight(x, z, p.pos.y + 1.5).y;
+        if (!Number.isFinite(g)) continue;
+        const pos = A.restedAt(ctx, { x, y: g + 0.001, z });
+        if (A.inCameraFrame(ctx, p, { x, y: pos.y + CHEST_UP, z }) === null || A.checkAppear(ctx, h, p, { ...p.pos }, pos, count, accept, { allowView: true }) !== null) continue;
+        free++;
+        if (shows(then, pos)) stay++;
+      }
+    return { free, stay };
   };
   /** (the switch on) WHY an arrival found no spot in view: the in-view search's own ring round him (its bearings and radii) walked
    *  again as the strike opened — none of it in the camera's frame; the ones in it hidden by a solid or the terrain (or his own
@@ -685,6 +708,17 @@ function walk(bot: Bot, seed: number, activation = true, limitS = 0): Out {
           const hx = v.pos.x - p.pos.x, hz = v.pos.z - p.pos.z, turn = Math.atan2(hx, hz) - cam.yaw;
           o.see.spots.push({ k, deg: Math.round((Math.atan2(Math.sin(turn), Math.cos(turn)) * 180) / Math.PI), m: +Math.hypot(hx, hz).toFixed(1), f: +(n / 35).toFixed(3), on: +(inF / 35).toFixed(3) });
         }
+      }
+      if (ARRIVAL) {
+        if (s.in0 === undefined) {
+          s.in0 = shows(eye, s.at);
+          s.stays = shows(later(eye), s.at);
+          const n = (APPEARMOD as B).edgeToleranceFor((APPEARMOD as B).HUNT_EDGE_TOLERANCE, () => places(h, eye));
+          s.free = n.free;
+          s.better = n.stay > 0;
+        }
+        if (Math.abs(w.sim.time - s.t0 - READ_AT) < FIXED_DT / 2) s.inRead = shows(eye, v.pos);
+        if (!s.ever && shows(eye, v.pos)) s.ever = true;
       }
       const presence = v.presence ?? 1, q = { x: v.pos.x, y: v.pos.y + 1.3, z: v.pos.z };
       // (as it OPENS: is its chest on screen by the game's own rule, which knows no canes; and is a drawn cane before it?)
@@ -1388,6 +1422,13 @@ describe.runIf(RUN)('THE HUNT on the real forest (journey seed 1, 48 hunters, th
             if (ARRIVAL?.inView) {
               const K = outs.flatMap((q) => q.see.kept), of = (why3: string) => K.filter((k) => k.why === why3), em = of('nothing in view round it');
               console.log(`[forest kept] ${bot} · seed ${SEED}: ${K.length} strikes kept a first choice out of view: no perceived position ${of('no perceived position').length}, no search left ${of('no search left').length}, nothing in view round the perceived position ${em.length}${em.length ? ` (that position off by median ${median(em.map((k) => k.off)).toFixed(2)} m, most ${Math.max(...em.map((k) => k.off)).toFixed(2)}; round his real one a spot was free ${em.filter((k) => k.real).length})` : ''}`);
+            }
+            {
+              const F = outs.flatMap((q) => q.see.frame), say = (d: typeof F) => `${d.length}: in view as it arrived, gone by ${READ || 0.2} s ${d.filter((x) => x.in0 && !x.inRead).length} · in view at both ${d.filter((x) => x.in0 && x.inRead).length} · not in view as it arrived, in it by ${READ || 0.2} s ${d.filter((x) => !x.in0 && x.inRead).length} · in view only later ${d.filter((x) => !x.in0 && !x.inRead && x.ever).length} · never ${d.filter((x) => !x.in0 && !x.inRead && !x.ever).length}; its place would NOT still show ${((READ || 0.2) + REACT).toFixed(2)} s on ${d.filter((x) => !x.stays).length}, and one that would was free for ${d.filter((x) => !x.stays && x.better).length} of them`;
+              console.log(`[forest stays] ${bot} · seed ${SEED} | no time to roll ${say(F.filter((x) => x.hit === 'noTime'))}`);
+              console.log(`[forest stays] ${bot} · seed ${SEED} | never seen ${say(F.filter((x) => x.hit === 'never'))}`);
+              console.log(`[forest stays] ${bot} · seed ${SEED} | ALL strikes ${say(F)}`);
+              console.log(`[forest rate] ${bot} · seed ${SEED}: ${(n2 / (sum((q) => q.t) / 60)).toFixed(1)} strikes a minute`);
             }
             if (ARRIVAL?.inView) console.log(`[forest fell back] ${bot} · seed ${SEED}: ${sum((q) => q.see.fell.length)} of ${n2} arrivals not in view | ${Object.entries(fell).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · ') || '-'}`);
             console.log(`[forest outline] ${bot} · seed ${SEED} · how much of an arriving hunter in the frame shows: ${[0.2, 0.4, 0.6].map((at, k) => { const d = outs.flatMap((q) => q.see.shows[k]); return `${at} s: ${d.length} hunters, median ${(100 * median(d)).toFixed(0)}%, under half ${pc2(d.filter((x) => x < 0.5).length, d.length)}, nothing ${pc2(d.filter((x) => x === 0).length, d.length)}`; }).join(' · ')}`);
