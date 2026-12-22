@@ -32,8 +32,9 @@ const D = DRILL_YARD, G3 = ARROW_WALK.g3, S3 = WEST.s3;
 /** a zone on a floor: from half a metre under it to head height */
 const over = (x0: number, z0: number, x1: number, z1: number, floor: number): Box3 => box3(x0, floor - 0.5, z0, x1, floor + 2.4, z1);
 
-/** the TERRACE shrine's spot, the approved sheet's (a later brief said z 888) */
-const TERRACE_AT = { x: -28, z: 886 };
+/** the TERRACE shrine's spot: 3 m of level floor all round (the sheet's (−28, 886) had 2 m to the terrace face's edge, x −26). The
+ *  main way passes 11 m off, so the zone over the hall stair's exit lights it */
+const TERRACE_AT = { x: -29, z: 888 };
 
 export const PALACE_SHRINES: readonly PalaceShrine[] = [
   {
@@ -50,7 +51,7 @@ export const PALACE_SHRINES: readonly PalaceShrine[] = [
   {
     key: 'TERRACE', name: 'Terrace shrine', ...TERRACE_AT, toward: [-32, 878.5], lantern: [-0.8, 0.9],
     zones: [
-      over(S3.pass[0] - 0.5, S3.z1 + 0.2, S3.pass[1] + 0.5, 879, terrace), // the hall stair's exit (the main way turns west here, 9 m short of the shrine)
+      over(S3.pass[0] - 0.5, S3.z1 + 0.2, S3.pass[1] + 0.5, 879, terrace), // the hall stair's exit (the main way turns west here, 11 m short of the shrine)
       over(WEST.g5.x1, 879, -27, 893, terrace), // the strip along the terrace face's landing (z 880 … 892)
     ],
   },
