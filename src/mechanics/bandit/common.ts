@@ -29,23 +29,103 @@ const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];
  * the larger end width / 2, so a point beyond that from EVERY segment is dry and the answer is identical. (The engine's
  * waterAt measures with Math.hypot, which allocates: the King's planner samples thousands of cells.)
  */
-export function waterAtNear(phys: PhysicsWorld, x: number, z: number): ReturnType<PhysicsWorld['waterAt']> {
-  for (const r of phys.level.rivers) {
-    const pts = r.points;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i];
-      const b = pts[i + 1];
-      const ex = b.x - a.x;
-      const ez = b.y - a.y;
-      const l2 = ex * ex + ez * ez || 1;
-      const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / l2));
-      const dx = x - (a.x + ex * t);
-      const dz = z - (a.y + ez * t);
-      const half = Math.max(r.widths[i], r.widths[i + 1]) / 2 + 0.01;
-      if (dx * dx + dz * dz <= half * half) return phys.waterAt(x, z);
-    }
+export function waterAtNear(phys: PhysicsWorld, x: number, z: number, near?: RiverSegments): ReturnType<PhysicsWorld['waterAt']> {
+  const rivers = phys.level.rivers;
+  if (near) {
+    // only the segments that can reach the area `near` was built for (riverSegmentsNear): the same test on each
+    const s = near.segs;
+    for (let k = 0; k < near.n; k += 2) if (segReaches(rivers[s[k]], s[k + 1], x, z)) return phys.waterAt(x, z);
+    return null;
   }
+  for (const r of rivers) for (let i = 0; i < r.points.length - 1; i++) if (segReaches(r, i, x, z)) return phys.waterAt(x, z);
   return null;
+}
+
+/** Is x / z within river `r`'s segment `i`'s larger end half-width (+ 1 cm)? (waterAtNear's broad-phase test) */
+function segReaches(r: PhysicsWorld['level']['rivers'][number], i: number, x: number, z: number): boolean {
+  const a = r.points[i];
+  const b = r.points[i + 1];
+  const ex = b.x - a.x;
+  const ez = b.y - a.y;
+  const l2 = ex * ex + ez * ez || 1;
+  const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / l2));
+  const dx = x - (a.x + ex * t);
+  const dz = z - (a.y + ez * t);
+  const half = Math.max(r.widths[i], r.widths[i + 1]) / 2 + 0.01;
+  return dx * dx + dz * dz <= half * half;
+}
+
+/** Tests compare the planner's warm with and without the river-segment narrowing; the game leaves it on. */
+export const RIVER_NEAR = { on: true };
+
+/** The river segments that can reach an area (pairs: river index, segment index, in the first `n` entries of `segs`).
+ *  `segs` is sized ONCE (riverSegmentsBuffer: two entries per segment of the level) and never grows. */
+export interface RiverSegments {
+  readonly segs: Int32Array;
+  n: number;
+}
+
+/** The narrowing's domain: river points within ± RIVER_DOMAIN m (far outside any level). There a segment's projection is
+ *  exact to well under 1e-9 m against the 1 cm margin, so a segment left out provably cannot reach a sample; a level with
+ *  a river point beyond it takes the full query (riverSegmentsNear answers null). */
+export const RIVER_DOMAIN = 1e5;
+
+/** A buffer for riverSegmentsNear / narrowSegments: two entries per river segment of the level, allocated once. */
+export function riverSegmentsBuffer(phys: PhysicsWorld): RiverSegments {
+  return { segs: new Int32Array(2 * riverSegmentCount(phys)), n: 0 };
+}
+function riverSegmentCount(phys: PhysicsWorld): number {
+  let n = 0;
+  for (const r of phys.level.rivers) n += Math.max(0, r.points.length - 1);
+  return n;
+}
+
+/**
+ * Fill `out` with every river segment whose reach (its bounding box grown by its larger end half-width + 1 cm) overlaps
+ * the box x0..x1 / z0..z1, read LIVE from the level's rivers (rebuild it whenever the area or the step changes). For a
+ * point inside the box, waterAtNear over this list answers exactly as over every segment: a segment left out cannot
+ * reach any point of the box. (perf: the King's planner warm sampled 25–50 points a cell, each over all the journey's
+ * 450 segments — 60 % of his update in his fort.)
+ */
+export function riverSegmentsNear(phys: PhysicsWorld, x0: number, z0: number, x1: number, z1: number, out: RiverSegments): RiverSegments | null {
+  const rivers = phys.level.rivers;
+  // the full query instead: a river point outside the narrowing's domain, or more segments than the buffer was sized for
+  // (a river edited longer since): never a grown buffer
+  if (2 * riverSegmentCount(phys) > out.segs.length) return null;
+  for (const r of rivers) for (const p of r.points) if (!(Math.abs(p.x) <= RIVER_DOMAIN && Math.abs(p.y) <= RIVER_DOMAIN)) return null;
+  let n = 0;
+  for (let ri = 0; ri < rivers.length; ri++)
+    for (let i = 0; i < rivers[ri].points.length - 1; i++)
+      if (segBoxOverlaps(rivers[ri], i, x0, z0, x1, z1)) {
+        out.segs[n++] = ri;
+        out.segs[n++] = i;
+      }
+  out.n = n;
+  return out;
+}
+
+/** riverSegmentsNear for a smaller box, from a list already built for a box containing it (the same test, fewer
+ *  candidates). */
+export function narrowSegments(phys: PhysicsWorld, from: RiverSegments, x0: number, z0: number, x1: number, z1: number, out: RiverSegments): RiverSegments {
+  // (out is sized as `from` is: a subset never outgrows it)
+  const rivers = phys.level.rivers;
+  const s = from.segs;
+  let n = 0;
+  for (let k = 0; k < from.n; k += 2)
+    if (segBoxOverlaps(rivers[s[k]], s[k + 1], x0, z0, x1, z1)) {
+      out.segs[n++] = s[k];
+      out.segs[n++] = s[k + 1];
+    }
+  out.n = n;
+  return out;
+}
+
+/** Does river `r`'s segment `i`, grown by its larger end half-width + 1 cm, overlap the box x0..x1 / z0..z1? */
+function segBoxOverlaps(r: PhysicsWorld['level']['rivers'][number], i: number, x0: number, z0: number, x1: number, z1: number): boolean {
+  const a = r.points[i];
+  const b = r.points[i + 1];
+  const half = Math.max(r.widths[i], r.widths[i + 1]) / 2 + 0.01;
+  return !(Math.min(a.x, b.x) - half > x1 || Math.max(a.x, b.x) + half < x0 || Math.min(a.y, b.y) - half > z1 || Math.max(a.y, b.y) + half < z0);
 }
 
 /** Is a body of `radius` / `height` with its feet at `feet` inside (or dipping into) a hazard zone? */

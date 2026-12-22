@@ -2200,7 +2200,7 @@ export class Motor implements MotorView {
    *  for that one stay: only LOCAL.denseSprintEarn of real sprinting in the clear earns the next, so weaving over the edge
    *  keeps none. */
   private denseSprint = 0;
-  /** Seconds he has now been sprinting in the clear (a dash with the sprint key pressed at its end is not a sprint). */
+  /** Seconds he has now been sprinting on foot in the clear (a dash or a wall run with the sprint key held is not a sprint). */
   private clearSprint = 0;
   private updateDense(): void {
     const dt = this.ctx.dt;
@@ -2212,7 +2212,7 @@ export class Motor implements MotorView {
       if (was === 0) this.denseSprint = this.clearSprint >= LOCAL.denseSprintEarn ? clamp(speed, run, MOVE.sprintSpeed) : 0;
       this.clearSprint = 0;
     } else if (!this.sprintHeld || speed <= run) this.clearSprint = 0;
-    else if (this.mode !== 'dodge' && this.mode !== 'airDash') this.clearSprint += dt;
+    else if (this.mode === 'ground' && this.grounded && !this.crouched) this.clearSprint += dt; // (his feet on the ground: a wall run, a slide, a roll or a flight at speed keeps what he has and earns nothing)
     if (this.denseSprint > 0) {
       this.denseSprint = run + (this.denseSprint - run) * Math.exp(-dt / LOCAL.denseSprintOut);
       if (!this.sprintHeld || speed <= run || this.denseSprint < run + 0.1) this.denseSprint = 0;
