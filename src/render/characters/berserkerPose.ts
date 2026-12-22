@@ -45,6 +45,7 @@ export class BerserkerPose {
   private readonly palm = new T.Quaternion();
   private readonly transform = new T.Matrix4();
   private previous?: CharacterView['anim'];
+  private armed = false;
   private spentAfter?: CharacterView['anim'];
   private clock = 0;
   private blend = 1;
@@ -90,8 +91,9 @@ export class BerserkerPose {
       this.startLean = this.lean;
       this.startTurn = this.turn;
       for (let i = 0; i < 2; i++) this.from[i].towards(this.hands[i], 1);
-      this.blend = this.previous && this.previous !== 'sit' && this.previous !== 'standUp' && a !== 'attack' ? 0 : 1;
+      this.blend = this.armed && a !== 'attack' ? 0 : 1;
       this.previous = a;
+      this.armed = true;
     }
     this.clock += dt;
     this.blend = Math.min(1, this.blend + dt / (a === 'rush' || a === 'hurt' ? 0.089 : 0.135));
@@ -150,11 +152,13 @@ export class BerserkerPose {
 
   rest(v: CharacterView, r: Rig, dt: number) {
     const seated = v.anim === 'sit' || v.anim === 'standUp';
-    const carried = this.previous && this.previous !== 'sit' && this.previous !== 'standUp';
+    const carried = this.armed;
+    // Draw on the first frame of rising. Returning to camp never disarms him.
+    if (v.anim !== 'sit') this.armed = true;
     this.previous = v.anim;
     this.clock += dt;
     this.ties(r, !seated);
-    if (seated) {
+    if (!this.armed) {
       r.parts.sword.matrixWorld.makeScale(0, 0, 0);
       r.parts.offhand.matrixWorld.makeScale(0, 0, 0);
       return;
