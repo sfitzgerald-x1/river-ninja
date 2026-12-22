@@ -170,7 +170,7 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     wall(t.x0, t.x1, t.wall[1], t.into[1], t.y0, t.cliff, 'sakura-gate-rock');
   }
   for (const [x, z, r, up] of S.screen) {
-    const s = P.solid(box3(x - r, h(x, z) - 0.6, z - r, x + r, Math.min(h(x, z) + up, S.screenTop), z + r), 'rock', { tag: 'rock', shape: 'cylinder' });
+    const s = P.solid(box3(x - r, h(x, z) - 0.6, z - r, x + r, Math.min(h(x, z) + up, S.screenTop), z + r), 'rock', { tag: 'rock', shape: 'cylinder', group: S.group }); // (the group: World Art draws these seven as one fall)
     s.climbable = false;
     standing.push(s.box);
   }
