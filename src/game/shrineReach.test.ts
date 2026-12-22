@@ -13,7 +13,7 @@ import { createPlayer } from '../mechanics/player';
 import { driveRoute } from '../poc/world/routeDriver';
 import { buildJourney } from '../world/ascent/journey';
 import { SHRINE_RADIUS, ShrineTracker, shrineInReach, shrinesOf, validReturnPose } from './resume';
-import { farPatches, shrineBarrierProblems } from './shrineBarriers';
+import { farPatchProblem, farPatches, shrineBarrierProblems } from './shrineBarriers';
 
 const SEEDS = [1, 2, 3];
 const T = { timeout: 600_000 };
@@ -78,12 +78,12 @@ describe('the journey: every resume shrine', () => {
     });
 
     it(`seed ${seed}: none within 5 m of the far side of a barrier`, T, () => {
-      // KNOWN, and allowed only while the reach rule refuses every place of it: the palace's Forecourt shrine stands over the foot
-      // of the last stairwell, 5.5 m below and 3.7 m off. (Not on every branch: absent, nothing is excused.)
-      const L = journey(seed);
-      const excused = farPatches(L).filter((p) => p.shrine === 'Forecourt shrine' && p.dy < -5 && p.counts === null).length;
-      expect(excused).toBeLessThanOrEqual(1);
-      expect(shrineBarrierProblems(L).filter((m) => !(excused && m.includes("'Forecourt shrine'")))).toEqual([]);
+      // KNOWN: the palace's Forecourt shrine over the foot of the last stairwell, 5.5 m below it, until the shrine moves. ONE patch,
+      // at that place and only while the reach rule refuses all of it: any other fault of that shrine is reported.
+      const L = journey(seed), all = shrineBarrierProblems(L);
+      const known = farPatches(L).filter((p) => p.shrine === 'Forecourt shrine' && p.counts === null && Math.hypot(p.at.x + 23.5, p.at.y - 72.5, p.at.z - 908.5) < 1.5).map(farPatchProblem);
+      expect(known.length).toBeLessThanOrEqual(1);
+      expect(all.filter((m) => !known.includes(m))).toEqual([]);
     });
   }
 
