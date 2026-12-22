@@ -14,7 +14,7 @@ import { LEG3_SLOT, slotFaces } from '../relief';
 import { SHRINE, VISION } from '../shrines';
 import { Parts, fallenSpan } from './kit';
 import { crossingDeck, feet, fightGround, fence, shrine, torii } from './leg2';
-import { STREAM_DECK_OF, STREAM_DECK_ON, streamDeck } from './streamDeck';
+import { oldStreamDeck, STREAM_DECK_OF, STREAM_DECK_ON, streamDeck } from './streamDeck';
 import type { JourneyCtx, LegStructures } from './types';
 
 type XZ = [number, number];
@@ -189,6 +189,7 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   // middle slice — where the axis-aligned deck was, so no solid id moves — and the deck's record (the validator's oriented
   // bridge, the boards path World Art draws it from); its other slices are applied at the end of the build (`journeyStreamDeck`)
   const SD = STREAM_DECK_ON.on ? streamDeck(pts('stream-bridge'), phys, P.hf) : null;
+  const oldDeck = SD ? oldStreamDeck(pts('stream-bridge'), phys, ctx.terrain) : null;
   if (SD) {
     STREAM_DECK_OF.set(ctx.terrain, SD);
     const m = SD.bands[SD.mid];
@@ -201,10 +202,11 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   } else crossingDeck(P, phys, 'stream-bridge', pts('stream-bridge'), 3);
   {
     // stepping stones 4 m downstream (the stream runs west, +x): a line along z at the bridge's x + 4
-    const deck = P.out.checks.bridges.find((b) => b.name === 'stream-bridge');
-    const x = SD ? SD.stones.x : deck ? (deck.box.min.x + deck.box.max.x) / 2 + 4 + (deck.box.max.x - deck.box.min.x) / 2 : 40;
-    const z0 = SD ? SD.stones.z0 : deck ? deck.box.min.z : 336;
-    const z1 = SD ? SD.stones.z1 : deck ? deck.box.max.z : 346;
+    // (the old straight deck's x, whichever deck is built: the stones stay where they are)
+    const deck = oldDeck ?? P.out.checks.bridges.find((b) => b.name === 'stream-bridge');
+    const x = deck ? (deck.box.min.x + deck.box.max.x) / 2 + 4 + (deck.box.max.x - deck.box.min.x) / 2 : 40;
+    const z0 = deck ? deck.box.min.z : 336;
+    const z1 = deck ? deck.box.max.z : 346;
     const spots: { z: number; wet: boolean }[] = [];
     for (let z = z0 - 3; z <= z1 + 3; z += 1.5) spots.push({ z, wet: !!phys.waterAt(x, z) });
     const first = spots.findIndex((q) => q.wet);
@@ -602,6 +604,9 @@ export function gatesWood(
   // (the solids the trunks keep clear of: the leg's, the relief's rocks and the ground's own; the assembly's later rock pass is
   // cleared round each trunk)
   const solids: { box: Box3; tag?: string }[] = [...P.out.solids, ...ctx.ground.solids].map((q) => ({ box: q.box, tag: q.tag }));
+  // (the stream bridge: the wood keeps off the OLD straight deck's wider box, so its trees are the same with either deck)
+  const oldDeck = STREAM_DECK_ON.on ? oldStreamDeck((ctx.layout.paths.find((q) => q.id === 'stream-bridge')?.points ?? []).map(([x, y, z]) => ({ x, y, z })), phys, ctx.terrain) : null;
+  if (oldDeck) solids.push({ box: oldDeck.box, tag: 'bridge' });
   const boxGap = (a: Box3, b: Box3) => Math.max(a.min.x - b.max.x, b.min.x - a.max.x, a.min.z - b.max.z, b.min.z - a.max.z);
   // (a route's wash: its half-width + W.wash)
   const routes = ctx.layout.paths.map((p) => ({ pts: p.points.map(([x, , z]) => ({ x, z })), half: (p.width ?? 0) / 2 }));

@@ -1,9 +1,9 @@
 // THE STREAM BRIDGE (./streamDeck.ts; the user: "I would rather the bridge keep with the path", then "a cobblestone bridge with
 // railing", the red lacquered timber): its railings are solid, and must be neither a trap nor a shortcut (the captain, 7f6e4fb2).
 // Seeds 1-3; 1-12 in the long form.
-//  - the build: the railings add their posts and move nothing; the stepping stones are as with the old deck (to 2 mm: a top is rounded), and
-//    the gates' wood loses no tree. The old deck, a wide box square to the map, pushed a tree aside or away on four of twelve seeds that this
-//    one leaves in its place: each stands by the wood's own rule, 5 m or more off the road's middle;
+//  - the build: the railings add their posts and move nothing; everything else in the level — the stepping stones, the gates' wood, the
+//    camp's woods built after it — is as with the old straight deck, ids and all;
+//  - THE STONE HE STANDS ON IS THE STONE HE SEES: over the whole lane, sills included, within 3 cm of the drawn surface (Sol on #528);
 //  - the walk: 2.8 m clear between the rails, open at both ends; walked, run and sprinted both ways without leaving the ground;
 //  - the real player along, into, over and round the rails: without a jump he never goes over, never stops, keeps the speed his
 //    heading leaves him; he stands on no rail; nothing holds him at an end or from the stream;
@@ -17,9 +17,8 @@ import { setupReal } from '../../mechanics/enemies/testkit';
 import { createPlayer } from '../../mechanics/player';
 import { MOVE } from '../../mechanics/shared/tuning';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
-import { LEG3 } from './leg3';
 import { longForm } from './mode';
-import { STREAM_DECK, STREAM_DECK_ON, STREAM_RAIL } from './streamDeck';
+import { STREAM_DECK, STREAM_DECK_ON, STREAM_RAIL, STREAM_SILL } from './streamDeck';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 1_800_000;
@@ -54,33 +53,23 @@ for (const seed of SEEDS)
       rails = on.solids.filter((s) => s.tag === 'bridge-rail');
     }, T);
 
-    it('the railings add their posts and move nothing; the stones are as with the old deck, and no tree of the wood is lost or stands nearer than its rule', () => {
+    it('the railings add their posts and move nothing; every other solid and plant is as with the old deck, ids and all', () => {
       expect(on.solids.filter((s) => s.tag !== 'bridge-rail')).toEqual(plain.solids);
       for (const k of Object.keys(plain) as (keyof Level)[]) if (k !== 'solids') expect(on[k], `Level.${k}`).toEqual(plain[k]);
       const old = make(seed, false, false);
       const pick = (L: Level, tag: string) => bare(L.solids.filter((s) => s.tag === tag && s.leg === 3));
       expect(pick(on, 'stepping-stone').length).toBeGreaterThan(0);
-      const stones = (L: Level) => L.solids.filter((s) => s.tag === 'stepping-stone' && s.leg === 3).map((s) => [s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, s.box.max.y, s.box.max.z]);
-      const [now, was] = [stones(on), stones(old)];
+      const rest = (L: Level) => L.solids.filter((q) => !(q.leg === 3 && /^bridge/.test(q.tag ?? '')));
+      const [now, was] = [rest(on), rest(old)];
       expect(now.length).toBe(was.length);
-      now.forEach((b, i) => b.forEach((v, k) => expect(Math.abs(v - was[i][k]), `stone ${i}`).toBeLessThan(0.002)));
-      // the wood: the same trees in the same order, but for at most two spots beside the deck, by the wood's own rules: a tree the old
-      // deck had made step aside (its old spot within `step` m of the one it keeps now), or one it had left no room for at all
-      const spot = (s: Solid) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 });
-      const [has, had] = [new Set(pick(on, 'trunk')), new Set(pick(old, 'trunk'))];
-      const only = (L: Level, other: Set<string>) => L.solids.filter((q) => q.tag === 'trunk' && q.leg === 3 && !other.has(bare([q])[0])).map(spot);
-      const [more, gone] = [only(on, had), only(old, has)];
-      expect(pick(on, 'trunk').filter((t) => had.has(t))).toEqual(pick(old, 'trunk').filter((t) => has.has(t)));
-      if (more.length) console.log(`STREAM WOOD seed ${seed}: ${more.map((q) => `(${q.x.toFixed(2)}, ${q.z.toFixed(2)}), ${Math.abs(uv(q).v).toFixed(2)} m off the middle`).join('; ')}; with the old deck instead at ${gone.map((q) => `(${q.x.toFixed(2)}, ${q.z.toFixed(2)})`).join(', ') || 'no spot'}`);
-      expect(more.length).toBeLessThanOrEqual(2);
-      expect(gone.length).toBeLessThanOrEqual(more.length);
-      for (const g of gone) expect(Math.min(...more.map((q) => Math.hypot(q.x - g.x, q.z - g.z))), `the tree at (${g.x}, ${g.z})`).toBeLessThanOrEqual(LEG3.wood.step);
-      for (const q of more) {
-        expect(Math.abs(uv(q).v)).toBeGreaterThan(LEG3.wood.maple.d[0] - 0.005);
-        expect(Math.abs(uv(q).u)).toBeLessThan(D.length / 2 + 2);
-      }
-      const trees = (L: Level, but: { x: number; z: number }[]) => L.decor.filter((d) => d.tag === 'gates-wood').map((d) => d.pos).filter((t) => !but.some((q) => Math.hypot(q.x - t.x, q.z - t.z) < 0.01));
-      expect(trees(on, more)).toEqual(trees(old, gone));
+      for (let k = 0; k < was.length; k++) expect(now[k], `solid #${was[k].id} ${was[k].tag ?? ''}`).toStrictEqual(was[k]);
+      // (its plants: the same, but for undergrowth cleared under the turned deck's own footprint, a little wider at two corners)
+      const mine = new Set(on.decor.map((d) => d.id));
+      const kept = old.decor.filter((d) => mine.has(d.id));
+      expect(on.decor.length, 'none added').toBe(kept.length);
+      for (let k = 0; k < kept.length; k++) expect(on.decor[k], `decor #${kept[k].id}`).toStrictEqual(kept[k]);
+      for (const d of old.decor) if (!mine.has(d.id)) expect(Math.hypot(d.pos.x - D.cx, d.pos.z - D.cz), `${d.kind} #${d.id} gone`).toBeLessThan(8);
+      expect(on.decor.filter((d) => d.tag === 'gates-wood').length).toBe(old.decor.filter((d) => d.tag === 'gates-wood').length);
     }, T);
 
     it('outside the 2.8 m walk, 0.933 m over the deck, open ends, one unbroken row a side; no slot beside them that holds a body', () => {
@@ -151,6 +140,27 @@ for (const seed of SEEDS)
       }
       return r;
     };
+
+    it('the stone he stands on is the stone he sees: within 3 cm of the drawn deck and sills, over the whole lane', () => {
+      const ph = new PhysicsWorld(on);
+      let worst = 0;
+      let at = '';
+      let sill = 0;
+      const [hl, run, drop] = [D.length / 2, STREAM_SILL.run, STREAM_SILL.drop];
+      // (World Art's surface: the boards level, then a straight fall along the bridge; the ground itself where it stands higher)
+      for (let u = -hl - run + 0.08; u <= hl + run - 0.08; u += 0.04)
+        for (let v = -1.25; v <= 1.2501; v += 0.05) {
+          const q = P(u, v);
+          const drawn = Math.max(D.top - drop * Math.max(0, (Math.abs(u) - hl) / run), ph.terrainHeight(q.x, q.z));
+          const off = Math.abs(ph.groundHeight(q.x, q.z).y - drawn);
+          if (Math.abs(u) > hl && drawn > ph.terrainHeight(q.x, q.z)) sill++;
+          if (off > worst) (worst = off), (at = `u ${u.toFixed(2)} v ${v.toFixed(2)}`);
+        }
+      const n = on.solids.filter((q) => q.tag === STREAM_SILL.tag).length;
+      console.log(`STREAM STONE seed ${seed}: walked and drawn at most ${(worst * 100).toFixed(1)} cm apart (${at}), ${sill} samples on open sill; ${n} sill pieces`);
+      expect(sill).toBeGreaterThan(40); // (0.13 m² of it lies open on seeds 1–3: the banks cover the rest)
+      expect(worst).toBeLessThanOrEqual(0.03);
+    }, T);
 
     it('the deck is level; the higher bank comes up through its end as a slope he walks, and no step is left at either end', () => {
       expect(new Set(on.solids.filter((s) => s.tag === 'bridge-slice' || (s.tag === 'bridge' && Math.abs(s.box.max.y - D.top) < 1e-6 && Math.abs((s.box.min.x + s.box.max.x) / 2 - D.cx) < 3)).map((s) => s.box.max.y)).size).toBe(1);

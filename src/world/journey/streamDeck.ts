@@ -13,17 +13,20 @@ import type { Level } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Parts } from './kit';
+import { crossingDeck } from './leg2';
 import type { JourneyCtx, LegStructures } from './types';
 
 export const STREAM_DECK = { width: 2.8, overhang: 1.75, bearing: 1.5, slice: 0.25, depth: 0.32, flush: 0.02 };
 /** World Art's approved drawing (rn/world-art-gate-bridge): the rail's centre line `v` from the deck's, its ends ± `u`, its top over
  *  the deck; `r` and `every`: the collision's round posts (their inner side at 1.46: just inside the drawn posts' faces, 1.4765) */
 export const STREAM_RAIL = { v: 1.61, u: 4.138, top: 0.933, r: 0.15, every: 0.3 };
-/** THE STONE SILLS: off each end of the level deck, its whole width, easing down `drop` m over `run` m in slices `slice` m deep (≈ 2 cm a
- *  step). The banks fall away sideways, so a corner of the deck stood 13 cm over the ground 1.2 m off the middle of the way; where the
- *  ground stands higher the sill is simply under it. It begins `under` m inside the deck's end, level with it: the deck's own slices, cut
- *  square to the map inside a turned deck, leave a small triangle open at each end's corner (that was the 13 cm). Outside the railings: nobody is held to a rail over its steps */
-export const STREAM_SILL = { under: 0.6, run: 1, drop: 0.17, slice: 0.12, tag: 'bridge-sill' };
+/** THE STONE SILLS: off each end of the level deck, its whole width, easing down `drop` m over `run` m along the BRIDGE, as World Art
+ *  draws them. The banks fall away sideways, so a corner of the deck stood 13 cm over the ground 1.2 m off the middle of the way;
+ *  where the ground stands higher there is no sill. It begins `under` m inside the deck's end, level with it: the deck's own slices, cut
+ *  square to the map inside a turned deck, leave a small triangle open at each end's corner. The slope is laid in cells, `slice` m
+ *  along z by at most `cell` m along x, each at the slope's height at its own middle: within 3 cm of the drawn stone everywhere
+ *  (Sol on #528: strips across the whole width were up to 10 cm off it, the slope being turned to the map). Outside the railings */
+export const STREAM_SILL = { under: 0.6, run: 1, drop: 0.17, slice: 0.12, cell: 0.3, tag: 'bridge-sill' };
 export const STREAM_DECK_ON = { on: true, rails: true };
 export function streamDeck(route: Vec3[], phys: PhysicsWorld, hf: { height(x: number, z: number): number }) {
   const D = STREAM_DECK;
@@ -115,12 +118,16 @@ export function streamDeck(route: Vec3[], phys: PhysicsWorld, hf: { height(x: nu
   const bz = (q: Box3) => (q.min.z + q.max.z) / 2;
   const midIdx = bands.reduce((m, q, i) => (Math.abs(bz(q) - c.z) < Math.abs(bz(bands[m]) - c.z) ? i : m), 0);
   const aabb = box3(r3(Math.min(...corners.map((q) => q.x))), r3(Math.min(...tops) - D.depth), r3(zMin), r3(Math.max(...corners.map((q) => q.x))), top, r3(zMax));
-  // (the stepping stones' line, exactly where it was: from the box the old axis-aligned deck had — `crossingDeck`'s rule, the
-  // wet stretch's x-span + 1.2 m each side (≥ 3 m wide), its z-ends ± 1.75 m — never from this deck's bounding box)
-  const wetXs = smp.slice(i0, i1 + 1).map((q) => q.x);
-  const oldW = Math.max(3, Math.max(...wetXs) - Math.min(...wetXs) + 2.4);
-  const stones = { x: (Math.min(...wetXs) + Math.max(...wetXs)) / 2 + 4 + oldW / 2, z0: Math.min(smp[i0].z, smp[i1].z) - 1.75, z1: Math.max(smp[i0].z, smp[i1].z) + 1.75 };
-  return { cx: r3(c.x), cz: r3(c.z), yaw: Math.atan2(f.x, f.z), length: r3(length), width: D.width, top, tops, ends, corners, bands, mid: midIdx, aabb, stones };
+  return { cx: r3(c.x), cz: r3(c.z), yaw: Math.atan2(f.x, f.z), length: r3(length), width: D.width, top, tops, ends, corners, bands, mid: midIdx, aabb };
+}
+/** THE OLD STRAIGHT DECK of this crossing, by its own rule (`crossingDeck`), laid on a sheet of its own and never built: the stepping
+ *  stones and the gates' wood keep their places from ITS box, so both stand exactly as they do without the turned deck, and nothing that
+ *  is built after the wood is renumbered (Sol on #528) */
+export function oldStreamDeck(route: Vec3[], phys: PhysicsWorld, terrain: JourneyCtx['terrain']): { box: Box3 } | null {
+  const sheet = new Parts(terrain, 3, 0);
+  crossingDeck(sheet, phys, 'stream-bridge', route, 3);
+  const deck = sheet.out.checks.bridges.find((b) => b.name === 'stream-bridge');
+  return deck ? { box: deck.box } : null;
 }
 /** the stream deck, once per terrain: leg 3 computes it, the late slices reuse it */
 export const STREAM_DECK_OF = new WeakMap<object, ReturnType<typeof streamDeck>>();
@@ -132,38 +139,49 @@ export function journeyStreamDeck(ctx: JourneyCtx): LegStructures {
   const SD = STREAM_DECK_OF.get(ctx.terrain) ?? streamDeck(route, phys, P.hf);
   if (!SD) return P.out;
   SD.bands.forEach((b, i) => { if (i !== SD.mid) P.solid(b, 'wood', { tag: 'bridge-slice', key: `stream-bridge-${i}` }); });
-  for (const b of streamSills(SD)) P.solid(b, 'stone', { tag: STREAM_SILL.tag });
+  for (const b of streamSills(SD, P.hf)) P.solid(b, 'stone', { tag: STREAM_SILL.tag });
   if (STREAM_DECK_ON.rails) for (const b of streamRails(SD)) P.solid(b, 'wood', { tag: 'bridge-rail', shape: 'cylinder' }).slideTop = true;
   return P.out;
 }
-/** the sills' slices: each the largest box inside the turned sill over its band along z, at the sill's height at its own centre */
-export function streamSills(SD: NonNullable<ReturnType<typeof streamDeck>>): Box3[] {
+/** the sills' pieces, over the turned sill: its level part in strips along x, its slope in cells; none where the ground covers it */
+export function streamSills(SD: NonNullable<ReturnType<typeof streamDeck>>, hf: { height(x: number, z: number): number }): Box3[] {
   const S = STREAM_SILL;
   const f = { x: Math.sin(SD.yaw), z: Math.cos(SD.yaw) };
   const hl = SD.length / 2;
   const hw = SD.width / 2;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   const out: Box3[] = [];
+  const lay = (x0: number, x1: number, z0: number, z1: number, top: number) => {
+    const at: [number, number][] = [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [(x0 + x1) / 2, (z0 + z1) / 2]];
+    if (at.every(([x, z]) => hf.height(x, z) >= top)) return;
+    out.push(box3(r3(x0), r3(top - STREAM_DECK.depth), r3(z0), r3(x1), r3(top), r3(z1)));
+  };
   for (const end of [-1, 1]) {
     const c = [[hl - S.under, -hw], [hl + S.run, -hw], [hl + S.run, hw], [hl - S.under, hw]].map(([u, v]) => ({ x: SD.cx + f.x * u * end + f.z * v, z: SD.cz + f.z * u * end - f.x * v }));
-    const xsAt = (z: number): [number, number] | null => {
+    const past = (x: number, z: number) => ((x - SD.cx) * f.x + (z - SD.cz) * f.z) * end - hl; // m beyond the deck's end, along the bridge
+    const zs = c.map((q) => q.z);
+    const n = Math.ceil((Math.max(...zs) - Math.min(...zs)) / S.slice);
+    for (let k = 0; k < n; k++) {
+      const z0 = Math.min(...zs) + k * S.slice;
+      const z1 = Math.min(Math.max(...zs), z0 + S.slice);
+      // (its span at the band's own middle: the edge is a staircase half in, half out of the drawn one, by 7 cm at most)
+      const zm = (z0 + z1) / 2;
       const xs: number[] = [];
       for (let i = 0; i < 4; i++) {
         const [p, q] = [c[i], c[(i + 1) % 4]];
-        if ((p.z - z) * (q.z - z) <= 0 && Math.abs(q.z - p.z) > 1e-9) xs.push(p.x + ((z - p.z) * (q.x - p.x)) / (q.z - p.z));
+        if ((p.z - zm) * (q.z - zm) <= 0 && Math.abs(q.z - p.z) > 1e-9) xs.push(p.x + ((zm - p.z) * (q.x - p.x)) / (q.z - p.z));
       }
-      return xs.length >= 2 ? [Math.min(...xs), Math.max(...xs)] : null;
-    };
-    const z1 = Math.max(...c.map((q) => q.z));
-    for (let z = Math.min(...c.map((q) => q.z)); z < z1 - 1e-6; z += S.slice) {
-      const zb = Math.min(z1, z + S.slice);
-      const [A, B] = [xsAt(z + 1e-6), xsAt(zb - 1e-6)];
-      if (!A || !B) continue;
-      const [lo, hi] = [Math.max(A[0], B[0]), Math.min(A[1], B[1])];
-      if (hi - lo < 0.15) continue;
-      const u = Math.abs(((lo + hi) / 2 - SD.cx) * f.x + ((z + zb) / 2 - SD.cz) * f.z);
-      const top = r3(SD.top - S.drop * Math.max(0, Math.min(1, (u - hl) / S.run)));
-      out.push(box3(r3(lo), r3(top - STREAM_DECK.depth), r3(z), r3(hi), top, r3(zb)));
+      const [lo, hi] = [Math.min(...xs), Math.max(...xs)];
+      if (!(hi - lo > 0.05)) continue;
+      // where this band passes the deck's end: level on the deck's side of it, sloping on the other
+      const lip = Math.max(lo, Math.min(hi, SD.cx + (hl * end - (zm - SD.cz) * f.z) / f.x));
+      const [level, slope] = end > 0 ? [[lo, lip], [lip, hi]] : [[lip, hi], [lo, lip]];
+      if (level[1] - level[0] > 0.01) lay(level[0], level[1], z0, z1, SD.top);
+      const m = slope[1] - slope[0] > 0.01 ? Math.ceil((slope[1] - slope[0]) / S.cell) : 0;
+      for (let i = 0; i < m; i++) {
+        const [x0, x1] = [slope[0] + ((slope[1] - slope[0]) * i) / m, slope[0] + ((slope[1] - slope[0]) * (i + 1)) / m];
+        lay(x0, x1, z0, z1, SD.top - S.drop * Math.max(0, Math.min(1, past((x0 + x1) / 2, zm) / S.run)));
+      }
     }
   }
   return out;
