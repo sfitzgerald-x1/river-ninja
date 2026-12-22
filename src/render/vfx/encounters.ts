@@ -1,3 +1,4 @@
+import { FIRE_AIR } from './fireTell';
 import * as T from 'three';
 import type { Vec3 } from '../../core/math';
 import type { FireZoneView, GroundSampler } from '../../core/contract';
@@ -370,7 +371,7 @@ export class Encounters {
     }
     this.p.copy(pos); this.p.y = floor + 0.3;
     this.brush(this.p, Stamp.Mist, 1.5, 0.9, 0, orange, 0.28 * on);
-    this.chargeMark(pos.x, pos.y, pos.z, floor, power);
+    if (!FIRE_AIR.on) this.chargeMark(pos.x, pos.y, pos.z, floor, power); // (study: her charge shows on her alone)
     return side;
   }
   /** The ground tell under her charge: a crimson ink pool soaking out under her, an ember

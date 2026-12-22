@@ -29,6 +29,12 @@ export const LIT_FLARE = 0.2;
  *  the mechanics' extra 0.3 m is a body's radius — a body touching the drawn band is hit (the Lead's ruling). Nothing
  *  lit lies outside it. */
 export const FIRE_GRACE = 0;
+/** STUDY (the user: "remove this from all enemies, I dont like it aesthetically"): with `on`, a warning paints nothing on the floor.
+ *  Where the fire will break out, embers rise off the ground to chest height in a shimmer of heat, denser until it burns. */
+export const FIRE_AIR = { on: false };
+/** Embers per metre (at the start of the warning, and at its end), and how high they rise (m). */
+const EMBERS: [number, number] = [9, 11], EMBER_RISE = 1.5;
+const spark = new T.Color('#ffb340'), glow = new T.Color('#ff7a2a'), haze = new T.Color('#e08a4a');
 /** A fixed hash in [0, 1) (stroke lengths and flick heights; no allocation, no Rng). */
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const up = new T.Vector3(0, 1, 0);
@@ -400,7 +406,8 @@ export class FireTell {
       if (n === 1 && (span !== this.runA1[i] || (span > 0 && start !== this.runA0[i]))) { this.runB0[i] = start; this.runB1[i] = span; this.edgeRuns[i] = 2; }
     }
     // A ring's warning also covers the ground it will SWEEP as it closes: its whole interior, inside each way's wall.
-    if (warning && this.diameter) this.interior(stamps, ringRadius, this.diameter / 2, warnK);
+    if (warning && this.diameter && !FIRE_AIR.on) this.interior(stamps, ringRadius, this.diameter / 2, warnK);
+    if (warning && FIRE_AIR.on) { if (this.diameter) this.coming(stamps, camera, time, warnK * this.warnFor); else this.rushing(stamps, camera, time, warnK * this.warnFor); }
     for (let i = 0; i < this.edges; i++) {
       const runs = this.edgeRuns[i];
       if (!runs) continue;
@@ -456,6 +463,7 @@ export class FireTell {
         // band's outer edge) and within a wall's reach (roomSag: measured at the ring's own radius, as conservative).
         const half = span * 0.74, outerSag = band ? half * half / (2 * (ringRadius + hb)) : 0;
         const roomSag = band ? half * half / (2 * Math.max(0.3, ringRadius)) : 0;
+        if (warning && FIRE_AIR.on) { this.rising(stamps, camera, time, i, len, warnK, hb, room); continue; }
         if (warning) {
           // About to burn here: the exact ground it will hurt in oxblood ink, its true edges as thin lines brightening and
           // pulsing faster toward the moment it can. No orange, no flames: nothing here burns yet.
@@ -554,7 +562,7 @@ export class FireTell {
     for (let i = 0; i < this.edges && !live; i++) live = this.edgeRuns[i] > 0;
     if (live && !warning) this.embers(t, flash, ringRadius, camera, stamps);
     // A lane's seep fills it as its warning builds (an armed lane: over its warning phase; lit, it is the fire's).
-    if (!this.diameter) {
+    if (!this.diameter && !(warning && FIRE_AIR.on)) {
       if (!this.armed) this.seep(t, flash, stamps);
       else if (warning) this.seep(warnK, this.dropAt === this.dropAt ? 0 : Math.max(0, warnK * 5 - 4), stamps);
     }
@@ -761,6 +769,62 @@ export class FireTell {
   }
   /** The warning's embers, gathering as it builds: a lane's drift in from its edges toward the axis; a ring's toward the
    *  centre where it ignites; brightening just before. Camera-facing beads just above the ground. */
+  /** What a ring's fire is going to do, shown before it does: every quarter of a second a thin row of sparks sets out from its edge and runs
+   *  in, low over the ground, at the very speed the fire will have. `elapsed`: s into the warning. */
+  private coming(stamps: Batch, camera: T.PerspectiveCamera, time: number, elapsed: number) {
+    const speed = this.radius / this.duration;
+    this.clipStart = 0; this.clipSpan = 0;
+    for (let row = 0; row < 3; row++) {
+      const gone = elapsed - 0.08 - row * 0.25; if (gone <= 0) continue;
+      const front = this.radius - this.diameter / 2 - speed * gone; if (front < 0.4) continue;
+      for (let i = 0; i < this.edges; i++) {
+        if (!this.edgeRuns[i]) continue; // (behind a wall it does not burn)
+        const next = (i + 1) % this.edges;
+        for (let k = 0; k < 2; k++) {
+          const s = i * 5 + k + row * 311, u = (k + 0.2 + 0.6 * hash(s)) / 2, reach = front + 0.22 * (hash(s + 1) - 0.5); if (!this.ground(i, reach)) continue;
+          const y = this.p.y, f = reach / this.radius; this.p.copy(this.centre).addScaledVector(this.spoke[i], f * (1 - u)).addScaledVector(this.spoke[next], f * u);
+          this.p.y = y + 0.1 + 0.14 * Math.abs(Math.sin(time * 9 + s)); const size = 0.085 + 0.05 * hash(s + 2);
+          this.m.compose(this.p, camera.quaternion, this.scale.set(size, size * 1.7, 1)); this.add(stamps, hash(s + 3) < 0.5 ? spark : glow, Math.min(1, gone * 12) * (1 - 0.18 * row) * this.fade, Stamp.Bead, size);
+        }
+      }
+    }
+  }
+  /** A lane's: rows of sparks across it that run from her end to the far one, the first of them there as it lights. */
+  private rushing(stamps: Batch, camera: T.PerspectiveCamera, time: number, elapsed: number) {
+    const speed = this.lineLength / Math.max(0.2, this.warnFor * 0.85), across = Math.max(4, Math.round(this.laneHalf * 5)); this.clipStart = 0; this.clipSpan = 0;
+    for (let row = 0; row < 3; row++) for (let trail = 0; trail < 2; trail++) {
+      const at = speed * (elapsed - row * 0.1) - 0.45 * trail; if (at <= 0 || at >= this.lineLength) continue;
+      for (let k = 0; k < across; k++) {
+        const s = row * 97 + trail * 31 + k * 7, off = this.laneHalf * 0.94 * (2 * (k + 0.5) / across - 1), u = Math.min(this.lineLength, Math.max(0, at + 0.25 * (hash(s) - 0.5) - 0.35 * (off / this.laneHalf) ** 2));
+        const step = Math.min(this.laneSteps, Math.round(u / this.lineLength * this.laneSteps)), idx = off > 0 ? quarterCap + step : (this.edges - quarterCap - step) % this.edges; if (this.deep[idx]) continue;
+        this.p.set(this.endA.x + this.lineDir.x * u - this.lineDir.z * off, this.points[idx].y + 0.1 + 0.16 * Math.abs(Math.sin(time * 11 + s)), this.endA.z + this.lineDir.z * u + this.lineDir.x * off);
+        const size = (0.12 + 0.05 * hash(s + 2)) * (trail ? 0.75 : 1);
+        this.m.compose(this.p, camera.quaternion, this.scale.set(size, size * 1.7, 1)); this.add(stamps, trail ? glow : spark, (trail ? 0.7 : 1) * this.fade, Stamp.Bead, size);
+      }
+    }
+  }
+  /** The warning in the air over edge `i` (its middle in `base`, `along` and `across` its axes): a ring's over the whole width of its
+   *  band, drifting the way it will close; a lane's from its edge in to its middle. Nothing past a wall's reach (`room`). */
+  private rising(stamps: Batch, camera: T.PerspectiveCamera, time: number, i: number, len: number, warnK: number, hb: number, room: number) {
+    const ring = this.diameter > 0, ox = this.out.x, oz = this.out.z, ax = this.along.x, az = this.along.z, dense = ring ? 1 : 2, n = Math.max(1, Math.round(len * EMBERS[1] * dense)), some = (EMBERS[0] + (EMBERS[1] - EMBERS[0]) * warnK) / EMBERS[1];
+    const outer = ring ? Math.min(hb, room) : 0, inner = ring ? -hb : -this.laneHalf; if (ring && outer <= -hb) return;
+    // A breath of heat over it.
+    for (let k = 0; k < Math.max(1, Math.round(len / (ring ? 0.6 : 1.1))); k++) {
+      const s = i * 7 + k * 3, u = (hash(s) - 0.5) * len, d = inner + (outer - inner) * hash(s + 5), wave = 0.75 + 0.25 * Math.sin(time * 5 + s * 1.7), tall = (0.6 + 0.8 * warnK) * wave;
+      this.p.set(this.base.x + ax * u + ox * d, this.base.y + tall * 0.45, this.base.z + az * u + oz * d);
+      this.m.compose(this.p, camera.quaternion, this.scale.set(0.7, tall, 1)); this.add(stamps, haze, (0.05 + 0.1 * warnK) * wave * this.fade, Stamp.Mist, 0.35);
+    }
+    // The embers break out of the ground: large and bright where they start, along its edges first of all (nine in ten of them), so that
+    // the eye finds its border; smaller and fainter as they climb.
+    for (let k = 0; k < n; k++) {
+      const s = i * 61 + k * 13; if (hash(s + 1) > some) continue;
+      const rate = 0.9 + 0.7 * hash(s + 2), life = time * rate + hash(s + 3), cycle = Math.floor(life), a = life - cycle, q = s + 0.37 * (cycle % 97), u = (hash(q + 4) - 0.5) * len, side = hash(q + 6), near = 0.16 * hash(q + 7);
+      let d = side < (ring ? 0.45 : 0.93) ? outer - near * (ring ? 1 : 0.7) : ring && side < 0.9 ? inner + near : inner + (outer - inner) * hash(q + 5); if (ring) d -= 0.4 * a * a; // (the way it will close)
+      const high = a ** 1.5 * EMBER_RISE * (0.6 + 0.4 * warnK) * (0.55 + 0.45 * hash(q + 8)), sway = 0.06 * Math.sin(time * 6 + s) * a, alpha = Math.min(1, a * 14) * (1 - a) ** 0.8 * this.fade, size = (0.1 + 0.07 * hash(q + 9)) * (1 - 0.6 * a) * (0.8 + 0.35 * warnK) * (ring ? 1 : side < 0.93 ? 1.3 : 0.8);
+      this.p.set(this.base.x + ax * (u + sway) + ox * d, this.base.y + 0.07 + high, this.base.z + az * (u + sway) + oz * d); this.tint.copy(a < (ring ? 0.3 : 0.45) ? spark : glow);
+      this.m.compose(this.p, camera.quaternion, this.scale.set(size * 1.5, size * (1.7 + 2 * a), 1)); this.add(stamps, this.tint, alpha, Stamp.Bead, size);
+    }
+  }
   private embers(t: number, flash: number, ringRadius: number, camera: T.PerspectiveCamera, stamps: Batch) {
     this.clipStart = 0; this.clipSpan = 0;
     this.q.copy(camera.quaternion);
