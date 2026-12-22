@@ -164,11 +164,11 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
     const g = (P?.legs.find((s) => s.leg === 3)?.checks as { gorge?: { west: Box3; east: Box3 } } | undefined)?.gorge;
     if (g) { g.west.min.x -= GORGE_OUTER; g.east.max.x += GORGE_OUTER; }
   }
+  // (the ledge outside the Hollow Ronin's fort, closed: the terrain coder's; its stones take unused ids, before the late pieces)
+  closeRoninLedge(level);
   // A LEG's LATE STRUCTURES (`LegStructures.late`, the journey coder's cemetery): applied LAST — after every solid, zone,
   // decor and spawn this assembly adds (its late solids, the spawn catch above) — so nothing on main renumbers
   if (P) for (const s of P.legs) for (const a of s.late ?? []) { const ids = idsAbove(level); applyLeg(level, a.structures, { ...ids, ninja: Math.max(a.ninja, ids.ninja), group: a.group }); }
-  // (the ledge outside the Hollow Ronin's fort, closed: the terrain coder's; last, before the stretch)
-  closeRoninLedge(level);
   return level;
 }
 

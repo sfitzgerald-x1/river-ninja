@@ -81,7 +81,7 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       const ids = got.map((s) => s.id);
       expect(ids).toEqual(ids.map((_, i) => ids[0] + i));
       expect(ids[0]).toBe(RONIN_FIRST[seed]);
-      const LATER = new Set(['palace-gallery', 'palace-wall', 'ledge-cap']);
+      const LATER = new Set(['palace-gallery', 'palace-wall']);
       type LateOf = { late?: { structures: { applied?: { solids: [number, number] } } }[] };
       const lateRanges = (JOURNEY_PARTS.get(level)?.legs ?? []).flatMap((s) => (s as unknown as LateOf).late ?? []).map((a) => a.structures.applied?.solids).filter((r): r is [number, number] => !!r);
       const isLate = (id: number) => lateRanges.some(([a, b]) => id >= a && id < b);

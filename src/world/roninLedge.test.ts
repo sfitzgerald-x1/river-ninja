@@ -1,13 +1,14 @@
 // THE LEDGE OUTSIDE THE RONIN's FORT (`roninLedge.ts`), on the finished journey:
-//  - NOWHERE TO STAND on it, every 0.25 m, from its south end to the rock beside the fall, but where the cap stone lies;
-//  - THE REAL PLAYER, dropped along its whole length, base kit: he never comes to rest up there;
-//  - THE ROCK west of the fall is whole;
-//  - NOTHING ELSE MOVES: against the same level with only this step off.
+//  - NOWHERE TO STAND on the ridge or on the rock west of the fall, every 6 cm, by the motor's own rule, but under the stones;
+//  - NOTHING ELSE MOVES, ids included, outside that patch: against the same level with only this step off;
+//  - THE REAL PLAYER, dropped and running along both crests, base kit, never gets his feet down on them;
+//  - HIS FIGHT is the same.
 // Seeds 1, 2, 3 and 100; JOURNEY_LONG=1: 1 – 12 and 100.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, MAX_WALK_SLOPE_DEG } from '../core/contract';
 import { emptyInput } from '../core/input';
 import { Sim } from '../core/sim';
+import type { Vec3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { createPlayer } from '../mechanics/player';
 import { roninFight, shrineArena } from '../mechanics/ronin/bots';
@@ -33,6 +34,20 @@ function stands(hf: Heightfield, x: number, z: number): boolean {
   return Math.abs(hf.height(qx, qz) - sup) <= 0.1;
 }
 
+/** a body of the real player's put somewhere, with a speed, a stick and presses; the first tick it is on its feet inside `inside` */
+function touches(sim: Sim, p: ReturnType<typeof createPlayer>, at: Vec3, vel: Vec3, move: { x: number; y: number }, inside: (q: Vec3) => boolean): Vec3 | null {
+  p.respawn(at, sim.context(emptyInput(), FIXED_DT));
+  const m = p.body;
+  Object.assign(m.vel, vel);
+  for (let t = 0; t < 300; t++) {
+    const input = { ...emptyInput(), move, cameraYaw: 0 } as ReturnType<typeof emptyInput>;
+    sim.step(input, FIXED_DT);
+    if (m.grounded && inside(m.pos)) return { ...m.pos };
+    if (m.pos.y < 58) break;
+  }
+  return null;
+}
+
 describe("the ledge outside the Ronin's fort is closed", () => {
   for (const seed of SEEDS)
     it(`seed ${seed}`, () => {
@@ -48,44 +63,67 @@ describe("the ledge outside the Ronin's fort is closed", () => {
       const bad: string[] = [];
       const note = (s: string) => bad.push(s);
       const hf = new Heightfield(on.terrain);
-      const cap = on.solids.find((s) => s.id === rec.cap)!.box;
-      // (1) nowhere to stand
+      const K = R.rock;
+      const mine = new Set(rec.caps);
+      const caps = on.solids.filter((s) => mine.has(s.id)).map((s) => s.box);
+      const top = Math.max(...caps.map((c) => c.max.y));
+      // (1) NOWHERE TO STAND, every 6 cm: the ridge from half a metre in (its first row rises out of the open hillside, 63 m), and the
+      // rock west of the fall to its north foot (natural ground from there on)
       let n = 0;
-      // (from half a metre in: its first row rises out of the open hillside, 63 m, where he stands anyway;
-      // to a pace short of the rock beside the fall: that rock's own top, 75 m, is natural on most seeds, and nothing reaches it from here)
-      for (let z = R.z0 + 0.5; z <= R.rock.rows[0][0] - 1; z += 0.25)
-        for (let x = 65; x <= 78; x += 0.0625) {
-          if (hf.height(x, z) < 58 || !stands(hf, x, z)) continue;
-          if (x > cap.min.x - BODY && x < cap.max.x + BODY && z > cap.min.z - BODY && z < cap.max.z + BODY) continue;
-          if (n++ < 12) note(`he stands at (${x}, ${hf.height(x, z).toFixed(1)}, ${z}), ${hf.slopeDeg(x, z).toFixed(0)}°`);
-        }
-      // (2) the rock west of the fall
-      for (const [z, y] of R.rock.rows) for (let x = R.rock.x0; x <= R.rock.x1; x += 2) if (hf.height(x, z) < y - 1e-3) note(`the rock west of the fall only ${hf.height(x, z).toFixed(1)} at (${x}, ${z})`);
+      const scan = (x0: number, x1: number, z0: number, z1: number, over: number) => {
+        for (let z = z0; z <= z1; z += 0.0625)
+          for (let x = x0; x <= x1; x += 0.0625) {
+            if (hf.height(x, z) < over || !stands(hf, x, z)) continue;
+            if (caps.some((c) => x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY)) continue;
+            if (n++ < 12) note(`he stands at (${x}, ${hf.height(x, z).toFixed(1)}, ${z}), ${hf.slopeDeg(x, z).toFixed(0)}°`);
+          }
+      };
+      scan(65, 78, R.z0 + 0.5, K.z0, 58);
+      scan(K.x0 - 0.5, 74.5, K.z0 - 1, K.z1, 67.5);
+      for (const s of on.solids) if (mine.has(s.id) && !s.slideTop) note(`stone #${s.id} is no slide-off piece`);
       if (rec.standing.length) note(`on the changed ground: ${rec.standing.join(', ')}`);
-      // (3) nothing else moves
-      const ed = new Set(rec.edited);
-      for (let k = 0; k < on.terrain.heights.length; k++) if (!ed.has(k) && on.terrain.heights[k] !== off.terrain.heights[k]) note(`height ${k} moved`);
+
+      // (2) NOTHING ELSE MOVES, ids included, outside x 51 – 77, z 469 – 547 (the lead's rule)
+      const t = on.terrain;
+      const X = (i: number) => t.originX + (i % t.cols) * t.cellSize;
+      const Z = (i: number) => t.originZ + Math.floor(i / t.cols) * t.cellSize;
+      const near = (x: number, z: number) => x >= 51 && x <= 77 && z >= 469 && z <= 547;
+      // (what stands on a cell that slopes down from its edge goes with it: one cell more)
+      const beside = (x: number, z: number) => x >= 51 && x <= 78 && z >= 468 && z <= 548;
+      t.heights.forEach((h, i) => {
+        if (h !== off.terrain.heights[i] && !near(X(i), Z(i))) note(`height at (${X(i)}, ${Z(i)}) moved`);
+        if (h !== off.terrain.heights[i] && X(i) < R.x0 && Z(i) < K.z0) note(`the court's side moved at (${X(i)}, ${Z(i)})`);
+      });
       const gone = { solids: new Set(rec.removed.solids), decor: new Set(rec.removed.decor) };
-      const strip = (l: Level) => JSON.stringify({ ...l, terrain: 0, solids: l.solids.filter((s) => s.id !== rec.cap && !gone.solids.has(s.id)), decor: l.decor.filter((d) => !gone.decor.has(d.id)) });
-      if (strip(on) !== strip(off)) for (const k of Object.keys(off) as (keyof Level)[]) if (!['terrain', 'solids', 'decor'].includes(k) && JSON.stringify(on[k]) !== JSON.stringify(off[k])) note(`the level's ${String(k)} changed`);
-      if (strip(on) !== strip(off) && !bad.length) note('a solid or decor record changed');
-      // (4) the real player, dropped along it
+      for (const s of off.solids) if (gone.solids.has(s.id) && !beside((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)) note(`solid #${s.id} cleared outside`);
+      for (const d of off.decor) if (gone.decor.has(d.id) && !beside(d.pos.x, d.pos.z)) note(`decor #${d.id} cleared outside`);
+      const strip = (l: Level) => ({ ...l, terrain: 0, solids: l.solids.filter((s) => !(l === on && mine.has(s.id)) && !gone.solids.has(s.id)), decor: l.decor.filter((d) => !gone.decor.has(d.id)) });
+      const [a, b] = [strip(off), strip(on)];
+      for (const k of Object.keys(a) as (keyof Level)[]) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) note(`the level's ${String(k)} changed`);
+      if (new Set(on.solids.map((s) => s.id)).size !== on.solids.length) note('two solids with one id');
+      const taken = off.solids.filter((s) => mine.has(s.id) && !gone.solids.has(s.id));
+      if (taken.length) note(`stones on ids in use: ${taken.map((s) => s.id).join(', ')}`);
+
+      // (3) THE REAL PLAYER never gets his feet down on either: not only where he ends (the PR's reviewer: a runner northbound at 12.5
+      // m/s settled at (70, 72.2, 536.2) on the first shape, an idle drop at (70.9, 537.5)). Dropped idle, and running each way.
       const sim = new Sim(on);
       const p = createPlayer({ spawn: { x: 0, y: 100, z: 0 }, yaw: 0 });
       sim.add(p);
-      let drops = 0;
-      let slowest = 0;
-      for (let z = R.z0 + 2; z <= R.z1; z += seed === 1 ? 2 : 6)
-        for (const x of [66.5, 68, 68.8, 69.4, 70, 70.6, 71.2, 72, 74, 75.5]) {
-          if (z >= R.narrow.z && x > R.narrow.x + 0.5) continue;
-          p.respawn({ x, y: Math.max(hf.height(x, z), cap.max.y) + 1.5, z }, sim.context(emptyInput(), FIXED_DT));
-          drops++;
-          let t = 0;
-          for (; t < 360 && p.pos.y > 60; t++) sim.step(emptyInput(), FIXED_DT);
-          slowest = Math.max(slowest, t);
-          if (p.pos.y > 60 && p.pos.z > R.z0) note(`dropped at (${x}, ${z}) he is still up at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) after 6 s`);
-        }
-      console.log(`RONIN LEDGE seed ${seed}: ${rec.edited.length} vertices, ${gone.solids.size} trunks and rocks and ${gone.decor.size} decor gone; ${n} places to stand; ${drops} drops, the slowest down in ${(slowest / 60).toFixed(1)} s; ${bad.length} faults`);
+      const inside = (q: Vec3) => (q.y > 62 && q.x > 65 && q.x < 78 && q.z > R.z0 + 0.5 && q.z < K.z0) || (q.y > 67.5 && q.x > K.x0 - 0.5 && q.x < 74.5 && q.z >= K.z0 - 1 && q.z < K.z1);
+      let tries = 0;
+      const go = (x: number, z: number, vx: number, vz: number, mx: number, my: number) => {
+        tries++;
+        // (from over the stones there: put inside one, the game itself would set him down beside it)
+        const over = Math.max(hf.height(x, z), ...caps.filter((c) => x > c.min.x - 2 && x < c.max.x + 2 && z > c.min.z - 2 && z < c.max.z + 2).map((c) => c.max.y));
+        const hit = touches(sim, p, { x, y: over + 1, z }, { x: vx, y: 0, z: vz }, { x: mx, y: my }, inside);
+        if (hit) note(`from (${x}, ${z}) at (${vx}, ${vz}) m/s he is on his feet at (${hit.x.toFixed(1)}, ${hit.y.toFixed(1)}, ${hit.z.toFixed(1)})`);
+      };
+      const dz = seed === 1 ? 1 : 3;
+      for (let z = R.z0 + 1; z < K.z0; z += dz) for (const o of [-2, -1.2, -0.6, 0, 0.6, 1.2, 2]) go(R.crestX(Math.round(z / 2) * 2) + o, z, 0, 0, 0, 0);
+      for (let x = K.x0; x <= K.x1; x += dz) for (const o of [-1.6, -0.9, 0, 0.9, 1.6]) go(x, K.z + o, 0, 0, 0, 0);
+      for (let z = R.z0; z < K.z0; z += 2 * dz) for (const o of [-0.7, 0, 0.7]) for (const v of [12.5, -12.5]) go(R.crestX(Math.round(z / 2) * 2) + o, z, 0, v, 0, Math.sign(v));
+      for (let x = K.x0; x <= K.x1; x += 2 * dz) for (const o of [-0.7, 0, 0.7]) for (const v of [12.5, -12.5]) go(x, K.z + o, v, 0, Math.sign(v), 0);
+      console.log(`RONIN LEDGE seed ${seed}: ${rec.edited.length} vertices, ${gone.solids.size} trunks and rocks and ${gone.decor.size} decor gone; ${caps.length} stones, tops ${Math.min(...caps.map((c) => c.max.y)).toFixed(1)} … ${top.toFixed(1)}, ids ${Math.min(...rec.caps)} … ${Math.max(...rec.caps)}; ${n} places to stand; ${tries} drops and runs; ${bad.length} faults`);
       expect(bad.slice(0, 40)).toEqual([]);
     }, 1_200_000);
 });
