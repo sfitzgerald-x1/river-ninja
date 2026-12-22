@@ -38,7 +38,8 @@ const SITES: [string, number, (r: Rig, rad: number) => boolean][] = [
   //  and a moved pose is never on a cap)
   ['the player: placedSafe (every return)', 0.35, (r, rad) => { const q = r.p.body.placedSafe({ x: 0, y: groundY(r), z: 0 }, r.sim.physics); if (q && onCap(r.sim.physics, q, rad, 1.7)) throw new Error('placedSafe returned a pose on a cap'); return !!q && Math.hypot(q.x, q.z) < 1e-6; }],
   ['the player: safePose (last safe ground)', 0.35, (r) => r.p.body.safePose(r.sim.physics, { x: 0, y: groundY(r), z: 0 }) !== null],
-  ['the player: Motor.reset (respawn, resume, debug start)', 0.35, (r) => { r.p.body.reset({ x: 0, y: groundY(r) + 0.02, z: 0 }, r.sim.physics, 0); return r.p.body.grounded; }],
+  // (accepted = reset LEFT him at the requested pose and grounded there; round 7: on a cap he is relocated off it)
+  ['the player: Motor.reset (respawn, resume, debug start)', 0.35, (r) => { r.p.body.reset({ x: 0, y: groundY(r) + 0.02, z: 0 }, r.sim.physics, 0); return r.p.body.grounded && Math.hypot(r.p.body.pos.x, r.p.body.pos.z) < 1e-6; }],
   ['the Ronin / the master: blinkSpotOk (evade, portal, string spot, arrival re-checks)', 0.4, (r, rad) => {
     const b: Blinker = { self: r.p, pos: { x: 0, y: 0, z: 6 }, yaw: 0, radius: rad, height: 1.8, chest: 1.2, inArena: () => true, sameSide: () => true };
     return blinkSpotOk(ctxOf(r), b, { x: 0, y: groundY(r) + 0.001, z: 0 });
@@ -78,12 +79,11 @@ describe('#470: every placement / arrival / support site refuses a flagged chip 
       }
       expect(bad).toEqual([]);
     }, 120_000);
-  it("the reviewer's (a): a 25 mm off-centre chip under (0, 0.05, 0): Motor.reset is not grounded there, refreshes nothing, allows no ground jump", () => {
+  it("the reviewer's (a): a 25 mm off-centre chip under (0, 0.05, 0): Motor.reset never leaves him there (round 7: relocated off it; nothing refreshed on the chip)", () => {
     const r = world({ id: 7502, box: box3(0.11, 0, 0.06, 0.27, 0.025, 0.22), material: 'stone', slideTop: true } as Solid);
-    r.p.body.airJumpAvailable = false;
-    r.p.body.reset({ x: 0, y: 0.05, z: 0 }, r.sim.physics, 0);
-    expect(r.p.body.grounded).toBe(false);
-    expect(r.p.body.airJumpAvailable).toBe(false);
     expect(onCap(r.sim.physics, { x: 0, y: 0.05, z: 0 }, 0.35, 1.7)).toBe(true);
+    r.p.body.reset({ x: 0, y: 0.05, z: 0 }, r.sim.physics, 0);
+    expect(onCap(r.sim.physics, r.p.body.pos, 0.35, 1.7)).toBe(false);
+    expect(Math.hypot(r.p.body.pos.x, r.p.body.pos.z)).toBeGreaterThan(0.2);
   });
 });
