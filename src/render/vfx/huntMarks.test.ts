@@ -246,6 +246,18 @@ describe('the chain reads: its weight, its height, strung against taut, and the 
     expect(chainPts.length).toBeGreaterThan(10);
     expect(Math.max(...seen.map(q => q.y)), 'nothing above its stakes').toBeLessThanOrEqual(0.58 + 1e-6);
   });
+  it('an arrival\'s CUT has the same weight at any distance: amber ≥ 6 px over ≥ 10 px of ink while it can still move, red once committed to the leap', () => {
+    const m = new HuntMarks(); m.hunt(started);
+    const hunter = (telegraphCommitted?: boolean) => ({ id: 6, kind: 'ninja', ninjaClass: 'phantom', hp: 1, telegraph: 'leap', telegraphCommitted,
+      strikeAim: { pos: { x: 8, y: 0, z: 3 }, yaw: 0 } }) as unknown as CharacterView;
+    const far: ScreenProjector = p => ({ x: 500 + p.x * 4, y: 300 + p.z, visible: true }); // (the whole cut a few px)
+    const widest = (v: CharacterView, color: string) => { const r = strokes(); m.draw(r.c, far, undefined, undefined, undefined, [v]); return Math.max(0, ...r.out.filter(s => s.color === color).map(s => s.width)); };
+    expect(widest(hunter(), '#e3b21c'), 'amber').toBeGreaterThanOrEqual(6);
+    expect(widest(hunter(), '#151515'), 'over its ink').toBeGreaterThanOrEqual(10);
+    expect(widest(hunter(), '#d11a14')).toBe(0);
+    expect(widest(hunter(true), '#d11a14'), 'committed: red').toBeGreaterThanOrEqual(6);
+    expect(widest(hunter(true), '#e3b21c')).toBe(0);
+  });
   it('the player draws IN FRONT of a chain beyond him (his silhouette cut out), not of one nearer the camera', () => {
     const m = new HuntMarks(); m.hunt(started); m.tell(chain(), true);
     const eye = { x: 3, y: 2, z: -8 }, project: ScreenProjector = p => ({ x: p.x * 100, y: -p.y * 100, visible: true });

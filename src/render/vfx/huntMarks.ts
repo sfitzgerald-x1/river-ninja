@@ -19,6 +19,8 @@ const BAND_PX = 10;
 /** Its stakes' least height on screen (px): still marked from ten metres off. */
 const STAKE_PX = 16;
 const BAND_DASH = [16, 9];
+/** The cut's outline on screen (px): its colour, over a wider ink underlay — a FIXED width, so it reads ten metres off. */
+const CUT_PX = 6, CUT_INK_PX = 10;
 /** His silhouette's half-width as a share of his height (the capsule cut from marks behind him). */
 const BODY_R = 0.2;
 const DASH = [9, 6], NO_DASH: number[] = [];
@@ -188,7 +190,7 @@ export class HuntMarks {
       c.save(); c.lineJoin = 'round';
       if (player && eye) this.behind(c, project, player, eye, cut.x, cut.y, cut.z);
       this.sectorOn(this.cutRing, cut.x, cut.y, cut.z, cut.yaw);
-      this.ringPath(c, this.cutRing, project, 0.2, P.enemyRed, false);
+      this.cutPath(c, project, !!v.telegraphCommitted);
       c.restore();
     }
     for (const a of this.arrivals) {
@@ -202,7 +204,7 @@ export class HuntMarks {
       if (cut) {
         if (!v?.strikeAim || !views) {
           this.sectorOn(this.cutRing, cut.x, cut.y, cut.z, cut.yaw);
-          this.ringPath(c, this.cutRing, project, 0.2, P.enemyRed, false);
+          this.cutPath(c, project, !!v?.telegraphCommitted);
         }
         this.groundLine(c, a, cut, project);
       }
@@ -340,8 +342,14 @@ export class HuntMarks {
       out[i * 3] = px; out[i * 3 + 1] = (Number.isFinite(g) ? g! : y) + LIFT; out[i * 3 + 2] = pz;
     }
   }
+  /** The cut's area, LOUD for its whole tell: amber while its aim can still move, solid red once the hunter has committed
+   *  to the leap (its landing fixed) — the chain's strung / taut colours. */
+  private cutPath(c: CanvasRenderingContext2D, project: ScreenProjector, committed: boolean) {
+    this.ringPath(c, this.cutRing, project, committed ? 0.5 : 0.4, committed ? P.scarfRed : P.gold, false, CUT_PX, CUT_INK_PX);
+  }
   /** Fill (translucent) and ink-rim a ground ring, segment by segment wherever both ends are in front of the camera. */
-  private ringPath(c: CanvasRenderingContext2D, ring: Float64Array, project: ScreenProjector, fillAlpha: number, red: string, heavy: boolean) {
+  private ringPath(c: CanvasRenderingContext2D, ring: Float64Array, project: ScreenProjector, fillAlpha: number, red: string, heavy: boolean,
+    width = heavy ? 1.6 : 1.3, inkWidth = heavy ? 3.4 : 3) {
     // the fill: the polygon of its visible points (only when the whole ring is in front)
     let all = true;
     for (let i = 0; i < RING && all; i++) all = this.at(ring, i, project, 0);
@@ -355,8 +363,8 @@ export class HuntMarks {
       if (!this.at(ring, i, project, 0) || !this.at(ring, (i + 1) % RING, project, 1)) continue;
       c.moveTo(this.qx[0], this.qy[0]); c.lineTo(this.qx[1], this.qy[1]);
     }
-    c.globalAlpha = 0.85; c.strokeStyle = P.ink; c.lineWidth = heavy ? 3.4 : 3; c.stroke();
-    c.globalAlpha = 0.95; c.strokeStyle = red; c.lineWidth = heavy ? 1.6 : 1.3; c.stroke();
+    c.globalAlpha = 0.85; c.strokeStyle = P.ink; c.lineWidth = inkWidth; c.stroke();
+    c.globalAlpha = 0.95; c.strokeStyle = red; c.lineWidth = width; c.stroke();
   }
   /** A thin ground line from the arrival spot to where its cut lands (sampled on the floor). */
   private groundLine(c: CanvasRenderingContext2D, a: Arrival, cut: { x: number; y: number; z: number }, project: ScreenProjector) {
