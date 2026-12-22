@@ -2,7 +2,7 @@ import * as T from 'three';
 import { OffscreenTells } from './offscreen';
 import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
-import { clamp, forwardFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
+import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, portalFlick } from './brush';
 import { Batch, EVEN_RIBBON, Stamp } from './ink';
@@ -417,6 +417,7 @@ export class InkVfx implements VfxSystem {
     this.clearMotion();
     for (const f of this.flecks) f.life = 0;
     for (const s of this.strokes) s.life = 0;
+    this.held.length = 0; this.parried.clear();
     this.trauma = this.damage = this.finish = this.perfect = 0; this.offset.setScalar(0);
     if (this.ribbons && this.stamps && this.decals && this.drops) {
       this.ribbons.mesh.count = this.stamps.mesh.count = this.decals.mesh.count = this.drops.mesh.count = 0;
@@ -646,6 +647,34 @@ export class InkVfx implements VfxSystem {
       }
     }
     return false;
+  }
+  /** Blows on the ronin's guard this frame, until his view says whether he parried them; his last parry (by actor), and how far its sparks are. */
+  private held: { e: GameEvents['deflect']; thrown?: 'shuriken' | 'fire' }[] = [];
+  private parried = new Map<number, { seq: number; at: number; n: number }>();
+  /** A parry (`CharacterView.parry`): sparks off the outer third of his blade, thrown to the side he turns the blow to, for as long
+   *  as the steel slides (0.08 s). Nothing else: the flash along the edge and the ink stroke are the characters'. A blow he only
+   *  held on his guard knocks as on anyone's. */
+  private parries(views: readonly CharacterView[], time: number) {
+    for (const v of views) {
+      if (v.ninjaClass !== 'wanderer') continue;
+      let was = this.parried.get(v.id);
+      if (!v.parry || v.hp <= 0) { if (was) this.parried.delete(v.id); continue; }
+      if (was?.seq !== v.parry.seq) {
+        this.parried.set(v.id, was = { seq: v.parry.seq, at: time, n: 0 });
+        for (let i = this.held.length; i--;) if (this.held[i].e.targetId === v.id) this.held.splice(i, 1);
+      }
+      for (; was.n < 3 && time - was.at >= was.n * 0.04 - 1e-6; was.n++) this.parrySparks(v, was.n > 0);
+    }
+    for (const h of this.held) this.guard(h.e, h.thrown);
+    this.held.length = 0;
+  }
+  private parrySparks(v: CharacterView, more: boolean) {
+    const blade = (this.scene?.userData.weaponTips as Map<number, { grip: T.Vector3; tip: T.Vector3 }> | undefined)?.get(v.id), side = v.parry!.side;
+    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), k = side === 'high' ? 0 : side === 'right' ? 1.7 : -1.7, out = rightFromYaw(v.yaw);
+    const at = blade ? new T.Vector3().lerpVectors(blade.grip, blade.tip, 0.72) : new T.Vector3(v.pos.x + fx * 0.6, v.pos.y + v.height * 0.72, v.pos.z + fz * 0.6);
+    const dir = new T.Vector3(out.x * k + fx * 0.45, side === 'high' ? 1.9 : 0.5, out.z * k + fz * 0.45);
+    this.scatter(at, dir, more ? 7 : 24, 4.6, 0.075, paper, Stamp.Spark);
+    this.scatter(at, dir, more ? 4 : 12, 3.8, 0.06, frost, Stamp.Spark);
   }
   private sparks(pos: Vec3, dir: Vec3) {
     const s = this.stroke('flash', pos, 0.23); s.color = gold; s.radius = 1.4;
@@ -1298,7 +1327,10 @@ export class InkVfx implements VfxSystem {
           // Fire ricochets, anything else (a sword, or no kind) only clangs. No trail is touched here: the projectile's
           // own projectileImpact retires its trail.
           const kind = (e as { kind?: HitKind }).kind;
-          this.guard(e, kind === 'shuriken' || kind === 'fire' ? kind : undefined);
+          const thrown = kind === 'shuriken' || kind === 'fire' ? kind : undefined;
+          // The straw-hat ronin turns blows aside with his blade: whether this was a parry stands in this frame's view (`parries`).
+          if (this.actor(e.targetId)?.ninjaClass === 'wanderer') this.held.push({ e: { ...e, pos: { ...e.pos }, ...(e.dir ? { dir: { ...e.dir } } : {}) }, thrown });
+          else this.guard(e, thrown);
           return;
         }
         const arrow = this.endTrail(e.targetId);
@@ -2602,6 +2634,7 @@ export class InkVfx implements VfxSystem {
     this.towardEye.copy(front).applyQuaternion(this.camera.quaternion);
     const projection = this.camera.projectionMatrix.elements;
     this.portalZoom = Math.max(projection[0], projection[5]);
+    if (this.ended) this.held.length = 0; else this.parries(views, time);
     this.motion(simDt);
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
     // Under a roof (the live physics' solids, else the level's) it never falls.
