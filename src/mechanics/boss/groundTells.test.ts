@@ -4,10 +4,12 @@
 // it; a tell called off before its light is `groundTellCancel`led instead. Publishing only: no fight moves.
 //
 // THE BLOCKED-WISP SWEEP has two sizes (the Mechanics Lead's 7c4dee1c: the full one outran its timeout on a CI runner):
-//   default (CI)       — the same oracle and assertions on a sample: one axis bearing and two diagonals (0, π/4, −3π/4),
-//                        all three stop heights (−0.42, 0, +0.42 m), 0.01 m steps across the boundary band ±0.05 m of the
-//                        touching distance (both sides), and 0.5 m steps over the rest of the lane. It leaves out the three
-//                        off-axis bearings (0.37, 1.1, 2.6 rad), the band's outer ±0.05–0.15 m, and the 0.1 m lane steps.
+//   default (CI)       — the same oracle and assertions on a sample: one axis bearing, two diagonals and one off-axis bearing
+//                        (0, π/4, −3π/4, 2.6 rad), all three stop heights (−0.42, 0, +0.42 m), 0.01 m steps across the
+//                        boundary band ±0.05 m of the touching distance (both sides), 0.5 m steps over the rest of the lane,
+//                        and THE PINNED STOP (yaw 2.6, −0.42 m, 2.430673 m: 3 cm inside touching — the captain's reviewer
+//                        on #477: the 4ce8e176 witness predicate cancels it with something hittable). It leaves out the
+//                        off-axis bearings 0.37 and 1.1 rad, the band's outer ±0.05–0.15 m, and the 0.1 m lane steps.
 //   GROUNDTELLS=full   — the whole sweep as #464 landed it: six bearings, ±0.15 m band, 0.1 m lane steps.
 import { describe, expect, it } from 'vitest';
 import type { HitInfo, SimContext } from '../../core/contract';
@@ -448,7 +450,7 @@ describe('A BLOCKED WISP: cancelled only when nothing can provably be hit', () =
   it('THE SWEEP, the damage test the oracle: bearings incl. diagonals, stop heights ± 0.42 m, 0.01 m steps near the boundary — NEVER cancelled with something hittable; lit with nothing hittable only inside the margin\'s band', () => {
     let cancelled = 0, lit = 0, litEmpty = 0, worstBand = 0, cases = 0;
     let maxMs = 0;
-    for (const yaw of FULL ? [0, 0.37, Math.PI / 4, 1.1, -3 * Math.PI / 4, 2.6] : [0, Math.PI / 4, -3 * Math.PI / 4])
+    for (const yaw of FULL ? [0, 0.37, Math.PI / 4, 1.1, -3 * Math.PI / 4, 2.6] : [0, Math.PI / 4, -3 * Math.PI / 4, 2.6])
       for (const dy of [-0.42, 0, 0.42]) {
         const u = { x: Math.sin(yaw), z: Math.cos(yaw) };
         const edge = WISP.charge.radius + 2 * r * (Math.abs(u.x) + Math.abs(u.z)); // (where a box corner can just touch both)
@@ -456,6 +458,7 @@ describe('A BLOCKED WISP: cancelled only when nothing can provably be hit', () =
         const band = FULL ? 0.15 : 0.05, lane = FULL ? 0.1 : 0.5;
         for (let d = 0; d <= WISP.charge.maxLen + 1e-9; d += lane) ds.push(d);
         for (let d = edge - band; d <= edge + band + 1e-9; d += 0.01) ds.push(d);
+        if (yaw === 2.6 && dy === -0.42) ds.push(2.430673); // (the pinned stop: the captain's reviewer on #477)
         const b = { x: 0, y: 0, z: 0 };
         const dw = wedgeAt(b, yaw);
         for (const d of ds) {
