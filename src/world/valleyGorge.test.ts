@@ -12,9 +12,12 @@ import { lipReach, lipReachPhase } from './airReach';
 import { buildJourney } from './ascent/journey';
 import { realStandable } from './forestGround';
 import { longForm } from './journey/mode';
-import { NORTH_LIFT } from './northLift';
-import { STRETCH_OF } from './stretch';
+import { NORTH_LIFT, NORTH_LIFT_OF } from './northLift';
+import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 import { gorgeEast, inGorge, VALLEY_GORGE, VALLEY_GORGE_OF } from './valleyGorge';
+import { rockRow, VALLEY_ROCK } from './valleyRock';
+import { dropsHeld } from './valleyDrops';
+import { boundaryZoneProblems } from './water';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const T = 2_400_000;
@@ -81,8 +84,9 @@ describe('the gorge above the cliff', () => {
           for (const [x, y] of [[G.west - d, G.bank.y], [gorgeEast(G.bridge.z) + d, G.bank.y - G.near.drop]]) if (Math.abs(hf.height(x, z) - y) > 0.01) note(`the bridge's bank at (${x}, ${z}) stands at ${hf.height(x, z).toFixed(2)}`);
       for (let z = G.bank.z0 - 2; z <= G.bank.z1 + 2; z += 0.5)
         for (let d = 2; d <= G.bank.flat + G.bank.ease + 2; d += 0.5)
-          // (on the near side as far as the bank and the shrine's pad go: beyond them the hill is a face on purpose)
-          for (const x of [G.west - d, ...(d <= G.bank.flat && z >= G.bank.z0 ? [gorgeEast(G.bridge.z) + d] : [])]) if (hf.slopeDeg(x, z) > 30) note(`${hf.slopeDeg(x, z).toFixed(0)}° on the way to the bridge at (${x}, ${z})`);
+          // (on the near side as far as the bank and the shrine's pad go: beyond them the hill is a face on purpose; on the far
+          // side to the foot of the rock face: its own test holds the way past it)
+          for (const x of [G.west - d, ...(d <= G.bank.flat && z >= G.bank.z0 ? [gorgeEast(G.bridge.z) + d] : [])]) if (hf.slopeDeg(x, z) > 30 && !(VALLEY_ROCK.on && x <= G.west && z > rockRow(2 * Math.floor((x - 1) / 2)) - 3.01)) note(`${hf.slopeDeg(x, z).toFixed(0)}° on the way to the bridge at (${x}, ${z})`);
 
       // THE SHRINE's PAD: level all over, joined to the bridge's bank, the hill behind it too steep to stand on
       const Q = G.pad;
@@ -96,6 +100,33 @@ describe('the gorge above the cliff', () => {
         if (!over.length) note(`no wall over x ${x}`);
         else if (Math.min(hf.height(x, 750), hf.height(x, 751), hf.height(x, 751.9)) < foot + 0.3) note(`open under the wall at x ${x}: its foot ${foot.toFixed(1)}, the ground ${hf.height(x, 751).toFixed(1)}`);
       }
+
+      // THE KNIFE holds no one: the real player, dropped along its crest and on both sides of its cap stone, comes down
+      const kc = caps[0];
+      const spots: [number, number][] = [];
+      for (let z = G.z0 + 1; z <= G.knife.z1; z += 1.5) for (const x of [kc.min.x - 1, kc.min.x - 0.45, (kc.min.x + kc.max.x) / 2, kc.max.x + 0.45, kc.max.x + 1]) spots.push([x, z]);
+      for (const h of dropsHeld(level, spots, G.cap.y1 + 1.5, 80, [104, 690])) note(h);
+
+      // THE BOUNDARY WATER, by the water's own rule: over the surface by half a metre and more, and bank to bank
+      for (const p of boundaryZoneProblems({ ...level, zones }, (x, z) => world.waterAt(x, z))) note(p);
+
+      // NO CREVICE HOLDS HIM: beside a tower's side, wherever the gap to the ground is no wider than a body, rock fills it
+      let ribs = 0;
+      for (const s of level.solids) {
+        const b = s.box;
+        if (s.tag === G.rib.tag) ribs++;
+        if (s.tag !== 'curtain-tower' || b.max.x < G.west || b.min.x > gorgeEast(G.z1)) continue;
+        for (const [side, dir] of [[b.min.x, -1], [b.max.x, 1]])
+          for (let z = b.min.z + 0.25; z < 749; z += 0.5)
+            for (let y = 62; y <= b.max.y - 1; y += 0.5) {
+              let gap = 0;
+              while (gap < 1.2 && hf.height(side + dir * gap, z) < y) gap += 0.05;
+              if (gap < 0.3 || gap > 0.85) continue;
+              const x = side + dir * 0.15;
+              if (!level.solids.some((q) => q !== s && x > q.box.min.x && x < q.box.max.x && y > q.box.min.y && y < q.box.max.y && z > q.box.min.z && z < q.box.max.z)) note(`a crevice ${gap.toFixed(2)} m wide beside tower #${s.id} at (${x.toFixed(2)}, ${y}, ${z})`);
+            }
+      }
+      if (ribs !== 1) note(`${ribs} ribs beside the towers (1 at x 60)`);
 
       // THE FLOOD
       type Node = { x: number; z: number; y: number; k: string };
@@ -203,14 +234,17 @@ describe('the gorge above the cliff', () => {
 
   for (const seed of longForm() ? [1, 2, 3] : [1])
     it(`seed ${seed}: nothing else moves`, () => {
-      G.on = false;
+      // (the rock face stands on the gorge and goes with it: off on both sides, its own test compares it)
+      G.on = VALLEY_ROCK.on = false;
       let a: Level;
+      let b: Level;
       try {
         a = buildJourney(seed);
-      } finally {
         G.on = true;
+        b = buildJourney(seed);
+      } finally {
+        G.on = VALLEY_ROCK.on = true;
       }
-      const b = buildJourney(seed);
       const R = VALLEY_GORGE_OF.get(b)!;
       const near = (x: number, z: number) => z > (G.near.drop > 0 ? NORTH_LIFT.climb.z0 - 1 : G.z0 - 4) && z < G.z1 + 3 && x > G.west - G.bank.flat - G.bank.ease - 1 && x < (G.near.drop > 0 ? G.near.x2 + 1 : gorgeEast(z) + 14);
       const cut = new Set(R.edited);
@@ -251,4 +285,16 @@ describe('the gorge above the cliff', () => {
       expect(JSON.stringify(b.farTerrain)).toBe(JSON.stringify(a.farTerrain));
       expect(moved.slice(0, 20)).toEqual([]);
     }, T);
+});
+
+describe('without the stretch', () => {
+  it('the journey builds with none of the new valley in it (`newValley.ts`, one gate)', () => {
+    JOURNEY_STRETCH.on = false;
+    try {
+      const L = buildJourney(1);
+      expect([NORTH_LIFT_OF.has(L), VALLEY_GORGE_OF.has(L), L.zones.some((z) => z.tag === G.tag)]).toEqual([false, false, false]);
+    } finally {
+      JOURNEY_STRETCH.on = true;
+    }
+  }, T);
 });
