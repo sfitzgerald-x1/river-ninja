@@ -20,6 +20,7 @@ import { Disciplines, masterBlade } from './disciplines';
 import { TempleCuts } from './templeCuts';
 import { bodyRadius, masterPointZ, masterScale, masterSwordScale } from './dimensions';
 import { Silks } from './silks';
+import { Wanderer } from './wandererPose';
 import { Ronin } from './ronin';
 import { Wisp } from './wisp';
 import { KingStep } from './kingStep';
@@ -215,6 +216,7 @@ export class Rig {
   private disciplines?: Disciplines;
   private templeCuts?: TempleCuts;
   private swipeCue?: GameEvents['swipe'];
+  private readonly wanderer?: Wanderer;
   readonly ronin?: Ronin;
   readonly silks?: Silks;
   readonly motion?: Motion;
@@ -328,6 +330,10 @@ export class Rig {
       this.abilities = new PlayerAbilities(this.nodes);
       this.fall = new DeathFall(body.geometry, geometry);
     }
+    if (variant === 'wanderer') {
+      this.scale = 0.98;
+      this.wanderer = new Wanderer();
+    }
     if (variant === 'bandit') this.seat = new CampSeat();
     if (variant === 'banditKing') this.king = new KingStep();
     if (variant === 'heavy') {
@@ -416,6 +422,7 @@ export class Rig {
     const a = v.anim;
     // Even the Heavy must bypass his usual idle base on the kill tick.
     if (a === 'finished') return actions.finished!;
+    if (this.wanderer) return this.wanderer.clip(v) ?? actions[a] ?? 'Idle_Loop';
     if (this.fall?.active) return this.fall.clip;
     if (this.guard?.active || (this.guard?.planting && a === 'windup' && v.telegraph === 'slam')) return 'Idle_Loop';
     if (
@@ -1347,6 +1354,7 @@ export class Rig {
         v.grounded &&
           v.height >= 1.35 &&
           !this.motion?.rolling &&
+          !this.wanderer?.planted(v) &&
           (a === 'run' ||
             a === 'sprint' ||
             a === 'skid' ||
@@ -1366,9 +1374,9 @@ export class Rig {
     if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (seated) this.seated(v);
     if (dive) this.plunge(v);
-    else if (a === 'recoil') this.bounce(kick);
+    else if (a === 'recoil' && !this.wanderer) this.bounce(kick);
     else if (this.drawn && seated) this.restingBlade(v);
-    else if (this.drawn && !momentumCut) this.blade(v);
+    else if (this.drawn && !momentumCut && !this.wanderer) this.blade(v);
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
     if (this.heavy && v.guard !== undefined && !this.drawn) this.parts.offhand.matrixWorld.makeScale(0, 0, 0);
     if (this.drawn && (a === 'chargeWindup' || a === 'chargeSpin')) {
@@ -1383,6 +1391,8 @@ export class Rig {
     }
     // The loose weapon follows the falling wrist, never the guard solver.
     if (a === 'finished') this.fold(v);
+    // A finisher refreshes the wrist subtree, including the steel socket.
+    this.wanderer?.pose(v, this, this.contacts);
     const fitting = swept && (a !== 'launched' || this.closing >= 0);
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
@@ -1395,7 +1405,7 @@ export class Rig {
       (this.variant === 'bandit' && a !== 'finished') ||
       momentumCut ||
       a === 'berserk' ||
-      a === 'rush' ||
+      (a === 'rush' && !this.wanderer) ||
       a === 'levitate' ||
       (a === 'cast' && !throwing(v)) ||
       a === 'shadowStep'
