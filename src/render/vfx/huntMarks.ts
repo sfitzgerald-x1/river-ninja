@@ -3,28 +3,15 @@ import type { Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { silent } from './whiteAmbush';
 
-type GroundTell = GameEvents['groundTell'];
 
-/** Samples along a hunt line's length (each a ground point at its centre, and its two edges ± its half-width). */
-const STEPS = 12;
-/** The most hunt lines open at once (a hunt has at most three strikers). */
+/** The most arrivals marked at once (a hunt has at most three strikers). */
 const SLOTS = 6;
 /** Lift above the sampled ground (m): the outline lies on the floor, not in it. */
 const LIFT = 0.03;
-/** Its end stakes' height (m): seen from a low chase camera the band is almost edge-on, so each end is marked upright. */
-const STAKE = 0.55;
-/** The chain's height over its line (m): shin-high, below its hurt height — something low to jump or roll. */
-const CHAIN_H = 0.35;
-/** Its band's least width on screen (px): seen edge-on from a low camera it never thins to a hairline. */
-const BAND_PX = 10;
-/** Its stakes' least height on screen (px): still marked from ten metres off. */
-const STAKE_PX = 16;
-const BAND_DASH = [16, 9];
 /** The cut's outline on screen (px): its colour, over a wider ink underlay — a FIXED width, so it reads ten metres off. */
 const CUT_PX = 6, CUT_INK_PX = 10;
 /** His silhouette's half-width as a share of his height (the capsule cut from marks behind him). */
 const BODY_R = 0.2;
-const DASH = [9, 6], NO_DASH: number[] = [];
 
 /** An arrival's spot: a small ring on the floor round where the hunter appears (m). */
 const SPOT_R = 0.6;
@@ -85,46 +72,23 @@ class Arrival {
   ring = new Float64Array(RING * 3);
 }
 
-class Line {
-  live = false;
-  owner = -1;
-  tellId = -1;
-  lit = false;
-  /** Metres above the ground nothing of it is drawn over (its `hurtHeight`). */
-  top = Infinity;
-  /** Its groundTellEnd: 1 queued (drawn on the next frame), 2 that frame drawn (gone at the next update). */
-  ended = 0;
-  /** Ground points of its two edges, STEPS + 1 each: [x, y, z] flat. */
-  left = new Float64Array((STEPS + 1) * 3);
-  right = new Float64Array((STEPS + 1) * 3);
-}
-
 /** THE HUNT'S WARNINGS OVER THE CANES (the Mechanics Lead's fairness rule for the hunters' forest): a hunter's warning on
  *  the ground must be visible from the camera for its whole live time, even through the dense canes (opaque, depth-
  *  writing stems and sprays). It is drawn on the 2D overlay, above every scene pass and post, as the perspective outline
- *  of its REAL ground footprint: at its true place and reach, so his dodge reads where the line is.
- *  Lines: a 'chain' tell (#479, a hunter's snare), or its stand-in, a phantom's `fireLine` while a hunt is active. Shown from its `groundTell`,
- *  stronger once `groundTellLit`; on `groundTellEnd` drawn on that frame and gone from the next; on `groundTellCancel`
- *  gone on that frame (withdrawn on the step the hunt withdraws it). Fixed slots, no allocation per frame. */
+ *  of its REAL ground footprint, at its true place and reach. (The sprint chain is gone from the hunt, and its drawing with
+ *  it.) Fixed slots, no allocation per frame. */
 export class HuntMarks {
   private hunts = new Set<number>();
-  private lines = Array.from({ length: SLOTS }, () => new Line());
   private arrivals = Array.from({ length: SLOTS }, () => new Arrival());
   private sample?: GroundSampler;
   /** The cut's outline this frame, sampled on the floor: [x, y, z] × RING. */
   private cutRing = new Float64Array(RING * 3);
   private p: Vec3 = { x: 0, y: 0, z: 0 };
-  /** A section's four projected corners (a projector may reuse one result object: copied out at once). */
-  private qx = new Float64Array(4); private qy = new Float64Array(4);
+  /** Two projected points (a projector may reuse one result object: copied out at once). */
+  private qx = new Float64Array(2); private qy = new Float64Array(2);
 
   /** Whether any hunt is running (its marks are drawn over the canes only then). */
   get active() { return this.hunts.size > 0; }
-  /** Whether anything may be drawn: a hunt running, or a chain still up. */
-  get drawing() { return this.active || this.count > 0; }
-  /** Whether `owner` still has a chain that can trip. */
-  pending(owner: number) { for (const l of this.lines) if (l.live && l.owner === owner) return true; return false; }
-  /** Live lines (tests). */
-  get count() { let n = 0; for (const l of this.lines) if (l.live) n++; return n; }
   /** Live arrivals (tests). */
   get arriving() { let n = 0; for (const a of this.arrivals) if (a.live) n++; return n; }
   setGroundSampler(sample?: GroundSampler) { this.sample = sample; }
@@ -190,60 +154,26 @@ export class HuntMarks {
     else {
       this.hunts.delete(e.huntId);
       if (this.hunts.size) return;
-      // Its warnings go with it; a LIT chain only on its own groundTellEnd (it may come before or after this, same step).
-      for (const l of this.lines) if (!l.lit) l.live = false;
+      // Its warnings go with it.
       for (const a of this.arrivals) a.live = false;
     }
   }
 
-  /** A ground tell: kept if it is a 'chain', or a hunter's `fireLine` stand-in (`hunter`: its owner is a phantom) in a hunt. */
-  tell(e: GroundTell, hunter: boolean, sample?: GroundSampler) {
-    if (e.kind !== 'chain' && !(e.kind === 'fireLine' && hunter && this.active)) return false;
-    if (!e.b || !(e.halfWidth! > 0) || e.tellId === undefined) return false;
-    let line = this.lines.find(l => l.live && l.owner === e.ownerId && l.tellId === e.tellId) ?? this.lines.find(l => !l.live);
-    if (!line) { // (all slots taken: the oldest gives way — never more than a hunt's strikers in practice)
-      line = this.lines[0];
-    }
-    const { a, b } = e, half = e.halfWidth!;
-    const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
-    if (len < 1e-3) return false;
-    const sx = -dz / len * half, sz = dx / len * half; // (across it)
-    for (let i = 0; i <= STEPS; i++) {
-      const t = i / STEPS, cx = a.x + dx * t, cz = a.z + dz * t, cy = a.y + (b.y - a.y) * t;
-      for (const [side, out] of [[1, line.left], [-1, line.right]] as const) {
-        const x = cx + sx * side, z = cz + sz * side;
-        const y = sample?.(x, z, cy + 1)?.y;
-        out[i * 3] = x; out[i * 3 + 1] = (Number.isFinite(y) ? y! : cy) + LIFT; out[i * 3 + 2] = z;
-      }
-    }
-    line.live = true; line.owner = e.ownerId; line.tellId = e.tellId; line.lit = false; line.ended = 0; line.top = e.hurtHeight ?? Infinity;
-    return true;
-  }
-  lit(owner: number, tellId: number) { for (const l of this.lines) if (l.live && l.owner === owner && l.tellId === tellId) l.lit = true; }
-  /** Its end: drawn on the frame carrying it, gone after (`drawn`, then `update`). */
-  ended(owner: number, tellId: number) { for (const l of this.lines) if (l.live && l.owner === owner && l.tellId === tellId && !l.ended) l.ended = 1; }
-  /** Called off: gone at once, never drawn again. */
-  cancel(owner: number, tellId: number) { for (const l of this.lines) if (l.live && l.owner === owner && l.tellId === tellId) l.live = false; }
   /** A new run: no hunt is running, nothing drawn. */
   reset() { this.hunts.clear(); this.cutsAt.clear(); this.clear(); }
   /** Every mark of one hunter (its death), or all. */
   clear(owner?: number) {
-    for (const l of this.lines) if (owner === undefined || l.owner === owner) l.live = false;
     for (const a of this.arrivals) if (owner === undefined || a.owner === owner) a.live = false;
   }
-  /** A frame was drawn: an ended line has now had its frame. */
+  /** A frame was drawn: a struck arrival has now had its frame. */
   drawn() {
-    for (const l of this.lines) if (l.live && l.ended === 1) l.ended = 2;
     for (const a of this.arrivals) if (a.live && a.ended === 1) a.ended = 2;
   }
   /** The next frame starts: marks whose end was drawn go. */
   update() {
-    for (const l of this.lines) if (l.live && l.ended === 2) l.live = false;
     for (const a of this.arrivals) if (a.live && a.ended === 2) a.live = false;
   }
 
-  /** Draw every live line over the scene: a translucent band, an ink rim and red edges (stronger lit), section by section
-   *  wherever all four corners are in front of the camera. */
   /** Draw every live mark over the scene. `player` (his feet and height) and `eye` (the camera): a mark farther from the
    *  camera than he is has his silhouette (a capsule, feet to head) cut out of it, so he reads in front of it. */
   draw(c: CanvasRenderingContext2D, project: ScreenProjector, actor?: (id: number) => CharacterView | undefined,
@@ -276,91 +206,7 @@ export class HuntMarks {
       }
       c.restore();
     }
-    for (const l of this.lines) {
-      if (!l.live || silent(l.owner)) continue;
-      c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
-      if (player && eye) { const m = STEPS / 2; this.behind(c, project, player, eye, this.mid(l, m, 0), this.mid(l, m, 1), this.mid(l, m, 2)); }
-      this.chain(c, l, project);
-      c.restore();
-    }
   }
-  /** One chain (the Lead's read of the proof): LOUD for its whole tell, low on the ground, and strung / taut at a glance.
-   *  - on the ground: its real band (2 × halfWidth) as a dark contact wash with ink edges, a centre stroke of at least
-   *    BAND_PX so it never thins to a hairline edge-on; lit, it turns red;
-   *  - the chain itself at CHAIN_H (shin height) over its centre line, with ticks down to the snow every other sample:
-   *    strung (its warning) it sags and is dashed ink with a faint red; taut (lit: it trips) it is straight, heavy, a
-   *    bright red core;
-   *  - its two ends staked: the anchor (a, the hunter's end) with a knot, the far end plain. */
-  private chain(c: CanvasRenderingContext2D, l: Line, project: ScreenProjector) {
-    // strung: amber (it reads against the dark stems and, over its ink, against the snow), dashed; taut: red, solid
-    const p = this.p, red = l.lit ? P.scarfRed : P.gold;
-    // 1. the band on the ground: its true footprint
-    for (let i = 0; i < STEPS; i++) {
-      if (!this.at(l.left, i, project, 0) || !this.at(l.left, i + 1, project, 1) || !this.at(l.right, i + 1, project, 2) || !this.at(l.right, i, project, 3)) continue;
-      const qx = this.qx, qy = this.qy;
-      c.beginPath(); c.moveTo(qx[0], qy[0]); for (let k = 1; k < 4; k++) c.lineTo(qx[k], qy[k]); c.closePath();
-      c.globalAlpha = l.lit ? 0.5 : 0.45; c.fillStyle = red; c.fill();
-      c.beginPath(); c.moveTo(qx[0], qy[0]); c.lineTo(qx[1], qy[1]); c.moveTo(qx[3], qy[3]); c.lineTo(qx[2], qy[2]);
-      if (i === 0) { c.moveTo(qx[0], qy[0]); c.lineTo(qx[3], qy[3]); }
-      if (i === STEPS - 1) { c.moveTo(qx[1], qy[1]); c.lineTo(qx[2], qy[2]); }
-      c.globalAlpha = 0.9; c.strokeStyle = P.ink; c.lineWidth = 2.4; c.stroke();
-    }
-    // its weight from its first frame, at any distance: a centre stroke of a FIXED screen width over an ink underlay
-    this.centre(c, l, project, () => 0, BAND_PX + 4, P.ink, 0.9, !l.lit, BAND_DASH);
-    this.centre(c, l, project, () => 0, BAND_PX, red, 1, !l.lit, BAND_DASH);
-    // 2. the chain at shin height: strung (sagging, dashed) or taut (straight, heavy)
-    const high = Math.min(CHAIN_H, l.top - LIFT);
-    const sag = (t: number) => l.lit ? high : high * (0.3 + 0.7 * Math.abs(2 * t - 1));
-    this.centre(c, l, project, sag, l.lit ? 7 : 4.5, P.ink, 0.95, !l.lit);
-    this.centre(c, l, project, sag, l.lit ? 3.6 : 1.8, red, l.lit ? 1 : 0.8, !l.lit);
-    // 3. ticks from the chain down to the snow (its height reads against the ground)
-    c.beginPath();
-    for (let i = 1; i < STEPS; i += 2) {
-      this.midInto(l, i); const gy = p.y;
-      const lo = project(p); const lx = lo.x, ly = lo.y, lv = lo.visible;
-      p.y = gy + sag(i / STEPS); const hi = project(p);
-      if (lv && hi.visible) { c.moveTo(hi.x, hi.y); c.lineTo(lx, ly); }
-    }
-    c.globalAlpha = 0.85; c.strokeStyle = P.ink; c.lineWidth = 1.6; c.setLineDash([]); c.stroke();
-    // 4. its ends staked: the anchor (the hunter's end) knotted, the far end plain
-    for (const i of [0, STEPS]) {
-      this.midInto(l, i);
-      const lo = project(p); const lx = lo.x, ly = lo.y, lv = lo.visible;
-      p.y += Math.min(STAKE, l.top - LIFT); const hi = project(p);
-      if (!lv || !hi.visible) continue;
-      // at least STAKE_PX tall on screen, up along its own direction (straight up if it projects to a point)
-      let hx = hi.x, hy = hi.y; const sl = Math.hypot(hx - lx, hy - ly);
-      if (sl < STAKE_PX) { if (sl > 1e-6) { hx = lx + (hx - lx) / sl * STAKE_PX; hy = ly + (hy - ly) / sl * STAKE_PX; } else { hx = lx; hy = ly - STAKE_PX; } }
-      c.beginPath(); c.moveTo(lx, ly); c.lineTo(hx, hy);
-      c.globalAlpha = 0.95; c.strokeStyle = P.ink; c.lineWidth = 5; c.stroke();
-      c.globalAlpha = 1; c.strokeStyle = red; c.lineWidth = 2.2; c.stroke();
-      if (i === 0) { // the anchor's knot
-        c.beginPath(); c.arc(hx, hy, 5, 0, Math.PI * 2);
-        c.globalAlpha = 1; c.fillStyle = P.ink; c.fill(); c.lineWidth = 2; c.strokeStyle = red; c.stroke();
-      }
-    }
-  }
-  /** Stroke a polyline along the line's centre, `h(t)` m above the floor at t ∈ [0, 1]. */
-  private centre(c: CanvasRenderingContext2D, l: Line, project: ScreenProjector, h: (t: number) => number, width: number, color: string, alpha: number, dashed: boolean, dash = DASH) {
-    const p = this.p;
-    c.beginPath();
-    let prev = false;
-    for (let i = 0; i <= STEPS; i++) {
-      this.midInto(l, i); p.y += h(i / STEPS);
-      const s = project(p);
-      if (s.visible) { if (prev) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y); }
-      prev = s.visible;
-    }
-    c.setLineDash(dashed ? dash : NO_DASH);
-    c.globalAlpha = alpha; c.strokeStyle = color; c.lineWidth = width; c.stroke();
-    c.setLineDash(NO_DASH);
-  }
-  /** Its centre's ground point `i` into this.p. */
-  private midInto(l: Line, i: number) {
-    const p = this.p;
-    p.x = (l.left[i * 3] + l.right[i * 3]) / 2; p.y = (l.left[i * 3 + 1] + l.right[i * 3 + 1]) / 2; p.z = (l.left[i * 3 + 2] + l.right[i * 3 + 2]) / 2;
-  }
-  private mid(l: Line, i: number, axis: number) { return (l.left[i * 3 + axis] + l.right[i * 3 + axis]) / 2; }
   /** A mark at (x, y, z) farther from the camera than the player: clip his silhouette (a capsule round his body, feet to
    *  head, projected) out of what follows, so he draws in front of it. */
   private behind(c: CanvasRenderingContext2D, project: ScreenProjector, player: { pos: Vec3; height: number }, eye: Vec3, x: number, y: number, z: number) {
@@ -410,7 +256,7 @@ export class HuntMarks {
     }
   }
   /** The cut's area, LOUD for its whole tell: amber while its aim can still move, solid red once the hunter has committed
-   *  to the leap (its landing fixed) — the chain's strung / taut colours. */
+   *  to the leap (its landing fixed). */
   private cutPath(c: CanvasRenderingContext2D, project: ScreenProjector, committed: boolean) {
     this.ringPath(c, this.cutRing, project, committed ? 0.5 : 0.4, committed ? P.scarfRed : P.gold, false, CUT_PX, CUT_INK_PX);
   }
