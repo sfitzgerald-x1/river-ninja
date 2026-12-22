@@ -255,6 +255,9 @@ export interface Zone {
   kind: ZoneKind;
   box: Box3;
   tag?: string;
+  /** A 'thicket' only: DENSE GROWTH, which also slows every gait on foot and forbids sprinting, by the depth in from its
+   *  nearest side (src/mechanics/shared/growth.ts, MOVE.dense). Absent = it hides him and nothing more. */
+  dense?: boolean;
 }
 
 /**
@@ -587,6 +590,9 @@ export interface Hunt {
      *  mechanic reads it. Absent = an open clearing. */
     island?: number;
   }[];
+  /** True: inside `bounds`, everything off the trails, clearings and glades is DENSE GROWTH (see Zone.dense), by the depth
+   *  beyond their edge or in from `bounds`, up to 8 m above the ground. Absent = off the trails is open ground. */
+  denseOffTrail?: boolean;
   /** Lit rests that shelter the player while this hunt's truce holds: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
   glades?: { pos: Vec3; radius: number }[];
 }
