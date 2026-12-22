@@ -33,7 +33,7 @@ export const SORCERER = {
   sidestep: 'never' as 'never' | 'once' | 'always', // VARIANTS (off until the Lead chooses): outside his charge he darts aside from a shuriken thrown at him from more than sideFrom m: once between two casts, or every time; charging he cannot
   sideFrom: 8,
   side: 4.5, // m of that dart
-  overWater: false as boolean, // VARIANT (off until the Lead rules): water counts as open ground, and he keeps his height above its surface
+  overWater: true as boolean, // water counts as open ground (never the far bank), and he keeps his height above its surface
   leash: 22, // m from his post: his own ground (see `Ground` in flight.ts for the lines he never crosses)
   // --- his rhythm ---
   charge: 1.2, // the tell, as long as the Empress's
@@ -46,7 +46,7 @@ export const SORCERER = {
   shaken: 2.0, // s at least from a hit to his next charge
   shove: 6, // m/s
   // --- spells ---
-  fan: { bolts: 3, spreadDeg: 40, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
+  fan: { bolts: 3, spreadDeg: 40, ahead: false as boolean, speed: 14, gravity: 9, radius: 0.25, life: 2.6, damage: 1, low: 0.4 }, // low: m under the chest it is aimed (the bolts come down steeply, so one a little long still meets the body). The middle bolt goes where the player's SEEN speed and turning take him: holding one course is hit, turning, stopping or rolling is not. (The archers' half share of the speed fell behind a runner: 1 heart lost to 7 fans)
   ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
   patch: { radius: 0.75, burn: 2.5, grace: 0.5, hurtHeight: 0.6 },
   // --- fairness ---
@@ -205,7 +205,12 @@ export class Fire {
     // (a place farther off takes longer to reach: asked again with the longer flight)
     for (let i = 0; i < 3; i++) shot = solveShot(from, this.ahead(aim, going, turn, shot.flight), BOLT);
     const flat = Math.hypot(shot.dir.x, shot.dir.z);
-    const mid = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z });
+    // (F.ahead: against a player who crosses in front of him the other two bolts go ahead of the middle one, none behind it: he
+    // who stops or turns is missed, he who speeds up is not. Against one who stands, or comes straight on, one goes to each side)
+    const out0 = { x: chest.x - from.x, z: chest.z - from.z };
+    const across = (going.x * out0.z - going.z * out0.x) / (Math.hypot(out0.x, out0.z) || 1);
+    const lean = F.ahead ? Math.max(-1, Math.min(1, across / 2)) : 0;
+    const mid = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z }) + (lean * deg(F.spreadDeg)) / 2;
     const out: Bolt[] = [];
     for (let i = 0; i < F.bolts; i++) {
       const f = forwardFromYaw(mid + deg(F.spreadDeg) * (i / (F.bolts - 1) - 0.5));

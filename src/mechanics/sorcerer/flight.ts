@@ -19,6 +19,7 @@ export const FLIGHT = {
   tree: 2.0, // … and from a trunk or a cane: among trees he could not be seen
   gate: 1.0, // m kept from a gate's, seal's or bar's box
   cliff: 1.0, // m the ground may rise or fall over one probe
+  follow: 2.0, // m: a player who stands this much higher than the ground under him (a rock, a crate, up a slope) raises him by as much, so that he is as far out of a sword's reach and as well in view as from level ground; from higher up (a roof) he can be got at
   probe: 0.5, // m between probes along a way
 } as const;
 
@@ -84,7 +85,7 @@ export class Ground {
     }
     if (ph.inZone({ min: { x: x - s, y: t, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'thicket')) return null;
     const n = FLIGHT.tree;
-    for (const q of ph.querySolids({ min: { x: x - n, y: t + FLIGHT.low, z: z - n }, max: { x: x + n, y: t + SORCERER.height + BODY_SIZE.ninja.height + 0.3, z: z + n } }))
+    for (const q of ph.querySolids({ min: { x: x - n, y: t + FLIGHT.low, z: z - n }, max: { x: x + n, y: t + SORCERER.height + FLIGHT.follow + BODY_SIZE.ninja.height + 0.3, z: z + n } }))
       if (q.tag === 'trunk' || q.tag === 'cane' || inXZ(q.box, x, z, s)) return null;
     return t;
   }

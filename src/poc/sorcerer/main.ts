@@ -259,8 +259,7 @@ const loop = new Loop({
     if (freeze === 'ring' && d.act === 'charge' && d.spell === 'ring' && d.actT > 0.8) frozen = true;
     if (freeze === 'fan' && d.act === 'cast' && d.actT > 0.3) frozen = true;
   },
-  render(alpha, frameTime) {
-    const frameDt = Math.max(0, frameTime);
+  render(alpha, frameDt) {
     const look = input.takeLook(frameDt);
     cam.look(look.x, look.y);
     cam.zoom(input.takeWheel());
@@ -311,10 +310,8 @@ const loop = new Loop({
 // (?trace=1: the page's own numbers, for the film script)
 const trace = { frames: 0, hudHp: -1, eye: [0, 0, 0] };
 if (params.get('trace') === '1') {
-  (window as unknown as { sorc: unknown }).sorc = () => ({ t: sim.time, ...trace, at: player.pos, hp: player.view().hp, anim: player.view().anim, cam: cam.position, him: enemies.map((e) => ({ at: e.pos, alive: e.alive() })) });
+  (window as unknown as { sorc: unknown }).sorc = () => ({ t: sim.time, frozen, ...trace, at: player.pos, hp: player.view().hp, anim: player.view().anim, cam: cam.position, him: enemies.map((e) => ({ at: e.pos, alive: e.alive() })) });
   const seen: Record<string, number> = {};
   sim.events.onAny((n, e) => (seen[n] = (seen[n] ?? 0) + 1) <= 4 && console.log('TRACE', sim.time.toFixed(2), n, JSON.stringify(e).slice(0, 160)));
 }
-// (two frames later: started straight after a long load, the first frame is stamped EARLIER than the start, and the loop's
-// clock runs seconds backwards: nothing moves and every fading effect grows)
-requestAnimationFrame(() => requestAnimationFrame(() => loop.start()));
+loop.start();

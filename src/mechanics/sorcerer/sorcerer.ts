@@ -24,7 +24,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
+import { clamp, damp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { ARCHER_AI, shotBookFor } from '../archer';
 import { maySlot, noteArrow, stampEligible, type Eligibility, type PressureArcher, type PressureFacts } from '../archer/pressure';
@@ -47,6 +47,7 @@ const deg = (d: number) => (d * Math.PI) / 180;
 /** Behaviour timings and distances that are not his numbers (SORCERER). */
 export const SORCERER_AI = {
   accel: 16, // m/s²
+  brake: 80, // m/s², at the end of a sidestep
   climb: 5, // m/s down, landing or as the ground under him falls away
   replan: 0.2, // s between choices of a way
   bearings: 16,
@@ -814,11 +815,13 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.dartUntil > -Infinity && ctx.time >= this.dartUntil) this.dartUntil = -Infinity;
     if (d < S.dart.within && this.act !== 'charge' && ctx.time >= this.dartAt && this.dart(ctx, P, d)) return;
     const clear = this.sees(ctx, this.pos.x, this.pos.z, P);
-    if (d >= S.keepMin && d <= S.keepMax && clear) {
+    // (spent, he holds his course through a wider band: the player's next throw is to land)
+    const slack = this.stepped ? 3 : 0;
+    if (d >= S.keepMin - slack && d <= S.keepMax + slack && clear) {
       // (cut off by the screen's edge, and farther off he would not be: there, so that his cast can be seen)
       const out = { x: (this.pos.x - P.x) / d, z: (this.pos.z - P.z) / d };
       const more = S.keepMax - 0.3 - d;
-      if (more > 0 && !wholeOnScreen(ctx, this.pos) && wholeOnScreen(ctx, { x: this.pos.x + out.x * more, y: this.pos.y, z: this.pos.z + out.z * more }) && G.reach(ctx, this.pos, out, 1) >= 1 - 1e-6) return this.go(out, S.edge);
+      if (more > 0 && !this.stepped && !wholeOnScreen(ctx, this.pos) && wholeOnScreen(ctx, { x: this.pos.x + out.x * more, y: this.pos.y, z: this.pos.z + out.z * more }) && G.reach(ctx, this.pos, out, 1) >= 1 - 1e-6) return this.go(out, S.edge);
       for (const side of [this.side, -this.side as 1 | -1]) {
         const dir = { x: ((this.pos.z - P.z) / d) * side, z: (-(this.pos.x - P.x) / d) * side };
         if (G.reach(ctx, this.pos, dir, 1) < 1 - 1e-6) continue;
@@ -954,7 +957,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const G = this.ground!;
     // (struck, he is carried: the shove dies away by itself)
     const want = this.struck ? { x: 0, z: 0 } : this.wish;
-    const rate = (this.struck ? SORCERER.shove / this.struckFor : SORCERER_AI.accel) * dt;
+    // (spent after his sidestep he stops short and then holds his course, so that the next throw meets him)
+    const rate = (this.struck ? SORCERER.shove / this.struckFor : this.stepped && ctx.time >= this.dartUntil ? SORCERER_AI.brake : SORCERER_AI.accel) * dt;
     const dx = want.x - this.vel.x;
     const dz = want.z - this.vel.z;
     const l = Math.hypot(dx, dz);
@@ -975,12 +979,26 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const up = SORCERER.calmAloft || this.aware === 'alert' || this.aware === 'searching' || this.trail.length > 0;
     const floored = this.struck === 'stagger' || this.struck === 'down';
     if (!floored) this.lift = clamp(this.lift + (up ? SORCERER.takeOff : -SORCERER_AI.climb) * dt, 0, SORCERER.height);
-    const y = this.floor(ctx, this.pos.x, this.pos.z) + this.lift;
+    this.level(ctx);
+    this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
+    if (this.aware === 'unaware' && Math.abs(wrapAngle(this.yaw - this.wantYaw)) < 1e-3) this.yaw = this.wantYaw;
+  }
+  /** Where the player last stood: a fighter on a rock is out of his reach as one on the ground is. */
+  private footing = -Infinity;
+  private raised = 0;
+  /** To his height over the ground under him, or over the player's footing when that is a little higher (FLIGHT.follow). */
+  private level(ctx: SimContext): void {
+    const dt = ctx.dt;
+    const p = ctx.player;
+    if (this.aware !== 'alert') this.footing = -Infinity;
+    else if (p?.alive() && p.view().grounded) this.footing = p.pos.y;
+    const g = this.floor(ctx, this.pos.x, this.pos.z);
+    // (the player's footing, never his feet in a jump; eased over about half a second)
+    this.raised = damp(this.raised, this.lift > 1 ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
+    const y = g + this.raised + this.lift;
     const rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
     this.pos.y += rise;
     this.vel.y = Math.abs(rise) < 1e-9 ? 0 : rise / dt;
-    this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
-    if (this.aware === 'unaware' && Math.abs(wrapAngle(this.yaw - this.wantYaw)) < 1e-3) this.yaw = this.wantYaw;
   }
   /** The ground (or a low solid he passes over) at x / z. */
   private floor(ctx: SimContext, x: number, z: number): number {
@@ -1006,7 +1024,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: false, stepHeight: 0, snapDown: 0 });
     if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { home: this.post })) return;
-    if (c.grounded || this.pos.y < ctx.level.bounds.min.y) {
+    // (over water he comes to rest on the surface, where the player can see that he is dead)
+    const w = ctx.physics.waterAt(this.pos.x, this.pos.z);
+    const afloat = !!w && w.depth > 0.3 && this.pos.y <= w.surfaceY;
+    if (afloat) this.pos.y = w.surfaceY;
+    if (afloat || c.grounded || this.pos.y < ctx.level.bounds.min.y) {
       this.landed = true;
       this.vel = { x: 0, y: 0, z: 0 };
     }
