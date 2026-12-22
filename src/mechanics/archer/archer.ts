@@ -46,7 +46,9 @@ import { maySlot, noteArrow, stampEligible, type PressureArcher, type PressureFa
  * (tests, POC pages: nothing prunes them) falls back to its spawns as they are.
  */
 const AUTHORED_TRIGGERS = new WeakMap<Level, readonly { groupId: number; x: number; y: number; z: number; r: number }[]>();
-const triggersOf = (L: Level) => L.spawns.enemies.filter((e) => e.ambush).map((e) => ({ groupId: e.groupId, ...e.ambush!.at, r: e.ambush!.radius }));
+/** (a COURT's group — one with a `leash` — has no such ground: its trigger covers its whole court, and its fight is held to that
+ *  court by the leash; the archers over it are part of the court's fight) */
+const triggersOf = (L: Level) => L.spawns.enemies.filter((e) => e.ambush && !e.ambush.leash).map((e) => ({ groupId: e.groupId, ...e.ambush!.at, r: e.ambush!.radius }));
 /** Snapshot `level`'s authored ambush triggers (idempotent: a second call keeps the first snapshot). */
 export function rememberAuthoredZones(level: Level): void {
   if (!AUTHORED_TRIGGERS.has(level)) AUTHORED_TRIGGERS.set(level, triggersOf(level));
@@ -230,7 +232,8 @@ export const ARCHER_AI = {
    *  part of it. Every archer, fort posts included. (2) AN ARCHER's FIELD ENDS AT ITS OWN GROUP's GROUND: every archer that
    *  is not a fort's post, POSTED OR PATROLLING, does not draw at a target inside ANOTHER group's ambush ground — its trigger `at` ± (radius +
    *  ambushMargin) XZ, within 3 + ambushMargin m vertically (the trigger's own 3 m rule widened by the margin: its fight is
-   *  fought over the ground round the trigger, not only in the disc). THE ANSWER: a zone-standing player who has damaged
+   *  fought over the ground round the trigger, not only in the disc). A group with an `ambush.leash` (a fortress court's) has no
+   *  such ground: its trigger covers its whole court and the leash keeps its fight there. THE ANSWER: a zone-standing player who has damaged
    *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell (ARCHER.drawTelegraph). */
   noDraw: { shrineR: 15, shrineDy: 6, ambushMargin: 13, answerFor: 3 }, // (ambushMargin sized on leg 3's terrace: at 10 m K2's archer 2101 still hit a player fighting K3 13.1–14.0 m from its trigger (33 pips in 20 fights); at 13 m and above, nothing (0 arrows in 20); 13 m covers K3's whole fight square (± 6 m round its 3 m trigger) and stops 5 m short of K2's ground)
   bowHeight: 1.35, // m above the feet: where the arrow leaves

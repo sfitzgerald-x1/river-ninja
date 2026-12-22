@@ -54,6 +54,26 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
     expect(draws(s.w)).toBe(0);
     expect(s.a.zoneStats.refused).toBeGreaterThan(0);
   });
+  it("a COURT's group (its ambush carries a `leash`) keeps no such ground: drawn on inside its trigger, with the full tell; a road ambush in the same place still holds the archer's fire", () => {
+    const court = { ...ambusher, ambush: { ...ambusher.ambush!, radius: 40, leash: { min: at(-5, -1, -20), max: at(45, 4, 20) } } };
+    const road = { ...ambusher, ambush: { ...ambusher.ambush!, radius: 40 } };
+    const count = (spawns: Level['spawns']['enemies']) => {
+      const L = zoned();
+      L.spawns.enemies = spawns;
+      const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(14, 0, 2), { level: L });
+      w.run(0.05);
+      w.alertAll();
+      w.run(6);
+      for (const e of w.events('enemyTelegraph', (p) => p.enemyId === 10 && p.kind === 'shoot')) expect(e.p.duration).toBe(ARCHER.drawTelegraph);
+      return { drew: draws(w), refused: (w.archers[0] as unknown as A).zoneStats.refused };
+    };
+    expect(count([court]).drew).toBeGreaterThan(0);
+    const held = count([road]);
+    expect(held.drew).toBe(0);
+    expect(held.refused).toBeGreaterThan(0);
+    // (a road ambush beside a court's keeps its own ground: the court's leash lifts nothing but its own)
+    expect(count([court, { ...ambusher, id: 51, groupId: 8 }]).drew).toBe(0);
+  });
   it("a fort's post is exempt from the ambush rule (its fort's own rules govern it) but keeps the shrine rule", () => {
     const amb = setup(at(14, 0, 2), { fortId: 99 });
     expect(amb.a.inNoDrawZone(amb.w.ctx(), at(14, 0, 2))).toBe(false);
@@ -75,7 +95,7 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
 /** THE ORACLE, written by hand (not the production function): is `p` in a shrine disc or another group's ambush ground? */
 function oracle(L: Level, groupId: number, fortPost: boolean, p: { x: number; y: number; z: number }): boolean {
   for (const c of L.checkpoints) if (c.shrine && Math.hypot(p.x - c.pos.x, p.z - c.pos.z) <= 15 && Math.abs(p.y - c.pos.y) <= 6) return true;
-  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
+  if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && !e.ambush.leash && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
   return false;
 }
 
