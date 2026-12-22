@@ -132,7 +132,7 @@ describe('a player on a deck level with the ground beside it', () => {
     expect(canWalk(new PhysicsWorld(l), at(0, 3, 12.6), at(0, 3.05, 0))).toBe(false);
   });
   /** A red at (0, 3, 14) with only his deck before it, on foot; `then` changes something; the first link of its route from then on. */
-  const onFoot = (level: Level, then: (w: ReturnType<typeof setup>) => void, each: (w: ReturnType<typeof setup>, i: number) => void = () => {}, steps = 60) => {
+  const onFoot = (level: Level, then: (w: ReturnType<typeof setup>) => void, each: (w: ReturnType<typeof setup>, i: number) => void = () => {}, steps = 60, all = false) => {
     const w = setup([spawn(7404, at(0, 3, 14), PI)], at(0, 3.1, 0), level, 0), n = w.ninjas[0];
     w.run(0.1);
     n.notice(w.ctx(), w.player.pos, 'group');
@@ -140,7 +140,7 @@ describe('a player on a deck level with the ground beside it', () => {
     const before = n.debug().pursuit?.[0]?.kind ?? 'foot', z = n.pos.z;
     then(w);
     let climbAt = Infinity;
-    for (let i = 0; i < steps && climbAt === Infinity; i++) {
+    for (let i = 0; i < steps && (all || climbAt === Infinity); i++) {
       w.player.health.invuln = 5;
       each(w, i);
       w.step(emptyInput());
@@ -166,16 +166,64 @@ describe('a player on a deck level with the ground beside it', () => {
   });
   it('stuck on foot in a role that keeps no progress watch (the ring, the throw): the attempt runs out all the same', () => {
     const roles = new Set<string>();
+    let pin: { x: number; y: number; z: number } | null = null;
     const r = onFoot(hall(), () => {}, (w) => {
       const n = w.ninjas[0], q = (n as unknown as { squad: { melee: Set<number>; requestMelee(id: number): boolean } }).squad;
       q.requestMelee = () => false; // (both cutting places are others')
       q.melee.delete(n.id);
-      Object.assign(n.pos, { x: 0, y: 3, z: 10 }); // (held where it stands)
+      Object.assign(n.pos, (pin ??= { ...n.pos })); // (held where it stands)
       roles.add(n.debug().role);
     }, 60 * 8);
     console.log(`SOL stuck ${JSON.stringify(r)} roles ${[...roles].join(' ')}`);
     expect(r.before).toBe('foot');
     expect(roles.has('ring') || roles.has('throw')).toBe(true);
-    expect(r.climbAt).toBeLessThan(5.5);
+    expect(r.climbAt, '5 s from the last metre it got nearer, seen at its next look').toBeLessThan(6.3);
   });
+
+  // ---------------------------------------------------------------- Sol's review of 9671a6bc: the clock is the attempt's own
+  /** Two decks side by side, both flush with the terrace: a step over their seam (x 0) changes his surface, not the way to him. */
+  const seam = (): Level => flatLevel([{ id: 8, box: box3(-6, -1, -3, 0, 3.05, 2), material: 'wood' } as Solid, { id: 12, box: box3(0, -1, -3, 6, 3.05, 2), material: 'wood' } as Solid], [], (_x, z) => (z >= 2 ? 3 : 0));
+  /** The blade held where it stands, in one role, for `secs`; `each` step he does something. When it first climbs; how often it changes. */
+  const held = (level: Level, role: 'ring' | 'throw', secs: number, each: (w: ReturnType<typeof setup>, i: number) => void) => {
+    const modes: string[] = [], roles = new Set<string>();
+    let climbAt = Infinity, pin: { x: number; y: number; z: number } | null = null;
+    const r = onFoot(level, () => {}, (w, i) => {
+      const n = w.ninjas[0], x = n as unknown as { squad: { melee: Set<number>; requestMelee(id: number): boolean; requestThrow(id: number): boolean }; throwCooldown: number; startThrow(): void };
+      x.squad.requestMelee = () => false;
+      x.squad.melee.delete(n.id);
+      if (role === 'ring') x.squad.requestThrow = () => false;
+      else { x.throwCooldown = 0; x.startThrow = () => {}; }
+      Object.assign(n.pos, (pin ??= { ...n.pos }));
+      const m = n.debug().pursuit?.length ? 'climb' : 'foot';
+      if (m !== modes.at(-1)) modes.push(m);
+      if (m === 'climb' && climbAt === Infinity) climbAt = i / 60;
+      roles.add(n.debug().role);
+      each(w, i);
+    }, secs * 60, true);
+    expect(r.before).toBe('foot');
+    expect(roles.has(role), `${[...roles]}`).toBe(true);
+    return { climbAt, modes };
+  };
+  const step = (w: ReturnType<typeof setup>, i: number, every: number, a: number, b: number) => Object.assign(w.player.pos, { x: Math.floor(i / every) % 2 ? b : a, y: 3.06, z: 0 });
+  for (const role of ['ring', 'throw'] as const) {
+    it(`${role}: he steps back and forth over a seam, or solids come and go: a standing blade's attempt runs out all the same`, () => {
+      for (const [what, each] of [
+        ['a step over the seam every half second', (w: ReturnType<typeof setup>, i: number) => step(w, i, 30, -0.4, 0.4)],
+        ['two metres to and fro', (w: ReturnType<typeof setup>, i: number) => step(w, i, 45, -1, 1)],
+        ['a gate far away that opens and shuts', (w: ReturnType<typeof setup>, i: number) => { if (i % 30 === 0) w.sim.physics.setDynamicSolids(i % 60 ? [] : [{ id: 11, box: box3(40, 3, 40, 43, 8, 41), material: 'wood', dynamic: true } as Solid]); }],
+      ] as const) {
+        const r = held(seam(), role, 8, each);
+        console.log(`SOL2 ${role}, ${what}: climbs at ${r.climbAt.toFixed(2)} s, ${r.modes.join(' > ')}`);
+        expect(r.climbAt, what).toBeLessThan(6.3);
+        expect(r.climbAt, `${what}: not before its time`).toBeGreaterThan(3.5);
+        expect(r.modes, what).toEqual(['foot', 'climb']);
+      }
+    });
+    it(`${role}: now on ground it can walk to, now on a ledge it cannot: it takes the climb once and stays with it`, () => {
+      const l = flatLevel([{ id: 8, box: box3(-6, -1, -3, 0, 3.05, 2), material: 'wood' } as Solid, { id: 12, box: box3(0.9, -1, -3, 5, 3.05, 0.9), material: 'stone' } as Solid], [], (_x, z) => (z >= 2 ? 3 : 0));
+      const r = held(l, role, 10, (w, i) => step(w, i, 40, -0.4, 1.3)); // (on the deck first)
+      console.log(`SOL2 ${role}, ledge and deck: ${r.modes.join(' > ')}`);
+      expect(r.modes.length, r.modes.join(' > ')).toBeLessThanOrEqual(3);
+    });
+  }
 });

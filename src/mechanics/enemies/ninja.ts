@@ -430,8 +430,11 @@ export class NinjaActor implements EnemyActor {
   private noRouteTo = GROUND - 2;
   private noRouteUntil = -Infinity;
   /** The way on foot to him last confirmed (pursue: on foot first), with all it was confirmed for: where he stood and on which surface,
-   *  the solids as they were; and the attempt: where this blade began it and when it runs out (whatever its role). */
-  private footWay: { aim: Vec3; surf: number; dyn: number; solids: number; from: Vec3; until: number } | null = null;
+   *  the solids as they were. A memory of the look, no more: the attempt has its own clock (footTry). */
+  private footWay: { aim: Vec3; surf: number; dyn: number; solids: number } | null = null;
+  /** THE ATTEMPT on foot, in whatever role: where this blade last got on from, when it runs out; `over` = where he stood when it did.
+   *  Only its own steps nearer to him renew it; it is forgotten when the blade climbs, lets him go, or he has gone elsewhere. No look touches it. */
+  private footTry: { from: Vec3; until: number; over: Vec3 | null } | null = null;
   private kickIdx = 0;
   private pincerNoSpot = 0;
   private pincerSpot = false; // this step's movement heads for a pincer flank point (a defensive move)
@@ -686,6 +689,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private becomeUnaware(ctx: SimContext): void {
+    this.endFootTry();
     this.releaseTokens();
     this.bodyAt = null;
     this.bodyOf = null;
@@ -2160,22 +2164,36 @@ export class NinjaActor implements EnemyActor {
   }
 
   /**
-   * On foot to `aim` (on surface `surf`)? A confirmed way holds while he stays there, so that it does not turn back to climb while it
-   * rounds what stands between them — and only as long as what it was confirmed for: his surface, the level's moving and static
-   * solids. An attempt lasts footTime, in EVERY role (the ring and the throw keep no progress watch); run out, the climb stands
-   * until he or the solids have changed. A blade that has not moved does not begin a new attempt because he did.
+   * On foot to `aim` (on surface `surf`)? A confirmed way holds while he stays there, his surface and the level's moving and static solids
+   * as they were, so that it does not turn back to climb while it rounds what stands between them. The attempt itself lasts footTime
+   * from the last metre it got nearer to him by its own steps (his steps are not its own); run out, or once the way is gone, it is
+   * over and the climb stands: it does not change its mind again with each step he takes over a seam.
    */
   private onFootTo(ctx: SimContext, aim: Vec3, surf: number): boolean {
-    const phys = ctx.physics, dyn = phys.dynamicVersion(), solids = ctx.level.solids.length, w = this.footWay;
-    const same = !!w && w.surf === surf && w.dyn === dyn && w.solids === solids;
-    if (same && dist3(w.aim, aim) <= 1.5) return ctx.time < w.until;
-    if (!canWalk(phys, this.pos, { x: aim.x, y: groundTopY(phys, aim.x, aim.z, aim.y + MOVE.stepHeight), z: aim.z })) {
-      this.footWay = null;
-      return false;
+    const phys = ctx.physics, now = ctx.time;
+    if (this.footTry?.over && dist3(this.footTry.over, aim) > 5) this.footTry = null; // (he has gone elsewhere: a new question)
+    const t = this.footTry;
+    if (t && !t.over) {
+      if (distXZ(t.from, aim) - distXZ(this.pos, aim) >= 1) Object.assign(t, { from: { ...this.pos }, until: now + NINJA_AI.footTime });
+      else if (now >= t.until) t.over = { ...aim };
     }
-    const stood = same && distXZ(w.from, this.pos) < 1;
-    this.footWay = { aim: { ...aim }, surf, dyn, solids, from: stood ? w.from : { ...this.pos }, until: stood ? w.until : ctx.time + NINJA_AI.footTime };
-    return ctx.time < this.footWay.until;
+    if (t?.over) return false;
+    const dyn = phys.dynamicVersion(), solids = ctx.level.solids.length, w = this.footWay;
+    if (!(w && w.surf === surf && w.dyn === dyn && w.solids === solids && dist3(w.aim, aim) <= 1.5)) {
+      const way = canWalk(phys, this.pos, { x: aim.x, y: groundTopY(phys, aim.x, aim.z, aim.y + MOVE.stepHeight), z: aim.z });
+      this.footWay = way ? { aim: { ...aim }, surf, dyn, solids } : null;
+      if (!way) {
+        if (t) t.over = { ...aim };
+        return false;
+      }
+    }
+    if (!t) this.footTry = { from: { ...this.pos }, until: now + NINJA_AI.footTime, over: null };
+    return true;
+  }
+  /** It climbs, or has let him go: the next time is a new attempt. */
+  private endFootTry(): void {
+    this.footWay = null;
+    this.footTry = null;
   }
 
   /**
@@ -2188,7 +2206,11 @@ export class NinjaActor implements EnemyActor {
    * Returns true while it pursues (this step's behaviour is decided).
    */
   private pursue(ctx: SimContext, aim: Vec3, home = false): boolean {
-    if (this.unreachable) this.footWay = null;
+    if (this.unreachable) {
+      // (covering, or it got nowhere: an attempt on foot is over, and stays so while it waits for the climb)
+      this.footWay = null;
+      if (this.footTry) this.footTry.over ??= { ...aim };
+    }
     if (!PURSUIT.enabled) return false;
     // far away (beyond PURSUIT.planRadius): plain chase on the ground first — no route search across the valley
     if (!home && distXZ(this.pos, aim) > PURSUIT.planRadius) {
@@ -2416,6 +2438,7 @@ export class NinjaActor implements EnemyActor {
   private commitLink(ctx: SimContext, link: NavLink, home: boolean): void {
     this.apprT = 0;
     this.apprBest = Infinity;
+    if (link.kind !== 'walk' && link.kind !== 'drop') this.endFootTry();
     if (link.kind !== 'walk' && link.kind !== 'drop') this.squad?.linkUse.set(link.id, { start: { ...link.start }, time: ctx.time });
     this.link = link;
     this.linkFrom = { ...this.pos };
