@@ -11,6 +11,7 @@ import type { CharacterView } from '../../core/contract';
 import { Grove } from './grove';
 import { FoliageFade, HORIZON } from './foliageFade';
 import { forestReach } from './range';
+import { stubForestAssets } from './forestTestKit';
 import { stemSurface } from '../../poc/world-art/stemSurface';
 import { scaffoldHeight } from './trees';
 import { bole, SHADOW_LAYER, Stem, StemBatches } from './stems';
@@ -87,15 +88,8 @@ it.each([.06,.09,.125])('keeps a single cane within 1 cm of the entire %s m radi
   g.dispose(); release(batches.meshes);
 });
 
-// Parse the real quantized meshes; only the browser transport and image decode are stubbed.
 async function valleyKit(fade?:FoliageFade) {
-  const fs=await import('node:'+'fs/promises');
-  const bytes=new Uint8Array(await fs.readFile('public/nature/forest.glb'));
-  vi.stubGlobal('self',globalThis);
-  vi.stubGlobal('createImageBitmap',async()=>({width:1,height:1}));
-  const fetch=globalThis.fetch;
-  vi.stubGlobal('fetch',(url:string,init?:RequestInit)=>String(url).endsWith('forest.glb') ?
-    Promise.resolve(new Response(bytes)) : fetch(url,init));
+  await stubForestAssets();
   try { return await readForest(undefined,undefined,false,fade); } finally { vi.unstubAllGlobals(); }
 }
 
