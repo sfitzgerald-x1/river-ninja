@@ -43,6 +43,7 @@ import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
 import { townWall } from './townWall';
+import { forkBridge } from './forkBridge';
 import { mountains, rearValley, skydome, mist, surveyFog } from './sky';
 import { clearElevation, wetWash } from './wetWash';
 
@@ -195,6 +196,8 @@ export class InkWorldRenderer implements WorldRenderer {
     // branches only; changing its scale, yaw or LOD must never move the bark.
     const town=townWall(level.solids);
     if(town) this.root.add(town.mesh);
+    const fork=forkBridge(level.solids);
+    if(fork) this.root.add(fork.mesh);
     const structures=town ? level.solids.filter(s=>!town.parts.has(s) && s.tag!=='town-hillside') : level.solids;
     const { walls, hanging } = vineRoutes(structures, level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
@@ -232,6 +235,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if(this.mistBed) this.root.add(this.mistBed.mesh);
     }
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)) {
+      if(fork?.parts.has(s)) continue;
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
