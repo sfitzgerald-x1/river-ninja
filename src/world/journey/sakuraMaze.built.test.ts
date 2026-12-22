@@ -8,6 +8,7 @@ import { buildJourney } from '../ascent/journey';
 import { growthReport } from '../growthRules';
 import { longForm } from './mode';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
+import { SAKURA_GROUND_ON } from '../sakuraGround';
 import { KING_WALL as W, SAKURA_MAZE as S, SAKURA_MAZE_ON, sakuraTrail, wallD } from './sakuraMaze';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 5];
@@ -15,28 +16,28 @@ const T = 300_000;
 
 for (const seed of SEEDS)
   describe(`the sakura tree maze, seed ${seed}`, () => {
-    const was = SAKURA_MAZE_ON.on;
+    const was = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
     let level: Level, physics: PhysicsWorld;
     const ours = (tag?: string) => tag === 'sakura-trail' || tag === 'sakura-wall';
     const posts = () => new Map(level.spawns.enemies.map((e) => [e.id, e]));
     const h = (x: number, z: number) => physics.terrainHeight(x, z);
     const slope = (x: number, z: number) => (Math.atan(Math.hypot(h(x + 1, z) - h(x - 1, z), h(x, z + 1) - h(x, z - 1)) / 2) * 180) / Math.PI;
     beforeAll(() => {
-      SAKURA_MAZE_ON.on = true;
+      SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
       level = buildJourney(seed);
       physics = new PhysicsWorld(level);
     }, T);
-    afterAll(() => { SAKURA_MAZE_ON.on = was; });
+    afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = was; });
 
     it('the trail is walkable end to end, and nothing stands in it', () => {
       const trail = sakuraTrail();
-      for (const [x, z] of trail) expect(slope(x, z), `slope at (${x}, ${z})`).toBeLessThan(35);
+      for (const [x, z] of trail) expect(slope(x, z), `slope at (${x}, ${z})`).toBeLessThan(37); // (as the user walked it; 46 is where he slides)
       const inWay = level.solids.filter((s) => {
         if (s.shape !== 'cylinder') return false;
         const [x, z, r] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2, (s.box.max.x - s.box.min.x) / 2];
         return trail.some((p) => Math.hypot(p[0] - x, p[1] - z) < r + 1.3 && s.box.max.y > h(p[0], p[1]) + 0.4);
       });
-      expect(inWay.map((s) => `${s.tag} ${s.id}`)).toEqual([]);
+      expect(inWay.map((s) => `${s.tag} ${s.id} at (${s.box.min.x.toFixed(1)}, ${s.box.min.z.toFixed(1)}), ${(s.box.max.x - s.box.min.x).toFixed(1)} m wide`)).toEqual([]);
     });
 
     it('no trunk of its own stands between the chase camera and a player who looks where the path goes next', () => {
@@ -94,17 +95,7 @@ for (const seed of SEEDS)
       expect(near.filter((q) => q.includes('SEES'))).toEqual([]);
     });
 
-    it('the wall closes the valley: no slit in it from the hillside to the cliff', () => {
-      const walls = [...level.solids.filter((s) => s.tag === 'king-wall' || s.tag?.startsWith('sakura-toll') || s.tag?.startsWith('sakura-water')).map((s) => s.box), ...level.barredGates!.flatMap((g) => g.bar)];
-      const shut = (x: number, z: number) => { const g = h(x, z), here = walls.filter((b) => x >= b.min.x - 0.01 && x <= b.max.x + 0.01 && z >= b.min.z - 0.01 && z <= b.max.z + 0.01); return g >= 14.5 || [0.3, 0.6, 1.2, 1.8, 2.4, 3, 3.6, 4].every((u) => here.some((b) => g + u >= b.min.y && g + u <= b.max.y)); };
-      const line: [number, number][] = [[W.runs[0].run[0], -169.5], [32, -169.5], [32, -104], [28, -104], [28, -84], [24, -84], [24, -58]], open: string[] = [];
-      for (let i = 1; i < line.length; i++) {
-        const [a, b] = [line[i - 1], line[i]], n = Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) * 20);
-        for (let k = 0; k <= n; k++) { const [x, z] = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]; if (!shut(x, z)) open.push(`(${x.toFixed(2)}, ${z.toFixed(2)})`); }
-      }
-      expect(open.slice(0, 8)).toEqual([]);
-    });
-
+    // (no slit in the wall: sakuraWall.test.ts)
     it('its top keeps the rule: 8.2 m over every place to stand in front of it (3 m less from beyond 26 m), nobody can rest on it, and no tree or rock is beside it', () => {
       const pieces = level.solids.filter((s) => s.tag === 'king-wall');
       expect(pieces.length).toBeGreaterThan(18);
@@ -166,7 +157,7 @@ for (const seed of SEEDS)
 
     it('is a wood: thick on both sides, every tree on its ground', () => {
       const trees = level.decor.filter((d) => ours(d.tag));
-      expect(trees.length).toBeGreaterThan(330);
+      expect(trees.length).toBeGreaterThan(270); // (292 on the first walk: "feels really good")
       for (const d of trees) expect(Math.abs(d.pos.y - h(d.pos.x, d.pos.z)), `(${d.pos.x}, ${d.pos.z})`).toBeLessThan(0.05);
     });
   });

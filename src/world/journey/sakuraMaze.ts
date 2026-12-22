@@ -14,7 +14,7 @@ type P2 = readonly [number, number];
 const mm = (v: number) => Math.round(v * 1000) / 1000;
 
 /** the maze on or off */
-export const SAKURA_MAZE_ON = { on: false };
+export const SAKURA_MAZE_ON = { on: true };
 
 export const SAKURA_MAZE = {
   /** the old bamboo road is left here, on the ford's far bank */
@@ -91,14 +91,14 @@ export const KING_WALL = {
   farther: 3,
   runs: [
     { key: 'south', run: [-6, -169.5, 25.75, -169.5], top: 15.2 },
-    { key: 'gate-south', run: [32, -168, 32, -149.5], top: 15.2 },
+    { key: 'gate-south', run: [32, -169.5, 32, -149.5], top: 15.2 },
     { key: 'gate-north', run: [32, -140.5, 32, -136], top: 15.2 },
     { key: 'gully', run: [32, -136, 32, -120], top: 16.2 },
     { key: 'pond', run: [32, -120, 32, -104], top: 18 },
     { key: 'pond-step', run: [28, -104, 32, -104], top: 18 },
     { key: 'meadow', run: [28, -104, 28, -84], top: 17.5 },
     { key: 'meadow-step', run: [24, -84, 28, -84], top: 17.5 },
-    { key: 'cliff', run: [24, -84, 24, -58], top: 16.1 },
+    { key: 'cliff', run: [24, -84, 24, -58], top: 16.25 },
   ] as { key: string; run: readonly [number, number, number, number]; top: number }[],
   /** over the gates' own masonry */
   overGate: 15.2,
@@ -165,6 +165,17 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     if (tag !== 'rock' || shape !== 'cylinder' || b.max.x < 0 || b.min.x > 130 || b.max.z < S.from || b.min.z > -56) continue;
     const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2; // (a big one by its edge: it leans in from farther off)
     if (lineD(trail, x, z) - (b.max.x - b.min.x) / 2 < 2.4) P.clear(x - 0.01, z - 0.01, x + 0.01, z + 0.01, { trees: false, undergrowth: false, zones: false, rocks: true });
+  }
+  // (nor a boulder a player could leap from over the wall: its top keeps the wall's rule, or it goes. By its nearest stretch)
+  const steps = (b: Box3): boolean => {
+    const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2;
+    if (z < KING_WALL.runs[0].run[1] - KING_WALL.reach || z > -58 || x < (z < -84 ? 28 : 24) || (z < -170.2 && x < 14)) return false;
+    return KING_WALL.runs.some(({ run: [a, c, d, e], top }) => { const m = segD(x, z, [a, c], [d, e]) - (b.max.x - b.min.x) / 2; return m < KING_WALL.reach && b.max.y + KING_WALL.over - (m > KING_WALL.within ? KING_WALL.farther : 0) > top; });
+  };
+  for (const { tag, box: b } of ctx.ground.solids) {
+    if (tag !== 'rock' || !steps(b)) continue;
+    const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2;
+    P.clear(x - 0.01, z - 0.01, x + 0.01, z + 0.01, { trees: false, undergrowth: false, zones: false, rocks: true });
   }
   for (const name of ['camp1', 'camp2', 'ronin', 'court', 'half', 'gateCache'] as const) { const [x, z, r] = S.clearings[name]; clear(x, z, r, true); }
 
@@ -311,6 +322,19 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     if (e < S.cherry.near || e > S.cherry.far || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || crowdsBend(x, z) || behindFight(x, z) || !clearOf(x, z, S.cherry.clear) || byFace(x, z)) continue;
     if (cherries.some(([a, b]) => Math.hypot(a - x, b - z) < S.cherry.space) || !turned(z, S.turns.blossom)) continue;
     cherry(x, z, rng.range(S.cherry.scale[0], S.cherry.scale[1]), e < S.cherry.first);
+  }
+  // --- and one in every line of sight that must not be: camp 2 to the ronin and to the cache before the gate (which gaps the wood leaves
+  // differs from seed to seed; a body still fits between any two trunks)
+  const men = (k: 'camp2' | 'ronin') => S.camps[k].men.map((m) => m.at as P2);
+  for (const from of men('camp2')) for (const to of [...men('ronin'), S.caches.gate]) {
+    if (cherries.some(([x, z]) => segD(x, z, from, to) < 0.3)) continue;
+    let best: [number, P2] | null = null;
+    for (let t = 0.15; t < 0.86; t += 0.01) {
+      const [x, z] = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t], room = Math.min(...cherries.map(([a, b]) => Math.hypot(a - x, b - z)));
+      if (room < 2.3 || edge(x, z) < S.cherry.near || !plantable(x, z) || wet(x, z, 1.1) || inView(x, z) || behindFight(x, z) || !clearOf(x, z, 0.8) || byFace(x, z)) continue;
+      if (!best || room > best[0]) best = [room, [x, z]];
+    }
+    if (best) cherry(best[1][0], best[1][1], 1.1, edge(...best[1]) < S.cherry.first);
   }
   // --- the undergrowth: dark and thick beside the path
   for (const [x, z] of points(S.under.step)) {

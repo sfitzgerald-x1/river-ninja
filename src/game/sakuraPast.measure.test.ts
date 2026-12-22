@@ -10,6 +10,7 @@ import { decentBot, hintFor, type BenchEvent, type BotSense } from '../mechanics
 import { chestOf } from '../mechanics/shared/targeting';
 import { MOVE } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world/ascent/journey';
+import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { SAKURA_MAZE_ON, sakuraTrail } from '../world/journey/sakuraMaze';
 import { components } from './registry';
 
@@ -18,7 +19,7 @@ const RUNS = Number(env.RUNS ?? 20), DEAD = new Set(['dead', 'assassinated']);
 const med = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] ?? NaN;
 
 describe.runIf(env.MEASURE === '1')('the sakura maze: what he need not fight', () => {
-  SAKURA_MAZE_ON.on = true;
+  SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = true;
   const level = buildJourney(1), trail = sakuraTrail(), post = (id: number) => level.spawns.enemies.find((e) => e.id === id)!;
   const nearest = (x: number, z: number, from = 0) => trail.reduce((b, p, i) => (i >= from && Math.hypot(p[0] - x, p[1] - z) < Math.hypot(trail[b][0] - x, trail[b][1] - z) ? i : b), from);
   const at = (p: readonly number[], rng: Rng, sim: Sim, yaw: number) => {

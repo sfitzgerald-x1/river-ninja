@@ -4,6 +4,7 @@
 // sight lines, the fair ambush, the archer reachable by the roof line, no spawn on a trunk); faces; no perch over an
 // archer post or a boss court. Each rule returns readable lines; an empty list is a clean leg.
 import type { Level, Solid } from '../../core/contract';
+import { inPalaceMoatCut } from '../palaceGround';
 import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
@@ -281,6 +282,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   for (const sq of s.squads) {
     const es = groupOf(sq.key);
     if (opts.held && es.length === 0) continue;
+    // (leg 4's landing squad where the palace's garrison is posted: its blade 2212 holds the gate box in group 500, 2210 and 2211 are retired)
+    if (s.leg === 4 && sq.key === 'L2' && es.length === 0 && level.spawns.enemies.some((e) => e.id === 2212 && e.groupId === 500) && !level.spawns.enemies.some((e) => e.id === 2210 || e.id === 2211)) continue;
     if (es.length !== sq.members.length) out.push(`squad ${sq.key}: ${es.length} of its ${sq.members.length} members on the level`);
     if (new Set(es.map((e) => e.groupId)).size > 1) out.push(`squad ${sq.key}: split over groups`);
     for (const e of es) {
@@ -361,11 +364,14 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   const withPhantom = spans.map((sp) => ({ sp, es: groupOf(sp.key) })).filter((q) => q.es.some((e) => e.class === 'phantom'));
   if (s.leg === 3 && withPhantom.length && !(withPhantom[0].es.length === 1)) out.push(`squad ${withPhantom[0].sp.key}: the first phantom is met in a group of ${withPhantom[0].es.length} (it is met alone first)`);
   // EVERY ARCHER IS REACHABLE: on a declared roof line, or a declared route ends within 15 m of him at his level
+  // (the palace fortress's three, by id, are reached by its own ways, held by its own tests: the gallery's two by the lane's stairs,
+  // `graph.test`; the pagoda's by the real player's jump from W4's deck, `garrison.test`)
+  const PALACE_ARCHERS = new Set([3012, 3013, 3014]);
   for (const e of legEnemies.filter((q) => q.class === 'archer')) {
     const onLine = C.roofLines.some((rl) => rl.archerOn && C.buildings.some((b) => b.name === rl.archerOn && e.pos.x >= b.body.min.x - 1 && e.pos.x <= b.body.max.x + 1 && e.pos.z >= b.body.min.z - 1 && e.pos.z <= b.body.max.z + 1));
     const byRoute = s.routes.some((r) => Math.hypot(r.end.x - e.pos.x, r.end.z - e.pos.z) <= 15 && Math.abs(r.end.y - e.pos.y) <= 0.8);
     const onGround = Math.abs(hf.height(e.pos.x, e.pos.z) - e.pos.y) < 0.3;
-    if (!onLine && !byRoute && !onGround) out.push(`archer ${e.id}: on a perch no roof line or route of ours reaches`);
+    if (!onLine && !byRoute && !onGround && !PALACE_ARCHERS.has(e.id)) out.push(`archer ${e.id}: on a perch no roof line or route of ours reaches`);
     if (onGround && !onLine && !byRoute && s.leg === 3 && C.fights.find((f) => f.key === [...Object.entries(s.applied!.groups)].find(([, g]) => g === e.groupId)?.[0])?.ambush) out.push(`archer ${e.id}: the ambush's bait is reached by no route of ours (the slab's shortcut)`);
   }
   for (let i = 1; i < spans.length; i++) {
@@ -551,6 +557,10 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       if (q.group !== undefined && lineGroups.has(q.group)) continue;
       // (the post he stands on is his, not a perch over him)
       if (e.pos.x >= q.box.min.x - 0.1 && e.pos.x <= q.box.max.x + 0.1 && e.pos.z >= q.box.min.z - 0.1 && e.pos.z <= q.box.max.z + 0.1 && Math.abs(q.box.max.y - e.pos.y) < 0.15) continue;
+      // (the pagoda over the palace's 3012 and 3014, by id: the Lead's ruling. Over 3014 nothing above his ring can be stood on, `pagodaCap.test`.
+      // The ring is no perch over 3012: the garden's south wall screens it, both ways, from sight, shuriken and Ink Fire: `garrison.test.ts` ›
+      // "the pagoda's ring is no perch over the gallery's archers …" and "the garden's south wall screens the gallery …")
+      if (q.tag === 'pagoda' && (e.id === 3012 || e.id === 3014)) continue;
       const d = boxD(q.box, e.pos.x, e.pos.z);
       if (d < R.archerPerch && q.box.max.y > e.pos.y - 1) out.push(`${q.tag ?? q.material} ${q.id}: a perch ${f1(d)} m from archer ${e.id}, ${f2(q.box.max.y - e.pos.y)} m relative to its feet (none within ${R.archerPerch} m higher than its feet − 1)`);
     }
@@ -590,26 +600,73 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
     const xs = poly.map((q) => q[0]);
     const zs = poly.map((q) => q[1]);
     const I = Lk.island;
-    if (-sd(I.x, I.z) < I.r + 3) out.push(`the lake: the island ${f2(-sd(I.x, I.z) - I.r)} m of ice from the shore (≥ 3)`);
+    const inB = (b: Box3, x: number, z: number, e = 0) => x >= b.min.x - e && x <= b.max.x + e && z >= b.min.z - e && z <= b.max.z + e;
+    // THE CROSSINGS (the lead's restatement, 2026-12-21): the only corridors where a path may near or cross the ice, and
+    // the only places a `lake-bridge` stands; the island's square top is the only place on the ice for a path, a post, a fight
+    const crossings = Lk.crossings ?? [];
+    const inCross = (x: number, z: number, e = 1e-6) => crossings.some((c) => c.boxes.some((b) => inB(b, x, z, e)));
+    const onTop = (x: number, z: number) => !!Lk.islandTop && inB(Lk.islandTop, x, z, 1e-6);
+    if (Lk.islandFoot) {
+      // (its footprint, sides included, ≥ 3 m of ice from the shore all round — except where a crossing spans the gap)
+      const F = Lk.islandFoot;
+      let worst = Infinity;
+      for (let x = F.min.x; x <= F.max.x + 1e-9; x += 0.5)
+        for (let z = F.min.z; z <= F.max.z + 1e-9; z += 0.5) {
+          if (x > F.min.x + 1e-9 && x < F.max.x - 1e-9 && z > F.min.z + 1e-9 && z < F.max.z - 1e-9) continue;
+          if (!inCross(x, z, 3)) worst = Math.min(worst, -sd(x, z));
+        }
+      if (worst < 3) out.push(`the lake: the island ${f2(worst)} m of ice from the shore (≥ 3, but beside a declared crossing: within 3 m of its corridor)`);
+    } else if (-sd(I.x, I.z) < I.r + 3) out.push(`the lake: the island ${f2(-sd(I.x, I.z) - I.r)} m of ice from the shore (≥ 3)`);
     for (const p of level.paths ?? []) {
       const w = ((p as { width?: number }).width ?? 0) / 2;
       let worst = Infinity;
+      let onIce: string | null = null;
       for (let i = 1; i < p.points.length; i++) {
         const a = p.points[i - 1];
         const b = p.points[i];
         const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.5));
-        for (let k = 0; k <= n; k++) worst = Math.min(worst, sd(a.x + ((b.x - a.x) * k) / n, a.z + ((b.z - a.z) * k) / n) - w);
+        for (let k = 0; k <= n; k++) {
+          const x = a.x + ((b.x - a.x) * k) / n;
+          const z = a.z + ((b.z - a.z) * k) / n;
+          if (inCross(x, z) || onTop(x, z)) continue; // (a declared crossing, or the island's top)
+          const d = sd(x, z);
+          // (on the ice: only inside a crossing or on the island's top; on the shore, a road reaching a crossing — within 3 m
+          // and its half-width of the corridor — is that crossing's approach)
+          if (d < 0) { onIce = onIce ?? `(${f2(x)}, ${f2(z)})`; continue; }
+          if (inCross(x, z, 3 + w)) continue;
+          worst = Math.min(worst, d - w);
+        }
       }
-      if (worst < 3) out.push(`the lake: path ${p.id} passes ${f2(worst)} m from it (a road ± 3 m)`);
+      if (onIce) out.push(`the lake: path ${p.id} runs on the ice at ${onIce} (only inside a declared crossing or on the island's top)`);
+      if (worst < 3) out.push(`the lake: path ${p.id} passes ${f2(worst)} m from it (a road ± 3 m, but at a declared crossing or on the island's top)`);
     }
     for (const c of level.checkpoints) if (sd(c.pos.x, c.pos.z) < 3) out.push(`the lake: checkpoint ${c.id}${c.name ? ` (${c.name})` : ''} ${f2(sd(c.pos.x, c.pos.z))} m from it (≥ 3)`);
-    for (const f of C.fights) { const d = boxSd(box3c(f.x - 6, f.z - 6, f.x + 6, f.z + 6)); if (d < 3) out.push(`the lake: fight ground ${f.key} ${f2(d)} m from it (≥ 3)`); }
+    // (a fight whose every POSTED member stands on the island's top is the island's fight: its ground may overlap the ice;
+    // one island fight may hold several groups. Arrivals during a fight are not posts: the ice is ground)
+    const islandFight = (key: string) => {
+      const ms = s.squads.filter((q) => q.key === key).flatMap((q) => q.members);
+      return ms.length > 0 && ms.every((m) => onTop(m.pos.x, m.pos.z));
+    };
+    for (const f of C.fights) { const d = boxSd(box3c(f.x - 6, f.z - 6, f.x + 6, f.z + 6)); if (d < 3 && !islandFight(f.key)) out.push(`the lake: fight ground ${f.key} ${f2(d)} m from it (≥ 3, but the island's fight)`); }
+    // every enemy POST on the ice stands on the island's top (the island's fight: the blades, the garden's rising whites)
+    for (const e of level.spawns.enemies) if (sd(e.pos.x, e.pos.z) < 0 && !onTop(e.pos.x, e.pos.z)) out.push(`the lake: enemy #${e.id} posted on the ice at (${f2(e.pos.x)}, ${f2(e.pos.z)}) (posts on the ice: the island's top only)`);
     for (const k of Lk.keepOut) { const d = boxSd(k.box); if (d < k.d) out.push(`the lake: ${k.name} ${f2(d)} m from it (≥ ${k.d})`); }
     for (const so of level.solids) if (so.tag === 'pagoda') { const d = boxSd(so.box); if (d < 2) out.push(`the lake: the pagoda's collider ${f2(d)} m from it (≥ 2)`); }
     for (const d of level.decor) if (d.kind === 'stoneLantern' && sd(d.pos.x, d.pos.z) < 1.5) out.push(`the lake: a stone lantern at (${f2(d.pos.x)}, ${f2(d.pos.z)}) ${f2(sd(d.pos.x, d.pos.z))} m from it (≥ 1.5)`);
-    const onIsle = (x: number, z: number) => Math.hypot(x - I.x, z - I.z) <= I.r + 0.01;
-    for (const so of ours) if (boxSd(so.box) < 0 && !(so.tag === 'trunk' && onIsle((so.box.min.x + so.box.max.x) / 2, (so.box.min.z + so.box.max.z) / 2))) out.push(`the lake: solid ${so.id} (${so.tag ?? so.material}) stands on the ice`);
-    for (const d of level.decor) if (d.leg === s.leg && sd(d.pos.x, d.pos.z) < 0 && !(onIsle(d.pos.x, d.pos.z) && (d.kind === 'blossom' || d.tag === 'island-rock'))) out.push(`the lake: decor ${d.kind}${d.tag ? ':' + d.tag : ''} of ours on the ice at (${f2(d.pos.x)}, ${f2(d.pos.z)})`);
+    const onIsle = (x: number, z: number) => (Lk.islandFoot ? inB(Lk.islandFoot, x, z, 0.01) : Math.hypot(x - I.x, z - I.z) <= I.r + 0.01);
+    for (const so of ours) if (so.tag !== 'lake-bridge' && boxSd(so.box) < 0 && !(so.tag === 'trunk' && onIsle((so.box.min.x + so.box.max.x) / 2, (so.box.min.z + so.box.max.z) / 2))) out.push(`the lake: solid ${so.id} (${so.tag ?? so.material}) stands on the ice`);
+    // the bridges (anyone's): each wholly inside one declared crossing, at most one per crossing
+    {
+      const per = new Map<string, number>();
+      for (const so of level.solids) {
+        if (so.tag !== 'lake-bridge') continue;
+        const c = crossings.find((q) => q.boxes.some((b) => inB(b, so.box.min.x, so.box.min.z, 0.05) && inB(b, so.box.max.x, so.box.max.z, 0.05)));
+        if (!c) out.push(`the lake: bridge ${so.id} outside every declared crossing`);
+        else per.set(c.name, (per.get(c.name) ?? 0) + 1);
+      }
+      for (const [name, n] of per) if (n > 1) out.push(`the lake: ${n} bridges in the ${name} (one per crossing)`);
+    }
+    for (const d of level.decor) if (d.leg === s.leg && sd(d.pos.x, d.pos.z) < 0 && !inCross(d.pos.x, d.pos.z) && !(onIsle(d.pos.x, d.pos.z) && (d.kind === 'blossom' || d.tag === 'island-rock'))) out.push(`the lake: decor ${d.kind}${d.tag ? ':' + d.tag : ''} of ours on the ice at (${f2(d.pos.x)}, ${f2(d.pos.z)})`);
     // ice, not water; the basin and the island (the terrain coder's: PENDING until cut)
     let wetAt: string | null = null;
     let hi = -Infinity;
@@ -619,7 +676,7 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
     const T = level.terrain;
     for (let x = Math.floor(Math.min(...xs)); x <= Math.max(...xs); x += 1) for (let z = Math.floor(Math.min(...zs)); z <= Math.max(...zs); z += 1) {
       // (the island's foot: its bank and its gentle ramp reach ≤ r + 3.5 out — the ramp's 1.3 m at ≤ 24°)
-      if (sd(x, z) > -2 || Math.hypot(x - I.x, z - I.z) < I.r + 3.5) continue;
+      if (sd(x, z) > -2 || (Lk.islandFoot ? inB(Lk.islandFoot, x, z, 1.5) : Math.hypot(x - I.x, z - I.z) < I.r + 3.5)) continue;
       if (!wetAt && wet(x, z)) wetAt = `(${x}, ${z})`;
       const h = hf.height(x, z);
       hi = Math.max(hi, h);
@@ -628,7 +685,7 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
     for (let j = 0; j < T.rows; j++) for (let i = 0; i < T.cols; i++) {
       const x = T.originX + i * T.cellSize;
       const z = T.originZ + j * T.cellSize;
-      if (sd(x, z) > -1 || Math.hypot(x - I.x, z - I.z) < I.r + 1) continue;
+      if (sd(x, z) > -1 || (Lk.islandFoot ? inB(Lk.islandFoot, x, z, 1) : Math.hypot(x - I.x, z - I.z) < I.r + 1)) continue;
       // (a vertex the island's foot raises is not ice: the terrain coder paints only the vertices at the ice's height)
       if (T.heights[j * T.cols + i] > Lk.iceY + 0.02) continue;
       iceCells++;
@@ -639,16 +696,54 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
     if (!cut) out.push(`the lake: no basin yet — the ice reaches ${f2(hi)} (≤ the garden − 0.15 = ${f2(Lk.groundY - 0.15)}): PENDING the terrain's basin`);
     else {
       if (hi - lo > 0.1 || Math.abs(lo - Lk.iceY) > 0.1) out.push(`the lake: the ice spans ${f2(lo)}…${f2(hi)} (flat at ${f2(Lk.iceY)} ± 0.05)`);
+      if (Lk.islandTop && Lk.islandFoot) {
+        // THE SQUARE ISLAND: flat over its whole top (± 0.15) at the rise; every side down to the ice ≤ 30° (walked up)
+        const T = Lk.islandTop;
+        const F = Lk.islandFoot;
+        let hiT = -Infinity;
+        let loT = Infinity;
+        for (let x = T.min.x + 0.25; x <= T.max.x - 0.25 + 1e-9; x += 0.5)
+          for (let z = T.min.z + 0.25; z <= T.max.z - 0.25 + 1e-9; z += 0.5) {
+            const h = hf.height(x, z);
+            hiT = Math.max(hiT, h);
+            loT = Math.min(loT, h);
+          }
+        if (loT - Lk.iceY < 0.6) out.push(`the lake: the island's square (${f2(T.min.x)}…${f2(T.max.x)}, ${f2(T.min.z)}…${f2(T.max.z)}) is not cut yet (${f2(loT - Lk.iceY)}…${f2(hiT - Lk.iceY)} m over the ice): PENDING the terrain's island`);
+        else {
+          if (hiT - Lk.iceY < Lk.rise[0] || hiT - Lk.iceY > Lk.rise[1]) out.push(`the lake: the island rises ${f2(hiT - Lk.iceY)} m over the ice (${Lk.rise[0]}–${Lk.rise[1]})`);
+          if (hiT - loT > 0.15) out.push(`the lake: the island's top spans ${f2(hiT - loT)} m over its square (flat ± 0.15)`);
+          let worst = 0;
+          let where = '';
+          const sides: [string, number, number, number, number][] = [
+            ['south', 0, -1, T.min.z, F.min.z],
+            ['north', 0, 1, T.max.z, F.max.z],
+            ['west', -1, 0, T.min.x, F.min.x],
+            ['east', 1, 0, T.max.x, F.max.x],
+          ];
+          for (const [name, ux, uz, from, to] of sides) {
+            const run = Math.abs(to - from) + 1;
+            const along = uz ? [T.min.x + 0.5, T.max.x - 0.5] : [T.min.z + 0.5, T.max.z - 0.5];
+            for (let a = along[0]; a <= along[1] + 1e-9; a += 1)
+              for (let r = 0; r < run; r += 0.5) {
+                const p0 = uz ? { x: a, z: from + uz * r } : { x: from + ux * r, z: a };
+                const p1 = uz ? { x: a, z: from + uz * (r + 0.5) } : { x: from + ux * (r + 0.5), z: a };
+                const g = (hf.height(p0.x, p0.z) - hf.height(p1.x, p1.z)) / 0.5;
+                if (g > worst) { worst = g; where = name; }
+              }
+          }
+          if (worst > Math.tan((30 * Math.PI) / 180)) out.push(`the lake: the island's ${where} side climbs ${f2((Math.atan(worst) * 180) / Math.PI)}° (≤ 30: walked up from the ice on every side)`);
+        }
+      }
       let top = -Infinity;
       for (let a = 0; a < 16; a++) for (const r of [0, I.r * 0.4, I.r * 0.7]) top = Math.max(top, hf.height(I.x + Math.cos((a * Math.PI) / 8) * r, I.z + Math.sin((a * Math.PI) / 8) * r));
-      if (top - Lk.iceY < Lk.rise[0] || top - Lk.iceY > Lk.rise[1]) out.push(`the lake: the island rises ${f2(top - Lk.iceY)} m over the ice (${Lk.rise[0]}–${Lk.rise[1]})`);
+      if (!Lk.islandTop && (top - Lk.iceY < Lk.rise[0] || top - Lk.iceY > Lk.rise[1])) out.push(`the lake: the island rises ${f2(top - Lk.iceY)} m over the ice (${Lk.rise[0]}–${Lk.rise[1]})`);
       // its flat top (≥ 2 × top across, ± 0.15) for the tree, and ONE gentle side walked up from the ice (≤ 30° in every 0.5 m)
-      if (I.top) {
+      if (I.top && !Lk.islandTop) {
         let tl = Infinity;
         for (let a = 0; a < 16; a++) for (const r of [0, I.top * 0.5, I.top]) tl = Math.min(tl, hf.height(I.x + Math.cos((a * Math.PI) / 8) * r, I.z + Math.sin((a * Math.PI) / 8) * r));
         if (top - tl > 0.15) out.push(`the lake: the island's top spans ${f2(top - tl)} m over ${2 * I.top} m (flat ± 0.15 for the tree)`);
       }
-      if (I.gentle !== undefined) {
+      if (I.gentle !== undefined && !Lk.islandTop) {
         let worst = 0;
         for (let r = I.r + 1.5; r > (I.top ?? 0); r -= 0.5) {
           const h0 = hf.height(I.x + Math.cos(I.gentle) * r, I.z + Math.sin(I.gentle) * r);
@@ -668,6 +763,9 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
         for (let t = 0; t <= 1; t += 0.5 / L) for (let o = -3; o < 3; o += 0.5) {
           const px = ax + (bx - ax) * t + nx * o;
           const pz = az + (bz - az) * t + nz * o;
+          // (the palace's dry moat: its garden-side face is the garden's edge, not the lake's shore — the terrain coder's
+          // `inPalaceMoatCut`, agreed with the journey coder)
+          if (inPalaceMoatCut(px, pz) || inPalaceMoatCut(px + nx * 0.5, pz + nz * 0.5)) continue;
           steep = Math.max(steep, Math.abs(hf.height(px + nx * 0.5, pz + nz * 0.5) - hf.height(px, pz)) / 0.5);
         }
       }
