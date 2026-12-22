@@ -7,12 +7,10 @@ export type TouchHud = Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | '
  *  identifies a touchscreen on a hybrid device; test the actual controls active this frame. */
 export function usesTouchControls(hud: TouchHud) { return hud.touchControls === true; }
 
-const bell = /shrine|bell/i, plunge = /plunge/i, assassinate = /assassinate/i;
+const plunge = /plunge/i, assassinate = /assassinate/i;
 
 /** Translate the opportunity, never an embedded desktop binding. Finish needs combat's live cue. */
 export function tapPrompt({ prompt, affordances }: Pick<TouchHud, 'prompt' | 'affordances'>): string | null {
-  // Bells ring on approach. Only older or scripted views supply a prompt for them.
-  if (prompt && bell.test(prompt)) return 'Walk to the bell';
   if (affordances?.includes('plunge') || (prompt && plunge.test(prompt))) return 'Tap — Plunge';
   if (affordances?.includes('assassinate') || (prompt && assassinate.test(prompt))) return 'Tap — Assassinate';
   if (affordances?.includes('finish')) return 'Tap — Finish';

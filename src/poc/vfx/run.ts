@@ -92,15 +92,12 @@ export class RunStudy {
       this.bus.emit('bossDefeated', { enemyId: this.foe.id, fortId: this.boss, boss: this.hud.boss.id });
       this.move = -1; run.kills++; run.bosses++; this.foe.presence = 0; this.foe.exposed = false;
       this.hud.boss = null; this.zones.length = 0;
-      if (this.boss === 3) this.end(true);
-      else this.hud.prompt = 'Strike the bell';
+      if (this.boss === 3) { this.end(true); return; }
+      const skill = this.hud.abilities![this.boss]; skill.unlocked = true;
+      this.bus.emit('abilityUnlocked', { id: skill.id, pos: { ...this.foe.pos } });
       return;
     }
     if (key === 'Mouse0') this.reveal();
-    if (key === 'Mouse0' && this.hud.prompt) {
-      const skill = this.hud.abilities![this.boss]; skill.unlocked = true; this.hud.prompt = null;
-      this.bus.emit('abilityUnlocked', { id: skill.id, pos: gate }); return;
-    }
     const i = ['KeyX', 'KeyR', 'KeyF'].indexOf(key);
     if (i !== -1) {
       const skill = this.hud.abilities![i];

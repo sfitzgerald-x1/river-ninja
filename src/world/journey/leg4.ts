@@ -17,10 +17,14 @@ import { chainArc, chainAt, chainOf } from '../shrines';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { GATES_WOOD_ON, journeyGatesWood } from './leg3';
+import { CAMP_WOODS_ON, journeyCampWoods } from './campWoods';
 import { journeyLeg1Ambush, LEG1_AMBUSH } from './leg1Ambush';
 import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF3 } from './forestLoop';
 import { FORTRESS, journeyFortress } from './fortress';
 import type { JourneyCtx, LegStructures } from './types';
+import type { PostStretchJob } from '../ascent/journey';
+import { addPostStretch } from './postStretch';
+import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
 /** the snow road through the assassin forest: every `LEG4_ROAD` path whose id starts with 'snow-road', in the layout's
@@ -570,6 +574,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     }
     P.out.checkpoints.push({ pos: feet(th, x, z), name });
   }
+  // (THE STRETCH: "the brook" stands by its bridge, 1 m past the first cut — put back beside it after the stretch)
+  addPostStretch(P.out, brookCheckpointAfterStretch);
   for (const [id, name, x, z, yaw] of [
     ['leg4-forest', 'Leg 4: the assassin forest', 18, 568, -0.56],
     ['leg4-village', 'Leg 4: the village', 0, 636, 0],
@@ -594,8 +600,24 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (FORTRESS_GROUND_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyFortress(ctx), ninja: FORTRESS.ninja, group: FORTRESS.group }];
   // THE GATES' WOOD (leg 3's: the user's "more trees and foliage" round the thousand gates), LAST of all: no id moves (leg3.ts)
   if (GATES_WOOD_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesWood(ctx), ninja: 0, group: 0 }];
+  // THE WOODS BEHIND THE BANDIT CAMP (leg 1's; campWoods.ts): planting only, last, so nothing already built renumbers
+  if (CAMP_WOODS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyCampWoods(ctx), ninja: 0, group: 0 }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])
     if (/^F[1-5]$/.test(sq.key)) for (const m of sq.members) if (m.ambush) Object.assign(m.ambush, { pursue: true, pursuePath: [...FOREST_PURSUIT_PATH] });
   return P.out;
 }
+
+/** THE STRETCH's POST PHASE: checkpoint "the brook" names the brook's plank bridge (z 617 … 631) and stands 2 m past its
+ *  north end, at z 633 — 1 m past the stretch's first cut, so the stretch carries it 44 m north of the bridge it names. It is
+ *  put back where it stood, beside the bridge: on the strip's first metres, whose ground is the cut row's (the terrain
+ *  coder's). Only when the stretch carried it; the id, name and x kept; its height re-grounded. */
+export const brookCheckpointAfterStretch: PostStretchJob = (level, _parts, stretch) => {
+  if (!stretch?.cuts.length) return;
+  const c0 = stretch.cuts[0];
+  const cp = level.checkpoints.find((c) => c.name === 'the brook' && !c.shrine);
+  if (!cp || cp.pos.z < c0.z + c0.dz - 1e-6) return;
+  const hf = new Heightfield(level.terrain);
+  Object.assign(cp.pos, feet((x, z) => hf.height(x, z), cp.pos.x, cp.pos.z - c0.dz));
+  (stretch.replaced ??= []).push({ kind: 'checkpoint', id: cp.id, by: 'the brook (leg 4)' });
+};

@@ -3340,6 +3340,12 @@ export class PlayerCombat implements PlayerCombatModule {
     return { level, progress, holding: c.holding };
   }
 
+  /** Would a fresh directional Phase press commit at once `steps` fixed steps from now, if nothing else is pressed? (The
+   *  Player's forecast for CharacterView.crossingReady; the motor's own rules — air steps, geometry — are its to judge.) */
+  phasePressIn(steps: number): boolean {
+    return this.action === null && !this.casting && !this.throwing && this.ab.stepReady() && this.clock + (steps + 1) * FIXED_DT >= this.lastStepAt + ABILITY.phase.stepLockout - EPS;
+  }
+
   /** A9: may a Phase step be sent now (the motor's stepLockout since the last committed step)? */
   private stepLockoutOver(): boolean {
     return this.clock >= this.lastStepAt + ABILITY.phase.stepLockout - EPS;
@@ -3485,6 +3491,9 @@ export class PlayerCombat implements PlayerCombatModule {
       if (this.throwing) d.anim = this.throwOverride();
       return d;
     }
+    // user: "Remove the height gain from the spin and the air swipe, keep the float": in the air their low gravity holds
+    // only while he falls
+    const floats = motor.grounded || motor.vel.y <= 0;
     switch (a.kind) {
       case 'swipe': {
         const s = a.spec;
@@ -3494,7 +3503,7 @@ export class PlayerCombat implements PlayerCombatModule {
           ...FREE,
           ...lock,
           moveScale: a.air ? 1 : COMBAT.swipeMoveScale,
-          gravityScale: a.air && active ? COMBAT.airSwipe.gravityScale : 1,
+          gravityScale: a.air && active && floats ? COMBAT.airSwipe.gravityScale : 1,
           allowTurn: false,
           // (the absolute whiff lock is applied to every directive in update()); a slide attack is committed through its
           // active frames
@@ -3540,7 +3549,7 @@ export class PlayerCombat implements PlayerCombatModule {
           ...FREE,
           targetId: lock.targetId,
           moveScale: 0, // committed: the drive is the step (footwork), the recovery planted
-          gravityScale: active ? s.gravityScale : 1,
+          gravityScale: active && floats ? s.gravityScale : 1,
           allowTurn: false,
           allowJump: canCancel,
           allowDodge: canCancel,

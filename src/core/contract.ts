@@ -255,6 +255,27 @@ export interface Zone {
   kind: ZoneKind;
   box: Box3;
   tag?: string;
+  /** True on a 'thicket' opts it into DENSE GROWTH. Measure from the actor's feet (`Actor.pos`):
+   *  positive depth requires feet strictly inside the XZ footprint and `box.min.y <= y < box.max.y`.
+   *  Depth is the shortest horizontal distance to one of the four side faces, capped at 4 m. The
+   *  effects below apply to the greatest depth from any `Zone.dense`, `Hunt.denseOffTrail`, or
+   *  `Level.growths` source; never add them. False or absent adds no dense-growth
+   *  effect and leaves existing thicket concealment, rustle and reveal rules unchanged.
+   *
+   *  Dense growth limits the player's sneak, walk and run, and all his horizontal travel below its top:
+   *  on the ground, in the air, sliding, wall-running, swimming and during combat drives. The limits
+   *  blend in by depth, reaching full effect at 2.5 m (`src/mechanics/shared/growth.ts`, `MOVE.dense`).
+   *  At positive depth a sprint cannot start: sprint input requests a run. Sprint momentum carried in
+   *  from outside eases down rather than stopping at the edge. Rolls and air dashes use the depth at
+   *  launch for their whole length, without changing timing or protection. A Phase step begun at
+   *  positive depth uses the depth-blended distance and the dense cooldown. Vertical motion, knockback,
+   *  and mantles, vaults, ledge moves and climbs are unchanged.
+   *  A stealth assassination's snap to its victim is also exempt: it may move the player its
+   *  normal assassination reach in one step at any depth, because it requires a living, unaware enemy within
+   *  that reach; on the same terms so are a drop assassination's plunge onto an unaware enemy and a
+   *  finisher's lunge to an enemy opened for it; his speed after the kill is limited as before.
+   *  Every other rule that keys on dense growth (walking enemies' speed, perception) uses this same depth. */
+  dense?: boolean;
 }
 
 /**
@@ -485,6 +506,34 @@ export interface EnemySpawn {
   };
 }
 
+/** Dense growth with winding trails through it and nobody hunting in it: ground where the maze is the growth itself (see
+ *  `Level.growths`). It places the growth and nothing else; what dense growth does is defined at `Zone.dense`.
+ *  A dense-growth source with exactly the geometry of `Hunt.denseOffTrail`, read by the same code: use the actor's feet
+ *  in XZ; growth is everything inside `bounds`, outside the closed trail corridors (nearest named path segment at
+ *  distance <= `trailHalf`) and outside the closed clearing disks. Feet at or above terrain height + 8 m are clear of
+ *  it, measured from the terrain and not from a solid. Depth is the least of the horizontal distances to the polygon
+ *  boundary, the corridor edges and the clearing edges, capped at 4 m; zero means no effect.
+ *  Use only consecutive XZ segments of each named path; do not join separate paths or use `LevelPath.width`. Empty
+ *  `trails` means no corridor exclusion. A clearing may straddle `bounds`, even if its centre is outside; it clears only
+ *  the part of this source inside the disk. Compute each source independently: a trail or clearing in `Growth` does not
+ *  clear an overlapping dense thicket or any other source. Where sources overlap, the greatest depth counts, never the sum.
+ *  It starts no encounter, emits no event, shelters nobody and draws nothing: the level plants what the player sees.
+ *  Ground that is hunted uses `Hunt.denseOffTrail` instead; never author the same ground as both. */
+export interface Growth {
+  /** Unique among `Level.growths`. */
+  id: number;
+  /** A closed polygon in world XZ, metres, under the same rules as `Hunt.bounds`. */
+  bounds: { x: number; z: number }[];
+  /** `LevelPath.id`s of the trails through it (each must resolve to exactly one `Level.paths` entry with >= 2 points).
+   *  Empty = growth with no trail. */
+  trails: string[];
+  /** Half-width of "on a trail", metres. Absent = 2.5, as for a hunt. */
+  trailHalf?: number;
+  /** Clear ground off the trails (camps, courts, shrines, junctions): closed XZ disks (distance <= radius, metres).
+   *  Absent = none. */
+  clearings?: { pos: Vec3; radius: number }[];
+}
+
 /** A HUNT (the hunters' forest; user 2026-12-21): ground where dispersed hidden phantoms hunt the player BY EAR.
  *  GEOMETRY. Hunt area and notice-distance tests use world XZ metres, with the player's bounds centre and the hunter's
  *  post projected to XZ. `bounds` edges and vertices count as inside; clearings and glades are closed disks.
@@ -587,6 +636,18 @@ export interface Hunt {
      *  mechanic reads it. Absent = an open clearing. */
     island?: number;
   }[];
+  /** True adds a dense-growth source (see `Zone.dense`). Use the actor's feet in XZ: inside `bounds`,
+   *  outside the closed trail corridors (nearest named path segment at distance <= `trailHalf`, default
+   *  2.5 m), and outside the closed clearing and glade disks. Feet at or above terrain height + 8 m
+   *  are clear of this source; measure from the terrain, not from a solid or platform.
+   *  Inside the growth, depth is the least of the horizontal distances to the polygon boundary,
+   *  trail corridor edges, and clearing or glade edges, capped at 4 m. Zero depth means no effect;
+   *  a clearing's cane `island` is visual only. These exclusions apply only to this hunt's source:
+   *  a separate dense thicket can still slow movement there.
+   *  Glades remain clear of this source even if the truce breaks, and shelter is unchanged (see GLADES).
+   *  The flag only places the growth; what dense growth does is defined at `Zone.dense`.
+   *  False or absent adds no hunt growth. */
+  denseOffTrail?: boolean;
   /** Lit rests that shelter the player while this hunt's truce holds: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
   glades?: { pos: Vec3; radius: number }[];
 }
@@ -651,7 +712,9 @@ export interface Fort {
   gateLeaves?: { hinge: Vec3; width: number; height: number; openYaw: number; shutYaw: number }[];
   /** Seconds the leaves take to swing shut (the gate controller's swing phase). Absent = 0.9 s. */
   gateCloseTime?: number;
-  /** Run arenas: where the shrine bell appears when this arena's mini-boss falls (ability unlock + full heal). */
+  /** Run arenas: UNUSED IN PLAY. The spot of the shrine bell a mini-boss's ability used to wait at; the ability now comes
+   *  the moment he falls (GameEvents.abilityUnlocked). Levels still author it and their validators still check it; no
+   *  mechanic, renderer or HUD reads it. Nothing to do with the resume shrines (Checkpoint.shrine). */
   shrine?: Vec3;
   /** Run arenas: boxes that block the WAY ONWARD from level load until this fort's boss is defeated, then open for good.
    *  The gate controller adds them as dynamic solids at load and removes them on `bossDefeated` (emitting `gate` with
@@ -668,17 +731,70 @@ export interface Fort {
   wards?: Box3[];
 }
 
+/** A CROSSING THAT NEEDS A POWER (the user: "we should find a way to hint at using phaze though so players dont get
+ *  stuck"): a gap on the main path that nothing but the power crosses, and the one true way over it, for teaching it. Data
+ *  only: no solid, no zone, nothing here moves or stops anybody. The numbers are Movement's measured ordinary jump, not
+ *  drawn by eye, and a test plays them.
+ *  GEOMETRY: world-space metres; points are feet poses; ids are unique and stable within a level. `near` and `landing` are
+ *  closed boxes whose XZ footprints are disjoint, edges included; their Y bands are [floor − 0.5, floor + 3], the floor
+ *  being `rise[0].y` for `near` and `lipY` for `landing`.
+ *  THE TRAIL (render): along `rise`, then straight from `step.from` to `step.to`, the brightest part. The segment
+ *  illustrates the tested jump; it does not set the power's range. Drawn while the player's `pos` is on the approach side of
+ *  the DIVIDING PLANE, in the air and before the jump alike, wherever he is; hidden on or beyond it, because from there it
+ *  shows a jump that would put him in the spray. The plane is vertical, square to the horizontal direction from `rise[0]` to
+ *  `step.to`, through the XZ centre of `curtain`, or of the step's segment without one. `CharacterView.crossingReady` only
+ *  makes a drawn trail flare; renderers never infer that from velocity, timers or interpolation.
+ *  THE HINT: `GameEvents.hint`.
+ *  CROSSED: latched when his grounded pose lies inside `landing` or one of the `beyond` boxes, at any time, a spawn or a
+ *  resume included, however he got there; saved with the run by id; going back to `near` does not unset it. */
+export interface Crossing {
+  id: number;
+  /** The power the crossing needs. */
+  power: 'phase';
+  /** The hint's ground on the near side: his feet inside, on the ground. */
+  near: Box3;
+  /** The far lip's ground: his feet inside, on the ground = crossed. */
+  landing: Box3;
+  /** The jump's arc in travel order, ≥ 2 points: from a grounded take-off inside `near` to its top, exactly `step.from`. */
+  rise: Vec3[];
+  /** Where the power's step starts and ends, level. `to` is beyond `curtain`, his body box there at least 0.3 m
+   *  clear of it in XZ, and his own fall carries him on from there onto `landing`; without a curtain it is inside `landing`'s
+   *  footprint. */
+  step: { from: Vec3; to: Vec3 };
+  /** The height of `landing`'s floor. */
+  lipY: number;
+  /** Ground past the crossing: standing there counts as crossed, however he got there. Absent = `landing` alone. Each box
+   *  lies strictly on the far side of the dividing plane and is disjoint from `near`, edges included. Its Y range admits
+   *  only grounded poses on dry, walkable far-side support, never a pose whose hazard box overlaps `deepWater`.
+   *  (`CharacterView.crossingReady` goes by `landing` alone: it forecasts the jump the trail teaches.) */
+  beyond?: Box3[];
+  /** A sheet of ordinary boundary water across the gap that only the power's step gets past. It exactly matches a separately
+   *  authored `deepWater` zone and adds no collision rule: the existing overlap and safe-return rules apply (no swept touch
+   *  test, no damage, no promise of the exact ground he left). A directional Phase may pass through it but never ends
+   *  overlapping it. Its XZ footprint lies wholly over boundary water, at least 3 m in XZ from `near` and from `landing`; its
+   *  bottom is at the water's surface and its top at least 8 m above the upper face of both. VALIDATION: ordinary movement
+   *  cannot get past it, and a safe return exists on either approach. Absent: the gap alone is the crossing. */
+  curtain?: Box3;
+}
+
 export interface Checkpoint {
   /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
    *  gameplay validators. */
   leg?: LegId;
-  /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (within
-   *  4 m, alive, on the ground, not in a boss fight), a death or a page reload resumes the run here, with the timer still
-   *  running and deaths counted. Plain checkpoints (absent / false) are hazard-return and debug anchors only. */
+  /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (alive, on
+   *  the ground, not in a boss fight, and either inside one of its `activateZones`, or within 4 m horizontally, less than
+   *  2 m above or below it, with no barrier between them: never through a wall, a shut gate, a floor or a cliff. It looks
+   *  along several lanes at two heights, so a single tree, a low prop or a rise in the ground does not hide it; levels keep
+   *  anything wider clear of the shrine's reach. `shrineInReach` in src/game/resume.ts is the test, and the level check in
+   *  shrineBarriers.ts holds every shipped level to it), a death or a page reload resumes the run here, with the timer still
+   *  running and deaths counted.
+   *  Plain checkpoints (absent / false) are hazard-return and debug anchors only.
+   *  Level rule: no shrine stands within 5 m of the far side of a barrier. */
   shrine?: boolean;
   /** Extra boxes that also count as reaching it, besides its radius. A SHRINE: the player's feet inside any box, alive,
-   *  grounded, not in a boss fight, besides the 4 m radius; e.g. the Fort shrine at the bridge's near end, whose only
-   *  activation zone covers the bridge deck, so crossing toward the fort arms it (its 4 m radius still applies too).
+   *  grounded, not in a boss fight, besides its reach by distance (see `shrine`); a zone needs no line of sight, so it must lie
+   *  wholly on the shrine's side of every barrier; e.g. the Fort shrine at the bridge's near end, whose only
+   *  activation zone covers the bridge deck, so crossing toward the fort arms it (its reach by distance still applies too).
    *  A PLAIN checkpoint: the player's feet inside any box (alive) arm it as his hazard-return anchor, exactly as his
    *  checkpoint radius does, a zone hit winning over proximity; it is never saved and never a resume point. */
   activateZones?: Box3[];
@@ -777,6 +893,10 @@ export interface Level {
   paths?: LevelPath[];
   /** Hunts (see Hunt): ground where dispersed hidden phantoms hunt the player by ear. Absent = none. */
   hunts?: Hunt[];
+  /** Dense growth with trails through it and no hunters (see Growth). Absent = none. */
+  growths?: Growth[];
+  /** Crossings that need a power (see Crossing). Absent = none. */
+  crossings?: Crossing[];
   /** Barred gates (see BarredGate): each solid until its court's floor groups are cleared. Absent = none. */
   barredGates?: BarredGate[];
 }
@@ -955,6 +1075,16 @@ export interface CharacterView {
   snowAssassin?: boolean;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
+  /** PLAYER only: the id of the crossing (`Level.crossings`) whose trail flares now, telling him to press the power. It leads
+   *  the window by 0.1 s (Movement's measured lead), because he reacts to it. THE TEST, on every step while he is airborne
+   *  from that crossing's `near`: seven independent trials from the same current state, his movement input and camera yaw
+   *  held, no new action presses except one fresh directional press of the power, on this step or 1 to 6 fixed steps on. A
+   *  trial fails if he lands, returns or dies before the press, or if his feet are below `lipY` at the press. The press must
+   *  commit at once under the ordinary combat and movement rules. With a `curtain`, that step itself must cross it from the
+   *  approach side to the far side and end with his body box at least 0.3 m clear of it in XZ. Then, the same input held,
+   *  his first ground contact must be inside `landing`, before any return or death. True if any trial succeeds. Absent
+   *  while an attack, throw or cast is active. Published by the simulation; absent = no flare. */
+  crossingReady?: number;
   /** True while the actor cannot be targeted (a phantom phased out with no possible strike: alive and counted; it
    *  re-enters the fight only by an ordinary marked arrival, though it may rematerialize unmarked when its fight ends
    *  — the player dies or leaves its leash). Lock-on drops / retargets it and pick never chooses it. Absent or false =
@@ -1032,6 +1162,10 @@ export interface CharacterView {
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
   castReach?: number[];
+  /** A charger winding up, his aim still turning: the ground he would cover if he ran on this step, as `rushLane` publishes
+   *  it (XZ rectangle a → b, square ends, the body included); while he has lost sight of the player it points at where he
+   *  last saw him. Absent once the line is fixed (`rushLane` takes over) or the wind-up is broken off. */
+  rushAim?: { a: Vec3; b: Vec3; halfWidth: number };
   /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
    *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
   summonedBy?: number;
@@ -1436,11 +1570,23 @@ export interface GameEvents {
    *  Renderers must draw a low chain, no higher than `hurtHeight` above the ground, not fire. Keep it readable
    *  through foliage from the first warning through the frame carrying `groundTellEnd` if lit. Light and retire
    *  it on the matching events, not a render clock. Visibility is presentation only; gameplay never reads it.
+   *  'rushLane' marks the ground a committed straight charge can hurt. Publish it on the tick its line is fixed.
+   *  Require distinct fixed world-space ground endpoints `a` and `b` in XZ and a positive `halfWidth` in metres.
+   *  Draw the closed XZ rectangle from `a` to `b`, with square ends and width 2 × `halfWidth`. It already includes
+   *  body padding at the sides and ends; omit `pad` and add no visual padding. Every damaged target's feet centre
+   *  must be inside the rectangle at the damage check. Being inside does not guarantee a hit.
+   *  Publish `startTime`, `dangerStart` (seconds from cast to scheduled first danger), `duration` (scheduled warning
+   *  plus lit time), `tellId`, and `litEvent: true`. On the simulation tick the attack is admitted and can first hurt,
+   *  emit `groundTellLit` before any damage checks, even if no target is hit. If called off before admission,
+   *  including on the scheduled tick, emit only `groundTellCancel`. Once lit, emit `groundTellEnd` exactly once
+   *  on the retirement tick, after any damage checks and application on that tick, including if stopped early.
+   *  Never cancel a lit lane. Light only on `groundTellLit` and draw it lit through the frame carrying
+   *  `groundTellEnd`, then drop it. Gameplay never reads the tell.
    *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -1622,6 +1768,25 @@ export interface GameEvents {
    *  someone doesnt try them and get confused"). No effect in play; the HUD says how to earn it. Emitted by the player's
    *  mechanics wherever an ability press is refused because the ability is not unlocked (not for cooldown/charges). */
   abilityLocked: { id: AbilityId };
+  /** The hint at a crossing (`Crossing.id`). Published at the end of a sim step, per crossing, when `stage` or `lacksPower`
+   *  changes, or for `firstFall`. The HUD, touch and VFX read this alone and decide nothing.
+   *  ELIGIBLE = alive, on the ground inside `near`, and nobody after him: no living boss with `bossInfo().engaged`, and no
+   *  other living hostile whose awareness is 'alert' (a boss waiting at his post does not count). The stages, first match
+   *  wins:
+   *    0  hide: not eligible.
+   *    2  the line and the ghost: the power is unlocked and at least two falls are counted, crossed before or not.
+   *    1  the line, with his own key for the power: not crossed yet.
+   *    0  otherwise.
+   *  0 is emitted on every change from visible to hidden, death included; a respawn clears a visible hint; a load starts
+   *  hidden.
+   *  A FALL is one `playerReturned` ('water' or 'hazard') during a flight that began from `near`, by a jump or by stepping
+   *  off, before he lands or dies; it uses that flight up, and the curtain's return is one. Standing grounded inside
+   *  `landing` or a `beyond` box resets the count, crossed before or not; a death keeps it; a load resets it: falls are
+   *  not saved.
+   *  `firstFall`: a one-shot notice on the first such return since the run was loaded (so it can repeat after a reload),
+   *  emitted even when `stage` did not change; never kept as display state. Its words suit both kinds of return.
+   *  `lacksPower`: only on a visible hint, when he has not won the power (a practice start): the line says whose it is. */
+  hint: { id: number; stage: 0 | 1 | 2; lacksPower?: true; firstFall?: true };
   checkpoint: { id: number; pos: Vec3 };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
@@ -1630,7 +1795,9 @@ export interface GameEvents {
    *  Emitted once, for HUD / VFX. At full HP nothing happens: no heal, no event, the pickup stays available. */
   pickup: { id: number; pos: Vec3; kind: 'pip' };
   lockOn: { targetId: number | null };
-  /** A mini-boss's shrine bell was rung: the ability unlocks (and the player is fully healed). */
+  /** A mini-boss fell: his ability is the player's from this step on, with full hearts if the player is alive. Emitted
+   *  once per ability per run, at the end of the step that `bossDefeated` came in; `pos` = the boss's position as he fell
+   *  (he may have been in the air). Not emitted for abilities a practice start or a saved run already has. */
   abilityUnlocked: { id: AbilityId; pos: Vec3 };
   /** An ability was used by the player (Berserk / Fire / Phase). Berserk: `pos` only (the aura follows
    *  CharacterView.berserk). Fire: the shot also emits `throw` with kind 'fireBolt'. Phase: DIRECTIONAL when `to` is set
@@ -1659,8 +1826,9 @@ export interface GameEvents {
    *  is passed (`gained: true`: the player mechanics raise their max to `maxHp` and fill the new pip; the HUD shows the
    *  new pip and its message), and once after every (re)spawn, resume or restore with the current values
    *  (`gained: false`: the max is set, nothing is healed, no message). `nextAt`: the kill count of the next pip, null at
-   *  the maximum. */
-  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; gained: boolean };
+   *  the maximum. `prevAt`: the kill count of the last pip earned, 0 before the first (the HUD's stroke fills from it to
+   *  `nextAt`). */
+  maxHealthUp: { maxHp: number; kills: number; nextAt: number | null; prevAt: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
     /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
@@ -1713,11 +1881,14 @@ export interface Actor {
   readonly id: number;
   readonly kind: CharacterKind;
   readonly faction: Faction;
+  /** Feet. Readable at any time, also once the actor is dead or gone. Reading it, like `alive()`, changes nothing: callers
+   *  ask these in any order, any number of times a step, and may skip a question another answer already settles. */
   readonly pos: Vec3;
   readonly vel: Vec3;
   readonly yaw: number;
   /** Current body box (world). */
   bounds(): Box3;
+  /** A pure question (see `pos`): it moves nobody and changes no state. */
   alive(): boolean;
   hp(): number;
   maxHp(): number;
@@ -1807,7 +1978,7 @@ import type * as THREE from 'three';
 /** Ink-wash world (src/render/world/**): terrain, cliffs/solids, river, foliage, sky, mountains, mist, lights. */
 export interface WorldRenderer {
   /** Build meshes for the level and add them to the scene (also lights, fog, sky). Called once per level. */
-  /** `events` (optional): the sim's event bus, for world reactions to play (shrine bells on bossDefeated, …).
+  /** `events` (optional): the sim's event bus, for world reactions to play.
    *  `eventTime` (optional): the sim time an in-step event belongs to (the end of that step), the same clock the
    *  characters and VFX get from `attach`, so a world reaction to an event (e.g. the Ronin fog clearing under a
    *  warning and releasing it on cancel) runs on exactly the clock VFX draws that warning on. Absent: use the
@@ -1833,10 +2004,6 @@ export interface WorldRenderer {
    *  gate swinging open on victory) on wall time from here on. Before this call, a zero frame `dt` means an ordinary
    *  pause: keep sim-driven animations on the sim clock. */
   endRun?(victory: boolean): void;
-  /** Optional: restore a fort's shrine bell from a saved run, with no events and no effects. The game calls it once
-   *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
-   *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
-  restoreBell?(fortId: number, rung: boolean): void;
   /** Optional: world-space boxes of everything this renderer DRAWS as overhead cover (roofs and their eaves, canopies,
    *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
    *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */

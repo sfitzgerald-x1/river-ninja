@@ -11,6 +11,7 @@ import { fanBrush } from './foliage';
 import { plantGeometry } from './trees';
 
 function release(grove: Grove) {
+  for (const depth of new Set(grove.meshes.map(m => m.customDepthMaterial))) depth?.dispose();
   for (const mesh of grove.meshes) mesh.dispose();
   for (const geometry of new Set(grove.meshes.map(m => m.geometry))) geometry.dispose();
   for (const material of new Set(grove.meshes.map(m => m.material as T.Material))) material.dispose();
@@ -24,6 +25,13 @@ it.each(['cedar','pine','maple','summer','blossom','bamboo'])('pairs all %s stud
   const grove=new Grove(level);
   expect(grove.stems.length).toBe(solids.length);
   expect(grove.trees.some(tree=>tree.scenery)).toBe(false);
+  const crowns=grove.meshes.filter(m=>m.name.startsWith(`${kind}-`) && m.name.endsWith('-near'));
+  expect(crowns.length).toBeGreaterThan(0);
+  for(const m of crowns) {
+    const material=m.material as T.Material;
+    expect(!!material.defines?.INK_TREE_DOOR).toBe(kind!=='bamboo');
+    expect(m.customDepthMaterial?.defines?.INK_TREE_DOOR).toBeUndefined();
+  }
   if(kind==='blossom') expect(level.decor.filter(d=>d.kind==='maple')).toHaveLength(0);
   if(kind==='summer') {
     expect(grove.trees.filter(t=>t.kind==='summer' && t.stem.forked).length).toBeGreaterThan(50);
@@ -81,7 +89,10 @@ it('keeps dwarf bamboo and maple scrub low at both distances, even after forest 
         expect(defs?.INK_PETALS).toBeUndefined();
         expect(!!defs?.FROST).toBe(kind==='sasa');
         m.computeBoundingBox();
-        expect(m.boundingBox!.min.y).toBeLessThan(0);
+        // The shared base owns the roots even at arm's length.
+        const rooted=kind==='scrub'?grove.meshes.find(mesh=>mesh.name==='scrub-0-far')!:m;
+        rooted.computeBoundingBox();
+        expect(rooted.boundingBox!.min.y).toBeLessThan(0);
         expect(m.boundingBox!.max.y).toBeLessThan(1.3);
         const p=m.geometry.attributes.position;
         let width=0;
@@ -183,6 +194,168 @@ it.each(['5 m relief', 'raised solid', 'broken slope'])('roots each stealth blad
     expect(worstRoot).toBeLessThan(0);
     expect(error).toBeLessThan(1e-5);
     template.dispose();
+  }
+  release(grove);
+});
+
+it('tracks a moving player without re-packing trees and clears survey / absent actors',()=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[{kind:'pine',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:2},seed:1}];
+  const grove=new Grove(level),camera=new T.PerspectiveCamera(60,16/9,.1,150);
+  const player={kind:'player',height:1.8,pos:{x:0,y:0,z:0}} as import('../../core/contract').CharacterView;
+  camera.position.set(0,2,5);
+  grove.update(camera,0,[player]);
+  const versions=()=>grove.meshes.map(m=>m.instanceMatrix.version),before=versions();
+  const chest=grove.fade.chest.value;
+  expect(chest.toArray()).toEqual([0,1.08,0,1]);
+  player.pos.x=.45;
+  expect(grove.update(camera,0,[player])).toBe(false);
+  expect(chest.x).toBe(.45);
+  expect(versions()).toEqual(before);
+  grove.update(camera);
+  expect(chest.w).toBe(0);
+  camera.userData.overview=true;grove.update(camera,0,[player]);
+  expect(chest.w).toBe(0);
+  camera.userData.overview=false;player.pos.z=40;grove.update(camera,0,[player]);
+  expect(chest.w).toBe(0);
+  release(grove);
+});
+
+it('opens both tiers of low maple crowns, not their shared caster or the nearby ferns',()=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[
+    {kind:'grass',tag:'fern',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:1},seed:1},
+    {kind:'maple',tag:'shrub',id:2,yaw:0,scale:1.7,pos:{x:0,y:0,z:2},seed:2},
+  ];
+  const grove=new Grove(level);
+  const [leaf,root]=grove.meshes.filter(m=>m.name.startsWith('scrub-'));
+  const fern=grove.meshes.find(m=>m.name.startsWith('fern-')&&m.castShadow)!;
+  expect(leaf.material).toBe(root.material);
+  expect(root.customDepthMaterial).toBe(fern.customDepthMaterial);
+  expect(root.customDepthMaterial!.defines?.INK_TREE_DOOR).toBeUndefined();
+  expect((fern.material as T.Material).defines?.INK_TREE_DOOR).toBeUndefined();
+  const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}} as T.WebGLProgramParametersWithUniforms;
+  (leaf.material as T.Material).onBeforeCompile(shader,{} as T.WebGLRenderer);
+  expect(shader.uniforms.coverPressure).toBeDefined();
+  expect(shader.uniforms.groveChest).toBe(grove.fade.chest);
+  expect(shader.fragmentShader).toContain('treeCoverage(-vViewPosition*mat3(viewMatrix))');
+  release(grove);
+});
+
+it('folds the last 105 bush shadow triangles from the portrait eye before the 96 m cutoff',()=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[{kind:'grass',tag:'bush',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:0},seed:1}];
+  const grove=new Grove(level),camera=new T.PerspectiveCamera(60,9/16,.1,150);
+  const base=grove.meshes[1],depth=base.customDepthMaterial!;
+  expect(base.castShadow).toBe(true);
+  expect(base.geometry.index!.count/3).toBe(105);
+  expect(depth).toBeInstanceOf(T.MeshDepthMaterial);
+  function compile(material:T.Material,lib:typeof T.ShaderLib.depth) {
+    const shader={...lib,uniforms:{...lib.uniforms}} as T.WebGLProgramParametersWithUniforms;
+    material.onBeforeCompile(shader,{} as T.WebGLRenderer);
+    const view=material===depth?'brushEye':'cameraPosition';
+    expect(shader.vertexShader).toContain(`vec3 groveDelta = instanceMatrix[3].xyz-${view};`);
+    expect(shader.vertexShader).toContain('groveCoverage(length(groveDelta),groveFar)');
+    expect(shader.vertexShader).toContain('transformed=mix(brushDetail.xyz,transformed,');
+    expect(shader.uniforms.groveFar.value).toBe(96);
+    return shader.uniforms.brushEye;
+  }
+  const eye=compile(depth,T.ShaderLib.depth);
+  expect(compile(base.material as T.Material,T.ShaderLib.lambert)).toBeUndefined();
+  const scene=new T.Scene(),sun=new T.OrthographicCamera(),group=new T.Group();
+  const shadow=()=>base.onBeforeShadow({} as T.WebGLRenderer,scene,camera,sun,base.geometry,depth,group);
+  // The CPU keeps this instance for another metre. The light must already
+  // see zero-area triangles at 96 m, even before the next compaction.
+  for(const [distance,count] of [[95.9,1],[96.1,1],[97.2,0]]) {
+    camera.position.z=distance;
+    grove.update(camera);
+    expect(base.count).toBe(count);
+    camera.updateMatrixWorld();
+    shadow();
+    expect(eye.value.z).toBe(distance);
+  }
+  // Keep the caster live in both views. The second eye doesn't need to
+  // rerun simulation or re-pack instances to move the shadow fold.
+  camera.position.z=87;
+  grove.update(camera);
+  expect(base.count).toBe(1);
+  camera.updateMatrixWorld();
+  shadow();
+  expect(eye.value.z).toBe(87);
+  camera.position.z=12;
+  camera.updateMatrixWorld();
+  shadow();
+  expect(eye.value.z).toBe(12);
+  release(grove);
+});
+
+it('retains the full fern caster footprint near the player, not just the coloured quills',()=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[{kind:'grass',tag:'fern',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:0},seed:1}];
+  const grove=new Grove(level), [detail,base]=grove.meshes;
+  grove.update(new T.Vector3(0,0,6));
+  expect(detail.castShadow).toBe(false);
+  expect(base.castShadow && base.count).toBe(1);
+  const shader={...T.ShaderLib.depth,uniforms:{...T.ShaderLib.depth.uniforms}} as T.WebGLProgramParametersWithUniforms;
+  base.customDepthMaterial!.onBeforeCompile(shader,{} as T.WebGLRenderer);
+  expect(shader.vertexShader).not.toContain('brushDetail.w');
+  expect(shader.vertexShader).toContain('transformed=mix(brushDetail.xyz,transformed,vGroveBand.x)');
+  // The outer band is fully open at 6 m. Sum the nine unscaled fronds'
+  // plan areas (overlap included) before the alpha stamp.
+  const {index,attributes:{position}}=base.geometry;
+  const point=(i:number)=>new T.Vector3().fromBufferAttribute(position,index!.getX(i));
+  let area=0;
+  for(let i=0;i<index!.count;i+=3) {
+    const a=point(i);
+    area+=Math.abs(point(i+1).sub(a).cross(point(i+2).sub(a)).y)/2;
+  }
+  expect(area).toBeCloseTo(.582,2);
+  release(grove);
+});
+
+it.each(['fern','bush','shrub'])('draws one common %s base through the detail fade and the shadow pass',tag=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
+  level.decor=[23.99,24.01].map((x,id)=>({kind:tag==='shrub'?'maple':'grass',tag,id,
+    pos:{x,y:0,z:0},scale:1,yaw:0,seed:id}));
+  const grove=new Grove(level), eye=new T.Vector3(24,0,0);
+  const [near,far]=grove.meshes;
+  expect(grove.meshes).toHaveLength(2);
+  expect(near.castShadow).toBe(false);
+  expect(far.castShadow).toBe(true);
+  expect(near.material).toBe(far.material);
+  const material=near.material as T.MeshLambertMaterial;
+  expect(material.defines?.INK_BRUSH_LOD).toBe(1);
+  const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}};
+  material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
+  expect(shader.vertexShader).toContain('float blend=smoothstep(21.,30.,length(groveDelta))');
+  expect(shader.vertexShader).toContain('brushDetail.w>.5 ? 1.-blend : brushDetail.w<-.5 ? mix(.07,1.,blend) : 1.');
+  expect(shader.vertexShader).toContain('transformed=mix(brushDetail.xyz,transformed,span*vGroveBand.x)');
+  const triangles=new Set<string>();
+  for(const mesh of [near,far]) {
+    const {index,attributes:{brushDetail:centres}}=mesh.geometry;
+    const a=new T.Vector3(),b=new T.Vector3();
+    let maxError=0;
+    for(let i=0;i<index!.count;i++) {
+      const k=index!.getX(i);
+      if((centres.getW(k)>0)!==(mesh===near)) throw Error('wrong brush tier');
+      if(i%3===0) {
+        a.fromBufferAttribute(centres,k);
+        const triangle=[0,1,2].map(j=>b.fromBufferAttribute(mesh.geometry.attributes.position,index!.getX(i+j)).toArray().join(',')).sort().join(';');
+        if(triangles.has(triangle)) throw Error('shared stroke drawn twice');
+        triangles.add(triangle);
+      }
+      maxError=Math.max(maxError,a.distanceTo(b.fromBufferAttribute(centres,k)));
+    }
+    expect(maxError).toBe(0); // every triangle folds to a point before retirement
+  }
+  if(tag==='bush') {
+    const full=plantGeometry('bush',0,true);
+    expect(triangles.size).toBe(full.index!.count/3);
+    full.dispose();
+  }
+  for(const [d,n,f] of [[0,2,2],[21,2,2],[25.5,2,2],[30,2,2],[31.1,0,2],[33,0,2],[94,0,2],[98,0,0]]) {
+    grove.update(eye.setZ(d));
+    expect([near.count,far.count]).toEqual([n,f]);
   }
   release(grove);
 });

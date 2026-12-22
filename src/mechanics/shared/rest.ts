@@ -53,13 +53,15 @@ export const SLEEP_OVERLAP_MARGIN = 0.05;
  */
 export function bodyNearby(ctx: SimContext, self: Actor): boolean {
   const R2 = SLEEP_BODY_CLEARANCE * SLEEP_BODY_CLEARANCE;
+  const { x, z } = self.pos;
   for (const a of ctx.actors) {
-    if (a === self || !a.alive()) continue;
-    const dx = a.pos.x - self.pos.x;
-    const dz = a.pos.z - self.pos.z;
+    if (a === self) continue;
+    // (the distance first: every sleeper asks this of every actor in the sim each step, and nearly all are far away)
+    const dx = a.pos.x - x;
+    const dz = a.pos.z - z;
     if (dx * dx + dz * dz > R2) continue;
     const dy = a.pos.y - self.pos.y;
-    if (dy > 3 || dy < -3) continue;
+    if (dy > 3 || dy < -3 || !a.alive()) continue;
     const d2 = dx * dx + dz * dz;
     if (d2 > SLEEP_OVERLAP * SLEEP_OVERLAP && memberAtRest(a)) {
       // a neighbour at rest only counts while the two bodies still OVERLAP (separation's cylinders: half the body box

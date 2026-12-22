@@ -120,8 +120,7 @@ it('teaches E for auto-aimed shuriken and Click for assassinations in cues and t
   expect(text[text.indexOf('Hold to sprint across water') - 1]).toBe('Shift');
   expect(text[text.indexOf('Hold beside a wall to wall-run') - 1]).toBe('Shift');
   expect(text.join(' ')).not.toMatch(/Click \/ F|F \/ Click|Shadow Step|Ink Fire/);
-  text.length = 0; view.prompt = 'Ring shrine bell'; tick(); drawCues(c, 1280, 720, q, view);
-  expect(text.slice(0, 2)).toEqual(['Click', 'Strike the bell']);
+  expect(text.join(' ')).not.toMatch(/bell|shrine/i);
 });
 
 it.each(['attack', 'charge', 'cutArrow', 'dropAttack', 'plunge', 'assassinate', 'wallRun', 'waterRun'] as const)('maps %s consistently before and after pointer lock', cue => {
