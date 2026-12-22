@@ -210,10 +210,6 @@ export function mist(level: Level, field: T.Texture, toll?:Crossing) {
     for(const {foot,halfWidth} of level.falls??[]) if(Math.hypot(foot.x-toll.x,foot.z-z)<120)
       veil(foot.x,foot.y+2,foot.z-halfWidth*1.7,1.33);
   }
-  // One flattened pocket of amber mist over each lantern clearing. It
-  // shares the spray draw and depth test, not a light on the foreground.
-  for(const hunt of level.hunts??[]) for(const {pos,radius} of hunt.glades??[])
-    clouds.push({pos,scale:radius,tag:'lantern-mist'});
   // Trace the course of the river down from the upper courts. Keep
   // spray below the lip, not across the walk or the gate silhouettes.
   for(const {foot,halfWidth} of level.falls??[]) {
@@ -247,17 +243,7 @@ export function mist(level: Level, field: T.Texture, toll?:Crossing) {
         vec3 view=normalize(cameraPosition-p);
         float soft=max(0.,dot(unit,normalize(view*vec3(.5,2.86,1.))));
         float a=soft*soft*w*.34*smoothstep(6.,24.,length(cameraPosition-p));
-        if(cold.b>.5) {
-          float depth=length(cameraPosition-p);
-          // Project into the ellipsoid's own frame. The falloff now
-          // reaches zero at the silhouette even from the high ledge.
-          vec3 eye=normalize(view*vec3(1.,2.45,1.));
-          float haze=max(0.,dot(unit,eye));
-          float rise=unit.y-eye.y*haze;
-          float ember=haze*haze*(1.-smoothstep(-.49,.83,rise+.17*(w-.5)));
-          float veil=ember*(.76+.43*w)*smoothstep(20.,58.,depth)*(1.-smoothstep(94.,148.,depth));
-          gl_FragColor=vec4(mix(vec3(.94,.63,.34),vec3(1.,.58,.13),ember),.64*veil);
-        } else if(cold.g>.5) {
+        if(cold.g>.5) {
           float tear=texture2D(field,p.xz*.077+vec2(p.y*.16,-time*.014)).g;
           float stroke=smoothstep(.12,.73,w+.64*(tear-.48)-.32*abs(unit.y));
           gl_FragColor=vec4(vec3(.84,.89,.88),.51*soft*stroke*smoothstep(15.,41.,length(cameraPosition-p)));
@@ -270,10 +256,8 @@ export function mist(level: Level, field: T.Texture, toll?:Crossing) {
   mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(clouds.length*3),3);
   clouds.forEach(({ scale: s, pos, tag }, i) => {
     const cold=tag==='ronin',veil=tag==='river-veil';
-    const warm=tag==='lantern-mist';
-    mesh.instanceColor!.setXYZ(i,cold?1:0,veil?1:0,warm?1:0);
-    if(warm) mesh.setMatrixAt(i,m.makeScale(2.35*s,.96*s,2.35*s).setPosition(pos.x,pos.y+2.01*s,pos.z));
-    else if(veil) mesh.setMatrixAt(i,m.makeScale(10*s,2.03*s,14*s).setPosition(pos.x,pos.y,pos.z));
+    mesh.instanceColor!.setXYZ(i,cold?1:0,veil?1:0,0);
+    if(veil) mesh.setMatrixAt(i,m.makeScale(10*s,2.03*s,14*s).setPosition(pos.x,pos.y,pos.z));
     else mesh.setMatrixAt(i,m.makeScale(16*s,(cold?1.6:2.8)*s,8*s).setPosition(pos.x,pos.y+(cold?.48:1)*s,pos.z));
   });
   return mesh;
