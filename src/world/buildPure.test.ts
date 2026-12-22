@@ -106,3 +106,28 @@ describe('an edited layout builds the same in any order (Sol on #475)', () => {
     expect(a[1] === b[1]).toBe(true);
   });
 });
+
+// A LAYOUT EDITED IN PLACE BUILDS WHAT A FRESH COPY OF IT BUILDS (Sol on #475, the class): a cloned layout built once, edited in
+// place, built again ("warm": every cache that remembers the layout by its identity would answer from the first build), against a
+// cold build of a fresh copy of the edited layout — every record and every terrain height equal. One row per stop field the repros
+// touch: the camp stop raised 8 m (the grove's sight lines), the spawn stop's pad deleted (the valley's river width, 5 m against
+// 10 m south of z −250 while `hasValley` remembered the first build).
+describe('a layout edited in place builds what a fresh copy of it builds (Sol on #475)', () => {
+  type Stop = { id?: string; kind?: string; y: number; pad?: unknown };
+  const EDITS: { name: string; edit: (stops: Stop[]) => void }[] = [
+    { name: 'the camp stop raised 8 m', edit: (stops) => void (stops.find((s) => s.id === 'camp')!.y += 8) },
+    { name: "the spawn stop's pad deleted", edit: (stops) => void delete stops.find((s) => s.kind === 'spawn')!.pad },
+  ];
+  for (const e of EDITS)
+    it(e.name, { timeout: 1_800_000 }, async () => {
+      vi.resetModules();
+      const { buildAscent } = await import('./ascent/build');
+      const { ASCENT } = await import('./ascent/layout');
+      const layout = structuredClone(ASCENT);
+      buildAscent(1, { layout });
+      e.edit(layout.stops as unknown as Stop[]);
+      const warm = records(buildAscent(1, { layout }));
+      const cold = records(buildAscent(1, { layout: structuredClone(layout) }));
+      expect(diff(warm, cold)).toEqual([]);
+    });
+});
