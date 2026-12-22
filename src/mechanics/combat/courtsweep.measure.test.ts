@@ -174,6 +174,26 @@ describe.runIf(ENV.MEASURE)('DEAD GROUND in the white courts', () => {
       const t00 = Date.now();
       const L = courtLevel(group), ph = new PhysicsWorld(L), amb = L.spawns.enemies[0].ambush!, b = amb.leash!;
       const near = L.solids.filter((s) => s.box.max.x > b.min.x - 2 && s.box.min.x < b.max.x + 2 && s.box.max.z > b.min.z - 2 && s.box.min.z < b.max.z + 2);
+      // NAMED SPOTS (CS_SPOTS=x,y,z;…), 20 facings each; and the battlement stones he can still stand on, wall by wall, those just
+      // outside the whites' box too (W2's south edge begins where the drill yard's box ends)
+      const line = (nm: string, at: Vec3[], k: number) => {
+        const rs = at.flatMap((q) => Array.from({ length: k }, (_, i) => stand(L, q, (i * 2 * Math.PI) / k, LATE)));
+        const fs = rs.map((r) => r.first).filter((v) => v < Infinity), e = expo(rs);
+        console.log(`CN group ${group} ${nm}: ${at.length} places, ${rs.length} stands: struck within ${WITHIN} s ${rs.filter((r) => r.first <= WITHIN).length}, never in ${LATE} s ${rs.length - fs.length}, slowest hit ${fs.length ? f(Math.max(...fs)) : '-'} s; a white exposed over ${WITHIN} s and not striking in ${e.expN}, longest ${f(e.exp)} s; he came to rest at (${f(rs[0].end.x)}, ${f(rs[0].end.y)}, ${f(rs[0].end.z)}); inside their box ${at.filter((q) => q.x >= b.min.x && q.x <= b.max.x && q.z >= b.min.z && q.z <= b.max.z).length}/${at.length}`);
+      };
+      if (ENV.CS_SPOTS) for (const q of ENV.CS_SPOTS.split(';')) { const [x, y, z] = q.split(',').map(Number); line(`the spot (${x}, ${y}, ${z})`, [{ x, y: ph.groundHeight(x, z, y + 0.6).y, z }], 20); }
+      {
+        const walls = new Map<string, Vec3[]>();
+        for (const q of L.solids) {
+          if (q.tag !== 'merlon' || isUnstandableTop(q as B) || q.box.max.x < b.min.x - 1.5 || q.box.min.x > b.max.x + 1.5 || q.box.max.z < b.min.z - 1.5 || q.box.min.z > b.max.z + 1.5) continue;
+          const alongX = q.box.max.x - q.box.min.x > q.box.max.z - q.box.min.z, k = alongX ? `along z ${f((q.box.min.z + q.box.max.z) / 2)}` : `along x ${f((q.box.min.x + q.box.max.x) / 2)}`;
+          walls.set(k, [...(walls.get(k) ?? []), { x: (q.box.min.x + q.box.max.x) / 2, y: q.box.max.y, z: (q.box.min.z + q.box.max.z) / 2 }]);
+        }
+        for (const [k, at] of walls) line(`battlement stones ${k}, y ${f(at[0].y)}`, at, 4);
+        if (!walls.size) console.log(`CN group ${group}: no battlement stone he can stand on`);
+        await breathe();
+      }
+      if (ENV.CS_NAMED) continue; // (only the named places)
       if (ENV.CS_DROP) {
         // THE POCKET AT W1's WEST END: the real player goes west off the deck, walking, running and with a jump
         const ins: Vec3[] = [], how: Record<string, string> = {};
