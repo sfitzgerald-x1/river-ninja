@@ -464,6 +464,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             // RG paths sample a zero blue channel. Only the hunt's own
             // earth strokes acquire the grey-blue wash of compressed snow.
             vec4 track=texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw);
+            #ifdef MOURNERS
+              // Taper the snow pressure itself: the trodden trail and the
+              // footprints it reveals must both fade into the clearing.
+              vec2 endDelta=p.xz-vec2(105.5,578.);
+              track.b*=smoothstep(.36,10.,dot(endDelta,endDelta));
+            #endif
             track.r=max(track.r,track.b);
             float weight=max(track.r,track.g);
             float tooth=.63*grain+.42*(fine.r-.5)+.42*(f.g-.5);
@@ -472,14 +478,6 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             float mask=smoothstep(.04,.64,weight+tooth*verge-.48*grass);
             float wear=smoothstep(.69,.99,track.r);
             float tread=1.-smoothstep(.014,.056+fwidth(track.r),abs(track.r-.862+tooth*.046));
-            #ifdef MOURNERS
-              // The path ends inside an open snowfield. Lose the two ink
-              // edges before the packed centre, not in a bar across the way.
-              vec2 endDelta=p.xz-vec2(105.5,578.);
-              float pathEnd=dot(endDelta,endDelta);
-              tread*=smoothstep(4.,16.,pathEnd);
-              mask*=smoothstep(.36,10.,pathEnd);
-            #endif
             float water=clamp(finish+.36*pool+.21*grain,0.,1.);
             // Let the ochre wash skip over damp patches and broken leaf
             // shadows. Retain a worn spine without a continuous bright stripe.

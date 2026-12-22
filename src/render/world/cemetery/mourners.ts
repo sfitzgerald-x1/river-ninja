@@ -148,8 +148,8 @@ export function mourners(level:Level,ground:Heightfield,field:T.Texture,material
     const x=wallX(z)+1.37;
     const size=r.range(.93,1.43),h=r.range(19.3,25.8),reach=r.range(3.5,5.1);
     const rock=r.pick(dark);
-    let last=new T.Vector3(x,y0-1.83,z);
-    for(const [t,dx,radius] of [[.27,-.2,1.06],[.47,.3,1.35],[.64,-.42,1.52],[.81,-reach*.53,2.1],[1,-reach*.65,1.9]]) {
+    let last=new T.Vector3(x,y0+6,z);
+    for(const [t,dx,radius] of [[.47,.3,1.35],[.64,-.42,1.52],[.81,-reach*.53,2.1],[1,-reach*.65,1.9]]) {
       const end=new T.Vector3(x+dx,y0+h*t,z+r.range(-.47,.47));
       p.stem(last,end,size*radius,size*(radius+.16),r.chance(.62)?rock:r.pick(dark),7);
       if(t>.64) p.turned(end.x,end.z,[[end.y-.1,size*radius],[end.y+.2,size*radius*.9],[end.y+.53,.22]],silver,8);
@@ -174,15 +174,27 @@ export function mourners(level:Level,ground:Heightfield,field:T.Texture,material
     }
     previous=section;
   }
-  // Close the rear seams between pillars down to the snow. The continuous
-  // skirt stays east of the last grave and disappears inside the cliff.
-  let skirt:number[][]|undefined;
-  for(let z=551;z<=574;z+=.25) {
-    const x=wallX(z);
-    const section=[[x-.34,y0-1,z],[x-.28,y0+1.5,z],[x-.39,y0+3.6,z],[x-.48,y0+6,z],[x-.69,y0+12,z]];
-    if(skirt)p.fold(skirt,section,['#373b46','#474956','#3e424e','#424652']);
-    skirt=section;
-  }
+  // Weathered beds run diagonally around the recess. Warp the grid itself
+  // so no long joint follows a heightfield row. Fold the outer edge back
+  // under the snow, keeping the bottom within half a metre of the cut.
+  const section=[-.66,-.43,-.18,-.035,.046,.12,.26];
+  const offset=[0,.08,.25,.36,.27,.02,-.05];
+  const foot=Array.from({length:93},(_,i)=>wallX(551+i*.25));
+  p.skin(93,7*section.length,(i,j)=>{
+    const bed=Math.floor(j/section.length), k=j%section.length;
+    const u=i*.25, v=bed+section[k];
+    const h=.36+1.92*v+.43*Math.sin(.54*u+.86*v)+.17*Math.cos(1.32*u-1.54*v);
+    const z=551+u+.29*Math.sin(1.3*h+.29*u)*Math.sin(Math.PI*i/92);
+    const a=4*(z-551), n=Math.min(91,Math.floor(a));
+    const x=foot[n]+(foot[n+1]-foot[n])*(a-n);
+    const crease=Math.sin(1.54*u+.92*h)+.52*Math.sin(3.6*u-.65*h);
+    const weather=.5+.5*Math.cos(.91*u+3.54*bed+.36*Math.sin(2.6*u));
+    const depth=.66+.17*crease+offset[k]*(.32+weather)+.095*Math.cos(.53*u-1.25*h);
+    const reach=T.MathUtils.smoothstep(h,.6,4.7);
+    const snow=bed>0 && (k===4 && weather>.38 || k===5 && weather>.72);
+    const tint=snow?silver:k===2?'#353b44':k===5?'#737b83':'#535963';
+    return [x-(.29+.08*crease)*(1-reach)-depth*reach,y0+h,z,tint,.95+.16*crease+.08*weather];
+  });
   const mound=level.decor.find(d=>d.tag==='mourners-mound');
   if(mound) {
     const {x,y,z}=mound.pos;

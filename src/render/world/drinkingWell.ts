@@ -109,6 +109,35 @@ export function drinkingWell(state:PipWell, yaw:number, material:T.Material, fie
       }`,
   }));
   root.add(mark);
+  // One draw after opening. Put ripples on the actual water, and let a
+  // low, depth-tested veil of reflected light rise just over the coping.
+  const planes=new T.InstancedBufferGeometry(),quad=new T.PlaneGeometry(2,2);
+  planes.setIndex(quad.index);planes.setAttribute('position',quad.attributes.position);
+  planes.boundingSphere=new T.Sphere(new T.Vector3(0,.97,0),1.6);
+  const spring=new T.Mesh(planes,new T.ShaderMaterial({
+    transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+    uniforms:{time:{value:0},light:{value:0}},
+    vertexShader:`varying vec2 q; varying float veil;
+      void main(){
+        q=position.xy; veil=float(gl_InstanceID);
+        vec4 p=modelViewMatrix*vec4(.79*q.x,.766,-.79*q.y,1.);
+        if(gl_InstanceID==1){
+          p=modelViewMatrix*vec4(0.,.97,0.,1.);
+          p.xy+=q*vec2(1.26,.85);
+        }
+        gl_Position=projectionMatrix*p;
+      }`,
+    fragmentShader:`varying vec2 q; varying float veil; uniform float time,light;
+      void main(){
+        float r=length(q);
+        float ripple=.52+.48*cos(29.*r-2.6*time);
+        float gleam=(.38+.32*ripple)*(1.-smoothstep(.43,1.,r));
+        float breath=(.48+.05*sin(time*1.6))*pow(max(0.,1.-r),2.);
+        gl_FragColor=vec4(.25,1.,.88,light*mix(gleam,breath,veil));
+      }`,
+  }));
+  spring.geometry.instanceCount=2;
+  spring.name='Spring light';root.add(spring);
   function update(time:number) {
     const elapsed=state.litAt===undefined?-1:time-state.litAt+1.2;
     const rise=Math.min(1,1.7*T.MathUtils.smoothstep(elapsed,0,1.2));
@@ -124,6 +153,10 @@ export function drinkingWell(state:PipWell, yaw:number, material:T.Material, fie
     // The cover slips beneath the rear coping while the seal rises.
     const opening=T.MathUtils.smoothstep(elapsed,.46,1.2);
     lid.visible=opening<1; lid.scale.z=1-opening; lid.position.y=.99-.07*opening;
+    const light=T.MathUtils.smoothstep(elapsed,.82,1.54);
+    spring.visible=light>0 && (state.drunkAt===undefined || time<state.drunkAt);
+    spring.material.uniforms.light.value=light;
+    spring.material.uniforms.time.value=time;
   }
   update(0);
   return {root,update};

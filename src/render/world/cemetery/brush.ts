@@ -28,6 +28,13 @@ export class Brush {
   private quad(a:number,b:number,c:number,d:number) {
     this.indices.push(a,b,c,a,c,d);
   }
+  /** Smooth across a bent rock skin, unlike the sharp, split lip above it. */
+  skin(columns:number,rows:number,sample:(i:number,j:number)=>[number,number,number,string,number]) {
+    for(let i=0;i<columns;i++)for(let j=0;j<rows;j++) {
+      const v=this.point(...sample(i,j));
+      if(i&&j)this.quad(v-rows-1,v-1,v,v-rows);
+    }
+  }
   /** Continuous folds between two profiles on a split rock face. */
   fold(a:number[][],b:number[][],colors:string[]) {
     for(let j=0;j<colors.length;j++) {

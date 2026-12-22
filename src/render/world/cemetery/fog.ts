@@ -169,15 +169,20 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
   const winter=tree ? banks(terrain,undefined,tree) : undefined;
   const {layers,firstCourt}=shrine ?? winter!;
   const wind=winter?windAt(0):undefined, drift=winter?new T.Vector2():undefined;
-  // Cut a small sightline through only the banks in front of the lettering
-  // and the red seal. Feet and the space between stones stay buried.
+  // Narrow sightlines to the lettering and seal. Give the well and roots
+  // wider, feathered windows at grade; banks beyond them stay intact.
   const tops:T.Vector4[]=[];
   if(tree) {
     for(const {box:{min,max},tag} of level.solids) if(tag==='mourners-grave'||tag==='mourners-headstone') {
       tops.push(new T.Vector4((min.x+max.x)/2,max.y-.044,(min.z+max.z)/2,.24));
     }
     const well=level.decor.find(d=>d.tag==='heart-well' && Math.hypot(d.pos.x-tree.x,d.pos.z-tree.z)<6);
-    if(well)tops.push(new T.Vector4(well.pos.x+1.185*Math.sin(well.yaw),well.pos.y+1.1,well.pos.z+1.185*Math.cos(well.yaw),.59));
+    if(well) {
+      const {x,y,z}=well.pos;
+      tops.push(new T.Vector4(x+1.185*Math.sin(well.yaw),y+1.1,z+1.185*Math.cos(well.yaw),.59));
+      tops.push(new T.Vector4(x,y+.48,z,1.34));
+    }
+    tops.push(new T.Vector4(tree.x,tree.y+.16,tree.z,2.18));
   }
   const material=new T.ShaderMaterial({
     transparent:true, depthWrite:false,
@@ -244,8 +249,9 @@ export function shrineFog(level:Level, terrain:Heightfield, field:T.Texture, eve
             vec3 delta=rel-along*dir;
             float grid=min(.72,.078*shape.x*along/max(.4,depth));
             float dist=length(delta*vec3(1.,1.18,1.));
-            float cut=smoothstep(top.w+.43*grid,top.w+grid+.25,dist);
-            clear=min(clear,mix(.055,1.,cut));
+            float spread=top.w>1.?1.32:.25;
+            float cut=smoothstep(top.w+.43*grid,top.w+grid+spread,dist);
+            clear=min(clear,mix(top.w>1.?.018:.055,1.,cut));
           }
         #endif
         #if LEDGES > 0
