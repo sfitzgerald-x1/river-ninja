@@ -1464,11 +1464,19 @@ export interface GameEvents {
    *  Renderers must draw a low chain, no higher than `hurtHeight` above the ground, not fire. Keep it readable
    *  through foliage from the first warning through the frame carrying `groundTellEnd` if lit. Light and retire
    *  it on the matching events, not a render clock. Visibility is presentation only; gameplay never reads it.
+   *  'rushLane' is the straight ground a charge WILL run and hurt, published on the step its line is fixed. `a` and `b`
+   *  are the lane's two ground endpoints (world space, fixed: neither follows an actor) and `halfWidth` its half-width in
+   *  metres. The rectangle a → b, 2 × `halfWidth` wide, already includes the target's body: every hit's feet centre is
+   *  inside it at the damage check, and being inside does not guarantee a hit. Draw it without extra padding.
+   *  Publish with `dangerStart`, `tellId` and `litEvent: true`. Emit `groundTellLit` on the step the charge starts,
+   *  before any damage check, and `groundTellEnd` after the last step that can hurt (earlier than `duration` if the
+   *  charge is stopped). If it is called off before the charge starts, emit only `groundTellCancel`. Presentation only:
+   *  gameplay never reads it.
    *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
