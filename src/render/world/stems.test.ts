@@ -11,6 +11,7 @@ import type { CharacterView } from '../../core/contract';
 import { Grove } from './grove';
 import { FoliageFade, HORIZON } from './foliageFade';
 import { forestReach } from './range';
+import { stubForestAssets } from './forestTestKit';
 import { stemSurface } from '../../poc/world-art/stemSurface';
 import { scaffoldHeight } from './trees';
 import { bole, SHADOW_LAYER, Stem, StemBatches } from './stems';
@@ -87,15 +88,8 @@ it.each([.06,.09,.125])('keeps a single cane within 1 cm of the entire %s m radi
   g.dispose(); release(batches.meshes);
 });
 
-// Parse the real quantized meshes; only the browser transport and image decode are stubbed.
 async function valleyKit(fade?:FoliageFade) {
-  const fs=await import('node:'+'fs/promises');
-  const bytes=new Uint8Array(await fs.readFile('public/nature/forest.glb'));
-  vi.stubGlobal('self',globalThis);
-  vi.stubGlobal('createImageBitmap',async()=>({width:1,height:1}));
-  const fetch=globalThis.fetch;
-  vi.stubGlobal('fetch',(url:string,init?:RequestInit)=>String(url).endsWith('forest.glb') ?
-    Promise.resolve(new Response(bytes)) : fetch(url,init));
+  await stubForestAssets();
   try { return await readForest(undefined,undefined,false,fade); } finally { vi.unstubAllGlobals(); }
 }
 
@@ -165,8 +159,25 @@ it.each([true,false])('keeps all three seeded silhouettes inside short columns t
   const poses=near.instanceColor!.array.slice();
   expect(near.count).toBe(3);
   batches.update(new T.Vector3(0,0,29));
-  expect(far.count).toBe(3);expect(far.geometry).toBe(near.geometry);
+  expect(far.count).toBe(3);
   expect(far.instanceColor!.array).toEqual(poses);
+  expect(far.instanceMatrix.array).toEqual(near.instanceMatrix.array);
+  for(const name of ['position','straight','forks','color'])
+    expect(far.geometry.attributes[name]).toBe(near.geometry.attributes[name]);
+  expect(near.geometry.index!.count/3).toBe(forked ? 624 : 816);
+  const index=far.geometry.index!;
+  expect(index.count/3).toBe(96);
+  // Closed, consistently wound, and still seated on the same soil,
+  // shoulder and crown rings (including the narrow pine tip).
+  const edges=new Set<string>(), heights=new Set<number>();
+  for(let i=0;i<index.count;i++) {
+    const a=index.getX(i), b=index.getX(i%3===2 ? i-2 : i+1);
+    expect(a).not.toBe(b);
+    heights.add(Math.round(position.getY(a)*1000));
+    if(!edges.delete(`${b}:${a}`)) edges.add(`${a}:${b}`);
+  }
+  expect(edges.size).toBe(0);
+  expect(heights).toEqual(new Set(forked ? [0,85,460,680,880,1000] : [0,85,460,790,1000,1140]));
   release(batches.meshes);g.dispose();
 });
 
@@ -457,7 +468,20 @@ it('retains the same off-camera cane caster across the 28 m threshold', () => {
   expect(proxy.count).toBe(1);
   expect(proxy.layers.isEnabled(0)).toBe(false);
   expect(proxy.layers.isEnabled(SHADOW_LAYER)).toBe(true);
-  expect(proxy.geometry).toBe(find('canes-near').geometry);
+  const near=find('canes-near').geometry, far=find('canes-far').geometry;
+  expect(proxy.geometry).toBe(far);
+  expect(far.index!.count).toBeLessThan(near.index!.count*.24);
+  // Every visible facet of the octagon is within 8% of a radius of the
+  // original outline, even on bevelled legacy shafts and at grazing angles.
+  const p=near.attributes.position;
+  expect(far.attributes.position).toBe(p);
+  const rim=Array.from(new Set(far.index!.array)).filter(i=>p.getY(i)===0);
+  expect(rim).toHaveLength(8);
+  for(let i=0;i<64;i++) {
+    const a=i*Math.PI/32, project=(j:number)=>p.getX(j)*Math.cos(a)+p.getZ(j)*Math.sin(a);
+    const full=Math.max(...Array.from({length:16},(_,j)=>project(j)));
+    expect(Math.max(...rim.map(project))).toBeGreaterThanOrEqual(.92*full);
+  }
   const original = proxy.instanceMatrix.array.slice(0, 16);
   for (const z of [4.619, 4.621]) {
     batches.update(new T.Vector3(0, 0, z));

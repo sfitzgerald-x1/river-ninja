@@ -120,11 +120,13 @@ function section(shape:number,h:number,a:number,pine:boolean) {
   return [x+.5*radius*Math.cos(a),.5*radius*Math.sin(a)+bow*(pine ? .05 : .12)*Math.cos(6*t)];
 }
 
+const boleSides = 24;
+
 // The original near-full-width sleeve doubles as a contact envelope for
 // climbable perches. Bake the three alternatives once per batch, not per tree.
 export function bole(forked=false) {
   const xyz: number[] = [], tint: number[] = [], indices: number[] = [];
-  const n = 24;
+  const n = boleSides;
   const straight:number[]=[], forks:number[]=[];
   const rings = [0,.085,.14,.2,.27,.35,.46,.57,.68,.79,.88,.95,1];
   const heights=[0,0,.19,.48,.94,1.5,TRUNK_COLUMN_HEIGHT,-.16,-.34,-.52,-.72,-.88,-1];
@@ -175,6 +177,26 @@ export function bole(forked=false) {
   return geometry.setIndex(indices);
 }
 
+// Beyond 28 m keep the buried foot, soil line, shoulder and graft ring
+// from bole(). Hardwoods keep two bends; pines trade one for their tip.
+// Reuse the same profile attributes and both cap centres on all three poses.
+function distantBole(near: T.BufferGeometry, forked: boolean) {
+  const g = new T.BufferGeometry(), indices: number[] = [];
+  for (const name in near.attributes) g.setAttribute(name, near.attributes[name]);
+  const rings = forked ? [0,1,6,8,10,12] : [0,1,6,9,12,16];
+  const bottom = near.attributes.position.count - 2, top = bottom + 1, rim = bottom - boleSides;
+  const step = boleSides / 8;
+  for (let i = 0; i < boleSides; i += step) {
+    const next = (i + step) % boleSides;
+    for (let j = 1; j < rings.length; j++) {
+      const lo = rings[j-1] * boleSides, hi = rings[j] * boleSides;
+      indices.push(lo+i, hi+i, lo+next, lo+next, hi+i, hi+next);
+    }
+    indices.push(bottom, i, next, top, rim+next, rim+i);
+  }
+  return g.setIndex(indices);
+}
+
 function caneTemplate(legacyBox: boolean) {
   const forms = new Forms(), width = .2, half = width / 2;
   forms.solid({ id: 73, material: 'bamboo', tag: 'trunk',
@@ -192,6 +214,28 @@ function caneTemplate(legacyBox: boolean) {
   return geometry;
 }
 
+// Reuse the exact bark colours, UV bend weights and node heights of the full
+// 16-sided shaft. Keep the buried foot, soil, shoulder, tangent, fork and
+// tip. Above the fork the leader is straight. No camera-facing geometry.
+function distantCane(near:T.BufferGeometry) {
+  const g=new T.BufferGeometry(), indices:number[]=[];
+  for(const name in near.attributes) g.setAttribute(name,near.attributes[name]);
+  const p=g.attributes.position, rings:number[]=[];
+  for(let i=0;i<p.count;i+=16) {
+    if([0,10,25,45,51,100].includes(Math.round(p.getY(i)*100))) rings.push(i);
+  }
+  const tip=rings.at(-1)!;
+  for(let i=0;i<16;i+=2) {
+    const next=(i+2)%16;
+    for(let j=1;j<rings.length;j++) {
+      const lo=rings[j-1],hi=rings[j];
+      indices.push(lo+i,hi+i,lo+next,lo+next,hi+i,hi+next);
+    }
+    if(i>0 && next>0) indices.push(tip,tip+next,tip+i,0,i,next);
+  }
+  return g.setIndex(indices);
+}
+
 export class StemBatches {
   private readonly range=new Range<Stem>(forestReach);
   readonly meshes: T.InstancedMesh[] = [];
@@ -207,9 +251,10 @@ export class StemBatches {
       const capacity=stems.filter(s => s.batch===slot).length;
       if (!capacity) continue;
       const geometry = bamboo ? caneTemplate(slot===2) : bole(slot===3);
+      const far = bamboo ? distantCane(geometry) : distantBole(geometry, slot===3);
       const frosted = bamboo && stems.some(s => s.batch === slot && s.frost);
       for (const near of [true, false]) {
-        const mesh = new T.InstancedMesh(geometry, material, capacity);
+        const mesh = new T.InstancedMesh(near ? geometry : far, material, capacity);
         mesh.name = `${bamboo ? 'canes' : slot===3 ? 'hardwood' : 'bark'}-${near ? 'near' : 'far'}`;
         if(!bamboo || frosted) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
         if(near&&bamboo) sight?.instances(mesh,stems.filter(s=>s.batch===slot&&!s.collidable).map(s=>s.transform));
@@ -221,7 +266,7 @@ export class StemBatches {
       }
       // Use one silhouette per species at every distance. Even a distant clump
       // can cast across the player's feet when the sun is low.
-      const caster = bamboo ? geometry : new T.CylinderGeometry(.47, .5, 1, 8).translate(0, .5, 0);
+      const caster = bamboo ? far : new T.CylinderGeometry(.47, .5, 1, 8).translate(0, .5, 0);
       const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), capacity);
       proxy.name = bamboo ? 'canes-shadow' : 'stem-shadow';
       if (bamboo) proxy.customDepthMaterial = caneDepth();
