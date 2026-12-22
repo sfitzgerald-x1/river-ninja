@@ -50,14 +50,19 @@ export function escarpments(level:Level, paths:WalkingPaths) {
   }
   // Draw the gorge on the cut itself, including the transverse faces at
   // each offset in the rim. Never stamp projecting rock on the run-ups.
-  for(const {min,max} of gorge) {
-    const x0=Math.max(0,Math.floor((min.x-originX)/c)-1);
-    const x1=Math.min(cols-2,Math.ceil((max.x-originX)/c)+1);
-    const z0=Math.max(0,Math.floor((min.z-originZ)/c)-1);
-    const z1=Math.min(h.length/cols-2,Math.ceil((max.z-originZ)/c)+1);
+  const ridge=level.solids.filter(s=>s.tag==='rock-face-cap'||s.tag==='gorge-cap').map(s=>s.box);
+  // Sloped shoulders extend 5 m from each crest. Don't paint over the
+  // flatter snow in the yard, the landing or the two run-ups.
+  for(const boxes of [gorge,ridge]) for(const {min,max} of boxes) {
+    const crest=boxes===ridge;
+    const pad=crest?Math.ceil(5/c):1;
+    const x0=Math.max(0,Math.floor((min.x-originX)/c)-pad);
+    const x1=Math.min(cols-2,Math.ceil((max.x-originX)/c)+pad);
+    const z0=Math.max(0,Math.floor((min.z-originZ)/c)-pad);
+    const z1=Math.min(h.length/cols-2,Math.ceil((max.z-originZ)/c)+pad);
     for(let j=z0;j<=z1;j++) for(let k=x0;k<=x1;k++) {
       const i=j*cols+k;
-      for(const other of [i+1,i+cols]) if(Math.abs(h[i]-h[other])>=threshold)
+      for(const other of [i+1,i+cols]) if(Math.abs(h[i]-h[other])>=(crest?c:threshold))
         mask[i]=mask[other]=255;
     }
   }

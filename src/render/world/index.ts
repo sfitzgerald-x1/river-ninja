@@ -14,6 +14,7 @@ import { WalkingPaths } from './paths';
 import { caneBarrier } from './forestLoop';
 import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
+import { forestReeds } from './forestReeds';
 import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
@@ -214,6 +215,7 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const bush of rim.clumps) batch(bush,f=>f.markProp(()=>f.litter(bush.leaves,true)),true);
     }
     for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
+    if(stand) for(const bed of forestReeds(level,terrain,paths)) batch(bed,f=>f.litter(bed.blades,true),true);
     for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
       batch(patch,f=>{
         if(patch.tall) f.markProp(()=>f.litter(patch.leaves,true));
