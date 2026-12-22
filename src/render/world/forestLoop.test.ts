@@ -65,7 +65,7 @@ it('packs every forest lip and both faces in bamboo and leaves the new road clea
     if(hf.normal(x,z).y<.88 || paths.overlaps(x,z,1.15)) continue;
     expect(shelf.some(p=>Math.hypot(p.x-x,p.z-z)<3),`bare shelf at ${x},${z}`).toBe(true);
   }
-  const hides=level.spawns.enemies.filter(e=>e.leg===4 && e.ambush && e.ambush.at.x<0 && e.ambush.at.z>607);
+  const hides=level.spawns.enemies.filter(e=>e.leg===4 && e.ambush && e.class!=='heavy' /* (he waits in plain sight) */ && e.ambush.at.x<0 && e.ambush.at.z>607);
   expect(hides.length).toBeGreaterThanOrEqual(9);
   for(const e of hides) expect(screens.some(p=>p.distanceTo(e.pos)<1.2)).toBe(true);
   console.log({triangles,probes,route:route.length,shelf:shelf.length,screens:screens.length});
