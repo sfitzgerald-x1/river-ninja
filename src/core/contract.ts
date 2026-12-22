@@ -475,9 +475,9 @@ export interface EnemySpawn {
  *  the ordinary ambush discovery and retention distances, including the vertical window. A found hunter stays
  *  passive.
  *  STEP ORDER. The controller runs once per sim step, after the player's update and before any of its hunters acts,
- *  and it runs even when every hunter is held or absent. Each step, in order: ends; notices and hit / touch wakes; at
+ *  and it runs even when every hunter is held or absent. Each step, in order: ends; truce expiry; notices and hit / touch wakes; at
  *  most one call; the glade rules; slots, arrivals and shadows.
- *  NOTICE. While the player is alive, inside `bounds` and in no glade, a sleeping hunter NOTICES him when he is
+ *  NOTICE. While the player is alive, inside `bounds` and not sheltered by a glade, a sleeping hunter NOTICES him when he is
  *  within its notice radius of its post. The radius goes by PACE and by TRAIL; the radii and the speed thresholds
  *  are the phantom's tuning (PHANTOM_AI.hunt): sneak < walk < run < sprint, and off the trails he is louder. Pace
  *  is read from his motor state and his horizontal speed: crouch-walking is a sneak; below the still threshold he
@@ -509,12 +509,30 @@ export interface EnemySpawn {
  *  scheduled time from its search to its cut, at most the lead cap, inside the ordinary distance band (it may be in
  *  his view); if no legal lead point exists the ordinary search is used; (2) when the ordinary search finds no
  *  point out of his view, a point in his view may be used.
- *  GLADES. No appear point and no landing is ever inside a glade. While the player is inside one: notice and the
- *  call are suspended; no new appear tell opens; every pending arrival that has not emitted `teleport` 'appear' is
- *  cancelled with `teleportCancelled` for each outstanding portal; a tell already open may finish only if its actual
- *  landing is outside every glade, and it cannot damage a player inside one; every other striker is demoted to a
- *  shadow at once, and those allowed to finish are demoted after they resolve; shadows are drawn only ≥ 2 m beyond
- *  every glade's edge or not drawn. When he leaves, the slots refill by ordinary marked arrivals.
+ *  GLADES. While the truce holds, no new appear point or landing may be chosen inside any glade of this hunt. While
+ *  the player's bounds centre is inside one, he is sheltered: FOUND is not refreshed, body contact cannot wake a
+ *  hunter, and notice and the call are suspended; no new appear tell opens; every pending arrival that has not emitted
+ *  `teleport` 'appear' is cancelled with `teleportCancelled` for each outstanding portal; an open tell may finish only
+ *  if its actual landing is outside every glade, and it cannot damage a sheltered player. Exception: a strike
+ *  telegraphed while the truce was broken resolves normally after restoration, even if it lands in a glade or hits the
+ *  sheltered player. ENDS still overrides it. Every other striker is demoted to a shadow at once, and those allowed to
+ *  finish are demoted after they resolve; shadows are drawn only ≥ 2 m beyond every glade's edge or not drawn. When he
+ *  leaves, the slots refill by ordinary marked arrivals.
+ *  While the truce is broken, all its glades are ordinary hunt ground; the normal tells and strike limits still apply.
+ *  With the truce intact, a non-projectile hit from a sheltered player cannot damage, kill, or wake a member. For
+ *  projectile hits, use `MechanicsHitInfo.sourceId` to match the `throw.projectileId` and judge shelter at release, not
+ *  at impact. A projectile released while sheltered cannot damage, kill, or wake that hunt's members with any hit
+ *  carrying that ID, including direct, burst, and splash hits, even if the truce breaks before impact. A projectile
+ *  released outside shelter does not acquire this protection when the player enters a glade or the truce returns.
+ *  ANSWER. A player hit that wakes a member (other than a silent assassination) makes the hunt owe him one strike: a
+ *  member's ordinary marked strike, with its full tell, that may start despite the lull and the wave's count. At most
+ *  one owed strike is outstanding. A third party's hit, and a hit from outside the bounds that its group answers as an
+ *  ordinary leashed ambush, create none. It is cleared only when that strike's cut resolves, hit or miss, or when his own
+ *  applied hit cancels the strike or kills its holder during it. If a told strike ends without its cut resolving for
+ *  any other reason, or an untold strike's holder dies or returns to sleep, the debt passes to the awake living member
+ *  nearest the player, judged after that step's wakes are applied. If no member is awake then, the debt is dropped:
+ *  nobody is left to answer, as when a lone sleeper is killed outright.
+ *  Another member's cut does not clear it. ENDS, `playerDied` and `playerRespawn` clear it.
  *  ENDS, judged first on each step and only for an active encounter (events received after judgment count on the next
  *  step; no hunter starts or lands a strike against a dead player), in this priority: DIED (`playerDied`); LEFT (he
  *  has been outside `bounds` continuously for 1 s); CLEARED (no member with hp remaining is still in the sim: a phased member counts as
@@ -544,7 +562,7 @@ export interface Hunt {
      *  mechanic reads it. Absent = an open clearing. */
     island?: number;
   }[];
-  /** Lit rests the hunt does not enter: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
+  /** Lit rests that shelter the player while this hunt's truce holds: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
   glades?: { pos: Vec3; radius: number }[];
 }
 
@@ -922,6 +940,26 @@ export interface CharacterView {
    *  An UNDRAWN shadow has `presence` 0 and no `shadow`. `untargetable` governs targeting only, never drawing.
    *  Cleared when its marked arrival opens. Absent or false = not a drawn shadow. */
   shadow?: boolean;
+  /** A hunt member's marked arrival cut. Publish from the sim step that emits `teleport` 'appear' for that cut (or,
+   *  for a strike opened on foot without a portal, the step that emits its 'leap' `enemyTelegraph`) through the step
+   *  the cut executes, hit or miss. Clear on the next step, or on the cancellation step if no cut executes. Absent
+   *  before the mark, on shadows, on arrivals without a cut, and outside a hunt. Follow Hunt's
+   *  GLADES rules: entering a glade does not by itself clear an open tell that is still allowed to finish.
+   *  `pos` is the cutter's world-space feet at the cut, not the portal or target; `yaw` is the cut's facing in
+   *  radians (yaw 0 = +Z). During the tell, publish the cut pose the leap would use if launched that step. For
+   *  the led cut, commit the target's XZ point at the mark if the player's XZ speed is at least 8.5 m/s: project
+   *  his then-current velocity through the tell plus leap. This commits the target, not the resolved landing.
+   *  Otherwise use the current perceived target. At launch, fix the resolved landing and cut yaw. If the leap
+   *  stops short and still swings, update to the shortened cut pose; on the execution step publish the exact
+   *  feet and yaw used by the cut, even if the actor moves again later that step.
+   *  The hit volume is a 2 m XZ sector, ±60° about `yaw`, spanning ±1.2 m vertically about the cutter's chest
+   *  (`pos.y` + 0.6 × body height). For the ground warning, draw all XZ points within
+   *  `Math.SQRT2 * BODY_SIZE.player.radius` of the sector, including around the apex, sides and outer arc
+   *  (same padding as `groundTell`'s `cutWedge`). Padding is visual only: a hit requires body-box overlap
+   *  with the unpadded volume and remains subject to the existing hit rules.
+   *  Draw the warning even at `presence` 0; `untargetable` does not gate it. Unrelated to `aim` (throw/bow
+   *  direction). View only: gameplay must not read this field. */
+  strikeAim?: { pos: Vec3; yaw: number };
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
    *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
   deathDir?: Vec3;
@@ -1356,11 +1394,28 @@ export interface GameEvents {
    *  application on that same tick, even if no target is hit. If called off before execution, emit
    *  `groundTellCancel` instead of either event. Renderers light only on `groundTellLit` and keep the disc lit
    *  through the frame carrying `groundTellEnd`, then drop it (see `groundTellEnd`).
+   *  'chain' is a hunter's snare. At cast, fix and publish both world-space ground endpoints: `a` is the owner's
+   *  anchor, `b` is the far end. Neither follows an actor. Publish `halfWidth` (metres on either side of the XZ
+   *  segment; full width is 2 × `halfWidth`) and `hurtHeight` (metres above the local ground surface).
+   *  Publish `dangerStart` (seconds from cast to scheduled activation), `tellId` and `litEvent: true`. On the
+   *  simulation tick the chain goes taut, emit `groundTellLit` before any trip check. If called off before
+   *  activation, including on the scheduled tick, emit only `groundTellCancel`. Once lit, emit `groundTellEnd`
+   *  after any checks and damage on the retirement tick, normally at `duration` seconds from cast, or earlier
+   *  if retired early. Never cancel a lit chain.
+   *  While taut, the player can trip if his feet-centre path this step crosses the finite XZ segment `a` → `b`
+   *  OR his current feet centre is within `halfWidth` of that segment in XZ, without extra body padding.
+   *  Either case also requires Hunt sprint pace, grounded, not rolling, and feet strictly less than `hurtHeight`
+   *  above the local ground under them. Apply the owner's hit (its size is the Hunt's tuning); only if that hit is
+   *  applied, knock the player down. A chain trips the player at most once. The Hunt's existing hit restrictions
+   *  still apply.
+   *  Renderers must draw a low chain, no higher than `hurtHeight` above the ground, not fire. Keep it readable
+   *  through foliage from the first warning through the frame carrying `groundTellEnd` if lit. Light and retire
+   *  it on the matching events, not a render clock. Visibility is presentation only; gameplay never reads it.
    *  FIRE FOOTPRINTS (fireLine / fireRing / meteor only): test the centre of the feet against the published XZ hurt
    *  footprint, without adding body padding again. The line and ring half-widths already include that padding; a
    *  meteor's `box` is the struck portion of the top padded in XZ by the authored body half-width, both Y bounds at the
    *  top's surface. The separate height rules (`hurtHeight`, the meteor's 2 m blast) still apply. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -1498,6 +1553,34 @@ export interface GameEvents {
    *  the end's reason (the player died, left its bounds for 1 s, or no member with hp remaining is left). For music,
    *  the HUD and VFX. */
   hunt: { huntId: number; state: 'started' | 'ended'; reason?: 'died' | 'left' | 'cleared'; awake: number };
+  /** A hunt's GLADE TRUCE breaking and returning (the glade's lanterns gutter while broken and steady when restored).
+   *  One truce per hunt. A player hit that actually damages, kills, or wakes an authored member breaks the truce even
+   *  before `hunt` 'started'. A successful assassination counts; an attempt, a refused or deflected hit, or a wake
+   *  caused only by notice, touch, or the call does not.
+   *
+   *  Emit 'broken' once per qualifying hit, after its `hit` and any damage/kill notifications, and before any deferred
+   *  wake it causes. For a wake-only hit, emit after the resulting `ambush` and any `hunt` 'started'. Damage, kill, and
+   *  wake from the same hit count once; distinct hits in one step each emit 'broken' in resolution order, with the same
+   *  deadline. Each break sets `until` to `SimContext.time + 4` in the step that confirms the qualifying outcome. This
+   *  is an absolute simulation timestamp, on the same timeline as HUD/VFX `eventTime` but measured from the step's
+   *  start, not its end or wall time. `until` means the truce is not restored BEFORE this time.
+   *
+   *  All glades of this hunt lose shelter together while the truce is broken; other hunts are unaffected. Changing
+   *  glades does not reset the timer. The truce is broken while `SimContext.time` is before the latest `until`, or
+   *  while the hunt owes him an answer (see ANSWER). After checking ENDS and
+   *  before notice or strikes, emit 'restored' once on the first controller step on which neither holds. Omit `until`
+   *  on 'restored'. A later qualifying hit can break it again. 'restored' is the only authority on the truce's
+   *  return: it may come later than until, because the truce also stays broken while the hunt owes him an answer.
+   *
+   *  `hunt` 'ended' clears the timer and settles presentation for that hunt without 'restored'; do not break it again
+   *  on that ending step. `playerDied` clears all truces without 'restored', including any with no active encounter;
+   *  hits cannot break a truce while the player is dead. Otherwise an unstarted hunt's truce expires normally, even if
+   *  no members remain. Shrine saves do not store the timer. Resume starts with steady lanterns and no truce event.
+   *  Further 'broken' events refresh the same broken interval. That interval closes once: with 'restored', or without
+   *  it on the hunt's 'ended' or `playerDied`. If the hunt never starts, only 'restored' or `playerDied` can close the
+   *  interval.
+   *  For HUD/VFX only; gameplay does not read this event. */
+  huntTruce: { huntId: number; state: 'broken' | 'restored'; until?: number };
   /** A barred gate lifted (see BarredGate). A live lift is emitted once per gate per run, when its court has no
    *  counted member. Each resume emits one `restored: true` snapshot per gate opened at that load, whether from a saved
    *  lift or an empty restored court. Both are emitted after collision is removed, with `pos` at the centre of the union

@@ -293,9 +293,8 @@ export class Forms extends TollKit {
     }
   }
 
-  // The garden's five dwellings and their walkable eaves each have their
-  // own solid. Paint the original bays, split curtains and tiles flush:
-  // both the wall-kick surface and every outer roof corner are playable.
+  // The garden's five dwellings and their eaves each have their own solid.
+  // Keep the screens flush with the wall-kick surfaces, even where torn.
   private gardenPagoda(w: number, h: number, d: number, roof: boolean) {
     if (roof) {
       const start = this.indices.length;
@@ -339,6 +338,13 @@ export class Forms extends TollKit {
         }
         continue;
       }
+      // LEG4.pagoda tapers by one step per storey. Use the solid's X span
+      // even for the shorter side faces, never a world position or spawn id.
+      const tier = Math.round((11.84 - w) / 1.488);
+      if (tier > 0 && tier < 5) {
+        this.weatheredScreens(span, h, z, tier, face);
+        continue;
+      }
       const bays = span < 11.2 ? 4 : 6, bay = span / bays;
       const sill = h - 2.73, lintel = h - 1.08;
       paint(timber, -span / 2, span / 2, 0, .18);
@@ -361,6 +367,59 @@ export class Forms extends TollKit {
       }
     }
     this.yaw = 0;
+  }
+
+  private weatheredScreens(span: number, h: number, z: number, tier: number, face: number) {
+    const rng = new Rng(tier * 937 + face * 79 + 27);
+    // Adjacent patches share the torn edge. Move only the right-hand pair
+    // of vertices, so dark recesses replace paper rather than overlap it.
+    const paint = (color: string, l: number, r: number, bottom: number, top: number,
+                   rightBottom = bottom, rightTop = top) => {
+      const start = this.points.length;
+      this.add(panel, color, (l + r) / 2, (bottom + top) / 2, z, r - l, top - bottom, 1);
+      if (rightBottom === bottom && rightTop === top) return;
+      const p = panel.attributes.position;
+      for (let j = 0; j < p.count; j++) {
+        if (p.getX(j) > 0) this.points[start + 3 * j + 1] = this.origin.y + (p.getY(j) > 0 ? rightTop : rightBottom);
+      }
+    };
+    const bays = 4, pitch = span / bays, dark = '#171a20', soot = '#3f3532';
+    const brokenBay = rng.int(0, bays - 1), sill = h - 2.73, lintel = h - 1.08;
+    paint('#452023', -span / 2, span / 2, 0, .18);
+    paint(ink, -span / 2, span / 2, h - .28, h);
+    for (let i = 0; i < bays; i++) {
+      const a = pitch * i - span / 2, b = a + pitch, l = a + .14, r = b - .14;
+      const broken = i === brokenBay, wood = rng.pick(['#a0432a', '#813321', '#88381f', '#893824']);
+      paint(wood, a, l, .18, h - .28);
+      paint(broken ? soot : wood, r, b, .18, h - .28);
+      const width = (r - l) / 4, worn = rng.pick(['#e8d9c6', '#c7b9a4', '#d5c4aa', '#e4dbc6']);
+      paint('#56332d', l, r, sill, sill + .16);
+      paint('#4a2e29', l, r, lintel, lintel + .16);
+      for (let j = 0; j < 4; j++) {
+        const x = l + width * j, end = x + width - .06, base = sill + .16;
+        const torn = broken || rng.chance(.13 + tier * .085);
+        const cut = () => torn ? rng.range(.36, sill - .06) : rng.range(.2, .32);
+        const u = cut(), v = cut();
+        paint(soot, x, x + width, .18, u, .18, v);
+        paint(worn, x, x + width, u, sill, v, sill);
+
+        // The one missing bay has a black interior and only scraps at the
+        // lintel. Elsewhere preserve crossbars above the ragged paper edge.
+        const tear = () => broken ? rng.range(lintel - .22, lintel - .03) : rng.range(base + .05, lintel - .16);
+        let left = torn ? tear() : base, right = torn ? tear() : base;
+        if (torn) paint(dark, x, end, base, left, base, right);
+        if (!broken) for (let k = 1; k < 3; k++) {
+          const bar = base + (lintel - base) * k / 3;
+          if (Math.max(left, right) >= bar) continue;
+          paint('#f5e6c8', x, end, left, bar, right, bar);
+          paint('#826047', x, end, bar, bar + .035);
+          left = right = bar + .035;
+        }
+        paint(broken ? soot : '#f5e6c8', x, end, left, lintel, right, lintel);
+        paint(broken && j === 1 ? dark : ink, end, x + width, base, lintel);
+        paint(broken || rng.chance(tier * .04) ? soot : worn, x, x + width, lintel + .16, h - .28);
+      }
+    }
   }
 
   private dwelling(y: number, w: number, h: number, d: number, railDepth=.18) {
