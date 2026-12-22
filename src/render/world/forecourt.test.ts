@@ -54,6 +54,18 @@ it('fits the broken torii in either pier order and leaves lone piers to the gene
   expect(g.attributes.position.array).toEqual(make(left,right,beam).art.geometry().attributes.position.array);
 });
 
+it('centres the toppled bell and broken yoke on the authored dome',()=>{
+  const bell:Solid={...basin,id:6,tag:'forecourt-bell-dome',shape:'cylinder',box:box3(28.8,9.4,-11.2,31.2,12.2,-8.8)};
+  const result=forecourt({solids:[bell,basin]} as Level)!;
+  expect(result.handled.has(bell)).toBe(true);
+  const g=result.art.geometry();
+  g.computeBoundingBox();
+  expect(g.boundingBox!.max.y).toBeGreaterThan(14);
+  expect(g.boundingBox!.max.x).toBeGreaterThan(31.2);
+  expect(g.boundingBox!.min.z).toBeLessThan(-11.2);
+  expect(g.groups).toHaveLength(0);
+});
+
 it('only an actual gateHeal turns the water to ink; it can recover and repeat',()=>{
   const events=new EventBus<GameEvents>();
   const {glow,update,off}=forecourt({solids:[basin]} as Level,events)!;

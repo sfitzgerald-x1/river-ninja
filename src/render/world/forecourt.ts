@@ -102,6 +102,37 @@ class Fittings extends Forms {
     }
   }
 
+  // The bronze is the bell-dome collider, not a new interactable bell.
+  // The broken yoke leans behind it, as in the Last Watch study.
+  bell(x:number,y:number,z:number) {
+    this.origin.set(x,y,z);
+    this.yaw=-.72;
+    for(const s of sides) {
+      this.box(stone,s*1.84,.24,.3,1,.48,1.32);
+      this.box('#622523',s*1.84,s<0?2.08:1.22,.3,.49,s<0?3.72:1.79,.49,s*.073);
+      this.box(iron,s*1.84,.69,.3,.56,.24,.58);
+    }
+    this.box(cedar,-.08,3.22,.31,4.86,.46,.56,-.37);
+    this.box(snow,-.08,3.47,.3,4.75,.08,.6,-.37);
+    const jade='#467069', angle=1.31, cos=Math.cos(angle), sin=Math.sin(angle);
+    const shell=(color:string,offset:number,r:number,h:number,top=r)=>{
+      const g=new T.CylinderGeometry(top,r,h,24).rotateX(angle);
+      this.add(g,color,0,1.14+offset*cos,offset*sin,1,1,1);
+      g.dispose();
+    };
+    shell(jade,-.21,1.057,1.96,.837);
+    for(const [offset,r,h] of [[-1.24,1.19,.19],[-.99,1.07,.13],[-.23,.97,.07],[.03,.94,.084],[.71,.87,.15]])
+      shell(brass,offset,r,h);
+    shell('#25312e',-1.35,1.06,.056);
+    shell(ink,-1.386,.95,.042);
+    this.add(petal,jade,0,1.14+.77*cos,.77*sin,.86,.86,.68);
+    for(let i=0;i<14;i++) for(const u of [.24,.48]) {
+      const a=Math.PI*i/7, v=.887*Math.cos(a);
+      this.add(petal,brass,.887*Math.sin(a),1.14+u*cos-v*sin,u*sin+v*cos,.067,.067,.067);
+    }
+    this.yaw=0;
+  }
+
   lamp(x:number,y:number,z:number) {
     this.origin.set(x,y,z);
     this.add(drum,stone,0,.105,0,.335,.21,.335);
@@ -229,6 +260,8 @@ export function forecourt(level:Level, events?:EventBus<GameEvents>, eventTime?:
     if(s===basin) {
       art.basin(x,max.y-.9,z);
       points.push(x,max.y-.036,z,-1,x,max.y+.045,z,2.6);
+    } else if(s.tag==='forecourt-bell-dome') {
+      art.bell(x,max.y-2.2,z);
     } else if(s.tag==='forecourt-lintel') {
       art.fallenBeam(s.box);
     } else if(s.tag==='lantern-post') {
