@@ -38,10 +38,12 @@ function fit(ground: Heightfield, x: number, z: number, r: number, y: number, tr
  * Test the interval on each deck axis once, before uploading the cards. */
 export function bridgeWindGap(level: Level) {
   const deck = level.paths?.find(p => p.id === 'stream-bridge' && p.surface === 'boards' && p.leg === 3);
-  if (!deck || deck.points.length !== 2) return;
+  // The original plank bridge has the very same path. Only the new
+  // crossing has dressed sills; keep the old wind and litter intact.
+  if (!deck || deck.points.length !== 2 || !level.solids.some(s => s.leg === 3 && s.tag === 'bridge-sill')) return;
   const [a, b] = deck.points, length = Math.hypot(b.x - a.x, b.z - a.z);
   const dx = (b.x - a.x) / length, dz = (b.z - a.z) / length;
-  const sill = level.solids.some(s => s.leg === 3 && s.tag === 'bridge-sill') ? 1 : 0;
+  const sill = 1;
   return (card: number[]) => {
     const air = card[1] > 0, r = card[0] * 1.1;
     const x = card[12] - a.x - (air ? 1.3 : 0), z = card[14] - a.z;
