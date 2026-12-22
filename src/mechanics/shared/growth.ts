@@ -120,7 +120,7 @@ export function denseDepth(ctx: Pick<SimContext, 'level' | 'physics'>, pos: Vec3
   if (d > 0 && pos.y >= ctx.physics.terrainHeight(pos.x, pos.z) + HUNT_GROWTH_TOP) d = 0;
   for (let i = 0; i < p.boxes.length; i++) {
     const b = p.boxes[i].box;
-    if (pos.y >= b.max.y || pos.y < b.min.y - EPS) continue;
+    if (pos.y >= b.max.y || pos.y < b.min.y) continue;
     d = Math.max(d, Math.min(DENSE_MAX_DEPTH, pos.x - b.min.x, b.max.x - pos.x, pos.z - b.min.z, b.max.z - pos.z));
   }
   return d;
