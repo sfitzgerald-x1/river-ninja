@@ -6,6 +6,7 @@ import { boxesOverlap, Rng, type Box3 } from '../../core/math';
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { crestRock } from './crestRock';
+import { snowCrag } from './snowCrag';
 import { shrineStage, stele } from './sunken';
 import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
@@ -1064,6 +1065,14 @@ export class Forms extends TollKit {
       p.setXYZ(i,cx+x*scale,p.getY(i),cz+z*scale);
     }
     this.add(g,moss,0,0,0,1,1,1);g.dispose();
+  }
+
+  snowOutcrop(group:readonly Solid[]) {
+    this.origin.set(0,0,0); this.scale=1; this.yaw=0;
+    const g=snowCrag(group);
+    // The overhang is tall: use slope-based snow on this crag, not the
+    // boulder cap that whitens the upper third even on sheer sides.
+    this.add(g,forestBank,0,0,0,1,1,1); g.dispose();
   }
 
   /** Scarp and talus are ink only, never a solid or a second ground. */
