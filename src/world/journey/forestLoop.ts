@@ -24,7 +24,6 @@ import type { JourneyCtx, LegStructures, SquadSpec } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { addPostStretch } from './postStretch';
 import type { StretchRecord } from '../stretch';
-import { ARCHER } from '../../mechanics/shared/tuning';
 
 /** TEST-ONLY: force a forest ambush's OMISSION ('F3', 'F4', 'F5') — to pin that an omitted squad's ids and group are reserved
  *  (Sol's review of #428). Empty in the game. F3 is omitted where its re-placement is decided (leg 4); F4 / F5 after their
@@ -519,7 +518,6 @@ export function journeyForestLoop(
  *  straddle the cut, is untouched. */
 export const forestLoopAfterStretch: PostStretchJob = (level, parts, stretch) => {
   if (!stretch?.cuts.length) return;
-  towerWatchAfterStretch(level, stretch);
   const C = FOREST_LOOP;
   const leg4 = parts.legs.find((l) => l?.leg === 4);
   if (!leg4) return;
@@ -636,33 +634,3 @@ function unsplit(stretch: StretchRecord, group: number): void {
   stretch.split = stretch.split.filter((q) => !(q.kind === 'group' && q.id === group));
 }
 
-/** THE VILLAGE WATCHTOWER's ARCHER (group 263): its second watch point marks the climb and moves with it, a block further
- *  north than its post. Its watch points are routes it scans while unaware, a player seen within `watchRadius` of one and
- *  `watchRange` of the archer: a point farther than `watchRange + watchRadius` from the post, before the stretch and after
- *  it, is one the archer could never see a player at — so the stretch changes nothing of the archer, and the guard comes off
- *  it. A point that was within reach before, or is after, keeps the guard on (a re-aim is then the lead's to rule). */
-function towerWatchAfterStretch(level: Level, stretch: StretchRecord): void {
-  const reach = ARCHER.watchRange + ARCHER.watchRadius;
-  for (const q of stretch.split) {
-    if (q.kind !== 'group') continue;
-    const members = level.spawns.enemies.filter((e) => e.groupId === q.id);
-    if (!members.length || members.some((e) => e.ambush || e.patrol?.length || e.class !== 'archer')) continue;
-    // (new z → the old z it was carried from: by the cuts the stretched level's z lies past)
-    const back = (z: number) => {
-      let shift = 0;
-      for (const c of stretch.cuts) if (z - shift > c.z + c.dz + 1e-9) shift += c.dz;
-      return z - shift;
-    };
-    const harmless = members.every((e) => {
-      const b0 = back(e.pos.z);
-      return (e.watch ?? []).every((w) => {
-        const moved = back(w.z) - b0 !== w.z - e.pos.z; // (a point carried by a cut its post was not)
-        if (!moved) return true;
-        const before = Math.hypot(w.x - e.pos.x, back(w.z) - b0);
-        const after = Math.hypot(w.x - e.pos.x, w.z - e.pos.z);
-        return before > reach && after > reach;
-      });
-    });
-    if (harmless) unsplit(stretch, q.id);
-  }
-}

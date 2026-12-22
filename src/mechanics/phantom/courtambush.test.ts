@@ -2,7 +2,7 @@
 // the white assassins' road trigger is dead while any authored member of the listed groups lives, and the group is tied to
 // its court's rectangle instead of to distances from its trigger and its posts.
 import { afterEach, describe, expect, it } from 'vitest';
-import { BarredGates, OUT_S } from '../../core/barredGates';
+import { BarredGates, LIFT_CLEAR_S, OUT_S, REALERT_S, STALL_ALERT_S } from '../../core/barredGates';
 import type { EnemySpawn, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
@@ -399,21 +399,31 @@ describe('ambush.leash: the court’s rectangle in place of the distances', () =
 
 describe('armAfter with a leash: a red counts only while its feet are in the court', () => {
   const both = { armAfter: [REDS], leash: COURT };
-  it('a living red outside the box does not hold them; back inside it would', () => {
+  it('a living red outside the box stops holding them after a full second outside (no gate: the flat rectangle); inside it holds', () => {
     const s = [...trio(both), red(131, 0, 10.5)];
     const w = setup(s, at(0, 0, -5), court(s));
-    w.step();
-    expect(cues(w)).toBe(1);
-    const t = [...trio(both), red(131, 0, 9.9)];
+    let rose = -1;
+    for (let i = 0; i < 90 && rose < 0; i++) (w.step(), cues(w) && (rose = w.sim.time));
+    expect(rose).toBeGreaterThanOrEqual(LIFT_CLEAR_S);
+    expect(rose).toBeLessThanOrEqual(LIFT_CLEAR_S + 0.05);
+    const t = [...trio(both), red(131, 34, 8)];
     const v = setup(t, at(0, 0, -5), court(t));
-    v.step();
+    v.run(2, undefined, () => void fill(v));
     expect(cues(v)).toBe(0);
   });
 
-  it('a red chasing him OUT of the court leaves them hidden while he is outside; they rise when he comes back in', () => {
+  it('a red stepping out and back within a second, again and again, holds them', () => {
+    const s = [...trio(both), red(131, 34, 8)];
+    const w = setup(s, at(0, 0, -5), court(s));
+    let i = 0;
+    w.run(6, undefined, () => (fill(w), put(w, 0, -5), Object.assign(by(w, 131).pos, at(34, 0, i++ % 60 < 55 ? 11 : 8))));
+    expect(cues(w)).toBe(0);
+  });
+
+  it('a red chasing him OUT of the court leaves them hidden while he is outside; they rise the step he comes back in', () => {
     const s = [...trio({ ...both, radius: 53 }), red(131, 0, -40)];
     const w = setup(s, at(0, 0, -20), court(s));
-    w.run(1, undefined, () => (fill(w), put(w, 0, -20)));
+    w.run(1.5, undefined, () => (fill(w), put(w, 0, -20)));
     expect(cues(w)).toBe(0);
     put(w, 0, -8);
     w.step();
@@ -452,14 +462,14 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
     Object.assign(r.vel, at(0, 2, 6));
     const t0 = w.sim.time;
     let rose = -1;
-    for (let i = 0; i < 60 && rose < 0; i++) {
+    for (let i = 0; i < 70 && rose < 0; i++) {
       w.step();
       each();
       if (cues(w)) rose = w.sim.time - t0;
     }
     console.log(`[court] knocked over the wall: they rose after ${rose.toFixed(2)} s`);
     expect(rose).toBeGreaterThan(0);
-    expect(rose).toBeLessThanOrEqual(1);
+    expect(rose).toBeLessThanOrEqual(LIFT_CLEAR_S + 2 * FIXED_DT + 1e-9); // (the gate's own wait: he must be out for a full second)
     w.run(3, undefined, each);
     expect(r.alive()).toBe(true);
     expect(r.pos.z).toBeGreaterThan(10);
@@ -475,6 +485,126 @@ describe('armAfter with a leash: a red counts only while its feet are in the cou
     w.run(1.1, undefined, each);
     expect(r.alive()).toBe(true);
     expect(gates.isOpen(3)).toBe(true);
+  });
+
+  // ---- a barred gate waiting for the whites too: its full court box, floor band and all, is the test (Sol's gallery)
+  const gated = (spawns: EnemySpawn[], over: Partial<Level> = {}) => court(spawns, spawns, { barredGates: [{ id: 3, bar: [box3(-41, 0, -10.5, -39, 4, -10)], court: box3(-40, -0.5, -10, 40, 3, 10), groups: [REDS, WHITES] }], ...over });
+  const gallery = () => solid(box3(10, 0, 4, 20, 4, 9), 'wood', 'gallery');
+
+  it('a living red up on a GALLERY inside the court’s plan: the whites rise after 1 s, and the gate opens when they are down', () => {
+    const s = [...trio(both), red(131, 15, 6)];
+    s[3].pos.y = 4.01;
+    const w = setup(s, at(0, 0, -5), gated(s, { solids: [gallery()] }));
+    const gates = new BarredGates(w.sim, { warn: () => undefined });
+    const each = () => (fill(w), put(w, 0, -5), gates.step());
+    let rose = -1;
+    for (let i = 0; i < 90 && rose < 0; i++) {
+      w.step();
+      each();
+      if (cues(w)) rose = w.sim.time;
+    }
+    console.log(`[court] a red on the gallery (feet ${by(w, 131).pos.y.toFixed(2)} m): they rose after ${rose.toFixed(2)} s`);
+    expect(rose).toBeGreaterThanOrEqual(LIFT_CLEAR_S);
+    expect(rose).toBeLessThanOrEqual(LIFT_CLEAR_S + 0.05);
+    expect(gates.isOpen(3)).toBe(false);
+    for (const id of [141, 142, 143])
+      for (let i = 0; i < 1200 && by(w, id).hp() > 0; i++) {
+        if (by(w, id).alive()) kill(w, id);
+        w.step();
+        each();
+      }
+    // (the red may have come down to fight: held up on the gallery, as one who cannot)
+    w.run(1.2, undefined, () => (Object.assign(by(w, 131).pos, at(15, 4.01, 6)), each()));
+    expect(by(w, 131).alive()).toBe(true);
+    expect(gates.isOpen(3)).toBe(true);
+  });
+
+  it('the same gallery without a gate that waits for them: the flat box still counts him', () => {
+    const s = [...trio(both), red(131, 15, 6)];
+    s[3].pos.y = 4.01;
+    const l = gated(s, { solids: [gallery()] });
+    l.barredGates![0].groups = [REDS];
+    const w = setup(s, at(0, 0, -5), l);
+    w.run(2, undefined, () => (fill(w), put(w, 0, -5), Object.assign(by(w, 131).pos, at(15, 4.01, 6))));
+    expect(cues(w)).toBe(0);
+  });
+
+  it('a red knocked into the AIR who lands back in the court within a second does not release them', () => {
+    const s = [...trio(both), red(131, 20, 6)];
+    const w = setup(s, at(0, 0, -5), gated(s));
+    const each = () => (fill(w), put(w, 0, -5));
+    w.run(0.3, undefined, each);
+    const r = by(w, 131);
+    let above = 0;
+    Object.assign(r.pos, at(20, 3.2, 6)); // (over the 3 m floor band, still rising)
+    Object.assign(r.vel, at(0, 6, 0));
+    for (let i = 0; i < 180; i++) {
+      w.step();
+      each();
+      if (r.pos.y > 3) above += FIXED_DT;
+    }
+    console.log(`[court] knocked up: ${above.toFixed(2)} s above the floor band`);
+    expect(above).toBeGreaterThan(0.2);
+    expect(above).toBeLessThan(1);
+    expect(r.alive()).toBe(true);
+    expect(cues(w)).toBe(0);
+  });
+
+  // ---- THE GATE's STALL ALERT (the Lead): it raises the hidden group whatever the circle and the re-arm say, once nothing
+  // holds them back; while a red still counts it wakes the reds alone
+  const forecourt = (reds: EnemySpawn[]) => {
+    const amb: Partial<Amb> = { at: at(0, 0, 4), radius: 14, armAfter: [REDS], leash: box3(-22, -1, -18, 22, 4, 10.5) };
+    const s = [...trio(amb), ...reds];
+    return { s, l: court(s, s, { barredGates: [{ id: 8, bar: [box3(-5, 0, 10.5, 5, 6, 11)], court: box3(-22, -0.5, -18, 22, 3, 10.5), groups: [REDS, WHITES] }] }) };
+  };
+  const SHRINE = at(-20, 0, -14); // (inside the court, 27 m from the trigger: the FORECOURT shrine's place)
+
+  it('he respawns at the shrine INSIDE the court and stands still: they rise at the gate’s alert, strike him with their full warning, and the gate lifts when they are dead', () => {
+    const { s, l } = forecourt([]);
+    const w = setup(s, at(0, 0, 0), l);
+    const gates = new BarredGates(w.sim, { warn: () => undefined });
+    const stand = () => (fill(w), Object.assign((w.player as B).pos, SHRINE), Object.assign((w.player as B).vel, at(0, 0, 0)), gates.step());
+    w.run(1, undefined, () => (fill(w), gates.step()));
+    expect(cues(w)).toBe(1);
+    stand();
+    w.sim.events.emit('playerRespawn', { pos: { ...SHRINE } });
+    const t0 = w.sim.time;
+    w.run(STALL_ALERT_S - 1, undefined, stand);
+    expect([cues(w), awake(w)]).toEqual([1, 0]);
+    let rose = -1;
+    for (let i = 0; i < 60 * 3 && rose < 0; i++) (w.step(), stand(), cues(w) > 1 && (rose = w.sim.time - t0));
+    w.run(20, undefined, stand);
+    const hits = w.events('hit', (p) => p.targetId === w.player.id && (p.attackerId as number) > 140).filter((h) => h.time > t0 + rose);
+    const warn = hits.map((h) => h.time - Math.max(...w.events('enemyTelegraph', (p) => p.enemyId === h.p.attackerId).filter((t) => t.time < h.time).map((t) => t.time)));
+    console.log(`[court] the shrine inside the court: they rose ${rose.toFixed(1)} s after he resumed; first cut +${(hits[0].time - t0 - rose).toFixed(1)} s; shortest warning ${Math.min(...warn).toFixed(2)} s`);
+    expect(rose).toBeLessThanOrEqual(STALL_ALERT_S + 1);
+    expect(hits.length).toBeGreaterThan(2);
+    expect(Math.min(...warn)).toBeGreaterThanOrEqual(0.8 - 1e-6);
+    expect(cues(w)).toBe(2); // (the alert repeats: no second cue)
+    expect(gates.isOpen(8)).toBe(false);
+    for (const id of [141, 142, 143])
+      for (let i = 0; i < 1200 && by(w, id).hp() > 0; i++) (by(w, id).alive() && kill(w, id), w.step(), stand());
+    w.run(1.2, undefined, stand);
+    expect(gates.isOpen(8)).toBe(true);
+  });
+
+  it('while a red still counts, the alert wakes the red and leaves the whites down', () => {
+    const { s, l } = forecourt([red(131, 18, 6)]);
+    const w = setup(s, SHRINE, l);
+    const gates = new BarredGates(w.sim, { warn: () => undefined });
+    const r = by(w, 131);
+    let alerted = false;
+    const each = () => {
+      fill(w);
+      Object.assign((w.player as B).pos, SHRINE);
+      Object.assign(r.pos, at(18, 0, 6));
+      gates.step();
+      alerted ||= r.awareness() === 'alert';
+    };
+    w.run(STALL_ALERT_S - 1, undefined, () => (Object.assign(r, { aware: 'unaware', meter: 0 }), Object.assign(r, { found: false }), each(), (alerted = false)));
+    w.run(1 + REALERT_S + 1, undefined, each);
+    expect(alerted).toBe(true);
+    expect([cues(w), awake(w)]).toEqual([0, 0]);
   });
 });
 
